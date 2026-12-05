@@ -1,0 +1,329 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../platform/bridge_health.dart';
+import '../../state/recorder_controller.dart';
+import '../../theme/app_theme.dart';
+import '../../theme/app_tokens.dart';
+import '../home/workbench_header.dart';
+import '../recording_presentation.dart';
+import '../widgets/app_page_scaffold.dart';
+import '../widgets/scan_sheet.dart';
+import '../widgets/widgets.dart';
+import 'files_screen.dart';
+import 'recording_detail_screen.dart';
+
+/// A stable recording library; live and saved reading happens in detail routes.
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key, this.selectedReference, this.onSelect});
+
+  /// Wide/medium workbench selection. The shell owns it in the real app; a
+  /// standalone HomeScreen (tests, previews) falls back to local state.
+  final RecordingReference? selectedReference;
+
+  /// Called when a row selects a recording. Null keeps the local selection so
+  /// the page still works on its own.
+  final ValueChanged<RecordingReference>? onSelect;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  bool _loadedFiles = false;
+
+  /// Used only when [HomeScreen.onSelect] is null (standalone embedding).
+  RecordingReference? _localSelectedReference;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_loadedFiles) return;
+    _loadedFiles = true;
+    final c = context.read<RecorderController>();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      c.refreshFilesOnTabEnter();
+    });
+  }
+
+  /// Prefer real connection/STT status; never keep a stale "正在播放" line.
+  static String _idleStatus(RecorderController c) {
+    final m = c.statusMessage;
+    if (m == null || m.isEmpty) return '已连接';
+    if (m.startsWith('正在播放') || m.startsWith('正在准备播放')) {
+      return '已连接';
+    }
+    return m;
+  }
+
+  /// One subtitle line for the connection header.
+  ///
+  /// The take state wins over link/scan state, so a paused or unknown take is
+  /// never described by a stale status message (notably the "实时录音已保存…"
+  /// line left after a finished take). Only an offline app with no known
+  /// device still asks the user to scan; a bound/remembered device is shown as
+  /// a previous connection instead.
+  static String? _subtitle(RecorderController c, RecordingTakeState state) {
+    // A queued start is a transport fact, not a take state: it must be visible
+    // even while the previous take's view still reads «正在保存».
+    // The transport may still be finalizing and will later overwrite
+    // statusMessage with 「实时录音已保存…」; the cancellation notice must win
+    // until it expires so the user actually sees their press worked.
+    if (c.startCancelNotice) return '已取消自动开始';
+    if (c.startQueued) return '正在保存上一段，将自动开始';
+    // A failed bridge explains why audio never reaches the Mac. It must win
+    // over the live-take early return below, otherwise the one scenario A1
+    // exists for (device connected + recording + soundcore Work down) is invisible.
+    if (c.connected && c.bridgeHealth.isFailed) {
+      return c.bridgeHealth.reason;
+    }
+    switch (state) {
+      case RecordingTakeState.live:
+        return null;
+      case RecordingTakeState.paused:
+        return '已暂停';
+      case RecordingTakeState.unknown:
+        return '录音状态待确认';
+      case RecordingTakeState.finalizing:
+        return '正在保存';
+      case RecordingTakeState.none:
+        break;
+    }
+    if (c.phase == AppPhase.connecting) return '正在连接…';
+    if (!c.connected) {
+      if (c.phase == AppPhase.scanning) return '正在扫描附近设备…';
+      if (c.lastKnownDevice != null) return '上次连接';
+      return '点「扫描」查找 soundcore Work';
+    }
+    // A live stream without a derived view state (realtime active before the
+    // status frame arrives) keeps the historical behaviour of no subtitle.
+    if (c.isLiveSession) return null;
+    if (c.isPlaying) {
+      final m = c.statusMessage;
+      return m != null && m.startsWith('正在播放') ? m : '正在播放';
+    }
+    return _idleStatus(c);
+  }
+
+  /// Shell-managed selection wins; standalone embedding keeps local state.
+  RecordingReference? get _selectedReference => widget.onSelect == null
+      ? _localSelectedReference
+      : widget.selectedReference;
+
+  void _selectReference(RecordingReference reference) {
+    final onSelect = widget.onSelect;
+    if (onSelect != null) {
+      onSelect(reference);
+      return;
+    }
+    setState(() => _localSelectedReference = reference);
+  }
+
+  /// True when the device is connected but the PCM → soundcore Work chain is
+  /// not proven end to end.
+  ///
+  /// Only [BridgeState.starting] stays silent: before the helper has said
+  /// anything there is no cause to show yet. Every other state - including a
+  /// ready projection whose engine axis is still unknown (`audio profile=` or
+  /// `connected to` arrived first) - gets exactly one notice. Settings already
+  /// calls that state 「未就绪」; Home must not leave the user with a green
+  /// 「已连接」 line and no reason.
+  static bool _showBridgeNotice(RecorderController c) {
+    final health = c.bridgeHealth;
+    if (!c.connected || health.state == BridgeState.starting) return false;
+    return !health.endToEndReady;
+  }
+
+  /// The same reason/next-step pair the settings page and menu bar render.
+  ///
+  /// Home hands it to [FilesBody]'s bounded, scrollable header instead of
+  /// stacking it above the library: the 45 % header budget then also covers
+  /// the bridge notice, so a 720×560 window at 2× text still keeps two full
+  /// library rows. [horizontalPadding] stays 0 because [FilesBody.padding]
+  /// already insets its header.
+  static Widget _bridgeNotice(RecorderController c, double horizontalPadding) {
+    final health = c.bridgeHealth;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        horizontalPadding,
+        0,
+        horizontalPadding,
+        AppSpacing.sm,
+      ),
+      child: InlineBanner(
+        key: const ValueKey('workbench-bridge-notice'),
+        title: health.reason,
+        message: health.nextStep ?? '查看桥接日志后重试',
+        color: health.isFailed ? AppColors.danger : AppColors.warning,
+        icon: Icons.info_outline_rounded,
+      ),
+    );
+  }
+
+  Widget _singleColumn(
+    RecorderController c,
+    String? subtitle,
+    double horizontalPadding,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        WorkbenchHeader(
+          subtitle: subtitle,
+          horizontalPadding: horizontalPadding,
+          onScan: () => showScanDevicesSheet(context),
+        ),
+        Expanded(
+          child: FilesBody(
+            key: const ValueKey('files'),
+            padding: EdgeInsets.fromLTRB(
+              horizontalPadding,
+              AppSpacing.sm,
+              horizontalPadding,
+              0,
+            ),
+            headerNotice: _showBridgeNotice(c)
+                ? _bridgeNotice(c, 0)
+                : null,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _threePane(RecorderController c, String? subtitle) {
+    final detailReference = resolveWorkbenchDetailReference(
+      c,
+      selected: _selectedReference,
+    );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          key: const ValueKey('workbench-list-pane'),
+          width: AppLayout.listWidth,
+          color: AppColors.bgList,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              WorkbenchHeader(
+                subtitle: subtitle,
+                horizontalPadding: AppSpacing.lg,
+                onScan: () => showScanDevicesSheet(context),
+              ),
+              Expanded(
+                child: FilesBody(
+                  key: const ValueKey('files'),
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.sm,
+                    AppSpacing.lg,
+                    0,
+                  ),
+                  headerNotice: _showBridgeNotice(c)
+                      ? _bridgeNotice(c, 0)
+                      : null,
+                  onSelect: _selectReference,
+                  // The detail pane's reference, so the list can mark the row
+                  // it is previewing (including the default newest recording).
+                  highlightReference: detailReference,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Container(
+          key: const ValueKey('workbench-pane-divider'),
+          width: 1,
+          color: AppColors.border,
+        ),
+        Expanded(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: AppLayout.detailMinWidth,
+            ),
+            child: Container(
+              key: const ValueKey('workbench-detail-pane'),
+              color: AppColors.bg,
+              child: detailReference == null
+                  ? const _WorkbenchDetailEmpty()
+                  : RecordingDetailScreen(
+                      key: ValueKey('workbench-detail-${detailReference.key}'),
+                      reference: detailReference,
+                      embedded: true,
+                    ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.watch<RecorderController>();
+    final reference = c.currentRecordingReference;
+    final view = reference == null ? null : c.recordingView(reference);
+    final state = recordingTakeState(view, unknown: c.deviceTakeMayBeOpen);
+    final subtitle = _subtitle(c, state);
+
+    return AppPageScaffold(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // The workbench decision follows the window, not this page's inner
+          // width: at 900 the 64 pt rail leaves 836 pt for the three panes
+          // (320 list + 1 divider + 515 detail).
+          final windowWidth = MediaQuery.sizeOf(context).width;
+          if (windowWidth >= AppBreakpoints.medium) {
+            return _threePane(c, subtitle);
+          }
+          // §4.4: 24 only for the wide window (>=1120), 16 for medium/narrow.
+          final horizontalPadding = constraints.maxWidth >= AppBreakpoints.wide
+              ? AppSpacing.xl
+              : AppSpacing.lg;
+          return _singleColumn(c, subtitle, horizontalPadding);
+        },
+      ),
+    );
+  }
+}
+
+class _WorkbenchDetailEmpty extends StatelessWidget {
+  const _WorkbenchDetailEmpty();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Container(
+        key: const ValueKey('workbench-detail-empty'),
+        constraints: const BoxConstraints(maxWidth: 300),
+        padding: const EdgeInsets.all(AppSpacing.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.article_outlined,
+              size: 28,
+              color: AppColors.iconMuted,
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            // No selection cannot be acted on from here, and the empty library
+            // list on the left already offers the two real entries; this pane
+            // only states what will appear here.
+            const Text(
+              '暂无可预览的录音',
+              textAlign: TextAlign.center,
+              style: AppType.sectionTitle,
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              '用「开始录音」录制，或在「设备端」下载后，会在这里预览。',
+              textAlign: TextAlign.center,
+              style: AppType.secondary.copyWith(color: AppColors.textMuted),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

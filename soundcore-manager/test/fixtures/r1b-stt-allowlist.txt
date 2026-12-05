@@ -1,0 +1,2 @@
+lib/state/legacy_stt_provider.dart
+lib/state/recording.dart

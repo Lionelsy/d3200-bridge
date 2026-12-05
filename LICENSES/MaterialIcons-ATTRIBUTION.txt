@@ -1,0 +1,17 @@
+Material Icons — attribution (CC BY 4.0)
+========================================
+
+Work: Material Icons (the Material Design icon font and icon set shipped with
+the Flutter SDK).
+Author / rights holder: Google.
+Source: Flutter SDK 3.50.0, `$FLUTTER_ROOT/bin/cache/artifacts/material_fonts/`
+(the exact local copy used for this repository's audit).
+License: Creative Commons Attribution 4.0 International (CC BY 4.0).
+License text: LICENSES/MaterialIcons-LICENSE.txt.
+License URL: https://creativecommons.org/licenses/by/4.0/
+Changes: none. The icon glyphs are not modified; the app uses the font through
+Flutter's standard `Icons` API.
+
+This attribution is repeated in NOTICE ("Material Icons 署名") and in
+THIRD-PARTY.md section 2. It is provided so that redistributions of the app
+retain the attribution required by CC BY 4.0.

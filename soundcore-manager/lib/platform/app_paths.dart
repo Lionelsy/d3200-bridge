@@ -1,0 +1,188 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+/// Single owner of the app's on-disk locations.
+///
+/// Before this class every store/service resolved its own directory with a
+/// local `catch (_) => Directory.systemTemp` fallback. Under `flutter test`
+/// path_provider has no plugin, so all of them collapsed onto one shared
+/// `systemTemp/AnkerRecorder` tree: parallel test files appended to, and
+/// deleted, each other's exports, settings and file keys (D13).
+///
+/// Production layout is unchanged and deliberately split by base directory:
+///  * Documents/AnkerRecorder: settings, bound device, transcripts, exports;
+///  * Support/AnkerRecorder: realtime file keys (must stay in Support, not
+///    Documents, or an upgrade cannot find keys written by earlier builds);
+///  * Temp/AnkerRecorder: share sidecars. `getTemporaryDirectory()` is the
+///    same TMPDIR that `Directory.systemTemp` resolves for the app, so this
+///    keeps the old location without hardcoding a non-sandboxed path.
+///
+/// Resolution order (highest first):
+///  1. file-level overrides such as `AppSettingsStore.debugFileOverride`
+///     (checked by the caller before calling into this class);
+///  2. [debugRootOverride] — an explicit test root, covers every base;
+///  3. a successful path_provider lookup, including a mocked one;
+///  4. [debugFallbackRoot] — only when path_provider throws, so tests keep
+///     their own mocked directories;
+///  5. under `FLUTTER_TEST`, a cached unique `anker_test_unconfigured_*` root
+///     instead of the shared `systemTemp/AnkerRecorder`;
+///  6. the real app's `Directory.systemTemp` (path_provider failure only).
+class AppPaths {
+  AppPaths._();
+
+  /// App-owned folder name under every base directory.
+  static const String appDirName = 'AnkerRecorder';
+
+  static const String _exportsDirName = 'exports';
+  static const String _shareDirName = 'share';
+
+  /// Explicit per-test root. Set by `installAppTestRoot()` from
+  /// `test/support/app_test_root.dart`. Null in production.
+  ///
+  /// It wins over path_provider for every base directory, so a test that both
+  /// installs a root and mocks path_provider still writes under this root.
+  @visibleForTesting
+  static Directory? debugRootOverride;
+
+  /// Per-test-file fallback root, set by `test/flutter_test_config.dart`.
+  /// Used only when path_provider throws; never overrides a mocked provider.
+  @visibleForTesting
+  static Directory? debugFallbackRoot;
+
+  /// Cached fallback for a `flutter test` process that configured nothing.
+  /// Never points at the shared `systemTemp/AnkerRecorder` tree.
+  static Future<Directory>? _unconfiguredTestRoot;
+
+  static bool get isFlutterTest =>
+      Platform.environment['FLUTTER_TEST'] == 'true';
+
+  // ── Base directories ────────────────────────────────────────────────
+
+  /// The platform Documents directory (no app folder appended).
+  static Future<Directory> documentsDirectory() =>
+      _baseDirectory(_Base.documents);
+
+  /// The platform Application Support directory (no app folder appended).
+  static Future<Directory> supportDirectory() => _baseDirectory(_Base.support);
+
+  /// The platform temporary directory (no app folder appended).
+  static Future<Directory> temporaryDirectory() => _baseDirectory(_Base.temp);
+
+  /// `<documents>/AnkerRecorder`, not created.
+  static Future<Directory> appDocumentsDirectory() async =>
+      Directory(p.join((await documentsDirectory()).path, appDirName));
+
+  /// `<support>/AnkerRecorder`, not created.
+  static Future<Directory> appSupportDirectory() async =>
+      Directory(p.join((await supportDirectory()).path, appDirName));
+
+  /// `<temp>/AnkerRecorder`, not created.
+  static Future<Directory> appTemporaryDirectory() async =>
+      Directory(p.join((await temporaryDirectory()).path, appDirName));
+
+  // ── Files ───────────────────────────────────────────────────────────
+
+  /// A file directly under `<documents>/AnkerRecorder`.
+  ///
+  /// The app folder is created when it does not exist; the base directory is
+  /// assumed to exist (path_provider creates it).
+  static Future<File> documentsFile(String fileName) async {
+    final dir = await appDocumentsDirectory();
+    await _ensureDirectory(dir);
+    return File(p.join(dir.path, fileName));
+  }
+
+  /// A file directly under `<support>/AnkerRecorder`.
+  static Future<File> supportFile(String fileName) async {
+    final dir = await appSupportDirectory();
+    await _ensureDirectory(dir);
+    return File(p.join(dir.path, fileName));
+  }
+
+  /// A diagnostic log path under `<base>/Library/Logs`.
+  ///
+  /// Inside the App Sandbox `HOME` is the container's `Data` directory, so
+  /// this resolves to the same `Library/Logs` folder the bridge helper uses.
+  /// Tests that install [debugRootOverride] or [debugFallbackRoot] keep their
+  /// logs inside that root. The system-temp path is only the production last
+  /// resort when `HOME` is missing.
+  static String logsPath(String fileName) {
+    final testRoot = debugRootOverride ?? debugFallbackRoot;
+    final home = Platform.environment['HOME'];
+    final base = testRoot?.path ?? ((home == null || home.isEmpty) ? null : home);
+    if (base != null) return p.join(base, 'Library', 'Logs', fileName);
+    return p.join(Directory.systemTemp.path, fileName);
+  }
+
+  // ── Exports ─────────────────────────────────────────────────────────
+
+  /// `<documents>/AnkerRecorder/exports`, never created.
+  ///
+  /// Callers that treat "no directory" as "no local exports" (the local
+  /// library loader) must keep using this variant.
+  static Future<Directory> exportsDirectory() async => Directory(
+    p.join((await documentsDirectory()).path, appDirName, _exportsDirName),
+  );
+
+  /// `<documents>/AnkerRecorder/exports`, created recursively.
+  static Future<Directory> ensureExportsDirectory() async {
+    final dir = await exportsDirectory();
+    await _ensureDirectory(dir);
+    return dir;
+  }
+
+  // ── Share sidecars ──────────────────────────────────────────────────
+
+  /// `<temp>/AnkerRecorder/share`, never created.
+  static Future<Directory> shareDirectory() async => Directory(
+    p.join((await temporaryDirectory()).path, appDirName, _shareDirName),
+  );
+
+  /// `<temp>/AnkerRecorder/share`, created recursively.
+  static Future<Directory> ensureShareDirectory() async {
+    final dir = await shareDirectory();
+    await _ensureDirectory(dir);
+    return dir;
+  }
+
+  // ── Internals ───────────────────────────────────────────────────────
+
+  static Future<Directory> _baseDirectory(_Base base) async {
+    final override = debugRootOverride;
+    if (override != null) return override;
+    try {
+      return await base.resolve();
+    } catch (error) {
+      final fallback = debugFallbackRoot;
+      if (fallback != null) return fallback;
+      if (isFlutterTest) {
+        return _unconfiguredTestRoot ??= Directory.systemTemp.createTemp(
+          'anker_test_unconfigured_',
+        );
+      }
+      // Production-only last resort: path_provider failed (e.g. a plugin
+      // registration problem). Keep the historical system temp location.
+      debugPrint('[AppPaths] ${base.name} unavailable ($error); using temp');
+      return Directory.systemTemp;
+    }
+  }
+
+  static Future<void> _ensureDirectory(Directory dir) async {
+    if (!await dir.exists()) await dir.create(recursive: true);
+  }
+}
+
+enum _Base {
+  documents,
+  support,
+  temp;
+
+  Future<Directory> resolve() => switch (this) {
+    _Base.documents => getApplicationDocumentsDirectory(),
+    _Base.support => getApplicationSupportDirectory(),
+    _Base.temp => getTemporaryDirectory(),
+  };
+}

@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Offline acceptance gate for the no-hardware period.
+#
+# Runs the checks that can decide code correctness without the D3200, a real
+# audio device, or any GUI: Dart analyze/tests, a debug macOS build, native
+# RunnerTests, a standalone bridge compile + marker check, and an assertion
+# that the debug app embeds that same helper surface (the Flutter build step
+# does not re-embed Contents/Resources/pcm2blackhole).
+#
+# It never installs anything, never uses sudo, never touches
+# /Library/Audio/Plug-Ins/HAL, and never starts the helper or ffmpeg.
+#
+# Usage:
+#   ./packaging/verify-offline.sh
+#
+# Exit 0 only when every stage passed.
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP="$ROOT/soundcore-manager"
+BRIDGE="$ROOT/bridge"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/soundcore-offline-verify.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+stage() {
+  printf '\n==> %s\n' "$1"
+}
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || {
+    echo "missing required command: $1" >&2
+    exit 1
+  }
+}
+
+need flutter
+need xcodebuild
+need swiftc
+need strings
+need file
+need lipo
+need codesign
+
+stage "license and notice files"
+bash "$ROOT/packaging/verify-license.sh"
+
+stage "flutter analyze"
+(cd "$APP" && flutter analyze)
+
+stage "full flutter test"
+# D13 gate: a fresh TMPDIR makes any shared systemTemp/AnkerRecorder write
+# visible. Default concurrency on purpose: lowering it would hide the very
+# cross-file races this gate exists to catch. Every test file must isolate
+# itself (test/flutter_test_config.dart + explicit test roots).
+D13_TMP="$WORK/d13-tmp"
+mkdir -p "$D13_TMP"
+d13_test_status=0
+(cd "$APP" && TMPDIR="$D13_TMP" flutter test) || d13_test_status=$?
+if [[ -e "$D13_TMP/AnkerRecorder" ]]; then
+  echo "D13 gate failed: flutter test wrote to the shared temp root" >&2
+  find "$D13_TMP/AnkerRecorder" -maxdepth 3 >&2 || true
+  exit 1
+fi
+if [[ "$d13_test_status" -ne 0 ]]; then
+  exit "$d13_test_status"
+fi
+
+stage "P3 profile-write HOME isolation"
+# BridgeService resolves its profile file from `$HOME`, which TMPDIR cannot
+# redirect. Run the two P3 files under a throwaway HOME and assert the real
+# layout was never created there. The override is installed by
+# test/flutter_test_config.dart; this is the end-to-end proof, not the seam's
+# unit test. PUB_CACHE must be resolved before HOME is replaced.
+D13_HOME="$WORK/d13-home"
+mkdir -p "$D13_HOME"
+REAL_PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}"
+(
+  cd "$APP"
+  HOME="$D13_HOME" PUB_CACHE="$REAL_PUB_CACHE" \
+    flutter test \
+      test/bridge_service_profile_path_test.dart \
+      test/startup_timeline_wiring_test.dart
+)
+if [[ -e "$D13_HOME/Library/Application Support/AnkerRecorder/audio_profile.json" ]]; then
+  echo "P3 gate failed: profile write reached the throwaway HOME" >&2
+  find "$D13_HOME" -maxdepth 6 >&2 || true
+  exit 1
+fi
+
+stage "flutter build macos --debug"
+# Deliberately before native RunnerTests: macos/Pods is gitignored, and
+# Flutter's macOS build is what runs `pod install`. A fresh checkout (or a
+# cleaned Pods directory) has no Pods/Manifest.lock, and xcodebuild test then
+# aborts in the "[CP] Check Pods Manifest.lock" phase with "The sandbox is not
+# in sync with the Podfile.lock" before a single test runs.
+(cd "$APP" && flutter build macos --debug)
+
+stage "native RunnerTests"
+(cd "$APP" && xcodebuild test -quiet \
+  -workspace macos/Runner.xcworkspace \
+  -scheme Runner \
+  -configuration Debug \
+  -destination 'platform=macOS' \
+  -only-testing:RunnerTests)
+
+stage "standalone bridge compile"
+(
+  cd "$BRIDGE"
+  swiftc -swift-version 5 -o "$WORK/pcm2blackhole" \
+    main.swift AudioProcessor.swift DriftResampler.swift \
+    -framework AVFoundation -framework CoreAudio
+)
+
+stage "bridge markers"
+if ! strings -a "$WORK/pcm2blackhole" | grep -F -- '--parent-pid' >/dev/null; then
+  echo "bridge binary is missing the --parent-pid marker" >&2
+  exit 1
+fi
+if ! strings -a "$WORK/pcm2blackhole" | grep -F -- 'engine restart succeeded' >/dev/null; then
+  echo "bridge binary is missing the 'engine restart succeeded' recovery log" >&2
+  exit 1
+fi
+
+stage "embedded debug helper"
+DEBUG_APP="$APP/build/macos/Build/Products/Debug/D3200 Bridge.app"
+bash "$ROOT/packaging/check-embedded-helper.sh" "$DEBUG_APP" "$WORK/pcm2blackhole"
+
+stage "temporary benchmark leftovers"
+if (cd "$ROOT" && git status --short) | grep -E 'perf_probe|r16bench' >/dev/null; then
+  echo "temporary benchmark files are still present:" >&2
+  (cd "$ROOT" && git status --short) | grep -E 'perf_probe|r16bench' >&2
+  exit 1
+fi
+
+printf '\nRESULT: OFFLINE VERIFY PASSED\n'

@@ -1,0 +1,74 @@
+MIT License
+
+Copyright (c) 2026 Lionelsy
+Portions Copyright (c) 2026 Rocky Shi (soundcore-manager upstream, MIT)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+License scope
+
+D3200 Bridge — for soundcore Work (the Bluetooth device). The MIT grant above
+applies to the project's own code and documentation:
+
+- bridge/ — the Swift PCM bridge (pcm2blackhole).
+- packaging/ — the driver and installer build, uninstall and verification
+  scripts.
+- Repository documentation and notices: README.md, README.en.md, INSTALL.md,
+  INSTALL.en.md, DEPLOYMENT.md, CONTRIBUTING.md, SECURITY.md,
+  CODE_OF_CONDUCT.md, CHANGELOG.md, NOTICE, THIRD-PARTY.md, docs/, the issue,
+  pull-request and Dependabot configuration under .github/, and the locally
+  written blackhole-src/README.md (it is not the upstream BlackHole README).
+- Local modifications and original additions under soundcore-manager/.
+
+Other material in this repository is governed by the following terms:
+
+- soundcore-manager/ upstream code: MIT License, Copyright (c) 2026 Rocky Shi.
+  The upstream text is preserved byte for byte in soundcore-manager/LICENSE
+  and vendored in LICENSES/MIT-Soundcore-Manager.txt. Local modifications and
+  additions are declared in soundcore-manager/LICENSE.local (MIT, Copyright
+  (c) 2026 Lionelsy).
+- blackhole-src/ driver sources: the buildable driver source set — the C
+  sources and plist in BlackHole/, the BlackHole.xcodeproj project with its
+  workspace and scheme, BlackHoleTests/, and the install and uninstall scripts
+  under Installer/ and Uninstaller/ — is a modified version of BlackHole 0.7.1
+  and is licensed under GPL-3.0-only. The full text is in LICENSES/GPL-3.0.txt;
+  the modification notice is blackhole-src/NOTICE and the file header in
+  blackhole-src/BlackHole/BlackHole.c.
+- Third-party components remain under their own licenses, as listed in
+  THIRD-PARTY.md and LICENSES/ (for example libopus under BSD-3-Clause,
+  Material Icons under CC BY 4.0, and FlutterBluePlus 2.3.10 under the
+  non-OSI FlutterBluePlus License 1.5).
+- Unmodified upstream documentation and brand assets retained under
+  blackhole-src/ (CHANGELOG.md, VERSION, Images/, Installer/*.html,
+  BlackHole.icns): this is Existential Audio material, it is not relicensed
+  by this project, and it remains subject to blackhole-src/LICENSE.
+  blackhole-src/README.md is a local rewrite that documents this project's
+  modifications; it is covered by the MIT grant above, while the upstream
+  attribution it repeats remains with Existential Audio Inc.
+- Anker / soundcore product images, the app icon, the driver icon and the
+  other images in this repository: copyright and trademark rights remain with
+  their respective owners. They are included to depict the device this project
+  works with, and they are not covered by the MIT or GPL-3.0-only grants
+  above.
+
+This file grants no trademark rights and no rights to third-party
+documentation or artwork. See NOTICE and THIRD-PARTY.md for the item-by-item
+list.

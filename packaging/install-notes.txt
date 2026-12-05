@@ -1,0 +1,181 @@
+D3200 Bridge（soundcore Work）— 精简安装说明
+
+注意：仓库首发只发布源码，没有公开的预构建安装包。本说明由构建脚本复制到
+dist/，只描述「已经拿到本目录 pkg」之后的安装流程；dist/ 里上一代产品名
+留下的旧文件不是发布包。如果本目录缺少 D3200Bridge-Installer.pkg，说明这
+是不完整的旧构建，不要安装；请按仓库 INSTALL.md 重新构建。
+
+一键安装本身只需要：
+  D3200Bridge-Installer.pkg   一键安装：D3200Mic.driver + D3200 Bridge.app
+
+但 SHA256SUMS 覆盖以下随包文件，只有整目录一起拷贝才能通过完整校验：
+  D3200Bridge-Installer.pkg
+  D3200Mic-Driver.pkg        只安装/修复驱动时使用
+  安装说明.txt               本文件
+  uninstall.sh               卸载脚本
+  build-manifest.txt         构建指纹（若存在）
+  SHA256SUMS                 上述文件的 SHA-256 校验值
+
+只拷其中一部分文件时，shasum -a 256 -c SHA256SUMS 会因为缺文件而 FAIL；
+此时只能用 shasum -a 256 -c --ignore-missing SHA256SUMS，它只证明拷来的
+文件没有损坏，不再证明这份 dist 完整。SHA256SUMS 不包含它自己和目录。
+
+App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.pkg 只是单独
+修复/重装驱动时使用。
+
+一、系统要求
+  - macOS 12 或更高
+  - Intel / Apple Silicon 均可（安装包为 universal）
+  - 目标机器不需要 Xcode、Flutter 或任何开发环境
+  - 安装和管理员操作需要管理员密码
+
+二、安装前
+  1. 退出正在运行的「D3200 Bridge」：
+       osascript -e 'quit app "D3200 Bridge"' 2>/dev/null || true
+     再确认没有残留进程：
+       pgrep -fl 'D3200 Bridge|pcm2blackhole' || true
+
+  2. 在本目录校验安装包：
+       cd "/path/to/dist"
+       shasum -a 256 -c SHA256SUMS
+     每一行都应是 OK；任何 FAIL 都不要继续安装。
+
+  3. App 与驱动是 ad-hoc 签名，安装包（pkg）未签名、未公证（没有 Developer
+     ID）；首次打开可能被 Gatekeeper 拦截，右键 → 打开即可。较新的 macOS
+     若右键菜单没有「打开」，到「隐私与安全性」点「仍要打开」再双击 pkg。
+
+三、安装
+  方式 A：双击
+    1. 双击「D3200Bridge-Installer.pkg」。
+    2. 如果 Gatekeeper 拦截：右键点击 pkg → 打开 → 再点“打开”。
+    3. 输入管理员密码。
+
+  方式 B：终端
+       cd "/path/to/dist"
+       sudo installer -pkg "D3200Bridge-Installer.pkg" -target /
+
+  安装包会：
+    - 把 D3200Mic.driver 安装到
+      /Library/Audio/Plug-Ins/HAL/D3200Mic.driver
+    - 按「文件名 + bundle ID」清理历史遗留驱动（如果存在）：
+        soundcoreWork.driver / com.soundcore.work.driver
+        AnkerMic.driver      / com.anker.ankermic.driver
+      只删除 ID 精确匹配的 bundle；ID 不符、symlink 或不可读时安装中止，
+      不会误删别的驱动。不删 BlackHole2ch.driver。
+    - 重载 CoreAudio（killall coreaudiod）
+    - 把「D3200 Bridge.app」安装到 /Applications
+
+  安装过程中系统音频会短暂中断，这是正常的。覆盖安装后首次启动 helper
+  可能要等 coreaudiod 重新初始化驱动，通常几十秒内会 ready。
+
+四、安装后
+  1. 确认驱动存在且 bundle ID 正确：
+       ls -ld /Library/Audio/Plug-Ins/HAL/D3200Mic.driver
+       /usr/bin/plutil -extract CFBundleIdentifier raw -o - \
+         /Library/Audio/Plug-Ins/HAL/D3200Mic.driver/Contents/Info.plist
+     应输出 io.github.lionelsy.d3200mic.driver。
+       codesign --verify --deep --strict \
+         /Library/Audio/Plug-Ins/HAL/D3200Mic.driver
+
+  2. 确认系统能看到设备：
+       system_profiler SPAudioDataType | grep -A 12 -B 2 'soundcore Work'
+     系统设置 → 声音 → 输入里应出现 soundcore Work（这是虚拟麦克风；蓝牙
+     设置里的 soundcore Work 是录音豆本身，两者同名但不是同一个东西）。
+     如果没有：按顺序试 sudo killall coreaudiod、重装一键包、注销并重新
+     登录。不要创建聚合设备。
+
+  3. 打开 App：
+       open "/Applications/D3200 Bridge.app"
+     首次启动按系统提示允许：
+       - 蓝牙
+       - 麦克风
+     如果之前拒绝过，去：
+       系统设置 → 隐私与安全性 → 蓝牙 / 麦克风
+     重新勾选「D3200 Bridge」。
+
+  4. 看桥接日志：
+       tail -n 120 \
+         ~/Library/Containers/io.github.lionelsy.d3200bridge/Data/Library/Logs/soundcore-bridge.log
+     正常应出现：
+       [Bridge] helper args parent-pid=<pid>
+       [Bridge] connected to 127.0.0.1:17890
+       pcm2blackhole ready: soundcore Work ...
+     没有 parent-pid 行 = 还在跑旧 App；没有 connected/ready =
+     helper 或驱动没有就绪。
+
+  5. 从旧预览版迁移（仅当你以前装过别的 bundle ID）：
+     沙箱容器不会随 bundle ID 改名自动迁移。新版本使用
+     ~/Library/Containers/io.github.lionelsy.d3200bridge；旧容器目录名
+     等于旧 bundle ID，可在 ~/Library/Containers/ 里按修改时间找到。
+     需要保留旧录音/设置时，先退出 App，再手动把旧容器里的
+     Data/Library/Application Support 与录音目录拷到新容器对应位置。
+     不迁移也可以：新版本会从空库开始，不会读取旧容器。
+
+五、Typeless / 使用
+  1. 连接录音豆（BLE 名称仍是 soundcore Work）。
+  2. 菜单栏波形图标 → 开始快捷录音。
+  3. Typeless 麦克风必须选：
+       Auto-detect (soundcore Work)
+     或直接选：
+       soundcore Work
+     不要选 BlackHole2ch；也不要选录音豆的蓝牙输入（如果系统列出了它）。
+  4. 系统设置 → 声音 → 输入选 soundcore Work。
+  5. 说话时输入电平应跳动；桥接会自动启动，不需要终端或脚本。
+
+  App 以菜单栏模式运行，Dock 里没有图标。点菜单栏图标可以：
+    - 显示主窗口
+    - 开始 / 暂停 / 继续 / 结束录音
+    - 切换声场模式：远端 / 衣领 / 贴嘴
+    - 退出
+
+  设置 → 录音保留 → 用完删除设备录音（默认开）：只删除 App 自己开始并
+  正常结束的实时录音；设备按键录音、暂停、断连等无法确认归属的 take
+  不会被自动删除。
+
+六、卸载
+  1. 先退出 App：
+       osascript -e 'quit app "D3200 Bridge"' 2>/dev/null || true
+
+  2. 在本目录执行（脚本即 dist/uninstall.sh）：
+       cd "/path/to/dist"
+       sudo ./uninstall.sh
+     如果还要清理两个历史遗留驱动：
+       sudo ./uninstall.sh --legacy
+
+  3. 卸载脚本只删除 HAL 里 ID 匹配的 D3200Mic.driver，不会删除
+     BlackHole2ch.driver，也不会删除 App。需要卸载 App 时，到 Finder
+     把「D3200 Bridge.app」拖进废纸篓；旧名 App 也一并拖进废纸篓。
+     不要用 rm -rf：它会永久删除，无法从废纸篓恢复。
+
+  4. 完全移除（可选）：
+     - 到「系统设置 → 通用 → 登录项」移除 D3200 Bridge；
+     - 删除容器（内含本地录音、日志、设置与可能保存的 ASR 密钥）：
+         ~/Library/Containers/io.github.lionelsy.d3200bridge
+       删除前先确认没有要保留的录音；
+     - 如需要，清理安装收据：
+         sudo pkgutil --forget io.github.lionelsy.d3200mic.driver
+         sudo pkgutil --forget io.github.lionelsy.d3200bridge
+         sudo pkgutil --forget com.soundcore.work.driver   # 仅旧版
+         sudo pkgutil --forget com.anker.ankermic.driver   # 仅旧版
+
+七、说明与 GPL 对应源码
+  - 虚拟声卡驱动是基于 BlackHole 0.7.1 源码构建的 GPL-3.0-only 修改版。
+    驱动 bundle 内同时携带 GPL 全文 Contents/Resources/LICENSE 与修改声明
+    Contents/Resources/NOTICE。
+  - 驱动二进制的 Corresponding Source 是本仓库的 blackhole-src/ 源码、
+    packaging/build-driver.sh、packaging/driver-scripts/preinstall 与
+    postinstall。源码分发时这些文件就是对应源码；分发驱动二进制时，发布者
+    必须在同一渠道提供它们，或提供 GPLv3 §6 允许的书面 offer，并在 Release
+    notes 指向固定 tag。
+  - 仓库地址（发布后）：https://github.com/lionelsy/d3200-bridge
+    （首次公开发布将打 tag v1.1.5，以实际发布 tag 为准）。
+  - 本项目是非官方第三方客户端，与 Anker/飞书没有关联，也未获其背书。
+  - 录音豆固件升级后协议可能变化。
+  - 音频链路固定为 48 kHz / PCM16 / 单声道；不要创建聚合设备。
+  - 许可：根 LICENSE 为 MIT（自有代码与文档）；soundcore-manager/ 上游
+    保持 MIT（Copyright (c) 2026 Rocky Shi）；blackhole-src/ 中可构建驱动的
+    代码与构建文件为 GPL-3.0-only 修改版，上游文档与品牌素材不重新许可；
+    FlutterBluePlus 2.3.10 为非 OSI 自定义许可
+    （个人/非营利/教育免费，营利使用需商业许可）。详见仓库根 LICENSE、
+    NOTICE、THIRD-PARTY.md 与 LICENSES/。
+  - 以上是事实与许可范围说明，不构成法律意见；对外分发前建议咨询律师。

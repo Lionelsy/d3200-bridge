@@ -1,0 +1,38 @@
+// The production bridge-health listener used to be untested: deleting it from
+// main.dart left every test green because tests injected health directly.
+// These tests exercise the wiring helper and pin its use in main.dart.
+
+import 'dart:io';
+
+import 'package:anker_recorder/platform/bridge_health.dart';
+import 'package:anker_recorder/platform/bridge_health_wiring.dart';
+import 'package:anker_recorder/state/recorder_controller.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('wireBridgeHealth pushes the current value and follows changes', () {
+    final controller = RecorderController(loadPersistedState: false);
+    addTearDown(controller.dispose);
+    final health = ValueNotifier<BridgeHealth>(const BridgeHealth.starting());
+    addTearDown(health.dispose);
+
+    wireBridgeHealth(health, controller);
+    expect(controller.bridgeHealth.state, BridgeState.starting);
+
+    health.value = const BridgeHealth.ready(detail: '回读正常');
+    expect(controller.bridgeHealth.state, BridgeState.ready);
+    expect(controller.bridgeHealth.detail, '回读正常');
+
+    health.value = const BridgeHealth.failed(detail: '未找到虚拟声卡 soundcore Work');
+    expect(controller.bridgeHealth.isFailed, isTrue);
+  });
+
+  test('main.dart keeps the production wiring call', () {
+    final main = File('lib/main.dart').readAsStringSync();
+    expect(main, contains('wireBridgeHealth(bridge.health, controller)'));
+    expect(main, isNot(contains('bridge.health.addListener')));
+  });
+}

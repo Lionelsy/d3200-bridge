@@ -1,0 +1,278 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show AppExitResponse;
+
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:provider/provider.dart';
+
+import 'audio/audio_profile.dart';
+import 'platform/app_shutdown.dart';
+import 'platform/asr_service.dart';
+import 'platform/bridge_health_wiring.dart';
+import 'platform/bridge_service.dart';
+import 'platform/library_search_focus.dart';
+import 'platform/menu_bar_presenter.dart';
+import 'platform/startup_timeline.dart';
+import 'state/menu_bar_snapshot.dart';
+import 'state/recorder_controller.dart';
+import 'state/transcript_store.dart';
+import 'theme/app_theme.dart';
+import 'ui/shell.dart';
+
+/// Held at top level so listeners are not garbage collected. The native
+/// `applicationShouldTerminate` hook is the primary path; this is a second
+/// line of defence if that hook is ever bypassed.
+final List<AppLifecycleListener> _exitListeners = [];
+
+/// Top-level reference: a local would let the presenter be garbage collected
+/// and silently stop the menu-bar snapshots. It is intentionally never read.
+// ignore: unused_element
+MenuBarPresenter? _menuBarPresenter;
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // `dart.main` is the first mark after the binding exists; every other Dart
+  // segment is measured from here. The native status item was installed before
+  // this isolate started, so its query can legitimately be negative.
+  final startup = StartupTimeline(
+    sink: BridgeService.instance.logStartup,
+  )..mark('dart.main', src: 'dart');
+  // Asks the native `soundcore/startup` channel for `statusItemAgoMs`.
+  // Non-blocking: a missing handler leaves native.statusItem absent and must
+  // never delay BLE setup or runApp.
+  unawaited(queryNativeStartup(startup));
+  if (defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.macOS) {
+    try {
+      // Must be set before RecorderController creates BleService. This lets
+      // Core Bluetooth restore active connections after background eviction.
+      await FlutterBluePlus.setOptions(restoreState: true);
+      // The plugin's per-notification logs are very noisy at debug level and
+      // slow down the BLE event path; keep warnings and errors only.
+      await FlutterBluePlus.setLogLevel(LogLevel.warning);
+    } catch (error) {
+      debugPrint('[BLE] State restoration setup failed: $error');
+    }
+  }
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.dark,
+      statusBarBrightness: Brightness.light,
+      systemNavigationBarColor: AppColors.bg,
+      systemNavigationBarIconBrightness: Brightness.dark,
+    ),
+  );
+  // Measure the unawaited transcript load without making it a startup
+  // dependency: the sink only records a timeline mark in memory.
+  TranscriptStore.loadTimingSink = startup.markTranscripts;
+  final controller = RecorderController();
+  final shutdown = AppShutdownCoordinator(
+    target: RecorderShutdownTarget(
+      isRecordingOrPaused: () => controller.shutdownMayNeedStop,
+      stopRecord: controller.stopRecord,
+      // Shutdown must be able to leave BLE even if the stop handshake raced:
+      // `disconnect()` itself refuses while a take is still open.
+      disconnect: controller.forceDisconnect,
+      stopScan: controller.stopScan,
+      enterConnectingPhase: () => controller.phase = AppPhase.connecting,
+      isConnected: () => controller.connected,
+      changes: controller,
+      autoDeleteEnabled: () => controller.autoDeleteDeviceRecordings,
+      // Direct field write (memory only): the public setter clears pending
+      // device-delete ids and persists settings, which must not happen here.
+      setAutoDeleteEnabled: (enabled) =>
+          controller.autoDeleteDeviceRecordings = enabled,
+      log: debugPrint,
+    ),
+    stopBridge: () => BridgeService.instance.stop(),
+    stopAsr: () => AsrService.instance.stop(),
+    log: debugPrint,
+  );
+  _registerMenuBarChannel(controller, shutdown);
+  if (defaultTargetPlatform == TargetPlatform.macOS) {
+    _menuBarPresenter = MenuBarPresenter(
+      source: controller,
+      snapshot: () => MenuBarSnapshot.fromController(controller),
+      sink: (json) => pushMenuBarSnapshot(json, startup),
+    )..start();
+  }
+  final bridge = BridgeService.instance;
+  // Attach before start: the first helper stderr lines are the bridge.*
+  // segments, and the attempt counter starts at spawn 1.
+  BridgeService.instance.attachStartupTimeline(startup);
+  bridge.start();
+  // Push the current state, then keep following the helper: failure lines
+  // (missing driver, engine start, exit) must reach the settings page and the
+  // menu bar without a restart. `start()` cannot emit a newer value between
+  // these two lines — spawn runs asynchronously, and the synchronous
+  // 「helper not bundled」 failure is already captured by the push below.
+  wireBridgeHealth(bridge.health, controller);
+  // Headless test hook: lets packaging tests start the device recording the
+  // same way the menu bar item does.
+  if (Platform.environment['SOUNDCORE_AUTORECORD'] == '1') {
+    unawaited(controller.requestRecordingFromShortcut());
+  }
+  runApp(SoundcoreManagerApp(controller: controller));
+  // The frame callback is registered only after runApp; a silent start may
+  // never produce a frame, in which case the summary reports absent.
+  markFirstFrameOnNextFrame(startup);
+  _exitListeners.add(
+    AppLifecycleListener(
+      onExitRequested: () async {
+        await shutdown.handleShutdownCall();
+        return AppExitResponse.exit;
+      },
+    ),
+  );
+}
+
+/// Pushes one menu-bar snapshot to the native status item.
+///
+/// Public because `main()` wires the presenter to it. `dart.firstSnapshot` is
+/// marked only after the channel call succeeds; a failed first attempt leaves
+/// it absent until a retry delivers.
+Future<void> pushMenuBarSnapshot(
+  Map<String, Object?> json,
+  StartupTimeline timeline,
+) async {
+  await const MethodChannel(
+    'soundcore/menubar',
+  ).invokeMethod<void>('updateSnapshot', json);
+  timeline.mark('dart.firstSnapshot', src: 'dart');
+}
+
+/// Routes a `soundcore/menubar` call. The shutdown branch must *return* the
+/// cleanup future: the platform channel only replies to the native side after
+/// the handler's future completes.
+@visibleForTesting
+Future<dynamic> Function(MethodCall call) buildMenuBarCallHandler({
+  required Future<void> Function() startRecording,
+  required Future<void> Function() pauseRecording,
+  required Future<void> Function() stopRecording,
+  required void Function(AudioProfile profile) setAudioProfile,
+  required AppShutdownCoordinator shutdown,
+  Future<void> Function()? resumeRecording,
+  Future<void> Function()? disconnectDevice,
+  Future<void> Function(String id)? connectDevice,
+  Future<void> Function()? connectBoundDevice,
+  Future<void> Function()? startScan,
+  Future<void> Function()? stopScan,
+  Future<void> Function()? bindDevice,
+  Future<void> Function()? unbindDevice,
+  VoidCallback? focusLibrarySearch,
+}) {
+  return (call) {
+    if (call.method == AppShutdownCoordinator.shutdownMethod) {
+      return handleMenuBarShutdownCall(call, shutdown.handleShutdownCall);
+    }
+    return switch (call.method) {
+      'startRecording' => startRecording(),
+      'pauseRecording' => pauseRecording(),
+      'stopRecording' => stopRecording(),
+      'setAudioProfile' => Future<void>.sync(
+        () => setAudioProfile(AudioProfile.parse(call.arguments as String?)),
+      ),
+      'resumeRecording' => resumeRecording?.call() ?? Future<void>.value(),
+      'disconnectDevice' => disconnectDevice?.call() ?? Future<void>.value(),
+      'connectDevice' => _invokeConnectDevice(connectDevice, call.arguments),
+      'connectBoundDevice' =>
+        connectBoundDevice?.call() ?? Future<void>.value(),
+      'startScan' => startScan?.call() ?? Future<void>.value(),
+      'stopScan' => stopScan?.call() ?? Future<void>.value(),
+      'bindDevice' => bindDevice?.call() ?? Future<void>.value(),
+      'unbindDevice' => unbindDevice?.call() ?? Future<void>.value(),
+      'focusLibrarySearch' => Future<void>.sync(
+        () => focusLibrarySearch?.call(),
+      ),
+      _ => Future<void>.value(),
+    };
+  };
+}
+
+/// `connectDevice` carries a device id; anything else is a no-op so a
+/// malformed native call can never reach the controller.
+Future<void> _invokeConnectDevice(
+  Future<void> Function(String id)? connectDevice,
+  Object? arguments,
+) {
+  final id = arguments;
+  if (id is! String) return Future<void>.value();
+  return connectDevice?.call(id) ?? Future<void>.value();
+}
+
+/// Handles the native pre-termination request.
+///
+/// Returns the cleanup future itself (not `true`): replying early would let
+/// the process die before the recorder stops. `shutdown()` always resolves to
+/// `true`, so the channel reply is `true` even when cleanup failed.
+Future<dynamic> handleMenuBarShutdownCall(
+  MethodCall call,
+  Future<bool> Function() shutdown,
+) {
+  if (call.method != AppShutdownCoordinator.shutdownMethod) {
+    throw MissingPluginException('${call.method} is not a shutdown call');
+  }
+  return shutdown();
+}
+
+/// Menu bar commands from the native NSStatusItem.
+void _registerMenuBarChannel(
+  RecorderController controller,
+  AppShutdownCoordinator shutdown,
+) {
+  if (defaultTargetPlatform != TargetPlatform.macOS) return;
+  const channel = MethodChannel('soundcore/menubar');
+  channel.setMethodCallHandler(
+    buildMenuBarCallHandler(
+      startRecording: controller.requestRecordingFromShortcut,
+      pauseRecording: controller.pauseRecord,
+      stopRecording: controller.stopRecord,
+      setAudioProfile: controller.setAudioProfile,
+      resumeRecording: controller.resumeRecord,
+      disconnectDevice: controller.disconnectDevice,
+      connectDevice: controller.connectDeviceById,
+      connectBoundDevice: controller.connectBoundDevice,
+      // A menu scan is an explicit "try now": clear the reconnect ladder first,
+      // otherwise a failure keeps waiting out the step reached while the device
+      // was away (up to 5 min). The automatic timer callback does not come
+      // through here.
+      startScan: () {
+        controller.resetScanBackoff();
+        return controller.startScan();
+      },
+      stopScan: controller.stopScan,
+      bindDevice: controller.bindDevice,
+      unbindDevice: controller.unbindDevice,
+      focusLibrarySearch: LibrarySearchFocus.request,
+      shutdown: shutdown,
+    ),
+  );
+}
+
+class SoundcoreManagerApp extends StatelessWidget {
+  const SoundcoreManagerApp({super.key, this.controller});
+
+  final RecorderController? controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = MaterialApp(
+      title: 'D3200 Bridge',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light,
+      home: const AppShell(),
+    );
+    final controller = this.controller;
+    if (controller != null) {
+      return ChangeNotifierProvider.value(value: controller, child: app);
+    }
+    return ChangeNotifierProvider(
+      create: (_) => RecorderController(),
+      child: app,
+    );
+  }
+}

@@ -1,0 +1,11 @@
+# 非官方项目：与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助或背书关系。
+#
+# 安全漏洞不要开公开 Issue，请走 GitHub Security Advisories（见 SECURITY.md）。
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞 / Security vulnerability
+    url: https://github.com/lionelsy/d3200-bridge/security/advisories/new
+    about: 私下报告安全问题（GitHub Security Advisories），不要在公开 Issue 中披露细节。
+  - name: 安装说明 / Installation
+    url: https://github.com/lionelsy/d3200-bridge/blob/main/INSTALL.md
+    about: 从源码构建与安装驱动/App 的步骤。

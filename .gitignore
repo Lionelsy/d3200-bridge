@@ -1,0 +1,44 @@
+# macOS / editor / local tooling
+.DS_Store
+**/.DS_Store
+*.swp
+*.tmp
+.claude/
+.zcode/workflow-runs/
+.zcode/workflow-drafts/
+.git-archive/
+
+# Build products and packaging output
+/build-packaging/
+/build-packaging-*/
+# Release artifacts (pkg/app/manifest/checksums/notes) belong to Release assets,
+# not to the source tree.
+/dist/
+/soundcore-manager/build/
+/soundcore-manager/.dart_tool/
+/soundcore-manager/logs/
+/soundcore-manager/.flutter-plugins-dependencies
+/blackhole-src/build/
+
+# Bridge binaries and local test material
+/bridge/pcm2blackhole
+/bridge/mkaggregate
+/bridge/*.wav
+/bridge/*.raw
+/bridge/*.pkg
+/bridge/*.log
+
+# Personal audio samples and large local diagnostics
+/typeless-audio/
+
+# Local credentials and signing material
+.env*
+/secret.txt
+*.p12
+*.mobileprovision
+*.p8
+*.pem
+*.key
+
+# Local work directories (scratch, verification notes, test material)
+/.work/

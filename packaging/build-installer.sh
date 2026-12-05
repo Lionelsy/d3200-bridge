@@ -1,0 +1,765 @@
+#!/bin/bash
+# Builds everything a fresh Mac needs, with no developer tools on the target:
+#
+#   dist/D3200 Bridge.app                   release app (bridge embedded)
+#   dist/D3200Bridge-Installer.pkg          one-click installer (driver + app)
+#   dist/D3200Mic-Driver.pkg                virtual microphone driver only
+#   dist/uninstall.sh                       uninstaller (copy of packaging/uninstall.sh)
+#   dist/安装说明.txt                       end-user notes
+#   dist/build-manifest.txt                 deployment fingerprint; kept only when
+#                                           the self-check and verify-r4
+#                                           --require-deployable both pass
+#   dist/SHA256SUMS                         SHA-256 of the deployable payload;
+#                                           written after the manifest and before
+#                                           the deployable verify
+#
+# This script only builds. It never installs anything and never needs sudo.
+#
+# Default: requires an existing Release app. Pass --build-app to build one
+# first (the only place this script runs Flutter; intended for deployment).
+# Reusing an existing app is only safe when its App.framework carries the
+# helper parent-pid binding; stale apps are refused before anything is packed.
+# The driver bundle comes from dist/r4/D3200Mic.driver (build-driver.sh).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DIST="$ROOT/dist"
+WORK="$ROOT/build-packaging"
+PRODUCT_ENV="$ROOT/packaging/product.env"
+if [ ! -f "$PRODUCT_ENV" ]; then
+  echo "missing required file: $PRODUCT_ENV" >&2
+  exit 1
+fi
+# shellcheck disable=SC1090
+. "$PRODUCT_ENV"
+DEFAULT_APP_SRC="$ROOT/soundcore-manager/build/macos/Build/Products/Release/$APP_NAME"
+# Unset or empty APP_SRC falls back to the default Release app. An explicit
+# APP_SRC may be absolute or relative to the invocation directory; it is
+# normalized below so checks and error messages always show one canonical path.
+APP_SRC="${APP_SRC:-$DEFAULT_APP_SRC}"
+app_dir="$(dirname "$APP_SRC")"
+app_base="$(basename "$APP_SRC")"
+case "$app_dir" in
+  /*) ;;
+  *) app_dir="$PWD/$app_dir" ;;
+esac
+if [ -d "$app_dir" ]; then
+  APP_SRC="$(cd "$app_dir" && pwd)/$app_base"
+else
+  APP_SRC="$app_dir/$app_base"
+fi
+# A normalized APP_SRC that lands on the default location counts as the
+# default, so exporting the default path explicitly is not treated as a
+# pinned override by the --build-app exclusivity check below.
+case "$APP_SRC" in
+  "$DEFAULT_APP_SRC") APP_SRC_IS_DEFAULT=1 ;;
+  *) APP_SRC_IS_DEFAULT=0 ;;
+esac
+RELEASE_ENT="$ROOT/soundcore-manager/macos/Runner/Release.entitlements"
+MANIFEST="$DIST/build-manifest.txt"
+SUMS="$DIST/SHA256SUMS"
+DRIVER_ID="$DRIVER_BUNDLE_ID"
+# Version comes from the app manifest; VERSION still overrides. Never fall back
+# to a made-up number that could disagree with the app bundle.
+VERSION="${VERSION:-$(sed -n 's/^version:[[:space:]]*\([0-9][0-9A-Za-z.-]*\).*/\1/p' "$ROOT/soundcore-manager/pubspec.yaml" | head -1)}"
+if [ -z "$VERSION" ]; then
+  echo "VERSION is unset and soundcore-manager/pubspec.yaml has no parseable version" >&2
+  exit 1
+fi
+BUILD_APP=0
+
+# Any failure after this run invalidates the deployment fingerprint and the
+# checksum list together: a stale SHA256SUMS must never describe new packages.
+fail_undeliverable() { # <message>
+  rm -f "$MANIFEST" "$SUMS"
+  echo "$*" >&2
+}
+
+# Ship the repository license/notice material with the binary payload. This
+# runs before the app is signed and again when the app is copied to dist/, so
+# the signature seals the notices and a release directory always carries them.
+# Fail closed: a release tree without the license payload must not produce an
+# App or installer that silently omits the notices.
+stage_license_payload() { # <dest-dir>
+  local dest="$1" name
+  mkdir -p "$dest"
+  for name in LICENSE NOTICE THIRD-PARTY.md; do
+    [ -f "$ROOT/$name" ] || {
+      echo "missing required license/notice file: $ROOT/$name" >&2
+      exit 1
+    }
+    install -m 0644 "$ROOT/$name" "$dest/$name"
+  done
+  [ -d "$ROOT/LICENSES" ] || {
+    echo "missing required license directory: $ROOT/LICENSES" >&2
+    exit 1
+  }
+  rm -rf "$dest/LICENSES"
+  ditto "$ROOT/LICENSES" "$dest/LICENSES"
+}
+
+# A previous product name can leave its app bundle, one-click installer or
+# driver pkg in dist/. They still embed the old identity and must never sit
+# next to the new outputs; move every top-level output that is not the current
+# name into dist/archive/. Matching by pattern (instead of a literal legacy
+# name) also covers future renames.
+quarantine_foreign_outputs() {
+  local path base stamp=""
+  for path in "$DIST"/*.app "$DIST"/*-Installer.pkg "$DIST"/*-Driver.pkg; do
+    [ -e "$path" ] || continue
+    base="$(basename "$path")"
+    case "$base" in
+      "$APP_NAME"|"$INSTALLER_NAME"|"$DRIVER_PKG_NAME") continue ;;
+    esac
+    if [ -z "$stamp" ]; then
+      stamp="$DIST/archive/$(date +%Y%m%d-%H%M%S)"
+      mkdir -p "$stamp"
+    fi
+    echo "    archived stale output: $base -> ${stamp#"$ROOT"/}/"
+    mv "$path" "$stamp/"
+  done
+}
+
+# Driver source: dist/r4 by default, or an explicit DRIVER_SRC (absolute, or
+# relative to the invocation directory). Quarantine output is never an input.
+if [ -n "${DRIVER_SRC:-}" ]; then
+  dsrc_dir="$(dirname "$DRIVER_SRC")"
+  dsrc_base="$(basename "$DRIVER_SRC")"
+  case "$dsrc_dir" in
+    /*) ;;
+    *) dsrc_dir="$PWD/$dsrc_dir" ;;
+  esac
+  if [ -d "$dsrc_dir" ]; then
+    DRIVER="$(cd "$dsrc_dir" && pwd)/$dsrc_base"
+  else
+    DRIVER="$dsrc_dir/$dsrc_base"
+  fi
+else
+  DRIVER="$ROOT/dist/r4/$DRIVER_NAME"
+fi
+case "$DRIVER" in
+  "$ROOT/dist/archive/"*)
+    echo "refusing DRIVER_SRC under dist/archive/ (that is quarantine, not a build input): $DRIVER" >&2
+    exit 1 ;;
+esac
+case "$DRIVER" in
+  "$ROOT/dist/r4/$DRIVER_NAME")
+    DRIVER_SOURCE="dist/r4/$DRIVER_NAME"
+    DRIVER_FROM_R4=1 ;;
+  "$ROOT/"*)
+    DRIVER_SOURCE="${DRIVER#"$ROOT/"}"
+    DRIVER_FROM_R4=0 ;;
+  *)
+    DRIVER_SOURCE="$DRIVER"
+    DRIVER_FROM_R4=0 ;;
+esac
+
+# Driver identity contract: the pkg identifier, the HAL install path and the
+# app's plug-in filter all assume this exact bundle. Refuse anything else
+# before touching the manifest or building the app. The check reads the
+# bundle's Info.plist only; it never consults CFBundleName of an existing
+# installed bundle to decide what is "legacy" (the current driver and the
+# oldest historical bundle share the display name).
+DRIVER_PLIST="$DRIVER/Contents/Info.plist"
+d_id=""
+d_name=""
+d_exe=""
+preflight_driver_identity() {
+  if [ ! -d "$DRIVER" ]; then
+    echo "driver bundle not found: $DRIVER" >&2
+    echo "build it first with: ./packaging/build-driver.sh" >&2
+    echo "(or set DRIVER_SRC=/path/to/$DRIVER_NAME)" >&2
+    exit 1
+  fi
+  if [ ! -f "$DRIVER_PLIST" ]; then
+    echo "ERROR: refusing driver bundle: $DRIVER" >&2
+    echo "  missing Contents/Info.plist" >&2
+    exit 1
+  fi
+  d_id=$(plutil -extract CFBundleIdentifier raw -o - "$DRIVER_PLIST" 2>/dev/null || true)
+  d_name=$(plutil -extract CFBundleName raw -o - "$DRIVER_PLIST" 2>/dev/null || true)
+  d_exe=$(plutil -extract CFBundleExecutable raw -o - "$DRIVER_PLIST" 2>/dev/null || true)
+  if [ "$d_id" != "$DRIVER_BUNDLE_ID" ] || [ "$d_name" != "$DRIVER_CFBUNDLE_NAME" ] || [ "$d_exe" != "$DRIVER_EXECUTABLE" ]; then
+    echo "ERROR: refusing driver bundle: $DRIVER" >&2
+    echo "  CFBundleIdentifier=$d_id (want $DRIVER_BUNDLE_ID)" >&2
+    echo "  CFBundleName=$d_name (want $DRIVER_CFBUNDLE_NAME)" >&2
+    echo "  CFBundleExecutable=$d_exe (want $DRIVER_EXECUTABLE)" >&2
+    echo "build the driver with ./packaging/build-driver.sh instead of DRIVER_SRC" >&2
+    exit 1
+  fi
+}
+
+usage() {
+  cat <<'USAGE'
+Usage: ./packaging/build-installer.sh [--build-app]
+
+  默认要求已有 Release App：
+    soundcore-manager/build/macos/Build/Products/Release/D3200 Bridge.app
+  可用 APP_SRC=/path/to/D3200\ Bridge.app 覆盖（相对路径按调用目录解析）。
+  APP_SRC 与 --build-app 互斥：--build-app 总是构建默认位置的 Release App。
+  复用前会检查 App.framework 是否含 helper parent-pid 绑定；不含（旧 App）就拒绝打包。
+
+  --build-app   先做一次 Flutter release 构建，再打包（仅部署机需要）
+  --help        显示本帮助
+
+驱动来自 dist/r4/D3200Mic.driver，先运行 ./packaging/build-driver.sh；
+可用 DRIVER_SRC=/path/to/D3200Mic.driver 覆盖。
+App 会用 soundcore-manager/macos/Runner/Release.entitlements 重签，
+并断言安装包里没有 get-task-allow。
+本脚本只构建，不安装、不需要 sudo。
+USAGE
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --build-app) BUILD_APP=1; shift ;;
+    --help|-h) usage; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+# --build-app always rebuilds the default Release app with Flutter, so an
+# explicitly pinned APP_SRC (any non-default path) would be silently ignored
+# and whatever Flutter just produced would be packed instead. Refuse that
+# combination before any state changes (notably before the manifest below is
+# deleted). The if-form matters: a bare `[ ] && [ ] && exit` statement returns
+# non-zero whenever the first test fails, which set -euo pipefail would treat
+# as a script-killing error even for the valid combinations.
+if [ "$BUILD_APP" -eq 1 ] && [ "$APP_SRC_IS_DEFAULT" -eq 0 ]; then
+  echo "--build-app builds the default Release app; it cannot be combined with an explicit APP_SRC: $APP_SRC" >&2
+  echo "either drop APP_SRC, or drop --build-app and reuse the existing app at that path" >&2
+  exit 2
+fi
+
+# The driver identity gate is part of the preflight: it must fail before the
+# manifest is deleted and before the Release app is required or built, so a
+# wrong DRIVER_SRC can never look like a missing-app problem.
+preflight_driver_identity
+
+# Any rebuild invalidates the previous deployment fingerprint and checksum
+# list. If this run does not reach (and pass) the deployable self-check, neither
+# file may survive.
+rm -f "$MANIFEST" "$SUMS"
+DELIVERABLE=0
+cleanup_on_exit() {
+  if [ "$DELIVERABLE" -ne 1 ]; then
+    rm -f "$MANIFEST" "$SUMS" || true
+  fi
+}
+trap cleanup_on_exit EXIT
+
+for f in \
+  "$ROOT/packaging/driver-scripts/preinstall" \
+  "$ROOT/packaging/driver-scripts/postinstall" \
+  "$ROOT/packaging/install-notes.txt" \
+  "$ROOT/packaging/uninstall.sh" \
+  "$ROOT/packaging/checksums.sh" \
+  "$ROOT/packaging/verify-r4.sh" \
+  "$ROOT/LICENSE" \
+  "$ROOT/NOTICE" \
+  "$ROOT/THIRD-PARTY.md" \
+  "$ROOT/LICENSES" \
+  "$RELEASE_ENT"; do
+  if [ ! -e "$f" ]; then
+    echo "missing required file: $f" >&2
+    exit 1
+  fi
+done
+# Installer only runs script files that carry the executable bit.
+chmod +x "$ROOT/packaging/driver-scripts/preinstall" \
+  "$ROOT/packaging/driver-scripts/postinstall"
+
+echo "==> 1/5 Preparing release app"
+if [ "$BUILD_APP" -eq 1 ]; then
+  (cd "$ROOT/soundcore-manager" && flutter build macos --release)
+fi
+if [ ! -d "$APP_SRC" ]; then
+  echo "release app not found: $APP_SRC" >&2
+  echo "build it once with: ./packaging/build-installer.sh --build-app" >&2
+  echo "(or set APP_SRC=/path/to/D3200 Bridge.app)" >&2
+  exit 1
+fi
+
+# ---------------------------------------------------------- release-app checks
+# A new helper embedded into an old Flutter app silently disables the
+# parent-pid supervision the readback watchdog relies on, so the Dart AOT image
+# must carry both bridge_service.dart literals.
+stale_app_hint() {
+  if [ "$BUILD_APP" -eq 0 ]; then
+    echo "  rebuild with ./packaging/build-installer.sh --build-app" >&2
+  else
+    echo "  check soundcore-manager/lib/platform/bridge_service.dart and rebuild the Release app" >&2
+  fi
+}
+
+aot_image() { # <app>; prints the Dart AOT image path when present
+  local app="$1" f
+  f="$app/Contents/Frameworks/App.framework/Versions/A/App"
+  if [ ! -f "$f" ]; then
+    f="$app/Contents/Frameworks/App.framework/App"
+  fi
+  if [ -f "$f" ]; then
+    printf '%s\n' "$f"
+  fi
+  return 0
+}
+
+require_parent_pid_binding() { # <app> [label]
+  local app="$1" where="${2:-$1}" aot
+  if [ ! -d "$app" ]; then
+    echo "$where: app bundle not found: $app" >&2
+    return 1
+  fi
+  aot="$(aot_image "$app")"
+  if [ -z "$aot" ]; then
+    echo "$where: no App.framework/AOT image (a Release build is required)" >&2
+    stale_app_hint
+    return 1
+  fi
+  if ! strings -a "$aot" | grep -F -- 'helper args parent-pid' >/dev/null; then
+    echo "$where: App.framework has no 'helper args parent-pid' marker (stale Dart AOT)" >&2
+    stale_app_hint
+    return 1
+  fi
+  if ! strings -a "$aot" | grep -F -- '--parent-pid' >/dev/null; then
+    echo "$where: App.framework does not pass --parent-pid to the helper" >&2
+    stale_app_hint
+    return 1
+  fi
+  return 0
+}
+
+require_helper_parent_pid() { # <app> [label]
+  local app="$1" where="${2:-$1}" helper
+  helper="$app/Contents/Resources/pcm2blackhole"
+  if [ ! -f "$helper" ]; then
+    echo "$where: embedded bridge not found: $helper" >&2
+    return 1
+  fi
+  if ! strings -a "$helper" | grep -F -- '--parent-pid' >/dev/null; then
+    echo "$where: embedded bridge does not accept --parent-pid (was it rebuilt from bridge/main.swift?)" >&2
+    return 1
+  fi
+  # App-side health maps `engine restart failed` to 异常 and only this helper
+  # line can return it to 正常 without a respawn. An old helper would leave the
+  # settings page stuck on 异常 after a recovered restart.
+  if ! strings -a "$helper" | grep -F -- 'engine restart succeeded' >/dev/null; then
+    echo "$where: embedded bridge has no 'engine restart succeeded' recovery log (rebuild with --build-app)" >&2
+    return 1
+  fi
+  # The bridge selects the HAL devices by plug-in bundle ID and displays the
+  # virtual microphone name. A helper built before the rename would still
+  # target the old name/plugin; refuse it instead of shipping a silent
+  # "device not found".
+  if ! strings -a "$helper" | grep -F -- "$DRIVER_BUNDLE_ID" >/dev/null; then
+    echo "$where: embedded bridge has no plug-in identifier $DRIVER_BUNDLE_ID (rebuild with --build-app)" >&2
+    return 1
+  fi
+  if ! strings -a "$helper" | grep -F -- "$DEVICE_NAME" >/dev/null; then
+    echo "$where: embedded bridge has no device name \"$DEVICE_NAME\" (rebuild with --build-app)" >&2
+    return 1
+  fi
+  if strings -a "$helper" | grep -F -- 'Anker Mic' >/dev/null; then
+    echo "$where: embedded bridge still contains the legacy name \"Anker Mic\" (rebuild with --build-app)" >&2
+    return 1
+  fi
+  return 0
+}
+
+no_get_task_allow() { # <app> [label]
+  local app="$1" where="${2:-$1}" ents
+  ents="$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)"
+  if [ -z "$ents" ]; then
+    echo "$where: cannot read entitlements (unsigned app?)" >&2
+    return 1
+  fi
+  if printf '%s' "$ents" | grep -qF 'com.apple.security.get-task-allow'; then
+    echo "$where: entitlements still contain com.apple.security.get-task-allow (debug entitlement must never ship)" >&2
+    return 1
+  fi
+  return 0
+}
+
+require_app_entitlements() { # <app> [label]
+  local app="$1" where="${2:-$1}" ents key
+  no_get_task_allow "$app" "$where" || return 1
+  ents="$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)"
+  for key in \
+    com.apple.security.device.audio-input \
+    com.apple.security.network.server; do
+    if ! printf '%s' "$ents" | grep -qF "$key"; then
+      echo "$where: entitlements lack $key (readback watchdog / PCM tap would break)" >&2
+      return 1
+    fi
+  done
+  return 0
+}
+
+echo "    checking App.framework for the helper parent-pid binding"
+if ! require_parent_pid_binding "$APP_SRC" "APP_SRC"; then
+  echo "refusing to package a stale app: $APP_SRC" >&2
+  exit 1
+fi
+echo "    App.framework carries 'helper args parent-pid' and '--parent-pid'"
+
+echo "==> 2/5 Building universal bridge"
+BRIDGE_SRC="$ROOT/bridge/main.swift"
+DSP_SRC="$ROOT/bridge/AudioProcessor.swift"
+RESAMPLER_SRC="$ROOT/bridge/DriftResampler.swift"
+rm -rf "$WORK"
+mkdir -p "$WORK" "$DIST"
+rm -f "$MANIFEST"
+swiftc -O -swift-version 5 -target arm64-apple-macos12.0 \
+  -o "$WORK/bridge-arm64" "$BRIDGE_SRC" "$DSP_SRC" "$RESAMPLER_SRC" \
+  -framework AVFoundation -framework CoreAudio
+swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 \
+  -o "$WORK/bridge-x86_64" "$BRIDGE_SRC" "$DSP_SRC" "$RESAMPLER_SRC" \
+  -framework AVFoundation -framework CoreAudio
+lipo -create "$WORK/bridge-arm64" "$WORK/bridge-x86_64" -output "$WORK/pcm2blackhole"
+
+echo "==> 3/5 Embedding and signing"
+rm -rf "$WORK/app" "$WORK/app-stage"
+mkdir -p "$WORK/app-stage"
+ditto "$APP_SRC" "$WORK/app-stage/$APP_NAME"
+APP="$WORK/app-stage/$APP_NAME"
+# The bundle is renamed on copy, so its Info.plist is the only proof that the
+# source app was built with the D2 identity. Refuse a stale Release build whose
+# internal bundle id/name still point at the old product; it would install an
+# app whose container and URL identity disagree with the installer receipts.
+app_plist="$APP/Contents/Info.plist"
+plist_app_id="$(plutil -extract CFBundleIdentifier raw -o - "$app_plist" 2>/dev/null || true)"
+[ "$plist_app_id" = "$APP_BUNDLE_ID" ] || {
+  echo "staged app CFBundleIdentifier is '$plist_app_id', expected '$APP_BUNDLE_ID' (rebuild with the updated AppInfo.xcconfig)" >&2
+  exit 1
+}
+plist_app_name="$(plutil -extract CFBundleName raw -o - "$app_plist" 2>/dev/null || true)"
+[ "$plist_app_name" = "$APP_DISPLAY_NAME" ] || {
+  echo "staged app CFBundleName is '$plist_app_name', expected '$APP_DISPLAY_NAME' (rebuild with the updated AppInfo.xcconfig)" >&2
+  exit 1
+}
+if ! require_parent_pid_binding "$APP" "staged app"; then
+  echo "refusing to sign an app whose AOT image lost the parent-pid binding" >&2
+  exit 1
+fi
+cp "$WORK/pcm2blackhole" "$APP/Contents/Resources/pcm2blackhole"
+HELPER="$APP/Contents/Resources/pcm2blackhole"
+if ! cmp -s "$WORK/pcm2blackhole" "$HELPER"; then
+  echo "embedded bridge copy differs from the freshly built universal helper" >&2
+  exit 1
+fi
+codesign --force -s - "$HELPER"
+# License/notice files must be inside the bundle before the app is signed,
+# otherwise the seal would not cover them and codesign --verify would fail.
+echo "    staging LICENSE/NOTICE/THIRD-PARTY.md/LICENSES into Contents/Resources"
+stage_license_payload "$APP/Contents/Resources"
+# Always sign with the explicit release entitlements. Preserving the previous
+# entitlements is exactly how get-task-allow used to reach the installer.
+codesign --force -s - --entitlements "$RELEASE_ENT" "$APP"
+codesign --verify --deep --strict "$APP"
+if ! no_get_task_allow "$APP" "staged app"; then
+  exit 1
+fi
+if ! require_app_entitlements "$APP" "staged app"; then
+  exit 1
+fi
+if [ ! -x "$HELPER" ]; then
+  echo "embedded bridge is missing or not executable: $HELPER" >&2
+  exit 1
+fi
+if ! require_helper_parent_pid "$APP" "staged app"; then
+  exit 1
+fi
+helper_archs=$(lipo -archs "$HELPER" 2>/dev/null || true)
+case "$helper_archs" in *arm64*) ;; *) echo "embedded bridge has no arm64 slice ($helper_archs)" >&2; exit 1 ;; esac
+case "$helper_archs" in *x86_64*) ;; *) echo "embedded bridge has no x86_64 slice ($helper_archs)" >&2; exit 1 ;; esac
+
+echo "==> 4/5 Building driver pkg"
+# Existence and identity were already enforced by preflight_driver_identity();
+# this step only re-checks the parts that can only be judged on a built bundle
+# (executable, architecture, signature and strings).
+DRIVER_BIN="$DRIVER/Contents/MacOS/$d_exe"
+if [ ! -x "$DRIVER_BIN" ]; then
+  echo "driver executable missing or not executable: $DRIVER_BIN" >&2
+  exit 1
+fi
+# The default package input is dist/r4. If the driver source changed after that
+# bundle was built, packing it silently ships the old read path (the exact R7
+# regression). Refuse instead of relying on the operator to remember
+# build-driver.sh.
+if [ "$DRIVER_FROM_R4" -eq 1 ]; then
+  STALE_DRIVER_SRC=""
+  for f in \
+    "$ROOT/blackhole-src/BlackHole/BlackHole.c" \
+    "$ROOT/blackhole-src/BlackHole/BlackHole.plist" \
+    "$ROOT/blackhole-src/BlackHole.xcodeproj/project.pbxproj"; do
+    [ -f "$f" ] || continue
+    if [ "$f" -nt "$DRIVER_BIN" ]; then
+      STALE_DRIVER_SRC="$f"
+      break
+    fi
+  done
+  if [ -n "$STALE_DRIVER_SRC" ]; then
+    echo "refusing to package a stale driver: $DRIVER_BIN" >&2
+    echo "  source is newer: $STALE_DRIVER_SRC" >&2
+    echo "rebuild it first with: ./packaging/build-driver.sh" >&2
+    exit 1
+  fi
+fi
+d_macos_files=$(find "$DRIVER/Contents/MacOS" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')
+d_macos_only=$(find "$DRIVER/Contents/MacOS" -mindepth 1 -maxdepth 1 -exec basename {} \; 2>/dev/null)
+if [ "$d_macos_files" != "1" ] || [ "$d_macos_only" != "$d_exe" ]; then
+  echo "driver Contents/MacOS holds $d_macos_files file(s) ($d_macos_only); expected only $d_exe" >&2
+  exit 1
+fi
+d_archs=$(lipo -archs "$DRIVER_BIN" 2>/dev/null || true)
+case "$d_archs" in *arm64*) ;; *) echo "driver has no arm64 slice ($d_archs)" >&2; exit 1 ;; esac
+case "$d_archs" in *x86_64*) ;; *) echo "driver has no x86_64 slice ($d_archs)" >&2; exit 1 ;; esac
+d_strings=$(strings -a "$DRIVER_BIN")
+if ! printf '%s' "$d_strings" | grep -F "$DEVICE_NAME" >/dev/null; then
+  echo "driver binary does not contain \"$DEVICE_NAME\"" >&2
+  exit 1
+fi
+if ! printf '%s' "$d_strings" | grep -F "$DRIVER_BUNDLE_ID" >/dev/null; then
+  echo "driver binary does not contain the plug-in identifier $DRIVER_BUNDLE_ID" >&2
+  exit 1
+fi
+if printf '%s' "$d_strings" | grep -F 'Anker Mic' >/dev/null; then
+  echo "driver binary still contains the legacy name \"Anker Mic\"" >&2
+  exit 1
+fi
+codesign --verify --deep --strict "$DRIVER"
+DRIVER_SHA256="$(shasum -a 256 "$DRIVER_BIN" | awk '{print $1}')"
+echo "    driver_source: $DRIVER_SOURCE"
+echo "    driver_sha256: $DRIVER_SHA256"
+rm -rf "$WORK/driver-root"
+mkdir -p "$WORK/driver-root/Library/Audio/Plug-Ins/HAL"
+ditto "$DRIVER" "$WORK/driver-root/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME"
+STAGED_DRIVER_BIN="$WORK/driver-root/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/MacOS/$d_exe"
+if [ ! -f "$STAGED_DRIVER_BIN" ]; then
+  echo "staged driver executable is missing: $STAGED_DRIVER_BIN" >&2
+  exit 1
+fi
+if ! cmp -s "$DRIVER_BIN" "$STAGED_DRIVER_BIN"; then
+  echo "staged driver binary differs from $DRIVER_SOURCE" >&2
+  exit 1
+fi
+# Drop AppleDouble metadata (a copied-from-HAL bundle carries ._* entries;
+# they must never reach the signed payload).
+find "$WORK/driver-root" \( -name '._*' -o -name '.DS_Store' \) -delete
+if find "$WORK/driver-root" -name '._*' | grep -q .; then
+  echo "AppleDouble files still present under $WORK/driver-root" >&2
+  exit 1
+fi
+pkgbuild --root "$WORK/driver-root" \
+  --identifier "$DRIVER_ID" \
+  --version "$VERSION" \
+  --scripts "$ROOT/packaging/driver-scripts" \
+  --install-location "/" \
+  "$WORK/driver.pkg"
+
+echo "==> 5/5 Building app pkg + one-click installer"
+pkgbuild --component "$APP" \
+  --install-location "/Applications" \
+  --identifier "$APP_BUNDLE_ID" \
+  --version "$VERSION" \
+  "$WORK/app.pkg"
+
+# pkgutil --payload-files on the *product* archive only lists the first embedded
+# component (the driver), so the app component must be inspected on its own.
+if ! pkgutil --payload-files "$WORK/app.pkg" > "$WORK/payload-app.txt"; then
+  echo "cannot read the payload of app.pkg" >&2
+  exit 1
+fi
+if ! grep -qF "$APP_NAME/Contents/Resources/pcm2blackhole" "$WORK/payload-app.txt"; then
+  echo "app.pkg payload is missing $APP_NAME/Contents/Resources/pcm2blackhole" >&2
+  exit 1
+fi
+if ! grep -qF "$APP_NAME/Contents/MacOS/" "$WORK/payload-app.txt"; then
+  echo "app.pkg payload is missing the app executable" >&2
+  exit 1
+fi
+rm -rf "$WORK/app-expand"
+if ! pkgutil --expand "$WORK/app.pkg" "$WORK/app-expand"; then
+  echo "cannot expand app.pkg" >&2
+  exit 1
+fi
+if ! grep -qF "identifier=\"$APP_BUNDLE_ID\"" "$WORK/app-expand/PackageInfo"; then
+  echo "app.pkg identifier is not $APP_BUNDLE_ID" >&2
+  exit 1
+fi
+
+cat > "$WORK/distribution.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>$APP_DISPLAY_NAME</title>
+  <organization>$APP_BUNDLE_ID</organization>
+  <options customize="never" require-scripts="true" hostArchitectures="arm64,x86_64"/>
+  <choices-outline>
+    <line choice="driver"/>
+    <line choice="app"/>
+  </choices-outline>
+  <choice id="driver" title="虚拟麦克风 $DEVICE_NAME" description="安装 $DRIVER_NAME 并重载 CoreAudio">
+    <pkg-ref id="$DRIVER_ID"/>
+  </choice>
+  <choice id="app" title="$APP_DISPLAY_NAME App" description="安装到 /Applications，内置音频桥接">
+    <pkg-ref id="$APP_BUNDLE_ID"/>
+  </choice>
+  <pkg-ref id="$DRIVER_ID" version="$VERSION">driver.pkg</pkg-ref>
+  <pkg-ref id="$APP_BUNDLE_ID" version="$VERSION">app.pkg</pkg-ref>
+</installer-gui-script>
+XML
+
+echo "    quarantining outputs from a previous product name"
+quarantine_foreign_outputs
+
+productbuild --distribution "$WORK/distribution.xml" \
+  --package-path "$WORK" \
+  "$DIST/$INSTALLER_NAME"
+
+cp "$WORK/driver.pkg" "$DIST/$DRIVER_PKG_NAME"
+rm -rf "$DIST/$APP_NAME"
+ditto "$APP" "$DIST/$APP_NAME"
+# Keep the release directory itself self-describing, next to the app copy.
+stage_license_payload "$DIST"
+# ditto preserves the source bundle's directory mtimes, so a freshly rebuilt app
+# could still look old to anyone judging directory timestamps (the bundle root
+# and Contents were both stale after an incremental Flutter build). Stamp every
+# shipped directory; the authoritative freshness checks remain the
+# AOT/helper/driver file mtimes and the manifest.
+find "$DIST/$APP_NAME" -type d -exec touch {} +
+echo "==> copying uninstaller to dist/uninstall.sh"
+cp "$ROOT/packaging/uninstall.sh" "$DIST/uninstall.sh"
+chmod +x "$DIST/uninstall.sh"
+if [ ! -x "$DIST/uninstall.sh" ]; then
+  echo "dist/uninstall.sh is not executable after copy" >&2
+  exit 1
+fi
+if ! cmp -s "$ROOT/packaging/uninstall.sh" "$DIST/uninstall.sh"; then
+  echo "dist/uninstall.sh differs from packaging/uninstall.sh" >&2
+  exit 1
+fi
+cp "$ROOT/packaging/install-notes.txt" "$DIST/$NOTES_NAME"
+
+echo "==> Self-check: one-click installer components"
+INSTALLER="$DIST/$INSTALLER_NAME"
+rm -rf "$WORK/product-expand"
+if ! pkgutil --expand-full "$INSTALLER" "$WORK/product-expand"; then
+  rm -f "$INSTALLER"
+  fail_undeliverable "cannot expand $INSTALLER; removed incomplete installer"
+  exit 1
+fi
+CHECK_FAIL=0
+note_fail() { echo "$*" >&2; CHECK_FAIL=1; }
+
+# The product archive must declare both components and embed both packages.
+for id in "$DRIVER_ID" "$APP_BUNDLE_ID"; do
+  grep -qF "pkg-ref id=\"$id\"" "$WORK/product-expand/Distribution" \
+    || note_fail "installer Distribution does not reference $id"
+done
+for c in driver app; do
+  [ -d "$WORK/product-expand/$c.pkg" ] || note_fail "installer does not embed $c.pkg"
+done
+
+# Per-component payloads. `pkgutil --payload-files` on the product archive only
+# lists the first embedded component, so read each expanded component's BOM.
+component_files() { lsbom -f "$1/Bom" 2>/dev/null || true; }
+DRIVER_FILES="$(component_files "$WORK/product-expand/driver.pkg")"
+APP_FILES="$(component_files "$WORK/product-expand/app.pkg")"
+printf '%s\n' "$DRIVER_FILES" | grep -qF "HAL/$DRIVER_NAME" \
+  || note_fail "driver component does not install Library/Audio/Plug-Ins/HAL/$DRIVER_NAME"
+for legacy in $LEGACY_DRIVER_NAMES; do
+  if printf '%s\n' "$DRIVER_FILES" | grep -qF "$legacy"; then
+    note_fail "driver component still installs the legacy $legacy"
+  fi
+done
+if printf '%s\n' "$DRIVER_FILES" | grep -qF 'BlackHole2ch'; then
+  note_fail "driver component installs BlackHole2ch (must never ship)"
+fi
+printf '%s\n' "$APP_FILES" | grep -qF "$APP_NAME/Contents/Resources/pcm2blackhole" \
+  || note_fail "app component does not install the embedded bridge"
+printf '%s\n' "$APP_FILES" | grep -qF "$APP_NAME/Contents/MacOS/" \
+  || note_fail "app component does not install the app executable"
+for legacy in $LEGACY_DRIVER_IDS; do
+  if grep -qF "identifier=\"$legacy\"" "$WORK/product-expand/driver.pkg/PackageInfo"; then
+    note_fail "driver component carries the legacy driver identifier $legacy"
+  fi
+done
+
+# H.6: the driver inside the one-click installer and the standalone
+# dist/D3200Mic-Driver.pkg must be the same binary, and both must be the exact
+# binary this build packaged (cmp, not just a shared identifier).
+check_driver_payload_binary() { # <expanded component pkg> <label>
+  local root="$1" label="$2" bin
+  bin="$root/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/MacOS/$d_exe"
+  if [ ! -f "$bin" ]; then
+    note_fail "$label payload has no driver executable (expected $d_exe)"
+    return 0
+  fi
+  if ! cmp -s "$DRIVER_BIN" "$bin"; then
+    note_fail "$label driver binary differs from $DRIVER_SOURCE"
+    return 0
+  fi
+  echo "    ok: $label driver binary matches $DRIVER_SOURCE"
+}
+check_driver_payload_binary "$WORK/product-expand/driver.pkg" "one-click installer"
+
+rm -rf "$WORK/top-driver-expand"
+if ! pkgutil --expand-full "$DIST/$DRIVER_PKG_NAME" "$WORK/top-driver-expand"; then
+  note_fail "cannot expand dist/$DRIVER_PKG_NAME"
+else
+  check_driver_payload_binary "$WORK/top-driver-expand" "top-level $DRIVER_PKG_NAME"
+  ONE_CLICK_DRIVER_BIN="$WORK/product-expand/driver.pkg/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/MacOS/$d_exe"
+  TOP_DRIVER_BIN="$WORK/top-driver-expand/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/MacOS/$d_exe"
+  if [ -f "$ONE_CLICK_DRIVER_BIN" ] && [ -f "$TOP_DRIVER_BIN" ] \
+    && ! cmp -s "$ONE_CLICK_DRIVER_BIN" "$TOP_DRIVER_BIN"; then
+    note_fail "top-level $DRIVER_PKG_NAME and the one-click installer use different driver binaries"
+  elif [ -f "$ONE_CLICK_DRIVER_BIN" ] && [ -f "$TOP_DRIVER_BIN" ]; then
+    echo "    ok: top-level driver pkg and one-click installer are byte-identical"
+  fi
+fi
+
+# Re-check the shipped app copies, not only the staging directory.
+if require_parent_pid_binding "$DIST/$APP_NAME" "dist/$APP_NAME" \
+  && require_helper_parent_pid "$DIST/$APP_NAME" "dist/$APP_NAME" \
+  && require_app_entitlements "$DIST/$APP_NAME" "dist/$APP_NAME" \
+  && codesign --verify --deep --strict "$DIST/$APP_NAME"; then
+  echo "    ok: dist/$APP_NAME keeps the parent-pid binding, helper marker and release entitlements"
+else
+  note_fail "dist/$APP_NAME failed the release-app checks"
+fi
+
+if [ "$CHECK_FAIL" -ne 0 ]; then
+  rm -f "$INSTALLER"
+  fail_undeliverable "removed incomplete installer: $INSTALLER"
+  exit 1
+fi
+
+echo "==> Writing deployment manifest"
+cat > "$MANIFEST" <<EOF
+built_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+driver_sha256=$DRIVER_SHA256
+driver_source=$DRIVER_SOURCE
+app_aot_marker=helper args parent-pid
+app_name=$APP_NAME
+EOF
+echo "    wrote ${MANIFEST#"$ROOT"/}"
+
+echo "==> Writing SHA256SUMS"
+if ! bash "$ROOT/packaging/checksums.sh" write "$DIST"; then
+  fail_undeliverable "cannot write dist/SHA256SUMS; dist is not deployable"
+  exit 1
+fi
+
+echo "==> Verifying deployable dist"
+if ! bash "$ROOT/packaging/verify-r4.sh" --require-deployable; then
+  fail_undeliverable "dist 未通过 --require-deployable：产物已留下但 manifest 与 SHA256SUMS 已删除，禁止安装"
+  exit 1
+fi
+if [ "$DRIVER_FROM_R4" -ne 1 ]; then
+  echo "WARN: driver_source=$DRIVER_SOURCE (dist/r4 is not this build's driver source)" >&2
+fi
+DELIVERABLE=1
+
+echo
+echo "Done:"
+ls -lh "$DIST"

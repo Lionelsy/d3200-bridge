@@ -1,0 +1,117 @@
+# NOTICE
+
+本仓库（D3200 Bridge — for soundcore Work）是一个非官方社区项目，与 Anker、soundcore、
+飞书 / Lark、Existential Audio、Google / Flutter、Xiph.Org 均无隶属、赞助或背书关系。
+产品名称、商标与品牌素材归各自权利人所有。
+
+本文件说明仓库内各部分的版权归属、许可范围与第三方组件；根许可见 `LICENSE`。
+D3200 Bridge 是 macOS App，把飞书版安克录音豆（蓝牙设备名 `soundcore Work`）变成虚拟
+麦克风；虚拟麦克风在系统里也显示为 `soundcore Work`。两者同名但不是同一个对象：蓝牙
+设备是录音豆本身，虚拟麦克风是 `D3200Mic.driver` 提供的 HAL 音频设备。
+
+## 归因
+
+- **soundcore-manager/**：基于 [tacshi/Soundcore](https://github.com/tacshi/Soundcore)
+  （Copyright (c) 2026 Rocky Shi，MIT License）的修改版。上游 MIT 全文原样保留在
+  `soundcore-manager/LICENSE`，并收录于 `LICENSES/MIT-Soundcore-Manager.txt`。
+  本地修改与新增代码 Copyright (c) 2026 Lionelsy，按 MIT 授权；声明见
+  `soundcore-manager/LICENSE.local`，与根 `LICENSE` 的 MIT 条款一致。上游声明与本地
+  声明都不因合入本仓库而改变。
+- **虚拟声卡驱动**：[ExistentialAudio/BlackHole](https://github.com/ExistentialAudio/BlackHole)
+  0.7.1（Copyright (C) 2019 Existential Audio Inc.）的修改版。`blackhole-src/` 中可构建
+  驱动的代码与构建文件——`BlackHole/` 下的 C 源码与 `plist`、Xcode 工程及其
+  workspace/scheme、`BlackHoleTests/`、`Installer/` 与 `Uninstaller/` 下的安装/卸载
+  脚本——按 GPL-3.0-only 授权（全文 `LICENSES/GPL-3.0.txt`）；
+  上游 CHANGELOG.md、VERSION、Installer 页面与 `Images/`、`BlackHole.icns`
+  等文档与品牌素材不由本项目重新许可，图片与品牌素材不在本项目的 MIT/GPL-3.0-only 授权范围内，
+  权利归 Existential Audio Inc.。`blackhole-src/README.md` 是本项目重写的驱动说明，
+  不是上游 README；它作为仓库文档按 MIT 授权，其中重复的上游版权与商标声明仍归
+  Existential Audio Inc.。
+  修改声明见 `blackhole-src/NOTICE` 与 `blackhole-src/BlackHole/BlackHole.c` 文件头。
+  驱动 bundle 名为 `D3200Mic.driver`，bundle ID 为
+  `io.github.lionelsy.d3200mic.driver`，可执行文件 `D3200Mic`，图标
+  `D3200Mic.icns`；驱动 bundle 内含 GPL 全文 `LICENSE` 与本修改声明 `NOTICE`。
+  GPL 对应源码的获取方式见 `THIRD-PARTY.md` 第 4 节与 `packaging/install-notes.txt`。
+- **FlutterBluePlus 2.3.10**（Copyright (c) 2026 Chip Weinberger）及其非 Windows
+  federated packages（`flutter_blue_plus_darwin`、`_linux`、`_web`、
+  `_platform_interface` 等）：FlutterBluePlus License 1.5（自定义许可，非 OSI 认证）。
+  个人、研究、非营利与经认证的教育机构（accredited educational institutions）用途
+  免费；任何营利使用（包括个人的商业使用）需要商业许可；禁止 relicense。该许可允许
+  个人与非营利组织在满足其条件时分发源码或二进制；营利分发前必须取得商业许可。它不
+  改变本仓库的许可证，详见 `THIRD-PARTY.md`。Windows 专用的
+  `flutter_blue_plus_winrt` 0.0.20 按 MIT 授权，只出现在依赖树中，不随 macOS 版分发。
+- **其他第三方组件**：flutter_opus（MIT）、libopus 1.4（BSD-3-Clause）、Flutter / Dart
+  SDK（BSD-3-Clause）、pointycastle（包级 MIT 全文见
+  `LICENSES/pointycastle-4.0.0-LICENSE.txt`；scrypt 子组件为 Apache-2.0，Copyright
+  Will Glozer）、Material Icons（Google，CC BY 4.0）等。完整清单、版本、来源与许可
+  全文见 `THIRD-PARTY.md` 与 `LICENSES/`。
+
+### Material Icons 署名（CC BY 4.0）
+
+- 作品：**Material Icons**（Material Design 图标字体与图标集）。
+- 作者/权利人：**Google**。
+- 来源：Flutter SDK 内置的 Material Icons 字体
+  （`$FLUTTER_ROOT/bin/cache/artifacts/material_fonts/`）。
+- 许可：**Creative Commons Attribution 4.0 International（CC BY 4.0）**，
+  许可全文见 `LICENSES/MaterialIcons-LICENSE.txt`，许可链接
+  <https://creativecommons.org/licenses/by/4.0/>。
+- 修改：本项目未修改图标字形；仅按 Flutter 默认方式在 App 中使用。
+- 署名文本同时收录在 `LICENSES/MaterialIcons-ATTRIBUTION.txt`。
+
+## 图片与品牌素材
+
+本仓库保留以下已入库图片（共 26 个文件），不替换、不删除：
+
+- App 图标：`soundcore-manager/macos/Runner/Assets.xcassets/AppIcon.appiconset/`。
+- App 内产品图：`soundcore-manager/assets/product/`（录音豆与充电盒渲染图）。
+- 驱动图标：`blackhole-src/BlackHole/D3200Mic.icns`。
+- BlackHole 上游素材：`blackhole-src/BlackHole/BlackHole.icns` 与
+  `blackhole-src/Images/blackhole-banner-830px.png`。
+- Apple 系统截图：`blackhole-src/Images/audio-midi-setup.png`（macOS Audio MIDI Setup
+  窗口截图，不属于 BlackHole 品牌素材）。
+
+这些图片呈现的是 Anker / soundcore 产品、BlackHole 品牌或 Apple 系统界面；版权与商标
+归各自权利人（Anker Innovations / soundcore、Existential Audio Inc.、Apple Inc.），
+不在本项目的 MIT 或 GPL-3.0-only 授权范围内。仓库保留它们只是为了如实展示项目服务的
+设备与驱动来源；它们不构成对任何商标的使用许可，也不表示权利人对本项目的认可。
+
+## 许可范围
+
+- **根许可**：`LICENSE` 是 MIT 全文（Copyright (c) 2026 Lionelsy，另含
+  Portions Copyright (c) 2026 Rocky Shi）加一段适用范围说明；它覆盖 `bridge/`、
+  `packaging/`、仓库文档，以及 `soundcore-manager/` 中的本地修改与新增。
+- **soundcore-manager/**：上游 MIT（Copyright (c) 2026 Rocky Shi，
+  `soundcore-manager/LICENSE` 原样保留）；本地修改与新增的 MIT 声明见
+  `soundcore-manager/LICENSE.local`，与根许可一致，不替换上游声明。
+- **blackhole-src/**：只有可构建驱动的代码与构建文件（`BlackHole/` 下的 C 源码与
+  `plist`、Xcode 工程及其 workspace/scheme、`BlackHoleTests/`、`Installer/` 与
+  `Uninstaller/` 下的安装/卸载脚本）按 GPL-3.0-only 授权；该目录的上游
+  `CHANGELOG.md`、`VERSION`、`Installer` 页面、`Images/` 与 `BlackHole.icns`
+  等文档与品牌素材不由本项目重新许可，权利按 `blackhole-src/LICENSE`
+  的保留声明处理。`blackhole-src/README.md` 是本项目重写的驱动说明，按 MIT 授权。
+- **第三方组件**：flutter_opus、libopus、Flutter / Dart SDK、pointycastle、scrypt、
+  Material Icons、FlutterBluePlus 等按 `THIRD-PARTY.md` 与 `LICENSES/` 中各自的许可
+  授权；FlutterBluePlus 为非商业自定义许可，详见上文。
+- **图片与品牌素材**：Anker / soundcore 产品图、App 图标、驱动图标、BlackHole 素材与
+  Apple 截图不在根许可的授权范围内，权利归各自权利人，见上一节。
+- **历史遗留驱动**：公开树不包含旧驱动 bundle，只保留 `packaging/driver/DEPRECATED.md`
+  作为说明。安装与卸载脚本按 **bundle 文件名 + bundle ID** 识别并清理历史遗留的
+  `soundcoreWork.driver`（`com.soundcore.work.driver`）与 `AnkerMic.driver`
+  （`com.anker.ankermic.driver`）；判断依据绝不是设备显示名，因为新的虚拟麦克风显示名
+  `soundcore Work` 恰好与最早那代驱动相同。
+
+## Flutter NOTICES.Z
+
+Flutter 构建会在 App bundle 的 `flutter_assets` 下生成 `NOTICES.Z`，汇总编译进 App 的
+Dart / Flutter 包许可文本。它不是完整替代：`bridge/`、`packaging/`、驱动与 libopus 等
+不一定会出现在其中，仍需以 `THIRD-PARTY.md` 与 `LICENSES/` 为准。
+
+## 索引
+
+- `THIRD-PARTY.md`：组件、版本、许可证、来源路径变量、修改状态与已知例外。
+- `LICENSES/`：许可全文、依赖索引 `pub-dependencies.tsv`、Material Icons 署名与
+  可移植校验文件 `SHA256SUMS`。
+- `soundcore-manager/LICENSE.local`：本地 App 修改的版权与 MIT 声明。
+- `packaging/install-notes.txt`：驱动二进制的 GPL 源码获取说明与安装后核对步骤。
+
+以上内容为事实与风险陈述，非法律意见；正式发布前建议咨询律师。

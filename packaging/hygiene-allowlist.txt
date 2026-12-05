@@ -1,0 +1,19 @@
+# Hygiene allowlist for packaging/verify-publish-snapshot.sh.
+#
+# One record per line, TAB-separated (spaces inside a field are fine):
+#   category<TAB>path<TAB>reason
+# Exact category + path match only. Wildcards, directory entries (including
+# dot segments and paths that exist as directories), absolute paths, duplicate
+# keys and placeholder reasons (todo/tbd/pending) are rejected, and the gate
+# fails when this file is missing or malformed.
+# Only two categories are allowlistable: absolute-home-path and
+# large-file-over-1MiB. Credential-shaped findings and macOS cruft can
+# never be suppressed here.
+#
+# Base minimum: the detector itself plus the two synthetic test fixtures.
+# Nothing else may be added without a reviewer signing off on the final
+# public tree; every entry must be a real tracked file with a concrete reason.
+#
+absolute-home-path	packaging/verify-publish-snapshot.sh	the gate script contains its own scan-pattern literal; exact-path self entry keeps every other file visible
+absolute-home-path	soundcore-manager/test/bridge_parent_args_test.dart	synthetic argv fixture: absolute profile path handed to buildBridgeHelperArgs (line 10); the test never reads it
+absolute-home-path	soundcore-manager/test/menu_bar_snapshot_test.dart	synthetic error-text fixture at line 1231: a raw path string that must never become a menu-bar busy label

@@ -1,0 +1,41 @@
+# Dependabot: weekly, minor/patch grouped, no secrets.
+#
+# flutter_blue_plus is pinned out of semver-major bumps on purpose: it is
+# licensed under the custom FlutterBluePlus License 1.5 (personal /
+# non-profit / education free; any for-profit use needs a commercial
+# licence), so a major upgrade must not merge without a licence review.
+# Minor/patch updates stay in the grouped PR; for any version change the
+# licence text must be re-checked against
+# LICENSES/FlutterBluePlus-2.3.10-LICENSE.txt and THIRD-PARTY.md.
+
+version: 2
+updates:
+  - package-ecosystem: "pub"
+    directory: "/soundcore-manager"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      pub-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      - dependency-name: "flutter_blue_plus"
+        update-types:
+          - "version-update:semver-major"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      actions-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"

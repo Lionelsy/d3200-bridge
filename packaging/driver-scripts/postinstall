@@ -1,0 +1,17 @@
+#!/bin/bash
+# Runs as root, after the payload is installed.
+# Reload CoreAudio so the newly installed HAL plug-in is picked up: without
+# this reload the virtual microphone does not appear until logout/reboot.
+#
+# The absolute path matters: macOS ships killall in /usr/bin only, and a wrong
+# path here fails silently while the installer still reports success.
+# packaging/verify-r4.sh asserts this line before anything ships.
+if [ ! -x /usr/bin/killall ]; then
+  echo "postinstall: WARNING: /usr/bin/killall is missing; run 'killall coreaudiod' manually or reboot before using soundcore Work." >&2
+elif ! /usr/bin/killall coreaudiod 2>/dev/null; then
+  echo "postinstall: WARNING: 'killall coreaudiod' failed; soundcore Work may not appear until you log out/in or reboot." >&2
+fi
+
+# The payload is already on disk; a daemon that could not be signalled must not
+# make Installer report the whole install as failed.
+exit 0

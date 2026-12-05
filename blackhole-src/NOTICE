@@ -1,0 +1,50 @@
+BlackHole 0.7.1 — modified version notice
+=========================================
+
+This directory contains a modified version of BlackHole 0.7.1
+(upstream: https://github.com/ExistentialAudio/BlackHole, snapshot 6008d29).
+
+Upstream copyright: Copyright (C) 2019 Existential Audio Inc.
+Modifications copyright: Copyright (c) 2026 Lionelsy.
+Modification date: 2026-12.
+
+License of the source code in this directory — the code and build files it
+contains (C sources, plist, Xcode project with its workspace and scheme,
+tests, install and uninstall scripts) — is the GNU General Public License,
+version 3 only (GPL-3.0-only); the upstream documentation, images and branding
+assets are not relicensed by this project. The full GPL text and the
+Existential Audio reservation are in ./LICENSE.
+
+Summary of local changes (see BlackHole/BlackHole.c header for the file-level
+GPLv3 §5(a) notice):
+  - driver and device name changed to "soundcore Work" (this is the virtual
+    microphone; the Bluetooth device intentionally broadcasts the same name);
+  - plug-in bundle identifier changed to io.github.lionelsy.d3200mic.driver;
+  - channel-count name format disabled and device name aligned;
+  - input path made independent of the output mute/volume controls;
+  - distribution-visible icon, manufacturer and box names changed to
+    "D3200Mic.icns", "D3200 Mic" and "D3200 Mic Box".
+
+Corresponding source and build scripts:
+  - this directory (blackhole-src/), including the Xcode project;
+  - packaging/build-driver.sh;
+  - packaging/driver-scripts/preinstall and postinstall.
+
+The source will be published at https://github.com/lionelsy/d3200-bridge (first
+public release tag v1.1.5). The first release is source-only. When distributing a compiled
+driver, provide the corresponding source above in the same channel, or a
+written offer permitted by GPLv3 §6, and point the release notes at a fixed
+tag. A driver bundle must ship both the GPL text
+(Contents/Resources/LICENSE) and this notice (Contents/Resources/NOTICE).
+
+The BlackHole name, logo, package design, artwork, trademarks and related
+branding are the property of Existential Audio Inc. The GPL-3.0-only grant
+covers the code and build files only; it does not grant permission to use
+those names, logos or branding for modified versions, unofficial builds or
+third-party distributions. The upstream documentation and image files retained in this directory are
+unmodified upstream material and are not relicensed by this project; they remain
+subject to ./LICENSE. The sibling README.md is a local rewrite, not upstream
+material, and is MIT-licensed as repository documentation.
+
+This modified version is provided AS IS, without warranty. It is not an
+official Existential Audio build.

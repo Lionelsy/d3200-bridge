@@ -1,0 +1,17 @@
+pointycastle 4.0.0 — scrypt subcomponent attribution
+=====================================================
+
+Package: pointycastle 4.0.0
+- Package license: MIT (see the package LICENSE; the package itself is not
+  vendored in this repository, only this attribution and the subcomponent
+  license text are).
+- scrypt implementation: based on the Java implementation by Will Glozer,
+  <https://github.com/wg/scrypt>.
+- Subcomponent license: Apache License, Version 2.0. The full text is in
+  LICENSES/pointycastle-4.0.0-LICENSE-scrypt.txt.
+- The scrypt source header in pointycastle 4.0.0
+  (lib/key_derivators/scrypt.dart:20-21) records this derivation.
+
+This notice is provided so that redistributions of the app, which AOT-compiles
+pointycastle into App.framework, retain the scrypt attribution and the
+Apache-2.0 text. It does not change the package-level MIT license.

@@ -1,0 +1,127 @@
+# macOS CI: no signing identity, no stored credentials, no GUI-only tests.
+#
+# What this runs (see docs/contributing/verification.md):
+#   * flutter analyze / flutter test / flutter build macos --debug in
+#     soundcore-manager (debug only; ad-hoc signing is enough to compile)
+#   * the standalone bridge compile plus the helper marker strings
+#
+# What the default `macos` job deliberately does NOT run:
+#   * the native menu-bar XCTest suite in soundcore-manager/macos: it needs a
+#     GUI/WindowServer session. Without one the result is BLOCKED, never
+#     green; run it manually on a logged-in Mac. Never add a native test
+#     command to this workflow.
+#   * the driver build, the one-click installer or anything that needs
+#     privilege escalation, /Library/Audio/Plug-Ins/HAL or a real D3200.
+#     The manual `publish-snapshot` job below runs the full gate without
+#     --skip-heavy, so it does invoke packaging/build-driver.sh; it skips
+#     only the installer unless `build_installer` is true.
+#
+# The optional `publish-snapshot` job is manual-only (workflow_dispatch) and
+# verifies the committed HEAD tree with packaging/verify-publish-snapshot.sh.
+# It builds no installer unless the `build_installer` input is true (the
+# driver build still runs).
+
+name: macOS CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build_installer:
+        description: "Also build the one-click installer (slow; ad-hoc signed, not a release artifact)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: analyze, test, debug build, bridge
+    runs-on: macos-14
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Flutter 3.50.0
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.0"
+          channel: stable
+          cache: true
+
+      - name: flutter --version
+        run: flutter --version
+
+      - name: flutter pub get
+        working-directory: soundcore-manager
+        run: flutter pub get
+
+      - name: flutter analyze
+        working-directory: soundcore-manager
+        run: flutter analyze
+
+      - name: flutter test (fresh TMPDIR, D13 assertion)
+        working-directory: soundcore-manager
+        env:
+          TMPDIR: ${{ runner.temp }}/d13-tmp
+        run: |
+          mkdir -p "$TMPDIR"
+          flutter test
+          if [ -e "$TMPDIR/AnkerRecorder" ]; then
+            echo "D13 gate failed: flutter test wrote to the shared temp root" >&2
+            find "$TMPDIR/AnkerRecorder" -maxdepth 3 >&2 || true
+            exit 1
+          fi
+
+      - name: flutter build macos --debug (no signing identity)
+        working-directory: soundcore-manager
+        run: flutter build macos --debug
+
+      - name: bridge compile + marker check
+        working-directory: bridge
+        run: |
+          set -euo pipefail
+          swiftc -swift-version 5 -o "$RUNNER_TEMP/pcm2blackhole" \
+            main.swift AudioProcessor.swift DriftResampler.swift \
+            -framework AVFoundation -framework CoreAudio
+          strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- '--parent-pid' >/dev/null
+          strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- 'engine restart succeeded' >/dev/null
+          echo "bridge markers present"
+
+  publish-snapshot:
+    name: publish snapshot (HEAD only)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-14
+    timeout-minutes: 120
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Flutter 3.50.0
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.0"
+          channel: stable
+          cache: true
+
+      - name: verify-publish-snapshot.sh --head-only
+        env:
+          BUILD_INSTALLER: ${{ inputs.build_installer }}
+        run: |
+          args=(--head-only --strict-hygiene)
+          if [ "${BUILD_INSTALLER:-false}" != "true" ]; then
+            args+=(--skip-installer)
+          fi
+          ./packaging/verify-publish-snapshot.sh "${args[@]}"

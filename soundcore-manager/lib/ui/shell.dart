@@ -1,0 +1,551 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../platform/library_search_focus.dart';
+import '../state/recorder_controller.dart';
+import '../theme/app_theme.dart';
+import '../theme/app_tokens.dart';
+import 'navigation/app_bottom_nav.dart';
+import 'navigation/app_navigation_rail.dart';
+import 'navigation/app_sidebar.dart';
+import 'recording_navigation.dart';
+import 'recording_presentation.dart';
+import 'screens/device_screen.dart';
+import 'screens/home_screen.dart';
+import 'screens/recording_detail_screen.dart';
+import 'screens/settings_screen.dart';
+import 'widgets/scan_sheet.dart';
+
+class AppShell extends StatefulWidget {
+  const AppShell({super.key});
+  @override
+  State<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends State<AppShell> {
+  final _navigator = GlobalKey<NavigatorState>();
+  late final _routes = _RecordingRouteObserver(_routeChanged);
+  int _index = 0;
+  int _handledLiveRevision = 0;
+
+  /// Menu bar / external start navigation. The app has no in-app keyboard
+  /// shortcuts; this only follows a start requested outside the workbench.
+  int _handledExternalStartRevision = 0;
+
+  /// W1-C: the shell owns the wide/medium workbench selection so it knows what
+  /// the embedded detail pane is showing and never stacks a second dock/transport
+  /// on top of it.
+  RecordingReference? _selectedReference;
+
+  @override
+  void initState() {
+    super.initState();
+    LibrarySearchFocus.requests.addListener(_focusLibrarySearch);
+  }
+
+  @override
+  void dispose() {
+    LibrarySearchFocus.requests.removeListener(_focusLibrarySearch);
+    super.dispose();
+  }
+
+  /// `⌘F` is a workbench command: leave any pushed detail route, select Home,
+  /// then let the mounted FilesBody focus its active-tab search field.
+  void _focusLibrarySearch() {
+    if (!mounted) return;
+    final navigator = _navigator.currentState;
+    final leavingDetail = navigator != null && _routes.routes.length > 1;
+    if (leavingDetail) {
+      navigator.popUntil((route) => route.isFirst);
+    }
+    final leavingTab = _index != 0;
+    if (leavingTab) {
+      setState(() => _index = 0);
+      context.read<RecorderController>().refreshFilesOnTabEnter();
+    }
+    // A hidden IndexedStack page cannot take focus. Re-issue the command after
+    // the frame that reveals Home; the FilesBody listener then focuses the
+    // now-visible field.
+    if (leavingTab || leavingDetail) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) LibrarySearchFocus.request();
+      });
+    }
+  }
+
+  void _selectReference(RecordingReference reference) {
+    setState(() => _selectedReference = reference);
+  }
+
+  void _routeChanged() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  bool _sameRecording(RecordingReference? left, RecordingReference? right) {
+    if (left == null || right == null) return false;
+    if (left.key == right.key) return true;
+    final controller = context.read<RecorderController>();
+    final leftData = controller.recordingView(left);
+    final rightData = controller.recordingView(right);
+    return leftData.reference.key == rightData.reference.key ||
+        leftData.reference.fileId != null &&
+            leftData.reference.fileId == rightData.reference.fileId ||
+        leftData.path != null && leftData.path == rightData.path;
+  }
+
+  void _openRecording(RecordingReference reference) {
+    final navigator = _navigator.currentState;
+    if (navigator == null) return;
+    if (_sameRecording(_routes.visibleReference, reference)) return;
+    final existing = _routes.routes
+        .where(
+          (route) =>
+              route.settings.arguments is RecordingReference &&
+              _sameRecording(
+                route.settings.arguments as RecordingReference,
+                reference,
+              ),
+        )
+        .firstOrNull;
+    if (existing != null) {
+      navigator.popUntil((route) => route == existing);
+      return;
+    }
+    navigator.push(
+      MaterialPageRoute<void>(
+        settings: RouteSettings(
+          name: 'recording/${reference.key}',
+          arguments: reference,
+        ),
+        builder: (_) => RecordingDetailScreen(reference: reference),
+      ),
+    );
+  }
+
+  void _selectTab(int index) {
+    // The wide/medium navigation stays visible while a detail route is open.
+    // Switching tabs must leave that route first, or the new page stays hidden
+    // underneath the detail screen.
+    if (_routes.routes.length > 1) {
+      _navigator.currentState?.popUntil((route) => route.isFirst);
+    }
+    setState(() => _index = index);
+    final c = context.read<RecorderController>();
+    if (index == 0) c.refreshFilesOnTabEnter();
+    if (index == 1) c.refreshInfoOnDeviceTabEnter();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.watch<RecorderController>();
+    final current = c.currentRecordingReference;
+    final newLive = c.liveSessionRevision != _handledLiveRevision;
+    // A start from the menu bar (or another external control) navigates the
+    // workbench home even though it is no longer a keyboard shortcut.
+    final externalStart =
+        c.shortcutNavigationRevision != _handledExternalStartRevision;
+    // Wide/medium Home renders the active take in its detail pane. Only the
+    // narrow single-column layout (and the other tabs) keep the auto-push.
+    final inlineLive =
+        _index == 0 &&
+        MediaQuery.sizeOf(context).width >= AppBreakpoints.medium;
+    if (newLive || externalStart) {
+      _handledLiveRevision = c.liveSessionRevision;
+      _handledExternalStartRevision = c.shortcutNavigationRevision;
+      if (current != null && (newLive || c.isLiveSession) && !inlineLive) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openRecording(current);
+        });
+      } else if (externalStart) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _navigator.currentState?.popUntil((route) => route.isFirst);
+          setState(() => _index = 0);
+        });
+      }
+    }
+    final visible = _routes.visibleReference;
+    final detailVisible = _routes.routes.length > 1;
+    // W1-C: when wide/medium Home is showing, the third pane owns the active
+    // take's controls and the playing track's transport. Resolve the same
+    // reference Home renders so the dock cannot duplicate it. A pushed detail
+    // route covers Home, so the dock logic falls back to the visible route.
+    final workbenchHome =
+        _index == 0 &&
+        !detailVisible &&
+        MediaQuery.sizeOf(context).width >= AppBreakpoints.medium;
+    final detailReference = workbenchHome
+        ? resolveWorkbenchDetailReference(c, selected: _selectedReference)
+        : null;
+    final detailPath = detailReference == null
+        ? null
+        : c.recordingView(detailReference).path;
+    // Show the bar for every take the shell can still act on — live, paused,
+    // unknown (a dropped take the device may still hold) and finalizing — not
+    // only while `isLiveSession` is true. Legacy views that only set `live`,
+    // `paused`, `finalizing` or `audioLocked` keep working through the shared
+    // derived state. The embedded detail already shows that take's controls.
+    final currentView = current == null ? null : c.recordingView(current);
+    final showRecording =
+        shouldShowActiveRecordingBar(
+          currentView,
+          unknown: c.deviceTakeMayBeOpen,
+        ) &&
+        !_sameRecording(current, visible) &&
+        !(workbenchHome && _sameRecording(current, detailReference));
+    final activeReference = showRecording ? currentView?.reference : null;
+    final playing = c.playingPath;
+    final showPlayer =
+        c.hasLoadedTrack &&
+        playing != null &&
+        (visible == null || c.recordingView(visible).path != playing) &&
+        !(workbenchHome && detailPath == playing);
+
+    return RecordingNavigation(
+      onOpen: _openRecording,
+      tabIndex: _index,
+      selectedReference: _selectedReference,
+      onSelect: _selectReference,
+      child: PopScope(
+        canPop: !detailVisible,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _navigator.currentState?.maybePop();
+        },
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final navMode = AppBreakpoints.navigationModeFor(
+              constraints.maxWidth,
+            );
+            return Scaffold(
+              body: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (navMode == AppNavigationMode.sidebar)
+                    AppSidebar(index: _index, onSelect: _selectTab),
+                  if (navMode == AppNavigationMode.rail)
+                    AppNavigationRail(index: _index, onSelect: _selectTab),
+                  Expanded(
+                    // The nested Navigator otherwise scopes the sibling
+                    // rail/sidebar out of the accessibility tree. An explicit
+                    // container keeps the navigation items reachable by
+                    // assistive technology in every breakpoint.
+                    child: Semantics(
+                      container: true,
+                      explicitChildNodes: true,
+                      child: Navigator(
+                        key: _navigator,
+                        observers: [_routes],
+                        onGenerateRoute: (_) => MaterialPageRoute<void>(
+                          settings: const RouteSettings(name: 'library'),
+                          builder: (_) => const _ShellPages(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              // One dock: background and bottom inset are owned here, so the
+              // activity bar, compact player and bottom navigation stack as a
+              // single surface instead of three bordered containers. A non-null
+              // empty dock still removes the bottom MediaQuery padding from the
+              // nested route; detail pages own their safe area when there are
+              // no shared controls below them.
+              bottomNavigationBar:
+                  detailVisible && !showRecording && !showPlayer
+                  ? null
+                  : Material(
+                      color: AppColors.bgCard,
+                      child: SafeArea(
+                        top: false,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (activeReference != null)
+                              _ActiveRecordingBar(
+                                onOpen: () => _openRecording(activeReference),
+                              ),
+                            if (showPlayer)
+                              _CompactPlayer(
+                                onOpen: () => _openRecording(
+                                  RecordingReference(
+                                    fileId: c.fileIdFromPath(playing),
+                                    path: playing,
+                                  ),
+                                ),
+                              ),
+                            if (!detailVisible &&
+                                navMode == AppNavigationMode.bottom)
+                              AppBottomNav(index: _index, onSelect: _selectTab),
+                          ],
+                        ),
+                      ),
+                    ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+// The shell route reads the inherited index because Navigator retains its route
+// builder while tabs change. IndexedStack keeps each page and scroll position.
+class _ShellPages extends StatelessWidget {
+  const _ShellPages();
+  @override
+  Widget build(BuildContext context) {
+    final navigation = context
+        .dependOnInheritedWidgetOfExactType<RecordingNavigation>()!;
+    return IndexedStack(
+      index: navigation.tabIndex,
+      children: [
+        HomeScreen(
+          selectedReference: navigation.selectedReference,
+          onSelect: navigation.onSelect,
+        ),
+        const DeviceScreen(),
+        const SettingsScreen(),
+      ],
+    );
+  }
+}
+
+class _RecordingRouteObserver extends NavigatorObserver {
+  _RecordingRouteObserver(this.changed);
+  final VoidCallback changed;
+
+  /// Page routes only (library first, detail last). `length > 1` means a
+  /// detail route covers the shell pages.
+  final List<Route<dynamic>> routes = [];
+
+  /// Every route on the nested navigator in stack order, including
+  /// [PopupRoute]s such as popup menus and bottom sheets. The last entry owns
+  /// the keyboard.
+  final List<Route<dynamic>> _stack = [];
+
+  Route<dynamic>? get topRoute => _stack.lastOrNull;
+
+  RecordingReference? get visibleReference {
+    final value = routes.lastOrNull?.settings.arguments;
+    return value is RecordingReference ? value : null;
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _stack.add(route);
+    if (route is PageRoute) routes.add(route);
+    changed();
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _stack.remove(route);
+    routes.remove(route);
+    changed();
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _stack.remove(route);
+    routes.remove(route);
+    changed();
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    final index = oldRoute == null ? -1 : routes.indexOf(oldRoute);
+    if (index >= 0) {
+      if (newRoute == null) {
+        routes.removeAt(index);
+      } else {
+        routes[index] = newRoute;
+      }
+    }
+    final stackIndex = oldRoute == null ? -1 : _stack.indexOf(oldRoute);
+    if (stackIndex >= 0) {
+      if (newRoute == null) {
+        _stack.removeAt(stackIndex);
+      } else {
+        _stack[stackIndex] = newRoute;
+      }
+    }
+    changed();
+  }
+}
+
+class _ActiveRecordingBar extends StatelessWidget {
+  const _ActiveRecordingBar({required this.onOpen});
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.watch<RecorderController>();
+    final reference = c.currentRecordingReference;
+    final view = reference == null ? null : c.recordingView(reference);
+    final state = recordingTakeState(view, unknown: c.deviceTakeMayBeOpen);
+    final online = c.connected;
+
+    // A dropped link cannot resume or stop the device-owned take, so the only
+    // actionable entry for a paused/unknown take is reconnecting. A live take
+    // keeps its pause control because the local stream is still buffered.
+    final showConnect =
+        !online &&
+        (state == RecordingTakeState.paused ||
+            state == RecordingTakeState.unknown);
+    final showPause = state == RecordingTakeState.live && c.recording;
+    final showResume = online && state == RecordingTakeState.paused;
+    // Stop is visible whenever the take needs an explicit end; the capability
+    // getter decides whether it can be pressed (busy / finalizing / offline).
+    final showStop =
+        online &&
+        (state == RecordingTakeState.paused ||
+            state == RecordingTakeState.unknown ||
+            (state == RecordingTakeState.live &&
+                (c.recording || c.recordingPaused)));
+
+    final label = TextButton.icon(
+      onPressed: onOpen,
+      icon: Icon(
+        Icons.mic_rounded,
+        color: state == RecordingTakeState.live
+            ? AppColors.record
+            : AppColors.textMuted,
+      ),
+      label: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          activeRecordingBarLabel(state),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+    );
+
+    final actions = <Widget>[
+      if (showConnect)
+        TextButton.icon(
+          key: const ValueKey('active-recording-bar-connect'),
+          onPressed: () => showScanDevicesSheet(context),
+          icon: const Icon(Icons.radar_rounded),
+          label: const Text('连接设备'),
+        ),
+      if (showPause)
+        IconButton(
+          key: const ValueKey('active-recording-bar-pause'),
+          tooltip: '暂停录音',
+          onPressed: c.canPauseRecording ? c.pauseRecord : null,
+          icon: const Icon(Icons.pause_rounded),
+        ),
+      if (showResume)
+        TextButton.icon(
+          key: const ValueKey('active-recording-bar-resume'),
+          onPressed: c.canResumeRecording ? c.resumeRecord : null,
+          icon: const Icon(Icons.play_arrow_rounded),
+          label: const Text('继续'),
+        ),
+      if (showStop)
+        IconButton(
+          key: const ValueKey('active-recording-bar-stop'),
+          tooltip: '结束录音',
+          // Ending a take is a recording action, not a destructive delete;
+          // keep the record red while `danger` stays on delete/error.
+          color: AppColors.record,
+          onPressed: c.canStopRecording ? c.stopRecord : null,
+          icon: const Icon(Icons.stop_rounded),
+        ),
+    ];
+
+    return Container(
+      key: const ValueKey('active-recording-bar'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Large text or a narrow window: give the label the full width and
+          // move the controls to their own wrapping line instead of squeezing
+          // a 2x label between icon buttons.
+          final stacked =
+              actions.isNotEmpty &&
+              (constraints.maxWidth < 300 ||
+                  MediaQuery.textScalerOf(context).scale(1) > 1.3);
+          if (!stacked) {
+            return Row(
+              children: [
+                Expanded(child: label),
+                ...actions,
+              ],
+            );
+          }
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              label,
+              if (actions.isNotEmpty)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: actions,
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _CompactPlayer extends StatelessWidget {
+  const _CompactPlayer({required this.onOpen});
+  final VoidCallback onOpen;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.watch<RecorderController>();
+    final path = c.playingPath;
+    final title = path == null
+        ? '录音'
+        : c
+              .recordingView(
+                RecordingReference(fileId: c.fileIdFromPath(path), path: path),
+              )
+              .title;
+    return Row(
+      key: const ValueKey('compact-player'),
+      children: [
+        const SizedBox(width: 12),
+        Expanded(
+          child: InkWell(
+            onTap: onOpen,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: c.isPlaying ? '暂停播放' : '继续播放',
+          onPressed: c.togglePlayPause,
+          icon: Icon(
+            c.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          ),
+        ),
+        IconButton(
+          tooltip: '关闭播放器',
+          onPressed: c.stopPlayback,
+          icon: const Icon(Icons.close_rounded),
+        ),
+      ],
+    );
+  }
+}

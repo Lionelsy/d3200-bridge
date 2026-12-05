@@ -1,0 +1,364 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../protocol/models.dart';
+import '../../state/recorder_controller.dart';
+import '../../theme/app_theme.dart';
+import '../../theme/app_tokens.dart';
+import '../widgets/widgets.dart';
+
+/// Wide-window navigation: a 200 pt sidebar with device status on top and a
+/// compact device card at the bottom.
+///
+/// Navigation keys match the bottom bar / rail (`nav-home`, `nav-device`,
+/// `nav-settings`) so the shell contract stays stable across breakpoints.
+class AppSidebar extends StatelessWidget {
+  const AppSidebar({super.key, required this.index, required this.onSelect});
+
+  final int index;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = context.watch<RecorderController>();
+    final device = controller.activeDevice ?? controller.lastKnownDevice;
+    // Owner-scoped: never fall back to `lastKnownInfo` without a device id or
+    // another device's battery would be shown under the current name.
+    final info = controller.infoForDevice(device?.id);
+
+    return Container(
+      key: const ValueKey('app-sidebar'),
+      width: AppLayout.sidebarWidth,
+      color: AppColors.bgSidebar,
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _SidebarHeader(connected: controller.connected, info: info),
+            const SizedBox(height: AppSpacing.lg),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                children: [
+                  _SidebarItem(
+                    key: const ValueKey('nav-home'),
+                    icon: Icons.home_rounded,
+                    label: '首页',
+                    selected: index == 0,
+                    onTap: () => onSelect(0),
+                    count: controller.exportedPaths.length,
+                    countKey: const ValueKey('sidebar-count-home'),
+                  ),
+                  _SidebarItem(
+                    key: const ValueKey('nav-device'),
+                    icon: Icons.devices_rounded,
+                    label: '设备',
+                    selected: index == 1,
+                    onTap: () => onSelect(1),
+                    count: controller.files.length,
+                    countKey: const ValueKey('sidebar-count-device'),
+                  ),
+                  _SidebarItem(
+                    key: const ValueKey('nav-settings'),
+                    icon: Icons.settings_rounded,
+                    label: '设置',
+                    selected: index == 2,
+                    onTap: () => onSelect(2),
+                  ),
+                ],
+              ),
+            ),
+            _SidebarDeviceCard(
+              connected: controller.connected,
+              hasDevice: controller.displayDevice != null,
+              name: controller.displayDevice == null
+                  ? '未连接设备'
+                  : controller.displayDeviceName,
+              info: info,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SidebarHeader extends StatelessWidget {
+  const _SidebarHeader({required this.connected, required this.info});
+
+  final bool connected;
+  final DeviceInfoModel? info;
+
+  @override
+  Widget build(BuildContext context) {
+    final battery = info == null ? null : '${info!.displayBatteryPercent}%';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.xl,
+        AppSpacing.lg,
+        0,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.graphic_eq_rounded,
+                size: 18,
+                color: AppColors.accent,
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Text('录音豆', style: AppType.sectionTitle),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
+            ),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: AppRadius.pillBorder,
+              border: Border.all(color: AppColors.border),
+            ),
+            // 2x text cannot fit status + battery on one 150 pt line, so the
+            // pill wraps instead of overflowing its row.
+            child: Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.xxs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: connected ? AppColors.success : AppColors.textMuted,
+                  ),
+                ),
+                Text(
+                  connected ? '已连接' : '未连接',
+                  style: AppType.meta.copyWith(color: AppColors.textSecondary),
+                ),
+                if (connected && battery != null)
+                  Text(
+                    battery,
+                    style: AppType.meta.copyWith(
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SidebarItem extends StatefulWidget {
+  const _SidebarItem({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.count = 0,
+    this.countKey,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  /// Trailing 11 pt count; zero renders nothing (an empty library is quiet).
+  final int count;
+
+  /// Key placed on the count text, only mounted when [count] > 0.
+  final Key? countKey;
+
+  @override
+  State<_SidebarItem> createState() => _SidebarItemState();
+}
+
+class _SidebarItemState extends State<_SidebarItem> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = widget.selected;
+    final color = selected ? AppColors.accent : AppColors.textSecondary;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.xxs),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: widget.label,
+        child: AppFocusRing(
+          focused: _focused,
+          borderRadius: AppRadius.controlBorder,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: AppLayout.navItemHeight,
+            ),
+            child: ClipRRect(
+              borderRadius: AppRadius.controlBorder,
+              child: Material(
+                color: selected ? AppColors.selected : Colors.transparent,
+                animationDuration: AppMotion.standard,
+                borderRadius: AppRadius.controlBorder,
+                child: InkWell(
+                  borderRadius: AppRadius.controlBorder,
+                  onTap: widget.onTap,
+                  onFocusChange: (focused) {
+                    if (focused != _focused) {
+                      setState(() => _focused = focused);
+                    }
+                  },
+                  child: AnimatedContainer(
+                    duration: AppMotion.standard,
+                    curve: AppMotion.curve,
+                    decoration: BoxDecoration(
+                      border: Border(
+                        left: BorderSide(
+                          width: 3,
+                          color: selected
+                              ? AppColors.accent
+                              : Colors.transparent,
+                        ),
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: AppSpacing.xs,
+                      ),
+                      child: Row(
+                        children: [
+                          const SizedBox(width: AppSpacing.sm),
+                          Icon(widget.icon, size: 18, color: color),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            // The outer Semantics already names the button;
+                            // excluding the visible copy keeps the computed
+                            // label from reading 「首页 首页」.
+                            child: ExcludeSemantics(
+                              child: Text(
+                                widget.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppType.rowTitle.copyWith(
+                                  color: color,
+                                  fontWeight: selected
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (widget.count > 0) ...[
+                            const SizedBox(width: AppSpacing.xs),
+                            Text(
+                              '${widget.count}',
+                              key: widget.countKey,
+                              maxLines: 1,
+                              style: AppType.meta.copyWith(
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SidebarDeviceCard extends StatelessWidget {
+  const _SidebarDeviceCard({
+    required this.connected,
+    required this.hasDevice,
+    required this.name,
+    required this.info,
+  });
+
+  final bool connected;
+  final bool hasDevice;
+  final String name;
+  final DeviceInfoModel? info;
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = <String>[];
+    if (info?.battery != null) parts.add('麦克风 ${info!.battery}%');
+    if (info?.boxBattery != null) parts.add('充电盒 ${info!.boxBattery}%');
+    final batteryLine = connected
+        ? (parts.isEmpty ? '读取中…' : parts.join(' · '))
+        : (hasDevice ? '上次连接' : '未连接');
+
+    return Container(
+      constraints: const BoxConstraints(minHeight: 56),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: AppColors.border)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: AppRadius.controlBorder,
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Icon(
+              hasDevice ? Icons.headphones_rounded : Icons.link_off_rounded,
+              size: 18,
+              color: hasDevice ? AppColors.iconMuted : AppColors.textMuted,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppType.secondary.copyWith(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xxs),
+                Text(
+                  batteryLine,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppType.meta,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

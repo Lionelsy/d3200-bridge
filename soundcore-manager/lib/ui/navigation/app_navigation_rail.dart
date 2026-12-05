@@ -1,0 +1,183 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../state/recorder_controller.dart';
+import '../../theme/app_theme.dart';
+import '../../theme/app_tokens.dart';
+import '../widgets/widgets.dart';
+
+/// Medium-window navigation: a 64 pt icon rail.
+///
+/// Selected items get a 3 px accent bar on the leading edge and an
+/// `accentSoft` background. The navigation keys are the same as the bottom
+/// bar, so tests can drive either form. The bottom of the rail owns the single
+/// recording entry (`rail-record-control`, 36 pt); pause/stop stay in the
+/// shared activity bar / detail player and are not duplicated here.
+class AppNavigationRail extends StatelessWidget {
+  const AppNavigationRail({
+    super.key,
+    required this.index,
+    required this.onSelect,
+  });
+
+  final int index;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = context.watch<RecorderController>();
+    return Container(
+      key: const ValueKey('app-navigation-rail'),
+      width: AppLayout.railWidth,
+      color: AppColors.bgSidebar,
+      child: SafeArea(
+        child: Column(
+          children: [
+            const SizedBox(height: AppSpacing.sm),
+            _RailItem(
+              key: const ValueKey('nav-home'),
+              icon: Icons.home_rounded,
+              label: '首页',
+              selected: index == 0,
+              onTap: () => onSelect(0),
+            ),
+            _RailItem(
+              key: const ValueKey('nav-device'),
+              icon: Icons.devices_rounded,
+              label: '设备',
+              selected: index == 1,
+              onTap: () => onSelect(1),
+            ),
+            _RailItem(
+              key: const ValueKey('nav-settings'),
+              icon: Icons.settings_rounded,
+              label: '设置',
+              selected: index == 2,
+              onTap: () => onSelect(2),
+            ),
+            const Spacer(),
+            _RailRecordControl(controller: controller),
+            const SizedBox(height: AppSpacing.lg),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The rail's single record entry: a 36 pt circular button.
+class _RailRecordControl extends StatelessWidget {
+  const _RailRecordControl({required this.controller});
+
+  final RecorderController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = controller.canStartRecording;
+    return IconButton(
+      key: const ValueKey('rail-record-control'),
+      tooltip: '开始录音',
+      onPressed: enabled ? controller.startRecord : null,
+      icon: const Icon(Icons.fiber_manual_record_rounded, size: 16),
+      style: IconButton.styleFrom(
+        minimumSize: const Size.square(36),
+        maximumSize: const Size.square(36),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        backgroundColor: AppColors.record,
+        foregroundColor: Colors.white,
+        disabledBackgroundColor: AppColors.surfaceAlt,
+        disabledForegroundColor: AppColors.textMuted,
+        shape: const CircleBorder(),
+      ),
+    );
+  }
+}
+
+class _RailItem extends StatefulWidget {
+  const _RailItem({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_RailItem> createState() => _RailItemState();
+}
+
+class _RailItemState extends State<_RailItem> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = widget.selected;
+    final color = selected ? AppColors.accent : AppColors.textSecondary;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: widget.label,
+      child: AppFocusRing(
+        focused: _focused,
+        borderRadius: AppRadius.controlBorder,
+        child: SizedBox(
+          // Stretch to the full 64 pt rail. A centred intrinsic-width item
+          // left the selected fill and 3 pt accent bar floating ~19 pt inside
+          // the rail and made the tap target only ~26 pt wide.
+          width: double.infinity,
+          height: 56,
+          child: Material(
+            color: selected ? AppColors.accentSoft : Colors.transparent,
+            animationDuration: AppMotion.standard,
+            child: InkWell(
+              onTap: widget.onTap,
+              onFocusChange: (focused) {
+                if (focused != _focused) setState(() => _focused = focused);
+              },
+              child: AnimatedContainer(
+                duration: AppMotion.standard,
+                curve: AppMotion.curve,
+                decoration: BoxDecoration(
+                  border: Border(
+                    left: BorderSide(
+                      color: selected ? AppColors.accent : Colors.transparent,
+                      width: 3,
+                    ),
+                  ),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(widget.icon, color: color, size: 20),
+                    const SizedBox(height: AppSpacing.xxs),
+                    // The outer Semantics owns the button label; keep the
+                    // visible copy out of the computed node.
+                    ExcludeSemantics(
+                      child: Text(
+                        widget.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppType.meta.copyWith(
+                          color: color,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

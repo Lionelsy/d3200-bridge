@@ -1,0 +1,95 @@
+#!/bin/bash
+# Runs as root, before the payload is installed.
+#
+# Fail-closed cleanup:
+#   1. If HAL/D3200Mic.driver is already installed, it may only be replaced
+#      when its bundle ID is io.github.lionelsy.d3200mic.driver (in-place
+#      upgrade). A symlink, a non-bundle, an unreadable or foreign bundle at
+#      that exact path aborts the install.
+#   2. The two historical bundles are removed by file name + bundle ID only:
+#        soundcoreWork.driver / com.soundcore.work.driver
+#        AnkerMic.driver      / com.anker.ankermic.driver
+#      A legacy path that is a symlink, a non-bundle, unreadable, carries a
+#      different ID or cannot be removed also aborts the install, so the
+#      machine never ends up with two virtual inputs.
+#
+# The bundle display name is never read: the current driver and the oldest
+# historical bundle share the name "soundcore Work", so a name can never
+# decide whether a bundle is legacy. Nothing here globs; only the exact paths
+# below are considered. The upstream two-channel driver is never touched.
+#
+# The installer is built with require-scripts="true", so a non-zero exit
+# aborts the install before the payload is written.
+#
+# HAL_DIR is overridable for the packaging tests; it must be an absolute path.
+set -u
+
+HAL_DIR="${HAL_DIR:-/Library/Audio/Plug-Ins/HAL}"
+TARGET_NAME="D3200Mic.driver"
+TARGET_ID="io.github.lionelsy.d3200mic.driver"
+
+fail() {
+  echo "preinstall: $*" >&2
+  exit 1
+}
+
+bundle_id() { # <bundle>; prints CFBundleIdentifier, fails when unreadable
+  /usr/bin/plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null
+}
+
+case "$HAL_DIR" in
+  /*) ;;
+  *) fail "HAL_DIR must be an absolute path: $HAL_DIR" ;;
+esac
+if [ -L "$HAL_DIR" ]; then
+  fail "HAL directory is a symlink; refusing to operate: $HAL_DIR"
+fi
+if [ ! -d "$HAL_DIR" ]; then
+  echo "preinstall: $HAL_DIR does not exist; nothing to clean."
+  exit 0
+fi
+
+# 1) Current driver: an installed bundle with our ID is an upgrade; anything
+#    else at this exact path is foreign and must not be replaced silently.
+TARGET_BUNDLE="$HAL_DIR/$TARGET_NAME"
+if [ -L "$TARGET_BUNDLE" ]; then
+  fail "$TARGET_BUNDLE is a symlink; refusing to replace it"
+fi
+if [ -e "$TARGET_BUNDLE" ]; then
+  [ -d "$TARGET_BUNDLE" ] || fail "$TARGET_BUNDLE exists but is not a bundle directory"
+  [ -f "$TARGET_BUNDLE/Contents/Info.plist" ] \
+    || fail "$TARGET_BUNDLE has no Contents/Info.plist; cannot verify $TARGET_ID"
+  id="$(bundle_id "$TARGET_BUNDLE")" \
+    || fail "cannot read CFBundleIdentifier of $TARGET_BUNDLE"
+  [ "$id" = "$TARGET_ID" ] \
+    || fail "$TARGET_BUNDLE has CFBundleIdentifier=$id, expected $TARGET_ID; refusing to replace a foreign bundle"
+  echo "preinstall: upgrading $TARGET_BUNDLE ($TARGET_ID)"
+fi
+
+# 2) Historical bundles, identified by exact file name and bundle ID.
+remove_legacy() { # <bundle file name> <expected bundle id>
+  local name="$1" want="$2" bundle id
+  bundle="$HAL_DIR/$name"
+  if [ -L "$bundle" ]; then
+    fail "$bundle is a symlink; refusing to delete it"
+  fi
+  if [ ! -e "$bundle" ]; then
+    return 0
+  fi
+  [ -d "$bundle" ] || fail "$bundle exists but is not a bundle directory"
+  [ -f "$bundle/Contents/Info.plist" ] \
+    || fail "$bundle has no Contents/Info.plist; cannot verify $want"
+  id="$(bundle_id "$bundle")" \
+    || fail "cannot read CFBundleIdentifier of $bundle"
+  [ "$id" = "$want" ] \
+    || fail "$bundle has CFBundleIdentifier=$id, expected $want; refusing to delete a foreign bundle"
+  if ! /bin/rm -R "$bundle"; then
+    fail "failed to remove $bundle"
+  fi
+  echo "preinstall: removed legacy $bundle"
+}
+
+remove_legacy "soundcoreWork.driver" "com.soundcore.work.driver"
+remove_legacy "AnkerMic.driver" "com.anker.ankermic.driver"
+
+exit 0

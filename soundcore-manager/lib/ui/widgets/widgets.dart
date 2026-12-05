@@ -1,0 +1,740 @@
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../theme/app_theme.dart';
+import '../../theme/app_tokens.dart';
+
+class GradientScaffold extends StatelessWidget {
+  const GradientScaffold({
+    super.key,
+    required this.child,
+    this.appBar,
+    this.bottom,
+  });
+
+  final Widget child;
+  final PreferredSizeWidget? appBar;
+  final Widget? bottom;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [AppColors.gradientTop, AppColors.gradientBottom],
+        ),
+      ),
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: appBar,
+        body: child,
+        bottomNavigationBar: bottom,
+      ),
+    );
+  }
+}
+
+/// Rounded surface shared by sheet/onboarding content.
+///
+/// The opaque background lives on the [Material] so ink splashes, hover and
+/// focus stay visible above it (a white child would cover them). The card
+/// itself is flat in-window; [shadow] only forwards [AppColors.cardShadow],
+/// which is empty for B1.
+class SurfaceCard extends StatefulWidget {
+  const SurfaceCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(AppSpacing.lg),
+    this.onTap,
+    this.borderColor,
+    this.shadow = true,
+  });
+
+  final Widget child;
+  final EdgeInsets padding;
+  final VoidCallback? onTap;
+  final Color? borderColor;
+  final bool shadow;
+
+  @override
+  State<SurfaceCard> createState() => _SurfaceCardState();
+}
+
+class _SurfaceCardState extends State<SurfaceCard> {
+  final FocusNode _focusNode = FocusNode(debugLabel: 'SurfaceCard');
+  bool _focused = false;
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = MediaQuery.of(context).disableAnimations
+        ? Duration.zero
+        : AppMotion.standard;
+    final onTap = widget.onTap;
+    final content = Padding(padding: widget.padding, child: widget.child);
+
+    final surface = Material(
+      color: AppColors.bgCard,
+      shape: RoundedRectangleBorder(
+        borderRadius: AppRadius.panelBorder,
+        side: BorderSide(color: widget.borderColor ?? AppColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: onTap == null
+          ? content
+          : InkWell(
+              onTap: onTap,
+              borderRadius: AppRadius.panelBorder,
+              focusNode: _focusNode,
+              onFocusChange: (focused) => setState(() => _focused = focused),
+              splashColor: AppColors.accent.withValues(alpha: 0.08),
+              highlightColor: AppColors.accent.withValues(alpha: 0.04),
+              child: content,
+            ),
+    );
+
+    return AppFocusRing(
+      focused: onTap != null && _focused,
+      borderRadius: AppRadius.panelBorder,
+      offset: AppSpacing.xxs,
+      child: AnimatedContainer(
+        duration: duration,
+        curve: AppMotion.curve,
+        decoration: BoxDecoration(
+          borderRadius: AppRadius.panelBorder,
+          boxShadow: widget.shadow ? AppColors.cardShadow : const [],
+        ),
+        child: surface,
+      ),
+    );
+  }
+}
+
+/// 2 px [AppColors.focus] ring drawn outside a rounded surface.
+///
+/// Kept outside the card (via [Stack] with [Clip.none]) so the Material clip
+/// never cuts it; [offset] is the gap between the surface edge and the ring.
+class AppFocusRing extends StatelessWidget {
+  const AppFocusRing({
+    super.key,
+    required this.focused,
+    required this.borderRadius,
+    required this.child,
+    this.offset = AppSpacing.xxs,
+  });
+
+  static const double _ringWidth = 2;
+
+  final bool focused;
+  final BorderRadius borderRadius;
+  final double offset;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!focused) return child;
+    final inset = offset + _ringWidth;
+    final ringRadius = BorderRadius.only(
+      topLeft: borderRadius.topLeft + Radius.circular(inset),
+      topRight: borderRadius.topRight + Radius.circular(inset),
+      bottomLeft: borderRadius.bottomLeft + Radius.circular(inset),
+      bottomRight: borderRadius.bottomRight + Radius.circular(inset),
+    );
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        child,
+        Positioned(
+          left: -inset,
+          top: -inset,
+          right: -inset,
+          bottom: -inset,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: ringRadius,
+                border: Border.all(color: AppColors.focus, width: _ringWidth),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class StatusPill extends StatelessWidget {
+  const StatusPill({
+    super.key,
+    required this.label,
+    required this.color,
+    this.fillColor,
+    this.textColor,
+    this.icon,
+  });
+
+  final String label;
+
+  /// Dot/icon and border colour; the identity of the state.
+  final Color color;
+
+  /// Opaque pill background when the 14% tint over the page does not reach
+  /// 4.5:1 for the text. Null keeps the shared tint. The record red is only
+  /// 4.41:1 on [AppColors.recordFill], so a caller that needs AA passes an
+  /// explicit [textColor] alongside it.
+  final Color? fillColor;
+
+  /// Label colour; null keeps [color]. Does not change the dot or border, so
+  /// the state keeps its colour semantics.
+  final Color? textColor;
+
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: fillColor ?? color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 13, color: color),
+            const SizedBox(width: 5),
+          ] else ...[
+            Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              color: textColor ?? color,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.2,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Inline, dismissible message card shared by Files/Device/Scan surfaces.
+///
+/// Errors are announced to assistive tech (`liveRegion`) and long messages are
+/// clamped; the full text stays reachable through [onDetails] instead of
+/// forcing an unbounded card into a narrow window. A caller may pass a null
+/// [maxLines] for a persistent disclosure whose parent already scrolls (for
+/// example the Files header), where the whole text must stay readable.
+class InlineBanner extends StatelessWidget {
+  const InlineBanner({
+    super.key,
+    required this.message,
+    this.title,
+    this.color = AppColors.coral,
+    this.icon = Icons.error_outline_rounded,
+    this.maxLines = 3,
+    this.onDismiss,
+    this.onDetails,
+    this.detailsLabel = '详情',
+    this.liveRegion = true,
+  });
+
+  final String message;
+  final String? title;
+  final Color color;
+  final IconData icon;
+
+  /// Maximum rendered lines; null renders the full message and requires the
+  /// caller to provide a bounded, scrollable parent.
+  final int? maxLines;
+  final VoidCallback? onDismiss;
+  final VoidCallback? onDetails;
+  final String detailsLabel;
+  final bool liveRegion;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      liveRegion: liveRegion,
+      container: true,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          AppSpacing.md,
+          AppSpacing.sm,
+          AppSpacing.md,
+        ),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: AppRadius.panelBorder,
+          border: Border.all(color: color.withValues(alpha: 0.28)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (title != null && title!.trim().isNotEmpty) ...[
+                    Text(
+                      title!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      // Static headings read as text, not links; [color] stays
+                      // on the icon, border, fill and the details action.
+                      style: AppType.rowTitle,
+                    ),
+                    const SizedBox(height: AppSpacing.xxs),
+                  ],
+                  Text(
+                    message,
+                    maxLines: maxLines,
+                    // `ellipsis` with a null maxLines collapses the paragraph
+                    // to one ellipsized line on this Flutter build, hiding the
+                    // rest of a disclosure/error reason. Only clip when the
+                    // caller asked for a bounded number of lines.
+                    overflow: maxLines == null ? null : TextOverflow.ellipsis,
+                    style: AppType.body,
+                  ),
+                  if (onDetails != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.xs),
+                      child: TextButton(
+                        onPressed: onDetails,
+                        style: TextButton.styleFrom(
+                          foregroundColor: color,
+                          minimumSize: const Size(0, AppLayout.controlMd),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm,
+                          ),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: Text(detailsLabel),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (onDismiss != null)
+              IconButton(
+                tooltip: '关闭',
+                visualDensity: VisualDensity.compact,
+                onPressed: onDismiss,
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Shared battery threshold colour (bar / ring / text accent).
+///
+/// One definition keeps the device page, workbench header and onboarding
+/// success cards on the same 50 / 20 thresholds.
+Color batteryColorFor(int? percent) {
+  if (percent == null) return AppColors.textMuted;
+  if (percent > 50) return AppColors.mint;
+  if (percent > 20) return AppColors.amber;
+  return AppColors.coral;
+}
+
+class BatteryRing extends StatelessWidget {
+  const BatteryRing({
+    super.key,
+    required this.percent,
+    this.size = 88,
+    this.charging = false,
+  });
+
+  /// Null means the device has not reported this battery yet; the ring stays
+  /// empty and renders 「—」 instead of inventing a 0 % reading.
+  final int? percent;
+  final double size;
+  final bool charging;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = percent;
+    final p = value == null ? 0.0 : value.clamp(0, 100) / 100.0;
+    final color = batteryColorFor(value);
+    final label = value == null ? '电量未知' : '$value%${charging ? '，充电中' : ''}';
+
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(
+        painter: _RingPainter(progress: p, color: color),
+        child: Padding(
+          padding: EdgeInsets.all(size * 0.14),
+          // 13/11 pt inside a 64 pt ring fits at 1.3x; the box only absorbs
+          // larger accessibility scales instead of shrinking them.
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Semantics(
+              container: true,
+              label: label,
+              child: ExcludeSemantics(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (charging) ...[
+                          const Icon(
+                            Icons.bolt_rounded,
+                            color: AppColors.amber,
+                            size: 14,
+                          ),
+                          const SizedBox(width: AppSpacing.xxs),
+                        ],
+                        Text(
+                          value == null ? '—' : '$value%',
+                          style: AppType.rowTitle.copyWith(
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      charging ? '充电中' : '电量',
+                      style: AppType.meta.copyWith(color: AppColors.textMuted),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Horizontal battery readout (icon + percent + 3 pt bar).
+///
+/// Used from 1.3x text scaling, where the ring's inner label would be
+/// squeezed; a null [percent] shows 「—」 and an empty bar, never a fake 0 %.
+class BatteryGauge extends StatelessWidget {
+  const BatteryGauge({super.key, required this.percent, this.charging = false});
+
+  final int? percent;
+  final bool charging;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = percent;
+    final color = batteryColorFor(value);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          charging
+              ? Icons.battery_charging_full_rounded
+              : Icons.battery_std_rounded,
+          size: 16,
+          color: color,
+        ),
+        const SizedBox(width: AppSpacing.xs),
+        Text(
+          value == null ? '—' : '$value%',
+          style: AppType.rowTitle.copyWith(
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(width: AppSpacing.sm),
+        SizedBox(
+          width: AppLayout.gaugeWidth,
+          child: LinearProgressIndicator(
+            value: value == null ? 0 : value.clamp(0, 100) / 100,
+            minHeight: AppLayout.gaugeThickness,
+            color: color,
+            backgroundColor: AppColors.surfaceAlt,
+            semanticsLabel: '电量',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _RingPainter extends CustomPainter {
+  _RingPainter({required this.progress, required this.color});
+
+  final double progress;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final r = size.width / 2 - 6;
+    final bg = Paint()
+      ..color = AppColors.border
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 7
+      ..strokeCap = StrokeCap.round;
+    final fg = Paint()
+      ..shader = SweepGradient(
+        startAngle: -math.pi / 2,
+        colors: [color.withValues(alpha: 0.4), color],
+      ).createShader(Rect.fromCircle(center: c, radius: r))
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 7
+      ..strokeCap = StrokeCap.round;
+
+    canvas.drawCircle(c, r, bg);
+    canvas.drawArc(
+      Rect.fromCircle(center: c, radius: r),
+      -math.pi / 2,
+      2 * math.pi * progress,
+      false,
+      fg,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _RingPainter old) =>
+      old.progress != progress || old.color != color;
+}
+
+class AccentButton extends StatelessWidget {
+  const AccentButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.filled = true,
+    this.color,
+    this.expand = true,
+    this.tooltip,
+    this.height = AppLayout.controlLg,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+  final bool filled;
+  final Color? color;
+  final bool expand;
+
+  /// Minimum height; the button grows with its label when text scaling needs
+  /// more room. Defaults to the primary [AppLayout.controlLg]; secondary
+  /// actions pass [AppLayout.controlMd].
+  final double height;
+
+  /// Optional explanation, mostly for a disabled action (e.g. why a recording
+  /// command is unavailable). Rendered as a [Tooltip] around the button.
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = color ?? AppColors.accent;
+    final enabled = onPressed != null;
+    final foreground = filled ? AppColors.surface : c;
+    final child = Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+      children: [
+        if (icon != null) ...[
+          Icon(icon, size: 18, color: foreground),
+          const SizedBox(width: AppSpacing.sm),
+        ],
+        Flexible(
+          child: Text(
+            label,
+            overflow: TextOverflow.ellipsis,
+            style: AppType.button.copyWith(color: foreground),
+          ),
+        ),
+      ],
+    );
+
+    final button = Opacity(
+      opacity: enabled ? 1 : AppOpacity.disabled,
+      child: Material(
+        color: filled ? c : Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: AppRadius.controlBorder,
+          side: filled ? BorderSide.none : BorderSide(color: c),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: AppRadius.controlBorder,
+          hoverColor: filled
+              ? Colors.white.withValues(alpha: AppOpacity.hover)
+              : c.withValues(alpha: AppOpacity.hover),
+          highlightColor: filled
+              ? Colors.black.withValues(alpha: AppOpacity.pressed)
+              : c.withValues(alpha: AppOpacity.pressed),
+          child: SizedBox(
+            width: expand ? double.infinity : null,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: height),
+              child: Center(
+                widthFactor: expand ? null : 1,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                  ),
+                  child: child,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final message = tooltip;
+    return message == null ? button : Tooltip(message: message, child: button);
+  }
+}
+
+class InfoRow extends StatelessWidget {
+  const InfoRow({
+    super.key,
+    required this.label,
+    required this.value,
+    this.padding = const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+  });
+
+  final String label;
+  final String value;
+
+  /// Defaults to the historical 8 pt top/bottom rhythm. A group's first row
+  /// passes [EdgeInsets.only] without the top so the SectionGroup's own top
+  /// padding is not doubled.
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: padding,
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: AppColors.textMuted,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact switch used instead of a bare Material [Switch].
+///
+/// Material 3 lays a switch out in a 52 × 40 box whose track is 52 × 32. The
+/// app draws it in a 40 × 24 slot: [FittedBox] scales the 52 × 32 track by
+/// 0.75, so the visible track is 39 × 24, the thumb 18 and the 1 pt outline
+/// 0.75 — close to a macOS System Settings toggle. The slot stays 40 × 24 as
+/// the hit target and right-aligns the track with the content column.
+class AppSwitch extends StatelessWidget {
+  const AppSwitch({super.key, required this.value, required this.onChanged});
+
+  /// Material 3 track size (`trackWidth` / `trackHeight` defaults).
+  static const double _trackWidth = 52;
+  static const double _trackHeight = 32;
+
+  /// Material switch layout box under shrinkWrap + zero padding: the 32 pt
+  /// track plus 4 pt of vertical tap padding above and below.
+  static const double _layoutHeight = 40;
+
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: AppLayout.switchSlotWidth,
+      height: AppLayout.switchSlotHeight,
+      child: FittedBox(
+        fit: BoxFit.contain,
+        alignment: Alignment.centerRight,
+        clipBehavior: Clip.hardEdge,
+        child: SizedBox(
+          width: _trackWidth,
+          height: _trackHeight,
+          // The switch is 40 pt tall; let it overflow the 32 pt track box
+          // symmetrically so only the track itself is scaled to fit.
+          child: OverflowBox(
+            minWidth: _trackWidth,
+            maxWidth: _trackWidth,
+            minHeight: _layoutHeight,
+            maxHeight: _layoutHeight,
+            child: Switch(value: value, onChanged: onChanged),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SectionLabel extends StatelessWidget {
+  const SectionLabel(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      // Label sits 4 pt above the first row; SectionGroup adds the 12 pt top
+      // padding, so the divider-to-label gap stays compact.
+      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+      child: Text(
+        // Spec §3.6: group labels keep their original case (Chinese is
+        // unaffected) and use 0.4 letter spacing instead of all-caps.
+        text,
+        style: const TextStyle(
+          color: AppColors.textMuted,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.4,
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,104 @@
+# 安全策略（Security Policy）
+
+> **非官方声明**：本项目是非官方、社区驱动的本地互操作工具，与 Anker Innovations、soundcore
+> 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系；「Anker」「soundcore」「飞书」
+> 等名称与商标归各自权利人所有。项目由个人维护、按原样提供（AS IS），不承诺安全响应时限
+> 或修复时间。
+
+## 支持的版本
+
+| 版本 | 支持状态 |
+|---|---|
+| `1.1.x`（当前源码 `1.1.5+7`，`soundcore-manager/pubspec.yaml` 的 `version`） | 接收安全修复 |
+| 更早的版本 | 不提供安全修复，请先升级 |
+
+本文件只描述当前状态，不构成对未来版本的承诺。
+
+## 如何报告
+
+1. **不要开公开 Issue。** 公开讨论会让所有使用者暴露在风险中。
+2. **通过 GitHub Security Advisories 私下报告：**
+   <https://github.com/lionelsy/d3200-bridge/security/advisories/new>
+   （仓库的 Security → Report a vulnerability）。不要在公开 Issue 或讨论区披露细节。
+3. 如果该渠道暂时不可用，请先保留一份脱敏后的最小复现，等渠道恢复后再提交；不要为了
+   “先报出去”而公开漏洞细节。
+
+报告里请包含：
+
+- 受影响的版本/commit 与 macOS 版本、芯片架构；
+- 复现步骤或最小 PoC；
+- 影响判断（能读到什么、能改什么、需要什么前提）；
+- **脱敏后的**日志或截图。
+
+维护者会在方便时尽快查看，但不承诺具体时限，也不承诺一定修复。
+
+## 日志与附件脱敏
+
+提交任何日志前，请删除或替换：
+
+- API Key、Bearer token、`Authorization` 头、Cookie；
+- Wi-Fi 密码与 SSID（导出用的热点凭据是设备时间戳派生的，仍按凭据处理）；
+- 设备序列号、MAC 地址、配对/解密材料（`keys.json` 等）；
+- 含用户名的本机绝对路径（保留 `~/…` 形式即可）；
+- 真实录音、导出文件与听写文本。需要复现时请用合成音频或占位字符串。
+
+App 的桥接日志在沙箱容器的 `Library/Logs/soundcore-bridge.log`
+（`soundcore-manager/lib/platform/bridge_service.dart` 的日志路径）。日志本身只写状态行
+（profile、设备名/ID、采样率、队列毫秒、重启原因、TCP 端点、parent PID），不写 PCM 内容，
+但仍可能包含设备标识与路径。
+
+## 已知设计限制（请知情）
+
+以下行为是当前实现的已知取舍。它们不是“已在真机验证通过”的结论，而是代码事实；如要改变，
+请按 [CONTRIBUTING.md](CONTRIBUTING.md) 提方案。
+
+1. **`127.0.0.1:17890` 没有鉴权。** `RecorderController` 在 `main.dart` 中构造时就启动
+   PcmTap（`soundcore-manager/lib/audio/pcm_tap.dart` 的 `defaultPort` 为 17890），监听只
+   bind 回环（`pcm_tap.dart` 的 `InternetAddress.loopbackIPv4`）；也就是说 App 每次启动都会
+   监听，与是否已连接设备无关。任何能连本机回环端口的进程在设备正在录音时都能收到实时
+   PCM。威胁模型假设**单用户 Mac**；多用户或不可信本机进程环境下请自行隔离（例如单独的
+   用户账户/虚拟机）。
+2. **导出用 SoftAP 凭据可预测。** SSID 为 `WiFi-{毫秒时间戳}`、密码为同一时间戳
+   （`soundcore-manager/lib/wifi/wifi_export_service.dart` 的 `WiFi-$ms` 生成处）。它只用于
+   近场导出，不是通用 Wi-Fi 安全边界；导出完成后请确认热点已关闭。
+3. **Wi-Fi 导出接受任意 TLS 证书。** 客户端对设备的自签名证书不做校验
+   （`soundcore-manager/lib/wifi/wifi_export_service.dart` 中
+   `badCertificateCallback` 恒返回 true）。请只在设备自建的 SoftAP 上使用导出功能，不要在
+   公共网络或已被他人控制的热点上导出。
+4. **App 以 ad-hoc 签名分发，未 notarize。** 首发只提供源码，不提供预编译安装包；请只使用
+   你自己按 `INSTALL.md` 从源码构建的产物。发布 Release 时应另外提供独立校验清单与来源
+   验证说明。
+
+## 可选的 ASR 功能
+
+App 保留可选的 ASR（语音转写）功能代码，但 **ASR 服务不在本仓库**，属于可选功能，不随
+源码发布提供，也不随 App 或驱动产物分发。它不参与
+`PcmTap → pcm2blackhole → soundcore Work` 麦克风链路。启用时请注意：
+
+- 仓库与安装包不含 ASR 服务端、Python 依赖与模型权重；如需启用，请自行部署，并逐项核对
+  所用依赖与模型权重的许可与安全边界。
+- 服务由使用者自行配置监听地址、鉴权与 TLS；**不要**把未加鉴权的明文服务暴露到公网或
+  不可信局域网。
+- ASR 的 API Key 不要写进命令行参数（会出现在同机其他用户的 `ps` 输出里）或提交到仓库；
+  用环境变量或本机凭据存储。
+
+## 构建与供应链
+
+- 驱动从 `blackhole-src/` 源码构建（`packaging/build-driver.sh`，产物
+  `dist/r4/D3200Mic.driver`），App 从 `soundcore-manager/` 构建；桥接从 `bridge/` 源码
+  构建，不下载预编译 helper。
+- `flutter build` 会通过 CocoaPods 拉取 pod 源码，版本由已入库的
+  `soundcore-manager/macos/Podfile.lock` 锁定。
+- 仓库里的构建脚本使用 ad-hoc 签名（`packaging/build-driver.sh`、
+  `packaging/build-installer.sh`；说明见 `packaging/README.md`），不需要也不使用开发者
+  证书。
+- 安装驱动会写 `/Library/Audio/Plug-Ins/HAL/` 并让 `coreaudiod` 重新加载；这是用户在自己
+  机器上的显式操作，贡献者与 CI 都不应自动执行。
+
+## 不在范围内
+
+- Anker / 飞书官方 App、设备固件与云服务本身的问题；
+- 第三方 ASR 服务及其凭据管理；
+- 需要物理接触、社会工程或已取得管理员权限才能利用的问题，除非它额外破坏了本项目的安全
+  边界（本机任意进程读取 `17890` 音频属于上面的已知限制，不再重复计入）；
+- 第三方依赖的上游漏洞：欢迎告知，但请同时报告给上游项目。

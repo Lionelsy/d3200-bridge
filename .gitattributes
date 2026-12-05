@@ -1,0 +1,19 @@
+# Normalize text files to LF so a Windows checkout does not inject CRLF into
+# shell/Swift/Dart sources. Binary assets must never be treated as text.
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.swift text eol=lf
+*.dart text eol=lf
+
+*.pkg binary
+*.pdf binary
+*.png binary
+*.webp binary
+*.icns binary
+*.opus binary
+*.wav binary
+*.raw binary
+*.zip binary
+*.dylib binary
+*.a binary

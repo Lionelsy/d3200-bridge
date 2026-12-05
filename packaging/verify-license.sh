@@ -1,0 +1,328 @@
+#!/bin/bash
+# License, notice and public-identity gate.
+#
+# Checks that the files a public source release ships tell one consistent
+# story about licensing and product identity:
+#   1. root LICENSE — MIT text for the project's own code + explicit scope
+#   2. NOTICE — attribution, same-name/different-object rule, image rights
+#   3. THIRD-PARTY.md — third-party inventory incl. the FlutterBluePlus
+#      non-OSI license, with the allowed-distribution nuance intact
+#   4. upstream notices — soundcore-manager (MIT) and blackhole-src
+#      (GPL-3.0-only modified build) kept intact
+#   5. LICENSES/ — vendored texts present and SHA256SUMS verifies
+#   6. no draft / candidate / placeholder wording in license-facing docs
+#   7. packaging docs agree with packaging/product.env, and the public tree
+#      contains no preview bundle ID, private-doc reference or personal path
+#
+# It works with or without a .git directory (e.g. inside `git archive`), never
+# runs flutter/xcodebuild, never needs sudo and touches no system path.
+#
+# Usage:
+#   ./packaging/verify-license.sh
+#
+# Exit 0 only when every check passed.
+
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+PRODUCT_ENV="$ROOT/packaging/product.env"
+[ -f "$PRODUCT_ENV" ] || { echo "missing product env: $PRODUCT_ENV" >&2; exit 2; }
+# shellcheck disable=SC1090
+. "$PRODUCT_ENV"
+
+FAIL=0
+CHECKS=0
+
+pass() { CHECKS=$((CHECKS + 1)); printf 'OK    %s\n' "$*"; }
+fail() { CHECKS=$((CHECKS + 1)); FAIL=1; printf 'FAIL  %s\n' "$*" >&2; }
+
+group() { printf '\n== %s\n' "$*"; }
+
+# has <file> <fixed-string> <description>
+has() {
+  if [ -f "$1" ] && grep -F -- "$2" "$1" >/dev/null 2>&1; then
+    pass "$3"
+  else
+    fail "$3 (missing \"$2\" in $1)"
+  fi
+}
+
+# lacks <file> <fixed-string> <description>
+lacks() {
+  if [ -f "$1" ] && grep -F -- "$2" "$1" >/dev/null 2>&1; then
+    fail "$3 (found forbidden \"$2\" in $1)"
+  else
+    pass "$3"
+  fi
+}
+
+# has_re <file> <ere> <description>
+has_re() {
+  if [ -f "$1" ] && grep -E -- "$2" "$1" >/dev/null 2>&1; then
+    pass "$3"
+  else
+    fail "$3 (missing /$2/ in $1)"
+  fi
+}
+
+# lacks_re <file> <ere> <description>
+lacks_re() {
+  if [ -f "$1" ] && grep -E -- "$2" "$1" >/dev/null 2>&1; then
+    fail "$3 (found /$2/ in $1)"
+  else
+    pass "$3"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# 1. root LICENSE: MIT text + owner + explicit scope
+# ---------------------------------------------------------------------------
+group "1 root LICENSE (MIT text + scope)"
+has LICENSE "MIT License" "LICENSE opens with the MIT title"
+has LICENSE "Copyright (c) 2026 Lionelsy" "root copyright holder is Lionelsy"
+has LICENSE "Portions Copyright (c) 2026 Rocky Shi" "upstream MIT attribution kept in LICENSE"
+has LICENSE "Permission is hereby granted, free of charge" "MIT grant text present"
+has LICENSE "THE SOFTWARE IS PROVIDED" "MIT warranty disclaimer present"
+has LICENSE "License scope" "LICENSE states the license scope"
+has LICENSE "GPL-3.0-only" "LICENSE scopes blackhole-src as GPL-3.0-only"
+has LICENSE "blackhole-src/" "LICENSE names the GPL directory"
+has LICENSE "FlutterBluePlus" "LICENSE points at the FlutterBluePlus exception"
+has LICENSE "not covered by the MIT or GPL-3.0-only grants" "LICENSE excludes image/brand rights"
+lacks_re LICENSE '<COPYRIGHT[[:space:]]+HOLDER' "no unresolved copyright placeholder"
+
+# ---------------------------------------------------------------------------
+# 2. NOTICE: attribution, same-name rule, image rights, FlutterBluePlus
+# ---------------------------------------------------------------------------
+group "2 NOTICE (attribution + identity)"
+has NOTICE "同名但不是同一个对象" "NOTICE explains the same-name/different-object rule"
+has NOTICE "$DRIVER_NAME" "NOTICE names the driver bundle"
+has NOTICE "$DRIVER_BUNDLE_ID" "NOTICE names the driver bundle ID"
+has NOTICE "GPL-3.0-only" "NOTICE scopes the driver under GPL-3.0-only"
+has NOTICE "blackhole-src/NOTICE" "NOTICE points at the GPL modification notice"
+has NOTICE "Rocky Shi" "NOTICE keeps the upstream MIT attribution"
+has NOTICE "FlutterBluePlus" "NOTICE discloses FlutterBluePlus"
+has NOTICE "非 OSI" "NOTICE states FlutterBluePlus is non-OSI"
+has NOTICE "商业许可" "NOTICE states commercial use needs a commercial license"
+has NOTICE "图片与品牌素材" "NOTICE has an image/brand-rights section"
+has NOTICE "不在本项目的 MIT 或 GPL-3.0-only 授权范围内" "NOTICE excludes image/brand rights"
+has NOTICE "$LEGACY_DRIVER_NAME_A" "NOTICE lists the oldest legacy bundle"
+has NOTICE "$LEGACY_DRIVER_ID_A" "NOTICE lists the oldest legacy bundle ID"
+has NOTICE "$LEGACY_DRIVER_NAME_B" "NOTICE lists the second legacy bundle"
+has NOTICE "$LEGACY_DRIVER_ID_B" "NOTICE lists the second legacy bundle ID"
+
+# ---------------------------------------------------------------------------
+# 3. THIRD-PARTY.md: inventory + FlutterBluePlus nuance
+# ---------------------------------------------------------------------------
+group "3 THIRD-PARTY.md (third-party inventory)"
+for comp in "flutter_opus" "libopus" "pointycastle" "Material Icons" "FlutterBluePlus"; do
+  has THIRD-PARTY.md "$comp" "THIRD-PARTY.md lists $comp"
+done
+has THIRD-PARTY.md "FlutterBluePlus License 1.5" "FlutterBluePlus license version stated"
+has THIRD-PARTY.md "非 OSI" "FlutterBluePlus is marked non-OSI"
+has THIRD-PARTY.md "营利使用" "FlutterBluePlus commercial-use restriction stated"
+has THIRD-PARTY.md "商业许可" "FlutterBluePlus commercial license requirement stated"
+has THIRD-PARTY.md "relicense" "FlutterBluePlus no-sublicense rule stated"
+has THIRD-PARTY.md "个人/非营利可按该许可分发源码或" "FlutterBluePlus permits non-commercial binary distribution"
+lacks THIRD-PARTY.md "禁止二进制分发" "no false claim that binary distribution is forbidden"
+has THIRD-PARTY.md "BSD-3-Clause" "libopus/Flutter licenses inventoried"
+has THIRD-PARTY.md "CC BY 4.0" "Material Icons CC BY 4.0 stated"
+has THIRD-PARTY.md "GPLv3 §6" "GPL corresponding-source mechanism stated"
+has THIRD-PARTY.md "对应源码" "GPL corresponding source requirement stated"
+
+# ---------------------------------------------------------------------------
+# 4. upstream notices: soundcore-manager MIT, blackhole-src GPL
+# ---------------------------------------------------------------------------
+group "4 upstream and driver notices"
+has soundcore-manager/LICENSE "MIT License" "upstream soundcore-manager LICENSE is MIT"
+has soundcore-manager/LICENSE "Copyright (c) 2026 Rocky Shi" "upstream MIT copyright preserved verbatim"
+has soundcore-manager/LICENSE.local "MIT License" "LICENSE.local is MIT"
+has soundcore-manager/LICENSE.local "Copyright (c) 2026 Lionelsy" "LICENSE.local names the local copyright"
+has soundcore-manager/LICENSE.local "Rocky Shi" "LICENSE.local keeps the upstream notice"
+has soundcore-manager/LICENSE.local "replace or modify the upstream notice" "LICENSE.local does not replace the upstream license"
+has blackhole-src/LICENSE "GNU GENERAL PUBLIC LICENSE" "blackhole-src LICENSE contains the GPL text"
+has blackhole-src/LICENSE "Version 3" "blackhole-src LICENSE is GPLv3"
+has blackhole-src/LICENSE "Existential Audio" "blackhole-src LICENSE keeps the upstream reservation"
+has blackhole-src/NOTICE "GPL-3.0-only" "blackhole-src NOTICE states GPL-3.0-only"
+has blackhole-src/NOTICE "Copyright (C) 2019 Existential Audio Inc." "blackhole-src NOTICE keeps upstream copyright"
+has blackhole-src/NOTICE "Copyright (c) 2026 Lionelsy" "blackhole-src NOTICE declares the modification"
+has blackhole-src/NOTICE "not relicensed" "blackhole-src NOTICE does not relicense upstream docs/assets"
+has blackhole-src/BlackHole/BlackHole.c "GPL-3.0-only" "BlackHole.c header carries the GPL scope"
+has blackhole-src/BlackHole/BlackHole.c "Modified 2026-12 by Lionelsy" "BlackHole.c header carries the GPLv3 5(a) modification notice"
+
+# ---------------------------------------------------------------------------
+# 5. LICENSES/: vendored texts present + SHA256SUMS verifies
+# ---------------------------------------------------------------------------
+group "5 LICENSES/ inventory + SHA256SUMS"
+for f in \
+  GPL-3.0.txt \
+  MIT-Soundcore-Manager.txt \
+  FlutterBluePlus-2.3.10-LICENSE.txt \
+  FlutterBluePlus-2.3.10-NOTICE.md \
+  libopus-COPYING.txt \
+  flutter_opus-1.0.4-LICENSE.txt \
+  MaterialIcons-LICENSE.txt \
+  MaterialIcons-ATTRIBUTION.txt \
+  pointycastle-4.0.0-LICENSE.txt \
+  pointycastle-4.0.0-LICENSE-scrypt.txt \
+  pub-dependencies.tsv; do
+  if [ -s "LICENSES/$f" ]; then
+    pass "LICENSES/$f present"
+  else
+    fail "LICENSES/$f missing or empty"
+  fi
+done
+if [ -s LICENSES/SHA256SUMS ]; then
+  pass "LICENSES/SHA256SUMS present"
+else
+  fail "LICENSES/SHA256SUMS missing or empty"
+fi
+# Every manifest entry must point at a vendored file under LICENSES/, with no
+# duplicates and no self-entry. Parse the manifest rather than trusting it.
+manifest_bad=0
+manifest_seen="$(mktemp "${TMPDIR:-/tmp}/license-sums.XXXXXX")"
+while read -r sum path rest; do
+  [ -n "${sum:-}" ] || continue
+  case "$sum" in \#*) continue ;; esac
+  if [ -z "${path:-}" ] || [ -n "${rest:-}" ]; then
+    manifest_bad=1
+    printf '      malformed line: %s %s %s\n' "$sum" "${path:-}" "${rest:-}" >&2
+    continue
+  fi
+  case "$path" in
+    LICENSES/*) ;;
+    *) manifest_bad=1; printf '      entry outside LICENSES/: %s\n' "$path" >&2 ;;
+  esac
+  [ "$path" = "LICENSES/SHA256SUMS" ] && { manifest_bad=1; echo "      manifest lists itself" >&2; }
+  if grep -qxF "$path" "$manifest_seen" 2>/dev/null; then
+    manifest_bad=1
+    printf '      duplicate entry: %s\n' "$path" >&2
+  fi
+  printf '%s\n' "$path" >> "$manifest_seen"
+  if [ ! -s "$path" ]; then
+    manifest_bad=1
+    printf '      missing file: %s\n' "$path" >&2
+  fi
+done < LICENSES/SHA256SUMS
+rm -f "$manifest_seen"
+if [ "$manifest_bad" -eq 0 ]; then
+  pass "SHA256SUMS entries are well-formed, unique and point at present files"
+else
+  fail "SHA256SUMS contains malformed, duplicate or missing entries"
+fi
+if command -v shasum >/dev/null 2>&1; then
+  if (shasum -a 256 -c LICENSES/SHA256SUMS) >/dev/null 2>&1; then
+    pass "shasum -a 256 -c LICENSES/SHA256SUMS verifies"
+  else
+    fail "shasum -a 256 -c LICENSES/SHA256SUMS does not verify"
+  fi
+else
+  fail "shasum not available; cannot verify LICENSES/SHA256SUMS"
+fi
+
+# ---------------------------------------------------------------------------
+# 6. no draft / candidate / placeholder wording
+# ---------------------------------------------------------------------------
+group "6 no draft wording in license-facing docs"
+DRAFT_PAT='STATUS:[[:space:]]*DRAFT|未定稿|候选稿|候选许可|<COPYRIGHT HOLDER|owner to confirm|owner 尚未'
+for f in \
+  LICENSE NOTICE THIRD-PARTY.md \
+  soundcore-manager/LICENSE.local \
+  blackhole-src/NOTICE \
+  packaging/README.md packaging/install-notes.txt packaging/driver/DEPRECATED.md; do
+  if [ ! -f "$f" ]; then
+    fail "$f missing"
+    continue
+  fi
+  if grep -E -- "$DRAFT_PAT" "$f" >/dev/null 2>&1; then
+    fail "$f still contains draft/candidate wording: $(grep -nE -- "$DRAFT_PAT" "$f" | head -1)"
+  else
+    pass "$f has no draft/candidate wording"
+  fi
+done
+
+# ---------------------------------------------------------------------------
+# 7. packaging docs agree with product.env; public tree stays clean
+# ---------------------------------------------------------------------------
+group "7 packaging identity consistency + public-tree hygiene"
+
+# Public files only: tracked files when .git exists, otherwise everything the
+# tarball ships (a git-archive extract has no private/untracked material).
+public_packaging_files() {
+  if [ -d "$ROOT/.git" ] && command -v git >/dev/null 2>&1; then
+    git -C "$ROOT" ls-files -- packaging | while IFS= read -r f; do
+      [ -f "$ROOT/$f" ] && printf '%s\n' "$f"
+    done
+  else
+    find packaging -type f \( -name '*.sh' -o -name '*.md' -o -name '*.txt' -o -name 'product.env' \) -print | sort
+  fi
+}
+
+for f in packaging/README.md packaging/install-notes.txt packaging/driver/DEPRECATED.md; do
+  has "$f" "$DRIVER_NAME" "$f names the current driver bundle"
+  has "$f" "$DRIVER_BUNDLE_ID" "$f names the current driver bundle ID"
+done
+has packaging/README.md "$APP_NAME" "packaging README names the app bundle"
+has packaging/README.md "$APP_DISPLAY_NAME" "packaging README names the display name"
+has packaging/README.md "$APP_BUNDLE_ID" "packaging README names the app bundle ID"
+has packaging/README.md "$INSTALLER_NAME" "packaging README names the installer"
+has packaging/README.md "$DRIVER_PKG_NAME" "packaging README names the driver pkg"
+has packaging/install-notes.txt "$APP_BUNDLE_ID" "install notes name the app bundle ID"
+has packaging/install-notes.txt "$DEVICE_NAME" "install notes name the virtual microphone"
+has packaging/driver/DEPRECATED.md "$LEGACY_DRIVER_NAME_A" "DEPRECATED names the oldest legacy bundle"
+has packaging/driver/DEPRECATED.md "$LEGACY_DRIVER_ID_A" "DEPRECATED names the oldest legacy bundle ID"
+has packaging/driver/DEPRECATED.md "$LEGACY_DRIVER_NAME_B" "DEPRECATED names the second legacy bundle"
+has packaging/driver/DEPRECATED.md "$LEGACY_DRIVER_ID_B" "DEPRECATED names the second legacy bundle ID"
+
+# Build the public file list once.
+PUB_FILES="$(public_packaging_files)"
+if [ -z "$PUB_FILES" ]; then
+  fail "could not enumerate packaging files"
+fi
+
+check_public_absent() { # <ere> <description>
+  local hits
+  hits="$(printf '%s\n' "$PUB_FILES" | while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    grep -nE -- "$1" "$f" 2>/dev/null | sed "s|^|$f:|"
+  done || true)"
+  if [ -n "$hits" ]; then
+    fail "$2"
+    printf '%s\n' "$hits" | head -10 | sed 's/^/      /' >&2
+  else
+    pass "$2"
+  fi
+}
+
+# Preview bundle ID must be gone from packaging (it is not a product identity).
+check_public_absent 'dev[.]d3200[.]bridge' "packaging has no preview bundle ID"
+# Private workflow material must never be referenced by public files.
+check_public_absent 'AGENTS[.]md|patche[s]/|[.]work/' "packaging references no private workflow material"
+# Scripts legitimately contain an absolute home-path check pattern; only
+# documentation and product.env must be free of personal paths and e-mails.
+HOME_PATH_ROOT="/Users"
+DOC_FILES="$(printf '%s\n' "$PUB_FILES" | grep -E '[.](md|txt)$|product[.]env$' || true)"
+check_docs_absent() { # <ere> <description>
+  local hits
+  hits="$(printf '%s\n' "$DOC_FILES" | while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    grep -nE -- "$1" "$f" 2>/dev/null | sed "s|^|$f:|"
+  done || true)"
+  if [ -n "$hits" ]; then
+    fail "$2"
+    printf '%s\n' "$hits" | head -10 | sed 's/^/      /' >&2
+  else
+    pass "$2"
+  fi
+}
+check_docs_absent "$HOME_PATH_ROOT/[^/[:space:]]+" "packaging docs have no absolute home path"
+check_public_absent '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}' "packaging has no e-mail address"
+
+# ---------------------------------------------------------------------------
+printf '\n%s\n' "----------------------------------------"
+if [ "$FAIL" -eq 0 ]; then
+  printf 'LICENSE VERIFY: PASS (%d checks)\n' "$CHECKS"
+  exit 0
+fi
+printf 'LICENSE VERIFY: FAIL (%d checks, failures above)\n' "$CHECKS" >&2
+exit 1

@@ -1,0 +1,999 @@
+import Cocoa
+import XCTest
+@testable import Soundcore_Manager
+
+/// Native truth tables for the phase 3B popover value type: the presentation
+/// state priority, candidate connection rules, battery/row wording, label
+/// derivation and the eight-device cap (technical spec §2.4/§2.5, visual
+/// spec §7.3/§7.4). These are pure value tests; the Dart source contract only
+/// pins the source shape and is never a substitute.
+final class MenuBarPopoverContextTests: XCTestCase {
+  private func device(
+    _ id: String,
+    name: String = "",
+    rssi: Int = -50,
+    bound: Bool = false
+  ) -> MenuBarPopoverDevice {
+    MenuBarPopoverDevice(
+      id: id,
+      name: name.isEmpty ? id : name,
+      rssi: rssi,
+      boundAdvertised: bound
+    )
+  }
+
+  // MARK: - presentationState
+
+  func testEveryPresentationStateIsReachable() {
+    XCTAssertEqual(
+      MenuBarPopoverContext().presentationState,
+      .disconnectedUnbound
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(bound: true).presentationState,
+      .disconnectedBound(name: "")
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(bound: true, deviceName: "Anker").presentationState,
+      .disconnectedBound(name: "Anker")
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(scanning: true).presentationState,
+      .scanning
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(stateLabel: "正在连接…").presentationState,
+      .connecting(name: nil)
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        deviceName: "Anker",
+        stateLabel: "正在连接…"
+      ).presentationState,
+      .connecting(name: "Anker")
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(connected: true).presentationState,
+      .connectedIdle
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(connected: true, busy: true).presentationState,
+      .saving
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(recording: true).presentationState,
+      .recording
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(paused: true).presentationState,
+      .paused
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        connected: true,
+        stateLabel: "录音状态待确认"
+      ).presentationState,
+      .takeUnknown
+    )
+  }
+
+  /// Priority must match Dart `MenuBarSnapshot._stateLabel`: recording >
+  /// paused > connecting > scanning > takeUnknown > connected > bound >
+  /// disconnected. The stale-label case is the merge scenario from
+  /// technical spec §2.5.
+  func testPresentationStatePriorityMatchesTheDartStateLabel() {
+    XCTAssertEqual(
+      MenuBarPopoverContext(recording: true, paused: true).presentationState,
+      .recording,
+      "recording must beat paused"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        recording: true,
+        stateLabel: "正在连接…"
+      ).presentationState,
+      .recording,
+      "recording must beat connecting"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        scanning: true,
+        stateLabel: "正在连接…"
+      ).presentationState,
+      .connecting(name: nil),
+      "connecting must beat scanning"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        scanning: true,
+        stateLabel: "录音状态待确认"
+      ).presentationState,
+      .scanning,
+      "a stale take-unknown label must not hide a fresh scanning snapshot"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        connected: true,
+        stateLabel: "录音状态待确认"
+      ).presentationState,
+      .takeUnknown,
+      "takeUnknown must beat connected"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(connected: true, bound: true).presentationState,
+      .connectedIdle,
+      "connected must beat bound"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(bound: true, deviceName: "Anker").presentationState,
+      .disconnectedBound(name: "Anker"),
+      "bound must beat disconnected"
+    )
+  }
+
+  func testDerivedFlagsOnlyRecognizeTheFrozenLabels() {
+    XCTAssertTrue(
+      MenuBarPopoverContext(stateLabel: "正在连接…").isConnecting
+    )
+    XCTAssertFalse(
+      MenuBarPopoverContext(stateLabel: "正在连接").isConnecting
+    )
+    XCTAssertTrue(
+      MenuBarPopoverContext(stateLabel: "录音状态待确认").isTakeStateUnknown
+    )
+    XCTAssertTrue(
+      MenuBarPopoverContext(stateLabel: "录音状态待确认").takeStateUnknown
+    )
+    XCTAssertFalse(
+      MenuBarPopoverContext(stateLabel: "录音中").isTakeStateUnknown
+    )
+    XCTAssertFalse(MenuBarPopoverContext().isTakeStateUnknown)
+  }
+
+  // MARK: - Candidate rules
+
+  /// Four truth-table groups: busy, recording, paused (only a bound-advertising
+  /// candidate) and the free case. This is the exact legacy-menu rule, so the
+  /// popover and the right-click menu can never disagree.
+  func testCandidateConnectionTruthTable() {
+    let candidate = device("d", bound: false)
+    let boundCandidate = device("d", bound: true)
+
+    XCTAssertTrue(MenuBarPopoverContext().connectAllowed)
+    XCTAssertTrue(MenuBarPopoverContext().canConnect(candidate))
+    XCTAssertTrue(MenuBarPopoverContext().canConnect(boundCandidate))
+
+    XCTAssertFalse(MenuBarPopoverContext(busy: true).connectAllowed)
+    XCTAssertFalse(MenuBarPopoverContext(busy: true).canConnect(candidate))
+
+    XCTAssertFalse(MenuBarPopoverContext(recording: true).connectAllowed)
+    XCTAssertFalse(
+      MenuBarPopoverContext(recording: true).canConnect(boundCandidate)
+    )
+
+    let paused = MenuBarPopoverContext(paused: true)
+    XCTAssertFalse(paused.canConnect(candidate))
+    XCTAssertTrue(paused.canConnect(boundCandidate))
+
+    let pausedBusy = MenuBarPopoverContext(busy: true, paused: true)
+    XCTAssertFalse(pausedBusy.canConnect(boundCandidate))
+
+    let pausedRecording = MenuBarPopoverContext(recording: true, paused: true)
+    XCTAssertFalse(pausedRecording.canConnect(boundCandidate))
+  }
+
+  /// Spec §2.5 / legacy `connectAllowed`: only busy and recording disable the
+  /// offline fallback; paused and scanning keep the legacy value. The
+  /// `hasBoundCandidate` dedup is a display concern, not a capability.
+  func testCanConnectBoundDeviceMatchesTheLegacyOfflineFallback() {
+    XCTAssertFalse(MenuBarPopoverContext().canConnectBoundDevice)
+    XCTAssertFalse(
+      MenuBarPopoverContext(bound: false).canConnectBoundDevice
+    )
+    XCTAssertTrue(MenuBarPopoverContext(bound: true).canConnectBoundDevice)
+
+    // busy × recording × paused × scanning, all against !busy && !recording.
+    for busy in [false, true] {
+      for recording in [false, true] {
+        for paused in [false, true] {
+          for scanning in [false, true] {
+            let context = MenuBarPopoverContext(
+              bound: true,
+              scanning: scanning,
+              busy: busy,
+              recording: recording,
+              paused: paused
+            )
+            XCTAssertEqual(
+              context.canConnectBoundDevice,
+              !busy && !recording,
+              "legacy connectAllowed, busy=\(busy) recording=\(recording) "
+                + "paused=\(paused) scanning=\(scanning)"
+            )
+          }
+        }
+      }
+    }
+
+    XCTAssertFalse(
+      MenuBarPopoverContext(connected: true, bound: true).canConnectBoundDevice
+    )
+  }
+
+  func testOfflineConnectDedupsTheBoundCandidate() {
+    let candidate = device("d", bound: true)
+    XCTAssertFalse(
+      MenuBarPopoverContext(bound: true, devices: [candidate])
+        .showsOfflineConnect,
+      "a bound-advertising candidate already provides the row"
+    )
+    XCTAssertTrue(
+      MenuBarPopoverContext(bound: true, devices: [device("plain")])
+        .showsOfflineConnect
+    )
+    XCTAssertTrue(MenuBarPopoverContext(bound: true).showsOfflineConnect)
+    XCTAssertFalse(
+      MenuBarPopoverContext(connected: true, bound: true).showsOfflineConnect
+    )
+    XCTAssertTrue(
+      MenuBarPopoverContext(bound: true, devices: [candidate])
+        .hasBoundCandidate
+    )
+    XCTAssertFalse(MenuBarPopoverContext(bound: true).hasBoundCandidate)
+  }
+
+  // MARK: - B9 ordered transport rows
+
+  /// B9: `transportRowIDs` is the only order/presence contract the view
+  /// renders. While recording the visible first row must be 结束录音 and the
+  /// second 暂停录音; the exact array comparison also catches a reversed,
+  /// duplicated or missing row.
+  func testRecordingPutsStopFirstAndPauseSecond() {
+    let recording = MenuBarPopoverContext(
+      connected: true,
+      recording: true,
+      canPause: true,
+      canStop: true
+    )
+    XCTAssertEqual(
+      recording.transportRowIDs,
+      [.stopRecording, .pauseRecording]
+    )
+    XCTAssertEqual(recording.transportRowIDs.first, .stopRecording)
+    XCTAssertEqual(
+      recording.transportRowIDs.dropFirst().first,
+      .pauseRecording
+    )
+
+    // The row contract is flag-driven: a stale offline snapshot must not move
+    // 暂停 above 结束.
+    XCTAssertEqual(
+      MenuBarPopoverContext(recording: true).transportRowIDs,
+      [.stopRecording, .pauseRecording]
+    )
+    // Recording wins over paused inside the secondary slot, matching
+    // `presentationState`.
+    XCTAssertEqual(
+      MenuBarPopoverContext(recording: true, paused: true).transportRowIDs,
+      [.stopRecording, .pauseRecording]
+    )
+  }
+
+  /// Paused keeps the stop-first primary row. The second row is 继续录音 while
+  /// connected; offline it still renders 连接设备 (disabled unless the device
+  /// is bound), matching the pre-B9 layout.
+  func testPausedPutsStopFirstAndResumeOrOfflineConnectSecond() {
+    XCTAssertEqual(
+      MenuBarPopoverContext(connected: true, paused: true).transportRowIDs,
+      [.stopRecording, .resumeRecording]
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(paused: true).transportRowIDs,
+      [.stopRecording, .connectDevice]
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(bound: true, paused: true).transportRowIDs,
+      [.stopRecording, .connectDevice]
+    )
+  }
+
+  /// Busy owns the first row for recording, paused, queued and scanning
+  /// combinations alike; the take row can never appear above 请稍候.
+  func testBusyLeadsWithTheDisabledWaitRowInEveryCombination() {
+    let busyRecording = MenuBarPopoverContext(
+      connected: true,
+      busy: true,
+      recording: true
+    )
+    let busyPausedConnected = MenuBarPopoverContext(
+      connected: true,
+      busy: true,
+      paused: true
+    )
+    let busyPausedOffline = MenuBarPopoverContext(busy: true, paused: true)
+    let busyQueued = MenuBarPopoverContext(
+      connected: true,
+      busy: true,
+      stateLabel: "正在保存上一段…",
+      canStart: true,
+      canStop: true
+    )
+    let busyScanning = MenuBarPopoverContext(scanning: true, busy: true)
+    let busyTakeUnknown = MenuBarPopoverContext(
+      connected: true,
+      busy: true,
+      stateLabel: "录音状态待确认"
+    )
+
+    let cases: [(String, MenuBarPopoverContext)] = [
+      ("busy idle", MenuBarPopoverContext(connected: true, busy: true)),
+      ("busy recording", busyRecording),
+      ("busy paused connected", busyPausedConnected),
+      ("busy paused offline", busyPausedOffline),
+      ("busy queued", busyQueued),
+      ("busy scanning", busyScanning),
+      ("busy takeUnknown", busyTakeUnknown),
+    ]
+    for (name, context) in cases {
+      XCTAssertEqual(context.transportRowIDs.first, .wait, name)
+    }
+
+    XCTAssertEqual(
+      busyRecording.transportRowIDs,
+      [.wait, .pauseRecording]
+    )
+    XCTAssertEqual(
+      busyPausedConnected.transportRowIDs,
+      [.wait, .resumeRecording]
+    )
+    XCTAssertEqual(
+      busyPausedOffline.transportRowIDs,
+      [.wait, .connectDevice],
+      "the offline paused second row still renders, disabled"
+    )
+    XCTAssertEqual(busyQueued.transportRowIDs, [.wait])
+    XCTAssertEqual(busyScanning.transportRowIDs, [.wait])
+    XCTAssertEqual(busyTakeUnknown.transportRowIDs, [.wait])
+  }
+
+  /// A parked start keeps exactly one row and it cancels instead of starting.
+  /// Busy and scanning keep their higher priority.
+  func testQueuedStartCancelsInsteadOfStarting() {
+    let queued = MenuBarPopoverContext(
+      connected: true,
+      stateLabel: "正在保存上一段…",
+      status: "正在保存上一段，将自动开始",
+      canStart: true,
+      canStop: true
+    )
+    XCTAssertTrue(queued.isStartQueued)
+    XCTAssertEqual(queued.transportRowIDs, [.cancelQueuedStart])
+
+    let busyQueued = MenuBarPopoverContext(
+      connected: true,
+      busy: true,
+      stateLabel: "正在保存上一段…",
+      canStop: true
+    )
+    XCTAssertEqual(busyQueued.transportRowIDs, [.wait])
+
+    let scanningQueued = MenuBarPopoverContext(
+      connected: true,
+      scanning: true,
+      stateLabel: "正在保存上一段…",
+      canStop: true
+    )
+    XCTAssertEqual(scanningQueued.transportRowIDs, [.stopScan])
+  }
+
+  /// An unresolved take stops when connected; offline it reports the honest
+  /// unknown state and offers 连接设备 only when the persisted device is
+  /// connectable.
+  func testTakeUnknownRowsKeepTheStopOrHonestUnknownState() {
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        connected: true,
+        stateLabel: "录音状态待确认"
+      ).transportRowIDs,
+      [.stopRecording]
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        bound: true,
+        stateLabel: "录音状态待确认"
+      ).transportRowIDs,
+      [.takeStateUnknown, .connectDevice]
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(stateLabel: "录音状态待确认").transportRowIDs,
+      [.takeStateUnknown]
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        connected: true,
+        busy: true,
+        stateLabel: "录音状态待确认"
+      ).transportRowIDs,
+      [.wait],
+      "busy outranks the unresolved take"
+    )
+  }
+
+  /// Idle, scanning and the offline fallbacks each stay a single row. The
+  /// scanning+recording pair is unreachable from the controller, but the row
+  /// order must keep the pre-B9 `primarySpec` priority (scanning first).
+  func testIdleScanningAndOfflineFallbacksKeepTheirSingleRowShape() {
+    XCTAssertEqual(
+      MenuBarPopoverContext(connected: true).transportRowIDs,
+      [.startRecording]
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(scanning: true).transportRowIDs,
+      [.stopScan]
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(bound: true).transportRowIDs,
+      [.connectBoundDevice]
+    )
+    XCTAssertEqual(MenuBarPopoverContext().transportRowIDs, [.scan])
+    XCTAssertEqual(
+      MenuBarPopoverContext.preSnapshot.transportRowIDs,
+      [.scan]
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(scanning: true, recording: true).transportRowIDs,
+      [.stopScan, .pauseRecording]
+    )
+  }
+
+  /// Exhaustive capability matrix (scanning has its own priority above):
+  /// busy always leads with `.wait`, a recording/paused take always leads
+  /// with 结束录音, and a queued start always replaces 开始录音.
+  func testTransportRowOrderInvariantsAcrossFlagCombinations() {
+    for busy in [false, true] {
+      for recording in [false, true] {
+        for paused in [false, true] {
+          for connected in [false, true] {
+            for bound in [false, true] {
+              for canStop in [false, true] {
+                let context = MenuBarPopoverContext(
+                  connected: connected,
+                  bound: bound,
+                  busy: busy,
+                  recording: recording,
+                  paused: paused,
+                  canStop: canStop
+                )
+                let rows = context.transportRowIDs
+                let name = "busy=\(busy) recording=\(recording) "
+                  + "paused=\(paused) connected=\(connected) "
+                  + "bound=\(bound) canStop=\(canStop)"
+                XCTAssertTrue((1...2).contains(rows.count), name)
+
+                if busy {
+                  XCTAssertEqual(rows.first, .wait, name)
+                  if recording {
+                    XCTAssertEqual(
+                      rows,
+                      [.wait, .pauseRecording],
+                      name
+                    )
+                  } else if paused {
+                    XCTAssertEqual(
+                      rows,
+                      [
+                        .wait,
+                        connected ? .resumeRecording : .connectDevice,
+                      ],
+                      name
+                    )
+                  } else {
+                    XCTAssertEqual(rows, [.wait], name)
+                  }
+                } else if recording || paused {
+                  XCTAssertEqual(rows.first, .stopRecording, name)
+                  XCTAssertEqual(
+                    rows.dropFirst().first,
+                    recording
+                      ? .pauseRecording
+                      : (connected ? .resumeRecording : .connectDevice),
+                    name
+                  )
+                } else if connected && canStop {
+                  XCTAssertEqual(rows, [.cancelQueuedStart], name)
+                } else if connected {
+                  XCTAssertEqual(rows, [.startRecording], name)
+                } else if bound {
+                  XCTAssertEqual(rows, [.connectBoundDevice], name)
+                } else {
+                  XCTAssertEqual(rows, [.scan], name)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // MARK: - Queued start (derived from canStop, no extra key)
+
+  /// The frozen contract has no `startQueued`; Dart `canStop` now also covers
+  /// a parked start. A stop-capable context with no visible take is exactly
+  /// that queued start, and every take-owning state keeps its own row.
+  func testQueuedStartIsDerivedFromCanStopWithoutANewKey() {
+    let queued = MenuBarPopoverContext(
+      connected: true,
+      stateLabel: "正在保存上一段…",
+      status: "正在保存上一段，将自动开始",
+      canStart: true,
+      canStop: true
+    )
+    XCTAssertTrue(queued.isStartQueued)
+
+    XCTAssertFalse(
+      MenuBarPopoverContext(connected: true).isStartQueued,
+      "an idle connected context is not stop-capable"
+    )
+    XCTAssertFalse(
+      MenuBarPopoverContext(
+        connected: true,
+        recording: true,
+        canStop: true
+      ).isStartQueued,
+      "recording owns the 结束录音 row"
+    )
+    XCTAssertFalse(
+      MenuBarPopoverContext(
+        connected: true,
+        paused: true,
+        canStop: true
+      ).isStartQueued,
+      "paused owns the 结束录音 row"
+    )
+    XCTAssertFalse(
+      MenuBarPopoverContext(
+        connected: true,
+        stateLabel: "录音状态待确认",
+        canStop: true
+      ).isStartQueued,
+      "an unresolved take keeps 结束录音"
+    )
+    XCTAssertFalse(
+      MenuBarPopoverContext(canStop: true).isStartQueued,
+      "offline can never be a queued start"
+    )
+  }
+
+  /// The queued row replaces the start row: no new presentation case, no
+  /// second row and no layout-key change.
+  func testQueuedStartKeepsTheSinglePrimaryRowShape() {
+    let queued = MenuBarPopoverContext(
+      connected: true,
+      stateLabel: "正在保存上一段…",
+      status: "正在保存上一段，将自动开始",
+      canStart: true,
+      canStop: true
+    )
+    XCTAssertEqual(queued.presentationState, .connectedIdle)
+    XCTAssertEqual(queued.statusDot, .muted)
+  }
+
+  func testStatusDotFollowsPresentationPriority() {
+    XCTAssertEqual(MenuBarPopoverContext().statusDot, .muted)
+    XCTAssertEqual(
+      MenuBarPopoverContext(recording: true).statusDot,
+      .record
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(stateLabel: "正在连接…").statusDot,
+      .accent
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        connected: true,
+        stateLabel: "录音状态待确认"
+      ).statusDot,
+      .warning
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        scanning: true,
+        stateLabel: "录音状态待确认"
+      ).statusDot,
+      .muted,
+      "scanning must beat a stale take-unknown label"
+    )
+  }
+
+  func testLayoutKeyTracksOnlyVisibilityAffectingFields() {
+    let base = MenuBarPopoverContext()
+    XCTAssertEqual(
+      base.layoutKey,
+      MenuBarPopoverContext(
+        micBattery: 82,
+        boxBattery: 64,
+        audioProfile: "shirt",
+        canStart: true
+      ).layoutKey,
+      "battery/profile/capability updates must not re-measure"
+    )
+    XCTAssertNotEqual(
+      base.layoutKey,
+      MenuBarPopoverContext(error: "连接失败").layoutKey
+    )
+    XCTAssertNotEqual(
+      base.layoutKey,
+      MenuBarPopoverContext(status: "可以开始录音").layoutKey
+    )
+    XCTAssertNotEqual(
+      base.layoutKey,
+      MenuBarPopoverContext(devices: [device("d")]).layoutKey
+    )
+    XCTAssertNotEqual(
+      base.layoutKey,
+      MenuBarPopoverContext(connected: true).layoutKey
+    )
+  }
+
+  /// The error banner's height follows its text (up to four lines), so a
+  /// longer error arriving after the banner is already visible must trigger a
+  /// fresh measurement (technical spec §2.6).
+  func testLayoutKeyTracksErrorTextGrowthWhileBannerIsVisible() {
+    let short = MenuBarPopoverContext(error: "连接失败")
+    let long = MenuBarPopoverContext(
+      error: "连接失败\n请确认设备已开机\n并确认蓝牙已开启\n然后重试"
+    )
+    XCTAssertNotEqual(short.layoutKey, long.layoutKey)
+    XCTAssertEqual(short.layoutKey.errorText, "连接失败")
+    XCTAssertEqual(
+      MenuBarPopoverContext(error: "  \n ").layoutKey.errorText,
+      "",
+      "whitespace-only errors must normalize to no banner"
+    )
+  }
+
+  // MARK: - Battery and row wording
+
+  func testBatteryTextsKeepTheAsymmetricContract() {
+    let connectedUnknown = MenuBarPopoverContext(connected: true)
+    XCTAssertEqual(connectedUnknown.micBatteryText, "读取中…")
+    XCTAssertEqual(
+      connectedUnknown.deviceRowText,
+      "已连接 · 麦克风 读取中…"
+    )
+    XCTAssertNil(
+      connectedUnknown.boxBatteryText,
+      "an unknown box battery hides the whole segment"
+    )
+
+    let offline = MenuBarPopoverContext()
+    XCTAssertEqual(offline.micBatteryText, "—")
+    XCTAssertEqual(offline.deviceRowText, "未连接")
+    XCTAssertNil(offline.boxBatteryText)
+
+    let full = MenuBarPopoverContext(
+      connected: true,
+      micBattery: 82,
+      boxBattery: 64
+    )
+    XCTAssertEqual(full.micBatteryText, "82%")
+    XCTAssertEqual(full.boxBatteryText, "64%")
+    XCTAssertEqual(
+      full.deviceRowText,
+      "已连接 · 麦克风 82% · 充电盒 64%"
+    )
+
+    let charging = MenuBarPopoverContext(
+      connected: true,
+      micBattery: 10,
+      boxBattery: 20,
+      micCharging: true,
+      boxCharging: true
+    )
+    XCTAssertEqual(charging.micBatteryText, "10% 充电中")
+    XCTAssertEqual(charging.boxBatteryText, "20% 充电中")
+    XCTAssertEqual(
+      charging.deviceRowText,
+      "已连接 · 麦克风 10% 充电中 · 充电盒 20% 充电中"
+    )
+
+    // A cached last-known value stays visible while offline.
+    XCTAssertEqual(
+      MenuBarPopoverContext(micBattery: 30).micBatteryText,
+      "30%"
+    )
+  }
+
+  func testStateAndStatusTextRules() {
+    XCTAssertEqual(MenuBarPopoverContext().displayStateLabel, "未连接")
+    XCTAssertEqual(
+      MenuBarPopoverContext(stateLabel: "已连接").displayStateLabel,
+      "已连接"
+    )
+    XCTAssertNil(
+      MenuBarPopoverContext(stateLabel: "已连接", status: "已连接").displayStatus,
+      "repeating stateLabel as the second line is noise"
+    )
+    XCTAssertNil(
+      MenuBarPopoverContext(stateLabel: "已连接", status: "  ").displayStatus
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        stateLabel: "已连接",
+        status: "可以开始录音"
+      ).displayStatus,
+      "可以开始录音"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(deviceName: "  ").deviceTitle,
+      "soundcore Work"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(deviceName: "Anker").deviceTitle,
+      "Anker"
+    )
+  }
+
+  /// CP-69: the snapshot composes the paused/queued second line as
+  /// "state，detail" (menu_bar_snapshot.dart `_statusText`). The header renders
+  /// 「state · detail」, so an unstripped prefix would print the state twice and
+  /// truncate the sentence. Every separator the snapshot can join with must
+  /// strip; a shared prefix without a separator is a different sentence.
+  func testDisplayStatusStripsARepeatedStatePrefix() {
+    let paused = MenuBarPopoverContext(
+      paused: true,
+      stateLabel: "已暂停",
+      status: "已暂停，设备仍保留本次录音"
+    )
+    XCTAssertEqual(paused.displayStatus, "设备仍保留本次录音")
+    XCTAssertEqual(
+      paused.accessibilityLabel,
+      "设备 soundcore Work，已暂停，设备仍保留本次录音",
+      "VoiceOver must hear the state once, not twice"
+    )
+
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        connected: true,
+        stateLabel: "正在保存上一段…",
+        status: "正在保存上一段，将自动开始"
+      ).displayStatus,
+      "将自动开始",
+      "the queued state keeps its ellipsis, the detail does not repeat it"
+    )
+
+    for separator in ["，", ",", "、", "：", ":", "·", " "] {
+      XCTAssertEqual(
+        MenuBarPopoverContext(
+          stateLabel: "已暂停",
+          status: "已暂停\(separator)设备仍保留本次录音"
+        ).displayStatus,
+        "设备仍保留本次录音",
+        "separator \(separator)"
+      )
+    }
+
+    // A shared prefix with no separator is a different sentence and stays.
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        stateLabel: "已暂停",
+        status: "已暂停播放"
+      ).displayStatus,
+      "已暂停播放"
+    )
+    // A bare separator or whitespace is noise, not a second line.
+    XCTAssertNil(
+      MenuBarPopoverContext(
+        stateLabel: "已暂停",
+        status: "已暂停，"
+      ).displayStatus
+    )
+    XCTAssertNil(
+      MenuBarPopoverContext(
+        stateLabel: "已暂停",
+        status: "已暂停  "
+      ).displayStatus
+    )
+  }
+
+  func testAccessibilityLabelOmitsTheBatteryWhenUnknown() {
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        deviceName: "Anker",
+        stateLabel: "已连接"
+      ).accessibilityLabel,
+      "设备 Anker，已连接"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        deviceName: "Anker",
+        micBattery: 82,
+        stateLabel: "已连接"
+      ).accessibilityLabel,
+      "设备 Anker，已连接，麦克风 82%"
+    )
+  }
+
+  /// CP-70: the visible header only has room for the mic percentage (the box
+  /// value stays in the battery tooltip), but VoiceOver must hear the box at
+  /// the same granularity as the mic — the frozen snapshot already carries it.
+  func testAccessibilityLabelAnnouncesTheBoxBattery() {
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        connected: true,
+        deviceName: "Anker",
+        micBattery: 82,
+        boxBattery: 64,
+        stateLabel: "已连接"
+      ).accessibilityLabel,
+      "设备 Anker，已连接，麦克风 82%，充电盒 64%"
+    )
+    // A mic-less box value is still announced instead of being dropped.
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        deviceName: "Anker",
+        boxBattery: 64,
+        stateLabel: "已连接"
+      ).accessibilityLabel,
+      "设备 Anker，已连接，充电盒 64%"
+    )
+    // Charging stays a visible suffix; the AX label keeps the percentage
+    // grammar used by the mic segment.
+    let charging = MenuBarPopoverContext(
+      connected: true,
+      micBattery: 10,
+      boxBattery: 20,
+      micCharging: true,
+      boxCharging: true,
+      stateLabel: "已连接"
+    )
+    XCTAssertEqual(charging.boxBatteryText, "20% 充电中")
+    XCTAssertEqual(
+      charging.accessibilityLabel,
+      "设备 soundcore Work，已连接，麦克风 10%，充电盒 20%"
+    )
+  }
+
+  /// B4: an offline busy operation keeps 「未连接」 as the first line, so the
+  /// detail line must be announced as well. A connected busy save owns the
+  /// first line and leaves the detail empty, so the operation is read once.
+  func testAccessibilityLabelCarriesTheBusyDetailLine() {
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        deviceName: "Anker",
+        stateLabel: "未连接",
+        status: "正在导出…"
+      ).accessibilityLabel,
+      "设备 Anker，未连接，正在导出…"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        deviceName: "Anker",
+        micBattery: 64,
+        stateLabel: "未连接",
+        status: "正在下载…"
+      ).accessibilityLabel,
+      "设备 Anker，未连接，正在下载…，麦克风 64%"
+    )
+
+    let saving = MenuBarPopoverContext(
+      connected: true,
+      busy: true,
+      deviceName: "Anker",
+      stateLabel: "正在保存…"
+    )
+    XCTAssertEqual(saving.presentationState, .saving)
+    XCTAssertNil(saving.displayStatus)
+    XCTAssertEqual(saving.accessibilityLabel, "设备 Anker，正在保存…")
+  }
+
+  /// Every operation label the Dart snapshot can put in `stateLabel` keeps the
+  /// existing native state mapping: only the frozen connecting literal enters
+  /// `.connecting`; the rest stay `.saving` while connected and busy.
+  func testConnectedBusyLabelsKeepTheSavingPresentationState() {
+    for label in [
+      MenuBarFrozenLabels.connecting,
+      "正在同步…",
+      "正在导出…",
+      "正在下载…",
+      "正在删除…",
+      "正在保存…",
+      "正在处理…",
+    ] {
+      let context = MenuBarPopoverContext(
+        connected: true,
+        busy: true,
+        stateLabel: label
+      )
+      if label == MenuBarFrozenLabels.connecting {
+        XCTAssertEqual(
+          context.presentationState,
+          .connecting(name: nil),
+          label
+        )
+      } else {
+        XCTAssertEqual(context.presentationState, .saving, label)
+      }
+      XCTAssertEqual(context.displayStateLabel, label)
+      XCTAssertNil(context.displayStatus, label)
+      XCTAssertEqual(context.accessibilityLabel, "设备 soundcore Work，\(label)")
+    }
+  }
+
+  // MARK: - Error overlay
+
+  func testErrorIsAnOverlayAndChangesNoStateOrCapability() {
+    let base = MenuBarPopoverContext(
+      connected: true,
+      stateLabel: "已连接",
+      canStart: true,
+      canDisconnect: true
+    )
+    let withError = MenuBarPopoverContext(
+      connected: true,
+      stateLabel: "已连接",
+      error: "连接失败",
+      canStart: true,
+      canDisconnect: true
+    )
+
+    XCTAssertEqual(withError.error, "连接失败")
+    XCTAssertEqual(withError.presentationState, base.presentationState)
+    XCTAssertEqual(withError.canStart, base.canStart)
+    XCTAssertEqual(withError.canDisconnect, base.canDisconnect)
+    XCTAssertEqual(withError.canStop, base.canStop)
+  }
+
+  // MARK: - Device cap
+
+  func testDevicesAreCappedAtEightAndKeepTheirOrder() {
+    let devices = (0..<12).map {
+      device("d\($0)", name: "Device \($0)", rssi: -40 - $0)
+    }
+    let context = MenuBarPopoverContext(devices: devices)
+
+    XCTAssertEqual(MenuBarPopoverDevice.maxCount, 8)
+    XCTAssertEqual(context.devices.count, 8)
+    XCTAssertEqual(context.devices.map(\.id), (0..<8).map { "d\($0)" })
+    XCTAssertEqual(
+      context.devices.map(\.rssi),
+      (0..<8).map { -40 - $0 },
+      "order must be preserved, not sorted or de-duplicated here"
+    )
+  }
+
+  func testPreSnapshotIsDisconnectedAndNeverFabricatesState() {
+    let pre = MenuBarPopoverContext.preSnapshot
+    XCTAssertEqual(pre.presentationState, .disconnectedUnbound)
+    XCTAssertEqual(pre.displayStateLabel, "未连接")
+    XCTAssertEqual(pre.micBatteryText, "—")
+    XCTAssertNil(pre.boxBatteryText)
+    XCTAssertFalse(pre.canStart)
+    XCTAssertFalse(pre.canConnectBoundDevice)
+    XCTAssertTrue(pre.devices.isEmpty)
+  }
+
+  // MARK: - B8 frozen value surface
+
+  /// B8 deleted the test-only secondary row helper and the popover unbind
+  /// sheet, but it changed no channel payload: `MenuBarPopoverContext` still
+  /// mirrors the frozen 25-key snapshot plus the four device keys. Mirror sees
+  /// every stored property, so a silently added or removed field fails here
+  /// instead of only in the Dart source contract.
+  func testB8KeepsTheTwentyFiveFieldSnapshotMirror() {
+    let fields = Mirror(reflecting: MenuBarPopoverContext())
+      .children.compactMap(\.label)
+    XCTAssertEqual(fields.count, 25)
+    XCTAssertEqual(
+      Set(fields),
+      Set([
+        "connected", "bound", "scanning", "busy", "recording", "paused",
+        "deviceName", "micBattery", "boxBattery", "micCharging", "boxCharging",
+        "audioProfile", "stateLabel", "status", "error", "devices",
+        "canStart", "canPause", "canResume", "canStop", "canDisconnect",
+        "canBind", "canUnbind", "canScan", "canStopScan",
+      ])
+    )
+  }
+}

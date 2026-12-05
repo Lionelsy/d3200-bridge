@@ -1,0 +1,1389 @@
+import Cocoa
+import Combine
+import SwiftUI
+
+/// Phase 3A/3B layout constants, pinned by the native `MenuBarLayoutTests`.
+/// Technical spec §2.6: fixed 360 width, height 320–520 driven by the hosting
+/// view's fitting size; visual spec §7.1/§7.3: 16 pt side margins, 12 pt
+/// vertical margin, 44 pt header, 32 pt device row, 40 pt state row, 48 pt
+/// transport, 32 pt sound field, 32 pt collapsed connection area and 40 pt
+/// footer.
+enum MenuBarPopoverMetrics {
+  /// Menu-like panel: narrow, one row per action, no in-popover sections.
+  static let width: CGFloat = 300
+  static let minHeight: CGFloat = 120
+  static let maxHeight: CGFloat = 360
+  /// Two-line status block: state + device name.
+  static let headerHeight: CGFloat = 46
+  /// Every action row is the same height; there is no primary/secondary
+  /// button hierarchy. The list stays scannable like a native menu.
+  static let rowHeight: CGFloat = 30
+  static let horizontalPadding: CGFloat = 10
+  static let verticalPadding: CGFloat = 8
+  /// Shared inset from the panel padding to the header and action-row content,
+  /// so titles start at 18 pt and trailing controls end at 282 pt on every
+  /// line (300 − 10 panel − 8 inset).
+  static let rowInset: CGFloat = 8
+  static let separatorHeight: CGFloat = 1
+  /// Gap between the "更多…" row and the top edge of the popped-up menu.
+  static let menuAnchorGap: CGFloat = 4
+}
+
+/// One scanned device as the popover renders it. Mirrors the frozen
+/// `devices[]` entries of the menu bar snapshot (`id/name/rssi/boundAdvertised`)
+/// and is capped at eight by `MenuBarPopoverContext`.
+struct MenuBarPopoverDevice: Equatable, Identifiable {
+  static let maxCount = 8
+
+  var id: String
+  var name: String
+  var rssi: Int
+  var boundAdvertised: Bool
+}
+
+/// One popover command. Raw values are deliberately absent: the controller
+/// forwards the case and `MenuBarController.handlePopoverAction` maps it to the
+/// existing menu bar channel method names. No new channel method is added.
+enum MenuBarPopoverAction: Equatable {
+  case startRecording
+  case pauseRecording
+  case resumeRecording
+  case stopRecording
+  case startScan
+  case stopScan
+  case connectBoundDevice
+}
+
+/// The visual state classes shared by the status row and transport (technical
+/// spec §2.5). The priority order is implemented once in
+/// `MenuBarPopoverContext.presentationState`.
+enum MenuBarPopoverPresentationState: Equatable {
+  case disconnectedUnbound
+  case disconnectedBound(name: String)
+  case scanning
+  case connecting(name: String?)
+  case connectedIdle
+  case recording
+  case paused
+  case takeUnknown
+  case saving
+}
+
+/// Status-dot class derived only from `presentationState`, so the view cannot
+/// re-implement the priority order (technical spec §2.5).
+enum MenuBarPopoverStatusDot: Equatable {
+  case record
+  case warning
+  case accent
+  case muted
+}
+
+/// One ordered transport row as the popover renders it (B9). `transportRowIDs`
+/// owns the order; the view only maps each ID to its row spec. This is a read
+/// contract inside the native view model: it adds no key to the frozen 25-key
+/// snapshot, no stored field and no channel method.
+enum MenuBarTransportRowID: Equatable {
+  /// Disabled spinner while another operation owns the session.
+  case wait
+  case stopScan
+  case stopRecording
+  /// Offline take: the row reports the unknown state and does nothing.
+  case takeStateUnknown
+  /// A parked start: stop only cancels it.
+  case cancelQueuedStart
+  case startRecording
+  /// Primary "连接 <name>" for a bound device that is not connected.
+  case connectBoundDevice
+  case scan
+  case pauseRecording
+  case resumeRecording
+  /// Secondary "连接设备": paused-offline resume fallback and the offline
+  /// take-unknown fallback.
+  case connectDevice
+}
+
+/// The two frozen state labels have exactly one owner in the native source
+/// set (technical spec §2.5); `AppDelegate` compares against these constants
+/// instead of duplicating the literals.
+enum MenuBarFrozenLabels {
+  static let connecting = "正在连接…"
+  static let takeStateUnknown = "录音状态待确认"
+}
+
+/// The fields that can change section visibility or the popover height.
+/// Battery, profile and `can*` updates only refresh rendered values and must
+/// not trigger a re-measure (technical spec §2.6).
+struct MenuBarPopoverLayoutKey: Equatable {
+  var connected: Bool
+  var bound: Bool
+  var scanning: Bool
+  var busy: Bool
+  var recording: Bool
+  var paused: Bool
+  var takeStateUnknown: Bool
+  var hasStatus: Bool
+  /// The normalized error text, not just its presence: growing from one line
+  /// to four while the banner is already visible must re-measure the popover
+  /// (technical spec §2.6).
+  var errorText: String
+  var deviceCount: Int
+  var hasBoundCandidate: Bool
+}
+
+/// Full value-type mirror of the frozen 25-key menu bar snapshot plus the four
+/// device keys (technical spec §2.4/§2.5). `takeStateUnknown` is derived from
+/// `stateLabel`; it is never carried over the channel.
+struct MenuBarPopoverContext: Equatable {
+  var connected: Bool
+  var bound: Bool
+  var scanning: Bool
+  var busy: Bool
+  var recording: Bool
+  var paused: Bool
+  var deviceName: String?
+  var micBattery: Int?
+  var boxBattery: Int?
+  var micCharging: Bool
+  var boxCharging: Bool
+  var audioProfile: String
+  var stateLabel: String
+  var status: String?
+  var error: String?
+  /// Capped at `MenuBarPopoverDevice.maxCount`, order preserved.
+  private(set) var devices: [MenuBarPopoverDevice]
+  var canStart: Bool
+  var canPause: Bool
+  var canResume: Bool
+  var canStop: Bool
+  var canDisconnect: Bool
+  var canBind: Bool
+  var canUnbind: Bool
+  var canScan: Bool
+  var canStopScan: Bool
+
+  init(
+    connected: Bool = false,
+    bound: Bool = false,
+    scanning: Bool = false,
+    busy: Bool = false,
+    recording: Bool = false,
+    paused: Bool = false,
+    deviceName: String? = nil,
+    micBattery: Int? = nil,
+    boxBattery: Int? = nil,
+    micCharging: Bool = false,
+    boxCharging: Bool = false,
+    audioProfile: String = "",
+    stateLabel: String = "",
+    status: String? = nil,
+    error: String? = nil,
+    devices: [MenuBarPopoverDevice] = [],
+    canStart: Bool = false,
+    canPause: Bool = false,
+    canResume: Bool = false,
+    canStop: Bool = false,
+    canDisconnect: Bool = false,
+    canBind: Bool = false,
+    canUnbind: Bool = false,
+    canScan: Bool = false,
+    canStopScan: Bool = false
+  ) {
+    self.connected = connected
+    self.bound = bound
+    self.scanning = scanning
+    self.busy = busy
+    self.recording = recording
+    self.paused = paused
+    self.deviceName = deviceName
+    self.micBattery = micBattery
+    self.boxBattery = boxBattery
+    self.micCharging = micCharging
+    self.boxCharging = boxCharging
+    self.audioProfile = audioProfile
+    self.stateLabel = stateLabel
+    self.status = status
+    self.error = error
+    self.devices = Array(devices.prefix(MenuBarPopoverDevice.maxCount))
+    self.canStart = canStart
+    self.canPause = canPause
+    self.canResume = canResume
+    self.canStop = canStop
+    self.canDisconnect = canDisconnect
+    self.canBind = canBind
+    self.canUnbind = canUnbind
+    self.canScan = canScan
+    self.canStopScan = canStopScan
+  }
+
+  /// Shown until the first `updateSnapshot` arrives.
+  static let preSnapshot = MenuBarPopoverContext(stateLabel: "未连接")
+
+  // MARK: - State model (technical spec §2.5)
+
+  /// Comparisons use `MenuBarFrozenLabels`, the single native owner of the
+  /// frozen connecting label (technical spec §2.5).
+  var isConnecting: Bool { stateLabel == MenuBarFrozenLabels.connecting }
+
+  /// Same for the frozen unknown-take label (technical spec §2.5).
+  /// `takeStateUnknown` below is its snapshot-facing alias.
+  var isTakeStateUnknown: Bool {
+    stateLabel == MenuBarFrozenLabels.takeStateUnknown
+  }
+
+  /// Derived field of the contract; never stored or sent over the channel.
+  var takeStateUnknown: Bool { isTakeStateUnknown }
+
+  /// A start parked behind the previous take's save (Dart `startQueued`).
+  ///
+  /// The frozen 25-key contract carries no `startQueued`, so it is derived
+  /// from the capability it does expose: Dart `canStop` includes `startQueued`,
+  /// while `recording`/`paused`/`takeStateUnknown` each still own their row.
+  /// A stop-capable context with no visible take is therefore exactly a queued
+  /// start.
+  var isStartQueued: Bool {
+    connected && canStop && !recording && !paused && !isTakeStateUnknown
+  }
+
+  /// Priority per technical spec §2.5 and Dart `MenuBarSnapshot._stateLabel`:
+  /// recording > paused > connecting > scanning > takeUnknown > connected
+  /// (> saving while busy) > bound offline > disconnected.
+  var presentationState: MenuBarPopoverPresentationState {
+    if recording { return .recording }
+    if paused { return .paused }
+    if isConnecting { return .connecting(name: deviceName) }
+    if scanning { return .scanning }
+    if isTakeStateUnknown { return .takeUnknown }
+    if connected { return busy ? .saving : .connectedIdle }
+    if bound { return .disconnectedBound(name: deviceName ?? "") }
+    return .disconnectedUnbound
+  }
+
+  /// Candidate rule shared with the legacy menu (`connectAllowed`).
+  var connectAllowed: Bool { !busy && !recording }
+
+  func canConnect(_ candidate: MenuBarPopoverDevice) -> Bool {
+    connectAllowed && (!paused || candidate.boundAdvertised)
+  }
+
+  /// Spec §2.5 / legacy `connectAllowed`: the offline fallback stays enabled
+  /// whenever a connect command is not already in flight. `hasBoundCandidate`
+  /// is a display dedup handled by `showsOfflineConnect`, not a capability.
+  var canConnectBoundDevice: Bool {
+    bound && !connected && !recording && !busy
+  }
+
+  /// Legacy `hasBoundCandidate`: a bound device that is advertising already
+  /// has a candidate row, so the extra offline "连接 <name>" entry is hidden.
+  var hasBoundCandidate: Bool {
+    devices.contains { $0.boundAdvertised }
+  }
+
+  var showsOfflineConnect: Bool {
+    bound && !connected && !hasBoundCandidate
+  }
+
+  /// Single source for the dot colour. Deriving it from `presentationState`
+  /// makes scanning outrank a stale take-unknown label, as the spec requires.
+  var statusDot: MenuBarPopoverStatusDot {
+    switch presentationState {
+    case .recording:
+      return .record
+    case .takeUnknown:
+      return .warning
+    case .connecting:
+      return .accent
+    case .paused, .scanning, .connectedIdle, .saving,
+         .disconnectedBound, .disconnectedUnbound:
+      return .muted
+    }
+  }
+
+  /// Single source for the popover's transport row order (B9).
+  ///
+  /// Primary row priority (stop first): busy → scanning → recording/paused →
+  /// takeUnknown (connected stops, offline reports the unknown state) → queued
+  /// start → connected starts → bound offline connect → scan. The secondary
+  /// row follows only while recording (暂停), paused (继续/连接设备) or offline
+  /// take-unknown with a bound device (连接设备); an offline paused context
+  /// still renders the row even when `canConnectBoundDevice` is false.
+  var transportRowIDs: [MenuBarTransportRowID] {
+    var rows: [MenuBarTransportRowID] = []
+    if busy {
+      rows.append(.wait)
+    } else if scanning {
+      rows.append(.stopScan)
+    } else if recording || paused {
+      rows.append(.stopRecording)
+    } else if isTakeStateUnknown {
+      rows.append(connected ? .stopRecording : .takeStateUnknown)
+    } else if isStartQueued {
+      rows.append(.cancelQueuedStart)
+    } else if connected {
+      rows.append(.startRecording)
+    } else if canConnectBoundDevice {
+      rows.append(.connectBoundDevice)
+    } else {
+      rows.append(.scan)
+    }
+
+    if recording {
+      rows.append(.pauseRecording)
+    } else if paused {
+      rows.append(connected ? .resumeRecording : .connectDevice)
+    } else if isTakeStateUnknown, !connected, canConnectBoundDevice {
+      rows.append(.connectDevice)
+    }
+    return rows
+  }
+
+  /// Only these fields change a section's visibility or the popover height.
+  var layoutKey: MenuBarPopoverLayoutKey {
+    MenuBarPopoverLayoutKey(
+      connected: connected,
+      bound: bound,
+      scanning: scanning,
+      busy: busy,
+      recording: recording,
+      paused: paused,
+      takeStateUnknown: isTakeStateUnknown,
+      hasStatus: displayStatus != nil,
+      errorText: error?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+      deviceCount: devices.count,
+      hasBoundCandidate: hasBoundCandidate
+    )
+  }
+
+  // MARK: - Display text (technical spec §2.4, visual spec §7.3/§7.4)
+
+  var deviceTitle: String {
+    let name = deviceName?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return name.isEmpty ? "soundcore Work" : name
+  }
+
+  var displayStateLabel: String {
+    let label = stateLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+    return label.isEmpty ? "未连接" : label
+  }
+
+  /// Separators the snapshot puts right after `stateLabel` when the second
+  /// line continues it ("已暂停，设备仍保留本次录音").
+  private static let statusSeparators: Set<Character> = [
+    "，", ",", "、", "：", ":", "·",
+  ]
+
+  /// The second state line; hidden when empty, identical to the first line, or
+  /// only a prefix re-statement of it. The snapshot composes 已暂停 and the
+  /// queued-start line as "state，detail", so stripping the repeated state
+  /// keeps the header one line tall instead of rendering it twice.
+  var displayStatus: String? {
+    let detail = status?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !detail.isEmpty, detail != displayStateLabel else { return nil }
+    var base = displayStateLabel
+    if base.hasSuffix("…") {
+      base.removeLast()
+    }
+    guard !base.isEmpty, detail.hasPrefix(base) else { return detail }
+    let rest = detail.dropFirst(base.count)
+    guard let next = rest.first else { return nil }
+    guard next.isWhitespace || Self.statusSeparators.contains(next) else {
+      return detail
+    }
+    let stripped = rest.drop(while: {
+      $0.isWhitespace || Self.statusSeparators.contains($0)
+    })
+    return stripped.isEmpty ? nil : String(stripped)
+  }
+
+  /// Unknown while connected reads 读取中…; unknown while offline reads —.
+  /// A cached last-known value stays visible offline.
+  var micBatteryText: String {
+    if let micBattery {
+      return "\(micBattery)%" + (micCharging ? " 充电中" : "")
+    }
+    return connected ? "读取中…" : "—"
+  }
+
+  /// The whole box segment is hidden when the box battery is unknown; it never
+  /// renders — (kept asymmetric on purpose so the box row stays optional).
+  var boxBatteryText: String? {
+    guard let boxBattery else { return nil }
+    return "\(boxBattery)%" + (boxCharging ? " 充电中" : "")
+  }
+
+  var deviceRowText: String {
+    guard connected else { return "未连接" }
+    var parts = ["已连接", "麦克风 \(micBatteryText)"]
+    if let boxBatteryText {
+      parts.append("充电盒 \(boxBatteryText)")
+    }
+    return parts.joined(separator: " · ")
+  }
+
+  /// Combined Device/State label (technical spec §2.10): the battery segment
+  /// is omitted when unknown instead of reading 读取中… or —. The box battery
+  /// is announced at the same granularity; its visible segment stays in the
+  /// battery tooltip because the 300 pt header cannot fit two percentages.
+  var accessibilityLabel: String {
+    var parts = ["设备 \(deviceTitle)", displayStateLabel]
+    if let status = displayStatus {
+      parts.append(status)
+    }
+    if let micBattery {
+      parts.append("麦克风 \(micBattery)%")
+    }
+    if let boxBattery {
+      parts.append("充电盒 \(boxBattery)%")
+    }
+    return parts.joined(separator: "，")
+  }
+}
+
+/// Holds the live AppKit view behind the SwiftUI footer button. A SwiftUI
+/// `Button` has no AppKit view of its own on the macOS 12 baseline, so the
+/// representable below publishes the backing `NSView`; `NSMenu.popUp` anchors
+/// to that view.
+final class MenuBarMenuAnchor {
+  weak var view: NSView?
+}
+
+/// The anchor only supplies a coordinate space for `NSMenu.popUp`; it must
+/// never swallow the click that opens the menu.
+private final class MenuBarMenuAnchorNSView: NSView {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+struct MenuBarMenuAnchorView: NSViewRepresentable {
+  let anchor: MenuBarMenuAnchor
+
+  func makeNSView(context: Context) -> NSView {
+    let view = MenuBarMenuAnchorNSView(frame: .zero)
+    anchor.view = view
+    return view
+  }
+
+  func updateNSView(_ nsView: NSView, context: Context) {
+    anchor.view = nsView
+  }
+}
+
+/// Observable bridge so `update(context:)` can replace the SwiftUI state
+/// without rebuilding the hosting controller. `ObservableObject`/`@Published`
+/// work on the macOS 12 baseline; newer observation macros are not used.
+final class MenuBarPopoverModel: ObservableObject {
+  @Published var context: MenuBarPopoverContext
+
+  init(context: MenuBarPopoverContext) {
+    self.context = context
+  }
+}
+
+/// Owns the NSPopover shell: anchoring, transient dismissal, ESC, the local
+/// event monitor and the status-item highlight. This type never talks to
+/// Flutter, BLE or the bridge; it only receives a value-type context and
+/// forwards typed actions.
+final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
+  /// Only mouse-down is watched; the event is always passed through so a
+  /// dismissing click still reaches its target.
+  static let monitoredEventMask: NSEvent.EventTypeMask = [
+    .leftMouseDown, .rightMouseDown,
+  ]
+  /// A transient close and the status-item mouse-up can arrive for the same
+  /// click; reopening inside this window would make the popover flicker.
+  static let reopenSuppressionInterval: TimeInterval = 0.2
+
+  var onShowWindow: (() -> Void)?
+  var onShowAllCommands: ((NSView) -> Void)?
+  /// Typed popover commands. The controller never invokes the channel itself.
+  var onAction: ((MenuBarPopoverAction) -> Void)?
+
+  /// Exposed to the native tests via `@testable`; the shell still owns every
+  /// mutation.
+  let popover: NSPopover
+  private let model: MenuBarPopoverModel
+  private var localEventMonitor: Any?
+  /// The view the popover is positioned against: the status item button in
+  /// production, an ordinary host-window button in the native tests.
+  private weak var anchorView: NSView?
+  private var lastContext = MenuBarPopoverContext.preSnapshot
+  private var lastLayoutKey = MenuBarPopoverContext.preSnapshot.layoutKey
+  private(set) var lastCloseAt: Date?
+  /// True while `NSMenu.popUp` runs its nested tracking loop. The local event
+  /// monitor and `.transient` must ignore menu clicks so the popover stays
+  /// open after a command is chosen or the menu is dismissed.
+  private(set) var isMenuTracking = false
+#if DEBUG
+  /// Native tests run without a status-item window. The legacy-menu path must
+  /// still run its real showMenu guard/tracking code instead of XCTSkip.
+  /// Never compiled into Release.
+  var allowsHeadlessMenuForTesting = false
+#endif
+
+  private lazy var hostingController: PopoverHostingController = {
+    let root = MenuBarPopoverView(
+      model: model,
+      onAction: { [weak self] action in self?.dispatch(action) },
+      onShowWindow: { [weak self] in self?.onShowWindow?() },
+      onShowAllCommands: { [weak self] anchor in
+        self?.onShowAllCommands?(anchor)
+      },
+      onClose: { [weak self] in self?.close(animated: true) },
+      onLayoutChange: { [weak self] in self?.updateContentSizeDeferred() }
+    )
+    let controller = PopoverHostingController(rootView: root)
+    controller.popover = popover
+    return controller
+  }()
+
+  override init() {
+    model = MenuBarPopoverModel(context: .preSnapshot)
+    popover = NSPopover()
+    super.init()
+
+    popover.contentViewController = hostingController
+    popover.contentSize = NSSize(
+      width: MenuBarPopoverMetrics.width,
+      height: MenuBarPopoverMetrics.minHeight
+    )
+    popover.behavior = .transient
+    popover.delegate = self
+    updateContentSize()
+    installLocalEventMonitor()
+  }
+
+  deinit {
+    if let localEventMonitor {
+      NSEvent.removeMonitor(localEventMonitor)
+    }
+  }
+
+  var isShown: Bool {
+    popover.isShown
+  }
+
+  var closedRecently: Bool {
+    closedRecently(at: Date())
+  }
+
+  /// Deterministic form of the 0.2 s arbitration, shared by the status-item
+  /// click path and the native tests (technical spec §2.8).
+  func closedRecently(at now: Date) -> Bool {
+    guard let lastCloseAt else { return false }
+    return now.timeIntervalSince(lastCloseAt)
+      < MenuBarPopoverController.reopenSuppressionInterval
+  }
+
+  /// Technical spec §2.6: the popover height follows the hosting view's
+  /// fitting size, clamped to 320–520. macOS 12 has no content-sizing option
+  /// on NSHostingController, so the size is pushed explicitly.
+  func updateContentSize() {
+    guard let view = popover.contentViewController?.view else { return }
+    view.layoutSubtreeIfNeeded()
+    let height = MenuBarPopoverController.clampedHeight(
+      fitting: view.fittingSize.height
+    )
+    guard popover.contentSize.height != height else { return }
+    popover.animates = false
+    popover.contentSize = NSSize(
+      width: MenuBarPopoverMetrics.width,
+      height: height
+    )
+  }
+
+  /// The SwiftUI tree applies a context change on the next layout pass; a
+  /// same-turn `fittingSize` would measure the previous tree.
+  private func updateContentSizeDeferred() {
+    DispatchQueue.main.async { [weak self] in
+      self?.updateContentSize()
+    }
+  }
+
+  static func clampedHeight(fitting: CGFloat) -> CGFloat {
+    min(
+      max(fitting, MenuBarPopoverMetrics.minHeight),
+      MenuBarPopoverMetrics.maxHeight
+    )
+  }
+
+  /// Replaces the SwiftUI state only when the full 25+4-key context actually
+  /// changed, so repeated snapshots never re-layout the popover. A change
+  /// re-measures the fitting height only when a section's visibility or the
+  /// content height changed (technical spec §2.6); battery/profile/can*
+  /// updates skip the expensive `fittingSize` pass.
+  func update(context: MenuBarPopoverContext) {
+    guard Thread.isMainThread else {
+      DispatchQueue.main.async { [weak self] in
+        self?.update(context: context)
+      }
+      return
+    }
+    guard context != lastContext else { return }
+    let layoutChanged = context.layoutKey != lastLayoutKey
+    lastContext = context
+    lastLayoutKey = context.layoutKey
+    model.context = context
+    guard layoutChanged else { return }
+    updateContentSizeDeferred()
+  }
+
+  private func dispatch(_ action: MenuBarPopoverAction) {
+    onAction?(action)
+  }
+
+  /// Left-click entry point. A missing window means the status item is
+  /// hidden/overflowed; log and keep the right-click menu path instead of
+  /// surprising the user with the main window.
+  ///
+  /// `animated` defaults to the production animation; native tests pass
+  /// `false` because the test runner's window server may not advance the
+  /// popover close animation.
+  func toggle(relativeTo button: NSStatusBarButton, animated: Bool = true) {
+    anchorView = button
+
+    guard button.window != nil else {
+      NSLog("[MenuBar] status item has no window; skip popover")
+      return
+    }
+
+    let wasShown = popover.isShown
+    performToggle(relativeTo: button, animated: animated)
+    if !wasShown {
+      button.highlight(true)
+    }
+  }
+
+#if DEBUG
+  /// Native-test seam: host the popover on a real `NSView` inside a regular
+  /// `NSWindow`. The system status item's window is not a dependable
+  /// positioning view for a test process: `NSPopover.show` against it can
+  /// leave `isShown == false` when the test host is not active, so a second
+  /// toggle takes the show path again instead of closing. The host-window
+  /// anchor shares the production show/close path; only the status-item window
+  /// guard and highlight are skipped. Internal + Debug only (reached via
+  /// `@testable import`), never compiled into Release.
+  func toggleForTesting(relativeTo anchor: NSView, animated: Bool = true) {
+    guard anchor.window != nil else {
+      NSLog("[MenuBar] test anchor has no window; skip popover")
+      return
+    }
+    anchorView = anchor
+    performToggle(relativeTo: anchor, animated: animated)
+  }
+#endif
+
+  /// Shared show/close path. Production resolves the status-item window and
+  /// the highlight in `toggle(relativeTo:)` before delegating here.
+  private func performToggle(relativeTo anchor: NSView, animated: Bool) {
+    if popover.isShown {
+      close(animated: animated)
+      return
+    }
+
+    NSApp.activate(ignoringOtherApps: true)
+    popover.animates = animated
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    popover.contentViewController?.view.window?.makeKey()
+  }
+
+  /// Used by "打开工作台", the legacy menu path and termination. Non-animated
+  /// closes are synchronous, so callers can order window/key changes after it.
+  func close(animated: Bool) {
+    if popover.isShown {
+      popover.animates = animated
+      popover.performClose(nil)
+    }
+    if !animated {
+      (anchorView as? NSStatusBarButton)?.highlight(false)
+    }
+  }
+
+  // MARK: - Local event monitor
+
+  private func installLocalEventMonitor() {
+    localEventMonitor = NSEvent.addLocalMonitorForEvents(
+      matching: MenuBarPopoverController.monitoredEventMask
+    ) { [weak self] event in
+      // The event is always passed through: the popover must not swallow the
+      // click that closes it.
+      self?.handleLocalEvent(event) ?? event
+    }
+  }
+
+  /// Returns the same event in every branch. Internal so the native tests can
+  /// drive the dismissal logic without synthesizing a global click.
+  @discardableResult
+  func handleLocalEvent(_ event: NSEvent, animated: Bool = true) -> NSEvent {
+    guard popover.isShown, !isMenuTracking else {
+      return event
+    }
+
+    if let popoverWindow = popover.contentViewController?.view.window,
+       event.window === popoverWindow {
+      return event
+    }
+    // The status item button owns the click; `sendAction` decides toggle vs
+    // right-click menu in `MenuBarController.statusItemClicked`.
+    if let anchorWindow = anchorView?.window,
+       event.window === anchorWindow {
+      return event
+    }
+    guard event.window != nil else { return event }
+
+    // Any other window of this app: dismiss and let the window become key.
+    close(animated: animated)
+    return event
+  }
+
+  /// "更多…" row: pops the frozen legacy menu from that row's AppKit anchor.
+  /// The popover stays open while the menu tracks and after it closes
+  /// (technical spec §2.8/§2.9); only a menu action can close it.
+  /// `presenter` is injectable so native tests can verify the anchor without
+  /// opening a real menu.
+  func showMenu(
+    _ menu: NSMenu,
+    anchoredTo anchorView: NSView,
+    presenter: ((NSMenu, NSPoint, NSView) -> Void)? = nil
+  ) {
+#if DEBUG
+    let canPresent = popover.isShown || allowsHeadlessMenuForTesting
+#else
+    let canPresent = popover.isShown
+#endif
+    guard canPresent, !isMenuTracking else { return }
+    isMenuTracking = true
+    defer { isMenuTracking = false }
+
+    let point = NSPoint(
+      x: anchorView.bounds.minX,
+      y: anchorView.bounds.maxY + MenuBarPopoverMetrics.menuAnchorGap
+    )
+    if let presenter {
+      presenter(menu, point, anchorView)
+    } else {
+      menu.popUp(positioning: nil, at: point, in: anchorView)
+    }
+  }
+
+  // MARK: - NSPopoverDelegate
+
+  /// A click on the status item must not let `.transient` close the popover
+  /// before the button action runs, otherwise the same click closes and then
+  /// immediately reopens it. Only mouse-down is vetoed; programmatic closes
+  /// during the following mouse-up still go through. Menu tracking is also
+  /// exempt.
+  func popoverShouldClose(_ popover: NSPopover) -> Bool {
+    if isMenuTracking { return false }
+    guard let event = NSApp.currentEvent else { return true }
+    guard event.type == .leftMouseDown || event.type == .rightMouseDown else {
+      return true
+    }
+    guard let anchorWindow = anchorView?.window else { return true }
+    return event.window !== anchorWindow
+  }
+
+  func popoverDidClose(_ notification: Notification) {
+    lastCloseAt = Date()
+    (anchorView as? NSStatusBarButton)?.highlight(false)
+  }
+}
+
+/// ESC goes through the responder chain. `.onExitCommand` on the root view is
+/// the SwiftUI fallback; this override is the AppKit path.
+final class PopoverHostingController: NSHostingController<MenuBarPopoverView> {
+  weak var popover: NSPopover?
+
+  override func cancelOperation(_ sender: Any?) {
+    if let popover {
+      popover.performClose(nil)
+    } else {
+      super.cancelOperation(sender)
+    }
+  }
+}
+
+/// Phase 3B B1 popover: Header / Device row / State (+error banner) /
+/// Transport / sound field / connection area / Footer. The take timer reuses
+/// `status` (1 Hz from MenuBarPresenter, B6); no level meter, recent recordings
+/// or fake visualiser — v1 has no snapshot data for them and must not reserve
+/// height (technical spec §2.6, visual §7.3).
+// MARK: - Row design system
+
+/// One palette for the whole panel. No custom success/record fills: the row
+/// list keeps native menu semantics and only tints the state/record glyphs.
+///
+/// Text colours are resolved per appearance on purpose: AppKit's
+/// `secondaryLabelColor`/`tertiaryLabelColor` sit at 3.95:1 and 1.88:1 on the
+/// light panel, below the 4.5:1 floor for semantic text (visual spec §3 原则 5),
+/// so the Aqua branch pins darker warm greys and Dark Aqua keeps the system
+/// labels. `textDisabled` is the old tertiary colour and is only for genuinely
+/// disabled rows. The `*Color` values are exposed for the native contrast
+/// tests, which resolve them with an explicit `NSAppearance`.
+enum MenuBarPalette {
+  static let record = Color(nsColor: .systemRed)
+  static let warning = Color(nsColor: .systemOrange)
+  static let accent = Color(nsColor: .controlAccentColor)
+  static let surface = Color(nsColor: .windowBackgroundColor)
+  static let separator = Color(nsColor: .separatorColor)
+  static let hover = Color.primary.opacity(0.07)
+
+  /// State line and battery value: Aqua #565A52, 7.0:1 on white;
+  /// `labelColor` in Dark Aqua.
+  static let textSecondaryColor = appearanceResolved(
+    light: NSColor(
+      srgbRed: 0x56 / 255.0,
+      green: 0x5A / 255.0,
+      blue: 0x52 / 255.0,
+      alpha: 1
+    ),
+    dark: .labelColor
+  )
+  static let textSecondary = Color(nsColor: textSecondaryColor)
+
+  /// Detail line, the 「·」 separator, chevrons and the muted state dot:
+  /// Aqua #64685F, 5.7:1 on white; `secondaryLabelColor` in Dark Aqua.
+  static let textMutedColor = appearanceResolved(
+    light: NSColor(
+      srgbRed: 0x64 / 255.0,
+      green: 0x68 / 255.0,
+      blue: 0x5F / 255.0,
+      alpha: 1
+    ),
+    dark: .secondaryLabelColor
+  )
+  static let textMuted = Color(nsColor: textMutedColor)
+
+  /// Pending/warning state name: Aqua #8F5A12, 5.8:1 on white;
+  /// `systemOrange` in Dark Aqua.
+  static let warningTextColor = appearanceResolved(
+    light: NSColor(
+      srgbRed: 0x8F / 255.0,
+      green: 0x5A / 255.0,
+      blue: 0x12 / 255.0,
+      alpha: 1
+    ),
+    dark: .systemOrange
+  )
+  static let warningText = Color(nsColor: warningTextColor)
+
+  /// Disabled rows only; never used for readable body text.
+  static let textDisabled = Color(nsColor: .tertiaryLabelColor)
+
+  private static func appearanceResolved(
+    light: NSColor,
+    dark: NSColor
+  ) -> NSColor {
+    NSColor(name: nil) { appearance in
+      appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+    }
+  }
+}
+
+/// A native-menu-like row: 30 pt tall, 18 pt icon column, one 13 pt title and
+/// an optional 11 pt trailing value. Every action uses this row, so there is no
+/// primary/secondary button hierarchy left to drift apart.
+private struct MenuBarRow: View {
+  let icon: String
+  let title: String
+  var detail: String? = nil
+  var showsChevron = false
+  var tint: Color? = nil
+  var isEnabled = true
+  var showsProgress = false
+  var action: (() -> Void)? = nil
+  var identifier: String? = nil
+
+  @State private var hovering = false
+
+  var body: some View {
+    if let action {
+      Button(action: action) {
+        content
+      }
+      .buttonStyle(.plain)
+      .disabled(!isEnabled)
+      .onHover { inside in hovering = inside && isEnabled }
+      .accessibilityIdentifier(identifier ?? "menubar.popover.row")
+      .help(isEnabled ? title : title + "（当前不可用）")
+    } else {
+      content
+    }
+  }
+
+  private var content: some View {
+    HStack(spacing: 8) {
+      ZStack {
+        if showsProgress {
+          ProgressView()
+            .controlSize(.small)
+            .scaleEffect(0.6)
+        } else {
+          Image(systemName: icon)
+            .font(.system(size: 13, weight: .regular))
+        }
+      }
+      .frame(width: 18, height: 18)
+      .foregroundColor(iconColor)
+
+      Text(title)
+        .font(.system(size: 13))
+        .foregroundColor(titleColor)
+        .lineLimit(1)
+        .truncationMode(.tail)
+
+      Spacer(minLength: 8)
+
+      if let detail {
+        Text(detail)
+          .font(.system(size: 11).monospacedDigit())
+          .foregroundColor(MenuBarPalette.textMuted)
+          .lineLimit(1)
+      }
+      if showsChevron {
+        Image(systemName: "chevron.right")
+          .font(.system(size: 9, weight: .semibold))
+          .foregroundColor(MenuBarPalette.textMuted)
+      }
+    }
+    .padding(.horizontal, 8)
+    .frame(height: MenuBarPopoverMetrics.rowHeight)
+    .background(
+      RoundedRectangle(cornerRadius: 6)
+        .fill(hovering && action != nil ? MenuBarPalette.hover : Color.clear)
+    )
+    .contentShape(Rectangle())
+  }
+
+  /// Informational rows (no action) are read-only status lines, not disabled
+  /// commands: they keep readable secondary text instead of the disabled grey.
+  private var titleColor: Color {
+    if action == nil {
+      return MenuBarPalette.textSecondary
+    }
+    return isEnabled ? Color.primary : MenuBarPalette.textDisabled
+  }
+
+  private var iconColor: Color {
+    if action == nil {
+      return tint ?? MenuBarPalette.textMuted
+    }
+    guard isEnabled else { return MenuBarPalette.textDisabled }
+    return tint ?? Color.secondary
+  }
+}
+
+/// One action row's content, resolved once from `MenuBarPopoverContext`.
+private struct MenuBarRowSpec {
+  var icon: String
+  var title: String
+  var action: MenuBarPopoverAction?
+  var enabled: Bool
+  var tint: Color?
+  var progress: Bool = false
+}
+
+// MARK: - Popover
+
+/// Compact status panel: one two-line status header, then one row per action
+/// (结束/开始, 暂停/继续, 更多…, 打开工作台). Advanced device management stays
+/// in the "更多…" native menu and the workbench; the popover never duplicates
+/// it as sections, pickers and a footer toolbar.
+struct MenuBarPopoverView: View {
+  @ObservedObject var model: MenuBarPopoverModel
+  var onAction: (MenuBarPopoverAction) -> Void
+  var onShowWindow: () -> Void
+  var onShowAllCommands: (NSView) -> Void
+  var onClose: () -> Void
+  var onLayoutChange: () -> Void
+
+  @State private var menuAnchor = MenuBarMenuAnchor()
+  @State private var connectingPulseOn = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var context: MenuBarPopoverContext { model.context }
+
+  private var errorText: String? {
+    let text = context.error?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return text.isEmpty ? nil : text
+  }
+
+  /// The connecting dot breathes between 55% and 100% opacity on a 600 ms
+  /// cycle; Reduce Motion keeps it static.
+  private var stateDotOpacity: Double {
+    guard context.isConnecting, !reduceMotion else { return 1 }
+    return connectingPulseOn ? 1 : 0.55
+  }
+
+  private var stateDotAnimation: Animation? {
+    context.isConnecting && !reduceMotion
+      ? .easeInOut(duration: 0.6).repeatForever(autoreverses: true)
+      : .default
+  }
+
+  private func restartConnectingPulse(_ connecting: Bool) {
+    guard connecting else {
+      connectingPulseOn = false
+      return
+    }
+    connectingPulseOn = false
+    DispatchQueue.main.async {
+      connectingPulseOn = true
+    }
+  }
+
+  private var stateDotColor: Color {
+    switch context.statusDot {
+    case .record:
+      return MenuBarPalette.record
+    case .warning:
+      return MenuBarPalette.warning
+    case .accent:
+      return MenuBarPalette.accent
+    case .muted:
+      return MenuBarPalette.textMuted
+    }
+  }
+
+  private var stateSymbol: String {
+    switch context.presentationState {
+    case .recording:
+      return "record.circle.fill"
+    case .paused:
+      return "pause.circle.fill"
+    case .takeUnknown:
+      return "exclamationmark.triangle.fill"
+    case .connecting, .scanning:
+      return "dot.radiowaves.left.and.right"
+    case .connectedIdle, .saving, .disconnectedBound, .disconnectedUnbound:
+      return "waveform"
+    }
+  }
+
+  private var stateSymbolColor: Color {
+    switch context.presentationState {
+    case .recording:
+      return MenuBarPalette.record
+    case .paused, .takeUnknown:
+      return MenuBarPalette.warning
+    case .connecting, .scanning:
+      return MenuBarPalette.accent
+    case .connectedIdle, .saving, .disconnectedBound, .disconnectedUnbound:
+      return Color.secondary
+    }
+  }
+
+  private var headerBatteryText: String? {
+    guard context.connected || context.micBattery != nil else { return nil }
+    return context.micBatteryText
+  }
+
+  private var headerBatteryHelp: String {
+    var parts = ["麦克风 \(context.micBatteryText)"]
+    if let box = context.boxBatteryText {
+      parts.append("充电盒 \(box)")
+    }
+    return parts.joined(separator: "，")
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      header
+      // A failure is the first thing under the header, above the transport
+      // rule: it must not read as a footnote after the action rows.
+      if let errorText {
+        errorRow(errorText)
+      }
+      separator
+      ForEach(Array(context.transportRowIDs.enumerated()), id: \.offset) { index, id in
+        row(spec(for: id), identifier: transportRowIdentifier(at: index))
+      }
+      separator
+      moreRow
+      workbenchRow
+    }
+    .padding(.horizontal, MenuBarPopoverMetrics.horizontalPadding)
+    .padding(.vertical, MenuBarPopoverMetrics.verticalPadding)
+    .frame(width: MenuBarPopoverMetrics.width)
+    .background(MenuBarPalette.surface)
+    .onExitCommand { onClose() }
+    .onChange(of: context.isConnecting) { connecting in
+      restartConnectingPulse(connecting)
+    }
+    .onAppear {
+      restartConnectingPulse(context.isConnecting)
+    }
+    .accessibilityIdentifier("menubar.popover")
+  }
+
+  // MARK: Header
+
+  private var header: some View {
+    HStack(spacing: 8) {
+      Image(systemName: stateSymbol)
+        .font(.system(size: 15, weight: .regular))
+        .foregroundColor(stateSymbolColor)
+        .frame(width: 18, height: 18)
+        .accessibilityHidden(true)
+
+      VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          Text(context.deviceTitle)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundColor(Color.primary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+
+          Spacer(minLength: 8)
+
+          if let battery = headerBatteryText {
+            Text(battery)
+              .font(.system(size: 11).monospacedDigit())
+              .foregroundColor(MenuBarPalette.textSecondary)
+              .lineLimit(1)
+              .help(headerBatteryHelp)
+          }
+        }
+
+        HStack(spacing: 4) {
+          Circle()
+            .fill(stateDotColor)
+            .frame(width: 6, height: 6)
+            .opacity(stateDotOpacity)
+            .animation(stateDotAnimation, value: connectingPulseOn)
+            .accessibilityHidden(true)
+
+          Text(context.displayStateLabel)
+            .font(.system(size: 11))
+            .foregroundColor(
+              context.statusDot == .warning
+                ? MenuBarPalette.warningText
+                : MenuBarPalette.textSecondary
+            )
+            .lineLimit(1)
+
+          if let status = context.displayStatus {
+            Text("·")
+              .font(.system(size: 11))
+              .foregroundColor(MenuBarPalette.textMuted)
+              .accessibilityHidden(true)
+            Text(status)
+              .font(.system(size: 11))
+              .foregroundColor(MenuBarPalette.textMuted)
+              .lineLimit(1)
+              .truncationMode(.tail)
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(.horizontal, MenuBarPopoverMetrics.rowInset)
+    .frame(height: MenuBarPopoverMetrics.headerHeight)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(context.accessibilityLabel)
+    .accessibilityIdentifier("menubar.popover.header")
+  }
+
+  // MARK: Action rows
+
+  /// Resolves one transport row. `transportRowIDs` owns order and presence;
+  /// this switch keeps the pre-B9 icon/title/action/enabled/tint/progress
+  /// values verbatim.
+  private func spec(for id: MenuBarTransportRowID) -> MenuBarRowSpec {
+    switch id {
+    case .wait:
+      // The operation itself (连接/同步/导出/保存/删除/下载) is already in the
+      // header state line via Dart `stateLabel`/`status`; a second hard-coded
+      // operation name here would mislabel every non-save busy window and
+      // repeat the header for saves (B3/B4).
+      return MenuBarRowSpec(
+        icon: "hourglass",
+        title: "请稍候",
+        action: nil,
+        enabled: false,
+        tint: nil,
+        progress: true
+      )
+    case .stopScan:
+      return MenuBarRowSpec(
+        icon: "stop.circle",
+        title: "停止扫描",
+        action: .stopScan,
+        enabled: context.canStopScan,
+        tint: nil
+      )
+    case .stopRecording:
+      return MenuBarRowSpec(
+        icon: "stop.fill",
+        title: "结束录音",
+        action: .stopRecording,
+        enabled: context.canStop,
+        tint: MenuBarPalette.record
+      )
+    case .takeStateUnknown:
+      return MenuBarRowSpec(
+        icon: "exclamationmark.triangle.fill",
+        title: "录音状态待确认",
+        action: nil,
+        enabled: false,
+        tint: MenuBarPalette.warning
+      )
+    case .cancelQueuedStart:
+      // No take to end: stop only cancels the parked start, and the row says
+      // so. It *replaces* the start row, so the row count and layout key stay
+      // unchanged.
+      return MenuBarRowSpec(
+        icon: "xmark.circle",
+        title: "取消自动开始",
+        action: .stopRecording,
+        enabled: context.canStop,
+        tint: nil
+      )
+    case .startRecording:
+      return MenuBarRowSpec(
+        icon: "mic.fill",
+        title: "开始录音",
+        action: .startRecording,
+        enabled: context.canStart,
+        tint: MenuBarPalette.record
+      )
+    case .connectBoundDevice:
+      return MenuBarRowSpec(
+        icon: "link",
+        title: "连接 " + context.deviceTitle,
+        action: .connectBoundDevice,
+        enabled: true,
+        tint: nil
+      )
+    case .scan:
+      return MenuBarRowSpec(
+        icon: "dot.radiowaves.left.and.right",
+        title: "扫描附近设备",
+        action: .startScan,
+        enabled: context.canScan,
+        tint: nil
+      )
+    case .pauseRecording:
+      return MenuBarRowSpec(
+        icon: "pause.fill",
+        title: "暂停录音",
+        action: .pauseRecording,
+        enabled: context.canPause,
+        tint: nil
+      )
+    case .resumeRecording:
+      return MenuBarRowSpec(
+        icon: "play.fill",
+        title: "继续录音",
+        action: .resumeRecording,
+        enabled: context.canResume,
+        tint: nil
+      )
+    case .connectDevice:
+      // The offline take-unknown path only emits this row together with
+      // `canConnectBoundDevice == true`, so the shared enabled value matches
+      // the old unconditional `enabled: true` branch there.
+      return MenuBarRowSpec(
+        icon: "link",
+        title: "连接设备",
+        action: .connectBoundDevice,
+        enabled: context.canConnectBoundDevice,
+        tint: nil
+      )
+    }
+  }
+
+  /// Frozen accessibility identifiers stay index-based: row 0 is `primary`
+  /// and row 1 is `secondary`. `transportRowIDs` yields at most two rows, so
+  /// the identifier set and the view hierarchy count are unchanged.
+  private func transportRowIdentifier(at index: Int) -> String {
+    index == 0
+      ? "menubar.popover.transport.primary"
+      : "menubar.popover.transport.secondary"
+  }
+
+  private func row(_ spec: MenuBarRowSpec, identifier: String) -> some View {
+    MenuBarRow(
+      icon: spec.icon,
+      title: spec.title,
+      tint: spec.tint,
+      isEnabled: spec.action != nil && spec.enabled,
+      showsProgress: spec.progress,
+      action: spec.action.map { action in
+        { onAction(action) }
+      },
+      identifier: identifier
+    )
+  }
+
+  private var moreRow: some View {
+    MenuBarRow(
+      icon: "ellipsis.circle",
+      title: "更多…",
+      showsChevron: true,
+      action: {
+        guard let anchor = menuAnchor.view else {
+          NSLog("[MenuBar] 更多 menu anchor missing; skip legacy menu")
+          return
+        }
+        onShowAllCommands(anchor)
+      },
+      identifier: "menubar.popover.more"
+    )
+    .background(MenuBarMenuAnchorView(anchor: menuAnchor))
+  }
+
+  private var workbenchRow: some View {
+    MenuBarRow(
+      icon: "macwindow",
+      title: "打开工作台",
+      action: onShowWindow,
+      identifier: "menubar.popover.workbench"
+    )
+  }
+
+  // MARK: Error
+
+  private func errorRow(_ text: String) -> some View {
+    Button(action: onShowWindow) {
+      HStack(alignment: .top, spacing: 6) {
+        Image(systemName: "exclamationmark.triangle.fill")
+          .font(.system(size: 11))
+          .foregroundColor(MenuBarPalette.warning)
+          .padding(.top, 1)
+          .accessibilityHidden(true)
+        Text(text)
+          .font(.system(size: 11))
+          .foregroundColor(MenuBarPalette.warningText)
+          .lineLimit(2)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        Image(systemName: "chevron.right")
+          .font(.system(size: 9, weight: .semibold))
+          .foregroundColor(MenuBarPalette.textMuted)
+          .padding(.top, 2)
+          .accessibilityHidden(true)
+      }
+      .padding(.horizontal, MenuBarPopoverMetrics.rowInset)
+      .padding(.vertical, 5)
+      // A 10% warning wash keeps the two-line error from reading like a muted
+      // detail line between the actions.
+      .background(
+        RoundedRectangle(cornerRadius: 6)
+          .fill(MenuBarPalette.warning.opacity(0.1))
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help(text)
+    .accessibilityLabel("错误：" + text + "，打开工作台查看")
+    .accessibilityIdentifier("menubar.popover.error")
+  }
+
+  private var separator: some View {
+    Rectangle()
+      .fill(MenuBarPalette.separator)
+      .frame(height: MenuBarPopoverMetrics.separatorHeight)
+      .padding(.vertical, 5)
+  }
+}
