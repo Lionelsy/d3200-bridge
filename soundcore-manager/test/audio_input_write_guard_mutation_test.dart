@@ -195,7 +195,10 @@ String? _runMirroredSourceTest(Directory mirror) {
   try {
     result = Process.runSync(
       'flutter',
-      const ['test', _sourceTestRelativePath],
+      // Force a stable reporter: on GitHub Actions Flutter defaults to the
+      // `github` reporter, whose summary is an `::error::` annotation instead
+      // of "Some tests failed", making the caller's assertion depend on CI.
+      const ['test', '--reporter', 'compact', _sourceTestRelativePath],
       workingDirectory: mirror.path,
     );
   } on ProcessException catch (error) {
