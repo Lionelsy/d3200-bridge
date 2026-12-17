@@ -69,6 +69,11 @@
   默认使用 `github` reporter（失败摘要是 `::error::` 注释而不是 `Some tests failed`），
   `soundcore-manager/test/audio_input_write_guard_mutation_test.dart` 的镜像运行显式指定
   `--reporter compact`，让“移除测试宿主写入保护必须被源测试捕获”的断言在本地与 CI 一致。
+- **Release 构建恢复环境相关的 `Podfile.lock` 校验和变化**：`flutter build` 的 `pod install`
+  会按当前机器的 pub cache 路径重算本地 pod `flutter_opus` 的 `SPEC CHECKSUM`，导致
+  frozen tree 在 staging 前被判定为脏；`release-build.yml` 在构建后恢复已提交的
+  `soundcore-manager/macos/Podfile.lock` 再执行 `release-assets.sh stage`，已安装的 Pods
+  与签名产物不受影响。
 - **ASR API Key 异常脱敏**：含非法 HTTP 头字符的 API Key 经 `HttpHeaders.set` 抛出的
   `FormatException` 原文不再写入 `healthDetail` 与 `soundcore-asr.log`：发送前先校验 Key
   可安全放入请求头，异常与日志文本也会先脱敏再进入健康详情、日志与界面

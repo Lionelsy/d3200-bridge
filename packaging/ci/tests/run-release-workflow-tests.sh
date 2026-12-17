@@ -145,6 +145,7 @@ b_runs = b_steps.map { |s| s["run"].to_s }.join("\n")
   "flutter pub get --enforce-lockfile",
   "build-driver.sh",
   "build-installer.sh --build-app",
+  "git checkout HEAD -- soundcore-manager/macos/Podfile.lock",
   "verify-r4.sh --require-deployable",
   "release-assets.sh stage",
   "release-assets.sh verify",

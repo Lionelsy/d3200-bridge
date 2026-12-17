@@ -105,6 +105,12 @@ jobs:
           set -euo pipefail
           ./packaging/build-driver.sh
           ./packaging/build-installer.sh --build-app
+          # flutter build runs pod install; CocoaPods derives the local
+          # flutter_opus SPEC CHECKSUM from the machine-specific pub cache
+          # path, so Podfile.lock changes even with dependencies locked.
+          # Restore the committed lockfile before the frozen-tree check; the
+          # Pods already installed are unaffected.
+          git checkout HEAD -- soundcore-manager/macos/Podfile.lock
           bash packaging/verify-r4.sh --require-deployable
           bash packaging/ci/release-assets.sh stage dist release-staging "$SOURCE_SHA" "$RELEASE_TAG"
           bash packaging/ci/release-assets.sh verify release-staging "$SOURCE_SHA" "$RELEASE_TAG"
