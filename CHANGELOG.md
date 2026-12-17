@@ -58,6 +58,9 @@
 - **ShellCheck 0.12 兼容**：macOS runner 的 Homebrew ShellCheck 0.12 对 `set -o pipefail`
   下的 `| grep -q/-m/-L` 报告 SC2337（本地 0.11 不报）；`packaging/ci` 脚本与测试改为
   here-string / 进程替换传输入，行为不变，CI 离线门禁不再因新规则失败。
+- **`verify-input-mute.sh` 超时判定不再竞态**：`with_timeout` 在 watcher
+  超时后通过标记文件记录超时，即使被终止的子 shell 因后台 `sleep` 结束而返回 0，也会
+  在清理整棵进程树后稳定返回 124；对应 hardening 测试在 macOS 15 runner 上不再偶发失败。
 - **ASR API Key 异常脱敏**：含非法 HTTP 头字符的 API Key 经 `HttpHeaders.set` 抛出的
   `FormatException` 原文不再写入 `healthDetail` 与 `soundcore-asr.log`：发送前先校验 Key
   可安全放入请求头，异常与日志文本也会先脱敏再进入健康详情、日志与界面

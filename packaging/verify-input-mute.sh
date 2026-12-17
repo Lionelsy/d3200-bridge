@@ -1465,6 +1465,8 @@ kill_tree() { # <signal> <pid>
 
 with_timeout() { # <seconds> <command...>
   local secs="$1"; shift
+  local marker rc
+  marker="$(mktemp "${TMPDIR:-/tmp}/with-timeout.XXXXXX")" || marker=""
   ( "$@" ) &
   local pid=$!
   (
@@ -1474,6 +1476,9 @@ with_timeout() { # <seconds> <command...>
     sleeppid=$!
     if ! wait "$sleeppid" 2>/dev/null; then
       exit 0
+    fi
+    if [ -n "$marker" ]; then
+      printf 'timeout\n' > "$marker" 2>/dev/null || true
     fi
     kill_tree TERM "$pid"
     sleep 2 &
@@ -1485,7 +1490,7 @@ with_timeout() { # <seconds> <command...>
   ) >/dev/null 2>&1 &
   local watcher=$!
   wait "$pid"
-  local rc=$?
+  rc=$?
   kill -TERM "$watcher" 2>/dev/null || true
   wait "$watcher" 2>/dev/null || true
   # Fallback if the watcher somehow outlived its TERM trap: kill its tree too.
@@ -1494,6 +1499,15 @@ with_timeout() { # <seconds> <command...>
   # If the watcher had to be killed or left anything behind, make sure the
   # command's whole tree is gone as well.
   kill_tree KILL "$pid"
+  # A timed-out child may exit 0 after its descendants are killed (for example
+  # a shell whose `wait` returns once the background sleep is terminated).
+  # Report the timeout distinctly so callers never mistake it for success.
+  if [ -n "$marker" ] && [ -s "$marker" ]; then
+    rc=124
+  fi
+  if [ -n "$marker" ]; then
+    rm -f "$marker" 2>/dev/null || true
+  fi
   return "$rc"
 }
 
