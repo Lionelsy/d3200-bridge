@@ -76,13 +76,13 @@ BUILD_NUMBER=""
 parse_pubspec_version() {
   local raw
   raw="$(sed -n 's/^version:[[:space:]]*\(.*\)$/\1/p' "$PUBSPEC" | head -1 | tr -d '[:space:]')"
-  printf '%s\n' "$raw" | grep -Eq '^[0-9][0-9A-Za-z.-]*\+[0-9]+$' \
+  grep -Eq '^[0-9][0-9A-Za-z.-]*\+[0-9]+$' <<< "$raw" \
     || fail "soundcore-manager/pubspec.yaml has no parseable MAJOR.MINOR.PATCH+BUILD version: '$raw'"
   VERSION="${raw%%+*}"
   BUILD_NUMBER="${raw#*+}"
-  printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
+  grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<< "$VERSION" \
     || fail "release version must be MAJOR.MINOR.PATCH, got '$VERSION'"
-  printf '%s\n' "$BUILD_NUMBER" | grep -Eq '^[0-9]+$' \
+  grep -Eq '^[0-9]+$' <<< "$BUILD_NUMBER" \
     || fail "build number must be numeric, got '$BUILD_NUMBER'"
 }
 
@@ -91,9 +91,9 @@ validate_inputs() { # <source-sha> <release-tag>
   case "$source_sha$release_tag" in
     *$'\n'*|*$'\r'*) fail "source SHA and release tag must be single-line values" ;;
   esac
-  printf '%s' "$source_sha" | grep -Eq '^[0-9a-f]{40}$' \
+  grep -Eq '^[0-9a-f]{40}$' <<< "$source_sha" \
     || fail "source SHA must be a lowercase 40-hex commit id, got '$source_sha'"
-  printf '%s' "$release_tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+  grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$release_tag" \
     || fail "release tag must look like vMAJOR.MINOR.PATCH, got '$release_tag'"
   parse_pubspec_version
   [ "v$VERSION" = "$release_tag" ] \
@@ -259,7 +259,7 @@ verify_release_dir() { # <assets-dir> <source-sha> <release-tag>
     || fail "SHA256SUMS.txt has $actual_count line(s), expected $expected_count"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    printf '%s\n' "$line" | grep -Eq '^[0-9a-f]{64}  [^/]+$' \
+    grep -Eq '^[0-9a-f]{64}  [^/]+$' <<< "$line" \
       || fail "malformed line in SHA256SUMS.txt"
   done < "$dir/SHA256SUMS.txt"
   sums_names="$(sed 's/^[0-9a-f]\{64\}  //' "$dir/SHA256SUMS.txt" | LC_ALL=C sort)"
@@ -270,10 +270,10 @@ verify_release_dir() { # <assets-dir> <source-sha> <release-tag>
   verify_archive_layout "$dir" "$source_sha"
 
   built_at="$(sed -n 's/^built_at=//p' "$manifest" | head -1)"
-  printf '%s\n' "$built_at" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' \
+  grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' <<< "$built_at" \
     || fail "build-manifest.txt has an invalid or missing built_at timestamp"
   driver_sha="$(sed -n 's/^driver_sha256=//p' "$manifest" | head -1)"
-  printf '%s\n' "$driver_sha" | grep -Eq '^[0-9a-f]{64}$' \
+  grep -Eq '^[0-9a-f]{64}$' <<< "$driver_sha" \
     || fail "build-manifest.txt has an invalid or missing driver_sha256"
   for required in \
     "driver_source=dist/r4/$DRIVER_NAME" \

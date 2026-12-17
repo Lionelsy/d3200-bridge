@@ -85,9 +85,9 @@ expect_usage() { # <desc> <args...>
   local desc="$1"; shift
   CASES=$((CASES + 1))
   run_script "$@"
-  if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -qF 'Usage:' \
-    && printf '%s\n' "$OUT" | grep -qF -- '--check' \
-    && printf '%s\n' "$OUT" | grep -qF -- '--app'; then
+  if [ "$RC" -eq 0 ] && grep -qF 'Usage:' <<< "$OUT" \
+    && grep -qF -- '--check' <<< "$OUT" \
+    && grep -qF -- '--app' <<< "$OUT"; then
     ok "$desc"
   else
     bad "$desc (rc=$RC)"
@@ -109,7 +109,7 @@ fi
 echo "==> missing app and wrong bundle ID"
 CASES=$((CASES + 1))
 run_script --app "$WORK/no-such-app"
-if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -qF 'not found'; then
+if [ "$RC" -eq 1 ] && grep -qF 'not found' <<< "$OUT"; then
   ok "missing app bundle exits 1"
 else
   bad "missing app bundle (rc=$RC, expected 1)"
@@ -123,8 +123,8 @@ CASES=$((CASES + 1))
 run_script --app "$WRONG"
 after="$(snapshot_tree "$WRONG")"
 if [ "$RC" -eq 1 ] \
-  && printf '%s\n' "$OUT" | grep -qF 'refusing to sign' \
-  && printf '%s\n' "$OUT" | grep -qF 'CFBundleIdentifier' \
+  && grep -qF 'refusing to sign' <<< "$OUT" \
+  && grep -qF 'CFBundleIdentifier' <<< "$OUT" \
   && [ "$before" = "$after" ] \
   && [ ! -e "$WRONG/Contents/Resources/pcm2blackhole" ]; then
   ok "wrong CFBundleIdentifier exits 1 without modifying the bundle"
@@ -141,8 +141,8 @@ CASES=$((CASES + 1))
 run_script --check --app "$CHECK_MISSING"
 after="$(snapshot_tree "$CHECK_MISSING")"
 if [ "$RC" -ne 0 ] \
-  && printf '%s\n' "$OUT" | grep -qF 'helper not found' \
-  && printf '%s\n' "$OUT" | grep -qF 'RESULT: FAIL' \
+  && grep -qF 'helper not found' <<< "$OUT" \
+  && grep -qF 'RESULT: FAIL' <<< "$OUT" \
   && [ "$before" = "$after" ]; then
   ok "--check fails on a missing embedded helper and leaves the app untouched"
 else
@@ -159,7 +159,7 @@ CASES=$((CASES + 1))
 run_script --check --app "$CHECK_BAD"
 after="$(snapshot_tree "$CHECK_BAD")"
 if [ "$RC" -ne 0 ] \
-  && printf '%s\n' "$OUT" | grep -qF 'RESULT: FAIL' \
+  && grep -qF 'RESULT: FAIL' <<< "$OUT" \
   && [ "$before" = "$after" ]; then
   ok "--check fails on a bad embedded helper and leaves the app untouched"
 else
@@ -178,7 +178,7 @@ run_script --app "$GOOD"
 HELPER="$GOOD/Contents/Resources/pcm2blackhole"
 embed_ok=1
 [ "$RC" -eq 0 ] || embed_ok=0
-printf '%s\n' "$OUT" | tail -1 | grep -qxF 'EMBED-DEBUG-HELPER: OK' || embed_ok=0
+grep -qxF 'EMBED-DEBUG-HELPER: OK' <<< "$(tail -n 1 <<< "$OUT")" || embed_ok=0
 [ -x "$HELPER" ] || embed_ok=0
 codesign --verify --strict "$HELPER" >/dev/null 2>&1 || embed_ok=0
 codesign --verify --strict "$GOOD" >/dev/null 2>&1 || embed_ok=0
@@ -190,7 +190,7 @@ for key in \
   com.apple.security.network.server \
   com.apple.security.device.audio-input \
   com.apple.security.device.bluetooth; do
-  printf '%s' "$ents" | grep -qF "$key" || embed_ok=0
+  grep -qF -- "$key" <<< "$ents" || embed_ok=0
 done
 if [ "$embed_ok" -eq 1 ]; then
   ok "default mode embeds the helper, re-signs helper+app with Debug entitlements, keeps resources"
@@ -207,7 +207,7 @@ run_script --check --app "$GOOD"
 helper_after="$(file_sig "$HELPER")"
 tree_after="$(snapshot_tree "$GOOD")"
 if [ "$RC" -eq 0 ] \
-  && printf '%s\n' "$OUT" | tail -1 | grep -qxF 'RESULT: OK' \
+  && grep -qxF 'RESULT: OK' <<< "$(tail -n 1 <<< "$OUT")" \
   && [ "$helper_before" = "$helper_after" ] \
   && [ "$tree_before" = "$tree_after" ]; then
   ok "--check succeeds with unchanged helper bytes/mtime and unchanged bundle"

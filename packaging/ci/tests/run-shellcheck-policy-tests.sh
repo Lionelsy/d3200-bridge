@@ -97,8 +97,8 @@ done < <(expected_files)
 logged_count="$(wc -l < "$LOG" | tr -d ' ')"
 if [ "$RC" -eq 1 ] \
   && [ "$logged_count" -eq "$expected_count" ] \
-  && printf '%s\n' "$OUT" | grep -qF 'FAIL: shellcheck reported issues in packaging/ci/check-helper-arch.sh' \
-  && printf '%s\n' "$OUT" | grep -qF 'SHELLCHECK: FAIL' \
+  && grep -qF 'FAIL: shellcheck reported issues in packaging/ci/check-helper-arch.sh' <<< "$OUT" \
+  && grep -qF 'SHELLCHECK: FAIL' <<< "$OUT" \
   && grep -qxF -- '--shell=bash --severity=warning -- packaging/ci/run-shellcheck.sh' "$LOG"; then
   ok "a shellcheck finding fails the run and the remaining targets still run"
 else
@@ -115,8 +115,8 @@ else
   CASES=$((CASES + 1))
   OUT="$(PATH="/usr/bin:/bin" bash "$SCRIPT" 2>&1)"
   RC=$?
-  if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -qF 'SKIP: shellcheck not installed' \
-    && printf '%s\n' "$OUT" | grep -qF 'brew install shellcheck'; then
+  if [ "$RC" -eq 0 ] && grep -qF 'SKIP: shellcheck not installed' <<< "$OUT" \
+    && grep -qF 'brew install shellcheck' <<< "$OUT"; then
     ok "default mode without shellcheck prints explicit SKIP and exits 0"
   else
     bad "default mode without shellcheck (rc=$RC)"
@@ -126,8 +126,8 @@ else
   CASES=$((CASES + 1))
   OUT="$(PATH="/usr/bin:/bin" bash "$SCRIPT" --require 2>&1)"
   RC=$?
-  if [ "$RC" -eq 2 ] && printf '%s\n' "$OUT" | grep -qF 'shellcheck is required but not installed' \
-    && printf '%s\n' "$OUT" | grep -qF 'brew install shellcheck'; then
+  if [ "$RC" -eq 2 ] && grep -qF 'shellcheck is required but not installed' <<< "$OUT" \
+    && grep -qF 'brew install shellcheck' <<< "$OUT"; then
     ok "--require without shellcheck exits 2 with install hint"
   else
     bad "--require without shellcheck (rc=$RC, expected 2)"
@@ -144,8 +144,8 @@ rm -f "$LOG" "$STUB_STATE/fail-match"
 OUT="$(SHELLCHECK_LOG="$LOG" SHELLCHECK_STATE="$STUB_STATE" PATH="$STUB_BIN:$PATH" \
   bash "$FAKE/packaging/ci/run-shellcheck.sh" 2>&1)"
 RC=$?
-if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -qF 'lint target not found: packaging/embed-debug-helper.sh' \
-  && printf '%s\n' "$OUT" | grep -qF 'SHELLCHECK: FAIL'; then
+if [ "$RC" -eq 1 ] && grep -qF 'lint target not found: packaging/embed-debug-helper.sh' <<< "$OUT" \
+  && grep -qF 'SHELLCHECK: FAIL' <<< "$OUT"; then
   ok "missing lint target is a failure"
 else
   bad "missing lint target (rc=$RC, expected 1)"

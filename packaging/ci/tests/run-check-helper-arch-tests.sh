@@ -56,7 +56,7 @@ run_checker() { # <bin-path> [PATH prefix]
 expect_ok() { # <desc> <bin-path> [PATH prefix]
   CASES=$((CASES + 1))
   run_checker "$2" "${3:-}"
-  if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -qxF 'RESULT: OK'; then
+  if [ "$RC" -eq 0 ] && grep -qxF 'RESULT: OK' <<< "$OUT"; then
     ok "$1"
   else
     bad "$1 (rc=$RC)"
@@ -74,7 +74,7 @@ expect_fail() { # <desc> <bin-path> <needle> [expected-rc] [PATH prefix]
     OUT="$(PATH="$prefix:$PATH" bash "$SCRIPT" "$bin" 2>&1)"
     RC=$?
   fi
-  if [ "$RC" -eq "$want" ] && printf '%s\n' "$OUT" | grep -qF -- "$needle"; then
+  if [ "$RC" -eq "$want" ] && grep -qF -- "$needle" <<< "$OUT"; then
     ok "$desc"
   else
     bad "$desc (rc=$RC, expected rc=$want and '$needle')"
@@ -86,7 +86,7 @@ echo "==> usage and basic failures"
 CASES=$((CASES + 1))
 OUT="$(bash "$SCRIPT" 2>&1)"
 RC=$?
-if [ "$RC" -eq 2 ] && printf '%s\n' "$OUT" | grep -qF 'usage:'; then
+if [ "$RC" -eq 2 ] && grep -qF 'usage:' <<< "$OUT"; then
   ok "missing argument exits 2 with usage"
 else
   bad "missing argument exits 2 with usage (rc=$RC)"
@@ -145,7 +145,7 @@ stub_case() { # <desc> <archs or empty> <expect pass|fail> [needle] [exit-code]
     bash "$SCRIPT" "$WORK/universal" 2>&1)"
   RC=$?
   if [ "$expect" = "pass" ]; then
-    if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -qxF 'RESULT: OK' \
+    if [ "$RC" -eq 0 ] && grep -qxF 'RESULT: OK' <<< "$OUT" \
       && grep -q '^\-archs ' "$WORK/lipo.log"; then
       ok "$desc"
     else
@@ -153,7 +153,7 @@ stub_case() { # <desc> <archs or empty> <expect pass|fail> [needle] [exit-code]
       printf '%s\n' "$OUT" | sed 's/^/      /'
     fi
   else
-    if [ "$RC" -ne 0 ] && printf '%s\n' "$OUT" | grep -qF -- "$needle"; then
+    if [ "$RC" -ne 0 ] && grep -qF -- "$needle" <<< "$OUT"; then
       ok "$desc"
     else
       bad "$desc (rc=$RC, expected failure with '$needle')"

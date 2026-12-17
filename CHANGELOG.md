@@ -55,6 +55,9 @@
   请求该标签的任务会在启动前被取消（注解 `The configuration 'macos-14-arm64-us-default'
   is not supported`）；`.github/workflows/ci.yml`、`.github/workflows/release-build.yml`、
   对应 YAML 契约测试与 CI 文档同步改为 `macos-15`（编号镜像，不随 `macos-latest` 漂移）。
+- **ShellCheck 0.12 兼容**：macOS runner 的 Homebrew ShellCheck 0.12 对 `set -o pipefail`
+  下的 `| grep -q/-m/-L` 报告 SC2337（本地 0.11 不报）；`packaging/ci` 脚本与测试改为
+  here-string / 进程替换传输入，行为不变，CI 离线门禁不再因新规则失败。
 - **ASR API Key 异常脱敏**：含非法 HTTP 头字符的 API Key 经 `HttpHeaders.set` 抛出的
   `FormatException` 原文不再写入 `healthDetail` 与 `soundcore-asr.log`：发送前先校验 Key
   可安全放入请求头，异常与日志文本也会先脱敏再进入健康详情、日志与界面

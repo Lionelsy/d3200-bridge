@@ -60,8 +60,8 @@ ci-tests:run-1-pass
 ci-tests:run-2-after"
 if [ "$RC" -eq 1 ] \
   && [ "$(cat "$LOG")" = "$expect_log" ] \
-  && printf '%s\n' "$OUT" | grep -qF 'FAILED: packaging/tests/b-fail.sh' \
-  && printf '%s\n' "$OUT" | grep -qF 'PACKAGING TESTS: FAIL'; then
+  && grep -qF 'FAILED: packaging/tests/b-fail.sh' <<< "$OUT" \
+  && grep -qF 'PACKAGING TESTS: FAIL' <<< "$OUT"; then
   ok "failure exits 1, both directories run, and b-fail does not stop later scripts"
 else
   bad "failure propagation case (rc=$RC)"
@@ -77,7 +77,7 @@ OUT="$(RUN_LOG="$LOG" bash "$FIX/packaging/ci/run-packaging-tests.sh" 2>&1)"
 RC=$?
 if [ "$RC" -eq 0 ] \
   && [ "$(cat "$LOG")" = "$expect_log" ] \
-  && printf '%s\n' "$OUT" | grep -qF 'PACKAGING TESTS: PASS (5 files)'; then
+  && grep -qF 'PACKAGING TESTS: PASS (5 files)' <<< "$OUT"; then
   ok "all-pass run exits 0 and runs every test in both directories"
 else
   bad "all-pass case (rc=$RC)"
@@ -92,7 +92,7 @@ make_stub "$FIX/packaging/ci/tests/run-2-after.sh" "ci-tests:run-2-after" 1
 OUT="$(RUN_LOG="$LOG" bash "$FIX/packaging/ci/run-packaging-tests.sh" 2>&1)"
 RC=$?
 if [ "$RC" -eq 1 ] && [ "$(cat "$LOG")" = "$expect_log" ] \
-  && printf '%s\n' "$OUT" | grep -qF 'FAILED: packaging/ci/tests/run-2-after.sh'; then
+  && grep -qF 'FAILED: packaging/ci/tests/run-2-after.sh' <<< "$OUT"; then
   ok "CI test failure also yields non-zero exit"
 else
   bad "CI test failure case (rc=$RC)"
@@ -106,7 +106,7 @@ mkdir -p "$EMPTY/packaging/ci"
 cp "$REAL" "$EMPTY/packaging/ci/run-packaging-tests.sh"
 OUT="$(bash "$EMPTY/packaging/ci/run-packaging-tests.sh" 2>&1)"
 RC=$?
-if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -qF 'no packaging tests found'; then
+if [ "$RC" -eq 1 ] && grep -qF 'no packaging tests found' <<< "$OUT"; then
   ok "runner with no tests exits 1"
 else
   bad "empty runner fixture (rc=$RC)"

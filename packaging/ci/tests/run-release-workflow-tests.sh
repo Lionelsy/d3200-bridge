@@ -382,7 +382,7 @@ fi
 
 if [ -n "$SHA" ] && OUT_TEXT="$(bash "$FIX/packaging/ci/release-assets.sh" stage \
   "$FIX/dist" "$OUT_DIR" "$SHA" "v1.2.3" 2>&1)"; then
-  if printf '%s\n' "$OUT_TEXT" | grep -qF 'RELEASE ASSETS: PASS' \
+  if grep -qF 'RELEASE ASSETS: PASS' <<< "$OUT_TEXT" \
     && [ -f "$OUT_DIR/$INSTALLER_NAME" ] \
     && [ -f "$OUT_DIR/$DRIVER_PKG_NAME" ] \
     && [ -f "$OUT_DIR/$NOTES_NAME" ] \
@@ -404,11 +404,12 @@ if [ -n "$SHA" ] && OUT_TEXT="$(bash "$FIX/packaging/ci/release-assets.sh" stage
     && grep -qF 'GPL-3.0-only' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF 'FlutterBluePlus' "$OUT_DIR/RELEASE-NOTES.md" \
     && ! grep -qF '{{' "$OUT_DIR/RELEASE-NOTES.md" \
-    && tar -tzf "$OUT_DIR/D3200Bridge-1.2.3-source.tar.gz" \
-      | grep -Fxq 'D3200Bridge-1.2.3/soundcore-manager/pubspec.yaml' \
-    && ! tar -tzf "$OUT_DIR/D3200Bridge-1.2.3-source.tar.gz" \
-      | grep -qF 'D3200Bridge-1.2.3/dist/' \
-    && tar -tzf "$OUT_DIR/LICENSES.tar.gz" | grep -Fxq 'LICENSES/GPL-3.0.txt' \
+    && grep -Fxq 'D3200Bridge-1.2.3/soundcore-manager/pubspec.yaml' \
+      < <(tar -tzf "$OUT_DIR/D3200Bridge-1.2.3-source.tar.gz") \
+    && ! grep -qF 'D3200Bridge-1.2.3/dist/' \
+      < <(tar -tzf "$OUT_DIR/D3200Bridge-1.2.3-source.tar.gz") \
+    && grep -Fxq 'LICENSES/GPL-3.0.txt' \
+      < <(tar -tzf "$OUT_DIR/LICENSES.tar.gz") \
     && (cd "$OUT_DIR" && "${CHECK_SHA256[@]}" -c SHA256SUMS.txt >/dev/null); then
     case_ok "stage builds the exact release asset set, source archive and checksum list"
   else

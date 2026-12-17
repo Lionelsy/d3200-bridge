@@ -153,7 +153,7 @@ run_checker() { # <dir> -> sets OUT, RC
 expect_pass() { # <desc> <dir>
   CASES=$((CASES + 1))
   run_checker "$2"
-  if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | tail -1 | grep -qF 'DEPS LICENSE CHECK: PASS'; then
+  if [ "$RC" -eq 0 ] && grep -qF 'DEPS LICENSE CHECK: PASS' <<< "$(tail -n 1 <<< "$OUT")"; then
     ok "$1"
   else
     bad "$1 (rc=$RC)"
@@ -166,8 +166,8 @@ expect_fail() { # <desc> <dir> <needle> [expected-rc]
   local desc="$1" dir="$2" needle="$3" want="${4:-1}"
   run_checker "$dir"
   if [ "$RC" -eq "$want" ] \
-    && printf '%s\n' "$OUT" | grep -qF -- "$needle" \
-    && printf '%s\n' "$OUT" | grep -qF 'DEPS LICENSE CHECK: FAIL'; then
+    && grep -qF -- "$needle" <<< "$OUT" \
+    && grep -qF 'DEPS LICENSE CHECK: FAIL' <<< "$OUT"; then
     ok "$desc"
   else
     bad "$desc (rc=$RC, expected rc=$want and '$needle')"
