@@ -84,13 +84,13 @@ class TranscriptStore {
       read = readWatch.elapsed;
       final decodeWatch = Stopwatch()..start();
       try {
-        final json = jsonDecode(text);
-        if (json is! Map) {
-          debugPrint('[TranscriptStore] load failed: root is not a JSON object');
+        final decoded = await compute(_decodeOffThread, text);
+        if (!decoded.ok) {
+          debugPrint('[TranscriptStore] load failed: ${decoded.failure}');
           ok = false;
           return (data: _emptyData(), ok: false);
         }
-        return (data: decode(json), ok: true);
+        return (data: decoded.data, ok: true);
       } finally {
         decodeTime = decodeWatch.elapsed;
       }
@@ -279,15 +279,48 @@ class TranscriptStore {
         metadata: metadata,
         translations: translations,
       );
-      final temporary = File('${file.path}.tmp');
-      await temporary.writeAsString(
-        const JsonEncoder.withIndent('  ').convert(json),
-        flush: true,
-      );
-      await temporary.rename(file.path);
+      await compute(_writeEncodedOffThread, (path: file.path, json: json));
     } catch (e) {
       debugPrint('[TranscriptStore] save failed: $e');
       if (strict) rethrow;
     }
   }
+}
+
+/// Worker-isolate entry point for [TranscriptStore.loadResult]: decodes [text]
+/// and reports a sendable failure description instead of printing or touching
+/// caller-only state.
+({TranscriptStoreData data, bool ok, String? failure}) _decodeOffThread(
+  String text,
+) {
+  try {
+    final json = jsonDecode(text);
+    if (json is! Map) {
+      return (
+        data: TranscriptStore._emptyData(),
+        ok: false,
+        failure: 'root is not a JSON object',
+      );
+    }
+    return (data: TranscriptStore.decode(json), ok: true, failure: null);
+  } catch (error) {
+    return (
+      data: TranscriptStore._emptyData(),
+      ok: false,
+      failure: '$error',
+    );
+  }
+}
+
+/// Worker-isolate entry point for [TranscriptStore.save]: pretty-encodes the
+/// map, writes `<path>.tmp` and renames it over [path].
+Future<void> _writeEncodedOffThread(
+  ({String path, Map<String, dynamic> json}) job,
+) async {
+  final temporary = File('${job.path}.tmp');
+  await temporary.writeAsString(
+    const JsonEncoder.withIndent('  ').convert(job.json),
+    flush: true,
+  );
+  await temporary.rename(job.path);
 }

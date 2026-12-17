@@ -1,4 +1,4 @@
-// P0-6: local renames keep the recording id prefix, never replace a different
+// Local renames keep the recording id prefix, never replace a different
 // file, and treat a case-only rename of the same inode as the single allowed
 // "target exists" exception.
 

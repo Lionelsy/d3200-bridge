@@ -11,20 +11,38 @@ private enum ChannelReply {
   case noHandler
 }
 
+/// One call the channel sent back to Dart, decoded from its envelope.
+private struct RecordedOutboundCall {
+  let channel: String
+  let method: String
+  let arguments: Any?
+  let onMainThread: Bool
+}
+
 /// Minimal `FlutterBinaryMessenger` that records the handler installed by
-/// `FlutterMethodChannel.setMethodCallHandler` and lets a test invoke it with
-/// a standard-codec-encoded `FlutterMethodCall`.
+/// `FlutterMethodChannel.setMethodCallHandler`, lets a test invoke it with
+/// a standard-codec-encoded `FlutterMethodCall`, and captures calls the
+/// channel sends in the other direction.
 private final class TestBinaryMessenger: NSObject, FlutterBinaryMessenger {
+  private let codec = FlutterStandardMethodCodec.sharedInstance()
   private(set) var handler: FlutterBinaryMessageHandler?
   private(set) var installedChannels: [String] = []
+  private(set) var outbound: [RecordedOutboundCall] = []
 
-  func send(onChannel channel: String, message: Data?) {}
+  func send(onChannel channel: String, message: Data?) {
+    recordOutbound(channel: channel, message: message)
+  }
 
   func send(
     onChannel channel: String,
     message: Data?,
     binaryReply callback: FlutterBinaryReply?
-  ) {}
+  ) {
+    recordOutbound(channel: channel, message: message)
+    // A method-channel push is fire-and-forget; answer with an empty success
+    // envelope like a live Dart isolate so no missing-plugin reply is produced.
+    callback?(codec.encodeSuccessEnvelope(nil))
+  }
 
   func setMessageHandlerOnChannel(
     _ channel: String,
@@ -36,6 +54,23 @@ private final class TestBinaryMessenger: NSObject, FlutterBinaryMessenger {
   }
 
   func cleanUpConnection(_ connection: FlutterBinaryMessengerConnection) {}
+
+  func calls(_ method: String) -> [RecordedOutboundCall] {
+    outbound.filter { $0.method == method }
+  }
+
+  private func recordOutbound(channel: String, message: Data?) {
+    guard let message else { return }
+    let call = codec.decodeMethodCall(message)
+    outbound.append(
+      RecordedOutboundCall(
+        channel: channel,
+        method: call.method,
+        arguments: call.arguments,
+        onMainThread: Thread.isMainThread
+      )
+    )
+  }
 
   func invoke(_ method: String, arguments: Any?) -> ChannelReply {
     let codec = FlutterStandardMethodCodec.sharedInstance()
@@ -75,9 +110,14 @@ private final class RecordingPreferencesStore: WindowPreferencesStoring {
 /// screen. The controller only branches on `isVisible`.
 private final class VisibilityWindow: NSWindow {
   var forcedVisible = false
+  var forcedMiniaturized = false
 
   override var isVisible: Bool {
     forcedVisible
+  }
+
+  override var isMiniaturized: Bool {
+    forcedMiniaturized
   }
 }
 
@@ -89,7 +129,10 @@ final class WindowPreferencePolicyTests: XCTestCase {
 
   // MARK: - Helpers
 
-  private func makeWindow(visible: Bool = false) -> VisibilityWindow {
+  private func makeWindow(
+    visible: Bool = false,
+    miniaturized: Bool = false
+  ) -> VisibilityWindow {
     let window = VisibilityWindow(
       contentRect: NSRect(x: 0, y: 0, width: 320, height: 200),
       styleMask: [.titled, .closable],
@@ -101,6 +144,7 @@ final class WindowPreferencePolicyTests: XCTestCase {
     // off screen during teardown.
     window.isReleasedWhenClosed = false
     window.forcedVisible = visible
+    window.forcedMiniaturized = miniaturized
     addTeardownBlock {
       window.orderOut(nil)
     }
@@ -133,6 +177,97 @@ final class WindowPreferencePolicyTests: XCTestCase {
     case .notImplemented, .noReply, .noHandler:
       XCTFail("expected a success reply, got \(reply)", file: file, line: line)
     }
+  }
+
+  private func assertVisibilityPayload(
+    _ arguments: Any?,
+    expected: Bool,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) {
+    guard let payload = arguments as? [String: Any] else {
+      XCTFail(
+        "expected a visibility dictionary, got \(String(describing: arguments))",
+        file: file,
+        line: line
+      )
+      return
+    }
+    XCTAssertEqual(
+      payload.count,
+      1,
+      "the visibility payload must carry only the visible key",
+      file: file,
+      line: line
+    )
+    XCTAssertEqual(
+      payload["visible"] as? Bool,
+      expected,
+      "expected visible=\(expected)",
+      file: file,
+      line: line
+    )
+  }
+
+  private func queryVisibility(
+    _ messenger: TestBinaryMessenger,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) -> Any? {
+    guard
+      case .value(let value) = messenger.invoke(
+        WindowPreferencesChannel.mainWindowVisibleMethod,
+        arguments: nil
+      )
+    else {
+      XCTFail(
+        "mainWindowVisible must reply with a value dictionary",
+        file: file,
+        line: line
+      )
+      return nil
+    }
+    return value
+  }
+
+  private func drainMainQueue(_ interval: TimeInterval = 0.05) {
+    RunLoop.current.run(until: Date().addingTimeInterval(interval))
+  }
+
+  private func postWindowNotification(
+    _ name: Notification.Name,
+    object: Any?
+  ) {
+    NotificationCenter.default.post(name: name, object: object)
+  }
+
+  private func assertVisibilityPush(
+    _ pushes: [RecordedOutboundCall],
+    at index: Int,
+    expected: Bool,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) {
+    guard index < pushes.count else {
+      XCTFail(
+        "expected a visibility push at index \(index), got \(pushes.count)",
+        file: file,
+        line: line
+      )
+      return
+    }
+    XCTAssertEqual(
+      pushes[index].channel,
+      WindowPreferencesChannel.channelName,
+      file: file,
+      line: line
+    )
+    assertVisibilityPayload(
+      pushes[index].arguments,
+      expected: expected,
+      file: file,
+      line: line
+    )
   }
 
   // MARK: - Pure policy
@@ -302,6 +437,169 @@ final class WindowPreferencePolicyTests: XCTestCase {
 
     store.update(.defaults)
     XCTAssertEqual(store.preferences, .defaults)
+  }
+
+  // MARK: - First-launch window centering
+
+  /// AppKit autosaves a window frame under `NSWindow Frame <name>`. The
+  /// centering decision must read that key instead of trusting
+  /// `setFrameAutosaveName`, which reports success even on the very first
+  /// launch when no frame has ever been saved.
+  func testWorkbenchAutosaveNameMatchesTheAppKitFrameKey() {
+    XCTAssertEqual(
+      WorkbenchWindowFramePolicy.autosaveName,
+      "soundcore.workbench.b1"
+    )
+    XCTAssertEqual(
+      WorkbenchWindowFramePolicy.autosaveDefaultsKey,
+      "NSWindow Frame soundcore.workbench.b1"
+    )
+  }
+
+  func testOnlyAWindowWithoutASavedFrameIsCentered() {
+    XCTAssertTrue(WorkbenchWindowFramePolicy.shouldCenter(savedFrame: nil))
+    XCTAssertFalse(
+      WorkbenchWindowFramePolicy.shouldCenter(
+        savedFrame: "40 40 1180 760 0 0 1440 900 "
+      ),
+      "a restored frame must never be replaced by the screen center"
+    )
+  }
+
+  func testSavedFrameIsReadFromTheInjectedDefaults() throws {
+    let (defaults, _) = try makeIsolatedDefaults()
+    XCTAssertNil(WorkbenchWindowFramePolicy.savedFrame(in: defaults))
+    XCTAssertTrue(
+      WorkbenchWindowFramePolicy.shouldCenter(
+        savedFrame: WorkbenchWindowFramePolicy.savedFrame(in: defaults)
+      ),
+      "the first launch has no frame to restore"
+    )
+
+    let frame = "40 40 1180 760 0 0 1440 900 "
+    defaults.set(frame, forKey: WorkbenchWindowFramePolicy.autosaveDefaultsKey)
+    XCTAssertEqual(WorkbenchWindowFramePolicy.savedFrame(in: defaults), frame)
+    XCTAssertFalse(
+      WorkbenchWindowFramePolicy.shouldCenter(
+        savedFrame: WorkbenchWindowFramePolicy.savedFrame(in: defaults)
+      )
+    )
+  }
+
+  // MARK: - Visible-frame recovery and first-launch size
+
+  /// A window that is already fully on a connected screen must keep its exact
+  /// frame; re-centering it on every show would fight the user's placement.
+  func testAFullyVisibleFrameNeedsNoAdjustment() {
+    let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let frame = NSRect(x: 100, y: 100, width: 1180, height: 760)
+    XCTAssertNil(
+      WindowPreferencePolicy.adjustedFrame(frame, visibleFrames: [screen])
+    )
+  }
+
+  /// A frame remembered from an external display that is no longer connected
+  /// has no intersection with any current screen. It must come back fully
+  /// inside the main visible frame, centered and with its size preserved.
+  func testAFrameOnADisconnectedDisplayComesBackToTheMainScreen() throws {
+    let main = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let disconnected = NSRect(x: 3000, y: 200, width: 1180, height: 760)
+    let adjusted = try XCTUnwrap(
+      WindowPreferencePolicy.adjustedFrame(disconnected, visibleFrames: [main])
+    )
+    XCTAssertTrue(
+      main.contains(adjusted),
+      "the recovered frame must be fully inside the visible area"
+    )
+    XCTAssertEqual(adjusted.width, disconnected.width)
+    XCTAssertEqual(adjusted.height, disconnected.height)
+    XCTAssertEqual(adjusted.midX, main.midX, accuracy: 1)
+    XCTAssertEqual(adjusted.midY, main.midY, accuracy: 1)
+  }
+
+  /// A one-point overlap is not "enough" intersection: the title bar and most
+  /// of the window are unreachable, so the window must be brought back.
+  func testASliverOfVisibilityIsNotEnough() throws {
+    let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let sliver = NSRect(
+      x: screen.maxX - 1,
+      y: 200,
+      width: 1180,
+      height: 760
+    )
+    let adjusted = try XCTUnwrap(
+      WindowPreferencePolicy.adjustedFrame(sliver, visibleFrames: [screen])
+    )
+    XCTAssertTrue(screen.contains(adjusted))
+  }
+
+  /// A frame remembered from a larger, now-disconnected display can be bigger
+  /// than the current visible area; bringing it back must also shrink it so
+  /// no edge stays unreachable.
+  func testAnOversizedOffscreenFrameIsBroughtBackAndShrunk() throws {
+    let screen = NSRect(x: 0, y: 0, width: 1024, height: 700)
+    let oversized = NSRect(x: 3000, y: 200, width: 2000, height: 1500)
+    let adjusted = try XCTUnwrap(
+      WindowPreferencePolicy.adjustedFrame(oversized, visibleFrames: [screen])
+    )
+    XCTAssertTrue(screen.contains(adjusted))
+    XCTAssertLessThanOrEqual(adjusted.width, screen.width)
+    XCTAssertLessThanOrEqual(adjusted.height, screen.height)
+    XCTAssertGreaterThan(adjusted.width, 0)
+    XCTAssertGreaterThan(adjusted.height, 0)
+  }
+
+  /// With more than one connected screen, a frame that already sits on the
+  /// secondary screen is valid and must not be pulled to the main one.
+  func testAFrameOnAConnectedSecondaryScreenIsKept() {
+    let main = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let external = NSRect(x: 1440, y: 0, width: 1920, height: 1080)
+    let frame = NSRect(x: 1500, y: 100, width: 1180, height: 760)
+    XCTAssertNil(
+      WindowPreferencePolicy.adjustedFrame(
+        frame,
+        visibleFrames: [main, external]
+      )
+    )
+  }
+
+  /// Without any readable screen the recovery must fail open: leave the frame
+  /// untouched instead of moving it to an invented origin.
+  func testNoKnownScreenLeavesTheFrameAlone() {
+    let frame = NSRect(x: 3000, y: 200, width: 1180, height: 760)
+    XCTAssertNil(
+      WindowPreferencePolicy.adjustedFrame(frame, visibleFrames: [])
+    )
+  }
+
+  /// The first-launch default (1180×760) must fit a small built-in display.
+  func testFirstLaunchContentSizeIsLimitedToASmallScreen() {
+    let screen = NSRect(x: 0, y: 0, width: 1024, height: 700)
+    let desired = NSSize(width: 1180, height: 760)
+    let fitted = WorkbenchWindowFramePolicy.fittedContentSize(
+      desired,
+      visibleFrame: screen
+    )
+    XCTAssertLessThanOrEqual(fitted.width, screen.width)
+    XCTAssertLessThanOrEqual(fitted.height, screen.height)
+    XCTAssertGreaterThan(fitted.width, 0)
+    XCTAssertGreaterThan(fitted.height, 0)
+  }
+
+  func testFirstLaunchContentSizeIsUnchangedWhenItAlreadyFits() {
+    let desired = NSSize(width: 1180, height: 760)
+    XCTAssertEqual(
+      WorkbenchWindowFramePolicy.fittedContentSize(
+        desired,
+        visibleFrame: NSRect(x: 0, y: 0, width: 1600, height: 1000)
+      ),
+      desired
+    )
+    XCTAssertEqual(
+      WorkbenchWindowFramePolicy.fittedContentSize(desired, visibleFrame: nil),
+      desired,
+      "no readable screen must not shrink the default size"
+    )
   }
 
   // MARK: - Controller
@@ -635,5 +933,366 @@ final class WindowPreferencePolicyTests: XCTestCase {
         "unknown methods must reply with FlutterMethodNotImplemented"
       )
     }
+  }
+
+  // MARK: - Main window visibility signal
+
+  func testMainWindowVisibilityPolicyTruthTable() {
+    for isVisible in [false, true] {
+      for isMiniaturized in [false, true] {
+        XCTAssertEqual(
+          WindowPreferencePolicy.isMainWindowVisible(
+            isVisible: isVisible,
+            isMiniaturized: isMiniaturized
+          ),
+          isVisible && !isMiniaturized,
+          "isVisible=\(isVisible) isMiniaturized=\(isMiniaturized)"
+        )
+      }
+    }
+  }
+
+  func testControllerDerivesMainWindowVisibilityFromTheWindow() {
+    let window = makeWindow(visible: false)
+    let controller = WindowPreferencesController(
+      window: window,
+      store: RecordingPreferencesStore(),
+      session: WindowSessionState()
+    ) { _ in }
+
+    XCTAssertTrue(controller.mainWindow === window)
+    XCTAssertFalse(controller.isMainWindowVisible)
+
+    window.forcedVisible = true
+    XCTAssertTrue(controller.isMainWindowVisible)
+
+    window.forcedMiniaturized = true
+    XCTAssertFalse(controller.isMainWindowVisible)
+
+    window.forcedMiniaturized = false
+    XCTAssertTrue(controller.isMainWindowVisible)
+
+    window.forcedVisible = false
+    XCTAssertFalse(controller.isMainWindowVisible)
+  }
+
+  func testControllerWithoutALiveWindowReportsInvisible() {
+    var controller: WindowPreferencesController?
+    autoreleasepool {
+      let window = VisibilityWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 320, height: 200),
+        styleMask: [.titled, .closable],
+        backing: .buffered,
+        defer: false
+      )
+      window.isReleasedWhenClosed = false
+      window.forcedVisible = true
+      controller = WindowPreferencesController(
+        window: window,
+        store: RecordingPreferencesStore(),
+        session: WindowSessionState()
+      ) { _ in }
+      XCTAssertTrue(controller?.mainWindow === window)
+      XCTAssertTrue(controller?.isMainWindowVisible == true)
+      window.close()
+    }
+    XCTAssertNil(controller?.mainWindow)
+    XCTAssertFalse(controller?.isMainWindowVisible ?? true)
+  }
+
+  func testMainWindowVisibleQueryReportsTheLiveWindowState() {
+    let window = makeWindow(visible: false)
+    let store = RecordingPreferencesStore()
+    var showCount = 0
+    let controller = WindowPreferencesController(
+      window: window,
+      store: store,
+      session: WindowSessionState()
+    ) { _ in
+      showCount += 1
+    }
+    let messenger = TestBinaryMessenger()
+    let channel = WindowPreferencesChannel(controller: controller)
+    channel.install(messenger: messenger)
+
+    XCTAssertEqual(
+      WindowPreferencesChannel.mainWindowVisibleMethod,
+      "mainWindowVisible"
+    )
+    XCTAssertEqual(
+      WindowPreferencesChannel.visibilityChangedEvent,
+      "windowVisibilityChanged"
+    )
+
+    assertVisibilityPayload(queryVisibility(messenger), expected: false)
+
+    window.forcedVisible = true
+    assertVisibilityPayload(queryVisibility(messenger), expected: true)
+
+    window.forcedMiniaturized = true
+    assertVisibilityPayload(queryVisibility(messenger), expected: false)
+
+    window.forcedMiniaturized = false
+    window.forcedVisible = false
+    assertVisibilityPayload(queryVisibility(messenger), expected: false)
+
+    XCTAssertEqual(store.updates.count, 0)
+    XCTAssertEqual(showCount, 0)
+
+    guard
+      case .notImplemented = messenger.invoke(
+        WindowPreferencesChannel.visibilityChangedEvent,
+        arguments: ["visible": true]
+      )
+    else {
+      return XCTFail(
+        "the push event name must still be an unknown inbound method"
+      )
+    }
+  }
+
+  func testWindowVisibilityPushStartsAfterTheFirstQueryAndDeduplicates() {
+    let window = makeWindow(visible: false)
+    let controller = WindowPreferencesController(
+      window: window,
+      store: RecordingPreferencesStore(),
+      session: WindowSessionState()
+    ) { _ in }
+    let messenger = TestBinaryMessenger()
+    let channel = WindowPreferencesChannel(controller: controller)
+    channel.install(messenger: messenger)
+
+    // Before Dart's first query nothing may be pushed.
+    channel.publishMainWindowVisibility()
+    postWindowNotification(
+      NSWindow.didMiniaturizeNotification,
+      object: window
+    )
+    drainMainQueue()
+    XCTAssertTrue(
+      messenger.calls(WindowPreferencesChannel.visibilityChangedEvent).isEmpty
+    )
+
+    // The first query sets the baseline without echoing it as a push.
+    assertVisibilityPayload(queryVisibility(messenger), expected: false)
+    drainMainQueue()
+    XCTAssertTrue(
+      messenger.calls(WindowPreferencesChannel.visibilityChangedEvent).isEmpty
+    )
+
+    channel.publishMainWindowVisibility()
+    drainMainQueue()
+    XCTAssertTrue(
+      messenger.calls(WindowPreferencesChannel.visibilityChangedEvent).isEmpty,
+      "the same visibility must not be pushed twice"
+    )
+
+    window.forcedVisible = true
+    channel.publishMainWindowVisibility()
+    drainMainQueue()
+    var pushes = messenger.calls(WindowPreferencesChannel.visibilityChangedEvent)
+    XCTAssertEqual(pushes.count, 1)
+    assertVisibilityPush(pushes, at: 0, expected: true)
+
+    channel.publishMainWindowVisibility()
+    drainMainQueue()
+    XCTAssertEqual(
+      messenger.calls(WindowPreferencesChannel.visibilityChangedEvent).count,
+      1
+    )
+
+    window.forcedMiniaturized = true
+    postWindowNotification(
+      NSWindow.didMiniaturizeNotification,
+      object: window
+    )
+    drainMainQueue()
+    pushes = messenger.calls(WindowPreferencesChannel.visibilityChangedEvent)
+    XCTAssertEqual(pushes.count, 2)
+    assertVisibilityPush(pushes, at: 1, expected: false)
+
+    postWindowNotification(
+      NSWindow.didMiniaturizeNotification,
+      object: window
+    )
+    drainMainQueue()
+    XCTAssertEqual(
+      messenger.calls(WindowPreferencesChannel.visibilityChangedEvent).count,
+      2
+    )
+
+    window.forcedMiniaturized = false
+    postWindowNotification(
+      NSWindow.didDeminiaturizeNotification,
+      object: window
+    )
+    drainMainQueue()
+    pushes = messenger.calls(WindowPreferencesChannel.visibilityChangedEvent)
+    XCTAssertEqual(pushes.count, 3)
+    assertVisibilityPush(pushes, at: 2, expected: true)
+
+    postWindowNotification(
+      NSWindow.didDeminiaturizeNotification,
+      object: window
+    )
+    drainMainQueue()
+    XCTAssertEqual(
+      messenger.calls(WindowPreferencesChannel.visibilityChangedEvent).count,
+      3
+    )
+
+    window.forcedVisible = false
+    channel.publishMainWindowVisibility()
+    drainMainQueue()
+    pushes = messenger.calls(WindowPreferencesChannel.visibilityChangedEvent)
+    XCTAssertEqual(pushes.count, 4)
+    assertVisibilityPush(pushes, at: 3, expected: false)
+    XCTAssertEqual(
+      Set(pushes.map { $0.channel }),
+      Set([WindowPreferencesChannel.channelName])
+    )
+  }
+
+  func testWindowVisibilityObserversOnlyListenToTheReferencedWindow() {
+    let window = makeWindow(visible: true)
+    let other = makeWindow(visible: false)
+    let controller = WindowPreferencesController(
+      window: window,
+      store: RecordingPreferencesStore(),
+      session: WindowSessionState()
+    ) { _ in }
+    let messenger = TestBinaryMessenger()
+    let channel = WindowPreferencesChannel(controller: controller)
+    channel.install(messenger: messenger)
+    assertVisibilityPayload(queryVisibility(messenger), expected: true)
+
+    window.forcedMiniaturized = true
+    postWindowNotification(
+      NSWindow.didMiniaturizeNotification,
+      object: other
+    )
+    postWindowNotification(
+      NSWindow.didMiniaturizeNotification,
+      object: nil
+    )
+    postWindowNotification(
+      NSWindow.didDeminiaturizeNotification,
+      object: nil
+    )
+    drainMainQueue()
+    XCTAssertTrue(
+      messenger.calls(WindowPreferencesChannel.visibilityChangedEvent).isEmpty,
+      "observers must be scoped to the main window, never object: nil"
+    )
+
+    postWindowNotification(
+      NSWindow.didMiniaturizeNotification,
+      object: window
+    )
+    drainMainQueue()
+    let pushes = messenger.calls(WindowPreferencesChannel.visibilityChangedEvent)
+    XCTAssertEqual(pushes.count, 1)
+    assertVisibilityPayload(pushes.first?.arguments, expected: false)
+  }
+
+  func testRepeatedInstallDoesNotStackVisibilityObservers() {
+    let window = makeWindow(visible: true)
+    let controller = WindowPreferencesController(
+      window: window,
+      store: RecordingPreferencesStore(),
+      session: WindowSessionState()
+    ) { _ in }
+    let messenger = TestBinaryMessenger()
+    let channel = WindowPreferencesChannel(controller: controller)
+    channel.install(messenger: messenger)
+    channel.install(messenger: messenger)
+    assertVisibilityPayload(queryVisibility(messenger), expected: true)
+
+    window.forcedMiniaturized = true
+    postWindowNotification(
+      NSWindow.didMiniaturizeNotification,
+      object: window
+    )
+    drainMainQueue()
+    let pushes = messenger.calls(WindowPreferencesChannel.visibilityChangedEvent)
+    XCTAssertEqual(
+      pushes.count,
+      1,
+      "repeated install must replace observers instead of stacking them"
+    )
+    assertVisibilityPayload(pushes.first?.arguments, expected: false)
+  }
+
+  func testChannelDeinitRemovesObserversWithoutRetainCycles() {
+    let window = makeWindow(visible: true)
+    let controller = WindowPreferencesController(
+      window: window,
+      store: RecordingPreferencesStore(),
+      session: WindowSessionState()
+    ) { _ in }
+    let messenger = TestBinaryMessenger()
+    weak var weakChannel: WindowPreferencesChannel?
+    var channel: WindowPreferencesChannel? = WindowPreferencesChannel(
+      controller: controller
+    )
+    weakChannel = channel
+    channel?.install(messenger: messenger)
+    assertVisibilityPayload(queryVisibility(messenger), expected: true)
+
+    window.forcedVisible = false
+    channel?.publishMainWindowVisibility()
+    drainMainQueue()
+    XCTAssertEqual(
+      messenger.calls(WindowPreferencesChannel.visibilityChangedEvent).count,
+      1
+    )
+
+    channel = nil
+    XCTAssertNil(
+      weakChannel,
+      "the channel must be released once its owner drops the last reference"
+    )
+
+    window.forcedVisible = true
+    postWindowNotification(
+      NSWindow.didMiniaturizeNotification,
+      object: window
+    )
+    postWindowNotification(
+      NSWindow.didDeminiaturizeNotification,
+      object: window
+    )
+    drainMainQueue()
+    XCTAssertEqual(
+      messenger.calls(WindowPreferencesChannel.visibilityChangedEvent).count,
+      1
+    )
+  }
+
+  func testPublishingVisibilityFromABackgroundThreadDeliversOnMain() {
+    let window = makeWindow(visible: false)
+    let controller = WindowPreferencesController(
+      window: window,
+      store: RecordingPreferencesStore(),
+      session: WindowSessionState()
+    ) { _ in }
+    let messenger = TestBinaryMessenger()
+    let channel = WindowPreferencesChannel(controller: controller)
+    channel.install(messenger: messenger)
+    assertVisibilityPayload(queryVisibility(messenger), expected: false)
+
+    window.forcedVisible = true
+    let published = expectation(description: "background publish")
+    DispatchQueue.global(qos: .userInitiated).async {
+      channel.publishMainWindowVisibility()
+      published.fulfill()
+    }
+    wait(for: [published], timeout: 2)
+    drainMainQueue()
+
+    let pushes = messenger.calls(WindowPreferencesChannel.visibilityChangedEvent)
+    XCTAssertEqual(pushes.count, 1)
+    assertVisibilityPayload(pushes.first?.arguments, expected: true)
+    XCTAssertEqual(pushes.first?.onMainThread, true)
   }
 }

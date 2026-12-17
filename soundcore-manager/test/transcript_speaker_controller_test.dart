@@ -22,7 +22,7 @@ void main() {
     expect(controller.transcriptForFileId(1783917051), '张三：你好\n说话人 2：再见');
     expect(controller.transcriptSpeakersForPath(path).first.displayLabel, '张三');
 
-    // D13: with no path_provider plugin the store must land in this test
+    // With no path_provider plugin the store must land in this test
     // file's isolated fallback root instead of systemTemp/AnkerRecorder.
     final store = await appTestTranscriptsFile();
     expect(isInsideAppTestRoot(store.path), isTrue);

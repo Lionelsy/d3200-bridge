@@ -1,4 +1,4 @@
-// A1 — take identity at the controller boundary.
+// Take identity at the controller boundary.
 //
 // The pure policy/store rules live in `take_identity_test.dart`; the
 // process-restart matrix lives in `take_identity_restart_test.dart`. This file
@@ -28,21 +28,21 @@
 //     a late list re-seeds it while the new take is live;
 //  ③ a device take that reached live appends across a long pause when the
 //     device still reports the same file (`liveObserved` + current report),
-//     while a pre-live pause (R28f) stays fresh + quarantine; an App take
+//     while a pre-live pause stays fresh + quarantine; an App take
 //     keeps appending across a device-key pause/continue;
 //  ④ a real stop then a new take on the same file id opens fresh (the old
 //     terminal identity is never resumed), for App and device takes;
 //  ⑤ `0`/`null` transport durations mean "unknown" at every layer.
-//  ⑥ R28f: a device take paused *before its first live edge* (a held/slow
+//  ⑥ A device take paused *before its first live edge* (a held/slow
 //     file-key session) journals `identityUnproven` and can never append a
 //     same-id export, whether the continue arrives after the 2 s settle
 //     (long pause) or before it but with the start still not live (short
 //     pause). An App take keeps appending across a device-key short pause and
 //     an explicit long-pause resume, and a real stop still opens fresh.
-//  ⑦ R28f: an explicit user resume of a proven device take appends but stays
+//  ⑦ An explicit user resume of a proven device take appends but stays
 //     device-owned (negative token, no delete); a pre-live pause stays
 //     fail-closed.
-//  R1: the device-key cold-start arm and the live-evidence latch must not
+//  The device-key cold-start arm and the live-evidence latch must not
 //     change the existing identity decisions — a 1A06 device take keeps its
 //     own token/file/duration, a stopped cold take never consumes its old
 //     inventory as a kick, and an App take keeps its identity, duration and
@@ -54,6 +54,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/protocol/commands.dart';
 import 'package:anker_recorder/protocol/frame.dart';
@@ -409,6 +410,7 @@ RecorderController _controller(
 }) {
   final controller = RecorderController(
     loadPersistedState: loadPersistedState,
+    opusSampleProbe: (_) async => OpusSampleVerdict.ok,
     ble: ble,
     takeIdentityStore: store,
     deviceStartProbeTimeout: const Duration(milliseconds: 40),
@@ -1488,7 +1490,7 @@ void main() {
     // live. This used to attach A's duration (and file id) to B's paused
     // identity. The page is injected without its live-start kick (see
     // [_reportLateTransportPage]); that adjacent background-start issue is
-    // tracked separately. Since R2 the take-fit gate rejects the page before
+    // tracked separately. The take-fit gate rejects the page before
     // it can become B's transport observation, so B keeps its own 40.
     await _reportLateTransportPage(
       c,
@@ -2336,7 +2338,7 @@ void main() {
     expect(c.pendingDeviceDeleteCount, 0);
   }, timeout: const Timeout(Duration(seconds: 45)));
 
-  test('R28f ① a device take paused before its first live edge quarantines '
+  test('① a device take paused before its first live edge quarantines '
       'a same-id export on a long-pause continue', () async {
     final fileId = _newFileId();
     final store = _newStore();
@@ -2477,7 +2479,7 @@ void main() {
     expect(c.pendingDeviceDeleteCount, 0);
   }, timeout: const Timeout(Duration(seconds: 60)));
 
-  test('R28f ② a device take paused before its first live edge still fails '
+  test('② a device take paused before its first live edge still fails '
       'closed when the continue arrives before the 2 s settle', () async {
     final fileId = _newFileId();
     final store = _newStore();
@@ -2569,7 +2571,7 @@ void main() {
     expect(c.pendingDeviceDeleteCount, 0);
   }, timeout: const Timeout(Duration(seconds: 60)));
 
-  test('R28f ③ an App take appends across a device-key short pause and an '
+  test('③ an App take appends across a device-key short pause and an '
       'explicit long-pause resume; a real stop then opens fresh', () async {
     final fileId = _newFileId();
     final store = _newStore();
@@ -2632,7 +2634,7 @@ void main() {
     expect(paused.phase, TakePhase.paused);
     expect(paused.liveObserved, isTrue);
     expect(paused.identityUnproven, isFalse,
-        reason: 'an App take is not forced unproven by R28f');
+        reason: 'an App take is not forced unproven by the pre-live pause rule');
 
     _stageList(ble, fileId: fileId, sizeBytes: 480, duration: 42);
     await c.resumeRecord();
@@ -2697,7 +2699,7 @@ void main() {
     expect(c.pendingDeviceDeleteCount, 0);
   }, timeout: const Timeout(Duration(seconds: 75)));
 
-  test('R28f ④ an explicit resume of a proven device take appends and stays '
+  test('④ an explicit resume of a proven device take appends and stays '
       'device-owned', () async {
     final fileId = _newFileId();
     final store = _newStore();
@@ -2777,7 +2779,7 @@ void main() {
     expect(c.deviceDeleteStatusForFileId(fileId), isNull);
   }, timeout: const Timeout(Duration(seconds: 60)));
 
-  test('R1 ① a 1A06 device take keeps its own identity and duration',
+  test('① a 1A06 device take keeps its own identity and duration',
       () async {
     final fileId = _newFileId();
     final store = _newStore();
@@ -2838,7 +2840,7 @@ void main() {
     expect(c.deviceDeleteStatusForFileId(fileId), isNull);
   }, timeout: const Timeout(Duration(seconds: 45)));
 
-  test('R1 ③ a stopped device cold take never consumes an old inventory kick',
+  test('③ a stopped device cold take never consumes an old inventory kick',
       () async {
     final oldFile = _newFileId();
     final store = _newStore();
@@ -2907,7 +2909,7 @@ void main() {
     expect(ble.startCount, 0);
   }, timeout: const Timeout(Duration(seconds: 45)));
 
-  test('R1 ②/④ an App take keeps identity/duration and appends on resume',
+  test('②/④ an App take keeps identity/duration and appends on resume',
       () async {
     final fileId = _newFileId();
     final store = _newStore();
@@ -2932,7 +2934,7 @@ void main() {
     expect(live.transportDurationMs, isNull,
         reason: 'no inventory observation yet');
 
-    // The independent R1 fields must not disturb App identity/duration: the
+    // The independent device-take fields must not disturb App identity/duration: the
     // page updates this same token and file, nothing else.
     await _reportList(c, ble, fileId: fileId, sizeBytes: 320, duration: 40);
     ble.emitSlice(2);

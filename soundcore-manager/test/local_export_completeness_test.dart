@@ -117,6 +117,8 @@ void main() {
 
       // 40 ms against a 20 ms manifest is a different recording length.
       controller.localPathsByFileId[101] = wavPath(101, frames: 2);
+      // In-place rewrites keep the directory snapshot timestamps unchanged.
+      controller.invalidateLocalFileFactsForTesting();
       expect(controller.hasLocalExportCopy(101), isFalse);
       expect(await controller.hasCompleteLocalExportCopy(101), isFalse);
       expect(controller.unexportedFiles.map((file) => file.fileId), [101]);
@@ -201,11 +203,13 @@ void main() {
   });
 
   group('cache invalidation', () {
-    test('deleting the file turns the label off without a manual refresh', () {
+    test('deleting the file turns the label off without a manual refresh',
+        () async {
       final path = opusPath(101, label: 'Meeting');
       controller.localPathsByFileId[101] = path;
       expect(controller.hasLocalExportCopy(101), isTrue);
 
+      await Future<void>.delayed(const Duration(milliseconds: 2));
       File(path).deleteSync();
 
       expect(controller.hasLocalExportCopy(101), isFalse);
@@ -213,11 +217,13 @@ void main() {
       expect(controller.unexportedFiles.map((file) => file.fileId), [101]);
     });
 
-    test('renaming the file turns the label off until the catalogue moves', () {
+    test('renaming the file turns the label off until the catalogue moves',
+        () async {
       final path = opusPath(101, label: 'Meeting');
       controller.localPathsByFileId[101] = path;
       expect(controller.hasLocalExportCopy(101), isTrue);
 
+      await Future<void>.delayed(const Duration(milliseconds: 2));
       final renamed = File(path)
           .renameSync(p.join(directory.path, '101_renamed.opus'))
           .path;

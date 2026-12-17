@@ -1,4 +1,4 @@
-// P3: helper stderr → cold-start timeline mapping.
+// Helper stderr → cold-start timeline mapping.
 //
 // Two layers are pinned here:
 //   1. The literal helper lines (copied verbatim from bridge/main.swift) map to
@@ -33,6 +33,14 @@ const _ignoredLines = <String>[
   '[Bridge] monitor start failed: err',
   '[Bridge] could not connect to 127.0.0.1:17890',
   '[Bridge] engine restart succeeded',
+  '[Bridge] monitor sleeping',
+  '[Bridge] monitor wake failed; sleep disabled for this helper',
+  '[Bridge] monitor wake timed out; sleep disabled for this helper',
+  '[Bridge] monitor pre-roll timeout; releasing buffered audio',
+  '[Bridge] monitor pre-roll cap reached; releasing buffered audio',
+  '[Bridge] monitor pre-roll dropped 120ms',
+  '[Bridge] monitor idle self-check: readback ok',
+  '[Bridge] monitor idle self-check: no tap callback',
 ];
 
 const _segments = <String>[
@@ -195,6 +203,33 @@ void main() {
         ),
         isNull,
       );
+    });
+
+    test('a wake-up monitor line keeps the first readback mark', () {
+      final clock = _FakeClock();
+      final lines = <String>[];
+      final timeline = StartupTimeline(
+        clock: clock.call,
+        schedule: (_, _) {},
+        sink: lines.add,
+      );
+      addTearDown(timeline.dispose);
+
+      clock.now = const Duration(milliseconds: 100);
+      expect(timeline.observeHelperLine(_readyLine), 'bridge.ready');
+      clock.now = const Duration(milliseconds: 150);
+      expect(timeline.observeHelperLine(_monitorLine), 'bridge.readbackArmed');
+      clock.now = const Duration(seconds: 20);
+      expect(
+        timeline.observeHelperLine('[Bridge] monitor sleeping'),
+        isNull,
+      );
+      clock.now = const Duration(seconds: 25);
+      expect(timeline.observeHelperLine(_monitorLine), 'bridge.readbackArmed');
+      timeline.emitSummary();
+      final marks = _marks(lines.single);
+      expect(marks['bridge.ready'], '+100ms');
+      expect(marks['bridge.readbackArmed'], '+150ms');
     });
   });
 

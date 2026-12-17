@@ -26,7 +26,7 @@ soundcore Work（D3200，蓝牙设备）--BLE--> D3200 Bridge（内置桥接）
 | 虚拟麦克风显示名 | `soundcore Work` |
 | 一键安装包 | `D3200Bridge-Installer.pkg` |
 | 独立驱动包 | `D3200Mic-Driver.pkg` |
-| 版本 | `1.1.5+7`（首个公开版本记为 `1.1.5`） |
+| 版本 | `1.2.0+12`（当前源码；尚未发布或打 tag）；首个公开版本记为 `1.1.5` |
 
 本文的构建、打包与卸载命令都在**仓库根目录**执行（只有「单独调试」一节会进入子目录）。
 公开树已经包含构建所需的全部输入：`packaging/product.env`、驱动图标
@@ -108,7 +108,11 @@ r4/D3200Mic.driver          # 驱动 bundle（构建产物）
    - 重载 CoreAudio（`killall coreaudiod`）；
    - 把 `D3200 Bridge.app` 装到 `/Applications`。
 4. 装完重新打开 App，让它重新查找设备。系统默认输入可能回落；需要重新选择
-   `soundcore Work`（虚拟麦克风，Typeless 同理）。
+   `soundcore Work`（虚拟麦克风，Typeless 同理）。App 的首页（桥接端到端就绪且已连接/
+   录音时显示横幅）与菜单栏 popover 也会检测系统默认输入并引导切换；点「设为默认输入」
+   只尝试一次，失败时会打开系统设置 → 声音 → 输入。设置页「音频链路」在「蓝牙设备 /
+   驱动 / 系统输入」三行状态下方也提供「设为默认输入」按钮（只尝试一次，失败时提示手动
+   路径）。
 
 ### 4. Gatekeeper
 
@@ -166,7 +170,9 @@ SIP 或 Gatekeeper。`SHA256SUMS` 只能证明文件与清单一致，不能证�
   `Auto-detect (soundcore Work)` 或 `soundcore Work`。只改显示名不会自动迁移这些选择。
 - **从最早 `soundcoreWork.driver` 升级**：UID 仍是 `soundcore Work_UID`，通常不需要重选；
   但 bundle 文件名与 bundle ID 已经改变，安装器会移除旧 bundle、放入新 bundle，升级后
-  仍应打开声音设置确认默认输入没有回落。
+  仍应打开声音设置确认默认输入没有回落。App 也会在首页（桥接端到端就绪时）与菜单栏
+  popover 提示默认输入不是虚拟麦克风并引导切换（只尝试一次，失败会打开系统设置 →
+  声音 → 输入）；设置页「音频链路」显示三行状态并提供「设为默认输入」按钮。
 - **回滚**：反向同样成立。回滚到 `AnkerMic.driver` 时 UID 会变回旧值，必须重新选择输入/
   输出与 Typeless 麦克风；回滚到 `soundcoreWork.driver` 时 UID 不变，但同样要确认系统
   默认输入。不要只回滚 App 或只回滚驱动，二者版本必须配套。
@@ -181,15 +187,34 @@ SIP 或 Gatekeeper。`SHA256SUMS` 只能证明文件与清单一致，不能证�
 
 - 升级到当前 App 后，新容器是
   `~/Library/Containers/io.github.lionelsy.d3200bridge`；旧容器不会自动搬过来。
-- 需要保留旧录音/设置时：先完全退出旧 App，备份旧容器里的
-  `Data/Documents/AnkerRecorder`（本地录音、设置、转写等）；打开一次新 App 让系统创建
-  新容器，再把备份内容复制到新容器的 `Data/Documents/AnkerRecorder`。**不要直接重命名
-  容器目录**，容器元数据与 bundle ID 绑定。
-- ASR 密钥保存在 Keychain。新 App 首次读取时会依次检查两个旧 service
-  `com.anker.ankerRecorder.asr` 与 `dev.d3200.bridge.asr`，把找到的密钥只读一次并迁移到
-  新 service `io.github.lionelsy.d3200bridge.asr`；删除密钥时会同时清除旧条目。两个旧
-  条目都不存在时，设置页显示未配置，重新填写即可。容器里的 `AnkerRecorder` 是内部目录
-  名，保持不变是为了数据兼容，不代表产品名。
+- 需要保留旧数据时：先完全退出旧 App，备份旧容器里的这三处路径（都要备份，它们保存
+  不同的数据；`<旧 bundle ID>` 指上表里的旧 bundle ID）：
+
+  | 旧容器内路径 | 内容 |
+  |---|---|
+  | `Data/Documents/AnkerRecorder` | 本地录音（`exports/` 下的 `.opus`/`.wav`）、设置、绑定的设备、转写 |
+  | `Data/Library/Application Support/<旧 bundle ID>/AnkerRecorder` | 实时接收的文件密钥（`realtime_file_keys.json`）、录音身份记录（`take_identity.json` 及其 `.bak`）、ASR 密钥写入标记，以及 Keychain 不可用时的 ASR 密钥副本（`asr_api_key`） |
+  | `Data/Library/Application Support/AnkerRecorder` | 声场模式设置（`audio_profile.json`），这一层不带 bundle ID |
+
+  Application Support 下带 bundle ID 的目录名由 App 自己的 bundle ID 决定，所以复制
+  目标是新容器的
+  `Data/Library/Application Support/io.github.lionelsy.d3200bridge/AnkerRecorder`；只复制
+  不带 bundle ID 的 `Application Support/AnkerRecorder` 会漏掉文件密钥与录音身份记录。
+  打开一次新 App 让系统创建新容器，再把备份复制到以下位置（目标目录不存在时先手动
+  创建同名目录）：
+
+  | 备份来源（旧容器） | 复制到（新容器） |
+  |---|---|
+  | `Data/Documents/AnkerRecorder` | `Data/Documents/AnkerRecorder` |
+  | `Data/Library/Application Support/<旧 bundle ID>/AnkerRecorder` | `Data/Library/Application Support/io.github.lionelsy.d3200bridge/AnkerRecorder` |
+  | `Data/Library/Application Support/AnkerRecorder` | `Data/Library/Application Support/AnkerRecorder` |
+
+  **不要直接重命名容器目录**，容器元数据与 bundle ID 绑定。
+- ASR 密钥保存在 Keychain。新 App 首次读取时会按「预览版优先」检查两个旧 service：
+  先 `dev.d3200.bridge.asr`，再 `com.anker.ankerRecorder.asr`，把找到的密钥只读一次并
+  迁移到新 service `io.github.lionelsy.d3200bridge.asr`；删除密钥时会同时清除旧条目。
+  两个旧条目都不存在时，设置页显示未配置，重新填写即可。容器里的 `AnkerRecorder` 是
+  内部目录名，保持不变是为了数据兼容，不代表产品名。
 
 **安装收据（receipts）需要分别处理。** 当前安装会写入：
 
@@ -302,6 +327,10 @@ flutter build macos --debug
 
 > 单独 `flutter build` **不会**重编/重嵌 `Contents/Resources/pcm2blackhole`；它保留上一次
 > 嵌入的二进制（可能是旧版）。发布或验收必须走 `build-installer.sh --build-app`。
+>
+> Debug 构建后如需让内嵌 helper 与 `bridge/` 源码一致，可在仓库根目录运行
+> `./packaging/embed-debug-helper.sh`（只改 Debug 产物并重签；`--check` 只校验不修改
+> App），用法见 [CONTRIBUTING.md](CONTRIBUTING.md) §4.1。
 
 只调试桥接（需要先装好驱动，不需要启动 App）：
 
@@ -339,7 +368,35 @@ PcmTap，而 App 启动时也会拉起自己的内置 helper 写同一个 `sound
    充电盒再取出，或在手机 App 里解绑后重试。
 6. 允许 App 启动内置桥接，不需要终端、`nc` 或任何脚本。App 启动时就会监听
    `127.0.0.1:17890`，但只有设备处于录音状态时才会有 PCM 数据；空闲时连接不会收到
-   音频。
+   音频。`autoGenerateWav`（录音保留里的「同时保留 WAV 副本」）、
+   `autoRestoreDefaultInput`（默认输入守卫）与 `autoJoinSoftAp`（热点自动加入）默认关闭；
+   `monitorSleepWhenIdle`（回读监听空闲休眠）默认开启。设置页已提供对应开关，其默认值与
+   生效时机见下文「新增配置键与生效时机」。
+
+### 内置 helper 的启动参数
+
+App 启动 `Contents/Resources/pcm2blackhole` 时使用固定顺序的参数；前 8 个参数固定，
+默认在末尾追加第 9 个无值参数 `--monitor-idle-sleep`：
+
+```text
+--tcp 127.0.0.1:17890 --profile <far|shirt|close|off> \
+  --profile-file <audio_profile.json 路径> --parent-pid <App 进程 pid> \
+  --monitor-idle-sleep
+```
+
+- `--profile` 是当前声场模式的 ID；`--profile-file` 指向 App 容器里的
+  `audio_profile.json`，helper 监听该文件所在目录的事件热切换声场（约 50 ms 合并，另有
+  ≤15 s 兜底轮询），不再轮询固定 0.5 s。
+- 后端配置键 `monitorSleepWhenIdle` 默认开启（设置 → 诊断「空闲时暂停回读监听」）：为 true
+  时在末尾追加第 9 个无值参数 `--monitor-idle-sleep`，前 8 个参数完全不变；只有显式设为
+  false 才回到 8 个参数。App 在确认内置 helper 存在之后、真正启动之前读取该键一次；读取
+  失败按关闭处理（回读监听常开）。
+- 该配置键不会热改正在运行的 helper：**下一次 helper 启动**（重新打开 App、helper 重启后）
+  才生效。旧版 helper 不认识 `--monitor-idle-sleep` 会直接退出；启用前必须用
+  `packaging/build-installer.sh --build-app` 重新编译并重嵌 helper（单独
+  `flutter build` 不会重嵌 helper）。
+- 需要回退时把该配置键改回 false 并重新启动 helper 即可；不传该参数时新增日志与行为都
+  不变。
 
 ### 可选：实时转写
 
@@ -350,7 +407,16 @@ App 的「实时转写」默认关闭，且只连接**用户自行配置或自�
   虚拟麦克风。
 - **ASR 服务的实现与部署材料不在本仓库中。** App 侧功能代码保留，但它属于可选功能，
   不是麦克风链路的必需部分。
-- 在 App 设置页填写服务根地址（不要带 `/v1`）、模型与语言，保存后按需开启。
+- 在 App 设置页填写服务根地址（不要带 `/v1`）、模型与语言，保存后按需开启。设置页
+  内置三条 OpenAI 兼容快速预设（OpenAI / Groq / 本地服务；地址一律不带 `/v1`），选中
+  后自动填地址、模型与推荐的传输模式，仍可手动修改任意字段。API Key 默认隐藏并可切换
+  显示，表单相对已保存值有改动时会显示未保存提示。
+- 「发送测试音频」用 1.5 秒代码合成音向当前表单地址发一次真实上传，只证明「服务接受
+  上传并返回响应」，不证明录音链路，也不证明流式模式。whisper.cpp / mlx-whisper 这类
+  本地服务需要先写 OpenAI 兼容的 shim，仓库不含 shim。
+- 已保存的本地录音也可在详情页「更多操作」或列表右键选择「转写 / 重新转写」，使用同一套
+  ASR 配置；未配置服务时没有该入口，实时开关关闭时仍可转写（会把该录音上传到配置的
+  服务）。
 - 使用云端 ASR 时音频会离开本机，受服务商条款约束。
 
 ---
@@ -361,10 +427,52 @@ App 以菜单栏模式运行：Dock 里没有图标，菜单栏右侧有状态�
 
 - 菜单包含：显示主窗口、开始录音 / 暂停 / 继续 / 结束、声场模式、连接设备、退出。
 - **结束录音**会真正结束设备端当前文件（不是暂停），随后触发「用完删除设备录音」的判定。
-- 声场模式：`远端` / `衣领` / `贴嘴`，也可以在设置页切换；只处理虚拟麦克风输出。
+- 声场模式：`远端` / `衣领` / `贴嘴` / `原声`，也可以在设置页或桥接 `--profile` 切换；
+  只处理虚拟麦克风输出。`原声` 等于关闭软件声场处理（直通），直接输出设备原始解码音频。
 - 设置 → 录音保留 → **用完删除设备录音**（默认开）：只删除 App 自己开始、自己结束、
   且本地副本完整的实时会话；设备按键开始/停止、暂停、断连的录音保留。
 - 关闭窗口只是隐藏；蓝牙连接、录音和桥接继续在后台。
+- 应用内提醒除提示音、状态栏红点与菜单栏「最近提醒」外，还会在主窗口顶部以浮层显示横幅：
+  同一时刻一条、额外最多排队 8 条（超出丢最旧），5 s 自动收起并可手动关闭。主窗口是否
+  可见以原生主窗口可见性信号为准（关闭窗口隐藏到菜单栏、静默启动、最小化时为不可见，
+  原生变化经 `soundcore/window` 推送）：原生不可见或应用进入后台 / 暂停 / 脱离时清空当前
+  与队列并忽略新事件，恢复后不补弹；原生可见性未知（通道不可用）时回退为仅按应用生命
+  周期（`resumed` / `inactive` 可见，`paused` / `hidden` / `detached` 不可见）判断。横幅只
+  在主窗口内容区内渲染，不改变头部与列表布局，也不会弹出或激活主窗口。
+
+### 新增配置键与生效时机
+
+设置保存在 App 容器的 `app_settings.json`。本次新增的键与默认值如下（写到文件时只写
+非默认值，缺省键按默认值读取；损坏的设置文件按 fail-closed 回退，不会重新启用
+「用完删除设备录音」）。其中提醒 7 个开关在设置 → 提醒分组，「同时保留 WAV 副本」在设置 →
+录音保留，默认输入守卫在设置 → 音频链路（「防止蓝牙耳机抢走麦克风」），回读监听空闲休眠
+在设置 → 诊断（「空闲时暂停回读监听」），热点自动加入在设置 → 传输（「导出时自动连接设备
+热点」，仅系统支持自动加入时显示）；各开关按单键写入，保存失败回滚并提示。工作台分栏宽度 `listPaneWidth`
+在窗口宽 ≥900 pt 的三栏工作台中通过 8 pt 把手拖动（范围 300–440 pt、默认 320 pt），
+把手获得焦点后也可用 ← / → 每次调整 8 pt；拖动松手或键盘步进后按单键写入。
+
+| 配置键/后端能力 | 键 | 默认值 | 生效时机与行为 |
+|---|---|---|---|
+| 应用内提醒总开关（设置 → 提醒「启用提醒」） | `systemNotificationsEnabled` | 开 | 每条提醒触发时读取；为关时不出提醒也不推送提示音偏好；关闭时分类与提示音子开关置灰并保留取值 |
+| 五类提醒分类开关（录音意外中断 / 设备电量低 / 桥接未就绪 / 后台转写完成 / 自动切回暂停） | `notifyRecordingDisconnected`、`notifyLowBattery`、`notifyBridgeUnhealthy`、`notifyTranscriptionDone`、`notifyInputGuardPaused` | 均为开 | 每条提醒触发时读取；后台本地转写完成只在 App 不在前台且耗时 >30 s 时提醒，失败不提醒也不影响转写结果 |
+| 提示音开关（设置 → 提醒「提示音」） | `alertSoundEnabled` | 开 | 下一条提醒生效；两次提示音至少间隔 2 s |
+| 同时保留 WAV 副本（设置 → 录音保留） | `autoGenerateWav` | 关 | 对之后完成的录音（finalize / 自动拉取 / Wi-Fi 路径）生效，不回填历史；默认只保留 `.opus`，播放与分享按需生成 `.ogg`；详情页「导出为 WAV」不受该开关限制 |
+| 默认输入守卫（设置 → 音频链路「防止蓝牙耳机抢走麦克风」；应用内暂停提醒标题为「默认输入守护已暂停」，正文提示自动切回已暂停 60 秒并可在设置中关闭「自动切回默认输入」） | `autoRestoreDefaultInput` | 关 | 后端 setter 会立即更新本地缓存、推给原生侧并只持久化该键；启动时从设置载入。只在前一个稳定默认输入是 `soundcore Work` 且近期有设备列表变化/新的默认设备时自动切回；用户手动选择的其它输入不抢回；10 s 内第 4 次切回会暂停 60 s 并发应用内提醒（标题与正文如上） |
+| 回读监听空闲休眠（设置 → 诊断「空闲时暂停回读监听」） | `monitorSleepWhenIdle` | 开 | 下一次 helper 启动时生效（需要已重编/重嵌的 helper）；为 true 时 helper 追加 `--monitor-idle-sleep`，空闲 20 s 后停止并释放监听引擎（让菜单栏麦克风指示灯熄灭）、来音频时重建并唤醒，App 显示「正常（空闲）」；唤醒失败会回到常开并禁用本次 helper 的休眠 |
+| Wi-Fi 热点自动加入（设置 → 传输「导出时自动连接设备热点」） | `autoJoinSoftAp` | 关 | 下次开始或继续 Wi-Fi 导出时读取；macOS 支持且为 true 时尝试自动加入隐藏的 SoftAP，结束后恢复原网络，失败则回退为手动连接；等待关联超时返回失败后，若平台关联稍后仍以成功落地且原网络记录仍属本次尝试，会自动尝试切回原网络一次（切回失败保留记录供后续重试，不自行重试） |
+| 本地库分栏宽度（三栏工作台把手，窗口宽 ≥900 pt） | `listPaneWidth` | 未设置（null） | 启动时异步恢复，忽略非有限 / 非正值并夹紧到 300–440 pt；拖动松手（仅宽度变化时）或键盘 / 语义步进（每次 8 pt）按单键写入；布局窄窗夹紧（900 pt 窗最大 348 pt、1120 pt 窗最大 432 pt）不覆写该键 |
+
+这些配置键对应的后端能力（应用内提醒、默认输入守卫、回读监听空闲休眠、Wi-Fi 热点自动
+加入）以及 WAV 副本开关由离线测试覆盖，但真实硬件上的端到端行为（真实耳机切换、提示音、
+热点关联（含等待超时后平台迟到成功落地时的自动切回原网络）、休眠唤醒）仍需真机验收。
+默认关闭的是 `autoGenerateWav`、
+`autoRestoreDefaultInput` 与 `autoJoinSoftAp`；`monitorSleepWhenIdle` 与提醒相关开关
+默认开启；Wi-Fi 断点续传是导出服务后端的批次日志行为，
+不是开关：存在未完成批次时录音库顶部显示「上次导出未完成」横幅，提供「继续」「丢弃」
+与传输中的「取消」，热点引导弹窗做一次有界等待（每 1.5 s 轮询、最长 2 min、可取消），
+等到设备热点后会自动继续导出一次，超时、失败或异常时回退手动凭证步骤；这些界面入口的
+离线测试已覆盖，真机 Wi-Fi 续传仍需验收。设置 → 诊断提供
+「导出诊断包…」（自动脱敏）、「打开隔离目录」与「重新校验并删除设备副本」入口。
 
 ## 日志与排查
 
@@ -375,7 +483,9 @@ App 以菜单栏模式运行：Dock 里没有图标，菜单栏右侧有状态�
 ```
 
 本地录音默认在同一个容器的 `Data/Documents/AnkerRecorder/exports`。`AnkerRecorder` 是
-内部目录名，保持这个名称是为了数据兼容，不代表产品名。
+内部目录名，保持这个名称是为了数据兼容，不代表产品名。桥接与 App 日志共用同一个串行
+写入器：文件超过 1 MB 时旧内容先原子改名为 `soundcore-bridge.log.1`（不再清空截断），
+排查时两份都要看。
 
 在 Finder 中打开 `~/Library/Containers/`，进入对应 App 的容器即可找到。正常的启动日志
 包含类似下面的行：
@@ -388,12 +498,23 @@ pcm2blackhole ready: soundcore Work id=… out=48000.0Hz/2ch
 ```
 
 没有 `parent-pid` 行说明跑的还是旧 App；没有 `connected` / `ready` 说明 helper 或驱动
-没有就绪。
+没有就绪。引擎重启的结果行在原有前缀后追加耗时，便于定位数秒级的重启阻塞：
+`[Bridge] engine restart succeeded (elapsed=<n>ms)` 与
+`[Bridge] engine restart failed (stage=… domain=… code=…) elapsed=<n>ms`；健康判定按前缀
+匹配，soak 的 FAIL 子串匹配也仍然成立。
 
-- 三个轴（engine / TCP / readback）都正常时，App 才显示桥接「正常」；这三个词的
-  含义见 [README.md](README.md#术语)。
+- 三个轴（engine / TCP / readback）都为 up 时，App 才显示桥接「正常」；当后端配置键
+  `monitorSleepWhenIdle`（默认开启，设置 → 诊断「空闲时暂停回读监听」可开关）启用并处于
+  休眠时，回读轴为 idle，App 显示「正常（空闲）」（非故障），唤醒后恢复
+  `[Bridge] monitor listening on …` 才回到三轴 up。这些词的含义见
+  [README.md](README.md#术语)。
 - `device not found`、`engine start failed`、`helper exited` 表示异常；
-  `monitor start failed` 表示降级运行。
+  `monitor start failed` 表示降级运行。该配置键启用后，休眠回合会写
+  `[Bridge] monitor sleeping`，唤醒成功写已有的 `monitor listening on` 行；其余
+  `monitor pre-roll …` / `monitor wake …` / `monitor idle self-check …` 均为诊断行，
+  不影响健康判定。其中 `monitor wake failed` 前通常有 `monitor start failed`（启动监听
+  失败时）；2 s 音频队列预卷超时可以直接写 `monitor wake timed out`，不保证前置
+  `monitor start failed` 行。
 - 出现 `no-hear` 说明桥接检测到输出无声并自动恢复过；先确认设备仍在录音、系统输入
   和 Typeless 都选了 `soundcore Work`（虚拟麦克风），再检查 App 是否有麦克风权限。
 - **Typeless 每 2–4 秒顿一下**：常见原因是 App 缺少麦克风权限，readback monitor 的
@@ -471,9 +592,11 @@ App 容器、本地录音与日志不会由 `uninstall.sh` 自动删除；`pkgut
 | App 里连不上录音豆 | 关闭手机蓝牙/飞书；检查蓝牙权限；重启录音豆 |
 | Typeless 没出字 | 系统输入和 Typeless 麦克风都要选 `soundcore Work`（虚拟麦克风）；确认设备正在录音；确认 Typeless 自己有麦克风权限（部分版本还要辅助功能权限） |
 | Typeless 每 2–4 秒顿一下 | 常见原因是 App 缺少麦克风权限，readback watchdog 周期性重启；到「安全性与隐私（macOS 12）/ 隐私与安全性（macOS 13+）→ 麦克风」勾选 `D3200 Bridge`，完全退出再打开 |
-| 升级后系统默认输入/输出变了，或 Typeless 里的麦克风消失 | 驱动 UID 变化；按「升级与迁移」重新选择 `soundcore Work` 与 `Auto-detect (soundcore Work)` |
-| Wi-Fi 导出失败/连不上设备热点 | 首次导出允许 App 的「本地网络」权限；确认手机没有抢占设备；导出完成后确认设备热点已关闭 |
+| 升级后系统默认输入/输出变了，或 Typeless 里的麦克风消失 | 驱动 UID 变化；按「升级与迁移」重新选择 `soundcore Work` 与 `Auto-detect (soundcore Work)`。App 的首页（桥接端到端就绪且已连接/录音时显示横幅）与菜单栏 popover 会提示默认输入不是虚拟麦克风并可点「设为默认输入」（只尝试一次，失败会打开系统设置 → 声音 → 输入）；设置页「音频链路」也提供「设为默认输入」按钮（失败会给出手动路径提示） |
+| Wi-Fi 导出失败/连不上设备热点 | 首次导出允许 App 的「本地网络」权限；确认手机没有抢占设备；导出完成后确认设备热点已关闭。向同一目标目录再次导出同一批文件时，可跳过已提交文件继续未完成部分；存在未完成批次时，录音库顶部显示「上次导出未完成」横幅，可「继续」或「丢弃」（丢弃不删除已导出的文件）；热点引导弹窗做一次有界等待（每 1.5 s 轮询、最长 2 min、可取消），等待到设备热点后会自动继续导出一次，等待超时或失败可打开 Wi-Fi 设置或复制 SSID / 密码 / 端点后手动继续；热点自动加入可在设置 → 传输的「导出时自动连接设备热点」开关启用（仅系统支持自动加入时显示，默认关闭），失败时回退手动连接；等待关联超时后若平台关联稍后仍成功落地且记录仍属本次尝试，会自动尝试切回原网络一次（切回失败保留记录供后续重试，不自行重试） |
+| 蓝牙耳机一连接，系统默认输入就被切走 | 设置 → 音频链路有「防止蓝牙耳机抢走麦克风」开关（默认关闭）；启用后只在前一个稳定默认输入是 `soundcore Work` 且由设备变化触发时切回，不会抢回手动选的其它输入；10 s 内切回超过 3 次会暂停 60 s 并发出应用内提醒「默认输入守护已暂停」（正文说明自动切回已暂停 60 秒，可在设置中关闭「自动切回默认输入」） |
 | 有数据但没声音 | 看桥接日志是否有 `no-hear`；确认设备仍在录音、系统**输入**选的是 `soundcore Work`；不行就完全退出再打开 App |
+| 声音设置里 `soundcore Work` 不能选为默认输出 | 预期行为：虚拟麦克风只作为输入设备，驱动不会让它成为默认输出或系统提示音输出；需要外放时选内置扬声器或其他输出设备 |
 | Typeless 结尾少一两个字 | 端到端约 1–1.5 s 固定延迟（设备固件/BLE 缓冲）；说完稍等再结束，或改用设备录音后转写 |
 | 设备里还留着刚才的录音 | 确认「用完删除设备录音」已开；App 未参与或未通过完整性判据的录音不会自动删 |
 | 安装包被 Gatekeeper 拦住 | 右键 pkg → 打开；较新 macOS 没有「打开」时到「安全性与隐私（macOS 12）/ 隐私与安全性（macOS 13+）」点「仍要打开」；App 被拦时同样处理 |

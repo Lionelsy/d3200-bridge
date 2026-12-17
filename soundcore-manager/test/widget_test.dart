@@ -1,8 +1,12 @@
 import 'package:anker_recorder/main.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'support/settings_surface_isolation.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(installSettingsSurfaceIsolation);
+  tearDown(clearSettingsSurfaceIsolation);
   testWidgets('app boots to home shell', (tester) async {
     await tester.pumpWidget(const SoundcoreManagerApp());
     // Primary tab is Home with recording history while idle.

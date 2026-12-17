@@ -1,4 +1,4 @@
-// Contract tests for the menu-bar snapshot (spec §Dart 契约, R2 spec :41-118).
+// Contract tests for the menu-bar snapshot (spec §Dart 契约 :41-118).
 //
 // The truth table is generated from all boolean combinations and compared with
 // the literal spec expressions, so a changed derived rule cannot stay green.
@@ -133,7 +133,7 @@ void main() {
                       'connected=$connected bound=$bound scanning=$scanning '
                       'busy=$busy recording=$recording paused=$paused '
                       'takeStateUnknown=$takeStateUnknown';
-                  // R11: a connected device with an unresolved take may start
+                  // A connected device with an unresolved take may start
                   // (the controller probes first); an offline bound one may
                   // not. `busy` already covers a finalizing take.
                   expect(
@@ -212,7 +212,7 @@ void main() {
                         !busy,
                     reason: 'canUnbind $label',
                   );
-                  // R11: paused no longer blocks scanning — the offline paused
+                  // Paused no longer blocks scanning — the offline paused
                   // bar offers 「连接设备」 as its only actionable entry.
                   expect(
                     s.canScan,
@@ -282,7 +282,7 @@ void main() {
     expect(
       pausedOffline.canScan,
       isTrue,
-      reason: 'R11: the offline paused bar offers 连接设备, so scan is allowed',
+      reason: 'the offline paused bar offers 连接设备, so scan is allowed',
     );
     expect(pausedOffline.canStop, isFalse);
   });
@@ -293,8 +293,8 @@ void main() {
     expect(json.keys.toSet(), hasLength(25));
   });
 
-  test('busy and queued payloads keep the frozen 25 keys (B3)', () {
-    // B3 only changes wording: the busy header reuses the existing
+  test('busy and queued payloads keep the frozen 25 keys', () {
+    // Wording changes only: the busy header reuses the existing
     // `stateLabel`/`status` slots instead of adding a new operation field.
     final busy = _snapshot(
       connected: true,
@@ -327,7 +327,7 @@ void main() {
     expect(json.keys, hasLength(25));
   });
 
-  test('the B12 disclosure state adds no menu-bar key', () {
+  test('the disclosure state adds no menu-bar key', () {
     // The notice is a Home disclosure, not a menu-bar action. Even a
     // controller that reports it pending must keep the frozen 25-key payload.
     final c = _NoticeSnapshotController();
@@ -341,7 +341,7 @@ void main() {
     expect(
       source,
       isNot(contains('autoDeleteNotice')),
-      reason: 'B12 must not add a menu-bar snapshot field or key',
+      reason: 'the disclosure state must not add a menu-bar snapshot field or key',
     );
   });
 
@@ -536,7 +536,7 @@ void main() {
         )
         ..devices = [];
 
-      // R10 M5: the native `connectBoundDevice` fallback resolves the name
+      // The native `connectBoundDevice` fallback resolves the name
       // itself, so a synthetic candidate would duplicate the same device.
       final devices = MenuBarSnapshot.fromController(c).devices;
       expect(devices, isEmpty);
@@ -613,6 +613,15 @@ void main() {
       expect(s.error, '出错了');
       expect(s.audioProfile, 'close');
       expect(s.stateLabel, '已连接');
+    });
+
+    test('the off profile enters the frozen snapshot value', () {
+      final c = _controller()..audioProfile = AudioProfile.off;
+      final s = MenuBarSnapshot.fromController(c);
+      expect(s.audioProfile, 'off');
+      // The value changes; the frozen 25-key contract does not.
+      expect(s.toJson()['audioProfile'], 'off');
+      expect(s.toJson().keys, hasLength(25));
     });
 
     test('a failed bridge reuses the error row with reason and next step', () {
@@ -945,7 +954,7 @@ void main() {
       final s = MenuBarSnapshot.fromController(c);
       expect(s.busy, isTrue);
       // Offline the state line must stay 「未连接」, so dropping the detail
-      // would hide that an export is running (B3 keeps it).
+      // would hide that an export is running.
       expect(s.stateLabel, '未连接');
       expect(s.status, '正在导出…');
       expect(s.status, isNot(s.stateLabel));
@@ -976,7 +985,7 @@ void main() {
         ..statusMessage = '已停止录音（12s）';
       final saving = MenuBarSnapshot.fromController(c);
       expect(saving.stateLabel, '正在保存…');
-      // B3: the connected busy header carries the operation once. The state
+      // The connected busy header carries the operation once. The state
       // line owns 「正在保存…」 and the detail line stays absent instead of
       // repeating it (the JSON slot itself stays frozen).
       expect(saving.status, isNull);
@@ -1057,11 +1066,11 @@ void main() {
     });
   });
 
-  // B4: the busy header names the operation behind the busy window.
+  // The busy header names the operation behind the busy window.
   // `BusyKind` is display-only and derived from structured controller state;
   // these cases pin every kind, the overlap priority, raw-text immunity and
   // the frozen 25-key payload. Wording must never become a capability gate.
-  group('busy kind wording (B4)', () {
+  group('busy kind wording', () {
     test('connecting names the handshake once, with no detail line', () {
       final c = _controller()..phase = AppPhase.connecting;
 
@@ -1437,7 +1446,7 @@ void main() {
   );
 
   test(
-    'a live take keeps its elapsed progress line (B3 keeps status facts)',
+    'a live take keeps its elapsed progress line',
     () async {
       final ble = _SnapshotFakeBle();
       final c = _controller(ble: ble);
@@ -1507,7 +1516,7 @@ void main() {
     },
   );
 
-  test('an offline paused device can scan (R11 连接设备 entry)', () {
+  test('an offline paused device can scan (连接设备 entry)', () {
     final c = _controller()
       ..connected = false
       ..activeDevice = null

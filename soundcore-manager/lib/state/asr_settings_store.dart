@@ -23,7 +23,16 @@ class AsrSettingsStore {
   static const _fileName = 'asr_settings.json';
   static Future<void> _pendingSave = Future<void>.value();
 
-  static Future<File> _file() => AppPaths.documentsFile(_fileName);
+  /// The settings file [loadSettings] and [saveSettings] share.
+  ///
+  /// [debugFileOverride] is honored by both: a save that ignored the override
+  /// would write the real documents file while the load read the override, so
+  /// a test (or a future isolated profile) would read stale settings back.
+  static Future<File> _file() async {
+    final override = debugFileOverride;
+    if (override != null) return override;
+    return AppPaths.documentsFile(_fileName);
+  }
 
   /// Test seam: isolates a test process from the real settings file.
   @visibleForTesting

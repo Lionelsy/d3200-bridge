@@ -1,7 +1,8 @@
 // Text helpers for transcripts that are already stored on disk.
 //
-// Speech-to-text generation was removed; these functions only normalize and
-// decorate historical transcript text for read-only display.
+// Text comes either from the live ASR path or from a user-initiated
+// transcription of a saved local file; these functions only normalize and
+// decorate that stored text for display.
 
 /// One diarized speaker found in a completed transcript.
 class TranscriptSpeaker {

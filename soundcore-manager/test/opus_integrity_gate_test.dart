@@ -1,4 +1,4 @@
-// S8: bounded Opus integrity gate before destructive local/device actions.
+// Bounded Opus integrity gate before destructive local/device actions.
 //
 // The gate is an *extra* proof on top of the byte/duration completeness rule:
 //
@@ -25,6 +25,7 @@
 // controller seam wraps the real `OpusSampleProbe.check`, so offsets, file
 // reads, per-frame reset and disposal are the production code paths.
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -383,6 +384,113 @@ void main() {
         isEmpty,
         reason: 'the 5 s flush delay has not elapsed yet',
       );
+    });
+
+    test('a claim replaced while its probe is pending does not abandon the '
+        'remaining claims', () async {
+      final doneId = _newFileId();
+      final replacedId = _newFileId();
+      final doneEntry = _entry(doneId, frames: 100);
+      final replacedEntry = _entry(replacedId, frames: 100);
+      final donePath = await _writeTaggedOpusFrames(doneId, 100);
+      final replacedPath = await _writeTaggedOpusFrames(replacedId, 100);
+      final ble = _TestBle();
+      final gate = Completer<OpusSampleVerdict>();
+      final probed = <String>[];
+      final c = _controller(
+        ble: ble,
+        deleteFlushDelay: const Duration(seconds: 5),
+        probe: (path) {
+          probed.add(path);
+          if (probed.length == 1) return gate.future;
+          return Future.value(OpusSampleVerdict.ok);
+        },
+      );
+      c.files = [doneEntry, replacedEntry];
+      c.localPathsByFileId[doneId] = donePath;
+      c.localPathsByFileId[replacedId] = replacedPath;
+      c.seedOfflineDeleteClaimForTesting(
+        fileId: doneId,
+        opusPath: donePath,
+        manifestBytes: doneEntry.payloadBytes,
+      );
+      c.seedOfflineDeleteClaimForTesting(
+        fileId: replacedId,
+        opusPath: replacedPath,
+        manifestBytes: replacedEntry.payloadBytes,
+      );
+
+      final pending = c.completeOfflineDeleteClaimsForTesting({
+        doneId,
+        replacedId,
+      });
+      await _until(() => probed.isNotEmpty, reason: 'first claim probe');
+      // Replace the first claim while its probe is awaiting.
+      c.seedOfflineDeleteClaimForTesting(
+        fileId: doneId,
+        opusPath: donePath,
+        manifestBytes: doneEntry.payloadBytes,
+      );
+      gate.complete(OpusSampleVerdict.ok);
+      await pending;
+
+      expect(probed, [donePath, replacedPath]);
+      expect(c.offlineDeleteClaimCount, 1,
+          reason: 'the replaced claim remains; the other claim completes');
+      expect(c.pendingDeviceDeleteIds, [replacedId]);
+      expect(ble.deleteFrames, isEmpty,
+          reason: 'the queue flush delay has not elapsed');
+    });
+
+    test('disabling auto-delete mid-pass clears every claim without deleting',
+        () async {
+      final firstId = _newFileId();
+      final secondId = _newFileId();
+      final firstEntry = _entry(firstId, frames: 100);
+      final secondEntry = _entry(secondId, frames: 100);
+      final firstPath = await _writeTaggedOpusFrames(firstId, 100);
+      final secondPath = await _writeTaggedOpusFrames(secondId, 100);
+      final ble = _TestBle();
+      final gate = Completer<OpusSampleVerdict>();
+      final probed = <String>[];
+      final c = _controller(
+        ble: ble,
+        deleteFlushDelay: const Duration(milliseconds: 20),
+        probe: (path) {
+          probed.add(path);
+          if (probed.length == 1) return gate.future;
+          return Future.value(OpusSampleVerdict.ok);
+        },
+      );
+      c.files = [firstEntry, secondEntry];
+      c.localPathsByFileId[firstId] = firstPath;
+      c.localPathsByFileId[secondId] = secondPath;
+      c.seedOfflineDeleteClaimForTesting(
+        fileId: firstId,
+        opusPath: firstPath,
+        manifestBytes: firstEntry.payloadBytes,
+      );
+      c.seedOfflineDeleteClaimForTesting(
+        fileId: secondId,
+        opusPath: secondPath,
+        manifestBytes: secondEntry.payloadBytes,
+      );
+
+      final pending = c.completeOfflineDeleteClaimsForTesting({
+        firstId,
+        secondId,
+      });
+      await _until(() => probed.isNotEmpty, reason: 'first claim probe');
+      c.autoDeleteDeviceRecordings = false;
+      gate.complete(OpusSampleVerdict.ok);
+      await pending;
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      expect(probed, hasLength(1),
+          reason: 'the disabled pass stops at the current claim');
+      expect(c.offlineDeleteClaimCount, 0);
+      expect(c.pendingDeviceDeleteIds, isEmpty);
+      expect(ble.deleteFrames, isEmpty);
     });
   });
 

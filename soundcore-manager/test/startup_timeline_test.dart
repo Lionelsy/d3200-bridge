@@ -1,11 +1,12 @@
-// P3 cold-start observability: the pure timeline contract.
+// Cold-start observability: the pure timeline contract.
 //
 // Every test injects a monotonic fake clock and a recording scheduler, so no
 // real 5 s timer is left behind and no assertion depends on wall-clock time.
 // The tests pin *shape* (one `[Startup]` summary, `src=` sides, first-value
 // latch, absent, one late line per late stage, no write before the summary)
-// rather than any millisecond value — except the native negative offset, which
-// is the one value the contract names literally.
+// rather than any millisecond value. The values pinned literally are the ones
+// the contract names: the native negative offset, `markAgo`'s negative result,
+// and the explicit `markAt`/`observedAt` instants a test hands in.
 
 import 'dart:io';
 
@@ -301,6 +302,23 @@ void main() {
       expect(_marks(harness.summary)['bridge.ready'], '+100ms');
     });
 
+    test(
+      'observeHelperLine keeps the stderr read instant when the log write lags',
+      () {
+        final harness = _Harness();
+        addTearDown(harness.timeline.dispose);
+        harness.clock.advance(const Duration(milliseconds: 300));
+        final readAt = harness.clock.now; // when stderr was read
+        harness.clock.advance(const Duration(milliseconds: 700)); // logging cost
+        harness.timeline.observeHelperLine(
+          'pcm2blackhole ready: soundcore Work id=93 out=48000Hz/1ch',
+          observedAt: readAt,
+        );
+        harness.timeline.emitSummary();
+        expect(_marks(harness.summary)['bridge.ready'], '+300ms');
+      },
+    );
+
     test('a missing helper never becomes 0ms', () {
       final harness = _Harness();
       addTearDown(harness.timeline.dispose);
@@ -333,7 +351,7 @@ void main() {
       }, returnsNormally);
     });
 
-    test('markAt and markAgo are memory-only and support negative offsets', () {
+    test('markAt records the given instant, markAgo subtracts from now', () {
       final harness = _Harness();
       addTearDown(harness.timeline.dispose);
       harness.timeline.markAt('dart.main', const Duration(milliseconds: 100));
@@ -343,10 +361,32 @@ void main() {
       expect(harness.lines, isEmpty);
       harness.timeline.emitSummary();
       final marks = _marks(harness.summary);
-      // An instant that predates the timeline is truthful, not clamped to zero.
-      expect(marks['dart.main'], matches(RegExp(r'^-\d+ms$')));
+      // `at` is the value, not `now - at`: the clock is still at zero here, so
+      // the old formula would have produced -100ms for a caller that measured
+      // 100 ms after startup.
+      expect(marks['dart.main'], '+100ms');
+      // markAgo keeps its `now - ago` semantics: an instant that predates the
+      // timeline is truthful, not clamped to zero.
       expect(marks['dart.firstSnapshot'], matches(RegExp(r'^-\d+ms$')));
       expect(harness.summary, contains('helper.spawns=2'));
+    });
+
+    test('markAt never re-bases an instant onto the current clock', () {
+      final harness = _Harness();
+      addTearDown(harness.timeline.dispose);
+      harness.clock.advance(const Duration(milliseconds: 500));
+      // Measured 120 ms after startup, handed over 380 ms later.
+      harness.timeline.markAt(
+        'dart.firstFrame',
+        const Duration(milliseconds: 120),
+      );
+      harness.clock.advance(const Duration(milliseconds: 500));
+      harness.timeline.emitSummary();
+      expect(
+        _marks(harness.summary)['dart.firstFrame'],
+        '+120ms',
+        reason: 'the recorded value is `at`, not `now - at` (which is 380ms)',
+      );
     });
 
     test('dispose cancels the summary and silences later marks', () {
@@ -363,6 +403,68 @@ void main() {
       );
       harness.timeline.emitSummary();
       expect(harness.lines, isEmpty);
+    });
+
+    test('diagnostic monitor lines never mark a startup stage', () {
+      final harness = _Harness();
+      addTearDown(harness.timeline.dispose);
+      for (final line in const [
+        '[Bridge] monitor sleeping',
+        '[Bridge] monitor wake failed; sleep disabled for this helper',
+        '[Bridge] monitor wake timed out; sleep disabled for this helper',
+        '[Bridge] monitor pre-roll timeout; releasing buffered audio',
+        '[Bridge] monitor pre-roll cap reached; releasing buffered audio',
+        '[Bridge] monitor pre-roll dropped 120ms',
+        '[Bridge] monitor idle self-check: readback ok',
+        '[Bridge] monitor idle self-check: no tap callback',
+      ]) {
+        expect(harness.timeline.observeHelperLine(line), isNull, reason: line);
+      }
+      harness.timeline.emitSummary();
+      expect(harness.lines, hasLength(1));
+      for (final name in const [
+        'bridge.ready',
+        'bridge.tcp',
+        'bridge.readbackArmed',
+      ]) {
+        expect(_marks(harness.summary)[name], 'absent', reason: name);
+      }
+    });
+
+    test('a wake-up monitor line keeps the first readback mark', () {
+      final harness = _Harness();
+      addTearDown(harness.timeline.dispose);
+      harness.clock.advance(const Duration(milliseconds: 100));
+      expect(
+        harness.timeline.observeHelperLine(
+          'pcm2blackhole ready: soundcore Work id=93 out=48000Hz/1ch',
+        ),
+        'bridge.ready',
+      );
+      harness.clock.advance(const Duration(milliseconds: 50));
+      expect(
+        harness.timeline.observeHelperLine(
+          '[Bridge] monitor listening on soundcore Work 48000Hz/1ch',
+        ),
+        'bridge.readbackArmed',
+      );
+      harness.clock.advance(const Duration(seconds: 20));
+      expect(
+        harness.timeline.observeHelperLine('[Bridge] monitor sleeping'),
+        isNull,
+      );
+      harness.clock.advance(const Duration(seconds: 25));
+      expect(
+        harness.timeline.observeHelperLine(
+          '[Bridge] monitor listening on soundcore Work 48000Hz/1ch',
+        ),
+        'bridge.readbackArmed',
+      );
+      harness.clock.advance(const Duration(seconds: 4));
+      harness.timeline.emitSummary();
+      final marks = _marks(harness.summary);
+      expect(marks['bridge.ready'], '+100ms');
+      expect(marks['bridge.readbackArmed'], '+150ms');
     });
   });
 
@@ -521,49 +623,65 @@ void main() {
   });
 
   group('release-visible sink', () {
-    test('BridgeService.logStartup appends an ISO-prefixed [Startup] line', () {
-      final temp = Directory.systemTemp.createTempSync('startup_log_sink_');
-      addTearDown(() {
-        if (temp.existsSync()) temp.deleteSync(recursive: true);
-      });
-      final logFile = File('${temp.path}/soundcore-bridge.log');
-      final service = BridgeService.forTesting(logFile: logFile);
-      final timeline = StartupTimeline(
-        clock: _FakeClock().call,
-        schedule: (_, _) {},
-        sink: service.logStartup,
-      );
-      addTearDown(timeline.dispose);
+    test(
+      'BridgeService.logStartup appends an ISO-prefixed [Startup] line',
+      () async {
+        final temp = Directory.systemTemp.createTempSync('startup_log_sink_');
+        addTearDown(() {
+          if (temp.existsSync()) temp.deleteSync(recursive: true);
+        });
+        final logFile = File('${temp.path}/soundcore-bridge.log');
+        final service = BridgeService.forTesting(logFile: logFile);
+        final timeline = StartupTimeline(
+          clock: _FakeClock().call,
+          schedule: (_, _) {},
+          sink: service.logStartup,
+        );
+        addTearDown(timeline.dispose);
 
-      timeline
-        ..mark('dart.main', src: 'dart')
-        ..emitSummary();
+        timeline
+          ..mark('dart.main', src: 'dart')
+          ..emitSummary();
+        // The line is queued, not written on the caller's thread; flush before
+        // reading so the assertion does not race the writer.
+        await service.flushLog();
 
-      final lines = logFile.readAsLinesSync();
-      expect(lines, hasLength(1));
-      expect(
-        lines.single,
-        matches(RegExp(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+ ')),
-      );
-      expect(lines.single, contains('[Startup] origin=cold-start'));
-      expect(lines.single, contains('dart.main='));
-    });
+        final lines = logFile.readAsLinesSync();
+        expect(lines, hasLength(1));
+        expect(
+          lines.single,
+          matches(RegExp(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+ ')),
+        );
+        expect(lines.single, contains('[Startup] origin=cold-start'));
+        expect(lines.single, contains('dart.main='));
+      },
+    );
 
-    test('the shared log still rotates at 1 MB before appending', () {
-      final temp = Directory.systemTemp.createTempSync('startup_log_rotate_');
-      addTearDown(() {
-        if (temp.existsSync()) temp.deleteSync(recursive: true);
-      });
-      final logFile = File('${temp.path}/soundcore-bridge.log')
-        ..writeAsStringSync('x' * (1024 * 1024 + 1));
-      final service = BridgeService.forTesting(logFile: logFile);
+    test(
+      'the shared log rotates to .log.1 at 1 MB and keeps the old session',
+      () async {
+        final temp = Directory.systemTemp.createTempSync('startup_log_rotate_');
+        addTearDown(() {
+          if (temp.existsSync()) temp.deleteSync(recursive: true);
+        });
+        final oldContent = 'x' * (1024 * 1024 + 1);
+        final logFile = File('${temp.path}/soundcore-bridge.log')
+          ..writeAsStringSync(oldContent);
+        final service = BridgeService.forTesting(logFile: logFile);
 
-      service.logStartup('[Startup] origin=cold-start summaryAt=+5000ms');
+        service.logStartup('[Startup] origin=cold-start summaryAt=+5000ms');
+        await service.flushLog();
 
-      expect(logFile.lengthSync(), lessThan(1024 * 1024));
-      final content = logFile.readAsStringSync();
-      expect(content, isNot(contains('xxxxxxxx')));
-      expect(content, contains('[Startup] origin=cold-start'));
-    });
+        expect(logFile.lengthSync(), lessThan(1024 * 1024));
+        final content = logFile.readAsStringSync();
+        expect(content, isNot(contains('xxxxxxxx')));
+        expect(content, contains('[Startup] origin=cold-start'));
+        // The session that hit the threshold survives byte for byte instead of
+        // being truncated away.
+        final rotated = File('${logFile.path}.1');
+        expect(rotated.existsSync(), isTrue);
+        expect(rotated.readAsStringSync(), oldContent);
+      },
+    );
   });
 }

@@ -1,4 +1,4 @@
-// A1 artifact provenance — a reused file id must never publish the previous
+// Artifact provenance — a reused file id must never publish the previous
 // take's derived WAV, and a `.bak` journal recovery must never turn a stale
 // generation into append ownership.
 //
@@ -14,7 +14,7 @@
 //    terminal rows from the same `.bak` still load normally.
 // ③ A normal `.bak` recovery whose backup holds a terminal identity is still
 //    usable, and first-run / healthy-main reads are unchanged.
-// ④ The A1 append rules still hold: App pause/resume and a device
+// ④ The append rules still hold: App pause/resume and a device
 //    `liveObserved` pause/continue append (and keep their WAV), and a real
 //    stop still makes the next same-id take fresh.
 //
@@ -26,6 +26,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/protocol/commands.dart';
 import 'package:anker_recorder/protocol/frame.dart';
@@ -257,7 +258,7 @@ class _FakeBle extends BleService {
 ///
 /// The open `RandomAccessFile` keeps the old inode readable after the stream
 /// quarantines it (POSIX rename), which is exactly the "conversion already
-/// opened the old input" shape A1 must survive.
+/// opened the old input" shape must survive.
 class _GatedWavConverter {
   final List<String> calls = <String>[];
   final List<int> inputBytes = <int>[];
@@ -339,13 +340,12 @@ class _GatedWavConverter {
 
 int _fileIdCounter = 0;
 
-/// A file id well after "now" so the RTC-compatibility gate can pass.
-int _newFileId() {
-  final seconds =
-      DateTime.now().add(const Duration(minutes: 5)).millisecondsSinceEpoch ~/
-      1000;
-  return seconds + 5000 + _fileIdCounter++;
-}
+/// A fixed future base (inside the RTC window and never earlier than the take
+/// start) plus a process-wide counter: file ids stay unique without depending
+/// on the wall clock.
+const int _fileIdBaseSeconds = 1900000000;
+
+int _newFileId() => _fileIdBaseSeconds + _fileIdCounter++;
 
 ScannedDevice _device(String id) =>
     ScannedDevice(id: id, name: 'Recorder $id', rssi: -50);
@@ -379,6 +379,7 @@ RecorderController _controller(
 }) {
   final controller = RecorderController(
     loadPersistedState: false,
+    opusSampleProbe: (_) async => OpusSampleVerdict.ok,
     ble: ble,
     takeIdentityStore: store,
     wavConverter: wavConverter,
@@ -395,6 +396,9 @@ RecorderController _controller(
   controller.connected = true;
   controller.phase = AppPhase.ready;
   controller.activeDevice = _device(_deviceId);
+  // This suite pins the take-bound `.wav` lifecycle (finalize/pull
+  // conversions and their quarantine), so it keeps the automatic-WAV opt-in.
+  controller.autoGenerateWav = true;
   // A test take must never arm a real device delete.
   controller.setAutoDeleteDeviceRecordings(false);
   addTearDown(controller.dispose);
@@ -423,6 +427,11 @@ Future<int> _beginAppTake(
   await _until(
     () => c.realtimeState.bytesReceived == sequences.length * _frameBytes,
     reason: 'bytes received for $fileId',
+  );
+  await _waitOpusFrames(
+    _export(fileId),
+    sequences.length,
+    reason: 'bytes written to disk for $fileId',
   );
   final token = c.realtimeState.takeToken;
   expect(token, isNotNull, reason: 'the live session carries a take token');
@@ -476,14 +485,37 @@ Future<void> _until(
   Duration timeout = const Duration(seconds: 5),
   String? reason,
 }) async {
-  final deadline = DateTime.now().add(timeout);
+  final stopwatch = Stopwatch()..start();
   while (!predicate()) {
-    if (DateTime.now().isAfter(deadline)) {
+    if (stopwatch.elapsed > timeout) {
       fail('timed out waiting for ${reason ?? 'condition'}');
     }
     await Future<void>.delayed(const Duration(milliseconds: 5));
   }
 }
+
+/// Waits until [file] exists and holds exactly [expected] bytes.
+///
+/// `IOSink.add` only queues the slice and the in-memory `bytesReceived`
+/// counter advances before the bytes reach the file, so tests must wait for
+/// disk readiness before reading lengths or contents.
+Future<void> _untilFileLength(
+  File file,
+  int expected, {
+  String? reason,
+}) => _until(
+  () => file.existsSync() && file.lengthSync() == expected,
+  reason:
+      '${reason ?? 'file length'} '
+      '($expected bytes in ${p.basename(file.path)})',
+);
+
+Future<void> _waitOpusFrames(File file, int frames, {String? reason}) =>
+    _untilFileLength(
+      file,
+      frames * _frameBytes,
+      reason: reason ?? '$frames opus frame(s) on disk',
+    );
 
 final DateTime _journalStart = DateTime(2026, 11, 26, 12, 0, 0);
 
@@ -623,6 +655,11 @@ void main() {
       expect(tokenB, isNot(tokenA));
       expect(c.realtimeState.resumedSession, isFalse);
       expect(c.realtimeState.quarantinedPath, isNotNull);
+      await _waitOpusFrames(
+        opusPath,
+        1,
+        reason: 'take B wrote its frame to disk',
+      );
       expect(await opusPath.length(), _frameBytes);
       _expectFrames(await opusPath.readAsBytes(), fills: const [0x22]);
       final opusQuarantine = _quarantinedFiles(fileId, suffix: '.opus');
@@ -693,6 +730,11 @@ void main() {
         isEmpty,
         reason: 'quarantined bytes never become catalogue rows',
       );
+      await _waitOpusFrames(
+        opusPath,
+        1,
+        reason: 'the new take kept its frame on disk',
+      );
       expect(await opusPath.length(), _frameBytes);
       _expectFrames(await opusPath.readAsBytes(), fills: const [0x22]);
       expect(c.pendingDeviceDeleteCount, 0);
@@ -734,6 +776,11 @@ void main() {
       expect(token, isNotNull);
       expect(c.realtimeState.resumedSession, isFalse);
       expect(c.realtimeState.quarantinedPath, isNotNull);
+      await _waitOpusFrames(
+        opusPath,
+        1,
+        reason: 'the token-less reuse wrote its frame to disk',
+      );
       expect(await opusPath.length(), _frameBytes);
       _expectFrames(await opusPath.readAsBytes(), fills: const [0x33]);
       final opusQuarantine = _quarantinedFiles(fileId, suffix: '.opus');
@@ -763,6 +810,11 @@ void main() {
       _expectFrames(
         staleWav.sublist(utf8.encode('WAV-A:').length),
         fills: const [0x11, 0x11],
+      );
+      await _waitOpusFrames(
+        opusPath,
+        1,
+        reason: 'the new take kept its frame on disk',
       );
       expect(await opusPath.length(), _frameBytes);
       _expectFrames(await opusPath.readAsBytes(), fills: const [0x33]);
@@ -1091,6 +1143,11 @@ void main() {
         () => c.realtimeState.bytesReceived == _frameBytes,
         reason: 'the fresh session wrote its own bytes',
       );
+      await _waitOpusFrames(
+        opusPath,
+        1,
+        reason: 'the fresh session wrote its bytes to disk',
+      );
       expect(c.localPathsByFileId[fileId], opusPath.path);
       _expectFrames(await opusPath.readAsBytes(), fills: const [0x55]);
     }, timeout: const Timeout(Duration(seconds: 30)));
@@ -1366,6 +1423,11 @@ void main() {
           () => c.realtimeState.bytesReceived == 3 * _frameBytes,
           reason: 'the resumed slice is appended',
         );
+        await _waitOpusFrames(
+          opusPath,
+          3,
+          reason: 'the resumed slice reached disk',
+        );
         _expectFrames(
           await opusPath.readAsBytes(),
           fills: const [0x11, 0x11, 0x33],
@@ -1486,6 +1548,11 @@ void main() {
           () => c.realtimeState.bytesReceived == 3 * _frameBytes,
           reason: 'the continued slice is appended',
         );
+        await _waitOpusFrames(
+          opusPath,
+          3,
+          reason: 'the continued slice reached disk',
+        );
         _expectFrames(
           await opusPath.readAsBytes(),
           fills: const [0x11, 0x11, 0x33],
@@ -1541,6 +1608,11 @@ void main() {
         await _until(
           () => c.realtimeState.bytesReceived == _frameBytes,
           reason: 'the new take wrote its own first frame',
+        );
+        await _waitOpusFrames(
+          opusPath,
+          1,
+          reason: 'the new take wrote its first frame to disk',
         );
         _expectFrames(await opusPath.readAsBytes(), fills: const [0x55]);
         expect(c.pendingDeviceDeleteCount, 0);

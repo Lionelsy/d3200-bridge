@@ -9,12 +9,15 @@ import 'package:anker_recorder/ui/widgets/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'support/settings_surface_isolation.dart';
 
 /// Phase 1 contract: the shell picks sidebar >=1120, rail 900–1119 and the
 /// bottom bar below 900, none of the target windows overflow, and the page
 /// header shares the centred body column at every width.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(installSettingsSurfaceIsolation);
+  tearDown(clearSettingsSurfaceIsolation);
 
   Future<void> pumpShell(
     WidgetTester tester, {

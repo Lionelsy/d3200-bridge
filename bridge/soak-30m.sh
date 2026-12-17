@@ -6,7 +6,7 @@
 # microphone at real time. This exercises the queue controller, the drift
 # resampler and the readback watchdog for the length of a long meeting.
 #
-# Drift acceptance (R12A-Q4): a default run is three real-time ffmpeg segments:
+# Drift acceptance: a default run is three real-time ffmpeg segments:
 #     0 .. DURATION*2/5             -readrate 1
 #     DURATION*2/5 .. +300 s        -readrate 1.0006  (600 ppm fast source)
 #     .. DURATION                   -readrate 1
@@ -20,7 +20,7 @@
 # segment is not masked by a successful last one. SIGTERM (143) is normalized
 # only when this script aborted or cleaned up.
 #
-# Release-shaped run (R6 spec I.1): the helper is started with
+# Release-shaped run: the helper is started with
 #     --profile shirt --profile-file <temporary JSON> --parent-pid $$
 # i.e. the same DSP and parent-watchdog arguments the packaged app passes, with
 # the profile file switched to "far" and back to "shirt" to exercise the 0.5 s
@@ -35,7 +35,7 @@
 # "== soak audio start ==" marker: a restart after measured audio begins still
 # fails the run; the deterministic start-up re-arm does not.
 #
-# Logs and lock (R12A-S3): every run writes its own
+# Logs and lock: every run writes its own
 #     <script dir>/soak-30m-<UTC>-<DURATION>s[-force].log
 # with a run header (run id, helper, device, duration, force, drift parameters)
 # and every RESULT: line. bridge/soak-30m.log is only a symlink to the newest
@@ -47,10 +47,17 @@
 # it is stale and removed; a live pid always refuses, a dead pid is cleared.
 # cleanup releases only this run's lock.
 #
-# Offline replay (R12A-Q4): --verify-log DIR reads DIR/run.log and DIR/qcounts
-# (<elapsed> <queue-line-count> <latest queue ms> per line), takes ELAPSED from
-# the last qcounts line, and runs the same verdict() without ffmpeg, a helper,
-# a device or the lock. Nothing is written into DIR.
+# Offline replay: --verify-log DIR reads DIR/run.log and DIR/qcounts
+# (<elapsed> <queue-line-count> [<latest queue ms>] per line), takes ELAPSED
+# from the run-meta line when the log has one and from the last qcounts line
+# otherwise, and runs the same verdict() without ffmpeg, a helper, a device or
+# the lock. The run header's duration / short / force keys decide the bounds
+# and the verdict. A real run persists its terminal state in run-meta (elapsed,
+# audio_seconds, ffmpeg_exit, helper_exit, tee_exit, aborted, watcher_died,
+# heartbeat) and appends a soak-abort line when aborted; replay restores those
+# fields, honors an existing RESULT: FAILED line, and checks heartbeat evidence
+# from run-meta or DIR/heartbeat when present. Legacy logs without the new
+# fields still replay. Nothing is written into DIR.
 #
 # Usage: ./soak-30m.sh [--check] [--force] [--duration SECONDS] [--helper PATH]
 #                      [--verify-log DIR] ["Device Name"]
@@ -158,14 +165,14 @@ VERIFY_LOG_DIR=""
 # watchdog re-arms both engines within ~1 s. Three seconds gives that transition
 # room without materially changing the run time.
 STARTUP_SETTLE=3
-# Explicit readiness budget (R12A-S6). The helper normally prints its ready line
+# Explicit readiness budget. The helper normally prints its ready line
 # within a second; a slow CoreAudio start is allowed up to 60 s. The loop is
 # bounded by wall clock, not by an iteration count, so per-iteration overhead
 # (grep/command substitution) cannot stretch the budget.
 READY_SECONDS=60
 AUDIO_MARKER="== soak audio start =="
 
-# Drift window (R12A-Q4). Replaced below after argument parsing.
+# Drift window. Replaced below after argument parsing.
 DRIFT_SECONDS=300
 DRIFT_SETTLE=60
 DRIFT_RATE="1.0006"
@@ -176,7 +183,7 @@ RUN_ID=""
 LOG=""
 LOG_WRITABLE=0
 
-# Lock (R12A-S3). Computed before acquire_lock() runs.
+# Lock. Computed before acquire_lock() runs.
 LOCK_ROOT="${TMPDIR:-/tmp}"
 LOCK_ROOT="${LOCK_ROOT%/}"
 LOCK_DIR="$LOCK_ROOT/pcm2blackhole-soak.lock"
@@ -202,6 +209,8 @@ ff_status=0
 tee_status=0
 ABORTED=0
 ABORT_MSG=""
+WATCHER_DIED=0
+HEARTBEAT_LAST=""
 failures=""
 
 # --- error handling conventions (bash 3.2 + set -euo pipefail) --------------
@@ -235,11 +244,27 @@ log_after_marker() {
 }
 log_count_after_marker() { log_after_marker | grep -Fc -- "$1" || true; }
 log_count_re_after_marker() { log_after_marker | grep -Ec -- "$1" || true; }
-# Latest queue= value after the marker; the watcher stores it as the third
-# QCOUNTS column so verdict() can assert on the drift window.
-latest_queue_ms() {
-  log_after_marker | grep -F 'queue=' | grep -Fv -- 'ms ->' | tail -n 1 \
-    | awk -F'queue=' '{ split($2, a, "ms"); print a[1] + 0 }' || true
+# The profile file is how the running helper is told to switch scenes. The
+# helper watches the directory for renames, so the file is always replaced
+# whole: a same-directory temp file plus an atomic rename. An in-place rewrite
+# would let the helper read a half-written file and is not supported.
+write_profile_file() {
+  local tmp="$PROFILE_FILE.tmp.$$"
+  printf '{"profile":"%s"}\n' "$1" > "$tmp"
+  mv -f "$tmp" "$PROFILE_FILE"
+}
+# One pass over the log for the watcher: the number of queue= samples after the
+# audio marker and the latest value. The value is empty before the first sample
+# so the watcher never fabricates a 0 ms reading.
+queue_tick() {
+  log_after_marker | awk '
+    /queue=/ && !/ms ->/ {
+      n++
+      split($0, a, "queue=")
+      v = a[2] + 0
+    }
+    END { printf "%d %s\n", n + 0, (n > 0 ? v : "") }
+  '
 }
 fail() { failures="${failures}$1
 "; }
@@ -367,6 +392,10 @@ usage: ./soak-30m.sh [--check] [--force] [--duration SECONDS] [--helper PATH]
              run is reported as bench-only and is never an acceptance result
   --verify-log DIR
              replay DIR/run.log + DIR/qcounts through the same verdict offline;
+             the run header's duration/short/force keys decide the bounds;
+             ELAPSED comes from the run-meta line, or the last qcounts line;
+             restores exit codes/abort/watcher/heartbeat recorded in run-meta
+             and soak-abort, and honors an existing RESULT: FAILED line;
              starts no helper/ffmpeg, takes no lock, writes nothing
   final line is one of: ACCEPTED (exit 0) / SHORT SOAK PASSED (exit 0) /
                         BENCH ONLY (exit 0) / FAILED (exit 1)
@@ -466,6 +495,36 @@ if [ "$VERIFY_MODE" -eq 1 ]; then
     exit 2
   fi
 fi
+# --verify-log replay: the run header records the planned duration and the
+# short/force flags, and they decide every bound below. The header is eight
+# lines with `duration=` on the fifth, so read that line and never the first
+# one. A missing or unreadable header keeps the command-line defaults.
+if [ "$VERIFY_MODE" -eq 1 ] && [ -f "$VERIFY_LOG_DIR/run.log" ]; then
+  header_line="$(grep -m1 '^duration=' "$VERIFY_LOG_DIR/run.log" 2>/dev/null || true)"
+  case "$header_line" in
+    duration=*)
+      for tok in $header_line; do
+        case "$tok" in
+          duration=*s)
+            header_duration="${tok#duration=}"
+            header_duration="${header_duration%s}"
+            case "$header_duration" in
+              ''|*[!0-9]*) ;;
+              *) DURATION="$header_duration" ;;
+            esac
+            ;;
+          short=0) SHORT=0 ;;
+          short=1) SHORT=1 ;;
+          force=0) FORCE=0 ;;
+          force=1) FORCE=1 ;;
+        esac
+      done
+      ;;
+    *)
+      echo "WARN: no duration= line in $VERIFY_LOG_DIR/run.log; replaying with the defaults (${DURATION}s)" >&2
+      ;;
+  esac
+fi
 PROFILE_SWITCH_1=$(( DURATION / 3 ))
 PROFILE_SWITCH_2=$(( PROFILE_SWITCH_1 + 60 ))
 if [ "$PROFILE_SWITCH_2" -ge "$DURATION" ]; then
@@ -501,7 +560,7 @@ verdict() {
   local c n rest qstats qmax qn qmean min_samples span hb_last
   local profile_start profile_far profile_back ready_count monitor_count
   local marker_count startup_lines drift_start drift_end drift_stats
-  local drift_n drift_bad drift_last drift_mean
+  local drift_n drift_bad drift_last drift_mean prior_failure
 
   if [ "$ABORTED" -eq 1 ]; then
     fail "second pcm2blackhole appeared: ${ABORT_MSG:-unknown pid}"
@@ -523,6 +582,16 @@ verdict() {
       fail "ffmpeg exited ${ff_status}"
       ;;
   esac
+  if [ "$WATCHER_DIED" -eq 1 ]; then
+    fail "concurrent-helper watcher died (watchdog not enforced)"
+  fi
+  # A replay must not overturn a failure conclusion the run already wrote.
+  if [ "$VERIFY_MODE" -eq 1 ]; then
+    prior_failure="$(grep -m1 '^RESULT: FAILED' "$LOG" 2>/dev/null || true)"
+    if [ -n "$prior_failure" ]; then
+      fail "run log already recorded failure: ${prior_failure}"
+    fi
+  fi
 
   echo "== soak verdict inputs =="
   echo "log: $LOG"
@@ -590,7 +659,7 @@ verdict() {
     fail "queue log mostly missing (${qn} samples < ${min_samples})"
   fi
 
-  # Drift window (R12A-Q4): the third QCOUNTS column is the latest queue ms at
+  # Drift window: the third QCOUNTS column is the latest queue ms at
   # each 5 s watcher sample. Judge only after the settle period so the first
   # 60 s of the ramp (which may still be below 80 ms) is not a false red.
   if [ "$DRIFT_ENABLED" -eq 1 ]; then
@@ -678,8 +747,14 @@ verdict() {
   fi
 
   # The watcher must have run to the end. Skip on abort: it returned by design
-  # and the abort itself already fails the run. --verify-log has no watcher.
-  if [ "$ABORTED" -eq 0 ] && [ "$VERIFY_MODE" -eq 0 ]; then
+  # and the abort itself already fails the run. --verify-log has no live
+  # watcher; it checks recorded heartbeat evidence when the log or DIR carries
+  # any and stays compatible with legacy/synthetic logs that carry none.
+  if [ "$ABORTED" -eq 1 ]; then
+    if [ "$VERIFY_MODE" -eq 1 ]; then
+      echo "watcher heartbeat: skipped (--verify-log; run aborted)"
+    fi
+  elif [ "$VERIFY_MODE" -eq 0 ]; then
     hb_last=""
     if [ -s "$HEARTBEAT" ]; then
       hb_last="$(tail -n 1 "$HEARTBEAT" 2>/dev/null | tr -dc '0-9' || true)"
@@ -689,8 +764,22 @@ verdict() {
     if [ "$hb_last" -lt $(( ELAPSED - 15 )) ]; then
       fail "watcher heartbeat stopped at ${hb_last}s (elapsed ${ELAPSED}s)"
     fi
-  elif [ "$VERIFY_MODE" -eq 1 ]; then
-    echo "watcher heartbeat: skipped (--verify-log)"
+  else
+    hb_last=""
+    if [ -n "$HEARTBEAT_LAST" ]; then
+      hb_last="$HEARTBEAT_LAST"
+    elif [ -f "$HEARTBEAT" ]; then
+      hb_last="$(tail -n 1 "$HEARTBEAT" 2>/dev/null | tr -dc '0-9' || true)"
+      hb_last="${hb_last:-0}"
+    fi
+    if [ -n "$hb_last" ]; then
+      echo "watcher heartbeat last=${hb_last}s"
+      if [ "$hb_last" -lt $(( ELAPSED - 15 )) ]; then
+        fail "watcher heartbeat stopped at ${hb_last}s (elapsed ${ELAPSED}s)"
+      fi
+    else
+      echo "watcher heartbeat: skipped (--verify-log)"
+    fi
   fi
 
   if [ "$ELAPSED" -lt "$MIN_ELAPSED" ]; then
@@ -717,7 +806,7 @@ verdict() {
   return 0
 }
 
-# --- offline replay (R12A-Q4) ----------------------------------------------
+# --- offline replay --------------------------------------------------------
 # Runs before every ffmpeg/helper/device precondition: replaying a log needs
 # none of them and must not take the lock or touch the files in DIR.
 if [ "$VERIFY_MODE" -eq 1 ]; then
@@ -740,23 +829,143 @@ if [ "$VERIFY_MODE" -eq 1 ]; then
   WATCH_STOP=""
   TMP_DIR=""
   LOG_WRITABLE=0
-  FORCE=0
   ABORTED=0
   ABORT_MSG=""
+  WATCHER_DIED=0
+  HEARTBEAT_LAST=""
   helper_status=0
   ff_status=0
   tee_status=0
   AUDIO_SECONDS=0
-  ELAPSED="$(awk 'NF { last = $1 + 0 } END { print last + 0 }' "$QCOUNTS" 2>/dev/null || true)"
-  ELAPSED="${ELAPSED:-0}"
-  AUDIO_SECONDS="$ELAPSED"
+  # ELAPSED: prefer the machine-readable run-meta line, which is written from
+  # the same clock the run ended on. Only a log without it falls back to the
+  # last qcounts sample, which can lag the run by one sampling interval.
+  ELAPSED=""
+  ELAPSED_SOURCE="qcounts"
+  run_meta_line="$(grep -m1 '^run-meta:' "$LOG" 2>/dev/null || true)"
+  if [ -n "$run_meta_line" ]; then
+    meta_ff="unset"
+    meta_helper="unset"
+    meta_tee="unset"
+    meta_aborted="unset"
+    meta_watcher="unset"
+    meta_hb="unset"
+    for tok in $run_meta_line; do
+      case "$tok" in
+        elapsed=*)
+          ELAPSED="${tok#elapsed=}"
+          ELAPSED="${ELAPSED%s}"
+          ;;
+        audio_seconds=*)
+          AUDIO_SECONDS="${tok#audio_seconds=}"
+          AUDIO_SECONDS="${AUDIO_SECONDS%s}"
+          ;;
+        ffmpeg_exit=*) meta_ff="${tok#ffmpeg_exit=}" ;;
+        helper_exit=*) meta_helper="${tok#helper_exit=}" ;;
+        tee_exit=*) meta_tee="${tok#tee_exit=}" ;;
+        aborted=*) meta_aborted="${tok#aborted=}" ;;
+        watcher_died=*) meta_watcher="${tok#watcher_died=}" ;;
+        heartbeat=*)
+          meta_hb="${tok#heartbeat=}"
+          meta_hb="${meta_hb%s}"
+          ;;
+      esac
+    done
+    case "$ELAPSED" in
+      ''|*[!0-9]*) ELAPSED="" ;;
+    esac
+    case "$AUDIO_SECONDS" in
+      ''|*[!0-9]*) AUDIO_SECONDS="" ;;
+    esac
+    if [ -n "$ELAPSED" ]; then
+      ELAPSED_SOURCE="run-meta"
+    fi
+    # Terminal-state fields are optional (legacy logs only carry elapsed and
+    # audio_seconds), but a present field must parse cleanly: anything else is
+    # fail-closed evidence and must never be treated as a healthy default.
+    if [ "$meta_ff" != "unset" ]; then
+      case "$meta_ff" in
+        ''|*[!0-9]*)
+          fail "malformed run-meta field ffmpeg_exit='${meta_ff}'"
+          ff_status=1
+          ;;
+        *) ff_status="$meta_ff" ;;
+      esac
+    fi
+    if [ "$meta_helper" != "unset" ]; then
+      case "$meta_helper" in
+        ''|*[!0-9]*)
+          fail "malformed run-meta field helper_exit='${meta_helper}'"
+          helper_status=1
+          ;;
+        *) helper_status="$meta_helper" ;;
+      esac
+    fi
+    if [ "$meta_tee" != "unset" ]; then
+      case "$meta_tee" in
+        ''|*[!0-9]*)
+          fail "malformed run-meta field tee_exit='${meta_tee}'"
+          tee_status=1
+          ;;
+        *) tee_status="$meta_tee" ;;
+      esac
+    fi
+    if [ "$meta_aborted" != "unset" ]; then
+      case "$meta_aborted" in
+        0) ABORTED=0 ;;
+        1) ABORTED=1 ;;
+        *)
+          fail "malformed run-meta field aborted='${meta_aborted}'"
+          ABORTED=1
+          ;;
+      esac
+    fi
+    if [ "$meta_watcher" != "unset" ]; then
+      case "$meta_watcher" in
+        0) WATCHER_DIED=0 ;;
+        1) WATCHER_DIED=1 ;;
+        *)
+          fail "malformed run-meta field watcher_died='${meta_watcher}'"
+          WATCHER_DIED=1
+          ;;
+      esac
+    fi
+    if [ "$meta_hb" != "unset" ]; then
+      case "$meta_hb" in
+        ''|*[!0-9]*)
+          fail "malformed run-meta field heartbeat='${meta_hb}'"
+          HEARTBEAT_LAST=0
+          ;;
+        *) HEARTBEAT_LAST="$meta_hb" ;;
+      esac
+    fi
+  fi
+  if [ -z "$ELAPSED" ]; then
+    ELAPSED="$(awk 'NF { last = $1 + 0 } END { print last + 0 }' "$QCOUNTS" 2>/dev/null || true)"
+    ELAPSED="${ELAPSED:-0}"
+  fi
+  if [ -z "$AUDIO_SECONDS" ]; then
+    AUDIO_SECONDS="$ELAPSED"
+  fi
+  # Abort evidence survives in the log (soak-abort line with the watcher
+  # message) and in DIR/abort when the directory was kept. A non-empty abort
+  # file message takes precedence over the logged one.
+  abort_log_line="$(grep -m1 '^soak-abort:' "$LOG" 2>/dev/null || true)"
+  if [ -n "$abort_log_line" ]; then
+    ABORTED=1
+    ABORT_MSG="${abort_log_line#soak-abort:}"
+    ABORT_MSG="${ABORT_MSG# }"
+  fi
   if [ -f "$ABORT_FILE" ]; then
     ABORTED=1
-    ABORT_MSG="$(cat "$ABORT_FILE" 2>/dev/null || true)"
+    abort_file_msg="$(cat "$ABORT_FILE" 2>/dev/null || true)"
+    if [ -n "$abort_file_msg" ]; then
+      ABORT_MSG="$abort_file_msg"
+    fi
   fi
   echo "== verify-log replay: $VERIFY_LOG_DIR =="
   echo "run.log: $LOG"
-  echo "qcounts: $QCOUNTS (ELAPSED=${ELAPSED}s from its last line)"
+  echo "qcounts: $QCOUNTS (ELAPSED=${ELAPSED}s from ${ELAPSED_SOURCE})"
   echo "drift: $DRIFT_DESC"
   if verdict; then
     exit 0
@@ -765,7 +974,7 @@ if [ "$VERIFY_MODE" -eq 1 ]; then
   fi
 fi
 
-# --- ffmpeg preconditions (R12A-S5) ----------------------------------------
+# --- ffmpeg preconditions --------------------------------------------------
 if ! command -v ffmpeg >/dev/null 2>&1; then
   echo "ffmpeg not found; install it (e.g. brew install ffmpeg) and retry." >&2
   exit 1
@@ -865,7 +1074,7 @@ if [ "$DEVICE" = "soundcore Work" ]; then
   fi
 fi
 
-# R6 I.3: the device must exist before anything is played. Capture the profiler
+# The device must exist before anything is played. Capture the profiler
 # output first and match it in the shell — piping into `grep -q` under pipefail
 # can fail on SIGPIPE when grep exits early.
 audio_hw="$(system_profiler SPAudioDataType 2>/dev/null || true)"
@@ -890,7 +1099,7 @@ if [ "$DEVICE" != "soundcore Work" ]; then
   echo "WARN: --force: playing 1800 s of 440 Hz into \"$DEVICE\" (not the soundcore Work virtual microphone)." >&2
 fi
 
-# R6 I.1: the helper must be the current parser. `--parent-pid 0` is rejected
+# The helper must be the current parser. `--parent-pid 0` is rejected
 # by the --parent-pid branch, strictly before findAudioDevice(named:), so this
 # probe never opens the audio device. An old helper treats the flag as a
 # positional argument and silently drops it (plus --profile), which is exactly
@@ -960,7 +1169,9 @@ fi
 # to abort the script on the first trap.
 TMP_DIR="$(mktemp -d -t soak30m.XXXXXX)"
 PROFILE_FILE="$TMP_DIR/profile.json"
-printf '{"profile":"shirt"}\n' > "$PROFILE_FILE"
+# A failed initial write is harmless: the helper starts on its default profile
+# and the watcher's first switch writes the file again.
+write_profile_file shirt || true
 ABORT_FILE="$TMP_DIR/abort"
 WATCH_STOP="$TMP_DIR/stop"
 HEARTBEAT="$TMP_DIR/heartbeat"
@@ -977,7 +1188,7 @@ FFMPEG_KILLED=0
 FF_STATUS_LIST=""
 FFMPEG_SIGTERM=0
 
-# Truncate only this run's unique log, then record the run header (S3). Older
+# Truncate only this run's unique log, then record the run header. Older
 # runs keep their own files. bridge/soak-30m.log is a relative symlink to this
 # run for older tooling; the unique file is the evidence.
 : > "$LOG"
@@ -999,14 +1210,14 @@ else
   echo "log: $LOG"
 fi
 
-# R6 I.4: poll for a second helper and drive the profile hot switch. Written as a
+# Poll for a second helper and drive the profile hot switch. Written as a
 # function because bash 3.2 only allows `local` inside a function. Only cheap,
 # non-blocking commands are allowed here (pgrep/ps/kill/printf/date/grep/tr/
 # awk/tail/sleep, all `|| true`): system_profiler, ffmpeg, the helper, or
 # anything that can stall for >1 s would break the heartbeat and be reported as
 # a dead watcher.
 watch_helpers() {
-  local switched_far=0 switched_back=0 pids p ours extra now elapsed n f q
+  local switched_far=0 switched_back=0 pids p ours extra now elapsed n f q prev_n=0
   set +e
   while [ ! -f "$WATCH_STOP" ]; do
     sleep 5
@@ -1014,11 +1225,14 @@ watch_helpers() {
     now=$(date +%s)
     elapsed=$((now - START_EPOCH))
     printf '%s\n' "$elapsed" >> "$HEARTBEAT"
-    n=$(log_count_after_marker 'queue=')
+    read -r n q <<< "$(queue_tick)"
     n="${n:-0}"
-    q=$(latest_queue_ms)
-    q="${q:-0}"
-    printf '%s %s %s\n' "$elapsed" "$n" "$q" >> "$QCOUNTS"
+    if [ "$n" -gt "$prev_n" ] && [ -n "$q" ]; then
+      printf '%s %s %s\n' "$elapsed" "$n" "$q" >> "$QCOUNTS"
+    else
+      printf '%s %s\n' "$elapsed" "$n" >> "$QCOUNTS"
+    fi
+    prev_n=$n
     pids="$(pgrep_pids)"
     ours=""
     extra=""
@@ -1039,11 +1253,11 @@ watch_helpers() {
       return
     fi
     if [ "$elapsed" -ge "$PROFILE_SWITCH_1" ] && [ "$switched_far" -eq 0 ]; then
-      printf '{"profile":"far"}\n' > "$PROFILE_FILE"
+      write_profile_file far
       switched_far=1
     fi
     if [ "$elapsed" -ge "$PROFILE_SWITCH_2" ] && [ "$switched_back" -eq 0 ]; then
-      printf '{"profile":"shirt"}\n' > "$PROFILE_FILE"
+      write_profile_file shirt
       switched_back=1
     fi
   done
@@ -1146,7 +1360,7 @@ WATCHER=$!
 # burst, which is not device input and would otherwise trip the queue jump on
 # the first sample. `-nostdin` keeps ffmpeg from consuming the terminal's stdin.
 # Each segment runs in the background so cleanup() can TERM/KILL the current
-# one; the status is collected with wait (R12A-S7).
+# one; the status is collected with wait.
 run_segment() {
   local secs="$1" rate="$2" st
   ffmpeg -nostdin -hide_banner -loglevel error -re \
@@ -1243,7 +1457,7 @@ if [ "$ABORTED" -eq 0 ]; then
         ABORTED=1
         ABORT_MSG="$(cat "$ABORT_FILE" 2>/dev/null || true)"
       else
-        fail "concurrent-helper watcher died (I.4 unenforced)"
+        WATCHER_DIED=1
       fi
     fi
   fi
@@ -1265,6 +1479,23 @@ fi
 if [ "$ff_status" -eq 0 ] && [ "$FFMPEG_SIGTERM" -eq 1 ] && [ "$ABORTED" -eq 0 ] && [ "$FFMPEG_KILLED" -eq 0 ]; then
   ff_status=143
 fi
+
+# Persist the terminal state before verdict so --verify-log restores the same
+# inputs after TMP_DIR is cleaned up: a soak-abort line carries the abort
+# message, and run-meta extends the original elapsed/audio_seconds pair with
+# the recorded exit codes, abort/watcher state and last watcher heartbeat.
+if [ "$ABORTED" -eq 1 ]; then
+  abort_log_msg="$(printf '%s' "${ABORT_MSG:-unknown}" | tr '\n' ' ' | tr -d '\r')"
+  [ -n "$abort_log_msg" ] || abort_log_msg="unknown"
+  printf 'soak-abort: %s\n' "$abort_log_msg" >> "$LOG"
+fi
+HEARTBEAT_LAST=""
+if [ -s "$HEARTBEAT" ]; then
+  HEARTBEAT_LAST="$(tail -n 1 "$HEARTBEAT" 2>/dev/null | tr -dc '0-9' || true)"
+fi
+HEARTBEAT_LAST="${HEARTBEAT_LAST:-0}"
+printf 'run-meta: elapsed=%ss audio_seconds=%ss ffmpeg_exit=%s helper_exit=%s tee_exit=%s aborted=%s watcher_died=%s heartbeat=%ss\n' \
+  "$ELAPSED" "$AUDIO_SECONDS" "$ff_status" "$helper_status" "$tee_status" "$ABORTED" "$WATCHER_DIED" "$HEARTBEAT_LAST" >> "$LOG"
 
 echo
 echo "== ended after ${ELAPSED}s (audio ${AUDIO_SECONDS}s): ffmpeg exit=${ff_status} helper exit=${helper_status} tee exit=${tee_status} =="

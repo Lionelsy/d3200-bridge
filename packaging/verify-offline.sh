@@ -110,15 +110,25 @@ stage "standalone bridge compile"
   swiftc -swift-version 5 -o "$WORK/pcm2blackhole" \
     main.swift AudioProcessor.swift DriftResampler.swift \
     -framework AVFoundation -framework CoreAudio
+  # The checker below asserts `codesign --verify --strict` on this helper. The
+  # linker ad-hoc signs arm64 output, but an x86_64 build made on an Intel Mac
+  # is not signed by default, so sign it explicitly instead of depending on
+  # the host architecture.
+  codesign --force -s - "$WORK/pcm2blackhole"
 )
 
 stage "bridge markers"
-if ! strings -a "$WORK/pcm2blackhole" | grep -F -- '--parent-pid' >/dev/null; then
+helper_strings="$(strings -a "$WORK/pcm2blackhole")"
+if ! printf '%s' "$helper_strings" | grep -F -- '--parent-pid' >/dev/null; then
   echo "bridge binary is missing the --parent-pid marker" >&2
   exit 1
 fi
-if ! strings -a "$WORK/pcm2blackhole" | grep -F -- 'engine restart succeeded' >/dev/null; then
+if ! printf '%s' "$helper_strings" | grep -F -- 'engine restart succeeded' >/dev/null; then
   echo "bridge binary is missing the 'engine restart succeeded' recovery log" >&2
+  exit 1
+fi
+if ! printf '%s' "$helper_strings" | grep -F -- '--monitor-idle-sleep' >/dev/null; then
+  echo "bridge binary is missing the --monitor-idle-sleep flag" >&2
   exit 1
 fi
 

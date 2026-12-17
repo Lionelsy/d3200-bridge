@@ -12,6 +12,12 @@ Future<void> _settle() async {
   }
 }
 
+/// A helper that ignores SIGTERM and writes a marker once the trap is live.
+String _ignoreTermScript(String readyPath) {
+  final quoted = readyPath.replaceAll("'", "'\\''");
+  return 'trap "" TERM; touch \'$quoted\'; exec sleep 30';
+}
+
 void main() {
   late Directory temp;
   late File profileFile;
@@ -103,6 +109,27 @@ void main() {
   );
 
   test(
+    'stop flushes the queued log line to the shared log file',
+    () async {
+      final logFile = File('${temp.path}/soundcore-bridge.log');
+      // No log sink on purpose: this exercises the shared file writer.
+      final service = BridgeService.forTesting(
+        launch: () async => throw StateError('must not launch'),
+        profileFile: profileFile,
+        logFile: logFile,
+      );
+
+      await service.stop();
+      // `stop` must flush on its own: reading right after it returns has to
+      // show the stop line without a sleep or an explicit flush.
+      expect(logFile.readAsLinesSync().last, contains('[Bridge] stop: idle'));
+      // And an explicit flush is idempotent on the now-empty queue.
+      await service.flushLog();
+      expect(logFile.readAsLinesSync().last, contains('[Bridge] stop: idle'));
+    },
+  );
+
+  test(
     'an immediately exiting helper backs off instead of respawning at the base delay',
     () async {
       final launches = <int>[];
@@ -143,6 +170,217 @@ void main() {
           reason: 'third retry waits at least 4x the base delay',
         );
       }
+    },
+  );
+
+  test(
+    'stop waits for an in-flight spawn and kills the late helper',
+    () async {
+      final launcherEntered = Completer<void>();
+      final allowStart = Completer<void>();
+      final children = <Process>[];
+      final logs = <String>[];
+      var launches = 0;
+      final service = BridgeService.forTesting(
+        launch: () async {
+          launches++;
+          if (!launcherEntered.isCompleted) launcherEntered.complete();
+          await allowStart.future;
+          final process = await Process.start('/bin/sleep', ['30']);
+          children.add(process);
+          return process;
+        },
+        retryDelay: const Duration(milliseconds: 30),
+        logSink: logs.add,
+        profileFile: profileFile,
+      );
+      addTearDown(() async {
+        if (!allowStart.isCompleted) allowStart.complete();
+        for (var i = 0; i < 20 && children.isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        try {
+          await service.stop();
+        } catch (_) {
+          // Best effort cleanup.
+        }
+        for (final process in children) {
+          try {
+            process.kill(ProcessSignal.sigkill);
+          } catch (_) {
+            // Already gone.
+          }
+        }
+      });
+
+      service.start();
+      await launcherEntered.future.timeout(const Duration(seconds: 5));
+      var stopCompleted = false;
+      final stopFuture = service.stop(grace: const Duration(seconds: 2));
+      unawaited(stopFuture.then((_) => stopCompleted = true));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(
+        stopCompleted,
+        isFalse,
+        reason: 'stop must wait for the in-flight spawn before returning',
+      );
+
+      allowStart.complete();
+      await stopFuture.timeout(const Duration(seconds: 5));
+      expect(children, hasLength(1));
+      final exitCode = await children.single.exitCode.timeout(
+        const Duration(seconds: 5),
+      );
+      expect(exitCode, isNot(0));
+      expect(logs.join('\n'), contains('helper started during shutdown; killing'));
+      expect(
+        logs.where((line) => line.contains('[Bridge] profile=')),
+        hasLength(1),
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(launches, 1);
+      expect(
+        logs.where((line) => line.contains('[Bridge] profile=')),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'stop SIGKILL returns immediately and flushes the stop record',
+    () async {
+      final logFile = File('${temp.path}/soundcore-bridge.log');
+      final launched = Completer<Process>();
+      final children = <Process>[];
+      addTearDown(() {
+        for (final process in children) {
+          try {
+            process.kill(ProcessSignal.sigkill);
+          } catch (_) {
+            // Already gone.
+          }
+        }
+      });
+      final readyFile = File('${temp.path}/helper_ready');
+      final service = BridgeService.forTesting(
+        launch: () async {
+          final process = await Process.start('/bin/sh', <String>[
+            '-c',
+            _ignoreTermScript(readyFile.path),
+          ]);
+          children.add(process);
+          final clock = Stopwatch()..start();
+          while (clock.elapsed < const Duration(seconds: 5) &&
+              !readyFile.existsSync()) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          if (!launched.isCompleted) launched.complete(process);
+          return process;
+        },
+        profileFile: profileFile,
+        logFile: logFile,
+      );
+      addTearDown(service.stop);
+
+      service.start();
+      final process = await launched.future.timeout(
+        const Duration(seconds: 5),
+      );
+      await _settle();
+
+      final clock = Stopwatch()..start();
+      await service.stop(grace: const Duration(milliseconds: 100));
+      clock.stop();
+
+      final logged = logFile.readAsStringSync();
+      expect(logged, contains('[Bridge] stop: SIGKILL after 100ms'));
+      expect(
+        clock.elapsedMilliseconds,
+        lessThan(900),
+        reason: 'stop must not wait for a confirmation after SIGKILL',
+      );
+      final exitCode = await process.exitCode.timeout(
+        const Duration(seconds: 2),
+      );
+      expect(exitCode, isNot(0));
+    },
+  );
+
+  test(
+    'a late spawn that ignores SIGTERM is force-killed while shutting down',
+    () async {
+      final launcherEntered = Completer<void>();
+      final allowStart = Completer<void>();
+      final children = <Process>[];
+      final logs = <String>[];
+      final readyFile = File('${temp.path}/helper_ready');
+      final service = BridgeService.forTesting(
+        launch: () async {
+          if (!launcherEntered.isCompleted) launcherEntered.complete();
+          await allowStart.future;
+          final process = await Process.start('/bin/sh', <String>[
+            '-c',
+            _ignoreTermScript(readyFile.path),
+          ]);
+          final clock = Stopwatch()..start();
+          while (clock.elapsed < const Duration(seconds: 5) &&
+              !readyFile.existsSync()) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          children.add(process);
+          return process;
+        },
+        retryDelay: const Duration(milliseconds: 30),
+        logSink: logs.add,
+        profileFile: profileFile,
+      );
+      addTearDown(() async {
+        if (!allowStart.isCompleted) allowStart.complete();
+        for (var i = 0; i < 20 && children.isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        try {
+          await service.stop();
+        } catch (_) {
+          // Best effort cleanup.
+        }
+        for (final process in children) {
+          try {
+            process.kill(ProcessSignal.sigkill);
+          } catch (_) {
+            // Already gone.
+          }
+        }
+      });
+
+      service.start();
+      await launcherEntered.future.timeout(const Duration(seconds: 5));
+      await service.stop(grace: const Duration(milliseconds: 50));
+      allowStart.complete();
+
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      while (DateTime.now().isBefore(deadline) &&
+          (children.isEmpty ||
+              !logs.any(
+                (line) => line.contains('helper started during shutdown'),
+              ))) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(children, hasLength(1));
+      expect(
+        logs.join('\n'),
+        contains('helper started during shutdown; killing'),
+      );
+
+      final exitCode = await children.single.exitCode.timeout(
+        const Duration(seconds: 3),
+      );
+      expect(exitCode, isNot(0));
+      expect(
+        logs.where((line) => line.contains('[Bridge] profile=')),
+        hasLength(1),
+      );
     },
   );
 }

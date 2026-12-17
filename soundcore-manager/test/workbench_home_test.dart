@@ -1,3 +1,4 @@
+import 'package:anker_recorder/platform/audio_input_service.dart';
 import 'package:anker_recorder/platform/bridge_health.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
@@ -259,7 +260,7 @@ void main() {
     addTearDown(c.dispose);
     await pumpHome(tester, c);
 
-    // B4's short 「正在删除…」 belongs to the menu bar only. The workbench
+    // The short 「正在删除…」 belongs to the menu bar only. The workbench
     // keeps the controller's operation line and never borrows menu wording.
     expect(c.busyKind, BusyKind.deleting);
     expect(find.text('正在删除文件…'), findsOneWidget);
@@ -604,7 +605,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('library keeps the B1 search/tab/row measurements', (
+  testWidgets('library keeps the visual-spec search/tab/row measurements', (
     tester,
   ) async {
     const path = '/tmp/1783917051.wav';
@@ -622,8 +623,14 @@ void main() {
           matching: find.byType(Container),
         )
         .first;
-    expect(tester.getSize(searchBox).height, closeTo(28, 0.5));
-    expect(tester.getSize(find.byType(TabBar)).height, 32);
+    expect(
+      tester.getSize(searchBox).height,
+      closeTo(AppLayout.searchFieldMinHeight, 0.5),
+    );
+    expect(
+      tester.getSize(find.byType(TabBar)).height,
+      AppLayout.tabBarHeight,
+    );
     expect(
       tester.getSize(find.byKey(const ValueKey('recording-row-$path'))).height,
       greaterThanOrEqualTo(72),
@@ -639,6 +646,152 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'library tab, query, sort and selection survive a resize across the 900 pt breakpoint',
+    (tester) async {
+      const alphaPath = '/tmp/1783917051_会议 Alpha.wav';
+      const betaPath = '/tmp/1783917052_会议 Beta.wav';
+      const deviceEarlier = 1700000000;
+      const deviceLater = 1700100000;
+      final c = _HomeController()
+        ..connected = true
+        ..activeDevice = ScannedDevice(
+          id: 'A',
+          name: 'soundcore Work',
+          rssi: -40,
+          isD3200: true,
+        )
+        // Newest first, as `exportedPaths` is kept in production.
+        ..exportedPaths = [betaPath, alphaPath]
+        ..files = [
+          OfflineFileEntry(fileId: deviceEarlier, sizeBytes: 160),
+          OfflineFileEntry(fileId: deviceLater, sizeBytes: 160),
+        ];
+      addTearDown(c.dispose);
+      await pumpHome(tester, c, size: const Size(1000, 700));
+
+      TabController tabs() =>
+          tester.widget<TabBar>(find.byType(TabBar)).controller!;
+      Finder localRow(String path) =>
+          find.byKey(ValueKey('recording-row-$path'));
+      Finder deviceRow(int fileId) =>
+          find.byKey(ValueKey('device-recording-row-$fileId'));
+      Finder selectedOne() => find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == '已选 1 项',
+      );
+      String fieldText(Key key) =>
+          tester.widget<TextField>(find.byKey(key)).controller!.text;
+
+      // The wide window mounts the library in the three-pane list.
+      expect(find.byKey(const ValueKey('workbench-list-pane')), findsOneWidget);
+      expect(find.byKey(const ValueKey('files')), findsOneWidget);
+      expect(tabs().index, 0);
+
+      // 1) Local search narrows the list to the two 会议 recordings.
+      await tester.enterText(
+        find.byKey(const ValueKey('local-recording-search')),
+        '会议',
+      );
+      await tester.pumpAndSettle();
+      expect(localRow(alphaPath), findsOneWidget);
+      expect(localRow(betaPath), findsOneWidget);
+
+      // 2) Name sort reorders them: the default newest-first puts the newer
+      // Beta on top, sorting by name puts Alpha first.
+      expect(
+        tester.getTopLeft(localRow(betaPath)).dy,
+        lessThan(tester.getTopLeft(localRow(alphaPath)).dy),
+        reason: 'newest-first is the default order',
+      );
+      await tester.tap(find.byKey(const ValueKey('local-recording-sort')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('名称'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(localRow(alphaPath)).dy,
+        lessThan(tester.getTopLeft(localRow(betaPath)).dy),
+        reason: 'name sort puts Alpha before Beta',
+      );
+
+      // 3) Enter selection mode and check the Alpha row.
+      await tester.tap(find.byKey(const ValueKey('local-select-toggle')));
+      await tester.pumpAndSettle();
+      await tester.tap(localRow(alphaPath));
+      await tester.pumpAndSettle();
+      expect(find.text('完成'), findsOneWidget);
+      expect(selectedOne(), findsOneWidget);
+
+      // 4) The device tab keeps its own query and sort.
+      await tester.tap(find.text('设备端 (2)'));
+      await tester.pumpAndSettle();
+      expect(tabs().index, 1);
+      await tester.enterText(
+        find.byKey(const ValueKey('device-recording-search')),
+        '2023',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('device-recording-sort')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('名称'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(deviceRow(deviceEarlier)).dy,
+        lessThan(tester.getTopLeft(deviceRow(deviceLater)).dy),
+        reason: 'name sort puts the earlier date first',
+      );
+
+      // Down across the breakpoint: the library body is now mounted by the
+      // single-column branch, but it is the same stateful body.
+      tester.view.physicalSize = const Size(760, 700);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('workbench-list-pane')), findsNothing);
+      expect(find.byKey(const ValueKey('files')), findsOneWidget);
+      expect(tabs().index, 1, reason: 'the device tab survives the resize');
+      expect(
+        fieldText(const ValueKey('device-recording-search')),
+        '2023',
+        reason: 'the device query survives the resize',
+      );
+      expect(
+        tester.getTopLeft(deviceRow(deviceEarlier)).dy,
+        lessThan(tester.getTopLeft(deviceRow(deviceLater)).dy),
+        reason: 'the device sort survives the resize',
+      );
+      // The local selection is still reported by the non-current tab.
+      expect(selectedOne(), findsOneWidget);
+
+      // Back up across the breakpoint.
+      tester.view.physicalSize = const Size(1000, 700);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('workbench-list-pane')), findsOneWidget);
+      expect(tabs().index, 1);
+      expect(fieldText(const ValueKey('device-recording-search')), '2023');
+
+      // The local tab kept the query, the name sort and the selection too.
+      await tester.tap(find.text('本地 (2)'));
+      await tester.pumpAndSettle();
+      expect(tabs().index, 0);
+      expect(
+        fieldText(const ValueKey('local-recording-search')),
+        '会议',
+        reason: 'the local query survives both resizes',
+      );
+      expect(find.text('完成'), findsOneWidget);
+      expect(
+        tester.getTopLeft(localRow(alphaPath)).dy,
+        lessThan(tester.getTopLeft(localRow(betaPath)).dy),
+        reason: 'the local name sort survives both resizes',
+      );
+      expect(selectedOne(), findsOneWidget);
+      expect(
+        tester.getSize(find.byKey(const ValueKey('workbench-header'))).height,
+        68,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('an unseen auto-delete notice sits above the library content', (
     tester,
@@ -743,6 +896,40 @@ void main() {
         greaterThanOrEqualTo(tester.getBottomLeft(header).dy),
       );
       expect(find.byKey(const ValueKey('files')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a failed bridge keeps the default-input notice off Home',
+    (tester) async {
+      // The two notices must not stack: the bridge cause is the one the
+      // user has to act on first and stays the only Home banner.
+      final c = _HomeController()..connected = true;
+      addTearDown(c.dispose);
+      c.updateBridgeHealth(
+        const BridgeHealth.failed(detail: '音频引擎启动失败，正在重试'),
+      );
+      c.updateAudioInputStatus(
+        const AudioInputStatus(
+          supported: true,
+          pluginInstalled: true,
+          deviceId: 42,
+          isDefault: false,
+          defaultInputName: 'MacBook Pro 麦克风',
+        ),
+      );
+
+      await pumpHome(tester, c);
+
+      expect(
+        find.byKey(const ValueKey('workbench-bridge-notice')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('workbench-default-input-notice')),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
     },
   );
@@ -947,6 +1134,49 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'size $size');
     }
   });
+
+  for (final size in const [Size(900, 700), Size(1180, 760)]) {
+    testWidgets(
+      'three-pane list sort collapses to a 40 pt icon with a sort tooltip '
+      'at ${size.width.toInt()}',
+      (tester) async {
+        const alpha = '/tmp/1783917051_Alpha.wav';
+        const beta = '/tmp/1783917052_Beta.wav';
+        final c = _HomeController()
+          ..connected = true
+          ..exportedPaths = [beta, alpha]
+          ..files = [OfflineFileEntry(fileId: 1700000000, sizeBytes: 160)];
+        addTearDown(c.dispose);
+        await pumpHome(tester, c, size: size);
+
+        expect(
+          find.byKey(const ValueKey('workbench-list-pane')),
+          findsOneWidget,
+        );
+        final sortKey = find.byKey(const ValueKey('local-recording-sort'));
+        expect(tester.getSize(sortKey), const Size(40, 40));
+        expect(
+          find.descendant(
+            of: sortKey,
+            matching: find.byIcon(Icons.sort_rounded),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('按时间 · 新→旧'), findsNothing);
+        expect(find.byTooltip('排序：按时间 · 新→旧'), findsOneWidget);
+
+        await tester.tap(sortKey);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('名称'));
+        await tester.pumpAndSettle();
+        expect(tester.getSize(sortKey), const Size(40, 40));
+        expect(find.byTooltip('排序：按名称'), findsOneWidget);
+        expect(find.byTooltip('排序：按时间 · 新→旧'), findsNothing);
+        expect(find.text('按名称'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }
 
 class _HomeController extends RecorderController {
@@ -961,7 +1191,7 @@ class _HomeController extends RecorderController {
   final Map<String, RecordingViewData> views = {};
   RecordingReference? current;
 
-  /// B12: explicit disclosure state; the real loaded/hidden rules live in
+  /// Explicit disclosure state; the real loaded/hidden rules live in
   /// `auto_delete_notice_test.dart`.
   bool noticeVisible = false;
   int noticeAckCalls = 0;

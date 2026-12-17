@@ -209,6 +209,11 @@ class DeviceCrypto {
   void resetSession() {
     sessionKey = null;
     _fileDecryptors.clear();
+    // Rotate the ECDH keypair for the next link: a previous device reply was
+    // computed against the old public key and must not authenticate a new
+    // session on another peripheral.
+    _privateKey = null;
+    _publicKey = null;
   }
 
   // ── AES-CTR (JCE AES/CTR/NoPadding equivalent) ───────────────────────
@@ -340,10 +345,22 @@ class FileDecryptMaterial {
 /// IV for sequence [index]: nonce[0..12) ‖ BE_uint32(index * 10)
 /// (160-byte chunks = 10 AES blocks each).
 class AesCtrStreamDecrypt {
-  AesCtrStreamDecrypt({required this.fileKey, required this.nonce});
+  AesCtrStreamDecrypt({required this.fileKey, required this.nonce})
+    : _stream = _isValidKey(fileKey) ? _AesCtrStream(fileKey) : null {
+    _prefix = Uint8List(12);
+    final n = min(12, nonce.length);
+    _prefix.setRange(0, n, nonce);
+  }
 
   final Uint8List fileKey;
   final Uint8List nonce;
+
+  final _AesCtrStream? _stream;
+  late final Uint8List _prefix;
+  final Uint8List _counter = Uint8List(16);
+
+  static bool _isValidKey(Uint8List key) =>
+      key.length == 16 || key.length == 24 || key.length == 32;
 
   Uint8List buildCounter(int blockIndex) {
     final iv = Uint8List(16);
@@ -358,11 +375,59 @@ class AesCtrStreamDecrypt {
   }
 
   Uint8List? decryptChunk(Uint8List data, int index) {
-    return DeviceCrypto.aesCtrDecrypt(
-      data: data,
-      key: fileKey,
-      iv: buildCounter(index),
-    );
+    final stream = _stream;
+    if (stream == null) return null;
+    // Restore the prefix on every chunk: the counter increment wraps through
+    // all 16 bytes, so a chunk crossing a 32-bit boundary would otherwise
+    // carry into the prefix and corrupt the next chunk's keystream.
+    _counter.setRange(0, 12, _prefix);
+    final c = index * 10;
+    _counter[12] = (c >> 24) & 0xFF;
+    _counter[13] = (c >> 16) & 0xFF;
+    _counter[14] = (c >> 8) & 0xFF;
+    _counter[15] = c & 0xFF;
+    return stream.process(_counter, data);
+  }
+}
+
+/// Reusable AES-CTR keystream engine for one file key.
+///
+/// The AES key schedule is built once; each [process] call works on its own
+/// copy of the 16-byte counter and returns a fresh output buffer without
+/// modifying [data].
+class _AesCtrStream {
+  _AesCtrStream(Uint8List key)
+    : _engine = AESEngine()
+        ..init(true, KeyParameter(Uint8List.fromList(key)));
+
+  final AESEngine _engine;
+  final Uint8List _keystream = Uint8List(16);
+  final Uint8List _counter = Uint8List(16);
+
+  Uint8List process(Uint8List counter, Uint8List data) {
+    final out = Uint8List(data.length);
+    _counter.setAll(0, counter);
+    var offset = 0;
+    while (offset < data.length) {
+      _engine.processBlock(_counter, 0, _keystream, 0);
+      final remaining = data.length - offset;
+      final count = remaining < 16 ? remaining : 16;
+      for (var i = 0; i < count; i++) {
+        out[offset + i] = data[offset + i] ^ _keystream[i];
+      }
+      _incrementCounter();
+      offset += 16;
+    }
+    return out;
+  }
+
+  /// 16-byte big-endian increment with carry, matching a standard CTR mode.
+  void _incrementCounter() {
+    for (var i = _counter.length - 1; i >= 0; i--) {
+      final value = (_counter[i] + 1) & 0xFF;
+      _counter[i] = value;
+      if (value != 0) break;
+    }
   }
 }
 

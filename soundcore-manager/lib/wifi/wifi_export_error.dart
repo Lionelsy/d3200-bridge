@@ -19,6 +19,10 @@ class WifiExportFailure implements Exception {
 /// The device never answered 1A05, so no hotspot exists to join yet.
 const String softApTimeoutMessage = '设备热点没有就绪，请重新开始导出。';
 
+/// The device's WebSocket closed (or errored) while a file was still in
+/// flight, so waiting for the per-file deadline would leave the UI stuck.
+const String wifiLinkLostMessage = '与设备的连接已断开，导出没有完成。请确认设备热点仍可连接后重新导出。';
+
 /// Safe fallback for an untranslated or technical Wi-Fi failure.
 const String wifiExportGenericText = '导出失败。请保持设备靠近电脑后重新导出。';
 

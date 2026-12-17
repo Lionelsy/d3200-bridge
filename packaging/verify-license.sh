@@ -14,8 +14,9 @@
 #   7. packaging docs agree with packaging/product.env, and the public tree
 #      contains no preview bundle ID, private-doc reference or personal path
 #
-# It works with or without a .git directory (e.g. inside `git archive`), never
-# runs flutter/xcodebuild, never needs sudo and touches no system path.
+# It works with or without .git metadata (a `.git` directory, a `.git` gitdir
+# pointer file in a linked worktree or submodule, or none inside `git archive`),
+# never runs flutter/xcodebuild, never needs sudo and touches no system path.
 #
 # Usage:
 #   ./packaging/verify-license.sh
@@ -74,6 +75,12 @@ lacks_re() {
     pass "$3"
   fi
 }
+
+# Git metadata exists for a regular checkout (.git directory) and for a linked
+# worktree or submodule (.git file containing a `gitdir:` pointer). A tarball
+# extract has neither; treat any .git entry as a git checkout (fail-closed if
+# it is unusable).
+has_git_metadata() { [ -e "$ROOT/.git" ]; }
 
 # ---------------------------------------------------------------------------
 # 1. root LICENSE: MIT text + owner + explicit scope
@@ -151,11 +158,67 @@ has blackhole-src/BlackHole/BlackHole.c "GPL-3.0-only" "BlackHole.c header carri
 has blackhole-src/BlackHole/BlackHole.c "Modified 2026-12 by Lionelsy" "BlackHole.c header carries the GPLv3 5(a) modification notice"
 
 # ---------------------------------------------------------------------------
+# 4b. installer scripts must keep their executable bit (tarball and git index)
+# ---------------------------------------------------------------------------
+group "4b installer script permissions"
+DRIVER_SCRIPTS_OK=1
+for s in packaging/driver-scripts/preinstall packaging/driver-scripts/postinstall; do
+  if [ -f "$s" ] && [ -x "$s" ]; then
+    pass "$s is present and executable"
+  else
+    fail "$s is missing or not executable (Installer silently skips it)"
+    DRIVER_SCRIPTS_OK=0
+  fi
+done
+if has_git_metadata; then
+  if ! command -v git >/dev/null 2>&1; then
+    fail "git is unavailable but .git exists; cannot verify driver-scripts mode 100755 in the index"
+  else
+    git_rc=0
+    git_out="$(git -C "$ROOT" ls-files -s -- packaging/driver-scripts/preinstall packaging/driver-scripts/postinstall 2>/dev/null)" || git_rc=$?
+    if [ "$git_rc" -ne 0 ]; then
+      fail "git ls-files -s for driver-scripts failed (rc=$git_rc)"
+    else
+      git_bad=0
+      git_lines=0
+      seen_pre=0
+      seen_post=0
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        git_lines=$((git_lines + 1))
+        mode="$(printf '%s\n' "$line" | awk '{print $1}')"
+        stage="$(printf '%s\n' "$line" | awk '{print $3}')"
+        path="$(printf '%s\n' "$line" | cut -f2)"
+        case "$path" in
+          packaging/driver-scripts/preinstall) seen_pre=$((seen_pre + 1)) ;;
+          packaging/driver-scripts/postinstall) seen_post=$((seen_post + 1)) ;;
+          *) git_bad=1; printf '      unexpected indexed path: %s\n' "$path" >&2 ;;
+        esac
+        if [ "$mode" != "100755" ] || [ "$stage" != "0" ]; then
+          git_bad=1
+          printf '      bad index mode/stage: %s\n' "$line" >&2
+        fi
+      done <<< "$git_out"
+      if [ "$git_bad" -eq 0 ] && [ "$git_lines" -eq 2 ] \
+         && [ "$seen_pre" -eq 1 ] && [ "$seen_post" -eq 1 ]; then
+        pass "git index records both driver-scripts as mode 100755"
+      else
+        fail "git index must record exactly two driver-scripts entries at mode 100755 (lines=$git_lines pre=$seen_pre post=$seen_post)"
+      fi
+    fi
+  fi
+else
+  pass "no .git metadata; driver-scripts permissions verified from filesystem bits"
+fi
+
+# ---------------------------------------------------------------------------
 # 5. LICENSES/: vendored texts present + SHA256SUMS verifies
 # ---------------------------------------------------------------------------
 group "5 LICENSES/ inventory + SHA256SUMS"
 for f in \
   GPL-3.0.txt \
+  GPL-3.0-BlackHole.txt \
+  Flutter-SDK-LICENSE.txt \
   MIT-Soundcore-Manager.txt \
   FlutterBluePlus-2.3.10-LICENSE.txt \
   FlutterBluePlus-2.3.10-NOTICE.md \
@@ -219,6 +282,24 @@ if command -v shasum >/dev/null 2>&1; then
 else
   fail "shasum not available; cannot verify LICENSES/SHA256SUMS"
 fi
+# Dynamic closure: every regular file under LICENSES/ except SHA256SUMS must
+# have an entry in SHA256SUMS, and every entry must be an existing file.
+license_listed="$(mktemp "${TMPDIR:-/tmp}/license-listed.XXXXXX")"
+license_actual="$(mktemp "${TMPDIR:-/tmp}/license-actual.XXXXXX")"
+while read -r sum path rest; do
+  [ -n "${sum:-}" ] || continue
+  case "$sum" in \#*) continue ;; esac
+  [ -n "${path:-}" ] && printf '%s\n' "$path" >> "$license_listed"
+done < LICENSES/SHA256SUMS
+LC_ALL=C sort -u "$license_listed" > "$license_listed.sorted"
+find LICENSES -type f ! -name SHA256SUMS -print | LC_ALL=C sort > "$license_actual"
+if cmp -s "$license_listed.sorted" "$license_actual"; then
+  pass "LICENSES/ files and SHA256SUMS entries match exactly"
+else
+  fail "LICENSES/ files and SHA256SUMS entries differ (unlisted file or missing entry)"
+  diff -u "$license_listed.sorted" "$license_actual" 2>/dev/null | sed -n '1,12p' | sed 's/^/      /' >&2 || true
+fi
+rm -f "$license_listed" "$license_listed.sorted" "$license_actual"
 
 # ---------------------------------------------------------------------------
 # 6. no draft / candidate / placeholder wording
@@ -246,10 +327,11 @@ done
 # ---------------------------------------------------------------------------
 group "7 packaging identity consistency + public-tree hygiene"
 
-# Public files only: tracked files when .git exists, otherwise everything the
-# tarball ships (a git-archive extract has no private/untracked material).
+# Public files only: tracked files when .git metadata exists (directory or
+# gitdir pointer file), otherwise everything the tarball ships (a git-archive
+# extract has no private/untracked material).
 public_packaging_files() {
-  if [ -d "$ROOT/.git" ] && command -v git >/dev/null 2>&1; then
+  if has_git_metadata && command -v git >/dev/null 2>&1; then
     git -C "$ROOT" ls-files -- packaging | while IFS= read -r f; do
       [ -f "$ROOT/$f" ] && printf '%s\n' "$f"
     done

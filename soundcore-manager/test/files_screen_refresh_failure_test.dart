@@ -1,4 +1,4 @@
-// E3: local list pull-to-refresh failure feedback.
+// Local list pull-to-refresh failure feedback.
 //
 // When a user pull fails, the controller keeps the previous rows (a scan never
 // replaces the catalog on error) and bumps `localLibraryRefreshFailureSeq`, so
@@ -26,6 +26,7 @@ import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/state/transcript_store.dart';
 import 'package:anker_recorder/ui/screens/files_screen.dart';
 import 'package:anker_recorder/wifi/wifi_export_service.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -179,6 +180,53 @@ void main() {
       expect(find.byType(SnackBar), findsNothing);
       expect(find.text('无法读取本地录音'), findsNothing);
     });
+
+    testWidgets(
+      'the stale-strip retry keeps a full-height target for its label',
+      (tester) async {
+        const path = '/tmp/1783917051.wav';
+        final c = _RefreshFailureController()..exportedPaths = [path];
+        addTearDown(c.dispose);
+        await pumpFiles(tester, c);
+        await pullToRefresh(tester);
+
+        final strip = find.byKey(const ValueKey('local-list-stale'));
+        final retry = find.byKey(const ValueKey('retry-local-list-stale'));
+        expect(strip, findsOneWidget);
+        expect(retry, findsOneWidget);
+
+        // A 16 pt button squeezed the 14 pt CJK label; the strip action now
+        // uses the normal secondary-action height and standard density.
+        final button = tester.widget<TextButton>(retry);
+        expect(button.style?.visualDensity, VisualDensity.standard);
+        expect(
+          button.style?.minimumSize?.resolve(<WidgetState>{}),
+          const Size(44, 32),
+        );
+        final retryRect = tester.getRect(retry);
+        expect(retryRect.height, 32);
+        expect(retryRect.width, greaterThanOrEqualTo(44));
+        // The label is not clipped inside the taller button.
+        final label = find.descendant(of: retry, matching: find.text('重试'));
+        expect(
+          tester.renderObject<RenderParagraph>(label).didExceedMaxLines,
+          isFalse,
+        );
+        // The strip keeps comfortable vertical padding instead of collapsing
+        // around the button.
+        final container = tester.widget<Container>(strip);
+        final padding = container.padding! as EdgeInsets;
+        expect(padding.top, greaterThanOrEqualTo(4));
+        expect(padding.bottom, greaterThanOrEqualTo(4));
+        expect(tester.getSize(strip).height, greaterThanOrEqualTo(40));
+        expect(retryRect.top, greaterThanOrEqualTo(tester.getRect(strip).top));
+        expect(
+          retryRect.bottom,
+          lessThanOrEqualTo(tester.getRect(strip).bottom),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 
   group('refresh suppression', () {

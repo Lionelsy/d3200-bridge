@@ -40,16 +40,5 @@
 	<string>D3200 Bridge</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>io.github.lionelsy.d3200bridge</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>d3200bridge</string>
-			</array>
-		</dict>
-	</array>
 </dict>
 </plist>

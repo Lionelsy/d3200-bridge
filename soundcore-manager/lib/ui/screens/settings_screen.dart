@@ -1,22 +1,37 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
 import '../../audio/audio_profile.dart';
+import '../../platform/app_paths.dart';
 import '../../platform/asr_config.dart';
 import '../../platform/asr_service.dart';
+import '../../platform/asr_transport.dart';
+import '../../platform/audio_input_service.dart';
 import '../../platform/bridge_health.dart';
 import '../../platform/bridge_log.dart';
 import '../../platform/bridge_service.dart';
+import '../../platform/diagnostics_export.dart';
 import '../../platform/login_item_service.dart';
+import '../../platform/system_notification.dart';
+import '../../platform/transcription_presets.dart';
+import '../../platform/wifi_network_service.dart';
+import '../../state/app_settings_store.dart';
+import '../../state/device_delete_status.dart';
+import '../../state/export_catalog.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
+import '../recording_presentation.dart';
 import '../widgets/app_page_scaffold.dart';
 import '../widgets/section_group.dart';
+import '../widgets/self_test_dialog.dart';
 import '../widgets/widgets.dart';
 
 /// Row-end secondary text action: 32 pt tall, with the label flush to the
@@ -35,14 +50,62 @@ const ButtonStyle _rowActionStyle = ButtonStyle(
 
 /// Recording settings apply to the next recording.
 ///
-/// B1 layout (visual spec §6.3): a flat 「偏好设置」 page, max content 680.
+/// Visual-spec layout (§6.3): a flat 「偏好设置」 page, max content 680.
 /// Preference [SectionGroup]s plus a diagnostics group for the bridge log.
 /// The page must never render a standalone 「设置」 (the navigation label owns
 /// that word) and never uses [SurfaceCard].
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({
+    super.key,
+    this.bridgeLogFile,
+    this.bridgeHealth,
+    this.canAutoJoinProbe,
+    this.pickDiagnosticsDirectory,
+    this.exportDiagnosticsBundle,
+    this.quarantineDirectory,
+    this.openDirectoryPath,
+  });
 
   static const double _maxContentWidth = 680;
+
+  /// Test seam: the log file the 诊断 row reads.
+  ///
+  /// Production leaves this null and the row reads the bridge service's
+  /// per-user log. A widget test points it at an isolated temporary file
+  /// instead of touching the developer's real log.
+  @visibleForTesting
+  final File? bridgeLogFile;
+
+  /// Test seam: the health signal that refreshes the log row.
+  ///
+  /// Production leaves this null and the row follows the bridge service's
+  /// notifier; a test owns the value so the「log appears later」edge can be
+  /// staged deterministically.
+  @visibleForTesting
+  final ValueListenable<BridgeHealth>? bridgeHealth;
+
+  /// Test seam: whether this Mac may join the device hotspot automatically.
+  ///
+  /// Production leaves this null and asks [WifiNetworkService.instance].
+  @visibleForTesting
+  final Future<bool> Function()? canAutoJoinProbe;
+
+  /// Test seam for the diagnostics bundle's destination picker.
+  @visibleForTesting
+  final Future<String?> Function()? pickDiagnosticsDirectory;
+
+  /// Test seam for writing the diagnostics bundle.
+  @visibleForTesting
+  final Future<DiagnosticsExportResult> Function(String destinationPath)?
+  exportDiagnosticsBundle;
+
+  /// Test seam for resolving the quarantine directory under the exports root.
+  @visibleForTesting
+  final Future<Directory> Function()? quarantineDirectory;
+
+  /// Test seam for opening a directory in the system file manager.
+  @visibleForTesting
+  final Future<bool> Function(String path)? openDirectoryPath;
 
   @override
   Widget build(BuildContext context) {
@@ -62,11 +125,19 @@ class SettingsScreen extends StatelessWidget {
           const SectionLabel('传输'),
           SectionGroup(
             key: const ValueKey('settings-transfer-group'),
-            child: _SettingsSwitch(
-              title: '自动传输',
-              subtitle: c.autoTransferActive ? '正在传输设备端未导出录音…' : '自动下载设备上的历史录音',
-              value: c.autoRealtime,
-              onChanged: c.setAutoRealtime,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _SettingsSwitch(
+                  title: '自动传输',
+                  subtitle: c.autoTransferActive
+                      ? '正在传输设备端未导出录音…'
+                      : '自动下载设备上的历史录音',
+                  value: c.autoRealtime,
+                  onChanged: c.setAutoRealtime,
+                ),
+                _AutoJoinSoftApRow(canAutoJoinProbe: canAutoJoinProbe),
+              ],
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
@@ -112,14 +183,31 @@ class SettingsScreen extends StatelessWidget {
           const SectionLabel('录音保留'),
           SectionGroup(
             key: const ValueKey('settings-device-retention-group'),
-            child: _SettingsSwitch(
-              title: '用完删除设备录音',
-              subtitle:
-                  '作为麦克风录完后，仅当本 App 开始并正常结束、且 Mac 本地副本完整校验'
-                  '通过时，才删除设备内的本次录音。设备按键开始、暂停过或断连过的录音保留；'
-                  'Mac 副本和文字稿保留。该开关默认开启。',
-              value: c.autoDeleteDeviceRecordings,
-              onChanged: c.setAutoDeleteDeviceRecordings,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _SettingsSwitch(
+                  key: const ValueKey('settings-auto-delete'),
+                  title: '用完删除设备录音',
+                  subtitle:
+                      '作为麦克风录完后，仅当本 App 开始并正常结束、且 Mac 本地副本完整校验'
+                      '通过时，才删除设备内的本次录音。设备按键开始、暂停过或断连过的录音保留；'
+                      'Mac 副本和文字稿保留。该开关默认开启。',
+                  value: c.autoDeleteDeviceRecordings,
+                  onChanged: c.setAutoDeleteDeviceRecordings,
+                ),
+                const Divider(height: AppSpacing.xxl),
+                _SettingsSwitch(
+                  key: const ValueKey('settings-auto-wav'),
+                  title: '同时保留 WAV 副本',
+                  subtitle:
+                      '默认关闭：录音只保留原始 .opus；播放与分享按需生成 .ogg，转写由 ASR 服务'
+                      '处理。开启后新录音额外生成 48 kHz WAV（约 5.76 MB/分钟）。历史 WAV 仍可在'
+                      '「清理 WAV 副本」中删除。',
+                  value: c.autoGenerateWav,
+                  onChanged: c.settingsReady ? c.setAutoGenerateWav : null,
+                ),
+              ],
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
@@ -155,6 +243,25 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 const Divider(),
                 const InfoRow(label: '目标设备', value: virtualMicDeviceName),
+                // Default-input detection: the group also states the two
+                // identities the user confuses — the Bluetooth device and the
+                // virtual microphone — plus the current system default input.
+                const Divider(),
+                Consumer<RecorderController>(
+                  builder: (_, controller, _) => _AudioInputRows(
+                    connected: controller.connected,
+                    recording: controller.recording,
+                    bound: controller.bound,
+                    status: controller.audioInput,
+                    onFixDefaultInput: controller.fixDefaultInput,
+                  ),
+                ),
+                const Divider(height: AppSpacing.xxl),
+                _AutoRestoreGuardSwitch(
+                  value: c.autoRestoreDefaultInput,
+                  ready: c.settingsReady,
+                  onSet: c.setAutoRestoreDefaultInput,
+                ),
               ],
             ),
           ),
@@ -162,7 +269,30 @@ class SettingsScreen extends StatelessWidget {
           const SectionLabel('诊断'),
           SectionGroup(
             key: const ValueKey('settings-diagnostics-group'),
-            child: const _BridgeLogRow(),
+            child: Column(
+              // Stretch keeps `_BridgeLogRow`'s width constraint (and with it
+              // the copy/open right edge) exactly as it was before the entry
+              // below was added.
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _BridgeLogRow(logFile: bridgeLogFile, health: bridgeHealth),
+                const _DiagnosticsDivider(),
+                const _MonitorSleepRow(),
+                const _DiagnosticsDivider(),
+                _DiagnosticsActions(
+                  pickDiagnosticsDirectory: pickDiagnosticsDirectory,
+                  exportDiagnosticsBundle: exportDiagnosticsBundle,
+                  quarantineDirectory: quarantineDirectory,
+                  openDirectoryPath: openDirectoryPath,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          const SectionLabel('提醒'),
+          const SectionGroup(
+            key: ValueKey('settings-notifications-group'),
+            child: _NotificationsSection(),
           ),
           const SizedBox(height: AppSpacing.lg),
           // Kept after the read-only diagnostics row: the existing settings
@@ -181,8 +311,25 @@ class SettingsScreen extends StatelessWidget {
 
 /// Bridge log actions: one tap to reveal the sandbox log, one to copy its
 /// tail for a bug report. Both are disabled until the helper has written it.
+///
+/// The row rebuilds on the bridge's health signal: the helper's first log
+/// lines are what create the file, so the existence check must run again when
+/// the helper reports instead of freezing on the first frame's answer.
 class _BridgeLogRow extends StatelessWidget {
-  const _BridgeLogRow();
+  const _BridgeLogRow({this.logFile, this.health});
+
+  /// Injected by [SettingsScreen]'s test seams; null means production, where
+  /// the row reads the bridge service's per-user log.
+  final File? logFile;
+
+  /// Injected by [SettingsScreen]'s test seams; null means production, where
+  /// the row follows the bridge service's health notifier.
+  final ValueListenable<BridgeHealth>? health;
+
+  File get _file => logFile ?? BridgeService.instance.logFile;
+
+  ValueListenable<BridgeHealth> get _health =>
+      health ?? BridgeService.instance.health;
 
   static void _toast(BuildContext context, String text) {
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -192,9 +339,8 @@ class _BridgeLogRow extends StatelessWidget {
   }
 
   Future<void> _open(BuildContext context) async {
-    final file = BridgeService.instance.logFile;
     try {
-      final result = await Process.run('open', [file.path]);
+      final result = await Process.run('open', [_file.path]);
       if (result.exitCode != 0 && context.mounted) {
         _toast(context, '无法打开桥接日志');
       }
@@ -205,7 +351,7 @@ class _BridgeLogRow extends StatelessWidget {
 
   Future<void> _copy(BuildContext context) async {
     try {
-      final text = await readBridgeLogTail(BridgeService.instance.logFile);
+      final text = await readBridgeLogTail(_file);
       if (!context.mounted) return;
       if (text.isEmpty) {
         _toast(context, '桥接日志为空');
@@ -220,63 +366,876 @@ class _BridgeLogRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final exists = BridgeService.instance.logFile.existsSync();
-    final title = const Text('桥接日志', style: AppType.rowTitle);
-    final subtitle = Text(
-      exists ? '用于诊断 soundcore Work 无声、helper 重启等问题' : '还没有日志；桥接启动后会生成',
-      style: const TextStyle(
-        color: AppColors.textMuted,
-        fontSize: 12,
-        height: 1.3,
-      ),
-    );
-    final actions = Wrap(
-      spacing: AppSpacing.xs,
-      children: [
-        TextButton(
-          key: const ValueKey('settings-bridge-log-copy'),
-          style: _rowActionStyle,
-          onPressed: exists ? () => _copy(context) : null,
-          child: const Text('复制最近 50 行'),
-        ),
-        TextButton(
-          key: const ValueKey('settings-bridge-log-open'),
-          style: _rowActionStyle,
-          onPressed: exists ? () => _open(context) : null,
-          child: const Text('打开'),
-        ),
-      ],
-    );
-    // At the default text size the two actions sit at the row end, level with
-    // the title block instead of floating below the description. Large text
-    // keeps its own right-aligned line so the copy never squeezes.
-    if (MediaQuery.textScalerOf(context).scale(14) > 18) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          title,
-          const SizedBox(height: AppSpacing.xxs),
-          subtitle,
-          const SizedBox(height: AppSpacing.xs),
-          Align(alignment: Alignment.centerRight, child: actions),
-        ],
-      );
-    }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return ValueListenableBuilder<BridgeHealth>(
+      valueListenable: _health,
+      builder: (context, _, _) {
+        final exists = _file.existsSync();
+        final title = const Text('桥接日志', style: AppType.rowTitle);
+        final subtitle = Text(
+          exists ? '用于诊断 soundcore Work 无声、helper 重启等问题' : '还没有日志；桥接启动后会生成',
+          style: const TextStyle(
+            color: AppColors.textMuted,
+            fontSize: 12,
+            height: 1.3,
+          ),
+        );
+        final actions = Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.sm,
+          children: [
+            TextButton(
+              key: const ValueKey('settings-bridge-log-copy'),
+              style: _rowActionStyle,
+              onPressed: exists ? () => _copy(context) : null,
+              child: const Text('复制最近 50 行'),
+            ),
+            TextButton(
+              key: const ValueKey('settings-bridge-log-open'),
+              style: _rowActionStyle,
+              onPressed: exists ? () => _open(context) : null,
+              child: const Text('打开'),
+            ),
+          ],
+        );
+        // At the default text size the two actions sit at the row end, level
+        // with the title block instead of floating below the description.
+        // Large text keeps its own right-aligned line so the copy never
+        // squeezes.
+        if (MediaQuery.textScalerOf(context).scale(14) > 18) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               title,
               const SizedBox(height: AppSpacing.xxs),
               subtitle,
+              const SizedBox(height: AppSpacing.xs),
+              Align(alignment: Alignment.centerRight, child: actions),
             ],
-          ),
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  title,
+                  const SizedBox(height: AppSpacing.xxs),
+                  subtitle,
+                ],
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            actions,
+          ],
+        );
+      },
+    );
+  }
+}
+
+void _showSettingsToast(BuildContext context, String text) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  messenger
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text)));
+}
+
+/// 「导出时自动连接设备热点」：only rendered when this Mac can auto-join.
+///
+/// The capability probe runs when the settings page becomes visible for the
+/// first time (and again after it was hidden and shown again). A page that
+/// sits offstage inside the shell's `IndexedStack` must not query Wi-Fi.
+class _AutoJoinSoftApRow extends StatefulWidget {
+  const _AutoJoinSoftApRow({this.canAutoJoinProbe});
+
+  final Future<bool> Function()? canAutoJoinProbe;
+
+  @override
+  State<_AutoJoinSoftApRow> createState() => _AutoJoinSoftApRowState();
+}
+
+class _AutoJoinSoftApRowState extends State<_AutoJoinSoftApRow> {
+  bool _wasVisible = false;
+  int _revision = 0;
+  bool _available = false;
+  bool? _value;
+  bool _saving = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = Visibility.of(context);
+    if (visible && !_wasVisible) {
+      _wasVisible = true;
+      unawaited(_probe());
+    } else if (!visible) {
+      _wasVisible = false;
+      _revision++;
+    }
+  }
+
+  Future<void> _probe() async {
+    final revision = ++_revision;
+    bool available = false;
+    try {
+      final probe =
+          widget.canAutoJoinProbe ??
+          () => WifiNetworkService.instance.canAutoJoin;
+      available = await probe();
+    } catch (_) {
+      available = false;
+    }
+    if (!mounted || revision != _revision) return;
+    if (!available) {
+      setState(() {
+        _available = false;
+        _value = null;
+      });
+      return;
+    }
+    AppSettings settings;
+    try {
+      settings = await AppSettingsStore.load();
+    } catch (_) {
+      settings = const AppSettings();
+    }
+    if (!mounted || revision != _revision) return;
+    setState(() {
+      _available = true;
+      _value = settings.autoJoinSoftAp;
+    });
+  }
+
+  Future<void> _toggle(bool next) async {
+    final previous = _value;
+    if (previous == null || _saving) return;
+    setState(() {
+      _value = next;
+      _saving = true;
+    });
+    try {
+      await AppSettingsStore.update(
+        (current) => current.copyWith(autoJoinSoftAp: next),
+        strict: true,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _value = previous;
+        _saving = false;
+      });
+      _showSettingsToast(context, '保存失败：无法写入设置');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _saving = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = _value;
+    if (!_available || value == null) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Divider(height: AppSpacing.xxl),
+        _SettingsSwitch(
+          key: const ValueKey('settings-auto-join-softap'),
+          title: '导出时自动连接设备热点',
+          subtitle:
+              '默认关闭：批量导出时尝试自动连接设备热点。自动连接失败或无权限时会回退到'
+              '手动加入，并在导出弹窗提供「打开 Wi-Fi 设置」引导；下次导出时生效。',
+          value: value,
+          onChanged: _saving ? null : _toggle,
         ),
-        const SizedBox(width: AppSpacing.sm),
-        actions,
+      ],
+    );
+  }
+}
+
+/// 「防止蓝牙耳机抢走麦克风」：waits for the write before re-enabling so a
+/// double click cannot call the controller twice.
+class _AutoRestoreGuardSwitch extends StatefulWidget {
+  const _AutoRestoreGuardSwitch({
+    required this.value,
+    required this.ready,
+    required this.onSet,
+  });
+
+  final bool value;
+  final bool ready;
+  final Future<void> Function(bool value) onSet;
+
+  @override
+  State<_AutoRestoreGuardSwitch> createState() =>
+      _AutoRestoreGuardSwitchState();
+}
+
+class _AutoRestoreGuardSwitchState extends State<_AutoRestoreGuardSwitch> {
+  bool _saving = false;
+
+  Future<void> _toggle(bool next) async {
+    if (_saving || !widget.ready) return;
+    setState(() => _saving = true);
+    try {
+      await widget.onSet(next);
+    } catch (_) {
+      // The audio-input adapter never throws; keep the switch usable anyway.
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _SettingsSwitch(
+      key: const ValueKey('settings-auto-restore-input'),
+      title: '防止蓝牙耳机抢走麦克风',
+      subtitle:
+          '默认关闭：即默认输入守护（自动切回默认输入）。仅当你原本使用 '
+          '$virtualMicDeviceName 作为默认输入，且因蓝牙耳机戴上或摘下被系统切走时，'
+          '尝试自动切回；手动切换输入不会被抢回。',
+      value: widget.value,
+      onChanged: (widget.ready && !_saving) ? _toggle : null,
+    );
+  }
+}
+
+class _DiagnosticsDivider extends StatelessWidget {
+  const _DiagnosticsDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Padding(
+      padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
+      child: Divider(height: 1, thickness: 1),
+    );
+  }
+}
+
+/// 「空闲时暂停回读监听」: persisted as `monitorSleepWhenIdle`, applied on the
+/// next bridge start.
+class _MonitorSleepRow extends StatefulWidget {
+  const _MonitorSleepRow();
+
+  @override
+  State<_MonitorSleepRow> createState() => _MonitorSleepRowState();
+}
+
+class _MonitorSleepRowState extends State<_MonitorSleepRow> {
+  bool? _value;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    AppSettings settings;
+    try {
+      settings = await AppSettingsStore.load();
+    } catch (_) {
+      settings = const AppSettings();
+    }
+    if (!mounted) return;
+    setState(() => _value = settings.monitorSleepWhenIdle);
+  }
+
+  Future<void> _toggle(bool next) async {
+    final previous = _value;
+    if (previous == null || _saving) return;
+    setState(() {
+      _value = next;
+      _saving = true;
+    });
+    try {
+      await AppSettingsStore.update(
+        (current) => current.copyWith(monitorSleepWhenIdle: next),
+        strict: true,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _value = previous;
+        _saving = false;
+      });
+      _showSettingsToast(context, '保存失败：无法写入设置');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _saving = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = _value;
+    if (value == null) return const SizedBox.shrink();
+    return _SettingsSwitch(
+      key: const ValueKey('settings-monitor-idle-sleep'),
+      title: '空闲时暂停回读监听',
+      subtitle:
+          '默认开启：空闲时暂停回读监听，通常可让菜单栏麦克风指示灯熄灭；极端情况下录音开头'
+          '可能延迟恢复。下次桥接启动后生效。',
+      value: value,
+      onChanged: _saving ? null : _toggle,
+    );
+  }
+}
+
+/// 诊断 group's action row: self-test, diagnostics export, quarantine folder
+/// and the device-copy recheck dialog.
+class _DiagnosticsActions extends StatefulWidget {
+  const _DiagnosticsActions({
+    this.pickDiagnosticsDirectory,
+    this.exportDiagnosticsBundle,
+    this.quarantineDirectory,
+    this.openDirectoryPath,
+  });
+
+  final Future<String?> Function()? pickDiagnosticsDirectory;
+  final Future<DiagnosticsExportResult> Function(String destinationPath)?
+  exportDiagnosticsBundle;
+  final Future<Directory> Function()? quarantineDirectory;
+  final Future<bool> Function(String path)? openDirectoryPath;
+
+  @override
+  State<_DiagnosticsActions> createState() => _DiagnosticsActionsState();
+}
+
+class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
+  bool _exporting = false;
+
+  Future<String?> _defaultPickDirectory() {
+    return getDirectoryPath(
+      confirmButtonText: '保存',
+      canCreateDirectories: true,
+    );
+  }
+
+  Future<DiagnosticsExportResult> _defaultExport(String destinationPath) {
+    return DiagnosticsExporter.instance.exportBundle(
+      destinationPath: destinationPath,
+    );
+  }
+
+  Future<Directory> _defaultQuarantineDirectory() async {
+    final exports = await AppPaths.exportsDirectory();
+    return Directory(p.join(exports.path, '.quarantine'));
+  }
+
+  Future<bool> _defaultOpenDirectory(String path) async {
+    final result = await Process.run('open', [path]);
+    return result.exitCode == 0;
+  }
+
+  Future<void> _exportDiagnostics() async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final pick = widget.pickDiagnosticsDirectory ?? _defaultPickDirectory;
+      final directory = await pick();
+      if (directory == null || !mounted) return;
+      final export = widget.exportDiagnosticsBundle ?? _defaultExport;
+      final result = await export(directory);
+      if (!mounted) return;
+      _showSettingsToast(
+        context,
+        '已导出诊断包：${p.basename(result.path)}（${result.bytes} 字节，已脱敏）',
+      );
+    } catch (_) {
+      if (mounted) _showSettingsToast(context, '导出失败：无法写入诊断包');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  Future<void> _openQuarantine() async {
+    try {
+      final resolve =
+          widget.quarantineDirectory ?? _defaultQuarantineDirectory;
+      final directory = await resolve();
+      if (!mounted) return;
+      if (!directory.existsSync()) {
+        _showSettingsToast(
+          context,
+          '尚未创建隔离目录：没有发生编号复用冲突时不会创建。',
+        );
+        return;
+      }
+      final open = widget.openDirectoryPath ?? _defaultOpenDirectory;
+      final opened = await open(directory.path);
+      if (!mounted) return;
+      if (!opened) _showSettingsToast(context, '无法打开隔离目录');
+    } catch (_) {
+      if (mounted) _showSettingsToast(context, '无法打开隔离目录');
+    }
+  }
+
+  Future<void> _openDeviceRecheck() async {
+    final controller = context.read<RecorderController>();
+    final entries = <_DeviceRecheckEntry>[];
+    final seen = <int>{};
+    for (final path in List<String>.of(controller.exportedPaths)) {
+      final fileId = controller.fileIdFromPath(path);
+      if (fileId == null || !seen.add(fileId)) continue;
+      final status = controller.deviceDeleteStatusForFileId(fileId);
+      if (status == null) continue;
+      if (status.stage != DeviceDeleteStage.kept &&
+          status.stage != DeviceDeleteStage.unknown) {
+        continue;
+      }
+      final editable = ExportCatalog.editableLabelFromPath(path);
+      final label = editable.isEmpty ? p.basename(path) : editable;
+      entries.add(
+        _DeviceRecheckEntry(fileId: fileId, label: label, status: status),
+      );
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _DeviceRecheckDialog(
+        controller: controller,
+        entries: entries,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: AppSpacing.sm,
+        runSpacing: AppSpacing.sm,
+        children: [
+          TextButton(
+            key: const ValueKey('settings-self-test'),
+            style: _rowActionStyle,
+            onPressed: () => showSelfTestDialog(context),
+            child: const Text('试音自检'),
+          ),
+          TextButton(
+            key: const ValueKey('settings-export-diagnostics'),
+            style: _rowActionStyle,
+            onPressed: _exporting ? null : _exportDiagnostics,
+            child: Text(_exporting ? '正在导出…' : '导出诊断包…'),
+          ),
+          TextButton(
+            key: const ValueKey('settings-open-quarantine'),
+            style: _rowActionStyle,
+            onPressed: _openQuarantine,
+            child: const Text('打开隔离目录'),
+          ),
+          TextButton(
+            key: const ValueKey('settings-device-recheck'),
+            style: _rowActionStyle,
+            onPressed: _openDeviceRecheck,
+            child: const Text('重新校验并删除设备副本'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DeviceRecheckEntry {
+  const _DeviceRecheckEntry({
+    required this.fileId,
+    required this.label,
+    required this.status,
+  });
+
+  final int fileId;
+  final String label;
+  final DeviceDeleteStatus status;
+}
+
+String _deviceRecheckReasonText(DeviceDeleteReason? reason) {
+  switch (reason) {
+    case DeviceDeleteReason.localIncomplete:
+      return '本地副本尚未确认完整';
+    case DeviceDeleteReason.manifestPending:
+      return '设备清单尚未列出该文件';
+    case DeviceDeleteReason.manifestStale:
+      return '设备文件在结束录音后发生变化';
+    case DeviceDeleteReason.deviceBusy:
+      return '设备当前忙碌或在录音';
+    case DeviceDeleteReason.awaitingConfirmation:
+      return '设备尚未确认删除结果';
+    case DeviceDeleteReason.pausedTake:
+      return '本次录音包含暂停，设备录音按策略保留';
+    case DeviceDeleteReason.interruptedTake:
+      return '录音过程中连接中断';
+    case DeviceDeleteReason.deviceKeyTake:
+      return '不是由本 App 结束的录音';
+    case DeviceDeleteReason.manifestMismatch:
+      return '设备文件与本地副本不一致';
+    case DeviceDeleteReason.ackRejected:
+      return '设备拒绝了删除请求';
+    case DeviceDeleteReason.stillPresent:
+      return '设备上仍有该录音';
+    case DeviceDeleteReason.supersededByNewTake:
+      return '已开始新录音，上一条设备录音保留';
+    case DeviceDeleteReason.fileIdReused:
+      return '设备文件编号发生变化';
+    case DeviceDeleteReason.autoDeleteDisabled:
+      return '未开启用完删除设备录音';
+    case DeviceDeleteReason.listTimeout:
+      return '读取设备清单超时';
+    case DeviceDeleteReason.disconnected:
+      return '设备连接已断开';
+    case DeviceDeleteReason.confirmed:
+      return '删除未完成';
+    case null:
+      return '当前条件不满足';
+  }
+}
+
+const String _deviceRecheckUnavailableHint =
+    '请先连接设备、开启「用完删除设备录音」，并等待录音、导出或清理结束后重试';
+
+String _deviceRecheckResultText(DeviceDeleteRecheckResult result) {
+  switch (result.outcome) {
+    case DeviceDeleteRecheckOutcome.deleted:
+      return '已删除设备副本';
+    case DeviceDeleteRecheckOutcome.kept:
+      return '保留：${_deviceRecheckReasonText(result.reason)}';
+    case DeviceDeleteRecheckOutcome.unavailable:
+      final reason = result.reason;
+      if (reason != null) {
+        return '不可用：${_deviceRecheckReasonText(reason)}。'
+            '$_deviceRecheckUnavailableHint';
+      }
+      return '不可用：当前无法确认。$_deviceRecheckUnavailableHint';
+  }
+}
+
+class _DeviceRecheckDialog extends StatefulWidget {
+  const _DeviceRecheckDialog({
+    required this.controller,
+    required this.entries,
+  });
+
+  final RecorderController controller;
+  final List<_DeviceRecheckEntry> entries;
+
+  @override
+  State<_DeviceRecheckDialog> createState() => _DeviceRecheckDialogState();
+}
+
+class _DeviceRecheckDialogState extends State<_DeviceRecheckDialog> {
+  final Map<int, DeviceDeleteRecheckResult> _results = {};
+  final Set<int> _running = {};
+
+  bool _isDeleted(int fileId) =>
+      _results[fileId]?.outcome == DeviceDeleteRecheckOutcome.deleted;
+
+  Future<void> _confirmAndRun(int fileId) async {
+    if (_running.contains(fileId) || _isDeleted(fileId)) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('确认删除设备副本？'),
+        content: const Text(
+          '只会在同一套完整性与设备清单校验通过时请求删除设备副本；'
+          'Mac 本地副本会保留。此操作无法撤销。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(
+              '确认删除',
+              style: TextStyle(color: AppColors.danger),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _running.add(fileId));
+    DeviceDeleteRecheckResult result;
+    try {
+      result = await widget.controller.recheckAndDeleteDeviceCopy(fileId);
+    } catch (_) {
+      result = const DeviceDeleteRecheckResult.unavailable();
+    }
+    if (!mounted) return;
+    setState(() {
+      _running.remove(fileId);
+      _results[fileId] = result;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = widget.entries;
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('重新校验并删除设备副本'),
+      content: entries.isEmpty
+          ? const Text(
+              '没有可重新校验的设备副本。',
+              key: ValueKey('device-recheck-empty'),
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final entry in entries) ...[
+                  _buildEntry(entry),
+                  if (entry != entries.last)
+                    const SizedBox(height: AppSpacing.sm),
+                ],
+              ],
+            ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEntry(_DeviceRecheckEntry entry) {
+    final result = _results[entry.fileId];
+    final running = _running.contains(entry.fileId);
+    final deleted = result?.outcome == DeviceDeleteRecheckOutcome.deleted;
+    return Column(
+      key: ValueKey('device-recheck-row-${entry.fileId}'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(entry.label, style: AppType.rowTitle),
+                  const SizedBox(height: AppSpacing.xxs),
+                  Text(
+                    deviceDeleteStatusLabel(entry.status),
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12,
+                      height: 1.3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            TextButton(
+              key: ValueKey('device-recheck-run-${entry.fileId}'),
+              style: _rowActionStyle,
+              onPressed: (running || deleted)
+                  ? null
+                  : () => _confirmAndRun(entry.fileId),
+              child: const Text('重新校验'),
+            ),
+          ],
+        ),
+        if (result != null)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: Text(
+              _deviceRecheckResultText(result),
+              key: ValueKey('device-recheck-result-${entry.fileId}'),
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12,
+                height: 1.3,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// 「提醒」 group: the app's in-app alerts and sound preference.
+class _NotificationsSection extends StatefulWidget {
+  const _NotificationsSection();
+
+  @override
+  State<_NotificationsSection> createState() => _NotificationsSectionState();
+}
+
+enum _NotificationPref {
+  master,
+  recordingDisconnected,
+  lowBattery,
+  bridgeUnhealthy,
+  transcriptionDone,
+  inputGuardPaused,
+  alertSound,
+}
+
+AppSettings _writeNotificationPref(
+  AppSettings settings,
+  _NotificationPref pref,
+  bool value,
+) {
+  switch (pref) {
+    case _NotificationPref.master:
+      return settings.copyWith(systemNotificationsEnabled: value);
+    case _NotificationPref.recordingDisconnected:
+      return settings.copyWith(notifyRecordingDisconnected: value);
+    case _NotificationPref.lowBattery:
+      return settings.copyWith(notifyLowBattery: value);
+    case _NotificationPref.bridgeUnhealthy:
+      return settings.copyWith(notifyBridgeUnhealthy: value);
+    case _NotificationPref.transcriptionDone:
+      return settings.copyWith(notifyTranscriptionDone: value);
+    case _NotificationPref.inputGuardPaused:
+      return settings.copyWith(notifyInputGuardPaused: value);
+    case _NotificationPref.alertSound:
+      return settings.copyWith(alertSoundEnabled: value);
+  }
+}
+
+class _NotificationsSectionState extends State<_NotificationsSection> {
+  AppSettings? _settings;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      await SystemNotifications.instance.ensureLoaded();
+    } catch (_) {
+      // The switches still come from the persisted settings snapshot.
+    }
+    AppSettings settings;
+    try {
+      settings = await AppSettingsStore.load();
+    } catch (_) {
+      settings = const AppSettings();
+    }
+    if (!mounted) return;
+    setState(() => _settings = settings);
+  }
+
+  Future<void> _toggle(_NotificationPref pref, bool next) async {
+    final previous = _settings;
+    if (previous == null || _saving) return;
+    setState(() {
+      _saving = true;
+      _settings = _writeNotificationPref(previous, pref, next);
+    });
+    try {
+      await AppSettingsStore.update(
+        (current) => _writeNotificationPref(current, pref, next),
+        strict: true,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _settings = previous;
+        _saving = false;
+      });
+      _showSettingsToast(context, '保存失败：无法写入设置');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _saving = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = _settings;
+    if (settings == null) return const SizedBox.shrink();
+    final master = settings.systemNotificationsEnabled;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SettingsSwitch(
+          key: const ValueKey('settings-notify-master'),
+          title: '启用提醒',
+          subtitle: '总开关：关闭后不再显示应用内提醒与提示音；各类提醒保留各自设置。',
+          value: master,
+          onChanged: _saving
+              ? null
+              : (value) => _toggle(_NotificationPref.master, value),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        _SettingsSwitch(
+          key: const ValueKey('settings-notify-recording-disconnected'),
+          title: '录音意外中断',
+          subtitle: '设备连接中断、录音意外结束时提示。',
+          value: settings.notifyRecordingDisconnected,
+          onChanged: (_saving || !master)
+              ? null
+              : (value) => _toggle(
+                  _NotificationPref.recordingDisconnected,
+                  value,
+                ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        _SettingsSwitch(
+          key: const ValueKey('settings-notify-low-battery'),
+          title: '设备电量低',
+          subtitle: '设备电量不足、可能中断录音时提示。',
+          value: settings.notifyLowBattery,
+          onChanged: (_saving || !master)
+              ? null
+              : (value) => _toggle(_NotificationPref.lowBattery, value),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        _SettingsSwitch(
+          key: const ValueKey('settings-notify-bridge-unhealthy'),
+          title: '桥接未就绪',
+          subtitle: '虚拟麦克风暂时无法送出声音时提示。',
+          value: settings.notifyBridgeUnhealthy,
+          onChanged: (_saving || !master)
+              ? null
+              : (value) => _toggle(_NotificationPref.bridgeUnhealthy, value),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        _SettingsSwitch(
+          key: const ValueKey('settings-notify-transcription-done'),
+          title: '后台转写完成',
+          subtitle: '后台转写完成且超过 30 秒时提醒，避免打断当前操作。',
+          value: settings.notifyTranscriptionDone,
+          onChanged: (_saving || !master)
+              ? null
+              : (value) => _toggle(_NotificationPref.transcriptionDone, value),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        _SettingsSwitch(
+          key: const ValueKey('settings-notify-input-guard-paused'),
+          title: '自动切回暂停',
+          subtitle: '「防止蓝牙耳机抢走麦克风」连续触发后暂停时提示。',
+          value: settings.notifyInputGuardPaused,
+          onChanged: (_saving || !master)
+              ? null
+              : (value) => _toggle(_NotificationPref.inputGuardPaused, value),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        _SettingsSwitch(
+          key: const ValueKey('settings-alert-sound'),
+          title: '提示音',
+          subtitle: '应用内提醒出现时播放系统提示音。',
+          value: settings.alertSoundEnabled,
+          onChanged: (_saving || !master)
+              ? null
+              : (value) => _toggle(_NotificationPref.alertSound, value),
+        ),
       ],
     );
   }
@@ -298,7 +1257,8 @@ class _AsrSection extends StatefulWidget {
 
 class _AsrSectionState extends State<_AsrSection> {
   final TextEditingController _baseUrl = TextEditingController();
-  final TextEditingController _apiKey = TextEditingController();
+  final _MaskableTextEditingController _apiKey =
+      _MaskableTextEditingController();
   final TextEditingController _model = TextEditingController();
   final TextEditingController _language = TextEditingController();
   final TextEditingController _chunkSeconds = TextEditingController();
@@ -310,11 +1270,40 @@ class _AsrSectionState extends State<_AsrSection> {
   bool _saving = false;
   bool _probing = false;
   bool _clearKey = false;
+  bool _apiKeyVisible = false;
+
+  String _baselineUrl = '';
+  String _baselineModel = '';
+  String _baselineLanguage = '';
+  AsrMode _baselineMode = AsrMode.auto;
+  String _baselineChunk = '${AsrSettings.defaultChunkSeconds}';
+  String _baselineTimeout = '${AsrSettings.defaultTimeoutMs}';
+
+  bool get _isDirty {
+    if (!_loaded) return false;
+    return _baseUrl.text != _baselineUrl ||
+        _model.text != _baselineModel ||
+        _language.text != _baselineLanguage ||
+        _mode != _baselineMode ||
+        _chunkSeconds.text.trim() != _baselineChunk ||
+        _timeoutMs.text.trim() != _baselineTimeout ||
+        _apiKey.text.trim().isNotEmpty ||
+        _clearKey;
+  }
+
+  /// A 「发送测试音频」 upload is in flight. Buttons that would change the
+  /// configuration, probe or start a second upload are disabled meanwhile; the
+  /// master switch stays live because it only toggles the asrEnabled lifecycle.
+  bool _testing = false;
+
+  /// Last upload-test outcome, rendered under the form. Null hidden.
+  AsrTranscriptionTestResult? _testResult;
 
   /// Whether the API Key field currently holds a new key. A non-empty field
   /// means the next save overwrites instead of clearing, so the clear/undo
   /// area is hidden while it is true.
   bool _apiKeyHasText = false;
+  String? _apiKeyError;
   String? _chunkError;
   String? _timeoutError;
 
@@ -348,14 +1337,48 @@ class _AsrSectionState extends State<_AsrSection> {
       _chunkSeconds.text = '${settings.chunkSeconds}';
       _timeoutMs.text = '${settings.timeoutMs}';
       _mode = settings.mode;
+      _baselineUrl = settings.baseUrl;
+      _baselineModel = settings.model;
+      _baselineLanguage = settings.language;
+      _baselineMode = settings.mode;
+      _baselineChunk = '${settings.chunkSeconds}';
+      _baselineTimeout = '${settings.timeoutMs}';
+      _apiKeyError = null;
       _chunkError = null;
       _timeoutError = null;
       _loaded = true;
     });
   }
 
+  /// Copies one preset into the form. This is a pure form fill: it never
+  /// writes the settings file, never probes and never touches the API key,
+  /// clear-key mark, chunk length or timeout. [AsrPreset.language] decides
+  /// whether the language field is cleared (`''`) or preserved (`null`).
+  void _applyPreset(AsrPreset preset) {
+    setState(() {
+      _baseUrl.text = preset.baseUrl;
+      _model.text = preset.model;
+      _mode = preset.mode;
+      final language = preset.language;
+      if (language != null) _language.text = language;
+      _testResult = null;
+    });
+  }
+
+  /// Exact copy for the request-timeout validation, shared by 保存 and
+  /// 发送测试音频 so the two paths cannot drift.
+  static String? _timeoutValidationError(int? timeout) {
+    if (timeout == null ||
+        timeout < AsrSettings.minTimeoutMs ||
+        timeout > AsrSettings.maxTimeoutMs) {
+      return '请求超时需为 ${AsrSettings.minTimeoutMs}–${AsrSettings.maxTimeoutMs} 毫秒'
+          '（即 1–120 秒，默认 ${AsrSettings.defaultTimeoutMs}）';
+    }
+    return null;
+  }
+
   Future<void> _save() async {
-    if (_saving || _probing) return;
+    if (_saving || _probing || _testing) return;
     // Validate before touching the key backend, the settings file or the
     // running session: an out-of-range value must never be silently clamped.
     final chunk = int.tryParse(_chunkSeconds.text.trim());
@@ -367,15 +1390,10 @@ class _AsrSectionState extends State<_AsrSection> {
         ? '批量分块需为 ${AsrSettings.minChunkSeconds}–${AsrSettings.maxChunkSeconds} '
               '的整数秒（默认 ${AsrSettings.defaultChunkSeconds}）'
         : null;
-    final timeoutError =
-        timeout == null ||
-            timeout < AsrSettings.minTimeoutMs ||
-            timeout > AsrSettings.maxTimeoutMs
-        ? '请求超时需为 ${AsrSettings.minTimeoutMs}–${AsrSettings.maxTimeoutMs} 毫秒'
-              '（即 1–120 秒，默认 ${AsrSettings.defaultTimeoutMs}）'
-        : null;
+    final timeoutError = _timeoutValidationError(timeout);
     if (chunkError != null || timeoutError != null) {
       setState(() {
+        _apiKeyError = null;
         _chunkError = chunkError;
         _timeoutError = timeoutError;
       });
@@ -390,6 +1408,19 @@ class _AsrSectionState extends State<_AsrSection> {
 
     final controller = context.read<RecorderController>();
     final key = _apiKey.text.trim();
+    if (key.isNotEmpty && !isAsrKeyHeaderSafe(key)) {
+      const keyError = asrInvalidKeyMessage;
+      setState(() {
+        _apiKeyError = keyError;
+        _chunkError = null;
+        _timeoutError = null;
+      });
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('未保存：$keyError')));
+      return;
+    }
     final candidate = _settings.copyWith(
       enabled: controller.asrEnabled,
       baseUrl: _baseUrl.text,
@@ -401,6 +1432,7 @@ class _AsrSectionState extends State<_AsrSection> {
     );
     setState(() {
       _saving = true;
+      _apiKeyError = null;
       _chunkError = null;
       _timeoutError = null;
     });
@@ -424,9 +1456,19 @@ class _AsrSectionState extends State<_AsrSection> {
         _chunkSeconds.text = '${result.settings.chunkSeconds}';
         _timeoutMs.text = '${result.settings.timeoutMs}';
         _mode = result.settings.mode;
+        _baselineUrl = result.settings.baseUrl;
+        _baselineModel = result.settings.model;
+        _baselineLanguage = result.settings.language;
+        _baselineMode = result.settings.mode;
+        _baselineChunk = '${result.settings.chunkSeconds}';
+        _baselineTimeout = '${result.settings.timeoutMs}';
         _apiKey.clear();
         _apiKeyHasText = false;
+        _apiKeyError = null;
         _clearKey = false;
+        // A result for the previous form values must not sit next to a newly
+        // saved configuration.
+        _testResult = null;
       });
     }
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -438,7 +1480,7 @@ class _AsrSectionState extends State<_AsrSection> {
   /// Explicit "check again" for a configured service. It only probes:
   /// never `setAsrEnabled(true)`, never `start()`, never a settings write.
   Future<void> _recheck() async {
-    if (_probing || _saving) return;
+    if (_probing || _saving || _testing) return;
     final controller = context.read<RecorderController>();
     setState(() => _probing = true);
     try {
@@ -446,6 +1488,65 @@ class _AsrSectionState extends State<_AsrSection> {
     } finally {
       if (mounted) setState(() => _probing = false);
     }
+  }
+
+  /// 「发送测试音频」: one real upload of the 1.5 s synthetic tone to the
+  /// **current form values**.
+  ///
+  /// Deliberately not gated on the *saved* configuration: the point is to try
+  /// a candidate service before saving it (do not add `if (!configured)`).
+  /// Saving is not required and never happens here; the result panel is the
+  /// only output. The live switch, health, PcmTap and the take protocol are
+  /// untouched.
+  Future<void> _testTranscription() async {
+    if (_testing || _saving || _probing) return;
+    final rawTimeout = int.tryParse(_timeoutMs.text.trim());
+    final timeoutError = _timeoutValidationError(rawTimeout);
+    if (rawTimeout == null || timeoutError != null) {
+      setState(() {
+        _apiKeyError = null;
+        _timeoutError = timeoutError;
+      });
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('未实测：$timeoutError')));
+      return;
+    }
+    final controller = context.read<RecorderController>();
+    final key = _apiKey.text.trim();
+    if (key.isNotEmpty && !isAsrKeyHeaderSafe(key)) {
+      const keyError = asrInvalidKeyMessage;
+      setState(() {
+        _apiKeyError = keyError;
+        _timeoutError = null;
+      });
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('未实测：$keyError')));
+      return;
+    }
+    setState(() {
+      _apiKeyError = null;
+      _timeoutError = null;
+      _testing = true;
+      _testResult = null;
+    });
+    late final AsrTranscriptionTestResult result;
+    try {
+      result = await controller.testAsrTranscription(
+        baseUrl: _baseUrl.text,
+        model: _model.text,
+        language: _language.text,
+        timeoutMs: rawTimeout,
+        apiKey: key.isEmpty ? null : key,
+      );
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
+    if (!mounted) return;
+    setState(() => _testResult = result);
   }
 
   String get _keyHint {
@@ -463,16 +1564,41 @@ class _AsrSectionState extends State<_AsrSection> {
   /// stored key and the 「保存后将清除」 statement would be wrong.
   void _onKeyInputChanged(String text) {
     final hasText = text.trim().isNotEmpty;
-    if (hasText == _apiKeyHasText && !(hasText && _clearKey)) return;
+    if (hasText == _apiKeyHasText && !(hasText && _clearKey)) {
+      if (_apiKeyError != null) {
+        setState(() => _apiKeyError = null);
+      } else {
+        setState(() {});
+      }
+      return;
+    }
     setState(() {
       _apiKeyHasText = hasText;
       if (hasText) _clearKey = false;
+      _apiKeyError = null;
     });
+  }
+
+  Widget _fieldPair(Widget first, Widget second, {required bool stacked}) {
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [first, const SizedBox(height: AppSpacing.sm), second],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: first),
+        const SizedBox(width: AppSpacing.sm),
+        Expanded(child: second),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.watch<RecorderController>();
+    final stackedFields = MediaQuery.textScalerOf(context).scale(1) >= 1.3;
     return ValueListenableBuilder<AsrServiceHealth>(
       valueListenable: AsrService.instance.health,
       builder: (context, health, _) {
@@ -498,6 +1624,7 @@ class _AsrSectionState extends State<_AsrSection> {
                 configured &&
                 !_saving &&
                 !_probing &&
+                !_testing &&
                 (health == AsrServiceHealth.failed ||
                     health == AsrServiceHealth.unavailable ||
                     health == AsrServiceHealth.stopped);
@@ -540,23 +1667,29 @@ class _AsrSectionState extends State<_AsrSection> {
                       style: _rowActionStyle,
                       onPressed: recheckable ? _recheck : null,
                       child: _probing
-                          ? const Row(
+                          ? Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 SizedBox(
                                   width: 16,
                                   height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
+                                  child: TickerMode(
+                                    enabled: !MediaQuery.disableAnimationsOf(
+                                      context,
+                                    ),
+                                    child: const CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
                                   ),
                                 ),
-                                SizedBox(width: 6),
-                                Text('正在检查…'),
+                                const SizedBox(width: 6),
+                                const Text('正在检查…'),
                               ],
                             )
                           : const Text('重新检查服务'),
                     ),
                   ),
+                  const SizedBox(height: AppSpacing.xs),
                   const Text(
                     '只验证连通性，不会自动开启转写，也不会启动服务。',
                     key: ValueKey('settings-asr-recheck-hint'),
@@ -618,11 +1751,49 @@ class _AsrSectionState extends State<_AsrSection> {
                   )
                 else ...[
                   const SizedBox(height: AppSpacing.sm),
+                  // 「快速预设」 sits directly above the form so it fills
+                  // address/model/mode without changing the group's first row
+                  // (the switch above owns the label→row rhythm).
+                  Wrap(
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.sm,
+                    children: [
+                      for (final preset in asrPresets)
+                        OutlinedButton(
+                          key: ValueKey('settings-asr-preset-${preset.id}'),
+                          style: const ButtonStyle(
+                            minimumSize: WidgetStatePropertyAll(
+                              Size(0, AppLayout.controlMd),
+                            ),
+                            padding: WidgetStatePropertyAll(
+                              EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                            ),
+                          ),
+                          onPressed: _saving || _probing || _testing
+                              ? null
+                              : () => _applyPreset(preset),
+                          child: Text(preset.label),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  const Text(
+                    '快速预设只填服务地址、模型与传输模式：地址不要带 /v1；'
+                    'OpenAI 预设会清空语言，Groq 与本地预设保留你填写的语言。'
+                    '其余字段仍可手动修改。',
+                    style: TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 12,
+                      height: 1.3,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
                   _AsrField(
                     key: const ValueKey('settings-asr-base-url'),
                     controller: _baseUrl,
                     label: '服务地址',
                     hint: 'http://127.0.0.1:8390',
+                    onChanged: (_) => setState(() {}),
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   _AsrField(
@@ -630,8 +1801,29 @@ class _AsrSectionState extends State<_AsrSection> {
                     controller: _apiKey,
                     label: 'API Key',
                     hint: _keyHint,
-                    obscureText: true,
+                    obscureText: !_apiKeyVisible,
+                    errorText: _apiKeyError,
                     onChanged: _onKeyInputChanged,
+                    suffixIcon: IconButton(
+                      key: const ValueKey('settings-asr-api-key-visibility'),
+                      tooltip: _apiKeyVisible ? '隐藏 API Key' : '显示 API Key',
+                      onPressed: () {
+                        final next = !_apiKeyVisible;
+                        if (!next) FocusScope.of(context).unfocus();
+                        setState(() => _apiKeyVisible = next);
+                      },
+                      icon: Icon(
+                        _apiKeyVisible
+                            ? Icons.visibility_off
+                            : Icons.visibility,
+                      ),
+                      iconSize: 18,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: AppLayout.controlMd,
+                        height: AppLayout.controlMd,
+                      ),
+                    ),
                   ),
                   // Reversible clear: marking swaps the button for a plain
                   // statement plus 「取消」, so the same area never shows two
@@ -672,27 +1864,25 @@ class _AsrSectionState extends State<_AsrSection> {
                         ],
                       ),
                   ],
-                  const SizedBox(height: AppSpacing.xs),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _AsrField(
-                          key: const ValueKey('settings-asr-model'),
-                          controller: _model,
-                          label: '模型',
-                          hint: '留空使用服务端默认',
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      Expanded(
-                        child: _AsrField(
-                          key: const ValueKey('settings-asr-language'),
-                          controller: _language,
-                          label: '语言',
-                          hint: 'zh / en；留空自动',
-                        ),
-                      ),
-                    ],
+                  // Two stacked input rows need more than a hairline gap so
+                  // the API Key field does not read as part of the 模型 row.
+                  const SizedBox(height: AppSpacing.md),
+                  _fieldPair(
+                    _AsrField(
+                      key: const ValueKey('settings-asr-model'),
+                      controller: _model,
+                      label: '模型',
+                      hint: '留空使用服务端默认',
+                      onChanged: (_) => setState(() {}),
+                    ),
+                    _AsrField(
+                      key: const ValueKey('settings-asr-language'),
+                      controller: _language,
+                      label: '语言',
+                      hint: 'zh / en；留空自动',
+                      onChanged: (_) => setState(() {}),
+                    ),
+                    stacked: stackedFields,
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   SegmentedButton<AsrMode>(
@@ -712,66 +1902,150 @@ class _AsrSectionState extends State<_AsrSection> {
                           },
                   ),
                   const SizedBox(height: AppSpacing.sm),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _AsrField(
-                          key: const ValueKey('settings-asr-chunk-seconds'),
-                          controller: _chunkSeconds,
-                          label: '批量分块（秒）',
-                          hint: '默认 ${AsrSettings.defaultChunkSeconds}',
-                          keyboardType: TextInputType.number,
-                          errorText: _chunkError,
-                          onChanged: (_) {
-                            if (_chunkError != null) {
-                              setState(() => _chunkError = null);
-                            }
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      Expanded(
-                        child: _AsrField(
-                          key: const ValueKey('settings-asr-timeout-ms'),
-                          controller: _timeoutMs,
-                          label: '请求超时（毫秒）',
-                          hint: '默认 ${AsrSettings.defaultTimeoutMs}',
-                          keyboardType: TextInputType.number,
-                          errorText: _timeoutError,
-                          onChanged: (_) {
-                            if (_timeoutError != null) {
-                              setState(() => _timeoutError = null);
-                            }
-                          },
-                        ),
-                      ),
-                    ],
+                  _fieldPair(
+                    _AsrField(
+                      key: const ValueKey('settings-asr-chunk-seconds'),
+                      controller: _chunkSeconds,
+                      label: '批量分块（秒）',
+                      hint: '默认 ${AsrSettings.defaultChunkSeconds}',
+                      keyboardType: TextInputType.number,
+                      errorText: _chunkError,
+                      onChanged: (_) {
+                        setState(() {
+                          if (_chunkError != null) _chunkError = null;
+                        });
+                      },
+                    ),
+                    _AsrField(
+                      key: const ValueKey('settings-asr-timeout-ms'),
+                      controller: _timeoutMs,
+                      label: '请求超时（毫秒）',
+                      hint: '默认 ${AsrSettings.defaultTimeoutMs}',
+                      keyboardType: TextInputType.number,
+                      errorText: _timeoutError,
+                      onChanged: (_) {
+                        setState(() {
+                          if (_timeoutError != null) _timeoutError = null;
+                        });
+                      },
+                    ),
+                    stacked: stackedFields,
                   ),
                   const SizedBox(height: AppSpacing.sm),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: FilledButton(
-                      key: const ValueKey('settings-asr-save'),
-                      onPressed: _saving || _probing ? null : _save,
-                      child: _saving
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('保存服务配置'),
+                  if (_isDirty) ...[
+                    Row(
+                      key: const ValueKey('settings-asr-unsaved-hint'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.only(top: 1),
+                          child: Icon(
+                            Icons.info_outline,
+                            size: 14,
+                            color: AppColors.warning,
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        Expanded(
+                          child: Semantics(
+                            liveRegion: true,
+                            child: const Text(
+                              '有未保存的更改',
+                              style: TextStyle(
+                                color: AppColors.warning,
+                                fontSize: 12,
+                                height: 1.3,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
+                    const SizedBox(height: AppSpacing.xs),
+                  ],
+                  // One row keeps the ASR section's added height near zero.
+                  // Wrap (not Row) so a 520 pt window at 2× text can put the
+                  // two actions on separate lines instead of overflowing.
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.sm,
+                    children: [
+                      TextButton(
+                        key: const ValueKey('settings-asr-test'),
+                        style: _rowActionStyle,
+                        onPressed: _testing || _saving || _probing
+                            ? null
+                            : _testTranscription,
+                        child: _testing
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: TickerMode(
+                                      enabled:
+                                          !MediaQuery.disableAnimationsOf(
+                                            context,
+                                          ),
+                                      child: const CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  const Text('正在实测…'),
+                                ],
+                              )
+                            : const Text('发送测试音频'),
+                      ),
+                      FilledButton(
+                        key: const ValueKey('settings-asr-save'),
+                        onPressed: _saving || _probing || _testing
+                            ? null
+                            : _save,
+                        child: _saving
+                            ? SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: TickerMode(
+                                  enabled: !MediaQuery.disableAnimationsOf(
+                                    context,
+                                  ),
+                                  // The filled button's background is the accent
+                                  // colour; the default indicator colour would
+                                  // draw the same hue on top of itself.
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onPrimary,
+                                  ),
+                                ),
+                              )
+                            : const Text('保存服务配置'),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: AppSpacing.xs),
                   const Text(
                     '音频会发送到上面配置的 ASR 服务。转写失败、服务不可达或开关关闭时，'
-                    '录音、虚拟麦克风与 Typeless 链路完全不受影响。',
+                    '录音、虚拟麦克风与 Typeless 链路完全不受影响。'
+                    '对本地录音点「转写 / 重新转写」也会把该录音上传到上面配置的服务'
+                    '（即使实时开关关闭）。「发送测试音频」会用 1.5 秒代码合成音向当前'
+                    '表单地址发一次真实上传；它不会开启开关，也不代表流式模式可用。',
                     style: TextStyle(
                       color: AppColors.textMuted,
                       fontSize: 12,
                       height: 1.3,
                     ),
                   ),
+                  if (_testResult != null) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    _AsrTestResultPanel(result: _testResult!),
+                  ],
                 ],
               ],
             );
@@ -806,7 +2080,99 @@ class _AsrSectionState extends State<_AsrSection> {
   }
 }
 
-class _AsrField extends StatelessWidget {
+/// Read-only outcome of one 「发送测试音频」 upload.
+///
+/// Success renders the recognized text as [SelectableText]; every other kind
+/// renders the fixed explanation only, so a server body or the API key can
+/// never appear here.
+class _AsrTestResultPanel extends StatelessWidget {
+  const _AsrTestResultPanel({required this.result});
+
+  final AsrTranscriptionTestResult result;
+
+  @override
+  Widget build(BuildContext context) {
+    final success = result.isSuccess;
+    final text = result.text ?? '';
+    return Column(
+      key: const ValueKey('settings-asr-test-result'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (success && text.isNotEmpty)
+          ConstrainedBox(
+            key: const ValueKey('settings-asr-test-result-scroll'),
+            constraints: const BoxConstraints(
+              maxHeight: AppLayout.resultScrollMaxHeight,
+            ),
+            child: SingleChildScrollView(
+              child: SelectableText(
+                text,
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 13,
+                  height: 1.35,
+                ),
+              ),
+            ),
+          )
+        else
+          Text(
+            result.message,
+            style: TextStyle(
+              color: success ? AppColors.textSecondary : AppColors.warning,
+              fontSize: 12,
+              height: 1.3,
+            ),
+          ),
+        if (success)
+          const Padding(
+            padding: EdgeInsets.only(top: AppSpacing.xxs),
+            child: Text(
+              '只证明服务接受上传并返回了响应；流式模式仍需真实录音验证。',
+              style: TextStyle(
+                color: AppColors.textMuted,
+                fontSize: 12,
+                height: 1.3,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Text controller that can conceal its rendered text while the field is
+/// temporarily built without native obscuring.
+///
+/// A single-line [TextField] prepends Flutter's newline-stripping formatter,
+/// and native obscuring requires a single-line field. While the user edits a
+/// concealed secret we therefore accept raw multiline input and mask the
+/// rendered span here, so pasted newlines reach validation instead of being
+/// silently removed; when unfocused the field returns to native obscuring.
+class _MaskableTextEditingController extends TextEditingController {
+  bool mask = false;
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    if (!mask || value.text.isEmpty) {
+      return super.buildTextSpan(
+        context: context,
+        style: style,
+        withComposing: withComposing,
+      );
+    }
+    return TextSpan(
+      style: style,
+      text: '•' * value.text.length,
+    );
+  }
+}
+
+class _AsrField extends StatefulWidget {
   const _AsrField({
     super.key,
     required this.controller,
@@ -816,6 +2182,7 @@ class _AsrField extends StatelessWidget {
     this.keyboardType,
     this.errorText,
     this.onChanged,
+    this.suffixIcon,
   });
 
   final TextEditingController controller;
@@ -825,22 +2192,76 @@ class _AsrField extends StatelessWidget {
   final TextInputType? keyboardType;
   final String? errorText;
   final ValueChanged<String>? onChanged;
+  final Widget? suffixIcon;
+
+  @override
+  State<_AsrField> createState() => _AsrFieldState();
+}
+
+class _AsrFieldState extends State<_AsrField> {
+  final FocusNode _focusNode = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode.addListener(_onFocusChanged);
+  }
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_onFocusChanged);
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _onFocusChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final focused = _focusNode.hasFocus;
+    final negotiable = controller is _MaskableTextEditingController;
+    final maskedHidden = negotiable && widget.obscureText && focused;
+    final builtInObscure = widget.obscureText && !maskedHidden;
+    final allowMultiline =
+        negotiable &&
+        !builtInObscure &&
+        (focused || controller.text.contains('\n'));
+    if (controller is _MaskableTextEditingController) {
+      controller.mask = maskedHidden;
+    }
+    final errorText = widget.errorText;
+    final onChanged = widget.onChanged;
+    final suffixIcon = widget.suffixIcon;
     return TextField(
       controller: controller,
-      obscureText: obscureText,
-      keyboardType: keyboardType,
+      focusNode: _focusNode,
+      obscureText: builtInObscure,
+      maxLines: allowMultiline ? null : 1,
+      enableSuggestions: !maskedHidden,
+      autocorrect: !maskedHidden,
+      keyboardType: widget.keyboardType,
       onChanged: onChanged,
       style: const TextStyle(fontSize: 13),
       decoration: InputDecoration(
         isDense: true,
-        labelText: label,
-        hintText: hint,
+        labelText: widget.label,
+        hintText: widget.hint,
         errorText: errorText,
+        errorMaxLines: 3,
         hintStyle: const TextStyle(fontSize: 12),
-        border: const OutlineInputBorder(),
+        border: const OutlineInputBorder(
+          borderRadius: AppRadius.controlBorder,
+        ),
+        suffixIcon: suffixIcon,
+        suffixIconConstraints: suffixIcon == null
+            ? null
+            : const BoxConstraints(
+                minWidth: AppLayout.controlMd,
+                minHeight: AppLayout.controlMd,
+              ),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.sm,
           vertical: AppSpacing.sm,
@@ -913,6 +2334,118 @@ class _BridgeStatusRow extends StatelessWidget {
               ),
             ),
         ],
+      ],
+    );
+  }
+}
+
+/// The read-only identity rows added after 「目标设备」: Bluetooth link, driver
+/// state and the current system default input.
+///
+/// 「是不是虚拟麦克风」 is decided only by [AudioInputStatus.isDefault] (the
+/// native `AudioDeviceID` comparison). The display name is rendered but never
+/// compared: the Bluetooth peripheral carries the same name, so a string check
+/// would misreport it as the virtual microphone.
+class _AudioInputRows extends StatefulWidget {
+  const _AudioInputRows({
+    required this.connected,
+    required this.recording,
+    required this.bound,
+    required this.status,
+    required this.onFixDefaultInput,
+  });
+
+  final bool connected;
+  final bool recording;
+  final bool bound;
+  final AudioInputStatus status;
+  final Future<bool> Function() onFixDefaultInput;
+
+  @override
+  State<_AudioInputRows> createState() => _AudioInputRowsState();
+}
+
+class _AudioInputRowsState extends State<_AudioInputRows> {
+  bool _fixing = false;
+
+  String get _bluetoothValue {
+    if (widget.connected && widget.recording) return '已连接 · 录音中';
+    if (widget.connected) return '已连接';
+    if (widget.bound) return '已绑定，未连接';
+    return '未连接';
+  }
+
+  String get _driverValue {
+    final status = widget.status;
+    if (!status.supported) return '未检测';
+    if (!status.pluginInstalled) return '未安装';
+    if (status.deviceId == null) return '已安装，设备不可用';
+    return 'D3200Mic.driver 已安装';
+  }
+
+  String get _systemInputValue {
+    final status = widget.status;
+    if (!status.supported) return '未检测';
+    if (status.isDefault == true) return virtualMicDeviceName;
+    if (status.isDefault == false) {
+      final name = status.defaultInputName;
+      if (name == null) return '其他设备（不是 $virtualMicDeviceName）';
+      return '$name（不是 $virtualMicDeviceName）';
+    }
+    return '无法读取系统默认输入';
+  }
+
+  Future<void> _fixDefaultInput() async {
+    if (_fixing) return;
+    setState(() => _fixing = true);
+    var switched = false;
+    try {
+      switched = await widget.onFixDefaultInput();
+    } catch (_) {
+      switched = false;
+    }
+    if (!mounted) return;
+    setState(() => _fixing = false);
+    _showSettingsToast(
+      context,
+      switched
+          ? '已设为默认输入：$virtualMicDeviceName'
+          : '未能自动切换，已尝试打开系统设置；若系统设置未打开，请手动打开「系统设置 → 声音 → 输入」'
+                '选择 $virtualMicDeviceName。',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InfoRow(
+          key: const ValueKey('settings-input-device'),
+          label: '蓝牙设备',
+          value: _bluetoothValue,
+        ),
+        const Divider(),
+        InfoRow(
+          key: const ValueKey('settings-input-driver'),
+          label: '驱动',
+          value: _driverValue,
+        ),
+        const Divider(),
+        InfoRow(
+          key: const ValueKey('settings-input-system'),
+          label: '系统输入',
+          value: _systemInputValue,
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            key: const ValueKey('settings-fix-default-input'),
+            style: _rowActionStyle,
+            onPressed: _fixing ? null : _fixDefaultInput,
+            child: const Text('设为默认输入'),
+          ),
+        ),
       ],
     );
   }

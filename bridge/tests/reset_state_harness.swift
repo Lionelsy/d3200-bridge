@@ -1,4 +1,4 @@
-// Runnable pure-function harness for the R13 A 项 long-pause reset.
+// Runnable pure-function harness for the long-pause reset ordering.
 //
 // Links ONLY AudioProcessor.swift + DriftResampler.swift — neither type
 // touches CoreAudio — plus this file. bridge/main.swift (the program entry
@@ -8,18 +8,24 @@
 //
 // What this harness proves (all bit-exact, deterministic, no audio device):
 //
-//   H1  AudioProcessor.reset() makes the next chunk's output identical to a
+//   -   AudioProcessor.reset() makes the next chunk's output identical to a
 //       freshly constructed AudioProcessor with the same profile.
-//   H2  The schedule(_:) long-pause scenario at the DSP level: after a warm
+//   -   The schedule(_:) long-pause scenario at the DSP level: after a warm
 //       stream, the first post-pause (silent) block replays stale audio
 //       WITHOUT reset() and is strictly all-zero WITH reset() — the
 //       pre-pause lookahead tail is what reset() must clear.
-//   H3  DriftResampler.reset() restores step == 1.0 and makes the next
+//   -   DriftResampler.reset() restores step == 1.0 and makes the next
 //       chunk's output identical to a fresh DriftResampler, even when the
 //       resampler had a drifted step AND a carried odd byte pending.
-//   H4  Calling both resets BEFORE the next process() pass (the exact order
+//   -   Calling both resets BEFORE the next process() pass (the exact order
 //       guarded in main.swift) makes the whole resample→DSP chain output
 //       identical to a brand-new chain.
+//   -   AudioProcessor's `.off` carry semantics: a trailing odd byte is held
+//       for the next call, so per-chunk outputs concatenate to the input
+//       without that last byte; reset() clears the carry.
+//   -   The production chain (DriftResampler -> AudioProcessor) never returns
+//       an odd byte count at any supported drift step, so the player always
+//       receives whole PCM16 samples.
 //
 // Each equality has a "stale" (unreset) counterpart asserted to DIFFER, so
 // the equalities cannot pass vacuously. This harness does NOT verify audible
@@ -96,7 +102,7 @@ enum ResetStateHarness {
         feedFrames(warm) { processor.process($0) }
     }
 
-    // MARK: H1
+    // MARK: AudioProcessor.reset()
 
     private static func h1ProcessorResetMatchesFresh() {
         let fresh = AudioProcessor(profile: .shirt)
@@ -107,7 +113,7 @@ enum ResetStateHarness {
         used.reset()
         let afterReset = used.process(probe)
         check(
-            "H1 AudioProcessor.reset() 输出 == 全新实例（bit-exact）",
+            "AudioProcessor.reset() 输出 == 全新实例（bit-exact）",
             afterReset == freshOut,
             "bytes afterReset=\(afterReset.count) fresh=\(freshOut.count)"
         )
@@ -128,13 +134,13 @@ enum ResetStateHarness {
             }
         }
         check(
-            "H1 区分度：未 reset 的输出 != 全新实例",
+            "区分度：未 reset 的输出 != 全新实例",
             staleOut != freshOut,
             firstDiff >= 0 ? "首个差异样本 index=\(firstDiff)" : "输出竟然相同"
         )
     }
 
-    // MARK: H2
+    // MARK: long-pause first chunk
 
     private static func h2PostPauseFirstBlock() {
         // WITHOUT reset: the 2 ms lookahead replays pre-pause samples into
@@ -145,7 +151,7 @@ enum ResetStateHarness {
         let leak = int16s(leaky.process(silence))
         let leakPeak = leak.prefix(96).max() ?? 0
         check(
-            "H2 未 reset：长停顿后首块回放旧音频（非全零）",
+            "未 reset：长停顿后首块回放旧音频（非全零）",
             leak.contains { $0 != 0 },
             "lookahead 前 96 样本峰值=\(leakPeak)（应明显非零）"
         )
@@ -156,12 +162,12 @@ enum ResetStateHarness {
         reset.reset()
         let clean = int16s(reset.process(silence))
         check(
-            "H2 reset 后：长停顿首块严格全零（bit-exact，非仅峰值阈值）",
+            "reset 后：长停顿首块严格全零（bit-exact，非仅峰值阈值）",
             clean.allSatisfy { $0 == 0 }
         )
     }
 
-    // MARK: H3
+    // MARK: DriftResampler.reset()
 
     private static func h3ResamplerResetMatchesFresh() {
         var oddWarm = warm
@@ -175,12 +181,12 @@ enum ResetStateHarness {
         let used = DriftResampler()
         warmAtStep(used, step: 1.02) // queue controller drifted the step
         check(
-            "H3 前置：预热后 step 已漂移到 1.02",
+            "前置：预热后 step 已漂移到 1.02",
             used.step == 1.02
         )
         used.reset()
         check(
-            "H3 DriftResampler.reset() 恢复 step == 1.0",
+            "DriftResampler.reset() 恢复 step == 1.0",
             used.step == 1.0
         )
 
@@ -188,7 +194,7 @@ enum ResetStateHarness {
         let freshOut = fresh.process(probe, step: fresh.step)
         let afterReset = used.process(probe, step: used.step)
         check(
-            "H3 DriftResampler.reset() 输出 == 全新实例（bit-exact）",
+            "DriftResampler.reset() 输出 == 全新实例（bit-exact）",
             afterReset == freshOut,
             "bytes afterReset=\(afterReset.count) fresh=\(freshOut.count)"
         )
@@ -197,13 +203,13 @@ enum ResetStateHarness {
         warmAtStep(stale, step: 1.02)
         let staleOut = stale.process(probe, step: stale.step)
         check(
-            "H3 区分度：未 reset（step 1.02 + 残留尾巴）输出 != 全新实例",
+            "区分度：未 reset（step 1.02 + 残留尾巴）输出 != 全新实例",
             staleOut != freshOut,
             "bytes stale=\(staleOut.count) fresh=\(freshOut.count)"
         )
     }
 
-    // MARK: H4
+    // MARK: resets before next process()
 
     private static func h4ResetChainMatchesFreshChain() {
         // The exact calls schedule(_:) makes on a >2 s pause, both BEFORE the
@@ -220,10 +226,108 @@ enum ResetStateHarness {
         let freshP = AudioProcessor(profile: .shirt)
         let freshChain = freshP.process(freshR.process(probe, step: freshR.step))
         check(
-            "H4 reset 在链路使用前：整链（resample→DSP）输出 == 全新链（bit-exact）",
+            "reset 在链路使用前：整链（resample→DSP）输出 == 全新链（bit-exact）",
             usedChain == freshChain,
             "bytes used=\(usedChain.count) fresh=\(freshChain.count)"
         )
+    }
+
+    // MARK: .off carry
+
+    /// `.off` carries a trailing odd byte instead of dropping it, so the
+    /// per-chunk outputs only concatenate to the input minus the carried byte;
+    /// reset() clears that carry.
+    private static func h5OffCarrySemantics() {
+        let input = Data((1...11).map { UInt8($0) })
+        let processor = AudioProcessor(profile: .off)
+
+        let first = processor.process(input.prefix(3))
+        let second = processor.process(input.suffix(8))
+        check(
+            ".off 3 B 首块输出 [01 02]",
+            Array(first) == [0x01, 0x02],
+            "bytes=\(Array(first))"
+        )
+        check(
+            ".off 8 B 次块输出 [03…0a]",
+            Array(second) == [0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a],
+            "bytes=\(Array(second))"
+        )
+        check(
+            "逐块串接 == 输入.dropLast()（末字节被 carry 持有）",
+            first + second == input.dropLast(),
+            "A+B=\(first.count + second.count) expected=\(input.count - 1)"
+        )
+
+        // Discrimination control: feeding the second block WITHOUT the carried
+        // byte yields different bytes, so the equality above is not vacuous.
+        let misaligned = Array(first) + Array(input.suffix(8))
+        check(
+            "区分度：跳过后一块的串接 != 逐块串接",
+            misaligned != Array(first + second),
+            "bytes=\(misaligned)"
+        )
+
+        // reset() drops the carried byte: the same 8 B block is byte-exact.
+        processor.reset()
+        let afterReset = processor.process(input.suffix(8))
+        check(
+            "reset() 后同一 8 B 输出 == 输入",
+            afterReset == input.suffix(8),
+            "bytes afterReset=\(afterReset.count)"
+        )
+    }
+
+    // MARK: production chain invariant
+
+    /// The production chain (resampler + processor) never hands an odd byte
+    /// count to the player: both stages carry a trailing odd byte internally,
+    /// so every returned Data is PCM16-aligned at every supported drift step.
+    private static func h6ChainLeavesNoOddBytes() {
+        for step in [0.98, 1.0, 1.02] {
+            for size in [1920, 1921, 4097] {
+                var source = [UInt8](repeating: 0, count: size)
+                for i in 0..<size {
+                    source[i] = UInt8(truncatingIfNeeded: i * 31 + 7)
+                }
+                let input = Data(source)
+                let resampler = DriftResampler()
+                let processor = AudioProcessor(profile: .shirt)
+                var outputBytes = 0
+                var oddStage: String?
+                var offset = 0
+                while offset < input.count {
+                    let end = min(offset + 960, input.count)
+                    let chunk = input.subdata(in: offset..<end)
+                    let resampled = resampler.process(chunk, step: step)
+                    if resampled.count % 2 != 0, oddStage == nil {
+                        oddStage = "resampler"
+                    }
+                    let output = processor.process(resampled)
+                    if output.count % 2 != 0, oddStage == nil {
+                        oddStage = "processor"
+                    }
+                    outputBytes += output.count
+                    offset = end
+                }
+                if let oddStage {
+                    check(
+                        "链路输出整样本 step=\(step) bytes=\(size)",
+                        false,
+                        "\(oddStage) returned an odd byte count"
+                    )
+                    continue
+                }
+                // Non-empty is asserted on the aggregate only: individual
+                // chunks may legitimately produce nothing (the resampler keeps
+                // one sample of lookahead).
+                check(
+                    "链路输出整样本 step=\(step) bytes=\(size)",
+                    outputBytes > 0,
+                    "output=\(outputBytes) bytes"
+                )
+            }
+        }
     }
 
     // MARK: entry
@@ -233,6 +337,8 @@ enum ResetStateHarness {
         h2PostPauseFirstBlock()
         h3ResamplerResetMatchesFresh()
         h4ResetChainMatchesFreshChain()
+        h5OffCarrySemantics()
+        h6ChainLeavesNoOddBytes()
         if failures == 0 {
             print("RESET-STATE HARNESS PASS")
         } else {

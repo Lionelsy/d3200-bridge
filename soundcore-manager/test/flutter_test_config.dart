@@ -7,7 +7,7 @@ import 'package:anker_recorder/state/app_settings_store.dart';
 import 'package:anker_recorder/state/transcript_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Per-test-file isolation root (D13).
+/// Per-test-file isolation root.
 ///
 /// `flutter test` runs test files concurrently. Before this hook every store
 /// and service that could not reach path_provider fell back to the shared
@@ -20,7 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   final root = await Directory.systemTemp.createTemp('anker_test_');
   AppPaths.debugFallbackRoot = root;
-  // P3: `BridgeService` resolves its profile file from `$HOME`, which
+  // `BridgeService` resolves its profile file from `$HOME`, which
   // `AppPaths` cannot redirect. Without this seam every test that constructs
   // `RecorderController(loadPersistedState: true)` writes the developer's real
   // `~/Library/Application Support/AnkerRecorder/audio_profile.json`.

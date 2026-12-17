@@ -6,8 +6,8 @@ import '../../theme/app_tokens.dart';
 /// Flat grouping used by Device and Settings (visual spec §6.2 / §6.3).
 ///
 /// A [SectionGroup] is only a bottom hairline plus vertical padding — it is
-/// deliberately **not** a [SurfaceCard]: the B1 pages stay flat, with the
-/// 16 pt page-level gap separating groups. Callers keep their
+/// deliberately **not** a [SurfaceCard]: the visual-spec pages stay flat,
+/// with the 16 pt page-level gap separating groups. Callers keep their
 /// `device-*-section` / `settings-*-group` keys on this widget.
 class SectionGroup extends StatelessWidget {
   const SectionGroup({

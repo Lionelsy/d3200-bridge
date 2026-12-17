@@ -16,9 +16,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'support/settings_surface_isolation.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(installSettingsSurfaceIsolation);
+  tearDown(clearSettingsSurfaceIsolation);
 
   final longDeviceName = List.filled(14, '很长的设备名称').join();
   final longStatus = List.filled(12, '设备连接状态说明很长').join();

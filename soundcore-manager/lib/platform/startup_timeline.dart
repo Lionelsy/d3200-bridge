@@ -186,12 +186,13 @@ class StartupTimeline {
     _record(segment, _clock(), detail, src: _sideNamed(src));
   }
 
-  /// Records [name] at an explicit [at] instant (same clock as the timeline).
+  /// Records [name] at an explicit [at] instant on the same clock as [elapsed].
   ///
-  /// The value is `now - at`, so passing an instant before construction yields
-  /// a negative offset. It is never clamped: the native status item is
-  /// installed before Dart main, so a negative `native.statusItem` is the
-  /// truthful answer, not an error.
+  /// [at] is recorded verbatim: a caller that already measured the instant
+  /// (for example the moment a helper line was read, before it was logged)
+  /// keeps that value instead of folding in the time spent since. A negative
+  /// value is not clamped; it is only truthful for an instant that predates
+  /// this object, which is the native status item's case.
   void markAt(
     String name,
     Duration at, {
@@ -201,7 +202,7 @@ class StartupTimeline {
     if (_disposed) return;
     final segment = _segmentNamed(name);
     if (segment == null) return;
-    _record(segment, _clock() - at, detail, src: _sideNamed(src));
+    _record(segment, at, detail, src: _sideNamed(src));
   }
 
   /// Records [name] as [agoMs] milliseconds in the past.
@@ -261,8 +262,8 @@ class StartupTimeline {
   /// segment recorded, or null.
   ///
   /// [observedAt] is the instant the App *read* the line, captured before the
-  /// synchronous shared-log write. Passing the post-log clock would fold the
-  /// `flush: true` disk latency into `bridge.*`.
+  /// shared-log write. Passing the post-log clock would fold the logging cost
+  /// into `bridge.*`.
   String? observeHelperLine(
     String line, {
     int attempt = 1,

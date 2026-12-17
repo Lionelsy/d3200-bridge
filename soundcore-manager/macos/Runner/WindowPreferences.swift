@@ -52,6 +52,40 @@ enum WindowPreferencePolicy {
     guard !userHiddenThisLaunch else { return false }
     return true
   }
+
+  /// True only while the main window is on screen and not collapsed into the
+  /// Dock. A hidden, closed or miniaturized window counts as not visible.
+  static func isMainWindowVisible(
+    isVisible: Bool,
+    isMiniaturized: Bool
+  ) -> Bool {
+    isVisible && !isMiniaturized
+  }
+}
+
+/// First-launch centering for the workbench window.
+///
+/// AppKit saves a window frame under `NSWindow Frame <autosaveName>` and
+/// `setFrameAutosaveName` reports success even on the very first launch when
+/// nothing was ever saved, so that return value cannot gate `center()`. The
+/// existence of the defaults entry is the only honest "a frame was saved"
+/// signal.
+enum WorkbenchWindowFramePolicy {
+  static let autosaveName = "soundcore.workbench.b1"
+  static let autosaveDefaultsKey = "NSWindow Frame \(autosaveName)"
+
+  /// The persisted frame string, or `nil` when this launch has none to restore.
+  static func savedFrame(in defaults: UserDefaults) -> String? {
+    guard let frame = defaults.string(forKey: autosaveDefaultsKey),
+          !frame.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { return nil }
+    return frame
+  }
+
+  /// True only for a first launch (no saved frame).
+  static func shouldCenter(savedFrame: String?) -> Bool {
+    savedFrame == nil
+  }
 }
 
 /// Injectable storage seam for RunnerTests (they use a throw-away
@@ -118,6 +152,18 @@ final class WindowPreferencesController {
   /// window. A second initial apply must not reopen a hidden window.
   private(set) var initialApplyHandled = false
 
+  /// The window this controller drives, or `nil` once it has been released.
+  var mainWindow: NSWindow? { window }
+
+  /// Whether the main window is currently on screen and not miniaturized.
+  var isMainWindowVisible: Bool {
+    guard let window else { return false }
+    return WindowPreferencePolicy.isMainWindowVisible(
+      isVisible: window.isVisible,
+      isMiniaturized: window.isMiniaturized
+    )
+  }
+
   init(
     window: NSWindow,
     store: WindowPreferencesStoring = WindowPreferencesStore.shared,
@@ -167,13 +213,30 @@ final class WindowPreferencesController {
 /// `soundcore/window` channel. See `lib/platform/window_preferences_service.dart`
 /// for the Dart contract:
 /// `applyWindowPreferences {silentStart, hideOnClose, initial}` → nil.
+/// It also mirrors the real main-window visibility (see
+/// `lib/platform/main_window_visibility.dart`):
+/// `mainWindowVisible` → `{visible: bool}` and the push
+/// `windowVisibilityChanged {visible: bool}`.
 final class WindowPreferencesChannel {
   static let channelName = "soundcore/window"
   static let applyMethod = "applyWindowPreferences"
+  static let mainWindowVisibleMethod = "mainWindowVisible"
+  static let visibilityChangedEvent = "windowVisibilityChanged"
 
   private let controller: WindowPreferencesController
   /// Retains the Flutter channel; the messenger only keeps the handler.
   private var channel: FlutterMethodChannel?
+  /// Minimize/restore observers scoped to the main window only. Replaced on
+  /// every `install` and removed on `deinit`.
+  private var visibilityObservers: [NSObjectProtocol] = []
+  /// Pushes stay silent until Dart asks for the visibility once, so a silent
+  /// start can never send to an isolate that has not started yet.
+  private var hasDartClient = false
+  private var lastReportedVisibility: Bool?
+
+  deinit {
+    removeVisibilityObservers()
+  }
 
   convenience init(
     window: NSWindow,
@@ -204,6 +267,64 @@ final class WindowPreferencesChannel {
       self.handle(call, result: result)
     }
     channel = methodChannel
+    observeMainWindowVisibility()
+  }
+
+  /// Replaces the minimize/restore observers with a fresh pair scoped to the
+  /// controller's current main window. Without a live window nothing is
+  /// registered (never `object: nil`, which would listen to every window).
+  private func observeMainWindowVisibility() {
+    removeVisibilityObservers()
+    guard let window = controller.mainWindow else { return }
+    let center = NotificationCenter.default
+    let names: [Notification.Name] = [
+      NSWindow.didMiniaturizeNotification,
+      NSWindow.didDeminiaturizeNotification,
+    ]
+    for name in names {
+      let observer = center.addObserver(
+        forName: name,
+        object: window,
+        queue: nil
+      ) { [weak self] _ in
+        self?.publishMainWindowVisibility()
+      }
+      visibilityObservers.append(observer)
+    }
+  }
+
+  private func removeVisibilityObservers() {
+    let center = NotificationCenter.default
+    for observer in visibilityObservers {
+      center.removeObserver(observer)
+    }
+    visibilityObservers.removeAll()
+  }
+
+  /// Reports the current main-window visibility to Dart when it changed.
+  ///
+  /// Safe to call from any thread: AppKit state is read on the main thread.
+  /// Nothing is sent before Dart's first `mainWindowVisible` query, and the
+  /// same visibility is never pushed twice in a row.
+  func publishMainWindowVisibility() {
+    if Thread.isMainThread {
+      sendVisibilityIfChanged()
+    } else {
+      DispatchQueue.main.async { [weak self] in
+        self?.sendVisibilityIfChanged()
+      }
+    }
+  }
+
+  private func sendVisibilityIfChanged() {
+    guard hasDartClient else { return }
+    let visible = controller.isMainWindowVisible
+    guard visible != lastReportedVisibility else { return }
+    lastReportedVisibility = visible
+    channel?.invokeMethod(
+      Self.visibilityChangedEvent,
+      arguments: ["visible": visible]
+    )
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -216,27 +337,34 @@ final class WindowPreferencesChannel {
       return
     }
 
-    guard call.method == Self.applyMethod else {
-      result(FlutterMethodNotImplemented)
-      return
-    }
-
-    // A malformed payload is ignored as a whole: the previous cache and the
-    // window visibility survive, and Dart treats the call as best effort.
-    guard
-      let arguments = call.arguments as? [String: Any],
-      let silentStart = arguments["silentStart"] as? Bool,
-      let hideOnClose = arguments["hideOnClose"] as? Bool
-    else {
+    switch call.method {
+    case Self.applyMethod:
+      // A malformed payload is ignored as a whole: the previous cache and the
+      // window visibility survive, and Dart treats the call as best effort.
+      guard
+        let arguments = call.arguments as? [String: Any],
+        let silentStart = arguments["silentStart"] as? Bool,
+        let hideOnClose = arguments["hideOnClose"] as? Bool
+      else {
+        result(nil)
+        return
+      }
+      let initial = arguments["initial"] as? Bool ?? false
+      controller.apply(
+        silentStart: silentStart,
+        hideOnClose: hideOnClose,
+        initial: initial
+      )
       result(nil)
-      return
+    case Self.mainWindowVisibleMethod:
+      let visible = controller.isMainWindowVisible
+      // The first query arms pushes and establishes the dedupe baseline; the
+      // reply itself is not also echoed as a push.
+      hasDartClient = true
+      lastReportedVisibility = visible
+      result(["visible": visible])
+    default:
+      result(FlutterMethodNotImplemented)
     }
-    let initial = arguments["initial"] as? Bool ?? false
-    controller.apply(
-      silentStart: silentStart,
-      hideOnClose: hideOnClose,
-      initial: initial
-    )
-    result(nil)
   }
 }

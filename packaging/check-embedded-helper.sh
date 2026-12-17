@@ -11,6 +11,7 @@
 # strings the app depends on, in this order:
 #   --parent-pid            (helper supervision)
 #   --tcp                   (the app's PCM input path)
+#   --monitor-idle-sleep    (the app's ninth helper argument; old helpers exit)
 #   engine restart succeeded (bridge_health.dart's recovery signal)
 #   the virtual-microphone name (product.env DEVICE_NAME)
 #   the HAL plug-in bundle ID (product.env DRIVER_BUNDLE_ID)
@@ -74,7 +75,7 @@ HOST_ARCH="$(uname -m)"
 HELPER="$APP/Contents/Resources/pcm2blackhole"
 
 check_binary() { # <path> <label>
-  local path="$1" label="$2" kind archs marker
+  local path="$1" label="$2" kind archs marker strings_out
   if [ ! -f "$path" ]; then
     fail "$label: helper not found: $path"
     return 0
@@ -103,9 +104,10 @@ check_binary() { # <path> <label>
     fail "$label: helper code signature does not verify (codesign --verify --strict)"
   fi
 
-  for marker in '--parent-pid' '--tcp' 'engine restart succeeded' "$DEVICE_NAME" "$DRIVER_BUNDLE_ID"; do
-    # No grep -q: let grep drain the stream so pipefail cannot see a SIGPIPE.
-    if strings -a "$path" | grep -F -- "$marker" >/dev/null; then
+  strings_out="$(strings -a "$path" 2>/dev/null || true)"
+  for marker in '--parent-pid' '--tcp' '--monitor-idle-sleep' 'engine restart succeeded' "$DEVICE_NAME" "$DRIVER_BUNDLE_ID"; do
+    # Reuse one strings run for all markers; drain the stream without -q.
+    if printf '%s' "$strings_out" | grep -F -- "$marker" >/dev/null; then
       ok "$label: marker '$marker'"
     else
       fail "$label: helper is missing '$marker'"

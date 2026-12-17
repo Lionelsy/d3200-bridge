@@ -21,13 +21,19 @@ soundcore Work --BLE--> 本 App --PCM 48 kHz/16-bit/mono--> 127.0.0.1:17890
 虚拟麦克风由驱动提供。
 
 - `lib/audio/pcm_tap.dart`：监听 `127.0.0.1:17890`，把每帧实时 Opus 解码出的 PCM16
-  （48 kHz、单声道、小端）广播给本机客户端。
+  （48 kHz、单声道、小端）广播给本机客户端；同目录还有实时电平、声场配置与 Ogg/WAV 转换。
 - `lib/platform/bridge_service.dart`：启动并监督 `Contents/Resources/pcm2blackhole`，
-  崩溃自动重启；日志写入 App 容器的 `Library/Logs/soundcore-bridge.log`。
+  崩溃自动重启；日志写入 App 容器的 `Library/Logs/soundcore-bridge.log`（串行写入，超 1 MB
+  轮转到 `.log.1`）。
 - `lib/platform/bridge_health.dart`：把 helper 日志归并为 engine / TCP / readback 三轴
-  健康状态。
-- `lib/state/recorder_controller.dart`：录音状态机、实时流、本地镜像、自动删除判定。
-- `lib/ui/`：首页、设备、本地录音库、设置与菜单栏快照。
+  健康状态（回读轴含空闲休眠态 `idle`，空闲时显示「正常（空闲）」且仍视为端到端就绪）。
+- `lib/platform/main_window_visibility.dart`：`soundcore/window` 的原生主窗口可见性窄信号
+  （`mainWindowVisible` 查询与 `windowVisibilityChanged` 推送），供主窗口提醒横幅判断窗口
+  是否真的可见；`lib/platform/system_notification.dart` 管理应用内提醒与只读事件流。
+- `lib/state/recorder_controller.dart`：录音状态机、实时流、本地镜像、自动删除判定、
+  Wi-Fi 导出与断点续传控制。
+- `lib/ui/`：首页 / 录音库、设备、本地录音库、设置、详情、导航与菜单栏快照；其中
+  `lib/ui/home/` 承载工作台头部、可拖拽分栏、提醒横幅与活动录音条计时。
 
 ## 平台
 
@@ -41,11 +47,11 @@ lib/
 ├── audio/       # PcmTap、Opus→PCM、声场 DSP 配置
 ├── ble/         # 扫描广播、GATT、实时流、离线文件拉取
 ├── crypto/      # 设备端 ECDH / AES 会话加解密
-├── platform/    # 桥接监督与健康、ASR 客户端、菜单栏、启动时间线
+├── platform/    # 桥接监督与健康、主窗口可见性、应用内提醒、默认输入与 ASR、菜单栏、启动时间线
 ├── protocol/    # 帧格式、命令字、数据模型
 ├── state/       # Provider 状态：设备、录音、本地库、设置、take 身份
 ├── theme/       # 主题与配色
-├── ui/          # 首页 / 设备 / 本地库 / 设置页面与组件
+├── ui/          # 首页（home/）、设备、本地库、设置、详情页面与组件
 └── wifi/        # SoftAP 连接与批量导出
 ```
 
@@ -77,9 +83,11 @@ cd soundcore-manager
 flutter test
 ```
 
-测试覆盖协议帧编解码、设备加解密、PCM tap、桥接参数/健康、录音状态机、自动删除判据、
-本地库与 ASR 客户端契约等。仓库另有离线门禁 `packaging/verify-offline.sh`，会跑静态
-分析与全量测试；本目录的文档整理没有代替它执行。门禁口径见
+测试覆盖协议帧编解码、设备加解密、PCM tap、桥接参数与三轴健康（含回读空闲态）、录音状态机、
+自动删除判据与 take 身份、本地库与 ASR 客户端契约、Wi-Fi 导出与续传竞态、实时电平与试音
+自检、应用内提醒与主窗口横幅的原生可见性、默认输入守卫、主题令牌、响应式布局与无障碍/键盘
+交互等。仓库另有离线门禁 `packaging/verify-offline.sh`，会跑静态分析与全量测试；本目录的
+文档整理没有代替它执行。门禁口径见
 [../docs/contributing/verification.md](../docs/contributing/verification.md)。
 
 ## 与上游的差异
@@ -88,12 +96,24 @@ flutter test
 `d296a1c`）。上游的云端与设备端转写子系统已从本分支移除；当前版本的转写只作为
 **可选的、用户自行配置或自建服务**的客户端存在（见下）。同时新增了：
 
-- 实时 PCM 镜像（17890）与内置桥接监督/健康；
-- 菜单栏模式与快捷键录音控制；
-- 本地录音库、搜索/排序、批量重命名与分享；
-- Wi-Fi SoftAP 批量导出与解密；
+- 实时 PCM 镜像（17890）与内置桥接监督/健康；可选的回读监听空闲休眠
+  （`monitorSleepWhenIdle`，设置 → 诊断「空闲时暂停回读监听」，默认开启）；
+- 实时电平与 3 秒试音自检（实测 RMS / 峰值、推荐声场与一键切换）；
+- 离线转写（本地 `.opus` 直解）与 ASR 快速预设、测试上传、API Key 显隐与未保存提示；
+- 应用内提醒（提示音、状态栏未读红点、菜单栏「最近提醒」）、主窗口提醒横幅及其原生主窗口
+  可见性信号（`soundcore/window`）；不使用系统通知中心；
+- 默认输入检测与引导切换（`autoRestoreDefaultInput` 默认输入守卫、设置页与首页 / 菜单栏
+  「设为默认输入」按钮，均按驱动 bundle ID 定位虚拟麦克风）；
+- 诊断包导出（自动脱敏、不含 App 版本号）、打开隔离目录与重新校验并删除设备副本；
+- Wi-Fi SoftAP 批量导出与解密、断点 journal 续传横幅、热点引导有界等待与一次自动继续、
+  热点自动加入（`autoJoinSoftAp`，默认关闭）；
+- 菜单栏模式（可滚动 popover：状态头、录音控制、声场四档、默认输入三态、最近提醒）与快捷键
+  录音控制；
+- 本地录音库、搜索/排序/多选、批量重命名、分享与列表/详情键盘操作；工作台三栏可拖拽分栏
+  （`listPaneWidth` 宽度记忆，300–440 pt）、跨断点共享库页状态；本地默认只保留 `.opus`，
+  「同时保留 WAV 副本」（`autoGenerateWav`）默认关闭；
 - 自动删除设备录音的 fail-closed 判据与 take 身份持久化；
-- 声场 DSP 的三档热切换。
+- 声场 DSP 的四档热切换（`off` 为直通，不做软件声场处理）。
 
 本仓库的源码已经包含全部改动，不需要再对现有目录打任何补丁。
 
@@ -102,6 +122,13 @@ flutter test
 App 是纯客户端，只连接用户自行配置或自建的 OpenAI 兼容 ASR 服务（本地或云端；默认
 关闭，服务不可用不影响录音和虚拟麦克风）。**ASR 服务的实现与部署材料不在本仓库中**；
 本仓库只保留 App 侧的客户端功能代码，它是可选功能，不属于麦克风链路。
+
+设置页提供 OpenAI / Groq / 本地服务三条快速预设（地址一律不带 `/v1`），并可用 1.5 秒
+代码合成音「发送测试音频」发一次真实上传；实测只证明服务接受上传并返回响应，不证明
+录音链路或流式模式（whisper.cpp / mlx-whisper 需要先写 shim，仓库不含 shim）。
+
+已保存的本地录音也可以在详情页「更多操作」或列表右键选择「转写 / 重新转写」，使用同一套
+ASR 配置；未配置服务时不显示该入口，直接从 `.opus` 解码，实时开关关闭时同样可用。
 
 ## 文档
 

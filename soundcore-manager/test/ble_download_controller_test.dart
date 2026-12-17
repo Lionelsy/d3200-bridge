@@ -28,6 +28,9 @@ void main() {
     controller = RecorderController(loadPersistedState: false, ble: ble)
       ..connected = true
       ..encryptReady = true
+      // Keep this suite on the historical "pull tries a derived WAV" world;
+      // the default-off policy has its own cases at the end of the file.
+      ..autoGenerateWav = true
       ..phase = AppPhase.ready;
   });
 
@@ -939,6 +942,9 @@ void main() {
             )
             ..connected = true
             ..encryptReady = true
+            // The fixed retryable message only exists when a conversion is
+            // attempted, so this case keeps the opt-in on.
+            ..autoGenerateWav = true
             ..phase = AppPhase.ready;
       addTearDown(failing.dispose);
 
@@ -955,6 +961,84 @@ void main() {
       expect(failing.downloadingFileId, isNull);
     },
   );
+
+  // The storage-format policy defaults to keeping only the raw `.opus`. These
+  // two cases own their controllers: the shared setUp one runs with
+  // `autoGenerateWav = true` to keep the historical conversion semantics, and
+  // it cannot count converter calls.
+  test('默认策略下前台下载只登记 .opus、不调用转换器', () async {
+    var calls = 0;
+    final quietBle = _Ble();
+    final policy =
+        RecorderController(
+            loadPersistedState: false,
+            ble: quietBle,
+            wavConverter: (path) async {
+              calls++;
+              return path;
+            },
+          )
+          ..connected = true
+          ..encryptReady = true
+          ..phase = AppPhase.ready;
+    addTearDown(policy.dispose);
+
+    final work = policy.downloadFileOverBle(
+      OfflineFileEntry(fileId: 109, sizeBytes: 20),
+    );
+    await _until(() => quietBle.downloads.contains(109));
+    quietBle.finish();
+    await work.timeout(const Duration(seconds: 3));
+
+    expect(
+      calls,
+      0,
+      reason: 'the default policy must not start a WAV conversion',
+    );
+    expect(policy.localPathFor(109)!.endsWith('.opus'), isTrue);
+    expect(policy.statusMessage, '已下载 文件 109');
+    expect(
+      File('${directory.path}/AnkerRecorder/exports/109.wav').existsSync(),
+      isFalse,
+    );
+  });
+
+  test('默认策略下后台自动补传不转码', () async {
+    var calls = 0;
+    final quietBle = _Ble();
+    final policy =
+        RecorderController(
+            loadPersistedState: false,
+            ble: quietBle,
+            wavConverter: (path) async {
+              calls++;
+              return path;
+            },
+          )
+          ..connected = true
+          ..encryptReady = true
+          ..phase = AppPhase.ready;
+    addTearDown(policy.dispose);
+
+    // `autoRealtime` stays at its default (on): the page arms the background
+    // pass without any explicit download request.
+    await policy.listFiles();
+    quietBle.filePage([250]);
+    await _until(() => quietBle.downloads.contains(250));
+    quietBle.finish();
+    await _until(() => !policy.autoTransferActive);
+
+    expect(
+      calls,
+      0,
+      reason: 'the background pass must not start a WAV conversion either',
+    );
+    expect(policy.localPathFor(250)!.endsWith('.opus'), isTrue);
+    expect(
+      File('${directory.path}/AnkerRecorder/exports/250.wav').existsSync(),
+      isFalse,
+    );
+  });
 }
 
 int _pullRequests(_Ble ble) => ble.writes

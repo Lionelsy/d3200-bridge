@@ -12,7 +12,7 @@ import 'package:provider/provider.dart';
 
 import 'support/wav_cleanup_fixtures.dart';
 
-/// R6-G: a single device-row delete must be confirmed first, must spell out the
+/// A single device-row delete must be confirmed first, must spell out the
 /// irreversible loss when there is no local copy, and must only ever delete
 /// through [RecorderController.deleteDeviceFileConfirmed] (ACK / fresh list),
 /// never by dropping the row optimistically.
@@ -339,7 +339,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(c.calls, [file.fileId]);
-    expect(find.text('删除未确认，设备端录音仍保留'), findsOneWidget);
+    expect(find.text('删除未确认，设备端录音仍保留，请稍后重试'), findsOneWidget);
     expect(deviceRow(file.fileId), findsOneWidget);
   });
 

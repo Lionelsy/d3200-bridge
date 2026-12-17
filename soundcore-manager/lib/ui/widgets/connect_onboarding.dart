@@ -1,18 +1,31 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../protocol/firmware_compat.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import 'widgets.dart';
 
+/// True when [error] already carries the same firmware advice the success
+/// step would show as its own hint.
+///
+/// The failure banner gets the advice appended once; the hint must not repeat
+/// it. An unrelated failure keeps the hint.
+bool _errorCarriesFirmwareAdvice(String? error, String firmwareVersion) {
+  if (error == null) return false;
+  final clause = FirmwareCompat.failureClause(firmwareVersion);
+  if (clause == null) return false;
+  final advice = clause.startsWith('；') ? clause.substring(1) : clause;
+  return error.contains(advice);
+}
+
 /// Feishu-style post-connect success + tips carousel.
 ///
 /// 1. 连接成功 (battery) → 继续
-/// 2. 一键录音 → 下一步
-/// 3. 标记重点 → 下一步
-/// 4. 轻松佩戴 → 下一步
-/// 5. 文件自动同步 → 我知道了
+/// 2. 开始录音 → 下一步
+/// 3. 佩戴麦克风 → 下一步
+/// 4. 下载录音 → 我知道了
 class ConnectOnboarding extends StatefulWidget {
   const ConnectOnboarding({super.key, required this.onDone, this.onClose});
 
@@ -24,7 +37,7 @@ class ConnectOnboarding extends StatefulWidget {
 }
 
 class _ConnectOnboardingState extends State<ConnectOnboarding> {
-  /// 0 = success; 1..3 = tips; 4 = auto-sync finale.
+  /// 0 = success; 1..2 = tips; 3 = auto-sync finale.
   int _step = 0;
 
   static const _tipPages = <_TipPage>[
@@ -33,12 +46,6 @@ class _ConnectOnboardingState extends State<ConnectOnboarding> {
       body: '按下按键开始录音\n再次按下即可结束',
       image: 'assets/product/guide_record.webp',
       highlight: _TipHighlight.recordButton,
-    ),
-    _TipPage(
-      title: '标记重点',
-      body: '双击麦克风添加录音标记\n震动表示完成',
-      image: 'assets/product/guide_mark.webp',
-      highlight: _TipHighlight.center,
     ),
     _TipPage(
       title: '佩戴麦克风',
@@ -59,7 +66,9 @@ class _ConnectOnboardingState extends State<ConnectOnboarding> {
   @override
   Widget build(BuildContext context) {
     return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 280),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 280),
       switchInCurve: Curves.easeOut,
       switchOutCurve: Curves.easeIn,
       child: KeyedSubtree(key: ValueKey(_step), child: _buildStep(context)),
@@ -112,7 +121,7 @@ ButtonStyle _filledActionStyle() => FilledButton.styleFrom(
   textStyle: AppType.button,
 );
 
-enum _TipHighlight { none, recordButton, center }
+enum _TipHighlight { none, recordButton }
 
 class _TipPage {
   const _TipPage({
@@ -150,6 +159,14 @@ class _SuccessStep extends StatelessWidget {
     final micCharging = connected && (info?.charging ?? false);
     final boxCharging = connected && (info?.boxCharging ?? false);
     final error = c.errorMessage;
+    // Truthful-live rule: a dropped link reports only the drop, never a
+    // firmware hint for a device it no longer talks to. An error that already
+    // carries the same firmware advice keeps that one sentence.
+    final fwShort =
+        connected &&
+            !_errorCarriesFirmwareAdvice(error, c.currentFirmwareVersion)
+        ? c.firmwareShortNotice
+        : null;
     final readingBattery = connected && info == null;
 
     return Padding(
@@ -195,43 +212,79 @@ class _SuccessStep extends StatelessWidget {
               message: error,
               maxLines: 2,
               onDismiss: () => c.clearError(error),
+              onDetails: () => _showErrorDetails(context, error),
+            ),
+          ],
+          if (fwShort != null) ...[
+            const SizedBox(height: 10),
+            InlineBanner(
+              key: const ValueKey('onboarding-firmware-notice'),
+              message: fwShort,
+              maxLines: 2,
+              color: AppColors.amber,
+              icon: Icons.info_outline_rounded,
+              liveRegion: false,
             ),
           ],
           const SizedBox(height: 20),
           Expanded(
-            child: Column(
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _BatteryProductCard(
-                          image: 'assets/product/guide_connect_device.webp',
-                          percent: mic,
-                          charging: micCharging,
-                          label: '麦克风',
-                        ),
+            // At the minimum window and 2x text the header banners leave too
+            // little height for the battery cards. Scroll the middle instead
+            // of overflowing while the header and bottom action stay pinned;
+            // when it fits, the min-height box keeps the cards filling the
+            // available height as before.
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                return SingleChildScrollView(
+                  key: const ValueKey('onboarding-success-scroll'),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: IntrinsicHeight(
+                      child: Column(
+                        children: [
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: _BatteryProductCard(
+                                    image:
+                                        'assets/product/guide_connect_device.webp',
+                                    percent: mic,
+                                    charging: micCharging,
+                                    label: '麦克风',
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: _BatteryProductCard(
+                                    image:
+                                        'assets/product/guide_connect_case.webp',
+                                    percent: box,
+                                    charging: boxCharging,
+                                    label: '充电盒',
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (readingBattery) ...[
+                            const SizedBox(height: 8),
+                            const Text(
+                              '电量读取中…',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _BatteryProductCard(
-                          image: 'assets/product/guide_connect_case.webp',
-                          percent: box,
-                          charging: boxCharging,
-                          label: '充电盒',
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-                if (readingBattery) ...[
-                  const SizedBox(height: 8),
-                  const Text(
-                    '电量读取中…',
-                    style: TextStyle(fontSize: 12, color: AppColors.textMuted),
-                  ),
-                ],
-              ],
+                );
+              },
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
@@ -252,6 +305,39 @@ class _SuccessStep extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Shows the whole failure reason when the success-step banner clamps it.
+Future<void> _showErrorDetails(BuildContext context, String error) {
+  return showDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      scrollable: true,
+      title: const Text('连接失败详情'),
+      content: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight:
+              MediaQuery.sizeOf(dialogContext).height *
+              AppLayout.dialogContentMaxHeightFactor,
+        ),
+        child: SingleChildScrollView(
+          key: const ValueKey('onboarding-error-details-scroll'),
+          child: SelectableText(
+            error,
+            key: const ValueKey('onboarding-error-details'),
+            style: const TextStyle(fontSize: 13, height: 1.5),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('onboarding-error-details-close'),
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: const Text('关闭'),
+        ),
+      ],
+    ),
+  );
 }
 
 class _BatteryProductCard extends StatelessWidget {
@@ -426,10 +512,6 @@ class _TipStep extends StatelessWidget {
                                         child: _PulseDot(),
                                       ),
                                     ),
-                                  if (page.highlight == _TipHighlight.center)
-                                    const Positioned.fill(
-                                      child: Align(child: _PulseDot(size: 28)),
-                                    ),
                                 ],
                               ),
                             ),
@@ -496,9 +578,7 @@ class _TipStep extends StatelessWidget {
 }
 
 class _PulseDot extends StatefulWidget {
-  const _PulseDot({this.size = 22});
-
-  final double size;
+  const _PulseDot();
 
   @override
   State<_PulseDot> createState() => _PulseDotState();
@@ -506,6 +586,10 @@ class _PulseDot extends StatefulWidget {
 
 class _PulseDotState extends State<_PulseDot>
     with SingleTickerProviderStateMixin {
+  /// Ring diameter of the record-button hint. Only the deleted centre-highlight
+  /// page used to pass a larger size, so the value is fixed here.
+  static const double _baseSize = 22;
+
   late final AnimationController _c;
 
   @override
@@ -514,7 +598,19 @@ class _PulseDotState extends State<_PulseDot>
     _c = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1200),
-    )..repeat(reverse: true);
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Reduce Motion: keep the hint as a static marker. A repeating controller
+    // would keep scheduling frames even though nothing visibly moves.
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _c.stop();
+    } else if (!_c.isAnimating) {
+      _c.repeat(reverse: true);
+    }
   }
 
   @override
@@ -529,7 +625,7 @@ class _PulseDotState extends State<_PulseDot>
       animation: _c,
       builder: (context, _) {
         final t = Curves.easeInOut.transform(_c.value);
-        final s = widget.size + 10 * t;
+        final s = _baseSize + 10 * t;
         return Container(
           width: s,
           height: s,
@@ -543,8 +639,8 @@ class _PulseDotState extends State<_PulseDot>
           ),
           child: Center(
             child: Container(
-              width: widget.size * 0.45,
-              height: widget.size * 0.45,
+              width: _baseSize * 0.45,
+              height: _baseSize * 0.45,
               decoration: const BoxDecoration(
                 shape: BoxShape.circle,
                 color: AppColors.accent,

@@ -523,7 +523,7 @@ void main() {
     });
   });
 
-  // S4/S1 statistics: `.opus.bin` stays visible for delete/diagnosis and is
+  // Cleanup statistics: `.opus.bin` stays visible for delete/diagnosis and is
   // counted separately, while `.ogg` sidecars are outside the cleanup
   // inventory (there is no "other occupancy" bucket for them yet). Neither may
   // change the existing WAV-pair decision.

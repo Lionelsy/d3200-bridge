@@ -105,20 +105,27 @@ void main() {
     await pumpFiles(tester, c);
 
     final box = find.byKey(const ValueKey('local-recording-search-box'));
-    Border border() =>
-        (tester.widget<Container>(box).decoration! as BoxDecoration).border!
-            as Border;
+    Border border() {
+      final container = tester.widget<Container>(box);
+      final decoration = container.foregroundDecoration! as BoxDecoration;
+      return decoration.border! as Border;
+    }
 
+    double boxHeight() => tester.getSize(box).height;
+
+    expect(boxHeight(), closeTo(AppLayout.searchFieldMinHeight, 0.5));
     expect(border().top.width, 1);
     expect(border().top.color, AppColors.borderInput);
 
     await tester.tap(find.byKey(const ValueKey('local-recording-search')));
     await tester.pump();
+    expect(boxHeight(), closeTo(AppLayout.searchFieldMinHeight, 0.5));
     expect(border().top.width, 2);
     expect(border().top.color, AppColors.focus);
 
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pump();
+    expect(boxHeight(), closeTo(AppLayout.searchFieldMinHeight, 0.5));
     expect(border().top.width, 1);
     expect(border().top.color, AppColors.borderInput);
     expect(tester.takeException(), isNull);
@@ -488,7 +495,7 @@ void main() {
       tester.getTopLeft(wav).dx,
       greaterThanOrEqualTo(tester.getTopRight(retry).dx),
     );
-    // VP-16: retry sits to the left of the WAV action, and the WAV action is
+    // Retry sits to the left of the WAV action, and the WAV action is
     // still the row's trailing control on the content edge when the policy
     // text wraps.
     expect(tester.getTopRight(wav).dx, tester.getTopRight(storage).dx);
@@ -994,7 +1001,7 @@ void main() {
       tester
           .getSize(find.byKey(const ValueKey('local-recording-search-box')))
           .height,
-      closeTo(28, 0.5),
+      closeTo(AppLayout.searchFieldMinHeight, 0.5),
     );
     expect(tester.takeException(), isNull);
   });
@@ -1039,7 +1046,7 @@ void main() {
       const ValueKey('recording-selection-toolbar'),
     );
     expect(localToolbar, findsOneWidget);
-    // §D9: the bar is row 2, so entering selection never moves the field.
+    // The bar is row 2, so entering selection never moves the field.
     expect(tester.getTopLeft(localBox), localBefore);
     expect(
       tester.getTopLeft(localToolbar).dy,
@@ -1346,7 +1353,7 @@ void main() {
     },
   );
 
-  testWidgets('A6 delete status stays on the detail page, not in file rows', (
+  testWidgets('delete status stays on the detail page, not in file rows', (
     tester,
   ) async {
     const localPath = '/tmp/1700000000.wav';
@@ -1368,7 +1375,7 @@ void main() {
         .map((text) => text.data ?? '')
         .join('\n');
     // The detail page is the only surface that renders the decision; the list
-    // keeps its existing row status and never duplicates the A6 copy.
+    // keeps its existing row status and never duplicates the status copy.
     expect(rowCopy, isNot(contains('本地副本')));
     expect(rowCopy, isNot(contains('设备文件待删除')));
     expect(rowCopy, isNot(contains('设备录音已保留')));
@@ -1404,7 +1411,7 @@ void main() {
     }
   });
 
-  // ── A3: disconnected device empty state / device stale strip ─────────────
+  // ── Disconnected device empty state / device stale strip ─────────────
 
   testWidgets('the disconnected device tab offers an in-place scan entry', (
     tester,
@@ -1830,7 +1837,7 @@ void main() {
     },
   );
 
-  // ── A3: local stale strip persistence / state retention ─────────────────
+  // ── Local stale strip persistence / state retention ─────────────────
 
   testWidgets(
     'a failed local reload keeps the stale strip and never uses a SnackBar',
@@ -1962,6 +1969,143 @@ void main() {
     expect(row(path), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('search field uses 13 pt hint/input and 6 pt vertical padding', (
+    tester,
+  ) async {
+    const path = '/tmp/1783917051_Alpha.wav';
+    final c = RecorderController(loadPersistedState: false)
+      ..exportedPaths = [path];
+    addTearDown(c.dispose);
+    await pumpFiles(tester, c);
+
+    final field = tester.widget<TextField>(
+      find.byKey(const ValueKey('local-recording-search')),
+    );
+    expect(field.style?.fontSize, 13);
+    expect(field.decoration?.hintStyle?.fontSize, 13);
+    expect(field.decoration?.hintStyle?.color, AppColors.textMuted);
+    expect(
+      field.decoration?.contentPadding,
+      const EdgeInsets.symmetric(
+        vertical: AppLayout.searchFieldVerticalPadding,
+      ),
+    );
+    expect(
+      tester
+          .getSize(find.byKey(const ValueKey('local-recording-search-box')))
+          .height,
+      closeTo(AppLayout.searchFieldMinHeight, 0.5),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('search field grows at 320 / 2x without clipping', (
+    tester,
+  ) async {
+    const path = '/tmp/1783917051_Alpha.wav';
+    final c = RecorderController(loadPersistedState: false)
+      ..exportedPaths = [path];
+    addTearDown(c.dispose);
+    await pumpFiles(tester, c, size: const Size(320, 740), scale: 2.0);
+
+    final box = find.byKey(const ValueKey('local-recording-search-box'));
+    expect(
+      tester.getSize(box).height,
+      greaterThan(AppLayout.searchFieldMinHeight),
+    );
+    final field = tester.widget<TextField>(
+      find.byKey(const ValueKey('local-recording-search')),
+    );
+    expect(
+      field.decoration?.contentPadding,
+      const EdgeInsets.symmetric(
+        vertical: AppLayout.searchFieldVerticalPadding,
+      ),
+    );
+    expect(field.style?.fontSize, 13);
+    expect(field.decoration?.hintStyle?.fontSize, 13);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final width in const [640.0, 764.0]) {
+    testWidgets(
+      'sort status label shows at ${width.toInt()} and follows menu selection',
+      (tester) async {
+        const alpha = '/tmp/1783917051_Alpha.wav';
+        const beta = '/tmp/1783917052_Beta.wav';
+        final c = RecorderController(loadPersistedState: false)
+          ..exportedPaths = [alpha, beta];
+        addTearDown(c.dispose);
+        await pumpFiles(tester, c, size: Size(width, 700));
+
+        final sortKey = find.byKey(const ValueKey('local-recording-sort'));
+        expect(sortKey, findsOneWidget);
+        expect(find.text('按时间 · 新→旧'), findsOneWidget);
+        expect(find.byTooltip('排序'), findsOneWidget);
+
+        await tester.tap(sortKey);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('名称'));
+        await tester.pumpAndSettle();
+        expect(find.text('按名称'), findsOneWidget);
+        expect(find.text('按时间 · 新→旧'), findsNothing);
+
+        await tester.tap(sortKey);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('最早优先'));
+        await tester.pumpAndSettle();
+        expect(find.text('按时间 · 旧→新'), findsOneWidget);
+        expect(find.text('按名称'), findsNothing);
+
+        await tester.tap(sortKey);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('时长'));
+        await tester.pumpAndSettle();
+        expect(find.text('按时长'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final variant in const [
+    (Size(390, 844), 1.0),
+    (Size(320, 740), 1.0),
+    (Size(320, 740), 2.0),
+  ]) {
+    testWidgets(
+      'narrow sort trigger collapses to a 40 pt icon with a sort tooltip '
+      'at ${variant.$1.width.toInt()} / ${variant.$2}x',
+      (tester) async {
+        const alpha = '/tmp/1783917051_Alpha.wav';
+        const beta = '/tmp/1783917052_Beta.wav';
+        final c = RecorderController(loadPersistedState: false)
+          ..exportedPaths = [alpha, beta];
+        addTearDown(c.dispose);
+        await pumpFiles(
+          tester,
+          c,
+          size: variant.$1,
+          scale: variant.$2,
+        );
+
+        final sortKey = find.byKey(const ValueKey('local-recording-sort'));
+        expect(tester.getSize(sortKey), const Size(40, 40));
+        expect(find.text('按时间 · 新→旧'), findsNothing);
+        expect(find.byTooltip('排序：按时间 · 新→旧'), findsOneWidget);
+
+        await tester.tap(sortKey);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('名称'));
+        await tester.pumpAndSettle();
+        expect(tester.getSize(sortKey), const Size(40, 40));
+        expect(find.byTooltip('排序：按名称'), findsOneWidget);
+        expect(find.byTooltip('排序：按时间 · 新→旧'), findsNothing);
+        expect(find.text('按名称'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }
 
 class _DeviceScanController extends RecorderController {

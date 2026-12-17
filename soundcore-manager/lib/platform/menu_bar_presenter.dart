@@ -3,7 +3,6 @@
 // ignore_for_file: prefer_initializing_formals
 
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -12,6 +11,33 @@ import '../state/menu_bar_snapshot.dart';
 /// Delivers one encoded snapshot to the native menu.
 typedef MenuBarSnapshotSink =
     Future<void> Function(Map<String, Object?> json);
+
+/// Structural equality for two snapshot payloads.
+///
+/// Maps compare by key set and value, not by insertion order: the same content
+/// with re-ordered keys is the same payload, which an encoded string cannot
+/// express. Lists compare element by element; every other value must share its
+/// runtime type and be `==`, so `1` and `1.0` stay different exactly as they
+/// are in JSON.
+bool _payloadEquals(Object? a, Object? b) {
+  if (identical(a, b)) return true;
+  if (a is Map<Object?, Object?> && b is Map<Object?, Object?>) {
+    if (a.length != b.length) return false;
+    for (final key in a.keys) {
+      if (!b.containsKey(key)) return false;
+      if (!_payloadEquals(a[key], b[key])) return false;
+    }
+    return true;
+  }
+  if (a is List<Object?> && b is List<Object?>) {
+    if (a.length != b.length) return false;
+    for (var index = 0; index < a.length; index++) {
+      if (!_payloadEquals(a[index], b[index])) return false;
+    }
+    return true;
+  }
+  return a.runtimeType == b.runtimeType && a == b;
+}
 
 /// Throttles controller state into `updateSnapshot` calls.
 ///
@@ -46,7 +72,9 @@ class MenuBarPresenter {
   bool _pending = false;
   int _changeRevision = 0;
   int _retries = 0;
-  String? _lastDelivered;
+  /// The last payload the sink accepted. Compared structurally, never as an
+  /// encoded string, so a key-order-only difference is not a new state.
+  Map<String, Object?>? _lastDelivered;
   Future<void>? _inFlightFuture;
 
   /// Starts listening and pushes the current snapshot immediately (attempt 1).
@@ -129,12 +157,10 @@ class MenuBarPresenter {
   Future<void> _attemptDelivery() async {
     final revision = _changeRevision;
     Map<String, Object?> json;
-    String encoded;
     try {
       final snapshot = _snapshot();
       _syncClock(live: snapshot.recording || snapshot.paused);
       json = snapshot.toJson();
-      encoded = jsonEncode(json);
     } catch (error) {
       debugPrint('[MenuBar] snapshot push failed: $error');
       _settlePending(revision);
@@ -143,8 +169,9 @@ class MenuBarPresenter {
     }
     // Only the last *delivered* payload suppresses a push; a failed attempt
     // leaves `_lastDelivered` untouched so the retry re-sends (a fresh
-    // snapshot, not a replay).
-    if (encoded == _lastDelivered) {
+    // snapshot, not a replay). The comparison is structural, so the same
+    // content with a different key order is not pushed again.
+    if (_payloadEquals(json, _lastDelivered)) {
       _settlePending(revision);
       _retries = 0;
       _retryTimer?.cancel();
@@ -153,7 +180,9 @@ class MenuBarPresenter {
     }
     try {
       await _sink(json);
-      _lastDelivered = encoded;
+      // Held as the delivered baseline: the sink (and the channel encoder it
+      // feeds) must not mutate the map in place.
+      _lastDelivered = json;
       _retries = 0;
       _settlePending(revision);
       _retryTimer?.cancel();

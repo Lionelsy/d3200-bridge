@@ -3,9 +3,6 @@
 **/.DS_Store
 *.swp
 *.tmp
-.claude/
-.zcode/workflow-runs/
-.zcode/workflow-drafts/
 .git-archive/
 
 # Build products and packaging output
@@ -39,6 +36,3 @@
 *.p8
 *.pem
 *.key
-
-# Local work directories (scratch, verification notes, test material)
-/.work/

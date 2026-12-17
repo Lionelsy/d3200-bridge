@@ -1,4 +1,4 @@
-// R6 A / B / A-补: a paused take is still an *active* recording.
+// A paused take is still an *active* recording.
 //
 // The device keeps the take open while paused, so its local mirror must stay
 // locked against delete/download/export/local-delete/playback/share, and a
@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/ble/realtime_stream.dart';
 import 'package:anker_recorder/protocol/commands.dart';
 import 'package:anker_recorder/protocol/frame.dart';
@@ -62,6 +63,7 @@ void main() {
     c =
         RecorderController(
             loadPersistedState: false,
+            opusSampleProbe: (_) async => OpusSampleVerdict.ok,
             ble: ble,
             deviceStartProbeTimeout: const Duration(milliseconds: 40),
             deviceDeleteFlushDelay: const Duration(milliseconds: 20),
@@ -178,7 +180,7 @@ void main() {
         c.prepareLocalSharePaths([path]),
         throwsA(isA<StateError>()),
       );
-      // D13: share resolves through getTemporaryDirectory (the mocked path),
+      // Share resolves through getTemporaryDirectory (the mocked path),
       // not a shared systemTemp/AnkerRecorder tree.
       expect(
         p.isWithin(directory.path, (await appTestShareDir()).path),
@@ -186,7 +188,7 @@ void main() {
         reason: 'share sidecars belong under the mocked temporary directory',
       );
 
-      // 7. R1a: the paused take is never auto-deleted.
+      // 7. The paused take is never auto-deleted.
       expect(c.pendingDeviceDeleteCount, 0);
       await Future<void>.delayed(const Duration(milliseconds: 250));
       expect(ble.deleteFrames, isEmpty, reason: '0 次 1A/10');
@@ -449,7 +451,7 @@ void main() {
 
     final outcome = await c.deleteSelectedDeviceFilesConfirmed();
 
-    // D14: a paused take closes the whole batch, including rows that are not
+    // A paused take closes the whole batch, including rows that are not
     // bound to the take. Single-row deletion keeps its per-row behaviour.
     final expectedFailed = [lockedId, otherId]..sort();
     expect(outcome.deleted, 0);

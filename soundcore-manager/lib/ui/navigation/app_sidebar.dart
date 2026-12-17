@@ -192,8 +192,11 @@ class _SidebarItemState extends State<_SidebarItem> {
   Widget build(BuildContext context) {
     final selected = widget.selected;
     final color = selected ? AppColors.accent : AppColors.textSecondary;
+    final duration = MediaQuery.of(context).disableAnimations
+        ? Duration.zero
+        : AppMotion.standard;
     return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.xxs),
+      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
       child: Semantics(
         button: true,
         selected: selected,
@@ -203,13 +206,13 @@ class _SidebarItemState extends State<_SidebarItem> {
           borderRadius: AppRadius.controlBorder,
           child: ConstrainedBox(
             constraints: const BoxConstraints(
-              minHeight: AppLayout.navItemHeight,
+              minHeight: AppLayout.navItemMinHeight,
             ),
             child: ClipRRect(
               borderRadius: AppRadius.controlBorder,
               child: Material(
                 color: selected ? AppColors.selected : Colors.transparent,
-                animationDuration: AppMotion.standard,
+                animationDuration: duration,
                 borderRadius: AppRadius.controlBorder,
                 child: InkWell(
                   borderRadius: AppRadius.controlBorder,
@@ -220,7 +223,7 @@ class _SidebarItemState extends State<_SidebarItem> {
                     }
                   },
                   child: AnimatedContainer(
-                    duration: AppMotion.standard,
+                    duration: duration,
                     curve: AppMotion.curve,
                     decoration: BoxDecoration(
                       border: Border(
@@ -338,16 +341,19 @@ class _SidebarDeviceCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppType.secondary.copyWith(
-                    color: AppColors.textPrimary,
-                    fontWeight: FontWeight.w600,
+                Tooltip(
+                  message: name,
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppType.secondary.copyWith(
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-                const SizedBox(height: AppSpacing.xxs),
+                const SizedBox(height: AppSpacing.xs),
                 Text(
                   batteryLine,
                   maxLines: 1,

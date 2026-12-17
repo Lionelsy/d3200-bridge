@@ -13,12 +13,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'support/settings_surface_isolation.dart';
 
 /// Navigation contract: 390 bottom, 1024 rail, 1180 sidebar; the three
 /// navigation keys keep their names, labels, icons and selected semantics in
 /// every mode, and the sidebar only shows owner-scoped battery data.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(installSettingsSurfaceIsolation);
+  tearDown(clearSettingsSurfaceIsolation);
 
   Future<void> pumpShell(
     WidgetTester tester,
@@ -96,11 +99,13 @@ void main() {
     await pumpShell(tester, const Size(390, 844));
 
     expect(find.byKey(const ValueKey('bottom-navigation-bar')), findsOneWidget);
+    // 8 pt container + 8 pt item padding + 20 icon + 4 + 14 label + 4 + 2
+    // indicator = 60. The bottomNavHeight token stays the minimum height.
     expect(
       tester
           .getSize(find.byKey(const ValueKey('bottom-navigation-bar')))
           .height,
-      AppLayout.bottomNavHeight,
+      60,
     );
     expect(find.byKey(const ValueKey('app-sidebar')), findsNothing);
     expect(find.byKey(const ValueKey('app-navigation-rail')), findsNothing);
@@ -276,7 +281,7 @@ void main() {
     await pumpShell(tester, const Size(390, 844));
 
     final bar = find.byKey(const ValueKey('bottom-navigation-bar'));
-    expect(tester.getSize(bar).height, AppLayout.bottomNavHeight);
+    expect(tester.getSize(bar).height, 60);
 
     final itemWidth = (390 - AppSpacing.md * 2) / 3;
     expect(tester.getTopLeft(find.byKey(navHome)).dx, AppSpacing.md);
@@ -293,25 +298,34 @@ void main() {
       closeTo(tester.getTopRight(find.byKey(navHome)).dx, 0.5),
     );
 
-    // Icon 20 / label 11 sit on a 2 pt rhythm; the selected label is the 600
+    // Icon 20 / label 11 sit on a 4 pt rhythm; the selected label is the 600
     // cut and the unselected one is 500.
     final homeIcon = find.descendant(
       of: find.byKey(navHome),
       matching: find.byType(Icon),
     );
     expect(tester.widget<Icon>(homeIcon).size, 20);
-    final homeLabel = tester.widget<Text>(
-      find.descendant(of: find.byKey(navHome), matching: find.text('首页')),
+    final homeLabelFinder = find.descendant(
+      of: find.byKey(navHome),
+      matching: find.text('首页'),
     );
+    final homeLabel = tester.widget<Text>(homeLabelFinder);
     expect(homeLabel.style?.fontSize, AppType.meta.fontSize);
     expect(homeLabel.style?.fontWeight, FontWeight.w600);
     final deviceLabel = tester.widget<Text>(
       find.descendant(of: find.byKey(navDevice), matching: find.text('设备')),
     );
     expect(deviceLabel.style?.fontWeight, FontWeight.w500);
+    final homeIconRect = tester.getRect(homeIcon);
+    final homeLabelRect = tester.getRect(homeLabelFinder);
+    expect(
+      homeLabelRect.top - homeIconRect.bottom,
+      closeTo(AppSpacing.xs, 0.5),
+      reason: 'the icon and label are 4 pt apart',
+    );
 
     // Symmetric vertical spacing: 8 pt above the icon and 8 pt below the
-    // 2 pt indicator, so the 56 pt bar keeps the 44 pt item block centred.
+    // 2 pt indicator, so the 60 pt bar keeps the 52 pt item block centred.
     expect(
       tester.getTopLeft(homeIcon).dy,
       closeTo(tester.getTopLeft(bar).dy + AppSpacing.sm, 0.5),
@@ -319,6 +333,11 @@ void main() {
     final indicator = find.byKey(const ValueKey('active-tab-indicator'));
     expect(tester.getSize(indicator).width, 22);
     expect(tester.getSize(indicator).height, 2);
+    expect(
+      tester.getTopLeft(indicator).dy - homeLabelRect.bottom,
+      closeTo(AppSpacing.xs, 0.5),
+      reason: 'the label and indicator are 4 pt apart',
+    );
     expect(
       tester.getBottomLeft(indicator).dy,
       closeTo(tester.getBottomLeft(bar).dy - AppSpacing.sm, 0.5),
@@ -337,7 +356,7 @@ void main() {
     final home = tester.getRect(find.byKey(navHome));
     final device = tester.getRect(find.byKey(navDevice));
     final settings = tester.getRect(find.byKey(navSettings));
-    // The rail opens with one 8 pt gap and stacks the 56 pt targets flush.
+    // The rail opens with one 8 pt gap and stacks 56 pt targets 4 pt apart.
     // Each target spans the whole 64 pt column, so the selected fill and its
     // 3 pt accent bar meet the rail's leading edge and the hit area is 64 pt
     // wide instead of a centred ~26 pt pill.
@@ -346,8 +365,8 @@ void main() {
     expect(home.left, 0);
     expect(home.width, AppLayout.railWidth);
     expect(tester.getCenter(find.byKey(navHome)).dx, closeTo(32, 0.5));
-    expect(device.top - home.bottom, 0);
-    expect(settings.top - device.bottom, 0);
+    expect(device.top - home.bottom, AppSpacing.xs);
+    expect(settings.top - device.bottom, AppSpacing.xs);
 
     // The selected surface, its 3 pt accent bar and the tap target all fill
     // the item's full-width rect.
@@ -383,14 +402,21 @@ void main() {
       matching: find.byType(Icon),
     );
     expect(tester.widget<Icon>(icon).size, 20);
-    final label = tester.widget<Text>(
-      find.descendant(of: find.byKey(navHome), matching: find.text('首页')),
+    final labelFinder = find.descendant(
+      of: find.byKey(navHome),
+      matching: find.text('首页'),
     );
+    final label = tester.widget<Text>(labelFinder);
     expect(label.style?.fontSize, AppType.meta.fontSize);
-    // 20 pt icon + 2 + 14 pt label centred in the 56 pt target.
+    // 20 pt icon + 4 + 14 pt label = 38, centred in the 56 pt target (9 pt).
     expect(
       tester.getTopLeft(icon).dy,
-      closeTo(home.top + AppSpacing.sm + AppSpacing.xxs, 0.5),
+      closeTo(home.top + 9, 0.5),
+    );
+    expect(
+      tester.getTopLeft(labelFinder).dy - tester.getBottomLeft(icon).dy,
+      closeTo(AppSpacing.xs, 0.5),
+      reason: 'the rail icon and label are 4 pt apart',
     );
 
     final record = find.byKey(const ValueKey('rail-record-control'));
@@ -400,7 +426,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('the 200 pt sidebar insets 32 pt rows by 8 and ends at 192', (
+  testWidgets('the 200 pt sidebar insets 36 pt rows by 8 and ends at 192', (
     tester,
   ) async {
     await pumpShell(tester, const Size(1180, 760));
@@ -422,8 +448,8 @@ void main() {
     final device = tester.getRect(deviceMaterial);
     expect(home.left, AppSpacing.sm);
     expect(home.right, AppLayout.sidebarWidth - AppSpacing.sm);
-    expect(home.height, AppLayout.navItemHeight);
-    expect(device.top - home.bottom, AppSpacing.xxs);
+    expect(home.height, AppLayout.navItemMinHeight);
+    expect(device.top - home.bottom, AppSpacing.xs);
 
     final icon = find.descendant(
       of: find.byKey(navHome),
@@ -461,6 +487,21 @@ void main() {
     final cardBorder = cardDecoration.border! as Border;
     expect(cardBorder.top.width, 1);
     expect(cardBorder.top.color, AppColors.border);
+    final cardName = find.descendant(
+      of: card,
+      matching: find.text('未连接设备'),
+    );
+    final cardBattery = find.descendant(
+      of: card,
+      matching: find.text('未连接'),
+    );
+    expect(cardName, findsOneWidget);
+    expect(cardBattery, findsOneWidget);
+    expect(
+      tester.getTopLeft(cardBattery).dy - tester.getBottomLeft(cardName).dy,
+      closeTo(AppSpacing.xs, 0.5),
+      reason: 'the device card name and battery line are 4 pt apart',
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -697,8 +738,8 @@ void main() {
       );
       expect(
         tester.getSize(find.byKey(key)).height,
-        greaterThan(AppLayout.navItemHeight),
-        reason: 'the row must grow past the 32 pt minimum for 2x text',
+        greaterThan(AppLayout.navItemMinHeight),
+        reason: 'the row must grow past the 36 pt minimum for 2x text',
       );
     }
   });

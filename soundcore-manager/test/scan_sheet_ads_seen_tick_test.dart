@@ -1,14 +1,18 @@
-// C7 follow-up: the connect-guide panel shows `RecorderController.adsSeen`
-// ("已见 N 条 BLE 广播"), but the controller only notifies when the *parsed*
-// scan list changes (C7 dedup). With no D3200 in range the list stays empty,
-// so every batch is "identical" and a constructor snapshot of `adsSeen` would
-// freeze at the sheet-open value. The panel therefore samples the live counter
-// locally once per second.
+// The connect-guide panel shows `RecorderController.adsSeen` ("已见 N 台 BLE
+// 设备，无匹配 D3200 — 请重启录音豆后重试"), a per-peripheral count for the
+// current scan round: repeated advertisements of one peripheral count once, a
+// new peripheral adds one. The controller only notifies when the *parsed* scan
+// list changes, so with no D3200 in range the list stays empty, every batch is
+// "identical", and a constructor snapshot of `adsSeen` would freeze at the
+// sheet-open value. The counter line is therefore its own leaf widget that
+// samples the live counter locally once per second and rebuilds only when the
+// displayed value changes.
 //
 // These tests pin, without wall-clock sleeps (all time is `tester.pump`):
 //   1. a growing counter reaches the text within one second, with no
-//      controller notification at all;
-//   2. a tick never wakes `context.watch` consumers / the sheet itself;
+//      controller notification at all, and only the counter line rebuilds;
+//   2. ticks with an unchanged adsSeen rebuild nothing: the panel, product
+//      image, copy and counter Text instances all stay identical;
 //   3. the tick is inert while the panel is not scanning;
 //   4. the timer is cancelled when the guide panel is disposed (device list
 //      replaces it, or the whole sheet goes away).
@@ -42,17 +46,21 @@ void main() {
     // stream states) so the notification counter below sees panel effects only.
     await _settleStartup(tester);
 
-    expect(find.text('已见 3 条 BLE 广播'), findsOneWidget);
+    expect(find.text('已见 3 台 BLE 设备，无匹配 D3200 — 请重启录音豆后重试'), findsOneWidget);
     final notifiesAtStart = c.notifies;
     final panelBefore = _guidePanel(tester);
+    final imageBefore = _guideImage(tester);
+    final copyBefore = _guideCopy(tester);
+    final adsBefore = _adsText(tester);
 
-    // A raw advertisement only bumps the BLE counter: no `scanResults` event,
-    // no controller notification (the parsed list is still empty).
+    // A newly seen peripheral only bumps the per-peripheral counter: no
+    // `scanResults` event, no controller notification (the parsed list is
+    // still empty).
     ble.adsSeen = 9;
     await tester.pump();
 
     expect(
-      find.text('已见 3 条 BLE 广播'),
+      find.text('已见 3 台 BLE 设备，无匹配 D3200 — 请重启录音豆后重试'),
       findsOneWidget,
       reason: 'a getter read alone cannot refresh the panel',
     );
@@ -61,7 +69,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
 
     expect(
-      find.text('已见 9 条 BLE 广播'),
+      find.text('已见 9 台 BLE 设备，无匹配 D3200 — 请重启录音豆后重试'),
       findsOneWidget,
       reason: 'the local 1 Hz sample must pick up the growth within one second',
     );
@@ -74,6 +82,21 @@ void main() {
       identical(_guidePanel(tester), panelBefore),
       isTrue,
       reason: 'only the small panel rebuilt, not the sheet that watch()es',
+    );
+    expect(
+      identical(_adsText(tester), adsBefore),
+      isFalse,
+      reason: 'the counter line rebuilds with the new count',
+    );
+    expect(
+      identical(_guideImage(tester), imageBefore),
+      isTrue,
+      reason: 'the product image must not rebuild for a counter tick',
+    );
+    expect(
+      identical(_guideCopy(tester), copyBefore),
+      isTrue,
+      reason: 'guide copy outside the counter line must not rebuild',
     );
   });
 
@@ -91,11 +114,14 @@ void main() {
     final notifiesAtStart = c.notifies;
     final probeAtStart = probeBuilds;
     final panelAtStart = _guidePanel(tester);
+    final adsAtStart = _adsText(tester);
+    final imageAtStart = _guideImage(tester);
+    final copyAtStart = _guideCopy(tester);
 
-    // Three 1 Hz samples with nothing changing. The panel's own setState still
-    // re-creates its Text each tick (that is the sampling design), but nothing
+    // Three 1 Hz samples with nothing changing. The leaf counter must not
+    // rebuild at all, so even its Text instance stays identical, and nothing
     // above it may rebuild: no controller notify, no watch() consumer, no
-    // sheet rebuild. This is the observable part of "no pointless rebuild".
+    // sheet rebuild.
     await tester.pump(const Duration(seconds: 3));
     await tester.pump();
 
@@ -106,7 +132,22 @@ void main() {
       isTrue,
       reason: 'the sheet itself must not rebuild for a local diagnostic tick',
     );
-    expect(find.text('已见 4 条 BLE 广播'), findsOneWidget);
+    expect(
+      identical(_adsText(tester), adsAtStart),
+      isTrue,
+      reason: 'an unchanged count must not rebuild the counter line',
+    );
+    expect(
+      identical(_guideImage(tester), imageAtStart),
+      isTrue,
+      reason: 'the product image must not rebuild for an inert tick',
+    );
+    expect(
+      identical(_guideCopy(tester), copyAtStart),
+      isTrue,
+      reason: 'guide copy outside the counter line must not rebuild',
+    );
+    expect(find.text('已见 4 台 BLE 设备，无匹配 D3200 — 请重启录音豆后重试'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -119,7 +160,7 @@ void main() {
 
     await _mountSheet(tester, c);
     await _settleStartup(tester);
-    expect(find.text('已见 2 条 BLE 广播'), findsOneWidget);
+    expect(find.text('已见 2 台 BLE 设备，无匹配 D3200 — 请重启录音豆后重试'), findsOneWidget);
 
     // The scan ended without a hit: the same guide panel stays, showing the
     // manual rescan button instead of the waiting row.
@@ -275,11 +316,28 @@ Widget _guidePanel(WidgetTester tester) => tester.widget<Widget>(
   ),
 );
 
-/// The "已见 N 条 BLE 广播" line; a new `Text` instance means the panel state
-/// rebuilt (the string itself can stay the same).
+/// The "已见 N 台 BLE 设备，无匹配 D3200 — 请重启录音豆后重试" line; a new
+/// `Text` instance means the counter leaf rebuilt (the string itself can stay
+/// the same).
 Widget _adsText(WidgetTester tester) => tester.widget<Widget>(
   find.textContaining('已见'),
 );
+
+/// The guide copy below the illustration; it is rebuilt only when the panel
+/// itself rebuilds.
+Widget _guideCopy(WidgetTester tester) =>
+    tester.widget<Widget>(find.text('短按充电盒下方按钮完成连接'));
+
+/// The case illustration inside the guide panel; a new widget instance means
+/// the panel rebuilt.
+Widget _guideImage(WidgetTester tester) {
+  final panel = find.byWidgetPredicate(
+    (w) => w.runtimeType.toString() == '_ConnectGuidePanel',
+  );
+  return tester.widget<Widget>(
+    find.descendant(of: panel, matching: find.byType(Image)).first,
+  );
+}
 
 /// A plain `context.watch` consumer standing in for the rest of the app
 /// (shell, screens, menu-bar presenter): it must never rebuild for a local
@@ -321,9 +379,9 @@ class _FakeBleService extends BleService {
 
   int _adsSeen = 0;
 
-  /// Mutable on purpose: bumping it models a raw advertisement that the
+  /// Mutable on purpose: bumping it models a newly seen peripheral that the
   /// controller never turns into a `scanResults` event (the parsed list is
-  /// empty, so C7 dedup suppresses the notify).
+  /// empty, so the duplicate-suppression keeps the notify count flat).
   @override
   int get adsSeen => _adsSeen;
 

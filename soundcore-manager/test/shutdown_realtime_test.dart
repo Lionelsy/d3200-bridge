@@ -1,4 +1,4 @@
-// R6 C: shutdown must finalize the live BLE export *before* the link drops.
+// Shutdown must finalize the live BLE export *before* the link drops.
 //
 // `RecorderController.forceDisconnect()` is the shutdown disconnect wired in
 // `main.dart` (`RecorderShutdownTarget(disconnect: controller.forceDisconnect)`).
@@ -13,6 +13,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/ble/realtime_stream.dart';
 import 'package:anker_recorder/protocol/commands.dart';
@@ -57,6 +58,7 @@ void main() {
     ble = _FakeBle();
     c = RecorderController(
       loadPersistedState: false,
+      opusSampleProbe: (_) async => OpusSampleVerdict.ok,
       ble: ble,
       deviceStartProbeTimeout: const Duration(milliseconds: 40),
       deviceDeleteFlushDelay: const Duration(milliseconds: 20),
@@ -142,7 +144,7 @@ void main() {
       expect(c.realtimeState.active, isFalse);
       expect(File(livePath).lengthSync(), 480);
 
-      // A `stop` finalize is not a 1A0A `done`: R1a must not queue a delete.
+      // A `stop` finalize is not a 1A0A `done`: auto-delete must not queue a delete.
       expect(c.pendingDeviceDeleteCount, 0);
       await Future<void>.delayed(const Duration(milliseconds: 250));
       expect(ble.deleteFrames, isEmpty, reason: '0 次 1A/10');

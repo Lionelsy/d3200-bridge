@@ -1,4 +1,4 @@
-// R9 gate: the Wi-Fi export must never save ciphertext or a truncated stream
+// Gate: the Wi-Fi export must never save ciphertext or a truncated stream
 // under a `.opus` name, and must not report it as an export success.
 //
 // Everything here is offline and deterministic: a loopback `HttpServer`
@@ -18,7 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/app_test_root.dart';
 
 /// Explicit per-file root: Wi-Fi exports must never land in a shared
-/// `systemTemp/AnkerRecorder/exports` (D13).
+/// `systemTemp/AnkerRecorder/exports`.
 late AppTestRoot _testRoot;
 
 void main() {

@@ -11,6 +11,7 @@ import '../platform/app_paths.dart';
 import '../protocol/commands.dart';
 import '../protocol/frame.dart';
 import '../state/export_catalog.dart';
+import 'emit_throttle.dart';
 
 /// A transport write that can be abandoned while it sits in a write queue.
 ///
@@ -240,6 +241,18 @@ class RealtimeBleStream {
   RealtimeStreamState _state = const RealtimeStreamState();
   RealtimeStreamState get state => _state;
 
+  /// Leading + trailing merge window for pure byte-progress states.
+  @visibleForTesting
+  Duration progressStateInterval = const Duration(milliseconds: 100);
+
+  late final EmitThrottle<RealtimeStreamState> _progressThrottle = EmitThrottle(
+    interval: progressStateInterval,
+    deliver: _deliver,
+  );
+
+  /// Last state actually handed to listeners.
+  RealtimeStreamState _deliveredState = const RealtimeStreamState();
+
   StreamSubscription<DecodedPacket>? _sub;
   IOSink? _sink;
   String? _path;
@@ -247,6 +260,12 @@ class RealtimeBleStream {
   int _received = 0;
   bool _decryptOn = false;
   bool _undecryptableLogged = false;
+
+  /// True after a keyed `1A07` head failed to initialise its file decryptor
+  /// (or a persisted key could not be restored on resume). Such a session is
+  /// fail-closed: ciphertext must never fall through the `0xbc` plaintext
+  /// heuristic and the take can never be published as complete.
+  bool _keyedHeadRejected = false;
 
   /// Payload hash per sequence number already written in this session.
   ///
@@ -273,9 +292,21 @@ class RealtimeBleStream {
   @visibleForTesting
   int get seenSeqCount => _seenSeqHashes.length;
 
-  /// Sequence number of the last slice actually written to the export.
-  int? _lastSeq;
+  /// Next sequence number expected in the export (anchor for fresh/resume).
+  ///
+  /// Null means "legacy unanchored resume": the first written slice
+  /// establishes the baseline without counting a gap (historical behavior).
+  int? _expectedSeq;
   int _sequenceGaps = 0;
+
+  /// Whether at least one slice was written in the current session; the first
+  /// written slice that skips the anchored sequence makes the session suspect.
+  bool _acceptedAnySliceThisSession = false;
+
+  /// Dropped slices (no key / undecryptable / plaintext check failed) that
+  /// were counted as gaps and have not been recovered by a later retransmit
+  /// of the same sequence. Unresolved entries block complete publication.
+  final Set<int> _unresolvedDroppedSeqs = <int>{};
   bool _resumedSession = false;
   final _fileKeys = RealtimeFileKeyStore();
   bool _starting = false;
@@ -470,7 +501,37 @@ class RealtimeBleStream {
 
   void _emit(RealtimeStreamState s) {
     _state = s;
+    if (_stateController.isClosed) return;
+    if (_isProgressOnly(_deliveredState, s)) {
+      _progressThrottle.submit(s);
+      return;
+    }
+    _progressThrottle.reset();
+    _deliver(s);
+  }
+
+  void _deliver(RealtimeStreamState s) {
+    _deliveredState = s;
     if (!_stateController.isClosed) _stateController.add(s);
+  }
+
+  /// True when [next] changes only the byte counter or the progress text and
+  /// every semantic field matches [previous].
+  static bool _isProgressOnly(
+    RealtimeStreamState previous,
+    RealtimeStreamState next,
+  ) {
+    return previous.active == next.active &&
+        previous.fileId == next.fileId &&
+        previous.path == next.path &&
+        previous.finalizeReason == next.finalizeReason &&
+        previous.sequenceGaps == next.sequenceGaps &&
+        previous.resumedSession == next.resumedSession &&
+        previous.integritySuspect == next.integritySuspect &&
+        previous.identityUnproven == next.identityUnproven &&
+        previous.takeToken == next.takeToken &&
+        previous.quarantinedPath == next.quarantinedPath &&
+        previous.messageKey == next.messageKey;
   }
 
   // ── Transport takeover (owned by the controller) ─────────────────────
@@ -676,6 +737,9 @@ class RealtimeBleStream {
     _startingFileId = fileId;
     _startingRxSeq = _lastRxSeq;
     _startingStopRequests = _stopRequests;
+    // A previous take's 1A06 announcement must never admit slices into this
+    // new session; only an announcement received after this request counts.
+    _clearAnnouncement();
     if (takeoverToken != null) {
       // Consume the token only now that this attempt really starts. Until a
       // matching head arrives no slice may enter the new export.
@@ -861,32 +925,49 @@ class RealtimeBleStream {
       _startingFileId = null;
       _startingEpoch = null;
       _startingTakeToken = null;
+      _startingRxSeq = null;
       _startingStopRequests = null;
     }
 
-    final next = _pendingStartFileId;
-    if (next != null) {
-      final nextToken = _pendingStartTakeoverToken;
-      final nextMode = _pendingStartMode ?? RealtimeStartMode.legacy;
-      final nextTakeToken = _pendingStartTakeToken;
-      final nextIdentityUnproven = _pendingStartIdentityUnproven;
-      _pendingStartFileId = null;
-      _pendingStartMode = null;
-      _pendingStartTakeToken = null;
-      _pendingStartTakeoverToken = null;
-      _pendingStartIdentityUnproven = false;
-      await startForFileWithMode(
-        next,
-        mode: nextMode,
-        takeToken: nextTakeToken,
-        takeoverToken: nextToken,
-        identityUnproven: nextIdentityUnproven,
-      );
+    if (_pendingStartFileId != null) {
+      // Only a real deferred request pays for the handoff. A plain start must
+      // complete without an extra suspension: listeners that observe the live
+      // edge (and the deferred start bound to it) rely on the ordering this
+      // function had before the handoff helper was extracted.
+      await _drainPendingStart();
       return;
     }
     if (failure != null) {
       Error.throwWithStackTrace(failure, failureStack ?? StackTrace.current);
     }
+  }
+
+  /// Hands a deferred start request to [startForFileWithMode] after the
+  /// in-flight attempt (or resume re-arm) settled.
+  ///
+  /// Returns whether a pending request was drained. When one was, the newer
+  /// file owns the session and a failure of the older attempt is not reported:
+  /// the handoff already replaced it.
+  Future<bool> _drainPendingStart() async {
+    final next = _pendingStartFileId;
+    if (next == null) return false;
+    final nextToken = _pendingStartTakeoverToken;
+    final nextMode = _pendingStartMode ?? RealtimeStartMode.legacy;
+    final nextTakeToken = _pendingStartTakeToken;
+    final nextIdentityUnproven = _pendingStartIdentityUnproven;
+    _pendingStartFileId = null;
+    _pendingStartMode = null;
+    _pendingStartTakeToken = null;
+    _pendingStartTakeoverToken = null;
+    _pendingStartIdentityUnproven = false;
+    await startForFileWithMode(
+      next,
+      mode: nextMode,
+      takeToken: nextTakeToken,
+      takeoverToken: nextToken,
+      identityUnproven: nextIdentityUnproven,
+    );
+    return true;
   }
 
   /// Whether [mode]/[takeToken] may continue the session that currently owns
@@ -959,6 +1040,10 @@ class RealtimeBleStream {
     _writeFailed = false;
     _identityUnproven = false;
     _freshTake = false;
+    _keyedHeadRejected = false;
+    _expectedSeq = null;
+    _acceptedAnySliceThisSession = false;
+    _unresolvedDroppedSeqs.clear();
     _quarantinedPath = null;
     _quarantinedFileId = null;
     _headBoundaryTimer?.cancel();
@@ -1019,6 +1104,7 @@ class RealtimeBleStream {
 
     var offset = 0;
     var decryptOn = false;
+    var keyedRejected = false;
     if (effectiveMode == RealtimeStartMode.fresh) {
       // Preserve the previous take's key before the new take can overwrite it:
       // an encrypted quarantined `.opus` is useless without its material.
@@ -1069,8 +1155,11 @@ class RealtimeBleStream {
       _undecryptableLogged = false;
       _seenSeqHashes.clear();
       _seenSeqOrder.clear();
-      _lastSeq = null;
+      _expectedSeq = 0;
       _sequenceGaps = 0;
+      _unresolvedDroppedSeqs.clear();
+      _acceptedAnySliceThisSession = false;
+      _keyedHeadRejected = false;
       _dedupFileId = null;
       _log(
         'fresh open $path (quarantined=${_quarantinedPath ?? "-"} '
@@ -1094,6 +1183,13 @@ class RealtimeBleStream {
             material: material,
           );
           _log('restored file key for $fileId decrypt=$decryptOn');
+          if (!decryptOn) {
+            // Persisted key material exists but cannot be restored: this
+            // session must not silently fall back to 0xbc plaintext slices.
+            keyedRejected = true;
+            _integritySuspect = true;
+            _log('persisted file key for $fileId failed to restore (suspect)');
+          }
         }
       }
     }
@@ -1102,11 +1198,13 @@ class RealtimeBleStream {
     // not leave an open file behind.
     if (epoch != _sessionEpoch) return false;
 
+    _clearStaleAnnouncement();
     _sink = file.openWrite(mode: FileMode.append);
     _path = path;
     _fileId = fileId;
     _received = offset;
     _decryptOn = decryptOn;
+    _keyedHeadRejected = keyedRejected;
     _undecryptableLogged = false;
     _transportOwned = false;
     _freshTake = effectiveMode == RealtimeStartMode.fresh;
@@ -1122,8 +1220,30 @@ class RealtimeBleStream {
     if (!keepSliceWindow) {
       _seenSeqHashes.clear();
       _seenSeqOrder.clear();
-      _lastSeq = null;
+      _unresolvedDroppedSeqs.clear();
+      _acceptedAnySliceThisSession = false;
       _sequenceGaps = 0;
+      if (effectiveMode == RealtimeStartMode.legacy && offset > 0) {
+        // Legacy direct append keeps its historical unanchored baseline.
+        _expectedSeq = null;
+      } else {
+        _expectedSeq = offset > 0 ? offset ~/ 160 : 0;
+      }
+    } else {
+      _acceptedAnySliceThisSession = false;
+      // Same-file pause/resume keeps the previous session's sequence anchor.
+      // The expected value is the last accepted seq + 1 (which also accounts
+      // for gaps in the middle), not merely offset / 160. Only an unanchored
+      // non-legacy resume falls back to the local offset.
+      if (_expectedSeq == null && effectiveMode != RealtimeStartMode.legacy) {
+        _expectedSeq = offset > 0 ? offset ~/ 160 : 0;
+      }
+    }
+    if (effectiveMode == RealtimeStartMode.resume &&
+        offset > 0 &&
+        offset % 160 != 0) {
+      _integritySuspect = true;
+      _log('resume offset $offset is not frame aligned (suspect)');
     }
     _dedupFileId = fileId;
     // Appending to an export that already has bytes means the transfer was
@@ -1252,6 +1372,24 @@ class RealtimeBleStream {
   }
 
   // ── Packet handling ─────────────────────────────────────────────────
+
+  /// Forget the current `1A06` announcement. Announcement state is scoped to
+  /// one session and must not admit a previous take's tail into the next one.
+  void _clearAnnouncement() {
+    _announcedFileId = null;
+    _announcedRxSeq = null;
+  }
+
+  /// Clear an announcement received at or before the current start request,
+  /// keeping one received after the request (the new take's own burst).
+  void _clearStaleAnnouncement() {
+    if (_announcedFileId == null) return;
+    final announcedRx = _announcedRxSeq;
+    final startingRx = _startingRxSeq;
+    if (startingRx == null || announcedRx == null || announcedRx <= startingRx) {
+      _clearAnnouncement();
+    }
+  }
 
   int _stampRxSeq(DecodedPacket pkt) {
     final stamped = pkt.rxSeq;
@@ -1404,15 +1542,22 @@ class RealtimeBleStream {
     }
     // A fresh take that reuses an id this process already streamed can race
     // the previous transport's tail. Until the device announces this exact id
-    // after the start request, a slice in the opening window cannot be
+    // *after* the start request, a slice in the opening window cannot be
     // attributed to the new take (the old tail and the new first burst look
     // identical). Drop it; the device retransmits or the new transport's own
     // post-open slices arrive immediately.
-    if (_freshTake &&
-        announced != target &&
-        _fileTakeTokens.containsKey(target)) {
-      _log('drop slice in fresh-reuse window (no post-start announcement)');
-      return false;
+    if (_freshTake && _fileTakeTokens.containsKey(target)) {
+      final announcedRx = _announcedRxSeq;
+      final startingRx = _startingRxSeq;
+      final postStartAnnouncement =
+          announced == target &&
+          announcedRx != null &&
+          startingRx != null &&
+          announcedRx > startingRx;
+      if (!postStartAnnouncement) {
+        _log('drop slice in fresh-reuse window (no post-start announcement)');
+        return false;
+      }
     }
     _pendingSliceTarget = target;
     _pendingSliceStartEpoch = startingEpoch;
@@ -1459,12 +1604,23 @@ class RealtimeBleStream {
         nonce: secret.nonce,
       );
       _log('head id=${secret.fileId} decrypt=$_decryptOn');
-      if (_decryptOn) {
-        final material = crypto.exportFileKey('$_fileId');
-        if (material != null) {
-          _fileKeyWrite = _fileKeys.write('$_fileId', material);
-          unawaited(_fileKeyWrite);
+      if (!_decryptOn) {
+        // A keyed head that cannot be unwrapped is a hard failure: fail closed
+        // instead of letting ciphertext pass the 0xbc plaintext heuristic or
+        // degrading a takeover barrier to a plaintext fallback.
+        _keyedHeadRejected = true;
+        _integritySuspect = true;
+        _log('keyed head id=${secret.fileId} rejected (fail-closed)');
+        if (_state.active) {
+          _emit(_state.copyWith(integritySuspect: true));
         }
+        return;
+      }
+      _keyedHeadRejected = false;
+      final material = crypto.exportFileKey('$_fileId');
+      if (material != null) {
+        _fileKeyWrite = _fileKeys.write('$_fileId', material);
+        unawaited(_fileKeyWrite);
       }
       _clearHeadBoundary('keyed head id=${secret.fileId}');
       return;
@@ -1482,6 +1638,13 @@ class RealtimeBleStream {
     }
     if (shortId != null && shortId != _fileId) {
       _log('short head id=$shortId does not match $_fileId');
+      return;
+    }
+    if (_requireHeadBoundary && rxSeq <= _startWriteRxSeq) {
+      // Same boundary as the keyed path: a short head received before this
+      // start's `1A/07` went out is the previous take's tail and cannot admit
+      // slices into the new session.
+      _log('short head id=${shortId ?? _fileId} predates this start; ignored');
       return;
     }
     _log('short head id=${shortId ?? _fileId} (no key)');
@@ -1513,7 +1676,7 @@ class RealtimeBleStream {
         return;
       }
       _integritySuspect = true;
-      if (!_decryptOn) {
+      if (!_decryptOn && !_keyedHeadRejected) {
         // Plaintext live mic: dropping forever would mean silence. Accept
         // 0xbc slices again, but never publish the take as complete.
         _requireHeadBoundary = false;
@@ -1567,6 +1730,16 @@ class RealtimeBleStream {
     final sink = _sink;
     final fileId = _fileId;
     if (sink == null || fileId == null) return 0;
+    if (_keyedHeadRejected) {
+      // A failed keyed head makes the session fail-closed: never fall through
+      // to the 0xbc plaintext heuristic and never hand ciphertext to Opus.
+      _integritySuspect = true;
+      if (!_undecryptableLogged) {
+        _undecryptableLogged = true;
+        _log('drop slices after a rejected keyed 1A07 head');
+      }
+      return 0;
+    }
     if (_requireHeadBoundary) {
       _integritySuspect = true;
       return 0;
@@ -1579,7 +1752,7 @@ class RealtimeBleStream {
       i += 1; // flags
       final dataEnd = i + 160;
       if (dataEnd > frame.length) break;
-      var chunk = Uint8List.fromList(frame.sublist(i, dataEnd));
+      var chunk = Uint8List.sublistView(frame, i, dataEnd);
       i = dataEnd;
       if (i < frame.length) i += 1;
 
@@ -1590,6 +1763,7 @@ class RealtimeBleStream {
           data: chunk,
         );
         if (plain == null || plain.isEmpty) {
+          _noteDroppedSlice(seq);
           if (!_undecryptableLogged) {
             _undecryptableLogged = true;
             _log('drop slice without a usable file decryptor');
@@ -1600,6 +1774,7 @@ class RealtimeBleStream {
       } else if (chunk.isEmpty || chunk[0] != 0xbc) {
         // No 1A07 head/key yet. Never append ciphertext to the .opus file or
         // hand it to Opus: random bytes decode into full-scale noise.
+        _noteDroppedSlice(seq);
         if (!_undecryptableLogged) {
           _undecryptableLogged = true;
           _log('drop undecryptable slice (waiting for file key)');
@@ -1630,6 +1805,7 @@ class RealtimeBleStream {
         _log('conflicting duplicate seq=$seq; first copy kept (suspect)');
         continue;
       }
+      if (!_checkSequenceForWrite(seq)) continue;
       _seenSeqHashes[seq] = hash;
       _seenSeqOrder.addLast(seq);
       while (_seenSeqOrder.length > seenSeqWindow) {
@@ -1639,7 +1815,7 @@ class RealtimeBleStream {
       sink.add(chunk);
       written += chunk.length;
       _noteSliceSequence(seq);
-      onDecryptedFrame?.call(Uint8List.fromList(chunk));
+      onDecryptedFrame?.call(chunk);
     }
     return written;
   }
@@ -1739,22 +1915,82 @@ class RealtimeBleStream {
     return bytes;
   }
 
+  /// Decide whether a validated slice may be appended at [seq].
+  ///
+  /// Anchor semantics:
+  ///  * [seq] below the expected value: only the immediate predecessor is a
+  ///    legal tail retransmit and is dropped silently; anything older is an
+  ///    out-of-order slice, marks the take suspect and counts a gap;
+  ///  * [seq] at/above the expected value is accepted (gaps are counted when
+  ///    the sequence is recorded).
+  bool _checkSequenceForWrite(int seq) {
+    final expected = _expectedSeq;
+    if (expected == null) return true; // legacy unanchored baseline
+    if (seq >= expected) return true;
+    if (seq == expected - 1) {
+      _log('ignore tail retransmit seq=$seq (expected=$expected)');
+      return false;
+    }
+    _integritySuspect = true;
+    _sequenceGaps++;
+    _log(
+      'drop out-of-order slice seq=$seq (expected=$expected, '
+      'gaps=$_sequenceGaps)',
+    );
+    return false;
+  }
+
   /// Track slice ordering inside the exported file.
   ///
-  /// Missing/out-of-order slices break continuity; a slice dropped without a
-  /// usable key is not recorded as written either, so the next accepted slice
-  /// also shows up as a gap — the export then cannot be proven complete.
-  /// Duplicates are rejected before this and do not affect the counter.
+  /// Missing/out-of-order slices break continuity. A slice dropped while it
+  /// was still expected (no key / undecryptable) is recorded by
+  /// [_noteDroppedSlice] and blocks complete publication until the same
+  /// sequence is recovered. Duplicates and legal tail retransmits never reach
+  /// this method.
   void _noteSliceSequence(int seq) {
-    final last = _lastSeq;
-    if (last != null && seq != last + 1) {
-      _sequenceGaps++;
+    // A retransmitted plaintext slice of a previously dropped sequence
+    // recovers that gap.
+    if (_unresolvedDroppedSeqs.remove(seq)) {
+      if (_sequenceGaps > 0) _sequenceGaps--;
+      _log('recovered dropped slice seq=$seq (gaps=$_sequenceGaps)');
+    }
+    final expected = _expectedSeq;
+    if (expected == null) {
+      // Legacy unanchored resume: the first written slice is the baseline.
+      _expectedSeq = seq + 1;
+      _acceptedAnySliceThisSession = true;
+      return;
+    }
+    if (seq > expected) {
+      var missing = seq - expected;
+      var coveredByDropped = 0;
+      for (final dropped in _unresolvedDroppedSeqs) {
+        if (dropped >= expected && dropped < seq) coveredByDropped++;
+      }
+      final extra = missing - coveredByDropped;
+      if (extra > 0) _sequenceGaps += extra;
+      if (!_acceptedAnySliceThisSession) {
+        // The very first written slice skipped the anchored sequence: the
+        // stream start is incomplete and cannot be published as complete.
+        _integritySuspect = true;
+      }
       _log(
-        'slice sequence break: expected ${last + 1} got $seq '
+        'slice sequence break: expected $expected got $seq '
         '(gaps=$_sequenceGaps)',
       );
     }
-    _lastSeq = seq;
+    _expectedSeq = seq + 1;
+    _acceptedAnySliceThisSession = true;
+  }
+
+  /// Record a slice that was dropped before validation (no key / decryption
+  /// failure / plaintext heuristic rejected it).
+  void _noteDroppedSlice(int seq) {
+    final expected = _expectedSeq;
+    if (expected == null || seq < expected) return;
+    if (!_unresolvedDroppedSeqs.add(seq)) return;
+    _sequenceGaps++;
+    _log('dropped slice seq=$seq (gaps=$_sequenceGaps)');
   }
 
   void _publishReceiving() {
@@ -1797,6 +2033,8 @@ class RealtimeBleStream {
     final fileId = _fileId;
     if (fileId == null || _sink == null) return false;
     if (!_decryptOn || !crypto.hasFileDecryptor('$fileId')) return false;
+
+    _starting = true; // serialise with startForFileWithMode
     final sinkAtAttempt = _sink;
     final epoch = _sessionEpoch;
     final stopRequests = _stopRequests;
@@ -1806,6 +2044,7 @@ class RealtimeBleStream {
     _startingTakeToken = _fileTakeTokens[fileId];
     _startingRxSeq = _lastRxSeq;
     _startingStopRequests = _stopRequests;
+    _clearAnnouncement();
     _disarmPauseFinalize();
     try {
       await _writeStartFrame(
@@ -1821,6 +2060,39 @@ class RealtimeBleStream {
             identical(_sink, sinkAtAttempt) &&
             _fileId == fileId,
       );
+      if (_fileId != fileId ||
+          !identical(_sink, sinkAtAttempt) ||
+          _sessionEpoch != epoch ||
+          stopRequests != _stopRequests) {
+        // A finalize (stop/pause) landed while the re-arm was in flight; the
+        // session this call belonged to is gone. Do not publish it as active.
+        _log('resume re-arm superseded before it completed');
+        return false;
+      }
+      _transportOwned = true;
+      // A pause status may have been reported while the re-arm write was in
+      // flight; the successful re-arm wins over that claim.
+      _disarmPauseFinalize();
+      _replayPendingSlices(fileId, epoch: attemptEpoch);
+      _emit(
+        _state.copyWith(
+          active: true,
+          fileId: fileId,
+          path: _path,
+          bytesReceived: _received,
+          message: '实时传输中…',
+          sequenceGaps: _sequenceGaps,
+          resumedSession: _resumedSession,
+          integritySuspect: _integritySuspect,
+          identityUnproven: _identityUnproven,
+          takeToken: _currentTakeToken,
+          quarantinedPath: _quarantinedPath,
+          clearFinalizeReason: true,
+          clearTakeToken: _currentTakeToken == null,
+          clearQuarantinedPath: _quarantinedPath == null,
+        ),
+      );
+      return true;
     } on _StartAbandoned {
       _log('resume re-arm abandoned before it was written');
       return false;
@@ -1831,46 +2103,20 @@ class RealtimeBleStream {
       onRecordingStopped();
       return false;
     } finally {
+      _starting = false;
       if (_startingEpoch == attemptEpoch) {
         _startingFileId = null;
         _startingEpoch = null;
         _startingTakeToken = null;
-          _startingStopRequests = null;
+        _startingRxSeq = null;
+        _startingStopRequests = null;
+      }
+      try {
+        await _drainPendingStart();
+      } catch (e) {
+        _log('pending start after resume failed: $e');
       }
     }
-    if (_fileId != fileId ||
-        !identical(_sink, sinkAtAttempt) ||
-        _sessionEpoch != epoch ||
-        stopRequests != _stopRequests) {
-      // A finalize (stop/pause) landed while the re-arm was in flight; the
-      // session this call belonged to is gone. Do not publish it as active.
-      _log('resume re-arm superseded before it completed');
-      return false;
-    }
-    _transportOwned = true;
-    // A pause status may have been reported while the re-arm write was in
-    // flight; the successful re-arm wins over that claim.
-    _disarmPauseFinalize();
-    _replayPendingSlices(fileId, epoch: attemptEpoch);
-    _emit(
-      _state.copyWith(
-        active: true,
-        fileId: fileId,
-        path: _path,
-        bytesReceived: _received,
-        message: '实时传输中…',
-        sequenceGaps: _sequenceGaps,
-        resumedSession: _resumedSession,
-        integritySuspect: _integritySuspect,
-        identityUnproven: _identityUnproven,
-        takeToken: _currentTakeToken,
-        quarantinedPath: _quarantinedPath,
-        clearFinalizeReason: true,
-        clearTakeToken: _currentTakeToken == null,
-        clearQuarantinedPath: _quarantinedPath == null,
-      ),
-    );
-    return true;
   }
 
   /// Call when recording pauses/stops — finalize after a short idle settle.
@@ -1959,7 +2205,13 @@ class RealtimeBleStream {
     _transportOwned = false;
     // Snapshot the suspect inputs before the reset below; a sink failure that
     // only surfaces during flush/close is folded in after the try block.
-    final suspectAtDetach = _integritySuspect || _takeoverSession || _writeFailed;
+    final integritySuspectAtDetach = _integritySuspect;
+    final droppedAtDetach = _unresolvedDroppedSeqs.isNotEmpty;
+    final suspectAtDetach =
+        integritySuspectAtDetach ||
+        _takeoverSession ||
+        _writeFailed ||
+        droppedAtDetach;
     final writeFailedAtDetach = _writeFailed;
     final identityUnproven = _identityUnproven;
     final path = _path;
@@ -1986,6 +2238,24 @@ class RealtimeBleStream {
     _freshTake = false;
     _quarantinedPath = null;
     _quarantinedFileId = null;
+    _keyedHeadRejected = false;
+    // Keep `_expectedSeq` for a same-file pause/resume: the next session's
+    // anchor must continue from the last accepted sequence, not reset to an
+    // unanchored baseline. A fresh open or a different-file open re-anchors in
+    // `_openSession`.
+    _acceptedAnySliceThisSession = false;
+    _unresolvedDroppedSeqs.clear();
+    // Announcement state belongs to this session. Keep an announcement that
+    // arrived after a new start request (switch); clear any older one.
+    if (_announcedFileId != null) {
+      final announcedRx = _announcedRxSeq;
+      final startingRx = _startingRxSeq;
+      if (startingRx == null ||
+          announcedRx == null ||
+          announcedRx <= startingRx) {
+        _clearAnnouncement();
+      }
+    }
     // A failed flush/close means the bytes on disk are not proven complete.
     // Kept in a local so it dies with this finalize tail: a superseding
     // session must not inherit the failure.
@@ -2129,6 +2399,7 @@ class RealtimeBleStream {
         finalizeReason: reason,
         sequenceGaps: gaps,
         resumedSession: resumed,
+        integritySuspect: integritySuspectAtDetach || droppedAtDetach,
         identityUnproven: quarantinedPath == null ? false : identityUnproven,
         takeToken: quarantinedPath == null ? null : takeToken,
         quarantinedPath: quarantinedPath,
@@ -2205,8 +2476,7 @@ class RealtimeBleStream {
 
   Future<String?> stop() {
     _stopRequests++;
-    _announcedFileId = null;
-    _announcedRxSeq = null;
+    _clearAnnouncement();
     _pendingTakeoverBarrier = null;
     _takeoverDepth = 0;
     _takeoverTokens.clear();
@@ -2220,10 +2490,12 @@ class RealtimeBleStream {
   Future<Directory> _exportDir() => AppPaths.ensureExportsDirectory();
 
   Future<void> dispose() async {
+    _progressThrottle.reset();
     _idleFinalizeTimer?.cancel();
     await stop();
     await _sub?.cancel();
     _sub = null;
+    _progressThrottle.dispose();
     await _stateController.close();
   }
 }

@@ -4,8 +4,8 @@
 版本、许可证、来源路径变量与修改状态，并说明 `NOTICES.Z` 的覆盖范围与已知例外。
 
 - 生成日期：2026-12-05
-- 适用基线：公开版本 1.1.5 的单一根提交。发布后的公开仓库：
-  <https://github.com/lionelsy/d3200-bridge>；首次公开发布将打 tag `v1.1.5`
+- 适用基线：当前源码 `1.2.0+12`（尚未发布或打 tag），公开历史为单一根提交；首个
+  公开版本记为 `1.1.5`。公开仓库：<https://github.com/lionelsy/d3200-bridge>
   （以实际发布 tag 为准）；Flutter 3.50.0 / Dart 3.14.0
 - 许可状态：已定稿。根 `LICENSE` 是 MIT 全文加适用范围说明，自有代码
   Copyright (c) 2026 Lionelsy；`soundcore-manager/` 上游代码为 MIT（Copyright (c)
@@ -25,9 +25,9 @@
 | `PUB_CACHE` | `${PUB_CACHE:-$HOME/.pub-cache}` | pub.dev 包缓存根目录 |
 | `OPUS_COPYING` | libopus 1.4 的 `COPYING` 文本；本仓库副本见 `LICENSES/libopus-COPYING.txt` | 已收录为 `LICENSES/libopus-COPYING.txt` |
 
-依赖版本以 `soundcore-manager/pubspec.lock` 为准。完整 114 项依赖索引见
-`LICENSES/pub-dependencies.tsv`（17 个直接依赖 + 97 个传递依赖，114 个唯一包名；
-文件共 116 行 = 1 行注释 + 1 行表头 + 114 行数据）；该 TSV 逐项给出组件、版本、
+依赖版本以 `soundcore-manager/pubspec.lock` 为准。完整 113 项依赖索引见
+`LICENSES/pub-dependencies.tsv`（16 个直接依赖 + 97 个传递依赖，113 个唯一包名；
+文件共 115 行 = 1 行注释 + 1 行表头 + 113 行数据）；该 TSV 逐项给出组件、版本、
 直接/传递、许可证、来源、义务与备注。
 
 ## 2. 组件总表
@@ -42,7 +42,7 @@
 | libopus | 1.4 | BSD-3-Clause | Xiph.Org；经 flutter_opus 静态链接 | 否 | 完整 `COPYING`（含专利声明）见 `LICENSES/libopus-COPYING.txt` |
 | Flutter SDK / Dart SDK | Flutter 3.50.0 / Dart 3.14.0 | BSD-3-Clause | `$FLUTTER_ROOT/LICENSE` | 否 | 见 `LICENSES/Flutter-SDK-LICENSE.txt`；`NOTICES.Z` 另有引擎聚合声明 |
 | Material Icons（Google） | Flutter SDK 3.50.0 内置字体 | CC BY 4.0 | `$FLUTTER_ROOT/bin/cache/artifacts/material_fonts/MaterialIcons_LICENSE.txt` | 否 | 见 `LICENSES/MaterialIcons-LICENSE.txt` 与 `LICENSES/MaterialIcons-ATTRIBUTION.txt`；署名与许可链接见 `NOTICE` |
-| Dart / Flutter pub 依赖（其余） | 按 `pubspec.lock` | BSD-3-Clause / MIT / Apache-2.0 / MPL-2.0 等 | pub.dev（逐项见 TSV） | 否 | 114 项完整索引见 `LICENSES/pub-dependencies.tsv` |
+| Dart / Flutter pub 依赖（其余） | 按 `pubspec.lock` | BSD-3-Clause / MIT / Apache-2.0 / MPL-2.0 等 | pub.dev（逐项见 TSV） | 否 | 113 项完整索引见 `LICENSES/pub-dependencies.tsv` |
 | Anker / soundcore 产品图、App 图标、驱动图标、BlackHole 素材与 Apple 截图 | — | 第三方版权/商标 | 上游导入 / 上游 BlackHole 素材 | 否 | 保留并注明权利；不在本项目的 MIT 或 GPL-3.0-only 授权范围内；见第 8 节 |
 
 ## 3. soundcore-manager（Flutter App）
@@ -101,12 +101,11 @@
 
 ### 5.1 直接依赖
 
-以下 17 个直接依赖均有明确许可证；完整行（含版本、来源、义务与备注）见
+以下 16 个直接依赖均有明确许可证；完整行（含版本、来源、义务与备注）见
 `LICENSES/pub-dependencies.tsv`。
 
 | 包 | 版本 | 许可证 |
 |---|---|---|
-| cupertino_icons | 1.0.9 | MIT |
 | file_selector | 1.1.0 | BSD-3-Clause |
 | flutter | 0.0.0（SDK） | BSD-3-Clause（Flutter SDK） |
 | flutter_blue_plus | 2.3.10 | FlutterBluePlus License 1.5（自定义、非 OSI） |
@@ -131,19 +130,19 @@ BSD-3 条款（该序言声明自身不构成约束性条款）。
 
 ### 5.2 传递依赖与许可族
 
-`LICENSES/pub-dependencies.tsv` 的 114 个唯一包名按许可证族统计：
+`LICENSES/pub-dependencies.tsv` 的 113 个唯一包名按许可证族统计：
 
 | 许可证族 | 数量 |
 |---|---|
 | BSD-3-Clause | 79 |
-| MIT | 21 |
+| MIT | 20 |
 | FlutterBluePlus License 1.5 | 6 |
 | Apache-2.0 | 4 |
 | MPL-2.0（bluez / dbus，Linux 专用） | 2 |
 | BSD-3-Clause + Apache-2.0（file_selector_android 的 aFileChooser） | 1 |
 | 聚合许可（引擎第三方声明） | 1 |
 
-- **无 unknown / 空 license 行**：114 行全部有明确许可证值。以下多许可或例外行单独
+- **无 unknown / 空 license 行**：113 行全部有明确许可证值。以下多许可或例外行单独
   说明：
   - `file_selector_android`：BSD-3-Clause + Apache-2.0（内嵌 aFileChooser）；Android
     专用，不随 macOS 产物分发。
@@ -164,7 +163,7 @@ BSD-3 条款（该序言声明自身不构成约束性条款）。
 ### 5.3 NOTICES.Z 的覆盖与例外
 
 Flutter 构建在 App bundle 的 `flutter_assets` 下生成 `NOTICES.Z`，解压后是编译进 App
-的 Dart/Flutter 包许可汇总。对 `NOTICES.Z` 的解压文本逐名核对：114 个依赖中 109 个有
+的 Dart/Flutter 包许可汇总。对 `NOTICES.Z` 的解压文本逐名核对：113 个依赖中 108 个有
 独立包名行；以下 5 个没有独立包名行，但内容以其他方式覆盖：
 
 | 包 | NOTICES.Z 中的覆盖方式 |
@@ -267,10 +266,10 @@ python3 -I - <<'PY'
 import csv, io
 lines = [l for l in open('LICENSES/pub-dependencies.tsv', encoding='utf-8-sig').read().splitlines() if not l.startswith('#')]
 rows = list(csv.DictReader(io.StringIO('\n'.join(lines)), delimiter='\t'))
-assert len(rows) == 114, len(rows)
-assert len({r['name'] for r in rows}) == 114
+assert len(rows) == 113, len(rows)
+assert len({r['name'] for r in rows}) == 113
 assert all(r['license'].strip() for r in rows)
-print('OK: 114 unique dependencies, all with explicit license')
+print('OK: 113 unique dependencies, all with explicit license')
 PY
 ```
 

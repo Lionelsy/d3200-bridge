@@ -30,8 +30,10 @@ Corresponding source and build scripts:
   - packaging/build-driver.sh;
   - packaging/driver-scripts/preinstall and postinstall.
 
-The source will be published at https://github.com/lionelsy/d3200-bridge (first
-public release tag v1.1.5). The first release is source-only. When distributing a compiled
+The source will be published at https://github.com/lionelsy/d3200-bridge (see
+the actual release tag, if any; the first public version is recorded as 1.1.5,
+and the current source version 1.2.0+12 is not yet released or tagged). The
+first release is source-only. When distributing a compiled
 driver, provide the corresponding source above in the same channel, or a
 written offer permitted by GPLv3 §6, and point the release notes at a fixed
 tag. A driver bundle must ship both the GPL text

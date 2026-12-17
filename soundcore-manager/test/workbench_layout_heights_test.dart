@@ -1,5 +1,6 @@
 import 'package:anker_recorder/theme/app_tokens.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Phase 1 only pins the layout constants; the real row/hero widgets arrive in
 /// phase 2. Keeping these numbers in one place prevents the list pane and the
@@ -70,5 +71,53 @@ void main() {
     expect(AppLayout.gaugeThickness, 3);
     // The library header's state dot is a 6 pt mark inside this hit target.
     expect(AppLayout.statusDotBox, 20);
+  });
+
+  test('dialog field and template-chip measurements', () {
+    expect(AppLayout.tokenChipMinHeight, 24);
+    expect(AppLayout.fieldPaddingV, AppSpacing.sm);
+    expect(AppLayout.fieldPaddingV, 8);
+    expect(AppLayout.fieldPaddingH, AppSpacing.md);
+    expect(AppLayout.fieldPaddingH, 12);
+    expect(AppLayout.fieldCaptionGap, AppSpacing.xs);
+    expect(AppLayout.fieldCaptionGap, 4);
+  });
+
+  test('detail, library, workbench, shell and sheet measurements', () {
+    expect(AppLayout.detailHeaderBottomGap, 6);
+    expect(AppLayout.tabBarHeight, 36);
+    expect(AppLayout.searchFieldMinHeight, 34);
+    expect(AppLayout.searchFieldVerticalPadding, 6);
+    expect(AppLayout.selectionBadgeMinWidth, 16);
+    expect(AppLayout.navItemMinHeight, 36);
+    // The existing nav item token keeps its historical 32 pt value.
+    expect(AppLayout.navItemHeight, 32);
+    expect(AppLayout.listPaneMinWidth, 300);
+    expect(AppLayout.listPaneMaxWidth, 440);
+    expect(AppLayout.listPaneHandleWidth, 8);
+    expect(AppLayout.activeRecordingBarVerticalPadding, 6);
+    expect(AppLayout.resultScrollMaxHeight, 160);
+    expect(AppLayout.dialogContentMaxHeightFactor, 0.4);
+  });
+
+  test('spacing and radius whitelists stay unchanged', () {
+    expect(
+      [
+        AppSpacing.xxs,
+        AppSpacing.xs,
+        AppSpacing.sm,
+        AppSpacing.md,
+        AppSpacing.lg,
+        AppSpacing.xl,
+        AppSpacing.xxl,
+      ],
+      [2, 4, 8, 12, 16, 24, 32],
+    );
+    expect(AppRadius.chip, 4);
+    expect(AppRadius.control, 6);
+    expect(AppRadius.panel, 10);
+    expect(AppRadius.popover, 12);
+    expect(AppRadius.pill, 999);
+    expect(AppRadius.pillBorder, const BorderRadius.all(Radius.circular(999)));
   });
 }

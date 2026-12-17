@@ -1,4 +1,4 @@
-// R11: shell-level presentation — activity bar states, Home header truth and
+// Shell-level presentation — activity bar states, Home header truth and
 // shared banner accessibility.
 //
 // The shell consumes controller getters plus the shared presentation helpers;
@@ -6,7 +6,6 @@
 
 import 'dart:async';
 
-import 'package:anker_recorder/platform/library_search_focus.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
@@ -21,9 +20,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:provider/provider.dart';
+import 'support/settings_surface_isolation.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(installSettingsSurfaceIsolation);
+  tearDown(clearSettingsSurfaceIsolation);
 
   Future<void> pumpShell(
     WidgetTester tester,
@@ -463,7 +465,7 @@ void main() {
   testWidgets('the shell stays overflow-free at 720x560 with 2.0x text', (
     tester,
   ) async {
-    // A2 only claims "no overflow" at 2x: compactStorage intentionally turns
+    // This shell test only claims "no overflow" at 2x: compactStorage turns
     // off when textScaler(13) > 18, so the four-row density claim belongs to
     // 1x only.
     final empty = controller();
@@ -618,27 +620,6 @@ void main() {
     );
   });
 
-  testWidgets('⌘F returns from Settings to the Home search field', (
-    tester,
-  ) async {
-    final c = controller();
-    await pumpShell(tester, c);
-    await tester.tap(find.byKey(const ValueKey('nav-settings')));
-    await tester.pumpAndSettle();
-    expect(find.text('偏好设置'), findsOneWidget);
-
-    LibrarySearchFocus.request();
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(const ValueKey('workbench-header')), findsOneWidget);
-    final field = find.byKey(const ValueKey('local-recording-search'));
-    final editable = find.descendant(
-      of: field,
-      matching: find.byType(EditableText),
-    );
-    expect(tester.widget<EditableText>(editable).focusNode.hasFocus, isTrue);
-  });
-
   testWidgets(
     'the settings tab exposes the retention switch and transfer state',
     (tester) async {
@@ -651,7 +632,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('录音保留'), findsOneWidget);
       expect(find.text('用完删除设备录音'), findsOneWidget);
-      // B12: the subtitle must describe the existing delete scope precisely.
+      // The subtitle must describe the existing delete scope precisely.
       for (final phrase in const [
         '仅当本 App 开始并正常结束',
         'Mac 本地副本完整校验通过',
@@ -668,9 +649,8 @@ void main() {
       expect(find.text('正在传输设备端未导出录音…'), findsOneWidget);
       expect(find.text('录音声场'), findsOneWidget);
 
-      final retention = find.byKey(
-        const ValueKey('settings-device-retention-group'),
-      );
+      // 「录音保留」组内现在有两行开关，必须按行 key 取「用完删除设备录音」。
+      final retention = find.byKey(const ValueKey('settings-auto-delete'));
       final toggle = tester.widget<Switch>(
         find.descendant(of: retention, matching: find.byType(Switch)),
       );

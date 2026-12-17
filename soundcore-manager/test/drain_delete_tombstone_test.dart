@@ -1,7 +1,7 @@
-// R4 gate: the pre-start delete drain must tombstone a queued `1A/10` when the
+// Gate: the pre-start delete drain must tombstone a queued `1A/10` when the
 // device reports the candidate's file id for a take (1A06) while the start
 // still owns the drain window. A candidate that is *not* reused must still be
-// written before `0x18/82 01`, exactly as the A5 drain always did.
+// written before `0x18/82 01`, as the pre-start drain always did.
 //
 // Two levels, both offline and deterministic:
 //
@@ -26,6 +26,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/ble/realtime_stream.dart';
 import 'package:anker_recorder/ble/wire_arbiter.dart';
@@ -92,7 +93,7 @@ void main() {
       final candidate = Object();
       final pending = <int, Object>{7: candidate};
       final first = arbiter.write(const [0x99], wireClass: WireClass.streaming);
-      // No `stillValid`: this is exactly the drain before the R4 fix.
+      // No `stillValid`: this is exactly the drain before the fix.
       final delete = arbiter.write(DeviceCommands.deleteFile(7));
       await Future<void>.delayed(Duration.zero);
       expect(arbiter.pendingCount, 2);
@@ -207,7 +208,7 @@ void main() {
         // A full first page (10 entries) plus a second page (2 entries) makes
         // the drain's inventory need a second 1B/0E request. That write is held
         // in the fake, so the arbiter stays busy while the drain enqueues its
-        // 1A/10 — the queued window the R4 guard has to cover.
+        // 1A/10 — the queued window the guard has to cover.
         ble.deviceFiles[id] = 3 * OfflineFileEntry.listUnitsPerFrame;
         for (var i = 0; i < 11; i++) {
           ble.deviceFiles[_newFileId()] =
@@ -432,7 +433,7 @@ int _newFileId() {
 /// App start → live state → App stop → status 0 → inventory → `done`.
 ///
 /// Copied from `auto_delete_pending_test.dart`: the candidate only exists when
-/// every R1a precondition holds, so the take is seeded through the controller's
+/// every auto-delete precondition holds, so the take is seeded through the controller's
 /// documented seam instead of a socket.
 Future<void> _seedCandidate(
   RecorderController c,
@@ -506,6 +507,7 @@ void _emitDone(RecorderController c, int fileId, String path, int takeToken) {
 RecorderController _controller(_DrainGateBle ble) {
   final controller = RecorderController(
     loadPersistedState: false,
+    opusSampleProbe: (_) async => OpusSampleVerdict.ok,
     ble: ble,
     deviceStartProbeTimeout: const Duration(milliseconds: 40),
     deviceDeleteFlushDelay: const Duration(milliseconds: 20),

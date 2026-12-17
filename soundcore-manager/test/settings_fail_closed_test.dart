@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:anker_recorder/state/app_settings_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// R9 settings design: when the file cannot be parsed or read, its bytes are
+/// Settings design: when the file cannot be parsed or read, its bytes are
 /// copied to this sibling path (best effort) so the failure stays diagnosable.
 const String _corruptBackupSuffix = '.corrupt.bak';
 
@@ -77,7 +77,7 @@ void main() {
     });
 
     test('the notice flag is fail-closed in the opposite direction', () {
-      // B12: hiding a disclosure is not destructive, so a missing/legacy value
+      // Hiding a disclosure is not destructive, so a missing/legacy value
       // must keep the notice eligible rather than assume it was seen.
       expect(AppSettings.fromJson(const {}).autoDeleteNoticeSeen, isFalse);
       expect(
@@ -392,7 +392,7 @@ void main() {
     });
 
     test('sanitizing legacy keys preserves a dismissed notice', () async {
-      // B12 migration: dropping unknown STT keys must not drop the new
+      // Migration: dropping unknown STT keys must not drop the new
       // disclosure flag, otherwise the notice would reappear after an upgrade.
       await file.writeAsString(
         jsonEncode(const {

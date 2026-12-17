@@ -15,7 +15,10 @@ enum BridgeState { starting, ready, failed }
 /// (`pcm2blackhole ready:` → engine, `[Bridge] connected to` → TCP,
 /// `[Bridge] monitor listening on` → readback), so treating any single line as
 /// "the bridge is fine" is exactly the failure mode this model removes.
-enum BridgeAxisState { unknown, up, degraded, down }
+/// [idle] is the readback monitor's intentional sleep after a fully proven
+/// stream has been quiet: it is not a failure, and the helper keeps the
+/// engine and TCP link alive while it sleeps.
+enum BridgeAxisState { unknown, up, degraded, down, idle }
 
 /// The concrete failure behind [BridgeState.failed].
 ///
@@ -175,13 +178,20 @@ class BridgeHealth {
   bool get isFailed => state == BridgeState.failed;
   bool get isDegraded => state == BridgeState.ready && degraded;
 
-  /// True only when engine, TCP and readback all reported up. This is the one
-  /// flag a surface may treat as 「正常」.
+  /// True when engine and TCP are up and readback is up or intentionally
+  /// asleep. This is the one flag a surface may treat as healthy; a bare
+  /// 「正常」 label is still reserved for all three axes being up.
   bool get endToEndReady =>
       state == BridgeState.ready &&
       engineAxis == BridgeAxisState.up &&
       tcpAxis == BridgeAxisState.up &&
-      readbackAxis == BridgeAxisState.up;
+      (readbackAxis == BridgeAxisState.up ||
+          readbackAxis == BridgeAxisState.idle);
+
+  /// True when a fully proven bridge's readback monitor is intentionally
+  /// sleeping while the stream is idle.
+  bool get readbackIdle =>
+      state == BridgeState.ready && readbackAxis == BridgeAxisState.idle;
 
   /// The microphone-permission degraded state survives every later ready line
   /// from the same helper process (a new process re-prompts TCC).
@@ -214,8 +224,9 @@ class BridgeHealth {
 
   /// Short label for the 「桥接状态」 row.
   ///
-  /// Only [endToEndReady] is 「正常」. A two-of-three state keeps its cause
-  /// visible as 「未就绪」/「正常（受限）」 instead of pretending to be fine.
+  /// Only an idle readback gets 「正常（空闲）」; a bare 「正常」 is reserved for
+  /// all three axes up. Other partial states keep their cause visible as
+  /// 「未就绪」/「正常（受限）」 instead of pretending to be fine.
   String get label {
     switch (state) {
       case BridgeState.starting:
@@ -223,6 +234,7 @@ class BridgeHealth {
       case BridgeState.failed:
         return '异常';
       case BridgeState.ready:
+        if (readbackIdle) return '正常（空闲）';
         if (endToEndReady) return '正常';
         if (engineAxis == BridgeAxisState.up &&
             tcpAxis == BridgeAxisState.up &&
@@ -295,6 +307,7 @@ String _axisLabel(BridgeAxisState axis) => switch (axis) {
   BridgeAxisState.up => '正常',
   BridgeAxisState.degraded => '受限',
   BridgeAxisState.down => '未就绪',
+  BridgeAxisState.idle => '空闲',
 };
 
 /// One stderr line → health, or null when the line says nothing about health.
@@ -579,6 +592,28 @@ BridgeHealth nextBridgeHealth(BridgeHealth current, String line) {
     );
   }
 
+  // The monitor only sleeps after the helper already proved a live stream;
+  // a sleeping line cannot invent an armed readback. Unknown, degraded, down,
+  // permission-restricted, failed and starting states keep their current
+  // truth (fail-closed).
+  if (text.startsWith('[Bridge] monitor sleeping')) {
+    if (current.state == BridgeState.ready &&
+        current.engineAxis == BridgeAxisState.up &&
+        current.tcpAxis == BridgeAxisState.up &&
+        (current.readbackAxis == BridgeAxisState.up ||
+            current.readbackAxis == BridgeAxisState.idle) &&
+        current.readbackCause == ReadbackCause.none) {
+      return BridgeHealth.ready(
+        detail: '回读检测空闲休眠',
+        engineAxis: current.engineAxis,
+        tcpAxis: current.tcpAxis,
+        readbackAxis: BridgeAxisState.idle,
+        failureKind: current.failureKind,
+      );
+    }
+    return current;
+  }
+
   final next = bridgeHealthFromLogLine(text);
   if (next == null) return current;
 
@@ -592,9 +627,20 @@ BridgeHealth nextBridgeHealth(BridgeHealth current, String line) {
 
   // TCC permission is sticky for the process lifetime. Nothing the same
   // helper says afterwards can re-arm the watchdog; only the app-side spawn
-  // boundary above clears it.
+  // boundary above clears it. Later ready lines still prove the engine and
+  // TCP axes, so those are merged instead of freezing the old projection.
   if (current.isReady && current.permissionSticky && next.isReady) {
-    return current;
+    return BridgeHealth.ready(
+      detail: current.detail,
+      reason: current.reason,
+      nextStep: current.nextStep,
+      degraded: true,
+      engineAxis: _mergeAxis(next.engineAxis, current.engineAxis),
+      tcpAxis: _mergeAxis(next.tcpAxis, current.tcpAxis),
+      readbackAxis: BridgeAxisState.degraded,
+      readbackCause: ReadbackCause.permission,
+      failureKind: current.failureKind,
+    );
   }
 
   if (next.isFailed) {

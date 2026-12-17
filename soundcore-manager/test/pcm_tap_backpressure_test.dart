@@ -1,4 +1,4 @@
-// A 项背压：PcmTap 慢客户端淘汰（SO_NWRITE 水位 + 连击计数）。
+// PcmTap 慢客户端淘汰（SO_NWRITE 水位 + 连击计数）。
 //
 // 生产参数是 1 Hz 轮询 / 128 KB 水位 / 连续 10 采样淘汰。测试不赌真实
 // 时钟：`slowClientProbeInterval` 注入 5–10 ms 的假节拍（生产代码约定的
@@ -30,7 +30,7 @@ void main() {
     });
 
     test('生产阈值保持在记录在案的保守值（128 KB × 10 连击）', () {
-      // 阈值改动必须是有意识的真机校准（deferred_test 头部记录在案），
+      // 阈值改动必须是有意识的真机校准（依据见 pcm_tap_deferred_test.dart 文件头），
       // 这里锁定默认值，防悄悄调整。
       expect(PcmTap.slowClientHighWaterMarkBytes, 128 * 1024);
       expect(PcmTap.slowClientStrikeLimit, 10);
@@ -120,7 +120,7 @@ void main() {
         expect(
           logs.join('\n'),
           contains('evicting slow client'),
-          reason: '淘汰必须留痕（坑 11：Release 也要能从日志解释客户端为何消失）',
+          reason: '淘汰必须留痕：Release 也要能从日志解释客户端为何消失',
         );
         expect(
           logs.join('\n'),
@@ -311,9 +311,9 @@ void main() {
       // 先证明轮询确实在跑（否则后面的停表断言是空的）。
       await _waitFor(() => polls > 3, const Duration(seconds: 3));
 
-      // 对端强制关闭（helper 进程死亡 → 内核 RST/FIN 语义）。服务端从不
-      // read，死连接的发现靠 write() 的 done 错误（pcm_tap.dart 注释记录
-      // 的机制）；等待期间持续广播——正是生产里发现死 helper 的方式。
+      // 对端强制关闭（helper 进程死亡 → 内核 RST/FIN 语义）。服务端现在
+      // drain 读流、EOF 即可回收；这里继续用持续广播验证「对端销毁 → 回收」
+      // 在生产里仍是发现死 helper 的路径，且回收仍走唯一一条 _dropClient。
       client.destroy();
       var cleanupSeq = 0;
       final dropped = await _waitFor(

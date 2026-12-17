@@ -18,6 +18,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:anker_recorder/platform/audio_input_service.dart';
 import 'package:anker_recorder/platform/login_item_service.dart';
 import 'package:anker_recorder/platform/window_preferences_service.dart';
 import 'package:anker_recorder/state/app_settings_store.dart';
@@ -46,6 +47,7 @@ void main() {
   });
 
   setUp(() async {
+    AudioInputService.debugResetInstanceState();
     await AppSettingsStore.debugDrainPendingWrites();
     AppSettingsStore.debugFileOverride = _settingsFile;
     await _settingsFile.parent.create(recursive: true);
@@ -117,6 +119,38 @@ void main() {
         expect(apply.hideOnClose, isFalse);
       },
     );
+
+    test('persisted autoGenerateWav is adopted', () async {
+      await AppSettingsStore.save(
+        const AppSettings(autoGenerateWav: true),
+        strict: true,
+      );
+      final c = _controller(
+        loadPersistedState: true,
+        windowPreferencesService: _FakeWindowPreferencesService(),
+      );
+      addTearDown(c.dispose);
+
+      await _until(() => c.settingsReady, reason: 'settings load');
+
+      expect(c.autoGenerateWav, isTrue);
+    });
+
+    test('setAutoGenerateWav persists the opt-in', () async {
+      final c = _controller();
+      addTearDown(c.dispose);
+
+      expect(c.autoGenerateWav, isFalse);
+      c.setAutoGenerateWav(true);
+      expect(c.autoGenerateWav, isTrue);
+
+      // The setter is fire-and-forget; let `_persistSettings` reach the store
+      // before draining the queued write.
+      await pumpEventQueue();
+      await AppSettingsStore.debugDrainPendingWrites();
+
+      expect((await AppSettingsStore.load()).autoGenerateWav, isTrue);
+    });
 
     test(
       'a missing settings file applies the safe defaults to native',
@@ -646,6 +680,123 @@ void main() {
       reason: 'macOS 12 must never load the macOS 13-only class',
     );
   });
+
+  // ── preference-key persistence and the default-input seed ────────────
+
+  group('preference keys survive controller saves', () {
+    const seededPreferences = AppSettings(
+      systemNotificationsEnabled: false,
+      notifyRecordingDisconnected: false,
+      notifyLowBattery: false,
+      notifyBridgeUnhealthy: false,
+      notifyTranscriptionDone: false,
+      notifyInputGuardPaused: false,
+      alertSoundEnabled: false,
+      autoRestoreDefaultInput: true,
+      monitorSleepWhenIdle: true,
+      autoJoinSoftAp: true,
+      listPaneWidth: 321.5,
+      silentStart: false,
+    );
+
+    void expectPreferences(AppSettings loaded) {
+      expect(loaded.systemNotificationsEnabled, isFalse);
+      expect(loaded.notifyRecordingDisconnected, isFalse);
+      expect(loaded.notifyLowBattery, isFalse);
+      expect(loaded.notifyBridgeUnhealthy, isFalse);
+      expect(loaded.notifyTranscriptionDone, isFalse);
+      expect(loaded.notifyInputGuardPaused, isFalse);
+      expect(loaded.alertSoundEnabled, isFalse);
+      expect(loaded.autoRestoreDefaultInput, isTrue);
+      expect(loaded.monitorSleepWhenIdle, isTrue);
+      expect(loaded.autoJoinSoftAp, isTrue);
+      expect(loaded.listPaneWidth, 321.5);
+    }
+
+    test('saving one controller preference keeps all eleven keys', () async {
+      await AppSettingsStore.save(seededPreferences);
+      final fakeAudio = _FakeAudioInputService();
+      final c = _controller(
+        loadPersistedState: true,
+        audioInputService: fakeAudio,
+      );
+      addTearDown(c.dispose);
+      await _until(() => c.settingsReady, reason: 'settings load');
+
+      expect(fakeAudio.seedAutoRestoreCalls, 1);
+      expect(fakeAudio.autoRestoreValue, isTrue);
+
+      final result = await c.setSilentStart(true);
+      expect(result.ok, isTrue);
+      await AppSettingsStore.debugDrainPendingWrites();
+
+      final loaded = await AppSettingsStore.load();
+      expect(loaded.silentStart, isTrue);
+      expectPreferences(loaded);
+    });
+
+    test('legacy pending-delete writeback keeps all eleven keys and seeds',
+        () async {
+      await AppSettingsStore.save(
+        seededPreferences.copyWith(pendingDeviceDeletes: const [424242]),
+      );
+      final fakeAudio = _FakeAudioInputService();
+      final c = _controller(
+        loadPersistedState: true,
+        audioInputService: fakeAudio,
+      );
+      addTearDown(c.dispose);
+      await _until(() => c.settingsReady, reason: 'settings load');
+      expect(fakeAudio.seedAutoRestoreCalls, 1);
+      expect(fakeAudio.autoRestoreValue, isTrue);
+      await AppSettingsStore.debugDrainPendingWrites();
+
+      final loaded = await AppSettingsStore.load();
+      expect(loaded.pendingDeviceDeletes, isEmpty);
+      expectPreferences(loaded);
+    });
+
+    test('source: persist routes through update() and copyWith()', () {
+      final body = _stripComments(
+        _methodBody(_controllerSource(), '_persistSettings'),
+      );
+      expect(body, contains('AppSettingsStore.update('));
+      expect(body, contains('copyWith('));
+    });
+
+    test('source: persist never snapshots the whole settings object', () {
+      final body = _stripComments(
+        _methodBody(_controllerSource(), '_persistSettings'),
+      );
+      expect(body, isNot(contains('AppSettingsStore.save(')));
+    });
+
+    test('source: load seeds the default-input switch before first persist',
+        () {
+      final body = _stripComments(
+        _methodBody(_controllerSource(), '_loadPersistedSettings'),
+      );
+      final seed = RegExp(
+        r'seedAutoRestoreDefaultInput\s*\(\s*s\.autoRestoreDefaultInput\s*\)',
+      ).firstMatch(body);
+      expect(
+        seed,
+        isNotNull,
+        reason: 'load adopts the persisted auto-restore default',
+      );
+      final persist = RegExp(r'_persistSettings\s*\(').firstMatch(body);
+      expect(
+        persist,
+        isNotNull,
+        reason: 'legacy pending-delete writeback still saves',
+      );
+      expect(
+        seed!.start,
+        lessThan(persist!.start),
+        reason: 'the seed must run before the first settings write',
+      );
+    });
+  });
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────
@@ -654,6 +805,7 @@ RecorderController _controller({
   bool loadPersistedState = false,
   LoginItemService? loginItemService,
   WindowPreferencesService? windowPreferencesService,
+  AudioInputService? audioInputService,
 }) {
   return RecorderController(
     loadPersistedState: loadPersistedState,
@@ -664,11 +816,90 @@ RecorderController _controller({
     loginItemService: loginItemService,
     windowPreferencesService:
         windowPreferencesService ?? _FakeWindowPreferencesService(),
+    audioInputService: audioInputService,
     deviceStartProbeTimeout: const Duration(milliseconds: 30),
     fileListQuietWindow: const Duration(milliseconds: 10),
     fileListPageTimeout: const Duration(milliseconds: 100),
     fileListRunTimeout: const Duration(milliseconds: 200),
   );
+}
+
+String _controllerSource() =>
+    File('lib/state/recorder_controller.dart').readAsStringSync();
+
+/// Removes Dart line/block comments so source assertions ignore prose.
+String _stripComments(String source) {
+  final out = StringBuffer();
+  var i = 0;
+  while (i < source.length) {
+    final ch = source[i];
+    final next = i + 1 < source.length ? source[i + 1] : '';
+    if (ch == '/' && next == '/') {
+      while (i < source.length && source[i] != '\n') {
+        i++;
+      }
+      continue;
+    }
+    if (ch == '/' && next == '*') {
+      final end = source.indexOf('*/', i + 2);
+      i = end < 0 ? source.length : end + 2;
+      out.write(' ');
+      continue;
+    }
+    out.write(ch);
+    i++;
+  }
+  return out.toString();
+}
+
+/// Extracts one async method body with brace matching that skips comments and
+/// plain string literals.
+String _methodBody(String source, String name) {
+  final signature = source.indexOf('Future<void> $name(');
+  if (signature < 0) fail('missing method $name');
+  final asyncStart = source.indexOf('async {', signature);
+  if (asyncStart < 0) fail('missing async body for $name');
+  final open = source.indexOf('{', asyncStart);
+  var depth = 0;
+  var i = open;
+  while (i < source.length) {
+    final ch = source[i];
+    final next = i + 1 < source.length ? source[i + 1] : '';
+    if (ch == '/' && next == '/') {
+      final end = source.indexOf('\n', i + 2);
+      i = end < 0 ? source.length : end + 1;
+      continue;
+    }
+    if (ch == '/' && next == '*') {
+      final end = source.indexOf('*/', i + 2);
+      i = end < 0 ? source.length : end + 2;
+      continue;
+    }
+    if (ch == "'" || ch == '"') {
+      final quote = ch;
+      i++;
+      while (i < source.length) {
+        if (source[i] == '\\') {
+          i += 2;
+          continue;
+        }
+        if (source[i] == quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch == '{') {
+      depth++;
+    } else if (ch == '}') {
+      depth--;
+      if (depth == 0) return source.substring(open, i + 1);
+    }
+    i++;
+  }
+  fail('unterminated method body for $name');
 }
 
 Future<void> _deleteSettingsArtifacts() async {
@@ -766,4 +997,47 @@ class _FakeLoginItemService implements LoginItemService {
     calls.add('openSettings');
     return openResult;
   }
+}
+
+class _FakeAudioInputService implements AudioInputService {
+  AudioInputStatus refreshResult = const AudioInputStatus.unknown();
+  bool setDefaultResult = false;
+  bool openSettingsResult = true;
+  bool autoRestoreValue = false;
+  int seedAutoRestoreCalls = 0;
+
+  @override
+  void start(void Function(AudioInputStatus) onChange) {}
+
+  @override
+  void stop() {}
+
+  @override
+  Future<AudioInputStatus> refresh() async => refreshResult;
+
+  @override
+  Future<bool> setDefault() async => setDefaultResult;
+
+  @override
+  Future<bool> openSettings() async => openSettingsResult;
+
+  @override
+  bool get autoRestoreDefaultInput => autoRestoreValue;
+
+  @override
+  Future<bool> ensureAutoRestoreLoaded() async => autoRestoreValue;
+
+  @override
+  Future<void> setAutoRestoreDefaultInput(bool value) async {
+    autoRestoreValue = value;
+  }
+
+  @override
+  void seedAutoRestoreDefaultInput(bool value) {
+    seedAutoRestoreCalls++;
+    autoRestoreValue = value;
+  }
+
+  @override
+  void dispose() {}
 }

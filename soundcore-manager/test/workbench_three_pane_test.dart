@@ -11,11 +11,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'support/settings_surface_isolation.dart';
 
-/// W1-C: wide/medium Home is a real three-pane workbench; narrow keeps the
+/// Wide/medium Home is a real three-pane workbench; narrow keeps the
 /// single column + route push.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(installSettingsSurfaceIsolation);
+  tearDown(clearSettingsSurfaceIsolation);
 
   const newestPath = '/tmp/1783917052_newest.wav';
   const olderPath = '/tmp/1783917051_older.wav';

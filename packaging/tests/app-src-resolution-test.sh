@@ -1,6 +1,5 @@
 #!/bin/bash
-# APP_SRC resolution + --build-app exclusivity test for build-installer.sh
-# (R13 B 项).
+# APP_SRC resolution + --build-app exclusivity test for build-installer.sh.
 #
 # This test NEVER runs build-installer.sh itself (it really builds an
 # installer) and never installs anything. Instead it extracts the REAL

@@ -1,4 +1,4 @@
-// A5 保存事务（asr_settings.json × API Key 后端 × 持久 journal）的对抗测试。
+// 保存事务（asr_settings.json × API Key 后端 × 持久 journal）的对抗测试。
 //
 // 被测契约（journal 语义，**没有**旧 Key 回滚）：
 //   1. 带 Key 操作的保存先原子写入 `asr_secret_save.json`（内容只有

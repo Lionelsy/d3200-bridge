@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../protocol/firmware_compat.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
@@ -9,7 +10,21 @@ import '../widgets/scan_sheet.dart';
 import '../widgets/section_group.dart';
 import '../widgets/widgets.dart';
 
-/// Device tab (B1, visual spec §6.2).
+/// True when [error] already carries the same firmware advice the passive
+/// banner would state.
+///
+/// A failure message gets the advice appended once; showing the banner on top
+/// would repeat the same sentence. Only the matching firmware clause counts:
+/// an unrelated failure keeps the banner.
+bool _errorCarriesFirmwareAdvice(String? error, String firmwareVersion) {
+  if (error == null) return false;
+  final clause = FirmwareCompat.failureClause(firmwareVersion);
+  if (clause == null) return false;
+  final advice = clause.startsWith('；') ? clause.substring(1) : clause;
+  return error.contains(advice);
+}
+
+/// Device tab (visual spec §6.2).
 ///
 /// A flat page: fixed 「设备」 title, one 64 pt identity block (product image +
 /// name + status pill) and five [SectionGroup]s — battery / recording /
@@ -36,6 +51,14 @@ class DeviceScreen extends StatelessWidget {
         : (device?.isD3200 == true ? 'D3200' : '—');
     final title = device?.displayName ?? '已连接';
     final error = c.errorMessage;
+    // Passive firmware compatibility notice (never dismissible): it explains a
+    // suspected 0B/8B binding-key gate or a firmware newer than the verified
+    // baseline without claiming the link is broken. An error that already
+    // carries the same advice owns the sentence instead.
+    final firmwareNotice =
+        _errorCarriesFirmwareAdvice(error, c.currentFirmwareVersion)
+        ? null
+        : c.firmwareCompatibilityNotice;
     final actionMessage = c.currentDeviceActionMessage;
     final actionFailed = c.currentDeviceActionFailed;
     // The device may still hold an App-started take. Start probes first and
@@ -136,9 +159,21 @@ class DeviceScreen extends StatelessWidget {
                 ],
                 if (takeUnknown) ...[
                   const InlineBanner(
-                    message: '录音状态待确认；点『开始录音』会先检查设备是否仍在录音，或点『结束录音』收尾。',
+                    message: '录音状态待确认；点「开始录音」会先检查设备是否仍在录音，或点「结束录音」收尾。',
                     color: AppColors.amber,
                     icon: Icons.help_outline_rounded,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                ],
+                if (firmwareNotice != null) ...[
+                  InlineBanner(
+                    key: const ValueKey('device-firmware-notice'),
+                    message: firmwareNotice,
+                    // This page scrolls, so keep the whole explanation readable.
+                    maxLines: null,
+                    color: AppColors.amber,
+                    icon: Icons.info_outline_rounded,
+                    liveRegion: false,
                   ),
                   const SizedBox(height: AppSpacing.md),
                 ],
@@ -223,6 +258,7 @@ class DeviceScreen extends StatelessWidget {
                                         context: context,
                                         builder: (ctx) => AlertDialog(
                                           backgroundColor: AppColors.bgCard,
+                                          scrollable: true,
                                           title: const Text('确认解绑？'),
                                           // The four sentences the menu bar
                                           // shows for the same action
@@ -392,8 +428,10 @@ class DeviceScreen extends StatelessWidget {
                                 );
                                 // The take may have started/finalized while the
                                 // dialog was open; re-check the capability
-                                // before sending.
-                                if (ok == true && c.canResetDevice) {
+                                // before sending. A page unmounted while the
+                                // dialog stayed on the navigator must not act.
+                                if (!context.mounted || ok != true) return;
+                                if (c.canResetDevice) {
                                   await c.resetDevice();
                                 }
                               }
@@ -537,11 +575,15 @@ class _DeviceIdentity extends StatelessWidget {
           child: Row(
             children: [
               Flexible(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppType.pageTitle,
+                child: Tooltip(
+                  message: title,
+                  excludeFromSemantics: true,
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppType.pageTitle,
+                  ),
                 ),
               ),
               const SizedBox(width: AppSpacing.sm),
@@ -684,6 +726,7 @@ String _resetBlockedReason(RecorderController c) {
 /// command all reject the write. The page uses the same list for disablement,
 /// tooltips and the post-dialog SnackBar.
 String? _pairingBlockedReason(RecorderController c) {
+  if (!c.connected) return '请先连接设备';
   if (c.recording || c.recordingPaused) {
     return '录音中不能绑定或解绑，请先结束录音';
   }
@@ -727,6 +770,13 @@ class _OfflineDeviceView extends StatelessWidget {
     final error = c.errorMessage;
     final actionMessage = c.currentDeviceActionMessage;
     final actionFailed = c.currentDeviceActionFailed;
+    // The offline view has no firmware InfoRow; this passive banner (driven by
+    // the owner-scoped lastKnownInfo) is its only firmware surface. An error
+    // that already carries the same advice keeps the sentence instead.
+    final firmwareNotice =
+        _errorCarriesFirmwareAdvice(error, c.currentFirmwareVersion)
+        ? null
+        : c.firmwareCompatibilityNotice;
     final canScan = !connecting;
     final statusText = connecting
         ? '正在连接设备…'
@@ -737,6 +787,8 @@ class _OfflineDeviceView extends StatelessWidget {
         ? '正在连接…'
         : scanning
         ? '正在扫描…'
+        : c.bound
+        ? '重新连接已绑定设备'
         : '扫描并连接';
 
     return AppPageScaffold(
@@ -774,18 +826,34 @@ class _OfflineDeviceView extends StatelessWidget {
             ),
             const SizedBox(height: AppSpacing.md),
           ],
+          if (firmwareNotice != null) ...[
+            InlineBanner(
+              key: const ValueKey('device-firmware-notice'),
+              message: firmwareNotice,
+              // The list scrolls, so keep the whole explanation readable.
+              maxLines: null,
+              color: AppColors.amber,
+              icon: Icons.info_outline_rounded,
+              liveRegion: false,
+            ),
+            const SizedBox(height: AppSpacing.md),
+          ],
           if (d != null)
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Center(child: _OfflineProductImage()),
                 const SizedBox(height: AppSpacing.md),
-                Text(
-                  d.displayName,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppType.pageTitle,
+                Tooltip(
+                  message: d.displayName,
+                  excludeFromSemantics: true,
+                  child: Text(
+                    d.displayName,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppType.pageTitle,
+                  ),
                 ),
                 if (c.bound || d.isBoundAdvertised) ...[
                   const SizedBox(height: AppSpacing.md),
@@ -822,8 +890,12 @@ class _OfflineDeviceView extends StatelessWidget {
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 AccentButton(
+                  key: c.bound
+                      ? const ValueKey('device-offline-reconnect')
+                      : null,
                   label: scanLabel,
                   icon: Icons.radar_rounded,
+                  tooltip: c.bound ? '重新连接已绑定设备' : null,
                   onPressed: canScan
                       ? () => showScanDevicesSheet(context)
                       : null,
@@ -858,8 +930,12 @@ class _OfflineDeviceView extends StatelessWidget {
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 AccentButton(
-                  label: '扫描设备',
+                  key: c.bound
+                      ? const ValueKey('device-offline-reconnect')
+                      : null,
+                  label: c.bound ? '重新连接已绑定设备' : '扫描设备',
                   icon: Icons.radar_rounded,
+                  tooltip: c.bound ? '重新连接已绑定设备' : null,
                   onPressed: canScan
                       ? () => showScanDevicesSheet(context)
                       : null,

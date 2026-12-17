@@ -400,11 +400,10 @@ void main() {
 
 /// Counts scheduler-driven recounts and mirrors the stat pass synchronously.
 ///
-/// The production [RecorderController.refreshLocalStorageUsage] awaits real
-/// `File.length()` futures, which a `testWidgets` fake clock never delivers;
-/// overriding it keeps the scheduler assertions deterministic while still
-/// recording the total the recount observed ([lastStatBytes]). The real
-/// method's I/O behaviour is covered by the test above.
+/// Overriding [RecorderController.refreshLocalStorageUsage] keeps the
+/// scheduler assertions deterministic while still recording the total the
+/// recount observed ([lastStatBytes]); the real stat pass is covered by the
+/// test above and by the local-storage hot-path tests.
 class _CountingController extends RecorderController {
   _CountingController({
     required DateTime Function() clock,

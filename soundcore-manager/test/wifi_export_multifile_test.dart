@@ -582,7 +582,7 @@ Future<void> _waitForProgress(
 }
 
 /// Polls the service's done-grace entry counter instead of sleeping a fixed
-/// interval. This places the cancel after G1 (bytes verified) and before any
+/// interval. This places the cancel after bytes are verified and before any
 /// device 1A/0A can arrive, which is the window the commit contract protects.
 Future<void> _waitForGrace(
   WifiExportService service, {

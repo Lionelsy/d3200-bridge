@@ -278,7 +278,7 @@ void main() {
     expect(
       c.recordingView(ref).text,
       '实时草稿二',
-      reason: 'token 不匹配的 partial 一律丢弃（坑 28/34 同类）',
+      reason: 'token 不匹配的 partial 一律丢弃，不能串入其它 take 的草稿',
     );
 
     // 25-key 快照与状态机：partial 期间逐字段不变。

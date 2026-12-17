@@ -1,4 +1,4 @@
-// E1 preparation-phase cancellation, pinned at the controller level.
+// Preparation-phase cancellation, pinned at the controller level.
 //
 // `downloadFilesOverBle` reserves the link synchronously (`bleBatchDownloadActive`
 // true, `batchProgress` null) and only then prepares the local catalog before

@@ -1,4 +1,4 @@
-// R11: Wi-Fi export verified-state contract.
+// Wi-Fi export verified-state contract.
 //
 // The Files UI may only present `wifiExportSavedPaths` as saved; the service's
 // raw `savedPaths` is untrusted until the controller converts and byte-verifies
@@ -25,7 +25,7 @@ void main() {
   late RecorderController c;
 
   setUp(() async {
-    dir = await Directory.systemTemp.createTemp('anker-r11-wifi-');
+    dir = await Directory.systemTemp.createTemp('anker-wifi-export-');
     wifi = _FakeWifi();
     ble = _FakeBle();
     c = RecorderController(loadPersistedState: false, ble: ble, wifi: wifi);
@@ -222,7 +222,33 @@ void main() {
     expect(c.wifiExportVerified, isFalse);
   });
 
-  // R25 P1 regression: a corrupt `.opus` makes `_convertExportToWav` throw.
+  // Storage-format policy (default): a byte-complete raw `.opus` is saved as
+  // is. No conversion runs, so even undecodable bytes cannot produce the
+  // "WAV 转码失败" copy or a rejected-list entry; the raw file is the result.
+  test('默认策略下 Wi-Fi 导出不转码', () async {
+    const id = 1783917062;
+    // Same undecodable shape as the case below (`OggS` at offset 0), but this
+    // controller keeps `autoGenerateWav` at its default off.
+    final corrupt = File('${dir.path}/$id.opus');
+    await corrupt.writeAsBytes(
+      Uint8List(160)..setRange(0, 4, 'OggS'.codeUnits),
+    );
+    expect(await corrupt.length(), 160, reason: 'one 20 ms payload frame');
+    wifi.rawPaths = [corrupt.path];
+    await begin(id, 20);
+
+    final paths = await c.continueWifiExport();
+
+    expect(paths, [corrupt.path]);
+    expect(c.wifiExportSavedPaths, [corrupt.path]);
+    expect(c.wifiExportRejectedPaths, isEmpty);
+    expect(c.errorMessage, isNull);
+    expect(c.exportProgress.error, isNull);
+    expect(c.exportProgress.phase, ExportPhase.done);
+    expect(File('${dir.path}/$id.wav').existsSync(), isFalse);
+  });
+
+  // Regression: a corrupt `.opus` makes `_convertExportToWav` throw.
   // The exception (`StateError` / `Bad state`, full path, stack) is diagnosis
   // and belongs in `logAppError`; `errorMessage`, `exportProgress.error` and
   // `wifiExportRejectedPaths` may only carry a fixed reason + action and the
@@ -241,6 +267,9 @@ void main() {
       );
       expect(await corrupt.length(), 160, reason: 'one 20 ms payload frame');
       wifi.rawPaths = [corrupt.path];
+      // This case is about a conversion that really runs and fails: keep the
+      // automatic-WAV opt-in on so the default policy does not skip it.
+      c.autoGenerateWav = true;
       await begin(id, 20);
 
       // `logAppError` prints in every mode; capture that diagnostic channel.

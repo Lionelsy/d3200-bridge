@@ -308,6 +308,48 @@ void main() {
       },
     );
 
+    test('默认预留覆盖 disconnect + bridge + asr，wait 预算只吃剩余额度', () async {
+      final target = _FakeTarget(recording: true);
+      final coordinator = AppShutdownCoordinator(
+        target: target,
+        stopBridge: () async {},
+        stopAsr: () async {},
+      );
+
+      expect(
+        coordinator.reserve,
+        greaterThanOrEqualTo(
+          coordinator.disconnectCap +
+              coordinator.bridgeCap +
+              coordinator.bridgeCap,
+        ),
+        reason:
+            '停止等待必须为 disconnect、bridge、asr 三步各留出上限时间，'
+            '否则退出时 disconnect 与 asr 会被总预算挤掉',
+      );
+
+      final outcome = await coordinator.run();
+      final waitCap = target.lastWaitTimeout;
+      expect(waitCap, isNotNull, reason: '录音中退出会进入「等待状态清除」步骤');
+
+      // waitCap = min(maxStopWait, totalBudget − 已用 − reserve)。已用的只有
+      // 一个立即返回的 stop 步骤，所以预留必须原封不动地留在等待之外。
+      expect(
+        waitCap!,
+        lessThanOrEqualTo(coordinator.totalBudget - coordinator.reserve),
+        reason: '等待状态清除不得吃掉为后续步骤预留的预算',
+      );
+      expect(
+        waitCap + coordinator.reserve,
+        greaterThanOrEqualTo(
+          coordinator.totalBudget - const Duration(milliseconds: 250),
+        ),
+        reason: '除已用掉的几毫秒外，剩余预算应全部作为等待上限（不重复扣减）',
+      );
+      expect(outcome.timedOut, isEmpty);
+      expect(outcome.errors, isEmpty);
+    });
+
     test(
       'disconnect that never returns stays inside the total budget',
       () async {

@@ -21,6 +21,12 @@
 # helper parent-pid binding; stale apps are refused before anything is packed.
 # The driver bundle comes from dist/r4/D3200Mic.driver (build-driver.sh).
 set -euo pipefail
+# Every file this script creates must stay world-readable: the HAL driver is
+# loaded by coreaudiod, which does not run as the building user. A restrictive
+# umask (027/077) in the builder's shell would otherwise produce a driver or
+# app bundle that root cannot read. The chmod steps below re-assert this on the
+# staged payload before each pkgbuild.
+umask 022
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST="$ROOT/dist"
@@ -59,13 +65,109 @@ RELEASE_ENT="$ROOT/soundcore-manager/macos/Runner/Release.entitlements"
 MANIFEST="$DIST/build-manifest.txt"
 SUMS="$DIST/SHA256SUMS"
 DRIVER_ID="$DRIVER_BUNDLE_ID"
-# Version comes from the app manifest; VERSION still overrides. Never fall back
-# to a made-up number that could disagree with the app bundle.
-VERSION="${VERSION:-$(sed -n 's/^version:[[:space:]]*\([0-9][0-9A-Za-z.-]*\).*/\1/p' "$ROOT/soundcore-manager/pubspec.yaml" | head -1)}"
-if [ -z "$VERSION" ]; then
-  echo "VERSION is unset and soundcore-manager/pubspec.yaml has no parseable version" >&2
+# Parse the app manifest version ("1.2.0+12") into its short version and build
+# number. A missing, blank or malformed value must never fall back to a
+# made-up number that could disagree with the app bundle.
+parse_pubspec_version() { # <pubspec.yaml> <short-var> <build-var>
+  local pubspec="$1" short_var="$2" build_var="$3" raw short build
+  if [ ! -f "$pubspec" ]; then
+    echo "missing version manifest: $pubspec" >&2
+    return 1
+  fi
+  raw="$(sed -n 's/^version:[[:space:]]*\(.*\)$/\1/p' "$pubspec" | head -1 | tr -d '[:space:]')"
+  if ! printf '%s\n' "$raw" | grep -Eq '^[0-9][0-9A-Za-z.-]*(\+[0-9]+)?$'; then
+    echo "version manifest has no parseable version (need MAJOR.MINOR.PATCH+BUILD): '${raw}'" >&2
+    return 1
+  fi
+  case "$raw" in
+    *+*)
+      short="${raw%%+*}"
+      build="${raw#*+}"
+      ;;
+    *)
+      echo "version manifest version '$raw' has no +BUILD suffix" >&2
+      return 1
+      ;;
+  esac
+  if [ -z "$short" ] || ! printf '%s\n' "$build" | grep -Eq '^[0-9]+$'; then
+    echo "version manifest version '$raw' has an empty version or build number" >&2
+    return 1
+  fi
+  printf -v "$short_var" '%s' "$short"
+  printf -v "$build_var" '%s' "$build"
+  return 0
+}
+
+# VERSION and BUILD_NUMBER may still override for a one-off build; VERSION must
+# be the short version (no +build) and BUILD_NUMBER must be all digits.
+apply_version_overrides() {
+  VERSION="${VERSION:-$PUB_VERSION_SHORT}"
+  BUILD_NUMBER="${BUILD_NUMBER:-$PUB_BUILD_NUMBER}"
+  case "$VERSION" in
+    *+*) echo "VERSION must be the short version without +build (got: $VERSION)" >&2; return 1 ;;
+    '') echo "VERSION is empty" >&2; return 1 ;;
+  esac
+  if ! printf '%s\n' "$BUILD_NUMBER" | grep -Eq '^[0-9]+$'; then
+    echo "BUILD_NUMBER must be all digits (got: $BUILD_NUMBER)" >&2
+    return 1
+  fi
+  return 0
+}
+
+PUB_VERSION_SHORT=""
+PUB_BUILD_NUMBER=""
+if ! parse_pubspec_version "$ROOT/soundcore-manager/pubspec.yaml" PUB_VERSION_SHORT PUB_BUILD_NUMBER; then
+  echo "VERSION/BUILD_NUMBER cannot be derived from soundcore-manager/pubspec.yaml" >&2
   exit 1
 fi
+apply_version_overrides || exit 1
+
+# Write a pkgbuild component property list. pkgbuild requires a top-level array
+# of dictionaries, and BundleIsRelocatable=false is stated explicitly so the
+# result does not depend on the OS default (macOS 13.5-26 differ).
+write_component_plist() { # <out> <root-relative-bundle-path>
+  local out="$1" bundle_path="$2"
+  cat > "$out" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+  <dict>
+    <key>BundleHasStrictIdentifier</key>
+    <true/>
+    <key>BundleIsRelocatable</key>
+    <false/>
+    <key>BundleIsVersionChecked</key>
+    <true/>
+    <key>BundleOverwriteAction</key>
+    <string>upgrade</string>
+    <key>RootRelativeBundlePath</key>
+    <string>$bundle_path</string>
+  </dict>
+</array>
+</plist>
+EOF
+}
+
+# Run `strings -a` on one binary at a time and reuse the result for every
+# marker check. The key includes path, size and mtime so a changed file is
+# re-read; the cache lives in globals so it survives a single call site (not a
+# subshell).
+LOADED_STRINGS_KEY=""
+LOADED_STRINGS=""
+load_strings_once() { # <path>
+  local path="$1" key size mtime
+  [ -f "$path" ] || return 1
+  size="$(stat -f '%z' "$path" 2>/dev/null || echo 0)"
+  mtime="$(stat -f '%m' "$path" 2>/dev/null || echo 0)"
+  key="${path}|${size}|${mtime}"
+  if [ "$key" != "$LOADED_STRINGS_KEY" ]; then
+    LOADED_STRINGS="$(strings -a "$path")"
+    LOADED_STRINGS_KEY="$key"
+  fi
+  return 0
+}
+
 BUILD_APP=0
 
 # Any failure after this run invalidates the deployment fingerprint and the
@@ -316,12 +418,13 @@ require_parent_pid_binding() { # <app> [label]
     stale_app_hint
     return 1
   fi
-  if ! strings -a "$aot" | grep -F -- 'helper args parent-pid' >/dev/null; then
+  load_strings_once "$aot" || true
+  if ! printf '%s' "$LOADED_STRINGS" | grep -F -- 'helper args parent-pid' >/dev/null; then
     echo "$where: App.framework has no 'helper args parent-pid' marker (stale Dart AOT)" >&2
     stale_app_hint
     return 1
   fi
-  if ! strings -a "$aot" | grep -F -- '--parent-pid' >/dev/null; then
+  if ! printf '%s' "$LOADED_STRINGS" | grep -F -- '--parent-pid' >/dev/null; then
     echo "$where: App.framework does not pass --parent-pid to the helper" >&2
     stale_app_hint
     return 1
@@ -336,14 +439,15 @@ require_helper_parent_pid() { # <app> [label]
     echo "$where: embedded bridge not found: $helper" >&2
     return 1
   fi
-  if ! strings -a "$helper" | grep -F -- '--parent-pid' >/dev/null; then
+  load_strings_once "$helper" || true
+  if ! printf '%s' "$LOADED_STRINGS" | grep -F -- '--parent-pid' >/dev/null; then
     echo "$where: embedded bridge does not accept --parent-pid (was it rebuilt from bridge/main.swift?)" >&2
     return 1
   fi
   # App-side health maps `engine restart failed` to 异常 and only this helper
   # line can return it to 正常 without a respawn. An old helper would leave the
   # settings page stuck on 异常 after a recovered restart.
-  if ! strings -a "$helper" | grep -F -- 'engine restart succeeded' >/dev/null; then
+  if ! printf '%s' "$LOADED_STRINGS" | grep -F -- 'engine restart succeeded' >/dev/null; then
     echo "$where: embedded bridge has no 'engine restart succeeded' recovery log (rebuild with --build-app)" >&2
     return 1
   fi
@@ -351,16 +455,22 @@ require_helper_parent_pid() { # <app> [label]
   # virtual microphone name. A helper built before the rename would still
   # target the old name/plugin; refuse it instead of shipping a silent
   # "device not found".
-  if ! strings -a "$helper" | grep -F -- "$DRIVER_BUNDLE_ID" >/dev/null; then
+  if ! printf '%s' "$LOADED_STRINGS" | grep -F -- "$DRIVER_BUNDLE_ID" >/dev/null; then
     echo "$where: embedded bridge has no plug-in identifier $DRIVER_BUNDLE_ID (rebuild with --build-app)" >&2
     return 1
   fi
-  if ! strings -a "$helper" | grep -F -- "$DEVICE_NAME" >/dev/null; then
+  if ! printf '%s' "$LOADED_STRINGS" | grep -F -- "$DEVICE_NAME" >/dev/null; then
     echo "$where: embedded bridge has no device name \"$DEVICE_NAME\" (rebuild with --build-app)" >&2
     return 1
   fi
-  if strings -a "$helper" | grep -F -- 'Anker Mic' >/dev/null; then
+  if printf '%s' "$LOADED_STRINGS" | grep -F -- 'Anker Mic' >/dev/null; then
     echo "$where: embedded bridge still contains the legacy name \"Anker Mic\" (rebuild with --build-app)" >&2
+    return 1
+  fi
+  # The app appends --monitor-idle-sleep as its ninth helper argument by
+  # default. An old helper rejects the unknown option and exits at startup.
+  if ! printf '%s' "$LOADED_STRINGS" | grep -F -- '--monitor-idle-sleep' >/dev/null; then
+    echo "$where: embedded bridge does not accept --monitor-idle-sleep (old helper exits when the app appends the flag; rebuild with --build-app)" >&2
     return 1
   fi
   return 0
@@ -373,7 +483,7 @@ no_get_task_allow() { # <app> [label]
     echo "$where: cannot read entitlements (unsigned app?)" >&2
     return 1
   fi
-  if printf '%s' "$ents" | grep -qF 'com.apple.security.get-task-allow'; then
+  if printf '%s' "$ents" | grep -F 'com.apple.security.get-task-allow' >/dev/null; then
     echo "$where: entitlements still contain com.apple.security.get-task-allow (debug entitlement must never ship)" >&2
     return 1
   fi
@@ -387,11 +497,30 @@ require_app_entitlements() { # <app> [label]
   for key in \
     com.apple.security.device.audio-input \
     com.apple.security.network.server; do
-    if ! printf '%s' "$ents" | grep -qF "$key"; then
+    if ! printf '%s' "$ents" | grep -F "$key" >/dev/null; then
       echo "$where: entitlements lack $key (readback watchdog / PCM tap would break)" >&2
       return 1
     fi
   done
+  return 0
+}
+
+# The staged Release app must carry the same short version and build number as
+# the installer/driver (both come from soundcore-manager/pubspec.yaml).
+check_staged_app_version() { # <app-info-plist>
+  local app_plist="$1" plist_app_short plist_app_build
+  plist_app_short="$(plutil -extract CFBundleShortVersionString raw -o - "$app_plist" 2>/dev/null || true)"
+  if [ "$plist_app_short" != "$VERSION" ]; then
+    echo "staged app CFBundleShortVersionString is '$plist_app_short', expected '$VERSION' (release app version drift)" >&2
+    stale_app_hint
+    return 1
+  fi
+  plist_app_build="$(plutil -extract CFBundleVersion raw -o - "$app_plist" 2>/dev/null || true)"
+  if [ "$plist_app_build" != "$BUILD_NUMBER" ]; then
+    echo "staged app CFBundleVersion is '$plist_app_build', expected '$BUILD_NUMBER' (release app version drift)" >&2
+    stale_app_hint
+    return 1
+  fi
   return 0
 }
 
@@ -402,6 +531,34 @@ if ! require_parent_pid_binding "$APP_SRC" "APP_SRC"; then
 fi
 echo "    App.framework carries 'helper args parent-pid' and '--parent-pid'"
 
+# Compile both bridge slices concurrently, writing each compiler's output to
+# its own log; both wait calls run so a failure is reported with both logs and
+# lipo is only invoked when both slices succeeded.
+build_universal_bridge() {
+  local arm_log="$WORK/swiftc-arm64.log" x86_log="$WORK/swiftc-x86_64.log"
+  local pid_arm pid_x86 rc_arm=0 rc_x86=0
+  swiftc -O -swift-version 5 -target arm64-apple-macos12.0 \
+    -o "$WORK/bridge-arm64" "$BRIDGE_SRC" "$DSP_SRC" "$RESAMPLER_SRC" \
+    -framework AVFoundation -framework CoreAudio >"$arm_log" 2>&1 &
+  pid_arm=$!
+  swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 \
+    -o "$WORK/bridge-x86_64" "$BRIDGE_SRC" "$DSP_SRC" "$RESAMPLER_SRC" \
+    -framework AVFoundation -framework CoreAudio >"$x86_log" 2>&1 &
+  pid_x86=$!
+  wait "$pid_arm" || rc_arm=$?
+  wait "$pid_x86" || rc_x86=$?
+  if [ "$rc_arm" -ne 0 ] || [ "$rc_x86" -ne 0 ]; then
+    echo "swiftc failed (arm64 rc=$rc_arm, x86_64 rc=$rc_x86)" >&2
+    echo "--- $arm_log ---" >&2
+    sed -n '1,80p' "$arm_log" 2>/dev/null || true
+    echo "--- $x86_log ---" >&2
+    sed -n '1,80p' "$x86_log" 2>/dev/null || true
+    return 1
+  fi
+  lipo -create "$WORK/bridge-arm64" "$WORK/bridge-x86_64" -output "$WORK/pcm2blackhole" || return 1
+  return 0
+}
+
 echo "==> 2/5 Building universal bridge"
 BRIDGE_SRC="$ROOT/bridge/main.swift"
 DSP_SRC="$ROOT/bridge/AudioProcessor.swift"
@@ -409,13 +566,9 @@ RESAMPLER_SRC="$ROOT/bridge/DriftResampler.swift"
 rm -rf "$WORK"
 mkdir -p "$WORK" "$DIST"
 rm -f "$MANIFEST"
-swiftc -O -swift-version 5 -target arm64-apple-macos12.0 \
-  -o "$WORK/bridge-arm64" "$BRIDGE_SRC" "$DSP_SRC" "$RESAMPLER_SRC" \
-  -framework AVFoundation -framework CoreAudio
-swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 \
-  -o "$WORK/bridge-x86_64" "$BRIDGE_SRC" "$DSP_SRC" "$RESAMPLER_SRC" \
-  -framework AVFoundation -framework CoreAudio
-lipo -create "$WORK/bridge-arm64" "$WORK/bridge-x86_64" -output "$WORK/pcm2blackhole"
+if ! build_universal_bridge; then
+  exit 1
+fi
 
 echo "==> 3/5 Embedding and signing"
 rm -rf "$WORK/app" "$WORK/app-stage"
@@ -437,6 +590,9 @@ plist_app_name="$(plutil -extract CFBundleName raw -o - "$app_plist" 2>/dev/null
   echo "staged app CFBundleName is '$plist_app_name', expected '$APP_DISPLAY_NAME' (rebuild with the updated AppInfo.xcconfig)" >&2
   exit 1
 }
+if ! check_staged_app_version "$app_plist"; then
+  exit 1
+fi
 if ! require_parent_pid_binding "$APP" "staged app"; then
   echo "refusing to sign an app whose AOT image lost the parent-pid binding" >&2
   exit 1
@@ -452,6 +608,10 @@ codesign --force -s - "$HELPER"
 # otherwise the seal would not cover them and codesign --verify would fail.
 echo "    staging LICENSE/NOTICE/THIRD-PARTY.md/LICENSES into Contents/Resources"
 stage_license_payload "$APP/Contents/Resources"
+# Keep the shipped bundle world-readable even when the builder's umask is
+# restrictive; the chmod runs before signing so the signature is computed over
+# the final tree.
+chmod -R a+rX "$APP"
 # Always sign with the explicit release entitlements. Preserving the previous
 # entitlements is exactly how get-task-allow used to reach the installer.
 codesign --force -s - --entitlements "$RELEASE_ENT" "$APP"
@@ -491,7 +651,9 @@ if [ "$DRIVER_FROM_R4" -eq 1 ]; then
   for f in \
     "$ROOT/blackhole-src/BlackHole/BlackHole.c" \
     "$ROOT/blackhole-src/BlackHole/BlackHole.plist" \
-    "$ROOT/blackhole-src/BlackHole.xcodeproj/project.pbxproj"; do
+    "$ROOT/blackhole-src/BlackHole/D3200Mic.icns" \
+    "$ROOT/blackhole-src/BlackHole.xcodeproj/project.pbxproj" \
+    "$ROOT/blackhole-src/NOTICE"; do
     [ -f "$f" ] || continue
     if [ "$f" -nt "$DRIVER_BIN" ]; then
       STALE_DRIVER_SRC="$f"
@@ -546,22 +708,30 @@ fi
 # Drop AppleDouble metadata (a copied-from-HAL bundle carries ._* entries;
 # they must never reach the signed payload).
 find "$WORK/driver-root" \( -name '._*' -o -name '.DS_Store' \) -delete
-if find "$WORK/driver-root" -name '._*' | grep -q .; then
+if [ -n "$(find "$WORK/driver-root" -name '._*' -print -quit)" ]; then
   echo "AppleDouble files still present under $WORK/driver-root" >&2
   exit 1
 fi
+# coreaudiod loads the HAL driver as root; a restrictive umask in the builder's
+# shell must never leave the staged driver unreadable to it.
+chmod -R a+rX "$WORK/driver-root"
+write_component_plist "$WORK/driver-component.plist" \
+  "Library/Audio/Plug-Ins/HAL/$DRIVER_NAME"
 pkgbuild --root "$WORK/driver-root" \
   --identifier "$DRIVER_ID" \
   --version "$VERSION" \
+  --component-plist "$WORK/driver-component.plist" \
   --scripts "$ROOT/packaging/driver-scripts" \
   --install-location "/" \
   "$WORK/driver.pkg"
 
 echo "==> 5/5 Building app pkg + one-click installer"
-pkgbuild --component "$APP" \
+write_component_plist "$WORK/app-component.plist" "$APP_NAME"
+pkgbuild --root "$WORK/app-stage" \
   --install-location "/Applications" \
   --identifier "$APP_BUNDLE_ID" \
   --version "$VERSION" \
+  --component-plist "$WORK/app-component.plist" \
   "$WORK/app.pkg"
 
 # pkgutil --payload-files on the *product* archive only lists the first embedded
@@ -594,6 +764,9 @@ cat > "$WORK/distribution.xml" <<XML
   <title>$APP_DISPLAY_NAME</title>
   <organization>$APP_BUNDLE_ID</organization>
   <options customize="never" require-scripts="true" hostArchitectures="arm64,x86_64"/>
+  <allowed-os-versions>
+    <os-version min="12.0"/>
+  </allowed-os-versions>
   <choices-outline>
     <line choice="driver"/>
     <line choice="app"/>
@@ -665,19 +838,19 @@ done
 component_files() { lsbom -f "$1/Bom" 2>/dev/null || true; }
 DRIVER_FILES="$(component_files "$WORK/product-expand/driver.pkg")"
 APP_FILES="$(component_files "$WORK/product-expand/app.pkg")"
-printf '%s\n' "$DRIVER_FILES" | grep -qF "HAL/$DRIVER_NAME" \
+printf '%s\n' "$DRIVER_FILES" | grep -F "HAL/$DRIVER_NAME" >/dev/null \
   || note_fail "driver component does not install Library/Audio/Plug-Ins/HAL/$DRIVER_NAME"
 for legacy in $LEGACY_DRIVER_NAMES; do
-  if printf '%s\n' "$DRIVER_FILES" | grep -qF "$legacy"; then
+  if printf '%s\n' "$DRIVER_FILES" | grep -F "$legacy" >/dev/null; then
     note_fail "driver component still installs the legacy $legacy"
   fi
 done
-if printf '%s\n' "$DRIVER_FILES" | grep -qF 'BlackHole2ch'; then
+if printf '%s\n' "$DRIVER_FILES" | grep -F 'BlackHole2ch' >/dev/null; then
   note_fail "driver component installs BlackHole2ch (must never ship)"
 fi
-printf '%s\n' "$APP_FILES" | grep -qF "$APP_NAME/Contents/Resources/pcm2blackhole" \
+printf '%s\n' "$APP_FILES" | grep -F "$APP_NAME/Contents/Resources/pcm2blackhole" >/dev/null \
   || note_fail "app component does not install the embedded bridge"
-printf '%s\n' "$APP_FILES" | grep -qF "$APP_NAME/Contents/MacOS/" \
+printf '%s\n' "$APP_FILES" | grep -F "$APP_NAME/Contents/MacOS/" >/dev/null \
   || note_fail "app component does not install the app executable"
 for legacy in $LEGACY_DRIVER_IDS; do
   if grep -qF "identifier=\"$legacy\"" "$WORK/product-expand/driver.pkg/PackageInfo"; then

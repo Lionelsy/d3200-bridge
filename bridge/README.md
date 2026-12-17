@@ -22,8 +22,14 @@ soundcore Work --BLE--> macOS App --PCM 48k/16bit/mono--> 127.0.0.1:17890
 
 - App 通过 `--tcp 127.0.0.1:17890` 连接 App 内部的 PCM 广播；也支持从 stdin 读原始 PCM。
 - App 会传 `--parent-pid <pid>`：父进程消失时 helper 自行退出，避免继续占用虚拟设备。
-- 桥接每 0.5 s 轮询 `audio_profile.json`（App 只负责写文件并把路径传给 `--profile-file`），
-  热切换声场 DSP，不重启桥接。
+- `--profile-file` 指向 `audio_profile.json` 时，桥接监听该文件所在目录的写入 / 改名 /
+  删除事件（约 50 ms 合并），用不超过 15 s 的兜底轮询捕捉丢失的事件；目录尚不存在时
+  每 2 s 重试安装监听并重读。写入方必须以同目录临时文件 + rename 原子替换文件（App 与
+  soak 脚本都这样做），热切换声场 DSP，不重启桥接并记录一行
+  `[Bridge] audio profile=<模式> (live)`。
+- 可选的 `--monitor-idle-sleep` 让回读监听在空闲 20 s 后休眠并释放监听引擎、来音频时
+  重建并唤醒；独立运行时不传该参数，行为与原先完全一致。App 默认追加该参数（配置键
+  `monitorSleepWhenIdle` 默认开启，可在设置中关闭），详见下文「回读监听空闲休眠」。
 - 输出设备固定在 HAL 插件 `io.github.lionelsy.d3200mic.driver`（`D3200Mic.driver`）的设备
   列表内按名称查找，默认名为 `soundcore Work`；插件未安装或插件内没有该名称的设备时直接
   打印 `device not found` 并以 1 退出，同名旧驱动只会额外提示，不会回退到插件外。也可以
@@ -59,9 +65,10 @@ swiftc -swift-version 5 -o pcm2blackhole main.swift AudioProcessor.swift DriftRe
 | 参数 | 说明 |
 |---|---|
 | `--tcp host:port` | 从本机 TCP 读取 PCM，替代 stdin |
-| `--profile far\|shirt\|close` | 初始声场模式 |
-| `--profile-file <path>` | 轮询该 JSON 热切换声场模式 |
+| `--profile far\|shirt\|close\|off` | 初始声场模式；`off` 直通，不做软件声场处理 |
+| `--profile-file <path>` | 监听该 JSON 所在目录的文件事件热切换声场模式（约 50 ms 合并，另有 ≤15 s 兜底轮询；目录缺失时每 2 s 重试） |
 | `--parent-pid <pid>` | 父进程退出时自动退出 |
+| `--monitor-idle-sleep` | 无值布尔；独立运行默认不传（回读监听常开）。传入后允许回读监听在空闲 20 s 后休眠并释放监听引擎、来音频时重建并唤醒；App 默认追加此参数，仅当配置键 `monitorSleepWhenIdle` 为 false 时不追加（默认开启；设置 → 诊断的「空闲时暂停回读监听」开关可切换，下一次 helper 启动时生效） |
 | `--self-test` | 运行不依赖 CoreAudio 的决策逻辑测试 |
 
 正常启动日志：
@@ -71,6 +78,16 @@ pcm2blackhole ready: soundcore Work id=… out=48000.0Hz/2ch
 [Bridge] connected to 127.0.0.1:17890
 [Bridge] monitor listening on soundcore Work 48000.0Hz/2ch
 ```
+
+启用 `--monitor-idle-sleep` 且空闲休眠后会出现 `[Bridge] monitor sleeping`；唤醒成功重新输出
+上面的 `monitor listening on` 行。引擎重启的结果行保留原前缀并追加耗时：
+
+```
+[Bridge] engine restart succeeded (elapsed=<n>ms)
+[Bridge] engine restart failed (stage=… domain=… code=…) elapsed=<n>ms
+```
+
+健康判定与 soak 的 FAIL 子串都按原前缀匹配，不受 `elapsed=` 后缀影响。
 
 ## 队列与延迟
 
@@ -97,6 +114,54 @@ pcm2blackhole ready: soundcore Work id=… out=48000.0Hz/2ch
 
 **不要删除或弱化这段恢复逻辑。**
 
+### 回读监听空闲休眠（可选）
+
+独立运行默认**不启用**：不传 `--monitor-idle-sleep` 时 monitor 常驻，行为与新增日志均不变。
+App 默认传入该参数（配置键 `monitorSleepWhenIdle` 默认开启），可在设置 → 诊断关闭。
+传入该参数后，只有同时满足「本进程已证明回读过、输入源仍存活（TCP 已连接或 stdin 未关）、
+距最后一个 PCM 块 ≥20 s、队列已排空、输出引擎在运行、无重启在途」等条件时，桥接才会在
+空闲 20 s 后暂停回读监听，释放 `AVAudioEngine` 实例并移除配置观察者，让 macOS 撤销本进程的
+麦克风输入占用（菜单栏橙色指示灯熄灭；仅 `stop()` 而保留 engine 时系统仍可能保持占用）。
+每个休眠回合记录一行：
+
+```
+[Bridge] monitor sleeping
+```
+
+任何 PCM 块到达（或新的输入源 / 1 Hz 兜底发现仍有排队帧）都会唤醒 monitor；唤醒成功沿用
+已有的就绪行，App 据此把回读轴从空闲恢复为 up：
+
+```
+[Bridge] monitor listening on soundcore Work 48000.0Hz/2ch
+```
+
+唤醒过程中会短暂缓存开头音频（上限 300 ms 或 28,800 B，先到者决定何时放行），放行时只交付
+最近 200 ms 以内的音频，更早的缓存丢弃并写一行诊断日志（数字与单位相连）：
+
+```
+[Bridge] monitor pre-roll dropped <毫秒>ms
+[Bridge] monitor pre-roll timeout; releasing buffered audio
+[Bridge] monitor pre-roll cap reached; releasing buffered audio
+```
+
+唤醒失败或超过 2 s 超时会在本 helper 进程余下时间禁用休眠（回到常开），随后由既有重试
+路径恢复。唤醒失败时通常先出现既有的 `monitor start failed`（`startMonitor` 启动失败时），
+再追加 `monitor wake failed`；2 s 音频队列预卷超时则可以直接写 `monitor wake timed out`，
+不保证前面有 `monitor start failed`：
+
+```
+[Bridge] monitor wake failed; sleep disabled for this helper
+[Bridge] monitor wake timed out; sleep disabled for this helper
+```
+
+休眠期间遇到音频设备列表或默认输入 / 输出变化时，会做一次有界（1 s、5 s 限流）自检，
+诊断日志为 `[Bridge] monitor idle self-check: readback ok` 或
+`[Bridge] monitor idle self-check: no tap callback`（监听器注册失败时为
+`[Bridge] idle self-check listener failed: <OSStatus>`）。除 `monitor sleeping` 与
+`monitor listening on` 外，上述新行都是诊断行，不影响 App 的健康判定；App 在
+`monitor sleeping` 后把桥接显示为「正常（空闲）」（见 [../README.md](../README.md) 的术语）。
+该模式的唤醒时序与真实蓝牙突发送达仍需真机验收；App 默认开启该设置，可在设置 → 诊断关闭。
+
 ## 自测（不接录音豆）
 
 `tone48k.raw` 不入库（`*.raw` 被仓库忽略）；需要时先生成 2 秒 440 Hz / 48 kHz / 单声道
@@ -122,13 +187,20 @@ ffmpeg -i /tmp/scw.wav -af volumedetect -f null -
 
 30 分钟稳定性验收用 `./soak-30m.sh`（`--check` 只跑前置，不播音、不取锁）。它以发布路径
 参数启动 helper：`--profile shirt`、`--profile-file <临时 JSON>`、`--parent-pid $$`。
+运行中 watcher 每 5 s 采样，在 DURATION 的三分之一处把 `{"profile":"far"}`、再过 60 s 把
+`"shirt"` 通过同目录临时文件 + rename 原子写进 profile 文件，验证目录事件热切换。
 每次运行写自己的日志 `bridge/soak-30m-<UTC>-<DURATION>s[-force].log`；`bridge/soak-30m.log`
-只是指向最近一次的符号链接。默认 1800 s 里有一段 300 s 的 1.0006× 漂移窗口，判定窗口内
+只是指向最近一次的符号链接。真实运行结束时日志末尾追加
+`run-meta: elapsed=<秒>s audio_seconds=<秒>s`；`qcounts` 每行由 watcher 每 5 s 写入，
+有新的 `queue=` 样本时写三列 `<elapsed 秒> <queue 行数> <最新 queue ms>`，没有新的
+`queue=` 值（含首条样本之前）只写两列 `<elapsed 秒> <queue 行数>`，不补造 0。
+默认 1800 s 里有一段 300 s 的 1.0006× 漂移窗口，判定窗口内
 队列 80–200 ms（最后 ≥140 ms）。出现 `no-hear`、`drop stale backlog`、`restart engine`、
 `queue=` 最大值 > 320 ms、漂移窗口越界或队列遥测停滞即判 FAIL。结论有四态：
 `RESULT: ACCEPTED`（唯一验收态）、`SHORT SOAK PASSED`（`--duration < 1800` 的 smoke）、
 `BENCH ONLY`（`--force`）、`FAILED`。`--verify-log DIR` 可以在无设备机器上离线回放已有
-`run.log`/`qcounts`。
+`run.log`/`qcounts`：时长优先取 `run-meta`，没有该行才回退到 `qcounts` 最后一行第一列，
+判定边界取 `run.log` 的 run header（详见 `../DEPLOYMENT.md`）。
 
 > soak 属于部署机验收步骤；没有在部署机上跑过，就不能声称“已验证”。
 
@@ -144,7 +216,9 @@ ffmpeg -i /tmp/scw.wav -af volumedetect -f null -
 | 连接录音豆失败 | 关闭手机蓝牙/飞书；必要时解绑后重试 |
 
 不要手动跑 `./start-bridge.sh`：它是早期基于 `nc` 的方案，会和 App 内置桥接抢 17890 和
-同一输出设备，只保留作兼容/调试参考。
+同一输出设备，只保留作兼容/调试参考。它现在是单写者：启动前、每次重试前以及运行中每 5 s
+都扫描其它 `pcm2blackhole` 进程，发现别的 helper 就拒绝启动或停掉自己的 helper（连同它的
+`nc` 客户端）；所以 App 内置 helper 在运行时直接执行它会被拒绝，调试前必须先退出 App。
 
 ## 虚拟声卡说明
 

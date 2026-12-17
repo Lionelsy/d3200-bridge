@@ -1,13 +1,13 @@
-// R6 E: the local export catalog must never lose or fake a file that is still
+// The local export catalog must never lose or fake a file that is still
 // travelling over BLE.
 //
-//  E1  `deleteLocalExports` refuses an id whose BLE download is in flight.
-//  E2  the background transfer does not register a converted path that vanished
+//  - `deleteLocalExports` refuses an id whose BLE download is in flight.
+//  - the background transfer does not register a converted path that vanished
 //      between the pull finishing and the conversion/registration step.
-//  E3  `_loadLocalExports` treats the directory scan as the source of truth and
+//  - `_loadLocalExports` treats the directory scan as the source of truth and
 //      drops a previously registered path whose file was deleted outside the app.
-//  E4  a manual BLE download does not register a converted path that vanished.
-//  E5/E6 a single/batch delete started during the auto-transfer startup window
+//  - a manual BLE download does not register a converted path that vanished.
+//  - a single/batch delete started during the auto-transfer startup window
 //      (autoTransferActive but phase not yet busy) is refused before any
 //      `1A/10` write.
 //
@@ -108,7 +108,7 @@ void main() {
       p.join(directory.path, 'AnkerRecorder', 'exports', '$fileId.opus');
 
   test(
-    'E1: deleting a local export is refused while its BLE pull runs',
+    'deleting a local export is refused while its BLE pull runs',
     () async {
       final fileId = _newFileId();
       final entry = _entry(fileId, frames: 3);
@@ -148,7 +148,7 @@ void main() {
     },
   );
 
-  test('E2: auto transfer does not register a path that vanished', () async {
+  test('auto transfer does not register a path that vanished', () async {
     final fileId = _newFileId();
     final path = exportPath(fileId);
     ble.deviceFiles[fileId] = _entry(fileId, frames: 3).sizeBytes;
@@ -192,7 +192,7 @@ void main() {
   });
 
   test(
-    'E3: the local export scan drops paths deleted outside the app',
+    'the local export scan drops paths deleted outside the app',
     () async {
       final realId = _newFileId();
       final phantomId = _newFileId() + 7;
@@ -222,7 +222,7 @@ void main() {
     },
   );
 
-  test('E4: a manual download does not register a vanished target', () async {
+  test('a manual download does not register a vanished target', () async {
     final fileId = _newFileId();
     final entry = _entry(fileId, frames: 3);
     final path = exportPath(fileId);
@@ -260,7 +260,7 @@ void main() {
   });
 
   test(
-    'E5: a single delete during the auto-transfer startup window is refused',
+    'a single delete during the auto-transfer startup window is refused',
     () async {
       final autoId = _newFileId();
       final otherId = _newFileId();
@@ -320,7 +320,7 @@ void main() {
   );
 
   test(
-    'E6: a batch delete during the auto-transfer startup window is refused',
+    'a batch delete during the auto-transfer startup window is refused',
     () async {
       final autoId = _newFileId();
       final otherId = _newFileId();
@@ -386,7 +386,7 @@ void main() {
   );
 
   test(
-    'E7: cancelling a download reopens the delete gate and writes 1A/10 first',
+    'cancelling a download reopens the delete gate and writes 1A/10 first',
     () async {
       final fileId = _newFileId();
       final entry = _entry(fileId, frames: 3);
@@ -439,7 +439,7 @@ void main() {
   );
 
   test(
-    'E8: a bad derived WAV does not hide the exact .opus from completion',
+    'a bad derived WAV does not hide the exact .opus from completion',
     () async {
       final fileId = _newFileId();
       final entry = _entry(fileId, frames: 3); // 480 B / 60 ms
@@ -484,7 +484,7 @@ void main() {
   );
 
   test(
-    'E9: an equal-length .opus.bin never counts as a complete local copy',
+    'an equal-length .opus.bin never counts as a complete local copy',
     () async {
       final fileId = _newFileId();
       final entry = _entry(fileId, frames: 3);

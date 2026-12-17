@@ -10,6 +10,13 @@ class MainFlutterWindow: NSWindow {
   private var windowPreferencesChannel: WindowPreferencesChannel?
   /// Retains the cold-start channel; Dart queries it once right after main.
   private var startupChannel: FlutterMethodChannel?
+  /// Retains the default-input channel; Dart subscribes to native pushes and
+  /// keeps a 60 s fallback poll.
+  private let audioInputChannel = AudioInputChannel()
+  /// Retains the in-app alert channel; the messenger only keeps the handler.
+  private let notificationChannel = SystemNotificationChannel()
+  /// Retains the Wi-Fi capability channel for the same reason.
+  private let wifiChannel = WifiNetworkChannel()
 
   /// Test seams. RunnerTests replace the store so they never read/write the
   /// developer's defaults, and set `terminateHandler` so exercising the
@@ -17,6 +24,21 @@ class MainFlutterWindow: NSWindow {
   var preferencesStore: WindowPreferencesStoring = WindowPreferencesStore.shared
   var windowSession: WindowSessionState = .shared
   var terminateHandler: (() -> Void)?
+
+  // The main window's real visibility drives the in-window alert banner.
+  // `orderOut` covers closing into the menu bar and the silent-start hide;
+  // `makeKeyAndOrderFront` covers showing from the menu bar and the first
+  // apply. The channel is nil until `awakeFromNib` installs it, so these
+  // overrides are safe no-ops before then.
+  override func orderOut(_ sender: Any?) {
+    super.orderOut(sender)
+    windowPreferencesChannel?.publishMainWindowVisibility()
+  }
+
+  override func makeKeyAndOrderFront(_ sender: Any?) {
+    super.makeKeyAndOrderFront(sender)
+    windowPreferencesChannel?.publishMainWindowVisibility()
+  }
 
   override func awakeFromNib() {
     // Silent start must not be undone by AppKit restoring last session's
@@ -39,13 +61,41 @@ class MainFlutterWindow: NSWindow {
     )
     self.contentViewController = flutterViewController
 
-    // B1 workbench window: 1180x760 by default, 720x560 minimum. Frame
-    // autosave is keyed to soundcore.workbench.b1; per spec only center when
-    // setFrameAutosaveName reports false.
+    // Workbench window: 1180x760 by default, 720x560 minimum. Frame
+    // autosave is keyed to soundcore.workbench.b1. AppKit restores a saved
+    // frame when the autosave name is registered and reports success even when
+    // nothing was ever saved, so center only when the defaults really hold no
+    // frame for this window.
     self.contentMinSize = NSSize(width: 720, height: 560)
+    // The default 1180x760 must never open partly off a small built-in
+    // display: apply the default size first, then shrink it to the main
+    // screen's visible area. The window frame adds the title bar on top of the
+    // content, so the budget subtracts that chrome. A saved frame keeps its
+    // own size and is handled when the window is ordered front.
     self.setContentSize(NSSize(width: 1180, height: 760))
-    let autosaveSet = self.setFrameAutosaveName("soundcore.workbench.b1")
-    if !autosaveSet {
+    let defaultContentSize = self.contentRect(forFrameRect: self.frame).size
+    let chromeHeight = self.frameRect(
+      forContentRect: NSRect(origin: .zero, size: defaultContentSize)
+    ).height - defaultContentSize.height
+    let contentBudget = NSScreen.main.map { screen -> NSRect in
+      let visible = screen.visibleFrame
+      return NSRect(
+        x: visible.minX,
+        y: visible.minY,
+        width: visible.width,
+        height: max(visible.height - chromeHeight, 1)
+      )
+    }
+    let fittedContentSize = WorkbenchWindowFramePolicy.fittedContentSize(
+      defaultContentSize,
+      visibleFrame: contentBudget
+    )
+    if fittedContentSize != defaultContentSize {
+      self.setContentSize(fittedContentSize)
+    }
+    let savedFrame = WorkbenchWindowFramePolicy.savedFrame(in: .standard)
+    _ = self.setFrameAutosaveName(WorkbenchWindowFramePolicy.autosaveName)
+    if WorkbenchWindowFramePolicy.shouldCenter(savedFrame: savedFrame) {
       self.center()
     }
 
@@ -100,6 +150,18 @@ class MainFlutterWindow: NSWindow {
     }
     self.startupChannel = startupChannel
 
+    // Default-input probe. Same rule as the startup channel: Dart polls the
+    // status right after main, so a handler installed later is a miss on every
+    // launch. The probe lives on the menu-bar controller, so the popover and
+    // this channel always read one instance.
+    audioInputChannel.install(messenger: messenger)
+
+    // In-app alerts and the Wi-Fi capability service. Same rule again: Dart
+    // may notify or read Wi-Fi right after main, so both handlers must exist
+    // before `flutterEngine.run`.
+    notificationChannel.install(messenger: messenger)
+    wifiChannel.install(messenger: messenger)
+
     super.awakeFromNib()
 
     MenuBarController.shared.install(
@@ -135,6 +197,84 @@ class MainFlutterWindow: NSWindow {
   }
 }
 
+// MARK: - Visible-frame recovery and first-launch sizing
+
+extension WindowPreferencePolicy {
+  /// Share of the window that must stay inside one connected screen's visible
+  /// area. Below it the title bar and most of the content are unreachable, so
+  /// the frame is treated as belonging to a display that is gone.
+  static let minimumVisibleFraction: CGFloat = 0.5
+
+  /// Returns a frame to apply before showing the window, or `nil` to keep the
+  /// current one.
+  ///
+  /// A frame that keeps at least `minimumVisibleFraction` of its area on any
+  /// connected screen is the user's own placement and stays untouched. A frame
+  /// remembered from an unplugged display (or reduced to a sliver, or larger
+  /// than the current screen) is re-centered on the screen it overlapped most
+  /// — the first entry, the main screen, wins ties — and shrunk to that
+  /// screen's visible area when needed. An unreadable screen list fails open:
+  /// moving the window to an invented origin would be worse than leaving it.
+  static func adjustedFrame(
+    _ frame: NSRect,
+    visibleFrames: [NSRect]
+  ) -> NSRect? {
+    let screens = visibleFrames.filter { $0.width > 0 && $0.height > 0 }
+    guard !screens.isEmpty, frame.width > 0, frame.height > 0 else {
+      return nil
+    }
+    let frameArea = frame.width * frame.height
+    let threshold = frameArea * minimumVisibleFraction
+    for screen in screens where intersectionArea(frame, screen) >= threshold {
+      return nil
+    }
+
+    var target = screens[0]
+    var bestArea = intersectionArea(frame, target)
+    for screen in screens.dropFirst() {
+      let area = intersectionArea(frame, screen)
+      if area > bestArea {
+        bestArea = area
+        target = screen
+      }
+    }
+    let width = min(frame.width, target.width)
+    let height = min(frame.height, target.height)
+    // Clamp so floating-point centering can never push an edge outside the
+    // target rect; a same-size window lands exactly on the screen's edges.
+    let x = min(max(target.midX - width / 2, target.minX), target.maxX - width)
+    let y = min(max(target.midY - height / 2, target.minY), target.maxY - height)
+    return NSRect(x: x, y: y, width: width, height: height)
+  }
+
+  static func intersectionArea(_ lhs: NSRect, _ rhs: NSRect) -> CGFloat {
+    let intersection = lhs.intersection(rhs)
+    guard !intersection.isNull, !intersection.isEmpty else { return 0 }
+    return intersection.width * intersection.height
+  }
+}
+
+extension WorkbenchWindowFramePolicy {
+  /// Caps a first-launch content size to the screen's visible area.
+  ///
+  /// `nil` (no readable screen) and an already fitting size keep the desired
+  /// value; only a size that would overflow a smaller screen is reduced, and
+  /// never below one point so the window stays usable.
+  static func fittedContentSize(
+    _ desired: NSSize,
+    visibleFrame: NSRect?
+  ) -> NSSize {
+    guard let visibleFrame,
+          visibleFrame.width > 0,
+          visibleFrame.height > 0
+    else { return desired }
+    return NSSize(
+      width: max(min(desired.width, visibleFrame.width), 1),
+      height: max(min(desired.height, visibleFrame.height), 1)
+    )
+  }
+}
+
 /// `soundcore/keychain`: the only native piece of the ASR client.
 ///
 /// Stores exactly one generic-password item with a fixed service/account pair
@@ -148,11 +288,13 @@ final class AsrKeychainChannel {
   static let service = "io.github.lionelsy.d3200bridge.asr"
   /// Keychain services written by earlier builds. They are read once to
   /// migrate an existing API key into `service`; the delete path removes
-  /// every one of them. The oldest value is assembled from parts so that
-  /// namespace is not reintroduced as a literal.
+  /// every one of them. Newest first: a user who upgraded through every
+  /// generation and changed the key in the middle must get the preview-era key
+  /// instead of the oldest one. The oldest value is assembled from parts so
+  /// that namespace is not reintroduced as a literal.
   static let legacyServices = [
-    ["com", "anker", "ankerRecorder", "asr"].joined(separator: "."),
     "dev.d3200.bridge.asr",
+    ["com", "anker", "ankerRecorder", "asr"].joined(separator: "."),
   ]
   static let account = "api-key"
 
@@ -327,6 +469,143 @@ final class AsrKeychainChannel {
         message: detail,
         details: Int(status)
       ))
+    }
+  }
+}
+
+/// `soundcore/audioInput`: the read-only HAL probe plus the two user actions.
+///
+/// - `status` → `{supported, pluginInstalled, deviceID?, isDefault?,
+///   defaultInputName?}`; HAL failures degrade to `supported == false`
+///   instead of throwing.
+/// - `setDefault` → bool: one attempt to make the virtual microphone the
+///   system default input. `false` means "open System Settings instead".
+/// - `openSettings` → bool: the Sound settings pane deep link.
+/// - `setAutoRestore` ← bool → the applied bool; a malformed argument replies
+///   `false` without forwarding.
+/// - `subscribe` / `unsubscribe` → true (idempotent).
+/// - pushes while subscribed: `statusChanged` carrying the status dictionary
+///   and `autoRestorePaused` with no arguments.
+///
+/// Every call goes through `controller.audioInputMonitor` — the same instance
+/// the popover row reads — so there is exactly one injected probe seam. The
+/// HAL work runs on the probe's background queue; both commands reply on the
+/// main queue only after the asynchronous probe finished.
+final class AudioInputChannel {
+  static let channelName = "soundcore/audioInput"
+
+  /// macOS 13 replaced the Sound preference pane with the System Settings
+  /// extension. Older systems only understand the legacy pane identifier;
+  /// macOS 12 and below would open nothing with the extension link.
+  static func soundSettingsURL(macOSMajorVersion: Int) -> URL? {
+    let raw = macOSMajorVersion >= 13
+      ? "x-apple.systempreferences:com.apple.Sound-Settings.extension"
+      : "x-apple.systempreferences:com.apple.preference.sound?input"
+    return URL(string: raw)
+  }
+
+  private let controller: MenuBarController
+  private var channel: FlutterMethodChannel?
+  private var statusObserver: UUID?
+
+  init(controller: MenuBarController = MenuBarController.shared) {
+    self.controller = controller
+  }
+
+  func install(messenger: FlutterBinaryMessenger) {
+    let methodChannel = FlutterMethodChannel(
+      name: Self.channelName,
+      binaryMessenger: messenger
+    )
+    methodChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self.handle(call, result: result)
+    }
+    channel = methodChannel
+  }
+
+  private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "status":
+      // The poll doubles as the recovery path for a HAL listener lost to a
+      // coreaudiod restart: the popover row converges on this reply.
+      controller.audioInputMonitor.refreshAsync { [weak self] status in
+        DispatchQueue.main.async {
+          self?.controller.refreshDefaultInputPresentation()
+          result(status.dictionary)
+        }
+      }
+    case "setDefault":
+      controller.audioInputMonitor.setAsDefaultAsync { [weak self] switched in
+        DispatchQueue.main.async {
+          self?.controller.refreshDefaultInputPresentation()
+          result(switched)
+        }
+      }
+    case "openSettings":
+      let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+      guard let url = Self.soundSettingsURL(macOSMajorVersion: major) else {
+        result(false)
+        return
+      }
+      result(NSWorkspace.shared.open(url))
+    case "setAutoRestore":
+      guard let enabled = call.arguments as? Bool else {
+        result(false)
+        return
+      }
+      result(controller.audioInputMonitor.setAutoRestoreEnabled(enabled))
+    case "subscribe":
+      subscribeToPushes()
+      result(true)
+    case "unsubscribe":
+      unsubscribeFromPushes()
+      result(true)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func subscribeToPushes() {
+    guard statusObserver == nil else { return }
+    let monitor = controller.audioInputMonitor
+    statusObserver = monitor.addStatusObserver { [weak self] status in
+      self?.pushStatus(status)
+    }
+    monitor.autoRestorePausedHandler = { [weak self] in
+      self?.pushAutoRestorePaused()
+    }
+  }
+
+  private func unsubscribeFromPushes() {
+    guard let token = statusObserver else { return }
+    statusObserver = nil
+    controller.audioInputMonitor.removeStatusObserver(token)
+    controller.audioInputMonitor.autoRestorePausedHandler = nil
+  }
+
+  private func pushStatus(_ status: AudioInputStatus) {
+    guard statusObserver != nil else { return }
+    deliverOnMain { [weak self] in
+      self?.channel?.invokeMethod("statusChanged", arguments: status.dictionary)
+    }
+  }
+
+  private func pushAutoRestorePaused() {
+    guard statusObserver != nil else { return }
+    deliverOnMain { [weak self] in
+      self?.channel?.invokeMethod("autoRestorePaused", arguments: nil)
+    }
+  }
+
+  private func deliverOnMain(_ block: @escaping () -> Void) {
+    if Thread.isMainThread {
+      block()
+    } else {
+      DispatchQueue.main.async(execute: block)
     }
   }
 }

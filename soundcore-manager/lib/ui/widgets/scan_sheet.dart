@@ -57,6 +57,7 @@ class _ScanDevicesSheetState extends State<ScanDevicesSheet> {
     super.initState();
     // Retry scan if list stays empty (device may only advertise after case button).
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final c = context.read<RecorderController>();
       // Covers a sheet mounted directly (not through [showScanDevicesSheet]).
       c.resetScanBackoff();
@@ -83,6 +84,7 @@ class _ScanDevicesSheetState extends State<ScanDevicesSheet> {
   }
 
   Future<void> _connectDevice(ScannedDevice d, {bool auto = false}) async {
+    if (!mounted) return;
     final c = context.read<RecorderController>();
     // Capture before connect: a successful first bind updates bound/device
     // state, and that must not turn the bind onboarding into a reconnect.
@@ -113,9 +115,20 @@ class _ScanDevicesSheetState extends State<ScanDevicesSheet> {
     for (final d in c.devices) {
       if (_isBoundMatch(c, d)) {
         _autoConnectTried = true;
-        WidgetsBinding.instance.addPostFrameCallback(
-          (_) => unawaited(_connectDevice(d, auto: true)),
-        );
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final latest = context.read<RecorderController>();
+          // The frame may have raced a manual pick, an active link, an
+          // in-flight attempt or the onboarding screen; never start a second
+          // connect from the deferred callback.
+          if (latest.connected ||
+              latest.phase == AppPhase.connecting ||
+              _showOnboarding ||
+              _connectingId != null) {
+            return;
+          }
+          unawaited(_connectDevice(d, auto: true));
+        });
         return;
       }
     }
@@ -265,38 +278,35 @@ class _ConnectGuidePanelState extends State<_ConnectGuidePanel>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulse;
 
-  /// [RecorderController.adsSeen] advances per raw advertisement, but the
-  /// controller only notifies when the parsed device list changes (C7 dedup).
-  /// With no matching D3200 the list is always empty, so this diagnostic
-  /// counter would stay frozen at the sheet-open value. Sample it locally at
-  /// 1 Hz instead of waking every controller listener per scan batch.
-  Timer? _adsSeenTick;
-
   @override
   void initState() {
     super.initState();
     _pulse = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1600),
-    )..repeat(reverse: true);
-    _adsSeenTick = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted || !widget.scanning) return;
-      setState(() {});
-    });
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Reduce Motion: the glow and the hint ring stay at their base size and
+    // the repeating controller stops scheduling frames.
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pulse.stop();
+    } else if (!_pulse.isAnimating) {
+      _pulse.repeat(reverse: true);
+    }
   }
 
   @override
   void dispose() {
-    _adsSeenTick?.cancel();
-    _adsSeenTick = null;
     _pulse.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    // Read the live counter: a constructor snapshot would never refresh here.
-    final adsSeen = context.read<RecorderController>().adsSeen;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.xl,
@@ -392,11 +402,14 @@ class _ConnectGuidePanelState extends State<_ConnectGuidePanel>
                 SizedBox(
                   width: 16,
                   height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: widget.connecting
-                        ? AppColors.mint
-                        : AppColors.accent,
+                  child: TickerMode(
+                    enabled: !MediaQuery.disableAnimationsOf(context),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: widget.connecting
+                          ? AppColors.mint
+                          : AppColors.accent,
+                    ),
                   ),
                 ),
                 const SizedBox(width: AppSpacing.sm),
@@ -420,10 +433,7 @@ class _ConnectGuidePanelState extends State<_ConnectGuidePanel>
               ),
               label: const Text('重新扫描'),
             ),
-          if (adsSeen > 0) ...[
-            const SizedBox(height: AppSpacing.sm),
-            Text('已见 $adsSeen 条 BLE 广播', style: AppType.meta),
-          ],
+          _AdsSeenLine(scanning: widget.scanning),
           if (widget.error != null) ...[
             const SizedBox(height: 12),
             // This panel already scrolls, so the full BLE failure reason stays
@@ -437,6 +447,60 @@ class _ConnectGuidePanelState extends State<_ConnectGuidePanel>
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Diagnostic counter line for the connect guide.
+///
+/// [RecorderController.adsSeen] counts each peripheral (by remote id) once per
+/// scan round, while the controller only notifies when the parsed device list
+/// changes. With no matching D3200 the list is always empty, so this counter
+/// would stay frozen at the sheet-open value. Sample it locally at 1 Hz in
+/// this leaf and rebuild only when the displayed value actually changes,
+/// instead of rebuilding the whole guide panel every second.
+class _AdsSeenLine extends StatefulWidget {
+  const _AdsSeenLine({required this.scanning});
+
+  final bool scanning;
+
+  @override
+  State<_AdsSeenLine> createState() => _AdsSeenLineState();
+}
+
+class _AdsSeenLineState extends State<_AdsSeenLine> {
+  Timer? _tick;
+  int _shown = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !widget.scanning) return;
+      final next = context.read<RecorderController>().adsSeen;
+      if (next == _shown) return;
+      setState(() => _shown = next);
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    _tick = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final adsSeen = context.read<RecorderController>().adsSeen;
+    _shown = adsSeen;
+    if (adsSeen <= 0) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.sm),
+      child: Text(
+        '已见 $adsSeen 台 BLE 设备，无匹配 D3200 — 请重启录音豆后重试',
+        style: AppType.meta,
       ),
     );
   }
@@ -473,10 +537,13 @@ class _FoundDevicesPanel extends StatelessWidget {
     return showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('错误详情'),
         content: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.4,
+            maxHeight:
+                MediaQuery.sizeOf(dialogContext).height *
+                AppLayout.dialogContentMaxHeightFactor,
           ),
           child: SingleChildScrollView(
             key: const ValueKey('scan-error-details-scroll'),
@@ -499,96 +566,102 @@ class _FoundDevicesPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    // The whole panel scrolls as one list: at the smallest supported window
+    // with 2x text, the header, a three-line error banner and the rescan row
+    // can otherwise consume the entire 82% sheet height and leave the device
+    // rows clipped with no scrollable space. Keeping every section in the one
+    // list preserves the content-driven height for short lists while letting
+    // the user scroll to a device row and the rescan action at the cap.
+    return ListView(
+      shrinkWrap: true,
+      padding: EdgeInsets.zero,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.xl,
-            AppSpacing.xs,
-            AppSpacing.xl,
-            AppSpacing.sm,
-          ),
-          child: Column(
-            children: [
-              Image.asset(
-                'assets/product/white_03_device_connect.webp',
-                height: 100,
-                fit: BoxFit.contain,
-                errorBuilder: (_, _, _) => Image.asset(
-                  'assets/product/d3200_device_white.webp',
-                  height: 72,
-                ),
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.xl,
+                AppSpacing.xs,
+                AppSpacing.xl,
+                AppSpacing.sm,
               ),
-              const SizedBox(height: AppSpacing.sm),
-              Text(
-                connecting ? '正在连接…' : '发现设备，点选连接',
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14,
-                  color: connecting ? AppColors.accent : AppColors.textPrimary,
-                ),
-              ),
-              if (scanning)
-                const Padding(
-                  padding: EdgeInsets.only(top: AppSpacing.xs),
-                  child: Text(
-                    '继续扫描中…',
-                    style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+              child: Column(
+                children: [
+                  Image.asset(
+                    'assets/product/white_03_device_connect.webp',
+                    height: 100,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => Image.asset(
+                      'assets/product/d3200_device_white.webp',
+                      height: 72,
+                    ),
                   ),
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    connecting ? '正在连接…' : '发现设备，点选连接',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                      color: connecting
+                          ? AppColors.accent
+                          : AppColors.textPrimary,
+                    ),
+                  ),
+                  if (scanning)
+                    const Padding(
+                      padding: EdgeInsets.only(top: AppSpacing.xs),
+                      child: Text(
+                        '继续扫描中…',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (error != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
+                child: InlineBanner(
+                  key: const ValueKey('scan-found-devices-error'),
+                  message: error!,
+                  // Keep the banner from pushing the devices away; the full
+                  // reason stays reachable through the 「详情」 dialog.
+                  maxLines: 3,
+                  onDismiss: onDismissError,
+                  onDetails: () => _showErrorDetails(context),
                 ),
+              ),
+            const SizedBox(height: AppSpacing.sm),
+            for (var i = 0; i < devices.length; i++) ...[
+              if (i > 0) const SizedBox(height: AppSpacing.sm),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
+                child: _SheetDeviceTile(
+                  device: devices[i],
+                  connecting: connecting && connectingId == devices[i].id,
+                  busy: busy,
+                  onTap: () => onTapDevice(devices[i]),
+                ),
+              ),
             ],
-          ),
-        ),
-        if (error != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
-            child: InlineBanner(
-              key: const ValueKey('scan-found-devices-error'),
-              message: error!,
-              // This panel sits above a non-scrolling list; keep the row from
-              // pushing the devices away, and keep the full reason reachable
-              // through the 「详情」 dialog.
-              maxLines: 3,
-              onDismiss: onDismissError,
-              onDetails: () => _showErrorDetails(context),
+            const SizedBox(height: AppSpacing.sm),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.xl,
+                0,
+                AppSpacing.xl,
+                AppSpacing.lg,
+              ),
+              child: TextButton(
+                onPressed: busy ? null : onRescan,
+                child: const Text('重新扫描'),
+              ),
             ),
-          ),
-        Flexible(
-          fit: FlexFit.loose,
-          child: ListView.separated(
-            shrinkWrap: true,
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.xl,
-              AppSpacing.sm,
-              AppSpacing.xl,
-              AppSpacing.sm,
-            ),
-            itemCount: devices.length,
-            separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.sm),
-            itemBuilder: (context, i) {
-              final d = devices[i];
-              final isConnecting = connecting && connectingId == d.id;
-              return _SheetDeviceTile(
-                device: d,
-                connecting: isConnecting,
-                busy: busy,
-                onTap: () => onTapDevice(d),
-              );
-            },
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.xl,
-            0,
-            AppSpacing.xl,
-            AppSpacing.lg,
-          ),
-          child: TextButton(
-            onPressed: busy ? null : onRescan,
-            child: const Text('重新扫描'),
-          ),
+          ],
         ),
       ],
     );
@@ -624,6 +697,7 @@ class _SheetDeviceTile extends StatelessWidget {
     // name would squeeze the name to zero (320 pt sheet); stack it under the
     // subtitle instead so both stay readable.
     final stackStatus = MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    final subtitleText = connecting ? '正在连接…' : device.subtitle;
     return SurfaceCard(
       onTap: busy ? null : onTap,
       borderColor: connecting
@@ -645,11 +719,14 @@ class _SheetDeviceTile extends StatelessWidget {
             ),
             clipBehavior: Clip.antiAlias,
             child: connecting
-                ? const Padding(
-                    padding: EdgeInsets.all(11),
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.2,
-                      color: AppColors.accent,
+                ? Padding(
+                    padding: const EdgeInsets.all(11),
+                    child: TickerMode(
+                      enabled: !MediaQuery.disableAnimationsOf(context),
+                      child: const CircularProgressIndicator(
+                        strokeWidth: 2.2,
+                        color: AppColors.accent,
+                      ),
                     ),
                   )
                 : match
@@ -671,23 +748,33 @@ class _SheetDeviceTile extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  device.displayName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 15,
+                Tooltip(
+                  message: device.displayName,
+                  excludeFromSemantics: true,
+                  child: Text(
+                    device.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 3),
-                Text(
-                  connecting ? '正在连接…' : device.subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: connecting ? AppColors.accent : AppColors.textMuted,
+                Tooltip(
+                  message: subtitleText,
+                  excludeFromSemantics: true,
+                  child: Text(
+                    subtitleText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: connecting
+                          ? AppColors.accent
+                          : AppColors.textMuted,
+                    ),
                   ),
                 ),
                 if (stackStatus) ...[

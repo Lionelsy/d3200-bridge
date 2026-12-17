@@ -1,4 +1,4 @@
-// A1: the settings page, the workbench and the menu-bar snapshot must all
+// The settings page, the workbench and the menu-bar snapshot must all
 // explain a bridge that is not end-to-end ready with the *same* reason and
 // next step. These tests drive one controller through one stderr sequence and
 // compare the rendered strings, not paraphrases.
@@ -13,6 +13,7 @@ import 'package:anker_recorder/ui/widgets/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'support/settings_surface_isolation.dart';
 
 const _profile = '[Bridge] audio profile=shirt';
 const _engineReady = 'pcm2blackhole ready: soundcore Work id=42 out=48000Hz/2ch';
@@ -160,10 +161,19 @@ void _expectMenuAndHomeAgree(
     ),
     findsOneWidget,
   );
+  // The default-input notice is not a fourth bridge axis: with an
+  // unknown audio-input status the bridge cause must stay the only banner.
+  expect(
+    find.byKey(const ValueKey('workbench-default-input-notice')),
+    findsNothing,
+    reason: 'an unknown default-input status must stay silent on Home',
+  );
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(installSettingsSurfaceIsolation);
+  tearDown(clearSettingsSurfaceIsolation);
 
   testWidgets('engine + monitor without TCP: one cause, three surfaces', (
     tester,
@@ -393,4 +403,61 @@ void main() {
     expect(MenuBarSnapshot.fromController(c).error, isNull);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'idle readback is quiet on Settings, Home and the menu bar',
+    (tester) async {
+      final c = _SurfacesController();
+      addTearDown(c.dispose);
+      _feed(c, [..._fullGreen, '[Bridge] monitor sleeping']);
+      expect(c.bridgeHealth.endToEndReady, isTrue);
+      expect(c.bridgeHealth.reason, isNull);
+      expect(c.bridgeHealth.nextStep, isNull);
+
+      await _pumpSettings(tester, c);
+      final row = find.byKey(const ValueKey('settings-bridge-status'));
+      expect(
+        find.descendant(of: row, matching: find.text('正常（空闲）')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: row, matching: find.text('正常')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('settings-bridge-reason')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('settings-bridge-next-step')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('settings-bridge-axes')), findsNothing);
+
+      await _pumpHome(tester, c);
+      expect(find.byKey(const ValueKey('workbench-bridge-notice')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('workbench-default-input-notice')),
+        findsNothing,
+      );
+      final snapshot = MenuBarSnapshot.fromController(c);
+      expect(snapshot.error, isNull);
+      expect(snapshot.toJson().keys, hasLength(25));
+
+      // Waking the monitor returns the same row to the plain ready label.
+      _feed(c, [_monitorListening]);
+      await _pumpSettings(tester, c);
+      expect(
+        find.descendant(of: row, matching: find.text('正常')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: row, matching: find.text('正常（空闲）')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('settings-bridge-reason')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('settings-bridge-next-step')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

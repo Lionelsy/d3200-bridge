@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:provider/provider.dart';
 
-/// CP-52/CP-55/VP-26/VP-27: the detail transport is one compact row pair —
+/// The detail transport is one compact row pair —
 /// time, slider and total duration on the first line; play, skip and speed on
 /// the second (primary control first, rate chip last).
 ///
@@ -93,7 +93,7 @@ void main() {
     final sliderCenter = tester.getCenter(slider).dy;
     expect(tester.getCenter(find.text('00:00')).dy, closeTo(sliderCenter, 4));
     expect(tester.getCenter(find.text('00:05')).dy, closeTo(sliderCenter, 4));
-    // CP-52: both times use the 11 pt meta token.
+    // Both times use the 11 pt meta token.
     expect(tester.widget<Text>(find.text('00:00')).style, AppType.meta);
     expect(tester.widget<Text>(find.text('00:05')).style, AppType.meta);
 
@@ -109,42 +109,41 @@ void main() {
     expect(theme.trackHeight, 3);
     expect(theme.overlayShape, isA<RoundSliderOverlayShape>());
     expect((theme.overlayShape! as RoundSliderOverlayShape).overlayRadius, 10);
-    // VP-27: 20 pt seek row + 4 pt gap + 40 pt control row = 64 pt, the
-    // spec's fixed transport height; the old 125 pt stack must not come back.
+    // 20 pt seek row + 8 pt gap + 40 pt control row = 68 pt two-row stack.
     final transportHeight = tester.getSize(find.byType(InlinePlayer)).height;
     expect(
       transportHeight,
-      closeTo(64, 0.5),
+      closeTo(68, 0.5),
       reason:
-          'VP-27: the transport is a 64 pt two-row stack (seek row + 4 pt '
+          'the transport is a 68 pt two-row stack (seek row + 8 pt '
           'gap + 40 pt controls), not the old 125 pt stack (got '
           '$transportHeight)',
     );
     final seekBottom = tester.getRect(slider).bottom;
-    final playTop = tester.getRect(find.byTooltip('播放录音')).top;
+    final playTop = tester.getRect(find.byTooltip('播放录音（空格）')).top;
     expect(
       playTop - seekBottom,
-      closeTo(AppSpacing.xs, 0.5),
-      reason: 'VP-27: a 4 pt gap separates seek from the transport controls',
+      closeTo(AppSpacing.sm, 0.5),
+      reason: 'an 8 pt gap separates seek from the transport controls',
     );
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('primary transport is 40 pt with 24 pt glyphs, skips are 28 pt', (
+  testWidgets('primary transport is 40 pt with 24 pt glyphs, skips are 32 pt with 20 pt glyphs', (
     tester,
   ) async {
     final c = _PlayerController();
     addTearDown(c.dispose);
     await pumpPlayer(tester, c);
 
-    expect(tester.getSize(find.byTooltip('播放录音')), const Size(40, 40));
+    expect(tester.getSize(find.byTooltip('播放录音（空格）')), const Size(40, 40));
     final playIcon = tester.widget<Icon>(find.byIcon(Icons.play_arrow_rounded));
     expect(playIcon.size, 24);
-    for (final tooltip in const ['后退 5 秒', '前进 5 秒']) {
-      expect(tester.getSize(find.byTooltip(tooltip)), const Size(28, 28));
+    for (final tooltip in const ['后退 5 秒（←）', '前进 5 秒（→）']) {
+      expect(tester.getSize(find.byTooltip(tooltip)), const Size(32, 32));
     }
-    expect(tester.widget<Icon>(find.byIcon(Icons.replay_5_rounded)).size, 24);
-    expect(tester.widget<Icon>(find.byIcon(Icons.forward_5_rounded)).size, 24);
+    expect(tester.widget<Icon>(find.byIcon(Icons.replay_5_rounded)).size, 20);
+    expect(tester.widget<Icon>(find.byIcon(Icons.forward_5_rounded)).size, 20);
     expect(tester.takeException(), isNull);
   });
 
@@ -156,14 +155,14 @@ void main() {
       addTearDown(c.dispose);
       await pumpPlayer(tester, c);
 
-      final play = tester.getRect(find.byTooltip('播放录音'));
-      final replay = tester.getRect(find.byTooltip('后退 5 秒'));
-      final forward = tester.getRect(find.byTooltip('前进 5 秒'));
+      final play = tester.getRect(find.byTooltip('播放录音（空格）'));
+      final replay = tester.getRect(find.byTooltip('后退 5 秒（←）'));
+      final forward = tester.getRect(find.byTooltip('前进 5 秒（→）'));
       final speed = tester.getRect(find.byTooltip('播放速度'));
       final elapsed = tester.getRect(find.text('00:00'));
       final total = tester.getRect(find.text('02:05'));
 
-      // VP-26: the primary control opens the row under the elapsed time and
+      // The primary control opens the row under the elapsed time and
       // the secondary rate chip closes it under the total duration.
       expect(
         play.left,
@@ -189,7 +188,7 @@ void main() {
     await pumpPlayer(tester, c);
 
     expect(tester.widget<Slider>(find.byType(Slider)).onChanged, isNull);
-    for (final tooltip in const ['后退 5 秒', '前进 5 秒']) {
+    for (final tooltip in const ['后退 5 秒（←）', '前进 5 秒（→）']) {
       final button = find.descendant(
         of: find.byTooltip(tooltip),
         matching: find.byType(IconButton),
@@ -222,20 +221,20 @@ void main() {
 
     expect(find.text('00:03'), findsOneWidget);
     expect(find.text('01:01'), findsOneWidget);
-    expect(find.byTooltip('暂停播放'), findsOneWidget);
+    expect(find.byTooltip('暂停播放（空格）'), findsOneWidget);
     final slider = tester.widget<Slider>(find.byType(Slider));
     expect(slider.onChanged, isNotNull);
     expect(slider.value, closeTo(3 / 61, 0.0001));
 
-    await tester.tap(find.byTooltip('后退 5 秒'));
-    await tester.tap(find.byTooltip('前进 5 秒'));
+    await tester.tap(find.byTooltip('后退 5 秒（←）'));
+    await tester.tap(find.byTooltip('前进 5 秒（→）'));
     expect(c.seeks, const [Duration(seconds: -5), Duration(seconds: 5)]);
 
-    await tester.tap(find.byTooltip('暂停播放'));
+    await tester.tap(find.byTooltip('暂停播放（空格）'));
     await tester.pumpAndSettle();
     expect(c.toggles, 1);
     expect(c.isPlaying, isFalse);
-    expect(find.byTooltip('播放录音'), findsOneWidget);
+    expect(find.byTooltip('播放录音（空格）'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -326,7 +325,7 @@ void main() {
     expect(c.position, Duration.zero);
     expect(find.text('00:00'), findsOneWidget);
     expect(find.text('00:30'), findsNothing);
-    expect(find.byTooltip('播放录音'), findsOneWidget);
+    expect(find.byTooltip('播放录音（空格）'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -337,9 +336,9 @@ void main() {
     addTearDown(c.dispose);
     await pumpPlayer(tester, c);
 
-    expect(tester.getSize(find.byTooltip('播放速度')).height, 28);
+    expect(tester.getSize(find.byTooltip('播放速度')).height, 32);
     expect(find.text('1×'), findsOneWidget);
-    // CP-52: the rate label uses the 13 pt row-title token.
+    // The rate label uses the 13 pt row-title token.
     expect(tester.widget<Text>(find.text('1×')).style, AppType.rowTitle);
 
     await tester.tap(find.byTooltip('播放速度'));
@@ -364,10 +363,10 @@ void main() {
 
     expect(find.text('00:00'), findsOneWidget);
     expect(find.text('00:05'), findsOneWidget);
-    expect(find.byTooltip('播放录音'), findsOneWidget);
-    // VP-26 survives the narrow 2x layout: the primary control still opens
+    expect(find.byTooltip('播放录音（空格）'), findsOneWidget);
+    // The primary control survives the narrow 2x layout: it still opens
     // the row and the rate chip still ends it.
-    final play = tester.getRect(find.byTooltip('播放录音'));
+    final play = tester.getRect(find.byTooltip('播放录音（空格）'));
     final speed = tester.getRect(find.byTooltip('播放速度'));
     final elapsed = tester.getRect(find.text('00:00'));
     final total = tester.getRect(find.text('00:05'));
@@ -378,6 +377,73 @@ void main() {
     expect(find.textContaining('1783917051'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'slider exposes a named progress value and the formatted time range',
+    (tester) async {
+      final c = _PlayerController();
+      addTearDown(c.dispose);
+      await pumpPlayer(tester, c);
+
+      final sliderFinder = find.byType(Slider);
+      var slider = tester.widget<Slider>(sliderFinder);
+      expect(slider.label, '播放进度');
+      expect(slider.showValueIndicator, ShowValueIndicator.never);
+      expect(slider.semanticFormatterCallback, isNotNull);
+      expect(slider.semanticFormatterCallback!(0.5), '00:00 / --:--');
+
+      // A known library duration formats the range before the track loads,
+      // while the position format stays MM:SS / MM:SS once loaded.
+      c.durations[path] = const Duration(seconds: 61);
+      await pumpPlayer(tester, c);
+      slider = tester.widget<Slider>(sliderFinder);
+      expect(slider.semanticFormatterCallback!(0.5), '00:00 / 01:01');
+
+      c
+        ..playingPath = path
+        ..isPlaying = true
+        ..position = const Duration(seconds: 30)
+        ..duration = const Duration(seconds: 61)
+        ..notifyListeners();
+      await tester.pump();
+      slider = tester.widget<Slider>(sliderFinder);
+      expect(slider.semanticFormatterCallback!(0.5), '00:30 / 01:01');
+
+      final handle = tester.ensureSemantics();
+      final node = tester.getSemantics(sliderFinder);
+      final data = node.getSemanticsData();
+      expect(data.label, '播放进度');
+      expect(data.value, '00:30 / 01:01');
+      expect(data.flagsCollection.isSlider, isTrue);
+
+      final semanticsNodes = tester.semantics
+          .simulatedAccessibilityTraversal()
+          .toList();
+      expect(
+        semanticsNodes
+            .where(
+              (candidate) =>
+                  candidate.getSemanticsData().flagsCollection.isSlider,
+            )
+            .length,
+        1,
+        reason: 'the slider must be the single progress semantics node',
+      );
+      expect(find.bySemanticsLabel('播放进度'), findsOneWidget);
+      expect(
+        semanticsNodes
+            .where(
+              (candidate) =>
+                  candidate.getSemanticsData().label.contains('播放进度'),
+            )
+            .length,
+        1,
+        reason: 'no wrapper duplicates the slider progress node',
+      );
+      expect(tester.takeException(), isNull);
+      handle.dispose();
+    },
+  );
 }
 
 /// Four broadcast streams wired through the production `_wirePlayer` seam.

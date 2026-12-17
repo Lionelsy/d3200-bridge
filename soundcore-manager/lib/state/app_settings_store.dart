@@ -33,6 +33,19 @@ class AppSettingsStore {
     'pendingDeviceDeletes',
     'silentStart',
     'hideOnClose',
+    'autoGenerateWav',
+    // Alert and input-guard preferences.
+    'systemNotificationsEnabled',
+    'notifyRecordingDisconnected',
+    'notifyLowBattery',
+    'notifyBridgeUnhealthy',
+    'notifyTranscriptionDone',
+    'notifyInputGuardPaused',
+    'alertSoundEnabled',
+    'autoRestoreDefaultInput',
+    'monitorSleepWhenIdle',
+    'autoJoinSoftAp',
+    'listPaneWidth',
   };
 
   static Future<void> _pendingSave = Future.value();
@@ -106,7 +119,7 @@ class AppSettingsStore {
       }
       final settings = AppSettings.fromJson(decoded);
       if (decoded.keys.any((key) => !_allowedKeys.contains(key))) {
-        await _sanitizeLegacy(file, settings);
+        await _sanitizeLegacy(file);
       }
       return settings;
     } catch (e) {
@@ -133,31 +146,59 @@ class AppSettingsStore {
     }
   }
 
+  /// Best-effort copy of a settings file that still carries unknown (legacy)
+  /// keys, before it is rewritten. Never overwrites the first backup and never
+  /// touches the original file.
+  static Future<void> _backupLegacy(File file) async {
+    final backup = File('${file.path}$_legacyBackupSuffix');
+    try {
+      if (await backup.exists()) return;
+      // Keep the pre-sanitize content (including legacy API keys) so the
+      // migration is reversible.
+      await file.copy(backup.path);
+    } catch (error) {
+      debugPrint('[AppSettings] legacy backup failed: $error');
+    }
+  }
+
   /// Backs up the unsanitized file, then atomically rewrites it with only
   /// [AppSettings.toJson]. Failures are logged but never abort startup.
-  static Future<void> _sanitizeLegacy(File file, AppSettings settings) {
-    final encoded = const JsonEncoder.withIndent('  ').convert(
-      settings.toJson(),
-    );
+  ///
+  /// The rewritten payload is produced from the file *inside the queue*: a
+  /// preference write may have landed since the caller read the file, and
+  /// replaying a pre-read snapshot would silently drop it. A failed re-read or
+  /// a file that no longer carries unknown keys writes nothing — this pass
+  /// never recreates a file.
+  static Future<void> _sanitizeLegacy(File file) {
     final operation = _pendingSave.then((_) async {
       try {
-        final backup = File('${file.path}$_legacyBackupSuffix');
-        if (!await backup.exists()) {
-          try {
-            // Keep the pre-sanitize content (including legacy API keys) so the
-            // migration is reversible. Never overwrite the first backup.
-            await file.copy(backup.path);
-          } catch (error) {
-            debugPrint('[AppSettings] legacy backup failed: $error');
-          }
+        final type = await FileSystemEntity.type(file.path, followLinks: false);
+        if (type != FileSystemEntityType.file) {
+          debugPrint(
+            '[AppSettings] legacy sanitize skipped: settings path is $type',
+          );
+          return;
         }
+        final raw = await file.readAsString();
+        final decoded = jsonDecode(raw);
+        if (decoded is! Map<String, dynamic>) {
+          throw FormatException(
+            'settings root is ${decoded.runtimeType}, expected a JSON object',
+          );
+        }
+        if (!decoded.keys.any((key) => !_allowedKeys.contains(key))) return;
+        await _backupLegacy(file);
+        final backup = File('${file.path}$_legacyBackupSuffix');
+        final encoded = const JsonEncoder.withIndent('  ').convert(
+          AppSettings.fromJson(decoded).toJson(),
+        );
         await _writeAtomically(file, encoded);
         debugPrint(
           '[AppSettings] sanitized legacy keys -> ${file.path} '
           '(backup: ${backup.path})',
         );
       } catch (error) {
-        debugPrint('[AppSettings] legacy sanitize failed: $error');
+        debugPrint('[AppSettings] legacy sanitize skipped: $error');
       }
     });
     _pendingSave = operation.catchError((Object _) {});
@@ -176,6 +217,116 @@ class AppSettingsStore {
     });
     _pendingSave = operation.catchError((Object _) {});
     return operation;
+  }
+
+  /// Reads the newest persisted snapshot, applies [mutate] and writes it back.
+  ///
+  /// The only write path for a caller that changes some keys: `load()` +
+  /// `copyWith()` + `save()` would replay a stale snapshot over the keys
+  /// another writer just stored. Serialized on the same queue as [save], so a
+  /// preference write that lands during startup cannot be lost, and the legacy
+  /// cleanup pass reads the file again instead of replaying an old copy.
+  ///
+  /// A missing file starts from the documented defaults; a damaged one is
+  /// copied to `.corrupt.bak` first and starts from the fail-closed baseline
+  /// (automatic device deletion off, everything else at its default). A path
+  /// that is not a regular file, a failed write, or a throwing [mutate] writes
+  /// nothing; with [strict] the error is rethrown to the caller, otherwise it
+  /// is only logged.
+  static Future<void> update(
+    AppSettings Function(AppSettings current) mutate, {
+    bool strict = false,
+  }) {
+    final operation = _pendingSave.then(
+      (_) => _runUpdate(mutate, strict: strict),
+    );
+    _pendingSave = operation.catchError((Object _) {});
+    return operation;
+  }
+
+  static Future<void> _runUpdate(
+    AppSettings Function(AppSettings current) mutate, {
+    required bool strict,
+  }) async {
+    final File file;
+    try {
+      file = await _file();
+    } catch (error) {
+      debugPrint('[AppSettings] cannot resolve settings path: $error');
+      if (strict) rethrow;
+      return;
+    }
+
+    final AppSettings current;
+    try {
+      final read = await _readForUpdate(file);
+      if (!read.writable) {
+        final failure = FileSystemException(
+          'settings path is not a regular file',
+          file.path,
+        );
+        debugPrint('[AppSettings] update skipped: ${failure.message}');
+        if (strict) throw failure;
+        return;
+      }
+      current = read.settings;
+    } catch (error) {
+      // Only reachable when even the stat/backup failed: nothing was written.
+      debugPrint('[AppSettings] update read failed (${file.path}): $error');
+      if (strict) rethrow;
+      return;
+    }
+
+    final AppSettings updated;
+    try {
+      updated = mutate(current);
+    } catch (error) {
+      // A throwing mutation writes nothing. Strict callers see the error; the
+      // queue itself must survive, so a non-strict call only logs it.
+      debugPrint('[AppSettings] update mutate failed: $error');
+      if (strict) rethrow;
+      return;
+    }
+    final encoded = const JsonEncoder.withIndent('  ').convert(updated.toJson());
+    try {
+      await _writeAtomically(file, encoded);
+    } catch (error) {
+      debugPrint('[AppSettings] update failed: $error');
+      if (strict) rethrow;
+    }
+  }
+
+  /// Reads the baseline for [update] without calling [load] (which would
+  /// enqueue another write on the same queue and wait for itself).
+  static Future<({AppSettings settings, bool writable})> _readForUpdate(
+    File file,
+  ) async {
+    final type = await FileSystemEntity.type(file.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) {
+      return (settings: const AppSettings(), writable: true);
+    }
+    if (type != FileSystemEntityType.file) {
+      return (settings: const AppSettings(), writable: false);
+    }
+    try {
+      final raw = await file.readAsString();
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) {
+        throw FormatException(
+          'settings root is ${decoded.runtimeType}, expected a JSON object',
+        );
+      }
+      if (decoded.keys.any((key) => !_allowedKeys.contains(key))) {
+        await _backupLegacy(file);
+      }
+      return (settings: AppSettings.fromJson(decoded), writable: true);
+    } on FormatException catch (error) {
+      debugPrint('[AppSettings] update found damaged settings: $error');
+      // Keep the damaged bytes for diagnosis; the baseline must not re-arm
+      // destructive defaults.
+      await _backupCorrupt(file);
+      return (settings: _failClosed, writable: true);
+    }
   }
 
   static Future<void> _writeAtomically(File file, String encoded) async {
@@ -201,17 +352,31 @@ class SettingsApplyResult {
   final String message;
 }
 
-/// Window preferences shared by [AppSettings].
+/// Local preferences shared by [AppSettings] that are unrelated to the
+/// recording dataset: the macOS window, alert, input-guard and layout
+/// preferences.
 ///
-/// The R1b guard freezes `AppSettings`' own field/constructor set at the five
-/// recording fields so removed STT/API-key settings cannot come back. These
-/// two macOS window preferences are unrelated to that guard, so they live in
-/// this private base class; the public API is still `settings.silentStart` and
-/// `settings.hideOnClose`.
-abstract class _WindowPreferenceSettings {
-  const _WindowPreferenceSettings({
+/// The settings guard freezes `AppSettings`' own field/constructor set at the
+/// five recording fields so removed STT/API-key settings cannot come back.
+/// These preferences are unrelated to that guard, so they live in this private
+/// base class; the public API is still `settings.<key>` /
+/// `AppSettings.copyWith`.
+abstract class _PreferenceSettings {
+  const _PreferenceSettings({
     this.silentStart = false,
     this.hideOnClose = true,
+    this.autoGenerateWav = false,
+    this.systemNotificationsEnabled = true,
+    this.notifyRecordingDisconnected = true,
+    this.notifyLowBattery = true,
+    this.notifyBridgeUnhealthy = true,
+    this.notifyTranscriptionDone = true,
+    this.notifyInputGuardPaused = true,
+    this.alertSoundEnabled = true,
+    this.autoRestoreDefaultInput = false,
+    this.monitorSleepWhenIdle = true,
+    this.autoJoinSoftAp = false,
+    this.listPaneWidth,
   });
 
   /// Start with only the menu-bar icon instead of opening the main window.
@@ -226,9 +391,57 @@ abstract class _WindowPreferenceSettings {
   ///
   /// Defaults to true so an upgraded user keeps the existing behaviour.
   final bool hideOnClose;
+
+  /// Whether every finished recording additionally gets a derived WAV copy.
+  ///
+  /// Off by default: the local library keeps the compressed `.opus`.
+  /// Playback/share mux `.ogg` on demand, and the recording detail page can
+  /// export a WAV explicitly (that action ignores this flag). Turning it on
+  /// only affects recordings finalized after the change; history is never
+  /// back-filled.
+  final bool autoGenerateWav;
+
+  /// Master switch for in-app alerts. On by default; a damaged settings file
+  /// must not silently mute them.
+  final bool systemNotificationsEnabled;
+
+  /// Per-category switches. On by default, so an upgrade keeps alerting until
+  /// the user turns a category off.
+  final bool notifyRecordingDisconnected;
+  final bool notifyLowBattery;
+  final bool notifyBridgeUnhealthy;
+  final bool notifyTranscriptionDone;
+  final bool notifyInputGuardPaused;
+
+  /// Whether an alert also plays the built-in system sound. On by default.
+  final bool alertSoundEnabled;
+
+  /// Let the input guard switch the system default input back to the virtual
+  /// microphone on its own when another device takes it over. Opt-in; when the
+  /// default input keeps being taken back the guard pauses itself for a while
+  /// and raises an alert instead of fighting over it.
+  final bool autoRestoreDefaultInput;
+
+  /// Let the bridge's readback monitor sleep while no audio is flowing, so the
+  /// microphone-in-use indicator goes off between recordings. On by default:
+  /// the helper is started with `--monitor-idle-sleep` unless the user turns
+  /// this off, and it wakes as soon as audio arrives again. Applies the next
+  /// time the helper starts.
+  final bool monitorSleepWhenIdle;
+
+  /// Join the device hotspot automatically during a Wi-Fi export. Opt-in.
+  final bool autoJoinSoftAp;
+
+  /// Width of the library pane in points; `null` means "use the default".
+  /// Only a finite positive number is ever persisted.
+  final double? listPaneWidth;
 }
 
-class AppSettings extends _WindowPreferenceSettings {
+/// Sentinel for [AppSettings.copyWith]: distinguishes "keep the current pane
+/// width" from "clear it" (`listPaneWidth: null`).
+const Object _listPaneWidthUnset = Object();
+
+class AppSettings extends _PreferenceSettings {
   const AppSettings({
     this.autoRealtime = true,
     this.audioProfile = 'shirt',
@@ -237,13 +450,25 @@ class AppSettings extends _WindowPreferenceSettings {
     this.pendingDeviceDeletes = const [],
     super.silentStart,
     super.hideOnClose,
+    super.autoGenerateWav,
+    super.systemNotificationsEnabled,
+    super.notifyRecordingDisconnected,
+    super.notifyLowBattery,
+    super.notifyBridgeUnhealthy,
+    super.notifyTranscriptionDone,
+    super.notifyInputGuardPaused,
+    super.alertSoundEnabled,
+    super.autoRestoreDefaultInput,
+    super.monitorSleepWhenIdle,
+    super.autoJoinSoftAp,
+    super.listPaneWidth,
   });
 
   /// Automatically arm the live microphone session after connecting or when
   /// the device reports a recording in progress.
   final bool autoRealtime;
 
-  /// `far` / `shirt` / `close`; see [AudioProfile].
+  /// `far` / `shirt` / `close` / `off`; see [AudioProfile].
   final String audioProfile;
 
   /// Delete the device-side file after a live microphone session ends.
@@ -269,6 +494,18 @@ class AppSettings extends _WindowPreferenceSettings {
     List<int>? pendingDeviceDeletes,
     bool? silentStart,
     bool? hideOnClose,
+    bool? autoGenerateWav,
+    bool? systemNotificationsEnabled,
+    bool? notifyRecordingDisconnected,
+    bool? notifyLowBattery,
+    bool? notifyBridgeUnhealthy,
+    bool? notifyTranscriptionDone,
+    bool? notifyInputGuardPaused,
+    bool? alertSoundEnabled,
+    bool? autoRestoreDefaultInput,
+    bool? monitorSleepWhenIdle,
+    bool? autoJoinSoftAp,
+    Object? listPaneWidth = _listPaneWidthUnset,
   }) {
     return AppSettings(
       autoRealtime: autoRealtime ?? this.autoRealtime,
@@ -279,6 +516,26 @@ class AppSettings extends _WindowPreferenceSettings {
       pendingDeviceDeletes: pendingDeviceDeletes ?? this.pendingDeviceDeletes,
       silentStart: silentStart ?? this.silentStart,
       hideOnClose: hideOnClose ?? this.hideOnClose,
+      autoGenerateWav: autoGenerateWav ?? this.autoGenerateWav,
+      systemNotificationsEnabled:
+          systemNotificationsEnabled ?? this.systemNotificationsEnabled,
+      notifyRecordingDisconnected:
+          notifyRecordingDisconnected ?? this.notifyRecordingDisconnected,
+      notifyLowBattery: notifyLowBattery ?? this.notifyLowBattery,
+      notifyBridgeUnhealthy:
+          notifyBridgeUnhealthy ?? this.notifyBridgeUnhealthy,
+      notifyTranscriptionDone:
+          notifyTranscriptionDone ?? this.notifyTranscriptionDone,
+      notifyInputGuardPaused:
+          notifyInputGuardPaused ?? this.notifyInputGuardPaused,
+      alertSoundEnabled: alertSoundEnabled ?? this.alertSoundEnabled,
+      autoRestoreDefaultInput:
+          autoRestoreDefaultInput ?? this.autoRestoreDefaultInput,
+      monitorSleepWhenIdle: monitorSleepWhenIdle ?? this.monitorSleepWhenIdle,
+      autoJoinSoftAp: autoJoinSoftAp ?? this.autoJoinSoftAp,
+      listPaneWidth: identical(listPaneWidth, _listPaneWidthUnset)
+          ? this.listPaneWidth
+          : _positiveDouble(listPaneWidth),
     );
   }
 
@@ -295,6 +552,28 @@ class AppSettings extends _WindowPreferenceSettings {
     // file keeps exactly the three original keys.
     if (silentStart) 'silentStart': true,
     if (!hideOnClose) 'hideOnClose': false,
+    // Off by default, so an untouched file keeps exactly the three original
+    // keys and the legacy-key detector never sees a new key on upgrade.
+    if (autoGenerateWav) 'autoGenerateWav': true,
+    // Default-on switches are only written when turned off.
+    if (!systemNotificationsEnabled) 'systemNotificationsEnabled': false,
+    if (!notifyRecordingDisconnected) 'notifyRecordingDisconnected': false,
+    if (!notifyLowBattery) 'notifyLowBattery': false,
+    if (!notifyBridgeUnhealthy) 'notifyBridgeUnhealthy': false,
+    if (!notifyTranscriptionDone) 'notifyTranscriptionDone': false,
+    if (!notifyInputGuardPaused) 'notifyInputGuardPaused': false,
+    if (!alertSoundEnabled) 'alertSoundEnabled': false,
+    // Opt-in switches are only written when turned on.
+    if (autoRestoreDefaultInput) 'autoRestoreDefaultInput': true,
+    if (autoJoinSoftAp) 'autoJoinSoftAp': true,
+    // Readback sleep defaults on, so only an explicit opt-out is written.
+    if (!monitorSleepWhenIdle) 'monitorSleepWhenIdle': false,
+    // A hostile number is never persisted, even if it reached a field through
+    // a direct constructor call.
+    if (listPaneWidth != null &&
+        listPaneWidth!.isFinite &&
+        listPaneWidth! > 0)
+      'listPaneWidth': listPaneWidth,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> map) {
@@ -318,6 +597,27 @@ class AppSettings extends _WindowPreferenceSettings {
       // Closing to the menu bar is the safe default: a missing or corrupted
       // value keeps hiding instead of terminating the app unexpectedly.
       hideOnClose: map['hideOnClose'] != false,
+      // Storage format is opt-in: only a real JSON `true` starts generating
+      // derived WAVs; anything else keeps the compressed-only default.
+      autoGenerateWav: map['autoGenerateWav'] == true,
+      // Alert switches default on: only a real JSON `false` mutes them, so a
+      // damaged or hand-edited value cannot silently turn alerts off.
+      systemNotificationsEnabled: map['systemNotificationsEnabled'] != false,
+      notifyRecordingDisconnected:
+          map['notifyRecordingDisconnected'] != false,
+      notifyLowBattery: map['notifyLowBattery'] != false,
+      notifyBridgeUnhealthy: map['notifyBridgeUnhealthy'] != false,
+      notifyTranscriptionDone: map['notifyTranscriptionDone'] != false,
+      notifyInputGuardPaused: map['notifyInputGuardPaused'] != false,
+      alertSoundEnabled: map['alertSoundEnabled'] != false,
+      // Input-guard and Wi-Fi switches are opt-in: only a real JSON `true`
+      // enables them.
+      autoRestoreDefaultInput: map['autoRestoreDefaultInput'] == true,
+      // Readback sleep defaults on: only a real JSON `false` turns it off, so
+      // missing or damaged values keep the safer microphone-indicator behavior.
+      monitorSleepWhenIdle: map['monitorSleepWhenIdle'] != false,
+      autoJoinSoftAp: map['autoJoinSoftAp'] == true,
+      listPaneWidth: _positiveDouble(map['listPaneWidth']),
     );
   }
 
@@ -335,5 +635,14 @@ class AppSettings extends _WindowPreferenceSettings {
     final s = '$v'.trim();
     if (s.isEmpty || s == 'null') return null;
     return s;
+  }
+
+  /// A pane width is only usable when it is a finite positive number; an int
+  /// from JSON becomes a double.
+  static double? _positiveDouble(dynamic v) {
+    if (v is! num) return null;
+    final value = v.toDouble();
+    if (!value.isFinite || value <= 0) return null;
+    return value;
   }
 }

@@ -32,9 +32,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'support/settings_surface_isolation.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(installSettingsSurfaceIsolation);
+  tearDown(clearSettingsSurfaceIsolation);
 
   final longDeviceName = List.filled(14, '很长的设备名称').join();
   final longStatus = List.filled(12, '设备连接状态说明很长').join();
@@ -81,6 +84,28 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
+  Future<void> settleSettingsControls(WidgetTester tester) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (find
+            .byKey(const ValueKey('settings-monitor-idle-sleep'))
+            .evaluate()
+            .isEmpty ||
+        find
+            .byKey(const ValueKey('settings-notify-master'))
+            .evaluate()
+            .isEmpty ||
+        find.text('正在读取服务配置…').evaluate().isNotEmpty) {
+      if (DateTime.now().isAfter(deadline)) {
+        fail('timed out waiting for settings controls');
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 2)),
+      );
+      await tester.pump();
+    }
+    await tester.pump();
+  }
+
   /// SectionLabel bottom to the first row of its group. The label carries a
   /// 4 pt bottom pad and SectionGroup a 12 pt top pad, so 16 is the contract.
   void expectLabelToFirstRow(
@@ -116,7 +141,8 @@ void main() {
         loginItemService: _FakeLoginItemService(),
       );
       addTearDown(c.dispose);
-      await pumpUi(tester, c, const SettingsScreen(), size: Size(width, 1600));
+      await pumpUi(tester, c, const SettingsScreen(), size: Size(width, 4200));
+      await settleSettingsControls(tester);
 
       expect(tester.takeException(), isNull);
       final left = columnLeft(width, settingsMaxWidth);
@@ -148,8 +174,8 @@ void main() {
 
       // Every switch uses the compact 40 × 24 slot and ends at the column.
       final switches = find.byType(AppSwitch);
-      expect(switches, findsNWidgets(6));
-      for (var i = 0; i < 6; i++) {
+      expect(switches, findsNWidgets(16));
+      for (var i = 0; i < 16; i++) {
         final slot = tester.getRect(switches.at(i));
         expect(slot.size, const Size(40, 24), reason: '$width: switch $i slot');
         expect(
@@ -164,7 +190,17 @@ void main() {
       const switchTitles = <String>[
         '自动传输',
         '用完删除设备录音',
+        '同时保留 WAV 副本',
         '录音实时转文字',
+        '防止蓝牙耳机抢走麦克风',
+        '空闲时暂停回读监听',
+        '启用提醒',
+        '录音意外中断',
+        '设备电量低',
+        '桥接未就绪',
+        '后台转写完成',
+        '自动切回暂停',
+        '提示音',
         '登录时自动启动',
         '静默启动',
         '关闭窗口时隐藏到菜单栏',
@@ -217,7 +253,7 @@ void main() {
       }
     });
 
-    testWidgets('设置页 ${width.toInt()} 宽：七个分组的 label 到首行都 ≤ 24 pt', (
+    testWidgets('设置页 ${width.toInt()} 宽：八个分组的 label 到首行都 ≤ 24 pt', (
       tester,
     ) async {
       final c = RecorderController(
@@ -225,7 +261,8 @@ void main() {
         loginItemService: _FakeLoginItemService(),
       );
       addTearDown(c.dispose);
-      await pumpUi(tester, c, const SettingsScreen(), size: Size(width, 1600));
+      await pumpUi(tester, c, const SettingsScreen(), size: Size(width, 4200));
+      await settleSettingsControls(tester);
       expect(tester.takeException(), isNull);
 
       final pairs = <(String, Finder)>[
@@ -241,6 +278,7 @@ void main() {
           ),
         ),
         ('诊断', find.text('桥接日志')),
+        ('提醒', find.text('启用提醒')),
         ('启动与窗口', find.byKey(const ValueKey('settings-launch-at-login'))),
       ];
       for (final (label, firstRow) in pairs) {
@@ -726,7 +764,7 @@ void main() {
     );
   });
 
-  testWidgets('InlinePlayer 358 宽：总高 64、seek/控制行 4 pt 间距、播放键在左', (
+  testWidgets('InlinePlayer 358 宽：总高 68、seek/控制行 8 pt 间距、播放键在左', (
     tester,
   ) async {
     const path = '/tmp/1783917051_访谈记录.opus';
@@ -747,20 +785,20 @@ void main() {
     final player = find.byType(InlinePlayer);
     final playerRect = tester.getRect(player);
     expect(playerRect.width, 358);
-    expect(playerRect.height, 64);
+    expect(playerRect.height, 68);
 
-    // Seek row (time + slider) and the transport row are separated by 4 pt.
+    // Seek row (time + slider) and the transport row are separated by 8 pt.
     final topRow = find
         .descendant(of: player, matching: find.byType(Row))
         .first;
     final wrap = find.descendant(of: player, matching: find.byType(Wrap)).first;
     expect(
       tester.getTopLeft(wrap).dy - tester.getBottomLeft(topRow).dy,
-      closeTo(AppSpacing.xs, 0.5),
+      closeTo(AppSpacing.sm, 0.5),
     );
 
     // Primary control starts at the content left edge, level with 00:00.
-    final play = find.byTooltip('播放录音');
+    final play = find.byTooltip('播放录音（空格）');
     expect(tester.getSize(play), const Size(40, 40));
     expect(tester.getTopLeft(play).dx, closeTo(playerRect.left, 0.5));
     expect(

@@ -28,7 +28,7 @@ Identity baseline for this document:
 | Virtual microphone display name | `soundcore Work` |
 | One-click installer | `D3200Bridge-Installer.pkg` |
 | Driver-only package | `D3200Mic-Driver.pkg` |
-| Version | `1.1.5+7` (the first public version is recorded as `1.1.5`) |
+| Version | `1.2.0+12` (current source; not yet released or tagged); the first public version is recorded as `1.1.5` |
 
 The build, packaging, and uninstall commands below run from the **repository root** (only the
 "Debug the app or the bridge alone" section enters a subdirectory). The public tree already
@@ -115,7 +115,13 @@ missing ones; in that case only a weak "copied files are intact" check is possib
    - reload CoreAudio (`killall coreaudiod`);
    - install `D3200 Bridge.app` into `/Applications`.
 4. Reopen the app so it looks up the device again. The system default input may fall back;
-   select `soundcore Work` (the virtual microphone) again, in Typeless too.
+   select `soundcore Work` (the virtual microphone) again, in Typeless too. The app's Home
+   page (showing its banner when the bridge is end-to-end ready and the app is connected or
+   recording) and the menu-bar popover also detect the system default input and offer to
+   switch it: 「设为默认输入」 tries exactly once and falls back to System Settings → Sound →
+   Input on failure. The Settings → audio pipeline section also offers a 「设为默认输入」
+   button below the Bluetooth device / driver / system input rows (one attempt, then a manual
+   path hint on failure).
 
 ### 4. Gatekeeper
 
@@ -183,7 +189,11 @@ bundle ID, never by display name**, because the earliest generation also display
 - **Upgrading from the earliest `soundcoreWork.driver`**: the UID remains
   `soundcore Work_UID`, so no reselection is normally needed. The bundle filename and bundle
   ID changed, however, so the installer removes the old bundle and installs the new one;
-  still open Sound settings and confirm the default input did not fall back.
+  still open Sound settings and confirm the default input did not fall back. The app also
+  flags a system default input that is not the virtual microphone on Home (when the bridge is
+  end-to-end ready) and in the menu-bar popover, with a one-shot switch prompt that falls
+  back to System Settings → Sound → Input; the Settings → audio pipeline rows display the
+  status and provide a 「设为默认输入」 button.
 - **Rollback** works the same way in reverse. Rolling back to `AnkerMic.driver` changes the
   UID back to the old value, so reselect input/output and the Typeless microphone. Rolling
   back to `soundcoreWork.driver` keeps the UID, but still verify the default input. Never roll
@@ -201,17 +211,37 @@ the bundle ID:
 - After upgrading, the new container is
   `~/Library/Containers/io.github.lionelsy.d3200bridge`; the old container is not moved
   automatically.
-- To keep old recordings/settings: quit the old app completely, back up
-  `Data/Documents/AnkerRecorder` inside the old container (local recordings, settings,
-  transcripts), launch the new app once so the system creates its container, then copy the
-  backup into the new container's `Data/Documents/AnkerRecorder`. **Do not rename the
-  container directory itself**; its metadata is bound to the bundle ID.
+- To keep old data: quit the old app completely, then back up the three paths below inside
+  the old container (all are required; they hold different data; `<old bundle ID>` is the
+  bundle ID from the table above):
+
+  | Path inside the old container | Contents |
+  |---|---|
+  | `Data/Documents/AnkerRecorder` | local recordings (`.opus`/`.wav` under `exports/`), settings, the bound device, transcripts |
+  | `Data/Library/Application Support/<old bundle ID>/AnkerRecorder` | realtime file keys (`realtime_file_keys.json`), recording-identity records (`take_identity.json` and its `.bak`), the ASR-secret write marker, and the in-container copy of the ASR secret (`asr_api_key`) used when the Keychain is unavailable |
+  | `Data/Library/Application Support/AnkerRecorder` | the sound-field profile (`audio_profile.json`); this level carries no bundle ID |
+
+  The bundle-ID level under Application Support is named after the app's own bundle ID, so
+  the copy destination is the new container's
+  `Data/Library/Application Support/io.github.lionelsy.d3200bridge/AnkerRecorder`; copying
+  only the `Application Support/AnkerRecorder` level without a bundle ID misses the file
+  keys and the recording-identity records. Launch the new app once so the system creates its
+  container, then copy the backups as follows (create the matching directory by hand where
+  it does not exist yet):
+
+  | Backup source (old container) | Copy to (new container) |
+  |---|---|
+  | `Data/Documents/AnkerRecorder` | `Data/Documents/AnkerRecorder` |
+  | `Data/Library/Application Support/<old bundle ID>/AnkerRecorder` | `Data/Library/Application Support/io.github.lionelsy.d3200bridge/AnkerRecorder` |
+  | `Data/Library/Application Support/AnkerRecorder` | `Data/Library/Application Support/AnkerRecorder` |
+
+  **Do not rename the container directory itself**; its metadata is bound to the bundle ID.
 - The ASR secret lives in the Keychain. On the first read, the new app checks both retired
-  services — `com.anker.ankerRecorder.asr` and `dev.d3200.bridge.asr` — and migrates a found
-  secret once into `io.github.lionelsy.d3200bridge.asr`; deleting the secret also removes the
-  legacy items. If neither legacy item exists, Settings shows it as unconfigured; re-enter it.
-  `AnkerRecorder` inside the container is an internal directory name kept for data
-  compatibility; it is not the product name.
+  services, preview first — `dev.d3200.bridge.asr`, then `com.anker.ankerRecorder.asr` — and
+  migrates a found secret once into `io.github.lionelsy.d3200bridge.asr`; deleting the secret
+  also removes the legacy items. If neither legacy item exists, Settings shows it as
+  unconfigured; re-enter it. `AnkerRecorder` inside the container is an internal directory
+  name kept for data compatibility; it is not the product name.
 
 **Installer receipts are separate.** The current install writes:
 
@@ -336,6 +366,11 @@ flutter build macos --debug
 > `Contents/Resources/pcm2blackhole`; it keeps whatever binary was embedded last time,
 > possibly an older one. Release and acceptance must go through
 > `build-installer.sh --build-app`.
+>
+> After a Debug build, run `./packaging/embed-debug-helper.sh` from the repository root to
+> refresh the embedded helper from the current `bridge/` sources (it only touches the Debug
+> product, re-signs it, and has a `--check` mode that verifies without modifying the app; see
+> [CONTRIBUTING.md](CONTRIBUTING.md) §4.1).
 
 Bridge only (install the driver first; the app does not need to run):
 
@@ -377,7 +412,42 @@ for how to generate the test tone.
    again, or unbind it in the phone app and retry.
 6. Let the app start the bundled bridge; no terminal, `nc`, or script is needed.
    The app binds `127.0.0.1:17890` at startup, but only carries PCM while the
-   device is recording; connecting while idle yields no audio.
+   device is recording; connecting while idle yields no audio. `autoGenerateWav`
+   (「同时保留 WAV 副本」 under Recording retention), `autoRestoreDefaultInput`
+   (default-input guard), and `autoJoinSoftAp` (hotspot auto-join) are off by default;
+   `monitorSleepWhenIdle` (readback-monitor idle sleep) is on by default. The Settings
+   screen provides switches for them. See "New configuration keys and effect timing" below
+   for their defaults and effect timing.
+
+### Bundled helper startup arguments
+
+The app starts `Contents/Resources/pcm2blackhole` with a fixed argument order; the first
+eight arguments are fixed and it appends a ninth, value-less argument
+`--monitor-idle-sleep` by default:
+
+```text
+--tcp 127.0.0.1:17890 --profile <far|shirt|close|off> \
+  --profile-file <audio_profile.json path> --parent-pid <app process pid> \
+  --monitor-idle-sleep
+```
+
+- `--profile` is the current audio-profile ID. `--profile-file` points to
+  `audio_profile.json` in the app container; the helper watches that file's directory for
+  events to switch profiles live (about 50 ms coalescing, with a ≤15 s fallback poll)
+  instead of the old fixed 0.5 s polling.
+- The backend configuration key `monitorSleepWhenIdle` is on by default (Settings →
+  Diagnostics 「空闲时暂停回读监听」): when true the app appends a ninth, value-less argument
+  `--monitor-idle-sleep`; the first eight arguments stay identical. Only an explicit false
+  keeps the eight-argument form. The app reads that key once after confirming the bundled
+  helper exists and before actually spawning it; a read failure falls back to off (readback
+  monitor always on).
+- The key does not hot-change a running helper: it takes effect **the next time the helper
+  starts** (reopening the app or after a helper restart). An older helper does not recognize
+  `--monitor-idle-sleep` and exits immediately; before enabling it, rebuild and re-embed the
+  helper with `packaging/build-installer.sh --build-app` (a standalone `flutter build` does
+  not re-embed the helper).
+- To roll back, set the key back to false and restart the helper; without the argument,
+  behavior and new log lines are unchanged.
 
 ### Optional: live transcription
 
@@ -390,7 +460,20 @@ Live transcription is off by default and only talks to an OpenAI-compatible ASR 
 - **The ASR service implementation and deployment material are not in this repository.**
   The app-side feature code is kept, but it is optional and not part of the microphone path.
 - In Settings, enter the service root URL (without `/v1`), model, and language, save, then
-  enable transcription when needed.
+  enable transcription when needed. Settings ships three OpenAI-compatible quick presets
+  (OpenAI / Groq / local service; URLs never carry `/v1`); picking one fills the URL, model,
+  and recommended transport mode, and every field stays editable. The API key is hidden by
+  default with a visibility toggle, and an unsaved-changes hint appears when the form differs
+  from the saved values.
+- 「发送测试音频」 (send test audio) uploads one 1.5 s synthetic tone, generated in code, to
+  the address currently in the form. It only proves the service accepts an upload and
+  returns a response; it does not prove the recording path or streaming mode. Local servers
+  such as whisper.cpp / mlx-whisper need an OpenAI-compatible shim first; this repository
+  does not ship one.
+- Saved local recordings can also be transcribed or retranscribed (「转写 / 重新转写」) from
+  the detail More menu or the list context menu, using the same ASR configuration. The entry
+  is hidden until a base URL is configured. It works with the live toggle off (it uploads
+  that recording to the configured service), and decoding reads `.opus` directly.
 - With a cloud ASR service, audio leaves the machine and is subject to that provider's terms.
 
 ---
@@ -406,13 +489,69 @@ labels are shown in parentheses below so you can match them.
   connect device, and quit.
 - **Stop recording** (`结束录音`) really finalizes the current device file (it is not
   a pause), then the "delete device recordings after use" decision runs.
-- Audio profiles: `far` / `shirt` / `close`, shown as `远端` / `衣领` / `贴嘴`; also
-  available in Settings. They only shape the virtual microphone output.
+- Audio profiles: `far` / `shirt` / `close` / `off`, shown as `远端` / `衣领` / `贴嘴` /
+  `原声`; also available in Settings and via the bridge's `--profile`. They only shape the
+  virtual microphone output. `off` (`原声`) bypasses the software DSP and outputs the raw
+  decoded device audio.
 - Settings (`设置`) → Recording retention (`录音保留`) → **delete device recordings
   after use** (`用完删除设备录音`, on by default): only live sessions the app started
   and stopped with a complete local copy are deleted; recordings started/stopped on
   the device, paused, or interrupted by a disconnect are kept.
 - Closing the window only hides it; BLE, recording, and the bridge keep running.
+- Besides the alert sound, the unread dot, and the menu-bar 「最近提醒」 list, in-app alerts
+  also appear as a banner overlaid at the top of the main window: one at a time, up to 8
+  additional alerts queued FIFO (dropping the oldest), auto-dismissed after 5 s, and closable
+  manually. Main-window visibility follows the native main-window visibility signal (false when
+  the window is closed into the menu bar, on a silent start, or minimized; native changes are
+  pushed over `soundcore/window`): native visibility false or entering the
+  background/paused/detached state clears the current alert and queue and ignores new events
+  without replaying them on resume; when native visibility is unknown (channel unavailable) it
+  falls back to app lifecycle only (`resumed` / `inactive` visible, `paused` / `hidden` /
+  `detached` not visible). The banner only renders inside the main window content, does not
+  change header/list geometry, and never shows or activates the main window.
+
+### New configuration keys and effect timing
+
+Settings are stored in `app_settings.json` inside the app container. The new keys and
+defaults are listed below (only non-default values are written to the file; missing keys
+read as defaults; a damaged settings file fails closed and does not re-enable
+「用完删除设备录音」). The seven alert switches live in Settings → Alerts; 「同时保留 WAV 副本」
+lives in Settings → Recording retention; the default-input guard is in Settings → audio pipeline
+(「防止蓝牙耳机抢走麦克风」); readback-monitor idle sleep is in Settings → Diagnostics
+(「空闲时暂停回读监听」); hotspot auto-join is in Settings → Transfer (「导出时自动连接设备热点」,
+shown only when the system supports auto-join). Each switch writes only its own key and rolls
+back with a message if saving fails. The library pane
+width `listPaneWidth` is adjusted in the three-pane workbench at window widths ≥900 pt via an
+8 pt handle (range 300–440 pt, default 320 pt) or by focusing the handle and pressing ← / → in
+8 pt steps; releasing a drag (only when the width changed) or a keyboard step writes that
+single key.
+
+| Configuration key / backend capability | Key | Default | Effect timing and behavior |
+|---|---|---|---|
+| In-app alerts master switch (Settings → Alerts 「启用提醒」) | `systemNotificationsEnabled` | on | Read when each alert fires; when off, no alert is shown and no sound preference is pushed; turning it off greys the category/sound sub-switches and keeps their values |
+| Five alert category switches (录音意外中断 / 设备电量低 / 桥接未就绪 / 后台转写完成 / 自动切回暂停) | `notifyRecordingDisconnected`, `notifyLowBattery`, `notifyBridgeUnhealthy`, `notifyTranscriptionDone`, `notifyInputGuardPaused` | all on | Read when each alert fires; background local-transcription completion alerts only when the app is not in the foreground and elapsed time is >30 s; failure neither alerts nor affects the transcript result |
+| Alert sound switch (Settings → Alerts 「提示音」) | `alertSoundEnabled` | on | Takes effect on the next alert; two sounds are at least 2 s apart |
+| Keep a WAV copy as well (Settings → Recording retention 「同时保留 WAV 副本」) | `autoGenerateWav` | off | Takes effect for recordings finalized afterwards (finalize / automatic pull / Wi-Fi paths) and never back-fills history; `.opus` is kept by default and playback/share create `.ogg` on demand; 「导出为 WAV」 on the detail page is not limited by this switch |
+| Default-input guard (Settings → audio pipeline 「防止蓝牙耳机抢走麦克风」; its in-app pause alert title is 「默认输入守护已暂停」, and the body says automatic restore is paused for 60 s and can be disabled in Settings under 「自动切回默认输入」) | `autoRestoreDefaultInput` | off | The backend setter updates the local cache, pushes to the native side, and persists only that key immediately; loaded from settings at startup. Restores only when the previous stable default input was `soundcore Work` and a recent device-list change/new default device caused the switch; a foreign input chosen manually is not overridden; a fourth restore within 10 s pauses the guard for 60 s and raises an in-app alert with that title/body |
+| Readback-monitor idle sleep (Settings → Diagnostics 「空闲时暂停回读监听」) | `monitorSleepWhenIdle` | on | Takes effect the next time the helper starts (requires a rebuilt/re-embedded helper); when true, the helper appends `--monitor-idle-sleep`, sleeps after 20 s idle and releases its monitor engine (so the menu-bar microphone indicator clears), and wakes/recreates on audio; the app shows "normal (idle)"; a failed wake returns to always-on and disables sleep for that helper |
+| Wi-Fi hotspot auto-join (Settings → Transfer 「导出时自动连接设备热点」) | `autoJoinSoftAp` | off | Read on the next Wi-Fi export start or resume; when supported by macOS and true, tries to join the hidden SoftAP automatically, restores the previous network afterwards, and falls back to manual connection on failure; if the join wait times out and the platform association later lands as a success while the previous-network record still belongs to that attempt, the service automatically attempts to restore the previous network once (a failed restore keeps the record for a later retry and does not retry on its own) |
+| Library pane width (three-pane workbench handle, window width ≥900 pt) | `listPaneWidth` | unset (null) | Restored asynchronously at startup, ignoring non-finite/non-positive values and clamping to 300–440 pt; a drag release (only when the width changed) or a keyboard/semantic step (8 pt each) writes this single key; layout-only clamping on narrow windows (up to 348 pt at a 900 pt window and 432 pt at 1120 pt) never overwrites the key |
+
+Offline tests cover these backend capabilities (in-app alerts, default-input guard,
+readback-monitor idle sleep, and Wi-Fi hotspot auto-join) as well as the WAV-copy switch, but
+end-to-end behavior on real hardware (real headset switching, alert sounds, hotspot
+association including the automatic one-time restore when a timed-out platform join lands
+later, sleep/wake) still needs device acceptance. Off by default are `autoGenerateWav`,
+`autoRestoreDefaultInput`, and `autoJoinSoftAp`; `monitorSleepWhenIdle` and the alert-related
+switches default to on; Wi-Fi export resume is backend
+batch-journal behavior, not a switch: when an incomplete batch exists, a 「上次导出未完成」
+banner at the top of the library offers continue / discard (plus cancel during a transfer),
+and the hotspot guidance dialog performs one bounded wait for the device hotspot (polling
+every 1.5 s, up to 2 min, cancellable), continues the export once automatically when the
+hotspot appears, and falls back to manual credentials on timeout, failure, or an exception.
+Offline tests cover these UI entry points; real-device Wi-Fi resume still needs acceptance.
+Settings → Diagnostics provides 「导出诊断包…」 (redacted), 「打开隔离目录」, and 「重新校验并删除设备副本」
+entries.
 
 ## Logs and diagnostics
 
@@ -425,7 +564,9 @@ The bridge log lives inside the app container (bundle ID
 
 Local recordings default to `Data/Documents/AnkerRecorder/exports` in the same container.
 `AnkerRecorder` is an internal directory name kept for data compatibility; it is not the
-product name.
+product name. Bridge and app logs share one serialised writer: once the file exceeds 1 MB its
+old content is atomically renamed to `soundcore-bridge.log.1` (no truncation), so check both
+files when diagnosing.
 
 Open `~/Library/Containers/` in Finder and enter the app's container. A normal startup
 contains lines such as:
@@ -438,12 +579,26 @@ pcm2blackhole ready: soundcore Work id=… out=48000.0Hz/2ch
 ```
 
 A missing `parent-pid` line means an old app is still running; a missing `connected` /
-`ready` line means the helper or driver is not ready.
+`ready` line means the helper or driver is not ready. Engine-restart result lines append the
+elapsed time after the existing prefix so multi-second restart stalls can be located:
+`[Bridge] engine restart succeeded (elapsed=<n>ms)` and
+`[Bridge] engine restart failed (stage=… domain=… code=…) elapsed=<n>ms`; health matching is
+by prefix, and the soak FAIL substring matches still hold.
 
-- The app shows "normal" only when all three axes (engine / TCP / readback) are up;
-  these terms are defined in [README.en.md](README.en.md#glossary).
+- The app shows "normal" only when all three axes (engine / TCP / readback) are up. When the
+  backend configuration key `monitorSleepWhenIdle` (on by default; toggled by Settings →
+  Diagnostics 「空闲时暂停回读监听」) is enabled and sleeping, readback is idle and the app shows
+  "normal (idle)" (not a fault); it returns to all three up after the monitor wakes and logs
+  `[Bridge] monitor listening on …`. These terms are defined in
+  [README.en.md](README.en.md#glossary).
 - `device not found`, `engine start failed`, and `helper exited` are failures;
-  `monitor start failed` means degraded operation.
+  `monitor start failed` means degraded operation. With that key enabled, each sleep round
+  logs `[Bridge] monitor sleeping`, and a successful wake logs the existing
+  `monitor listening on` line; `monitor pre-roll …`, `monitor wake …`, and
+  `monitor idle self-check …` lines are diagnostic only and do not affect health.
+  `monitor wake failed` is usually preceded by `monitor start failed` (when starting the
+  monitor failed); a 2 s audio-queue pre-roll timeout can write `monitor wake timed out`
+  directly, with no guaranteed `monitor start failed` line before it.
 - `no-hear` means the bridge detected silent output and recovered; first confirm the device is
   still recording, then check that both the system input and Typeless use `soundcore Work`
   (the virtual microphone), and that the app has Microphone permission.
@@ -531,9 +686,11 @@ recordings on the device.
 | The app cannot connect to the recorder | Turn off phone Bluetooth/Feishu; check Bluetooth permission; restart the recorder |
 | Typeless produces no text | Both the system input and the Typeless microphone must be `soundcore Work` (the virtual microphone); make sure the device is recording; confirm Typeless has its own Microphone permission (some versions also need Accessibility) |
 | Typeless stutters every 2–4 seconds | A common cause is the app missing Microphone permission, so the readback watchdog restarts periodically; enable `D3200 Bridge` under Security & Privacy (macOS 12) / Privacy & Security (macOS 13+) → Microphone, then quit and reopen |
-| After upgrading, the default input/output changed or the Typeless microphone disappeared | The driver UID changed; reselect `soundcore Work` and `Auto-detect (soundcore Work)` as described in "Upgrade and migration" |
-| Wi-Fi export fails / cannot join the device hotspot | Allow the app's Local Network permission on first export; make sure the phone is not holding the device; confirm the hotspot is off after export |
+| After upgrading, the default input/output changed or the Typeless microphone disappeared | The driver UID changed; reselect `soundcore Work` and `Auto-detect (soundcore Work)` as described in "Upgrade and migration". The Home page (banner when end-to-end ready and connected/recording) and menu-bar popover flag a default input that is not the virtual microphone and offer 「设为默认输入」 (one attempt, then a System Settings → Sound → Input fallback); Settings → audio pipeline also has a 「设为默认输入」 button with a manual path hint on failure |
+| Wi-Fi export fails / cannot join the device hotspot | Allow the app's Local Network permission on first export; make sure the phone is not holding the device; confirm the hotspot is off after export. A later export of the same files to the same target directory can skip committed files and resume incomplete ones. When an incomplete batch exists, a 「上次导出未完成」 banner at the top of the library offers continue or discard (discard keeps already exported files); the hotspot guidance dialog performs one bounded wait for the device hotspot (polling every 1.5 s, up to 2 min, cancellable) and automatically continues the export once when the hotspot appears, and on timeout or failure you can open Wi-Fi settings or copy the SSID / password / endpoint to continue manually; hotspot auto-join can be enabled with the Settings → Transfer 「导出时自动连接设备热点」 switch (shown only when the system supports auto-join, off by default) and falls back to manual connection on failure; if the join wait times out and the platform association later lands as a success while the previous-network record still belongs to that attempt, the service automatically attempts to restore the previous network once (a failed restore keeps the record for a later retry and does not retry on its own) |
+| A Bluetooth headset takes over the system default input | Settings → audio pipeline provides the 「防止蓝牙耳机抢走麦克风」 switch (off by default); when enabled, it restores only switches that took a default input away from `soundcore Work` due to a device change and does not override a foreign input you chose manually; more than 3 restores within 10 s pause it for 60 s and raise an in-app alert titled 「默认输入守护已暂停」 (body says automatic restore is paused for 60 s and can be disabled in Settings under 「自动切回默认输入」) |
 | Data flows but there is no sound | Check the bridge log for `no-hear`; confirm the device is still recording and the system **input** is `soundcore Work`; if needed, quit and reopen the app |
+| `soundcore Work` cannot be selected as the default output | Expected: the virtual microphone is an input-only loopback, and the driver does not offer it as a default output or alert-sound device. Choose the built-in speakers or another output device |
 | Typeless drops the last word or two | About 1–1.5 s of fixed end-to-end latency (device firmware/BLE buffering); pause briefly before stopping, or record on the device and transcribe later |
 | The recording is still on the device | Check that "delete device recordings after use" is on; recordings the app did not own or that fail the integrity checks are never deleted automatically |
 | Gatekeeper blocks the installer | Right-click the pkg → Open; if a newer macOS has no Open entry, use "Open Anyway" in Security & Privacy (macOS 12) / Privacy & Security (macOS 13+); do the same for the app |

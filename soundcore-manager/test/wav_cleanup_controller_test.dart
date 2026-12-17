@@ -711,7 +711,7 @@ void main() {
     test(
       'a pull starting after the listing stops the batch with its real reason',
       () async {
-        // S6: the candidates exist and the up-front gate is open; the pull
+        // The candidates exist and the up-front gate is open; the pull
         // appears while the directory listing is in flight. The loop's
         // re-check must report the transfer, not the generic "nothing to
         // clean" text. `executePartialCleanup` is synchronous up to its first
@@ -995,7 +995,7 @@ void main() {
     );
   });
 
-  // ── ⑧ I6: explicit select-all recovery ─────────────────────────────
+  // ── ⑧ Explicit select-all recovery ─────────────────────────────────
   group('explicit select-all cleanup', () {
     test(
       'select-all deletes every proven WAV and keeps Opus bytes, transcripts '

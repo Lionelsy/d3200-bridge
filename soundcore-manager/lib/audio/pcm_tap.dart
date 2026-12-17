@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../platform/app_log.dart';
+
 /// Exposes decoded realtime PCM16 LE (48 kHz mono) over a loopback TCP socket.
 ///
 /// A tiny macOS audio bridge connects to this socket and plays the PCM into
@@ -19,13 +21,15 @@ class PcmTap {
     this.slowClientLogOnly = false,
     this.slowClientProbeInterval = const Duration(seconds: 1),
     this.logSink,
+    @visibleForTesting
+    this.closeGracePeriod = const Duration(milliseconds: 250),
     @visibleForTesting this.readPendingBytesOverride,
   });
 
   /// Loopback port the macOS bridge connects to in normal use.
   static const int defaultPort = 17890;
 
-  /// Send-buffer high-water mark for the slow-client eviction (A 项背压).
+  /// Send-buffer high-water mark for the slow-client eviction.
   ///
   /// Measured macOS cap on this machine was 146988 B; 128 KB is ~87% of it,
   /// i.e. a client whose kernel send queue is pinned at the cap. A healthy
@@ -61,20 +65,38 @@ class PcmTap {
   /// Per-client backlog accounting, registered on accept and cleared in
   /// [_dropClient]/[dispose] so eviction and cleanup share one path.
   final Map<Socket, _ClientBacklog> _backlogs = <Socket, _ClientBacklog>{};
+
+  /// Read subscriptions for the accepted sockets.
+  ///
+  /// A socket that is never listened to never observes EOF: a peer that
+  /// half-closes (or dies idle) would stay in the broadcast set in CLOSE_WAIT,
+  /// and the 1 Hz backlog watchdog would never stop. Every subscription is
+  /// released in [_dropClient]/[dispose], so reclamation still has exactly one
+  /// path.
+  final Map<Socket, StreamSubscription<Uint8List>> _subscriptions =
+      <Socket, StreamSubscription<Uint8List>>{};
   Timer? _backlogTimer;
 
   /// When true the eviction decision only logs「would evict」and keeps the
   /// client: the log-only transition for the un-calibrated SO_NWRITE
-  /// threshold (坑 11: injected [logSink] so Release keeps the record).
+  /// threshold (injected [logSink] so Release keeps the log record).
   final bool slowClientLogOnly;
 
   /// Poll cadence for the backlog watchdog. 1 Hz in production; tests inject
   /// a fake clock by shrinking this instead of sleeping on real timing.
   final Duration slowClientProbeInterval;
 
-  /// Injectable log target (坑 11). Defaults to stderr like the rest of this
-  /// file; tests capture lines through it.
+  /// Injectable log target. Observation lines default to stderr;
+  /// startup/listening failures route to [logAppError] so they survive a
+  /// release build. Tests capture both through it.
   final void Function(String message)? logSink;
+
+  /// Upper bound on the graceful socket close performed by [dispose].
+  ///
+  /// A peer that does not drain its connection is destroyed once this elapses,
+  /// so app shutdown can never be held by a wedged client.
+  @visibleForTesting
+  final Duration closeGracePeriod;
 
   /// Test seam: replaces the [Socket.getRawOption] read so a unit test can
   /// pin a send-buffer level without a real non-reading peer.
@@ -116,9 +138,28 @@ class PcmTap {
       );
       _server = server;
       server.listen((socket) {
+        if (!identical(_server, server)) {
+          // The listener was closed by [dispose] while this accept was in
+          // flight; never add a peer to a torn-down tap.
+          try {
+            socket.destroy();
+          } catch (_) {}
+          return;
+        }
         socket.setOption(SocketOption.tcpNoDelay, true);
         _clients.add(socket);
         _backlogs[socket] = _ClientBacklog();
+        // Drain the read side: without a listener the accepted socket never
+        // sees EOF, so an idle/half-closed peer would leak (CLOSE_WAIT), keep
+        // the broadcast set non-empty and keep the watchdog alive. Client data
+        // is discarded — the tap only ever writes.
+        _subscriptions[socket] = socket.listen(
+          (_) {},
+          onDone: () => _dropClient(socket),
+          onError: (Object error, StackTrace stackTrace) =>
+              _dropClient(socket, error: error),
+          cancelOnError: true,
+        );
         _ensureBacklogTimer();
         stderr.writeln(
           '[PcmTap] client connected (${_clients.length}) '
@@ -127,7 +168,9 @@ class PcmTap {
         // A peer reset does not throw from add(): it completes `done` with a
         // SocketException. Consume that error here (an unhandled `done`
         // error becomes a zone-level uncaught exception) and drop the dead
-        // client so the remaining clients keep receiving audio.
+        // client so the remaining clients keep receiving audio. The read
+        // subscription above watches the same socket, but it does not consume
+        // the write-sink error, so this consumer must stay.
         unawaited(
           socket.done.then<void>(
             (_) => _dropClient(socket),
@@ -135,24 +178,32 @@ class PcmTap {
                 _dropClient(socket, error: error),
           ),
         );
-      }, onError: (Object e) => debugPrint('[PcmTap] accept error: $e'));
+      }, onError: (Object e) => _logError('[PcmTap] accept error', e));
       debugPrint('[PcmTap] listening on 127.0.0.1:$port');
     } catch (e) {
-      debugPrint('[PcmTap] bind failed on $port: $e');
+      _logError('[PcmTap] bind failed on $port', e);
+    }
+  }
+
+  void _send(Socket socket, Uint8List pcm) {
+    try {
+      // Don't call flush() per frame: an in-flight flush makes the next
+      // flush throw "StreamSink is bound to a stream", which would drop the
+      // client. Socket.add() already sends asynchronously.
+      socket.add(pcm);
+    } catch (e) {
+      _dropClient(socket, error: e);
     }
   }
 
   void write(Uint8List pcm) {
     if (_clients.isEmpty || pcm.isEmpty) return;
+    if (_clients.length == 1) {
+      _send(_clients.first, pcm);
+      return;
+    }
     for (final socket in _clients.toList(growable: false)) {
-      try {
-        // Don't call flush() per frame: an in-flight flush makes the next
-        // flush throw "StreamSink is bound to a stream", which would drop the
-        // client. Socket.add() already sends asynchronously.
-        socket.add(pcm);
-      } catch (e) {
-        _dropClient(socket, error: e);
-      }
+      _send(socket, pcm);
     }
   }
 
@@ -243,7 +294,25 @@ class PcmTap {
     stderr.writeln(message);
   }
 
+  /// Records a startup/listening failure in the durable app log.
+  ///
+  /// `debugPrint` is a no-op in release builds, so a port conflict or an accept
+  /// failure would otherwise leave no trace in a field log. An injected
+  /// [logSink] still wins (tests capture the line); the default routes to
+  /// [logAppError], which appends to the shared log file in release builds.
+  void _logError(String message, Object error) {
+    final sink = logSink;
+    if (sink != null) {
+      sink('$message: $error');
+      return;
+    }
+    logAppError(message, error);
+  }
+
   /// Removes [socket] from the broadcast set exactly once and releases it.
+  ///
+  /// Also releases the read subscription so a socket reaped by EOF, reset,
+  /// write error or eviction leaves nothing behind.
   ///
   /// [error] is set when the connection failed (peer reset / closed sink /
   /// backlog eviction) instead of closing cleanly; the failure is logged so
@@ -251,6 +320,14 @@ class PcmTap {
   void _dropClient(Socket socket, {Object? error}) {
     final removed = _clients.remove(socket);
     _backlogs.remove(socket);
+    final subscription = _subscriptions.remove(socket);
+    if (subscription != null) {
+      try {
+        unawaited(subscription.cancel());
+      } catch (_) {
+        // Already closed; the socket is destroyed below either way.
+      }
+    }
     _cancelBacklogTimerIfIdle();
     if (!removed) return;
     if (error != null) {
@@ -268,14 +345,34 @@ class PcmTap {
     _backlogTimer?.cancel();
     _backlogTimer = null;
     _backlogs.clear();
-    for (final socket in _clients.toList(growable: false)) {
+    final server = _server;
+    _server = null;
+    await server?.close();
+    // Cancelling only shuts the read direction down; the socket is still
+    // closed gracefully below.
+    for (final subscription in _subscriptions.values.toList(growable: false)) {
       try {
-        await socket.close();
+        unawaited(subscription.cancel());
+      } catch (_) {
+        // Already closed; the close below still applies.
+      }
+    }
+    _subscriptions.clear();
+    final sockets = _clients.toList(growable: false);
+    _clients.clear();
+    await Future.wait(sockets.map(_closeWithGrace));
+  }
+
+  /// Closes [socket] gracefully, destroying it if the peer does not let the
+  /// close finish within [closeGracePeriod].
+  Future<void> _closeWithGrace(Socket socket) async {
+    try {
+      await socket.close().timeout(closeGracePeriod);
+    } catch (_) {
+      try {
+        socket.destroy();
       } catch (_) {}
     }
-    _clients.clear();
-    await _server?.close();
-    _server = null;
   }
 }
 

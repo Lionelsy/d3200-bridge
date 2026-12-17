@@ -20,10 +20,10 @@
 //      `src=app_stop_fallback`，journal 仍是 `starting`（非 terminal）。
 //   ③ 有 `_AppTake` 的正常 App stop 行为不变：`stopRecord` 仍写
 //      `stopping`，设备按键 status 1 仍 mint device take 且不被 fallback
-//      停掉（与 `device_stop_race_test.dart` ② 同一语义，这里作为 B2
+//      停掉（与 `device_stop_race_test.dart` ② 同一语义，这里作为
 //      `_appTake == null` 硬闸的回归对照）。
 //   ④ `0x18/82 00` 仍被扣在写线上（`stopRecord` 尚未返回）时，设备按键
-//      status 1（无 fileId）就已经被收养：B2 的 pending 在发送前置位，
+//      status 1（无 fileId）就已经被收养：pending 在发送前置位，
 //      不依赖写成功。收养建立 cold arm 并请求 autoRealtime；释放 00 后
 //      该 arm 仍能 kick（`stopRecord` 的写后清理按 token 门控），2.3 s
 //      后没有 `src=app_stop_fallback`。
@@ -246,7 +246,7 @@ void main() {
     );
     final requestsBefore = ble.listRequests;
 
-    // 正常 App stop：有 `_AppTake` 时旧实现就会写 `stopping`；B2 的
+    // 正常 App stop：有 `_AppTake` 时旧实现就会写 `stopping`；
     // `_appTake == null` 硬闸不得改变它。
     await c.stopRecord();
     expect(c.recording, isTrue, reason: 'status 0 has not arrived');
@@ -276,7 +276,7 @@ void main() {
     expect(deviceTakes.single.phase, TakePhase.starting);
     expect(store.identityForToken(appToken)!.phase, TakePhase.superseded);
 
-    // 旧 App take 的实时传输不被 B2 改动：sink 仍属于旧文件，字节不丢。
+    // 旧 App take 的实时传输不被收养改动：sink 仍属于旧文件，字节不丢。
     expect(c.recording, isTrue);
     expect(c.realtimeState.active, isTrue);
     expect(c.realtimeState.fileId, appFileId);
@@ -609,7 +609,7 @@ Future<_NoAppTakeRace> _startProbeTimeoutRace() async {
         ble.listRequests == requestsBefore + 1 && ble.pendingListRequests == 1,
     reason: 'the adopted take requests its own autoRealtime inventory',
   );
-  // 只有 B2 收养分支会用这个 reason（:8106-8108）；普通 status-1 路径的
+  // 只有收养分支会用这个 reason；普通 status-1 路径的
   // reason 是 source（'0x18/0x82'）。这条日志证明走的是收养，而不是
   // 把帧当成 no-op 等 fallback。
   await _until(

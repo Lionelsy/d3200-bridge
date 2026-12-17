@@ -1,4 +1,4 @@
-// R10 M1: `bound_device.json` may only carry a battery snapshot for the
+// `bound_device.json` may only carry a battery snapshot for the
 // device that produced it. These are direct DeviceStore tests (no BLE): the
 // file seam keeps the developer's real Documents folder untouched.
 
@@ -121,7 +121,7 @@ void main() {
   });
 
   test('a legacy file without infoDeviceId loses the stale battery', () async {
-    // Written by an R9 build: device B plus device A's battery, no owner tag.
+    // Written by an older build: device B plus device A's battery, no owner tag.
     await file.writeAsString(
       jsonEncode(<String, dynamic>{
         'bound': true,
@@ -177,7 +177,7 @@ void main() {
     // No await between saves: every call writes its own temp file and commits
     // with rename, so the target can never hold a partial/interleaved write.
     // Ordering between concurrent saves is owned by the controller's
-    // LatestWriteQueue (see menu_bar_controller_test R14), not by DeviceStore,
+    // LatestWriteQueue (see menu_bar_controller_test), not by DeviceStore,
     // so this test asserts atomicity only.
     await Future.wait([
       for (final id in ids) DeviceStore.save(bound: true, device: device(id)),

@@ -1,4 +1,4 @@
-// P1: the device tab's build must not repeat inventory scans, must not probe
+// The device tab's build must not repeat inventory scans, must not probe
 // the disk once per row through a by-id rescan, and must not build
 // selection-only collections outside selection mode.
 //

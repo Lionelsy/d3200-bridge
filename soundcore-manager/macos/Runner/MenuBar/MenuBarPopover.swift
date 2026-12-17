@@ -2,22 +2,32 @@ import Cocoa
 import Combine
 import SwiftUI
 
-/// Phase 3A/3B layout constants, pinned by the native `MenuBarLayoutTests`.
-/// Technical spec §2.6: fixed 360 width, height 320–520 driven by the hosting
-/// view's fitting size; visual spec §7.1/§7.3: 16 pt side margins, 12 pt
-/// vertical margin, 44 pt header, 32 pt device row, 40 pt state row, 48 pt
-/// transport, 32 pt sound field, 32 pt collapsed connection area and 40 pt
-/// footer.
+/// Layout constants pinned by the native `MenuBarLayoutTests`.
+///
+/// The panel is 300 pt wide and its height follows the hosting view's fitting
+/// size, clamped to 120–360. The content is one status header (52 pt minimum),
+/// one equal-height action row per command (34 pt, 2 pt apart), a permanent
+/// sound-field chip row, a permanent default-input row and an optional recent
+/// alerts block (16 pt caption + 38 pt per alert) between two 11 pt rules.
 enum MenuBarPopoverMetrics {
-  /// Menu-like panel: narrow, one row per action, no in-popover sections.
+  /// Menu-like panel: narrow, one row per action, a compact alerts block.
   static let width: CGFloat = 300
   static let minHeight: CGFloat = 120
   static let maxHeight: CGFloat = 360
-  /// Two-line status block: state + device name.
-  static let headerHeight: CGFloat = 46
+  /// Two-line status block (title + state). The padding inside the block makes
+  /// this the minimum height, so a wrapped value cannot clip the state line.
+  static let headerHeight: CGFloat = 52
   /// Every action row is the same height; there is no primary/secondary
   /// button hierarchy. The list stays scannable like a native menu.
-  static let rowHeight: CGFloat = 30
+  static let rowHeight: CGFloat = 34
+  /// Vertical gap between the rows of one group.
+  static let rowGap: CGFloat = 2
+  /// The 「最近提醒」 caption strip above the alert rows.
+  static let alertCaptionHeight: CGFloat = 16
+  /// One recent alert: time column plus a two-line title/body block.
+  static let alertRowHeight: CGFloat = 38
+  /// The panel shows the newest alerts only; the service keeps more.
+  static let maxRecentAlerts = 5
   static let horizontalPadding: CGFloat = 10
   static let verticalPadding: CGFloat = 8
   /// Shared inset from the panel padding to the header and action-row content,
@@ -44,6 +54,11 @@ struct MenuBarPopoverDevice: Equatable, Identifiable {
 /// One popover command. Raw values are deliberately absent: the controller
 /// forwards the case and `MenuBarController.handlePopoverAction` maps it to the
 /// existing menu bar channel method names. No new channel method is added.
+///
+/// `.setAudioProfile` carries one of the four frozen sound-field ids and
+/// reuses the existing `setAudioProfile` channel method. `.fixDefaultInput` is
+/// the one native-only case: it calls the HAL probe and the System Settings
+/// deep link directly, never `soundcore/menubar`.
 enum MenuBarPopoverAction: Equatable {
   case startRecording
   case pauseRecording
@@ -52,6 +67,8 @@ enum MenuBarPopoverAction: Equatable {
   case startScan
   case stopScan
   case connectBoundDevice
+  case setAudioProfile(String)
+  case fixDefaultInput
 }
 
 /// The visual state classes shared by the status row and transport (technical
@@ -78,7 +95,7 @@ enum MenuBarPopoverStatusDot: Equatable {
   case muted
 }
 
-/// One ordered transport row as the popover renders it (B9). `transportRowIDs`
+/// One ordered transport row as the popover renders it. `transportRowIDs`
 /// owns the order; the view only maps each ID to its row spec. This is a read
 /// contract inside the native view model: it adds no key to the frozen 25-key
 /// snapshot, no stored field and no channel method.
@@ -110,9 +127,93 @@ enum MenuBarFrozenLabels {
   static let takeStateUnknown = "录音状态待确认"
 }
 
+/// One sound-field chip: the frozen id the command sends and its short label.
+struct MenuBarProfileOption: Equatable {
+  let id: String
+  let title: String
+}
+
+/// The four sound-field modes in the order the chips and the legacy menu show
+/// them. Both surfaces render this one list, so their ids, titles and order
+/// cannot drift apart. The bypass mode stays last.
+enum MenuBarProfileOptions {
+  static let all = [
+    MenuBarProfileOption(id: "far", title: "远端"),
+    MenuBarProfileOption(id: "shirt", title: "衣领"),
+    MenuBarProfileOption(id: "close", title: "贴嘴"),
+    MenuBarProfileOption(id: "off", title: "原声"),
+  ]
+
+  /// The id a chip may highlight, or `nil` when the snapshot carries no known
+  /// mode. An unknown or padded id highlights nothing instead of guessing.
+  static func selectedID(_ id: String) -> String? {
+    all.first { $0.id == id }?.id
+  }
+}
+
+/// The default-input row's three-state model, derived from the HAL probe.
+///
+/// The row is permanent, so the value is a fail-closed mapping instead of a
+/// suppressible warning: only an explicit `false` offers the switch action,
+/// and an unreadable default (`nil`) never claims the microphone is already
+/// the default. It is native-local and adds no snapshot key.
+enum MenuBarDefaultInputState: Equatable {
+  case isDefault
+  case notDefault
+  case unknown
+
+  static func from(isDefault: Bool?) -> MenuBarDefaultInputState {
+    guard let isDefault else { return .unknown }
+    return isDefault ? .isDefault : .notDefault
+  }
+
+  var title: String {
+    self == .notDefault ? "设为默认输入" : "默认输入"
+  }
+
+  var detail: String {
+    switch self {
+    case .isDefault:
+      return "已设为默认"
+    case .notDefault:
+      return "非默认"
+    case .unknown:
+      return "未知"
+    }
+  }
+
+  /// Only a known different default is actionable; the switch itself falls
+  /// back to the Sound settings pane when the HAL write is refused.
+  var needsAction: Bool {
+    self == .notDefault
+  }
+
+  var symbolName: String {
+    switch self {
+    case .isDefault:
+      return "mic.fill"
+    case .notDefault:
+      return "mic.slash"
+    case .unknown:
+      return "questionmark.circle"
+    }
+  }
+}
+
+/// One recent alert as the popover renders it: the time, the title and the
+/// body are already formatted plain values. The view never names the service
+/// or the event type that produced them.
+struct MenuBarAlertPresentation: Identifiable, Equatable {
+  let id: UUID
+  let timeText: String
+  let title: String
+  let body: String
+}
+
 /// The fields that can change section visibility or the popover height.
-/// Battery, profile and `can*` updates only refresh rendered values and must
-/// not trigger a re-measure (technical spec §2.6).
+/// Battery, profile, default-input text, alert copy and `can*` updates only
+/// refresh rendered values and must not trigger a re-measure (technical spec
+/// §2.6).
 struct MenuBarPopoverLayoutKey: Equatable {
   var connected: Bool
   var bound: Bool
@@ -126,6 +227,9 @@ struct MenuBarPopoverLayoutKey: Equatable {
   /// to four while the banner is already visible must re-measure the popover
   /// (technical spec §2.6).
   var errorText: String
+  /// Only the number of visible alerts changes the height; their copy is
+  /// clipped to fixed rows and must not re-measure.
+  var alertCount: Int
   var deviceCount: Int
   var hasBoundCandidate: Bool
 }
@@ -133,6 +237,10 @@ struct MenuBarPopoverLayoutKey: Equatable {
 /// Full value-type mirror of the frozen 25-key menu bar snapshot plus the four
 /// device keys (technical spec §2.4/§2.5). `takeStateUnknown` is derived from
 /// `stateLabel`; it is never carried over the channel.
+///
+/// `defaultInputState` and `recentAlerts` are the only native-local fields:
+/// the HAL probe and the in-app alert service supply them. They add no key to
+/// the 25-key payload and no channel method.
 struct MenuBarPopoverContext: Equatable {
   var connected: Bool
   var bound: Bool
@@ -160,6 +268,11 @@ struct MenuBarPopoverContext: Equatable {
   var canUnbind: Bool
   var canScan: Bool
   var canStopScan: Bool
+  /// Native-local default-input state; the row renders in every state.
+  var defaultInputState: MenuBarDefaultInputState
+  /// Native-local recent alerts, newest first, capped at
+  /// `MenuBarPopoverMetrics.maxRecentAlerts` by the initializer.
+  var recentAlerts: [MenuBarAlertPresentation]
 
   init(
     connected: Bool = false,
@@ -186,7 +299,9 @@ struct MenuBarPopoverContext: Equatable {
     canBind: Bool = false,
     canUnbind: Bool = false,
     canScan: Bool = false,
-    canStopScan: Bool = false
+    canStopScan: Bool = false,
+    defaultInputState: MenuBarDefaultInputState = .unknown,
+    recentAlerts: [MenuBarAlertPresentation] = []
   ) {
     self.connected = connected
     self.bound = bound
@@ -213,6 +328,10 @@ struct MenuBarPopoverContext: Equatable {
     self.canUnbind = canUnbind
     self.canScan = canScan
     self.canStopScan = canStopScan
+    self.defaultInputState = defaultInputState
+    self.recentAlerts = Array(
+      recentAlerts.prefix(MenuBarPopoverMetrics.maxRecentAlerts)
+    )
   }
 
   /// Shown until the first `updateSnapshot` arrives.
@@ -298,7 +417,7 @@ struct MenuBarPopoverContext: Equatable {
     }
   }
 
-  /// Single source for the popover's transport row order (B9).
+  /// Single source for the popover's transport row order.
   ///
   /// Primary row priority (stop first): busy → scanning → recording/paused →
   /// takeUnknown (connected stops, offline reports the unknown state) → queued
@@ -349,6 +468,7 @@ struct MenuBarPopoverContext: Equatable {
       hasStatus: displayStatus != nil,
       errorText: error?
         .trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+      alertCount: recentAlerts.count,
       deviceCount: devices.count,
       hasBoundCandidate: hasBoundCandidate
     )
@@ -451,7 +571,15 @@ final class MenuBarMenuAnchor {
 
 /// The anchor only supplies a coordinate space for `NSMenu.popUp`; it must
 /// never swallow the click that opens the menu.
+///
+/// The view is flipped so it shares the SwiftUI row's top-left origin: the
+/// footer places the menu at `bounds.maxY + menuAnchorGap`, which in the
+/// default bottom-left space would be *above* the row and let the menu cover
+/// 「更多…」 and 「打开工作台」. In the flipped space `maxY` is the row's bottom
+/// edge, so the menu opens just below it.
 private final class MenuBarMenuAnchorNSView: NSView {
+  override var isFlipped: Bool { true }
+
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
@@ -498,6 +626,9 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
   var onShowAllCommands: ((NSView) -> Void)?
   /// Typed popover commands. The controller never invokes the channel itself.
   var onAction: ((MenuBarPopoverAction) -> Void)?
+  /// Called once on the show path before the first frame. The menu-bar owner
+  /// marks the in-app alerts read there.
+  var onWillShow: (() -> Void)?
 
   /// Exposed to the native tests via `@testable`; the shell still owns every
   /// mutation.
@@ -509,7 +640,16 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
   private weak var anchorView: NSView?
   private var lastContext = MenuBarPopoverContext.preSnapshot
   private var lastLayoutKey = MenuBarPopoverContext.preSnapshot.layoutKey
-  private(set) var lastCloseAt: Date?
+  /// The newest context received while the popover was closed. It is replayed
+  /// on the show path, so a closed panel costs no SwiftUI update.
+  private var pendingContext: MenuBarPopoverContext?
+  /// True between `popoverWillShow` and `popoverDidShow`. Updates that land in
+  /// that window are applied instead of staged.
+  private var isAboutToShow = false
+  /// Monotonic `ProcessInfo.systemUptime` of the last close. Wall-clock time
+  /// must not decide the reopen window: an NTP or manual clock jump could
+  /// otherwise disable the status-item click.
+  private(set) var lastCloseUptime: TimeInterval?
   /// True while `NSMenu.popUp` runs its nested tracking loop. The local event
   /// monitor and `.transient` must ignore menu clicks so the popover stays
   /// open after a command is chosen or the menu is dismissed.
@@ -564,19 +704,20 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
   }
 
   var closedRecently: Bool {
-    closedRecently(at: Date())
+    closedRecently(atUptime: ProcessInfo.processInfo.systemUptime)
   }
 
   /// Deterministic form of the 0.2 s arbitration, shared by the status-item
-  /// click path and the native tests (technical spec §2.8).
-  func closedRecently(at now: Date) -> Bool {
-    guard let lastCloseAt else { return false }
-    return now.timeIntervalSince(lastCloseAt)
-      < MenuBarPopoverController.reopenSuppressionInterval
+  /// click path and the native tests (technical spec §2.8). Strictly shorter
+  /// than the interval: exactly 0.2 s after a close is already outside.
+  func closedRecently(atUptime now: TimeInterval) -> Bool {
+    guard let lastCloseUptime else { return false }
+    return now
+      < lastCloseUptime + MenuBarPopoverController.reopenSuppressionInterval
   }
 
   /// Technical spec §2.6: the popover height follows the hosting view's
-  /// fitting size, clamped to 320–520. macOS 12 has no content-sizing option
+  /// fitting size, clamped to 120–360. macOS 12 has no content-sizing option
   /// on NSHostingController, so the size is pushed explicitly.
   func updateContentSize() {
     guard let view = popover.contentViewController?.view else { return }
@@ -592,8 +733,11 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
     )
   }
 
-  /// The SwiftUI tree applies a context change on the next layout pass; a
-  /// same-turn `fittingSize` would measure the previous tree.
+  /// SwiftUI applies a model change during the next layout pass, so a
+  /// same-turn `fittingSize` would measure the previous tree. Measuring one
+  /// run-loop turn later is the portable form on the macOS 12 baseline; a
+  /// same-turn measurement happens to work on some newer systems but is not
+  /// relied on here.
   private func updateContentSizeDeferred() {
     DispatchQueue.main.async { [weak self] in
       self?.updateContentSize()
@@ -607,11 +751,10 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
     )
   }
 
-  /// Replaces the SwiftUI state only when the full 25+4-key context actually
-  /// changed, so repeated snapshots never re-layout the popover. A change
-  /// re-measures the fitting height only when a section's visibility or the
-  /// content height changed (technical spec §2.6); battery/profile/can*
-  /// updates skip the expensive `fittingSize` pass.
+  /// Stages the context while the popover is closed and applies it only on the
+  /// show path, so a closed panel costs no SwiftUI update. The newest value
+  /// always overwrites the staged one, and a value equal to the applied one
+  /// clears the stage instead of leaving a redundant replay behind.
   func update(context: MenuBarPopoverContext) {
     guard Thread.isMainThread else {
       DispatchQueue.main.async { [weak self] in
@@ -619,6 +762,19 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
       }
       return
     }
+    if popover.isShown || isAboutToShow {
+      apply(context)
+    } else {
+      pendingContext = (context == lastContext) ? nil : context
+    }
+  }
+
+  /// Replaces the SwiftUI state only when the full 25+4-key context actually
+  /// changed, so repeated snapshots never re-layout the popover. A change
+  /// re-measures the fitting height only when a section's visibility or the
+  /// content height changed (technical spec §2.6); battery/profile/can*
+  /// updates skip the expensive `fittingSize` pass.
+  private func apply(_ context: MenuBarPopoverContext) {
     guard context != lastContext else { return }
     let layoutChanged = context.layoutKey != lastLayoutKey
     lastContext = context
@@ -627,6 +783,29 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
     guard layoutChanged else { return }
     updateContentSizeDeferred()
   }
+
+  /// Replays the staged context once the popover is about to show.
+  private func flushPendingContext() {
+    guard let pending = pendingContext else { return }
+    pendingContext = nil
+    apply(pending)
+  }
+
+#if DEBUG
+  /// Native-test seams for the staging state machine. Debug builds only.
+  var contextForTesting: MenuBarPopoverContext {
+    lastContext
+  }
+
+  var pendingContextForTesting: MenuBarPopoverContext? {
+    pendingContext
+  }
+
+  func flushPendingContextForTesting() {
+    flushPendingContext()
+    updateContentSize()
+  }
+#endif
 
   private func dispatch(_ action: MenuBarPopoverAction) {
     onAction?(action)
@@ -783,8 +962,24 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
     return event.window !== anchorWindow
   }
 
+  /// The show path: replay whatever was staged while the panel was closed,
+  /// measure once against the current model so the first frame does not jump,
+  /// then fire the will-show hook exactly once.
+  func popoverWillShow(_ notification: Notification) {
+    isAboutToShow = true
+    flushPendingContext()
+    updateContentSize()
+    onWillShow?()
+  }
+
+  func popoverDidShow(_ notification: Notification) {
+    isAboutToShow = false
+    updateContentSize()
+  }
+
   func popoverDidClose(_ notification: Notification) {
-    lastCloseAt = Date()
+    isAboutToShow = false
+    lastCloseUptime = ProcessInfo.processInfo.systemUptime
     (anchorView as? NSStatusBarButton)?.highlight(false)
   }
 }
@@ -803,11 +998,11 @@ final class PopoverHostingController: NSHostingController<MenuBarPopoverView> {
   }
 }
 
-/// Phase 3B B1 popover: Header / Device row / State (+error banner) /
-/// Transport / sound field / connection area / Footer. The take timer reuses
-/// `status` (1 Hz from MenuBarPresenter, B6); no level meter, recent recordings
-/// or fake visualiser — v1 has no snapshot data for them and must not reserve
-/// height (technical spec §2.6, visual §7.3).
+/// Popover: Header / optional error banner / rule / transport + sound-field +
+/// default-input rows / optional recent alerts / rule / footer. The take timer
+/// reuses `status` (1 Hz from MenuBarPresenter). The recent alerts are a
+/// native-local block fed by the in-app alert service: they are not part of
+/// the frozen 25-key snapshot and never reserve height when empty.
 // MARK: - Row design system
 
 /// One palette for the whole panel. No custom success/record fills: the row
@@ -880,7 +1075,41 @@ enum MenuBarPalette {
   }
 }
 
-/// A native-menu-like row: 30 pt tall, 18 pt icon column, one 13 pt title and
+/// One recent alert: the send time in a narrow left column, the title on one
+/// line and the body on up to two. Rows are a fixed 38 pt so the panel height
+/// is exactly `caption + n × (row + gap)` per alert.
+private struct MenuBarAlertRow: View {
+  let alert: MenuBarAlertPresentation
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 8) {
+      Text(alert.timeText)
+        .font(.system(size: 10).monospacedDigit())
+        .foregroundColor(MenuBarPalette.textMuted)
+        .lineLimit(1)
+
+      VStack(alignment: .leading, spacing: 1) {
+        Text(alert.title)
+          .font(.system(size: 11, weight: .medium))
+          .foregroundColor(MenuBarPalette.textSecondary)
+          .lineLimit(1)
+          .truncationMode(.tail)
+        Text(alert.body)
+          .font(.system(size: 10))
+          .foregroundColor(MenuBarPalette.textMuted)
+          .lineLimit(2)
+          .truncationMode(.tail)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(.horizontal, MenuBarPopoverMetrics.rowInset)
+    .frame(height: MenuBarPopoverMetrics.alertRowHeight)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .combine)
+  }
+}
+
+/// A native-menu-like row: 34 pt tall, 18 pt icon column, one 13 pt title and
 /// an optional 11 pt trailing value. Every action uses this row, so there is no
 /// primary/secondary button hierarchy left to drift apart.
 private struct MenuBarRow: View {
@@ -907,7 +1136,10 @@ private struct MenuBarRow: View {
       .accessibilityIdentifier(identifier ?? "menubar.popover.row")
       .help(isEnabled ? title : title + "（当前不可用）")
     } else {
+      // Read-only rows are addressable too: the permanent default-input row
+      // renders its title/detail without an action in two of three states.
       content
+        .accessibilityIdentifier(identifier ?? "menubar.popover.row")
     }
   }
 
@@ -915,9 +1147,11 @@ private struct MenuBarRow: View {
     HStack(spacing: 8) {
       ZStack {
         if showsProgress {
+          // A small control in a 16 pt slot stays a readable spinner; the old
+          // 0.6 scale factor turned it into an unreadable smudge.
           ProgressView()
             .controlSize(.small)
-            .scaleEffect(0.6)
+            .frame(width: 16, height: 16)
         } else {
           Image(systemName: icon)
             .font(.system(size: 13, weight: .regular))
@@ -981,14 +1215,17 @@ private struct MenuBarRowSpec {
   var enabled: Bool
   var tint: Color?
   var progress: Bool = false
+  /// Optional trailing 11 pt value, forwarded to `MenuBarRow.detail`.
+  var detail: String? = nil
 }
 
 // MARK: - Popover
 
 /// Compact status panel: one two-line status header, then one row per action
-/// (结束/开始, 暂停/继续, 更多…, 打开工作台). Advanced device management stays
-/// in the "更多…" native menu and the workbench; the popover never duplicates
-/// it as sections, pickers and a footer toolbar.
+/// (结束/开始, 暂停/继续, 更多…, 打开工作台) plus a sound-field chip row, a
+/// permanent default-input row and an optional recent-alerts block. Advanced
+/// device management stays in the "更多…" native menu and the workbench; the
+/// popover adds no picker and no footer toolbar.
 struct MenuBarPopoverView: View {
   @ObservedObject var model: MenuBarPopoverModel
   var onAction: (MenuBarPopoverAction) -> Void
@@ -1007,6 +1244,11 @@ struct MenuBarPopoverView: View {
     let text = context.error?
       .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     return text.isEmpty ? nil : text
+  }
+
+  /// Native-local default-input state; the row renders in every state.
+  private var defaultInputState: MenuBarDefaultInputState {
+    context.defaultInputState
   }
 
   /// The connecting dot breathes between 55% and 100% opacity on a 600 ms
@@ -1088,24 +1330,36 @@ struct MenuBarPopoverView: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
-      header
-      // A failure is the first thing under the header, above the transport
-      // rule: it must not read as a footnote after the action rows.
-      if let errorText {
-        errorRow(errorText)
+    ScrollView(.vertical, showsIndicators: false) {
+      VStack(spacing: 0) {
+        header
+        // A failure is the first thing under the header, above the transport
+        // rule: it must not read as a footnote after the action rows.
+        if let errorText {
+          errorRow(errorText)
+        }
+        separator
+        VStack(spacing: MenuBarPopoverMetrics.rowGap) {
+          ForEach(Array(context.transportRowIDs.enumerated()), id: \.offset) { index, id in
+            row(spec(for: id), identifier: transportRowIdentifier(at: index))
+          }
+          profileRow
+          defaultInputRow
+        }
+        if !context.recentAlerts.isEmpty {
+          alertSection
+        }
+        separator
+        VStack(spacing: MenuBarPopoverMetrics.rowGap) {
+          moreRow
+          workbenchRow
+        }
       }
-      separator
-      ForEach(Array(context.transportRowIDs.enumerated()), id: \.offset) { index, id in
-        row(spec(for: id), identifier: transportRowIdentifier(at: index))
-      }
-      separator
-      moreRow
-      workbenchRow
+      .padding(.horizontal, MenuBarPopoverMetrics.horizontalPadding)
+      .padding(.vertical, MenuBarPopoverMetrics.verticalPadding)
+      .frame(width: MenuBarPopoverMetrics.width)
     }
-    .padding(.horizontal, MenuBarPopoverMetrics.horizontalPadding)
-    .padding(.vertical, MenuBarPopoverMetrics.verticalPadding)
-    .frame(width: MenuBarPopoverMetrics.width)
+    .frame(maxHeight: MenuBarPopoverMetrics.maxHeight)
     .background(MenuBarPalette.surface)
     .onExitCommand { onClose() }
     .onChange(of: context.isConnecting) { connecting in
@@ -1127,7 +1381,7 @@ struct MenuBarPopoverView: View {
         .frame(width: 18, height: 18)
         .accessibilityHidden(true)
 
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: 4) {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
           Text(context.deviceTitle)
             .font(.system(size: 13, weight: .semibold))
@@ -1162,6 +1416,9 @@ struct MenuBarPopoverView: View {
                 : MenuBarPalette.textSecondary
             )
             .lineLimit(1)
+            // The state line outranks the trailing battery so a long device
+            // name can never truncate it.
+            .layoutPriority(1)
 
           if let status = context.displayStatus {
             Text("·")
@@ -1179,7 +1436,8 @@ struct MenuBarPopoverView: View {
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .padding(.horizontal, MenuBarPopoverMetrics.rowInset)
-    .frame(height: MenuBarPopoverMetrics.headerHeight)
+    .padding(.vertical, 8)
+    .frame(minHeight: MenuBarPopoverMetrics.headerHeight)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(context.accessibilityLabel)
     .accessibilityIdentifier("menubar.popover.header")
@@ -1188,7 +1446,7 @@ struct MenuBarPopoverView: View {
   // MARK: Action rows
 
   /// Resolves one transport row. `transportRowIDs` owns order and presence;
-  /// this switch keeps the pre-B9 icon/title/action/enabled/tint/progress
+  /// this switch keeps the existing icon/title/action/enabled/tint/progress
   /// values verbatim.
   private func spec(for id: MenuBarTransportRowID) -> MenuBarRowSpec {
     switch id {
@@ -1196,7 +1454,7 @@ struct MenuBarPopoverView: View {
       // The operation itself (连接/同步/导出/保存/删除/下载) is already in the
       // header state line via Dart `stateLabel`/`status`; a second hard-coded
       // operation name here would mislabel every non-save busy window and
-      // repeat the header for saves (B3/B4).
+      // repeat the header for saves.
       return MenuBarRowSpec(
         icon: "hourglass",
         title: "请稍候",
@@ -1307,6 +1565,7 @@ struct MenuBarPopoverView: View {
     MenuBarRow(
       icon: spec.icon,
       title: spec.title,
+      detail: spec.detail,
       tint: spec.tint,
       isEnabled: spec.action != nil && spec.enabled,
       showsProgress: spec.progress,
@@ -1385,5 +1644,101 @@ struct MenuBarPopoverView: View {
       .fill(MenuBarPalette.separator)
       .frame(height: MenuBarPopoverMetrics.separatorHeight)
       .padding(.vertical, 5)
+  }
+
+  // MARK: Sound field, default input and recent alerts
+
+  /// The four frozen sound-field modes as one chip row. The current mode is
+  /// highlighted; tapping a chip sends `.setAudioProfile` with the frozen id,
+  /// so the legacy menu checkmark moves exactly as it does from that menu.
+  private var profileRow: some View {
+    HStack(spacing: 4) {
+      Text("声场")
+        .font(.system(size: 11))
+        .foregroundColor(MenuBarPalette.textMuted)
+      Spacer(minLength: 8)
+      ForEach(MenuBarProfileOptions.all, id: \.id) { option in
+        profileChip(option)
+      }
+    }
+    .padding(.horizontal, MenuBarPopoverMetrics.rowInset)
+    .frame(height: MenuBarPopoverMetrics.rowHeight)
+    .accessibilityIdentifier("menubar.popover.profile")
+  }
+
+  @ViewBuilder
+  private func profileChip(_ option: MenuBarProfileOption) -> some View {
+    let id = option.id
+    if MenuBarProfileOptions.selectedID(context.audioProfile) == id {
+      chip(option, id: id, selected: true)
+        .accessibilityAddTraits(.isSelected)
+    } else {
+      chip(option, id: id, selected: false)
+    }
+  }
+
+  /// One mode chip: the selected one is accented and bold, the others use the
+  /// readable secondary ink. No disabled or system-graphic colour is added, so
+  /// the palette keeps its pinned light/dark branches.
+  private func chip(
+    _ option: MenuBarProfileOption,
+    id: String,
+    selected: Bool
+  ) -> some View {
+    Button(action: { onAction(.setAudioProfile(id)) }) {
+      Text(option.title)
+        .font(.system(size: 11, weight: selected ? .semibold : .regular))
+        .foregroundColor(
+          selected ? MenuBarPalette.accent : MenuBarPalette.textSecondary
+        )
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .background(
+          RoundedRectangle(cornerRadius: 5)
+            .fill(selected ? MenuBarPalette.accent.opacity(0.18) : Color.clear)
+        )
+        // The 5 pt above and below keep the pill 24 pt tall while the whole
+        // 34 pt row stays clickable.
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help(option.title)
+    .accessibilityIdentifier("menubar.popover.profile." + id)
+  }
+
+  /// The permanent default-input row. The three fail-closed states all render;
+  /// only a known different default offers the switch command.
+  private var defaultInputRow: some View {
+    let state = defaultInputState
+    return row(
+      MenuBarRowSpec(
+        icon: state.symbolName,
+        title: state.title,
+        action: state.needsAction ? .fixDefaultInput : nil,
+        enabled: state.needsAction,
+        tint: state.needsAction ? MenuBarPalette.warning : nil,
+        detail: state.detail
+      ),
+      identifier: "menubar.popover.defaultInput"
+    )
+  }
+
+  /// The newest alerts, newest first. Rendered only when the list is
+  /// non-empty: an empty alert service leaves no placeholder strip behind.
+  private var alertSection: some View {
+    VStack(spacing: MenuBarPopoverMetrics.rowGap) {
+      Text("最近提醒")
+        .font(.system(size: 11))
+        .foregroundColor(MenuBarPalette.textMuted)
+        .frame(height: MenuBarPopoverMetrics.alertCaptionHeight)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, MenuBarPopoverMetrics.rowInset)
+      ForEach(context.recentAlerts) { alert in
+        MenuBarAlertRow(alert: alert)
+      }
+    }
+    .padding(.top, MenuBarPopoverMetrics.rowGap)
+    .accessibilityIdentifier("menubar.popover.alerts")
   }
 }

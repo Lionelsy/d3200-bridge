@@ -1,4 +1,4 @@
-// P2: playback position is a narrow signal.
+// Playback position is a narrow signal.
 //
 // just_audio emits `positionStream` every 16–200 ms while playing. That tick is
 // only consumed by the inline transport; notifying the whole ChangeNotifier

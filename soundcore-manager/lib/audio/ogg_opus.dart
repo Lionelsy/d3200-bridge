@@ -23,6 +23,12 @@ class OggOpus {
 
   static const int _maxTempAttempts = 1000;
 
+  static const int _packetsPerPage = 50;
+
+  /// Stream read size for the muxer; matches the decoder chunking in
+  /// `opus_wave.dart` and is a multiple of [frameSize].
+  static const int _readChunkBytes = frameSize * 100;
+
   /// Reserves a unique sibling of [target] with `exclusive: true`.
   ///
   /// A fixed `<target>.tmp` would let two exports of the same name overwrite
@@ -409,42 +415,103 @@ class OggOpus {
   }
 
   /// Isolate entry point for [writePlayableTo]; takes only sendable values.
+  ///
+  /// Streams the source in [_readChunkBytes] chunks and writes one Ogg page at
+  /// a time to [job.temp], so peak memory stays proportional to a page instead
+  /// of the whole recording.
   static Future<void> _muxRawOpusToTemp(
     ({String source, String temp}) job,
   ) async {
-    final raw = await File(job.source).readAsBytes();
-    if (raw.isEmpty) {
-      throw StateError('文件为空');
+    final input = await File(job.source).open();
+    RandomAccessFile? output;
+    try {
+      final first = input.readSync(_readChunkBytes);
+      if (first.isEmpty) {
+        throw StateError('文件为空');
+      }
+      output = await File(job.temp).open(mode: FileMode.write);
+      final out = output;
+      _muxPackets(
+        _packetsFromFile(input, first),
+        (page) => out.writeFromSync(page),
+      );
+      out.flushSync();
+    } finally {
+      // Nested so a failing close cannot skip the remaining handle.
+      try {
+        if (output != null) await output.close();
+      } finally {
+        await input.close();
+      }
     }
-    final ogg = muxRawFrames(raw);
-    await File(job.temp).writeAsBytes(ogg, flush: true);
   }
 
-  /// Mux fixed-size (or trailing partial) frames into Ogg Opus bytes.
-  static Uint8List muxRawFrames(Uint8List raw) {
-    if (raw.isEmpty) {
-      throw StateError('无音频数据');
-    }
-    // Prefer exact 160-byte framing; otherwise treat whole buffer as one stream
-    // of opaque packets of 160 with a possible short tail.
-    final frames = <Uint8List>[];
+  /// Splits an in-memory raw stream into 160-byte packets plus an optional
+  /// short tail packet.
+  static Iterable<Uint8List> _packetsFromBytes(Uint8List raw) sync* {
     if (raw.length >= frameSize) {
       var o = 0;
       while (o + frameSize <= raw.length) {
-        frames.add(Uint8List.sublistView(raw, o, o + frameSize));
+        yield Uint8List.sublistView(raw, o, o + frameSize);
         o += frameSize;
       }
       if (o < raw.length) {
-        frames.add(Uint8List.sublistView(raw, o));
+        yield Uint8List.sublistView(raw, o);
       }
     } else {
-      frames.add(raw);
+      yield raw;
     }
+  }
 
-    final serial = 0x41524B52; // 'ARKR'
-    final out = BytesBuilder(copy: false);
+  /// Streams packets out of [source], starting with the already-read
+  /// [firstChunk].
+  ///
+  /// Short reads are carried into the next chunk; the sub-frame remainder only
+  /// becomes a packet at EOF. Every yielded packet owns its own buffer so it
+  /// stays valid after the reader advances.
+  static Iterable<Uint8List> _packetsFromFile(
+    RandomAccessFile source,
+    Uint8List firstChunk,
+  ) sync* {
+    var carry = Uint8List(0);
+    var chunk = firstChunk;
+    while (true) {
+      final data = carry.isEmpty
+          ? chunk
+          : (Uint8List(carry.length + chunk.length)
+              ..setRange(0, carry.length, carry)
+              ..setRange(carry.length, carry.length + chunk.length, chunk));
+      final completeLength = (data.length ~/ frameSize) * frameSize;
+      for (var offset = 0; offset < completeLength; offset += frameSize) {
+        yield Uint8List.fromList(
+          Uint8List.sublistView(data, offset, offset + frameSize),
+        );
+      }
+      carry = completeLength == data.length
+          ? Uint8List(0)
+          : Uint8List.fromList(data.sublist(completeLength));
+      chunk = source.readSync(_readChunkBytes);
+      if (chunk.isEmpty) {
+        if (carry.isNotEmpty) {
+          yield carry;
+        }
+        return;
+      }
+    }
+  }
+
+  /// Builds and emits the complete page sequence (BOS head, tags, data pages
+  /// with the last page marked EOS) for [packets].
+  ///
+  /// This is the single page-assembly path shared by [muxRawFrames] and the
+  /// streamed temp-file muxer, so both produce identical bytes.
+  static void _muxPackets(
+    Iterable<Uint8List> packets,
+    void Function(Uint8List page) sink,
+  ) {
+    const serial = 0x41524B52; // 'ARKR'
     var seq = 0;
-    out.add(
+    sink(
       _page(
         packets: [_opusHead(channels: 1, sampleRate: sampleRate)],
         serial: serial,
@@ -453,7 +520,7 @@ class OggOpus {
         bos: true,
       ),
     );
-    out.add(
+    sink(
       _page(
         packets: [_opusTags()],
         serial: serial,
@@ -463,25 +530,39 @@ class OggOpus {
     );
 
     var granule = 0;
-    const perPage = 50;
-    for (var i = 0; i < frames.length; i += perPage) {
-      final batch = frames.sublist(
-        i,
-        i + perPage > frames.length ? frames.length : i + perPage,
-      );
-      final packets = batch.map(_trimTrailingZeros).toList();
-      granule += samplesPerFrame * packets.length;
-      final eos = i + perPage >= frames.length;
-      out.add(
+    final batch = <Uint8List>[];
+    void flush({required bool eos}) {
+      granule += samplesPerFrame * batch.length;
+      sink(
         _page(
-          packets: packets,
+          packets: batch,
           serial: serial,
           sequence: seq++,
           granule: granule,
           eos: eos,
         ),
       );
+      batch.clear();
     }
+
+    for (final packet in packets) {
+      if (batch.length == _packetsPerPage) {
+        flush(eos: false);
+      }
+      batch.add(_trimTrailingZeros(packet));
+    }
+    if (batch.isNotEmpty) {
+      flush(eos: true);
+    }
+  }
+
+  /// Mux fixed-size (or trailing partial) frames into Ogg Opus bytes.
+  static Uint8List muxRawFrames(Uint8List raw) {
+    if (raw.isEmpty) {
+      throw StateError('无音频数据');
+    }
+    final out = BytesBuilder(copy: false);
+    _muxPackets(_packetsFromBytes(raw), out.add);
     return out.toBytes();
   }
 
@@ -585,18 +666,31 @@ class OggOpus {
     return bytes;
   }
 
-  /// Ogg CRC-32 (poly 0x04C11DB7, non-reflected, init 0).
-  static int _oggCrc(Uint8List data) {
-    var crc = 0;
-    for (final byte in data) {
-      crc ^= (byte & 0xFF) << 24;
-      for (var i = 0; i < 8; i++) {
+  static final Uint32List _crcTable = _buildCrcTable();
+
+  /// Lookup table for the Ogg CRC-32 (poly 0x04C11DB7, non-reflected, init 0).
+  static Uint32List _buildCrcTable() {
+    final table = Uint32List(256);
+    for (var i = 0; i < 256; i++) {
+      var crc = i << 24;
+      for (var bit = 0; bit < 8; bit++) {
         if ((crc & 0x80000000) != 0) {
           crc = ((crc << 1) ^ 0x04C11DB7) & 0xFFFFFFFF;
         } else {
           crc = (crc << 1) & 0xFFFFFFFF;
         }
       }
+      table[i] = crc & 0xFFFFFFFF;
+    }
+    return table;
+  }
+
+  /// Ogg CRC-32 (poly 0x04C11DB7, non-reflected, init 0).
+  static int _oggCrc(Uint8List data) {
+    var crc = 0;
+    for (final byte in data) {
+      crc = ((crc << 8) & 0xFFFFFFFF) ^
+          _crcTable[((crc >> 24) ^ (byte & 0xFF)) & 0xFF];
     }
     return crc;
   }

@@ -1,4 +1,4 @@
-// C2: a fileId-only `recordingView` must resolve from `localPathsByFileId`
+// A fileId-only `recordingView` must resolve from `localPathsByFileId`
 // alone. The map is the authoritative {fileId: path} projection of
 // `exportedPaths` (both are rebuilt together by the controller's register/
 // replace helpers), so a miss means "no local copy" and must never trigger a

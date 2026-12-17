@@ -9,7 +9,7 @@
 
 | 版本 | 支持状态 |
 |---|---|
-| `1.1.x`（当前源码 `1.1.5+7`，`soundcore-manager/pubspec.yaml` 的 `version`） | 接收安全修复 |
+| `1.2.x`（当前源码 `1.2.0+12`，`soundcore-manager/pubspec.yaml` 的 `version`） | 接收安全修复 |
 | 更早的版本 | 不提供安全修复，请先升级 |
 
 本文件只描述当前状态，不构成对未来版本的承诺。
@@ -43,9 +43,10 @@
 - 真实录音、导出文件与听写文本。需要复现时请用合成音频或占位字符串。
 
 App 的桥接日志在沙箱容器的 `Library/Logs/soundcore-bridge.log`
-（`soundcore-manager/lib/platform/bridge_service.dart` 的日志路径）。日志本身只写状态行
-（profile、设备名/ID、采样率、队列毫秒、重启原因、TCP 端点、parent PID），不写 PCM 内容，
-但仍可能包含设备标识与路径。
+（`soundcore-manager/lib/platform/bridge_service.dart` 的日志路径；超过 1 MB 时旧内容
+轮转到同目录的 `soundcore-bridge.log.1`，提交日志时请把两份都按日志处理）。日志本身只写
+状态行（profile、设备名/ID、采样率、队列毫秒、重启原因、TCP 端点、parent PID），不写
+PCM 内容，但仍可能包含设备标识与路径。
 
 ## 已知设计限制（请知情）
 

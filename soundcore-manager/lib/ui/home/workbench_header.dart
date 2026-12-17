@@ -125,6 +125,20 @@ class WorkbenchHeader extends StatelessWidget {
             final compact =
                 constraints.maxWidth + horizontalPadding * 2 < 360 ||
                 systemTextScaler.scale(13) > 18;
+            // The status line only gets its own tooltip when the single-line
+            // text actually truncates and differs from the dot's state word;
+            // an untruncated or identical short line is already fully covered
+            // by the dot's tooltip and semantic label.
+            final statusTruncated =
+                connectionLine != null &&
+                _exceedsSingleLine(
+                  context,
+                  connectionLine,
+                  maxWidth:
+                      constraints.maxWidth -
+                      AppLayout.statusDotBox -
+                      AppSpacing.sm,
+                );
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
@@ -146,13 +160,16 @@ class WorkbenchHeader extends StatelessWidget {
                     ),
                     const SizedBox(width: AppSpacing.sm),
                     Expanded(
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppType.secondary.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textPrimary,
+                      child: Tooltip(
+                        message: name,
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppType.secondary.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                          ),
                         ),
                       ),
                     ),
@@ -228,12 +245,23 @@ class WorkbenchHeader extends StatelessWidget {
                           _StatusDot(color: dotColor, label: statusLabel),
                           const SizedBox(width: AppSpacing.sm),
                           Expanded(
-                            child: Text(
-                              connectionLine,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppType.secondary,
-                            ),
+                            child: connectionLine != statusLabel &&
+                                    statusTruncated
+                                ? Tooltip(
+                                    message: connectionLine,
+                                    child: Text(
+                                      connectionLine,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppType.secondary,
+                                    ),
+                                  )
+                                : Text(
+                                    connectionLine,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppType.secondary,
+                                  ),
                           ),
                         ],
                       ),
@@ -245,6 +273,29 @@ class WorkbenchHeader extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Whether [text] exceeds one line of [AppType.secondary] at [maxWidth].
+///
+/// Uses the same merged style, text scaler and direction as the rendered
+/// [Text] so the tooltip decision matches `RenderParagraph.didExceedMaxLines`.
+bool _exceedsSingleLine(
+  BuildContext context,
+  String text, {
+  required double maxWidth,
+}) {
+  if (text.isEmpty) return false;
+  if (maxWidth <= 0) return true;
+  final style = DefaultTextStyle.of(context).style.merge(AppType.secondary);
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    maxLines: 1,
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+  )..layout(maxWidth: maxWidth);
+  final exceeded = painter.didExceedMaxLines;
+  painter.dispose();
+  return exceeded;
 }
 
 class _RecordControl extends StatelessWidget {

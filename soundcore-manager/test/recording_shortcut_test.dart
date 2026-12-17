@@ -8,9 +8,15 @@ import 'package:anker_recorder/state/device_store.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/wifi/wifi_export_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'support/notification_isolation.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    installNotificationIsolation();
+  });
+  tearDown(clearNotificationIsolation);
 
   testWidgets('expired scan returns to idle so it can be retried', (
     tester,
@@ -333,7 +339,7 @@ class _FakeBleService extends BleService {
         await _startWriteRelease!.future;
       }
     }
-    // Real firmware answers the R1a idle probe. Without a reply every start
+    // Real firmware answers the idle probe. Without a reply every start
     // waits the full 1200 ms probe timeout, which made the reconnect test's
     // fixed wait race the start command.
     final isDeviceInfo =

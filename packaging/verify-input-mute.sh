@@ -123,6 +123,10 @@ STATE_FILE=""
 STATE_OWNED=0
 DEFAULT_STATE_FILE="${TMPDIR:-/tmp}/r7-input-mute.state"
 LOCK_DIR="${TMPDIR:-/tmp}/r7-input-mute.lock"
+LOCK_GRACE="${LOCK_GRACE:-5}"
+RECLAIM_GRACE="${RECLAIM_GRACE:-5}"
+RECLAIM_OWNER_TOKEN=""
+RECLAIM_BUSY=0
 LOCK_HELD=0
 SOUT_ONLY_COVERED=0
 SOUT_ONLY_DOUT_UID=""
@@ -191,24 +195,250 @@ lock_owner_is_live() { # <pid>
   return 1
 }
 
+lock_dir_age() { # <dir>; prints age in seconds (missing dir = very old)
+  local dir="$1" now mtime
+  now="$(date +%s)"
+  mtime="$(stat -f '%m' "$dir" 2>/dev/null || echo 0)"
+  case "$mtime" in ''|*[!0-9]*) mtime=0 ;; esac
+  if [ "$mtime" -gt "$now" ]; then now="$mtime"; fi
+  printf '%s\n' "$((now - mtime))"
+}
+
+write_lock_pid() { # <lock-dir>
+  local dir="$1" tmp="$1/pid.$$"
+  printf '%s\n' "$$" >"$tmp" 2>/dev/null || { rm -f -- "$tmp" 2>/dev/null || true; return 1; }
+  chmod 600 "$tmp" 2>/dev/null || true
+  mv -f -- "$tmp" "$dir/pid" 2>/dev/null || { rm -f -- "$tmp" 2>/dev/null || true; return 1; }
+  return 0
+}
+
+new_lock_token() {
+  printf '%s-%s-%s\n' "$$" "$(date +%s)" "${RANDOM:-0}${RANDOM:-0}"
+}
+
+reclaim_owner_field() { # <owner-file> <key>
+  [ -f "$1" ] || return 1
+  sed -n "s/^$2=//p" "$1" 2>/dev/null | head -1
+}
+
+write_reclaim_owner() { # <reclaim-dir> <token>
+  local rdir="$1" token="$2" tmp="$LOCK_DIR.reclaim.owner.$$"
+  (
+    umask 077
+    {
+      printf 'pid=%s\n' "$$"
+      printf 'started=%s\n' "$(date +%s)"
+      printf 'token=%s\n' "$token"
+    } >"$tmp"
+  ) || { rm -f -- "$tmp" 2>/dev/null || true; return 1; }
+  chmod 600 "$tmp" 2>/dev/null || { rm -f -- "$tmp" 2>/dev/null || true; return 1; }
+  mv -f -- "$tmp" "$rdir/owner" 2>/dev/null || { rm -f -- "$tmp" 2>/dev/null || true; return 1; }
+  return 0
+}
+
+release_reclaim() {
+  local token="${1:-$RECLAIM_OWNER_TOKEN}" cur
+  [ -n "$token" ] || return 0
+  if [ -d "$LOCK_DIR.reclaim" ] && [ -f "$LOCK_DIR.reclaim/owner" ]; then
+    cur="$(reclaim_owner_field "$LOCK_DIR.reclaim/owner" token 2>/dev/null || true)"
+    if [ "$cur" = "$token" ]; then
+      rm -rf -- "$LOCK_DIR.reclaim" 2>/dev/null || true
+    fi
+  fi
+  if [ "$RECLAIM_OWNER_TOKEN" = "$token" ]; then
+    RECLAIM_OWNER_TOKEN=""
+  fi
+  return 0
+}
+
+# Serialize stale-lock reclamation through $LOCK_DIR.reclaim. Its owner file
+# carries pid/started/token; live holders are never deleted, and a stale
+# reclaim is only removed after an atomic rename plus a re-read snapshot check.
+acquire_reclaim() {
+  local rdir="$LOCK_DIR.reclaim" tries=0 busy_tries=0 max_tries=50 token
+  local age now ostarted oage opid snap_token snap_pid snap_started
+  local moved_token moved_pid moved_started stale_dest
+  RECLAIM_OWNER_TOKEN=""
+  RECLAIM_BUSY=0
+  while [ "$tries" -lt "$max_tries" ]; do
+    token="$(new_lock_token)"
+    if mkdir "$rdir" 2>/dev/null; then
+      if write_reclaim_owner "$rdir" "$token"; then
+        RECLAIM_OWNER_TOKEN="$token"
+        return 0
+      fi
+      rmdir "$rdir" 2>/dev/null || rm -rf -- "$rdir" 2>/dev/null || true
+      return 1
+    fi
+    if [ ! -f "$rdir/owner" ]; then
+      age="$(lock_dir_age "$rdir")"
+      if [ "$age" -lt "$RECLAIM_GRACE" ]; then
+        busy_tries=$((busy_tries + 1))
+        if [ "$busy_tries" -ge 5 ]; then
+          RECLAIM_BUSY=1
+          return 1
+        fi
+        sleep 0.2
+        tries=$((tries + 1))
+        continue
+      fi
+    else
+      opid="$(reclaim_owner_field "$rdir/owner" pid 2>/dev/null || true)"
+      if lock_owner_is_live "$opid"; then
+        busy_tries=$((busy_tries + 1))
+        if [ "$busy_tries" -ge 5 ]; then
+          RECLAIM_BUSY=1
+          return 1
+        fi
+        sleep 0.2
+        tries=$((tries + 1))
+        continue
+      fi
+      ostarted="$(reclaim_owner_field "$rdir/owner" started 2>/dev/null || true)"
+      age="$(lock_dir_age "$rdir")"
+      if printf '%s\n' "$ostarted" | grep -Eq '^[0-9]+$'; then
+        now="$(date +%s)"
+        oage=$((now - ostarted))
+        [ "$oage" -gt "$age" ] && age="$oage"
+      fi
+      if [ "$age" -lt "$RECLAIM_GRACE" ]; then
+        busy_tries=$((busy_tries + 1))
+        if [ "$busy_tries" -ge 5 ]; then
+          RECLAIM_BUSY=1
+          return 1
+        fi
+        sleep 0.2
+        tries=$((tries + 1))
+        continue
+      fi
+    fi
+    # Stale reclaim: snapshot its owner, then move the directory out of the
+    # way atomically. Re-read the moved directory to make sure we did not grab
+    # a freshly created reclaim.
+    snap_token="$(reclaim_owner_field "$rdir/owner" token 2>/dev/null || true)"
+    snap_pid="$(reclaim_owner_field "$rdir/owner" pid 2>/dev/null || true)"
+    snap_started="$(reclaim_owner_field "$rdir/owner" started 2>/dev/null || true)"
+    if [ -n "$snap_pid" ] && lock_owner_is_live "$snap_pid"; then
+      sleep 0.2
+      tries=$((tries + 1))
+      continue
+    fi
+    age="$(lock_dir_age "$rdir")"
+    if printf '%s\n' "$snap_started" | grep -Eq '^[0-9]+$'; then
+      now="$(date +%s)"
+      oage=$((now - snap_started))
+      [ "$oage" -gt "$age" ] && age="$oage"
+    fi
+    if [ "$age" -lt "$RECLAIM_GRACE" ]; then
+      sleep 0.2
+      tries=$((tries + 1))
+      continue
+    fi
+    stale_dest="$LOCK_DIR/reclaim.stale.$$.$tries"
+    if ! mv "$rdir" "$stale_dest" 2>/dev/null; then
+      sleep 0.2
+      tries=$((tries + 1))
+      continue
+    fi
+    moved_token=""; moved_pid=""; moved_started=""
+    if [ -f "$stale_dest/owner" ]; then
+      moved_token="$(reclaim_owner_field "$stale_dest/owner" token 2>/dev/null || true)"
+      moved_pid="$(reclaim_owner_field "$stale_dest/owner" pid 2>/dev/null || true)"
+      moved_started="$(reclaim_owner_field "$stale_dest/owner" started 2>/dev/null || true)"
+    fi
+    if [ "$moved_token" != "$snap_token" ] || [ "$moved_pid" != "$snap_pid" ] || [ "$moved_started" != "$snap_started" ]; then
+      mv "$stale_dest" "$rdir" 2>/dev/null || rm -rf -- "$stale_dest" 2>/dev/null || true
+      sleep 0.2
+      tries=$((tries + 1))
+      continue
+    fi
+    if [ -n "$moved_pid" ] && lock_owner_is_live "$moved_pid"; then
+      mv "$stale_dest" "$rdir" 2>/dev/null || rm -rf -- "$stale_dest" 2>/dev/null || true
+      sleep 0.2
+      tries=$((tries + 1))
+      continue
+    fi
+    if [ ! -f "$stale_dest/owner" ] && [ "$(lock_dir_age "$stale_dest")" -lt "$RECLAIM_GRACE" ]; then
+      mv "$stale_dest" "$rdir" 2>/dev/null || rm -rf -- "$stale_dest" 2>/dev/null || true
+      sleep 0.2
+      tries=$((tries + 1))
+      continue
+    fi
+    rm -rf -- "$stale_dest" 2>/dev/null || true
+    tries=$((tries + 1))
+  done
+  return 1
+}
+
 acquire_run_lock() {
-  local tries=0 pid
-  while [ "$tries" -lt 4 ]; do
+  local tries=0 pid age fresh_tries=0 max_tries=50 still_stale=1 stale_lock_dest
+  while [ "$tries" -lt "$max_tries" ]; do
     if mkdir "$LOCK_DIR" 2>/dev/null; then
-      printf '%s\n' "$$" >"$LOCK_DIR/pid" || { rmdir "$LOCK_DIR" 2>/dev/null; return 1; }
+      if ! write_lock_pid "$LOCK_DIR"; then
+        rm -rf -- "$LOCK_DIR" 2>/dev/null || true
+        return 1
+      fi
       printf '%s\n' "$SELF" >"$LOCK_DIR/self" 2>/dev/null || true
       chmod 700 "$LOCK_DIR" 2>/dev/null || true
       LOCK_HELD=1
       return 0
     fi
     pid="$(read_lock_pid || true)"
-    if lock_owner_is_live "$pid"; then
-      printf 'refusing to mutate audio state: another verify-input-mute.sh is already running (pid %s, lock %s)\n' "$pid" "$LOCK_DIR" >&2
-      printf 'two writers make any PASS/FAIL meaningless; wait for it to finish (or restore its state) first\n' >&2
-      return 1
+    if [ -n "$pid" ]; then
+      if lock_owner_is_live "$pid"; then
+        printf 'refusing to mutate audio state: another verify-input-mute.sh is already running (pid %s, lock %s)\n' "$pid" "$LOCK_DIR" >&2
+        printf 'two writers make any PASS/FAIL meaningless; wait for it to finish (or restore its state) first\n' >&2
+        return 1
+      fi
+    else
+      age="$(lock_dir_age "$LOCK_DIR")"
+      if [ "$age" -lt "$LOCK_GRACE" ]; then
+        fresh_tries=$((fresh_tries + 1))
+        if [ "$fresh_tries" -ge 5 ]; then
+          printf 'refusing to mutate audio state: lock %s is being acquired (no pid yet)\n' "$LOCK_DIR" >&2
+          return 1
+        fi
+        sleep 0.2
+        tries=$((tries + 1))
+        continue
+      fi
     fi
-    # Stale lock left by kill -9 / a crashed shell: remove and retry.
-    rm -rf -- "$LOCK_DIR" 2>/dev/null || true
+    if ! acquire_reclaim; then
+      if [ "$RECLAIM_BUSY" -eq 1 ]; then
+        printf 'refusing to mutate audio state: the run lock reclaim is held by another verify-input-mute.sh (%s)\n' "$LOCK_DIR.reclaim" >&2
+        return 1
+      fi
+      sleep 0.2
+      tries=$((tries + 1))
+      continue
+    fi
+    # Hold the reclaim right: re-read the lock pid and confirm it is still stale.
+    pid="$(read_lock_pid || true)"
+    still_stale=1
+    if [ -n "$pid" ]; then
+      if lock_owner_is_live "$pid"; then
+        still_stale=0
+      fi
+    else
+      age="$(lock_dir_age "$LOCK_DIR")"
+      if [ "$age" -lt "$LOCK_GRACE" ]; then
+        still_stale=0
+      fi
+    fi
+    if [ "$still_stale" -eq 1 ]; then
+      # Move the stale lock out of the way atomically before deleting it. A
+      # plain rm -rf after the re-read would race with a new owner that creates
+      # $LOCK_DIR in between; the atomic mv never removes a freshly created
+      # lock (if someone already replaced it, mv fails and we do not delete).
+      stale_lock_dest="$LOCK_DIR.discard.$$.$tries"
+      if mv "$LOCK_DIR" "$stale_lock_dest" 2>/dev/null; then
+        rm -rf -- "$stale_lock_dest" 2>/dev/null || true
+      fi
+    fi
+    release_reclaim
+    if [ "$still_stale" -eq 0 ]; then
+      sleep 0.1
+    fi
     tries=$((tries + 1))
   done
   printf 'cannot acquire the run lock: %s\n' "$LOCK_DIR" >&2
@@ -1087,7 +1317,8 @@ ffmpeg_audio_index() { # <name>
   # Enumeration can block forever when TCC is undecided or coreaudiod is wedged;
   # --check must fail rather than hang before it ever mutates anything.
   listing="$(with_timeout 15 ffmpeg -nostdin -hide_banner -f avfoundation -list_devices true -i '' 2>&1 || true)"
-  line="$(printf '%s\n' "$listing" | sed -n '/AVFoundation audio devices:/,$p' | grep -F "] $name" | head -1)"
+  line="$(printf '%s\n' "$listing" | sed -n '/AVFoundation audio devices:/,$p' \
+    | awk -v suffix="] $name" 'length($0) >= length(suffix) && substr($0, length($0) - length(suffix) + 1) == suffix { print; exit }')"
   [ -n "$line" ] || return 1
   printf '%s\n' "$line" | sed -n 's/.*\[\([0-9][0-9]*\)\].*/\1/p' | head -1
 }
@@ -1221,16 +1452,48 @@ concurrency_hits() {
 # Audio measurement
 # ---------------------------------------------------------------------------
 
+# Recursively signal a process and all of its descendants (no pgrep needed).
+kill_tree() { # <signal> <pid>
+  local sig="$1" pid="$2" child
+  [ -n "$pid" ] || return 0
+  for child in $(ps -axo pid=,ppid= 2>/dev/null | awk -v p="$pid" '$2==p {print $1}'); do
+    kill_tree "$sig" "$child"
+  done
+  kill -"$sig" "$pid" 2>/dev/null || true
+  return 0
+}
+
 with_timeout() { # <seconds> <command...>
   local secs="$1"; shift
   ( "$@" ) &
   local pid=$!
-  ( sleep "$secs"; kill -TERM "$pid" 2>/dev/null; sleep 2; kill -KILL "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+  (
+    sleeppid=""
+    trap '[ -n "$sleeppid" ] && kill -TERM "$sleeppid" 2>/dev/null; exit 0' TERM
+    sleep "$secs" &
+    sleeppid=$!
+    if ! wait "$sleeppid" 2>/dev/null; then
+      exit 0
+    fi
+    kill_tree TERM "$pid"
+    sleep 2 &
+    sleeppid=$!
+    if ! wait "$sleeppid" 2>/dev/null; then
+      exit 0
+    fi
+    kill_tree KILL "$pid"
+  ) >/dev/null 2>&1 &
   local watcher=$!
   wait "$pid"
   local rc=$?
-  kill -TERM "$watcher" 2>/dev/null
-  wait "$watcher" 2>/dev/null
+  kill -TERM "$watcher" 2>/dev/null || true
+  wait "$watcher" 2>/dev/null || true
+  # Fallback if the watcher somehow outlived its TERM trap: kill its tree too.
+  kill_tree KILL "$watcher" 2>/dev/null || true
+  wait "$watcher" 2>/dev/null || true
+  # If the watcher had to be killed or left anything behind, make sure the
+  # command's whole tree is gone as well.
+  kill_tree KILL "$pid"
   return "$rc"
 }
 
@@ -1521,9 +1784,9 @@ state_file_completed() { # <file>
 }
 
 write_state_file() {
-  local f="${STATE_FILE_ARG:-$DEFAULT_STATE_FILE}" allow_overwrite=0
+  local f="${STATE_FILE_ARG:-$DEFAULT_STATE_FILE}" allow_overwrite=0 tmpf
   STATE_FILE="$f"
-  if [ "$STATE_OWNED" -eq 1 ] || [ -n "$STATE_FILE_ARG" ]; then
+  if [ "$STATE_OWNED" -eq 1 ]; then
     allow_overwrite=1
   fi
   if [ -e "$f" ] && [ "$allow_overwrite" -ne 1 ]; then
@@ -1536,25 +1799,31 @@ write_state_file() {
       return 2
     fi
   fi
-  umask 077
-  {
-    printf 'format=1\n'
-    printf 'completed=0\n'
-    printf 'mode=%s\n' "$TARGET_MODE"
-    printf 'target_uid=%s\n' "$ST_TARGET_UID"
-    printf 'target_name=%s\n' "$ST_TARGET_NAME"
-    printf 'target_out_vol=%s\n' "$ST_TARGET_OUT_VOL"
-    printf 'target_out_mute=%s\n' "$ST_TARGET_OUT_MUTE"
-    printf 'target_in_vol=%s\n' "$ST_TARGET_IN_VOL"
-    printf 'target_in_mute=%s\n' "$ST_TARGET_IN_MUTE"
-    printf 'orig_out_uid=%s\n' "$ST_ORIG_OUT_UID"
-    printf 'orig_out_name=%s\n' "$ST_ORIG_OUT_NAME"
-    printf 'orig_sout_uid=%s\n' "$ST_ORIG_SOUT_UID"
-    printf 'sout_changed=%s\n' "$SOUT_CHANGED"
-    printf 'osascript_output_volume=%s\n' "$ST_OSA_VOLUME"
-    printf 'osascript_output_muted=%s\n' "$ST_OSA_MUTED"
-  } >"$f" || return 1
-  chmod 600 "$f" || return 1
+  # Write to a same-directory temp file, restrict it, then replace atomically;
+  # a failure leaves the old state file untouched and removes the temp file.
+  tmpf="$f.tmp.$$"
+  (
+    umask 077
+    {
+      printf 'format=1\n'
+      printf 'completed=0\n'
+      printf 'mode=%s\n' "$TARGET_MODE"
+      printf 'target_uid=%s\n' "$ST_TARGET_UID"
+      printf 'target_name=%s\n' "$ST_TARGET_NAME"
+      printf 'target_out_vol=%s\n' "$ST_TARGET_OUT_VOL"
+      printf 'target_out_mute=%s\n' "$ST_TARGET_OUT_MUTE"
+      printf 'target_in_vol=%s\n' "$ST_TARGET_IN_VOL"
+      printf 'target_in_mute=%s\n' "$ST_TARGET_IN_MUTE"
+      printf 'orig_out_uid=%s\n' "$ST_ORIG_OUT_UID"
+      printf 'orig_out_name=%s\n' "$ST_ORIG_OUT_NAME"
+      printf 'orig_sout_uid=%s\n' "$ST_ORIG_SOUT_UID"
+      printf 'sout_changed=%s\n' "$SOUT_CHANGED"
+      printf 'osascript_output_volume=%s\n' "$ST_OSA_VOLUME"
+      printf 'osascript_output_muted=%s\n' "$ST_OSA_MUTED"
+    } >"$tmpf"
+  ) || { rm -f -- "$tmpf" 2>/dev/null || true; return 1; }
+  chmod 600 "$tmpf" || { rm -f -- "$tmpf" 2>/dev/null || true; return 1; }
+  mv -f -- "$tmpf" "$f" 2>/dev/null || { rm -f -- "$tmpf" 2>/dev/null || true; return 1; }
   STATE_OWNED=1
   return 0
 }

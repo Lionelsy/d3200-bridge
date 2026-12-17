@@ -30,6 +30,12 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+# Every temporary inspection directory lives under this one root, removed by an
+# EXIT trap so an early `exit 2` or a failed pkgutil/expand never leaks it.
+TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/verify-r4.XXXXXX")"
+cleanup_tmp() { if [ -n "${TMP_ROOT:-}" ]; then rm -rf "$TMP_ROOT"; fi; }
+trap cleanup_tmp EXIT
+mk_tmp() { mktemp -d "$TMP_ROOT/t.XXXXXX"; }
 PRODUCT_ENV="$ROOT/packaging/product.env"
 if [ ! -f "$PRODUCT_ENV" ]; then
   echo "missing required file: $PRODUCT_ENV" >&2
@@ -133,6 +139,54 @@ manifest_field() { # <key>
   sed -n "s/^$1=//p" "$MANIFEST" | head -1
 }
 
+parse_pubspec_version() { # <pubspec.yaml> <short-var> <build-var>
+  local pubspec="$1" short_var="$2" build_var="$3" raw short build
+  [ -f "$pubspec" ] || return 1
+  raw="$(sed -n 's/^version:[[:space:]]*\(.*\)$/\1/p' "$pubspec" | head -1 | tr -d '[:space:]')"
+  printf '%s\n' "$raw" | grep -Eq '^[0-9][0-9A-Za-z.-]*(\+[0-9]+)?$' || return 1
+  case "$raw" in
+    *+*)
+      short="${raw%%+*}"
+      build="${raw#*+}"
+      ;;
+    *) return 1 ;;
+  esac
+  [ -n "$short" ] || return 1
+  printf '%s\n' "$build" | grep -Eq '^[0-9]+$' || return 1
+  printf -v "$short_var" '%s' "$short"
+  printf -v "$build_var" '%s' "$build"
+  return 0
+}
+
+PUB_VERSION_SHORT=""
+PUB_BUILD_NUMBER=""
+PUBSPEC_FILE="$ROOT/soundcore-manager/pubspec.yaml"
+if [ ! -f "$PUBSPEC_FILE" ]; then
+  src_missing "$PUBSPEC_FILE" "app version manifest (soundcore-manager/pubspec.yaml)"
+elif parse_pubspec_version "$PUBSPEC_FILE" PUB_VERSION_SHORT PUB_BUILD_NUMBER; then
+  ok "app version from soundcore-manager/pubspec.yaml: $PUB_VERSION_SHORT+$PUB_BUILD_NUMBER"
+else
+  if [ "$STRICT" -eq 1 ]; then
+    bad "soundcore-manager/pubspec.yaml has no parseable MAJOR.MINOR.PATCH+BUILD version" "fix the version: line in soundcore-manager/pubspec.yaml"
+  else
+    skip "soundcore-manager/pubspec.yaml has no parseable version (artifact version checks skipped)"
+  fi
+fi
+EXPECTED_VERSION="${VERSION:-$PUB_VERSION_SHORT}"
+EXPECTED_BUILD_NUMBER="${BUILD_NUMBER:-$PUB_BUILD_NUMBER}"
+if [ -n "${VERSION:-}" ]; then
+  case "$EXPECTED_VERSION" in
+    *+*)
+      bad "VERSION override must be the short version without +build: $EXPECTED_VERSION" "pass VERSION=MAJOR.MINOR.PATCH"
+      EXPECTED_VERSION="$PUB_VERSION_SHORT"
+      ;;
+  esac
+fi
+if [ -n "${BUILD_NUMBER:-}" ] && ! printf '%s\n' "$EXPECTED_BUILD_NUMBER" | grep -Eq '^[0-9]+$'; then
+  bad "BUILD_NUMBER override must be all digits: $EXPECTED_BUILD_NUMBER" "pass a numeric BUILD_NUMBER"
+  EXPECTED_BUILD_NUMBER="$PUB_BUILD_NUMBER"
+fi
+
 # A driver built from DRIVER_SRC legitimately leaves dist/r4 untouched. Only
 # skip the dist/r4 artifact requirements when the manifest says this build did
 # not come from dist/r4 and dist/r4 is absent altogether.
@@ -225,14 +279,24 @@ done
 
 # ------------------------------------------------------------- 2. Swift parse
 section 2 "Bridge compiles (parse only)"
-if [ ! -f bridge/main.swift ]; then
-  src_missing "$ROOT/bridge/main.swift" "bridge sources missing"
+# All three bridge sources: main.swift, the sound-field DSP and the drift
+# resampler. Parsing only main.swift would miss syntax errors in the other two.
+BRIDGE_SWIFT_FILES=(bridge/main.swift bridge/AudioProcessor.swift bridge/DriftResampler.swift)
+MISSING_SWIFT=0
+for f in "${BRIDGE_SWIFT_FILES[@]}"; do
+  if [ ! -f "$f" ]; then
+    src_missing "$ROOT/$f" "bridge sources missing"
+    MISSING_SWIFT=1
+  fi
+done
+if [ "$MISSING_SWIFT" -eq 1 ]; then
+  :
 elif ! command -v swiftc >/dev/null 2>&1; then
   skip "swiftc not available"
-elif out=$(swiftc -parse bridge/main.swift 2>&1); then
-  ok "swiftc -parse bridge/main.swift"
+elif out=$(swiftc -parse "${BRIDGE_SWIFT_FILES[@]}" 2>&1); then
+  ok "swiftc -parse ${BRIDGE_SWIFT_FILES[*]}"
 else
-  bad "swiftc -parse bridge/main.swift" "$out"
+  bad "swiftc -parse ${BRIDGE_SWIFT_FILES[*]}" "$out"
 fi
 
 # --------------------------------------------------------- 3. driver constants
@@ -538,6 +602,76 @@ else
   src_missing "$ROOT/packaging/install-notes.txt" "install notes source"
 fi
 
+# Every production pkgbuild must state the component relocation policy
+# explicitly: BundleIsRelocatable=false in a component plist, passed with
+# --component-plist. The macOS default differs across 13.5-26.
+pkgbuild_commands() { # <script>; prints one logical line per pkgbuild command
+  awk '
+    /^[[:space:]]*pkgbuild([[:space:]]|$)/ {
+      cmd = $0
+      while (cmd ~ /\\[[:space:]]*$/) {
+        sub(/\\[[:space:]]*$/, "", cmd)
+        if (getline nextline > 0) cmd = cmd " " nextline
+      }
+      print cmd
+    }
+  ' "$1"
+}
+
+component_plist_template_ok() { # <script>
+  local tpl
+  tpl="$(awk '/^write_component_plist\(\) \{/{flag=1} flag{print} flag && /^\}$/{exit}' "$1")"
+  [ -n "$tpl" ] || return 1
+  printf '%s\n' "$tpl" | awk '
+    /<plist/ { in_plist=1 }
+    in_plist && /<array>[[:space:]]*$/ { seen_array=1 }
+    seen_array && /<dict>[[:space:]]*$/ { seen_dict=1 }
+    seen_dict && /<\/dict>[[:space:]]*$/ { seen_dict_close=1 }
+    seen_dict_close && /<\/array>[[:space:]]*$/ { seen_array_close=1 }
+    /<key>BundleIsRelocatable<\/key>/ { reloc_key=1; next }
+    reloc_key && /^[[:space:]]*<false\/>[[:space:]]*$/ { reloc_false=1; reloc_key=0 }
+    END { exit !(in_plist && seen_array && seen_dict && seen_dict_close && seen_array_close && reloc_false) }
+  '
+}
+
+for pb_script in packaging/build-driver.sh packaging/build-installer.sh; do
+  if [ ! -f "$pb_script" ]; then
+    src_missing "$ROOT/$pb_script" "packaging build script"
+    continue
+  fi
+  pb_cmds="$(pkgbuild_commands "$pb_script")"
+  if [ -z "$pb_cmds" ]; then
+    bad "$pb_script has no pkgbuild invocation" "keep the pkgbuild calls with --component-plist"
+  else
+    pb_total=0
+    pb_missing_plist=0
+    pb_component_mode=0
+    while IFS= read -r pb_cmd; do
+      [ -n "$pb_cmd" ] || continue
+      pb_total=$((pb_total + 1))
+      printf '%s\n' "$pb_cmd" | grep -F -- '--component-plist' >/dev/null || pb_missing_plist=$((pb_missing_plist + 1))
+      if printf '%s\n' "$pb_cmd" | grep -Eq -- '--component([[:space:]]|$)'; then
+        pb_component_mode=$((pb_component_mode + 1))
+      fi
+    done <<< "$pb_cmds"
+    if [ "$pb_missing_plist" -eq 0 ] && [ "$pb_component_mode" -eq 0 ]; then
+      ok "$pb_script: all $pb_total pkgbuild command(s) pass --component-plist (no --component mode)"
+    else
+      bad "$pb_script: pkgbuild relocation flags missing ($pb_missing_plist without --component-plist, $pb_component_mode using --component)" "pass --component-plist with BundleIsRelocatable=false"
+    fi
+  fi
+  if component_plist_template_ok "$pb_script"; then
+    ok "$pb_script: component plist template is <array><dict> with BundleIsRelocatable=false"
+  else
+    bad "$pb_script: component plist template is not an <array>-wrapped dict with BundleIsRelocatable=false" "pkgbuild rejects a bare dict; wrap it in <array>"
+  fi
+done
+if [ -f packaging/build-installer.sh ] && grep -qE 'pkgbuild[^#]*--component([[:space:]]|$)' packaging/build-installer.sh; then
+  bad "build-installer.sh still uses pkgbuild --component" "use --root + --install-location /Applications + --component-plist"
+else
+  ok "build-installer.sh has no pkgbuild --component invocation"
+fi
+
 # -------------------------------------------------------- 10. stale artifacts
 section 10 "No stale artifacts in dist/"
 if [ -f "$DIST/SoundcoreWork-Driver.pkg" ]; then
@@ -592,7 +726,7 @@ if [ ! -f "$ONE_CLICK" ]; then
 else
   # `pkgutil --payload-files` on a product archive lists only its first embedded
   # component, so expand the product (with payloads) and read every component.
-  PRODUCT_TMP=$(mktemp -d)
+  PRODUCT_TMP=$(mk_tmp)
   PRODUCT_EXPAND="$PRODUCT_TMP/x"
   if ! pkgutil --expand-full "$ONE_CLICK" "$PRODUCT_EXPAND" 2>/dev/null; then
     bad "cannot expand dist/$INSTALLER_NAME" "rebuild it with packaging/build-installer.sh"
@@ -641,6 +775,34 @@ else
     else
       ok "installer driver component has no legacy identifier"
     fi
+    for comp in driver app; do
+      comp_info="$PRODUCT_EXPAND/$comp.pkg/PackageInfo"
+      if grep -qF 'relocatable="false"' "$comp_info" 2>/dev/null; then
+        ok "installer $comp.pkg PackageInfo declares relocatable=false"
+      else
+        gate 2 "installer $comp.pkg is missing relocatable=false in PackageInfo" "rebuild with --component-plist BundleIsRelocatable=false"
+      fi
+      if [ -n "$EXPECTED_VERSION" ] && [ -n "$EXPECTED_BUILD_NUMBER" ]; then
+        if grep -qF "version=\"$EXPECTED_VERSION\"" "$comp_info" 2>/dev/null \
+           && grep -qF "CFBundleShortVersionString=\"$EXPECTED_VERSION\"" "$comp_info" 2>/dev/null \
+           && grep -qF "CFBundleVersion=\"$EXPECTED_BUILD_NUMBER\"" "$comp_info" 2>/dev/null; then
+          ok "installer $comp.pkg version/build matches $EXPECTED_VERSION+$EXPECTED_BUILD_NUMBER"
+        else
+          gate 2 "installer $comp.pkg version/build does not match $EXPECTED_VERSION+$EXPECTED_BUILD_NUMBER" "rebuild with ./packaging/build-installer.sh --build-app"
+        fi
+      else
+        skip "installer $comp.pkg version check skipped (expected version unknown)"
+      fi
+    done
+    if [ -n "$EXPECTED_VERSION" ]; then
+      for id in "$BUNDLE_ID" "$APP_BUNDLE_ID"; do
+        if grep -qF "pkg-ref id=\"$id\" version=\"$EXPECTED_VERSION\"" "$PRODUCT_EXPAND/Distribution" 2>/dev/null; then
+          ok "installer Distribution pkg-ref $id carries version $EXPECTED_VERSION"
+        else
+          gate 2 "installer Distribution pkg-ref $id does not carry version $EXPECTED_VERSION" "rebuild with ./packaging/build-installer.sh --build-app"
+        fi
+      done
+    fi
   fi
 fi
 
@@ -667,6 +829,16 @@ else
     [ "$EXEC_NAME" = "$DRIVER_EXECUTABLE" ] \
       && ok "CFBundleExecutable = $DRIVER_EXECUTABLE" \
       || bad "CFBundleExecutable != $DRIVER_EXECUTABLE" "rerun ./packaging/build-driver.sh"
+    if [ -n "$EXPECTED_VERSION" ] && [ -n "$EXPECTED_BUILD_NUMBER" ]; then
+      [ "$(plutil -extract CFBundleShortVersionString raw -o - "$PLIST" 2>/dev/null)" = "$EXPECTED_VERSION" ] \
+        && ok "CFBundleShortVersionString = $EXPECTED_VERSION" \
+        || bad "CFBundleShortVersionString != $EXPECTED_VERSION" "rerun ./packaging/build-driver.sh (version follows soundcore-manager/pubspec.yaml)"
+      [ "$(plutil -extract CFBundleVersion raw -o - "$PLIST" 2>/dev/null)" = "$EXPECTED_BUILD_NUMBER" ] \
+        && ok "CFBundleVersion = $EXPECTED_BUILD_NUMBER" \
+        || bad "CFBundleVersion != $EXPECTED_BUILD_NUMBER" "rerun ./packaging/build-driver.sh (version follows soundcore-manager/pubspec.yaml)"
+    else
+      skip "driver version check skipped (expected version unknown)"
+    fi
     MACOS="$DRIVER/Contents/MacOS"
     macos_files=$(find "$MACOS" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')
     only=$(find "$MACOS" -mindepth 1 -maxdepth 1 -exec basename {} \; 2>/dev/null)
@@ -718,6 +890,61 @@ else
   fi
 fi
 
+# AppleDouble entries come from the OS provenance xattr pkgbuild encodes; a
+# paired entry whose target carries only com.apple.provenance is expected and
+# not a problem. Orphans, missing targets, unreadable xattrs or any extra
+# attribute are defects.
+check_pkg_appledouble() { # <pkg> <label>
+  local pkg="$1" label="$2" payload ads ad rel base target attrs exp bad_entries=0
+  payload="$(pkgutil --payload-files "$pkg" 2>/dev/null || true)"
+  ads="$(printf '%s\n' "$payload" | grep -E '(^|/)\._' || true)"
+  if [ -z "$ads" ]; then
+    ok "$label has no AppleDouble entries"
+    return 0
+  fi
+  exp="$(mk_tmp)"
+  if ! pkgutil --expand-full "$pkg" "$exp/x" >/dev/null 2>&1; then
+    bad "cannot expand $label to inspect AppleDouble entries" "rerun ./packaging/build-driver.sh"
+    rm -rf "$exp"
+    return 0
+  fi
+  while IFS= read -r ad; do
+    [ -n "$ad" ] || continue
+    rel="$ad"
+    case "$rel" in ./*) rel="${rel#./}" ;; esac
+    base="$(dirname "./$rel")/$(basename "$rel" | cut -c3-)"
+    base="${base#./}"
+    if ! printf '%s\n' "$payload" | sed 's|^\./||' | grep -xF -- "$base" >/dev/null; then
+      echo "      orphan AppleDouble entry: $ad" >&2
+      bad_entries=$((bad_entries + 1))
+      continue
+    fi
+    target="$exp/x/Payload/$base"
+    if [ ! -e "$target" ]; then
+      echo "      paired file missing after expand: $base" >&2
+      bad_entries=$((bad_entries + 1))
+      continue
+    fi
+    if ! attrs="$(xattr "$target" 2>/dev/null)"; then
+      echo "      cannot read xattrs of $base" >&2
+      bad_entries=$((bad_entries + 1))
+      continue
+    fi
+    attrs="$(printf '%s\n' "$attrs" | grep -v '^$' | LC_ALL=C sort | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+    if [ "$attrs" != "com.apple.provenance" ]; then
+      echo "      unexpected xattrs on $base: '${attrs}'" >&2
+      bad_entries=$((bad_entries + 1))
+    fi
+  done <<< "$ads"
+  if [ "$bad_entries" -eq 0 ]; then
+    ok "$label AppleDouble entries are paired and carry only the system com.apple.provenance xattr"
+  else
+    bad "$label has $bad_entries AppleDouble problem(s)" "rerun ./packaging/build-driver.sh"
+  fi
+  rm -rf "$exp"
+  return 0
+}
+
 # ----------------------------------------------------------- 13. driver pkg
 section 13 "dist/r4/$DRIVER_PKG_NAME"
 if [ ! -f "$DRIVER_PKG" ]; then
@@ -748,24 +975,32 @@ else
   printf '%s\n' "$payload" | grep -qF 'BlackHole2ch' \
     && bad "pkg payload contains BlackHole2ch" "rerun ./packaging/build-driver.sh" \
     || ok "pkg payload has no BlackHole2ch"
-  # AppleDouble cannot be avoided on this OS (com.apple.provenance is stamped on
-  # every file and cannot be removed), so only orphan entries are a defect.
-  orphan=0
-  while IFS= read -r ad; do
-    base="${ad%/*}/$(basename "$ad" | cut -c3-)"
-    printf '%s\n' "$payload" | grep -qxF "$base" || orphan=$((orphan + 1))
-  done < <(printf '%s\n' "$payload" | grep -E '(^|/)\._' || true)
-  [ "$orphan" -eq 0 ] \
-    && warn "pkg payload carries AppleDouble entries (all paired; OS provenance xattr, same as the shipped pkg)" \
-    || bad "pkg payload has $orphan orphan AppleDouble entry/entries" "rerun ./packaging/build-driver.sh"
+  check_pkg_appledouble "$DRIVER_PKG" "pkg"
   # pkgutil --pkg-info reads installed receipts, so expand the flat package
   # (a read-only unpack into a temp dir) to read its PackageInfo.
-  tmp=$(mktemp -d)
+  tmp=$(mk_tmp)
   if pkgutil --expand "$DRIVER_PKG" "$tmp/x" 2>/dev/null; then
-    pkg_id=$(grep -o 'identifier="[^"]*"' "$tmp/x/PackageInfo" 2>/dev/null | head -1 | cut -d'"' -f2)
+    pkg_info="$tmp/x/PackageInfo"
+    pkg_id=$(grep -o 'identifier="[^"]*"' "$pkg_info" 2>/dev/null | head -1 | cut -d'"' -f2)
     [ "$pkg_id" = "$BUNDLE_ID" ] \
       && ok "pkg identifier = $BUNDLE_ID" \
       || bad "pkg identifier is '$pkg_id', expected $BUNDLE_ID" "rerun ./packaging/build-driver.sh"
+    if grep -qF 'relocatable="false"' "$pkg_info" 2>/dev/null; then
+      ok "pkg PackageInfo declares relocatable=false"
+    else
+      bad "pkg PackageInfo does not declare relocatable=false" "rerun ./packaging/build-driver.sh (pass --component-plist)"
+    fi
+    if [ -n "$EXPECTED_VERSION" ] && [ -n "$EXPECTED_BUILD_NUMBER" ]; then
+      if grep -qF "version=\"$EXPECTED_VERSION\"" "$pkg_info" 2>/dev/null \
+         && grep -qF "CFBundleShortVersionString=\"$EXPECTED_VERSION\"" "$pkg_info" 2>/dev/null \
+         && grep -qF "CFBundleVersion=\"$EXPECTED_BUILD_NUMBER\"" "$pkg_info" 2>/dev/null; then
+        ok "pkg PackageInfo version/build matches $EXPECTED_VERSION+$EXPECTED_BUILD_NUMBER"
+      else
+        bad "pkg PackageInfo version/build does not match $EXPECTED_VERSION+$EXPECTED_BUILD_NUMBER" "rerun ./packaging/build-driver.sh"
+      fi
+    else
+      skip "pkg version check skipped (expected version unknown)"
+    fi
   else
     bad "cannot expand $DRIVER_PKG to read its identifier" "rerun ./packaging/build-driver.sh"
   fi
@@ -784,22 +1019,40 @@ app_aot_image() { # <app>
 }
 
 check_release_app() { # <app> <label>; assumes the bundle exists
-  local app="$1" label="$2" aot helper ents key
+  local app="$1" label="$2" aot helper ents key aot_strings helper_strings app_plist app_short app_build
   if out=$(codesign --verify --deep --strict "$app" 2>&1); then
     ok "$label codesign --verify --deep --strict"
   else
     gate 2 "$label fails codesign --verify --deep --strict" "rebuild with ./packaging/build-installer.sh --build-app"
   fi
+  app_plist="$app/Contents/Info.plist"
+  if [ -n "$EXPECTED_VERSION" ] && [ -n "$EXPECTED_BUILD_NUMBER" ]; then
+    app_short="$(plutil -extract CFBundleShortVersionString raw -o - "$app_plist" 2>/dev/null || true)"
+    if [ "$app_short" = "$EXPECTED_VERSION" ]; then
+      ok "$label CFBundleShortVersionString = $EXPECTED_VERSION"
+    else
+      gate 2 "$label CFBundleShortVersionString is '$app_short', expected '$EXPECTED_VERSION'" "rebuild with ./packaging/build-installer.sh --build-app"
+    fi
+    app_build="$(plutil -extract CFBundleVersion raw -o - "$app_plist" 2>/dev/null || true)"
+    if [ "$app_build" = "$EXPECTED_BUILD_NUMBER" ]; then
+      ok "$label CFBundleVersion = $EXPECTED_BUILD_NUMBER"
+    else
+      gate 2 "$label CFBundleVersion is '$app_build', expected '$EXPECTED_BUILD_NUMBER'" "rebuild with ./packaging/build-installer.sh --build-app"
+    fi
+  else
+    skip "$label version check skipped (expected version unknown)"
+  fi
   aot="$(app_aot_image "$app")"
   if [ -z "$aot" ]; then
     gate 2 "$label has no App.framework/AOT image" "rebuild the Release app; embedding cannot fix a missing AOT"
   else
-    if strings -a "$aot" | grep -F -- 'helper args parent-pid' >/dev/null; then
+    aot_strings="$(strings -a "$aot" 2>/dev/null || true)"
+    if printf '%s' "$aot_strings" | grep -F -- 'helper args parent-pid' >/dev/null; then
       ok "$label App.framework contains 'helper args parent-pid'"
     else
       gate 2 "$label App.framework lacks 'helper args parent-pid' (stale app)" "rebuild with ./packaging/build-installer.sh --build-app"
     fi
-    if strings -a "$aot" | grep -F -- '--parent-pid' >/dev/null; then
+    if printf '%s' "$aot_strings" | grep -F -- '--parent-pid' >/dev/null; then
       ok "$label App.framework passes --parent-pid"
     else
       gate 2 "$label App.framework lacks the --parent-pid argv literal" "check lib/platform/bridge_service.dart and rebuild"
@@ -808,26 +1061,32 @@ check_release_app() { # <app> <label>; assumes the bundle exists
   helper="$app/Contents/Resources/pcm2blackhole"
   if [ ! -f "$helper" ]; then
     gate 2 "$label has no embedded Contents/Resources/pcm2blackhole" "rebuild with ./packaging/build-installer.sh"
-  elif strings -a "$helper" | grep -F -- '--parent-pid' >/dev/null; then
-    ok "$label embedded helper contains --parent-pid"
   else
-    gate 2 "$label embedded helper lacks --parent-pid" "rebuild the bridge from bridge/main.swift"
-  fi
-  if [ -f "$helper" ]; then
-    if strings -a "$helper" | grep -F -- "$BUNDLE_ID" >/dev/null; then
+    helper_strings="$(strings -a "$helper" 2>/dev/null || true)"
+    if printf '%s' "$helper_strings" | grep -F -- '--parent-pid' >/dev/null; then
+      ok "$label embedded helper contains --parent-pid"
+    else
+      gate 2 "$label embedded helper lacks --parent-pid" "rebuild the bridge from bridge/main.swift"
+    fi
+    if printf '%s' "$helper_strings" | grep -F -- "$BUNDLE_ID" >/dev/null; then
       ok "$label embedded helper contains the plug-in ID $BUNDLE_ID"
     else
       gate 2 "$label embedded helper lacks the plug-in ID $BUNDLE_ID" "rebuild the bridge from bridge/main.swift and re-embed"
     fi
-    if strings -a "$helper" | grep -F -- "$DEVICE_NAME" >/dev/null; then
+    if printf '%s' "$helper_strings" | grep -F -- "$DEVICE_NAME" >/dev/null; then
       ok "$label embedded helper contains the device name \"$DEVICE_NAME\""
     else
       gate 2 "$label embedded helper lacks the device name \"$DEVICE_NAME\"" "rebuild the bridge from bridge/main.swift and re-embed"
     fi
-    if strings -a "$helper" | grep -F -- 'Anker Mic' >/dev/null; then
+    if printf '%s' "$helper_strings" | grep -F -- 'Anker Mic' >/dev/null; then
       gate 2 "$label embedded helper still contains the legacy name \"Anker Mic\"" "rebuild the bridge and re-embed"
     else
       ok "$label embedded helper has no legacy \"Anker Mic\" string"
+    fi
+    if printf '%s' "$helper_strings" | grep -F -- '--monitor-idle-sleep' >/dev/null; then
+      ok "$label embedded helper accepts --monitor-idle-sleep"
+    else
+      gate 2 "$label embedded helper lacks --monitor-idle-sleep (old helper exits at startup)" "rebuild the bridge from bridge/main.swift and re-embed"
     fi
   fi
   ents="$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)"
@@ -916,7 +1175,7 @@ if r4_optional; then
 elif [ ! -f "$DRIVER_PKG" ] || [ ! -d "$DRIVER" ]; then
   skip "dist/r4 driver pkg/bundle consistency needs both artifacts (missing ones counted above)"
 else
-  TMP16_R4=$(mktemp -d)
+  TMP16_R4=$(mk_tmp)
   if pkgutil --expand-full "$DRIVER_PKG" "$TMP16_R4/r4" 2>/dev/null; then
     r4_payload_bin="$(payload_driver_bin "$TMP16_R4/r4")"
     if [ -f "$r4_payload_bin" ] && cmp -s "$r4_payload_bin" "$R4_BIN"; then
@@ -932,10 +1191,27 @@ fi
 
 # Read the top-level standalone pkg payload once (used by (b) and (c)).
 if [ -f "$TOP_PKG" ]; then
-  TMP16=$(mktemp -d)
+  TMP16=$(mk_tmp)
   if pkgutil --expand-full "$TOP_PKG" "$TMP16/top" 2>/dev/null; then
     TOP_DRIVER_BIN="$(payload_driver_bin "$TMP16/top")"
     TOP_PKG_SHA="$(file_sha256 "$TOP_DRIVER_BIN")"
+    TOP_PKG_INFO="$TMP16/top/PackageInfo"
+    if grep -qF 'relocatable="false"' "$TOP_PKG_INFO" 2>/dev/null; then
+      ok "top-level $DRIVER_PKG_NAME PackageInfo declares relocatable=false"
+    else
+      gate 2 "top-level $DRIVER_PKG_NAME does not declare relocatable=false" "rebuild with ./packaging/build-installer.sh --component-plist"
+    fi
+    if [ -n "$EXPECTED_VERSION" ] && [ -n "$EXPECTED_BUILD_NUMBER" ]; then
+      if grep -qF "version=\"$EXPECTED_VERSION\"" "$TOP_PKG_INFO" 2>/dev/null \
+         && grep -qF "CFBundleShortVersionString=\"$EXPECTED_VERSION\"" "$TOP_PKG_INFO" 2>/dev/null \
+         && grep -qF "CFBundleVersion=\"$EXPECTED_BUILD_NUMBER\"" "$TOP_PKG_INFO" 2>/dev/null; then
+        ok "top-level $DRIVER_PKG_NAME version/build matches $EXPECTED_VERSION+$EXPECTED_BUILD_NUMBER"
+      else
+        gate 2 "top-level $DRIVER_PKG_NAME version/build does not match $EXPECTED_VERSION+$EXPECTED_BUILD_NUMBER" "rebuild with ./packaging/build-installer.sh --build-app"
+      fi
+    else
+      skip "top-level driver pkg version check skipped (expected version unknown)"
+    fi
   else
     gate 1 "cannot expand dist/$DRIVER_PKG_NAME" "rebuild with ./packaging/build-installer.sh"
     TMP16=""
@@ -1082,8 +1358,7 @@ if [ "$DEPLOYABLE" -eq 0 ]; then
   echo "NOTE: install only after ./packaging/verify-r4.sh --require-deployable passes."
 fi
 
-[ -n "$PRODUCT_TMP" ] && rm -rf "$PRODUCT_TMP"
-[ -n "$TMP16" ] && rm -rf "$TMP16"
+# TMP_ROOT (and every directory under it) is removed by the EXIT trap.
 
 # ------------------------------------------------------------------ summary
 echo

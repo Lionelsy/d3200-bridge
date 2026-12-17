@@ -413,7 +413,9 @@ void main() {
       expect(find.text('下一步'), findsOneWidget);
       expect(find.byTooltip('关闭引导'), findsOneWidget);
 
-      for (final title in const ['标记重点', '佩戴麦克风', '下载录音']) {
+      // 「标记重点」 no longer exists as a carousel step; 开始录音 is followed
+      // directly by 佩戴麦克风.
+      for (final title in const ['佩戴麦克风', '下载录音']) {
         await tester.tap(find.text('下一步'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));

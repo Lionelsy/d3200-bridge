@@ -107,8 +107,20 @@ App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.
      沙箱容器不会随 bundle ID 改名自动迁移。新版本使用
      ~/Library/Containers/io.github.lionelsy.d3200bridge；旧容器目录名
      等于旧 bundle ID，可在 ~/Library/Containers/ 里按修改时间找到。
-     需要保留旧录音/设置时，先退出 App，再手动把旧容器里的
-     Data/Library/Application Support 与录音目录拷到新容器对应位置。
+     需要保留旧数据时，先退出 App，再手动把旧容器里的这三处路径拷到新
+     容器对应位置（三处都要，缺一处会丢不同的数据；<旧 bundle ID> 指旧
+     容器的 bundle ID）：
+       Data/Documents/AnkerRecorder
+         本地录音（exports 下的 .opus/.wav）、设置、绑定的设备、转写
+       Data/Library/Application Support/<旧 bundle ID>/AnkerRecorder
+         实时接收的文件密钥、录音身份记录、ASR 密钥写入标记，以及
+         Keychain 不可用时保存的 ASR 密钥副本
+       Data/Library/Application Support/AnkerRecorder
+         声场模式（audio_profile.json）；这一层不带 bundle ID
+     Application Support 下带 bundle ID 的那一层会换成新 bundle ID：旧
+     .../Application Support/<旧 bundle ID>/AnkerRecorder 要复制到新
+     .../Application Support/io.github.lionelsy.d3200bridge/AnkerRecorder；
+     只拷不带 bundle ID 的那一层会漏掉文件密钥与录音身份记录。
      不迁移也可以：新版本会从空库开始，不会读取旧容器。
 
 五、Typeless / 使用
@@ -125,7 +137,7 @@ App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.
   App 以菜单栏模式运行，Dock 里没有图标。点菜单栏图标可以：
     - 显示主窗口
     - 开始 / 暂停 / 继续 / 结束录音
-    - 切换声场模式：远端 / 衣领 / 贴嘴
+    - 切换声场模式：远端 / 衣领 / 贴嘴 / 原声（不做软件声场处理）
     - 退出
 
   设置 → 录音保留 → 用完删除设备录音（默认开）：只删除 App 自己开始并
@@ -168,7 +180,7 @@ App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.
     必须在同一渠道提供它们，或提供 GPLv3 §6 允许的书面 offer，并在 Release
     notes 指向固定 tag。
   - 仓库地址（发布后）：https://github.com/lionelsy/d3200-bridge
-    （首次公开发布将打 tag v1.1.5，以实际发布 tag 为准）。
+    （以实际发布 tag 为准）。
   - 本项目是非官方第三方客户端，与 Anker/飞书没有关联，也未获其背书。
   - 录音豆固件升级后协议可能变化。
   - 音频链路固定为 48 kHz / PCM16 / 单声道；不要创建聚合设备。

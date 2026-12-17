@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -8,30 +9,40 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../platform/asr_local_transcription.dart';
+import '../../platform/main_window_visibility.dart';
 import '../../protocol/models.dart';
 import '../../state/device_delete_status.dart';
 import '../../state/export_catalog.dart';
 import '../../state/recorder_controller.dart';
 import '../../state/storage_summary.dart';
 import '../../state/transcript_text.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import '../recording_presentation.dart';
 import '../widgets/inline_player.dart';
+import '../widgets/live_level_bars.dart';
 import '../widgets/scan_sheet.dart';
+import '../widgets/transcribe_confirm_dialog.dart';
 
 class RecordingDetailScreen extends StatefulWidget {
   const RecordingDetailScreen({
     super.key,
     required this.reference,
     this.embedded = false,
+    this.revealInFinder,
   });
 
   final RecordingReference reference;
 
   /// Wide/medium workbench pane form: no Scaffold/AppBar or back button, a
-  /// 52 pt pane header, and the existing body/transport below it.
+  /// 66 pt pane header, and the existing body/transport below it.
   final bool embedded;
+
+  /// Optional test seam for the「在 Finder 中显示」menu action.
+  ///
+  /// Production leaves this null and reveals through `open -R`; widget tests
+  /// inject a recorder so they never launch Finder.
+  final Future<void> Function(String path)? revealInFinder;
 
   @override
   State<RecordingDetailScreen> createState() => _RecordingDetailScreenState();
@@ -40,6 +51,18 @@ class RecordingDetailScreen extends StatefulWidget {
 class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
   bool _showTranslation = false;
 
+  /// In-flight guards for the asynchronous toolbar actions. Each operation
+  /// opens a picker or a share sheet, so a second tap must not start another
+  /// round trip (or a second conversion of the same file) while the first one
+  /// is unresolved. They gate the handlers only; the buttons keep their
+  /// regular enabled look.
+  bool _sharing = false;
+  bool _saving = false;
+  bool _exportingWav = false;
+  bool _deleting = false;
+  bool _hasSourceSelection = false;
+  bool _hasTranslationSelection = false;
+
   void _notice(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -47,8 +70,10 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
   }
 
   Future<void> _share(RecordingViewData recording) async {
+    if (_sharing) return;
     final path = recording.path;
     if (path == null || recording.audioLocked) return;
+    _sharing = true;
     try {
       final paths = await context
           .read<RecorderController>()
@@ -66,15 +91,21 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
         ),
       );
     } on LocalSharePreparationException catch (error) {
-      _notice('无法分享：${error.failed.length} 个文件无法导出');
+      _notice(
+        '无法分享：${error.failed.length} 个文件无法导出，请检查文件后重试',
+      );
     } catch (error) {
       _notice('无法分享，请重试');
+    } finally {
+      _sharing = false;
     }
   }
 
   Future<void> _save(RecordingViewData recording) async {
+    if (_saving) return;
     if (recording.audioLocked || recording.path == null) return;
     if (Platform.isIOS) return _share(recording);
+    _saving = true;
     try {
       final destination = await getDirectoryPath(
         confirmButtonText: '保存',
@@ -91,6 +122,8 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
       );
     } catch (error) {
       _notice('无法保存，请重试');
+    } finally {
+      _saving = false;
     }
   }
 
@@ -113,8 +146,121 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     if (label == null || !mounted) return;
     try {
       await context.read<RecorderController>().renameLocalExport(path, label);
+    } on StateError catch (error) {
+      // The controller's own reason (missing file, duplicate name, …) is the
+      // actionable part; a generic sentence would hide it.
+      _notice('无法重命名：${error.message}');
     } catch (error) {
       _notice('无法重命名，请检查名称后重试');
+    }
+  }
+
+  Future<void> _exportWav(RecordingViewData recording) async {
+    if (_exportingWav) return;
+    final path = recording.path;
+    if (path == null || recording.audioLocked) return;
+    _exportingWav = true;
+    try {
+      final controller = context.read<RecorderController>();
+      final produced = await controller.exportLocalAsWav(path);
+      if (!mounted) return;
+      _notice('已导出 ${produced.split('/').last}');
+    } catch (error) {
+      if (!mounted) return;
+      _notice('无法导出 WAV，请重试');
+    } finally {
+      _exportingWav = false;
+    }
+  }
+
+  Future<void> _transcribe(RecordingViewData recording) async {
+    final path = recording.path;
+    if (path == null) return;
+    final startedKey = widget.reference.key;
+    if (recording.text.trim().isNotEmpty) {
+      final confirmed = await confirmLocalTranscribe(context);
+      if (!confirmed || !mounted || widget.reference.key != startedKey) return;
+    }
+    // The controller never throws here: every failure is an outcome with a
+    // user-facing message, so no try/catch is needed.
+    final outcome = await context
+        .read<RecorderController>()
+        .transcribeLocalExport(path);
+    if (!mounted || widget.reference.key != startedKey) return;
+    _notice(
+      outcome.status == LocalTranscriptionStatus.cancelled
+          ? '已取消转写'
+          : outcome.message,
+    );
+  }
+
+  static Future<void> _revealInFinder(String path) async {
+    if (!Platform.isMacOS) return;
+    try {
+      await Process.run('open', ['-R', path]);
+    } on ProcessException {
+      // The file can disappear between opening the menu and acting on it;
+      // there is nothing useful to show for a failed Finder reveal.
+    }
+  }
+
+  Future<void> _reveal(RecordingViewData recording) async {
+    final path = recording.path;
+    if (path == null) return;
+    await (widget.revealInFinder ?? _revealInFinder)(path);
+  }
+
+  Future<void> _delete(RecordingViewData recording) async {
+    if (_deleting) return;
+    final path = recording.path;
+    if (path == null || recording.audioLocked) return;
+    _deleting = true;
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          scrollable: true,
+          title: const Text('删除这个本地录音？'),
+          content: const Text(
+            '将永久删除这个本地录音，以及对应的文字稿/说话人姓名/翻译；'
+            '同一录音的 .wav/.opus/.ogg/.opus.bin 副本会一并删除。此操作无法撤销。',
+          ),
+          actions: [
+            TextButton(
+              key: const ValueKey('recording-detail-delete-cancel'),
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              key: const ValueKey('recording-detail-delete-confirm'),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text(
+                '删除',
+                style: TextStyle(color: AppColors.coral),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final controller = context.read<RecorderController>();
+      final messenger = ScaffoldMessenger.of(context);
+      final navigator = Navigator.of(context);
+      final result = await controller.deleteLocalExports([path]);
+      final failed =
+          result.failed.isNotEmpty || controller.exportedPaths.contains(path);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(content: Text(failed ? '删除失败，请重试' : '已删除 1 个录音')),
+      );
+      if (!failed &&
+          !widget.embedded &&
+          mounted &&
+          navigator.canPop()) {
+        navigator.pop();
+      }
+    } finally {
+      _deleting = false;
     }
   }
 
@@ -184,6 +330,16 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.reference.key != widget.reference.key) {
       _showTranslation = false;
+      _hasSourceSelection = false;
+      _hasTranslationSelection = false;
+    }
+  }
+
+  void _setReaderSelection(bool translation, bool hasSelection) {
+    if (translation) {
+      _hasTranslationSelection = hasSelection;
+    } else {
+      _hasSourceSelection = hasSelection;
     }
   }
 
@@ -216,6 +372,32 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     bool hasSpeakers, {
     bool compact = false,
   }) {
+    final c = context.watch<RecorderController>();
+    final asrConfigured = c.asrConfigured;
+    final encrypted =
+        recording.path != null &&
+        ExportCatalog.isEncryptedRawPath(recording.path!);
+    final hasTranscript = recording.text.trim().isNotEmpty;
+    final canTranscribe = fileReady && !encrypted;
+    final path = recording.path;
+    final transcribingHere =
+        path != null && c.localTranscriptionFor(path) != null;
+    final mutationBusy =
+        c.phase == AppPhase.busy ||
+        c.isExporting ||
+        c.isWifiExportSession ||
+        c.autoTransferActive ||
+        c.activeBleDownloadFileId != null;
+    final deleteReady =
+        recordingTakeState(
+              recording,
+              unknown: c.deviceTakeMayBeOpenFor(recording.reference),
+            ) ==
+            RecordingTakeState.none &&
+        fileReady &&
+        !transcribingHere &&
+        !mutationBusy;
+    final revealEnabled = path != null;
     return PopupMenuButton<String>(
       tooltip: '更多操作',
       iconSize: compact ? 18 : null,
@@ -237,8 +419,16 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
             _rename(recording);
           case 'save':
             _save(recording);
+          case 'wav':
+            _exportWav(recording);
+          case 'transcribe':
+            _transcribe(recording);
           case 'speakers':
             _speakers(recording);
+          case 'reveal':
+            _reveal(recording);
+          case 'delete':
+            _delete(recording);
         }
       },
       itemBuilder: (_) => [
@@ -252,48 +442,92 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
           enabled: fileReady,
           child: const Text('保存录音'),
         ),
+        PopupMenuItem(
+          value: 'wav',
+          enabled:
+              fileReady &&
+              recording.path != null &&
+              recording.path!.endsWith('.opus'),
+          child: const Text('导出为 WAV'),
+        ),
+        // Owner decision: with no ASR base URL configured the entry is not
+        // rendered at all (not rendered-disabled), so the R1b menu-count
+        // contracts keep their original numbers.
+        if (asrConfigured)
+          PopupMenuItem(
+            value: 'transcribe',
+            enabled: canTranscribe,
+            child: Text(hasTranscript ? '重新转写' : '转写'),
+          ),
         if (hasSpeakers)
           PopupMenuItem(
             value: 'speakers',
             enabled: fileReady,
             child: const Text('说话人姓名'),
           ),
+        if (Platform.isMacOS)
+          PopupMenuItem(
+            value: 'reveal',
+            enabled: revealEnabled,
+            child: const Text('在 Finder 中显示'),
+          ),
+        PopupMenuItem(
+          value: 'delete',
+          enabled: deleteReady && !_deleting,
+          child: const Text('删除…'),
+        ),
       ],
     );
   }
 
-  String _detailMeta(RecordingViewData recording, RecordingTakeState state) {
-    final id = recording.reference.fileId;
-    if (id != null) {
-      final date = DateTime.fromMillisecondsSinceEpoch(id * 1000);
-      String two(int value) => value.toString().padLeft(2, '0');
-      final dateText =
-          '${date.year}-${two(date.month)}-${two(date.day)}'
-          ' · ${two(date.hour)}:${two(date.minute)}';
-      // An unrenamed recording's title is already the date/time; repeating it
-      // in the meta line would show the same timestamp twice.
-      final path = recording.path;
-      final hasEditableLabel =
-          path != null && ExportCatalog.editableLabelFromPath(path).isNotEmpty;
-      return hasEditableLabel ? '$dateText · D3200' : 'D3200';
-    }
-    final label = recordingTakeLabel(state);
-    return label.isEmpty ? 'soundcore Work' : '$label · soundcore Work';
+  String _detailMeta(
+    RecordingViewData recording,
+    RecordingTakeState state, {
+    Duration? duration,
+  }) {
+    final base = () {
+      final id = recording.reference.fileId;
+      if (id != null) {
+        final date = DateTime.fromMillisecondsSinceEpoch(id * 1000);
+        String two(int value) => value.toString().padLeft(2, '0');
+        final dateText =
+            '${date.year}-${two(date.month)}-${two(date.day)}'
+            ' · ${two(date.hour)}:${two(date.minute)}';
+        // An unrenamed recording's title is already the date/time; repeating
+        // it in the meta line would show the same timestamp twice.
+        final path = recording.path;
+        final hasEditableLabel =
+            path != null &&
+            ExportCatalog.editableLabelFromPath(path).isNotEmpty;
+        return hasEditableLabel ? '$dateText · D3200' : 'D3200';
+      }
+      final label = recordingTakeLabel(state);
+      return label.isEmpty ? 'soundcore Work' : '$label · soundcore Work';
+    }();
+    if (duration == null) return base;
+    return '$base · ${formatRecordedDuration(duration)}';
   }
 
   Widget _embeddedHeader(
     RecordingViewData recording,
     RecordingTakeState state,
     bool fileReady,
-    bool hasSpeakers,
-  ) {
-    // 52 pt at 1.0, but the title/meta stack must grow with large text scales
-    // instead of overflowing a fixed height (spec 9.3: minHeight, never height).
+    bool hasSpeakers, {
+    Duration? duration,
+  }) {
+    // 66 pt at 1.0 (12 top + 48 hit target + 6 bottom), but the title/meta
+    // stack must grow with large text scales instead of overflowing a fixed
+    // height (spec 9.3: minHeight, never height).
     return ConstrainedBox(
       key: const ValueKey('recording-detail-pane-header'),
       constraints: const BoxConstraints(minHeight: 52),
       child: _detailColumn(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
+        padding: const EdgeInsets.fromLTRB(
+          20,
+          AppSpacing.md,
+          20,
+          AppLayout.detailHeaderBottomGap,
+        ),
         child: Row(
           children: [
             Expanded(
@@ -301,14 +535,18 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    recording.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppType.pageTitle,
+                  Tooltip(
+                    message: recording.title,
+                    child: Text(
+                      recording.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.pageTitle,
+                    ),
                   ),
+                  const SizedBox(height: AppSpacing.xs),
                   Text(
-                    _detailMeta(recording, state),
+                    _detailMeta(recording, state, duration: duration),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppType.meta,
@@ -325,124 +563,12 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     );
   }
 
-  /// B1 live hero (visual spec §6.5): 88 pt dark teal band with the take
-  /// identity, one control set, and a static level baseline. No elapsed or
-  /// peak data is invented; with no metering the five 3×12 bars stay static.
+  /// Live hero (visual spec §6.5): 88 pt dark teal band with the take
+  /// identity, the local 1 Hz elapsed clock, one control set, and five 3×12
+  /// level bars driven by the real `RecorderController.liveInputLevel` narrow
+  /// signal at 10 Hz (100 ms windows of the device's pre-DSP input).
   Widget _embeddedLiveHero(RecordingViewData recording) {
-    final c = context.watch<RecorderController>();
-    final busy = c.phase == AppPhase.busy;
-    final showPause = c.recording;
-    final showStop = c.connected && (c.recording || c.recordingPaused);
-
-    Widget action({
-      required Key key,
-      required String tooltip,
-      required IconData icon,
-      required VoidCallback? onPressed,
-    }) => IconButton(
-      key: key,
-      tooltip: tooltip,
-      onPressed: onPressed,
-      icon: Icon(icon, size: 18),
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-      style: IconButton.styleFrom(
-        minimumSize: const Size.square(28),
-        maximumSize: const Size.square(28),
-        padding: EdgeInsets.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        backgroundColor: Colors.white.withValues(alpha: 0.14),
-        foregroundColor: Colors.white,
-        shape: const RoundedRectangleBorder(
-          borderRadius: AppRadius.controlBorder,
-        ),
-      ),
-    );
-
-    return Container(
-      key: const ValueKey('recording-detail-live-hero'),
-      constraints: const BoxConstraints(minHeight: AppLayout.liveHeroHeight),
-      color: AppColors.hero,
-      padding: const EdgeInsets.all(AppSpacing.md),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 6,
-                height: 6,
-                decoration: const BoxDecoration(
-                  color: AppColors.record,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      recording.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        height: 20 / 15,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    Text(
-                      recordingTakeLabel(RecordingTakeState.live),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppType.meta.copyWith(
-                        color: Colors.white.withValues(alpha: 0.72),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (showPause)
-                action(
-                  key: const ValueKey('pause-recording'),
-                  tooltip: '暂停',
-                  icon: Icons.pause_rounded,
-                  onPressed: busy ? null : c.pauseRecord,
-                ),
-              if (showStop) ...[
-                const SizedBox(width: AppSpacing.xs),
-                action(
-                  key: const ValueKey('stop-recording'),
-                  tooltip: '结束',
-                  icon: Icons.stop_rounded,
-                  onPressed: busy ? null : c.stopRecord,
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          SizedBox(
-            height: 12,
-            child: Row(
-              children: [
-                for (var i = 0; i < 5; i++) ...[
-                  if (i > 0) const SizedBox(width: AppSpacing.xs),
-                  Container(
-                    width: 3,
-                    height: 12,
-                    color: Colors.white.withValues(alpha: 0.35),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
+    return _EmbeddedLiveHero(recording: recording);
   }
 
   @override
@@ -458,7 +584,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     final text = _showTranslation && hasTranslation ? translated : source;
     // One derived state drives the header, the empty hint, the device download
     // and the bottom controls, so they cannot disagree about the same take.
-    final unknown = c.deviceTakeMayBeOpen;
+    final unknown = c.deviceTakeMayBeOpenFor(recording.reference);
     final takeState = recordingTakeState(recording, unknown: unknown);
     // Read-only decision snapshot. Hidden while a take owns the recording
     // (live/paused/unknown/finalizing): the delete decision only exists after
@@ -483,6 +609,15 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     final hasSpeakers =
         recording.path != null &&
         c.transcriptSpeakersForPath(recording.path!).isNotEmpty;
+    // Header duration mirrors the inline transport's priority: a loaded
+    // player's duration wins over the cached file probe, and active takes
+    // (live/paused/unknown/finalizing) never append a local duration.
+    final headerDuration =
+        takeState == RecordingTakeState.none && recording.path != null
+        ? (c.playingPath == recording.path
+              ? c.duration
+              : c.localDurationForPath(recording.path!))
+        : null;
 
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -496,7 +631,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                _detailMeta(recording, takeState),
+                _detailMeta(recording, takeState, duration: headerDuration),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: AppType.meta,
@@ -508,7 +643,11 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 760),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+              key: const ValueKey('recording-detail-reader-toolbar'),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 20,
+                vertical: AppSpacing.sm,
+              ),
               child: Row(
                 children: [
                   if (hasTranslation)
@@ -559,6 +698,15 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
         ),
         if (deviceDeleteStatus != null)
           _DeviceDeleteStatusLine(status: deviceDeleteStatus),
+        ValueListenableBuilder<LocalTranscriptionProgress?>(
+          valueListenable: c.localTranscription,
+          builder: (context, _, _) {
+            final job = c.localTranscriptionFor(recording.path ?? '');
+            // No job for this file: zero height, no visible row at all.
+            if (job == null) return const SizedBox.shrink();
+            return _LocalTranscriptionStatus(job: job);
+          },
+        ),
         Expanded(
           child: IndexedStack(
             index: _showTranslation && hasTranslation ? 1 : 0,
@@ -571,6 +719,8 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                   text: translation ? translated : source,
                   live: recording.live,
                   visible: translation == (_showTranslation && hasTranslation),
+                  onSelectionChanged: (hasSelection) =>
+                      _setReaderSelection(translation, hasSelection),
                   header: !hasReaderHeader || (translation && !hasTranslation)
                       ? null
                       : Column(
@@ -611,7 +761,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
               child: SafeArea(
                 top: false,
                 child: _detailColumn(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
                   child: InlinePlayer(
                     path: recording.path!,
                     fileId: recording.reference.fileId,
@@ -627,19 +777,32 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
       // control set; paused/unknown/finalizing keep the pane header + bottom
       // controls so their established copy/keys stay intact.
       final liveHero = takeState == RecordingTakeState.live;
-      return Container(
-        key: ValueKey('recording-detail-${widget.reference.key}'),
-        color: AppColors.bg,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (liveHero)
-              _embeddedLiveHero(recording)
-            else
-              _embeddedHeader(recording, takeState, fileReady, hasSpeakers),
-            Expanded(child: content),
-            if (!liveHero && transport != null) transport,
-          ],
+      // The embedded pane is not a route of its own: the shell's launch focus
+      // anchor owns initial focus and breakpoint resets, and this Focus only
+      // intercepts Space/←/→ once focus is already inside the detail scope.
+      return Focus(
+        skipTraversal: true,
+        onKeyEvent: _handleDetailKey,
+        child: Container(
+          key: ValueKey('recording-detail-${widget.reference.key}'),
+          color: AppColors.bg,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (liveHero)
+                _embeddedLiveHero(recording)
+              else
+                _embeddedHeader(
+                  recording,
+                  takeState,
+                  fileReady,
+                  hasSpeakers,
+                  duration: headerDuration,
+                ),
+              Expanded(child: content),
+              if (!liveHero && transport != null) transport,
+            ],
+          ),
         ),
       );
     }
@@ -648,32 +811,392 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     // column edge. The inset is the exact x of `_detailColumn` below.
     final inset = _detailContentInset(MediaQuery.sizeOf(context).width);
     final canPop = ModalRoute.of(context)?.canPop ?? false;
-    return Scaffold(
-      key: ValueKey('recording-detail-${widget.reference.key}'),
-      backgroundColor: AppColors.bg,
-      appBar: AppBar(
-        // The implicit leading would keep its own 56 pt slot; both branches
-        // below own the slot so the title lands on the content edge.
-        automaticallyImplyLeading: false,
-        // Narrow panes can fit a 48 pt back affordance inside the content
-        // inset; below that the slot falls back to the 56 pt default and the
-        // title stops tracking the column (the body still starts at 20).
-        leadingWidth: canPop ? math.max(56.0, inset) : 0,
-        leading: canPop ? _detailBackButton(inset) : null,
-        titleSpacing: canPop ? 0 : inset,
-        title: Text(
-          recording.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+    return Focus(
+      autofocus: true,
+      skipTraversal: true,
+      onKeyEvent: _handleDetailKey,
+      child: Scaffold(
+        key: ValueKey('recording-detail-${widget.reference.key}'),
+        backgroundColor: AppColors.bg,
+        appBar: AppBar(
+          // The implicit leading would keep its own 56 pt slot; both branches
+          // below own the slot so the title lands on the content edge.
+          automaticallyImplyLeading: false,
+          // Narrow panes can fit a 48 pt back affordance inside the content
+          // inset; below that the slot falls back to the 56 pt default and the
+          // title stops tracking the column (the body still starts at 20).
+          leadingWidth: canPop ? math.max(56.0, inset) : 0,
+          leading: canPop ? _detailBackButton(inset) : null,
+          titleSpacing: canPop ? 0 : inset,
+          title: Tooltip(
+            message: recording.title,
+            child: Text(
+              recording.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          actionsPadding: EdgeInsets.only(right: inset),
+          actions: [
+            _shareButton(recording, fileReady),
+            _moreButton(recording, fileReady, hasSpeakers),
+          ],
         ),
-        actionsPadding: EdgeInsets.only(right: inset),
-        actions: [
-          _shareButton(recording, fileReady),
-          _moreButton(recording, fileReady, hasSpeakers),
-        ],
+        body: content,
+        bottomNavigationBar: transport,
       ),
-      body: content,
-      bottomNavigationBar: transport,
+    );
+  }
+
+  bool _focusInEditable() {
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null) return false;
+    var found = focusContext.widget is EditableText;
+    if (found) return true;
+    focusContext.visitAncestorElements((element) {
+      if (element.widget is EditableText) {
+        found = true;
+        return false;
+      }
+      return true;
+    });
+    return found;
+  }
+
+  bool _focusInControl() {
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null) return false;
+    bool matches(Widget widget) =>
+        widget is ButtonStyleButton ||
+        widget is InkResponse ||
+        widget is PopupMenuButton ||
+        widget is Slider;
+    if (matches(focusContext.widget)) return true;
+    var found = false;
+    focusContext.visitAncestorElements((element) {
+      if (matches(element.widget)) {
+        found = true;
+        return false;
+      }
+      return true;
+    });
+    return found;
+  }
+
+  KeyEventResult _handleDetailKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isMetaPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    final isSpace = key == LogicalKeyboardKey.space;
+    final isLeft = key == LogicalKeyboardKey.arrowLeft;
+    final isRight = key == LogicalKeyboardKey.arrowRight;
+    if (!isSpace && !isLeft && !isRight) return KeyEventResult.ignored;
+    if (isSpace && event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (_focusInEditable() || _focusInControl()) {
+      return KeyEventResult.ignored;
+    }
+    final c = context.read<RecorderController>();
+    final recording = c.recordingView(widget.reference);
+    final hasTranslation = (recording.translation?.text ?? '').isNotEmpty;
+    final selectionActive = _showTranslation && hasTranslation
+        ? _hasTranslationSelection
+        : _hasSourceSelection;
+    if (selectionActive) return KeyEventResult.ignored;
+    final takeState = recordingTakeState(
+      recording,
+      unknown: c.deviceTakeMayBeOpenFor(recording.reference),
+    );
+    final path = recording.path;
+    if (takeState != RecordingTakeState.none ||
+        path == null ||
+        recording.audioLocked ||
+        ExportCatalog.isEncryptedRawPath(path)) {
+      return KeyEventResult.ignored;
+    }
+    if (isSpace) {
+      toggleLocalPlayback(
+        context,
+        c,
+        path: path,
+        fileId: recording.reference.fileId,
+      );
+      return KeyEventResult.handled;
+    }
+    if (c.playingPath != path) return KeyEventResult.ignored;
+    if (!(c.duration > Duration.zero || c.position > Duration.zero)) {
+      return KeyEventResult.ignored;
+    }
+    c.seekBy(
+      isLeft
+          ? const Duration(seconds: -5)
+          : const Duration(seconds: 5),
+    );
+    return KeyEventResult.handled;
+  }
+}
+
+/// Live hero shown while an embedded detail pane owns a live take.
+///
+/// A leaf-only 1 Hz clock: the timer runs only while the controller reports a
+/// non-null `activeTakeElapsed` (App-started takes), and each tick rebuilds
+/// just this subtree without calling controller methods or `notifyListeners()`.
+/// Device-button takes (null elapsed) show no clock but keep the live label.
+class _EmbeddedLiveHero extends StatefulWidget {
+  const _EmbeddedLiveHero({required this.recording});
+
+  final RecordingViewData recording;
+
+  @override
+  State<_EmbeddedLiveHero> createState() => _EmbeddedLiveHeroState();
+}
+
+class _EmbeddedLiveHeroState extends State<_EmbeddedLiveHero>
+    with WidgetsBindingObserver {
+  /// Smallest width kept for the title while the elapsed clock is visible.
+  ///
+  /// At 2× a 15 pt CJK glyph is 30 pt wide, so 120 pt keeps a readable
+  /// four-glyph prefix instead of letting the clock claim the whole row.
+  static const double _minTitleWidth = 120;
+  static const double _liveDotDiameter = 6;
+
+  Timer? _clock;
+  late final MainWindowVisibility _windowVisibility;
+  bool? _nativeVisible;
+  bool _lifecycleVisible = true;
+
+  static bool _isVisible(AppLifecycleState? state) {
+    if (state == null) return true;
+    return state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+  }
+
+  bool get _windowVisible => _lifecycleVisible && _nativeVisible != false;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycleVisible = _isVisible(WidgetsBinding.instance.lifecycleState);
+    _windowVisibility = MainWindowVisibility.instance;
+    _windowVisibility.attach();
+    _nativeVisible = _windowVisibility.visibility.value;
+    _windowVisibility.visibility.addListener(_onNativeVisibilityChanged);
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_readInitialVisibility());
+  }
+
+  Future<void> _readInitialVisibility() async {
+    final value = await _windowVisibility.read();
+    if (!mounted || value == null) return;
+    _applyNativeVisibility(value);
+  }
+
+  void _onNativeVisibilityChanged() {
+    _applyNativeVisibility(_windowVisibility.visibility.value);
+  }
+
+  void _applyNativeVisibility(bool? value) {
+    if (!mounted) return;
+    final wasVisible = _windowVisible;
+    _nativeVisible = value;
+    if (wasVisible != _windowVisible) setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final wasVisible = _windowVisible;
+    _lifecycleVisible = _isVisible(state);
+    if (wasVisible != _windowVisible && mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _windowVisibility.visibility.removeListener(_onNativeVisibilityChanged);
+    _windowVisibility.detach();
+    _clock?.cancel();
+    super.dispose();
+  }
+
+  void _syncClock(bool running) {
+    if (running) {
+      _clock ??= Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      _clock?.cancel();
+      _clock = null;
+    }
+  }
+
+  Widget _action({
+    required Key key,
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback? onPressed,
+  }) => IconButton(
+    key: key,
+    tooltip: tooltip,
+    onPressed: onPressed,
+    icon: Icon(icon, size: 18),
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints(
+      minWidth: AppLayout.controlMd,
+      minHeight: AppLayout.controlMd,
+    ),
+    style: IconButton.styleFrom(
+      minimumSize: const Size.square(AppLayout.controlMd),
+      maximumSize: const Size.square(AppLayout.controlMd),
+      padding: EdgeInsets.zero,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      backgroundColor: Colors.white.withValues(alpha: 0.14),
+      foregroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: AppRadius.controlBorder,
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final recording = widget.recording;
+    final c = context.watch<RecorderController>();
+    final elapsed = c.activeTakeElapsed;
+    // An offstage tab inside the shell's IndexedStack keeps this subtree
+    // mounted; Visibility.of rebuilds us when the tab hides or returns so the
+    // 1 Hz leaf clock only ticks while the hero is actually visible.
+    final visible = Visibility.of(context) && _windowVisible;
+    _syncClock(elapsed != null && visible);
+    final busy = c.phase == AppPhase.busy;
+    final showPause = c.recording;
+    final showStop = c.connected && (c.recording || c.recordingPaused);
+    final showActions = showPause || showStop;
+
+    return Container(
+      key: const ValueKey('recording-detail-live-hero'),
+      constraints: const BoxConstraints(minHeight: AppLayout.liveHeroHeight),
+      color: AppColors.hero,
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final fixedWidth =
+              _liveDotDiameter +
+              AppSpacing.sm +
+              (showPause ? AppLayout.controlMd : 0) +
+              (showStop
+                  ? AppSpacing.xs + AppLayout.controlMd
+                  : 0) +
+              (elapsed != null ? AppSpacing.sm : 0) +
+              (elapsed != null && showActions ? AppSpacing.sm : 0);
+          final maxTimerWidth = math.max(
+            0.0,
+            constraints.maxWidth - fixedWidth - _minTitleWidth,
+          );
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: _liveDotDiameter,
+                    height: _liveDotDiameter,
+                    decoration: const BoxDecoration(
+                      color: AppColors.record,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Tooltip(
+                          message: recording.title,
+                          child: Text(
+                            recording.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              height: 20 / 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          recordingTakeLabel(RecordingTakeState.live),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppType.meta.copyWith(
+                            color: Colors.white.withValues(alpha: 0.72),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (elapsed != null) ...[
+                    const SizedBox(width: AppSpacing.sm),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxTimerWidth),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          formatRecordedDuration(elapsed),
+                          key: const ValueKey('recording-detail-live-timer'),
+                          maxLines: 1,
+                          softWrap: false,
+                          style: AppType.timer.copyWith(
+                            color: AppColors.onHero,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (showActions) const SizedBox(width: AppSpacing.sm),
+                  ],
+                  if (showPause)
+                    _action(
+                      key: const ValueKey('pause-recording'),
+                      tooltip: '暂停',
+                      icon: Icons.pause_rounded,
+                      onPressed: busy ? null : c.pauseRecord,
+                    ),
+                  if (showStop) ...[
+                    const SizedBox(width: AppSpacing.xs),
+                    _action(
+                      key: const ValueKey('stop-recording'),
+                      tooltip: '结束',
+                      icon: Icons.stop_rounded,
+                      onPressed: busy ? null : c.stopRecord,
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              SizedBox(
+                height: 12,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: LiveLevelBars(
+                    level: c.liveInputLevel,
+                    activeColor: AppColors.waveOnHero,
+                    idleColor: Colors.white.withValues(
+                      alpha: AppOpacity.idleWave,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -766,12 +1289,82 @@ class _DeviceDeleteStatusLine extends StatelessWidget {
           ),
           const SizedBox(width: AppSpacing.xs),
           Expanded(
-            child: Text(
-              deviceDeleteStatusLabel(status),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: AppType.meta.copyWith(color: color),
+            child: Tooltip(
+              message: deviceDeleteStatusLabel(status),
+              excludeFromSemantics: true,
+              child: Text(
+                deviceDeleteStatusLabel(status),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: AppType.meta.copyWith(color: color),
+              ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Progress row for a local-file transcription of this recording.
+///
+/// Driven by the controller's narrow [ValueListenable] signal (one write per
+/// chunk, no global notify), so the transcript body above it does not rebuild
+/// per upload.
+class _LocalTranscriptionStatus extends StatelessWidget {
+  const _LocalTranscriptionStatus({required this.job});
+
+  final LocalTranscriptionProgress job;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = job.cancelling
+        ? '正在取消转写…'
+        : job.starting
+        ? '准备转写…'
+        : '转写中 ${(job.fraction * 100).round().clamp(0, 100)}%';
+    return _detailColumn(
+      key: const ValueKey('local-transcription-progress'),
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TickerMode(
+                  enabled: !MediaQuery.disableAnimationsOf(context),
+                  child: LinearProgressIndicator(
+                    value: job.starting || job.cancelling
+                        ? null
+                        : job.fraction,
+                    minHeight: 3,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Tooltip(
+                  message: label,
+                  excludeFromSemantics: true,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppType.meta.copyWith(
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          TextButton(
+            key: const ValueKey('local-transcription-cancel'),
+            onPressed: job.cancelling
+                ? null
+                : () =>
+                      context.read<RecorderController>().cancelLocalTranscription(),
+            child: Text(job.cancelling ? '正在取消…' : '取消'),
           ),
         ],
       ),
@@ -797,6 +1390,10 @@ class _EncryptedRawNotice extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
           child: Center(
+            // `heightFactor: 1` keeps the strip shrink-wrapped: a plain Center
+            // expands to the Scaffold's loose max height and the opaque
+            // Material then covered the whole page (including the AppBar).
+            heightFactor: 1,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
               child: Text(
@@ -820,11 +1417,17 @@ class RecordingTextReader extends StatefulWidget {
     required this.live,
     this.visible = true,
     this.header,
+    this.onSelectionChanged,
   });
   final String text;
   final bool live;
   final bool visible;
   final Widget? header;
+
+  /// Called when the selected text changes; true when the selection contains
+  /// non-whitespace text. The detail page uses it to keep keyboard playback
+  /// shortcuts from swallowing keys while transcript text is selected.
+  final ValueChanged<bool>? onSelectionChanged;
 
   @override
   State<RecordingTextReader> createState() => _RecordingTextReaderState();
@@ -916,6 +1519,11 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
           child: Scrollbar(
             controller: _scroll,
             child: SelectionArea(
+              onSelectionChanged: widget.onSelectionChanged == null
+                  ? null
+                  : (content) => widget.onSelectionChanged!(
+                      (content?.plainText ?? '').trim().isNotEmpty,
+                    ),
               child: ListView.builder(
                 key: ValueKey('recording-text-scroll-${widget.key}'),
                 controller: _scroll,
@@ -1155,7 +1763,13 @@ class _DeviceDownload extends StatelessWidget {
           ),
           if (downloading) ...[
             const SizedBox(height: 12),
-            LinearProgressIndicator(value: ownProgress?.fraction, minHeight: 3),
+            TickerMode(
+              enabled: !MediaQuery.disableAnimationsOf(context),
+              child: LinearProgressIndicator(
+                value: ownProgress?.fraction,
+                minHeight: 3,
+              ),
+            ),
             if (ownProgress != null) ...[
               const SizedBox(height: 6),
               Text(
@@ -1220,6 +1834,7 @@ class _NameDialogState extends State<_NameDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: Text(widget.title),
     content: TextField(
       key: widget.inputKey,

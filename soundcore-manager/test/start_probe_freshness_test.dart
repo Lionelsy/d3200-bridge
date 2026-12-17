@@ -1,12 +1,12 @@
-// R6 D: the start probe only accepts a `device_info` that was *received*
+// The start probe only accepts a `device_info` that was *received*
 // after the getDeviceInfo request was issued.
 //
 // `_probeDeviceRecording()` used to arm the completer before the BLE write.
 // A `device_info` answer that was already in flight (the device answering an
 // earlier poll, or a queued notification) could then decide whether the App
 // claims the next take — recording=true blocked the start, and worse,
-// recording=false minted an `_AppTake` for a take this App may not own (R1a
-// auto-delete risk).
+// recording=false minted an `_AppTake` for a take this App may not own
+// (auto-delete risk).
 //
 // BleService stamps a monotonic receive sequence on every notification at
 // decode time; the probe snapshots that sequence before writing. A packet that
@@ -25,6 +25,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/protocol/commands.dart';
 import 'package:anker_recorder/protocol/frame.dart';
@@ -200,6 +201,7 @@ RecorderController _controller(
 }) {
   final controller = RecorderController(
     loadPersistedState: false,
+    opusSampleProbe: (_) async => OpusSampleVerdict.ok,
     ble: ble,
     deviceStartProbeTimeout: probeTimeout,
     deviceDeleteFlushDelay: const Duration(milliseconds: 20),

@@ -32,9 +32,9 @@ const MethodChannel _keychainChannel = MethodChannel(
   KeychainAsrSecretStore.channelName,
 );
 
-/// `AsrSettingsStore.saveSettings` 写入的是 AppPaths.documentsFile（只有
-/// loadSettings 认 debugFileOverride），因此真实落盘路径必须用 per-file 根目录
-/// 隔离，而不是逐个文件覆盖。
+/// `AsrSettingsStore` 的读与写都走 `AppPaths.documentsFile`（设置了
+/// `debugFileOverride` 时两条路径都用覆盖文件），因此真实落盘路径必须用
+/// per-file 根目录隔离，而不是逐个文件覆盖。
 late AppTestRoot _root;
 late File _settingsFile;
 late File _keyFile;
@@ -404,6 +404,45 @@ void main() {
       expect(loaded.mode, AsrMode.batch);
       expect(loaded.chunkSeconds, 2);
     });
+
+    test('saveSettings 与 loadSettings 共用 debugFileOverride', () async {
+      final override = File(
+        p.join(_root.root.path, 'override', 'asr_settings.json'),
+      );
+      await override.parent.create(recursive: true);
+      AsrSettingsStore.debugFileOverride = override;
+      try {
+        const settings = AsrSettings(
+          enabled: true,
+          baseUrl: 'http://127.0.0.1:9100',
+          model: 'm',
+          mode: AsrMode.batch,
+          chunkSeconds: 2,
+        );
+        await AsrSettingsStore.saveSettings(settings);
+        await AsrSettingsStore.debugDrainPendingWrites();
+
+        expect(
+          await override.exists(),
+          isTrue,
+          reason: '设置了覆盖文件时，保存必须写到与读取相同的路径',
+        );
+        expect(jsonDecode(await override.readAsString()), settings.toJson());
+        expect(
+          await File('${override.path}.tmp').exists(),
+          isFalse,
+          reason: '原子写结束后不得残留 tmp',
+        );
+        expect(
+          await _settingsFile.exists(),
+          isFalse,
+          reason: '有覆盖文件时不得再写真实的 documents 路径（会污染容器/其它用例）',
+        );
+        expect(await AsrSettingsStore.loadSettings(), settings);
+      } finally {
+        AsrSettingsStore.debugFileOverride = null;
+      }
+    });
   });
 
   group('AsrSecretStore', () {
@@ -439,6 +478,109 @@ void main() {
       await store.delete();
       expect(await _keyFile.exists(), isFalse);
       expect(await store.read(), isNull);
+    });
+
+    test('FileAsrSecretStore.probe：并发探测各自用独立临时文件，不互相删除', () async {
+      final store = FileAsrSecretStore();
+      expect(await store.write('sk-probe-keep'), isTrue);
+
+      // 并发 probe：共用一个固定临时文件名时，先完成的一方会删掉另一方正在
+      // stat 的文件，把「容器可写」误判成「无法设置为 0600」。
+      final probes = await Future.wait(List.generate(8, (_) => store.probe()));
+      final unavailable = probes
+          .where((probe) => !probe.available)
+          .map((probe) => probe.reason)
+          .toList();
+      expect(unavailable, isEmpty, reason: '并发探测必须全部可用：$unavailable');
+      expect(
+        await store.read(),
+        'sk-probe-keep',
+        reason: '探测不得删除或改写已保存的密钥文件',
+      );
+
+      final leftovers = await _keyFile.parent
+          .list()
+          .where((entity) => p.basename(entity.path).contains('.probe'))
+          .toList();
+      expect(leftovers, isEmpty, reason: '每次探测结束时必须删掉自己的临时文件');
+      await store.delete();
+    });
+
+    test('FileAsrSecretStore.write：明文出现时就已经是 0600，没有 0644 暴露窗口', () async {
+      final store = FileAsrSecretStore();
+      final secret = 'sk-live-${'x' * (2 << 20)}';
+      final parent = _keyFile.parent;
+      final observed = <String>[];
+
+      // 旁观者：任何以密钥文件名开头的临时条目一旦出现，立刻读它的权限位；
+      // 只要里面已经有明文而权限不是 0600，就记录为一次暴露。
+      var stop = false;
+      final watcher = () async {
+        while (!stop) {
+          try {
+            await for (final entity in parent.list(followLinks: false)) {
+              final name = p.basename(entity.path);
+              if (!name.contains(FileAsrSecretStore.keyFileName)) continue;
+              if (entity.path == _keyFile.path) continue;
+              if (entity is! File) continue;
+              final mode = (await entity.stat()).mode & 0x1FF;
+              if (mode == FileAsrSecretStore.ownerReadWriteMode) continue;
+              final text = await entity.readAsString();
+              if (text.isNotEmpty) {
+                observed.add('mode=${mode.toRadixString(8)} chars=${text.length}');
+              }
+            }
+          } catch (_) {
+            // 临时文件可能在使用中途被 rename/删除。
+          }
+          await Future<void>.delayed(Duration.zero);
+        }
+      }();
+
+      final written = await store.write(secret);
+      stop = true;
+      await watcher;
+
+      expect(written, isTrue);
+      expect(
+        observed,
+        isEmpty,
+        reason: '明文从落盘的第一刻起就必须只存在于 0600 文件里（不能先按默认 0644 写再 chmod）',
+      );
+      expect(
+        (await _keyFile.stat()).mode & 0x1FF,
+        FileAsrSecretStore.ownerReadWriteMode,
+      );
+      expect(await _keyFile.readAsString(), secret);
+      final leftovers = await parent
+          .list()
+          .where(
+            (entity) =>
+                p.basename(entity.path).contains(FileAsrSecretStore.keyFileName) &&
+                entity.path != _keyFile.path,
+          )
+          .toList();
+      expect(leftovers, isEmpty, reason: '写入成功后不得残留临时文件');
+      await store.delete();
+    });
+
+    test('FileAsrSecretStore.write：目标不可替换时返回 false 且不留明文临时文件', () async {
+      // 目标路径被目录占住：tmp→rename 必然失败。
+      await Directory(_keyFile.path).create(recursive: true);
+      final store = FileAsrSecretStore();
+
+      expect(await store.write('sk-should-not-persist'), isFalse);
+
+      final leftovers = await _keyFile.parent
+          .list()
+          .where(
+            (entity) =>
+                p.basename(entity.path).contains(FileAsrSecretStore.keyFileName) &&
+                entity.path != _keyFile.path,
+          )
+          .toList();
+      expect(leftovers, isEmpty, reason: '失败的写入不得把明文留在临时文件里');
+      await Directory(_keyFile.path).delete(recursive: true);
     });
 
     test('AsrSecretProbe：-34018 识别为缺 entitlement', () {
@@ -932,7 +1074,7 @@ void main() {
     });
   });
 
-  group('AsrSettingsStore 写盘失败（A5）', () {
+  group('AsrSettingsStore 写盘失败', () {
     test('saveSettings 写盘失败抛出异常，旧文件字节保持不变', () async {
       const oldSettings = AsrSettings(
         enabled: true,
@@ -997,7 +1139,7 @@ void main() {
     });
   });
 
-  group('applySettings 保存失败（A5，真实 AsrSettingsStore）', () {
+  group('applySettings 保存失败（真实 AsrSettingsStore）', () {
     test('写盘失败 → ok=false，内存配置/旧 JSON 不变，重试成功', () async {
       const initial = AsrSettings(
         enabled: true,
@@ -1339,7 +1481,7 @@ void main() {
     });
   });
 
-  group('clearKey 只清 apiKeyRef 指向的后端（A2）', () {
+  group('clearKey 只清 apiKeyRef 指向的后端', () {
     late _KeychainHarness keychain;
     setUp(() => keychain = _KeychainHarness());
     tearDown(() => keychain.dispose());
@@ -1474,7 +1616,7 @@ void main() {
     });
   });
 
-  group('Key 不落 JSON/日志（A2/⑦）', () {
+  group('Key 不落 JSON/日志', () {
     late _KeychainHarness keychain;
     setUp(() => keychain = _KeychainHarness());
     tearDown(() => keychain.dispose());

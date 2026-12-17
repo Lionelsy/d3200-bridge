@@ -21,13 +21,13 @@
 //      的页，即使在新 take 之后才执行/到达，也不得 kick、不得改写新 take 的
 //      identity/duration。断连后的旧页、App 开始后 1A06 之前的旧页同样不 kick；
 //      take 自己的 autoRealtime 页必须 kick（见 ①）。
-//   B2 App stop 已写出、status0 未到时，设备按键 status1（无 fileId）是设备
+//   App stop 已写出、status0 未到时，设备按键 status1（无 fileId）是设备
 //      边界上的新 take：App token 让位，控制器为它建立冷启动 arm 并发出自己
 //      的 autoRealtime 清单请求；旧传输还活着时旧清单页不 kick，旧传输 1A0A
 //      结束后该 arm 才允许 kick 新文件。正常的 status0 仍按原路径结束 App
 //      take（不触发 App-stop fallback）。
 //
-// 这不是“记录缺口”的测试文件：R1/R2/R3/R7 已落地，下面的正例与负例都是
+// 这不是“记录缺口”的测试文件：相关规则已落地，下面的正例与负例都是
 // 回归锁；把冷启动断言改回“不 kick”会让实现回归。
 //
 // 不能离线断言的部分（故意不写“假通过”测试）：
@@ -39,6 +39,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/platform/menu_bar_presenter.dart';
 import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/protocol/models.dart';
@@ -205,14 +206,14 @@ void main() {
     expect(c.pendingDeviceDeleteCount, 0);
   });
 
-  // ── B2 App stop 与设备按键新 take 的边界 ───────────────────────────────
+  // ── App stop 与设备按键新 take 的边界 ──────────────────────────────────
   //
   // App 已经发出 `0x18/82 00`、status 0 还没回来时，用户又在设备上按了
   // 开始（status 1 无 fileId）。这是新 take：App take 必须让位，控制器要
   // 为它建立冷启动 arm 并发出自己的 autoRealtime 清单请求；旧传输的清单
   // 不能在旧流还活着时顶掉它，旧流结束（1A0A）后 arm 才允许 kick 新文件。
 
-  test('B2 App stop 未收到 status0 时，设备按键 status1（无 fileId）建立新 '
+  test('App stop 未收到 status0 时，设备按键 status1（无 fileId）建立新 '
       'device take 的冷启动 arm 并请求 autoRealtime', () async {
     final appFileId = _newFileId();
     final newFileId = _newFileId();
@@ -328,7 +329,7 @@ void main() {
 
   test('① 仅 0x18/82 01 时，非请求的 1A/0E 单页仍可开流（run == null 通道）', () async {
     // 冷启动的 autoRealtime 页如果没有 currentTransport trailer，就没有可
-    // kick 的 fileId；R7 的 guard 也为空（这次 take 还没有文件）。此时设备
+    // kick 的 fileId；该 guard 也为空（这次 take 还没有文件）。此时设备
     // 主动推的 1A/0E 单页是“自救”路径，没有 run，也不经过
     // `_fileListRunMayKick`。真机是否在按键开始后推这一页只能真机确认，
     // 本测试只锁离线可见的分支。
@@ -722,7 +723,7 @@ void main() {
 
     ble.emitRecordStatus(id);
     await _until(() => c.realtimeState.active, reason: 'device take live');
-    // B3：设备暂停只认本 take 的字节进度；先喂一片，pause claim 才有证据。
+    // 设备暂停只认本 take 的字节进度；先喂一片，pause claim 才有证据。
     ble.emitSlice(0);
     await _until(
       () => c.realtimeState.bytesReceived == _frameBytes,
@@ -763,7 +764,7 @@ void main() {
 
   // ── 冷启动 / 陈旧清单锁定 ────────────────────────────────────────────
   //
-  // R1/R2/R7 的回归锁：take 之前创建、或 origin 是 status0 的页不得 kick；
+  // 回归锁：take 之前创建、或 origin 是 status0 的页不得 kick；
   // take 自己的 autoRealtime 页必须 kick。时间/代次都按“请求时”盖章，而不是
   // 按页真正被执行的时间。
 
@@ -872,7 +873,7 @@ void main() {
     expect(ble.deleteFrames, isEmpty);
     expect(c.pendingDeviceDeleteCount, 0);
 
-    // take B 自己的 autoRealtime 清单（页里正确命名 newId）：R1 的冷启动
+    // take B 自己的 autoRealtime 清单（页里正确命名 newId）：冷启动
     // 通道必须 kick、写 realtimeFlag=1 并打开本地 sink。前两张旧页的“不
     // kick / 不 supersede”断言仍然成立。
     ble.releaseNextListPage();
@@ -1099,7 +1100,7 @@ void main() {
       ..stageListPage(entries: {id: 3 * OfflineFileEntry.listUnitsPerFrame});
     final c = _controller(ble);
 
-    // 冷启动：页里没有 currentTransport trailer，R1 的冷启动通道拒绝 kick。
+    // 冷启动：页里没有 currentTransport trailer，冷启动通道拒绝 kick。
     // 这次 take 仍是 recording，但 live 证据为 0 字节。
     ble.emitStatus(1);
     await _until(
@@ -1375,6 +1376,7 @@ void main() {
 RecorderController _controller(ButtonBle ble, {TakeIdentityStore? store}) {
   final controller = RecorderController(
     loadPersistedState: false,
+    opusSampleProbe: (_) async => OpusSampleVerdict.ok,
     ble: ble,
     takeIdentityStore: store,
     deviceStartProbeTimeout: const Duration(milliseconds: 40),

@@ -1,4 +1,4 @@
-// R11: Device tab state presentation.
+// Device tab state presentation.
 //
 // The page consumes only controller getters; these widget tests pin the
 // identity/battery ownership rules, the unknown-take guard surface, the
@@ -8,6 +8,7 @@
 import 'dart:async';
 
 import 'package:anker_recorder/ble/ble_error_text.dart';
+import 'package:anker_recorder/protocol/firmware_compat.dart';
 import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
@@ -25,9 +26,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 import 'support/fake_ble_service_base.dart';
+import 'support/notification_isolation.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    installNotificationIsolation();
+  });
+  tearDown(clearNotificationIsolation);
 
   Future<void> pumpDevice(
     WidgetTester tester,
@@ -85,6 +92,62 @@ void main() {
       );
     addTearDown(c.dispose);
     return c;
+  }
+
+  /// Whether keyboard focus currently sits on [finder] or inside it.
+  bool focusWithin(Finder finder) {
+    final context = FocusManager.instance.primaryFocus?.context;
+    if (context == null) return false;
+    if (finder.evaluate().contains(context)) return true;
+    var found = false;
+    context.visitAncestorElements((element) {
+      if (finder.evaluate().contains(element)) {
+        found = true;
+        return false;
+      }
+      return true;
+    });
+    return found;
+  }
+
+  Future<void> tabTo(WidgetTester tester, Finder target, {int max = 40}) async {
+    for (var i = 0; i < max; i++) {
+      if (focusWithin(target)) return;
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+  }
+
+  Future<List<String>> collectFocusOrder(
+    WidgetTester tester,
+    Map<String, Finder> targets, {
+    int max = 60,
+  }) async {
+    final seen = <String>[];
+    for (var i = 0; i < max && seen.length < targets.length; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      for (final entry in targets.entries) {
+        if (!seen.contains(entry.key) && focusWithin(entry.value)) {
+          seen.add(entry.key);
+        }
+      }
+    }
+    return seen;
+  }
+
+  Finder listScrollable() => find.descendant(
+    of: find.byType(ListView),
+    matching: find.byType(Scrollable),
+  );
+
+  Future<void> revealInList(WidgetTester tester, Finder target) async {
+    await tester.scrollUntilVisible(
+      target,
+      240,
+      scrollable: listScrollable(),
+    );
+    await tester.pumpAndSettle();
   }
 
   testWidgets('connected identity and batteries come from the linked device', (
@@ -175,7 +238,7 @@ void main() {
     await pumpDevice(tester, c);
 
     expect(
-      find.text('录音状态待确认；点『开始录音』会先检查设备是否仍在录音，或点『结束录音』收尾。'),
+      find.text('录音状态待确认；点「开始录音」会先检查设备是否仍在录音，或点「结束录音」收尾。'),
       findsOneWidget,
     );
     expect(accent(tester, '开始录音').onPressed, isNotNull);
@@ -209,7 +272,7 @@ void main() {
       ..unknownTake = false
       ..notifyListeners();
     await tester.pump();
-    expect(find.textContaining('录音状态待确认；点『开始录音』'), findsNothing);
+    expect(find.textContaining('录音状态待确认；点「开始录音」'), findsNothing);
     expect(find.byTooltip('断开连接'), findsOneWidget);
     // An unbound idle device can be bound again once the take is resolved.
     expect(accent(tester, '绑定').onPressed, isNotNull);
@@ -494,6 +557,201 @@ void main() {
     expect(c.resetCalls, 1);
   });
 
+  testWidgets('unbind confirmation is scrollable and fits 720x560 at 2x', (
+    tester,
+  ) async {
+    final c = online()..bound = true;
+    await pumpDevice(tester, c, size: const Size(720, 560), scale: 2.0);
+    await revealInList(tester, find.text('解绑'));
+
+    await tester.tap(find.text('解绑'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('确认解绑？'), findsOneWidget);
+    final dialog = tester.widget<AlertDialog>(find.byType(AlertDialog));
+    expect(dialog.scrollable, isTrue);
+    final scroll = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(SingleChildScrollView),
+    );
+    expect(scroll, findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    final cancel = find.widgetWithText(TextButton, '取消');
+    final confirm = find.widgetWithText(TextButton, '解绑');
+    expect(cancel.hitTestable(), findsOneWidget);
+    expect(confirm.hitTestable(), findsOneWidget);
+    expect(tester.getRect(confirm).bottom, lessThan(560));
+
+    await tester.drag(scroll, const Offset(0, -120));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(cancel);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(c.unbindCalls, 0);
+
+    await tester.tap(find.text('解绑'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<AlertDialog>(find.byType(AlertDialog)).scrollable,
+      isTrue,
+    );
+    await tester.tap(find.widgetWithText(TextButton, '解绑'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(c.unbindCalls, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('reset confirmation stays scrollable at 720x560 / 2x', (
+    tester,
+  ) async {
+    final c = online();
+    await pumpDevice(tester, c, size: const Size(720, 560), scale: 2.0);
+    await revealInList(tester, find.text('恢复出厂设置'));
+
+    await tester.tap(find.text('恢复出厂设置'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('确定恢复出厂设置？'), findsOneWidget);
+    final dialog = tester.widget<AlertDialog>(find.byType(AlertDialog));
+    expect(dialog.scrollable, isTrue);
+    final scroll = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(SingleChildScrollView),
+    );
+    expect(scroll, findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    for (final label in const ['取消', '确认恢复出厂设置']) {
+      final action = find.widgetWithText(TextButton, label);
+      expect(action, findsOneWidget);
+      expect(action.hitTestable(), findsOneWidget);
+      expect(tester.getRect(action).bottom, lessThan(560));
+    }
+
+    await tester.drag(scroll, const Offset(0, -120));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(c.resetCalls, 0);
+  });
+
+  testWidgets('reset confirmation after the page unmounts sends nothing', (
+    tester,
+  ) async {
+    final c = online();
+    final visible = ValueNotifier<bool>(true);
+    addTearDown(visible.dispose);
+    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<RecorderController>.value(
+        value: c,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: ValueListenableBuilder<bool>(
+            valueListenable: visible,
+            builder: (context, show, _) => show
+                ? const DeviceScreen()
+                : const Scaffold(body: Center(child: Text('页面已关闭'))),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('恢复出厂设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('确定恢复出厂设置？'), findsOneWidget);
+
+    // The page is removed while the dialog stays on the navigator.
+    visible.value = false;
+    await tester.pump();
+    expect(find.byType(DeviceScreen), findsNothing);
+    expect(find.text('确定恢复出厂设置？'), findsOneWidget);
+
+    await tester.tap(find.text('确认恢复出厂设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('确定恢复出厂设置？'), findsNothing);
+    expect(c.resetCalls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unbind confirmation after the page unmounts sends nothing', (
+    tester,
+  ) async {
+    final c = online()..bound = true;
+    final visible = ValueNotifier<bool>(true);
+    addTearDown(visible.dispose);
+    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<RecorderController>.value(
+        value: c,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: ValueListenableBuilder<bool>(
+            valueListenable: visible,
+            builder: (context, show, _) => show
+                ? const DeviceScreen()
+                : const Scaffold(body: Center(child: Text('页面已关闭'))),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('解绑'));
+    await tester.pumpAndSettle();
+    expect(find.text('确认解绑？'), findsOneWidget);
+
+    visible.value = false;
+    await tester.pump();
+    expect(find.byType(DeviceScreen), findsNothing);
+    expect(find.text('确认解绑？'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, '解绑'));
+    await tester.pumpAndSettle();
+    expect(find.text('确认解绑？'), findsNothing);
+    expect(c.unbindCalls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a disconnect behind the unbind dialog blocks the action', (
+    tester,
+  ) async {
+    final c = online()..bound = true;
+    await pumpDevice(tester, c);
+
+    await tester.tap(find.text('解绑'));
+    await tester.pumpAndSettle();
+    expect(find.text('确认解绑？'), findsOneWidget);
+
+    c
+      ..connected = false
+      ..notifyListeners();
+    await tester.pump();
+    expect(find.text('确认解绑？'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, '解绑'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SnackBar), findsOneWidget);
+    expect(find.text('请先连接设备'), findsOneWidget);
+    expect(c.unbindCalls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('scoped reset/sync feedback renders and dismisses', (
     tester,
   ) async {
@@ -555,6 +813,173 @@ void main() {
     },
   );
 
+  testWidgets('a 03.66 device shows the passive firmware notice', (
+    tester,
+  ) async {
+    final c = online()..deviceInfo = DeviceInfoModel(firmwareVersion: '03.66');
+    await pumpDevice(tester, c);
+
+    final banner = find.byKey(const ValueKey('device-firmware-notice'));
+    expect(banner, findsOneWidget);
+    final notice = tester.widget<InlineBanner>(banner);
+    expect(notice.message, contains('03.66'));
+    expect(notice.message, contains('0B/8B'));
+    // Passive: announced by no live region and never dismissible.
+    expect(notice.liveRegion, isFalse);
+    expect(notice.onDismiss, isNull);
+    // The page scrolls, so the whole explanation stays readable.
+    expect(notice.maxLines, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a 04.93 device shows the newer-than-verified notice', (
+    tester,
+  ) async {
+    final c = online()..deviceInfo = DeviceInfoModel(firmwareVersion: '04.93');
+    await pumpDevice(tester, c);
+
+    final banner = find.byKey(const ValueKey('device-firmware-notice'));
+    expect(banner, findsOneWidget);
+    final notice = tester.widget<InlineBanner>(banner);
+    expect(notice.message, contains('04.93'));
+    // The copy names the verified baseline it is being compared against.
+    expect(notice.message, contains('04.92'));
+    expect(notice.maxLines, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an error that already names the firmware is not repeated', (
+    tester,
+  ) async {
+    final c = online()
+      ..deviceInfo = DeviceInfoModel(firmwareVersion: '03.66')
+      ..errorMessage = FirmwareCompat.appendClause(
+        '绑定失败，请重新连接后重试',
+        FirmwareCompat.failureClause('03.66'),
+      );
+    await pumpDevice(tester, c);
+
+    // The failure keeps its own sentence; the firmware advice appears once
+    // even though the error clause and the passive banner say the same thing.
+    expect(find.textContaining('绑定失败，请重新连接后重试'), findsOneWidget);
+    expect(
+      find.textContaining('密钥认证'),
+      findsOneWidget,
+      reason: 'the same firmware advice must not be stacked twice',
+    );
+
+    // Dropping the failure brings the passive banner back: the dedupe did
+    // not remove the firmware explanation itself.
+    c
+      ..errorMessage = null
+      ..notifyListeners();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('device-firmware-notice')), findsOneWidget);
+    expect(find.textContaining('密钥认证'), findsOneWidget);
+
+    // A failure unrelated to the firmware must not hide that explanation.
+    c
+      ..errorMessage = '绑定失败，请重新连接后重试'
+      ..notifyListeners();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('device-firmware-notice')), findsOneWidget);
+    expect(find.textContaining('绑定失败，请重新连接后重试'), findsOneWidget);
+    expect(find.textContaining('密钥认证'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the offline firmware notice is not repeated by an error', (
+    tester,
+  ) async {
+    final c = _ScreenController()
+      ..connected = false
+      ..lastKnownDevice = ScannedDevice(
+        id: 'A',
+        name: 'soundcore Work',
+        rssi: -60,
+        isD3200: true,
+      )
+      ..deviceInfo = DeviceInfoModel(firmwareVersion: '03.66')
+      ..errorMessage = FirmwareCompat.appendClause(
+        '绑定失败，请重新连接后重试',
+        FirmwareCompat.failureClause('03.66'),
+      );
+    addTearDown(c.dispose);
+    await pumpDevice(tester, c, size: const Size(390, 900));
+
+    expect(find.textContaining('绑定失败，请重新连接后重试'), findsOneWidget);
+    expect(
+      find.textContaining('密钥认证'),
+      findsOneWidget,
+      reason: 'the offline page shows the same firmware advice once',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the firmware notice is owner-scoped', (tester) async {
+    final c = online()
+      // 99.99 is newer-than-verified, so any read that skips the owner rule
+      // would render a notice for a device this link does not talk to.
+      ..deviceInfo = DeviceInfoModel(firmwareVersion: '99.99');
+    await pumpDevice(tester, c);
+
+    // Control: the same version on the linked device does render the notice,
+    // so its absence below is an ownership decision, not a missing feature.
+    expect(find.byKey(const ValueKey('device-firmware-notice')), findsOneWidget);
+
+    // The freshest packet belongs to a device we are not linked to.
+    c
+      ..deviceInfoOwner = 'B'
+      ..notifyListeners();
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('device-firmware-notice')), findsNothing);
+    expect(find.text('99.99'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the offline device page shows the firmware notice', (
+    tester,
+  ) async {
+    final c = _ScreenController()
+      ..connected = false
+      ..lastKnownDevice = ScannedDevice(
+        id: 'A',
+        name: 'soundcore Work',
+        rssi: -60,
+        isD3200: true,
+      )
+      ..deviceInfo = DeviceInfoModel(firmwareVersion: '03.66');
+    addTearDown(c.dispose);
+    await pumpDevice(tester, c, size: const Size(390, 900));
+
+    // The offline layout has no firmware InfoRow; this banner is its only
+    // firmware surface.
+    expect(find.byKey(const ValueKey('device-firmware-notice')), findsOneWidget);
+    expect(find.textContaining('0B/8B'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the 03.66 notice fits 320 pt at 2x', (tester) async {
+    final c = online()
+      ..deviceInfo = DeviceInfoModel(
+        battery: 40,
+        boxBattery: 20,
+        firmwareVersion: '03.66',
+      );
+    await pumpDevice(tester, c, size: const Size(320, 740), scale: 2.0);
+
+    final banner = find.byKey(const ValueKey('device-firmware-notice'));
+    expect(banner, findsOneWidget);
+    expect(tester.widget<InlineBanner>(banner).maxLines, isNull);
+    expect(tester.takeException(), isNull);
+    for (var i = 0; i < 3; i++) {
+      await tester.drag(find.byType(ListView), const Offset(0, -600));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('scoped reset/sync feedback stays visible after scrolling', (
     tester,
   ) async {
@@ -589,6 +1014,9 @@ void main() {
     expect(find.text('尚未连接设备'), findsOneWidget);
     expect(find.text('扫描附近的 soundcore Work（D3200）并连接。'), findsOneWidget);
     expect(accent(tester, '扫描设备').onPressed, isNotNull);
+    expect(find.byKey(const ValueKey('device-offline-reconnect')), findsNothing);
+    expect(find.byTooltip('重新连接已绑定设备'), findsNothing);
+    expect(c.scanCalls, 0, reason: '挂载离线空态不得自动发起扫描');
     // The empty state's only action is the large primary control, flush with
     // the content column (24 pt page padding on both sides).
     final scanButton = find.widgetWithText(AccentButton, '扫描设备');
@@ -642,11 +1070,20 @@ void main() {
       ..actionFailed = false;
     await pumpDevice(tester, c, size: const Size(390, 900));
 
+    expect(c.scanCalls, 0, reason: '挂载离线页不得自动发起扫描');
     expect(find.text('soundcore Work'), findsOneWidget);
     expect(find.text('已绑定'), findsWidgets);
     expect(find.text('AA:BB:CC:DD:EE:FF'), findsOneWidget);
     expect(find.text('设备已断开。点下方按钮扫描并重新连接。'), findsOneWidget);
-    expect(accent(tester, '扫描并连接').onPressed, isNotNull);
+    final reconnect = find.byKey(const ValueKey('device-offline-reconnect'));
+    expect(reconnect, findsOneWidget);
+    expect(accent(tester, '重新连接已绑定设备').onPressed, isNotNull);
+    expect(
+      tester.widget<AccentButton>(reconnect).tooltip,
+      '重新连接已绑定设备',
+    );
+    expect(find.byTooltip('重新连接已绑定设备'), findsOneWidget);
+    expect(find.text('扫描并连接'), findsNothing);
     // A reset that succeeded right before the expected reboot drop survives.
     expect(find.text('恢复出厂指令已发送，等待设备重启'), findsOneWidget);
     expect(
@@ -665,7 +1102,148 @@ void main() {
     await tester.pump();
     expect(find.text('正在连接设备…'), findsOneWidget);
     expect(accent(tester, '正在连接…').onPressed, isNull);
+
+    c
+      ..phase = AppPhase.scanning
+      ..notifyListeners();
+    await tester.pump();
+    expect(find.text('正在扫描附近设备…'), findsOneWidget);
+    expect(accent(tester, '正在扫描…').onPressed, isNotNull);
   });
+
+  testWidgets('offline remembered unbound device keeps the generic scan label', (
+    tester,
+  ) async {
+    final c = _ScreenController()
+      ..connected = false
+      ..activeDevice = null
+      ..lastKnownDevice = ScannedDevice(
+        id: 'A',
+        name: 'soundcore Work',
+        rssi: -60,
+        macAddress: 'AA:BB:CC:DD:EE:FF',
+        isD3200: true,
+      )
+      ..bound = false;
+    addTearDown(c.dispose);
+    await pumpDevice(tester, c, size: const Size(390, 900));
+
+    expect(find.text('扫描并连接'), findsOneWidget);
+    expect(accent(tester, '扫描并连接').onPressed, isNotNull);
+    expect(find.byKey(const ValueKey('device-offline-reconnect')), findsNothing);
+    expect(find.byTooltip('重新连接已绑定设备'), findsNothing);
+    expect(c.scanCalls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('offline bound state without a remembered device uses the reconnect entry', (
+    tester,
+  ) async {
+    final c = _ScreenController()
+      ..connected = false
+      ..activeDevice = null
+      ..lastKnownDevice = null
+      ..bound = true;
+    addTearDown(c.dispose);
+    await pumpDevice(tester, c, size: const Size(390, 900));
+
+    expect(c.scanCalls, 0, reason: '挂载离线页不得自动发起扫描');
+    expect(find.text('尚未连接设备'), findsOneWidget);
+    final reconnect = find.byKey(const ValueKey('device-offline-reconnect'));
+    expect(reconnect, findsOneWidget);
+    expect(find.widgetWithText(AccentButton, '重新连接已绑定设备'), findsOneWidget);
+    expect(find.byTooltip('重新连接已绑定设备'), findsOneWidget);
+    expect(tester.widget<AccentButton>(reconnect).onPressed, isNotNull);
+
+    await tester.tap(reconnect);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(c.scanCalls, greaterThanOrEqualTo(1));
+    expect(find.byType(ScanDevicesSheet), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('offline bound device opens the shared scan sheet on demand only', (
+    tester,
+  ) async {
+    final c = _ScreenController()
+      ..connected = false
+      ..activeDevice = null
+      ..lastKnownDevice = ScannedDevice(
+        id: 'A',
+        name: 'soundcore Work',
+        rssi: -60,
+        macAddress: 'AA:BB:CC:DD:EE:FF',
+        isD3200: true,
+      )
+      ..bound = true;
+    addTearDown(c.dispose);
+    await pumpDevice(tester, c, size: const Size(390, 900));
+
+    expect(c.scanCalls, 0, reason: '挂载离线页不得自动发起扫描');
+    expect(find.byType(ScanDevicesSheet), findsNothing);
+
+    final reconnect = find.byKey(const ValueKey('device-offline-reconnect'));
+    expect(reconnect, findsOneWidget);
+    final button = tester.widget<AccentButton>(reconnect);
+    expect(button.label, '重新连接已绑定设备');
+    expect(button.icon, Icons.radar_rounded);
+    expect(button.tooltip, '重新连接已绑定设备');
+    expect(button.onPressed, isNotNull);
+    // Same full-width primary control as the existing scan entry.
+    expect(tester.getSize(reconnect).height, AppLayout.controlLg);
+    expect(tester.getRect(reconnect).right, closeTo(390 - AppSpacing.xl, 0.5));
+
+    await tester.tap(reconnect);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(c.scanCalls, greaterThanOrEqualTo(1));
+    expect(find.byType(ScanDevicesSheet), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final entry in [
+    (LogicalKeyboardKey.space, 'Space'),
+    (LogicalKeyboardKey.enter, 'Enter'),
+  ]) {
+    testWidgets(
+      'offline reconnect entry is keyboard reachable at 320x740 / 2x (${entry.$2})',
+      (tester) async {
+        final c = _ScreenController()
+          ..connected = false
+          ..activeDevice = null
+          ..lastKnownDevice = ScannedDevice(
+            id: 'A',
+            name: 'soundcore Work',
+            rssi: -60,
+            macAddress: 'AA:BB:CC:DD:EE:FF',
+            isD3200: true,
+          )
+          ..bound = true;
+        addTearDown(c.dispose);
+        await pumpDevice(tester, c, size: const Size(320, 740), scale: 2.0);
+
+        expect(tester.takeException(), isNull);
+        final reconnect = find.byKey(
+          const ValueKey('device-offline-reconnect'),
+        );
+        expect(reconnect, findsOneWidget);
+        // The tooltip keeps the complete label readable if 2x text ellipsizes.
+        expect(find.byTooltip('重新连接已绑定设备'), findsOneWidget);
+
+        await tabTo(tester, reconnect);
+        expect(focusWithin(reconnect), isTrue, reason: 'Tab 必须能到达重新连接入口');
+        await tester.sendKeyEvent(entry.$1);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(c.scanCalls, greaterThanOrEqualTo(1));
+        expect(find.byType(ScanDevicesSheet), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('a paused take resumes from the second recording slot', (
     tester,
@@ -1108,7 +1686,7 @@ void main() {
   testWidgets('a long error reason is laid out in full, not one line', (
     tester,
   ) async {
-    // CP-26's point is that a long Chinese failure reason is readable in the
+    // The point is that a long Chinese failure reason is readable in the
     // scrolling page. InlineBanner must not apply `overflow: ellipsis` when
     // maxLines is null: this Flutter build lays such a paragraph out as a
     // single ellipsized line. Pin the visible outcome, not just the widget
@@ -1290,6 +1868,243 @@ void main() {
       },
     );
   }
+
+  testWidgets('a truncated connected device name exposes a hover tooltip', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final longName = List.filled(10, '很长的设备名称 123 ABC ').join();
+    final c = online()
+      ..activeDevice = ScannedDevice(
+        id: 'A',
+        name: longName,
+        rssi: -40,
+        productCode: 'D3200',
+        isD3200: true,
+      );
+    await pumpDevice(tester, c, size: const Size(390, 1200));
+
+    final title = find.text(longName);
+    expect(title, findsOneWidget);
+    final text = tester.widget<Text>(title);
+    expect(text.maxLines, 1);
+    expect(text.overflow, TextOverflow.ellipsis);
+    expect(
+      tester.renderObject<RenderParagraph>(title).didExceedMaxLines,
+      isTrue,
+    );
+
+    final tipFinder = find.byWidgetPredicate(
+      (widget) => widget is Tooltip && widget.message == longName,
+    );
+    expect(tipFinder, findsOneWidget);
+    final tip = tester.widget<Tooltip>(tipFinder);
+    expect(tip.message, longName);
+    expect(tip.excludeFromSemantics, isTrue);
+    final data = tester.getSemantics(title).getSemanticsData();
+    expect(data.label, contains(longName));
+    expect(
+      data.tooltip,
+      isEmpty,
+      reason: 'the text itself carries the full label for screen readers',
+    );
+    expect(tester.takeException(), isNull);
+    handle.dispose();
+  });
+
+  testWidgets('a truncated offline device name exposes a hover tooltip and '
+      'stays centred', (tester) async {
+    final handle = tester.ensureSemantics();
+    final longName = List.filled(12, '离线设备名称很长 456 ').join();
+    final c = _ScreenController()
+      ..connected = false
+      ..activeDevice = null
+      ..lastKnownDevice = ScannedDevice(
+        id: 'A',
+        name: longName,
+        rssi: -60,
+        isD3200: true,
+      );
+    addTearDown(c.dispose);
+    await pumpDevice(tester, c, size: const Size(320, 740), scale: 2.0);
+
+    final title = find.text(longName);
+    expect(title, findsOneWidget);
+    final text = tester.widget<Text>(title);
+    expect(text.maxLines, 2);
+    expect(text.overflow, TextOverflow.ellipsis);
+    expect(text.textAlign, TextAlign.center);
+    expect(
+      tester.renderObject<RenderParagraph>(title).didExceedMaxLines,
+      isTrue,
+    );
+    expect(tester.getCenter(title).dx, closeTo(160, 0.5));
+
+    final tipFinder = find.byWidgetPredicate(
+      (widget) => widget is Tooltip && widget.message == longName,
+    );
+    expect(tipFinder, findsOneWidget);
+    final tip = tester.widget<Tooltip>(tipFinder);
+    expect(tip.message, longName);
+    expect(tip.excludeFromSemantics, isTrue);
+    final data = tester.getSemantics(title).getSemanticsData();
+    expect(data.label, contains(longName));
+    expect(data.tooltip, isEmpty);
+
+    expect(tester.takeException(), isNull);
+    handle.dispose();
+  });
+
+  testWidgets('the unbind dialog walks 取消 then 解绑 by keyboard and Esc '
+      'cancels without unbinding', (tester) async {
+    final c = online()..bound = true;
+    await pumpDevice(tester, c, size: const Size(720, 560), scale: 2.0);
+    await revealInList(tester, find.text('解绑'));
+
+    Future<void> open() async {
+      await tester.tap(find.text('解绑'));
+      await tester.pumpAndSettle();
+      expect(find.text('确认解绑？'), findsOneWidget);
+      expect(
+        tester.widget<AlertDialog>(find.byType(AlertDialog)).scrollable,
+        isTrue,
+      );
+    }
+
+    await open();
+    for (final sentence in const [
+      '解绑命令与飞书相同，payload 00。',
+      '解绑不会清空录音或恢复出厂。',
+      '成功后会断开连接。',
+      '解绑只移除本机的绑定记录，设备上的录音仍会保留。',
+    ]) {
+      expect(find.textContaining(sentence), findsOneWidget, reason: sentence);
+    }
+
+    final cancel = find.widgetWithText(TextButton, '取消');
+    final confirm = find.widgetWithText(TextButton, '解绑');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    final order = await collectFocusOrder(tester, {
+      'cancel': cancel,
+      'confirm': confirm,
+    });
+    expect(order, ['cancel', 'confirm']);
+
+    await tabTo(tester, cancel);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(c.unbindCalls, 0);
+
+    await open();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await tabTo(tester, confirm);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(c.unbindCalls, 1);
+
+    await open();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(c.unbindCalls, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('connected actions keep tooltip semantics and follow the visual '
+      'Tab order', (tester) async {
+    final handle = tester.ensureSemantics();
+    final c = online()
+      ..bound = true
+      ..startEnabled = true
+      ..pauseEnabled = true
+      ..stopEnabled = true;
+    await pumpDevice(tester, c, size: const Size(720, 1600));
+
+    final refresh = find.byTooltip('刷新');
+    final disconnect = find.byTooltip('断开连接');
+    expect(refresh, findsOneWidget);
+    expect(disconnect, findsOneWidget);
+    for (final (finder, expected) in [
+      (refresh, '刷新'),
+      (disconnect, '断开连接'),
+    ]) {
+      final data = tester.getSemantics(finder).getSemanticsData();
+      expect(data.tooltip, expected);
+      expect(data.flagsCollection.isButton, isTrue);
+    }
+    for (final button in tester.widgetList<IconButton>(
+      find.byType(IconButton),
+    )) {
+      expect(
+        button.tooltip?.trim(),
+        isNotEmpty,
+        reason: 'every icon-only action must explain itself',
+      );
+    }
+
+    Finder accentOf(String label) => find.ancestor(
+      of: find.text(label),
+      matching: find.byType(AccentButton),
+    );
+
+    final start = accentOf('开始录音');
+    final pause = accentOf('暂停');
+    final stop = find.byKey(const ValueKey('stop-recording-device'));
+    final sync = accentOf('同步设备时钟');
+    final unbind = accentOf('解绑');
+    final reset = accentOf('恢复出厂设置');
+    // Bound devices disable the bind cell; focus traversal must skip it.
+    final disabledBind = accentOf('已绑定');
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    final order = await collectFocusOrder(tester, {
+      'refresh': refresh,
+      'disconnect': disconnect,
+      'start': start,
+      'pause': pause,
+      'stop': stop,
+      'sync': sync,
+      'unbind': unbind,
+      'reset': reset,
+      'disabledBind': disabledBind,
+    });
+    expect(order, [
+      'refresh',
+      'disconnect',
+      'start',
+      'pause',
+      'stop',
+      'sync',
+      'unbind',
+      'reset',
+    ]);
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await tabTo(tester, start);
+    expect(focusWithin(start), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(c.startCalls, 1);
+
+    c
+      ..errorMessage = '连接失败：请重试'
+      ..notifyListeners();
+    await tester.pump();
+    expect(find.byTooltip('关闭'), findsOneWidget);
+    for (final button in tester.widgetList<IconButton>(
+      find.byType(IconButton),
+    )) {
+      expect(button.tooltip?.trim(), isNotEmpty);
+    }
+    expect(tester.takeException(), isNull);
+    handle.dispose();
+  });
 }
 
 class _ScreenController extends RecorderController {

@@ -1,4 +1,4 @@
-// P3: BridgeService profile writes must never reach the developer's real
+// BridgeService profile writes must never reach the developer's real
 // `~/Library/Application Support/AnkerRecorder/audio_profile.json`.
 //
 // `test/flutter_test_config.dart` installs `BridgeService.debugProfileFileOverride`
@@ -20,7 +20,7 @@ void main() {
   setUp(() async {
     final override = BridgeService.debugProfileFileOverride;
     if (override == null) {
-      fail('flutter_test_config.dart did not install the P3 profile seam');
+      fail('flutter_test_config.dart did not install the profile-file seam');
     }
     profileFile = override;
     if (profileFile.existsSync()) {

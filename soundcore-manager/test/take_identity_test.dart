@@ -1,4 +1,4 @@
-// A1 — take identity: the pure append/fresh policy and the durable journal.
+// Take identity: the pure append/fresh policy and the durable journal.
 //
 // The controller and the realtime stream both delegate "may I append to this
 // export?" to `TakeIdentityPolicy`. These tests pin the decision table and the
@@ -552,7 +552,7 @@ void main() {
 
     test('an unproven identity never resumes, even when paused and explicit',
         () {
-      // R28f: an unproven boundary is fail-closed before every later proof.
+      // An unproven boundary is fail-closed before every later proof.
       // A paused row would otherwise hit the paused/duration/explicit branches
       // below; none of them may turn "ownership was never proven" into a
       // confirmed append.
@@ -674,7 +674,7 @@ void main() {
       // recorded a live edge (`liveObserved`) *and* the current start carries
       // in-process or same-file device proof that this exact take is still
       // open. A pause before the first live edge never has `liveObserved`, so a
-      // same-id report alone can never turn it into an append (R28f ①/②).
+      // same-id report alone can never turn it into an append.
       final identity = _identity(owner: TakeOwner.device, token: -3);
       final noProof = policy.decideTakeOpen(
         _facts(identity: identity, callerToken: -3, callerOwner: TakeOwner.device),
@@ -823,7 +823,7 @@ void main() {
         reason: 'a short pause keeps the same in-process sink',
       );
 
-      // R28f boundary: a pause before the first live edge has no liveObserved,
+      // Pre-live pause boundary: a pause before the first live edge has no liveObserved,
       // so even a same-id report must quarantine the old export.
       final pausedBeforeLive = policy.decideTakeOpen(
         _facts(
@@ -877,7 +877,7 @@ void main() {
       expect(pausedElsewhere.identityUnproven, isTrue);
 
       // The user hint only proves intent, not that the device is still on the
-      // same take: it cannot replace the current same-file report (F3).
+      // same take: it cannot replace the current same-file report.
       final pausedExplicitOnly = policy.decideTakeOpen(
         _facts(
           identity: _identity(
@@ -1267,6 +1267,85 @@ void main() {
       expect(store.latestResumableAppTake()!.token, first.token);
     });
 
+    test('a supersede with no candidate writes nothing', () async {
+      final store = newStore();
+      await store.load();
+      final commits = store.debugCommittedWrites;
+      expect(
+        commits,
+        0,
+        reason: 'a fresh load of a missing journal must not write',
+      );
+
+      store.supersedeOtherAppTakes(exceptToken: 1);
+      await store.flush();
+
+      expect(store.debugCommittedWrites, commits);
+      expect(await journal.exists(), isFalse);
+      expect(await File('${journal.path}.bak').exists(), isFalse);
+    });
+
+    test('terminal and device rows are not a supersede candidate', () async {
+      final store = newStore();
+      await store.load();
+      final now = _at(100);
+      final done = _identity(
+        token: 1700000000200,
+        fileId: _fileIdAt(_at(1)),
+        phase: TakePhase.finalized,
+        updatedAt: now,
+      );
+      final device = _identity(
+        token: -1700000000201,
+        fileId: _fileIdAt(_at(20)),
+        owner: TakeOwner.device,
+        updatedAt: now,
+      );
+      store.record(done);
+      store.record(device);
+      await store.flush();
+      final commits = store.debugCommittedWrites;
+      final bytesBefore = await journal.readAsBytes();
+
+      store.supersedeOtherAppTakes(exceptToken: done.token, now: _at(200));
+      await store.flush();
+
+      expect(store.debugCommittedWrites, commits);
+      expect(await journal.readAsBytes(), bytesBefore);
+      expect(store.identityForToken(done.token)!.phase, TakePhase.finalized);
+      expect(store.identityForToken(done.token)!.updatedAt, now);
+      expect(store.identityForToken(device.token)!.phase, TakePhase.live);
+      expect(store.identityForToken(device.token)!.updatedAt, now);
+    });
+
+    test('a real supersede commits exactly once', () async {
+      final store = newStore();
+      await store.load();
+      final now = _at(100);
+      final first = _identity(
+        token: 1700000000300,
+        fileId: _fileIdAt(_at(1)),
+        updatedAt: now,
+      );
+      final second = _identity(
+        token: 1700000000301,
+        fileId: _fileIdAt(_at(20)),
+        updatedAt: now,
+      );
+      store.record(first);
+      store.record(second);
+      await store.flush();
+      final commits = store.debugCommittedWrites;
+
+      store.supersedeOtherAppTakes(exceptToken: first.token, now: _at(200));
+      await store.flush();
+
+      expect(store.debugCommittedWrites, commits + 1);
+      expect(store.identityForToken(first.token)!.phase, TakePhase.live);
+      expect(store.identityForToken(second.token)!.phase, TakePhase.superseded);
+      expect(store.latestResumableAppTake()!.token, first.token);
+    });
+
     test('newest identity wins for a reused file id', () async {
       final store = newStore();
       await store.load();
@@ -1451,7 +1530,7 @@ void main() {
       expect(paused.identityUnproven, isTrue);
 
       // A late live edge after the pause is rejected before the merge, so it
-      // cannot retroactively prove the pre-live pause (R28f ①/②).
+      // cannot retroactively prove the pre-live pause.
       expect(
         store.record(
           _identity(
@@ -1778,6 +1857,153 @@ void main() {
       expect(rows.single.canResume, isFalse);
       expect(store.latestResumableAppTake(), isNull);
       expect(store.identityForFile(fileId)!.phase, TakePhase.finalized);
+    });
+
+    // A start issues/mints tokens and journals its first take before the
+    // journal finished loading: `_scheduleWrite` is a no-op until then, so
+    // that state only lives in memory. Loading an older on-disk generation
+    // must adopt it instead of rolling it back — the reserved token would be
+    // re-issued after a restart and the in-flight take would vanish.
+
+    test('a token reserved before load is never lowered', () async {
+      await journal.parent.create(recursive: true);
+      await journal.writeAsString(
+        jsonEncode(<String, dynamic>{
+          'version': TakeIdentityStore.schemaVersion,
+          'lastIssuedToken': 100,
+          'lastDeviceToken': -3,
+          'takes': <dynamic>[],
+        }),
+        flush: true,
+      );
+      final store = newStore();
+      // Before `load`: the reservation cannot be written yet.
+      store.noteIssuedToken(5000);
+      store.noteDeviceToken(-9);
+
+      await store.load();
+      expect(store.loadFailed, isFalse);
+      expect(
+        store.lastIssuedToken,
+        greaterThanOrEqualTo(5000),
+        reason: 'the on-disk reservation is older than the in-memory one',
+      );
+      expect(store.lastDeviceToken, lessThanOrEqualTo(-9));
+
+      await store.flush();
+      final restarted = newStore();
+      await restarted.load();
+      expect(
+        restarted.lastIssuedToken,
+        greaterThanOrEqualTo(5000),
+        reason: 'the pre-load reservation must reach the disk',
+      );
+      expect(
+        restarted.lastDeviceToken,
+        lessThanOrEqualTo(-9),
+        reason: 'a device token must never move backwards on a restart',
+      );
+    });
+
+    test('a record made before load survives and is persisted', () async {
+      final diskRow = _identity(token: 1700000000001, fileId: 7);
+      await journal.parent.create(recursive: true);
+      await journal.writeAsString(
+        jsonEncode(<String, dynamic>{
+          'version': TakeIdentityStore.schemaVersion,
+          'lastIssuedToken': 1700000000001,
+          'lastDeviceToken': 0,
+          'takes': [diskRow.toJson()],
+        }),
+        flush: true,
+      );
+
+      final store = newStore();
+      final early = _identity(token: 700, fileId: 42);
+      expect(store.record(early), isTrue);
+
+      await store.load();
+      expect(store.loadFailed, isFalse);
+      expect(
+        store.identityForToken(700),
+        isNotNull,
+        reason: 'the pre-load take must not be dropped by the merge',
+      );
+      expect(store.identityForFile(42), isNotNull);
+      expect(
+        store.identityForFile(7),
+        isNotNull,
+        reason: 'the on-disk generation is kept as well',
+      );
+
+      await store.flush();
+      final restarted = newStore();
+      await restarted.load();
+      expect(restarted.identityForToken(700), isNotNull);
+      expect(restarted.identityForFile(42), isNotNull);
+      expect(restarted.identityForFile(7), isNotNull);
+    });
+
+    test('a pre-load terminal record is not rolled back by a live row',
+        () async {
+      const token = 800;
+      final liveRow = _identity(
+        token: token,
+        fileId: 43,
+        phase: TakePhase.live,
+        updatedAt: _at(1),
+      );
+      await journal.parent.create(recursive: true);
+      await journal.writeAsString(
+        jsonEncode(<String, dynamic>{
+          'version': TakeIdentityStore.schemaVersion,
+          'lastIssuedToken': 0,
+          'lastDeviceToken': 0,
+          'takes': [liveRow.toJson()],
+        }),
+        flush: true,
+      );
+
+      final store = newStore();
+      store.record(
+        _identity(
+          token: token,
+          fileId: 43,
+          phase: TakePhase.finalized,
+          updatedAt: _at(5),
+        ),
+      );
+      await store.load();
+
+      expect(
+        store.identityForToken(token)!.phase,
+        TakePhase.finalized,
+        reason: 'the phase only moves forward across the merge',
+      );
+      expect(store.identityForToken(token)!.canResume, isFalse);
+      expect(store.latestResumableAppTake(), isNull);
+    });
+
+    test('a damaged journal is never overwritten by a pre-load record',
+        () async {
+      const damaged = '{ this is not json';
+      await journal.parent.create(recursive: true);
+      await journal.writeAsString(damaged, flush: true);
+
+      final store = newStore();
+      store.record(_identity(token: 900, fileId: 44));
+      await store.load();
+      expect(store.loadFailed, isTrue);
+
+      // A fail-closed load must not schedule a repair write: the damaged bytes
+      // are the only remaining evidence about the journal.
+      await store.flush();
+      expect(await journal.readAsString(), damaged);
+      expect(
+        await File('${journal.path}.bak').exists(),
+        isFalse,
+        reason: 'a failed load must not create a backup generation either',
+      );
     });
   });
 }

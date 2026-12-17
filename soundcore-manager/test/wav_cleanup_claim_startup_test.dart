@@ -1,4 +1,4 @@
-// R34 controller contract: the startup transcript race and the
+// Controller contract: the startup transcript race and the
 // device-delete-claim interaction with WAV cleanup / local deletion.
 //
 // Two invariants are pinned here:
@@ -517,8 +517,8 @@ void main() {
     });
   });
 
-  // ── C10: the final claim gate and the unlink share the device-delete lock ──
-  group('C10 final claim gate under the device-delete lock', () {
+  // ── The final claim gate and the unlink share the device-delete lock ──
+  group('final claim gate under the device-delete lock', () {
     // `_offlineDeleteClaims` is only written under `_withDeviceDeleteLock`,
     // so a claim created between the cleanup's outside verifies and its unlink
     // can only interleave while the cleanup is *queued behind* the lock. A

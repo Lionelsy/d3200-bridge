@@ -81,7 +81,7 @@ void main() {
       expect(swiftKeys, hasLength(29));
     });
 
-    test('B12 adds no native notice surface or extra snapshot key', () {
+    test('home disclosure adds no native notice surface or snapshot key', () {
       // The one-time disclosure is Home-only. Neither the legacy status menu
       // nor the popover payload may learn about it (the frozen 25-key/29-literal
       // contract above stays the single source of truth).
@@ -145,18 +145,33 @@ void main() {
       expect(native, contains('channel.invokeMethod("prepareForTermination"'));
     });
 
-    test('Find… is rebound to the Dart library search', () {
-      // AppKit attaches NSApp.mainMenu only after loading the main nib, so the
-      // rebind cannot be a single awakeFromNib lookup. It retries briefly and
-      // also runs on the first snapshot.
-      expect(native, contains('scheduleFindMenuItemInstall()'));
-      expect(native, contains('private func installFindMenuItem() -> Bool'));
-      expect(native, contains('.item(withTitle: "编辑")'));
-      expect(native, contains('.item(withTitle: "查找…")'));
-      expect(native, contains('#selector(focusLibrarySearch(_:))'));
-      expect(native, contains('findMenuRetryTimer'));
-      expect(native, contains('self?.installFindMenuItem()'));
-      expect(native, contains('invokeMethod("focusLibrarySearch"'));
+    test('no native or Dart ⌘F forwarding', () {
+      // ⌘F used to be rebound from the xib's Find… item to a Dart search-focus
+      // channel, with a retrying install to survive the late main-menu attach.
+      // The shortcut was removed outright: the native rebind, its retry state
+      // and the Dart channel method must not come back.
+      for (final needle in const <String>[
+        'installFindMenuItem',
+        'scheduleFindMenuItemInstall',
+        'findMenuRetryTimer',
+        'focusLibrarySearch',
+      ]) {
+        expect(
+          native,
+          isNot(contains(needle)),
+          reason: 'native still carries $needle',
+        );
+        expect(
+          mainDart,
+          isNot(contains(needle)),
+          reason: 'Dart still carries $needle',
+        );
+      }
+      expect(
+        File('lib/platform/library_search_focus.dart').existsSync(),
+        isFalse,
+        reason: 'LibrarySearchFocus only ever served ⌘F',
+      );
     });
 
     test('Dart and native agree on the channel name and all menu methods', () {
@@ -170,11 +185,13 @@ void main() {
         'stopScan',
         'bindDevice',
         'unbindDevice',
-        'focusLibrarySearch',
       ]) {
         expect(native, contains('"$method"'), reason: 'native lacks $method');
         expect(mainDart, contains("'$method'"), reason: 'Dart lacks $method');
       }
+      // ⌘F was the only menu command with no counterpart on one side; the
+      // channel itself stays.
+      expect(mainDart, isNot(contains('focusLibrarySearch')));
     });
   });
 
@@ -326,7 +343,7 @@ void main() {
 
       // Bound-but-offline entry "连接 <deviceName>" (spec :220). Dart resolves
       // the persisted device; the menu never guesses an id from candidates.
-      // R10 M5: the fallback is hidden when the same bound device already
+      // The fallback is hidden when the same bound device already
       // advertises as a candidate, so one device never yields two rows.
       expect(renderBody, contains('let hasBoundCandidate = devices.contains'));
       expect(
@@ -393,7 +410,7 @@ void main() {
         ),
       );
       expect(native, contains('boxBatteryRow?.isHidden = true'));
-      // R10 S2: fixed-width monospaced font plus "%3d%%" keeps the text from
+      // Fixed-width monospaced font plus "%3d%%" keeps the text from
       // shifting the status item; the icon must stay visible beside it.
       expect(
         native,
@@ -471,7 +488,7 @@ void main() {
     });
   });
 
-  group('main menu localization (CP-66/CP-67)', () {
+  group('main menu localization', () {
     final xib = File('macos/Runner/Base.lproj/MainMenu.xib').readAsStringSync();
 
     List<String> itemTitles(String menuSource) {
@@ -496,18 +513,33 @@ void main() {
     }
 
     test(
-      'every visible title is localized except the APP_NAME placeholder',
+      'every visible title is localized and the product name is spelled out',
       () {
         final titles = RegExp(r'<(?:menuItem|menu)\b[^>]*\btitle="([^"]*)"')
             .allMatches(xib)
             .map((match) => match.group(1)!)
             .toSet();
         expect(titles, isNotEmpty);
-        // The root menu title never appears in the menu bar; APP_NAME entries
-        // are replaced with CFBundleDisplayName at build time.
+        // The root menu title never appears in the menu bar. The product name
+        // is the only title that is not translated; AppKit never substitutes
+        // the old placeholder, so it has to be the real name.
         titles.remove('Main Menu');
+        expect(
+          titles,
+          containsAll(<String>[
+            'D3200 Bridge',
+            '关于 D3200 Bridge',
+            '隐藏 D3200 Bridge',
+            '退出 D3200 Bridge',
+          ]),
+        );
+        expect(
+          xib,
+          isNot(contains('APP_NAME')),
+          reason: 'every placeholder must be replaced with the product name',
+        );
         final visible = titles
-            .where((title) => !title.contains('APP_NAME'))
+            .where((title) => !title.contains('D3200 Bridge'))
             .toList();
         expect(visible, isNotEmpty);
         for (final title in visible) {
@@ -542,7 +574,6 @@ void main() {
             '替换',
             '变换',
             '语音',
-            '查找…',
             '查找并替换…',
             '查找下一个',
             '查找上一个',
@@ -619,15 +650,15 @@ void main() {
         expect(appleEnd, greaterThan(appleStart));
         final apple = xib.substring(appleStart, appleEnd);
         expect(itemTitles(apple), <String>[
-          '关于 APP_NAME',
+          '关于 D3200 Bridge',
           '---',
           '服务',
           '---',
-          '隐藏 APP_NAME',
+          '隐藏 D3200 Bridge',
           '隐藏其他',
           '全部显示',
           '---',
-          '退出 APP_NAME',
+          '退出 D3200 Bridge',
         ]);
         // A dead standard item with no action/target used to sit here and was
         // permanently disabled by AppKit; it must not come back.
@@ -635,6 +666,22 @@ void main() {
         expect(xib, isNot(contains('keyEquivalent=","')));
       },
     );
+
+    test('the main window title is the product name', () {
+      expect(
+        RegExp(r'<window title="D3200 Bridge"').hasMatch(xib),
+        isTrue,
+        reason: 'the window title must show the product name, not a placeholder',
+      );
+      final windowTag = RegExp(r'<window\b[^>]*>').firstMatch(xib)?.group(0);
+      expect(windowTag, isNotNull);
+      // The title replacement must not disturb silent start or the window
+      // class the AppDelegate and window channels rely on.
+      expect(windowTag!, contains('visibleAtLaunch="NO"'));
+      expect(windowTag, contains('customClass="MainFlutterWindow"'));
+      expect(windowTag, contains('releasedWhenClosed="NO"'));
+      expect(xib, isNot(contains('APP_NAME')));
+    });
 
     test('the Window menu keeps 关闭窗口 first with the default ⌘W', () {
       final windowStart = xib.indexOf('systemMenu="window"');
@@ -676,10 +723,10 @@ void main() {
     test('localizing the titles keeps selectors, keys and system menus', () {
       // The localization pass only changed title strings: selectors,
       // key equivalents and the five system-menu roles stay byte-identical.
-      expect(RegExp(r'\bselector="').allMatches(xib).length, 41);
-      expect(RegExp(r'target="-1"').allMatches(xib).length, 40);
-      expect(RegExp(r'\bkeyEquivalent="').allMatches(xib).length, 21);
-      expect(RegExp(r'<menuItem\b').allMatches(xib).length, 61);
+      expect(RegExp(r'\bselector="').allMatches(xib).length, 40);
+      expect(RegExp(r'target="-1"').allMatches(xib).length, 39);
+      expect(RegExp(r'\bkeyEquivalent="').allMatches(xib).length, 19);
+      expect(RegExp(r'<menuItem\b').allMatches(xib).length, 60);
       expect(RegExp(r'isSeparatorItem="YES"').allMatches(xib).length, 9);
       expect(
         RegExp(r'systemMenu="([^"]+)"')
@@ -690,22 +737,22 @@ void main() {
       );
 
       expect(
-        itemBlock('关于 APP_NAME'),
+        itemBlock('关于 D3200 Bridge'),
         contains('selector="orderFrontStandardAboutPanel:"'),
       );
       expect(itemBlock('撤销'), contains('selector="undo:"'));
       expect(itemBlock('重做'), contains('selector="redo:"'));
       expect(itemBlock('全选'), contains('selector="selectAll:"'));
-      expect(itemBlock('退出 APP_NAME'), contains('selector="terminate:"'));
+      expect(itemBlock('退出 D3200 Bridge'), contains('selector="terminate:"'));
       expect(itemBlock('隐藏其他'), contains('selector="hideOtherApplications:"'));
       expect(itemBlock('全部显示'), contains('selector="unhideAllApplications:"'));
       expect(itemBlock('关闭窗口'), contains('selector="closeMainWindow:"'));
       expect(itemBlock('关闭窗口'), contains('target="Voe-Tx-rLC"'));
 
       for (final entry in const <String, String>{
-        '隐藏 APP_NAME': 'h',
+        '隐藏 D3200 Bridge': 'h',
         '隐藏其他': 'h',
-        '退出 APP_NAME': 'q',
+        '退出 D3200 Bridge': 'q',
         '撤销': 'z',
         '重做': 'Z',
         '剪切': 'x',
@@ -713,8 +760,6 @@ void main() {
         '粘贴': 'v',
         '粘贴并匹配样式': 'V',
         '全选': 'a',
-        '查找…': 'f',
-        '查找并替换…': 'f',
         '查找下一个': 'g',
         '查找上一个': 'G',
         '使用所选内容查找': 'e',
@@ -749,6 +794,77 @@ void main() {
       expect(
         itemBlock('进入全屏'),
         contains('keyEquivalentModifierMask" control="YES" command="YES"'),
+      );
+    });
+
+    test('⌘F is not claimed by any menu item', () {
+      // The owner removed the ⌘F search shortcut, which used to live on the
+      // two Find items. ⌃⌘F (进入全屏) is a different chord and stays; any
+      // other f-keyed menu item would swallow ⌘F again.
+      final fItems = RegExp(r'<menuItem title="([^"]*)"[^>]*keyEquivalent="f"')
+          .allMatches(xib)
+          .map((match) => match.group(1)!)
+          .toList();
+      expect(fItems, <String>['进入全屏']);
+
+      // The item that used to own ⌘F is gone entirely. The ⌘W close command
+      // must survive the deletion, still wired to the AppDelegate.
+      expect(xib, isNot(contains('title="查找…"')));
+      final close = itemBlock('关闭窗口');
+      expect(close, isNotNull);
+      expect(close!, contains('keyEquivalent="w"'));
+      expect(close, contains('selector="closeMainWindow:"'));
+    });
+  });
+
+  group('sound settings deep link', () {
+    final channelStart = windowSource.indexOf('final class AudioInputChannel');
+    final channelSource =
+        channelStart < 0 ? '' : windowSource.substring(channelStart);
+
+    test('keeps the macOS 13 pane and falls back below macOS 13', () {
+      expect(channelStart, isNonNegative);
+      expect(
+        channelSource,
+        contains(
+          'x-apple.systempreferences:com.apple.Sound-Settings.extension',
+        ),
+      );
+      expect(
+        channelSource,
+        contains('x-apple.systempreferences:com.apple.preference.sound?input'),
+        reason: 'macOS 12 has no Sound-Settings extension pane',
+      );
+      final usesRuntimeVersion = channelSource.contains(
+        'ProcessInfo.processInfo.operatingSystemVersion.majorVersion',
+      );
+      final usesAvailability = channelSource.contains('#available(macOS 13');
+      expect(
+        usesRuntimeVersion || usesAvailability,
+        isTrue,
+        reason: 'the pane must follow the running macOS version',
+      );
+      expect(
+        channelSource,
+        contains('soundSettingsURL(macOSMajorVersion:'),
+        reason: 'the version-to-pane mapping stays one pure function',
+      );
+    });
+
+    test('the popover fallback reuses the same version-aware link', () {
+      final fallback = slice(
+        native,
+        'private func openSoundInputSettings()',
+        'private func selectProfile(',
+      );
+      expect(
+        fallback,
+        contains('soundSettingsURL('),
+        reason: 'macOS 12 must not open an unavailable pane',
+      );
+      expect(
+        fallback,
+        isNot(contains('com.apple.Sound-Settings.extension')),
       );
     });
   });
@@ -816,6 +932,70 @@ void main() {
     });
   });
 
+  group('popover reopen suppression', () {
+    final popover = File('macos/Runner/MenuBar/MenuBarPopover.swift')
+        .readAsStringSync();
+
+    test('the reopen window runs on the monotonic clock', () {
+      final start = popover.indexOf('var closedRecently: Bool');
+      expect(start, greaterThanOrEqualTo(0));
+      final end = popover.indexOf('func updateContentSize()', start);
+      expect(end, greaterThan(start));
+      final body = popover.substring(start, end);
+
+      expect(body, contains('ProcessInfo.processInfo.systemUptime'));
+      expect(body, contains('closedRecently(atUptime:'));
+      expect(
+        body,
+        isNot(contains('Date(')),
+        reason: 'a wall-clock jump would disable the status-item click',
+      );
+      expect(body, isNot(contains('timeIntervalSince')));
+      expect(body, isNot(contains('lastCloseAt')));
+    });
+
+    test('closing the popover records the uptime timestamp', () {
+      final start = popover.indexOf('func popoverDidClose(');
+      expect(start, greaterThanOrEqualTo(0));
+      final end = popover.indexOf('\n  }\n', start);
+      expect(end, greaterThan(start));
+      final body = popover.substring(start, end);
+
+      expect(body, contains('lastCloseUptime'));
+      expect(body, contains('ProcessInfo.processInfo.systemUptime'));
+      expect(body, isNot(contains('Date(')));
+    });
+
+    test('the status-item click path suppresses an immediate reopen', () {
+      final start = native.indexOf('@objc private func statusItemClicked(');
+      expect(start, greaterThanOrEqualTo(0));
+      final end = native.indexOf('/// Shows the frozen legacy menu', start);
+      expect(end, greaterThan(start));
+      final body = native.substring(start, end);
+
+      final closeBranch = body.indexOf('if popoverController.isShown {');
+      expect(closeBranch, greaterThanOrEqualTo(0));
+
+      final guard = body.indexOf(
+        'guard !popoverController.closedRecently else { return }',
+      );
+      expect(
+        guard,
+        greaterThan(closeBranch),
+        reason: 'an open popover must still take the close branch first',
+      );
+
+      final showToggle = body.lastIndexOf(
+        'popoverController.toggle(relativeTo: button)',
+      );
+      expect(
+        showToggle,
+        greaterThan(guard),
+        reason: 'the show-path toggle must run after the suppression guard',
+      );
+    });
+  });
+
   group('unbind confirmation', () {
     test('alert carries the required wording and only confirms explicitly', () {
       final alertBody = slice(
@@ -828,7 +1008,7 @@ void main() {
       expect(alertBody, contains('解绑不会清空录音或恢复出厂。'));
       expect(alertBody, contains('成功后会断开连接。'));
       expect(alertBody, contains('解绑只移除本机的绑定记录，设备上的录音仍会保留。'));
-      // R10 M4: 取消 is first and Escape, 解绑 is second and destructive, so
+      // 取消 is first and Escape, 解绑 is second and destructive, so
       // Return answers the alert with Cancel.
       expect(alertBody, contains('alert.addButton(withTitle: "取消")'));
       expect(alertBody, contains('alert.addButton(withTitle: "解绑")'));
@@ -849,7 +1029,7 @@ void main() {
         alertBody,
         contains('guard response == .alertSecondButtonReturn else { return }'),
       );
-      // B8 removed the popover unbind sheet; the legacy path must still close
+      // The popover unbind sheet is gone; the legacy path must still close
       // the popover first and build the shared alert.
       expect(alertBody, contains('closePopover(animated: false)'));
       expect(alertBody, contains('let alert = makeUnbindAlert()'));
@@ -902,13 +1082,14 @@ void main() {
     });
   });
 
-  group('legacy menu entries (B8)', () {
+  group('legacy menu entries', () {
     test('disconnect, bind and unbind keep their legacy selectors', () {
       expect(native, contains('makeItem("断开连接", #selector(disconnectDevice))'));
       expect(native, contains('makeItem("绑定设备", #selector(bindDevice))'));
       expect(native, contains('makeItem("解绑设备…", #selector(unbindDevice))'));
-      // The popover never owned these commands: B8 deleted its unreachable
-      // action cases and the unbind-sheet callback, and neither may return.
+      // The popover never owned these commands: its unreachable action
+      // cases and the unbind-sheet callback were deleted and neither may
+      // return.
       for (final symbol in const [
         'onUnbind',
         'presentUnbindConfirmationForPopover',
@@ -916,27 +1097,50 @@ void main() {
         expect(
           native,
           isNot(contains(symbol)),
-          reason: '$symbol is B8 dead code',
+          reason: '$symbol is dead code',
         );
       }
     });
 
-    test('the legacy audio profile menu keeps three modes and checkmarks', () {
+    test('the legacy audio profile menu keeps four modes and checkmarks', () {
+      final popoverSource = File('macos/Runner/MenuBar/MenuBarPopover.swift')
+          .readAsStringSync();
       final profileBody = slice(
         native,
         'private func makeAudioProfileMenu()',
         'private func makeConnectMenu()',
       );
-      expect(profileBody, contains('("far", "远端")'));
-      expect(profileBody, contains('("shirt", "衣领")'));
-      expect(profileBody, contains('("close", "贴嘴")'));
+      // The menu consumes the one shared option list instead of keeping a
+      // second copy of the four (id, title) tuples.
+      expect(profileBody, contains('MenuBarProfileOptions.all'));
+      expect(profileBody, isNot(contains('("far", "远端")')));
+      expect(profileBody, isNot(contains('("off", "原声")')));
       expect(profileBody, contains('NSMenuItem(title: "声场模式"'));
       expect(profileBody, contains('#selector(chooseAudioProfile(_:))'));
-      expect(profileBody, contains('item.representedObject = id'));
-      expect(
-        profileBody,
-        contains('item.state = id == currentProfile ? .on : .off'),
+      expect(profileBody, contains('item.representedObject = '));
+      expect(profileBody, contains('item.state = '));
+      expect(profileBody, contains('profileItems['));
+
+      // Exactly these four (id, title) tuples, in the settings-page order:
+      // the bypass mode stays last so both surfaces agree on the segments.
+      final options = slice(
+        popoverSource,
+        'enum MenuBarProfileOptions {',
+        '\n}',
       );
+      var lastId = -1;
+      for (final tuple in const [
+        ('far', '远端'),
+        ('shirt', '衣领'),
+        ('close', '贴嘴'),
+        ('off', '原声'),
+      ]) {
+        expect(options, contains('id: "${tuple.$1}"'));
+        expect(options, contains('title: "${tuple.$2}"'));
+        final at = options.indexOf('"${tuple.$1}"');
+        expect(at, greaterThan(lastId), reason: 'shared option order');
+        lastId = at;
+      }
 
       final selectBody = slice(
         native,
@@ -961,7 +1165,7 @@ void main() {
       );
 
       // Both the channel update and the snapshot feed the same checkmark
-      // owner; B8 must not add a second popover path.
+      // owner; no second popover path may appear.
       expect(native, contains('self?.selectProfile(profile)'));
       expect(
         renderBodyOf(native),
@@ -989,6 +1193,203 @@ void main() {
           reason: '$item belongs to the legacy menu and must stay reachable',
         );
       }
+    });
+  });
+
+  group('in-app alert presentation', () {
+    final alertSegmentStart = native.indexOf('private func layoutAlertBadge()');
+    final makeItemStart = native.indexOf('private func makeItem(');
+    final alertSegment =
+        alertSegmentStart >= 0 && makeItemStart > alertSegmentStart
+        ? native.substring(alertSegmentStart, makeItemStart)
+        : '';
+
+    test('the alert methods keep the frozen order and end at makeItem', () {
+      expect(alertSegmentStart, greaterThanOrEqualTo(0));
+      expect(makeItemStart, greaterThan(alertSegmentStart));
+      expect(
+        'private func makeItem('.allMatches(native).length,
+        1,
+        reason: 'makeItem must keep exactly one definition',
+      );
+      var last = -1;
+      for (final method in const [
+        'private func layoutAlertBadge()',
+        'private func startAlertObservation()',
+        'private func refreshAlertPresentation()',
+        'private func applyAlertState(',
+        'private func markAlertsReadIfNeeded()',
+      ]) {
+        final at = alertSegment.indexOf(method);
+        expect(
+          at,
+          greaterThan(last),
+          reason: '$method must keep the frozen order',
+        );
+        last = at;
+      }
+      // The dot comment belongs to the layout helper, never to the
+      // mark-read method that closes the segment.
+      expect(
+        alertSegment.indexOf('/// The dot sits on the icon'),
+        allOf(
+          greaterThanOrEqualTo(0),
+          lessThan(
+            alertSegment.indexOf('private func markAlertsReadIfNeeded()'),
+          ),
+        ),
+      );
+    });
+
+    test('the shared service is reached only through the main-actor seam', () {
+      expect(
+        native,
+        contains('@MainActor private enum NotificationServiceAccess'),
+      );
+      final seamStart = native.indexOf(
+        '@MainActor private enum NotificationServiceAccess',
+      );
+      final seamEnd = native.indexOf('final class MenuBarController', seamStart);
+      expect(seamStart, greaterThanOrEqualTo(0));
+      expect(seamEnd, greaterThan(seamStart));
+      final seam = native.substring(seamStart, seamEnd);
+      expect('NotificationService.shared'.allMatches(native).length, 3);
+      expect(
+        'NotificationService.shared'.allMatches(seam).length,
+        3,
+        reason: 'every service read goes through the seam',
+      );
+      expect(seam, contains('static func snapshot()'));
+      expect(seam, contains('static func setOnDidChange('));
+      expect(seam, contains('static func markAllRead()'));
+
+      final controller = native.substring(
+        native.indexOf('final class MenuBarController'),
+      );
+      expect(
+        controller,
+        isNot(contains('NotificationService.shared')),
+        reason: 'the controller must not read the service directly',
+      );
+      expect(controller, isNot(contains('AppAlertEvent')));
+      expect(
+        native,
+        isNot(contains('MainActor.assumeIsolated')),
+        reason: 'macOS 12 has no assumeIsolated; the seam hops with Task',
+      );
+    });
+
+    test('the will-show hook marks alerts read without polling', () {
+      final installBody = slice(
+        native,
+        'func install(flutterViewController: FlutterViewController, window: NSWindow) {',
+        'private func statusItemTiming() -> Int? {',
+      );
+      expect(
+        installBody,
+        contains('popoverController.onWillShow = { [weak self] in'),
+      );
+      expect(installBody, contains('self?.markAlertsReadIfNeeded()'));
+      expect(installBody, contains('startAlertObservation()'));
+      expect(
+        installBody.indexOf('startAlertObservation()'),
+        lessThan(installBody.indexOf('audioInputMonitor.startMonitoring')),
+        reason: 'the alert observer starts with the status item',
+      );
+      final installForTesting = slice(
+        native,
+        'func installForTesting() {',
+        'func uninstallForTesting() {',
+      );
+      expect(
+        installForTesting,
+        isNot(contains('startAlertObservation')),
+        reason: 'a test-owned controller must not touch the shared service',
+      );
+
+      // Reading the dot away never mutates the local cache or the list.
+      final mark = slice(
+        native,
+        'private func markAlertsReadIfNeeded()',
+        'private func makeItem(',
+      );
+      expect(
+        mark,
+        contains('guard notificationUnreadCount > 0 else { return }'),
+      );
+      expect(mark, contains('Task { @MainActor in'));
+      expect(mark, contains('NotificationServiceAccess.markAllRead()'));
+      expect(mark, isNot(contains('layoutAlertBadge')));
+      expect(mark, isNot(contains('notificationRecent')));
+      expect(alertSegment, isNot(contains('Timer')));
+    });
+
+    test('observation pushes through onDidChange with no timer', () {
+      final observation = slice(
+        native,
+        'private func startAlertObservation()',
+        'private func refreshAlertPresentation()',
+      );
+      expect(observation, contains('NotificationServiceAccess.setOnDidChange'));
+      expect(observation, contains('Task { @MainActor in'));
+      expect(observation, contains('refreshAlertPresentation()'));
+      expect(observation, isNot(contains('Timer')));
+      expect(observation, isNot(contains('DispatchQueue.main.asyncAfter')));
+    });
+
+    test('the dot is a subview and the symbol is cached by name', () {
+      expect(
+        native,
+        contains('private final class StatusAlertBadgeView: NSView'),
+      );
+      expect(native, contains('button.addSubview('));
+      expect(native, contains('imageRect(forBounds:'));
+      expect(native, contains('alertBadge?.isHidden = unreadCount == 0'));
+      expect(
+        native,
+        contains('private var symbolImages: [String: NSImage] = [:]'),
+      );
+      expect(
+        native,
+        contains('private func statusSymbolImage(_ name: String)'),
+      );
+      // One construction site behind the cache; the render path reuses it.
+      expect('NSImage(systemSymbolName:'.allMatches(native).length, 1);
+      expect(renderBodyOf(native), contains('statusSymbolImage(symbolName)'));
+      expect(renderBodyOf(native), contains('layoutAlertBadge()'));
+      final symbolStart = native.indexOf('private func statusSymbolImage(');
+      expect(
+        symbolStart,
+        greaterThan(native.indexOf('// MARK: - Rendering')),
+      );
+      expect(symbolStart, lessThan(native.indexOf('private func render()')));
+    });
+
+    test('the context and the typed action carry the new data', () {
+      final contextBody = slice(
+        native,
+        'private func updatePopoverContext()',
+        'private func handlePopoverAction(',
+      );
+      expect(
+        contextBody,
+        contains('defaultInputState: MenuBarDefaultInputState.from('),
+      );
+      expect(
+        contextBody,
+        contains('isDefault: audioInputMonitor.status.isDefault'),
+      );
+      expect(contextBody, contains('recentAlerts: notificationRecent'));
+      expect(contextBody, isNot(contains('MenuBarDefaultInputRow')));
+      expect(contextBody, isNot(contains('defaultInputWarning')));
+
+      final handler = slice(
+        native,
+        'private func handlePopoverAction(',
+        '@objc private func connectBoundDevice()',
+      );
+      expect(handler, contains('case .setAudioProfile(let id):'));
+      expect(handler, contains('applyAudioProfile(id)'));
     });
   });
 
@@ -1070,7 +1471,7 @@ void main() {
     });
   });
 
-  group('window regression (S5)', () {
+  group('window regression', () {
     test('silent start still starts Dart explicitly', () {
       // FlutterViewController's implicit engine starts only once its view is
       // attached to a visible window. Silent start orders the window out
@@ -1125,6 +1526,35 @@ void main() {
       expect(showBody, contains('window.makeKeyAndOrderFront(nil)'));
       expect(showBody, contains('NSApp.activate(ignoringOtherApps: true)'));
       expect(native, contains('mainWindow'));
+    });
+
+    test('the first launch centers the default-size window once', () {
+      final awakeStart = windowSource.indexOf('override func awakeFromNib()');
+      expect(awakeStart, greaterThanOrEqualTo(0));
+      final awakeEnd = windowSource.indexOf('super.awakeFromNib()', awakeStart);
+      expect(awakeEnd, greaterThan(awakeStart));
+      final awake = windowSource.substring(awakeStart, awakeEnd);
+
+      // AppKit reports success from setFrameAutosaveName even when no frame
+      // has ever been saved, so its return value cannot gate centering.
+      expect(awake, isNot(contains('autosaveSet')));
+      expect(
+        awake,
+        contains('WorkbenchWindowFramePolicy.shouldCenter'),
+        reason: 'the saved-frame lookup decides whether to center',
+      );
+      expect(awake, contains('center()'));
+      expect(
+        awake.indexOf('WorkbenchWindowFramePolicy.shouldCenter'),
+        lessThan(awake.indexOf('center()')),
+        reason: 'the saved frame is checked before the window is centered',
+      );
+      expect(
+        awake.indexOf('setContentSize(NSSize(width: 1180, height: 760))'),
+        lessThan(awake.indexOf('center()')),
+        reason: 'the default size is applied before centering',
+      );
+      expect(awake, contains('setFrameAutosaveName('));
     });
   });
 
@@ -1301,7 +1731,7 @@ void main() {
     });
   });
 
-  group('cold-start timing channel (P3)', () {
+  group('cold-start timing channel', () {
     test('Dart and Swift agree on the channel name and reply keys', () {
       expect(startupDart, contains("MethodChannel('soundcore/startup')"));
       expect(windowSource, contains('name: "soundcore/startup"'));
@@ -1367,7 +1797,7 @@ void main() {
       final installBody = slice(
         native,
         'func install(flutterViewController: FlutterViewController, window: NSWindow) {',
-        'scheduleFindMenuItemInstall()',
+        'private func statusItemTiming() -> Int? {',
       );
       expect(installBody, contains('if statusItem == nil {'));
       expect(installBody, contains('setupStatusItem()'));
@@ -1398,7 +1828,7 @@ void main() {
     });
   });
 
-  group('ASR keychain service rename (D2)', () {
+  group('ASR keychain service rename', () {
     test('Dart and native agree on the service and migrate the legacy item', () {
       final secretStore = File(
         'lib/platform/asr_secret_store.dart',

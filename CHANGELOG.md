@@ -12,10 +12,681 @@
 
 - 首个公开版本是 **1.1.5**，源码版本 `1.1.5+7`（`soundcore-manager/pubspec.yaml` 的
   `version`）。
+- 当前未发布源码版本是 `1.2.0+12`（同一 `version` 字段），尚未发布或打 tag。
 - 公开历史是一个全新的单一根提交；此前只在本地出现过的版本与构建记录不在公开历史中，
   所以不列旧版本条目或提交号。
 - 本文件只记录代码与构建层面的变化。涉及 BLE 配对/电量、设备按键录音、自动删除、驱动重载
   等硬件行为的变化，在真机验收前不会写成“已验证”。
+
+## [1.2.0+12] — 2026-12-17
+
+未发布。只发源码，不提供预编译安装包；该条目对应源码版本为 `1.2.0+12`（未发布、未打 tag）。
+以下只记录代码、测试与构建层面的修复；离线检查与单元测试通过不等于真机硬件验证，涉及真实
+录音豆、BLE 配对/连接、设备按键录音、自动删除、驱动重载与 CoreAudio 实际输出等硬件/系统
+行为仍须在部署机实测，**不在此标记为已验证**。
+
+### Fixed
+
+- **ASR API Key 异常脱敏**：含非法 HTTP 头字符的 API Key 经 `HttpHeaders.set` 抛出的
+  `FormatException` 原文不再写入 `healthDetail` 与 `soundcore-asr.log`：发送前先校验 Key
+  可安全放入请求头，异常与日志文本也会先脱敏再进入健康详情、日志与界面
+  （`soundcore-manager/lib/platform/asr_transport.dart`、
+  `lib/platform/asr_service.dart`）。
+- **Wi‑Fi 取消后的旧 teardown / catch 按会话隔离**：取消后的旧 teardown 与 catch 只清理
+  本次会话自己的 1A05 订阅、临时文件与进度，不再取消新会话的 1A05 订阅或覆盖新会话进度
+  （`soundcore-manager/lib/wifi/wifi_export_service.dart`）。
+- **待续传导出在共享握手期间保持 busy**：待续传导出在共享握手失败或成功、phase 被复位后
+  恢复 busy，1A05 等待期间 `canStartRecording` 不再为真，避免发起录音后又被 `onConfigured`
+  断链截断（`soundcore-manager/lib/state/recorder_controller.dart`）。
+- **详情页按录音范围判定「录音状态待确认」**：详情页改用按参考录音限定的
+  `deviceTakeMayBeOpenFor`，不再把全局 `deviceTakeMayBeOpen` 套用到所有录音；无关历史录音
+  不再被误判为「录音状态待确认」，保留播放、删除、时长与快捷键
+  （`soundcore-manager/lib/state/recorder_controller.dart`、
+  `lib/ui/screens/recording_detail_screen.dart`）。
+- **ASR 配置保存与主开关串行执行**：ASR 配置保存事务与 `setEnabled` 共用同一个 FIFO
+  队列，并发切换不再覆盖新配置，也不会造成运行态与磁盘 `enabled` 不一致
+  （`soundcore-manager/lib/platform/asr_service.dart`）。
+- **驱动属性查询与 UID 校验**：修正 `TranslateUID` qualifier 长度校验写反，以及
+  `ResourceBundle` 只校验 4 字节却写入 8 字节 `CFStringRef` 的问题；
+  `kAudioObjectPropertyOwnedObjects` 不再两次写索引 0，第二项正确初始化并保留 Box
+  （`blackhole-src/BlackHole/BlackHole.c`；需重新构建并安装驱动后生效）。
+- **桥接队列闭环不再把无调度静音段计入已渲染**：player 时间线推进只按当时已有调度帧折入
+  已渲染，无调度静音段被丢弃而不记账；低报积压导致的 320 ms 丢弃与漂移修正恢复生效
+  （`bridge/main.swift`）。
+- **soak `--verify-log` 离线重放尊重失败证据**：离线重放会识别日志中已有的
+  `RESULT: FAILED`、运行期退出码与心跳失败，不再把失败 soak 日志重判为 `ACCEPTED`
+  （`bridge/soak-30m.sh`）。
+- **内嵌 helper stale 门禁补齐第 9 个参数标记**：门禁检查补入 `--monitor-idle-sleep`，
+  默认配置下旧 helper 不再能通过 stale 检查却在运行时立即退出
+  （`packaging/check-embedded-helper.sh`）。
+
+### Changed
+
+- **版本号升为 `1.2.0+12`**：`soundcore-manager/pubspec.yaml` 的 `version` 由 `1.2.0+11`
+  升为 `1.2.0+12`；公开文档的当前源码版本说明、驱动 NOTICE 与源码头部版本说明以及构建
+  脚本注释示例同步（尚未发布、未打 tag；构建脚本取版本主体 `1.2.0` 与构建号 `12`）。
+
+## [1.2.0+11] — 2026-12-16
+
+未发布。只发源码，不提供预编译安装包；该条目对应源码版本为 `1.2.0+11`（未发布、未打 tag）。
+
+### Fixed
+
+- **空闲回读监听休眠后系统麦克风指示灯仍亮**：`pcm2blackhole` 休眠时现在会先移除监听 tap、
+  停止并释放 `AVAudioEngine`（同时注销配置观察者，唤醒时再为新建的 engine 注册），而不是只
+  调用 `stop()` 后继续持有全局 engine；macOS 要在使用同一虚拟声卡的 engine 全部释放后才会
+  撤销进程的麦克风输入占用，因此空闲 20 s 后菜单栏橙色麦克风指示与「正在使用麦克风」列表
+  中的 D3200 Bridge 条目会消失，输出引擎保持运行，来音频时重建监听引擎并恢复读回。本地对
+  `soundcore Work` 的 CoreAudio 进程输入占用做端到端验证：监听中 input=1，休眠后 input=0
+  而 output=1，唤醒恢复 input=1，再次休眠回到 0；实际菜单栏 / 控制中心图标的显示仍以部署机
+  实测为准。桥接源码契约测试补充了休眠释放与观察者的断言（`bridge/main.swift`、
+  `bridge/tests/run-reset-order-tests.sh`）。
+
+### Changed
+
+- **回读监听空闲休眠改为默认开启**：配置键 `monitorSleepWhenIdle` 默认值改为 true；缺失或
+  损坏的值按开启处理，只有显式 JSON `false` 关闭；设置 → 诊断「空闲时暂停回读监听」副标题
+  改为默认开启。App 默认向 helper 追加 `--monitor-idle-sleep`（helper 独立运行时不传该参数
+  仍保持常开）；读取设置失败仍按关闭回退（回读监听常开）。相关设置测试、桥接参数测试与文档
+  同步（`soundcore-manager/lib/state/app_settings_store.dart`、
+  `lib/ui/screens/settings_screen.dart`、`README.md`、`README.en.md`、`INSTALL.md`、
+  `INSTALL.en.md`、`bridge/README.md`、`soundcore-manager/README.md`）。
+- **版本号升为 `1.2.0+11`**：`soundcore-manager/pubspec.yaml` 的 `version` 由 `1.2.0+10`
+  升为 `1.2.0+11`（尚未发布、未打 tag；构建脚本取版本主体 `1.2.0`）。
+
+## [1.2.0+10] — 2026-12-16
+
+未发布。以下只记录代码、测试与文档层面的变化；涉及 BLE 配对/电量、设备按键录音、
+自动删除、Wi-Fi 热点关联与断点续传、默认输入守卫、应用内提醒、桥接回读监听空闲休眠等
+硬件/系统行为的项仍须真机验收，**不在此标记为已验证**。首发口径不变：只发源码，
+不提供预编译安装包。该条目对应源码版本为 `1.2.0+10`（未发布、未打 tag）。
+
+### Added
+
+- **实时电平与试音自检**：录音时主窗口 live hero 按 10 Hz 点亮 5 根 3×12 电平条
+  （4800 样本 = 100 ms 一窗，`RecorderController.liveInputLevel` 是只读窄
+  `ValueListenable<LiveLevel>`，不走全局通知；Reduce Motion 或无数据时保持 35% 静态
+  5 格）。设置 → 诊断新增「试音自检」：录 3 秒并给出太轻 / 削波等判定；完成后显示实测
+  RMS / 峰值（1 位小数 dBFS）、参考推荐声场与「切换到推荐声场」按钮（应用后显示已切换
+  提示，离开完成态即清理）。电平取自设备输入，不含声场处理
+  （`soundcore-manager/lib/audio/live_level_meter.dart`、
+  `lib/state/self_test.dart`、`lib/ui/widgets/live_level_bars.dart`、
+  `lib/ui/widgets/self_test_dialog.dart`）。
+- **声场模式新增「原声」（`off`）**：关闭软件声场处理，旁路高通 / AGC / 噪声门 /
+  2 ms 前瞻限幅，直接输出设备原始解码音频。设置页、菜单栏与桥接 `--profile` 都可选
+  四档（`远端` / `衣领` / `贴嘴` / `原声`），仍可热切换
+  （`bridge/AudioProcessor.swift`、`soundcore-manager/lib/audio/audio_profile.dart`）。
+- **离线转写**：已保存的本地录音可在详情页「更多操作」或列表右键选择「转写 /
+  重新转写」；未配置 ASR 服务时不渲染该入口；直接从 `.opus` 解码，不依赖 WAV；
+  实时转写开关关闭时同样可用
+  （`soundcore-manager/lib/platform/asr_local_transcription.dart`）。
+- **ASR 快速预设与测试上传**：设置页内置三条 OpenAI 兼容快速预设（OpenAI / Groq /
+  本地服务；地址一律不带 `/v1`），选中后自动填地址、模型与推荐传输模式，仍可手动
+  修改任意字段；「发送测试音频」用 1.5 秒代码合成音向当前表单地址发一次真实上传，
+  只证明「服务接受上传并返回响应」，不证明录音链路，也不证明流式模式。whisper.cpp /
+  mlx-whisper 需要先写 shim，仓库不含 shim
+  （`soundcore-manager/lib/platform/transcription_presets.dart`）。
+- **固件兼容性提示**：设备页、首次连接引导与连接/绑定失败提示会说明 03.56+ 可能要求
+  绑定密钥认证（本版本未实现），高于已验证基线 04.92 的固件兼容性未验证；只提示，
+  不改变绑定/录音行为（`soundcore-manager/lib/protocol/firmware_compat.dart`）。
+- **应用内提醒与菜单栏面板提醒中心**：不使用系统通知中心，改为应用内提示音、状态栏未读
+  红点与菜单栏 popover 的「最近提醒」，覆盖录音意外断开、低电量、桥接异常、后台转写完成、
+  默认输入守卫暂停五类。设置 → 提醒分组（`settings-notifications-group`）提供 7 个开关：
+  「启用提醒」总开关、五类分类开关（录音意外中断 / 设备电量低 / 桥接未就绪 / 后台转写
+  完成 / 自动切回暂停）与「提示音」，默认全部开启；总开关关闭时分类与提示音开关置灰并
+  保留各自取值。各开关按单个设置键立即写入，失败回滚并提示。「最近提醒」仅保存在内存并
+  保留最近 20 条，打开 popover 即标为已读；提示音至少间隔 2 s，`bridgeUnhealthy` 同因
+  10 min 去重、降级 60 s 宽限、失败立即提醒、恢复后再重置，后台转写完成仅在非前台且
+  耗时严格 >30 s 时提醒；标题/正文限 120/500 Unicode 标量
+  （`soundcore-manager/lib/platform/system_notification.dart`、
+  `macos/Runner/Notifications/NotificationService.swift`、
+  `macos/Runner/AppDelegate.swift`、`lib/ui/screens/settings_screen.dart`）。
+- **菜单栏可滚动 popover**：状态栏点击打开面板，包含连接/电量、错误行、录音控制、声场
+  四档、默认输入三态与「设为默认输入」、最近提醒、「更多…」旧菜单与「打开工作台」入口；
+  菜单锚点重写翻转坐标使「更多…」子菜单向按钮下方展开（`macos/Runner/MenuBar/MenuBarPopover.swift`）。
+- **诊断包导出与界面入口**：生成单个 UTF-8 文本文件，固定包含启动摘要、默认输入状态、
+  桥接日志与 ASR 日志四个有界小节（每份日志最多 400 行 / 512 KB），原子写入并自动脱敏
+  `Authorization` / Bearer / `sk-` / `api_key` / token / secret / password / 密码、
+  主目录路径、Wi-Fi SSID/密码与蓝牙地址，不包含 App 版本号。设置 → 诊断的「导出诊断包…」
+  先选择目标目录，导出中按钮显示「正在导出…」防重复点击；成功提示文件名、字节数与「已脱敏」，
+  写盘失败提示且清理临时文件（`soundcore-manager/lib/platform/diagnostics_export.dart`、
+  `lib/ui/screens/settings_screen.dart`）。
+- **Wi-Fi 导出断点续传与未完成批次管理**：
+  journal 默认保存在 App 文档目录（`Data/Documents/AnkerRecorder/wifi_export_journal.json`，
+  不在导出目录 `exports/` 内），且只接受原导出目录作为目标；向同一目标目录再次导出同一批
+  文件时会跳过已提交文件并继续未完成部分，提交前重新校验长度并记录后 rename；
+  `pendingBatch()` 不抛错且校验磁盘长度，控制器入口支持按 journal 记录的目标目录继续与
+  丢弃未完成批次（列表顶部横幅与热点引导弹窗见下条）；
+  配置键 `autoJoinSoftAp` 默认关闭；设置 → 传输在系统支持自动加入时显示「导出时自动连接
+  设备热点」开关（按单键写入，保存失败回滚并提示，下次导出生效），为 true 时在系统支持时
+  尝试加入隐藏 SoftAP，结束恢复原网络，失败回退手动；等待热点可达按 1.5 s 轮询、2 min
+  上限并可取消（`soundcore-manager/lib/wifi/wifi_export_journal.dart`、
+  `lib/wifi/wifi_export_service.dart`、`lib/state/recorder_controller.dart`、
+  `lib/ui/screens/settings_screen.dart`）。
+- **默认输入守卫（默认关闭，设置页可开关）**：配置键 `autoRestoreDefaultInput`
+  只在原稳定默认输入为 `soundcore Work` 且近期设备列表变化或出现新默认设备时自动切回；
+  2 s 归属窗口、2 s 本应用切换回声窗口；用户手动选走的其它输入被视为有意选择，不抢回并
+  撤销后续恢复资格；10 s 内第 4 次切回暂停守卫 60 s 并发应用内提醒（标题
+  「默认输入守护已暂停」，正文说明自动切回已暂停 60 秒并提示可在设置中关闭「自动切回
+  默认输入」）。设置 → 音频链路提供「防止蓝牙耳机抢走麦克风」开关（读写
+  `autoRestoreDefaultInput`，写盘期间禁用防双击）；原生侧状态推送加 60 s 兜底轮询
+  （`soundcore-manager/lib/platform/audio_input_service.dart`、
+  `lib/state/app_settings_store.dart`、`macos/Runner/AudioInput/AudioInputMonitor.swift`）。
+- **可选的桥接回读监听空闲休眠（配置键 `monitorSleepWhenIdle`，默认关闭；设置页可开关）**：
+  配置键为 true 时 App 向 helper 追加 `--monitor-idle-sleep`；helper 在空闲 20 s
+  且队列排空、输入源存活等条件满足后休眠，来音频唤醒，唤醒期最多缓存 300 ms / 28,800 B、
+  放行最近 200 ms / 19,200 B，2 s 超时或失败则本次 helper 回到常开；默认不传该参数时
+  行为与日志都不变。设置 → 诊断的「空闲时暂停回读监听」开关按单键写入，保存失败回滚并
+  提示；该项下次桥接启动后生效，休眠/唤醒时序仍需真机验收
+  （`bridge/main.swift`、`soundcore-manager/lib/platform/bridge_service.dart`、
+  `lib/ui/screens/settings_screen.dart`）。
+- **设置页诊断操作与设备副本复核**：设置 → 诊断分组改为两条 1 pt 分隔线（上下各留
+  8 pt），把「试音自检」「导出诊断包…」「打开隔离目录」「重新校验并删除设备副本」统一为
+  右对齐、可换行的 32 pt 操作按钮。「打开隔离目录」在目录尚未创建时只提示、不创建，存在
+  时交给系统打开。「重新校验并删除设备副本」只列出已保留或状态未知的本地录音（同行去重、
+  空态提示），确认后逐项调用设备副本复核并展示已删除 / 保留及原因 / 不可用，复核异常按
+  不可用呈现，结果保存在对话框状态中不随全局通知丢失
+  （`soundcore-manager/lib/ui/screens/settings_screen.dart`）。
+- **桥接健康支持回读空闲态**：健康模型新增 `idle` 轴状态，`endToEndReady` 接受回读轴
+  up 或 idle；仍只在三轴都为 up 时显示「正常」，空闲时显示「正常（空闲）」与「回读：空闲」
+  且不产生故障原因/下一步；仅当已就绪、engine/TCP up、回读为 up/idle 且无故障原因时
+  `monitor sleeping` 才转为空闲，非法或未知事件保持 fail-closed
+  （`soundcore-manager/lib/platform/bridge_health.dart`）。
+- **soak 与验收脚本增强**：`soak-30m.sh` 每 5 s 的 `qcounts` 在没有新 `queue=` 样本时只写
+  两列、有则写三列，不补造 0 ms；真实运行末尾追加
+  `run-meta: elapsed=…s audio_seconds=…s`，`--verify-log` 优先以 run-meta 定时长、回退
+  `qcounts` 末行并打印来源，判定边界取自 run header，拒绝 `--check`/`--force` 组合，
+  漂移窗口只统计三列行；profile 文件改用同目录临时文件 + rename 原子写；`start-bridge.sh`
+  改为单写者（启动前、重试前及运行中每 5 s 扫描其它 helper，拒绝启动或停掉自己的
+  helper 与 `nc`，用 `kill -0` 轮询代替 wait 管道）并清理 FIFO/`nc`（`bridge/soak-30m.sh`、
+  `bridge/start-bridge.sh`）。
+- **录音详情页操作、计时与快捷键**：内嵌头部与窄窗 meta 追加录音时长（进行中的 take
+  不追加本地时长）；录音中 live hero 以 1 Hz 局部计时显示已录 `mm:ss`（只重建计时叶子，
+  不调用全局通知，暂停 / 结束 / 切换 / 销毁即取消定时器，窄宽度下缩放计时而不截断标题）；
+  空格播放 / 暂停、← / → 后退 / 前进 5 秒（焦点在按钮、Slider、输入框或文本选区时不拦截）；
+  「…」菜单新增「在 Finder 中显示」与「删除…」（二次确认，删除本地副本、伴生文件与
+  对应文字稿元数据）；转写取消中显示不确定进度并禁用取消按钮，取消结果显示「已取消转写」
+  （`soundcore-manager/lib/ui/screens/recording_detail_screen.dart`、
+  `lib/ui/widgets/inline_player.dart`、`lib/ui/recording_presentation.dart`）。
+- **批量重命名模板变量胶囊**：模板框下方提供 5 个可点击胶囊（`{原名称}` `{序号}`
+  `{序号:02}` `{日期}` `{时间}`，在光标或选区处插入并把光标移到插入文本之后）与「重置」
+  （恢复初始空模板，不修改逐项字段、不写盘）；模板框默认获得焦点；胶囊、重置与对话框
+  操作按钮在局部作用域支持 Enter / Space 激活，Esc 仍取消；输入框内边距改为 12 / 8，
+  错误与预览文字距输入框 4 pt
+  （`soundcore-manager/lib/ui/widgets/batch_rename_dialog.dart`）。
+- **设备页与连接引导**：已绑定但离线时主按钮与空态显示「重新连接已绑定设备」（页面
+  挂载时不自动扫描；点击后打开扫描页并立即重置退避、开始扫描）；解绑确认、恢复出厂、
+  扫描错误详情与转写覆盖确认弹窗可滚动；连接引导
+  成功步骤的头部提示与底部按钮固定、中部电池卡与读取提示可滚动；设备标题与设备行截断
+  文本提供 Tooltip；扫描引导的已见设备计数拆为局部叶子，每秒仅在数值变化时刷新；连接
+  失败错误横幅可打开可滚动的「连接失败详情」（全文可选，带「关闭」按钮）
+  （`soundcore-manager/lib/ui/screens/device_screen.dart`、
+  `lib/ui/widgets/scan_sheet.dart`、`lib/ui/widgets/connect_onboarding.dart`、
+  `lib/ui/widgets/transcribe_confirm_dialog.dart`）。
+- **设置页输入与本地库细节**：设置 → 音频链路在系统输入行下方常驻 32 pt「设为默认输入」
+  按钮（三态均显示、点击中禁用防双击，成功 / 失败给出提示与手动系统设置路径）；ASR 表单
+  API Key 默认隐藏并可切换显隐（切换不清空内容、不撤销清除标记、不触发未保存提示，按钮
+  高度不变），相对已保存值显示非模态「有未保存的更改」提示（改回原值或保存成功后消失，
+  保存失败保留），ASR 字段统一为 6 pt 控件圆角，实测结果改为最大 160 pt 可滚动选择文本
+  区域；WAV 清理候选行去掉紧凑密度，行高至少 56 pt 并按 8 pt 补齐区块间距，截断标题与
+  副标题提供 Tooltip（`soundcore-manager/lib/ui/screens/settings_screen.dart`、
+  `lib/ui/widgets/wav_cleanup_sheet.dart`）。
+- **框架与导航键盘可达性**：焦点环组件保持同一子树结构（仅在聚焦时追加环层，切换焦点
+  不再重建子树导致焦点丢失），导航 rail 的焦点环内绘避免裁切；主窗口焦点顺序按
+  「导航 → 内容 → 底部导航」组织（隐藏焦点锚点不占 Tab 顺序），跨 900 pt 断点切换导航
+  形态后焦点复位到锚点；侧栏与主窗口顶部的设备名始终包有 Tooltip，顶部状态行仅在文字
+  实际截断且与状态词不同时额外提供 Tooltip，状态点始终带 Tooltip；设备标题、离线设备名、
+  扫描行、WAV 清理候选行与录音库本地 / 设备行标题的 Tooltip 设置了
+  `excludeFromSemantics: true`，侧栏设备名、顶部设备名与状态行、紧凑播放器标题的 Tooltip
+  未设置该参数；减弱动态效果下侧栏、rail 与底部导航选中动画时长归零；Shell 底部活动
+  录音条上下内边距 6 pt，紧凑播放器标题提供 Tooltip；
+  StatusPill 圆角使用全圆角令牌（`soundcore-manager/lib/ui/widgets/widgets.dart`、
+  `lib/ui/shell.dart`、`lib/ui/home/workbench_header.dart`、`lib/ui/navigation/`）。
+- **录音库搜索栏、排序标签与多选反馈**：本地 / 设备标签页改为 36 pt 高分段式 Tab
+  （带底部指示线与 `accentSoft` 选中底色，文字倍率 >18 时按文字增高），标签页切换会立即
+  清掉隐藏页的搜索与列表焦点并用 `ExcludeFocus` 隔离；收起为单行搜索框（最小高 34 pt，
+  聚焦时边框 1↔2 px 不改变高度，40 pt 清除按钮叠加区），排序按钮在正常字号且可用宽
+  ≥420 pt 时显示当前排序状态文字（「按时间 · 新→旧 / 旧→新 / 按名称 / 按时长」），更窄或
+  大字号时收起为 40×40 图标按钮并以「排序：…」Tooltip 说明当前状态；多选计数徽章最小宽
+  16、高 16、水平 4 pt，并以 `TextScaler.noScaling` 10 pt 显示已选数量；「其中 N 项不在当前搜索结果中（已一并
+  选中）」提示最小高 28 pt、允许换行并提供完整 Tooltip；列表头部滚动区与 45% 预算按
+  实际 Tab / 搜索行高度预留（`soundcore-manager/lib/ui/screens/files_screen.dart`）。
+- **Wi-Fi 导出续传横幅与热点引导自动继续**：存在未完成批次时列表顶部显示「上次导出
+  未完成」横幅（继续 / 丢弃；继续会重新开启设备热点并传输剩余文件，丢弃不删除已导出的
+  文件），传输或继续过程中提供「取消」；校验、准备、手动等待热点（显示 SSID / 密码）与
+  忙碌 / 被拒状态都保留至少一个可操作出口，丢弃在活动会话取消后若待续状态仍在会延后
+  重试一次。热点引导弹窗改为通过 `awaitSoftApNetwork()` 做一次有界等待（每 1.5 s 轮询、
+  最长 2 min、可取消；不再每 2 s 无限轮询），等待到设备热点后自动继续导出一次，超时、
+  失败或异常回退到手动凭证步骤（打开 Wi-Fi 设置、复制全部凭证或逐项复制 SSID / 密码 /
+  端点）；步骤状态仅在等待或传输时显示进行中文案，内容宽
+  <340 pt 或 `scale(12) > 18` 时按钮纵向堆叠（`soundcore-manager/lib/ui/screens/files_screen.dart`、
+  `lib/state/recorder_controller.dart`）。
+- **工作台可拖拽分栏与宽度记忆**：窗口宽 ≥900 pt 的三栏工作台使用 8 pt 拖动把手（内绘
+  1 pt 分隔线）调整录音库宽度，范围 300–440 pt、默认 320 pt，详情栏至少保留 480 pt；
+  可用宽不足时按布局夹紧（900 pt 窗夹到 348 pt，1120 pt 窗夹到 432 pt），布局夹紧不写
+  设置。拖动按 1:1 预览、仅在松手且宽度变化时提交，键盘 ← / →（含按住重复）与语义
+  增减每次 8 pt；把手提供 `AppFocusRing` 焦点环、滑块语义与 Tooltip「拖动调整录音库宽度，
+  方向键左右微调」。宽度变化通过 `AppSettingsStore.update(..., strict: true)` 只写
+  `listPaneWidth` 键，启动时异步恢复并忽略非法值 / 夹紧到 300–440 pt；跨 900 pt 断点
+  共用同一库体状态（`soundcore-manager/lib/ui/home/workbench_split.dart`、
+  `lib/ui/screens/home_screen.dart`、`lib/state/app_settings_store.dart`）。
+- **活动录音条 1 Hz 已录计时**：Shell 底部活动录音条的「录音中 mm:ss」由局部叶子
+  `RecordingBarLabel` 每秒刷新（仅在实时 take 有已知已录时长且可见时启动幂等定时器，父级
+  高频重绘不重置计时，暂停 / 结束 / 未知时长 / 隐藏 / 销毁即取消），时长复用详情页的
+  `mm:ss` / `h:mm:ss` 格式（`soundcore-manager/lib/ui/home/recording_elapsed.dart`、
+  `lib/ui/shell.dart`、`lib/ui/recording_presentation.dart`）。
+- **主窗口应用内提醒横幅、提醒事件流与原生可见性信号**：Shell 内容区顶部浮层显示应用内
+  提醒横幅，同一时刻一条、额外 FIFO 排队最多 8 条（超出丢最旧），5 s 自动收起并可手动
+  关闭（Tooltip「关闭提醒」）；标题最多 2 行、正文最多 3 行并各自提供完整 Tooltip，显示
+  HH:mm 时间并以 live region 播报，浮层不改变头部与列表几何。横幅可见性同时参考应用
+  生命周期与原生主窗口可见性（`soundcore/window` 的 `mainWindowVisible` 查询与
+  `windowVisibilityChanged` 推送；原生只在主窗口显示 / 隐藏 / 最小化 / 恢复时推送且去重）：
+  原生可见性为 false（关闭窗口隐藏到菜单栏、静默启动、最小化）或进入后台 / 暂停 / 脱离时
+  清空当前与队列、忽略新事件，恢复后不补弹；原生可见性未知（通道不可用）时回退应用生命周期
+  （`resumed` / `inactive` 可见，`paused` / `hidden` / `detached` 不可见）。横幅只在主窗口
+  内容区渲染，不显示或激活窗口；窗口隐藏 / 重开时的原生推送与横幅清空行为已由离线测试覆盖，
+  真机观感仍需真机确认。`SystemNotifications` 新增只读广播流
+  `SystemNotifications.events`，仅在提示音投递成功后发射截断后的标题 / 正文与时间（取消、
+  总开关或分类关闭、被门控去重、缺文案、投递失败或异常均不发射；设置读取失败回退默认全开时
+  仍照常发射），横幅局部订阅该流而不触发全局通知
+  （`soundcore-manager/lib/ui/home/notification_banner.dart`、
+  `lib/platform/main_window_visibility.dart`、`macos/Runner/WindowPreferences.swift`、
+  `macos/Runner/MainFlutterWindow.swift`、`lib/ui/shell.dart`、
+  `lib/platform/system_notification.dart`）。
+- **录音库与详情走查的键盘、Tooltip 与布局修正**：本地列表支持 Esc 退出选择、
+  Delete / Backspace 删除所选（含隐藏搜索结果中的已选项）、⌘A 选择当前筛选下全部可选行，
+  本地行在主焦点下支持 Space 播放 / 切换选择、Enter 重命名 / 切换选择、⌘↓ 打开详情、
+  菜单键或 ⇧F10 打开右键菜单，设备列表支持 Esc、Delete / Backspace 与选择态 Space / Enter
+  切换、⌘↓ 打开；输入框、保存 / 删除 / 重命名进行中与忙碌态不拦截按键。录音详情 live
+  hero 的暂停 / 结束按钮改为 32×32、18 pt 图标并带 Tooltip，计时用 28/32 pt `timer`
+  样式在窄宽下等比缩放（标题最小宽 120 pt），三处标题与设备删除状态行、本地转写标签补齐
+  Tooltip；复制译文 / 原文分别提示「已复制译文 / 原文」，分享失败提示具体不可导出数量；
+  批量重命名模板与操作按钮在窄宽下纵向堆叠、逐项预览溢出时提供 Tooltip；长内容
+  `AlertDialog` 统一 `scrollable: true`（`soundcore-manager/lib/ui/screens/files_screen.dart`、
+  `lib/ui/screens/recording_detail_screen.dart`、
+  `lib/ui/widgets/batch_rename_dialog.dart`、`lib/ui/widgets/inline_player.dart`）。
+- **CI 离线校验与开发辅助脚本**：GitHub Actions 新增 `offline-checks` job（macos-14，
+  不安装 Flutter、不构建驱动或安装包），依次运行许可与身份校验、`verify-r4.sh` 静态模式、
+  `packaging/ci/check-deps-license.sh`（依赖与许可清单一致）、
+  `packaging/ci/run-packaging-tests.sh`（`packaging/tests/*.sh` 与
+  `packaging/ci/tests/run-*.sh`）、`bridge/tests/run-*.sh` 离线测试、
+  `blackhole-src/BlackHoleTests/run-host-tests.sh` 驱动宿主测试与
+  `packaging/ci/run-shellcheck.sh --require`（shellcheck 缺失时先尝试安装，安装或检查失败
+  都会让 job 失败）；`macos` job 的桥接编译改为分别编译 arm64 与 x86_64、`lipo` 合并后
+  ad-hoc 签名，经 `packaging/ci/check-helper-arch.sh` 校验架构并运行 `--self-test`。新增
+  `packaging/embed-debug-helper.sh`，在 Debug 构建后重编、嵌入并重签 helper（`--check`
+  只编译与校验，不修改 App bundle；脚本拒绝修改 `dist/`、Release 产物与 `/Applications`
+  下的 App）；新增离线性能基准 `packaging/ci/run-bench.sh`
+  （`soundcore-manager/tool/bench/` 的 Dart 热路径、`bridge/tests/bench/` 的四档声场 DSP、
+  热路径分配与日志队列吞吐，共 3 组 15 条基准；关键基准按参考中位数的 5× 余量设回归
+  阈值，日志队列吞吐按本机直写基线校准并设绝对下限；离线运行，不触碰音频设备、网络或
+  安装器，默认只在私有临时目录生成并打印摘要，`--out-dir` 才写出
+  `results.jsonl` / `results.json`），不接入 GitHub CI，自测
+  `packaging/ci/tests/run-bench-tests.sh` 不跑完整基准、不要求 Flutter / swiftc / clang，
+  随 `run-packaging-tests.sh` 的 `packaging/ci/tests/run-*.sh` 通配运行
+  （`.github/workflows/ci.yml`、`packaging/ci/`、`packaging/embed-debug-helper.sh`、
+  `soundcore-manager/tool/bench/`、`bridge/tests/bench/`）。
+- **平台层与音频离线测试加固**：新增 12 个定向加固测试文件（93 条用例），覆盖 ASR 传输 /
+  服务 / 本地转写、诊断包脱敏、应用内提醒事件与去重、桥接健康空闲迁移、日志轮转、PcmTap、
+  Ogg 流式封装、WAV 转码、默认输入与主窗口可见性；Ogg 黄金测试的 raw FIFO 用例改用单写端
+  描述符与分块重试的夹具（保留原有字节等价断言，连续 25 次运行通过），不再依赖调度时序
+  （`soundcore-manager/test/*_hardening_test.dart`、
+  `soundcore-manager/test/ogg_opus_golden_test.dart`）。
+
+### Changed
+
+- **打包脚本加固与依赖清理**：构建脚本从 `soundcore-manager/pubspec.yaml` 的 `version`
+  解析短版本与构建号（格式非法或缺 `+BUILD` 时直接失败），注入驱动 `Info.plist` 与 pkg
+  组件；所有 `pkgbuild` 使用显式 component plist 声明 `BundleIsRelocatable=false`；驱动
+  通过 `xcodebuild` 的 `ARCHS="arm64 x86_64"` 构建并在上游输入指纹一致时复用缓存，
+  `build-installer.sh` 并行编译桥接双架构后 `lipo` 合并，并输出部署指纹
+  `build-manifest.txt`（仅当自检与 `verify-r4.sh --require-deployable` 都通过时保留）；
+  `verify-r4.sh` 增加版本一致性、AppleDouble 成对识别与静态加固检查；`verify-license.sh`
+  覆盖 `LICENSES/` 全部文件并校验驱动安装脚本的可执行位；同时修复
+  `verify-input-mute.sh` 的设备名行尾锚定、状态文件 pending 保护与原子写（0600，失败时
+  保留旧文件）、超时递归回收子进程树以及锁与回收竞态（owner / token、原子移出），并让
+  `build-driver.sh` 归档旧产物时保留相对 `dist/` 的子路径；新增打包脚本测试覆盖版本同步、
+  非重定位声明、AppleDouble 精确判定、许可文件覆盖、`strings` 复用、桥接并行编译、驱动
+  缓存复用与 `verify-input-mute.sh` 加固；移除未使用的 `cupertino_icons` 直接依赖并同步
+  `pubspec.lock`、`LICENSES/` 与 `THIRD-PARTY.md`（16 个直接依赖、113 个包）；安装说明
+  同步旧容器三处迁移路径与发布 tag 口径
+  （`packaging/build-driver.sh`、`packaging/build-installer.sh`、`packaging/verify-r4.sh`、
+  `packaging/verify-license.sh`、`packaging/verify-input-mute.sh`、`packaging/tests/`、
+  `packaging/install-notes.txt`、`soundcore-manager/pubspec.yaml`）。
+- **本地录音默认只保留原始 `.opus`**：自动生成 WAV 改由「同时保留 WAV 副本」开关
+  控制，默认关闭；播放与分享按需生成 `.ogg`；单条录音仍可在详情页「更多操作 →
+  导出为 WAV」显式转换，历史 WAV 副本仍可用「清理 WAV 副本」删除
+  （`soundcore-manager/lib/state/app_settings_store.dart`、
+  `lib/state/recorder_controller.dart`）。
+- **版本号升为 `1.2.0+10`**：`soundcore-manager/pubspec.yaml` 的 `version` 由 `1.1.5+7`
+  升为 `1.2.0+10`（尚未发布、未打 tag；构建脚本取版本主体 `1.2.0`）。
+- **默认输入检测与引导切换**：首页（桥接端到端就绪且已连接/录音时显示横幅）与菜单栏
+  popover 会检测系统默认输入是否是 `soundcore Work`（虚拟麦克风）并提供「设为默认输入」；
+  「设为默认输入」只尝试一次，写入后会重新读取系统默认输入确认成功，未确认前不会报告
+  成功，失败时打开系统设置 → 声音 → 输入。这是检测 + 引导，不代表沙箱内的一键切换已在
+  真机验证（`soundcore-manager/lib/platform/audio_input_service.dart`、
+  `macos/Runner/AudioInput/`）。设置页「音频链路」在 7 行状态信息（虚拟麦克风 / 格式 /
+  桥接状态 / 目标设备 / 蓝牙设备 / 驱动 / 系统输入）之后也提供「设为默认输入」按钮与
+  「防止蓝牙耳机抢走麦克风」开关
+  （`soundcore-manager/lib/ui/screens/settings_screen.dart`）。
+- **虚拟麦克风不再充当默认输出设备**：驱动对输出方向的「可作默认设备 / 可作默认系统
+  提示音设备」返回否，macOS 因此不会把 `soundcore Work` 列为默认输出与提示音输出的
+  候选，避免播放或提示音被路由进回环；输入方向保持原行为，仍可设为默认输入，桥接
+  按设备 ID 直接写入不受影响。已安装的驱动需重新安装（安装器会重载 `coreaudiod`）
+  后生效（`blackhole-src/BlackHole/BlackHole.c`）。
+- **共享桥接日志改为串行异步写并按 1 MB 轮转**：`soundcore-bridge.log` 不再在 UI 与
+  音频线程逐行同步 flush，超过 1 MB 时旧内容原子改名为
+  `soundcore-bridge.log.1`（取代原来的清空截断），干净退出时在停止返回前冲刷最后
+  几行（`soundcore-manager/lib/platform/bridge_service.dart`、
+  `lib/platform/app_log.dart`）。
+- **引擎重启结果行附带耗时**：`engine restart succeeded` / `engine restart failed`
+  在保留原有前缀的前提下追加 `elapsed=<n>ms`，便于定位数秒级的引擎重启阻塞
+  （`bridge/main.swift`）。
+- **macOS 控件恢复标准密度**：主题顶层使用 `VisualDensity.standard`，复选框、列表项、
+  分段按钮与文本框不再比设计稿矮 8 pt（`soundcore-manager/lib/theme/app_theme.dart`）。
+- **设置页、设备页与本地库的间距与控件细节**：ASR 预设与按钮行按 8 pt 对齐（API Key
+  与模型之间 12 pt），「重新检查服务」与其说明之间补 4 pt；设备页「通过 Wi-Fi 下载
+  全部」按钮与搜索行之间补间距，保存按钮的加载指示器改用与主色背景对比的前景色
+  （`soundcore-manager/lib/ui/screens/settings_screen.dart`、
+  `lib/ui/screens/files_screen.dart`）。
+- **导航间距与底部导航实际高度**：导航 rail 全宽项最小高 56 pt、项距 4 pt（图标 20 /
+  标签 11 / 间距 4，选中左条 3 pt，底部录音圆钮 36 pt）；侧栏项最小高 36 pt、项距 4 pt
+  （图标 18 / 间距 8），设备卡最小高 56 pt 且设备名与电量行距 4 pt；底部导航容器最小高
+  56 pt（1× 实际高 60 pt，顶部 1 pt 边框从容器上内边距扣除，图标 20 / 标签 11 / 指示条
+  2×22 pt），「减弱动态效果」下导航切换动画时长归零
+  （`soundcore-manager/lib/ui/navigation/`、
+  `soundcore-manager/lib/theme/app_tokens.dart`）。
+- **详情页底部播放条更舒展**：播放条与顶部分割线、窗口底边分别留出 10 pt 与 14 pt，进度行与
+  控制行间距增至 8 pt；后退 / 前进按钮改为 32 pt 配 20 pt 图标，倍速胶囊升至 32 pt
+  （`soundcore-manager/lib/ui/widgets/inline_player.dart`、
+  `lib/ui/screens/recording_detail_screen.dart`）。
+- **升级与迁移文档按真实路径补齐旧容器目录**：`INSTALL.md`、`INSTALL.en.md` 的「升级与
+  迁移」与安装说明明确列出旧沙箱容器内需手动复制的三处路径及各自目标：
+  `Data/Documents/AnkerRecorder`（录音、设置、绑定设备、转写）、
+  `Data/Library/Application Support/<旧 bundle ID>/AnkerRecorder`（实时文件密钥、
+  录音身份记录、ASR 密钥写入标记、Keychain 不可用时的 ASR 密钥副本）与
+  `Data/Library/Application Support/AnkerRecorder`（声场设置 `audio_profile.json`）。
+  Application Support 下的数据目录由系统追加 bundle ID 一层，所以复制目标是新容器的
+  `Application Support/io.github.lionelsy.d3200bridge/AnkerRecorder`；只复制不带 bundle
+  ID 的那一层会漏掉文件密钥与录音身份记录。口径仍是「不自动迁移、需手动复制」。
+- **安装包与构建脚本加固**：一键安装包的 Distribution 声明最低系统版本 macOS 12，
+  更低版本会被 Installer 拒绝；驱动与 App 构建脚本固定 `umask 022` 并对打包内容
+  执行 `chmod -R a+rX`，使用 027/077 umask 构建时驱动目录与 payload 仍可读
+  （`packaging/build-installer.sh`、`packaging/build-driver.sh`）。
+- **卸载与校验脚本加固**：`packaging/uninstall.sh --help` 显示实际脚本名而不是字面量
+  `$0`；`verify-r4.sh` 的 Swift 语法检查覆盖桥接的三个源文件，临时检查目录统一在退出
+  时清理；离线校验在 Intel Mac 上也会为临时编译的 helper 显式 ad-hoc 签名
+  （`packaging/uninstall.sh`、`packaging/verify-r4.sh`、
+  `packaging/verify-offline.sh`）。
+- **设置改为按部分键串行更新**：App 设置写入只带本次改动的键、缺省键不落盘；损坏的设置
+  文件先备份为 `.corrupt.bak` 并按 fail-closed 回退，旧版设置文件迁移前保留
+  `.legacy.bak`，控制器更新设置时保留其余设置键
+  （`soundcore-manager/lib/state/app_settings_store.dart`、
+  `lib/state/recorder_controller.dart`）。
+- **BLE 扫描合并与去重计数**：扫描结果按约 250 ms 合并后再通知界面，`adsSeen` 每轮每个
+  外设只计一次；无匹配时提示文案改为「已见 N 台 BLE 设备，无匹配 D3200 — 请重启录音豆后
+  重试」（`soundcore-manager/lib/ble/ble_service.dart`、
+  `lib/state/recorder_controller.dart`、`lib/ui/widgets/scan_sheet.dart`）。
+- **桥接声场热切换改用目录文件事件**：`--profile-file` 监听所在目录的写入 / 改名 / 删除
+  事件（约 50 ms 合并）并以 ≤15 s 兜底轮询，目录缺失时每 2 s 重试安装监听；写入方必须
+  同目录临时文件 + rename 原子替换；不再声称固定 0.5 s 轮询
+  （`bridge/main.swift`、`bridge/README.md`）。
+- **桥接 AGC 增益按 4 样本计算并线性插值**：在保持逐样本限幅与 30 ms 平滑的前提下减少
+  AGC 计算量；`AudioProcessor` 离线冻结参考哈希保持一致（`bridge/AudioProcessor.swift`、
+  `bridge/tests/`）。
+- **Ogg 封装改为流式写页与查表 CRC-32**：不再为封装整文件 `readAsBytes`，按页增量写出，
+  CRC 使用预计算查找表；输出字节与旧实现一致
+  （`soundcore-manager/lib/audio/ogg_opus.dart`）。
+- **Wi-Fi 导出 AES-CTR 解密复用加密引擎与计数器缓冲**：流式解密不再逐块重建 `AESEngine`
+  与 16 B 计数器缓冲，输出逐字节一致（`soundcore-manager/lib/crypto/device_crypto.dart`）。
+- **WAV 转换与转写库读写移到 compute isolate**：避免在 UI isolate 上同步读写大文件；
+  转写库读取失败后的停止写盘 fail-closed 语义保持不变
+  （`soundcore-manager/lib/audio/opus_wave.dart`、
+  `lib/state/transcript_store.dart`、`lib/state/recorder_controller.dart`）。
+- **同一 take 记录替换无变化时零写盘**：`supersedeOtherAppTakes` 没有实际变化时不写文件、
+  不重建索引也不递增修订号（`soundcore-manager/lib/state/take_identity_store.dart`、
+  `lib/state/recorder_controller.dart`）。
+- **本地文件事实快照减少重复同步 stat**：录音库复用一次本地文件事实快照，保留 WAV 头
+  缓存 TTL 与原地复核；提供 `recheckAndDeleteDeviceCopy` 显式复核设备端副本
+  （`soundcore-manager/lib/state/recorder_controller.dart`）。
+- **驱动采样率与身份修复**：驱动不再广告 8000 / 16000 Hz 采样率，48 kHz 仍为默认；
+  盒名改从自己的 `box name` 设置键恢复（不再误读 `box acquired`）；控制列表的尺寸查询与
+  填充共用同一 scope/启用过滤、循环按各自对象表设界、镜像设备读自己的表
+  （`blackhole-src/BlackHole/BlackHole.c`）。
+
+### Removed
+
+- **移除 `⌘F` 搜索快捷键**：原生菜单里的「查找…」（`⌘F`）与 Flutter 侧的搜索聚焦绑定
+  一并删除，仅保留 `⌘W` 关窗；库搜索框仍可用鼠标点击聚焦，文本过滤不变
+  （`soundcore-manager/macos/Runner/Base.lproj/MainMenu.xib`）。
+- **移除首次连接引导里的「标记重点」页**：它没有对应的产品功能
+  （`soundcore-manager/lib/ui/widgets/connect_onboarding.dart`）。
+- **移除未使用的 URL Scheme**：`Info.plist` 不再声明 `CFBundleURLTypes`，App 不会再
+  被登记为 `d3200bridge://` 链接的处理程序
+  （`soundcore-manager/macos/Runner/Info.plist`）。
+
+### Fixed
+
+- **设置页与设备页的溢出、焦点与异步安全**：ASR 模型 / 语言与批量分块 / 请求超时两组
+  字段在文字倍率 ≥1.3× 时改为纵向堆叠（正常字号保持同行），字段错误最多 3 行；ASR
+  长实测结果改为可滚动区域，保存 / 重新检查 / 发送测试音频的加载指示器在「减弱动态效果」
+  下停止动画；设备页解绑确认期间若连接断开，操作会被拦截并提示「请先连接设备」，恢复
+  出厂、扫描页连接与自动重连等异步回调补挂载检查，页面销毁后不再更新界面；自检失败的
+  断连文案补充下一步提示（重新连接后重试）
+  （`soundcore-manager/lib/ui/screens/settings_screen.dart`、
+  `lib/ui/screens/device_screen.dart`、`lib/ui/widgets/scan_sheet.dart`、
+  `lib/ui/widgets/self_test_dialog.dart`）。
+- **扫描引导计数与截断文本可读性**：扫描引导的已见设备计数每秒更新时不再重建整张卡片，
+  只刷新计数值叶子；设备标题、离线设备名、扫描行、WAV 清理候选、本机 / 设备录音行标题、
+  导出横幅的保存路径与错误文案、隐藏选择提示、详情页设备删除状态行与本地转写标签等
+  长文本都提供显示完整内容的 Tooltip；其中设备标题、离线设备名、扫描行、WAV 清理候选、
+  本机 / 设备行标题、批量下载进度标题、导出横幅、隐藏选择提示、设备删除状态行与本地
+  转写标签设置 `excludeFromSemantics: true`，侧栏设备名、主窗口顶部设备名与状态行、
+  紧凑播放器标题的 Tooltip 未设置该参数；侧栏与主窗口顶部的设备名始终包有 Tooltip，
+  主窗口顶部状态行仅在文字实际截断且与状态词不同时额外提供 Tooltip
+  （`soundcore-manager/lib/ui/widgets/scan_sheet.dart`、
+  `lib/ui/widgets/widgets.dart`、`lib/ui/navigation/`、`lib/ui/home/workbench_header.dart`、
+  `lib/ui/screens/device_screen.dart`、`lib/ui/screens/files_screen.dart`、
+  `lib/ui/screens/recording_detail_screen.dart`、
+  `lib/ui/widgets/wav_cleanup_sheet.dart`、`lib/ui/shell.dart`）。
+- **切换标签页立即释放隐藏页焦点**：本地 / 设备标签页切换时清掉隐藏页的搜索焦点与列表、
+  行焦点，并用 `ExcludeFocus` 包裹隐藏页，隐藏页的快捷键与按键不再响应；本地与设备列表
+  的键盘操作（Esc、Delete / Backspace、⌘A、⌘↓、Space / Enter、菜单键、⇧F10）补齐
+  路由、输入框编辑态与忙碌 / 保存 / 删除 / 重命名守卫
+  （`soundcore-manager/lib/ui/screens/files_screen.dart`）。
+- **减弱动态效果、弹窗可滚动与长文本溢出**：全站不确定进度与加载指示器在「减弱动态
+  效果」下改为静态（刷新改用 `RefreshIndicator.noSpinner`，行内下载 / 删除 spinner
+  换 20×20 静态图标，选择条删除与导出步骤 spinner 换静态沙漏，详情页本地转写进度条用
+  `TickerMode` 停止动画；确定进度条保留）；本地 / 设备删除、重命名、扫描错误详情、
+  转写确认、Wi-Fi 连接引导、设置复核、试音自检、WAV 清理与连接失败详情等长内容
+  `AlertDialog` 统一 `scrollable: true`；隐藏选择提示改为最小高 28 pt、无纵向内边距、
+  单行行高 1.0 并允许换行（设备端右栏紧凑布局同样可换行），同时带完整 Tooltip；
+  设备端列表头部改为有界滚动区并按两行设备行高度预留，大字号下不再挤出窗口
+  （`soundcore-manager/lib/ui/screens/files_screen.dart`、
+  `lib/ui/screens/recording_detail_screen.dart`、`lib/ui/screens/settings_screen.dart`、
+  `lib/ui/widgets/batch_rename_dialog.dart`、`lib/ui/widgets/self_test_dialog.dart`、
+  `lib/ui/widgets/wav_cleanup_sheet.dart`、`lib/ui/widgets/transcribe_confirm_dialog.dart`、
+  `lib/ui/widgets/scan_sheet.dart`、`lib/ui/widgets/connect_onboarding.dart`）。
+- **焦点环切换不再重建子树**：焦点环组件在聚焦状态变化时保持同一子树结构，InkWell
+  的 FocusNode 不再被重新挂载；导航 rail 的焦点环改为内绘，不在窗口边缘裁切
+  （`soundcore-manager/lib/ui/widgets/widgets.dart`）。
+- **假 ASR 服务器在响应后关闭连接**：keep-alive 会让客户端留下 15 s 空闲连接计时器，
+  在 FakeAsync 里活过用例，导致没有代理环境变量的机器上 widget 测试报
+  “A Timer is still pending”。测试夹具改为 `persistentConnection = false`
+  （`soundcore-manager/test/support/asr_fakes.dart`、`test/asr_settings_screen_test.dart`）。
+- **系统默认输入探测与「设为默认输入」不再阻塞界面**：读取系统默认输入与一键切换改在
+  专用后台串行队列执行，完成后再回主线程更新菜单栏与设置页，`coreaudiod` 卡顿时界面
+  不再冻结。失败后打开声音输入设置时按系统版本选链接：macOS 12 及以下用旧版声音偏好
+  面板，macOS 13+ 用 Sound-Settings 扩展
+  （`soundcore-manager/macos/Runner/AudioInput/AudioInputMonitor.swift`、
+  `macos/Runner/MainFlutterWindow.swift`、`macos/Runner/AppDelegate.swift`）。
+- **首次启动窗口居中与位置记忆**：窗口只在从未保存过 frame 时居中（默认 1180×760），
+  之后沿用用户上次的位置与尺寸；不再用 `setFrameAutosaveName` 的返回值判断首启（它在
+  从未保存时也返回成功）；保存的位置落在已断开或已缩小的显示器上时，启动后窗口会
+  移回当前可见屏幕并居中，超出可见区时按需缩小；首次启动先应用 1180×760 默认尺寸，
+  再按小屏可用区域收缩
+  （`soundcore-manager/macos/Runner/WindowPreferences.swift`、
+  `macos/Runner/MainFlutterWindow.swift`）。
+- **主菜单与窗口标题显示 `D3200 Bridge`**：关于 / 隐藏 / 退出菜单项与主窗口标题不再
+  出现占位应用名（`soundcore-manager/macos/Runner/Base.lproj/MainMenu.xib`）。
+- **菜单栏 popover 的重开抑制改用单调时钟**：关闭时刻改记 `ProcessInfo.systemUptime`，
+  系统时间被调整时不会误判「刚关又开」；正好 0.2 秒视为窗口外
+  （`soundcore-manager/macos/Runner/MenuBar/MenuBarPopover.swift`）。
+- **Wi-Fi 导出断链立即失败**：传输中 WebSocket 或设备热点意外断开时，显示「与设备的
+  连接已断开，导出没有完成。请确认设备热点仍可连接后重新导出。」并结束导出，不再等
+  单文件超时；已完整接收的文件仍会提交，未完成文件的临时副本会被清理，主动取消与正常
+  结束不会误报（`soundcore-manager/lib/wifi/wifi_export_service.dart`、
+  `lib/wifi/wifi_export_error.dart`）。
+- **实时转写（批量模式）待发上传队列有界**：分块上传严格串行（分块窗口默认 6 秒，可在
+  设置中调整），尚未开始上传的分块最多积压 8 块（默认约 48 秒音频），超限时丢弃最旧未
+  发分块并写日志，已发出的请求不受影响。停止录音时在超时预算内等待在途、已排队分块与
+  本地不足一块的尾块上传完成后再发 final，超时用已收文本兜底
+  （`soundcore-manager/lib/platform/asr_service.dart`）。
+- **PcmTap 启动与监听错误在 Release 可见**：17890 端口被占用（bind 失败，日志带端口号）
+  或 loopback accept 出错时写入持久化应用日志，不再只依赖 Release 下为空的 `debugPrint`
+  （`soundcore-manager/lib/audio/pcm_tap.dart`）。
+- **跨 900 pt 断点保留录音库状态**：宽屏三栏与窄屏单列共用同一个库体，缩放窗口后标签页、
+  本地/设备搜索词、排序与多选不再丢失；68 pt 头部与 45% 头部预算不变
+  （`soundcore-manager/lib/ui/screens/home_screen.dart`）。
+- **批量重命名重试沿用原始行号**：部分失败后重试时，「第 N 项」与重名提示仍按对话框
+  打开时的行号；同名文件预检查改为按目录一次性快照，减少输入期逐个同步 `stat`，提交
+  仍由控制器的 no-replace 校验兜底
+  （`soundcore-manager/lib/ui/widgets/batch_rename_dialog.dart`）。
+- **固件提示不再重复**：设备页（在线/离线）与首次连接引导在错误文案已包含同一固件
+  兼容性说明时，不再同时显示固件横幅或提示；与固件无关的错误仍保留提示
+  （`soundcore-manager/lib/ui/screens/device_screen.dart`、
+  `lib/ui/widgets/connect_onboarding.dart`）。
+- **转写库读取失败后停止写盘**：启动时读取 `transcripts.json` 失败后，内存表仍可在本次
+  运行使用，但转写库的写盘全部停止（严格调用方收到显式失败），避免用未读入的表整体
+  覆盖磁盘上已有的转写（`soundcore-manager/lib/state/recorder_controller.dart`）。
+- **显式连接恢复自动重连**：用户在扫描页或菜单栏主动发起并通过拒绝门的连接会结束手动
+  断连窗口，绑定设备之后可以自动重连；被忙碌或导出拒绝的连接不改变手动断连状态
+  （`soundcore-manager/lib/state/recorder_controller.dart`）。
+- **播放状态不再被过期请求覆盖**：更快的播放/停止请求或页面销毁会让在途加载失效，旧请求
+  不再覆盖播放状态、错误提示或触发通知
+  （`soundcore-manager/lib/state/recorder_controller.dart`）。
+- **高频事件不再逐次触发全局刷新**：实时传输帧（文件头、切片、切片标记、完成）不再逐包
+  通知界面，实时接收的纯字节进度按约 100 ms 合并（语义边沿、完成与取消立即通知）；
+  Wi-Fi 导出进度按 150 ms 窗口合并（首个立即、末尾补发），阶段切换、完成与取消立即通知
+  并取消挂起的尾随通知。录音状态、电量、绑定、删除等状态帧仍立即通知
+  （`soundcore-manager/lib/state/recorder_controller.dart`、
+  `lib/ble/realtime_stream.dart`）。
+- **菜单栏「更多…」菜单不再遮挡底部按钮**：菜单改为从按钮行下缘弹出，选项列表不会
+  盖住「更多…」与「打开工作台」
+  （`soundcore-manager/macos/Runner/MenuBar/MenuBarPopover.swift`）。
+- **ASR 密钥迁移按「预览版优先于更早版本」**：两个旧 Keychain service 按先预览版、
+  后最早版本的顺序只读一次，旧条目不会重复出现在迁移列表中，也不包含当前 service；
+  删除密钥时一并清理全部旧条目
+  （`soundcore-manager/macos/Runner/MainFlutterWindow.swift`）。
+- **登录项错误只在 ServiceManagement 错误域内按语义解释**：只有该错误域的错误才提示
+  「需要签名 / 等待批准」等具体原因，其它框架的同号错误走通用提示；「打开登录项设置」
+  在 App 不在「应用程序」目录或仍在等待批准时仍可用
+  （`soundcore-manager/macos/Runner/LoginItemService.swift`）。
+- **BLE 连接按代次隔离**：新的连接或手动断开会让旧的连接尝试失效并被关闭，不再发布
+  僵尸链路；握手期间断开或强制断开不会再把状态改回已就绪，连接过程中取到过期结果也
+  不会改写状态（`soundcore-manager/lib/ble/ble_service.dart`、
+  `lib/state/recorder_controller.dart`）。
+- **通知帧在坏帧后重新同步**：帧长设上限，长度或校验失败时逐字节重新扫描，解析缓冲
+  只保留必要的尾部并设防御上限，单个坏帧不再卡住后续数据
+  （`soundcore-manager/lib/protocol/frame.dart`）。
+- **实时流并发恢复与旧会话隔离**：暂停后并发恢复只发送一次重开命令；旧 take 的滞后
+  短头不再写进新会话；有新文件接管时不再把旧尝试的失败上报给界面
+  （`soundcore-manager/lib/ble/realtime_stream.dart`）。
+- **WAV 转换以原子改名发布**：先写 `.wav.part`，完成后一次改名，失败时保留上一份 WAV
+  并尽力清理残留，不再先删目标再写
+  （`soundcore-manager/lib/audio/opus_wave.dart`）。
+- **PcmTap 回收已接受连接的读流**：helper 与 ASR 客户端断开（含半关闭）后连接立即从
+  计数与广播列表移除，不再留下 CLOSE_WAIT 连接、`clientCount` 虚高或积压看门狗空转；
+  广播路径与慢客户端淘汰行为不变
+  （`soundcore-manager/lib/audio/pcm_tap.dart`）。
+- **Wi-Fi 导出取消与写入失败不再泄漏资源**：取消代次覆盖 WebSocket 连接阶段；UDP
+  保活绑定本次导出，取消后即使 socket 刚完成绑定也会立即关闭，不再留下 2 秒周期
+  定时器；热点握手的 1A05 监听在所有退出路径释放；单文件写入失败以通用错误文案结束，
+  只清理本次 `.part`，已提交的 `.opus` 保持不动，也不会因 `flush()` 挂起而永不结束
+  （`soundcore-manager/lib/wifi/wifi_export_service.dart`）。
+- **ASR 设置保存与会话中止更可靠**：并发保存按调用顺序串行写入同一
+  `asr_settings.json`，最后一次生效；会话中止后不再补发 partial/final 文本或上传
+  批量尾块，`stop()` 立即返回；「发送测试音频」允许向尚未保存的新地址匿名发送，
+  已保存的 Key 仍只用于原地址（`soundcore-manager/lib/platform/asr_service.dart`）。
+- **容器内 ASR 密钥先以 0600 创建再写入**：Keychain 不可用时的降级文件先创建 0600
+  临时文件并确认权限，再写入明文并原子改名，消除短暂的 0644 明文窗口；并发可用性
+  探测使用带进程号与序号的唯一临时名，互不删除
+  （`soundcore-manager/lib/platform/asr_secret_store.dart`）。
+- **退出清理预算调整**：为断开连接、关闭桥接与停止 ASR 预留 1300 ms，等待录音停止
+  的阶段不再挤占后续步骤的时间预算
+  （`soundcore-manager/lib/platform/app_shutdown.dart`）。
+- **桥接 helper 不再因 stderr 管道关闭而退出**：启动即忽略 SIGPIPE，诊断改用
+  `write(2)` 输出（`FileHandle` 在 EPIPE 时会抛 Objective-C 异常）；日志经有界串行
+  队列异步写入，长期无人读取时丢行并在下一条日志报告积压，显式退出前冲刷
+  （`bridge/main.swift`）。
+- **回读监视器启动前校验输入格式**：采样率或声道数非法时记录
+  `monitor start failed: invalid input format …` 并在后续看门狗周期重试，已安装的 tap
+  按当前格式重建；监视器原本在运行、只是未就绪时，恢复后会重新输出
+  `monitor listening`，设置页、首页与菜单栏的回读状态可从「未就绪」回到正常
+  （`bridge/main.swift`）。
+- **启动计时汇总不再恒为 +0ms**：桥接 ready、TCP、回读就绪等分段按传入的 elapsed
+  原样记录，不再二次相减，`[Startup]` 汇总能反映真实耗时
+  （`soundcore-manager/lib/platform/startup_timeline.dart`）。
+- **设置页「桥接日志」行随桥接健康刷新**：helper 启动并生成日志后，「复制最近 50 行 /
+  在 Finder 中显示」会自动恢复可用，不再因挂载时一次探测而永久置灰
+  （`soundcore-manager/lib/ui/screens/settings_screen.dart`）。
+- **本地库批量操作不再卡在「删除中」**：批量删除即使底层抛错也会立即解锁，不会锁住
+  列表；「列表未刷新」提示条的重试按钮加大到 44×32 并与提示文字对齐
+  （`soundcore-manager/lib/ui/screens/files_screen.dart`）。
+- **录音详情页反馈更明确**：重命名失败会显示具体原因；分享、保存与「导出为 WAV」
+  在途时重复点击直接返回，结束后复位
+  （`soundcore-manager/lib/ui/screens/recording_detail_screen.dart`）。
+- **批量重命名与动效、复制细节**：模板 `{原名称}` 始终取打开对话框时的原始名称，
+  不受引用编号重排影响；遵循系统「减弱动态效果」，连接引导与扫描页的脉冲指示变为
+  静态；Wi-Fi 连接弹窗可分别复制 SSID、密码与端点并提示「已复制」
+  （`soundcore-manager/lib/ui/widgets/batch_rename_dialog.dart`、
+  `lib/ui/widgets/connect_onboarding.dart`、`lib/ui/widgets/scan_sheet.dart`、
+  `lib/ui/screens/files_screen.dart`）。
+- **设备按键暂停在进度合并下仍能确认**：暂停确认改用收到暂停状态时的接收字节基线，
+  只统计暂停后到达的切片，不再依赖可能被 100 ms 合并掉的进度文案
+  （`soundcore-manager/lib/ble/realtime_stream.dart`、
+  `lib/state/recorder_controller.dart`）。
+- **低电量提醒布防**：电量 ≤20% 时按向下穿越只提醒一次，回到阈值以上或换设备后重新布防，
+  首次读取就处于低电量不会漏报
+  （`soundcore-manager/lib/state/recorder_controller.dart`）。
+- **PcmTap 单客户端广播与有界关闭**：单客户端路径不再复制列表；关闭时最多等待
+  250 ms 优雅关闭，对端不配合则 destroy；`dispose` 后才到达的 accept 立即销毁
+  （`soundcore-manager/lib/audio/pcm_tap.dart`）。
+- **桥接日志读取、stderr 与停止竞态加固**：`readBridgeLogTail` 在窗口内没有换行时最多
+  扩展到 4 倍 `maxBytes` 直到遇到行边界（仍无换行则原样返回该长行，非正参数返回空串）；
+  helper stderr 用 `allowMalformed` 解码容忍非法 UTF-8；spawn 与 stop 串行化，
+  SIGKILL 后立即返回，停止期间才完成的 spawn 会先 SIGTERM 再在 300 ms 后 SIGKILL；
+  桥接异常原因去掉重试后缀再比较，避免重试阶梯重复提醒
+  （`soundcore-manager/lib/platform/bridge_log.dart`、
+  `lib/platform/bridge_service.dart`、`lib/platform/bridge_health_notify.dart`）。
+- **桥接健康提醒去重与宽限**：异常原因按规范化文本去重，失败立即提醒，降级有 60 s
+  宽限且恢复会取消待发提醒，同一原因在完全恢复前只提醒一次；helper 重新拉起本身不算
+  恢复证据（`soundcore-manager/lib/platform/bridge_health_notify.dart`、
+  `lib/platform/bridge_health_wiring.dart`）。
+- **ASR 传输超时、重试与取消**：每次尝试对建连、写请求、等响应和读响应共享一个总截止
+  时间，响应读取另有空闲超时；默认最多 3 次尝试、300 ms 起退避；会话取消会中止在途
+  上传并释放重试/提醒定时器，本地转写完成提醒发送失败不影响转写结果
+  （`soundcore-manager/lib/platform/asr_transport.dart`、
+  `lib/platform/asr_local_transcription.dart`、
+  `lib/state/asr_local_notification.dart`）。
+- **Wi-Fi 自动关联超时后的迟到自动还原**：隐藏热点关联等待超时返回失败后，若平台关联
+  仍在后台继续并迟到以 `joined` 完成、且原网络记录仍属于本次尝试，服务会经既有串行还原链
+  自动切回原网络一次，调用方无需再次手动还原（不阻塞超时返回、不轮询；正常在超时前完成、
+  失败 / 异常或记录已被取代 / 清除时不触发；切回失败保留记录供后续重试，不自行重试）。
+  真实隐藏热点关联超时与迟到落地仍需真机验收
+  （`soundcore-manager/lib/platform/wifi_network_service.dart`）。
+- **Wi-Fi 导出取消与续传状态一致**：取消递增 epoch 并同步停止接收切片，已提交文件不回滚
+  也不会被未收尾协程覆盖；未完成批次在取消或异常后仍可继续（校验磁盘长度并跳过已提交项）
+  或丢弃，控制器刷新待续批次状态
+  （`soundcore-manager/lib/wifi/wifi_export_service.dart`、
+  `lib/state/recorder_controller.dart`）。
+- **Wi-Fi 续传控制器的并发与竞态修正**：忙碌或准备窗口期间拒绝再次开始或继续导出（不会
+  在准备阶段开启第二个设备热点）；续传入口在任何 await 之前取得 run 令牌，并在每次 await
+  后复核，迟到的结果不再改写新状态；取消或丢弃会让准备中的续传立即失效并释放其占用的
+  busy 状态，共享加密握手迟到失败时恢复取消 / 丢弃后的结局；刷新待续批次后由最新一次
+  启动者胜出，陈旧结果不会恢复已经丢弃的批次。相关行为由离线控制器测试覆盖，真机 Wi-Fi
+  续传仍未验证（`soundcore-manager/lib/state/recorder_controller.dart`、
+  `soundcore-manager/test/files_screen_pending_export_controller_test.dart`）。
 
 ## [1.1.5] — 2026-12-05
 

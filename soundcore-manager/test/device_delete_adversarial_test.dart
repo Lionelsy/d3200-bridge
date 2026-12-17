@@ -1,6 +1,6 @@
-// Independent adversarial review of the R1a device-recording auto-delete.
+// Independent adversarial review of the device-recording auto-delete.
 //
-// Written from the frozen R1a invariants (I1–I8), not from the implementer's
+// Written from the frozen auto-delete invariants, not from the implementer's
 // tests. The real RecorderController, RealtimeBleStream and DeviceDeletePolicy
 // run here; only BleService, the local clock-independent file ids and the
 // export directory are faked.
@@ -18,6 +18,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/protocol/commands.dart';
 import 'package:anker_recorder/protocol/frame.dart';
@@ -30,8 +31,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import 'support/app_test_root.dart';
+import 'support/notification_isolation.dart';
 
-/// Explicit per-file root for exports and settings fallbacks (D13).
+/// Explicit per-file root for exports and settings fallbacks.
 late AppTestRoot _testRoot;
 
 /// One decrypted Opus frame is 160 B; the device manifest reports 20 units
@@ -42,11 +44,16 @@ const int _frameBytes = 160;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  setUp(() {
+    installNotificationIsolation();
+  });
+  tearDown(clearNotificationIsolation);
+
   late Directory settingsDir;
   late File settingsFilePath;
 
   setUpAll(() async {
-    _testRoot = await installAppTestRoot('anker_r1a_adv_');
+    _testRoot = await installAppTestRoot('anker_auto_delete_adv_');
     // Guard the guard: PcmTap only skips 17890 when this is set.
     expect(
       Platform.environment['FLUTTER_TEST'],
@@ -56,7 +63,7 @@ void main() {
     // Isolate the persisted settings file from the developer's real one and
     // from the other suite files flutter test may run in parallel.
     settingsDir = await Directory.systemTemp.createTemp(
-      'anker_r1a_adv_settings_',
+      'anker_auto_delete_adv_settings_',
     );
     settingsFilePath = File(p.join(settingsDir.path, 'app_settings.json'));
     AppSettingsStore.debugFileOverride = settingsFilePath;
@@ -83,9 +90,9 @@ void main() {
     _usedFileIds.clear();
   });
 
-  // ── I1 + I3 + I8: the one deletable take ───────────────────────────────
+  // ── The one deletable take ─────────────────────────────────────────────
 
-  test('I1/I3/I8: App start → App stop → done with byte-exact manifest deletes once', () async {
+  test('App start → App stop → done with byte-exact manifest deletes once', () async {
     final ble = _FakeBle();
     final c = _controller(ble);
     final id = _freshFileId();
@@ -117,9 +124,9 @@ void main() {
     );
   });
 
-  // ── I1/I6: ownership gates ─────────────────────────────────────────────
+  // ── Ownership gates ────────────────────────────────────────────────────
 
-  test('I1/I6: a device-key stop (no App stopRecord) never deletes', () async {
+  test('a device-key stop (no App stopRecord) never deletes', () async {
     final ble = _FakeBle();
     final c = _controller(ble);
     final id = _freshFileId();
@@ -139,7 +146,7 @@ void main() {
     expect(c.pendingDeviceDeleteCount, 0);
   });
 
-  test('I1: App start while the device is already recording is refused; that take never deletes', () async {
+  test('App start while the device is already recording is refused; that take never deletes', () async {
     final ble = _FakeBle();
     final c = _controller(ble);
     final id = _freshFileId();
@@ -178,7 +185,7 @@ void main() {
     expect(c.pendingDeviceDeleteCount, 0);
   });
 
-  test('I1: a probe that reports "recording" refuses start (zero candidates, zero deletes)', () async {
+  test('a probe that reports "recording" refuses start (zero candidates, zero deletes)', () async {
     final ble = _FakeBle()..deviceInfoRecording = true;
     final c = _controller(ble);
 
@@ -194,7 +201,7 @@ void main() {
     expect(ble.deleteTargets, isEmpty);
   });
 
-  test('I6: a paused take is finalized but never deleted', () async {
+  test('a paused take is finalized but never deleted', () async {
     final ble = _FakeBle();
     final c = _controller(ble);
     final id = _freshFileId();
@@ -212,9 +219,9 @@ void main() {
     expect(c.pendingDeviceDeleteCount, 0);
   });
 
-  // ── I3: local completeness gates ───────────────────────────────────────
+  // ── Local completeness gates ───────────────────────────────────────────
 
-  test('I3: a 0-byte local copy can never be deleted', () async {
+  test('a 0-byte local copy can never be deleted', () async {
     final ble = _FakeBle();
     final c = _controller(ble, flush: const Duration(milliseconds: 200));
     final id = _freshFileId();
@@ -241,7 +248,7 @@ void main() {
     expect(ble.deletesFor(id), 0);
   });
 
-  test('I3: local length ≠ bytesReceived blocks deletion', () async {
+  test('local length ≠ bytesReceived blocks deletion', () async {
     final ble = _FakeBle();
     final c = _controller(ble, flush: const Duration(milliseconds: 200));
     final id = _freshFileId();
@@ -265,7 +272,7 @@ void main() {
     expect(ble.deletesFor(id), 0);
   });
 
-  test('I3: sequenceGaps > 0 blocks deletion', () async {
+  test('sequenceGaps > 0 blocks deletion', () async {
     final ble = _FakeBle();
     final c = _controller(ble);
     final id = _freshFileId();
@@ -280,7 +287,7 @@ void main() {
     expect(ble.deletesFor(id), 0);
     expect(c.pendingDeviceDeleteCount, 0);
 
-    // A6: a gap means the local copy is not provably complete, so the detail
+    // A gap means the local copy is not provably complete, so the detail
     // page must read “本地副本未确认 · 设备录音已保留”.
     final status = c.deviceDeleteStatusForFileId(id);
     expect(status, isNotNull);
@@ -289,14 +296,14 @@ void main() {
     expect(status.localCopyConfirmed, isFalse);
   });
 
-  test('I3: a reused file id starts a fresh export and preserves the old take',
+  test('a reused file id starts a fresh export and preserves the old take',
       () async {
     final ble = _FakeBle();
     final c = _controller(ble);
     final id = _freshFileId();
 
     // A previous take left a complete-looking export under the same device
-    // file id. A new App take must never append to it (A1): the old bytes move
+    // file id. A new App take must never append to it: the old bytes move
     // to quarantine and the new take starts at offset 0.
     final path = await _exportPath(id);
     Directory(p.dirname(path)).createSync(recursive: true);
@@ -339,10 +346,10 @@ void main() {
     );
   });
 
-  // ── I1/I8: file id binding ─────────────────────────────────────────────
+  // ── File id binding ────────────────────────────────────────────────────
 
   test(
-    'I8: a final fileId that is not the bound take fileId is never deletable',
+    'a final fileId that is not the bound take fileId is never deletable',
     () {
       // The controller cannot construct this state (it assigns
       // `take.fileId = id` in the same callback that queues the candidate), so
@@ -372,7 +379,7 @@ void main() {
     },
   );
 
-  test('I1: a fileId that existed before App start is not ours', () async {
+  test('a fileId that existed before App start is not ours', () async {
     final ble = _FakeBle();
     final c = _controller(ble);
     final id = _freshFileId();
@@ -388,7 +395,7 @@ void main() {
     expect(c.pendingDeviceDeleteCount, 0);
   });
 
-  test('I1: a fileId dated before App start is not ours', () async {
+  test('a fileId dated before App start is not ours', () async {
     final ble = _FakeBle();
     final c = _controller(ble);
     final id =
@@ -408,9 +415,9 @@ void main() {
     expect(c.pendingDeviceDeleteCount, 0);
   });
 
-  // ── I8: device manifest gates ──────────────────────────────────────────
+  // ── Device manifest gates ──────────────────────────────────────────────
 
-  test('I8: a missing manifest holds (never deletes), a later byte-exact entry deletes once', () async {
+  test('a missing manifest holds (never deletes), a later byte-exact entry deletes once', () async {
     final ble = _FakeBle();
     final c = _controller(
       ble,
@@ -450,7 +457,7 @@ void main() {
   });
 
   test(
-    'I8: a manifest byte mismatch drops the candidate and is never retried',
+    'a manifest byte mismatch drops the candidate and is never retried',
     () async {
       final ble = _FakeBle();
       final c = _controller(
@@ -488,7 +495,7 @@ void main() {
     },
   );
 
-  test('A6: a smaller device manifest records kept/manifestMismatch', () async {
+  test('a smaller device manifest records kept/manifestMismatch', () async {
     final ble = _FakeBle();
     final c = _controller(ble);
     final id = _freshFileId();
@@ -509,7 +516,7 @@ void main() {
       reason: 'a smaller manifest drops the candidate',
     );
 
-    // A6: the local copy is complete; only the device bytes differ. The
+    // The local copy is complete; only the device bytes differ. The
     // detail line must say “本地副本已确认 · 设备文件与本地不一致，已保留”,
     // never “本地副本未确认”.
     final status = c.deviceDeleteStatusForFileId(id);
@@ -520,9 +527,9 @@ void main() {
     expect(ble.deletesFor(id), 0);
   });
 
-  // ── I7 / setting changes ───────────────────────────────────────────────
+  // ── Setting changes ────────────────────────────────────────────────────
 
-  test('I7: turning auto-delete off after the candidate was queued prevents the delete', () async {
+  test('turning auto-delete off after the candidate was queued prevents the delete', () async {
     final ble = _FakeBle();
     final c = _controller(ble, flush: const Duration(milliseconds: 250));
     final id = _freshFileId();
@@ -554,7 +561,7 @@ void main() {
   });
 
   test(
-    'I7: ids persisted by a previous process never become runtime candidates',
+    'ids persisted by a previous process never become runtime candidates',
     () async {
       final settings = await _settingsFile();
       final backup = settings.existsSync() ? settings.readAsBytesSync() : null;
@@ -578,6 +585,7 @@ void main() {
       final ble = _FakeBle();
       final c = RecorderController(
         loadPersistedState: true,
+        opusSampleProbe: (_) async => OpusSampleVerdict.ok,
         ble: ble,
         deviceStartProbeTimeout: const Duration(milliseconds: 30),
         deviceDeleteFlushDelay: const Duration(milliseconds: 30),
@@ -598,7 +606,7 @@ void main() {
   );
 
   test(
-    'I6: a disconnect before the App stop prevents any later delete',
+    'a disconnect before the App stop prevents any later delete',
     () async {
       final ble = _FakeBle();
       final c = _controller(ble);
@@ -647,7 +655,7 @@ void main() {
   );
 
   test(
-    'I1/I6: a stale App token cannot claim a later device-key take',
+    'a stale App token cannot claim a later device-key take',
     () async {
       final ble = _FakeBle();
       final c = _controller(ble);
@@ -685,7 +693,7 @@ void main() {
   // ── Ordering / replay attacks on the single-enqueue path ───────────────
 
   test(
-    'I8: a replayed 1A0A after a successful delete does not delete twice',
+    'a replayed 1A0A after a successful delete does not delete twice',
     () async {
       final ble = _FakeBle();
       final c = _controller(ble);
@@ -704,7 +712,7 @@ void main() {
   );
 
   test(
-    'I1: a failed stop write does not turn the take into an App-owned stop',
+    'a failed stop write does not turn the take into an App-owned stop',
     () async {
       final ble = _FakeBle();
       final c = _controller(ble);
@@ -737,7 +745,7 @@ void main() {
     },
   );
 
-  test('I8: a done arriving before status 0 is held, then deleted once the device is idle', () async {
+  test('a done arriving before status 0 is held, then deleted once the device is idle', () async {
     final ble = _FakeBle();
     final c = _controller(ble, flush: const Duration(milliseconds: 60));
     final id = _freshFileId();
@@ -805,6 +813,7 @@ RecorderController _controller(
 }) {
   final controller = RecorderController(
     loadPersistedState: false,
+    opusSampleProbe: (_) async => OpusSampleVerdict.ok,
     ble: ble,
     deviceStartProbeTimeout: const Duration(milliseconds: 40),
     deviceDeleteFlushDelay: flush,

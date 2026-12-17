@@ -4,7 +4,7 @@ import 'app_tokens.dart';
 
 /// Light design system for D3200 Bridge.
 ///
-/// B1 values live in [AppPalette]; this class keeps the historical symbol
+/// Visual-spec values live in [AppPalette]; this class keeps the symbol
 /// names (100+ call sites) and adds semantic aliases. Do not rename the old
 /// symbols — only their values change.
 class AppColors {
@@ -61,19 +61,19 @@ class AppColors {
   static const wavePlayed = AppPalette.wavePlayed;
   static const grid = AppPalette.grid;
 
-  // Hero (B1 live).
+  // Hero (live).
   static const hero = AppPalette.hero;
   static const onHero = AppPalette.onHero;
   static const onHeroMuted = AppPalette.onHeroMuted;
   static const waveOnHero = AppPalette.waveOnHero;
 
-  // Legacy semantic names map onto B1 values.
+  // Legacy semantic names map onto visual-spec values.
   static const mint = success;
   static const amber = warning;
   static const coral = danger;
   static const violet = accent;
 
-  // Legacy "text/fill" aliases kept for source compatibility. B1's accent,
+  // Legacy "text/fill" aliases kept for source compatibility. The accent,
   // success, warning and danger already meet 4.5:1 on their backgrounds.
   static const accentFill = accent;
   static const accentText = accent;
@@ -81,8 +81,8 @@ class AppColors {
   static const amberText = warning;
   static const coralText = danger;
 
-  /// Window panels have no shadow in B1. The symbol stays so `SurfaceCard`
-  /// and other call sites keep compiling.
+  /// Window panels have no shadow in the visual spec. The symbol stays so
+  /// `SurfaceCard` and other call sites keep compiling.
   static const List<BoxShadow> cardShadow = <BoxShadow>[];
 }
 
@@ -142,6 +142,13 @@ class AppTheme {
       useMaterial3: true,
       brightness: Brightness.light,
       scaffoldBackgroundColor: AppColors.bg,
+      // macOS supplies VisualDensity.compact as the platform default, which
+      // would shrink every Material control that reads it (ListTile,
+      // CheckboxListTile, SegmentedButton, TextField) by 8 pt relative to the
+      // design measurements and to widget tests. The themed buttons below pin
+      // their own explicit heights, so only the controls that derive their
+      // size from the theme are affected.
+      visualDensity: VisualDensity.standard,
       colorScheme: _colorScheme.copyWith(
         primaryContainer: AppColors.accentSoft,
         onPrimaryContainer: AppColors.accent,
@@ -386,6 +393,6 @@ class AppTheme {
     );
   }
 
-  /// B1 has no dark variant yet; `dark` intentionally stays light.
+  /// The visual spec has no dark variant yet; `dark` intentionally stays light.
   static ThemeData get dark => light;
 }

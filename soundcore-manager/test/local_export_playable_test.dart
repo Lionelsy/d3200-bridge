@@ -1,4 +1,4 @@
-// R34 local-export contract: every audio file handed to another app must be
+// Local-export contract: every audio file handed to another app must be
 // playable, and the transcript sidecar must share its stem.
 //
 // A device recording is stored as a bare `.opus` frame stream (no Ogg

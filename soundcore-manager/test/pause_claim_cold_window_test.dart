@@ -1,4 +1,4 @@
-// B3 pause-claim 的 cold / named 窗口锁定。
+// pause-claim 的 cold / named 窗口锁定。
 //
 // 真实 RecorderController + RealtimeBleStream + DeviceDeletePolicy，只有 BLE
 // 链路（ButtonBle）与时钟/导出目录被替换。这里专门覆盖 `_armPauseClaim`
@@ -11,9 +11,9 @@
 //      02 仍必须确认。
 //   ② ① 的同一 take：首片到达后旧 02 → paused（不能被“cold 不暂停”误伤）。
 //   ③ named 1A06：take 已有自己的 fileId，1A/07 仍被扣住、0 字节时 02 仍按
-//      R28f 语义确认（paused + journal unproven），否则 continue 会错误
+//      语义确认（paused + journal unproven），否则 continue 会错误
 //      append 同 id 旧导出。
-//   ④ 正常 App take：device-origin 02 在 0 字节时仍只是 claim（R3 不变）；
+//   ④ 正常 App take：device-origin 02 在 0 字节时仍只是 claim（规则不变）；
 //      App 自己的 `pauseRecord()` 仍然立即生效（App 语义不变）。
 //
 // 额外的 arm-time 快照用例：02 先到、1A06 在 2 s settle 内才到，不能让
@@ -83,7 +83,7 @@ void main() {
     final c = _controller(ble, store: store);
 
     // 扣住 1A/07 的写线：`_liveStartInFlightFileId/Token` 已指向本 take，
-    // 但 sink 尚未发布（R28f 的 in-flight 窗口）。
+    // 但 sink 尚未发布（首 live 前的 in-flight 窗口）。
     ble.blockStartFor(id);
     ble.emitStatus(1);
     await _until(
@@ -175,7 +175,7 @@ void main() {
     final store = await _identityStore();
     final c = _controller(ble, store: store);
 
-    // 1A06 先命名文件：take 在 pause 到达时已有自己的 fileId，这是 R28f
+    // 1A06 先命名文件：take 在 pause 到达时已有自己的 fileId，这是首 live 前暂停
     // 例外唯一允许的形状。
     ble.blockStartFor(id);
     ble.emitRecordStatus(id);
@@ -207,7 +207,7 @@ void main() {
       timeout: const Duration(seconds: 8),
       reason:
           'a named device take may confirm a pause before its first live '
-          'edge (R28f)',
+          'pre-live pause edge',
     );
     expect(c.recording, isFalse);
     expect(c.statusMessage, '已暂停');
@@ -306,7 +306,7 @@ void main() {
     expect(
       c.recording,
       isTrue,
-      reason: 'a 0-byte App take must keep the R3 rule for a device 02',
+      reason: 'a 0-byte App take must keep the claim rule for a device 02',
     );
     expect(c.recordingPaused, isFalse);
     expect(c.statusMessage, isNot('已暂停'));
@@ -332,8 +332,86 @@ void main() {
     expect(
       paused.identityUnproven,
       isFalse,
-      reason: 'an App take pause is not forced unproven by R28f',
+      reason: 'an App take pause is not forced unproven by the pre-live pause rule',
     );
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  // ── ⑤ pending 进度尾随交付：预暂停字节不算新字节 ─────────────────────
+
+  test('⑤ trailing delivery of pre-pause bytes still confirms the pause',
+      () async {
+    final id = _newFileId();
+    final ble = ButtonBle()..stageList(fileId: id, frames: 4, duration: 60);
+    final store = await _identityStore();
+    final c = _controller(ble, store: store);
+    c.pauseClaimSettle = const Duration(milliseconds: 300);
+
+    ble.emitRecordStatus(id);
+    await _until(
+      () => c.realtimeState.active && c.realtimeState.fileId == id,
+      reason: 'live stream before the pause',
+    );
+    await _feed(c, ble, const [0, 1]);
+    final token = c.realtimeState.takeToken!;
+    expect(c.realtimeState.bytesReceived, 2 * _frameBytes);
+
+    ble.emitSlice(2);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(c.realtimeState.bytesReceived, 2 * _frameBytes);
+
+    ble.emitStatus(2);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(c.recording, isTrue);
+    expect(c.recordingPaused, isFalse);
+
+    await _until(
+      () => c.realtimeState.bytesReceived == 3 * _frameBytes,
+      timeout: const Duration(seconds: 1),
+      reason: 'trailing progress delivery after the 02',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+
+    expect(c.recordingPaused, isTrue);
+    expect(c.recording, isFalse);
+    expect(store.identityForToken(token)?.phase, TakePhase.paused);
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  test('⑥ new bytes after the pause frame cancel the pause claim', () async {
+    final id = _newFileId();
+    final ble = ButtonBle()..stageList(fileId: id, frames: 4, duration: 60);
+    final store = await _identityStore();
+    final c = _controller(ble, store: store);
+    c.pauseClaimSettle = const Duration(milliseconds: 300);
+
+    ble.emitRecordStatus(id);
+    await _until(
+      () => c.realtimeState.active && c.realtimeState.fileId == id,
+      reason: 'live stream before the pause',
+    );
+    await _feed(c, ble, const [0, 1]);
+    final token = c.realtimeState.takeToken!;
+
+    ble.emitSlice(2);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    ble.emitStatus(2);
+    await _until(
+      () => c.realtimeState.bytesReceived == 3 * _frameBytes,
+      timeout: const Duration(seconds: 1),
+      reason: 'trailing progress delivery after the 02',
+    );
+
+    ble.emitSlice(3);
+    await _until(
+      () => c.realtimeState.bytesReceived == 4 * _frameBytes,
+      timeout: const Duration(seconds: 1),
+      reason: 'post-pause slice reaches the controller',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+
+    expect(c.recording, isTrue);
+    expect(c.recordingPaused, isFalse);
+    expect(c.statusMessage, isNot('已暂停'));
+    expect(store.identityForToken(token)?.phase, isNot(TakePhase.paused));
   }, timeout: const Timeout(Duration(seconds: 30)));
 }
 
@@ -342,8 +420,8 @@ void main() {
 /// ButtonBle + 可扣住指定 fileId 的 1A/07 head 写线。
 ///
 /// `writeCommand` 在真实 fake 里只记录写线，不等待设备；这里在记录后挂起，
-/// 模拟“1A/07 已发起、会话尚未发布 live”的 R28f 窗口。等待期间
-/// `_liveStartInFlightFileId/Token` 仍由 controller 保持，正是 B3 例外会
+/// 模拟“1A/07 已发起、会话尚未发布 live”的首 live 前窗口。等待期间
+/// `_liveStartInFlightFileId/Token` 仍由 controller 保持，正是该例外会
 /// 误命中的位置。
 class _GatedButtonBle extends ButtonBle {
   final List<int> blockedStartIds = <int>[];

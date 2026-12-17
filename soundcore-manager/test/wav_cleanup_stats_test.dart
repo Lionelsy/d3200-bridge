@@ -1,4 +1,4 @@
-// R34 read-only statistics: the cleanup dry-run and the storage strip must
+// Read-only statistics: the cleanup dry-run and the storage strip must
 // report WAV, canonical Opus and leftover `.opus.incomplete`/`.opus.part`
 // counts and bytes without ever turning them into candidates.
 //
@@ -320,9 +320,10 @@ void main() {
     final incomplete = _write('6004.opus.incomplete', List<int>.filled(64, 7));
     final partialWav = _write('6006.wav.part', List<int>.filled(33, 9));
     _write('6005.opus.bin', List<int>.filled(99, 8));
-    // No Opus-only id here: `_loadLocalExports` would start a WAV conversion
-    // for it, and the resulting `正在准备播放文件` gate would outlive the
-    // dry-run. Opus-only inventory is covered by the pure plan tests above.
+    // No Opus-only id here: catalogue loading never converts (and this
+    // controller keeps `autoGenerateWav` off), so an Opus-only id cannot leave
+    // a `正在准备播放文件` gate behind. Opus-only inventory is covered by the
+    // pure plan tests above.
     final c = RecorderController(loadPersistedState: false, ble: _SilentBle());
     addTearDown(c.dispose);
     await c.refreshLocalFiles();

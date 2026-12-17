@@ -1,4 +1,4 @@
-// B11: Wi-Fi export failures must reach the join sheet / banner / menu bar as
+// Wi-Fi export failures must reach the join sheet / banner / menu bar as
 // one reason + one action. The raw WebSocket/SocketException text stays in the
 // service log; these tests pin the pure mapper and the SoftAP timeout path that
 // can produce a user-visible failure before any socket exists.

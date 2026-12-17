@@ -7,9 +7,11 @@
 //      WAV nor a duration;
 //   4. a cleaned WAV's marker still restores its label on the canonical Opus.
 //
-// WAV conversion now belongs only to the finalize / pull / Wi-Fi paths that
-// own the bytes. The controller runs against an isolated app root; the
-// converter injection makes any accidental background conversion fail loudly.
+// 自动 WAV 只在 `autoGenerateWav` 打开时属于 finalize / pull / Wi-Fi；
+// 显式导出由 `exportLocalAsWav` 触发；加载目录仍然从不转码。
+// 第一条用例刻意在该开关打开时运行，避免默认关闭顺手挡住误触发的转码。
+// The controller runs against an isolated app root; the converter injection
+// makes any accidental background conversion fail loudly.
 
 import 'dart:io';
 
@@ -98,9 +100,14 @@ void main() {
     final opusPath = p.join(_exports.path, '$fileId.opus');
     File(opusPath).writeAsBytesSync(opusPayload(2));
     final calls = <String>[];
+    // With 「同时保留 WAV 副本」 enabled the automatic conversion gate is open,
+    // so an accidental conversion during the scan would reach the injected
+    // converter instead of being masked by the default-off setting.
     final c = _controller(wavConverter: _forbiddenConverter(calls))
+      ..autoGenerateWav = true
       ..errorMessage = '连接已断开'
       ..statusMessage = '空闲';
+    expect(c.autoGenerateWav, isTrue);
 
     await c.refreshLocalFiles();
     await _settle();

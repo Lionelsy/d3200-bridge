@@ -465,6 +465,13 @@ class FakeAsrServer {
   int? Function(FakeBatchUpload upload)? transcriptionStatusFor;
   String Function(FakeBatchUpload upload)? transcriptionText;
 
+  /// Optional `Retry-After` header sent with a non-200 transcription response.
+  String? transcriptionRetryAfter;
+
+  /// Drops the TCP connection for matching uploads before any response is
+  /// written, simulating a connection reset.
+  bool Function(FakeBatchUpload upload)? transcriptionDropConnection;
+
   /// Delays the batch response (does not affect the WAV that was uploaded).
   Duration transcriptionDelay = Duration.zero;
 
@@ -495,22 +502,27 @@ class FakeAsrServer {
     requests.add(request.uri);
     methods.add(request.method);
     requestHeaders.add(_headersOf(request));
-    switch (request.uri.path) {
-      case '/health':
-        getPaths.add(request.uri.path);
-        await _respondJson(request, healthStatus, const {'status': 'ok'});
-      case '/v1/models':
-        getPaths.add(request.uri.path);
-        await _respondJson(request, modelsStatus, const {
-          'object': 'list',
-          'data': <Object>[],
-        });
-      case '/v1/audio/transcriptions':
-        await _handleUpload(request);
-      case '/v1/stream':
-        await _handleStream(request);
-      default:
-        await _respondJson(request, 404, const {'error': 'not found'});
+    try {
+      switch (request.uri.path) {
+        case '/health':
+          getPaths.add(request.uri.path);
+          await _respondJson(request, healthStatus, const {'status': 'ok'});
+        case '/v1/models':
+          getPaths.add(request.uri.path);
+          await _respondJson(request, modelsStatus, const {
+            'object': 'list',
+            'data': <Object>[],
+          });
+        case '/v1/audio/transcriptions':
+          await _handleUpload(request);
+        case '/v1/stream':
+          await _handleStream(request);
+        default:
+          await _respondJson(request, 404, const {'error': 'not found'});
+      }
+    } catch (_) {
+      // A client may close the connection without reading the response (for
+      // example after a non-2xx upload status); late socket errors are expected.
     }
   }
 
@@ -529,8 +541,19 @@ class FakeAsrServer {
   ) async {
     request.response.statusCode = status;
     request.response.headers.contentType = ContentType.json;
-    request.response.write(jsonEncode(body));
-    await request.response.close();
+    // Close the connection once the response is written. With keep-alive the
+    // client parks an idle connection with a 15 s timer; inside a widget test
+    // (FakeAsync) that timer outlives the test and trips "A Timer is still
+    // pending". A proxy taken from the environment hides the leak because it
+    // closes plain HTTP connections itself, so without this line the widget
+    // suite only passes on machines that export http_proxy.
+    request.response.persistentConnection = false;
+    try {
+      request.response.write(jsonEncode(body));
+      await request.response.close();
+    } catch (_) {
+      // The client may have closed the connection without reading this body.
+    }
   }
 
   Future<void> _handleStream(HttpRequest request) async {
@@ -612,11 +635,29 @@ class FakeAsrServer {
     );
     batches.add(upload);
 
+    if (transcriptionDropConnection?.call(upload) ?? false) {
+      try {
+        final socket = await request.response.detachSocket(
+          writeHeaders: false,
+        );
+        socket.destroy();
+      } catch (_) {
+        // Client already went away.
+      }
+      return;
+    }
+
     if (transcriptionDelay > Duration.zero) {
       await Future<void>.delayed(transcriptionDelay);
     }
     final status =
         transcriptionStatusFor?.call(upload) ?? transcriptionStatus ?? 200;
+    if (status != 200 && transcriptionRetryAfter != null) {
+      request.response.headers.set(
+        HttpHeaders.retryAfterHeader,
+        transcriptionRetryAfter!,
+      );
+    }
     if (status >= 300 && status < 400 && transcriptionLocation != null) {
       request.response.headers.set(
         HttpHeaders.locationHeader,
@@ -724,6 +765,12 @@ class RecordingHttpClient extends AsrHttpClient {
   uploads =
       <({String? bearer, String model, String language, List<int> wav})>[];
 
+  /// Observed abort tokens / inactivity overrides for the latest upload.
+  final List<Object?> aborts = <Object?>[];
+  final List<Duration?> inactivityTimeouts = <Duration?>[];
+  Object? lastAbort;
+  Duration? lastInactivityTimeout;
+
   /// Returns the response for a GET; throw [AsrTransportException] to
   /// simulate timeout/network failure.
   Future<AsrHttpResult> Function(Uri uri, String? bearer)? onGet;
@@ -764,6 +811,8 @@ class RecordingHttpClient extends AsrHttpClient {
     required String model,
     required String language,
     Duration timeout = const Duration(seconds: 15),
+    Duration? inactivityTimeout,
+    Object? abort,
   }) async {
     uploads.add((
       bearer: bearer,
@@ -771,6 +820,10 @@ class RecordingHttpClient extends AsrHttpClient {
       language: language,
       wav: wavBytes,
     ));
+    aborts.add(abort);
+    inactivityTimeouts.add(inactivityTimeout);
+    lastAbort = abort;
+    lastInactivityTimeout = inactivityTimeout;
     final handler = onTranscribe;
     if (handler == null) {
       throw const AsrTransportException(

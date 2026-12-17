@@ -1,7 +1,7 @@
 import 'package:anker_recorder/platform/bridge_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Pure-function test for the helper argv contract (spec r5:57-58).
+/// Pure-function test for the helper argv contract.
 ///
 /// Nothing here starts a process, touches the bundled helper or 17890: the
 /// only thing under test is the eight-element list handed to `Process.start`.
@@ -22,6 +22,19 @@ void main() {
     host: host,
     port: port,
   );
+
+  List<String> buildWithMonitorFlag({required bool monitorIdleSleep}) =>
+      Function.apply(
+            buildBridgeHelperArgs,
+            const <Object?>[],
+            <Symbol, Object?>{
+              #profileId: 'shirt',
+              #profileFile: profileFile,
+              #parentPid: 4242,
+              #monitorIdleSleep: monitorIdleSleep,
+            },
+          )
+          as List<String>;
 
   group('buildBridgeHelperArgs', () {
     test('default argv is the fixed eight-element contract, in order', () {
@@ -79,6 +92,24 @@ void main() {
     test('a single-digit parent pid is still its own element', () {
       expect(build(parentPid: 1)[7], '1');
       expect(build(parentPid: 1), hasLength(8));
+    });
+
+    test('the default argv never contains the idle-sleep flag', () {
+      expect(build(), isNot(contains('--monitor-idle-sleep')));
+    });
+
+    test('monitorIdleSleep appends the flag as the ninth element', () {
+      final args = buildWithMonitorFlag(monitorIdleSleep: true);
+      expect(args, hasLength(9));
+      expect(args[8], '--monitor-idle-sleep');
+      expect(args.sublist(0, 8), build());
+    });
+
+    test('monitorIdleSleep false keeps the eight-element contract', () {
+      final args = buildWithMonitorFlag(monitorIdleSleep: false);
+      expect(args, hasLength(8));
+      expect(args, build());
+      expect(args, isNot(contains('--monitor-idle-sleep')));
     });
   });
 }

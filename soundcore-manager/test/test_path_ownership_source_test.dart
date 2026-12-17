@@ -1,4 +1,4 @@
-// Secondary guard for D13 (test temp isolation).
+// Secondary guard for test temp isolation.
 //
 // The hard gate is runtime: `packaging/verify-offline.sh` runs the full suite
 // under a fresh TMPDIR and asserts no `AnkerRecorder` directory was created

@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../platform/bridge_health.dart';
+import '../../state/app_settings_store.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import '../home/workbench_header.dart';
+import '../home/workbench_split.dart';
 import '../recording_presentation.dart';
 import '../widgets/app_page_scaffold.dart';
 import '../widgets/scan_sheet.dart';
@@ -34,6 +38,64 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// Used only when [HomeScreen.onSelect] is null (standalone embedding).
   RecordingReference? _localSelectedReference;
+
+  /// Keeps the library body (tab, search, sort, multi-select) alive while the
+  /// window crosses the 900 pt breakpoint.
+  ///
+  /// The wide and narrow layouts mount [FilesBody] in different parents, so a
+  /// plain key would recreate its state. A [GlobalKey] lets Flutter move the
+  /// same element during the rebuild; the outer `ValueKey('files')` keeps the
+  /// library's mount point findable for layout tests and other callers.
+  final GlobalKey _filesBodyKey = GlobalKey(debugLabel: 'files-body');
+
+  /// Preferred width of the wide/medium library pane. Layout clamps it to the
+  /// available space without changing the stored preference.
+  final ValueNotifier<double> _listPaneWidth = ValueNotifier<double>(
+    AppLayout.listWidth,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_restoreListPaneWidth());
+  }
+
+  @override
+  void dispose() {
+    _listPaneWidth.dispose();
+    super.dispose();
+  }
+
+  Future<void> _restoreListPaneWidth() async {
+    try {
+      final settings = await AppSettingsStore.load();
+      if (!mounted) return;
+      final stored = settings.listPaneWidth;
+      if (stored == null || !stored.isFinite || stored <= 0) return;
+      final clamped = stored
+          .clamp(AppLayout.listPaneMinWidth, AppLayout.listPaneMaxWidth)
+          .toDouble();
+      if (clamped != _listPaneWidth.value) {
+        _listPaneWidth.value = clamped;
+      }
+    } catch (_) {
+      debugPrint('[Workbench] pane width load failed');
+    }
+  }
+
+  Future<void> _persistListPaneWidth(double width) async {
+    try {
+      final clamped = width
+          .clamp(AppLayout.listPaneMinWidth, AppLayout.listPaneMaxWidth)
+          .toDouble();
+      await AppSettingsStore.update(
+        (current) => current.copyWith(listPaneWidth: clamped),
+        strict: true,
+      );
+    } catch (_) {
+      debugPrint('[Workbench] pane width save failed');
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -160,6 +222,80 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// True when the device is in use but macOS feeds the apps from another
+  /// input device.
+  ///
+  /// Deliberately narrower than the Settings rows: Home only speaks after the
+  /// bridge proved end to end, so a cold start cannot flash the notice and it
+  /// never stacks on top of the bridge banner. The trigger carries no new
+  /// bridge axis — [BridgeHealth.endToEndReady] is unchanged.
+  static bool _showInputNotice(RecorderController c) {
+    if (!(c.connected || c.recording)) return false;
+    if (!c.bridgeHealth.endToEndReady) return false;
+    return c.audioInput.needsAttention;
+  }
+
+  /// Detect-and-guide, never "fixed": the one-shot switch may be refused in
+  /// the sandbox, in which case the controller falls back to System Settings.
+  /// The action goes through the controller, never a raw channel.
+  static Widget _defaultInputNotice(
+    RecorderController c,
+    double horizontalPadding,
+  ) {
+    final name = c.audioInput.defaultInputName;
+    final message = name == null
+        ? 'Typeless 设为 Auto-detect 时会跟随系统默认输入。'
+        : '当前：$name。Typeless 设为 Auto-detect 时会跟随系统默认输入。';
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        horizontalPadding,
+        0,
+        horizontalPadding,
+        AppSpacing.sm,
+      ),
+      child: InlineBanner(
+        key: const ValueKey('workbench-default-input-notice'),
+        title: '系统默认输入不是 soundcore Work',
+        message: message,
+        color: AppColors.warning,
+        icon: Icons.info_outline_rounded,
+        onDetails: () => unawaited(c.fixDefaultInput()),
+        detailsLabel: '设为默认输入',
+      ),
+    );
+  }
+
+  /// One banner slot: the bridge cause wins, the input hint only fills it when
+  /// the bridge is healthy. Both call sites must agree.
+  static Widget? _headerNotice(RecorderController c, double horizontalPadding) {
+    if (_showBridgeNotice(c)) return _bridgeNotice(c, horizontalPadding);
+    if (_showInputNotice(c)) return _defaultInputNotice(c, horizontalPadding);
+    return null;
+  }
+
+  /// One [FilesBody] element for both layouts.
+  ///
+  /// The wide and narrow branches differ only around the body, never inside
+  /// it: its tab, queries, sort and multi-select must survive a resize across
+  /// the breakpoint.
+  Widget _filesBody(
+    RecorderController c, {
+    required EdgeInsets padding,
+    ValueChanged<RecordingReference>? onSelect,
+    RecordingReference? highlightReference,
+  }) {
+    return KeyedSubtree(
+      key: const ValueKey('files'),
+      child: FilesBody(
+        key: _filesBodyKey,
+        padding: padding,
+        headerNotice: _headerNotice(c, 0),
+        onSelect: onSelect,
+        highlightReference: highlightReference,
+      ),
+    );
+  }
+
   Widget _singleColumn(
     RecorderController c,
     String? subtitle,
@@ -174,17 +310,14 @@ class _HomeScreenState extends State<HomeScreen> {
           onScan: () => showScanDevicesSheet(context),
         ),
         Expanded(
-          child: FilesBody(
-            key: const ValueKey('files'),
+          child: _filesBody(
+            c,
             padding: EdgeInsets.fromLTRB(
               horizontalPadding,
               AppSpacing.sm,
               horizontalPadding,
               0,
             ),
-            headerNotice: _showBridgeNotice(c)
-                ? _bridgeNotice(c, 0)
-                : null,
           ),
         ),
       ],
@@ -196,66 +329,49 @@ class _HomeScreenState extends State<HomeScreen> {
       c,
       selected: _selectedReference,
     );
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          key: const ValueKey('workbench-list-pane'),
-          width: AppLayout.listWidth,
-          color: AppColors.bgList,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              WorkbenchHeader(
-                subtitle: subtitle,
-                horizontalPadding: AppSpacing.lg,
-                onScan: () => showScanDevicesSheet(context),
-              ),
-              Expanded(
-                child: FilesBody(
-                  key: const ValueKey('files'),
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.lg,
-                    AppSpacing.sm,
-                    AppSpacing.lg,
-                    0,
-                  ),
-                  headerNotice: _showBridgeNotice(c)
-                      ? _bridgeNotice(c, 0)
-                      : null,
-                  onSelect: _selectReference,
-                  // The detail pane's reference, so the list can mark the row
-                  // it is previewing (including the default newest recording).
-                  highlightReference: detailReference,
+    return WorkbenchSplit(
+      width: _listPaneWidth,
+      onWidthCommitted: (width) => unawaited(_persistListPaneWidth(width)),
+      listPane: Container(
+        key: const ValueKey('workbench-list-pane'),
+        color: AppColors.bgList,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            WorkbenchHeader(
+              subtitle: subtitle,
+              horizontalPadding: AppSpacing.lg,
+              onScan: () => showScanDevicesSheet(context),
+            ),
+            Expanded(
+              child: _filesBody(
+                c,
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.sm,
+                  AppSpacing.lg,
+                  0,
                 ),
+                onSelect: _selectReference,
+                // The detail pane's reference, so the list can mark the row
+                // it is previewing (including the default newest recording).
+                highlightReference: detailReference,
               ),
-            ],
-          ),
-        ),
-        Container(
-          key: const ValueKey('workbench-pane-divider'),
-          width: 1,
-          color: AppColors.border,
-        ),
-        Expanded(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              minWidth: AppLayout.detailMinWidth,
             ),
-            child: Container(
-              key: const ValueKey('workbench-detail-pane'),
-              color: AppColors.bg,
-              child: detailReference == null
-                  ? const _WorkbenchDetailEmpty()
-                  : RecordingDetailScreen(
-                      key: ValueKey('workbench-detail-${detailReference.key}'),
-                      reference: detailReference,
-                      embedded: true,
-                    ),
-            ),
-          ),
+          ],
         ),
-      ],
+      ),
+      detailPane: Container(
+        key: const ValueKey('workbench-detail-pane'),
+        color: AppColors.bg,
+        child: detailReference == null
+            ? const _WorkbenchDetailEmpty()
+            : RecordingDetailScreen(
+                key: ValueKey('workbench-detail-${detailReference.key}'),
+                reference: detailReference,
+                embedded: true,
+              ),
+      ),
     );
   }
 
@@ -267,23 +383,13 @@ class _HomeScreenState extends State<HomeScreen> {
     final state = recordingTakeState(view, unknown: c.deviceTakeMayBeOpen);
     final subtitle = _subtitle(c, state);
 
+    // The workbench decision follows the window, not this page's inner
+    // width: at 900 the 64 pt rail leaves 836 pt for the three panes.
+    final windowWidth = MediaQuery.sizeOf(context).width;
     return AppPageScaffold(
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          // The workbench decision follows the window, not this page's inner
-          // width: at 900 the 64 pt rail leaves 836 pt for the three panes
-          // (320 list + 1 divider + 515 detail).
-          final windowWidth = MediaQuery.sizeOf(context).width;
-          if (windowWidth >= AppBreakpoints.medium) {
-            return _threePane(c, subtitle);
-          }
-          // §4.4: 24 only for the wide window (>=1120), 16 for medium/narrow.
-          final horizontalPadding = constraints.maxWidth >= AppBreakpoints.wide
-              ? AppSpacing.xl
-              : AppSpacing.lg;
-          return _singleColumn(c, subtitle, horizontalPadding);
-        },
-      ),
+      child: windowWidth >= AppBreakpoints.medium
+          ? _threePane(c, subtitle)
+          : _singleColumn(c, subtitle, AppSpacing.lg),
     );
   }
 }

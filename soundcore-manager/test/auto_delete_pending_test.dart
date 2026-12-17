@@ -1,4 +1,4 @@
-// R9 gate: the automatic device-delete flush must be evidence-based,
+// Gate: the automatic device-delete flush must be evidence-based,
 // self-rescheduling and re-armed by every transition that can unblock a held
 // candidate.
 //
@@ -8,7 +8,7 @@
 // (`1B/0E`) / delete (`1A/10`) traffic is synthesised. No device, socket,
 // real port or long soak is involved.
 //
-// Each test encodes the *required* R9 behaviour. Against a controller that is
+// Each test encodes the *required* behaviour. Against a controller that is
 // still optimistic (flush succeeds after the write, no reschedule, no trigger
 // on reconnect/list-complete/idle), they fail on an assertion — never on a
 // missing API or a compile error.
@@ -17,6 +17,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/ble/realtime_stream.dart';
 import 'package:anker_recorder/protocol/commands.dart';
@@ -32,7 +33,7 @@ import 'support/app_test_root.dart';
 
 const String _successMessage = '已删除设备端录音（本次）';
 
-/// Explicit per-file root for exports and settings fallbacks (D13).
+/// Explicit per-file root for exports and settings fallbacks.
 late AppTestRoot _testRoot;
 
 void main() {
@@ -506,9 +507,9 @@ void main() {
     },
   );
 
-  // ── A5: rapid stop→start with a late manifest ─────────────────────────
+  // ── Rapid stop→start with a late manifest ─────────────────────────
   // A manual start used to drop every pending candidate before `01`, so a
-  // deletion the finished take had scheduled was silently skipped. A5 gives a
+  // deletion the finished take had scheduled was silently skipped. This gives a
   // proven-idle device one *bounded* pass over those candidates first. These
   // tests pin the two sides of that window: a manifest that arrives while the
   // drain is waiting is used (delete before `01`), and a manifest that misses
@@ -593,6 +594,46 @@ void main() {
       reason: 'confirmation must never write a second 1A/10',
     );
     expect(statuses, contains(_successMessage));
+  });
+
+  test('a pre-start drain probe failure retires the candidate and still lets '
+      'the new take start', () async {
+    final ble = _FakeBle();
+    var probeCalls = 0;
+    final c = _controller(
+      ble,
+      deleteFlushDelay: const Duration(milliseconds: 20),
+      preStartWait: const Duration(milliseconds: 500),
+      opusProbe: (path) async {
+        probeCalls++;
+        return OpusSampleVerdict.undecodable;
+      },
+    );
+    final id = _newFileId();
+
+    await _seedCandidate(c, ble, id, manifestKnown: false);
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    expect(c.pendingDeviceDeleteCount, 1);
+    expect(ble.deleteCount(id), 0);
+
+    ble.deviceFiles[id] = 3 * OfflineFileEntry.listUnitsPerFrame;
+    ble.writes.clear();
+    expect(await c.startRecord(), isTrue);
+    expect(ble.deleteFrames, isEmpty,
+        reason: 'a failed drain probe must never write 1A/10');
+
+    await _until(
+      () => c.deviceDeleteStatusForFileId(id)?.stage == DeviceDeleteStage.kept,
+      timeout: const Duration(seconds: 2),
+      reason: 'drain retired the candidate after the failed probe',
+    );
+    final status = c.deviceDeleteStatusForFileId(id)!;
+    expect(status.reason, DeviceDeleteReason.localIncomplete);
+    expect(status.localCopyConfirmed, isFalse);
+    expect(probeCalls, 1);
+    expect(ble.deleteFrames, isEmpty);
+    expect(c.pendingDeviceDeleteCount, 0);
+    expect(c.recording, isTrue, reason: 'the new take still started');
   });
 
   test('a manifest that misses the pre-start window retires the unwritten '
@@ -1169,7 +1210,7 @@ int _newFileId() {
 
 /// App start → live state → App stop → status 0 → inventory → `done`.
 ///
-/// The candidate only exists when every R1a precondition holds, so the take is
+/// The candidate only exists when every auto-delete precondition holds, so the take is
 /// seeded through the controller's documented seam instead of a socket.
 Future<void> _seedCandidate(
   RecorderController c,
@@ -1265,14 +1306,16 @@ RecorderController _controller(
     Duration(milliseconds: 20),
     Duration(milliseconds: 20),
   ],
-  // A5: bounded window a manual start gives the previous take's pending
+  // Bounded window a manual start gives the previous take's pending
   // auto-delete before `0x18/82 01` goes out. Short here so the retirement
   // tests stay fast; the production default is 1500 ms.
   Duration preStartWait = const Duration(milliseconds: 400),
+  Future<OpusSampleVerdict> Function(String path)? opusProbe,
 }) {
   final controller = RecorderController(
     loadPersistedState: false,
     ble: ble,
+    opusSampleProbe: opusProbe ?? _probeOk,
     deviceStartProbeTimeout: const Duration(milliseconds: 40),
     deviceDeleteFlushDelay: deleteFlushDelay,
     deviceDeleteRetryDelays: retryDelays,
@@ -1292,6 +1335,8 @@ RecorderController _controller(
   addTearDown(controller.dispose);
   return controller;
 }
+
+Future<OpusSampleVerdict> _probeOk(String path) async => OpusSampleVerdict.ok;
 
 OfflineFileEntry _entry(int fileId, {required int frames}) => OfflineFileEntry(
   fileId: fileId,

@@ -21,10 +21,10 @@
 //   这一条真实契约，不虚构一个不存在的置灰按钮。
 //
 // 本文件后半段补充：
-//   * A1/U4「重新检查服务」：failed/unavailable/stopped 可点、starting 禁用、
+//   * 「重新检查服务」：failed/unavailable/stopped 可点、starting 禁用、
 //     探测成功只回到 stopped（不自动开启、不写配置）、失败保留 detail 与置灰；
-//   * A5 保存失败：真实错误透出、旧配置/旧文件不被改写、修复后可重试；
-//   * U10 分片/超时校验：非法与越界阻止保存，合法边界原样落盘；
+//   * 保存失败：真实错误透出、旧配置/旧文件不被改写、修复后可重试；
+//   * 分片/超时校验：非法与越界阻止保存，合法边界原样落盘；
 //   * 旧配置 fromJson clamp 后仍可保存为合法值。
 //
 // 注意：保存链路是 AsrSettingsStore 的进程级静态 Future，晚注册的 listener
@@ -45,6 +45,7 @@ import 'package:anker_recorder/theme/app_theme.dart';
 import 'package:anker_recorder/theme/app_tokens.dart';
 import 'package:anker_recorder/ui/screens/settings_screen.dart';
 import 'package:anker_recorder/ui/widgets/widgets.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -52,6 +53,7 @@ import 'package:provider/provider.dart';
 
 import 'support/app_test_root.dart';
 import 'support/asr_fakes.dart';
+import 'support/settings_surface_isolation.dart';
 
 late AppTestRoot _root;
 late File _settingsFile;
@@ -83,6 +85,7 @@ void main() {
   });
 
   setUp(() async {
+    installSettingsSurfaceIsolation();
     // singleton 是本文件内的共享状态：每个用例都从「未启动、无配置」开始。
     await AsrService.instance.stop();
     // 上一个用例可能把一次保存留在已经结束的 FakeAsync zone 里（永不完成），
@@ -107,6 +110,8 @@ void main() {
       }
     }
   });
+
+  tearDown(clearSettingsSurfaceIsolation);
 
   testWidgets('未配置：开关置灰、提示填写地址、点击不产生配置', (tester) async {
     final c = await _pumpSettings(tester);
@@ -166,6 +171,28 @@ void main() {
       await tester.runAsync(() => _settingsFile.exists()),
       isFalse,
       reason: '置灰状态不得顺手写出 asr_settings.json',
+    );
+
+    // 未配置态下点「快速预设」只填表单——不写盘、不探测。
+    final preset = find.byKey(const ValueKey('settings-asr-preset-groq'));
+    await tester.ensureVisible(preset);
+    await tester.pump();
+    await tester.tap(preset);
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(_textField(_urlField)).controller!.text,
+      'https://api.groq.com/openai',
+      reason: '正控：点预设确实填了表单（否则下面两条负断言是空跑）',
+    );
+    expect(
+      await tester.runAsync(() => _settingsFile.exists()),
+      isFalse,
+      reason: '选预设不得写 asr_settings.json',
+    );
+    expect(
+      AsrService.instance.health.value,
+      AsrServiceHealth.unavailable,
+      reason: '选预设不得触发探测：未配置仍是 unavailable',
     );
     expect(tester.takeException(), isNull);
   });
@@ -631,6 +658,8 @@ void main() {
     expect(find.byKey(clearButton), findsOneWidget, reason: '取消后恢复可再次标记');
 
     // 标记后输入新 Key：保存走覆盖而不是清除，因此整块清除区域隐藏。
+    await tester.ensureVisible(find.byKey(clearButton));
+    await tester.pump();
     await tester.tap(find.byKey(clearButton));
     await tester.pump();
     expect(find.byKey(pending), findsOneWidget);
@@ -657,7 +686,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  // ── A1/U4：显式「重新检查服务」 ─────────────────────────────────────
+  // ── 显式「重新检查服务」 ─────────────────────────────────────
 
   testWidgets('stopped：重新检查可用；探测中（starting）禁用；成功解灰且不自动开启', (tester) async {
     // /health 延迟应答，给「starting 期间按钮禁用」一个确定、可观察的窗口。
@@ -798,6 +827,8 @@ void main() {
       () => AsrService.instance.health.value == AsrServiceHealth.failed,
       reason: '打开开关探测失败 → failed',
     );
+    // 条件轮询只看健康值；再 pump 一帧让副标题与「重新检查服务」按钮跟上。
+    await tester.pump();
     expect(AsrService.instance.health.value, AsrServiceHealth.failed);
     expect(c.asrEnabled, isFalse);
     expect(
@@ -893,6 +924,8 @@ void main() {
       () => AsrService.instance.health.value == AsrServiceHealth.unavailable,
       reason: '打开开关探测鉴权失败 → unavailable',
     );
+    // 条件轮询只看健康值；再 pump 一帧让副标题与「重新检查服务」按钮跟上。
+    await tester.pump();
     expect(
       AsrService.instance.health.value,
       AsrServiceHealth.unavailable,
@@ -970,7 +1003,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  // ── A5：保存失败可观察 ──────────────────────────────────────────────
+  // ── 保存失败可观察 ──────────────────────────────────────────────
 
   testWidgets('保存失败：显示真实错误、不回写新配置；修复后再次保存成功', (tester) async {
     const oldUrl = 'http://127.0.0.1:8390';
@@ -1081,7 +1114,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  // ── U10：数值校验 ──────────────────────────────────────────────────
+  // ── 数值校验 ──────────────────────────────────────────────────
 
   testWidgets('分片/超时非法或越界：提示并阻止保存；边界值原样保存', (tester) async {
     final server = (await tester.runAsync(FakeAsrServer.start))!;
@@ -1253,6 +1286,1008 @@ void main() {
     await _settleAndReanchorSaves(tester);
     expect(tester.takeException(), isNull);
   });
+
+  // ── API Key 显隐、未保存更改提示与字段圆角 ───────────────────────────
+
+  testWidgets('API Key 默认隐藏，显隐按钮切换 Tooltip 且不清空内容、不改清除标记', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () => _writeSettings(
+        const AsrSettings(
+          enabled: false,
+          baseUrl: 'http://127.0.0.1:8390',
+          apiKeyRef: AsrSettings.apiKeyRefKeychain,
+        ),
+      ),
+    );
+    await _pumpSettings(tester);
+
+    const visibility = ValueKey('settings-asr-api-key-visibility');
+    const hint = ValueKey('settings-asr-unsaved-hint');
+    const clearButton = ValueKey('settings-asr-clear-key');
+    const pending = ValueKey('settings-asr-clear-key-pending');
+
+    expect(
+      tester.widget<TextField>(_textField(_apiKeyField)).obscureText,
+      isTrue,
+      reason: 'API Key 默认遮挡',
+    );
+    expect(find.byKey(visibility), findsOneWidget);
+    expect(find.byTooltip('显示 API Key'), findsOneWidget);
+    expect(find.byKey(hint), findsNothing, reason: '初始未修改不显示未保存提示');
+    expect(find.byKey(clearButton), findsOneWidget);
+
+    final initialHeight = tester.getSize(find.byKey(_apiKeyField)).height;
+
+    // 只看显隐不是修改：内容、清除标记与未保存提示都保持原样。
+    await tester.ensureVisible(find.byKey(visibility));
+    await tester.pump();
+    await tester.tap(find.byKey(visibility));
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(_textField(_apiKeyField)).obscureText,
+      isFalse,
+    );
+    expect(find.byTooltip('隐藏 API Key'), findsOneWidget);
+    expect(find.byKey(hint), findsNothing);
+    expect(find.byKey(clearButton), findsOneWidget);
+    expect(find.byKey(pending), findsNothing);
+    expect(
+      tester.getSize(find.byKey(_apiKeyField)).height,
+      closeTo(initialHeight, 0.01),
+      reason: '显隐切换不改变字段高度',
+    );
+
+    await tester.tap(find.byKey(visibility));
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(_textField(_apiKeyField)).obscureText,
+      isTrue,
+    );
+    expect(find.byTooltip('显示 API Key'), findsOneWidget);
+    expect(find.byKey(hint), findsNothing);
+
+    // 输入内容后切换显隐：文本不会被清空。
+    await _enterAsr(tester, _apiKeyField, 'sk-secret-value');
+    expect(
+      tester.widget<TextField>(_textField(_apiKeyField)).controller!.text,
+      'sk-secret-value',
+    );
+    expect(find.byKey(hint), findsOneWidget, reason: '输入新 Key 属于未保存修改');
+    await tester.tap(find.byKey(visibility));
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(_textField(_apiKeyField)).controller!.text,
+      'sk-secret-value',
+      reason: '切换显隐不得清空输入',
+    );
+    expect(
+      tester.widget<TextField>(_textField(_apiKeyField)).obscureText,
+      isFalse,
+    );
+    await _enterAsr(tester, _apiKeyField, '');
+
+    // 待清除标记存在时切换显隐：标记不被撤销。
+    await tester.tap(find.byKey(clearButton));
+    await tester.pump();
+    expect(find.byKey(pending), findsOneWidget);
+    expect(find.byKey(hint), findsOneWidget, reason: '标记清除属于未保存修改');
+    await tester.tap(find.byKey(visibility));
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(_textField(_apiKeyField)).obscureText,
+      isTrue,
+    );
+    expect(find.byKey(pending), findsOneWidget);
+    expect(find.byKey(clearButton), findsNothing);
+    expect(
+      tester.widget<TextField>(_textField(_apiKeyField)).controller!.text,
+      isEmpty,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('未保存提示：初始无，改任一字段出现且非模态，改回原值消失', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () => _writeSettings(
+        const AsrSettings(
+          enabled: false,
+          baseUrl: 'http://127.0.0.1:8391',
+          apiKeyRef: AsrSettings.apiKeyRefKeychain,
+          model: 'baseline-model',
+          language: 'zh',
+          mode: AsrMode.batch,
+          chunkSeconds: 10,
+          timeoutMs: 5000,
+        ),
+      ),
+    );
+    await _pumpSettings(tester);
+
+    const hint = ValueKey('settings-asr-unsaved-hint');
+    Finder hintFinder() => find.byKey(hint);
+    void expectHint(bool visible, String reason) {
+      expect(hintFinder(), visible ? findsOneWidget : findsNothing, reason: reason);
+      expect(find.byType(AlertDialog), findsNothing, reason: '未保存提示不得弹模态框');
+    }
+    void expectHintCopy() {
+      expect(
+        find.descendant(
+          of: hintFinder(),
+          matching: find.textContaining('有未保存的更改'),
+        ),
+        findsOneWidget,
+      );
+    }
+
+    expectHint(false, '加载完成后未修改不显示');
+
+    // 服务地址
+    await _enterAsr(tester, _urlField, 'http://127.0.0.1:8392');
+    expectHint(true, '修改地址后出现');
+    expectHintCopy();
+    await _enterAsr(tester, _urlField, 'http://127.0.0.1:8391');
+    expectHint(false, '改回地址后消失');
+
+    // 模型
+    await _enterAsr(tester, const ValueKey('settings-asr-model'), 'other-model');
+    expectHint(true, '修改模型后出现');
+    await _enterAsr(tester, const ValueKey('settings-asr-model'), 'baseline-model');
+    expectHint(false, '改回模型后消失');
+
+    // 语言
+    await _enterAsr(tester, const ValueKey('settings-asr-language'), 'en');
+    expectHint(true, '修改语言后出现');
+    await _enterAsr(tester, const ValueKey('settings-asr-language'), 'zh');
+    expectHint(false, '改回语言后消失');
+
+    // 模式
+    final modeFinder = find.byKey(const ValueKey('settings-asr-mode'));
+    await tester.tap(
+      find.descendant(of: modeFinder, matching: find.text('自动')),
+    );
+    await tester.pump();
+    expectHint(true, '修改模式后出现');
+    await tester.tap(
+      find.descendant(of: modeFinder, matching: find.text('批量')),
+    );
+    await tester.pump();
+    expectHint(false, '改回模式后消失');
+
+    // 分块
+    await _enterAsr(tester, _chunkField, '12');
+    expectHint(true, '修改分块后出现');
+    await _enterAsr(tester, _chunkField, '10');
+    expectHint(false, '改回分块后消失');
+
+    // 超时
+    await _enterAsr(tester, _timeoutField, '6000');
+    expectHint(true, '修改超时后出现');
+    await _enterAsr(tester, _timeoutField, '5000');
+    expectHint(false, '改回超时后消失');
+
+    // 预设
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('settings-asr-preset-local')),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('settings-asr-preset-local')));
+    await tester.pump();
+    expectHint(true, '选择预设后出现');
+    await _enterAsr(tester, _urlField, 'http://127.0.0.1:8391');
+    await _enterAsr(tester, const ValueKey('settings-asr-model'), 'baseline-model');
+    await tester.tap(
+      find.descendant(of: modeFinder, matching: find.text('批量')),
+    );
+    await tester.pump();
+    expectHint(false, '手动恢复预设改动后消失');
+
+    // API Key 文本
+    await _enterAsr(tester, _apiKeyField, 'sk-new');
+    expectHint(true, '输入 API Key 后出现');
+    await _enterAsr(tester, _apiKeyField, '');
+    expectHint(false, '清空 API Key 输入后消失');
+
+    // 清除标记
+    const clearButton = ValueKey('settings-asr-clear-key');
+    const cancelClear = ValueKey('settings-asr-clear-key-cancel');
+    await tester.ensureVisible(find.byKey(clearButton));
+    await tester.pump();
+    await tester.tap(find.byKey(clearButton));
+    await tester.pump();
+    expectHint(true, '标记清除 API Key 后出现');
+    await tester.tap(find.byKey(cancelClear));
+    await tester.pump();
+    expectHint(false, '取消清除标记后消失');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('未保存提示：保存成功后消失，保存失败时保留', (tester) async {
+    final server = (await tester.runAsync(FakeAsrServer.start))!;
+    addTearDown(server.close);
+    const oldUrl = 'http://127.0.0.1:8391';
+    await tester.runAsync(
+      () => _writeSettings(
+        const AsrSettings(
+          enabled: false,
+          baseUrl: oldUrl,
+          mode: AsrMode.batch,
+          chunkSeconds: 9,
+          timeoutMs: 4000,
+        ),
+      ),
+    );
+    await _pumpSettings(tester);
+    const hint = ValueKey('settings-asr-unsaved-hint');
+    expect(find.byKey(hint), findsNothing);
+
+    try {
+      // 先制造保存失败：提示必须保留，字段保留用户输入。
+      await _enterAsr(tester, _urlField, server.baseUrl);
+      await tester.pump();
+      expect(find.byKey(hint), findsOneWidget);
+      final tmpPath = '${_settingsFile.path}.tmp';
+      await tester.runAsync(() => Directory(tmpPath).create(recursive: true));
+      addTearDown(() async {
+        final dir = Directory(tmpPath);
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+
+      await tester.ensureVisible(find.byKey(_saveButton));
+      await tester.tap(find.byKey(_saveButton));
+      await tester.pump();
+      await _settleAsync(
+        tester,
+        () => _snackTexts(tester).any((t) => t.contains('配置保存失败')),
+        reason: '保存失败提示出现',
+      );
+      await tester.pump();
+      expect(
+        find.byKey(hint),
+        findsOneWidget,
+        reason: '保存失败后未保存提示必须保留',
+      );
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        tester.widget<TextField>(_textField(_urlField)).controller!.text,
+        server.baseUrl,
+        reason: '保存失败保留用户输入',
+      );
+
+      // 移除故障后重试：保存成功，提示消失。
+      await tester.runAsync(() => Directory(tmpPath).delete(recursive: true));
+      await tester.tap(find.byKey(_saveButton));
+      await tester.pump();
+      await _settleAsync(
+        tester,
+        () =>
+            AsrService.instance.settings.baseUrl == server.baseUrl &&
+            find.text('已保存。').evaluate().isNotEmpty,
+        reason: '修复后保存成功',
+      );
+      await tester.pump();
+      expect(
+        find.byKey(hint),
+        findsNothing,
+        reason: '保存成功后未保存提示消失',
+      );
+      expect(tester.takeException(), isNull);
+    } finally {
+      await _settleAndReanchorSaves(tester);
+    }
+  });
+
+  testWidgets('所有 ASR 输入框边框圆角统一为 6 pt', (tester) async {
+    await _pumpSettings(tester);
+
+    for (final key in const [
+      _urlField,
+      _apiKeyField,
+      ValueKey('settings-asr-model'),
+      ValueKey('settings-asr-language'),
+      _chunkField,
+      _timeoutField,
+    ]) {
+      final field = tester.widget<TextField>(_textField(key));
+      final border = field.decoration?.border;
+      expect(border, isA<OutlineInputBorder>(), reason: '$key outline border');
+      expect(
+        (border as OutlineInputBorder).borderRadius,
+        AppRadius.controlBorder,
+        reason: '$key border radius must be AppRadius.controlBorder (6 pt)',
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  // ── 表单间距与保存指示器 ─────────────────────────────────────────────
+
+  testWidgets('API Key 与模型/语言之间留 12 pt', (tester) async {
+    await _pumpSettings(tester);
+
+    final apiKey = find.byKey(_apiKeyField);
+    final model = find.byKey(const ValueKey('settings-asr-model'));
+    expect(apiKey, findsOneWidget);
+    expect(model, findsOneWidget);
+    expect(
+      tester.getTopLeft(model).dy - tester.getBottomLeft(apiKey).dy,
+      closeTo(AppSpacing.md, 0.5),
+      reason: '两个输入行不能只隔 4 pt',
+    );
+    // 模型与语言仍然同一行、间隔 8 pt。
+    final language = find.byKey(const ValueKey('settings-asr-language'));
+    expect(
+      tester.getTopLeft(language).dy,
+      closeTo(tester.getTopLeft(model).dy, 0.5),
+    );
+    expect(
+      tester.getTopLeft(language).dx - tester.getTopRight(model).dx,
+      closeTo(AppSpacing.sm, 0.5),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('换行按钮组与「重新检查服务」提示都有明确间距', (tester) async {
+    await tester.runAsync(
+      () => _writeSettings(
+        const AsrSettings(
+          enabled: false,
+          baseUrl: 'http://127.0.0.1:8390',
+          mode: AsrMode.batch,
+        ),
+      ),
+    );
+    await _pumpSettings(tester);
+
+    // 预设按钮组换行时上下不粘连。
+    final preset = find.byKey(const ValueKey('settings-asr-preset-groq'));
+    expect(preset, findsOneWidget);
+    final presetWrap = tester.widget<Wrap>(
+      find.ancestor(of: preset, matching: find.byType(Wrap)).first,
+    );
+    expect(presetWrap.runSpacing, AppSpacing.sm);
+
+    // 底部动作组（发送测试音频 / 保存）同样声明换行间距。
+    final save = find.byKey(_saveButton);
+    expect(save, findsOneWidget);
+    final actionWrap = tester.widget<Wrap>(
+      find.ancestor(of: save, matching: find.byType(Wrap)).first,
+    );
+    expect(actionWrap.runSpacing, AppSpacing.sm);
+
+    // 「重新检查服务」与下面的解释文字至少留 4 pt。
+    final recheck = find.byKey(_recheckButton);
+    final hint = find.byKey(const ValueKey('settings-asr-recheck-hint'));
+    expect(recheck, findsOneWidget);
+    expect(hint, findsOneWidget);
+    expect(
+      tester.getTopLeft(hint).dy - tester.getBottomLeft(recheck).dy,
+      greaterThanOrEqualTo(AppSpacing.xs),
+      reason: '按钮与说明不能贴在一起',
+    );
+    expect(
+      tester.getTopLeft(hint).dy - tester.getBottomLeft(recheck).dy,
+      lessThanOrEqualTo(AppSpacing.sm),
+    );
+
+    // 诊断区「桥接日志」的两个动作也是换行按钮组，同样声明换行间距。
+    final bridgeCopy = find.byKey(
+      const ValueKey('settings-bridge-log-copy'),
+    );
+    expect(bridgeCopy, findsOneWidget);
+    final bridgeWrap = tester.widget<Wrap>(
+      find.ancestor(of: bridgeCopy, matching: find.byType(Wrap)).first,
+    );
+    expect(bridgeWrap.runSpacing, AppSpacing.sm);
+
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('保存中的指示器使用按钮前景色，而不是同色叠在同色上', (tester) async {
+    final c = _PendingSaveController();
+    await _pumpSettings(tester, controller: c);
+
+    final save = find.byKey(_saveButton);
+    await tester.ensureVisible(save);
+    await tester.pump();
+    await tester.tap(save);
+    await tester.pump();
+
+    expect(c.saveCalls, 1);
+    final spinnerFinder = find.descendant(
+      of: save,
+      matching: find.byType(CircularProgressIndicator),
+    );
+    expect(spinnerFinder, findsOneWidget);
+    final scheme = Theme.of(tester.element(save)).colorScheme;
+    expect(
+      tester.widget<CircularProgressIndicator>(spinnerFinder).color,
+      scheme.onPrimary,
+      reason: '青色填充按钮上的加载圈必须用高对比度前景色',
+    );
+    // 保存中按钮保持禁用，避免重复提交。
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('保存中的指示器在减弱动态效果时不再排帧', (tester) async {
+    final c = _PendingSaveController();
+    await _pumpSettings(tester, controller: c, disableAnimations: true);
+
+    final save = find.byKey(_saveButton);
+    await tester.ensureVisible(save);
+    await tester.pump();
+    await tester.tap(save);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(c.saveCalls, 1);
+    final spinner = find.descendant(
+      of: save,
+      matching: find.byType(CircularProgressIndicator),
+    );
+    expect(spinner, findsOneWidget);
+    expect(
+      tester.binding.hasScheduledFrame,
+      isFalse,
+      reason: '减弱动态效果时保存指示器不得持续驱动帧调度',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('保存中的指示器在正常动态效果下继续排帧', (tester) async {
+    final c = _PendingSaveController();
+    await _pumpSettings(tester, controller: c);
+
+    final save = find.byKey(_saveButton);
+    await tester.ensureVisible(save);
+    await tester.pump();
+    await tester.tap(save);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(c.saveCalls, 1);
+    final spinner = find.descendant(
+      of: save,
+      matching: find.byType(CircularProgressIndicator),
+    );
+    expect(spinner, findsOneWidget);
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('重新检查中的指示器在减弱动态效果时不再排帧', (tester) async {
+    final gate = Completer<void>();
+    final c = _AsrTestController(
+      settings: const AsrSettings(
+        enabled: false,
+        baseUrl: 'http://127.0.0.1:8390',
+        mode: AsrMode.batch,
+      ),
+      probeGate: gate,
+    );
+    await _pumpSettings(tester, controller: c, disableAnimations: true);
+
+    final recheck = find.byKey(_recheckButton);
+    expect(recheck, findsOneWidget);
+    await tester.ensureVisible(recheck);
+    await tester.pump();
+    await tester.tap(recheck);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(c.probeCalls, 1);
+    expect(find.text('正在检查…'), findsOneWidget);
+    final spinner = find.descendant(
+      of: recheck,
+      matching: find.byType(CircularProgressIndicator),
+    );
+    expect(spinner, findsOneWidget);
+    expect(
+      tester.binding.hasScheduledFrame,
+      isFalse,
+      reason: '减弱动态效果时重新检查指示器不得持续驱动帧调度',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('重新检查中的指示器在正常动态效果下继续排帧', (tester) async {
+    final gate = Completer<void>();
+    final c = _AsrTestController(
+      settings: const AsrSettings(
+        enabled: false,
+        baseUrl: 'http://127.0.0.1:8390',
+        mode: AsrMode.batch,
+      ),
+      probeGate: gate,
+    );
+    await _pumpSettings(tester, controller: c);
+
+    final recheck = find.byKey(_recheckButton);
+    expect(recheck, findsOneWidget);
+    await tester.ensureVisible(recheck);
+    await tester.pump();
+    await tester.tap(recheck);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(c.probeCalls, 1);
+    expect(find.text('正在检查…'), findsOneWidget);
+    final spinner = find.descendant(
+      of: recheck,
+      matching: find.byType(CircularProgressIndicator),
+    );
+    expect(spinner, findsOneWidget);
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('1.3x text scale stacks the ASR field pairs vertically', (
+    tester,
+  ) async {
+    final c = _AsrTestController(
+      settings: const AsrSettings(
+        enabled: false,
+        baseUrl: 'http://127.0.0.1:8390',
+        mode: AsrMode.batch,
+      ),
+    );
+    await _pumpSettings(
+      tester,
+      size: const Size(320, 740),
+      textScale: 1.3,
+      controller: c,
+    );
+    await _scrollToAsrForm(tester);
+
+    final model = find.byKey(const ValueKey('settings-asr-model'));
+    final language = find.byKey(const ValueKey('settings-asr-language'));
+    final chunk = find.byKey(_chunkField);
+    final timeout = find.byKey(_timeoutField);
+    expect(
+      tester.getTopLeft(language).dy,
+      greaterThan(tester.getTopLeft(model).dy),
+      reason: '恰好 1.3× 时模型与语言即应纵向堆叠',
+    );
+    expect(
+      tester.getTopLeft(timeout).dy,
+      greaterThan(tester.getTopLeft(chunk).dy),
+      reason: '恰好 1.3× 时分块与超时即应纵向堆叠',
+    );
+    final groupWidth = tester.getSize(find.byKey(_asrGroup)).width;
+    for (final field in [model, language, chunk, timeout]) {
+      expect(tester.getSize(field).width, closeTo(groupWidth, 0.5));
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    '320x740 at 2x stacks ASR field pairs and keeps every label untruncated',
+    (tester) async {
+      final c = _AsrTestController(
+        settings: const AsrSettings(
+          enabled: false,
+          baseUrl: 'http://127.0.0.1:8390',
+          mode: AsrMode.batch,
+        ),
+      );
+      await _pumpSettings(
+        tester,
+        size: const Size(320, 740),
+        textScale: 2,
+        controller: c,
+      );
+      await _scrollToAsrForm(tester);
+
+      for (final (key, label) in const [
+        (_urlField, '服务地址'),
+        (_apiKeyField, 'API Key'),
+        (ValueKey('settings-asr-model'), '模型'),
+        (ValueKey('settings-asr-language'), '语言'),
+        (_chunkField, '批量分块（秒）'),
+        (_timeoutField, '请求超时（毫秒）'),
+      ]) {
+        final labelFinder = find.descendant(
+          of: find.byKey(key),
+          matching: find.text(label),
+        );
+        expect(labelFinder, findsOneWidget, reason: '$label 标签必须存在');
+        final paragraph = tester.renderObject<RenderParagraph>(labelFinder);
+        expect(
+          _labelIsTruncated(paragraph),
+          isFalse,
+          reason: '$label 标签不得在 320 px / 2× 下被截断',
+        );
+      }
+
+      final groupWidth = tester.getSize(find.byKey(_asrGroup)).width;
+      final model = find.byKey(const ValueKey('settings-asr-model'));
+      final language = find.byKey(const ValueKey('settings-asr-language'));
+      final chunk = find.byKey(_chunkField);
+      final timeout = find.byKey(_timeoutField);
+      for (final field in [
+        find.byKey(_urlField),
+        find.byKey(_apiKeyField),
+        model,
+        language,
+        chunk,
+        timeout,
+      ]) {
+        expect(field, findsOneWidget);
+        expect(tester.getSize(field).width, closeTo(groupWidth, 0.5));
+      }
+      expect(
+        tester.getTopLeft(language).dy,
+        greaterThan(tester.getTopLeft(model).dy),
+        reason: '模型与语言在 2× 下必须纵向堆叠',
+      );
+      expect(
+        tester.getTopLeft(language).dy,
+        closeTo(tester.getBottomLeft(model).dy + AppSpacing.sm, 0.5),
+      );
+      expect(
+        tester.getTopLeft(language).dx,
+        closeTo(tester.getTopLeft(model).dx, 0.5),
+      );
+      expect(
+        tester.getTopLeft(timeout).dy,
+        greaterThan(tester.getTopLeft(chunk).dy),
+        reason: '分块与超时在 2× 下必须纵向堆叠',
+      );
+      expect(
+        tester.getTopLeft(timeout).dy,
+        closeTo(tester.getBottomLeft(chunk).dy + AppSpacing.sm, 0.5),
+      );
+      expect(
+        tester.getTopLeft(timeout).dx,
+        closeTo(tester.getTopLeft(chunk).dx, 0.5),
+      );
+
+      final save = find.byKey(_saveButton);
+      await tester.ensureVisible(save);
+      await tester.pump();
+      expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(c.saveCalls, 1);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(2),
+            ),
+            child: child!,
+          ),
+          home: const Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 40,
+                child: Text(
+                  '请求超时（毫秒）',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final negative = tester.renderObject<RenderParagraph>(
+        find.text('请求超时（毫秒）'),
+      );
+      expect(
+        _labelIsTruncated(negative),
+        isTrue,
+        reason: '负向对照：同一测量 helper 必须能识别被 40 pt 宽度截断的标签',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a long ASR test result scrolls inside a bounded 160 pt viewport',
+    (tester) async {
+      const longText =
+          '这是一次很长的测试音频转写结果，用来确认面板不会在第四行之后直接裁掉后续文字。\n'
+          '第二段继续补充：麦克风、实时转写与录音保留各自独立工作，服务不可达时录音不受影响。\n'
+          '第三段继续补充：如果结果很长，应当可以在面板内部滚动查看全部文字，而不是静默丢弃后半段。\n'
+          '最后一段：测试音频上传成功，返回文字完整可读。';
+      final c = _AsrTestController(
+        settings: const AsrSettings(
+          enabled: false,
+          baseUrl: 'http://127.0.0.1:8390',
+          mode: AsrMode.batch,
+        ),
+        testResult: const AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.success,
+          message: '测试音频转写成功',
+          text: longText,
+        ),
+      );
+      await _pumpSettings(
+        tester,
+        size: const Size(320, 740),
+        textScale: 2,
+        controller: c,
+      );
+      await _scrollToAsrForm(tester);
+
+      final testButton = find.byKey(const ValueKey('settings-asr-test'));
+      await tester.ensureVisible(testButton);
+      await tester.pump();
+      await tester.tap(testButton);
+      await tester.pump();
+      await tester.pump();
+      expect(c.testCalls, 1);
+
+      final panel = find.byKey(const ValueKey('settings-asr-test-result'));
+      expect(panel, findsOneWidget);
+      await tester.ensureVisible(panel);
+      await tester.pump();
+
+      final selectable = find.descendant(
+        of: panel,
+        matching: find.byType(SelectableText),
+      );
+      expect(selectable, findsOneWidget);
+      expect(tester.widget<SelectableText>(selectable).data, longText);
+      expect(
+        tester.widget<SelectableText>(selectable).maxLines,
+        isNull,
+        reason: '实测结果不得再用 maxLines: 4 裁掉后续文字',
+      );
+
+      final scroll = find.byKey(
+        const ValueKey('settings-asr-test-result-scroll'),
+      );
+      expect(scroll, findsOneWidget);
+      final viewportHeight = tester.getSize(scroll).height;
+      expect(viewportHeight, lessThanOrEqualTo(AppLayout.resultScrollMaxHeight + 0.5));
+      final explanation = find.text(
+        '只证明服务接受上传并返回了响应；流式模式仍需真实录音验证。',
+      );
+      expect(explanation, findsOneWidget);
+      final explanationHeight = tester.getSize(explanation).height;
+      final panelHeight = tester.getSize(panel).height;
+      expect(
+        panelHeight,
+        closeTo(viewportHeight + AppSpacing.xxs + explanationHeight, 0.5),
+        reason: '外层高度应为滚动视口 + 间距 + 固定说明文字，不能把说明文字挤进 160 pt 上限',
+      );
+      expect(
+        panelHeight,
+        lessThanOrEqualTo(
+          AppLayout.resultScrollMaxHeight +
+              AppSpacing.xxs +
+              explanationHeight +
+              0.5,
+        ),
+      );
+
+      final innerScroll = find.descendant(
+        of: scroll,
+        matching: find.byType(SingleChildScrollView),
+      );
+      expect(innerScroll, findsOneWidget);
+      final scrollable = find
+          .descendant(
+            of: innerScroll,
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final state = tester.state<ScrollableState>(scrollable);
+      expect(state.position.maxScrollExtent, greaterThan(0));
+      await tester.drag(innerScroll, const Offset(0, -400));
+      await tester.pump();
+      expect(state.position.pixels, greaterThan(0));
+      await tester.drag(innerScroll, const Offset(0, -4000));
+      await tester.pump();
+      expect(state.position.pixels, closeTo(state.position.maxScrollExtent, 0.5));
+      final textRect = tester.getRect(selectable);
+      final viewportRect = tester.getRect(scroll);
+      expect(textRect.bottom, lessThanOrEqualTo(viewportRect.bottom + 0.5));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('a short ASR test result does not stretch to 160 pt', (
+    tester,
+  ) async {
+    final c = _AsrTestController(
+      settings: const AsrSettings(
+        enabled: false,
+        baseUrl: 'http://127.0.0.1:8390',
+        mode: AsrMode.batch,
+      ),
+      testResult: const AsrTranscriptionTestResult(
+        kind: AsrTranscriptionTestKind.success,
+        message: '测试音频转写成功',
+        text: '短文本转写成功。',
+      ),
+    );
+    await _pumpSettings(
+      tester,
+      size: const Size(320, 740),
+      textScale: 2,
+      controller: c,
+    );
+    await _scrollToAsrForm(tester);
+
+    final testButton = find.byKey(const ValueKey('settings-asr-test'));
+    await tester.ensureVisible(testButton);
+    await tester.pump();
+    await tester.tap(testButton);
+    await tester.pump();
+    await tester.pump();
+
+    final panel = find.byKey(const ValueKey('settings-asr-test-result'));
+    expect(panel, findsOneWidget);
+    await tester.ensureVisible(panel);
+    await tester.pump();
+    final selectable = find.descendant(
+      of: panel,
+      matching: find.byType(SelectableText),
+    );
+    expect(selectable, findsOneWidget);
+    expect(tester.widget<SelectableText>(selectable).maxLines, isNull);
+    final scroll = find.byKey(
+      const ValueKey('settings-asr-test-result-scroll'),
+    );
+    expect(scroll, findsOneWidget);
+    final viewportHeight = tester.getSize(scroll).height;
+    expect(
+      viewportHeight,
+      lessThan(AppLayout.resultScrollMaxHeight - 0.5),
+      reason: '短结果不应被强行撑到 160 pt',
+    );
+    final explanation = find.text(
+      '只证明服务接受上传并返回了响应；流式模式仍需真实录音验证。',
+    );
+    final explanationHeight = tester.getSize(explanation).height;
+    expect(
+      tester.getSize(panel).height,
+      closeTo(viewportHeight + AppSpacing.xxs + explanationHeight, 0.5),
+    );
+    final scrollable = find
+        .descendant(
+          of: scroll,
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    expect(
+      tester.state<ScrollableState>(scrollable).position.maxScrollExtent,
+      0,
+    );
+    expect(tester.takeException(), isNull);
+  });
+}
+
+/// 保存调用一直挂起，用来观察「保存中」的按钮与指示器；不写盘、不碰 Keychain。
+class _PendingSaveController extends RecorderController {
+  _PendingSaveController() : super(loadPersistedState: false);
+
+  final Completer<AsrSettingsApplyResult> gate =
+      Completer<AsrSettingsApplyResult>();
+  int saveCalls = 0;
+
+  @override
+  Future<AsrSettings> loadAsrSettings() async => const AsrSettings();
+
+  @override
+  Future<AsrSettingsApplyResult> saveAsrSettings(
+    AsrSettings settings, {
+    String? apiKey,
+    bool clearKey = false,
+  }) {
+    saveCalls++;
+    return gate.future;
+  }
+}
+
+/// 可配置的假控制器：直接返回本地 ASR 配置，并按需挂起探测/实测调用。
+class _AsrTestController extends RecorderController {
+  _AsrTestController({
+    this.settings = const AsrSettings(),
+    this.testResult,
+    this.probeGate,
+  }) : super(loadPersistedState: false);
+
+  final AsrSettings settings;
+  final AsrTranscriptionTestResult? testResult;
+  final Completer<void>? probeGate;
+  int saveCalls = 0;
+  int probeCalls = 0;
+  int testCalls = 0;
+
+  @override
+  Future<AsrSettings> loadAsrSettings() async => settings;
+
+  @override
+  Future<AsrSettingsApplyResult> saveAsrSettings(
+    AsrSettings settings, {
+    String? apiKey,
+    bool clearKey = false,
+  }) async {
+    saveCalls++;
+    return AsrSettingsApplyResult(
+      ok: true,
+      message: 'ASR 配置已保存',
+      settings: settings,
+    );
+  }
+
+  @override
+  Future<void> probeAsrEnvironment() async {
+    probeCalls++;
+    final gate = probeGate;
+    if (gate != null) await gate.future;
+  }
+
+  @override
+  Future<AsrTranscriptionTestResult> testAsrTranscription({
+    required String baseUrl,
+    required String model,
+    required String language,
+    required int timeoutMs,
+    String? apiKey,
+  }) async {
+    testCalls++;
+    return testResult ??
+        const AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.invalidUrl,
+          message: '未配置测试结果',
+        );
+  }
+}
+
+/// Scrolls the settings list until the lazily-built ASR group is mounted and
+/// its form has finished loading.
+Future<void> _scrollToAsrForm(WidgetTester tester) async {
+  await tester.scrollUntilVisible(
+    find.byKey(_asrGroup),
+    400,
+    scrollable: find.byType(Scrollable).first,
+    maxScrolls: 80,
+  );
+  await tester.pump();
+  await _settleAsync(
+    tester,
+    () =>
+        find.text('正在读取服务配置…').evaluate().isEmpty &&
+        find.byKey(_timeoutField).evaluate().isNotEmpty,
+    reason: 'ASR 表单加载完成',
+  );
+  await tester.pump();
+}
+
+bool _labelIsTruncated(RenderParagraph paragraph) {
+  final intrinsic = TextPainter(
+    text: paragraph.text,
+    textDirection: paragraph.textDirection,
+    textScaler: paragraph.textScaler,
+  )..layout();
+  final fullWidth = intrinsic.width;
+  intrinsic.dispose();
+  final wrapped = TextPainter(
+    text: paragraph.text,
+    textDirection: paragraph.textDirection,
+    textScaler: paragraph.textScaler,
+  )..layout(maxWidth: paragraph.size.width);
+  final lines = wrapped.computeLineMetrics();
+  wrapped.dispose();
+  return paragraph.didExceedMaxLines ||
+      paragraph.size.width < fullWidth - 0.5 ||
+      lines.length > 1;
 }
 
 // ── 脚手架 ──────────────────────────────────────────────────────────────
@@ -1295,10 +2330,12 @@ List<String> _snackTexts(WidgetTester tester) => tester
 
 Future<RecorderController> _pumpSettings(
   WidgetTester tester, {
-  Size size = const Size(720, 1800),
+  Size size = const Size(720, 3200),
   double textScale = 1,
+  bool disableAnimations = false,
+  RecorderController? controller,
 }) async {
-  final c = RecorderController(loadPersistedState: false);
+  final c = controller ?? RecorderController(loadPersistedState: false);
   addTearDown(c.dispose);
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -1310,8 +2347,10 @@ Future<RecorderController> _pumpSettings(
       child: MaterialApp(
         theme: AppTheme.light,
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context)
-              .copyWith(textScaler: TextScaler.linear(textScale)),
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(textScale),
+            disableAnimations: disableAnimations,
+          ),
           child: child!,
         ),
         // 每次挂载都用新 key：同一用例内二次进入设置页必须重新 _load()。
@@ -1432,6 +2471,9 @@ class _SlowAsrServer {
           : '{"status":"ok"}';
       request.response.statusCode = 200;
       request.response.headers.contentType = ContentType.json;
+      // Same reason as FakeAsrServer._respondJson: a keep-alive response
+      // leaves the client's 15 s idle-connection timer pending under FakeAsync.
+      request.response.persistentConnection = false;
       request.response.write(body);
       await request.response.close();
     } catch (_) {

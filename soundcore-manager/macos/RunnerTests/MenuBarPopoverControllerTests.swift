@@ -1,4 +1,5 @@
 import Cocoa
+import SwiftUI
 import XCTest
 @testable import Soundcore_Manager
 
@@ -214,28 +215,68 @@ final class MenuBarPopoverControllerTests: XCTestCase {
 
   // MARK: - 0.2 s reopen suppression
 
+  /// The window is measured on the monotonic uptime clock, so a wall-clock
+  /// jump can neither shorten nor extend it. `lastCloseUptime` and the
+  /// injected form are the deterministic seam the tests drive.
   func testReopenSuppressionIsStrictlyShorterThanPointTwoSeconds() throws {
     XCTAssertFalse(controller.closedRecently)
 
     controller.popoverDidClose(
       Notification(name: NSPopover.didCloseNotification, object: nil)
     )
-    let closedAt = try XCTUnwrap(controller.lastCloseAt)
+    let closedAt = try XCTUnwrap(controller.lastCloseUptime)
 
-    XCTAssertTrue(controller.closedRecently(at: closedAt))
     XCTAssertTrue(
-      controller.closedRecently(at: closedAt.addingTimeInterval(0.199))
+      controller.closedRecently,
+      "a close that just happened must suppress the next open"
     )
+    XCTAssertTrue(controller.closedRecently(atUptime: closedAt))
+    XCTAssertTrue(controller.closedRecently(atUptime: closedAt + 0.199))
     XCTAssertFalse(
-      controller.closedRecently(at: closedAt.addingTimeInterval(0.2))
+      controller.closedRecently(atUptime: closedAt + 0.2),
+      "0.2 s after the close is already outside the window"
     )
-    XCTAssertFalse(
-      controller.closedRecently(at: closedAt.addingTimeInterval(0.201))
+    XCTAssertFalse(controller.closedRecently(atUptime: closedAt + 0.201))
+
+    // One Double step below the threshold is still inside, one step above is
+    // outside: the comparison stays strict at the exact boundary.
+    let threshold = closedAt + MenuBarPopoverController.reopenSuppressionInterval
+    XCTAssertTrue(controller.closedRecently(atUptime: threshold.nextDown))
+    XCTAssertFalse(controller.closedRecently(atUptime: threshold.nextUp))
+  }
+
+  func testReopenSuppressionTracksTheMonotonicClockNotTheWallClock() throws {
+    let before = ProcessInfo.processInfo.systemUptime
+    controller.popoverDidClose(
+      Notification(name: NSPopover.didCloseNotification, object: nil)
     )
+    let after = ProcessInfo.processInfo.systemUptime
+    let closedAt = try XCTUnwrap(controller.lastCloseUptime)
+
+    // A wall-clock timestamp is an epoch-sized number and would fall outside
+    // any plausible uptime window.
+    XCTAssertGreaterThanOrEqual(closedAt, before)
+    XCTAssertLessThanOrEqual(closedAt, after)
+
+    // The suppression follows the recorded uptime only: a far-future instant
+    // is outside the window, and no wall-clock value is consulted.
+    XCTAssertFalse(controller.closedRecently(atUptime: closedAt + 3600))
   }
 
   // MARK: - Context updates (phase 3B)
 
+  private func alert(_ index: Int) -> MenuBarAlertPresentation {
+    MenuBarAlertPresentation(
+      id: UUID(),
+      timeText: String(format: "10:%02d", index),
+      title: "提醒 \(index)",
+      body: "第 \(index) 条提醒"
+    )
+  }
+
+  /// A closed controller stages the context; the open flush re-measures it.
+  /// The panel is 266 pt with one transport row, plus a single-line error
+  /// banner that measures 24 pt on the live view.
   func testContextUpdateKeepsThePopoverInsideTheHeightBudget() {
     let devices = (0..<8).map {
       MenuBarPopoverDevice(
@@ -251,18 +292,32 @@ final class MenuBarPopoverControllerTests: XCTestCase {
       devices: devices
     )
     controller.update(context: context)
-    // `update(context:)` re-measures on the next layout pass.
+    controller.flushPendingContextForTesting()
+    // The deferred measurement runs after SwiftUI applies the new model.
     _ = spinRunLoop(until: { false }, timeout: 0.1)
 
     XCTAssertEqual(controller.popover.contentSize.width, 300)
-    XCTAssertGreaterThanOrEqual(controller.popover.contentSize.height, 120)
-    XCTAssertLessThanOrEqual(controller.popover.contentSize.height, 360)
+    XCTAssertEqual(
+      controller.popover.contentSize.height,
+      290,
+      accuracy: 0.5,
+      "one transport row (266 pt) plus a single-line error block (24 pt)"
+    )
+    XCTAssertGreaterThanOrEqual(
+      controller.popover.contentSize.height,
+      MenuBarPopoverMetrics.minHeight
+    )
+    XCTAssertLessThanOrEqual(
+      controller.popover.contentSize.height,
+      MenuBarPopoverMetrics.maxHeight
+    )
   }
 
-  /// The live hosting view owns the row budget: one transport row plus the two
-  /// fixed footer rows is 174 pt, two transport rows are 204 pt. Measuring the
-  /// view (instead of only recomputing the constants) catches a row that
-  /// wraps, gains padding or loses its fixed frame.
+  /// The live hosting view owns the row budget: one transport row plus the
+  /// permanent sound-field/default-input rows and two footer rows is 266 pt;
+  /// two transport rows are 302 pt. Measuring the view (instead of only
+  /// recomputing the constants) catches a row that wraps, gains padding or
+  /// loses its fixed frame.
   func testEachTransportRowAddsExactlyTheRowHeight() {
     let oneRow = MenuBarPopoverContext(
       connected: true,
@@ -281,30 +336,32 @@ final class MenuBarPopoverControllerTests: XCTestCase {
     )
 
     controller.update(context: oneRow)
+    controller.flushPendingContextForTesting()
     _ = spinRunLoop(until: { false }, timeout: 0.1)
     XCTAssertEqual(controller.popover.contentSize.width, 300)
     let oneRowHeight = controller.popover.contentSize.height
 
     controller.update(context: twoRows)
+    controller.flushPendingContextForTesting()
     _ = spinRunLoop(until: { false }, timeout: 0.1)
     XCTAssertEqual(controller.popover.contentSize.width, 300)
     let twoRowHeight = controller.popover.contentSize.height
 
     XCTAssertEqual(
       oneRowHeight,
-      174,
+      266,
       accuracy: 0.5,
-      "idle panel must use the 174 pt header + row + rule budget"
+      "idle panel must use the 266 pt header + rows + rule budget"
     )
     XCTAssertEqual(
       twoRowHeight,
-      204,
+      302,
       accuracy: 0.5,
-      "recording panel must add exactly one 30 pt row"
+      "recording panel must add exactly one 34 pt row plus the 2 pt gap"
     )
     XCTAssertEqual(
       twoRowHeight - oneRowHeight,
-      MenuBarPopoverMetrics.rowHeight,
+      MenuBarPopoverMetrics.rowHeight + MenuBarPopoverMetrics.rowGap,
       accuracy: 0.5
     )
     for height in [oneRowHeight, twoRowHeight] {
@@ -313,12 +370,161 @@ final class MenuBarPopoverControllerTests: XCTestCase {
     }
   }
 
+  /// While the popover is closed, updates are staged instead of written to
+  /// SwiftUI: the newest value wins, an identical value clears the stage, and
+  /// opening flushes exactly the latest context (A → B → A must leave A).
+  func testClosedUpdatesAreStagedAndTheOpenFlushUsesTheLatestContext() {
+    XCTAssertFalse(controller.isShown)
+    let a = MenuBarPopoverContext(connected: true, stateLabel: "已连接")
+    let b = MenuBarPopoverContext(
+      connected: true,
+      recording: true,
+      stateLabel: "录音中"
+    )
+
+    controller.update(context: a)
+    XCTAssertEqual(controller.pendingContextForTesting, a)
+    XCTAssertEqual(
+      controller.contextForTesting,
+      .preSnapshot,
+      "a closed popover must not repaint"
+    )
+    let closedHeight = controller.popover.contentSize.height
+
+    controller.update(context: b)
+    XCTAssertEqual(
+      controller.pendingContextForTesting,
+      b,
+      "the newest value overwrites the staged one"
+    )
+    XCTAssertEqual(
+      controller.popover.contentSize.height,
+      closedHeight,
+      "a staged update must not re-measure before the popover opens"
+    )
+
+    controller.update(context: a)
+    XCTAssertEqual(
+      controller.pendingContextForTesting,
+      a,
+      "A → B → A must leave A, not B"
+    )
+
+    controller.update(context: .preSnapshot)
+    XCTAssertNil(
+      controller.pendingContextForTesting,
+      "a staged value equal to the applied one clears the stage"
+    )
+
+    controller.update(context: b)
+    controller.flushPendingContextForTesting()
+    XCTAssertEqual(controller.contextForTesting, b)
+    XCTAssertNil(
+      controller.pendingContextForTesting,
+      "the flush must consume the staged context"
+    )
+  }
+
+  /// `popoverWillShow` flushes the staged context before the first frame and
+  /// calls the `onWillShow` hook exactly once; that hook is where the alerts
+  /// are marked read. `popoverDidShow` must not fire it again.
+  func testPopoverWillShowFlushesAndInvokesTheWillShowHook() {
+    var hookCalls = 0
+    controller.onWillShow = { hookCalls += 1 }
+    let context = MenuBarPopoverContext(connected: true, stateLabel: "已连接")
+    controller.update(context: context)
+    XCTAssertEqual(controller.contextForTesting, .preSnapshot)
+
+    controller.popoverWillShow(
+      Notification(name: NSPopover.willShowNotification, object: nil)
+    )
+    XCTAssertEqual(
+      controller.contextForTesting,
+      context,
+      "the show path flushes the staged value"
+    )
+    XCTAssertNil(controller.pendingContextForTesting)
+    XCTAssertEqual(hookCalls, 1)
+
+    controller.popoverDidShow(
+      Notification(name: NSPopover.didShowNotification, object: nil)
+    )
+    XCTAssertEqual(
+      hookCalls,
+      1,
+      "didShow must not fire the will-show hook again"
+    )
+  }
+
+  /// The alert section is measured by the live view: one alert is 324 pt, two
+  /// alerts exceed the ceiling and the popover stops at 360 pt.
+  func testRecentAlertsGrowThePanelAndClampAtTheCeiling() {
+    let base = MenuBarPopoverContext(connected: true, stateLabel: "已连接")
+    let oneAlert = MenuBarPopoverContext(
+      connected: true,
+      stateLabel: "已连接",
+      recentAlerts: [alert(1)]
+    )
+    let twoAlerts = MenuBarPopoverContext(
+      connected: true,
+      stateLabel: "已连接",
+      recentAlerts: [alert(1), alert(2)]
+    )
+
+    controller.update(context: base)
+    controller.flushPendingContextForTesting()
+    _ = spinRunLoop(until: { false }, timeout: 0.1)
+    let baseHeight = controller.popover.contentSize.height
+    XCTAssertEqual(baseHeight, 266, accuracy: 0.5)
+
+    controller.update(context: oneAlert)
+    controller.flushPendingContextForTesting()
+    _ = spinRunLoop(until: { false }, timeout: 0.1)
+    XCTAssertEqual(
+      controller.popover.contentSize.height,
+      324,
+      accuracy: 0.5,
+      "one alert adds an 18 pt caption strip plus a 40 pt row"
+    )
+
+    controller.update(context: twoAlerts)
+    controller.flushPendingContextForTesting()
+    _ = spinRunLoop(until: { false }, timeout: 0.1)
+    XCTAssertEqual(
+      controller.popover.contentSize.height,
+      MenuBarPopoverMetrics.maxHeight,
+      accuracy: 0.5,
+      "a second alert pushes the panel into the 360 pt ceiling"
+    )
+  }
+
   // MARK: - "更多…" row anchor
 
-  func testFooterMenuAnchorsToTheProvidedViewWithoutClosing() {
+  /// Hosts the production `MenuBarMenuAnchorView` representable and returns
+  /// the AppKit anchor it publishes. The footer row backs itself with this
+  /// representable, so the test measures the real view rather than a synthetic
+  /// `NSView` whose coordinate system need not match.
+  private func makeFooterMenuAnchor(
+    size: NSSize = NSSize(width: 88, height: 18)
+  ) throws -> (host: NSHostingView<MenuBarMenuAnchorView>, view: NSView) {
+    let anchor = MenuBarMenuAnchor()
+    let host = NSHostingView(rootView: MenuBarMenuAnchorView(anchor: anchor))
+    host.frame = NSRect(origin: .zero, size: size)
+    host.layoutSubtreeIfNeeded()
+    let view = try XCTUnwrap(
+      anchor.view,
+      "the footer representable must publish its backing AppKit view"
+    )
+    addTeardownBlock {
+      host.removeFromSuperview()
+    }
+    return (host, view)
+  }
+
+  func testFooterMenuAnchorsToTheProvidedViewWithoutClosing() throws {
     // The menu-anchor assertions do not require a shown popover. When the
     // window server refuses to show one (headless runs), fall back to the
-    // DEBUG-only opening seam; the popover stays closed in that case and
+    // Debug-build-only opening seam; the popover stays closed in that case and
     // `wasShown` keeps the "does not close" assertion meaningful.
     if !showPopover() {
       controller.allowsHeadlessMenuForTesting = true
@@ -326,7 +532,17 @@ final class MenuBarPopoverControllerTests: XCTestCase {
     defer { controller.allowsHeadlessMenuForTesting = false }
     let wasShown = controller.isShown
 
-    let anchor = NSView(frame: NSRect(x: 0, y: 0, width: 88, height: 18))
+    let (_, anchor) = try makeFooterMenuAnchor()
+    // The anchor must use the same top-left coordinate system as the SwiftUI
+    // row above it. In AppKit's default bottom-left system the pop-up point
+    // would land above the row and the menu would cover the footer.
+    XCTAssertTrue(
+      anchor.isFlipped,
+      "the menu anchor must use top-left origin coordinates"
+    )
+    XCTAssertEqual(anchor.bounds.minY, 0)
+    XCTAssertEqual(anchor.bounds.height, 18, accuracy: 0.5)
+
     let menu = NSMenu(title: "更多…")
     menu.addItem(NSMenuItem(title: "退出", action: nil, keyEquivalent: "q"))
 
@@ -341,10 +557,27 @@ final class MenuBarPopoverControllerTests: XCTestCase {
 
     XCTAssertTrue(presentedMenu === menu)
     XCTAssertTrue(presentedView === anchor)
-    XCTAssertEqual(presentedPoint?.x, anchor.bounds.minX)
+    let point = try XCTUnwrap(presentedPoint)
+    XCTAssertEqual(point.x, anchor.bounds.minX)
     XCTAssertEqual(
-      presentedPoint?.y,
+      point.y,
       anchor.bounds.maxY + MenuBarPopoverMetrics.menuAnchorGap
+    )
+    // In the flipped coordinate space `maxY` is the button's bottom edge, so
+    // the menu opens `menuAnchorGap` below it instead of on top of it.
+    XCTAssertEqual(
+      point.y - anchor.bounds.maxY,
+      MenuBarPopoverMetrics.menuAnchorGap,
+      accuracy: 0.5
+    )
+    XCTAssertGreaterThan(
+      point.y,
+      anchor.bounds.maxY,
+      "the pop-up point must sit below the row's bottom edge"
+    )
+    XCTAssertFalse(
+      anchor.bounds.contains(point),
+      "the pop-up point must stay outside the row so the menu cannot cover it"
     )
     XCTAssertEqual(
       controller.isShown,
@@ -415,7 +648,7 @@ final class MenuBarPopoverControllerTests: XCTestCase {
   }
 }
 
-/// B1: the "更多…" footer menu is a compact presentation of the frozen legacy
+/// The "更多…" footer menu is a compact presentation of the frozen legacy
 /// menu. These tests drive the real `NSMenu` through the Debug-only seam and
 /// assert that `render()` is the only visibility writer: duplicates stay
 /// hidden while the menu tracks, and closing it recomputes the full menu from
@@ -667,7 +900,7 @@ final class MenuBarLegacyMenuPresentationTests: XCTestCase {
       before,
       "the restored menu must follow the latest snapshot, not the pre-open one"
     )
-    // Re-applying the same snapshot must not change the restored menu (A2).
+    // Re-applying the same snapshot must not change the restored menu.
     controller.applySnapshotForTesting(snapshot())
     assertFullMenuAfterDisconnect(menu)
   }
@@ -784,10 +1017,10 @@ final class MenuBarLegacyMenuPresentationTests: XCTestCase {
     XCTAssertEqual(menu.items.map(\.isHidden), before)
   }
 
-  // MARK: - B8 legacy connection entries
+  // MARK: - Legacy connection entries
 
-  /// B8 deleted the popover's unreachable 断开/绑定/解绑/声场 commands. The
-  /// legacy menu must still own them: the rows keep their selectors and stay
+  /// The popover no longer owns the unreachable 断开/绑定/解绑/声场 commands.
+  /// The legacy menu must still own them: the rows keep their selectors and stay
   /// wired to the menu bar controller.
   func testLegacyDisconnectBindAndUnbindKeepTheirSelectors() throws {
     let menu = try XCTUnwrap(controller.legacyMenuForTesting)
@@ -862,33 +1095,281 @@ final class MenuBarLegacyMenuPresentationTests: XCTestCase {
     XCTAssertTrue(unbind.isHidden)
   }
 
-  /// 声场模式 is legacy-menu only after B8. The menu keeps the three frozen
+  /// 声场模式 is legacy-menu only. The menu keeps the four frozen
   /// modes, exactly one checkmark, and ignores ids the controller does not
-  /// know.
-  func testLegacyAudioProfileMenuKeepsTheThreeModesAndOneCheckmark() throws {
+  /// know. The menu entries are the same four options the popover chips
+  /// render, in the same order.
+  func testLegacyAudioProfileMenuKeepsTheFourModesAndOneCheckmark() throws {
     let menu = try XCTUnwrap(controller.legacyMenuForTesting)
     let profile = menu.items[17]
     XCTAssertEqual(profile.title, "声场模式")
     let submenu = try XCTUnwrap(profile.submenu)
-    XCTAssertEqual(submenu.items.map(\.title), ["远端", "衣领", "贴嘴"])
+    XCTAssertEqual(submenu.items.map(\.title), ["远端", "衣领", "贴嘴", "原声"])
     XCTAssertEqual(
       submenu.items.compactMap { $0.representedObject as? String },
-      ["far", "shirt", "close"]
+      ["far", "shirt", "close", "off"]
+    )
+    XCTAssertEqual(
+      submenu.items.map(\.title),
+      MenuBarProfileOptions.all.map(\.title),
+      "the legacy menu and the popover chips share one option list"
+    )
+    XCTAssertEqual(
+      submenu.items.compactMap { $0.representedObject as? String },
+      MenuBarProfileOptions.all.map(\.id)
     )
     XCTAssertEqual(
       submenu.items.map(\.state),
-      [.off, .on, .off],
+      [.off, .on, .off, .off],
       "the initial currentProfile is 衣领"
     )
 
     // A snapshot profile moves the single checkmark.
     controller.applySnapshotForTesting(snapshot(audioProfile: "far"))
-    XCTAssertEqual(submenu.items.map(\.state), [.on, .off, .off])
+    XCTAssertEqual(submenu.items.map(\.state), [.on, .off, .off, .off])
+
+    // The bypass mode follows the same single-checkmark rule.
+    controller.applySnapshotForTesting(snapshot(audioProfile: "off"))
+    XCTAssertEqual(submenu.items.map(\.state), [.off, .off, .off, .on])
 
     // Unknown and empty ids must not clear the existing checkmark.
     controller.applySnapshotForTesting(snapshot(audioProfile: "bogus"))
-    XCTAssertEqual(submenu.items.map(\.state), [.on, .off, .off])
+    XCTAssertEqual(submenu.items.map(\.state), [.off, .off, .off, .on])
     controller.applySnapshotForTesting(snapshot(audioProfile: ""))
-    XCTAssertEqual(submenu.items.map(\.state), [.on, .off, .off])
+    XCTAssertEqual(submenu.items.map(\.state), [.off, .off, .off, .on])
+  }
+
+  /// The one-tap sound-field action reuses the legacy command path: the
+  /// checkmark moves exactly as it does from the menu, and an unknown id keeps
+  /// the current selection instead of clearing it.
+  func testPopoverActionSetAudioProfileMovesTheLegacyCheckmark() throws {
+    let menu = try XCTUnwrap(controller.legacyMenuForTesting)
+    let submenu = try XCTUnwrap(menu.items[17].submenu)
+    XCTAssertEqual(submenu.items.map(\.state), [.off, .on, .off, .off])
+
+    controller.handlePopoverActionForTesting(.setAudioProfile("off"))
+    XCTAssertEqual(submenu.items.map(\.state), [.off, .off, .off, .on])
+
+    controller.handlePopoverActionForTesting(.setAudioProfile("far"))
+    XCTAssertEqual(submenu.items.map(\.state), [.on, .off, .off, .off])
+
+    controller.handlePopoverActionForTesting(.setAudioProfile("bogus"))
+    XCTAssertEqual(
+      submenu.items.map(\.state),
+      [.on, .off, .off, .off],
+      "an unknown chip id must not clear the checkmark"
+    )
+  }
+}
+
+/// Status-item rendering: the template symbol is built once per name and the
+/// unread dot is a separate subview, so an incoming alert never rebuilds the
+/// icon. The controller is a dedicated instance; the host app's own status
+/// item is never touched.
+final class MenuBarStatusItemRenderingTests: XCTestCase {
+  private var controller: MenuBarController!
+
+  override func setUpWithError() throws {
+    try super.setUpWithError()
+    controller = MenuBarController()
+    controller.installForTesting()
+  }
+
+  override func tearDownWithError() throws {
+    controller.uninstallForTesting()
+    controller = nil
+    try super.tearDownWithError()
+  }
+
+  /// Only the keys the render path reads; `applySnapshot` merges, so every
+  /// call passes the flags it wants explicitly.
+  private func snapshot(
+    connected: Bool = false,
+    recording: Bool = false,
+    stateLabel: String = "未连接",
+    status: String? = nil
+  ) -> [String: Any] {
+    [
+      "connected": NSNumber(value: connected),
+      "recording": NSNumber(value: recording),
+      "stateLabel": stateLabel,
+      "status": status.map { $0 as Any } ?? NSNull(),
+    ]
+  }
+
+  func testTheStatusItemReusesTheCachedSymbolImage() {
+    XCTAssertEqual(
+      controller.symbolImageBuildsForTesting,
+      1,
+      "install builds the waveform icon once and its first render reuses it"
+    )
+
+    controller.applySnapshotForTesting(
+      snapshot(connected: true, recording: true, stateLabel: "录音中")
+    )
+    XCTAssertEqual(
+      controller.symbolImageBuildsForTesting,
+      2,
+      "the recording state builds record.circle.fill once"
+    )
+
+    controller.applySnapshotForTesting(
+      snapshot(
+        connected: true,
+        recording: true,
+        stateLabel: "录音中",
+        status: "已录 00:12"
+      )
+    )
+    XCTAssertEqual(
+      controller.symbolImageBuildsForTesting,
+      2,
+      "a status-text-only update must hit the symbol cache"
+    )
+
+    controller.applySnapshotForTesting(snapshot())
+    XCTAssertEqual(
+      controller.symbolImageBuildsForTesting,
+      2,
+      "the idle waveform was already built at install"
+    )
+
+    controller.applySnapshotForTesting(snapshot(stateLabel: "正在连接…"))
+    XCTAssertEqual(
+      controller.symbolImageBuildsForTesting,
+      3,
+      "connecting builds the antenna symbol once"
+    )
+  }
+
+  func testTheUnreadBadgeIsASeparateSubviewAndNeverRebuildsTheSymbol() throws {
+    let button = try XCTUnwrap(controller.statusItemForTesting?.button)
+    let badge = try XCTUnwrap(
+      button.subviews.first { $0.accessibilityLabel() == "有未读提醒" },
+      "the unread dot must be an initially hidden subview of the status button"
+    )
+    XCTAssertEqual(badge.accessibilityRole(), .staticText)
+    XCTAssertTrue(badge.isHidden)
+    XCTAssertTrue(controller.alertBadgeIsHiddenForTesting)
+    let builds = controller.symbolImageBuildsForTesting
+
+    let recent = [
+      MenuBarAlertPresentation(
+        id: UUID(),
+        timeText: "10:24",
+        title: "设备已断开",
+        body: "录音已停止"
+      ),
+    ]
+    controller.applyAlertStateForTesting(unreadCount: 2, recent: recent)
+    XCTAssertFalse(badge.isHidden, "unread alerts must show the dot")
+    XCTAssertFalse(controller.alertBadgeIsHiddenForTesting)
+    XCTAssertEqual(controller.notificationRecentForTesting, recent)
+    XCTAssertEqual(
+      controller.symbolImageBuildsForTesting,
+      builds,
+      "toggling the dot must not rebuild the status icon"
+    )
+
+    controller.applyAlertStateForTesting(unreadCount: 0, recent: recent)
+    XCTAssertTrue(badge.isHidden, "clearing the unread count hides the dot")
+    XCTAssertTrue(controller.alertBadgeIsHiddenForTesting)
+    XCTAssertEqual(
+      controller.notificationRecentForTesting,
+      recent,
+      "marking alerts read keeps the recent list"
+    )
+    XCTAssertEqual(controller.symbolImageBuildsForTesting, builds)
+  }
+}
+
+/// The default-input probe is an injectable instance, never a direct
+/// `AudioInputMonitor.shared` call inside `MenuBarController`. The app-hosted
+/// RunnerTests host has already installed `MenuBarController.shared` and
+/// started monitoring on the shared probe, so these tests only compare the
+/// host's `isMonitoring` before/after and assert on their own fake.
+private final class FakeAudioInputMonitor: AudioInputMonitoring {
+  var status = AudioInputStatus.unsupported
+  var isMonitoring = false
+
+  private(set) var startCalls = 0
+  private(set) var stopCalls = 0
+  private(set) var refreshCalls = 0
+  private(set) var refreshAsyncCalls = 0
+  private(set) var setDefaultCalls = 0
+  private(set) var setDefaultAsyncCalls = 0
+  var setDefaultResult = false
+
+  func refresh() -> AudioInputStatus {
+    refreshCalls += 1
+    return status
+  }
+
+  func refreshAsync(completion: @escaping (AudioInputStatus) -> Void) {
+    refreshAsyncCalls += 1
+    let value = status
+    DispatchQueue.main.async { completion(value) }
+  }
+
+  func startMonitoring(onChange: @escaping (AudioInputStatus) -> Void) {
+    startCalls += 1
+    isMonitoring = true
+  }
+
+  func stopMonitoring() {
+    stopCalls += 1
+    isMonitoring = false
+  }
+
+  func setAsDefault() -> Bool {
+    setDefaultCalls += 1
+    return setDefaultResult
+  }
+
+  func setAsDefaultAsync(completion: @escaping (Bool) -> Void) {
+    setDefaultAsyncCalls += 1
+    let result = setDefaultResult
+    DispatchQueue.main.async { completion(result) }
+  }
+}
+
+final class MenuBarAudioInputMonitorTests: XCTestCase {
+  /// The test seam owns a status item but never a probe.
+  func testInstallAndTeardownLeaveTheHostMonitorUntouched() {
+    let before = AudioInputMonitor.shared.isMonitoring
+
+    let controller = MenuBarController()
+    let fake = FakeAudioInputMonitor()
+    controller.audioInputMonitor = fake
+    controller.installForTesting()
+    XCTAssertEqual(
+      fake.startCalls,
+      0,
+      "installForTesting must not start a probe"
+    )
+    controller.uninstallForTesting()
+    XCTAssertEqual(
+      fake.stopCalls,
+      0,
+      "teardown must not stop a probe it never started"
+    )
+    XCTAssertEqual(
+      AudioInputMonitor.shared.isMonitoring,
+      before,
+      "a test-owned controller must never change the host app's monitor"
+    )
+  }
+
+  func testStopAudioInputMonitoringStopsOnlyTheInjectedInstance() {
+    let before = AudioInputMonitor.shared.isMonitoring
+
+    let controller = MenuBarController()
+    let fake = FakeAudioInputMonitor()
+    controller.audioInputMonitor = fake
+    controller.stopAudioInputMonitoring()
+
+    XCTAssertEqual(fake.stopCalls, 1)
+    XCTAssertFalse(fake.isMonitoring)
+    XCTAssertEqual(AudioInputMonitor.shared.isMonitoring, before)
   }
 }

@@ -240,19 +240,26 @@ class FileAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
 
   static Future<File> _defaultFile() => AppPaths.supportFile(keyFileName);
 
+  /// Monotonic suffix for probe temp files.
+  ///
+  /// A fixed `*.probe` name makes concurrent probes delete each other's file
+  /// before it is stat'ed, which turns "container writable" into a false
+  /// "cannot set 0600" degradation.
+  static int _probeSequence = 0;
+
   @override
   AsrSecretBackend get backend => AsrSecretBackend.file;
 
   @override
   Future<AsrSecretProbe> probe() async {
+    File? probeFile;
     try {
       final file = await _fileResolver();
       await file.parent.create(recursive: true);
-      final probe = File('${file.path}.probe');
-      await probe.writeAsString('ok', flush: true);
-      final restricted = _restrictToOwner(probe.path);
-      final mode = (await probe.stat()).mode & 0x1FF;
-      await probe.delete();
+      probeFile = File('${file.path}.probe.$pid.${++_probeSequence}');
+      await probeFile.writeAsString('ok', flush: true);
+      final restricted = _restrictToOwner(probeFile.path);
+      final mode = (await probeFile.stat()).mode & 0x1FF;
       if (!restricted || mode != ownerReadWriteMode) {
         return const AsrSecretProbe.unavailable(
           'App 容器内密钥文件无法设置为 0600',
@@ -261,6 +268,14 @@ class FileAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
       return const AsrSecretProbe.available();
     } catch (error) {
       return AsrSecretProbe.unavailable('App 容器内密钥文件不可用：$error');
+    } finally {
+      try {
+        // Delete this probe's own temp file only; the stored key is never
+        // touched here.
+        await probeFile?.delete();
+      } catch (_) {
+        // Best effort: a probe that died early must not shadow a later one.
+      }
     }
   }
 
@@ -287,11 +302,19 @@ class FileAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
       final file = await _fileResolver();
       await file.parent.create(recursive: true);
       temp = File('${file.path}.tmp');
-      await temp.writeAsString(secret, flush: true);
+      // The plaintext must never exist in a file that is not 0600 yet.
+      // Creating the empty file and restricting its mode are both synchronous:
+      // no other task can observe the file between the two syscalls, and the
+      // secret is only written after the mode is 0600. (Writing first and
+      // chmod-ing afterwards leaves plaintext world-readable for the duration
+      // of the write.)
+      if (temp.existsSync()) temp.deleteSync();
+      temp.createSync();
       if (!_restrictToOwner(temp.path)) {
         await temp.delete();
         return false;
       }
+      await temp.writeAsString(secret, flush: true);
       // Rename replaces atomically: a crash leaves either the old key or the
       // complete new one, never a truncated file.
       await temp.rename(file.path);

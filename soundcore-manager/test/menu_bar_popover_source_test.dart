@@ -6,9 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 ///
 /// AppKit/SwiftUI behavior (anchoring, transient dismissal, height
 /// measurement) is covered by `macos/RunnerTests/`. These checks only pin the
-/// shape that keeps the panel a native-menu-like list: one status header and
-/// equal-height rows, with no secondary button hierarchy, pickers, footer
-/// toolbar or keyboard shortcuts.
+/// shape that keeps the panel a native-menu-like list: one status header, a
+/// sound-field chip row, a permanent default-input row, equal-height rows and
+/// an optional recent-alerts block, with no secondary button hierarchy,
+/// pickers, footer toolbar or keyboard shortcuts.
 void main() {
   final popover = File('macos/Runner/MenuBar/MenuBarPopover.swift')
       .readAsStringSync();
@@ -32,9 +33,14 @@ void main() {
     return popover.substring(start, start + 1 + next.start);
   }
 
-  /// The SwiftUI `body`, where the transport rows are emitted.
+  /// The SwiftUI `body` of `MenuBarPopoverView`, where the rows are emitted.
+  /// `MenuBarAlertRow` and `MenuBarRow` also declare a `var body`, so the
+  /// slice anchors on the popover view declaration first instead of trusting
+  /// the file's first `var body`.
   String bodySource() {
-    final start = popover.indexOf('var body: some View {');
+    final viewStart = popover.indexOf('struct MenuBarPopoverView: View {');
+    if (viewStart < 0) fail('cannot locate MenuBarPopoverView');
+    final start = popover.indexOf('var body: some View {', viewStart);
     final end = popover.indexOf('// MARK: Header', start);
     if (start < 0 || end < 0) fail('cannot locate the popover body');
     return popover.substring(start, end);
@@ -58,9 +64,11 @@ void main() {
           .map((match) => match.group(1)!)
           .toList();
 
-  /// `case .name:` arms of the AppDelegate's typed command switch.
+  /// `case .name:` arms of the AppDelegate's typed command switch. The
+  /// sound-field case carries the frozen profile id, so an associated value
+  /// must stay part of the pattern.
   List<String> switchCases(String source) => RegExp(
-    r'^\s*case \.(\w+):',
+    r'^\s*case \.(\w+)(?:\([^)]*\))?:',
     multiLine: true,
   ).allMatches(source).map((match) => match.group(1)!).toList();
 
@@ -92,8 +100,12 @@ void main() {
       expect(popover, contains('static let width: CGFloat = 300'));
       expect(popover, contains('static let minHeight: CGFloat = 120'));
       expect(popover, contains('static let maxHeight: CGFloat = 360'));
-      expect(popover, contains('static let headerHeight: CGFloat = 46'));
-      expect(popover, contains('static let rowHeight: CGFloat = 30'));
+      expect(popover, contains('static let headerHeight: CGFloat = 52'));
+      expect(popover, contains('static let rowHeight: CGFloat = 34'));
+      expect(popover, contains('static let rowGap: CGFloat = 2'));
+      expect(popover, contains('static let alertCaptionHeight: CGFloat = 16'));
+      expect(popover, contains('static let alertRowHeight: CGFloat = 38'));
+      expect(popover, contains('static let maxRecentAlerts = 5'));
       expect(popover, contains('static let rowInset: CGFloat = 8'));
       expect(popover, contains('view.fittingSize.height'));
       expect(popover, contains('static func clampedHeight(fitting: CGFloat)'));
@@ -107,7 +119,7 @@ void main() {
       expect(popover, contains('enum MenuBarTransportRowID: Equatable'));
       expect(popover, contains('var transportRowIDs: [MenuBarTransportRowID]'));
       // One transport render site for the ordered IDs, plus 更多… and
-      // 打开工作台. The pre-B9 primary/secondary row builders are gone.
+      // 打开工作台. The older primary/secondary row builders are gone.
       expect('MenuBarRow('.allMatches(popover).length, 3);
       expect(popover, isNot(contains('primarySpec')));
       expect(popover, isNot(contains('secondaryRow')));
@@ -192,25 +204,52 @@ void main() {
     test(
       'error banner leads the transport and rows keep their fixed order',
       () {
-        // Scope to the popover body: `MenuBarRow.body` and
-        // `headerBatteryHelp.joined(separator:)` also live above this view.
-        final bodyStart = popover.indexOf(
-          'var body: some View {\n    VStack(spacing: 0) {',
-        );
+        // Scope to the popover view's own body: `MenuBarAlertRow` and
+        // `MenuBarRow` also declare a `var body`, so the file's first body is
+        // not the panel.
+        final viewStart = popover.indexOf('struct MenuBarPopoverView: View {');
+        expect(viewStart, greaterThanOrEqualTo(0));
+        final bodyStart = popover.indexOf('var body: some View {', viewStart);
         expect(bodyStart, greaterThanOrEqualTo(0));
         final body = popover.substring(
           bodyStart,
           popover.indexOf('// MARK: Header', bodyStart),
         );
-        final header = body.indexOf('header');
-        final error = body.indexOf('if let errorText {');
-        final firstRule = body.indexOf('separator');
-        final transport = body.indexOf(
+        expect(
+          body,
+          startsWith('var body: some View {\n    ScrollView('),
+          reason: 'a short screen scrolls the panel instead of overflowing it',
+        );
+        expect(
+          body,
+          contains('.frame(maxHeight: MenuBarPopoverMetrics.maxHeight)'),
+          reason: 'the scrolling content is capped at 360 pt',
+        );
+        // The order assertions start at the popover body's own zero-spacing
+        // column: find the view body first, then the `VStack(spacing: 0) {`
+        // that follows it, and slice from that `VStack` onwards.
+        final stackStart = popover.indexOf('VStack(spacing: 0) {', bodyStart);
+        expect(
+          stackStart,
+          greaterThan(bodyStart),
+          reason: 'the panel content stays one zero-spacing column',
+        );
+        final stack = popover.substring(
+          stackStart,
+          popover.indexOf('// MARK: Header', stackStart),
+        );
+        final header = stack.indexOf('header');
+        final error = stack.indexOf('if let errorText {');
+        final firstRule = stack.indexOf('separator');
+        final transport = stack.indexOf(
           'ForEach(Array(context.transportRowIDs.enumerated())',
         );
-        final footerRule = body.indexOf('separator', firstRule + 1);
-        final more = body.indexOf('moreRow');
-        final workbench = body.indexOf('workbenchRow');
+        final profile = stack.indexOf('profileRow');
+        final defaultInput = stack.indexOf('defaultInputRow');
+        final alerts = stack.indexOf('if !context.recentAlerts.isEmpty');
+        final footerRule = stack.indexOf('separator', firstRule + 1);
+        final more = stack.indexOf('moreRow');
+        final workbench = stack.indexOf('workbenchRow');
 
         expect(header, greaterThanOrEqualTo(0));
         expect(
@@ -224,12 +263,26 @@ void main() {
           reason: 'the error banner renders above the transport rule',
         );
         expect(transport, greaterThan(firstRule));
-        expect(footerRule, greaterThan(transport));
+        expect(
+          profile,
+          greaterThan(transport),
+          reason: 'the sound-field chips follow the transport rows',
+        );
+        expect(
+          defaultInput,
+          greaterThan(profile),
+          reason: 'the permanent default-input row closes the action group',
+        );
+        expect(alerts, greaterThan(defaultInput));
+        expect(footerRule, greaterThan(alerts));
         expect(more, greaterThan(footerRule));
         expect(workbench, greaterThan(more));
+        // The two group rules are the only `separator` uses in the column; a
+        // comment mentioning the word would derail the second lookup.
+        expect('separator'.allMatches(stack).length, 2);
         // 更多… and 打开工作台 are fixed footer rows, not part of the ForEach.
         expect(
-          body.substring(workbench),
+          stack.substring(workbench),
           isNot(contains('MenuBarRow(')),
           reason: '打开工作台 must be the last row',
         );
@@ -269,7 +322,7 @@ void main() {
       expect(
         row,
         contains('.frame(height: MenuBarPopoverMetrics.rowHeight)'),
-        reason: 'every action row is the same 30 pt row',
+        reason: 'every action row is the same 34 pt row',
       );
       // The row inset may be spelled as the metric or as its literal value,
       // but it must resolve to the same 8 pt the header uses.
@@ -307,6 +360,18 @@ void main() {
           '.accessibilityIdentifier(identifier ?? "menubar.popover.row")',
         ),
       );
+      expect(
+        '.accessibilityIdentifier(identifier ?? "menubar.popover.row")'
+            .allMatches(row)
+            .length,
+        2,
+        reason: 'both the action branch and the read-only branch are addressable',
+      );
+      // The spinner keeps its natural size inside a 16 pt slot instead of
+      // being scaled into an unreadable dot.
+      expect(row, isNot(contains('scaleEffect(0.6)')));
+      expect(row, contains('.controlSize(.small)'));
+      expect(row, contains('.frame(width: 16, height: 16)'));
 
       final more = sourceBetween(
         popover,
@@ -387,7 +452,7 @@ void main() {
       );
     });
 
-    test('long header text truncates instead of growing the 46 pt header', () {
+    test('long header text truncates instead of growing the 52 pt header', () {
       final header = sourceBetween(
         popover,
         'private var header: some View {',
@@ -395,14 +460,30 @@ void main() {
       );
       expect(
         header,
-        contains('.frame(height: MenuBarPopoverMetrics.headerHeight)'),
+        contains('.frame(minHeight: MenuBarPopoverMetrics.headerHeight)'),
+        reason: '52 pt is the minimum, not a fixed height',
+      );
+      expect(
+        header,
+        contains('.padding(.vertical, 8)'),
+        reason: 'the two header lines keep 8 pt above and below',
+      );
+      expect(
+        header,
+        contains('VStack(alignment: .leading, spacing: 4)'),
+        reason: 'title and state sit 4 pt apart',
+      );
+      expect(
+        header,
+        contains('.layoutPriority(1)'),
+        reason: 'the state line must not be truncated by the battery',
       );
       expect(header, contains('.accessibilityElement(children: .ignore)'));
       expect(
         header,
         contains('.accessibilityLabel(context.accessibilityLabel)'),
       );
-      // VP-31: the battery shares the device-title baseline instead of
+      // The battery shares the device-title baseline instead of
       // floating between the two header lines.
       final titleRow = header.indexOf('HStack(alignment: .firstTextBaseline');
       final stateRow = header.indexOf('HStack(spacing: 4)');
@@ -443,6 +524,98 @@ void main() {
     });
   });
 
+  group('sound field, default input and recent alerts', () {
+    test('the four frozen sound-field ids drive one chip row', () {
+      final options = sourceBetween(
+        popover,
+        'enum MenuBarProfileOptions {',
+        '\n}',
+      );
+      var lastId = -1;
+      for (final id in const ['far', 'shirt', 'close', 'off']) {
+        expect(
+          options,
+          contains('id: "$id"'),
+          reason: 'the chip row must offer the frozen id $id',
+        );
+        final at = options.indexOf('"$id"');
+        expect(
+          at,
+          greaterThan(lastId),
+          reason: 'chip order is far → shirt → close → off',
+        );
+        lastId = at;
+      }
+      for (final title in const ['远端', '衣领', '贴嘴', '原声']) {
+        expect(options, contains('title: "$title"'));
+      }
+      expect(popover, contains('menubar.popover.profile.'));
+      expect(popover, contains('.setAudioProfile(id)'));
+      expect(popover, contains('.accessibilityAddTraits(.isSelected)'));
+    });
+
+    test('the default-input row is permanent and fails closed', () {
+      expect(popover, contains('enum MenuBarDefaultInputState: Equatable'));
+      expect(popover, contains('static func from(isDefault: Bool?)'));
+      for (final state in const [
+        'case isDefault',
+        'case notDefault',
+        'case unknown',
+      ]) {
+        expect(popover, contains(state));
+      }
+      for (final detail in const ['"已设为默认"', '"非默认"', '"未知"']) {
+        expect(popover, contains(detail));
+      }
+      expect(popover, contains('"设为默认输入"'));
+      expect(popover, contains('.fixDefaultInput'));
+      expect(popover, contains('"menubar.popover.defaultInput"'));
+      // The old suppressible warning row is gone: the row renders in every
+      // state and can coexist with the error banner.
+      expect(popover, isNot(contains('enum MenuBarDefaultInputRow')));
+      expect(popover, isNot(contains('defaultInputWarning')));
+      final body = bodySource();
+      expect(body, contains('defaultInputRow'));
+      expect(body, isNot(contains('if defaultInputState')));
+      expect(body, isNot(contains('if let defaultInputState')));
+    });
+
+    test('recent alerts are a bounded native-local block', () {
+      expect(popover, contains('struct MenuBarAlertPresentation:'));
+      expect(popover, contains('recentAlerts: [MenuBarAlertPresentation]'));
+      expect(
+        popover,
+        contains('prefix(MenuBarPopoverMetrics.maxRecentAlerts)'),
+        reason: 'the initializer clamps the list at five',
+      );
+      expect(popover, contains('var alertCount: Int'));
+      expect(popover, contains('alertCount: recentAlerts.count'));
+      expect(popover, contains('private struct MenuBarAlertRow: View'));
+      expect(
+        popover.indexOf('private struct MenuBarAlertRow: View'),
+        lessThan(popover.indexOf('private struct MenuBarRow: View')),
+        reason: 'the alert row is declared before the action row',
+      );
+      expect(popover, contains('"menubar.popover.alerts"'));
+      expect(popover, contains('"最近提醒"'));
+      expect(
+        popover,
+        contains('.frame(height: MenuBarPopoverMetrics.alertCaptionHeight)'),
+      );
+      expect(
+        popover,
+        contains('.frame(height: MenuBarPopoverMetrics.alertRowHeight)'),
+      );
+      final body = bodySource();
+      expect(body, contains('if !context.recentAlerts.isEmpty'));
+      expect(body, contains('alertSection'));
+      // The reminder data is native-local: the view never names the service
+      // types that produce it.
+      expect(popover, isNot(contains('NotificationService')));
+      expect(popover, isNot(contains('AppAlertEvent')));
+    });
+  });
+
   group('no keyboard shortcuts', () {
     test('popover has no key equivalent or auto-focused primary action', () {
       expect(popover, isNot(contains('keyboardShortcut')));
@@ -462,27 +635,50 @@ void main() {
       expect(macos, isNot(contains('addGlobalMonitorForEvents')));
     });
 
-    test('Dart lib has no app-level keyboard handlers or chords', () {
-      // Scan the whole library, not only lib/ui: the removed
-      // RecordingShortcutService lived in lib/platform and was initialized
-      // from lib/main.dart, which the old lib/ui-only scan could not see.
-      final dart = Directory('lib')
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where((file) => file.path.endsWith('.dart'))
-          .map((file) => file.readAsStringSync())
-          .join('\n');
-      expect(dart, isNot(contains('HardwareKeyboard.instance.addHandler')));
-      expect(dart, isNot(contains('keyboardShortcut')));
-      expect(
-        dart,
-        isNot(contains('SingleActivator(LogicalKeyboardKey.metaLeft')),
-      );
-      expect(dart, isNot(contains('LogicalKeyboardKey.digit')));
-      expect(dart, isNot(contains('LogicalKeyboardKey.keyR')));
-      expect(dart, isNot(contains('LogicalKeyboardKey.keyF')));
-      expect(dart, isNot(contains('LogicalKeyboardKey.keyA')));
-    });
+    test(
+      'Dart lib has no app-level keyboard handlers or chords '
+      '(list-scoped keys excepted)',
+      () {
+        // Scan the whole library, not only lib/ui: the removed
+        // RecordingShortcutService lived in lib/platform and was initialized
+        // from lib/main.dart, which the old lib/ui-only scan could not see.
+        final dartFiles = Directory('lib')
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((file) => file.path.endsWith('.dart'))
+            .toList();
+        final dart = dartFiles
+            .map((file) => file.readAsStringSync())
+            .join('\n');
+        expect(dart, isNot(contains('HardwareKeyboard.instance.addHandler')));
+        expect(dart, isNot(contains('keyboardShortcut')));
+        expect(
+          dart,
+          isNot(contains('SingleActivator(LogicalKeyboardKey.metaLeft')),
+        );
+        expect(dart, isNot(contains('LogicalKeyboardKey.digit')));
+        expect(dart, isNot(contains('LogicalKeyboardKey.keyR')));
+        expect(dart, isNot(contains('LogicalKeyboardKey.keyF')));
+
+        // Command+A is a list-scoped selection chord. It is allowed in the
+        // files screen only; every other library file must stay free of it.
+        final keyA = RegExp(r'LogicalKeyboardKey\.keyA');
+        final keyAOwners = dartFiles
+            .where((file) => keyA.hasMatch(file.readAsStringSync()))
+            .map((file) => file.path.replaceAll('\\', '/'))
+            .toList();
+        expect(
+          keyAOwners,
+          ['lib/ui/screens/files_screen.dart'],
+          reason:
+              'only the files list may bind the list-scoped Command+A chord',
+        );
+        final filesScreen = File(
+          'lib/ui/screens/files_screen.dart',
+        ).readAsStringSync();
+        expect(filesScreen, contains('LogicalKeyboardKey.keyA'));
+      },
+    );
   });
 
   group('state model stays single-source', () {
@@ -493,8 +689,8 @@ void main() {
       );
       expect(popover, contains('var statusDot: MenuBarPopoverStatusDot'));
       expect(popover, contains('var transportRowIDs: [MenuBarTransportRowID]'));
-      // The B8 absence guards live in the "B8 removed code stays removed"
-      // group below; this test only pins the single derivation owner.
+      // The absence guards live in the "removed code stays removed" group
+      // below; this test only pins the single derivation owner.
       expect(popover, contains('if recording { return .recording }'));
     });
 
@@ -508,7 +704,7 @@ void main() {
         popover.indexOf('var accessibilityLabel: String {'),
         popover.indexOf('/// Holds the live AppKit view'),
       );
-      // B4: an offline export keeps 「未连接」 as the state line, so omitting
+      // An offline export keeps 「未连接」 as the state line, so omitting
       // the detail would announce only 「未连接」 and hide the running export.
       expect(label, contains('if let status = displayStatus'));
       expect(label, contains('parts.append(status)'));
@@ -516,7 +712,7 @@ void main() {
     });
   });
 
-  group('semantic text palette (CP-65)', () {
+  group('semantic text palette', () {
     test('header, rows and error text use the contrast palette', () {
       // Internal (not private) so RunnerTests can resolve it per appearance.
       expect(popover, contains('enum MenuBarPalette {'));
@@ -576,7 +772,7 @@ void main() {
         row,
         contains('guard isEnabled else { return MenuBarPalette.textDisabled }'),
       );
-      // VP-33: action-less rows are read-only status, not disabled commands.
+      // Action-less rows are read-only status, not disabled commands.
       expect(row, contains('if action == nil {'));
       expect(row, contains('return MenuBarPalette.textSecondary'));
       expect(row, contains('return tint ?? MenuBarPalette.textMuted'));
@@ -615,7 +811,7 @@ void main() {
     });
   });
 
-  group('state detail de-duplication (CP-69)', () {
+  group('state detail de-duplication', () {
     test('a repeated state prefix is stripped before the header renders', () {
       final statusSource = sourceBetween(
         popover,
@@ -666,7 +862,7 @@ void main() {
     );
   });
 
-  group('header accessibility (CP-70)', () {
+  group('header accessibility', () {
     test('box battery is announced while the visible segment is a tooltip', () {
       final label = sourceBetween(
         popover,
@@ -704,7 +900,7 @@ void main() {
     });
   });
 
-  group('B8 removed code stays removed', () {
+  group('removed code stays removed', () {
     const liveCommands = <String>[
       'startRecording',
       'pauseRecording',
@@ -713,10 +909,16 @@ void main() {
       'startScan',
       'stopScan',
       'connectBoundDevice',
+      // Carries one of the four frozen sound-field ids and reuses the
+      // existing `setAudioProfile` channel method.
+      'setAudioProfile',
+      // Native-only: the popover calls the HAL probe and the System
+      // Settings deep link; it adds no `soundcore/menubar` channel method.
+      'fixDefaultInput',
     ];
 
-    test('the popover action enum is exactly the seven live commands', () {
-      // B8 deleted the five cases that had no sender. Parse the enum body so
+    test('the popover action enum is exactly the nine live commands', () {
+      // Five cases had no sender and are gone. Parse the enum body so
       // the surviving `MenuBarTransportRowID.connectDevice` row ID can never
       // mask a re-added `MenuBarPopoverAction.connectDevice(String)`.
       final commands = enumCases(
@@ -729,23 +931,28 @@ void main() {
         'bindDevice',
         'unbindDevice',
         'connectDevice',
-        'setAudioProfile',
       ]) {
         expect(
           commands,
           isNot(contains(removed)),
-          reason: 'MenuBarPopoverAction.$removed has no sender after B8',
+          reason: 'MenuBarPopoverAction.$removed has no sender',
         );
       }
     });
 
-    test('the AppDelegate switch maps exactly those seven commands', () {
+    test('the AppDelegate switch maps exactly those nine commands', () {
       final handler = sourceBetween(
         appDelegate,
         'private func handlePopoverAction(',
         '@objc private func connectBoundDevice()',
       );
       expect(switchCases(handler), liveCommands);
+      expect(
+        handler,
+        contains('case .setAudioProfile(let id):'),
+        reason: 'the sound-field case carries the frozen profile id',
+      );
+      expect(handler, contains('applyAudioProfile(id)'));
       expect(
         handler,
         isNot(contains('default:')),
@@ -771,12 +978,12 @@ void main() {
         expect(
           popover,
           isNot(contains(symbol)),
-          reason: '$symbol was B8 dead code',
+          reason: '$symbol is dead code',
         );
         expect(
           appDelegate,
           isNot(contains(symbol)),
-          reason: '$symbol was B8 dead code',
+          reason: '$symbol is dead code',
         );
       }
       expect(
@@ -802,13 +1009,13 @@ void main() {
     });
 
     test('the popover mirrors the snapshot without adding a key', () {
-      // B8 changed no channel payload: the frozen 25-key JSON stays owned by
+      // No channel payload changed here: the frozen 25-key JSON stays owned by
       // MenuBarSnapshot.toJson and the popover reads no SnapshotKey at all.
       expect(popover, isNot(contains('SnapshotKey')));
     });
   });
 
-  group('B3 single saving copy', () {
+  group('single saving copy', () {
     /// The `.wait` row arm is the only busy representation; the branch order
     /// that used to live here is now owned by `transportRowIDs` and asserted
     /// natively.
@@ -824,7 +1031,7 @@ void main() {
         expect(row, contains('enabled: false'));
         expect(row, contains('progress: true'));
         // The operation name is owned by Dart `stateLabel`/`status`; repeating
-        // any busy kind here would be the third copy B3 removes.
+        // any busy kind here would be a third copy of the operation name.
         expect(row, isNot(contains('正在保存')));
         expect(row, isNot(contains('正在处理')));
         expect(

@@ -23,7 +23,18 @@ are in `BlackHole/BlackHole.c`:
 - no per-channel device-name suffix (`kHas_Driver_Name_Format` is `false`);
 - input capture is independent of the device's output mute/volume controls;
 - distribution-visible icon, manufacturer and box names changed to
-  `D3200Mic.icns`, `D3200 Mic` and `D3200 Mic Box`.
+  `D3200Mic.icns`, `D3200 Mic` and `D3200 Mic Box`;
+- the advertised sample-rate list no longer contains 8000 Hz or 16000 Hz;
+  24000 Hz and above stay selectable and 48000 Hz remains the default;
+- the virtual device cannot be the default output or the default system-sound
+  output, but it can still be the default input;
+- the box name is restored from its own `box name` settings key instead of
+  reading the `box acquired` key a second time;
+- the device control list reports exactly the controls it returns: the size
+  query and the fill loops share one filter, a scoped query returns only the
+  controls of that scope, the disabled pitch control is absent from both the
+  reported count and the returned entries, and the mirror device reads its own
+  object table.
 
 `packaging/build-driver.sh` additionally, at packaging time:
 
@@ -36,6 +47,35 @@ are in `BlackHole/BlackHole.c`:
 
 The Xcode target is still named `BlackHole` so the upstream project structure
 stays recognizable; the rename happens only in the packaging step.
+
+## Tests
+
+From the repository root:
+
+```sh
+bash blackhole-src/BlackHoleTests/run-host-tests.sh
+```
+
+The script compiles `BlackHoleTests/main.c` — which includes `BlackHole.c` into
+the same translation unit — into a temporary directory and runs it in user
+space. It covers the object, stream and control lists, the advertised sample
+rates and the 48000 Hz default, the default-input/default-output answers, the
+settings keys read during initialization and one IO write/read round trip. The
+control-list assertions ask for the size first and then request exactly that
+many bytes, so the reported count and the returned entries must agree for every
+scope, and they check that nothing is written past the announced size. The same
+translation unit is then built again with AddressSanitizer and run, so an
+out-of-bounds access in the property code fails the run even when the returned
+values happen to look right. A complete run prints `PASS: <n> checks,
+0 failure(s)` and exits 0 for both builds; the number of assertions is pinned,
+so removing one fails the run.
+
+The run never installs the driver, never writes to `/Library/Audio/Plug-Ins/HAL`,
+never escalates privileges and never loads anything into `coreaudiod`.
+
+The Xcode `BlackHoleTests` target is not part of any build or verification path
+(`packaging/build-driver.sh` builds the `BlackHole` target only). Use the script
+above instead of that target.
 
 ## Upstream installer tools
 

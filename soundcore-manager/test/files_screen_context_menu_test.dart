@@ -9,9 +9,11 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show Tristate;
 
+import 'package:anker_recorder/platform/asr_local_transcription.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/ui/screens/files_screen.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -874,6 +876,178 @@ void main() {
     await closeRowMenu(tester);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('local row menu offers 转写 when ASR is configured', (
+    tester,
+  ) async {
+    const path = '/tmp/1783917051_Transcribe.wav';
+    final c = _TranscribeController(asrConfiguredFlag: true)
+      ..exportedPaths = [path];
+    addTearDown(c.dispose);
+    await pumpFiles(tester, c);
+
+    await openRowMenu(tester, row(path));
+    expect(
+      find.byKey(ValueKey('local-row-menu-$path-transcribe')),
+      findsOneWidget,
+    );
+    expect(menuEnabled(tester, 'local-row-menu-$path-transcribe'), isTrue);
+    expect(
+      find.descendant(
+        of: find.byKey(ValueKey('local-row-menu-$path-transcribe')),
+        matching: find.text('转写'),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(ValueKey('local-row-menu-$path-transcribe')));
+    await tester.pumpAndSettle();
+    expect(c.transcribeCalls, [path]);
+    expect(c.cancelCalls, 0);
+  });
+
+  testWidgets('transcribe stays disabled for .opus.bin and locked rows', (
+    tester,
+  ) async {
+    const raw = '/tmp/1783917051_Raw.opus.bin';
+    final rawController = _TranscribeController(asrConfiguredFlag: true)
+      ..exportedPaths = [raw];
+    addTearDown(rawController.dispose);
+    await pumpFiles(tester, rawController);
+
+    await openRowMenu(tester, row(raw));
+    expect(
+      find.byKey(ValueKey('local-row-menu-$raw-transcribe')),
+      findsOneWidget,
+    );
+    expect(menuEnabled(tester, 'local-row-menu-$raw-transcribe'), isFalse);
+    expect(
+      find.descendant(
+        of: find.byKey(ValueKey('local-row-menu-$raw-transcribe')),
+        matching: find.text('加密未解密，无法转写'),
+      ),
+      findsOneWidget,
+    );
+    await closeRowMenu(tester);
+    expect(rawController.transcribeCalls, isEmpty);
+
+    // A take that is still being written must not be uploaded either.
+    const path = '/tmp/1783917052_Locked.wav';
+    final locked = _LockableLocalController({path})
+      ..asrConfiguredFlag = true
+      ..exportedPaths = [path];
+    addTearDown(locked.dispose);
+    await pumpFiles(tester, locked);
+
+    await openRowMenu(tester, row(path));
+    expect(
+      find.byKey(ValueKey('local-row-menu-$path-transcribe')),
+      findsOneWidget,
+    );
+    expect(menuEnabled(tester, 'local-row-menu-$path-transcribe'), isFalse);
+    await closeRowMenu(tester);
+  });
+
+  testWidgets('a running job replaces the entry with 取消转写', (tester) async {
+    const path = '/tmp/1783917053_Running.wav';
+    final c = _TranscribeController(asrConfiguredFlag: true)
+      ..exportedPaths = [path];
+    addTearDown(c.dispose);
+    c.transcription.value = LocalTranscriptionProgress(
+      fileId: 1783917053,
+      path: path,
+      fraction: 0.5,
+      uploadedChunks: 2,
+    );
+    await pumpFiles(tester, c);
+
+    await openRowMenu(tester, row(path));
+    expect(
+      find.byKey(ValueKey('local-row-menu-$path-transcribe')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(ValueKey('local-row-menu-$path-cancel-transcribe')),
+      findsOneWidget,
+    );
+    expect(
+      menuEnabled(tester, 'local-row-menu-$path-cancel-transcribe'),
+      isTrue,
+    );
+
+    await tester.tap(
+      find.byKey(ValueKey('local-row-menu-$path-cancel-transcribe')),
+    );
+    await tester.pumpAndSettle();
+    expect(c.cancelCalls, 1);
+    expect(c.transcribeCalls, isEmpty);
+  });
+
+  testWidgets('the row shows 转写中 42%', (tester) async {
+    const path = '/tmp/1783917054_Progress.wav';
+    final c = _TranscribeController(asrConfiguredFlag: true)
+      ..exportedPaths = [path];
+    addTearDown(c.dispose);
+    c.transcriptsByPath[path] = '文字稿';
+    await pumpFiles(tester, c);
+
+    // Baseline: an idle transcript row says so without any progress widget.
+    expect(find.text('--:-- · 有文字稿'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+
+    c.transcription.value = LocalTranscriptionProgress(
+      fileId: 1783917054,
+      path: path,
+      fraction: 0.42,
+      uploadedChunks: 1,
+    );
+    await tester.pump();
+
+    expect(find.text('转写中 42%'), findsOneWidget);
+    expect(find.text('--:-- · 有文字稿'), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
+
+  testWidgets('overwrite confirmation cancels without transcribing', (
+    tester,
+  ) async {
+    const path = '/tmp/1783917055_Overwrite.wav';
+    final c = _TranscribeController(asrConfiguredFlag: true)
+      ..exportedPaths = [path];
+    addTearDown(c.dispose);
+    c.transcriptsByPath[path] = '旧文字稿';
+    await pumpFiles(tester, c);
+
+    await openRowMenu(tester, row(path));
+    expect(find.text('重新转写'), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey('local-row-menu-$path-transcribe')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('重新转写？'), findsOneWidget);
+    expect(find.textContaining('覆盖现有文字稿'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('transcribe-cancel')));
+    await tester.pumpAndSettle();
+    expect(c.transcribeCalls, isEmpty);
+  });
+
+  testWidgets('no 转写 entry when ASR is not configured', (tester) async {
+    const path = '/tmp/1783917056_Unconfigured.wav';
+    final c = _TranscribeController()..exportedPaths = [path];
+    addTearDown(c.dispose);
+    await pumpFiles(tester, c);
+
+    await openRowMenu(tester, row(path));
+    expect(
+      find.byKey(ValueKey('local-row-menu-$path-transcribe')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(ValueKey('local-row-menu-$path-cancel-transcribe')),
+      findsNothing,
+    );
+    expect(find.textContaining('转写'), findsNothing);
+    await closeRowMenu(tester);
+  });
 }
 
 /// Audio-locked local row, like a take that is still being written.
@@ -881,6 +1055,12 @@ class _LockableLocalController extends RecorderController {
   _LockableLocalController(this.lockedPaths) : super(loadPersistedState: false);
 
   final Set<String> lockedPaths;
+
+  /// 默认未配置 ASR，现有用例的菜单项集合保持不变。
+  bool asrConfiguredFlag = false;
+
+  @override
+  bool get asrConfigured => asrConfiguredFlag;
 
   @override
   RecordingViewData recordingView(RecordingReference ref) => RecordingViewData(
@@ -984,5 +1164,42 @@ class _RenameErrorController extends RecorderController {
   Future<String> renameLocalExport(String path, String label) async {
     renameRequests.add((path, label));
     throw error;
+  }
+}
+
+/// Serves the local-transcription entry without touching the network.
+class _TranscribeController extends RecorderController {
+  _TranscribeController({this.asrConfiguredFlag = false})
+    : super(loadPersistedState: false);
+
+  bool asrConfiguredFlag;
+
+  @override
+  bool get asrConfigured => asrConfiguredFlag;
+
+  final transcribeCalls = <String>[];
+  int cancelCalls = 0;
+
+  @override
+  Future<LocalTranscriptionOutcome> transcribeLocalExport(String path) async {
+    transcribeCalls.add(path);
+    return LocalTranscriptionOutcome.done('已转写文字稿');
+  }
+
+  @override
+  void cancelLocalTranscription() {
+    cancelCalls++;
+  }
+
+  final transcription = ValueNotifier<LocalTranscriptionProgress?>(null);
+
+  @override
+  ValueListenable<LocalTranscriptionProgress?> get localTranscription =>
+      transcription;
+
+  @override
+  void dispose() {
+    transcription.dispose();
+    super.dispose();
   }
 }

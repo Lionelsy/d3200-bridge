@@ -13,7 +13,6 @@ import 'platform/app_shutdown.dart';
 import 'platform/asr_service.dart';
 import 'platform/bridge_health_wiring.dart';
 import 'platform/bridge_service.dart';
-import 'platform/library_search_focus.dart';
 import 'platform/menu_bar_presenter.dart';
 import 'platform/startup_timeline.dart';
 import 'state/menu_bar_snapshot.dart';
@@ -111,6 +110,11 @@ Future<void> main() async {
   // these two lines — spawn runs asynchronously, and the synchronous
   // 「helper not bundled」 failure is already captured by the push below.
   wireBridgeHealth(bridge.health, controller);
+  // The default-input watch is independent of the bridge health: the native
+  // side pushes status changes (with a 60 s fallback poll), and Home/Settings
+  // read the result from the controller. Started before the first frame so
+  // the notice is not a flash.
+  unawaited(controller.startAudioInputMonitoring());
   // Headless test hook: lets packaging tests start the device recording the
   // same way the menu bar item does.
   if (Platform.environment['SOUNDCORE_AUTORECORD'] == '1') {
@@ -163,7 +167,6 @@ Future<dynamic> Function(MethodCall call) buildMenuBarCallHandler({
   Future<void> Function()? stopScan,
   Future<void> Function()? bindDevice,
   Future<void> Function()? unbindDevice,
-  VoidCallback? focusLibrarySearch,
 }) {
   return (call) {
     if (call.method == AppShutdownCoordinator.shutdownMethod) {
@@ -185,9 +188,6 @@ Future<dynamic> Function(MethodCall call) buildMenuBarCallHandler({
       'stopScan' => stopScan?.call() ?? Future<void>.value(),
       'bindDevice' => bindDevice?.call() ?? Future<void>.value(),
       'unbindDevice' => unbindDevice?.call() ?? Future<void>.value(),
-      'focusLibrarySearch' => Future<void>.sync(
-        () => focusLibrarySearch?.call(),
-      ),
       _ => Future<void>.value(),
     };
   };
@@ -247,7 +247,6 @@ void _registerMenuBarChannel(
       stopScan: controller.stopScan,
       bindDevice: controller.bindDevice,
       unbindDevice: controller.unbindDevice,
-      focusLibrarySearch: LibrarySearchFocus.request,
       shutdown: shutdown,
     ),
   );

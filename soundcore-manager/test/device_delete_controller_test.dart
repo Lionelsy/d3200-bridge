@@ -1,11 +1,11 @@
-// Controller-level guardrails for the R1a device-recording auto-delete.
+// Controller-level guardrails for the device-recording auto-delete.
 //
 // These tests never touch a device or a socket: `_FakeBle` replaces BleService
 // and the *real* `RealtimeBleStream` is driven with synthetic packets, so the
 // same code path that runs on hardware (1A06 → 1A08 slices → 1A0A done) is
 // exercised. The export directory lives under the test process's temp dir.
 //
-// Deliberately conservative behaviours asserted here (design §8 / R1a):
+// Deliberately conservative behaviours asserted here (design §8):
 //  - a take the App did not start (no probe confirmation) is never deleted;
 //  - a device-key stop (status 0 without `stopRecord()`) is never deleted;
 //  - a paused or interrupted take is never deleted;
@@ -34,10 +34,11 @@ import 'package:path/path.dart' as p;
 
 import 'support/app_test_root.dart';
 import 'support/fake_ble_service_base.dart';
+import 'support/notification_isolation.dart';
 import 'support/wav_cleanup_fixtures.dart';
 
 /// Explicit per-file root: exports and fallback settings never touch a shared
-/// `systemTemp/AnkerRecorder` tree (D13).
+/// `systemTemp/AnkerRecorder` tree.
 late AppTestRoot _testRoot;
 
 void main() {
@@ -47,12 +48,12 @@ void main() {
   late File settingsFile;
 
   setUpAll(() async {
-    _testRoot = await installAppTestRoot('anker_r1a_');
+    _testRoot = await installAppTestRoot('anker_auto_delete_');
     // Keep every controller in this file away from the developer's real
     // ~/Documents/AnkerRecorder/app_settings.json; flutter test runs test
     // files in parallel, so a shared machine-global file causes false passes
     // (and flaky seeds) when two suites write pending ids concurrently.
-    settingsDir = await Directory.systemTemp.createTemp('anker_r1a_settings_');
+    settingsDir = await Directory.systemTemp.createTemp('anker_auto_delete_settings_');
     settingsFile = File(p.join(settingsDir.path, 'app_settings.json'));
     AppSettingsStore.debugFileOverride = settingsFile;
   });
@@ -64,6 +65,12 @@ void main() {
     } catch (_) {}
     await removeAppTestRoot(_testRoot);
   });
+
+  setUp(() {
+    installNotificationIsolation();
+  });
+
+  tearDown(clearNotificationIsolation);
 
   tearDown(() async {
     final dir = await _exportsDir();
@@ -99,7 +106,7 @@ void main() {
       reason: 'a flush/retry must never delete twice',
     );
 
-    // A6: the confirmed decision is exposed as a read-only projection.
+    // The confirmed decision is exposed as a read-only projection.
     final status = c.deviceDeleteStatusForFileId(fileId);
     expect(status, isNotNull);
     expect(status!.stage, DeviceDeleteStage.deleted);
@@ -128,7 +135,7 @@ void main() {
       reason: 'the 1A/10 delete write is held open',
     );
 
-    // B4: the busy window is owned by the delete lock; the menu names the
+    // The busy window is owned by the delete lock; the menu names the
     // operation without exposing the file id or the raw status line.
     expect(c.phase, AppPhase.busy);
     expect(c.deletingDeviceFileIds, contains(fileId));
@@ -159,7 +166,7 @@ void main() {
 
     await _beginTake(c, ble, fileId: fileId, sequences: const [0, 1, 2]);
     // The local copy is byte-complete and the App owns the take; only the
-    // device inventory is missing. That is exactly A6's “本地副本已确认 ·
+    // device inventory is missing. That is exactly the “本地副本已确认 ·
     // 设备文件待删除” state.
     c.files = const [];
     await _finishTake(c, ble);
@@ -1516,7 +1523,7 @@ void main() {
     });
   });
 
-  // ── S3: the exact `.opus` decides completion, not the catalog's WAV ──
+  // ── The exact `.opus` decides completion, not the catalog's WAV ──
   group('finalize-tail claim with a bad derived WAV', () {
     test(
       'an exact .opus completes the claim although the catalogue prefers a '
@@ -1698,7 +1705,7 @@ void main() {
     );
   });
 
-  // ── N1: a confirmed manual delete beats a stale claim ────────────────
+  // ── A confirmed manual delete beats a stale claim ─────────────────────
   group('manual device delete vs finalize-tail claim', () {
     test(
       'a confirmed single delete revokes the claim and reopens WAV cleanup',
@@ -2404,8 +2411,8 @@ void main() {
     });
   });
 
-  // ── A5: a quick stop→start must not lose the old take's delete intent ──
-  group('A5 quick stop→start', () {
+  // ── A quick stop→start must not lose the old take's delete intent ──
+  group('quick stop→start', () {
     // A quick stop→start resets the take session (`_resetDeviceDeleteSession`)
     // before `01`. The finalize-tail claim of the finished take is *not* take
     // state: it pins device, token, exact path and manifest bytes, so it must
@@ -2581,7 +2588,7 @@ void main() {
           manifestBytes: entry.payloadBytes,
         );
 
-        // The quick start keeps the claim (A5)…
+        // The quick start keeps the claim…
         ble.deviceInfoRecording = false;
         expect(await c.startRecord(), isTrue);
         expect(c.offlineDeleteClaimCount, 1);
@@ -2727,7 +2734,7 @@ void main() {
     );
   });
 
-  // ── A1 take identity: a reused id must never inherit an old intent ──
+  // ── Take identity: a reused id must never inherit an old intent ──
 
   test('a held candidate for a reused id is retired by the new take',
       () async {
@@ -2941,6 +2948,93 @@ void main() {
     expect(c.isPlaying, isFalse);
     expect(_quarantinedFiles(fileId), hasLength(1));
   });
+
+  test('a non-ok Opus sample probe keeps the device file before any delete',
+      () async {
+    for (final verdict in const [
+      OpusSampleVerdict.undecodable,
+      OpusSampleVerdict.unavailable,
+      OpusSampleVerdict.fullScaleNoise,
+      OpusSampleVerdict.ioError,
+    ]) {
+      final ble = _FakeBle();
+      final fileId = _newFileId();
+      var probeCalls = 0;
+      final c = _controller(
+        ble,
+        deleteFlushDelay: const Duration(milliseconds: 20),
+        opusProbe: (path) async {
+          probeCalls++;
+          return verdict;
+        },
+      );
+      await _beginTake(c, ble, fileId: fileId, sequences: const [0, 1, 2]);
+      final localPath = await _exportPath(fileId);
+      c.files = [_entry(fileId, frames: 3)];
+      await _finishTake(c, ble);
+
+      await _until(
+        () {
+          final status = c.deviceDeleteStatusForFileId(fileId);
+          return status != null &&
+              (status.stage == DeviceDeleteStage.kept ||
+                  status.stage == DeviceDeleteStage.deleted);
+        },
+        timeout: const Duration(seconds: 3),
+        reason: 'settled status for $verdict',
+      );
+      final status = c.deviceDeleteStatusForFileId(fileId)!;
+      expect(status.stage, DeviceDeleteStage.kept, reason: '$verdict');
+      expect(status.reason, DeviceDeleteReason.localIncomplete,
+          reason: '$verdict');
+      expect(status.localCopyConfirmed, isFalse, reason: '$verdict');
+      expect(probeCalls, 1, reason: '$verdict');
+      expect(c.pendingDeviceDeleteCount, 0, reason: '$verdict');
+      expect(ble.deleteFrames, isEmpty, reason: '$verdict');
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(ble.deleteFrames, isEmpty, reason: 'no retry after $verdict');
+      expect(File(localPath).existsSync(), isTrue);
+    }
+  });
+
+  test('a failed sample probe does not consume the retry ladder and the next '
+      'start still works', () async {
+    final ble = _FakeBle();
+    final fileId = _newFileId();
+    var probeCalls = 0;
+    final c = _controller(
+      ble,
+      deleteFlushDelay: const Duration(milliseconds: 20),
+      opusProbe: (path) async {
+        probeCalls++;
+        return OpusSampleVerdict.undecodable;
+      },
+    );
+    await _beginTake(c, ble, fileId: fileId, sequences: const [0, 1, 2]);
+    c.files = [_entry(fileId, frames: 3)];
+    await _finishTake(c, ble, waitForNextTake: true);
+
+    await _until(
+      () {
+        final stage = c.deviceDeleteStatusForFileId(fileId)?.stage;
+        return stage == DeviceDeleteStage.kept ||
+            stage == DeviceDeleteStage.deleted;
+      },
+      timeout: const Duration(seconds: 3),
+      reason: 'probe failure retires the candidate',
+    );
+    expect(
+      c.deviceDeleteStatusForFileId(fileId)?.stage,
+      DeviceDeleteStage.kept,
+    );
+    expect(c.pendingDeviceDeleteCount, 0);
+    expect(probeCalls, 1);
+    expect(c.blocksNewTake, isFalse);
+    ble.deviceInfoRecording = false;
+    expect(await c.startRecord(), isTrue,
+        reason: 'the failed probe must not gate the next take');
+    await c.forceDisconnect();
+  });
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────
@@ -3018,7 +3112,7 @@ RecorderController _controller(
     // answer `unavailable` and fail every destructive path closed. These
     // suites are about the byte/duration rule (and the claim bookkeeping), not
     // about decoding, so the probe defaults to `ok` and only the explicit
-    // negative tests below inject another verdict. S8 itself is covered by
+    // negative tests below inject another verdict. This path itself is covered by
     // `opus_integrity_gate_test.dart` with a counting decoder seam.
     opusSampleProbe: opusProbe ?? _probeOk,
     deviceStartProbeTimeout: const Duration(milliseconds: 40),
@@ -3040,9 +3134,9 @@ RecorderController _controller(
   return controller;
 }
 
-/// A real journal on a private temp file, for the A1 identity tests.
+/// A real journal on a private temp file, for the take-identity tests.
 Future<TakeIdentityStore> _takeIdentityStoreForTest() async {
-  final dir = await Directory.systemTemp.createTemp('anker_r1a_identity_');
+  final dir = await Directory.systemTemp.createTemp('anker_auto_delete_identity_');
   final store = TakeIdentityStore(
     debugFile: File(p.join(dir.path, 'take_identity.json')),
   );
@@ -3125,7 +3219,7 @@ Future<void> _finishTake(
   }
 }
 
-/// A5: a take that was kept (device-key stop, pause, interruption) must never
+/// A take that was kept (device-key stop, pause, interruption) must never
 /// be replayed as a delete intent by a later App start.
 ///
 /// The manifest installed after the start would satisfy every byte check if a

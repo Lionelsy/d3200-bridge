@@ -21,6 +21,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Tristate;
 
+import 'package:anker_recorder/audio/audio_profile.dart';
+import 'package:anker_recorder/platform/asr_config.dart';
 import 'package:anker_recorder/platform/bridge_health.dart';
 import 'package:anker_recorder/platform/login_item_service.dart';
 import 'package:anker_recorder/platform/window_preferences_service.dart';
@@ -30,17 +32,23 @@ import 'package:anker_recorder/theme/app_theme.dart';
 import 'package:anker_recorder/theme/app_tokens.dart';
 import 'package:anker_recorder/ui/screens/settings_screen.dart';
 import 'package:anker_recorder/ui/widgets/widgets.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'support/app_test_root.dart';
+import 'support/settings_surface_isolation.dart';
 
 // 「启动与窗口」分组与三个开关的公开 key。
 const _startupGroup = ValueKey('settings-startup-group');
 const _launchAtLogin = ValueKey('settings-launch-at-login');
 const _silentStart = ValueKey('settings-silent-start');
 const _hideOnClose = ValueKey('settings-hide-on-close');
+
+// 「录音保留」组内两行的公开 key（组内已不止一个 Switch）。
+const _autoDelete = ValueKey('settings-auto-delete');
+const _autoWav = ValueKey('settings-auto-wav');
 
 // 登录项状态行 / 操作入口的公开 key。
 const _loginStatus = ValueKey('settings-login-item-status');
@@ -56,6 +64,8 @@ late File _settingsFile;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  setUp(installSettingsSurfaceIsolation);
+
   setUpAll(() async {
     _root = await installAppTestRoot('anker_settings_startup_');
     _settingsFile = await appTestSettingsFile();
@@ -68,6 +78,7 @@ void main() {
 
   tearDown(() {
     AppSettingsStore.debugFileOverride = null;
+    clearSettingsSurfaceIsolation();
   });
 
   testWidgets('渲染「启动与窗口」分组：三个开关与各自说明', (tester) async {
@@ -350,6 +361,11 @@ void main() {
       );
       expect(find.byType(SnackBar), findsNothing, reason: '保存成功不弹提示');
 
+      // The ASR group grew (service presets + test-upload action), so the
+      // 启动与窗口 group can sit just below the 720×1600 viewport. Scroll the
+      // target into view instead of assuming the old page height.
+      await tester.ensureVisible(_switch(_hideOnClose));
+      await tester.pump();
       await tester.tap(_switch(_hideOnClose));
       await tester.pump();
       expect(c.hideOnClose, isFalse, reason: '点击后先反映到内存');
@@ -427,7 +443,7 @@ void main() {
 
   // ── 分组标题 / 页面框架 / 开关语义 / 桥接状态 ─────────────────────────
 
-  testWidgets('分组标题与说明：七个分组、长中文说明与默认开关值', (tester) async {
+  testWidgets('分组标题与说明：八个分组、长中文说明与默认开关值', (tester) async {
     final c = await _pumpSettings(
       tester,
       loginItem: _FakeLoginItemService(
@@ -447,6 +463,7 @@ void main() {
       '实时转写',
       '音频链路',
       '诊断',
+      '提醒',
       '启动与窗口',
     ]) {
       expect(find.text(label), findsOneWidget, reason: '分组标题必须可见：$label');
@@ -465,6 +482,7 @@ void main() {
       'settings-asr-group',
       'settings-audio-pipeline-group',
       'settings-diagnostics-group',
+      'settings-notifications-group',
       'settings-startup-group',
     ]) {
       expect(
@@ -510,13 +528,17 @@ void main() {
       AppColors.textSecondary,
     );
     expect(
-      tester
-          .widget<Switch>(_switchInGroup('settings-device-retention-group'))
-          .value,
+      tester.widget<Switch>(_switch(_autoDelete)).value,
       isTrue,
       reason: '用完删除设备录音默认开',
     );
     expect(c.autoDeleteDeviceRecordings, isTrue);
+    expect(
+      tester.widget<Switch>(_switch(_autoWav)).value,
+      isFalse,
+      reason: '同时保留 WAV 副本默认关（只留 .opus）',
+    );
+    expect(c.autoGenerateWav, isFalse);
     final asrSwitch = tester.widget<Switch>(
       _switchInGroup('settings-asr-group'),
     );
@@ -570,20 +592,35 @@ void main() {
       ),
     );
 
+    await _settleSettingsControls(tester);
     const rows = <String, (String?, bool)>{
       '自动传输': ('自动下载设备上的历史录音', true),
       '用完删除设备录音': ('作为麦克风录完后', true),
+      '同时保留 WAV 副本': ('默认关闭', false),
       // The ASR subtitle is the live healthDetail (it varies with the shared
       // AsrService), so only require that a non-empty description is merged.
       '录音实时转文字': (null, false),
+      '防止蓝牙耳机抢走麦克风': ('soundcore Work', false),
+      '空闲时暂停回读监听': ('下次桥接启动', true),
+      '启用提醒': ('应用内提醒', true),
+      '录音意外中断': (null, true),
+      '设备电量低': (null, true),
+      '桥接未就绪': (null, true),
+      '后台转写完成': (null, true),
+      '自动切回暂停': (null, true),
+      '提示音': (null, true),
       '登录时自动启动': ('登录 macOS 后自动在菜单栏启动', true),
       '静默启动': ('启动后只显示菜单栏图标', false),
       '关闭窗口时隐藏到菜单栏': ('点关闭按钮时隐藏主窗口', true),
     };
     for (final entry in rows.entries) {
       // Looked up by semantics label (not by widget type) so any row that is
-      // merged into one accessible node satisfies this contract.
-      final node = find.bySemanticsLabel(RegExp(RegExp.escape(entry.key)));
+      // merged into one accessible node satisfies this contract. Anchor to the
+      // first line so a title such as 「提示音」 does not also match another
+      // row's subtitle that mentions it.
+      final node = find.bySemanticsLabel(
+        RegExp('^${RegExp.escape(entry.key)}' r'(?:\n|$)'),
+      );
       expect(node, findsOneWidget, reason: '开关行必须只有一个带标题的语义节点：${entry.key}');
       final data = tester.getSemantics(node).getSemanticsData();
       expect(
@@ -617,22 +654,37 @@ void main() {
     handle.dispose();
   });
 
-  testWidgets('六个开关不覆盖配色：轨道/拇指跟随共享 switchTheme', (tester) async {
+  testWidgets('十六个开关不覆盖配色：轨道/拇指跟随共享 switchTheme', (tester) async {
     await _pumpSettings(
       tester,
       loginItem: _FakeLoginItemService(
         const LoginItemState(status: LoginItemStatus.enabled),
       ),
     );
+    await _settleSettingsControls(tester);
 
     final switches = <Finder>[
       _switchInGroup('settings-transfer-group'),
-      _switchInGroup('settings-device-retention-group'),
+      _switch(_autoDelete),
+      _switch(_autoWav),
       _switchInGroup('settings-asr-group'),
+      _switch(const ValueKey('settings-auto-restore-input')),
+      _switch(const ValueKey('settings-monitor-idle-sleep')),
+      for (final key in const [
+        'settings-notify-master',
+        'settings-notify-recording-disconnected',
+        'settings-notify-low-battery',
+        'settings-notify-bridge-unhealthy',
+        'settings-notify-transcription-done',
+        'settings-notify-input-guard-paused',
+        'settings-alert-sound',
+      ])
+        _switch(ValueKey(key)),
       _switch(_launchAtLogin),
       _switch(_silentStart),
       _switch(_hideOnClose),
     ];
+    expect(switches, hasLength(16));
     for (final finder in switches) {
       final sw = tester.widget<Switch>(finder);
       expect(sw.activeThumbColor, isNull, reason: '不得本地覆盖选中拇指色');
@@ -684,7 +736,7 @@ void main() {
       closeTo(tester.getTopRight(find.byKey(_startupGroup)).dx, 0.5),
       reason: '「刷新状态」是行尾右对齐的次级操作',
     );
-    // VP-11: status and refresh share one row, so the 32 pt action does not
+    // Status and refresh share one row, so the 32 pt action does not
     // float alone between the status line and the divider.
     expect(
       tester.getSize(refresh).height,
@@ -757,21 +809,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('开关槽 40×24、右缘贴内容列，开关与标题首行同顶（六个开关）', (tester) async {
+  testWidgets('开关槽 40×24、右缘贴内容列，开关与标题首行同顶（十六个开关）', (tester) async {
     await _pumpSettings(
       tester,
-      size: const Size(720, 2400),
+      size: const Size(720, 4200),
       loginItem: _FakeLoginItemService(
         const LoginItemState(status: LoginItemStatus.enabled),
       ),
     );
+    await _settleSettingsControls(tester);
 
     // Every settings switch, including the long-title third row of
     // 「启动与窗口」 and the ASR row, uses the same compact slot.
     const rows = <(String, String)>[
       ('settings-transfer-group', '自动传输'),
-      ('settings-device-retention-group', '用完删除设备录音'),
+      ('settings-auto-delete', '用完删除设备录音'),
+      ('settings-auto-wav', '同时保留 WAV 副本'),
       ('settings-asr-group', '录音实时转文字'),
+      ('settings-auto-restore-input', '防止蓝牙耳机抢走麦克风'),
+      ('settings-monitor-idle-sleep', '空闲时暂停回读监听'),
+      ('settings-notify-master', '启用提醒'),
+      ('settings-notify-recording-disconnected', '录音意外中断'),
+      ('settings-notify-low-battery', '设备电量低'),
+      ('settings-notify-bridge-unhealthy', '桥接未就绪'),
+      ('settings-notify-transcription-done', '后台转写完成'),
+      ('settings-notify-input-guard-paused', '自动切回暂停'),
+      ('settings-alert-sound', '提示音'),
       ('settings-launch-at-login', '登录时自动启动'),
       ('settings-silent-start', '静默启动'),
       ('settings-hide-on-close', '关闭窗口时隐藏到菜单栏'),
@@ -841,11 +904,12 @@ void main() {
   testWidgets('分组节奏：标签→首行 16、组间 16、启动组分隔线 32', (tester) async {
     await _pumpSettings(
       tester,
-      size: const Size(720, 2400),
+      size: const Size(720, 4200),
       loginItem: _FakeLoginItemService(
         const LoginItemState(status: LoginItemStatus.enabled),
       ),
     );
+    await _settleSettingsControls(tester);
 
     // SectionLabel bottom 4 + SectionGroup top 12 = 16 from label to the
     // first text line box. The audio pipeline's first InfoRow drops its own
@@ -857,6 +921,7 @@ void main() {
       ('实时转写', '录音实时转文字', 16),
       ('音频链路', '虚拟麦克风', 16),
       ('诊断', '桥接日志', 16),
+      ('提醒', '启用提醒', 16),
       ('启动与窗口', '登录时自动启动', 16),
     ];
     for (final (label, firstRow, expected) in labelPairs) {
@@ -882,7 +947,8 @@ void main() {
       ('settings-device-retention-group', '实时转写'),
       ('settings-asr-group', '音频链路'),
       ('settings-audio-pipeline-group', '诊断'),
-      ('settings-diagnostics-group', '启动与窗口'),
+      ('settings-diagnostics-group', '提醒'),
+      ('settings-notifications-group', '启动与窗口'),
     ];
     for (final (groupKey, nextLabel) in groupPairs) {
       final gap =
@@ -909,7 +975,7 @@ void main() {
     expect(
       startupDividers,
       findsNWidgets(2),
-      reason: '启动与窗口组内两条分隔线；音频链路组的三条不在范围内',
+      reason: '启动与窗口组内两条分隔线；音频链路组的六条不在范围内',
     );
     for (var i = 0; i < 2; i++) {
       expect(
@@ -1125,12 +1191,12 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('520×1600 @2.0×：桥接未就绪原因与下一步完整渲染、无溢出', (
+  testWidgets('520×3600 @2.0×：桥接未就绪原因与下一步完整渲染、无溢出', (
     tester,
   ) async {
     final c = await _pumpSettings(
       tester,
-      size: const Size(520, 1600),
+      size: const Size(520, 3600),
       textScale: 2,
       loginItem: _FakeLoginItemService(
         const LoginItemState(status: LoginItemStatus.enabled),
@@ -1162,10 +1228,10 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('520×1600 @2.0×（720 最小窗扣侧栏）：长中文说明与分组无溢出', (tester) async {
+  testWidgets('520×3600 @2.0×（720 最小窗扣侧栏）：长中文说明与分组无溢出', (tester) async {
     await _pumpSettings(
       tester,
-      size: const Size(520, 1600),
+      size: const Size(520, 3600),
       textScale: 2,
       loginItem: _FakeLoginItemService(
         const LoginItemState(status: LoginItemStatus.enabled),
@@ -1182,8 +1248,22 @@ void main() {
     expect(find.textContaining('作为麦克风录完后').evaluate().isNotEmpty, isTrue);
 
     // 滚到底：长中文（启动与窗口说明）也必须完整渲染且不溢出。
-    await tester.drag(find.byType(ListView), const Offset(0, -4000));
+    await tester.scrollUntilVisible(
+      find.byKey(_startupGroup),
+      400,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
     await tester.pump();
+    await _settle(
+      tester,
+      () => find.byKey(_refreshLoginItem).evaluate().isNotEmpty,
+      reason: '启动与窗口分组构建后读取登录项状态',
+    );
     expect(tester.takeException(), isNull);
     expect(find.byKey(_startupGroup), findsOneWidget);
     expect(
@@ -1248,10 +1328,10 @@ void main() {
     }
   });
 
-  testWidgets('520×1600 @2.0×：桥接日志操作回退为右对齐独立行', (tester) async {
+  testWidgets('520×3600 @2.0×：桥接日志操作回退为右对齐独立行', (tester) async {
     await _pumpSettings(
       tester,
-      size: const Size(520, 1600),
+      size: const Size(520, 3600),
       textScale: 2,
       loginItem: _FakeLoginItemService(
         const LoginItemState(status: LoginItemStatus.enabled),
@@ -1300,6 +1380,500 @@ void main() {
       reason: '2.0× 下操作行仍右对齐内容列',
     );
   });
+
+  testWidgets('存储格式开关默认关且说明写清 .opus/WAV 取舍', (tester) async {
+    final c = await _pumpSettings(
+      tester,
+      loginItem: _FakeLoginItemService(
+        const LoginItemState(status: LoginItemStatus.enabled),
+      ),
+    );
+
+    final sw = tester.widget<Switch>(_switch(_autoWav));
+    expect(sw.value, isFalse, reason: '默认只保留 .opus，不额外生成 WAV');
+    expect(sw.onChanged, isNotNull, reason: '设置已加载，开关必须可点击');
+    expect(
+      find.descendant(
+        of: find.byKey(_autoWav),
+        matching: find.textContaining('.opus'),
+      ),
+      findsOneWidget,
+      reason: '说明必须写明默认只保留原始 .opus',
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(_autoWav),
+        matching: find.textContaining('默认关闭'),
+      ),
+      findsOneWidget,
+      reason: '说明必须写明该开关默认关闭',
+    );
+
+    // 点击必须写回 controller（落盘链在 finally 里交还 root zone）。
+    try {
+      sw.onChanged!(true);
+      await tester.pump();
+      expect(c.autoGenerateWav, isTrue);
+      sw.onChanged!(false);
+      await tester.pump();
+      expect(c.autoGenerateWav, isFalse);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await _reanchorSettingsWrites(tester);
+    }
+  });
+
+  testWidgets('高视口下 Tab 顺序与控件视觉顺序一致，Space 只切换一次并落盘', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final login = _FakeLoginItemService(
+      const LoginItemState(status: LoginItemStatus.enabled),
+    );
+    final window = _FakeWindowPreferencesService();
+    final c = _CountingSettingsController(
+      loginItemService: login,
+      windowPreferencesService: window,
+    );
+    final bridgeLog = (await tester.runAsync(() async {
+      final file = File(
+        '${_root.root.path}/settings-keyboard-bridge.log',
+      );
+      await file.writeAsString('[Bridge] ready: test fixture\n');
+      return file;
+    }))!;
+    await _pumpSettings(
+      tester,
+      loginItem: login,
+      windowPreferences: window,
+      controller: c,
+      bridgeLogFile: bridgeLog,
+    );
+    await _settle(
+      tester,
+      () =>
+          c.settingsReady &&
+          c.loginItemState != null &&
+          find.byKey(const ValueKey('settings-monitor-idle-sleep')).evaluate().isNotEmpty &&
+          find.byKey(const ValueKey('settings-notify-master')).evaluate().isNotEmpty &&
+          find.byKey(const ValueKey('settings-asr-save')).evaluate().isNotEmpty &&
+          find.text('正在读取服务配置…').evaluate().isEmpty,
+      reason: '设置页全部控件加载完成',
+    );
+    await tester.pump();
+    expect(
+      tester
+          .widget<TextButton>(
+            find.byKey(const ValueKey('settings-bridge-log-copy')),
+          )
+          .onPressed,
+      isNotNull,
+      reason: '隔离日志文件存在时桥接日志操作必须启用，以便纳入键盘覆盖',
+    );
+    expect(
+      tester
+          .widget<TextButton>(
+            find.byKey(const ValueKey('settings-bridge-log-open')),
+          )
+          .onPressed,
+      isNotNull,
+    );
+
+    int compareRects(Rect a, Rect b) {
+      final sameRow = a.top < b.bottom && b.top < a.bottom;
+      if (sameRow) return a.left.compareTo(b.left);
+      return a.top.compareTo(b.top);
+    }
+
+    final interactive = find.byWidgetPredicate(_isInteractiveControl);
+    final interactiveCount = interactive.evaluate().length;
+    final enabledUnits = <({String baseLabel, Element element, Rect rect})>[];
+    final disabledElements = Map<Element, String>.identity();
+    for (var i = 0; i < interactiveCount; i++) {
+      final finder = interactive.at(i);
+      final element = finder.evaluate().single;
+      final widget = element.widget;
+      final baseLabel = _controlLabel(element, 'control-$i');
+      if (!_isEnabledInteractiveControl(widget)) {
+        disabledElements[element] = baseLabel;
+        continue;
+      }
+      enabledUnits.add((
+        baseLabel: baseLabel,
+        element: element,
+        rect: tester.getRect(finder),
+      ));
+    }
+
+    final grouped = <String, List<({String baseLabel, Element element, Rect rect})>>{};
+    for (final unit in enabledUnits) {
+      grouped.putIfAbsent(unit.baseLabel, () => []).add(unit);
+    }
+    final targets = <({String label, Element element, Rect rect})>[];
+    for (final entry in grouped.entries) {
+      final units = [...entry.value];
+      if (units.length == 1) {
+        targets.add((
+          label: entry.key,
+          element: units.single.element,
+          rect: units.single.rect,
+        ));
+      } else {
+        units.sort((a, b) => compareRects(a.rect, b.rect));
+        for (var i = 0; i < units.length; i++) {
+          targets.add((
+            label: '${entry.key}#$i',
+            element: units[i].element,
+            rect: units[i].rect,
+          ));
+        }
+      }
+    }
+
+    int countBase(String base) => targets
+        .where((target) => target.label == base || target.label.startsWith('$base#'))
+        .length;
+
+    expect(
+      countBase('settings-audio-profile-group'),
+      AudioProfile.values.length,
+      reason: '原声直通/远端/衣领/贴嘴分段按钮必须全部纳入 Tab 覆盖',
+    );
+    expect(
+      countBase('settings-asr-mode'),
+      AsrMode.values.length,
+      reason: '自动/流式/批量分段按钮必须全部纳入 Tab 覆盖',
+    );
+    expect(countBase('settings-asr-preset-openai'), 1);
+    expect(countBase('settings-asr-preset-groq'), 1);
+    expect(countBase('settings-asr-preset-local'), 1);
+    for (final label in const [
+      'settings-asr-base-url',
+      'settings-asr-api-key',
+      'settings-asr-model',
+      'settings-asr-language',
+      'settings-asr-chunk-seconds',
+      'settings-asr-timeout-ms',
+      'settings-asr-api-key-visibility',
+      'settings-fix-default-input',
+      'settings-bridge-log-copy',
+      'settings-bridge-log-open',
+      'settings-auto-delete',
+      'settings-auto-wav',
+      'settings-silent-start',
+      'settings-hide-on-close',
+      'settings-launch-at-login',
+      'settings-self-test',
+      'settings-export-diagnostics',
+      'settings-open-quarantine',
+      'settings-device-recheck',
+      'settings-asr-test',
+      'settings-asr-save',
+      'settings-login-item-refresh',
+    ]) {
+      expect(
+        countBase(label),
+        1,
+        reason: '可用控件必须已纳入键盘覆盖：$label',
+      );
+    }
+    expect(
+      disabledElements.keys.any(
+        (element) =>
+            element.widget is Switch &&
+            (element.widget as Switch).onChanged == null,
+      ),
+      isTrue,
+      reason: '未配置 ASR 时禁用的开关应存在于列表但不应纳入可用目标',
+    );
+
+    final expectedOrder = ([...targets]
+          ..sort((a, b) => compareRects(a.rect, b.rect)))
+        .map((t) => t.label)
+        .toList();
+
+    final targetElements = Map<Element, String>.identity();
+    for (final target in targets) {
+      targetElements[target.element] = target.label;
+    }
+    String? focusedTargetLabel() {
+      final context = FocusManager.instance.primaryFocus?.context;
+      if (context == null) return null;
+      var label = targetElements[context];
+      if (label != null) return label;
+      context.visitAncestorElements((ancestor) {
+        label = targetElements[ancestor];
+        return label == null;
+      });
+      return label;
+    }
+
+    bool focusInsideDisabled() {
+      final context = FocusManager.instance.primaryFocus?.context;
+      if (context == null) return false;
+      if (disabledElements.containsKey(context)) return true;
+      var found = false;
+      context.visitAncestorElements((ancestor) {
+        if (disabledElements.containsKey(ancestor)) {
+          found = true;
+          return false;
+        }
+        return true;
+      });
+      return found;
+    }
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    final visited = <String>[];
+    var completedTargetsStep = -1;
+    for (var step = 0; step < 250; step++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(
+        focusInsideDisabled(),
+        isFalse,
+        reason: '禁用控件不得进入 Tab 焦点顺序（step $step）',
+      );
+      final label = focusedTargetLabel();
+      expect(
+        label,
+        isNotNull,
+        reason:
+            'Tab 焦点必须落在已登记的可用控件上，不能静默忽略未登记控件'
+            '（step $step, focus ${FocusManager.instance.primaryFocus}）',
+      );
+      if (!visited.contains(label)) {
+        visited.add(label!);
+      }
+      if (completedTargetsStep < 0 && visited.length == targets.length) {
+        completedTargetsStep = step;
+      }
+      if (completedTargetsStep >= 0 && step >= completedTargetsStep + 2) {
+        break;
+      }
+    }
+    expect(visited.length, targets.length, reason: '每个可用控件必须至少获得一次焦点');
+    expect(
+      visited,
+      expectedOrder,
+      reason: 'Tab 焦点顺序必须与页面控件的阅读顺序一致，且每个可用开关/分段/按钮/输入框都可达',
+    );
+
+    final autoDeleteSwitch = _switch(_autoDelete);
+    final autoDeleteFinder = find.bySemanticsLabel(
+      RegExp('^用完删除设备录音' r'(?:\n|$)'),
+    );
+    expect(
+      tester.getSemantics(autoDeleteFinder).getSemanticsData().flagsCollection.isToggled,
+      Tristate.isTrue,
+    );
+
+    try {
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await _tabTo(tester, autoDeleteSwitch, max: 200);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+
+      expect(c.autoDeleteCalls, 1, reason: 'Space 只能触发一次切换');
+      expect(c.autoDeleteDeviceRecordings, isFalse);
+      expect(tester.widget<Switch>(autoDeleteSwitch).value, isFalse);
+      expect(
+        tester.getSemantics(autoDeleteFinder).getSemanticsData().flagsCollection.isToggled,
+        Tristate.isFalse,
+        reason: '读屏节点的 toggled 状态必须跟随切换',
+      );
+      await _settlePersistedSetting(
+        tester,
+        'autoDeleteDeviceRecordings',
+        false,
+      );
+      final saved = await _readSettings(tester);
+      expect(saved['autoDeleteDeviceRecordings'], isFalse);
+      expect(c.autoDeleteCalls, 1);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await _reanchorSettingsWrites(tester);
+    }
+    handle.dispose();
+  });
+
+  testWidgets('720x560：顶部开关可达，滚动到底部启动分组后仍可 Tab 与 Space 操作', (
+    tester,
+  ) async {
+    final login = _FakeLoginItemService(
+      const LoginItemState(status: LoginItemStatus.enabled),
+    );
+    final window = _FakeWindowPreferencesService();
+    final c = await _pumpSettings(
+      tester,
+      loginItem: login,
+      windowPreferences: window,
+      size: const Size(720, 560),
+    );
+    try {
+      expect(tester.takeException(), isNull);
+      final topSwitch = _switchInGroup('settings-transfer-group');
+      expect(topSwitch, findsOneWidget);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await _tabTo(tester, topSwitch);
+      expect(_focusWithin(topSwitch), isTrue);
+      expect(tester.getRect(topSwitch).bottom, lessThanOrEqualTo(560));
+      expect(tester.takeException(), isNull);
+
+      await tester.scrollUntilVisible(
+        find.byKey(_startupGroup),
+        400,
+        scrollable: find.byType(Scrollable).first,
+        maxScrolls: 100,
+      );
+      await tester.pump();
+      await _settle(
+        tester,
+        () =>
+            find.byKey(_startupGroup).evaluate().isNotEmpty &&
+            c.loginItemState != null &&
+            c.settingsReady &&
+            find.byKey(_silentStart).evaluate().isNotEmpty,
+        reason: '底部启动分组加载完成',
+      );
+      await tester.pump();
+
+      final silentSwitch = _switch(_silentStart);
+      await tester.scrollUntilVisible(
+        silentSwitch,
+        150,
+        scrollable: find.byType(Scrollable).first,
+        maxScrolls: 20,
+      );
+      await tester.pump();
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await _tabTo(tester, silentSwitch, max: 120);
+      expect(_focusWithin(silentSwitch), isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(c.silentStart, isTrue, reason: '底部开关可由 Space 激活');
+      await _settle(
+        tester,
+        () => window.calls.isNotEmpty,
+        reason: '静默启动保存成功后调用窗口通道',
+      );
+      expect(window.calls.single, {
+        'silentStart': true,
+        'hideOnClose': true,
+        'initial': false,
+      });
+      await _settlePersistedSetting(tester, 'silentStart', true);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await _reanchorSettingsWrites(tester);
+    }
+  });
+}
+
+class _CountingSettingsController extends RecorderController {
+  _CountingSettingsController({
+    required super.loginItemService,
+    required super.windowPreferencesService,
+  }) : super(loadPersistedState: false);
+
+  int autoDeleteCalls = 0;
+
+  @override
+  void setAutoDeleteDeviceRecordings(bool value) {
+    autoDeleteCalls++;
+    super.setAutoDeleteDeviceRecordings(value);
+  }
+}
+
+bool _isInteractiveControl(Widget widget) =>
+    widget is Switch || widget is ButtonStyleButton || widget is TextField;
+
+bool _isEnabledInteractiveControl(Widget widget) {
+  if (widget is Switch) return widget.onChanged != null;
+  if (widget is ButtonStyleButton) return widget.onPressed != null;
+  if (widget is TextField) return widget.enabled ?? true;
+  return false;
+}
+
+String _controlLabel(Element element, String fallback) {
+  String? settingsKey(Key? key) =>
+      key is ValueKey<String> && key.value.startsWith('settings-')
+          ? key.value
+          : null;
+  final own = settingsKey(element.widget.key);
+  if (own != null) return own;
+  var label = fallback;
+  element.visitAncestorElements((ancestor) {
+    final found = settingsKey(ancestor.widget.key);
+    if (found != null) {
+      label = found;
+      return false;
+    }
+    return true;
+  });
+  return label;
+}
+
+
+bool _focusWithin(Finder finder) {
+  final context = FocusManager.instance.primaryFocus?.context;
+  if (context == null) return false;
+  final matches = finder.evaluate().toList();
+  for (final match in matches) {
+    if (match == context) return true;
+    var found = false;
+    context.visitAncestorElements((ancestor) {
+      if (ancestor == match) {
+        found = true;
+        return false;
+      }
+      return true;
+    });
+    if (found) return true;
+  }
+  return false;
+}
+
+Future<void> _tabTo(WidgetTester tester, Finder target, {int max = 60}) async {
+  for (var i = 0; i < max; i++) {
+    if (_focusWithin(target)) return;
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+  }
+  fail('focus never reached $target within $max Tab presses');
+}
+
+Future<void> _settlePersistedSetting(
+  WidgetTester tester,
+  String key,
+  Object? expected,
+) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 5));
+  while (true) {
+    final raw = await tester.runAsync(() async {
+      if (!await _settingsFile.exists()) return null;
+      return _settingsFile.readAsString();
+    });
+    if (raw != null) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map && decoded[key] == expected) return;
+      } catch (_) {}
+    }
+    if (DateTime.now().isAfter(deadline)) {
+      fail('timed out waiting for persisted setting $key == $expected');
+    }
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 2)),
+    );
+    await tester.pump();
+  }
 }
 
 /// Mounts the real [SettingsScreen] with a controller that never loads the
@@ -1308,22 +1882,26 @@ Future<RecorderController> _pumpSettings(
   WidgetTester tester, {
   required LoginItemService loginItem,
   WindowPreferencesService? windowPreferences,
-  Size size = const Size(720, 1600),
+  Size size = const Size(720, 3600),
   double textScale = 1,
+  RecorderController? controller,
+  File? bridgeLogFile,
 }) async {
-  final controller = RecorderController(
-    loadPersistedState: false,
-    loginItemService: loginItem,
-    windowPreferencesService: windowPreferences,
-  );
-  addTearDown(controller.dispose);
+  final c =
+      controller ??
+      RecorderController(
+        loadPersistedState: false,
+        loginItemService: loginItem,
+        windowPreferencesService: windowPreferences,
+      );
+  addTearDown(c.dispose);
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     ChangeNotifierProvider<RecorderController>.value(
-      value: controller,
+      value: c,
       child: MaterialApp(
         theme: AppTheme.light,
         builder: (context, child) => MediaQuery(
@@ -1331,18 +1909,42 @@ Future<RecorderController> _pumpSettings(
               .copyWith(textScaler: TextScaler.linear(textScale)),
           child: child!,
         ),
-        home: SettingsScreen(key: UniqueKey()),
+        home: SettingsScreen(
+          key: UniqueKey(),
+          bridgeLogFile: bridgeLogFile,
+        ),
       ),
     ),
   );
   await tester.pump();
-  // _StartupSection reads the login-item status in a post-frame callback.
+  // _StartupSection reads the login-item status in a post-frame callback only
+  // when the lazy list has built that group.
   await _settle(
     tester,
-    () => controller.loginItemState != null,
+    () =>
+        find.byKey(_startupGroup).evaluate().isEmpty ||
+        c.loginItemState != null,
     reason: '设置页读取登录项状态',
   );
-  return controller;
+  return c;
+}
+
+/// Waits until the settings controls that depend on service probes have
+/// rendered (readback sleep and notification switches).
+Future<void> _settleSettingsControls(WidgetTester tester) async {
+  await _settle(
+    tester,
+    () =>
+        find
+            .byKey(const ValueKey('settings-monitor-idle-sleep'))
+            .evaluate()
+            .isNotEmpty &&
+        find
+            .byKey(const ValueKey('settings-notify-master'))
+            .evaluate()
+            .isNotEmpty,
+    reason: '设置页的新开关渲染完成',
+  );
 }
 
 /// Conditional wait that also lets real file I/O run under FakeAsync.
@@ -1392,26 +1994,35 @@ Future<Map<String, dynamic>> _readSettings(WidgetTester tester) async {
 /// A save started inside one widget test belongs to that test's FakeAsync zone;
 /// a later test chaining on the completed future would wait forever. Draining
 /// and appending one root-zone no-op save keeps later tests able to persist.
+///
+/// The drain itself needs both halves of the test environment: real time for
+/// the file I/O and a pumped fake queue for the save chain's continuations. A
+/// plain `runAsync` around the drain never finishes for a fire-and-forget
+/// write (for example one started by a settings switch), so alternate them.
 Future<void> _reanchorSettingsWrites(WidgetTester tester) async {
-  try {
+  var drained = false;
+  unawaited(
+    AppSettingsStore.debugDrainPendingWrites().then((_) => drained = true),
+  );
+  final deadline = DateTime.now().add(const Duration(seconds: 2));
+  while (!drained && DateTime.now().isBefore(deadline)) {
     await tester.runAsync(
-      () => AppSettingsStore.debugDrainPendingWrites().timeout(
-        const Duration(seconds: 2),
-      ),
+      () => Future<void>.delayed(const Duration(milliseconds: 2)),
     );
-  } catch (_) {
-    // The test's own save already timed out; the root-zone save below still
-    // re-anchors the chain for the remaining tests.
+    await tester.pump();
   }
   late Future<void> anchored;
   Zone.root.run(() {
     anchored = AppSettingsStore.save(const AppSettings());
   });
   try {
-    await tester.runAsync(() => anchored.timeout(const Duration(seconds: 2)));
-  } catch (_) {
     // Best effort: never fail a test on the re-anchor itself.
-  }
+    await tester.runAsync(
+      () => anchored
+          .timeout(const Duration(seconds: 2))
+          .catchError((Object _) {}),
+    );
+  } catch (_) {}
 }
 
 class _FakeLoginItemService implements LoginItemService {

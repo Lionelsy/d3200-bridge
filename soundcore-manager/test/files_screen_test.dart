@@ -23,9 +23,15 @@ import 'package:provider/provider.dart';
 import 'support/app_test_root.dart';
 import 'support/fake_ble_service_base.dart';
 import 'support/wav_cleanup_fixtures.dart';
+import 'support/notification_isolation.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    installNotificationIsolation();
+  });
+  tearDown(clearNotificationIsolation);
 
   Finder iconButton(String tooltip) => find.byWidgetPredicate(
     (widget) => widget is IconButton && widget.tooltip == tooltip,
@@ -848,7 +854,7 @@ void main() {
       expect(paths.first, audio.path);
       expect(paths, hasLength(2));
       expect(await File(paths.last).readAsString(), '张三：第一行\n张三：第二行');
-      // D13: the transcript sidecar belongs to this test file's isolated root,
+      // The transcript sidecar belongs to this test file's isolated root,
       // never to a shared systemTemp/AnkerRecorder/share.
       expect(
         isInsideAppTestRoot(paths.last),
@@ -951,7 +957,7 @@ void main() {
     tester,
   ) async {
     final directory = Directory.systemTemp.createTempSync(
-      'r11_unknown_mirror_',
+      'unknown_mirror_',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final ble = _DropBle();
@@ -1099,7 +1105,7 @@ void main() {
         isNull,
       );
       // The row itself is not part of the in-flight take: its single-row
-      // delete stays open (D14 keeps the existing single-row behaviour).
+      // delete stays open (keeping the existing single-row behaviour).
       final delete = tester.widget<IconButton>(iconButton('在设备上删除'));
       expect(delete.onPressed, isNotNull);
 
@@ -1112,7 +1118,7 @@ void main() {
       expect(
         tester.widget<IconButton>(iconButton('删除所选')).onPressed,
         isNull,
-        reason: 'D14 closes every device batch write during local processing',
+        reason: 'every device batch write is closed during local processing',
       );
     },
   );
@@ -1132,7 +1138,7 @@ void main() {
 
     expect(c.fileProcessingBusy, isTrue);
     // A single row that is not bound to the active take keeps its own
-    // delete; only the batch write is closed by D14.
+    // delete; only the batch write is closed.
     expect(
       tester.widget<IconButton>(iconButton('在设备上删除')).onPressed,
       isNotNull,
@@ -1246,6 +1252,57 @@ void main() {
     expect(find.textContaining('1700000000.wav'), findsOneWidget);
   });
 
+  testWidgets('copying one hotspot field confirms the copy', (tester) async {
+    final c = _WifiExportController()
+      ..connected = true
+      ..files = [OfflineFileEntry(fileId: 1700000000, sizeBytes: 160)];
+    addTearDown(c.dispose);
+    await pumpFiles(tester, c);
+    await tester.tap(find.text('设备端 (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('通过 Wi-Fi 下载全部'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Wi‑Fi 导出'), findsOneWidget);
+
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    // The sheet offers one copy button per credential row; the first one is
+    // the SSID.
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.tap(find.byTooltip('复制 SSID'));
+    await tester.pump();
+    expect(copied, ['WiFi-test']);
+    expect(
+      find.byType(SnackBar),
+      findsOneWidget,
+      reason: 'a single-field copy must confirm itself, unlike a silent write',
+    );
+    expect(find.text('已复制 SSID 与密码'), findsNothing);
+
+    // The password row copies its own value and confirms again.
+    await tester.tap(find.byTooltip('复制密码'));
+    await tester.pump();
+    expect(copied, ['WiFi-test', '12345678']);
+    expect(find.byType(SnackBar), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Wi-Fi sheet keeps an all-rejected transfer open with details', (
     tester,
   ) async {
@@ -1321,7 +1378,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // No opacity layer may hide the hit target: an invisible but clickable
-      // button is exactly what A2 removed.
+      // button is exactly what the fix removed.
       expect(
         find.descendant(
           of: deviceRow(file.fileId),
@@ -1423,9 +1480,15 @@ void main() {
     expect(find.byKey(const ValueKey('files-error-banner')), findsOneWidget);
     expect(find.byKey(const ValueKey('auto-delete-notice')), findsOneWidget);
     expect(find.byKey(const ValueKey('storage-overview')), findsOneWidget);
-    // Keep A1's bridge banner out of this measurement: the budget is for the
+    // Keep the bridge banner out of this measurement: the budget is for the
     // library header, not for a second notice stacked above the library.
     expect(find.byKey(const ValueKey('workbench-bridge-notice')), findsNothing);
+    // The default-input notice shares the same slot; measuring it here
+    // would silently move the 45 % budget.
+    expect(
+      find.byKey(const ValueKey('workbench-default-input-notice')),
+      findsNothing,
+    );
 
     await tester.drag(header, const Offset(0, -240));
     await tester.pump();
@@ -1502,7 +1565,7 @@ void main() {
       await pumpShell(tester, c, size: const Size(720, 560), scale: 2);
 
       // Starting keeps Home silent; switch to a ready-but-partial bridge so
-      // A1's notice shares the same 45 % header budget as A3's error/export
+      // The bridge notice shares the same 45 % header budget as the error/export
       // cards. The banner must not push the library below two full rows.
       c.bridgeHealth = const BridgeHealth.ready(
         engineAxis: BridgeAxisState.up,
@@ -1529,7 +1592,7 @@ void main() {
 class _WorstHeaderController extends RecorderController {
   _WorstHeaderController() : super(loadPersistedState: false) {
     connected = true;
-    // Fixed starting health keeps A3's baseline measurement free of A1's
+    // Fixed starting health keeps the baseline measurement free of the bridge
     // notice; the combined-state test below switches it on inside the same
     // 45 % header budget.
     bridgeHealth = const BridgeHealth.starting();
@@ -1624,7 +1687,7 @@ class _RefreshRecorderController extends RecorderController {
   }
 }
 
-/// R11 list lifecycle: the flags are observable and retries are wired.
+/// List lifecycle: the flags are observable and retries are wired.
 class _LifecycleController extends RecorderController {
   _LifecycleController() : super(loadPersistedState: false);
 
@@ -1651,7 +1714,7 @@ class _UnknownTakeController extends RecorderController {
   bool get deviceTakeMayBeOpen => unknownTake;
 }
 
-/// R11 Wi-Fi sheet: begin returns an endpoint, continue resolves verified or
+/// Wi-Fi sheet: begin returns an endpoint, continue resolves verified or
 /// all-rejected. No socket is opened; the network probe always says "not
 /// joined" so the test drives the manual start button.
 class _WifiExportController extends RecorderController {
@@ -1680,7 +1743,7 @@ class _WifiExportController extends RecorderController {
   }
 
   @override
-  Future<bool> isOnSoftApNetwork() async => false;
+  Future<bool> awaitSoftApNetwork() async => false;
 
   @override
   Future<List<String>> continueWifiExport() async {
@@ -1786,7 +1849,7 @@ class _DropBle extends FakeBleServiceBase {
   }
 }
 
-/// Local-library build counter for the P2 position-tick test.
+/// Local-library build counter for the position-tick test.
 ///
 /// Every visible local row calls `recordingView`; the counter sees that work
 /// without touching production code.

@@ -4,21 +4,22 @@
 // 17890, no production build, no driver or running-app interaction.
 //
 // Invariants:
-//  I1  An App take keeps milliseconds in `startedAt`; the device truncates the
+//  - An App take keeps milliseconds in `startedAt`; the device truncates the
 //      fileId to whole seconds. A fileId in the *same* second must still be
 //      bound to the take and deleted exactly once.
-//  I2  A file present in the pre-start inventory is never bound or deleted,
+//  - A file present in the pre-start inventory is never bound or deleted,
 //      even if it sits one second before `startedAt` and its 1A06 is replayed.
-//  I3  A different live file retires the App take: a device-key take that
+//  - A different live file retires the App take: a device-key take that
 //      follows can never inherit `appStopRequested` (zero deleteFile).
-//  I4  A file present in the pre-start inventory is never deleted.
-//  I5  A repeat quit while cleanup is in flight must return `.terminateLater`,
+//  - A file present in the pre-start inventory is never deleted.
+//  - A repeat quit while cleanup is in flight must return `.terminateLater`,
 //      never `.terminateNow` (which would truncate 0x82 00 / disconnect).
 
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/ble/realtime_stream.dart';
 import 'package:anker_recorder/protocol/commands.dart';
@@ -31,7 +32,7 @@ import 'package:path/path.dart' as p;
 
 import 'support/app_test_root.dart';
 
-/// Explicit per-file root for exports (D13).
+/// Explicit per-file root for exports.
 late AppTestRoot _testRoot;
 
 void main() {
@@ -73,7 +74,7 @@ void main() {
   });
 
   test(
-    'I1: startedAt 900 ms + fileId in the same second still deletes once',
+    'startedAt 900 ms + fileId in the same second still deletes once',
     () async {
       final startedAt = DateTime(2026, 11, 17, 12, 30, 0, 900);
       // The device stores whole seconds, so the file it creates during this
@@ -101,7 +102,7 @@ void main() {
   );
 
   test(
-    'I2: a pre-start file one second before startedAt is never deleted',
+    'a pre-start file one second before startedAt is never deleted',
     () async {
       final startedAt = DateTime(2026, 11, 17, 12, 40, 0, 900);
       // 12:39:59 is older than the take; it may be a background file and must
@@ -127,7 +128,7 @@ void main() {
   );
 
   test(
-    'I3a: A active -> B active (1A06 switch) -> B done never deletes',
+    'A active -> B active (1A06 switch) -> B done never deletes',
     () async {
       final ble = _FakeBle();
       final c = _controller(ble);
@@ -173,7 +174,7 @@ void main() {
   );
 
   test(
-    'I3b: lost A done -> B active -> App stop -> B done never deletes',
+    'lost A done -> B active -> App stop -> B done never deletes',
     () async {
       final ble = _FakeBle();
       final c = _controller(ble);
@@ -226,7 +227,7 @@ void main() {
   );
 
   test(
-    'I4: a file that existed before the App start is never deleted',
+    'a file that existed before the App start is never deleted',
     () async {
       final ble = _FakeBle();
       final c = _controller(ble);
@@ -248,7 +249,7 @@ void main() {
   );
 
   test(
-    'I5: AppDelegate .waiting returns .terminateLater, never .terminateNow',
+    'AppDelegate .waiting returns .terminateLater, never .terminateNow',
     () {
       final source = File('macos/Runner/AppDelegate.swift').readAsStringSync();
       // A shared branch is the exact regression: a second Cmd+Q during cleanup
@@ -324,6 +325,7 @@ OfflineFileEntry _entry(int fileId, {required int frames}) => OfflineFileEntry(
 RecorderController _controller(_FakeBle ble, {DateTime Function()? clock}) {
   final controller = RecorderController(
     loadPersistedState: false,
+    opusSampleProbe: (_) async => OpusSampleVerdict.ok,
     ble: ble,
     deviceStartProbeTimeout: const Duration(milliseconds: 40),
     deviceDeleteFlushDelay: const Duration(milliseconds: 20),

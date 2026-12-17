@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 
-/// Thin page frame: B1 background, safe area and an optional page title.
+/// Thin page frame: visual-spec background, safe area and an optional title.
 ///
 /// Phase 1 only introduces this component; existing screens keep their own
 /// scaffolds until the later visual phases migrate them. [GradientScaffold]

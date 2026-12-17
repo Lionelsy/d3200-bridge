@@ -1,8 +1,8 @@
-// R9 gate: offline BLE pull data integrity + local export completeness.
+// Gate: offline BLE pull data integrity + local export completeness.
 //
 // Fully offline: fake packet streams, fake BLE, and a temp export directory
 // (path_provider is mocked). No real device, no ports, no long production
-// timers. The pull contract under test is the R9 design:
+// timers. The pull contract under test is the design below:
 //
 //  * nothing is written before this file's 1A07 head (slices are dropped);
 //  * a 97 B head must unwrap its file key or the pull fails closed — a 97 B
@@ -45,7 +45,7 @@ void main() {
   String partPath(int fileId) => '${exportsPath()}/$fileId.opus.part';
 
   setUp(() async {
-    directory = await Directory.systemTemp.createTemp('r9-pull-');
+    directory = await Directory.systemTemp.createTemp('ble-pull-');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           _pathProviderChannel,

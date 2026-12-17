@@ -8,9 +8,12 @@ import 'package:anker_recorder/ui/widgets/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'support/settings_surface_isolation.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(installSettingsSurfaceIsolation);
+  tearDown(clearSettingsSurfaceIsolation);
 
   test('disconnected recorder cannot leave the live page active', () {
     final controller = RecorderController(loadPersistedState: false);
@@ -51,7 +54,7 @@ void main() {
     expect(controller.canResetDevice, isTrue);
   });
 
-  test('an active realtime tail queues a new start (R11)', () async {
+  test('an active realtime tail queues a new start', () async {
     final controller = RecorderController(loadPersistedState: false)
       ..connected = true;
     addTearDown(controller.dispose);
@@ -99,7 +102,7 @@ void main() {
     expect(controller.canStopRecording, isFalse);
   });
 
-  test('a live take stays pausable offline but cannot resume or stop (R11)', () {
+  test('a live take stays pausable offline but cannot resume or stop', () {
     final controller = RecorderController(loadPersistedState: false);
     addTearDown(controller.dispose);
 
@@ -186,18 +189,71 @@ void main() {
     await tester.pump();
     expect(controller.audioProfile, AudioProfile.close);
 
-    final retentionGroup = find.byKey(
-      const ValueKey('settings-device-retention-group'),
+    // 组内现在有两行开关，必须按行 key 取「用完删除设备录音」那一行。
+    final retentionRow = find.byKey(
+      const ValueKey('settings-auto-delete'),
     );
     expect(find.text('用完删除设备录音'), findsOneWidget);
     final retentionSwitch = tester.widget<Switch>(
-      find.descendant(of: retentionGroup, matching: find.byType(Switch)),
+      find.descendant(of: retentionRow, matching: find.byType(Switch)),
     );
     expect(retentionSwitch.value, isTrue);
     retentionSwitch.onChanged?.call(false);
     await tester.pump();
     expect(controller.autoDeleteDeviceRecordings, isFalse);
     expect(find.byType(SurfaceCard), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('settings expose four audio profiles including off', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final controller = RecorderController(loadPersistedState: false);
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: controller,
+        child: const MaterialApp(home: SettingsScreen()),
+      ),
+    );
+
+    final profileSelector = tester.widget<SegmentedButton<AudioProfile>>(
+      find.descendant(
+        of: find.byKey(const ValueKey('settings-audio-profile-group')),
+        matching: find.byType(SegmentedButton<AudioProfile>),
+      ),
+    );
+    expect(
+      profileSelector.segments.map((segment) => segment.value),
+      [
+        AudioProfile.far,
+        AudioProfile.shirt,
+        AudioProfile.close,
+        AudioProfile.off,
+      ],
+    );
+    expect(profileSelector.selected, {AudioProfile.shirt});
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('settings-audio-profile-group')),
+        matching: find.text('原声'),
+      ),
+      findsOneWidget,
+    );
+
+    profileSelector.onSelectionChanged?.call({AudioProfile.off});
+    await tester.pump();
+
+    expect(controller.audioProfile, AudioProfile.off);
+    // The description line follows the new selection.
+    expect(find.text(AudioProfile.off.description), findsOneWidget);
+    // Four segments must still fit the 390-wide settings column.
     expect(tester.takeException(), isNull);
   });
 

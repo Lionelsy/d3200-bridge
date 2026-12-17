@@ -16,6 +16,11 @@ class AppBottomNav extends StatelessWidget {
   final int index;
   final ValueChanged<int> onSelect;
 
+  /// Hairline top border. A [BoxDecoration] border reserves its stroke inside
+  /// the container's layout box, so the top inset subtracts it to keep the
+  /// visible geometry on the 4 pt rhythm.
+  static const double _topBorderWidth = 1;
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -23,12 +28,14 @@ class AppBottomNav extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: AppLayout.bottomNavHeight),
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.md,
-        AppSpacing.xs,
+        AppSpacing.xs - _topBorderWidth,
         AppSpacing.md,
         AppSpacing.xs,
       ),
       decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: AppColors.border)),
+        border: Border(
+          top: BorderSide(color: AppColors.border, width: _topBorderWidth),
+        ),
       ),
       child: Row(
         children: [
@@ -84,6 +91,9 @@ class _BottomNavItemState extends State<_BottomNavItem> {
   Widget build(BuildContext context) {
     final selected = widget.selected;
     final color = selected ? AppColors.accent : AppColors.textSecondary;
+    final duration = MediaQuery.of(context).disableAnimations
+        ? Duration.zero
+        : AppMotion.standard;
     return Expanded(
       child: Semantics(
         button: true,
@@ -98,14 +108,14 @@ class _BottomNavItemState extends State<_BottomNavItem> {
               if (focused != _focused) setState(() => _focused = focused);
             },
             child: AnimatedContainer(
-              duration: AppMotion.standard,
+              duration: duration,
               curve: AppMotion.curve,
-              padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxs),
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(widget.icon, color: color, size: 20),
-                  const SizedBox(height: AppSpacing.xxs),
+                  const SizedBox(height: AppSpacing.xs),
                   // The outer Semantics owns the button label; keep the
                   // visible copy out of the computed node.
                   ExcludeSemantics(
@@ -121,12 +131,12 @@ class _BottomNavItemState extends State<_BottomNavItem> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: AppSpacing.xxs),
+                  const SizedBox(height: AppSpacing.xs),
                   AnimatedContainer(
                     key: selected
                         ? const ValueKey('active-tab-indicator')
                         : null,
-                    duration: AppMotion.standard,
+                    duration: duration,
                     curve: AppMotion.curve,
                     width: selected ? 22 : 0,
                     height: 2,

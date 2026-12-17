@@ -373,9 +373,16 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                     ),
                     const SizedBox(height: AppSpacing.md),
                     if (_loading)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
-                        child: Center(child: CircularProgressIndicator()),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: AppSpacing.lg,
+                        ),
+                        child: Center(
+                          child: TickerMode(
+                            enabled: !MediaQuery.disableAnimationsOf(context),
+                            child: const CircularProgressIndicator(),
+                          ),
+                        ),
                       )
                     else if (_loadError != null)
                       Column(
@@ -497,7 +504,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                           key: const ValueKey('wav-cleanup-summary'),
                           style: AppType.rowTitle,
                         ),
-                        const SizedBox(height: AppSpacing.xxs),
+                        const SizedBox(height: AppSpacing.sm),
                         Text(
                           '扫描结果；执行时会重新校验每个文件，不匹配的会保留。',
                           key: const ValueKey('wav-cleanup-scan-note'),
@@ -506,6 +513,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                         if (plan.candidates.isNotEmpty) ...[
                           const SizedBox(height: AppSpacing.sm),
                           Text('勾选要清理的 WAV（默认不选）：', style: AppType.secondary),
+                          const SizedBox(height: AppSpacing.sm),
                           Wrap(
                             key: const ValueKey('wav-cleanup-bulk-actions'),
                             spacing: AppSpacing.sm,
@@ -544,39 +552,54 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                               ),
                             ],
                           ),
-                          for (final candidate in plan.candidatesNewestFirst)
-                            CheckboxListTile(
-                              key: ValueKey(
-                                'wav-cleanup-candidate-${candidate.fileId}',
-                              ),
-                              value: _selected.contains(candidate.fileId),
-                              onChanged: _running
-                                  ? null
-                                  : (checked) {
-                                      setState(() {
-                                        if (checked == true) {
-                                          _selected.add(candidate.fileId);
-                                        } else {
-                                          _selected.remove(candidate.fileId);
-                                        }
-                                      });
-                                    },
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              controlAffinity: ListTileControlAffinity.leading,
-                              title: Text(
-                                _fileName(candidate),
-                                style: AppType.secondary,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: Text(
-                                _candidateSubtitle(candidate),
-                                style: AppType.meta,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
+                          const SizedBox(height: AppSpacing.sm),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            spacing: AppSpacing.sm,
+                            children: [
+                              for (final candidate in plan.candidatesNewestFirst)
+                                CheckboxListTile(
+                                  key: ValueKey(
+                                    'wav-cleanup-candidate-${candidate.fileId}',
+                                  ),
+                                  value: _selected.contains(candidate.fileId),
+                                  onChanged: _running
+                                      ? null
+                                      : (checked) {
+                                          setState(() {
+                                            if (checked == true) {
+                                              _selected.add(candidate.fileId);
+                                            } else {
+                                              _selected.remove(candidate.fileId);
+                                            }
+                                          });
+                                        },
+                                  contentPadding: EdgeInsets.zero,
+                                  controlAffinity:
+                                      ListTileControlAffinity.leading,
+                                  title: Tooltip(
+                                    message: _fileName(candidate),
+                                    excludeFromSemantics: true,
+                                    child: Text(
+                                      _fileName(candidate),
+                                      style: AppType.secondary,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  subtitle: Tooltip(
+                                    message: _candidateSubtitle(candidate),
+                                    excludeFromSemantics: true,
+                                    child: Text(
+                                      _candidateSubtitle(candidate),
+                                      style: AppType.meta,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ] else ...[
                           const SizedBox(height: AppSpacing.sm),
                           Text(
@@ -642,7 +665,9 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                       ),
                       if (_lastOutcome!.failed.isNotEmpty)
                         ConstrainedBox(
-                          constraints: const BoxConstraints(maxHeight: 160),
+                          constraints: const BoxConstraints(
+                            maxHeight: AppLayout.resultScrollMaxHeight,
+                          ),
                           child: SingleChildScrollView(
                             key: const ValueKey('wav-cleanup-run-failed'),
                             child: Column(
@@ -689,7 +714,10 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
             ),
             const SizedBox(height: AppSpacing.lg),
             if (_running) ...[
-              const LinearProgressIndicator(),
+              TickerMode(
+                enabled: !MediaQuery.disableAnimationsOf(context),
+                child: const LinearProgressIndicator(),
+              ),
               const SizedBox(height: AppSpacing.sm),
               Text('正在清理，请勿退出…', style: AppType.secondary),
               const SizedBox(height: AppSpacing.sm),

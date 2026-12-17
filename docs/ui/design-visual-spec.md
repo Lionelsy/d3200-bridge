@@ -5,7 +5,14 @@
 > 上游输入：内部审计记录（未随仓库发布）与源码调研；批量选择/重命名部分与本规格第 8 节直接相关。
 > 方向：用户已选定「音频工作台」。本文件给出两套可落地子方案 **B1 原生分栏** 与 **B2 波形工作台**，并给出推荐。
 >
-> **2026-12-02 实现更新（录音库试点）**：B1 本地行由 90 pt / 2 行预览改为 **72 pt / 1 行预览**；`WorkbenchHeader` 由三行 126 pt 压到 **68 pt**（标题、设备名、扫描、录音同一行，状态点在下一行）；`⌘F` 由 AppKit 菜单转接到当前库标签的搜索框。下文 §4/§6/§10 的 90/2 行数字是当时的设计基线，当前代码与测试以 72/1 为准。A1 桥接提示的 `FilesBody.headerNotice` 落点与 `WorkbenchHeader` 1.14 文本缩放豁免需在实施评审时确认。
+> **2026-12-02 实现更新（录音库试点）**：B1 本地行由 90 pt / 2 行预览改为 **72 pt / 1 行预览**；`WorkbenchHeader` 由三行 126 pt 压到 **68 pt**（标题、设备名、扫描、录音同一行，状态点在下一行）；`⌘F` 已于 2026-12-07 移除（不再由 AppKit 菜单转接到搜索框），仅保留 `⌘W` 关窗，库搜索框仍可鼠标点击聚焦、文本过滤不变。下文早期 B1 设计段落中凡提及 90/2 行的数字是当时的设计基线，当前代码与测试以 72/1 为准。桥接提示已落在 `FilesBody.headerNotice`（与首页默认输入提示共用同一有界头部预算），`WorkbenchHeader` 的 `maxScaleFactor: 1.14` 文本缩放豁免覆盖固定 68 pt 头部 chrome、不作用于提示；这两项已由实现与测试固定。
+>
+> **2026-12-15 规格更新（体验层）**：以下条目为当前代码行为与最终数字：
+> - **搜索栏与 Tab（已落地）**：搜索框最小高 34、内容上下 6 pt、提示与输入字号 13（聚焦时边框在 1↔2 px 间切换，外层 40 pt 清除按钮叠加，高度不随焦点变化）；排序按钮在正常字号且可用宽 ≥420 pt 时显示当前排序状态文字（`按时间 · 新→旧` / `按时间 · 旧→新` / `按名称` / `按时长`，Tooltip 为「排序」），更窄或大字号（`scale(13) > 18`）时收成 40×40 图标按钮（Tooltip 为「排序：…」）；Tab 栏 1× 高 36（底部分割线，指示器距底 4 pt，`accentSoft` 选中底色），文字倍率 >18 时随文字增高；多选计数徽章最小宽 16、高 16、水平 4 pt、`TextScaler.noScaling` 10 pt；隐藏选择提示最小高 28、无纵向内边距、行高 1.0、允许换行并带 Tooltip；列表头部滚动区按实际 Tab / 搜索行高度预留并受 45% 窗口高预算约束。对应令牌见 `AppLayout.searchFieldMinHeight` / `searchFieldVerticalPadding` / `tabBarHeight` / `selectionBadgeMinWidth`。
+> - **弹窗（已落地）**：设备解绑确认、恢复出厂、扫描错误详情、转写覆盖确认、连接引导错误详情、录音库与详情页删除 / 重命名 / 错误详情 / 蓝牙逐个下载、设置复核与 WAV 清理、试音自检等长内容 `AlertDialog` 已启用 `scrollable: true`（错误详情内容最大高为窗口高的 0.4）；连接引导成功步骤的头部提示与底部按钮固定、中部可滚动。
+> - **可拖拽分栏（已落地）**：宽/中窗（窗口宽 ≥900 pt）左栏默认 320，可在 300–440 pt 之间拖动；左栏与详情间 8 pt 拖拽把手（内绘 1 pt 分隔线），拖动按 1:1 本地预览、仅在松手且宽度变化时提交，聚焦后支持 ←/→（含按住重复）每次 8 pt、语义增减每次 8 pt、Tooltip 与滑块 Semantics；宽度写入 `listPaneWidth` 下次启动恢复（非法值忽略并夹紧到 300–440），布局窄窗夹紧（900 pt 窗最大 348、1120 pt 窗最大 432）不覆写偏好；窄于 900 pt 不显示把手；跨 900 pt 断点继续经稳定 `GlobalKey` 共用同一 `FilesBody` 并保留标签页、搜索词、排序与多选。
+> - **设置新增分组与控件（已落地）**：传输组新增「导出时自动连接设备热点」（仅系统支持自动加入时显示）；音频链路提供「设为默认输入」按钮与「防止蓝牙耳机抢走麦克风」开关；诊断组提供「空闲时暂停回读监听」、试音自检、导出诊断包…、打开隔离目录、重新校验并删除设备副本；新增「提醒」分组（启用提醒总开关 + 五类分类 + 提示音，共 7 个开关，总开关关闭时子项置灰保留值）。详情页、批量重命名与框架键盘可达性的更新见 §4.6、§8.4、§9.4–§9.5。
+> - **主窗口提醒横幅（已落地）**：应用内提醒成功投递时由只读广播流 `SystemNotifications.events` 发射，主窗口顶部 `NotificationBannerHost` 局部订阅（非 `StreamBuilder`，不触发全局刷新），同一时刻最多显示 1 条、额外 FIFO 最多排队 8 条（超出丢最旧），5 s 自动收起并可手动关闭（Tooltip「关闭提醒」）；标题最多 2 行、正文最多 3 行并各自提供完整 Tooltip，时间显示 `HH:mm`，`liveRegion` 播报；顶部 `Positioned` 浮层不改变头部与列表几何。横幅可见性为「生命周期可见 ∧ 原生主窗口可见性不为 false」：原生主窗口可见性来自 `soundcore/window` 的 `mainWindowVisible` 查询与 `windowVisibilityChanged` 推送（原生只在窗口显示 / 隐藏 / 最小化 / 恢复时推送且去重）；原生为 false（关闭窗口隐藏到菜单栏、静默启动、最小化）时清空当前与队列、忽略新事件，恢复后不补弹；原生为 true 不覆盖 `paused` / `hidden` / `detached` 生命周期判断；原生未知（通道不可用）时回退为仅按生命周期判断（`resumed` / `inactive` 可见）。横幅只在主窗口内容区渲染，主窗口不可见时不弹出窗口、不堆积；真机窗口隐藏 / 重开观感仍需真机确认。
 
 ---
 
@@ -34,10 +41,10 @@
 | 推荐方案 | **B1 原生分栏**作为基础，吸收 B2 的「录音中 hero」作为 live 态皮肤。 |
 | 默认窗口 | B1：**1180×760**，最小 **720×560**；B2：**1240×800**，最小 **760×560**。若原生最小尺寸不改，当前 625×1000 / 520×720 仍以窄窗单列运行。 |
 | 导航 | 宽窗侧边栏（B1 200 / B2 72 rail）；中窗 B1 收成 64 rail；窄窗统一底部导航 56。B1 宽/中窗为**三栏常驻**（侧栏/rail + 列表 + 详情），窄窗为单列 + push 详情。 |
-| 密度 | B1 本地行 **90**（标题 + 元信息 + 2 行预览，`minHeight`）、设备行 56；B2 本地行 64（2 行预览时 84）、设备行 44。 |
+| 密度 | B1 本地行 **72**（标题 + 元信息 + 1 行预览，`minHeight`）、设备行 56；B2 本地行 64（2 行预览时 84）、设备行 44。 |
 | 主色 | B1 `#1A6E76`（白底 5.94:1）；B2 `#0E737D`（白底 5.57:1）；录音红 B1 `#C43C3F` / B2 `#D23C36`。 |
 | 卡片 | 两套都**不用卡片阴影**；1px 描边/底色分层。阴影只给 popover、sheet、HUD。 |
-| 最大风险 | 波形/电平/计时/Bridge 状态目前**没有数据 API**；没有数据时只能画基线/刻度，不能画假波形。 |
+| 最大风险 | 波形峰值、录音计时与桥接的延迟/重启计数目前**没有数据 API**（电平已有主窗口 hero 的只读窄信号）；没有数据时只能画基线/刻度，不能画假波形。 |
 | 兼容底线 | 保留 `AppColors` 符号名、现有 key、精确文案、`InlinePlayer` 类型、`bottom-navigation-bar` 的 Container 结构；先改值、后加 token、最后改布局。 |
 
 **一句话**：B1 是「像 macOS 原生录音工作台」的低风险答案；B2 是「更像 Otter/Descript 的沉浸式录音台」的高辨识度答案。当前代码与测试状态更适合先落 B1，再把 B2 的 hero 作为 live 态增强，而不是把整套界面做成深色头部 + 波形优先。
@@ -50,14 +57,14 @@
 
 | # | 事实 | 证据 | 对设计的影响 |
 |---|---|---|---|
-| 1 | **运行时窗口是 625×1000，最小 520×720** | `soundcore-manager/macos/Runner/MainFlutterWindow.swift:9-13` | 所有布局预算必须按 625×1000 起算；625 宽只能做单列/窄窗。 |
+| 1 | **设计时运行时窗口是 625×1000，最小 520×720**；2026-12 已落地为默认 1180×760、最小 720×560 | `soundcore-manager/macos/Runner/MainFlutterWindow.swift`；`WindowPreferences.swift` | 本表保留设计时基线；当前布局预算按 1180×760 / 720×560 计算，窄窗仍按单列处理。 |
 | 2 | `MainMenu.xib` 里的 800×600 只是 XIB 初始 `contentRect`，会被 `awakeFromNib` 覆盖 | `soundcore-manager/macos/Runner/Base.lproj/MainMenu.xib:335`；`MainFlutterWindow.swift:12` | 内部审计记录（未随仓库发布） 把 800×600 当作当前默认窗口，**已过时**；本规格不采用该数字。 |
 | 3 | 主题只有颜色 + 6 个文字样式，没有间距/圆角/阴影 token | `soundcore-manager/lib/theme/app_theme.dart:4-41,74-111` | 先补 token，再谈视觉；否则继续散落魔法数。 |
 | 4 | Shell 底部是 Column，可叠「活动条 + 紧凑播放器 + 导航」三层 | `soundcore-manager/lib/ui/shell.dart:136-166` | 改版必须收敛为**单一 dock**；这是比换色更重要的结构修复。 |
 | 5 | 详情页底部自己还有 `_LiveControls` 或 `InlinePlayer` | `soundcore-manager/lib/ui/screens/recording_detail_screen.dart:342-365` | 详情页接管 transport，Shell 不再叠加；否则最坏 284 pt 底栏（审计估算）。 |
 | 6 | 没有深色主题，`AppTheme.dark => light` | `soundcore-manager/lib/theme/app_theme.dart:132-133` | 本轮明确 **light-only**，不要把它当已完成。 |
-| 7 | 没有波形峰值、电平、录音计时 API；`RecordingViewData` 无 elapsed | 内部审计记录（未随仓库发布）；`lib/state/recording.dart:92-116` | 波形/大计时必须做成「有数据才画，没数据画基线」；不能伪造。 |
-| 8 | `BridgeService` 只暴露 profile/start/stop，没有运行状态/延迟/重启计数 | 内部审计记录（未随仓库发布）；`lib/platform/bridge_service.dart:36-76` | Settings 的「音频链路」组只能先做占位，不能假装有数据。 |
+| 7 | 没有波形峰值与录音计时 API；`RecordingViewData` 无 elapsed（主窗口 hero 的实时电平已有只读窄信号，见下一条） | 内部审计记录（未随仓库发布）；`lib/state/recording.dart:92-116`；`lib/audio/live_level_meter.dart` | 波形/大计时必须做成「有数据才画，没数据画基线」；不能伪造。 |
+| 8 | `BridgeService` 暴露只读的 `ValueListenable<BridgeHealth>` health（engine / TCP / readback 三轴）；没有延迟/重启计数字段 | `soundcore-manager/lib/platform/bridge_service.dart:88-92` | 「音频链路」可以显示真实的三轴健康；延迟/重启计数仍不可得。 |
 | 9 | 菜单栏 snapshot 是 25 个**可序列化**顶层键 + 每设备 4 键，没有「最近录音」「计时」；`takeStateUnknown` 不序列化 | 内部审计记录（未随仓库发布）；`lib/state/menu_bar_snapshot.dart:115-141` | **v1 不显示最近录音/计时**，25 键冻结；若 v2 要做，必须新增附加通道方法，不改冻结的 25 键。 |
 | 10 | 设备端没有重命名协议，标题由 fileId 派生 | 内部审计记录（未随仓库发布） | 批量重命名**只做本地**；设备端显示禁用原因，不做伪重命名。 |
 | 11 | 测试把 key、精确文案、组件类型锁得很死；三处 `SurfaceCard findsNothing`、Settings 不得出现「设置」 | 内部审计记录（未随仓库发布）；`test/files_screen_test.dart:72`；`test/recorder_controller_test.dart:121,166,197` | 设计必须保留「设计 API」；宽窗改布局可以，但不能碰窄窗测试契约。 |
@@ -87,7 +94,7 @@
 4. **实色分层，不用卡片阴影。** 侧栏/列表/详情靠底色差 + 1px 分隔；阴影只给 popover、sheet、HUD。B2 也只允许 hero 本身是实色块，不给它加投影。
 5. **颜色双轨：文字色与填充色分开。** 语义色必须同时提供 `*Text`（对白底 ≥4.5:1）和 `*Fill`（浅底，不承担正文）。不要再用 `mint #12B886`（2.55:1）当 12 px 文字色。
 6. **中文优先。** 元信息不小于 11 px，正文不小于 13 px，中文分组标题不用 `toUpperCase()`；`SectionLabel` 现在对中文无效果，但英文会变全大写，统一改成「不转换 + 字距 0.4」。
-7. **桌面交互优先。** 右键菜单、Cmd 多选、Shift 区间、Cmd+F、空格播放、Esc 退出、可见焦点环；长按只作为兼容快捷方式，不再是唯一入口。
+7. **桌面交互优先。** 右键菜单、Cmd 多选、Shift 区间、空格播放、Esc 退出、可见焦点环；长按只作为兼容快捷方式，不再是唯一入口。（`⌘F` 搜索快捷键已于 2026-12-07 移除，仅保留 `⌘W` 关窗。）
 8. **不伪造数据。** 没有波形峰值就画一条 1px 基线 + 时间刻度；没有电平就画静态 5 格；没有 elapsed 就不显示跳动计时。任何「看起来在动」的图形都必须有真实数据源。
 
 ---
@@ -233,23 +240,25 @@
 
 | 档位 | 宽度（逻辑 pt） | 导航形态 | 栏宽 | 详情 |
 |---|---:|---|---|---|
-| Wide | ≥ 1120 | 侧边栏（200，带文字） | 200 + 320 + 自适应 | 三栏常驻，详情最小 480，内容最大 720 |
-| Medium | 900–1119 | 图标 rail（64） | 64 + 320 + 自适应 | 三栏常驻，详情最小 480 |
+| Wide | ≥ 1120 | 侧边栏（200，带文字） | 200 + 320（可拖拽 300–440，默认 320）+ 自适应 | 三栏常驻，详情最小 480，内容最大 720 |
+| Medium | 900–1119 | 图标 rail（64） | 64 + 320（可拖拽 300–440，默认 320）+ 自适应 | 三栏常驻，详情最小 480 |
 | Narrow | < 900 | 底部导航（56） | 单列 | 列表全宽；详情 push 全屏；底部导航隐藏 |
+
+**分栏拖拽（已落地）**：宽/中窗左栏与详情区之间有 8 pt 拖拽把手（`AppLayout.listPaneHandleWidth`，内绘 1 pt 分隔线），左栏宽度约束在 300–440 pt（`listPaneMinWidth` / `listPaneMaxWidth`），默认 320（`AppLayout.listWidth`）；拖动按 1:1 本地预览、仅在松手且宽度变化时提交写入设置键 `listPaneWidth`，聚焦把手后可用 ←/→（含按住重复）与语义增减每次 8 pt 提交；启动时异步恢复该键（忽略非法值并夹紧到 300–440），布局窄窗夹紧（可用宽度扣除把手后详情至少保留 480 pt：900 pt 窗最大 348 pt、1120 pt 窗最大 432 pt）不覆写偏好；拖动与键盘步进不重建列表数据、不丢选中/筛选/排序/播放状态；窄于 900 pt 不显示把手。把手提供 `AppFocusRing(drawInside: true)`、滑块 Semantics（label「调整录音库宽度」、value / increasedValue / decreasedValue、hint「左右拖动或用方向键微调」）与 Tooltip「拖动调整录音库宽度，方向键左右微调」。
 
 **窗口参数**：
 - 默认内容尺寸：**1180×760**（宽高比 1.55，接近 macOS 工作台，不再是手机竖屏）。
 - 最小内容尺寸：**720×560**。
-- 首次启动 `center()`；之后 `setFrameAutosaveName("soundcore.workbench.b1")` 记忆位置/尺寸。
-- 若原生改动不被批准：保留 625×1000 / 520×720；应用仍以 Narrow 运行，功能不缺失，但三栏不可达。这是**可接受的降级**，不是失败。
+- 启动时无条件先 `setContentSize(1180×760)`（即默认尺寸），随后注册 `setFrameAutosaveName("soundcore.workbench.b1")` 记忆位置/尺寸（有保存的 frame 时 AppKit 在此恢复）；只有从未保存过 frame 的首次启动才 `center()`，首启判断读 `NSWindow Frame soundcore.workbench.b1`，不能依赖 `setFrameAutosaveName` 的返回值。
+- 窄于 900 pt 时按 Narrow 单列运行，功能不缺失；三栏只在宽/中窗可达。
 - 宽窗不设全屏内容视图；保持标准 titlebar，避免与菜单栏 App 的 `LSUIElement` 冲突。
 
 **导航结构**：
 - 侧边栏顶部：`录音豆` 15/20 600 + 设备状态 pill（连接点 + `已连接` / `未连接` + 电量）。
-- 导航项：32 高，左图标 18 + 标签 13 + 右侧计数 11；选中 `selected` 底 + 3px 左竖条。
-- 侧边栏底部：设备卡（56 高）：产品缩略图 32 + 设备名 12 + 麦克风/充电盒电量 11。
-- Rail（中窗）：64 宽，图标 20 + 标签 11；底部圆形录音按钮 36。
-- 底部导航（窄窗）：56 高，图标 20 + 标签 11；**必须保留** `bottom-navigation-bar`（Container + BoxDecoration + 顶部 border，无 borderRadius）与 `active-tab-indicator` 在「首页」文字下方的结构（测试契约 `test/widget_test.dart:9-20`）。
+- 导航项：最小高 36（垂直 padding 4，项间距 4），左图标 18 + 间距 8 + 标签 13 + 右侧计数 11；选中 `selected` 底 + 3px 左竖条。
+- 侧边栏底部：设备卡贴在导航列表下方底部（`Expanded` 列表之后），顶部 1 pt 分隔线，最小高 56，无额外上方间距：产品缩略图 32 + 设备名 12（无条件 Tooltip）+ 麦克风/充电盒电量 11（与设备名行距 4）。
+- Rail（中窗）：64 宽，全宽项最小高 56、项间距 4，图标 20 + 标签 11 + 间距 4，选中左条 3 px；底部圆形录音按钮 36；焦点环内绘避免窗口边缘裁切。
+- 底部导航（窄窗）：容器最小高 56（1× 实际高 60 pt，顶部 1 pt 边框从内边距扣除，水平 12），项内上下 4、图标 20 + 标签 11 + 间距 4、指示条 2×22；「减弱动态效果」下切换动画时长归零；**必须保留** `bottom-navigation-bar`（Container + BoxDecoration + 顶部 border，无 borderRadius）与 `active-tab-indicator` 在「首页」文字下方的结构（测试契约 `test/widget_test.dart:9-20`）。
 - 详情页在 Narrow 下隐藏底部导航；返回按钮在详情 header 左侧；宽/中窗详情不需要返回，列表选中即切换。
 
 **三栏的组合契约（实现必须按此，不要只做 rail + 列表 + push）**：
@@ -257,7 +266,7 @@
 - 宽/中窗默认选中**最近一条本地录音**（`exportedPaths` 的新到旧第一条），只预览、**不自动播放**；没有本地录音时第三栏显示空态，不回退到设备录音。
 - 行点击 → 更新 `selectedReference`；选择态下点击行/checkbox 只切换选中，不改变 `selectedReference`。
 - 选中项被删除/重命名后，按 path 重新定位；找不到时回退到最近一条或空态。
-- 详情栏使用 `RecordingDetailScreen(embedded: true)`：隐藏返回按钮与 AppBar，使用 52 pane header，底部仍用 `InlinePlayer`；窄窗保持现有 route push。
+- 详情栏使用 `RecordingDetailScreen(embedded: true)`：隐藏返回按钮与 AppBar，使用 66 pt（1×：上 12 + 48 命中区 + 下 6）pane header，标题与 meta 间距 4，下方工具栏上下 8 pt，底部仍用 `InlinePlayer`；窄窗保持现有 route push。
 - live 录音：宽/中窗在详情栏内联更新（B1 live hero），**不 push**；窄窗 v1 保留现有自动 push（`shell.dart:78-86`）以兼容测试。
 
 **导航标签（兼容）**：v1 保持 `首页 / 设备 / 设置` 三个精确文案（`test/widget_test.dart:9-11`）；页面标题用 `录音库 / 设备 / 偏好设置`。后续若要把「首页」改成「录音库」，必须同步改测试，不在本轮。
@@ -266,11 +275,11 @@
 
 | 屏幕 | B1 规则 |
 |---|---|
-| Home / 录音库 | 页面标题 22/28；右侧 `RecordControl.md`（32 高，文字「开始录音」；列表栏 <360 时只显示图标 + tooltip）。搜索 28 高；Tab 32 高；排序/选择 28 图标按钮。列表行 90（本地，`minHeight`，含 2 行预览）/56（设备）。宽/中窗默认选中最近一条并在详情预览，**不自动播放**；空库显示空态。 |
+| Home / 录音库 | 页面标题 22/28；右侧 `RecordControl.md`（32 高，文字「开始录音」；列表栏 <360 时只显示图标 + tooltip）。搜索框最小高 34（内容上下 6 pt、字号 13，聚焦边框在 1↔2 px 间切换、不改变高度，外层 40 pt 清除按钮叠加区）；Tab 栏 1× 高 36（选中指示器距底 4、`accentSoft` 选中底色、底部分割线，文字倍率 >18 时随文字增高）；多选计数徽章最小宽 16、高 16、水平 4 pt 胶囊（`TextScaler.noScaling` 10 pt）；排序按钮在正常字号且可用宽 ≥420 pt 时显示 18 pt 图标 + 当前排序状态标签（Tooltip「排序」），否则收成 40×40 图标按钮（Tooltip「排序：…」），切换即时更新；选择按钮高 40。隐藏选择提示最小高 28、无纵向内边距、行高 1.0、允许换行并带完整 Tooltip。列表头部滚动区按实际 Tab / 搜索行高度预留并受 45% 窗口高预算约束。列表行 72（本地，`minHeight`，含 1 行预览）/56（设备）。宽/中窗默认选中最近一条并在详情预览，**不自动播放**；空库显示空态。 |
 | Device | 内容最大 720，居中；不显示列表栏（三栏收成侧栏 + 内容）。顶部 64 产品图 + 设备名 22 + 状态 pill + 两个 64 BatteryRing；分组扁平：电量 / 录音 / 配对绑定 / 设备信息 / 危险操作。录音按钮用 `RecordControl.lg`（44）。 |
-| Settings | 内容最大 680；标题「偏好设置」；分组扁平：传输 / 录音声场 / 录音保留 / **音频链路（新增，只读占位）**。不加 `SurfaceCard`；保留 `settings-*-group` key。 |
-| Recording Detail | 顶部 52：返回（仅窄窗）+ 标题 22/28 + 元信息 11 + 分享/更多 28。波形/时间轴 96；文字稿 18/29 最大 720；transport 64 固定底部。 |
-| 录音中 | 宽/中窗：详情栏顶部 live hero **88**（`hero #15565C`，横向第一行 32：标题 15/20 + 状态 11 + 计时 28/32 + 暂停/结束 24 图标；第二行 32：实时波形；padding 12）；列表仍可见。窄窗：详情全屏；返回后列表顶部出现 52 NowBar。**不自动 push 到详情**是目标行为；窄窗 v1 可保留现有自动 push 以兼容测试（见 §10.5）。 |
+| Settings | 内容最大 680；标题「偏好设置」；分组扁平：传输 / 录音声场 / 录音保留 / 实时转写 / 音频链路 / 诊断 / 提醒 / 启动与窗口。传输组新增「导出时自动连接设备热点」（仅系统支持自动加入时显示）；音频链路为 7 行状态 + 右对齐「设为默认输入」按钮 + 「防止蓝牙耳机抢走麦克风」开关；诊断组含桥接日志行、「空闲时暂停回读监听」与四个操作按钮（试音自检 / 导出诊断包… / 打开隔离目录 / 重新校验并删除设备副本）；提醒组含启用提醒总开关、五类分类开关与提示音开关（共 7 个）。不加 `SurfaceCard`；保留 `settings-*-group` key，新增 `settings-notifications-group`。 |
+| Recording Detail | 顶部 66（1×：上 12 + 48 命中区 + 下 6）：返回（仅窄窗）+ 标题 22/28（内嵌头部、窄窗 AppBar 与 live hero 三处标题均带 Tooltip）+ meta 11（追加录音时长，与标题间距 4）+ 分享/更多 28；工具栏上下 8 pt。波形/时间轴 96；文字稿 18/29 最大 720；transport 68 固定底部（底部条含上 10 / 下 14 pt 内边距，进度行与控制行间距 8；后退 / 前进按钮 32 pt 配 20 pt 图标，倍速胶囊最小高 32 pt）。「…」菜单含「在 Finder 中显示」与「删除…」；录音中 live hero 以 1 Hz 显示已录计时；本地转写标签与设备删除状态行带 Tooltip，转写进度条在「减弱动态效果」下停止动画；长内容弹窗可滚动。 |
+| 录音中 | 宽/中窗：详情栏顶部 live hero **88**（`hero #15565C`，横向第一行 32：标题 15/20（最小宽 120 pt 并提供 Tooltip）+ 状态 11 + 计时 28/32 `timer` 样式（窄宽度下等比缩放）+ 暂停/结束 32×32（`AppLayout.controlMd`）、18 pt 图标并带 Tooltip「暂停」/「结束」；第二行 32：实时波形；padding 12）；列表仍可见。计时仅在实时 take 有已知已录时长且 `Visibility.of(context)` 时以 1 Hz 局部刷新，暂停 / 结束 / 未知时长 / 隐藏 / 销毁即取消。窄窗：详情全屏；返回后列表顶部出现 52 NowBar。宽/中窗不自动 push 到详情；窄窗保留现有自动 push 以兼容测试（见 §10.5）。 |
 | 选择模式 | 列表栏顶部 40 选择条替换标题行；行内 16 checkbox；选中底 `selected` + 3px 左竖条。 |
 | 空/加载/错误 | 见 §6.7；列表加载用 3 行 skeleton，不用居中 spinner；错误用 `InlineBanner` + 重试。 |
 
@@ -455,7 +464,7 @@
 ```
 
 - 侧栏 200：导航 + 设备卡；选中项 `selected` 底 + 3px 左竖条。
-- 列表 320：页面标题 22/28；录音按钮 32；搜索 28；Tab 32；行 90（本地，`minHeight`）/56（设备）。
+- 列表 320：页面标题 22/28；录音按钮 32；搜索最小高 34；Tab 36；行 72（本地，`minHeight`，1 行预览）/56（设备）。
 - 详情：默认最近一条；没有选择时显示空态；不自动播放。
 
 #### B1 Narrow（<900，含 625 / 520 / 320 测试宽）
@@ -566,27 +575,52 @@
 传输
   自动传输                         [ switch ]
   自动下载设备上的历史录音
+  导出时自动连接设备热点           [ switch ]   ← 仅系统支持自动加入时显示
 ────────────────────────────────────────────
 录音声场
-  [ 远端 ] [ 衣领 ] [ 贴嘴 ]
+  [ 远端 ] [ 衣领 ] [ 贴嘴 ] [ 原声 ]
   只影响虚拟麦克风输出，不改变设备内的原始录音。
 ────────────────────────────────────────────
 录音保留
   用完删除设备录音                 [ switch ]
   作为麦克风录完后，删除设备内的本次录音；仅限本 App 开始/结束…
   Mac 上的副本和文字稿保留。
+  同时保留 WAV 副本               [ switch ]
+  默认关闭：只保留原始 .opus；开启后新录音额外生成 48 kHz WAV。
 ────────────────────────────────────────────
-音频链路（新增，只读）
+音频链路
   虚拟麦克风    soundcore Work
   格式          48 kHz / PCM16 / 单声道
-  桥接状态      —（需新增只读状态）
+  桥接状态      （helper 日志归并的 engine / TCP / readback 三轴）
   目标设备      soundcore Work
+  蓝牙设备      已连接 · 录音中 / 已连接 / 已绑定，未连接 / 未连接
+  驱动          D3200Mic.driver 已安装 / 未安装 / 未检测
+  系统输入      soundcore Work，或「其他设备（不是 soundcore Work）」
+                                      [ 设为默认输入 ]
+  防止蓝牙耳机抢走麦克风           [ switch ]
 ────────────────────────────────────────────
+诊断
+  桥接日志  复制最近 50 行 / 打开
+  ────────────────────────────────
+  空闲时暂停回读监听               [ switch ]
+  ────────────────────────────────
+      [试音自检] [导出诊断包…] [打开隔离目录] [重新校验并删除设备副本]
+────────────────────────────────────────────
+提醒
+  启用提醒                         [ switch ]
+  录音意外中断                     [ switch ]
+  设备电量低                       [ switch ]
+  桥接未就绪                       [ switch ]
+  后台转写完成                     [ switch ]
+  自动切回暂停                     [ switch ]
+  提示音                           [ switch ]
 ```
 
 - 标题用「偏好设置」，**不要**出现独立的「设置」二字（`test/recorder_controller_test.dart:121`）。
-- 分组扁平，保留 `settings-transfer-group` / `settings-audio-profile-group` / `settings-device-retention-group`；新增 `settings-audio-pipeline-group`。
-- 「音频链路」的桥接状态在 `BridgeService` 暴露只读状态前显示「—」，不要编造「正常」。
+- 分组扁平，保留 `settings-transfer-group` / `settings-audio-profile-group` / `settings-device-retention-group` / `settings-audio-pipeline-group` / `settings-diagnostics-group` / `settings-startup-group`；新增 `settings-notifications-group`（位于「启动与窗口」之前，是唯一允许滚出首屏的分组）。
+- 「音频链路」是 7 行状态信息（4 行原有 + 蓝牙设备 / 驱动 / 系统输入 3 行）+ 右对齐「设为默认输入」按钮（三态均显示、点击中禁用防双击、成功/失败给出提示与手动系统设置路径）+ 「防止蓝牙耳机抢走麦克风」开关；系统输入一行来自 HAL 探针，读不到默认输入时不警告、不编造「正常」。
+- 「诊断」含桥接日志行、两条上下各 8 pt 的 1 pt 分隔线、「空闲时暂停回读监听」与四个右对齐、可换行的 32 pt 操作按钮；「提醒」7 个开关默认全开，关闭总开关时子项置灰并保留各自取值。
+- 上面的线框只画到「提醒」；「实时转写」组在音频链路之前，ASR 表单的 API Key 默认隐藏并可切换显隐，表单相对已保存值有改动时显示非模态未保存提示；最末为「启动与窗口」组。
 
 ### 6.4 Recording Detail
 
@@ -662,9 +696,10 @@
 
 **行为**：
 - 宽/中窗：live 更新详情栏，不 push 新路由；列表仍可滚动，但当前 take 行锁定。
-- 窄窗：目标行为是不自动 push，列表顶部出现 52 NowBar（`active-recording-bar` key），用户点「打开」进详情。v1 若保留现有自动 push（`shell.dart:78-86`），必须保证 `test/recording_detail_test.dart:310-350` 通过；两者只能选一个。
+- 窄窗：保留现有自动 push 到详情；返回后列表顶部出现 52 NowBar（`active-recording-bar` key），用户点「打开」进详情（`test/recording_detail_test.dart:310-350` 覆盖）。
 - NowBar 52：红点 6 + `录音中` 13 + 计时 13 tabular（有 elapsed 时）+ 暂停/结束 28；只有一条顶边框。
 - 没有 elapsed 时：只显示 `录音中`，不显示跳动计时；没有电平数据时：5 根静态 3×12 电平条，透明度 35%，不假装在动。
+- 有电平数据时：5 根 3×12 电平条按 10 Hz 点亮（hero 用 `AppColors.waveOnHero`，浅底用 `AppColors.live`），每窗 100 ms linear 过渡；开启 Reduce Motion 或没有数据时保持 0.35 的静态 5 格（实现见 `lib/ui/widgets/live_level_bars.dart`）。
 
 ### 6.6 选择模式
 
@@ -697,7 +732,7 @@
 **规则**：
 - 选择条替换标题行，不从底部浮出；避免与 NowBar/底部导航抢空间。
 - 计数 `已选 N 项`、`全选` / `清空`、`保存所选` / `下载所选` / `删除所选` / `取消选择` 的文案与 tooltip 保留（内部审计记录（未随仓库发布）；测试依赖）。
-- 隐藏选择提示：`selected ∖ filtered` 非空时，28 高警告条 `其中 H 项不在当前搜索结果中（已一并选中）`，颜色 `warning` 文字 + `warningFill` 底。
+- 隐藏选择提示：`selected ∖ filtered` 非空时，最小高 28 pt 的 warning 条（无纵向内边距、字号 11、行高 1.0，允许换行并带 `excludeFromSemantics: true` 的完整 Tooltip）`其中 H 项不在当前搜索结果中（已一并选中）`，颜色 `warning` 文字 + `warningFill` 底。
 - 锁定行：checkbox 禁用 40%，行仍显示，右侧 12 锁图标 + tooltip「录音保存后可选择」；不要把行移走。
 
 ### 6.7 空态 / 加载 / 错误
@@ -723,11 +758,19 @@
 | 详情空文字稿 | 图标 20 + 16/22 标题 + 13 正文；文案沿用 `emptyRecordingHint`（`recording_presentation.dart:104-123`），不要另写一套。 |
 | 详情下载失败 | `InlineBanner` + 「重试」+「连接设备」；下载中 3px 进度条。 |
 
+### 6.8 主窗口提醒横幅（已落地）
+
+- 位置：主窗口内容区顶部 `Positioned(top: 0, left: 0, right: 0)` 浮层（`NotificationBannerHost`），不改变头部与列表几何或遮挡窗口控件；只在应用内提醒**成功投递**时出现（总开关关、分类关、去重或取消拦截、投递失败/异常不出现）。
+- 内容：标题（最多 2 行）+ 正文（最多 3 行）+ `HH:mm` 时间 + 关闭按钮（Tooltip「关闭提醒」）；标题与正文各自提供完整 Tooltip；样式沿用 `InlineBanner` / `surfaceAlt` + `border`，不叠加阴影。
+- 队列：**同一时间最多显示 1 条**，额外 FIFO 最多排队 **8 条**（超出丢最旧）；每条 **5 s** 后自动收起，也可手动关闭；关闭后显示队首下一条。
+- 数据与可见性：`SystemNotifications` 只读广播流 `SystemNotifications.events`（事件含 kind / title / body / time，在 `sink.send` 成功后发射截断后的文案与时间）；`NotificationBannerHost` 局部 `StreamSubscription` 订阅（不是 `StreamBuilder`），不调用全局 `notifyListeners()`。可见性条件是「生命周期可见 ∧ 原生主窗口可见性不为 false」：原生主窗口可见性来自 `soundcore/window` 的 `mainWindowVisible` 查询与 `windowVisibilityChanged` 推送（原生翻转 `orderOut` 隐藏 / 关闭到菜单栏、静默启动、最小化 / 恢复时推送并去重）；原生为 false 时清空当前与队列并忽略新事件，恢复后不补弹；原生为 true 不覆盖 `paused` / `hidden` / `detached` 生命周期判断；原生未知（通道不可用或旧原生）时回退为仅按应用生命周期判断。主窗口不可见时不弹出窗口、不堆积历史横幅；横幅只在主窗口内容区渲染，不显示或激活窗口。窗口隐藏 / 重开时的原生推送与横幅行为仍需真机确认。
+- 可访问性：沿用 `liveRegion` 语义，只播报一次；关闭按钮有 Tooltip、键盘可达并提供 `notification-banner-close`；减弱动态效果时不劣化行为，横幅本身直接显示 / 收起（无加载指示或过渡）。
+
 ---
 
 ## 7. Menu Bar NSPopover 视觉规格
 
-> **2026-11-21 更新（已实现）**：popover 已收敛为「两行状态头 + 单行动作列表」（宽 300 pt，状态头 46 pt，行高 30 pt，约 174–204 pt 高）。只有「结束/开始录音」「暂停/继续」「更多…」「打开工作台」四种行；声场、连接管理、绑定/解绑都收进「更多…」原生菜单，footer 齿轮与「全部命令」按钮已删除，popover 内不再有任何快捷键。录音状态显示「已录 mm:ss」（Mac 按下时刻），不再显示设备 fileId。下文 §7.1–§7.5 是 B1 历史规格，以 `MenuBarPopover.swift` 当前实现为准。
+> **2026-12-15 更新（当前实现）**：popover 为「两行状态头（最小高 52 pt）+ 等高动作行（行高 34 pt，行距 2 pt）」，固定宽 300 pt，高度内容驱动并 clamp 到 120–360 pt（`MenuBarPopover.swift` 的 `MenuBarPopoverMetrics`）。自上而下：状态头 → 可选错误行 → 分隔线 → 最多 2 条 transport 行（按 `transportRowIDs` 优先级）→ **常驻**声场 4 芯片行（远端 / 衣领 / 贴嘴 / 原声）→ **常驻**默认输入三态行 → 可选「最近提醒」（标题 16 pt，每条 38 pt，最多 5 条）→ 分隔线 →「更多…」「打开工作台」。默认输入行是 native-local 的（`MenuBarDefaultInputState`，读 HAL 探针、不发通道动作、不进 25 键快照）：已默认显示「默认输入」/「已设为默认」，非默认显示「设为默认输入」/「非默认」（唯一可点击状态，触发原生 `.fixDefaultInput`），未知显示「默认输入」/「未知」；不存在「非虚拟麦克风」文案。当前高度：已连接空闲 266 pt、录音中 302 pt、录音中带两行错误 340 pt（`MenuBarLayoutTests.swift`）。录音状态显示「已录 mm:ss」（Mac 按下时刻），不显示设备 fileId。下文 §7.1 为当前实现口径，§7.2–§7.5 为 B1 历史规格，以 `MenuBarPopover.swift` 当前实现为准。
 
 > 依据：内部审计记录（未随仓库发布） 推荐 AppKit `NSPopover` + SwiftUI `NSHostingController`，左键 popover、右键原 `NSMenu`；数据仍走 `soundcore/menubar`，Swift 不碰 BLE/17890。macOS 12 是硬约束，不能用 `MenuBarExtra` / `@Observable` / `sizingOptions`。
 
@@ -736,16 +779,18 @@
 | 项目 | 规格 |
 |---|---|
 | 宽度 | **300 pt 固定**（当前实现；B1 历史规格为 360）。 |
-| 高度 | 内容驱动，clamp **120–360**；当前实现只有状态头 + 最多 4 行动作，不滚连接区。 |
+| 高度 | 内容驱动，clamp **120–360**；当前实现含状态头（最小 52 pt）、最多 2 条 transport 行、常驻声场与默认输入行、最多 5 条最近提醒与底部两行；已连接空闲 266 pt、录音中 302 pt、录音中带两行错误 340 pt；最外层纵向滚动兜底，连接区没有内嵌滚动列表。 |
 | 圆角 | 12；系统 `.popover` material；外描边 1px `rgba(0,0,0,.08)`；阴影 `0 8 24 rgba(16,24,40,.16)`。 |
-| 左边距/右边距 | 10；分区间 8；分割线 1px `border`。 |
+| 左边距/右边距 | 外内边距水平 10 / 垂直 8；行内缩进 8；同组行距 2；分组间分割线 1 pt（上下各 5 pt）。 |
 | 打开方式 | 左键 toggle popover；右键/Control-click 弹现有 `NSMenu`（全部命令兜底）；popover 内「更多…」也弹同一 `NSMenu`。 |
 | 关闭 | 点外部、Esc、再点状态项；关闭后录音继续。 |
 | 锚定 | show 前检查 `button.window != nil`；`NSApp.activate(ignoringOtherApps: true)` 后 show；`performClose` 同步高亮复位。 |
-| v1 范围 | **只消费现有 25+4 键 snapshot**：两行状态头（状态 + 电量）、主行动作、次行动作、错误行、「更多…」「打开工作台」；录音时显示「已录 mm:ss」，不显示 fileId；声场/连接管理/绑定解绑在「更多…」原生菜单。 |
+| v1 范围 | **只消费现有 25+4 键 snapshot**，另允许两项 native-local 展示（HAL 默认输入状态与最近提醒，均不新增快照键或通道方法）：两行状态头（状态 + 电量）、按 `transportRowIDs` 优先级的最多 2 条动作行、可选错误行、常驻声场 4 芯片行、常驻默认输入三态行（`MenuBarDefaultInputState`：已默认「默认输入」/「已设为默认」、非默认「设为默认输入」/「非默认」且可点击、未知「默认输入」/「未知」）、可选「最近提醒」（最多 5 条）、「更多…」「打开工作台」；录音时显示「已录 mm:ss」，不显示 fileId；不显示「非虚拟麦克风」文案；连接管理、绑定/解绑仍在「更多…」原生菜单。 |
 | 不做 | 不放完整录音库、Settings 表单、波形编辑器、二级 popover；不嵌 Flutter（独立引擎会双 BLE/端口冲突，见 内部审计记录（未随仓库发布））。 |
 
 ### 7.2 分区与 wireframe
+
+> **历史设计（已被 §7.1 当前实现取代）**：§7.2–§7.5 是早期 B1 的 popover 规格（例如 360 pt 宽、320–520 高、三段声场、无最近提醒等），当前实现以 §7.1 与文首 2026-12-15 更新为准（300 pt 宽、高度 clamp 120–360 pt、四档声场含原声、默认输入三态与最近提醒）；不要把这里的旧数字当成现行要求。
 
 ```text
 ┌────────────────────────────────────────────┐ 360
@@ -782,7 +827,7 @@
 - 主按钮：32 高文字按钮（不是 32 圆形图标），`record` 填充用于开始，`accent` 填充用于暂停/继续；白 14 图标 + 13/18 文字。
 - 次按钮：28 高 ghost，1px `borderInput`，图标 14 `textPrimary`；hover `hover`；结束用 `danger` 图标 + `dangerFill` hover。
 - 全部禁用时：`opacity 0.4`，但保留 tooltip；不要隐藏（隐藏会让 popover 高度跳动）。
-- **不显示独立计时区/电平/最近录音/波形**；录音计时复用 `status`（B6 1 Hz 心跳），不要为其他指标预留空白区。
+- **不显示独立计时区/电平/最近录音/波形**；录音计时复用 `status`（1 Hz 心跳），不要为其他指标预留空白区。
 - **解绑**：popover 内用 `NSAlert.beginSheetModal(for: popoverWindow)`，sheet 打开期间禁止 popover 外点关闭；右键 NSMenu 的 legacy 路径用现有 `runModal`（先关 popover）。两入口都保留“取消在前 / Return=取消 / 解绑 destructive”。
 
 ### 7.4 状态矩阵
@@ -822,7 +867,7 @@
 
 ### 7.6 数据契约（v1 冻结，不新增通道方法）
 
-Popover v1 **只消费现有 `soundcore/menubar` 的 25+4 键**，计时复用 `status`（B6 1 Hz），不新增 `updateRecentRecordings` / `updateRecordingClock` / `openRecording`：
+Popover v1 **只消费现有 `soundcore/menubar` 的 25+4 键**，计时复用 `status`（1 Hz），不新增 `updateRecentRecordings` / `updateRecordingClock` / `openRecording`：
 
 | 用途 | 现有键 |
 |---|---|
@@ -834,7 +879,7 @@ Popover v1 **只消费现有 `soundcore/menubar` 的 25+4 键**，计时复用 `
 
 - 不要改 `menu_bar_snapshot.dart` 的 25 键顺序/数量；否则 `menu_bar_snapshot_test.dart:261`、`menu_bar_auto_transfer_test.dart:181-207`、`menu_bar_native_source_test.dart:49-79` 会红。
 - 现有 `updateAudioProfileMenu` 双通道保留；不要删（右键菜单仍需要）。
-- **v2 候选（不在本里程碑验收）**：`updateRecentRecordings`（最近 3 条）、`openRecording`（打开并定位）。计时已由 B6 复用 `status` 实现，不再需要 `updateRecordingClock`。它们需要新通道方法与新的 Dart 推送；在 v2 单独评审，不得混入本阶段。
+- **v2 候选（不在本里程碑验收）**：`updateRecentRecordings`（最近 3 条）、`openRecording`（打开并定位）。计时已复用 `status` 实现，不再需要 `updateRecordingClock`。它们需要新通道方法与新的 Dart 推送；在 v2 单独评审，不得混入本阶段。
 
 ### 7.7 键盘与可访问性
 
@@ -940,11 +985,11 @@ selecting
 
 | 元素 | 规格 |
 |---|---|
-| 宽度 | 440；高度内容驱动 |
+| 宽度 | 440（`AppLayout.dialogMaxWidth`）；高度内容驱动 |
 | 标题 | 15/20 600 |
 | 说明 | 12/16 `textSecondary`；必须写「保留录音 ID 前缀」 |
-| 模板 | 单行输入 + `应用到全部`；支持 `{原名称}`、`{序号}`、`{序号:02}`、`{日期}`、`{时间}`；**模板只填逐项输入框，不直接写盘** |
-| 逐项输入 | 每项一个 `TextField`，预填当前 label，行尾显示原后缀；实时校验 |
+| 模板 | 单行输入（`autofocus`，内边距 12 / 8）+ `应用到全部`；下方 5 个可点击变量胶囊 `{原名称}` / `{序号}` / `{序号:02}` / `{日期}` / `{时间}`（最小高 24、pill 圆角、Tooltip「在光标处插入 …」，在光标或选区处插入并清空 composing、光标落在插入文本后）与「重置」（恢复空模板，不修改逐项字段、不写盘）；胶囊、重置与操作按钮在局部作用域内 Enter / Space 激活，Esc 仍取消；**模板只填逐项输入框，不直接写盘**；内容宽 <320 pt 时模板区纵向堆叠，操作按钮在内容宽 <300 pt 时纵向堆叠 |
+| 逐项输入 | 每项一个 `TextField`，预填当前 label，行尾显示原后缀且垂直居中；错误与预览文字距输入框 4 pt；实时校验；逐项目标预览 `→ <target>` 单行省略并在溢出时提供完整 Tooltip（`excludeFromSemantics: true`） |
 | 冲突策略 | **固定「跳过并报告」**；不提供「自动加序号」，不自动加 `(2)` |
 | 预览 | 显示完整目标名 `<fileId>_<label><suffix>`（例如 `1783917051_会议 01.wav`），不只显示 label |
 | 主按钮 | 「重命名 N 个」primary 28/32；禁用条件：任一项为空、含非法字符、>100 字符、冲突、全部锁定 |
@@ -968,7 +1013,7 @@ selecting
 |---|---|---|
 | 进入选择 | 选择条淡入 120ms；行 checkbox 出现 | `已选 1 项` |
 | 全选 | 当前筛选行全部勾选；计数更新 | `已选 N 项` |
-| 隐藏选择 | 28 高 warning 条 | `其中 H 项不在当前搜索结果中（已一并选中）` |
+| 隐藏选择 | 最小高 28 pt warning 条（无纵向内边距、允许换行 + Tooltip） | `其中 H 项不在当前搜索结果中（已一并选中）` |
 | 批量删除成功 | SnackBar / 结果 banner | `已删除 N 段录音` |
 | 批量删除部分失败 | 失败项保留选中 + banner | `已删除 2 项，1 项未确认` + `重试未确认项` |
 | 批量重命名成功 | 关闭 + SnackBar | `已重命名 3 段录音` |
@@ -1001,8 +1046,9 @@ selecting
 | Skeleton shimmer | 1200ms 循环 | 静态灰块 |
 | 录音 HUD | 进入 120ms / 停留 1.6s / 退出 160ms | 直接显示 1.6s 后消失 |
 
+- 电平条的数据源是 `RecorderController.liveInputLevel`（只读窄 `ValueListenable<LiveLevel>`，不是全局通知）：4800 样本 = 100 ms 一窗、10 Hz 更新；每窗用 100 ms linear 过渡（`lib/audio/live_level_meter.dart`、`lib/ui/widgets/live_level_bars.dart`）。主窗口 live hero 已按此实现，popover 与菜单栏仍不显示电平。
 - 不使用弹簧/回弹；不使用超过 200ms 的界面过渡。
-- 所有动画必须能通过 `MediaQuery.disableAnimations`（Flutter）与 `NSWorkspace.shared.accessibilityDisplayShouldReduceMotion`（SwiftUI/AppKit）关闭。
+- 所有动画必须能通过 `MediaQuery.disableAnimations`（Flutter）与 `NSWorkspace.shared.accessibilityDisplayShouldReduceMotion`（SwiftUI/AppKit）关闭。已落地的处理：侧栏、导航 rail 与底部导航选中动画在 `disableAnimations` 下时长为 0；连接引导的步骤切换（正常 280 ms）归零；保存/重新检查/发送测试音频、扫描引导与连接中、WAV 清理、列表行内下载 / 删除、选择条删除与导出步骤在 `disableAnimations` 下停用动画（不确定进度条隐藏或换成静态沙漏 / 20×20 静态图标，确定进度条保留，列表刷新改用 `RefreshIndicator.noSpinner`，详情页本地转写进度条用 `TickerMode(enabled: !disableAnimations)` 停动画）；通知横幅直接显示 / 收起（无加载指示或过渡）；详情页 live hero 的 1 Hz 已录计时由局部叶子 `Timer` 驱动（仅在已录时长非空且可见时运行，暂停/结束/隐藏/销毁即取消），Shell 底部活动录音条「录音中 mm:ss」由 `RecordingBarLabel` 局部叶子 1 Hz 刷新（父级重绘不重置），两者都不调用全局通知。
 - 波形、电平、计时不使用「假动画」：没有数据时保持静态。
 
 ### 9.2 对比度（本次计算值）
@@ -1066,21 +1112,25 @@ selecting
 
 | 快捷键 | 行为 |
 |---|---|
-| `Space` | 播放/暂停当前录音；焦点在按钮上时触发按钮（**不打开详情**） |
+| `Space` | 播放/暂停当前录音；焦点在按钮上时触发按钮（**不打开详情**）；详情页内焦点在可编辑控件、按钮、Slider 或文本选区时不拦截；列表行有主焦点时，本地行非选择态触发播放 / 暂停（锁定或加密行不触发），本地与设备行在选择态切换当前行选择 |
+| `Enter` | 对话框确认主按钮；列表行有主焦点时，本地行非选择态重命名、选择态切换选择；设备行选择态切换选择、非选择态忽略 |
+| `←` / `→`（详情页作用域） | 后退 / 前进 5 秒；仅在详情页焦点作用域内生效，不是全局快捷键，输入框/按钮/Slider/文本选区中不拦截；三栏工作台把手聚焦时每次调整左栏宽度 8 pt（含按住重复） |
 | `⌘⇧R` | 开始/结束录音（`⌘R` 保留给刷新列表，避免与系统 Reload 冲突） |
-| `⌘F` | 聚焦搜索 |
-| `⌘A` | 全选当前筛选 ∩ 可选 |
-| `Esc` | 退出选择 / 关闭 popover / 关闭 sheet |
-| `Delete` | 删除所选（二次确认） |
-| `⌘↓` | 打开当前行详情（Finder 语义） |
-| `Return` | 重命名当前行（仅本地；焦点在文本框时由文本框消费）/ 确认对话框主按钮 |
+| `⌘A` | 进入选择并选中当前筛选 ∩ 可选（本地列表）；设备列表经 `selectFiles` 选中当前筛选 ∩ 未锁定 |
+| `Esc` | 退出选择（本地列表在非保存/删除/重命名时；设备列表在非忙碌时）/ 关闭 popover / 关闭 sheet |
+| `Delete` / `Backspace` | 删除所选（二次确认）；本地列表在非保存/删除/重命名时生效，设备列表受忙碌、状态未知、锁定与删除中守卫 |
+| `⌘↓` | 打开当前行详情（Finder 语义；选择态下仅消耗不打开） |
+| `菜单键` / `⇧F10` | 在行焦点打开当前行右键菜单（本地与设备行；本地行在输入框 / 忙碌态下不拦截） |
 | `⌘O` | 打开工作台（菜单栏） |
 | `⌘1 / ⌘2 / ⌘3` | 首页 / 设备 / 设置 |
-| `⌘click` / `⇧click` | 单项切换 / 区间选择 |
+| `⌘click` / `⇧click` | 当前未实现单项切换 / 区间选择；修饰键点击不改变现有的整行点击语义（点击本地行打开 / 切换详情、选择态整行切换选择） |
 
-- 焦点环：2px `focus` + 2px 偏移；深色 hero 上用 `onHero` 2px 环；不允许 `outline: none`。
-- 所有可交互元素可 Tab 到达；`FocusTraversalGroup` 按「侧栏 → 列表 → 详情 → dock」排序。
-- 行本身可聚焦；`Space` 播放/暂停，`⌘↓` 打开详情，`Return` 重命名（仅本地）。
+- 焦点环：2px `focus` + 2px 偏移；深色 hero 上用 `onHero` 2px 环；不允许 `outline: none`。导航 rail 内绘焦点环，避免窗口边缘裁切；焦点环组件在聚焦切换时保持同一子树结构（不重建 InkWell 导致焦点丢失）。
+- `⌘F` 已于 2026-12-07 移除（原生菜单不再有「查找…」项），仅保留 `⌘W` 关窗；库搜索框仍可鼠标点击聚焦，文本过滤不变。
+- 所有可交互元素可 Tab 到达；`FocusTraversalGroup` 按「导航 → 内容 → 底部导航」排序（窄窗内容优先于底部导航；隐藏焦点锚点不占 Tab 顺序，跨 900 pt 断点切换导航形态后焦点复位到锚点）。
+- 行本身可聚焦；非选择态下本地行 `Space` 播放 / 暂停、`Enter` 重命名、`⌘↓` 打开详情，选择态下 `Space` / `Enter` 切换选择；设备行 `⌘↓` 打开详情，选择态下 `Space` / `Enter` 切换选择。
+- 本地 / 设备标签页切换时立即清除隐藏页的搜索焦点与列表、行焦点，并用 `ExcludeFocus` 包裹隐藏页，隐藏页的快捷键与按键不再响应；列表快捷键在输入框编辑态及保存 / 删除 / 重命名 / 忙碌守卫下让位。
+- 页面/列表/对话框焦点作用域内的局部按键不属于全局快捷键；App 不注册应用级或系统级键盘处理器（`HardwareKeyboard.instance.addHandler`、原生热键等）。
 - 菜单栏 App 的 Full Keyboard Access 开/关两种状态都要能操作主按钮（spike 验证，内部审计记录（未随仓库发布））。
 
 ### 9.5 VoiceOver / 语义
@@ -1090,7 +1140,8 @@ selecting
 - 选择条：`Semantics(label: '已选 3 项', excludeSemantics: true)`（保留现有做法）。
 - `InlineBanner` 保留 `liveRegion: true`；错误只播报一次。
 - 计时/电平不逐秒播报；状态变化时播报。
-- 纯图标按钮全部有 tooltip + `semanticLabel`。
+- 纯图标按钮全部有非空 Tooltip（经 `SemanticsData.tooltip` 暴露）并提供按钮语义与键盘可达；为避免 VoiceOver 重复朗读，不要求在 `IconButton` 内外重复添加 `Icon.semanticLabel`。
+- 长文本与可能截断的文本提供 Tooltip 显示完整内容；悬停 Tooltip 的语义处理按位置区分：设备标题、离线设备名、扫描行、WAV 清理候选标题与副标题、本机 / 设备录音行标题、批量下载进度标题、导出横幅的保存路径与错误文案、隐藏选择提示、详情页设备删除状态行与本地转写标签等设置 `excludeFromSemantics: true`；侧栏设备名、主窗口顶部设备名与状态行、紧凑播放器标题的 Tooltip 未设置该参数（默认 `false`）。侧栏与主窗口顶部的设备名始终包有 Tooltip；主窗口顶部状态行仅在文字实际截断且与状态词不同时额外提供 Tooltip；状态点始终带 Tooltip 并设置 `excludeFromSemantics: true`。
 - 空态/错误态的图标 `excludeSemantics`，只读标题/正文。
 
 ### 9.6 Reduce Transparency / Increase Contrast
@@ -1198,7 +1249,7 @@ selecting
 | `compact-player` | `shell.dart:378` | 新 `TransportBar(compact)` 保留 key。 |
 | `settings-*-group` 三个 key | `settings_screen.dart:24,37,79` | 保留；新增 `settings-audio-pipeline-group` 不冲突。 |
 | Settings 页不得出现「设置」 | `test/recorder_controller_test.dart:121` | 标题用「偏好设置」；不要在页内写「设置」。 |
-| `SegmentedButton<AudioProfile>` 必须存在 | `test/recorder_controller_test.dart:145-166` | 保留类型与三个 label。 |
+| `SegmentedButton<AudioProfile>` 必须存在 | `test/recorder_controller_test.dart:205-255`（旧行号 :145-166 已随用例改名与四档断言漂移） | 保留类型与四个 label（`远端` / `衣领` / `贴嘴` / `原声`）。 |
 | 保留开关必须是 Material `Switch` | 同上 | 把 `Switch.adaptive` 改为显式 `Switch`；测试仍通过，真机与测试一致。 |
 | `device-*-section` 五个 key | `test/recorder_controller_test.dart:180-195` | 保留；`SectionGroup` 包装。 |
 | `stop-recording-device`、`结束录音` | `test/recorder_controller_test.dart:197-199` | 保留。 |
@@ -1211,7 +1262,7 @@ selecting
 | 设备行未选中图标 `Icons.circle_outlined` | `test/files_screen_library_test.dart:398-405` | 设计改为真实 `Checkbox`；该测试同步改为 `find.byType(Checkbox)` 或 `Semantics(checked:)`，列入阶段 4 必须更新。 |
 | `FilesBody`、`RecordingTextReader` 的 import 路径 | `test/files_screen_test.dart:9`、`home_screen.dart:10`、`recording_detail_test.dart:9,149-153` | 拆分后保留 `files_screen.dart` / `recording_detail_screen.dart` 作为 barrel（`export` 新文件），或同 PR 更新所有 import；二者必须选一个并测试。 |
 | 选择条保存/下载/删除/取消是 `IconButton`（列表栏 <480） | `files_screen_test.dart:22-24,673-674,712-714`；`device_single_delete_test.dart:265-276` | 320/390 列表栏保持 `IconButton` + 原 tooltip；内容 ≥480 才用文字按钮。`通过 Wi-Fi 下载全部` 仍是 `OutlinedButton`。 |
-| 行高 | 设计改为 `minHeight` 90（本地）/56（设备） | 不用固定 `height`；2 行预览不得被裁切。 |
+| 行高 | 当前为 `minHeight` 72（本地，1 行预览）/56（设备）（早期 B1 设计为 90/2 行，已由 2026-12-02 试点取代） | 不用固定 `height`；标题与预览不得被裁切；组件高度常量测试按 72/56 断言。 |
 | 320×2 活动条堆叠几何 | `test/ui_shell_test.dart:397-443` | 保留 `<300` 或 `textScaler >1.3` 的判定与「label 在上、控件在下」顺序。 |
 | 保存按钮宽度 ≥48 | `test/files_screen_test.dart:324` | 选择条紧凑模式图标按钮保持 48 命中区。 |
 | live 开始自动打开详情 | `test/recording_detail_test.dart:310-350` | 窄窗（测试默认 800）保留自动 push；宽窗可内联更新，不 push。 |
@@ -1277,8 +1328,8 @@ selecting
 | 窄窗 | 底部导航 + 单列 | 底部导航 + 单列 |
 | 颜色 | 暖白/浅灰 + 克制蓝绿 `#1A6E76` | 冷白/浅青 + 深青 hero `#0E4C54` |
 | 页面标题 | 22/28 | 24/30 |
-| 列表行 | 90 / 56 | 64（2 行 84）/ 44 |
-| 详情 | 52 header + 96 波形 + 64 transport | 208 hero + 48 波形 + hero 内 38 transport + 48 sticky |
+| 列表行 | 72（1 行预览）/ 56 | 64（2 行 84）/ 44 |
+| 详情 | 66 header + 96 波形 + 68 transport | 208 hero + 48 波形 + hero 内 38 transport + 48 sticky |
 | 录音中 | live hero 88（借用 B2 的皮肤，横向排布） | 208 hero，计时 40、波形 48 |
 | 导航标签 | 侧栏有文字 | rail 图标 + 11 标签 |
 | 数据依赖 | 低（无波形也能用） | 高（waveform/peaks/level/elapsed） |
@@ -1293,12 +1344,12 @@ selecting
 1. **与现有代码结构和测试契约最兼容。** B1 的窄窗就是当前单列 + 底部导航，320/390/393 测试不需要重写；宽窗新增侧栏/列表/详情，不影响窄窗契约。B2 的 rail 72 与 44 行会改变更多组件。
 2. **不依赖尚不存在的数据。** 波形峰值、电平、elapsed、Bridge 状态都没有 API（内部审计记录（未随仓库发布）；内部审计记录，未随仓库发布）。B1 没有波形也能成立（时间轴 + 刻度）；B2 的 hero 没有波形会显得空。
 3. **窗口降级更自然。** 如果原生窗口仍是 625×1000，B1 直接以窄窗运行，功能完整；B2 的 hero 在 625 宽下仍可用，但 rail/列表并排不可达，卖点损失更大。
-4. **信息密度更适合「录音库」。** B1 的 90（本地）/56（设备）行 + 320 列表能在 760 高下显示约 6–7 条带两行预览的本地录音；B2 的 208 hero 会把详情首屏压缩到约 5–6 行文字稿。对「找一段旧录音」的任务，B1 更快。
+4. **信息密度更适合「录音库」。** B1 的 72（本地）/56（设备）行 + 320 列表能在 760 高下显示约 6–7 条带一行预览的本地录音；B2 的 208 hero 会把详情首屏压缩到约 5–6 行文字稿。对「找一段旧录音」的任务，B1 更快。
 5. **原生 macOS 观感更稳。** 暖灰侧栏 + 白内容 + 1px 分隔是 Things/Linear 验证过的组合；B2 的深青大块在浅色系统里更抢眼，也更容易与菜单栏模板图标冲突。
 
 **从 B2 借两件事（不改 B1 底座）**：
 - **录音中 hero**：只在 live 态使用 `#15565C`，标题 15/20、计时 28、波形 32，横向第一行放标题/计时/控制；静态详情仍是 B1 的浅色。这样既有「录音仪式感」，又不会让整个 App 变重。
-- **详情 sticky transport**：B1 的 64 固定 transport 可以借鉴 B2 的「滚动后收成 48」行为，但默认仍是 64。
+- **详情 sticky transport**：B1 的 68 固定 transport 可以借鉴 B2 的「滚动后收成 48」行为，但默认仍是 68。
 
 > B1 的设备行保持 **56**，不借 B2 的 44；否则与 B1 的密度声明和 320 列表宽度冲突。
 
@@ -1319,8 +1370,8 @@ selecting
 | 9 | 宽窗内联详情 vs 现有 Navigator 路由冲突 | B1/B2 | 中 | 高 | 只在宽/中窗用 `selectedReference` 内联；窄窗保留 `RecordingNavigation.open` push；`FilesBody` 独立测试仍走 fallback push。 |
 | 10 | 单 dock 改动破坏 `ui_shell_test` 几何 | B1/B2 | 中 | 中 | 保留 `active-recording-bar*` / `compact-player` / `bottom-navigation-bar` key；保留 320×2 堆叠阈值与顺序。 |
 | 11 | `SurfaceCard findsNothing` 被新面板破坏 | B1/B2 | 中 | 中 | 库/设备/Settings 用新 `Panel`/`SectionGroup` 类型；`SurfaceCard` 只用于 sheet/onboarding。 |
-| 12 | 菜单栏 popover 的 ESC/焦点/AX 在 macOS 12 不稳定 | 共用 | 中 | 高 | 按 内部审计记录（未随仓库发布） 先做 S0–S3 spike；失败回退「NSMenu + 自定义 header」；右键菜单始终保留。 |
-| 13 | 最近录音需要新通道方法 | 共用 | 中 | 中 | **v1 不显示**；计时复用 `status`（B6）；`updateRecentRecordings`/`openRecording` 列为 v2，另立评审。 |
+| 12 | 菜单栏 popover 的 ESC/焦点/AX 在 macOS 12 不稳定 | 共用 | 中 | 高 | 按内部审计记录（未随仓库发布）先做菜单栏原型分阶段验证（外壳、焦点与辅助功能、数据、动作与退出）；失败回退「NSMenu + 自定义 header」；右键菜单始终保留。 |
+| 13 | 最近录音需要新通道方法 | 共用 | 中 | 中 | **v1 不显示**；计时复用 `status`；`updateRecentRecordings`/`openRecording` 列为 v2，另立评审。 |
 | 14 | 批量重命名大小写/冲突/部分失败 | B1/B2 | 中 | 中 | 只改大小写用 same-inode 判定；所有 rename no-replace；失败项保留选择 + 重试；不做全量回滚。 |
 | 15 | 测试大面积重写掩盖真实回归 | 共用 | 高 | 中 | 先加 characterization/XCTest，再删旧断言；每个 Phase 单独 PR；保留 key/文案别名。 |
 | 16 | 深色模式缺失 | 共用 | 高 | 低-中 | 明确 light-only；`AppTheme.dark` 保留别名；不要假装支持。 |
@@ -1329,8 +1380,8 @@ selecting
 
 - **选 B1**；B2 作为对照方案保留，不进入首轮实现。
 - B1 的 live 态吸收 B2 的深青 hero；静态详情保持暖白。
-- **B1 宽/中窗是三栏常驻**（侧栏/rail + 列表 + 详情），不是「rail + 列表 + push」；`selectedReference` 与 `RecordingDetailScreen(embedded: true)` 纳入 Workflow 1，窄窗保留 push 与现有自动打开行为。
-- **Menu Bar v1 冻结 25+4 键**：不新增通道方法、不显示电平/最近录音；计时复用 `status`（B6 1 Hz）；声场与连接区保留。最近录音列为 v2。
+- **B1 宽/中窗是三栏常驻**（侧栏/rail + 列表 + 详情），不是「rail + 列表 + push」；`selectedReference` 与 `RecordingDetailScreen(embedded: true)` 纳入阶段 1 交付，窄窗保留 push 与现有自动打开行为。
+- **Menu Bar v1 冻结 25+4 键**：不新增通道方法、不显示电平/最近录音；计时复用 `status`（1 Hz）；声场与连接区保留。最近录音列为 v2。
 - **批量重命名**：逐项编辑 + 模板填充；固定「跳过并报告」；只改大小写用 same-inode 判定；所有 rename no-replace，绝不覆盖。
 - **Settings 标题固定「偏好设置」**，不改 `recorder_controller_test.dart:121` 的断言。
 - 所有布局以「窄窗不回归、宽窗新增」为原则；窄窗测试是红线。
@@ -1342,18 +1393,18 @@ selecting
 
 ### 12.1 实施顺序（设计侧交付）
 
-| Phase | 内容 | 交付物 | 退出标准 |
+| 阶段 | 内容 | 交付物 | 退出标准 |
 |---|---|---|---|
-| P0 | 真实尺寸基线 | 1180×760 / 900×600 / 720×560 / 520×720 / 320×740 截图；旧实现 characterization tests | 新测试在旧实现上通过 |
-| P1 | Token 值替换 | `AppColors` 新值、`ThemeData` 组件主题 | 不改布局/key；全量测试绿；截图只允许颜色/字号微调 |
-| P2 | Token 结构化 | `AppSpacing`/`AppRadius`/`AppType`/`AppShadows`/`AppMotion` | 魔法数减少；无行为变化 |
-| P3 | Shell/导航/单 dock | Sidebar/Rail/BottomNav、NowBar、TransportBar(compact) | 320×2 几何测试绿；宽窗三栏截图通过 |
-| P4 | Library | LibraryToolbar、RecordingRow、SelectionBar、StorageStrip、Empty/Loading/Error | 行 key/预览 maxLines/tooltip 全保留；520×720 至少 6 行 |
-| P5 | Detail/Transport | 52 header、波形 fallback、InlinePlayer 包装、sticky 行为 | `InlinePlayer` 类型断言绿；详情 + 播放另一段 + live 叠加测试通过 |
-| P6 | Device/Settings | SectionGroup、InfoRow、BatteryGauge、音频链路占位 | `device-*-section`/`settings-*-group` 绿；2× 无 overflow |
-| P7 | Menu Bar | Popover shell + B1 变体 + 双通道 | S0–S3 spike 通过；AX/FKA 真机验收记录 |
-| P8 | Selection/Rename | 选择入口、右键、⌘A/Esc、RenameDialog、批量结果 | 隐藏选择/部分失败/大小写测试通过 |
-| P9 | Accessibility/Motion | 焦点环、Reduce Motion、大字号、VoiceOver | 1.0/1.3/1.5/2.0 走查；AX 清单完成 |
+| 阶段 1 | 真实尺寸基线 | 1180×760 / 900×600 / 720×560 / 520×720 / 320×740 截图；旧实现 characterization tests | 新测试在旧实现上通过 |
+| 阶段 2 | Token 值替换 | `AppColors` 新值、`ThemeData` 组件主题 | 不改布局/key；全量测试绿；截图只允许颜色/字号微调 |
+| 阶段 3 | Token 结构化 | `AppSpacing`/`AppRadius`/`AppType`/`AppShadows`/`AppMotion` | 魔法数减少；无行为变化 |
+| 阶段 4 | Shell/导航/单 dock | Sidebar/Rail/BottomNav、NowBar、TransportBar(compact) | 320×2 几何测试绿；宽窗三栏截图通过 |
+| 阶段 5 | Library | LibraryToolbar、RecordingRow、SelectionBar、StorageStrip、Empty/Loading/Error | 行 key/预览 maxLines/tooltip 全保留；520×720 至少 6 行 |
+| 阶段 6 | Detail/Transport | 66 header、波形 fallback、InlinePlayer 包装、sticky 行为 | `InlinePlayer` 类型断言绿；详情 + 播放另一段 + live 叠加测试通过 |
+| 阶段 7 | Device/Settings | SectionGroup、InfoRow、BatteryGauge、音频链路占位 | `device-*-section`/`settings-*-group` 绿；2× 无 overflow |
+| 阶段 8 | Menu Bar | Popover shell + B1 变体 + 双通道 | 四类菜单栏原型验证通过；AX/FKA 真机验收记录 |
+| 阶段 9 | Selection/Rename | 选择入口、右键、⌘A/Esc、RenameDialog、批量结果 | 隐藏选择/部分失败/大小写测试通过 |
+| 阶段 10 | Accessibility/Motion | 焦点环、Reduce Motion、大字号、VoiceOver | 1.0/1.3/1.5/2.0 走查；AX 清单完成 |
 
 ### 12.2 验收清单（实现阶段执行）
 
@@ -1365,7 +1416,7 @@ selecting
 - [ ] 1240×800 / 880×600 / 760×560：B2 对应档位；hero 208/208/184；hero 内 38 transport。
 - [ ] 1.3/1.5/2.0：Settings/Device/Detail 无 overflow；BatteryRing 不抵消字号。
 - [ ] 对比度：本文件 §9.2 的数值在实现后抽检（至少 textMuted、accent、record、live、focus）。
-- [ ] 键盘：Space（播放/暂停）/ ⌘↓（打开详情）/ Return（重命名）/ ⌘⇧R / ⌘F / ⌘A / Esc / Delete / ⌘O / ⌘1-3。
+- [ ] 键盘：Space（播放/暂停）/ ⌘↓（打开详情）/ Return（重命名）/ ⌘⇧R / ⌘A / Esc / Delete / ⌘O / ⌘1-3；`⌘F` 已于 2026-12-07 移除，仅保留 `⌘W` 关窗。
 - [ ] VoiceOver：导航 selected、行语义、选择计数、错误 liveRegion。
 - [ ] Menu Bar v1：5 状态 + 电量三态 + 声场 + 连接区；**计时复用 `status`（1 Hz）/无电平/无最近录音**；Esc/外点关闭；右键/Control-click 菜单仍在。
 - [ ] 批量重命名：保留 id 前缀/后缀、大小写只改、no-replace、冲突、部分失败、失败项保留选择。
@@ -1377,8 +1428,8 @@ selecting
 
 > 本节只保留仍未拍板的问题；已经收口的决策写入 §11.4 与 technical spec §1。
 
-1. **窗口尺寸**：是否批准把默认/最小窗口改为 B1 1180×760 / 720×560？这需要在 `MainFlutterWindow.swift:10-11` 改两行；不批准则宽窗三栏只能靠用户手动拉大，应用仍以 Narrow 运行。
-2. **三栏风险接受度**：B1 三栏已纳入 Workflow 1；是否接受它作为本里程碑的验收项？若 W1-C（`selectedReference` + embedded detail）spike 不通过，是否同意回退为「两栏 + push 详情」并同步修改 §12.2？
+1. **窗口尺寸**：已批准并落地——B1 的默认 1180×760 / 最小 720×560 已写入 `MainFlutterWindow.swift`，首启居中与 autosave 由 `WindowPreferences.swift` 判断；小于 900 pt 时仍以 Narrow 运行。
+2. **三栏风险接受度**：B1 三栏已纳入阶段 1；是否接受它作为本里程碑的验收项？若三栏布局方案（`selectedReference` + embedded detail）验证不通过，是否同意回退为「两栏 + push 详情」并同步修改 §12.2？
 3. **数据 API 范围**：本期是否**不新增**主窗口的只读 `peaks` / `level` / `elapsed` / `BridgeService.status`，让 B1 live 只显示「录音中」+ 基线、等数据就绪后再加？还是本期就批准这些 API？无论选哪种，popover v1 都只消费 25+4 键、计时复用 `status`、不显示最近录音/波形。
 4. **导航命名**：v1 是否保持「首页」标签（测试契约），只把页面标题改成「录音库」？还是本轮就改导航文案并同步测试？
 5. **多选行为**：是否确认「本地与设备选择各自跨 Tab 保留；隐藏选择一并操作并在确认条显示 H；设备批量下载默认 Wi-Fi、BLE 作为次级串行下载」？

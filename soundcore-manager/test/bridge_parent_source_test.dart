@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// Source-level contract test for the helper's parent watchdog (spec r5:36-42).
+/// Source-level contract test for the helper's parent watchdog.
 ///
 /// The watchdog's real behavior (EPERM alive, ESRCH exit within 2-4 s) needs a
 /// deployed driver and a controllable parent process, so it cannot run here.

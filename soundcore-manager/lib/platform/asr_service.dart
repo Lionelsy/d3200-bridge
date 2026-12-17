@@ -3,6 +3,7 @@
 // ignore_for_file: prefer_initializing_formals
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -16,6 +17,7 @@ import 'app_paths.dart';
 import 'asr_config.dart';
 import 'asr_secret_store.dart';
 import 'asr_transport.dart';
+import 'transcription_presets.dart';
 
 /// One parsed ASR event.
 ///
@@ -96,12 +98,241 @@ class AsrSettingsApplyResult {
   final AsrSecretBackend? backend;
 }
 
+/// Outcome class of one explicit 「发送测试音频」 upload.
+///
+/// Every failure mode has its own kind so the settings page never has to parse
+/// strings, and no branch ever exposes the server body or the API key.
+enum AsrTranscriptionTestKind {
+  /// The service accepted the upload and returned recognizable text.
+  success,
+
+  /// HTTP 2xx but the recognized text was empty.
+  emptyText,
+
+  /// HTTP 2xx but the payload was JSON/an array, not transcription text.
+  notText,
+
+  /// The form address cannot be parsed as an http(s)/ws(s) root.
+  invalidUrl,
+
+  /// A never-saved address was entered without an API key (the saved key is
+  /// never sent to a different host).
+  keyRequired,
+
+  /// The stored key exists but cannot be used right now (Keychain unavailable,
+  /// pending save, …). [AsrTranscriptionTestResult.message] is the existing
+  /// fail-closed explanation from [_ensureKey].
+  keyUnavailable,
+
+  /// HTTP 401/403.
+  authFailed,
+
+  /// Any other non-2xx HTTP status; [AsrTranscriptionTestResult.statusCode] is
+  /// set.
+  httpFailure,
+
+  /// Connect/response timeout.
+  timeout,
+
+  /// Socket/TLS/other transport failure.
+  network,
+
+  /// Another test call is still in flight.
+  busy,
+
+  /// A settings save changed the credentials while the request was in flight.
+  stale,
+}
+
+/// Result of [AsrService.testTranscription].
+@immutable
+class AsrTranscriptionTestResult {
+  const AsrTranscriptionTestResult({
+    required this.kind,
+    required this.message,
+    this.text,
+    this.statusCode,
+  });
+
+  final AsrTranscriptionTestKind kind;
+
+  /// User-facing explanation; never contains the response body or the key.
+  final String message;
+
+  /// Sanitized recognized text, only for [AsrTranscriptionTestKind.success].
+  final String? text;
+
+  /// Transport status code, when there was an HTTP response.
+  final int? statusCode;
+
+  bool get isSuccess => kind == AsrTranscriptionTestKind.success;
+}
+
+/// A one-shot upload handle for a saved local file.
+///
+/// Built by [AsrService.openLocalTranscription] from the already-loaded
+/// settings plus the resolved key. It owns no take, no session and no socket;
+/// [upload] is the one upload primitive for this path.
+@immutable
+class AsrLocalClient {
+  const AsrLocalClient._({
+    required this.endpoint,
+    required this.bearer,
+    required this.settings,
+    required AsrHttpClient http,
+  }) : _http = http;
+
+  final AsrEndpoint endpoint;
+  final String? bearer;
+  final AsrSettings settings;
+  final AsrHttpClient _http;
+
+  /// Uploads one 16 kHz PCM16 mono WAV and returns the recognized text.
+  ///
+  /// [abort] cancels the request in flight: the connection is closed and the
+  /// call fails with [AsrRequestCancelledException].
+  Future<String> upload(List<int> wavBytes, {AsrRequestAbort? abort}) {
+    return _http.transcribeWav(
+      endpoint.transcriptionsUri,
+      wavBytes: wavBytes,
+      bearer: bearer,
+      model: settings.model,
+      language: settings.language,
+      timeout: settings.timeout,
+      abort: abort,
+    );
+  }
+}
+
+/// Keeps decoded PCM16 bytes in sample alignment while the stream transport is
+/// offline or a send fails.
+///
+/// Complete samples live in an even-length buffer; at most one unpaired byte
+/// is kept as [danglingByte] and paired with the next incoming byte. When the
+/// total pending bytes would exceed [maxBytes], only the oldest complete
+/// samples are dropped (reported once through [onOverflow]); the dangling byte
+/// is preserved so alignment survives. [sendOrdered] always flushes buffered
+/// bytes before new data and rebuffers everything that was not delivered.
+@visibleForTesting
+class Pcm16StreamBuffer {
+  Pcm16StreamBuffer({this.maxBytes = 1024 * 1024, this.onOverflow});
+
+  final int maxBytes;
+  final void Function(int droppedCompleteBytes)? onOverflow;
+  final BytesBuilder _complete = BytesBuilder(copy: true);
+  int? _dangling;
+
+  /// Bytes of complete PCM16 samples currently buffered (always even).
+  int get bufferedBytes => _complete.length;
+
+  /// The single unpaired trailing byte, if any.
+  int? get danglingByte => _dangling;
+
+  /// Takes the complete sample bytes, leaving [danglingByte] in place.
+  Uint8List take() {
+    if (_complete.isEmpty) return Uint8List(0);
+    return _complete.takeBytes();
+  }
+
+  /// Takes complete samples plus [danglingByte] last (may be odd-length) and
+  /// clears the buffer.
+  Uint8List takeWithDangling() {
+    final dangling = _dangling;
+    _dangling = null;
+    if (dangling == null) return take();
+    final complete = _complete.isEmpty ? Uint8List(0) : _complete.takeBytes();
+    final out = Uint8List(complete.length + 1);
+    out.setRange(0, complete.length, complete);
+    out[complete.length] = dangling;
+    return out;
+  }
+
+  void add(Uint8List data) {
+    if (data.isEmpty) return;
+    final dangling = _dangling;
+    final pending =
+        _complete.length + (dangling == null ? 0 : 1) + data.length;
+    if (pending > maxBytes) {
+      final dropped = _complete.length;
+      _complete.clear();
+      onOverflow?.call(dropped);
+    }
+    var start = 0;
+    var carry = _dangling;
+    if (carry != null) {
+      _complete
+        ..addByte(carry)
+        ..addByte(data[0]);
+      carry = null;
+      start = 1;
+    }
+    final remaining = data.length - start;
+    if (remaining > 0) {
+      final evenEnd = start + (remaining - (remaining & 1));
+      if (evenEnd > start) {
+        _complete.add(Uint8List.sublistView(data, start, evenEnd));
+      }
+      if (remaining & 1 == 1) {
+        carry = data[data.length - 1];
+      }
+    }
+    _dangling = carry;
+  }
+
+  /// Sends buffered bytes first, then [data], through [send].
+  ///
+  /// Returns true only when every byte was accepted. On failure nothing is
+  /// lost: bytes that were not delivered are put back in their original order.
+  bool sendOrdered(void Function(Uint8List bytes) send, Uint8List data) {
+    final pending = takeWithDangling();
+    if (pending.isNotEmpty) {
+      try {
+        send(pending);
+      } catch (_) {
+        add(pending);
+        add(data);
+        return false;
+      }
+    }
+    if (data.isEmpty) return true;
+    try {
+      send(data);
+      return true;
+    } catch (_) {
+      add(data);
+      return false;
+    }
+  }
+}
+
+/// Outcome of [AsrService.openLocalTranscription]: either a ready
+/// [AsrLocalClient] or the user-facing reason it cannot run.
+@immutable
+class AsrLocalOpen {
+  const AsrLocalOpen._({this.client, this.unavailableReason});
+
+  const AsrLocalOpen.ready(AsrLocalClient client) : this._(client: client);
+
+  const AsrLocalOpen.unavailable(String reason)
+    : this._(unavailableReason: reason);
+
+  final AsrLocalClient? client;
+  final String? unavailableReason;
+
+  bool get isReady => client != null;
+}
+
 /// A pure client for a user-configured OpenAI-compatible ASR service.
 ///
 /// The App no longer spawns a child process or looks for a local runtime
 /// tree: it connects to the service over HTTP/WebSocket, forwards the decoded
 /// 48 kHz PCM16 mono stream that [PcmTap] already broadcasts on
 /// 127.0.0.1:17890, and maps server messages back onto [AsrEvent].
+///
+/// A second, explicitly user-triggered path uploads already-saved local files
+/// through [openLocalTranscription] / [AsrLocalClient.upload]. That path is a
+/// one-shot handle: it creates no take, owns no session, and never touches
+/// health, events or the PcmTap socket.
 ///
 /// Failure is always fail-closed: every network/transport error is contained
 /// here and never blocks the recording state machine, BLE link or Typeless
@@ -115,15 +346,20 @@ class AsrService {
     required int pcmPort,
     required Duration tailDrain,
     required Duration finalTimeout,
+    required int maxBatchPendingChunks,
     required Duration connectTimeout,
     required Duration keychainProbeTimeout,
     required AsrStreamProbe streamProbe,
     required Duration wsProbeTimeout,
     required AsrSecretSaveJournal saveJournal,
+    required AsrRetryPolicy retryPolicy,
+    required int maxStreamBufferBytes,
     MethodChannel? keychainChannel,
     FileAsrSecretStore? fileStore,
     required void Function(String message)? logSink,
-  }) : _settingsLoader = settingsLoader,
+  }) : assert(maxBatchPendingChunks > 0),
+       assert(maxStreamBufferBytes > 0),
+       _settingsLoader = settingsLoader,
        _settingsSaver = settingsSaver,
        _secretStoreOverride = secretStore,
        _httpClient = httpClient ?? AsrHttpClient(),
@@ -131,14 +367,28 @@ class AsrService {
        _pcmPort = pcmPort,
        _tailDrain = tailDrain,
        _finalTimeout = finalTimeout,
+       _maxBatchPendingChunks = maxBatchPendingChunks,
        _connectTimeout = connectTimeout,
        _keychainProbeTimeout = keychainProbeTimeout,
        _streamProbe = streamProbe,
        _wsProbeTimeout = wsProbeTimeout,
        _saveJournal = saveJournal,
+       _retryPolicy = retryPolicy,
+       _maxStreamBufferBytes = maxStreamBufferBytes,
        _keychainChannel = keychainChannel,
        _fileStore = fileStore,
        _logSink = logSink;
+
+  /// Upper bound on batch chunks that are queued but not uploading yet.
+  ///
+  /// One more chunk may be in flight (it already started uploading and cannot
+  /// be withdrawn). At the default chunk window
+  /// ([AsrSettings.defaultChunkSeconds] = 6 s) the 8 queued chunks hold ~48 s
+  /// of 48 kHz PCM16 mono (~4.4 MiB), so a slow service during a long
+  /// recording cannot grow the queue without limit. When the bound is reached
+  /// the oldest queued chunk is dropped and logged, keeping the newest audio
+  /// (including the stop-time tail) in place.
+  static const int defaultMaxBatchPendingChunks = 8;
 
   /// Production singleton over the real settings file and Keychain channel.
   static final AsrService instance = AsrService._(
@@ -151,6 +401,7 @@ class AsrService {
     // Refine/tail inference can take longer than a request round-trip on a
     // cold model; the wait is async and never blocks recording or shutdown.
     finalTimeout: const Duration(seconds: 15),
+    maxBatchPendingChunks: defaultMaxBatchPendingChunks,
     connectTimeout: const Duration(seconds: 2),
     keychainProbeTimeout: const Duration(seconds: 3),
     // 5 s budget for the WebSocket probe. Each connect stage is capped; the
@@ -158,6 +409,8 @@ class AsrService {
     streamProbe: probeAsrWebSocket,
     wsProbeTimeout: const Duration(seconds: 5),
     saveJournal: const AsrSecretSaveJournal(),
+    retryPolicy: const AsrRetryPolicy(),
+    maxStreamBufferBytes: defaultMaxStreamBufferBytes,
     logSink: null,
   );
 
@@ -169,7 +422,8 @@ class AsrService {
   /// their exact session counts; tests that exercise A6 must pass
   /// [probeAsrWebSocket] explicitly. [secretStore] keeps its meaning as an
   /// explicit store override (it wins over the ref-routed backend); when
-  /// omitted, reads/writes follow `apiKeyRef`.
+  /// omitted, reads/writes follow `apiKeyRef`. [maxBatchPendingChunks] bounds
+  /// the batch pending-upload queue (see [defaultMaxBatchPendingChunks]).
   @visibleForTesting
   AsrService.forTesting({
     AsrSettingsLoader? settingsLoader,
@@ -179,11 +433,14 @@ class AsrService {
     int pcmPort = 17890,
     Duration tailDrain = Duration.zero,
     Duration finalTimeout = const Duration(seconds: 5),
+    int maxBatchPendingChunks = defaultMaxBatchPendingChunks,
     Duration connectTimeout = const Duration(seconds: 2),
     Duration keychainProbeTimeout = const Duration(seconds: 3),
     AsrStreamProbe? streamProbe,
     Duration wsProbeTimeout = const Duration(seconds: 5),
     AsrSecretSaveJournal? saveJournal,
+    AsrRetryPolicy retryPolicy = const AsrRetryPolicy(),
+    int maxStreamBufferBytes = defaultMaxStreamBufferBytes,
     MethodChannel? keychainChannel,
     FileAsrSecretStore? fileStore,
     void Function(String message)? logSink,
@@ -195,15 +452,20 @@ class AsrService {
          pcmPort: pcmPort,
          tailDrain: tailDrain,
          finalTimeout: finalTimeout,
+         maxBatchPendingChunks: maxBatchPendingChunks,
          connectTimeout: connectTimeout,
          keychainProbeTimeout: keychainProbeTimeout,
          streamProbe: streamProbe ?? _noopStreamProbe,
          wsProbeTimeout: wsProbeTimeout,
          saveJournal: saveJournal ?? const AsrSecretSaveJournal(),
+         retryPolicy: retryPolicy,
+         maxStreamBufferBytes: maxStreamBufferBytes,
          keychainChannel: keychainChannel,
          fileStore: fileStore,
          logSink: logSink ?? _noopLog,
        );
+
+  static const int defaultMaxStreamBufferBytes = 1024 * 1024;
 
   static Future<AsrSettings> _defaultTestSettingsLoader() async =>
       const AsrSettings();
@@ -226,10 +488,13 @@ class AsrService {
   final int _pcmPort;
   final Duration _tailDrain;
   final Duration _finalTimeout;
+  final int _maxBatchPendingChunks;
   final Duration _connectTimeout;
   final Duration _keychainProbeTimeout;
   final AsrStreamProbe _streamProbe;
   final Duration _wsProbeTimeout;
+  final AsrRetryPolicy _retryPolicy;
+  final int _maxStreamBufferBytes;
   final MethodChannel? _keychainChannel;
   final FileAsrSecretStore? _fileStore;
   final MemoryAsrSecretStore _memoryStore = MemoryAsrSecretStore();
@@ -252,6 +517,7 @@ class AsrService {
   Stream<AsrEvent> get events => _events.stream;
 
   AsrSettings _settings = const AsrSettings();
+  bool _settingsLoaded = false;
   AsrEndpoint? _endpoint;
   AsrSecretStore? _secretStore;
   String? _secretStoreRef;
@@ -298,6 +564,10 @@ class AsrService {
   bool _shuttingDown = false;
   Future<void>? _stopping;
 
+  /// A 「发送测试音频」 upload is in flight. Guards re-entry only; it never
+  /// gates takes, the live switch or shutdown.
+  bool _testing = false;
+
   final Map<int, _TakeSession> _sessions = <int, _TakeSession>{};
   final Map<int, int?> _fileIds = <int, int?>{};
   final List<_PendingTake> _pending = <_PendingTake>[];
@@ -311,24 +581,35 @@ class AsrService {
   /// Last loaded/applied configuration (never contains the API key).
   AsrSettings get settings => _settings;
 
+  /// Whether the most recent (completed) [setEnabled] write failed. The
+  /// controller checks this after awaiting [setEnabled] before publishing a
+  /// new runtime switch state.
+  bool get lastEnabledSaveFailed => _lastEnabledSaveFailed;
+  bool _lastEnabledSaveFailed = false;
+
+  /// Latest toggle intent requested while an [applySettings] save is in flight.
+  bool? _pendingToggleIntent;
+  int _pendingToggleCount = 0;
+
   /// Backend currently holding the key, once resolved. Null before the first
   /// probe/save in this process.
   AsrSecretBackend? get secretBackend => _secretStore?.backend;
 
   void _log(String message) {
+    final safe = redactAsrSecretText(message);
     final sink = _logSink;
     if (sink != null) {
-      sink(message);
+      sink(safe);
       return;
     }
-    debugPrint(message);
+    debugPrint(safe);
     try {
       _logFile.parent.createSync(recursive: true);
       if (_logFile.existsSync() && _logFile.lengthSync() > 1024 * 1024) {
         _logFile.writeAsStringSync('');
       }
       _logFile.writeAsStringSync(
-        '${DateTime.now().toIso8601String()} $message\n',
+        '${DateTime.now().toIso8601String()} $safe\n',
         mode: FileMode.append,
         flush: true,
       );
@@ -347,16 +628,23 @@ class AsrService {
   ///
   /// The secret-save journal is re-read on every load, so a save interrupted
   /// in an earlier process keeps [probe]/[start] blocked after a restart.
-  Future<AsrSettings> loadSettings() async {
+  Future<AsrSettings> loadSettings() =>
+      _loadSettings(publishHealth: true);
+
+  Future<AsrSettings> _loadSettings({required bool publishHealth}) async {
     AsrSettings loaded;
     try {
       loaded = await _settingsLoader();
     } catch (error) {
-      _log('[ASR] settings load failed: $error');
+      _log(
+        '[ASR] settings load failed: '
+        '${redactAsrSecretText('$error', secret: _apiKey)}',
+      );
       loaded = const AsrSettings();
     }
     final changed = loaded != _settings;
     _settings = loaded;
+    _settingsLoaded = true;
     _endpoint = AsrEndpoint.tryParse(loaded.baseUrl);
     if (changed) {
       // The persisted ref may now point at a different backend (or none). A
@@ -387,7 +675,9 @@ class AsrService {
         'until settings are saved again with a key operation',
       );
     }
-    if (!_started && !_shuttingDown) _applyConfiguredHealth();
+    if (publishHealth && !_started && !_shuttingDown) {
+      _applyConfiguredHealth();
+    }
     return loaded;
   }
 
@@ -396,14 +686,265 @@ class AsrService {
   /// Called by the settings toggle after [probe]/[start]/[stop]; keeping the
   /// write here avoids re-reading and rewriting the whole file from the
   /// controller and keeps the in-memory snapshot in sync.
-  Future<void> setEnabled(bool enabled) async {
+  Future<void> setEnabled(bool enabled) {
+    _pendingToggleIntent = enabled;
+    _pendingToggleCount++;
+    final job = _SettingsJob.enabled(enabled);
+    _enqueueSettingsJob(job);
+    return job.enabledDone.future;
+  }
+
+  Future<void> _applyEnabledLocked(bool enabled) async {
     final next = _settings.copyWith(enabled: enabled && _settings.hasBaseUrl);
-    if (next == _settings) return;
-    _settings = next;
+    if (next == _settings) {
+      _lastEnabledSaveFailed = false;
+      return;
+    }
     try {
       await _settingsSaver(next);
     } catch (error) {
-      _log('[ASR] enabled save failed: $error');
+      _lastEnabledSaveFailed = true;
+      _log(
+        '[ASR] enabled save failed: '
+        '${redactAsrSecretText('$error', secret: _apiKey)}',
+      );
+      return;
+    }
+    _lastEnabledSaveFailed = false;
+    _settings = next;
+  }
+
+  /// Opens a one-shot upload handle for an already-saved local file.
+  ///
+  /// Deliberately does **not** call [loadSettings]: that method publishes
+  /// health for the live switch, and local transcription must not change it.
+  /// Only the already-loaded [_settings]/[_endpoint] snapshot is read; the key
+  /// is resolved through the same [_ensureKey] path as the live path (so the
+  /// backend/probing rules cannot drift). No request is sent and no take,
+  /// session, event or socket is touched.
+  Future<AsrLocalOpen> openLocalTranscription() async {
+    final endpoint = _endpoint;
+    if (endpoint == null) {
+      return AsrLocalOpen.unavailable(
+        _settings.baseUrl.trim().isEmpty
+            ? '未配置 ASR 服务地址'
+            : 'ASR 服务地址无效（仅支持 http/https/ws/wss）',
+      );
+    }
+    final keyError = await _ensureKey();
+    if (keyError != null) return AsrLocalOpen.unavailable(keyError);
+    return AsrLocalOpen.ready(
+      AsrLocalClient._(
+        endpoint: endpoint,
+        bearer: _apiKey,
+        settings: _settings,
+        http: _httpClient,
+      ),
+    );
+  }
+
+  /// Uploads one short synthetic WAV to the **given form values** and reports
+  /// what the service did with it.
+  ///
+  /// This is the settings page's 「发送测试音频」 action. It works on a
+  /// candidate configuration that was never saved, so it deliberately does not
+  /// require [_settings] to match [baseUrl] — but a stored key is only used
+  /// when the normalized address equals the saved one; for any other address
+  /// the user must type that service's key.
+  ///
+  /// It creates no take/session, never touches PcmTap, health, healthDetail,
+  /// events, `_transportNote` or the settings file, and never calls
+  /// [_onBatchUploadVerified]. One call = at most one POST. The only HTTP
+  /// primitive is [AsrHttpClient.transcribeWav] (the same one the local-file
+  /// path uses); the only key resolution is [_ensureKey].
+  Future<AsrTranscriptionTestResult> testTranscription({
+    required String baseUrl,
+    required String model,
+    required String language,
+    required int timeoutMs,
+    String? apiKey,
+  }) async {
+    if (_testing) {
+      return const AsrTranscriptionTestResult(
+        kind: AsrTranscriptionTestKind.busy,
+        message: '已有一次实测在进行中，请等待它结束',
+      );
+    }
+    _testing = true;
+    try {
+      final epoch = _credentialsEpoch;
+      final endpoint = AsrEndpoint.tryParse(baseUrl);
+      if (endpoint == null) {
+        return const AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.invalidUrl,
+          message: '服务地址无效：仅支持 http/https/ws/wss，且不能包含账号、查询参数或片段',
+        );
+      }
+      if (_secretSavePending) {
+        return const AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.keyUnavailable,
+          message: _keyStateUnconfirmed,
+        );
+      }
+      final formKey = apiKey?.trim() ?? '';
+      String? bearer;
+      if (formKey.isNotEmpty) {
+        if (!isAsrKeyHeaderSafe(formKey)) {
+          return const AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.keyUnavailable,
+            message: asrInvalidKeyMessage,
+          );
+        }
+        bearer = formKey;
+      } else {
+        if (!_settingsLoaded) {
+          // The controller loads settings at startup; a direct test call still
+          // must resolve the saved address and key reference fail-closed. Keep
+          // this read side-effect free for health and healthDetail.
+          await _loadSettings(publishHealth: false);
+        }
+        // A stored key is only reused for the address it was saved for. With
+        // no saved key at all there is nothing to leak, so an unsaved local
+        // service can be tested anonymously.
+        final hasSavedKey = (_settings.apiKeyRef ?? '').isNotEmpty;
+        if (hasSavedKey &&
+            normalizedAsrBaseUrl(baseUrl) !=
+                normalizedAsrBaseUrl(_settings.baseUrl)) {
+          return const AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.keyRequired,
+            message:
+                '这是尚未保存的新地址：请填写该服务的 API Key'
+                '（已保存的 Key 不会发往其他地址）',
+          );
+        }
+        final keyError = await _ensureKey();
+        if (keyError != null) {
+          return AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.keyUnavailable,
+            message: keyError,
+          );
+        }
+        if (_credentialsBlocked(epoch) != null) {
+          return const AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.stale,
+            message: _keyStateUnconfirmed,
+          );
+        }
+        bearer = _apiKey;
+      }
+
+      final timeout = timeoutMs.clamp(
+        AsrSettings.minTimeoutMs,
+        AsrSettings.maxTimeoutMs,
+      );
+      AsrTranscriptionTestResult result;
+      try {
+        final text = await _httpClient.transcribeWav(
+          endpoint.transcriptionsUri,
+          wavBytes: buildWav16k(buildAsrTestPcm16k()),
+          bearer: bearer,
+          model: model,
+          language: language,
+          timeout: Duration(milliseconds: timeout),
+        );
+        if (_credentialsBlocked(epoch) != null) {
+          result = const AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.stale,
+            message: _keyStateUnconfirmed,
+          );
+        } else {
+          result = _mapTranscriptionTestText(text);
+        }
+      } on AsrTransportException catch (error) {
+        result = _mapTranscriptionTestError(error, timeoutMs: timeout);
+      } catch (_) {
+        // transcribeWav only throws AsrTransportException; keep any unexpected
+        // failure classified and body-free instead of surfacing it raw.
+        result = const AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.network,
+          message: 'ASR 服务请求失败，请检查服务地址与网络',
+        );
+      }
+      _log('[ASR] transcribe test: ${result.kind.name}');
+      return result;
+    } finally {
+      _testing = false;
+    }
+  }
+
+  /// Maps a 2xx body onto success/emptyText/notText.
+  ///
+  /// [AsrHttpClient.transcribeWav] returns the whole body when JSON has no
+  /// `text` field, so an error object would otherwise look like a transcript.
+  static AsrTranscriptionTestResult _mapTranscriptionTestText(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return const AsrTranscriptionTestResult(
+        kind: AsrTranscriptionTestKind.emptyText,
+        message: '服务返回 200，但没有可识别的文本',
+      );
+    }
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      return const AsrTranscriptionTestResult(
+        kind: AsrTranscriptionTestKind.notText,
+        message: '服务返回 200，但内容不是转写文本（可能是错误信息）；请检查服务地址与模型',
+      );
+    }
+    final clean = trimmed
+        .replaceAll(RegExp(r'[\u0000-\u001F\u007F]+'), ' ')
+        .trim();
+    final text = clean.length > 500 ? '${clean.substring(0, 500)}…' : clean;
+    return AsrTranscriptionTestResult(
+      kind: AsrTranscriptionTestKind.success,
+      message: '服务接受上传并返回了文本；这只证明批量上传可转写，流式模式仍需真实录音验证',
+      text: text,
+    );
+  }
+
+  /// Fixed, actionable copy per failure. [AsrTransportException.message] is
+  /// only reused for network failures (it is already redacted); HTTP failures
+  /// never echo the response body.
+  static AsrTranscriptionTestResult _mapTranscriptionTestError(
+    AsrTransportException error, {
+    required int timeoutMs,
+  }) {
+    switch (error.kind) {
+      case AsrTransportFailure.auth:
+        return AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.authFailed,
+          statusCode: error.statusCode,
+          message:
+              '鉴权失败（HTTP ${error.statusCode ?? '401/403'}）：'
+              '请检查 API Key 是否属于该服务',
+        );
+      case AsrTransportFailure.http:
+        final code = error.statusCode;
+        return AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.httpFailure,
+          statusCode: code,
+          message: switch (code) {
+            400 => 'HTTP 400：模型名或参数不被接受，请检查模型、语言与音频格式',
+            404 => 'HTTP 404：端点不存在；服务地址不要带 /v1，填写服务根地址即可',
+            413 => 'HTTP 413：测试音频体积被服务拒绝',
+            415 => 'HTTP 415：服务不接受 WAV 上传格式',
+            422 => 'HTTP 422：请求参数不被接受，请检查模型与语言',
+            429 => 'HTTP 429：请求被限流，请稍后再试',
+            _ =>
+              code != null && code >= 500
+                  ? 'HTTP $code：服务端内部错误，请查看服务日志'
+                  : 'HTTP ${code ?? '?'}：服务拒绝了这次上传',
+          },
+        );
+      case AsrTransportFailure.timeout:
+        return AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.timeout,
+          message: '请求超时（$timeoutMs ms）：服务无响应，或模型首次加载较慢',
+        );
+      case AsrTransportFailure.network:
+        return AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.network,
+          message: redactAsrSecretText(error.message),
+        );
     }
   }
 
@@ -424,10 +965,91 @@ class AsrService {
   /// confirmed keeps the journal (or the in-memory pending flag) set, reports
   /// `ok: false`, and makes [probe]/[start] refuse to send any request until
   /// the user saves again with a key operation.
+  ///
+  /// Saves are queued: the settings page allows repeated taps, and two
+  /// transactions running at once would write the same `asr_settings.json.tmp`,
+  /// rename each other's temp file and leave the file and the in-memory
+  /// snapshot at whichever save won. Queueing keeps call order and makes the
+  /// last save the final state.
   Future<AsrSettingsApplyResult> applySettings(
     AsrSettings candidate, {
     String? apiKey,
     bool clearKey = false,
+  }) {
+    // Invalidate prepares that read credentials before this save, even while
+    // it is still waiting behind another one.
+    _credentialsEpoch++;
+    final bool? toggleIntent = _pendingToggleCount > 0
+        ? _pendingToggleIntent
+        : null;
+    final job = _SettingsJob.apply(
+      candidate,
+      apiKey: apiKey,
+      clearKey: clearKey,
+      enabledOverride: toggleIntent,
+    );
+    _enqueueSettingsJob(job);
+    return job.result.future;
+  }
+
+  void _enqueueSettingsJob(_SettingsJob job) {
+    if (_settingsApplyBusy) {
+      _settingsApplyQueue.add(job);
+    } else {
+      _settingsApplyBusy = true;
+      unawaited(_runSettingsJob(job));
+    }
+  }
+
+  /// Whether a settings transaction is currently running.
+  bool _settingsApplyBusy = false;
+
+  /// Saves waiting for the running transaction, oldest first.
+  final Queue<_SettingsJob> _settingsApplyQueue = Queue<_SettingsJob>();
+
+  Future<void> _runSettingsJob(_SettingsJob job) async {
+    try {
+      if (job.kind == _SettingsJobKind.enabled) {
+        await _applyEnabledLocked(job.enabled!);
+        job.completeEnabled();
+      } else {
+        final result = await _applySettingsLocked(
+          job.candidate!,
+          apiKey: job.apiKey,
+          clearKey: job.clearKey,
+          enabledOverride: job.enabledOverride,
+        );
+        job.complete(result);
+      }
+    } catch (error, stackTrace) {
+      if (job.kind == _SettingsJobKind.enabled) {
+        _lastEnabledSaveFailed = true;
+        _log(
+          '[ASR] enabled save failed: '
+          '${redactAsrSecretText('$error', secret: _apiKey)}',
+        );
+        job.completeEnabled();
+      } else {
+        job.completeError(error, stackTrace);
+      }
+    } finally {
+      if (job.kind == _SettingsJobKind.enabled && _pendingToggleCount > 0) {
+        _pendingToggleCount--;
+      }
+      _settingsApplyBusy = false;
+      if (_settingsApplyQueue.isNotEmpty) {
+        final next = _settingsApplyQueue.removeFirst();
+        _settingsApplyBusy = true;
+        unawaited(_runSettingsJob(next));
+      }
+    }
+  }
+
+  Future<AsrSettingsApplyResult> _applySettingsLocked(
+    AsrSettings candidate, {
+    String? apiKey,
+    bool clearKey = false,
+    bool? enabledOverride,
   }) async {
     // Invalidate prepares that read credentials before this save. Bumped again
     // around the key backend operation below.
@@ -447,11 +1069,22 @@ class AsrService {
     }
     next = next.copyWith(baseUrl: normalizedAsrBaseUrl(next.baseUrl) ?? '');
     // An empty URL means "not configured": never persist enabled=true without
-    // a service to talk to.
-    next = next.copyWith(enabled: next.enabled && next.hasBaseUrl);
+    // a service to talk to. A toggle requested while this save was queued
+    // overrides a stale candidate flag.
+    final requestedEnabled = enabledOverride ?? next.enabled;
+    next = next.copyWith(enabled: requestedEnabled && next.hasBaseUrl);
 
     final newKey = apiKey?.trim() ?? '';
     final hasNewKey = newKey.isNotEmpty;
+    if (hasNewKey && !isAsrKeyHeaderSafe(newKey)) {
+      _log('[ASR] settings save rejected: invalid API Key format');
+      return AsrSettingsApplyResult(
+        ok: false,
+        message: '$asrInvalidKeyMessage；配置未保存',
+        settings: _settings,
+        backend: _secretStore?.backend,
+      );
+    }
     final keyOp = hasNewKey || clearKey;
 
     // A marker left by an earlier attempt means the settings file and the key
@@ -556,18 +1189,19 @@ class AsrService {
         if (journalCleared) _saveJournalRecord = null;
       }
       if (hadPending || !journalCleared) _secretSavePending = true;
+      final safeError = redactAsrSecretText('$error', secret: newKey);
       _log(
         '[ASR] settings save failed'
         '${keyStore == null ? "" : " (key target ${keyStore.backend.wireName})"}: '
-        '$error',
+        '$safeError',
       );
       final String message;
       if (hadPending) {
-        message = '配置保存失败：$error；$_pendingSaveRequiresKey';
+        message = '配置保存失败：$safeError；$_pendingSaveRequiresKey';
       } else if (journalCleared) {
-        message = '配置保存失败：$error，请重试';
+        message = '配置保存失败：$safeError，请重试';
       } else {
-        message = '配置保存失败：$error；保存状态未能清理，请重试';
+        message = '配置保存失败：$safeError；保存状态未能清理，请重试';
       }
       return AsrSettingsApplyResult(
         ok: false,
@@ -634,6 +1268,7 @@ class AsrService {
     // after the new URL is committed.
     _credentialsEpoch++;
     _settings = next;
+    _settingsLoaded = true;
     _endpoint = AsrEndpoint.tryParse(next.baseUrl);
     _transportPrepared = false;
     _transport = _Transport.none;
@@ -745,8 +1380,9 @@ class AsrService {
       _setDetail(_withTransportNote('ASR 服务可用（${_transportLabel()}）'));
       return const AsrAvailability.ok();
     } catch (error) {
-      final reason = 'ASR 服务检查失败：$error';
-      _log('[ASR] probe failed: $error');
+      final safe = redactAsrSecretText('$error', secret: _apiKey);
+      final reason = 'ASR 服务检查失败：$safe';
+      _log('[ASR] probe failed: $safe');
       _setHealth(AsrServiceHealth.failed);
       _setDetail(reason);
       _emitServiceError('probe_failed');
@@ -767,6 +1403,12 @@ class AsrService {
 
   Future<void> _startInternal() async {
     try {
+      if (!_settingsLoaded) {
+        // A direct start() may run before the first explicit load; read the
+        // persisted settings without overriding the starting health state.
+        await _loadSettings(publishHealth: false);
+      }
+      if (!_started || _shuttingDown) return;
       // Reuse the transport decision probe() just made; a forced re-prepare
       // here would open a second WebSocket on every enable.
       final prepared = await _prepareTransport();
@@ -785,9 +1427,10 @@ class AsrService {
       _flushPendingTakes();
     } catch (error) {
       if (!_started || _shuttingDown) return;
-      _log('[ASR] start failed: $error');
+      final safe = redactAsrSecretText('$error', secret: _apiKey);
+      _log('[ASR] start failed: $safe');
       _setHealth(AsrServiceHealth.failed);
-      _setDetail('ASR 服务连接失败：$error');
+      _setDetail('ASR 服务连接失败：$safe');
       _emitServiceError('start_failed');
     }
   }
@@ -964,8 +1607,11 @@ class AsrService {
       pcmPort: _pcmPort,
       tailDrain: _tailDrain,
       finalTimeout: _finalTimeout,
+      maxBatchPendingChunks: _maxBatchPendingChunks,
       connectTimeout: _connectTimeout,
-      log: _log,
+      retryPolicy: _retryPolicy,
+      maxStreamBufferBytes: _maxStreamBufferBytes,
+      log: (message) => _log(redactAsrSecretText(message, secret: _apiKey)),
     );
     _sessions[takeToken] = session;
     unawaited(session.start());
@@ -1046,6 +1692,17 @@ class AsrService {
     blocked = _credentialsBlocked(epoch);
     if (blocked != null) return blocked;
     final bearer = _apiKey;
+    if (bearer != null &&
+        bearer.isNotEmpty &&
+        !isAsrKeyHeaderSafe(bearer)) {
+      _apiKey = null;
+      _apiKeyError = asrInvalidStoredKeyMessage;
+      _log('[ASR] stored API Key rejected: invalid header characters');
+      return const _Preparation.fail(
+        asrInvalidStoredKeyMessage,
+        configError: true,
+      );
+    }
     final timeout = _settings.timeout;
     _transportNote = null;
 
@@ -1060,7 +1717,7 @@ class AsrService {
         timeout: timeout,
       );
     } on AsrTransportException catch (error) {
-      healthFailure = error.message;
+      healthFailure = redactAsrSecretText(error.message, secret: bearer);
     }
 
     _Transport selected;
@@ -1105,7 +1762,7 @@ class AsrService {
           timeout: timeout,
         );
       } on AsrTransportException catch (error) {
-        modelsFailure = error.message;
+        modelsFailure = redactAsrSecretText(error.message, secret: bearer);
       }
       if (models != null && models.isSuccess) {
         selected = _selectTransport(healthy: false);
@@ -1161,11 +1818,15 @@ class AsrService {
               '请检查 API Key 或改用批量模式',
             );
           }
-          final fallback = _streamProbeFallback(error.message);
+          final fallback = _streamProbeFallback(
+            redactAsrSecretText(error.message, secret: bearer),
+          );
           if (fallback != null) return fallback;
           selected = _Transport.batch;
         } catch (error) {
-          final fallback = _streamProbeFallback('$error');
+          final fallback = _streamProbeFallback(
+            redactAsrSecretText('$error', secret: bearer),
+          );
           if (fallback != null) return fallback;
           selected = _Transport.batch;
         }
@@ -1211,7 +1872,17 @@ class AsrService {
       // settings file may already name a different endpoint/ref.
       return _keyStateUnconfirmed;
     }
-    if (_apiKeyLoaded) return _apiKeyError;
+    if (_apiKeyLoaded) {
+      final cached = _apiKey;
+      if (cached != null &&
+          cached.isNotEmpty &&
+          !isAsrKeyHeaderSafe(cached)) {
+        _apiKey = null;
+        _apiKeyError = asrInvalidStoredKeyMessage;
+        _log('[ASR] stored API Key rejected: invalid header characters');
+      }
+      return _apiKeyError;
+    }
     final ref = _settings.apiKeyRef;
     if (ref == null || ref.isEmpty) {
       _apiKey = null;
@@ -1248,7 +1919,15 @@ class AsrService {
       }
       return _apiKeyError;
     }
-    _apiKey = key.trim();
+    final trimmed = key.trim();
+    if (!isAsrKeyHeaderSafe(trimmed)) {
+      _apiKey = null;
+      _apiKeyLoaded = true;
+      _apiKeyError = asrInvalidStoredKeyMessage;
+      _log('[ASR] stored API Key rejected: invalid header characters');
+      return _apiKeyError;
+    }
+    _apiKey = trimmed;
     _apiKeyLoaded = true;
     _apiKeyError = null;
     return null;
@@ -1335,7 +2014,10 @@ class AsrService {
     try {
       return await store.write(secret);
     } catch (error) {
-      _log('[ASR] key write failed (${store.backend.wireName}): $error');
+      _log(
+        '[ASR] key write failed (${store.backend.wireName}): '
+        '${redactAsrSecretText('$error', secret: secret)}',
+      );
       return false;
     }
   }
@@ -1345,7 +2027,10 @@ class AsrService {
     try {
       return await _deleteSecret(store);
     } catch (error) {
-      _log('[ASR] key clear failed (${store.backend.wireName}): $error');
+      _log(
+        '[ASR] key clear failed (${store.backend.wireName}): '
+        '${redactAsrSecretText('$error', secret: _apiKey)}',
+      );
       return false;
     }
   }
@@ -1407,8 +2092,11 @@ class AsrService {
   }
 
   void _setDetail(String? detail) {
-    if (_healthDetail.value == detail) return;
-    _healthDetail.value = detail;
+    final safe = detail == null
+        ? null
+        : redactAsrSecretText(detail, secret: _apiKey);
+    if (_healthDetail.value == safe) return;
+    _healthDetail.value = safe;
   }
 
   // ── Session callbacks (called from _TakeSession) ─────────────────────
@@ -1531,6 +2219,53 @@ class _PendingTake {
   int? fileId;
 }
 
+enum _SettingsJobKind { apply, enabled }
+
+/// One queued settings transaction ([AsrService.applySettings] or
+/// [AsrService.setEnabled]). Both share one FIFO queue so a toggle and a save
+/// can never overlap or overwrite each other on disk.
+class _SettingsJob {
+  _SettingsJob.apply(
+    AsrSettings this.candidate, {
+    required this.apiKey,
+    required this.clearKey,
+    this.enabledOverride,
+  }) : kind = _SettingsJobKind.apply,
+       enabled = null,
+       result = Completer<AsrSettingsApplyResult>(),
+       enabledDone = Completer<void>();
+
+  _SettingsJob.enabled(bool this.enabled)
+    : kind = _SettingsJobKind.enabled,
+      candidate = null,
+      apiKey = null,
+      clearKey = false,
+      enabledOverride = null,
+      result = Completer<AsrSettingsApplyResult>(),
+      enabledDone = Completer<void>();
+
+  final _SettingsJobKind kind;
+  final AsrSettings? candidate;
+  final String? apiKey;
+  final bool clearKey;
+  final bool? enabledOverride;
+  final bool? enabled;
+  final Completer<AsrSettingsApplyResult> result;
+  final Completer<void> enabledDone;
+
+  void complete(AsrSettingsApplyResult value) {
+    if (!result.isCompleted) result.complete(value);
+  }
+
+  void completeError(Object error, StackTrace stackTrace) {
+    if (!result.isCompleted) result.completeError(error, stackTrace);
+  }
+
+  void completeEnabled() {
+    if (!enabledDone.isCompleted) enabledDone.complete();
+  }
+}
+
 /// One WebSocket or batch session per App take.
 ///
 /// Owns a fresh TCP connection to the PcmTap loopback port. The connection is
@@ -1549,9 +2284,18 @@ class _TakeSession {
     required this.pcmPort,
     required this.tailDrain,
     required this.finalTimeout,
+    required this.maxBatchPendingChunks,
     required this.connectTimeout,
+    required this.retryPolicy,
+    required this.maxStreamBufferBytes,
     required this.log,
-  });
+  }) {
+    _stream = Pcm16StreamBuffer(
+      maxBytes: maxStreamBufferBytes,
+      onOverflow: (_) =>
+          log('[ASR] 流式缓冲超过 $maxStreamBufferBytes 字节，丢弃旧音频'),
+    );
+  }
 
   final AsrService service;
   final int token;
@@ -1563,7 +2307,13 @@ class _TakeSession {
   final int pcmPort;
   final Duration tailDrain;
   final Duration finalTimeout;
+
+  /// Bound on chunks that are queued but not uploading yet (one chunk may be
+  /// in flight on top of the queue).
+  final int maxBatchPendingChunks;
   final Duration connectTimeout;
+  final AsrRetryPolicy retryPolicy;
+  final int maxStreamBufferBytes;
   final void Function(String message) log;
 
   bool _stopping = false;
@@ -1582,8 +2332,7 @@ class _TakeSession {
   Timer? _reconnectTimer;
   int _reconnectAttempts = 0;
   static const int _maxReconnectAttempts = 3;
-  final BytesBuilder _pendingStream = BytesBuilder(copy: false);
-  static const int _maxStreamBufferBytes = 1024 * 1024;
+  late final Pcm16StreamBuffer _stream;
   String _textPrefix = '';
   String _lastPartial = '';
   String? _finalText;
@@ -1595,7 +2344,18 @@ class _TakeSession {
   final BytesBuilder _batchBuffer = BytesBuilder(copy: false);
   final AsrDownsampler48to16 _downsampler = AsrDownsampler48to16();
   String _batchText = '';
+
+  /// Chunks waiting to upload, oldest first.
+  ///
+  /// Bounded by [maxBatchPendingChunks]: at most that many chunks are queued,
+  /// plus the one already uploading. A slow service must not let 48 kHz PCM
+  /// chunks accumulate for the whole recording; when the bound is reached the
+  /// oldest queued chunk is dropped (and logged) so the newest audio keeps its
+  /// place, including the stop-time tail.
+  final Queue<List<int>> _pendingPosts = Queue<List<int>>();
+  bool _postLoopActive = false;
   Future<void> _postChain = Future<void>.value();
+  AsrRequestAbort? _batchAbort;
 
   bool get isStopping => _stopping || _finished || _aborted;
 
@@ -1670,18 +2430,21 @@ class _TakeSession {
     }
     final ws = _ws;
     if (ws != null && ws.isOpen) {
-      try {
-        ws.sendBytes(data);
-        return;
-      } catch (error) {
-        log('[ASR] 流式发送失败：$error');
+      Object? sendError;
+      final sent = _stream.sendOrdered((bytes) {
+        try {
+          ws.sendBytes(bytes);
+        } catch (error) {
+          sendError = error;
+          rethrow;
+        }
+      }, data);
+      if (!sent) {
+        log('[ASR] 流式发送失败：${sendError ?? 'unknown'}');
       }
+      return;
     }
-    if (_pendingStream.length + data.length > _maxStreamBufferBytes) {
-      _pendingStream.clear();
-      log('[ASR] 流式缓冲超过 1 MiB，丢弃旧音频');
-    }
-    _pendingStream.add(data);
+    _stream.add(data);
   }
 
   // ── Stream ───────────────────────────────────────────────────────────
@@ -1714,8 +2477,15 @@ class _TakeSession {
         'token': token,
         if (fileId != null) 'fileId': fileId,
       });
-      final pending = _pendingStream.takeBytes();
-      if (pending.isNotEmpty) ws.sendBytes(pending);
+      final pending = _stream.takeWithDangling();
+      if (pending.isNotEmpty) {
+        try {
+          ws.sendBytes(pending);
+        } catch (error) {
+          log('[ASR] 补发流式缓冲失败：$error');
+          _stream.add(pending);
+        }
+      }
       _reconnectAttempts = 0;
       service._sessionReady(this);
       return true;
@@ -1745,7 +2515,7 @@ class _TakeSession {
   /// handshake was in flight is replayed into the first batch window.
   void _downgradeToBatch(String reason) {
     mode = _Transport.batch;
-    final buffered = _pendingStream.takeBytes();
+    final buffered = _stream.takeWithDangling();
     if (buffered.isNotEmpty) _batchBuffer.add(buffered);
     service._noteAutoDowngrade(reason);
   }
@@ -1888,31 +2658,118 @@ class _TakeSession {
   }
 
   void _enqueuePost(List<int> raw) {
-    final next = _postChain.then((_) => _postChunk(raw));
+    if (_aborted || _finalEmitted) return;
+    if (_pendingPosts.length >= maxBatchPendingChunks) {
+      // Keep the queue bounded: drop the oldest chunk that has not started
+      // uploading. The in-flight chunk was already taken off the queue and is
+      // never withdrawn; the log line explains the missing text from a field
+      // report.
+      final dropped = _pendingPosts.removeFirst();
+      log(
+        '[ASR] 批量待发队列已满（上限 $maxBatchPendingChunks 块），'
+        '丢弃最旧未发分块（${dropped.length} 字节）',
+      );
+    }
+    _pendingPosts.add(raw);
+    _pumpPostQueue();
+  }
+
+  /// Starts one sequential upload loop if none is running.
+  ///
+  /// The loop stays active while chunks are queued, so at most one request is
+  /// ever in flight and the upload order matches the audio order.
+  void _pumpPostQueue() {
+    if (_postLoopActive) return;
+    _postLoopActive = true;
+    final next = _postChain.then((_) => _drainPostQueue());
     _postChain = next.catchError((Object _) {});
   }
 
+  Future<void> _drainPostQueue() async {
+    try {
+      while (_pendingPosts.isNotEmpty) {
+        // An aborted session must not upload anything else, including a tail
+        // that was still queued when the stop began.
+        if (_aborted || _finalEmitted) return;
+        final raw = _pendingPosts.removeFirst();
+        try {
+          await _postChunk(raw);
+        } catch (error) {
+          // _postChunk contains network errors itself; this keeps a
+          // processing error from stranding the rest of the queue.
+          log('[ASR] 批量分块中断：$error');
+        }
+      }
+    } finally {
+      _postLoopActive = false;
+    }
+  }
+
+  Future<void> _sleepForRetry(Duration delay, AsrRequestAbort abort) {
+    if (abort.isAborted || delay <= Duration.zero) {
+      return Future<void>.value();
+    }
+    final completer = Completer<void>();
+    Timer? timer;
+    var settled = false;
+    void finish() {
+      if (settled) return;
+      settled = true;
+      timer?.cancel();
+      if (!completer.isCompleted) completer.complete();
+    }
+
+    timer = Timer(delay, finish);
+    abort.whenAborted.then((_) => finish());
+    return completer.future;
+  }
+
   Future<void> _postChunk(List<int> raw) async {
-    if (_finished) return;
+    if (_finished || _aborted || _finalEmitted) return;
     final pcm16 = _downsampler.process(raw);
     if (pcm16.isEmpty) return;
     final wav = buildWav16k(pcm16);
+    final abort = AsrRequestAbort();
+    _batchAbort = abort;
+    bool stopped() => _aborted || _finished || _finalEmitted || abort.isAborted;
     try {
-      final text = await service._httpClient.transcribeWav(
-        endpoint.transcriptionsUri,
-        wavBytes: wav,
-        bearer: apiKey,
-        model: settings.model,
-        language: settings.language,
-        timeout: settings.timeout,
+      final text = await retryPolicy.run<String>(
+        () {
+          if (stopped()) throw const AsrRequestCancelledException();
+          return service._httpClient.transcribeWav(
+            endpoint.transcriptionsUri,
+            wavBytes: wav,
+            bearer: apiKey,
+            model: settings.model,
+            language: settings.language,
+            timeout: settings.timeout,
+            abort: abort,
+          );
+        },
+        shouldStop: stopped,
+        onRetry: (error, nextAttempt, delay) {
+          final status = error.statusCode;
+          log(
+            '[ASR] 批量分块第 $nextAttempt 次尝试（${error.kind.name}'
+            '${status == null ? '' : ' $status'}，等待 ${delay.inMilliseconds}ms）',
+          );
+        },
+        sleep: (delay) => _sleepForRetry(delay, abort),
       );
+      // The stop may have escalated to abort() or emitted the final while
+      // this upload was in flight. The result then belongs to a dead session:
+      // no partial, no health callback, no final.
+      if (stopped()) return;
       if (text.isNotEmpty) {
         _batchText = _joinText(_batchText, text);
         service._emitPartial(this, _batchText);
       }
       service._onBatchUploadVerified();
       service._sessionReady(this);
+    } on AsrRequestCancelledException {
+      return;
     } on AsrTransportException catch (error) {
+      if (stopped()) return;
       log('[ASR] 批量分块失败：${error.message}');
       if (error.isAuth) {
         service._sessionAuthFailed(this, error.message);
@@ -1922,9 +2779,12 @@ class _TakeSession {
         service._emitError(this, 'batch_failed');
       }
     } catch (error) {
+      if (stopped()) return;
       log('[ASR] 批量分块异常：$error');
       service._sessionBatchFailed(this, '$error');
       service._emitError(this, 'batch_failed');
+    } finally {
+      if (identical(_batchAbort, abort)) _batchAbort = null;
     }
   }
 
@@ -2003,6 +2863,9 @@ class _TakeSession {
       _wsSub = null;
       _ws = null;
       await ws.close();
+      // abort() completed the final wait; the take is gone and must not get
+      // the local fallback final either.
+      if (_aborted) return;
       text = received ?? _finalText ?? _lastPartial;
     } else {
       text = _finalText ?? _lastPartial;
@@ -2018,6 +2881,7 @@ class _TakeSession {
     } on TimeoutException {
       log('[ASR] 等待批量分块超时，继续发送尾块');
     } catch (_) {}
+    if (_aborted) return;
     final tail = _batchBuffer.takeBytes();
     if (tail.isNotEmpty) {
       _enqueuePost(tail);
@@ -2026,6 +2890,7 @@ class _TakeSession {
       } on TimeoutException {
         log('[ASR] 尾块转写超时，使用已累积文本兜底');
       } catch (_) {}
+      if (_aborted) return;
     }
     _emitFinalOnce(_batchText);
   }
@@ -2042,12 +2907,19 @@ class _TakeSession {
     _aborted = true;
     _stopping = true;
     _finished = true;
+    _batchAbort?.abort();
     _chunkTimer?.cancel();
     _chunkTimer = null;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _audioReconnect?.cancel();
     _audioReconnect = null;
+    // Wake a stop() that is already waiting for the server's final: abort is
+    // the end of that wait, not a reason to sit out the full fallback timeout.
+    final finalCompleter = _finalCompleter;
+    if (finalCompleter != null && !finalCompleter.isCompleted) {
+      finalCompleter.complete(null);
+    }
     final audio = _audio;
     _audio = null;
     try {
@@ -2070,25 +2942,20 @@ class _TakeSession {
 
   void _emitFinalOnce(String text) {
     if (_finalEmitted) return;
+    // An aborted session has already been reported as gone (setting off,
+    // shutdown, auth failure); the local fallback final must not arrive late.
+    if (_aborted) return;
     _finalEmitted = true;
+    // A chunk still uploading or backing off belongs to a finished take; abort
+    // it and release any retry timer before publishing the final.
+    _batchAbort?.abort();
     service._emitFinal(this, text);
   }
 
   /// Joins stream segments without injecting spaces inside CJK runs.
-  static String _joinText(String prefix, String next) {
-    final left = prefix.trim();
-    final right = next.trim();
-    if (left.isEmpty) return right;
-    if (right.isEmpty) return left;
-    final last = left.codeUnitAt(left.length - 1);
-    final first = right.codeUnitAt(0);
-    final latinBoundary =
-        ((last >= 0x30 && last <= 0x39) ||
-            (last >= 0x41 && last <= 0x5a) ||
-            (last >= 0x61 && last <= 0x7a)) &&
-        ((first >= 0x30 && first <= 0x39) ||
-            (first >= 0x41 && first <= 0x5a) ||
-            (first >= 0x61 && first <= 0x7a));
-    return latinBoundary ? '$left $right' : '$left$right';
-  }
+  ///
+  /// Delegates to [joinAsrText] so the live batch path and the local-file path
+  /// share one stitching rule.
+  static String _joinText(String prefix, String next) =>
+      joinAsrText(prefix, next);
 }

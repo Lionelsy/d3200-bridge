@@ -119,6 +119,48 @@ void main() {
         }
       }
     });
+
+    test('ASR 预设表是纯数据：无文件/进程 I/O、不引用本地模型目录', () {
+      // 预设表刻意不叫 asr_*.dart：它要列出第三方模型 id（例如 whisper
+      // 系列），而上面那条用例对 asr_* 文件禁掉这些字样。这里把「它也
+      // 不能变成运行时耦合」钉成门禁：只允许纯常量与代码合成的测试音。
+      final presets = File(
+        p.join('lib', 'platform', 'transcription_presets.dart'),
+      );
+      expect(
+        presets.existsSync(),
+        isTrue,
+        reason: 'ASR 预设与测试音必须留在 lib/platform 的纯数据文件里',
+      );
+      final source = presets.readAsStringSync();
+      for (final forbidden in const [
+        'File(',
+        'Process.',
+        'models/',
+        'GGUF',
+        'checkpoint',
+        'asr/env',
+        'python',
+      ]) {
+        expect(
+          source.toLowerCase(),
+          isNot(contains(forbidden.toLowerCase())),
+          reason: '${rel(presets)} 必须保持纯数据（命中 $forbidden）',
+        );
+      }
+      final urls = RegExp(r'''baseUrl:\s*['"]([^'"]+)['"]''')
+          .allMatches(source)
+          .map((match) => match.group(1)!)
+          .toList();
+      expect(urls, hasLength(3), reason: '三条预设的 baseUrl 都必须能被扫描到');
+      for (final url in urls) {
+        expect(
+          Uri.parse(url).scheme,
+          anyOf('http', 'https'),
+          reason: '预设地址只允许 http(s)：$url',
+        );
+      }
+    });
   });
 
   group('--parent-pid 只属于桥接 helper', () {
@@ -196,7 +238,7 @@ void main() {
       final service = File(
         p.join('lib', 'platform', 'asr_service.dart'),
       ).readAsStringSync();
-      // 唯一允许的磁盘写入：诊断日志（坑 11 的同类要求）。
+      // 唯一允许的磁盘写入是诊断日志，不得落模型或音频缓存。
       final fileWrites = RegExp(
         r'(?<![A-Za-z0-9_])File\(([^)]*)\)',
       ).allMatches(service).map((m) => m.group(1)!.trim()).toList();

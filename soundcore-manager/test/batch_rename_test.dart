@@ -1,4 +1,4 @@
-// P0-6 / Phase 2B1: batch local rename is serial, skips conflicts, keeps the
+// Batch local rename is serial, skips conflicts, keeps the
 // id prefix + suffix, migrates metadata for successes, leaves failures alone,
 // and persists the transcript store once at the end.
 

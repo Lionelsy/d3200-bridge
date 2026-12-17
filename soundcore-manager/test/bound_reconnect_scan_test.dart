@@ -1,4 +1,4 @@
-// C7: bound-device reconnect backoff, user-initiated resets and scan-batch
+// Bound-device reconnect backoff, user-initiated resets and scan-batch
 // notify dedup.
 //
 // The reconnect ladder is driven by real `Timer`s inside the controller, so
@@ -520,7 +520,7 @@ void main() {
     expect(ble.startScanCalls, 1);
   });
 
-  // --- C7: an explicit forceDisconnect owns every automatic scan path. Dart
+  // --- An explicit forceDisconnect owns every automatic scan path. Dart
   // cannot cancel the future behind an in-flight `startScan`, so its late
   // error/continuation must recognise it is stale: no scan error surfaced, no
   // reconnect ladder re-armed, and the manual entry point still works.
@@ -671,7 +671,7 @@ void main() {
 
       // The user scans manually: this explicit attempt ends the
       // "don't auto-reconnect what was just disconnected" window and must keep
-      // the R35 ladder for itself.
+      // the reconnect ladder for itself.
       await c.startScan();
       await tester.pump();
       expect(ble.startScanCalls, 1);
@@ -776,7 +776,7 @@ void main() {
     },
   );
 
-  // --- C7 follow-up: the scan-result stream itself. `forceDisconnect` cannot
+  // --- Follow-up: the scan-result stream itself. `forceDisconnect` cannot
   // cancel the future behind an in-flight `startScan`, and a native scan that
   // is already running keeps delivering result batches to the controller's
   // scan listener. Those batches must not auto-connect (and, once the link is
@@ -897,6 +897,124 @@ void main() {
       expect(ble.connectCalls, 0,
           reason: 'the connect entry must keep refusing during an export');
       expect(c.connected, isFalse);
+    },
+  );
+
+  // --- A user-initiated connect is a fresh "try now". The window that keeps
+  // automatic paths off a device the user just disconnected must end when the
+  // user asks for it again, otherwise a failed attempt leaves the app with no
+  // reconnect ladder at all: the automatic paths stay vetoed and nothing else
+  // ever re-arms them.
+
+  testWidgets(
+    'a menu connect after a manual disconnect re-arms the bound ladder',
+    (tester) async {
+      final ble = _FakeBleService()..failConnect = true;
+      final c = boundController(ble);
+      _disposeAfterSettling(c);
+
+      await c.forceDisconnect();
+      await tester.pump();
+      expect(c.explicitDisconnectForTesting, isTrue);
+
+      // Without a new user action nothing automatic may connect: a batch that
+      // was already in flight must not end the window on its own.
+      ble.emitScan([_device()]);
+      await tester.pump();
+      expect(ble.connectCalls, 0);
+      expect(
+        c.explicitDisconnectForTesting,
+        isTrue,
+        reason: 'an in-flight batch must never clear the window',
+      );
+
+      // The user explicitly picks the device in the menu; the attempt fails
+      // (out of range). That is an ordinary failed connect: the device must be
+      // retried on the ladder's first step, not abandoned for good.
+      await c.connectDeviceById(_device().id);
+      await tester.pump();
+
+      expect(ble.connectCalls, 1, reason: 'the menu click must reach BLE');
+      expect(
+        c.explicitDisconnectForTesting,
+        isFalse,
+        reason: 'a user-initiated attempt ends the disconnect window',
+      );
+      expect(c.connected, isFalse);
+      expect(
+        _retryDelaySeconds(c),
+        2,
+        reason: 'the failed attempt must arm the first rung, not stay vetoed',
+      );
+
+      await _waitOutRetry(tester, 2);
+      expect(c.phase, AppPhase.scanning);
+      expect(
+        ble.startScanCalls,
+        greaterThan(0),
+        reason: 'the retry must actually scan for the bound device again',
+      );
+      expect(ble.connectCalls, 1, reason: 'no connect without a fresh batch');
+    },
+  );
+
+  testWidgets(
+    'a direct connect entry after a manual disconnect clears the window too',
+    (tester) async {
+      final ble = _FakeBleService()..failConnect = true;
+      final c = boundController(ble);
+      _disposeAfterSettling(c);
+
+      await c.forceDisconnect();
+      await tester.pump();
+      expect(c.explicitDisconnectForTesting, isTrue);
+
+      // The scan sheet calls `connect(d)` directly, not the menu's by-id entry.
+      // Both are explicit user attempts and must end the window.
+      await c.connect(_device());
+      await tester.pump();
+
+      expect(ble.connectCalls, 1);
+      expect(c.explicitDisconnectForTesting, isFalse);
+      expect(c.connected, isFalse);
+      expect(
+        _retryDelaySeconds(c),
+        2,
+        reason: 'a failed explicit connect must re-arm the first rung',
+      );
+    },
+  );
+
+  testWidgets(
+    'a refused explicit connect keeps the disconnect window closed',
+    (tester) async {
+      final ble = _FakeBleService();
+      final c = boundController(ble);
+      _disposeAfterSettling(c);
+
+      await c.forceDisconnect();
+      await tester.pump();
+      expect(c.explicitDisconnectForTesting, isTrue);
+
+      // A transfer owns the link, so the request is refused before any BLE
+      // attempt. A refusal is not a "try now": the window must survive it, or
+      // a stray tap during an export would re-open every automatic path.
+      c.exportProgress = ExportProgress(phase: ExportPhase.transferring);
+      await c.connectDeviceById(_device().id);
+      await tester.pump();
+
+      expect(ble.connectCalls, 0);
+      expect(c.errorMessage, '正在导出录音，暂时无法连接设备');
+      expect(
+        c.explicitDisconnectForTesting,
+        isTrue,
+        reason: 'the refused request never reached the actual connect stage',
+      );
+
+      await tester.pump(const Duration(minutes: 6));
+      await tester.pump();
+      expect(ble.startScanCalls, 0, reason: 'no ladder may be armed');
+      expect(ble.connectCalls, 0);
     },
   );
 }

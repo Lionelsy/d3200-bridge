@@ -12,7 +12,6 @@ collection	1.19.1	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全
 convert	3.1.2	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 cross_file	0.3.5+4	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 crypto	3.0.7	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
-cupertino_icons	1.0.9	direct	MIT	pub.dev	保留版权声明与许可全文	lib/ 未 import 该包代码；但字体 CupertinoIcons.ttf 仍被打包（FontManifest 可见），MIT 声明已进入 NOTICES（Vladimir Kharlampidi）
 cupertino_ui	1.1.6	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 dbus	0.7.14	transitive	MPL-2.0	pub.dev	保留许可文本；分发时 MPL 覆盖文件的源码需可得	Linux D-Bus 绑定（MPL-2.0），不随 macOS 版分发
 fake_async	1.3.3	transitive	Apache-2.0	pub.dev	随附 Apache-2.0 副本、保留 NOTICE（如有）、标注修改	仅 dev/test 依赖，不进入发布产物

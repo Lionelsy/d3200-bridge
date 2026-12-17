@@ -104,7 +104,7 @@ microphone exists, and a missing system input says nothing about the Bluetooth c
 | Driver `CFBundleName` | `D3200 Mic` (internal value, not the virtual microphone name) |
 | Virtual microphone display name | `soundcore Work` |
 | Bluetooth device name | `soundcore Work` (advertised by the device; unchanged) |
-| Version | `1.1.5+7`; the first public version is recorded as `1.1.5` |
+| Version | `1.2.0+12` (current source; not yet released or tagged); the first public version is recorded as `1.1.5` |
 | Copyright | Copyright (c) 2026 Lionelsy |
 | Security reports | [GitHub Security Advisories](https://github.com/lionelsy/d3200-bridge/security/advisories/new) |
 
@@ -117,8 +117,29 @@ microphone exists, and a missing system input says nothing about the Bluetooth c
 - The source builds on a Mac **without a physical recorder**; the build needs network access
   for Flutter/Dart packages and CocoaPods.
 - Hardware paths (BLE pairing and connection, battery, device-button recording, automatic
-  device deletion, Wi-Fi export, the 30-minute soak) have **not** been re-verified item by
-  item in the release process and must not be treated as verified.
+  device deletion, Wi-Fi export and resumable export, hotspot auto-join, the 30-minute soak)
+  have **not** been re-verified item by item in the release process and must not be treated
+  as verified.
+- In-app alerts (including the main-window banner and its native main-window visibility
+  signal), the menu-bar panel's recent-alerts list, and the Settings switches (the seven alert
+  switches, 「同时保留 WAV 副本」 `autoGenerateWav` under Recording retention, the default-input
+  guard `autoRestoreDefaultInput`, readback-monitor idle sleep `monitorSleepWhenIdle`, and
+  hotspot auto-join `autoJoinSoftAp`), diagnostics export and device-copy recheck entries, plus
+  workbench pane dragging with `listPaneWidth` persistence, library search/sort/multi-select and
+  list keyboard actions, the Wi-Fi export resume banner, and the hotspot guidance dialog are
+  covered by offline tests and code facts only. The Settings switches above exist in Settings
+  (hotspot auto-join is shown only when the system supports auto-join), and the pane handle is
+  available in the three-pane workbench (window width ≥900 pt). End-to-end behavior on real
+  hardware (real Bluetooth-headset switching, alert sounds, hotspot association including the
+  automatic one-time restore when a timed-out platform join lands later, readback-monitor
+  sleep/wake, real-device Wi-Fi resume and its busy/discard race, the native visibility push
+  and banner clear/no-replay when the main window is hidden to the menu bar, reopened from the
+  menu bar, started silently, or minimized, and so on) still needs device acceptance.
+  `autoGenerateWav`, `autoRestoreDefaultInput`, and `autoJoinSoftAp` are off by default;
+  `monitorSleepWhenIdle` and the alert switches default to on; Wi-Fi resume is not a switch, the top
+  banner in the library offers continue/discard for an incomplete batch, and the hotspot
+  guidance dialog continues the export once automatically after one bounded wait for the device
+  hotspot (polling every 1.5 s, up to 2 min, cancellable).
 - Offline gates (`packaging/verify-offline.sh`) and unit tests live in the repository for
   contributors. The release commit passed the publication sign-off gate
   `packaging/verify-publish-snapshot.sh --head-only --strict-hygiene` on a clean checkout
@@ -161,30 +182,142 @@ Invariants (do not change):
 
 ## Features
 
-- **Device connection**: BLE scan, connect, unbind; battery and recording state.
+- **Device connection**: BLE scan, connect, unbind; battery and recording state. When a bound
+  device is offline, the primary button reads 「重新连接已绑定设备」 (reconnect the bound
+  device): mounting the page does not scan, while tapping opens the scan sheet and starts
+  scanning immediately. Connection onboarding, unbind confirmation, and other dialogs scroll
+  in short windows.
 - **Recording control**: start / pause / resume / stop, plus start, pause, resume, and stop
   from the menu bar.
 - **Live microphone**: while recording, decoded PCM is mirrored to `127.0.0.1:17890` for the
   bridge and for an optional ASR client to read independently.
+- **Live level and self-test**: while recording, the main window's live hero lights the five
+  3×12 level bars at 10 Hz (static when there is no data or Reduce Motion is on). Settings →
+  Diagnostics offers a 3-second 「试音自检」 self-test that reports too quiet / clipping and
+  shows the measured RMS / peak (dBFS) plus a recommended audio profile with a
+  「切换到推荐声场」 button. The level is measured on the device input, before any
+  audio-profile processing.
 - **Bundled bridge**: the app starts and supervises `pcm2blackhole`, restarts it after a
-  crash, and writes logs inside the app container.
+  crash, and writes logs inside the app container. Bridge health is judged on three axes —
+  engine, TCP, and readback; it shows "normal" only when all three are up. An idle readback
+  axis shows "normal (idle)" and still counts as end-to-end ready.
 - **Stall recovery**: a second input stream reads the virtual device back; when output is
-  judged silent, the playback engine is rebuilt.
-- **Audio profiles**: `far`, `shirt`, and `close` software DSP presets (the UI labels are
-  Chinese: `远端`, `衣领`, `贴嘴`; high-pass, AGC, noise gate, 2 ms look-ahead limiter),
-  switchable from Settings or the menu bar without restarting the bridge.
+  judged silent, the playback engine is rebuilt. The configuration key
+  `monitorSleepWhenIdle` (on by default; toggled by Settings → Diagnostics 「空闲时暂停回读监听」;
+  takes effect the next time the helper starts and needs a rebuilt/re-embedded helper), when
+  true, appends `--monitor-idle-sleep`; the readback monitor then sleeps after 20 s idle and
+  releases its engine (so the menu-bar microphone indicator clears) and wakes/recreates on
+  audio; the app then shows "normal (idle)". Wake timing still needs real-device verification.
+- **Default-input guard (off by default; switch in Settings)**: the key
+  `autoRestoreDefaultInput` restores the default input when it was `soundcore Work` and was
+  switched away by a device change such as a Bluetooth headset connecting or disconnecting. A
+  foreign input chosen manually is not overridden; more than 3 restores within 10 s pause the
+  guard for 60 s and raise an in-app alert titled 「默认输入守护已暂停」 whose body says
+  automatic restore has been paused for 60 s and can be disabled in Settings under
+  「自动切回默认输入」. Settings → audio pipeline
+  provides the 「防止蓝牙耳机抢走麦克风」 switch and a persistent 「设为默认输入」 button below
+  the system-input row (one attempt, then a System Settings fallback). Real headset switching
+  still needs device acceptance.
+- **Audio profiles**: four presets — `far`, `shirt`, `close`, and `off` (the UI labels are
+  Chinese: `远端`, `衣领`, `贴嘴`, `原声`) — switchable from Settings, the menu bar, or the
+  bridge's `--profile` without restarting it. The first three apply software DSP (high-pass,
+  AGC, noise gate, 2 ms look-ahead limiter); `off` bypasses all of it and outputs the raw
+  decoded device audio. They only shape the virtual microphone output, never the recording
+  stored on the device.
+- **Three-pane workbench and resizable split**: at window widths ≥900 pt the workbench shows
+  three panes (navigation, library, detail). The 8 pt handle between the library and detail
+  panes drags with a 1:1 live preview and commits on release, or focuses and steps 8 pt per
+  ← / → press. The width ranges from 300 to 440 pt with a 320 pt default and clamps to the
+  available width on narrow windows (up to 348 pt at a 900 pt window and 432 pt at 1120 pt);
+  layout clamping never overwrites the preference. The width persists as `listPaneWidth` and
+  is restored on launch. Tabs, search terms, sorting, and selection survive crossing the
+  900 pt breakpoint. The Shell's active-recording bar refreshes the elapsed duration once per
+  second in a local leaf without resetting on frequent parent rebuilds.
 - **Local library**: browse, play, rename, multi-select, share, and delete; search and sort.
+  Switching Local / Device tabs isolates hidden-page focus from keyboard input. The sort button
+  shows the current sort status text (e.g. 「按时间 · 新→旧」) at normal text scale when at least
+  420 pt is available and collapses to an icon button with a 「排序：…」 tooltip when narrower or
+  at large text sizes. The selection-count badge and the 「其中 N 项不在当前搜索结果中（已一并
+  选中）」 hint stay readable at different text scales, and the scrolling library header reserves
+  its budget from the actual tab and search-row heights (at most 45% of the window height).
+  The local list supports Esc to exit selection, ⌘A to select every selectable row under the
+  current filter, Delete / Backspace to delete the selection, and row-focused Space
+  (play / toggle selection), Enter (rename / toggle selection), ⌘↓ to open detail, and the menu
+  key or ⇧F10 for the context menu. Recordings are kept as raw `.opus` by default; Settings →
+  Recording retention 「同时保留 WAV 副本」 (key `autoGenerateWav`, off by default) adds a WAV
+  copy only for recordings finalized after it is enabled and never back-fills history; playback
+  and share create `.ogg` on demand, a single recording can still be exported to WAV from the
+  detail page (「更多操作 → 导出为 WAV」, independent of that switch), and historical WAV copies
+  can be removed with 「清理 WAV 副本」 (candidate rows are at least 56 pt tall with 8 pt section
+  spacing).
+- **Recording detail and batch rename**: the detail page supports Space to play/pause and
+  ← / → to seek back/forward 5 s (not intercepted while focus is in inputs, buttons, sliders,
+  or an active text selection); the More menu offers 「在 Finder 中显示」 and 「删除…」; the
+  header meta appends the recording duration, and the live hero's pause / stop buttons are
+  32×32 with tooltips while the timer scales down inside a 120 pt minimum title width and
+  updates at 1 Hz. Long titles, the device-delete status line, and the local transcription
+  label provide tooltips; long dialogs scroll; under Reduce Motion indeterminate progress and
+  loading spinners become static, and list refresh / inline loading use static indicators.
+  The batch-rename dialog offers template token chips (`{原名称}` / `{序号}` / `{序号:02}` /
+  `{日期}` / `{时间}`) and 「重置」; the template field takes initial focus. The template area
+  stacks below 320 pt of content width and action buttons below 300 pt, and truncated per-item
+  previews show a full tooltip.
 - **Wi-Fi export**: join the device SoftAP and pull/decrypt recordings into local `.opus`
   files; if decryption or the integrity checks fail, the export is abandoned rather than
-  writing ciphertext to a playable file.
+  writing ciphertext to a playable file. The export service keeps a backend resume journal
+  (`wifi_export_journal.json`): a later export of the same files to the same target directory
+  can skip already-committed files and continue incomplete ones. While an incomplete batch
+  exists, the top of the library shows a 「上次导出未完成」 banner (continue / discard; continue
+  reopens the device hotspot and transfers the remaining files, discard keeps already exported
+  files, and an active transfer can be cancelled). The hotspot guidance dialog performs one
+  bounded wait for the device hotspot (polling every 1.5 s, up to 2 min, cancellable) and
+  automatically continues the export once when the hotspot appears; on timeout, failure, or an
+  exception it falls back to manual credentials (open Wi-Fi settings, copy all credentials, or
+  copy SSID / password / endpoint individually). When the system supports auto-join,
+  Settings → Transfer shows the 「导出时自动连接设备热点」 switch (key `autoJoinSoftAp`, off by
+  default, takes effect on the next export); when true, the code tries to join the hidden
+  SoftAP automatically, restores the previous network afterwards, and falls back to manual
+  connection on failure; if the join wait times out and the platform association later lands
+  as a success while the previous-network record still belongs to that attempt, the service
+  automatically attempts to restore the previous network once (a failed restore keeps the
+  record for a later retry and does not retry on its own); hotspot association still needs
+  real-device verification.
 - **Automatic device deletion**: only for live sessions the app itself started and stopped,
   with a complete local copy; recordings started or stopped on the device, paused, or
   interrupted by a disconnect are always kept (fail-closed).
 - **Optional live transcription**: the app is a pure client for an OpenAI-compatible ASR
   service that **the user configures or self-hosts** (local or cloud); it is off by default
   and never affects the microphone path. The ASR service itself is not in this repository.
+  Saved local recordings can also be transcribed or retranscribed from the detail page's
+  More menu or the list context menu (「转写 / 重新转写」); the entry is hidden until an ASR
+  base URL is configured, and decoding reads `.opus` directly without needing WAV. The API
+  key is hidden by default with a visibility toggle, and an unsaved-changes hint appears when
+  the form differs from the saved values.
+- **In-app alerts**: no system Notification Center; the app uses in-app sound, an unread dot
+  on the status item, a recent-alerts list in the menu-bar panel, and an alert banner at the
+  top of the main window (unexpected recording disconnect, low battery, unhealthy bridge,
+  background transcription done, default-input guard paused). The main window shows one alert
+  at a time, queues up to 8 additional alerts FIFO (dropping the oldest), auto-dismisses after
+  5 s, and can be closed manually; titles wrap to 2 lines and bodies to 3 lines with full
+  tooltips. Main-window visibility combines the native main-window visibility signal (false
+  when the window is closed into the menu bar, on a silent start, or minimized) with
+  `AppLifecycleState`: native visibility false or entering the background/paused/detached state
+  clears the current alert and queue and ignores new events without replaying them on resume;
+  when native visibility is unknown (channel unavailable) the app falls back to lifecycle state.
+  The banner is a top overlay that does not change header/list geometry and only renders inside
+  the main window content, never showing or activating the window. The read-only broadcast
+  stream `SystemNotifications.events` emits only after delivery succeeds, and the banner
+  subscribes locally without a global rebuild. The recent list keeps at most the latest
+  20 items for the current run and is marked read when the popover opens. Settings → Alerts
+  provides a master switch (「启用提醒」), five category switches, and the 「提示音」 switch, all
+  on by default; turning the master off greys the sub-switches and keeps their values.
+  Settings → Diagnostics provides 「导出诊断包…」 (redacted, excludes the app version),
+  「打开隔离目录」, and 「重新校验并删除设备副本」 (only kept/unknown recordings; deletion is
+  requested only after re-verification passes).
 - **Menu-bar mode**: the app runs as `LSUIElement`; closing the window only hides it while
-  recording and bridging continue.
+  recording and bridging continue. Clicking the status item opens a scrollable panel with
+  connection/battery, an error row, recording controls, the four audio profiles, default-input
+  tri-state with 「设为默认输入」, recent alerts, 「更多…」, and 「打开工作台」.
 
 ## Requirements
 
@@ -314,12 +447,31 @@ See [INSTALL.en.md](INSTALL.en.md) for details and uninstall steps, and
   not create an Aggregate Device.
 - **Firmware support is not exhaustive**: the protocol may change with firmware updates, and
   the current baseline does not include the binding-key authentication added for firmware
-  03.56+.
+  03.56+. The app surfaces a firmware-compatibility hint on the Device tab, in the first-run
+  onboarding, and on failed connect/bind (03.56+ may require binding-key auth; firmware newer
+  than the verified baseline 04.92 is untested). It is a hint only and changes no bind or
+  recording behavior.
 - **Dependency license limit**: `flutter_blue_plus` 2.3.10 requires a commercial license for
   for-profit use and prohibits relicensing; this project does not change that and grants no
   commercial rights.
 - **macOS only**: there is no Windows or Linux implementation; the bridge depends on CoreAudio
   / AVFoundation and the driver is a macOS HAL plug-in.
+- **New capabilities: device and UI status**: offline tests cover in-app alerts (including the
+  main-window banner and its native visibility signal), the default-input guard, bridge
+  readback-monitor idle sleep, Wi-Fi export resume, hotspot auto-join, and the WAV-copy switch;
+  Settings provides the seven alert switches, 「同时保留 WAV 副本」, 「防止蓝牙耳机抢走麦克风」,
+  「空闲时暂停回读监听」, 「导出时自动连接设备热点」, and the diagnostics actions. The library's
+  pending-export banner, the Wi-Fi hotspot guidance dialog, workbench pane dragging with
+  `listPaneWidth` persistence, the main-window alert banner, and library list keyboard actions
+  now have UI entry points. Real Bluetooth-headset switching, alert sounds, hotspot
+  association (including the automatic one-time restore when a timed-out platform join lands
+  later), real-device Wi-Fi resume/auto-continue (including the busy/preparing refusal and
+  cancel/discard invalidation), readback-monitor sleep/wake, and the native visibility push
+  plus banner clear/no-replay when the main window is hidden to the menu bar, reopened from
+  the menu bar, started silently, or minimized still need item-by-item device acceptance. Off by default are `autoGenerateWav` (keep a WAV copy), `autoRestoreDefaultInput`
+  (default-input guard), and `autoJoinSoftAp` (hotspot auto-join); `monitorSleepWhenIdle`
+  (readback-monitor idle sleep) and the alert-related switches default to on, and Wi-Fi
+  resume is not a switch.
 
 ## Glossary
 
@@ -327,7 +479,7 @@ See [INSTALL.en.md](INSTALL.en.md) for details and uninstall steps, and
 |---|---|
 | **PCM** | Uncompressed audio samples. This project fixes 48 kHz, 16-bit, mono, little-endian. |
 | **helper / bridge** | The `pcm2blackhole` process that plays PCM from port 17890 into the virtual microphone `soundcore Work`; the app starts and supervises it. |
-| **engine / TCP / readback axes** | Three independent health signals: the playback engine is running, the helper is connected to 17890, and a second input stream can read audio back from the device. The app shows "normal" only when all three are up. |
+| **engine / TCP / readback axes** | Three independent health signals: the playback engine is running, the helper is connected to 17890, and a second input stream can read audio back from the device. The app shows "normal" only when all three are up; when the configuration key `monitorSleepWhenIdle` is enabled (the default) and active, readback is idle and the app shows "normal (idle)" (not a fault). |
 | **readback watchdog** | A second input stream that reads the virtual device back and rebuilds the playback engine when it detects "engine running but silent". |
 | **fail-closed** | When ownership or integrity cannot be proven, choose "do not delete / do not continue / do not output" instead of guessing. For example, automatic device deletion only removes takes whose ownership and local copy are proven. |
 | **take** | One recording file on the device plus its ownership/integrity metadata; the same `fileId` may map to more than one take. |
@@ -347,7 +499,20 @@ Live transcription is optional and off by default:
   Only the app-side client code is kept. It is an optional feature, not part of the
   microphone path.
 - In Settings, enter the service root URL (without `/v1`), model, and language, save, then
-  enable transcription when needed.
+  enable transcription when needed. Settings ships three OpenAI-compatible quick presets
+  (OpenAI / Groq / local service; URLs never carry `/v1`); picking one fills the URL, model,
+  and recommended transport mode, and every field stays editable. The API key is hidden by
+  default with a visibility toggle, and an unsaved-changes hint appears when the form differs
+  from the saved values.
+- 「发送测试音频」 (send test audio) uploads one 1.5 s synthetic tone, generated in code, to
+  the address currently in the form. It only proves the service accepts an upload and
+  returns a response; it does not prove the recording path or streaming mode. Local servers
+  such as whisper.cpp / mlx-whisper need an OpenAI-compatible shim first; this repository
+  does not ship one.
+- Saved local recordings can also be transcribed or retranscribed (「转写 / 重新转写」) from
+  the detail More menu or the list context menu, using the same ASR configuration. The entry
+  is hidden until a base URL is configured. It works even when the live toggle is off (it
+  uploads that recording to the configured service), and decoding reads `.opus` directly.
 - With a cloud ASR service, audio leaves the machine and is subject to that provider's terms.
   With only the `soundcore Work` virtual microphone + Typeless, audio stays inside the local
   loopback.

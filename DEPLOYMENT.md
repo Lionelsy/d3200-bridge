@@ -12,10 +12,17 @@
 
 ## 0. 构建产物与版本锁步
 
-App 会以 8 项参数启动桥接 helper，最后两项是 `--parent-pid <pid>`
-（`soundcore-manager/lib/platform/bridge_service.dart` 的 `buildBridgeHelperArgs`）。
-旧 helper 不认识这个参数，会把它当成设备名（位置参数分支），随后报
-`device not found: <pid>` 并 `exit(1)`（`bridge/main.swift` 的参数解析与设备 guard）。
+App 默认以 8 项参数启动桥接 helper：`--tcp 127.0.0.1:17890 --profile <模式> --profile-file <路径>
+--parent-pid <pid>`（`soundcore-manager/lib/platform/bridge_service.dart` 的
+`buildBridgeHelperArgs`）。
+当后端配置键 `monitorSleepWhenIdle` 为 true 时（设置 → 诊断「空闲时暂停回读监听」），在末尾追加第 9 项
+无值参数 `--monitor-idle-sleep`；该配置键只在每次真正启动 helper 前读取一次，读取失败按
+关闭处理。旧 helper 不认识这个无值选项，会以
+`[Bridge] unknown option: --monitor-idle-sleep` / `exit 1` 退出并进入下面的退避重试；
+所以启用它之前必须先走 `packaging/build-installer.sh --build-app` 重编并重嵌 helper。另：更早的 helper 不认识 `--parent-pid` 时，会把它当成
+设备名（位置参数分支），随后报 `device not found: <pid>` 并 `exit(1)`（`bridge/main.swift`
+的参数解析与设备 guard；当前 helper 对未知 `--` 选项在 `findAudioDevice` 前直接
+`unknown option` 退出）。
 
 App 见到 helper 退出后按 1→2→4→8→16→32 s 退避无限重试
 （`bridge_service.dart` 的 `_onExit` / `_scheduleRetry`，退避上限 5 次移位）。失败计数只在
@@ -26,12 +33,15 @@ helper 稳定运行 ≥10 s 后才归零（`_stableRun` + `_helperUptime`），�
 因此：
 
 1. **任何本地 `flutter build macos` 之后都必须重编并重嵌 helper**。`flutter build` 不会更新
-   `Contents/Resources/pcm2blackhole`，它保留的是上一次嵌入的二进制。唯一会自动重编 +
-   重嵌 + 重签 helper 的路径是 `packaging/build-installer.sh`（“Building universal bridge”
-   用 `swiftc` + `lipo` 编译，随后复制进 App 并 `codesign --force`；顺序不能反）；
-   `--build-app` 只是让它先跑 `flutter build macos --release`。
+   `Contents/Resources/pcm2blackhole`，它保留的是上一次嵌入的二进制。Release 与部署路径是
+   `packaging/build-installer.sh`（“Building universal bridge”用 `swiftc` + `lipo` 并行编译
+   arm64/x86_64，随后复制进 App 并 `codesign --force`；顺序不能反）；`--build-app` 只是让它
+   先跑 `flutter build macos --release`。Debug 构建后可用 `packaging/embed-debug-helper.sh`
+   重编、嵌入并重签 Debug 产物（`--check` 只校验不改 App；脚本拒绝修改 `dist/`、Release
+   产物与 `/Applications` 下的 App），它只改宿主架构的 Debug helper，不能替代 Release 验收。
 2. **不要用裸 Debug/Release 构建产物做发布验收**：它们内嵌的 helper 可能仍是旧版。
-   验收一律用 `build-installer.sh` 打出来的包，除非按同一顺序手动重嵌并重签。
+   验收一律用 `build-installer.sh` 打出来的包（Debug 调试可先用
+   `packaging/embed-debug-helper.sh` 重嵌），除非按同一顺序手动重嵌并重签。
 3. 想确认某个 App 里的 helper 是否已更新：
 
    ```bash
@@ -39,9 +49,22 @@ helper 稳定运行 ≥10 s 后才归零（`_stableRun` + `_helperUptime`），�
      | grep -Fc -- '--parent-pid'      # 期望 >= 1（旧二进制为 0）
    ```
 
-`packaging/build-driver.sh` 与 `packaging/build-installer.sh` 的 `VERSION` 默认从
-`soundcore-manager/pubspec.yaml` 解析（当前 `1.1.5`）；也可以用 `VERSION=1.1.5` 显式覆盖。
+   Debug 构建产物可直接运行 `./packaging/embed-debug-helper.sh --check`（默认路径或
+   `--app <bundle>`）确认内嵌 helper 是否与当前桥接源码一致。
+
+`packaging/build-driver.sh` 与 `packaging/build-installer.sh` 的版本默认从
+`soundcore-manager/pubspec.yaml` 的 `version` 解析（当前源码 `1.2.0+12`，构建脚本得到短版本
+`1.2.0` 与构建号 `12`，注入驱动 `Info.plist` 与 pkg 组件）；格式非法或缺 `+BUILD` 后缀时
+直接失败，不会编造版本号。`VERSION`（仅短版本）与 `BUILD_NUMBER`（纯数字）可显式覆盖。
 pkg receipt、安装包与 App 版本必须一致，否则 `installer`/`pkgutil` 无法区分构建。
+
+helper 日志里引擎重启的结果行保留原前缀并追加 `elapsed=<n>ms`（
+`[Bridge] engine restart succeeded (elapsed=<n>ms)` 与
+`[Bridge] engine restart failed (stage=… domain=… code=…) elapsed=<n>ms`），soak 对
+`engine restart` 的 FAIL 子串匹配不变。启用 `monitorSleepWhenIdle` 后的
+`monitor sleeping`、`monitor listening on` 与 `monitor wake …` / `monitor pre-roll …` 诊断行
+见 `bridge/README.md` 的「回读监听空闲休眠」与 `INSTALL.md` 的「新增配置键与生效时机」；
+这些诊断行不影响 App 健康判定。
 
 ---
 
@@ -63,8 +86,13 @@ pkg receipt、安装包与 App 版本必须一致，否则 `installer`/`pkgutil`
 
 脚本从 `blackhole-src/` 的源码用 `xcodebuild` 构建 arm64 + x86_64 的 universal bundle，
 修正 `Info.plist`（`CFBundleName=D3200 Mic`，`CFBundleExecutable` 取
-`packaging/product.env` 的 `DRIVER_EXECUTABLE`，当前为 `D3200Mic`），ad-hoc 签名，
-输出 `dist/r4/D3200Mic.driver` 与 `dist/r4/D3200Mic-Driver.pkg`。它不安装任何东西。
+`packaging/product.env` 的 `DRIVER_EXECUTABLE`，当前为 `D3200Mic`；短版本与构建号由
+`pubspec.yaml` 注入），`pkgbuild` 使用显式 component plist 声明
+`BundleIsRelocatable=false`，清理成对 AppleDouble 条目后 ad-hoc 签名，输出
+`dist/r4/D3200Mic.driver` 与 `dist/r4/D3200Mic-Driver.pkg`。构建固定 `umask 022` 并保证
+payload 可读；驱动由 `xcodebuild` 以 `ARCHS="arm64 x86_64"` 构建，上游输入指纹未变时
+复用缓存的驱动 bundle 与 pkg（任何不一致回退全量构建）。桥接的双架构 `swiftc` 并行编译与
+`lipo` 合并在 `build-installer.sh` 的 `build_universal_bridge` 中完成。它不安装任何东西。
 
 > `D3200 Mic` 是驱动 bundle 的内部 `CFBundleName`，与 bundle 文件名 `D3200Mic.driver`、
 > 可执行文件 `D3200Mic` 不是同一字符串；它**不是**设备显示名，也不能用来判断旧驱动
@@ -78,7 +106,8 @@ pkg receipt、安装包与 App 版本必须一致，否则 `installer`/`pkgutil`
 ```
 
 产物在 `dist/`：`D3200Bridge-Installer.pkg`（驱动 + App）、`D3200Mic-Driver.pkg`（只含
-驱动）、`D3200 Bridge.app`、`安装说明.txt`、`uninstall.sh` 与 `SHA256SUMS`。文件名与
+驱动）、`D3200 Bridge.app`、`安装说明.txt`、`uninstall.sh`、`build-manifest.txt`（部署
+指纹，仅当自检与 `verify-r4.sh --require-deployable` 都通过时保留）与 `SHA256SUMS`。文件名与
 bundle id 由 `packaging/product.env` 定义；修改该文件后必须重新构建，不要手工重命名产物。
 `--build-app` 是实际部署的必需项，不是加速开关：不带它时脚本复用已有的 Release App，
 并先验证该 App 的 App.framework 含 `helper args parent-pid`；不含就失败并提示
@@ -164,13 +193,24 @@ swiftc -swift-version 5 -o pcm2blackhole main.swift AudioProcessor.swift DriftRe
 
 | 从哪一代升级 | bundle 文件 / ID | UID 变化 | 部署后必须做什么 |
 |---|---|---|---|
-| 最早 `soundcoreWork.driver` | `com.soundcore.work.driver` | 不变（仍是 `soundcore Work_UID`） | 打开声音设置确认默认输入没有回落；Typeless 仍需确认选中 `soundcore Work` |
+| 最早 `soundcoreWork.driver` | `com.soundcore.work.driver` | 不变（仍是 `soundcore Work_UID`） | 打开声音设置确认默认输入没有回落；Typeless 仍需确认选中 `soundcore Work`。App 的首页（桥接端到端就绪时）与菜单栏 popover 会检测并引导；设置页「音频链路」显示三行状态并提供「设为默认输入」按钮 |
 | 第二代 `AnkerMic.driver` | `com.anker.ankermic.driver` | 旧 UID → `soundcore Work_UID` | **必须重选**系统输入、系统输出（如果曾选它）与 Typeless 麦克风；旧选择会失效 |
 | 全新安装 | — | 首次出现 `soundcore Work_UID` | 选择系统输入与 Typeless 麦克风 |
 
 - 回滚同理：回到 `AnkerMic.driver` 会改变 UID，必须重选；回到
   `soundcoreWork.driver` 时 UID 不变，但也要确认默认输入。只回滚 App 或只回滚驱动都会
   造成版本不匹配。
+- App 会检测系统默认输入：首页（桥接端到端就绪且已连接/录音时显示横幅）与菜单栏 popover
+  在默认输入不是 `soundcore Work`（虚拟麦克风）时提示并引导；「设为默认输入」只尝试一次，
+  失败会打开系统设置 → 声音 → 输入。这是检测 + 引导，不当成「一键切换一定成功」。设置页
+  「音频链路」显示「蓝牙设备 / 驱动 / 系统输入」三行状态并提供「设为默认输入」按钮
+  （失败时给出提示与手动路径）。
+- 配置键 `autoRestoreDefaultInput`（默认关闭；设置 → 音频链路「防止蓝牙耳机抢走麦克风」
+  可开关）启用后只在「前一个稳定默认输入是 `soundcore Work` 且近期有设备列表变化/新的
+  默认设备」时自动切回；用户手动选的其它输入不会被抢回；10 s 内第 4 次切回会暂停 60 s
+  并发应用内提醒（标题「默认输入守护已暂停」，正文说明自动切回已暂停 60 秒并提示可在设置中
+  关闭「自动切回默认输入」）。该守卫的真实耳机切换行为仍需部署机验收，不能因离线测试
+  通过就标为已验证。
 - 不要用显示名判断当前装的是哪一代驱动：最早一代与当前代的显示名都是
   `soundcore Work`。只按 `D3200Mic.driver` / `soundcoreWork.driver` / `AnkerMic.driver`
   这些 bundle 文件名和对应的 bundle ID 判断。
@@ -236,8 +276,9 @@ cd bridge
 helper 按发布路径启动：
 
 - `--profile shirt`，外加 `--profile-file <临时 JSON>`。运行中的 watcher 每 5 s 采样，
-  在 600 s 写入 `{"profile":"far"}`、660 s 写回 `"shirt"`，验证 0.5 s 轮询的热切换
-  （`[Bridge] audio profile=far (live)` / `... shirt (live)`）。
+  在 `DURATION/3`（默认 1800 s 时 600 s）写入 `{"profile":"far"}`、再过 60 s（660 s）写回
+  `"shirt"`，每次都以同目录临时文件 + `mv -f` 原子替换，验证桥接的目录事件热切换（约 50 ms
+  合并，≤15 s 兜底轮询；日志 `[Bridge] audio profile=far (live)` / `... shirt (live)`）。
 - `--parent-pid $$`：与 App 启动 helper 的参数形状一致。脚本本身是父进程，不会中途死掉；
   父死即退的语义在第 4 节单独验证。
 - 仍然**不带** `--tcp`（会与 App 抢 17890）。
@@ -304,16 +345,25 @@ helper 来源与新鲜度：默认 `./pcm2blackhole`（bridge 目录内）。脚
   睡 2.5 s 后 `exit(0)`，即使刚才发生过 watchdog 重启或丢队列。所以只认 `RESULT:` 行，
   不认退出码。
 - `[Bridge] engine restart succeeded` 是恢复信号，不是 FAIL；它只在 helper 重试成功后
-  出现。App 的「桥接状态」把 `engine restart failed` 标为异常、`monitor start failed`
-  标为 degraded ready，详见 `soundcore-manager/lib/platform/bridge_health.dart`。
+  出现。两行都在原前缀后追加 `elapsed=<n>ms`，soak 的子串匹配仍按前缀成立。App 的「桥接
+  状态」把 `engine restart failed` 标为异常、`monitor start failed` 标为 degraded ready，
+  详见 `soundcore-manager/lib/platform/bridge_health.dart`。
 
 `--verify-log DIR` 离线回放：不启动 helper/ffmpeg、不取锁、不写 `DIR`，只读
-`DIR/run.log` 与 `DIR/qcounts`。`qcounts` 每行是
-`<elapsed 秒> <queue 行数> <最新 queue ms>`（watcher 每 5 s 一条），最后一行的时间戳作为
-总时长；`run.log` 仍要包含 marker、profile、ready、monitor 行和足够的 `queue=` 样本，
-否则会因其它硬规则判 FAIL。漂移样本 120–160 ms 应得 `RESULT: ACCEPTED`（exit 0），
-300 ms 应得 `RESULT: FAILED`（exit 1，含 drift 断言）。这个模式用来在无设备机器上验证
-判定逻辑，不能替代真实 1800 s soak。
+`DIR/run.log` 与 `DIR/qcounts`；`--check` 或 `--force` 不能与 `--verify-log` 组合（报参数
+错误并以 2 退出）。真实运行结束时在 `run.log` 末尾追加
+`run-meta: elapsed=<秒>s audio_seconds=<秒>s`：回放时**时长优先以 `run-meta` 为准**，只有
+缺失或非法时才回退到 `qcounts` 最后一行的第一列，并在输出中打印
+`ELAPSED=… from run-meta` 或 `from qcounts`；判定边界（`duration=`、`short=`、`force=`）
+取自 `run.log` 的 run header，header 缺失或不可读时才用命令行默认值。`qcounts` 每行是固定
+两列或三列（watcher 每 5 s 写一条）：本次采样出现了新的 `queue=` 样本时写三列
+`<elapsed 秒> <queue 行数> <最新 queue ms>`，没有新的 `queue=` 值（包括首条样本之前）只写
+两列 `<elapsed 秒> <queue 行数>`，不补造 0 ms；漂移窗口只统计三列（`NF >= 3`）的行。
+`run.log` 仍要包含 marker、profile、ready、monitor 行和足够的 `queue=` 样本，否则会因其它
+硬规则判 FAIL。漂移样本 120–160 ms 应得 `RESULT: ACCEPTED`（exit 0），300 ms 应得
+`RESULT: FAILED`（exit 1，含 drift 断言）；短跑/强制运行分别得 `SHORT SOAK PASSED` /
+`BENCH ONLY`，两者都不是验收态。这个模式用来在无设备机器上验证判定逻辑，不能替代真实
+1800 s soak。
 
 这个脚本不是 CI，不会接进 `flutter test`；30 分钟真实稳定性只能在部署机上手动验收。
 
@@ -428,11 +478,28 @@ sudo ./packaging/uninstall.sh --legacy   # 另删两代历史遗留驱动
 
 - 真实 BLE 配对、录音开始/暂停/结束、设备端录音自动删除、电量显示；
 - Typeless 的实际转写质量、端到端约 1–1.5 s 的固有延迟（设备固件/BLE 缓冲，桥接修不了）；
+- 应用内提醒与提示音、默认输入守卫的真实蓝牙耳机切换、Wi-Fi 后端断点续传与热点自动加入
+  （含等待关联超时后平台迟到成功落地时的自动切回原网络与切回失败保留记录再重试）、
+  桥接回读监听空闲休眠的唤醒时序（设置页已提供对应开关，但真实硬件效果仍需部署机逐项
+  验收）；
+- Wi-Fi 续传在真实热点下的并发操作：忙碌或准备窗口拒绝重复开始、取消 / 丢弃使准备中的
+  续传失效并释放 busy、刷新待续批次后由最新一次启动者胜出（离线控制器测试已覆盖，真机
+  热点下的时序仍需逐项验收）；
+- 新体验层交互在真实 macOS 窗口与真机上的效果：三栏工作台分栏拖拽 / ← → 微调的手感与
+  `listPaneWidth` 跨启动恢复、录音库「上次导出未完成」横幅与 Wi-Fi 热点引导弹窗在真实
+  热点下的有界等待 / 自动继续 / 手动凭证回退、主窗口提醒横幅在真实提醒下的排队与 5 s
+  自动收起，以及原生主窗口可见性推送（关闭窗口隐藏（`orderOut`）、从菜单栏重开、静默启动、
+  最小化）触发的横幅清空 / 恢复不补弹与窗口显示状态一致性、活动录音条 1 Hz 计时、列表
+  键盘操作与「减弱动态效果」在真实系统设置下的表现、真实窗口在窄宽与大字号下的弹窗滚动
+  与长文本 Tooltip（离线测试只覆盖布局、状态机与文案，不能替代真机观感与系统级行为
+  验收）；
 - 30 分钟 soak 的真实稳定性、300 s 真实漂移窗口、三段 ffmpeg 的真实时钟精度、锁并发、
   信号清理、TCC 拒绝、`soundcore Work` 驱动在目标机器上的行为；
 - App 沙箱下看门狗是否真的能观察到父进程死亡（见第 4 节 EPERM 说明）。
 
 未覆盖即未通过：没有跑过 soak、没有在部署机上看过看门狗行，就不要在报告里写「已验证」。
+离线性能基准（`packaging/ci/run-bench.sh`）只证明无音频设备时的算法与热路径相对基线没有
+数量级退化，不覆盖真机音频时序、看门狗或 soak，也不能替代上面的真机项。
 
 对外分发时，安装包同时包含 App（上游 `tacshi/Soundcore` 与本地修改均按 MIT，
 见 `soundcore-manager/LICENSE` / `LICENSE.local`）与 GPL-3.0-only 的修改版驱动；两者

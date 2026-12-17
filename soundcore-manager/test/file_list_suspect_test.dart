@@ -1,6 +1,6 @@
 // 清单代的 suspect 粘性 / 删除证据 / in-flight live-start guard。
 //
-// 覆盖（N1 + N2）：
+// 覆盖两类场景：
 //   ① 被 `_pageFitsCurrentTake` 拒绝的页让 run.suspect 保留；同一代以
 //      `complete` 收尾后 snapshot.suspect 仍为 true。可观测契约：
 //      `_lastFreshInventory` 不发布该代（没有公开的 snapshot getter，
@@ -18,7 +18,7 @@
 //      (fileId, token) 成对：新 take 的请求不能被旧目标的 no-op 吞掉；
 //      旧尝试失败后仍必须启动同一个 id。
 //   ⑤b 旧尝试**成功**时，它的 1A/07/session 身份必须是请求时固定的旧
-//      token（N2 attemptToken），不能写成新 take 的 token；新 take 排队的
+//      token（旧 attemptToken），不能写成新 take 的 token；新 take 排队的
 //      请求仍能以新 token 启动同一个 fileId。可观测契约是
 //      `realtimeState.takeToken` 的有序边沿与两条 1A/07。
 //   ⑥ `stopRecord` + status 0 把 in-flight 尝试 tombstone 后，queued/
@@ -252,8 +252,8 @@ void main() {
   // ── ③ in-flight B 不能被旧单页排队顶掉 ───────────────────────────────
 
   test('③ B 已发起 live 但未 active：旧单页 A 不排队，B live 后不被顶掉', () async {
-    // 两个 RTC 都落在 take 起点（含 skew）之后，A < B；这样 A 不是 B1 的
-    // 时间门/背景文件保护能挡的对象，只有 N2 的 in-flight guard 能拒绝它。
+    // 两个 RTC 都落在 take 起点（含 skew）之后，A < B；这样 A 不是
+    // 时间门/背景文件保护能挡的对象，只有 in-flight guard 能拒绝它。
     final idA = _deviceFileIdNearNow(offsetSeconds: 1);
     final idB = _deviceFileIdNearNow(offsetSeconds: 3);
     expect(idA, lessThan(idB));
@@ -361,13 +361,13 @@ void main() {
   // 旧 take 的 1A/07 停在 ECDH 握手时，runner 仍被它占用、in-flight 目标
   // 记录为 (X, 旧 token)。新 take 随后要启动同一个 X：若去重只比较 fileId，
   // 这张页会被当成 no-op 吞掉，旧尝试失败后没有任何排队请求，新的 take
-  // 永远开不了流。B1 会把旧 in-flight id 记入新 take 的 preStart，所以这里
+  // 永远开不了流。旧 in-flight id 会被记入新 take 的 preStart，所以这里
   // 用 App take（`_coldTakePageMayKick` 对 `_appTake` 直接放行）把 X 作为
   // 无请求单页交给 `_kickRealtimeFromFileList`，真正走到去重谓词。
   // 注意：本用例只锁定 drain 时记录并用于去重的 (fileId, attemptToken) 对，
   // 旧尝试以失败结束、不产生 live 身份。旧尝试**成功**时的身份绑定由 ⑤b
   // 覆盖：它的 1A/07/session 必须写请求时固定的旧 token，而不是启动完成时
-  // 的新 `_takeToken`（N2）。
+  // 的新 `_takeToken`。
 
   test('⑤ 旧 take 的 in-flight 同 fileId 不吞新 take 的启动请求（按 token '
       '区分）', () async {
@@ -376,13 +376,13 @@ void main() {
     final store = await _identityStore();
     final c = _controller(ble, store: store);
 
-    // T1：设备按键冷启动。autoRealtime 页不带 trailer，所以 take 已开始、
+    // 场景 1：设备按键冷启动。autoRealtime 页不带 trailer，所以 take 已开始、
     // 尚未 live，冷启动 arm 仍在。
     ble.stageListPage(entries: const {}, currentFileId: null);
     ble.emitStatus(1);
     await _until(
       () => ble.listRequests >= 1 && c.deviceLibraryLoaded,
-      reason: 'T1 cold-start inventory completes',
+      reason: 'cold-start inventory completes',
     );
     final oldTake = store.takes.firstWhere(
       (take) =>
@@ -392,7 +392,7 @@ void main() {
     expect(c.recording, isTrue);
     expect(c.realtimeState.active, isFalse);
 
-    // T1 的 X 启动停在 ECDH：in-flight 已记录，但导线没有被占住，status 0、
+    // 冷启动的 X 启动停在 ECDH：in-flight 已记录，但导线没有被占住，status 0、
     // App start 和后续单页都能正常处理。用写线扣住 1A/07 会触发 2 s 写超时
     // 并断链，无法把 in-flight 窗口拉长到这个场景需要的长度。
     c.encryptReady = false;
@@ -405,16 +405,16 @@ void main() {
     expect(ble.liveStarts, isEmpty);
     expect(c.realtimeState.bytesReceived, 0);
 
-    // 设备按键停止 T1；旧启动仍在 in-flight。
+    // 设备按键停止该 take；旧启动仍在 in-flight。
     ble.emitStatus(0, durationSec: 15);
-    await _until(() => !c.recording, reason: 'T1 stops');
+    await _until(() => !c.recording, reason: 'the recording stops');
     await _until(() => ble.listRequests >= 2, reason: 'status0 inventory');
     await _quiet(const Duration(milliseconds: 120));
 
-    // T2：App 启动。清空 `files`，X 不在 T2 的 preStart 里；App take 让
+    // 场景 2：App 启动。清空 `files`，X 不在该 take 的 preStart 里；App take 让
     // 冷启动门直接放行这张单页。
     c.files = const [];
-    expect(await c.startRecord(), isTrue, reason: 'App take T2 starts');
+    expect(await c.startRecord(), isTrue, reason: 'App take starts');
     final newTake = store.takes.firstWhere(
       (take) => take.owner == TakeOwner.app && take.phase == TakePhase.starting,
     );
@@ -452,7 +452,7 @@ void main() {
       error: TimeoutException('injected old-take live-start failure'),
     );
 
-    // 旧尝试失败清掉 in-flight 后，T2 排队的请求必须启动同一个 X；如果去重
+    // 旧尝试失败清掉 in-flight 后，排队的请求必须启动同一个 X；如果去重
     // 只比较 fileId，队列里什么都没有，这里会超时。
     await _until(
       () => c.realtimeState.active && c.realtimeState.fileId == idX,
@@ -502,12 +502,12 @@ void main() {
     final store = await _identityStore();
     final c = _controller(ble, store: store);
 
-    // T1：设备按键冷启动；autoRealtime 页不带 trailer。
+    // 场景 1：设备按键冷启动；autoRealtime 页不带 trailer。
     ble.stageListPage(entries: const {}, currentFileId: null);
     ble.emitStatus(1);
     await _until(
       () => ble.listRequests >= 1 && c.deviceLibraryLoaded,
-      reason: 'T1 cold-start inventory completes',
+      reason: 'cold-start inventory completes',
     );
     final oldTake = store.takes.firstWhere(
       (take) =>
@@ -517,7 +517,7 @@ void main() {
     expect(c.recording, isTrue);
     expect(c.realtimeState.active, isFalse);
 
-    // T1 的 X 启动停在 ECDH：in-flight 已记录，导线保持空闲。
+    // 冷启动的 X 启动停在 ECDH：in-flight 已记录，导线保持空闲。
     c.encryptReady = false;
     ble.emitSinglePage(fileId: idX, frames: 3, duration: 15);
     await _until(
@@ -526,16 +526,16 @@ void main() {
     );
     expect(ble.liveStarts, isEmpty);
 
-    // T1 在旧启动仍 in-flight 时停止。
+    // 该 take 在旧启动仍 in-flight 时停止。
     ble.emitStatus(0, durationSec: 15);
-    await _until(() => !c.recording, reason: 'T1 stops');
+    await _until(() => !c.recording, reason: 'the recording stops');
     await _until(() => ble.listRequests >= 2, reason: 'status0 inventory');
     await _quiet(const Duration(milliseconds: 120));
 
-    // T2：App 启动。X 不在 T2 的 pre-start 里；App take 让冷启动门放行
+    // 场景 2：App 启动。X 不在该 take 的 pre-start 里；App take 让冷启动门放行
     // 这张单页，真正走到 `_requestLiveStart` 的去重/in-flight guard。
     c.files = const [];
-    expect(await c.startRecord(), isTrue, reason: 'App take T2 starts');
+    expect(await c.startRecord(), isTrue, reason: 'App take starts');
     final newTake = store.takes.firstWhere(
       (take) => take.owner == TakeOwner.app && take.phase == TakePhase.starting,
     );
@@ -581,10 +581,10 @@ void main() {
       edges.first,
       oldTake.token,
       reason: 'the old 1A/07/session identity must be the attempt token it '
-          'was requested with, never the take that replaced it (N2)',
+          'was requested with, never the take that replaced it',
     );
 
-    // 旧尝试成功后，T2 排队的请求必须用新 token 接管同一个 X（fresh：
+    // 旧尝试成功后，排队的请求必须用新 token 接管同一个 X（fresh：
     // 旧字节留在 quarantine），而不是被当成“已经在同一会话”吞掉。
     await _until(
       () =>

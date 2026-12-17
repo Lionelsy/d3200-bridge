@@ -1,4 +1,4 @@
-// R11: the shared take-state derivation every page consumes.
+// The shared take-state derivation every page consumes.
 //
 // The controller owns the facts; this helper is the single place that decides
 // which copy a row/bar/detail shows. Keeping it locked down here is what stops
@@ -269,7 +269,7 @@ void main() {
     });
   });
 
-  group('deviceDeleteStatusLabel (A6)', () {
+  group('deviceDeleteStatusLabel', () {
     String label(
       DeviceDeleteStage stage,
       DeviceDeleteReason reason, {

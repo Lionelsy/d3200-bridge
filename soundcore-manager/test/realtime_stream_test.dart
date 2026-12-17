@@ -14,7 +14,7 @@ import 'support/app_test_root.dart';
 
 /// One isolated root per test file: a shared `systemTemp/AnkerRecorder`
 /// export left by a parallel suite would be treated as a paused/resumed take
-/// (append offset > 0) and turn a fresh start into a resumption (D13).
+/// (append offset > 0) and turn a fresh start into a resumption.
 late AppTestRoot _testRoot;
 
 /// Builds an RX frame whose status byte reads success.
@@ -648,7 +648,7 @@ void main() {
     expect(state.finalizeReason, 'recording_stopped');
   });
 
-  // ── A1 take identity: fresh never appends, resume appends only its take ──
+  // ── Take identity: fresh never appends, resume appends only its take ──
 
   test('a fresh take quarantines the reused id instead of appending', () async {
     const fileId = 1700000201;

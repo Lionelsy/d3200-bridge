@@ -1,4 +1,4 @@
-// A8: realtime `notifyListeners()` throttle.
+// Realtime `notifyListeners()` throttle.
 //
 // The live stream emits a `RealtimeStreamState` for every 160-B slice (~50 Hz)
 // and every notify rebuilds all `context.watch` subtrees. The controller now
@@ -12,8 +12,8 @@
 //
 // These tests pin that contract on the `testWidgets` fake clock: the injected
 // `clock` drives `_now()` and `tester.pump` moves timers, so nothing here
-// sleeps for real. The storage-refresh throttle (A10) is silenced through
-// `_QuietController` so the notify counts belong to A8 alone; its own timer
+// sleeps for real. The storage-refresh throttle is silenced through
+// `_QuietController` so the notify counts belong to the realtime throttle alone; its own timer
 // behaviour is covered by `storage_summary_test.dart`.
 
 import 'dart:async';
@@ -82,7 +82,7 @@ void main() {
   /// fake-clock pump and each one calls `notifyListeners()` on the controller.
   /// A zero-duration pump drains those before the counting listener is
   /// installed, without moving the test clock; otherwise the assertions would
-  /// count playback plumbing, not the A8 throttle.
+  /// count playback plumbing, not the realtime throttle.
   Future<void> drainPlayerSetup(WidgetTester tester) => tester.pump();
 
   testWidgets(
@@ -466,10 +466,10 @@ void main() {
   });
 }
 
-/// [RecorderController] without the A10 storage refresh.
+/// [RecorderController] without the storage refresh.
 ///
 /// The production refresh stats every export asynchronously and then notifies;
-/// here that notify would be indistinguishable from an A8 notify, and its own
+/// here that notify would be indistinguishable from a realtime-throttle notify, and its own
 /// timer is already covered by `storage_summary_test.dart`.
 class _QuietController extends RecorderController {
   _QuietController({required DateTime Function() clock, super.ble})

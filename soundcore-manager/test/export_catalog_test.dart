@@ -62,7 +62,7 @@ void main() {
     expect(missing.map((file) => file.fileId), [300, 100]);
   });
 
-  // ── A1 canonical vs quarantined names ─────────────────────────────────
+  // ── Canonical vs quarantined names ─────────────────────────────────
 
   test('the canonical fresh/resume path parses, sorts and renames', () {
     const canonical = '/exports/1730000000.opus';
@@ -152,7 +152,7 @@ void main() {
     );
   });
 
-  // ── S4: encrypted `.opus.bin` — a row for delete, never playback ──────
+  // ── Encrypted `.opus.bin` — a row for delete, never playback ──────
 
   group('encrypted raw `.opus.bin`', () {
     test('only the `.opus.bin` suffix is ciphertext', () {

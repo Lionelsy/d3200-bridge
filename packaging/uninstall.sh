@@ -18,8 +18,10 @@ HAL="/Library/Audio/Plug-Ins/HAL"
 LEGACY=0
 
 usage() {
-  cat <<'USAGE'
-Usage: sudo $0 [--legacy]
+  # Unquoted heredoc so the usage line names the real script instead of
+  # printing a literal "$0".
+  cat <<USAGE
+Usage: sudo ${0##*/} [--legacy]
 
   --legacy   also remove the historical drivers
              (soundcoreWork.driver / com.soundcore.work.driver,

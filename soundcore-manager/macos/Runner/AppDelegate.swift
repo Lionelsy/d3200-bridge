@@ -47,6 +47,11 @@ class AppDelegate: FlutterAppDelegate {
   /// logout/shutdown. We deliberately do not call `super`: FlutterAppDelegate's
   /// cancel-and-retry model would add a second reply.
   override func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    // Quitting is the one reliable exit path for the HAL listener (the app has
+    // no applicationWillTerminate override). Stop it before waiting on the
+    // Dart cleanup: the probe only feeds the popover and must not outlive the
+    // quit handshake.
+    MenuBarController.shared.stopAudioInputMonitoring()
     switch terminationPhase {
     case .waiting:
       // A first quit is already waiting on the Dart cleanup (0x82 00 stop and
@@ -115,6 +120,83 @@ class AppDelegate: FlutterAppDelegate {
     // Forward to the menu-bar controller, which owns the workbench window
     // reference even while the popover is key.
     MenuBarController.shared.performCloseMainWindow(sender)
+  }
+}
+
+/// The unread-alert dot drawn over the status item's icon.
+///
+/// It is a subview of the status button rather than part of the symbol image:
+/// `render()` refreshes the cached template symbol on every snapshot, so a dot
+/// baked into an image could not carry a state that changes between frames.
+/// The view never takes clicks, so the status item keeps opening the popover.
+private final class StatusAlertBadgeView: NSView {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    layer?.backgroundColor = NSColor.systemRed.cgColor
+    layer?.cornerRadius = frameRect.height / 2
+    isHidden = true
+    setAccessibilityRole(.staticText)
+    setAccessibilityLabel("有未读提醒")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("StatusAlertBadgeView does not support coding")
+  }
+
+  override func layout() {
+    super.layout()
+    layer?.cornerRadius = bounds.height / 2
+  }
+}
+
+/// The one main-actor seam between the non-isolated menu-bar controller and
+/// the `@MainActor` in-app alert service.
+///
+/// `MenuBarController` stays non-isolated because AppKit's lifecycle calls it
+/// from non-isolated contexts, and the macOS 12 baseline has no way to assume
+/// an actor from a synchronous scope. Every service read therefore hops with
+/// `Task { @MainActor in … }` and hands plain values back to the caches below.
+@MainActor private enum NotificationServiceAccess {
+  /// Unread count plus the recent alerts, already formatted as plain values.
+  static func snapshot() -> (
+    unreadCount: Int,
+    recent: [MenuBarAlertPresentation]
+  ) {
+    let service = NotificationService.shared
+    return (service.unreadCount, service.recent.map(presentation))
+  }
+
+  /// Installs the single change callback. Its type carries no actor
+  /// annotation, so the receiver hops back to the main actor itself.
+  static func setOnDidChange(_ handler: @escaping () -> Void) {
+    NotificationService.shared.onDidChange = handler
+  }
+
+  /// Clears the unread badge; the recent list stays untouched by contract.
+  static func markAllRead() {
+    NotificationService.shared.markAllRead()
+  }
+
+  private static let alertTimeFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.dateStyle = .none
+    formatter.timeStyle = .short
+    return formatter
+  }()
+
+  private static func presentation(
+    _ event: AppAlertEvent
+  ) -> MenuBarAlertPresentation {
+    MenuBarAlertPresentation(
+      id: event.id,
+      timeText: alertTimeFormatter.string(from: event.date),
+      title: event.title,
+      body: event.body
+    )
   }
 }
 
@@ -189,8 +271,30 @@ final class MenuBarController: NSObject {
   /// Test seam for the native startup-visibility cache. Production uses the
   /// same UserDefaults store as `MainFlutterWindow.performClose`.
   var windowPreferences: WindowPreferencesStoring = WindowPreferencesStore.shared
+  /// HAL probe for the system default input. Production uses the shared
+  /// monitor; native tests inject a fake so a test-owned controller can never
+  /// start or stop the host app's listener.
+  var audioInputMonitor: AudioInputMonitoring = AudioInputMonitor.shared
   private var profileItems: [String: NSMenuItem] = [:]
   private var currentProfile = "shirt"
+  /// Plain caches fed by `NotificationServiceAccess`: the non-isolated snapshot
+  /// and menu code reads these, never the main-actor service itself.
+  private var notificationUnreadCount = 0
+  private var notificationRecent: [MenuBarAlertPresentation] = []
+  /// The dot over the status icon. A subview of the button, never part of the
+  /// cached symbol image.
+  private weak var alertBadge: StatusAlertBadgeView?
+  /// True once the change callback is installed; keeps `startAlertObservation`
+  /// idempotent.
+  private var observingAlerts = false
+  /// Template symbol images keyed by symbol name. The 1 Hz render path reuses
+  /// them instead of constructing a new `NSImage` per snapshot.
+  private var symbolImages: [String: NSImage] = [:]
+#if DEBUG
+  /// How many symbol images were actually constructed; the native tests use it
+  /// to prove the cache is hit. Debug builds only.
+  private(set) var symbolImageBuilds = 0
+#endif
 
   /// Last merged snapshot. Only values that passed the type checks are stored;
   /// a missing or mistyped field leaves the previous value untouched.
@@ -227,11 +331,6 @@ final class MenuBarController: NSObject {
   private var stopScanItem: NSMenuItem?
   private var showWindowItem: NSMenuItem?
   private var quitItem: NSMenuItem?
-  /// The main nib finishes loading (and attaches `NSApp.mainMenu`) after
-  /// `awakeFromNib`, so the Find… rebind retries briefly instead of assuming
-  /// the menu already exists.
-  private var findMenuRetryTimer: Timer?
-  private var findMenuRetryCount = 0
 
   func install(flutterViewController: FlutterViewController, window: NSWindow) {
     mainWindow = window
@@ -252,9 +351,6 @@ final class MenuBarController: NSObject {
           // previous state instead of crashing.
           let snapshot = call.arguments as? [String: Any]
           self?.applySnapshot(snapshot)
-          // By the first snapshot the main menu is definitely attached; this
-          // is the fast path for the Find… rebind if the retry already ended.
-          self?.installFindMenuItem()
           result(nil)
         } else {
           result(FlutterMethodNotImplemented)
@@ -276,6 +372,11 @@ final class MenuBarController: NSObject {
       popoverController.onAction = { [weak self] action in
         self?.handlePopoverAction(action)
       }
+      // Opening the popover is what marks the in-app alerts read; the badge
+      // clears itself through the service's change callback.
+      popoverController.onWillShow = { [weak self] in
+        self?.markAlertsReadIfNeeded()
+      }
       self.popoverController = popoverController
       // Accessory apps don't activate on their own. The xib window is
       // `visibleAtLaunch=NO` so this is the only place that can show the main
@@ -284,60 +385,22 @@ final class MenuBarController: NSObject {
       if WindowPreferencePolicy.shouldShowWindowAtLaunch(
         windowPreferences.preferences
       ) {
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        presentMainWindow(window)
       } else {
         window.orderOut(nil)
       }
     }
-    scheduleFindMenuItemInstall()
-  }
-
-  /// AppKit attaches the main menu only after the main nib finishes loading,
-  /// so retry briefly; the first `updateSnapshot` also retries once Dart is up.
-  private func scheduleFindMenuItemInstall() {
-    if installFindMenuItem() { return }
-    guard findMenuRetryTimer == nil else { return }
-    let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] timer in
-      guard let self else {
-        timer.invalidate()
-        return
-      }
-      self.findMenuRetryCount += 1
-      if self.installFindMenuItem() || self.findMenuRetryCount >= 20 {
-        timer.invalidate()
-        self.findMenuRetryTimer = nil
-      }
+    // Last step of the production install: the status item and popover now
+    // exist, so a HAL change can be projected into the popover context. Only
+    // this production path starts the probe — the test-only install path never
+    // does, because the app-hosted RunnerTests host already monitors through
+    // this controller's shared instance.
+    // The alert observer starts with the status item (idempotent); the
+    // test-only install path never touches the shared alert service.
+    startAlertObservation()
+    audioInputMonitor.startMonitoring { [weak self] _ in
+      self?.updatePopoverContext()
     }
-    RunLoop.main.add(timer, forMode: .common)
-    findMenuRetryTimer = timer
-  }
-
-  /// Rebind the xib's Find… (⌘F) item to the workbench search.
-  ///
-  /// The xib routes it to `performFindPanelAction:` on the first responder.
-  /// Flutter has no NSTextView, so AppKit consumes the key equivalent and the
-  /// Dart search field never sees it. Returns false while the main menu is not
-  /// attached yet.
-  @discardableResult
-  private func installFindMenuItem() -> Bool {
-    guard
-      let editMenu = NSApp.mainMenu?
-        .item(withTitle: "编辑")?.submenu,
-      let findItem = editMenu
-        .item(withTitle: "查找")?.submenu?
-        .item(withTitle: "查找…")
-    else { return false }
-    findItem.target = self
-    findItem.action = #selector(focusLibrarySearch(_:))
-    return true
-  }
-
-  @objc private func focusLibrarySearch(_ sender: Any?) {
-    // A silent start can leave no visible window; showing it first makes the
-    // menu command work from the menu-bar-only state too.
-    showMainWindow()
-    channel?.invokeMethod("focusLibrarySearch", arguments: nil)
   }
 
   /// Milliseconds from status-item installation to the query, or nil before
@@ -354,15 +417,28 @@ final class MenuBarController: NSObject {
   /// arithmetic above is forwarded through this internal entry.
   func statusItemTimingForChannel() -> Int? { statusItemTiming() }
 
+  /// Stops the HAL property listeners and any pending debounce. Idempotent;
+  /// called from the quit path. Reading the status never depends on the
+  /// listener, so the Dart side's 60 s fallback poll keeps working.
+  func stopAudioInputMonitoring() {
+    audioInputMonitor.stopMonitoring()
+  }
+
+  /// Recomputes the popover's native-local default-input row from the probe's
+  /// latest status snapshot.
+  ///
+  /// The snapshot is updated on the main queue by `refreshAsync`, so this is a
+  /// pure projection and never reads the HAL itself. Dart's 60 s fallback poll
+  /// calls this after refreshing the probe, so the row reconverges even if a
+  /// coreaudiod restart silently dropped the HAL listeners.
+  func refreshDefaultInputPresentation() {
+    updatePopoverContext()
+  }
+
   private func setupStatusItem() {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     if #available(macOS 11.0, *) {
-      let image = NSImage(
-        systemSymbolName: "waveform",
-        accessibilityDescription: "soundcore Work"
-      )
-      image?.isTemplate = true
-      item.button?.image = image
+      item.button?.image = statusSymbolImage("waveform")
     }
     if item.button?.image == nil {
       item.button?.title = "SC"
@@ -373,6 +449,13 @@ final class MenuBarController: NSObject {
     if let button = item.button {
       button.font = NSFont.monospacedSystemFont(ofSize: 0, weight: .regular)
       button.imagePosition = .imageLeading
+      // The unread dot is a separate 6 pt subview of the button: it toggles
+      // without touching the cached template symbol.
+      let badge = StatusAlertBadgeView(
+        frame: NSRect(x: 0, y: 0, width: 6, height: 6)
+      )
+      button.addSubview(badge)
+      alertBadge = badge
     }
 
     let menu = NSMenu()
@@ -486,20 +569,18 @@ final class MenuBarController: NSObject {
   private func makeAudioProfileMenu() -> NSMenuItem {
     let submenu = NSMenu()
     submenu.autoenablesItems = false
-    for (id, title) in [
-      ("far", "远端"),
-      ("shirt", "衣领"),
-      ("close", "贴嘴"),
-    ] {
+    // The four modes come from the one option list the popover chips also
+    // render, so both surfaces agree on the ids, titles and order.
+    for option in MenuBarProfileOptions.all {
       let item = NSMenuItem(
-        title: title,
+        title: option.title,
         action: #selector(chooseAudioProfile(_:)),
         keyEquivalent: ""
       )
       item.target = self
-      item.representedObject = id
-      item.state = id == currentProfile ? .on : .off
-      profileItems[id] = item
+      item.representedObject = option.id
+      item.state = option.id == currentProfile ? .on : .off
+      profileItems[option.id] = item
       submenu.addItem(item)
     }
     let root = NSMenuItem(title: "声场模式", action: nil, keyEquivalent: "")
@@ -704,6 +785,26 @@ final class MenuBarController: NSObject {
   }
 
   // MARK: - Rendering
+
+  /// Template symbol for the status item, built once per name.
+  ///
+  /// `render()` runs on every snapshot, so constructing a fresh `NSImage` per
+  /// frame would churn the status item for no visual change. The unread dot is
+  /// a separate subview and is never baked into these images.
+  @available(macOS 11.0, *)
+  private func statusSymbolImage(_ name: String) -> NSImage? {
+    if let cached = symbolImages[name] { return cached }
+    guard
+      let image = NSImage(systemSymbolName: name,
+                          accessibilityDescription: "soundcore Work")
+    else { return nil }
+    image.isTemplate = true
+    symbolImages[name] = image
+#if DEBUG
+    symbolImageBuilds += 1
+#endif
+    return image
+  }
 
   /// Applies the last snapshot to the stable menu items. Skips entirely when
   /// nothing that affects the menu changed.
@@ -955,11 +1056,7 @@ final class MenuBarController: NSObject {
           connecting: stateLabel == MenuBarFrozenLabels.connecting,
           takeStateUnknown: stateLabel == MenuBarFrozenLabels.takeStateUnknown
         )
-        if let image = NSImage(
-          systemSymbolName: symbolName,
-          accessibilityDescription: "soundcore Work"
-        ) {
-          image.isTemplate = true
+        if let image = statusSymbolImage(symbolName) {
           button.image = image
         }
       }
@@ -970,6 +1067,7 @@ final class MenuBarController: NSObject {
       button.setAccessibilityLabel("soundcore Work")
       button.setAccessibilityValue(stateLabel)
       button.setAccessibilityHelp(toolTip)
+      layoutAlertBadge()
     }
   }
 
@@ -1061,6 +1159,10 @@ final class MenuBarController: NSObject {
   /// value type (technical spec §2.4). Missing `can*` values default to false,
   /// `devices` is capped at eight by the context itself, and
   /// `takeStateUnknown` stays derived from `stateLabel` (technical spec §2.5).
+  ///
+  /// `defaultInputState` and `recentAlerts` are native-local: they add no key
+  /// to the 25-key payload. While the popover is closed the controller stages
+  /// this value and replays it when the panel opens.
   private func updatePopoverContext() {
     let devices = candidateDevices().compactMap { entry -> MenuBarPopoverDevice? in
       guard let id = entry[SnapshotKey.id] as? String else { return nil }
@@ -1096,14 +1198,19 @@ final class MenuBarController: NSObject {
       canBind: storedBool(SnapshotKey.canBind) ?? false,
       canUnbind: storedBool(SnapshotKey.canUnbind) ?? false,
       canScan: storedBool(SnapshotKey.canScan) ?? false,
-      canStopScan: storedBool(SnapshotKey.canStopScan) ?? false
+      canStopScan: storedBool(SnapshotKey.canStopScan) ?? false,
+      defaultInputState: MenuBarDefaultInputState.from(
+        isDefault: audioInputMonitor.status.isDefault
+      ),
+      recentAlerts: notificationRecent
     )
     popoverController?.update(context: context)
   }
 
   /// Maps one typed popover command onto the existing menu actions. The
   /// `soundcore/menubar` method surface is unchanged: every case reuses an
-  /// already frozen method name.
+  /// already frozen method name, except `.fixDefaultInput`, which is
+  /// native-only and never enters the channel.
   private func handlePopoverAction(_ action: MenuBarPopoverAction) {
     switch action {
     case .startRecording:
@@ -1120,12 +1227,45 @@ final class MenuBarController: NSObject {
       stopScan()
     case .connectBoundDevice:
       connectBoundDevice()
+    case .setAudioProfile(let id):
+      applyAudioProfile(id)
+    case .fixDefaultInput:
+      fixDefaultInput()
     }
   }
 
   /// Resolves the persisted bound device in Dart; the menu has only its name.
   @objc private func connectBoundDevice() {
     invoke("connectBoundDevice")
+  }
+
+  /// One native-only attempt to make the virtual microphone the system default
+  /// input. A failure falls back to System Settings → Sound → Input; success
+  /// is not promised by the UI copy, only by the refreshed probe reading. The
+  /// switch runs on the probe's background queue, so a stalled HAL can never
+  /// freeze the popover.
+  private func fixDefaultInput() {
+    audioInputMonitor.setAsDefaultAsync { [weak self] switched in
+      DispatchQueue.main.async {
+        guard let self else { return }
+        if switched {
+          NSLog("[MenuBar] default input switched")
+        } else {
+          self.openSoundInputSettings()
+        }
+        self.updatePopoverContext()
+      }
+    }
+  }
+
+  /// Deep link straight to the Sound settings pane. Used as the fallback when
+  /// the one-shot HAL write is not permitted; the pane identifier follows the
+  /// running macOS version because macOS 12 has no Sound-Settings extension.
+  private func openSoundInputSettings() {
+    let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+    guard let url = AudioInputChannel.soundSettingsURL(macOSMajorVersion: major)
+    else { return }
+    NSWorkspace.shared.open(url)
   }
 
   private func selectProfile(_ id: String) {
@@ -1146,6 +1286,79 @@ final class MenuBarController: NSObject {
   @objc private func chooseAudioProfile(_ sender: NSMenuItem) {
     guard let id = sender.representedObject as? String else { return }
     applyAudioProfile(id)
+  }
+
+  /// The dot sits on the icon's top-right corner.
+  ///
+  /// The battery title widens the status button, so the position is recomputed
+  /// from the button cell's icon rectangle instead of being pinned once. When
+  /// the cell cannot report one, the button bounds stand in.
+  private func layoutAlertBadge() {
+    guard let button = statusItem?.button, let alertBadge else { return }
+    let buttonBounds = button.bounds
+    let iconRect = (button.cell as? NSButtonCell)?
+      .imageRect(forBounds: buttonBounds) ?? buttonBounds
+    let diameter = alertBadge.frame.width
+    alertBadge.frame = NSRect(
+      x: iconRect.maxX - diameter,
+      y: iconRect.maxY - diameter,
+      width: diameter,
+      height: diameter
+    )
+  }
+
+  /// Installs the alert subscription exactly once and reads the current state.
+  ///
+  /// The service calls back on the main actor, but its closure type carries no
+  /// actor annotation, so the receiver hops with `Task { @MainActor in … }`.
+  /// No polling timer is involved: alerts arrive as change notifications.
+  private func startAlertObservation() {
+    guard !observingAlerts else { return }
+    observingAlerts = true
+    Task { @MainActor [weak self] in
+      NotificationServiceAccess.setOnDidChange {
+        Task { @MainActor in
+          self?.refreshAlertPresentation()
+        }
+      }
+      self?.refreshAlertPresentation()
+    }
+  }
+
+  /// Reads the service snapshot on the main actor and projects it into the
+  /// plain values the menu bar renders.
+  @MainActor
+  private func refreshAlertPresentation() {
+    let snapshot = NotificationServiceAccess.snapshot()
+    applyAlertState(
+      unreadCount: snapshot.unreadCount,
+      recent: snapshot.recent
+    )
+  }
+
+  /// Writes the plain caches, toggles the dot and refreshes the popover.
+  ///
+  /// The dot sits on the icon as a sibling subview, so a new alert never
+  /// rebuilds the cached template symbol.
+  private func applyAlertState(
+    unreadCount: Int,
+    recent: [MenuBarAlertPresentation]
+  ) {
+    notificationUnreadCount = unreadCount
+    notificationRecent = recent
+    alertBadge?.isHidden = unreadCount == 0
+    layoutAlertBadge()
+    updatePopoverContext()
+  }
+
+  /// Opening the popover clears the unread badge. The recent list stays, so
+  /// the panel does not open empty; the badge itself is hidden by the service
+  /// callback that `markAllRead()` triggers.
+  private func markAlertsReadIfNeeded() {
+    guard notificationUnreadCount > 0 else { return }
+    Task { @MainActor in
+      NotificationServiceAccess.markAllRead()
+    }
   }
 
   private func makeItem(_ title: String, _ action: Selector) -> NSMenuItem {
@@ -1189,6 +1402,20 @@ final class MenuBarController: NSObject {
     // Close the popover first so the main window never fights it for key.
     closePopover(animated: false)
     guard let window = mainWindow else { return }
+    presentMainWindow(window)
+  }
+
+  /// Orders the workbench window front, first bringing a frame remembered
+  /// from an unplugged or resized display back onto a connected screen. A
+  /// frame that still sits on a screen is left exactly where the user put it;
+  /// `setFrameAutosaveName` keeps owning the normal restore.
+  private func presentMainWindow(_ window: NSWindow) {
+    if let adjusted = WindowPreferencePolicy.adjustedFrame(
+      window.frame,
+      visibleFrames: NSScreen.screens.map(\.visibleFrame)
+    ) {
+      window.setFrame(adjusted, display: false)
+    }
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
   }
@@ -1385,11 +1612,43 @@ extension MenuBarController {
     quitItem = nil
     profileItems = [:]
     currentProfile = "shirt"
+    symbolImages = [:]
+    symbolImageBuilds = 0
+    alertBadge = nil
+    notificationUnreadCount = 0
+    notificationRecent = []
+    observingAlerts = false
   }
 
   var statusItemForTesting: NSStatusItem? { statusItem }
   var legacyMenuForTesting: NSMenu? { legacyMenu }
   var popoverControllerForTesting: MenuBarPopoverController? { popoverController }
+
+  /// Routes one typed popover command through the production switch. The
+  /// channel is nil in tests, so the command only moves local state (for
+  /// example the legacy checkmark).
+  func handlePopoverActionForTesting(_ action: MenuBarPopoverAction) {
+    handlePopoverAction(action)
+  }
+
+  /// Injects alert values directly: a test-owned controller must never touch
+  /// the shared alert service.
+  func applyAlertStateForTesting(
+    unreadCount: Int,
+    recent: [MenuBarAlertPresentation]
+  ) {
+    applyAlertState(unreadCount: unreadCount, recent: recent)
+  }
+
+  var alertBadgeIsHiddenForTesting: Bool {
+    alertBadge?.isHidden ?? true
+  }
+
+  var notificationRecentForTesting: [MenuBarAlertPresentation] {
+    notificationRecent
+  }
+
+  var symbolImageBuildsForTesting: Int { symbolImageBuilds }
 
   func applySnapshotForTesting(_ snapshot: [String: Any]?) {
     applySnapshot(snapshot)

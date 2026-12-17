@@ -35,4 +35,38 @@ void main() {
     expect(main, contains('wireBridgeHealth(bridge.health, controller)'));
     expect(main, isNot(contains('bridge.health.addListener')));
   });
+
+  test('wireBridgeHealth returns an idempotent release handle', () {
+    final controller = RecorderController(loadPersistedState: false);
+    addTearDown(controller.dispose);
+    final health = ValueNotifier<BridgeHealth>(const BridgeHealth.starting());
+    addTearDown(health.dispose);
+
+    final Object? handle = Function.apply(wireBridgeHealth, <Object?>[
+      health,
+      controller,
+    ]);
+    expect(
+      handle,
+      isA<void Function()>(),
+      reason: 'wireBridgeHealth must return a release handle',
+    );
+    final release = handle! as void Function();
+
+    health.value = const BridgeHealth.ready(detail: '回读正常');
+    expect(controller.bridgeHealth.isReady, isTrue);
+
+    release();
+    expect(release, returnsNormally, reason: 'release must be idempotent');
+
+    health.value = const BridgeHealth.failed(
+      detail: '未找到虚拟声卡 soundcore Work',
+    );
+    expect(
+      controller.bridgeHealth.isReady,
+      isTrue,
+      reason: 'a released listener must stop pushing health changes',
+    );
+    expect(controller.bridgeHealth.isFailed, isFalse);
+  });
 }

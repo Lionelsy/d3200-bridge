@@ -1,4 +1,4 @@
-// B11 source guard: every user-facing error field goes through one of the
+// Source guard: every user-facing error field goes through one of the
 // three mappers. Behavioural tests cover each mapped path, but a new catch that
 // assigns `e.toString()` directly would slip past them; this pins the shape of
 // the production source as a second line of defence.
@@ -10,7 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 String _read(String path) => File(path).readAsStringSync();
 
 /// User-facing fields plus the aggregate variables that are later joined into
-/// them. R25 shipped a regression where `problems` collected
+/// them. A regression shipped where `problems` collected
 /// `'${basename}: $error'` and was then spliced into `errorMessage`; keeping
 /// only `errorMessage|statusMessage` in the guard missed it.
 const _sinkNames = <String>[
@@ -122,7 +122,7 @@ void main() {
     );
   });
 
-  test('the aggregate guard catches the R25 shape (and stays quiet)', () {
+  test('the aggregate guard catches the regression shape (and stays quiet)', () {
     // The exact regression: a local captures `$error`, a list collects it, and
     // the list is joined into errorMessage.
     expect(

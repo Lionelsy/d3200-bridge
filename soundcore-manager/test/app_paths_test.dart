@@ -104,7 +104,7 @@ void main() {
       expect(
         p.basename(first.path),
         isNot('AnkerRecorder'),
-        reason: 'a shared AnkerRecorder root is exactly the D13 bug',
+        reason: 'a shared AnkerRecorder root is the isolation bug',
       );
       expect(p.isWithin(Directory.systemTemp.path, first.path), isTrue);
       expect(await first.exists(), isTrue);

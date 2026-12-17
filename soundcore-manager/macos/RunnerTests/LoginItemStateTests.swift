@@ -174,7 +174,14 @@ final class LoginItemStateTests: XCTestCase {
     }
   }
 
-  private func error(_ code: Int, domain: String = "SMErrorDomain") -> NSError {
+  /// Errors from `SMAppService` carry the ServiceManagement domain. The
+  /// numeric codes only mean something inside it, so the default mirrors what
+  /// the system returns; `CustomDomain` cases prove a foreign error is not
+  /// reinterpreted.
+  private func error(
+    _ code: Int,
+    domain: String = "SMAppServiceErrorDomain"
+  ) -> NSError {
     NSError(domain: domain, code: code)
   }
 
@@ -306,6 +313,51 @@ final class LoginItemStateTests: XCTestCase {
     XCTAssertTrue(detail.contains("boom"))
     XCTAssertTrue(detail.contains("CustomDomain"))
     XCTAssertTrue(detail.contains("77"))
+  }
+
+  /// The numeric codes come from ServiceManagement and only mean something
+  /// inside that error domain. An unrelated framework that happens to use the
+  /// same number must fall through to the generic error instead of being
+  /// reported as an ad-hoc signature or a user denial.
+  func testForeignErrorDomainsAreNotMappedByServiceManagementCode() {
+    let wrongSignature = NSError(
+      domain: "CustomDomain",
+      code: LoginItemErrorMapper.invalidSignature,
+      userInfo: [NSLocalizedDescriptionKey: "foreign signature error"]
+    )
+    let signatureState = LoginItemErrorMapper.state(for: wrongSignature)
+    XCTAssertEqual(signatureState.status, .error)
+    XCTAssertNotEqual(
+      signatureState.detail,
+      LoginItemMessage.invalidSignature,
+      "another domain's code 3 is not a ServiceManagement signature error"
+    )
+    XCTAssertTrue(signatureState.detail?.contains("CustomDomain") == true)
+
+    let foreignDenial = NSError(
+      domain: "CustomDomain",
+      code: LoginItemErrorMapper.launchDeniedByUser
+    )
+    let denialState = LoginItemErrorMapper.state(for: foreignDenial)
+    XCTAssertEqual(denialState.status, .error)
+    XCTAssertNotEqual(denialState.status, .requiresApproval)
+    XCTAssertNotEqual(denialState.detail, LoginItemMessage.requiresApproval)
+  }
+
+  /// Idempotency is the same kind of code table: code 12/6 from a foreign
+  /// domain must not make the caller report "already done".
+  func testIdempotentCodesFromForeignDomainsAreNotIdempotent() {
+    for code in [
+      LoginItemErrorMapper.alreadyRegistered,
+      LoginItemErrorMapper.jobNotFound,
+    ] {
+      XCTAssertFalse(
+        LoginItemErrorMapper.isIdempotent(
+          NSError(domain: "CustomDomain", code: code)
+        ),
+        "foreign-domain code \(code) must not be treated as idempotent"
+      )
+    }
   }
 
   func testUnsupportedOperationErrorKeepsItsReason() {
@@ -594,6 +646,30 @@ final class LoginItemStateTests: XCTestCase {
     }
     XCTAssertEqual(value as? Bool, true)
     XCTAssertEqual(service.openSettingsCalls, 1)
+  }
+
+  // MARK: - System settings deep link
+
+  /// Opening the login-items pane is a help action, not a state change. It
+  /// must stay available when the app cannot register itself (outside
+  /// /Applications, not registered yet, or waiting for approval), otherwise
+  /// the user is told to fix it manually with no way to get there. The
+  /// injected opener keeps the test from launching System Settings.
+  func testOpenSystemSettingsRunsWhenRegistrationIsUnavailable() {
+    var opens = 0
+    let service = SystemLoginItemService(openSettingsHandler: {
+      opens += 1
+      return true
+    })
+
+    XCTAssertTrue(service.openSystemSettings())
+    XCTAssertEqual(opens, 1)
+  }
+
+  /// The boolean reply is the deep link's own result, not a hard-coded true.
+  func testOpenSystemSettingsPropagatesAFailedOpen() {
+    let service = SystemLoginItemService(openSettingsHandler: { false })
+    XCTAssertFalse(service.openSystemSettings())
   }
 
   func testUnknownMethodIsNotImplemented() {

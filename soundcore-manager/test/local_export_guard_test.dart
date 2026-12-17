@@ -1,4 +1,4 @@
-// P0-4/P0-5: `.opus.bin` is not a playable local copy, and every local
+// `.opus.bin` is not a playable local copy, and every local
 // delete/rename entry point shares the controller-side mutation guard.
 
 import 'dart:io';

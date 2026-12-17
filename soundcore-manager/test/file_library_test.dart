@@ -47,7 +47,7 @@ void main() {
         durationForPath: durationForPath,
       );
 
-      expect(search('A10'), [pathOldest]);
+      expect(search('a10'.toUpperCase()), [pathOldest]);
       expect(search('1783917052'), [pathMiddle]);
       expect(search('budget'), [pathOldest]);
       expect(search('季度'), [pathOldest]);
@@ -156,7 +156,7 @@ void main() {
     });
   });
 
-  group('FileLibrary local rows after an A1 take switch', () {
+  group('FileLibrary local rows after a take switch', () {
     // What the disk scan yields after a fresh take for a reused id: the new
     // canonical file plus everything the stream moved to `.quarantine`.
     const newCanonical = '/exports/1700000302.opus';

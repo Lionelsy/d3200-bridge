@@ -1,4 +1,4 @@
-// R9 wire-arbiter gate.
+// Wire-arbiter gate.
 //
 // The shared `WireArbiter` is the only serialisation point for BLE writes. Its
 // contract is what keeps a live `1A/07` from overtaking a `1A/11` (or the
@@ -9,7 +9,7 @@
 //   * `_GateBle` replaces `BleService`; no device, socket or port.
 //   * Platform writes are held by `Completer`s, not by real latency.
 //   * The controller-level test only uses the public controller API and the
-//     same temp settings / documents setup as the other R9 tests.
+//     same temp settings / documents setup as the other wire-arbiter tests.
 
 import 'dart:async';
 import 'dart:io';

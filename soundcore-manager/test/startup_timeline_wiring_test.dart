@@ -1,4 +1,4 @@
-// P3: the cold-start timeline must be wired into the real startup path.
+// The cold-start timeline must be wired into the real startup path.
 //
 // This file has three layers:
 //   1. Source-level wiring assertions on `lib/main.dart` (the same pattern as
@@ -243,10 +243,9 @@ void main() {
         expect(store, contains("import '../platform/startup_timeline.dart';"));
         expect(
           store,
-          isNot(contains('Isolate')),
-          reason: 'P3 measures; it must not move the parse off-isolate',
+          contains('compute('),
+          reason: 'the transcript parse/serialisation runs on a worker isolate',
         );
-        expect(store, isNot(contains('compute(')));
 
         final timing = _source('lib/platform/startup_timeline.dart');
         expect(timing, contains('class TranscriptLoadTiming'));
@@ -379,7 +378,7 @@ void main() {
       expect(
         profileFile,
         isNotNull,
-        reason: 'flutter_test_config.dart must install the P3 profile seam',
+        reason: 'flutter_test_config.dart must install the profile-file seam',
       );
       expect(
         BridgeService.instance.profile,

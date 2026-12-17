@@ -1,4 +1,4 @@
-// A2: device-row download/delete must be discoverable without hover, reachable
+// Device-row download/delete must be discoverable without hover, reachable
 // from the keyboard, and announced exactly once.
 //
 // The row used to keep both 48 pt IconButtons inside an `AnimatedOpacity(0)`:

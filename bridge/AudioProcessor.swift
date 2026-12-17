@@ -10,6 +10,12 @@ import Foundation
 ///
 /// Everything stays 48 kHz / PCM16 / mono. The limiter has 2 ms of lookahead
 /// so close-talk plosives cannot reach the virtual device at full scale.
+///
+/// The AGC and the expander decide their linear gain once per four samples
+/// (0.083 ms at 48 kHz) and interpolate linearly across the block; the two
+/// 30 ms ramps and the 2 ms lookahead limiter still run per sample. The
+/// per-sample difference against the previous every-sample implementation is
+/// bounded by the offline equivalence test in `bridge/tests/dsp/`.
 enum AudioProfile: String, CaseIterable {
     case off
     case far
@@ -131,6 +137,47 @@ final class AudioProcessor {
     private let limiterAttack: Float
     private let limiterRelease: Float
 
+    /// Gain updates run once per this many samples. Four samples is 0.083 ms
+    /// at 48 kHz, far below the 5-400 ms envelope time constants in the hot
+    /// path, so the audible curve is unchanged while the per-sample `log10` /
+    /// `pow` work on the hot path disappears.
+    private static let gainBlockSamples = 4
+
+    /// The interpolation step per sample: `1 / gainBlockSamples`.
+    private var blockScale: Float { 1 / Float(AudioProcessor.gainBlockSamples) }
+
+    /// `coeff^gainBlockSamples` for the four one-pole loops that decide gains:
+    /// one block step is exactly four every-sample steps of the same loop.
+    private let agcAttackBlock: Float
+    private let agcReleaseBlock: Float
+    private let gateOpenBlock: Float
+    private let gateCloseBlock: Float
+
+    /// Linear forms of the gate and limiter thresholds, precomputed per profile
+    /// so the hot path compares linear envelopes instead of converting to dB.
+    private var gateThresholdLinear: Float = 1
+    private var limiterThreshold: Float = 1
+
+    /// Samples left in the current AGC / gate block and the linear multiplier
+    /// the block walks towards.
+    private var agcBlockRemaining = 0
+    private var gateBlockRemaining = 0
+    private var agcMult: Float = 1
+    private var agcMultTarget: Float = 1
+    private var agcMultStep: Float = 0
+    private var gateMult: Float = 1
+    private var gateMultTarget: Float = 1
+    private var gateMultStep: Float = 0
+
+    /// Slow-envelope gate state. A crossing forces the next gate block to be
+    /// recomputed instead of finishing the interpolated one.
+    private var gateOpenState = false
+
+    /// Previous AGC block target, used for the quarter-block lookahead. Stream
+    /// state: cleared by `reset()` and invalidated by `apply()`.
+    private var agcBlockDesiredDb: Float = 0
+    private var agcBlockDesiredValid = false
+
     init(profile: AudioProfile, sampleRate: Float = 48000) {
         self.sampleRate = sampleRate
         self.lookahead = max(1, Int(0.002 * sampleRate))
@@ -147,6 +194,11 @@ final class AudioProcessor {
         self.gateClose = AudioProcessor.coeff(seconds: 0.200, sampleRate: sampleRate)
         self.limiterAttack = AudioProcessor.coeff(seconds: 0.00025, sampleRate: sampleRate)
         self.limiterRelease = AudioProcessor.coeff(seconds: 0.080, sampleRate: sampleRate)
+        let block = Float(AudioProcessor.gainBlockSamples)
+        self.agcAttackBlock = AudioProcessor.blockCoeff(seconds: 0.060, sampleRate: sampleRate, block: block)
+        self.agcReleaseBlock = AudioProcessor.blockCoeff(seconds: 0.400, sampleRate: sampleRate, block: block)
+        self.gateOpenBlock = AudioProcessor.blockCoeff(seconds: 0.010, sampleRate: sampleRate, block: block)
+        self.gateCloseBlock = AudioProcessor.blockCoeff(seconds: 0.200, sampleRate: sampleRate, block: block)
         apply(profile)
     }
 
@@ -184,6 +236,18 @@ final class AudioProcessor {
 
         limiterEnv = 0
         limiterGain = 1
+
+        agcMult = 1
+        agcMultTarget = 1
+        agcMultStep = 0
+        gateMult = 1
+        gateMultTarget = 1
+        gateMultStep = 0
+        agcBlockRemaining = 0
+        gateBlockRemaining = 0
+        gateOpenState = false
+        agcBlockDesiredDb = 0
+        agcBlockDesiredValid = false
 
         pendingOdd = nil
     }
@@ -282,6 +346,25 @@ final class AudioProcessor {
         }
 
         gateGainDb = min(0, max(-40, gateGainDb))
+
+        // Linear thresholds for the hot path: one pow per profile instead of
+        // one per sample. The comparison against the linear envelope keeps the
+        // same meaning as the dB comparison it replaces.
+        gateThresholdLinear = pow(10, next.gateThresholdDb / 10)
+        limiterThreshold = pow(10, next.limiterDb / 20)
+
+        // A new profile means a new gain range and a new gate threshold: the
+        // running block and the extrapolation history are no longer valid.
+        agcBlockDesiredValid = false
+        agcBlockDesiredDb = 0
+        agcBlockRemaining = 0
+        gateBlockRemaining = 0
+        gateOpenState = agcEnv > gateThresholdLinear
+        agcMultTarget = agcMult
+        agcMultStep = 0
+        gateMultTarget = gateMult
+        gateMultStep = 0
+
         settings = next
     }
 
@@ -294,9 +377,8 @@ final class AudioProcessor {
             x = presence.process(x)
         }
 
-        // Slow RMS leveler. Only adapt while the fast detector says speech is
-        // present; during pauses the last gain is held so the noise floor is
-        // not pumped up between words.
+        // Both level detectors stay per-sample: they are two multiply-adds and
+        // feed every block decision below with the level at decision time.
         let square = x * x
         let envCoefficient = square > agcEnv ? envAttack : envRelease
         agcEnv = envCoefficient * agcEnv + (1 - envCoefficient) * square
@@ -306,60 +388,145 @@ final class AudioProcessor {
         // noise floor pump the gain up by 20+ dB between phrases.
         let fastCoefficient = square > agcFastEnv ? fastAttack : fastRelease
         agcFastEnv = fastCoefficient * agcFastEnv + (1 - fastCoefficient) * square
-        let fastEnvDb = 10 * log10(max(agcFastEnv, 1e-12))
-        let gateIsOpen = fastEnvDb > settings.gateThresholdDb
 
-        let envDb = 10 * log10(max(agcEnv, 1e-12))
-        var desiredGain = settings.targetRmsDb - envDb
-        desiredGain = min(settings.maxGainDb, max(settings.minGainDb, desiredGain))
+        // Linear comparison against the precomputed threshold: no log10 here.
+        let gateIsOpen = agcFastEnv > gateThresholdLinear
+        // A slow-envelope threshold crossing invalidates the running gate
+        // block, so the interpolated ramp turns around at the crossing instead
+        // of finishing a block that belongs to the other side.
+        let slowGateOpen = agcEnv > gateThresholdLinear
+        if slowGateOpen != gateOpenState {
+            gateOpenState = slowGateOpen
+            gateBlockRemaining = 0
+        }
+
+        let gateApplies = settings.gateRatio > 1 && settings.gateThresholdDb > -100
+        // The level in dB is needed once per decision, never per sample.
+        let needsAgcLevel = agcRampRemaining > 0
+            || (gateIsOpen && (agcBlockRemaining <= 0 || !agcInitialized))
+        let needsGateLevel = gateApplies && gateBlockRemaining <= 0
+        let levelDb = (needsAgcLevel || needsGateLevel)
+            ? 10 * log10(max(agcEnv, 1e-12))
+            : 0
 
         if agcRampRemaining > 0 {
             // Profile-change ramps use a fixed target and run even while the
             // gate is closed; first-onset ramps follow the live desired gain.
+            // This window is 30 ms long, so it keeps the every-sample shape.
+            var desiredGain = settings.targetRmsDb - levelDb
+            desiredGain = min(settings.maxGainDb, max(settings.minGainDb, desiredGain))
             if agcRampFollowsDesired {
                 agcRampTargetDb = desiredGain
             }
             agcGainDb += (agcRampTargetDb - agcGainDb) / Float(agcRampRemaining)
             agcRampRemaining -= 1
+            agcMult = pow(10, agcGainDb / 20)
+            agcMultTarget = agcMult
+            agcMultStep = 0
+            agcBlockRemaining = 0
         } else if gateIsOpen {
             if !agcInitialized {
                 // Ramp to the right level over 30 ms instead of snapping: a
                 // jump in gain at the first speech onset is audible as a click.
+                var desiredGain = settings.targetRmsDb - levelDb
+                desiredGain = min(settings.maxGainDb, max(settings.minGainDb, desiredGain))
                 agcInitialized = true
                 agcRampTargetDb = desiredGain
                 agcRampFollowsDesired = true
                 agcRampRemaining = Int(0.030 * sampleRate)
+                agcMult = pow(10, agcGainDb / 20)
+                agcMultTarget = agcMult
+                agcMultStep = 0
+                agcBlockRemaining = 0
             } else {
-                let coefficient = desiredGain < agcGainDb ? agcAttack : agcRelease
-                agcGainDb = coefficient * agcGainDb + (1 - coefficient) * desiredGain
+                if agcBlockRemaining <= 0 {
+                    // One adaptation per block. The target is extrapolated a
+                    // quarter block ahead so the four-sample staircase tracks
+                    // the every-sample curve instead of lagging it.
+                    let blockDesired = min(
+                        settings.maxGainDb,
+                        max(settings.minGainDb, settings.targetRmsDb - levelDb)
+                    )
+                    var desiredGain = blockDesired
+                    if agcBlockDesiredValid {
+                        let ahead = blockDesired
+                            + 0.25 * (blockDesired - agcBlockDesiredDb)
+                        desiredGain = min(
+                            settings.maxGainDb,
+                            max(settings.minGainDb, ahead)
+                        )
+                    }
+                    agcBlockDesiredDb = blockDesired
+                    agcBlockDesiredValid = true
+                    let coefficient = desiredGain < agcGainDb
+                        ? agcAttackBlock
+                        : agcReleaseBlock
+                    agcGainDb = coefficient * agcGainDb
+                        + (1 - coefficient) * desiredGain
+                    agcMultTarget = pow(10, agcGainDb / 20)
+                    agcMultStep = (agcMultTarget - agcMult) * blockScale
+                    agcBlockRemaining = AudioProcessor.gainBlockSamples
+                }
+                // Linear interpolation inside the block; the last sample lands
+                // exactly on the block target.
+                if agcBlockRemaining == 1 {
+                    agcMult = agcMultTarget
+                } else {
+                    agcMult += agcMultStep
+                }
+                agcBlockRemaining -= 1
             }
         }
-        // Gate closed with no ramp in flight: hold agcGainDb.
-        x *= pow(10, agcGainDb / 20)
+        // Gate closed with no ramp in flight: hold agcGainDb and its multiplier.
+        x *= agcMult
 
         // Soft expander: attenuate the noise floor without chopping word tails.
-        if settings.gateRatio > 1 && settings.gateThresholdDb > -100 {
-            let desiredGate: Float
-            if envDb < settings.gateThresholdDb {
-                desiredGate = max(
-                    -40,
-                    (envDb - settings.gateThresholdDb) * (settings.gateRatio - 1)
-                )
-            } else {
-                desiredGate = 0
+        if gateApplies {
+            if gateBlockRemaining <= 0 {
+                let desiredGate: Float
+                if levelDb < settings.gateThresholdDb {
+                    desiredGate = max(
+                        -40,
+                        (levelDb - settings.gateThresholdDb)
+                            * (settings.gateRatio - 1)
+                    )
+                } else {
+                    desiredGate = 0
+                }
+                let coefficient = desiredGate > gateGainDb
+                    ? gateOpenBlock
+                    : gateCloseBlock
+                gateGainDb = coefficient * gateGainDb
+                    + (1 - coefficient) * desiredGate
+                gateMultTarget = pow(10, gateGainDb / 20)
+                gateMultStep = (gateMultTarget - gateMult) * blockScale
+                gateBlockRemaining = AudioProcessor.gainBlockSamples
             }
-            let coefficient = desiredGate > gateGainDb ? gateOpen : gateClose
-            gateGainDb = coefficient * gateGainDb + (1 - coefficient) * desiredGate
-            x *= pow(10, gateGainDb / 20)
+            if gateBlockRemaining == 1 {
+                gateMult = gateMultTarget
+            } else {
+                gateMult += gateMultStep
+            }
+            gateBlockRemaining -= 1
+            x *= gateMult
+        } else {
+            // No expander for this profile (and no stale multiplier carried in
+            // from the previous one): unity gain, as before.
+            gateMult = 1
+            gateMultTarget = 1
+            gateMultStep = 0
+            gateBlockRemaining = 0
         }
 
         // Lookahead peak limiter. The envelope reacts instantly to peaks while
         // the signal itself is delayed by 2 ms, so gain reduction is already in
-        // place when the transient reaches the output.
+        // place when the transient reaches the output. Per sample, against the
+        // precomputed linear threshold.
         let magnitude = abs(x)
         limiterEnv = max(magnitude, limiterEnv * limiterRelease)
-        let threshold = pow(10, settings.limiterDb / 20)
-        let desiredLimiterGain = limiterEnv > threshold ? threshold / limiterEnv : 1
+        let desiredLimiterGain = limiterEnv > limiterThreshold
+            ? limiterThreshold / limiterEnv
+            : 1
         if desiredLimiterGain < limiterGain {
             // Do not step the gain in one sample; spread the reduction across
             // the 2 ms lookahead window to avoid a click of its own.
@@ -380,6 +547,15 @@ final class AudioProcessor {
 
     private static func coeff(seconds: Float, sampleRate: Float) -> Float {
         exp(-1.0 / (seconds * sampleRate))
+    }
+
+    /// One block's worth of a one-pole coefficient: `coeff^block`.
+    private static func blockCoeff(
+        seconds: Float,
+        sampleRate: Float,
+        block: Float
+    ) -> Float {
+        pow(coeff(seconds: seconds, sampleRate: sampleRate), block)
     }
 }
 

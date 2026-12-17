@@ -15,7 +15,7 @@
 //   ④ token 隔离：每个 take 独立 WS 会话，旧 token 的消息被丢弃，新 take 的
 //      partial/final 不含旧文本。
 //
-// 另含探测深度（A1/A6）：failed 后 probe 恢复 stopped/ready、stream 的 WS
+// 另含探测深度：failed 后 probe 恢复 stopped/ready、stream 的 WS
 // 握手失败 fail-closed、auto 降级 batch 不冒充流式、batch 不声称 POST
 // 已验证、录音中跳过 WS 探测并标注未验证。
 //
@@ -452,13 +452,14 @@ void main() {
       expect(error.takeToken, 602);
       await h.waitHealth(AsrServiceHealth.failed);
       expect(h.finals, isEmpty, reason: '鉴权失败不发布 final');
+      expect(h.server.batches, hasLength(1), reason: '鉴权失败不可重试');
 
       h.service.stopTake(602);
       await Future<void>.delayed(Duration.zero);
       expect(h.finals, isEmpty);
     });
 
-    test('尾块 500：只发 batch_failed error，不阻塞 stop 与 final（用已累积文本兜底）', () async {
+    test('尾块 500：重试后只发一条 batch_failed，不阻塞 stop 与 final（用已累积文本兜底）', () async {
       final h = await Harness.boot(
         mode: AsrMode.batch,
         chunkSeconds: 1,
@@ -486,10 +487,14 @@ void main() {
       h.service.stopTake(603);
       final result = await finalEvent;
 
-      expect(h.errors.map((event) => event.code), contains('batch_failed'));
+      expect(
+        h.errors.where((event) => event.code == 'batch_failed'),
+        hasLength(1),
+        reason: '一个失败块重试耗尽后只发一条 batch_failed',
+      );
       expect(result.text, '前半段', reason: '尾块失败不吞掉已识别的文本，也不阻塞 stop/final');
-      // 失败分块也不会把异常抛到录音路径：take 正常结束并完成两次上传。
-      expect(h.server.batches, hasLength(2));
+      // 首块 1 次 + 尾块 5xx 重试 3 次；失败分块也不会把异常抛到录音路径。
+      expect(h.server.batches, hasLength(4));
     });
   });
 
@@ -567,9 +572,9 @@ void main() {
     });
   });
 
-  // A1/A6：探测深度与“重新检查”。真实 probeAsrWebSocket 只在显式注入时使能
+  // 探测深度与“重新检查”。真实 probeAsrWebSocket 只在显式注入时使能
   // （Harness 默认 no-op，保持既有 stream 会话计数断言不受影响）。
-  group('探测与重新检查（A1/A6）', () {
+  group('探测与重新检查', () {
     test('failed 后 probe（未启用）：health 回到 stopped，detail 从失败原因更新为可用', () async {
       final h = await Harness.boot(
         mode: AsrMode.batch,
@@ -1114,6 +1119,103 @@ void main() {
         expect(h.errors.last.code, 'probe_failed');
       },
     );
+  });
+
+  group('openLocalTranscription（一次性本地文件上传）', () {
+    test('不读设置、不改 health、不发请求', () async {
+      final logs = <String>[];
+      var settingLoads = 0;
+      final http = RecordingHttpClient();
+      final service = AsrService.forTesting(
+        pcmPort: 0,
+        settingsLoader: () async {
+          settingLoads++;
+          return const AsrSettings(baseUrl: 'http://127.0.0.1:9');
+        },
+        secretStore: MemoryAsrSecretStore(),
+        httpClient: http,
+        logSink: logs.add,
+      );
+      addTearDown(service.dispose);
+      await service.loadSettings();
+      expect(settingLoads, 1);
+      expect(service.health.value, AsrServiceHealth.stopped);
+      expect(service.healthDetail.value, '未启用在线转写');
+      final healthBefore = service.health.value;
+      final detailBefore = service.healthDetail.value;
+
+      final events = <AsrEvent>[];
+      final subscription = service.events.listen(events.add);
+      addTearDown(subscription.cancel);
+
+      final open = await service.openLocalTranscription();
+
+      expect(open.isReady, isTrue);
+      expect(open.unavailableReason, isNull);
+      expect(
+        open.client!.endpoint.transcriptionsUri.toString(),
+        'http://127.0.0.1:9/v1/audio/transcriptions',
+      );
+      expect(service.health.value, healthBefore, reason: '本地转写不改 health');
+      expect(service.healthDetail.value, detailBefore);
+      expect(settingLoads, 1, reason: 'openLocalTranscription 不得再读设置');
+      expect(http.gets, isEmpty);
+      expect(http.uploads, isEmpty);
+      await Future<void>.delayed(Duration.zero);
+      expect(events, isEmpty, reason: '不得发任何 AsrEvent');
+    });
+
+    test('未配置与非法地址给出与设置页一致的文案', () async {
+      final empty = AsrService.forTesting(
+        pcmPort: 0,
+        settingsLoader: () async => const AsrSettings(),
+        secretStore: MemoryAsrSecretStore(),
+        httpClient: RecordingHttpClient(),
+        logSink: (_) {},
+      );
+      addTearDown(empty.dispose);
+      await empty.loadSettings();
+      final unconfigured = await empty.openLocalTranscription();
+      expect(unconfigured.isReady, isFalse);
+      expect(unconfigured.unavailableReason, '未配置 ASR 服务地址');
+
+      final invalid = AsrService.forTesting(
+        pcmPort: 0,
+        settingsLoader: () async =>
+            const AsrSettings(baseUrl: 'ftp://127.0.0.1:9'),
+        secretStore: MemoryAsrSecretStore(),
+        httpClient: RecordingHttpClient(),
+        logSink: (_) {},
+      );
+      addTearDown(invalid.dispose);
+      await invalid.loadSettings();
+      final badUrl = await invalid.openLocalTranscription();
+      expect(badUrl.isReady, isFalse);
+      expect(
+        badUrl.unavailableReason,
+        'ASR 服务地址无效（仅支持 http/https/ws/wss）',
+      );
+    });
+
+    test('Key 不可用时返回 unavailable 而不是抛异常', () async {
+      final service = AsrService.forTesting(
+        pcmPort: 0,
+        settingsLoader: () async => const AsrSettings(
+          baseUrl: 'http://127.0.0.1:9',
+          apiKeyRef: AsrSettings.apiKeyRefKeychain,
+        ),
+        secretStore: RecordingSecretStore(initial: null),
+        httpClient: RecordingHttpClient(),
+        logSink: (_) {},
+      );
+      addTearDown(service.dispose);
+      await service.loadSettings();
+
+      final open = await service.openLocalTranscription();
+
+      expect(open.isReady, isFalse);
+      expect(open.unavailableReason, contains('API Key 不可用'));
+    });
   });
 }
 

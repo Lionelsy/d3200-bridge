@@ -1,4 +1,4 @@
-// Controller contract for the R2 menu commands (spec :149-178).
+// Controller contract for the menu commands (spec :149-178).
 //
 // A minimal BleService stand-in records frames and injects packets; the real
 // RealtimeBleStream is driven through 1A06/1A08 so the resume path sees the
@@ -22,18 +22,25 @@ import 'package:anker_recorder/state/menu_bar_snapshot.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/state/take_identity_store.dart';
 import 'package:anker_recorder/wifi/wifi_export_service.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import 'support/app_test_root.dart';
 import 'support/fake_ble_service_base.dart';
+import 'support/notification_isolation.dart';
 
 /// Explicit per-file root for exports, settings fallbacks and realtime file
-/// keys (D13).
+/// keys.
 late AppTestRoot _testRoot;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    installNotificationIsolation();
+  });
+  tearDown(clearNotificationIsolation);
 
   late Directory settingsDir;
   late File settingsFile;
@@ -133,7 +140,7 @@ void main() {
       expect(
         c.realtimeState.resumedSession,
         isFalse,
-        reason: 'the first take opens its own fresh export (A1)',
+        reason: 'the first take opens its own fresh export',
       );
       expect(c.realtimeState.bytesReceived, 160);
 
@@ -508,6 +515,298 @@ void main() {
     });
   });
 
+  // Firmware compatibility only changes copy: the lone-FF answer the 03.56+
+  // line gives under a success status byte reads 「未确认」 instead of
+  // 「失败」, and every failure names the firmware when one is known. `bound`
+  // / `canBind` behaviour, the 25 snapshot keys and the frame layer
+  // (`isRejected`/`isSuccess`) are untouched.
+  group('firmware compatibility on pairing results', () {
+    test('0x87 FF ack is unconfirmed and keeps the device bindable', () async {
+      final ble = _FakeBle();
+      final c = _pairingControllerWithFirmware(ble, '03.66');
+      await pumpEventQueue();
+      expect(
+        c.infoForDevice('A')?.firmwareVersion,
+        '03.66',
+        reason: 'the device_info fixture must reach the owner',
+      );
+
+      await c.bindDevice();
+      ble.emitBindAck(success: true, payload: const [0xFF]);
+      await pumpEventQueue();
+
+      expect(c.statusMessage, '绑定结果未确认');
+      expect(
+        c.errorMessage,
+        '绑定结果未确认，请重新连接后确认绑定状态；固件 03.66 可能需绑定密钥认证',
+      );
+      expect(c.errorMessage!.runes.length, lessThanOrEqualTo(44));
+      // A FF answer is not proof of binding: the device stays bindable.
+      expect(c.bound, isFalse);
+
+      final json = MenuBarSnapshot.fromController(c).toJson();
+      expect(json.keys, hasLength(25));
+      expect(json['error'], c.errorMessage);
+      expect(json['canBind'], isTrue);
+    });
+
+    test('0x87 status 0 is a definite failure with the firmware clause', () async {
+      final ble = _FakeBle();
+      final c = _pairingControllerWithFirmware(ble, '03.66');
+      await pumpEventQueue();
+      expect(c.infoForDevice('A')?.firmwareVersion, '03.66');
+
+      await c.bindDevice();
+      ble.emitBindAck(success: false);
+      await pumpEventQueue();
+
+      expect(c.statusMessage, '绑定失败');
+      expect(
+        c.errorMessage,
+        '绑定失败，请重新连接后重试；固件 03.66 可能需绑定密钥认证',
+      );
+      expect(c.errorMessage!.runes.length, lessThanOrEqualTo(44));
+      expect(c.bound, isFalse);
+    });
+
+    test('unbind FF ack is unconfirmed and does not disconnect', () async {
+      final ble = _FakeBle();
+      final c = _pairingControllerWithFirmware(ble, '03.66')..bound = true;
+      await pumpEventQueue();
+      expect(c.infoForDevice('A')?.firmwareVersion, '03.66');
+
+      await c.unbindDevice();
+      ble.emitBindAck(success: true, payload: const [0xFF]);
+      await pumpEventQueue();
+
+      expect(c.statusMessage, '解绑结果未确认');
+      expect(
+        c.errorMessage,
+        '解绑结果未确认，请重新连接后确认设备状态；固件 03.66 可能需绑定密钥认证',
+      );
+      expect(c.errorMessage!.runes.length, lessThanOrEqualTo(44));
+      // Still bound, still unbindable: 未确认 never flips ownership.
+      expect(c.bound, isTrue);
+      expect(ble.disconnectCalls, 0);
+
+      // The success branch drops the link after 400 ms; 未确认 must not.
+      await Future<void>.delayed(const Duration(milliseconds: 520));
+      expect(ble.disconnectCalls, 0);
+    });
+
+    test('0x88 status 0 is a definite confirmation failure', () async {
+      final ble = _FakeBle();
+      final c = _pairingControllerWithFirmware(ble, '03.66');
+      await pumpEventQueue();
+      expect(c.infoForDevice('A')?.firmwareVersion, '03.66');
+
+      await c.bindDevice();
+      ble.emitBindAck(success: false, cmdId: 0x88);
+      await pumpEventQueue();
+
+      expect(c.statusMessage, '绑定确认失败');
+      expect(
+        c.errorMessage,
+        '绑定失败，请重新连接后重试；固件 03.66 可能需绑定密钥认证',
+      );
+      expect(c.bound, isFalse);
+    });
+
+    test('0x88 FF ack is unconfirmed', () async {
+      final ble = _FakeBle();
+      final c = _pairingControllerWithFirmware(ble, '03.66');
+      await pumpEventQueue();
+      expect(c.infoForDevice('A')?.firmwareVersion, '03.66');
+
+      await c.bindDevice();
+      ble.emitBindAck(success: true, cmdId: 0x88, payload: const [0xFF]);
+      await pumpEventQueue();
+
+      expect(c.statusMessage, '绑定确认结果未确认');
+      expect(
+        c.errorMessage,
+        '绑定确认结果未确认，请重新连接后确认绑定状态；固件 03.66 可能需绑定密钥认证',
+      );
+      expect(c.errorMessage!.runes.length, lessThanOrEqualTo(44));
+      expect(c.bound, isFalse);
+    });
+
+    test('a 0x88 success after a definite failure still binds', () async {
+      final ble = _FakeBle();
+      final c = _pairingControllerWithFirmware(ble, '03.66');
+      await pumpEventQueue();
+      expect(c.infoForDevice('A')?.firmwareVersion, '03.66');
+
+      await c.bindDevice();
+      ble.emitBindAck(success: false);
+      await pumpEventQueue();
+      expect(
+        c.errorMessage,
+        '绑定失败，请重新连接后重试；固件 03.66 可能需绑定密钥认证',
+      );
+      expect(c.bound, isFalse);
+
+      // Control case: the three-state copy must not touch the success path —
+      // a retried bind that the device confirms still flips `bound`.
+      await c.bindDevice();
+      ble.emitBindAck(success: true, cmdId: 0x88);
+      await pumpEventQueue();
+      expect(c.bound, isTrue);
+      expect(c.statusMessage, '已绑定');
+    });
+
+    test('unknown firmware falls back to the unrecognized clause', () async {
+      final ble = _FakeBle();
+      // No activeDevice and no device_info: the bare `_controller` fixture.
+      final c = _controller(ble);
+
+      await c.bindDevice();
+      ble.emitBindAck(success: false);
+      await pumpEventQueue();
+
+      expect(c.errorMessage, '绑定失败，请重新连接后重试；设备固件版本未能识别');
+      final json = MenuBarSnapshot.fromController(c).toJson();
+      expect(json.keys, hasLength(25));
+      expect(json['error'], contains('设备固件版本未能识别'));
+    });
+
+    test('a failed reconnect of a known device carries its firmware clause', () async {
+      final ble = _FakeBle();
+      final c = _controller(ble)..activeDevice = _device('A', 'soundcore Work');
+      ble.emitDeviceInfo(false, firmware: '03.66');
+      await pumpEventQueue();
+      expect(c.infoForDevice('A')?.firmwareVersion, '03.66');
+
+      // connectGate is this fake's only failure injection: `connect()` awaits
+      // it, so completeError is the BLE-level failure.
+      ble.connectGate = Completer<void>();
+      final pending = c.connect(_device('A', 'soundcore Work'));
+      await _until(() => c.phase == AppPhase.connecting, reason: 'connecting A');
+      ble.connectGate!.completeError(PlatformException(code: 'gatt'));
+      await pending;
+
+      expect(
+        c.errorMessage,
+        '设备通信中断，请重新连接；固件 03.66 可能需绑定密钥认证',
+      );
+      expect(c.errorMessage!.runes.length, lessThanOrEqualTo(44));
+    });
+
+    test(
+      'a failed connect names only the attempt target\'s firmware',
+      () async {
+        final ble = _FakeBle();
+        final c = _controller(ble)
+          ..activeDevice = _device('A', 'soundcore Work');
+        // lastKnownInfo stays A/03.66 even after an attempt resets `info`.
+        ble.emitDeviceInfo(false, firmware: '03.66');
+        await pumpEventQueue();
+        expect(c.infoForDevice('A')?.firmwareVersion, '03.66');
+
+        // Same device: the clause belongs to it and must be appended.
+        ble.connectGate = Completer<void>();
+        final first = c.connect(_device('A', 'soundcore Work'));
+        await _until(
+          () => c.phase == AppPhase.connecting,
+          reason: 'connecting A',
+        );
+        ble.connectGate!.completeError(PlatformException(code: 'gatt'));
+        await first;
+        expect(
+          c.errorMessage,
+          '设备通信中断，请重新连接；固件 03.66 可能需绑定密钥认证',
+        );
+
+        // New device: the clause belongs to the attempt target (B), which
+        // never reported a firmware — never to A's leftover 03.66.
+        ble.connectGate = Completer<void>();
+        final second = c.connect(_device('B', 'soundcore Work B'));
+        await _until(
+          () => c.phase == AppPhase.connecting,
+          reason: 'connecting B',
+        );
+        ble.connectGate!.completeError(PlatformException(code: 'gatt'));
+        await second;
+        expect(c.errorMessage, '设备通信中断，请重新连接');
+        expect(c.errorMessage, isNot(contains('固件')));
+        // The old firmware is still readable through the owner-scoped lookup,
+        // so the missing clause is a decision, not a lost fixture.
+        expect(c.infoForDevice('A')?.firmwareVersion, '03.66');
+      },
+    );
+
+    test('an ECDH handshake failure names the current firmware', () async {
+      final ble = _FakeBle();
+      final c = _pairingControllerWithFirmware(ble, '03.66');
+      await pumpEventQueue();
+      expect(c.infoForDevice('A')?.firmwareVersion, '03.66');
+
+      // `_FakeBle` refuses 0x2E/01 when no `ecdhDevice` is configured; that
+      // throw is the handshake's generic failure path.
+      final ok = await c
+          .establishEncryptSession()
+          .timeout(const Duration(seconds: 2));
+
+      expect(ok, isFalse);
+      expect(c.encryptReady, isFalse);
+      expect(
+        c.errorMessage,
+        '设备通信中断，请重新连接；固件 03.66 可能需绑定密钥认证',
+      );
+      expect(c.errorMessage!.runes.length, lessThanOrEqualTo(44));
+    });
+
+    test('an ECDH handshake failure with no known firmware adds no clause', () async {
+      final ble = _FakeBle();
+      final c = _controller(ble);
+
+      final ok = await c
+          .establishEncryptSession()
+          .timeout(const Duration(seconds: 2));
+
+      expect(ok, isFalse);
+      // A first-time link must not invent a version: includeUnknown is false on
+      // this path, so the mapped sentence stays exactly as before.
+      expect(c.errorMessage, '设备通信中断，请重新连接');
+      expect(c.errorMessage, isNot(contains('固件')));
+    });
+
+    test('a timed-out ECDH handshake names the current firmware', () async {
+      final ble = _FakeBle();
+      final c = _pairingControllerWithFirmware(ble, '03.66');
+      await pumpEventQueue();
+      expect(c.infoForDevice('A')?.firmwareVersion, '03.66');
+
+      // The write succeeds but the device never answers, so the handshake's
+      // own `.timeout` fires (not the wire transport deadline).
+      ble.silentEncryptHandshake = true;
+      final ok = await c
+          .establishEncryptSession(timeout: const Duration(milliseconds: 50))
+          .timeout(const Duration(seconds: 2));
+
+      expect(ok, isFalse);
+      expect(
+        c.errorMessage,
+        '设备准备超时，请重新连接；固件 03.66 可能需绑定密钥认证',
+      );
+      expect(c.statusMessage, '设备准备超时，请重新连接');
+      expect(c.errorMessage!.runes.length, lessThanOrEqualTo(44));
+    });
+
+    test('a timed-out ECDH handshake with no known firmware keeps the plain copy', () async {
+      final ble = _FakeBle()..silentEncryptHandshake = true;
+      final c = _controller(ble);
+
+      final ok = await c
+          .establishEncryptSession(timeout: const Duration(milliseconds: 50))
+          .timeout(const Duration(seconds: 2));
+
+      expect(ok, isFalse);
+      expect(c.errorMessage, '设备准备超时，请重新连接');
+      expect(c.errorMessage, isNot(contains('固件')));
+    });
+  });
+
   group('connectDeviceById', () {
     test('unknown id: exact error, no connect', () async {
       final ble = _FakeBle();
@@ -601,7 +900,7 @@ void main() {
     });
   });
 
-  group('device identity and battery isolation (M1)', () {
+  group('device identity and battery isolation', () {
     test(
       'connecting B keeps A out of the snapshot and the persisted file',
       () async {
@@ -725,7 +1024,7 @@ void main() {
     );
   });
 
-  group('device persistence write order (R14)', () {
+  group('device persistence write order', () {
     // Packets reach the controller through an async broadcast stream, so a
     // test that emits A, switches activeDevice and emits B may have both
     // frames processed after the switch (both snapshots would be B). Each
@@ -857,7 +1156,7 @@ void main() {
     });
   });
 
-  group('active take dropped by BLE (M2)', () {
+  group('active take dropped by BLE', () {
     test('a drop leaves the take unknown and blocks a second start', () async {
       final ble = _FakeBle();
       final c = _controller(ble)
@@ -875,7 +1174,7 @@ void main() {
       await _reconnect(c, ble);
       final online = MenuBarSnapshot.fromController(c);
       expect(online.takeStateUnknown, isTrue);
-      // R11: on a live link Start stays available because the start flow
+      // On a live link Start stays available because the start flow
       // probes the device before sending anything; the probe result (asserted
       // below) is what actually blocks a second take.
       expect(online.canStart, isTrue);
@@ -1033,7 +1332,7 @@ void main() {
     });
   });
 
-  group('finalizing take gates (R11)', () {
+  group('finalizing take gates', () {
     const fileId = 1783917051;
     const path = '/tmp/1783917051.wav';
 
@@ -1666,7 +1965,7 @@ void main() {
     });
   });
 
-  group('connected unknown take at shutdown (M2)', () {
+  group('connected unknown take at shutdown', () {
     test('run() sends exactly one stop before disconnecting', () async {
       final ble = _FakeBle();
       final c = _controller(ble)
@@ -1762,7 +2061,7 @@ void main() {
     });
   });
 
-  group('connection guards (M2/M3)', () {
+  group('connection guards', () {
     test('paused: connecting another device is refused', () async {
       final ble = _FakeBle();
       final c = _controller(ble)..activeDevice = _device('A', 'A');
@@ -1840,7 +2139,7 @@ void main() {
     });
   });
 
-  group('wire error status (S4)', () {
+  group('wire error status', () {
     test(
       'a failed write rolls back its own status and maps the raw exception',
       () async {
@@ -1876,7 +2175,7 @@ void main() {
     });
   });
 
-  group('A1 take identity restart', () {
+  group('take identity restart', () {
     test('a restored live take never claims menu ownership or new keys',
         () async {
       final journalDir =
@@ -1972,8 +2271,28 @@ RecorderController _controller(
   // No device answers the ECDH handshake in tests.
   controller.encryptReady = true;
   controller.connected = true;
+  // The save-gate cases in this file observe the real finalize/pull
+  // conversion (they hold it open and wait for its failure copy), so keep
+  // automatic WAV on.
+  controller.autoGenerateWav = true;
   // A test that disposes the controller itself must not be disposed again.
   if (autoDispose) addTearDown(controller.dispose);
+  return controller;
+}
+
+/// One connected link to device A that already reports [firmware].
+///
+/// Callers must `await pumpEventQueue()` and confirm
+/// `infoForDevice('A')?.firmwareVersion` before asserting copy: a dropped
+/// device_info would otherwise silently turn every expectation into the
+/// 「设备固件版本未能识别」 fallback.
+RecorderController _pairingControllerWithFirmware(
+  _FakeBle ble,
+  String firmware,
+) {
+  final controller = _controller(ble)
+    ..activeDevice = _device('A', 'soundcore Work');
+  ble.emitDeviceInfo(false, firmware: firmware);
   return controller;
 }
 
@@ -2055,7 +2374,7 @@ Future<File> _keyStoreFile() async => _testRoot.fileKeysFile;
 /// [fileId] and feeds it one keyed 160 B slice.
 ///
 /// A keyed session is required: `resumeCurrentFile` only re-arms an encrypted
-/// live take, and under A1 a pre-seeded plaintext export plus a stale key store
+/// live take, and under take identity a pre-seeded plaintext export plus a stale key store
 /// entry opens fresh without a decryptor.
 Future<({Uint8List fileKey, Uint8List nonce})> _beginKeyedLiveTake(
   RecorderController c,
@@ -2267,6 +2586,11 @@ class _FakeBle extends FakeBleServiceBase {
   /// handshake so unrelated tests do not run a pointless crypto session.
   DeviceCrypto? ecdhDevice;
 
+  /// When true, `0x2E/01` is accepted but never answered: the handshake future
+  /// hits its own timeout instead of the fake's usual refusal or the wire
+  /// transport deadline.
+  bool silentEncryptHandshake = false;
+
   /// HKDF session key derived from the last answered handshake (both sides use
   /// it to wrap/unwrap the per-file key).
   Uint8List? handshakeSessionKey;
@@ -2302,6 +2626,7 @@ class _FakeBle extends FakeBleServiceBase {
     // No device answers the ECDH handshake by default; fail fast instead of
     // 12 s.
     if (frame.length >= 7 && frame[5] == 0x2E && frame[6] == 0x01) {
+      if (silentEncryptHandshake) return; // accepted, never answered
       final device = ecdhDevice;
       if (device == null) throw StateError('no ECDH in tests');
       // The App public key is the 65-byte payload right after the 9-byte
@@ -2419,11 +2744,18 @@ class _FakeBle extends FakeBleServiceBase {
     int batteryRaw = 8,
     int? boxBatteryRaw,
     int? rxSeq,
+    String? firmware,
   }) {
     final raw = Uint8List(66);
     raw[9] = 0; // connect status
     raw[10] = batteryRaw & 0xFF; // battery bucket → (raw + 1) * 10 %
     raw[11] = 1; // charging
+    if (firmware != null) {
+      // parsePacket reads the firmware as five ASCII bytes at raw[12..16];
+      // setRange's end is exclusive, so 12→17 writes exactly five.
+      assert(firmware.length == 5, 'the device reports a 5-byte dd.dd string');
+      raw.setRange(12, 17, ascii.encode(firmware));
+    }
     raw[47] = (boxBatteryRaw ?? 0) & 0xFF;
     raw[59] = recording ? 1 : 0;
     packetController.add(
@@ -2481,14 +2813,21 @@ class _FakeBle extends FakeBleServiceBase {
     );
   }
 
-  void emitBindAck({required bool success}) {
+  /// `0x0B` pairing ACK. Firmware 04.92 models success as an empty payload;
+  /// 03.56+ answers with a lone `FF` (still under a success status byte) and
+  /// 0x88 is the device's bind confirmation. Defaults keep the old shape.
+  void emitBindAck({
+    required bool success,
+    int cmdId = 0x87,
+    List<int> payload = const [],
+  }) {
     packetController.add(
       DecodedPacket(
         raw: Uint8List(0),
         statusByte: success ? 1 : 0,
         cmdType: 0x0B,
-        cmdId: 0x87,
-        payload: Uint8List(0),
+        cmdId: cmdId,
+        payload: Uint8List.fromList(payload),
       ),
     );
   }

@@ -42,7 +42,7 @@ class GradientScaffold extends StatelessWidget {
 /// The opaque background lives on the [Material] so ink splashes, hover and
 /// focus stay visible above it (a white child would cover them). The card
 /// itself is flat in-window; [shadow] only forwards [AppColors.cardShadow],
-/// which is empty for B1.
+/// which is empty for the visual spec.
 class SurfaceCard extends StatefulWidget {
   const SurfaceCard({
     super.key,
@@ -122,6 +122,8 @@ class _SurfaceCardState extends State<SurfaceCard> {
 ///
 /// Kept outside the card (via [Stack] with [Clip.none]) so the Material clip
 /// never cuts it; [offset] is the gap between the surface edge and the ring.
+/// Pass [drawInside] for edge-to-edge items (the navigation rail) whose
+/// outside ring would extend past the window edge and be clipped.
 class AppFocusRing extends StatelessWidget {
   const AppFocusRing({
     super.key,
@@ -129,6 +131,7 @@ class AppFocusRing extends StatelessWidget {
     required this.borderRadius,
     required this.child,
     this.offset = AppSpacing.xxs,
+    this.drawInside = false,
   });
 
   static const double _ringWidth = 2;
@@ -136,36 +139,43 @@ class AppFocusRing extends StatelessWidget {
   final bool focused;
   final BorderRadius borderRadius;
   final double offset;
+  final bool drawInside;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    if (!focused) return child;
-    final inset = offset + _ringWidth;
-    final ringRadius = BorderRadius.only(
-      topLeft: borderRadius.topLeft + Radius.circular(inset),
-      topRight: borderRadius.topRight + Radius.circular(inset),
-      bottomLeft: borderRadius.bottomLeft + Radius.circular(inset),
-      bottomRight: borderRadius.bottomRight + Radius.circular(inset),
-    );
+    final inset = focused ? (drawInside ? 0.0 : offset + _ringWidth) : 0.0;
+    final ringRadius = !focused || drawInside
+        ? borderRadius
+        : BorderRadius.only(
+            topLeft: borderRadius.topLeft + Radius.circular(inset),
+            topRight: borderRadius.topRight + Radius.circular(inset),
+            bottomLeft: borderRadius.bottomLeft + Radius.circular(inset),
+            bottomRight: borderRadius.bottomRight + Radius.circular(inset),
+          );
+    // Always keep the child in the same Stack slot so toggling focus never
+    // remounts the subtree (which would drop the focused InkWell's node).
+    // `passthrough` preserves the exact constraints the child had before.
     return Stack(
+      fit: StackFit.passthrough,
       clipBehavior: Clip.none,
       children: [
         child,
-        Positioned(
-          left: -inset,
-          top: -inset,
-          right: -inset,
-          bottom: -inset,
-          child: IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: ringRadius,
-                border: Border.all(color: AppColors.focus, width: _ringWidth),
+        if (focused)
+          Positioned(
+            left: -inset,
+            top: -inset,
+            right: -inset,
+            bottom: -inset,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: ringRadius,
+                  border: Border.all(color: AppColors.focus, width: _ringWidth),
+                ),
               ),
             ),
           ),
-        ),
       ],
     );
   }
@@ -204,7 +214,7 @@ class StatusPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
         color: fillColor ?? color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: AppRadius.pillBorder,
         border: Border.all(color: color.withValues(alpha: 0.35)),
       ),
       child: Row(

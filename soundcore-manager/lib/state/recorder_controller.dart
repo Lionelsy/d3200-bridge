@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../audio/audio_duration.dart';
 import '../audio/audio_profile.dart';
+import '../audio/live_level_meter.dart';
 import '../audio/ogg_opus.dart';
 import '../audio/opus_pcm_decoder.dart';
 import '../audio/opus_sample_probe.dart';
@@ -22,16 +23,24 @@ import '../crypto/device_crypto.dart';
 import '../platform/app_log.dart';
 import '../platform/app_paths.dart';
 import '../platform/asr_config.dart';
+import '../platform/asr_local_transcription.dart';
 import '../platform/asr_service.dart';
+import '../platform/asr_transport.dart';
+import '../platform/audio_input_service.dart';
 import '../platform/background_sync_service.dart';
 import '../platform/bridge_health.dart';
 import '../platform/bridge_service.dart';
 import '../platform/login_item_service.dart';
+import '../platform/system_notification.dart';
+import '../platform/wifi_network_service.dart';
 import '../platform/window_preferences_service.dart';
 import '../protocol/commands.dart';
+import '../protocol/firmware_compat.dart';
 import '../protocol/frame.dart';
 import '../protocol/models.dart';
+import '../wifi/wifi_auto_join.dart';
 import '../wifi/wifi_export_error.dart';
+import '../wifi/wifi_export_journal.dart';
 import '../wifi/wifi_export_service.dart';
 import 'app_settings_store.dart';
 import 'device_delete_outcome.dart';
@@ -48,6 +57,7 @@ import 'transcript_text.dart';
 import 'wav_cleanup.dart';
 import 'wav_cleanup_marker_store.dart';
 import 'recording.dart';
+import 'self_test.dart';
 import 'take_identity.dart';
 import 'take_identity_store.dart';
 
@@ -55,6 +65,26 @@ export 'recording.dart';
 export 'device_delete_outcome.dart';
 
 enum AppPhase { idle, scanning, connecting, ready, busy }
+
+/// Outcome of re-checking a kept or unknown device-delete decision.
+enum DeviceDeleteRecheckOutcome { deleted, kept, unavailable }
+
+/// Result of [RecorderController.recheckAndDeleteDeviceCopy].
+class DeviceDeleteRecheckResult {
+  const DeviceDeleteRecheckResult._(this.outcome, this.reason);
+
+  const DeviceDeleteRecheckResult.deleted()
+    : this._(DeviceDeleteRecheckOutcome.deleted, null);
+
+  const DeviceDeleteRecheckResult.kept(DeviceDeleteReason reason)
+    : this._(DeviceDeleteRecheckOutcome.kept, reason);
+
+  const DeviceDeleteRecheckResult.unavailable()
+    : this._(DeviceDeleteRecheckOutcome.unavailable, null);
+
+  final DeviceDeleteRecheckOutcome outcome;
+  final DeviceDeleteReason? reason;
+}
 
 /// What the current busy window is actually doing, for menu-bar wording only.
 ///
@@ -367,11 +397,27 @@ class RecorderController extends ChangeNotifier {
     /// fake to assert the startup/close values without touching a window.
     @visibleForTesting WindowPreferencesService? windowPreferencesService,
 
+    /// Test seam: replaces the macOS default-input adapter. Tests must never
+    /// reach the `soundcore/audioInput` MethodChannel.
+    @visibleForTesting AudioInputService? audioInputService,
+
     /// Test seam: replaces the `just_audio` streams [_wirePlayer] subscribes
     /// to. Production leaves this null and listens to the real [AudioPlayer].
     @visibleForTesting this.playbackStreams,
+
+    /// Test seam: when set, [playExported] awaits this hook after the file
+    /// checks and before it touches the player. Host tests have no playable
+    /// audio source, so this is the only deterministic way to hold one request
+    /// open while a newer one (or a stop) takes over. Production leaves it
+    /// null.
+    @visibleForTesting this.playbackPrepareGate,
+
+    /// Test seam: replaces the controller's `just_audio` player. Production
+    /// leaves this null and constructs its own [AudioPlayer].
+    @visibleForTesting AudioPlayer? playbackPlayer,
   }) : _ble = ble ?? BleService(),
        _now = clock ?? DateTime.now,
+       _player = playbackPlayer ?? AudioPlayer(),
        _takeIdentity =
            takeIdentityStore ?? TakeIdentityStore(enabled: loadPersistedState),
        _wavConverter = wavConverter ?? OpusWave.convertRawFile,
@@ -381,6 +427,8 @@ class RecorderController extends ChangeNotifier {
        _windowPreferencesService =
            windowPreferencesService ??
            const MethodChannelWindowPreferencesService(),
+       _audioInputService =
+           audioInputService ?? MethodChannelAudioInputService(),
        _persistedDeviceLoader = persistedDeviceLoader ?? DeviceStore.load {
     // One serial wire for every BLE write (controller commands and the
     // streaming services alike). The arbiter is strictly FIFO and owns every
@@ -442,6 +490,7 @@ class RecorderController extends ChangeNotifier {
     );
     _subs.add(
       _ble.connectionState.listen((up) {
+        final wasConnected = connected;
         connected = up;
         if (!up) {
           // A device_info from the old link must never be adopted by the next
@@ -460,8 +509,7 @@ class RecorderController extends ChangeNotifier {
           // `_currentRecording.paused` across the drop.
           final wasRecording = _appTakeStarted && recording && !recordingPaused;
           if (wasRecording) {
-            _deviceTakeMayBeOpen = true;
-            _deviceTakeOwnerId = _currentDeviceId;
+            _deviceTakeMayBeOpenDevices.add(_currentDeviceId);
           }
           // The link is gone: a queued frame must never surface on the next
           // connection. Abandon the queue, and invalidate every live-start /
@@ -472,6 +520,11 @@ class RecorderController extends ChangeNotifier {
           _liveStartQueuedFileId = null;
           _liveStartInFlightFileId = null;
           _liveStartInFlightToken = null;
+          // A start/resume `01` still on the old link can never complete on the
+          // next one; drop its deferred frames. A start write that was already
+          // on the wire may have reached the device, so remember the passive
+          // drop for the fail-closed stoppable latch.
+          _discardStartAckGate(linkDropped: true);
           // A reconnect without an explicit resume must open a new local file
           // (fail closed); a hint from before the drop cannot prove that the
           // same device take continues.
@@ -483,6 +536,22 @@ class RecorderController extends ChangeNotifier {
           // reports 连接中断 promptly and the loop stops between items.
           _blePull.cancel();
           final wifiHandoff = isWifiExportSession;
+          // Encryption is per-link state. Reset it before the transient
+          // `connecting` early return below, otherwise a drop during GATT or
+          // handshake would leave the old session/keypair alive.
+          if (!wifiHandoff) {
+            _resetEncryptSessionForNewLink();
+          }
+          if (wasRecording &&
+              !_explicitDisconnect &&
+              !wifiHandoff &&
+              !_selfTest.state.value.running) {
+            unawaited(
+              SystemNotifications.instance.notify(
+                AppNotificationKind.recordingDisconnected,
+              ),
+            );
+          }
           // Ignore transient "not ready" while a connect attempt is still running.
           // Emitting false mid-GATT used to force phase=idle and re-enable multi-tap.
           if (phase == AppPhase.connecting || _ble.isConnecting) {
@@ -533,18 +602,6 @@ class RecorderController extends ChangeNotifier {
           _clearAttemptBackgroundSink();
           _takeStatusNamedToken = null;
           _takeStatusNamedFileId = null;
-          if (!wifiHandoff) {
-            encryptReady = false;
-            // Fail an in-flight handshake immediately: a shared single-flight
-            // future must not keep callers waiting for the full timeout on a
-            // link that no longer exists.
-            final handshake = _encryptCompleter;
-            if (handshake != null && !handshake.isCompleted) {
-              handshake.complete(false);
-            }
-            _encryptCompleter = null;
-            _crypto.resetSession();
-          }
           _stopBatteryPoll();
           // A drop keeps the candidates but must not consume their retry
           // ladder: the armed timers cover a link that is gone. Re-arm on the
@@ -564,13 +621,32 @@ class RecorderController extends ChangeNotifier {
           }
           unawaited(_realtime.stop());
           realtimeState = const RealtimeStreamState();
+          _liveStoragePath = null;
+          _liveStorageLength = null;
           _resetRealtimeNotifyThrottle();
+          // A dropped link ends any self-test and clears the narrow level; the
+          // queued start below is the link's, not the next connection's.
+          _selfTest.onDisconnected();
+          _liveLevelMeter.reset();
+          _liveLevelTakeToken = null;
           // `finalizing` mirrors `status == 0 && realtimeState.active`; a drop
           // makes that false, so it must not stay stuck on the newest take.
           _currentRecording?.finalizing = false;
           // A queued start belongs to the link that was finishing the previous
           // take; it must never be sent on the next connection.
           _clearQueuedStart();
+          // A shortcut request tied to the link that just dropped must not
+          // survive into a later unrelated reconnect.
+          final consumesShortcut =
+              _recordingShortcutPending &&
+              (wasConnected || _recordingShortcutConnectEpoch != null);
+          if (consumesShortcut) {
+            _finishRecordingShortcut();
+            if (!wifiHandoff) {
+              statusMessage = '快捷录音未开始';
+              errorMessage = '连接已断开，请重新连接后重试';
+            }
+          }
           unawaited(stopPlayback());
           // Reconnect unexpected drops immediately, except for the expected
           // BLE→Wi-Fi handoff; that reconnect starts after transfer cleanup.
@@ -583,6 +659,13 @@ class RecorderController extends ChangeNotifier {
           // Every new link is a new epoch: a sync action captured on the
           // previous link can never be satisfied by a late duplicate ACK.
           _connectionEpoch++;
+          // A link restored outside a connect attempt cannot consume a
+          // shortcut that was only scanning for its own target.
+          if (_recordingShortcutPending &&
+              _recordingShortcutConnectEpoch == null &&
+              _activeConnectAttemptEpoch == null) {
+            _finishRecordingShortcut();
+          }
           // A new link is also a transport-report boundary: a list requested on
           // the previous link (or before the reconnect) cannot name this
           // take's file/duration, and a cold arm/App-stop wait from that link
@@ -656,10 +739,12 @@ class RecorderController extends ChangeNotifier {
     _subs.add(_ble.packets.listen(_onPacket));
     _subs.add(
       _ble.logs.listen((m) {
+        // Diagnostics only: no widget reads `logs`, and notifying from a
+        // 50 Hz-adjacent log stream rebuilt the whole tree for nothing.
         logs = [m, ...logs].take(80).toList();
-        notifyListeners();
       }),
     );
+    _subs.add(_ble.adapterOn.listen(_onAdapterOn));
 
     // Controller commands (`0x18/82`, `1B/0E`, `1A/10`, `0x2E/01`, `1A/11`)
     // share [_writeWire]; the streaming services below share the same arbiter
@@ -673,6 +758,7 @@ class RecorderController extends ChangeNotifier {
           blePackets: _ble.packets,
           bleWrite: _writeStreaming,
           crypto: _crypto,
+          autoJoiner: const _PlatformWifiAutoJoiner(),
         );
     _realtime = RealtimeBleStream(
       packets: _ble.packets,
@@ -696,12 +782,7 @@ class RecorderController extends ChangeNotifier {
           writeGuarded: _writeStreamingGuarded,
           crypto: _crypto,
         );
-    _subs.add(
-      _wifi.progress.listen((p) {
-        exportProgress = p;
-        notifyListeners();
-      }),
-    );
+    _subs.add(_wifi.progress.listen(_onWifiProgress));
     _subs.add(_realtime.stateStream.listen(_onRealtimeState));
     // Live-transcription events come from the ASR service, not the BLE link;
     // a flood there can never starve the BLE event loop (坑 9).
@@ -772,8 +853,11 @@ class RecorderController extends ChangeNotifier {
     audioProfile = AudioProfile.parse(s.audioProfile);
     unawaited(_applyAudioProfile());
     autoDeleteDeviceRecordings = s.autoDeleteDeviceRecordings;
+    autoGenerateWav = s.autoGenerateWav;
     _silentStart = s.silentStart;
     _hideOnClose = s.hideOnClose;
+    _audioInputService.seedAutoRestoreDefaultInput(s.autoRestoreDefaultInput);
+    _wifi.autoJoinHotspot = s.autoJoinSoftAp;
     // 实时转写开关在自己的文件里（R1b 冻结 AppSettings 字段）；持久化为
     // 开时先探测已配置的 ASR 服务，未配置/不可达即回落关闭（fail-closed：
     // 服务问题绝不影响录音主流程）。
@@ -796,6 +880,7 @@ class RecorderController extends ChangeNotifier {
     // window only when silentStart is off; never hide here (that would flash).
     unawaited(_applyWindowPreferences(initial: true));
     if (connected) unawaited(_flushPendingDeviceDeletes());
+    unawaited(_refreshPendingWifiExport());
   }
 
   Future<void> _persistSettings({bool strict = false}) async {
@@ -805,15 +890,24 @@ class RecorderController extends ChangeNotifier {
     // has adopted the persisted value this gate is open, so the legacy
     // pending-delete write inside `_loadPersistedSettings` cannot self-wait.
     if (!_autoDeleteNoticeSeenLoaded) await _settingsLoaded;
-    await AppSettingsStore.save(
-      AppSettings(
-        autoRealtime: autoRealtime,
-        audioProfile: audioProfile.id,
-        autoDeleteDeviceRecordings: autoDeleteDeviceRecordings,
-        autoDeleteNoticeSeen: _autoDeleteNoticeSeen,
-        pendingDeviceDeletes: _pendingDeviceDeletes.keys.toList()..sort(),
-        silentStart: _silentStart,
-        hideOnClose: _hideOnClose,
+    final autoRealtimeValue = autoRealtime;
+    final audioProfileId = audioProfile.id;
+    final autoDeleteValue = autoDeleteDeviceRecordings;
+    final noticeSeen = _autoDeleteNoticeSeen;
+    final pendingDeletes = _pendingDeviceDeletes.keys.toList()..sort();
+    final silentStartValue = _silentStart;
+    final hideOnCloseValue = _hideOnClose;
+    final autoGenerateWavValue = autoGenerateWav;
+    await AppSettingsStore.update(
+      (current) => current.copyWith(
+        autoRealtime: autoRealtimeValue,
+        audioProfile: audioProfileId,
+        autoDeleteDeviceRecordings: autoDeleteValue,
+        autoDeleteNoticeSeen: noticeSeen,
+        pendingDeviceDeletes: pendingDeletes,
+        silentStart: silentStartValue,
+        hideOnClose: hideOnCloseValue,
+        autoGenerateWav: autoGenerateWavValue,
       ),
       strict: strict,
     );
@@ -875,6 +969,29 @@ class RecorderController extends ChangeNotifier {
       fileId: session.fileId,
       path: session.path,
     );
+  }
+
+  /// Whether [ref] may be the device take whose state is currently unknown.
+  ///
+  /// Scope the global [deviceTakeMayBeOpen] fail-closed state to the current
+  /// recording reference so unrelated history rows/details keep working:
+  /// session id wins, then path, then file id. With no current reference or
+  /// no comparable identity, return false (unrelated).
+  bool deviceTakeMayBeOpenFor(RecordingReference ref) {
+    if (!deviceTakeMayBeOpen) return false;
+    final current = currentRecordingReference;
+    if (current == null) return false;
+    if (ref.sessionId != null) {
+      return current.sessionId != null &&
+          ref.sessionId == current.sessionId;
+    }
+    if (ref.path != null && current.path != null) {
+      return ref.path == current.path;
+    }
+    if (ref.fileId != null && current.fileId != null) {
+      return ref.fileId == current.fileId;
+    }
+    return false;
   }
 
   String _recordingKey({int? fileId, String? path}) {
@@ -1081,8 +1198,10 @@ class RecorderController extends ChangeNotifier {
   /// menu bar "开始录音" row and `SOUNDCORE_AUTORECORD=1` are the only callers.
   ///
   /// Repeated invocations coalesce while a request is pending or sending. A
-  /// request is never retained beyond its reconnect attempt, preventing a
-  /// later unrelated auto-reconnect from unexpectedly starting a recording.
+  /// request belongs to one request generation, one connect attempt and its
+  /// target device, and is never retained beyond that attempt: a drop, an
+  /// explicit teardown, cancellation, timeout, failure or a newer attempt
+  /// clears it, so a later unrelated connection never starts a recording.
   Future<void> requestRecordingFromShortcut() async {
     shortcutNavigationRevision++;
     notifyListeners();
@@ -1100,23 +1219,49 @@ class RecorderController extends ChangeNotifier {
       _failRecordingShortcut('录音已暂停，请继续或结束当前录音');
       return;
     }
-    if (isWifiExportSession || isExporting) {
+    if (_wifiExportBlocksRecording) {
       _failRecordingShortcut('正在导出录音，暂时无法开始新的录音');
       return;
     }
 
     _recordingShortcutPending = true;
+    final requestEpoch = ++_recordingShortcutEpoch;
+    _recordingShortcutConnecting = false;
+    _recordingShortcutConnectEpoch = null;
+    _recordingShortcutConnectDeviceId = null;
+    _recordingShortcutConnectDeviceMac = null;
+    _recordingShortcutTargetId = null;
+    _recordingShortcutTargetMac = null;
+    _recordingShortcutTargetKnown = false;
+    _recordingShortcutTimer?.cancel();
+    _recordingShortcutTimer = null;
+    // Capture the target synchronously, before the first await: the persisted
+    // load may suspend and another device may be promoted into activeDevice
+    // meanwhile. lastKnownDevice is preferred, activeDevice is enough.
+    _captureRecordingShortcutTarget(lastKnownDevice ?? activeDevice);
     statusMessage = connected ? '正在开始快捷录音…' : '快捷录音：正在准备连接…';
     errorMessage = null;
     notifyListeners();
 
     await _persistedDeviceLoaded;
-    if (!_recordingShortcutPending) return;
+    if (!_isRecordingShortcutCurrent(requestEpoch)) return;
 
     if (recording) {
       _finishRecordingShortcut();
       statusMessage = '录音中';
       notifyListeners();
+      return;
+    }
+
+    // The persisted load may have been suspended while a connect claimed the
+    // still-unknown target. Resolve it now and drop the request if the saved
+    // recorder is not the device that attempt is connecting.
+    if (!_recordingShortcutTargetKnown) {
+      _captureRecordingShortcutTarget(lastKnownDevice ?? activeDevice);
+    }
+    if (_recordingShortcutConnectEpoch != null &&
+        !_shortcutTargetMatchesClaimedDevice()) {
+      _failRecordingShortcut('快捷录音目标已变更，请重新连接后重试');
       return;
     }
 
@@ -1135,9 +1280,31 @@ class RecorderController extends ChangeNotifier {
     }
 
     statusMessage = '快捷录音：正在连接 ${lastKnownDevice!.displayName}…';
-    _startRecordingShortcutScanTimeout();
+    _startRecordingShortcutScanTimeout(requestEpoch);
     if (phase == AppPhase.connecting || _ble.isConnecting) {
+      final activeAttemptEpoch = _activeConnectAttemptEpoch;
+      if (activeAttemptEpoch == null) {
+        // `connecting`/`isConnecting` without an owned connect attempt is a
+        // stale link (for example forceDisconnect's awaits, or a BLE connect
+        // still unwinding after that teardown invalidated it). Binding to
+        // `_connectAttemptEpoch` here would attach the request to an epoch no
+        // `connect()` finally can release, and cancelling the timeout while
+        // skipping the scan would leave it pending forever. Fail cleanly so a
+        // later press starts a fresh attempt.
+        _failRecordingShortcut('连接正在结束，请稍后重试');
+        return;
+      }
       _recordingShortcutConnecting = true;
+      if (_recordingShortcutConnectEpoch == null) {
+        _recordingShortcutConnectEpoch = activeAttemptEpoch;
+        _recordingShortcutConnectDeviceId = activeDevice?.id;
+        _recordingShortcutConnectDeviceMac = activeDevice?.macAddress;
+        if (_recordingShortcutTargetKnown &&
+            !_shortcutTargetMatchesClaimedDevice()) {
+          _failRecordingShortcut('快捷录音目标已变更，请重新连接后重试');
+          return;
+        }
+      }
       _recordingShortcutTimer?.cancel();
       _recordingShortcutTimer = null;
     }
@@ -1150,7 +1317,7 @@ class RecorderController extends ChangeNotifier {
       // reconnect ladder over instead of inheriting up to a 5 min wait.
       resetScanBackoff();
       await startScan();
-      if (_recordingShortcutPending &&
+      if (_isRecordingShortcutCurrent(requestEpoch) &&
           !connected &&
           phase == AppPhase.idle &&
           errorMessage != null) {
@@ -1159,17 +1326,142 @@ class RecorderController extends ChangeNotifier {
     }
   }
 
-  void _startRecordingShortcutScanTimeout() {
+  /// Record the target recorder identity captured for the pending shortcut
+  /// request. An unknown target (neither id nor MAC yet) stays unknown so a
+  /// concurrent connect may claim the request until persisted state resolves.
+  void _captureRecordingShortcutTarget(ScannedDevice? target) {
+    if (target == null) return;
+    final id = target.id.isEmpty ? null : target.id;
+    final mac = target.macAddress;
+    if (id == null && mac == null) return;
+    _recordingShortcutTargetId = id;
+    _recordingShortcutTargetMac = mac;
+    _recordingShortcutTargetKnown = true;
+  }
+
+  bool _deviceMatchesRecordingShortcutTarget(ScannedDevice d) {
+    if (!_recordingShortcutTargetKnown) return true;
+    final targetId = _recordingShortcutTargetId;
+    final targetMac = _recordingShortcutTargetMac;
+    if (targetId != null && d.id == targetId) return true;
+    if (targetMac != null &&
+        d.macAddress != null &&
+        d.macAddress == targetMac) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Whether a resolved target identity still matches the device the bound
+  /// connect attempt claimed. Missing claim identity cannot prove a mismatch.
+  bool _shortcutTargetMatchesClaimedDevice() {
+    if (!_recordingShortcutTargetKnown) return true;
+    final claimedId = _recordingShortcutConnectDeviceId;
+    final claimedMac = _recordingShortcutConnectDeviceMac;
+    if (claimedId == null && claimedMac == null) return true;
+    final targetId = _recordingShortcutTargetId;
+    final targetMac = _recordingShortcutTargetMac;
+    if (claimedId != null && targetId != null && claimedId == targetId) {
+      return true;
+    }
+    if (claimedMac != null && targetMac != null && claimedMac == targetMac) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Bind a pending shortcut request to the connect attempt that just started.
+  /// A request already owned by another attempt, or whose known target is a
+  /// different recorder, is discarded instead of riding along.
+  void _claimRecordingShortcutForConnect(
+    int attemptEpoch,
+    ScannedDevice device,
+  ) {
+    if (!_recordingShortcutPending) return;
+    final boundEpoch = _recordingShortcutConnectEpoch;
+    if (boundEpoch != null && boundEpoch != attemptEpoch) {
+      _finishRecordingShortcut();
+      return;
+    }
+    if (_recordingShortcutTargetKnown &&
+        !_deviceMatchesRecordingShortcutTarget(device)) {
+      _finishRecordingShortcut();
+      return;
+    }
+    _recordingShortcutConnecting = true;
+    _recordingShortcutConnectEpoch = attemptEpoch;
+    _recordingShortcutConnectDeviceId = device.id;
+    _recordingShortcutConnectDeviceMac = device.macAddress;
+    _recordingShortcutTimer?.cancel();
+    _recordingShortcutTimer = null;
+  }
+
+  /// Called when a connect attempt leaves its async chain. The attempt stops
+  /// owning the request; if it still owns the controller state and a dead link
+  /// ended the attempt, the pending shortcut fails once with disconnect copy.
+  void _releaseRecordingShortcutForConnect(int attemptEpoch) {
+    final stillActive = _activeConnectAttemptEpoch == attemptEpoch;
+    if (stillActive) _activeConnectAttemptEpoch = null;
+    final boundToAttempt =
+        _recordingShortcutPending &&
+        _recordingShortcutConnectEpoch == attemptEpoch;
+    if (boundToAttempt) {
+      _finishRecordingShortcut();
+    }
+    if (!stillActive ||
+        _disposed ||
+        _explicitDisconnect ||
+        attemptEpoch != _connectAttemptEpoch) {
+      return;
+    }
+    final deadLink = !connected || !_ble.isConnected;
+    if (deadLink) {
+      // A silent `isConnected` drop emits no connectionState event, so this
+      // release is the only place that can retire the dead link. Keeping
+      // `connected = true` makes offline paths (`_tryAutoConnectBoundDevice`,
+      // `_canRetryBoundConnection`, `canStartRecording`) treat it as live.
+      connected = false;
+      _acceptDeviceInfo = false;
+      if (phase == AppPhase.connecting ||
+          phase == AppPhase.ready ||
+          phase == AppPhase.busy) {
+        phase = AppPhase.idle;
+      }
+    } else if (phase == AppPhase.connecting) {
+      phase = AppPhase.idle;
+    }
+    if (!boundToAttempt) return;
+    statusMessage = '快捷录音未开始';
+    errorMessage = '连接已断开，请重新连接后重试';
+    notifyListeners();
+  }
+
+  bool _isRecordingShortcutCurrent(int epoch) =>
+      !_disposed &&
+      _recordingShortcutPending &&
+      epoch == _recordingShortcutEpoch;
+
+  void _startRecordingShortcutScanTimeout(int requestEpoch) {
     _recordingShortcutTimer?.cancel();
     _recordingShortcutTimer = Timer(recordingShortcutScanTimeout, () {
-      if (!_recordingShortcutPending || _recordingShortcutConnecting) return;
+      if (!_isRecordingShortcutCurrent(requestEpoch) ||
+          _recordingShortcutConnecting) {
+        return;
+      }
       _failRecordingShortcut('未在 30 秒内找到已绑定的录音豆，请靠近设备后重试');
     });
   }
 
   void _finishRecordingShortcut() {
+    _recordingShortcutEpoch++;
     _recordingShortcutPending = false;
     _recordingShortcutConnecting = false;
+    _recordingShortcutConnectEpoch = null;
+    _recordingShortcutConnectDeviceId = null;
+    _recordingShortcutConnectDeviceMac = null;
+    _recordingShortcutTargetId = null;
+    _recordingShortcutTargetMac = null;
+    _recordingShortcutTargetKnown = false;
     _recordingShortcutTimer?.cancel();
     _recordingShortcutTimer = null;
   }
@@ -1192,7 +1484,7 @@ class RecorderController extends ChangeNotifier {
       return true;
     }
     if (!connected || !_ble.isConnected) return null;
-    if (isWifiExportSession || isExporting) {
+    if (_wifiExportBlocksRecording) {
       _failRecordingShortcut('正在导出录音，暂时无法开始新的录音');
       return false;
     }
@@ -1207,7 +1499,7 @@ class RecorderController extends ChangeNotifier {
     _recordingShortcutStarting = true;
     try {
       final started = await _startRecordChecked();
-      if (!started) {
+      if (!started && !_disposed && !_explicitDisconnect) {
         statusMessage = '快捷录音未开始';
         notifyListeners();
       }
@@ -1224,8 +1516,7 @@ class RecorderController extends ChangeNotifier {
         _ble.isConnecting ||
         // The user disconnected on purpose. `forceDisconnect` stops the scan,
         // but a result batch already in flight on the stream still lands here;
-        // it must not reconnect (and, once the link is up, clear) that window
-        // (C7).
+        // it must not reconnect (and, once the link is up, clear) that window.
         _explicitDisconnect) {
       return;
     }
@@ -1323,43 +1614,154 @@ class RecorderController extends ChangeNotifier {
   @visibleForTesting
   Future<void> get devicePersistenceIdle => _devicePersist.idle;
 
+  /// Awaits the startup transcript load (unawaited by the constructor).
+  ///
+  /// Test-only: callers that seed/observe persisted transcripts must wait for
+  /// the merge before asserting, since [recordingView] is synchronous.
+  @visibleForTesting
+  Future<void> get transcriptsReady => _transcriptsLoaded;
+
+  /// Test-only entry to the single transcript write path.
+  ///
+  /// The strict branch is defensive (the WAV cleanup refuses before it can
+  /// run), so a direct entry is the only way to pin that a strict caller still
+  /// observes the refusal.
+  @visibleForTesting
+  Future<void> persistTranscriptsForTesting({bool strict = false}) =>
+      _persistTranscripts(strict: strict);
+
   Future<void> _loadPersistedTranscripts() async {
-    final result = await TranscriptStore.loadResult();
-    _transcriptsLoadFailed = !result.ok;
-    final saved = result.data;
-    // Merge so a transcript completed during startup is never overwritten.
-    for (final entry in saved.byPath.entries) {
-      transcriptsByPath.putIfAbsent(entry.key, () => entry.value);
-    }
-    for (final entry in saved.byFileId.entries) {
-      transcriptsByFileId.putIfAbsent(entry.key, () => entry.value);
-    }
-    for (final entry in saved.aliasesByPath.entries) {
-      speakerAliasesByPath.putIfAbsent(
-        entry.key,
-        () => Map<String, String>.from(entry.value),
-      );
-    }
-    for (final entry in saved.aliasesByFileId.entries) {
-      speakerAliasesByFileId.putIfAbsent(
-        entry.key,
-        () => Map<String, String>.from(entry.value),
-      );
-    }
-    for (final entry in saved.metadata.entries) {
-      _transcriptMetadata.putIfAbsent(entry.key, () => entry.value);
-    }
-    for (final entry in saved.translations.entries) {
-      final metadata = _transcriptMetadata[entry.key];
-      if (metadata?.revision == entry.value.sourceRevision) {
-        _recordingTranslations.putIfAbsent(entry.key, () => entry.value);
+    _transcriptsLoadPending = true;
+    try {
+      final result = await TranscriptStore.loadResult();
+      _transcriptsLoadFailed = !result.ok;
+      if (!result.ok) {
+        notifyListeners();
+        return;
       }
+      final saved = result.data;
+      String renamePath(String path) => _transcriptRenames[path] ?? path;
+      // Merge so a transcript completed during startup is never overwritten,
+      // while local deletions/renames from the load window stay authoritative.
+      for (final entry in saved.byPath.entries) {
+        final src = entry.key;
+        if (_transcriptDeletedPaths.contains(src)) continue;
+        final dest = renamePath(src);
+        if (_transcriptDeletedPaths.contains(dest)) continue;
+        if (dest != src) {
+          if (transcriptsByPath.containsKey(dest)) continue;
+          transcriptsByPath[dest] = entry.value;
+        } else {
+          transcriptsByPath.putIfAbsent(src, () => entry.value);
+        }
+      }
+      for (final entry in saved.byFileId.entries) {
+        if (_transcriptDeletedFileIds.contains(entry.key)) continue;
+        transcriptsByFileId.putIfAbsent(entry.key, () => entry.value);
+      }
+      void mergeAliasPath(String src, Map<String, String> aliasMap) {
+        if (_transcriptDeletedPaths.contains(src)) return;
+        final dest = renamePath(src);
+        if (_transcriptDeletedPaths.contains(dest)) return;
+        final blocked = <String>{
+          ...?_transcriptDeletedAliasSpeakersByPath[src],
+          ...?_transcriptDeletedAliasSpeakersByPath[dest],
+        };
+        final filtered = <String, String>{
+          for (final entry in aliasMap.entries)
+            if (!blocked.contains(entry.key) &&
+                entry.value.trim().isNotEmpty)
+              entry.key: entry.value,
+        };
+        if (filtered.isEmpty) return;
+        final existing = speakerAliasesByPath[dest];
+        if (existing == null) {
+          speakerAliasesByPath[dest] = filtered;
+        } else {
+          for (final entry in filtered.entries) {
+            existing.putIfAbsent(entry.key, () => entry.value);
+          }
+        }
+      }
+
+      for (final entry in saved.aliasesByPath.entries) {
+        mergeAliasPath(entry.key, entry.value);
+      }
+      for (final entry in saved.aliasesByFileId.entries) {
+        final id = entry.key;
+        if (_transcriptDeletedFileIds.contains(id)) continue;
+        final blocked =
+            _transcriptDeletedAliasSpeakersByFileId[id] ?? const <String>{};
+        final filtered = <String, String>{
+          for (final item in entry.value.entries)
+            if (!blocked.contains(item.key) &&
+                item.value.trim().isNotEmpty)
+              item.key: item.value,
+        };
+        if (filtered.isEmpty) continue;
+        final existing = speakerAliasesByFileId[id];
+        if (existing == null) {
+          speakerAliasesByFileId[id] = filtered;
+        } else {
+          for (final item in filtered.entries) {
+            existing.putIfAbsent(item.key, () => item.value);
+          }
+        }
+      }
+      String mapMetadataKey(String key) {
+        if (!key.startsWith('path:')) return key;
+        final old = key.substring(5);
+        final renamed = _transcriptRenames[old];
+        return renamed == null ? key : 'path:$renamed';
+      }
+
+      bool deletedMetadata(String key) =>
+          _transcriptDeletedMetadataKeys.contains(key) ||
+          (key.startsWith('path:') &&
+              _transcriptDeletedPaths.contains(key.substring(5)));
+      for (final entry in saved.metadata.entries) {
+        final src = entry.key;
+        if (deletedMetadata(src)) continue;
+        final dest = mapMetadataKey(src);
+        if (deletedMetadata(dest)) continue;
+        _transcriptMetadata.putIfAbsent(dest, () => entry.value);
+      }
+      bool deletedTranslation(String key) =>
+          _transcriptDeletedTranslationKeys.contains(key) ||
+          (key.startsWith('path:') &&
+              _transcriptDeletedPaths.contains(key.substring(5)));
+      for (final entry in saved.translations.entries) {
+        final src = entry.key;
+        if (deletedTranslation(src)) continue;
+        final dest = mapMetadataKey(src);
+        if (deletedTranslation(dest)) continue;
+        final metadata = _transcriptMetadata[dest];
+        if (metadata?.revision == entry.value.sourceRevision) {
+          _recordingTranslations.putIfAbsent(dest, () => entry.value);
+        }
+      }
+      notifyListeners();
+    } finally {
+      _transcriptsLoadPending = false;
+      _clearTranscriptLoadTombstones();
     }
-    notifyListeners();
   }
 
   Future<void> _persistTranscripts({bool strict = false}) async {
     await _transcriptsLoaded;
+    // The startup load merges the stored table into memory. When it could not
+    // read/adopt the file, the in-memory table never saw the stored bytes, and
+    // `TranscriptStore.save` replaces the file wholesale (`.tmp` + rename) — it
+    // never merges. Writing here would destroy a library this process never
+    // read, so fail closed for every caller: skip the write, keep the in-memory
+    // table usable for the current run, and let a strict caller observe the
+    // refusal. The stored file stays byte-identical.
+    if (_transcriptsLoadFailed) {
+      const reason = '转写库读取失败，已停止写盘';
+      logAppError(reason, StateError('transcripts.json unreadable'));
+      if (strict) throw StateError(reason);
+      return;
+    }
     await TranscriptStore.save(
       byPath: transcriptsByPath,
       byFileId: transcriptsByFileId,
@@ -1391,6 +1793,21 @@ class RecorderController extends ChangeNotifier {
 
   void _onRealtimeState(RealtimeStreamState s) {
     final previous = realtimeState;
+    // Narrow-signal hooks must see every transport edge, including the early
+    // returns below (take superseded / owner mismatch): the self-test and the
+    // live level are not owned by a session projection.
+    _selfTest.onRealtimeState(s);    if (s.active) {
+      _liveLevelTakeToken = s.takeToken;
+    } else if (previous.active) {
+      // Only this take's transport end clears the level; another take's final
+      // says nothing about the audio that was just shown.
+      final ended = s.takeToken;
+      if (ended == null ||
+          _liveLevelTakeToken == null ||
+          ended == _liveLevelTakeToken) {
+        _liveLevelMeter.reset();
+      }
+    }
     final stateChanged =
         s.active != previous.active ||
         s.fileId != previous.fileId ||
@@ -1419,8 +1836,14 @@ class RecorderController extends ChangeNotifier {
       _takeLiveEvidenceEpoch = _takeEpoch;
     }
     // A non-App status 2 is only a short-lived claim; new bytes, a stream edge,
-    // or a finalize proves the take moved on, so drop the pending claim.
-    if (s.bytesReceived != previous.bytesReceived ||
+    // or a finalize proves the take moved on, so drop the pending claim. A
+    // trailing delivery that only catches up to the synchronous arm-time
+    // baseline is pre-pause audio and must not cancel the claim.
+    final changedBytes = s.bytesReceived != previous.bytesReceived;
+    final catchUp =
+        s.bytesReceived > previous.bytesReceived &&
+        s.bytesReceived <= _pauseClaimBytes;
+    if ((changedBytes && !catchUp) ||
         s.active != previous.active ||
         s.finalizeReason != null) {
       _cancelPauseClaim();
@@ -1449,6 +1872,16 @@ class RecorderController extends ChangeNotifier {
             _takeIdentity.identityForToken(s.takeToken ?? -1) ??
             _takeIdentity.identityForFile(supersededId);
         _retireDeleteStateForReusedFile(supersededId);
+        final candidateNewToken = _appTake?.token ?? _takeToken;
+        _retireAsrOwnershipForReusedFile(
+          supersededId,
+          oldToken: supersededToken ?? oldTake?.token,
+          newToken:
+              candidateNewToken != null &&
+                  candidateNewToken != supersededToken
+              ? candidateNewToken
+              : null,
+        );
         unawaited(
           _retireLocalSidecarsForReusedFile(supersededId, oldTake: oldTake),
         );
@@ -1485,6 +1918,18 @@ class RecorderController extends ChangeNotifier {
             _takeIdentity.identityForToken(previous.takeToken ?? -1) ??
             _takeIdentity.identityForFile(reusedId);
         _retireDeleteStateForReusedFile(reusedId);
+        final candidateOldToken = previous.takeToken ?? oldTake?.token;
+        final newStreamToken = s.takeToken;
+        _retireAsrOwnershipForReusedFile(
+          reusedId,
+          oldToken:
+              candidateOldToken != null &&
+                  (newStreamToken == null ||
+                      candidateOldToken != newStreamToken)
+              ? candidateOldToken
+              : null,
+          newToken: newStreamToken,
+        );
         if (playingFileId == reusedId ||
             (playingPath != null &&
                 ExportCatalog.fileIdFromPath(playingPath!) == reusedId)) {
@@ -1497,7 +1942,7 @@ class RecorderController extends ChangeNotifier {
     }
     if (!s.active && s.finalizeReason != null) {
       if (s.finalizeReason == 'done') {
-        // The adopted device take (B2) finished. Only *its* done may end the
+        // The adopted device take finished. Only *its* done may end the
         // App-stop wait: the old App take's done arrives just as often and
         // clearing on it would put a following device status 1 back on the
         // no-op path the fallback then kills.
@@ -1563,9 +2008,10 @@ class RecorderController extends ChangeNotifier {
           // this take's duration.
           _takeBoundAtElapsed ??= _deleteClock.elapsed;
         }
+        final takeOwner = isAppTake ? TakeOwner.app : _ownerForToken(liveToken);
         _journalTake(
           token: liveToken,
-          owner: isAppTake ? TakeOwner.app : _ownerForToken(liveToken),
+          owner: takeOwner,
           phase: TakePhase.live,
           fileId: s.fileId,
           startedAt: isAppTake ? take.startedAt : known?.startedAt,
@@ -1574,6 +2020,9 @@ class RecorderController extends ChangeNotifier {
           fileIdWasPreExisting: isAppTake ? take.fileIdWasPreExisting : false,
           identityUnproven: s.identityUnproven,
         );
+        if (takeOwner == TakeOwner.app && s.fileId != null) {
+          _claimAsrFileOwner(s.fileId!, liveToken);
+        }
       }
     }
     if (s.fileId != null || s.path != null) {
@@ -1586,12 +2035,13 @@ class RecorderController extends ChangeNotifier {
           final key = _recordingKey(path: s.path);
           _finalizingRecordings.add(key);
           unawaited(
-            _convertExportToWav(s.path!, takeToken: s.takeToken).whenComplete(
-              () {
-                _finalizingRecordings.remove(key);
-                notifyListeners();
-              },
-            ),
+            _autoConvertExportToWav(
+              s.path!,
+              takeToken: s.takeToken,
+            ).whenComplete(() {
+              _finalizingRecordings.remove(key);
+              notifyListeners();
+            }),
           );
         }
         notifyListeners();
@@ -1601,9 +2051,28 @@ class RecorderController extends ChangeNotifier {
     final wasActive = realtimeState.active;
     final transportEnded = wasActive && !s.active;
     realtimeState = s;
+    if (s.active && s.path != null && s.bytesReceived > 0) {
+      final livePath = s.path!;
+      if (_liveStoragePath != livePath) {
+        _liveStoragePath = livePath;
+        _liveStorageLength = null;
+      }
+    } else if (transportEnded) {
+      _liveStoragePath = null;
+      _liveStorageLength = null;
+    }
     _bindCurrentRecording(fileId: s.fileId, path: s.path);
     if (s.path != null && s.bytesReceived > 0) {
-      _registerExportedPaths([s.path!]);
+      final path = s.path!;
+      if (_registeredLivePath != path) {
+        _registeredLivePath = path;
+        _registerExportedPaths([path]);
+      } else {
+        // Keep the leading + trailing refresh scheduling of every slice: the
+        // recount throttle lives in `_scheduleLocalStorageRefresh`, not in the
+        // catalog rebuild.
+        _scheduleLocalStorageRefresh();
+      }
     }
     if (transportEnded) {
       // `finalizing` means exactly one thing: status 0 arrived while this live
@@ -1640,12 +2109,13 @@ class RecorderController extends ChangeNotifier {
       final finishedKey = _recordingKey(path: finishedPath);
       _finalizingRecordings.add(finishedKey);
       unawaited(
-        _convertExportToWav(finishedPath, takeToken: s.takeToken).whenComplete(
-          () {
-            _finalizingRecordings.remove(finishedKey);
-            notifyListeners();
-          },
-        ),
+        _autoConvertExportToWav(
+          finishedPath,
+          takeToken: s.takeToken,
+        ).whenComplete(() {
+          _finalizingRecordings.remove(finishedKey);
+          notifyListeners();
+        }),
       );
       statusMessage =
           '实时录音已保存 ${s.path!.split('/').last}（${(s.bytesReceived / 1024).toStringAsFixed(1)} KB）';
@@ -1729,6 +2199,81 @@ class RecorderController extends ChangeNotifier {
   final Map<int, int> _asrFinalTokenByFileId = {};
   static const int _asrFinalTokenMaxEntries = 64;
 
+  /// fileId → newest positive App token proven to own its current bytes.
+  ///
+  /// Supplements the journal: the stream/1A06 binding records the owner as
+  /// soon as a take binds a file, so an earlier take's delayed final cannot
+  /// overwrite a reused file even when the journal writes lag behind.
+  final Map<int, int> _asrFileOwnerTokenByFileId = {};
+
+  /// fileId → highest token retired when the id was reused for a new take.
+  ///
+  /// Any final token at or below the floor belongs to the old bytes and is
+  /// rejected; a later App take has a strictly larger monotonic token.
+  final Map<int, int> _asrFileReuseFloorByFileId = {};
+
+  void _claimAsrFileOwner(int fileId, int token) {
+    if (fileId <= 0 || token <= 0) return;
+    final floor = _asrFileReuseFloorByFileId[fileId];
+    if (floor != null && token <= floor) return;
+    final existing = _asrFileOwnerTokenByFileId[fileId];
+    if (existing != null && token <= existing) return;
+    _asrFileOwnerTokenByFileId[fileId] = token;
+    while (_asrFileOwnerTokenByFileId.length > _asrFinalTokenMaxEntries) {
+      _asrFileOwnerTokenByFileId.remove(_asrFileOwnerTokenByFileId.keys.first);
+    }
+  }
+
+  /// Retires the per-file ASR ownership when [fileId] now names new bytes.
+  ///
+  /// The old take's final (at or below the recorded floor) must be rejected,
+  /// while a new positive App token may claim the reused file again.
+  void _retireAsrOwnershipForReusedFile(
+    int fileId, {
+    int? oldToken,
+    int? newToken,
+  }) {
+    final retainedToken = (newToken != null && newToken > 0) ? newToken : null;
+    var prior = 0;
+    void consider(int? token) {
+      if (token != null &&
+          token > 0 &&
+          token != retainedToken &&
+          token > prior) {
+        prior = token;
+      }
+    }
+
+    consider(oldToken);
+    consider(_asrFileOwnerTokenByFileId[fileId]);
+    consider(_asrFinalTokenByFileId[fileId]);
+    if (prior > 0) {
+      final existing = _asrFileReuseFloorByFileId[fileId] ?? 0;
+      if (prior > existing) _asrFileReuseFloorByFileId[fileId] = prior;
+      while (_asrFileReuseFloorByFileId.length > _asrFinalTokenMaxEntries) {
+        _asrFileReuseFloorByFileId.remove(
+          _asrFileReuseFloorByFileId.keys.first,
+        );
+      }
+    }
+    if (_asrFileOwnerTokenByFileId[fileId] != retainedToken) {
+      _asrFileOwnerTokenByFileId.remove(fileId);
+    }
+    if (_asrFinalTokenByFileId[fileId] != retainedToken) {
+      _asrFinalTokenByFileId.remove(fileId);
+    }
+    if (retainedToken != null) {
+      _claimAsrFileOwner(fileId, retainedToken);
+    }
+  }
+
+  /// Read-only view of the App-take provenance map.
+  ///
+  /// Local transcription never writes here (no token to prove); tests use this
+  /// to assert exactly that.
+  @visibleForTesting
+  int? asrFinalTokenFor(int fileId) => _asrFinalTokenByFileId[fileId];
+
   /// Live partial / final 的通知复用既有 150 ms leading+trailing 节流；
   /// [immediate] 用于 token 边沿与 final 边沿（立即通知并顶掉尾随定时器）。
   void _notifyLivePartialUpdate({required bool immediate}) {
@@ -1780,12 +2325,12 @@ class RecorderController extends ChangeNotifier {
       _notifyLivePartialUpdate(immediate: tokenEdge);
       return;
     }
-    if (event.isFinal) _handleAsrFinal(event, expectedToken: expectedToken);
+    if (event.isFinal) _handleAsrFinal(event);
   }
 
   /// final 落库：A1 门禁只读消费 take identity（不写 journal、不触删除
   /// 策略），byPath+byFileId 双 key，经 [_persistTranscripts] 单入口写盘。
-  void _handleAsrFinal(AsrEvent event, {required int? expectedToken}) {
+  void _handleAsrFinal(AsrEvent event) {
     // 门禁：只有身份台账里登记过的 App take 才允许落库（含精修完成晚于
     // 下一个 take 开始的旧 token——台账里仍有身份即放行；identityUnproven
     // 的 take 同样过这道门，只是身份本身没有删除所有权）。
@@ -1814,19 +2359,39 @@ class RecorderController extends ChangeNotifier {
       );
       return;
     }
-    // 当前 take 正在写的 file：expectedToken 非空时，token 不匹配的 final
-    // 只能来自迟到的旧 take。若它指向同一个 fileId，落库会覆盖/拼接本段
-    // 转写（坑 34）——立即丢弃。旧 take 自己的其它 file 仍允许补全
-    // （精修可能慢于新 take 开始）。
-    final currentFileId =
-        _appTake?.fileId ?? realtimeState.fileId ?? _currentRecording?.fileId;
-    if (expectedToken != null &&
-        event.takeToken != expectedToken &&
-        currentFileId != null &&
-        fileId == currentFileId) {
+    // 归属按「fileId 当前由哪个 App take 写入」判定，绝不回退到滞后的全局
+    // realtimeState/_currentRecording：新 take 尚未绑定文件时旧 take 的合法
+    // final 必须落自己的文件；同一个 fileId 被新 take 复用后，旧 token 的
+    // 迟到 final 不得覆盖新转写（跨 take 隔离）。
+    final reuseFloor = _asrFileReuseFloorByFileId[fileId];
+    if (reuseFloor != null && event.takeToken <= reuseFloor) {
       stderr.writeln(
-        '[Asr] final token=${event.takeToken} dropped: stale take for '
-        'current file $fileId (expected token $expectedToken)',
+        '[Asr] final token=${event.takeToken} dropped: file $fileId was '
+        'reused (floor $reuseFloor)',
+      );
+      return;
+    }
+    var ownerToken = 0;
+    void considerOwner(int? token) {
+      if (token != null && token > ownerToken) ownerToken = token;
+    }
+
+    considerOwner(_asrFileOwnerTokenByFileId[fileId]);
+    considerOwner(_asrFinalTokenByFileId[fileId]);
+    final stored = _takeIdentity.identityForFile(fileId);
+    if (stored != null && stored.owner == TakeOwner.app) {
+      considerOwner(stored.token);
+    }
+    final currentTake = _appTake;
+    if (currentTake != null &&
+        (currentTake.fileId == fileId ||
+            currentTake.announcedFileId == fileId)) {
+      considerOwner(currentTake.token);
+    }
+    if (ownerToken > 0 && event.takeToken < ownerToken) {
+      stderr.writeln(
+        '[Asr] final token=${event.takeToken} dropped: file $fileId belongs '
+        'to newer take $ownerToken',
       );
       return;
     }
@@ -1840,12 +2405,182 @@ class RecorderController extends ChangeNotifier {
     while (_asrFinalTokenByFileId.length > _asrFinalTokenMaxEntries) {
       _asrFinalTokenByFileId.remove(_asrFinalTokenByFileId.keys.first);
     }
+    _claimAsrFileOwner(fileId, event.takeToken);
     stderr.writeln(
       '[Asr] final stored file=$fileId path=${path == null ? "-" : "yes"} '
       'len=${text.length} token=${event.takeToken}',
     );
     unawaited(_persistTranscripts());
     _notifyLivePartialUpdate(immediate: true);
+  }
+
+  // ── 本地文件转写（用户显式触发；与实时 take / PcmTap 完全隔离） ──
+
+  /// 对一条已落盘的本地录音做一次事后转写（失败/取消不覆盖旧稿）。
+  ///
+  /// 守卫按序 fail-closed：退出中 → 已有任务 → 全局本地变更门 → 加密态 →
+  /// 编号 → 目标 take 未结束 → 转写库读取失败。守卫通过后**先占位再
+  /// await** [AsrService.openLocalTranscription]（Key 读取是异步的，否则
+  /// 两次点击会同时通过 `value == null` 的并发守卫），不可用/取消/
+  /// 异常统一在 `finally` 释放并补一次结束通知。
+  Future<LocalTranscriptionOutcome> transcribeLocalExport(String path) async {
+    if (_disposed) return const LocalTranscriptionOutcome.failed('应用正在退出');
+    if (localTranscription.value != null) {
+      return const LocalTranscriptionOutcome.failed('已有转写任务在进行');
+    }
+    final mutationBlocked = _localMutationBlockedReason;
+    if (mutationBlocked != null) {
+      return LocalTranscriptionOutcome.failed(mutationBlocked);
+    }
+    if (ExportCatalog.isEncryptedRawPath(path)) {
+      return const LocalTranscriptionOutcome.failed('加密未解密，无法转写');
+    }
+    final fileId = ExportCatalog.fileIdFromPath(path);
+    if (fileId == null) {
+      return const LocalTranscriptionOutcome.failed('无法识别录音编号');
+    }
+    try {
+      _requireFinishedRecording(path);
+    } on StateError catch (error) {
+      return LocalTranscriptionOutcome.failed(error.message);
+    }
+    if (_transcriptsLoadFailed) {
+      return const LocalTranscriptionOutcome.failed('无法读取本地转写，请重启应用后重试');
+    }
+    _localTranscription.value = LocalTranscriptionProgress(
+      fileId: fileId,
+      path: path,
+      starting: true,
+    );
+    notifyListeners(); // 开始边沿：本任务唯一一次
+    String? localSecret;
+    try {
+      // The constructor starts `_loadPersistedTranscripts()` unawaited, so at
+      // this point `_transcriptsLoadFailed` may still be the default `false`
+      // while the stored table has not been read (a large transcripts.json
+      // makes that window real; see the same join in `executeWavCleanup`).
+      // Join the load before uploading, then re-check: if it failed, the merge
+      // never happened and `_persistTranscripts` would write a table that
+      // never saw the stored bytes (and would also miss the `file:<id>`
+      // metadata needed for the revision bump). The job is claimed before
+      // this await on purpose — joining the load before the claim would
+      // reopen the double-start race.
+      await _transcriptsLoaded;
+      if (_disposed || (_localTranscription.value?.cancelling ?? false)) {
+        return const LocalTranscriptionOutcome(
+          status: LocalTranscriptionStatus.cancelled,
+          message: '已取消转写',
+        );
+      }
+      if (_transcriptsLoadFailed) {
+        return const LocalTranscriptionOutcome.failed('无法读取本地转写，请重启应用后重试');
+      }
+      final open = await _asr.openLocalTranscription();
+      if (_disposed || (_localTranscription.value?.cancelling ?? false)) {
+        return const LocalTranscriptionOutcome(
+          status: LocalTranscriptionStatus.cancelled,
+          message: '已取消转写',
+        );
+      }
+      if (!open.isReady) {
+        return LocalTranscriptionOutcome.failed(
+          open.unavailableReason ?? '未配置 ASR 服务地址',
+        );
+      }
+      final client = open.client!;
+      localSecret = client.bearer;
+      final text = await const LocalTranscriptionService().transcribe(
+        path: path,
+        settings: client.settings,
+        upload: client.upload,
+        onProgress: (uploaded, fraction) {
+          // 晚到的进度绝不能写已 dispose 的 notifier。
+          if (_disposed) return;
+          final job = _localTranscription.value;
+          if (job == null || job.path != path) return;
+          _localTranscription.value = job.copyWith(
+            uploadedChunks: uploaded,
+            fraction: fraction,
+            starting: false,
+          );
+        },
+        isCancelled: () =>
+            _disposed || (_localTranscription.value?.cancelling ?? false),
+      );
+      final trimmed = text.trim();
+      if (trimmed.isEmpty) {
+        return const LocalTranscriptionOutcome.failed('未识别到文字');
+      }
+      return await _applyLocalTranscript(
+        fileId: fileId,
+        path: path,
+        text: trimmed,
+      );
+    } on LocalTranscriptionCancelled {
+      return const LocalTranscriptionOutcome(
+        status: LocalTranscriptionStatus.cancelled,
+        message: '已取消转写',
+      );
+    } on LocalTranscriptionFailure catch (error) {
+      return LocalTranscriptionOutcome.failed(
+        redactAsrSecretText(error.message, secret: localSecret),
+      );
+    } on AsrTransportException catch (error) {
+      return LocalTranscriptionOutcome.failed(
+        redactAsrSecretText(error.message, secret: localSecret),
+      );
+    } catch (error) {
+      final safe = redactAsrSecretText('$error', secret: localSecret);
+      stderr.writeln('[Asr] local transcription failed: $safe');
+      return LocalTranscriptionOutcome.failed('转写失败：$safe');
+    } finally {
+      if (!_disposed) {
+        _localTranscription.value = null;
+        notifyListeners(); // 结束边沿：成功/取消/失败/异常共用
+      }
+    }
+  }
+
+  /// 请求取消当前本地转写；只翻窄信号（UI 由 ValueListenableBuilder 刷新），
+  /// 实际停止发生在下一个分块边界。
+  void cancelLocalTranscription() {
+    if (_disposed) return;
+    final job = _localTranscription.value;
+    if (job == null || job.cancelling) return;
+    _localTranscription.value = job.copyWith(cancelling: true);
+  }
+
+  /// 双 key 落库（与 [_handleAsrFinal] 同形态）；只在已有 `file:<id>`
+  /// metadata 时 revision+1，让旧译文因 sourceRevision 不匹配不再显示
+  /// （译文数据保留）。不写也不删 `_asrFinalTokenByFileId`——provenance 只
+  /// 属于 App take。持久化失败保留内存文本并返回 doneUnpersisted。
+  Future<LocalTranscriptionOutcome> _applyLocalTranscript({
+    required int fileId,
+    required String path,
+    required String text,
+  }) async {
+    transcriptsByFileId[fileId] = text;
+    transcriptsByPath[path] = text;
+    final key = _recordingKey(fileId: fileId, path: path);
+    final metadata = _transcriptMetadata[key];
+    if (metadata != null) {
+      _transcriptMetadata[key] = TranscriptMetadata(
+        provider: metadata.provider,
+        sourceLanguage: metadata.sourceLanguage,
+        revision: metadata.revision + 1,
+      );
+    }
+    try {
+      await _persistTranscripts(strict: true);
+      return LocalTranscriptionOutcome.done(text);
+    } catch (error) {
+      stderr.writeln('[Asr] local transcript persist failed: $error');
+      return LocalTranscriptionOutcome(
+        status: LocalTranscriptionStatus.doneUnpersisted,
+        message: '已转写但无法写入本地转写库，重启后可能丢失',
+        text: text,
+      );
+    }
   }
 
   /// ASR 服务会话丢失（未按 stop 关停）= session-lost 信号：清实时 partial、
@@ -1858,58 +2593,101 @@ class RecorderController extends ChangeNotifier {
     }
   }
 
+  Future<void> _asrOpTail = Future<void>.value();
+
+  /// Serializes ASR configuration actions (toggle, save, startup restore) so a
+  /// toggle pressed while a save is in flight runs strictly after it and the
+  /// final runtime state matches the last user intent.
+  Future<T> _enqueueAsrOp<T>(Future<T> Function() op) {
+    final previous = _asrOpTail;
+    final done = Completer<void>();
+    _asrOpTail = done.future;
+    return () async {
+      await previous;
+      try {
+        return await op();
+      } finally {
+        if (!done.isCompleted) done.complete();
+      }
+    }();
+  }
+
   /// 设置页开关（默认关）。开启前必须探测通过（fail-closed：未配置/不可达时
   /// 开关保持关闭并给出原因）；关闭时停止客户端并清掉实时展示。
-  Future<void> setAsrEnabled(bool value) async {
-    if (asrEnabled == value) return;
-    try {
-      if (value) {
+  Future<void> setAsrEnabled(bool value) {
+    return _enqueueAsrOp(() async {
+      final previous = asrEnabled;
+      if (previous == value) return;
+      try {
+        if (value) {
+          final availability = await _asr.probe();
+          if (!availability.available) {
+            notifyListeners();
+            return;
+          }
+          await _asr.setEnabled(true);
+          if (_asr.lastEnabledSaveFailed) {
+            notifyListeners();
+            return;
+          }
+          asrEnabled = true;
+          _asr.start();
+        } else {
+          await _asr.setEnabled(false);
+          if (_asr.lastEnabledSaveFailed) {
+            notifyListeners();
+            return;
+          }
+          asrEnabled = false;
+          _clearLivePartial(immediate: true);
+          await _asr.stop();
+        }
+        notifyListeners();
+      } catch (error) {
+        // probe/start/stop 的异常绝不能冒到设置页：回滚并记录。服务侧
+        // 自己的兜底会把 health 落到 failed，开关随后置灰。
+        asrEnabled = previous;
+        if (!previous) _clearLivePartial(immediate: true);
+        stderr.writeln(
+          '[Asr] toggle $value failed: ${redactAsrSecretText('$error')}',
+        );
+        notifyListeners();
+      }
+    });
+  }
+
+  /// 启动时读取持久化开关并把「开」落为真实服务：探测失败即回落关闭
+  /// （内存态），文件里的 true 保留，下次启动再探测。
+  Future<void> _loadAsrEnabled() {
+    return _enqueueAsrOp(() async {
+      // Local-only load: validates the URL and publishes unavailable/stopped so
+      // the settings switch can render without a network probe or process spawn.
+      try {
+        final settings = await _asr.loadSettings();
+        // The startup notify (when `_preferencesReady` flips) can land before
+        // this local load finishes; without a notify here the offline
+        // transcription entry would never appear until the next state change.
+        if (!settings.enabled) {
+          notifyListeners();
+          return;
+        }
         final availability = await _asr.probe();
         if (!availability.available) {
+          asrEnabled = false;
           notifyListeners();
           return;
         }
         asrEnabled = true;
         _asr.start();
-      } else {
-        asrEnabled = false;
-        _clearLivePartial(immediate: true);
-        await _asr.stop();
-      }
-      notifyListeners();
-      unawaited(_asr.setEnabled(value));
-    } catch (error) {
-      // probe/start/stop 的异常绝不能冒到设置页：回落关闭并记录。服务侧
-      // 自己的兜底会把 health 落到 failed，开关随后置灰。
-      asrEnabled = false;
-      _clearLivePartial(immediate: true);
-      stderr.writeln('[Asr] toggle $value failed: $error');
-      notifyListeners();
-    }
-  }
-
-  /// 启动时读取持久化开关并把「开」落为真实服务：探测失败即回落关闭
-  /// （内存态），文件里的 true 保留，下次启动再探测。
-  Future<void> _loadAsrEnabled() async {
-    // Local-only load: validates the URL and publishes unavailable/stopped so
-    // the settings switch can render without a network probe or process spawn.
-    try {
-      final settings = await _asr.loadSettings();
-      if (!settings.enabled) return;
-      final availability = await _asr.probe();
-      if (!availability.available) {
-        asrEnabled = false;
         notifyListeners();
-        return;
+      } catch (error) {
+        asrEnabled = false;
+        stderr.writeln(
+          '[Asr] startup restore failed: ${redactAsrSecretText('$error')}',
+        );
+        notifyListeners();
       }
-      asrEnabled = true;
-      _asr.start();
-      notifyListeners();
-    } catch (error) {
-      asrEnabled = false;
-      stderr.writeln('[Asr] startup restore failed: $error');
-      notifyListeners();
-    }
+    });
   }
 
   /// 供设置页加载/重载服务配置（只读本地配置，不联网）。
@@ -1921,20 +2699,22 @@ class RecorderController extends ChangeNotifier {
     AsrSettings settings, {
     String? apiKey,
     bool clearKey = false,
-  }) async {
-    final result = await _asr.applySettings(
-      settings,
-      apiKey: apiKey,
-      clearKey: clearKey,
-    );
-    if (result.ok &&
-        asrEnabled &&
-        (!result.settings.enabled || !result.settings.hasBaseUrl)) {
-      asrEnabled = false;
-      _clearLivePartial(immediate: true);
-    }
-    notifyListeners();
-    return result;
+  }) {
+    return _enqueueAsrOp(() async {
+      final result = await _asr.applySettings(
+        settings.copyWith(enabled: asrEnabled),
+        apiKey: apiKey,
+        clearKey: clearKey,
+      );
+      if (result.ok &&
+          asrEnabled &&
+          (!result.settings.enabled || !result.settings.hasBaseUrl)) {
+        asrEnabled = false;
+        _clearLivePartial(immediate: true);
+      }
+      notifyListeners();
+      return result;
+    });
   }
 
   /// 供设置页显式触发一次服务探测（只探测，不拉起任何进程；fail-closed）。
@@ -1942,6 +2722,22 @@ class RecorderController extends ChangeNotifier {
     await _asr.probe();
     notifyListeners();
   }
+
+  /// 供设置页「发送测试音频」实测：按表单现值上传一次 1.5 s 合成音。
+  /// 不写配置、不探测、不改 health、不建 take，也不通知 UI（结果由调用方持有）。
+  Future<AsrTranscriptionTestResult> testAsrTranscription({
+    required String baseUrl,
+    required String model,
+    required String language,
+    required int timeoutMs,
+    String? apiKey,
+  }) => _asr.testTranscription(
+    baseUrl: baseUrl,
+    model: model,
+    language: language,
+    timeoutMs: timeoutMs,
+    apiKey: apiKey,
+  );
 
   /// App take 开始（`0x18/82 01` 成功）即开服务会话；发送失败只记日志。
   void _notifyAsrTakeStart(int takeToken) {
@@ -2014,6 +2810,7 @@ class RecorderController extends ChangeNotifier {
     take.fileId = fileId;
     take.fileIdWasPreExisting = take.preExistingAnnouncedIds.contains(fileId);
     _takeBoundAtElapsed ??= _deleteClock.elapsed;
+    _claimAsrFileOwner(fileId, take.token);
     stderr.writeln('[MicMode] App take bound to live file $fileId');
     // fileId 在这里钉住后补发给 AsrService（仅本地标注；协议无中途 bind），
     // final 才能按 file 落库。
@@ -2048,6 +2845,7 @@ class RecorderController extends ChangeNotifier {
       return;
     }
     take.announcedFileId ??= fileId;
+    _claimAsrFileOwner(fileId, take.token);
     // The post-start `1A06` is the device's own statement that this is the
     // take's file; an inventory requested before it belongs to the previous
     // take's transport and must not supply this take's duration.
@@ -2157,6 +2955,9 @@ class RecorderController extends ChangeNotifier {
       _takeToken = null;
       _clearAttemptBackgroundSink();
     }
+    if (clearToken && _pausedAppTakeMemo?.token == take.token) {
+      _pausedAppTakeMemo = null;
+    }
     _journalTake(
       token: take.token,
       owner: TakeOwner.app,
@@ -2178,6 +2979,8 @@ class RecorderController extends ChangeNotifier {
     bool clearToken = true,
   }) {
     final take = _appTake;
+    _pausedAppTakeMemo = null;
+    _clearAppDeviceTakeOpenForCurrentDevice();
     if (take == null) return;
     _dropAppTake(
       reason: reason,
@@ -2285,8 +3088,8 @@ class RecorderController extends ChangeNotifier {
       fileId: fileId,
       startedAt: startedAt,
     );
-    // This is the B2 fix: the previous take's pause claim, live-evidence
-    // latch, App pause epoch and 2 s stop fallback all end here.
+    // The previous take's pause claim, live-evidence latch, App pause
+    // epoch and 2 s stop fallback all end here.
     _resetTakeScopedLatches();
     // `_resetTakeScopedLatches` clears the App-stop wait; the idempotency
     // latch is re-established for the take that now owns the device.
@@ -2496,7 +3299,7 @@ class RecorderController extends ChangeNotifier {
   Set<int> _coldPreStartSnapshot({Iterable<int?> extra = const <int?>[]}) {
     // Ids carried from a take that finalized without ever reaching this mint:
     // the per-token ledger below may already be scoped to a token that is
-    // gone, so the carry is the only durable copy (B1).
+    // gone, so the carry is the only durable copy.
     final ids = <int>{..._lastStoppedPreStartIds};
     final token = _takeToken;
     if (token != null && _coldTakePreStartToken == token) {
@@ -2645,8 +3448,8 @@ class RecorderController extends ChangeNotifier {
     if (run.requestedToken != _takeToken) return false;
 
     // Only a sink owned by *this* take may fast-path a page: a sink left
-    // active by a replaced take must fall through to the pre-start/arm gates
-    // (B1).
+    // active by a replaced take must fall through to the pre-start/arm
+    // gates.
     final liveFileId =
         _liveSinkOwnedByCurrentTake ? realtimeState.fileId : null;
     final curr = list.currentTransportTimestamp;
@@ -2850,7 +3653,7 @@ class RecorderController extends ChangeNotifier {
   /// stays active until it settles. The live fast paths in
   /// [_fileListRunMayKick]/[_coldTakePageMayKick] must fall through to the
   /// pre-start/token gates for such a sink, otherwise a late page naming the
-  /// old file would kick/quarantine it and consume the new take's arm (B1).
+  /// old file would kick/quarantine it and consume the new take's arm.
   ///
   /// Stricter than [_realtimeStateBelongsToCurrentTake] on purpose: a sink
   /// with no token is not live-truth evidence, because that helper's
@@ -2957,6 +3760,8 @@ class RecorderController extends ChangeNotifier {
     // 1A0A for the bound App take is definitive proof that the take is over:
     // it also clears a drop-era "may still be open" flag.
     _appTakeStarted = false;
+    _clearAppDeviceTakeOpenForCurrentDevice();
+    _pausedAppTakeMemo = null;
     _clearDeviceTakeMayBeOpenForCurrentDevice();
     // Persist the terminal identity *before* the candidate exists: the delete
     // gate requires `/finalized + exactPath + token` to agree with the
@@ -3036,6 +3841,15 @@ class RecorderController extends ChangeNotifier {
     final pauseFinal =
         s.finalizeReason == 'recording_stopped' ||
         s.finalizeReason == 'recording_paused';
+    if (pauseFinal) {
+      if (take.fileId == null && id != null && id > 0) take.fileId = id;
+      if (take.announcedFileId == null && take.fileId != null) {
+        take.announcedFileId = take.fileId;
+      }
+      _pausedAppTakeMemo = take;
+    } else {
+      _pausedAppTakeMemo = null;
+    }
     _dropAppTake(
       reason: 'take ended without 1A0A (${s.finalizeReason})',
       phase: pauseFinal ? TakePhase.paused : TakePhase.superseded,
@@ -3074,6 +3888,7 @@ class RecorderController extends ChangeNotifier {
       return;
     }
     final deviceId = _currentDeviceId;
+    final finalizedAt = _deleteClock.elapsed;
     var opusExists = false;
     var opusLength = -1;
     try {
@@ -3109,6 +3924,10 @@ class RecorderController extends ChangeNotifier {
         reason: _keptReasonForFacts(facts),
         localCopyConfirmed: _factsLocalCopyConfirmed(facts),
         deviceId: deviceId,
+        facts: facts,
+        finalizedAtElapsed: finalizedAt,
+        takeToken: appTake.token,
+        exactPath: opusPath,
       );
       return;
     }
@@ -3124,7 +3943,7 @@ class RecorderController extends ChangeNotifier {
       integritySuspect: integritySuspect,
       identityUnproven: appTake.identityUnproven || identityUnproven,
       fileIdWasPreExisting: appTake.fileIdWasPreExisting,
-      finalizedAtElapsed: _deleteClock.elapsed,
+      finalizedAtElapsed: finalizedAt,
     );
     final existing = _pendingDeviceDeletes.putIfAbsent(fileId, () => candidate);
     if (identical(existing, candidate)) _deviceDeleteRetryAttempts = 0;
@@ -3134,6 +3953,10 @@ class RecorderController extends ChangeNotifier {
       reason: _pendingReasonForFacts(facts),
       localCopyConfirmed: _factsLocalCopyConfirmed(facts),
       deviceId: deviceId,
+      facts: facts,
+      finalizedAtElapsed: candidate.finalizedAtElapsed,
+      takeToken: candidate.takeToken,
+      exactPath: candidate.exactPath,
     );
     unawaited(_persistSettings());
     // `realtimeState` is assigned after this callback, so leave a settle beat
@@ -3232,6 +4055,49 @@ class RecorderController extends ChangeNotifier {
   /// Display-only: callers must already have made the decision. [deviceId]
   /// defaults to the current recorder so a late write for a device being left
   /// behind cannot attach its status to the next device.
+  bool _sameDeviceDeleteFacts(DeviceDeleteFacts a, DeviceDeleteFacts b) =>
+      a.autoDeleteEnabled == b.autoDeleteEnabled &&
+      a.hasAppTake == b.hasAppTake &&
+      a.appStopRequested == b.appStopRequested &&
+      a.takePaused == b.takePaused &&
+      a.takeInterrupted == b.takeInterrupted &&
+      a.takeFileId == b.takeFileId &&
+      a.finalFileId == b.finalFileId &&
+      a.bytesReceived == b.bytesReceived &&
+      a.sequenceGaps == b.sequenceGaps &&
+      a.resumedSession == b.resumedSession &&
+      a.integritySuspect == b.integritySuspect &&
+      a.opusExists == b.opusExists &&
+      a.opusLength == b.opusLength &&
+      a.devicePayloadBytes == b.devicePayloadBytes &&
+      a.currentlyRecording == b.currentlyRecording &&
+      a.realtimeActive == b.realtimeActive &&
+      a.fileIdWasPreExisting == b.fileIdWasPreExisting &&
+      a.identityUnproven == b.identityUnproven;
+
+  bool _sameDeviceDeleteSnapshot(
+    _DeviceDeleteStatusEntry entry,
+    DeviceDeleteFacts? facts,
+    Duration? finalizedAtElapsed,
+    int? takeToken,
+    String? exactPath,
+  ) {
+    if (facts == null &&
+        finalizedAtElapsed == null &&
+        takeToken == null &&
+        exactPath == null) {
+      return entry.facts == null &&
+          entry.finalizedAtElapsed == null &&
+          entry.takeToken == null &&
+          entry.exactPath == null;
+    }
+    return entry.facts != null &&
+        _sameDeviceDeleteFacts(entry.facts!, facts!) &&
+        entry.finalizedAtElapsed == finalizedAtElapsed &&
+        entry.takeToken == takeToken &&
+        entry.exactPath == exactPath;
+  }
+
   void _recordDeviceDeleteStatus({
     required int fileId,
     required DeviceDeleteStage stage,
@@ -3239,15 +4105,50 @@ class RecorderController extends ChangeNotifier {
     required bool localCopyConfirmed,
     String? deviceId,
     bool notify = true,
+    DeviceDeleteFacts? facts,
+    Duration? finalizedAtElapsed,
+    int? takeToken,
+    String? exactPath,
   }) {
     if (_disposed) return;
     final owner = deviceId ?? _currentDeviceId;
+    // The snapshot is only meaningful as a whole; a partial record is stored
+    // without one so recheck sees it as display-only.
+    final hasSnapshot =
+        facts != null &&
+        finalizedAtElapsed != null &&
+        takeToken != null &&
+        exactPath != null;
+    final snapFacts = hasSnapshot ? facts : null;
+    final snapAt = hasSnapshot ? finalizedAtElapsed : null;
+    final snapToken = hasSnapshot ? takeToken : null;
+    final snapPath = hasSnapshot ? exactPath : null;
     final existing = _deviceDeleteStatuses[fileId];
-    if (existing != null &&
+    final samePublic =
+        existing != null &&
         existing.deviceId == owner &&
         existing.status.stage == stage &&
         existing.status.reason == reason &&
-        existing.status.localCopyConfirmed == localCopyConfirmed) {
+        existing.status.localCopyConfirmed == localCopyConfirmed;
+    if (samePublic) {
+      if (_sameDeviceDeleteSnapshot(
+        existing,
+        snapFacts,
+        snapAt,
+        snapToken,
+        snapPath,
+      )) {
+        return;
+      }
+      // Same visible decision: swap the snapshot only, without a rebuild.
+      _deviceDeleteStatuses[fileId] = _DeviceDeleteStatusEntry(
+        deviceId: owner,
+        status: existing.status,
+        facts: snapFacts,
+        finalizedAtElapsed: snapAt,
+        takeToken: snapToken,
+        exactPath: snapPath,
+      );
       return;
     }
     _deviceDeleteStatuses[fileId] = _DeviceDeleteStatusEntry(
@@ -3257,6 +4158,10 @@ class RecorderController extends ChangeNotifier {
         reason: reason,
         localCopyConfirmed: localCopyConfirmed,
       ),
+      facts: snapFacts,
+      finalizedAtElapsed: snapAt,
+      takeToken: snapToken,
+      exactPath: snapPath,
     );
     while (_deviceDeleteStatuses.length > _deviceDeleteStatusMaxEntries) {
       _deviceDeleteStatuses.remove(_deviceDeleteStatuses.keys.first);
@@ -3336,8 +4241,18 @@ class RecorderController extends ChangeNotifier {
     if (alias.runes.length > 40) throw ArgumentError('说话人姓名不能超过 40 个字符');
 
     final defaultLabel = '说话人 $id';
-    _setSpeakerAlias(speakerAliasesByPath, path, id, alias, defaultLabel);
     final fileId = fileIdFromPath(path);
+    if (alias == defaultLabel && _transcriptsLoadPending) {
+      _transcriptDeletedAliasSpeakersByPath
+          .putIfAbsent(path, () => <String>{})
+          .add(id);
+      if (fileId != null) {
+        _transcriptDeletedAliasSpeakersByFileId
+            .putIfAbsent(fileId, () => <String>{})
+            .add(id);
+      }
+    }
+    _setSpeakerAlias(speakerAliasesByPath, path, id, alias, defaultLabel);
     if (fileId != null) {
       _setSpeakerAlias(speakerAliasesByFileId, fileId, id, alias, defaultLabel);
     }
@@ -3371,26 +4286,49 @@ class RecorderController extends ChangeNotifier {
     )[speakerId] = alias;
   }
 
-  /// Live BLE Opus frame → PCM16 → local PCM tap (BlackHole bridge).
+  /// Live BLE Opus frame → PCM16 → level meter and/or local PCM tap.
+  ///
+  /// The 48 kHz PCM is decoded once and fanned out: the narrow live level
+  /// (`liveInputLevel`, the device's **pre-DSP** input) and the BlackHole tap.
+  /// A frame is only decoded when one of them wants it, so a take with no
+  /// visible meter and no self-test costs no decode work.
   void _onRealtimeOpusFrame(Uint8List frame) {
-    if (!_pcmTap.enabled) return;
-    _tapCalls++;
-    if (_tapCalls % 100 == 1) {
-      stderr.writeln(
-        '[TapStat] calls=$_tapCalls ok=${_pcmTapDecoder.framesDecoded} '
-        'fail=${_pcmTapDecoder.framesFailed} clients=${_pcmTap.clientCount} '
-        'tap=${identityHashCode(_pcmTap)}',
-      );
+    final tapEnabled = _pcmTap.enabled;
+    final levelWanted = _liveLevelMeter.hasObservers || _selfTest.needsLevel;
+    if (!tapEnabled && !levelWanted) return;
+    if (tapEnabled) {
+      _tapCalls++;
+      if (_tapCalls % 100 == 1) {
+        stderr.writeln(
+          '[TapStat] calls=$_tapCalls ok=${_pcmTapDecoder.framesDecoded} '
+          'fail=${_pcmTapDecoder.framesFailed} clients=${_pcmTap.clientCount} '
+          'tap=${identityHashCode(_pcmTap)}',
+        );
+      }
     }
     if (_pcmTapDecoder.ensureStarted()) {
-      final tapPcm = _pcmTapDecoder.decodeFrame(frame);
-      if (tapPcm != null && tapPcm.isNotEmpty) _pcmTap.write(tapPcm);
+      final pcm = _pcmTapDecoder.decodeFrame(frame);
+      if (pcm != null && pcm.isNotEmpty) {
+        if (levelWanted) _liveLevelMeter.addPcm16(pcm);
+        if (tapEnabled) _pcmTap.write(pcm);
+      }
     }
   }
 
   @visibleForTesting
   void handleRealtimeOpusFrameForTesting(Uint8List frame) =>
       _onRealtimeOpusFrame(frame);
+
+  /// Feeds decoded PCM16 straight into the narrow level signal.
+  ///
+  /// Host tests have no libopus (`ensureStarted` fails), so the controller
+  /// level/self-test tests use this seam instead of the realtime decoder. It
+  /// never notifies the controller.
+  @visibleForTesting
+  void handleRealtimePcmForTesting(Uint8List pcm) {
+    if (pcm.isEmpty) return;
+    _liveLevelMeter.addPcm16(pcm);
+  }
 
   @visibleForTesting
   void handleRealtimeStateForTesting(RealtimeStreamState state) =>
@@ -3452,6 +4390,17 @@ class RecorderController extends ChangeNotifier {
     notifyListeners();
     unawaited(_persistSettings());
     if (value) unawaited(_flushPendingDeviceDeletes());
+  }
+
+  /// Turns automatic `.opus → .wav` generation on or off and persists it.
+  ///
+  /// Never back-fills history: only recordings finalized after the change are
+  /// affected, and turning it off deletes no existing `.wav`.
+  void setAutoGenerateWav(bool value) {
+    if (autoGenerateWav == value) return;
+    autoGenerateWav = value;
+    notifyListeners();
+    unawaited(_persistSettings());
   }
 
   /// Whether the one-time disclosure for the existing 「用完删除设备录音」
@@ -3723,6 +4672,13 @@ class RecorderController extends ChangeNotifier {
     _clearAppStopWait();
     // A new take also ends the previous attempt's own background sink record.
     _clearAttemptBackgroundSink();
+    // A take boundary is a level boundary: the hero must not keep showing the
+    // previous take's window. The self-test treats a *different* take's
+    // boundary as an interruption; its own boundary arrives before its token
+    // is injected and is ignored there.
+    _selfTest.onTakeBoundary(_takeToken);
+    _liveLevelMeter.reset();
+    _liveLevelTakeToken = null;
   }
 
   /// Snapshot the receive order for a new take.
@@ -3739,12 +4695,13 @@ class RecorderController extends ChangeNotifier {
   void _wirePlayer() {
     _subs.add(
       (playbackStreams?.playerState ?? _player.playerStateStream).listen((s) {
+        final wasPlaying = isPlaying;
         isPlaying = s.playing;
         // Clear sticky "正在播放" header once audio is no longer playing.
         if (!s.playing) {
           _clearPlayingStatus();
         }
-        notifyListeners();
+        if (wasPlaying != s.playing) notifyListeners();
       }),
     );
     // Position is a narrow signal (see [_playbackPosition]): a tick repaints
@@ -3757,7 +4714,10 @@ class RecorderController extends ChangeNotifier {
     );
     _subs.add(
       (playbackStreams?.duration ?? _player.durationStream).listen((d) {
-        duration = d ?? Duration.zero;
+        // null or non-positive means unknown; never wipe a loaded duration.
+        if (d == null || d <= Duration.zero) return;
+        if (d == duration) return;
+        duration = d;
         notifyListeners();
       }),
     );
@@ -4028,12 +4988,43 @@ class RecorderController extends ChangeNotifier {
   /// In-flight live-stream stop used by [forceDisconnect]; concurrent
   /// shutdown/disconnect callers share it instead of racing two finalizes.
   Future<void>? _realtimeStopInFlight;
-  final AudioPlayer _player = AudioPlayer();
+  final AudioPlayer _player;
 
   /// Test seam: replaces the `just_audio` streams [_wirePlayer] subscribes to.
   /// Production leaves this null and listens to the real [AudioPlayer].
   @visibleForTesting
   final PlaybackStreams? playbackStreams;
+
+  /// Test seam: see the constructor parameter. Null in production.
+  @visibleForTesting
+  final Future<void> Function(String path)? playbackPrepareGate;
+
+  /// Monotonic playback request generation.
+  ///
+  /// [playExported] holds one generation for its whole async body; every entry
+  /// point that may replace the loaded track or stop the player bumps it, and
+  /// each continuation re-checks it after every await. A superseded request
+  /// must never publish `playingPath`/`isPlaying`/`position`/`duration`/
+  /// `errorMessage`/`statusMessage`, nor start playback.
+  ///
+  /// Known limit: `AudioPlayer.setFilePath` cannot be cancelled. The guard can
+  /// keep a stale request from publishing or calling `play()`, but if its
+  /// `setFilePath` lands after the newer one the underlying source may still be
+  /// swapped; the next user action reloads it.
+  int _playbackGeneration = 0;
+
+  /// Ownership token for the prepare window of an in-flight [playExported].
+  ///
+  /// While a new track is being prepared, playback controls (play/pause, seek,
+  /// speed) are unavailable and return silently: they would otherwise capture
+  /// the in-progress load's generation and publish stale state for the old
+  /// track. The token belongs to the load that installed it, so a superseded
+  /// or failed load only releases its own gate in `finally`.
+  int _playbackLoadToken = 0;
+  int? _activePlaybackLoad;
+
+  bool _isPlaybackControlCurrent(int gen) =>
+      !_disposed && gen == _playbackGeneration;
 
   final List<StreamSubscription> _subs = [];
 
@@ -4048,6 +5039,14 @@ class RecorderController extends ChangeNotifier {
     Duration.zero,
   );
 
+  /// 本地文件转写的窄信号：逐块只写 value，任务开始与 finally 各
+  /// notifyListeners 一次（与 [playbackPosition] 同一模式，避免整页重建）。
+  final ValueNotifier<LocalTranscriptionProgress?> _localTranscription =
+      ValueNotifier<LocalTranscriptionProgress?>(null);
+
+  ValueListenable<LocalTranscriptionProgress?> get localTranscription =>
+      _localTranscription;
+
   /// Auto BLE realtime transfer while device is recording (no SoftAP).
   bool autoRealtime = true;
   AudioProfile audioProfile = AudioProfile.shirt;
@@ -4055,6 +5054,33 @@ class RecorderController extends ChangeNotifier {
   /// 实时转写（本地 ASR）总开关。默认关；只在探测可用时被置为 true
   /// （[setAsrEnabled] / 启动回落），持久化见 `AsrSettingsStore`。
   bool asrEnabled = false;
+
+  /// 是否已配置可用的 ASR 服务地址。
+  ///
+  /// 与设置页的 `configured = _loaded && _settings.hasBaseUrl` 同义；刻意
+  /// 不用 [asrEnabled]/`AsrSettings.enabled`（实时开关），否则「实时录音时
+  /// 忘了开 ASR」的用户永远看不到本地转写入口。
+  bool get asrConfigured => _asr.settings.hasBaseUrl;
+
+  /// The running job that targets [path], matched by file id or exact path.
+  LocalTranscriptionProgress? localTranscriptionFor(String path) {
+    // Read the public getter so a test double can swap the narrow signal.
+    final job = localTranscription.value;
+    if (job == null) return null;
+    return job.matches(fileId: ExportCatalog.fileIdFromPath(path), path: path)
+        ? job
+        : null;
+  }
+
+  /// Refusal copy when the running job owns [fileId]/[path]; null otherwise.
+  ///
+  /// Scoped to the one target on purpose: a long transcription must not block
+  /// rename/delete/cleanup of every other recording.
+  String? _localTranscriptionBlockedReason({int? fileId, String? path}) {
+    final job = localTranscription.value;
+    if (job == null) return null;
+    return job.matches(fileId: fileId, path: path) ? '正在转写录音，请稍后重试' : null;
+  }
 
   /// 被 [setAsrEnabled]/启动路径共享的探测缓存：availability 由
   /// [AsrService.probe] 写入其 health/detail，UI 直接读服务端状态。
@@ -4067,6 +5093,14 @@ class RecorderController extends ChangeNotifier {
   /// Native window-preference bridge. Best effort: the window may run a build
   /// without the channel, in which case applying preferences is a no-op.
   final WindowPreferencesService _windowPreferencesService;
+
+  /// macOS default-input adapter. Production owns the polling
+  /// [MethodChannelAudioInputService]; tests inject a fake.
+  final AudioInputService _audioInputService;
+
+  /// True once [startAudioInputMonitoring] has handed the service its
+  /// callback, so a repeated call cannot start a second poll timer.
+  bool _audioInputMonitoring = false;
 
   /// Last health pushed by `BridgeService` (main.dart wires the listener).
   ///
@@ -4084,10 +5118,92 @@ class RecorderController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// System default input as the native probe last reported it.
+  ///
+  /// A narrow state, like [bridgeHealth]: it is not a fourth bridge axis and
+  /// it never enters the 25-key menu bar snapshot. Unknown by default, so an
+  /// unwired controller shows no warning.
+  AudioInputStatus audioInput = const AudioInputStatus.unknown();
+
+  /// Replaces [audioInput] and notifies only on a real change: the HAL status
+  /// changes at human speed, and neither the pushed updates nor the 60 s
+  /// fallback poll may rebuild the UI when nothing changed.
+  void updateAudioInputStatus(AudioInputStatus next) {
+    if (audioInput == next) return;
+    audioInput = next;
+    notifyListeners();
+  }
+
+  /// Starts the default-input poll (Dart side) once. Idempotent; a failed
+  /// start is logged and leaves [audioInput] at its conservative default.
+  Future<void> startAudioInputMonitoring() async {
+    if (_audioInputMonitoring) return;
+    _audioInputMonitoring = true;
+    try {
+      _audioInputService.start(updateAudioInputStatus);
+    } catch (error) {
+      debugPrint('[AudioInput] start failed: $error');
+    }
+  }
+
+  /// One attempt to make the virtual microphone the system default input.
+  ///
+  /// Returns whether the switch is confirmed by the post-attempt read. On
+  /// failure (including a sandbox refusal) it opens System Settings → Sound →
+  /// Input exactly once and still returns false — success is never faked.
+  Future<bool> fixDefaultInput() async {
+    var switched = false;
+    try {
+      switched = await _audioInputService.setDefault();
+    } catch (error) {
+      debugPrint('[AudioInput] set default failed: $error');
+      switched = false;
+    }
+    try {
+      updateAudioInputStatus(await _audioInputService.refresh());
+    } catch (error) {
+      // Keep the last known status rather than inventing one.
+      debugPrint('[AudioInput] refresh after switch failed: $error');
+    }
+    if (!switched) {
+      await openInputSettings();
+    }
+    return switched;
+  }
+
+  /// Opens System Settings → Sound → Input. Returns whether the request was
+  /// handed to the system.
+  Future<bool> openInputSettings() async {
+    try {
+      return await _audioInputService.openSettings();
+    } catch (error) {
+      debugPrint('[AudioInput] open settings failed: $error');
+      return false;
+    }
+  }
+
+  /// Whether the default-input guard may switch the system input back to the
+  /// virtual microphone when Bluetooth headphones take it over.
+  bool get autoRestoreDefaultInput =>
+      _audioInputService.autoRestoreDefaultInput;
+
+  /// Persists the default-input guard through the audio-input adapter and
+  /// notifies listeners once the write has completed.
+  Future<void> setAutoRestoreDefaultInput(bool value) async {
+    await _audioInputService.setAutoRestoreDefaultInput(value);
+    if (!_disposed) notifyListeners();
+  }
+
   /// Delete the device-side file after a live microphone session ends. This
   /// only affects files streamed through the app, never standalone Feishu
   /// recordings, and keeps the Mac-local copy for playback/history.
   bool autoDeleteDeviceRecordings = true;
+
+  /// Generate a derived WAV for every finalized recording (default off).
+  ///
+  /// Only the automatic finalize/pull/Wi-Fi paths honour this flag. The
+  /// explicit [exportLocalAsWav] action always converts and is never gated.
+  bool autoGenerateWav = false;
 
   /// Startup/window preferences. Held privately so every change goes through
   /// [setSilentStart] / [setHideOnClose], which persist and roll back.
@@ -4167,6 +5283,11 @@ class RecorderController extends ChangeNotifier {
   /// rebuilt so a deleted/renamed/quarantined path cannot keep an entry.
   final Map<String, _LocalFileFacts> _localFileFacts = {};
 
+  /// Per-directory metadata snapshots shared by every local-facts read entry.
+  final Map<String, _LocalDirSnapshot> _localDirSnapshots = {};
+  int _localFactsReadGeneration = 0;
+  final Set<String> _localFactsRecheckedCandidates = {};
+
   /// How many candidate paths actually reached [_localFileFactsFor].
   ///
   /// Diagnostic for the device tab: one build must probe each candidate path
@@ -4176,6 +5297,33 @@ class RecorderController extends ChangeNotifier {
   @visibleForTesting
   int get localFileFactsProbeCountForTesting => _localFileFactsProbeCount;
   int _localFileFactsProbeCount = 0;
+
+  /// Number of per-file stat syscalls performed by the local-facts snapshot
+  /// path (cold snapshot builds and at most one verification stat per inexact
+  /// candidate per read entry).
+  @visibleForTesting
+  int get localFileStatCountForTesting => _localFileStatCount;
+  int _localFileStatCount = 0;
+
+  /// Number of directory stat calls performed by the local-facts snapshot.
+  @visibleForTesting
+  int get localDirStatCountForTesting => _localDirStatCount;
+  int _localDirStatCount = 0;
+
+  /// Drops all cached local facts and directory snapshots.
+  @visibleForTesting
+  void invalidateLocalFileFactsForTesting() => _invalidateAllLocalFacts();
+
+  void _beginLocalFactsRead() {
+    _localFactsReadGeneration++;
+    _localFactsRecheckedCandidates.clear();
+  }
+
+  void _invalidateAllLocalFacts() {
+    _localDirSnapshots.clear();
+    _localFileFacts.clear();
+    _localFactsRecheckedCandidates.clear();
+  }
 
   /// A cached WAV header duration older than this is re-read.
   ///
@@ -4289,17 +5437,55 @@ class RecorderController extends ChangeNotifier {
   /// an unknown take at drop/shutdown.
   bool _appTakeStarted = false;
 
-  /// An App-started take was live when the link dropped, so the device may
-  /// still hold it open. Cleared only by a fresh device/status proof for the
-  /// same device.
-  bool _deviceTakeMayBeOpen = false;
-
-  /// Device id that owned the possibly-open take (null = unknown owner).
-  String? _deviceTakeOwnerId;
+  /// Device ids whose App-started take was live when the link dropped, so
+  /// that device may still hold it open. Entries are kept per recorder: a
+  /// switch to B must not erase A's unresolved take. A null entry is an
+  /// unknown-owner wildcard. Cleared only by a fresh device/status proof for
+  /// the matching device (or explicit teardown paths that clear all state).
+  final Set<String?> _deviceTakeMayBeOpenDevices = <String?>{};
 
   /// Bumped for every new BLE link. Device-action ACKs carry no id, so they
   /// are matched against the action that was in flight on this link.
   int _connectionEpoch = 0;
+
+  /// Generation of the current [connect] chain. Bumped when a chain starts and
+  /// when an explicit teardown/dispose lands, so a late continuation can never
+  /// publish `connected = true`, start polling or keep talking to a dead link.
+  int _connectAttemptEpoch = 0;
+
+  /// The connect attempt currently owning the controller's connect state, or
+  /// null once it completed / was torn down. Used to release a claimed
+  /// recording shortcut only on the attempt that still owns the state.
+  int? _activeConnectAttemptEpoch;
+
+  /// True when the chain that captured [epoch] no longer owns the state.
+  bool _connectChainSuperseded(int epoch) =>
+      _disposed ||
+      epoch != _connectAttemptEpoch ||
+      !connected ||
+      !_ble.isConnected;
+
+  /// True while the handshake that captured [epoch] still belongs to a live
+  /// link. A finished handshake on a dead link must publish nothing.
+  bool _handshakeSessionAlive(int epoch) =>
+      !_disposed &&
+      epoch == _connectAttemptEpoch &&
+      connected &&
+      _ble.isConnected;
+
+  /// True while [epoch] still owns the current connect generation on a live
+  /// controller state. Unlike [_handshakeSessionAlive], a wire deadline that
+  /// disconnects the underlying link does not supersede the epoch: that
+  /// failure belongs to this link and must still be reported. A teardown, a
+  /// drop, a new connect attempt or dispose must publish nothing late.
+  bool _handshakeEpochCurrent(int epoch) =>
+      !_disposed && epoch == _connectAttemptEpoch && connected;
+
+  void _restoreReadyAfterHandshake(int epoch) {
+    if (_handshakeSessionAlive(epoch) && phase == AppPhase.busy) {
+      phase = AppPhase.ready;
+    }
+  }
 
   /// The reset/sync command still waiting for its ACK, if any.
   _PendingDeviceAction? _pendingDeviceAction;
@@ -4332,6 +5518,13 @@ class RecorderController extends ChangeNotifier {
   /// be observed without racing the 2 s App-stop fallback.
   @visibleForTesting
   Duration pauseClaimSettle = const Duration(seconds: 2);
+
+  /// Synchronous byte baseline captured when a pause claim was armed.
+  ///
+  /// The delivered `realtimeState` may lag behind the stream by one throttled
+  /// progress window; trailing pre-pause bytes up to this baseline are a
+  /// catch-up, not proof that the take moved on.
+  int _pauseClaimBytes = 0;
 
   /// Take epoch in which this take produced live evidence.
   ///
@@ -4368,6 +5561,11 @@ class RecorderController extends ChangeNotifier {
   /// Shared ECDH handshake: concurrent callers (connect, auto transfer, live
   /// start) must not race multiple `0x2E/01` exchanges on the same session.
   Future<bool>? _encryptInFlight;
+
+  /// Connect-attempt epoch that owns the pending ECDH response, or null when
+  /// no handshake is waiting. A late reply from a torn-down/previous link must
+  /// never complete a newer handshake or restore `encryptReady`.
+  int? _encryptHandshakeEpoch;
 
   /// Device files with a manual delete in flight. Added synchronously before
   /// the first `await`, so a repeated tap while the serial lock is queued is
@@ -4433,6 +5631,14 @@ class RecorderController extends ChangeNotifier {
   Timer? _startQueueTimer;
   bool _startQueueFlushScheduled = false;
 
+  /// Which press the queued start belongs to: null for a normal press, the
+  /// self-test attempt id for a self-test press.
+  ///
+  /// A takeover (normal start / stop / disconnect / timeout) must tell the
+  /// self-test that its attempt was abandoned, so it never adopts the token of
+  /// the take that replaced it.
+  int? _startQueuedAttemptId;
+
   /// Short-lived “已取消自动开始” notice, independent of [statusMessage] so a
   /// realtime final arriving right after the cancel cannot hide it.
   bool _startCancelNotice = false;
@@ -4483,6 +5689,228 @@ class RecorderController extends ChangeNotifier {
     return entry.status;
   }
 
+  /// Re-checks one kept/unknown device-delete decision with the same policy and
+  /// fresh facts, then tries the ordinary delete flush once when allowed.
+  ///
+  /// Owned by the same process only: the decision table is in-memory, so an
+  /// entry from before a restart simply has no decision to recheck. Every
+  /// refusal, missing proof or uncertain list outcome is `unavailable` with no
+  /// delete write.
+  Future<DeviceDeleteRecheckResult> recheckAndDeleteDeviceCopy(
+    int fileId,
+  ) async {
+    if (_disposed ||
+        fileId <= 0 ||
+        !autoDeleteDeviceRecordings ||
+        !connected ||
+        !_ble.isConnected ||
+        recording ||
+        recordingPaused ||
+        deviceTakeMayBeOpen ||
+        realtimeState.active ||
+        _takeStartInProgress ||
+        isWifiExportSession ||
+        isExporting ||
+        _autoTransferRunning ||
+        _bleBatchDownloadRunning ||
+        downloadingFileId != null ||
+        _wavCleanupRunning) {
+      return const DeviceDeleteRecheckResult.unavailable();
+    }
+    final entry = _deviceDeleteStatuses[fileId];
+    if (entry == null || entry.deviceId != _currentDeviceId) {
+      return const DeviceDeleteRecheckResult.unavailable();
+    }
+    final stage = entry.status.stage;
+    if (stage == DeviceDeleteStage.unknown) {
+      return _recheckUnknownDeviceDelete(fileId, entry);
+    }
+    if (stage != DeviceDeleteStage.kept) {
+      return const DeviceDeleteRecheckResult.unavailable();
+    }
+    final snapFacts = entry.facts;
+    final snapAt = entry.finalizedAtElapsed;
+    final snapToken = entry.takeToken;
+    final snapPath = entry.exactPath;
+    if (snapFacts == null ||
+        snapAt == null ||
+        snapToken == null ||
+        snapPath == null ||
+        snapAt == Duration.zero) {
+      return const DeviceDeleteRecheckResult.unavailable();
+    }
+    if (!_takeIdentity.enabled || _takeIdentity.loadFailed) {
+      return const DeviceDeleteRecheckResult.unavailable();
+    }
+    final identity = _takeIdentity.identityForFile(fileId);
+    if (identity == null) return const DeviceDeleteRecheckResult.unavailable();
+    final identityPath = identity.exactPath;
+    if (identityPath == null) {
+      return const DeviceDeleteRecheckResult.unavailable();
+    }
+    if (identity.token != snapToken ||
+        !p.equals(p.absolute(identityPath), p.absolute(snapPath))) {
+      return const DeviceDeleteRecheckResult.kept(
+        DeviceDeleteReason.fileIdReused,
+      );
+    }
+    if (identity.owner != TakeOwner.app ||
+        identity.phase != TakePhase.finalized ||
+        identity.deviceSerial != entry.deviceId ||
+        identity.fileIdWasPreExisting ||
+        identity.identityUnproven ||
+        snapFacts.fileIdWasPreExisting ||
+        snapFacts.identityUnproven ||
+        _takeIdentity.hasUnpersistedToken(snapToken)) {
+      return const DeviceDeleteRecheckResult.unavailable();
+    }
+    var opusExists = false;
+    var opusLength = -1;
+    try {
+      final file = File(snapPath);
+      opusExists = file.existsSync();
+      if (opusExists) opusLength = file.lengthSync();
+    } catch (_) {}
+    final rebuiltFacts = DeviceDeleteFacts(
+      autoDeleteEnabled: autoDeleteDeviceRecordings,
+      hasAppTake: snapFacts.hasAppTake,
+      appStopRequested: snapFacts.appStopRequested,
+      takePaused: snapFacts.takePaused,
+      takeInterrupted: snapFacts.takeInterrupted,
+      takeFileId: snapFacts.takeFileId,
+      finalFileId: snapFacts.finalFileId,
+      bytesReceived: snapFacts.bytesReceived,
+      sequenceGaps: snapFacts.sequenceGaps,
+      resumedSession: snapFacts.resumedSession,
+      integritySuspect: snapFacts.integritySuspect,
+      opusExists: opusExists,
+      opusLength: opusLength,
+      devicePayloadBytes: _devicePayloadBytesFor(fileId),
+      currentlyRecording: false,
+      realtimeActive: false,
+      fileIdWasPreExisting: snapFacts.fileIdWasPreExisting,
+      identityUnproven: snapFacts.identityUnproven,
+    );
+    final decision = _deletePolicy.decide(rebuiltFacts);
+    if (decision == DeleteDecision.drop) {
+      final reason = _keptReasonForFacts(rebuiltFacts);
+      _recordDeviceDeleteStatus(
+        fileId: fileId,
+        stage: DeviceDeleteStage.kept,
+        reason: reason,
+        localCopyConfirmed: _factsLocalCopyConfirmed(rebuiltFacts),
+        deviceId: entry.deviceId,
+        facts: rebuiltFacts,
+        finalizedAtElapsed: snapAt,
+        takeToken: snapToken,
+        exactPath: snapPath,
+      );
+      return DeviceDeleteRecheckResult.kept(reason);
+    }
+    if (decision == DeleteDecision.hold) {
+      return const DeviceDeleteRecheckResult.unavailable();
+    }
+    final candidate = _DeleteCandidate(
+      deviceId: entry.deviceId,
+      fileId: fileId,
+      opusPath: snapPath,
+      exactPath: snapPath,
+      takeToken: snapToken,
+      bytesReceived: rebuiltFacts.bytesReceived,
+      sequenceGaps: rebuiltFacts.sequenceGaps,
+      resumedSession: rebuiltFacts.resumedSession,
+      integritySuspect: rebuiltFacts.integritySuspect,
+      identityUnproven: rebuiltFacts.identityUnproven,
+      fileIdWasPreExisting: rebuiltFacts.fileIdWasPreExisting,
+      finalizedAtElapsed: snapAt,
+      forceProbe: true,
+    );
+    _pendingDeviceDeletes[fileId] = candidate;
+    while (_deviceDeleteFlushRunning && !_disposed) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    if (_disposed) return const DeviceDeleteRecheckResult.unavailable();
+    await _flushPendingDeviceDeletes();
+    if (_disposed) return const DeviceDeleteRecheckResult.unavailable();
+    final after = _deviceDeleteStatuses[fileId];
+    if (after == null || after.deviceId != _currentDeviceId) {
+      return const DeviceDeleteRecheckResult.unavailable();
+    }
+    final status = after.status;
+    if (status.stage == DeviceDeleteStage.deleted) {
+      return const DeviceDeleteRecheckResult.deleted();
+    }
+    if (status.stage == DeviceDeleteStage.kept) {
+      return DeviceDeleteRecheckResult.kept(status.reason);
+    }
+    return const DeviceDeleteRecheckResult.unavailable();
+  }
+
+  Future<DeviceDeleteRecheckResult> _recheckUnknownDeviceDelete(
+    int fileId,
+    _DeviceDeleteStatusEntry entry,
+  ) async {
+    final candidate = _pendingDeviceDeletes[fileId];
+    if (candidate != null &&
+        candidate.deviceId == _currentDeviceId &&
+        candidate.deleteWritten &&
+        candidate.writeCompletedElapsed != null) {
+      final evidence = await _confirmAutoDeleteWithList(candidate);
+      if (_disposed) return const DeviceDeleteRecheckResult.unavailable();
+      if (evidence != _AutoDeleteEvidence.confirmed) {
+        return const DeviceDeleteRecheckResult.unavailable();
+      }
+      return _confirmRecheckDeleted(fileId, entry);
+    }
+    final snapshot = await _startFileListRun(
+      'deleteConfirmRecheck',
+      coalesce: false,
+      bypassBusyGuard: true,
+    );
+    if (_disposed) return const DeviceDeleteRecheckResult.unavailable();
+    if (!connected ||
+        !_ble.isConnected ||
+        snapshot.result != _FileListResult.complete ||
+        snapshot.suspect ||
+        snapshot.generation != _fileListGeneration) {
+      return const DeviceDeleteRecheckResult.unavailable();
+    }
+    if (snapshot.files.isEmpty) {
+      return const DeviceDeleteRecheckResult.unavailable();
+    }
+    if (snapshot.files.any((f) => f.fileId == fileId)) {
+      return const DeviceDeleteRecheckResult.unavailable();
+    }
+    return _confirmRecheckDeleted(fileId, entry);
+  }
+
+  Future<DeviceDeleteRecheckResult> _confirmRecheckDeleted(
+    int fileId,
+    _DeviceDeleteStatusEntry entry,
+  ) async {
+    _pendingDeviceDeletes.remove(fileId);
+    files.removeWhere((f) => f.fileId == fileId);
+    selectedFileIds.remove(fileId);
+    _recordDeviceDeleteStatus(
+      fileId: fileId,
+      stage: DeviceDeleteStage.deleted,
+      reason: DeviceDeleteReason.confirmed,
+      localCopyConfirmed: entry.status.localCopyConfirmed,
+      deviceId: entry.deviceId,
+      facts: entry.facts,
+      finalizedAtElapsed: entry.finalizedAtElapsed,
+      takeToken: entry.takeToken,
+      exactPath: entry.exactPath,
+    );
+    await _persistSettings();
+    if (_pendingDeviceDeletes.isEmpty) {
+      _deviceDeleteRetryAttempts = 0;
+      _deviceDeleteRetryTimer?.cancel();
+      _deviceDeleteRetryTimer = null;
+    }
+    return const DeviceDeleteRecheckResult.deleted();
+  }
+
   /// Visible so the tail-completion handoff can be tested without a real BLE
   /// pull: the claim itself is created by the drop path, but the transition
   /// after a completed transfer is otherwise private.
@@ -4518,6 +5946,7 @@ class RecorderController extends ChangeNotifier {
     required String opusPath,
     bool deleteWritten = false,
     String? deviceId,
+    Duration finalizedAtElapsed = Duration.zero,
   }) {
     _pendingDeviceDeletes[fileId] = _DeleteCandidate(
       deviceId: deviceId ?? _currentDeviceId,
@@ -4527,9 +5956,17 @@ class RecorderController extends ChangeNotifier {
       sequenceGaps: 0,
       resumedSession: false,
       integritySuspect: false,
-      finalizedAtElapsed: Duration.zero,
+      finalizedAtElapsed: finalizedAtElapsed,
     )..deleteWritten = deleteWritten;
   }
+
+  @visibleForTesting
+  Duration? pendingDeviceDeleteFinalizedAtForTesting(int fileId) =>
+      _pendingDeviceDeletes[fileId]?.finalizedAtElapsed;
+
+  @visibleForTesting
+  Duration? deviceDeleteStatusFinalizedAtForTesting(int fileId) =>
+      _deviceDeleteStatuses[fileId]?.finalizedAtElapsed;
 
   @visibleForTesting
   void beginDeviceActionScopeForTesting(String? targetId) =>
@@ -4577,14 +6014,34 @@ class RecorderController extends ChangeNotifier {
     _forceWavScanOnNextRefresh = false;
     final generation = ++_localStorageUsageGeneration;
     final paths = List<String>.of(exportedPaths);
-    var total = 0;
-    for (final path in paths) {
-      try {
-        final file = File(path);
-        if (await file.exists()) total += await file.length();
-      } catch (error) {
-        debugPrint('local storage size failed for $path: $error');
+    final livePath = _liveStoragePath;
+    final liveBaseline = _liveStorageLength;
+    final knownPaths = _localExportBytesPaths;
+    final canIncrement =
+        livePath != null &&
+        liveBaseline != null &&
+        knownPaths != null &&
+        listEquals(knownPaths, paths) &&
+        paths.contains(livePath);
+    final int total;
+    final int? nextLiveLength;
+    final List<String> nextPaths;
+    if (canIncrement) {
+      final size = _syncStorageSize(livePath);
+      total = _localExportBytes - liveBaseline + size;
+      nextLiveLength = size;
+      nextPaths = knownPaths;
+    } else {
+      var sum = 0;
+      int? liveSize;
+      for (final path in paths) {
+        final size = _syncStorageSize(path);
+        sum += size;
+        if (livePath != null && path == livePath) liveSize = size;
       }
+      total = sum;
+      nextPaths = paths;
+      nextLiveLength = livePath == null ? null : (liveSize ?? 0);
     }
     // WAV stats use their own 10 s window; force is only set by an immediate
     // user action (delete/cleanup) so the strip never lags those.
@@ -4593,6 +6050,8 @@ class RecorderController extends ChangeNotifier {
       includeRunning: !_wavCleanupRunning,
     );
     if (_disposed || generation != _localStorageUsageGeneration) return;
+    _localExportBytesPaths = nextPaths;
+    _liveStorageLength = nextLiveLength;
     _localExportBytes = total;
     notifyListeners();
   }
@@ -4702,7 +6161,13 @@ class RecorderController extends ChangeNotifier {
         blockedReason: _wavCleanupBlockedReason(includeRunning: includeRunning),
         isLocked: (id, wavPath, opusPath) =>
             _isRecordingAudioLocked(id, wavPath) ||
-            _isRecordingAudioLocked(id, opusPath),
+            _isRecordingAudioLocked(id, opusPath) ||
+            // The dry-run must already hide a file whose bytes are being
+            // transcribed; the execute path re-checks per candidate.
+            _localTranscriptionBlockedReason(fileId: id, path: wavPath) !=
+                null ||
+            _localTranscriptionBlockedReason(fileId: id, path: opusPath) !=
+                null,
         isPlaying: (id, path) => playingPath == path || playingFileId == id,
         // A finalize-tail claim may still need the exact local copy; its
         // device delete must resolve before this WAV may go.
@@ -4986,7 +6451,7 @@ class RecorderController extends ChangeNotifier {
           );
           continue;
         }
-        // C10: `_offlineDeleteClaims` is only written under
+        // `_offlineDeleteClaims` is only written under
         // [_withDeviceDeleteLock], so the final gate and the unlink must
         // share that lock — otherwise a finalize-tail claim created after the
         // verify above would find its local `.opus` already deleted. Only
@@ -5204,6 +6669,20 @@ class RecorderController extends ChangeNotifier {
   _verifyWavCandidateForDelete(WavCleanupCandidate candidate) async {
     final blocked = _wavCleanupBlockedReason(includeRunning: false);
     if (blocked != null) return (candidate: null, failure: blocked);
+    // A long transcription can be running while the user starts a cleanup
+    // from a stale preview; never unlink bytes that are being uploaded.
+    final transcribing =
+        _localTranscriptionBlockedReason(
+          fileId: candidate.fileId,
+          path: candidate.wavPath,
+        ) ??
+        _localTranscriptionBlockedReason(
+          fileId: candidate.fileId,
+          path: candidate.opusPath,
+        );
+    if (transcribing != null) {
+      return (candidate: null, failure: transcribing);
+    }
     if (_isRecordingAudioLocked(candidate.fileId, candidate.wavPath) ||
         _isRecordingAudioLocked(candidate.fileId, candidate.opusPath)) {
       return (candidate: null, failure: '录音正在使用');
@@ -5392,7 +6871,11 @@ class RecorderController extends ChangeNotifier {
   /// A previous take's finishing transport does not disable this: the press
   /// is queued (see [startQueued]) and stays visible/clickable.
   bool get canStartRecording =>
-      connected && !recording && !recordingPaused && !blocksRecordingControl;
+      connected &&
+      !recording &&
+      !recordingPaused &&
+      !blocksRecordingControl &&
+      !_wifiExportBlocksRecording;
 
   /// Deliberately not gated on [connected]: `pauseRecord` only needs the
   /// device to own a live take, and a link drop clears `recording` anyway.
@@ -5424,6 +6907,29 @@ class RecorderController extends ChangeNotifier {
   final OpusPcmDecoder _pcmTapDecoder = OpusPcmDecoder(outputSampleRate: 48000);
   final PcmTap _pcmTap = PcmTap();
   int _tapCalls = 0;
+
+  /// Narrow 10 Hz live input level (48 kHz PCM16 mono, 100 ms windows).
+  ///
+  /// Deliberately a separate [ValueListenable] instead of `notifyListeners()`:
+  /// one notify per window would rebuild every `context.watch` subtree (the
+  /// library, the shell, the settings page) at 10 Hz. Same pattern as
+  /// `playbackPosition`.
+  final LiveLevelMeter _liveLevelMeter = LiveLevelMeter();
+
+  /// Which active take the current level belongs to; only that take's
+  /// transport end resets the meter.
+  int? _liveLevelTakeToken;
+
+  /// Local 「试音自检」 state machine. Lazily built the first time it is
+  /// touched (it does no I/O), so it is available to the realtime state
+  /// listener wired in the constructor.
+  late final SelfTestRunner _selfTest = SelfTestRunner(
+    start: _startRecordForSelfTest,
+    stopTake: _stopSelfTestTake,
+    cancelQueuedStart: _cancelQueuedSelfTestStart,
+    onStartTimeout: _onSelfTestStartTimeout,
+    meter: _liveLevelMeter,
+  );
 
   bool _disposed = false;
   int liveSessionRevision = 0;
@@ -5536,12 +7042,42 @@ class RecorderController extends ChangeNotifier {
   /// The device the current link/info belongs to.
   String? get _currentDeviceId => activeDevice?.id ?? lastKnownDevice?.id;
 
+  /// Firmware string of the device this link/info belongs to (owner-scoped).
+  ///
+  /// An unidentified owner contributes nothing: a `device_info` packet that
+  /// arrived before any device was known must not lend its version to the
+  /// next device. Unknown reads as an empty string.
+  String get currentFirmwareVersion => _firmwareVersionFor(_currentDeviceId);
+
+  /// Passive compatibility explanation for the Device tab (online + offline).
+  String? get firmwareCompatibilityNotice =>
+      FirmwareCompat.passiveNotice(currentFirmwareVersion);
+
+  /// One-line compatibility hint for the onboarding success step.
+  String? get firmwareShortNotice =>
+      FirmwareCompat.shortNotice(currentFirmwareVersion);
+
+  String _firmwareVersionFor(String? deviceId) {
+    if (deviceId == null) return '';
+    return infoForDevice(deviceId)?.firmwareVersion ?? '';
+  }
+
+  /// Firmware clause for an error about [deviceId] (null = current owner).
+  ///
+  /// Connect passes the attempt target explicitly: its catch resets
+  /// `activeDevice` to `lastKnownDevice`, and a failed *new* device must never
+  /// borrow the previous device's firmware.
+  String? _firmwareClauseFor({String? deviceId, bool includeUnknown = true}) =>
+      FirmwareCompat.failureClause(
+        _firmwareVersionFor(deviceId ?? _currentDeviceId),
+        unknownClause: includeUnknown,
+      );
+
   /// True when the current device may still hold an App-started take after a
   /// drop. Scoped by owner so a flag left on device A never blocks device B.
-  bool get deviceTakeMayBeOpen {
-    if (!_deviceTakeMayBeOpen) return false;
-    return _deviceTakeOwnerId == null || _deviceTakeOwnerId == _currentDeviceId;
-  }
+  bool get deviceTakeMayBeOpen =>
+      _deviceTakeMayBeOpenDevices.contains(_currentDeviceId) ||
+      _deviceTakeMayBeOpenDevices.contains(null);
 
   /// The last reset/sync result, but only while it still belongs to the
   /// current device. A late ACK for device A never appears on device B.
@@ -5577,21 +7113,21 @@ class RecorderController extends ChangeNotifier {
   /// Shutdown may need a stop when a live take is known or an unresolved
   /// device-side take may still be open on the connected link.
   bool get shutdownMayNeedStop =>
-      _appTakeStarted &&
-      (recording || recordingPaused || (deviceTakeMayBeOpen && connected));
+      (_appTakeStarted &&
+          (recording ||
+              recordingPaused ||
+              (deviceTakeMayBeOpen && connected))) ||
+      (_appDeviceTakeOpenForCurrentDevice &&
+          (recording || recordingPaused || connected));
 
-  /// Clear the possibly-open take only when the flag belongs to the current
-  /// device (or has no owner). A fresh proof for device B must not clear A's
+  /// Clear the possibly-open take only for the current device (and any
+  /// unknown-owner wildcard). A fresh proof for device B must not clear A's
   /// unresolved take.
   void _clearDeviceTakeMayBeOpenForCurrentDevice() {
-    final ownerMatches =
-        _deviceTakeOwnerId == null || _deviceTakeOwnerId == _currentDeviceId;
-    if (!ownerMatches) return;
-    // The same proof also ends this App's ownership of the take.
+    _deviceTakeMayBeOpenDevices.remove(_currentDeviceId);
+    _deviceTakeMayBeOpenDevices.remove(null);
+    // The same proof also ends this App's ownership of the current take.
     _appTakeStarted = false;
-    if (!_deviceTakeMayBeOpen) return;
-    _deviceTakeMayBeOpen = false;
-    _deviceTakeOwnerId = null;
   }
 
   bool bound = false;
@@ -5603,6 +7139,22 @@ class RecorderController extends ChangeNotifier {
   bool _recordingShortcutConnecting = false;
   bool _recordingShortcutStarting = false;
   Timer? _recordingShortcutTimer;
+
+  /// Monotonic generation of the pending shortcut request. Every new request
+  /// and every clear bumps it so an old continuation can never act on the next
+  /// request.
+  int _recordingShortcutEpoch = 0;
+
+  /// Connect attempt that claimed the pending request, plus the identity of
+  /// the device that attempt is connecting.
+  int? _recordingShortcutConnectEpoch;
+  String? _recordingShortcutConnectDeviceId;
+  String? _recordingShortcutConnectDeviceMac;
+
+  /// Target recorder identity captured for the pending request (id or MAC).
+  String? _recordingShortcutTargetId;
+  String? _recordingShortcutTargetMac;
+  bool _recordingShortcutTargetKnown = false;
   Timer? _scanTimeoutTimer;
   Timer? _boundReconnectTimer;
   int _boundReconnectAttempt = 0;
@@ -5613,11 +7165,11 @@ class RecorderController extends ChangeNotifier {
   bool _explicitDisconnect = false;
 
   /// Test view of [_explicitDisconnect]: an in-flight scan batch after a
-  /// [forceDisconnect] must neither auto-connect nor clear the window (C7).
+  /// [forceDisconnect] must neither auto-connect nor clear the window.
   @visibleForTesting
   bool get explicitDisconnectForTesting => _explicitDisconnect;
 
-  /// Generation counter for in-flight [startScan] attempts (C7).
+  /// Generation counter for in-flight [startScan] attempts.
   ///
   /// Dart cannot cancel the future behind an `await _ble.startScan(...)`, and
   /// `stopScan()` only cuts its result stream. Each new scan entry and each
@@ -5648,10 +7200,38 @@ class RecorderController extends ChangeNotifier {
   /// [recordingView] fail closed for a real local copy.
   List<String> exportedPaths = [];
 
+  /// Last live export path registered by `_onRealtimeState`; the 50 Hz stream
+  /// must not rebuild the catalog/sort/map for a path already listed.
+  String? _registeredLivePath;
+
   /// Cached on-disk size of [exportedPaths]; recomputed asynchronously after
   /// the list changes so the storage strip never blocks on I/O.
   int _localExportBytes = 0;
   int _localStorageUsageGeneration = 0;
+
+  /// Exact path set the cached byte total was computed for, plus the live
+  /// file's own last measured size. Together they allow a per-slice refresh to
+  /// re-stat only the live file while its path set is unchanged.
+  List<String>? _localExportBytesPaths;
+  String? _liveStoragePath;
+  int? _liveStorageLength;
+
+  /// Number of synchronous file stat calls made by
+  /// [refreshLocalStorageUsage].
+  @visibleForTesting
+  int get localStorageStatCountForTesting => _localStorageStatCount;
+  int _localStorageStatCount = 0;
+
+  int _syncStorageSize(String path) {
+    _localStorageStatCount++;
+    try {
+      final stat = File(path).statSync();
+      if (stat.type == FileSystemEntityType.file) return stat.size;
+    } catch (error) {
+      debugPrint('local storage size failed for $path: $error');
+    }
+    return 0;
+  }
 
   /// In-flight `.opus → .wav` conversions, keyed by source path.
   ///
@@ -5765,10 +7345,76 @@ class RecorderController extends ChangeNotifier {
   Future<void> _transcriptsLoaded = Future<void>.value();
 
   /// True when the startup transcript load could not read/adopt the stored
-  /// file. Every write still goes to the in-memory table, but a destructive
-  /// local operation that depends on the persisted path-keyed sidecars (WAV
-  /// cleanup) must refuse instead of persisting an empty table over it.
+  /// file. The in-memory table still updates (the current run stays usable),
+  /// but every write to disk is refused fail-closed by [_persistTranscripts]:
+  /// saving would replace bytes this process never read. Destructive local
+  /// operations that depend on the persisted path-keyed sidecars (WAV cleanup)
+  /// refuse as well.
   bool _transcriptsLoadFailed = false;
+
+  /// True while the startup transcript merge is still awaiting the store.
+  ///
+  /// Local deletions/renames/alias resets that happen inside this window
+  /// record tombstones (and rename migrations) so the late merge cannot
+  /// resurrect bytes the user already removed.
+  bool _transcriptsLoadPending = false;
+  final Set<String> _transcriptDeletedPaths = <String>{};
+  final Set<int> _transcriptDeletedFileIds = <int>{};
+  final Set<String> _transcriptDeletedMetadataKeys = <String>{};
+  final Set<String> _transcriptDeletedTranslationKeys = <String>{};
+  final Map<String, String> _transcriptRenames = <String, String>{};
+  final Map<String, Set<String>> _transcriptDeletedAliasSpeakersByPath =
+      <String, Set<String>>{};
+  final Map<int, Set<String>> _transcriptDeletedAliasSpeakersByFileId =
+      <int, Set<String>>{};
+
+  void _tombstoneTranscriptFileId(int fileId) {
+    if (!_transcriptsLoadPending) return;
+    _transcriptDeletedFileIds.add(fileId);
+    _transcriptDeletedMetadataKeys.add('file:$fileId');
+    _transcriptDeletedTranslationKeys.add('file:$fileId');
+  }
+
+  void _tombstoneTranscriptPath(String path) {
+    if (!_transcriptsLoadPending) return;
+    _transcriptDeletedPaths.add(path);
+    _transcriptDeletedMetadataKeys.add('path:$path');
+    _transcriptDeletedTranslationKeys.add('path:$path');
+    final key = _recordingKey(path: path);
+    _transcriptDeletedMetadataKeys.add(key);
+    _transcriptDeletedTranslationKeys.add(key);
+    final id = fileIdFromPath(path);
+    if (id != null) _tombstoneTranscriptFileId(id);
+  }
+
+  void _recordTranscriptRename(String oldPath, String newPath) {
+    if (!_transcriptsLoadPending || oldPath == newPath) return;
+    // Compose a chain (old → mid → new) so the merge follows every hop.
+    final updated = <String, String>{};
+    for (final entry in _transcriptRenames.entries) {
+      updated[entry.key] = entry.value == oldPath ? newPath : entry.value;
+    }
+    updated[oldPath] = newPath;
+    _transcriptRenames
+      ..clear()
+      ..addAll(updated);
+    final oldBlocked = _transcriptDeletedAliasSpeakersByPath.remove(oldPath);
+    if (oldBlocked != null && oldBlocked.isNotEmpty) {
+      _transcriptDeletedAliasSpeakersByPath
+          .putIfAbsent(newPath, () => <String>{})
+          .addAll(oldBlocked);
+    }
+  }
+
+  void _clearTranscriptLoadTombstones() {
+    _transcriptDeletedPaths.clear();
+    _transcriptDeletedFileIds.clear();
+    _transcriptDeletedMetadataKeys.clear();
+    _transcriptDeletedTranslationKeys.clear();
+    _transcriptRenames.clear();
+    _transcriptDeletedAliasSpeakersByPath.clear();
+    _transcriptDeletedAliasSpeakersByFileId.clear();
+  }
 
   /// Legacy expand id (device list no longer expands for playback).
   int? expandedFileId;
@@ -5792,6 +7438,26 @@ class RecorderController extends ChangeNotifier {
 
   /// Position ticks for the transport only; see [_playbackPosition].
   ValueListenable<Duration> get playbackPosition => _playbackPosition;
+
+  /// 10 Hz live input level of the current take (pre-DSP device input).
+  ///
+  /// Narrow signal: feeding PCM windows never calls [notifyListeners].
+  ValueListenable<LiveLevel> get liveInputLevel => _liveLevelMeter;
+
+  /// Local 「试音自检」 state; narrow signal like [liveInputLevel].
+  ValueListenable<SelfTestState> get selfTestState => _selfTest.state;
+
+  /// Starts the local self-test (an ordinary App take, see [SelfTestRunner]).
+  Future<void> startSelfTest() async {
+    if (_disposed) return;
+    await _selfTest.start();
+  }
+
+  /// Cancels a running/queued self-test; only its own take is ever stopped.
+  Future<void> cancelSelfTest() async {
+    if (_disposed) return;
+    await _selfTest.cancel();
+  }
 
   Duration duration = Duration.zero;
   double playbackSpeed = 1.0;
@@ -5821,6 +7487,24 @@ class RecorderController extends ChangeNotifier {
   }
 
   ExportProgress exportProgress = ExportProgress();
+
+  /// Wi‑Fi export progress arrives once per WebSocket slice (~50 Hz) while a
+  /// file transfers. Only the byte counters are progress; every phase, file,
+  /// message, credential, saved-path or error change is an edge and must
+  /// notify at once — a cancel or a phase switch may never wait for a window.
+  /// Progress-only updates coalesce with the same 150 ms leading + trailing
+  /// shape as the live stream, so the last tick is never dropped.
+  static const Duration _wifiProgressNotifyInterval = Duration(
+    milliseconds: 150,
+  );
+  DateTime? _lastWifiProgressNotifyAt;
+  Timer? _wifiProgressNotifyTail;
+
+  /// Whether a trailing Wi‑Fi progress notify is still scheduled. Test seam
+  /// only; production never observes the timer.
+  @visibleForTesting
+  bool get debugWifiProgressNotifyTimerPending =>
+      _wifiProgressNotifyTail != null;
 
   /// True once the controller has verified the transfer result.
   ///
@@ -5931,13 +7615,19 @@ class RecorderController extends ChangeNotifier {
   /// unparsable WAV stub and a raw `.opus.bin` all count as missing), so the
   /// Wi-Fi export target list and the single-row download action agree with the
   /// "已下载" marker and the delete confirmation.
-  List<OfflineFileEntry> get unexportedFiles =>
-      files.where((f) => !_hasExactLocalCopyEntry(f)).toList();
+  List<OfflineFileEntry> get unexportedFiles {
+    _beginLocalFactsRead();
+    return files.where((f) => !_hasExactLocalCopyEntry(f)).toList();
+  }
 
-  List<OfflineFileEntry> get selectedUnexportedFiles =>
-      selectedFiles.where((f) => !_hasExactLocalCopyEntry(f)).toList();
+  List<OfflineFileEntry> get selectedUnexportedFiles {
+    _beginLocalFactsRead();
+    return selectedFiles.where((f) => !_hasExactLocalCopyEntry(f)).toList();
+  }
 
   Future<void> startScan() async {
+    final preserveOutcome = _preserveOutcomeOnScan;
+    _preserveOutcomeOnScan = false;
     // Reaching here means the user asked for a scan, or an automatic caller
     // that already verified `!_explicitDisconnect` (drop reconnect, ladder
     // timer, Wi-Fi export recovery — the cold-start path runs before any
@@ -5954,31 +7644,39 @@ class RecorderController extends ChangeNotifier {
     _boundReconnectTimer?.cancel();
     _boundReconnectTimer = null;
     _scanTimeoutTimer?.cancel();
-    errorMessage = null;
-    phase = AppPhase.scanning;
-    statusMessage = '正在检查蓝牙…';
-    notifyListeners();
+    if (!preserveOutcome) {
+      errorMessage = null;
+      phase = AppPhase.scanning;
+      statusMessage = '正在检查蓝牙…';
+      notifyListeners();
+    }
     try {
       final saved = bound ? lastKnownDevice : null;
       if (saved != null && await _ble.isD3200ConnectedToSystem(saved.id)) {
         if (superseded()) return;
-        statusMessage = '正在恢复 ${saved.displayName} 的连接…';
-        notifyListeners();
+        if (!preserveOutcome) {
+          statusMessage = '正在恢复 ${saved.displayName} 的连接…';
+          notifyListeners();
+        }
         await connect(saved);
         if (superseded()) return;
         if (connected) return;
 
         // The restored link went stale while being adopted. Fall back to a
         // normal scan without leaving the failed direct-connect error visible.
-        errorMessage = null;
-        phase = AppPhase.scanning;
-        statusMessage = '正在检查蓝牙…';
-        notifyListeners();
+        if (!preserveOutcome) {
+          errorMessage = null;
+          phase = AppPhase.scanning;
+          statusMessage = '正在检查蓝牙…';
+          notifyListeners();
+        }
       }
       await _ble.startScan(timeout: _bleScanTimeout);
       if (superseded()) return;
-      statusMessage = '正在扫描 soundcore Work（D3200）…';
-      notifyListeners();
+      if (!preserveOutcome) {
+        statusMessage = '正在扫描 soundcore Work（D3200）…';
+        notifyListeners();
+      }
       if (!connected && phase == AppPhase.scanning) {
         // FlutterBluePlus stops its native scan when the timeout elapses, but
         // startScan() returns as soon as scanning begins. Mirror that timeout
@@ -5992,13 +7690,15 @@ class RecorderController extends ChangeNotifier {
     } catch (e) {
       // A superseded attempt (explicit disconnect or a newer scan) must not
       // cancel the newer owner's timeout timer, surface a scan error nobody
-      // is waiting for, or re-arm the reconnect ladder (C7).
+      // is waiting for, or re-arm the reconnect ladder.
       if (superseded()) return;
       _scanTimeoutTimer?.cancel();
       logAppError('BLE scan', e);
-      errorMessage = bleErrorText(e);
-      phase = AppPhase.idle;
-      statusMessage = null;
+      if (!preserveOutcome) {
+        errorMessage = bleErrorText(e);
+        phase = AppPhase.idle;
+        statusMessage = null;
+      }
       // A failed scan start (BT off, permission denied, adapter unavailable)
       // used to end the ladder: the 30 s scan timeout is never armed and no
       // reconnect timer exists yet, so a bound device would wait for a manual
@@ -6009,18 +7709,24 @@ class RecorderController extends ChangeNotifier {
   }
 
   Future<void> stopScan() async {
+    // Stopping the scan is an explicit cancellation of a pending shortcut
+    // request; its timer must not fire later.
+    _finishRecordingShortcut();
     _boundReconnectTimer?.cancel();
     _boundReconnectTimer = null;
     _scanTimeoutTimer?.cancel();
     await _ble.stopScan();
     if (!connected) phase = AppPhase.idle;
     statusMessage = devices.isEmpty && adsSeen > 0
-        ? '已见 $adsSeen 条 BLE 广播，无匹配 D3200 — 请重启录音豆后重试'
+        ? '已见 $adsSeen 台 BLE 设备，无匹配 D3200 — 请重启录音豆后重试'
         : null;
     notifyListeners();
   }
 
   Future<void> _finishTimedOutScan() async {
+    if (_recordingShortcutPending && _recordingShortcutConnectEpoch == null) {
+      _failRecordingShortcut('未在 30 秒内找到已绑定的录音豆，请靠近设备后重试');
+    }
     await stopScan();
     _scheduleBoundReconnect();
   }
@@ -6032,12 +7738,22 @@ class RecorderController extends ChangeNotifier {
       phase == AppPhase.idle &&
       !_ble.isConnecting &&
       // The user disconnected on purpose: no automatic path may scan or
-      // connect the device back (C7). Only an explicit entry point — a manual
+      // connect the device back. Only an explicit entry point — a manual
       // scan/connect, which clears the flag — re-opens the ladder.
       !_explicitDisconnect &&
       !isWifiExportSession &&
       !isExporting &&
       !needsWifiJoin;
+
+  void _onAdapterOn(bool on) {
+    if (_disposed || !on) return;
+    // Reuse the one fail-closed gate that already encodes the user's explicit
+    // disconnect, busy export, Wi-Fi session, connect-in-flight and idle-phase
+    // requirements. This path must never bypass `_explicitDisconnect`.
+    if (!_canRetryBoundConnection) return;
+    _resetBoundReconnectBackoff();
+    unawaited(startScan());
+  }
 
   void _scheduleBoundReconnect({String retryReason = '未找到已绑定设备'}) {
     // startScan awaits the BLE stack before this point; the controller can be
@@ -6084,6 +7800,7 @@ class RecorderController extends ChangeNotifier {
   /// addressed by `fileId` alone, which is only unique per recorder.
   void _beginDeviceActionScope(String? targetId) {
     if (targetId != _currentDeviceId) {
+      _retireAppTakeOnDeviceSwitch(targetId);
       _dropDeviceDeleteStateForOtherDevice(targetId);
     }
     if (_deviceActionMessage != null &&
@@ -6096,6 +7813,61 @@ class RecorderController extends ChangeNotifier {
             pending.kind != _DeviceActionKind.reset)) {
       _pendingDeviceAction = null;
     }
+  }
+
+  /// Retires in-memory App take state when [connect] targets another recorder.
+  ///
+  /// A passive link drop keeps the old device's owner-scoped stop latch so a
+  /// reconnect to that same recorder can still stop its open take. Switching
+  /// to a different recorder is a hard boundary for the in-memory take: its
+  /// journal row becomes interrupted, and its token/paused memo must never
+  /// leak into the new device's device-key take or make exit send `00` there.
+  void _retireAppTakeOnDeviceSwitch(String? targetId) {
+    final previousId = _currentDeviceId;
+    if (targetId == previousId) return;
+    final take = _appTake;
+    if (take != null) {
+      _dropAppTake(
+        reason: 'device switched to ${targetId ?? "-"}',
+        phase: TakePhase.interrupted,
+        fileId: take.fileId ?? _deviceReportedFileId,
+      );
+    }
+    final memo = _pausedAppTakeMemo;
+    if (memo != null) {
+      _journalTake(
+        token: memo.token,
+        owner: TakeOwner.app,
+        phase: TakePhase.interrupted,
+        fileId: memo.fileId,
+        startedAt: memo.startedAt,
+        preStartIds: memo.preStartIds,
+        fileIdWasPreExisting: memo.fileIdWasPreExisting,
+        identityUnproven: memo.identityUnproven,
+      );
+      if (_takeToken == memo.token) {
+        _rememberRetiredPreStartIds(memo.token, take: memo);
+        _takeToken = null;
+      }
+      _pausedAppTakeMemo = null;
+    }
+    final token = _takeToken;
+    if (token != null) {
+      if (token > 0) {
+        _finishOrphanToken(
+          token,
+          phase: TakePhase.interrupted,
+          fileId: _deviceReportedFileId,
+        );
+      } else {
+        _finishNonAppToken(token);
+      }
+    }
+    _appTakeStarted = false;
+    _resumeHint = null;
+    _resumePendingTake = null;
+    _restoredTake = null;
+    _clearAttemptBackgroundSink();
   }
 
   /// Forget delete intents that belong to the recorder being left behind.
@@ -6187,12 +7959,33 @@ class RecorderController extends ChangeNotifier {
     if (blocksRecordingControl) {
       return '设备正忙，请稍后再试';
     }
+    // A live take owns the current link. Switching or tearing it down while
+    // recording would drop the active stream, so reconnect waits for stop.
+    if (recording) {
+      return '录音中不能连接设备，请先结束录音';
+    }
     // A paused take is still open on the device. Switching to a different
     // device would abandon it; reconnecting the same device is allowed.
     if (recordingPaused && targetId != _currentDeviceId) {
       return '录音已暂停，请继续或结束当前录音';
     }
     return null;
+  }
+
+  /// Clears every per-link encryption artifact before a new link or after a
+  /// teardown. A pending handshake settles `false` immediately so its callers
+  /// never wait for the old link's timeout; the ECDH keypair is discarded so
+  /// the next link derives a fresh one.
+  void _resetEncryptSessionForNewLink() {
+    encryptReady = false;
+    final handshake = _encryptCompleter;
+    if (handshake != null && !handshake.isCompleted) {
+      handshake.complete(false);
+    }
+    _encryptCompleter = null;
+    _encryptHandshakeEpoch = null;
+    _encryptInFlight = null;
+    _crypto.resetSession();
   }
 
   Future<void> connect(ScannedDevice d) async {
@@ -6205,20 +7998,68 @@ class RecorderController extends ChangeNotifier {
 
     final blocked = _connectBlockedReason(d);
     if (blocked != null) {
-      errorMessage = blocked;
-      notifyListeners();
+      if (_recordingShortcutPending) {
+        _failRecordingShortcut(blocked);
+      } else {
+        errorMessage = blocked;
+        notifyListeners();
+      }
       return;
     }
+
+    // A user-initiated attempt that passed the refusal gate is a fresh
+    // "try now": it ends the explicit-disconnect window, so a *failed* connect
+    // can arm the bound-device reconnect ladder again. Automatic entry points
+    // never reach this line with the flag set — the scan-batch auto-connect
+    // bails out on it and `startScan` clears it at its own entry. Kept
+    // synchronous and before the first `await` on purpose: a
+    // `forceDisconnect()` that lands while the BLE connect is in flight must
+    // stay the last write, so its teardown still wins.
+    _explicitDisconnect = false;
+
+    // Whether an old link is still open and must be torn down before the new
+    // GATT connection. Captured synchronously before `connected` is cleared.
+    final hadLink = connected || _ble.isConnected;
+
+    // This chain owns the connect state until a teardown or a newer attempt
+    // bumps the generation. Captured synchronously, before the first `await`,
+    // so a `forceDisconnect()` that lands later is always the last write.
+    final attemptEpoch = ++_connectAttemptEpoch;
+    _activeConnectAttemptEpoch = attemptEpoch;
 
     // A queued start belongs to the link that was finishing the previous take;
     // the old transport's final must never flush `0x18/82 01` on the new link.
     // Kept after the refusal gate above: a rejected connect keeps the press.
     _clearQueuedStart();
+    // Bind a pending recording shortcut to this attempt; an unrelated target
+    // or a request owned by an older attempt is cleared instead of riding
+    // along.
+    _claimRecordingShortcutForConnect(attemptEpoch, d);
 
-    if (_recordingShortcutPending) {
-      _recordingShortcutConnecting = true;
-      _recordingShortcutTimer?.cancel();
-      _recordingShortcutTimer = null;
+    // Every connect opens a fresh link, even when the previous one is still
+    // connected: drop the old session/handshake and rotate the ECDH keypair.
+    _resetEncryptSessionForNewLink();
+    if (hadLink) {
+      // The old link's queued writes and transport waits belong to the old
+      // owner; invalidate them synchronously so nothing can cross over.
+      _wire.failAll(StateError('连接已切换'));
+      _liveStartGeneration++;
+      _liveStartQueuedFileId = null;
+      _liveStartQueuedToken = null;
+      _liveStartInFlightFileId = null;
+      _liveStartInFlightToken = null;
+      _resumeHint = null;
+      _pullTransportGeneration++;
+      _blePull.cancel();
+      _cancelPauseClaim();
+      _takeLiveEvidenceEpoch = -1;
+      _stopBatteryPoll();
+      _finishFileListRun(_activeFileListRun, _FileListResult.disconnected);
+      _clearAttemptBackgroundSink();
+      _selfTest.onDisconnected();
+      _liveLevelMeter.reset();
+      _liveLevelTakeToken = null;
+      _currentRecording?.finalizing = false;
     }
 
     _beginDeviceActionScope(d.id);
@@ -6237,84 +8078,123 @@ class RecorderController extends ChangeNotifier {
     _acceptDeviceInfo = false;
     _deviceInfoRxBaseline = _ble.rxSeq;
     notifyListeners();
-    // Start while the activity is visible. Android 12+ restricts launching a
-    // foreground service after the app has already entered the background.
-    await BackgroundSyncService.start();
-    bool? shortcutResult;
-    String? shortcutFailure;
     try {
-      await _ble.connect(d.id, serviceUuidHint: d.serviceUuid);
-      // Retry after GATT is ready in case Android initially rejected the
-      // connected-device service before Bluetooth permission settled.
+      if (hadLink) {
+        if (realtimeState.active || realtimeState.fileId != null) {
+          await _stopRealtimeBeforeDisconnect();
+          if (attemptEpoch != _connectAttemptEpoch || _disposed) return;
+        }
+        await _ble.disconnect();
+        if (attemptEpoch != _connectAttemptEpoch || _disposed) return;
+      }
+      // Start while the activity is visible. Android 12+ restricts launching a
+      // foreground service after the app has already entered the background.
       await BackgroundSyncService.start();
-      connected = true;
-      phase = AppPhase.ready;
-      statusMessage = '已连接';
-      lastKnownDevice = d;
-      _acceptDeviceInfo = true;
-      // D3200 treats the first successful GATT connection as ownership: after
-      // connecting it stops discoverable advertising to other hosts even when
-      // no separate bind command was sent. Persist that observed device state
-      // so only this exact recorder is eligible for automatic reconnection.
-      bound = true;
-      _scheduleDevicePersist();
-      notifyListeners();
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      await refreshInfo();
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-      // Automatic post-connect sync is housekeeping, not user feedback: no
-      // 「时钟已同步」 banner and no pending action that could swallow a later
-      // manual sync ACK.
-      await syncTime(showFeedback: false);
-      // ECDH encrypt handshake so file exports can be decrypted.
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      await establishEncryptSession();
-      shortcutResult = await _runPendingRecordingShortcutIfReady();
-      if (shortcutResult == false) shortcutFailure = errorMessage;
-      _startBatteryPoll();
-      // Home may already be visible before an iOS connection completes, so its
-      // initial tab refresh has already returned while disconnected. Always
-      // request the device inventory once the GATT session is fully ready.
-      // `coalesce: false` guarantees a generation that starts after the link
-      // is ready instead of a stale pre-connect list.
-      await _requestFileList('connected', coalesce: false);
-      // If the bean is already recording, start BLE realtime pull automatically.
-      if (recording || info?.recording == true) {
-        await _maybeStartAutoRealtime(reason: 'connected');
-      }
-      // Retry deletions whose acknowledgement was lost with the previous
-      // connection (app quit / device out of range right after a session).
-      if (!recording && info?.recording != true) {
-        unawaited(_flushPendingDeviceDeletes());
-      }
-      if (shortcutResult == false) {
-        statusMessage = '快捷录音未开始';
-        errorMessage = shortcutFailure ?? '无法开始录音';
+      bool? shortcutResult;
+      String? shortcutFailure;
+      try {
+        if (attemptEpoch != _connectAttemptEpoch) return;
+        _wireBroken = false;
+        await _ble.connect(d.id, serviceUuidHint: d.serviceUuid);
+        // Retry after GATT is ready in case Android initially rejected the
+        // connected-device service before Bluetooth permission settled.
+        await BackgroundSyncService.start();
+        if (attemptEpoch != _connectAttemptEpoch || _disposed) return;
+        if (!_ble.isConnected) throw StateError('连接未能保持');
+        connected = true;
+        phase = AppPhase.ready;
+        statusMessage = '已连接';
+        lastKnownDevice = d;
+        _acceptDeviceInfo = true;
+        // D3200 treats the first successful GATT connection as ownership:
+        // after connecting it stops discoverable advertising to other hosts
+        // even when no separate bind command was sent. Persist that observed
+        // device state so only this exact recorder is eligible for automatic
+        // reconnection.
+        bound = true;
+        _scheduleDevicePersist();
         notifyListeners();
-      } else if (shortcutResult == true && recording) {
-        statusMessage = '录音中';
-        notifyListeners();
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        if (_connectChainSuperseded(attemptEpoch)) return;
+        await refreshInfo();
+        if (_connectChainSuperseded(attemptEpoch)) return;
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        if (_connectChainSuperseded(attemptEpoch)) return;
+        // Automatic post-connect sync is housekeeping, not user feedback: no
+        // 「时钟已同步」 banner and no pending action that could swallow a later
+        // manual sync ACK.
+        await syncTime(showFeedback: false);
+        if (_connectChainSuperseded(attemptEpoch)) return;
+        // ECDH encrypt handshake so file exports can be decrypted.
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        if (_connectChainSuperseded(attemptEpoch)) return;
+        await establishEncryptSession();
+        if (_connectChainSuperseded(attemptEpoch)) return;
+        shortcutResult = await _runPendingRecordingShortcutIfReady();
+        if (_connectChainSuperseded(attemptEpoch)) return;
+        if (shortcutResult == false) shortcutFailure = errorMessage;
+        _startBatteryPoll();
+        // Home may already be visible before an iOS connection completes, so
+        // its initial tab refresh has already returned while disconnected.
+        // Always request the device inventory once the GATT session is fully
+        // ready. `coalesce: false` guarantees a generation that starts after
+        // the link is ready instead of a stale pre-connect list.
+        await _requestFileList('connected', coalesce: false);
+        if (_connectChainSuperseded(attemptEpoch)) return;
+        // If the bean is already recording, start BLE realtime pull
+        // automatically.
+        if (recording || info?.recording == true) {
+          await _maybeStartAutoRealtime(reason: 'connected');
+          if (_connectChainSuperseded(attemptEpoch)) return;
+        }
+        // Retry deletions whose acknowledgement was lost with the previous
+        // connection (app quit / device out of range right after a session).
+        if (!recording && info?.recording != true) {
+          if (_connectChainSuperseded(attemptEpoch)) return;
+          unawaited(_flushPendingDeviceDeletes());
+        }
+        if (_connectChainSuperseded(attemptEpoch)) return;
+        if (shortcutResult == false) {
+          statusMessage = '快捷录音未开始';
+          errorMessage = shortcutFailure ?? '无法开始录音';
+          notifyListeners();
+        } else if (shortcutResult == true && recording) {
+          statusMessage = '录音中';
+          notifyListeners();
+        }
+      } catch (e) {
+        // A teardown or a newer chain owns the state now: no stale error text,
+        // no idle phase, no reconnect ladder from this attempt.
+        if (attemptEpoch != _connectAttemptEpoch || _disposed) return;
+        // Map to one actionable sentence; the raw exception is in the app log.
+        logAppError('BLE connect', e);
+        // The attempt target — not `_currentDeviceId` — supplies the firmware:
+        // the next lines reset `activeDevice` to `lastKnownDevice`, and a
+        // failed new device must never borrow the previous device's firmware.
+        final connectionError = FirmwareCompat.appendClause(
+          bleErrorText(e),
+          _firmwareClauseFor(deviceId: d.id, includeUnknown: false),
+        );
+        errorMessage = connectionError;
+        phase = AppPhase.idle;
+        statusMessage = null;
+        // Keep lastKnownDevice if we had one from a prior session.
+        activeDevice = lastKnownDevice;
+        connected = false;
+        _acceptDeviceInfo = false;
+        if (!_ble.isConnected) {
+          await BackgroundSyncService.stop();
+          if (attemptEpoch != _connectAttemptEpoch || _disposed) return;
+        }
+        _scheduleBoundReconnect();
+        if (_recordingShortcutPending) {
+          _failRecordingShortcut(connectionError);
+        } else {
+          notifyListeners();
+        }
       }
-    } catch (e) {
-      // Map to one actionable sentence; the raw exception is in the app log.
-      logAppError('BLE connect', e);
-      final connectionError = bleErrorText(e);
-      errorMessage = connectionError;
-      phase = AppPhase.idle;
-      statusMessage = null;
-      // Keep lastKnownDevice if we had one from a prior session.
-      activeDevice = lastKnownDevice;
-      connected = false;
-      _acceptDeviceInfo = false;
-      if (!_ble.isConnected) {
-        await BackgroundSyncService.stop();
-      }
-      _scheduleBoundReconnect();
-      if (_recordingShortcutPending) {
-        _failRecordingShortcut(connectionError);
-      } else {
-        notifyListeners();
-      }
+    } finally {
+      _releaseRecordingShortcutForConnect(attemptEpoch);
     }
   }
 
@@ -6394,7 +8274,11 @@ class RecorderController extends ChangeNotifier {
     // window, while `_ble.isConnected` is still true, and open a new take the
     // user no longer asked for.
     _clearQueuedStart();
+    _finishRecordingShortcut();
     _resumeHint = null;
+    _discardStartAckGate(tornDown: true);
+    _clearAppDeviceTakeOpen();
+    _pausedAppTakeMemo = null;
     final tornDownTake = _appTake;
     if (tornDownTake != null && !tornDownTake.appStopRequested) {
       tornDownTake.interrupted = true;
@@ -6421,11 +8305,28 @@ class RecorderController extends ChangeNotifier {
     _explicitDisconnect = true;
     // An in-flight `startScan` cannot be cancelled; bumping the epoch makes
     // its late error/continuation a no-op instead of a stale scan error plus
-    // a re-armed reconnect (C7). The predicate above keeps every later
+    // a re-armed reconnect. The predicate above keeps every later
     // automatic path out while the disconnect stands.
     _scanEpoch++;
     _acceptDeviceInfo = false;
     _connectionEpoch++;
+    // Invalidate the in-flight connect chain and handshake: their continuations
+    // must neither publish `connected = true` nor restore `ready` after this
+    // teardown. Completing the handshake immediately avoids leaving its callers
+    // on the full timeout.
+    _connectAttemptEpoch++;
+    _activeConnectAttemptEpoch = null;
+    _resetEncryptSessionForNewLink();
+    _wire.failAll(StateError('连接已断开'));
+    _liveStartGeneration++;
+    _liveStartQueuedFileId = null;
+    _liveStartQueuedToken = null;
+    _liveStartInFlightFileId = null;
+    _liveStartInFlightToken = null;
+    _pullTransportGeneration++;
+    _blePull.cancel();
+    _cancelPauseClaim();
+    _takeLiveEvidenceEpoch = -1;
     if (_pendingDeviceAction?.kind != _DeviceActionKind.reset) {
       _pendingDeviceAction = null;
     }
@@ -6451,7 +8352,7 @@ class RecorderController extends ChangeNotifier {
     // thereby clear) the explicit-disconnect window this method just set.
     // `stopScan` also cancels the BLE layer's result subscription, so no late
     // batch can follow. It swallows stack errors and is a no-op when idle, and
-    // it must not block this teardown, hence unawaited (C7).
+    // it must not block this teardown, hence unawaited.
     unawaited(_ble.stopScan());
     // Keep lastKnownDevice / bound for offline Device tab; clear live session only.
     activeDevice = lastKnownDevice;
@@ -6463,7 +8364,14 @@ class RecorderController extends ChangeNotifier {
     recording = false;
     _recordWireStatus = 0;
     realtimeState = const RealtimeStreamState();
+    _liveStoragePath = null;
+    _liveStorageLength = null;
     _resetRealtimeNotifyThrottle();
+    // An explicit teardown ends the self-test and the level signal even when
+    // the link was already quiet.
+    _selfTest.onDisconnected();
+    _liveLevelMeter.reset();
+    _liveLevelTakeToken = null;
     _currentRecording?.finalizing = false;
     encryptReady = false;
     _crypto.resetSession();
@@ -6535,6 +8443,11 @@ class RecorderController extends ChangeNotifier {
     if (!_ble.isConnected) return false;
     if (encryptReady && _crypto.hasSession) return true;
 
+    // The link generation this handshake belongs to. A handshake that settles
+    // after a teardown or a drop must publish nothing.
+    final handshakeEpoch = _connectAttemptEpoch;
+    if (!_handshakeEpochCurrent(handshakeEpoch)) return false;
+
     final mac =
         activeDevice?.macAddress ??
         info?.boxMac ??
@@ -6544,7 +8457,8 @@ class RecorderController extends ChangeNotifier {
     phase = AppPhase.busy;
     notifyListeners();
 
-    _encryptCompleter = Completer<bool>();
+    final completer = _encryptCompleter = Completer<bool>();
+    _encryptHandshakeEpoch = handshakeEpoch;
     try {
       final pub = _crypto.ensureKeyPair();
       // Feishu stores MAC on EncryptMessageDispatch for session storage key.
@@ -6553,31 +8467,57 @@ class RecorderController extends ChangeNotifier {
         ...logs,
       ].take(80).toList();
       await _writeWire(DeviceCommands.notifyEncryptPublicKey(pub));
-      final ok = await _encryptCompleter!.future.timeout(timeout);
+      // The field may be cleared by a teardown while the write is in flight;
+      // the local reference still resolves the handshake instead of throwing.
+      final ok = await completer.future.timeout(timeout);
+      if (!_handshakeSessionAlive(handshakeEpoch)) {
+        // The link/epoch this handshake belonged to is gone. Publish nothing:
+        // the drop path already reset encryptReady/phase and armed a scan.
+        return false;
+      }
       encryptReady = ok;
       statusMessage = ok ? '设备已就绪' : '设备准备失败，请重新连接';
       phase = AppPhase.ready;
       notifyListeners();
       return ok;
     } on TimeoutException {
+      // A teardown, a newer connect attempt or dispose superseded this
+      // handshake while the timeout fired: do not publish an error on a link
+      // the controller no longer owns.
+      if (!_handshakeEpochCurrent(handshakeEpoch)) return false;
       encryptReady = false;
-      errorMessage = '设备准备超时，请重新连接';
+      errorMessage = FirmwareCompat.appendClause(
+        '设备准备超时，请重新连接',
+        _firmwareClauseFor(includeUnknown: false),
+      );
       statusMessage = '设备准备超时，请重新连接';
-      phase = AppPhase.ready;
+      _restoreReadyAfterHandshake(handshakeEpoch);
       notifyListeners();
       return false;
     } catch (e) {
+      // A forced teardown fails the in-flight write synchronously; a newer
+      // connect attempt abandons it the same way. Never surface that stale
+      // failure as an error or notify after the link is gone / disposed.
+      if (!_handshakeEpochCurrent(handshakeEpoch)) return false;
       logAppError('encrypt session', e);
       encryptReady = false;
-      errorMessage = bleErrorText(e);
+      errorMessage = FirmwareCompat.appendClause(
+        bleErrorText(e),
+        _firmwareClauseFor(includeUnknown: false),
+      );
       // The optimistic 「正在准备设备…」 label must not outlive the failure,
       // but a newer status from a concurrent packet/flow must win.
       if (statusMessage == '正在准备设备…') statusMessage = null;
-      phase = AppPhase.ready;
+      _restoreReadyAfterHandshake(handshakeEpoch);
       notifyListeners();
       return false;
     } finally {
-      _encryptCompleter = null;
+      if (identical(_encryptCompleter, completer)) {
+        _encryptCompleter = null;
+        if (_encryptHandshakeEpoch == handshakeEpoch) {
+          _encryptHandshakeEpoch = null;
+        }
+      }
     }
   }
 
@@ -6599,6 +8539,7 @@ class RecorderController extends ChangeNotifier {
     List<int> frame, {
     WireClass wireClass = WireClass.transport,
     bool Function()? stillValid,
+    void Function()? onWireStarted,
     void Function()? onWireCompleted,
   }) {
     if (_wireBroken || !_ble.isConnected) {
@@ -6608,6 +8549,7 @@ class RecorderController extends ChangeNotifier {
       frame,
       wireClass: wireClass,
       stillValid: stillValid,
+      onWireStarted: onWireStarted,
       onWireCompleted: onWireCompleted,
     );
   }
@@ -6655,6 +8597,7 @@ class RecorderController extends ChangeNotifier {
   Future<bool> _sendChecked(
     List<int> frame, {
     String? label,
+    void Function()? onWireStarted,
     void Function()? onWireCompleted,
   }) async {
     if (!_ble.isConnected) {
@@ -6671,6 +8614,7 @@ class RecorderController extends ChangeNotifier {
       await _writeWire(
         frame,
         wireClass: WireClass.interactive,
+        onWireStarted: onWireStarted,
         onWireCompleted: onWireCompleted,
       );
       // A command just went through — any earlier error (e.g. a stale
@@ -6745,7 +8689,18 @@ class RecorderController extends ChangeNotifier {
         downloadingFileId != null ||
         _bleBatchDownloadRunning ||
         _deviceDeleteConfirmationDepth > 0 ||
-        phase == AppPhase.connecting) {
+        phase == AppPhase.connecting ||
+        _wifiPrepareToken != null ||
+        // A pending resume owns busy only once `_wifiContinueBusyRun` is set;
+        // `_wifiContinuePendingRun` alone keeps the phase at ready (recording
+        // stays blocked through `_wifiExportBlocksRecording`), so an unrelated
+        // write finishing during the early journal await must still restore
+        // ready.
+        _wifiContinueBusyRun != null ||
+        isWifiExportSession ||
+        isExporting ||
+        needsWifiJoin ||
+        _wifiResumeTransferRunning) {
       return;
     }
     phase = connected ? AppPhase.ready : AppPhase.idle;
@@ -6826,25 +8781,76 @@ class RecorderController extends ChangeNotifier {
     return _startRecordChecked();
   }
 
+  /// The self-test's start: the same flow, tagged with its attempt id.
+  ///
+  /// The tag is what lets the controller inject the minted take token for
+  /// *this* press only (a normal start never injects one), so a queued
+  /// self-test that a normal start takes over can never adopt — and stop —
+  /// the take the user just started.
+  Future<bool> _startRecordForSelfTest(int attempt) async {
+    if (_startCancelNotice) clearStartCancelNotice();
+    try {
+      return await _startRecordChecked(attempt);
+    } finally {
+      _cancelledSelfTestAttempts.remove(attempt);
+    }
+  }
+
+  /// The self-test start window closed without a token: remember [attempt] so
+  /// its late continuation cannot send `01`, mint a token, or start ASR.
+  /// Attempt ids are monotonic; a newer retry never clears this marker.
+  void _onSelfTestStartTimeout(int attempt) {
+    _cancelledSelfTestAttempts.add(attempt);
+    if (_startQueued && _startQueuedAttemptId == attempt) {
+      _cancelQueuedSelfTestStart(attempt);
+    }
+  }
+
   /// Remembers a start pressed during the previous take's finishing transport.
   ///
   /// The queue is a delay only: it creates no session and no App take, and it
   /// never sends `0x18/82 01`. The full [_startRecordChecked] flow (including
   /// the idle probe) runs when the stream reports its final inactive state, so
   /// a take the device opened in the meantime is still refused.
-  void _queueStartAfterPreviousTake() {
+  ///
+  /// [selfTestAttemptId] is null for a normal press. The queue remembers which
+  /// press it belongs to: a takeover must tell the self-test that its attempt
+  /// was abandoned instead of letting it adopt the new take's token.
+  bool _queueStartAfterPreviousTake(int? selfTestAttemptId) {
     if (_startQueued) {
-      // A repeated press must not extend the wait: the first request keeps its
-      // own [startQueueTimeout] bound.
-      notifyListeners();
-      return;
+      if (_startQueuedAttemptId == selfTestAttemptId) {
+        // A repeated press must not extend the wait: the first request keeps
+        // its own [startQueueTimeout] bound.
+        notifyListeners();
+        return true;
+      }
+      if (selfTestAttemptId != null) {
+        // A self-test press never takes over a queued normal start.
+        return false;
+      }
+      // A normal press takes the queue over from a queued self-test. That run
+      // owns no take yet, so it ends as superseded without any stop.
+      final abandoned = _startQueuedAttemptId;
+      _startQueuedAttemptId = null;
+      if (abandoned != null && !_disposed) {
+        _selfTest.onAttemptAbandoned(abandoned);
+      }
+      _startQueueTimer?.cancel();
+      _startQueueTimer = null;
+      _startQueued = false;
     }
     _startQueued = true;
+    _startQueuedAttemptId = selfTestAttemptId;
     _startQueueTimer?.cancel();
     _startQueueTimer = Timer(startQueueTimeout, () {
       _startQueueTimer = null;
       if (!_startQueued) return;
+      final abandoned = _startQueuedAttemptId;
+      _startQueuedAttemptId = null;
       _startQueued = false;
+      if (abandoned != null && !_disposed) {
+        _selfTest.onAttemptAbandoned(abandoned);
+      }
       statusMessage = '自动开始已取消';
       errorMessage = '上一段录音保存超时，请稍后再开始';
       notifyListeners();
@@ -6852,6 +8858,7 @@ class RecorderController extends ChangeNotifier {
     statusMessage = '正在保存上一段，将自动开始…';
     errorMessage = null;
     notifyListeners();
+    return true;
   }
 
   /// Drops a queued start without touching the current take.
@@ -6859,6 +8866,11 @@ class RecorderController extends ChangeNotifier {
     _startQueueTimer?.cancel();
     _startQueueTimer = null;
     _startQueued = false;
+    final abandoned = _startQueuedAttemptId;
+    _startQueuedAttemptId = null;
+    if (abandoned != null && !_disposed) {
+      _selfTest.onAttemptAbandoned(abandoned);
+    }
   }
 
   /// Runs the queued start once the previous live transport is gone.
@@ -6892,28 +8904,60 @@ class RecorderController extends ChangeNotifier {
         return;
       }
       if (_liveTransportFinalizing) return;
+      // Detach the queue's attempt before clearing it: the flush is the one
+      // path where a queued press continues, so it must never be reported as
+      // abandoned. Everything else that drops the queue (stop, takeover,
+      // disconnect, timeout) abandons it through [_clearQueuedStart].
+      final attempt = _startQueuedAttemptId;
+      _startQueuedAttemptId = null;
       _clearQueuedStart();
       statusMessage = '正在开始录音…';
       notifyListeners();
-      unawaited(_startRecordChecked());
+      unawaited(
+        _startRecordChecked(attempt).then((ok) {
+          if (!ok && attempt != null && !_disposed) {
+            _selfTest.onStartFailed(attempt);
+          }
+        }),
+      );
     });
   }
 
-  Future<bool> _startRecordChecked() {
-    if (_startRecordInFlight) return Future<bool>.value(false);
+  Future<bool> _startRecordChecked([int? selfTestAttemptId]) async {
+    if (_startRecordInFlight) return false;
     _startRecordInFlight = true;
-    return _startRecordCheckedInner().whenComplete(() {
+    var started = false;
+    try {
+      started = await _startRecordCheckedInner(selfTestAttemptId);
+      return started;
+    } finally {
       _startRecordInFlight = false;
-    });
+      // Any early return/failure before a take is committed may have swallowed
+      // a delete reschedule while the start window was open (including a
+      // self-test cancelled during settings load or after `01`). Re-arm it
+      // once both start-in-flight flags are down.
+      if (!started && !_disposed) {
+        _resumeAutoDeletesAfterStartAbort();
+      }
+    }
   }
 
-  Future<bool> _startRecordCheckedInner() async {
+  Future<bool> _startRecordCheckedInner([int? selfTestAttemptId]) async {
+    bool selfTestCancelled() => _selfTestAttemptCancelled(selfTestAttemptId);
     await _settingsLoaded;
     if (_disposed) return false;
+    if (selfTestCancelled()) return false;
     await _yieldAutoTransfer();
     // An explicit teardown that started while this flow was awaiting must not
     // be overtaken by the probe/write below.
     if (_disposed || _explicitDisconnect) return false;
+    if (selfTestCancelled()) return false;
+    if (_wifiExportBlocksRecording) {
+      statusMessage = '正在导出录音';
+      errorMessage = '正在导出录音，暂时无法开始新的录音';
+      notifyListeners();
+      return false;
+    }
     // I1: never start a second take on top of a running/paused one.
     if (recording || recordingPaused) {
       statusMessage = '设备已在录音';
@@ -6928,8 +8972,7 @@ class RecorderController extends ChangeNotifier {
     // on a dead link there is nothing to wait for, so the old refusal stands.
     if (_liveTransportFinalizing) {
       if (_canQueueStart) {
-        _queueStartAfterPreviousTake();
-        return true;
+        return _queueStartAfterPreviousTake(selfTestAttemptId);
       }
       statusMessage = '录音正在保存';
       errorMessage = '上一段录音正在保存，请稍后再开始';
@@ -6942,44 +8985,54 @@ class RecorderController extends ChangeNotifier {
     // Local clock saved before the probe so the §2.3 fileId timestamp gate can
     // never reject a file the device created a moment later.
     final startedAt = _now();
-    // Probe once more right before starting: a take the user started on the
-    // device (or another host) is not ours to delete.
-    final deviceRecording = await _probeDeviceRecording();
-    if (_disposed) return false;
-    if (deviceRecording == true) {
-      statusMessage = '设备已在录音';
-      errorMessage = '设备已在录音，请先在设备上结束当前录音';
-      notifyListeners();
-      return false;
-    }
-    // Fail closed only when an earlier App take may still be open on this
-    // device: an unanswered probe is not proof that a second take is safe.
-    if (deviceRecording == null && deviceTakeMayBeOpen) {
-      statusMessage = '无法确认设备录音状态';
-      errorMessage = '设备可能仍在录音，请重新连接或先在设备上结束录音';
-      notifyListeners();
-      return false;
-    }
-    // §2.2.5: a new take never inherits the previous take's delete intent.
-    //
-    // Before the session token is reset, give a still-pending candidate a
-    // bounded chance to finish on a device the probe just proved idle. This is
-    // the A5 fix: a manual start used to drop every candidate here, so a
-    // deletion the finished take had already scheduled was silently skipped.
-    // The drain only *uses* the existing guards (policy + fresh manifest +
-    // local-copy checks); it never relaxes one.
-
-    // Snapshot the idle evidence right after the probe. The delete drain and
-    // the journal flush are the two awaits between `01` and this proof; a
-    // device-key take (or a resumed device transport) that appears in either
-    // window must never receive our start command on top of it.
-    final idleEpoch = _connectionEpoch;
-    final idleDeviceId = _currentDeviceId;
-    final idleReportedFileId = _deviceReportedFileId;
-    final idleTakeMayBeOpen = deviceTakeMayBeOpen;
-    final takeStartWindow = deviceRecording == false;
-    if (takeStartWindow) _takeStartInProgress = true;
+    // The start window opens before the idle probe: while the probe, drain,
+    // journal or `01` is in flight the device may already belong to this new
+    // take. Only the bounded pre-start drain may write deletes here; every
+    // other concurrent delete pass is held fail-closed.
+    _takeStartInProgress = true;
     try {
+      // Probe once more right before starting: a take the user started on the
+      // device (or another host) is not ours to delete.
+      final deviceRecording = await _probeDeviceRecording();
+      if (_disposed) return false;
+      if (selfTestCancelled()) {
+        _resumeAutoDeletesAfterStartAbort();
+        return false;
+      }
+      if (deviceRecording == true) {
+        statusMessage = '设备已在录音';
+        errorMessage = '设备已在录音，请先在设备上结束当前录音';
+        notifyListeners();
+        _resumeAutoDeletesAfterStartAbort();
+        return false;
+      }
+      // Fail closed only when an earlier App take may still be open on this
+      // device: an unanswered probe is not proof that a second take is safe.
+      if (deviceRecording == null && deviceTakeMayBeOpen) {
+        statusMessage = '无法确认设备录音状态';
+        errorMessage = '设备可能仍在录音，请重新连接或先在设备上结束录音';
+        notifyListeners();
+        _resumeAutoDeletesAfterStartAbort();
+        return false;
+      }
+      // §2.2.5: a new take never inherits the previous take's delete intent.
+      //
+      // Before the session token is reset, give a still-pending candidate a
+      // bounded chance to finish on a device the probe just proved idle. A
+      // manual start used to drop every candidate here, so a deletion the
+      // finished take had already scheduled was silently skipped. The drain
+      // only *uses* the existing guards (policy + fresh manifest + local-copy
+      // checks); it never relaxes one.
+
+      // Snapshot the idle evidence right after the probe. The delete drain and
+      // the journal flush are the two awaits between `01` and this proof; a
+      // device-key take (or a resumed device transport) that appears in either
+      // window must never receive our start command on top of it.
+      final idleEpoch = _connectionEpoch;
+      final idleDeviceId = _currentDeviceId;
+      final idleReportedFileId = _deviceReportedFileId;
+      final idleTakeMayBeOpen = deviceTakeMayBeOpen;
+      final takeStartWindow = deviceRecording == false;
       if (takeStartWindow) {
         // A drain failure must never block the microphone; it only means the
         // candidates are left for the post-take flush / retirement.
@@ -6987,6 +9040,11 @@ class RecorderController extends ChangeNotifier {
           await _drainPendingDeviceDeletesBeforeStart(deviceDeletePreStartWait);
         } catch (error) {
           stderr.writeln('[MicMode] pre-start delete drain failed: $error');
+        }
+        if (_disposed) return false;
+        if (selfTestCancelled()) {
+          _resumeAutoDeletesAfterStartAbort();
+          return false;
         }
         if (_abortIfStartLostIdle(
           startedAt: startedAt,
@@ -7000,11 +9058,15 @@ class RecorderController extends ChangeNotifier {
         }
       }
       await _resetDeviceDeleteSession();
+      if (selfTestCancelled()) {
+        _resumeAutoDeletesAfterStartAbort();
+        return false;
+      }
       final preStartIds = <int>{
         ...files.map((entry) => entry.fileId),
         // A take that finalized without a new token covered only part of its
         // pre-start inventory; the next take must still treat those ids as
-        // pre-start (B1).
+        // pre-start.
         ..._lastStoppedPreStartIds,
       };
       // Write-ahead: if the process dies between this write and the live
@@ -7029,12 +9091,25 @@ class RecorderController extends ChangeNotifier {
       )) {
         return false;
       }
+      if (selfTestCancelled()) {
+        _journalTake(
+          token: 0,
+          owner: TakeOwner.app,
+          phase: TakePhase.superseded,
+          startedAt: startedAt,
+          preStartIds: preStartIds,
+        );
+        _resumeAutoDeletesAfterStartAbort();
+        return false;
+      }
       // Pin the receive-order boundary immediately before 0x18/82 goes out: any
       // device_info received earlier belongs to the idle state before this take.
       _sampleTakeBaseline();
+      final gate = _openStartAckGate(isResume: false);
       final sent = await _sendChecked(
         DeviceCommands.startRecord(),
         label: '正在开始录音…',
+        onWireStarted: () => gate.wireStarted = true,
       );
       if (!sent) {
         // The start never happened: the preparation is not a take identity.
@@ -7045,14 +9120,38 @@ class RecorderController extends ChangeNotifier {
           startedAt: startedAt,
           preStartIds: preStartIds,
         );
+        // If the frame was already on the wire when a passive link drop
+        // abandoned the wait, the device may still have started the take.
+        _preserveUncertainAppStartOnWire(gate, sent: false);
         // The drain cancelled the settle/retry timers, so re-arm them
         // explicitly; a failed start keeps every candidate.
-        _deviceDeleteRetryAttempts = 0;
-        if (_pendingDeviceDeletes.isNotEmpty) _scheduleDeviceDeleteFlush();
+        _resumeAutoDeletesAfterStartAbort();
+        // Frames deferred while `01` was in flight are not App-owned after a
+        // failed write; replay them as device/background frames.
+        _closeStartAckGateAndReplay(gate);
+        return false;
+      }
+      if (!_startAckGateLive(gate)) {
+        // A teardown or passive link drop superseded this start while `01` was
+        // on the wire: never register a take or revive recording from it.
+        // Unless this was an explicit teardown, keep the device-side latch so
+        // exit/stop can still send `00` when that recorder is reachable.
+        _preserveUncertainAppStartOnWire(gate, sent: true);
+        _journalTake(
+          token: 0,
+          owner: TakeOwner.app,
+          phase: TakePhase.superseded,
+          startedAt: startedAt,
+          preStartIds: preStartIds,
+        );
+        _resumeAutoDeletesAfterStartAbort();
+        if (identical(_startAckGate, gate)) _discardStartAckGate();
         return false;
       }
       // Record that this take is App-owned before any status frame can arrive.
       _appTakeStarted = true;
+      _markAppDeviceTakeOpen(deviceId: gate.deviceId);
+      _pausedAppTakeMemo = null;
       // This successful `01` is the new take's transport generation: a list
       // request that was already in flight for the previous take keeps its old
       // stamp and may not rewrite this take's duration. The bump happens here,
@@ -7102,12 +9201,41 @@ class RecorderController extends ChangeNotifier {
       _retireUnwrittenDeleteCandidatesForNewTake();
       // Optimistic; device will confirm via 0x18/0x82 or 1A06.
       _applyRecordStatus(1, source: 'app_start');
+      if (selfTestCancelled()) {
+        // The timed-out self-test already failed: keep the take identity
+        // fail-closed (never auto-deletable), stop the device take right away,
+        // and neither inject its token nor start an ASR session.
+        final cancelledTake = _appTake;
+        if (cancelledTake != null) {
+          cancelledTake.identityUnproven = true;
+        }
+        _discardStartAckGate();
+        await stopRecord();
+        return false;
+      }
+      // Replay ACKs/announcements deferred while `01` was on the wire against
+      // the App identity registered above (1A06 binds the file and starts the
+      // live stream; a bare status-1 is a no-op after app_start).
+      _closeStartAckGateAndReplay(gate);
+      // The take is fully registered now (its own take boundary has already
+      // fired), so the self-test can adopt this token for its own attempt.
+      // A normal start (`selfTestAttemptId == null`) injects nothing.
+      if (selfTestAttemptId != null) {
+        _selfTest.onTakeToken(takeToken, attempt: selfTestAttemptId);
+      }
       // 实时转写会话跟随本次 take 开启（fire-and-forget，绝不阻塞录音）。
       _notifyAsrTakeStart(takeToken);
       return true;
     } finally {
-      if (takeStartWindow) _takeStartInProgress = false;
+      _takeStartInProgress = false;
     }
+  }
+
+  /// Re-arms auto-delete after a start attempt early-returned while its
+  /// `_takeStartInProgress` window was open and swallowed delete triggers.
+  void _resumeAutoDeletesAfterStartAbort() {
+    _deviceDeleteRetryAttempts = 0;
+    if (_pendingDeviceDeletes.isNotEmpty) _scheduleDeviceDeleteFlush();
   }
 
   /// Re-checks the idle evidence captured right after the start probe.
@@ -7133,6 +9261,7 @@ class RecorderController extends ChangeNotifier {
         recordingPaused ||
         realtimeState.active ||
         _liveTransportFinalizing;
+    final wifiExportBlocked = _wifiExportBlocksRecording;
     final lostIdle =
         _disposed ||
         _explicitDisconnect ||
@@ -7142,7 +9271,7 @@ class RecorderController extends ChangeNotifier {
         _currentDeviceId != idleDeviceId ||
         _deviceReportedFileId != idleReportedFileId ||
         (!idleTakeMayBeOpen && deviceTakeMayBeOpen);
-    if (!deviceBusy && !lostIdle) return false;
+    if (!deviceBusy && !wifiExportBlocked && !lostIdle) return false;
     _journalTake(
       token: 0,
       owner: TakeOwner.app,
@@ -7153,13 +9282,21 @@ class RecorderController extends ChangeNotifier {
     _deviceDeleteRetryAttempts = 0;
     if (_pendingDeviceDeletes.isNotEmpty) _scheduleDeviceDeleteFlush();
     if (!_disposed) {
-      statusMessage = deviceBusy ? '设备已在录音' : '无法确认设备空闲，请重试';
-      errorMessage = deviceBusy ? '设备已在录音，请先在设备上结束当前录音' : '设备可能已在录音，请稍后重试';
+      if (deviceBusy) {
+        statusMessage = '设备已在录音';
+        errorMessage = '设备已在录音，请先在设备上结束当前录音';
+      } else if (wifiExportBlocked) {
+        statusMessage = '正在导出录音';
+        errorMessage = '正在导出录音，暂时无法开始新的录音';
+      } else {
+        statusMessage = '无法确认设备空闲，请重试';
+        errorMessage = '设备可能已在录音，请稍后重试';
+      }
       notifyListeners();
     }
     stderr.writeln(
       '[MicMode] start aborted before 01: '
-      '${deviceBusy ? "device busy" : "idle proof lost"}',
+      '${deviceBusy ? "device busy" : wifiExportBlocked ? "wifi export" : "idle proof lost"}',
     );
     return true;
   }
@@ -7333,22 +9470,24 @@ class RecorderController extends ChangeNotifier {
     bool fileIdWasPreExisting = false,
     bool identityUnproven = false,
     int? transportDurationMs,
+    bool rollbackFailedStop = false,
   }) {
     if (!_takeIdentity.enabled) return;
-    final changed = _takeIdentity.record(
-      _takeIdentityFor(
-        token: token,
-        owner: owner,
-        phase: phase,
-        fileId: fileId,
-        startedAt: startedAt,
-        preStartIds: preStartIds,
-        exactPath: exactPath,
-        fileIdWasPreExisting: fileIdWasPreExisting,
-        identityUnproven: identityUnproven,
-        transportDurationMs: transportDurationMs,
-      ),
+    final identity = _takeIdentityFor(
+      token: token,
+      owner: owner,
+      phase: phase,
+      fileId: fileId,
+      startedAt: startedAt,
+      preStartIds: preStartIds,
+      exactPath: exactPath,
+      fileIdWasPreExisting: fileIdWasPreExisting,
+      identityUnproven: identityUnproven,
+      transportDurationMs: transportDurationMs,
     );
+    final changed = rollbackFailedStop
+        ? _takeIdentity.rollbackFailedStop(identity)
+        : _takeIdentity.record(identity);
     // Edge-only: the store drops repeated facts, so a 50 Hz live write does
     // not schedule a disk write/flush per slice.
     if (changed) unawaited(_drainTakeIdentity());
@@ -7568,6 +9707,33 @@ class RecorderController extends ChangeNotifier {
           // hold/drop: leave the candidate untouched. A successful `01`
           // retires it; a failed `01` lets the normal flush re-decide.
           if (_deletePolicy.decide(facts) != DeleteDecision.delete) break;
+          final probeVerdict = await _probeOpusSamples(
+            candidate.exactPath,
+            fileId: id,
+            force: candidate.forceProbe,
+          );
+          if (aborted() || timedOut()) break;
+          if (!identical(_pendingDeviceDeletes[id], candidate)) continue;
+          if (probeVerdict != OpusSampleVerdict.ok) {
+            _pendingDeviceDeletes.remove(id);
+            changed = true;
+            _recordDeviceDeleteStatus(
+              fileId: id,
+              stage: DeviceDeleteStage.kept,
+              reason: DeviceDeleteReason.localIncomplete,
+              localCopyConfirmed: false,
+              deviceId: candidate.deviceId,
+              facts: facts,
+              finalizedAtElapsed: candidate.finalizedAtElapsed,
+              takeToken: candidate.takeToken,
+              exactPath: candidate.exactPath,
+            );
+            stderr.writeln(
+              '[MicMode] keep device file $id: opus sample probe '
+              '${probeVerdict.name}',
+            );
+            continue;
+          }
 
           _deviceDeleteConfirmationDepth++;
           try {
@@ -7589,6 +9755,10 @@ class RecorderController extends ChangeNotifier {
                 reason: DeviceDeleteReason.disconnected,
                 localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
                 deviceId: candidate.deviceId,
+                facts: facts,
+                finalizedAtElapsed: candidate.finalizedAtElapsed,
+                takeToken: candidate.takeToken,
+                exactPath: candidate.exactPath,
               );
               break;
             }
@@ -7603,6 +9773,10 @@ class RecorderController extends ChangeNotifier {
                 reason: DeviceDeleteReason.ackRejected,
                 localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
                 deviceId: candidate.deviceId,
+                facts: facts,
+                finalizedAtElapsed: candidate.finalizedAtElapsed,
+                takeToken: candidate.takeToken,
+                exactPath: candidate.exactPath,
               );
               break;
             }
@@ -7613,6 +9787,10 @@ class RecorderController extends ChangeNotifier {
                 reason: DeviceDeleteReason.disconnected,
                 localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
                 deviceId: candidate.deviceId,
+                facts: facts,
+                finalizedAtElapsed: candidate.finalizedAtElapsed,
+                takeToken: candidate.takeToken,
+                exactPath: candidate.exactPath,
               );
               break;
             }
@@ -7628,6 +9806,10 @@ class RecorderController extends ChangeNotifier {
               reason: DeviceDeleteReason.awaitingConfirmation,
               localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
               deviceId: candidate.deviceId,
+              facts: facts,
+              finalizedAtElapsed: candidate.finalizedAtElapsed,
+              takeToken: candidate.takeToken,
+              exactPath: candidate.exactPath,
             );
             if (timedOut()) break;
             final evidence = await _boundedPreStartConfirmation(
@@ -7648,6 +9830,10 @@ class RecorderController extends ChangeNotifier {
                 reason: DeviceDeleteReason.confirmed,
                 localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
                 deviceId: candidate.deviceId,
+                facts: facts,
+                finalizedAtElapsed: candidate.finalizedAtElapsed,
+                takeToken: candidate.takeToken,
+                exactPath: candidate.exactPath,
               );
               stderr.writeln('[MicMode] deleted device file $id before start');
             } else {
@@ -7669,6 +9855,10 @@ class RecorderController extends ChangeNotifier {
                 },
                 localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
                 deviceId: candidate.deviceId,
+                facts: facts,
+                finalizedAtElapsed: candidate.finalizedAtElapsed,
+                takeToken: candidate.takeToken,
+                exactPath: candidate.exactPath,
               );
             }
           } finally {
@@ -7874,34 +10064,29 @@ class RecorderController extends ChangeNotifier {
   void _retireDeleteStateForReusedFile(int fileId) {
     final candidate = _pendingDeviceDeletes.remove(fileId);
     final claim = _offlineDeleteClaims.remove(fileId);
-    if (candidate == null && claim == null) return;
-    if (candidate != null) {
-      _recordDeviceDeleteStatus(
-        fileId: fileId,
-        stage: DeviceDeleteStage.kept,
-        reason: DeviceDeleteReason.fileIdReused,
-        localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
-        deviceId: candidate.deviceId,
-      );
-    } else {
-      _recordDeviceDeleteStatus(
-        fileId: fileId,
-        stage: DeviceDeleteStage.kept,
-        reason: DeviceDeleteReason.fileIdReused,
-        localCopyConfirmed: false,
-        deviceId: claim!.deviceId,
-      );
-    }
-    stderr.writeln(
-      '[MicMode] keep device file $fileId: the stream reported the id for a '
-      'new take',
+    final existing = _deviceDeleteStatuses[fileId];
+    if (candidate == null && claim == null && existing == null) return;
+    _recordDeviceDeleteStatus(
+      fileId: fileId,
+      stage: DeviceDeleteStage.kept,
+      reason: DeviceDeleteReason.fileIdReused,
+      localCopyConfirmed: candidate == null
+          ? false
+          : _candidateLocalCopyConfirmed(candidate),
+      deviceId: candidate?.deviceId ?? claim?.deviceId ?? existing?.deviceId,
     );
-    if (_pendingDeviceDeletes.isEmpty) {
-      _deviceDeleteRetryAttempts = 0;
-      _deviceDeleteRetryTimer?.cancel();
-      _deviceDeleteRetryTimer = null;
+    if (candidate != null || claim != null) {
+      stderr.writeln(
+        '[MicMode] keep device file $fileId: the stream reported the id for a '
+        'new take',
+      );
+      if (_pendingDeviceDeletes.isEmpty) {
+        _deviceDeleteRetryAttempts = 0;
+        _deviceDeleteRetryTimer?.cancel();
+        _deviceDeleteRetryTimer = null;
+      }
+      unawaited(_persistSettings());
     }
-    unawaited(_persistSettings());
   }
 
   /// Drops catalogue rows that still present a reused id's old derived bytes.
@@ -7971,6 +10156,14 @@ class RecorderController extends ChangeNotifier {
     };
     bool isOldSidecar(String path) =>
         oldPaths.contains(path) && p.basename(path) != '$fileId.opus';
+    if (_transcriptsLoadPending) {
+      _tombstoneTranscriptFileId(fileId);
+      for (final path in oldPaths) {
+        _tombstoneTranscriptPath(path);
+      }
+      _transcriptDeletedMetadataKeys.add('file:$fileId');
+      _transcriptDeletedTranslationKeys.add('file:$fileId');
+    }
     final removedPaths = <String>[
       for (final path in exportedPaths.toList())
         if (ExportCatalog.fileIdFromPath(path) == fileId && isOldSidecar(path))
@@ -8074,7 +10267,7 @@ class RecorderController extends ChangeNotifier {
   /// final can never satisfy it.
   Future<void> _resetDeviceDeleteSession() async {
     // The previous take retires here (including a failed/cancelled `01`); its
-    // pre-start ids must survive into the next arm/ledger (B1).
+    // pre-start ids must survive into the next arm/ledger.
     _rememberRetiredPreStartIds(_takeToken, take: _appTake);
     _appTake = null;
     // `currentTransportDuration` belongs to the file the *previous* take was
@@ -8135,30 +10328,80 @@ class RecorderController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    // A status-1 frame can arrive while this method is still awaiting the
-    // write/re-arm. Pin the App take first so `_applyRecordStatus` recognizes
-    // that ACK as *this* resume instead of starting a new live session: after
-    // a reconnect `_recordWireStatus` is already 0, so the frame would
-    // otherwise look like a brand-new take.
-    final pendingTake = _appTake;
-    _resumePendingTake = pendingTake;
+    if (_resumeInFlight) return;
+    _resumeInFlight = true;
+    final fileIdHint =
+        _currentRecording?.fileId ??
+        realtimeState.fileId ??
+        _deviceReportedFileId;
+    final hadAppTake = _appTake != null;
+    final wasAppTakeStarted = _appTakeStarted;
+    // A long pause final drops the in-memory take (the token stays paused in
+    // the journal); rebuild it before `01` so any 1A06/status-1 ACK arriving
+    // while the write is in flight recognizes this resume instead of minting a
+    // device take.
+    final pinned = _pinPausedAppTake(fileIdHint);
+    final createdPinned = !hadAppTake && pinned != null;
+    if (pinned != null) {
+      pinned.appStopRequested = false;
+      _appTake = pinned;
+    }
+    _resumePendingTake = pinned;
     // A long pause finalizes the live session; the following listFiles-driven
     // start must reopen the same export instead of quarantining it as a new
     // take. The hint is one-shot and only matches this take/file.
     final hint = _ResumeHint(
-      takeToken: _takeToken,
-      fileId: _currentRecording?.fileId ?? realtimeState.fileId,
+      takeToken: pinned?.token ?? _takeToken,
+      fileId: pinned?.fileId ?? fileIdHint,
     );
     _resumeHint = hint;
+    final gate = _openStartAckGate(isResume: true);
+    _takeStartInProgress = true;
+    var committed = false;
     try {
       final sent = await _sendChecked(
         DeviceCommands.startRecord(),
         label: '正在继续录音…',
+        onWireStarted: () => gate.wireStarted = true,
       );
       if (!sent) {
+        // A resume `01` that was already on the wire when a passive link drop
+        // abandoned the wait may still have reopened the device take.
+        _preserveUncertainAppStartOnWire(gate, sent: false);
         if (identical(_resumeHint, hint)) _resumeHint = null;
+        if (createdPinned &&
+            identical(_appTake, pinned) &&
+            !pinned.appStopRequested) {
+          _appTake = null;
+          _appTakeStarted = wasAppTakeStarted;
+        }
+        // A failed resume write must not revive the paused take. Deferred
+        // status-1/1A06 frames are dropped like a short pause: replaying them
+        // with no `_appTake` would keep the old paused token and wire status 2
+        // and turn the paused take back into a recording on the old identity.
+        if (identical(_resumePendingTake, pinned)) _resumePendingTake = null;
+        _discardStartAckGate();
         return;
       }
+      if (!_startAckGateLive(gate)) {
+        // A stop proof or teardown superseded this resume while `01` was on
+        // the wire: do not let the late ACK revive recording. A stop proof is
+        // not proof that the later `01` did not restart the device, so keep
+        // the fail-closed stop latch unless this was an explicit teardown.
+        _preserveUncertainAppStartOnWire(gate, sent: true);
+        if (identical(_resumeHint, hint)) _resumeHint = null;
+        if (createdPinned &&
+            identical(_appTake, pinned) &&
+            !pinned.appStopRequested) {
+          _appTake = null;
+          _appTakeStarted = wasAppTakeStarted;
+        }
+        return;
+      }
+      _markAppDeviceTakeOpen(deviceId: gate.deviceId);
+      _appTakeStarted = true;
+      // `_appTake.paused` is monotonic: a take that was ever paused must stay
+      // vetoed from auto-delete even after resume reports "recording".
       // Short pause: re-arm the same live file. A false result means the stream
       // already finalized (long pause), had no key, or the write failed; either
       // way 0x18 01 succeeded, so the App must follow the device. Resolving the
@@ -8166,13 +10409,54 @@ class RecorderController extends ChangeNotifier {
       // fallback `_startCurrentRecordingTransfer(oldId)` here would race it and
       // re-append an already finalized file.
       final rearmed = await _realtime.resumeCurrentFile();
+      if (!_startAckGateLive(gate)) {
+        _preserveUncertainAppStartOnWire(gate, sent: true);
+        if (identical(_resumeHint, hint)) _resumeHint = null;
+        // A stop proof that landed while the realtime re-arm write was in
+        // flight can let that write complete after the controller already
+        // abandoned the resume. Tear down the newly-published live state so a
+        // stopped take cannot keep `realtimeActive` blocking delete recovery.
+        if (!recording && !recordingPaused && realtimeState.active) {
+          await _realtime.stop();
+        }
+        return;
+      }
       if (rearmed && identical(_resumeHint, hint)) _resumeHint = null;
       _applyRecordStatus(1, source: 'app_resume', isResume: true);
+      _closeStartAckGateAndReplay(gate);
+      _pausedAppTakeMemo = null;
+      committed = true;
     } finally {
-      if (identical(_resumePendingTake, pendingTake)) {
+      if (identical(_resumePendingTake, pinned)) {
         _resumePendingTake = null;
       }
+      if (identical(_startAckGate, gate)) _discardStartAckGate();
+      _takeStartInProgress = false;
+      _resumeInFlight = false;
+      if (!committed && !_disposed) {
+        _resumeAutoDeletesAfterStartAbort();
+      }
     }
+  }
+
+  /// Stops the self-test's take — but only while it is still *this* take.
+  ///
+  /// The token guard is the ownership proof: a superseded or queued run never
+  /// stops a take it does not own, and the "当前没有录音" path is never hit.
+  Future<void> _stopSelfTestTake(int _, int takeToken) async {
+    if (_disposed) return;
+    if (_takeToken != takeToken || !(recording || recordingPaused)) return;
+    await stopRecord();
+  }
+
+  /// Drops a queued self-test start that still belongs to [attempt].
+  bool _cancelQueuedSelfTestStart(int attempt) {
+    if (!_startQueued || _startQueuedAttemptId != attempt) return false;
+    // Detach the ownership first: `_clearQueuedStart` must not report this
+    // attempt as abandoned (the runner finishes it as cancelled instead).
+    _startQueuedAttemptId = null;
+    _clearQueuedStart();
+    return true;
   }
 
   /// Ends the current take. Payload `00` is a real stop on D3200 firmware
@@ -8180,16 +10464,24 @@ class RecorderController extends ChangeNotifier {
   Future<void> stopRecord() async {
     _resumeHint = null;
     final recoveringUnknownTake = deviceTakeMayBeOpen && connected;
+    final appTakeMayBeOpen = _appDeviceTakeOpenForCurrentDevice && connected;
     // A stop also cancels a start queued behind the previous take: the user
     // asked for nothing to run, so the deferred `0x18/82 01` must not fire.
     final wasQueued = _startQueued;
     _clearQueuedStart();
-    if (!recording && !recordingPaused && !recoveringUnknownTake) {
+    _finishRecordingShortcut();
+    if (!recording &&
+        !recordingPaused &&
+        !recoveringUnknownTake &&
+        !appTakeMayBeOpen) {
       statusMessage = wasQueued ? '已取消自动开始' : '当前没有录音';
       if (wasQueued) _showStartCancelNotice();
       notifyListeners();
       return;
     }
+    // A resume `01` still on the wire must not apply its late ACK after this
+    // stop: tombstone the gate so the continuation abandons the resume.
+    _tombstoneStartAckGate();
     // Any live-start attempt (including a queued `1A/11`) belongs to the take
     // this stop ends. Bumping the generation tombstones it so it can never
     // open a session after the user stopped, and the queued id is dropped.
@@ -8200,7 +10492,18 @@ class RecorderController extends ChangeNotifier {
     _liveStartInFlightToken = null;
     // Mark the App stop *before* the write: a status-0 / 1A0A that races the
     // command must already be attributable to this App take.
-    final take = _appTake;
+    var take = _appTake;
+    if (take == null && (recordingPaused || _pausedAppTakeMemo != null)) {
+      take = _pinPausedAppTake(
+        _deviceReportedFileId ??
+            realtimeState.fileId ??
+            _currentRecording?.fileId,
+      );
+      if (take != null) {
+        take.appStopRequested = false;
+        _appTake = take;
+      }
+    }
     if (take != null) {
       take.appStopRequested = true;
       _journalTake(
@@ -8217,12 +10520,15 @@ class RecorderController extends ChangeNotifier {
     final generation = ++_stopFallbackGeneration;
     // The stop is pending from *before* the write: a status-1 frame for the
     // take the user starts next can arrive while the write still awaits the
-    // wire, and it must already be adopted (B2). The predicate is the same
+    // wire, and it must already be adopted. The predicate is the same
     // one the old post-write marker used, so an unknown take's stop (no live
     // take to end) still arms no adoption.
     final armStoppedTake = _takeToken;
     final stopWasLive =
-        _recordWireStatus != 0 || recording || recordingPaused;
+        _recordWireStatus != 0 ||
+        recording ||
+        recordingPaused ||
+        _appDeviceTakeOpenForCurrentDevice;
     final stopRequestedAt = _now();
     if (stopWasLive) _appStopRequestedAt = stopRequestedAt;
     final sent = await _sendChecked(
@@ -8243,6 +10549,7 @@ class RecorderController extends ChangeNotifier {
           preStartIds: take.preStartIds,
           fileIdWasPreExisting: take.fileIdWasPreExisting,
           identityUnproven: take.identityUnproven,
+          rollbackFailedStop: true,
         );
       }
       // A stop that never went out must not leave the pre-send pending marker
@@ -8281,6 +10588,7 @@ class RecorderController extends ChangeNotifier {
         if (_disposed || generation != _stopFallbackGeneration) return;
         if (recording ||
             recordingPaused ||
+            _appDeviceTakeOpenForCurrentDevice ||
             (deviceTakeMayBeOpen && connected)) {
           _applyRecordStatus(0, source: 'app_stop_fallback');
         }
@@ -8300,7 +10608,7 @@ class RecorderController extends ChangeNotifier {
   /// Deliberately independent of `_AppTake`: a probe-timeout App start has no
   /// `_AppTake`, but its stop still has to keep the device take the user
   /// starts next from being killed by the 2 s [stopRecord] fallback. It is set
-  /// *before* the write (B2) so a status-1 frame that arrives while the write
+  /// *before* the write so a status-1 frame that arrives while the write
   /// is still on the wire is already adopted. Null means no App stop is
   /// waiting.
   DateTime? _appStopRequestedAt;
@@ -8310,6 +10618,19 @@ class RecorderController extends ChangeNotifier {
   /// The `0x18/82` status-1 and `1A06` adoption sites check it so one App stop
   /// can only be adopted once (the second site is a no-op).
   int? _stopDeviceTakeToken;
+
+  /// Whether a realtime `done` for [take] may still retire it.
+  ///
+  /// An active stream is still running and will deliver its own final. A
+  /// projection overwritten by another token's final may hide this take's
+  /// stream, so a foreign token cannot prove this take is over. A long-paused
+  /// take ended its stream with its own token (or never had one), so status 0
+  /// is its terminal proof and no later `done` can retire it.
+  bool _appTakeAwaitsRealtimeDone(_AppTake take) {
+    if (realtimeState.active) return true;
+    final token = realtimeState.takeToken;
+    return token != null && token != take.token;
+  }
 
   /// Ends the App-stop wait and its adoption latch.
   void _clearAppStopWait() {
@@ -8330,6 +10651,175 @@ class RecorderController extends ChangeNotifier {
   /// session.
   _AppTake? _resumePendingTake;
 
+  /// Device ids from the moment `0x18/82 01` was accepted until a definitive
+  /// stop or take boundary proves the device take is closed.
+  ///
+  /// Unlike `_appTake`, this latch survives the long-pause final that drops the
+  /// in-memory take and a passive BLE drop. It is stored per device: a paused
+  /// or reconnected App take on recorder A may still be open there, while
+  /// recorder B's own take and status-0 proof must neither overwrite nor clear
+  /// A's unresolved latch. A null entry is an unknown-owner wildcard.
+  final Set<String?> _appDeviceTakeOpenDevices = <String?>{};
+
+  /// The App take dropped by a long-pause final; kept only to rebuild the
+  /// paused take for resume / stop after a reconnect or an idle poll.
+  _AppTake? _pausedAppTakeMemo;
+
+  /// True while the current device may still hold an App-initiated take open.
+  bool get _appDeviceTakeOpenForCurrentDevice =>
+      _appDeviceTakeOpenDevices.contains(_currentDeviceId) ||
+      _appDeviceTakeOpenDevices.contains(null);
+
+  void _markAppDeviceTakeOpen({String? deviceId}) {
+    _appDeviceTakeOpenDevices.add(deviceId ?? _currentDeviceId);
+  }
+
+  void _clearAppDeviceTakeOpen() {
+    _appDeviceTakeOpenDevices.clear();
+  }
+
+  /// A stop proof from another device must not clear this device's latch.
+  void _clearAppDeviceTakeOpenForCurrentDevice() {
+    _appDeviceTakeOpenDevices.remove(_currentDeviceId);
+    _appDeviceTakeOpenDevices.remove(null);
+  }
+
+  /// Serialises `resumeRecord` so two concurrent calls cannot both write `01`.
+  bool _resumeInFlight = false;
+
+  /// Acknowledge gate opened while an App start/resume `01` is on the wire.
+  ///
+  /// Status-1 frames (`0x18/0x82` ACK or `1A06`) arriving before our `01` is
+  /// acknowledged are deferred: they cannot mint a device take before the App
+  /// token exists. On success the deferred frames replay against the new App
+  /// identity; on failure they replay as device/background frames. A status-0
+  /// proof tombstones a resume gate so a late ACK/announcement cannot revive
+  /// it; a start gate stays open so a successful `01` still owns a stoppable
+  /// take (its deferred recording frames are cleared at the stop proof).
+  _StartAckGate? _startAckGate;
+  int _startAckGeneration = 0;
+
+  /// Self-test attempts whose start timeout already fired; their late start
+  /// continuation must not send `01`, mint a token, or start ASR. Attempt ids
+  /// are monotonic, so a retry can never clear an older attempt's tombstone.
+  final Set<int> _cancelledSelfTestAttempts = <int>{};
+
+  _StartAckGate _openStartAckGate({required bool isResume}) {
+    final gate = _StartAckGate(
+      isResume: isResume,
+      generation: ++_startAckGeneration,
+      deviceId: _currentDeviceId,
+    );
+    _startAckGate = gate;
+    return gate;
+  }
+
+  bool _startAckGateLive(_StartAckGate gate) =>
+      identical(_startAckGate, gate) && !gate.tombstoned;
+
+  /// Whether an App `01` that was on the wire or returned success may have
+  /// opened a device take even though its gate is no longer live.
+  ///
+  /// A write that failed while still connected never reached the device and
+  /// stays unlatchable. A successful write, or one that was already on the
+  /// wire when the link dropped, is treated fail-closed: the device may hold
+  /// the take, so exit/stop must still be able to send `00` after reconnect.
+  /// Explicit teardown/dispose stays authoritative and does not re-arm it.
+  void _preserveUncertainAppStartOnWire(
+    _StartAckGate gate, {
+    required bool sent,
+  }) {
+    if (_disposed || gate.tornDown) return;
+    final mayHaveReachedDevice =
+        sent ||
+        (gate.wireStarted && (gate.linkDropped || _wireBroken));
+    if (!mayHaveReachedDevice) return;
+    _markAppDeviceTakeOpen(deviceId: gate.deviceId ?? _currentDeviceId);
+  }
+
+  /// Closes the gate after a constraining status-0 for a start.
+  void _clearDeferredRecordingFrames(_StartAckGate gate) {
+    gate.deferred.removeWhere((frame) => frame.status == 1);
+  }
+
+  void _closeStartAckGateAndReplay(_StartAckGate gate) {
+    if (!identical(_startAckGate, gate)) return;
+    _startAckGate = null;
+    if (gate.tombstoned || _disposed) return;
+    final deferred = List<_DeferredRecordStatus>.of(gate.deferred);
+    gate.deferred.clear();
+    for (final frame in deferred) {
+      if (_disposed) return;
+      _applyRecordStatus(
+        frame.status,
+        fileId: frame.fileId,
+        durationSec: frame.durationSec,
+        source: frame.source,
+        isResume: frame.isResume,
+        rxSeq: frame.rxSeq,
+      );
+    }
+  }
+
+  void _tombstoneStartAckGate() {
+    final gate = _startAckGate;
+    if (gate == null) return;
+    gate.tombstoned = true;
+    gate.deferred.clear();
+    _startAckGeneration++;
+  }
+
+  void _discardStartAckGate({bool linkDropped = false, bool tornDown = false}) {
+    final gate = _startAckGate;
+    if (gate != null) {
+      if (linkDropped) gate.linkDropped = true;
+      if (tornDown) gate.tornDown = true;
+      gate.tombstoned = true;
+      gate.deferred.clear();
+    }
+    _startAckGate = null;
+    _startAckGeneration++;
+  }
+
+  bool _selfTestAttemptCancelled(int? attempt) =>
+      attempt != null && _cancelledSelfTestAttempts.contains(attempt);
+
+  /// Rebuilds the paused App take for resume/stop when the long-pause final or
+  /// an idle poll already dropped the in-memory `_AppTake`.
+  _AppTake? _pinPausedAppTake(int? fileIdHint) {
+    final existing = _appTake;
+    if (existing != null) return existing;
+    final token = _takeToken;
+    if (token == null || token <= 0) return null;
+    final memo = _pausedAppTakeMemo;
+    if (memo != null && memo.token == token) {
+      if (memo.fileId == null && fileIdHint != null && fileIdHint > 0) {
+        memo.fileId = fileIdHint;
+      }
+      if (memo.announcedFileId == null && memo.fileId != null) {
+        memo.announcedFileId = memo.fileId;
+      }
+      return memo;
+    }
+    final stored = _takeIdentity.identityForToken(token);
+    if (stored != null && stored.owner == TakeOwner.app && stored.token == token) {
+      final take = _AppTake(
+        startedAt: stored.startedAt,
+        preStartIds: Set<int>.of(stored.preStartIds),
+        token: token,
+      );
+      final hint =
+          stored.fileId ?? ((fileIdHint != null && fileIdHint > 0) ? fileIdHint : null);
+      take.fileId = hint;
+      take.announcedFileId = hint;
+      take.fileIdWasPreExisting = stored.fileIdWasPreExisting;
+      take.identityUnproven = stored.identityUnproven;
+      take.paused = true;
+      return take;
+    }
+    return null;
+  }
+
   void _applyRecordStatus(
     int status, {
     int? fileId,
@@ -8338,6 +10828,36 @@ class RecorderController extends ChangeNotifier {
     bool isResume = false,
     int? rxSeq,
   }) {
+    final gate = _startAckGate;
+    if (gate != null && source != 'app_start' && source != 'app_resume') {
+      if (status == 1) {
+        if (!gate.tombstoned) {
+          gate.deferred.add(
+            _DeferredRecordStatus(
+              status: status,
+              fileId: fileId,
+              durationSec: durationSec,
+              source: source,
+              isResume: isResume,
+              rxSeq: rxSeq,
+            ),
+          );
+        }
+        return;
+      }
+      if (status == 0) {
+        if (gate.isResume) {
+          // A resume must never be revived by a late ACK after a stop proof.
+          _tombstoneStartAckGate();
+        } else {
+          // A start `01` already on the wire may still open the take after an
+          // older stop proof. Drop recording frames queued before that proof
+          // but keep the gate live so a successful write still registers the
+          // App take and its stoppable latch.
+          _clearDeferredRecordingFrames(gate);
+        }
+      }
+    }
     if (!_settingsReady) {
       unawaited(
         _settingsLoaded.then((_) {
@@ -8360,6 +10880,12 @@ class RecorderController extends ChangeNotifier {
     // must not clear device A's flag. It also ends every cold-start arm and
     // pending App-stop wait from the take that just stopped.
     if (status == 0) {
+      final appTakeOwnerMatches =
+          _appDeviceTakeOpenDevices.isEmpty ||
+          _appDeviceTakeOpenDevices.contains(null) ||
+          _appDeviceTakeOpenDevices.contains(_currentDeviceId);
+      _clearAppDeviceTakeOpenForCurrentDevice();
+      if (appTakeOwnerMatches) _pausedAppTakeMemo = null;
       _clearDeviceTakeMayBeOpenForCurrentDevice();
       _disarmColdKick();
       _clearAppStopWait();
@@ -8442,6 +10968,14 @@ class RecorderController extends ChangeNotifier {
           reason: 'device-key stop',
           fileId: fileId ?? take.fileId,
         );
+      } else if (take != null && !_appTakeAwaitsRealtimeDone(take)) {
+        // A long-paused take whose stream already ended has no later `done`
+        // to retire it; status 0 is the terminal proof.
+        _dropAppTake(
+          reason: 'status 0 for App stop without an active stream',
+          phase: TakePhase.finalized,
+          fileId: fileId ?? take.fileId,
+        );
       } else if (take == null && _takeToken != null) {
         _finishOrphanToken(_takeToken!);
       }
@@ -8522,16 +11056,27 @@ class RecorderController extends ChangeNotifier {
       } else if (take != null) {
         // The App asked to stop. This is a terminal proof even if the 1A0A
         // done is lost, but only a later `done` may queue a delete candidate.
-        _journalTake(
-          token: take.token,
-          owner: TakeOwner.app,
-          phase: TakePhase.finalized,
-          fileId: fileId ?? take.fileId,
-          startedAt: take.startedAt,
-          preStartIds: take.preStartIds,
-          fileIdWasPreExisting: take.fileIdWasPreExisting,
-          identityUnproven: take.identityUnproven,
-        );
+        // A long-paused take already ended its stream, so no `done` will
+        // retire it: drop its identity/token here. An active stop keeps the
+        // take for `_handleRealtimeDoneForDeviceDelete`.
+        if (_appTakeAwaitsRealtimeDone(take)) {
+          _journalTake(
+            token: take.token,
+            owner: TakeOwner.app,
+            phase: TakePhase.finalized,
+            fileId: fileId ?? take.fileId,
+            startedAt: take.startedAt,
+            preStartIds: take.preStartIds,
+            fileIdWasPreExisting: take.fileIdWasPreExisting,
+            identityUnproven: take.identityUnproven,
+          );
+        } else {
+          _dropAppTake(
+            reason: 'status 0 for App stop without an active stream',
+            phase: TakePhase.finalized,
+            fileId: fileId ?? take.fileId,
+          );
+        }
       } else if (_takeToken != null) {
         _finishOrphanToken(_takeToken!);
       }
@@ -8628,7 +11173,7 @@ class RecorderController extends ChangeNotifier {
           deviceBoundaryTake = true;
         }
       } else {
-        // B2 / 1A06-first: the device take may announce its file before the
+        // 1A06-first: the device take may announce its file before the
         // `0x18/82` status 1. The same adoption applies, but a file this App
         // already knew (its just-stopped file, the old session's file, or the
         // current report) is not proof of a new take; the RTC gate uses the
@@ -8652,7 +11197,7 @@ class RecorderController extends ChangeNotifier {
         }
       }
     }
-    // B2: a device take starts while this App's stop is still awaiting its
+    // A device take starts while this App's stop is still awaiting its
     // status 0. A probe-timeout App start has no `_AppTake`, so the ordinary
     // `appStopRequested` boundary above cannot classify this frame; it would
     // no-op below and the 2 s fallback armed by `stopRecord()` would stop the
@@ -8797,7 +11342,7 @@ class RecorderController extends ChangeNotifier {
         if (_deviceReportedFileId != fileId) _clearTransportObservation();
         _deviceReportedFileId = fileId;
         // Only the device's own `1A06` proves this take already has a file
-        // before its first live edge (B3). The cold autoRealtime kick binds
+        // before its first live edge. The cold autoRealtime kick binds
         // `_currentRecording` earlier, so it must not set this marker.
         final namedToken = _takeToken;
         if (source == '1A06' &&
@@ -8879,9 +11424,8 @@ class RecorderController extends ChangeNotifier {
   /// that is exactly the stale-`02` case this claim must ignore.
   void _armPauseClaim() {
     final epoch = _takeEpoch;
-    final bytes = realtimeState.bytesReceived;
     // Snapshot at arm time: a `1A06` that arrives inside the settle window
-    // must not retroactively authorize this `02` (B3). `_currentRecording`
+    // must not retroactively authorize this `02`. `_currentRecording`
     // is already bound by the cold autoRealtime kick, so the named marker is
     // the only proof that this take had a file when the pause was received.
     final takeAlreadyHasFile =
@@ -8889,12 +11433,17 @@ class RecorderController extends ChangeNotifier {
         _currentRecording?.fileId != null &&
         _takeStatusNamedToken == _takeToken &&
         _takeStatusNamedFileId != null;
+    _cancelPauseClaim();
+    final sync = _realtime.state;
+    _pauseClaimBytes = _realtimeStateBelongsToCurrentTake(sync)
+        ? sync.bytesReceived
+        : 0;
     _pauseClaimTimer?.cancel();
     _pauseClaimTimer = Timer(pauseClaimSettle, () {
       _pauseClaimTimer = null;
       if (_disposed || epoch != _takeEpoch) return;
       if (!recording || recordingPaused) return;
-      if (realtimeState.bytesReceived != bytes) return;
+      if (realtimeState.bytesReceived > _pauseClaimBytes) return;
       // R3: a status 2 with no live evidence for this take is only a late
       // duplicate (cold start with no live stream, or an inventory-rejected
       // start). Ignore it and wait for 1A0A/status 0 instead of latching
@@ -8908,7 +11457,7 @@ class RecorderController extends ChangeNotifier {
       // continue would append a same-id export. A start that already
       // completed (active sink, still zero bytes) keeps the R3 rule, and App
       // takes keep it too: their 0-byte take must never inherit a stale `02`
-      // from the previous take (B3). A cold take that was only bound by the
+      // from the previous take. A cold take that was only bound by the
       // autoRealtime kick has no 1A06 naming and therefore never qualifies.
       final pauseClaimHasPendingStart =
           takeAlreadyHasFile &&
@@ -8928,6 +11477,7 @@ class RecorderController extends ChangeNotifier {
   void _cancelPauseClaim() {
     _pauseClaimTimer?.cancel();
     _pauseClaimTimer = null;
+    _pauseClaimBytes = 0;
   }
 
   /// Re-arm the auto-delete flush from an external transition that may have
@@ -8945,7 +11495,9 @@ class RecorderController extends ChangeNotifier {
         recordingPaused ||
         // The pre-start drain owns the candidates for this window; a timer
         // here would race its own fresh-manifest decision.
-        _takeStartInProgress) {
+        _takeStartInProgress ||
+        _startRecordInFlight ||
+        _startAckGate != null) {
       return;
     }
     _scheduleDeviceDeleteFlush();
@@ -10261,7 +12813,7 @@ class RecorderController extends ChangeNotifier {
               notifyListeners();
             },
           );
-          final path = await _convertExportToWav(rawPath, register: false);
+          final path = await _autoConvertExportToWav(rawPath, register: false);
           // A "downloaded" entry must point at a real local copy. A pull that
           // finished after its target was removed (or a conversion that
           // produced nothing) must stay missing and be retried, never be
@@ -10652,7 +13204,11 @@ class RecorderController extends ChangeNotifier {
         );
         continue;
       }
-      if (_disposed || !autoDeleteDeviceRecordings) return;
+      if (_disposed) return;
+      if (!autoDeleteDeviceRecordings) {
+        _offlineDeleteClaims.clear();
+        break;
+      }
       if (claim.deviceId != _currentDeviceId) {
         _offlineDeleteClaims.remove(id);
         stderr.writeln(
@@ -10660,7 +13216,7 @@ class RecorderController extends ChangeNotifier {
         );
         continue;
       }
-      if (!identical(_offlineDeleteClaims[id], claim)) return;
+      if (!identical(_offlineDeleteClaims[id], claim)) continue;
       _offlineDeleteClaims.remove(id);
       stderr.writeln(
         '[MicMode] offline completion verified $id '
@@ -11166,7 +13722,7 @@ class RecorderController extends ChangeNotifier {
           notifyListeners();
         },
       );
-      final path = await _convertExportToWav(rawPath, register: false);
+      final path = await _autoConvertExportToWav(rawPath, register: false);
       // Same rule as the auto transfer: "已下载" must point at a real local
       // copy. A target removed while the pull was still writing stays missing.
       if (!await _isUsableLocalExport(path)) {
@@ -11226,39 +13782,241 @@ class RecorderController extends ChangeNotifier {
   /// through [hasLocalExportCopyFresh].
   _LocalFileFacts? _localFileFactsFor(String path, {bool fresh = false}) {
     _localFileFactsProbeCount++;
-    final name = p.basename(path);
-    final FileStat stat;
-    try {
-      stat = File(path).statSync();
-    } catch (_) {
+    final normalized = p.normalize(p.absolute(path));
+    final base = p.basename(normalized);
+    if (fresh) {
+      _localFileStatCount++;
+      try {
+        final stat = File(path).statSync();
+        if (stat.type != FileSystemEntityType.file || stat.size <= 0) {
+          _localFileFacts.remove(path);
+          return null;
+        }
+        final facts = _buildLocalFileFacts(
+          path,
+          stat.size,
+          stat.modified.microsecondsSinceEpoch,
+        );
+        _localFileFacts[path] = facts;
+        return facts;
+      } catch (_) {
+        _localFileFacts.remove(path);
+        return null;
+      }
+    }
+    final dir = p.dirname(normalized);
+    final snapshot = _ensureLocalDirSnapshot(dir);
+    final entry = snapshot.entries[base];
+    if (entry == null || !entry.isFile || entry.length <= 0) {
       _localFileFacts.remove(path);
       return null;
     }
-    if (stat.type != FileSystemEntityType.file || stat.size <= 0) {
-      _localFileFacts.remove(path);
-      return null;
-    }
-    final mtimeMs = stat.modified.millisecondsSinceEpoch;
     final cached = _localFileFacts[path];
-    if (!fresh &&
-        cached != null &&
-        cached.length == stat.size &&
-        cached.mtimeMs == mtimeMs) {
-      if (!name.endsWith('.wav') ||
-          _now().difference(cached.wavHeaderReadAt) < _localWavHeaderTtl) {
+    if (cached != null &&
+        cached.length == entry.length &&
+        cached.mtimeUs == entry.mtimeUs) {
+      if (base.endsWith('.wav')) {
+        if (_now().difference(cached.wavHeaderReadAt) <
+            _localWavHeaderTtl) {
+          return cached;
+        }
+      } else {
         return cached;
       }
     }
-    final facts = _LocalFileFacts(
-      length: stat.size,
-      mtimeMs: mtimeMs,
+    final facts = _buildLocalFileFacts(path, entry.length, entry.mtimeUs);
+    _localFileFacts[path] = facts;
+    return facts;
+  }
+
+  _LocalFileFacts _buildLocalFileFacts(String path, int length, int mtimeUs) {
+    final name = p.basename(path);
+    return _LocalFileFacts(
+      length: length,
+      mtimeUs: mtimeUs,
+      mtimeMs: mtimeUs ~/ 1000,
       wavDurationMs: name.endsWith('.wav')
-          ? _readWavDurationMsSync(path, stat.size)
+          ? _readWavDurationMsSync(path, length)
           : null,
       wavHeaderReadAt: _now(),
     );
-    _localFileFacts[path] = facts;
-    return facts;
+  }
+
+  _LocalDirSnapshot _ensureLocalDirSnapshot(String normalizedDir) {
+    final generation = _localFactsReadGeneration;
+    final existing = _localDirSnapshots[normalizedDir];
+    if (existing != null &&
+        existing.lastDirStatGeneration == generation) {
+      return existing;
+    }
+    var modifiedUs = -1;
+    var changedUs = -1;
+    var isDirectory = false;
+    try {
+      _localDirStatCount++;
+      final stat = Directory(normalizedDir).statSync();
+      if (stat.type == FileSystemEntityType.directory) {
+        isDirectory = true;
+        modifiedUs = stat.modified.microsecondsSinceEpoch;
+        changedUs = stat.changed.microsecondsSinceEpoch;
+      }
+    } catch (_) {
+      // Missing or unreadable directory: an empty snapshot fails closed
+      // without falling back to one stat per candidate path.
+    }
+    if (!isDirectory) {
+      final missing = _LocalDirSnapshot(
+        modifiedUs: -1,
+        changedUs: -1,
+        entries: const {},
+        lastDirStatGeneration: generation,
+      );
+      _localDirSnapshots[normalizedDir] = missing;
+      return missing;
+    }
+    if (existing != null &&
+        existing.modifiedUs == modifiedUs &&
+        existing.changedUs == changedUs) {
+      final reused = _LocalDirSnapshot(
+        modifiedUs: modifiedUs,
+        changedUs: changedUs,
+        entries: existing.entries,
+        lastDirStatGeneration: generation,
+      );
+      _localDirSnapshots[normalizedDir] = reused;
+      return reused;
+    }
+    final entries = <String, _LocalDirEntry>{};
+    try {
+      for (final child in Directory(
+        normalizedDir,
+      ).listSync(followLinks: false)) {
+        final base = p.basename(child.path);
+        try {
+          _localFileStatCount++;
+          final stat = child.statSync();
+          entries[base] = _LocalDirEntry(
+            isFile: stat.type == FileSystemEntityType.file,
+            length: stat.size,
+            mtimeUs: stat.modified.microsecondsSinceEpoch,
+          );
+        } catch (_) {
+          // A broken link or unreadable entry is not a valid local copy.
+        }
+      }
+    } catch (_) {}
+    final snapshot = _LocalDirSnapshot(
+      modifiedUs: modifiedUs,
+      changedUs: changedUs,
+      entries: entries,
+      lastDirStatGeneration: generation,
+    );
+    _localDirSnapshots[normalizedDir] = snapshot;
+    return snapshot;
+  }
+
+  _LocalFileFacts? _verifyLocalFileFactsNow(String path) {
+    final normalized = p.normalize(p.absolute(path));
+    final dir = p.dirname(normalized);
+    final base = p.basename(normalized);
+    _localFileStatCount++;
+    try {
+      final stat = File(path).statSync();
+      final mtimeUs = stat.modified.microsecondsSinceEpoch;
+      if (stat.type != FileSystemEntityType.file || stat.size <= 0) {
+        _localFileFacts.remove(path);
+        _updateLocalDirEntry(
+          dir,
+          base,
+          _LocalDirEntry(
+            isFile: stat.type == FileSystemEntityType.file,
+            length: stat.size,
+            mtimeUs: mtimeUs,
+          ),
+        );
+        return null;
+      }
+      final facts = _buildLocalFileFacts(path, stat.size, mtimeUs);
+      _localFileFacts[path] = facts;
+      _updateLocalDirEntry(
+        dir,
+        base,
+        _LocalDirEntry(isFile: true, length: stat.size, mtimeUs: mtimeUs),
+      );
+      return facts;
+    } catch (_) {
+      _localFileFacts.remove(path);
+      _updateLocalDirEntry(dir, base, null);
+      return null;
+    }
+  }
+
+  void _updateLocalDirEntry(
+    String normalizedDir,
+    String base,
+    _LocalDirEntry? entry,
+  ) {
+    final snapshot = _localDirSnapshots[normalizedDir];
+    if (snapshot == null) return;
+    final entries = Map<String, _LocalDirEntry>.of(snapshot.entries);
+    if (entry == null) {
+      entries.remove(base);
+    } else {
+      entries[base] = entry;
+    }
+    _localDirSnapshots[normalizedDir] = _LocalDirSnapshot(
+      modifiedUs: snapshot.modifiedUs,
+      changedUs: snapshot.changedUs,
+      entries: entries,
+      lastDirStatGeneration: snapshot.lastDirStatGeneration,
+    );
+  }
+
+  void _installLocalDirectorySnapshot(
+    String dirPath,
+    Iterable<String> paths,
+  ) {
+    final normalizedDir = p.normalize(p.absolute(dirPath));
+    var modifiedUs = -1;
+    var changedUs = -1;
+    try {
+      _localDirStatCount++;
+      final stat = Directory(normalizedDir).statSync();
+      if (stat.type == FileSystemEntityType.directory) {
+        modifiedUs = stat.modified.microsecondsSinceEpoch;
+        changedUs = stat.changed.microsecondsSinceEpoch;
+      }
+    } catch (_) {}
+    final entries = <String, _LocalDirEntry>{};
+    for (final path in paths) {
+      final normalized = p.normalize(p.absolute(path));
+      if (!p.equals(p.dirname(normalized), normalizedDir)) continue;
+      try {
+        _localFileStatCount++;
+        final stat = File(path).statSync();
+        entries[p.basename(normalized)] = _LocalDirEntry(
+          isFile: stat.type == FileSystemEntityType.file,
+          length: stat.size,
+          mtimeUs: stat.modified.microsecondsSinceEpoch,
+        );
+      } catch (_) {}
+    }
+    _localDirSnapshots[normalizedDir] = _LocalDirSnapshot(
+      modifiedUs: modifiedUs,
+      changedUs: changedUs,
+      entries: entries,
+      lastDirStatGeneration: _localFactsReadGeneration,
+    );
+  }
+
+  void _installMissingLocalDirectorySnapshot(String dirPath) {
+    final normalizedDir = p.normalize(p.absolute(dirPath));
+    _localDirSnapshots[normalizedDir] = _LocalDirSnapshot(
+      modifiedUs: -1,
+      changedUs: -1,
+      entries: const {},
+      lastDirStatGeneration: _localFactsReadGeneration,
+    );
   }
 
   int? _readWavDurationMsSync(String path, int length) {
@@ -11291,17 +14049,20 @@ class RecorderController extends ChangeNotifier {
   Future<OpusSampleVerdict> _probeOpusSamples(
     String path, {
     int? fileId,
+    bool force = false,
   }) async {
     final id = fileId ?? ExportCatalog.fileIdFromPath(path) ?? -1;
-    final facts = _localFileFactsFor(path);
+    final facts = _localFileFactsFor(path, fresh: true);
     if (facts == null) return OpusSampleVerdict.ioError;
-    final remembered = _opusSampleMemory.failureFor(
-      fileId: id,
-      path: path,
-      length: facts.length,
-      mtimeMs: facts.mtimeMs,
-    );
-    if (remembered != null) return remembered;
+    if (!force) {
+      final remembered = _opusSampleMemory.failureFor(
+        fileId: id,
+        path: path,
+        length: facts.length,
+        mtimeMs: facts.mtimeMs,
+      );
+      if (remembered != null) return remembered;
+    }
     if (_opusSampleMemory.unavailableBackoffActive) {
       return OpusSampleVerdict.unavailable;
     }
@@ -11439,7 +14200,7 @@ class RecorderController extends ChangeNotifier {
     final name = p.basename(path);
     if (file.payloadBytes <= 0) return false;
     if (name.endsWith('.opus.bin')) return false;
-    final facts = _localFileFactsFor(path);
+    final facts = _localFileFactsFor(path, fresh: true);
     if (facts == null) return false;
     return _matchesExactLocalCopy(
       name: name,
@@ -11476,6 +14237,7 @@ class RecorderController extends ChangeNotifier {
           return true;
         }
         _replaceExportedPaths(const []);
+        _installMissingLocalDirectorySnapshot(dir.path);
         _wavCleanupLabels.clear();
         localLibraryLoaded = true;
         if (notify) notifyListeners();
@@ -11513,6 +14275,7 @@ class RecorderController extends ChangeNotifier {
         return true;
       }
       _replaceExportedPaths([...kept, ...paths]);
+      _installLocalDirectorySnapshot(dir.path, paths);
       final wavIds = paths
           .where((path) => path.endsWith('.wav'))
           .map(ExportCatalog.fileIdFromPath)
@@ -11525,9 +14288,11 @@ class RecorderController extends ChangeNotifier {
         return true;
       }
       // A marker whose Opus bytes still match re-applies the deleted WAV's
-      // label. Loading the catalogue deliberately performs no `.opus → .wav`
-      // pre-generation: WAV is not required for playback/share/duration, and
-      // the conversion belongs only to finalize/pull/Wi-Fi paths that own it.
+      // label. Catalogue loading deliberately performs no `.opus → .wav`
+      // pre-generation: WAV is not required for playback/share/duration,
+      // automatic WAV only belongs to the finalize/pull/Wi-Fi paths while
+      // `autoGenerateWav` is on, and the explicit export is triggered by
+      // `exportLocalAsWav`.
       _wavCleanupLabels.removeWhere((id, _) => !markerLabels.containsKey(id));
       for (final entry in markerLabels.entries) {
         if (entry.value.isNotEmpty) {
@@ -12044,6 +14809,23 @@ class RecorderController extends ChangeNotifier {
     // A dropped App take may still be open on the device. Its local mirror is
     // the only copy; deleting it would also drop the session that keeps the
     // activity bar alive, so refuse until a probe/stop resolves the device.
+    // Local transcription: the whole batch is refused when it contains the
+    // file being transcribed (deleted 0), keeping the all-or-nothing contract.
+    final transcribingFailures = <String>[];
+    for (final path in selected) {
+      final reason = _localTranscriptionBlockedReason(
+        fileId: ExportCatalog.fileIdFromPath(path),
+        path: path,
+      );
+      if (reason != null) {
+        transcribingFailures.add('${p.basename(path)}：$reason');
+      }
+    }
+    if (transcribingFailures.isNotEmpty) {
+      errorMessage = '正在转写录音，请稍后重试';
+      notifyListeners();
+      return (deleted: 0, failed: transcribingFailures);
+    }
     final current = _currentRecording;
     if (deviceTakeMayBeOpen && current != null) {
       final unknownFailures = <String>[
@@ -12231,12 +15013,14 @@ class RecorderController extends ChangeNotifier {
           // gone) may drop its metadata. Any failure above skips this block,
           // so a surviving file keeps its transcript, duration and cache.
           for (final candidate in cleanedCandidates) {
+            _tombstoneTranscriptPath(candidate);
             transcriptsByPath.remove(candidate);
             speakerAliasesByPath.remove(candidate);
             _localDurations.remove(candidate);
             _localFileFacts.remove(candidate);
           }
           if (id != null) {
+            _tombstoneTranscriptFileId(id);
             transcriptsByFileId.remove(id);
             speakerAliasesByFileId.remove(id);
             // A deleted local export must not leave a marker that could later
@@ -12245,6 +15029,10 @@ class RecorderController extends ChangeNotifier {
             _wavCleanupLabels.remove(id);
           }
           final key = _recordingKey(path: path);
+          if (_transcriptsLoadPending) {
+            _transcriptDeletedMetadataKeys.add(key);
+            _transcriptDeletedTranslationKeys.add(key);
+          }
           _transcriptMetadata.remove(key);
           _recordingTranslations.remove(key);
           _recordingSessions.removeWhere(
@@ -12360,6 +15148,15 @@ class RecorderController extends ChangeNotifier {
     final targetName = ExportCatalog.renamedFileName(path, label);
     final targetPath = p.join(p.dirname(path), targetName);
 
+    // A running local transcription reads this exact recording; moving it
+    // would break the per-chunk stat proof. Other recordings stay free.
+    final transcribing = _localTranscriptionBlockedReason(
+      fileId: ExportCatalog.fileIdFromPath(path),
+      path: path,
+    );
+    if (transcribing != null) {
+      return (newPath: null, failure: transcribing);
+    }
     if (_isRecordingAudioLocked(ExportCatalog.fileIdFromPath(path), path)) {
       return (newPath: null, failure: '录音正在使用');
     }
@@ -12414,6 +15211,7 @@ class RecorderController extends ChangeNotifier {
 
     // The filesystem operation succeeded; from here on only in-memory maps
     // move (no rollback is possible or attempted).
+    _recordTranscriptRename(path, targetPath);
     final transcript = transcriptsByPath.remove(path);
     if (transcript != null) transcriptsByPath[targetPath] = transcript;
     final aliases = speakerAliasesByPath.remove(path);
@@ -12459,6 +15257,47 @@ class RecorderController extends ChangeNotifier {
     _scheduleLocalStorageRefresh(immediate: true);
     notifyListeners();
     return targetPath;
+  }
+
+  /// Exports the raw `.opus` at [path] as a derived WAV on explicit request.
+  ///
+  /// Unlike the automatic paths this is never gated by [autoGenerateWav]: the
+  /// user asked for exactly this file. The recording is locked through the
+  /// existing [_finalizingRecordings] set before the first await, so delete,
+  /// rename, playback, reset and WAV cleanup keep their fail-closed checks
+  /// while the conversion runs. The raw `.opus` is read-only here; a failed
+  /// conversion leaves it registered and playable.
+  Future<String> exportLocalAsWav(String path) async {
+    final mutationBlocked = _localMutationBlockedReason;
+    if (mutationBlocked != null) {
+      errorMessage = mutationBlocked;
+      notifyListeners();
+      throw StateError(mutationBlocked);
+    }
+    if (!path.endsWith('.opus')) throw StateError('无法导出 WAV，请重试');
+    final id = ExportCatalog.fileIdFromPath(path);
+    if (_isRecordingAudioLocked(id, path)) throw StateError('录音保存后再试');
+    final key = _recordingKey(fileId: id, path: path);
+    _finalizingRecordings.add(key);
+    notifyListeners();
+    try {
+      if (!await File(path).exists()) throw StateError('文件不存在');
+      final produced = await _convertExportToWav(path);
+      if (produced == path) {
+        // _convertExportToWav logged the cause and left its fixed playback
+        // reason in errorMessage; replace it with this action's copy.
+        errorMessage = '无法导出 WAV，请重试';
+        notifyListeners();
+        throw StateError('无法导出 WAV，请重试');
+      }
+      statusMessage = '已导出 ${p.basename(produced)}';
+      if (errorMessage == '无法导出 WAV，请重试') errorMessage = null;
+      notifyListeners();
+      return produced;
+    } finally {
+      _finalizingRecordings.remove(key);
+      notifyListeners();
+    }
   }
 
   /// Renames a batch of local exports serially, skipping and reporting
@@ -12685,11 +15524,13 @@ class RecorderController extends ChangeNotifier {
   void _replaceExportedPaths(Iterable<String> paths) {
     exportedPaths = [];
     localPathsByFileId.clear();
+    _registeredLivePath = null;
     _registerExportedPaths(paths);
     _debugAssertLocalPathIndex();
   }
 
-  /// Registers newly exported paths; called per realtime slice (~50 Hz).
+  /// Registers newly exported paths; called when a new export path is first
+  /// seen (rename/delete paths go through [_replaceExportedPaths]).
   ///
   /// Callers that remove paths must use [_replaceExportedPaths] instead.
   ///
@@ -12697,9 +15538,10 @@ class RecorderController extends ChangeNotifier {
   /// fully rebuilt together so the map is always the `{fileId: path}`
   /// projection of the catalog. Do not update either side alone.
   void _registerExportedPaths(Iterable<String> paths) {
-    // The live stream calls this for every 160 B slice (~50 Hz). Rebuilding the
-    // ordered catalog when the path is already listed is pure overhead, so only
-    // the first sighting of a path pays for the sort/map rebuild.
+    // Rebuilding the ordered catalog when the path is already listed is pure
+    // overhead, so only the first sighting of a path pays for the sort/map
+    // rebuild. The realtime caller already filters to first sightings; this
+    // stays as a defensive fast path for every other caller.
     final live = exportedPaths.toSet();
     final fresh = <String>[];
     for (final path in paths) {
@@ -12725,6 +15567,7 @@ class RecorderController extends ChangeNotifier {
     // its cached facts too. A path that is still listed keeps its entry and is
     // re-validated by length+mtime on every use.
     _localFileFacts.removeWhere((path, _) => !live.contains(path));
+    _invalidateAllLocalFacts();
     // Keep the cached local size fresh without blocking the caller.
     _scheduleLocalStorageRefresh();
   }
@@ -12785,8 +15628,10 @@ class RecorderController extends ChangeNotifier {
 
   /// Test seam for an explicit WAV conversion.
   ///
-  /// Production starts conversions only from finalize, pull and WiFi export.
-  /// Tests use this to keep a conversion in flight (and therefore
+  /// Production starts automatic conversions only from finalize, pull and
+  /// WiFi export while [autoGenerateWav] is on; the explicit "导出为 WAV"
+  /// action calls the same primitive through [exportLocalAsWav]. Tests use
+  /// this seam to keep a conversion in flight (and therefore
   /// `_wavConversions` populated) while exercising explicit delete/rename.
   /// [register] and [background] mirror the caller's policy so a test can
   /// reproduce a token-less pull/Wi-Fi conversion, or the removed catalogue
@@ -12803,6 +15648,29 @@ class RecorderController extends ChangeNotifier {
     background: background,
     takeToken: takeToken,
   );
+
+  /// Automatic `.opus → .wav` generation for a finished recording.
+  ///
+  /// All production finalize/pull/Wi-Fi call sites go through this policy
+  /// gate: with [autoGenerateWav] off the raw `.opus` is returned unchanged
+  /// and no derivative is created. The explicit "导出为 WAV" action calls
+  /// [_convertExportToWav] directly, so it is never gated by this flag.
+  Future<String> _autoConvertExportToWav(
+    String path, {
+    bool register = true,
+    bool background = false,
+    List<String>? conversionFailures,
+    int? takeToken,
+  }) async {
+    if (!autoGenerateWav) return path;
+    return _convertExportToWav(
+      path,
+      register: register,
+      background: background,
+      conversionFailures: conversionFailures,
+      takeToken: takeToken,
+    );
+  }
 
   /// Converts a raw `.opus` export to a playable WAV.
   ///
@@ -13054,11 +15922,194 @@ class RecorderController extends ChangeNotifier {
           // A start's drain window is as blocking as a live take: no delete
           // may be *decided* while the new take's `01` is about to go out.
           currentlyRecording:
-              recording || recordingPaused || _takeStartInProgress,
+              recording ||
+              recordingPaused ||
+              _takeStartInProgress ||
+              _startRecordInFlight ||
+              _startAckGate != null,
           realtimeActive: realtimeState.active,
           fileIdWasPreExisting: candidate.fileIdWasPreExisting,
           identityUnproven: candidate.identityUnproven,
         );
+        // A delete write already went out, but the published inventory no
+        // longer lists the file (the id was omitted after confirmation).
+        // Confirming it through `DeviceDeletePolicy` would see a missing
+        // manifest entry and hold forever. When the device is idle, resolve it
+        // with one fresh non-publishing inventory generation instead: a
+        // non-empty list omitting the id (or two empty lists) confirms the
+        // deletion; a still-listed id resets the write state; a missing write
+        // completion timestamp retires the candidate fail-closed without ever
+        // claiming a deletion. Local completeness is re-verified before the
+        // candidate is marked confirmed.
+        if (candidate.deleteWritten &&
+            facts.devicePayloadBytes == null &&
+            !facts.currentlyRecording &&
+            !facts.realtimeActive) {
+          if (candidate.writeCompletedElapsed == null) {
+            _pendingDeviceDeletes.remove(id);
+            changed = true;
+            _recordDeviceDeleteStatus(
+              fileId: id,
+              stage: DeviceDeleteStage.kept,
+              reason: DeviceDeleteReason.listTimeout,
+              localCopyConfirmed: _factsLocalCopyConfirmed(facts),
+              deviceId: candidate.deviceId,
+              facts: facts,
+              finalizedAtElapsed: candidate.finalizedAtElapsed,
+              takeToken: candidate.takeToken,
+              exactPath: candidate.exactPath,
+            );
+            stderr.writeln(
+              '[MicMode] retire device file $id: written delete has no '
+              'write completion timestamp',
+            );
+            continue;
+          }
+          final evidence = await _confirmAutoDeleteWithList(candidate);
+          if (_disposed) break;
+          if (!identical(_pendingDeviceDeletes[id], candidate)) continue;
+          final busyNow =
+              recording ||
+              recordingPaused ||
+              _takeStartInProgress ||
+              _startRecordInFlight ||
+              _startAckGate != null ||
+              realtimeState.active;
+          if (busyNow) {
+            retryNeeded = true;
+            _recordDeviceDeleteStatus(
+              fileId: id,
+              stage: DeviceDeleteStage.pending,
+              reason: DeviceDeleteReason.deviceBusy,
+              localCopyConfirmed: _factsLocalCopyConfirmed(facts),
+              deviceId: candidate.deviceId,
+              facts: facts,
+              finalizedAtElapsed: candidate.finalizedAtElapsed,
+              takeToken: candidate.takeToken,
+              exactPath: candidate.exactPath,
+            );
+            continue;
+          }
+          if (!_candidateIdentityStillValid(candidate)) {
+            _pendingDeviceDeletes.remove(id);
+            changed = true;
+            _recordDeviceDeleteStatus(
+              fileId: id,
+              stage: DeviceDeleteStage.kept,
+              reason: DeviceDeleteReason.fileIdReused,
+              localCopyConfirmed: _factsLocalCopyConfirmed(facts),
+              deviceId: candidate.deviceId,
+              facts: facts,
+              finalizedAtElapsed: candidate.finalizedAtElapsed,
+              takeToken: candidate.takeToken,
+              exactPath: candidate.exactPath,
+            );
+            continue;
+          }
+          switch (evidence) {
+            case _AutoDeleteEvidence.confirmed:
+              var localComplete = _factsLocalCopyConfirmed(facts);
+              if (localComplete) {
+                try {
+                  final file = File(candidate.opusPath);
+                  localComplete =
+                      file.existsSync() &&
+                      file.lengthSync() == candidate.bytesReceived;
+                } catch (_) {
+                  localComplete = false;
+                }
+              }
+              _pendingDeviceDeletes.remove(id);
+              changed = true;
+              if (localComplete) {
+                files.removeWhere((f) => f.fileId == id);
+                selectedFileIds.remove(id);
+                _recordDeviceDeleteStatus(
+                  fileId: id,
+                  stage: DeviceDeleteStage.deleted,
+                  reason: DeviceDeleteReason.confirmed,
+                  localCopyConfirmed: true,
+                  deviceId: candidate.deviceId,
+                  facts: facts,
+                  finalizedAtElapsed: candidate.finalizedAtElapsed,
+                  takeToken: candidate.takeToken,
+                  exactPath: candidate.exactPath,
+                );
+                stderr.writeln('[MicMode] deleted device file $id (written)');
+                statusMessage = '已删除设备端录音（本次）';
+                notifyListeners();
+              } else {
+                _recordDeviceDeleteStatus(
+                  fileId: id,
+                  stage: DeviceDeleteStage.kept,
+                  reason: DeviceDeleteReason.localIncomplete,
+                  localCopyConfirmed: false,
+                  deviceId: candidate.deviceId,
+                  facts: facts,
+                  finalizedAtElapsed: candidate.finalizedAtElapsed,
+                  takeToken: candidate.takeToken,
+                  exactPath: candidate.exactPath,
+                );
+                stderr.writeln(
+                  '[MicMode] keep device file $id: local copy incomplete '
+                  'after written-delete confirmation',
+                );
+              }
+              break;
+            case _AutoDeleteEvidence.present:
+              candidate.deleteWritten = false;
+              candidate.writeCompletedElapsed = null;
+              candidate.emptyListConfirmations = 0;
+              retryNeeded = true;
+              changed = true;
+              _recordDeviceDeleteStatus(
+                fileId: id,
+                stage: DeviceDeleteStage.kept,
+                reason: DeviceDeleteReason.stillPresent,
+                localCopyConfirmed: _factsLocalCopyConfirmed(facts),
+                deviceId: candidate.deviceId,
+                facts: facts,
+                finalizedAtElapsed: candidate.finalizedAtElapsed,
+                takeToken: candidate.takeToken,
+                exactPath: candidate.exactPath,
+              );
+              stderr.writeln(
+                '[MicMode] device file $id still present (written): reset '
+                'write state for retry',
+              );
+              unawaited(_requestFileList('deleteResync', coalesce: false));
+              break;
+            case _AutoDeleteEvidence.retryList:
+              _recordDeviceDeleteStatus(
+                fileId: id,
+                stage: DeviceDeleteStage.unknown,
+                reason: DeviceDeleteReason.awaitingConfirmation,
+                localCopyConfirmed: _factsLocalCopyConfirmed(facts),
+                deviceId: candidate.deviceId,
+                facts: facts,
+                finalizedAtElapsed: candidate.finalizedAtElapsed,
+                takeToken: candidate.takeToken,
+                exactPath: candidate.exactPath,
+              );
+              _scheduleDeviceDeleteFlush();
+              break;
+            case _AutoDeleteEvidence.unusable:
+              retryNeeded = true;
+              _recordDeviceDeleteStatus(
+                fileId: id,
+                stage: DeviceDeleteStage.pending,
+                reason: DeviceDeleteReason.listTimeout,
+                localCopyConfirmed: _factsLocalCopyConfirmed(facts),
+                deviceId: candidate.deviceId,
+                facts: facts,
+                finalizedAtElapsed: candidate.finalizedAtElapsed,
+                takeToken: candidate.takeToken,
+                exactPath: candidate.exactPath,
+              );
+              break;
+          }
+          continue;
+        }
         final decision = _deletePolicy.decide(facts);
         if (decision == DeleteDecision.drop) {
           _pendingDeviceDeletes.remove(id);
@@ -13087,6 +16138,10 @@ class RecorderController extends ChangeNotifier {
               reason: DeviceDeleteReason.awaitingConfirmation,
               localCopyConfirmed: _factsLocalCopyConfirmed(facts),
               deviceId: candidate.deviceId,
+              facts: facts,
+              finalizedAtElapsed: candidate.finalizedAtElapsed,
+              takeToken: candidate.takeToken,
+              exactPath: candidate.exactPath,
             );
             stderr.writeln(
               '[MicMode] defer device file $id: pull finalize tail '
@@ -13101,6 +16156,10 @@ class RecorderController extends ChangeNotifier {
               reason: _keptReasonForFacts(facts),
               localCopyConfirmed: _factsLocalCopyConfirmed(facts),
               deviceId: candidate.deviceId,
+              facts: facts,
+              finalizedAtElapsed: candidate.finalizedAtElapsed,
+              takeToken: candidate.takeToken,
+              exactPath: candidate.exactPath,
             );
             stderr.writeln('[MicMode] keep device file $id: policy drop');
           }
@@ -13114,9 +16173,45 @@ class RecorderController extends ChangeNotifier {
             reason: _pendingReasonForFacts(facts),
             localCopyConfirmed: _factsLocalCopyConfirmed(facts),
             deviceId: candidate.deviceId,
+            facts: facts,
+            finalizedAtElapsed: candidate.finalizedAtElapsed,
+            takeToken: candidate.takeToken,
+            exactPath: candidate.exactPath,
           );
           stderr.writeln('[MicMode] hold device file $id: retry later');
           continue;
+        }
+        // A bounded Opus sample probe gates the destructive write. It runs
+        // once per unwritten candidate; a written delete only needs the
+        // inventory confirmation below.
+        if (!candidate.deleteWritten) {
+          final verdict = await _probeOpusSamples(
+            candidate.exactPath,
+            fileId: id,
+            force: candidate.forceProbe,
+          );
+          if (_disposed || !autoDeleteDeviceRecordings) break;
+          if (!identical(_pendingDeviceDeletes[id], candidate)) continue;
+          if (verdict != OpusSampleVerdict.ok) {
+            _pendingDeviceDeletes.remove(id);
+            changed = true;
+            _recordDeviceDeleteStatus(
+              fileId: id,
+              stage: DeviceDeleteStage.kept,
+              reason: DeviceDeleteReason.localIncomplete,
+              localCopyConfirmed: false,
+              deviceId: candidate.deviceId,
+              facts: facts,
+              finalizedAtElapsed: candidate.finalizedAtElapsed,
+              takeToken: candidate.takeToken,
+              exactPath: candidate.exactPath,
+            );
+            stderr.writeln(
+              '[MicMode] keep device file $id: opus sample probe '
+              '${verdict.name}',
+            );
+            continue;
+          }
         }
         // The write and its evidence share one manual-delete window: the
         // ACK carries no fileId, so the generic "文件已删除" handler and its
@@ -13141,6 +16236,10 @@ class RecorderController extends ChangeNotifier {
                 reason: DeviceDeleteReason.disconnected,
                 localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
                 deviceId: candidate.deviceId,
+                facts: facts,
+                finalizedAtElapsed: candidate.finalizedAtElapsed,
+                takeToken: candidate.takeToken,
+                exactPath: candidate.exactPath,
               );
               break;
             }
@@ -13156,6 +16255,10 @@ class RecorderController extends ChangeNotifier {
                 reason: DeviceDeleteReason.ackRejected,
                 localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
                 deviceId: candidate.deviceId,
+                facts: facts,
+                finalizedAtElapsed: candidate.finalizedAtElapsed,
+                takeToken: candidate.takeToken,
+                exactPath: candidate.exactPath,
               );
               stderr.writeln('[MicMode] delete device file $id rejected');
               continue;
@@ -13169,6 +16272,10 @@ class RecorderController extends ChangeNotifier {
                 reason: DeviceDeleteReason.disconnected,
                 localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
                 deviceId: candidate.deviceId,
+                facts: facts,
+                finalizedAtElapsed: candidate.finalizedAtElapsed,
+                takeToken: candidate.takeToken,
+                exactPath: candidate.exactPath,
               );
               break;
             }
@@ -13183,6 +16290,10 @@ class RecorderController extends ChangeNotifier {
               reason: DeviceDeleteReason.awaitingConfirmation,
               localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
               deviceId: candidate.deviceId,
+              facts: facts,
+              finalizedAtElapsed: candidate.finalizedAtElapsed,
+              takeToken: candidate.takeToken,
+              exactPath: candidate.exactPath,
             );
           }
           final evidence = await _confirmAutoDeleteWithList(candidate);
@@ -13201,6 +16312,10 @@ class RecorderController extends ChangeNotifier {
                 reason: DeviceDeleteReason.confirmed,
                 localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
                 deviceId: candidate.deviceId,
+                facts: facts,
+                finalizedAtElapsed: candidate.finalizedAtElapsed,
+                takeToken: candidate.takeToken,
+                exactPath: candidate.exactPath,
               );
               stderr.writeln('[MicMode] deleted device file $id');
               statusMessage = '已删除设备端录音（本次）';
@@ -13217,6 +16332,10 @@ class RecorderController extends ChangeNotifier {
                 reason: DeviceDeleteReason.stillPresent,
                 localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
                 deviceId: candidate.deviceId,
+                facts: facts,
+                finalizedAtElapsed: candidate.finalizedAtElapsed,
+                takeToken: candidate.takeToken,
+                exactPath: candidate.exactPath,
               );
               stderr.writeln(
                 '[MicMode] device file $id still present: retry later',
@@ -13231,6 +16350,10 @@ class RecorderController extends ChangeNotifier {
                 reason: DeviceDeleteReason.awaitingConfirmation,
                 localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
                 deviceId: candidate.deviceId,
+                facts: facts,
+                finalizedAtElapsed: candidate.finalizedAtElapsed,
+                takeToken: candidate.takeToken,
+                exactPath: candidate.exactPath,
               );
               _scheduleDeviceDeleteFlush();
               break;
@@ -13243,6 +16366,10 @@ class RecorderController extends ChangeNotifier {
                 reason: DeviceDeleteReason.listTimeout,
                 localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
                 deviceId: candidate.deviceId,
+                facts: facts,
+                finalizedAtElapsed: candidate.finalizedAtElapsed,
+                takeToken: candidate.takeToken,
+                exactPath: candidate.exactPath,
               );
               break;
           }
@@ -13399,7 +16526,11 @@ class RecorderController extends ChangeNotifier {
         DeviceCommands.deleteFile(fileId),
         stillValid: () =>
             (allowDuringTakeStart ||
-                (!_takeStartInProgress && !recording && !recordingPaused)) &&
+                (!_takeStartInProgress &&
+                    !_startRecordInFlight &&
+                    _startAckGate == null &&
+                    !recording &&
+                    !recordingPaused)) &&
             (stillValid?.call() ?? true),
       );
     } catch (error) {
@@ -13819,7 +16950,7 @@ class RecorderController extends ChangeNotifier {
       );
     }
 
-    // B1: claim every id before the first await so per-row spinners disable
+    // Claim every id before the first await so per-row spinners disable
     // and repeated taps are rejected.
     for (final id in ids) {
       deletingDeviceFileIds.add(id);
@@ -13854,7 +16985,7 @@ class RecorderController extends ChangeNotifier {
           }
           return;
         }
-        // B2: one quiet window for the whole batch.
+        // One quiet window for the whole batch.
         await _waitDeleteAckQuietWindow();
         for (var i = 0; i < ids.length; i++) {
           final id = ids[i];
@@ -13905,7 +17036,7 @@ class RecorderController extends ChangeNotifier {
         }
       });
 
-      // B3: keep phase busy through the confirmation list too. The request
+      // Keep phase busy through the confirmation list too. The request
       // bypasses the busy guard, and letting the UI out of busy here would
       // re-enable download/selection while the rows still show "deleting".
       _FileListSnapshot? snapshot;
@@ -13963,14 +17094,14 @@ class RecorderController extends ChangeNotifier {
         );
       }
 
-      // B4: apply only confirmed removals, persist once, keep failed rows.
+      // Apply only confirmed removals, persist once, keep failed rows.
       final deletedIds = ids
           .where((id) => outcomes[id]!.deleted)
           .toList(growable: false);
       if (deletedIds.isNotEmpty) {
         files.removeWhere((f) => deletedIds.contains(f.fileId));
         // N1: revoke claims for the ids the fresh list proved gone, and only
-        // those. The batch's write lock was released after B2/B3, so take it
+        // those. The write lock was released between batch steps, so take it
         // once more here: claim creation always runs under this lock, and a
         // confirmed manual delete must win over a stale claim (which would
         // otherwise re-arm claim-only pulls and block WAV cleanup forever).
@@ -14105,6 +17236,9 @@ class RecorderController extends ChangeNotifier {
     _clearQueuedStart();
     _disarmColdKick();
     _clearAppStopWait();
+    _discardStartAckGate(tornDown: true);
+    _clearAppDeviceTakeOpen();
+    _pausedAppTakeMemo = null;
     _lastStoppedFileId = null;
     _coldTakePreStartToken = null;
     _coldTakePreStartLedger = const <int>{};
@@ -14157,6 +17291,224 @@ class RecorderController extends ChangeNotifier {
   /// which wipes `files`/`selectedFileIds` — continueWifiExport() must not
   /// re-derive its target list from those afterwards or it sees nothing.
   List<OfflineFileEntry> _pendingExportTargets = [];
+
+  bool _hasPendingWifiExport = false;
+
+  /// Whether a resumable batch export journal currently has remaining work.
+  ///
+  /// Synchronous cached fact refreshed only at run boundaries; a transient
+  /// read failure may hide the resume entry briefly, but never destroys the
+  /// plan.
+  bool get hasPendingWifiExport => _hasPendingWifiExport;
+
+  WifiExportPlan? _wifiResumePlan;
+  bool _wifiResumeTransferRunning = false;
+  int? _wifiResumeTransferRun;
+
+  /// Run token of the active pending-export resume, when one is preparing.
+  int? _wifiContinuePendingRun;
+
+  /// Run token of the pending resume once it owns the busy phase (handshake,
+  /// SoftAP open and network wait), so an unrelated write or shared handshake
+  /// edge cannot release the export window early.
+  int? _wifiContinueBusyRun;
+
+  /// True while a Wi-Fi export preparation/resume/session owns the recording
+  /// entry gate. A pending resume's early journal await keeps the published
+  /// phase at ready but must still exclude a new recording.
+  bool get _wifiExportBlocksRecording =>
+      isWifiExportSession ||
+      isExporting ||
+      needsWifiJoin ||
+      _wifiPrepareToken != null ||
+      _wifiContinuePendingRun != null ||
+      _wifiContinueBusyRun != null ||
+      _wifiResumeTransferRunning;
+
+  /// Shared encryption handshake currently awaited by a pending resume.
+  Future<bool>? _wifiContinueHandshake;
+
+  /// Monotonic ownership token for a fresh export's preparation window.
+  int? _wifiPrepareToken;
+  int _wifiPrepareSeq = 0;
+
+  /// Generation selecting the latest journal probe result.
+  int _pendingWifiRefreshSeq = 0;
+
+  /// Invalidates late handshake compensations when another Wi-Fi outcome
+  /// writer takes over the same run.
+  int _wifiOutcomeEpoch = 0;
+
+  Future<void> _refreshPendingWifiExport() async {
+    if (_disposed) return;
+    final seq = ++_pendingWifiRefreshSeq;
+    var next = false;
+    try {
+      final plan = await _wifi.pendingBatch();
+      if (_disposed || seq != _pendingWifiRefreshSeq) return;
+      next = plan != null;
+    } catch (e) {
+      logAppError('pending Wi-Fi export probe', e);
+      if (_disposed || seq != _pendingWifiRefreshSeq) return;
+    }
+    if (next == _hasPendingWifiExport) return;
+    _hasPendingWifiExport = next;
+    notifyListeners();
+  }
+
+  /// Restores a cancelled/discarded outcome after the shared handshake it was
+  /// waiting for publishes its late success/failure.
+  ///
+  /// The handshake is shared and session-scoped, so cancelling a pending
+  /// resume cannot abort it. Only a still-current run with no newer Wi-Fi
+  /// outcome owner may be restored.
+  void _scheduleSupersededHandshakeUndo({
+    required Future<bool> handshake,
+    required int run,
+    required String? status,
+    required String? error,
+  }) {
+    final epoch = ++_wifiOutcomeEpoch;
+    void restore() {
+      if (_disposed ||
+          run != _wifiExportRun ||
+          epoch != _wifiOutcomeEpoch ||
+          isWifiExportSession ||
+          isExporting ||
+          needsWifiJoin ||
+          _wifiResumeTransferRunning) {
+        return;
+      }
+      if (statusMessage == status && errorMessage == error) return;
+      statusMessage = status;
+      errorMessage = error;
+      notifyListeners();
+    }
+
+    unawaited(
+      handshake.then<void>(
+        (_) => restore(),
+        onError: (Object _) => restore(),
+      ),
+    );
+  }
+
+  @visibleForTesting
+  Future<void> refreshPendingWifiExportForTesting() =>
+      _refreshPendingWifiExport();
+
+  /// Publishes one Wi‑Fi export progress event.
+  ///
+  /// The service emits one event per WebSocket slice (~50 Hz) while a file
+  /// transfers, and [exportProgress] is read synchronously by the next UI
+  /// build. Only the byte counters are progress: they are coalesced into one
+  /// leading + one trailing notify per 150 ms window. Everything that changes
+  /// what the UI shows (phase, file, message, credentials, endpoint, saved
+  /// paths, error) is an edge and publishes immediately — a cancel or a phase
+  /// switch may never wait for the window.
+  void _onWifiProgress(ExportProgress p) {
+    if (_disposed) return;
+    final previous = exportProgress;
+    exportProgress = p;
+    final now = _now();
+    final last = _lastWifiProgressNotifyAt;
+    if (last == null) {
+      // First event after a reset: publish it now and hold the window open
+      // with one trailing tick, so a following coalesced progress update is
+      // never dropped.
+      _notifyWifiProgressNow(now, armTail: true);
+      return;
+    }
+    if (_wifiProgressIsEdge(previous, p)) {
+      // The edge supersedes the pending tick: the state it would have
+      // published is already included in this notify.
+      _notifyWifiProgressNow(now);
+      return;
+    }
+    if (now.difference(last) >= _wifiProgressNotifyInterval) {
+      // The leading edge of the next window opens a trailing tick as well.
+      _notifyWifiProgressNow(now, armTail: true);
+      return;
+    }
+    _scheduleWifiProgressNotifyTail(now);
+  }
+
+  /// Republishes the latest progress immediately, superseding any pending
+  /// tail. [armTail] keeps the window open with one trailing tick.
+  void _notifyWifiProgressNow(DateTime now, {bool armTail = false}) {
+    _wifiProgressNotifyTail?.cancel();
+    _wifiProgressNotifyTail = null;
+    _lastWifiProgressNotifyAt = now;
+    notifyListeners();
+    if (armTail) _scheduleWifiProgressNotifyTail(now);
+  }
+
+  /// True when [b] changes something the Wi‑Fi export UI renders.
+  ///
+  /// The byte counters are deliberately excluded: they are the progress that
+  /// the throttle exists for. New [ExportProgress] fields must be added here,
+  /// or a real edge would be delayed to the window end.
+  bool _wifiProgressIsEdge(ExportProgress a, ExportProgress b) {
+    final ae = a.endpoint;
+    final be = b.endpoint;
+    final sameEndpoint = ae == null || be == null
+        ? ae == null && be == null
+        : ae.ssid == be.ssid &&
+              ae.password == be.password &&
+              ae.ip == be.ip &&
+              ae.port == be.port;
+    return a.phase != b.phase ||
+        a.message != b.message ||
+        a.ssid != b.ssid ||
+        a.password != b.password ||
+        !sameEndpoint ||
+        a.currentFileId != b.currentFileId ||
+        a.currentFileIndex != b.currentFileIndex ||
+        a.totalFiles != b.totalFiles ||
+        !listEquals(a.savedPaths, b.savedPaths) ||
+        a.error != b.error;
+  }
+
+  /// Schedules the single trailing notify for a progress-only update.
+  ///
+  /// Same shape as [_scheduleRealtimeNotifyTail]: not cancel + re-arm (a 50 Hz
+  /// producer would push the window out forever), one timer only, and the
+  /// callback verifies its own identity and clears the slot before publishing.
+  void _scheduleWifiProgressNotifyTail(DateTime now) {
+    if (_disposed || _wifiProgressNotifyTail != null) return;
+    final last = _lastWifiProgressNotifyAt;
+    if (last == null) return;
+    var delay = _wifiProgressNotifyInterval - now.difference(last);
+    // `_now` is wall-clock injectable. A clock that moved backwards would
+    // stretch the delay by the rollback amount; clamp it so the latest progress
+    // lands at most one interval late.
+    if (delay > _wifiProgressNotifyInterval) {
+      delay = _wifiProgressNotifyInterval;
+    } else if (delay.isNegative) {
+      delay = Duration.zero;
+    }
+    late final Timer timer;
+    timer = Timer(delay, () {
+      if (!identical(_wifiProgressNotifyTail, timer)) return;
+      _wifiProgressNotifyTail = null;
+      if (_disposed) return;
+      _lastWifiProgressNotifyAt = _now();
+      notifyListeners();
+    });
+    _wifiProgressNotifyTail = timer;
+  }
+
+  /// Cancels a pending trailing notify and forgets the throttle baseline.
+  ///
+  /// Called when a run is replaced, cancelled, cleared or disposed: the next
+  /// progress event must publish immediately instead of inheriting the window
+  /// (or the timer) of a run that is gone.
+  void _resetWifiProgressThrottle() {
+    _wifiProgressNotifyTail?.cancel();
+    _wifiProgressNotifyTail = null;
+    _lastWifiProgressNotifyAt = null;
+  }
+
   int _wifiExportRun = 0;
 
   /// Open device SoftAP and wait for IP:port. UI should then prompt join.
@@ -14182,7 +17534,16 @@ class RecorderController extends ChangeNotifier {
     wifiExportVerified = false;
     wifiExportSavedPaths = const [];
     wifiExportRejectedPaths = const [];
-    _wifiExportRun++;
+    final run = ++_wifiExportRun;
+    _wifiContinuePendingRun = null;
+    _wifiContinueBusyRun = null;
+    _wifiContinueHandshake = null;
+    _wifiResumeTransferRunning = false;
+    _wifiResumeTransferRun = null;
+    _wifiResumePlan = null;
+    // A new run owns its own progress window; the previous run's pending tail
+    // and baseline may not leak into it.
+    _resetWifiProgressThrottle();
     if (!_ble.isConnected) {
       errorMessage = '请先通过 BLE 连接';
       notifyListeners();
@@ -14205,54 +17566,304 @@ class RecorderController extends ChangeNotifier {
     _pendingExportTargets = List.of(targets);
 
     errorMessage = null;
-    phase = AppPhase.busy;
-    statusMessage = '正在准备下载…';
-    notifyListeners();
-
-    // Ensure ECDH session before SoftAP so file keys can be unwrapped.
-    if (!encryptReady) {
-      final ok = await establishEncryptSession();
-      if (!ok) {
-        statusMessage = '录音暂时无法解密，请重新连接设备后重试';
-        notifyListeners();
-      }
-    }
-
-    statusMessage = '正在开启设备 Wi‑Fi…';
-    notifyListeners();
-
+    final prepareToken = ++_wifiPrepareSeq;
+    _wifiPrepareToken = prepareToken;
+    bool current() =>
+        !_disposed &&
+        run == _wifiExportRun &&
+        _wifiPrepareToken == prepareToken;
     try {
+      phase = AppPhase.busy;
+      statusMessage = '正在准备下载…';
+      notifyListeners();
+
+      // Ensure ECDH session before SoftAP so file keys can be unwrapped.
+      if (!encryptReady) {
+        final ok = await establishEncryptSession();
+        if (!current()) return null;
+        // The shared handshake publishes `ready` on success, timeout and
+        // failure. This export still owns the preparation window until the
+        // SoftAP is opened, so restore `busy` while the token is ours.
+        phase = AppPhase.busy;
+        if (!ok) {
+          statusMessage = '录音暂时无法解密，请重新连接设备后重试';
+          notifyListeners();
+        }
+      }
+      if (!current()) return null;
+
+      statusMessage = '正在开启设备 Wi‑Fi…';
+      notifyListeners();
+
+      try {
+        _wifi.autoJoinHotspot = (await AppSettingsStore.load()).autoJoinSoftAp;
+      } catch (_) {
+        _wifi.autoJoinHotspot = false;
+      }
+      if (!current()) return null;
+
+      try {
+        final ep = await _wifi.openSoftAp(
+          onConfigured: () async {
+            if (!current()) return;
+            // Match Soundcore SDK handleConfigSuccess(): preserve the encryption
+            // session, disconnect BLE, then let the recorder finish SoftAP startup.
+            _stopBatteryPoll();
+            await _ble.disconnect();
+          },
+        );
+        if (!current()) return null;
+        statusMessage = '请连接 Wi‑Fi「${ep.ssid}」，然后点「继续导出」';
+        // Stay "busy" while awaiting join so other ops don't collide.
+        notifyListeners();
+        return ep;
+      } catch (e) {
+        if (!current()) return null;
+        logAppError('Wi-Fi export start', e);
+        final message = wifiExportErrorText(e);
+        errorMessage = message;
+        // The join sheet reads exportProgress.error, not errorMessage.
+        exportProgress = exportProgress.copyWith(
+          phase: ExportPhase.error,
+          error: message,
+        );
+        phase = connected ? AppPhase.ready : AppPhase.idle;
+        statusMessage = null;
+        notifyListeners();
+        return null;
+      }
+    } finally {
+      if (_wifiPrepareToken == prepareToken) _wifiPrepareToken = null;
+    }
+  }
+
+  /// Continue an interrupted batch from its persisted journal: open the
+  /// hotspot, wait for the network, transfer under the plan's own manifests
+  /// and reconnect BLE. Every entry refusal leaves state untouched.
+  Future<void> continuePendingWifiExport() async {
+    if (_disposed ||
+        _wifiContinuePendingRun == _wifiExportRun ||
+        _wifiPrepareToken != null ||
+        phase == AppPhase.busy ||
+        isWifiExportSession ||
+        isExporting ||
+        _wifiResumeTransferRunning ||
+        _liveProcessing ||
+        deviceTakeMayBeOpen ||
+        recording ||
+        recordingPaused ||
+        realtimeState.active ||
+        _bleBatchDownloadRunning ||
+        downloadingFileId != null ||
+        _autoTransferRunning ||
+        !_ble.isConnected) {
+      return;
+    }
+    final run = ++_wifiExportRun;
+    _wifiContinuePendingRun = run;
+    try {
+      await _continuePendingWifiExport(run: run);
+    } finally {
+      if (_wifiContinuePendingRun == run) _wifiContinuePendingRun = null;
+      if (_wifiContinueBusyRun == run) _wifiContinueBusyRun = null;
+      // The inner finally runs while `_wifiContinuePendingRun` is still set
+      // (and the early no-plan exit skips it entirely), so release here once
+      // this run's tokens are cleared. A superseded run must not touch a newer
+      // export's busy state.
+      if (!_disposed && run == _wifiExportRun) _releaseBusyIfIdle();
+    }
+  }
+
+  Future<void> _continuePendingWifiExport({required int run}) async {
+    bool current() => !_disposed && run == _wifiExportRun;
+
+    final plan = await _wifi.pendingBatch();
+    if (!current()) return;
+    if (plan == null) {
+      await _refreshPendingWifiExport();
+      return;
+    }
+    try {
+      _wifi.autoJoinHotspot = (await AppSettingsStore.load()).autoJoinSoftAp;
+    } catch (_) {
+      _wifi.autoJoinHotspot = false;
+    }
+    if (!current()) return;
+    wifiExportVerified = false;
+    wifiExportSavedPaths = const [];
+    wifiExportRejectedPaths = const [];
+    _resetWifiProgressThrottle();
+    _pendingExportTargets = [for (final item in plan.items) item.entry];
+    errorMessage = null;
+    _wifiContinueBusyRun = run;
+    phase = AppPhase.busy;
+    statusMessage = '正在继续导出…';
+    notifyListeners();
+    try {
+      if (!encryptReady) {
+        final handshake = establishEncryptSession();
+        _wifiContinueHandshake = handshake;
+        bool ok;
+        try {
+          ok = await handshake;
+        } finally {
+          if (identical(_wifiContinueHandshake, handshake)) {
+            _wifiContinueHandshake = null;
+          }
+        }
+        if (!current()) return;
+        // Even if the shared handshake published `ready` (or failed), the
+        // pending resume still owns the busy preparation window until its
+        // SoftAP/join/transfer finishes.
+        phase = AppPhase.busy;
+        if (!ok) {
+          statusMessage = '录音暂时无法解密，请重新连接设备后重试';
+          notifyListeners();
+        }
+      }
       final ep = await _wifi.openSoftAp(
         onConfigured: () async {
-          // Match Soundcore SDK handleConfigSuccess(): preserve the encryption
-          // session, disconnect BLE, then let the recorder finish SoftAP startup.
+          if (!current()) return;
           _stopBatteryPoll();
           await _ble.disconnect();
         },
       );
-      statusMessage = '请连接 Wi‑Fi「${ep.ssid}」，然后点「继续导出」';
-      // Stay "busy" while awaiting join so other ops don't collide.
+      if (!current()) return;
+      _wifiResumePlan = plan;
+      statusMessage = '请连接 Wi-Fi「${ep.ssid}」，等待网络就绪…';
       notifyListeners();
-      return ep;
+      final ready = await _wifi.waitForSoftApNetwork(endpoint: ep);
+      if (!current()) return;
+      if (!ready) {
+        // A manual continue may have started (or already completed) the
+        // resume transfer while this wait was pending; its wait failure is
+        // then stale and must not rewind the transfer's phase or copy.
+        if (_wifiResumeTransferRunning || _wifiResumePlan == null) return;
+        statusMessage = '未能自动连接设备热点，请手动加入后点「继续导出」';
+        exportProgress = exportProgress.copyWith(
+          phase: ExportPhase.awaitJoin,
+          endpoint: exportProgress.endpoint ?? ep,
+          ssid: exportProgress.ssid ?? ep.ssid,
+          password: exportProgress.password ?? ep.password,
+        );
+        notifyListeners();
+        return;
+      }
+      await _runWifiResumeTransfer(run: run);
     } catch (e) {
-      logAppError('Wi-Fi export start', e);
+      if (!current()) return;
+      _wifiResumePlan = null;
+      _pendingExportTargets = [];
+      logAppError('Wi-Fi export transfer', e);
       final message = wifiExportErrorText(e);
-      errorMessage = message;
-      // The join sheet reads exportProgress.error, not errorMessage.
+      wifiExportVerified = false;
+      wifiExportSavedPaths = const [];
+      wifiExportRejectedPaths = const [];
       exportProgress = exportProgress.copyWith(
         phase: ExportPhase.error,
+        message: '导出失败',
+        savedPaths: const [],
         error: message,
       );
+      errorMessage = message;
       phase = connected ? AppPhase.ready : AppPhase.idle;
-      statusMessage = null;
+      statusMessage = '导出失败';
       notifyListeners();
-      return null;
+    } finally {
+      if (_wifiContinueBusyRun == run) _wifiContinueBusyRun = null;
+      if (!_disposed && run == _wifiExportRun) {
+        _reconnectBleAfterWifiExport();
+        await _refreshPendingWifiExport();
+        if (!_disposed && run == _wifiExportRun) {
+          if (!isWifiExportSession && !needsWifiJoin) _releaseBusyIfIdle();
+          notifyListeners();
+        }
+      }
     }
+  }
+
+  /// Drops the persisted resume plan without touching any local export file.
+  Future<void> discardPendingWifiExport() async {
+    if (_disposed || isWifiExportSession || isExporting) return;
+
+    final entryRun = _wifiExportRun;
+    final entryPrepare = _wifiPrepareToken;
+    final hadContinue = _wifiContinuePendingRun == entryRun;
+    final handshake = hadContinue ? _wifiContinueHandshake : null;
+    final priorError = errorMessage;
+    final ownsPreparingBusy =
+        hadContinue &&
+        entryPrepare == null &&
+        phase == AppPhase.busy &&
+        !isWifiExportSession &&
+        !needsWifiJoin &&
+        !_wifiResumeTransferRunning;
+
+    var runAfterInvalidation = entryRun;
+    if (hadContinue) {
+      _wifiExportRun++;
+      runAfterInvalidation = _wifiExportRun;
+      _wifiContinuePendingRun = null;
+      if (_wifiContinueBusyRun == entryRun) _wifiContinueBusyRun = null;
+    }
+
+    var outcomeStatus = statusMessage;
+    if (ownsPreparingBusy) {
+      final before = phase;
+      _releaseBusyIfIdle();
+      if (phase != before) {
+        statusMessage = null;
+        outcomeStatus = null;
+      }
+    }
+    if (handshake != null) {
+      _scheduleSupersededHandshakeUndo(
+        handshake: handshake,
+        run: runAfterInvalidation,
+        status: outcomeStatus,
+        error: priorError,
+      );
+    }
+
+    await _wifi.discardPendingBatch();
+    if (_disposed) return;
+    _hasPendingWifiExport = false;
+
+    final owned =
+        _wifiExportRun == runAfterInvalidation &&
+        _wifiPrepareToken == entryPrepare;
+    if (owned) {
+      _wifiResumePlan = null;
+      if (entryPrepare == null && _wifiPrepareToken == null) {
+        _pendingExportTargets = [];
+      }
+    }
+
+    await _refreshPendingWifiExport();
+    if (_disposed) return;
+    notifyListeners();
+  }
+
+  /// Waits for the current export endpoint's SoftAP network, if one exists.
+  Future<bool> awaitSoftApNetwork() async {
+    if (_disposed) return false;
+    final ep = exportProgress.endpoint;
+    if (ep == null) return false;
+    return _wifi.waitForSoftApNetwork(endpoint: ep);
   }
 
   /// After user joined SoftAP, run WebSocket transfer for selection (or all).
   Future<List<String>> continueWifiExport() async {
     final run = _wifiExportRun;
+    _wifiOutcomeEpoch++;
+    if (_wifiResumePlan != null) {
+      final result = await _runWifiResumeTransfer(run: run);
+      if (result.ran && run == _wifiExportRun && !_disposed) {
+        _reconnectBleAfterWifiExport();
+        unawaited(_refreshPendingWifiExport());
+      }
+      return result.paths;
+    }
     final ep = exportProgress.endpoint;
     if (ep == null) {
       const msg = '设备 Wi‑Fi 未就绪，请重新开始导出';
@@ -14288,93 +17899,14 @@ class RecorderController extends ChangeNotifier {
     try {
       final rawPaths = await _wifi.transferFiles(endpoint: ep, files: targets);
       if (run != _wifiExportRun) return const [];
-      final targetsById = {for (final f in targets) f.fileId: f};
-      final paths = <String>[];
-      final conversionFailures = <String>[];
-      final rejected = <String>[];
-      for (final path in rawPaths) {
-        final rawId = fileIdFromPath(path);
-        final target = rawId == null ? null : targetsById[rawId];
-        // The service's bytes are untrusted until the raw file matches the
-        // manifest exactly. Checking the WAV first would let a duration-rounded
-        // derivative hide a truncated `.opus`; WAV is optional here, exact raw
-        // bytes are not.
-        if (target == null ||
-            !(await _isCompleteLocalExportFile(target, path))) {
-          rejected.add(p.basename(path));
-          continue;
-        }
-        final converted = await _convertExportToWav(
-          path,
-          register: false,
-          conversionFailures: conversionFailures,
-        );
-        if (converted != path) {
-          if (await _isCompleteLocalExportFile(target, converted)) {
-            paths.add(converted);
-            continue;
-          }
-          // The derived WAV cannot prove the recording. Keep it out of the
-          // catalogue so it cannot outrank the verified raw `.opus`; the raw
-          // file remains the complete local copy.
-          await _deleteQuietly(File(converted));
-          conversionFailures.add(p.basename(path));
-        }
-        paths.add(path);
-      }
-      final conversionFailed = conversionFailures.isNotEmpty;
-      final incomplete = rejected.isNotEmpty;
-      // Only these verified paths may be shown as saved. The raw service
-      // `savedPaths` may still contain an unregistered/partial file.
-      wifiExportSavedPaths = List.unmodifiable(paths);
-      // File names only: this list answers "which files failed", never "why".
-      // The raw exception stays in the app log (see _convertExportToWav).
-      // The set keeps first-seen order and lists a file once even when it both
-      // failed to convert and failed verification.
-      wifiExportRejectedPaths = List.unmodifiable({
-        ...conversionFailures,
-        ...rejected,
-      });
-      wifiExportVerified = true;
-      final allRejected = paths.isEmpty && targets.isNotEmpty;
-      // One fixed Chinese reason plus one action. Failing names belong in
-      // wifiExportRejectedPaths and raw exceptions in the log; neither may be
-      // spliced back into this banner/sheet/SnackBar/menu-bar copy.
-      String? exportError;
-      if (conversionFailed && incomplete) {
-        exportError = 'WAV 转码失败，部分文件未通过完整性校验，请重新导出。';
-      } else if (conversionFailed) {
-        exportError = 'WAV 转码失败，请重新导出。';
-      } else if (incomplete) {
-        exportError = '未通过完整性校验，请重新导出。';
-      } else if (allRejected) {
-        exportError = '没有可用的导出文件，请重试';
-      }
-      _registerExportedPaths(paths);
-      // The export just wrote whole files: show their size now rather than
-      // waiting out the throttle window.
-      _scheduleLocalStorageRefresh(immediate: true);
-      _pendingExportTargets = [];
-      phase = connected ? AppPhase.ready : AppPhase.idle;
-      statusMessage = paths.isEmpty
-          ? '导出完成但没有完整文件'
-          : '已导出 ${paths.length} 个完整文件'
-                '${encryptReady ? "（已解密）" : ""}';
-      // WAV conversion runs per file after the transfer; surface failures and
-      // rejected partial files instead of silently registering them.
-      errorMessage = exportError;
-      exportProgress = exportProgress.copyWith(
-        phase: allRejected ? ExportPhase.error : ExportPhase.done,
-        message: paths.isEmpty ? '导出完成但没有完整文件' : '已导出 ${paths.length} 个完整文件',
-        // Override the service's raw list: UI must consume the verified one.
-        savedPaths: List.unmodifiable(paths),
-        error: exportError,
-        clearError: exportError == null,
+      final paths = await _applyWifiTransferResult(
+        run: run,
+        targets: targets,
+        rawPaths: rawPaths,
       );
-      selecting = false;
-      selectedFileIds.clear();
-      notifyListeners();
+      if (run != _wifiExportRun) return const [];
       _reconnectBleAfterWifiExport();
+      unawaited(_refreshPendingWifiExport());
       return paths;
     } catch (e) {
       if (run != _wifiExportRun) return const [];
@@ -14395,8 +17927,166 @@ class RecorderController extends ChangeNotifier {
       statusMessage = '导出失败';
       notifyListeners();
       _reconnectBleAfterWifiExport();
+      unawaited(_refreshPendingWifiExport());
       return const [];
     }
+  }
+
+  Future<({bool ran, List<String> paths})> _runWifiResumeTransfer({
+    required int run,
+  }) async {
+    if (_wifiResumeTransferRunning) {
+      return (ran: false, paths: const <String>[]);
+    }
+    final plan = _wifiResumePlan;
+    if (plan == null) return (ran: false, paths: const <String>[]);
+    _wifiResumeTransferRunning = true;
+    _wifiResumeTransferRun = run;
+    final targets = [for (final item in plan.items) item.entry];
+    try {
+      if (_disposed || run != _wifiExportRun) {
+        return (ran: true, paths: const <String>[]);
+      }
+      final rawPaths = await _wifi.continuePendingBatch();
+      if (_disposed || run != _wifiExportRun) {
+        return (ran: true, paths: const <String>[]);
+      }
+      final paths = await _applyWifiTransferResult(
+        run: run,
+        targets: targets,
+        rawPaths: rawPaths,
+      );
+      if (_disposed || run != _wifiExportRun) {
+        return (ran: true, paths: const <String>[]);
+      }
+      _wifiResumePlan = null;
+      _pendingExportTargets = [];
+      notifyListeners();
+      return (ran: true, paths: paths);
+    } catch (e) {
+      if (_disposed || run != _wifiExportRun) {
+        return (ran: true, paths: const <String>[]);
+      }
+      _wifiResumePlan = null;
+      _pendingExportTargets = [];
+      logAppError('Wi-Fi export transfer', e);
+      final message = wifiExportErrorText(e);
+      wifiExportVerified = false;
+      wifiExportSavedPaths = const [];
+      wifiExportRejectedPaths = const [];
+      exportProgress = exportProgress.copyWith(
+        phase: ExportPhase.error,
+        message: '导出失败',
+        savedPaths: const [],
+        error: message,
+      );
+      errorMessage = message;
+      phase = connected ? AppPhase.ready : AppPhase.idle;
+      statusMessage = '导出失败';
+      notifyListeners();
+      return (ran: true, paths: const <String>[]);
+    } finally {
+      if (_wifiResumeTransferRun == run) {
+        _wifiResumeTransferRunning = false;
+        _wifiResumeTransferRun = null;
+      }
+    }
+  }
+
+  Future<List<String>> _applyWifiTransferResult({
+    required int run,
+    required List<OfflineFileEntry> targets,
+    required List<String> rawPaths,
+  }) async {
+    if (_disposed || run != _wifiExportRun) return const [];
+    final targetsById = {for (final f in targets) f.fileId: f};
+    final paths = <String>[];
+    final conversionFailures = <String>[];
+    final rejected = <String>[];
+    for (final path in rawPaths) {
+      final rawId = fileIdFromPath(path);
+      final target = rawId == null ? null : targetsById[rawId];
+      // The service's bytes are untrusted until the raw file matches the
+      // manifest exactly. Checking the WAV first would let a duration-rounded
+      // derivative hide a truncated `.opus`; WAV is optional here, exact raw
+      // bytes are not.
+      if (target == null ||
+          !(await _isCompleteLocalExportFile(target, path))) {
+        rejected.add(p.basename(path));
+        continue;
+      }
+      final converted = await _autoConvertExportToWav(
+        path,
+        register: false,
+        conversionFailures: conversionFailures,
+      );
+      if (converted != path) {
+        if (await _isCompleteLocalExportFile(target, converted)) {
+          paths.add(converted);
+          continue;
+        }
+        // The derived WAV cannot prove the recording. Keep it out of the
+        // catalogue so it cannot outrank the verified raw `.opus`; the raw
+        // file remains the complete local copy.
+        await _deleteQuietly(File(converted));
+        conversionFailures.add(p.basename(path));
+      }
+      paths.add(path);
+    }
+    if (_disposed || run != _wifiExportRun) return const [];
+    final conversionFailed = conversionFailures.isNotEmpty;
+    final incomplete = rejected.isNotEmpty;
+    // Only these verified paths may be shown as saved. The raw service
+    // `savedPaths` may still contain an unregistered/partial file.
+    wifiExportSavedPaths = List.unmodifiable(paths);
+    // File names only: this list answers "which files failed", never "why".
+    // The raw exception stays in the app log (see _convertExportToWav).
+    // The set keeps first-seen order and lists a file once even when it both
+    // failed to convert and failed verification.
+    wifiExportRejectedPaths = List.unmodifiable({
+      ...conversionFailures,
+      ...rejected,
+    });
+    wifiExportVerified = true;
+    final allRejected = paths.isEmpty && targets.isNotEmpty;
+    // One fixed Chinese reason plus one action. Failing names belong in
+    // wifiExportRejectedPaths and raw exceptions in the log; neither may be
+    // spliced back into this banner/sheet/SnackBar/menu-bar copy.
+    String? exportError;
+    if (conversionFailed && incomplete) {
+      exportError = 'WAV 转码失败，部分文件未通过完整性校验，请重新导出。';
+    } else if (conversionFailed) {
+      exportError = 'WAV 转码失败，请重新导出。';
+    } else if (incomplete) {
+      exportError = '未通过完整性校验，请重新导出。';
+    } else if (allRejected) {
+      exportError = '没有可用的导出文件，请重试';
+    }
+    _registerExportedPaths(paths);
+    // The export just wrote whole files: show their size now rather than
+    // waiting out the throttle window.
+    _scheduleLocalStorageRefresh(immediate: true);
+    _pendingExportTargets = [];
+    phase = connected ? AppPhase.ready : AppPhase.idle;
+    statusMessage = paths.isEmpty
+        ? '导出完成但没有完整文件'
+        : '已导出 ${paths.length} 个完整文件'
+              '${encryptReady ? "（已解密）" : ""}';
+    // WAV conversion runs per file after the transfer; surface failures and
+    // rejected partial files instead of silently registering them.
+    errorMessage = exportError;
+    exportProgress = exportProgress.copyWith(
+      phase: allRejected ? ExportPhase.error : ExportPhase.done,
+      message: paths.isEmpty ? '导出完成但没有完整文件' : '已导出 ${paths.length} 个完整文件',
+      // Override the service's raw list: UI must consume the verified one.
+      savedPaths: List.unmodifiable(paths),
+      error: exportError,
+      clearError: exportError == null,
+    );
+    selecting = false;
+    selectedFileIds.clear();
+    notifyListeners();
+    return paths;
   }
 
   // ── Playback (local exported files only) ──────────────────────────────
@@ -14433,8 +18123,10 @@ class RecorderController extends ChangeNotifier {
   /// the catalogue's preferred path is tried first, then the canonical
   /// `<id>.opus` beside it, so a bad derived WAV cannot hide a byte-exact
   /// `.opus`. Disk facts are cached, the answer itself is always recomputed.
-  bool hasLocalExportCopy(int fileId) =>
-      _hasExactLocalCopy(fileId, fresh: false);
+  bool hasLocalExportCopy(int fileId) {
+    _beginLocalFactsRead();
+    return _hasExactLocalCopy(fileId, fresh: false);
+  }
 
   /// [hasLocalExportCopy], bypassing the cached disk facts.
   ///
@@ -14442,8 +18134,10 @@ class RecorderController extends ChangeNotifier {
   /// cached before a conversion/rewrite cannot promise a copy that is no
   /// longer exact. (The dialog is still a snapshot; see the residual risk in
   /// the W14-A report.)
-  bool hasLocalExportCopyFresh(int fileId) =>
-      _hasExactLocalCopy(fileId, fresh: true);
+  bool hasLocalExportCopyFresh(int fileId) {
+    _beginLocalFactsRead();
+    return _hasExactLocalCopy(fileId, fresh: true);
+  }
 
   bool _hasExactLocalCopy(int fileId, {required bool fresh}) {
     for (final file in files) {
@@ -14459,16 +18153,20 @@ class RecorderController extends ChangeNotifier {
   /// looking every id up again.
   bool _hasExactLocalCopyEntry(OfflineFileEntry file, {bool fresh = false}) {
     for (final path in _localCopyCandidates(file.fileId)) {
-      final facts = _localFileFactsFor(path, fresh: fresh);
+      var facts = _localFileFactsFor(path, fresh: fresh);
       if (facts == null) continue;
-      if (_matchesExactLocalCopy(
+      bool matches(_LocalFileFacts candidate) => _matchesExactLocalCopy(
         name: p.basename(path),
-        length: facts.length,
-        wavDurationMs: facts.wavDurationMs,
+        length: candidate.length,
+        wavDurationMs: candidate.wavDurationMs,
         file: file,
-      )) {
-        return true;
-      }
+      );
+      if (matches(facts)) return true;
+      if (fresh) continue;
+      final normalized = p.normalize(p.absolute(path));
+      if (!_localFactsRecheckedCandidates.add(normalized)) continue;
+      facts = _verifyLocalFileFactsNow(path);
+      if (facts != null && matches(facts)) return true;
     }
     return false;
   }
@@ -14504,6 +18202,7 @@ class RecorderController extends ChangeNotifier {
   /// [_resolveCompleteOfflineCopy] with the delete path, so both accept any
   /// exact candidate (bad derived WAV + byte-exact `.opus` counts as saved).
   Future<bool> hasCompleteLocalExportCopy(int fileId) async {
+    _beginLocalFactsRead();
     for (final file in files) {
       if (file.fileId != fileId) continue;
       return await _resolveCompleteOfflineCopy(file) != null;
@@ -14520,15 +18219,23 @@ class RecorderController extends ChangeNotifier {
   /// The same-row tap path relies on this: without clearing the loaded path,
   /// tapping a deleted track that is still "playing" would take the
   /// same-track toggle branch and never surface the missing-file error.
-  Future<void> _clearStalePlayback() async {
+  ///
+  /// Returns the generation it installed. A caller that awaited the player stop
+  /// must compare it with [_playbackGeneration]: a newer request (or a stop)
+  /// may have taken over while this one was suspended, and this call's writes
+  /// are then stale.
+  Future<int> _clearStalePlayback() async {
+    final gen = ++_playbackGeneration;
     try {
       await _player.stop();
     } catch (_) {}
+    if (_disposed || gen != _playbackGeneration) return gen;
     playingPath = null;
     playingFileId = null;
     isPlaying = false;
     position = Duration.zero;
     duration = Duration.zero;
+    return gen;
   }
 
   /// Load local [path] and start playback. Tapping the same track pauses.
@@ -14541,19 +18248,27 @@ class RecorderController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    final gen = ++_playbackGeneration;
+    final loadToken = ++_playbackLoadToken;
+    _activePlaybackLoad = loadToken;
     try {
       final file = File(path);
       if (!await file.exists()) {
+        if (_disposed || gen != _playbackGeneration) return;
         // Same-track toggle is evaluated only after the file check: a deleted
         // loaded track must report the failure, not silently pause.
-        await _clearStalePlayback();
+        final cleared = await _clearStalePlayback();
+        if (_disposed || cleared != _playbackGeneration) return;
         errorMessage = '找不到录音，请重新下载';
         statusMessage = '无法播放';
         notifyListeners();
         return;
       }
-      if (await file.length() == 0) {
-        await _clearStalePlayback();
+      final length = await file.length();
+      if (_disposed || gen != _playbackGeneration) return;
+      if (length == 0) {
+        final cleared = await _clearStalePlayback();
+        if (_disposed || cleared != _playbackGeneration) return;
         errorMessage = '文件为空，无法播放';
         statusMessage = '无法播放';
         notifyListeners();
@@ -14572,27 +18287,40 @@ class RecorderController extends ChangeNotifier {
       // Keep the local row expanded so transport controls stay visible.
       expandedLocalPath = path;
 
-      // Same logical track (raw .opus or its .ogg sidecar).
+      // Same logical track (raw .opus or its .ogg sidecar). The internal
+      // toggle bypasses the public load gate: this request owns the token.
       final logicalId = fileId ?? _fileIdFromPath(path);
       if (playingPath != null &&
           (playingPath == path ||
               playingFileId == logicalId && logicalId != null)) {
-        await togglePlayPause();
+        await _togglePlayPauseGuarded();
         return;
       }
+
+      final gate = playbackPrepareGate;
+      if (gate != null) {
+        await gate(path);
+        if (_disposed || gen != _playbackGeneration) return;
+      }
+
       errorMessage = null;
       statusMessage = '正在准备播放 ${path.split('/').last}…';
       notifyListeners();
 
       final playPath = await OggOpus.ensurePlayable(path);
+      if (_disposed || gen != _playbackGeneration) return;
       final len = await File(playPath).length();
+      if (_disposed || gen != _playbackGeneration) return;
       if (len < 64) {
         throw StateError('封装后的音频无效（${len}B）');
       }
 
       await _player.stop();
+      if (_disposed || gen != _playbackGeneration) return;
       final durationFromFile = await _player.setFilePath(playPath);
+      if (_disposed || gen != _playbackGeneration) return;
       await _player.setSpeed(playbackSpeed);
+      if (_disposed || gen != _playbackGeneration) return;
       playingPath = path; // keep UI key on original export path
       playingFileId = logicalId;
       position = Duration.zero;
@@ -14600,15 +18328,19 @@ class RecorderController extends ChangeNotifier {
       // Duration may arrive async on some platforms.
       if (duration <= Duration.zero) {
         await Future<void>.delayed(const Duration(milliseconds: 80));
+        if (_disposed || gen != _playbackGeneration) return;
         duration = _player.duration ?? Duration.zero;
       }
       await _player.play();
+      if (_disposed || gen != _playbackGeneration) return;
       final sec = duration.inMilliseconds / 1000.0;
       statusMessage = duration > Duration.zero
           ? '正在播放 · ${sec.toStringAsFixed(1)}s'
           : '正在播放 ${path.split('/').last}';
       notifyListeners();
     } catch (e) {
+      // A superseded request must not overwrite the newer request's state.
+      if (_disposed || gen != _playbackGeneration) return;
       errorMessage = '无法播放录音，请重新下载后重试';
       statusMessage = '无法播放';
       playingPath = null;
@@ -14616,24 +18348,37 @@ class RecorderController extends ChangeNotifier {
       isPlaying = false;
       duration = Duration.zero;
       notifyListeners();
+    } finally {
+      if (_activePlaybackLoad == loadToken) {
+        _activePlaybackLoad = null;
+      }
     }
   }
 
   int? _fileIdFromPath(String path) => ExportCatalog.fileIdFromPath(path);
 
-  Future<void> togglePlayPause() async {
-    if (playingPath == null) return;
+  /// Play/pause shared by the public [togglePlayPause] entry (refused while a
+  /// new track is being prepared) and the same-track tap inside [playExported].
+  ///
+  /// The generation is captured, not bumped: a control action must not
+  /// invalidate the load it belongs to. Every await re-checks it so a
+  /// stop/track switch/dispose that overtakes the call wins silently.
+  Future<void> _togglePlayPauseGuarded() async {
+    final gen = _playbackGeneration;
     try {
       if (isPlaying) {
         await _player.pause();
+        if (!_isPlaybackControlCurrent(gen)) return;
         _clearPlayingStatus();
       } else {
         // Restart if finished.
         if (duration > Duration.zero &&
             position >= duration - const Duration(milliseconds: 200)) {
           await _player.seek(Duration.zero);
+          if (!_isPlaybackControlCurrent(gen)) return;
         }
         await _player.play();
+        if (!_isPlaybackControlCurrent(gen)) return;
         final sec = duration.inMilliseconds / 1000.0;
         statusMessage = duration > Duration.zero
             ? '正在播放 · ${sec.toStringAsFixed(1)}s'
@@ -14641,12 +18386,22 @@ class RecorderController extends ChangeNotifier {
       }
       notifyListeners();
     } catch (e) {
+      if (!_isPlaybackControlCurrent(gen)) return;
       errorMessage = '无法控制播放，请重新打开录音';
       notifyListeners();
     }
   }
 
+  Future<void> togglePlayPause() async {
+    // Playback controls are unavailable while a new track is being prepared.
+    if (_disposed || _activePlaybackLoad != null) return;
+    if (playingPath == null) return;
+    await _togglePlayPauseGuarded();
+  }
+
   Future<void> seekBy(Duration delta) async {
+    // Playback controls are unavailable while a new track is being prepared.
+    if (_disposed || _activePlaybackLoad != null) return;
     if (playingPath == null) return;
     final total = duration > Duration.zero ? duration : position + delta;
     var target = position + delta;
@@ -14656,32 +18411,46 @@ class RecorderController extends ChangeNotifier {
   }
 
   Future<void> seekTo(Duration target) async {
+    // Playback controls are unavailable while a new track is being prepared.
+    if (_disposed || _activePlaybackLoad != null) return;
     if (playingPath == null) return;
+    final gen = _playbackGeneration;
     try {
       await _player.seek(target);
+      if (!_isPlaybackControlCurrent(gen)) return;
       // Position-only update: the transport listens to [playbackPosition];
       // no global notify, so dragging the slider cannot rebuild the library.
       position = target;
     } catch (e) {
+      if (!_isPlaybackControlCurrent(gen)) return;
       errorMessage = '无法跳转，请重试';
       notifyListeners();
     }
   }
 
   Future<void> setPlaybackSpeed(double speed) async {
+    // Playback controls are unavailable while a new track is being prepared.
+    if (_disposed || _activePlaybackLoad != null) return;
+    final gen = _playbackGeneration;
     playbackSpeed = speed;
     try {
       await _player.setSpeed(speed);
     } catch (e) {
+      if (!_isPlaybackControlCurrent(gen)) return;
       errorMessage = '无法更改播放速度，请重试';
     }
+    if (!_isPlaybackControlCurrent(gen)) return;
     notifyListeners();
   }
 
   Future<void> stopPlayback() async {
+    // Bump first: a load already in flight must not publish its track after
+    // this stop.
+    final gen = ++_playbackGeneration;
     try {
       await _player.stop();
     } catch (_) {}
+    if (_disposed || gen != _playbackGeneration) return;
     playingPath = null;
     playingFileId = null;
     isPlaying = false;
@@ -14692,20 +18461,49 @@ class RecorderController extends ChangeNotifier {
   }
 
   Future<void> cancelWifiExport() async {
-    _wifiExportRun++;
+    final handshake = _wifiContinueHandshake;
+    final priorError = errorMessage;
+    final run = ++_wifiExportRun;
+    _wifiPrepareToken = null;
+    _wifiContinuePendingRun = null;
+    _wifiContinueBusyRun = null;
+    _wifiContinueHandshake = null;
+    _wifiResumeTransferRunning = false;
+    _wifiResumeTransferRun = null;
+    if (handshake != null) {
+      _scheduleSupersededHandshakeUndo(
+        handshake: handshake,
+        run: run,
+        status: '已取消导出',
+        error: priorError,
+      );
+    }
+    final outcomeEpoch = _wifiOutcomeEpoch;
+    // The cancelled run may not fire its stale progress tail afterwards.
+    _resetWifiProgressThrottle();
     wifiExportVerified = false;
     wifiExportSavedPaths = const [];
     wifiExportRejectedPaths = const [];
     await _wifi.cancel();
+    if (_disposed || run != _wifiExportRun || outcomeEpoch != _wifiOutcomeEpoch) {
+      return;
+    }
+    _wifiResumePlan = null;
     _pendingExportTargets = [];
     phase = connected ? AppPhase.ready : AppPhase.idle;
     statusMessage = '已取消导出';
     notifyListeners();
     _reconnectBleAfterWifiExport();
+    unawaited(_refreshPendingWifiExport());
   }
+
+  /// Rescans for BLE after a Wi-Fi handoff without overwriting the export
+  /// outcome copy/phase the caller just published.
+  bool _preserveOutcomeOnScan = false;
 
   void _reconnectBleAfterWifiExport() {
     if (!connected && bound && !_explicitDisconnect && !_ble.isConnecting) {
+      _preserveOutcomeOnScan = true;
       unawaited(startScan());
     }
   }
@@ -14720,6 +18518,9 @@ class RecorderController extends ChangeNotifier {
   }
 
   void clearExportState() {
+    // Clearing is a run boundary: a pending progress tail must not publish the
+    // state that was just cleared.
+    _resetWifiProgressThrottle();
     exportProgress = ExportProgress();
     wifiExportVerified = false;
     wifiExportSavedPaths = const [];
@@ -14740,11 +18541,39 @@ class RecorderController extends ChangeNotifier {
     return copy;
   }
 
+  /// Battery percentage at or below which the low-battery alert fires once
+  /// per downward crossing.
+  static const int lowBatteryPercent = 20;
+  bool _lowBatteryLatched = false;
+  String? _lowBatteryLatchDeviceId;
+
+  void _observeBatteryPercent(int? percent, String? deviceId) {
+    if (deviceId != _lowBatteryLatchDeviceId) {
+      _lowBatteryLatchDeviceId = deviceId;
+      _lowBatteryLatched = false;
+    }
+    if (percent == null) return;
+    if (percent > lowBatteryPercent) {
+      _lowBatteryLatched = false;
+      return;
+    }
+    if (_lowBatteryLatched) return;
+    _lowBatteryLatched = true;
+    unawaited(SystemNotifications.instance.notify(AppNotificationKind.lowBattery));
+  }
+
   void _onPacket(DecodedPacket p) {
     // Set when this packet is a device_info that was received before the
     // current take began. The recording-bit sync lives at the end of this
     // method (outside the device-info branch), so the flag has to survive it.
     var staleDeviceInfo = false;
+    // True only when a branch below changed state that a watcher renders.
+    // Pure live-transport frames (1A/07 head, 1A/08|1A/12 slices, 1A/0A done)
+    // are consumed by `_realtime`/`BleFilePull` and reach the UI through the
+    // 150 ms pipeline in [_onRealtimeState]; a frame no branch recognises
+    // changed nothing. Neither may rebuild every `context.watch` subtree from
+    // here at packet rate.
+    var stateTouched = false;
     // Device info family (type 0x01)
     if (p.cmdType == RxCmd.deviceInfoType) {
       // Every info-bearing subtype shares one connection generation. A late
@@ -14768,6 +18597,7 @@ class RecorderController extends ChangeNotifier {
         return;
       }
       if (p.cmdId == RxCmd.deviceInfoId) {
+        stateTouched = true;
         final infoIndex = _deviceInfoPackets;
         _deviceInfoPackets++;
         // A silent battery poll is background traffic: its answer must not
@@ -14791,6 +18621,10 @@ class RecorderController extends ChangeNotifier {
         _infoDeviceId = _currentDeviceId;
         lastKnownInfo = info;
         _lastKnownInfoDeviceId = _infoDeviceId;
+        _observeBatteryPercent(
+          p.raw.length < 20 ? null : parsed.battery,
+          _currentDeviceId,
+        );
         final probe = _startProbe;
         if (probe != null && !probe.isCompleted) {
           // A packet received before the probe request has rxSeq <= baseline.
@@ -14822,6 +18656,7 @@ class RecorderController extends ChangeNotifier {
           ].take(80).toList();
         }
       } else if (p.cmdId == RxCmd.batteryId && p.payload.length >= 2) {
+        stateTouched = true;
         // Convert D3200's 0–9 battery buckets to display percentages.
         final micRaw = p.payload[0] & 0xFF;
         final boxRaw = p.payload[1] & 0xFF;
@@ -14834,6 +18669,10 @@ class RecorderController extends ChangeNotifier {
         _infoDeviceId = _currentDeviceId;
         lastKnownInfo = info;
         _lastKnownInfoDeviceId = _infoDeviceId;
+        _observeBatteryPercent(
+          DeviceInfoModel.batteryRemaining(micRaw),
+          _currentDeviceId,
+        );
         statusMessage = '麦克风 $mic% · 充电盒 $box%';
         logs = [
           'BATT mic=$mic% (raw $micRaw) box=$box% (raw $boxRaw)',
@@ -14841,6 +18680,7 @@ class RecorderController extends ChangeNotifier {
         ].take(80).toList();
         debugPrint('[Battery] mic=$mic% raw=$micRaw box=$box% raw=$boxRaw');
       } else if (p.cmdId == RxCmd.chargingId && p.payload.length >= 2) {
+        stateTouched = true;
         final micChg = (p.payload[0] & 0xFF) == 1;
         final boxChg = (p.payload[1] & 0xFF) == 1;
         info = (info ?? DeviceInfoModel()).copyWith(
@@ -14859,8 +18699,10 @@ class RecorderController extends ChangeNotifier {
           ),
         );
       } else if (p.cmdId == RxCmd.resetId) {
+        stateTouched = true;
         _handleDeviceActionAck(_DeviceActionKind.reset, p.isSuccess);
       } else if (p.cmdId == RxCmd.syncTimeId) {
+        stateTouched = true;
         _handleDeviceActionAck(_DeviceActionKind.syncTime, p.isSuccess);
       }
     }
@@ -14878,6 +18720,7 @@ class RecorderController extends ChangeNotifier {
           p.cmdType == RxCmd.transportType &&
           (run != null || _deviceDeleteConfirmationActive);
       if (!staleSinglePage) {
+        stateTouched = true;
         if (run == null || run.publish) {
           statusMessage = '设备拒绝了录音列表请求';
           errorMessage = '设备拒绝了录音列表请求，当前固件可能需要官方 App 授权';
@@ -14897,6 +18740,7 @@ class RecorderController extends ChangeNotifier {
       // same reason this generation-less page never prunes the cancellation
       // suppression: it may be one page of a larger list.
       if (_activeFileListRun == null && !_deviceDeleteConfirmationActive) {
+        stateTouched = true;
         final list = OfflineFileList.parse(p.payload);
         files = _sortFilesNewestFirst(list.files);
         statusMessage = '${files.length} 条录音';
@@ -14908,8 +18752,14 @@ class RecorderController extends ChangeNotifier {
     if (!p.isRejected &&
         p.cmdType == RxCmd.transportTypeAlt &&
         p.cmdId == RxCmd.fileListId) {
+      // A page changes state only when it belongs to an open request generation
+      // whose write already landed; anything else is a late tail that
+      // `_handleFileListPage` drops without touching state.
+      final run = _activeFileListRun;
+      final acceptsPage = run != null && !run.done && run.firstWriteDone;
       final list = OfflineFileList.parse(p.payload, withEndTime: true);
       _handleFileListPage(list);
+      if (acceptsPage) stateTouched = true;
     }
 
     // 1A06 — new file while recording (Feishu: always status=recording + fileId LE @payload[0]).
@@ -14917,6 +18767,7 @@ class RecorderController extends ChangeNotifier {
       if (p.payload.length >= 4) {
         final fileId = readU32Le(p.payload, 0);
         if (fileId > 0) {
+          stateTouched = true;
           _applyRecordStatus(1, fileId: fileId, source: '1A06', rxSeq: p.rxSeq);
         }
       }
@@ -14924,6 +18775,7 @@ class RecorderController extends ChangeNotifier {
 
     // Delete
     if (p.cmdType == RxCmd.transportType && p.cmdId == RxCmd.deleteId) {
+      stateTouched = true;
       final waiter = _deviceDeleteAckWaiter;
       final armed = _deviceDeleteAckArmedElapsed;
       _lastDeleteAckElapsed = _deleteClock.elapsed;
@@ -14952,6 +18804,7 @@ class RecorderController extends ChangeNotifier {
             : null;
         // Only apply known statuses; ignore empty ACKs without a status byte meaning.
         if (status == 0 || status == 1 || status == 2) {
+          stateTouched = true;
           _applyRecordStatus(
             status,
             durationSec: durationSec,
@@ -14969,6 +18822,7 @@ class RecorderController extends ChangeNotifier {
         p.cmdId == RxCmd.deviceInfoId &&
         info?.recordingKnown == true &&
         !staleDeviceInfo) {
+      stateTouched = true;
       final deviceRecording = info?.recording == true;
       // A fresh "not recording" answer is proof this device no longer holds the
       // previous App take, so the next start may probe normally again.
@@ -14987,7 +18841,12 @@ class RecorderController extends ChangeNotifier {
     //  0x88 = device confirm after bind (not used for unbind)
     if (p.cmdType == RxCmd.bindType) {
       if (p.cmdId == RxCmd.bindResultId) {
+        stateTouched = true;
         final ok = p.isSuccess;
+        // A lone FF payload under a success status byte is the 03.56+ answer
+        // whose meaning is not captured: `ok` stays false so `bound` never
+        // flips on it, but the user must read 「结果未确认」, not 「失败」.
+        final unconfirmed = p.isRejected && p.successFlag == 1;
         if (_pendingBindRequest == false) {
           // Unbind ACK
           if (ok) {
@@ -15007,9 +18866,18 @@ class RecorderController extends ChangeNotifier {
                 await forceDisconnect();
               }),
             );
+          } else if (unconfirmed) {
+            statusMessage = '解绑结果未确认';
+            errorMessage = FirmwareCompat.appendClause(
+              '解绑结果未确认，请重新连接后确认设备状态',
+              _firmwareClauseFor(),
+            );
           } else {
             statusMessage = '解绑失败';
-            errorMessage = '解绑失败，请重新连接后重试';
+            errorMessage = FirmwareCompat.appendClause(
+              '解绑失败，请重新连接后重试',
+              _firmwareClauseFor(),
+            );
           }
         } else {
           // Bind ACK (or unknown — treat as bind)
@@ -15019,31 +18887,53 @@ class RecorderController extends ChangeNotifier {
             _scheduleDevicePersist();
             statusMessage = '正在绑定…';
             _schedulePostBindFileRefresh();
+          } else if (unconfirmed) {
+            statusMessage = '绑定结果未确认';
+            errorMessage = FirmwareCompat.appendClause(
+              '绑定结果未确认，请重新连接后确认绑定状态',
+              _firmwareClauseFor(),
+            );
           } else {
             statusMessage = '绑定失败';
-            errorMessage = '绑定失败，请重新连接后重试';
+            errorMessage = FirmwareCompat.appendClause(
+              '绑定失败，请重新连接后重试',
+              _firmwareClauseFor(),
+            );
           }
         }
       } else if (p.cmdId == RxCmd.bindConfirmId) {
+        stateTouched = true;
+        final unconfirmed = p.isRejected && p.successFlag == 1;
         if (p.isSuccess) {
           bound = true;
           if (activeDevice != null) lastKnownDevice = activeDevice;
           _scheduleDevicePersist();
           statusMessage = '已绑定';
           _schedulePostBindFileRefresh();
+        } else if (unconfirmed) {
+          statusMessage = '绑定确认结果未确认';
+          errorMessage = FirmwareCompat.appendClause(
+            '绑定确认结果未确认，请重新连接后确认绑定状态',
+            _firmwareClauseFor(),
+          );
         } else {
           statusMessage = '绑定确认失败';
-          errorMessage = '绑定失败，请重新连接后重试';
+          errorMessage = FirmwareCompat.appendClause(
+            '绑定失败，请重新连接后重试',
+            _firmwareClauseFor(),
+          );
         }
       }
     }
 
     // Encrypt handshake RX (type 0x2E id 0x01)
     if (p.cmdType == RxCmd.encryptType && p.cmdId == RxCmd.encryptHandshakeId) {
+      // `_onEncryptResponse` logs the frame and may flip `encryptReady`.
+      stateTouched = true;
       _onEncryptResponse(p);
     }
 
-    notifyListeners();
+    if (stateTouched) notifyListeners();
   }
 
   void _onEncryptResponse(DecodedPacket p) {
@@ -15054,10 +18944,17 @@ class RecorderController extends ChangeNotifier {
       'ENCRYPT RX ok=${p.isSuccess} len=${raw.length}',
       ...logs,
     ].take(80).toList();
+    final completer = _encryptCompleter;
+    if (completer == null || completer.isCompleted) return;
+    // A reply from a dead/previous link must not complete a newer handshake or
+    // recreate session state after teardown.
+    if (_encryptHandshakeEpoch != _connectAttemptEpoch ||
+        !connected ||
+        !_ble.isConnected) {
+      return;
+    }
     if (raw.length < 106) {
-      if (!(_encryptCompleter?.isCompleted ?? true)) {
-        _encryptCompleter!.complete(false);
-      }
+      completer.complete(false);
       return;
     }
     final devPub = Uint8List.fromList(raw.sublist(9, 74));
@@ -15066,10 +18963,13 @@ class RecorderController extends ChangeNotifier {
       devicePublicKey: devPub,
       deviceSharedKey: devShared,
     );
-    encryptReady = ok;
-    if (!(_encryptCompleter?.isCompleted ?? true)) {
-      _encryptCompleter!.complete(ok);
+    if (!identical(_encryptCompleter, completer) ||
+        completer.isCompleted ||
+        _encryptHandshakeEpoch != _connectAttemptEpoch) {
+      return;
     }
+    encryptReady = ok;
+    completer.complete(ok);
   }
 
   @override
@@ -15079,7 +18979,20 @@ class RecorderController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_disposed) return;
+    // Best effort only: the callback is guaranteed, the BLE `0x18/82 00` is
+    // not (the wire may be disposed below before an async write completes).
+    _selfTest.bestEffortStopBeforeDispose();
     _disposed = true;
+    _discardStartAckGate(tornDown: true);
+    _clearAppDeviceTakeOpen();
+    _pausedAppTakeMemo = null;
+    // A late connect-chain or handshake continuation must not touch disposed
+    // state either.
+    _connectAttemptEpoch++;
+    // Any playback load still in flight is superseded by the dispose; its
+    // continuations must not write the (now disposed) UI state.
+    _playbackGeneration++;
     _asr.health.removeListener(_onAsrHealthChanged);
     _finishFileListRun(_activeFileListRun, _FileListResult.disconnected);
     final deleteWaiter = _deviceDeleteAckWaiter;
@@ -15091,13 +19004,29 @@ class RecorderController extends ChangeNotifier {
     _postBindFileRefreshTimer?.cancel();
     _localStorageRefreshTimer?.cancel();
     _resetRealtimeNotifyThrottle();
+    _resetWifiProgressThrottle();
     _deviceDeleteRetryTimer?.cancel();
     _deviceDeleteFlushTimer?.cancel();
     _pauseClaimTimer?.cancel();
     _pauseClaimTimer = null;
+    _pauseClaimBytes = 0;
     _deviceDeleteDirty = false;
     _clearDeviceDeleteStatuses();
     _silentDeviceInfoAwaiting = false;
+    _wifiResumePlan = null;
+    _pendingExportTargets = [];
+    _wifiResumeTransferRunning = false;
+    _wifiResumeTransferRun = null;
+    _wifiContinuePendingRun = null;
+    _wifiContinueBusyRun = null;
+    _wifiContinueHandshake = null;
+    _wifiPrepareToken = null;
+    _wifiExportRun++;
+    _wifiOutcomeEpoch++;
+    _hasPendingWifiExport = false;
+    _liveStoragePath = null;
+    _liveStorageLength = null;
+    _localExportBytesPaths = null;
     // Nothing scheduled may write after dispose; the queue drops the pending
     // snapshot and only lets an already-started file write finish.
     unawaited(_devicePersist.close());
@@ -15115,7 +19044,9 @@ class RecorderController extends ChangeNotifier {
     if (probe != null && !probe.isCompleted) probe.complete(null);
     _fileListPageTimeout?.cancel();
     _fileListRunTimeout?.cancel();
-    _recordingShortcutTimer?.cancel();
+    _finishRecordingShortcut();
+    _recordingShortcutStarting = false;
+    _activeConnectAttemptEpoch = null;
     _scanTimeoutTimer?.cancel();
     _boundReconnectTimer?.cancel();
     _clearQueuedStart();
@@ -15138,12 +19069,21 @@ class RecorderController extends ChangeNotifier {
     // After the subscriptions are cancelled (and `_disposed` guards late
     // writes), the narrow transport signal has no listeners left.
     _playbackPosition.dispose();
+    _localTranscription.dispose();
+    // Both narrow notifiers go after `_subs` are cancelled, so a late state
+    // edge cannot write into a disposed notifier. The runner first: it removes
+    // its meter listener before the meter itself is disposed.
+    _selfTest.dispose();
+    _liveLevelMeter.dispose();
     _pcmTapDecoder.dispose();
     unawaited(_pcmTap.dispose());
     unawaited(_player.dispose());
     unawaited(_realtime.dispose());
     unawaited(_takeIdentity.close());
     _wifi.dispose();
+    // Stops the 5 s default-input poll; a live timer would keep the process
+    // (and widget tests) alive after the controller is gone.
+    _audioInputService.dispose();
     _ble.dispose();
     super.dispose();
   }
@@ -15234,15 +19174,74 @@ class _ResumeHint {
   final int? fileId;
 }
 
+/// One record-status frame deferred while an App start/resume `01` is in flight.
+class _DeferredRecordStatus {
+  const _DeferredRecordStatus({
+    required this.status,
+    required this.source,
+    required this.isResume,
+    this.fileId,
+    this.durationSec,
+    this.rxSeq,
+  });
+
+  final int status;
+  final int? fileId;
+  final int? durationSec;
+  final String source;
+  final bool isResume;
+  final int? rxSeq;
+}
+
+/// Acknowledge gate for an in-flight App `0x18/82 01` write.
+class _StartAckGate {
+  _StartAckGate({
+    required this.isResume,
+    required this.generation,
+    required this.deviceId,
+  });
+
+  final bool isResume;
+  final int generation;
+  final String? deviceId;
+  final List<_DeferredRecordStatus> deferred = <_DeferredRecordStatus>[];
+  bool tombstoned = false;
+
+  /// True once the frame became the platform write, so a link drop while the
+  /// write future is pending still leaves it possibly delivered.
+  bool wireStarted = false;
+
+  /// True when the passive link drop discarded this gate.
+  bool linkDropped = false;
+
+  /// True when an explicit teardown (forceDisconnect/unbind/dispose) discarded
+  /// this gate; a late write may not re-arm the stop latch after that.
+  bool tornDown = false;
+}
+
 /// One recorded delete decision plus the recorder it belongs to.
 ///
 /// File ids are only unique per device, so the owner is stored next to the
 /// status and re-checked by [RecorderController.deviceDeleteStatusForFileId].
 class _DeviceDeleteStatusEntry {
-  _DeviceDeleteStatusEntry({required this.deviceId, required this.status});
+  _DeviceDeleteStatusEntry({
+    required this.deviceId,
+    required this.status,
+    this.facts,
+    this.finalizedAtElapsed,
+    this.takeToken,
+    this.exactPath,
+  });
 
   final String? deviceId;
   final DeviceDeleteStatus status;
+
+  /// Whole decision snapshot backing a same-process recheck. All four fields
+  /// are only stored together; any missing field leaves all of them null.
+  final DeviceDeleteFacts? facts;
+  final Duration? finalizedAtElapsed;
+  final int? takeToken;
+  final String? exactPath;
 }
 
 /// A device file whose live mirror is only missing the device's finalize tail.
@@ -15285,15 +19284,43 @@ class _OfflineDeleteClaim {
 class _LocalFileFacts {
   const _LocalFileFacts({
     required this.length,
+    required this.mtimeUs,
     required this.mtimeMs,
     required this.wavDurationMs,
     required this.wavHeaderReadAt,
   });
 
   final int length;
+  final int mtimeUs;
   final int mtimeMs;
   final int? wavDurationMs;
   final DateTime wavHeaderReadAt;
+}
+
+class _LocalDirEntry {
+  const _LocalDirEntry({
+    required this.isFile,
+    required this.length,
+    required this.mtimeUs,
+  });
+
+  final bool isFile;
+  final int length;
+  final int mtimeUs;
+}
+
+class _LocalDirSnapshot {
+  const _LocalDirSnapshot({
+    required this.modifiedUs,
+    required this.changedUs,
+    required this.entries,
+    required this.lastDirStatGeneration,
+  });
+
+  final int modifiedUs;
+  final int changedUs;
+  final Map<String, _LocalDirEntry> entries;
+  final int lastDirStatGeneration;
 }
 
 /// A device file the App may delete once every guard has been re-checked.
@@ -15311,6 +19338,7 @@ class _DeleteCandidate {
     String? exactPath,
     this.identityUnproven = false,
     this.fileIdWasPreExisting = false,
+    this.forceProbe = false,
   }) : exactPath = exactPath ?? opusPath;
 
   /// Recorder that produced this candidate. The delete write only carries the
@@ -15346,6 +19374,11 @@ class _DeleteCandidate {
   /// suspicious local mirror is never proof that the device file is safe to
   /// delete, even if its length currently matches the manifest.
   final bool integritySuspect;
+
+  /// Set by a recheck whose candidate comes from a kept decision snapshot so
+  /// the probe gate runs again even when the failure memory still names the
+  /// unchanged file.
+  final bool forceProbe;
 
   /// This candidate's `1A/10` write completed.
   ///
@@ -15564,3 +19597,84 @@ class _DeviceColdKickArm {
   /// within the device-clock tolerance.
   final Set<int> preStartIds;
 }
+
+/// Production bridge from the export service's [WifiAutoJoiner] seam to the
+/// platform Wi-Fi network service.
+class _PlatformWifiAutoJoiner implements WifiAutoJoiner {
+  const _PlatformWifiAutoJoiner([
+    this._joinHiddenSource,
+    this._restorePreviousSource,
+  ]);
+
+  final Future<WifiJoinResult> Function({
+    required String ssid,
+    required String password,
+  })? _joinHiddenSource;
+  final Future<WifiRestoreResult> Function()? _restorePreviousSource;
+
+  @override
+  Future<bool> get canAutoJoin async {
+    try {
+      return await WifiNetworkService.instance.canAutoJoin;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<WifiAutoJoinStatus> joinHidden({
+    required String ssid,
+    required String password,
+  }) async {
+    try {
+      final source = _joinHiddenSource;
+      final result = source == null
+          ? await WifiNetworkService.instance.joinHidden(
+              ssid: ssid,
+              password: password,
+            )
+          : await source(ssid: ssid, password: password);
+      switch (result) {
+        case WifiJoinResult.joined:
+          return WifiAutoJoinStatus.joined;
+        case WifiJoinResult.notCapable:
+          return WifiAutoJoinStatus.notCapable;
+        case WifiJoinResult.permissionDenied:
+          return WifiAutoJoinStatus.permissionDenied;
+        case WifiJoinResult.failed:
+          return WifiAutoJoinStatus.failed;
+      }
+    } catch (error) {
+      debugPrint('[Wifi] join adapter failed: ${error.runtimeType}');
+      return WifiAutoJoinStatus.failed;
+    }
+  }
+
+  @override
+  Future<void> restorePrevious() async {
+    try {
+      final source = _restorePreviousSource;
+      final result = source == null
+          ? await WifiNetworkService.instance.restorePrevious()
+          : await source();
+      if (result != WifiRestoreResult.restored &&
+          result != WifiRestoreResult.noPreviousNetwork) {
+        debugPrint('[Wifi] restore result: ${result.name}');
+      }
+    } catch (error) {
+      debugPrint('[Wifi] restore adapter failed: ${error.runtimeType}');
+    }
+  }
+}
+
+/// Test seam exposing the production auto-join adapter with injectable
+/// platform outcomes; production injection always uses the singleton-backed
+/// const constructor.
+@visibleForTesting
+WifiAutoJoiner platformWifiAutoJoinerForTesting({
+  Future<WifiJoinResult> Function({
+    required String ssid,
+    required String password,
+  })? joinHidden,
+  Future<WifiRestoreResult> Function()? restorePrevious,
+}) => _PlatformWifiAutoJoiner(joinHidden, restorePrevious);

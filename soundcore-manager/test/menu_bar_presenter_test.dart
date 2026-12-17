@@ -1,4 +1,4 @@
-// Behaviour of the menu-bar snapshot presenter (R2 spec :120-147).
+// Behaviour of the menu-bar snapshot presenter (spec :120-147).
 //
 // Sinks are plain futures: no MethodChannel, no plugin bindings. Retry timing
 // is real (fixed 500 ms), so the retry cases do take ~1.5-3 s.
@@ -33,7 +33,7 @@ MenuBarSnapshot _snap(int n) => MenuBarSnapshot(
   devices: const [],
 );
 
-/// Snapshot for the B6 clock cases. Mirrors
+/// Snapshot for the clock cases. Mirrors
 /// `MenuBarSnapshot._statusText` (`menu_bar_snapshot.dart:283-299`): only a
 /// live take embeds the elapsed time; paused/stopped lines are static or null.
 MenuBarSnapshot _clockSnap({
@@ -62,6 +62,36 @@ MenuBarSnapshot _clockSnap({
   error: null,
   devices: const [],
 );
+
+/// The same content as `_snap(n)`, but `toJson()` inserts the keys in reverse.
+/// `jsonEncode` produces a different string for it; a structured comparison
+/// must still recognise the payload as unchanged.
+class _ReorderedSnapshot extends MenuBarSnapshot {
+  const _ReorderedSnapshot(int n)
+    : super(
+        connected: true,
+        bound: true,
+        scanning: false,
+        busy: false,
+        recording: false,
+        paused: false,
+        deviceName: 'Bean',
+        micBattery: 80,
+        boxBattery: 70,
+        micCharging: false,
+        boxCharging: false,
+        audioProfile: 'shirt',
+        stateLabel: n == 0 ? '已连接' : '已连接 $n',
+        status: '$n',
+        error: null,
+        devices: const [],
+      );
+
+  @override
+  Map<String, Object?> toJson() => Map<String, Object?>.fromEntries(
+    super.toJson().entries.toList().reversed,
+  );
+}
 
 const _throttle = Duration(milliseconds: 15);
 
@@ -384,7 +414,7 @@ void main() {
     expect(attempts, 5, reason: 'next state change pushes again');
   });
 
-  // --- B6: 1 Hz elapsed heartbeat (`menu_bar_presenter.dart:84-105`) -------
+  // --- 1 Hz elapsed heartbeat (`menu_bar_presenter.dart:84-105`) ------------
   //
   // The heartbeat lives only inside the presenter, and `_syncClock` runs from
   // `_attemptDelivery` — so every tick re-reads the snapshot. Counting snapshot
@@ -395,7 +425,7 @@ void main() {
   // asserts no pending timers after `addTearDown` has run
   // (`flutter_test/lib/src/binding.dart:2657`).
 
-  testWidgets('B6: a live take pushes once per fake second', (tester) async {
+  testWidgets('a live take pushes once per fake second', (tester) async {
     final source = _Source();
     final pushes = <Map<String, Object?>>[];
     var snapshots = 0;
@@ -435,7 +465,7 @@ void main() {
     }
   });
 
-  testWidgets('B6: paused ticks but dedupes the static status', (tester) async {
+  testWidgets('paused ticks but dedupes the static status', (tester) async {
     final pushes = <Map<String, Object?>>[];
     var snapshots = 0;
     var recording = false;
@@ -472,7 +502,7 @@ void main() {
     expect(pushes.last['status'], '已录 00:07');
   });
 
-  testWidgets('B6: a stop seen by the clock cancels the heartbeat', (
+  testWidgets('a stop seen by the clock cancels the heartbeat', (
     tester,
   ) async {
     final pushes = <Map<String, Object?>>[];
@@ -514,7 +544,7 @@ void main() {
     expect(pushes, hasLength(2), reason: 'no pushes after the stop');
   });
 
-  testWidgets('B6: idle never arms the heartbeat', (tester) async {
+  testWidgets('idle never arms the heartbeat', (tester) async {
     final pushes = <Map<String, Object?>>[];
     var snapshots = 0;
     final presenter = MenuBarPresenter(
@@ -542,7 +572,7 @@ void main() {
     expect(pushes, hasLength(1));
   });
 
-  testWidgets('B6: dispose cancels the heartbeat', (tester) async {
+  testWidgets('dispose cancels the heartbeat', (tester) async {
     final pushes = <Map<String, Object?>>[];
     var snapshots = 0;
     var elapsed = 0;
@@ -579,7 +609,7 @@ void main() {
     presenter.dispose(); // idempotent, same as the tear-down above
   });
 
-  testWidgets('B6: a tick yields to an in-flight push', (tester) async {
+  testWidgets('a tick yields to an in-flight push', (tester) async {
     final pushes = <Map<String, Object?>>[];
     final gate = Completer<void>();
     var elapsed = 0;
@@ -622,5 +652,41 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(pushes, hasLength(2));
     expect(pushes.last['status'], '已录 00:02');
+  });
+
+  test('a key-order-only change is not pushed twice', () async {
+    final source = _Source();
+    final calls = <Map<String, Object?>>[];
+    var reorder = false;
+    var n = 0;
+    final presenter = MenuBarPresenter(
+      source: source,
+      snapshot: () => reorder ? _ReorderedSnapshot(n) : _snap(n),
+      sink: (json) async => calls.add(json),
+      throttle: _throttle,
+    );
+    addTearDown(presenter.dispose);
+
+    presenter.start();
+    await pumpEventQueue();
+    expect(calls, hasLength(1));
+    expect(calls.single, hasLength(25));
+
+    // Same content, keys inserted in reverse: the payload already on screen
+    // must be recognised as unchanged. `jsonEncode` alone cannot do that.
+    reorder = true;
+    source.poke();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(calls, hasLength(1), reason: 'only the key order changed');
+    expect(calls.single.keys, _snap(0).toJson().keys);
+    expect(calls.single.keys, hasLength(25), reason: '25-key shape is frozen');
+
+    // A leaf change inside the reordered payload is still pushed.
+    n = 1;
+    source.poke();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(calls, hasLength(2), reason: 'a real change is never suppressed');
+    expect(calls.last['status'], '1');
+    expect(calls.last, hasLength(25));
   });
 }

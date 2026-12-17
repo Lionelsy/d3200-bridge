@@ -81,7 +81,7 @@ class AppShutdownCoordinator {
     this.stopCap = const Duration(milliseconds: 500),
     this.disconnectCap = const Duration(milliseconds: 500),
     this.bridgeCap = const Duration(milliseconds: 400),
-    this.reserve = const Duration(milliseconds: 900),
+    this.reserve = const Duration(milliseconds: 1300),
     this.stopAsr,
   });
 
@@ -106,7 +106,11 @@ class AppShutdownCoordinator {
   final Duration disconnectCap;
   final Duration bridgeCap;
 
-  /// Time kept back for disconnect + bridge when sizing the stop wait.
+  /// Time kept back for disconnect + bridge + ASR when sizing the stop wait.
+  ///
+  /// Must cover `disconnectCap + bridgeCap` and the ASR step, which is capped
+  /// with `bridgeCap` too: each of those steps still has to run after the wait
+  /// and must not be squeezed out of the total budget.
   final Duration reserve;
 
   Future<ShutdownOutcome>? _finished;

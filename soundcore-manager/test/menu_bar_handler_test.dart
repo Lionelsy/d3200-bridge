@@ -1,4 +1,4 @@
-// Channel routing for the R2 menu-bar commands (spec :180-188).
+// Channel routing for the menu-bar commands (spec :180-188).
 //
 // The handler is exercised directly; the static block at the end pins the
 // production wiring in lib/main.dart and the "no direct BLE" rule.
@@ -47,12 +47,15 @@ Future<dynamic> Function(MethodCall call) _handler({
   required void Function(String id) onConnect,
   required AppShutdownCoordinator shutdown,
   bool withNewCallbacks = true,
-  void Function()? onFocusLibrarySearch,
+  void Function(AudioProfile profile)? onProfile,
 }) => buildMenuBarCallHandler(
   startRecording: () async => onCall('startRecording'),
   pauseRecording: () async => onCall('pauseRecording'),
   stopRecording: () async => onCall('stopRecording'),
-  setAudioProfile: (AudioProfile profile) => onCall('setAudioProfile'),
+  setAudioProfile: (AudioProfile profile) {
+    onCall('setAudioProfile');
+    onProfile?.call(profile);
+  },
   resumeRecording: withNewCallbacks
       ? () async => onCall('resumeRecording')
       : null,
@@ -67,7 +70,6 @@ Future<dynamic> Function(MethodCall call) _handler({
   stopScan: withNewCallbacks ? () async => onCall('stopScan') : null,
   bindDevice: withNewCallbacks ? () async => onCall('bindDevice') : null,
   unbindDevice: withNewCallbacks ? () async => onCall('unbindDevice') : null,
-  focusLibrarySearch: onFocusLibrarySearch,
   shutdown: shutdown,
 );
 
@@ -121,20 +123,6 @@ void main() {
     expect(ids, ['AA:BB:CC', '']);
   });
 
-  test('focusLibrarySearch reaches the Dart menu handler', () async {
-    var calls = 0;
-    final handler = _handler(
-      onCall: (_) {},
-      onConnect: (_) {},
-      onFocusLibrarySearch: () => calls++,
-      shutdown: _coordinator(),
-    );
-
-    await handler(const MethodCall('focusLibrarySearch'));
-    await handler(const MethodCall('focusLibrarySearch'));
-    expect(calls, 2);
-  });
-
   test(
     'connectDevice with a missing or non-String argument is a no-op',
     () async {
@@ -172,6 +160,22 @@ void main() {
       'stopRecording',
       'setAudioProfile',
     ]);
+  });
+
+  test('setAudioProfile parses the off id', () async {
+    final calls = <String>[];
+    final profiles = <AudioProfile>[];
+    final handler = _handler(
+      onCall: calls.add,
+      onConnect: (_) {},
+      shutdown: _coordinator(),
+      onProfile: profiles.add,
+    );
+
+    await handler(const MethodCall('setAudioProfile', 'off'));
+
+    expect(calls, ['setAudioProfile']);
+    expect(profiles, [AudioProfile.off]);
   });
 
   test('the new methods are safe no-ops without callbacks', () async {

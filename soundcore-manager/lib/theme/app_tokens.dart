@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-/// B1 palette — the single source of truth for colour values.
+/// Visual-spec palette — the single source of truth for colour values.
 ///
 /// [AppColors] in `app_theme.dart` exposes these values (plus legacy aliases)
 /// so the rest of the app keeps its existing symbol names.
@@ -108,7 +108,7 @@ abstract final class AppRadius {
   );
 }
 
-/// B1 type ramp. Sizes are logical points; `height` is the line-height ratio.
+/// Visual-spec type ramp. Sizes are logical points; `height` is the ratio.
 abstract final class AppType {
   AppType._();
 
@@ -260,7 +260,7 @@ abstract final class AppBreakpoints {
 
 enum AppNavigationMode { sidebar, rail, bottom }
 
-/// Fixed layout measurements from the B1 spec.
+/// Fixed layout measurements from the visual spec.
 abstract final class AppLayout {
   AppLayout._();
 
@@ -276,7 +276,7 @@ abstract final class AppLayout {
   static const double bottomNavHeight = 56;
   static const double navItemHeight = 32;
 
-  /// Large control height (primary / record buttons) from the B1 spec.
+  /// Large control height (primary / record buttons) from the visual spec.
   static const double controlLg = 44;
 
   /// Medium control height: secondary actions and row-trailing buttons.
@@ -304,7 +304,7 @@ abstract final class AppLayout {
   /// Square box reserved for a status dot or a small leading icon.
   static const double statusDotBox = 20;
 
-  /// Live hero heights: B1 88 (list + detail), B2 208.
+  /// Live hero heights: 88 (list + detail), 208 (detail hero variant).
   static const double liveHeroHeight = 88;
   static const double b2HeroHeight = 208;
 
@@ -337,4 +337,50 @@ abstract final class AppLayout {
   /// Extra height when the connection list expands (8 candidates + header).
   static const double popoverConnectionExpandedExtra =
       popoverConnectionRows * popoverConnectionRowHeight + 32;
+
+  /// Minimum height of a compact template token chip; grows with text scale.
+  static const double tokenChipMinHeight = 24;
+
+  /// Dialog text-field content padding from the visual spec (vertical 8 /
+  /// horizontal 12); matches the global inputDecorationTheme.
+  static const double fieldPaddingV = AppSpacing.sm;
+  static const double fieldPaddingH = AppSpacing.md;
+
+  /// Gap between a dialog text field and its error or rename-preview caption.
+  static const double fieldCaptionGap = AppSpacing.xs;
+
+  /// Bottom padding inside the embedded detail header.
+  static const double detailHeaderBottomGap = 6;
+
+  /// Library tab bar height at normal text scale.
+  static const double tabBarHeight = 36;
+
+  /// Minimum height of the library search field.
+  static const double searchFieldMinHeight = 34;
+
+  /// Vertical content padding inside the library search field.
+  static const double searchFieldVerticalPadding = 6;
+
+  /// Minimum width of the multi-select count badge; two-digit counts expand
+  /// horizontally without clipping.
+  static const double selectionBadgeMinWidth = 16;
+
+  /// Minimum height of a sidebar navigation item; [navItemHeight] keeps its
+  /// historical 32 pt value.
+  static const double navItemMinHeight = 36;
+
+  /// Draggable workspace list pane width limits and divider handle width.
+  static const double listPaneMinWidth = 300;
+  static const double listPaneMaxWidth = 440;
+  static const double listPaneHandleWidth = 8;
+
+  /// Vertical padding inside the shell's active recording bar.
+  static const double activeRecordingBarVerticalPadding = 6;
+
+  /// Maximum height of a scrollable result or error list panel.
+  static const double resultScrollMaxHeight = 160;
+
+  /// Maximum fraction of the window height used by error-detail dialog
+  /// content.
+  static const double dialogContentMaxHeightFactor = 0.4;
 }

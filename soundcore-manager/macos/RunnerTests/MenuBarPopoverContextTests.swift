@@ -242,9 +242,9 @@ final class MenuBarPopoverContextTests: XCTestCase {
     XCTAssertFalse(MenuBarPopoverContext(bound: true).hasBoundCandidate)
   }
 
-  // MARK: - B9 ordered transport rows
+  // MARK: - Ordered transport rows
 
-  /// B9: `transportRowIDs` is the only order/presence contract the view
+  /// `transportRowIDs` is the only order/presence contract the view
   /// renders. While recording the visible first row must be 结束录音 and the
   /// second 暂停录音; the exact array comparison also catches a reversed,
   /// duplicated or missing row.
@@ -281,7 +281,7 @@ final class MenuBarPopoverContextTests: XCTestCase {
 
   /// Paused keeps the stop-first primary row. The second row is 继续录音 while
   /// connected; offline it still renders 连接设备 (disabled unless the device
-  /// is bound), matching the pre-B9 layout.
+  /// is bound), matching the previous layout.
   func testPausedPutsStopFirstAndResumeOrOfflineConnectSecond() {
     XCTAssertEqual(
       MenuBarPopoverContext(connected: true, paused: true).transportRowIDs,
@@ -421,7 +421,7 @@ final class MenuBarPopoverContextTests: XCTestCase {
 
   /// Idle, scanning and the offline fallbacks each stay a single row. The
   /// scanning+recording pair is unreachable from the controller, but the row
-  /// order must keep the pre-B9 `primarySpec` priority (scanning first).
+  /// order must keep the existing `primarySpec` priority (scanning first).
   func testIdleScanningAndOfflineFallbacksKeepTheirSingleRowShape() {
     XCTAssertEqual(
       MenuBarPopoverContext(connected: true).transportRowIDs,
@@ -653,6 +653,153 @@ final class MenuBarPopoverContextTests: XCTestCase {
     )
   }
 
+  // MARK: - default-input state
+
+  private func alert(
+    time: String = "10:24",
+    title: String = "设备已断开",
+    body: String = "录音已停止"
+  ) -> MenuBarAlertPresentation {
+    MenuBarAlertPresentation(
+      id: UUID(),
+      timeText: time,
+      title: title,
+      body: body
+    )
+  }
+
+  /// The row is permanent now, so the value is a fail-closed three-state
+  /// mapping instead of a suppressible warning: only an explicit `false`
+  /// offers the switch action, and a missing driver (`nil`) never claims the
+  /// microphone is already the default.
+  func testDefaultInputStateMappingIsFailClosed() {
+    XCTAssertEqual(
+      MenuBarDefaultInputState.from(isDefault: nil),
+      .unknown
+    )
+    XCTAssertEqual(
+      MenuBarDefaultInputState.from(isDefault: true),
+      .isDefault
+    )
+    XCTAssertEqual(
+      MenuBarDefaultInputState.from(isDefault: false),
+      .notDefault
+    )
+
+    let rows: [(
+      state: MenuBarDefaultInputState,
+      title: String,
+      detail: String,
+      needsAction: Bool,
+      symbolName: String
+    )] = [
+      (.isDefault, "默认输入", "已设为默认", false, "mic.fill"),
+      (.notDefault, "设为默认输入", "非默认", true, "mic.slash"),
+      (.unknown, "默认输入", "未知", false, "questionmark.circle"),
+    ]
+    for row in rows {
+      XCTAssertEqual(row.state.title, row.title, row.detail)
+      XCTAssertEqual(row.state.detail, row.detail)
+      XCTAssertEqual(row.state.needsAction, row.needsAction, row.detail)
+      XCTAssertEqual(row.state.symbolName, row.symbolName, row.detail)
+    }
+
+    // A driver that is present but not the default is still actionable; an
+    // unknown state must not fabricate a clickable switch.
+    XCTAssertTrue(
+      MenuBarDefaultInputState.from(isDefault: false).needsAction
+    )
+    XCTAssertFalse(
+      MenuBarDefaultInputState.from(isDefault: nil).needsAction
+    )
+  }
+
+  /// The default-input row renders in every state, so its text and action do
+  /// not change the panel height: the layout key must ignore them.
+  func testLayoutKeyIgnoresTheDefaultInputStateText() {
+    let base = MenuBarPopoverContext()
+    XCTAssertEqual(base.defaultInputState, .unknown)
+    for state in [
+      MenuBarDefaultInputState.isDefault,
+      .notDefault,
+      .unknown,
+    ] {
+      XCTAssertEqual(
+        MenuBarPopoverContext(defaultInputState: state).layoutKey,
+        base.layoutKey,
+        "\(state)"
+      )
+    }
+    XCTAssertNotEqual(
+      base.layoutKey,
+      MenuBarPopoverContext(error: "连接失败").layoutKey,
+      "the error banner still changes the height"
+    )
+  }
+
+  /// Only the number of recent alerts changes the panel height. Row texts are
+  /// clipped by line limits, so new copy must not trigger a re-measure.
+  func testAlertCountChangesTheLayoutKeyButTextDoesNot() {
+    let base = MenuBarPopoverContext()
+    XCTAssertTrue(base.recentAlerts.isEmpty)
+    XCTAssertEqual(base.layoutKey.alertCount, 0)
+
+    let one = MenuBarPopoverContext(recentAlerts: [alert()])
+    XCTAssertEqual(one.recentAlerts.count, 1)
+    XCTAssertEqual(one.layoutKey.alertCount, 1)
+    XCTAssertNotEqual(base.layoutKey, one.layoutKey)
+
+    let two = MenuBarPopoverContext(recentAlerts: [alert(), alert()])
+    XCTAssertEqual(two.layoutKey.alertCount, 2)
+    XCTAssertNotEqual(one.layoutKey, two.layoutKey)
+
+    XCTAssertEqual(
+      one.layoutKey,
+      MenuBarPopoverContext(
+        recentAlerts: [
+          alert(time: "23:59", title: "电量低", body: "充电盒电量 10%"),
+        ]
+      ).layoutKey,
+      "text-only alert changes must not re-measure"
+    )
+  }
+
+  /// The popover keeps at most five recent alerts: the initializer clamps an
+  /// overlong list instead of trusting the caller.
+  func testRecentAlertsAreCappedAtFive() {
+    let eleven = (0..<11).map { alert(title: "提醒 \($0)") }
+    let context = MenuBarPopoverContext(recentAlerts: eleven)
+    XCTAssertEqual(context.recentAlerts.count, 5)
+    XCTAssertEqual(
+      context.recentAlerts.map(\.title),
+      (0..<5).map { "提醒 \($0)" },
+      "the newest-first order is preserved"
+    )
+    XCTAssertEqual(context.layoutKey.alertCount, 5)
+  }
+
+  // MARK: - Sound-field options
+
+  /// The four frozen sound-field ids are the only values a chip can send, in
+  /// the visible chip order; a missing or unknown id highlights nothing
+  /// instead of guessing.
+  func testProfileOptionsKeepTheFourFrozenIDsAndSelectionRule() {
+    XCTAssertEqual(
+      MenuBarProfileOptions.all.map(\.id),
+      ["far", "shirt", "close", "off"]
+    )
+    XCTAssertEqual(
+      MenuBarProfileOptions.all.map(\.title),
+      ["远端", "衣领", "贴嘴", "原声"]
+    )
+    for option in MenuBarProfileOptions.all {
+      XCTAssertEqual(MenuBarProfileOptions.selectedID(option.id), option.id)
+    }
+    XCTAssertNil(MenuBarProfileOptions.selectedID(""))
+    XCTAssertNil(MenuBarProfileOptions.selectedID("bogus"))
+    XCTAssertNil(MenuBarProfileOptions.selectedID("off "))
+  }
+
   // MARK: - Battery and row wording
 
   func testBatteryTextsKeepTheAsymmetricContract() {
@@ -735,7 +882,7 @@ final class MenuBarPopoverContextTests: XCTestCase {
     )
   }
 
-  /// CP-69: the snapshot composes the paused/queued second line as
+  /// The snapshot composes the paused/queued second line as
   /// "state，detail" (menu_bar_snapshot.dart `_statusText`). The header renders
   /// 「state · detail」, so an unstripped prefix would print the state twice and
   /// truncate the sentence. Every separator the snapshot can join with must
@@ -815,7 +962,7 @@ final class MenuBarPopoverContextTests: XCTestCase {
     )
   }
 
-  /// CP-70: the visible header only has room for the mic percentage (the box
+  /// The visible header only has room for the mic percentage (the box
   /// value stays in the battery tooltip), but VoiceOver must hear the box at
   /// the same granularity as the mic — the frozen snapshot already carries it.
   func testAccessibilityLabelAnnouncesTheBoxBattery() {
@@ -855,7 +1002,7 @@ final class MenuBarPopoverContextTests: XCTestCase {
     )
   }
 
-  /// B4: an offline busy operation keeps 「未连接」 as the first line, so the
+  /// An offline busy operation keeps 「未连接」 as the first line, so the
   /// detail line must be announced as well. A connected busy save owns the
   /// first line and leaves the detail empty, so the operation is read once.
   func testAccessibilityLabelCarriesTheBusyDetailLine() {
@@ -972,19 +1119,30 @@ final class MenuBarPopoverContextTests: XCTestCase {
     XCTAssertFalse(pre.canStart)
     XCTAssertFalse(pre.canConnectBoundDevice)
     XCTAssertTrue(pre.devices.isEmpty)
+    XCTAssertEqual(
+      pre.defaultInputState,
+      .unknown,
+      "before the first snapshot the default-input state is unknown"
+    )
+    XCTAssertTrue(pre.recentAlerts.isEmpty)
   }
 
-  // MARK: - B8 frozen value surface
+  // MARK: - Frozen value surface
 
-  /// B8 deleted the test-only secondary row helper and the popover unbind
-  /// sheet, but it changed no channel payload: `MenuBarPopoverContext` still
+  /// The test-only secondary row helper and the popover unbind sheet are
+  /// gone, but no channel payload changed: `MenuBarPopoverContext` still
   /// mirrors the frozen 25-key snapshot plus the four device keys. Mirror sees
   /// every stored property, so a silently added or removed field fails here
   /// instead of only in the Dart source contract.
-  func testB8KeepsTheTwentyFiveFieldSnapshotMirror() {
+  ///
+  /// The default-input state and the recent-alert list add exactly two
+  /// native-local fields, `defaultInputState` and `recentAlerts`. They are
+  /// not snapshot keys: the 25-key payload (and the 29 `SnapshotKey`
+  /// literals) stay unchanged.
+  func testKeepsTheTwentyFiveFieldSnapshotMirrorPlusTheNativeLocalFields() {
     let fields = Mirror(reflecting: MenuBarPopoverContext())
       .children.compactMap(\.label)
-    XCTAssertEqual(fields.count, 25)
+    XCTAssertEqual(fields.count, 27)
     XCTAssertEqual(
       Set(fields),
       Set([
@@ -993,6 +1151,7 @@ final class MenuBarPopoverContextTests: XCTestCase {
         "audioProfile", "stateLabel", "status", "error", "devices",
         "canStart", "canPause", "canResume", "canStop", "canDisconnect",
         "canBind", "canUnbind", "canScan", "canStopScan",
+        "defaultInputState", "recentAlerts",
       ])
     )
   }

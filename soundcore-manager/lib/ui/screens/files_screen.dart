@@ -3,13 +3,14 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../platform/library_search_focus.dart';
+import '../../platform/asr_local_transcription.dart';
 import '../../protocol/models.dart';
 import '../../state/export_catalog.dart';
 import '../../state/file_library.dart';
@@ -24,6 +25,7 @@ import '../../theme/app_tokens.dart';
 import '../../wifi/wifi_export_service.dart';
 import '../widgets/batch_rename_dialog.dart';
 import '../widgets/scan_sheet.dart';
+import '../widgets/transcribe_confirm_dialog.dart';
 import '../widgets/wav_cleanup_sheet.dart';
 import '../widgets/widgets.dart';
 
@@ -120,30 +122,27 @@ class _FilesBodyState extends State<FilesBody>
     super.initState();
     _tabs = TabController(length: 2, vsync: this);
     _tabs.addListener(_handleTabChanged);
-    LibrarySearchFocus.requests.addListener(_focusActiveSearch);
-  }
-
-  /// The native ⌘F menu action lands here after the shell has selected Home.
-  /// Focus the search field of whichever library tab is visible; the field's
-  /// own FocusNode keeps the caret and selection intact.
-  void _focusActiveSearch() {
-    if (!mounted) return;
-    final node = _tabs.index == 0 ? _localSearchFocus : _deviceSearchFocus;
-    node.requestFocus();
   }
 
   void _handleTabChanged() {
-    if (_tabs.indexIsChanging) return;
     // A hidden tab must not keep keyboard focus, otherwise typing would edit
-    // a search field the user cannot see.
-    final inactive = _tabs.index == 0 ? _deviceSearchFocus : _localSearchFocus;
-    if (inactive.hasFocus) inactive.unfocus();
+    // a hidden search field or shortcut activation would act on hidden rows.
+    // TabController updates `index` before notifying, so clear focus as soon
+    // as the selection changes even while the page transition is animating.
+    final inactiveSearch = _tabs.index == 0
+        ? _deviceSearchFocus
+        : _localSearchFocus;
+    if (inactiveSearch.hasFocus) inactiveSearch.unfocus();
+    if (_tabs.index == 0) {
+      _deviceTabKey.currentState?.unfocusList();
+    } else {
+      _localTabKey.currentState?.unfocusList();
+    }
     setState(() {});
   }
 
   @override
   void dispose() {
-    LibrarySearchFocus.requests.removeListener(_focusActiveSearch);
     _localSearchFocus.dispose();
     _deviceSearchFocus.dispose();
     _tabs.dispose();
@@ -188,18 +187,26 @@ class _FilesBodyState extends State<FilesBody>
           // `45 %` alone is not enough once Home puts the bridge notice in
           // this header: at 720×560 with 2× text the banner + storage header
           // consumed the whole remainder and left zero full rows. Reserve the
-          // TabBar, the in-list search/sort strip (56 pt) and two full local
-          // rows first; the header gets whatever is left, never more than 45 %.
+          // TabBar, the in-list search/sort strip and two full local rows
+          // first; the header gets whatever is left, never more than 45 %.
           final textScaler = MediaQuery.textScalerOf(context);
           final largeText = textScaler.scale(13) > 18;
-          final tabBarReserve = largeText ? textScaler.scale(18) + 12 : 32.0;
+          final tabBarReserve = largeText
+              ? textScaler.scale(18) + 12
+              : AppLayout.tabBarHeight;
           final rowReserve =
               AppLayout.localRowHeight +
               (textScaler.scale(13) - 13).clamp(0.0, double.infinity);
+          final searchRow = math.max(
+            40.0,
+            textScaler.scale(13) * 19 / 13 +
+                AppLayout.searchFieldVerticalPadding * 2,
+          );
+          final searchStripReserve = math.max(56.0, searchRow + AppSpacing.lg);
           final listReserve =
               tabBarReserve +
               AppSpacing.sm +
-              56 +
+              searchStripReserve +
               rowReserve * 2;
           final headerMaxHeight = constraints.maxHeight.isFinite
               ? math.max(
@@ -248,7 +255,10 @@ class _FilesBodyState extends State<FilesBody>
                         const SizedBox(height: AppSpacing.sm),
                       ],
                       AutoDeleteNoticeBanner(controller: c),
-                      _ExportBanner(controller: c),
+                      if (c.hasPendingWifiExport)
+                        _PendingExportBanner(controller: c)
+                      else
+                        _ExportBanner(controller: c),
                       const SizedBox(height: AppSpacing.xs),
                       _StorageOverviewCard(
                         controller: c,
@@ -280,37 +290,43 @@ class _FilesBodyState extends State<FilesBody>
                   controller: _tabs,
                   children: [
                     // ── 已导出（本地） ─────────────────────────────────
-                    _LocalExportsTab(
-                      key: _localTabKey,
-                      paths: localPaths,
-                      query: _localQuery,
-                      sort: _localSort,
-                      searchController: _localSearch,
-                      searchFocusNode: _localSearchFocus,
-                      onQueryChanged: (value) =>
-                          setState(() => _localQuery = value),
-                      onSortChanged: (sort) =>
-                          setState(() => _localSort = sort),
-                      onShowDeviceTab: () => _tabs.animateTo(1),
-                      onSelect: widget.onSelect,
-                      revealInFinder: widget.revealInFinder,
-                      highlightPath: widget.highlightReference?.path,
-                      highlightFileId: widget.highlightReference?.fileId,
+                    ExcludeFocus(
+                      excluding: _tabs.index != 0,
+                      child: _LocalExportsTab(
+                        key: _localTabKey,
+                        paths: localPaths,
+                        query: _localQuery,
+                        sort: _localSort,
+                        searchController: _localSearch,
+                        searchFocusNode: _localSearchFocus,
+                        onQueryChanged: (value) =>
+                            setState(() => _localQuery = value),
+                        onSortChanged: (sort) =>
+                            setState(() => _localSort = sort),
+                        onShowDeviceTab: () => _tabs.animateTo(1),
+                        onSelect: widget.onSelect,
+                        revealInFinder: widget.revealInFinder,
+                        highlightPath: widget.highlightReference?.path,
+                        highlightFileId: widget.highlightReference?.fileId,
+                      ),
                     ),
                     // ── 设备端 ────────────────────────────────────────
-                    _DeviceFilesTab(
-                      key: _deviceTabKey,
-                      busy: busy,
-                      query: _deviceQuery,
-                      sort: _deviceSort,
-                      searchController: _deviceSearch,
-                      searchFocusNode: _deviceSearchFocus,
-                      onQueryChanged: (value) =>
-                          setState(() => _deviceQuery = value),
-                      onSortChanged: (sort) =>
-                          setState(() => _deviceSort = sort),
-                      onSelect: widget.onSelect,
-                      highlightFileId: widget.highlightReference?.fileId,
+                    ExcludeFocus(
+                      excluding: _tabs.index != 1,
+                      child: _DeviceFilesTab(
+                        key: _deviceTabKey,
+                        busy: busy,
+                        query: _deviceQuery,
+                        sort: _deviceSort,
+                        searchController: _deviceSearch,
+                        searchFocusNode: _deviceSearchFocus,
+                        onQueryChanged: (value) =>
+                            setState(() => _deviceQuery = value),
+                        onSortChanged: (sort) =>
+                            setState(() => _deviceSort = sort),
+                        onSelect: widget.onSelect,
+                        highlightFileId: widget.highlightReference?.fileId,
+                      ),
                     ),
                   ],
                 ),
@@ -342,11 +358,11 @@ class _LibraryTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Keep the 32 pt segmented look at normal text sizes, but let the tabs
+    // Keep the 36 pt segmented look at normal text sizes, but let the tabs
     // grow when large text would otherwise be clipped.
     final height = MediaQuery.textScalerOf(context).scale(13) > 18
         ? null
-        : 32.0;
+        : AppLayout.tabBarHeight;
 
     Widget tab({
       required String label,
@@ -395,7 +411,7 @@ class _LibraryTabs extends StatelessWidget {
             borderRadius: AppRadius.controlBorder,
           ),
           indicatorSize: TabBarIndicatorSize.tab,
-          indicatorPadding: EdgeInsets.zero,
+          indicatorPadding: const EdgeInsets.only(bottom: AppSpacing.xs),
           labelColor: AppColors.accent,
           unselectedLabelColor: AppColors.textSecondary,
           labelStyle: AppType.button,
@@ -424,7 +440,7 @@ class _LibraryTabs extends StatelessWidget {
   }
 }
 
-/// §3.6 cross-tab selection hint: 16 px count pill shown on the non-current
+/// §3.6 cross-tab selection hint: 16 pt count pill shown on the non-current
 /// tab. It only reports the other side's selection; switching tabs leaves the
 /// selection intact and never triggers a cross-tab action.
 class _TabSelectionIndicator extends StatelessWidget {
@@ -438,18 +454,21 @@ class _TabSelectionIndicator extends StatelessWidget {
       label: '已选 $count 项',
       excludeSemantics: true,
       child: Container(
-        width: 16,
+        constraints: const BoxConstraints(
+          minWidth: AppLayout.selectionBadgeMinWidth,
+        ),
         height: 16,
         alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
         decoration: const BoxDecoration(
           color: AppColors.accentSoft,
-          shape: BoxShape.circle,
+          borderRadius: AppRadius.pillBorder,
         ),
         child: Text(
           '$count',
           maxLines: 1,
-          // The pill is fixed at 16 pt by spec; keep the badge legible without
-          // letting a 2.0× system scale overflow its circle.
+          // Keep the badge legible without letting a 2.0× system scale
+          // overflow its pill; two-digit counts widen horizontally.
           textScaler: TextScaler.noScaling,
           style: const TextStyle(
             fontSize: 10,
@@ -513,6 +532,20 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
   bool _saving = false;
   bool _deleting = false;
   bool _renaming = false;
+  final FocusNode _listFocusNode = FocusNode(
+    debugLabel: 'local-recordings-list',
+  );
+
+  @override
+  void dispose() {
+    _listFocusNode.dispose();
+    super.dispose();
+  }
+
+  /// Drops keyboard focus from this tab's list and rows when the tab hides.
+  void unfocusList() {
+    if (_listFocusNode.hasFocus) _listFocusNode.unfocus();
+  }
 
   /// True between the start and the end of [refreshLocalFiles] so the stale
   /// strip can say「正在重新读取本地库…」without the controller's failure flag
@@ -685,7 +718,11 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     } on LocalSharePreparationException catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('无法分享：${error.failed.length} 个文件无法导出')),
+        SnackBar(
+          content: Text(
+            '无法分享：${error.failed.length} 个文件无法导出，请检查文件后重试',
+          ),
+        ),
       );
     } catch (error) {
       if (!context.mounted) return;
@@ -717,6 +754,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: Text(single ? '删除这个本地录音？' : '删除所选录音？'),
         content: Text(
           single
@@ -819,12 +857,16 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     } on LocalSharePreparationException catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('无法分享：${error.failed.length} 个文件无法导出')),
+        SnackBar(
+          content: Text(
+            '无法分享：${error.failed.length} 个文件无法导出，请检查文件后重试',
+          ),
+        ),
       );
     } catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('无法打开分享菜单，请重试')));
+          .showSnackBar(SnackBar(content: Text('无法打开分享菜单，请重试')));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -865,6 +907,29 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     } finally {
       if (mounted) setState(() => _renaming = false);
     }
+  }
+
+  /// Single-row transcription from the row context menu.
+  ///
+  /// An existing transcript asks first (same dialog as the detail page); the
+  /// controller then reports every failure as an outcome message, so there is
+  /// no try/catch here.
+  Future<void> _transcribeOne(BuildContext context, String path) async {
+    if (_mutationInFlight) return;
+    final controller = context.read<RecorderController>();
+    final view = controller.recordingView(
+      RecordingReference(fileId: controller.fileIdFromPath(path), path: path),
+    );
+    if (view.audioLocked) return;
+    if (view.text.trim().isNotEmpty) {
+      final confirmed = await confirmLocalTranscribe(context);
+      if (!context.mounted || !confirmed) return;
+    }
+    final outcome = await controller.transcribeLocalExport(path);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(outcome.message)));
   }
 
   /// Row context-menu「选择」: enter selection mode and check exactly this row.
@@ -920,7 +985,13 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     final requestedSet = requested.toSet();
     final untouched = _selected.where((p) => !requestedSet.contains(p)).toSet();
     setState(() => _deleting = true);
-    final result = await controller.deleteLocalExports(requested);
+    ({int deleted, List<String> failed}) result;
+    try {
+      result = await controller.deleteLocalExports(requested);
+    } finally {
+      // A throwing controller must not leave the local list locked forever.
+      if (mounted) setState(() => _deleting = false);
+    }
     if (!context.mounted) return;
 
     // Failures are identified from the catalog, not the display strings: a
@@ -929,7 +1000,6 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     final failedPaths = requested.where(stillExported.contains).toSet();
     final remaining = <String>{...untouched, ...failedPaths};
     setState(() {
-      _deleting = false;
       _selected
         ..clear()
         ..addAll(remaining);
@@ -1015,11 +1085,11 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     messenger.hideCurrentSnackBar();
     final text = outcome.failed.isEmpty
         ? outcome.renamed > 0
-              ? '已重命名 ${outcome.renamed} 段录音'
+              ? '已重命名 ${outcome.renamed} 个录音'
               : '没有需要重命名的录音'
         : outcome.renamed > 0
-        ? '已重命名 ${outcome.renamed} 段，${outcome.failed.length} 段失败'
-        : '${outcome.failed.length} 段重命名失败';
+        ? '已重命名 ${outcome.renamed} 个录音，${outcome.failed.length} 个失败'
+        : '${outcome.failed.length} 个重命名失败';
     messenger.showSnackBar(SnackBar(content: Text(text)));
   }
 
@@ -1040,6 +1110,69 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     } finally {
       if (mounted) setState(() => _retryingLocal = false);
     }
+  }
+
+  KeyEventResult _handleListKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
+      return KeyEventResult.ignored;
+    }
+    if (_focusIsInEditable()) return KeyEventResult.ignored;
+    final keyboard = HardwareKeyboard.instance;
+    final key = event.logicalKey;
+    final c = context.read<RecorderController>();
+    if (key == LogicalKeyboardKey.escape) {
+      if (_selecting && !_saving && !_deleting) _toggleSelecting();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.delete ||
+        key == LogicalKeyboardKey.backspace) {
+      if (_selecting && !_saving && !_deleting && !_renaming) {
+        final filtered = _visiblePaths(c);
+        final availablePaths = widget.paths.toSet();
+        final effectiveSelected = _effectiveSelected(
+          c,
+          availablePaths: availablePaths,
+        );
+        final visiblePaths = widget.query.isNotEmpty
+            ? filtered.toSet()
+            : const <String>{};
+        final hiddenSelectedCount = widget.query.isNotEmpty
+            ? effectiveSelected
+                  .where((path) => !visiblePaths.contains(path))
+                  .length
+            : 0;
+        if (effectiveSelected.isNotEmpty) {
+          unawaited(
+            _deleteSelected(
+              context,
+              selected: effectiveSelected,
+              hiddenCount: hiddenSelectedCount,
+            ),
+          );
+        }
+      }
+      return KeyEventResult.handled;
+    }
+    if (keyboard.isMetaPressed && key == LogicalKeyboardKey.keyA) {
+      if (!_saving && !_deleting) {
+        final filtered = _visiblePaths(c);
+        final selectablePaths = <String>[
+          for (final path in filtered)
+            if (_isSelectablePath(c, path)) path,
+        ];
+        if (selectablePaths.isNotEmpty) {
+          setState(() {
+            _selecting = true;
+            _selected
+              ..clear()
+              ..addAll(selectablePaths);
+          });
+        }
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   @override
@@ -1168,20 +1301,25 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
         ],
         const SizedBox(height: AppSpacing.sm),
         Expanded(
-          child: RefreshIndicator(
-            key: const ValueKey('local-recordings-refresh'),
-            onRefresh: _refreshLocalList,
-            notificationPredicate: (notification) =>
-                !_selecting &&
-                !_saving &&
-                !_deleting &&
-                !c.isLiveSession &&
-                !c.recordingPaused &&
-                !c.isExporting &&
-                !c.needsWifiJoin &&
-                notification.depth == 0 &&
-                notification.metrics.axis == Axis.vertical,
-            child: widget.paths.isEmpty && c.localFilesLoading
+          child: Focus(
+            focusNode: _listFocusNode,
+            canRequestFocus: true,
+            skipTraversal: true,
+            onKeyEvent: _handleListKey,
+            child: _RefreshArea(
+              refreshKey: const ValueKey('local-recordings-refresh'),
+              onRefresh: _refreshLocalList,
+              notificationPredicate: (notification) =>
+                  !_selecting &&
+                  !_saving &&
+                  !_deleting &&
+                  !c.isLiveSession &&
+                  !c.recordingPaused &&
+                  !c.isExporting &&
+                  !c.needsWifiJoin &&
+                  notification.depth == 0 &&
+                  notification.metrics.axis == Axis.vertical,
+              child: widget.paths.isEmpty && c.localFilesLoading
                 ? const _LoadingHint(
                     key: ValueKey('local-list-loading'),
                     label: '正在读取本地录音…',
@@ -1278,6 +1416,8 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                         const Divider(height: 1, color: AppColors.border),
                     itemBuilder: (context, i) {
                       final path = filtered[i];
+                      final transcribingHere =
+                          c.localTranscriptionFor(path) != null;
                       return _LocalExportCard(
                         path: path,
                         selecting: _selecting,
@@ -1287,13 +1427,20 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                         onSelectRow: !selectable(path)
                             ? null
                             : () => _selectRow(path),
-                        onRename: rowMenuBusy
+                        // Rename/delete are blocked while this row's bytes are
+                        // being uploaded; share and playback stay available.
+                        onRename: (rowMenuBusy || transcribingHere)
                             ? null
                             : () => _renameOne(context, path),
+                        onTranscribe: rowMenuBusy
+                            ? null
+                            : () => _transcribeOne(context, path),
+                        onCancelTranscribe: () =>
+                            c.cancelLocalTranscription(),
                         onShare: rowMenuBusy
                             ? null
                             : (origin) => _shareOne(context, path, origin),
-                        onDelete: rowMenuBusy
+                        onDelete: (rowMenuBusy || transcribingHere)
                             ? null
                             : () => _deleteOne(context, path),
                         onRevealInFinder: widget.revealInFinder,
@@ -1316,6 +1463,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                       );
                     },
                   ),
+            ),
           ),
         ),
       ],
@@ -1383,14 +1531,21 @@ class _SelectionToolbar extends StatelessWidget {
 
   final VoidCallback? onCancelBatch;
 
-  Widget _progress() => const SizedBox.square(
+  Widget _progress(bool reduceMotion) => SizedBox.square(
     dimension: 20,
-    child: CircularProgressIndicator(strokeWidth: 2),
+    child: reduceMotion
+        ? const Icon(
+            Icons.hourglass_top_rounded,
+            size: 18,
+            color: AppColors.accent,
+          )
+        : const CircularProgressIndicator(strokeWidth: 2),
   );
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
+      final reduceMotion = MediaQuery.disableAnimationsOf(context);
       final compact =
           constraints.maxWidth < 340 ||
           MediaQuery.textScalerOf(context).scale(14) > 18;
@@ -1470,7 +1625,9 @@ class _SelectionToolbar extends StatelessWidget {
               tooltip: saveLabel,
               style: iconButtonStyle,
               onPressed: onSave,
-              icon: saving ? _progress() : const Icon(Icons.save_alt_rounded),
+              icon: saving
+                  ? _progress(reduceMotion)
+                  : const Icon(Icons.save_alt_rounded),
             ),
             if (showDownloadMenu)
               SizedBox(
@@ -1527,7 +1684,7 @@ class _SelectionToolbar extends StatelessWidget {
               style: iconButtonStyle,
               color: AppColors.coral,
               icon: deleting
-                  ? _progress()
+                  ? _progress(reduceMotion)
                   : const Icon(Icons.delete_outline_rounded),
             ),
             IconButton(
@@ -1554,6 +1711,11 @@ class _SelectionToolbar extends StatelessWidget {
             ? '正在停止…（当前项完成后停止）'
             : '正在下载 ${progress.index}/${progress.total}… '
                   '${progress.label}';
+        final progressValue = progress == null
+            ? null
+            : progress.total > 0
+            ? progress.index / progress.total
+            : null;
         return Padding(
           key: const ValueKey('device-download-progress'),
           padding: const EdgeInsets.only(bottom: 6),
@@ -1564,28 +1726,31 @@ class _SelectionToolbar extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppColors.textSecondary,
+                    Tooltip(
+                      message: title,
+                      excludeFromSemantics: true,
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
                       ),
                     ),
                     if (!preparing) ...[
                       const SizedBox(height: 4),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(1),
-                        child: LinearProgressIndicator(
-                          minHeight: 2,
-                          value: progress.total > 0
-                              ? progress.index / progress.total
-                              : null,
-                          backgroundColor: AppColors.border,
-                          color: AppColors.accent,
+                      if (!reduceMotion || progressValue != null)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(1),
+                          child: LinearProgressIndicator(
+                            minHeight: 2,
+                            value: progressValue,
+                            backgroundColor: AppColors.border,
+                            color: AppColors.accent,
+                          ),
                         ),
-                      ),
                     ],
                   ],
                 ),
@@ -1622,10 +1787,12 @@ class _SelectionToolbar extends StatelessWidget {
   );
 }
 
-/// §8.5 hidden-selection band: 28 pt, warning fill, 11 pt warning text.
+/// §8.5 hidden-selection band: 28 pt minimum, warning fill, 11 pt warning
+/// text.
 ///
 /// Selections hidden by the current query stay selected, so this band tells
-/// the user that batch actions still include them.
+/// the user that batch actions still include them. The copy wraps instead of
+/// truncating when a narrow window or large text needs more than one line.
 class _HiddenSelectionHint extends StatelessWidget {
   const _HiddenSelectionHint({super.key, required this.count});
 
@@ -1633,19 +1800,26 @@ class _HiddenSelectionHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final message = '其中 $count 项不在当前搜索结果中（已一并选中）';
     return Container(
-      height: 28,
+      constraints: const BoxConstraints(minHeight: 28),
       alignment: Alignment.centerLeft,
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
       decoration: const BoxDecoration(
         color: AppColors.warningFill,
         borderRadius: AppRadius.controlBorder,
       ),
-      child: Text(
-        '其中 $count 项不在当前搜索结果中（已一并选中）',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 11, color: AppColors.warning),
+      child: Tooltip(
+        message: message,
+        excludeFromSemantics: true,
+        child: Text(
+          message,
+          style: const TextStyle(
+            fontSize: 11,
+            height: 1.0,
+            color: AppColors.warning,
+          ),
+        ),
       ),
     );
   }
@@ -1697,9 +1871,9 @@ class _LibraryStaleStrip extends StatelessWidget {
       key: stripKey,
       padding: const EdgeInsets.only(
         left: AppSpacing.sm,
-        top: AppSpacing.xxs,
+        top: AppSpacing.sm,
         right: AppSpacing.xs,
-        bottom: AppSpacing.xxs,
+        bottom: AppSpacing.sm,
       ),
       decoration: const BoxDecoration(
         color: AppColors.warningFill,
@@ -1720,10 +1894,12 @@ class _LibraryStaleStrip extends StatelessWidget {
               key: retryKey,
               onPressed: retryEnabled ? onRetry : null,
               style: TextButton.styleFrom(
-                minimumSize: const Size(44, 24),
+                // A compact 16 pt box clipped the 14 pt CJK label; the action
+                // keeps the height of every other secondary action instead.
+                minimumSize: const Size(44, 32),
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.compact,
+                visualDensity: VisualDensity.standard,
                 textStyle: AppType.meta.copyWith(
                   color: AppColors.warning,
                   fontWeight: FontWeight.w600,
@@ -1774,6 +1950,88 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
   /// strip can say「正在重新读取设备列表…」without the controller's failure flag
   /// flickering off at the entry of a retry.
   bool _retryingDevice = false;
+  final FocusNode _listFocusNode = FocusNode(
+    debugLabel: 'device-recordings-list',
+  );
+
+  @override
+  void dispose() {
+    _listFocusNode.dispose();
+    super.dispose();
+  }
+
+  /// Drops keyboard focus from this tab's list and rows when the tab hides.
+  void unfocusList() {
+    if (_listFocusNode.hasFocus) _listFocusNode.unfocus();
+  }
+
+  KeyEventResult _handleListKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
+      return KeyEventResult.ignored;
+    }
+    if (_focusIsInEditable()) return KeyEventResult.ignored;
+    final keyboard = HardwareKeyboard.instance;
+    final key = event.logicalKey;
+    final c = context.read<RecorderController>();
+    if (key == LogicalKeyboardKey.escape) {
+      if (c.selecting && !widget.busy) c.toggleSelecting();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.delete ||
+        key == LogicalKeyboardKey.backspace) {
+      if (c.selecting) {
+        final filtered = FileLibrary.deviceFiles(
+          files: c.files,
+          query: widget.query,
+          sort: widget.sort,
+        );
+        final visibleIds = widget.query.isNotEmpty
+            ? filtered.map((file) => file.fileId).toSet()
+            : const <int>{};
+        final hiddenSelectedCount = widget.query.isNotEmpty
+            ? c.selectedFileIds.where((id) => !visibleIds.contains(id)).length
+            : 0;
+        final deleting = c.deletingDeviceFileIds.isNotEmpty;
+        final unknownTake = c.deviceTakeMayBeOpen;
+        final batchExportBlocked =
+            widget.busy || c.fileProcessingBusy || unknownTake;
+        final selectedLocked = c.selectedFileIds.any(
+          (id) => !c.canDeleteDeviceFile(id),
+        );
+        if (!batchExportBlocked &&
+            !selectedLocked &&
+            c.selectedFileIds.isNotEmpty &&
+            !deleting) {
+          unawaited(
+            _deleteSelected(context, c, hiddenCount: hiddenSelectedCount),
+          );
+        }
+      }
+      return KeyEventResult.handled;
+    }
+    if (keyboard.isMetaPressed && key == LogicalKeyboardKey.keyA) {
+      if (!widget.busy) {
+        final filtered = FileLibrary.deviceFiles(
+          files: c.files,
+          query: widget.query,
+          sort: widget.sort,
+        );
+        final selectableIds = <int>[
+          for (final file in filtered)
+            if (!c
+                .recordingView(RecordingReference(fileId: file.fileId))
+                .audioLocked)
+              file.fileId,
+        ];
+        if (selectableIds.isNotEmpty) {
+          c.selectFiles(selectableIds);
+        }
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
 
   /// Mirrors the controller's suppression gate in [refreshDeviceFiles].
   ///
@@ -1832,6 +2090,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('删除设备端录音？'),
         content: Text(
           '将删除设备上的 $count 个录音；其中 $missingLocalCount 个尚未保存到本地，删除后无法恢复。本地已保存的 $localCount 个不受影响。'
@@ -1950,6 +2209,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
+          scrollable: true,
           title: const Text('通过蓝牙逐个下载'),
           content: Text('将逐个下载所选的 ${ids.length} 个录音；期间请保持设备连接。可随时停止，当前项会先完成。'),
           actions: [
@@ -2072,6 +2332,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('删除这个设备端录音？'),
         content: Text(
           hasLocal
@@ -2096,7 +2357,11 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
     final outcome = await controller.deleteDeviceFileConfirmed(file.fileId);
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(outcome.deleted ? '已删除设备端录音' : '删除未确认，设备端录音仍保留')),
+      SnackBar(
+        content: Text(
+          outcome.deleted ? '已删除设备端录音' : '删除未确认，设备端录音仍保留，请稍后重试',
+        ),
+      ),
     );
   }
 
@@ -2221,23 +2486,21 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
         ? '当前传输结束后再下载'
         : null;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+    final headerChildren = <Widget>[
         if (unknownTake) ...[
           InlineBanner(
             key: const ValueKey('device-unknown-take-banner'),
             message: '录音状态待确认：请先结束录音，确认设备状态后再下载或删除设备端录音。',
             color: AppColors.amber,
             icon: Icons.help_outline_rounded,
-            maxLines: 2,
+            maxLines: null,
           ),
           const SizedBox(height: 8),
         ],
         // CP-34: the button is hidden while selecting, but its box stays in
         // the layout so the search row (and the whole list below it) never
         // moves when selection mode is entered or left.
-        if (downloadableCount > 0)
+        if (downloadableCount > 0) ...[
           Visibility(
             visible: !c.selecting,
             maintainSize: true,
@@ -2261,6 +2524,10 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                     ),
             ),
           ),
+          // Two stacked actions need their own breathing room; the button
+          // must not sit flush against the search row below it.
+          const SizedBox(height: AppSpacing.sm),
+        ],
         _RecordingSearchBar(
           fieldKey: const ValueKey('device-recording-search'),
           boxKey: const ValueKey('device-recording-search-box'),
@@ -2336,8 +2603,6 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
           Text(
             '正在处理，可用搜索行的「完成」退出选择',
             key: const ValueKey('device-selection-busy-hint'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             style: AppType.meta.copyWith(color: AppColors.textSecondary),
           ),
         ],
@@ -2369,17 +2634,51 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
         ],
         if (c.selecting || downloadableCount > 0)
           const SizedBox(height: AppSpacing.sm),
-        Expanded(
-          child: RefreshIndicator(
-            key: const ValueKey('device-recordings-refresh'),
-            onRefresh: _refreshDeviceList,
-            notificationPredicate: (notification) =>
-                c.connected &&
-                !widget.busy &&
-                !c.selecting &&
-                notification.depth == 0 &&
-                notification.metrics.axis == Axis.vertical,
-            child: !c.connected
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final textScaler = MediaQuery.textScalerOf(context);
+        final minHeaderViewport = math.max(40.0, textScaler.scale(13) + 28.0);
+        final deviceRowReserve =
+            AppLayout.deviceRowHeight +
+            (textScaler.scale(13) - 13).clamp(0.0, double.infinity) * 2;
+        final rowsReserve = deviceRowReserve * 2 + 1;
+        final deviceHeaderMaxHeight = constraints.maxHeight.isFinite
+            ? math.min(
+                constraints.maxHeight,
+                math.max(minHeaderViewport, constraints.maxHeight - rowsReserve),
+              )
+            : minHeaderViewport + rowsReserve;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: deviceHeaderMaxHeight),
+              child: SingleChildScrollView(
+                key: const ValueKey('device-header-scroll'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: headerChildren,
+                ),
+              ),
+            ),
+            Expanded(
+              child: Focus(
+                focusNode: _listFocusNode,
+                canRequestFocus: true,
+                skipTraversal: true,
+                onKeyEvent: _handleListKey,
+                child: _RefreshArea(
+                  refreshKey: const ValueKey('device-recordings-refresh'),
+                  onRefresh: _refreshDeviceList,
+                  notificationPredicate: (notification) =>
+                      c.connected &&
+                      !widget.busy &&
+                      !c.selecting &&
+                      notification.depth == 0 &&
+                      notification.metrics.axis == Axis.vertical,
+                  child: !c.connected
                 ? _ScrollableHint(
                     hint: _Hint(
                       icon: Icons.link_off_rounded,
@@ -2547,9 +2846,12 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                       );
                     },
                   ),
-          ),
-        ),
-      ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -2565,6 +2867,8 @@ class _LocalExportCard extends StatelessWidget {
     this.onSelected,
     this.onLongPress,
     this.onRename,
+    this.onTranscribe,
+    this.onCancelTranscribe,
     this.onShare,
     this.onDelete,
     this.onRevealInFinder,
@@ -2588,6 +2892,15 @@ class _LocalExportCard extends StatelessWidget {
   /// Context-menu actions. Null closes the entry while the tab is busy; an
   /// audio-locked row additionally disables every mutation locally.
   final VoidCallback? onRename;
+
+  /// Local-file transcription. Null = not available (tab busy, or nothing to
+  /// transcribe); the menu also hides the entry entirely when ASR is not
+  /// configured.
+  final VoidCallback? onTranscribe;
+
+  /// Cancels the running transcription for this row. Null = no job.
+  final VoidCallback? onCancelTranscribe;
+
   final ValueChanged<Rect?>? onShare;
   final VoidCallback? onDelete;
 
@@ -2648,6 +2961,9 @@ class _LocalExportCard extends StatelessWidget {
     final origin = _rowRect(context);
     final locked = controller.recordingView(reference).audioLocked;
     final encryptedRaw = ExportCatalog.isEncryptedRawPath(path);
+    final job = controller.localTranscriptionFor(path);
+    final hasTranscript =
+        controller.recordingView(reference).text.trim().isNotEmpty;
     final action = await showMenu<_LocalRowAction>(
       context: context,
       position: RelativeRect.fromRect(
@@ -2674,6 +2990,24 @@ class _LocalExportCard extends StatelessWidget {
           label: '重命名…',
           enabled: !locked && onRename != null,
         ),
+        // A running job swaps the entry for its cancel action; with no job the
+        // transcription entry only exists when ASR is configured (owner
+        // decision: hidden, not rendered-disabled).
+        if (job != null)
+          _rowMenuItem(
+            key: ValueKey('local-row-menu-$path-cancel-transcribe'),
+            value: _LocalRowAction.cancelTranscribe,
+            label: '取消转写',
+            enabled: !job.cancelling && onCancelTranscribe != null,
+          )
+        else if (controller.asrConfigured)
+          _rowMenuItem(
+            key: ValueKey('local-row-menu-$path-transcribe'),
+            value: _LocalRowAction.transcribe,
+            label: hasTranscript ? '重新转写' : '转写',
+            enabled: !locked && !encryptedRaw && onTranscribe != null,
+            hint: encryptedRaw ? '加密未解密，无法转写' : null,
+          ),
         if (Platform.isMacOS)
           _rowMenuItem(
             key: ValueKey('local-row-menu-$path-reveal'),
@@ -2703,6 +3037,10 @@ class _LocalExportCard extends StatelessWidget {
         await _play(context);
       case _LocalRowAction.rename:
         onRename?.call();
+      case _LocalRowAction.transcribe:
+        onTranscribe?.call();
+      case _LocalRowAction.cancelTranscribe:
+        onCancelTranscribe?.call();
       case _LocalRowAction.reveal:
         await (onRevealInFinder ?? _revealInFinder)(path);
       case _LocalRowAction.share:
@@ -2729,13 +3067,7 @@ class _LocalExportCard extends StatelessWidget {
     // The unresolved take is scoped to its own row: after a drop the device
     // may still be recording the take this mirror belongs to, so that row must
     // not look like a finished recording. Other historical rows stay normal.
-    final takeReference = c.currentRecordingReference;
-    final unknownHere =
-        c.deviceTakeMayBeOpen &&
-        takeReference != null &&
-        ((reference.fileId != null &&
-                reference.fileId == takeReference.fileId) ||
-            (reference.path != null && reference.path == takeReference.path));
+    final unknownHere = c.deviceTakeMayBeOpenFor(reference);
     // Live/paused/finalizing rows come from the shared take-state helper; a
     // locked row without a session (legacy realtime lock) still reads as
     // 「正在保存」 rather than pretending it has nothing in flight.
@@ -2784,12 +3116,73 @@ class _LocalExportCard extends StatelessWidget {
         '${recording.title}，$duration'
         '${status == null ? '' : '，$status'}'
         '${dateText == null ? '' : '，$dateText'}';
+    void openContextMenuAtCenter() {
+      final rect = _rowRect(context);
+      unawaited(_showContextMenu(context, rect?.center ?? Offset.zero));
+    }
+
+    final VoidCallback? effectiveOnTap = selecting
+        ? (recording.audioLocked ? null : onSelected)
+        : onSelect == null
+        ? () => RecordingNavigation.open(context, reference)
+        : () => onSelect!(reference);
+
+    KeyEventResult handleRowKey(FocusNode rowFocus, KeyEvent event) {
+      if (!rowFocus.hasPrimaryFocus) return KeyEventResult.ignored;
+      if (event is KeyUpEvent) return KeyEventResult.ignored;
+      final isDown = event is KeyDownEvent;
+      final keyboard = HardwareKeyboard.instance;
+      final key = event.logicalKey;
+      final isEnter =
+          key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter;
+      final isMenu =
+          key == LogicalKeyboardKey.contextMenu ||
+          (keyboard.isShiftPressed && key == LogicalKeyboardKey.f10);
+      final isCommandDown =
+          keyboard.isMetaPressed && key == LogicalKeyboardKey.arrowDown;
+      if (selecting) {
+        if (key == LogicalKeyboardKey.space || isEnter) {
+          if (isDown) effectiveOnTap?.call();
+          return KeyEventResult.handled;
+        }
+        if (isCommandDown) return KeyEventResult.handled;
+        if (isMenu) {
+          if (isDown) openContextMenuAtCenter();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      }
+      if (key == LogicalKeyboardKey.space) {
+        if (isDown && !recording.audioLocked && !encryptedRaw) {
+          unawaited(_play(context));
+        }
+        return KeyEventResult.handled;
+      }
+      if (isCommandDown) {
+        if (isDown) effectiveOnTap?.call();
+        return KeyEventResult.handled;
+      }
+      if (isEnter) {
+        if (isDown) onRename?.call();
+        return KeyEventResult.handled;
+      }
+      if (isMenu) {
+        if (isDown) openContextMenuAtCenter();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
     return Semantics(
       key: ValueKey('local-row-semantics-$path'),
       container: true,
       selected: selected,
       button: true,
       label: semanticsLabel,
+      customSemanticsActions: {
+        const CustomSemanticsAction(label: '操作菜单'): openContextMenuAtCenter,
+      },
       child: Container(
         key: ValueKey('recording-row-selection-bar-$path'),
         // Foreground: paint the bar over the full-width row without insetting
@@ -2804,27 +3197,38 @@ class _LocalExportCard extends StatelessWidget {
         ),
         child: Material(
           color: decorated ? AppColors.selected : Colors.transparent,
-          child: InkWell(
-            key: ValueKey('recording-row-$path'),
-            splashFactory: NoSplash.splashFactory,
-            onLongPress: onLongPress,
-            onSecondaryTapDown: (details) =>
-                _showContextMenu(context, details.globalPosition),
-            onTap: selecting
-                ? (recording.audioLocked ? null : onSelected)
-                : onSelect == null
-                ? () => RecordingNavigation.open(context, reference)
-                : () => onSelect!(reference),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                minHeight: AppLayout.localRowHeight,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.md,
-                  vertical: AppSpacing.sm,
+          child: _RowKeyGuard(
+            onKeyEvent: handleRowKey,
+            builder: (context, rowFocusNode) => InkWell(
+              key: ValueKey('recording-row-$path'),
+              focusNode: rowFocusNode,
+              splashFactory: NoSplash.splashFactory,
+              onLongPress: onLongPress == null
+                  ? null
+                  : () {
+                      rowFocusNode.requestFocus();
+                      onLongPress!.call();
+                    },
+              onSecondaryTapDown: (details) {
+                rowFocusNode.requestFocus();
+                _showContextMenu(context, details.globalPosition);
+              },
+              onTap: effectiveOnTap == null
+                  ? null
+                  : () {
+                      rowFocusNode.requestFocus();
+                      effectiveOnTap();
+                    },
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: AppLayout.localRowHeight,
                 ),
-                child: Row(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
+                  child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (selecting)
@@ -2887,14 +3291,34 @@ class _LocalExportCard extends StatelessWidget {
                             Row(
                               children: [
                                 Expanded(
-                                  child: Text(
-                                    '$duration${status == null ? '' : ' · $status'}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppType.meta.copyWith(
-                                      color: AppColors.textSecondary,
-                                    ),
-                                  ),
+                                  // The row only listens to the narrow
+                                  // transcription signal for its own label:
+                                  // chunk progress never rebuilds the library.
+                                  child:
+                                      ValueListenableBuilder<
+                                        LocalTranscriptionProgress?
+                                      >(
+                                        valueListenable: c.localTranscription,
+                                        builder: (context, _, _) {
+                                          final running = c
+                                              .localTranscriptionFor(path);
+                                          final label = running == null
+                                              ? '$duration${status == null ? '' : ' · $status'}'
+                                              : running.cancelling
+                                              ? '正在取消转写…'
+                                              : running.starting
+                                              ? '准备转写…'
+                                              : '转写中 ${(running.fraction * 100).round().clamp(0, 100)}%';
+                                          return Text(
+                                            label,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: AppType.meta.copyWith(
+                                              color: AppColors.textSecondary,
+                                            ),
+                                          );
+                                        },
+                                      ),
                                 ),
                                 if (dateColumn != null) ...[
                                   const SizedBox(width: AppSpacing.sm),
@@ -2970,13 +3394,23 @@ class _LocalExportCard extends StatelessWidget {
           ),
         ),
       ),
+      ),
     );
   }
 
   static String _two(int value) => value.toString().padLeft(2, '0');
 }
 
-enum _LocalRowAction { select, play, rename, reveal, share, delete }
+enum _LocalRowAction {
+  select,
+  play,
+  rename,
+  transcribe,
+  cancelTranscribe,
+  reveal,
+  share,
+  delete,
+}
 
 enum _DeviceRowAction { select, download, delete, rename }
 
@@ -3052,6 +3486,7 @@ class _RenameLocalDialogState extends State<_RenameLocalDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: const Text('重命名录音'),
     content: TextField(
       key: ValueKey('local-row-rename-input-${widget.path}'),
@@ -3104,6 +3539,7 @@ Future<void> _showFilesErrorDetails(BuildContext context, String message) {
   return showDialog<void>(
     context: context,
     builder: (dialogContext) => AlertDialog(
+      scrollable: true,
       title: const Text('错误详情'),
       content: ConstrainedBox(
         constraints: BoxConstraints(
@@ -3168,6 +3604,13 @@ class _ExportBanner extends StatelessWidget {
         .take(3)
         .map((e) => e.split('/').last)
         .join(', ');
+    final savedText =
+        '已保存到应用 Documents/AnkerRecorder/exports\n'
+        '$savedNames${savedPaths.length > 3 ? ' 等 ${savedPaths.length} 个' : ''}';
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final progressValue = p.phase == ExportPhase.transferring
+        ? p.batchFraction
+        : null;
 
     return SurfaceCard(
       key: const ValueKey('files-export-banner'),
@@ -3219,17 +3662,16 @@ class _ExportBanner extends StatelessWidget {
           if (p.phase == ExportPhase.transferring ||
               p.phase == ExportPhase.connectingWs) ...[
             const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: LinearProgressIndicator(
-                value: p.phase == ExportPhase.transferring
-                    ? p.batchFraction
-                    : null,
-                minHeight: 6,
-                backgroundColor: AppColors.border,
-                color: color,
+            if (!reduceMotion || progressValue != null)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: LinearProgressIndicator(
+                  value: progressValue,
+                  minHeight: 6,
+                  backgroundColor: AppColors.border,
+                  color: color,
+                ),
               ),
-            ),
             const SizedBox(height: 6),
             Text(
               p.totalFiles > 0
@@ -3244,28 +3686,616 @@ class _ExportBanner extends StatelessWidget {
           ],
           if (savedPaths.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Text(
-              '已保存到应用 Documents/AnkerRecorder/exports\n'
-              '$savedNames${savedPaths.length > 3 ? ' 等 ${savedPaths.length} 个' : ''}',
-              key: const ValueKey('files-export-saved-paths'),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 11,
+            Tooltip(
+              message: savedText,
+              excludeFromSemantics: true,
+              child: Text(
+                savedText,
+                key: const ValueKey('files-export-saved-paths'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 11,
+                ),
               ),
             ),
           ],
           if (p.error != null) ...[
             const SizedBox(height: 6),
-            Text(
-              p.error!,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: AppColors.coral, fontSize: 12),
+            Tooltip(
+              message: p.error!,
+              excludeFromSemantics: true,
+              child: Text(
+                p.error!,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: AppColors.coral, fontSize: 12),
+              ),
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+const _pendingBannerKey = ValueKey('files-pending-export-banner');
+const _pendingContinueKey = ValueKey('files-pending-export-continue');
+const _pendingDiscardKey = ValueKey('files-pending-export-discard');
+const _pendingCancelKey = ValueKey('files-pending-export-cancel');
+const _pendingBlockedKey = ValueKey('files-pending-export-blocked');
+const _pendingErrorKey = ValueKey('files-pending-export-error');
+const _pendingVerifyingKey = ValueKey('files-pending-export-verifying');
+const _pendingStatusKey = ValueKey('files-pending-export-status');
+
+const _pendingContinueFailedMessage = '未能开始继续导出：请确认设备已连接，且当前没有录音或传输。';
+const _pendingManualContinueFailedMessage = '未能开始继续导出：请确认已加入设备热点后重试。';
+const _pendingDiscardFailedMessage = '未能丢弃续传计划，请稍后重试。';
+
+const _pendingAutoStartingMessage = '设备热点启动中…';
+const _pendingAutoJoiningPrefix = '正在自动连接设备热点';
+const _pendingAutoConnectedPrefix = '已连接设备热点';
+
+bool _isAutoJoinProgress(ExportProgress p) =>
+    p.phase == ExportPhase.awaitJoin &&
+    (p.message == _pendingAutoStartingMessage ||
+        p.message.startsWith(_pendingAutoJoiningPrefix) ||
+        p.message.startsWith(_pendingAutoConnectedPrefix));
+
+String? _continueBlockedReason(RecorderController c, ExportProgress p) {
+  if (p.phase == ExportPhase.done && !c.wifiExportVerified) {
+    return '正在校验文件完整性…';
+  }
+  if (!c.connected) return '请先连接设备后再继续导出';
+  if (c.deviceTakeMayBeOpen) return '录音状态待确认，请先结束录音';
+  if (c.recording ||
+      c.recordingPaused ||
+      c.realtimeState.active ||
+      c.fileProcessingBusy) {
+    return '录音保存完成后再继续导出';
+  }
+  if (c.bleBatchDownloadActive ||
+      c.downloadingFileId != null ||
+      c.autoTransferActive) {
+    return '当前传输结束后再继续导出';
+  }
+  if (c.isWifiExportSession || c.isExporting) return '当前导出结束后再继续';
+  if (c.phase == AppPhase.busy) return '设备忙碌中，请稍后再继续导出';
+  return null;
+}
+
+/// Keyed message slot so finders and accessibility can target the wrapper
+/// while the visible line stays a plain [Text].
+Widget _pendingMessage(Key key, String text, {TextStyle? style}) {
+  return Column(
+    key: key,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisSize: MainAxisSize.min,
+    children: [Text(text, style: style)],
+  );
+}
+
+/// Resume entry for a previously interrupted batch export.
+///
+/// The banner stays local to the library header: it reads the controller's
+/// pending flag and progress through the parent rebuild and never adds its
+/// own timers, streams or listeners. Every visible state keeps at least one
+/// working exit (continue / discard / cancel).
+class _PendingExportBanner extends StatefulWidget {
+  const _PendingExportBanner({required this.controller});
+
+  final RecorderController controller;
+
+  @override
+  State<_PendingExportBanner> createState() => _PendingExportBannerState();
+}
+
+class _PendingExportBannerState extends State<_PendingExportBanner> {
+  Future<void>? _pendingContinueFuture;
+  Future<void>? _manualContinueFuture;
+  bool _continueWasAccepted = false;
+  ExportProgress? _continueBaselineProgress;
+  AppPhase? _continueBaselinePhase;
+  bool _discarding = false;
+  bool _cancelling = false;
+  String? _actionError;
+
+  @override
+  void didUpdateWidget(covariant _PendingExportBanner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final c = widget.controller;
+    if (_pendingContinueFuture == null) {
+      // An accepted pending continue may only keep the stale manual-wait
+      // fallback while its own auto-join progress still stands. Any other
+      // progress (for example a brand-new export starting with openingSoftAp
+      // and entering the same auto hotspot wait) owns a fresh run and must
+      // not inherit that acceptance.
+      if (!_isAutoJoinProgress(c.exportProgress)) {
+        _continueWasAccepted = false;
+      }
+    } else if (!_continueWasAccepted) {
+      if (!identical(c.exportProgress, _continueBaselineProgress) ||
+          c.phase != _continueBaselinePhase) {
+        _continueWasAccepted = true;
+      }
+    }
+  }
+
+  void _startContinue() {
+    final c = widget.controller;
+    if (_pendingContinueFuture != null || _discarding || _cancelling) return;
+    setState(() => _actionError = null);
+    final baselineProgress = c.exportProgress;
+    final baselinePhase = c.phase;
+    _continueBaselineProgress = baselineProgress;
+    _continueBaselinePhase = baselinePhase;
+    _continueWasAccepted = false;
+    var failed = false;
+    Future<void> raw;
+    try {
+      raw = c.continuePendingWifiExport();
+    } catch (_) {
+      failed = true;
+      raw = Future<void>.value();
+    }
+    final completion = raw.then<void>(
+      (_) {},
+      onError: (Object _) {
+        failed = true;
+      },
+    );
+    late final Future<void> tracked;
+    tracked = completion.whenComplete(() {
+      if (!identical(_pendingContinueFuture, tracked)) return;
+      final finalChanged =
+          !identical(c.exportProgress, baselineProgress) ||
+          c.phase != baselinePhase;
+      final accepted = _continueWasAccepted || finalChanged;
+      if (!mounted) return;
+      setState(() {
+        _pendingContinueFuture = null;
+        if (finalChanged) _continueWasAccepted = true;
+        if (failed ||
+            (!accepted &&
+                c.hasPendingWifiExport &&
+                !c.isWifiExportSession &&
+                !c.isExporting)) {
+          _actionError = _pendingContinueFailedMessage;
+        }
+      });
+    });
+    setState(() {
+      _pendingContinueFuture = tracked;
+    });
+  }
+
+  void _startManualContinue() {
+    final c = widget.controller;
+    if (_manualContinueFuture != null || _discarding || _cancelling) return;
+    setState(() => _actionError = null);
+    final baselineProgress = c.exportProgress;
+    final baselinePhase = c.phase;
+    var failed = false;
+    Future<void> raw;
+    try {
+      raw = c.continueWifiExport().then<void>((_) {});
+    } catch (_) {
+      failed = true;
+      raw = Future<void>.value();
+    }
+    final completion = raw.then<void>(
+      (_) {},
+      onError: (Object _) {
+        failed = true;
+      },
+    );
+    late final Future<void> tracked;
+    tracked = completion.whenComplete(() {
+      if (!identical(_manualContinueFuture, tracked)) return;
+      final finalChanged =
+          !identical(c.exportProgress, baselineProgress) ||
+          c.phase != baselinePhase;
+      if (!mounted) return;
+      setState(() {
+        _manualContinueFuture = null;
+        if (failed || !finalChanged) {
+          _actionError = _pendingManualContinueFailedMessage;
+        }
+      });
+    });
+    setState(() {
+      _manualContinueFuture = tracked;
+    });
+  }
+
+  Future<void> _cancelBusy() async {
+    if (_cancelling || _discarding) return;
+    final c = widget.controller;
+    setState(() {
+      _cancelling = true;
+      _actionError = null;
+    });
+    try {
+      await c.cancelWifiExport();
+    } catch (e) {
+      if (mounted) setState(() => _actionError = '取消导出失败：$e');
+    } finally {
+      if (mounted) setState(() => _cancelling = false);
+    }
+  }
+
+  Future<void> _discardPending() async {
+    if (_discarding || _cancelling) return;
+    final c = widget.controller;
+    setState(() {
+      _discarding = true;
+      _actionError = null;
+    });
+    final pendingFuture = _pendingContinueFuture;
+    final manualFuture = _manualContinueFuture;
+    final hadLiveSession = c.isWifiExportSession || c.isExporting;
+    final active =
+        pendingFuture != null || manualFuture != null || hadLiveSession;
+    if (active) {
+      try {
+        await c.cancelWifiExport();
+      } catch (_) {}
+    }
+    // A pending continue that has not published an export session yet (for
+    // example, it is still awaiting the encryption handshake) has nothing
+    // live to drain once cancelWifiExport invalidated its run. Waiting for
+    // its future here would hold discard behind that handshake timeout and
+    // leave the banner without a usable exit.
+    final drainPendingContinue =
+        pendingFuture != null && (hadLiveSession || manualFuture != null);
+    final futuresToDrain = <Future<void>>[
+      if (drainPendingContinue) pendingFuture,
+      ?manualFuture,
+    ];
+    for (final future in futuresToDrain) {
+      try {
+        await future.timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
+    if (drainPendingContinue &&
+        identical(_pendingContinueFuture, pendingFuture) &&
+        (c.isWifiExportSession || c.isExporting || c.phase == AppPhase.busy)) {
+      try {
+        await c.cancelWifiExport();
+        await pendingFuture.timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
+    for (var i = 0; i < 4; i++) {
+      if (!c.isWifiExportSession && !c.isExporting) break;
+      await Future<void>.microtask(() {});
+    }
+    Object? lastError;
+    Future<bool> attempt() async {
+      try {
+        await c.discardPendingWifiExport();
+      } catch (e) {
+        lastError = e;
+      }
+      return !c.hasPendingWifiExport;
+    }
+
+    var cleared = await attempt();
+    if (!cleared) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      cleared = await attempt();
+    }
+    if (!mounted) return;
+    setState(() {
+      _discarding = false;
+      if (!cleared) {
+        _actionError = lastError == null
+            ? _pendingDiscardFailedMessage
+            : '未能丢弃续传计划：$lastError';
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final p = c.exportProgress;
+    final hasFuture =
+        _pendingContinueFuture != null || _manualContinueFuture != null;
+    final busyTransfer = c.isExporting;
+    final autoJoinActive = _isAutoJoinProgress(p);
+    final staleAuto = autoJoinActive && _continueWasAccepted && !hasFuture;
+    final autoBusy = autoJoinActive && !staleAuto;
+    final manualWait =
+        !busyTransfer &&
+        !autoBusy &&
+        p.phase == ExportPhase.awaitJoin &&
+        p.endpoint != null;
+    final verifying =
+        !busyTransfer &&
+        !autoBusy &&
+        hasFuture &&
+        p.phase == ExportPhase.done &&
+        !c.wifiExportVerified;
+    final manualBusy =
+        !busyTransfer &&
+        !autoBusy &&
+        !verifying &&
+        _manualContinueFuture != null;
+    final preparing =
+        !busyTransfer &&
+        !autoBusy &&
+        !manualWait &&
+        !verifying &&
+        !manualBusy &&
+        hasFuture;
+    final activeJobs =
+        busyTransfer || autoBusy || manualBusy || verifying || preparing;
+    final actionsLocked = _discarding || _cancelling;
+    final showCancel = activeJobs ? !preparing : hasFuture;
+    final blockedReason = hasFuture
+        ? '正在继续导出…'
+        : _continueBlockedReason(c, p);
+    final errorText = _actionError ?? p.error;
+
+    final bool continueEnabled;
+    if (activeJobs) {
+      continueEnabled = false;
+    } else if (manualWait) {
+      continueEnabled = _manualContinueFuture == null && !actionsLocked;
+    } else {
+      continueEnabled = blockedReason == null && !hasFuture && !actionsLocked;
+    }
+    final continueTooltip = !activeJobs && !manualWait && blockedReason != null
+        ? blockedReason
+        : null;
+
+    final children = <Widget>[
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.sync_problem_rounded, color: AppColors.amber, size: 20),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              '上次导出未完成',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppType.rowTitle,
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: AppSpacing.xxs),
+      const Text(
+        '继续会重新开启设备热点并传输剩余文件；丢弃不会删除已导出的文件。',
+        style: TextStyle(
+          color: AppColors.textSecondary,
+          fontSize: 12,
+          height: 1.4,
+        ),
+      ),
+    ];
+
+    if (actionsLocked) {
+      children.add(const SizedBox(height: AppSpacing.xs));
+      children.add(
+        Text(
+          _discarding ? '正在丢弃续传计划…' : '正在取消导出…',
+          key: _pendingStatusKey,
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+        ),
+      );
+    } else if (activeJobs) {
+      children.add(const SizedBox(height: AppSpacing.xs));
+      if (verifying) {
+        children.add(
+          _pendingMessage(
+            _pendingVerifyingKey,
+            '正在校验文件完整性…',
+            style: const TextStyle(
+              color: AppColors.amber,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        );
+        if (p.message.isNotEmpty && p.message != '正在校验文件完整性…') {
+          children.add(const SizedBox(height: AppSpacing.xxs));
+          children.add(
+            Text(
+              p.message,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12,
+              ),
+            ),
+          );
+        }
+      } else if (preparing) {
+        children.add(
+          const Text(
+            '正在准备继续导出…',
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+          ),
+        );
+      } else {
+        children.add(
+          Text(
+            p.message.isNotEmpty ? p.message : '正在继续导出…',
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w600,
+              fontSize: 12,
+            ),
+          ),
+        );
+        if (p.phase == ExportPhase.transferring) {
+          children.add(const SizedBox(height: AppSpacing.xs));
+          children.add(
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: p.batchFraction,
+                minHeight: 6,
+                backgroundColor: AppColors.border,
+                color: AppColors.accent,
+              ),
+            ),
+          );
+          if (p.totalFiles > 0) {
+            children.add(const SizedBox(height: AppSpacing.xxs));
+            children.add(
+              Text(
+                '文件 ${p.currentFileIndex.clamp(0, p.totalFiles) + (p.currentFileIndex < p.totalFiles ? 1 : 0)} / ${p.totalFiles}'
+                '${p.bytesExpected > 0 ? ' · ${(p.bytesReceived / 1024).toStringAsFixed(1)} / ${(p.bytesExpected / 1024).toStringAsFixed(1)} KB' : ''}',
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 11,
+                ),
+              ),
+            );
+          }
+        }
+        if (errorText != null) {
+          children.add(const SizedBox(height: AppSpacing.xs));
+          children.add(
+            _pendingMessage(
+              _pendingErrorKey,
+              errorText,
+              style: const TextStyle(color: AppColors.coral, fontSize: 12),
+            ),
+          );
+        }
+      }
+    } else if (manualWait) {
+      children.add(const SizedBox(height: AppSpacing.xs));
+      if (p.message.isNotEmpty) {
+        children.add(
+          _pendingMessage(
+            _pendingStatusKey,
+            p.message,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w600,
+              fontSize: 12,
+            ),
+          ),
+        );
+      }
+      final ssid = p.ssid;
+      final password = p.password;
+      if (ssid != null || password != null) {
+        children.add(const SizedBox(height: AppSpacing.xs));
+        children.add(
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.xs,
+            children: [
+              if (ssid != null)
+                Text(
+                  'SSID：$ssid',
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+              if (password != null)
+                Text(
+                  '密码：$password',
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+            ],
+          ),
+        );
+      }
+      if (errorText != null) {
+        children.add(const SizedBox(height: AppSpacing.xs));
+        children.add(
+          _pendingMessage(
+            _pendingErrorKey,
+            errorText,
+            style: const TextStyle(color: AppColors.coral, fontSize: 12),
+          ),
+        );
+      }
+    } else {
+      if (errorText != null) {
+        children.add(const SizedBox(height: AppSpacing.xs));
+        children.add(
+          _pendingMessage(
+            _pendingErrorKey,
+            errorText,
+            style: const TextStyle(color: AppColors.coral, fontSize: 12),
+          ),
+        );
+      }
+      if (blockedReason != null) {
+        children.add(const SizedBox(height: AppSpacing.xs));
+        children.add(
+          _pendingMessage(
+            _pendingBlockedKey,
+            blockedReason,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+            ),
+          ),
+        );
+      }
+    }
+
+    children.add(const SizedBox(height: AppSpacing.sm));
+    children.add(
+      Wrap(
+        spacing: AppSpacing.sm,
+        runSpacing: AppSpacing.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          AccentButton(
+            key: _pendingContinueKey,
+            label: '继续',
+            height: AppLayout.controlMd,
+            expand: false,
+            tooltip: continueTooltip,
+            onPressed: continueEnabled
+                ? (manualWait ? _startManualContinue : _startContinue)
+                : null,
+          ),
+          AccentButton(
+            key: _pendingDiscardKey,
+            label: '丢弃',
+            height: AppLayout.controlMd,
+            expand: false,
+            filled: false,
+            color: AppColors.textMuted,
+            onPressed: actionsLocked ? null : _discardPending,
+          ),
+          if (showCancel)
+            AccentButton(
+              key: _pendingCancelKey,
+              label: '取消',
+              height: AppLayout.controlMd,
+              expand: false,
+              filled: false,
+              color: AppColors.textMuted,
+              onPressed: actionsLocked ? null : _cancelBusy,
+            ),
+        ],
+      ),
+    );
+
+    return SurfaceCard(
+      key: _pendingBannerKey,
+      borderColor: AppColors.amber.withValues(alpha: 0.45),
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: children,
       ),
     );
   }
@@ -3283,40 +4313,42 @@ class _WifiJoinSheet extends StatefulWidget {
 class _WifiJoinSheetState extends State<_WifiJoinSheet> {
   bool _running = false;
   bool _reachable = false;
-  bool _probing = false;
+  bool _probing = true;
   bool _autoStarted = false;
 
   /// True after an attempt finished without a verified, non-empty save set.
   /// The sheet stays open and its primary action becomes 「关闭」 so a failed
   /// all-rejected transfer can never look like the old "导出完成" path.
   bool _attemptFailed = false;
-  Timer? _probeTimer;
+  int _waitGeneration = 0;
 
   @override
   void initState() {
     super.initState();
-    // Match the SDK's Wi-Fi check without opening the device's WSS port first.
-    _probeTimer = Timer.periodic(const Duration(seconds: 2), (_) => _probe());
-    WidgetsBinding.instance.addPostFrameCallback((_) => _probe());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _awaitNetwork());
   }
 
   @override
   void dispose() {
-    _probeTimer?.cancel();
+    _waitGeneration++;
     super.dispose();
   }
 
-  Future<void> _probe() async {
-    if (!mounted || _running || _probing) return;
-    _probing = true;
-    final ok = await widget.controller.isOnSoftApNetwork();
-    if (!mounted) return;
-    _probing = false;
-    if (ok != _reachable) {
-      setState(() => _reachable = ok);
+  Future<void> _awaitNetwork() async {
+    final generation = ++_waitGeneration;
+    final c = widget.controller;
+    bool ok;
+    try {
+      ok = await c.awaitSoftApNetwork();
+    } catch (_) {
+      ok = false;
     }
+    if (!mounted || generation != _waitGeneration) return;
+    setState(() {
+      _probing = false;
+      _reachable = ok;
+    });
     if (ok && !_autoStarted && !_running) {
-      _autoStarted = true;
       await _continueExport();
     }
   }
@@ -3324,11 +4356,12 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
   Future<void> _continueExport() async {
     if (_running) return;
     // A manual tap after a failed auto-attempt still counts as "started" —
-    // stops _probe() from silently racing another auto-retry underneath it.
+    // it must never race another automatic start underneath it.
     _autoStarted = true;
     setState(() {
       _running = true;
       _attemptFailed = false;
+      _probing = false;
     });
     final c = widget.controller;
     try {
@@ -3349,16 +4382,18 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
     if (c.wifiExportVerified && saved.isNotEmpty) {
       Navigator.of(context).pop();
       final bleNote = c.connected ? '' : ' 蓝牙已断开，正在自动重连…';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('已保存 ${saved.length} 个文件$bleNote'),
-          duration: const Duration(seconds: 5),
-        ),
-      );
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('已保存 ${saved.length} 个文件$bleNote'),
+            duration: const Duration(seconds: 5),
+          ),
+        );
       return;
     }
-    // Leave _autoStarted set: the background 2s probe must not silently
-    // retry underneath the error card.
+    // Leave _autoStarted set: the automatic start must not retry underneath
+    // the error card.
     setState(() {
       _running = false;
       _attemptFailed = true;
@@ -3367,13 +4402,15 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
     // attempt the user didn't watch) — a toast makes the failure obvious.
     final message = c.exportProgress.error ?? c.errorMessage;
     if (message != null && message.isNotEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(message),
-          backgroundColor: AppColors.coral,
-          duration: const Duration(seconds: 4),
-        ),
-      );
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: AppColors.coral,
+            duration: const Duration(seconds: 4),
+          ),
+        );
     }
   }
 
@@ -3427,6 +4464,17 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
         .showSnackBar(const SnackBar(content: Text('已复制 SSID 与密码')));
   }
 
+  /// Copies one credential row and confirms which value landed on the
+  /// clipboard. The row action used to write silently, leaving the user to
+  /// wonder whether the tap registered.
+  Future<void> _copyField(String label, String value) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text('已复制 $label')));
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.watch<RecorderController>();
@@ -3444,6 +4492,10 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
     // Only a verified, non-empty save set is success. Everything else that
     // came back from an attempt keeps this sheet open with a close action.
     final failure = _attemptFailed && !transferring;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final transferValue = p.phase == ExportPhase.transferring
+        ? p.batchFraction
+        : null;
 
     return Padding(
       padding: EdgeInsets.only(
@@ -3468,9 +4520,13 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
             _ExportStep(index: 1, title: '设备已应答热点（IP 已就绪）', done: true),
             _ExportStep(
               index: 2,
-              title: _reachable ? '已连接到设备 Wi‑Fi' : '手动加入热点（可能隐藏）',
+              title: _probing
+                  ? '正在检测热点…'
+                  : _reachable
+                  ? '已连接到设备 Wi‑Fi'
+                  : '手动加入热点（可能隐藏）',
               done: _reachable || transferring,
-              active: !_reachable && !transferring,
+              active: _probing && !transferring,
             ),
             _ExportStep(
               index: 3,
@@ -3484,6 +4540,24 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
               last: true,
             ),
             const SizedBox(height: 12),
+            if (!transferring && p.message.isNotEmpty) ...[
+              Column(
+                key: const ValueKey('wifi-join-status'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    p.message,
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+            ],
             SurfaceCard(
               borderColor: AppColors.amber.withValues(alpha: 0.45),
               padding: const EdgeInsets.all(12),
@@ -3520,55 +4594,64 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                   _CredRow(
                     label: 'SSID',
                     value: ssid,
-                    onCopy: () => Clipboard.setData(ClipboardData(text: ssid)),
+                    onCopy: () => _copyField('SSID', ssid),
                   ),
                   const Divider(height: 18, color: AppColors.border),
                   _CredRow(
                     label: '密码',
                     value: password,
-                    onCopy: () =>
-                        Clipboard.setData(ClipboardData(text: password)),
+                    onCopy: () => _copyField('密码', password),
                   ),
                   if (ep != null) ...[
                     const Divider(height: 18, color: AppColors.border),
                     _CredRow(
                       label: '端点',
                       value: ep.displayEndpoint,
-                      onCopy: () => Clipboard.setData(
-                        ClipboardData(text: ep.displayEndpoint),
-                      ),
+                      onCopy: () => _copyField('端点', ep.displayEndpoint),
                     ),
                   ],
                 ],
               ),
             ),
             const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: AccentButton(
-                    label: '打开 Wi‑Fi 设置',
-                    icon: Icons.settings_rounded,
-                    filled: false,
-                    onPressed: transferring ? null : _openWifiSettings,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: AccentButton(
-                    label: '复制凭证',
-                    icon: Icons.copy_all_rounded,
-                    filled: false,
-                    onPressed: transferring
-                        ? null
-                        : () => _copyJoinHint(ssid, password),
-                  ),
-                ),
-              ],
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final stackButtons =
+                    constraints.maxWidth < 340 ||
+                    MediaQuery.textScalerOf(context).scale(12) > 18;
+                final settingsButton = AccentButton(
+                  label: '打开 Wi‑Fi 设置',
+                  icon: Icons.settings_rounded,
+                  filled: false,
+                  onPressed: transferring ? null : _openWifiSettings,
+                );
+                final copyButton = AccentButton(
+                  label: '复制凭证',
+                  icon: Icons.copy_all_rounded,
+                  filled: false,
+                  onPressed: transferring
+                      ? null
+                      : () => _copyJoinHint(ssid, password),
+                );
+                if (stackButtons) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: AppSpacing.sm,
+                    children: [settingsButton, copyButton],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: settingsButton),
+                    const SizedBox(width: 10),
+                    Expanded(child: copyButton),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 8),
             const Text(
-              '加入成功后会自动开始导出；也可手动点下方按钮。'
+              '检测到设备热点网络后会自动开始导出；若未检测到，可手动加入热点后点下方按钮继续。'
               '检测仅检查本机网络，不会提前占用设备的 WebSocket 端口。',
               style: TextStyle(color: AppColors.textSecondary, fontSize: 11),
             ),
@@ -3595,17 +4678,16 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
             ],
             if (transferring) ...[
               const SizedBox(height: 12),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: LinearProgressIndicator(
-                  value: p.phase == ExportPhase.transferring
-                      ? p.batchFraction
-                      : null,
-                  minHeight: 6,
-                  backgroundColor: AppColors.border,
-                  color: AppColors.mint,
+              if (!reduceMotion || transferValue != null)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(
+                    value: transferValue,
+                    minHeight: 6,
+                    backgroundColor: AppColors.border,
+                    color: AppColors.mint,
+                  ),
                 ),
-              ),
               if (p.totalFiles > 0) ...[
                 const SizedBox(height: 6),
                 Text(
@@ -3638,8 +4720,6 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
               Text(
                 '未通过完整性校验：${rejected.join('、')}',
                 key: const ValueKey('wifi-export-rejected'),
-                maxLines: 4,
-                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: AppColors.coral,
                   fontSize: 12,
@@ -3709,6 +4789,11 @@ class _ExportStep extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final badgeSize = math.max(
+      22.0,
+      MediaQuery.textScalerOf(context).scale(11) + 10.0,
+    );
     final color = done
         ? AppColors.mint
         : active
@@ -3719,8 +4804,8 @@ class _ExportStep extends StatelessWidget {
       child: Row(
         children: [
           Container(
-            width: 22,
-            height: 22,
+            width: badgeSize,
+            height: badgeSize,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: done
@@ -3760,13 +4845,19 @@ class _ExportStep extends StatelessWidget {
             ),
           ),
           if (active && !done)
-            const SizedBox(
+            SizedBox(
               width: 14,
               height: 14,
-              child: CircularProgressIndicator(
-                strokeWidth: 1.8,
-                color: AppColors.accent,
-              ),
+              child: reduceMotion
+                  ? const Icon(
+                      Icons.hourglass_top_rounded,
+                      size: 13,
+                      color: AppColors.accent,
+                    )
+                  : const CircularProgressIndicator(
+                      strokeWidth: 1.8,
+                      color: AppColors.accent,
+                    ),
             ),
         ],
       ),
@@ -3784,6 +4875,13 @@ class _CredRow extends StatelessWidget {
   final String label;
   final String value;
   final VoidCallback onCopy;
+
+  static String _copyTooltip(String label) => switch (label) {
+    'SSID' => '复制 SSID',
+    '密码' => '复制密码',
+    '端点' => '复制端点',
+    _ => '复制$label',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -3811,7 +4909,7 @@ class _CredRow extends StatelessWidget {
           ),
         ),
         IconButton(
-          tooltip: '复制',
+          tooltip: _copyTooltip(label),
           onPressed: onCopy,
           icon: const Icon(Icons.copy_rounded, size: 18),
           color: AppColors.accent,
@@ -3939,6 +5037,7 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
   @override
   Widget build(BuildContext context) {
     final file = widget.file;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     // The actions are always painted: a hover-only reveal left a transparent
     // 48 pt hit target that Tab, VoiceOver and pointer could reach but nobody
     // could see. They were already laid out at every opacity, so showing them
@@ -3948,12 +5047,63 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
     final decorated = widget.selected || (!widget.selecting && widget.current);
     final semanticsLabel =
         '${file.title}，${file.sizeLabel}${widget.hasLocal ? '，已下载' : ''}';
+    void openContextMenuAtCenter() {
+      final box = context.findRenderObject() as RenderBox?;
+      final center = box == null
+          ? Offset.zero
+          : box.localToGlobal(box.size.center(Offset.zero));
+      unawaited(_showContextMenu(context, center));
+    }
+
+    KeyEventResult handleRowKey(FocusNode rowFocus, KeyEvent event) {
+      if (!rowFocus.hasPrimaryFocus) return KeyEventResult.ignored;
+      if (event is KeyUpEvent) return KeyEventResult.ignored;
+      final isDown = event is KeyDownEvent;
+      final keyboard = HardwareKeyboard.instance;
+      final key = event.logicalKey;
+      final isEnter =
+          key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter;
+      final isMenu =
+          key == LogicalKeyboardKey.contextMenu ||
+          (keyboard.isShiftPressed && key == LogicalKeyboardKey.f10);
+      final isCommandDown =
+          keyboard.isMetaPressed && key == LogicalKeyboardKey.arrowDown;
+      if (widget.selecting) {
+        if (key == LogicalKeyboardKey.space || isEnter) {
+          if (isDown) widget.onTap?.call();
+          return KeyEventResult.handled;
+        }
+        if (isCommandDown) return KeyEventResult.handled;
+        if (isMenu) {
+          if (isDown) openContextMenuAtCenter();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      }
+      if (key == LogicalKeyboardKey.space || isEnter) {
+        return KeyEventResult.ignored;
+      }
+      if (isCommandDown) {
+        if (isDown) widget.onTap?.call();
+        return KeyEventResult.handled;
+      }
+      if (isMenu) {
+        if (isDown) openContextMenuAtCenter();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
     return Semantics(
       key: ValueKey('device-row-semantics-${file.fileId}'),
       container: true,
       selected: widget.selected,
       button: true,
       label: semanticsLabel,
+      customSemanticsActions: {
+        const CustomSemanticsAction(label: '操作菜单'): openContextMenuAtCenter,
+      },
       child: Container(
         key: ValueKey('device-recording-row-selection-bar-${file.fileId}'),
         // Foreground: paint the bar over the full-width row without
@@ -3969,23 +5119,38 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
         ),
         child: Material(
           color: decorated ? AppColors.selected : Colors.transparent,
-          child: InkWell(
-            key: ValueKey('device-recording-row-${file.fileId}'),
-            splashFactory: NoSplash.splashFactory,
-            onLongPress: widget.onLongPress,
-            onSecondaryTapDown: (details) =>
-                _showContextMenu(context, details.globalPosition),
-            onTap: widget.onTap,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                minHeight: AppLayout.deviceRowHeight,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.md,
-                  vertical: AppSpacing.sm,
+          child: _RowKeyGuard(
+            onKeyEvent: handleRowKey,
+            builder: (context, rowFocusNode) => InkWell(
+              key: ValueKey('device-recording-row-${file.fileId}'),
+              focusNode: rowFocusNode,
+              splashFactory: NoSplash.splashFactory,
+              onLongPress: widget.onLongPress == null
+                  ? null
+                  : () {
+                      rowFocusNode.requestFocus();
+                      widget.onLongPress!.call();
+                    },
+              onSecondaryTapDown: (details) {
+                rowFocusNode.requestFocus();
+                _showContextMenu(context, details.globalPosition);
+              },
+              onTap: widget.onTap == null
+                  ? null
+                  : () {
+                      rowFocusNode.requestFocus();
+                      widget.onTap!.call();
+                    },
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: AppLayout.deviceRowHeight,
                 ),
-                child: Row(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
+                  child: Row(
                   children: [
                       if (widget.selecting) ...[
                         // 24 pt footprint instead of the Material default
@@ -4037,11 +5202,16 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                file.title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppType.rowTitle,
+                              Tooltip(
+                                message: file.title,
+                                triggerMode: TooltipTriggerMode.manual,
+                                excludeFromSemantics: true,
+                                child: Text(
+                                  file.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppType.rowTitle,
+                                ),
                               ),
                               const SizedBox(height: AppSpacing.xxs),
                               Text(
@@ -4104,12 +5274,11 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                                       : '通过蓝牙下载',
                                   onPressed: widget.onExport,
                                   icon: widget.downloading
-                                      ? const SizedBox.square(
-                                          dimension: 20,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2.5,
-                                            color: AppColors.success,
-                                          ),
+                                      ? _deviceRowSpinner(
+                                          reduceMotion: reduceMotion,
+                                          color: AppColors.success,
+                                          strokeWidth: 2.5,
+                                          staticIcon: Icons.downloading_rounded,
                                         )
                                       : Icon(
                                           widget.hasLocal
@@ -4127,12 +5296,11 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                               tooltip: widget.deleting ? '正在删除' : '在设备上删除',
                               onPressed: widget.onDelete,
                               icon: widget.deleting
-                                  ? const SizedBox.square(
-                                      dimension: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: AppColors.danger,
-                                      ),
+                                  ? _deviceRowSpinner(
+                                      reduceMotion: reduceMotion,
+                                      color: AppColors.danger,
+                                      strokeWidth: 2,
+                                      staticIcon: Icons.hourglass_top_rounded,
                                     )
                                   : Icon(
                                       Icons.delete_outline_rounded,
@@ -4152,6 +5320,7 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
             ),
           ),
         ),
+      ),
       ),
     );
   }
@@ -4331,6 +5500,23 @@ String _sortLabel(RecordingSort sort) {
   }
 }
 
+/// Current sort shown next to the sort trigger when there is room.
+String _sortStatusLabel(RecordingSort sort) {
+  switch (sort) {
+    case RecordingSort.newest:
+      return '按时间 · 新→旧';
+    case RecordingSort.oldest:
+      return '按时间 · 旧→新';
+    case RecordingSort.name:
+      return '按名称';
+    case RecordingSort.duration:
+      return '按时长';
+  }
+}
+
+/// Below this width the sort trigger collapses to its 40×40 icon form.
+const double _sortLabelMinWidth = 420;
+
 /// Search field + sort menu shared by both library tabs.
 class _RecordingSearchBar extends StatefulWidget {
   const _RecordingSearchBar({
@@ -4355,8 +5541,9 @@ class _RecordingSearchBar extends StatefulWidget {
   final String hint;
   final TextEditingController controller;
 
-  /// Optional owner-provided node (the library keeps one per tab so ⌘F can
-  /// focus the active search). When null the bar creates and disposes its own.
+  /// Optional owner-provided node (the library keeps one per tab so switching
+  /// tabs can drop focus and a click can focus the search). When null the bar
+  /// creates and disposes its own.
   final FocusNode? focusNode;
   final RecordingSort sort;
   final ValueChanged<String> onQueryChanged;
@@ -4418,10 +5605,10 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
 
   @override
   Widget build(BuildContext context) {
-    // 28 pt at normal text sizes; grow instead of clipping at large scales.
-    final compact = MediaQuery.textScalerOf(context).scale(13) <= 18;
-    final fieldHeight = compact ? 28.0 : null;
     final hasQuery = widget.controller.text.isNotEmpty;
+    final statusLabel = _sortStatusLabel(widget.sort);
+    final showSortLabel =
+        MediaQuery.textScalerOf(context).scale(13) <= 18;
 
     Widget fieldBody() => Row(
       children: [
@@ -4445,9 +5632,9 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
               hintText: widget.hint,
-              hintStyle: AppType.secondary.copyWith(color: AppColors.textMuted),
-              contentPadding: EdgeInsets.symmetric(
-                vertical: compact ? 0 : AppSpacing.xs,
+              hintStyle: AppType.body.copyWith(color: AppColors.textMuted),
+              contentPadding: const EdgeInsets.symmetric(
+                vertical: AppLayout.searchFieldVerticalPadding,
               ),
             ),
           ),
@@ -4459,13 +5646,17 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
 
     Container fieldShell() => Container(
       key: widget.boxKey,
-      height: fieldHeight,
+      constraints: const BoxConstraints(
+        minHeight: AppLayout.searchFieldMinHeight,
+      ),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: AppRadius.controlBorder,
-        // §9.4 / §10.4: a visible 2 px focus ring, never outline:none. The ring
-        // lives on the shared field shell so it also surrounds the search icon
-        // and clear button; the field keeps its 28 pt height either way.
+      ),
+      // The 2 px focus ring lives in the foreground decoration so switching
+      // focus never changes the field's measured 34 pt height.
+      foregroundDecoration: BoxDecoration(
+        borderRadius: AppRadius.controlBorder,
         border: Border.all(
           color: _focused ? AppColors.focus : AppColors.borderInput,
           width: _focused ? 2 : 1,
@@ -4474,10 +5665,10 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
       child: fieldBody(),
     );
 
-    // §10.4: the visual field keeps its measured height at every text scale.
-    // The clear button lives in a 40 pt overlay instead of the field row, so
-    // entering a query cannot grow the field; compact keeps the 28 pt shell
-    // centred inside the 40 pt row, non-compact lets the shell size naturally.
+    // §10.4: the visual field keeps a 34 pt minimum height at normal text
+    // scales; larger scales grow it instead of clipping. The clear button
+    // lives in a 40 pt overlay instead of the field row, so entering a query
+    // cannot grow the field.
     final Widget field = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 40),
       child: Stack(
@@ -4495,61 +5686,90 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
       ),
     );
 
-    return Row(
-      children: [
-        Expanded(child: field),
-        const SizedBox(width: AppSpacing.sm),
-        SizedBox(
-          width: 40,
-          height: 40,
-          child: PopupMenuButton<RecordingSort>(
-            key: widget.sortKey,
-            tooltip: '排序',
-            initialValue: widget.sort,
-            onSelected: widget.onSortChanged,
-            padding: EdgeInsets.zero,
-            itemBuilder: (_) => [
-              for (final option in RecordingSort.values)
-                PopupMenuItem(value: option, child: Text(_sortLabel(option))),
-            ],
-            child: const Center(
-              child: Icon(
-                Icons.sort_rounded,
-                size: 18,
-                color: AppColors.textSecondary,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final expandSortLabel =
+            showSortLabel && constraints.maxWidth >= _sortLabelMinWidth;
+        return Row(
+          children: [
+            Expanded(child: field),
+            const SizedBox(width: AppSpacing.sm),
+            SizedBox(
+              width: expandSortLabel ? null : 40,
+              height: 40,
+              child: PopupMenuButton<RecordingSort>(
+                key: widget.sortKey,
+                tooltip: expandSortLabel ? '排序' : '排序：$statusLabel',
+                initialValue: widget.sort,
+                onSelected: widget.onSortChanged,
+                padding: EdgeInsets.zero,
+                itemBuilder: (_) => [
+                  for (final option in RecordingSort.values)
+                    PopupMenuItem(value: option, child: Text(_sortLabel(option))),
+                ],
+                child: expandSortLabel
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.sm,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.sort_rounded,
+                              size: 18,
+                              color: AppColors.textSecondary,
+                            ),
+                            const SizedBox(width: AppSpacing.xs),
+                            Text(
+                              statusLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppType.secondary,
+                            ),
+                          ],
+                        ),
+                      )
+                    : const Center(
+                        child: Icon(
+                          Icons.sort_rounded,
+                          size: 18,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
               ),
             ),
-          ),
-        ),
-        if (widget.selectKey != null || widget.onToggleSelecting != null) ...[
-          const SizedBox(width: AppSpacing.xs),
-          // §8.1 explicit entry: 40 pt hit target, 12 pt secondary label.
-          // The text may grow with the text scale; the search field keeps the
-          // remaining width and stays usable down to 320 / 2.0×.
-          SizedBox(
-            height: 40,
-            child: TextButton(
-              key: widget.selectKey,
-              onPressed: widget.onToggleSelecting,
-              style: TextButton.styleFrom(
-                minimumSize: const Size(0, 40),
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                textStyle: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textSecondary,
+            if (widget.selectKey != null || widget.onToggleSelecting != null) ...[
+              const SizedBox(width: AppSpacing.xs),
+              // §8.1 explicit entry: 40 pt hit target, 12 pt secondary label.
+              // The text may grow with the text scale; the search field keeps
+              // the remaining width and stays usable down to 320 / 2.0×.
+              SizedBox(
+                height: 40,
+                child: TextButton(
+                  key: widget.selectKey,
+                  onPressed: widget.onToggleSelecting,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 40),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    textStyle: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  child: Text(
+                    widget.selecting ? '完成' : '选择',
+                    maxLines: 1,
+                    softWrap: false,
+                  ),
                 ),
               ),
-              child: Text(
-                widget.selecting ? '完成' : '选择',
-                maxLines: 1,
-                softWrap: false,
-              ),
-            ),
-          ),
-        ],
-      ],
+            ],
+          ],
+        );
+      },
     );
   }
 }
@@ -4821,4 +6041,104 @@ class _Hint extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Pull-to-refresh wrapper that omits the animated spinner when the system
+/// asks for reduced motion while keeping the same drag-to-refresh callback.
+class _RefreshArea extends StatelessWidget {
+  const _RefreshArea({
+    required this.refreshKey,
+    required this.onRefresh,
+    required this.notificationPredicate,
+    required this.child,
+  });
+
+  final Key refreshKey;
+  final Future<void> Function() onRefresh;
+  final bool Function(ScrollNotification) notificationPredicate;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return RefreshIndicator.noSpinner(
+        key: refreshKey,
+        onRefresh: onRefresh,
+        notificationPredicate: notificationPredicate,
+        child: child,
+      );
+    }
+    return RefreshIndicator(
+      key: refreshKey,
+      onRefresh: onRefresh,
+      notificationPredicate: notificationPredicate,
+      child: child,
+    );
+  }
+}
+
+/// Gives a list row its own focus node and a keyboard shortcut scope without
+/// adding a Tab stop of its own.
+class _RowKeyGuard extends StatefulWidget {
+  const _RowKeyGuard({required this.onKeyEvent, required this.builder});
+
+  final KeyEventResult Function(FocusNode rowFocusNode, KeyEvent event)
+  onKeyEvent;
+  final Widget Function(BuildContext context, FocusNode rowFocusNode) builder;
+
+  @override
+  State<_RowKeyGuard> createState() => _RowKeyGuardState();
+}
+
+class _RowKeyGuardState extends State<_RowKeyGuard> {
+  final FocusNode _rowFocusNode = FocusNode(debugLabel: 'recording-row');
+
+  @override
+  void dispose() {
+    _rowFocusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) => widget.onKeyEvent(_rowFocusNode, event),
+      child: widget.builder(context, _rowFocusNode),
+    );
+  }
+}
+
+bool _focusIsInEditable() {
+  final focusContext = FocusManager.instance.primaryFocus?.context;
+  if (focusContext == null) return false;
+  var found = focusContext.widget is EditableText;
+  if (found) return true;
+  focusContext.visitAncestorElements((element) {
+    if (element.widget is EditableText) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
+
+Widget _deviceRowSpinner({
+  required bool reduceMotion,
+  required Color color,
+  required double strokeWidth,
+  required IconData staticIcon,
+}) {
+  if (reduceMotion) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints.tightFor(width: 20, height: 20),
+      child: Center(child: Icon(staticIcon, size: 18, color: color)),
+    );
+  }
+  return SizedBox.square(
+    dimension: 20,
+    child: CircularProgressIndicator(strokeWidth: strokeWidth, color: color),
+  );
 }

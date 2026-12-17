@@ -57,6 +57,49 @@ void main() {
     await tap.dispose();
   });
 
+  test('dispose is bounded when a client never reads', () async {
+    final bound = await _startTap();
+    final tap = bound.tap;
+    // A raw client that never listens: the tap's send path piles up behind it
+    // and a plain graceful close would wait forever.
+    final stuck = await RawSocket.connect(
+      InternetAddress.loopbackIPv4,
+      bound.port,
+    );
+    addTearDown(() async {
+      try {
+        await stuck.close().timeout(const Duration(seconds: 3));
+      } catch (_) {
+        // Already gone.
+      }
+    });
+    expect(
+      await _waitFor(() => tap.clientCount == 1, const Duration(seconds: 3)),
+      isTrue,
+      reason: 'the loopback client connected',
+    );
+    // Far more than a loopback receive buffer can absorb, so the peer is
+    // genuinely wedged: its window is closed and the tap's queue cannot drain.
+    for (var i = 0; i < 16; i++) {
+      tap.write(Uint8List(1024 * 1024));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(tap.clientCount, 1, reason: 'the wedged peer is still connected');
+
+    final stopwatch = Stopwatch()..start();
+    await tap.dispose().timeout(const Duration(seconds: 2));
+    stopwatch.stop();
+
+    expect(tap.enabled, isFalse);
+    expect(tap.clientCount, 0);
+    expect(
+      stopwatch.elapsed,
+      lessThan(const Duration(seconds: 1)),
+      reason: 'a wedged peer is destroyed at the grace-period bound instead of '
+          'blocking the app shutdown',
+    );
+  });
+
   test('PcmTap keeps an nc -d client', () async {
     final bound = await _startTap();
     final tap = bound.tap;
@@ -70,6 +113,106 @@ void main() {
     print('after write: clients=${tap.clientCount}');
     expect(tap.clientCount, 1);
     nc.kill();
+    await tap.dispose();
+  });
+
+  test('a peer that half-closes its write side is dropped at EOF', () async {
+    final bound = await _startTap();
+    final tap = bound.tap;
+    final client = await Socket.connect(
+      InternetAddress.loopbackIPv4,
+      bound.port,
+    );
+    final clientSub = client.listen((_) {});
+    expect(
+      await _waitFor(() => tap.clientCount == 1, const Duration(seconds: 3)),
+      isTrue,
+      reason: 'the loopback client connected',
+    );
+
+    // FIN on the client's write side only. A tap that never reads from its
+    // clients cannot observe this: the connection stays in CLOSE_WAIT, the
+    // broadcast set keeps growing and the 1 Hz backlog watchdog never stops.
+    await client.close();
+    expect(
+      await _waitFor(() => tap.clientCount == 0, const Duration(seconds: 3)),
+      isTrue,
+      reason: 'EOF must remove the client through the single reclamation path',
+    );
+
+    // Reclamation must not break the broadcast for the next client.
+    final fresh = await Socket.connect(
+      InternetAddress.loopbackIPv4,
+      bound.port,
+    );
+    final received = BytesBuilder(copy: false);
+    final freshSub = fresh.listen(received.add);
+    expect(
+      await _waitFor(() => tap.clientCount == 1, const Duration(seconds: 3)),
+      isTrue,
+      reason: 'a fresh client must join the broadcast set',
+    );
+    tap.write(Uint8List.fromList(List<int>.filled(640, 7)));
+    expect(
+      await _waitFor(() => received.length == 640, const Duration(seconds: 3)),
+      isTrue,
+      reason: 'a new client must still receive PCM after a reclamation',
+    );
+
+    await freshSub.cancel();
+    fresh.destroy();
+    await clientSub.cancel();
+    client.destroy();
+    await tap.dispose();
+  });
+
+  test('the backlog watchdog stops when the last client leaves at EOF', () async {
+    var polls = 0;
+    final bound = await _startTap(
+      build: (port) => PcmTap(
+        port: port,
+        slowClientProbeInterval: const Duration(milliseconds: 10),
+        logSink: (_) {},
+        readPendingBytesOverride: (_) {
+          polls++;
+          return 0;
+        },
+      ),
+    );
+    final tap = bound.tap;
+    final client = await Socket.connect(
+      InternetAddress.loopbackIPv4,
+      bound.port,
+    );
+    final sub = client.listen((_) {});
+    expect(
+      await _waitFor(() => tap.clientCount == 1, const Duration(seconds: 3)),
+      isTrue,
+    );
+    // Prove the watchdog is really polling before asserting that it stops.
+    expect(
+      await _waitFor(() => polls > 3, const Duration(seconds: 3)),
+      isTrue,
+      reason: 'a connected client must arm the 1 Hz backlog watchdog',
+    );
+
+    await client.close();
+    expect(
+      await _waitFor(() => tap.clientCount == 0, const Duration(seconds: 3)),
+      isTrue,
+      reason: 'EOF must remove the last client',
+    );
+
+    final idlePolls = polls;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(
+      polls,
+      idlePolls,
+      reason: 'no clients means no polling timer (10x the injected interval)',
+    );
+
+    await sub.cancel();
+    client.destroy();
     await tap.dispose();
   });
 
@@ -175,16 +318,19 @@ Future<int> _allocatePort() async {
 /// Starts a [PcmTap] on a freshly allocated port and returns it together with
 /// the port to connect to.
 ///
+/// [build] overrides the constructor so a test can inject a probe interval,
+/// log sink or backlog reader; it runs on every allocation attempt.
+///
 /// [PcmTap.start] swallows bind failures (it only logs them), so the only way
 /// to notice that another process took the port between [_allocatePort] and
 /// the bind is the `enabled` flag. Retrying a few times closes that window
 /// without ever falling back to a fixed port.
-Future<_BoundTap> _startTap() async {
+Future<_BoundTap> _startTap({PcmTap Function(int port)? build}) async {
   Object? lastFailure;
   for (var attempt = 0; attempt < 5; attempt++) {
     final port = await _allocatePort();
     if (port == PcmTap.defaultPort) continue;
-    final tap = PcmTap(port: port);
+    final tap = build == null ? PcmTap(port: port) : build(port);
     await tap.start();
     if (tap.enabled) return _BoundTap(tap, port);
     lastFailure = 'bind failed on allocated port $port';

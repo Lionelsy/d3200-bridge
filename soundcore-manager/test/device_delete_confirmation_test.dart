@@ -1,4 +1,4 @@
-// Trusted manual deletion of device-side recordings (R3 §一).
+// Trusted manual deletion of device-side recordings.
 //
 // No device, socket or bridge is touched: a fake BleService answers the
 // inventory (`1B/0E`) and delete (`1A/10`) frames, so the same controller path
@@ -24,6 +24,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/ble/realtime_stream.dart';
 import 'package:anker_recorder/protocol/commands.dart';
 import 'package:anker_recorder/protocol/frame.dart';
@@ -161,7 +162,7 @@ void main() {
       ]),
     );
     expect(c.files.map((f) => f.fileId), [101]);
-    // P0-3: only confirmed ids leave the selection; the unconfirmed 101 stays
+    // Only confirmed ids leave the selection; the unconfirmed 101 stays
     // selected and the toolbar stays open so the user can retry it.
     expect(c.selectedFileIds, {101});
     expect(c.selecting, isTrue);
@@ -542,6 +543,7 @@ RecorderController _controller(
 }) {
   final controller = RecorderController(
     loadPersistedState: false,
+    opusSampleProbe: (_) async => OpusSampleVerdict.ok,
     ble: ble,
     deviceStartProbeTimeout: const Duration(milliseconds: 40),
     deviceDeleteAckQuietWindow: ackQuietWindow,

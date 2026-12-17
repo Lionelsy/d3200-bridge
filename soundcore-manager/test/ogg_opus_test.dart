@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:anker_recorder/audio/ogg_opus.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// S2 旁车合同（2026-11 硬化后）：
+/// 旁车合同（2026-11 硬化后）：
 ///
 /// - 复用只认“比源新 + 结构完整 + 普通源帧数匹配”；
 ///   65 B / 100 B 之类的任意字节旧旁车一律重建（本文件末尾有反转锁）。
@@ -347,7 +347,7 @@ void main() {
         return;
       }
       // The FIFO has no usable size, but the sidecar must still be
-      // structurally complete: a 100-byte filler is no longer reusable (S2).
+      // structurally complete: a 100-byte filler is no longer reusable.
       final sidecarBytes = OggOpus.muxRawFrames(_bytes(320));
       expect(_isComplete(sidecarBytes), isTrue);
       final sidecar = File('${dir.path}/rec.ogg')

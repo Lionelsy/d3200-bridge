@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// CP-58: the unused `PlaybackBar` widget was deleted instead of being ported.
+/// The unused `PlaybackBar` widget was deleted instead of being ported.
 ///
 /// The detail page and the shell's compact dock both use `InlinePlayer`; a
 /// second transport would reintroduce a divergent surface-card/shadow/10 pt

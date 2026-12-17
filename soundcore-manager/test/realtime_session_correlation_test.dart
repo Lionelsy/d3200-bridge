@@ -1,4 +1,4 @@
-// R9 — realtime session correlation.
+// Realtime session correlation.
 //
 // These defects share one root cause: frames that carry no file id (1A/0A
 // `done`, 1A/08 slices, 0x18/82 status, the device_info recording bit) are
@@ -32,13 +32,13 @@
 //    still unwraps the file key and accepts growing encrypted slices.
 //  * realtime-pause-finalize-resume-key — after the 2 s pause finalize, a
 //    resume for the same file decrypts keyed slices without a new head.
-//  * realtime-r28f-pause-before-live — a device take paused before its first
+//  * realtime-pre-live-pause — a device take paused before its first
 //    live edge (held 1A/07) must never append a same-id export; a long-pause
 //    continue opens fresh + quarantine and keeps `identityUnproven` sticky.
 //  * realtime-device-proven-long-pause — a device take that reached live and
 //    is still the device's current file appends across a long pause;
 //    `liveObserved` is the journal proof, never App ownership.
-//  * realtime-r28f-app-short-pause — an App take continued before the 2 s
+//  * realtime-app-short-pause — an App take continued before the 2 s
 //    device-key pause settle stays in the same live sink and appends.
 //
 // Everything is offline: a fake BleService or a direct packet controller plus
@@ -2386,7 +2386,7 @@ void main() {
     timeout: const Timeout(Duration(seconds: 30)),
   );
 
-  // ── 17. R28f: a device take paused before its first live edge ────────
+  // ── 17. A device take paused before its first live edge ───────────────
   test(
     'a device take paused before its first live edge quarantines a same-id '
     'export on a long-pause continue',
@@ -2513,7 +2513,7 @@ void main() {
     timeout: const Timeout(Duration(seconds: 60)),
   );
 
-  // ── 18. R28f: an App take's short device-key pause ───────────────────
+  // ── 18. An App take's short device-key pause ──────────────────────────
   test(
     'an App take appends across a device-key pause before the 2 s settle',
     () async {
@@ -2596,6 +2596,173 @@ void main() {
     },
     timeout: const Timeout(Duration(seconds: 45)),
   );
+
+  // ── 14. stale short head vs. the takeover barrier ────────────────────
+  test('a stale short head cannot clear a takeover barrier', () async {
+    final packets = StreamController<DecodedPacket>.broadcast();
+    final writes = <List<int>>[];
+    final release = Completer<void>();
+    var gateStarts = false;
+    final y = _newFileId();
+    final stream = RealtimeBleStream(
+      packets: packets.stream,
+      write: (frame) async {
+        writes.add(List<int>.from(frame));
+        if (gateStarts && _isCmd(frame, RxCmd.transportType, RxCmd.fileHeadId)) {
+          await release.future;
+        }
+      },
+      crypto: DeviceCrypto(),
+      // Long enough that the plaintext fallback cannot interfere.
+      headBoundaryTimeout: const Duration(seconds: 5),
+    );
+    addTearDown(() async {
+      if (!release.isCompleted) release.complete();
+      await stream.dispose();
+      await packets.close();
+    });
+
+    await stream.startForFile(y);
+    expect(stream.state.active, isTrue);
+    expect(stream.state.bytesReceived, 0);
+
+    // A transport status that names no file only advances the receive order;
+    // the takeover start below records that order as its head boundary.
+    packets.add(_transportStatus(0));
+    await _pump(20);
+
+    gateStarts = true;
+    final headsBefore = writes
+        .where((f) => _isCmd(f, RxCmd.transportType, RxCmd.fileHeadId))
+        .length;
+    final token = stream.beginTransportTakeover();
+    final starting = stream.startForFile(y, takeoverToken: token);
+    await _until(
+      () => writes
+              .where((f) => _isCmd(f, RxCmd.transportType, RxCmd.fileHeadId))
+              .length >
+          headsBefore,
+      reason: 'the takeover 1A07 is on the wire (gated)',
+    );
+
+    // A short head received before that write is the previous take's tail. It
+    // must not release the barrier that the new start just armed.
+    packets.add(_shortHead(y).withRxSeq(1));
+    await _pump(40);
+    if (!release.isCompleted) release.complete();
+    await starting;
+
+    packets.add(_slice(0, 0x44));
+    await _pump(80);
+    expect(
+      stream.state.bytesReceived,
+      0,
+      reason: 'a stale head cannot admit slices before the real boundary',
+    );
+    expect(
+      stream.state.integritySuspect,
+      isTrue,
+      reason: 'a takeover session is never a complete take',
+    );
+
+    // A head received after the start really is this take's boundary.
+    packets.add(_shortHead(y).withRxSeq(9));
+    await _pump(20);
+    packets.add(_slice(1, 0x55));
+    await _until(
+      () => stream.state.bytesReceived == 160,
+      reason: 'the post-start head admits the take slices',
+    );
+    await stream.stop();
+  }, timeout: const Timeout(Duration(seconds: 20)));
+
+  // ── 15. concurrent resume re-arm ─────────────────────────────────────
+  test('a concurrent resume re-arm is rejected', () async {
+    final packets = StreamController<DecodedPacket>.broadcast();
+    final writes = <List<int>>[];
+    final gate = Completer<void>();
+    var gateResumes = false;
+    final crypto = _sessionCrypto();
+    final fileId = _newFileId();
+    final fileKey = _bytes(0x77, 32);
+    final nonce = _bytes(0x88, 16);
+    final sessionNonce = _bytes(0x99, 16);
+    final stream = RealtimeBleStream(
+      packets: packets.stream,
+      write: (frame) async {
+        writes.add(List<int>.from(frame));
+        if (gateResumes &&
+            _isCmd(frame, RxCmd.transportType, RxCmd.fileHeadId)) {
+          await gate.future;
+        }
+      },
+      crypto: crypto,
+    );
+    addTearDown(() async {
+      if (!gate.isCompleted) gate.complete();
+      await stream.dispose();
+      await packets.close();
+    });
+
+    int headWrites() => writes
+        .where((f) => _isCmd(f, RxCmd.transportType, RxCmd.fileHeadId))
+        .length;
+
+    await stream.startForFile(fileId);
+    packets.add(
+      _fileHeadPacket(
+        fileId: fileId,
+        fileSize: 0,
+        crypto: crypto,
+        fileKey: fileKey,
+        nonce: nonce,
+        sessionNonce: sessionNonce,
+      ),
+    );
+    await _pump(60);
+    packets.add(
+      _encryptedSlice(0, _plainFrame(0), fileKey: fileKey, nonce: nonce),
+    );
+    await _until(
+      () => stream.state.bytesReceived == 160,
+      reason: 'the keyed session is live and resumable',
+    );
+    expect(crypto.hasFileDecryptor('$fileId'), isTrue);
+
+    gateResumes = true;
+    final headsBefore = headWrites();
+
+    // The device paused and resumes within the settle window: the controller
+    // asks for a re-arm exactly once per resume edge.
+    final first = stream.resumeCurrentFile();
+    await _until(
+      () => headWrites() > headsBefore,
+      reason: 'the first re-arm is on the wire (gated)',
+    );
+
+    // A second edge while the first write is still in flight must be refused
+    // instead of putting a second 1A/07 on the wire. The timeout only turns a
+    // hang (the old concurrent write) into a clear failure.
+    final second = await stream
+        .resumeCurrentFile()
+        .timeout(const Duration(seconds: 2), onTimeout: () => true);
+    expect(
+      second,
+      isFalse,
+      reason: 'a re-arm already in flight owns the transport',
+    );
+
+    gate.complete();
+    expect(await first, isTrue);
+    expect(
+      headWrites(),
+      headsBefore + 1,
+      reason: 'exactly one resume 1A/07 reaches the wire',
+    );
+    expect(stream.state.active, isTrue);
+    expect(stream.state.bytesReceived, 160);
+    await stream.stop();
+  }, timeout: const Timeout(Duration(seconds: 20)));
 }
 
 // ── controller helpers ───────────────────────────────────────────────────

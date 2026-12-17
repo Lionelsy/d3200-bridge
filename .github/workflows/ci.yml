@@ -1,11 +1,16 @@
 # macOS CI: no signing identity, no stored credentials, no GUI-only tests.
 #
 # What this runs (see docs/contributing/verification.md):
-#   * flutter analyze / flutter test / flutter build macos --debug in
-#     soundcore-manager (debug only; ad-hoc signing is enough to compile)
-#   * the standalone bridge compile plus the helper marker strings
+#   * the `macos` job: flutter analyze / flutter test / flutter build macos
+#     --debug in soundcore-manager (debug only; ad-hoc signing is enough to
+#     compile), a universal bridge compile (arm64 + x86_64), the helper
+#     marker strings and the bridge offline self-test
+#   * the `offline-checks` job (no Flutter, no GUI, no driver or installer
+#     build): license/identity gates, dependency-license consistency, the
+#     packaging script and CI helper self-tests, the bridge offline test
+#     runners, the driver host-side tests and shellcheck over the CI scripts
 #
-# What the default `macos` job deliberately does NOT run:
+# What the `macos` and `offline-checks` jobs deliberately do NOT run:
 #   * the native menu-bar XCTest suite in soundcore-manager/macos: it needs a
 #     GUI/WindowServer session. Without one the result is BLOCKED, never
 #     green; run it manually on a logged-in Mac. Never add a native test
@@ -87,16 +92,72 @@ jobs:
         working-directory: soundcore-manager
         run: flutter build macos --debug
 
-      - name: bridge compile + marker check
+      - name: bridge universal compile + arch/marker check
         working-directory: bridge
         run: |
           set -euo pipefail
-          swiftc -swift-version 5 -o "$RUNNER_TEMP/pcm2blackhole" \
+          swiftc -O -swift-version 5 -target arm64-apple-macos12.0 \
+            -o "$RUNNER_TEMP/pcm2blackhole-arm64" \
             main.swift AudioProcessor.swift DriftResampler.swift \
             -framework AVFoundation -framework CoreAudio
+          swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 \
+            -o "$RUNNER_TEMP/pcm2blackhole-x86_64" \
+            main.swift AudioProcessor.swift DriftResampler.swift \
+            -framework AVFoundation -framework CoreAudio
+          lipo -create \
+            "$RUNNER_TEMP/pcm2blackhole-arm64" \
+            "$RUNNER_TEMP/pcm2blackhole-x86_64" \
+            -output "$RUNNER_TEMP/pcm2blackhole"
+          codesign --force -s - "$RUNNER_TEMP/pcm2blackhole"
+          bash ../packaging/ci/check-helper-arch.sh "$RUNNER_TEMP/pcm2blackhole"
           strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- '--parent-pid' >/dev/null
           strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- 'engine restart succeeded' >/dev/null
+          strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- '--monitor-idle-sleep' >/dev/null
           echo "bridge markers present"
+
+      - name: bridge self-test
+        run: '"$RUNNER_TEMP/pcm2blackhole" --self-test'
+
+  offline-checks:
+    name: offline static checks
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: verify-license.sh
+        run: bash packaging/verify-license.sh
+
+      - name: verify-r4.sh (static mode)
+        run: bash packaging/verify-r4.sh
+
+      - name: check-deps-license.sh
+        run: bash packaging/ci/check-deps-license.sh
+
+      - name: packaging tests and CI helper self-tests
+        run: bash packaging/ci/run-packaging-tests.sh
+
+      - name: bridge offline test runners
+        run: |
+          set -euo pipefail
+          status=0
+          for t in bridge/tests/run-*.sh; do
+            echo "==> $t"
+            bash "$t" || status=1
+          done
+          exit "$status"
+
+      - name: driver host-side tests
+        run: bash blackhole-src/BlackHoleTests/run-host-tests.sh
+
+      - name: install shellcheck (if missing) and lint CI scripts
+        run: |
+          set -euo pipefail
+          command -v shellcheck >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install shellcheck
+          bash packaging/ci/run-shellcheck.sh --require
 
   publish-snapshot:
     name: publish snapshot (HEAD only)

@@ -1,4 +1,4 @@
-// R6 F: the menu-bar `busy` flag is a capability, not a raw phase mirror.
+// The menu-bar `busy` flag is a capability, not a raw phase mirror.
 //
 // The native menu must allow 开始录音 while the *background auto transfer* is
 // running (that work is interruptible), but keep every recording command
@@ -86,7 +86,7 @@ void main() {
     } catch (_) {}
   });
 
-  test('F1: menu stays usable while the background auto transfer runs', () async {
+  test('menu stays usable while the background auto transfer runs', () async {
     final fileId = _newFileId();
     ble.deviceFiles[fileId] = 3 * OfflineFileEntry.listUnitsPerFrame;
 
@@ -108,7 +108,7 @@ void main() {
     expect(snapshot.canStart, isTrue);
     expect(snapshot.toJson()['busy'], isFalse);
     expect(c.blocksRecordingControl, isFalse);
-    // B4: the display kind follows the capability flag. The background pass is
+    // The display kind follows the capability flag. The background pass is
     // not a user-visible busy operation, so it must not claim a save/download.
     expect(c.busyKind, isNull);
     expect(snapshot.stateLabel, '已连接');
@@ -125,7 +125,7 @@ void main() {
     );
   });
 
-  test('F1b: reset is refused while the background auto transfer runs', () async {
+  test('reset is refused while the background auto transfer runs', () async {
     final fileId = _newFileId();
     ble.deviceFiles[fileId] = 3 * OfflineFileEntry.listUnitsPerFrame;
 
@@ -163,7 +163,7 @@ void main() {
     expect(c.canResetDevice, isTrue);
   });
 
-  test('F2: a blocking busy phase still disables 开始录音', () {
+  test('a blocking busy phase still disables 开始录音', () {
     c.phase = AppPhase.busy;
 
     final snapshot = MenuBarSnapshot.fromController(c);
@@ -179,7 +179,7 @@ void main() {
     expect(snapshot.status, isNull);
   });
 
-  test('F3: connecting is busy and keeps the 25-key JSON frozen', () {
+  test('connecting is busy and keeps the 25-key JSON frozen', () {
     c.phase = AppPhase.connecting;
 
     final snapshot = MenuBarSnapshot.fromController(c);

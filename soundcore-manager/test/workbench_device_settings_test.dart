@@ -1,4 +1,4 @@
-// Phase 2B2: Device / Settings visual contract (B1) plus the sidebar counts
+// Device / Settings visual contract plus the sidebar counts
 // and the rail's single record entry.
 //
 // These tests pin the new flat layout at a real 720x560 window with 2.0x text,
@@ -7,6 +7,7 @@
 // group), the group order, and the navigation counters/record button. No BLE
 // link is involved.
 
+import 'package:anker_recorder/platform/audio_input_service.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
@@ -20,9 +21,12 @@ import 'package:anker_recorder/ui/widgets/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'support/settings_surface_isolation.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(installSettingsSurfaceIsolation);
+  tearDown(clearSettingsSurfaceIsolation);
 
   Future<void> pumpApp(
     WidgetTester tester,
@@ -82,6 +86,43 @@ void main() {
     }
   }
 
+  Future<void> settleSettingsControls(WidgetTester tester) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (find
+            .byKey(const ValueKey('settings-monitor-idle-sleep'))
+            .evaluate()
+            .isEmpty ||
+        find
+            .byKey(const ValueKey('settings-notify-master'))
+            .evaluate()
+            .isEmpty ||
+        find.text('正在读取服务配置…').evaluate().isNotEmpty) {
+      if (DateTime.now().isAfter(deadline)) {
+        fail('timed out waiting for settings controls');
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 2)),
+      );
+      await tester.pump();
+    }
+    await tester.pump();
+  }
+
+  Future<void> scrollSettingsToStartup(WidgetTester tester) async {
+    expect(tester.takeException(), isNull);
+    final startup = find.byKey(const ValueKey('settings-startup-group'));
+    final list = find.byType(ListView);
+    for (var i = 0; i < 100 && startup.evaluate().isEmpty; i++) {
+      await tester.drag(list, const Offset(0, -400));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    }
+    expect(startup, findsOneWidget, reason: '设置页必须能滚到「启动与窗口」分组');
+    await tester.ensureVisible(startup);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  }
+
   testWidgets('Device 720x560 at 2.0x scrolls without overflow', (
     tester,
   ) async {
@@ -131,7 +172,7 @@ void main() {
     expect(find.text('已连接'), findsOneWidget);
     expect(find.byType(SurfaceCard), findsNothing);
 
-    // B1 content column: 720 max width and 24 bottom breathing room.
+    // Visual-spec content column: 720 max width and 24 bottom breathing room.
     final page = tester.widget<AppPageScaffold>(find.byType(AppPageScaffold));
     expect(page.maxContentWidth, 720);
     expect(page.contentPadding, AppSpacing.xl);
@@ -203,7 +244,7 @@ void main() {
       size: const Size(720, 560),
       scale: 2,
     );
-    await expectNoOverflowWhileScrolling(tester);
+    await scrollSettingsToStartup(tester);
     // The appended 「启动与窗口」 group stays reachable by scrolling; its
     // controls are not allowed to become an unreachable tail of the page.
     expect(find.text('登录时自动启动').hitTestable(), findsOneWidget);
@@ -214,7 +255,7 @@ void main() {
   testWidgets('Settings 320x740 at 2.0x scrolls without overflow', (
     tester,
   ) async {
-    // The retention subtitle grew for B12; the narrowest supported window at
+    // The retention subtitle grew for the disclosure; the narrowest supported window at
     // 2.0x text must still scroll the whole page, not overflow it.
     final c = RecorderController(loadPersistedState: false);
     addTearDown(c.dispose);
@@ -225,7 +266,7 @@ void main() {
       size: const Size(320, 740),
       scale: 2,
     );
-    await expectNoOverflowWhileScrolling(tester);
+    await scrollSettingsToStartup(tester);
   });
 
   testWidgets('Settings keeps the groups and adds the audio pipeline', (
@@ -237,9 +278,12 @@ void main() {
       tester,
       const SettingsScreen(),
       c,
-      size: const Size(720, 1600),
+      // 2.0× doubles every subtitle line; the lazily built groups need enough
+      // viewport to be inspected without scrolling.
+      size: const Size(720, 8000),
       scale: 2,
     );
+    await settleSettingsControls(tester);
 
     expect(find.text('偏好设置'), findsOneWidget);
     for (final key in const [
@@ -249,12 +293,13 @@ void main() {
       'settings-asr-group',
       'settings-audio-pipeline-group',
       'settings-diagnostics-group',
+      'settings-notifications-group',
       'settings-startup-group',
     ]) {
       expect(find.byKey(ValueKey(key)), findsOneWidget);
     }
 
-    // The new group is appended, not inserted: every existing preference keeps
+    // New rows stay inside the existing groups: every existing preference keeps
     // its position and 「启动与窗口」 is last. Assert the composed order (which
     // is what the page's ListView actually builds), not just key presence.
     final list = tester.widget<ListView>(find.byType(ListView));
@@ -271,6 +316,7 @@ void main() {
         ValueKey('settings-asr-group'),
         ValueKey('settings-audio-pipeline-group'),
         ValueKey('settings-diagnostics-group'),
+        ValueKey('settings-notifications-group'),
         ValueKey('settings-startup-group'),
       ],
       reason: 'existing settings groups must keep their order',
@@ -280,11 +326,11 @@ void main() {
         for (final child in delegate.children)
           if (child is SectionLabel) child.text,
       ],
-      const ['传输', '录音声场', '录音保留', '实时转写', '音频链路', '诊断', '启动与窗口'],
+      const ['传输', '录音声场', '录音保留', '实时转写', '音频链路', '诊断', '提醒', '启动与窗口'],
       reason: 'the appended group label must follow the diagnostics label',
     );
 
-    // B12: the retention description states the existing delete scope and
+    // The retention description states the existing delete scope and
     // that Mac copies/transcripts are never touched.
     final retention = find.byKey(
       const ValueKey('settings-device-retention-group'),
@@ -319,38 +365,142 @@ void main() {
     expect(find.text('启动中'), findsOneWidget);
     expect(find.text('—'), findsNothing);
 
-    // The pipeline group is display-only: four InfoRows split by hair lines,
-    // with no switch/button/segmented control/slider/text field inside.
+    // The pipeline group keeps seven InfoRows and its hair lines, with the
+    // only interactive controls being the explicitly owned default-input
+    // action and the auto-restore guard switch.
     expect(
       find.descendant(of: pipeline, matching: find.byType(InfoRow)),
-      findsNWidgets(4),
+      findsNWidgets(7),
     );
     expect(
       find.descendant(of: pipeline, matching: find.byType(Divider)),
-      findsNWidgets(3),
+      findsNWidgets(7),
+    );
+    final interactive = find.descendant(
+      of: pipeline,
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is Switch ||
+            w is IconButton ||
+            w is ButtonStyleButton ||
+            w is SegmentedButton ||
+            w is Slider ||
+            w is Checkbox ||
+            w is Radio ||
+            w is TextField,
+      ),
     );
     expect(
-      find.descendant(
-        of: pipeline,
-        matching: find.byWidgetPredicate(
-          (w) =>
-              w is Switch ||
-              w is IconButton ||
-              w is ButtonStyleButton ||
-              w is SegmentedButton ||
-              w is Slider ||
-              w is Checkbox ||
-              w is Radio ||
-              w is TextField,
-        ),
+      interactive,
+      findsNWidgets(2),
+      reason:
+          'settings-audio-pipeline-group only exposes the default-input action '
+          'and the auto-restore guard switch',
+    );
+    final fixDefault = find.byKey(
+      const ValueKey('settings-fix-default-input'),
+    );
+    expect(
+      find.descendant(of: pipeline, matching: fixDefault),
+      findsOneWidget,
+    );
+    final autoRestore = find.byKey(
+      const ValueKey('settings-auto-restore-input'),
+    );
+    expect(
+      find.descendant(of: pipeline, matching: autoRestore),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: autoRestore, matching: interactive),
+      findsOneWidget,
+      reason: 'the second interactive control is the guard switch',
+    );
+    final interactiveWidgets = tester.widgetList(interactive).toList();
+    expect(
+      interactiveWidgets.any(
+        (w) => identical(w, tester.widget(fixDefault)),
       ),
-      findsNothing,
-      reason: 'settings-audio-pipeline-group must stay read-only',
+      isTrue,
+      reason: 'the default-input action is the only allowed button',
     );
 
     // The standalone word 「设置」 belongs to navigation only.
     expect(find.text('设置'), findsNothing);
     expect(find.byType(SurfaceCard), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('音频链路区分蓝牙设备、驱动与系统输入', (tester) async {
+    // The read-only pipeline group always renders the three facts, so
+    // the user can tell the Bluetooth device from the virtual microphone and
+    // from the current system default input.
+    final c = RecorderController(loadPersistedState: false);
+    addTearDown(c.dispose);
+    c.updateAudioInputStatus(
+      const AudioInputStatus(
+        supported: true,
+        pluginInstalled: true,
+        deviceId: 42,
+        isDefault: true,
+      ),
+    );
+    await pumpApp(
+      tester,
+      const SettingsScreen(),
+      c,
+      size: const Size(720, 2400),
+      scale: 2,
+    );
+
+    final pipeline = find.byKey(
+      const ValueKey('settings-audio-pipeline-group'),
+    );
+    for (final label in const ['蓝牙设备', '驱动', '系统输入']) {
+      expect(
+        find.descendant(of: pipeline, matching: find.text(label)),
+        findsOneWidget,
+        reason: 'audio pipeline must label the $label row',
+      );
+    }
+    // Virtual microphone + target device + system input all read
+    // `soundcore Work` when the HAL device *is* the default input.
+    expect(
+      find.descendant(of: pipeline, matching: find.text('soundcore Work')),
+      findsNWidgets(3),
+    );
+    expect(
+      find.descendant(
+        of: pipeline,
+        matching: find.text('D3200Mic.driver 已安装'),
+      ),
+      findsOneWidget,
+    );
+
+    // A different default input is identified by the AudioDeviceID comparison
+    // (`isDefault == false`), never by comparing the display name.
+    c.updateAudioInputStatus(
+      const AudioInputStatus(
+        supported: true,
+        pluginInstalled: true,
+        deviceId: 42,
+        isDefault: false,
+        defaultInputName: 'MacBook Pro 麦克风',
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.descendant(of: pipeline, matching: find.text('soundcore Work')),
+      findsNWidgets(2),
+    );
+    expect(
+      find.descendant(
+        of: pipeline,
+        matching: find.text('MacBook Pro 麦克风（不是 soundcore Work）'),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -363,7 +513,7 @@ void main() {
       tester,
       const SettingsScreen(),
       c,
-      size: const Size(720, 1600),
+      size: const Size(720, 4200),
     );
 
     final startup = find.byKey(const ValueKey('settings-startup-group'));

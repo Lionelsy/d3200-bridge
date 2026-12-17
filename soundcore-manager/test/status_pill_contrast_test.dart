@@ -1,10 +1,10 @@
-// A2: the live take pill's red text must be readable on its actual background
+// The live take pill's red text must be readable on its actual background
 // while the pill keeps the record colour identity.
 //
 // `AppColors.record` on a 14% record tint over the page is only ~3.86:1 at
 // 12 pt; the live pill therefore paints an opaque `recordFill` and borrows
 // `AppColors.danger` for the text (~5.31:1). The dot/border keep `record`, and
-// every other StatusPill call site keeps the shared tint (A2 makes no global
+// every other StatusPill call site keeps the shared tint (no global
 // AA claim).
 
 import 'dart:io';
@@ -77,7 +77,7 @@ void main() {
       expect(
         'StatusPill('.allMatches(source).length,
         2,
-        reason: '$path 的 StatusPill 调用点数量变了，请核对 A2 的对比度契约',
+        reason: '$path 的 StatusPill 调用点数量变了，请核对对比度契约',
       );
       expect(source.contains('fillColor:'), isFalse, reason: '$path 不应覆盖底');
       expect(source.contains('textColor:'), isFalse, reason: '$path 不应覆盖字色');

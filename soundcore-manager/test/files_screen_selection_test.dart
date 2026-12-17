@@ -18,6 +18,7 @@ import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
 import 'package:anker_recorder/theme/app_tokens.dart';
 import 'package:anker_recorder/ui/screens/files_screen.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -25,9 +26,15 @@ import 'package:provider/provider.dart';
 
 import 'support/fake_ble_service_base.dart';
 import 'support/wav_cleanup_fixtures.dart';
+import 'support/notification_isolation.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    installNotificationIsolation();
+  });
+  tearDown(clearNotificationIsolation);
 
   late Directory tempDir;
   late Directory settingsDir;
@@ -394,7 +401,7 @@ void main() {
       find.byKey(const ValueKey('local-hidden-selection')),
     );
     expect(localHint.height, 28);
-    // §D9: search → toolbar → hidden-selection hint; the hint follows the bar
+    // Search → toolbar → hidden-selection hint; the hint follows the bar
     // so the search field keeps its position in every selection state.
     final localToolbar = find.byKey(
       const ValueKey('recording-selection-toolbar'),
@@ -1097,7 +1104,7 @@ void main() {
     expect(c.calls.single.map((item) => item.path), [second.path, first.path]);
     expect(c.calls.single.map((item) => item.label), ['Beta Two', 'Alpha Two']);
     expect(find.byKey(const ValueKey('batch-rename-dialog')), findsNothing);
-    expect(find.text('已重命名 2 段录音'), findsOneWidget);
+    expect(find.text('已重命名 2 个录音'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('recording-selection-toolbar')),
       findsNothing,
@@ -1152,7 +1159,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('batch-rename-dialog')), findsNothing);
-    expect(find.text('已重命名 1 段，1 段失败'), findsOneWidget);
+    expect(find.text('已重命名 1 个录音，1 个失败'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('recording-selection-toolbar')),
       findsOneWidget,
@@ -1392,6 +1399,149 @@ void main() {
     expect(toggleLabel('device', '选择'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final variant in const [
+    (Size(320, 740), 1.5),
+    (Size(320, 740), 2.0),
+  ]) {
+    testWidgets(
+      'hidden selection hint wraps and grows at ${variant.$2}x without truncation',
+      (tester) async {
+        const alpha = '/tmp/1783917051_Alpha.wav';
+        const beta = '/tmp/1783917052_Beta.wav';
+        final c = RecorderController(loadPersistedState: false)
+          ..exportedPaths = [alpha, beta];
+        addTearDown(c.dispose);
+        await pumpFiles(tester, c, size: variant.$1, scale: variant.$2);
+
+        await tester.tap(selectToggle('local'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('全选'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('local-recording-search')),
+          'Alpha',
+        );
+        await tester.pump();
+
+        final hint = find.byKey(const ValueKey('local-hidden-selection'));
+        expect(hint, findsOneWidget);
+        expect(tester.getSize(hint).height, greaterThan(28));
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: hint,
+            matching: find.textContaining('其中 1 项不在当前搜索结果中'),
+          ),
+        );
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('library tab bar is 36 pt with a 4 pt indicator inset and divider', (
+    tester,
+  ) async {
+    const path = '/tmp/1783917051_Alpha.wav';
+    final c = RecorderController(loadPersistedState: false)
+      ..exportedPaths = [path];
+    addTearDown(c.dispose);
+    await pumpFiles(tester, c);
+
+    expect(tester.getSize(find.byType(TabBar)).height, AppLayout.tabBarHeight);
+    final tabBar = tester.widget<TabBar>(find.byType(TabBar));
+    expect(
+      tabBar.indicatorPadding,
+      const EdgeInsets.only(bottom: AppSpacing.xs),
+    );
+    final decorativeBorders = tester
+        .widgetList<DecoratedBox>(
+          find.ancestor(
+            of: find.byType(TabBar),
+            matching: find.byType(DecoratedBox),
+          ),
+        )
+        .map((box) => box.decoration)
+        .whereType<BoxDecoration>()
+        .map((decoration) => decoration.border)
+        .whereType<Border>()
+        .toList();
+    expect(
+      decorativeBorders.any(
+        (border) =>
+            border.bottom.color == AppColors.border &&
+            border.bottom.width == 1,
+      ),
+      isTrue,
+      reason: 'the tab bar keeps its 1 px bottom divider',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final variant in const [
+    (Size(390, 844), 1.0),
+    (Size(320, 740), 2.0),
+  ]) {
+    testWidgets(
+      'a two-digit tab selection badge expands as a pill at '
+      '${variant.$1.width.toInt()} / ${variant.$2}x',
+      (tester) async {
+        final paths = [
+          for (var i = 0; i < 12; i++)
+            '/tmp/${1783917051 + i}_会议${i + 1}.wav',
+        ];
+        final file = OfflineFileEntry(fileId: 1700000000, sizeBytes: 160);
+        final c = RecorderController(loadPersistedState: false)
+          ..connected = true
+          ..exportedPaths = paths
+          ..files = [file];
+        addTearDown(c.dispose);
+        await pumpFiles(
+          tester,
+          c,
+          size: variant.$1,
+          scale: variant.$2,
+        );
+
+        final compact = variant.$2 > 1;
+        await tester.tap(selectToggle('local'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          compact ? find.byTooltip('全选') : find.text('全选'),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(compact ? '12 项' : '已选 12 项'), findsOneWidget);
+
+        await tester.tap(find.text('设备端 (1)'));
+        await tester.pumpAndSettle();
+        final pill = find.byKey(
+          const ValueKey('tab-local-selection-indicator'),
+        );
+        expect(pill, findsOneWidget);
+        expect(
+          tester.getSize(pill).width,
+          greaterThan(AppLayout.selectionBadgeMinWidth),
+        );
+        expect(tester.getSize(pill).height, 16);
+        final badgeText = find.descendant(of: pill, matching: find.text('12'));
+        expect(badgeText, findsOneWidget);
+        final textWidget = tester.widget<Text>(badgeText);
+        expect(textWidget.maxLines, 1);
+        expect(textWidget.textScaler, TextScaler.noScaling);
+        final paragraph = tester.renderObject<RenderParagraph>(badgeText);
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics &&
+                widget.properties.label == '已选 12 项',
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }
 
 // ── lockable selection fake ──────────────────────────────────────────────

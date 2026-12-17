@@ -109,7 +109,7 @@ void main() {
       // stays covered by the pure mapping test below.
       final file = OfflineFileEntry(fileId: 1700000002, sizeBytes: 20);
       // This case only fails closed after resolving the export directory, so
-      // install an isolated root before the pull can touch disk (D13).
+      // install an isolated root before the pull can touch disk.
       final testRoot = await installAppTestRoot('anker_file_pull_');
       addTearDown(() => removeAppTestRoot(testRoot));
       final pull = BleFilePull(

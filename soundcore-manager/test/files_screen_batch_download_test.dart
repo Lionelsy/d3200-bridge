@@ -1,4 +1,4 @@
-// P3 device BLE batch download: selection-bar menu, confirmation, serial
+// Device BLE batch download: selection-bar menu, confirmation, serial
 // progress/stop and the partial-failure retry contract.
 //
 // The widget tests use a real [RecorderController] for selection/catalog
@@ -10,6 +10,7 @@ import 'dart:async';
 
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
+import 'package:anker_recorder/theme/app_tokens.dart';
 import 'package:anker_recorder/ui/screens/files_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -144,6 +145,33 @@ void main() {
     await tester.pump();
     expect(tester.widget<OutlinedButton>(wifi).onPressed, isNull);
     expect(find.byTooltip('请先连接设备'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the Wi-Fi download-all action keeps 8 pt from the search row', (
+    tester,
+  ) async {
+    final c = RecorderController(loadPersistedState: false)
+      ..connected = true
+      ..files = [OfflineFileEntry(fileId: 1700000000, sizeBytes: 160)];
+    addTearDown(c.dispose);
+    await pumpFiles(tester, c);
+    await tester.tap(find.text('设备端 (1)'));
+    await tester.pumpAndSettle();
+
+    final wifi = find.widgetWithText(OutlinedButton, '通过 Wi-Fi 下载全部');
+    // The search row is a 40 pt strip (its 34 pt min-height field is centred
+    // inside it), so measure the row itself via its trailing 40 pt sort action.
+    final searchRow = find.byKey(const ValueKey('device-recording-sort'));
+    expect(wifi, findsOneWidget);
+    expect(searchRow, findsOneWidget);
+    // Two stacked actions need their own breathing room; without it the 32 pt
+    // button sits flush against the search row.
+    expect(
+      tester.getTopLeft(searchRow).dy - tester.getBottomLeft(wifi).dy,
+      closeTo(AppSpacing.sm, 0.5),
+      reason: 'the download-all button and the search row stay 8 pt apart',
+    );
     expect(tester.takeException(), isNull);
   });
 

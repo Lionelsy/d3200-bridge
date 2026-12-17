@@ -13,6 +13,7 @@ import 'package:anker_recorder/ui/screens/settings_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'support/settings_surface_isolation.dart';
 
 /// A service that never spawns anything: these tests inject helper lines.
 BridgeService _service() => BridgeService.forTesting(logSink: (_) {});
@@ -105,6 +106,8 @@ Finder _nextStepText() =>
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(installSettingsSurfaceIsolation);
+  tearDown(clearSettingsSurfaceIsolation);
 
   group('three-axis model', () {
     test('starting proves no axis; surfaces still suppress its cause', () {
@@ -114,7 +117,7 @@ void main() {
       expect(health.tcpAxis, BridgeAxisState.unknown);
       expect(health.readbackAxis, BridgeAxisState.unknown);
       expect(health.endToEndReady, isFalse);
-      // A1-0: the public cause/action contract is non-null whenever the
+      // The public cause/action contract is non-null whenever the
       // bridge is not end-to-end ready. `needsExplanation` is the surface
       // gate and stays false for a cold start, so no page shows a warning.
       expect(health.reason, '桥接启动中');
@@ -139,7 +142,7 @@ void main() {
       expect(withDetail.label, '未就绪');
     });
 
-    test('endToEndReady requires all three axes up', () {
+    test('endToEndReady requires engine and TCP up and readback up or idle', () {
       final full = _ready(
         engine: BridgeAxisState.up,
         tcp: BridgeAxisState.up,
@@ -159,6 +162,14 @@ void main() {
       expect(partial.endToEndReady, isFalse);
       expect(partial.label, '未就绪');
       expect(partial.reason, '回读检测未就绪');
+
+      // An intentionally sleeping readback monitor is accepted end to end.
+      final idle = _fold([..._fullGreen, '[Bridge] monitor sleeping']);
+      expect(idle.endToEndReady, isTrue);
+      expect(idle.needsExplanation, isFalse);
+      expect(idle.reason, isNull);
+      expect(idle.nextStep, isNull);
+      expect(idle.label, '正常（空闲）');
     });
 
     test('axis-only differences compare unequal and notify once', () {
@@ -869,6 +880,62 @@ void main() {
       expect(health.nextStep, microphonePermissionNextStep);
     });
 
+    test('permission before TCP merges later TCP and engine evidence', () {
+      final permissionFirst = _fold([
+        _profile,
+        '[Bridge] microphone permission denied; no-hear watchdog disabled',
+      ]);
+      expect(permissionFirst.readbackCause, ReadbackCause.permission);
+      expect(permissionFirst.readbackAxis, BridgeAxisState.degraded);
+
+      final withTcp = nextBridgeHealth(permissionFirst, _connected);
+      expect(withTcp.tcpAxis, BridgeAxisState.up);
+      expect(withTcp.engineAxis, BridgeAxisState.unknown);
+      expect(withTcp.readbackAxis, BridgeAxisState.degraded);
+      expect(withTcp.readbackCause, ReadbackCause.permission);
+      expect(withTcp.detail, microphonePermissionDetail);
+      expect(withTcp.reason, microphonePermissionReason);
+      expect(withTcp.nextStep, microphonePermissionNextStep);
+      expect(withTcp.endToEndReady, isFalse);
+      expect(withTcp.label, '未就绪');
+
+      final withEngine = nextBridgeHealth(withTcp, _engineReady);
+      expect(withEngine.engineAxis, BridgeAxisState.up);
+      expect(withEngine.tcpAxis, BridgeAxisState.up);
+      expect(withEngine.readbackAxis, BridgeAxisState.degraded);
+      expect(withEngine.readbackCause, ReadbackCause.permission);
+      expect(withEngine.detail, microphonePermissionDetail);
+      expect(withEngine.reason, microphonePermissionReason);
+      expect(withEngine.nextStep, microphonePermissionNextStep);
+      expect(withEngine.endToEndReady, isFalse);
+      expect(withEngine.label, '正常（受限）');
+      expect(withEngine.needsExplanation, isTrue);
+    });
+
+    test('sleeping and monitor listening cannot clear the permission warning', () {
+      final sleeping = _fold([
+        _profile,
+        _engineReady,
+        _connected,
+        '[Bridge] microphone permission denied; no-hear watchdog disabled',
+        '[Bridge] monitor sleeping',
+      ]);
+      expect(sleeping.readbackCause, ReadbackCause.permission);
+      expect(sleeping.readbackAxis, BridgeAxisState.degraded);
+      expect(sleeping.endToEndReady, isFalse);
+      expect(sleeping.label, '正常（受限）');
+      expect(sleeping.reason, microphonePermissionReason);
+      expect(sleeping.nextStep, microphonePermissionNextStep);
+
+      final woke = nextBridgeHealth(sleeping, _monitorListening);
+      expect(woke.readbackCause, ReadbackCause.permission);
+      expect(woke.readbackAxis, BridgeAxisState.degraded);
+      expect(woke.endToEndReady, isFalse);
+      expect(woke.label, '正常（受限）');
+      expect(woke.reason, microphonePermissionReason);
+      expect(woke.nextStep, microphonePermissionNextStep);
+    });
+
     test('the app-side spawn boundary clears the permission warning', () {
       final service = _service()
         ..handleLogLineForTesting(
@@ -1007,7 +1074,7 @@ void main() {
     expect(find.text('桥接状态'), findsOneWidget);
     final row = find.byKey(const ValueKey('settings-bridge-status'));
 
-    // A1-1 negative matrix: no single-axis evidence may read as 「正常」.
+    // Negative matrix: no single-axis evidence may read as 「正常」.
     for (final lines in const <List<String>>[
       [_profile],
       [_profile, _engineReady],

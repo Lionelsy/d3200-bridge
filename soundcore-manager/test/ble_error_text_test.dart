@@ -1,4 +1,4 @@
-// B11: BLE failures must reach the user as one reason + one action.
+// BLE failures must reach the user as one reason + one action.
 //
 // These tests pin the pure mapper; the controller/device/menu-bar tests use
 // the same function, so a regression here would leak a PlatformException code

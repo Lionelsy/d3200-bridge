@@ -1,10 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-import '../platform/library_search_focus.dart';
 import '../state/recorder_controller.dart';
 import '../theme/app_theme.dart';
 import '../theme/app_tokens.dart';
+import 'home/notification_banner.dart';
+import 'home/recording_elapsed.dart';
 import 'navigation/app_bottom_nav.dart';
 import 'navigation/app_navigation_rail.dart';
 import 'navigation/app_sidebar.dart';
@@ -28,50 +29,34 @@ class _AppShellState extends State<AppShell> {
   int _index = 0;
   int _handledLiveRevision = 0;
 
+  /// Launch focus anchor. It sits before every ordered region (but is skipped
+  /// after the first Tab), so the first Tab follows the declared order — the
+  /// navigation in wide/medium windows, the content in narrow ones — rather
+  /// than the nested Navigator's library route grabbing focus first.
+  final FocusNode _focusAnchor = FocusNode(
+    debugLabel: 'shell-focus-anchor',
+    skipTraversal: true,
+  );
+
+  /// Tracks the navigation form so a breakpoint change resets keyboard focus
+  /// to the ordered launch anchor instead of restoring focus into the content
+  /// pane.
+  AppNavigationMode? _lastNavMode;
+
   /// Menu bar / external start navigation. The app has no in-app keyboard
   /// shortcuts; this only follows a start requested outside the workbench.
   int _handledExternalStartRevision = 0;
+
+  @override
+  void dispose() {
+    _focusAnchor.dispose();
+    super.dispose();
+  }
 
   /// W1-C: the shell owns the wide/medium workbench selection so it knows what
   /// the embedded detail pane is showing and never stacks a second dock/transport
   /// on top of it.
   RecordingReference? _selectedReference;
-
-  @override
-  void initState() {
-    super.initState();
-    LibrarySearchFocus.requests.addListener(_focusLibrarySearch);
-  }
-
-  @override
-  void dispose() {
-    LibrarySearchFocus.requests.removeListener(_focusLibrarySearch);
-    super.dispose();
-  }
-
-  /// `⌘F` is a workbench command: leave any pushed detail route, select Home,
-  /// then let the mounted FilesBody focus its active-tab search field.
-  void _focusLibrarySearch() {
-    if (!mounted) return;
-    final navigator = _navigator.currentState;
-    final leavingDetail = navigator != null && _routes.routes.length > 1;
-    if (leavingDetail) {
-      navigator.popUntil((route) => route.isFirst);
-    }
-    final leavingTab = _index != 0;
-    if (leavingTab) {
-      setState(() => _index = 0);
-      context.read<RecorderController>().refreshFilesOnTabEnter();
-    }
-    // A hidden IndexedStack page cannot take focus. Re-issue the command after
-    // the frame that reveals Home; the FilesBody listener then focuses the
-    // now-visible field.
-    if (leavingTab || leavingDetail) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) LibrarySearchFocus.request();
-      });
-    }
-  }
 
   void _selectReference(RecordingReference reference) {
     setState(() => _selectedReference = reference);
@@ -218,70 +203,143 @@ class _AppShellState extends State<AppShell> {
             final navMode = AppBreakpoints.navigationModeFor(
               constraints.maxWidth,
             );
-            return Scaffold(
-              body: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (navMode == AppNavigationMode.sidebar)
-                    AppSidebar(index: _index, onSelect: _selectTab),
-                  if (navMode == AppNavigationMode.rail)
-                    AppNavigationRail(index: _index, onSelect: _selectTab),
-                  Expanded(
-                    // The nested Navigator otherwise scopes the sibling
-                    // rail/sidebar out of the accessibility tree. An explicit
-                    // container keeps the navigation items reachable by
-                    // assistive technology in every breakpoint.
-                    child: Semantics(
-                      container: true,
-                      explicitChildNodes: true,
-                      child: Navigator(
-                        key: _navigator,
-                        observers: [_routes],
-                        onGenerateRoute: (_) => MaterialPageRoute<void>(
-                          settings: const RouteSettings(name: 'library'),
-                          builder: (_) => const _ShellPages(),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              // One dock: background and bottom inset are owned here, so the
-              // activity bar, compact player and bottom navigation stack as a
-              // single surface instead of three bordered containers. A non-null
-              // empty dock still removes the bottom MediaQuery padding from the
-              // nested route; detail pages own their safe area when there are
-              // no shared controls below them.
-              bottomNavigationBar:
-                  detailVisible && !showRecording && !showPlayer
-                  ? null
-                  : Material(
-                      color: AppColors.bgCard,
-                      child: SafeArea(
-                        top: false,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (activeReference != null)
-                              _ActiveRecordingBar(
-                                onOpen: () => _openRecording(activeReference),
+            if (_lastNavMode != null && _lastNavMode != navMode) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) _focusAnchor.requestFocus();
+              });
+            }
+            _lastNavMode = navMode;
+            // Explicit keyboard order: navigation first in wide/medium
+            // layouts, then the content, then the dock (active bar, compact
+            // player, bottom navigation). Narrow layouts only put the dock's
+            // navigation in the bottom slot, so content is visited before it.
+            return FocusTraversalGroup(
+              policy: OrderedTraversalPolicy(),
+              child: Scaffold(
+                body: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          // Focus anchor for the initial Tab stop (order -1);
+                          // skipped afterwards so it is not a Tab stop.
+                          FocusTraversalOrder(
+                            order: const NumericFocusOrder(-1),
+                            child: Focus(
+                              focusNode: _focusAnchor,
+                              autofocus: true,
+                              skipTraversal: true,
+                              includeSemantics: false,
+                              child: const SizedBox.shrink(),
+                            ),
+                          ),
+                          if (navMode == AppNavigationMode.sidebar)
+                            FocusTraversalOrder(
+                              order: const NumericFocusOrder(0),
+                              child: AppSidebar(
+                                index: _index,
+                                onSelect: _selectTab,
                               ),
-                            if (showPlayer)
-                              _CompactPlayer(
-                                onOpen: () => _openRecording(
-                                  RecordingReference(
-                                    fileId: c.fileIdFromPath(playing),
-                                    path: playing,
-                                  ),
+                            ),
+                          if (navMode == AppNavigationMode.rail)
+                            FocusTraversalOrder(
+                              order: const NumericFocusOrder(0),
+                              child: AppNavigationRail(
+                                index: _index,
+                                onSelect: _selectTab,
+                              ),
+                            ),
+                          Expanded(
+                            child: FocusTraversalOrder(
+                              order: const NumericFocusOrder(1),
+                              // The nested Navigator otherwise scopes the
+                              // sibling rail/sidebar out of the accessibility
+                              // tree. An explicit container keeps the
+                              // navigation items reachable by assistive
+                              // technology in every breakpoint.
+                              child: Semantics(
+                                container: true,
+                                explicitChildNodes: true,
+                                child: Navigator(
+                                  key: _navigator,
+                                  observers: [_routes],
+                                  onGenerateRoute: (_) =>
+                                      MaterialPageRoute<void>(
+                                        settings: const RouteSettings(
+                                          name: 'library',
+                                        ),
+                                        // The shell's ordered traversal owns
+                                        // the first Tab stop (navigation in
+                                        // wide/medium windows, content in narrow
+                                        // ones). The initial library route must
+                                        // not steal focus into the content
+                                        // scope before navigation can be
+                                        // reached; routes pushed later keep
+                                        // the default focus request.
+                                        requestFocus: false,
+                                        builder: (_) => const _ShellPages(),
+                                      ),
                                 ),
                               ),
-                            if (!detailVisible &&
-                                navMode == AppNavigationMode.bottom)
-                              AppBottomNav(index: _index, onSelect: _selectTab),
-                          ],
-                        ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                    const Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: NotificationBannerHost(),
+                    ),
+                  ],
+                ),
+                // One dock: background and bottom inset are owned here, so
+                // the activity bar, compact player and bottom navigation
+                // stack as a single surface instead of three bordered
+                // containers. A non-null empty dock still removes the bottom
+                // MediaQuery padding from the nested route; detail pages own
+                // their safe area when there are no shared controls below
+                // them.
+                bottomNavigationBar:
+                    detailVisible && !showRecording && !showPlayer
+                    ? null
+                    : FocusTraversalOrder(
+                        order: const NumericFocusOrder(2),
+                        child: Material(
+                          color: AppColors.bgCard,
+                          child: SafeArea(
+                            top: false,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (activeReference != null)
+                                  _ActiveRecordingBar(
+                                    onOpen: () =>
+                                        _openRecording(activeReference),
+                                  ),
+                                if (showPlayer)
+                                  _CompactPlayer(
+                                    onOpen: () => _openRecording(
+                                      RecordingReference(
+                                        fileId: c.fileIdFromPath(playing),
+                                        path: playing,
+                                      ),
+                                    ),
+                                  ),
+                                if (!detailVisible &&
+                                    navMode == AppNavigationMode.bottom)
+                                  AppBottomNav(
+                                    index: _index,
+                                    onSelect: _selectTab,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+              ),
             );
           },
         ),
@@ -407,6 +465,12 @@ class _ActiveRecordingBar extends StatelessWidget {
 
     final label = TextButton.icon(
       onPressed: onOpen,
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: AppSpacing.xs,
+        ),
+      ),
       icon: Icon(
         Icons.mic_rounded,
         color: state == RecordingTakeState.live
@@ -415,11 +479,7 @@ class _ActiveRecordingBar extends StatelessWidget {
       ),
       label: Align(
         alignment: Alignment.centerLeft,
-        child: Text(
-          activeRecordingBarLabel(state),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
+        child: RecordingBarLabel(controller: c, state: state),
       ),
     );
 
@@ -450,8 +510,13 @@ class _ActiveRecordingBar extends StatelessWidget {
           key: const ValueKey('active-recording-bar-stop'),
           tooltip: '结束录音',
           // Ending a take is a recording action, not a destructive delete;
-          // keep the record red while `danger` stays on delete/error.
-          color: AppColors.record,
+          // keep the record red while `danger` stays on delete/error. The
+          // disabled state falls back to the muted foreground so an
+          // unavailable stop does not still look active.
+          style: IconButton.styleFrom(
+            foregroundColor: AppColors.record,
+            disabledForegroundColor: AppColors.textMuted,
+          ),
           onPressed: c.canStopRecording ? c.stopRecord : null,
           icon: const Icon(Icons.stop_rounded),
         ),
@@ -459,7 +524,10 @@ class _ActiveRecordingBar extends StatelessWidget {
 
     return Container(
       key: const ValueKey('active-recording-bar'),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppLayout.activeRecordingBarVerticalPadding,
+      ),
       child: LayoutBuilder(
         builder: (context, constraints) {
           // Large text or a narrow window: give the label the full width and
@@ -488,8 +556,8 @@ class _ActiveRecordingBar extends StatelessWidget {
                   child: Wrap(
                     alignment: WrapAlignment.end,
                     crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 8,
-                    runSpacing: 4,
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.xs,
                     children: actions,
                   ),
                 ),
@@ -518,17 +586,20 @@ class _CompactPlayer extends StatelessWidget {
     return Row(
       key: const ValueKey('compact-player'),
       children: [
-        const SizedBox(width: 12),
+        const SizedBox(width: AppSpacing.md),
         Expanded(
           child: InkWell(
             onTap: onOpen,
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w600),
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
+              child: Tooltip(
+                message: title,
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
               ),
             ),
           ),

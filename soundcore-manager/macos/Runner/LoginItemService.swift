@@ -78,18 +78,25 @@ enum LoginItemStateMapper {
 }
 
 /// Error codes from `SMErrors.h`. They are stable and available on macOS 12,
-/// unlike `SMAppServiceErrorDomain` (macOS 15+), so map by code only.
+/// unlike the `SMAppServiceErrorDomain` constant (macOS 15+), so the domain is
+/// compared as a string and the codes are mapped only inside it.
 enum LoginItemErrorMapper {
   static let invalidSignature = 3
   static let jobNotFound = 6
   static let launchDeniedByUser = 11
   static let alreadyRegistered = 12
 
+  /// The only domain whose numeric codes are meaningful here. An unrelated
+  /// framework using code 3 or 11 must fall through to the generic error
+  /// instead of being reported as a signature failure or a user denial.
+  static let serviceManagementDomain = "SMAppServiceErrorDomain"
+
   /// Already registered / nothing to remove: the request is idempotent and
   /// the caller must re-read status instead of reporting a failure.
   static func isIdempotent(_ error: Error) -> Bool {
-    let code = (error as NSError).code
-    return code == alreadyRegistered || code == jobNotFound
+    let nsError = error as NSError
+    guard nsError.domain == serviceManagementDomain else { return false }
+    return nsError.code == alreadyRegistered || nsError.code == jobNotFound
   }
 
   static func state(for error: Error) -> LoginItemState {
@@ -98,6 +105,9 @@ enum LoginItemErrorMapper {
       return LoginItemState(status: .unsupported, detail: reason)
     }
     let nsError = error as NSError
+    guard nsError.domain == serviceManagementDomain else {
+      return genericState(for: nsError)
+    }
     switch nsError.code {
     case invalidSignature:
       return LoginItemState(
@@ -110,12 +120,16 @@ enum LoginItemErrorMapper {
         detail: LoginItemMessage.requiresApproval
       )
     default:
-      return LoginItemState(
-        status: .error,
-        detail: "登录项操作失败：\(nsError.localizedDescription)"
-          + "（\(nsError.domain) \(nsError.code)）"
-      )
+      return genericState(for: nsError)
     }
+  }
+
+  private static func genericState(for nsError: NSError) -> LoginItemState {
+    LoginItemState(
+      status: .error,
+      detail: "登录项操作失败：\(nsError.localizedDescription)"
+        + "（\(nsError.domain) \(nsError.code)）"
+    )
   }
 }
 
@@ -157,6 +171,15 @@ enum LoginItemOperationError: LocalizedError {
 /// register a path that is later deleted (and an ad-hoc signature may be
 /// rejected outright), so it reports an honest unsupported state instead.
 final class SystemLoginItemService: LoginItemServicing {
+  /// Injected deep-link opener. `nil` (production) asks ServiceManagement;
+  /// RunnerTests inject it so opening the pane can be observed without
+  /// launching System Settings.
+  private let openSettingsHandler: (() -> Bool)?
+
+  init(openSettingsHandler: (() -> Bool)? = nil) {
+    self.openSettingsHandler = openSettingsHandler
+  }
+
   var availability: LoginItemAvailability {
     guard #available(macOS 13.0, *) else {
       return .unsupported(LoginItemMessage.macos12)
@@ -206,8 +229,14 @@ final class SystemLoginItemService: LoginItemServicing {
     try SMAppService.mainApp.unregister()
   }
 
+  /// Opening the login-items pane is a help action, not a state change: it
+  /// stays available while the app cannot register itself (outside
+  /// /Applications, not registered yet, or waiting for approval), otherwise
+  /// the user is told to fix it manually with no way to get there.
   func openSystemSettings() -> Bool {
-    guard availability == .available else { return false }
+    if let openSettingsHandler {
+      return openSettingsHandler()
+    }
     guard #available(macOS 13.0, *) else { return false }
     SMAppService.openSystemSettingsLoginItems()
     return true

@@ -18,14 +18,14 @@
 // 回归（早先的晚到页用例）：status0 晚到页、请求入队后才绑定、live 后请求页
 // 命名背景文件，都不得 kick；`run.pages` 仍可合并但不进入 fresh inventory。
 //
-// P1 验收（⑧⑨⑩）：App take A live → stop → 干净 status0 + 1A0A done（App
+// 验收（⑧⑨⑩）：App take A live → stop → 干净 status0 + 1A0A done（App
 // take 终结）→ 设备按键 status1（无 fileId）→ 旧 1A/0E 单页 trailer=A。
 // A 的 RTC 只比新 take 早约 2 s，仍在 5 s 设备时钟容差内，所以旧页必须由
 // pre-start 账本拒绝，而不是 RTC 门；arm 只有 `_requestLiveStart` 会消费，
 // 随后正确 autoRealtime 页能 kick 就是 arm 仍在的行为证明。⑧ 覆盖 ①/②，
 // ⑨ 覆盖 ③（单页命名新文件仍能自救），⑩ 覆盖 ④（B live 后旧页不 supersede）。
 //
-// W15-B（⑪⑫⑬）：
+// 补充（⑪⑫⑬）：
 //   ⑪ App take A live → App stop 但 status0 丢失 → 设备 `0x18/82 01`（无
 //      fileId）在 2 s fallback 前 adopt 新 take B；A 的旧 live sink 仍 active。
 //      B 自己的 autoRealtime 页命名 A 时不得 kick、不得把 A 的 canonical
@@ -70,6 +70,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/protocol/commands.dart';
 import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/protocol/models.dart';
@@ -570,7 +571,7 @@ void main() {
 
   test('⑦ 回归：设备 take 已 live：请求的清单页命名背景旧文件也不得 kick', () async {
     // `_isBackgroundTakeFile` 原本只保护 `_appTake`；设备 take 没有
-    // `_AppTake`，所以 R2 要求把“已 live 时只允许 kick 当前绑定文件”的
+    // `_AppTake`，所以要求把“已 live 时只允许 kick 当前绑定文件”的
     // 保护推广到 device take。这里用一张 live 之后发起、trailer 命名背景
     // 文件的 refresh 页验证：page-fit 与 kick 门都必须拒绝它。
     final idB = _deviceFileIdSecondsAgo(30);
@@ -643,9 +644,9 @@ void main() {
     );
   });
 
-  // ── P1 ①/②：App take A 干净停止后，旧单页不 kick、arm 保留 ───────────
+  // ── ①/②：App take A 干净停止后，旧单页不 kick、arm 保留 ───────────
 
-  test('⑧ P1 ①/②：App take A 停止后，设备按键冷启动的旧单页 trailer=A'
+  test('⑧ ①/②：App take A 停止后，设备按键冷启动的旧单页 trailer=A'
       '（RTC 仅早约 2 s）不 requestLiveStart、arm 保留；正确 autoRealtime '
       '页仍 kick 且 realtimeFlag=1', () async {
     final ble = _LatePageBle()..holdListReplies = true;
@@ -747,9 +748,9 @@ void main() {
     expect(File(_testRoot.exportPath(idNew)).lengthSync(), _frameBytes);
   });
 
-  // ── P1 ③：同一 App-stop 冷启动链路，单页命名新文件仍能自救 ───────────
+  // ── ③：同一 App-stop 冷启动链路，单页命名新文件仍能自救 ───────────
 
-  test('⑨ P1 ③：App take A 停止后的冷启动链路，无请求单页命名当前新文件'
+  test('⑨ ③：App take A 停止后的冷启动链路，无请求单页命名当前新文件'
       '仍能自救开流', () async {
     final ble = _LatePageBle()..holdListReplies = true;
     final store = await _identityStore();
@@ -790,9 +791,9 @@ void main() {
     expect(File(_testRoot.exportPath(idNew)).lengthSync(), _frameBytes);
   });
 
-  // ── P1 ④：设备 take B 已 live 后，旧单页 trailer=A 不得 supersede ────
+  // ── ④：设备 take B 已 live 后，旧单页 trailer=A 不得 supersede ────
 
-  test('⑩ P1 ④：设备 take B 已 live 后，旧单页 trailer=A 不得 supersede', () async {
+  test('⑩ ④：设备 take B 已 live 后，旧单页 trailer=A 不得 supersede', () async {
     final ble = _LatePageBle()..holdListReplies = true;
     final store = await _identityStore();
     final c = _controller(ble, store: store);
@@ -860,9 +861,9 @@ void main() {
     );
   });
 
-  // ── W15-B ①/②：status0 丢失后 adopt B，旧 sink 仍 active ─────────────
+  // ── ①/②：status0 丢失后 adopt B，旧 sink 仍 active ─────────────
 
-  test('⑪ W15-B ①/②：App take A 的 status0 丢失、设备 status1 adopt B 后，'
+  test('⑪ ①/②：App take A 的 status0 丢失、设备 status1 adopt B 后，'
       '命名 A 的 autoRealtime 页不 kick、不 quarantine 旧导出、不消费 arm；'
       '随后正确新文件页仍 kick', () async {
     final ble = _LatePageBle()..holdListReplies = true;
@@ -997,9 +998,9 @@ void main() {
     expect(afterB.liveObserved, isTrue);
   });
 
-  // ── W15-B ③：App-start 清单里的旧 X 跨 finalize 仍是 pre-start ───────
+  // ── ③：App-start 清单里的旧 X 跨 finalize 仍是 pre-start ───────
 
-  test('⑫ W15-B ③：App start 清单含旧 X → A 短录音 finalize → 设备 status1 '
+  test('⑫ ③：App start 清单含旧 X → A 短录音 finalize → 设备 status1 '
       '冷启动；X 的 stale 页（RTC 5 s 内）被 preStart 拒绝，新文件页仍能 kick',
       () async {
     // X 取墙钟前的最近空闲秒，A 取 X 之后一个空闲秒（可能略超前于 Mac
@@ -1117,9 +1118,9 @@ void main() {
     expect(stoppedRow.phase, TakePhase.finalized);
   });
 
-  // ── W15-B ④：同一秒/fileId 的新 take 仍能 1A06 自救 ─────────────────
+  // ── ④：同一秒/fileId 的新 take 仍能 1A06 自救 ─────────────────
 
-  test('⑬ W15-B ④：A 停止后设备 1A06 复用同一 fileId：单页被 preStart 拒，'
+  test('⑬ ④：A 停止后设备 1A06 复用同一 fileId：单页被 preStart 拒，'
       '但 1A06 仍能自救开流且按新 take fresh quarantine 旧导出', () async {
     final ids = _preStartIdPairNearNow();
     final ble = _LatePageBle()..holdListReplies = true;
@@ -1729,6 +1730,7 @@ void main() {
 RecorderController _controller(_LatePageBle ble, {TakeIdentityStore? store}) {
   final controller = RecorderController(
     loadPersistedState: false,
+    opusSampleProbe: (_) async => OpusSampleVerdict.ok,
     ble: ble,
     takeIdentityStore: store,
     deviceStartProbeTimeout: const Duration(milliseconds: 40),
@@ -1766,7 +1768,7 @@ Future<void> _feed(
 
 Future<void> _quiet(Duration duration) => Future<void>.delayed(duration);
 
-/// P1 前置：App take A live → App stop → 干净 status0 + 1A0A done（App
+/// 前置：App take A live → App stop → 干净 status0 + 1A0A done（App
 /// take 终结）→ 设备按键 status1（无 fileId）→ 它的空 autoRealtime 页落地。
 ///
 /// [idA] 优先取“现在 - 2 s”：设备新 take 在 status1 时开始，A 仍在
@@ -2327,7 +2329,7 @@ int _deviceFileIdSecondsAgo(int seconds) =>
 /// 取一个接近“现在 - 2 s”的设备 fileId，并避开本测试文件早先写出的导出
 /// 文件（共享的 `_testRoot` 会让同一秒被前一个用例的 `.opus` 占用）。
 ///
-/// `_deviceFileIdNearNow` 的单调计数器到 P1 用例时已把 id 推到更远的未来；
+/// `_deviceFileIdNearNow` 的单调计数器到这些用例时已把 id 推到更远的未来；
 /// 这里优先用墙钟附近的空闲秒：先试 `now - 2`，被占用就向前挪（最多 2 s），
 /// 再向后找。只要结果仍在 5 s 设备时钟容差内，RTC 门就会接受它——测试要
 /// 验证的是 pre-start 账本，而不是 RTC 门。

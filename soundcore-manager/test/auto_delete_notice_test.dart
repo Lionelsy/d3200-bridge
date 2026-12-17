@@ -1,4 +1,4 @@
-// B12: one-time disclosure for the already-shipped 「用完删除设备录音」 setting.
+// One-time disclosure for the already-shipped 「用完删除设备录音」 setting.
 //
 // The banner is UI-only: it must appear once while the setting is on and has
 // not been dismissed, stay hidden otherwise, and never become an input to the

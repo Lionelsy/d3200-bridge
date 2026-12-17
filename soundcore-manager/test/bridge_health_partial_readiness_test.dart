@@ -1,4 +1,4 @@
-// A1-13 red-phase regression: a single helper stderr line — most importantly
+// Red-phase regression: a single helper stderr line — most importantly
 // `[Bridge] audio profile=` — must never project as 「正常」. The earlier
 // ready-only model treated any `ready` projection as green, so profile-only and
 // engine+readback-without-TCP both read 「正常」.
@@ -10,7 +10,7 @@
 // matrix lives in test/bridge_health_test.dart and needs BridgeAxisState /
 // endToEndReady, which the earlier model cannot compile.
 //
-// R1–R4 are the red cases (fail on the earlier model), G1–G2 are guards that
+// The first four cases are the red cases (fail on the earlier model); the last two
 // must stay green on both implementations.
 
 import 'package:anker_recorder/platform/bridge_health.dart';
@@ -34,8 +34,8 @@ BridgeHealth _fold(List<String> lines) {
 }
 
 void main() {
-  group('A1-13 partial readiness (old-API red proof)', () {
-    test('R1: profile= alone must not read 正常', () {
+  group('partial readiness (old-API red proof)', () {
+    test('profile= alone must not read 正常', () {
       final health = _fold([_profile]);
       expect(health.isReady, isTrue);
       expect(
@@ -47,7 +47,7 @@ void main() {
       );
     });
 
-    test('R2: engine + monitor without TCP must not read 正常', () {
+    test('engine + monitor without TCP must not read 正常', () {
       final health = _fold([_profile, _engineReady, _monitorListening]);
       expect(health.isReady, isTrue);
       expect(
@@ -59,7 +59,7 @@ void main() {
       );
     });
 
-    test('R3: the connected line is parsed and proves ready', () {
+    test('the connected line is parsed and proves ready', () {
       final health = bridgeHealthFromLogLine(_connected);
       expect(
         health,
@@ -69,7 +69,7 @@ void main() {
       expect(health!.isReady, isTrue);
     });
 
-    test('R4: the output-silent watchdog line is parsed and proves ready', () {
+    test('the output-silent watchdog line is parsed and proves ready', () {
       final health = bridgeHealthFromLogLine(_watchdogOutputSilent);
       expect(
         health,
@@ -80,7 +80,7 @@ void main() {
       expect(health.isFailed, isFalse);
     });
 
-    test('G1: all four proof lines read 正常', () {
+    test('all four proof lines read 正常', () {
       final health = _fold([
         _profile,
         _engineReady,
@@ -92,7 +92,7 @@ void main() {
       expect(health.label, '正常');
     });
 
-    test('G2: a driver failure keeps its cause across the generic exit', () {
+    test('a driver failure keeps its cause across the generic exit', () {
       final health = _fold([
         'device not found: soundcore Work',
         '[Bridge] helper exited (code 1) after 0s',

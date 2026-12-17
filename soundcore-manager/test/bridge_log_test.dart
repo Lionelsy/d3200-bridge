@@ -44,4 +44,43 @@ void main() {
       expect(const ['second', 'third', 'fourth'], contains(line));
     }
   });
+
+  test('a window without a newline expands backwards to find a boundary', () async {
+    await log.writeAsString('HEAD\n${'x' * 50}\n${'y' * 20}');
+    final tail = await readBridgeLogTail(log, lines: 50, maxBytes: 16);
+    expect(tail, 'y' * 20);
+    expect(tail, isNotEmpty);
+    expect(tail, isNot(contains('x')));
+  });
+
+  test('a window without a newline at the scan cap returns its text', () async {
+    await log.writeAsString('x' * 1000);
+    final tail = await readBridgeLogTail(log, lines: 50, maxBytes: 16);
+    expect(tail, isNotEmpty);
+    expect(tail, 'x' * 64, reason: 'the scan is capped at four times maxBytes');
+  });
+
+  test('a single line shorter than maxBytes is returned whole', () async {
+    await log.writeAsString('single line without newline');
+    expect(
+      await readBridgeLogTail(log, maxBytes: 64),
+      'single line without newline',
+    );
+  });
+
+  test('the default 64 KB tail window is non-empty for one long line', () async {
+    final content = 'z' * (64 * 1024 + 100);
+    await log.writeAsString(content);
+    final tail = await readBridgeLogTail(log);
+    expect(tail, isNotEmpty);
+    expect(tail, content);
+  });
+
+  test('non-positive lines or maxBytes return an empty tail', () async {
+    await log.writeAsString('line 1\nline 2\n');
+    expect(await readBridgeLogTail(log, lines: 0), isEmpty);
+    expect(await readBridgeLogTail(log, lines: -1), isEmpty);
+    expect(await readBridgeLogTail(log, maxBytes: 0), isEmpty);
+    expect(await readBridgeLogTail(log, maxBytes: -10), isEmpty);
+  });
 }

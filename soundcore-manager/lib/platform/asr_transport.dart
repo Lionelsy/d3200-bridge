@@ -6,21 +6,174 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
+/// Whether an ASR API key can be placed verbatim in an HTTP header value.
+///
+/// Header values must be visible ASCII without spaces or control characters;
+/// anything else makes `dart:io` throw a [FormatException] whose text embeds
+/// the key. Callers validate before constructing a request so that raw header
+/// exception text never reaches logs, health details or the UI.
+bool isAsrKeyHeaderSafe(String apiKey) {
+  if (apiKey.isEmpty) return false;
+  for (final unit in apiKey.codeUnits) {
+    if (unit < 0x21 || unit > 0x7E) return false;
+  }
+  return true;
+}
+
+/// User-facing rejection for an API key entered or submitted in a form.
+const String asrInvalidKeyMessage =
+    'API Key 格式无效：不能包含空格、换行或非 ASCII 字符，请重新输入';
+
+/// User-facing rejection for an invalid API key already present in storage.
+const String asrInvalidStoredKeyMessage =
+    '已保存的 API Key 格式无效：包含不可用于请求头的字符，请重新输入 API Key';
+
+final RegExp _asrHeaderBlockPattern = RegExp(
+  r'(?:FormatException:[ \t]*)?Invalid HTTP header field value:(?!\s*<redacted>)[^\r\n]*(?:\r?\n(?!\d{4}-\d{2}-\d{2}T)[^\r\n]*){0,8}?\r?\n[ \t]*\^[ \t]*(?=\r?\n|$)',
+);
+final RegExp _asrHeaderLinePattern = RegExp(
+  r'(?:FormatException:[ \t]*)?Invalid HTTP header field value:(?!\s*<redacted>)[^\r\n]*',
+);
+final RegExp _asrAuthorizationPattern = RegExp(
+  r'authorization[ \t]*:[ \t]*[^\r\n]*',
+  caseSensitive: false,
+);
+final RegExp _asrBearerPattern = RegExp(
+  r'\bbearer\b[ \t]*(?:"[^"\r\n]*"|[^\r\n]*)?',
+  caseSensitive: false,
+);
+final RegExp _asrSkPrefixPattern = RegExp(
+  r'''(?<![A-Za-z0-9])sk-[^\s"'\\\r\n<>]*''',
+  caseSensitive: false,
+);
+final RegExp _asrFormatExceptionWord = RegExp(
+  r'FormatException',
+  caseSensitive: false,
+);
+final RegExp _asrInvalidHeaderPhrase = RegExp(
+  r'Invalid HTTP header field value',
+  caseSensitive: false,
+);
+final RegExp _asrAuthorizationWord = RegExp(
+  r'\bauthorization\b',
+  caseSensitive: false,
+);
+final RegExp _asrBearerWord = RegExp(r'\bbearer\b', caseSensitive: false);
+
+/// Removes API keys, bearer headers and raw header-validation exception text
+/// from a message destined for logs, health details, diagnostics or the UI.
+///
+/// Ordinary error text is preserved so existing user-facing diagnostics keep
+/// their information. When [secret] is available its exact value (and, for
+/// keys containing line breaks, each non-trivial line) is also replaced.
+String redactAsrSecretText(String text, {String? secret}) {
+  var result = text;
+  if (result.isEmpty) return result;
+
+  result = result.replaceAllMapped(_asrHeaderBlockPattern, (_) => '<redacted>');
+  result = result.replaceAllMapped(_asrHeaderLinePattern, (_) => '<redacted>');
+
+  final rawSecret = secret?.trim() ?? '';
+  if (rawSecret.isNotEmpty) {
+    final candidates = <String>{rawSecret};
+    try {
+      final encoded = jsonEncode(rawSecret);
+      if (encoded.length >= 2) {
+        candidates.add(encoded.substring(1, encoded.length - 1));
+      }
+    } catch (_) {}
+    for (final line in rawSecret.split(RegExp(r'[\r\n]+'))) {
+      final trimmed = line.trim();
+      if (trimmed.length >= 4) {
+        candidates.add(trimmed);
+        try {
+          final encoded = jsonEncode(trimmed);
+          if (encoded.length >= 2) {
+            candidates.add(encoded.substring(1, encoded.length - 1));
+          }
+        } catch (_) {}
+      }
+    }
+    final sorted = candidates.where((value) => value.isNotEmpty).toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    for (final candidate in sorted) {
+      result = result.replaceAll(candidate, '<redacted>');
+    }
+  }
+
+  result = result.replaceAllMapped(_asrAuthorizationPattern, (_) => '<redacted>');
+  result = result.replaceAllMapped(_asrBearerPattern, (_) => '<redacted>');
+  result = result.replaceAllMapped(_asrSkPrefixPattern, (_) => '<redacted>');
+  result = result.replaceAll(_asrInvalidHeaderPhrase, '<redacted>');
+  result = result.replaceAll(_asrFormatExceptionWord, '<redacted>');
+  result = result.replaceAll(_asrAuthorizationWord, '<redacted>');
+  result = result.replaceAll(_asrBearerWord, '<redacted>');
+  return result;
+}
+
 /// Classified transport failure. The service maps these onto health and error
 /// events; nothing in here ever blocks the recording path.
 enum AsrTransportFailure { network, timeout, http, auth }
 
 class AsrTransportException implements Exception {
-  const AsrTransportException(this.kind, this.message, {this.statusCode});
+  const AsrTransportException(
+    this.kind,
+    this.message, {
+    this.statusCode,
+    this.retryAfter,
+    this.permanent = false,
+  });
 
   final AsrTransportFailure kind;
   final String message;
   final int? statusCode;
 
+  /// Server-provided delay from a `Retry-After` header, when present.
+  final Duration? retryAfter;
+
+  /// Permanent failures (TLS handshake, closed client) are never retried.
+  final bool permanent;
+
   bool get isAuth => kind == AsrTransportFailure.auth;
+
+  bool get isRetryable {
+    switch (kind) {
+      case AsrTransportFailure.auth:
+        return false;
+      case AsrTransportFailure.http:
+        final code = statusCode;
+        if (code == null) return false;
+        return code == 408 || code == 429 || code >= 500;
+      case AsrTransportFailure.network:
+        return !permanent;
+      case AsrTransportFailure.timeout:
+        return true;
+    }
+  }
 
   @override
   String toString() => 'AsrTransportException($kind, $statusCode): $message';
+}
+
+/// Cooperative cancellation token for one in-flight request.
+class AsrRequestAbort {
+  final Completer<void> _completer = Completer<void>();
+
+  bool get isAborted => _completer.isCompleted;
+
+  Future<void> get whenAborted => _completer.future;
+
+  void abort() {
+    if (!_completer.isCompleted) _completer.complete();
+  }
+}
+
+/// Thrown when an in-flight request was cancelled through [AsrRequestAbort].
+class AsrRequestCancelledException implements Exception {
+  const AsrRequestCancelledException();
+
+  @override
+  String toString() => 'AsrRequestCancelledException';
 }
 
 /// One HTTP response. Non-2xx statuses are returned rather than thrown so the
@@ -59,30 +212,54 @@ class AsrHttpResult {
 /// `Authorization: Bearer` and an explicit `Content-Length` on bodies; the key
 /// is never placed in a URL query string.
 class AsrHttpClient {
-  AsrHttpClient({HttpClient? client, this.maxResponseBytes = 8 * 1024 * 1024})
-    : _client =
-          client ??
-          (HttpClient()..connectionTimeout = const Duration(seconds: 10));
+  AsrHttpClient({
+    HttpClient? client,
+    this.maxResponseBytes = 8 * 1024 * 1024,
+    this.defaultInactivityTimeout = const Duration(seconds: 10),
+  }) : _client =
+           client ??
+           (HttpClient()..connectionTimeout = const Duration(seconds: 10));
 
   final HttpClient _client;
   final int maxResponseBytes;
+  final Duration defaultInactivityTimeout;
   bool _closed = false;
+
+  static const String _timeoutOpen = 'ASR 服务连接超时';
+  static const String _timeoutRequest = 'ASR 批量请求超时';
+  static const String _timeoutResponse = 'ASR 服务响应超时';
+  static const String _timeoutBody = 'ASR 服务响应读取超时';
 
   Future<AsrHttpResult> get(
     Uri uri, {
     String? bearer,
     Duration timeout = const Duration(seconds: 15),
   }) async {
-    final request = await _open('GET', uri, bearer: bearer, timeout: timeout);
-    final response = await _closeRequest(request, timeout);
-    final body = await _readBody(response, timeout);
+    final stopwatch = Stopwatch()..start();
+    final request = await _open(
+      'GET',
+      uri,
+      bearer: bearer,
+      timeout: _remaining(stopwatch, timeout),
+    );
+    final response = await _closeRequest(
+      request,
+      _remaining(stopwatch, timeout),
+    );
+    final body = await _readBody(
+      response,
+      stopwatch,
+      timeout,
+      inactivityTimeout: defaultInactivityTimeout,
+    );
     return AsrHttpResult(statusCode: response.statusCode, body: body);
   }
 
   /// POSTs one 16 kHz mono WAV chunk as multipart/form-data.
   ///
   /// Returns the recognized text. A 401/403 is surfaced as
-  /// [AsrTransportFailure.auth] so the caller never retries it.
+  /// [AsrTransportFailure.auth] so the caller never retries it. Every upload
+  /// attempt shares one deadline across open, write, flush, close and body.
   Future<String> transcribeWav(
     Uri uri, {
     required List<int> wavBytes,
@@ -90,7 +267,11 @@ class AsrHttpClient {
     required String model,
     required String language,
     Duration timeout = const Duration(seconds: 15),
+    Duration? inactivityTimeout,
+    AsrRequestAbort? abort,
   }) async {
+    _throwIfAborted(abort);
+    final stopwatch = Stopwatch()..start();
     final boundary =
         '----anker-asr-${DateTime.now().microsecondsSinceEpoch}-'
         '${Random().nextInt(1 << 32).toRadixString(16)}';
@@ -99,61 +280,68 @@ class AsrHttpClient {
       if (model.trim().isNotEmpty) 'model': _sanitizeField(model),
       if (language.trim().isNotEmpty) 'language': _sanitizeField(language),
     };
-    final body = _buildMultipart(boundary, wavBytes, fields);
-
-    final request = await _open(
-      'POST',
-      uri,
-      bearer: bearer,
-      timeout: timeout,
-      contentType: 'multipart/form-data; boundary=$boundary',
+    final contentLength = _multipartContentLength(
+      boundary,
+      wavBytes.length,
+      fields,
     );
-    request.contentLength = body.length;
+    HttpClientRequest? request;
     try {
-      request.add(body);
-      await request.flush().timeout(timeout);
-    } on TimeoutException {
-      request.abort();
-      throw const AsrTransportException(
-        AsrTransportFailure.timeout,
-        'ASR 批量请求超时',
+      request = await _open(
+        'POST',
+        uri,
+        bearer: bearer,
+        timeout: _remaining(stopwatch, timeout),
+        contentType: 'multipart/form-data; boundary=$boundary',
+        abort: abort,
       );
-    } on SocketException catch (error) {
-      request.abort();
-      throw AsrTransportException(
-        AsrTransportFailure.network,
-        'ASR 批量请求失败：${error.message}',
+      request.contentLength = contentLength;
+      _throwIfAborted(abort);
+      _writeMultipart(request, boundary, wavBytes, fields);
+      await _flushRequest(request, _remaining(stopwatch, timeout), abort: abort);
+      final response = await _closeRequest(
+        request,
+        _remaining(stopwatch, timeout),
+        abort: abort,
       );
-    } on IOException catch (error) {
-      request.abort();
-      throw AsrTransportException(
-        AsrTransportFailure.network,
-        'ASR 批量请求失败：$error',
+      request = null;
+      final status = response.statusCode;
+      if (status < 200 || status >= 300) {
+        final retryAfter = _retryAfterOf(response.headers);
+        await _discardResponse(response);
+        final kind = status == 401 || status == 403
+            ? AsrTransportFailure.auth
+            : AsrTransportFailure.http;
+        throw AsrTransportException(
+          kind,
+          'ASR 批量请求返回 HTTP $status',
+          statusCode: status,
+          retryAfter: retryAfter,
+        );
+      }
+      final responseBody = await _readBody(
+        response,
+        stopwatch,
+        timeout,
+        inactivityTimeout: inactivityTimeout ?? defaultInactivityTimeout,
+        abort: abort,
       );
+      final result = AsrHttpResult(statusCode: status, body: responseBody);
+      final decoded = result.json;
+      if (decoded != null && decoded['text'] is String) {
+        return (decoded['text'] as String).trim();
+      }
+      // Tolerate servers that answer with plain text despite response_format.
+      return result.text.trim();
+    } catch (error) {
+      try {
+        request?.abort();
+      } catch (_) {}
+      if (abort?.isAborted ?? false) {
+        throw const AsrRequestCancelledException();
+      }
+      rethrow;
     }
-
-    final response = await _closeRequest(request, timeout);
-    final responseBody = await _readBody(response, timeout);
-    final result = AsrHttpResult(
-      statusCode: response.statusCode,
-      body: responseBody,
-    );
-    if (!result.isSuccess) {
-      final kind = result.statusCode == 401 || result.statusCode == 403
-          ? AsrTransportFailure.auth
-          : AsrTransportFailure.http;
-      throw AsrTransportException(
-        kind,
-        'ASR 批量请求返回 HTTP ${result.statusCode}',
-        statusCode: result.statusCode,
-      );
-    }
-    final decoded = result.json;
-    if (decoded != null && decoded['text'] is String) {
-      return (decoded['text'] as String).trim();
-    }
-    // Tolerate servers that answer with plain text despite response_format.
-    return result.text.trim();
   }
 
   Future<HttpClientRequest> _open(
@@ -162,16 +350,51 @@ class AsrHttpClient {
     String? bearer,
     required Duration timeout,
     String? contentType,
+    AsrRequestAbort? abort,
   }) async {
     if (_closed) {
       throw const AsrTransportException(
         AsrTransportFailure.network,
         'ASR HTTP 客户端已关闭',
+        permanent: true,
       );
     }
+    _throwIfAborted(abort);
+    if (bearer != null &&
+        bearer.isNotEmpty &&
+        !isAsrKeyHeaderSafe(bearer)) {
+      throw const AsrTransportException(
+        AsrTransportFailure.network,
+        asrInvalidKeyMessage,
+        permanent: true,
+      );
+    }
+    if (timeout <= Duration.zero) {
+      throw const AsrTransportException(
+        AsrTransportFailure.timeout,
+        _timeoutOpen,
+      );
+    }
+    final request = await _raceStage<HttpClientRequest>(
+      start: () => _client.openUrl(method, uri),
+      timeout: timeout,
+      timeoutMessage: _timeoutOpen,
+      abort: abort,
+      discardLateValue: (late) {
+        try {
+          late.abort();
+        } catch (_) {}
+      },
+      classifyError: _classifyOpenError,
+    );
+    if (abort?.isAborted ?? false) {
+      try {
+        request.abort();
+      } catch (_) {}
+      throw const AsrRequestCancelledException();
+    }
+    request.followRedirects = false;
     try {
-      final request = await _client.openUrl(method, uri).timeout(timeout);
-      request.followRedirects = false;
       request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
       if (bearer != null && bearer.isNotEmpty) {
         request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $bearer');
@@ -179,119 +402,467 @@ class AsrHttpClient {
       if (contentType != null) {
         request.headers.set(HttpHeaders.contentTypeHeader, contentType);
       }
-      return request;
-    } on TimeoutException {
+    } on FormatException {
+      try {
+        request.abort();
+      } catch (_) {}
+      throw const AsrTransportException(
+        AsrTransportFailure.network,
+        asrInvalidKeyMessage,
+        permanent: true,
+      );
+    }
+    return request;
+  }
+
+  Future<void> _flushRequest(
+    HttpClientRequest request,
+    Duration timeout, {
+    AsrRequestAbort? abort,
+  }) async {
+    if (abort?.isAborted ?? false) {
+      try {
+        request.abort();
+      } catch (_) {}
+      throw const AsrRequestCancelledException();
+    }
+    if (timeout <= Duration.zero) {
+      try {
+        request.abort();
+      } catch (_) {}
       throw const AsrTransportException(
         AsrTransportFailure.timeout,
-        'ASR 服务连接超时',
+        _timeoutRequest,
       );
-    } on SocketException catch (error) {
-      throw AsrTransportException(
-        AsrTransportFailure.network,
-        '无法连接 ASR 服务：${error.message}',
+    }
+    try {
+      await _raceStage<void>(
+        start: () => request.flush(),
+        timeout: timeout,
+        timeoutMessage: _timeoutRequest,
+        abort: abort,
+        discardLateValue: (_) {},
+        classifyError: _classifyWriteError,
       );
-    } on HttpException catch (error) {
-      throw AsrTransportException(
-        AsrTransportFailure.network,
-        'ASR 服务 HTTP 错误：${error.message}',
-      );
-    } on IOException catch (error) {
-      // HandshakeException / TlsException (self-signed cert, protocol error)
-      // and every other dart:io failure must leave this layer classified, never
-      // as a raw exception the UI could see.
-      throw AsrTransportException(
-        AsrTransportFailure.network,
-        'ASR 服务连接失败：$error',
-      );
+    } catch (_) {
+      try {
+        request.abort();
+      } catch (_) {}
+      rethrow;
     }
   }
 
   Future<HttpClientResponse> _closeRequest(
     HttpClientRequest request,
-    Duration timeout,
-  ) async {
-    try {
-      return await request.close().timeout(timeout);
-    } on TimeoutException {
-      request.abort();
+    Duration timeout, {
+    AsrRequestAbort? abort,
+  }) async {
+    if (abort?.isAborted ?? false) {
+      try {
+        request.abort();
+      } catch (_) {}
+      throw const AsrRequestCancelledException();
+    }
+    if (timeout <= Duration.zero) {
+      try {
+        request.abort();
+      } catch (_) {}
       throw const AsrTransportException(
         AsrTransportFailure.timeout,
-        'ASR 服务响应超时',
+        _timeoutResponse,
       );
-    } on SocketException catch (error) {
-      throw AsrTransportException(
-        AsrTransportFailure.network,
-        'ASR 服务连接中断：${error.message}',
+    }
+    try {
+      return await _raceStage<HttpClientResponse>(
+        start: () => request.close(),
+        timeout: timeout,
+        timeoutMessage: _timeoutResponse,
+        abort: abort,
+        discardLateValue: (response) {
+          unawaited(_discardResponse(response));
+        },
+        classifyError: _classifyCloseError,
       );
-    } on HttpException catch (error) {
-      throw AsrTransportException(
-        AsrTransportFailure.network,
-        'ASR 服务响应失败：${error.message}',
-      );
-    } on IOException catch (error) {
-      // The TLS handshake can fail here on HTTPS endpoints; keep it classified.
-      throw AsrTransportException(
-        AsrTransportFailure.network,
-        'ASR 服务响应失败：$error',
-      );
+    } catch (_) {
+      try {
+        request.abort();
+      } catch (_) {}
+      rethrow;
     }
   }
 
   Future<Uint8List> _readBody(
     HttpClientResponse response,
-    Duration timeout,
-  ) async {
+    Stopwatch stopwatch,
+    Duration totalTimeout, {
+    required Duration inactivityTimeout,
+    AsrRequestAbort? abort,
+  }) {
+    // Asynchronous completer: early failures complete the future before the
+    // caller has attached its listener, so a synchronous completer would
+    // report the error as an uncaught zone error in addition to the future.
+    final completer = Completer<Uint8List>();
     final builder = BytesBuilder(copy: false);
     var total = 0;
-    try {
-      await for (final chunk in response.timeout(timeout)) {
-        total += chunk.length;
-        if (total > maxResponseBytes) {
-          throw const AsrTransportException(
-            AsrTransportFailure.http,
-            'ASR 服务响应过大',
-          );
-        }
-        builder.add(chunk);
-      }
-    } on TimeoutException {
-      throw const AsrTransportException(
-        AsrTransportFailure.timeout,
-        'ASR 服务响应读取超时',
+    var settled = false;
+    Timer? deadline;
+    StreamSubscription<List<int>>? subscription;
+
+    void fail(Object error, [StackTrace? stack]) {
+      if (settled) return;
+      settled = true;
+      deadline?.cancel();
+      final active = subscription;
+      subscription = null;
+      unawaited(_discardResponse(response, subscription: active));
+      if (!completer.isCompleted) completer.completeError(error, stack);
+    }
+
+    void onTimeout() {
+      fail(
+        const AsrTransportException(AsrTransportFailure.timeout, _timeoutBody),
       );
-    } on SocketException catch (error) {
-      throw AsrTransportException(
+    }
+
+    if (abort?.isAborted ?? false) {
+      fail(const AsrRequestCancelledException());
+      return completer.future;
+    }
+
+    final initialRemaining = totalTimeout - stopwatch.elapsed;
+    if (initialRemaining <= Duration.zero) {
+      onTimeout();
+      return completer.future;
+    }
+    deadline = Timer(initialRemaining, onTimeout);
+
+    try {
+      subscription = response.timeout(inactivityTimeout).listen(
+        (chunk) {
+          if (settled) return;
+          total += chunk.length;
+          if (total > maxResponseBytes) {
+            fail(
+              const AsrTransportException(
+                AsrTransportFailure.http,
+                'ASR 服务响应过大',
+              ),
+            );
+            return;
+          }
+          builder.add(chunk);
+          if (stopwatch.elapsed >= totalTimeout) {
+            onTimeout();
+          }
+        },
+        onError: (Object error, StackTrace stack) {
+          if (settled) return;
+          fail(_classifyBodyError(error), stack);
+        },
+        onDone: () {
+          if (settled) return;
+          final declared = response.contentLength;
+          if (declared >= 0 && total < declared) {
+            fail(
+              const AsrTransportException(
+                AsrTransportFailure.network,
+                'ASR 服务响应读取失败：连接提前关闭',
+              ),
+            );
+            return;
+          }
+          settled = true;
+          deadline?.cancel();
+          subscription = null;
+          if (!completer.isCompleted) {
+            completer.complete(builder.takeBytes());
+          }
+        },
+        cancelOnError: false,
+      );
+    } catch (error, stack) {
+      fail(_classifyBodyError(error), stack);
+      return completer.future;
+    }
+
+    if (abort != null) {
+      abort.whenAborted.then((_) {
+        if (!settled) fail(const AsrRequestCancelledException());
+      });
+    }
+    return completer.future;
+  }
+
+  Future<T> _raceStage<T>({
+    required Future<T> Function() start,
+    required Duration timeout,
+    required String timeoutMessage,
+    required void Function(T lateValue) discardLateValue,
+    required Object Function(Object error) classifyError,
+    AsrRequestAbort? abort,
+  }) {
+    final completer = Completer<T>.sync();
+    var settled = false;
+    Timer? timer;
+    void finishError(Object error, [StackTrace? stack]) {
+      if (settled) return;
+      settled = true;
+      timer?.cancel();
+      completer.completeError(error, stack);
+    }
+    void finishValue(T value) {
+      if (settled) {
+        try {
+          discardLateValue(value);
+        } catch (_) {}
+        return;
+      }
+      settled = true;
+      timer?.cancel();
+      completer.complete(value);
+    }
+    timer = Timer(timeout, () {
+      finishError(
+        AsrTransportException(AsrTransportFailure.timeout, timeoutMessage),
+      );
+    });
+    if (abort != null) {
+      abort.whenAborted.then((_) {
+        if (!settled) {
+          finishError(const AsrRequestCancelledException());
+        }
+      });
+    }
+    Future<T>.sync(start).then(
+      finishValue,
+      onError: (Object error, StackTrace stack) {
+        if (settled) return;
+        finishError(classifyError(error), stack);
+      },
+    );
+    return completer.future;
+  }
+
+  Future<void> _discardResponse(
+    HttpClientResponse response, {
+    StreamIterator<List<int>>? iterator,
+    StreamSubscription<List<int>>? subscription,
+  }) async {
+    if (iterator != null) {
+      try {
+        await iterator.cancel();
+        return;
+      } catch (_) {}
+    }
+    if (subscription != null) {
+      try {
+        await subscription.cancel();
+        return;
+      } catch (_) {}
+    }
+    try {
+      final sub = response.listen(
+        null,
+        onError: (Object _) {},
+        cancelOnError: true,
+      );
+      await sub.cancel();
+      return;
+    } catch (_) {}
+    try {
+      final socket = await response.detachSocket();
+      socket.destroy();
+    } catch (_) {}
+  }
+
+  Duration _remaining(Stopwatch stopwatch, Duration timeout) =>
+      timeout - stopwatch.elapsed;
+
+  void _throwIfAborted(AsrRequestAbort? abort) {
+    if (abort?.isAborted ?? false) {
+      throw const AsrRequestCancelledException();
+    }
+  }
+
+  Duration? _retryAfterOf(HttpHeaders headers) {
+    final values = headers[HttpHeaders.retryAfterHeader];
+    if (values == null || values.isEmpty) return null;
+    return AsrRetryPolicy.parseRetryAfter(values.first);
+  }
+
+  Object _classifyOpenError(Object error) {
+    if (error is AsrTransportException ||
+        error is AsrRequestCancelledException) {
+      return error;
+    }
+    if (error is TimeoutException) {
+      return const AsrTransportException(
+        AsrTransportFailure.timeout,
+        _timeoutOpen,
+      );
+    }
+    if (error is HandshakeException || error is TlsException) {
+      return AsrTransportException(
+        AsrTransportFailure.network,
+        'ASR 服务连接失败：$error',
+        permanent: true,
+      );
+    }
+    if (error is SocketException) {
+      return AsrTransportException(
+        AsrTransportFailure.network,
+        '无法连接 ASR 服务：${error.message}',
+      );
+    }
+    if (error is HttpException) {
+      return AsrTransportException(
+        AsrTransportFailure.network,
+        'ASR 服务 HTTP 错误：${error.message}',
+      );
+    }
+    if (error is IOException) {
+      // Every other dart:io failure must leave this layer classified, never
+      // as a raw exception the UI could see.
+      return AsrTransportException(
+        AsrTransportFailure.network,
+        'ASR 服务连接失败：$error',
+      );
+    }
+    return error;
+  }
+
+  Object _classifyWriteError(Object error) {
+    if (error is AsrTransportException ||
+        error is AsrRequestCancelledException) {
+      return error;
+    }
+    if (error is TimeoutException) {
+      return const AsrTransportException(
+        AsrTransportFailure.timeout,
+        _timeoutRequest,
+      );
+    }
+    if (error is HandshakeException || error is TlsException) {
+      return AsrTransportException(
+        AsrTransportFailure.network,
+        'ASR 批量请求失败：$error',
+        permanent: true,
+      );
+    }
+    if (error is SocketException) {
+      return AsrTransportException(
+        AsrTransportFailure.network,
+        'ASR 批量请求失败：${error.message}',
+      );
+    }
+    if (error is IOException) {
+      return AsrTransportException(
+        AsrTransportFailure.network,
+        'ASR 批量请求失败：$error',
+      );
+    }
+    return error;
+  }
+
+  Object _classifyCloseError(Object error) {
+    if (error is AsrTransportException ||
+        error is AsrRequestCancelledException) {
+      return error;
+    }
+    if (error is TimeoutException) {
+      return const AsrTransportException(
+        AsrTransportFailure.timeout,
+        _timeoutResponse,
+      );
+    }
+    if (error is HandshakeException || error is TlsException) {
+      return AsrTransportException(
+        AsrTransportFailure.network,
+        'ASR 服务响应失败：$error',
+        permanent: true,
+      );
+    }
+    if (error is SocketException) {
+      return AsrTransportException(
+        AsrTransportFailure.network,
+        'ASR 服务响应中断：${error.message}',
+      );
+    }
+    if (error is HttpException) {
+      return AsrTransportException(
+        AsrTransportFailure.network,
+        'ASR 服务响应失败：${error.message}',
+      );
+    }
+    if (error is IOException) {
+      // The TLS handshake can fail here on HTTPS endpoints; keep it classified.
+      return AsrTransportException(
+        AsrTransportFailure.network,
+        'ASR 服务响应失败：$error',
+      );
+    }
+    return error;
+  }
+
+  Object _classifyBodyError(Object error) {
+    if (error is AsrTransportException ||
+        error is AsrRequestCancelledException) {
+      return error;
+    }
+    if (error is TimeoutException) {
+      return const AsrTransportException(
+        AsrTransportFailure.timeout,
+        _timeoutBody,
+      );
+    }
+    if (error is HandshakeException || error is TlsException) {
+      return AsrTransportException(
+        AsrTransportFailure.network,
+        'ASR 服务响应读取失败：$error',
+        permanent: true,
+      );
+    }
+    if (error is SocketException) {
+      return AsrTransportException(
         AsrTransportFailure.network,
         'ASR 服务响应读取失败：${error.message}',
       );
-    } on IOException catch (error) {
-      // A broken or undecryptable TLS stream also surfaces as an IOException
-      // subtype (TlsException); contain it here.
-      throw AsrTransportException(
+    }
+    if (error is HttpException) {
+      return AsrTransportException(
+        AsrTransportFailure.network,
+        'ASR 服务响应读取失败：${error.message}',
+      );
+    }
+    if (error is IOException) {
+      // A broken or undecryptable TLS stream also surfaces as an IOException.
+      return AsrTransportException(
         AsrTransportFailure.network,
         'ASR 服务响应读取失败：$error',
       );
     }
-    return builder.takeBytes();
+    return AsrTransportException(
+      AsrTransportFailure.network,
+      'ASR 服务响应读取失败：$error',
+    );
   }
 
   static String _sanitizeField(String value) =>
       value.replaceAll(RegExp(r'[\r\n]'), ' ').trim();
 
-  static Uint8List _buildMultipart(
+  static int _multipartContentLength(
     String boundary,
-    List<int> wavBytes,
+    int wavLength,
     Map<String, String> fields,
   ) {
-    final builder = BytesBuilder(copy: false);
-    void text(String value) => builder.add(utf8.encode(value));
-
+    var length = 0;
+    void text(String value) => length += utf8.encode(value).length;
     text('--$boundary\r\n');
     text(
       'Content-Disposition: form-data; name="file"; filename="chunk.wav"\r\n',
     );
     text('Content-Type: audio/wav\r\n\r\n');
-    builder.add(wavBytes);
+    length += wavLength;
     text('\r\n');
     for (final entry in fields.entries) {
       text('--$boundary\r\n');
@@ -299,7 +870,29 @@ class AsrHttpClient {
       text('${entry.value}\r\n');
     }
     text('--$boundary--\r\n');
-    return builder.takeBytes();
+    return length;
+  }
+
+  static void _writeMultipart(
+    HttpClientRequest request,
+    String boundary,
+    List<int> wavBytes,
+    Map<String, String> fields,
+  ) {
+    void text(String value) => request.add(utf8.encode(value));
+    text('--$boundary\r\n');
+    text(
+      'Content-Disposition: form-data; name="file"; filename="chunk.wav"\r\n',
+    );
+    text('Content-Type: audio/wav\r\n\r\n');
+    request.add(wavBytes);
+    text('\r\n');
+    for (final entry in fields.entries) {
+      text('--$boundary\r\n');
+      text('Content-Disposition: form-data; name="${entry.key}"\r\n\r\n');
+      text('${entry.value}\r\n');
+    }
+    text('--$boundary--\r\n');
   }
 
   void close() {
@@ -332,6 +925,15 @@ class AsrWebSocketConnection {
     String? bearer,
     Duration timeout = const Duration(seconds: 15),
   }) async {
+    if (bearer != null &&
+        bearer.isNotEmpty &&
+        !isAsrKeyHeaderSafe(bearer)) {
+      throw const AsrTransportException(
+        AsrTransportFailure.network,
+        asrInvalidKeyMessage,
+        permanent: true,
+      );
+    }
     final client = HttpClient()..connectionTimeout = timeout;
     HttpClientRequest? request;
     try {
@@ -345,13 +947,23 @@ class AsrWebSocketConnection {
       };
       request = await client.openUrl('GET', handshakeUri).timeout(timeout);
       request.followRedirects = false;
-      request.headers.set(HttpHeaders.connectionHeader, 'Upgrade');
-      request.headers.set(HttpHeaders.upgradeHeader, 'websocket');
-      request.headers.set('Sec-WebSocket-Version', '13');
-      request.headers.set('Sec-WebSocket-Key', _webSocketKey());
-      request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-      if (bearer != null && bearer.isNotEmpty) {
-        request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $bearer');
+      try {
+        request.headers.set(HttpHeaders.connectionHeader, 'Upgrade');
+        request.headers.set(HttpHeaders.upgradeHeader, 'websocket');
+        request.headers.set('Sec-WebSocket-Version', '13');
+        request.headers.set('Sec-WebSocket-Key', _webSocketKey());
+        request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+        if (bearer != null && bearer.isNotEmpty) {
+          request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $bearer');
+        }
+      } on FormatException {
+        request.abort();
+        client.close(force: true);
+        throw const AsrTransportException(
+          AsrTransportFailure.network,
+          asrInvalidKeyMessage,
+          permanent: true,
+        );
       }
       final response = await request.close().timeout(timeout);
       if (response.statusCode != HttpStatus.switchingProtocols) {
@@ -401,11 +1013,15 @@ class AsrWebSocketConnection {
       client.close(force: true);
       throw AsrTransportException(
         AsrTransportFailure.network,
-        'ASR WebSocket 握手失败：$error',
+        'ASR WebSocket 握手失败：${redactAsrSecretText('$error', secret: bearer)}',
       );
-    } catch (_) {
+    } catch (error) {
       client.close(force: true);
-      rethrow;
+      if (error is AsrTransportException) rethrow;
+      throw AsrTransportException(
+        AsrTransportFailure.network,
+        'ASR WebSocket 握手失败：${redactAsrSecretText('$error', secret: bearer)}',
+      );
     }
   }
 
@@ -478,7 +1094,7 @@ Future<void> probeAsrWebSocket(
     // Keep the failure classified; never surface a raw exception to the UI.
     throw AsrTransportException(
       AsrTransportFailure.network,
-      'ASR WebSocket 握手失败：$error',
+      'ASR WebSocket 握手失败：${redactAsrSecretText('$error', secret: bearer)}',
     );
   }
   try {
@@ -638,4 +1254,107 @@ Uint8List buildWav16k(List<int> pcm16kBytes) {
   result.setRange(0, 44, header.buffer.asUint8List());
   result.setRange(44, 44 + dataLength, pcm16kBytes);
   return result;
+}
+
+/// Joins ASR text segments without injecting spaces inside CJK runs.
+///
+/// Shared by the live batch path and the local-file transcription path so both
+/// stitch chunk results with exactly the same rule.
+String joinAsrText(String prefix, String next) {
+  final left = prefix.trim();
+  final right = next.trim();
+  if (left.isEmpty) return right;
+  if (right.isEmpty) return left;
+  final last = left.codeUnitAt(left.length - 1);
+  final first = right.codeUnitAt(0);
+  final latinBoundary =
+      ((last >= 0x30 && last <= 0x39) ||
+          (last >= 0x41 && last <= 0x5a) ||
+          (last >= 0x61 && last <= 0x7a)) &&
+      ((first >= 0x30 && first <= 0x39) ||
+          (first >= 0x41 && first <= 0x5a) ||
+          (first >= 0x61 && first <= 0x7a));
+  return latinBoundary ? '$left $right' : '$left$right';
+}
+
+/// Bounded exponential backoff for transient ASR transport failures.
+@immutable
+class AsrRetryPolicy {
+  const AsrRetryPolicy({
+    this.maxAttempts = 3,
+    this.baseDelay = const Duration(milliseconds: 300),
+    this.maxDelay = const Duration(seconds: 4),
+    this.maxRetryAfter = const Duration(seconds: 10),
+  });
+
+  /// Total attempts per operation, including the first one.
+  final int maxAttempts;
+  final Duration baseDelay;
+  final Duration maxDelay;
+
+  /// A server `Retry-After` larger than this fails fast instead of waiting.
+  final Duration maxRetryAfter;
+
+  /// Parses a `Retry-After` header value (delay seconds or an HTTP date).
+  static Duration? parseRetryAfter(String? raw, {DateTime Function()? now}) {
+    final text = raw?.trim() ?? '';
+    if (text.isEmpty) return null;
+    final seconds = int.tryParse(text);
+    if (seconds != null) {
+      if (seconds < 0) return null;
+      return Duration(seconds: seconds);
+    }
+    try {
+      final date = HttpDate.parse(text);
+      final current = (now ?? DateTime.now)().toUtc();
+      final difference = date.toUtc().difference(current);
+      return difference.isNegative ? Duration.zero : difference;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Runs [attempt], retrying retryable [AsrTransportException] failures with
+  /// exponential backoff (or the server's `Retry-After` when present).
+  Future<T> run<T>(
+    Future<T> Function() attempt, {
+    bool Function()? shouldStop,
+    bool Function(AsrTransportException error)? isRetryable,
+    void Function(AsrTransportException error, int nextAttempt, Duration delay)?
+    onRetry,
+    Future<void> Function(Duration delay)? sleep,
+  }) async {
+    final retryable =
+        isRetryable ?? (AsrTransportException error) => error.isRetryable;
+    final wait = sleep ?? (Duration delay) => Future<void>.delayed(delay);
+    for (var attemptNumber = 1; ; attemptNumber++) {
+      if (shouldStop?.call() ?? false) {
+        throw const AsrRequestCancelledException();
+      }
+      try {
+        return await attempt();
+      } on AsrTransportException catch (error) {
+        if (shouldStop?.call() ?? false) {
+          throw const AsrRequestCancelledException();
+        }
+        if (attemptNumber >= maxAttempts || !retryable(error)) {
+          rethrow;
+        }
+        final serverDelay = error.retryAfter;
+        if (serverDelay != null && serverDelay > maxRetryAfter) {
+          rethrow;
+        }
+        final Duration delay;
+        if (serverDelay != null) {
+          delay = serverDelay;
+        } else {
+          final exponential = baseDelay * (1 << (attemptNumber - 1));
+          delay = exponential > maxDelay ? maxDelay : exponential;
+        }
+        final nextAttempt = attemptNumber + 1;
+        onRetry?.call(error, nextAttempt, delay);
+        await wait(delay);
+      }
+    }
+  }
 }

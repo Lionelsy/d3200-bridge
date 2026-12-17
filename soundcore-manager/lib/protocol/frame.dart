@@ -55,6 +55,12 @@ class ProtocolFrame {
         data[offset + 3] == 0x00;
   }
 
+  /// Hard upper bound for one RX frame. A corrupted length field used to pin
+  /// the whole RX buffer at 65535 bytes; legitimate protocol frames are far
+  /// smaller (a 160-byte slice frame is 174 bytes; a full file-list page is a
+  /// few KB).
+  static const int maxFrameLength = 16384;
+
   /// Reassemble complete RX packets from a stream buffer.
   static List<DecodedPacket> processBuffer(List<int> buffer) {
     final results = <DecodedPacket>[];
@@ -68,24 +74,38 @@ class ProtocolFrame {
           break;
         }
       }
-      if (found < 0) break;
+      if (found < 0) {
+        // No header in the scanned range: keep only the last 9 bytes, which
+        // may be the start of a header once more bytes arrive. Everything
+        // before them was proven not to be a header, so it is safe to drop.
+        if (buffer.length - i > 9) i = buffer.length - 9;
+        break;
+      }
       i = found;
-      if (i + 9 > buffer.length) break;
       final totalLen = (buffer[i + 7] & 0xFF) | ((buffer[i + 8] & 0xFF) << 8);
-      if (totalLen < 10) {
-        i++;
+      if (totalLen < 10 || totalLen > maxFrameLength) {
+        // Corrupt length: do not skip `totalLen` bytes (that could swallow
+        // the real next frame). Advance one byte and keep hunting.
+        i += 1;
         continue;
       }
-      if (i + totalLen > buffer.length) break; // incomplete
+      if (i + totalLen > buffer.length) break; // incomplete, keep for next feed
       final slice = buffer.sublist(i, i + totalLen);
       if (verifyChecksum(slice)) {
         results.add(DecodedPacket.fromBytes(slice));
+        i += totalLen;
+      } else {
+        // A bad checksum means this "frame" is garbage; only its first byte
+        // is proven non-header, so keep scanning from the next byte.
+        i += 1;
       }
-      i += totalLen;
     }
     // compact consumed
     if (i > 0 && i <= buffer.length) {
       buffer.removeRange(0, i);
+    } else if (buffer.length > maxFrameLength) {
+      // Defensive cap: never let an unparsable buffer grow without bound.
+      buffer.removeRange(0, buffer.length - 9);
     }
     return results;
   }

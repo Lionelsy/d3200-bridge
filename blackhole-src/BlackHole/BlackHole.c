@@ -17,10 +17,25 @@
    - input path made independent of the output mute/volume controls;
    - distribution-visible icon, manufacturer and box names changed to
      "D3200Mic.icns", "D3200 Mic" and "D3200 Mic Box".
+   - the virtual device no longer advertises itself as a possible default
+     output or default system-sound output; the input scope keeps the
+     upstream answer so the device stays selectable as the default input
+     (2026-12-14);
+   - the advertised sample-rate list no longer contains 8000 Hz or 16000 Hz;
+     24000 Hz and above stay selectable and 48000 Hz remains the default
+     (2026-12-15);
+   - the box name is restored from its own "box name" settings key instead of
+     reading the "box acquired" key a second time (upstream typo, 2026-12-15);
+   - the device control list reports exactly the controls it returns for the
+     requested scope: the size query and the fill loops share one filter (so
+     the disabled pitch control is counted out and scoped queries no longer
+     return controls of another scope), the loops are bounded by their own
+     object table, and the mirror device reads its own table (2026-12-15).
  Upstream source: https://github.com/ExistentialAudio/BlackHole (0.7.1, 6008d29)
  Modified version source: this repository, blackhole-src/ (the complete
- corresponding source and packaging scripts; the first public release will be
- tagged v1.1.5).
+ corresponding source and packaging scripts; the current source version
+ 1.2.0+12 is not yet released or tagged, and the first public version is
+ recorded as 1.1.5).
 */
 /*==================================================================================================
 	BlackHole.c
@@ -102,7 +117,7 @@
 //    qualities:
 //    - a box
 //    - a device
-//        - supports 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000, 8000, 16000 sample rates
+//        - supports 24000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000 sample rates
 
 
 //        - provides a rate scalar of 1.0 via hard coding
@@ -342,7 +357,7 @@ static const UInt32                 kDevice_ObjectListSize              = sizeof
 static const UInt32                 kDevice2_ObjectListSize              = sizeof(kDevice2_ObjectList) / sizeof(struct ObjectInfo);
 
 #ifndef kSampleRates
-#define                             kSampleRates       8000, 16000, 24000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000
+#define                             kSampleRates       24000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000
 #endif
 
 static Float64                      kDevice_SampleRates[]               = { kSampleRates };
@@ -578,6 +593,32 @@ static UInt32 device_stream_list_size(AudioObjectPropertyScope scope, AudioObjec
 
 }
 
+//	Whether an object-table entry belongs in the device's kAudioObjectPropertyControlList
+//	answer for the requested scope. The size query and the fill loop both go through this
+//	predicate, so a host that asks for the reported size never receives more entries than
+//	it was told about, and a scoped query only vends controls that live in that scope.
+//
+//	The pitch control is only listed while it is enabled. That flag is changed exclusively
+//	by BlackHole_PerformDeviceConfigurationChange(), which the HAL serializes with IO and
+//	property calls, so reading it here does not take the state mutex (the fill loop already
+//	holds it for the entries it writes).
+static bool is_listed_control(const struct ObjectInfo* inEntry, AudioObjectPropertyScope inScope) {
+    
+    if (inEntry->type != kObjectType_Control)
+    {
+        return false;
+    }
+    if (inScope != kAudioObjectPropertyScopeGlobal && inEntry->scope != inScope)
+    {
+        return false;
+    }
+    if (inEntry->id == kObjectID_Pitch_Adjust && !gPitch_Adjust_Enabled)
+    {
+        return false;
+    }
+    return true;
+}
+
 static UInt32 device_control_list_size(AudioObjectPropertyScope scope, AudioObjectID objectID) {
     
     switch (objectID) {
@@ -587,7 +628,7 @@ static UInt32 device_control_list_size(AudioObjectPropertyScope scope, AudioObje
             UInt32 count = 0;
             for (UInt32 i = 0; i < kDevice_ObjectListSize; i++)
             {
-                count += (kDevice_ObjectList[i].type == kObjectType_Control && (kDevice_ObjectList[i].scope == scope || scope == kAudioObjectPropertyScopeGlobal));
+                count += is_listed_control(&kDevice_ObjectList[i], scope);
             }
 
             return count;
@@ -599,7 +640,7 @@ static UInt32 device_control_list_size(AudioObjectPropertyScope scope, AudioObje
             UInt32 count = 0;
             for (UInt32 i = 0; i < kDevice2_ObjectListSize; i++)
             {
-                count += (kDevice2_ObjectList[i].type == kObjectType_Control && (kDevice2_ObjectList[i].scope == scope || scope == kAudioObjectPropertyScopeGlobal));
+                count += is_listed_control(&kDevice2_ObjectList[i], scope);
             }
 
             return count;
@@ -784,7 +825,7 @@ static OSStatus	BlackHole_Initialize(AudioServerPlugInDriverRef inDriver, AudioS
 	}
 	
 	//	initialize the box name from the settings
-	gPlugIn_Host->CopyFromStorage(gPlugIn_Host, CFSTR("box acquired"), &theSettingsData);
+	gPlugIn_Host->CopyFromStorage(gPlugIn_Host, CFSTR("box name"), &theSettingsData);
 	if(theSettingsData != NULL)
 	{
 		if(CFGetTypeID(theSettingsData) == CFStringGetTypeID())
@@ -1371,11 +1412,11 @@ static OSStatus	BlackHole_GetPlugInPropertyDataSize(AudioServerPlugInDriverRef i
 		case kAudioObjectPropertyOwnedObjects:
 			if(gBox_Acquired)
 			{
-				*outDataSize = 2 * sizeof(AudioClassID);
+				*outDataSize = 2 * sizeof(AudioObjectID);
 			}
 			else
 			{
-				*outDataSize = sizeof(AudioClassID);
+				*outDataSize = sizeof(AudioObjectID);
 			}
 			break;
 			
@@ -1481,7 +1522,7 @@ static OSStatus	BlackHole_GetPlugInPropertyData(AudioServerPlugInDriverRef inDri
 			if(theNumberItemsToFetch > 1)
 			{
 				((AudioObjectID*)outData)[0] = kObjectID_Box;
-				((AudioObjectID*)outData)[0] = kObjectID_Device;
+				((AudioObjectID*)outData)[1] = kObjectID_Device;
 			}
 			else if(theNumberItemsToFetch > 0)
 			{
@@ -1489,7 +1530,7 @@ static OSStatus	BlackHole_GetPlugInPropertyData(AudioServerPlugInDriverRef inDri
 			}
 			
 			//	Return how many bytes we wrote to
-			*outDataSize = theNumberItemsToFetch * sizeof(AudioClassID);
+			*outDataSize = theNumberItemsToFetch * sizeof(AudioObjectID);
 			break;
 			
 		case kAudioPlugInPropertyBoxList:
@@ -1521,7 +1562,7 @@ static OSStatus	BlackHole_GetPlugInPropertyData(AudioServerPlugInDriverRef inDri
 			//	qualifier doesn't match any devices. In such case, kAudioObjectUnknown is
 			//	the object ID to return.
 			FailWithAction(inDataSize < sizeof(AudioObjectID), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetPlugInPropertyData: not enough space for the return value of kAudioPlugInPropertyTranslateUIDToBox");
-			FailWithAction(inQualifierDataSize == sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetPlugInPropertyData: the qualifier is the wrong size for kAudioPlugInPropertyTranslateUIDToBox");
+			FailWithAction(inQualifierDataSize != sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetPlugInPropertyData: the qualifier is the wrong size for kAudioPlugInPropertyTranslateUIDToBox");
 			FailWithAction(inQualifierData == NULL, theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetPlugInPropertyData: no qualifier for kAudioPlugInPropertyTranslateUIDToBox");
 
 			CFStringRef boxUID = get_box_uid();
@@ -1585,7 +1626,7 @@ static OSStatus	BlackHole_GetPlugInPropertyData(AudioServerPlugInDriverRef inDri
 			//	qualifier doesn't match any devices. In such case, kAudioObjectUnknown is
 			//	the object ID to return.
 			FailWithAction(inDataSize < sizeof(AudioObjectID), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetPlugInPropertyData: not enough space for the return value of kAudioPlugInPropertyTranslateUIDToDevice");
-			FailWithAction(inQualifierDataSize == sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetPlugInPropertyData: the qualifier is the wrong size for kAudioPlugInPropertyTranslateUIDToDevice");
+			FailWithAction(inQualifierDataSize != sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetPlugInPropertyData: the qualifier is the wrong size for kAudioPlugInPropertyTranslateUIDToDevice");
 			FailWithAction(inQualifierData == NULL, theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetPlugInPropertyData: no qualifier for kAudioPlugInPropertyTranslateUIDToDevice");
             
             
@@ -1614,7 +1655,7 @@ static OSStatus	BlackHole_GetPlugInPropertyData(AudioServerPlugInDriverRef inDri
 			//	The resource bundle is a path relative to the path of the plug-in's bundle.
 			//	To specify that the plug-in bundle itself should be used, we just return the
 			//	empty string.
-			FailWithAction(inDataSize < sizeof(AudioObjectID), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetPlugInPropertyData: not enough space for the return value of kAudioPlugInPropertyResourceBundle");
+			FailWithAction(inDataSize < sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetPlugInPropertyData: not enough space for the return value of kAudioPlugInPropertyResourceBundle");
 			*((CFStringRef*)outData) = CFSTR("");
 			*outDataSize = sizeof(CFStringRef);
 			break;
@@ -2662,7 +2703,10 @@ static OSStatus	BlackHole_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
 			//	will use to play their content on and FaceTime will use as it's microhphone.
 			//	Nearly all devices should allow for this.
 			FailWithAction(inDataSize < sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetDevicePropertyData: not enough space for the return value of kAudioDevicePropertyDeviceCanBeDefaultDevice for the device");
-			*((UInt32*)outData) = kCanBeDefaultDevice;
+			//	This driver is a virtual microphone: only the input scope may be a
+			//	system default, so the output scope reports false and macOS never
+			//	routes playback into the loopback instead of the real speakers.
+			*((UInt32*)outData) = (inAddress->mScope == kAudioObjectPropertyScopeOutput) ? 0 : kCanBeDefaultDevice;
 			*outDataSize = sizeof(UInt32);
 			break;
 
@@ -2672,7 +2716,9 @@ static OSStatus	BlackHole_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
 			//	other incidental or UI-related sounds on. Most devices should allow this
 			//	although devices with lots of latency may not want to.
 			FailWithAction(inDataSize < sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "BlackHole_GetDevicePropertyData: not enough space for the return value of kAudioDevicePropertyDeviceCanBeDefaultSystemDevice for the device");
-			*((UInt32*)outData) = kCanBeDefaultSystemDevice;
+			//	Same rule for alert/UI sounds: the output scope must not be a
+			//	candidate, the input scope keeps the upstream answer.
+			*((UInt32*)outData) = (inAddress->mScope == kAudioObjectPropertyScopeOutput) ? 0 : kCanBeDefaultSystemDevice;
 			*outDataSize = sizeof(UInt32);
 			break;
 
@@ -2726,14 +2772,15 @@ static OSStatus	BlackHole_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
 
             theNumberItemsToFetch = minimum(inDataSize / sizeof(AudioObjectID), device_control_list_size(inAddress->mScope, inObjectID));
 
-            //    fill out the list with as many objects as requested
+            //    fill out the list with as many objects as requested. The loops are bounded by
+            //    their own object table and share the filter used for the reported size, so
+            //    they can neither walk past the table nor return fewer items than announced.
             switch (inObjectID) {
                 case kObjectID_Device:
                     pthread_mutex_lock(&gPlugIn_StateMutex);
-                    for (UInt32 i = 0, k = 0; k < theNumberItemsToFetch; i++)
+                    for (UInt32 i = 0, k = 0; i < kDevice_ObjectListSize && k < theNumberItemsToFetch; i++)
                     {
-                        // TODO remove hack! There must be a better way than looking for a fixed i
-                        if ((kDevice_ObjectList[i].type == kObjectType_Control) && !(!gPitch_Adjust_Enabled && kDevice_ObjectList[i].id==kObjectID_Pitch_Adjust))
+                        if (is_listed_control(&kDevice_ObjectList[i], inAddress->mScope))
                         {
                             ((AudioObjectID*)outData)[k++] = kDevice_ObjectList[i].id;
                         }
@@ -2742,9 +2789,9 @@ static OSStatus	BlackHole_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
                     break;
 
                 case kObjectID_Device2:
-                    for (UInt32 i = 0, k = 0; k < theNumberItemsToFetch; i++)
+                    for (UInt32 i = 0, k = 0; i < kDevice2_ObjectListSize && k < theNumberItemsToFetch; i++)
                     {
-                        if ((kDevice_ObjectList[i].type == kObjectType_Control) && !(!gPitch_Adjust_Enabled && kDevice_ObjectList[i].id==kObjectID_Pitch_Adjust))
+                        if (is_listed_control(&kDevice2_ObjectList[i], inAddress->mScope))
                         {
                             ((AudioObjectID*)outData)[k++] = kDevice2_ObjectList[i].id;
                         }

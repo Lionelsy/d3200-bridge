@@ -156,7 +156,7 @@ run_stage() { # <label> <stage function>
 TREE_FILE="$WORK/tree"
 VERSION=""
 
-# r1b_adversarial_test.dart runs `git diff HEAD -- <two audio-path files>` and
+# stt_removal_adversarial_test.dart runs `git diff HEAD -- <two audio-path files>` and
 # expects exit 0. A bare export has no .git, so that test would fail with
 # "not a git repository" -- an artefact of the snapshot, not something a
 # stranger sees (a clone has .git). Give the snapshot a throwaway repository
@@ -461,16 +461,21 @@ stage_debug_build() {
 }
 
 stage_bridge() {
-  local bin="$WORK/bin/pcm2blackhole"
+  local bin="$WORK/bin/pcm2blackhole" bridge_strings
   (cd "$SNAP/bridge" && swiftc -swift-version 5 -o "$bin" \
     main.swift AudioProcessor.swift DriftResampler.swift \
     -framework AVFoundation -framework CoreAudio) || return 1
-  strings -a "$bin" | grep -F -- '--parent-pid' >/dev/null || {
+  bridge_strings="$(strings -a "$bin")"
+  printf '%s' "$bridge_strings" | grep -F -- '--parent-pid' >/dev/null || {
     echo "bridge binary is missing the --parent-pid marker" >&2
     return 1
   }
-  strings -a "$bin" | grep -F -- 'engine restart succeeded' >/dev/null || {
+  printf '%s' "$bridge_strings" | grep -F -- 'engine restart succeeded' >/dev/null || {
     echo "bridge binary is missing the 'engine restart succeeded' recovery log" >&2
+    return 1
+  }
+  printf '%s' "$bridge_strings" | grep -F -- '--monitor-idle-sleep' >/dev/null || {
+    echo "bridge binary is missing the --monitor-idle-sleep marker" >&2
     return 1
   }
 }

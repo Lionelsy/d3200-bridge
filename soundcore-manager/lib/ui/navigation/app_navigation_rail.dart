@@ -41,6 +41,7 @@ class AppNavigationRail extends StatelessWidget {
               selected: index == 0,
               onTap: () => onSelect(0),
             ),
+            const SizedBox(height: AppSpacing.xs),
             _RailItem(
               key: const ValueKey('nav-device'),
               icon: Icons.devices_rounded,
@@ -48,6 +49,7 @@ class AppNavigationRail extends StatelessWidget {
               selected: index == 1,
               onTap: () => onSelect(1),
             ),
+            const SizedBox(height: AppSpacing.xs),
             _RailItem(
               key: const ValueKey('nav-settings'),
               icon: Icons.settings_rounded,
@@ -119,6 +121,9 @@ class _RailItemState extends State<_RailItem> {
   Widget build(BuildContext context) {
     final selected = widget.selected;
     final color = selected ? AppColors.accent : AppColors.textSecondary;
+    final duration = MediaQuery.of(context).disableAnimations
+        ? Duration.zero
+        : AppMotion.standard;
     return Semantics(
       button: true,
       selected: selected,
@@ -126,52 +131,56 @@ class _RailItemState extends State<_RailItem> {
       child: AppFocusRing(
         focused: _focused,
         borderRadius: AppRadius.controlBorder,
+        drawInside: true,
         child: SizedBox(
           // Stretch to the full 64 pt rail. A centred intrinsic-width item
           // left the selected fill and 3 pt accent bar floating ~19 pt inside
           // the rail and made the tap target only ~26 pt wide.
           width: double.infinity,
-          height: 56,
-          child: Material(
-            color: selected ? AppColors.accentSoft : Colors.transparent,
-            animationDuration: AppMotion.standard,
-            child: InkWell(
-              onTap: widget.onTap,
-              onFocusChange: (focused) {
-                if (focused != _focused) setState(() => _focused = focused);
-              },
-              child: AnimatedContainer(
-                duration: AppMotion.standard,
-                curve: AppMotion.curve,
-                decoration: BoxDecoration(
-                  border: Border(
-                    left: BorderSide(
-                      color: selected ? AppColors.accent : Colors.transparent,
-                      width: 3,
-                    ),
-                  ),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(widget.icon, color: color, size: 20),
-                    const SizedBox(height: AppSpacing.xxs),
-                    // The outer Semantics owns the button label; keep the
-                    // visible copy out of the computed node.
-                    ExcludeSemantics(
-                      child: Text(
-                        widget.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppType.meta.copyWith(
-                          color: color,
-                          fontWeight: selected
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                        ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 56),
+            child: Material(
+              color: selected ? AppColors.accentSoft : Colors.transparent,
+              animationDuration: duration,
+              child: InkWell(
+                onTap: widget.onTap,
+                onFocusChange: (focused) {
+                  if (focused != _focused) setState(() => _focused = focused);
+                },
+                child: AnimatedContainer(
+                  duration: duration,
+                  curve: AppMotion.curve,
+                  decoration: BoxDecoration(
+                    border: Border(
+                      left: BorderSide(
+                        color: selected ? AppColors.accent : Colors.transparent,
+                        width: 3,
                       ),
                     ),
-                  ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(widget.icon, color: color, size: 20),
+                      const SizedBox(height: AppSpacing.xs),
+                      // The outer Semantics owns the button label; keep the
+                      // visible copy out of the computed node.
+                      ExcludeSemantics(
+                        child: Text(
+                          widget.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppType.meta.copyWith(
+                            color: color,
+                            fontWeight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

@@ -56,7 +56,7 @@ void main() {
     expect(await AudioDuration.read(file.path), const Duration(seconds: 1));
   });
 
-  // S4: `.opus.bin` is still device ciphertext. It may accidentally look like
+  // `.opus.bin` is still device ciphertext. It may accidentally look like
   // a frame stream, Ogg Opus or a WAV, but it must never present a duration:
   // the row is kept only for delete/diagnosis and its time is unknown.
   group('encrypted `.opus.bin`', () {

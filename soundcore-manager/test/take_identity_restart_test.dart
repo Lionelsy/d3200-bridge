@@ -1,4 +1,4 @@
-// A1 — take identity across a real process restart.
+// Take identity across a real process restart.
 //
 // Every restart here is modelled the way the App actually restarts: the first
 // `RecorderController` is disposed without a stop (a crash), a *brand-new*
@@ -7,7 +7,7 @@
 // Nothing is shared in memory, so an `append` can only be justified by the
 // persisted identity (plus current device evidence).
 //
-// Matrix (numbers follow the A1 acceptance matrix):
+// Matrix (numbers follow the take identity acceptance matrix):
 //  ① App take crashed mid-take, device still reports the same file → append.
 //  ② App take finalized, restart, same file id reused by a new take → fresh
 //     and the old export is quarantined.
@@ -29,6 +29,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/protocol/commands.dart';
 import 'package:anker_recorder/protocol/frame.dart';
@@ -302,6 +303,7 @@ TakeIdentityStore _newStore() {
 RecorderController _controller(_FakeBle ble, TakeIdentityStore store) {
   final controller = RecorderController(
     loadPersistedState: false,
+    opusSampleProbe: (_) async => OpusSampleVerdict.ok,
     ble: ble,
     takeIdentityStore: store,
     deviceStartProbeTimeout: const Duration(milliseconds: 40),

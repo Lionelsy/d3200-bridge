@@ -90,7 +90,7 @@ class OpusSampleProbe {
         if (raw.length != frameSize) return OpusSampleVerdict.ioError;
         decoder.reset();
         if (!decoder.ensureStarted()) return OpusSampleVerdict.unavailable;
-        final pcm = decoder.decodeFrame(Uint8List.fromList(raw));
+        final pcm = decoder.decodeFrame(raw);
         if (pcm == null || pcm.isEmpty) return OpusSampleVerdict.undecodable;
         if (pcm.length != pcmBytesPerFrame) {
           return OpusSampleVerdict.oddLength;

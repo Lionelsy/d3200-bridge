@@ -5,6 +5,7 @@ import 'package:anker_recorder/platform/startup_timeline.dart';
 import 'package:anker_recorder/state/legacy_stt_provider.dart';
 import 'package:anker_recorder/state/recording.dart';
 import 'package:anker_recorder/state/transcript_store.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/app_test_root.dart';
@@ -198,9 +199,10 @@ void main() {
     expect(data.translations['file:1']!.provider, SttProvider.apple);
   });
 
-  // P3 adds measurement only: `loadResult()` reports one monotonic timing per
-  // call through `loadTimingSink`, with the existing ok/data semantics byte for
-  // byte. The parse itself stays on the caller isolate.
+  // `loadResult()` reports one monotonic timing per call through
+  // `loadTimingSink`, with the existing ok/data semantics byte for byte. The
+  // parse dispatches to a worker isolate; the read, gate and timing stay on
+  // the caller.
   group('loadResult cold-start timing', () {
     late AppTestRoot root;
 
@@ -331,6 +333,195 @@ void main() {
       expect(timings.single.bytes, file.lengthSync());
       expect(timings.single.ok, isTrue);
       expectMonotonic(timings.single);
+    });
+
+    test('a root that is not a JSON object fails closed with its pinned line',
+        () async {
+      final file = root.transcriptsFile;
+      await file.parent.create(recursive: true);
+      await file.writeAsString('[]');
+      final timings = <TranscriptLoadTiming>[];
+      TranscriptStore.loadTimingSink = timings.add;
+      final lines = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) lines.add(message);
+      };
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      final result = await TranscriptStore.loadResult();
+
+      expect(result.ok, isFalse);
+      expect(result.data.byPath, isEmpty);
+      expect(result.data.byFileId, isEmpty);
+      expect(timings, hasLength(1));
+      expect(timings.single.ok, isFalse);
+      expect(
+        lines.join('\n'),
+        contains('[TranscriptStore] load failed: root is not a JSON object'),
+      );
+    });
+
+    test('invalid JSON keeps the pinned failure line', () async {
+      final file = root.transcriptsFile;
+      await file.parent.create(recursive: true);
+      await file.writeAsString('{not json');
+      final timings = <TranscriptLoadTiming>[];
+      TranscriptStore.loadTimingSink = timings.add;
+      final lines = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) lines.add(message);
+      };
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      final result = await TranscriptStore.loadResult();
+
+      expect(result.ok, isFalse);
+      expect(result.data.byPath, isEmpty);
+      expect(result.data.byFileId, isEmpty);
+      expect(timings, hasLength(1));
+      expect(timings.single.ok, isFalse);
+      expect(
+        lines.join('\n'),
+        contains('[TranscriptStore] load failed: FormatException'),
+      );
+    });
+
+    test('metadata, translations and aliases survive the worker-isolate decode',
+        () async {
+      final file = root.transcriptsFile;
+      await file.parent.create(recursive: true);
+      await file.writeAsString(_seedTranscriptsJson);
+
+      final result = await TranscriptStore.loadResult();
+
+      expect(result.ok, isTrue);
+      expect(result.data.byPath, seed.byPath);
+      expect(result.data.byFileId, seed.byFileId);
+      expect(result.data.aliasesByPath, seed.aliasesByPath);
+      expect(result.data.aliasesByFileId, seed.aliasesByFileId);
+      expect(
+        result.data.metadata['file:1783917051']!.provider,
+        SttProvider.apple,
+      );
+      expect(
+        result.data.metadata['file:1783917051']!.sourceLanguage,
+        'zh-CN',
+      );
+      expect(result.data.metadata['file:1783917051']!.revision, 2);
+      expect(
+        result.data.translations['file:1783917051']!.sourceRevision,
+        2,
+      );
+      expect(
+        result.data.translations['file:1783917051']!.text,
+        'Hello from Zhang San. Welcome from Li Si.',
+      );
+    });
+
+    test('the persisted file is exactly the indented encode() output',
+        () async {
+      final file = root.transcriptsFile;
+      await file.parent.create(recursive: true);
+      final byPath = <String, String>{'/tmp/42.wav': '说话人 1：你好'};
+      final byFileId = <int, String>{42: '说话人 1：你好'};
+      final aliasesByPath = <String, Map<String, String>>{
+        '/tmp/42.wav': {'1': '张三'},
+      };
+      final aliasesByFileId = <int, Map<String, String>>{
+        42: {'1': '张三'},
+      };
+      final metadata = <String, TranscriptMetadata>{
+        'file:42': const TranscriptMetadata(
+          provider: SttProvider.apple,
+          sourceLanguage: 'zh-CN',
+          revision: 2,
+        ),
+      };
+      final translations = <String, RecordingTranslation>{
+        'file:42': const RecordingTranslation(
+          text: 'Hello',
+          sourceLanguage: 'zh-CN',
+          targetLanguage: 'en-US',
+          provider: SttProvider.apple,
+          sourceRevision: 2,
+        ),
+      };
+
+      await TranscriptStore.save(
+        byPath: byPath,
+        byFileId: byFileId,
+        aliasesByPath: aliasesByPath,
+        aliasesByFileId: aliasesByFileId,
+        metadata: metadata,
+        translations: translations,
+      );
+
+      final expected = const JsonEncoder.withIndent('  ').convert(
+        TranscriptStore.encode(
+          byPath: byPath,
+          byFileId: byFileId,
+          aliasesByPath: aliasesByPath,
+          aliasesByFileId: aliasesByFileId,
+          metadata: metadata,
+          translations: translations,
+        ),
+      );
+      expect(await file.readAsString(), expected);
+    });
+
+    test('a strict save failure throws while a non-strict save only logs',
+        () async {
+      final file = root.transcriptsFile;
+      await file.parent.create(recursive: true);
+      final blocking = Directory(file.path);
+      await blocking.create(recursive: true);
+      addTearDown(() async {
+        final temporary = File('${file.path}.tmp');
+        if (await temporary.exists()) await temporary.delete();
+        if (await blocking.exists()) await blocking.delete(recursive: true);
+      });
+      final lines = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) {
+        if (message != null) lines.add(message);
+      };
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      await expectLater(
+        TranscriptStore.save(
+          byPath: const {'/tmp/1.wav': 'text'},
+          byFileId: const {1: 'text'},
+          aliasesByPath: const {},
+          aliasesByFileId: const {},
+          strict: true,
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(lines, isNotEmpty);
+      expect(lines.last, contains('[TranscriptStore] save failed: '));
+      final afterStrict = lines.length;
+
+      await TranscriptStore.save(
+        byPath: const {'/tmp/1.wav': 'text'},
+        byFileId: const {1: 'text'},
+        aliasesByPath: const {},
+        aliasesByFileId: const {},
+        strict: false,
+      );
+      expect(lines.length, greaterThan(afterStrict));
+      expect(lines.last, contains('[TranscriptStore] save failed: '));
+    });
+
+    test('source lock: parse and write dispatch to a worker isolate', () {
+      final source = File('lib/state/transcript_store.dart').readAsStringSync();
+      expect(source, contains('compute(_decodeOffThread'));
+      expect(source, contains('compute(_writeEncodedOffThread'));
+      expect(source, isNot(contains('Isolate.run')));
+      expect(source, isNot(contains('Isolate.spawn')));
+      expect(source, isNot(contains('Isolate.spawnUri')));
+      expect(source, isNot(contains('Isolate(')));
     });
   });
 }

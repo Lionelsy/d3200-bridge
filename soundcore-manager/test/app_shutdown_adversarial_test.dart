@@ -208,7 +208,7 @@ AppShutdownCoordinator _coordinator(
   Duration stopCap = const Duration(milliseconds: 500),
   Duration disconnectCap = const Duration(milliseconds: 500),
   Duration bridgeCap = const Duration(milliseconds: 400),
-  Duration reserve = const Duration(milliseconds: 900),
+  Duration reserve = const Duration(milliseconds: 1300),
 }) {
   final target = RecorderShutdownTarget(
     // main.dart:51-63, verbatim.

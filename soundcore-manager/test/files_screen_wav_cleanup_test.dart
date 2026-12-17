@@ -17,6 +17,8 @@ import 'package:anker_recorder/state/wav_cleanup.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
 import 'package:anker_recorder/theme/app_tokens.dart';
 import 'package:anker_recorder/ui/screens/files_screen.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -105,6 +107,10 @@ class _FakeCleanupController extends RecorderController {
   /// in-flight UI before the batch completes.
   Completer<void>? executeGate;
 
+  /// When set, [prepareWavCleanup] waits for it so a test can inspect the
+  /// loading state before the inventory arrives.
+  Completer<WavCleanupPlan>? prepareGate;
+
   /// Next N [prepareWavCleanup] calls throw, emulating a directory that is
   /// temporarily unreadable while the sheet rescans after a kept-open run.
   int prepareFailuresRemaining = 0;
@@ -122,6 +128,8 @@ class _FakeCleanupController extends RecorderController {
       prepareFailuresRemaining--;
       throw StateError('scan failed');
     }
+    final gate = prepareGate;
+    if (gate != null) return gate.future;
     return plan;
   }
 
@@ -188,6 +196,7 @@ Future<void> _pumpFiles(
   Size size = const Size(390, 844),
   double scale = 1,
   ThemeData? theme,
+  bool disableAnimations = false,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -201,8 +210,10 @@ Future<void> _pumpFiles(
       child: MaterialApp(
         theme: theme,
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context)
-              .copyWith(textScaler: TextScaler.linear(scale)),
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(scale),
+            disableAnimations: disableAnimations,
+          ),
           child: child!,
         ),
         home: const Scaffold(body: FilesBody()),
@@ -307,6 +318,73 @@ void main() {
           AppSpacing.lg,
     );
   });
+
+  testWidgets(
+    'the candidate list uses comfortable rows and 8 pt section spacing',
+    (tester) async {
+      final controller = _controller(
+        _plan(
+          wavCount: 3,
+          wavBytes: 6000,
+          candidates: [
+            _candidate(fileId: _fileId + 1, label: '会议 1', wavBytes: 1000),
+            _candidate(fileId: _fileId + 2, label: '会议 2', wavBytes: 2000),
+            _candidate(fileId: _fileId + 3, label: '会议 3', wavBytes: 3000),
+          ],
+        ),
+      );
+      await _pumpFiles(tester, controller, size: const Size(390, 1400));
+      await _openSheet(tester);
+
+      final rows = find.byType(CheckboxListTile);
+      expect(rows, findsNWidgets(3));
+      for (final tile in tester.widgetList<CheckboxListTile>(rows)) {
+        expect(tile.dense, isNot(isTrue), reason: 'dense rows shrink tap targets');
+      }
+      for (final row in rows.evaluate()) {
+        expect(
+          tester.getSize(find.byWidget(row.widget)).height,
+          greaterThanOrEqualTo(56),
+          reason: 'candidate rows keep a comfortable tap target',
+        );
+      }
+
+      final summary = find.byKey(const ValueKey('wav-cleanup-summary'));
+      final note = find.byKey(const ValueKey('wav-cleanup-scan-note'));
+      expect(
+        tester.getTopLeft(note).dy - tester.getBottomLeft(summary).dy,
+        closeTo(AppSpacing.sm, 0.5),
+        reason: 'summary and scan note are separated by 8 pt',
+      );
+
+      final bulk = find.byKey(const ValueKey('wav-cleanup-bulk-actions'));
+      final label = find.text('勾选要清理的 WAV（默认不选）：');
+      expect(
+        tester.getTopLeft(bulk).dy - tester.getBottomLeft(label).dy,
+        closeTo(AppSpacing.sm, 0.5),
+        reason: 'candidate label to bulk actions is 8 pt',
+      );
+      expect(
+        tester.getTopLeft(rows.first).dy - tester.getBottomLeft(bulk).dy,
+        closeTo(AppSpacing.sm, 0.5),
+        reason: 'bulk actions to first candidate is 8 pt',
+      );
+      final firstRect = tester.getRect(rows.at(0));
+      final secondRect = tester.getRect(rows.at(1));
+      final thirdRect = tester.getRect(rows.at(2));
+      expect(
+        secondRect.top - firstRect.bottom,
+        closeTo(AppSpacing.sm, 0.5),
+        reason: 'candidate rows are separated by 8 pt',
+      );
+      expect(
+        thirdRect.top - secondRect.bottom,
+        closeTo(AppSpacing.sm, 0.5),
+        reason: 'candidate rows are separated by 8 pt',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('cancel closes the sheet without deleting anything', (
     tester,
@@ -606,8 +684,8 @@ void main() {
     });
   });
 
-  // ── I2: bulk selection and kept-open results ────────────────────────
-  group('I2 cleanup-sheet bulk selection', () {
+  // ── Bulk selection and kept-open results ────────────────────────────
+  group('cleanup-sheet bulk selection', () {
     final ids = [_fileId + 1, _fileId + 2, _fileId + 3];
 
     List<WavCleanupCandidate> candidates() => [
@@ -1051,8 +1129,8 @@ void main() {
     );
   });
 
-  // ── E2: kept-open failure reasons, failed rescan and retry ──────────
-  group('E2 kept-open failure details and rescan retry', () {
+  // ── Kept-open failure reasons, failed rescan and retry ──────────
+  group('kept-open failure details and rescan retry', () {
     final ids = [_fileId + 1, _fileId + 2, _fileId + 3];
 
     Finder confirm() => find.byKey(const ValueKey('wav-cleanup-confirm'));
@@ -1992,4 +2070,588 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('truncated candidate rows keep their full text in tooltips', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    const longTitle =
+        '产品周会：关于下一代录音设备的用户体验、连接稳定性与录音保留策略的复盘会议记录';
+    final candidate = _candidate(
+      label: longTitle,
+      wavBytes: 44 + 1920 * 50000,
+    );
+    final controller = _controller(
+      _plan(wavCount: 1, wavBytes: candidate.wavBytes, candidates: [candidate]),
+    );
+    await _pumpFiles(
+      tester,
+      controller,
+      size: const Size(360, 740),
+      scale: 2,
+      disableAnimations: true,
+    );
+    await _openSheet(tester);
+
+    final row = find.byKey(ValueKey('wav-cleanup-candidate-$_fileId'));
+    expect(row, findsOneWidget);
+    final rowTexts = find.descendant(of: row, matching: find.byType(Text));
+    expect(rowTexts, findsNWidgets(2));
+    final titleFinder = find.descendant(
+      of: row,
+      matching: find.text(longTitle),
+    );
+    expect(titleFinder, findsOneWidget);
+    final subtitleFinder = find.descendant(
+      of: row,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Text && widget.data != longTitle,
+      ),
+    );
+    expect(subtitleFinder, findsOneWidget);
+    final subtitle = tester.widget<Text>(subtitleFinder).data!;
+
+    for (final (finder, expected) in [
+      (titleFinder, longTitle),
+      (subtitleFinder, subtitle),
+    ]) {
+      final text = tester.widget<Text>(finder);
+      expect(text.maxLines, 1);
+      expect(text.overflow, TextOverflow.ellipsis);
+      final paragraph = tester.renderObject<RenderParagraph>(finder);
+      expect(
+        paragraph.didExceedMaxLines,
+        isTrue,
+        reason: 'the row must actually truncate at 360 px / 2x for $expected',
+      );
+      final tooltipFinder = find.ancestor(
+        of: finder,
+        matching: find.byType(Tooltip),
+      );
+      expect(tooltipFinder, findsOneWidget);
+      final tooltip = tester.widget<Tooltip>(tooltipFinder);
+      expect(tooltip.message, expected);
+      expect(
+        tooltip.excludeFromSemantics,
+        isTrue,
+        reason: 'the row label must stay the semantic name, not a tooltip',
+      );
+      final data = tester.getSemantics(finder).getSemanticsData();
+      expect(data.label, contains(expected));
+      expect(data.tooltip, isEmpty);
+    }
+
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(row).value, isTrue);
+    expect(tester.takeException(), isNull);
+    handle.dispose();
+  });
+
+  testWidgets('the loading spinner is static when animations are reduced', (
+    tester,
+  ) async {
+    final plan = _plan(candidates: [_candidate()]);
+    final controller = _controller(plan);
+    final gate = Completer<WavCleanupPlan>();
+    controller.prepareGate = gate;
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete(plan);
+    });
+    await _pumpFiles(tester, controller, disableAnimations: true);
+    await tester.tap(find.byKey(const ValueKey('wav-storage-details')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(
+      tester.binding.hasScheduledFrame,
+      isFalse,
+      reason: 'reduced motion must stop the loading spinner from ticking',
+    );
+    expect(tester.takeException(), isNull);
+
+    gate.complete(plan);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('wav-cleanup-candidate-$_fileId')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('the loading spinner keeps ticking with normal motion', (
+    tester,
+  ) async {
+    final plan = _plan(candidates: [_candidate()]);
+    final controller = _controller(plan);
+    final gate = Completer<WavCleanupPlan>();
+    controller.prepareGate = gate;
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete(plan);
+    });
+    await _pumpFiles(tester, controller);
+    await tester.tap(find.byKey(const ValueKey('wav-storage-details')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    expect(tester.takeException(), isNull);
+
+    gate.complete(plan);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('wav-cleanup-candidate-$_fileId')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('the running progress bar is static when animations are reduced', (
+    tester,
+  ) async {
+    final plan = _plan(
+      wavCount: 1,
+      wavBytes: 1000,
+      candidates: [_candidate(wavBytes: 1000)],
+    );
+    final controller = _controller(
+      plan,
+      outcome: const WavCleanupOutcome(deleted: 1, freedBytes: 1000),
+    );
+    final gate = Completer<void>();
+    controller.executeGate = gate;
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete();
+    });
+    await _pumpFiles(tester, controller, disableAnimations: true);
+    await _openSheet(tester);
+
+    final row = find.byKey(ValueKey('wav-cleanup-candidate-$_fileId'));
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    final confirm = find.byKey(const ValueKey('wav-cleanup-confirm'));
+    await tester.ensureVisible(confirm);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('清理')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.text('正在清理，请勿退出…'), findsOneWidget);
+    expect(
+      tester.binding.hasScheduledFrame,
+      isFalse,
+      reason: 'reduced motion must stop the progress bar from ticking',
+    );
+    expect(tester.takeException(), isNull);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('wav-cleanup-sheet')), findsNothing);
+  });
+
+  testWidgets('the running progress bar keeps ticking with normal motion', (
+    tester,
+  ) async {
+    final plan = _plan(
+      wavCount: 1,
+      wavBytes: 1000,
+      candidates: [_candidate(wavBytes: 1000)],
+    );
+    final controller = _controller(
+      plan,
+      outcome: const WavCleanupOutcome(deleted: 1, freedBytes: 1000),
+    );
+    final gate = Completer<void>();
+    controller.executeGate = gate;
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete();
+    });
+    await _pumpFiles(tester, controller);
+    await _openSheet(tester);
+
+    final row = find.byKey(ValueKey('wav-cleanup-candidate-$_fileId'));
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    final confirm = find.byKey(const ValueKey('wav-cleanup-confirm'));
+    await tester.ensureVisible(confirm);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('清理')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    expect(tester.takeException(), isNull);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('wav-cleanup-sheet')), findsNothing);
+  });
+
+  testWidgets(
+    'Tab reaches a candidate, Space toggles it and Escape closes an idle sheet '
+    'without deleting',
+    (tester) async {
+      final controller = _controller(
+        _plan(wavCount: 1, wavBytes: 1000, candidates: [_candidate(wavBytes: 1000)]),
+      );
+      await _pumpFiles(tester, controller, disableAnimations: true);
+      await _openSheet(tester);
+
+      final row = find.byKey(ValueKey('wav-cleanup-candidate-$_fileId'));
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await _tabTo(tester, row);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(row).value, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('wav-cleanup-sheet')), findsNothing);
+      expect(controller.executeCalls, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a running batch blocks Escape and disables both actions',
+    (tester) async {
+      final controller = _controller(
+        _plan(
+          wavCount: 1,
+          wavBytes: 1000,
+          candidates: [_candidate(wavBytes: 1000)],
+        ),
+        outcome: const WavCleanupOutcome(deleted: 1, freedBytes: 1000),
+      );
+      final gate = Completer<void>();
+      controller.executeGate = gate;
+      addTearDown(() {
+        if (!gate.isCompleted) gate.complete();
+      });
+      await _pumpFiles(tester, controller, disableAnimations: true);
+      await _openSheet(tester);
+
+      final row = find.byKey(ValueKey('wav-cleanup-candidate-$_fileId'));
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      final confirm = find.byKey(const ValueKey('wav-cleanup-confirm'));
+      await tester.ensureVisible(confirm);
+      await tester.pumpAndSettle();
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: find.byType(AlertDialog), matching: find.text('清理')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('正在清理，请勿退出…'), findsOneWidget);
+      final popScope = tester.widget<PopScope>(
+        find.ancestor(
+          of: find.byKey(const ValueKey('wav-cleanup-sheet')),
+          matching: find.byType(PopScope),
+        ),
+      );
+      expect(popScope.canPop, isFalse);
+      expect(
+        tester
+            .widget<TextButton>(
+              find.byKey(const ValueKey('wav-cleanup-cancel')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('wav-cleanup-sheet')), findsOneWidget);
+      expect(controller.executeCalls, 1);
+
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('wav-cleanup-sheet')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('the sheet fits 320x740 at 2x and keeps the action row usable', (
+    tester,
+  ) async {
+    final controller = _controller(
+      _plan(wavCount: 1, wavBytes: 1000, candidates: [_candidate(wavBytes: 1000)]),
+    );
+    await _pumpFiles(
+      tester,
+      controller,
+      size: const Size(320, 740),
+      scale: 2,
+      disableAnimations: true,
+    );
+    await _openSheet(tester);
+    expect(tester.takeException(), isNull);
+
+    final sheet = find.byKey(const ValueKey('wav-cleanup-sheet'));
+    final sheetRect = tester.getRect(sheet);
+    expect(sheetRect.left, greaterThanOrEqualTo(0));
+    expect(sheetRect.right, lessThanOrEqualTo(320));
+    expect(sheetRect.bottom, lessThanOrEqualTo(740));
+
+    final cancel = find.byKey(const ValueKey('wav-cleanup-cancel'));
+    final confirm = find.byKey(const ValueKey('wav-cleanup-confirm'));
+    for (final action in [cancel, confirm]) {
+      expect(action.hitTestable(), findsOneWidget);
+      final rect = tester.getRect(action);
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(320));
+      expect(rect.bottom, lessThanOrEqualTo(740));
+    }
+
+    final row = find.byKey(ValueKey('wav-cleanup-candidate-$_fileId'));
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(
+      tester.widget<AlertDialog>(find.byType(AlertDialog)).scrollable,
+      isTrue,
+    );
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('取消')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(controller.executeCalls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'WAV cleanup updates the cross-tab selection badge for remaining selections',
+    (tester) async {
+      const other = '/tmp/1783917000.opus';
+      final controller = _ReplacingCleanupController(
+        plan: _plan(candidates: [_candidate()]),
+        wavBreakdown: const WavStorageBreakdown(
+          count: 2,
+          bytes: 5848,
+          reclaimableCount: 1,
+          reclaimableBytes: 3884,
+        ),
+      )
+        ..connected = true
+        ..files = [OfflineFileEntry(fileId: 1700000000, sizeBytes: 160)];
+      addTearDown(controller.dispose);
+      await _pumpFiles(tester, controller);
+      controller.exportedPaths = ['/tmp/$_fileId.wav', other];
+      controller.localPathsByFileId
+        ..clear()
+        ..[_fileId] = '/tmp/$_fileId.wav'
+        ..[1783917000] = other;
+      controller.notifyListeners();
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('local-select-toggle')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('全选'));
+      await tester.pumpAndSettle();
+      expect(find.text('已选 2 项'), findsOneWidget);
+
+      await _openSheet(tester);
+      final candidate = find.byKey(
+        ValueKey('wav-cleanup-candidate-$_fileId'),
+      );
+      await tester.ensureVisible(candidate);
+      await tester.pumpAndSettle();
+      await tester.tap(candidate);
+      await tester.pumpAndSettle();
+      final confirm = find.byKey(const ValueKey('wav-cleanup-confirm'));
+      await tester.ensureVisible(confirm);
+      await tester.pumpAndSettle();
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('清理'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('wav-cleanup-sheet')), findsNothing);
+      expect(controller.exportedPaths, ['/tmp/$_fileId.opus', other]);
+      expect(find.text('已选 1 项'), findsOneWidget);
+
+      await tester.tap(find.text('设备端 (1)'));
+      await tester.pumpAndSettle();
+      final pill = find.byKey(
+        const ValueKey('tab-local-selection-indicator'),
+      );
+      expect(pill, findsOneWidget);
+      expect(
+        find.descendant(of: pill, matching: find.text('1')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'WAV cleanup drops a stale-only selection and removes the cross-tab badge',
+    (tester) async {
+      final controller = _ReplacingCleanupController(
+        plan: _plan(candidates: [_candidate()]),
+        wavBreakdown: const WavStorageBreakdown(
+          count: 1,
+          bytes: 3884,
+          reclaimableCount: 1,
+          reclaimableBytes: 3884,
+        ),
+      )
+        ..connected = true
+        ..files = [OfflineFileEntry(fileId: 1700000000, sizeBytes: 160)];
+      addTearDown(controller.dispose);
+      await _pumpFiles(tester, controller);
+
+      await tester.tap(find.byKey(const ValueKey('local-select-toggle')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('全选'));
+      await tester.pumpAndSettle();
+      expect(find.text('已选 1 项'), findsOneWidget);
+
+      await _openSheet(tester);
+      final candidate = find.byKey(
+        ValueKey('wav-cleanup-candidate-$_fileId'),
+      );
+      await tester.ensureVisible(candidate);
+      await tester.pumpAndSettle();
+      await tester.tap(candidate);
+      await tester.pumpAndSettle();
+      final confirm = find.byKey(const ValueKey('wav-cleanup-confirm'));
+      await tester.ensureVisible(confirm);
+      await tester.pumpAndSettle();
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('清理'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('wav-cleanup-sheet')), findsNothing);
+      expect(controller.exportedPaths, ['/tmp/$_fileId.opus']);
+      expect(
+        find.byKey(const ValueKey('recording-selection-toolbar')),
+        findsNothing,
+      );
+
+      await tester.tap(find.text('设备端 (1)'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('tab-local-selection-indicator')),
+        findsNothing,
+      );
+      await tester.tap(find.text('本地 (1)'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('recording-selection-toolbar')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+class _ReplacingCleanupController extends _FakeCleanupController {
+  _ReplacingCleanupController({
+    required super.plan,
+    required super.wavBreakdown,
+  }) : super(outcome: const WavCleanupOutcome(deleted: 1, freedBytes: 3884));
+
+  @override
+  Future<WavCleanupOutcome> executeWavCleanup(
+    WavCleanupPlan plan, {
+    Set<int>? selectedWavFileIds,
+  }) async {
+    final outcome = await super.executeWavCleanup(
+      plan,
+      selectedWavFileIds: selectedWavFileIds,
+    );
+    if (outcome.deleted <= 0) return outcome;
+    final cleanedIds =
+        selectedWavFileIds ??
+        plan.candidates.map((candidate) => candidate.fileId).toSet();
+    final nextPaths = <String>[];
+    for (final path in exportedPaths) {
+      final id = _exportPathId(path);
+      if (path.endsWith('.wav') && id != null && cleanedIds.contains(id)) {
+        nextPaths.add('${path.substring(0, path.length - 4)}.opus');
+      } else {
+        nextPaths.add(path);
+      }
+    }
+    exportedPaths = nextPaths;
+    localPathsByFileId.clear();
+    for (final path in nextPaths) {
+      final id = _exportPathId(path);
+      if (id != null) localPathsByFileId[id] = path;
+    }
+    notifyListeners();
+    return outcome;
+  }
+}
+
+int? _exportPathId(String path) {
+  final name = path.split('/').last;
+  final dot = name.lastIndexOf('.');
+  final stem = dot > 0 ? name.substring(0, dot) : name;
+  return int.tryParse(stem);
+}
+
+bool _focusWithin(Finder finder) {
+  final context = FocusManager.instance.primaryFocus?.context;
+  if (context == null) return false;
+  if (finder.evaluate().contains(context)) return true;
+  var found = false;
+  context.visitAncestorElements((element) {
+    if (finder.evaluate().contains(element)) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
+
+Future<void> _tabTo(WidgetTester tester, Finder target, {int max = 30}) async {
+  for (var i = 0; i < max; i++) {
+    if (_focusWithin(target)) return;
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+  }
+  fail('focus never reached $target within $max Tab presses');
 }

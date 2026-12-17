@@ -108,20 +108,63 @@ class TakeIdentityStore {
     return found;
   }
 
+  /// Compares two identities newest-first without trusting the wall clock for
+  /// different tokens.
+  ///
+  /// Positive App tokens are issued monotonically, so a larger token is newer
+  /// even when the clock froze or moved backwards and an older take was
+  /// written later. Negative device/background tokens are also monotonic: the
+  /// more negative token was issued later. Rows of the *same* token, and
+  /// cross-namespace / preparing (token 0) rows, keep the historical
+  /// `updatedAt` order.
+  static int _compareNewestFirst(TakeIdentity a, TakeIdentity b) {
+    if (a.token != b.token) {
+      final aPositive = a.token > 0;
+      final bPositive = b.token > 0;
+      if (aPositive && bPositive) return b.token.compareTo(a.token);
+      final aNegative = a.token < 0;
+      final bNegative = b.token < 0;
+      if (aNegative && bNegative) return a.token.compareTo(b.token);
+      // A deterministic namespace order keeps the sort total even when the
+      // wall clock moved between namespaces (otherwise equal timestamps let
+      // rows of different files disturb each other's order).
+      if (aPositive != bPositive) return aPositive ? -1 : 1;
+      if (aNegative != bNegative) return aNegative ? 1 : -1;
+    }
+    final byUpdated = b.updatedAt.compareTo(a.updatedAt);
+    if (byUpdated != 0) return byUpdated;
+    final byStarted = b.startedAt.compareTo(a.startedAt);
+    if (byStarted != 0) return byStarted;
+    return b.token.compareTo(a.token);
+  }
+
+  static bool _isNewerThan(TakeIdentity candidate, TakeIdentity? current) =>
+      current == null || _compareNewestFirst(candidate, current) < 0;
+
+  /// Newer-for-file rule: within one namespace the monotonic token decides;
+  /// across App/device namespaces the wall clock is the only common signal.
+  static bool _isNewerForFile(TakeIdentity candidate, TakeIdentity? current) {
+    if (current == null) return true;
+    if (candidate.token != current.token) {
+      if (candidate.token > 0 && current.token > 0) {
+        return candidate.token > current.token;
+      }
+      if (candidate.token < 0 && current.token < 0) {
+        return candidate.token < current.token;
+      }
+    }
+    final byUpdated = candidate.updatedAt.compareTo(current.updatedAt);
+    if (byUpdated != 0) return byUpdated > 0;
+    final byStarted = candidate.startedAt.compareTo(current.startedAt);
+    if (byStarted != 0) return byStarted > 0;
+    return candidate.token > current.token;
+  }
+
   TakeIdentity? identityForFile(int fileId) {
-    final indexed = _fileIndex[fileId];
     TakeIdentity? found;
     for (final take in _takes) {
       if (take.fileId != fileId) continue;
-      if (indexed != null && take.token != indexed) continue;
-      if (found == null || take.updatedAt.isAfter(found.updatedAt)) found = take;
-    }
-    if (found != null) return found;
-    // A stale/missing index must not hide the only entry; fall back to the
-    // newest take that names the file.
-    for (final take in _takes) {
-      if (take.fileId != fileId) continue;
-      if (found == null || take.updatedAt.isAfter(found.updatedAt)) found = take;
+      if (_isNewerForFile(take, found)) found = take;
     }
     return found;
   }
@@ -131,7 +174,7 @@ class TakeIdentityStore {
     TakeIdentity? found;
     for (final take in _takes) {
       if (!take.canResume) continue;
-      if (found == null || take.updatedAt.isAfter(found.updatedAt)) found = take;
+      if (_isNewerThan(take, found)) found = take;
     }
     return found;
   }
@@ -142,6 +185,10 @@ class TakeIdentityStore {
       _loaded = true;
       return;
     }
+    // Anything recorded before this load only lives in memory: `_scheduleWrite`
+    // returns early while `_loaded == false`. Remember it so the merge below
+    // cannot silently drop a token already issued or a take already recorded.
+    final hadUnpersistedState = _revision > _writtenRevision;
     try {
       final file = await _path();
       final bak = File('${file.path}.bak');
@@ -172,8 +219,11 @@ class TakeIdentityStore {
             'take identity journal unreadable; resume/delete disabled',
             firstError ?? 'unknown error',
           );
+          _loaded = true;
+          return;
         }
-        _loaded = true;
+        _loaded = true; // normal first run
+        if (hadUnpersistedState) _scheduleLoadTimeWrite();
         return;
       }
       final version = decoded['version'];
@@ -188,8 +238,13 @@ class TakeIdentityStore {
       }
       final issued = decoded['lastIssuedToken'];
       final device = decoded['lastDeviceToken'];
-      if (issued is num) lastIssuedToken = issued.toInt();
-      if (device is num) lastDeviceToken = device.toInt();
+      if (issued is num && issued.toInt() > lastIssuedToken) {
+        // Never lower a reservation made before the load.
+        lastIssuedToken = issued.toInt();
+      }
+      if (device is num && device.toInt() < lastDeviceToken) {
+        lastDeviceToken = device.toInt();
+      }
       final rawTakes = decoded['takes'];
       final loaded = <TakeIdentity>[];
       if (rawTakes is Iterable) {
@@ -201,7 +256,7 @@ class TakeIdentityStore {
       // Collapse duplicate rows (a `live` and a path-less `final` for the same
       // token were legal in an older build). This is in-memory and idempotent;
       // the next real write persists the folded form.
-      final folded = _foldIdentities(loaded);
+      var folded = _foldIdentities(loaded);
       if (fromBackup) {
         // `.bak` is the previous generation: the newer (damaged) main file may
         // already have finalized a take that still looks live here. A
@@ -220,21 +275,37 @@ class TakeIdentityStore {
           'unproven until rewritten',
         );
       }
+      // Records made before (or during) the load are already in `_takes`; fold
+      // them with the on-disk rows so the phase only moves forward and a
+      // pre-load terminal take is never rolled back by a stale `live` row.
+      final preLoadRows = List<TakeIdentity>.of(_takes);
+      if (preLoadRows.isNotEmpty) {
+        folded = _foldIdentities([...folded, ...preLoadRows]);
+      }
       // A row is a reservation even when the `lastIssuedToken`/
       // `lastDeviceToken` fields were missing or damaged.
       for (final take in folded) {
         _reserveToken(take);
       }
-      _takes.addAll(folded);
+      _takes
+        ..clear()
+        ..addAll(folded);
       _rebuildIndex();
       _prune();
       _loaded = true;
-      _revision = _writtenRevision;
+      if (hadUnpersistedState || _revision > _writtenRevision) {
+        // Persist the merged form so a restart sees the pre-load reservation
+        // and records. Kept fail-closed on the paths above: a damaged or
+        // unsupported journal is never overwritten.
+        _scheduleLoadTimeWrite();
+      } else {
+        _revision = _writtenRevision;
+      }
     } catch (error, stack) {
       _loadFailed = true;
       logAppError('take identity journal load failed', error);
       debugPrint('$stack');
-      _loaded = true;
+      _loaded = true; // fail-closed: no write is scheduled here
     }
   }
 
@@ -318,6 +389,65 @@ class TakeIdentityStore {
     }
     _takes.removeWhere((take) => matches.any((m) => identical(m, take)));
     _takes.add(merged);
+    _rebuildIndex();
+    _prune();
+    _revision++;
+    _scheduleWrite();
+    return true;
+  }
+
+  /// Rolls a committed `stopping` App identity back to the pre-stop phase
+  /// after the App stop write failed.
+  ///
+  /// Normal writes stay monotonic ([record] still rejects every lower phase).
+  /// This controlled exception is limited to the exact `stopping -> paused`
+  /// or `stopping -> live` rollback for a failed `0x18/82 00`, so a concurrent
+  /// resume/stop failure cannot leave the journal parked at `stopping` with no
+  /// stop actually in flight.
+  bool rollbackFailedStop(TakeIdentity identity) {
+    if (!enabled) return false;
+    if (identity.token <= 0 ||
+        identity.owner != TakeOwner.app ||
+        (identity.phase != TakePhase.paused &&
+            identity.phase != TakePhase.live)) {
+      return record(identity);
+    }
+    final matches = <TakeIdentity>[
+      for (final take in _takes)
+        if (take.token == identity.token) take,
+    ];
+    if (matches.isEmpty) return record(identity);
+    TakeIdentity existing;
+    var deduped = false;
+    if (matches.length == 1) {
+      existing = matches.single;
+    } else {
+      final ordered = List<TakeIdentity>.from(matches)
+        ..sort((a, b) => a.updatedAt.compareTo(b.updatedAt));
+      var folded = ordered.first;
+      for (final next in ordered.skip(1)) {
+        folded = _mergeIdentities(folded, next);
+      }
+      existing = folded;
+      deduped = true;
+    }
+    if (existing.owner != TakeOwner.app ||
+        existing.phase != TakePhase.stopping) {
+      return record(identity);
+    }
+    final reservationChanged = _reserveToken(identity);
+    final merged = _mergeIdentities(existing, identity);
+    final rolled = merged.copyWith(phase: identity.phase);
+    if (!deduped && _sameFacts(existing, rolled)) {
+      if (reservationChanged) {
+        _revision++;
+        _scheduleWrite();
+        return true;
+      }
+      return false;
+    }
+    _takes.removeWhere((take) => matches.any((m) => identical(m, take)));
+    _takes.add(rolled);
     _rebuildIndex();
     _prune();
     _revision++;
@@ -524,6 +654,7 @@ class TakeIdentityStore {
   void supersedeOtherAppTakes({required int exceptToken, DateTime? now}) {
     if (!enabled) return;
     final stamp = now ?? DateTime.now();
+    var changed = false;
     for (var i = 0; i < _takes.length; i++) {
       final take = _takes[i];
       if (take.owner != TakeOwner.app) continue;
@@ -533,7 +664,13 @@ class TakeIdentityStore {
         phase: TakePhase.superseded,
         updatedAt: stamp,
       );
+      changed = true;
     }
+    // With no row changed, `_fileIndex` is already in sync with `_takes`: the
+    // index is only maintained through `_rebuildIndex()` at each mutation of
+    // `_takes` (add, merge, dedup, prune). Skipping the refresh here avoids a
+    // full serialise, `.bak` copy, fsync and rename for a no-op supersede.
+    if (!changed) return;
     _rebuildIndex();
     _revision++;
     _scheduleWrite();
@@ -571,6 +708,12 @@ class TakeIdentityStore {
     final injected = debugFile ?? debugFileOverride;
     if (injected != null) return injected;
     return debugFile = await AppPaths.supportFile('take_identity.json');
+  }
+
+  /// Persists the merged form (load-time normalisation and/or pre-load records).
+  void _scheduleLoadTimeWrite() {
+    _revision = _writtenRevision + 1;
+    _scheduleWrite();
   }
 
   void _scheduleWrite() {
@@ -649,7 +792,7 @@ class TakeIdentityStore {
 
   List<TakeIdentity> _sortedNewestFirst() {
     final sorted = List<TakeIdentity>.from(_takes)
-      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      ..sort(_compareNewestFirst);
     return sorted;
   }
 

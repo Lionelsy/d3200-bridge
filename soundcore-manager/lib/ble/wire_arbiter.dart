@@ -111,6 +111,11 @@ class WireArbiter {
   /// (or throwing) tombstones the frame: it is never written and the future
   /// fails with [WireWriteCancelled].
   ///
+  /// [onWireStarted] runs synchronously when the frame becomes the active
+  /// platform write, right before the write is invoked. A caller can use it to
+  /// record that a frame could have reached the device even if a later link
+  /// drop abandons the waiting future.
+  ///
   /// [onWireCompleted] runs synchronously when the platform write future
   /// completes, before this job's own future completes. Callers use it to
   /// record "my request write finished" at the exact wire boundary: a response
@@ -120,6 +125,7 @@ class WireArbiter {
     List<int> frame, {
     WireClass wireClass = WireClass.transport,
     bool Function()? stillValid,
+    void Function()? onWireStarted,
     void Function()? onWireCompleted,
   }) {
     if (_disposed) {
@@ -131,6 +137,7 @@ class WireArbiter {
       timeout: timeoutFor(wireClass),
       fatalOnTimeout: true,
       stillValid: stillValid,
+      onWireStarted: onWireStarted,
       onWireCompleted: onWireCompleted,
     );
     _enqueue(job);
@@ -211,6 +218,14 @@ class WireArbiter {
 
   void _start(_WireJob job) {
     _active = job;
+    final started = job.onWireStarted;
+    if (started != null) {
+      try {
+        started();
+      } catch (_) {
+        // A lifecycle hook must never break the wire.
+      }
+    }
     unawaited(_run(job));
   }
 
@@ -225,7 +240,9 @@ class WireArbiter {
 
   void _finish(_WireJob job, [Object? error, StackTrace? stack]) {
     // A late completion of a job that failAll/timeout already abandoned must
-    // not clear the job that now owns the wire.
+    // not touch the job that now owns the wire, and must not run its
+    // completion hook (the caller already saw the failure).
+    if (job.isCompleted) return;
     if (identical(_active, job)) _active = null;
     job.timer?.cancel();
     job.timer = null;
@@ -319,6 +336,7 @@ class _WireJob {
     required this.timeout,
     required this.fatalOnTimeout,
     this.stillValid,
+    this.onWireStarted,
     this.onWireCompleted,
   });
 
@@ -327,6 +345,7 @@ class _WireJob {
   final Duration timeout;
   final bool fatalOnTimeout;
   final bool Function()? stillValid;
+  final void Function()? onWireStarted;
   final void Function()? onWireCompleted;
   final Completer<void> completer = Completer<void>();
   Timer? timer;

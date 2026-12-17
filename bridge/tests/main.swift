@@ -22,6 +22,10 @@ import Foundation
 //   "$probe_dir/dsp_probe" --selftest
 //   "$probe_dir/dsp_probe" --profile far --switch 1.2:close \
 //     --in speech.raw --out speech-far-then-close.raw
+//
+// --selftest runs the DSP fast-gate, gain-ramp, reset and passthrough checks;
+// the odd-carry check also exercises DriftResampler, but only in the opt-in
+// build.
 
 let sampleRate = 48000.0
 
@@ -164,9 +168,9 @@ func check(_ name: String, _ passed: Bool, _ detail: String) {
     if !passed { selftestFailures += 1 }
 }
 
-/// D1: the fast gate must freeze the AGC between phrases. The 2 ms lookahead
+/// Fast gate: must freeze the AGC between phrases. The 2 ms lookahead
 /// tail is skipped by measuring from tone_end+0.1 s.
-func testD1() {
+func testFastGate() {
     let firstTone = toneSamples(seconds: 0.5, hz: 300, amplitude: 0.3)
     var seed: UInt32 = 0x5EED_1234
     let noise = noiseSamples(seconds: 3.0, amplitude: 10, seed: &seed)
@@ -176,7 +180,7 @@ func testD1() {
     let processor = AudioProcessor(profile: .far)
     let output = runChunked(processor, input)
     guard output.count == input.count else {
-        check("D1 output length", false, "in=\(input.count) out=\(output.count)")
+        check("output length", false, "in=\(input.count) out=\(output.count)")
         return
     }
 
@@ -185,12 +189,12 @@ func testD1() {
     let riseB = dbFS(rmsValue(window(output, from: 2.8, to: 2.9)))
         - dbFS(rmsValue(window(input, from: 2.8, to: 2.9)))
     check(
-        "D1 fast gate noise rise early",
+        "fast gate noise rise early",
         riseA < 4.0,
         String(format: "%.1f dB (limit < 4.0 dB)", riseA)
     )
     check(
-        "D1 fast gate noise rise late",
+        "fast gate noise rise late",
         riseB < 4.0,
         String(format: "%.1f dB (limit < 4.0 dB)", riseB)
     )
@@ -201,7 +205,7 @@ func testD1() {
     let steady = rmsValue(window(output, from: 3.9, to: 4.0))
     let onsetDelta = dbFS(onset) - dbFS(steady)
     check(
-        "D1 onset vs steady",
+        "onset vs steady",
         abs(onsetDelta) < 3.0,
         String(format: "%.1f dB (limit < 3.0 dB)", onsetDelta)
     )
@@ -222,19 +226,19 @@ func testD1() {
     let afterRms = rmsValue(window(after, from: 0.04, to: 0.1))
     let frozenDelta = dbFS(afterRms) - dbFS(beforeRms)
     check(
-        "D1 close digital silence stays silent",
+        "close digital silence stays silent",
         quietRms == 0 || dbFS(quietRms) < -90,
         String(format: "%.1f dBFS", dbFS(quietRms))
     )
     check(
-        "D1 close silence freezes AGC",
+        "close silence freezes AGC",
         abs(frozenDelta) < 3.0,
         String(format: "%.1f dB (limit < 3.0 dB)", frozenDelta)
     )
 }
 
-/// D2: switching far -> close must ramp the 24 dB gain change, not snap it.
-func testD2() {
+/// Gain ramp: switching far -> close must ramp the 24 dB gain change, not snap it.
+func testGainRamp() {
     let input = toneSamples(seconds: 1.2, hz: 300, amplitude: 0.006)
     let processor = AudioProcessor(profile: .far)
     let switchFrame = Int(0.5 * sampleRate)
@@ -256,15 +260,15 @@ func testD2() {
     }
     let jump = maxJump(output)
     check(
-        "D2 far->close click",
+        "far->close click",
         jump < 500,
         "maxJump=\(jump) (limit < 500)"
     )
 }
 
-/// D3: reset() and the .off boundary must drop the 2 ms lookahead so stale
+/// Lookahead reset: reset() and the .off boundary must drop the 2 ms lookahead so stale
 /// audio from before a gap cannot replay into the resumed stream.
-func testD3() {
+func testResetLookahead() {
     let tone = toneSamples(seconds: 0.3, hz: 300, amplitude: 0.5)
     let silence = [Int16](repeating: 0, count: 960) // 20 ms
 
@@ -274,7 +278,7 @@ func testD3() {
     let leak = runChunked(leaky, silence)
     let leakPeak = peakValue(leak.prefix(96))
     check(
-        "D3 lookahead leak without reset",
+        "lookahead leak without reset",
         leakPeak > 100,
         "peak=\(leakPeak) (expected > 100)"
     )
@@ -286,7 +290,7 @@ func testD3() {
     let afterReset = runChunked(resetProcessor, silence)
     let resetPeak = peakValue(afterReset.prefix(96))
     check(
-        "D3 reset clears lookahead",
+        "reset clears lookahead",
         resetPeak < 100,
         "peak=\(resetPeak) (limit < 100)"
     )
@@ -300,14 +304,14 @@ func testD3() {
     let afterToggle = runChunked(toggled, silence)
     let togglePeak = peakValue(afterToggle.prefix(96))
     check(
-        "D3 off/on clears lookahead",
+        "off/on clears lookahead",
         togglePeak < 100,
         "peak=\(togglePeak) (limit < 100)"
     )
 }
 
-/// D5: a trailing odd byte must be carried, not dropped or re-paired.
-func testD5() {
+/// Odd carry: a trailing odd byte must be carried, not dropped or re-paired.
+func testOddCarry() {
     var source = [UInt8](repeating: 0, count: 3000)
     for i in 0..<source.count {
         source[i] = UInt8(truncatingIfNeeded: i * 37 + 11)
@@ -324,7 +328,7 @@ func testD5() {
         offset = end
     }
     check(
-        "D5 AudioProcessor off passthrough",
+        "AudioProcessor off passthrough",
         bypassOut == sourceData,
         "in=\(sourceData.count) out=\(bypassOut.count)"
     )
@@ -339,7 +343,7 @@ func testD5() {
         offset = end
     }
     check(
-        "D5 AudioProcessor odd carry",
+        "AudioProcessor odd carry",
         shirtOut.count == 3000,
         "bytes=\(shirtOut.count) samples=\(shirtOut.count / 2)"
     )
@@ -364,32 +368,98 @@ func testD5() {
     }
     let expected = Array(samples.prefix(1499))
     check(
-        "D5 DriftResampler odd carry count",
+        "DriftResampler odd carry count",
         resampled.count == 1499,
         "samples=\(resampled.count) (expected 1499)"
     )
     check(
-        "D5 DriftResampler odd carry values",
+        "DriftResampler odd carry values",
         resampled == expected,
         resampled == expected ? "exact" : "sample mismatch"
     )
 #endif
 }
 
+/// Off passthrough: `.off` is a byte passthrough at every chunk size the reader can hand
+/// over, including after an active profile warmed the filters/AGC/lookahead,
+/// and an empty input stays empty.
+func testOffPassthrough() {
+    // A fresh instance per size: an odd byte carried by a previous case must
+    // not make this one pass for the wrong reason.
+    for size in [2, 4, 1920, 3000, 8192] {
+        var source = [UInt8](repeating: 0, count: size)
+        for i in 0..<size {
+            source[i] = UInt8(truncatingIfNeeded: i * 37 + 11)
+        }
+        let input = Data(source)
+        let bypass = AudioProcessor(profile: .off)
+        let output = bypass.process(input)
+        check(
+            "off passthrough \(size)B",
+            output == input,
+            "in=\(input.count) out=\(output.count)"
+        )
+    }
+
+    let empty = AudioProcessor(profile: .off)
+    let emptyOutput = empty.process(Data())
+    check(
+        "off keeps an empty input empty",
+        emptyOutput.isEmpty,
+        "out=\(emptyOutput.count)"
+    )
+
+    // Warm .shirt so its state is non-trivial, then switch to .off: every
+    // 1920 B chunk must come out byte-identical (the off-boundary reset drops
+    // the DSP state instead of leaking it into the passthrough).
+    let probe = toneSamples(seconds: 0.1, hz: 300, amplitude: 0.3)
+    let probeData = pcmData(probe)
+    let switched = AudioProcessor(profile: .shirt)
+    _ = runChunked(switched, toneSamples(seconds: 0.1, hz: 300, amplitude: 0.3))
+    switched.setProfile(.off)
+    var identical = true
+    var offset = 0
+    while offset < probeData.count {
+        let end = min(offset + 1920, probeData.count)
+        let chunk = probeData.subdata(in: offset..<end)
+        if switched.process(chunk) != chunk {
+            identical = false
+            break
+        }
+        offset = end
+    }
+    check(
+        "shirt warm -> off passthrough",
+        identical,
+        "bytes=\(probeData.count)"
+    )
+
+    // Control: the same input through .shirt must differ, otherwise the
+    // passthrough assertion above has no discriminating power.
+    let active = AudioProcessor(profile: .shirt)
+    let activeOutput = pcmData(runChunked(active, probe))
+    check(
+        "control: shirt output differs from the input",
+        activeOutput != probeData,
+        "bytes=\(activeOutput.count)"
+    )
+}
+
 #if DSP_PROBE_WITH_RESAMPLER
 let resamplerChecksEnabled = true
 #else
 /// The default probe build links AudioProcessor.swift only, so DriftResampler
-/// does not exist in that binary and D5's resampler half is opt-in.
+/// does not exist in that binary and the resampler half is opt-in.
 let resamplerChecksEnabled = false
 #endif
 
 func runSelfTest() -> Bool {
     selftestFailures = 0
-    testD1()
-    testD2()
-    testD3()
-    testD5()
+    testFastGate()
+    testGainRamp()
+    testResetLookahead()
+    testOddCarry()
+    testOffPassthrough()
     if selftestFailures == 0 {
         print(
             resamplerChecksEnabled

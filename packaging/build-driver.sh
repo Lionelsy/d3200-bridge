@@ -8,6 +8,11 @@
 # Never calls sudo, never writes /Library/Audio/Plug-Ins/HAL, never reloads
 # coreaudiod. Deploying is the user's call (see packaging/build-installer.sh).
 set -euo pipefail
+# The HAL driver is loaded by coreaudiod, which does not run as the building
+# user. A restrictive umask (027/077) in the builder's shell must not produce a
+# pkg payload that root cannot read, so build with 022 and re-assert the mode
+# on the staged pkg root before pkgbuild.
+umask 022
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST="$ROOT/dist"
@@ -19,14 +24,200 @@ SCRIPTS="$ROOT/packaging/driver-scripts"
 fail() { echo "ERROR: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 
+# Parse the app manifest version ("1.2.0+12") into its short version and build
+# number. A missing, blank or malformed value must never fall back to a
+# made-up number: the driver plist and the installer package must agree with
+# the app bundle.
+parse_pubspec_version() { # <pubspec.yaml> <short-var> <build-var>
+  local pubspec="$1" short_var="$2" build_var="$3" raw short build
+  if [ ! -f "$pubspec" ]; then
+    echo "missing version manifest: $pubspec" >&2
+    return 1
+  fi
+  raw="$(sed -n 's/^version:[[:space:]]*\(.*\)$/\1/p' "$pubspec" | head -1 | tr -d '[:space:]')"
+  if ! printf '%s\n' "$raw" | grep -Eq '^[0-9][0-9A-Za-z.-]*(\+[0-9]+)?$'; then
+    echo "version manifest has no parseable version (need MAJOR.MINOR.PATCH+BUILD): '${raw}'" >&2
+    return 1
+  fi
+  case "$raw" in
+    *+*)
+      short="${raw%%+*}"
+      build="${raw#*+}"
+      ;;
+    *)
+      echo "version manifest version '$raw' has no +BUILD suffix" >&2
+      return 1
+      ;;
+  esac
+  if [ -z "$short" ] || ! printf '%s\n' "$build" | grep -Eq '^[0-9]+$'; then
+    echo "version manifest version '$raw' has an empty version or build number" >&2
+    return 1
+  fi
+  printf -v "$short_var" '%s' "$short"
+  printf -v "$build_var" '%s' "$build"
+  return 0
+}
+
+# VERSION and BUILD_NUMBER may still override for a one-off build; VERSION must
+# be the short version (no +build) and BUILD_NUMBER must be all digits.
+apply_version_overrides() {
+  VERSION="${VERSION:-$PUB_VERSION_SHORT}"
+  BUILD_NUMBER="${BUILD_NUMBER:-$PUB_BUILD_NUMBER}"
+  case "$VERSION" in
+    *+*) echo "VERSION must be the short version without +build (got: $VERSION)" >&2; return 1 ;;
+    '') echo "VERSION is empty" >&2; return 1 ;;
+  esac
+  if ! printf '%s\n' "$BUILD_NUMBER" | grep -Eq '^[0-9]+$'; then
+    echo "BUILD_NUMBER must be all digits (got: $BUILD_NUMBER)" >&2
+    return 1
+  fi
+  return 0
+}
+
 PRODUCT_ENV="$ROOT/packaging/product.env"
 [ -f "$PRODUCT_ENV" ] || fail "missing $PRODUCT_ENV"
 # shellcheck disable=SC1090
 . "$PRODUCT_ENV"
-# Version comes from the app manifest; VERSION still overrides for a one-off
-# build. A missing/blank version must never fall back to a made-up number.
-VERSION="${VERSION:-$(sed -n 's/^version:[[:space:]]*\([0-9][0-9A-Za-z.-]*\).*/\1/p' "$ROOT/soundcore-manager/pubspec.yaml" | head -1)}"
-[ -n "$VERSION" ] || fail "VERSION is unset and soundcore-manager/pubspec.yaml has no parseable version"
+PUB_VERSION_SHORT=""
+PUB_BUILD_NUMBER=""
+parse_pubspec_version "$ROOT/soundcore-manager/pubspec.yaml" PUB_VERSION_SHORT PUB_BUILD_NUMBER \
+  || fail "cannot read the app version from soundcore-manager/pubspec.yaml"
+apply_version_overrides || exit 1
+
+# Write a pkgbuild component property list. pkgbuild requires a top-level array
+# of dictionaries, and BundleIsRelocatable=false is stated explicitly so the
+# result does not depend on the OS default (macOS 13.5-26 differ).
+write_component_plist() { # <out> <root-relative-bundle-path>
+  local out="$1" bundle_path="$2"
+  cat > "$out" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+  <dict>
+    <key>BundleHasStrictIdentifier</key>
+    <true/>
+    <key>BundleIsRelocatable</key>
+    <false/>
+    <key>BundleIsVersionChecked</key>
+    <true/>
+    <key>BundleOverwriteAction</key>
+    <string>upgrade</string>
+    <key>RootRelativeBundlePath</key>
+    <string>$bundle_path</string>
+  </dict>
+</array>
+</plist>
+EOF
+}
+
+inject_driver_plist_versions() { # <plist> <short-version> <build-number>
+  local plist="$1" short="$2" build="$3"
+  [ -f "$plist" ] || { echo "Info.plist missing at $plist" >&2; return 1; }
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $short" "$plist" || return 1
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build" "$plist" || return 1
+  [ "$(plutil -extract CFBundleShortVersionString raw -o - "$plist" 2>/dev/null || true)" = "$short" ] || return 1
+  [ "$(plutil -extract CFBundleVersion raw -o - "$plist" 2>/dev/null || true)" = "$build" ] || return 1
+  return 0
+}
+
+# The driver bundle and pkg are reused only when every build input, the version
+# pair, the Xcode toolchain and every output invariant match. Any mismatch
+# falls back to a full build after removing the old outputs.
+DRIVER_CACHE_SCHEMA=1
+DRIVER_CACHE_FINGERPRINT="$DERIV/driver-inputs.sha256"
+
+list_driver_inputs() {
+  local f
+  {
+    find "$ROOT/blackhole-src/BlackHole" -type f 2>/dev/null || true
+    # The Xcode target copies blackhole-src/LICENSE into the bundle's Resources
+    # build phase, so a license edit must invalidate the cached driver.
+    find "$ROOT/blackhole-src" -maxdepth 1 -type f -name LICENSE 2>/dev/null || true
+    # pkgbuild --scripts packs every file under driver-scripts, not only the
+    # two required install scripts, so track the whole directory membership.
+    find "$ROOT/packaging/driver-scripts" -type f 2>/dev/null || true
+    for f in \
+      "$ROOT/blackhole-src/NOTICE" \
+      "$ROOT/blackhole-src/BlackHole.xcodeproj/project.pbxproj" \
+      "$ROOT/packaging/driver-scripts/preinstall" \
+      "$ROOT/packaging/driver-scripts/postinstall" \
+      "$ROOT/packaging/product.env" \
+      "$ROOT/soundcore-manager/pubspec.yaml" \
+      "$ROOT/packaging/build-driver.sh"; do
+      printf '%s\n' "$f"
+    done
+  } | while IFS= read -r f; do
+        printf '%s\n' "${f#"$ROOT"/}"
+      done | LC_ALL=C sort -u
+}
+
+driver_inputs_hash() {
+  local rel file hash_line manifest=""
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    file="$ROOT/$rel"
+    [ -f "$file" ] || { echo "missing driver input: $rel" >&2; return 1; }
+    hash_line="$(shasum -a 256 "$file" | awk '{print $1}')"
+    manifest="${manifest}${hash_line}  ${rel}"$'\n'
+  done < <(list_driver_inputs)
+  manifest="${manifest}schema=${DRIVER_CACHE_SCHEMA}"$'\n'
+  manifest="${manifest}version=${VERSION}"$'\n'
+  manifest="${manifest}build_number=${BUILD_NUMBER}"$'\n'
+  manifest="${manifest}xcodebuild=$(xcodebuild -version 2>/dev/null | tr '\n' ';')"$'\n'
+  printf '%s' "$manifest" | shasum -a 256 | awk '{print $1}'
+}
+
+driver_cache_valid() {
+  local stored actual bundle exec_path plist archs tmp pkg_info payload_bin res_file ok=0
+  [ -f "$DRIVER_CACHE_FINGERPRINT" ] || return 1
+  stored="$(cat "$DRIVER_CACHE_FINGERPRINT" 2>/dev/null | tr -d '[:space:]')"
+  actual="$(driver_inputs_hash 2>/dev/null || true)"
+  [ -n "$stored" ] || return 1
+  [ "$stored" = "$actual" ] || return 1
+  bundle="$OUT/$DRIVER_NAME"
+  exec_path="$bundle/Contents/MacOS/$DRIVER_EXECUTABLE"
+  plist="$bundle/Contents/Info.plist"
+  [ -d "$bundle" ] || return 1
+  [ -f "$plist" ] || return 1
+  [ -f "$OUT/$DRIVER_PKG_NAME" ] || return 1
+  [ "$(plutil -extract CFBundleIdentifier raw -o - "$plist" 2>/dev/null || true)" = "$DRIVER_BUNDLE_ID" ] || return 1
+  [ "$(plutil -extract CFBundleName raw -o - "$plist" 2>/dev/null || true)" = "$DRIVER_CFBUNDLE_NAME" ] || return 1
+  [ "$(plutil -extract CFBundleExecutable raw -o - "$plist" 2>/dev/null || true)" = "$DRIVER_EXECUTABLE" ] || return 1
+  [ "$(plutil -extract CFBundleShortVersionString raw -o - "$plist" 2>/dev/null || true)" = "$VERSION" ] || return 1
+  [ "$(plutil -extract CFBundleVersion raw -o - "$plist" 2>/dev/null || true)" = "$BUILD_NUMBER" ] || return 1
+  [ -f "$exec_path" ] && [ -x "$exec_path" ] || return 1
+  archs="$(lipo -archs "$exec_path" 2>/dev/null || true)"
+  case "$archs" in *arm64*) ;; *) return 1 ;; esac
+  case "$archs" in *x86_64*) ;; *) return 1 ;; esac
+  codesign --verify --deep --strict "$bundle" >/dev/null 2>&1 || return 1
+  for res_file in LICENSE NOTICE D3200Mic.icns; do
+    [ -f "$bundle/Contents/Resources/$res_file" ] || return 1
+  done
+  if [ -n "$(find "$bundle" -name '._*' -print -quit)" ]; then
+    return 1
+  fi
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/build-driver-cache.XXXXXX")" || return 1
+  if ! pkgutil --expand-full "$OUT/$DRIVER_PKG_NAME" "$tmp/expanded" >/dev/null 2>&1; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  pkg_info="$tmp/expanded/PackageInfo"
+  payload_bin="$tmp/expanded/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/MacOS/$DRIVER_EXECUTABLE"
+  if [ -f "$pkg_info" ] \
+     && grep -qF "identifier=\"$DRIVER_BUNDLE_ID\"" "$pkg_info" \
+     && grep -qF "version=\"$VERSION\"" "$pkg_info" \
+     && grep -qF 'relocatable="false"' "$pkg_info" \
+     && grep -qF "CFBundleShortVersionString=\"$VERSION\"" "$pkg_info" \
+     && grep -qF "CFBundleVersion=\"$BUILD_NUMBER\"" "$pkg_info" \
+     && [ -f "$payload_bin" ] \
+     && cmp -s "$payload_bin" "$exec_path" \
+     && [ -f "$tmp/expanded/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/Resources/NOTICE" ]; then
+    ok=1
+  fi
+  rm -rf "$tmp"
+  [ "$ok" -eq 1 ]
+}
 
 # ---------------------------------------------------------------- 0. quarantine
 # Old-named artifacts must not keep sitting in dist/ next to the new ones:
@@ -37,14 +228,20 @@ step "0/9 Quarantining stale artifacts in dist/"
 ARCH=""
 QUARANTINED=0
 mv_to_archive() { # <path>
+  local rel dest
   if [ -z "$ARCH" ]; then
     # Only create the timestamp directory when something is really moved, so a
     # clean tree does not accumulate empty dist/archive/<ts>/ folders.
     ARCH="$DIST/archive/$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$ARCH"
   fi
-  echo "    archived: $(basename "$1") -> ${ARCH#"$ROOT"/}/"
-  mv "$1" "$ARCH/"
+  # Keep the path relative to dist/ so dist/X and dist/r4/X never collide in
+  # the archive directory (mv would fail with "Directory not empty").
+  rel="${1#"$DIST"/}"
+  dest="$ARCH/$rel"
+  mkdir -p "$(dirname "$dest")"
+  echo "    archived: $rel -> ${ARCH#"$ROOT"/}/"
+  mv "$1" "$dest"
 }
 
 # Driver artifacts from a previous product name must not keep sitting next to
@@ -111,7 +308,9 @@ one_click_is_stale() { # <installer.pkg>; 0 = stale/unreadable, 1 = looks curren
     fi
     if [ -f "$c/Bom" ]; then
       for entry in $stale_bom; do
-        if lsbom -f "$c/Bom" 2>/dev/null | grep -qF "$entry"; then
+        # Drain grep's input (no -q) so lsbom never dies of SIGPIPE under
+        # pipefail before a long BOM listing is fully written.
+        if lsbom -f "$c/Bom" 2>/dev/null | grep -F "$entry" >/dev/null; then
           stale=0
         fi
       done
@@ -145,11 +344,15 @@ done
 if [ -d "$DIST/$APP_NAME" ]; then
   # Do not guess from timestamps: the embedded bridge carries the default
   # device name and the plug-in bundle ID, so the binary itself says whether
-  # the app predates the current identity.
+  # the app predates the current identity. Run strings once and reuse it.
   APP_BRIDGE="$DIST/$APP_NAME/Contents/Resources/pcm2blackhole"
-  if [ ! -f "$APP_BRIDGE" ] \
-     || ! strings -a "$APP_BRIDGE" | grep -qF "$DEVICE_NAME" \
-     || ! strings -a "$APP_BRIDGE" | grep -qF "$DRIVER_BUNDLE_ID"; then
+  APP_STRINGS=""
+  if [ -f "$APP_BRIDGE" ]; then
+    APP_STRINGS="$(strings -a "$APP_BRIDGE")"
+  fi
+  if [ -z "$APP_STRINGS" ] \
+     || ! printf '%s' "$APP_STRINGS" | grep -F -- "$DEVICE_NAME" >/dev/null \
+     || ! printf '%s' "$APP_STRINGS" | grep -F -- "$DRIVER_BUNDLE_ID" >/dev/null; then
     echo "    WARN: dist/$APP_NAME embeds a bridge without the current device name / plug-in ID." >&2
     echo "          Rebuild it with packaging/build-installer.sh (embedding happens in step 3)." >&2
   fi
@@ -172,24 +375,34 @@ done
 chmod +x "$SCRIPTS/preinstall" "$SCRIPTS/postinstall"
 
 # -------------------------------------------------------------------- 2. build
-step "2/9 Building BlackHole (Release, arm64 + x86_64)"
-rm -rf "$DERIV" "$OUT/$DRIVER_NAME"
-mkdir -p "$OUT"
-xcodebuild \
-  -project "$ROOT/blackhole-src/BlackHole.xcodeproj" \
-  -target BlackHole \
-  -configuration Release \
-  SYMROOT="$DERIV" \
-  OBJROOT="$DERIV/obj" \
-  CONFIGURATION_BUILD_DIR="$DERIV/Release" \
-  ARCHS="arm64 x86_64" \
-  ONLY_ACTIVE_ARCH=NO \
-  PRODUCT_BUNDLE_IDENTIFIER="$DRIVER_BUNDLE_ID" \
-  CODE_SIGNING_ALLOWED=NO \
-  CODE_SIGNING_REQUIRED=NO \
-  CODE_SIGN_IDENTITY="" \
-  DEVELOPMENT_TEAM="" \
-  build
+if driver_cache_valid; then
+  DRIVER_REUSED=1
+  step "2/9 Reusing driver bundle and pkg (inputs unchanged; sha256=$(cat "$DRIVER_CACHE_FINGERPRINT"))"
+  # Keep the bundle binary and pkg newer than their sources so
+  # build-installer.sh's stale-driver check stays satisfied; contents and
+  # signature are unchanged.
+  touch "$OUT/$DRIVER_NAME/Contents/MacOS/$DRIVER_EXECUTABLE"
+  touch "$OUT/$DRIVER_PKG_NAME"
+else
+  DRIVER_REUSED=0
+  step "2/9 Building BlackHole (Release, arm64 + x86_64)"
+  rm -rf "$DERIV" "$OUT/$DRIVER_NAME" "$OUT/$DRIVER_PKG_NAME"
+  mkdir -p "$OUT"
+  xcodebuild \
+    -project "$ROOT/blackhole-src/BlackHole.xcodeproj" \
+    -target BlackHole \
+    -configuration Release \
+    SYMROOT="$DERIV" \
+    OBJROOT="$DERIV/obj" \
+    CONFIGURATION_BUILD_DIR="$DERIV/Release" \
+    ARCHS="arm64 x86_64" \
+    ONLY_ACTIVE_ARCH=NO \
+    PRODUCT_BUNDLE_IDENTIFIER="$DRIVER_BUNDLE_ID" \
+    CODE_SIGNING_ALLOWED=NO \
+    CODE_SIGNING_REQUIRED=NO \
+    CODE_SIGN_IDENTITY="" \
+    DEVELOPMENT_TEAM="" \
+    build
 
 # ------------------------------------------------------------------- 3. rename
 step "3/9 Copying bundle to dist/r4/$DRIVER_NAME"
@@ -218,7 +431,7 @@ step "4/9 Stripping AppleDouble detritus (must happen before signing)"
 # Parentheses matter: without them -delete binds only to the second predicate
 # and ._* survives, which then breaks the signature seal and pkg payload.
 find "$OUT/$DRIVER_NAME" \( -name '._*' -o -name '.DS_Store' \) -delete
-if find "$OUT/$DRIVER_NAME" -name '._*' | grep -q .; then
+if [ -n "$(find "$OUT/$DRIVER_NAME" -name '._*' -print -quit)" ]; then
   fail "AppleDouble files still present in $OUT/$DRIVER_NAME"
 fi
 
@@ -229,6 +442,10 @@ PLIST="$OUT/$DRIVER_NAME/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $DRIVER_BUNDLE_ID" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName $DRIVER_CFBUNDLE_NAME" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $DRIVER_EXECUTABLE" "$PLIST"
+# The driver version follows soundcore-manager/pubspec.yaml (short version +
+# build number). Upstream blackhole-src/VERSION and CHANGELOG.md stay untouched.
+inject_driver_plist_versions "$PLIST" "$VERSION" "$BUILD_NUMBER" \
+  || fail "failed to set/read back CFBundleShortVersionString=$VERSION CFBundleVersion=$BUILD_NUMBER in $PLIST"
 [ "$(plutil -extract CFBundleIdentifier raw -o - "$PLIST")" = "$DRIVER_BUNDLE_ID" ] \
   || fail "CFBundleIdentifier != $DRIVER_BUNDLE_ID"
 [ "$(plutil -extract CFBundleName raw -o - "$PLIST")" = "$DRIVER_CFBUNDLE_NAME" ] \
@@ -275,13 +492,13 @@ case "$ARCHS_OUT" in
   *) fail "x86_64 slice missing" ;;
 esac
 STRINGS="$(strings -a "$EXEC")"
-if ! printf '%s' "$STRINGS" | grep -qF "$DEVICE_NAME"; then
+if ! printf '%s' "$STRINGS" | grep -F -- "$DEVICE_NAME" >/dev/null; then
   fail "binary does not contain \"$DEVICE_NAME\""
 fi
-if ! printf '%s' "$STRINGS" | grep -qF "$DRIVER_BUNDLE_ID"; then
+if ! printf '%s' "$STRINGS" | grep -F -- "$DRIVER_BUNDLE_ID" >/dev/null; then
   fail "binary does not contain \"$DRIVER_BUNDLE_ID\""
 fi
-if printf '%s' "$STRINGS" | grep -qF 'Anker Mic'; then
+if printf '%s' "$STRINGS" | grep -F -- 'Anker Mic' >/dev/null; then
   fail "binary still contains the legacy name \"Anker Mic\""
 fi
 echo "    strings: \"$DEVICE_NAME\" and $DRIVER_BUNDLE_ID present, \"Anker Mic\" absent"
@@ -292,30 +509,37 @@ rm -rf "$PKGROOT"
 mkdir -p "$PKGROOT/Library/Audio/Plug-Ins/HAL"
 ditto "$OUT/$DRIVER_NAME" "$PKGROOT/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME"
 find "$PKGROOT" \( -name '._*' -o -name '.DS_Store' \) -delete
+# coreaudiod loads the HAL driver as root; keep every staged file readable no
+# matter which umask produced it.
+chmod -R a+rX "$PKGROOT/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME"
+write_component_plist "$DERIV/driver-component.plist" \
+  "Library/Audio/Plug-Ins/HAL/$DRIVER_NAME"
 pkgbuild \
   --root "$PKGROOT" \
   --identifier "$DRIVER_BUNDLE_ID" \
   --version "$VERSION" \
+  --component-plist "$DERIV/driver-component.plist" \
   --scripts "$SCRIPTS" \
   --install-location "/" \
   "$OUT/$DRIVER_PKG_NAME"
+fi
 
 # ------------------------------------------------------------------ 9. verify
 step "9/9 Verifying pkg payload"
 PAYLOAD="$(pkgutil --payload-files "$OUT/$DRIVER_PKG_NAME")"
-printf '%s\n' "$PAYLOAD" | grep -qF "HAL/$DRIVER_NAME" \
+printf '%s\n' "$PAYLOAD" | grep -F "HAL/$DRIVER_NAME" >/dev/null \
   || fail "pkg payload has no HAL/$DRIVER_NAME"
-printf '%s\n' "$PAYLOAD" | grep -qF "HAL/$DRIVER_NAME/Contents/Resources/NOTICE" \
+printf '%s\n' "$PAYLOAD" | grep -F "HAL/$DRIVER_NAME/Contents/Resources/NOTICE" >/dev/null \
   || fail "pkg payload has no Contents/Resources/NOTICE (GPL modification notice)"
 for legacy in $LEGACY_DRIVER_NAMES; do
-  if printf '%s\n' "$PAYLOAD" | grep -qF "$legacy"; then
+  if printf '%s\n' "$PAYLOAD" | grep -F "$legacy" >/dev/null; then
     fail "pkg payload still contains $legacy"
   fi
 done
-if printf '%s\n' "$PAYLOAD" | grep -qF 'BlackHole2ch'; then
+if printf '%s\n' "$PAYLOAD" | grep -F 'BlackHole2ch' >/dev/null; then
   fail "pkg payload contains BlackHole2ch"
 fi
-if printf '%s\n' "$PAYLOAD" | grep -q '\._'; then
+if printf '%s\n' "$PAYLOAD" | grep '\._' >/dev/null; then
   # AppleDouble entries are unavoidable on this OS: macOS stamps
   # com.apple.provenance on every created file and refuses to remove it
   # (xattr -d exits 0 but the attribute stays), so pkgbuild encodes it as ._X.
@@ -325,13 +549,24 @@ if printf '%s\n' "$PAYLOAD" | grep -q '\._'; then
   ORPHANS=0
   while IFS= read -r ad; do
     base="${ad%/*}/$(basename "$ad" | cut -c3-)"
-    if ! printf '%s\n' "$PAYLOAD" | grep -qxF "$base"; then
+    if ! printf '%s\n' "$PAYLOAD" | grep -xF "$base" >/dev/null; then
       echo "    orphan AppleDouble: $ad" >&2
       ORPHANS=$((ORPHANS + 1))
     fi
   done < <(printf '%s\n' "$PAYLOAD" | grep -E '(^|/)\._')
   [ "$ORPHANS" -eq 0 ] || fail "pkg payload has $ORPHANS orphan AppleDouble entry/entries"
   echo "    note: AppleDouble entries present but all paired with real files (OS provenance xattr)"
+fi
+
+# Only a verified build writes the cache fingerprint, and only after the pkg
+# passed the checks above. A failed build has already removed the old outputs.
+if [ "${DRIVER_REUSED:-0}" -ne 1 ]; then
+  FRESH_FINGERPRINT="$(driver_inputs_hash)" || fail "cannot compute the driver inputs hash"
+  [ -n "$FRESH_FINGERPRINT" ] || fail "driver inputs hash is empty"
+  mkdir -p "$DERIV"
+  FP_TMP="$DERIV/.driver-inputs.sha256.$$"
+  printf '%s\n' "$FRESH_FINGERPRINT" > "$FP_TMP"
+  mv -f "$FP_TMP" "$DRIVER_CACHE_FINGERPRINT"
 fi
 
 echo

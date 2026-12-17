@@ -39,6 +39,23 @@ String recordingTakeLabel(RecordingTakeState state) => switch (state) {
   RecordingTakeState.none => '',
 };
 
+/// Formats a recorded or elapsed duration as `mm:ss`, or `h:mm:ss` from one
+/// hour on.
+///
+/// Negative values clamp to zero and sub-second remainders truncate, matching
+/// the library row duration copy and the menu bar elapsed clock. The hour
+/// component is not zero-padded.
+String formatRecordedDuration(Duration duration) {
+  final totalSeconds = duration.isNegative ? 0 : duration.inSeconds;
+  final hours = totalSeconds ~/ 3600;
+  final minutes = (totalSeconds % 3600) ~/ 60;
+  final seconds = totalSeconds % 60;
+  String two(int value) => value.toString().padLeft(2, '0');
+  return hours > 0
+      ? '$hours:${two(minutes)}:${two(seconds)}'
+      : '${two(minutes)}:${two(seconds)}';
+}
+
 /// Detail-page header: falls back to the transcript title while idle.
 String recordingDetailHeaderLabel(RecordingTakeState state) =>
     state == RecordingTakeState.none ? '文字稿' : recordingTakeLabel(state);

@@ -105,6 +105,16 @@ class BleFilePull {
     const frameBytes = OfflineFileEntry.payloadBytesPerFrame;
     var expectedBytes = file.payloadBytes;
     var expectedFrames = expectedBytes > 0 ? expectedBytes ~/ frameBytes : 0;
+    // The list size and a head's declared size (bytes 13..17) are both lower
+    // bounds: only ever grow the expectation, never shrink it. A head with no
+    // size field (headSize <= 0) leaves the list expectation untouched.
+    void applyHeadDeclaredSize(int headSize) {
+      if (headSize > 0) {
+        final headBytes = OfflineFileEntry.payloadBytesForHeadSize(headSize);
+        if (headBytes > expectedBytes) expectedBytes = headBytes;
+      }
+      expectedFrames = expectedBytes > 0 ? expectedBytes ~/ frameBytes : 0;
+    }
     var headReceived = false;
     var decryptOn = false;
     var truncatedSlice = false;
@@ -177,13 +187,7 @@ class BleFilePull {
           // A 97-byte (keyed) head selects encrypted mode and must yield a
           // usable file key. Falling back to plaintext here would let
           // ciphertext (or raw key material) end up in a `.opus`.
-          if (secret.fileSize > 0) {
-            final headBytes = OfflineFileEntry.payloadBytesForHeadSize(
-              secret.fileSize,
-            );
-            if (headBytes > expectedBytes) expectedBytes = headBytes;
-          }
-          expectedFrames = expectedBytes > 0 ? expectedBytes ~/ frameBytes : 0;
+          applyHeadDeclaredSize(secret.fileSize);
           final decrypt = crypto.initFileDecrypt(
             fileId: fileIdStr,
             encryptedFileKey: secret.encryptedFileKey,
@@ -205,8 +209,10 @@ class BleFilePull {
           _log('head id=${secret.fileId} size=$expectedBytes decrypt=true');
         } else {
           // Anything shorter than 97 B has no key block, so it can only be a
-          // plaintext transfer. The 0xbc marker is checked per slice.
-          expectedFrames = expectedBytes > 0 ? expectedBytes ~/ frameBytes : 0;
+          // plaintext transfer. The 0xbc marker is checked per slice. A head
+          // of at least 17 B carries the declared transport size at bytes
+          // 13..17; shorter heads have no size field and keep the list size.
+          applyHeadDeclaredSize(raw.length >= 17 ? readU32Le(raw, 13) : 0);
           decryptOn = false;
           headReceived = true;
           _log('head plaintext size=$expectedBytes');

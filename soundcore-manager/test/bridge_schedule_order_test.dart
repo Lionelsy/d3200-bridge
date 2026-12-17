@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Source-order contract test for the >2 s long-pause reset in
-/// `bridge/main.swift` `schedule(_:)` (R13 A 项).
+/// `bridge/main.swift` `schedule(_:)`.
 ///
 /// What this test CAN prove: inside `schedule(_:)` the long-pause detection
 /// (`now.timeIntervalSince(last) > 2.0`) and the state resets
@@ -117,7 +117,7 @@ void main() {
               'AGC/gate/limiter state from before the pause');
     });
 
-    test('resetQueueAccounting stays before scheduleBuffer (坑 22/23)', () {
+    test('resetQueueAccounting stays before scheduleBuffer', () {
       final accountingOffsets = allOffsets(schedule, queueAccountingText);
       expect(accountingOffsets, isNotEmpty);
       final scheduleBuffer = requireOne(schedule, scheduleBufferText);

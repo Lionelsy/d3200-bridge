@@ -13,7 +13,7 @@ void main() {
     expect(settings.autoRealtime, isTrue);
     expect(settings.audioProfile, 'shirt');
     expect(settings.autoDeleteDeviceRecordings, isTrue);
-    // B12: a missing file is a new install, so the one-time notice is unseen.
+    // A missing file is a new install, so the one-time notice is unseen.
     // This must not change the documented auto-delete default above.
     expect(settings.autoDeleteNoticeSeen, isFalse);
     expect(settings.pendingDeviceDeletes, isEmpty);
@@ -86,7 +86,7 @@ void main() {
     expect(updated.pendingDeviceDeletes, [5]);
   });
 
-  group('B12 auto-delete notice flag', () {
+  group('auto-delete notice flag', () {
     test('is unseen by default and never changes auto-delete itself', () {
       final settings = AppSettings.fromJson(const {});
 
@@ -375,6 +375,110 @@ void main() {
     });
   });
 
+  group('autoGenerateWav (storage format)', () {
+    test('is off by default and never writes its key', () {
+      expect(const AppSettings().autoGenerateWav, isFalse);
+      expect(AppSettings.fromJson(const {}).autoGenerateWav, isFalse);
+      expect(
+        const AppSettings().toJson(),
+        isNot(contains('autoGenerateWav')),
+        reason: 'an untouched file keeps the original three-key shape',
+      );
+    });
+
+    test('only a JSON boolean true opts in', () {
+      expect(
+        AppSettings.fromJson(const {'autoGenerateWav': true}).autoGenerateWav,
+        isTrue,
+      );
+
+      for (final value in <Object?>[
+        false,
+        'true',
+        'false',
+        1,
+        0,
+        null,
+        <String, dynamic>{},
+        <Object?>[true],
+      ]) {
+        expect(
+          AppSettings.fromJson({'autoGenerateWav': value}).autoGenerateWav,
+          isFalse,
+          reason:
+              'a hand-edited or corrupted value ($value) must not start '
+              'generating derived WAVs',
+        );
+      }
+    });
+
+    test('round-trip holds the opt-in and copyWith can turn it off', () {
+      const original = AppSettings(autoGenerateWav: true);
+      expect(AppSettings.fromJson(original.toJson()).autoGenerateWav, isTrue);
+
+      expect(
+        original.copyWith(audioProfile: 'far').autoGenerateWav,
+        isTrue,
+        reason: 'copyWith forwards the field unless it is overwritten',
+      );
+
+      final off = original.copyWith(autoGenerateWav: false);
+      expect(off.autoGenerateWav, isFalse);
+      expect(off.toJson(), isNot(contains('autoGenerateWav')));
+    });
+
+    late Directory directory;
+    late File file;
+
+    setUp(() async {
+      directory = await Directory.systemTemp.createTemp('app-settings-wav-');
+      file = File('${directory.path}/app_settings.json');
+      AppSettingsStore.debugFileOverride = file;
+    });
+
+    tearDown(() async {
+      AppSettingsStore.debugFileOverride = null;
+      if (await directory.exists()) {
+        await directory.delete(recursive: true);
+      }
+    });
+
+    test('a file with the key loads in place (not treated as legacy)', () async {
+      const raw =
+          '{\n'
+          '  "autoRealtime": false,\n'
+          '  "audioProfile": "far",\n'
+          '  "autoDeleteDeviceRecordings": true,\n'
+          '  "autoGenerateWav": true\n'
+          '}';
+      await file.writeAsString(raw);
+
+      final loaded = await AppSettingsStore.load();
+
+      expect(loaded.autoGenerateWav, isTrue);
+      expect(await file.readAsString(), raw);
+      expect(
+        await File('${file.path}.legacy.bak').exists(),
+        isFalse,
+        reason: 'autoGenerateWav must be part of the current schema',
+      );
+    });
+
+    test('a damaged file fails closed with the flag off', () async {
+      const raw = '{ not json';
+      await file.writeAsString(raw);
+
+      final loaded = await AppSettingsStore.load();
+
+      expect(loaded.autoGenerateWav, isFalse);
+      expect(
+        await file.readAsString(),
+        raw,
+        reason: 'a failed load must leave the damaged bytes untouched',
+      );
+    });
+  });
+
   group('window preferences (silent start / hide on close)', () {
     test('default to silentStart=false and hideOnClose=true', () {
       const settings = AppSettings();
@@ -621,6 +725,544 @@ void main() {
         raw,
         reason: 'a failed load must leave the damaged bytes untouched',
       );
+    });
+  });
+
+  // Notification, input-guard and layout preferences plus the serialized
+  // partial-key write path. The keys are unrelated to the recording fields, so
+  // they live in the private preference base class; the public API is still
+  // `settings.<key>` / `AppSettings.copyWith`.
+  const defaultOnKeys = <String>[
+    'systemNotificationsEnabled',
+    'notifyRecordingDisconnected',
+    'notifyLowBattery',
+    'notifyBridgeUnhealthy',
+    'notifyTranscriptionDone',
+    'notifyInputGuardPaused',
+    'alertSoundEnabled',
+    'monitorSleepWhenIdle',
+  ];
+  const optInKeys = <String>[
+    'autoRestoreDefaultInput',
+    'autoJoinSoftAp',
+  ];
+  const newKeys = <String>[...defaultOnKeys, ...optInKeys, 'listPaneWidth'];
+  final flagReaders = <String, bool Function(AppSettings)>{
+    'systemNotificationsEnabled': (s) => s.systemNotificationsEnabled,
+    'notifyRecordingDisconnected': (s) => s.notifyRecordingDisconnected,
+    'notifyLowBattery': (s) => s.notifyLowBattery,
+    'notifyBridgeUnhealthy': (s) => s.notifyBridgeUnhealthy,
+    'notifyTranscriptionDone': (s) => s.notifyTranscriptionDone,
+    'notifyInputGuardPaused': (s) => s.notifyInputGuardPaused,
+    'alertSoundEnabled': (s) => s.alertSoundEnabled,
+    'autoRestoreDefaultInput': (s) => s.autoRestoreDefaultInput,
+    'monitorSleepWhenIdle': (s) => s.monitorSleepWhenIdle,
+    'autoJoinSoftAp': (s) => s.autoJoinSoftAp,
+  };
+
+  group('notification and guard preferences', () {
+    test('every switch defaults to its documented value', () {
+      const settings = AppSettings();
+      for (final key in defaultOnKeys) {
+        expect(flagReaders[key]!(settings), isTrue, reason: '$key defaults on');
+      }
+      for (final key in optInKeys) {
+        expect(flagReaders[key]!(settings), isFalse, reason: '$key defaults off');
+      }
+      expect(settings.listPaneWidth, isNull);
+
+      final fromEmpty = AppSettings.fromJson(const {});
+      for (final key in defaultOnKeys) {
+        expect(flagReaders[key]!(fromEmpty), isTrue, reason: '$key on upgrade');
+      }
+      for (final key in optInKeys) {
+        expect(flagReaders[key]!(fromEmpty), isFalse, reason: '$key on upgrade');
+      }
+    });
+
+    test('an untouched file never writes one of the new keys', () {
+      final json = const AppSettings().toJson();
+      for (final key in newKeys) {
+        expect(json, isNot(contains(key)), reason: 'default $key must be omitted');
+      }
+    });
+
+    test('a default-on switch is only written when turned off', () {
+      for (final key in defaultOnKeys) {
+        final off = AppSettings.fromJson(<String, dynamic>{key: false});
+        expect(flagReaders[key]!(off), isFalse, reason: key);
+        expect(off.toJson()[key], isFalse, reason: key);
+        expect(
+          AppSettings.fromJson(off.toJson()).toJson()[key],
+          isFalse,
+          reason: 'round-trip keeps $key off',
+        );
+      }
+    });
+
+    test('an opt-in switch is only written when turned on', () {
+      for (final key in optInKeys) {
+        final on = AppSettings.fromJson(<String, dynamic>{key: true});
+        expect(flagReaders[key]!(on), isTrue, reason: key);
+        expect(on.toJson()[key], isTrue, reason: key);
+        expect(
+          AppSettings.fromJson(on.toJson()).toJson()[key],
+          isTrue,
+          reason: 'round-trip keeps $key on',
+        );
+
+        final off = AppSettings.fromJson(<String, dynamic>{key: false});
+        expect(flagReaders[key]!(off), isFalse);
+        expect(off.toJson(), isNot(contains(key)));
+      }
+    });
+
+    test('hand-edited values never flip a switch', () {
+      for (final key in defaultOnKeys) {
+        for (final value in <Object?>[
+          'false',
+          0,
+          1,
+          null,
+          <String, dynamic>{},
+          <Object?>[false],
+        ]) {
+          expect(
+            flagReaders[key]!(AppSettings.fromJson(<String, dynamic>{key: value})),
+            isTrue,
+            reason: '$key=$value must keep the safe default on',
+          );
+        }
+        expect(
+          flagReaders[key]!(AppSettings.fromJson(<String, dynamic>{key: false})),
+          isFalse,
+          reason: 'only a real JSON false turns $key off',
+        );
+      }
+
+      for (final key in optInKeys) {
+        for (final value in <Object?>[
+          'true',
+          1,
+          0,
+          null,
+          <String, dynamic>{},
+          <Object?>[true],
+        ]) {
+          expect(
+            flagReaders[key]!(AppSettings.fromJson(<String, dynamic>{key: value})),
+            isFalse,
+            reason: '$key=$value must not opt in',
+          );
+        }
+        expect(
+          flagReaders[key]!(AppSettings.fromJson(<String, dynamic>{key: true})),
+          isTrue,
+          reason: 'only a real JSON true opts into $key',
+        );
+      }
+    });
+
+    test('the pane width accepts only a finite positive number', () {
+      final fromInt = AppSettings.fromJson(const {'listPaneWidth': 320});
+      expect(fromInt.listPaneWidth, 320.0);
+      expect(fromInt.listPaneWidth, isA<double>());
+      expect(
+        AppSettings.fromJson(const {'listPaneWidth': 320.5}).listPaneWidth,
+        320.5,
+      );
+
+      for (final raw in <Object?>[
+        0,
+        -1,
+        0.0,
+        -2.5,
+        double.nan,
+        double.infinity,
+        double.negativeInfinity,
+        '320',
+        true,
+        null,
+        <dynamic>[],
+      ]) {
+        expect(
+          AppSettings.fromJson(<String, dynamic>{'listPaneWidth': raw})
+              .listPaneWidth,
+          isNull,
+          reason: 'listPaneWidth=$raw must not be accepted',
+        );
+      }
+    });
+
+    test('copyWith distinguishes "keep" from "clear" for the pane width', () {
+      const original = AppSettings(listPaneWidth: 400.0);
+
+      expect(original.listPaneWidth, 400.0);
+      expect(original.toJson()['listPaneWidth'], 400.0);
+      expect(original.copyWith(audioProfile: 'far').listPaneWidth, 400.0);
+      expect(original.copyWith(listPaneWidth: 320).listPaneWidth, 320.0);
+
+      final cleared = original.copyWith(listPaneWidth: null);
+      expect(cleared.listPaneWidth, isNull);
+      expect(cleared.toJson(), isNot(contains('listPaneWidth')));
+      expect(
+        original.copyWith(listPaneWidth: 0).toJson(),
+        isNot(contains('listPaneWidth')),
+        reason: 'a non-positive width is never persisted',
+      );
+    });
+
+    test('copyWith preserves every new preference', () {
+      const original = AppSettings(
+        systemNotificationsEnabled: false,
+        notifyRecordingDisconnected: false,
+        notifyLowBattery: false,
+        notifyBridgeUnhealthy: false,
+        notifyTranscriptionDone: false,
+        notifyInputGuardPaused: false,
+        alertSoundEnabled: false,
+        autoRestoreDefaultInput: true,
+        monitorSleepWhenIdle: false,
+        autoJoinSoftAp: true,
+        listPaneWidth: 320.0,
+      );
+
+      final updated = original.copyWith(audioProfile: 'far');
+
+      expect(updated.audioProfile, 'far');
+      expect(updated.listPaneWidth, 320.0);
+      for (final entry in flagReaders.entries) {
+        expect(entry.value(updated), entry.value(original), reason: entry.key);
+      }
+    });
+
+    late Directory directory;
+    late File file;
+
+    setUp(() async {
+      directory = await Directory.systemTemp.createTemp('app-settings-prefs-');
+      file = File('${directory.path}/app_settings.json');
+      AppSettingsStore.debugFileOverride = file;
+    });
+
+    tearDown(() async {
+      AppSettingsStore.debugFileOverride = null;
+      await AppSettingsStore.debugDrainPendingWrites();
+      if (await directory.exists()) {
+        await directory.delete(recursive: true);
+      }
+    });
+
+    test('a file carrying only new keys is not treated as legacy', () async {
+      const raw =
+          '{\n'
+          '  "autoRealtime": false,\n'
+          '  "monitorSleepWhenIdle": false,\n'
+          '  "autoJoinSoftAp": true,\n'
+          '  "listPaneWidth": 320.0,\n'
+          '  "notifyLowBattery": false\n'
+          '}';
+      await file.writeAsString(raw);
+
+      final loaded = await AppSettingsStore.load();
+
+      expect(loaded.monitorSleepWhenIdle, isFalse);
+      expect(loaded.autoJoinSoftAp, isTrue);
+      expect(loaded.listPaneWidth, 320.0);
+      expect(loaded.notifyLowBattery, isFalse);
+      expect(await file.readAsString(), raw);
+      expect(
+        await File('${file.path}.legacy.bak').exists(),
+        isFalse,
+        reason: 'the new keys are part of the current schema',
+      );
+    });
+
+    test('legacy sanitize keeps non-default new keys', () async {
+      await file.writeAsString(
+        jsonEncode(const {
+          'speechProvider': 'soniox',
+          'sonioxApiKey': 'sk-legacy-secret',
+          'monitorSleepWhenIdle': false,
+          'autoJoinSoftAp': true,
+          'listPaneWidth': 360.5,
+          'alertSoundEnabled': false,
+        }),
+      );
+
+      final loaded = await AppSettingsStore.load();
+
+      expect(loaded.monitorSleepWhenIdle, isFalse);
+      expect(loaded.autoJoinSoftAp, isTrue);
+      expect(loaded.listPaneWidth, 360.5);
+      expect(loaded.alertSoundEnabled, isFalse);
+
+      final rewritten =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(rewritten['monitorSleepWhenIdle'], isFalse);
+      expect(rewritten['autoJoinSoftAp'], isTrue);
+      expect(rewritten['listPaneWidth'], 360.5);
+      expect(rewritten['alertSoundEnabled'], isFalse);
+      expect(rewritten.keys.toSet(), {
+        'autoRealtime',
+        'audioProfile',
+        'autoDeleteDeviceRecordings',
+        'alertSoundEnabled',
+        'monitorSleepWhenIdle',
+        'autoJoinSoftAp',
+        'listPaneWidth',
+      });
+      expect(await file.readAsString(), isNot(contains('sk-legacy-secret')));
+      expect(await File('${file.path}.legacy.bak').exists(), isTrue);
+    });
+
+    test('a damaged file fails closed on auto-delete but keeps the alerts on', () async {
+      const raw = '{ not json';
+      await file.writeAsString(raw);
+
+      final loaded = await AppSettingsStore.load();
+
+      expect(loaded.autoDeleteDeviceRecordings, isFalse);
+      for (final key in defaultOnKeys) {
+        expect(
+          flagReaders[key]!(loaded),
+          isTrue,
+          reason: 'a damaged file must not silently mute $key',
+        );
+      }
+      for (final key in optInKeys) {
+        expect(flagReaders[key]!(loaded), isFalse, reason: key);
+      }
+      expect(loaded.listPaneWidth, isNull);
+      expect(await file.readAsString(), raw);
+    });
+  });
+
+  group('AppSettingsStore.update', () {
+    late Directory directory;
+    late File file;
+
+    setUp(() async {
+      directory = await Directory.systemTemp.createTemp('app-settings-update-');
+      file = File('${directory.path}/app_settings.json');
+      AppSettingsStore.debugFileOverride = file;
+    });
+
+    tearDown(() async {
+      AppSettingsStore.debugFileOverride = null;
+      await AppSettingsStore.debugDrainPendingWrites();
+      if (await directory.exists()) {
+        await directory.delete(recursive: true);
+      }
+    });
+
+    test('update writes the mutated key over the current file', () async {
+      await file.writeAsString(
+        jsonEncode(const {
+          'autoRealtime': false,
+          'audioProfile': 'far',
+          'autoDeleteDeviceRecordings': false,
+        }),
+      );
+
+      await AppSettingsStore.update(
+        (current) => current.copyWith(monitorSleepWhenIdle: false),
+        strict: true,
+      );
+
+      final json =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(json['monitorSleepWhenIdle'], isFalse);
+      expect(json['autoRealtime'], isFalse);
+      expect(json['audioProfile'], 'far');
+      expect(json['autoDeleteDeviceRecordings'], isFalse);
+      expect(
+        await File('${file.path}.legacy.bak').exists(),
+        isFalse,
+        reason: 'a clean file has nothing to back up',
+      );
+    });
+
+    test('update starts from the documented defaults when no file exists', () async {
+      await AppSettingsStore.update(
+        (current) => current.copyWith(autoRestoreDefaultInput: true),
+        strict: true,
+      );
+
+      final json =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(json['autoRestoreDefaultInput'], isTrue);
+      expect(json['autoRealtime'], isTrue);
+      expect(json['audioProfile'], 'shirt');
+      expect(json['autoDeleteDeviceRecordings'], isTrue);
+    });
+
+    test('update on a damaged file keeps the bytes and fails closed', () async {
+      const raw = '{"autoRealtime":true,"autoDeleteDeviceRecordings":true,';
+      await file.writeAsString(raw);
+
+      await AppSettingsStore.update(
+        (current) => current.copyWith(systemNotificationsEnabled: false),
+        strict: true,
+      );
+
+      final backup = File('${file.path}.corrupt.bak');
+      expect(await backup.exists(), isTrue);
+      expect(
+        await backup.readAsString(),
+        raw,
+        reason: 'the damaged bytes must stay recoverable',
+      );
+
+      final json =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(json['systemNotificationsEnabled'], isFalse);
+      expect(
+        json['autoDeleteDeviceRecordings'],
+        isFalse,
+        reason: 'an untrusted file cannot re-arm destructive deletion',
+      );
+      expect(json['autoRealtime'], isTrue);
+    });
+
+    test('update strips legacy keys and keeps exactly one backup', () async {
+      const raw =
+          '{"speechProvider":"soniox","sonioxApiKey":"sk-legacy-secret",'
+          '"autoRealtime":false}';
+      await file.writeAsString(raw);
+
+      await AppSettingsStore.update(
+        (current) => current.copyWith(autoJoinSoftAp: true),
+        strict: true,
+      );
+
+      final json =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(json['autoJoinSoftAp'], isTrue);
+      expect(json['autoRealtime'], isFalse);
+      expect(json.containsKey('speechProvider'), isFalse);
+      expect(json.containsKey('sonioxApiKey'), isFalse);
+      expect(await file.readAsString(), isNot(contains('sk-legacy-secret')));
+
+      final backups = directory
+          .listSync()
+          .whereType<File>()
+          .where((entry) => entry.path.endsWith('.legacy.bak'))
+          .toList();
+      expect(backups, hasLength(1));
+      expect(
+        await backups.single.readAsString(),
+        raw,
+        reason: 'the pre-sanitize file stays recoverable',
+      );
+    });
+
+    test('update never rewrites a path that is not a regular file', () async {
+      final path = File('${directory.path}/settings_as_directory');
+      await Directory(path.path).create();
+      AppSettingsStore.debugFileOverride = path;
+
+      await AppSettingsStore.update(
+        (current) => current.copyWith(monitorSleepWhenIdle: true),
+      );
+      expect(await FileSystemEntity.isDirectory(path.path), isTrue);
+
+      await expectLater(
+        AppSettingsStore.update(
+          (current) => current.copyWith(monitorSleepWhenIdle: true),
+          strict: true,
+        ),
+        throwsA(anything),
+      );
+      expect(await FileSystemEntity.isDirectory(path.path), isTrue);
+    });
+
+    test('update does not write when mutate throws', () async {
+      const raw = '{\n  "autoRealtime": false\n}';
+      await file.writeAsString(raw);
+
+      await expectLater(
+        AppSettingsStore.update(
+          (current) => throw StateError('do not write'),
+          strict: true,
+        ),
+        throwsStateError,
+      );
+      expect(await file.readAsString(), raw);
+
+      await AppSettingsStore.update(
+        (current) => throw StateError('do not write'),
+      );
+      expect(await file.readAsString(), raw);
+    });
+
+    test('two queued updates both land', () async {
+      final first = AppSettingsStore.update(
+        (current) => current.copyWith(monitorSleepWhenIdle: false),
+        strict: true,
+      );
+      final second = AppSettingsStore.update(
+        (current) => current.copyWith(autoJoinSoftAp: true),
+        strict: true,
+      );
+      await Future.wait(<Future<void>>[first, second]);
+      await AppSettingsStore.debugDrainPendingWrites();
+
+      final json =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(json['monitorSleepWhenIdle'], isFalse);
+      expect(
+        json['autoJoinSoftAp'],
+        isTrue,
+        reason: 'the second write must not lose the first mutation',
+      );
+    });
+
+    test('a queued update survives a concurrent legacy sanitize', () async {
+      const raw =
+          '{"speechProvider":"soniox","sonioxApiKey":"sk-legacy-secret",'
+          '"autoRealtime":false,"audioProfile":"far",'
+          '"autoDeleteDeviceRecordings":false}';
+      await file.writeAsString(raw);
+
+      // The startup load and the preference write are started in the same
+      // turn: the load may still enqueue its legacy rewrite after the update
+      // already wrote the new key.
+      final load = AppSettingsStore.load();
+      final update = AppSettingsStore.update(
+        (current) => current.copyWith(monitorSleepWhenIdle: false),
+        strict: true,
+      );
+      await Future.wait(<Future<void>>[
+        load.then((_) {}),
+        update,
+      ]);
+      await AppSettingsStore.debugDrainPendingWrites();
+
+      final rewritten =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(
+        rewritten['monitorSleepWhenIdle'],
+        isFalse,
+        reason: 'the startup sanitize must not overwrite the new key',
+      );
+      expect(rewritten['autoRealtime'], isFalse);
+      expect(rewritten['audioProfile'], 'far');
+      expect(rewritten['autoDeleteDeviceRecordings'], isFalse);
+      expect(
+        rewritten.keys.where(
+          (key) => key == 'speechProvider' || key == 'sonioxApiKey',
+        ),
+        isEmpty,
+      );
+
+      final backups = directory
+          .listSync()
+          .whereType<File>()
+          .where((entry) => entry.path.endsWith('.legacy.bak'))
+          .toList();
+      expect(backups, hasLength(1), reason: 'only the first backup is kept');
+      expect(await backups.single.readAsString(), raw);
     });
   });
 }

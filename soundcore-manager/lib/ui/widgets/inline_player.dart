@@ -5,6 +5,29 @@ import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 
+/// Play/pause a local exported file and report a *new* playback failure.
+///
+/// Shared by the inline transport and the detail page keyboard shortcuts so
+/// both entry points keep the same toggle and error-surfacing semantics. The
+/// controller's missing/empty branches stop the player and clear
+/// `playingPath`, so a deleted file reports on both the "playing" and
+/// "paused" tap. A normal same-track toggle leaves this path loaded and
+/// playing, so an error string left over from earlier must not pop up.
+Future<void> toggleLocalPlayback(
+  BuildContext context,
+  RecorderController c, {
+  required String path,
+  int? fileId,
+}) async {
+  final before = c.errorMessage;
+  await c.playExported(path, fileId: fileId);
+  if (!context.mounted) return;
+  final error = c.errorMessage;
+  if (error == null || error == before) return;
+  if (c.playingPath == path && c.isPlaying) return;
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+}
+
 /// Compact play controls for a **local** exported file.
 class InlinePlayer extends StatelessWidget {
   const InlinePlayer({super.key, required this.path, this.fileId});
@@ -22,22 +45,6 @@ class InlinePlayer extends StatelessWidget {
   static String _speedLabel(double s) {
     if (s == s.roundToDouble()) return '${s.toInt()}×';
     return '$s×';
-  }
-
-  /// Play/pause this local file and report a *new* playback failure.
-  ///
-  /// The controller's missing/empty branches stop the player and clear
-  /// `playingPath`, so a deleted file reports on both the "playing" and
-  /// "paused" tap. A normal same-track toggle leaves this path loaded and
-  /// playing, so an error string left over from earlier must not pop up.
-  Future<void> _toggle(BuildContext context, RecorderController c) async {
-    final before = c.errorMessage;
-    await c.playExported(path, fileId: fileId);
-    if (!context.mounted) return;
-    final error = c.errorMessage;
-    if (error == null || error == before) return;
-    if (c.playingPath == path && c.isPlaying) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
   }
 
   @override
@@ -90,22 +97,41 @@ class InlinePlayer extends StatelessWidget {
                       thumbColor: AppColors.accent,
                       overlayColor: AppColors.accent.withValues(alpha: 0.12),
                     ),
-                    child: Slider(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.md,
-                        vertical: AppSpacing.xs,
+                    // Merge the slider with its gesture overlay so the progress
+                    // node keeps the label, value, and slider flag together.
+                    child: MergeSemantics(
+                      child: Slider(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                          vertical: AppSpacing.xs,
+                        ),
+                        label: '播放进度',
+                        showValueIndicator: ShowValueIndicator.never,
+                        semanticFormatterCallback: (value) {
+                          final totalMs = c.duration.inMilliseconds > 0
+                              ? c.duration.inMilliseconds
+                              : 0;
+                          final position = Duration(
+                            milliseconds: (value * totalMs).round(),
+                          );
+                          final knownTotal = c.playingPath == path
+                              ? c.duration
+                              : c.localDurationForPath(path);
+                          return '${_fmt(position)} / '
+                              '${knownTotal == null ? '--:--' : _fmt(knownTotal)}';
+                        },
+                        value: progress,
+                        onChanged: canSeek
+                            ? (v) {
+                                final totalMs = c.duration.inMilliseconds > 0
+                                    ? c.duration.inMilliseconds
+                                    : 1;
+                                c.seekTo(
+                                  Duration(milliseconds: (v * totalMs).round()),
+                                );
+                              }
+                            : null,
                       ),
-                      value: progress,
-                      onChanged: canSeek
-                          ? (v) {
-                              final totalMs = c.duration.inMilliseconds > 0
-                                  ? c.duration.inMilliseconds
-                                  : 1;
-                              c.seekTo(
-                                Duration(milliseconds: (v * totalMs).round()),
-                              );
-                            }
-                          : null,
                     ),
                   ),
                 ),
@@ -115,7 +141,7 @@ class InlinePlayer extends StatelessWidget {
             // §6.4 transport order: the primary play control starts at the
             // content column's left edge; the secondary rate chip ends at its
             // right edge.
-            const SizedBox(height: AppSpacing.xs),
+            const SizedBox(height: AppSpacing.sm),
             Wrap(
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -130,12 +156,17 @@ class InlinePlayer extends StatelessWidget {
                       shape: const CircleBorder(),
                       child: InkWell(
                         customBorder: const CircleBorder(),
-                        onTap: () => _toggle(context, c),
+                        onTap: () => toggleLocalPlayback(
+                          context,
+                          c,
+                          path: path,
+                          fileId: fileId,
+                        ),
                         child: SizedBox(
                           width: 40,
                           height: 40,
                           child: Tooltip(
-                            message: playing ? '暂停播放' : '播放录音',
+                            message: playing ? '暂停播放（空格）' : '播放录音（空格）',
                             child: Icon(
                               playing
                                   ? Icons.pause_rounded
@@ -147,18 +178,18 @@ class InlinePlayer extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(width: AppSpacing.xxs),
+                    const SizedBox(width: AppSpacing.sm),
                     _IconBtn(
                       icon: Icons.replay_5_rounded,
-                      tooltip: '后退 5 秒',
+                      tooltip: '后退 5 秒（←）',
                       onPressed: canSeek
                           ? () => c.seekBy(const Duration(seconds: -5))
                           : null,
                     ),
-                    const SizedBox(width: AppSpacing.xxs),
+                    const SizedBox(width: AppSpacing.xs),
                     _IconBtn(
                       icon: Icons.forward_5_rounded,
-                      tooltip: '前进 5 秒',
+                      tooltip: '前进 5 秒（→）',
                       onPressed: canSeek
                           ? () => c.seekBy(const Duration(seconds: 5))
                           : null,
@@ -177,9 +208,10 @@ class InlinePlayer extends StatelessWidget {
                       ),
                   ],
                   child: Container(
-                    constraints: const BoxConstraints(minHeight: 28),
+                    constraints: const BoxConstraints(minHeight: 32),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.sm,
+                      horizontal: 10,
+                      vertical: AppSpacing.xs,
                     ),
                     decoration: BoxDecoration(
                       color: AppColors.bgElevated,
@@ -193,7 +225,12 @@ class InlinePlayer extends StatelessWidget {
                           _speedLabel(c.playbackSpeed),
                           style: AppType.rowTitle,
                         ),
-                        const Icon(Icons.expand_more_rounded, size: 20),
+                        const SizedBox(width: AppSpacing.xxs),
+                        const Icon(
+                          Icons.expand_more_rounded,
+                          size: 18,
+                          color: AppColors.textSecondary,
+                        ),
                       ],
                     ),
                   ),
@@ -220,11 +257,11 @@ class _IconBtn extends StatelessWidget {
       message: tooltip,
       child: IconButton(
         onPressed: onPressed,
-        icon: Icon(icon, size: 24),
+        icon: Icon(icon, size: 20),
         color: onPressed == null ? AppColors.textMuted : AppColors.textPrimary,
         style: IconButton.styleFrom(
-          minimumSize: const Size.square(28),
-          maximumSize: const Size.square(28),
+          minimumSize: const Size.square(32),
+          maximumSize: const Size.square(32),
           padding: EdgeInsets.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),

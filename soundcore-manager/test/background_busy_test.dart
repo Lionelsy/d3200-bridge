@@ -1,4 +1,4 @@
-// R9 background-busy gate.
+// Background-busy gate.
 //
 // The 15 s battery poll is a *background* command: `connectionState(true)`
 // arms `_startBatteryPoll` (`recorder_controller.dart:174`) and each tick calls
@@ -35,11 +35,17 @@ import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_ble_service_base.dart';
+import 'support/notification_isolation.dart';
 
 late Directory _settingsDir;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    installNotificationIsolation();
+  });
+  tearDown(clearNotificationIsolation);
 
   setUpAll(() async {
     // Never let a controller write the real user settings file while testing.

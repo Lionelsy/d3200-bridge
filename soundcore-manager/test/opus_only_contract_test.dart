@@ -780,7 +780,10 @@ RecorderController _wifiController(
   );
   controller
     ..connected = true
-    ..encryptReady = true;
+    ..encryptReady = true
+    // The two Wi-Fi cases below pin the conversion-failure copy, so this
+    // helper opts into automatic WAV generation explicitly.
+    ..autoGenerateWav = true;
   return controller;
 }
 
