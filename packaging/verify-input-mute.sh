@@ -258,6 +258,7 @@ acquire_reclaim() {
   local rdir="$LOCK_DIR.reclaim" tries=0 busy_tries=0 max_tries=50 token
   local age now ostarted oage opid snap_token snap_pid snap_started
   local moved_token moved_pid moved_started stale_dest
+  local backoff=0
   RECLAIM_OWNER_TOKEN=""
   RECLAIM_BUSY=0
   while [ "$tries" -lt "$max_tries" ]; do
@@ -270,9 +271,22 @@ acquire_reclaim() {
       rmdir "$rdir" 2>/dev/null || rm -rf -- "$rdir" 2>/dev/null || true
       return 1
     fi
+    # Once this invocation has seen a fresh or live reclaim, keep backing off
+    # instead of letting elapsed time turn it into a stale reclaim mid-call.
+    if [ "$backoff" -eq 1 ]; then
+      busy_tries=$((busy_tries + 1))
+      if [ "$busy_tries" -ge 5 ]; then
+        RECLAIM_BUSY=1
+        return 1
+      fi
+      sleep 0.2
+      tries=$((tries + 1))
+      continue
+    fi
     if [ ! -f "$rdir/owner" ]; then
       age="$(lock_dir_age "$rdir")"
       if [ "$age" -lt "$RECLAIM_GRACE" ]; then
+        backoff=1
         busy_tries=$((busy_tries + 1))
         if [ "$busy_tries" -ge 5 ]; then
           RECLAIM_BUSY=1
@@ -285,6 +299,7 @@ acquire_reclaim() {
     else
       opid="$(reclaim_owner_field "$rdir/owner" pid 2>/dev/null || true)"
       if lock_owner_is_live "$opid"; then
+        backoff=1
         busy_tries=$((busy_tries + 1))
         if [ "$busy_tries" -ge 5 ]; then
           RECLAIM_BUSY=1
@@ -302,6 +317,7 @@ acquire_reclaim() {
         [ "$oage" -gt "$age" ] && age="$oage"
       fi
       if [ "$age" -lt "$RECLAIM_GRACE" ]; then
+        backoff=1
         busy_tries=$((busy_tries + 1))
         if [ "$busy_tries" -ge 5 ]; then
           RECLAIM_BUSY=1
@@ -372,6 +388,7 @@ acquire_reclaim() {
 
 acquire_run_lock() {
   local tries=0 pid age fresh_tries=0 max_tries=50 still_stale=1 stale_lock_dest
+  local fresh_seen=0
   while [ "$tries" -lt "$max_tries" ]; do
     if mkdir "$LOCK_DIR" 2>/dev/null; then
       if ! write_lock_pid "$LOCK_DIR"; then
@@ -393,6 +410,9 @@ acquire_run_lock() {
     else
       age="$(lock_dir_age "$LOCK_DIR")"
       if [ "$age" -lt "$LOCK_GRACE" ]; then
+        fresh_seen=1
+      fi
+      if [ "$fresh_seen" -eq 1 ]; then
         fresh_tries=$((fresh_tries + 1))
         if [ "$fresh_tries" -ge 5 ]; then
           printf 'refusing to mutate audio state: lock %s is being acquired (no pid yet)\n' "$LOCK_DIR" >&2
@@ -1471,7 +1491,7 @@ with_timeout() { # <seconds> <command...>
   local pid=$!
   (
     sleeppid=""
-    trap '[ -n "$sleeppid" ] && kill -TERM "$sleeppid" 2>/dev/null; exit 0' TERM
+    trap 'if [ -n "$sleeppid" ]; then kill -TERM "$sleeppid" 2>/dev/null || true; fi; jobs -p 2>/dev/null | while IFS= read -r p; do kill -TERM "$p" 2>/dev/null || true; done; exit 0' TERM
     sleep "$secs" &
     sleeppid=$!
     if ! wait "$sleeppid" 2>/dev/null; then
