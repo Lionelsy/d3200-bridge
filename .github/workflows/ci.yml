@@ -49,7 +49,7 @@ concurrency:
 jobs:
   macos:
     name: analyze, test, debug build, bridge
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - name: Check out the repository
@@ -120,7 +120,7 @@ jobs:
 
   offline-checks:
     name: offline static checks
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - name: Check out the repository
@@ -162,7 +162,7 @@ jobs:
   publish-snapshot:
     name: publish snapshot (HEAD only)
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 120
     steps:
       - name: Check out the repository

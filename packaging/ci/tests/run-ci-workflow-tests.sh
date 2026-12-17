@@ -85,7 +85,7 @@ check(failures, jobs.keys.sort == ["macos", "offline-checks", "publish-snapshot"
 
 # --- macos job -------------------------------------------------------------
 macos = jobs["macos"] || {}
-check(failures, macos["runs-on"] == "macos-14", "macos job runs on macos-14")
+check(failures, macos["runs-on"] == "macos-15", "macos job runs on macos-15")
 check(failures, macos["timeout-minutes"] == 45, "macos job timeout stays 45 minutes")
 macos_steps = macos["steps"] || []
 check(failures, macos_steps.all? { |s| s.is_a?(Hash) },
@@ -130,7 +130,7 @@ end
 
 # --- offline-checks job ----------------------------------------------------
 offline = jobs["offline-checks"] || {}
-check(failures, offline["runs-on"] == "macos-14", "offline-checks runs on macos-14")
+check(failures, offline["runs-on"] == "macos-15", "offline-checks runs on macos-15")
 check(failures, offline["timeout-minutes"] == 30, "offline-checks timeout is 30 minutes")
 check(failures, !offline.key?("needs"), "offline-checks has no needs dependency")
 offline_steps = offline["steps"] || []
@@ -162,7 +162,7 @@ check(failures, offline_steps.none? { |s| s["uses"].to_s.include?("flutter") },
 pub = jobs["publish-snapshot"] || {}
 check(failures, pub["if"] == "github.event_name == 'workflow_dispatch'",
       "publish-snapshot stays manual workflow_dispatch only")
-check(failures, pub["runs-on"] == "macos-14", "publish-snapshot runs on macos-14")
+check(failures, pub["runs-on"] == "macos-15", "publish-snapshot runs on macos-15")
 check(failures, pub["timeout-minutes"] == 120, "publish-snapshot timeout stays 120 minutes")
 pub_steps = pub["steps"] || []
 check(failures, pub_steps.map { |s| s["name"] } == [

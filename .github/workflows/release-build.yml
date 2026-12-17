@@ -37,7 +37,7 @@ concurrency:
 jobs:
   build:
     name: build unsigned macOS candidate
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 120
     steps:
       - name: Check out frozen source

@@ -112,7 +112,7 @@ check(failures, b_conc["cancel-in-progress"] == false,
 b_jobs = build["jobs"] || {}
 check(failures, b_jobs.keys == ["build"], "build workflow has only the build job")
 b_job = b_jobs["build"] || {}
-check(failures, b_job["runs-on"] == "macos-14", "build job runs on macos-14")
+check(failures, b_job["runs-on"] == "macos-15", "build job runs on macos-15")
 check(failures, b_job["timeout-minutes"] == 120, "build job timeout is 120 minutes")
 b_steps = b_job["steps"] || []
 check(failures, b_steps.all? { |s| s.is_a?(Hash) }, "build steps are mappings")

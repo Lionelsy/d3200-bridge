@@ -32,7 +32,7 @@ system requirement.
 
 配置文件：`.github/workflows/ci.yml`。
 
-- runner `macos-14`；Flutter `3.50.0`（`INSTALL.md` 的「方式 B → 前提」；`pubspec.lock:895`
+- runner `macos-15`；Flutter `3.50.0`（`INSTALL.md` 的「方式 B → 前提」；`pubspec.lock:895`
   要求 Flutter ≥ 3.47.0，`pubspec.lock:894` 要求 Dart ≥ 3.13.0）。
 - `permissions: contents: read`；`concurrency` 取消同 ref 的旧运行；job 级
   `timeout-minutes`（`macos` 45、`offline-checks` 30，手工 `publish-snapshot` 120）。
@@ -144,7 +144,7 @@ job 构建的安装包是 ad-hoc 签名的验证产物，不会上传为 Release
 - `.github/workflows/release-build.yml`：**Release build (unsigned macOS candidate)**。
   仅 `workflow_dispatch`，输入 `source_sha` 与 `release_tag`；`permissions: contents: read`。
   它要求 dispatch 提交、`HEAD`、`source_sha` 与已存在 tag 指向同一个冻结提交，tag 等于
-  `vMAJOR.MINOR.PATCH` 且匹配 `soundcore-manager/pubspec.yaml`；随后在 `macos-14` 上运行
+  `vMAJOR.MINOR.PATCH` 且匹配 `soundcore-manager/pubspec.yaml`；随后在 `macos-15` 上运行
   `offline-checks` 等效门禁（含 `run-packaging-tests.sh`、bridge/driver 测试、shellcheck）、
   `verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer`、
   `build-driver.sh`、`build-installer.sh --build-app`、`verify-r4.sh --require-deployable`、

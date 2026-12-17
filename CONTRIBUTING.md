@@ -46,7 +46,7 @@ CI（`.github/workflows/ci.yml`）有两条默认 job：
   分别编译 arm64 与 x86_64 再 `lipo` 成 universal、ad-hoc 签名，运行
   `packaging/ci/check-helper-arch.sh` 与 helper marker 检查，最后执行
   `pcm2blackhole --self-test`。
-- **`offline-checks`**（macos-14，不安装 Flutter、不构建驱动或安装包）：依次运行
+- **`offline-checks`**（macos-15，不安装 Flutter、不构建驱动或安装包）：依次运行
   `packaging/verify-license.sh`、静态模式的 `packaging/verify-r4.sh`、
   `packaging/ci/check-deps-license.sh`、`packaging/ci/run-packaging-tests.sh`（`packaging/tests/*.sh`
   与 `packaging/ci/tests/run-*.sh`）、`bridge/tests/run-*.sh` 离线测试、

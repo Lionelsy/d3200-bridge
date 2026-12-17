@@ -51,6 +51,10 @@
 
 ### Fixed
 
+- **CI 与 Release 工作流改用受支持的 `macos-15` runner**：GitHub 已下线 `macos-14` 镜像，
+  请求该标签的任务会在启动前被取消（注解 `The configuration 'macos-14-arm64-us-default'
+  is not supported`）；`.github/workflows/ci.yml`、`.github/workflows/release-build.yml`、
+  对应 YAML 契约测试与 CI 文档同步改为 `macos-15`（编号镜像，不随 `macos-latest` 漂移）。
 - **ASR API Key 异常脱敏**：含非法 HTTP 头字符的 API Key 经 `HttpHeaders.set` 抛出的
   `FormatException` 原文不再写入 `healthDetail` 与 `soundcore-asr.log`：发送前先校验 Key
   可安全放入请求头，异常与日志文本也会先脱敏再进入健康详情、日志与界面
@@ -329,7 +333,7 @@
   `AlertDialog` 统一 `scrollable: true`（`soundcore-manager/lib/ui/screens/files_screen.dart`、
   `lib/ui/screens/recording_detail_screen.dart`、
   `lib/ui/widgets/batch_rename_dialog.dart`、`lib/ui/widgets/inline_player.dart`）。
-- **CI 离线校验与开发辅助脚本**：GitHub Actions 新增 `offline-checks` job（macos-14，
+- **CI 离线校验与开发辅助脚本**：GitHub Actions 新增 `offline-checks` job（macos-15，
   不安装 Flutter、不构建驱动或安装包），依次运行许可与身份校验、`verify-r4.sh` 静态模式、
   `packaging/ci/check-deps-license.sh`（依赖与许可清单一致）、
   `packaging/ci/run-packaging-tests.sh`（`packaging/tests/*.sh` 与
