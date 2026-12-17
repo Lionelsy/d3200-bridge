@@ -142,9 +142,10 @@ swiftc -swift-version 5 -o pcm2blackhole main.swift AudioProcessor.swift DriftRe
 ### 1.4 构建时的许可材料
 
 驱动来自 GPL-3.0-only 的 BlackHole 修改版，App 使用 FlutterBluePlus 等第三方依赖。
-**首发只发源码，不对外分发 App 或驱动二进制**；如果发布者自行对外分发二进制，必须随包
-提供根 `LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES/`，并按 GPL-3.0-only 提供驱动
-对应的源码或书面 offer。`build-installer.sh` 会把根目录的许可材料复制到 App 的
+通过 GitHub Release 分发二进制时（发布流程见 [docs/RELEASING.md](docs/RELEASING.md)），
+必须在同一 Release 随附根 `LICENSE`、`NOTICE`、`THIRD-PARTY.md`、`LICENSES.tar.gz`，
+并按 GPL-3.0-only 提供固定 tag 的对应源码归档或书面 offer；如果发布者自行对外分发
+二进制，同样必须履行这些义务。`build-installer.sh` 会把根目录的许可材料复制到 App 的
 `Contents/Resources` 与 `dist/`；缺少 `LICENSE`/`NOTICE`/`THIRD-PARTY.md`/`LICENSES/`
 时 `stage_license_payload` 直接 `exit 1`（fail-closed），不会生成静默缺 notices 的安装包。
 独立 `D3200Mic-Driver.pkg` 只带驱动 bundle 内的 GPL `LICENSE`，不含根 notices；分发这个
@@ -507,5 +508,6 @@ sudo ./packaging/uninstall.sh --legacy   # 另删两代历史遗留驱动
 `blackhole-src/` 中可构建驱动的代码与构建文件为 GPL-3.0-only，该目录的上游文档与
 品牌素材不重新许可，上游 MIT 声明原样保留。发布者必须保留各自的
 版权与许可文本、按 GPL-3.0-only 提供驱动对应源码的获取方式，并遵守 FlutterBluePlus 的非 OSI
-许可限制。**首发只发源码，不涉及二进制分发**；如果发布者自行分发二进制，上述义务由
-发布者承担。以上为事实与工程约束，非法律意见；正式发布前建议咨询律师。
+许可限制。通过 GitHub Release 分发时，release workflow 会把固定 tag 的源码归档与许可
+材料放入同一 Release；如果发布者自行分发二进制，上述义务仍由发布者承担。以上为事实与
+工程约束，非法律意见；正式发布前建议咨询律师。

@@ -1018,14 +1018,42 @@ app_aot_image() { # <app>
   return 0
 }
 
+check_universal_app_binary() { # <path> <label>
+  local bin="$1" label="$2" archs missing=""
+  if [ ! -f "$bin" ]; then
+    gate 2 "$label is missing" "build the Release app with ./packaging/build-installer.sh --build-app"
+    return 0
+  fi
+  archs="$(lipo -archs "$bin" 2>/dev/null || true)"
+  case "$archs" in *arm64*) ;; *) missing="$missing arm64" ;; esac
+  case "$archs" in *x86_64*) ;; *) missing="$missing x86_64" ;; esac
+  if [ -z "$missing" ]; then
+    ok "$label is universal ($archs)"
+  else
+    gate 2 "$label is missing$missing slice (lipo -archs: '$archs')" "build the Release app universal (ARCHS=\"arm64 x86_64\" ONLY_ACTIVE_ARCH=NO)"
+  fi
+}
+
 check_release_app() { # <app> <label>; assumes the bundle exists
   local app="$1" label="$2" aot helper ents key aot_strings helper_strings app_plist app_short app_build
+  local app_exe_name flutter_fw
+  app_plist="$app/Contents/Info.plist"
   if out=$(codesign --verify --deep --strict "$app" 2>&1); then
     ok "$label codesign --verify --deep --strict"
   else
     gate 2 "$label fails codesign --verify --deep --strict" "rebuild with ./packaging/build-installer.sh --build-app"
   fi
-  app_plist="$app/Contents/Info.plist"
+  app_exe_name="$(plutil -extract CFBundleExecutable raw -o - "$app_plist" 2>/dev/null || true)"
+  if [ -n "$app_exe_name" ]; then
+    check_universal_app_binary "$app/Contents/MacOS/$app_exe_name" "$label main executable"
+  else
+    gate 2 "$label has no readable CFBundleExecutable" "rebuild with ./packaging/build-installer.sh --build-app"
+  fi
+  flutter_fw="$app/Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS"
+  if [ ! -f "$flutter_fw" ]; then
+    flutter_fw="$app/Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS"
+  fi
+  check_universal_app_binary "$flutter_fw" "$label FlutterMacOS framework"
   if [ -n "$EXPECTED_VERSION" ] && [ -n "$EXPECTED_BUILD_NUMBER" ]; then
     app_short="$(plutil -extract CFBundleShortVersionString raw -o - "$app_plist" 2>/dev/null || true)"
     if [ "$app_short" = "$EXPECTED_VERSION" ]; then
@@ -1057,6 +1085,7 @@ check_release_app() { # <app> <label>; assumes the bundle exists
     else
       gate 2 "$label App.framework lacks the --parent-pid argv literal" "check lib/platform/bridge_service.dart and rebuild"
     fi
+    check_universal_app_binary "$aot" "$label App.framework AOT"
   fi
   helper="$app/Contents/Resources/pcm2blackhole"
   if [ ! -f "$helper" ]; then

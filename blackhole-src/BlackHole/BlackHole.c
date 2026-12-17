@@ -34,7 +34,7 @@
  Upstream source: https://github.com/ExistentialAudio/BlackHole (0.7.1, 6008d29)
  Modified version source: this repository, blackhole-src/ (the complete
  corresponding source and packaging scripts; the current source version
- 1.2.0+12 is not yet released or tagged, and the first public version is
+ 1.2.0+12 is released as tag v1.2.0, and the first public version is
  recorded as 1.1.5).
 */
 /*==================================================================================================

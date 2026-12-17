@@ -2,8 +2,11 @@
 
 本目录负责构建、校验、安装与卸载 macOS 侧的全部产物。**使用别人已构建好的 pkg 时**，
 目标机器不需要 Xcode、Flutter、Swift 或任何开发环境；所有东西在打包时编译好，安装包只
-携带二进制。首发只发布源码，不提供预编译安装包：只有一台 Mac 的用户必须同时充当构建机，
-先安装 Xcode 15+、Flutter 3.50.0 与 CocoaPods。
+携带二进制。GitHub Releases（若已发布对应 tag）的未签名、未公证二进制资产由
+`.github/workflows/release-build.yml` 从冻结 tag/SHA 构建，经
+`.github/workflows/release-upload.yml` 只上传到 Draft 后人工发布，流程见
+[../docs/RELEASING.md](../docs/RELEASING.md)。只有源码可用（或需要本机构建）时，按
+[../INSTALL.md](../INSTALL.md) 安装 Xcode 15+、Flutter 3.50.0 与 CocoaPods 后构建。
 
 构建阶段全部在本地完成，**不需要 `sudo`**；只有安装/卸载驱动才需要提权。
 
@@ -54,6 +57,16 @@
 **打包顺序固定**：先 `build-driver.sh`，再 `build-installer.sh`；`build-installer.sh`
 末尾会自动跑 `verify-r4.sh --require-deployable`。不要反过来，也不要在构建前先跑
 `verify-r4.sh` 判断旧 `dist/`——旧产物本来就不属于当前产品名。
+
+## 发布资产（GitHub Actions → Draft Release）
+
+`packaging/ci/release-assets.sh` 把通过 `verify-r4.sh --require-deployable` 的 `dist/`
+与根许可材料、固定 tag 的源码归档、`SOURCE-SHA.txt`、`RELEASE-INFO.txt`、
+`RELEASE-NOTES.md` 与 `SHA256SUMS.txt` 一起 staging 到精确集合，并在上传前后执行
+`verify` 校验；`packaging/ci/release-notes-template.md` 定义 Release 正文中的未签名、
+未公证、Gatekeeper、许可与非真机验证披露。资产只由 `release-build.yml` 构建并由
+`release-upload.yml` 写入 Draft；不要手工把本机 `dist/` 上传成 Release。完整维护者
+步骤与发布前检查清单见 [../docs/RELEASING.md](../docs/RELEASING.md)。
 
 打包产物名统一来自 `packaging/product.env`：
 

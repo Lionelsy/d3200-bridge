@@ -12,18 +12,42 @@
 
 - 首个公开版本是 **1.1.5**，源码版本 `1.1.5+7`（`soundcore-manager/pubspec.yaml` 的
   `version`）。
-- 当前未发布源码版本是 `1.2.0+12`（同一 `version` 字段），尚未发布或打 tag。
-- 公开历史是一个全新的单一根提交；此前只在本地出现过的版本与构建记录不在公开历史中，
+- 当前源码版本是 `1.2.0+12`（同一 `version` 字段），已发布为 tag `v1.2.0` 的未签名
+  二进制 Release（GitHub Actions 从冻结 tag/SHA 构建；见下）。
+- 公开历史从全新的单一根提交开始；此前只在本地出现过的版本与构建记录不在公开历史中，
   所以不列旧版本条目或提交号。
 - 本文件只记录代码与构建层面的变化。涉及 BLE 配对/电量、设备按键录音、自动删除、驱动重载
   等硬件行为的变化，在真机验收前不会写成“已验证”。
 
-## [1.2.0+12] — 2026-12-17
+## [1.2.0+12] — 2026-12-18
 
-未发布。只发源码，不提供预编译安装包；该条目对应源码版本为 `1.2.0+12`（未发布、未打 tag）。
-以下只记录代码、测试与构建层面的修复；离线检查与单元测试通过不等于真机硬件验证，涉及真实
-录音豆、BLE 配对/连接、设备按键录音、自动删除、驱动重载与 CoreAudio 实际输出等硬件/系统
-行为仍须在部署机实测，**不在此标记为已验证**。
+已发布为 `v1.2.0`（未签名二进制 Release）。该条目对应源码版本为 `1.2.0+12`；本版本新增
+由 GitHub Actions 从冻结 tag/SHA 构建的未签名二进制 Release 流程（见下方 Added），资产
+经 Draft 构建/上传、校验与复核后由维护者发布。以下只记录代码、测试与构建层面的修复；
+离线检查与单元测试通过不等于真机硬件验证，涉及真实录音豆、BLE 配对/连接、设备按键录音、
+自动删除、驱动重载与 CoreAudio 实际输出等硬件/系统行为仍须在部署机实测，**不在此标记
+为已验证**。
+
+### Added
+
+- **未签名二进制 Release 流程（Draft 上传、不自动发布）**：新增
+  `.github/workflows/release-build.yml`（仅 `workflow_dispatch`、`contents: read`，
+  校验冻结 tag/SHA 与 dispatch 提交一致，运行离线门禁、`verify-publish-snapshot.sh
+  --head-only --strict-hygiene --skip-installer`、release 构建与
+  `verify-r4.sh --require-deployable`，上传 `release-candidate` artifact）、
+  `.github/workflows/release-upload.yml`（最小权限 `actions: read` + `contents: write`，
+  校验构建 run/tag/候选资产/`isDraft` 与全部 SHA-256，写入前复检 Draft 与已有资产集合，绝不
+  创建或发布 Release）、`packaging/ci/release-assets.sh`（staging/verify 精确资产集、干净
+  工作树与归档 commit id 校验、私有路径防护、源码归档与校验和）、
+  `packaging/ci/release-notes-template.md`（未签名/未公证、Gatekeeper、许可、GPL 对应源码
+  与硬件未验证披露）与 `packaging/ci/tests/run-release-workflow-tests.sh`（工作流 YAML
+  契约、action SHA 固定与资产 staging/verify 负例测试）。release/CI 的 actions 固定到完整
+  commit SHA，`verify-r4.sh` 补充 App 主可执行文件 / `App.framework` / FlutterMacOS 的
+  universal 架构检查，`SECURITY.md` 与驱动 `NOTICE` 同步新的发布说明。公开文档同步说明
+  GitHub Releases 的未签名二进制资产、校验与人工发布流程（[docs/RELEASING.md](docs/RELEASING.md)、
+  `README.md`、`README.en.md`、`INSTALL.md`、`INSTALL.en.md`、`DEPLOYMENT.md`、
+  `THIRD-PARTY.md`、`CONTRIBUTING.md`、`SECURITY.md`）。仍无 Apple Developer ID，不新增签名
+  或公证步骤；release workflow 不读取或上传本机 `dist/`，重跑/校验细节见 `docs/RELEASING.md`。
 
 ### Fixed
 

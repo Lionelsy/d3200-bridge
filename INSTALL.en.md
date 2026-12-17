@@ -28,7 +28,7 @@ Identity baseline for this document:
 | Virtual microphone display name | `soundcore Work` |
 | One-click installer | `D3200Bridge-Installer.pkg` |
 | Driver-only package | `D3200Mic-Driver.pkg` |
-| Version | `1.2.0+12` (current source; not yet released or tagged); the first public version is recorded as `1.1.5` |
+| Version | `1.2.0+12` (published as `v1.2.0`); the first public version is recorded as `1.1.5` |
 
 The build, packaging, and uninstall commands below run from the **repository root** (only the
 "Debug the app or the bridge alone" section enters a subdirectory). The public tree already
@@ -39,17 +39,23 @@ already contains all source changes; you do not need to clone upstream or apply 
 
 ---
 
-## Option A: install a pkg you built yourself
+## Option A: install a prebuilt pkg (Release or local build)
 
-The first release **does not** ship a prebuilt installer or Release binary assets. This
-section describes the install flow once you have built a pkg locally; a pkg can only be built
-with Option B. Files under `dist/` are build output, not a release.
+From the `v1.2.0` GitHub Release, download
+`D3200Bridge-Installer.pkg`, `D3200Mic-Driver.pkg`, `安装说明.txt`, `uninstall.sh` and
+`SHA256SUMS.txt` from the same Release and verify them as described in §4. In that build the
+app and driver are **ad-hoc signed**, while the pkg is **unsigned and not notarized**; see
+the Release notes and [docs/RELEASING.md](docs/RELEASING.md) for the full asset list, license
+materials, frozen-tag source archive and unsigned-build notice. If Release assets are
+unavailable, build locally with Option B; files under `dist/` are build output, not an
+automatic release.
 
-**If you use a pkg built elsewhere**, the target machine needs no Xcode, Flutter, Swift, or
-developer tools; the package carries binaries only. A single-Mac user must also install
+**If you use a pkg built elsewhere** (a GitHub Release or someone else's Option B build),
+the target machine needs no Xcode, Flutter, Swift, or developer tools; the package carries
+binaries only. Only a single-Mac user without a Release or prebuilt pkg must also install
 Xcode 15+, Flutter 3.50.0, and CocoaPods and build the package with Option B.
 
-### 1. Prepare the package
+### 1. Prepare the package (local build)
 
 On the build machine (repository root):
 
@@ -96,6 +102,13 @@ the notes, `uninstall.sh`, and `build-manifest.txt` when present. Copy the whole
 the pkg files to the target Mac. If you copy only some files, `shasum -a 256 -c` fails on the
 missing ones; in that case only a weak "copied files are intact" check is possible.
 
+**When downloading from a GitHub Release**, you also get the root `LICENSE`, `NOTICE`,
+`THIRD-PARTY.md`, `LICENSES.tar.gz`, the frozen-tag `D3200Bridge-<version>-source.tar.gz`,
+`SOURCE-SHA.txt`, `RELEASE-INFO.txt`, `RELEASE-NOTES.md` and `SHA256SUMS.txt`. A Release
+uses `SHA256SUMS.txt` for every asset (except itself); run
+`shasum -a 256 -c SHA256SUMS.txt` in the download directory. The unnumbered `SHA256SUMS`
+belongs to the local `dist/` build only; do not mix the two files.
+
 ### 3. Install
 
 1. **Quit the older app running in the menu bar first**; its bridge still targets the old
@@ -135,12 +148,14 @@ ID). Gatekeeper may block both the pkg and the first app launch:
   then double-click the pkg again. Terminal alternative: `sudo installer -pkg …`.
 - **App**: right-click the app → **Open**, or use **Open Anyway** in
   **Security & Privacy (macOS 12) / Privacy & Security (macOS 13+)**.
-- **Verify the build first**: make sure `shasum -a 256 -c SHA256SUMS` is all OK, then check
-  the signature status (unsigned/adhoc is expected today, not an error):
+- **Verify the build first**: for a GitHub Release run
+  `shasum -a 256 -c SHA256SUMS.txt`; for a local `dist/` build run
+  `shasum -a 256 -c SHA256SUMS`. Both must be all OK, then check the signature status
+  (unsigned/adhoc is expected today, not an error):
 
   ```bash
-  cd "/path/to/dist"
-  shasum -a 256 -c SHA256SUMS
+  # In the Release download directory (local dist/: use SHA256SUMS instead)
+  shasum -a 256 -c SHA256SUMS.txt
   pkgutil --check-signature "D3200Bridge-Installer.pkg"   # expected: Status: no signature
   codesign -dv "/Applications/D3200 Bridge.app"           # expected: Signature=adhoc
   ```
@@ -148,8 +163,8 @@ ID). Gatekeeper may block both the pkg and the first app launch:
   If the hashes fail or the signature does not match your build record, do not install.
 
 Without a Developer ID the prompt cannot be eliminated; proceeding as above is enough for
-this install. Do not disable SIP or Gatekeeper to install this project. `SHA256SUMS` proves
-consistency with the list, not the origin.
+this install. Do not disable SIP or Gatekeeper to install this project. `SHA256SUMS` /
+`SHA256SUMS.txt` proves consistency with the list, not the origin.
 
 ### Upgrade and migration
 
@@ -726,8 +741,10 @@ recordings on the device.
 - Full notices for libopus, Flutter/Dart, Material Icons, pointycastle/scrypt, and other
   dependencies are in [THIRD-PARTY.md](THIRD-PARTY.md) and [LICENSES/](LICENSES/).
 - Distributing the driver binary requires the GPL Corresponding Source or a written offer;
-  see the GPL section of [THIRD-PARTY.md](THIRD-PARTY.md). The first release is source-only
-  and does not distribute driver binaries.
+  see the GPL section of [THIRD-PARTY.md](THIRD-PARTY.md). The GitHub Release workflow puts
+  the frozen tag's source archive (`D3200Bridge-<version>-source.tar.gz`), `LICENSE`,
+  `NOTICE`, `THIRD-PARTY.md` and `LICENSES.tar.gz` in the same Release as the driver
+  binaries; see [docs/RELEASING.md](docs/RELEASING.md).
 
 The above describes facts and license scope; it is not legal advice. Consult a lawyer before
 distributing.

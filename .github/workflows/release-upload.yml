@@ -1,0 +1,186 @@
+# Upload a verified candidate artifact to an existing Draft Release.
+#
+# Manual only. The job has write permission only for release contents and
+# read permission for Actions artifacts; it has no Apple signing secrets and
+# never signs or notarizes. It verifies:
+#   * the build run is a successful completed workflow_dispatch run of the
+#     release-build workflow at the exact source SHA;
+#   * the release tag resolves to the same frozen source SHA;
+#   * the downloaded candidate has the exact expected assets, SOURCE-SHA.txt,
+#     RELEASE-INFO.txt and SHA256SUMS.txt (all checksums pass);
+#   * the target release already exists and is a Draft.
+# It then replaces the Draft body with the candidate's RELEASE-NOTES.md and
+# uploads the verified assets with --clobber. It never creates or publishes a
+# release: a human reviews the Draft and publishes it on GitHub.
+
+name: Release upload (draft only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing Draft release tag (vMAJOR.MINOR.PATCH)"
+        required: true
+        type: string
+      source_sha:
+        description: "Frozen source commit used by the candidate build (full lowercase 40-hex SHA)"
+        required: true
+        type: string
+      build_run_id:
+        description: "Successful Release build workflow run ID that produced release-candidate"
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: release-upload-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    name: upload candidate to Draft release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Validate inputs
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: |
+          set -euo pipefail
+          case "$RELEASE_TAG$SOURCE_SHA$BUILD_RUN_ID" in *$'\n'*|*$'\r'*) echo "inputs must be single-line" >&2; exit 1 ;; esac
+          printf '%s' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+          printf '%s' "$SOURCE_SHA" | grep -Eq '^[0-9a-f]{40}$'
+          printf '%s' "$BUILD_RUN_ID" | grep -Eq '^[0-9]+$'
+
+      - name: Check out frozen source scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify frozen source checkout
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+
+      - name: Verify build run and tag identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: |
+          set -euo pipefail
+          run_json="$(gh run view "$BUILD_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --json status,conclusion,headSha,event,workflowName)"
+          test "$(printf '%s' "$run_json" | jq -r '.status')" = "completed"
+          test "$(printf '%s' "$run_json" | jq -r '.conclusion')" = "success"
+          test "$(printf '%s' "$run_json" | jq -r '.headSha')" = "$SOURCE_SHA"
+          test "$(printf '%s' "$run_json" | jq -r '.event')" = "workflow_dispatch"
+          test "$(printf '%s' "$run_json" | jq -r '.workflowName')" = "Release build (unsigned macOS candidate)"
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)"
+          test "$tag_sha" = "$SOURCE_SHA"
+          echo "run $BUILD_RUN_ID and tag $RELEASE_TAG both resolve to $SOURCE_SHA"
+
+      - name: Download verified candidate artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: |
+          set -euo pipefail
+          rm -rf candidate
+          mkdir -p candidate
+          gh run download "$BUILD_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name release-candidate --dir candidate
+
+      - name: Verify candidate contents and checksums
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          bash packaging/ci/release-assets.sh verify candidate "$SOURCE_SHA" "$RELEASE_TAG"
+          chmod +x candidate/uninstall.sh
+          cat candidate/SHA256SUMS.txt
+
+      - name: Require an existing Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          release_json="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,tagName,assets)"
+          test "$(printf '%s' "$release_json" | jq -r '.isDraft')" = "true"
+          test "$(printf '%s' "$release_json" | jq -r '.tagName')" = "$RELEASE_TAG"
+          expected_assets="$(cd candidate && find . -mindepth 1 -maxdepth 1 -type f -exec basename {} \; | LC_ALL=C sort)"
+          while IFS= read -r existing_asset; do
+            [ -z "$existing_asset" ] && continue
+            grep -Fqx -- "$existing_asset" <<< "$expected_assets" \
+              || { echo "unexpected existing asset in Draft $RELEASE_TAG: $existing_asset" >&2; exit 1; }
+          done < <(printf '%s' "$release_json" | jq -r '.assets[].name')
+
+      - name: Upload assets and notes to Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          # Re-check Draft state immediately before the first write.
+          draft_json="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,tagName)"
+          test "$(printf '%s' "$draft_json" | jq -r '.isDraft')" = "true"
+          test "$(printf '%s' "$draft_json" | jq -r '.tagName')" = "$RELEASE_TAG"
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --notes-file candidate/RELEASE-NOTES.md
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --clobber candidate/*
+
+      - name: Verify uploaded Draft and write receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json tagName,isDraft,assets > release.json
+          test "$(jq -r '.isDraft' release.json)" = "true"
+          test "$(jq -r '.tagName' release.json)" = "$RELEASE_TAG"
+          test -z "$(jq -r '.assets[] | select(.state != "uploaded") | .name' release.json)"
+          expected="$(cd candidate && find . -mindepth 1 -maxdepth 1 -type f -exec basename {} \; | LC_ALL=C sort)"
+          actual="$(jq -r '.assets[].name' release.json | LC_ALL=C sort)"
+          test "$actual" = "$expected"
+          expected_sizes="$(cd candidate && find . -mindepth 1 -maxdepth 1 -type f -exec basename {} \; \
+            | while IFS= read -r file; do printf '%s %s\n' "$file" "$(wc -c < "$file" | tr -d ' ')"; done \
+            | LC_ALL=C sort)"
+          actual_sizes="$(jq -r '.assets[] | "\(.name) \(.size)"' release.json | LC_ALL=C sort)"
+          test "$actual_sizes" = "$expected_sizes"
+          mkdir -p receipt
+          url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
+          jq --arg tag "$RELEASE_TAG" --arg sha "$SOURCE_SHA" --arg run "$BUILD_RUN_ID" \
+            --arg url "$url" \
+            '{tag: $tag, isDraft: .isDraft, sourceSha: $sha, buildRunId: $run, url: $url, assets: [.assets[] | {name, size, state}]}' \
+            release.json > receipt/release-upload.json
+          cat receipt/release-upload.json
+
+      - name: Upload release receipt artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-upload-receipt
+          path: receipt/release-upload.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+      - name: Remind that the Draft is not published
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: echo "Draft release $RELEASE_TAG was updated and remains unpublished; review and publish it manually on GitHub."

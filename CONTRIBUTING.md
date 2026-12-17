@@ -65,6 +65,13 @@ CI（`.github/workflows/ci.yml`）有两条默认 job：
 shellcheck 时只验证脚本的缺席策略与 stub 自测）；CI 的预计耗时见
 [docs/contributing/verification.md](docs/contributing/verification.md)。
 
+未签名二进制 Release 另有两个**手工触发**的 workflow（不进入自动 CI，不持有签名
+secret）：`.github/workflows/release-build.yml` 在冻结 tag/SHA 上运行门禁并构建
+`release-candidate`，`.github/workflows/release-upload.yml` 校验后只写入已有 Draft
+Release，不会自动发布。流程、候选资产校验与发布前人工检查清单见
+[docs/RELEASING.md](docs/RELEASING.md)；相关测试在
+`packaging/ci/tests/run-release-workflow-tests.sh`。
+
 ## 3. 仓库结构
 
 | 路径 | 说明 |
@@ -230,10 +237,12 @@ bash packaging/ci/run-bench.sh               # 离线性能基准（Dart 热路�
     文件外，其余本项目脚本与文案不得出现该字面量。
 13. 不要把测试指向真实的 `127.0.0.1:17890`；测试里用 OS 分配的端口（`port 0`）。
 14. 不要为了“跑通”放宽断言、跳过用例或伪造日志；测试依赖的文件必须在公开树里；也不要
-    删除或改写上游 MIT / GPL 声明，或把 BlackHole 的代码改标为 MIT。首发只发源码，不提供
-    预编译安装包，不新增签名 / 公证步骤。`FlutterBluePlus 2.3.10` 是非开源、非商业许可：
-    必须在 `README.md` / `README.en.md` 与 `THIRD-PARTY.md` 显著披露，不得写成“禁止二进制分发”
-    （该许可允许个人与非营利组织按条件分发二进制）；详细条款见 §9。
+    删除或改写上游 MIT / GPL 声明，或把 BlackHole 的代码改标为 MIT。仓库提供可选的未签名
+    二进制 Release 流程（见 `docs/RELEASING.md`）：只能由 GitHub Actions 从冻结 tag/SHA
+    构建、先上传到 Draft 并人工复核发布，不新增 Apple Developer ID 签名 / 公证步骤，不得
+    把 ad-hoc/未签名资产描述为已签名或已公证；`FlutterBluePlus 2.3.10` 是非开源、非商业
+    许可：必须在 `README.md` / `README.en.md` 与 `THIRD-PARTY.md` 显著披露，不得写成
+    “禁止二进制分发”（该许可允许个人与非营利组织按条件分发二进制）；详细条款见 §9。
 
 ## 6. 提交内容规范
 

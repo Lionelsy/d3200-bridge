@@ -41,6 +41,7 @@ FILES=(
   "packaging/embed-debug-helper.sh"
   "packaging/ci/check-deps-license.sh"
   "packaging/ci/check-helper-arch.sh"
+  "packaging/ci/release-assets.sh"
   "packaging/ci/run-packaging-tests.sh"
   "packaging/ci/run-shellcheck.sh"
 )

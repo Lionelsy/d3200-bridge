@@ -1,8 +1,9 @@
 # Deprecated: historical `soundcore Work` driver bundles
 
-This page documents the two historical HAL driver bundles. The public tree
-ships **no prebuilt driver bundle at all**; the only supported build is
-`./packaging/build-driver.sh`, which produces `D3200Mic.driver` and
+This page documents the two historical HAL driver bundles. This source tree
+ships **no prebuilt driver bundle at all** (release assets are built by GitHub
+Actions from a frozen tag and never committed here); the only supported build
+is `./packaging/build-driver.sh`, which produces `D3200Mic.driver` and
 `D3200Mic-Driver.pkg` under `dist/r4/`. Nothing in packaging reads this
 directory.
 

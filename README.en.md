@@ -8,12 +8,18 @@ bridge. The bridge plays it into a virtual audio device named **`soundcore Work`
 such as Typeless can use the recorder as an ordinary input device.
 
 [中文 README](README.md) · [Installation](INSTALL.en.md) · [Deployment and acceptance](DEPLOYMENT.md) ·
-[Contributing](CONTRIBUTING.md)
+[Releasing](docs/RELEASING.md) · [Contributing](CONTRIBUTING.md)
 
-> **First release (2026-12-05):** the first public version is **1.1.5**
-> (`soundcore-manager/pubspec.yaml` is `1.1.5+7`). **The first release is source-only: no
-> prebuilt installer and no Release binary assets.** Build the installer locally as
-> described in [INSTALL.en.md](INSTALL.en.md).
+> **Release status:** the first public version was **1.1.5**
+> (`soundcore-manager/pubspec.yaml` is `1.1.5+7`), published as source only. The current
+> version **`1.2.0+12`** is published as tag **`v1.2.0`**: GitHub Releases provides binary
+> assets built by GitHub Actions from a frozen tag/SHA — an **unsigned, not notarized**
+> macOS universal installer (ad-hoc signed app and driver, no Apple Developer ID). See the
+> [v1.2.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.2.0) and
+> [INSTALL.en.md](INSTALL.en.md) to download and verify; see
+> [docs/RELEASING.md](docs/RELEASING.md) for the build, Draft-only upload, verification and
+> manual publish process. If Release assets are unavailable, build locally as described in
+> [INSTALL.en.md](INSTALL.en.md).
 > Repository: <https://github.com/lionelsy/d3200-bridge>.
 > License boundary: original code is MIT; the buildable driver code and build files in
 > `blackhole-src/` are GPL-3.0-only, while the upstream documentation and brand assets in
@@ -104,16 +110,20 @@ microphone exists, and a missing system input says nothing about the Bluetooth c
 | Driver `CFBundleName` | `D3200 Mic` (internal value, not the virtual microphone name) |
 | Virtual microphone display name | `soundcore Work` |
 | Bluetooth device name | `soundcore Work` (advertised by the device; unchanged) |
-| Version | `1.2.0+12` (current source; not yet released or tagged); the first public version is recorded as `1.1.5` |
+| Version | `1.2.0+12` (published as `v1.2.0`); the first public version is recorded as `1.1.5` |
 | Copyright | Copyright (c) 2026 Lionelsy |
 | Security reports | [GitHub Security Advisories](https://github.com/lionelsy/d3200-bridge/security/advisories/new) |
 
 ## Status
 
-- **Source-only first release.** The repository contains every input required to build
+- **Release model.** The repository always contains every input required to build
   (`packaging/product.env`, the driver icon, the root license payload, and test fixtures);
-  there is no prebuilt installer, `dist/` artifact, or Release asset. Build and gates are run
-  on a macOS build machine as described in [INSTALL.en.md](INSTALL.en.md).
+  `dist/` is not tracked. The `v1.2.0` GitHub Release binary assets are built by
+  `.github/workflows/release-build.yml` from a frozen tag/SHA, uploaded to a
+  Draft first, and published only after manual review (see
+  [docs/RELEASING.md](docs/RELEASING.md)). They are ad-hoc/unsigned/not notarized and do
+  not replace real-device acceptance. Without a Release asset, build locally as described
+  in [INSTALL.en.md](INSTALL.en.md).
 - The source builds on a Mac **without a physical recorder**; the build needs network access
   for Flutter/Dart packages and CocoaPods.
 - Hardware paths (BLE pairing and connection, battery, device-button recording, automatic
@@ -328,7 +338,7 @@ Invariants (do not change):
 | macOS | **12 or later** (app, driver, and bridge all target 12.0; on macOS 12 the settings app is "System Preferences", on 13+ it is "System Settings") |
 | Architecture | Apple Silicon and Intel (driver and bridge are universal) |
 | Permissions | Administrator password to install/remove the driver; Bluetooth, Microphone, and (for Wi-Fi export) Local Network permissions at runtime |
-| Developer tools | None **if you have a pkg built elsewhere**; the first release has **no public prebuilt package**, so a single-Mac user must also be the build machine and install Xcode and Flutter |
+| Developer tools | None **if you have a pkg built elsewhere (GitHub Release or local build)**; a user building from source must install Xcode and Flutter below |
 
 **Build (build machine)**
 
@@ -341,18 +351,23 @@ Invariants (do not change):
 | Network | pub.dev and CocoaPods sources on the first build |
 
 Running requires macOS 12+ and administrator rights to install the driver. **If you have a
-pkg built elsewhere**, the target machine needs no developer tools; the first release does
-not publish a prebuilt pkg, so a single-Mac user must install Xcode 15+, Flutter 3.50.0, and
+pkg built elsewhere**, the target machine needs no developer tools; when a GitHub Release
+for the matching tag has published binary assets, download the unsigned/not-notarized
+universal installer and verify it as described in [INSTALL.en.md](INSTALL.en.md). If only
+source is available (or you prefer to build), install Xcode 15+, Flutter 3.50.0, and
 CocoaPods and follow the source-build path. The build also needs network access to pub.dev
 and the CocoaPods sources. **Windows and Linux are not supported**; this project only
 provides a macOS implementation.
 
 ## Installation
 
-The first release **does not** ship a downloadable `.pkg` or Release asset. The install path
-is: build the installer locally as described in the next section, then install it as
-described in [INSTALL.en.md](INSTALL.en.md) "Option A". Files under `dist/`, if you built
-them locally, are build output, not a release.
+If the matching tag's GitHub Release has published assets, download
+`D3200Bridge-Installer.pkg` and `SHA256SUMS.txt` from the same Release, verify
+`shasum -a 256 -c SHA256SUMS.txt` is all `OK`, and install it as described in
+[INSTALL.en.md](INSTALL.en.md) "Option A" (unsigned/not notarized; Gatekeeper handling is in
+INSTALL). If no Release asset exists yet, build the installer locally as described in the
+next section; files under `dist/` are local build output, and the Release workflow creates
+its assets separately instead of uploading a local `dist/`.
 
 `D3200Bridge-Installer.pkg` installs both the app and the driver. The full steps,
 Gatekeeper handling, uninstall, and migration are in [INSTALL.en.md](INSTALL.en.md). In
@@ -527,13 +542,14 @@ Live transcription is optional and off by default:
 | `packaging/` | Driver/app/installer build scripts, verification, uninstall, offline gates |
 | `docs/` | Supplementary notes, design specs, and verification gates |
 
-`dist/` is a local build-output directory; it is not tracked by git and the first release
-ships none of its binaries.
+`dist/` is a local build-output directory; it is not tracked by git. Release assets are
+generated by the release workflow on GitHub Actions from the frozen tag, never taken from a
+local `dist/`.
 
 ## Documentation
 
-- [INSTALL.en.md](INSTALL.en.md): install, build from source, first-run setup, upgrade and
-  migration, uninstall, FAQ.
+- [INSTALL.en.md](INSTALL.en.md): install (unsigned Release pkg or local build), first-run setup, upgrade and migration, uninstall, FAQ.
+- [docs/RELEASING.md](docs/RELEASING.md): unsigned binary release build, Draft upload, verification, manual publish and license/acceptance checklist (Chinese; command names are universal).
 - [DEPLOYMENT.md](DEPLOYMENT.md): deployment-machine acceptance, 30-minute soak, watchdog
   acceptance, rollback.
 - [bridge/README.md](bridge/README.md): bridge design, debugging, self-tests.
@@ -604,8 +620,10 @@ loopback, optional cloud ASR, SoftAP export) are documented there.
   link are in [NOTICE](NOTICE)), pointycastle/scrypt (MIT + Apache-2.0), and other
   dependencies are in [THIRD-PARTY.md](THIRD-PARTY.md) and [LICENSES/](LICENSES/).
 - **Distributing the driver binary**: provide the GPL Corresponding Source or a written
-  offer with the binary; see the GPL section of [THIRD-PARTY.md](THIRD-PARTY.md). The first
-  release is source-only and does not distribute driver binaries.
+  offer with the binary; see the GPL section of [THIRD-PARTY.md](THIRD-PARTY.md). The
+  GitHub Release workflow puts the frozen tag's source archive, `LICENSE`, `NOTICE`,
+  `THIRD-PARTY.md` and `LICENSES.tar.gz` in the same Release as the driver binaries; see
+  [docs/RELEASING.md](docs/RELEASING.md).
 
 The above describes facts and license scope; it is not legal advice. Consult a lawyer before
 distributing.

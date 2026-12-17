@@ -30,14 +30,15 @@ Corresponding source and build scripts:
   - packaging/build-driver.sh;
   - packaging/driver-scripts/preinstall and postinstall.
 
-The source will be published at https://github.com/lionelsy/d3200-bridge (see
-the actual release tag, if any; the first public version is recorded as 1.1.5,
-and the current source version 1.2.0+12 is not yet released or tagged). The
-first release is source-only. When distributing a compiled
-driver, provide the corresponding source above in the same channel, or a
-written offer permitted by GPLv3 §6, and point the release notes at a fixed
-tag. A driver bundle must ship both the GPL text
-(Contents/Resources/LICENSE) and this notice (Contents/Resources/NOTICE).
+The source is published at https://github.com/lionelsy/d3200-bridge. Binary
+release assets, when provided, are built by GitHub Actions from a frozen tag
+and are unsigned and not notarized; the GPL-3.0-only Corresponding Source for
+the driver binary is provided in the same release as a source archive of that
+frozen tag and the tag itself. When distributing a compiled driver, provide
+the corresponding source above in the same channel, or a written offer
+permitted by GPLv3 §6, and point the release notes at a fixed tag. A driver
+bundle must ship both the GPL text (Contents/Resources/LICENSE) and this
+notice (Contents/Resources/NOTICE).
 
 The BlackHole name, logo, package design, artwork, trademarks and related
 branding are the property of Existential Audio Inc. The GPL-3.0-only grant

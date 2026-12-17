@@ -1,0 +1,245 @@
+# 发布流程：未签名 macOS 二进制 Release
+
+本文是维护者发布 `D3200 Bridge` 的单一操作说明。仓库源码始终公开；从 `v1.2.0` 起，
+GitHub Releases 可以提供由 GitHub Actions 从冻结 tag/SHA 构建的 **未签名、未公证**
+macOS universal 安装包。CI 不会代替人工审查或真机验收，也不会自动发布 Release。
+
+## 1. 原则
+
+- **冻结源码**：发布资产只从已推送到 GitHub 的 release tag 所指向的提交构建；tag 必须
+  等于 `vMAJOR.MINOR.PATCH`，且与 `soundcore-manager/pubspec.yaml` 的短版本号一致。
+  构建前校验 tag 指向、`HEAD`、`source_sha` 与 workflow dispatch 的提交完全一致；
+  staging 前要求工作树干净（没有未提交的跟踪改动或未忽略的未跟踪文件），源码归档还
+  必须带匹配 `source_sha` 的 `git archive` commit id 且归档内 `pubspec.yaml` 版本与 tag
+  一致。
+- **构建与上传分离**：
+  - `.github/workflows/release-build.yml` 只有 `contents: read` 权限，不持有任何
+    secret，不签名、不公证、不写入 Release；它运行离线门禁、发布快照门禁、构建和
+    `verify-r4.sh --require-deployable`，把一套候选资产上传为 Actions artifact
+    `release-candidate`。
+  - `.github/workflows/release-upload.yml` 只有 `actions: read` 与 `contents: write`
+    权限；它校验构建运行的提交与结论、tag、候选资产的精确文件集与全部 SHA-256、目标
+    Release 必须是 Draft，然后才写入 Draft 的说明和资产。它不创建 Release，也不会把
+    Draft 发布出去。
+- **Draft 人工发布**：上传完成后由维护者在 GitHub 上审查 Draft、完成发布前检查清单，
+  手动点击 **Publish release**。不要把上传成功当作已发布。
+- **仍是无签名构建**：App 与驱动为 ad-hoc 签名，`D3200Bridge-Installer.pkg` /
+  `D3200Mic-Driver.pkg` 未签名、未公证；没有 Apple Developer ID、证书或 notarization
+  步骤。Release notes 必须明确说明，不能描述为“已签名”或“已公证”。
+- **不修改本机构建产物**：`dist/` 仍是本机构建产物目录，不随仓库跟踪；发布资产只能由
+  release workflow 生成，不把本机 `dist/` 手工上传为 Release。
+
+## 2. Release 资产
+
+`packaging/ci/release-assets.sh` 在 macOS 构建机上 staging 并再次校验以下精确集合；
+`release-upload.yml` 上传前会在 Linux runner 上重新执行 `verify` 模式校验同一集合。
+
+| 资产 | 内容 |
+|---|---|
+| `D3200Bridge-Installer.pkg` | 一键安装包：App + `D3200Mic.driver`，universal，未签名/未公证 |
+| `D3200Mic-Driver.pkg` | 独立驱动包，只安装/修复驱动 |
+| `安装说明.txt` | 随包安装说明，与 `packaging/install-notes.txt` 一致 |
+| `uninstall.sh` | 卸载脚本；若下载后缺少可执行位，可用 `chmod +x uninstall.sh` 或 `bash uninstall.sh` |
+| `build-manifest.txt` | 驱动 SHA-256、构建指纹与 App 标记 |
+| `LICENSE`、`NOTICE`、`THIRD-PARTY.md` | 根目录许可、归因与第三方声明 |
+| `LICENSES.tar.gz` | `LICENSES/` 目录的归档 |
+| `D3200Bridge-<version>-source.tar.gz` | `git archive` 从冻结提交生成的完整源码归档（GPL Corresponding Source） |
+| `SOURCE-SHA.txt` | 冻结源提交的完整 40 位 SHA |
+| `RELEASE-INFO.txt` | `release_tag`、`version`、`build_number`、`source_sha` |
+| `RELEASE-NOTES.md` | 由 `packaging/ci/release-notes-template.md` 渲染的发布说明；上传工作流用它覆盖 Draft 正文 |
+| `SHA256SUMS.txt` | 除自身以外全部资产的 SHA-256，逐行 `HASH  filename` |
+
+`SHA256SUMS.txt` 校验方式（在包含全部下载文件的目录中）：
+
+```bash
+shasum -a 256 -c SHA256SUMS.txt
+# Linux 上可用：sha256sum -c SHA256SUMS.txt
+```
+
+`release-assets.sh` 还会校验：
+
+- `SOURCE-SHA.txt` 与输入的 `source_sha` 完全一致；
+- `RELEASE-INFO.txt` 的 tag、版本、构建号、SHA 与输入及 `pubspec.yaml` 一致；
+- 源归档只含 `D3200Bridge-<version>/` 前缀下的公开提交内容，必需文件存在，且不含
+  `dist/`、个人/内部目录或构建产物；`LICENSES.tar.gz` 只含 `LICENSES/`；
+- `build-manifest.txt` 具有部署字段；
+- `RELEASE-NOTES.md` 含“未签名”“未公证”、`SHA256SUMS.txt`、`SOURCE-SHA.txt`、
+  `GPL-3.0-only`、`FlutterBluePlus` 与源码归档名等必备披露，且没有未替换占位符；
+- 目录中没有任何多余文件、缺失文件、目录或符号链接。
+
+## 3. 维护者操作步骤
+
+以下命令均在仓库根目录、由有权推送的维护者执行。发布前仓库必须已公开（或至少 Release
+与 Actions 对目标读者可见），并只有你本人明确授权时才执行 Git 推送和 GitHub 发布动作。
+不需要 Apple Developer 账号、证书、Team ID 或签名 secret。
+
+### 3.1 准备提交与 tag
+
+1. 确认工作树干净、版本号正确（`soundcore-manager/pubspec.yaml` 的 `version` 例如
+   `1.2.0+12`），并已在本地完成相关门禁。
+2. 确认要发布的提交已推送到 `main`；release tag 指向该提交：
+
+   ```bash
+   tag="v$(sed -n 's/^version:[[:space:]]*\([0-9][0-9A-Za-z.-]*\)+.*/\1/p' \
+     soundcore-manager/pubspec.yaml | head -1)"
+   git tag -a "$tag" -m "D3200 Bridge $tag"
+   git push origin "$tag"
+   sha="$(git rev-parse "$tag^{commit}")"
+   ```
+
+   不要使用 `git push --tags` 或 `--mirror`；只推送明确要发布的 tag。发布后不要移动或
+   覆盖已存在的 tag。tag 使用公开版本 `vMAJOR.MINOR.PATCH`（例如 `1.2.0+12` 对应
+   `v1.2.0`）；如果该 tag 已经存在，不要移动到新提交，而是先在 `pubspec.yaml` 升高
+   短版本号并创建新 tag。
+3. 在 GitHub 仓库创建 **Draft Release**，tag 选择刚推送的 `$tag`，标题可用
+   `D3200 Bridge $tag`。正文可以留空，上传工作流会用候选的 `RELEASE-NOTES.md` 覆盖
+   Draft 正文。或者使用 `gh`：
+
+   ```bash
+   gh release create "$tag" --repo lionelsy/d3200-bridge --draft \
+     --title "D3200 Bridge $tag" --notes "Pending verified candidate upload."
+   ```
+
+   **不要**此时点击 Publish，也不要在未建 Draft 的情况下运行上传工作流；上传工作流
+   要求目标必须是 Draft。
+
+### 3.2 构建候选
+
+1. 打开 GitHub Actions → **Release build (unsigned macOS candidate)** → **Run
+   workflow**。
+2. **Use workflow from** 选择 tag `$tag` 或与该 tag 相同的提交（workflow 会校验
+   `github.sha`、`HEAD`、`source_sha` 与 tag 指向同一个提交；`main` 已前移时会直接失败）。
+3. 输入：
+   - `release_tag`: `$tag`
+   - `source_sha`: 完整 40 位小写 SHA（上面的 `$sha`）
+4. 等待运行成功。该 job 依次执行：
+   - `verify-license.sh`、静态 `verify-r4.sh`、`check-deps-license.sh`、
+     `run-packaging-tests.sh`（含发布工作流与 `release-assets.sh` 测试）、
+     `bridge/tests/run-*.sh`、驱动宿主测试与 shellcheck；
+   - `verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer`（干净
+     快照上的发布卫生、pub get、analyze、全量 `flutter test`、debug 构建、桥接编译与
+     驱动构建）；
+   - `build-driver.sh`、`build-installer.sh --build-app`、`verify-r4.sh
+     --require-deployable`；
+   - `release-assets.sh stage` 与 `verify`，并打印 `SHA256SUMS.txt`；
+   - 上传唯一 Actions artifact `release-candidate`（保留 30 天）。
+5. 如果构建失败，记录失败步骤并按 §5 处理；不要拿失败的或本机的 `dist/` 去上传。
+
+### 3.3 上传到 Draft
+
+1. 记录成功构建的 run ID（Actions run URL 中的数字，或
+   `gh run list --workflow release-build.yml --limit 5`）。
+2. 打开 Actions → **Release upload (draft only)** → **Run workflow**，输入：
+   - `release_tag`: `$tag`
+   - `source_sha`: `$sha`
+   - `build_run_id`: 成功构建的 run ID
+3. 该 job 会：
+   - 校验构建 run 为 `completed` / `success`、`workflow_dispatch`、workflow 名称和
+     `headSha == $sha`；
+   - 校验 GitHub 上 tag `$tag` 解析到 `$sha`；
+   - 下载 `release-candidate` artifact，用冻结提交里的 `packaging/ci/release-assets.sh
+     verify` 校验精确文件集、所有 SHA-256、源码/tag/版本信息与发布说明披露；
+   - 要求目标 Release 已存在且 `isDraft == true`，并预检现有资产名都在候选集合内（若
+     Draft 残留旧的多余资产则在上传前失败）；
+   - 在写入前再次检查 Draft 状态，然后用 `RELEASE-NOTES.md` 更新 Draft 正文，
+     `gh release upload --clobber` 上传全部资产；
+   - 重新读取 Draft，确认仍为 Draft、全部资产状态为 `uploaded`、文件集与大小精确一致，
+     写出 `release-upload-receipt` artifact。
+4. 它**不会**调用 `gh release create`，不会把 `isDraft` 改为 false，也不会修改已发布
+   Release。GitHub API 不提供“检查 Draft”与“写入资产”之间的原子事务；运行上传流程期间
+   不要手动 Publish，若不慎在中间发布，立即停止并人工检查 Draft 与资产状态。
+
+### 3.4 人工复核与发布前检查清单
+
+在 GitHub Draft Release 页面逐项确认：
+
+- [ ] Draft 的 tag 是 `$tag`，`SOURCE-SHA.txt` / `RELEASE-INFO.txt` / 构建日志都指向同一个
+      `$sha`。
+- [ ] 资产集合与 §2 表格一致，没有多余文件；下载整套资产后
+      `shasum -a 256 -c SHA256SUMS.txt` 全部 `OK`。
+- [ ] 正文明确写出 **未签名、未公证（unsigned / not notarized）**、App/驱动为 ad-hoc
+      签名、无 Apple Developer ID、Gatekeeper 放行方式与“不要关闭 SIP/Gatekeeper”；
+      指向仓库 `INSTALL.md` / `INSTALL.en.md`。
+- [ ] 正文包含许可边界：自有代码 MIT、上游 `soundcore-manager/` MIT、`blackhole-src/`
+      可构建驱动代码与构建文件 GPL-3.0-only（上游文档与品牌素材不重新许可）、图片不在
+      许可范围、`flutter_blue_plus` 2.3.10 非 OSI 非商业限制，以及仓库不提供商业授权。
+- [ ] 正文指向同一 Release 的固定 tag 源码归档与 `LICENSE` / `NOTICE` /
+      `THIRD-PARTY.md` / `LICENSES.tar.gz`，并保留 GPLv3 §6 对应源码说明。
+- [ ] 正文没有把离线门禁说成真机验证；固件 03.56+ 绑定密钥未实现与高于 04.92 未验证
+      的限制仍在。
+- [ ] **真机验收已完成适用的检查**（BLE 配对/连接、设备按键录音、自动删除、驱动安装/
+      重载、CoreAudio 实际输出、Wi-Fi 导出/热点、30 分钟 soak 等；见
+      [DEPLOYMENT.md](../DEPLOYMENT.md) 与
+      [docs/contributing/verification.md](contributing/verification.md)）。发布前必须完成
+      适用的真机验收并记录证据；没有真机或没有执行的项目必须记为 `BLOCKED` / 未验证，
+      不能写成已验证，也不能把离线门禁写成硬件已验证。若真机验收未完成，保持 Draft，
+      不应点击 Publish；确有外部原因需要发布时，必须由维护者记录例外并保留所有未验证
+      声明。
+- [ ] 只有完成以上复核后，才在 Draft 页面点击 **Publish release** 手动发布。
+
+### 3.5 发布后核对
+
+```bash
+gh release view "$tag" --repo lionelsy/d3200-bridge --json isDraft,url,assets
+```
+
+确认 `isDraft == false`、资产列表完整、Release 页面可见。公开后不要再覆盖资产或移动
+tag；如发现错误，发布新的补丁版本并在旧 Release 上注明。
+
+## 4. 首次真实运行与本地验证
+
+本地无法执行 GitHub Actions，能用确定性测试验证的是工作流 YAML 契约和
+`release-assets.sh` 的 staging/校验行为：
+
+```bash
+bash packaging/ci/run-packaging-tests.sh
+bash packaging/ci/run-shellcheck.sh --require   # 本机需要 shellcheck
+```
+
+其中 `run-release-workflow-tests.sh` 会断言：
+
+- `release-build.yml` 仅 `workflow_dispatch`、`permissions: contents: read`、冻结
+  `source_sha`/tag、运行全部离线与快照门禁、构建并上传 `release-candidate`，且不含
+  `secrets.`、`gh release` 或 `contents: write`；
+- `release-upload.yml` 仅 `workflow_dispatch`、最小权限 `actions: read` +
+  `contents: write`、校验 run/tag/资产/`isDraft`、写入前复检 Draft、只写 Draft、绝不创建或
+  发布 Release；所有 release/CI actions 固定到完整 commit SHA，artifact 上传允许重跑覆盖；
+- `release-assets.sh` 精确生成资产集合与 checksum，拒绝错误的 source SHA、tag、缺文件、
+  多文件、私有路径或非 ASCII 根笔记进入源码归档、畸形/篡改 checksum、错误的 manifest/
+  源码/tag/披露、越界 `LICENSES.tar.gz`、无匹配 commit id 的源码归档、脏工作树、非空输出
+  目录与 `HEAD != source_sha`；支持从任意工作目录传入相对输出路径。
+
+本地还可以对已下载的候选目录执行：
+
+```bash
+bash packaging/ci/release-assets.sh verify <assets-dir> <source-sha> <release-tag>
+```
+
+注意：**本地测试通过不等于 GitHub Actions 已实跑通过**。第一次真实构建/上传/发布必须
+记录 run URL 与结果；未实际运行的 workflow 不能写成 PASS。
+
+## 5. 失败、重跑与撤回
+
+- **构建失败**：不要手工修改 tag 指向已发布版本；在修复合集提交后重跑构建。若 tag 尚未
+  发布任何 Release，可由维护者决定删除并重建未公开的 tag；已发布 tag 永不移动。
+- **上传部分失败**：Draft 可能只收到部分资产。修复原因后用同一 `build_run_id` 重跑
+  上传工作流；`--clobber` 会替换同名资产，最终严格文件集校验要求没有多余资产。若 Draft
+  里残留旧的多余资产，上传前预检会直接失败，先人工从 Draft 删除再重跑。
+- **发现错误但尚未发布**：更新 Draft 前先重跑构建/上传；不要用本机产物临时替换。
+- **已公开发布后发现错误**：不要在已发布的 Release 上替换资产或改 tag；发布下一个补丁
+  版本，并在旧 Release 说明中标注问题与替代版本。
+- **Draft 被误发布**：立即停止后续上传；按仓库安全/发布流程处理，不要在公开 Release 上
+  删除或覆盖历史证据。
+
+## 6. 相关文件
+
+- `.github/workflows/release-build.yml`：只读构建候选。
+- `.github/workflows/release-upload.yml`：仅 Draft 上传。
+- `packaging/ci/release-assets.sh`：staging/verify 精确资产集。
+- `packaging/ci/release-notes-template.md`：Release 正文必备披露模板。
+- `packaging/ci/tests/run-release-workflow-tests.sh`：工作流 YAML 与 staging 行为测试。
+- `packaging/build-driver.sh`、`packaging/build-installer.sh`、`packaging/verify-r4.sh`：
+  被 release-build 调用的构建与部署门禁。
+- [INSTALL.md](../INSTALL.md)、[INSTALL.en.md](../INSTALL.en.md)、
+  [THIRD-PARTY.md](../THIRD-PARTY.md)、[CONTRIBUTING.md](../CONTRIBUTING.md)：
+  安装、许可与贡献约束。

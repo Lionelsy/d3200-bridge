@@ -199,6 +199,12 @@ check(failures, all_runs.any? { |r| r.include?("--self-test") },
       "workflow runs the bridge self-test")
 check(failures, all_runs.none? { |r| r.include?("--require-deployable") || r.include?("build-installer.sh") },
       "workflow never builds or requires deployable artifacts")
+check(failures, all_runs.any? { |r| r.include?("flutter pub get --enforce-lockfile") },
+      "workflow resolves pub dependencies with --enforce-lockfile")
+all_uses = jobs.values.flat_map { |j| (j["steps"] || []).map { |s| s["uses"] }.compact }
+check(failures,
+      !all_uses.empty? && all_uses.all? { |u| u.match?(/@[0-9a-f]{40}\z/) },
+      "all CI workflow actions are pinned to full commit SHAs")
 
 if failures.empty?
   puts "OK    all workflow assertions passed"

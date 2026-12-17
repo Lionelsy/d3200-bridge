@@ -4,7 +4,7 @@
 版本、许可证、来源路径变量与修改状态，并说明 `NOTICES.Z` 的覆盖范围与已知例外。
 
 - 生成日期：2026-12-05
-- 适用基线：当前源码 `1.2.0+12`（尚未发布或打 tag），公开历史为单一根提交；首个
+- 适用基线：当前源码 `1.2.0+12`（发布为 tag `v1.2.0`），公开历史为单一根提交；首个
   公开版本记为 `1.1.5`。公开仓库：<https://github.com/lionelsy/d3200-bridge>
   （以实际发布 tag 为准）；Flutter 3.50.0 / Dart 3.14.0
 - 许可状态：已定稿。根 `LICENSE` 是 MIT 全文加适用范围说明，自有代码
@@ -94,8 +94,11 @@
   `packaging/build-driver.sh`，安装脚本为 `packaging/driver-scripts/preinstall` 与
   `postinstall`。以源码形式分发本仓库时，这些文件就是 GPLv3 §6 的 Corresponding
   Source。对外分发**驱动二进制**时，发布者必须在同一渠道提供上述源码与构建/安装脚本，
-  或提供 GPLv3 §6 允许的书面 offer；并在 Release notes 中指向固定 tag。首发只发源码，
-  不提供预编译安装包。安装后核对步骤见 `packaging/install-notes.txt` 第七节。
+  或提供 GPLv3 §6 允许的书面 offer；并在 Release notes 中指向固定 tag。本仓库的
+  GitHub Release 流程（`docs/RELEASING.md`）会在同一 Release 中提供固定 tag 的源码归档
+  `D3200Bridge-<version>-source.tar.gz`、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与
+  `LICENSES.tar.gz`；源码分发本身不随附二进制。安装后核对步骤见
+  `packaging/install-notes.txt` 第七节。
 
 ## 5. Dart / Flutter 依赖
 
@@ -286,10 +289,11 @@ PY
   二进制；经认证的教育机构（accredited educational institutions）另有免费例外；任何
   营利使用（包括个人的商业使用）需要商业许可，且禁止 relicense。本项目定位为非商业；
   这不是本仓库可以代为判断的法律问题。
-- 首发只发布源码，不提供预编译安装包。MIT App 与 GPL 驱动不链接，App 通过 CoreAudio
-  写虚拟设备；二者装进同一个 installer pkg 是否构成 GPLv3 的单一作品/聚合，需要
-  律师确认。对外分发驱动二进制时必须同时提供对应源码与安装脚本，或提供 GPLv3 §6
-  允许的书面 offer。
+- 本仓库的 GitHub Release 流程（`docs/RELEASING.md`）可提供未签名、未公证的预编译
+  安装包与驱动包，并在同一 Release 附上固定 tag 源码归档、许可与第三方声明；该流程不
+  改变许可边界。MIT App 与 GPL 驱动不链接，App 通过 CoreAudio 写虚拟设备；二者装进
+  同一个 installer pkg 是否构成 GPLv3 的单一作品/聚合，需要律师确认。对外分发驱动
+  二进制时必须同时提供对应源码与安装脚本，或提供 GPLv3 §6 允许的书面 offer。
 - BlackHole 品牌条款、Anker/soundcore 商标与产品素材的再分发许可属于风险项：保留策略
   按 owner 决定执行；正式发布前建议律师复核。
 - 以上均为事实与风险陈述，非法律意见。

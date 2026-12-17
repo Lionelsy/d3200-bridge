@@ -470,7 +470,7 @@ fi
 #     the ninth-argument marker on every release app.
 R4_FUNCS="$WORK/verify-r4-marker-funcs.sh"
 : > "$R4_FUNCS"
-for fn in app_aot_image check_release_app; do
+for fn in app_aot_image check_universal_app_binary check_release_app; do
   awk -v fn="$fn" '
     $0 ~ "^" fn "\\(\\) \\{" { flag = 1 }
     flag { print }
@@ -498,7 +498,15 @@ if [ "${1:-}" = "--verify" ]; then exit 0; fi
 if [ "${1:-}" = "-d" ]; then cat "$R4_STUBSTATE/entitlements"; exit 0; fi
 exit 1
 EOF
-chmod +x "$R4_BIN/strings" "$R4_BIN/codesign"
+cat > "$R4_BIN/lipo" <<'EOF'
+#!/bin/bash
+if [ "${1:-}" = "-archs" ]; then
+  echo "x86_64 arm64"
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$R4_BIN/strings" "$R4_BIN/codesign" "$R4_BIN/lipo"
 cat > "$R4_STATE/entitlements" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
@@ -512,18 +520,22 @@ make_r4_app() { # <app> [helper-line...]
   local app="$1" line
   shift
   rm -rf "$app"
-  mkdir -p "$app/Contents/Frameworks/App.framework/Versions/A" "$app/Contents/Resources"
+  mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks/App.framework/Versions/A" \
+    "$app/Contents/Frameworks/FlutterMacOS.framework/Versions/A" "$app/Contents/Resources"
   cat > "$app/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>io.github.lionelsy.d3200bridge</string>
+  <key>CFBundleExecutable</key><string>D3200 Bridge</string>
   <key>CFBundleShortVersionString</key><string>1.2.0</string>
   <key>CFBundleVersion</key><string>10</string>
 </dict>
 </plist>
 EOF
+  printf '#!/bin/sh\n' > "$app/Contents/MacOS/D3200 Bridge"
+  printf 'fixture flutter framework\n' > "$app/Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS"
   printf 'helper args parent-pid\n--parent-pid\n' > "$app/Contents/Frameworks/App.framework/Versions/A/App"
   : > "$app/Contents/Resources/pcm2blackhole"
   for line in "$@"; do

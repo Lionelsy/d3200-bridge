@@ -26,7 +26,7 @@ soundcore Work（D3200，蓝牙设备）--BLE--> D3200 Bridge（内置桥接）
 | 虚拟麦克风显示名 | `soundcore Work` |
 | 一键安装包 | `D3200Bridge-Installer.pkg` |
 | 独立驱动包 | `D3200Mic-Driver.pkg` |
-| 版本 | `1.2.0+12`（当前源码；尚未发布或打 tag）；首个公开版本记为 `1.1.5` |
+| 版本 | `1.2.0+12`（发布为 `v1.2.0`）；首个公开版本记为 `1.1.5` |
 
 本文的构建、打包与卸载命令都在**仓库根目录**执行（只有「单独调试」一节会进入子目录）。
 公开树已经包含构建所需的全部输入：`packaging/product.env`、驱动图标
@@ -36,16 +36,21 @@ soundcore Work（D3200，蓝牙设备）--BLE--> D3200 Bridge（内置桥接）
 
 ---
 
-## 方式 A：安装你自己构建的 pkg
+## 方式 A：安装已构建的 pkg（Release 或本机构建）
 
-首发**不提供**预构建安装包，也没有 Release 二进制资产。本节描述的是「已经在本机构建出
-pkg 之后」的安装流程；pkg 只能按方式 B 构建。`dist/` 里的文件是构建产物，不是发布包。
+从 `v1.2.0` 的 GitHub Release 可直接下载同一 Release 的
+`D3200Bridge-Installer.pkg`、`D3200Mic-Driver.pkg`、`安装说明.txt`、`uninstall.sh` 与
+`SHA256SUMS.txt`，按 §4 校验后安装。该构建的 App 与驱动为 ad-hoc 签名，pkg 是
+**未签名、未公证** 的包，完整资产清单、许可材料、固定 tag 源码归档与未签名说明见
+Release notes 与 [docs/RELEASING.md](docs/RELEASING.md)。如果 Release 资产不可用，
+按方式 B 在本机构建；`dist/` 里的文件是构建产物，不是自动发布包。
 
-**使用别人构建好的 pkg 时**，目标机器不需要 Xcode、Flutter、Swift 或任何开发环境；
-安装包只携带二进制。只有一台 Mac 的用户必须同时充当构建机，按方式 B 安装 Xcode 15+、
-Flutter 3.50.0 与 CocoaPods 后再构建。
+**使用别人构建好的 pkg 时**（GitHub Release 或他人按方式 B 构建），目标机器不需要
+Xcode、Flutter、Swift 或任何开发环境；安装包只携带二进制。只有一台 Mac 且没有可用
+Release / 现成 pkg 时，才需要同时充当构建机，安装下面的 Xcode 15+、Flutter 3.50.0 与
+CocoaPods 后按方式 B 构建。
 
-### 1. 准备安装包
+### 1. 准备安装包（本机构建时）
 
 在构建机（仓库根目录）执行：
 
@@ -89,6 +94,13 @@ r4/D3200Mic.driver          # 驱动 bundle（构建产物）
 存在的 `build-manifest.txt`。把整个 `dist/` 或其中的 pkg 拷到目标 Mac；只拷部分文件时
 `shasum -a 256 -c` 会因缺文件而失败，这时只能做「已拷文件未损坏」的弱校验。
 
+**从 GitHub Release 下载时**，除上述 pkg / 说明 / 卸载脚本 / manifest 外，还会得到根
+`LICENSE`、`NOTICE`、`THIRD-PARTY.md`、`LICENSES.tar.gz`、固定 tag 的
+`D3200Bridge-<version>-source.tar.gz`、`SOURCE-SHA.txt`、`RELEASE-INFO.txt`、
+`RELEASE-NOTES.md` 与 `SHA256SUMS.txt`。Release 使用 `SHA256SUMS.txt` 覆盖全部资产
+（不含它自身），请在下载目录执行 `shasum -a 256 -c SHA256SUMS.txt`；`SHA256SUMS` 只
+用于本机构建的 `dist/`，不要与 Release 的 `SHA256SUMS.txt` 混用。
+
 ### 3. 安装
 
 1. **先退出菜单栏里正在运行的旧版本 App**，否则旧桥接仍指向旧设备名，安装后会反复
@@ -125,12 +137,13 @@ App 首次打开都可能被 Gatekeeper 拦截：
   双击 pkg；或在终端执行 `sudo installer -pkg …`（见上文）。
 - **App**：在 Finder 里右键 App → **打开**；或到 **安全性与隐私（macOS 12）/
   隐私与安全性（macOS 13+）** → 点 **仍要打开**。
-- **先核对构建**：确认 `shasum -a 256 -c SHA256SUMS` 全 OK，再检查签名状态
-  （未签名/adhoc 是当前预期，不是错误）：
+- **先核对构建**：从 GitHub Release 下载时先执行 `shasum -a 256 -c SHA256SUMS.txt`；
+  使用本机构建 `dist/` 时执行 `shasum -a 256 -c SHA256SUMS`，两者都必须全 OK，再检查
+  签名状态（未签名/adhoc 是当前预期，不是错误）：
 
   ```bash
-  cd "/path/to/dist"
-  shasum -a 256 -c SHA256SUMS
+  # 从 Release 下载的目录（或本机构建把下一行换成 shasum -a 256 -c SHA256SUMS）
+  shasum -a 256 -c SHA256SUMS.txt
   pkgutil --check-signature "D3200Bridge-Installer.pkg"   # 预期 Status: no signature
   codesign -dv "/Applications/D3200 Bridge.app"           # 预期 Signature=adhoc
   ```
@@ -138,7 +151,8 @@ App 首次打开都可能被 Gatekeeper 拦截：
   如果哈希不符、签名状态与你的构建记录不一致，不要安装。
 
 没有 Developer ID 无法消除该提示；按上面的方式放行本次安装即可。不要为了安装而关闭
-SIP 或 Gatekeeper。`SHA256SUMS` 只能证明文件与清单一致，不能证明来源可信。
+SIP 或 Gatekeeper。`SHA256SUMS` / `SHA256SUMS.txt` 只能证明文件与清单一致，不能证明
+来源可信。
 
 ### 升级与迁移
 
@@ -628,7 +642,9 @@ App 容器、本地录音与日志不会由 `uninstall.sh` 自动删除；`pkgut
 - 其余依赖（libopus、Flutter/Dart、Material Icons、pointycastle/scrypt 等）的完整
   声明见 [THIRD-PARTY.md](THIRD-PARTY.md) 与 [LICENSES/](LICENSES/)。
 - 分发驱动二进制时，按 GPL-3.0-only 随包提供对应源码或书面 offer，见
-  [THIRD-PARTY.md](THIRD-PARTY.md) 的 GPL 章节。首发只发源码，不涉及驱动二进制的对外
-  分发。
+  [THIRD-PARTY.md](THIRD-PARTY.md) 的 GPL 章节。GitHub Release 工作流会将固定 tag 的
+  源码归档（`D3200Bridge-<version>-source.tar.gz`）、`LICENSE`、`NOTICE`、
+  `THIRD-PARTY.md` 与 `LICENSES.tar.gz` 与驱动二进制放在同一 Release；发布流程见
+  [docs/RELEASING.md](docs/RELEASING.md)。
 
 以上是事实与许可范围说明，不构成法律意见；对外分发前建议咨询律师。

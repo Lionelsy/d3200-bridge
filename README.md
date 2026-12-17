@@ -6,11 +6,16 @@
 名为 **`soundcore Work`** 的虚拟声卡。Typeless 等应用把它当普通输入设备即可。
 
 [English README](README.en.md) · [安装说明](INSTALL.md) · [部署与验收](DEPLOYMENT.md) ·
-[贡献](CONTRIBUTING.md)
+[发布流程](docs/RELEASING.md) · [贡献](CONTRIBUTING.md)
 
-> **首发状态（2026-12-05）**：首个公开版本是 **1.1.5**（`soundcore-manager/pubspec.yaml`
-> 为 `1.1.5+7`）。**首发只发源码，不提供预编译安装包，也不发布 Release 二进制资产**；
-> 需要安装包时按 [INSTALL.md](INSTALL.md) 在本机构建。
+> **发布状态**：首个公开版本是 **1.1.5**（`soundcore-manager/pubspec.yaml` 为
+> `1.1.5+7`），当时只发布源码。当前版本 **`1.2.0+12`** 已发布为 tag **`v1.2.0`**：
+> GitHub Releases 的二进制资产由 GitHub Actions 从冻结 tag/SHA 构建，属于**未签名、
+> 未公证**的 macOS universal 安装包（App 与驱动为 ad-hoc 签名，没有 Apple Developer
+> ID）；下载与校验见 [Releases](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.2.0)
+> 与 [INSTALL.md](INSTALL.md)，构建、Draft 上传、校验与人工发布流程见
+> [docs/RELEASING.md](docs/RELEASING.md)。如果 Release 资产不可用，仍可按
+> [INSTALL.md](INSTALL.md) 从源码构建。
 > 仓库地址：<https://github.com/lionelsy/d3200-bridge>。
 > 许可边界：自有代码 MIT；`blackhole-src/` 中可构建驱动的代码与构建文件为
 > GPL-3.0-only，上游文档与品牌素材不重新许可；上游
@@ -88,15 +93,18 @@ License 1.5**，**不是 OSI 认证的开源许可**：
 | 驱动 `CFBundleName` | `D3200 Mic`（内部值，不是虚拟麦克风的显示名） |
 | 虚拟麦克风显示名 | `soundcore Work` |
 | 蓝牙设备名 | `soundcore Work`（设备广播名，保持不变） |
-| 版本 | `1.2.0+12`（当前源码；尚未发布或打 tag）；首个公开版本记为 `1.1.5` |
+| 版本 | `1.2.0+12`（发布为 `v1.2.0`）；首个公开版本记为 `1.1.5` |
 | 版权 | Copyright (c) 2026 Lionelsy |
 | 安全报告 | [GitHub Security Advisories](https://github.com/lionelsy/d3200-bridge/security/advisories/new) |
 
 ## 当前状态
 
-- **首发只发源码。** 仓库包含构建所需的全部输入（`packaging/product.env`、驱动图标、
-  根许可材料与测试夹具）；没有预编译安装包、`dist/` 产物或 Release 资产。构建与门禁
-  需要在 macOS 构建机上按 [INSTALL.md](INSTALL.md) 执行。
+- **发布形态。** 仓库始终包含构建所需的全部输入（`packaging/product.env`、驱动图标、
+  根许可材料与测试夹具）；`dist/` 不随仓库跟踪。`v1.2.0` 的 GitHub Release 二进制资产
+  由 `.github/workflows/release-build.yml` 从冻结 tag/SHA 构建，先上传到
+  Draft，经人工复核后发布（见 [docs/RELEASING.md](docs/RELEASING.md)）；这些资产是
+  ad-hoc/未签名/未公证的，不能替代真机验收。未使用 Release 时按
+  [INSTALL.md](INSTALL.md) 在 macOS 构建机上本机构建。
 - 源码可以在**没有真实录音豆**的 Mac 上完成构建；构建过程需要联网获取 Flutter / Dart
   依赖与 CocoaPods 依赖。
 - 真机相关路径（BLE 配对与连接、电量、设备按键录音、自动删除、Wi-Fi 批量导出与断点续传、
@@ -255,7 +263,7 @@ Typeless 等应用
 | macOS | **12 及以上**（App、驱动和桥接的部署目标均为 12.0；macOS 12 的系统入口叫「系统偏好设置」，13+ 叫「系统设置」） |
 | 架构 | Apple Silicon 与 Intel 均可（驱动与桥接为 universal） |
 | 权限 | 安装/卸载驱动需要管理员密码；首次运行需要蓝牙、麦克风权限；Wi-Fi 导出需要本地网络权限 |
-| 开发环境 | 使用已构建的 pkg 时不需要；首发不提供预构建包，只有一台 Mac 的用户必须同时充当构建机，安装下面的 Xcode 与 Flutter |
+| 开发环境 | 使用已构建的 pkg（GitHub Release 或本机构建）时不需要；只能从源码构建时，需要安装下面的 Xcode 与 Flutter |
 
 **构建（构建机）**
 
@@ -268,17 +276,21 @@ Typeless 等应用
 | 网络 | 首次构建需要访问 pub.dev 与 CocoaPods 源 |
 
 运行只需要 macOS 12+ 与管理员权限（安装驱动）。**如果使用已构建的 pkg**，目标机不需要
-开发环境；首发不提供公开 pkg，只有一台 Mac 的用户必须在本机安装 Xcode 15+、Flutter
-3.50.0 与 CocoaPods，并按「从源码构建」操作。构建还需要网络访问 pub.dev 与 CocoaPods
-源。**不支持 Windows / Linux**：本项目只提供 macOS 实现。
+开发环境；若当前 tag 的 GitHub Release 已发布二进制资产，可直接下载未签名/未公证的
+universal 安装包并按 [INSTALL.md](INSTALL.md) 校验安装；如果只能从源码构建，或有发布
+限制，则在本机安装 Xcode 15+、Flutter 3.50.0 与 CocoaPods，并按「从源码构建」操作。
+构建还需要网络访问 pub.dev 与 CocoaPods 源。**不支持 Windows / Linux**：本项目只提供
+macOS 实现。
 
 ## 安装
 
-首发**不提供**可下载的 `.pkg` 或 Release 资产，所以安装路径是：先按下一节在本机构建
-安装包，再按 [INSTALL.md](INSTALL.md) 的「方式 A」安装。`dist/` 里的文件（如果本机
-构建过）只是构建产物，不是发布包。
+如果对应 tag 的 GitHub Release 已发布资产，下载同一 Release 的
+`D3200Bridge-Installer.pkg` 与 `SHA256SUMS.txt`，校验 `shasum -a 256 -c SHA256SUMS.txt`
+全 `OK` 后按 [INSTALL.md](INSTALL.md) 的「方式 A」安装（未签名/未公证，Gatekeeper 放行
+见 INSTALL）。若尚无 Release 资产，先按下一节在本机构建安装包；`dist/` 里的文件（如果
+本机构建过）只是构建产物，由 Release 工作流单独生成发布资产，不会直接上传本机 `dist/`。
 
-构建完成后，`D3200Bridge-Installer.pkg` 会同时安装 App 与驱动。安装与首次配置的
+`D3200Bridge-Installer.pkg` 会同时安装 App 与驱动。安装与首次配置的
 完整步骤、Gatekeeper 放行、卸载和迁移见 [INSTALL.md](INSTALL.md)。摘要：
 
 1. 先退出菜单栏里正在运行的旧版本 App（旧进程可能占用 17890 或指向旧设备名）。
@@ -415,11 +427,13 @@ App 的「实时转写」是可选功能，默认关闭：
 | `packaging/` | 驱动、App、安装包的构建脚本，校验、卸载与离线门禁 |
 | `docs/` | 补充说明、设计规格与验证门禁 |
 
-`dist/` 是本机构建产物目录，不随仓库跟踪；首发不提供其中的任何二进制。
+`dist/` 是本机构建产物目录，不随仓库跟踪；发布资产由 Release 工作流在 GitHub Actions
+从冻结 tag 生成，不来自本机 `dist/`。
 
 ## 文档
 
-- [INSTALL.md](INSTALL.md)：安装、从源码构建、首次配置、升级与迁移、卸载、常见问题。
+- [INSTALL.md](INSTALL.md)：安装（Release 未签名 pkg 或本机构建）、首次配置、升级与迁移、卸载、常见问题。
+- [docs/RELEASING.md](docs/RELEASING.md)：未签名二进制 Release 的构建、Draft 上传、校验、人工发布与许可/验收清单。
 - [DEPLOYMENT.md](DEPLOYMENT.md)：部署机验收、30 分钟 soak、看门狗验收与回滚。
 - [bridge/README.md](bridge/README.md)：桥接原理、调试与自测。
 - [packaging/README.md](packaging/README.md)：打包、校验与安装包结构。
@@ -482,8 +496,9 @@ SoftAP 导出）见该文件。
   pointycastle / scrypt（MIT + Apache-2.0）等依赖的完整声明见
   [THIRD-PARTY.md](THIRD-PARTY.md) 与 [LICENSES/](LICENSES/)。
 - **分发驱动二进制时**：按 GPL-3.0-only 随包提供对应源码或书面 offer，见
-  [THIRD-PARTY.md](THIRD-PARTY.md) 的 GPL 章节。首发只发源码，不涉及驱动二进制的对外
-  分发。
+  [THIRD-PARTY.md](THIRD-PARTY.md) 的 GPL 章节。GitHub Release 工作流会把固定 tag 的
+  源码归档、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz` 与驱动二进制放在
+  同一 Release 中；详见 [docs/RELEASING.md](docs/RELEASING.md)。
 
 以上是事实与许可范围说明，不构成法律意见；对外分发前建议咨询律师。
 

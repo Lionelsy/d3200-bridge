@@ -134,8 +134,40 @@ if [ "${BUILD_INSTALLER:-false}" != "true" ]; then args+=(--skip-installer); fi
 ```
 
 `build_installer=true` 时才把 `--skip-installer` 去掉；`--skip-installer` 只跳过安装包，
-`--skip-heavy` 未加，所以 driver 构建（`packaging/build-driver.sh`）仍会执行。安装包是
-ad-hoc 签名的验证产物，不是 Release 附件。
+`--skip-heavy` 未加，所以 driver 构建（`packaging/build-driver.sh`）仍会执行。这个
+job 构建的安装包是 ad-hoc 签名的验证产物，不会上传为 Release 附件。
+
+### 手工 Release 工作流（不进入自动 CI）
+
+配置文件：
+
+- `.github/workflows/release-build.yml`：**Release build (unsigned macOS candidate)**。
+  仅 `workflow_dispatch`，输入 `source_sha` 与 `release_tag`；`permissions: contents: read`。
+  它要求 dispatch 提交、`HEAD`、`source_sha` 与已存在 tag 指向同一个冻结提交，tag 等于
+  `vMAJOR.MINOR.PATCH` 且匹配 `soundcore-manager/pubspec.yaml`；随后在 `macos-14` 上运行
+  `offline-checks` 等效门禁（含 `run-packaging-tests.sh`、bridge/driver 测试、shellcheck）、
+  `verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer`、
+  `build-driver.sh`、`build-installer.sh --build-app`、`verify-r4.sh --require-deployable`、
+  `release-assets.sh stage/verify`，只上传 `release-candidate` artifact。它不持有 secret，
+  不签名、不公证、不写 Release。
+- `.github/workflows/release-upload.yml`：**Release upload (draft only)**。仅
+  `workflow_dispatch`，输入 `release_tag`、`source_sha`、`build_run_id`；最小权限
+  `actions: read` + `contents: write`。它校验成功 build run 的 workflow 名称/提交/结论、
+  tag 解析提交、候选资产精确文件集与 `SHA256SUMS.txt`、目标 Release `isDraft == true`，
+  然后用 `RELEASE-NOTES.md` 覆盖 Draft 正文并 `gh release upload --clobber`，最后写出
+  `release-upload-receipt` artifact。它不创建 Release、不修改 `isDraft`、不自动发布。
+
+`packaging/ci/release-assets.sh` 的 `stage` 模式只能在冻结 checkout 的 `HEAD == source_sha`
+且工作树干净时运行，生成并校验精确资产集（pkg、驱动 pkg、说明、uninstaller、manifest、根
+许可材料、`LICENSES.tar.gz`、`git archive` 源码归档、`SOURCE-SHA.txt`、`RELEASE-INFO.txt`、
+`RELEASE-NOTES.md`、`SHA256SUMS.txt`）；`verify` 模式可在 macOS 或 Linux 上只读校验已下载
+候选，并核对源码归档的 `git archive` commit id 与冻结提交一致、归档内 `pubspec.yaml`
+版本与 tag 一致、私有路径未进入归档，以及 App 主可执行文件 / `App.framework` /
+FlutterMacOS 的 universal 架构（由 `verify-r4.sh --require-deployable` 检查）。
+工作流 YAML 契约、action commit SHA 固定、Draft 写入前复检与 staging/verify 负例由
+`packaging/ci/tests/run-release-workflow-tests.sh` 覆盖，**但这些本地测试不等于 GitHub
+Actions 已实跑**；首次真实运行必须记录 run URL/结果。完整维护者步骤、Draft 复核、真机
+验收边界与许可/对应源码要求见 [docs/RELEASING.md](../RELEASING.md)。
 
 ## 2. 手动确定性门禁 / Manual deterministic gates
 
@@ -162,6 +194,7 @@ ad-hoc 签名的验证产物，不是 Release 附件。
 | `bash blackhole-src/BlackHoleTests/run-host-tests.sh` | 驱动宿主侧断言（含 AddressSanitizer） | 只用临时目录与用户态 clang；不安装驱动、不提权 |
 | `./packaging/build-driver.sh` | 从 `blackhole-src/` 构建并 ad-hoc 签 `D3200Mic.driver` | 只构建，不安装；`INSTALL.md` 方式 B 的构建步骤 |
 | `./packaging/build-installer.sh --build-app` | 构建 App、嵌入桥接、重签、打安装包 | 只构建，不安装；`INSTALL.md` 方式 B 的构建步骤 |
+| `bash packaging/ci/release-assets.sh verify <dir> <sha> <tag>` | 校验已下载/已 staging 的 Release 候选：精确文件集、源 SHA/tag/版本、`SHA256SUMS.txt`、源码归档与许可披露 | 只读；不构建、不联网、不改 `dist/`；首次 GitHub Actions 实跑仍需记录 run URL |
 
 定向测试（改到哪个子系统就加跑对应文件；不要用它替代全量门禁）：
 
@@ -348,6 +381,8 @@ allowlist 只用于两类真实存在的误报（见上）。发布签收只接�
 | bridge | `swiftc ...` + `strings ...` | commit | | |
 | native GUI | `xcodebuild test ... -only-testing:RunnerTests` | commit + macOS version | BLOCKED if no GUI | |
 | snapshot | `./packaging/verify-publish-snapshot.sh --head-only --strict-hygiene` | HEAD | | |
+| release build | `.github/workflows/release-build.yml` run URL | tag + source SHA | FAIL/BLOCKED if not run | run log / `release-candidate` |
+| release upload | `.github/workflows/release-upload.yml` run URL | tag + source SHA | FAIL/BLOCKED if not run | `release-upload-receipt` / Draft URL |
 | hardware | §4 checklist | device fw + macOS | BLOCKED if no device | |
 
 一句话规则：**没跑的写 BLOCKED/NOT RUN，跑过的贴命令与输出，绝不把「应该没问题」写成 PASS。**

@@ -66,9 +66,11 @@ PCM 内容，但仍可能包含设备标识与路径。
    （`soundcore-manager/lib/wifi/wifi_export_service.dart` 中
    `badCertificateCallback` 恒返回 true）。请只在设备自建的 SoftAP 上使用导出功能，不要在
    公共网络或已被他人控制的热点上导出。
-4. **App 以 ad-hoc 签名分发，未 notarize。** 首发只提供源码，不提供预编译安装包；请只使用
-   你自己按 `INSTALL.md` 从源码构建的产物。发布 Release 时应另外提供独立校验清单与来源
-   验证说明。
+4. **App 以 ad-hoc 签名分发，未 notarize。** 仓库源码始终公开；GitHub Releases（若已发布
+   对应 tag）的预构建安装包由 GitHub Actions 从冻结 tag/SHA 构建，属于未签名、未公证的
+   构建（App 与驱动为 ad-hoc 签名，pkg 未签名）。请只从官方仓库的 Release 下载，并先按
+   `INSTALL.md` 核对同一 Release 的 `SHA256SUMS.txt`；或按 `INSTALL.md` 从源码自行构建。
+   校验和只证明文件与清单一致，不能替代来源验证；不要关闭 SIP 或 Gatekeeper。
 
 ## 可选的 ASR 功能
 

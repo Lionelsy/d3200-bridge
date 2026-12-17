@@ -1,0 +1,120 @@
+# Cloud build for an unsigned macOS release candidate.
+#
+# Manual only. Read-only token. No secrets, no signing identity, no
+# notarization, no release write. A successful run uploads one Actions
+# artifact named `release-candidate`; the separate draft-upload workflow is
+# the only job that can write to a GitHub Release, and it only writes to an
+# existing Draft.
+#
+# The source commit is frozen: dispatch this workflow from the release tag
+# (or a ref at that commit) and pass the same full commit SHA in source_sha.
+# The job refuses a moved/missing tag, an unpushed commit, or a tag that does
+# not match vMAJOR.MINOR.PATCH from soundcore-manager/pubspec.yaml.
+#
+# See docs/RELEASING.md for the complete maintainer procedure.
+
+name: Release build (unsigned macOS candidate)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: "Frozen source commit: full lowercase 40-hex SHA (must equal the dispatched ref and the release tag commit)"
+        required: true
+        type: string
+      release_tag:
+        description: "Release tag vMAJOR.MINOR.PATCH matching pubspec.yaml; the tag must already exist"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-build-${{ inputs.release_tag }}-${{ inputs.source_sha }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build unsigned macOS candidate
+    runs-on: macos-14
+    timeout-minutes: 120
+    steps:
+      - name: Check out frozen source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Verify frozen source and release tag
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          DISPATCH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          case "$SOURCE_SHA$RELEASE_TAG" in *$'\n'*|*$'\r'*) echo "inputs must be single-line" >&2; exit 1 ;; esac
+          printf '%s' "$SOURCE_SHA" | grep -Eq '^[0-9a-f]{40}$'
+          printf '%s' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$SOURCE_SHA" = "$DISPATCH_SHA"
+          tag_commit="$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")"
+          test "$tag_commit" = "$SOURCE_SHA"
+          version="$(sed -n 's/^version:[[:space:]]*\([0-9][0-9A-Za-z.-]*\)+.*/\1/p' soundcore-manager/pubspec.yaml | head -1)"
+          test "v${version}" = "$RELEASE_TAG"
+          echo "frozen source: $SOURCE_SHA ($RELEASE_TAG, app version $version)"
+
+      - name: Install Flutter 3.50.0
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: "3.50.0"
+          channel: stable
+          cache: true
+
+      - name: Offline gates
+        run: |
+          set -euo pipefail
+          bash packaging/verify-license.sh
+          bash packaging/verify-r4.sh
+          bash packaging/ci/check-deps-license.sh
+          bash packaging/ci/run-packaging-tests.sh
+          status=0
+          for t in bridge/tests/run-*.sh; do
+            echo "==> $t"
+            bash "$t" || status=1
+          done
+          bash blackhole-src/BlackHoleTests/run-host-tests.sh || status=1
+          command -v shellcheck >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install shellcheck
+          bash packaging/ci/run-shellcheck.sh --require || status=1
+          exit "$status"
+
+      - name: verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer
+        run: ./packaging/verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer
+
+      - name: flutter pub get (release checkout)
+        working-directory: soundcore-manager
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build unsigned release app, driver and installer
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          ./packaging/build-driver.sh
+          ./packaging/build-installer.sh --build-app
+          bash packaging/verify-r4.sh --require-deployable
+          bash packaging/ci/release-assets.sh stage dist release-staging "$SOURCE_SHA" "$RELEASE_TAG"
+          bash packaging/ci/release-assets.sh verify release-staging "$SOURCE_SHA" "$RELEASE_TAG"
+          cat release-staging/SHA256SUMS.txt
+
+      - name: Upload release candidate artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-candidate
+          path: release-staging/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30

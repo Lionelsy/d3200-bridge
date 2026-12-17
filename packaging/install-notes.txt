@@ -1,9 +1,12 @@
 D3200 Bridge（soundcore Work）— 精简安装说明
 
-注意：仓库首发只发布源码，没有公开的预构建安装包。本说明由构建脚本复制到
-dist/，只描述「已经拿到本目录 pkg」之后的安装流程；dist/ 里上一代产品名
-留下的旧文件不是发布包。如果本目录缺少 D3200Bridge-Installer.pkg，说明这
-是不完整的旧构建，不要安装；请按仓库 INSTALL.md 重新构建。
+注意：源码始终公开；GitHub Releases（若已发布对应 tag）提供未签名、未公证的预构建
+pkg、固定 tag 源码归档、许可材料与 SHA256SUMS.txt。本说明由构建脚本复制到 dist/，
+也随 Release 提供，只描述「已经拿到本目录 pkg 与校验文件」之后的安装流程；如果是从
+Release 下载，请用同目录 SHA256SUMS.txt 校验（见第二节）；如果使用本机构建 dist/，
+请用 dist/SHA256SUMS 校验。dist/ 里上一代产品名留下的旧文件不是发布包。如果本目录
+缺少 D3200Bridge-Installer.pkg，说明这是不完整的旧构建，不要安装；请按仓库
+INSTALL.md 重新构建或从 Release 获取整套资产。
 
 一键安装本身只需要：
   D3200Bridge-Installer.pkg   一键安装：D3200Mic.driver + D3200 Bridge.app
@@ -19,6 +22,13 @@ dist/，只描述「已经拿到本目录 pkg」之后的安装流程；dist/ �
 只拷其中一部分文件时，shasum -a 256 -c SHA256SUMS 会因为缺文件而 FAIL；
 此时只能用 shasum -a 256 -c --ignore-missing SHA256SUMS，它只证明拷来的
 文件没有损坏，不再证明这份 dist 完整。SHA256SUMS 不包含它自己和目录。
+
+从 GitHub Release 下载时，校验文件是 SHA256SUMS.txt，它覆盖 Release 中除自身
+以外的全部资产（pkg、说明、uninstall.sh、build-manifest.txt、LICENSE、NOTICE、
+THIRD-PARTY.md、LICENSES.tar.gz、D3200Bridge-<version>-source.tar.gz、
+SOURCE-SHA.txt、RELEASE-INFO.txt、RELEASE-NOTES.md）；请在下载目录执行：
+       shasum -a 256 -c SHA256SUMS.txt
+不要把 Release 的 SHA256SUMS.txt 与本机构建 dist/ 的 SHA256SUMS 混用。
 
 App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.pkg 只是单独
 修复/重装驱动时使用。
@@ -36,8 +46,8 @@ App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.
        pgrep -fl 'D3200 Bridge|pcm2blackhole' || true
 
   2. 在本目录校验安装包：
-       cd "/path/to/dist"
-       shasum -a 256 -c SHA256SUMS
+       从 GitHub Release 下载：shasum -a 256 -c SHA256SUMS.txt
+       本机构建 dist/：      shasum -a 256 -c SHA256SUMS
      每一行都应是 OK；任何 FAIL 都不要继续安装。
 
   3. App 与驱动是 ad-hoc 签名，安装包（pkg）未签名、未公证（没有 Developer
@@ -178,8 +188,12 @@ App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.
     packaging/build-driver.sh、packaging/driver-scripts/preinstall 与
     postinstall。源码分发时这些文件就是对应源码；分发驱动二进制时，发布者
     必须在同一渠道提供它们，或提供 GPLv3 §6 允许的书面 offer，并在 Release
-    notes 指向固定 tag。
-  - 仓库地址（发布后）：https://github.com/lionelsy/d3200-bridge
+    notes 指向固定 tag。本仓库的 GitHub Release 流程（docs/RELEASING.md）会在
+    同一 Release 提供固定 tag 的 D3200Bridge-<version>-source.tar.gz、
+    SOURCE-SHA.txt、LICENSE、NOTICE、THIRD-PARTY.md 与 LICENSES.tar.gz；
+    本机构建的 dist/ 目录只放安装所需文件与本说明，Release 下载目录还包含
+    上述源码与许可文件。
+  - 仓库地址：https://github.com/lionelsy/d3200-bridge
     （以实际发布 tag 为准）。
   - 本项目是非官方第三方客户端，与 Anker/飞书没有关联，也未获其背书。
   - 录音豆固件升级后协议可能变化。

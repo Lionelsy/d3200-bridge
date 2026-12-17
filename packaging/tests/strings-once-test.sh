@@ -78,7 +78,15 @@ if [ "${1:-}" = "-d" ]; then
 fi
 exit 1
 EOF
-chmod +x "$STUBBIN/strings" "$STUBBIN/codesign"
+cat > "$STUBBIN/lipo" <<'EOF'
+#!/bin/bash
+if [ "${1:-}" = "-archs" ]; then
+  echo "x86_64 arm64"
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$STUBBIN/strings" "$STUBBIN/codesign" "$STUBBIN/lipo"
 export STRINGS_LOG
 export STUBSTATE
 cat > "$STUBSTATE/entitlements" <<'EOF'
@@ -109,18 +117,22 @@ new_app() { # [aot-content] [helper-content]
   local aot_text="${1-$'helper args parent-pid\n--parent-pid'}"
   local helper_text="${2-$'--parent-pid\n--monitor-idle-sleep\nengine restart succeeded\nio.github.lionelsy.d3200mic.driver\nsoundcore Work'}"
   rm -rf "$APP"
-  mkdir -p "$APP/Contents/Frameworks/App.framework/Versions/A" "$APP/Contents/Resources"
+  mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks/App.framework/Versions/A" \
+    "$APP/Contents/Frameworks/FlutterMacOS.framework/Versions/A" "$APP/Contents/Resources"
   cat > "$APP/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>io.github.lionelsy.d3200bridge</string>
+  <key>CFBundleExecutable</key><string>D3200 Bridge</string>
   <key>CFBundleShortVersionString</key><string>1.2.0</string>
   <key>CFBundleVersion</key><string>10</string>
 </dict>
 </plist>
 EOF
+  printf '#!/bin/sh\n' > "$APP/Contents/MacOS/D3200 Bridge"
+  printf 'fixture flutter framework\n' > "$APP/Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS"
   printf '%s\n' "$aot_text" > "$AOT"
   printf '%s\n' "$helper_text" > "$HELPER"
 }
@@ -276,7 +288,7 @@ fi
 
 # ---- verify-r4.sh check_release_app ------------------------------------------
 R4_FUNCS="$WORK/r4-funcs.sh"
-mk_funcs "$VERIFY_R4" "$R4_FUNCS" app_aot_image check_release_app
+mk_funcs "$VERIFY_R4" "$R4_FUNCS" app_aot_image check_universal_app_binary check_release_app
 
 R4_OUT="$WORK/r4.out"
 run_r4() { # <app> <label>

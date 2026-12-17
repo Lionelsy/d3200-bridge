@@ -1,0 +1,659 @@
+#!/bin/bash
+# Contract tests for the unsigned release workflows and release-assets.sh.
+#
+# Part 1 parses .github/workflows/release-build.yml and release-upload.yml with
+# the system Ruby YAML parser and asserts the frozen-source, read/write split,
+# Draft-only and no-signing/no-secrets properties.
+#
+# Part 2 copies the real staging script and helper into a throwaway git fixture
+# and exercises stage/verify: success, exact checksum set, tamper/extra/missing
+# rejection, source/tag mismatch and non-empty output refusal. It never touches
+# the real repository's dist/, git refs or working tree.
+#
+# Final line: RELEASE WORKFLOW TESTS: ALL PASS | FAILURES PRESENT
+
+set -uo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
+BUILD_WF="$ROOT/.github/workflows/release-build.yml"
+UPLOAD_WF="$ROOT/.github/workflows/release-upload.yml"
+SCRIPT="$ROOT/packaging/ci/release-assets.sh"
+TEMPLATE="$ROOT/packaging/ci/release-notes-template.md"
+for f in "$BUILD_WF" "$UPLOAD_WF" "$SCRIPT" "$TEMPLATE"; do
+  [ -f "$f" ] || { echo "missing required file: ${f#"$ROOT"/}" >&2; exit 2; }
+done
+
+if [ -x /usr/bin/ruby ]; then
+  RUBY=/usr/bin/ruby
+elif command -v ruby >/dev/null 2>&1; then
+  RUBY="$(command -v ruby)"
+else
+  echo "missing required command: ruby" >&2
+  exit 2
+fi
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/release-workflow-tests.XXXXXX")"
+trap 'rm -rf "${WORK:?}"' EXIT
+
+FAIL=0
+CASES=0
+
+if command -v shasum >/dev/null 2>&1; then
+  CHECK_SHA256=(shasum -a 256)
+elif command -v sha256sum >/dev/null 2>&1; then
+  CHECK_SHA256=(sha256sum)
+else
+  echo "missing required command: shasum or sha256sum" >&2
+  exit 2
+fi
+
+ok()  { printf 'OK    %s\n' "$*"; }
+bad() { printf 'BAD   %s\n' "$*"; FAIL=1; }
+case_ok() { CASES=$((CASES + 1)); ok "$*"; }
+case_bad() { CASES=$((CASES + 1)); bad "$*"; }
+
+refresh_sums() { # <assets-dir>
+  local dir="$1" names=() name
+  while IFS= read -r name; do
+    [ -n "$name" ] && names+=("$name")
+  done < <(find "$dir" -mindepth 1 -maxdepth 1 -type f ! -name SHA256SUMS.txt -exec basename {} \; | LC_ALL=C sort)
+  (cd "$dir" && "${CHECK_SHA256[@]}" "${names[@]}" > SHA256SUMS.txt)
+}
+
+# --- Part 1: workflow contract ---------------------------------------------
+cat > "$WORK/check.rb" <<'RUBY'
+require "yaml"
+
+build_path, upload_path = ARGV
+failures = []
+
+def check(failures, cond, desc)
+  if cond
+    puts "OK    #{desc}"
+  else
+    puts "BAD   #{desc}"
+    failures << desc
+  end
+end
+
+def load_yaml(path)
+  YAML.safe_load(File.read(path), aliases: true)
+rescue StandardError => e
+  raise "cannot parse #{File.basename(path)}: #{e.message}"
+end
+
+begin
+  build = load_yaml(build_path)
+  upload = load_yaml(upload_path)
+rescue StandardError => e
+  puts "BAD   #{e.message}"
+  exit 1
+end
+
+# --- release-build.yml -----------------------------------------------------
+check(failures, build.is_a?(Hash), "release-build.yml parses as a mapping")
+b_on = build["on"] || build[true]
+check(failures, b_on.is_a?(Hash) && b_on.keys == ["workflow_dispatch"],
+      "build workflow is manual workflow_dispatch only")
+b_inputs = (b_on || {}).dig("workflow_dispatch", "inputs") || {}
+check(failures, b_inputs.keys.sort == ["release_tag", "source_sha"],
+      "build inputs are exactly source_sha and release_tag")
+%w[source_sha release_tag].each do |key|
+  i = b_inputs[key] || {}
+  check(failures, i["required"] == true && i["type"] == "string",
+        "build input #{key} is a required string")
+end
+check(failures, build["permissions"] == { "contents" => "read" },
+      "build workflow permissions are contents: read")
+b_conc = build["concurrency"] || {}
+check(failures, b_conc["cancel-in-progress"] == false,
+      "build concurrency does not cancel an in-flight candidate")
+b_jobs = build["jobs"] || {}
+check(failures, b_jobs.keys == ["build"], "build workflow has only the build job")
+b_job = b_jobs["build"] || {}
+check(failures, b_job["runs-on"] == "macos-14", "build job runs on macos-14")
+check(failures, b_job["timeout-minutes"] == 120, "build job timeout is 120 minutes")
+b_steps = b_job["steps"] || []
+check(failures, b_steps.all? { |s| s.is_a?(Hash) }, "build steps are mappings")
+b_checkout = b_steps.find { |s| s["uses"].to_s.start_with?("actions/checkout@") }
+check(failures,
+      !b_checkout.nil? &&
+        b_checkout.dig("with", "ref") == "${{ inputs.source_sha }}" &&
+        b_checkout.dig("with", "persist-credentials") == false &&
+        b_checkout.dig("with", "fetch-depth") == 0 &&
+        b_checkout.dig("with", "fetch-tags") == true,
+      "build checkout pins source_sha with full tags and no persisted credentials")
+b_flutter = b_steps.find { |s| s["uses"].to_s.include?("subosito/flutter-action") }
+check(failures, !b_flutter.nil? && b_flutter.dig("with", "flutter-version") == "3.50.0",
+      "build uses Flutter 3.50.0")
+b_runs = b_steps.map { |s| s["run"].to_s }.join("\n")
+[
+  "git rev-parse HEAD",
+  "refs/tags/${RELEASE_TAG}^{commit}",
+  'test "$SOURCE_SHA" = "$DISPATCH_SHA"',
+  'test "$tag_commit" = "$SOURCE_SHA"',
+  'test "v${version}" = "$RELEASE_TAG"',
+  "inputs must be single-line",
+  "soundcore-manager/pubspec.yaml",
+  "verify-license.sh",
+  "verify-r4.sh",
+  "check-deps-license.sh",
+  "run-packaging-tests.sh",
+  "run-shellcheck.sh --require",
+  "verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer",
+  "flutter pub get --enforce-lockfile",
+  "build-driver.sh",
+  "build-installer.sh --build-app",
+  "verify-r4.sh --require-deployable",
+  "release-assets.sh stage",
+  "release-assets.sh verify",
+].each do |cmd|
+  check(failures, b_runs.include?(cmd), "build workflow runs: #{cmd}")
+end
+b_names = b_steps.map { |s| s["name"].to_s }
+b_order = [
+  "Verify frozen source and release tag",
+  "Offline gates",
+  "verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer",
+  "flutter pub get (release checkout)",
+  "Build unsigned release app, driver and installer",
+  "Upload release candidate artifact",
+]
+b_idx = b_order.map { |n| b_names.index(n) }
+check(failures,
+      b_idx.none?(&:nil?) && b_idx.each_cons(2).all? { |a, b| a < b },
+      "build steps run identity -> gates -> snapshot -> build/stage -> upload in order")
+b_upload = b_steps.find { |s| s["uses"].to_s.start_with?("actions/upload-artifact@") }
+check(failures,
+      !b_upload.nil? &&
+        b_upload.dig("with", "name") == "release-candidate" &&
+        b_upload.dig("with", "path") == "release-staging/" &&
+        b_upload.dig("with", "if-no-files-found") == "error" &&
+        b_upload.dig("with", "overwrite") == true,
+      "build uploads the release-candidate artifact strictly with overwrite")
+b_raw = File.read(build_path)
+["secrets.", "gh release", "contents: write", "pull_request_target", "sudo", "killall"].each do |tok|
+  check(failures, !b_raw.include?(tok), "build workflow does not contain: #{tok}")
+end
+
+# --- release-upload.yml ----------------------------------------------------
+check(failures, upload.is_a?(Hash), "release-upload.yml parses as a mapping")
+u_on = upload["on"] || upload[true]
+check(failures, u_on.is_a?(Hash) && u_on.keys == ["workflow_dispatch"],
+      "upload workflow is manual workflow_dispatch only")
+u_inputs = (u_on || {}).dig("workflow_dispatch", "inputs") || {}
+check(failures, u_inputs.keys.sort == ["build_run_id", "release_tag", "source_sha"],
+      "upload inputs are exactly release_tag, source_sha and build_run_id")
+%w[build_run_id release_tag source_sha].each do |key|
+  i = u_inputs[key] || {}
+  check(failures, i["required"] == true && i["type"] == "string",
+        "upload input #{key} is a required string")
+end
+check(failures,
+      upload["permissions"] == { "actions" => "read", "contents" => "write" },
+      "upload permissions are actions: read and contents: write only")
+u_conc = upload["concurrency"] || {}
+check(failures, u_conc["cancel-in-progress"] == false,
+      "upload concurrency serializes work for one release tag")
+u_jobs = upload["jobs"] || {}
+check(failures, u_jobs.keys == ["upload"], "upload workflow has only the upload job")
+u_job = u_jobs["upload"] || {}
+check(failures, u_job["runs-on"] == "ubuntu-24.04", "upload job runs on ubuntu-24.04")
+check(failures, u_job["timeout-minutes"] == 30, "upload job timeout is 30 minutes")
+u_steps = u_job["steps"] || []
+check(failures, u_steps.all? { |s| s.is_a?(Hash) }, "upload steps are mappings")
+u_checkout = u_steps.find { |s| s["uses"].to_s.start_with?("actions/checkout@") }
+check(failures,
+      !u_checkout.nil? &&
+        u_checkout.dig("with", "ref") == "${{ inputs.source_sha }}" &&
+        u_checkout.dig("with", "persist-credentials") == false,
+      "upload checks out the frozen source scripts without persisted credentials")
+u_runs = u_steps.map { |s| s["run"].to_s }.join("\n")
+u_identity = u_steps.find { |s| s["name"] == "Verify build run and tag identity" }
+id_run = u_identity ? u_identity["run"].to_s : ""
+[
+  %q{test "$(printf '%s' "$run_json" | jq -r '.status')" = "completed"},
+  %q{test "$(printf '%s' "$run_json" | jq -r '.conclusion')" = "success"},
+  %q{test "$(printf '%s' "$run_json" | jq -r '.headSha')" = "$SOURCE_SHA"},
+  %q{test "$(printf '%s' "$run_json" | jq -r '.event')" = "workflow_dispatch"},
+  %q{test "$(printf '%s' "$run_json" | jq -r '.workflowName')" = "Release build (unsigned macOS candidate)"},
+  %q{gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha},
+  %q{test "$tag_sha" = "$SOURCE_SHA"},
+].each do |line|
+  check(failures, id_run.include?(line), "upload identity check present: #{line[0, 48]}...")
+end
+u_names = u_steps.map { |s| s["name"].to_s }
+u_order = [
+  "Validate inputs",
+  "Check out frozen source scripts",
+  "Verify frozen source checkout",
+  "Verify build run and tag identity",
+  "Download verified candidate artifact",
+  "Verify candidate contents and checksums",
+  "Require an existing Draft release",
+  "Upload assets and notes to Draft release",
+  "Verify uploaded Draft and write receipt",
+  "Upload release receipt artifact",
+  "Remind that the Draft is not published",
+]
+u_idx = u_order.map { |n| u_names.index(n) }
+check(failures,
+      u_idx.none?(&:nil?) && u_idx.each_cons(2).all? { |a, b| a < b },
+      "upload steps keep validate -> verify -> Draft preflight -> write -> receipt order")
+u_upload = u_steps.find { |s| s["name"] == "Upload assets and notes to Draft release" }
+upload_run = u_upload ? u_upload["run"].to_s : ""
+check(failures,
+      upload_run.include?("draft_json=") &&
+        upload_run.include?("jq -r '.isDraft'") &&
+        upload_run.include?("jq -r '.tagName'") &&
+        upload_run.index("draft_json=") < upload_run.index("gh release edit") &&
+        upload_run.index("draft_json=") < upload_run.index("gh release upload"),
+      "upload re-checks Draft state immediately before writing notes and assets")
+[
+  "gh run view",
+  "workflowName",
+  "gh api",
+  "commits/$RELEASE_TAG",
+  "gh run download",
+  "--name release-candidate",
+  "release-assets.sh verify",
+  "gh release view",
+  "isDraft",
+  "expected_assets=",
+  "unexpected existing asset in Draft",
+  "gh release edit",
+  "--notes-file candidate/RELEASE-NOTES.md",
+  "gh release upload",
+  "--clobber",
+  "jq -r '.assets[] | select(.state != \"uploaded\") | .name'",
+  "expected_sizes=",
+  "actual_sizes=",
+  %q{test "$actual_sizes" = "$expected_sizes"},
+  "inputs must be single-line",
+].each do |cmd|
+  check(failures, u_runs.include?(cmd), "upload workflow runs/checks: #{cmd}")
+end
+u_receipt = u_steps.find do |s|
+  s["uses"].to_s.start_with?("actions/upload-artifact@") &&
+    s.dig("with", "name") == "release-upload-receipt"
+end
+check(failures,
+      !u_receipt.nil? && u_receipt.dig("with", "overwrite") == true,
+      "upload writes a release-upload-receipt artifact with overwrite")
+all_uses = (b_steps + u_steps).map { |s| s["uses"] }.compact
+check(failures,
+      !all_uses.empty? && all_uses.all? { |u| u.match?(/@[0-9a-f]{40}\z/) },
+      "all release workflow actions are pinned to full commit SHAs")
+u_raw = File.read(upload_path)
+[
+  "gh release create",
+  "--draft=false",
+  "--latest",
+  "git push",
+  "gh pr ",
+  "secrets.",
+  "sudo",
+  "killall",
+].each do |tok|
+  check(failures, !u_raw.include?(tok), "upload workflow does not contain: #{tok}")
+end
+
+if failures.empty?
+  puts "OK    all release workflow assertions passed"
+  exit 0
+else
+  puts "BAD   #{failures.length} release workflow assertion(s) failed"
+  exit 1
+end
+RUBY
+
+OUT="$( "$RUBY" "$WORK/check.rb" "$BUILD_WF" "$UPLOAD_WF" 2>&1 )"
+RC=$?
+printf '%s\n' "$OUT"
+if [ "$RC" -eq 0 ]; then
+  case_ok "release workflow YAML contract"
+else
+  case_bad "release workflow YAML contract (rc=$RC)"
+fi
+
+# --- Part 2: release-assets.sh stage/verify behavior -----------------------
+FIX="$WORK/fixture"
+OUT_DIR="$WORK/assets"
+mkdir -p "$FIX/packaging/ci" "$FIX/soundcore-manager" "$FIX/LICENSES" \
+  "$FIX/blackhole-src/BlackHole" "$FIX/dist"
+cp "$SCRIPT" "$FIX/packaging/ci/release-assets.sh"
+cp "$TEMPLATE" "$FIX/packaging/ci/release-notes-template.md"
+cp "$ROOT/packaging/product.env" "$FIX/packaging/product.env"
+cp "$ROOT/packaging/checksums.sh" "$FIX/packaging/checksums.sh"
+
+# shellcheck disable=SC1090
+. "$ROOT/packaging/product.env"
+
+cat > "$FIX/soundcore-manager/pubspec.yaml" <<'EOF'
+name: release_fixture
+version: 1.2.3+4
+EOF
+printf 'fixture MIT license\n' > "$FIX/LICENSE"
+printf 'fixture NOTICE\n' > "$FIX/NOTICE"
+printf 'fixture THIRD-PARTY\n' > "$FIX/THIRD-PARTY.md"
+printf 'fixture GPL text\n' > "$FIX/LICENSES/GPL-3.0.txt"
+printf 'fixture license list\n' > "$FIX/LICENSES/SHA256SUMS"
+printf 'fixture BlackHole GPL text\n' > "$FIX/blackhole-src/LICENSE"
+printf 'fixture BlackHole NOTICE\n' > "$FIX/blackhole-src/NOTICE"
+printf 'int main(void) { return 0; }\n' > "$FIX/blackhole-src/BlackHole/BlackHole.c"
+printf '#!/bin/bash\n' > "$FIX/packaging/build-driver.sh"
+"$RUBY" -e 'File.binwrite(ARGV[0], Random.new(1234).bytes(1048576))' \
+  "$FIX/packaging/cache-fixture.bin"
+mkdir -p "$FIX/packaging/driver-scripts"
+printf '#!/bin/bash\n' > "$FIX/packaging/driver-scripts/preinstall"
+printf '#!/bin/bash\n' > "$FIX/packaging/driver-scripts/postinstall"
+printf 'dist/\n' > "$FIX/.gitignore"
+
+for f in "$INSTALLER_NAME" "$DRIVER_PKG_NAME" "$NOTES_NAME"; do
+  printf 'fixture %s\n' "$f" > "$FIX/dist/$f"
+done
+printf '#!/bin/bash\necho fixture uninstaller\n' > "$FIX/dist/uninstall.sh"
+chmod +x "$FIX/dist/uninstall.sh"
+cat > "$FIX/dist/build-manifest.txt" <<EOF
+built_at=2026-12-17T00:00:00Z
+driver_sha256=0000000000000000000000000000000000000000000000000000000000000000
+driver_source=dist/r4/$DRIVER_NAME
+app_aot_marker=helper args parent-pid
+app_name=$APP_NAME
+EOF
+if ! bash "$FIX/packaging/checksums.sh" write "$FIX/dist" >/dev/null; then
+  case_bad "fixture setup: dist/SHA256SUMS could not be written"
+fi
+
+if (
+  cd "$FIX" || exit 1
+  git init -q || exit 1
+  git config user.name "Release fixture" || exit 1
+  git config user.email "fixture@localhost" || exit 1
+  git add -A || exit 1
+  git commit -q --no-verify -m "fixture release tree" || exit 1
+  git tag v1.2.3 || exit 1
+); then
+  SHA="$(git -C "$FIX" rev-parse HEAD)"
+else
+  SHA=""
+fi
+
+if [ -n "$SHA" ] && OUT_TEXT="$(bash "$FIX/packaging/ci/release-assets.sh" stage \
+  "$FIX/dist" "$OUT_DIR" "$SHA" "v1.2.3" 2>&1)"; then
+  if printf '%s\n' "$OUT_TEXT" | grep -qF 'RELEASE ASSETS: PASS' \
+    && [ -f "$OUT_DIR/$INSTALLER_NAME" ] \
+    && [ -f "$OUT_DIR/$DRIVER_PKG_NAME" ] \
+    && [ -f "$OUT_DIR/$NOTES_NAME" ] \
+    && [ -f "$OUT_DIR/uninstall.sh" ] \
+    && [ -f "$OUT_DIR/build-manifest.txt" ] \
+    && [ -f "$OUT_DIR/LICENSE" ] \
+    && [ -f "$OUT_DIR/NOTICE" ] \
+    && [ -f "$OUT_DIR/THIRD-PARTY.md" ] \
+    && [ -f "$OUT_DIR/LICENSES.tar.gz" ] \
+    && [ -f "$OUT_DIR/D3200Bridge-1.2.3-source.tar.gz" ] \
+    && [ -f "$OUT_DIR/SOURCE-SHA.txt" ] \
+    && [ -f "$OUT_DIR/RELEASE-INFO.txt" ] \
+    && [ -f "$OUT_DIR/RELEASE-NOTES.md" ] \
+    && [ -f "$OUT_DIR/SHA256SUMS.txt" ] \
+    && [ "$(cat "$OUT_DIR/SOURCE-SHA.txt")" = "$SHA" ] \
+    && grep -qF '未签名' "$OUT_DIR/RELEASE-NOTES.md" \
+    && grep -qF '未公证' "$OUT_DIR/RELEASE-NOTES.md" \
+    && grep -qF 'SHA256SUMS.txt' "$OUT_DIR/RELEASE-NOTES.md" \
+    && grep -qF 'GPL-3.0-only' "$OUT_DIR/RELEASE-NOTES.md" \
+    && grep -qF 'FlutterBluePlus' "$OUT_DIR/RELEASE-NOTES.md" \
+    && ! grep -qF '{{' "$OUT_DIR/RELEASE-NOTES.md" \
+    && tar -tzf "$OUT_DIR/D3200Bridge-1.2.3-source.tar.gz" \
+      | grep -Fxq 'D3200Bridge-1.2.3/soundcore-manager/pubspec.yaml' \
+    && ! tar -tzf "$OUT_DIR/D3200Bridge-1.2.3-source.tar.gz" \
+      | grep -qF 'D3200Bridge-1.2.3/dist/' \
+    && tar -tzf "$OUT_DIR/LICENSES.tar.gz" | grep -Fxq 'LICENSES/GPL-3.0.txt' \
+    && (cd "$OUT_DIR" && "${CHECK_SHA256[@]}" -c SHA256SUMS.txt >/dev/null); then
+    case_ok "stage builds the exact release asset set, source archive and checksum list"
+  else
+    case_bad "stage output contract"
+    printf '%s\n' "$OUT_TEXT" | sed 's/^/      /'
+  fi
+else
+  case_bad "stage command failed"
+  printf '%s\n' "${OUT_TEXT:-}" | sed 's/^/      /'
+fi
+
+if [ -n "$SHA" ] && bash "$FIX/packaging/ci/release-assets.sh" verify \
+  "$OUT_DIR" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+  case_ok "verify accepts the staged release directory"
+else
+  case_bad "verify rejects its own staged release directory"
+fi
+
+if [ -n "$SHA" ] && (
+  cd "$WORK" || exit 1
+  bash "$FIX/packaging/ci/release-assets.sh" stage \
+    "$FIX/dist" relative-assets "$SHA" "v1.2.3" >/dev/null 2>&1
+) && [ -f "$WORK/relative-assets/SHA256SUMS.txt" ] \
+  && [ ! -e "$FIX/relative-assets" ]; then
+  case_ok "stage resolves a relative output directory from the caller cwd"
+else
+  case_bad "stage relative output directory handling"
+fi
+
+WRONG_SHA="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+if [ -n "$SHA" ] && ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+  "$OUT_DIR" "$WRONG_SHA" "v1.2.3" >/dev/null 2>&1; then
+  case_ok "verify rejects a wrong source SHA"
+else
+  case_bad "verify accepted a wrong source SHA"
+fi
+
+if [ -n "$SHA" ] && ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+  "$OUT_DIR" "$SHA" "v9.9.9" >/dev/null 2>&1; then
+  case_ok "verify rejects a release tag that does not match pubspec"
+else
+  case_bad "verify accepted a mismatched release tag"
+fi
+
+if [ -n "$SHA" ]; then
+  printf 'unexpected\n' > "$OUT_DIR/EXTRA.txt"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$OUT_DIR" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects an unexpected extra file"
+  else
+    case_bad "verify accepted an unexpected extra file"
+  fi
+  rm -f "$OUT_DIR/EXTRA.txt"
+
+  cp "$OUT_DIR/LICENSE" "$WORK/LICENSE.bak"
+  printf 'tampered\n' >> "$OUT_DIR/LICENSE"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$OUT_DIR" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects a checksum mismatch"
+  else
+    case_bad "verify accepted a checksum mismatch"
+  fi
+  mv "$WORK/LICENSE.bak" "$OUT_DIR/LICENSE"
+
+  mv "$OUT_DIR/NOTICE" "$WORK/NOTICE.bak"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$OUT_DIR" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects a missing required file"
+  else
+    case_bad "verify accepted a missing required file"
+  fi
+  mv "$WORK/NOTICE.bak" "$OUT_DIR/NOTICE"
+fi
+
+if [ -n "$SHA" ] && ! bash "$FIX/packaging/ci/release-assets.sh" stage \
+  "$FIX/dist" "$WORK/assets-bad-tag" "$SHA" "v9.9.9" >/dev/null 2>&1; then
+  case_ok "stage rejects a release tag that does not match pubspec"
+else
+  case_bad "stage accepted a mismatched release tag"
+fi
+
+if [ -n "$SHA" ]; then
+  mkdir -p "$WORK/assets-nonempty"
+  printf 'occupied\n' > "$WORK/assets-nonempty/keep.txt"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" stage \
+    "$FIX/dist" "$WORK/assets-nonempty" "$SHA" "v1.2.3" >/dev/null 2>&1 \
+    && [ "$(cat "$WORK/assets-nonempty/keep.txt")" = "occupied" ]; then
+    case_ok "stage refuses a non-empty output directory without modifying it"
+  else
+    case_bad "stage non-empty output directory handling"
+  fi
+fi
+
+if [ -n "$SHA" ] && bash "$FIX/packaging/ci/release-assets.sh" verify \
+  "$OUT_DIR" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+  case_ok "verify still accepts the restored release directory"
+else
+  case_bad "verify fails after restoring the release directory"
+fi
+
+if [ -n "$SHA" ]; then
+  mv "$OUT_DIR/NOTICE" "$WORK/NOTICE.symlink.bak"
+  ln -s LICENSE "$OUT_DIR/NOTICE"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$OUT_DIR" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects a symlink asset"
+  else
+    case_bad "verify accepted a symlink asset"
+  fi
+  rm "$OUT_DIR/NOTICE"
+  mv "$WORK/NOTICE.symlink.bak" "$OUT_DIR/NOTICE"
+
+  cp "$OUT_DIR/SOURCE-SHA.txt" "$WORK/SOURCE-SHA.bak"
+  printf '%s\n' "$WRONG_SHA" > "$OUT_DIR/SOURCE-SHA.txt"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$OUT_DIR" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects a SOURCE-SHA.txt mismatch"
+  else
+    case_bad "verify accepted a SOURCE-SHA.txt mismatch"
+  fi
+  mv "$WORK/SOURCE-SHA.bak" "$OUT_DIR/SOURCE-SHA.txt"
+
+  cp "$OUT_DIR/RELEASE-INFO.txt" "$WORK/RELEASE-INFO.bak"
+  "$RUBY" -e 's=File.read(ARGV[0]); s=s.sub(/^version=.*$/, "version=0.0.0"); File.write(ARGV[0], s)' \
+    "$OUT_DIR/RELEASE-INFO.txt"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$OUT_DIR" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects a RELEASE-INFO.txt mismatch"
+  else
+    case_bad "verify accepted a RELEASE-INFO.txt mismatch"
+  fi
+  mv "$WORK/RELEASE-INFO.bak" "$OUT_DIR/RELEASE-INFO.txt"
+
+  cp "$OUT_DIR/SHA256SUMS.txt" "$WORK/SHA256SUMS.bak"
+  "$RUBY" -e 'lines=File.readlines(ARGV[0]); lines[0]=lines[0].sub(/^[0-9a-f]{64}/, "Z"*64); File.write(ARGV[0], lines.join)' \
+    "$OUT_DIR/SHA256SUMS.txt"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$OUT_DIR" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects a malformed SHA256SUMS.txt line"
+  else
+    case_bad "verify accepted a malformed SHA256SUMS.txt line"
+  fi
+  mv "$WORK/SHA256SUMS.bak" "$OUT_DIR/SHA256SUMS.txt"
+
+  cp -R "$OUT_DIR" "$WORK/assets-bad-notes"
+  "$RUBY" -e 's=File.read(ARGV[0]); s=s.gsub("未签名", "REDACTED"); File.write(ARGV[0], s)' \
+    "$WORK/assets-bad-notes/RELEASE-NOTES.md"
+  refresh_sums "$WORK/assets-bad-notes"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$WORK/assets-bad-notes" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects release notes missing a required disclosure"
+  else
+    case_bad "verify accepted release notes missing a required disclosure"
+  fi
+
+  cp -R "$OUT_DIR" "$WORK/assets-placeholder"
+  printf '\n{{TAG}}\n' >> "$WORK/assets-placeholder/RELEASE-NOTES.md"
+  refresh_sums "$WORK/assets-placeholder"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$WORK/assets-placeholder" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects an unreplaced template placeholder"
+  else
+    case_bad "verify accepted an unreplaced template placeholder"
+  fi
+
+  cp -R "$OUT_DIR" "$WORK/assets-bad-manifest"
+  "$RUBY" -e 's=File.read(ARGV[0]); s=s.sub(/^built_at=.*$/, "built_at=not-a-time"); File.write(ARGV[0], s)' \
+    "$WORK/assets-bad-manifest/build-manifest.txt"
+  refresh_sums "$WORK/assets-bad-manifest"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$WORK/assets-bad-manifest" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects an invalid build-manifest timestamp"
+  else
+    case_bad "verify accepted an invalid build-manifest timestamp"
+  fi
+
+  cp -R "$OUT_DIR" "$WORK/assets-bad-licenses"
+  mkdir -p "$WORK/tar-evil"
+  printf 'evil\n' > "$WORK/tar-evil/evil.txt"
+  tar -czf "$WORK/assets-bad-licenses/LICENSES.tar.gz" -C "$WORK/tar-evil" evil.txt
+  refresh_sums "$WORK/assets-bad-licenses"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$WORK/assets-bad-licenses" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects LICENSES.tar.gz paths outside LICENSES/"
+  else
+    case_bad "verify accepted LICENSES.tar.gz paths outside LICENSES/"
+  fi
+
+  cp -R "$OUT_DIR" "$WORK/assets-no-commit-id"
+  mkdir -p "$WORK/tar-commit"
+  tar -xzf "$WORK/assets-no-commit-id/D3200Bridge-1.2.3-source.tar.gz" -C "$WORK/tar-commit"
+  (
+    cd "$WORK/tar-commit" || exit 1
+    tar -czf "$WORK/assets-no-commit-id/D3200Bridge-1.2.3-source.tar.gz" D3200Bridge-1.2.3
+  )
+  refresh_sums "$WORK/assets-no-commit-id"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$WORK/assets-no-commit-id" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects a source archive without the frozen commit id"
+  else
+    case_bad "verify accepted a source archive without the frozen commit id"
+  fi
+fi
+
+if [ -n "$SHA" ]; then
+  printf 'dirty\n' >> "$FIX/LICENSE"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" stage \
+    "$FIX/dist" "$WORK/assets-dirty" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "stage refuses a dirty working tree"
+  else
+    case_bad "stage accepted a dirty working tree"
+  fi
+  git -C "$FIX" checkout -- LICENSE
+fi
+
+if [ -n "$SHA" ]; then
+  mkdir -p "$FIX/workflows"
+  printf 'private fixture\n' > "$FIX/workflows/secret.txt"
+  if (
+    cd "$FIX" || exit 1
+    git add workflows/secret.txt || exit 1
+    git commit -q --no-verify -m "fixture private path" || exit 1
+  ); then
+    PRIVATE_SHA="$(git -C "$FIX" rev-parse HEAD)"
+    if ! bash "$FIX/packaging/ci/release-assets.sh" stage \
+      "$FIX/dist" "$WORK/assets-private" "$PRIVATE_SHA" "v1.2.3" >/dev/null 2>&1; then
+      case_ok "stage rejects a source archive containing a private path"
+    else
+      case_bad "stage accepted a source archive containing a private path"
+    fi
+    if ! bash "$FIX/packaging/ci/release-assets.sh" stage \
+      "$FIX/dist" "$WORK/assets-head-mismatch" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+      case_ok "stage rejects a source SHA that is not HEAD"
+    else
+      case_bad "stage accepted a source SHA that is not HEAD"
+    fi
+  else
+    case_bad "fixture setup: could not commit private-path archive case"
+  fi
+fi
+
+echo
+if [ "$FAIL" -ne 0 ]; then
+  echo "RELEASE WORKFLOW TESTS: FAILURES PRESENT"
+  exit 1
+fi
+echo "RELEASE WORKFLOW TESTS: ALL PASS ($CASES cases)"
+exit 0
