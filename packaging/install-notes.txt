@@ -14,7 +14,7 @@ INSTALL.md 重新构建或从 Release 获取整套资产。
 但 SHA256SUMS 覆盖以下随包文件，只有整目录一起拷贝才能通过完整校验：
   D3200Bridge-Installer.pkg
   D3200Mic-Driver.pkg        只安装/修复驱动时使用
-  安装说明.txt               本文件
+  INSTALL-NOTES.txt               本文件
   uninstall.sh               卸载脚本
   build-manifest.txt         构建指纹（若存在）
   SHA256SUMS                 上述文件的 SHA-256 校验值

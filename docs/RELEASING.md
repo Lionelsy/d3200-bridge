@@ -38,7 +38,7 @@ macOS universal 安装包。CI 不会代替人工审查或真机验收，也不�
 |---|---|
 | `D3200Bridge-Installer.pkg` | 一键安装包：App + `D3200Mic.driver`，universal，未签名/未公证 |
 | `D3200Mic-Driver.pkg` | 独立驱动包，只安装/修复驱动 |
-| `安装说明.txt` | 随包安装说明，与 `packaging/install-notes.txt` 一致 |
+| `INSTALL-NOTES.txt` | 随包安装说明，与 `packaging/install-notes.txt` 一致 |
 | `uninstall.sh` | 卸载脚本；若下载后缺少可执行位，可用 `chmod +x uninstall.sh` 或 `bash uninstall.sh` |
 | `build-manifest.txt` | 驱动 SHA-256、构建指纹与 App 标记 |
 | `LICENSE`、`NOTICE`、`THIRD-PARTY.md` | 根目录许可、归因与第三方声明 |

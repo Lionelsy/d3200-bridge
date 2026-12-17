@@ -616,6 +616,19 @@ if [ -n "$SHA" ]; then
 fi
 
 if [ -n "$SHA" ]; then
+  cp "$FIX/packaging/product.env" "$WORK/product.env.bak"
+  sed 's/^NOTES_NAME=.*/NOTES_NAME="bad-中文.txt"/' "$WORK/product.env.bak" \
+    > "$FIX/packaging/product.env"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" stage \
+    "$FIX/dist" "$WORK/assets-non-ascii" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "stage rejects a non-ASCII release asset name"
+  else
+    case_bad "stage accepted a non-ASCII release asset name"
+  fi
+  mv "$WORK/product.env.bak" "$FIX/packaging/product.env"
+fi
+
+if [ -n "$SHA" ]; then
   printf 'dirty\n' >> "$FIX/LICENSE"
   if ! bash "$FIX/packaging/ci/release-assets.sh" stage \
     "$FIX/dist" "$WORK/assets-dirty" "$SHA" "v1.2.3" >/dev/null 2>&1; then

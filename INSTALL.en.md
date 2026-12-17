@@ -42,7 +42,7 @@ already contains all source changes; you do not need to clone upstream or apply 
 ## Option A: install a prebuilt pkg (Release or local build)
 
 From the `v1.2.0` GitHub Release, download
-`D3200Bridge-Installer.pkg`, `D3200Mic-Driver.pkg`, `安装说明.txt`, `uninstall.sh` and
+`D3200Bridge-Installer.pkg`, `D3200Mic-Driver.pkg`, `INSTALL-NOTES.txt`, `uninstall.sh` and
 `SHA256SUMS.txt` from the same Release and verify them as described in §4. In that build the
 app and driver are **ad-hoc signed**, while the pkg is **unsigned and not notarized**; see
 the Release notes and [docs/RELEASING.md](docs/RELEASING.md) for the full asset list, license
@@ -88,7 +88,7 @@ On the build machine (repository root):
 D3200 Bridge.app            # Release app with the bridge embedded
 D3200Bridge-Installer.pkg   # one-click installer: driver + app
 D3200Mic-Driver.pkg         # driver only (install or repair)
-安装说明.txt                # end-user notes
+INSTALL-NOTES.txt                # end-user notes
 uninstall.sh                # uninstaller (byte-identical to packaging/uninstall.sh)
 build-manifest.txt          # build fingerprint; kept only when --require-deployable passes
 SHA256SUMS                  # checksum list

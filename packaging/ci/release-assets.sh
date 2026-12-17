@@ -98,6 +98,16 @@ validate_inputs() { # <source-sha> <release-tag>
   parse_pubspec_version
   [ "v$VERSION" = "$release_tag" ] \
     || fail "release tag '$release_tag' does not match pubspec version v$VERSION"
+  validate_asset_names
+}
+
+validate_asset_names() {
+  local name
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    LC_ALL=C grep -Eq '^[ -~]+$' <<< "$name" \
+      || fail "release asset names must be ASCII for GitHub Releases: '$name'"
+  done < <(asset_files)
 }
 
 asset_files() {

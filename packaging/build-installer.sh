@@ -5,7 +5,7 @@
 #   dist/D3200Bridge-Installer.pkg          one-click installer (driver + app)
 #   dist/D3200Mic-Driver.pkg                virtual microphone driver only
 #   dist/uninstall.sh                       uninstaller (copy of packaging/uninstall.sh)
-#   dist/安装说明.txt                       end-user notes
+#   dist/INSTALL-NOTES.txt                       end-user notes
 #   dist/build-manifest.txt                 deployment fingerprint; kept only when
 #                                           the self-check and verify-r4
 #                                           --require-deployable both pass

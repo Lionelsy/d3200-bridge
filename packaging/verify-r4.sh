@@ -234,7 +234,7 @@ expect_var DRIVER_CFBUNDLE_NAME "D3200 Mic"
 expect_var DRIVER_PKG_NAME "D3200Mic-Driver.pkg"
 expect_var DEVICE_NAME "soundcore Work"
 expect_var DRIVER_DISPLAY_NAME "soundcore Work"
-expect_var NOTES_NAME "安装说明.txt"
+expect_var NOTES_NAME "INSTALL-NOTES.txt"
 expect_var LEGACY_DRIVER_NAMES "soundcoreWork.driver AnkerMic.driver"
 expect_var LEGACY_DRIVER_IDS "com.soundcore.work.driver com.anker.ankermic.driver"
 # The same-name rule: the virtual microphone and the BLE device both use

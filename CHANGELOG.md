@@ -74,6 +74,10 @@
   frozen tree 在 staging 前被判定为脏；`release-build.yml` 在构建后恢复已提交的
   `soundcore-manager/macos/Podfile.lock` 再执行 `release-assets.sh stage`，已安装的 Pods
   与签名产物不受影响。
+- **安装说明文件改为纯 ASCII 名称 `INSTALL-NOTES.txt`**：GitHub Releases 会剥离/重写非 ASCII
+  资产文件名（中文名上传后变成 `default.txt`），导致 Draft 验证失败；`product.env`、
+  打包脚本、`release-assets.sh`（新增资产名 ASCII 校验）、安装包、`dist/`、校验和与公开
+  文档统一改用 `INSTALL-NOTES.txt`，内容与格式不变。
 - **ASR API Key 异常脱敏**：含非法 HTTP 头字符的 API Key 经 `HttpHeaders.set` 抛出的
   `FormatException` 原文不再写入 `healthDetail` 与 `soundcore-asr.log`：发送前先校验 Key
   可安全放入请求头，异常与日志文本也会先脱敏再进入健康详情、日志与界面

@@ -106,7 +106,7 @@ payload 可读；驱动由 `xcodebuild` 以 `ARCHS="arm64 x86_64"` 构建，上�
 ```
 
 产物在 `dist/`：`D3200Bridge-Installer.pkg`（驱动 + App）、`D3200Mic-Driver.pkg`（只含
-驱动）、`D3200 Bridge.app`、`安装说明.txt`、`uninstall.sh`、`build-manifest.txt`（部署
+驱动）、`D3200 Bridge.app`、`INSTALL-NOTES.txt`、`uninstall.sh`、`build-manifest.txt`（部署
 指纹，仅当自检与 `verify-r4.sh --require-deployable` 都通过时保留）与 `SHA256SUMS`。文件名与
 bundle id 由 `packaging/product.env` 定义；修改该文件后必须重新构建，不要手工重命名产物。
 `--build-app` 是实际部署的必需项，不是加速开关：不带它时脚本复用已有的 Release App，

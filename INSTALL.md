@@ -39,7 +39,7 @@ soundcore Work（D3200，蓝牙设备）--BLE--> D3200 Bridge（内置桥接）
 ## 方式 A：安装已构建的 pkg（Release 或本机构建）
 
 从 `v1.2.0` 的 GitHub Release 可直接下载同一 Release 的
-`D3200Bridge-Installer.pkg`、`D3200Mic-Driver.pkg`、`安装说明.txt`、`uninstall.sh` 与
+`D3200Bridge-Installer.pkg`、`D3200Mic-Driver.pkg`、`INSTALL-NOTES.txt`、`uninstall.sh` 与
 `SHA256SUMS.txt`，按 §4 校验后安装。该构建的 App 与驱动为 ad-hoc 签名，pkg 是
 **未签名、未公证** 的包，完整资产清单、许可材料、固定 tag 源码归档与未签名说明见
 Release notes 与 [docs/RELEASING.md](docs/RELEASING.md)。如果 Release 资产不可用，
@@ -81,7 +81,7 @@ CocoaPods 后按方式 B 构建。
 D3200 Bridge.app            # Release App（桥接已内置）
 D3200Bridge-Installer.pkg   # 一键安装：驱动 + App
 D3200Mic-Driver.pkg         # 只安装/修复虚拟麦克风驱动
-安装说明.txt                # 给最终用户的说明
+INSTALL-NOTES.txt                # 给最终用户的说明
 uninstall.sh                # 卸载脚本（与 packaging/uninstall.sh 逐字节一致）
 build-manifest.txt          # 构建指纹；只有通过 --require-deployable 才保留
 SHA256SUMS                  # 校验清单

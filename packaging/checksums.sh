@@ -7,7 +7,7 @@
 # The required set is the deployable dist payload, in a fixed order:
 #   D3200Bridge-Installer.pkg
 #   D3200Mic-Driver.pkg
-#   安装说明.txt
+#   INSTALL-NOTES.txt
 #   uninstall.sh
 #   build-manifest.txt   (only when it exists)
 #

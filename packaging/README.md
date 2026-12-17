@@ -89,7 +89,7 @@ LEGACY_DRIVER_NAME_A="soundcoreWork.driver"
 LEGACY_DRIVER_ID_A="com.soundcore.work.driver"
 LEGACY_DRIVER_NAME_B="AnkerMic.driver"
 LEGACY_DRIVER_ID_B="com.anker.ankermic.driver"
-NOTES_NAME="安装说明.txt"
+NOTES_NAME="INSTALL-NOTES.txt"
 ```
 
 `dist/r4/`、`uninstall.sh`、`build-manifest.txt`、`SHA256SUMS` 是固定结构名，不在
@@ -121,7 +121,7 @@ Release App 的默认路径是
 | `D3200 Bridge.app` | Release App（桥接已内置） |
 | `D3200Bridge-Installer.pkg` | **一键安装**：虚拟声卡驱动 + App |
 | `D3200Mic-Driver.pkg` | 只安装/修复虚拟声卡驱动 |
-| `安装说明.txt` | 给最终用户的说明（源自 `packaging/install-notes.txt`） |
+| `INSTALL-NOTES.txt` | 给最终用户的说明（源自 `packaging/install-notes.txt`） |
 | `uninstall.sh` | 卸载脚本（逐字节复制 `packaging/uninstall.sh`） |
 | `build-manifest.txt` | 构建指纹：`built_at`、`driver_sha256`、`driver_source`、`app_aot_marker`、`app_name`。只有构建自检与 `--require-deployable` 都通过后才保留 |
 | `SHA256SUMS` | `checksums.sh write` 生成：覆盖 installer、驱动 pkg、安装说明、`uninstall.sh` 与存在的 `build-manifest.txt`；不包含自身或目录 |
