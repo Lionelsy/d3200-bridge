@@ -356,6 +356,10 @@ class RecorderController extends ChangeNotifier {
     this.fileListQuietWindow = const Duration(milliseconds: 400),
     this.fileListPageTimeout = const Duration(seconds: 8),
     this.fileListRunTimeout = const Duration(seconds: 20),
+
+    /// Upper bound on how long a device-delete recheck waits for an already
+    /// running delete flush before failing closed. Injectable for tests.
+    this.deviceDeleteRecheckWaitTimeout = const Duration(seconds: 30),
     this.localStorageRefreshMinInterval = const Duration(seconds: 2),
     this.audioProfileSink,
     WifiExportService? wifi,
@@ -415,6 +419,12 @@ class RecorderController extends ChangeNotifier {
     /// Test seam: replaces the controller's `just_audio` player. Production
     /// leaves this null and constructs its own [AudioPlayer].
     @visibleForTesting AudioPlayer? playbackPlayer,
+
+    /// Test seam: awaited after the export directory scan has finished listing
+    /// its entries and before kept paths are merged into the catalog, so a
+    /// test can register a path created during the scan. Production leaves
+    /// this null.
+    @visibleForTesting this.localExportScanHook,
   }) : _ble = ble ?? BleService(),
        _now = clock ?? DateTime.now,
        _player = playbackPlayer ?? AudioPlayer(),
@@ -4787,6 +4797,10 @@ class RecorderController extends ChangeNotifier {
   final Duration fileListPageTimeout;
   final Duration fileListRunTimeout;
 
+  /// Upper bound on how long [recheckAndDeleteDeviceCopy] waits for an
+  /// already-running delete flush before failing closed.
+  final Duration deviceDeleteRecheckWaitTimeout;
+
   /// Minimum spacing between the automatic recomputes of the cached local
   /// storage total ([localExportBytes]).
   ///
@@ -4802,6 +4816,10 @@ class RecorderController extends ChangeNotifier {
   /// developer's real `~/Library/Application Support` profile file.
   @visibleForTesting
   final Future<void> Function(AudioProfile profile)? audioProfileSink;
+
+  /// Test seam: see the constructor parameter. Production leaves this null.
+  @visibleForTesting
+  final Future<void> Function()? localExportScanHook;
 
   /// Local clock used for the App-take start timestamp and for the local
   /// storage refresh throttle (via `_now`).
@@ -5333,6 +5351,13 @@ class RecorderController extends ChangeNotifier {
   static const Duration _localWavHeaderTtl = Duration(seconds: 2);
 
   bool _deviceDeleteFlushRunning = false;
+
+  /// Completion signal for the single-flight delete flush currently running.
+  ///
+  /// Completed and cleared in the flush's `finally` and by [dispose], so a
+  /// recheck waiting for the lane is woken without polling. Clearing is
+  /// identity-checked so an older flush can never clear a newer generation.
+  Completer<void>? _deviceDeleteFlushSettled;
   Timer? _deviceDeleteRetryTimer;
   Timer? _deviceDeleteFlushTimer;
   int _deviceDeleteRetryAttempts = 0;
@@ -5689,6 +5714,28 @@ class RecorderController extends ChangeNotifier {
     return entry.status;
   }
 
+  /// Whether a recheck may not start or queue a candidate right now.
+  ///
+  /// Checked both at entry and after waiting for the running delete flush:
+  /// state that became busy or was torn down while waiting fails closed
+  /// instead of queueing a candidate from a stale snapshot.
+  bool get _deviceDeleteRecheckBlocked =>
+      _disposed ||
+      !autoDeleteDeviceRecordings ||
+      !connected ||
+      !_ble.isConnected ||
+      recording ||
+      recordingPaused ||
+      deviceTakeMayBeOpen ||
+      realtimeState.active ||
+      _takeStartInProgress ||
+      isWifiExportSession ||
+      isExporting ||
+      _autoTransferRunning ||
+      _bleBatchDownloadRunning ||
+      downloadingFileId != null ||
+      _wavCleanupRunning;
+
   /// Re-checks one kept/unknown device-delete decision with the same policy and
   /// fresh facts, then tries the ordinary delete flush once when allowed.
   ///
@@ -5699,22 +5746,7 @@ class RecorderController extends ChangeNotifier {
   Future<DeviceDeleteRecheckResult> recheckAndDeleteDeviceCopy(
     int fileId,
   ) async {
-    if (_disposed ||
-        fileId <= 0 ||
-        !autoDeleteDeviceRecordings ||
-        !connected ||
-        !_ble.isConnected ||
-        recording ||
-        recordingPaused ||
-        deviceTakeMayBeOpen ||
-        realtimeState.active ||
-        _takeStartInProgress ||
-        isWifiExportSession ||
-        isExporting ||
-        _autoTransferRunning ||
-        _bleBatchDownloadRunning ||
-        downloadingFileId != null ||
-        _wavCleanupRunning) {
+    if (fileId <= 0 || _deviceDeleteRecheckBlocked) {
       return const DeviceDeleteRecheckResult.unavailable();
     }
     final entry = _deviceDeleteStatuses[fileId];
@@ -5825,12 +5857,56 @@ class RecorderController extends ChangeNotifier {
       finalizedAtElapsed: snapAt,
       forceProbe: true,
     );
-    _pendingDeviceDeletes[fileId] = candidate;
-    while (_deviceDeleteFlushRunning && !_disposed) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
+    // Wait for the single-flight flush on a completion signal, bounded by one
+    // deadline. The target is re-validated after every wait: another flush or
+    // overlapping recheck may have resolved it (deleted/kept/changed) while
+    // this call was waiting, and a stale candidate must never be enqueued on
+    // top of that outcome. Once the lane is observed idle, queueing and
+    // starting the flush happen in the same synchronous turn so a concurrent
+    // waiter cannot take the lane in between and leave this flush a no-op.
+    final deadline = _deleteClock.elapsed + deviceDeleteRecheckWaitTimeout;
+    while (true) {
+      if (_deviceDeleteFlushRunning) {
+        if (_disposed) return const DeviceDeleteRecheckResult.unavailable();
+        final remaining = deadline - _deleteClock.elapsed;
+        if (remaining <= Duration.zero) {
+          return const DeviceDeleteRecheckResult.unavailable();
+        }
+        final signal = _deviceDeleteFlushSettled;
+        if (signal == null) {
+          return const DeviceDeleteRecheckResult.unavailable();
+        }
+        try {
+          await signal.future.timeout(remaining);
+        } on TimeoutException {
+          return const DeviceDeleteRecheckResult.unavailable();
+        }
+        continue;
+      }
+      if (_deviceDeleteRecheckBlocked) {
+        return const DeviceDeleteRecheckResult.unavailable();
+      }
+      final current = _deviceDeleteStatuses[fileId];
+      if (current == null || current.deviceId != _currentDeviceId) {
+        return const DeviceDeleteRecheckResult.unavailable();
+      }
+      final currentStage = current.status.stage;
+      if (currentStage == DeviceDeleteStage.deleted) {
+        return const DeviceDeleteRecheckResult.deleted();
+      }
+      if (!identical(current, entry)) {
+        if (currentStage == DeviceDeleteStage.kept) {
+          return DeviceDeleteRecheckResult.kept(current.status.reason);
+        }
+        return const DeviceDeleteRecheckResult.unavailable();
+      }
+      if (currentStage != DeviceDeleteStage.kept) {
+        return const DeviceDeleteRecheckResult.unavailable();
+      }
+      _pendingDeviceDeletes[fileId] = candidate;
+      await _flushPendingDeviceDeletes();
+      break;
     }
-    if (_disposed) return const DeviceDeleteRecheckResult.unavailable();
-    await _flushPendingDeviceDeletes();
     if (_disposed) return const DeviceDeleteRecheckResult.unavailable();
     final after = _deviceDeleteStatuses[fileId];
     if (after == null || after.deviceId != _currentDeviceId) {
@@ -14251,6 +14327,8 @@ class RecorderController extends ChangeNotifier {
           paths.add(entity.path);
         }
       }
+      final scanHook = localExportScanHook;
+      if (scanHook != null) await scanHook();
       if (_wavCleanupRunning) {
         localLibraryLoaded = true;
         if (notify) notifyListeners();
@@ -14274,8 +14352,9 @@ class RecorderController extends ChangeNotifier {
         if (notify) notifyListeners();
         return true;
       }
-      _replaceExportedPaths([...kept, ...paths]);
-      _installLocalDirectorySnapshot(dir.path, paths);
+      final catalogPaths = [...kept, ...paths];
+      _replaceExportedPaths(catalogPaths);
+      _installLocalDirectorySnapshot(dir.path, catalogPaths);
       final wavIds = paths
           .where((path) => path.endsWith('.wav'))
           .map(ExportCatalog.fileIdFromPath)
@@ -15838,6 +15917,8 @@ class RecorderController extends ChangeNotifier {
       return;
     }
     _deviceDeleteFlushRunning = true;
+    final settled = Completer<void>();
+    _deviceDeleteFlushSettled = settled;
     try {
       // Serialise with manual deletes: a delete ACK carries no fileId, so two
       // writers must never share the wire. The auto-delete decision/order and
@@ -15845,6 +15926,10 @@ class RecorderController extends ChangeNotifier {
       await _withDeviceDeleteLock(_flushPendingDeviceDeletesLocked);
     } finally {
       _deviceDeleteFlushRunning = false;
+      if (identical(_deviceDeleteFlushSettled, settled)) {
+        _deviceDeleteFlushSettled = null;
+      }
+      if (!settled.isCompleted) settled.complete();
       if (_deviceDeleteDirty && !_disposed) {
         _deviceDeleteDirty = false;
         _scheduleDeviceDeleteFlush();
@@ -18984,6 +19069,11 @@ class RecorderController extends ChangeNotifier {
     // not (the wire may be disposed below before an async write completes).
     _selfTest.bestEffortStopBeforeDispose();
     _disposed = true;
+    final flushSettled = _deviceDeleteFlushSettled;
+    _deviceDeleteFlushSettled = null;
+    if (flushSettled != null && !flushSettled.isCompleted) {
+      flushSettled.complete();
+    }
     _discardStartAckGate(tornDown: true);
     _clearAppDeviceTakeOpen();
     _pausedAppTakeMemo = null;

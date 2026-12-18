@@ -163,10 +163,15 @@ void main() {
       ),
     );
 
-    expect(
-      find.textContaining('参考建议：${AudioProfile.far.label}声场'),
-      findsOneWidget,
+    final recommendationCopy = _textOf(
+      tester,
+      const ValueKey('self-test-recommendation'),
     );
+    expect(
+      recommendationCopy,
+      '参考建议：远端声场。设备放在桌面或房间另一侧；强 AGC、噪声门、轻微存在感提升',
+    );
+    expect(recommendationCopy, isNot(contains('声场：')));
     expect(
       find.textContaining(AudioProfile.far.description),
       findsOneWidget,
@@ -278,12 +283,20 @@ void main() {
         );
         expect(_applyButton(), findsNothing);
       } else {
+        final recommendationCopy = _textOf(
+          tester,
+          const ValueKey('self-test-recommendation'),
+        );
         expect(
-          find.textContaining(
-            '参考建议：${expectedRecommendation.label}声场',
-          ),
-          findsOneWidget,
+          recommendationCopy,
+          '参考建议：${expectedRecommendation.label}声场。'
+          '${expectedRecommendation.description}',
           reason: '$state recommendation label',
+        );
+        expect(
+          recommendationCopy,
+          isNot(contains('声场：')),
+          reason: '$state recommendation must not repeat the colon',
         );
         expect(
           find.textContaining(expectedRecommendation.description),

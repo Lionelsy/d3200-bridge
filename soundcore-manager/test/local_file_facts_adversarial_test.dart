@@ -241,6 +241,47 @@ void main() {
     expect(c.hasLocalExportCopy(651), isFalse);
   });
 
+  test('a kept path outside the directory scan is installed into the snapshot '
+      'and resolves without a per-row stat', () async {
+    const id = 671;
+    final targets = Directory(p.join(_root.root.path, 'kept_link_targets_671'));
+    if (await targets.exists()) await targets.delete(recursive: true);
+    await targets.create(recursive: true);
+    final target = File(p.join(targets.path, '$id.opus'))
+      ..writeAsBytesSync(Uint8List(opusFrameBytes), flush: true);
+    final link = Link(p.join(exports.path, '$id.opus'))
+      ..createSync(target.path);
+    addTearDown(() async {
+      try {
+        if (link.existsSync()) link.deleteSync();
+      } catch (_) {}
+      try {
+        if (await targets.exists()) await targets.delete(recursive: true);
+      } catch (_) {}
+    });
+
+    // The scan lists links without following them, so this entry is skipped
+    // while the catalogue already holds its path and the target file exists.
+    final listed = exports.listSync(followLinks: false);
+    expect(listed.whereType<File>(), isEmpty);
+    expect(listed.whereType<Link>().map((entry) => entry.path), [link.path]);
+    c.exportedPaths = [link.path];
+    c.localPathsByFileId[id] = link.path;
+    await c.refreshLocalFiles();
+
+    expect(c.exportedPaths, contains(link.path));
+    expect(c.localPathsByFileId[id], link.path);
+    c.files = [_entry(id, frames: 1)];
+
+    final dir0 = c.localDirStatCountForTesting;
+    final file0 = c.localFileStatCountForTesting;
+    expect(c.hasLocalExportCopy(id), isTrue,
+        reason: 'the kept path must be present in the installed snapshot');
+    expect(c.localDirStatCountForTesting - dir0, 1);
+    expect(c.localFileStatCountForTesting - file0, 0,
+        reason: 'the refresh already statted the kept entry for the snapshot');
+  });
+
   test('zero-byte and directory entries at an opus path fail closed', () {
     final empty = File(p.join(exports.path, '661.opus'))
       ..writeAsBytesSync(const <int>[], flush: true);

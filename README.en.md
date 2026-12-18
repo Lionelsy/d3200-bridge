@@ -12,10 +12,10 @@ such as Typeless can use the recorder as an ordinary input device.
 
 > **Release status:** the first public version was **1.1.5**
 > (`soundcore-manager/pubspec.yaml` is `1.1.5+7`), published as source only. The current
-> version **`1.2.0+12`** is published as tag **`v1.2.0`**: GitHub Releases provides binary
+> version **`1.2.1+13`** is published as tag **`v1.2.1`**: GitHub Releases provides binary
 > assets built by GitHub Actions from a frozen tag/SHA — an **unsigned, not notarized**
 > macOS universal installer (ad-hoc signed app and driver, no Apple Developer ID). See the
-> [v1.2.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.2.0) and
+> [v1.2.1 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.2.1) and
 > [INSTALL.en.md](INSTALL.en.md) to download and verify; see
 > [docs/RELEASING.md](docs/RELEASING.md) for the build, Draft-only upload, verification and
 > manual publish process. If Release assets are unavailable, build locally as described in
@@ -110,7 +110,7 @@ microphone exists, and a missing system input says nothing about the Bluetooth c
 | Driver `CFBundleName` | `D3200 Mic` (internal value, not the virtual microphone name) |
 | Virtual microphone display name | `soundcore Work` |
 | Bluetooth device name | `soundcore Work` (advertised by the device; unchanged) |
-| Version | `1.2.0+12` (published as `v1.2.0`); the first public version is recorded as `1.1.5` |
+| Version | `1.2.1+13` (published as `v1.2.1`); the first public version is recorded as `1.1.5` |
 | Copyright | Copyright (c) 2026 Lionelsy |
 | Security reports | [GitHub Security Advisories](https://github.com/lionelsy/d3200-bridge/security/advisories/new) |
 
@@ -118,7 +118,7 @@ microphone exists, and a missing system input says nothing about the Bluetooth c
 
 - **Release model.** The repository always contains every input required to build
   (`packaging/product.env`, the driver icon, the root license payload, and test fixtures);
-  `dist/` is not tracked. The `v1.2.0` GitHub Release binary assets are built by
+  `dist/` is not tracked. The `v1.2.1` GitHub Release binary assets are built by
   `.github/workflows/release-build.yml` from a frozen tag/SHA, uploaded to a
   Draft first, and published only after manual review (see
   [docs/RELEASING.md](docs/RELEASING.md)). They are ad-hoc/unsigned/not notarized and do
@@ -219,9 +219,10 @@ Invariants (do not change):
   releases its engine (so the menu-bar microphone indicator clears) and wakes/recreates on
   audio; the app then shows "normal (idle)". Wake timing still needs real-device verification.
 - **Default-input guard (off by default; switch in Settings)**: the key
-  `autoRestoreDefaultInput` restores the default input when it was `soundcore Work` and was
-  switched away by a device change such as a Bluetooth headset connecting or disconnecting. A
-  foreign input chosen manually is not overridden; more than 3 restores within 10 s pause the
+  `autoRestoreDefaultInput` attempts to restore the default input when it was `soundcore Work` and
+  was switched away by a device change such as a Bluetooth headset connecting or disconnecting.
+  A manually chosen input usually stays selected; the actual behavior depends on how the system
+  triggers the change. More than 3 restores within 10 s pause the
   guard for 60 s and raise an in-app alert titled 「默认输入守护已暂停」 whose body says
   automatic restore has been paused for 60 s and can be disabled in Settings under
   「自动切回默认输入」. Settings → audio pipeline

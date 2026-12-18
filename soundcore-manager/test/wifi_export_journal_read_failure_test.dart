@@ -8,13 +8,54 @@
 // and `WifiExportService.pendingBatch()` must never delete the journal when a
 // read fails.
 
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/wifi/wifi_export_journal.dart';
 import 'package:anker_recorder/wifi/wifi_export_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+
+/// Delegates metadata/cleanup to a real journal while failing both read APIs
+/// with the transient IO error a permission or busy disk produces.
+final class _FailingReadFile implements File {
+  _FailingReadFile(this._inner);
+
+  final File _inner;
+  int deleteCalls = 0;
+
+  @override
+  String get path => _inner.path;
+
+  @override
+  Directory get parent => _inner.parent;
+
+  @override
+  Future<bool> exists() => _inner.exists();
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) {
+    deleteCalls++;
+    return _inner.delete(recursive: recursive);
+  }
+
+  @override
+  Future<Uint8List> readAsBytes() => Future<Uint8List>.error(
+    FileSystemException('synthetic transient read failure', _inner.path),
+  );
+
+  @override
+  Future<String> readAsString({Encoding encoding = utf8}) =>
+      Future<String>.error(
+        FileSystemException('synthetic transient read failure', _inner.path),
+      );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
+}
 
 Future<void> _chmod(String path, String mode) async {
   final result = await Process.run('/bin/chmod', [mode, path]);
@@ -88,6 +129,36 @@ void main() {
       );
 
       await _chmodQuiet(journalFile.path, '644');
+      final recovered = await store().load();
+      expect(recovered, isNotNull);
+      expect(recovered!.items.single.fileId, 1717000001);
+      expect(recovered.items.single.payloadBytes, 320);
+    },
+  );
+
+  test(
+    'injected read IO failure returns null and keeps bytes without delete',
+    () async {
+      await store().write(plan());
+      final before = await journalFile.readAsBytes();
+      expect(before, isNotEmpty);
+
+      final wrapped = _FailingReadFile(journalFile);
+      final injected = WifiExportJournalStore(
+        resolveFile: () async => wrapped,
+        resolveTargetDir: () async => targetDir,
+      );
+
+      final loaded = await injected.load();
+      expect(loaded, isNull);
+      expect(
+        wrapped.deleteCalls,
+        0,
+        reason: 'a transient read IO failure must not delete the journal',
+      );
+      expect(await journalFile.exists(), isTrue);
+      expect(await journalFile.readAsBytes(), before);
+
       final recovered = await store().load();
       expect(recovered, isNotNull);
       expect(recovered!.items.single.fileId, 1717000001);

@@ -12,7 +12,6 @@ import 'package:anker_recorder/state/device_delete_status.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
 import 'package:anker_recorder/theme/app_tokens.dart';
-import 'package:anker_recorder/ui/recording_presentation.dart';
 import 'package:anker_recorder/ui/screens/settings_screen.dart';
 import 'package:anker_recorder/ui/widgets/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -373,6 +372,14 @@ void main() {
       reason: '守护暂停提醒指名的设置项文案必须能在设置页找到',
     );
     expect(text, contains('默认输入守护'));
+    expect(
+      text,
+      isNot(contains('不会被抢回')),
+      reason: '不得对未在真机验证的自动切回行为作绝对承诺',
+    );
+    expect(text, contains('手动切换输入'));
+    expect(text, contains('尝试自动切回'));
+    expect(text, contains('取决于系统'));
 
     c.settingsReadyValue = true;
     c.debugNotify();
@@ -1011,17 +1018,10 @@ void main() {
     expect(
       find.descendant(
         of: row1,
-        matching: find.text(
-          deviceDeleteStatusLabel(
-            deleteStatus(
-              DeviceDeleteStage.kept,
-              DeviceDeleteReason.localIncomplete,
-            ),
-          ),
-        ),
+        matching: find.text('本地副本未确认 · 设备副本已保留'),
       ),
       findsOneWidget,
-      reason: '当前状态文案复用统一映射',
+      reason: '当前状态文案统一使用「设备副本」称呼',
     );
 
     final row2 = find.byKey(const ValueKey('device-recheck-row-1783917052'));
@@ -1033,14 +1033,7 @@ void main() {
     expect(
       find.descendant(
         of: row2,
-        matching: find.text(
-          deviceDeleteStatusLabel(
-            deleteStatus(
-              DeviceDeleteStage.unknown,
-              DeviceDeleteReason.awaitingConfirmation,
-            ),
-          ),
-        ),
+        matching: find.text('删除状态未知 · 设备副本可能仍在'),
       ),
       findsOneWidget,
     );
@@ -1176,8 +1169,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     final keptText = recheckResultText(tester, 1783917056);
-    expect(keptText, startsWith('保留：'));
-    expect(keptText.length, greaterThan('保留：'.length));
+    expect(keptText, '保留：本次录音包含暂停');
     expect(keptText, isNot(contains('本地副本已确认')));
     expect(c.recheckCalls, [1783917051, 1783917052, 1783917056]);
     expect(tester.takeException(), isNull);

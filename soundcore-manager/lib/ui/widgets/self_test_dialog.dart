@@ -180,7 +180,7 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
         Text(
           recommendation == null
               ? '没有明确的声场建议，可按当前声场继续试听。'
-              : '参考建议：${recommendation.label}声场：${recommendation.description}',
+              : '参考建议：${recommendation.label}声场。${recommendation.description}',
           key: const ValueKey('self-test-recommendation'),
           style: const TextStyle(
             color: AppColors.textSecondary,

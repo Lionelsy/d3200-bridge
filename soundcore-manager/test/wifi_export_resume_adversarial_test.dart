@@ -538,7 +538,16 @@ void main() {
       final service = _service(journal: failing);
       addTearDown(service.dispose);
 
-      await expectLater(service.discardPendingBatch(), throwsA(anything));
+      await expectLater(
+        service.discardPendingBatch(),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            'journal clear failed',
+          ),
+        ),
+      );
       expect(failing.clearCalls, 1);
       expect(await _journalFile().exists(), isTrue);
       final pending = await service.pendingBatch();
@@ -555,7 +564,7 @@ void main() {
       final watch = Stopwatch()..start();
       await expectLater(
         hangingService.discardPendingBatch(),
-        throwsA(anything),
+        throwsA(isA<TimeoutException>()),
       );
       watch.stop();
       expect(hanging.clearCalls, 1);
@@ -565,6 +574,7 @@ void main() {
         greaterThanOrEqualTo(const Duration(milliseconds: 1500)),
       );
       expect(watch.elapsed, lessThan(const Duration(seconds: 4)));
+      expect(await hangingService.pendingBatch(), isNotNull);
       await WifiExportJournalStore().clear();
     },
   );

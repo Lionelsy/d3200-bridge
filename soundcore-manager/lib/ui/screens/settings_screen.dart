@@ -28,7 +28,6 @@ import '../../state/export_catalog.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
-import '../recording_presentation.dart';
 import '../widgets/app_page_scaffold.dart';
 import '../widgets/section_group.dart';
 import '../widgets/self_test_dialog.dart';
@@ -596,7 +595,7 @@ class _AutoRestoreGuardSwitchState extends State<_AutoRestoreGuardSwitch> {
       subtitle:
           '默认关闭：即默认输入守护（自动切回默认输入）。仅当你原本使用 '
           '$virtualMicDeviceName 作为默认输入，且因蓝牙耳机戴上或摘下被系统切走时，'
-          '尝试自动切回；手动切换输入不会被抢回。',
+          '尝试自动切回；手动切换输入时通常不会自动切回，实际表现取决于系统如何触发切换。',
       value: widget.value,
       onChanged: (widget.ready && !_saving) ? _toggle : null,
     );
@@ -747,7 +746,12 @@ class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
         '已导出诊断包：${p.basename(result.path)}（${result.bytes} 字节，已脱敏）',
       );
     } catch (_) {
-      if (mounted) _showSettingsToast(context, '导出失败：无法写入诊断包');
+      if (mounted) {
+        _showSettingsToast(
+          context,
+          '导出失败：无法写入诊断包。请检查目标文件夹的写入权限，或重新选择文件夹后重试。',
+        );
+      }
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
@@ -762,16 +766,16 @@ class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
       if (!directory.existsSync()) {
         _showSettingsToast(
           context,
-          '尚未创建隔离目录：没有发生编号复用冲突时不会创建。',
+          '尚未创建隔离目录：当新录音与已有录音编号重复、需要隔离旧文件时才会创建。',
         );
         return;
       }
       final open = widget.openDirectoryPath ?? _defaultOpenDirectory;
       final opened = await open(directory.path);
       if (!mounted) return;
-      if (!opened) _showSettingsToast(context, '无法打开隔离目录');
+      if (!opened) _showSettingsToast(context, _quarantineOpenFailureToast);
     } catch (_) {
-      if (mounted) _showSettingsToast(context, '无法打开隔离目录');
+      if (mounted) _showSettingsToast(context, _quarantineOpenFailureToast);
     }
   }
 
@@ -860,31 +864,31 @@ String _deviceRecheckReasonText(DeviceDeleteReason? reason) {
     case DeviceDeleteReason.localIncomplete:
       return '本地副本尚未确认完整';
     case DeviceDeleteReason.manifestPending:
-      return '设备清单尚未列出该文件';
+      return '设备清单中尚未列出该设备副本';
     case DeviceDeleteReason.manifestStale:
-      return '设备文件在结束录音后发生变化';
+      return '设备副本在结束录音后发生变化';
     case DeviceDeleteReason.deviceBusy:
       return '设备当前忙碌或在录音';
     case DeviceDeleteReason.awaitingConfirmation:
       return '设备尚未确认删除结果';
     case DeviceDeleteReason.pausedTake:
-      return '本次录音包含暂停，设备录音按策略保留';
+      return '本次录音包含暂停';
     case DeviceDeleteReason.interruptedTake:
       return '录音过程中连接中断';
     case DeviceDeleteReason.deviceKeyTake:
       return '不是由本 App 结束的录音';
     case DeviceDeleteReason.manifestMismatch:
-      return '设备文件与本地副本不一致';
+      return '设备副本与本地副本不一致';
     case DeviceDeleteReason.ackRejected:
       return '设备拒绝了删除请求';
     case DeviceDeleteReason.stillPresent:
-      return '设备上仍有该录音';
+      return '设备上仍有该设备副本';
     case DeviceDeleteReason.supersededByNewTake:
-      return '已开始新录音，上一条设备录音保留';
+      return '已开始新录音，上一条不再删除';
     case DeviceDeleteReason.fileIdReused:
-      return '设备文件编号发生变化';
+      return '设备副本编号发生变化';
     case DeviceDeleteReason.autoDeleteDisabled:
-      return '未开启用完删除设备录音';
+      return '未开启「用完删除设备录音」';
     case DeviceDeleteReason.listTimeout:
       return '读取设备清单超时';
     case DeviceDeleteReason.disconnected:
@@ -895,6 +899,34 @@ String _deviceRecheckReasonText(DeviceDeleteReason? reason) {
       return '当前条件不满足';
   }
 }
+
+String _deviceRecheckStatusLabel(DeviceDeleteStatus status) {
+  final local = status.localCopyConfirmed ? '本地副本已确认 · ' : '';
+  return switch (status.stage) {
+    DeviceDeleteStage.pending => status.localCopyConfirmed
+        ? '本地实时副本已收全 · 设备副本待删除'
+        : '设备副本待删除',
+    DeviceDeleteStage.deleted => '$local设备副本已删除',
+    DeviceDeleteStage.unknown => '删除状态未知 · 设备副本可能仍在',
+    DeviceDeleteStage.kept => switch (status.reason) {
+      DeviceDeleteReason.localIncomplete => '本地副本未确认 · 设备副本已保留',
+      DeviceDeleteReason.manifestMismatch => '本地副本已确认 · 设备副本与本地不一致，已保留',
+      DeviceDeleteReason.manifestStale => '设备副本在结束录音后发生变化 · 已保留',
+      DeviceDeleteReason.pausedTake => '本次录音包含暂停 · 设备副本已保留',
+      DeviceDeleteReason.interruptedTake => '录音过程中连接中断 · 设备副本已保留',
+      DeviceDeleteReason.deviceKeyTake => '不是由本 App 结束的录音 · 设备副本已保留',
+      DeviceDeleteReason.autoDeleteDisabled => '未开启用完删除 · 设备副本已保留',
+      DeviceDeleteReason.ackRejected => '设备拒绝了删除请求 · 设备副本已保留',
+      DeviceDeleteReason.stillPresent => '设备上仍有该设备副本 · 可重试删除',
+      DeviceDeleteReason.supersededByNewTake => '已开始新录音 · 上一条设备副本已保留',
+      DeviceDeleteReason.fileIdReused => '设备副本编号已变化 · 已保留',
+      _ => '$local设备副本已保留',
+    },
+  };
+}
+
+const String _quarantineOpenFailureToast =
+    '无法打开隔离目录。请稍后重试，或在 Finder 中查看导出目录下的 .quarantine 文件夹。';
 
 const String _deviceRecheckUnavailableHint =
     '请先连接设备、开启「用完删除设备录音」，并等待录音、导出或清理结束后重试';
@@ -1023,15 +1055,17 @@ class _DeviceRecheckDialogState extends State<_DeviceRecheckDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(entry.label, style: AppType.rowTitle),
-                  const SizedBox(height: AppSpacing.xxs),
-                  Text(
-                    deviceDeleteStatusLabel(entry.status),
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 12,
-                      height: 1.3,
+                  if (result == null) ...[
+                    const SizedBox(height: AppSpacing.xxs),
+                    Text(
+                      _deviceRecheckStatusLabel(entry.status),
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12,
+                        height: 1.3,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),

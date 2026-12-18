@@ -140,6 +140,22 @@ void main() {
         reason: 'the load already installed the directory snapshot');
   });
 
+  test('refreshLocalFiles drops a registered path whose file is missing',
+      () async {
+    final missing = p.join(exports.path, '203.opus');
+    c.exportedPaths = [missing];
+    c.localPathsByFileId[203] = missing;
+    await c.refreshLocalFiles();
+    expect(c.exportedPaths, isNot(contains(missing)));
+    expect(c.localPathsByFileId, isNot(contains(203)));
+
+    c.files = [_entry(203, frames: 1)];
+    final file0 = c.localFileStatCountForTesting;
+    expect(c.hasLocalExportCopy(203), isFalse);
+    expect(c.localFileStatCountForTesting - file0, 0,
+        reason: 'a missing kept candidate never falls back to a per-file stat');
+  });
+
   test('external create, delete and rename are seen on the next read', () async {
     final file = writeOpus(301, 1);
     c.files = [_entry(301, frames: 1)];

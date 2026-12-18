@@ -8,7 +8,9 @@
 #     and a separate bridge self-test step;
 #   * the offline-checks job runs every required offline gate without Flutter,
 #     GUI tests, credentials or privilege escalation;
-#   * no job step invokes the GUI-only native XCTest suite or embeds secrets.
+#   * no job step invokes the GUI-only native XCTest suite or embeds secrets;
+#   * every action step is pinned to an approved full-SHA release with a
+#     matching version comment and no retired Node 20 pins remain.
 #
 # Final line: CI WORKFLOW TESTS: ALL PASS | FAILURES PRESENT
 
@@ -205,6 +207,34 @@ all_uses = jobs.values.flat_map { |j| (j["steps"] || []).map { |s| s["uses"] }.c
 check(failures,
       !all_uses.empty? && all_uses.all? { |u| u.match?(/@[0-9a-f]{40}\z/) },
       "all CI workflow actions are pinned to full commit SHAs")
+
+ci_pins = {
+  "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" => "v7.0.1",
+  "subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc" => "v2.24.0",
+}
+check(failures,
+      all_uses.include?("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1") &&
+        all_uses.include?("subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc"),
+      "CI workflow pins checkout and flutter-action to their approved commits")
+all_uses.each do |u|
+  check(failures, ci_pins.key?(u), "CI action uses an approved pinned version: #{u}")
+end
+raw_uses = raw.lines.select { |l| l.match?(/^\s*-?\s*uses:\s*/) }
+check(failures, raw_uses.length == all_uses.length,
+      "every raw uses: line in ci.yml maps to a parsed step")
+raw_uses.each do |line|
+  m = line.match(/^\s*-?\s*uses:\s*(\S+)\s+#\s*(\S+)\s*$/)
+  check(failures,
+        !m.nil? && ci_pins[m[1]] == m[2],
+        "ci.yml uses line carries the pinned version comment: #{line.strip}")
+end
+[
+  "11d5960a326750d5838078e36cf38b85af677262",
+  "ea165f8d65b6e75b540449e92b4886f43607fa02",
+].each do |old|
+  check(failures, !raw.include?(old),
+        "ci.yml no longer references a Node 20 action pin: #{old}")
+end
 
 if failures.empty?
   puts "OK    all workflow assertions passed"

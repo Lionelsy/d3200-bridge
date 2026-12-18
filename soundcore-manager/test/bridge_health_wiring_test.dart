@@ -19,7 +19,8 @@ void main() {
     final health = ValueNotifier<BridgeHealth>(const BridgeHealth.starting());
     addTearDown(health.dispose);
 
-    wireBridgeHealth(health, controller);
+    final release = wireBridgeHealth(health, controller);
+    addTearDown(release);
     expect(controller.bridgeHealth.state, BridgeState.starting);
 
     health.value = const BridgeHealth.ready(detail: '回读正常');
@@ -30,9 +31,16 @@ void main() {
     expect(controller.bridgeHealth.isFailed, isTrue);
   });
 
-  test('main.dart keeps the production wiring call', () {
+  test('main.dart keeps the production wiring call and retains its handle', () {
     final main = File('lib/main.dart').readAsStringSync();
     expect(main, contains('wireBridgeHealth(bridge.health, controller)'));
+    expect(
+      main,
+      contains(
+        'bridgeHealthRelease.retain(wireBridgeHealth(bridge.health, controller));',
+      ),
+      reason: 'main.dart must retain the returned release handle',
+    );
     expect(main, isNot(contains('bridge.health.addListener')));
   });
 

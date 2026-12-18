@@ -53,8 +53,8 @@ helper 稳定运行 ≥10 s 后才归零（`_stableRun` + `_helperUptime`），�
    `--app <bundle>`）确认内嵌 helper 是否与当前桥接源码一致。
 
 `packaging/build-driver.sh` 与 `packaging/build-installer.sh` 的版本默认从
-`soundcore-manager/pubspec.yaml` 的 `version` 解析（当前源码 `1.2.0+12`，构建脚本得到短版本
-`1.2.0` 与构建号 `12`，注入驱动 `Info.plist` 与 pkg 组件）；格式非法或缺 `+BUILD` 后缀时
+`soundcore-manager/pubspec.yaml` 的 `version` 解析（当前源码 `1.2.1+13`，构建脚本得到短版本
+`1.2.1` 与构建号 `13`，注入驱动 `Info.plist` 与 pkg 组件）；格式非法或缺 `+BUILD` 后缀时
 直接失败，不会编造版本号。`VERSION`（仅短版本）与 `BUILD_NUMBER`（纯数字）可显式覆盖。
 pkg receipt、安装包与 App 版本必须一致，否则 `installer`/`pkgutil` 无法区分构建。
 
@@ -208,7 +208,7 @@ swiftc -swift-version 5 -o pcm2blackhole main.swift AudioProcessor.swift DriftRe
   （失败时给出提示与手动路径）。
 - 配置键 `autoRestoreDefaultInput`（默认关闭；设置 → 音频链路「防止蓝牙耳机抢走麦克风」
   可开关）启用后只在「前一个稳定默认输入是 `soundcore Work` 且近期有设备列表变化/新的
-  默认设备」时自动切回；用户手动选的其它输入不会被抢回；10 s 内第 4 次切回会暂停 60 s
+  默认设备」时尝试自动切回；手动切换输入时通常不会自动切回，实际表现取决于系统如何触发切换；10 s 内第 4 次切回会暂停 60 s
   并发应用内提醒（标题「默认输入守护已暂停」，正文说明自动切回已暂停 60 秒并提示可在设置中
   关闭「自动切回默认输入」）。该守卫的真实耳机切换行为仍需部署机验收，不能因离线测试
   通过就标为已验证。

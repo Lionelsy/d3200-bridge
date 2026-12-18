@@ -634,6 +634,14 @@ void main() {
         isTrue,
         reason: '$error 必须转成失败提示',
       );
+      expect(text, contains('诊断包'));
+      expect(
+        text,
+        contains('写入权限'),
+        reason: '失败提示需给出可操作的下一步',
+      );
+      expect(text, contains('文件夹'));
+      expect(text, contains('重试'));
       final button = find.byKey(
         const ValueKey('settings-export-diagnostics'),
       );
@@ -730,7 +738,13 @@ void main() {
 
     final text = snackTexts(tester).join('\n');
     expect(text, contains('尚未创建隔离目录'));
-    expect(text, contains('编号复用'));
+    expect(text, contains('录音编号重复'));
+    expect(text, contains('旧文件'));
+    expect(
+      text,
+      isNot(contains('编号复用')),
+      reason: '不得向用户暴露内部术语',
+    );
     expect(openCalls, isEmpty);
     expect(missing.existsSync(), isFalse, reason: '不得为打开动作强行创建目录');
     expect(tester.takeException(), isNull);
@@ -789,8 +803,20 @@ void main() {
         () => snackTexts(tester).isNotEmpty,
         reason: '打开隔离目录失败提示',
       );
-      expect(snackTexts(tester).join('\n'), contains('无法打开隔离目录'));
+      final text = snackTexts(tester).join('\n');
+      expect(text, contains('无法打开隔离目录'));
+      expect(text, contains('重试'), reason: '失败提示需给出可操作的下一步');
+      expect(text, contains('Finder'));
+      expect(text, contains('.quarantine'));
       expect(tester.takeException(), isNull);
+      final button = find.byKey(
+        const ValueKey('settings-open-quarantine'),
+      );
+      expect(
+        tester.widget<TextButton>(button).onPressed,
+        isNotNull,
+        reason: '失败后按钮仍可继续使用',
+      );
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     }
@@ -838,7 +864,18 @@ void main() {
       () => snackTexts(tester).isNotEmpty,
       reason: '隔离目录解析失败提示',
     );
-    expect(snackTexts(tester).join('\n'), contains('隔离目录'));
+    final text = snackTexts(tester).join('\n');
+    expect(text, contains('隔离目录'));
+    expect(text, contains('无法打开隔离目录'));
+    expect(text, contains('重试'), reason: '失败提示需给出可操作的下一步');
+    expect(text, contains('Finder'));
+    expect(text, contains('.quarantine'));
     expect(tester.takeException(), isNull);
+    final button = find.byKey(const ValueKey('settings-open-quarantine'));
+    expect(
+      tester.widget<TextButton>(button).onPressed,
+      isNotNull,
+      reason: '失败后按钮仍可继续使用',
+    );
   });
 }

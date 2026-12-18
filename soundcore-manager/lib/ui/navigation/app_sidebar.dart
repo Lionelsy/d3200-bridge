@@ -354,11 +354,14 @@ class _SidebarDeviceCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xs),
-                Text(
-                  batteryLine,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppType.meta,
+                Tooltip(
+                  message: batteryLine,
+                  child: Text(
+                    batteryLine,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppType.meta,
+                  ),
                 ),
               ],
             ),

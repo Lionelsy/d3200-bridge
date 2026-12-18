@@ -94,6 +94,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
 
+    final row = find.byKey(const ValueKey('device-recheck-row-$fileId'));
+    const initialStatus = '本地副本未确认 · 设备副本已保留';
+    expect(
+      find.descendant(of: row, matching: find.text(initialStatus)),
+      findsOneWidget,
+      reason: '打开弹窗时显示条目当前状态',
+    );
+
     Finder confirmDialogFinder() => find.ancestor(
       of: find.text('确认删除设备副本？'),
       matching: find.byType(AlertDialog),
@@ -127,6 +135,11 @@ void main() {
     }
 
     expect(resultText(), '已删除设备副本');
+    expect(
+      find.descendant(of: row, matching: find.text(initialStatus)),
+      findsNothing,
+      reason: '结果出现后不再同时显示旧的初始状态标签',
+    );
 
     // Mirror the real controller: the successful recheck records the stage as
     // `deleted`, so any later call returns `unavailable`.
@@ -149,6 +162,11 @@ void main() {
     expect(c.recheckCalls, [fileId], reason: '已删除的行不应再次调用重新校验');
     expect(resultFinder, findsOneWidget);
     expect(resultText(), '已删除设备副本');
+    expect(
+      find.descendant(of: row, matching: find.text(initialStatus)),
+      findsNothing,
+      reason: '结果持久显示时仍不出现旧的初始状态标签',
+    );
     expect(tester.takeException(), isNull);
   });
 }

@@ -428,6 +428,53 @@ void main() {
     }
   });
 
+  test('invalid UTF-8 bytes in a real journal file are cleared as corrupt',
+      () async {
+    await _root.exportsDir.create(recursive: true);
+    final exportFile = File(_root.exportPath(1711000025));
+    final exportBytes = List<int>.generate(160, (i) => (i * 7) & 0xFF);
+    await exportFile.writeAsBytes(exportBytes, flush: true);
+    final keep = File(p.join(_appDir().path, 'keep-utf8.txt'));
+    await keep.writeAsString('keep-me', flush: true);
+
+    final header = utf8.encode(
+      '{"version":1,"updatedAt":"synthetic","targetDir":'
+      '${jsonEncode(_root.exportsDir.path)},"items":[',
+    );
+    final payloads = <String, List<int>>{
+      'invalid byte sequence in content': <int>[
+        ...header,
+        ...List<int>.filled(8, 0xFF),
+        0xFE,
+        ...utf8.encode(']}'),
+      ],
+      'truncated multi-byte sequence': <int>[
+        ...header,
+        ...utf8.encode('{"fileId":1711000025,"payloadBytes":160}'),
+        ...utf8.encode(']}'),
+        0xC3,
+      ],
+    };
+
+    for (final entry in payloads.entries) {
+      await _journalFile().parent.create(recursive: true);
+      await _journalFile().writeAsBytes(entry.value, flush: true);
+      expect(
+        await WifiExportJournalStore().load(),
+        isNull,
+        reason: entry.key,
+      );
+      expect(
+        await _journalFile().exists(),
+        isFalse,
+        reason:
+            '${entry.key}: invalid UTF-8 is corrupt content and is removed',
+      );
+      expect(await exportFile.readAsBytes(), exportBytes);
+      expect(await keep.readAsString(), 'keep-me');
+    }
+  });
+
   test('an empty item list is a valid empty plan', () async {
     await _journalFile().parent.create(recursive: true);
     await _journalFile().writeAsString(

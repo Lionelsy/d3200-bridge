@@ -245,6 +245,11 @@ class RealtimeBleStream {
   @visibleForTesting
   Duration progressStateInterval = const Duration(milliseconds: 100);
 
+  /// Test seam awaited by finalize between its synchronous detach and the
+  /// sink flush/close, so a test can hold that wait open deterministically.
+  @visibleForTesting
+  Future<void> Function()? debugFinalizeBarrier;
+
   late final EmitThrottle<RealtimeStreamState> _progressThrottle = EmitThrottle(
     interval: progressStateInterval,
     deliver: _deliver,
@@ -1198,6 +1203,14 @@ class RealtimeBleStream {
     // not leave an open file behind.
     if (epoch != _sessionEpoch) return false;
 
+    // `openWrite` starts its open asynchronously; create the file here so a
+    // caller inspecting the path right after start never races the open. An
+    // unopenable path keeps surfacing through the sink's `done` error.
+    try {
+      file.createSync();
+    } on FileSystemException {
+      // The async sink open reports the failure on `done`.
+    }
     _clearStaleAnnouncement();
     _sink = file.openWrite(mode: FileMode.append);
     _path = path;
@@ -2200,6 +2213,9 @@ class RealtimeBleStream {
   }) async {
     final epoch = ++_sessionEpoch;
     _disarmPauseFinalize();
+    // A withheld progress copy belongs to the session that is detaching: drop
+    // it here so the sink flush/close wait cannot deliver a stale active state.
+    _progressThrottle.reset();
     _headBoundaryTimer?.cancel();
     _headBoundaryTimer = null;
     _transportOwned = false;
@@ -2256,6 +2272,10 @@ class RealtimeBleStream {
         _clearAnnouncement();
       }
     }
+    // Test seam: lets a test hold the finalize wait open between detach and
+    // sink flush/close. Production leaves it null (no extra await).
+    final barrier = debugFinalizeBarrier;
+    if (barrier != null) await barrier();
     // A failed flush/close means the bytes on disk are not proven complete.
     // Kept in a local so it dies with this finalize tail: a superseding
     // session must not inherit the failure.

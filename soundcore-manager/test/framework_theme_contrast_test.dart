@@ -86,7 +86,11 @@ void main() {
       ('dock selected', AppColors.accent, AppColors.surface),
       ('sidebar idle', AppColors.textSecondary, AppColors.bgSidebar),
       ('dock idle', AppColors.textSecondary, AppColors.surface),
-      ('hero tooltip', AppColors.onHero, AppColors.textPrimary),
+      ('hero primary text', AppColors.onHero, AppColors.hero),
+      ('hero muted text', AppColors.onHeroMuted, AppColors.hero),
+      // The tooltip theme paints onHero text on the textPrimary surface, not
+      // on the hero surface; this pair is the tooltip, not a hero pairing.
+      ('tooltip text on tooltip surface', AppColors.onHero, AppColors.textPrimary),
     ]) {
       final ratio = _contrast(state.$2, state.$3);
       expect(
@@ -106,6 +110,7 @@ void main() {
       ('iconMuted on window', AppColors.iconMuted, AppColors.bgWindow),
       ('iconMuted on list', AppColors.iconMuted, AppColors.bgList),
       ('iconMuted on surface', AppColors.iconMuted, AppColors.surface),
+      ('hero waveform on hero', AppColors.waveOnHero, AppColors.hero),
     ]) {
       final ratio = _contrast(state.$2, state.$3);
       expect(

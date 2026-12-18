@@ -29,93 +29,145 @@ void main() {
   test('a burst of batches delivered in one turn leads once and trails the '
       'merged full list', () async {
     const interval = Duration(milliseconds: 150);
-    final harness = _ScanHarness(interval: interval);
-    addTearDown(harness.dispose);
+    final control = _TimerControl([interval]);
+    await _inControlledZone(control, () async {
+      final harness = _ScanHarness(interval: interval);
+      try {
+        await harness.ble.startScan().timeout(const Duration(seconds: 2));
+        await pumpEventQueue();
+        expect(harness.events, hasLength(1), reason: 'round opening');
 
-    await harness.ble.startScan().timeout(const Duration(seconds: 2));
-    await _until(() => harness.events.length == 1, reason: 'round opening');
+        // Three platform batches handed over before the event loop can deliver
+        // any of them: only the first may lead; the trailing edge must carry
+        // the merged state of all three, not just the last batch.
+        harness.emit([
+          _advertisement(
+            id: _idA,
+            services: [AnkerUuids.d3200Service],
+            rssi: -60,
+          ),
+        ]);
+        harness.emit([
+          _advertisement(
+            id: _idB,
+            services: [AnkerUuids.d3200Service],
+            rssi: -40,
+          ),
+        ]);
+        harness.emit([_advertisement(id: _idC, name: 'Keyboard', rssi: -30)]);
+        await pumpEventQueue();
 
-    // Three platform batches handed over before the event loop can deliver
-    // any of them: only the first may lead; the trailing edge must carry the
-    // merged state of all three, not just the last batch.
-    harness.emit([
-      _advertisement(id: _idA, services: [AnkerUuids.d3200Service], rssi: -60),
-    ]);
-    harness.emit([
-      _advertisement(id: _idB, services: [AnkerUuids.d3200Service], rssi: -40),
-    ]);
-    harness.emit([_advertisement(id: _idC, name: 'Keyboard', rssi: -30)]);
+        expect(harness.events, hasLength(2));
+        expect(
+          harness.events[1].map((device) => device.id),
+          [_idA],
+          reason: 'only the first processed batch leads inside the window',
+        );
+        expect(harness.ble.adsSeen, 3,
+            reason: 'all three peripherals were seen');
+        expect(
+          control.created(interval),
+          1,
+          reason: 'the leading batch opens exactly one throttle window',
+        );
+        expect(control.active(interval), 1);
 
-    await _until(
-      () => harness.events.length >= 2,
-      reason: 'the leading batch delivery',
-    );
-    expect(harness.events[1].map((device) => device.id), [
-      _idA,
-    ], reason: 'only the first processed batch leads inside the window');
+        final trailing = control.fireNext(interval);
+        await pumpEventQueue();
+        expect(harness.events, hasLength(3));
+        expect(
+          harness.events.last.map((device) => device.id),
+          [_idB, _idA],
+          reason:
+              'the trailing edge carries every parsed device from the burst, '
+              'D3200 first and sorted by descending rssi',
+        );
+        expect(trailing.isActive, isFalse);
+        expect(
+          control.created(interval),
+          2,
+          reason: 'the trailing delivery reopens the window',
+        );
+        expect(control.active(interval), 1);
 
-    await _until(
-      () => harness.events.length >= 3,
-      timeout: const Duration(seconds: 1),
-      reason: 'the trailing delivery after the window',
-    );
-    expect(
-      harness.events.last.map((device) => device.id),
-      [_idB, _idA],
-      reason:
-          'the trailing edge carries every parsed device from the burst, '
-          'D3200 first and sorted by descending rssi',
-    );
-    expect(harness.ble.adsSeen, 3, reason: 'all three peripherals were seen');
-
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-    expect(
-      harness.events,
-      hasLength(3),
-      reason:
-          'the empty reopened window after the trailing edge delivers '
-          'nothing',
-    );
+        final emptyWindow = control.fireNext(interval);
+        await pumpEventQueue();
+        expect(emptyWindow.isActive, isFalse);
+        expect(
+          harness.events,
+          hasLength(3),
+          reason:
+              'the empty reopened window after the trailing edge delivers '
+              'nothing',
+        );
+        expect(control.active(interval), 0);
+        expect(control.created(interval), 2);
+        expect(control.activeTimers, isEmpty);
+      } finally {
+        await harness.dispose();
+      }
+    });
   });
 
   test('an empty platform batch does not open the throttle window', () async {
     const interval = Duration(milliseconds: 400);
-    final harness = _ScanHarness(interval: interval);
-    addTearDown(harness.dispose);
+    final control = _TimerControl([interval]);
+    await _inControlledZone(control, () async {
+      final harness = _ScanHarness(interval: interval);
+      try {
+        await harness.ble.startScan().timeout(const Duration(seconds: 2));
+        await pumpEventQueue();
+        expect(harness.events, hasLength(1), reason: 'round opening');
 
-    await harness.ble.startScan().timeout(const Duration(seconds: 2));
-    await _until(() => harness.events.length == 1, reason: 'round opening');
+        harness.emit(const <ScanResult>[]);
+        await pumpEventQueue();
+        expect(harness.events, hasLength(1));
+        expect(harness.ble.adsSeen, 0);
+        expect(
+          control.created(interval),
+          0,
+          reason: 'an empty batch must not arm a throttle window',
+        );
+        expect(control.active(interval), 0);
 
-    harness.emit(const <ScanResult>[]);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    expect(harness.events, hasLength(1));
-    expect(harness.ble.adsSeen, 0);
+        harness.emit([
+          _advertisement(
+            id: _idA,
+            services: [AnkerUuids.d3200Service],
+            rssi: -50,
+          ),
+        ]);
+        await pumpEventQueue();
+        expect(
+          harness.events,
+          hasLength(2),
+          reason:
+              'the first real batch leads immediately without waiting for '
+              'the next window expiry',
+        );
+        expect(harness.events.last.single.id, _idA);
+        expect(harness.ble.adsSeen, 1);
+        expect(control.created(interval), 1);
+        expect(control.active(interval), 1);
 
-    final stopwatch = Stopwatch()..start();
-    harness.emit([
-      _advertisement(id: _idA, services: [AnkerUuids.d3200Service], rssi: -50),
-    ]);
-    await _until(
-      () => harness.events.length == 2 && harness.events.last.isNotEmpty,
-      timeout: const Duration(milliseconds: 200),
-      reason:
-          'the first real batch leads without waiting for the next '
-          'window expiry',
-    );
-    stopwatch.stop();
-    expect(
-      stopwatch.elapsed,
-      lessThan(const Duration(milliseconds: 200)),
-      reason: 'an empty batch must not have started a throttle window',
-    );
-    expect(harness.events.last.single.id, _idA);
-    expect(harness.ble.adsSeen, 1);
+        // Expiring the window with nothing pending delivers no extra batch and
+        // leaves no freshly reopened window.
+        control.fireNext(interval);
+        await pumpEventQueue();
+        expect(harness.events, hasLength(2));
+        expect(control.active(interval), 0);
+        expect(control.created(interval), 1);
+        expect(control.activeTimers, isEmpty);
+      } finally {
+        await harness.dispose();
+      }
+    });
   });
 
   test('stopScan still flushes the pending batch and detaches the source when '
       'the platform stop throws', () async {
-    final timers = <Timer>[];
-    await runZoned(() async {
+    final control = _TimerControl([_window]);
+    await _inControlledZone(control, () async {
       final harness = _ScanHarness(interval: _window);
       harness.ble.debugPlatformStopScan = () async {
         harness.stopCalls++;
@@ -124,8 +176,10 @@ void main() {
       };
       try {
         await harness.ble.startScan().timeout(const Duration(seconds: 2));
-        await _until(
-          () => harness.events.length == 1,
+        await pumpEventQueue();
+        expect(
+          harness.events,
+          hasLength(1),
           reason: 'round opening despite a failing platform stop',
         );
         expect(harness.startCalls, 1);
@@ -137,7 +191,11 @@ void main() {
             rssi: -60,
           ),
         ]);
-        await _until(() => harness.events.length == 2);
+        await pumpEventQueue();
+        expect(harness.events, hasLength(2));
+        expect(control.created(_window), 1);
+        expect(control.active(_window), 1);
+
         harness.emit([
           _advertisement(
             id: _idB,
@@ -145,17 +203,23 @@ void main() {
             rssi: -50,
           ),
         ]);
-        await _until(() => harness.ble.adsSeen == 2);
+        await pumpEventQueue();
+        expect(harness.ble.adsSeen, 2);
+        expect(
+          harness.events,
+          hasLength(2),
+          reason: 'the second batch is held inside the open window',
+        );
+        expect(control.active(_window), 1);
+        expect(control.created(_window), 1);
 
         await harness.ble.stopScan().timeout(const Duration(seconds: 2));
-        await _until(
-          () => harness.events.last.length == 2,
-          reason: 'the flushed pending batch',
+        await pumpEventQueue();
+        expect(
+          harness.events.last.map((device) => device.id).toSet(),
+          {_idA, _idB},
+          reason: 'a throwing platform stop must not lose the pending batch',
         );
-        expect(harness.events.last.map((device) => device.id).toSet(), {
-          _idA,
-          _idB,
-        }, reason: 'a throwing platform stop must not lose the pending batch');
         expect(
           harness.sources.last.hasListener,
           isFalse,
@@ -164,10 +228,12 @@ void main() {
               'platform stop fails',
         );
         expect(
-          timers.where((timer) => timer.isActive),
-          isEmpty,
+          control.active(_window),
+          0,
           reason: 'flushing the pending batch cancels the window timer',
         );
+        expect(control.created(_window), 1);
+        expect(control.activeTimers, isEmpty);
 
         final delivered = harness.events.length;
         harness.emit([
@@ -177,13 +243,14 @@ void main() {
             rssi: -40,
           ),
         ]);
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await pumpEventQueue();
         expect(harness.events, hasLength(delivered));
         expect(harness.ble.adsSeen, 2);
+        expect(control.created(_window), 1);
       } finally {
         await harness.dispose();
       }
-    }, zoneSpecification: _captureTimers(timers, _window));
+    });
   });
 
   test('dispose while the next round waits on the platform stop leaves no new '
@@ -232,7 +299,7 @@ void main() {
     expect(harness.sources.first.hasListener, isFalse);
     expect(harness.ble.adsSeen, 0);
 
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await pumpEventQueue();
     expect(
       harness.events,
       hasLength(beforeDispose),
@@ -290,31 +357,43 @@ void main() {
   test(
     'a batch queued in the same turn as dispose is never processed',
     () async {
-      final harness = _ScanHarness(interval: _window);
-      addTearDown(harness.dispose);
+      final control = _TimerControl([_window]);
+      await _inControlledZone(control, () async {
+        final harness = _ScanHarness(interval: _window);
+        try {
+          await harness.ble.startScan().timeout(const Duration(seconds: 2));
+          await pumpEventQueue();
+          expect(harness.events, hasLength(1));
 
-      await harness.ble.startScan().timeout(const Duration(seconds: 2));
-      await _until(() => harness.events.length == 1);
-
-      harness.emit([
-        _advertisement(
-          id: _idA,
-          services: [AnkerUuids.d3200Service],
-          rssi: -60,
-        ),
-      ]);
-      await harness.ble.dispose().timeout(const Duration(seconds: 2));
-
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(harness.events, hasLength(1));
-      expect(
-        harness.ble.adsSeen,
-        0,
-        reason:
-            'an event that reaches the handler after dispose is dropped '
-            'before counting or parsing',
-      );
-      expect(harness.done, isTrue);
+          harness.emit([
+            _advertisement(
+              id: _idA,
+              services: [AnkerUuids.d3200Service],
+              rssi: -60,
+            ),
+          ]);
+          await harness.ble.dispose().timeout(const Duration(seconds: 2));
+          await pumpEventQueue();
+          expect(harness.events, hasLength(1));
+          expect(
+            harness.ble.adsSeen,
+            0,
+            reason:
+                'an event that reaches the handler after dispose is dropped '
+                'before counting or parsing',
+          );
+          expect(harness.done, isTrue);
+          expect(
+            control.created(_window),
+            0,
+            reason: 'the dropped batch never opened a throttle window',
+          );
+          expect(control.active(_window), 0);
+          expect(control.activeTimers, isEmpty);
+        } finally {
+          await harness.dispose();
+        }
+      });
     },
   );
 
@@ -542,14 +621,97 @@ Future<void> _until(
   }
 }
 
-/// Captures the one-shot timers of the injected scan window so a test can
-/// assert that flushing or disposing left none of them armed.
-ZoneSpecification _captureTimers(List<Timer> sink, Duration interval) {
-  return ZoneSpecification(
+/// One-shot timer created inside [_TimerControl]'s zone that fires only when
+/// the test explicitly calls [_TimerControl.fireNext].
+class _ManualTimer implements Timer {
+  _ManualTimer(this.duration, this._callback, this._zone);
+
+  final Duration duration;
+  final void Function() _callback;
+  final Zone _zone;
+  bool _active = true;
+  int _tick = 0;
+
+  @override
+  bool get isActive => _active;
+
+  @override
+  int get tick => _tick;
+
+  @override
+  void cancel() {
+    _active = false;
+  }
+
+  void fire() {
+    if (!_active) {
+      throw StateError('controlled timer $duration is no longer active');
+    }
+    _active = false;
+    _tick++;
+    _zone.run(_callback);
+  }
+}
+
+/// Intercepts only the exact controlled durations (the injected throttle
+/// window), delegating every other timer to the parent zone. Tests assert the
+/// created/active counts directly and drive window expiry with [fireNext].
+class _TimerControl {
+  _TimerControl(Iterable<Duration> controlled)
+      : _controlled = controlled.toSet();
+
+  final Set<Duration> _controlled;
+  final List<_ManualTimer> _created = <_ManualTimer>[];
+
+  ZoneSpecification get zoneSpecification => ZoneSpecification(
     createTimer: (self, parent, zone, duration, callback) {
-      final timer = parent.createTimer(zone, duration, callback);
-      if (duration == interval) sink.add(timer);
+      if (!_controlled.contains(duration)) {
+        return parent.createTimer(zone, duration, callback);
+      }
+      final timer = _ManualTimer(duration, callback, zone);
+      _created.add(timer);
       return timer;
     },
   );
+
+  Iterable<_ManualTimer> createdFor(Duration duration) =>
+      _created.where((timer) => timer.duration == duration);
+
+  int created(Duration duration) => createdFor(duration).length;
+
+  int active(Duration duration) =>
+      createdFor(duration).where((timer) => timer.isActive).length;
+
+  List<_ManualTimer> get activeTimers =>
+      _created.where((timer) => timer.isActive).toList(growable: false);
+
+  _ManualTimer fireNext(Duration duration) {
+    for (final timer in createdFor(duration)) {
+      if (timer.isActive) {
+        timer.fire();
+        return timer;
+      }
+    }
+    fail('no active controlled timer for $duration');
+  }
+
+  void cancelAll() {
+    for (final timer in _created) {
+      timer.cancel();
+    }
+  }
+}
+
+Future<void> _inControlledZone(
+  _TimerControl control,
+  Future<void> Function() body,
+) async {
+  try {
+    await runZoned<Future<void>>(
+      () => body(),
+      zoneSpecification: control.zoneSpecification,
+    );
+  } finally {
+    control.cancelAll();
+  }
 }

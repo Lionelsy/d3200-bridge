@@ -3,7 +3,9 @@
 #
 # Part 1 parses .github/workflows/release-build.yml and release-upload.yml with
 # the system Ruby YAML parser and asserts the frozen-source, read/write split,
-# Draft-only and no-signing/no-secrets properties.
+# Draft-only and no-signing/no-secrets properties. It also locks every action
+# step to an approved full-SHA release with a matching version comment and
+# rejects retired Node 20 pins.
 #
 # Part 2 copies the real staging script and helper into a throwaway git fixture
 # and exercises stage/verify: success, exact checksum set, tamper/extra/missing
@@ -298,6 +300,56 @@ u_raw = File.read(upload_path)
   "killall",
 ].each do |tok|
   check(failures, !u_raw.include?(tok), "upload workflow does not contain: #{tok}")
+end
+
+release_pins = {
+  "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" => "v7.0.1",
+  "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" => "v7.0.2",
+  "subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc" => "v2.24.0",
+}
+check(failures,
+      !b_checkout.nil? &&
+        b_checkout["uses"] == "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "build checkout uses the pinned actions/checkout release")
+check(failures,
+      !b_upload.nil? &&
+        b_upload["uses"] == "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+      "build upload uses the pinned actions/upload-artifact release")
+check(failures,
+      !u_checkout.nil? &&
+        u_checkout["uses"] == "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "upload checkout uses the pinned actions/checkout release")
+check(failures,
+      !u_receipt.nil? &&
+        u_receipt["uses"] == "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+      "upload receipt uses the pinned actions/upload-artifact release")
+all_uses.each do |u|
+  check(failures, release_pins.key?(u), "release action uses an approved pinned version: #{u}")
+end
+[
+  ["release-build.yml", b_raw, b_steps],
+  ["release-upload.yml", u_raw, u_steps],
+].each do |name, raw_text, steps|
+  raw_uses = raw_text.lines.select { |l| l.match?(/^\s*-?\s*uses:\s*/) }
+  check(failures, raw_uses.length == steps.count { |s| s["uses"] },
+        "#{name} raw uses: lines map to the parsed steps")
+  raw_uses.each do |line|
+    m = line.match(/^\s*-?\s*uses:\s*(\S+)\s+#\s*(\S+)\s*$/)
+    check(failures,
+          !m.nil? && release_pins[m[1]] == m[2],
+          "#{name} uses line carries the pinned version comment: #{line.strip}")
+  end
+  check(failures,
+        raw_text.include?("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1") &&
+          raw_text.include?("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"),
+        "#{name} references the pinned checkout and upload-artifact commits")
+  [
+    "11d5960a326750d5838078e36cf38b85af677262",
+    "ea165f8d65b6e75b540449e92b4886f43607fa02",
+  ].each do |old|
+    check(failures, !raw_text.include?(old),
+          "#{name} no longer references a Node 20 action pin: #{old}")
+  end
 end
 
 if failures.empty?

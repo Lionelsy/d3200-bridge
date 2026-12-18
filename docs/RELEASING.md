@@ -76,7 +76,7 @@ shasum -a 256 -c SHA256SUMS.txt
 ### 3.1 准备提交与 tag
 
 1. 确认工作树干净、版本号正确（`soundcore-manager/pubspec.yaml` 的 `version` 例如
-   `1.2.0+12`），并已在本地完成相关门禁。
+   `1.2.1+13`），并已在本地完成相关门禁。
 2. 确认要发布的提交已推送到 `main`；release tag 指向该提交：
 
    ```bash
@@ -88,8 +88,8 @@ shasum -a 256 -c SHA256SUMS.txt
    ```
 
    不要使用 `git push --tags` 或 `--mirror`；只推送明确要发布的 tag。发布后不要移动或
-   覆盖已存在的 tag。tag 使用公开版本 `vMAJOR.MINOR.PATCH`（例如 `1.2.0+12` 对应
-   `v1.2.0`）；如果该 tag 已经存在，不要移动到新提交，而是先在 `pubspec.yaml` 升高
+   覆盖已存在的 tag。tag 使用公开版本 `vMAJOR.MINOR.PATCH`（例如 `1.2.1+13` 对应
+   `v1.2.1`）；如果该 tag 已经存在，不要移动到新提交，而是先在 `pubspec.yaml` 升高
    短版本号并创建新 tag。
 3. 在 GitHub 仓库创建 **Draft Release**，tag 选择刚推送的 `$tag`，标题可用
    `D3200 Bridge $tag`。正文可以留空，上传工作流会用候选的 `RELEASE-NOTES.md` 覆盖

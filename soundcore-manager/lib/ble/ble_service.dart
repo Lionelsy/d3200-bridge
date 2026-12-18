@@ -112,6 +112,11 @@ class BleService {
   @visibleForTesting
   Duration scanStopSettleDelay = const Duration(milliseconds: 200);
 
+  /// Upper bound on waiting for the platform to report the scan stopped
+  /// before a new round is armed.
+  @visibleForTesting
+  Duration scanStopWaitTimeout = const Duration(seconds: 3);
+
   late final EmitThrottle<List<ScannedDevice>> _scanThrottle = EmitThrottle(
     interval: scanResultsInterval,
     deliver: _emitScanBatch,
@@ -332,7 +337,7 @@ class BleService {
       if (_disposed || gen != _scanGen) return;
 
       final source =
-          debugScanResultSource?.call() ?? FlutterBluePlus.onScanResults;
+          debugScanResultSource?.call() ?? _platformScanResultSource();
       final sub = source.listen(_handleScanBatch);
       if (_disposed || gen != _scanGen) {
         await sub.cancel();
@@ -400,6 +405,19 @@ class BleService {
       }
       rethrow;
     }
+  }
+
+  /// Result stream for a new round.
+  ///
+  /// When the platform still reports scanning (its stop did not settle before
+  /// [scanStopWaitTimeout]), FlutterBluePlus.onScanResults replays the previous
+  /// round's cached result snapshot on subscribe. Skip that first replayed
+  /// event so old peripherals cannot enter this round's state.
+  Stream<List<ScanResult>> _platformScanResultSource() {
+    if (FlutterBluePlus.isScanningNow) {
+      return FlutterBluePlus.onScanResults.skip(1);
+    }
+    return FlutterBluePlus.onScanResults;
   }
 
   void _beginScanRound() {
@@ -522,7 +540,7 @@ class BleService {
     if (!wasScanning) return;
 
     // Wait for platform scan to fully stop (macOS/iOS especially).
-    final deadline = DateTime.now().add(const Duration(seconds: 3));
+    final deadline = DateTime.now().add(scanStopWaitTimeout);
     while (FlutterBluePlus.isScanningNow && DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }

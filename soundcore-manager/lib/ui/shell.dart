@@ -124,6 +124,9 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    // The root Navigator's route hosting the shell. A root modal route
+    // (dialog, modal sheet) covering it makes `isCurrent` false.
+    final shellRoute = ModalRoute.of(context);
     final c = context.watch<RecorderController>();
     final current = c.currentRecordingReference;
     final newLive = c.liveSessionRevision != _handledLiveRevision;
@@ -205,7 +208,13 @@ class _AppShellState extends State<AppShell> {
             );
             if (_lastNavMode != null && _lastNavMode != navMode) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) _focusAnchor.requestFocus();
+                if (!mounted) return;
+                // Only reset focus while the shell's own page owns the
+                // keyboard: a covering root modal route, a pushed detail
+                // route, or a nested popup route keeps its own focus.
+                if (shellRoute != null && !shellRoute.isCurrent) return;
+                if (!_routes.shellPageOnTop) return;
+                _focusAnchor.requestFocus();
               });
             }
             _lastNavMode = navMode;
@@ -384,6 +393,14 @@ class _RecordingRouteObserver extends NavigatorObserver {
   final List<Route<dynamic>> _stack = [];
 
   Route<dynamic>? get topRoute => _stack.lastOrNull;
+
+  /// True while the shell's initial library page is the only route on the
+  /// nested navigator: no pushed detail page and no [PopupRoute] (bottom
+  /// sheet, popup menu) is covering it.
+  bool get shellPageOnTop {
+    if (_stack.length != 1 || routes.isEmpty) return false;
+    return identical(_stack.first, routes.first);
+  }
 
   RecordingReference? get visibleReference {
     final value = routes.lastOrNull?.settings.arguments;

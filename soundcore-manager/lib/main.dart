@@ -69,6 +69,7 @@ Future<void> main() async {
   // dependency: the sink only records a timeline mark in memory.
   TranscriptStore.loadTimingSink = startup.markTranscripts;
   final controller = RecorderController();
+  final bridgeHealthRelease = BridgeHealthRelease();
   final shutdown = AppShutdownCoordinator(
     target: RecorderShutdownTarget(
       isRecordingOrPaused: () => controller.shutdownMayNeedStop,
@@ -87,7 +88,10 @@ Future<void> main() async {
           controller.autoDeleteDeviceRecordings = enabled,
       log: debugPrint,
     ),
-    stopBridge: () => BridgeService.instance.stop(),
+    stopBridge: () async {
+      bridgeHealthRelease.dispose();
+      await BridgeService.instance.stop();
+    },
     stopAsr: () => AsrService.instance.stop(),
     log: debugPrint,
   );
@@ -109,7 +113,7 @@ Future<void> main() async {
   // menu bar without a restart. `start()` cannot emit a newer value between
   // these two lines — spawn runs asynchronously, and the synchronous
   // 「helper not bundled」 failure is already captured by the push below.
-  wireBridgeHealth(bridge.health, controller);
+  bridgeHealthRelease.retain(wireBridgeHealth(bridge.health, controller));
   // The default-input watch is independent of the bridge health: the native
   // side pushes status changes (with a 60 s fallback poll), and Home/Settings
   // read the result from the controller. Started before the first frame so
@@ -120,7 +124,10 @@ Future<void> main() async {
   if (Platform.environment['SOUNDCORE_AUTORECORD'] == '1') {
     unawaited(controller.requestRecordingFromShortcut());
   }
-  runApp(SoundcoreManagerApp(controller: controller));
+  runApp(SoundcoreManagerApp(
+    controller: controller,
+    bridgeHealthRelease: bridgeHealthRelease,
+  ));
   // The frame callback is registered only after runApp; a silent start may
   // never produce a frame, in which case the summary reports absent.
   markFirstFrameOnNextFrame(startup);
@@ -128,6 +135,7 @@ Future<void> main() async {
     AppLifecycleListener(
       onExitRequested: () async {
         await shutdown.handleShutdownCall();
+        bridgeHealthRelease.dispose();
         return AppExitResponse.exit;
       },
     ),
@@ -252,10 +260,29 @@ void _registerMenuBarChannel(
   );
 }
 
-class SoundcoreManagerApp extends StatelessWidget {
-  const SoundcoreManagerApp({super.key, this.controller});
+class SoundcoreManagerApp extends StatefulWidget {
+  const SoundcoreManagerApp({
+    super.key,
+    this.controller,
+    this.bridgeHealthRelease,
+  });
 
   final RecorderController? controller;
+
+  /// Optional owner of the bridge-health listener release handle. When set,
+  /// disposing the root widget releases the production listener.
+  final BridgeHealthRelease? bridgeHealthRelease;
+
+  @override
+  State<SoundcoreManagerApp> createState() => _SoundcoreManagerAppState();
+}
+
+class _SoundcoreManagerAppState extends State<SoundcoreManagerApp> {
+  @override
+  void dispose() {
+    widget.bridgeHealthRelease?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -265,7 +292,7 @@ class SoundcoreManagerApp extends StatelessWidget {
       theme: AppTheme.light,
       home: const AppShell(),
     );
-    final controller = this.controller;
+    final controller = widget.controller;
     if (controller != null) {
       return ChangeNotifierProvider.value(value: controller, child: app);
     }

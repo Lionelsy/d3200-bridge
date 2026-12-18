@@ -37,6 +37,11 @@
 		A1B2C3D4E5F60718293A4B20 /* WifiNetworkCommandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B1F /* WifiNetworkCommandTests.swift */; };
 		A1B2C3D4E5F60718293A4B22 /* AudioInputGuardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B21 /* AudioInputGuardTests.swift */; };
 		A1B2C3D4E5F60718293A4B24 /* AudioInputChannelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B23 /* AudioInputChannelTests.swift */; };
+		A1B2C3D4E5F60718293A4C02 /* MenuBarMenuAnchorGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C01 /* MenuBarMenuAnchorGeometryTests.swift */; };
+		A1B2C3D4E5F60718293A4C04 /* WindowFrameRecoveryBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C03 /* WindowFrameRecoveryBoundaryTests.swift */; };
+		A1B2C3D4E5F60718293A4C06 /* AudioInputGuardBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C05 /* AudioInputGuardBoundaryTests.swift */; };
+		A1B2C3D4E5F60718293A4C08 /* NotificationServiceBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C07 /* NotificationServiceBoundaryTests.swift */; };
+		A1B2C3D4E5F60718293A4C0A /* LoginItemErrorDomainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C09 /* LoginItemErrorDomainTests.swift */; };
 		331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C80D7294CF71000263BE5 /* RunnerTests.swift */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
 		33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC10F02044A3C60003C045 /* AppDelegate.swift */; };
@@ -95,6 +100,11 @@
 		A1B2C3D4E5F60718293A4B19 /* WifiNetworkChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WifiNetworkChannel.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B1D /* SystemNotificationChannelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemNotificationChannelTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B1F /* WifiNetworkCommandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WifiNetworkCommandTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4C01 /* MenuBarMenuAnchorGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarMenuAnchorGeometryTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4C03 /* WindowFrameRecoveryBoundaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowFrameRecoveryBoundaryTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4C05 /* AudioInputGuardBoundaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioInputGuardBoundaryTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4C07 /* NotificationServiceBoundaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationServiceBoundaryTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4C09 /* LoginItemErrorDomainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItemErrorDomainTests.swift; sourceTree = "<group>"; };
 		14EDA83A68245334B41C32F5 /* Pods-Runner.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.debug.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"; sourceTree = "<group>"; };
 		16091BBF37E1A6DA0D8FAB49 /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		331C80D5294CF71000263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -191,6 +201,11 @@
 				A1B2C3D4E5F60718293A4B1F /* WifiNetworkCommandTests.swift */,
 				A1B2C3D4E5F60718293A4B21 /* AudioInputGuardTests.swift */,
 				A1B2C3D4E5F60718293A4B23 /* AudioInputChannelTests.swift */,
+				A1B2C3D4E5F60718293A4C01 /* MenuBarMenuAnchorGeometryTests.swift */,
+				A1B2C3D4E5F60718293A4C03 /* WindowFrameRecoveryBoundaryTests.swift */,
+				A1B2C3D4E5F60718293A4C05 /* AudioInputGuardBoundaryTests.swift */,
+				A1B2C3D4E5F60718293A4C07 /* NotificationServiceBoundaryTests.swift */,
+				A1B2C3D4E5F60718293A4C09 /* LoginItemErrorDomainTests.swift */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -528,6 +543,11 @@
 				A1B2C3D4E5F60718293A4B20 /* WifiNetworkCommandTests.swift in Sources */,
 				A1B2C3D4E5F60718293A4B22 /* AudioInputGuardTests.swift in Sources */,
 				A1B2C3D4E5F60718293A4B24 /* AudioInputChannelTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4C02 /* MenuBarMenuAnchorGeometryTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4C04 /* WindowFrameRecoveryBoundaryTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4C06 /* AudioInputGuardBoundaryTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4C08 /* NotificationServiceBoundaryTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4C0A /* LoginItemErrorDomainTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

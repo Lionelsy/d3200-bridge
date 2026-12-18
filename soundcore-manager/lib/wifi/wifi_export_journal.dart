@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -114,6 +115,27 @@ class WifiExportPlan {
 
 int _journalWriteSequence = 0;
 
+/// Tail of the serialized commit turns used by [WifiExportJournalStore.write].
+///
+/// Temporary files may be written in parallel, but the final sequence check and
+/// rename must not overlap between writers: otherwise a stale writer could pass
+/// the check and rename after a newer writer already committed.
+Future<void> _journalCommitTail = Future<void>.value();
+
+Future<T> _withCommitTurn<T>(Future<T> Function() action) {
+  final previous = _journalCommitTail;
+  final turn = Completer<void>();
+  _journalCommitTail = turn.future;
+  return () async {
+    try {
+      await previous;
+      return await action();
+    } finally {
+      turn.complete();
+    }
+  }();
+}
+
 /// Normalized paths of temporary siblings currently being written by [write].
 ///
 /// A concurrent [load] must leave these alone: deleting an active writer's
@@ -170,13 +192,17 @@ class WifiExportJournalStore {
       _logFailure('load', e);
       return null;
     }
-    String raw;
+    List<int> bytes;
     try {
-      raw = await file.readAsString();
-    } on FileSystemException catch (e) {
+      bytes = await file.readAsBytes();
+    } catch (e) {
       _logFailure('load', e);
       return null;
-    } catch (e) {
+    }
+    String raw;
+    try {
+      raw = utf8.decode(bytes);
+    } on FormatException catch (e) {
       // Malformed text encoding is corrupt content, not a transient IO error.
       _logFailure('load', e);
       await _clearQuiet(file);
@@ -231,11 +257,13 @@ class WifiExportJournalStore {
         'items': [for (final item in plan.items) item.toJson()],
       };
       await tmp.writeAsString(jsonEncode(payload), flush: true);
-      if (seq != _journalWriteSequence) {
-        await _deleteQuiet(tmp);
-        return;
-      }
-      await tmp.rename(file.path);
+      await _withCommitTurn(() async {
+        if (seq != _journalWriteSequence) {
+          await _deleteQuiet(tmp);
+          return;
+        }
+        await tmp.rename(file.path);
+      });
     } catch (e) {
       await _deleteQuiet(tmp);
       rethrow;

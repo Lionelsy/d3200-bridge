@@ -59,6 +59,114 @@ String _rawJournal({required String targetDir, required List<Object?> items}) =>
       'items': items,
     });
 
+typedef _RenameHook = Future<File> Function(File inner, String newPath);
+
+final class _GatedJournalFile implements File {
+  _GatedJournalFile(this._inner, {this.afterWrite, this.onRename});
+
+  final File _inner;
+  final FutureOr<void> Function()? afterWrite;
+  final _RenameHook? onRename;
+
+  @override
+  String get path => _inner.path;
+
+  @override
+  Directory get parent => _inner.parent;
+
+  @override
+  Future<bool> exists() => _inner.exists();
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) =>
+      _inner.delete(recursive: recursive);
+
+  @override
+  Future<File> writeAsString(
+    String contents, {
+    FileMode mode = FileMode.write,
+    Encoding encoding = utf8,
+    bool flush = false,
+  }) async {
+    final written = await _inner.writeAsString(
+      contents,
+      mode: mode,
+      encoding: encoding,
+      flush: flush,
+    );
+    final hook = afterWrite;
+    if (hook != null) await hook();
+    return written;
+  }
+
+  @override
+  Future<File> rename(String newPath) {
+    final hook = onRename;
+    if (hook != null) return hook(_inner, newPath);
+    return _inner.rename(newPath);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
+}
+
+final class _TemporaryFileOverrides extends IOOverrides {
+  _TemporaryFileOverrides(this.journalPath, this.wrapTemp);
+
+  final String journalPath;
+  final File Function(File inner) wrapTemp;
+
+  @override
+  File createFile(String path) {
+    final real = super.createFile(path);
+    if (path.startsWith('$journalPath.') && path.endsWith('.tmp')) {
+      return wrapTemp(real);
+    }
+    return real;
+  }
+}
+
+final class _GatedRenameProbe {
+  final Completer<void> firstRenameEntered = Completer<void>();
+  final Completer<void> releaseFirstRename = Completer<void>();
+  final Completer<void> secondTempWritten = Completer<void>();
+
+  bool failFirstRename = false;
+  int tempFileOrdinal = 0;
+  int secondRenameCalls = 0;
+
+  File wrap(File inner) {
+    final ordinal = ++tempFileOrdinal;
+    if (ordinal == 1) {
+      return _GatedJournalFile(
+        inner,
+        onRename: (file, newPath) async {
+          if (!firstRenameEntered.isCompleted) firstRenameEntered.complete();
+          await releaseFirstRename.future;
+          if (failFirstRename) {
+            throw FileSystemException('synthetic rename failure', file.path);
+          }
+          return file.rename(newPath);
+        },
+      );
+    }
+    if (ordinal == 2) {
+      return _GatedJournalFile(
+        inner,
+        afterWrite: () {
+          if (!secondTempWritten.isCompleted) secondTempWritten.complete();
+        },
+        onRename: (file, newPath) {
+          secondRenameCalls++;
+          return file.rename(newPath);
+        },
+      );
+    }
+    return _GatedJournalFile(inner);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -267,6 +375,175 @@ void main() {
     expect(loaded.items.single.payloadBytes, 320);
     expect(_tmpFiles(_appDir()), isEmpty);
   });
+
+  test('an older rename held open cannot overtake a newer write', () async {
+    final base = Directory(p.join(_root.root.path, 'gated_rename'));
+    final journal = File(p.join(base.path, WifiExportJournalStore.fileName));
+    final targetDir = p.join(base.path, 'exports');
+    final store = WifiExportJournalStore(
+      resolveFile: () async => journal,
+      resolveTargetDir: () async => Directory(targetDir),
+    );
+    final older = WifiExportPlan(
+      targetDir: targetDir,
+      items: const [WifiExportPlanItem(fileId: 1715000021, payloadBytes: 160)],
+    );
+    final newer = WifiExportPlan(
+      targetDir: targetDir,
+      items: const [WifiExportPlanItem(fileId: 1715000022, payloadBytes: 320)],
+    );
+    final probe = _GatedRenameProbe();
+    final overrides = _TemporaryFileOverrides(journal.path, probe.wrap);
+    final pending = <Future<void>>[];
+    Object? firstError;
+    var secondRenamesBeforeRelease = 0;
+
+    try {
+      await IOOverrides.runWithIOOverrides(() async {
+        final first = store.write(older);
+        pending.add(first);
+        final firstOutcome = first.then<Object?>(
+          (_) => null,
+          onError: (Object error) => error,
+        );
+        await probe.firstRenameEntered.future.timeout(
+          const Duration(seconds: 10),
+        );
+
+        final second = store.write(newer);
+        pending.add(second);
+        final secondOutcome = second.then<bool>(
+          (_) => true,
+          onError: (Object _) => false,
+        );
+        await probe.secondTempWritten.future.timeout(
+          const Duration(seconds: 10),
+        );
+        await pumpEventQueue();
+        secondRenamesBeforeRelease = probe.secondRenameCalls;
+
+        probe.releaseFirstRename.complete();
+        firstError = await firstOutcome.timeout(const Duration(seconds: 10));
+        expect(
+          await secondOutcome.timeout(const Duration(seconds: 10)),
+          isTrue,
+        );
+      }, overrides);
+    } finally {
+      if (!probe.releaseFirstRename.isCompleted) {
+        probe.releaseFirstRename.complete();
+      }
+      for (final future in pending) {
+        try {
+          await future.timeout(const Duration(seconds: 5));
+        } catch (_) {}
+      }
+    }
+
+    final loaded = await store.load();
+    final loadedIds =
+        loaded?.items.map((item) => item.fileId).toList() ?? const <int>[];
+    expect(firstError, isNull);
+    expect(
+      secondRenamesBeforeRelease,
+      0,
+      reason:
+          'the newer commit must wait for the in-flight older rename; '
+          'final plan=$loadedIds',
+    );
+    expect(loaded, isNotNull);
+    expect(loadedIds, [1715000022]);
+    expect(loaded!.items.single.payloadBytes, 320);
+    expect(_tmpFiles(base), isEmpty);
+  });
+
+  test(
+    'a failed older rename releases the commit turn for the waiting newer write',
+    () async {
+      final base = Directory(p.join(_root.root.path, 'gated_rename_failure'));
+      final journal = File(p.join(base.path, WifiExportJournalStore.fileName));
+      final targetDir = p.join(base.path, 'exports');
+      final store = WifiExportJournalStore(
+        resolveFile: () async => journal,
+        resolveTargetDir: () async => Directory(targetDir),
+      );
+      final older = WifiExportPlan(
+        targetDir: targetDir,
+        items: const [WifiExportPlanItem(fileId: 1715000023, payloadBytes: 160)],
+      );
+      final newer = WifiExportPlan(
+        targetDir: targetDir,
+        items: const [WifiExportPlanItem(fileId: 1715000024, payloadBytes: 320)],
+      );
+      final probe = _GatedRenameProbe()..failFirstRename = true;
+      final overrides = _TemporaryFileOverrides(journal.path, probe.wrap);
+      final pending = <Future<void>>[];
+      Object? firstError;
+      var secondSucceeded = false;
+      var secondRenamesBeforeRelease = 0;
+
+      try {
+        await IOOverrides.runWithIOOverrides(() async {
+          final first = store.write(older);
+          pending.add(first);
+          final firstOutcome = first.then<Object?>(
+            (_) => null,
+            onError: (Object error) => error,
+          );
+          await probe.firstRenameEntered.future.timeout(
+            const Duration(seconds: 10),
+          );
+
+          final second = store.write(newer);
+          pending.add(second);
+          final secondOutcome = second.then<bool>(
+            (_) => true,
+            onError: (Object _) => false,
+          );
+          await probe.secondTempWritten.future.timeout(
+            const Duration(seconds: 10),
+          );
+          await pumpEventQueue();
+          secondRenamesBeforeRelease = probe.secondRenameCalls;
+
+          probe.releaseFirstRename.complete();
+          firstError = await firstOutcome.timeout(const Duration(seconds: 10));
+          secondSucceeded = await secondOutcome.timeout(
+            const Duration(seconds: 10),
+          );
+        }, overrides);
+      } finally {
+        if (!probe.releaseFirstRename.isCompleted) {
+          probe.releaseFirstRename.complete();
+        }
+        for (final future in pending) {
+          try {
+            await future.timeout(const Duration(seconds: 5));
+          } catch (_) {}
+        }
+      }
+
+      expect(firstError, isA<FileSystemException>());
+      expect(
+        (firstError as FileSystemException).message,
+        contains('synthetic'),
+      );
+      expect(
+        secondRenamesBeforeRelease,
+        0,
+        reason: 'the newer commit must wait for the failed older rename turn',
+      );
+      expect(secondSucceeded, isTrue);
+      final loaded = await store.load();
+      expect(loaded, isNotNull);
+      expect(
+        loaded!.items.map((item) => item.fileId).toList(),
+        [1715000024],
+      );
+      expect(loaded.items.single.payloadBytes, 320);
+      expect(_tmpFiles(base), isEmpty);
+    },
+  );
 
   test(
     'a concurrent write burst keeps the last plan with no temp leftovers',

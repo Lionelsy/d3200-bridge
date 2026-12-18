@@ -12,12 +12,90 @@
 
 - 首个公开版本是 **1.1.5**，源码版本 `1.1.5+7`（`soundcore-manager/pubspec.yaml` 的
   `version`）。
-- 当前源码版本是 `1.2.0+12`（同一 `version` 字段），已发布为 tag `v1.2.0` 的未签名
+- 当前源码版本是 `1.2.1+13`（同一 `version` 字段），已发布为 tag `v1.2.1` 的未签名
   二进制 Release（GitHub Actions 从冻结 tag/SHA 构建；见下）。
 - 公开历史从全新的单一根提交开始；此前只在本地出现过的版本与构建记录不在公开历史中，
   所以不列旧版本条目或提交号。
 - 本文件只记录代码与构建层面的变化。涉及 BLE 配对/电量、设备按键录音、自动删除、驱动重载
   等硬件行为的变化，在真机验收前不会写成“已验证”。
+
+## [1.2.1+13] — 2026-12-18
+
+已发布为 `v1.2.1`（未签名二进制 Release，由 GitHub Actions 从冻结 tag/SHA 构建，上传
+Draft 后由维护者人工复核并手动发布）。本轮完成剩余低风险缺陷修复、设置/界面文案一致性、
+离线测试加固与 CI Actions 维护；不包含需要产品/设计权衡的项（降级状态黄条、会话索引重构、
+WAV 隔离取舍等）。以下只记录代码、测试与构建层面的变化；离线检查与单元测试通过不等于
+真机硬件验证，涉及真实录音豆、BLE 配对/连接、设备按键录音、自动删除、Wi‑Fi 导出/热点、
+驱动重载与 CoreAudio 实际输出等硬件/系统行为仍须在部署机实测，**不在此标记为已验证**。
+
+### Fixed
+
+- **Wi‑Fi 导出 journal 并发提交与损坏编码处理**：`write()` 的序号检查与 `rename` 放入
+  串行提交队列，避免旧写入在较新写入提交后覆盖；`load()` 先读取原始字节再 `utf8.decode`，
+  非法 UTF-8 内容按损坏清除日志并返回 null，真实临时 IO 失败仍保留文件供重试
+  （`soundcore-manager/lib/wifi/wifi_export_journal.dart`）。
+- **设备副本复核不再无超时轮询**：`recheckAndDeleteDeviceCopy` 等待在途删除 flush 改为
+  完成信号加单次截止时间（默认 30 s，`deviceDeleteRecheckWaitTimeout` 可注入），等待后
+  重新校验连接/录音/导出/take 状态与目标状态，超时或不可用 fail-closed，`dispose`
+  会唤醒等待者（`soundcore-manager/lib/state/recorder_controller.dart`）。
+- **本地导出目录快照包含保留路径**：导出目录扫描期间由实时流/WAV 转换登记并保留的路径
+  同样进入本地目录快照，避免后续本地事实查询误报文件缺失
+  （`soundcore-manager/lib/state/recorder_controller.dart`）。
+- **实时流 finalize 清理待发进度**：finalize 开始时重置进度节流，丢弃属于已分离会话的
+  尾随 active 进度；打开新文件前同步创建路径，避免调用方检查路径时与异步 `openWrite`
+  竞态（`soundcore-manager/lib/ble/realtime_stream.dart`）。
+- **BLE 扫描超时后的旧结果重放**：平台仍报告正在扫描时，新一轮结果流跳过
+  `FlutterBluePlus.onScanResults` 首帧重放缓存，防止上一轮设备污染本轮列表与统计；
+  停止等待超时可注入（`soundcore-manager/lib/ble/ble_service.dart`）。
+- **桥接健康监听释放**：新增 `BridgeHealthRelease` 持有 `wireBridgeHealth` 返回的释放
+  句柄，在停止桥接、应用退出与根组件卸载时幂等释放；保留启动时立即同步 health 的行为，
+  延迟 retain 会立即释放，重复 retain 报错避免覆盖（`soundcore-manager/lib/main.dart`、
+  `lib/platform/bridge_health_wiring.dart`）。
+- **设置页复核与诊断文案**：设备副本复核弹窗有执行结果后不再同时显示打开时的旧状态；
+  统一“设备副本”称呼与状态标签；默认输入守卫说明改为“手动切换输入时通常不会自动切回，
+  实际表现取决于系统如何触发切换”，不再作绝对承诺；诊断导出/打开隔离目录失败给出可
+  操作提示，“编号复用冲突”改为用户可理解的描述
+  （`soundcore-manager/lib/ui/screens/settings_screen.dart`）。
+- **侧栏与试音文案**：侧栏设备卡电量行被截断时提供完整 Tooltip；试音结果建议行去掉
+  双冒号（`soundcore-manager/lib/ui/navigation/app_sidebar.dart`、
+  `lib/ui/widgets/self_test_dialog.dart`）。
+- **断点切换焦点保护**：窗口跨 900 pt 断点切换时，仅在壳层路由为当前路由且壳层首页位
+  于最上层（无详情页、模态弹窗或嵌套 popup 路由）才把焦点复位到 shell anchor，避免抢走
+  详情或弹窗的焦点（`soundcore-manager/lib/ui/shell.dart`）。
+- **CI 与 Release Actions 升级**：`actions/checkout` 升级并固定到 `v7.0.1`
+  （`3d3c42e5…`），`actions/upload-artifact` 升级并固定到 `v7.0.2`（`cf430e03…`），
+  `subosito/flutter-action` 保持 `v2.24.0` 固定；CI/Release 工作流契约测试锁定这些
+  pin 与版本注释并拒绝已弃用的 Node 20 pin
+  （`.github/workflows/ci.yml`、`release-build.yml`、`release-upload.yml`、
+  `packaging/ci/tests/run-ci-workflow-tests.sh`、
+  `packaging/ci/tests/run-release-workflow-tests.sh`）。
+
+### Added
+
+- **Dart 回归与加固测试**：新增 41 个测试文件与 Wi‑Fi 导出 loopback 测试支撑，覆盖
+  控制器/状态（连接守卫、待续传导出、设备删除、转写 fail-closed、自测、take identity、
+  设置错误路径）、BLE/协议（广播解析矩阵、连接并发、扫描匹配、帧重同步、命令/模型）、
+  实时流与加密（ECDH/HKDF 等价、head 边界、身份 finalize、finalize 节流重置）、Wi‑Fi
+  （loopback 导出、取消 epoch、解密协议、journal 并发/中断/健壮性）、UI 交互与布局
+  （详情焦点冲突、分栏键盘持久化、提醒横幅键盘关闭、小窗 2x 溢出、右键行操作等）；同时
+  加强既有弱断言与硬时间测试（`soundcore-manager/test/`）。
+- **原生 Swift 测试**：新增 5 个 RunnerTests 文件并登记到 Xcode 工程，覆盖菜单锚点几何、
+  窗口 frame 恢复边界、默认输入守卫边界、通知服务边界与登录项错误域
+  （`soundcore-manager/macos/RunnerTests/`、
+  `soundcore-manager/macos/Runner.xcodeproj/project.pbxproj`）。
+- **桥接 harness**：新增声明提取器、共享支持与空闲休眠/日志队列 harness 及
+  `bridge/tests/run-harness-extra-tests.sh`，离线覆盖休眠唤醒/超时熔断/预卷门与日志
+  队列背压/限频/SIGPIPE/退出 flush（`bridge/tests/harness/`）。
+- **文档同步**：公开文档同步默认输入守卫的准确措辞与断点切换焦点复位条件
+  （`README.md`、`README.en.md`、`INSTALL.md`、`INSTALL.en.md`、`DEPLOYMENT.md`、
+  `docs/audio-input-independence.md`、`docs/ui/design-technical-spec.md`、
+  `docs/ui/design-visual-spec.md`、`CHANGELOG.md`）。
+
+### Changed
+
+- **版本号升为 `1.2.1+13`**：`soundcore-manager/pubspec.yaml` 的 `version` 由
+  `1.2.0+12` 升为 `1.2.1+13`；公开文档当前源码版本、驱动源码头部版本说明与构建脚本
+  注释示例同步（构建脚本取短版本 `1.2.1` 与构建号 `13`）。
 
 ## [1.2.0+12] — 2026-12-18
 
@@ -215,9 +293,9 @@
   `lib/wifi/wifi_export_service.dart`、`lib/state/recorder_controller.dart`、
   `lib/ui/screens/settings_screen.dart`）。
 - **默认输入守卫（默认关闭，设置页可开关）**：配置键 `autoRestoreDefaultInput`
-  只在原稳定默认输入为 `soundcore Work` 且近期设备列表变化或出现新默认设备时自动切回；
-  2 s 归属窗口、2 s 本应用切换回声窗口；用户手动选走的其它输入被视为有意选择，不抢回并
-  撤销后续恢复资格；10 s 内第 4 次切回暂停守卫 60 s 并发应用内提醒（标题
+  只在原稳定默认输入为 `soundcore Work` 且近期设备列表变化或出现新默认设备时尝试自动切回；
+  2 s 归属窗口、2 s 本应用切换回声窗口；用户手动选走的其它输入被视为有意选择，通常不会
+  自动切回（实际表现取决于系统如何触发切换），并撤销后续恢复资格；10 s 内第 4 次切回暂停守卫 60 s 并发应用内提醒（标题
   「默认输入守护已暂停」，正文说明自动切回已暂停 60 秒并提示可在设置中关闭「自动切回
   默认输入」）。设置 → 音频链路提供「防止蓝牙耳机抢走麦克风」开关（读写
   `autoRestoreDefaultInput`，写盘期间禁用防双击）；原生侧状态推送加 60 s 兜底轮询
@@ -285,7 +363,7 @@
 - **框架与导航键盘可达性**：焦点环组件保持同一子树结构（仅在聚焦时追加环层，切换焦点
   不再重建子树导致焦点丢失），导航 rail 的焦点环内绘避免裁切；主窗口焦点顺序按
   「导航 → 内容 → 底部导航」组织（隐藏焦点锚点不占 Tab 顺序），跨 900 pt 断点切换导航
-  形态后焦点复位到锚点；侧栏与主窗口顶部的设备名始终包有 Tooltip，顶部状态行仅在文字
+  形态后仅在壳层页面位于最上层且无详情、模态或嵌套 popup 路由时焦点复位到锚点；侧栏与主窗口顶部的设备名始终包有 Tooltip，顶部状态行仅在文字
   实际截断且与状态词不同时额外提供 Tooltip，状态点始终带 Tooltip；设备标题、离线设备名、
   扫描行、WAV 清理候选行与录音库本地 / 设备行标题的 Tooltip 设置了
   `excludeFromSemantics: true`，侧栏设备名、顶部设备名与状态行、紧凑播放器标题的 Tooltip

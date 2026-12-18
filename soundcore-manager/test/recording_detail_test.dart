@@ -3507,20 +3507,27 @@ void main() {
     await tester.tap(find.byTooltip('更多操作'));
     await tester.pumpAndSettle();
     expect(menuItemFinder('删除…'), findsOneWidget);
-    if (menuItemEnabled(tester, '删除…')) {
-      await tester.tap(find.text('删除…'));
-      await tester.pumpAndSettle();
-      expect(
-        find.byType(AlertDialog),
-        findsNothing,
-        reason: 'the in-flight delete guard ignores a second request',
-      );
-    }
+    expect(
+      menuItemEnabled(tester, '删除…'),
+      isFalse,
+      reason: '删除进行中时「删除…」菜单项必须禁用（deleteReady && !_deleting）',
+    );
+    await tester.tap(find.text('删除…'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byType(AlertDialog),
+      findsNothing,
+      reason: 'the in-flight delete guard ignores a second request',
+    );
     expect(c.localDeleteCalls.length, 1);
-    if (find.text('删除…').evaluate().isNotEmpty) {
-      await tester.tapAt(const Offset(8, 8));
-      await tester.pumpAndSettle();
-    }
+    expect(
+      find.text('删除…'),
+      findsOneWidget,
+      reason: 'a disabled menu item does not dismiss the menu',
+    );
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
+    expect(find.text('删除…'), findsNothing);
 
     c.deleteGate!.complete();
     await tester.pumpAndSettle();

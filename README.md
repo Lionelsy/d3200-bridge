@@ -9,10 +9,10 @@
 [发布流程](docs/RELEASING.md) · [贡献](CONTRIBUTING.md)
 
 > **发布状态**：首个公开版本是 **1.1.5**（`soundcore-manager/pubspec.yaml` 为
-> `1.1.5+7`），当时只发布源码。当前版本 **`1.2.0+12`** 已发布为 tag **`v1.2.0`**：
+> `1.1.5+7`），当时只发布源码。当前版本 **`1.2.1+13`** 已发布为 tag **`v1.2.1`**：
 > GitHub Releases 的二进制资产由 GitHub Actions 从冻结 tag/SHA 构建，属于**未签名、
 > 未公证**的 macOS universal 安装包（App 与驱动为 ad-hoc 签名，没有 Apple Developer
-> ID）；下载与校验见 [Releases](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.2.0)
+> ID）；下载与校验见 [Releases](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.2.1)
 > 与 [INSTALL.md](INSTALL.md)，构建、Draft 上传、校验与人工发布流程见
 > [docs/RELEASING.md](docs/RELEASING.md)。如果 Release 资产不可用，仍可按
 > [INSTALL.md](INSTALL.md) 从源码构建。
@@ -93,14 +93,14 @@ License 1.5**，**不是 OSI 认证的开源许可**：
 | 驱动 `CFBundleName` | `D3200 Mic`（内部值，不是虚拟麦克风的显示名） |
 | 虚拟麦克风显示名 | `soundcore Work` |
 | 蓝牙设备名 | `soundcore Work`（设备广播名，保持不变） |
-| 版本 | `1.2.0+12`（发布为 `v1.2.0`）；首个公开版本记为 `1.1.5` |
+| 版本 | `1.2.1+13`（发布为 `v1.2.1`）；首个公开版本记为 `1.1.5` |
 | 版权 | Copyright (c) 2026 Lionelsy |
 | 安全报告 | [GitHub Security Advisories](https://github.com/lionelsy/d3200-bridge/security/advisories/new) |
 
 ## 当前状态
 
 - **发布形态。** 仓库始终包含构建所需的全部输入（`packaging/product.env`、驱动图标、
-  根许可材料与测试夹具）；`dist/` 不随仓库跟踪。`v1.2.0` 的 GitHub Release 二进制资产
+  根许可材料与测试夹具）；`dist/` 不随仓库跟踪。`v1.2.1` 的 GitHub Release 二进制资产
   由 `.github/workflows/release-build.yml` 从冻结 tag/SHA 构建，先上传到
   Draft，经人工复核后发布（见 [docs/RELEASING.md](docs/RELEASING.md)）；这些资产是
   ad-hoc/未签名/未公证的，不能替代真机验收。未使用 Release 时按
@@ -180,8 +180,8 @@ Typeless 等应用
   在空闲 20 s 后停止并释放监听引擎（让菜单栏麦克风指示灯熄灭）、来音频时重建并唤醒，此时
   App 显示「正常（空闲）」；该模式的唤醒时序仍需真机验证。
 - **默认输入守卫（默认关闭，设置页可开关）**：`autoRestoreDefaultInput`
-  在系统默认输入原为 `soundcore Work`、且因蓝牙耳机接入/拔出等设备变化被切走时自动切回；
-  用户手动选择的其它输入不会被抢回，10 s 内切回超过 3 次会暂停守卫 60 s 并发应用内提醒
+  在系统默认输入原为 `soundcore Work`、且因蓝牙耳机接入/拔出等设备变化被切走时尝试自动切回；
+  手动切换输入时通常不会自动切回，实际表现取决于系统如何触发切换；10 s 内切回超过 3 次会暂停守卫 60 s 并发应用内提醒
   （标题「默认输入守护已暂停」，正文说明自动切回已暂停 60 秒并提示可在设置中关闭
   「自动切回默认输入」）。设置 → 音频链路提供「防止蓝牙耳机抢走麦克风」
   开关，并在系统输入行下方常驻「设为默认输入」按钮（只尝试一次，失败回退打开系统设置）。
