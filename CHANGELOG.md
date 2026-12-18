@@ -216,7 +216,7 @@ WAV 隔离取舍等）。以下只记录代码、测试与构建层面的变化�
 - **回读监听空闲休眠改为默认开启**：配置键 `monitorSleepWhenIdle` 默认值改为 true；缺失或
   损坏的值按开启处理，只有显式 JSON `false` 关闭；设置 → 诊断「空闲时暂停回读监听」副标题
   改为默认开启。App 默认向 helper 追加 `--monitor-idle-sleep`（helper 独立运行时不传该参数
-  仍保持常开）；读取设置失败仍按关闭回退（回读监听常开）。相关设置测试、桥接参数测试与文档
+  仍保持常开）；设置文件损坏、不可读或不是普通文件时仍按默认开启处理（追加该参数），只有设置加载器本身抛异常时才回退为关闭（不追加该参数、回读监听常开）。相关设置测试、桥接参数测试与文档
   同步（`soundcore-manager/lib/state/app_settings_store.dart`、
   `lib/ui/screens/settings_screen.dart`、`README.md`、`README.en.md`、`INSTALL.md`、
   `INSTALL.en.md`、`bridge/README.md`、`soundcore-manager/README.md`）。

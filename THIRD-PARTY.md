@@ -245,7 +245,7 @@ cmp blackhole-src/LICENSE LICENSES/GPL-3.0-BlackHole.txt
 # blackhole-src/LICENSE 第 12 行起是 GPL-3.0-only 全文。
 tail -n +12 blackhole-src/LICENSE | cmp - LICENSES/GPL-3.0.txt
 # libopus 1.4 COPYING 已收录在 LICENSES/。如需与上游逐字节比对，先从
-# <https://opus-codec.org/release/stable/1.4/> 取得 opus-1.4.tar.gz，再执行：
+# 上游 libopus 1.4 源码发行包取得 opus-1.4.tar.gz，再执行：
 cmp /path/to/opus-1.4/COPYING LICENSES/libopus-COPYING.txt
 cmp "$PUB_CACHE/hosted/pub.dev/pointycastle-4.0.0/LICENSE" \
     LICENSES/pointycastle-4.0.0-LICENSE.txt

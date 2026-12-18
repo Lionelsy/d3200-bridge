@@ -1,10 +1,19 @@
 # D3200 Bridge：源码构建、部署、30 分钟 soak 与回滚
 
 适用：`soundcore Work` 虚拟麦克风（`D3200Mic.driver`）+ `D3200 Bridge` App（桥接带父
-进程看门狗）。本文给出从源码到可部署安装包、部署机验收、soak 与卸载的完整路径；安装
-细节、驱动原理和常见问题见 `INSTALL.md`。
+进程看门狗）。本文给出从源码到可部署安装包、部署机验收、soak 与卸载的完整路径；安装、
+Gatekeeper 放行、首次配置、升级与迁移、卸载及常见问题见 [INSTALL.md](INSTALL.md)，通用
+源码构建前提与步骤见 [docs/install-from-source.md](docs/install-from-source.md)，架构、
+默认值与术语见 [docs/architecture.md](docs/architecture.md)，旧版升级与迁移细节见
+[docs/migrate-from-preview.md](docs/migrate-from-preview.md)，公开文档索引见
+[docs/README.md](docs/README.md)。
 
-> 本项目是非官方本地客户端，与 Anker、soundcore、飞书/Lark 无隶属或背书关系。
+> English entry points: [README.en.md](README.en.md) · [INSTALL.en.md](INSTALL.en.md) ·
+> [docs/install-from-source.en.md](docs/install-from-source.en.md) ·
+> [docs/migrate-from-preview.en.md](docs/migrate-from-preview.en.md) ·
+> [docs/architecture.en.md](docs/architecture.en.md). 本文仅提供中文。
+
+> 本项目是第三方、非官方项目，与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系。
 > 本文中的 `sudo`、安装器和 `killall coreaudiod` 都只由部署操作者手动执行；构建脚本
 > 本身不安装、不提权、不写 HAL、不重载 coreaudiod。
 
@@ -12,14 +21,15 @@
 
 ## 0. 构建产物与版本锁步
 
-App 默认以 8 项参数启动桥接 helper：`--tcp 127.0.0.1:17890 --profile <模式> --profile-file <路径>
+App 以 8 项基础参数启动桥接 helper：`--tcp 127.0.0.1:17890 --profile <模式> --profile-file <路径>
 --parent-pid <pid>`（`soundcore-manager/lib/platform/bridge_service.dart` 的
-`buildBridgeHelperArgs`）。
-当后端配置键 `monitorSleepWhenIdle` 为 true 时（设置 → 诊断「空闲时暂停回读监听」），在末尾追加第 9 项
-无值参数 `--monitor-idle-sleep`；该配置键只在每次真正启动 helper 前读取一次，读取失败按
-关闭处理。旧 helper 不认识这个无值选项，会以
+`buildBridgeHelperArgs`）。配置键 `monitorSleepWhenIdle` 默认开启（设置 → 诊断
+「空闲时暂停回读监听」，下一次 helper 启动生效），为 true 时在末尾追加第 9 项无值参数
+`--monitor-idle-sleep`，只有从可读设置文件读到显式 false 时才回到 8 项（关闭休眠、回读监听常开）；该配置键只在每次真正启动 helper 前读取一次。
+设置文件损坏、不可读或不是普通文件时仍按默认值 true 处理（追加该参数，原文件不改写）；
+只有设置加载器本身抛异常时才回退为常开（不追加该参数）。旧 helper 不认识这个无值选项，会以
 `[Bridge] unknown option: --monitor-idle-sleep` / `exit 1` 退出并进入下面的退避重试；
-所以启用它之前必须先走 `packaging/build-installer.sh --build-app` 重编并重嵌 helper。另：更早的 helper 不认识 `--parent-pid` 时，会把它当成
+所以安装新 App 时必须通过 `packaging/build-installer.sh --build-app` 重编并重嵌 helper。另：更早的 helper 不认识 `--parent-pid` 时，会把它当成
 设备名（位置参数分支），随后报 `device not found: <pid>` 并 `exit(1)`（`bridge/main.swift`
 的参数解析与设备 guard；当前 helper 对未知 `--` 选项在 `findAudioDevice` 前直接
 `unknown option` 退出）。
@@ -61,21 +71,28 @@ pkg receipt、安装包与 App 版本必须一致，否则 `installer`/`pkgutil`
 helper 日志里引擎重启的结果行保留原前缀并追加 `elapsed=<n>ms`（
 `[Bridge] engine restart succeeded (elapsed=<n>ms)` 与
 `[Bridge] engine restart failed (stage=… domain=… code=…) elapsed=<n>ms`），soak 对
-`engine restart` 的 FAIL 子串匹配不变。启用 `monitorSleepWhenIdle` 后的
-`monitor sleeping`、`monitor listening on` 与 `monitor wake …` / `monitor pre-roll …` 诊断行
-见 `bridge/README.md` 的「回读监听空闲休眠」与 `INSTALL.md` 的「新增配置键与生效时机」；
-这些诊断行不影响 App 健康判定。
+`engine restart` 的 FAIL 子串匹配不变。App 侧回读监听空闲休眠默认开启（配置键
+`monitorSleepWhenIdle`，下一次 helper 启动生效）：`monitor sleeping` 与
+`monitor listening on` 是回读轴进入空闲 / 恢复的证据行，`monitor wake …`、
+`monitor pre-roll …` 与 `monitor idle self-check …` 属于诊断行，不影响 App 健康判定。
+详见 [bridge/README.md](bridge/README.md) 的「回读监听空闲休眠（可选）」与
+[docs/architecture.md 的「回读监听与空闲休眠」](docs/architecture.md#回读监听与空闲休眠)、
+[docs/architecture.md 的「配置键与默认值」](docs/architecture.md#配置键与默认值)。
 
 ---
 
 ## 1. 从源码构建（开发机）
 
-前提：
+通用前提、构建步骤与产物清单以 [docs/install-from-source.md](docs/install-from-source.md)
+为准；本节保留部署路径特有的版本锁步、helper 重嵌与验收说明。前提：
 
-- 构建机 macOS **13.5 及以上**（Xcode 15 的最低宿主；与 `INSTALL.md` 的「构建机」前提
-  一致）；App、驱动与桥接的**部署目标**是 macOS 12.0，产物可在 macOS 12 及以上运行；
+- 构建机 macOS **13.5 及以上**（Xcode 15 的最低宿主；与
+  [docs/install-from-source.md 的「前提」](docs/install-from-source.md#前提) 一致）；App、
+  驱动与桥接的**部署目标**是 macOS 12.0，产物可在 macOS 12 及以上运行；
 - 完整 Xcode + Command Line Tools；
-- Flutter stable（本项目使用 3.50.0；`pubspec.lock` 要求 Dart ≥3.13、Flutter ≥3.47）；
+- Flutter stable **3.50.0**（`pubspec.lock` 下界为 Dart ≥3.13 / Flutter ≥3.47；
+  Flutter 3.47–3.49 未在本项目验证）；
+- CocoaPods（`flutter build macos` 会触发 `pod install`）；
 - 可选：ffmpeg（soak 需要 `-readrate` 与 `-readrate_initial_burst` 支持）。
 
 ### 1.1 驱动
@@ -122,8 +139,9 @@ slice 都在。任何一条不满足都算打包失败。
 应为 `Status: no signature`，`codesign -dv` 的 App 应为 `Signature=adhoc`）。首次打开可能
 被 Gatekeeper 拦截：右键 pkg/App → 打开；较新 macOS 若右键没有「打开」，到
 **系统偏好设置（macOS 12）/ 系统设置（macOS 13+）→ 隐私与安全性** 点「仍要打开」。
-发布者若使用 Developer ID，需要自行补签名与公证步骤；仓库默认流程不依赖开发者证书或
-keychain。
+仓库不配置、不要求 Apple Developer ID、开发者证书或公证步骤，也不能把产物描述为
+“已签名”或“已公证”；不要关闭 SIP 或 Gatekeeper。GitHub Release 资产由 GitHub Actions
+从冻结 tag/SHA 构建，先上传 Draft 再由维护者人工发布，签名现状与放行方式相同。
 
 ### 1.3 独立桥接（调试）
 
@@ -141,16 +159,21 @@ swiftc -swift-version 5 -o pcm2blackhole main.swift AudioProcessor.swift DriftRe
 
 ### 1.4 构建时的许可材料
 
-驱动来自 GPL-3.0-only 的 BlackHole 修改版，App 使用 FlutterBluePlus 等第三方依赖。
+驱动来自 GPL-3.0-only 的 BlackHole 修改版（见 [blackhole-src/LICENSE](blackhole-src/LICENSE)
+与 [blackhole-src/NOTICE](blackhole-src/NOTICE)），App 使用第三方依赖，其中
+`flutter_blue_plus` 2.3.10 使用非 OSI 的 FlutterBluePlus License 1.5：个人、非营利与
+经认证教育机构免费；任何营利使用（含个人商业使用）需商业许可，且禁止再许可
+（relicensing is prohibited）；本项目按非商业项目维护、不提供商业授权。
 通过 GitHub Release 分发二进制时（发布流程见 [docs/RELEASING.md](docs/RELEASING.md)），
-必须在同一 Release 随附根 `LICENSE`、`NOTICE`、`THIRD-PARTY.md`、`LICENSES.tar.gz`，
-并按 GPL-3.0-only 提供固定 tag 的对应源码归档或书面 offer；如果发布者自行对外分发
-二进制，同样必须履行这些义务。`build-installer.sh` 会把根目录的许可材料复制到 App 的
+必须在同一 Release 随附根 [LICENSE](LICENSE)、[NOTICE](NOTICE)、
+[THIRD-PARTY.md](THIRD-PARTY.md)、`LICENSES.tar.gz`，并按 GPLv3 §6 提供固定 tag 的
+对应源码归档或书面 offer；如果发布者自行对外分发二进制，同样必须履行这些义务。
+`build-installer.sh` 会把根目录的许可材料复制到 App 的
 `Contents/Resources` 与 `dist/`；缺少 `LICENSE`/`NOTICE`/`THIRD-PARTY.md`/`LICENSES/`
 时 `stage_license_payload` 直接 `exit 1`（fail-closed），不会生成静默缺 notices 的安装包。
 独立 `D3200Mic-Driver.pkg` 只带驱动 bundle 内的 GPL `LICENSE`，不含根 notices；分发这个
-包时同样要随包提供对应源码或书面 offer。以下为事实与工程约束，非法律意见，正式发布前
-建议咨询律师。
+包时同样要按 GPLv3 §6 随包提供对应源码或书面 offer。以下为事实与工程约束，非法律意见，
+正式发布前建议咨询律师。
 
 ---
 
@@ -190,7 +213,8 @@ swiftc -swift-version 5 -o pcm2blackhole main.swift AudioProcessor.swift DriftRe
 ### 2.1 驱动 UID 变化与重选
 
 驱动的设备 UID 由 `kDriver_Name` 派生；当前驱动名是 `soundcore Work`，所以新 UID 是
-`soundcore Work_UID`。部署与回滚时必须按代确认：
+`soundcore Work_UID`。部署与回滚时必须按代确认（完整迁移判定与步骤见
+[docs/migrate-from-preview.md](docs/migrate-from-preview.md)）：
 
 | 从哪一代升级 | bundle 文件 / ID | UID 变化 | 部署后必须做什么 |
 |---|---|---|---|
@@ -435,9 +459,11 @@ sudo ./packaging/uninstall.sh --legacy   # 另删两代历史遗留驱动
 ```
 
 发布包里的 `dist/uninstall.sh` 是 `packaging/build-installer.sh` 从 `packaging/uninstall.sh`
-复制并 `chmod +x` 的随包脚本，内容相同。脚本先列出待删路径并要求输入 `yes`；它按 bundle
-文件名与 bundle ID 删除当前驱动 `D3200Mic.driver`，`--legacy` 时还会清理历史遗留的
-`soundcoreWork.driver` 与 `AnkerMic.driver`（ID 不匹配的 bundle 不按历史遗留处理）。
+复制并 `chmod +x` 的随包脚本，内容相同；脚本强制要求 root，未提权会直接退出（随包目录中
+用 `sudo bash uninstall.sh` 或 `chmod +x uninstall.sh && sudo ./uninstall.sh`）。脚本先
+列出待删路径并要求输入 `yes`；它按 bundle 文件名与 bundle ID 删除当前驱动
+`D3200Mic.driver`，`--legacy` 时还会清理历史遗留的 `soundcoreWork.driver` 与
+`AnkerMic.driver`（ID 不匹配的 bundle 不按历史遗留处理）。
 它不删 `BlackHole2ch.driver`，也不删 App；删除后会自动重载 CoreAudio。
 
 - App 不随卸载删除：需要时手动把 `/Applications/D3200 Bridge.app` 移入废纸篓。
@@ -456,10 +482,10 @@ sudo ./packaging/uninstall.sh --legacy   # 另删两代历史遗留驱动
 
   旧收据可单独清理：`sudo pkgutil --forget com.soundcore.work.driver`。
 - App 容器不随卸载/回滚迁移：当前容器是
-  `~/Library/Containers/io.github.lionelsy.d3200bridge`；旧代容器是
-  `com.anker.ankerRecorder` 与 `dev.d3200.bridge`。需要保留旧录音时先备份再复制，不要
-  重命名容器目录。权限（蓝牙/麦克风/本地网络）与登录项按 bundle ID 记录，换 bundle ID
-  后要重新授权和重新添加登录项。
+  `~/Library/Containers/io.github.lionelsy.d3200bridge`；旧代容器、旧收据与旧 Keychain
+  条目的完整说明见 [docs/migrate-from-preview.md](docs/migrate-from-preview.md) 的「App
+  容器迁移」。需要保留旧录音时先备份再复制，不要重命名容器目录。权限（蓝牙/麦克风/本地
+  网络）与登录项按 bundle ID 记录，换 bundle ID 后要重新授权和重新添加登录项。
 - 不要手工 `cp` 到 HAL 目录，也不要跳过驱动签名；安装/卸载只走 pkg 或
   `packaging/uninstall.sh`。
 
@@ -498,16 +524,36 @@ sudo ./packaging/uninstall.sh --legacy   # 另删两代历史遗留驱动
   信号清理、TCC 拒绝、`soundcore Work` 驱动在目标机器上的行为；
 - App 沙箱下看门狗是否真的能观察到父进程死亡（见第 4 节 EPERM 说明）。
 
+固件 03.56+ 的绑定密钥认证未实现，高于 04.92 基线未验证；离线测试只覆盖软件逻辑，
+真实录音豆与部署机上的端到端行为仍需逐项验收。
+
 未覆盖即未通过：没有跑过 soak、没有在部署机上看过看门狗行，就不要在报告里写「已验证」。
 离线性能基准（`packaging/ci/run-bench.sh`）只证明无音频设备时的算法与热路径相对基线没有
 数量级退化，不覆盖真机音频时序、看门狗或 soak，也不能替代上面的真机项。
 
-对外分发时，安装包同时包含 App（上游 `tacshi/Soundcore` 与本地修改均按 MIT，
-见 `soundcore-manager/LICENSE` / `LICENSE.local`）与 GPL-3.0-only 的修改版驱动；两者
-不链接，安装包只是聚合分发。自有代码采用 MIT（Copyright (c) 2026 Lionelsy），
-`blackhole-src/` 中可构建驱动的代码与构建文件为 GPL-3.0-only，该目录的上游文档与
-品牌素材不重新许可，上游 MIT 声明原样保留。发布者必须保留各自的
-版权与许可文本、按 GPL-3.0-only 提供驱动对应源码的获取方式，并遵守 FlutterBluePlus 的非 OSI
-许可限制。通过 GitHub Release 分发时，release workflow 会把固定 tag 的源码归档与许可
-材料放入同一 Release；如果发布者自行分发二进制，上述义务仍由发布者承担。以上为事实与
-工程约束，非法律意见；正式发布前建议咨询律师。
+对外分发时，安装包同时包含 App 与 GPL-3.0-only 的修改版驱动；两者不链接，App 通过
+CoreAudio 写入虚拟设备，是否构成单一作品或聚合需律师确认。许可边界：
+
+- **自有代码与文档（MIT）**：`bridge/`、`packaging/`、文档，以及 `soundcore-manager/`
+  的本地修改与新增，Copyright (c) 2026 Lionelsy，按根 [LICENSE](LICENSE) 的 MIT 条款
+  授权；本地修改声明见 `soundcore-manager/LICENSE.local`。
+- **上游 `soundcore-manager/`（MIT）**：来自 `tacshi/Soundcore`，Copyright (c) 2026
+  Rocky Shi，原声明原样保留在 [soundcore-manager/LICENSE](soundcore-manager/LICENSE)。
+- **`blackhole-src/` 可构建驱动的代码与构建文件（GPL-3.0-only）**：全文见
+  [blackhole-src/LICENSE](blackhole-src/LICENSE)，修改声明见
+  [blackhole-src/NOTICE](blackhole-src/NOTICE)；该目录中的上游文档与品牌素材不由本项目
+  重新许可，[blackhole-src/README.md](blackhole-src/README.md) 是本项目重写的驱动说明、
+  按 MIT 授权，不属于“上游文档与品牌素材不重新许可”之列。
+- **图片与品牌素材不在许可授予范围内**：App 图标、App 内产品图、驱动图标、BlackHole 与
+  Apple 图片不在本项目的 MIT 或 GPL-3.0-only 授予范围内，权利归各自权利人（见
+  [NOTICE](NOTICE) 与 [THIRD-PARTY.md](THIRD-PARTY.md)）。
+- **FlutterBluePlus 2.3.10（非商业许可）**：`flutter_blue_plus` 2.3.10 使用非 OSI 的
+  FlutterBluePlus License 1.5：个人、非营利与经认证教育机构免费；任何营利使用（含个人
+  商业使用）需商业许可，且禁止再许可（relicensing is prohibited）；本项目按非商业项目
+  维护、不提供商业授权；个人与非营利可按许可条件分发源码或二进制。
+
+分发驱动二进制（`D3200Mic-Driver.pkg` 或 `D3200Bridge-Installer.pkg` 内的驱动）时，
+必须按 GPLv3 §6 随包提供对应源码或书面 offer；通过 GitHub Release 分发时，release
+workflow 会把固定 tag 的源码归档、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与
+`LICENSES.tar.gz` 放入同一 Release。如果发布者自行分发二进制，上述义务仍由发布者承担。
+以上为事实与工程约束，非法律意见；正式发布前建议咨询律师。

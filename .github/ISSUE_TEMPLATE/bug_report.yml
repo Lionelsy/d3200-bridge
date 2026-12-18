@@ -1,73 +1,90 @@
 name: Bug 报告
-description: 报告可复现的功能异常（崩溃、无声、录音或导出异常等）
+description: 报告可复现的功能异常（崩溃、无声、录音或导出异常等）。 / Report reproducible bugs (crashes, silence, recording or export issues, etc.).
 title: "[Bug] "
 body:
   - type: markdown
     attributes:
       value: |
-        感谢报告问题。提交前请先搜索现有 Issue，并尽量提供最小复现步骤。
+        感谢你报告问题。请先搜索现有 Issue，并尽量提供最小复现步骤。
 
-        > **非官方声明**：本项目是非官方、社区驱动的本地互操作工具，与 Anker Innovations、
-        > soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系。
+        > **非官方声明 / Unofficial notice**：本项目是第三方、非官方项目，与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系。This is a third-party, unofficial project; it is not affiliated with, sponsored by, authorized by, or endorsed by Anker Innovations, soundcore, or ByteDance / Feishu (Lark).
 
-        涉及安全漏洞请不要使用公开 Issue，请按 `SECURITY.md` 私下报告。
+        **安全漏洞不要开公开 Issue**：请按 [SECURITY.md](https://github.com/lionelsy/d3200-bridge/blob/main/SECURITY.md) (Chinese) 与 [GitHub Security Advisories](https://github.com/lionelsy/d3200-bridge/security/advisories/new) 私下报告。 / Do not open a public issue for security vulnerabilities; report them privately via [SECURITY.md](https://github.com/lionelsy/d3200-bridge/blob/main/SECURITY.md) (Chinese) and [GitHub Security Advisories](https://github.com/lionelsy/d3200-bridge/security/advisories/new).
 
-        **不要**粘贴设备序列号、API Key、Wi-Fi 密码、配对或解密材料，也不要附真实录音与听写文本。
+        **隐私提醒 / Privacy**：请删除或替换设备序列号、MAC 地址、API Key、Wi-Fi 密码与 SSID、配对/解密材料、真实录音、导出文件与听写文本，以及含用户名的绝对路径（保留 `~/` 开头即可）。文档索引见 [docs/README.md](https://github.com/lionelsy/d3200-bridge/blob/main/docs/README.md) (Chinese)。 / Remove serial numbers, MAC addresses, API keys, Wi-Fi passwords and SSIDs, pairing/decryption material, real recordings, exported files, transcripts, and absolute paths containing a username (keep the `~/` form). Documentation index: [docs/README.md](https://github.com/lionelsy/d3200-bridge/blob/main/docs/README.md) (Chinese).
 
   - type: input
     id: macos-version
     attributes:
-      label: macOS 版本
-      description: 「系统设置 → 通用 → 关于本机」中的版本号
-      placeholder: "例如 14.5"
+      label: macOS 版本 / macOS version
+      description: 「系统设置 → 通用 → 关于本机」中的版本号；运行要求 macOS 12 及以上。 / From System Settings → General → About; macOS 12 or later is required.
+      placeholder: "例如 14.5 / e.g. 14.5"
     validations:
       required: true
 
   - type: dropdown
     id: chip
     attributes:
-      label: Mac 芯片
+      label: Mac 芯片 / Mac chip
       options:
-        - Apple Silicon（M 系列）
+        - Apple Silicon（M 系列） / Apple Silicon (M series)
         - Intel
-        - 不确定
+        - 不确定 / not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install-source
+    attributes:
+      label: 安装来源 / Install source
+      description: 安装、Gatekeeper 与升级迁移见 [INSTALL.md](https://github.com/lionelsy/d3200-bridge/blob/main/INSTALL.md) (Chinese) 与 [INSTALL.en.md](https://github.com/lionelsy/d3200-bridge/blob/main/INSTALL.en.md)。 / For install, Gatekeeper, and upgrade/migration, see [INSTALL.md](https://github.com/lionelsy/d3200-bridge/blob/main/INSTALL.md) (Chinese) and [INSTALL.en.md](https://github.com/lionelsy/d3200-bridge/blob/main/INSTALL.en.md).
+      options:
+        - GitHub Release 的 .pkg / .pkg from GitHub Release
+        - 本机构建的 .pkg / locally built .pkg
+        - 从源码构建 / built from source
+        - 不确定 / not sure
     validations:
       required: true
 
   - type: input
     id: toolchain
     attributes:
-      label: Flutter / Xcode 版本
-      description: 从源码构建时填写（flutter --version、xcodebuild -version）
-      placeholder: "例如 Flutter 3.50.0 / Xcode 16.x"
+      label: Flutter / Xcode 版本 / Flutter / Xcode version
+      description: 仅从源码构建时填写（`flutter --version`、`xcodebuild -version`）；构建机需 macOS 13.5+、Xcode 15+、Flutter 3.50.0 stable 与 CocoaPods。 / Only for source builds; the build machine needs macOS 13.5+, Xcode 15+, Flutter 3.50.0 stable, and CocoaPods.
+      placeholder: "例如 Flutter 3.50.0 / Xcode 15.x"
     validations:
       required: false
 
   - type: dropdown
-    id: install-source
+    id: area
     attributes:
-      label: 安装方式
+      label: 涉及区域 / Area
+      description: 这个问题最接近哪一部分？ / Which part is this issue closest to?
       options:
-        - 从源码构建
-        - 安装 .pkg 安装包
-        - 不确定
+        - BLE 连接与设备控制 / BLE connection & device control
+        - 实时音频链路与桥接 / Live audio path & bridge
+        - 虚拟声卡驱动 / Virtual audio driver
+        - App 界面与菜单栏 / App UI & menu bar
+        - 录音导出、转写与本地库 / Recording export, transcription & library
+        - 打包、安装与文档 / Packaging, install & docs
+        - 其他 / Other
     validations:
       required: true
 
   - type: input
     id: device
     attributes:
-      label: 设备型号与固件版本
-      description: D3200 / soundcore Work；固件版本见 App 设备页「固件版本」。与设备相关的问题请填写
-      placeholder: "例如 D3200，固件 04.92"
+      label: 设备型号与固件版本 / Device model and firmware
+      description: "D3200 / soundcore Work；固件版本见 App 设备页「固件版本」，与设备相关的问题请填写。注意：固件 03.56+ 的绑定密钥认证未实现，高于 04.92 基线未验证。 / D3200 / soundcore Work; see the firmware version on the app's device page and fill this in for device-related issues. Note: binding-key authentication for firmware 03.56+ is not implemented, and firmware newer than the 04.92 baseline is untested."
+      placeholder: "例如 D3200，固件 04.92 / e.g. D3200, firmware 04.92"
     validations:
       required: false
 
   - type: textarea
     id: steps
     attributes:
-      label: 复现步骤
-      description: 从启动 App 开始的完整步骤；能稳定复现的步骤最有价值
+      label: 复现步骤 / Steps to reproduce
+      description: 从启动 App 写起；最小、能稳定复现的步骤最有价值。 / Start from launching the app; a minimal, repeatable sequence is most useful.
       placeholder: |
         1. …
         2. …
@@ -78,23 +95,23 @@ body:
   - type: textarea
     id: expected
     attributes:
-      label: 期望行为
+      label: 期望行为 / Expected behavior
     validations:
       required: true
 
   - type: textarea
     id: actual
     attributes:
-      label: 实际行为
-      description: 如果涉及无声、卡顿或断音，请说明 Typeless 里的输入设备选的是哪一个
+      label: 实际行为 / Actual behavior
+      description: 如果涉及无声、卡顿或断音，请说明 Typeless 里的输入设备选的是哪一个（应为 Auto-detect (soundcore Work) 或 soundcore Work（虚拟麦克风））。 / For silence, stutter, or dropouts, state which input Typeless uses (it should be Auto-detect (soundcore Work) or the virtual microphone soundcore Work).
     validations:
       required: true
 
   - type: textarea
     id: logs
     attributes:
-      label: 脱敏日志
-      description: App 的桥接日志在容器的 Library/Logs/soundcore-bridge.log；请删除密钥、序列号、Wi-Fi 密码与含用户名的绝对路径
+      label: 脱敏日志 / Redacted logs
+      description: "桥接日志在 App 容器内：`~/Library/Containers/io.github.lionelsy.d3200bridge/Data/Library/Logs/soundcore-bridge.log`；超过 1 MB 时旧内容轮转到同目录的 `soundcore-bridge.log.1`，两份都要检查。粘贴前请删除 API Key、序列号、MAC 地址、Wi-Fi 密码与 SSID、配对/解密材料、真实录音/听写文本与含用户名的绝对路径（保留 `~/` 开头即可）。 / Bridge logs live at `~/Library/Containers/io.github.lionelsy.d3200bridge/Data/Library/Logs/soundcore-bridge.log`; past 1 MB the old content rotates to `soundcore-bridge.log.1` in the same directory, so check both. Before pasting, remove API keys, serial numbers, MAC addresses, Wi-Fi passwords and SSIDs, pairing/decryption material, real recordings/transcripts, and absolute paths containing a username (keep the `~/` form)."
       render: text
     validations:
       required: false
@@ -102,11 +119,11 @@ body:
   - type: checkboxes
     id: confirmations
     attributes:
-      label: 提交前确认
+      label: 提交前确认 / Before submitting
       options:
-        - label: 我已搜索现有 Issue，没有重复报告
+        - label: 我已搜索现有 Issue，没有重复报告 / I searched existing issues and found no duplicate
           required: true
-        - label: 我已移除序列号、密钥、Wi-Fi 密码、个人路径与真实录音/听写内容
+        - label: 我已移除序列号、MAC 地址、API Key、Wi-Fi 密码、配对/解密材料、含用户名的绝对路径以及真实录音/听写内容 / I removed serial numbers, MAC addresses, API keys, Wi-Fi passwords, pairing/decryption material, paths containing a username, and real recordings/transcripts
           required: true
-        - label: 这不是安全漏洞；安全问题我会按 SECURITY.md 私下报告
+        - label: 这不是安全漏洞；安全问题我会按 SECURITY.md 与 GitHub Security Advisories 私下报告 / This is not a security vulnerability; I will report security issues privately via SECURITY.md and GitHub Security Advisories
           required: true

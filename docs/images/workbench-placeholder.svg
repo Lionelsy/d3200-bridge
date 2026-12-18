@@ -1,0 +1,174 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="760" viewBox="0 0 1180 760" role="img" aria-labelledby="title desc">
+  <title id="title">D3200 Bridge 工作台界面占位示意图，非真机截图 / D3200 Bridge workbench placeholder schematic, not a real-device screenshot</title>
+  <desc id="desc">原创矢量占位图：暖白三栏工作台示意，包含左侧导航与 soundcore Work 设备卡、中间录音库与底部开始录音按钮、右侧录音中 hero、静态电平条、示例文字稿与播放控件。所有标题、日期、时长、电量与文字均为虚构示例数据，仅用于版式占位；图中不含第三方品牌图片、产品照片或商标图标。</desc>
+  <style>
+    text { font-family: -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+    .primary { fill: #1A1B18; }
+    .secondary { fill: #565A52; }
+    .muted { fill: #64685F; }
+    .accentText { fill: #1A6E76; }
+    .successText { fill: #2C7355; }
+    .dangerText { fill: #B03338; }
+    .h1 { font-size: 26px; font-weight: 700; }
+    .h2 { font-size: 20px; font-weight: 600; }
+    .section { font-size: 15px; font-weight: 600; }
+    .rowTitle { font-size: 13px; font-weight: 600; }
+    .body { font-size: 13px; font-weight: 400; }
+    .small { font-size: 11px; font-weight: 400; }
+    .meta { font-size: 10.5px; font-weight: 400; }
+    .caption { font-size: 13px; font-weight: 600; }
+    .buttonText { font-size: 13px; font-weight: 600; fill: #FFFFFF; }
+    .heroTitle { font-size: 15px; font-weight: 600; fill: #F5FAF9; }
+    .heroMeta { font-size: 10.5px; font-weight: 400; fill: #C3DAD8; }
+    .heroChip { font-size: 10px; font-weight: 600; fill: #F5FAF9; }
+  </style>
+  <defs>
+    <clipPath id="workbench-clip">
+      <rect x="36" y="112" width="1108" height="586" rx="14"/>
+    </clipPath>
+  </defs>
+
+  <!-- Canvas and placeholder frame -->
+  <rect x="0" y="0" width="1180" height="760" fill="#F6F4EF"/>
+  <rect x="16" y="16" width="1148" height="728" rx="20" fill="none" stroke="#928D80" stroke-width="1.5" stroke-dasharray="9 7" opacity="0.65"/>
+
+  <!-- Title block and placeholder caption -->
+  <text x="44" y="68" class="h1 primary">D3200 Bridge</text>
+  <text x="44" y="92" class="small secondary">for soundcore Work · 工作台界面占位示意</text>
+  <rect x="684" y="36" width="452" height="56" rx="12" fill="#FFFFFF" stroke="#E2DED4"/>
+  <text x="704" y="59" class="caption accentText">工作台截图占位 / Workbench screenshot placeholder</text>
+  <text x="704" y="79" class="meta muted">示例数据 · 占位示意图</text>
+
+  <!-- Workbench panels clipped to the rounded frame -->
+  <g clip-path="url(#workbench-clip)">
+    <rect x="36" y="112" width="200" height="586" fill="#EDEAE3"/>
+    <rect x="236" y="112" width="320" height="586" fill="#FBFAF7"/>
+    <rect x="556" y="112" width="588" height="586" fill="#F6F4EF"/>
+    <line x1="236" y1="112" x2="236" y2="698" stroke="#E2DED4"/>
+    <line x1="556" y1="112" x2="556" y2="698" stroke="#E2DED4"/>
+
+    <!-- Sidebar -->
+    <rect x="52" y="136" width="3" height="16" rx="1.5" fill="#1A6E76"/>
+    <rect x="58" y="132" width="3" height="24" rx="1.5" fill="#1A6E76"/>
+    <rect x="64" y="138" width="3" height="12" rx="1.5" fill="#1A6E76"/>
+    <text x="76" y="151" class="section primary">录音豆</text>
+    <rect x="52" y="168" width="168" height="28" rx="14" fill="#FFFFFF" stroke="#E2DED4"/>
+    <circle cx="66" cy="182" r="3" fill="#2C7355"/>
+    <text x="76" y="186" class="meta secondary">已连接 · 示例电量 82%</text>
+    <rect x="44" y="224" width="184" height="36" rx="6" fill="#E3EFED"/>
+    <rect x="44" y="230" width="3" height="24" rx="1.5" fill="#1A6E76"/>
+    <path d="M54 243 L62 236 L70 243 V251 H54 Z" fill="none" stroke="#1A6E76" stroke-width="1.6" stroke-linejoin="round"/>
+    <text x="82" y="247" class="rowTitle accentText">首页</text>
+    <text x="214" y="247" class="meta muted" text-anchor="end">4</text>
+    <rect x="56" y="277" width="12" height="14" rx="3" fill="none" stroke="#565A52" stroke-width="1.5"/>
+    <circle cx="62" cy="282" r="1.5" fill="#565A52"/>
+    <text x="82" y="289" class="rowTitle secondary" font-weight="500">设备</text>
+    <text x="214" y="289" class="meta muted" text-anchor="end">2</text>
+    <circle cx="62" cy="320" r="7" fill="none" stroke="#565A52" stroke-width="1.5"/>
+    <circle cx="62" cy="320" r="2.2" fill="#565A52"/>
+    <text x="82" y="331" class="rowTitle secondary" font-weight="500">设置</text>
+    <rect x="44" y="566" width="184" height="116" rx="10" fill="#FFFFFF" stroke="#E2DED4"/>
+    <rect x="56" y="580" width="36" height="36" rx="8" fill="#E2F0EF"/>
+    <rect x="64" y="588" width="3" height="20" rx="1.5" fill="#1A6E76"/>
+    <rect x="71" y="584" width="3" height="28" rx="1.5" fill="#1A6E76"/>
+    <rect x="78" y="590" width="3" height="16" rx="1.5" fill="#1A6E76"/>
+    <text x="100" y="595" class="rowTitle primary">soundcore Work</text>
+    <text x="100" y="612" class="meta muted">蓝牙设备 · 示例</text>
+    <line x1="56" y1="628" x2="216" y2="628" stroke="#E2DED4"/>
+    <circle cx="62" cy="651" r="3" fill="#2C7355"/>
+    <text x="72" y="655" class="meta successText" font-weight="600">电量 82%（示例）</text>
+
+    <!-- Library column -->
+    <text x="252" y="152" class="h2 primary">录音库</text>
+    <rect x="474" y="134" width="66" height="22" rx="11" fill="#FBE9E8"/>
+    <text x="507" y="149" class="meta dangerText" text-anchor="middle" font-weight="600">示例数据</text>
+    <circle cx="256" cy="172" r="3" fill="#2C7355"/>
+    <text x="266" y="176" class="small secondary">soundcore Work · 已连接（示例）</text>
+    <rect x="252" y="192" width="196" height="34" rx="6" fill="#FFFFFF" stroke="#CFC9BC"/>
+    <circle cx="266" cy="208" r="4" fill="none" stroke="#64685F" stroke-width="1.4"/>
+    <line x1="269" y1="211" x2="273" y2="215" stroke="#64685F" stroke-width="1.4" stroke-linecap="round"/>
+    <text x="280" y="213" class="small muted">搜索标题或文字稿</text>
+    <rect x="456" y="192" width="84" height="34" rx="6" fill="#FFFFFF" stroke="#E2DED4"/>
+    <text x="489" y="213" class="small secondary" text-anchor="middle">按时间</text>
+    <path d="M514 205 l4 4 l4 -4" fill="none" stroke="#64685F" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="252" y="238" width="90" height="30" rx="6" fill="#E2F0EF"/>
+    <text x="297" y="258" class="body accentText" text-anchor="middle" font-weight="600">本地 (4)</text>
+    <text x="384" y="258" class="body secondary" text-anchor="middle">设备端 (2)</text>
+    <line x1="252" y1="274" x2="540" y2="274" stroke="#E2DED4"/>
+    <rect x="266" y="272" width="62" height="2" rx="1" fill="#1A6E76"/>
+    <rect x="252" y="286" width="288" height="72" rx="6" fill="#E3EFED"/>
+    <rect x="252" y="298" width="3" height="48" rx="1.5" fill="#1A6E76"/>
+    <text x="268" y="312" class="rowTitle primary">示例录音 01 · 会议片段</text>
+    <text x="268" y="330" class="meta muted">2026-01-01 · 00:42 · 示例</text>
+    <text x="268" y="348" class="small secondary">虚构示例文字稿，仅用于排版占位</text>
+    <line x1="252" y1="358" x2="540" y2="358" stroke="#E2DED4"/>
+    <text x="268" y="384" class="rowTitle primary">示例录音 02 · 灵感备忘</text>
+    <text x="268" y="402" class="meta muted">2026-01-01 · 01:18 · 示例</text>
+    <text x="268" y="420" class="small secondary">示例内容：不包含任何真实录音信息</text>
+    <line x1="252" y1="430" x2="540" y2="430" stroke="#E2DED4"/>
+    <text x="268" y="456" class="rowTitle primary">示例录音 03 · 电话速记</text>
+    <text x="268" y="474" class="meta muted">2026-01-02 · 00:27 · 示例</text>
+    <text x="268" y="492" class="small secondary">示例数据：标题、日期和时长均为虚构</text>
+    <line x1="252" y1="502" x2="540" y2="502" stroke="#E2DED4"/>
+    <text x="268" y="528" class="rowTitle primary">示例录音 04 · 访谈摘录</text>
+    <text x="268" y="546" class="meta muted">2026-01-02 · 02:05 · 示例</text>
+    <text x="268" y="564" class="small secondary">所有示例数据仅用于版式说明与占位</text>
+    <line x1="252" y1="574" x2="540" y2="574" stroke="#E2DED4"/>
+    <text x="396" y="608" class="meta muted" text-anchor="middle">以上均为虚构示例，不含真实录音</text>
+    <rect x="252" y="636" width="288" height="36" rx="6" fill="#C43C3F"/>
+    <circle cx="272" cy="654" r="4" fill="#FFFFFF"/>
+    <text x="284" y="658" class="buttonText">开始录音</text>
+
+    <!-- Detail column -->
+    <text x="576" y="148" class="h2 primary">示例录音 01 · 会议片段</text>
+    <text x="576" y="168" class="meta muted">2026-01-01 · 00:42 · D3200 · 示例</text>
+    <rect x="576" y="184" width="548" height="88" rx="10" fill="#15565C"/>
+    <circle cx="592" cy="205" r="4" fill="#C43C3F" stroke="#F5FAF9" stroke-width="1.5"/>
+    <text x="604" y="211" class="heroTitle">录音中 · 00:42</text>
+    <rect x="1068" y="192" width="44" height="20" rx="10" fill="#FFFFFF" fill-opacity="0.16" stroke="#C3DAD8" stroke-opacity="0.5"/>
+    <text x="1090" y="206" class="heroChip" text-anchor="middle">示例</text>
+    <rect x="588" y="234" width="3" height="12" fill="#7FD8D2"/>
+    <rect x="595" y="234" width="3" height="12" fill="#7FD8D2"/>
+    <rect x="602" y="234" width="3" height="12" fill="#7FD8D2"/>
+    <rect x="609" y="234" width="3" height="12" fill="#FFFFFF" fill-opacity="0.35"/>
+    <rect x="616" y="234" width="3" height="12" fill="#FFFFFF" fill-opacity="0.35"/>
+    <text x="636" y="245" class="heroMeta">静态电平条示意 · 水平基线（无波形峰值）</text>
+    <line x1="588" y1="257" x2="1112" y2="257" stroke="#C3DAD8" stroke-opacity="0.35"/>
+    <path d="M588 253V261M692 253V261M796 253V261M900 253V261M1004 253V261M1108 253V261" stroke="#C3DAD8" stroke-opacity="0.35"/>
+    <rect x="576" y="286" width="548" height="258" rx="10" fill="#FFFFFF" stroke="#E2DED4"/>
+    <rect x="592" y="300" width="104" height="28" rx="6" fill="#F4F2EC" stroke="#E2DED4"/>
+    <rect x="592" y="300" width="52" height="28" rx="6" fill="#E2F0EF"/>
+    <text x="618" y="319" class="small accentText" text-anchor="middle" font-weight="600">原文</text>
+    <text x="670" y="319" class="small muted" text-anchor="middle">译文</text>
+    <rect x="1090" y="304" width="10" height="12" rx="2" fill="none" stroke="#64685F" stroke-width="1.3"/>
+    <rect x="1085" y="308" width="10" height="12" rx="2" fill="#FFFFFF" stroke="#64685F" stroke-width="1.3"/>
+    <text x="592" y="350" class="meta muted">示例文字稿 · 以下内容均为虚构示例</text>
+    <text x="592" y="382" class="body primary">示例文字稿 01：这是一段虚构的示例文字，仅用于展示阅读区排版。</text>
+    <text x="592" y="416" class="body primary">示例文字稿 02：界面中的标题、日期、时长与电量均为占位示例。</text>
+    <text x="592" y="450" class="body primary">示例文字稿 03：所有示例内容均为虚构，不包含真实录音或转写。</text>
+    <text x="592" y="484" class="body primary">示例文字稿 04：本图仅作界面示意，不包含真实内容。</text>
+    <text x="592" y="522" class="meta muted">仅作界面示意 · 不包含真实转写、说话人或文件名</text>
+    <rect x="556" y="566" width="588" height="132" fill="#FFFFFF"/>
+    <line x1="556" y1="566" x2="1144" y2="566" stroke="#E2DED4"/>
+    <text x="576" y="603" class="small muted">00:12</text>
+    <rect x="616" y="596" width="468" height="3" rx="1.5" fill="#E2DED4"/>
+    <rect x="616" y="596" width="164" height="3" rx="1.5" fill="#1A6E76"/>
+    <circle cx="780" cy="597.5" r="6" fill="#1A6E76" stroke="#FFFFFF" stroke-width="2"/>
+    <text x="1124" y="603" class="small muted" text-anchor="end">00:42</text>
+    <circle cx="596" cy="640" r="20" fill="#1A6E76"/>
+    <path d="M591 631 L608 640 L591 649 Z" fill="#FFFFFF"/>
+    <text x="644" y="645" class="small primary" text-anchor="middle">-5s</text>
+    <text x="692" y="645" class="small primary" text-anchor="middle">+5s</text>
+    <rect x="1066" y="624" width="58" height="32" rx="6" fill="#FFFFFF" stroke="#E2DED4"/>
+    <text x="1090" y="645" class="small primary" text-anchor="middle" font-weight="600">1×</text>
+    <path d="M1105 636 l3 3 l3 -3" fill="none" stroke="#64685F" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="576" y="680" class="meta muted">播放控件示意：播放/暂停、后退 5 秒、前进 5 秒、倍速</text>
+  </g>
+
+  <!-- Workbench outline and footer caption -->
+  <rect x="36" y="112" width="1108" height="586" rx="14" fill="none" stroke="#E2DED4" stroke-width="1.5"/>
+  <text x="44" y="728" class="small secondary" font-weight="600">占位示意图 · 非真机截图</text>
+  <text x="512" y="728" class="meta muted" text-anchor="middle">全部示例数据均为虚构</text>
+  <text x="1136" y="728" class="small muted" text-anchor="end">Placeholder schematic · not a real-device screenshot</text>
+</svg>

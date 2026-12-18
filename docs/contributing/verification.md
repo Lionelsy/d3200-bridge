@@ -1,5 +1,7 @@
 # 验证门禁 / Verification gates
 
+[文档索引 / Documentation index](../README.md) · [架构 / Architecture](../architecture.md) · [从源码构建 / Build from source](../install-from-source.md) · [升级与迁移 / Upgrade and migration](../migrate-from-preview.md)
+
 本文件规定：哪类改动该跑哪个门禁、什么才算绿、什么必须记为 blocked。
 This file defines which gate covers which change, what counts as green, and
 what must be recorded as blocked.
@@ -32,8 +34,8 @@ system requirement.
 
 配置文件：`.github/workflows/ci.yml`。
 
-- runner `macos-15`；Flutter `3.50.0`（`INSTALL.md` 的「方式 B → 前提」；`pubspec.lock:895`
-  要求 Flutter ≥ 3.47.0，`pubspec.lock:894` 要求 Dart ≥ 3.13.0）。
+- runner `macos-15`；Flutter `3.50.0`（[docs/install-from-source.md 的「前提」](../install-from-source.md#前提)；
+  `pubspec.lock:895` 要求 Flutter ≥ 3.47.0，`pubspec.lock:894` 要求 Dart ≥ 3.13.0）。
 - `permissions: contents: read`；`concurrency` 取消同 ref 的旧运行；job 级
   `timeout-minutes`（`macos` 45、`offline-checks` 30，手工 `publish-snapshot` 120）。
 - 不配置签名身份、不读任何凭据；debug 构建只有 ad-hoc 签名
@@ -54,9 +56,9 @@ CI 有两个并行 job：
 
 ```bash
 flutter --version
-cd soundcore-manager && flutter pub get
+cd soundcore-manager && flutter pub get --enforce-lockfile
 cd soundcore-manager && flutter analyze
-cd soundcore-manager && flutter test          # TMPDIR 指向 runner.temp/d13-tmp，并断言未写共享 temp 根
+cd soundcore-manager && flutter test          # TMPDIR 指向 runner.temp 下的独立临时目录，并断言未写共享 temp 根
 cd soundcore-manager && flutter build macos --debug
 cd bridge && swiftc -O -swift-version 5 -target arm64-apple-macos12.0 \
   -o "$RUNNER_TEMP/pcm2blackhole-arm64" \
@@ -72,13 +74,15 @@ codesign --force -s - "$RUNNER_TEMP/pcm2blackhole"
 bash packaging/ci/check-helper-arch.sh "$RUNNER_TEMP/pcm2blackhole"
 strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- '--parent-pid'
 strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- 'engine restart succeeded'
+strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- '--monitor-idle-sleep'
 "$RUNNER_TEMP/pcm2blackhole" --self-test
 ```
 
 这条 job 证明：Dart 代码通过 analyze 与全量单元/组件测试（含测试内 `git diff HEAD`
 用例，checkout 提供 `.git`）、debug App 能编译、桥接能编出同时含 `arm64` 与 `x86_64`
-的 universal helper 且保留 `--parent-pid` 与 `engine restart succeeded` 两个标记
-（标记契约见 `packaging/verify-offline.sh:120-129`），并通过离线 `--self-test`。
+的 universal helper 且保留 `--parent-pid`、`engine restart succeeded` 与
+`--monitor-idle-sleep` 三个标记（标记契约见 `packaging/verify-offline.sh:120-133`），
+并通过离线 `--self-test`。
 
 它**不**证明：原生 RunnerTests、Release App/安装包/驱动、真实音频设备、BLE、自动删除、
 Typeless 转写。
@@ -178,10 +182,10 @@ Actions 已实跑**；首次真实运行必须记录 run URL/结果。完整维�
 | `cd soundcore-manager && flutter analyze` | Dart 静态分析 | 与 CI 相同 |
 | `cd soundcore-manager && flutter test` | 全量 Dart 测试 | 与 CI 相同；定向测试见下 |
 | `cd soundcore-manager && flutter build macos --debug` | debug App 可编译，触发 `pod install` | 与 CI 相同 |
-| `cd bridge && swiftc -swift-version 5 -o /tmp/pcm2blackhole main.swift AudioProcessor.swift DriftResampler.swift -framework AVFoundation -framework CoreAudio`，再对二进制跑 `strings -a` 加 `grep -F` 检查两个标记，并运行 `/tmp/pcm2blackhole --self-test` | 桥接独立编译 + 标记 + 离线自测 | 与 CI 相同（CI 另外用 `arm64` 与 `x86_64` 两个 target 编译后 `lipo -create`，再过 `packaging/ci/check-helper-arch.sh`）；`--parent-pid` 缺失 = 父进程监督失效 |
+| `cd bridge && swiftc -swift-version 5 -o /tmp/pcm2blackhole main.swift AudioProcessor.swift DriftResampler.swift -framework AVFoundation -framework CoreAudio`，再对二进制跑 `strings -a` 加 `grep -F` 检查三个标记（`--parent-pid`、`engine restart succeeded`、`--monitor-idle-sleep`），并运行 `/tmp/pcm2blackhole --self-test` | 桥接独立编译 + 标记 + 离线自测 | 与 CI 相同（CI 另外用 `arm64` 与 `x86_64` 两个 target 编译后 `lipo -create`，再过 `packaging/ci/check-helper-arch.sh`）；`--parent-pid` 缺失 = 父进程监督失效 |
 | `./packaging/verify-r4.sh` | 驱动改名/部署静态检查；缺产物报 SKIP | `packaging/verify-r4.sh:4-18` |
 | `./packaging/verify-r4.sh --require-artifacts` | 缺 `dist/r4` 产物即 FAIL | 同上 |
-| `./packaging/verify-r4.sh --require-deployable` | `dist/` 是一套一致、可安装的产物 | 安装前必跑；`INSTALL.md` 方式 A 的 build-installer 说明 |
+| `./packaging/verify-r4.sh --require-deployable` | `dist/` 是一套一致、可安装的产物 | 安装前必跑；构建与 `build-installer` 说明见 [docs/install-from-source.md](../install-from-source.md) |
 | `./packaging/verify-publish-snapshot.sh --hygiene-only` | 只打印发布树卫生清单，不跑构建 | 决策前用它；**非 strict** |
 | `./packaging/verify-publish-snapshot.sh --head-only` | 已提交 HEAD 树完整构建/测试 | 重型；脏工作树只警告 |
 | `./packaging/verify-publish-snapshot.sh --head-only --strict-hygiene` | 发布签收：HEAD 树 + 卫生 allowlist | 最终签收用；见 §5 |
@@ -192,8 +196,8 @@ Actions 已实跑**；首次真实运行必须记录 run URL/结果。完整维�
 | `bash packaging/ci/run-shellcheck.sh [--require]` | 对 CI 辅助脚本显式清单做 `shellcheck --shell=bash --severity=warning` | 本机缺 shellcheck 时默认打印显式 `SKIP` 并 exit 0；`--require` 缺工具 exit 2 |
 | `bash packaging/ci/run-bench.sh [--list] [--out-dir DIR]` | 离线性能基准：3 组 15 条（Dart 热路径、桥接四档声场与热路径分配、日志队列吞吐），按带名称的回归阈值判定（关键基准为参考中位数的 5× 余量，日志队列吞吐按本机直写基线校准并设绝对下限） | 需 `flutter`/`swiftc`/`clang`/`python3`；不触碰音频设备、网络或安装器，私有临时目录退出即删；默认只打印摘要，`--out-dir` 才写出 `results.jsonl`/`results.json`；不接入 GitHub CI；自测 `packaging/ci/tests/run-bench-tests.sh` 由 `run-packaging-tests.sh` 通配执行（不要求 Flutter/swiftc/clang） |
 | `bash blackhole-src/BlackHoleTests/run-host-tests.sh` | 驱动宿主侧断言（含 AddressSanitizer） | 只用临时目录与用户态 clang；不安装驱动、不提权 |
-| `./packaging/build-driver.sh` | 从 `blackhole-src/` 构建并 ad-hoc 签 `D3200Mic.driver` | 只构建，不安装；`INSTALL.md` 方式 B 的构建步骤 |
-| `./packaging/build-installer.sh --build-app` | 构建 App、嵌入桥接、重签、打安装包 | 只构建，不安装；`INSTALL.md` 方式 B 的构建步骤 |
+| `./packaging/build-driver.sh` | 从 `blackhole-src/` 构建并 ad-hoc 签 `D3200Mic.driver` | 只构建，不安装；构建步骤见 [docs/install-from-source.md 的「构建步骤」](../install-from-source.md#构建步骤) |
+| `./packaging/build-installer.sh --build-app` | 构建 App、嵌入桥接、重签、打安装包 | 只构建，不安装；构建步骤见 [docs/install-from-source.md 的「构建步骤」](../install-from-source.md#构建步骤) |
 | `bash packaging/ci/release-assets.sh verify <dir> <sha> <tag>` | 校验已下载/已 staging 的 Release 候选：精确文件集、源 SHA/tag/版本、`SHA256SUMS.txt`、源码归档与许可披露 | 只读；不构建、不联网、不改 `dist/`；首次 GitHub Actions 实跑仍需记录 run URL |
 
 定向测试（改到哪个子系统就加跑对应文件；不要用它替代全量门禁）：
@@ -214,7 +218,7 @@ Flutter 的 macOS debug 构建不会重新编译或重新嵌入
 `Contents/Resources/pcm2blackhole`：改过 `bridge/` 之后重新构建 Debug App，内嵌的仍可能是
 上一次构建的二进制。`packaging/check-embedded-helper.sh` 是只校验门禁，
 `packaging/verify-offline.sh` 的 embedded debug helper stage 也只校验不重嵌
-（`packaging/verify-offline.sh:131-133`）。
+（`packaging/verify-offline.sh:135-137`）。
 
 `packaging/embed-debug-helper.sh` 负责重新编译并嵌入：
 
@@ -259,8 +263,8 @@ xcodebuild test -quiet \
 
 `./packaging/verify-offline.sh` 覆盖同一条链的本地门禁：analyze、全量 `flutter test`、
 debug 构建、上面的 RunnerTests、桥接编译/标记、debug helper 嵌入检查（脚本头
-`packaging/verify-offline.sh:2-16`；RunnerTests 在 `:99-105`；桥接标记在 `:120-129`；
-embedded debug helper 检查在 `:131-133`，只校验不重嵌）。它包含 GUI 步骤：没有 GUI 会话时，
+`packaging/verify-offline.sh:2-16`；RunnerTests 在 `:99-105`；桥接标记在 `:120-133`；
+embedded debug helper 检查在 `:135-137`，只校验不重嵌）。它包含 GUI 步骤：没有 GUI 会话时，
 手动跑其余 stage 并把 RunnerTests 记为 BLOCKED，不要把整个脚本报成 PASS。
 
 debug 产物名由 `soundcore-manager/macos/Runner/Configs/AppInfo.xcconfig` 的
@@ -306,12 +310,13 @@ open "soundcore-manager/build/macos/Build/Products/Debug/D3200 Bridge.app"
    ./soak-30m.sh            # 完整 30 分钟
    ```
 
-   （`bridge/README.md` 的「30 分钟稳定性验收」段落。）
+   （[bridge/README.md](../../bridge/README.md) 的「自测（不接录音豆）」内 soak 段落；部署步骤与 soak 判定见 [DEPLOYMENT.md](../../DEPLOYMENT.md)。）
 
 6. **驱动安装/HAL 重载**：`build-driver.sh` 与 `build-installer.sh` 只构建。安装驱动、
    重载 coreaudiod、覆盖安装后的首次 helper 延迟，都是维护者在部署机上的人工步骤，
-   需要管理员权限；自动化门禁与 CI 不得执行。设备不出现时按 `INSTALL.md` 的故障排查与
-   `packaging/install-notes.txt` 处理并记录（驱动装完通常需要 `killall coreaudiod`）。
+   需要管理员权限；自动化门禁与 CI 不得执行。设备不出现时按 [INSTALL.md 的「常见问题」](../../INSTALL.md#常见问题)
+   与 [bridge/README.md 的「故障排查」](../../bridge/README.md#故障排查) 处理，并结合 `packaging/install-notes.txt`
+   记录（驱动装完通常需要 `killall coreaudiod`）。
 
 ## 5. 发布快照门禁 / Publish snapshot gate
 

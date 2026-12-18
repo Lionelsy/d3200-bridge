@@ -39,7 +39,7 @@ macOS universal 安装包。CI 不会代替人工审查或真机验收，也不�
 | `D3200Bridge-Installer.pkg` | 一键安装包：App + `D3200Mic.driver`，universal，未签名/未公证 |
 | `D3200Mic-Driver.pkg` | 独立驱动包，只安装/修复驱动 |
 | `INSTALL-NOTES.txt` | 随包安装说明，与 `packaging/install-notes.txt` 一致 |
-| `uninstall.sh` | 卸载脚本；若下载后缺少可执行位，可用 `chmod +x uninstall.sh` 或 `bash uninstall.sh` |
+| `uninstall.sh` | 卸载脚本；强制要求 root（未提权会直接退出），用 `sudo bash uninstall.sh` 或 `chmod +x uninstall.sh && sudo ./uninstall.sh` 执行（仓库内为 `sudo ./packaging/uninstall.sh`） |
 | `build-manifest.txt` | 驱动 SHA-256、构建指纹与 App 标记 |
 | `LICENSE`、`NOTICE`、`THIRD-PARTY.md` | 根目录许可、归因与第三方声明 |
 | `LICENSES.tar.gz` | `LICENSES/` 目录的归档 |
@@ -49,29 +49,38 @@ macOS universal 安装包。CI 不会代替人工审查或真机验收，也不�
 | `RELEASE-NOTES.md` | 由 `packaging/ci/release-notes-template.md` 渲染的发布说明；上传工作流用它覆盖 Draft 正文 |
 | `SHA256SUMS.txt` | 除自身以外全部资产的 SHA-256，逐行 `HASH  filename` |
 
-`SHA256SUMS.txt` 校验方式（在包含全部下载文件的目录中）：
+`SHA256SUMS.txt` 精确覆盖除自身以外的 13 个资产；必须把本 Release 的全部 14 个资产（13 个被校验文件 + `SHA256SUMS.txt` 本身）放在同一目录后校验：
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt
 # Linux 上可用：sha256sum -c SHA256SUMS.txt
 ```
 
+全部 `OK` 才继续，任何 `FAIL`（含缺失文件）都不要安装。只校验部分已下载文件时，必须改用 `shasum -a 256 -c --ignore-missing SHA256SUMS.txt`；它只证明已下载文件未损坏，不证明资产集或 Release 完整。
+
 `release-assets.sh` 还会校验：
 
 - `SOURCE-SHA.txt` 与输入的 `source_sha` 完全一致；
-- `RELEASE-INFO.txt` 的 tag、版本、构建号、SHA 与输入及 `pubspec.yaml` 一致；
-- 源归档只含 `D3200Bridge-<version>/` 前缀下的公开提交内容，必需文件存在，且不含
-  `dist/`、个人/内部目录或构建产物；`LICENSES.tar.gz` 只含 `LICENSES/`；
-- `build-manifest.txt` 具有部署字段；
+- `RELEASE-INFO.txt` 的 `release_tag`、`version`、`build_number`、`source_sha` 与输入及
+  `pubspec.yaml` 一致；
+- 源归档只含 `D3200Bridge-<version>/` 前缀下的公开提交内容，必需文件存在，`git archive`
+  commit id 等于 `source_sha`，归档内 `pubspec.yaml` 版本与 tag 一致，且不含 `dist/`、
+  个人/内部目录或构建产物；`LICENSES.tar.gz` 只含 `LICENSES/` 且包含
+  `LICENSES/SHA256SUMS` 与 `LICENSES/GPL-3.0.txt`；
+- `build-manifest.txt` 具有合法的 `built_at` 时间戳、64 位小写 `driver_sha256`，以及精确
+  的 `driver_source=dist/r4/D3200Mic.driver`、`app_aot_marker=helper args parent-pid` 与
+  `app_name=D3200 Bridge.app` 行；
 - `RELEASE-NOTES.md` 含“未签名”“未公证”、`SHA256SUMS.txt`、`SOURCE-SHA.txt`、
-  `GPL-3.0-only`、`FlutterBluePlus` 与源码归档名等必备披露，且没有未替换占位符；
+  `GPL-3.0-only`、`FlutterBluePlus`、源码归档名、release tag、source SHA 与
+  `VERSION+BUILD_NUMBER` 等必备披露，且没有未替换占位符；GPLv3 §6 对应源码说明由
+  `release-notes-template.md` 模板渲染保留（校验器只检查上述必备披露字符串）；
 - 目录中没有任何多余文件、缺失文件、目录或符号链接。
 
 ## 3. 维护者操作步骤
 
-以下命令均在仓库根目录、由有权推送的维护者执行。发布前仓库必须已公开（或至少 Release
-与 Actions 对目标读者可见），并只有你本人明确授权时才执行 Git 推送和 GitHub 发布动作。
-不需要 Apple Developer 账号、证书、Team ID 或签名 secret。
+以下命令均在仓库根目录、由有权推送的维护者执行；仓库源码始终公开，只有维护者明确授权时
+才执行 Git 推送与 GitHub 发布动作。不需要 Apple Developer 账号、证书、Team ID 或签名
+secret。
 
 ### 3.1 准备提交与 tag
 
@@ -119,9 +128,10 @@ shasum -a 256 -c SHA256SUMS.txt
    - `verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer`（干净
      快照上的发布卫生、pub get、analyze、全量 `flutter test`、debug 构建、桥接编译与
      驱动构建）；
-   - `build-driver.sh`、`build-installer.sh --build-app`、`verify-r4.sh
-     --require-deployable`；
-   - `release-assets.sh stage` 与 `verify`，并打印 `SHA256SUMS.txt`；
+   - 在 `soundcore-manager/` 下执行 `flutter pub get --enforce-lockfile`；
+   - `build-driver.sh`、`build-installer.sh --build-app`、恢复被 `pod install` 改写的
+     `soundcore-manager/macos/Podfile.lock`（`git checkout HEAD -- soundcore-manager/macos/Podfile.lock`）、`verify-r4.sh --require-deployable`；
+   - `release-assets.sh stage` 与 `verify`（在干净工作树、`HEAD == source_sha` 下 staging），并打印 `SHA256SUMS.txt`；
    - 上传唯一 Actions artifact `release-candidate`（保留 30 天）。
 5. 如果构建失败，记录失败步骤并按 §5 处理；不要拿失败的或本机的 `dist/` 去上传。
 
@@ -159,14 +169,22 @@ shasum -a 256 -c SHA256SUMS.txt
       `shasum -a 256 -c SHA256SUMS.txt` 全部 `OK`。
 - [ ] 正文明确写出 **未签名、未公证（unsigned / not notarized）**、App/驱动为 ad-hoc
       签名、无 Apple Developer ID、Gatekeeper 放行方式与“不要关闭 SIP/Gatekeeper”；
-      指向仓库 `INSTALL.md` / `INSTALL.en.md`。
+      指向仓库 [INSTALL.md](../INSTALL.md) / [INSTALL.en.md](../INSTALL.en.md) 与
+      [docs/migrate-from-preview.md](migrate-from-preview.md) /
+      [docs/migrate-from-preview.en.md](migrate-from-preview.en.md)。
 - [ ] 正文包含许可边界：自有代码 MIT、上游 `soundcore-manager/` MIT、`blackhole-src/`
-      可构建驱动代码与构建文件 GPL-3.0-only（上游文档与品牌素材不重新许可）、图片不在
-      许可范围、`flutter_blue_plus` 2.3.10 非 OSI 非商业限制，以及仓库不提供商业授权。
+      可构建驱动代码与构建文件 GPL-3.0-only（上游文档与品牌素材不由本项目重新许可，
+      `blackhole-src/README.md` 为本项目重写、按 MIT）、图片与品牌素材不在本项目 MIT 或
+      GPL-3.0-only 授予范围内、`flutter_blue_plus` 2.3.10 的 FlutterBluePlus License 1.5
+      （非 OSI；个人、非营利与经认证教育机构免费；任何营利使用含个人商业使用需商业许可且
+      禁止再许可 relicensing is prohibited；本项目按非商业项目维护、不提供商业授权）。
 - [ ] 正文指向同一 Release 的固定 tag 源码归档与 `LICENSE` / `NOTICE` /
       `THIRD-PARTY.md` / `LICENSES.tar.gz`，并保留 GPLv3 §6 对应源码说明。
-- [ ] 正文没有把离线门禁说成真机验证；固件 03.56+ 绑定密钥未实现与高于 04.92 未验证
-      的限制仍在。
+- [ ] 正文没有把离线门禁说成真机验证；固件 03.56+ 绑定密钥认证未实现与高于 04.92 基线
+      未验证的限制仍在。
+- [ ] 仓库 `README.md` / `README.en.md` 的版本号、Release tag 与静态徽章链接，以及
+      `INSTALL.md` / `INSTALL.en.md` 的版本号与 Release tag 已随本次版本更新（徽章不暗示
+      FlutterBluePlus 或图片已纳入 MIT/GPL）。
 - [ ] **真机验收已完成适用的检查**（BLE 配对/连接、设备按键录音、自动删除、驱动安装/
       重载、CoreAudio 实际输出、Wi-Fi 导出/热点、30 分钟 soak 等；见
       [DEPLOYMENT.md](../DEPLOYMENT.md) 与
@@ -209,6 +227,8 @@ bash packaging/ci/run-shellcheck.sh --require   # 本机需要 shellcheck
   源码/tag/披露、越界 `LICENSES.tar.gz`、无匹配 commit id 的源码归档、脏工作树、非空输出
   目录与 `HEAD != source_sha`；支持从任意工作目录传入相对输出路径。
 
+工作流的 action pin 批准表硬编码在两个测试脚本里，不存在独立的 actions allowlist 文件：`packaging/ci/tests/run-ci-workflow-tests.sh:211-220` 与 `packaging/ci/tests/run-release-workflow-tests.sh:305-328` 的 `ci_pins` / `release_pins` 表。升级 action 或合并 Dependabot 的 actions PR 时，必须同步更新对应批准表（commit SHA 与版本注释）并使 `run-packaging-tests.sh` 通过，否则 CI 与 release workflow 的固定 SHA 校验会失败。
+
 本地还可以对已下载的候选目录执行：
 
 ```bash
@@ -240,6 +260,14 @@ bash packaging/ci/release-assets.sh verify <assets-dir> <source-sha> <release-ta
 - `packaging/ci/tests/run-release-workflow-tests.sh`：工作流 YAML 与 staging 行为测试。
 - `packaging/build-driver.sh`、`packaging/build-installer.sh`、`packaging/verify-r4.sh`：
   被 release-build 调用的构建与部署门禁。
+- [docs/README.md](README.md)：公开文档索引与语言标注。
+- [docs/install-from-source.md](install-from-source.md) /
+  [docs/install-from-source.en.md](install-from-source.en.md)：从源码构建前提与步骤。
+- [docs/migrate-from-preview.md](migrate-from-preview.md) /
+  [docs/migrate-from-preview.en.md](migrate-from-preview.en.md)：从旧版升级与迁移。
+- [docs/architecture.md](architecture.md)：架构、默认值与术语。
+- [docs/contributing/verification.md](contributing/verification.md)：验证门禁与真机边界。
+- [DEPLOYMENT.md](../DEPLOYMENT.md)：部署、soak 与回滚。
 - [INSTALL.md](../INSTALL.md)、[INSTALL.en.md](../INSTALL.en.md)、
   [THIRD-PARTY.md](../THIRD-PARTY.md)、[CONTRIBUTING.md](../CONTRIBUTING.md)：
   安装、许可与贡献约束。

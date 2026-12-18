@@ -1,9 +1,11 @@
 # 虚拟麦克风 soundcore Work：输入与输出静音/音量解耦
 
+[项目总览](../README.md) · [公开文档索引](README.md) · [架构](architecture.md) · [安装与常见问题](../INSTALL.md#常见问题) · [部署文档](../DEPLOYMENT.md) · [旧版迁移](migrate-from-preview.md)
+
 状态：源码修改已实现；验证步骤见第 5 节，本轮未重新执行、没有本轮验证记录；
 **部署机验证待执行**。
 范围：只改虚拟声卡的输入读路径、验证脚本和本文。未改 `packaging/verify-r4.sh`、
-`DEPLOYMENT.md`、`INSTALL.md`、`soundcore-manager/lib`。
+[DEPLOYMENT.md](../DEPLOYMENT.md)、[INSTALL.md](../INSTALL.md)、`soundcore-manager/lib`。
 
 ## 1. 现象
 
@@ -131,7 +133,7 @@ strings -a "dist/r4/D3200Mic.driver/Contents/MacOS/$DRIVER_EXEC" | grep -F 'soun
 bash packaging/verify-input-mute.sh --check
 # 期望：恰好一个 "soundcore Work" 音频设备、installed bundle id =
 #       io.github.lionelsy.d3200mic.driver、ffmpeg 列出该设备、--driver 可解析
-#       （默认优先已签名的 dist/r4/D3200Mic.driver）、P5 能找到另一个非 target 的输出
+#       （默认优先已 ad-hoc 签名的 dist/r4/D3200Mic.driver）、P5 能找到另一个非 target 的输出
 #       设备；osascript 只读当前音量/静音；打印将要保存/修改/恢复的完整计划。
 # 不可运行时退出 2，并说明缺哪一项。
 ```
@@ -162,10 +164,10 @@ bash packaging/verify-input-mute.sh --run --yes --require-sout \
 - xcodebuild 的未签名中间产物（`build-packaging-r4/Release/BlackHole.driver`）的
   Info.plist 的 CFBundleName 仍是 `BlackHole`，但 bundle id 已是
   `io.github.lionelsy.d3200mic.driver`。`packaging/build-driver.sh` 会把它复制成
-  `dist/r4/D3200Mic.driver`、修正 Info.plist 并签名。**默认的 `--driver` 现在是
-  已签名的 `dist/r4/D3200Mic.driver`**；只有 dist 不存在时才回退到未签名 build 产物。
-  安装的是哪一个，就把哪一个传给 `--driver`；签名会改变可执行文件哈希，拿未/链接器
-  签名的中间产物去比对已签名安装包会得到 2，这是预期的保护。
+  `dist/r4/D3200Mic.driver`、修正 Info.plist 并 ad-hoc 签名。**默认的 `--driver` 现在是
+  已 ad-hoc 签名的 `dist/r4/D3200Mic.driver`**；只有 dist 不存在时才回退到未签名 build 产物。
+  安装的是哪一个，就把哪一个传给 `--driver`；ad-hoc 签名会改变可执行文件哈希，拿未/链接器
+  签名的中间产物去比对已 ad-hoc 签名的驱动 bundle 会得到 2，这是预期的保护。
   `packaging/build-installer.sh` 默认打包 `dist/r4`，并会拒绝打包比
   `BlackHole.c` 更旧的 driver，避免把修复前二进制装回部署机。
 - `--run` 约 30–45 秒内会把默认输出临时切到目标虚拟设备（普通应用声音不再从物理
@@ -291,8 +293,12 @@ P5 专门构造该拓扑：
 
 ## 10. 与部署文档的关系
 
-`packaging/verify-r4.sh`、`DEPLOYMENT.md`、`INSTALL.md` 由部署/打包流程维护。
+`packaging/verify-r4.sh`、[DEPLOYMENT.md](../DEPLOYMENT.md)、[INSTALL.md](../INSTALL.md)
+由部署/打包流程维护；公开文档入口见 [docs/README.md](README.md)，术语与架构见
+[architecture.md](architecture.md)，旧版驱动代际与迁移见
+[migrate-from-preview.md](migrate-from-preview.md)。
 本文和 `packaging/verify-input-mute.sh` 是独立文件。第 6 节的部署步骤由
-`DEPLOYMENT.md` 的部署与回滚章节覆盖；`INSTALL.md` 的常见问题可补充
-“输出静音不影响输入”这条行为变化。合并进面向用户的文档时，必须保留第 7 节的 sOut
-限制和第 8 节的风险描述，不要把它们简化成“已完全验证”。
+[DEPLOYMENT.md](../DEPLOYMENT.md) 的部署与回滚章节覆盖；
+[INSTALL.md 的「常见问题」](../INSTALL.md#常见问题) 可补充“输出静音不影响输入”这条
+行为变化（必须注明**部署机验证待执行**，不得写成已验证）。合并进面向用户的文档时，
+必须保留第 7 节的 sOut 限制和第 8 节的风险描述，不要把它们简化成“已完全验证”。

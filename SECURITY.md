@@ -1,9 +1,9 @@
 # 安全策略（Security Policy）
 
-> **非官方声明**：本项目是非官方、社区驱动的本地互操作工具，与 Anker Innovations、soundcore
+> **非官方声明**：本项目是第三方、非官方项目，与 Anker Innovations、soundcore
 > 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系；「Anker」「soundcore」「飞书」
-> 等名称与商标归各自权利人所有。项目由个人维护、按原样提供（AS IS），不承诺安全响应时限
-> 或修复时间。
+> 等名称与商标归各自权利人所有。项目是社区驱动的本地互操作工具，由个人维护、按原样提供
+> （AS IS），不承诺安全响应时限或修复时间。
 
 ## 支持的版本
 
@@ -37,7 +37,7 @@
 提交任何日志前，请删除或替换：
 
 - API Key、Bearer token、`Authorization` 头、Cookie；
-- Wi-Fi 密码与 SSID（导出用的热点凭据是设备时间戳派生的，仍按凭据处理）；
+- Wi-Fi 密码与 SSID（导出用的热点凭据由 App 用本地毫秒时间戳生成，不是设备派生，仍按凭据处理）；
 - 设备序列号、MAC 地址、配对/解密材料（`keys.json` 等）；
 - 含用户名的本机绝对路径（保留 `~/…` 形式即可）；
 - 真实录音、导出文件与听写文本。需要复现时请用合成音频或占位字符串。
@@ -59,17 +59,24 @@ PCM 内容，但仍可能包含设备标识与路径。
    监听，与是否已连接设备无关。任何能连本机回环端口的进程在设备正在录音时都能收到实时
    PCM。威胁模型假设**单用户 Mac**；多用户或不可信本机进程环境下请自行隔离（例如单独的
    用户账户/虚拟机）。
-2. **导出用 SoftAP 凭据可预测。** SSID 为 `WiFi-{毫秒时间戳}`、密码为同一时间戳
-   （`soundcore-manager/lib/wifi/wifi_export_service.dart` 的 `WiFi-$ms` 生成处）。它只用于
-   近场导出，不是通用 Wi-Fi 安全边界；导出完成后请确认热点已关闭。
+2. **导出用 SoftAP 凭据可预测。** SSID 为 `WiFi-{毫秒时间戳}`、密码为同一时间戳，
+   由 App 用本地毫秒时间戳生成（`soundcore-manager/lib/wifi/wifi_export_service.dart` 的
+   `WiFi-$ms` 生成处），不是设备派生。它只用于近场导出，不是通用 Wi-Fi 安全边界；
+   导出完成后请确认热点已关闭。
 3. **Wi-Fi 导出接受任意 TLS 证书。** 客户端对设备的自签名证书不做校验
    （`soundcore-manager/lib/wifi/wifi_export_service.dart` 中
    `badCertificateCallback` 恒返回 true）。请只在设备自建的 SoftAP 上使用导出功能，不要在
    公共网络或已被他人控制的热点上导出。
-4. **App 以 ad-hoc 签名分发，未 notarize。** 仓库源码始终公开；GitHub Releases（若已发布
-   对应 tag）的预构建安装包由 GitHub Actions 从冻结 tag/SHA 构建，属于未签名、未公证的
-   构建（App 与驱动为 ad-hoc 签名，pkg 未签名）。请只从官方仓库的 Release 下载，并先按
-   `INSTALL.md` 核对同一 Release 的 `SHA256SUMS.txt`；或按 `INSTALL.md` 从源码自行构建。
+4. **App 以 ad-hoc 签名分发，未公证（not notarized）。** 仓库源码始终公开；GitHub Releases
+   的预构建安装包由 GitHub Actions 从冻结 tag/SHA 构建（先上传 Draft，再由维护者人工
+   发布），没有 Apple Developer ID，属于未签名、未公证的构建（App 与驱动为 ad-hoc 签名，
+   pkg 未签名）。请只从官方仓库的 Release 下载，并先按 [INSTALL.md](INSTALL.md) 核对同一
+   Release 的 `SHA256SUMS.txt`：把该 Release 的全部 14 个资产（13 个被校验文件 +
+   `SHA256SUMS.txt` 本身）放在同一目录执行 `shasum -a 256 -c SHA256SUMS.txt`，全部 `OK`
+   才继续，任何 `FAIL`（含缺失文件）都不要安装；只校验部分已下载文件时必须改用
+   `shasum -a 256 -c --ignore-missing SHA256SUMS.txt`，它只证明已下载文件未损坏、不证明
+   资产集或 Release 完整。也可按 [docs/install-from-source.md](docs/install-from-source.md)
+   从源码自行构建；文档入口见 [docs/README.md](docs/README.md)。
    校验和只证明文件与清单一致，不能替代来源验证；不要关闭 SIP 或 Gatekeeper。
 
 ## 可选的 ASR 功能

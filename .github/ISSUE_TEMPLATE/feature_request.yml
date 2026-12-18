@@ -1,61 +1,66 @@
 name: 功能请求
-description: 提出新功能、改进建议或文档/打包改进
+description: 提出新功能、改进建议或文档/打包改进。 / Suggest a new feature, improvement, or docs/packaging change.
 title: "[Feature] "
 body:
   - type: markdown
     attributes:
       value: |
-        > **非官方声明**：本项目是非官方、社区驱动的本地互操作工具，与 Anker Innovations、
-        > soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系。
+        请先搜索现有 Issue，确认没有重复请求；较大的改动建议先在此对齐范围。
 
-        请先搜索现有 Issue。涉及安全漏洞请按 `SECURITY.md` 私下报告，不要开公开 Issue。
+        > **非官方声明 / Unofficial notice**：本项目是第三方、非官方项目，与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系。This is a third-party, unofficial project; it is not affiliated with, sponsored by, authorized by, or endorsed by Anker Innovations, soundcore, or ByteDance / Feishu (Lark).
+
+        **安全漏洞不要开公开 Issue**：请按 [SECURITY.md](https://github.com/lionelsy/d3200-bridge/blob/main/SECURITY.md) (Chinese) 与 [GitHub Security Advisories](https://github.com/lionelsy/d3200-bridge/security/advisories/new) 私下报告。 / Do not open a public issue for security vulnerabilities; report them privately via [SECURITY.md](https://github.com/lionelsy/d3200-bridge/blob/main/SECURITY.md) (Chinese) and [GitHub Security Advisories](https://github.com/lionelsy/d3200-bridge/security/advisories/new).
+
+        请不要粘贴 API Key、序列号、含用户名的绝对路径或真实录音/听写内容；示例请使用虚构数据。文档索引见 [docs/README.md](https://github.com/lionelsy/d3200-bridge/blob/main/docs/README.md) (Chinese)。 / Do not paste API keys, serial numbers, absolute paths containing a username, or real recordings/transcripts; use fictional examples. Documentation index: [docs/README.md](https://github.com/lionelsy/d3200-bridge/blob/main/docs/README.md) (Chinese).
 
   - type: textarea
     id: problem
     attributes:
-      label: 要解决的问题
-      description: 描述使用场景与当前的不便，而不是先给结论
+      label: 要解决的问题 / Problem
+      description: 描述使用场景与当前的不便，而不是先给出结论。 / Describe the use case and current friction rather than starting with a solution.
     validations:
       required: true
 
   - type: textarea
     id: proposal
     attributes:
-      label: 建议方案
-      description: 你希望它怎样工作；如果知道相关源码位置，请写出来
+      label: 建议方案 / Proposed solution
+      description: 你希望它怎样工作；如果知道相关源码位置，可以写出来。 / How you want it to work; mention relevant source locations if you know them.
     validations:
       required: true
 
   - type: textarea
     id: alternatives
     attributes:
-      label: 已考虑过的替代方案
+      label: 已考虑的替代方案 / Alternatives considered
+      description: 可选的替代做法，以及为什么不够。 / Other options you considered and why they fall short.
     validations:
       required: false
 
   - type: dropdown
     id: area
     attributes:
-      label: 涉及区域
+      label: 涉及区域 / Area
+      description: 这个建议最接近哪一部分？ / Which part is this suggestion closest to?
       options:
-        - BLE 连接与设备控制
-        - 实时音频链路与桥接
-        - 虚拟声卡驱动
-        - App 界面与菜单栏
-        - 录音导出、转写与本地库
-        - 打包、安装与文档
-        - 其他
+        - BLE 连接与设备控制 / BLE connection & device control
+        - 实时音频链路与桥接 / Live audio path & bridge
+        - 虚拟声卡驱动 / Virtual audio driver
+        - App 界面与菜单栏 / App UI & menu bar
+        - 录音导出、转写与本地库 / Recording export, transcription & library
+        - 打包、安装与文档 / Packaging, install & docs
+        - 其他 / Other
     validations:
       required: true
 
   - type: checkboxes
     id: confirmations
     attributes:
-      label: 提交前确认
+      label: 提交前确认 / Before submitting
       options:
-        - label: 我已搜索现有 Issue，没有重复请求
+        - label: 我已搜索现有 Issue，没有重复请求 / I searched existing issues and found no duplicate
           required: true
-        - label: 这不是安全漏洞
+        - label: 这不是安全漏洞；安全问题我会按 SECURITY.md 与 GitHub Security Advisories 私下报告 / This is not a security vulnerability; I will report security issues privately via SECURITY.md and GitHub Security Advisories
           required: true
-        - label: 我愿意提 PR 实现这个功能
+        - label: 我愿意提 PR 实现这个功能 / I am willing to open a PR to implement this
           required: false

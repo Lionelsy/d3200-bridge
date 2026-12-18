@@ -4,8 +4,8 @@
 `io.github.lionelsy.d3200bridge`）：BLE 连接 `soundcore Work`（D3200）、控制录音、
 把实时音频镜像到本机回环端口、管理本地录音库，并监督内置的 Swift 桥接。
 
-这是第三方、非官方项目，与 Anker Innovations、soundcore、飞书 / Lark 无关联。
-完整说明见根目录 **[README.md](../README.md)**，安装与构建见 **[INSTALL.md](../INSTALL.md)**。
+本项目是第三方、非官方项目，与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系。
+完整说明见根目录 **[README.md](../README.md)**，安装、Gatekeeper 放行与卸载见 **[INSTALL.md](../INSTALL.md)**，从源码构建见 **[docs/install-from-source.md](../docs/install-from-source.md)**，公开文档索引见 **[docs/README.md](../docs/README.md)**。
 发布构建会把本目录的 App 安装为 `D3200 Bridge.app`（`APP_NAME` 来自仓库根的
 `packaging/product.env`）。
 
@@ -74,7 +74,7 @@ open "build/macos/Build/Products/Debug/D3200 Bridge.app"
 
 > 单独 `flutter build` **不会**重编/重嵌 `Contents/Resources/pcm2blackhole`；发布或验收
 > 必须从仓库根目录走 `packaging/build-installer.sh --build-app`，它会重编、重嵌并重签。
-> 详见 [INSTALL.md](../INSTALL.md)。
+> 从源码构建与打包见 [docs/install-from-source.md](../docs/install-from-source.md)；安装与卸载见 [INSTALL.md](../INSTALL.md)；升级与迁移见 [docs/migrate-from-preview.md](../docs/migrate-from-preview.md)。
 
 ## 测试
 
@@ -132,8 +132,12 @@ ASR 配置；未配置服务时不显示该入口，直接从 `.opus` 解码，�
 
 ## 文档
 
-- 根 [README.md](../README.md)：项目总览、架构、限制。
-- 根 [INSTALL.md](../INSTALL.md)：安装、构建、卸载、常见问题。
+- 根 [README.md](../README.md)：项目总览与入口。
+- 根 [INSTALL.md](../INSTALL.md)：安装、Gatekeeper、首次配置、卸载、FAQ。
+- [docs/README.md](../docs/README.md)：公开文档索引与语言标注。
+- [docs/architecture.md](../docs/architecture.md)：架构、术语、配置键与默认值。
+- [docs/install-from-source.md](../docs/install-from-source.md)：从源码构建 App、驱动与安装包。
+- [docs/migrate-from-preview.md](../docs/migrate-from-preview.md)：从旧版升级与迁移。
 - [../bridge/README.md](../bridge/README.md)：桥接原理与调试。
 - [../packaging/README.md](../packaging/README.md)：打包与安装包。
 - [../docs/contributing/verification.md](../docs/contributing/verification.md)：验证门禁。
@@ -146,7 +150,10 @@ ASR 配置；未配置服务时不显示该入口，直接从 `.opus` 解码，�
 本地修改与新增部分同样采用 MIT，版权为 **Copyright (c) 2026 Lionelsy**，见
 [LICENSE.local](LICENSE.local)。根 [LICENSE](../LICENSE) 是 MIT 全文加适用范围说明；
 `blackhole-src/` 中可构建驱动的代码与构建文件按 GPL-3.0-only 授权；该目录的上游文档
-与品牌素材不重新许可，与本目录的 MIT 代码不冲突。第三方依赖
-（包括非 OSI 的 FlutterBluePlus License 1.5）见根
-[THIRD-PARTY.md](../THIRD-PARTY.md)。App 的 `PRODUCT_COPYRIGHT`
-（`macos/Runner/Configs/AppInfo.xcconfig`）应与上述署名保持一致。
+与品牌素材不重新许可，与本目录的 MIT 代码不冲突；`blackhole-src/README.md` 是本项目重写的
+驱动说明，按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。App 图标、App 内产品图
+与 BlackHole/Apple 图片不在本项目 MIT 或 GPL-3.0-only 授予范围内，权利归各自权利人。第三方
+依赖见根 [THIRD-PARTY.md](../THIRD-PARTY.md)：`flutter_blue_plus` 2.3.10 使用非 OSI 的
+FlutterBluePlus License 1.5，个人、非营利与经认证教育机构免费，任何营利使用（含个人商业使用）
+需商业许可且禁止再许可（relicensing is prohibited），本项目按非商业项目维护、不提供商业授权。
+App 的 `PRODUCT_COPYRIGHT`（`macos/Runner/Configs/AppInfo.xcconfig`）应与上述署名保持一致。

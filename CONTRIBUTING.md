@@ -24,15 +24,15 @@
 
 | 组件 | 要求 | 依据 |
 |---|---|---|
-| macOS（构建机） | 13.5 或更新（Xcode 15 的最低宿主） | `INSTALL.md`「前提」的 macOS 条；Xcode 15 的宿主要求 |
+| macOS（构建机） | 13.5 或更新（Xcode 15 的最低宿主） | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 macOS 条；Xcode 15 的宿主要求 |
 | 运行目标 | macOS 12.0 及以上（App、驱动与桥接的部署目标，不是构建宿主要求） | `soundcore-manager/macos/Runner.xcodeproj/project.pbxproj` 的部署目标、`soundcore-manager/macos/Podfile` 的平台行 |
-| Xcode + Command Line Tools | 提供 `xcodebuild`、`swiftc`、`codesign` 等 | `INSTALL.md`「前提」的 Xcode / Command Line Tools 条 |
-| Flutter | 3.50.0 stable（本仓库开发使用） | `INSTALL.md`「前提」的 Flutter 条；`soundcore-manager/pubspec.yaml` 要求 Dart `^3.13.0`；`soundcore-manager/pubspec.lock` 要求 `flutter >=3.47.0` |
-| CocoaPods | `flutter build macos` 会触发 `pod install`，首次需要联网 | `INSTALL.md`「前提」的 CocoaPods 条；`soundcore-manager/macos/Podfile`（`Podfile.lock` 已入库） |
-| ffmpeg | 可选，仅用于桥接自测 | `INSTALL.md`「前提」的可选 ffmpeg 条；`bridge/README.md` 的自测命令 |
+| Xcode + Command Line Tools | 提供 `xcodebuild`、`swiftc`、`codesign` 等 | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 Xcode / Command Line Tools 条 |
+| Flutter | 3.50.0 stable（本仓库开发使用；3.47–3.49 未验证） | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 Flutter 条；`soundcore-manager/pubspec.yaml` 要求 Dart `^3.13.0`；`soundcore-manager/pubspec.lock` 要求 `flutter >=3.47.0` |
+| CocoaPods | `flutter build macos` 会触发 `pod install`，首次需要联网 | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 CocoaPods 条；`soundcore-manager/macos/Podfile`（`Podfile.lock` 已入库） |
+| ffmpeg | 可选，仅用于桥接自测 | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的可选 ffmpeg 条；`bridge/README.md` 的自测命令 |
 
-表中 `INSTALL.md`「前提」指「方式 B：从源码构建」下的「前提」一节（该节列出构建机
-macOS 13.5 及以上、Xcode 与 Command Line Tools、Flutter 3.50.0、CocoaPods 与可选
+表中「前提」均指 [docs/install-from-source.md](docs/install-from-source.md#前提) 的「前提」一节（该节列出构建机
+macOS 13.5 及以上、Xcode 与 Command Line Tools、Flutter 3.50.0 stable（3.47–3.49 未验证）、CocoaPods 与可选
 ffmpeg）。macOS 12.0 是运行/部署目标，不是构建机要求；Xcode 15 无法安装在 macOS 12 上。
 
 不需要 Apple Developer 账号：App 与驱动都用 ad-hoc 签名（`packaging/README.md` 的签名说明；
@@ -80,7 +80,7 @@ Release，不会自动发布。流程、候选资产校验与发布前人工检�
 | `blackhole-src/` | 虚拟声卡源码（BlackHole 0.7.1 修改版；构建为 `D3200Mic.driver`，显示名 `soundcore Work`） |
 | `bridge/` | Swift 桥接 `pcm2blackhole`，可独立编译调试 |
 | `packaging/` | 驱动与安装包的构建、卸载与验证脚本 |
-| `docs/` | 设计规格、验证门禁与开发记录 |
+| `docs/` | 公开文档索引（[docs/README.md](docs/README.md)）、设计规格与验证门禁 |
 
 音频链路固定为 **48 kHz / PCM16 / 单声道**：设备 --BLE--> App --PCM--> `127.0.0.1:17890`
 --> `pcm2blackhole` --> 虚拟声卡 `soundcore Work`。蓝牙设备（录音豆）与虚拟麦克风在系统里
@@ -150,8 +150,8 @@ ffmpeg -re -f s16le -ar 48000 -ac 1 -i ./tone48k.raw -f s16le - | ./pcm2blackhol
 可显式覆盖。驱动与安装包构建固定 `umask 022` 并对 payload 执行 `chmod -R a+rX`。
 
 构建是安全的；**安装不是**。安装会写 `/Library/Audio/Plug-Ins/HAL/`、通常需要管理员权限并让
-`coreaudiod` 重新加载驱动。这类操作只应由用户在自己的机器上按 `INSTALL.md` 执行，贡献者与
-CI 都不要做。
+`coreaudiod` 重新加载驱动。这类操作只应由用户在自己的机器上按 [INSTALL.md](INSTALL.md#安装) 执行，
+贡献者与 CI 都不要做。
 
 ### 4.4 离线检查与全量门禁
 
@@ -240,9 +240,12 @@ bash packaging/ci/run-bench.sh               # 离线性能基准（Dart 热路�
     删除或改写上游 MIT / GPL 声明，或把 BlackHole 的代码改标为 MIT。仓库提供可选的未签名
     二进制 Release 流程（见 `docs/RELEASING.md`）：只能由 GitHub Actions 从冻结 tag/SHA
     构建、先上传到 Draft 并人工复核发布，不新增 Apple Developer ID 签名 / 公证步骤，不得
-    把 ad-hoc/未签名资产描述为已签名或已公证；`FlutterBluePlus 2.3.10` 是非开源、非商业
-    许可：必须在 `README.md` / `README.en.md` 与 `THIRD-PARTY.md` 显著披露，不得写成
-    “禁止二进制分发”（该许可允许个人与非营利组织按条件分发二进制）；详细条款见 §9。
+    把 ad-hoc/未签名资产描述为已签名或已公证；`flutter_blue_plus` 2.3.10 使用非 OSI 的
+    FlutterBluePlus License 1.5（非商业许可）：个人、非营利与经认证教育机构免费，任何营利
+    使用（含个人商业使用）需商业许可且禁止再许可（relicensing is prohibited），本项目按
+    非商业项目维护、不提供商业授权；必须在 `README.md` / `README.en.md` 与 `THIRD-PARTY.md`
+    显著披露，不得写成“禁止二进制分发”（该许可允许个人与非营利组织按条件分发源码或二进制）；
+    详细条款见 §9。
 
 ## 6. 提交内容规范
 
@@ -316,11 +319,13 @@ Wi-Fi 导出与断点续传、热点自动加入及等待超时后平台迟到�
   （`blackhole-src/LICENSE:3`），修改声明见 `blackhole-src/NOTICE` 与
   `blackhole-src/BlackHole/BlackHole.c` 文件头。`blackhole-src/LICENSE:5` 保留
   Existential Audio 对官方编译二进制的权利，`:7-9` 保留名称、logo、包装设计、美术素材与
-  商标；上游文档与图片不由本项目重新许可，不在本项目授权范围内。
+  商标；上游文档与图片不由本项目重新许可，不在本项目授权范围内；`blackhole-src/README.md`
+  是本项目重写的驱动说明，按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。
 - **FlutterBluePlus 2.3.10 是非商业许可**（`soundcore-manager/pubspec.lock` 锁定版本）：
-  FlutterBluePlus License 1.5 是非 OSI 自定义许可，个人、非营利、经认证的教育机构免费；任何营利
-  使用（包括个人的商业使用）需要商业许可；禁止 relicense。本项目定位为非商业；不要在未
-  取得商业许可的情况下把它用于营利分发。
+  `flutter_blue_plus` 2.3.10 使用非 OSI 的 FlutterBluePlus License 1.5：个人、非营利与经认证教育
+  机构免费；任何营利使用（含个人商业使用）需商业许可，且禁止再许可（relicensing is prohibited）；
+  本项目按非商业项目维护、不提供商业授权；该许可允许个人与非营利按许可条件分发源码或二进制。
+  不要在未取得商业许可的情况下把它用于营利分发。
 - 不要删除或改写上游声明，也不要在未确认许可的情况下引入或升级第三方组件；第三方组件
   的完整清单与许可见 `THIRD-PARTY.md` 与 `LICENSES/`。
 - 本项目**不要求签署 CLA**。提交 PR 即表示你同意：你的贡献按发布版本中该文件适用的许可

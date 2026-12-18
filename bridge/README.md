@@ -3,8 +3,8 @@
 把 `soundcore Work`（D3200）的实时音频，经 macOS App 解码后，送进名为 **`soundcore Work`**
 的虚拟麦克风，作为 Typeless 等应用的输入。
 
-这是第三方、非官方项目，与 Anker Innovations、soundcore、飞书 / Lark 无关联。
-项目总览见 **[../README.md](../README.md)**，安装见 **[../INSTALL.md](../INSTALL.md)**。
+本项目是第三方、非官方项目，与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系。
+项目总览见 **[../README.md](../README.md)**，安装见 **[../INSTALL.md](../INSTALL.md)**，从源码构建见 **[../docs/install-from-source.md](../docs/install-from-source.md)**，架构与术语见 **[../docs/architecture.md](../docs/architecture.md)**，公开文档索引见 **[../docs/README.md](../docs/README.md)**。
 
 ```
 soundcore Work --BLE--> macOS App --PCM 48k/16bit/mono--> 127.0.0.1:17890
@@ -91,8 +91,9 @@ pcm2blackhole ready: soundcore Work id=… out=48000.0Hz/2ch
 
 ## 队列与延迟
 
-- 桥接按播放器的真实播放位置计算积压：`已调度帧数 − 已播放帧数`（`playerTime.sampleTime`）。
-  目标 **120 ms**；连续超过 **320 ms** 才丢弃陈旧积压并跳到实时边缘，正常 BLE 抖动不会触发。
+- 桥接按播放器的真实播放位置计算积压：`已调度帧数 − 已播放帧数`（`scheduledTotal − renderedTotal`，
+  后者由 `playerTime.sampleTime` 增量折入）。目标 **120 ms**；1 Hz 评估，连续 2 次超过 **320 ms**
+  才丢弃陈旧积压并跳到实时边缘，正常 BLE 抖动不会触发。
 - 不要为了“更低延迟”把队列压到几十毫秒：BLE 数据是突发的，偶尔成批到达，欠载会断音。
 - 端到端还有约 **1–1.5 s** 固定延迟，来自设备固件 / 蓝牙流水线（本地录音文件与实时流都
   落后设备时钟）。这部分在 Mac 之外，桥接无法消除。
@@ -159,7 +160,7 @@ App 默认传入该参数（配置键 `monitorSleepWhenIdle` 默认开启），�
 `[Bridge] monitor idle self-check: no tap callback`（监听器注册失败时为
 `[Bridge] idle self-check listener failed: <OSStatus>`）。除 `monitor sleeping` 与
 `monitor listening on` 外，上述新行都是诊断行，不影响 App 的健康判定；App 在
-`monitor sleeping` 后把桥接显示为「正常（空闲）」（见 [../README.md](../README.md) 的术语）。
+`monitor sleeping` 后把桥接显示为「正常（空闲）」（见 [docs/architecture.md 的「术语」](../docs/architecture.md#术语)）。
 该模式的唤醒时序与真实蓝牙突发送达仍需真机验收；App 默认开启该设置，可在设置 → 诊断关闭。
 
 ## 自测（不接录音豆）
@@ -212,7 +213,7 @@ ffmpeg -i /tmp/scw.wav -af volumedetect -f null -
 | `[PcmTap] bind failed` / 端口被占用 | `lsof -nP -iTCP:17890`，结束占用进程 |
 | 端口在监听但没数据 | 确认设备正在录音、App 内实时流已建立 |
 | Typeless 收不到声音 | 确认 Typeless 输入是 `soundcore Work`（虚拟麦克风）；确认桥接进程还活着 |
-| `device not found: soundcore Work` | 驱动没装好、CoreAudio 没重载，或安装/改名后没有重启 App；仍不行重装 `dist/D3200Mic-Driver.pkg`。如果系统里有历史遗留驱动，按 INSTALL 的「升级与迁移」核对 bundle 文件名与 ID，不要按显示名判断 |
+| `device not found: soundcore Work` | 驱动没装好、CoreAudio 没重载，或安装/改名后没有重启 App；仍不行重装对应 Release 的 `D3200Mic-Driver.pkg` 或本机构建产物。如果系统里有历史遗留驱动，按 [docs/migrate-from-preview.md](../docs/migrate-from-preview.md) 核对 bundle 文件名与 bundle ID，不要按显示名判断 |
 | 连接录音豆失败 | 关闭手机蓝牙/飞书；必要时解绑后重试 |
 
 不要手动跑 `./start-bridge.sh`：它是早期基于 `nc` 的方案，会和 App 内置桥接抢 17890 和
@@ -228,7 +229,8 @@ ffmpeg -i /tmp/scw.wav -af volumedetect -f null -
 源码与完整许可见 [../blackhole-src/](../blackhole-src/) 与
 [../blackhole-src/LICENSE](../blackhole-src/LICENSE)。`blackhole-src/` 中可构建驱动的
 代码与构建文件按 GPL-3.0-only 授权；该目录的上游文档、BlackHole 品牌素材与 Apple
-截图不在该授权范围内。
+截图不在该授权范围内，权利归各自权利人；`blackhole-src/README.md` 是本项目重写的驱动
+说明，按 MIT 授权，不属于“上游文档与品牌素材不重新许可”之列。
 
 只构建、不安装（以下命令在 `bridge/` 目录执行）：
 

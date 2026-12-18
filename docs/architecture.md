@@ -1,0 +1,266 @@
+# 架构与关键实现
+
+[English](architecture.en.md) · [文档索引](README.md) · [项目总览](../README.md) · [安装说明](../INSTALL.md)
+
+本文面向开发者与维护者，说明 D3200 Bridge 的组件边界、音频链路、关键状态机与发布约束。事实以仓库源码与脚本为准；文中用符号名与文件名定位，不写会漂移的行号。本项目是第三方、非官方项目，与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系。
+
+## 组件与数据流
+
+一句话总览：录音豆通过 BLE 把实时 Opus 流交给 App，App 解码为 48 kHz / 16-bit / 单声道 PCM 并在本机回环 TCP 广播，内置 Swift 桥接把 PCM 写入名为 `soundcore Work` 的虚拟麦克风，Typeless 等应用把它当普通输入设备使用。
+
+```text
+录音豆 soundcore Work（蓝牙设备，BLE 广播名）
+  │ BLE，实时 Opus 160 B / 20 ms
+  ▼
+D3200 Bridge（macOS App，Flutter）
+  │ 实时 Opus 解码 → PCM 48 kHz / 16-bit / 单声道
+  ▼
+127.0.0.1:17890（PcmTap 广播，仅本机回环 TCP，无鉴权）
+  ▼
+pcm2blackhole（App 内置 Swift 桥接，随 App 启动；队列闭环 / 声场 DSP / readback watchdog）
+  ▼
+soundcore Work（虚拟麦克风，D3200Mic.driver，改名的 BlackHole 0.7.1）
+  ▼
+Typeless 等输入应用
+```
+
+- **D3200 Bridge（App，`soundcore-manager/`）**：Flutter macOS 应用，负责 BLE 扫描/连接/绑定、录音控制（`0x18/0x82`：`01` 开始、`02` 暂停、`00` 结束）、实时 Opus 解码与 PcmTap 广播、本地录音库、Wi-Fi 批量导出、可选 ASR 客户端、菜单栏、设置与应用内提醒；目录说明见 [soundcore-manager/README.md](../soundcore-manager/README.md)。
+- **PcmTap（`lib/audio/pcm_tap.dart`）**：只绑定 IPv4 回环 `127.0.0.1:17890`；App 启动即监听（与是否连接设备无关），只有设备处于录音状态时才广播 PCM。它是多客户端广播：内置桥接与启用的 ASR 客户端各自建立独立回环 TCP 连接读取自己的副本；连续 10 次 1 Hz 采样都高于 128 KiB 发送高水位且完全不消费的慢客户端会被断开（`SO_NWRITE` 读取失败时 fail-open）。
+- **pcm2blackhole（`bridge/`）**：App 内置在 `Contents/Resources/pcm2blackhole` 的 universal Swift helper，由 App 启动并监督（退出按退避重试）。支持 `--tcp host:port` 或 stdin 输入；输出设备只在 HAL 插件 `io.github.lionelsy.d3200mic.driver` 的设备列表内按名称查找，默认 `soundcore Work`，插件未装或无该设备时打印 `device not found` 并以 1 退出，不回退到插件外同名设备；命令行与 soak 说明见 [bridge/README.md](../bridge/README.md)。
+- **D3200Mic.driver（`blackhole-src/`）**：基于 BlackHole 0.7.1 修改并改名编译的 macOS HAL 虚拟声卡，universal，ad-hoc 签名，安装到 `/Library/Audio/Plug-Ins/HAL/`；在系统「声音 → 输入」与 Typeless 麦克风列表中显示为 `soundcore Work`。它同时包含 GPL-3.0-only 的可构建代码与构建文件（见「许可边界」）；驱动说明见 [blackhole-src/README.md](../blackhole-src/README.md)，输入/输出控制解耦见 [audio-input-independence.md](audio-input-independence.md)。
+- **可选 ASR 客户端**：App 作为独立 TCP 客户端读取 PcmTap 的 48 kHz PCM 副本并转发到用户自行配置的 OpenAI 兼容服务；ASR 服务实现、模型与运行时不在本仓库，移除它不影响麦克风链路。
+- **不使用的方案**：绝不引入聚合设备（Aggregate Device）；把只含虚拟声卡的聚合设备设为默认输入会让环回静音。蓝牙设备与虚拟麦克风同名但不是同一个对象，排查时按上下文区分。
+- **运行与构建前提**：运行需 macOS 12 及以上、Apple Silicon 与 Intel（App、驱动、桥接均 universal），用 pkg 安装不需要开发环境但需要管理员密码；构建机需 macOS 13.5+、Xcode 15+、Flutter 3.50.0 stable（`pubspec.lock` 下界为 Dart ≥3.13 / Flutter ≥3.47，Flutter 3.47–3.49 未验证）与 CocoaPods（`flutter build macos` 会触发 `pod install`）。
+- **版本锁步**：App（AOT 中的 parent-pid 绑定）、helper（`--parent-pid`）、Release entitlements、顶层驱动包与一键包里的驱动二进制必须来自同一次构建；`packaging/build-installer.sh --build-app` 负责重编 App、编译 universal helper、嵌入并重签，末尾运行 `verify-r4.sh --require-deployable`，而单独 `flutter build` 不会重嵌 helper。打包脚本细节见 [packaging/README.md](../packaging/README.md)。
+
+## 产品身份与命名
+
+| 项 | 值 |
+|---|---|
+| App 显示名 | `D3200 Bridge` |
+| App bundle ID | `io.github.lionelsy.d3200bridge` |
+| 一键安装包 / 独立驱动包 | `D3200Bridge-Installer.pkg` / `D3200Mic-Driver.pkg` |
+| 驱动 bundle / bundle ID | `D3200Mic.driver` / `io.github.lionelsy.d3200mic.driver` |
+| 驱动可执行文件 / 图标 | `D3200Mic` / `D3200Mic.icns` |
+| 驱动 `CFBundleName` | `D3200 Mic`（内部值，不是虚拟麦克风的显示名） |
+| 虚拟麦克风显示名 | `soundcore Work`（`D3200Mic.driver` 提供的 HAL 设备） |
+| 蓝牙设备名 | `soundcore Work`（录音豆自己广播的 BLE 名称） |
+| 版本 / tag | `1.2.1+13` / `v1.2.1`；首个公开版本 `1.1.5` 为仅源码发布 |
+| 版权 | `Copyright (c) 2026 Lionelsy` |
+
+- **两个同名不同对象**：蓝牙设备是录音豆硬件，虚拟麦克风是本机 `D3200Mic.driver` 提供的 HAL 音频设备；两者都叫 `soundcore Work`，不得改动任一显示名，App 连不上录音豆与虚拟麦克风是否存在无关。
+- **历史遗留驱动**：只按 bundle 文件名 + `CFBundleIdentifier` 两对判定，绝不按显示名、`CFBundleName` 或 UID 判断（当前驱动与最早一代同名，UID 也由名字派生而相同）；旧 bundle 不随公开树发布，历史清单与迁移步骤见 [migrate-from-preview.md](migrate-from-preview.md)。
+- **内部标识**：目录名 `AnkerRecorder` 与 Dart 包名 `anker_recorder` 是历史内部标识，为数据兼容保留，不属于产品身份；显示名、bundle ID、驱动身份与安装包文件名不得改回旧名。
+- **选择依据**：桥接输出设备选择、默认输入探测与健康状态判定都以 HAL 插件 bundle ID 为准，不按显示名匹配；驱动 bundle 的 `CFBundleName` 是内部值 `D3200 Mic`。
+
+## 音频格式与边界
+
+全链路约束固定为 48 kHz / 16-bit / 单声道，但格式在不同边界并不相同，不能把 PCM16 单声道套到 HAL 内部 ring：
+
+| 边界 | 格式 |
+|---|---|
+| App → PcmTap → bridge | 48 kHz / PCM16 LE / 单声道，固定；TCP `127.0.0.1:17890` |
+| 设备实时流 | 48 kHz 单声道 Opus，160 B / 20 ms（约 64 kbps） |
+| bridge → 输出设备 | 播放器输入为 48 kHz PCM16 单声道；`AVAudioEngine` 混音器按输出设备原生格式输出（日志 `out=48000.0Hz/2ch`） |
+| HAL 驱动内部 | `Float32`、2 声道 ring（`kNumber_Of_Channels=2`、`kBits_Per_Channel=32`） |
+
+- **实时流解码**：设备只按 160 B / 20 ms 的 Opus 帧推送实时流（约 64 kbps，48 kHz 单声道）；`OpusPcmDecoder` 输出 48 kHz PCM16 LE 单声道。没有 file key 时必须直接丢弃切片，绝不把 160-B 密文当 Opus 解码；暂停/恢复按 fileId 持久化并校验 file key，文件头 fileId 不一致的切片丢弃。
+- **桥接输入与输出**：helper 播放器输入固定 `AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48000, channels: 1, interleaved: true)`；`engine.outputNode.outputFormat(forBus: 0)` 是输出设备原生格式，主混音器负责重采样/上混，正常日志形如 `pcm2blackhole ready: soundcore Work id=… out=48000.0Hz/2ch`。
+- **驱动内部**：`kNumber_Of_Channels=2`、`kBits_Per_Channel=32`（Float32 双声道 ring），默认采样率 48000，公开采样率列表不含 8000/16000；输出 scope 上 `CanBeDefaultDevice` 与 `CanBeDefaultSystemDevice` 返回 0（能作默认输入，不可作默认输出或系统声音输出）。
+- **输入/输出控制解耦**：驱动读输入路径不再读取输出 mute/volume 共享全局量，系统输出静音或音量为 0 不会让虚拟麦克风输入消失；根因、修复范围与部署机验证状态见 [audio-input-independence.md](audio-input-independence.md)。
+- **回环边界**：`127.0.0.1:17890` 仅绑定 IPv4 回环、无鉴权；App 每次启动都会 bind，但设备不录音时连接收不到 PCM，设备录音期间同机任意进程都可连上读取。威胁模型假设单用户 Mac，详见 [SECURITY.md](../SECURITY.md)。
+- **PcmTap 连接管理**：accept 后立即 `socket.listen` 回收空闲或半关闭对端的 EOF，避免 CLOSE_WAIT 客户端残留；广播直接 `socket.add()`，不每帧 `flush()`（会触发 `StreamSink is bound to a stream` 并丢客户端）；`dispose` 先做 250 ms 优雅关闭再强制销毁。测试不得指向真实 17890，使用系统分配端口（`port 0`）。
+
+## 桥接队列与自愈
+
+桥接的核心不是“把声卡写满”，而是把播放器队列稳定控制在实时边缘；时间参数与决策都在 `bridge/main.swift`，`--self-test` 可在无音频设备的机器上运行纯决策自测。
+
+- **闭环积压**：真实积压按 `RenderQueueAccounting` 计算为 `scheduledTotal − renderedTotal`，`renderedTotal` 由 `playerTime.sampleTime` 增量折入；只承认已调度帧的渲染，播放器空转造成的时间线前进是未调度的静音，不能透支为后续缓冲额度。目标积压 120 ms，`queue=` 日志约每 5 s 一条（完全静音超过 10 s 后不再打印 `queue=0ms`）。
+- **积压丢弃**：1 Hz 评估；`queueMs > 320` 连续 2 次才判定陈旧积压，执行 `player.stop()` + `player.play()` + `resetQueueAccounting()` + `resampler.reset()`，日志为 `queue <n>ms -> drop stale backlog (generation <n>)`。`player.stop()` 会把 `playerTime.sampleTime` 归零，因此重置已调度/已渲染/最后采样位置与 buffer 代次必须同时发生，否则会反复误判积压。
+- **丢弃校验与升级**：每次 drop 后 2 s 校验；队列仍 > 256 ms 或旧代 buffer 仍未完成，或 30 s 内再次 drop，直接重启引擎；连续 60 s 低于 200 ms 清空 drop 历史；重启成功也清空历史。重启日志保留前缀 `engine restart succeeded (elapsed=<n>ms)` / `engine restart failed (...)`。
+- **重启退避与恢复**：`RestartPolicy` 的重试间隔为 0.5 / 1 / 2 / 2 / 2 s，连续 5 次失败写 `engine restart failed 5 times; exiting` 并退出（由 App 按自身退避重新拉起 helper）；已有重启在途或处于失败退避时 `requestRestart` 返回 false，不重复发起；配置变化若发生在重启在途期间，只记录一次 `restartAgain` 并在成功后补一次重启。重启成功会重置失败计数、重新 `player.play()`、清零队列计数、重置 `DriftResampler` 与 DSP 历史（清 2 ms 前瞻/滤波/AGC，避免停摆前音频重放），并补建与设备 ID 不一致的监控绑定。
+- **渲染 watchdog**：引擎未运行、无 `lastRenderTime`，或 `playerTime.sampleTime` 连续 2 次检查（约 4 s）不前进，均触发引擎重启；重启时若原设备 ID 启动失败，会按 HAL 插件 bundle ID 重新解析设备后重试。
+- **漂移吸收（`DriftResampler`）**：对 PCM16 单声道做流式线性插值重采样；比例误差 `clamp(queueMs − 120, ±250 ms) × 1.5e-5`，所以桥接实际请求的最大步进偏差约 ±0.375%，重采样器自身把 `step` 夹在 0.98–1.02（±2%）；`DriftResampler.swift` 文件头“±0.2%”是旧注释，实际 clamp 以代码为准。代码注释记录的设备与 Mac 时钟差约 63 ppm（1.000063），长期漂移靠微调吸收，不靠加大缓冲。
+- **端到端延迟**：设备→App 还有约 1–1.5 s 固有延迟，来自设备固件/BLE 流水线（镜像 `.opus` 与 PcmTap 同步，落后设备时钟），桥接无法消除；队列留 60–200 ms 属正常 BLE 突发缓冲，不要压到几十毫秒，否则会欠载断音。
+- **回读检测**：桥接另建一个 `AVAudioEngine` 输入 tap 读回同一虚拟声卡；`probeThreshold` 约 −40 dBFS，连续响亮输出窗口 0.7 s、宽限 1.5 s，若响亮音频在送但读到静音，日志 `watchdog: output silent at device -> restart` 并重启引擎；tap 超过 2 s 无回调记为 `monitor tap stale`；连续 2 次 no-hear 会 `rebindMonitor()` 重建监控引擎。
+- **watchdog 权限依赖**：App 沙箱缺 `com.apple.security.device.audio-input` 或 `NSMicrophoneUsageDescription` 时 monitor tap 会静音，watchdog 每 2 s 误判并重启（现象是 Typeless 每 2–4 s 顿一下），因此 readback 监控引擎与权限都不可删除或弱化。
+
+## 日志与健康信号
+
+App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library/Containers/io.github.lionelsy.d3200bridge/Data/Library/Logs/soundcore-bridge.log`；写入前文件已超过 1 MB 时先原子改名为同目录 `soundcore-bridge.log.1`，再继续追加，排查时两份都要保留。设置页「复制最近 50 行」读取当前日志尾部。
+
+| 轴 | up 证据 | 含义 |
+|---|---|---|
+| engine | `pcm2blackhole ready:` | 输出引擎已绑定设备并启动 |
+| TCP | `[Bridge] connected to` | helper 已连上 `127.0.0.1:17890` |
+| readback | `[Bridge] monitor listening on` | 第二路输入 tap 已送达；休眠时由 `monitor sleeping` 置 idle |
+
+- **端到端就绪**：`BridgeHealth.endToEndReady` 要求 `state == ready` 且 engine、TCP 都 up，readback 为 up 或 idle；只有三轴全 up 才显示「正常」，回读有意休眠显示「正常（空闲）」，就绪但回读降级显示「正常（受限）」，未知轴按 fail-closed 处理，单条 `ready` 行不等于正常。
+- **异常与降级信号**：`device not found`、`engine start failed`、`engine restart failed`、`helper exited`、`could not connect to` 等进入异常/未就绪；`monitor start failed` 是「回读降级、输出仍就绪」的 degraded ready；`engine restart succeeded` 恢复引擎轴，并恢复由 output-silent / tap-stale watchdog 引发的回读降级；`monitor listening on` 清除非权限类回读降级（权限降级保持 sticky）。
+- **进程边界**：App 每次拉起 helper 前写 `[Bridge] profile=<id>`，解析到该行即回到「启动中」并清空旧进程的三轴证据；helper 自己的初始行是 `[Bridge] audio profile=<mode>`（无 `(live)`），热切换行为 `[Bridge] audio profile=<mode> (live)`，后者不改变健康状态；旧进程失败后重现无 `(live)` 的初始行代表新进程启动并清除旧失败。
+- **失败原因保留**：驱动未找到、`setDeviceID`/引擎启动失败、TCP 连接失败等具体原因会跨随后通用的 `helper exited` 保留为 `reason`/`nextStep`，只追加「正在重试」；麦克风权限导致的回读降级在同一 helper 进程内保持 sticky，只有下一次进程边界才重新询问 TCC。
+- **父进程 watchdog**：App 通过 `--parent-pid` 传自身 PID；helper 每 2 s 调 `kill(pid, 0)`，`ESRCH` 时写 `[Bridge] parent <pid> gone; exiting` 并立即退出，避免遗留 helper 占用虚拟设备；`EPERM` 按存活处理并提示「watchdog may be inert under sandbox」。
+- **诊断行不改健康**：`monitor pre-roll …`、`monitor wake …`、`monitor idle self-check …`、`queue …`、`no-hear` 等属于诊断输出；只有上述确定标记与三轴证据行驱动 UI 状态。设置页、首页工作台提示与菜单栏错误行在失败或需要解释时共用同一 `reason`/`nextStep`。
+- **日志内容边界**：日志只写状态行（profile、设备名/ID、采样率、队列毫秒、重启原因、TCP 端点、parent PID），不写 PCM 内容，但仍可能含设备标识与本机路径；提交日志或诊断包前按 [SECURITY.md](../SECURITY.md) 脱敏，诊断包导出本身也会对日志尾部做自动脱敏。
+
+## 回读监听与空闲休眠
+
+- **默认与开关**：独立运行 helper 不传 `--monitor-idle-sleep` 时回读监听常开、行为与新增日志都不变；App 的配置键 `monitorSleepWhenIdle` 默认 `true`，设置 → 诊断 →「空闲时暂停回读监听」可切换。
+- **启动参数**：App 每次启动 helper 前读一次该设置；为 true 时在固定 8 个参数后追加第 9 个无值参数 `--monitor-idle-sleep`，只有从可读设置文件读到显式 false 才回到 8 个参数（关闭休眠、回读监听常开）；设置文件损坏、不可读或不是普通文件时按默认值 true 处理（仍追加该参数，原文件不改写），只有设置加载器本身抛异常时才不追加该参数、回读监听常开。
+- **进入休眠**：即使启用，也必须同时满足：本进程已证明回读过、输入源仍存活（TCP 已连或 stdin 未关）、距最后 PCM 块 ≥ 20 s、播放队列已排空、输出引擎在运行、无重启在途；满足后写一行 `[Bridge] monitor sleeping`，停止并释放 `AVAudioEngine` 实例及配置观察者，让系统撤销本进程的麦克风占用（菜单栏橙色指示灯可熄灭）。App 仅在已证明三轴就绪后接受该行并把回读轴置 idle，显示「正常（空闲）」。
+- **唤醒与预卷**：任何 PCM 块到达或 1 Hz 兜底发现仍有排队帧都会唤醒 monitor；唤醒时新 tap 首次送达前，开头音频暂存在预卷门中，上限 300 ms 或 28,800 B（先到者决定放行时机）；放行时只交付最近 200 ms（19,200 B）音频，更早缓存丢弃并写诊断行 `[Bridge] monitor pre-roll dropped <ms>ms`。唤醒成功沿用既有就绪行 `[Bridge] monitor listening on`，回读轴恢复 up。
+- **失败熔断**：唤醒失败写 `[Bridge] monitor wake failed; sleep disabled for this helper`，超过 2 s 仍未完成写 `[Bridge] monitor wake timed out; sleep disabled for this helper`；此后该 helper 进程余下时间禁用休眠（回到常开），由既有重试路径恢复。
+- **空闲自检**：休眠期间遇到音频设备或默认输入/输出变化时，会做一次 1 s 有界自检（5 s 限流），输出 `monitor idle self-check: readback ok` 或 `monitor idle self-check: no tap callback` 等诊断行；tap 未送达时交由常开路径恢复，避免把一个未证明的回读误报为健康。
+- **生效时机**：该配置不热改正在运行的 helper，只在**下一次 helper 启动**时生效；旧版 helper 不认识 `--monitor-idle-sleep` 会直接退出，启用前必须用 `packaging/build-installer.sh --build-app` 重编并重嵌 helper（单独 `flutter build` 不会重嵌 helper）。
+
+## 声场处理
+
+| 模式 id | App 显示名 | 用途与参数概要 |
+|---|---|---|
+| `far` | 远端 | 桌面/房间另一端；高通 90 Hz、presence shelf 2500 Hz +1.5 dB、目标 RMS −20 dBFS、增益范围 −20…+26 dB、噪声门 −58 dB / 1.5:1 |
+| `shirt` | 衣领 | 默认档（领口/胸前）；高通 130 Hz、目标 RMS −20 dBFS、增益范围 −20…+16 dB、噪声门 −62 dB / 1.25:1 |
+| `close` | 贴嘴 | 离嘴 10 cm 内；高通 170 Hz、目标 RMS −20 dBFS、增益范围 −30…+2 dB、不启用 expander（比例 1）、限幅防爆音 |
+| `off` | 原声 | 全旁路软件声场处理，直接输出设备原始解码音频 |
+
+- **默认与参数来源**：App 默认声场为 `shirt`；独立运行 Swift 桥接且未给 `--profile` 时默认 `off`，非法值也回退 `off`。若同时给 `--profile` 与可读的 `--profile-file`，启动初值以文件内容为准。
+- **DSP 链**：前三档按「高通 →（仅 `far` 有非零增益的）presence shelf 2500 Hz +1.5 dB → 慢 AGC（目标 −20 dBFS，30 ms 首音斜坡）→ 软 expander / 噪声门 → 2 ms 前瞻限幅（−3 dBFS）」处理；AGC 与 expander 每 4 个样本计算一次线性增益并在块内插值，2 ms 前瞻限幅与 30 ms 斜坡逐样本运行。`off` 完全旁路 DSP，并保留奇数字节跨块拼接对齐；跨越 `off` 边界的切换会重置滤波与前瞻状态，其它档位切换用 30 ms 斜坡避免可闻跳变。
+- **处理位置与输出影响**：DSP 必须在 `schedule()` 之前执行，watchdog 判定「有响亮输出」（`outgoingLoud`）也基于处理后的 PCM；声场只影响虚拟麦克风输出，不改变设备内原始录音，设备协议也没有硬件声场命令。
+- **热切换**：`--profile` 只是启动初值，不是热切换参数；App 通过原子写 `audio_profile.json`（临时文件 + 同目录 rename）并只经 `--profile-file` 所在目录的文件事件热切换（写/改名/删除事件，约 50 ms 合并，≤15 s 兜底轮询；目录不存在时每 2 s 重试安装监听并重读）。写入方必须用同目录临时文件 + rename 原子替换；文件缺失或不可读时保持上一次已应用档位，成功切换写 `[Bridge] audio profile=<mode> (live)`，不重启桥接。
+
+## 配置键与默认值
+
+设置保存在 App 容器的 `Documents/AnkerRecorder/app_settings.json`（沙箱内即 `~/Library/Containers/io.github.lionelsy.d3200bridge/Data/Documents/AnkerRecorder/app_settings.json`）。`autoRealtime`、`audioProfile` 与 `autoDeleteDeviceRecordings` 三个键总是写入，其余键只写非默认值（`autoDeleteNoticeSeen` 仅在为 true 时写、`pendingDeviceDeletes` 仅在非空时写），缺省键按默认值读取；读取/解析失败或路径不是普通文件时**不改写原文件**，尽量复制为 `app_settings.json.corrupt.bak`，并返回 fail-closed 基线；含未知旧键（含旧明文 API Key）时先复制为 `.legacy.bak` 再原子重写为允许键。单键更新经串行队列执行 `load → mutate → 原子写`；严格模式下写入失败由 UI 回滚开关并提示「保存失败：无法写入设置」。
+
+| 界面路径 | 配置键 | 默认 | 生效时机与行为 |
+|---|---|---|---|
+| 设置 → 提醒 →「启用提醒」 | `systemNotificationsEnabled` | 开 | 每条提醒触发时读取；关闭时分类与提示音子开关置灰并保留各自值 |
+| 设置 → 提醒 → 五类分类 | `notifyRecordingDisconnected`、`notifyLowBattery`、`notifyBridgeUnhealthy`、`notifyTranscriptionDone`、`notifyInputGuardPaused` | 均为开 | 每条提醒触发时读取；只抑制对应类别，投递失败不伪造成功 |
+| 设置 → 提醒 →「提示音」 | `alertSoundEnabled` | 开 | 下一条提醒生效；两次提示音至少间隔 2 s |
+| 设置 → 录音保留 →「同时保留 WAV 副本」 | `autoGenerateWav` | 关 | 只对之后完成的录音生效，不回填历史；详情页显式「导出为 WAV」不受此开关限制 |
+| 设置 → 音频链路 →「防止蓝牙耳机抢走麦克风」 | `autoRestoreDefaultInput` | 关 | 启动载入并立即推给原生；只在前一稳定默认输入是 `soundcore Work` 且有系统设备变化时尝试自动切回；10 s 内第 4 次切回会暂停守卫 60 s 并发应用内提醒「默认输入守护已暂停」 |
+| 设置 → 诊断 →「空闲时暂停回读监听」 | `monitorSleepWhenIdle` | 开 | 下一次 helper 启动时生效（需已重编/重嵌 helper）；为 true 追加 `--monitor-idle-sleep`；设置文件损坏/不可读时按默认 true 处理，仅设置加载器抛异常时回退常开 |
+| 设置 → 传输 →「导出时自动连接设备热点」 | `autoJoinSoftAp` | 关 | 下次开始或继续 Wi-Fi 导出时读取；仅系统支持自动加入时显示；结束后恢复原网络，失败回退手动连接 |
+| 设置 → 传输 →「自动传输」 | `autoRealtime` | 开 | 控制自动下载/补齐设备端已完成但未导出的历史录音（关闭时仍会为待删除校验拉取确切的 finalize 尾文件）；当前录音始终实时流式传输，不受此开关控制；它不是实时转写开关 |
+| 设置 → 实时转写（独立文件 `asr_settings.json`） | `enabled` | 关 | 只是可选 ASR 客户端开关；服务未配置/不可达时 fail-closed 关闭，不影响麦克风链路 |
+| 设置 → 录音保留 →「用完删除设备录音」 | `autoDeleteDeviceRecordings` | 开 | 启动时从设置文件载入到内存；界面切换即时生效并取消已排队但未发送的删除；每次删除候选判定使用当前内存开关值（运行中外部修改设置文件不会被热读取，需重启 App 重新载入）；设置文件损坏/不可读/非普通文件时启动加载走 fail-closed（本项为关）；合法 JSON 中该键存在但不是 `true` 也视为关 |
+| 一次性提示标记（无独立设置项） | `autoDeleteNoticeSeen` | 关 | 只有真实 JSON `true` 才视为已读；缺省或损坏值保持提示可显示，与删除开关相反方向 fail-closed |
+| 三栏工作台 8 pt 把手 | `listPaneWidth` | 未设置（默认 320） | 启动时异步恢复，非法值忽略并夹紧到 300–440；拖动松手（仅宽度变化）或键盘/语义步进按单键写入；窄窗夹紧（900 pt 窗最大 348、1120 pt 窗最大 432）不覆盖偏好 |
+| 设置 → 启动与窗口 →「静默启动」/「关闭窗口时隐藏到菜单栏」 | `silentStart` / `hideOnClose` | 关 / 开 | 静默启动在下次启动生效；关窗行为由原生窗口按缓存偏好执行，写入失败回滚内存值 |
+| 设置 → 录音声场 | `audioProfile` | `shirt` | 启动时作为 `--profile` 初值并写 profile 文件；之后切换经 profile 文件热切换 |
+
+- **不跨进程的待删队列**：`pendingDeviceDeletes` 启动时清空内存候选并写回，旧进程遗留待删队列绝不恢复；关闭「用完删除设备录音」会同时取消已排队但未发送的删除与只读状态展示。
+- **损坏设置的 fail-closed**：`_failClosed` 只把 `autoDeleteDeviceRecordings` 与 `autoDeleteNoticeSeen` 置 false，其它项取默认；`update()` 遇到损坏文件也先备份 `.corrupt.bak` 再从 fail-closed 基线起步，不会因一次偏好保存重新启用删除。
+- **声场文件位置**：`audio_profile.json` 位于容器内 `Library/Application Support/AnkerRecorder/`（沙箱内 `~/Library/Containers/io.github.lionelsy.d3200bridge/Data/Library/Application Support/AnkerRecorder/audio_profile.json`），由 App 每次切换声场时原子写入。
+
+## 本地库、Wi-Fi 与转写
+
+### 录音控制与自动删除
+
+- **控制帧与 finalize**：录音控制走 `0x18/0x82`：`01` 开始、`02` 暂停、`00` 结束。`00` 会让设备 finalize 当前文件并上报 status 0（带时长）；自动删除只认随后的 `1A0A` `done`，status 0 本身不入队。实时切片按 160 B 帧解密写入 `<fileId>.opus`；暂停/恢复窗口只在同一 take token 且 policy 允许 resume 时保留哈希窗口与序号，换文件必须清空。
+- **同一 fileId 不追加旧导出**：take 身份由 `take_identity.dart` 决策并由容器内 `Library/Application Support/AnkerRecorder/take_identity.json`（原子写 + `.bak`，损坏 fail-closed）持久化；fresh 时把同 id 旧 `.opus`/`.wav` 与 file key 移入 `exports/.quarantine`，canonical `<fileId>.opus` 从 0 写，旧字节不得删除。App 显式 pause/resume 可 append；device/background take 只有 `liveObserved=true` 且同 fileId + duration 连续才可长暂停 append，首次 live 前暂停一律 fail-closed fresh。
+- **自动删除判据**：设置 → 录音保留 →「用完删除设备录音」（默认开）只针对 App 实时麦克风会话：必须先探测确认设备空闲并由 App 自己 start、自己 stop、无暂停、无断连/中断、take token 与 exact path 绑定且设备清单同一连接代次；实时 final 为 `done`、本地 `.opus` 长度精确等于 `bytesReceived`、切片序号连续无缺口、未 resume、无完整性疑点（`integritySuspect`/`identityUnproven`/`fileIdWasPreExisting` 均落选），且设备 manifest `payloadBytes` 精确相等。设备按键开始/停止、暂停、断连、探测超时的 take 一律保留，非 App take 没有删除所有权。
+- **fail-closed 与 pre-start drain**：设备忙、实时流仍活跃或 manifest 未到时候选 hold 重试；不满足硬条件则 drop 并保留设备文件。设备 finalize 可能带实时流未覆盖的短尾（manifest > opusLength），需一次 offline pull 补齐后重新验证，绝不跳过本地完整性。pre-start drain 默认 1500 ms 软预算、只在 probe 明确空闲时运行并复用同一 policy；`0x18/82 01` 成功后旧候选按 `supersededByNewTake` 退役。`DeviceDeleteStatus` 是只读决策快照，`null` 只是「无决策」，不能当「已确认」或删除输入。
+
+### 本地库与导出
+
+- **导出目录与格式**：本地导出目录是 `<Documents>/AnkerRecorder/exports`（沙箱内 `~/Library/Containers/io.github.lionelsy.d3200bridge/Data/Documents/AnkerRecorder/exports`）；默认只保留 `.opus`（设备原始 160 B Opus 帧串）。`autoGenerateWav` 默认关闭，开启后只为之后完成的录音额外生成 48 kHz WAV，不回填历史；播放与分享按需把 `.opus` 封装成 `.ogg` sidecar，详情页「导出为 WAV」显式转换不受开关限制；`.opus.bin` 是设备密文，拒绝播放或封装；可疑的实时导出会改名 `.opus.incomplete`，不让可疑 take 留在完整 `.opus` 名下。
+- **WAV 清理**：历史 WAV 副本通过「清理 WAV 副本」删除；清理只把有对应 `.opus` 且首尾指纹匹配的 WAV 作为候选，缺少可靠对应副本或部分文件不会进入候选，标记与证明存于 `exports/.wav-cleanup/`，避免误删唯一录音。
+- **本地试音自检**：设置 → 诊断的「试音自检」录 3 s 测量窗，按 RMS/峰值阈值给出太轻、削波等判定，显示实测 RMS/峰值（dBFS）与参考推荐声场并可一键切换；电平取设备原始输入，不含声场处理，也不改变虚拟麦克风输出。
+- **诊断动作**：设置 → 诊断提供「导出诊断包…」（对日志尾部与路径自动脱敏）、「打开隔离目录」（`exports/.quarantine`）与「重新校验并删除设备副本」（仅对已保留或状态未知的录音，重新校验通过后才请求删除）。
+- **持久文件布局**：实时文件密钥与 take 记录位于容器 `Library/Application Support/AnkerRecorder/`（`realtime_file_keys.json`、`take_identity.json`），`app_settings.json`、`asr_settings.json` 与 `wifi_export_journal.json` 位于 `Documents/AnkerRecorder/`；`AnkerRecorder` 目录名为兼容保留。
+
+### Wi-Fi 导出与断点续传
+
+- **SoftAP 流程**：App 通过 BLE `1A05` 下发**本地毫秒时间戳**生成的凭证 `WiFi-{ms}` / `{ms}`（由 App 生成，不是设备派生），设备回 `1A05` 给出 IP:port；用户加入热点后经 WebSocket `ws/wss://ip:port` 与 UDP keepalive `:32003` 传输，每文件 `1A07` 请求/头 → `1A08` 切片 → `1A0A` done，结束发 `FINISH` 与 BLE `1A02` 关闭。
+- **提交与保护**：传输先写 `.part`，长度与完整性/解密校验通过后原子 rename 为 `<fileId>.opus`；失败/取消只删本次的 `.part`，已提交文件不回滚。热点探测每 1.5 s 轮询、最长 2 min、可取消；「导出时自动连接设备热点」开启且系统支持时，结束后恢复原网络，等待关联超时后若平台迟到成功且原网络记录仍属本次尝试，会自动尝试切回原网络一次（切回失败保留记录供后续重试）。
+- **断点续传**：`Documents/AnkerRecorder/wifi_export_journal.json` 记录目标目录、按 `fileId`/`payloadBytes` 的计划与已提交字节（精确匹配才算 committed），再次导出同批文件跳过已提交项；损坏、版本不匹配或目标目录不匹配的 journal 按可再生的缓存丢弃，批次重新开始；journal 不保存热点凭证、IP 或端口。续传不是设置开关：存在未完成批次时录音库顶部显示「上次导出未完成」横幅（继续/丢弃/传输中取消）；取消靠单调 epoch 与每次 attempt 自有的 `.part` 防止旧协程覆盖已提交文件。
+
+### 可选实时转写
+
+- **纯客户端**：实时转写默认关闭（`asr_settings.json` 的 `enabled` 默认 `false`），未配置服务不影响麦克风链路。App 作为纯客户端另开一条 PcmTap `127.0.0.1:17890` 回环连接，读取自己的 PCM 副本并转成 WAV 发给用户自行配置或自建的 OpenAI 兼容服务（本地或云端）；那个 HTTP/WS 服务从不直接连接 17890；App 不安装模型、不启动本地 ASR 运行时、不下载权重，仓库不含 ASR 服务实现或部署材料。
+- **设置与转写入口**：设置页内置三条 OpenAI 兼容快速预设（OpenAI / Groq / 本地服务；地址一律不带 `/v1`，客户端自己拼接 `/v1/...`），选中后自动填地址、模型与推荐传输模式；「发送测试音频」用 1.5 秒代码合成音（440 Hz + 660 Hz，16 kHz PCM16 单声道）做一次真实上传，只证明服务接受上传并返回响应。已保存录音可在详情页「更多操作」或列表右键「转写 / 重新转写」，直接从 `.opus` 解码，不依赖 WAV；未配置服务时没有该入口。
+- **密钥存储**：API Key 默认隐藏并只以 `apiKeyRef` 引用，不写入 `asr_settings.json`；优先存 Keychain，新 service 为 `io.github.lionelsy.d3200bridge.asr`；Keychain 不可用时回退到容器内 0600 文件 `asr_api_key`（先设权限再写明文），再回退内存。旧版遗留 Keychain service 只读一次并迁移到新 service，旧条目名称与迁移顺序见 [migrate-from-preview.md](migrate-from-preview.md)，公开文档其余位置不写旧 service 名。
+
+## 菜单栏、窗口与提醒
+
+- **菜单栏模式**：App 以 `LSUIElement` 运行，无 Dock 图标；状态栏图标与 popover 在 `MainFlutterWindow.awakeFromNib` 安装（`applicationDidFinishLaunching` 在本项目构建中不触发）。为保证静默启动也能运行 Dart、PcmTap 与通道，使用显式 `FlutterEngine(name:project:)`，先装完全部原生 channel 再 `run(withEntrypoint:)`；不要改回隐式 engine。
+- **窗口行为**：关闭主窗口调用 `orderOut` 隐藏（不是退出），蓝牙、录音与桥接继续；`applicationShouldTerminateAfterLastWindowClosed=false`。`awakeFromNib` 与原生可见性推送（`soundcore/window` 的 `mainWindowVisible` 查询与 `windowVisibilityChanged`）共同支持静默启动、最小化与从菜单栏重开。
+- **popover 与旧菜单**：左键打开 300 pt 宽 NSPopover（高度 120–360 pt，内容驱动），包含状态头、录音 transport、声场四档、默认输入三态、「最近提醒」、「更多…」与「打开工作台」；右键打开固定的 17 行旧菜单（含连接/绑定/录音/声场/退出等全部命令与 8 个候选设备槽）。具体分区尺寸、token 与交互细节见 [design-technical-spec.md](ui/design-technical-spec.md) 与 [design-visual-spec.md](ui/design-visual-spec.md)，像素细节不在本文重复。
+- **快照契约**：`MenuBarSnapshot.toJson()` 冻结 25 个顶层键（另含 `devices` 的设备键约定）的名称/顺序/类型不变；`defaultInputState` 与 `recentAlerts` 是 native-local 字段，不增加快照键或通道方法。1 Hz 录音计时心跳在 `MenuBarPresenter`，复用 `status` 键让「已录 mm:ss」刷新，停止/dispose 必须取消，不新增 `updateRecordingClock`，也不把周期调到 ≤200 ms。
+- **默认输入三态**：原生 `AudioInputMonitor` 按 HAL 插件 bundle ID `io.github.lionelsy.d3200mic.driver` 定位虚拟麦克风（绝不按显示名），在专用串行 `halQueue` 读 HAL，状态三态（已设为默认 / 非默认 / 未知）fail-closed；首页工作台、菜单栏与设置页共用。「设为默认输入」只尝试一次，写后复核 `isDefault == true`，失败回退打开系统声音设置（macOS 13+ 用 `com.apple.Sound-Settings.extension`，更早回退 `com.apple.preference.sound?input`）。
+- **应用内提醒**：沙盒 + ad-hoc 签名下无法使用系统通知中心，提醒只走应用内：提示音（两次至少间隔 2 s）、状态栏未读角标、「最近提醒」列表与主窗口顶部浮层横幅。五类提醒为录音意外中断、电量低、桥接未就绪、后台转写完成、自动切回暂停；事件经只读广播流 `SystemNotifications.events` 仅在投递成功后发射。
+- **保留与展示**：原生 `NotificationService` 保留最近 20 条，popover 只展示最新 5 条；打开 popover 只清未读角标并保留列表；列表为空时不占高度。主窗口横幅同时 1 条、额外 FIFO 最多排队 8 条（超出丢最旧），5 s 自动收起并可手动关闭；标题最多 2 行、正文最多 3 行并提供完整 Tooltip。
+- **主窗口可见性**：提醒横幅以 `lifecycleVisible && native != false` 组合可见性；`mainWindowVisible` 查询返回 `{visible: bool}`，`windowVisibilityChanged` 仅在首次查询后外发并去重。原生主窗口不可见或生命周期进入不可见时清空当前与队列、取消 5 s timer 并忽略新事件，恢复后不补弹；原生可见性未知（通道不可用）时回退到生命周期判断（`inactive` 仍视为可见）。
+- **窗口 frame 记忆**：`MainFlutterWindow` 先读保存的 `NSWindow Frame soundcore.workbench.b1` 决定首次启动是否居中，再注册 `setFrameAutosaveName`，避免自动保存覆盖首次居中判断。
+- **窄信号**：播放位置只写 `RecorderController.playbackPosition`（`ValueListenable<Duration>`）由 `InlinePlayer` 局部重建；实时电平走局部 `ValueListenable`/Stream，不触发全局 `notifyListeners()`；实时状态/进度通知 150 ms leading+trailing 合并，finalize 与状态边沿立即通知，掉线/`forceDisconnect`/dispose 重置节流窗口。
+
+## 发布资产与签名
+
+- **版本与流程**：当前版本 `1.2.1+13`，发布 tag 为 `v1.2.1`；首个公开版本 `1.1.5` 为仅源码发布。二进制资产由 GitHub Actions 从冻结 tag/SHA 构建：`.github/workflows/release-build.yml` 只读（`contents: read`）、仅在 `workflow_dispatch` 且提交/tag/`source_sha` 一致时运行门禁并上传 `release-candidate` artifact；`.github/workflows/release-upload.yml` 校验构建运行、tag 与候选精确文件集/全部 SHA-256 后，只写入已存在的 Draft Release（`isDraft == true`，写入前复检），并用 `RELEASE-NOTES.md` 覆盖 Draft 正文。工作流不创建 Release、不调用 `gh release create`、不把 `isDraft` 改为 false；维护者人工复核后手动 Publish，检查与写入之间非原子，运行上传期间不要手动 Publish。步骤与测试见 [RELEASING.md](RELEASING.md)。
+- **资产集**：每个 Release 精确包含 13 个被校验文件加 `SHA256SUMS.txt` 自身，共 14 个资产：`D3200Bridge-Installer.pkg`、`D3200Mic-Driver.pkg`、`INSTALL-NOTES.txt`、`uninstall.sh`、`build-manifest.txt`、`LICENSE`、`NOTICE`、`THIRD-PARTY.md`、`LICENSES.tar.gz`、`D3200Bridge-<version>-source.tar.gz`（`v1.2.1` 为 `D3200Bridge-1.2.1-source.tar.gz`）、`SOURCE-SHA.txt`、`RELEASE-INFO.txt`、`RELEASE-NOTES.md` 与 `SHA256SUMS.txt`。
+- **校验**：`SHA256SUMS.txt` 精确覆盖除自身外的 13 个资产。必须把本 Release 的全部 14 个资产（13 个被校验文件 + `SHA256SUMS.txt` 本身）下载到同一目录后执行 `shasum -a 256 -c SHA256SUMS.txt`，全部 `OK` 才继续；任何 FAIL（含缺失文件）都不要安装。只校验部分已下载文件必须用 `shasum -a 256 -c --ignore-missing SHA256SUMS.txt`，它只证明已下载文件未损坏，不证明资产集或 Release 完整。
+- **源码归档与许可材料**：`D3200Bridge-<version>-source.tar.gz` 由冻结提交的 `git archive` 生成，只含 `D3200Bridge-<version>/` 前缀下的公开文件（无 `dist/`、私有路径或构建产物），并与 `LICENSE`、`NOTICE`、`THIRD-PARTY.md`、`LICENSES.tar.gz` 同 Release 发布；`LICENSES.tar.gz` 只含 `LICENSES/`。`SOURCE-SHA.txt` / `RELEASE-INFO.txt` 记录冻结源提交与版本/构建号，`build-manifest.txt` 记录驱动 SHA-256 与 App 标记。
+- **签名事实**：App 与驱动为 **ad-hoc 签名**，`D3200Bridge-Installer.pkg` / `D3200Mic-Driver.pkg` **未签名、未公证**，没有 Apple Developer ID、证书或 notarization 步骤，工作流不持有任何签名 secret；文档与 Release notes 不得把它描述为签名或公证过的构建。Gatekeeper 放行方式见 [INSTALL.md](../INSTALL.md)（右键打开或「仍要打开」），不要关闭 SIP 或 Gatekeeper。
+- **工作流加固**：release/CI 的 actions 固定到完整 commit SHA，`flutter pub get` 使用 `--enforce-lockfile`，artifact 上传设置 `overwrite: true`；macOS job 使用编号 runner `macos-15`（不使用已退役的旧标签或 `macos-latest`）。`release-assets.sh` 还校验 `SOURCE-SHA.txt`、`RELEASE-INFO.txt`、`build-manifest.txt`、源码归档前缀与 commit id、`LICENSES.tar.gz` 仅含 `LICENSES/`、目录无多余/缺失文件或符号链接。
+- **发布说明渲染**：`RELEASE-NOTES.md` 由 `packaging/ci/release-notes-template.md` 用固定占位符渲染，只使用既有占位符、不硬编码当前版本/tag/SHA；校验器要求正文包含未签名/未公证、`SHA256SUMS.txt`、`SOURCE-SHA.txt`、`GPL-3.0-only`、依赖非商业许可提示、源码归档名等必备披露且无未替换占位符。
+- **卸载脚本**：Release 随附的 `uninstall.sh` 与仓库 `packaging/uninstall.sh` 一样**强制要求 root**，未提权会直接退出；可用形式只有 `sudo bash uninstall.sh` 或 `chmod +x uninstall.sh && sudo ./uninstall.sh`（仓库内为 `sudo ./packaging/uninstall.sh`）。默认只删除当前驱动 `D3200Mic.driver`，`--legacy` 才按 bundle 文件名 + bundle ID 清理历史遗留驱动。
+- **构建与运行**：构建机 macOS 13.5+、Xcode 15+、Flutter 3.50.0 stable、CocoaPods（`flutter build macos` 触发 `pod install`）；`soundcore-manager/pubspec.lock` 的下界是 Dart ≥3.13 / Flutter ≥3.47，Flutter 3.47–3.49 未验证。运行机需 macOS 12+、Apple Silicon 与 Intel（universal），使用 pkg 安装需管理员密码但不需要开发环境。
+
+## 许可边界
+
+- **本项目自有代码与文档**：`bridge/`、`packaging/`、仓库文档，以及 `soundcore-manager/` 的本地修改与新增，采用 MIT，版权为 `Copyright (c) 2026 Lionelsy`；根 [LICENSE](../LICENSE) 是 MIT 全文加适用范围说明，[NOTICE](../NOTICE) 记录归因、图片权利与排除项；面向用户的完整披露见 [README.md](../README.md) 的许可与第三方内容一节。
+- **上游 `soundcore-manager/`**：来自 `tacshi/Soundcore` 的上游代码保持 MIT，`Copyright (c) 2026 Rocky Shi` 原样保留在 [soundcore-manager/LICENSE](../soundcore-manager/LICENSE)；本地修改另见 `soundcore-manager/LICENSE.local`，不替换上游声明。
+- **`blackhole-src/` 驱动许可**：该目录中可构建驱动的代码与构建文件——`BlackHole/` 下的 C 源码与 plist、Xcode 工程及其 workspace/scheme、`BlackHoleTests/`、`Installer/` 与 `Uninstaller/` 下的安装/卸载脚本——按 **GPL-3.0-only** 授权，带 GPLv3 §5(a) 修改声明；全文见 [blackhole-src/LICENSE](../blackhole-src/LICENSE)，修改声明见 [blackhole-src/NOTICE](../blackhole-src/NOTICE)。
+- **上游文档与品牌素材**：`blackhole-src/` 中的上游 `CHANGELOG.md`、`VERSION`、`Installer/*.html`、`Images/`、`BlackHole.icns` 等文档与品牌素材**不由本项目重新许可**，权利归各自权利人；[blackhole-src/README.md](../blackhole-src/README.md) 是本项目重写的驱动说明，不是上游 README，按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。
+- **图片与品牌素材**：App 图标、App 内产品图、驱动图标 `D3200Mic.icns`、`blackhole-src/Images/` 中的 BlackHole 素材与 Apple 系统截图不在本项目的 MIT 或 GPL-3.0-only 授予范围内，权利归各自权利人；公开树原有 26 个第三方/品牌图片文件全部保留，`docs/images/workbench-placeholder.svg` 为本项目原创示意图、按 MIT 授权，不计入这 26 个文件，也不改动 NOTICE 的 26 文件声明。
+- **GPLv3 §6 对应源码与同 Release 材料**：分发驱动二进制时，必须按 GPLv3 §6 在同一渠道提供对应源码或提供该条款允许的书面 offer；GitHub Release 流程会在同一 Release 随附固定 tag 源码归档 `D3200Bridge-<version>-source.tar.gz`、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`。驱动 bundle 内同时携带 GPL 全文 `Contents/Resources/LICENSE` 与修改声明 `Contents/Resources/NOTICE`。
+- **FlutterBluePlus 2.3.10 非商业许可**：`flutter_blue_plus` 2.3.10 使用 **FlutterBluePlus License 1.5**（自定义许可，**非 OSI**，不是开源许可）；个人、非营利与经认证的教育机构免费；任何营利使用（包括个人商业使用及营利组织内使用）都必须向权利人取得商业许可，且**禁止再许可（relicensing is prohibited）**；本项目按非商业项目维护、不提供商业授权，也不改变该许可；该许可允许个人与非营利组织按许可条件分发源码或二进制。完整条款见 [THIRD-PARTY.md](../THIRD-PARTY.md) 与 [LICENSES/](../LICENSES/)。
+- **其余第三方组件与声明**：libopus 1.4（BSD-3-Clause）、Flutter / Dart SDK（BSD-3-Clause）、Material Icons（Google，CC BY 4.0，署名与许可链接见 [NOTICE](../NOTICE)）、pointycastle（MIT，scrypt 子组件 Apache-2.0）等逐项清单与许可全文见 [THIRD-PARTY.md](../THIRD-PARTY.md) 与 [LICENSES/](../LICENSES/)；以上为事实与许可范围说明，不构成法律意见，对外分发前建议咨询律师。
+
+## 验证边界
+
+- **离线门禁不等于真机验收**：仓库的离线门禁（如 `packaging/verify-offline.sh`）、单元测试、桥接 `--self-test`、发布资产校验与离线性能基准只证明代码逻辑与打包契约；它们不能证明设备音频链路、HAL 驱动或真实硬件时序，不能据此声称某项通过了真机验收。门禁分类、通过判定与记录格式见 [contributing/verification.md](contributing/verification.md)。
+- **未验收硬件/端到端项**：BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点（含断点续传与自动加入真实热点）、驱动安装/HAL 重载、CoreAudio 实际输出，以及部署机上的 30 分钟 soak；此外回读监听空闲休眠的唤醒时序、默认输入守卫在真实蓝牙耳机切换下的行为、主窗口可见性推送与提醒横幅在真实窗口下的表现等仍需真机确认。未执行的项目必须记为 blocked / 未验证，不能写成通过或已经过硬件验收。
+- **固件边界**：固件基线为 **04.92**，高于 04.92 基线未验证；固件 03.56+ 的绑定密钥认证**未实现**（上游后续改动不在本仓库），App 只在设备页、首次连接引导与连接/绑定失败提示中给出固件版本提示，只提示，不改变绑定与录音行为。协议来自社区逆向，固件升级后可能失效。
+- **Soak 与部署验收**：30 分钟 soak 属于部署机手动步骤（`bridge/soak-30m.sh`，含 300 s 漂移窗口与日志四态判定），不能在离线环境或 CI 中替代；部署步骤、看门狗人工验收与回滚见 [DEPLOYMENT.md](../DEPLOYMENT.md)。本地测试通过不等于 GitHub Actions 已实跑，未实际运行的 workflow 不得记为 PASS。
+- **已知限制**：仅 macOS（无 Windows / Linux 实现）；`127.0.0.1:17890` 回环无鉴权；端到端约 1–1.5 s 固有延迟；`BlackHole2ch.driver` 可与本项目驱动共存，但系统输入与 Typeless 不要选错设备，也不要建聚合设备；仓库不包含厂商固件、厂商私钥或官方 App 代码；不要与官方 BlackHole 混用输入选择。
+
+## 术语
+
+| 术语 | 含义 |
+|---|---|
+| 蓝牙设备 | 录音豆 D3200 本身，BLE 广播名 `soundcore Work`；App 靠它发现并连接。 |
+| 虚拟麦克风 | `D3200Mic.driver`（bundle ID `io.github.lionelsy.d3200mic.driver`）提供的 HAL 音频设备，显示名同样是 `soundcore Work`，与蓝牙设备同名不同对象。 |
+| PcmTap | App 内的本机回环 TCP 广播（`127.0.0.1:17890`），输出 48 kHz / PCM16 LE / 单声道实时 PCM；无鉴权，仅设备录音时有数据。 |
+| 桥接 / helper | `pcm2blackhole` 进程：由 App 启动监督，把 PcmTap 的 PCM 经声场 DSP、队列闭环控制写入虚拟麦克风。 |
+| 三轴健康 | 桥接健康的三条独立证据：engine（`pcm2blackhole ready:`）、TCP（`[Bridge] connected to`）、readback（`[Bridge] monitor listening on`）；全 up 为「正常」，回读有意休眠为「正常（空闲）」。 |
+| 回读监听空闲休眠 | 可选行为（App 配置 `monitorSleepWhenIdle` 默认开，独立 helper 默认关闭）：空闲 20 s 后释放回读监听引擎，来音频时重建唤醒。 |
+| 声场模式 | 桥接在虚拟麦克风输出前应用的软件 DSP 四档：`far` 远端、`shirt` 衣领、`close` 贴嘴、`off` 原声；只影响虚拟麦克风输出。 |
+| ASR | 可选的实时/本地录音转写客户端功能：App 连接用户配置的 OpenAI 兼容服务；ASR 服务与模型不在本仓库。 |
+| SoftAP | 录音豆自己开的 Wi-Fi 热点，用于 Wi-Fi 批量导出；凭证由 App 用本地毫秒时间戳生成（`WiFi-{ms}` / `{ms}`），不是设备派生。 |
+| take | 设备端的一次录音文件及其归属/身份/完整性元数据；同一 `fileId` 可对应多次 take，自动删除与导出追加都按 take 身份判定。 |
+| 旧驱动 / legacy | 历史遗留的旧 HAL 驱动 bundle，仅按 bundle 文件名 + `CFBundleIdentifier` 两对判定（不按显示名、`CFBundleName` 或 UID）；清理见迁移文档。 |
+
+## 关键源码索引
+
+以下路径均相对仓库根，复核时以符号名/常量名定位（行号会随提交漂移）；子目录入口见 [bridge/README.md](../bridge/README.md)、[soundcore-manager/README.md](../soundcore-manager/README.md)、[packaging/README.md](../packaging/README.md) 与 [blackhole-src/README.md](../blackhole-src/README.md)。
+
+| 文件 | 作用 |
+|---|---|
+| [bridge/main.swift](../bridge/main.swift) | 命令行参数、按 HAL 插件 ID 选设备、队列闭环与重启、readback watchdog、空闲休眠、profile 目录监听、健康日志行 |
+| [bridge/DriftResampler.swift](../bridge/DriftResampler.swift) | PCM16 单声道流式线性插值重采样与 `step` 夹紧 |
+| [bridge/AudioProcessor.swift](../bridge/AudioProcessor.swift) | 四档声场 DSP 参数、慢 AGC、expander 与 2 ms 前瞻限幅 |
+| [soundcore-manager/lib/audio/pcm_tap.dart](../soundcore-manager/lib/audio/pcm_tap.dart) | `127.0.0.1:17890` 回环广播、慢客户端断开与监听生命周期 |
+| [soundcore-manager/lib/platform/bridge_service.dart](../soundcore-manager/lib/platform/bridge_service.dart) | helper 启动参数、退避重启、日志写入与 1 MB 轮转、profile 文件原子写 |
+| [soundcore-manager/lib/platform/bridge_health.dart](../soundcore-manager/lib/platform/bridge_health.dart) | 三轴健康解析、失败原因保留、`正常`/`正常（空闲）` 标签与 `endToEndReady` |
+| [soundcore-manager/lib/state/app_settings_store.dart](../soundcore-manager/lib/state/app_settings_store.dart) | 配置默认值、损坏文件 fail-closed、`.corrupt.bak`/`.legacy.bak` 与单键原子更新 |
+| [soundcore-manager/lib/state/device_delete_policy.dart](../soundcore-manager/lib/state/device_delete_policy.dart) | 自动删除归属、本地完整性与 manifest 精确匹配的纯决策 |
+| [soundcore-manager/lib/audio/audio_profile.dart](../soundcore-manager/lib/audio/audio_profile.dart) | 四档声场 id/中文标签/说明与试音推荐规则 |
+| [soundcore-manager/lib/state/take_identity_store.dart](../soundcore-manager/lib/state/take_identity_store.dart) | take 身份 journal 的原子写、`.bak` 与损坏 fail-closed |
+| [soundcore-manager/lib/platform/audio_input_service.dart](../soundcore-manager/lib/platform/audio_input_service.dart) | 默认输入三态模型、自动还原开关缓存与暂停提醒入口 |
+| [soundcore-manager/lib/state/recorder_controller.dart](../soundcore-manager/lib/state/recorder_controller.dart) | 录音状态机、实时解码与 PcmTap 镜像、take 身份、自动删除编排与新体验层状态 |
+| [soundcore-manager/lib/wifi/wifi_export_service.dart](../soundcore-manager/lib/wifi/wifi_export_service.dart) | SoftAP `1A05` 凭证生成、WebSocket 传输、`.part` 原子提交与自动加入 |
+| [soundcore-manager/lib/platform/asr_secret_store.dart](../soundcore-manager/lib/platform/asr_secret_store.dart) | ASR Keychain 新 service、0600 文件 fallback 与密钥后端选择 |
+| [blackhole-src/BlackHole/BlackHole.c](../blackhole-src/BlackHole/BlackHole.c) | 驱动名/插件 ID、Float32 双声道 ring、输入输出控制解耦、默认输出 scope 关闭 |
+| [packaging/product.env](../packaging/product.env) | App/驱动/安装包/旧驱动身份变量 |
+| [packaging/ci/release-assets.sh](../packaging/ci/release-assets.sh) | Release 精确资产集 staging 与 verify |

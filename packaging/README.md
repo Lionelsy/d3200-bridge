@@ -2,20 +2,20 @@
 
 本目录负责构建、校验、安装与卸载 macOS 侧的全部产物。**使用别人已构建好的 pkg 时**，
 目标机器不需要 Xcode、Flutter、Swift 或任何开发环境；所有东西在打包时编译好，安装包只
-携带二进制。GitHub Releases（若已发布对应 tag）的未签名、未公证二进制资产由
-`.github/workflows/release-build.yml` 从冻结 tag/SHA 构建，经
-`.github/workflows/release-upload.yml` 只上传到 Draft 后人工发布，流程见
-[../docs/RELEASING.md](../docs/RELEASING.md)。只有源码可用（或需要本机构建）时，按
-[../INSTALL.md](../INSTALL.md) 安装 Xcode 15+、Flutter 3.50.0 与 CocoaPods 后构建。
+携带二进制。GitHub Releases 的未签名、未公证二进制资产由
+`.github/workflows/release-build.yml` 从冻结 tag/SHA 构建（`v1.2.0` 起的已发布 tag，
+当前 `v1.2.1`），经 `.github/workflows/release-upload.yml` 只上传到 Draft 后人工发布，
+流程见 [../docs/RELEASING.md](../docs/RELEASING.md)。需要从源码构建或 Release 资产
+不可用时，按 [../docs/install-from-source.md](../docs/install-from-source.md) 安装 Xcode 15+、Flutter 3.50.0 stable 与 CocoaPods 后构建。
 
 构建阶段全部在本地完成，**不需要 `sudo`**；只有安装/卸载驱动才需要提权。
 
-> **当前状态：**源码完整可构建。`packaging/product.env`、驱动图标
+> **当前状态：**`packaging/product.env`、驱动图标
 > `blackhole-src/BlackHole/D3200Mic.icns` 与根 `LICENSE`、`NOTICE`、`THIRD-PARTY.md`、
-> `LICENSES/` 都已入库。`dist/` 被 `.gitignore` 忽略，可能残留上一代产品名构建的旧
+> `LICENSES/` 都已入库，干净检出即可构建。`dist/` 被 `.gitignore` 忽略，可能残留上一代产品名构建的旧
 > 产物；`build-driver.sh` 会先把它们移进 `dist/archive/<YYYYmmdd-HHMMSS>/` 再构建。
 
-项目总览见 **[../README.md](../README.md)**，安装与首次配置见 **[../INSTALL.md](../INSTALL.md)**。
+项目总览见 **[../README.md](../README.md)**，安装与首次配置见 **[../INSTALL.md](../INSTALL.md)**，公开文档索引见 **[../docs/README.md](../docs/README.md)**。
 
 ## 产品身份
 
@@ -214,7 +214,7 @@ debug 构建与 native RunnerTests。它不安装任何东西。
    `soundcore Work`，Typeless 选 `Auto-detect (soundcore Work)`。
 
 App 内置桥接，启动时自动拉起，不需要终端、`nc` 或 `start-bridge.sh`。
-完整的首次配置与排障见 [../INSTALL.md](../INSTALL.md)。
+完整的首次配置与排障见 [../INSTALL.md](../INSTALL.md)，架构、术语与默认值见 [../docs/architecture.md](../docs/architecture.md)。
 
 ## 卸载
 
@@ -242,7 +242,7 @@ sudo ./packaging/uninstall.sh --legacy   # 顺带删除两个历史驱动（按�
 - 想改声道数（`kNumber_Of_Channels`）
 - BlackHole 上游更新且你想跟进
 
-重新编译直接跑 `./packaging/build-driver.sh`；说明见 [../INSTALL.md](../INSTALL.md)。
+重新编译直接跑 `./packaging/build-driver.sh`；构建前提与步骤见 [../docs/install-from-source.md](../docs/install-from-source.md)。
 
 ## 签名与 Gatekeeper
 
@@ -256,8 +256,9 @@ App 首次打开都可能被 Gatekeeper 拦截：右键 pkg/App → 打开，或
 - 如果你自己构建出了完整 `dist/`，可在 `dist/` 里跑
   `shasum -a 256 -c SHA256SUMS`。仓库不跟踪 `dist/` 里的构建产物，干净 clone 上没有
   这个文件，该命令不能当作发布/下载校验。
-- 如果要正式分发、且不想让用户右键打开，需要 Apple Developer ID 证书并对 pkg/App 做
-  签名 + 公证（notarization）。这是 Apple 账号层面的要求，不是本项目能绕过的。
+- 本项目不配置 Apple Developer ID 签名或公证：Release 资产由 GitHub Actions 从冻结
+  tag/SHA 构建、先上传 Draft 再由维护者人工发布，App 与驱动保持 ad-hoc 签名，pkg 保持
+  未签名、未公证；不要将产物描述为已签名或已公证，也不要建议关闭 SIP 或 Gatekeeper。
 
 ## 许可
 
@@ -266,20 +267,23 @@ App 首次打开都可能被 Gatekeeper 拦截：右键 pkg/App → 打开，或
 `soundcore-manager/` 中的本地修改与新增。
 
 - **soundcore-manager/**：上游代码保持 MIT（Copyright (c) 2026 Rocky Shi，
-  `../soundcore-manager/LICENSE` 原样保留）；本地修改与新增的独立 MIT 声明见
-  `../soundcore-manager/LICENSE.local`，与根许可一致，不替换上游声明。
+  [../soundcore-manager/LICENSE](../soundcore-manager/LICENSE) 原样保留）；本地修改与新增的独立 MIT 声明见
+  [../soundcore-manager/LICENSE.local](../soundcore-manager/LICENSE.local)，与根许可一致，不替换上游声明。
 - **blackhole-src/**：可构建驱动的代码与构建文件（C 源码、plist、Xcode 工程及其
   workspace/scheme、BlackHoleTests、安装/卸载脚本）是 BlackHole 0.7.1 的修改版，按
-  GPL-3.0-only 授权；修改声明见 `../blackhole-src/NOTICE`。驱动 bundle 内同时携带
+  GPL-3.0-only 授权；全文见 [../blackhole-src/LICENSE](../blackhole-src/LICENSE)，修改声明见
+  [../blackhole-src/NOTICE](../blackhole-src/NOTICE)。驱动 bundle 内同时携带
   GPL-3.0-only 全文 `Contents/Resources/LICENSE` 与本修改声明
-  `Contents/Resources/NOTICE`。对外分发
-  驱动二进制时，必须在同一渠道提供 `blackhole-src/` 与 `packaging/` 的对应源码，或
-  提供 GPLv3 §6 允许的书面 offer，并指向固定 tag；见 `../THIRD-PARTY.md` 第 4 节。
+  `Contents/Resources/NOTICE`。该目录中的上游文档与品牌素材不由本项目重新许可；
+  `blackhole-src/README.md` 是本项目重写的驱动说明，按 MIT 授权。对外分发
+  驱动二进制时，必须按 GPLv3 §6 在同一渠道提供对应源码或提供该条款允许的书面 offer，
+  并指向固定 tag；同一 Release 随附固定 tag 源码归档、`LICENSE`、`NOTICE`、
+  `THIRD-PARTY.md` 与 `LICENSES.tar.gz`，详见 `../THIRD-PARTY.md` 第 4 节。
 - **第三方组件**：按 `../THIRD-PARTY.md` 与 `../LICENSES/` 中各自的许可授权。
-  FlutterBluePlus 2.3.10 使用 FlutterBluePlus License 1.5（非 OSI）：个人、研究、
-  非营利、经认证的教育机构免费；任何营利使用（包括个人的商业使用）需要商业许可；禁止
-  relicense。该许可允许个人与非营利组织在满足其条件时分发源码或二进制；本项目不作
-  超出该许可的授权。
+  `flutter_blue_plus` 2.3.10 使用非 OSI 的 FlutterBluePlus License 1.5：个人、非营利与
+  经认证教育机构免费；任何营利使用（含个人商业使用）需商业许可，且禁止再许可
+  （relicensing is prohibited）；本项目按非商业项目维护、不提供商业授权；该许可允许个人
+  与非营利按许可条件分发源码或二进制。
 - **图片与品牌素材**：App 图标、App 内产品图、驱动图标与 `blackhole-src/Images` 中的
   图片呈现的是 Anker/soundcore 产品（或 BlackHole/Apple 素材），权利归各自权利人，
   不在本项目的 MIT 或 GPL-3.0-only 授权范围内。

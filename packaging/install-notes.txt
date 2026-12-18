@@ -195,13 +195,21 @@ App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.
     上述源码与许可文件。
   - 仓库地址：https://github.com/lionelsy/d3200-bridge
     （以实际发布 tag 为准）。
-  - 本项目是非官方第三方客户端，与 Anker/飞书没有关联，也未获其背书。
-  - 录音豆固件升级后协议可能变化。
+  - 本项目是第三方、非官方项目，与 Anker Innovations、soundcore 及字节跳动 /
+    飞书（Lark）没有隶属、赞助、授权或背书关系。
+  - 包装与运行状态：App 与驱动为 ad-hoc 签名，安装包（pkg）未签名、未公证，
+    没有 Apple Developer ID；首次打开可能被 Gatekeeper 拦截，不要关闭 SIP 或
+    Gatekeeper。
+  - 未验证项：BLE 配对与连接、设备按键录音、自动删除设备录音、Wi-Fi 导出与
+    热点、驱动安装与重载、CoreAudio 实际输出与 30 分钟 soak 仍需真机确认。
+    固件 03.56+ 的绑定密钥认证尚未实现；高于 04.92 基线的固件未验证。
   - 音频链路固定为 48 kHz / PCM16 / 单声道；不要创建聚合设备。
   - 许可：根 LICENSE 为 MIT（自有代码与文档）；soundcore-manager/ 上游
     保持 MIT（Copyright (c) 2026 Rocky Shi）；blackhole-src/ 中可构建驱动的
-    代码与构建文件为 GPL-3.0-only 修改版，上游文档与品牌素材不重新许可；
-    FlutterBluePlus 2.3.10 为非 OSI 自定义许可
-    （个人/非营利/教育免费，营利使用需商业许可）。详见仓库根 LICENSE、
+    代码与构建文件为 GPL-3.0-only 修改版，上游文档与品牌素材不重新许可。
+    FlutterBluePlus 2.3.10 为非 OSI 自定义许可：个人、非营利与经认证教育机构
+    免费；任何营利使用（含个人商业使用）需商业许可，且禁止再许可
+    （relicensing is prohibited）；本项目按非商业项目维护，不提供商业授权；
+    个人与非营利可按许可条件分发源码或二进制。详见仓库根 LICENSE、
     NOTICE、THIRD-PARTY.md 与 LICENSES/。
   - 以上是事实与许可范围说明，不构成法律意见；对外分发前建议咨询律师。

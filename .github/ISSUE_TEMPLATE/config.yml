@@ -1,11 +1,30 @@
-# 非官方项目：与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助或背书关系。
+# 非官方项目声明 / Unofficial project notice：本项目是第三方、非官方项目，与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系。This is a third-party, unofficial project; it is not affiliated with, sponsored by, authorized by, or endorsed by Anker Innovations, soundcore, or ByteDance / Feishu (Lark).
 #
-# 安全漏洞不要开公开 Issue，请走 GitHub Security Advisories（见 SECURITY.md）。
+# 安全漏洞不要开公开 Issue，请通过 GitHub Security Advisories 私下报告（见 SECURITY.md）：
+# https://github.com/lionelsy/d3200-bridge/security/advisories/new
 blank_issues_enabled: false
 contact_links:
   - name: 安全漏洞 / Security vulnerability
     url: https://github.com/lionelsy/d3200-bridge/security/advisories/new
-    about: 私下报告安全问题（GitHub Security Advisories），不要在公开 Issue 中披露细节。
-  - name: 安装说明 / Installation
+    about: 私下报告安全问题（GitHub Security Advisories），不要在公开 Issue 中披露细节。 / Report security issues privately via GitHub Security Advisories; do not disclose details publicly.
+  - name: 安装说明（中文） / Install guide (Chinese)
     url: https://github.com/lionelsy/d3200-bridge/blob/main/INSTALL.md
-    about: 从源码构建与安装驱动/App 的步骤。
+    about: 安装、Gatekeeper 放行、首次配置、卸载与升级迁移摘要。 / Install, Gatekeeper, first-run setup, uninstall, and migration summary (Chinese).
+  - name: 安装说明（英文） / Install guide (English)
+    url: https://github.com/lionelsy/d3200-bridge/blob/main/INSTALL.en.md
+    about: Install, Gatekeeper, first-run setup, uninstall, and migration summary (English).
+  - name: 文档索引 / Documentation index (Chinese)
+    url: https://github.com/lionelsy/d3200-bridge/blob/main/docs/README.md
+    about: 公开文档总索引（中文，逐项标注语言）。 / Public documentation index (Chinese, with language tags).
+  - name: 从源码构建（中文） / Build from source (Chinese)
+    url: https://github.com/lionelsy/d3200-bridge/blob/main/docs/install-from-source.md
+    about: 从源码构建 App、驱动与安装包的前提、步骤与校验。 / Source-build prerequisites, steps, and verification (Chinese).
+  - name: 从源码构建（英文） / Build from source (English)
+    url: https://github.com/lionelsy/d3200-bridge/blob/main/docs/install-from-source.en.md
+    about: Source-build prerequisites, steps, and verification (English).
+  - name: 贡献指南 / Contributing (Chinese)
+    url: https://github.com/lionelsy/d3200-bridge/blob/main/CONTRIBUTING.md
+    about: 贡献流程、开发环境、硬性约定与许可说明。 / Contribution workflow, dev setup, hard rules, and licensing (Chinese).
+  - name: 验证门禁 / Verification gates
+    url: https://github.com/lionelsy/d3200-bridge/blob/main/docs/contributing/verification.md
+    about: 改动该跑哪些门禁、什么算通过、真机验收边界。 / Which gate covers which change, what counts as green, and hardware boundaries (Chinese / English).
