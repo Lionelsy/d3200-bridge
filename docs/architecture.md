@@ -28,7 +28,7 @@ Typeless 等输入应用
 - **PcmTap（`lib/audio/pcm_tap.dart`）**：只绑定 IPv4 回环 `127.0.0.1:17890`；App 启动即监听（与是否连接设备无关），只有设备处于录音状态时才广播 PCM。它是多客户端广播：内置桥接与启用的 ASR 客户端各自建立独立回环 TCP 连接读取自己的副本；连续 10 次 1 Hz 采样都高于 128 KiB 发送高水位且完全不消费的慢客户端会被断开（`SO_NWRITE` 读取失败时 fail-open）。
 - **pcm2blackhole（`bridge/`）**：App 内置在 `Contents/Resources/pcm2blackhole` 的 universal Swift helper，由 App 启动并监督（退出按退避重试）。支持 `--tcp host:port` 或 stdin 输入；输出设备只在 HAL 插件 `io.github.lionelsy.d3200mic.driver` 的设备列表内按名称查找，默认 `soundcore Work`，插件未装或无该设备时打印 `device not found` 并以 1 退出，不回退到插件外同名设备；命令行与 soak 说明见 [bridge/README.md](../bridge/README.md)。
 - **D3200Mic.driver（`blackhole-src/`）**：基于 BlackHole 0.7.1 修改并改名编译的 macOS HAL 虚拟声卡，universal，ad-hoc 签名，安装到 `/Library/Audio/Plug-Ins/HAL/`；在系统「声音 → 输入」与 Typeless 麦克风列表中显示为 `soundcore Work`。它同时包含 GPL-3.0-only 的可构建代码与构建文件（见「许可边界」）；驱动说明见 [blackhole-src/README.md](../blackhole-src/README.md)，输入/输出控制解耦见 [audio-input-independence.md](audio-input-independence.md)。
-- **可选 ASR 客户端**：App 作为独立 TCP 客户端读取 PcmTap 的 48 kHz PCM 副本并转发到用户自行配置的 OpenAI 兼容服务；ASR 服务实现、模型与运行时不在本仓库，移除它不影响麦克风链路。
+- **可选 ASR 客户端**：App 作为独立 TCP 客户端读取 PcmTap 的 48 kHz PCM 副本并转发到用户自行配置的 ASR 服务（OpenAI 兼容或原生 `/inference`）；仓库不内置生产 ASR 服务、模型或权重，可选示例见 [examples/asr-shims/README.md](../examples/asr-shims/README.md)，移除它不影响麦克风链路。
 - **不使用的方案**：绝不引入聚合设备（Aggregate Device）；把只含虚拟声卡的聚合设备设为默认输入会让环回静音。蓝牙设备与虚拟麦克风同名但不是同一个对象，排查时按上下文区分。
 - **运行与构建前提**：运行需 macOS 12 及以上、Apple Silicon 与 Intel（App、驱动、桥接均 universal），用 pkg 安装不需要开发环境但需要管理员密码；构建机需 macOS 13.5+、Xcode 15+、Flutter 3.50.0 stable（`pubspec.lock` 下界为 Dart ≥3.13 / Flutter ≥3.47，Flutter 3.47–3.49 未验证）与 CocoaPods（`flutter build macos` 会触发 `pod install`）。
 - **版本锁步**：App（AOT 中的 parent-pid 绑定）、helper（`--parent-pid`）、Release entitlements、顶层驱动包与一键包里的驱动二进制必须来自同一次构建；`packaging/build-installer.sh --build-app` 负责重编 App、编译 universal helper、嵌入并重签，末尾运行 `verify-r4.sh --require-deployable`，而单独 `flutter build` 不会重嵌 helper。打包脚本细节见 [packaging/README.md](../packaging/README.md)。
@@ -177,9 +177,12 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 
 ### 可选实时转写
 
-- **纯客户端**：实时转写默认关闭（`asr_settings.json` 的 `enabled` 默认 `false`），未配置服务不影响麦克风链路。App 作为纯客户端另开一条 PcmTap `127.0.0.1:17890` 回环连接，读取自己的 PCM 副本并转成 WAV 发给用户自行配置或自建的 OpenAI 兼容服务（本地或云端）；那个 HTTP/WS 服务从不直接连接 17890；App 不安装模型、不启动本地 ASR 运行时、不下载权重，仓库不含 ASR 服务实现或部署材料。
-- **设置与转写入口**：设置页内置三条 OpenAI 兼容快速预设（OpenAI / Groq / 本地服务；地址一律不带 `/v1`，客户端自己拼接 `/v1/...`），选中后自动填地址、模型与推荐传输模式；「发送测试音频」用 1.5 秒代码合成音（440 Hz + 660 Hz，16 kHz PCM16 单声道）做一次真实上传，只证明服务接受上传并返回响应。已保存录音可在详情页「更多操作」或列表右键「转写 / 重新转写」，直接从 `.opus` 解码，不依赖 WAV；未配置服务时没有该入口。
-- **密钥存储**：API Key 默认隐藏并只以 `apiKeyRef` 引用，不写入 `asr_settings.json`；优先存 Keychain，新 service 为 `io.github.lionelsy.d3200bridge.asr`；Keychain 不可用时回退到容器内 0600 文件 `asr_api_key`（先设权限再写明文），再回退内存。旧版遗留 Keychain service 只读一次并迁移到新 service，旧条目名称与迁移顺序见 [migrate-from-preview.md](migrate-from-preview.md)，公开文档其余位置不写旧 service 名。
+- **纯客户端**：实时转写默认关闭（`asr_settings.json` 的 `enabled` 默认 `false`），未配置服务不影响麦克风链路。App 作为纯客户端另开一条 PcmTap `127.0.0.1:17890` 回环连接，读取自己的 PCM 副本并转成 WAV 发给用户自行配置或自建的 ASR 服务（本地或云端）；服务从不直接连接 17890。支持两种协议：
+  - `openAi`（OpenAI 兼容，默认）：探测 `/health` 与 `/v1/models`（`/health` 不可用时回退 `/v1/models`），`auto` 可尝试 WebSocket 流式 `/v1/stream` 并在 take 边界降级为批量 `POST /v1/audio/transcriptions`；请求可带 `model`、`language` 与可选 Bearer。
+  - `inference`（原生 `/inference`）：只以 `GET /health` 探测（2xx 视为可用），不访问 `/v1/models`、不尝试 WebSocket，固定走批量 `POST /inference`；multipart 字段顺序为 `file` → `response_format=json` → `language`（为空省略），不发送 `model`；无 API Key 时匿名发送（不发 `Authorization`），有 Key 时仍发 `Authorization: Bearer <key>`。401/403 归鉴权失败且不重试，429/5xx 归 HTTP 错误。
+  - `asr_settings.json` 的 `protocol` 保存 `openai` 或 `inference`；缺省或未知值按 `openai` 读取（旧配置向后兼容）。App 不安装模型、不启动本地 ASR 运行时、不下载权重，仓库不内置生产 ASR 服务或权重；`examples/asr-shims/` 提供不随安装包打包的可选示例（whisper.cpp server 直连说明与 mlx-whisper 的 OpenAI 兼容 shim）。
+- **设置与转写入口**：设置页提供四条快速预设（OpenAI / Groq / 本地服务 / whisper.cpp；地址一律不带 `/v1`，客户端自己拼接端点路径）：OpenAI、Groq 与本地服务为 OpenAI 兼容，本地服务默认 `http://127.0.0.1:8390`；whisper.cpp 为原生 `/inference`，默认 `http://127.0.0.1:8080`、批量、免 Key。选中预设会填入地址、模型、协议与推荐传输模式；协议选择为原生 `/inference` 时强制并锁定为批量模式。「发送测试音频」用 1.5 秒代码合成音（440 Hz + 660 Hz，16 kHz PCM16 单声道）按当前协议做一次真实上传，只证明服务接受上传并返回响应。已保存录音可在详情页「更多操作」或列表右键「转写 / 重新转写」，直接从 `.opus` 解码，不依赖 WAV；未配置服务时没有该入口。
+- **密钥存储**：API Key 默认隐藏并只以 `apiKeyRef` 引用，不写入 `asr_settings.json`；优先存 Keychain，新 service 为 `io.github.lionelsy.d3200bridge.asr`；Keychain 不可用时回退到容器内 0600 文件 `asr_api_key`（先设权限再写明文），再回退内存；未填写 Key 的匿名配置（例如本地免 Key 服务）不发 `Authorization`。旧版遗留 Keychain service 只读一次并迁移到新 service，旧条目名称与迁移顺序见 [migrate-from-preview.md](migrate-from-preview.md)，公开文档其余位置不写旧 service 名。
 
 ## 菜单栏、窗口与提醒
 
@@ -208,7 +211,7 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 
 ## 许可边界
 
-- **本项目自有代码与文档**：`bridge/`、`packaging/`、仓库文档，以及 `soundcore-manager/` 的本地修改与新增，采用 MIT，版权为 `Copyright (c) 2026 Lionelsy`；根 [LICENSE](../LICENSE) 是 MIT 全文加适用范围说明，[NOTICE](../NOTICE) 记录归因、图片权利与排除项；面向用户的完整披露见 [README.md](../README.md) 的许可与第三方内容一节。
+- **本项目自有代码与文档**：`bridge/`、`packaging/`、`examples/`、仓库文档，以及 `soundcore-manager/` 的本地修改与新增，采用 MIT，版权为 `Copyright (c) 2026 Lionelsy`；根 [LICENSE](../LICENSE) 是 MIT 全文加适用范围说明，[NOTICE](../NOTICE) 记录归因、图片权利与排除项；面向用户的完整披露见 [README.md](../README.md) 的许可与第三方内容一节。
 - **上游 `soundcore-manager/`**：来自 `tacshi/Soundcore` 的上游代码保持 MIT，`Copyright (c) 2026 Rocky Shi` 原样保留在 [soundcore-manager/LICENSE](../soundcore-manager/LICENSE)；本地修改另见 `soundcore-manager/LICENSE.local`，不替换上游声明。
 - **`blackhole-src/` 驱动许可**：该目录中可构建驱动的代码与构建文件——`BlackHole/` 下的 C 源码与 plist、Xcode 工程及其 workspace/scheme、`BlackHoleTests/`、`Installer/` 与 `Uninstaller/` 下的安装/卸载脚本——按 **GPL-3.0-only** 授权，带 GPLv3 §5(a) 修改声明；全文见 [blackhole-src/LICENSE](../blackhole-src/LICENSE)，修改声明见 [blackhole-src/NOTICE](../blackhole-src/NOTICE)。
 - **上游文档与品牌素材**：`blackhole-src/` 中的上游 `CHANGELOG.md`、`VERSION`、`Installer/*.html`、`Images/`、`BlackHole.icns` 等文档与品牌素材**不由本项目重新许可**，权利归各自权利人；[blackhole-src/README.md](../blackhole-src/README.md) 是本项目重写的驱动说明，不是上游 README，按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。
@@ -236,7 +239,7 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 | 三轴健康 | 桥接健康的三条独立证据：engine（`pcm2blackhole ready:`）、TCP（`[Bridge] connected to`）、readback（`[Bridge] monitor listening on`）；全 up 为「正常」，回读有意休眠为「正常（空闲）」。 |
 | 回读监听空闲休眠 | 可选行为（App 配置 `monitorSleepWhenIdle` 默认开，独立 helper 默认关闭）：空闲 20 s 后释放回读监听引擎，来音频时重建唤醒。 |
 | 声场模式 | 桥接在虚拟麦克风输出前应用的软件 DSP 四档：`far` 远端、`shirt` 衣领、`close` 贴嘴、`off` 原声；只影响虚拟麦克风输出。 |
-| ASR | 可选的实时/本地录音转写客户端功能：App 连接用户配置的 OpenAI 兼容服务；ASR 服务与模型不在本仓库。 |
+| ASR | 可选的实时/本地录音转写客户端功能：App 连接用户配置的 OpenAI 兼容或原生 `/inference` 服务；仓库不内置生产 ASR 服务、模型与权重，可选示例见 `examples/asr-shims/`。 |
 | SoftAP | 录音豆自己开的 Wi-Fi 热点，用于 Wi-Fi 批量导出；凭证由 App 用本地毫秒时间戳生成（`WiFi-{ms}` / `{ms}`），不是设备派生。 |
 | take | 设备端的一次录音文件及其归属/身份/完整性元数据；同一 `fileId` 可对应多次 take，自动删除与导出追加都按 take 身份判定。 |
 | 旧驱动 / legacy | 历史遗留的旧 HAL 驱动 bundle，仅按 bundle 文件名 + `CFBundleIdentifier` 两对判定（不按显示名、`CFBundleName` 或 UID）；清理见迁移文档。 |
@@ -263,6 +266,9 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 | [soundcore-manager/lib/state/recorder_controller.dart](../soundcore-manager/lib/state/recorder_controller.dart) | 录音状态机、实时解码与 PcmTap 镜像、take 身份、自动删除编排与新体验层状态 |
 | [soundcore-manager/lib/wifi/wifi_export_service.dart](../soundcore-manager/lib/wifi/wifi_export_service.dart) | SoftAP `1A05` 凭证生成、WebSocket 传输、`.part` 原子提交与自动加入 |
 | [soundcore-manager/lib/platform/asr_secret_store.dart](../soundcore-manager/lib/platform/asr_secret_store.dart) | ASR Keychain 新 service、0600 文件 fallback 与密钥后端选择 |
+| [soundcore-manager/lib/platform/asr_config.dart](../soundcore-manager/lib/platform/asr_config.dart) | ASR 协议（`openai` / `inference`）、模式、端点推导与设置 JSON 模型 |
+| [soundcore-manager/lib/platform/asr_transport.dart](../soundcore-manager/lib/platform/asr_transport.dart) | ASR HTTP/WS 客户端：批量上传、原生 `/inference`、超时/取消/鉴权分类 |
+| [examples/asr-shims/mlx_whisper_shim.py](../examples/asr-shims/mlx_whisper_shim.py) | 可选示例：mlx-whisper 的 OpenAI 兼容本地 shim（不随安装包打包） |
 | [blackhole-src/BlackHole/BlackHole.c](../blackhole-src/BlackHole/BlackHole.c) | 驱动名/插件 ID、Float32 双声道 ring、输入输出控制解耦、默认输出 scope 关闭 |
 | [packaging/product.env](../packaging/product.env) | App/驱动/安装包/旧驱动身份变量 |
 | [packaging/ci/release-assets.sh](../packaging/ci/release-assets.sh) | Release 精确资产集 staging 与 verify |

@@ -79,7 +79,7 @@ D3200 Bridge 是 macOS App，把飞书版安克录音豆（蓝牙设备名 `soun
 
 - **根许可**：`LICENSE` 是 MIT 全文（Copyright (c) 2026 Lionelsy，另含
   Portions Copyright (c) 2026 Rocky Shi）加一段适用范围说明；它覆盖 `bridge/`、
-  `packaging/`、仓库文档，以及 `soundcore-manager/` 中的本地修改与新增。
+  `packaging/`、`examples/`、仓库文档，以及 `soundcore-manager/` 中的本地修改与新增。
 - **soundcore-manager/**：上游 MIT（Copyright (c) 2026 Rocky Shi，
   `soundcore-manager/LICENSE` 原样保留）；本地修改与新增的 MIT 声明见
   `soundcore-manager/LICENSE.local`，与根许可一致，不替换上游声明。

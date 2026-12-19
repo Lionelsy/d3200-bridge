@@ -65,6 +65,8 @@ const _saveButton = ValueKey('settings-asr-save');
 const _recheckButton = ValueKey('settings-asr-recheck');
 const _chunkField = ValueKey('settings-asr-chunk-seconds');
 const _timeoutField = ValueKey('settings-asr-timeout-ms');
+const _modeField = ValueKey('settings-asr-mode');
+const _protocolField = ValueKey('settings-asr-protocol');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -353,6 +355,7 @@ void main() {
       reason: '保存配置不顺带开启：false 不落盘（fail-closed，只有 true 才写）',
     );
     expect(json.containsKey('apiKey'), isFalse, reason: 'JSON 永不携带密钥');
+    expect(json['protocol'], 'openai', reason: '默认协议 OpenAI 兼容会随配置落盘');
     await _settleAndReanchorSaves(tester);
     expect(tester.takeException(), isNull);
   });
@@ -1268,7 +1271,14 @@ void main() {
     );
     expect(AsrService.instance.settings.chunkSeconds, 1);
     expect(AsrService.instance.settings.timeoutMs, 120000);
+    expect(
+      AsrService.instance.settings.protocol,
+      AsrApiProtocol.openAi,
+      reason: '旧 JSON 没有 protocol 字段时按 OpenAI 兼容读取',
+    );
     expect(AsrService.instance.health.value, AsrServiceHealth.stopped);
+    expect(_protocolSelection(tester), {AsrApiProtocol.openAi});
+    expect(_modeEditable(tester), isTrue);
 
     await tester.ensureVisible(find.byKey(_saveButton));
     await tester.tap(find.byKey(_saveButton));
@@ -1283,7 +1293,220 @@ void main() {
     ) as Map<String, dynamic>;
     expect(saved['chunkSeconds'], 1);
     expect(saved['timeoutMs'], 120000);
+    expect(saved['protocol'], 'openai');
     await _settleAndReanchorSaves(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  // ── 协议选择：OpenAI 兼容 / 原生 /inference ─────────────────────────
+
+  testWidgets('协议切换：切到原生 /inference 强制批量并禁用模式，切回 OpenAI 恢复可编辑', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () => _writeSettings(
+        const AsrSettings(
+          enabled: false,
+          baseUrl: 'http://127.0.0.1:8390',
+          mode: AsrMode.batch,
+        ),
+      ),
+    );
+    await _pumpSettings(tester);
+    const hint = ValueKey('settings-asr-unsaved-hint');
+    const protocolHint = ValueKey('settings-asr-protocol-hint');
+
+    expect(_protocolSelection(tester), {AsrApiProtocol.openAi});
+    expect(_modeSelection(tester), {AsrMode.batch});
+    expect(_modeEditable(tester), isTrue);
+    expect(
+      tester
+          .widget<SegmentedButton<AsrApiProtocol>>(find.byKey(_protocolField))
+          .onSelectionChanged,
+      isNotNull,
+      reason: '协议选择器必须可由键盘/点击切换',
+    );
+    expect(find.byKey(protocolHint), findsNothing);
+    expect(find.byKey(hint), findsNothing, reason: '初始未修改不显示未保存提示');
+
+    await _tapProtocol(tester, AsrApiProtocol.inference);
+    expect(_protocolSelection(tester), {AsrApiProtocol.inference});
+    expect(_modeSelection(tester), {AsrMode.batch});
+    expect(_modeEditable(tester), isFalse, reason: '原生 /inference 禁用模式选择');
+    expect(find.byKey(protocolHint), findsOneWidget);
+    expect(find.byKey(hint), findsOneWidget, reason: '修改协议属于未保存更改');
+
+    await _tapProtocol(tester, AsrApiProtocol.openAi);
+    expect(_protocolSelection(tester), {AsrApiProtocol.openAi});
+    expect(_modeEditable(tester), isTrue, reason: '切回 OpenAI 兼容后模式可编辑');
+    expect(find.byKey(protocolHint), findsNothing);
+    expect(find.byKey(hint), findsNothing, reason: '协议改回原值后未保存提示消失');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('从自动模式切到原生 /inference 会强制改为批量', (tester) async {
+    final c = _AsrTestController(
+      settings: const AsrSettings(
+        enabled: false,
+        baseUrl: 'http://127.0.0.1:8390',
+        mode: AsrMode.auto,
+      ),
+    );
+    await _pumpSettings(tester, controller: c);
+
+    expect(_modeSelection(tester), {AsrMode.auto});
+    expect(_modeEditable(tester), isTrue);
+
+    await _tapProtocol(tester, AsrApiProtocol.inference);
+    expect(_modeSelection(tester), {AsrMode.batch}, reason: '必须强制为批量');
+    expect(_modeEditable(tester), isFalse);
+
+    await _tapProtocol(tester, AsrApiProtocol.openAi);
+    expect(_modeEditable(tester), isTrue, reason: '切回 OpenAI 兼容后恢复可编辑');
+    expect(
+      _modeSelection(tester),
+      {AsrMode.batch},
+      reason: '被强制后的批量模式保留，不再自动回到自动/流式',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('加载已保存的原生 /inference 配置：协议回填、强制批量并禁用模式', (
+    tester,
+  ) async {
+    final c = _AsrTestController(
+      settings: const AsrSettings(
+        enabled: false,
+        baseUrl: 'http://127.0.0.1:8390',
+        mode: AsrMode.auto,
+        protocol: AsrApiProtocol.inference,
+      ),
+    );
+    await _pumpSettings(tester, controller: c);
+
+    expect(_protocolSelection(tester), {AsrApiProtocol.inference});
+    expect(_modeSelection(tester), {AsrMode.batch});
+    expect(_modeEditable(tester), isFalse);
+    expect(
+      find.byKey(const ValueKey('settings-asr-protocol-hint')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('settings-asr-unsaved-hint')),
+      findsNothing,
+      reason: '加载即强制批量，不算未保存更改',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('保存原生 /inference：落盘 protocol=inference、mode=batch 并清除未保存提示', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () => _writeSettings(
+        const AsrSettings(
+          enabled: false,
+          baseUrl: 'http://127.0.0.1:8390',
+          mode: AsrMode.batch,
+        ),
+      ),
+    );
+    await _pumpSettings(tester);
+    const hint = ValueKey('settings-asr-unsaved-hint');
+
+    await _tapProtocol(tester, AsrApiProtocol.inference);
+    expect(find.byKey(hint), findsOneWidget);
+    await tester.ensureVisible(find.byKey(_saveButton));
+    await tester.pump();
+    await tester.tap(find.byKey(_saveButton));
+    await tester.pump();
+    await _settleAsync(
+      tester,
+      () =>
+          AsrService.instance.settings.protocol == AsrApiProtocol.inference &&
+          find.text('已保存。').evaluate().isNotEmpty,
+      reason: '原生协议保存完成',
+    );
+    final saved = jsonDecode(
+      (await tester.runAsync(() => _settingsFile.readAsString()))!,
+    ) as Map<String, dynamic>;
+    expect(saved['protocol'], 'inference');
+    expect(saved['mode'], 'batch');
+    expect(AsrService.instance.settings.protocol, AsrApiProtocol.inference);
+    expect(AsrService.instance.settings.mode, AsrMode.batch);
+    expect(find.byKey(hint), findsNothing, reason: '保存成功后未保存提示消失');
+    expect(_modeEditable(tester), isFalse, reason: '保存后仍锁定批量模式');
+    await _settleAndReanchorSaves(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('发送测试音频透传当前协议：默认 OpenAI 兼容，切到原生后传 inference', (
+    tester,
+  ) async {
+    final c = _AsrTestController(
+      settings: const AsrSettings(
+        enabled: false,
+        baseUrl: 'http://127.0.0.1:8390',
+        mode: AsrMode.batch,
+      ),
+      testResult: const AsrTranscriptionTestResult(
+        kind: AsrTranscriptionTestKind.success,
+        message: '测试音频转写成功',
+        text: '完成',
+      ),
+    );
+    await _pumpSettings(tester, controller: c);
+    const testButton = ValueKey('settings-asr-test');
+
+    await tester.ensureVisible(find.byKey(testButton));
+    await tester.pump();
+    await tester.tap(find.byKey(testButton));
+    await tester.pump();
+    expect(c.testCalls, 1);
+    expect(c.lastTestProtocol, AsrApiProtocol.openAi);
+
+    await _tapProtocol(tester, AsrApiProtocol.inference);
+    await tester.ensureVisible(find.byKey(testButton));
+    await tester.pump();
+    await tester.tap(find.byKey(testButton));
+    await tester.pump();
+    expect(c.testCalls, 2);
+    expect(c.lastTestProtocol, AsrApiProtocol.inference);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('520 窄窗与 2.0×：协议/模式选择器在内容列内且不溢出', (tester) async {
+    final c = _AsrTestController(
+      settings: const AsrSettings(
+        enabled: false,
+        baseUrl: 'http://127.0.0.1:8390',
+        mode: AsrMode.batch,
+      ),
+    );
+    await _pumpSettings(
+      tester,
+      size: const Size(520, 1800),
+      textScale: 2,
+      controller: c,
+    );
+    await _scrollToAsrForm(tester);
+
+    final groupWidth = tester.getSize(find.byKey(_asrGroup)).width;
+    final protocolFinder = find.byKey(_protocolField);
+    final modeFinder = find.byKey(_modeField);
+    expect(protocolFinder, findsOneWidget);
+    expect(modeFinder, findsOneWidget);
+    expect(tester.getSize(protocolFinder).width, lessThanOrEqualTo(groupWidth + 0.5));
+    expect(tester.getSize(modeFinder).width, lessThanOrEqualTo(groupWidth + 0.5));
+    expect(tester.takeException(), isNull);
+
+    await _tapProtocol(tester, AsrApiProtocol.inference);
+    expect(
+      find.byKey(const ValueKey('settings-asr-protocol-hint')),
+      findsOneWidget,
+    );
+    expect(tester.getSize(protocolFinder).width, lessThanOrEqualTo(groupWidth + 0.5));
+    expect(tester.getSize(modeFinder).width, lessThanOrEqualTo(groupWidth + 0.5));
     expect(tester.takeException(), isNull);
   });
 
@@ -1445,7 +1668,7 @@ void main() {
     expectHint(false, '改回语言后消失');
 
     // 模式
-    final modeFinder = find.byKey(const ValueKey('settings-asr-mode'));
+    final modeFinder = find.byKey(_modeField);
     await tester.tap(
       find.descendant(of: modeFinder, matching: find.text('自动')),
     );
@@ -1456,6 +1679,12 @@ void main() {
     );
     await tester.pump();
     expectHint(false, '改回模式后消失');
+
+    // 协议
+    await _tapProtocol(tester, AsrApiProtocol.inference);
+    expectHint(true, '修改协议后出现');
+    await _tapProtocol(tester, AsrApiProtocol.openAi);
+    expectHint(false, '改回协议后消失');
 
     // 分块
     await _enterAsr(tester, _chunkField, '12');
@@ -2208,6 +2437,7 @@ class _AsrTestController extends RecorderController {
   int saveCalls = 0;
   int probeCalls = 0;
   int testCalls = 0;
+  AsrApiProtocol? lastTestProtocol;
 
   @override
   Future<AsrSettings> loadAsrSettings() async => settings;
@@ -2240,8 +2470,10 @@ class _AsrTestController extends RecorderController {
     required String language,
     required int timeoutMs,
     String? apiKey,
+    AsrApiProtocol protocol = AsrApiProtocol.openAi,
   }) async {
     testCalls++;
+    lastTestProtocol = protocol;
     return testResult ??
         const AsrTranscriptionTestResult(
           kind: AsrTranscriptionTestKind.invalidUrl,
@@ -2429,6 +2661,29 @@ Future<void> _settleAndReanchorSaves(WidgetTester tester) async {
 
 Finder _asrSwitch() =>
     find.descendant(of: find.byKey(_asrGroup), matching: find.byType(Switch));
+
+Set<AsrApiProtocol> _protocolSelection(WidgetTester tester) => tester
+    .widget<SegmentedButton<AsrApiProtocol>>(find.byKey(_protocolField))
+    .selected;
+
+Set<AsrMode> _modeSelection(WidgetTester tester) =>
+    tester.widget<SegmentedButton<AsrMode>>(find.byKey(_modeField)).selected;
+
+bool _modeEditable(WidgetTester tester) =>
+    tester
+        .widget<SegmentedButton<AsrMode>>(find.byKey(_modeField))
+        .onSelectionChanged !=
+    null;
+
+Future<void> _tapProtocol(WidgetTester tester, AsrApiProtocol protocol) async {
+  final selector = find.byKey(_protocolField);
+  await tester.ensureVisible(selector);
+  await tester.pump();
+  await tester.tap(
+    find.descendant(of: selector, matching: find.text(protocol.label)),
+  );
+  await tester.pump();
+}
 
 Finder _textField(Key key) =>
     find.descendant(of: find.byKey(key), matching: find.byType(TextField));

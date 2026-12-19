@@ -143,6 +143,9 @@ extension _AsrServiceTransportSession on AsrService {
   }
 
   _Transport _selectTransport({required bool healthy}) {
+    // The native protocol is batch-only: no WebSocket handshake or downgrade
+    // logic applies, whichever mode the form carries.
+    if (_settings.protocol == AsrApiProtocol.inference) return _Transport.batch;
     if (_settings.mode == AsrMode.batch) return _Transport.batch;
     if (_settings.mode == AsrMode.stream) return _Transport.stream;
     if (_autoDowngradeToBatch) return _Transport.batch;

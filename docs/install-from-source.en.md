@@ -106,14 +106,15 @@ The app starts `Contents/Resources/pcm2blackhole` with 8 arguments in a fixed or
 
 ## Optional: live transcription settings
 
-Live transcription is off by default and is optional; the ASR service implementation and deployment materials are not in this repository. The app is a pure client: it does not install models, start a local ASR runtime, or download weights. When unconfigured or unreachable, only transcription is affected; recording, the virtual microphone, and Typeless are unaffected.
+Live transcription is off by default and is optional; **this repository does not bundle a production ASR service, models, weights, or a runtime**. The app is a pure client: it does not install models, start a local ASR runtime, or download weights. When unconfigured or unreachable, only transcription is affected; recording, the virtual microphone, and Typeless are unaffected.
 
-- In the app's Settings page 「实时转写」, enter the service address (root address, without `/v1`), API Key, model, language, and transport mode (Auto / Streaming / Batch); the switch becomes available only after saving.
-- 「快速预设」 offers OpenAI / Groq / 本地服务; selecting one fills in the service address, model, and recommended transport mode, while the remaining fields stay editable.
-- 「发送测试音频」 uploads one 1.5 s tone synthesized in code to the address currently in the form; it only proves that the service accepts an upload and returns a response—it does not turn on the switch and does not prove the recording path or streaming mode.
+- In the app's Settings page 「实时转写」, choose the protocol (OpenAI-compatible or native `/inference`) and enter the service address (root address, without `/v1`; for the native protocol use the root, e.g. `http://127.0.0.1:8080`), API Key, model, language, and transport mode (Auto / Streaming / Batch); the switch becomes available only after saving. Choosing native `/inference` fixes the transport mode to batch; local keyless services can leave the API Key empty (sent anonymously, no `Authorization` header).
+- 「快速预设」 offers four presets — OpenAI / Groq / local service / whisper.cpp; selecting one fills in the service address, model, protocol, and recommended transport mode, while the remaining fields stay editable. whisper.cpp is native `/inference` (`http://127.0.0.1:8080`, batch, no API key); local service is OpenAI-compatible (`http://127.0.0.1:8390`).
+- 「发送测试音频」 uploads one 1.5 s tone synthesized in code to the address currently in the form using the selected protocol; it only proves that the service accepts an upload and returns a response—it does not turn on the switch and does not prove the recording path or streaming mode.
 - The API Key is hidden by default with a visibility toggle; when the macOS Keychain is unavailable it falls back to a 0600 file inside the app container, and if that is also unavailable it is kept only in process memory and must be re-entered after restarting the app.
 - Saved local recordings can also be transcribed or retranscribed from the detail page's 「更多操作」 or the list context menu 「转写 / 重新转写」, using the same ASR configuration; without a configured service the entry is absent.
-- With a cloud ASR service, audio leaves the machine and is subject to the provider's terms; local services such as whisper.cpp / mlx-whisper require an OpenAI-compatible shim first, and this repository does not ship one.
+- For a self-hosted local ASR service, see [examples/asr-shims/README.md](../examples/asr-shims/README.md) (Chinese): whisper.cpp server can connect directly over native `/inference`, and `examples/asr-shims/mlx_whisper_shim.py` exposes an OpenAI-compatible endpoint for mlx-whisper (Apple Silicon). The examples are not packaged in the installer and bundle no models, weights, or runtime.
+- With a cloud ASR service, audio leaves the machine and is subject to the provider's terms; the local example binds loopback `127.0.0.1` only—do not expose it publicly.
 
 ## Debugging the app or bridge separately
 
@@ -186,4 +187,5 @@ For the fuller set of verification gates, the rule that environments without a G
 - [contributing/verification.md](contributing/verification.md) (Chinese): verification gates, offline checks, and hardware-check definitions.
 - [packaging/README.md](../packaging/README.md) (Chinese) and [DEPLOYMENT.md](../DEPLOYMENT.md) (Chinese): packaging scripts, artifact layout, deployment acceptance, and rollback.
 - [bridge/README.md](../bridge/README.md) (Chinese): bridge arguments, self-test, readback watchdog, and the 30-minute soak.
+- [examples/asr-shims/README.md](../examples/asr-shims/README.md) (Chinese): optional local ASR examples (whisper.cpp direct native `/inference` and an mlx-whisper shim); not packaged in the installer.
 - [RELEASING.md](RELEASING.md) (Chinese): unsigned binary Release build, Draft upload, and manual publishing process.

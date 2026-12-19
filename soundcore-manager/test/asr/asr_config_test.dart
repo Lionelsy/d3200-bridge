@@ -135,6 +135,33 @@ void main() {
     });
   });
 
+  group('AsrApiProtocol', () {
+    test('wireName / label 与 parse 的 fail-closed 默认值', () {
+      expect(AsrApiProtocol.openAi.wireName, 'openai');
+      expect(AsrApiProtocol.inference.wireName, 'inference');
+      expect(AsrApiProtocol.openAi.label, 'OpenAI 兼容');
+      expect(AsrApiProtocol.inference.label, '原生 /inference');
+
+      expect(AsrApiProtocol.parse('inference'), AsrApiProtocol.inference);
+      expect(AsrApiProtocol.parse(' INFERENCE '), AsrApiProtocol.inference);
+      expect(AsrApiProtocol.parse('openai'), AsrApiProtocol.openAi);
+      for (final raw in <Object?>[
+        null,
+        42,
+        '',
+        'native',
+        'whisper',
+        <String>[],
+      ]) {
+        expect(
+          AsrApiProtocol.parse(raw),
+          AsrApiProtocol.openAi,
+          reason: '未知/非字符串一律回 openAi（$raw）',
+        );
+      }
+    });
+  });
+
   group('normalizedAsrBaseUrl', () {
     test('只接受 http/https/ws/wss，去尾部斜杠', () {
       expect(
@@ -181,6 +208,15 @@ void main() {
         http.transcriptionsUri.toString(),
         'http://127.0.0.1:8390/v1/audio/transcriptions',
       );
+      expect(http.inferenceUri.toString(), 'http://127.0.0.1:8390/inference');
+      expect(
+        http.batchUriFor(AsrApiProtocol.openAi).toString(),
+        'http://127.0.0.1:8390/v1/audio/transcriptions',
+      );
+      expect(
+        http.batchUriFor(AsrApiProtocol.inference).toString(),
+        'http://127.0.0.1:8390/inference',
+      );
 
       final ws = AsrEndpoint.tryParse('ws://127.0.0.1:9000')!;
       expect(
@@ -218,6 +254,7 @@ void main() {
       expect(settings.enabled, isFalse);
       expect(settings.hasBaseUrl, isFalse);
       expect(settings.mode, AsrMode.auto);
+      expect(settings.protocol, AsrApiProtocol.openAi);
       expect(settings.chunkSeconds, AsrSettings.defaultChunkSeconds);
       expect(settings.timeoutMs, AsrSettings.defaultTimeoutMs);
       expect(settings.timeout, const Duration(milliseconds: 15000));
@@ -228,9 +265,11 @@ void main() {
       const empty = AsrSettings();
       expect(empty.toJson().keys.toSet(), {
         'mode',
+        'protocol',
         'chunkSeconds',
         'timeoutMs',
       });
+      expect(empty.toJson()['protocol'], 'openai');
 
       const full = AsrSettings(
         enabled: true,
@@ -239,6 +278,7 @@ void main() {
         model: 'm',
         language: 'zh',
         mode: AsrMode.stream,
+        protocol: AsrApiProtocol.inference,
         chunkSeconds: 9,
         timeoutMs: 4000,
       );
@@ -250,9 +290,11 @@ void main() {
         'model',
         'language',
         'mode',
+        'protocol',
         'chunkSeconds',
         'timeoutMs',
       });
+      expect(json['protocol'], 'inference');
       expect(json['baseUrl'], 'http://127.0.0.1:8390');
       expect(
         json.keys,
@@ -278,8 +320,28 @@ void main() {
       expect(coerced.baseUrl, '');
       expect(coerced.apiKeyRef, isNull);
       expect(coerced.mode, AsrMode.auto);
+      expect(coerced.protocol, AsrApiProtocol.openAi);
       expect(coerced.chunkSeconds, AsrSettings.defaultChunkSeconds);
       expect(coerced.timeoutMs, AsrSettings.defaultTimeoutMs);
+
+      expect(
+        AsrSettings.fromJson(const {'protocol': ' INFERENCE '}).protocol,
+        AsrApiProtocol.inference,
+      );
+      expect(
+        AsrSettings.fromJson(const {'protocol': 'unknown-protocol'}).protocol,
+        AsrApiProtocol.openAi,
+        reason: '未知协议一律 fail-closed 回 openAi',
+      );
+      expect(
+        AsrSettings.fromJson(const {'protocol': 7}).protocol,
+        AsrApiProtocol.openAi,
+      );
+      expect(
+        AsrSettings.fromJson(const {'model': 'm', 'mode': 'batch'}).protocol,
+        AsrApiProtocol.openAi,
+        reason: '旧 asr_settings.json 没有 protocol 字段时回 openAi',
+      );
 
       expect(
         AsrSettings.fromJson(const {'chunkSeconds': 0}).chunkSeconds,
@@ -311,6 +373,7 @@ void main() {
         model: 'm',
         language: 'en',
         mode: AsrMode.batch,
+        protocol: AsrApiProtocol.inference,
         chunkSeconds: 3,
         timeoutMs: 2000,
       );
@@ -326,6 +389,17 @@ void main() {
         settings.copyWith(chunkSeconds: 999).chunkSeconds,
         60,
         reason: 'copyWith 也 clamp',
+      );
+      expect(settings.copyWith(protocol: AsrApiProtocol.inference).protocol,
+          AsrApiProtocol.inference);
+      expect(
+        settings.copyWith(protocol: AsrApiProtocol.inference).hashCode,
+        isNot(settings.hashCode),
+        reason: 'protocol 参与 equality/hashCode',
+      );
+      expect(
+        settings.copyWith(protocol: AsrApiProtocol.inference),
+        isNot(settings),
       );
     });
   });

@@ -96,6 +96,8 @@ has LICENSE "GPL-3.0-only" "LICENSE scopes blackhole-src as GPL-3.0-only"
 has LICENSE "blackhole-src/" "LICENSE names the GPL directory"
 has LICENSE "FlutterBluePlus" "LICENSE points at the FlutterBluePlus exception"
 has LICENSE "not covered by the MIT or GPL-3.0-only grants" "LICENSE excludes image/brand rights"
+has LICENSE "examples/" "LICENSE scopes examples/ under the MIT grant"
+has LICENSE "examples/asr-shims/README.md" "LICENSE names the optional ASR examples"
 lacks_re LICENSE '<COPYRIGHT[[:space:]]+HOLDER' "no unresolved copyright placeholder"
 
 # ---------------------------------------------------------------------------
@@ -106,6 +108,7 @@ has NOTICE "同名但不是同一个对象" "NOTICE explains the same-name/diffe
 has NOTICE "$DRIVER_NAME" "NOTICE names the driver bundle"
 has NOTICE "$DRIVER_BUNDLE_ID" "NOTICE names the driver bundle ID"
 has NOTICE "GPL-3.0-only" "NOTICE scopes the driver under GPL-3.0-only"
+has NOTICE "examples/" "NOTICE includes examples/ in the root license scope"
 has NOTICE "blackhole-src/NOTICE" "NOTICE points at the GPL modification notice"
 has NOTICE "Rocky Shi" "NOTICE keeps the upstream MIT attribution"
 has NOTICE "FlutterBluePlus" "NOTICE discloses FlutterBluePlus"

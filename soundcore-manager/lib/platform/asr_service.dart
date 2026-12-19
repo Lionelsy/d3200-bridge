@@ -49,6 +49,16 @@ class AsrLocalClient {
   /// [abort] cancels the request in flight: the connection is closed and the
   /// call fails with [AsrRequestCancelledException].
   Future<String> upload(List<int> wavBytes, {AsrRequestAbort? abort}) {
+    if (settings.protocol == AsrApiProtocol.inference) {
+      return _http.transcribeInferenceWav(
+        endpoint.inferenceUri,
+        wavBytes: wavBytes,
+        bearer: bearer,
+        language: settings.language,
+        timeout: settings.timeout,
+        abort: abort,
+      );
+    }
     return _http.transcribeWav(
       endpoint.transcriptionsUri,
       wavBytes: wavBytes,
@@ -61,7 +71,8 @@ class AsrLocalClient {
   }
 }
 
-/// A pure client for a user-configured OpenAI-compatible ASR service.
+/// A pure client for a user-configured ASR service (OpenAI-compatible or
+/// native `/inference`).
 ///
 /// The App no longer spawns a child process or looks for a local runtime
 /// tree: it connects to the service over HTTP/WebSocket, forwards the decoded
@@ -424,14 +435,16 @@ class AsrService {
   /// It creates no take/session, never touches PcmTap, health, healthDetail,
   /// events, `_transportNote` or the settings file, and never calls
   /// [_onBatchUploadVerified]. One call = at most one POST. The only HTTP
-  /// primitive is [AsrHttpClient.transcribeWav] (the same one the local-file
-  /// path uses); the only key resolution is [_ensureKey].
+  /// primitives are [AsrHttpClient.transcribeWav] (OpenAI-compatible) and
+  /// [AsrHttpClient.transcribeInferenceWav] (native `/inference`); the only key
+  /// resolution is [_ensureKey].
   Future<AsrTranscriptionTestResult> testTranscription({
     required String baseUrl,
     required String model,
     required String language,
     required int timeoutMs,
     String? apiKey,
+    AsrApiProtocol protocol = AsrApiProtocol.openAi,
   }) async {
     if (_testing) {
       return const AsrTranscriptionTestResult(
@@ -508,14 +521,23 @@ class AsrService {
       );
       AsrTranscriptionTestResult result;
       try {
-        final text = await _httpClient.transcribeWav(
-          endpoint.transcriptionsUri,
-          wavBytes: buildWav16k(buildAsrTestPcm16k()),
-          bearer: bearer,
-          model: model,
-          language: language,
-          timeout: Duration(milliseconds: timeout),
-        );
+        final wavBytes = buildWav16k(buildAsrTestPcm16k());
+        final text = protocol == AsrApiProtocol.inference
+            ? await _httpClient.transcribeInferenceWav(
+                endpoint.inferenceUri,
+                wavBytes: wavBytes,
+                bearer: bearer,
+                language: language,
+                timeout: Duration(milliseconds: timeout),
+              )
+            : await _httpClient.transcribeWav(
+                endpoint.transcriptionsUri,
+                wavBytes: wavBytes,
+                bearer: bearer,
+                model: model,
+                language: language,
+                timeout: Duration(milliseconds: timeout),
+              );
         if (_credentialsBlocked(epoch) != null) {
           result = const AsrTranscriptionTestResult(
             kind: AsrTranscriptionTestKind.stale,
@@ -527,8 +549,9 @@ class AsrService {
       } on AsrTransportException catch (error) {
         result = _mapTranscriptionTestError(error, timeoutMs: timeout);
       } catch (_) {
-        // transcribeWav only throws AsrTransportException; keep any unexpected
-        // failure classified and body-free instead of surfacing it raw.
+        // The upload primitives only throw AsrTransportException; keep any
+        // unexpected failure classified and body-free instead of surfacing it
+        // raw.
         result = const AsrTranscriptionTestResult(
           kind: AsrTranscriptionTestKind.network,
           message: 'ASR 服务请求失败，请检查服务地址与网络',
@@ -1198,6 +1221,51 @@ class AsrService {
     }
     final timeout = _settings.timeout;
     _transportNote = null;
+
+    if (_settings.protocol == AsrApiProtocol.inference) {
+      // Native protocol: `/health` is the only probe. A 2xx answer is enough
+      // to select batch transport; `/v1/models` is never queried and no
+      // WebSocket handshake is attempted regardless of [AsrMode].
+      blocked = _credentialsBlocked(epoch);
+      if (blocked != null) return blocked;
+      AsrHttpResult? nativeHealth;
+      String? nativeHealthFailure;
+      try {
+        nativeHealth = await _httpClient.get(
+          endpoint.healthUri,
+          bearer: bearer,
+          timeout: timeout,
+        );
+      } on AsrTransportException catch (error) {
+        nativeHealthFailure = redactAsrSecretText(
+          error.message,
+          secret: bearer,
+        );
+      }
+      _Transport selected;
+      if (nativeHealth != null && nativeHealth.isSuccess) {
+        selected = _selectTransport(healthy: true);
+      } else if (nativeHealth != null &&
+          _isAuthStatus(nativeHealth.statusCode)) {
+        return _Preparation.fail(
+          'ASR 服务鉴权失败（HTTP ${nativeHealth.statusCode}）',
+          configError: true,
+        );
+      } else {
+        final reason = nativeHealthFailure != null
+            ? '/health: $nativeHealthFailure'
+            : '/health: HTTP ${nativeHealth?.statusCode ?? "无响应"}';
+        return _Preparation.fail('ASR 服务不可用（$reason）');
+      }
+      if (selected == _Transport.batch) {
+        _transportNote ??= '批量模式仅验证连通/鉴权，未验证上传转写';
+      }
+      blocked = _credentialsBlocked(epoch);
+      if (blocked != null) return blocked;
+      _transport = selected;
+      _transportPrepared = true;
+      return const _Preparation.ok();
+    }
 
     AsrHttpResult? health;
     String? healthFailure;

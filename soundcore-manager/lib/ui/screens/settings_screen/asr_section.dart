@@ -24,6 +24,7 @@ class _AsrSectionState extends State<_AsrSection> {
   final TextEditingController _timeoutMs = TextEditingController();
 
   AsrMode _mode = AsrMode.auto;
+  AsrApiProtocol _protocol = AsrApiProtocol.openAi;
   AsrSettings _settings = const AsrSettings();
   bool _loaded = false;
   bool _saving = false;
@@ -35,6 +36,7 @@ class _AsrSectionState extends State<_AsrSection> {
   String _baselineModel = '';
   String _baselineLanguage = '';
   AsrMode _baselineMode = AsrMode.auto;
+  AsrApiProtocol _baselineProtocol = AsrApiProtocol.openAi;
   String _baselineChunk = '${AsrSettings.defaultChunkSeconds}';
   String _baselineTimeout = '${AsrSettings.defaultTimeoutMs}';
 
@@ -44,6 +46,7 @@ class _AsrSectionState extends State<_AsrSection> {
         _model.text != _baselineModel ||
         _language.text != _baselineLanguage ||
         _mode != _baselineMode ||
+        _protocol != _baselineProtocol ||
         _chunkSeconds.text.trim() != _baselineChunk ||
         _timeoutMs.text.trim() != _baselineTimeout ||
         _apiKey.text.trim().isNotEmpty ||
@@ -88,6 +91,9 @@ class _AsrSectionState extends State<_AsrSection> {
   Future<void> _load() async {
     final settings = await context.read<RecorderController>().loadAsrSettings();
     if (!mounted) return;
+    final loadedMode = settings.protocol == AsrApiProtocol.inference
+        ? AsrMode.batch
+        : settings.mode;
     setState(() {
       _settings = settings;
       _baseUrl.text = settings.baseUrl;
@@ -95,11 +101,13 @@ class _AsrSectionState extends State<_AsrSection> {
       _language.text = settings.language;
       _chunkSeconds.text = '${settings.chunkSeconds}';
       _timeoutMs.text = '${settings.timeoutMs}';
-      _mode = settings.mode;
+      _mode = loadedMode;
+      _protocol = settings.protocol;
       _baselineUrl = settings.baseUrl;
       _baselineModel = settings.model;
       _baselineLanguage = settings.language;
-      _baselineMode = settings.mode;
+      _baselineMode = loadedMode;
+      _baselineProtocol = settings.protocol;
       _baselineChunk = '${settings.chunkSeconds}';
       _baselineTimeout = '${settings.timeoutMs}';
       _apiKeyError = null;
@@ -117,9 +125,22 @@ class _AsrSectionState extends State<_AsrSection> {
     setState(() {
       _baseUrl.text = preset.baseUrl;
       _model.text = preset.model;
-      _mode = preset.mode;
+      _protocol = preset.protocol;
+      _mode = preset.protocol == AsrApiProtocol.inference
+          ? AsrMode.batch
+          : preset.mode;
       final language = preset.language;
       if (language != null) _language.text = language;
+      _testResult = null;
+    });
+  }
+
+  /// Switching to the native `/inference` protocol locks the transport to
+  /// batch; switching back to OpenAI-compatible re-enables the mode selector.
+  void _onProtocolChanged(AsrApiProtocol protocol) {
+    setState(() {
+      _protocol = protocol;
+      if (protocol == AsrApiProtocol.inference) _mode = AsrMode.batch;
       _testResult = null;
     });
   }
@@ -185,7 +206,8 @@ class _AsrSectionState extends State<_AsrSection> {
       baseUrl: _baseUrl.text,
       model: _model.text,
       language: _language.text,
-      mode: _mode,
+      mode: _protocol == AsrApiProtocol.inference ? AsrMode.batch : _mode,
+      protocol: _protocol,
       chunkSeconds: chunk!,
       timeoutMs: timeout!,
     );
@@ -207,6 +229,9 @@ class _AsrSectionState extends State<_AsrSection> {
     }
     if (!mounted) return;
     if (result.ok) {
+      final savedMode = result.settings.protocol == AsrApiProtocol.inference
+          ? AsrMode.batch
+          : result.settings.mode;
       setState(() {
         _settings = result.settings;
         _baseUrl.text = result.settings.baseUrl;
@@ -214,11 +239,13 @@ class _AsrSectionState extends State<_AsrSection> {
         _language.text = result.settings.language;
         _chunkSeconds.text = '${result.settings.chunkSeconds}';
         _timeoutMs.text = '${result.settings.timeoutMs}';
-        _mode = result.settings.mode;
+        _mode = savedMode;
+        _protocol = result.settings.protocol;
         _baselineUrl = result.settings.baseUrl;
         _baselineModel = result.settings.model;
         _baselineLanguage = result.settings.language;
-        _baselineMode = result.settings.mode;
+        _baselineMode = savedMode;
+        _baselineProtocol = result.settings.protocol;
         _baselineChunk = '${result.settings.chunkSeconds}';
         _baselineTimeout = '${result.settings.timeoutMs}';
         _apiKey.clear();
@@ -300,6 +327,7 @@ class _AsrSectionState extends State<_AsrSection> {
         language: _language.text,
         timeoutMs: rawTimeout,
         apiKey: key.isEmpty ? null : key,
+        protocol: _protocol,
       );
     } finally {
       if (mounted) setState(() => _testing = false);
@@ -537,9 +565,9 @@ class _AsrSectionState extends State<_AsrSection> {
                   ),
                   const SizedBox(height: AppSpacing.xs),
                   const Text(
-                    '快速预设只填服务地址、模型与传输模式：地址不要带 /v1；'
-                    'OpenAI 预设会清空语言，Groq 与本地预设保留你填写的语言。'
-                    '其余字段仍可手动修改。',
+                    '快速预设只填服务地址、模型、协议与传输模式：地址不要带 /v1；'
+                    'OpenAI 预设会清空语言，其余预设保留你填写的语言；'
+                    '原生 /inference 固定为批量、免 Key。其余字段仍可手动修改。',
                     style: TextStyle(
                       color: AppColors.textMuted,
                       fontSize: 12,
@@ -644,21 +672,58 @@ class _AsrSectionState extends State<_AsrSection> {
                     stacked: stackedFields,
                   ),
                   const SizedBox(height: AppSpacing.sm),
+                  SegmentedButton<AsrApiProtocol>(
+                    key: const ValueKey('settings-asr-protocol'),
+                    segments: [
+                      for (final protocol in AsrApiProtocol.values)
+                        ButtonSegment(
+                          value: protocol,
+                          label: Text(protocol.label),
+                        ),
+                    ],
+                    selected: {_protocol},
+                    showSelectedIcon: false,
+                    onSelectionChanged: _saving
+                        ? null
+                        : (selection) {
+                            if (selection.isNotEmpty) {
+                              _onProtocolChanged(selection.first);
+                            }
+                          },
+                  ),
+                  if (_protocol == AsrApiProtocol.inference) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    const Text(
+                      '原生 /inference 固定使用批量模式；API Key 可留空（匿名发送）。',
+                      key: ValueKey('settings-asr-protocol-hint'),
+                      style: TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 12,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: AppSpacing.sm),
                   SegmentedButton<AsrMode>(
                     key: const ValueKey('settings-asr-mode'),
                     segments: [
                       for (final mode in AsrMode.values)
                         ButtonSegment(value: mode, label: Text(mode.label)),
                     ],
-                    selected: {_mode},
+                    selected: {
+                      _protocol == AsrApiProtocol.inference
+                          ? AsrMode.batch
+                          : _mode,
+                    },
                     showSelectedIcon: false,
-                    onSelectionChanged: _saving
-                        ? null
-                        : (selection) {
-                            if (selection.isNotEmpty) {
-                              setState(() => _mode = selection.first);
-                            }
-                          },
+                    onSelectionChanged:
+                        (_saving || _protocol == AsrApiProtocol.inference)
+                            ? null
+                            : (selection) {
+                                if (selection.isNotEmpty) {
+                                  setState(() => _mode = selection.first);
+                                }
+                              },
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   _fieldPair(

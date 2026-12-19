@@ -56,7 +56,7 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；安装完成后
 - **用完删除设备录音（默认开）**：只删除 App 自己开始并正常结束、且 Mac 本地副本完整校验通过的实时会话；设备按键开始/停止、暂停、断连的录音一律保留；设置损坏或不可读时回退为关闭（不删除任何设备录音）。
 - **同时保留 WAV 副本（默认关）**：设置 → 录音保留 → 同时保留 WAV 副本开启后，仅对之后完成的录音额外生成 WAV，不回填历史；详情页「更多操作 → 导出为 WAV」的单次导出不受该开关限制。
 - **Wi-Fi 导出与续传**：在「录音库」→「设备端」点「通过 Wi-Fi 下载全部」，按提示连接录音豆热点后批量导出设备端录音；未完成批次可在录音库顶部横幅选择继续或丢弃（丢弃不会删除已导出文件）；macOS 15+ 首次导出需在「系统设置 → 隐私与安全性 → 本地网络」中允许 `D3200 Bridge`；「导出时自动连接设备热点」默认关，仅在系统支持自动加入时显示。
-- **实时转写（默认关）**：可选功能，只连接你自行配置或自建的 OpenAI 兼容 ASR 服务；已保存录音也可在详情页或右键选择「转写 / 重新转写」；未配置服务时不显示入口，ASR 服务实现不在本仓库。
+- **实时转写（默认关）**：可选功能，支持 OpenAI 兼容与原生 `/inference` 两种协议，只连接你自行配置或自建的 ASR 服务；已保存录音也可在详情页或右键选择「转写 / 重新转写」；未配置服务时不显示入口；仓库不内置生产 ASR 服务、模型或权重，`examples/asr-shims/` 仅提供不随安装包打包的可选示例。
 - **菜单栏与提醒**：菜单栏图标可开始、暂停、继续、结束录音，切换声场，查看连接与默认输入状态以及「最近提醒」；关闭窗口只是隐藏到菜单栏，录音与桥接继续。应用内提醒（提示音、未读角标、「最近提醒」、主窗口横幅）默认开，保留最近 20 条，菜单栏面板显示其中 5 条，打开面板只清除未读角标。
 - **默认输入守卫（默认关）**：设置 → 音频链路开启「防止蓝牙耳机抢走麦克风」后，系统默认输入原为虚拟麦克风且被蓝牙耳机等设备变化切走时会尝试自动切回；「设为默认输入」只尝试一次，失败时打开系统声音设置。
 - **后台监听空闲休眠（默认开）与诊断**：设置 → 诊断「空闲时暂停回读监听」默认开启（下一次启动生效）；空闲时暂停后台监听，通常可让菜单栏麦克风指示灯熄灭，音频到来时自动唤醒，极端情况下录音开头可能延迟恢复，期间界面可能显示「正常（空闲）」；同一页还提供本地试音自检、导出诊断包与重新校验并删除设备副本。
@@ -95,11 +95,11 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；安装完成后
 
 实时转写是可选功能，默认关闭，不影响录音与虚拟麦克风链路：
 
-- App 只作为客户端连接**你自行配置或自建**的 OpenAI 兼容 ASR 服务（本地或云端），不安装模型，也不启动本地 ASR 运行时、不下载权重。
-- **ASR 服务的实现与部署材料不在本仓库中**；本仓库只保留 App 侧的客户端功能代码。
-- 在 设置 → 实时转写 填写服务根地址（不要带 `/v1`）、模型与语言，保存后按需开启；API Key 默认隐藏，可切换显示。
-- 设置 → 实时转写 内置 OpenAI、Groq 与本地服务三条快速预设，选中后自动填入服务地址、模型与推荐传输模式，仍可手动修改任意字段。
-- 「发送测试音频」会用 1.5 秒合成音向当前表单地址真实上传一次，只证明服务接受上传并返回响应，不证明录音链路或流式模式。
+- App 只作为客户端连接**你自行配置或自建**的 ASR 服务（本地或云端），支持两种协议：**OpenAI 兼容**（批量 `/v1/audio/transcriptions`，可选流式）与**原生 `/inference`**（如 whisper.cpp server，仅批量、免 Key）。App 不安装模型、不启动本地 ASR 运行时、不下载权重。
+- **本仓库不内置生产 ASR 服务、模型或权重**；只保留 App 侧客户端功能代码与 `examples/asr-shims/` 可选示例（不随安装包打包，说明见 [examples/asr-shims/README.md](examples/asr-shims/README.md)）。
+- 在 设置 → 实时转写 选择协议并填写服务根地址（不要带 `/v1`；原生 `/inference` 填根地址如 `http://127.0.0.1:8080`）、模型与语言等，保存后按需开启；API Key 默认隐藏、可切换显示，本地免 Key 服务可留空。选择「原生 /inference」时传输模式固定为批量。
+- 设置 → 实时转写 内置四条快速预设：OpenAI、Groq、本地服务（OpenAI 兼容，`http://127.0.0.1:8390`）与 whisper.cpp（原生 `/inference`，`http://127.0.0.1:8080`）；选中后自动填入服务地址、模型、协议与推荐传输模式，仍可手动修改任意字段。
+- 「发送测试音频」会用 1.5 秒合成音按当前表单的协议与地址真实上传一次，只证明服务接受上传并返回响应，不证明录音链路或流式模式。
 - 已保存的本地录音也可在详情页「更多操作」或列表右键选择「转写 / 重新转写」；未配置服务时没有该入口。
 - 使用云端 ASR 时，音频会离开本机并受服务商条款约束；只用虚拟麦克风 + Typeless 时，音频只在本机回环内流动。
 
@@ -140,6 +140,7 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；安装完成后
 - [docs/README.md](docs/README.md)：全部公开文档的总索引，逐项标注语言与用途。
 - [INSTALL.md](INSTALL.md)（[English](INSTALL.en.md)）：安装、Gatekeeper 放行、首次配置、升级与迁移、卸载、常见问题。
 - [docs/install-from-source.md](docs/install-from-source.md)（[English](docs/install-from-source.en.md)）：从源码构建的前提、步骤与产物。
+- [examples/asr-shims/README.md](examples/asr-shims/README.md)：可选的本地 ASR 示例（whisper.cpp server 直连原生 `/inference` 与 mlx-whisper 的 OpenAI 兼容 shim）；不随安装包打包，不内置模型、权重或运行时。
 - [docs/migrate-from-preview.md](docs/migrate-from-preview.md)（[English](docs/migrate-from-preview.en.md)）：从旧预览版迁移本地数据与密钥。
 - [docs/architecture.md](docs/architecture.md)（[English](docs/architecture.en.md)）：音频链路、技术规格、术语与硬性约束。
 - 维护、发布与许可：[DEPLOYMENT.md](DEPLOYMENT.md)、[docs/RELEASING.md](docs/RELEASING.md)、[CONTRIBUTING.md](CONTRIBUTING.md)、[SECURITY.md](SECURITY.md)、[THIRD-PARTY.md](THIRD-PARTY.md)。
@@ -173,7 +174,7 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；安装完成后
 
 ## 许可与第三方内容
 
-- **自有代码与文档采用 MIT**：`bridge/`、`packaging/`、仓库文档，以及 `soundcore-manager/` 的本地修改与新增部分，版权为 **Copyright (c) 2026 Lionelsy**；根 [LICENSE](LICENSE) 是 MIT 全文加适用范围说明，归因与排除项见 [NOTICE](NOTICE)。
+- **自有代码与文档采用 MIT**：`bridge/`、`packaging/`、`examples/`、仓库文档，以及 `soundcore-manager/` 的本地修改与新增部分，版权为 **Copyright (c) 2026 Lionelsy**；根 [LICENSE](LICENSE) 是 MIT 全文加适用范围说明，归因与排除项见 [NOTICE](NOTICE)。
 - **上游 `soundcore-manager/` 保持 MIT**：基于 [tacshi/Soundcore](https://github.com/tacshi/Soundcore)，上游 MIT 声明（**Copyright (c) 2026 Rocky Shi**）原样保留在 [soundcore-manager/LICENSE](soundcore-manager/LICENSE)，本地修改声明见 [soundcore-manager/LICENSE.local](soundcore-manager/LICENSE.local)。
 - **`blackhole-src/` 可构建驱动的代码与构建文件为 GPL-3.0-only**：它是 BlackHole 0.7.1 的修改版（含 GPLv3 §5(a) 修改声明）；完整许可见 [blackhole-src/LICENSE](blackhole-src/LICENSE)，修改声明见 [blackhole-src/NOTICE](blackhole-src/NOTICE)。
 - **`blackhole-src/` 中的上游文档与品牌素材不由本项目重新许可**：例如 `CHANGELOG.md`、`VERSION`、`Installer/*.html`、`Images/`、`BlackHole.icns` 等仍属 Existential Audio Inc. 或其权利人，不在本项目的 GPL-3.0-only 授权范围内。

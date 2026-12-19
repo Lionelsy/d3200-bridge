@@ -119,13 +119,19 @@ flutter test
 
 ## 可选实时转写
 
-App 是纯客户端，只连接用户自行配置或自建的 OpenAI 兼容 ASR 服务（本地或云端；默认
-关闭，服务不可用不影响录音和虚拟麦克风）。**ASR 服务的实现与部署材料不在本仓库中**；
-本仓库只保留 App 侧的客户端功能代码，它是可选功能，不属于麦克风链路。
+App 是纯客户端，只连接用户自行配置或自建的 ASR 服务（本地或云端；默认关闭，服务不可用
+不影响录音和虚拟麦克风），支持 OpenAI 兼容与原生 `/inference` 两种协议。**本仓库不内置
+生产 ASR 服务、模型、权重或运行时**；本仓库只保留 App 侧客户端功能代码，它是可选功能，
+不属于麦克风链路。
 
-设置页提供 OpenAI / Groq / 本地服务三条快速预设（地址一律不带 `/v1`），并可用 1.5 秒
-代码合成音「发送测试音频」发一次真实上传；实测只证明服务接受上传并返回响应，不证明
-录音链路或流式模式（whisper.cpp / mlx-whisper 需要先写 shim，仓库不含 shim）。
+设置页提供 OpenAI / Groq / 本地服务（OpenAI 兼容，默认 `http://127.0.0.1:8390`）/
+whisper.cpp（原生 `/inference`，默认 `http://127.0.0.1:8080`，批量、免 Key）四条快速预设，
+地址一律不带 `/v1`，选中后自动填入地址、模型、协议与推荐传输模式；选择原生 `/inference`
+时传输模式固定为批量。可用 1.5 秒代码合成音「发送测试音频」按当前协议发一次真实上传；
+实测只证明服务接受上传并返回响应，不证明录音链路或流式模式。自行搭建本地 ASR 服务可参考
+[examples/asr-shims/README.md](../examples/asr-shims/README.md)：whisper.cpp server 可直连
+原生 `/inference`，`mlx_whisper_shim.py` 为 mlx-whisper 提供 OpenAI 兼容端点；示例不随
+安装包打包，也不内置模型、权重或运行时。
 
 已保存的本地录音也可以在详情页「更多操作」或列表右键选择「转写 / 重新转写」，使用同一套
 ASR 配置；未配置服务时不显示该入口，直接从 `.opus` 解码，实时开关关闭时同样可用。
@@ -139,6 +145,7 @@ ASR 配置；未配置服务时不显示该入口，直接从 `.opus` 解码，�
 - [docs/install-from-source.md](../docs/install-from-source.md)：从源码构建 App、驱动与安装包。
 - [docs/migrate-from-preview.md](../docs/migrate-from-preview.md)：从旧版升级与迁移。
 - [../bridge/README.md](../bridge/README.md)：桥接原理与调试。
+- [../examples/asr-shims/README.md](../examples/asr-shims/README.md)：可选本地 ASR 示例（whisper.cpp 直连与 mlx-whisper shim）。
 - [../packaging/README.md](../packaging/README.md)：打包与安装包。
 - [../docs/contributing/verification.md](../docs/contributing/verification.md)：验证门禁。
 

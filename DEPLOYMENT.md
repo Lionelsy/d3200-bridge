@@ -535,9 +535,9 @@ sudo ./packaging/uninstall.sh --legacy   # 另删两代历史遗留驱动
 对外分发时，安装包同时包含 App 与 GPL-3.0-only 的修改版驱动；两者不链接，App 通过
 CoreAudio 写入虚拟设备，是否构成单一作品或聚合需律师确认。许可边界：
 
-- **自有代码与文档（MIT）**：`bridge/`、`packaging/`、文档，以及 `soundcore-manager/`
-  的本地修改与新增，Copyright (c) 2026 Lionelsy，按根 [LICENSE](LICENSE) 的 MIT 条款
-  授权；本地修改声明见 `soundcore-manager/LICENSE.local`。
+- **自有代码与文档（MIT）**：`bridge/`、`packaging/`、`examples/`、文档，以及
+  `soundcore-manager/` 的本地修改与新增，Copyright (c) 2026 Lionelsy，按根
+  [LICENSE](LICENSE) 的 MIT 条款授权；本地修改声明见 `soundcore-manager/LICENSE.local`。
 - **上游 `soundcore-manager/`（MIT）**：来自 `tacshi/Soundcore`，Copyright (c) 2026
   Rocky Shi，原声明原样保留在 [soundcore-manager/LICENSE](soundcore-manager/LICENSE)。
 - **`blackhole-src/` 可构建驱动的代码与构建文件（GPL-3.0-only）**：全文见

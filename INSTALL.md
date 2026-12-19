@@ -110,7 +110,7 @@ codesign -dv "/Applications/D3200 Bridge.app"           # 安装后预期 Signat
 - **桥接自动启动**：桥接由 App 自动启动并写入虚拟麦克风，不需要终端或任何脚本；只有设备处于录音状态时才会有实时音频。**不要使用聚合设备**（Aggregate Device），它会导致虚拟麦克风没有声音。
 - **后台监听空闲休眠（默认开）**：设置 → 诊断 →「空闲时暂停回读监听」默认开启，暂停空闲时的回读监听以释放麦克风占用；音频到来时会自动唤醒，期间界面可能显示「正常（空闲）」，极端情况下录音开头可能延迟恢复；更改在下一次启动 App 生效，可在同一设置中关闭。唤醒时序仍待真机确认。
 - **录音保留**：设置 → 录音保留 → 「用完删除设备录音」默认开启：只删除 App 自己开始并正常结束、且本地副本完整的实时录音；设备按键开始/停止、暂停、断连的录音会保留。「同时保留 WAV 副本」默认关闭，默认只保留 `.opus`。
-- **声场模式与实时转写**：声场模式（设置或菜单栏可切换）：`远端` / `衣领` / `贴嘴` / `原声`；`原声` 关闭软件声场处理，直接输出设备解码后的音频。实时转写默认关闭，需要你在 设置 → 实时转写 自行配置 OpenAI 兼容的 ASR 服务；ASR 服务的实现与部署材料不在本仓库中。
+- **声场模式与实时转写**：声场模式（设置或菜单栏可切换）：`远端` / `衣领` / `贴嘴` / `原声`；`原声` 关闭软件声场处理，直接输出设备解码后的音频。实时转写默认关闭，需要你在 设置 → 实时转写 自行配置 ASR 服务，支持 OpenAI 兼容与原生 `/inference` 两种协议（内置 OpenAI / Groq / 本地服务 / whisper.cpp 四条快速预设）；本仓库不内置生产 ASR 服务、模型或权重，`examples/asr-shims/` 仅提供不随安装包打包的可选示例。
 - **试音自检**：设置 → 诊断 提供「试音自检」：录 3 秒给出音量太轻 / 削波判定、实测 RMS 与峰值，并可一键切换到推荐声场；录音时的实时电平显示设备原始输入，不含声场处理。
 - **应用内提醒**：应用内提醒默认开启，包含提示音、状态栏角标、菜单栏「最近提醒」与主窗口顶部横幅；可在 设置 → 提醒 调整总开关、分类与提示音。
 - **菜单栏模式**：App 以菜单栏模式运行：关窗只是隐藏，蓝牙连接、录音与桥接继续在后台；菜单栏图标提供显示主窗口、开始/暂停/继续/结束录音、切换声场与退出。
@@ -200,7 +200,7 @@ sudo pkgutil --forget io.github.lionelsy.d3200mic.driver
 
 ## 许可与第三方内容
 
-- **自有代码与文档（MIT）**：`bridge/`、`packaging/`、文档，以及 `soundcore-manager/` 的本地修改与新增部分，版权为 **Copyright (c) 2026 Lionelsy**，按 [LICENSE](LICENSE) 的 MIT 条款授权；根 [LICENSE](LICENSE) 是 MIT 全文加适用范围说明，[NOTICE](NOTICE) 记录归因与排除项。
+- **自有代码与文档（MIT）**：`bridge/`、`packaging/`、`examples/`、文档，以及 `soundcore-manager/` 的本地修改与新增部分，版权为 **Copyright (c) 2026 Lionelsy**，按 [LICENSE](LICENSE) 的 MIT 条款授权；根 [LICENSE](LICENSE) 是 MIT 全文加适用范围说明，[NOTICE](NOTICE) 记录归因与排除项。
 - **上游 `soundcore-manager/`（MIT）**：来自 [tacshi/Soundcore](https://github.com/tacshi/Soundcore)，**Copyright (c) 2026 Rocky Shi**，MIT 声明原样保留在 [soundcore-manager/LICENSE](soundcore-manager/LICENSE)。
 - **`blackhole-src/` 可构建驱动的代码与构建文件（GPL-3.0-only）**：`BlackHole/` 下的 C 源码与 plist、Xcode 工程及其 workspace/scheme、测试、安装/卸载脚本按 GPL-3.0-only 授权，并带 GPLv3 §5(a) 修改声明；全文见 [blackhole-src/LICENSE](blackhole-src/LICENSE)，修改声明见 [blackhole-src/NOTICE](blackhole-src/NOTICE)。该目录中的上游文档与品牌素材不由本项目重新许可。
 - **[blackhole-src/README.md](blackhole-src/README.md)（MIT）**：这是本项目重写的驱动说明，不是上游 README，作为仓库文档按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。

@@ -494,9 +494,41 @@ class FakeAsrServer {
   int get streamAttempts =>
       requests.where((u) => u.path == '/v1/stream').length;
 
-  /// Batch requests, including non-2xx and redirects.
-  int get transcriptionRequests =>
+  /// OpenAI-compatible batch requests (`/v1/audio/transcriptions` only),
+  /// including non-2xx and redirects. Kept OpenAI-only so existing OpenAI
+  /// tests fail if uploads are misrouted to `/inference`.
+  int get transcriptionRequests => openAiTranscriptionRequests;
+
+  /// Batch requests on either protocol (`/v1/audio/transcriptions` or
+  /// `/inference`), including non-2xx and redirects.
+  int get totalTranscriptionRequests => requests
+      .where(
+        (u) => u.path == '/v1/audio/transcriptions' || u.path == '/inference',
+      )
+      .length;
+
+  /// OpenAI-compatible batch requests only.
+  int get openAiTranscriptionRequests =>
       requests.where((u) => u.path == '/v1/audio/transcriptions').length;
+
+  /// Native `/inference` batch requests only.
+  int get inferenceRequests =>
+      requests.where((u) => u.path == '/inference').length;
+
+  bool get sawInferenceRequest => inferenceRequests > 0;
+
+  /// Uploads received on the native `/inference` endpoint.
+  List<FakeBatchUpload> get inferenceBatches => batches
+      .where((upload) => upload.uri.path == '/inference')
+      .toList(growable: false);
+
+  /// Alias for [inferenceBatches].
+  List<FakeBatchUpload> get inferenceUploads => inferenceBatches;
+
+  /// Uploads received on `/v1/audio/transcriptions`.
+  List<FakeBatchUpload> get openAiBatches => batches
+      .where((upload) => upload.uri.path == '/v1/audio/transcriptions')
+      .toList(growable: false);
 
   Future<void> _handle(HttpRequest request) async {
     requests.add(request.uri);
@@ -514,6 +546,8 @@ class FakeAsrServer {
             'data': <Object>[],
           });
         case '/v1/audio/transcriptions':
+          await _handleUpload(request);
+        case '/inference':
           await _handleUpload(request);
         case '/v1/stream':
           await _handleStream(request);
@@ -757,7 +791,11 @@ class FakeAsrServer {
 /// Injectable [AsrHttpClient]: records probes and can fail with classified
 /// transport errors instead of using the network.
 class RecordingHttpClient extends AsrHttpClient {
-  RecordingHttpClient({this.onGet, this.onTranscribe});
+  RecordingHttpClient({
+    this.onGet,
+    this.onTranscribe,
+    this.onTranscribeInference,
+  });
 
   final List<({Uri uri, String? bearer})> gets =
       <({Uri uri, String? bearer})>[];
@@ -765,11 +803,26 @@ class RecordingHttpClient extends AsrHttpClient {
   uploads =
       <({String? bearer, String model, String language, List<int> wav})>[];
 
-  /// Observed abort tokens / inactivity overrides for the latest upload.
+  final List<({Uri uri, String? bearer, String language, List<int> wav})>
+  inferenceUploads =
+      <({Uri uri, String? bearer, String language, List<int> wav})>[];
+
+  /// Alias for [inferenceUploads].
+  List<({Uri uri, String? bearer, String language, List<int> wav})>
+  get nativeUploads => inferenceUploads;
+
+  /// Observed abort tokens / inactivity overrides for the latest OpenAI upload.
   final List<Object?> aborts = <Object?>[];
   final List<Duration?> inactivityTimeouts = <Duration?>[];
   Object? lastAbort;
   Duration? lastInactivityTimeout;
+
+  /// Observed abort tokens / inactivity overrides for the latest native
+  /// `/inference` upload.
+  final List<Object?> inferenceAborts = <Object?>[];
+  final List<Duration?> inferenceInactivityTimeouts = <Duration?>[];
+  Object? lastInferenceAbort;
+  Duration? lastInferenceInactivityTimeout;
 
   /// Returns the response for a GET; throw [AsrTransportException] to
   /// simulate timeout/network failure.
@@ -785,6 +838,16 @@ class RecordingHttpClient extends AsrHttpClient {
     String language,
   )?
   onTranscribe;
+
+  /// Returns the recognized text for the native `/inference` endpoint; throw
+  /// [AsrTransportException] to simulate a failed upload.
+  Future<String> Function(
+    Uri uri,
+    List<int> wav,
+    String? bearer,
+    String language,
+  )?
+  onTranscribeInference;
 
   @override
   Future<AsrHttpResult> get(
@@ -832,6 +895,36 @@ class RecordingHttpClient extends AsrHttpClient {
       );
     }
     return handler(uri, wavBytes, bearer, model, language);
+  }
+
+  @override
+  Future<String> transcribeInferenceWav(
+    Uri uri, {
+    required List<int> wavBytes,
+    String? bearer,
+    required String language,
+    Duration timeout = const Duration(seconds: 15),
+    Duration? inactivityTimeout,
+    AsrRequestAbort? abort,
+  }) async {
+    inferenceUploads.add((
+      uri: uri,
+      bearer: bearer,
+      language: language,
+      wav: wavBytes,
+    ));
+    inferenceAborts.add(abort);
+    inferenceInactivityTimeouts.add(inactivityTimeout);
+    lastInferenceAbort = abort;
+    lastInferenceInactivityTimeout = inactivityTimeout;
+    final handler = onTranscribeInference;
+    if (handler == null) {
+      throw const AsrTransportException(
+        AsrTransportFailure.network,
+        'RecordingHttpClient: no onTranscribeInference handler',
+      );
+    }
+    return handler(uri, wavBytes, bearer, language);
   }
 
   @override

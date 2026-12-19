@@ -1,5 +1,6 @@
-// Quick-fill templates for the OpenAI-compatible ASR form, plus the synthetic
-// 1.5 s test tone used by 「发送测试音频」.
+// Quick-fill templates for the ASR form (OpenAI-compatible and native
+// `/inference` protocols), plus the synthetic 1.5 s test tone used by
+// 「发送测试音频」.
 //
 // Deliberately NOT named `asr_*.dart`: the preset table has to name third-party
 // model ids, while the ASR-source audit test forbids model names in `asr_*`
@@ -13,10 +14,11 @@ import 'asr_config.dart';
 
 /// One click-to-fill service template.
 ///
-/// [baseUrl] is a service *root*: the client itself appends
-/// `/v1/audio/transcriptions` (and `/health`, `/v1/models`), so a template must
-/// never carry `/v1`. [language] is `null` when the preset keeps whatever the
-/// user already typed, and `''` when it must clear the field.
+/// [baseUrl] is a service *root*: the client itself appends the endpoint path
+/// for [protocol] (`/v1/audio/transcriptions` for OpenAI-compatible,
+/// `/inference` for native), so a template must never carry `/v1`.
+/// [language] is `null` when the preset keeps whatever the user already typed,
+/// and `''` when it must clear the field.
 @immutable
 class AsrPreset {
   const AsrPreset({
@@ -26,6 +28,7 @@ class AsrPreset {
     required this.model,
     required this.note,
     required this.mode,
+    this.protocol = AsrApiProtocol.openAi,
     this.language,
   });
 
@@ -48,11 +51,14 @@ class AsrPreset {
   /// Recommended transport mode.
   final AsrMode mode;
 
+  /// Wire protocol the preset speaks; OpenAI-compatible unless stated.
+  final AsrApiProtocol protocol;
+
   /// `null` keeps the user's current language input; `''` clears it.
   final String? language;
 }
 
-/// Built-in OpenAI-compatible templates.
+/// Built-in quick-fill templates: OpenAI-compatible and native `/inference`.
 const List<AsrPreset> asrPresets = <AsrPreset>[
   AsrPreset(
     id: 'openai',
@@ -78,6 +84,15 @@ const List<AsrPreset> asrPresets = <AsrPreset>[
     model: '',
     note: '本地 OpenAI 兼容服务的默认端口；模型留空用服务端默认',
     mode: AsrMode.auto,
+  ),
+  AsrPreset(
+    id: 'whispercpp',
+    label: 'whisper.cpp',
+    baseUrl: 'http://127.0.0.1:8080',
+    model: '',
+    note: '原生 /inference 批量上传、免 Key；语言保留你当前填写的内容',
+    mode: AsrMode.batch,
+    protocol: AsrApiProtocol.inference,
   ),
 ];
 

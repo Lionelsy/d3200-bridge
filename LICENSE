@@ -31,6 +31,8 @@ applies to the project's own code and documentation:
 - bridge/ — the Swift PCM bridge (pcm2blackhole).
 - packaging/ — the driver and installer build, uninstall and verification
   scripts.
+- examples/ — optional ASR example shims and their documentation (see
+  examples/asr-shims/README.md); they are not packaged in the installer.
 - Repository documentation and notices: README.md, README.en.md, INSTALL.md,
   INSTALL.en.md, DEPLOYMENT.md, CONTRIBUTING.md, SECURITY.md,
   CODE_OF_CONDUCT.md, CHANGELOG.md, NOTICE, THIRD-PARTY.md, docs/, the issue,

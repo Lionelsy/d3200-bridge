@@ -37,6 +37,38 @@ enum AsrMode {
   }
 }
 
+/// Wire protocol spoken to the user-configured ASR service.
+///
+/// [openAi] keeps the OpenAI-compatible `/v1/audio/transcriptions` and
+/// `/v1/stream` contract. [inference] uses the native `/inference` batch
+/// endpoint (plus `/health` for probing) and never opens a WebSocket.
+enum AsrApiProtocol {
+  /// OpenAI-compatible endpoints: `/v1/audio/transcriptions`, `/v1/stream`.
+  openAi,
+
+  /// Native `/inference` multipart upload with `/health`-only probing.
+  inference;
+
+  String get wireName => switch (this) {
+    AsrApiProtocol.openAi => 'openai',
+    AsrApiProtocol.inference => 'inference',
+  };
+
+  String get label => switch (this) {
+    AsrApiProtocol.openAi => 'OpenAI 兼容',
+    AsrApiProtocol.inference => '原生 /inference',
+  };
+
+  /// Fail-closed: only `inference` (trimmed, case-insensitive) selects the
+  /// native protocol; every other value falls back to [openAi].
+  static AsrApiProtocol parse(Object? raw) {
+    if (raw is! String) return AsrApiProtocol.openAi;
+    return raw.trim().toLowerCase() == 'inference'
+        ? AsrApiProtocol.inference
+        : AsrApiProtocol.openAi;
+  }
+}
+
 /// Persisted ASR client configuration.
 ///
 /// Deliberately contains no secret: the API key lives in the Keychain, in a
@@ -52,6 +84,7 @@ class AsrSettings {
     this.model = '',
     this.language = '',
     this.mode = AsrMode.auto,
+    this.protocol = AsrApiProtocol.openAi,
     this.chunkSeconds = defaultChunkSeconds,
     this.timeoutMs = defaultTimeoutMs,
   });
@@ -98,6 +131,9 @@ class AsrSettings {
 
   final AsrMode mode;
 
+  /// Wire protocol: OpenAI-compatible (default) or native `/inference`.
+  final AsrApiProtocol protocol;
+
   /// Batch chunk length in seconds (1–60).
   final int chunkSeconds;
 
@@ -119,6 +155,7 @@ class AsrSettings {
     String? model,
     String? language,
     AsrMode? mode,
+    AsrApiProtocol? protocol,
     int? chunkSeconds,
     int? timeoutMs,
   }) {
@@ -131,6 +168,7 @@ class AsrSettings {
       model: model ?? this.model,
       language: language ?? this.language,
       mode: mode ?? this.mode,
+      protocol: protocol ?? this.protocol,
       chunkSeconds: (chunkSeconds ?? this.chunkSeconds).clamp(
         minChunkSeconds,
         maxChunkSeconds,
@@ -152,6 +190,7 @@ class AsrSettings {
       if (model.trim().isNotEmpty) 'model': model.trim(),
       if (language.trim().isNotEmpty) 'language': language.trim(),
       'mode': mode.wireName,
+      'protocol': protocol.wireName,
       'chunkSeconds': chunkSeconds.clamp(minChunkSeconds, maxChunkSeconds),
       'timeoutMs': timeoutMs.clamp(minTimeoutMs, maxTimeoutMs),
     };
@@ -176,6 +215,7 @@ class AsrSettings {
       model: stringValue('model'),
       language: stringValue('language'),
       mode: AsrMode.parse(decoded['mode']),
+      protocol: AsrApiProtocol.parse(decoded['protocol']),
       chunkSeconds: (rawChunk is int ? rawChunk : defaultChunkSeconds).clamp(
         minChunkSeconds,
         maxChunkSeconds,
@@ -196,6 +236,7 @@ class AsrSettings {
         other.model == model &&
         other.language == language &&
         other.mode == mode &&
+        other.protocol == protocol &&
         other.chunkSeconds == chunkSeconds &&
         other.timeoutMs == timeoutMs;
   }
@@ -208,6 +249,7 @@ class AsrSettings {
     model,
     language,
     mode,
+    protocol,
     chunkSeconds,
     timeoutMs,
   );
@@ -276,6 +318,14 @@ class AsrEndpoint {
   Uri get healthUri => Uri.parse('$httpBase/health');
   Uri get modelsUri => Uri.parse('$httpBase/v1/models');
   Uri get transcriptionsUri => Uri.parse('$httpBase/v1/audio/transcriptions');
+
+  /// Native batch endpoint, e.g. `http://127.0.0.1:8080/inference`.
+  Uri get inferenceUri => Uri.parse('$httpBase/inference');
+
+  /// Batch upload endpoint for [protocol]; [transcriptionsUri] stays the
+  /// default for [AsrApiProtocol.openAi].
+  Uri batchUriFor(AsrApiProtocol protocol) =>
+      protocol == AsrApiProtocol.inference ? inferenceUri : transcriptionsUri;
 
   /// `/v1/stream?model=…&language=…&sample_rate=48000`.
   ///

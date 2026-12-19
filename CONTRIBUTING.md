@@ -310,8 +310,8 @@ Wi-Fi 导出与断点续传、热点自动加入及等待超时后平台迟到�
 > 全文见 `LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES/`。
 
 - 根 `LICENSE` 是 MIT 全文加适用范围说明（Copyright (c) 2026 Lionelsy；另含
-  Portions Copyright (c) 2026 Rocky Shi）：覆盖 `bridge/`、`packaging/`、仓库文档，以及
-  `soundcore-manager/` 中的本地修改与新增。
+  Portions Copyright (c) 2026 Rocky Shi）：覆盖 `bridge/`、`packaging/`、`examples/`、
+  仓库文档，以及 `soundcore-manager/` 中的本地修改与新增。
 - `soundcore-manager/` 上游代码保持 MIT（Copyright (c) 2026 Rocky Shi，
   `soundcore-manager/LICENSE:1-3` 原样保留）；本地修改与新增有
   `soundcore-manager/LICENSE.local` 的独立 MIT 声明（Copyright (c) 2026 Lionelsy）。

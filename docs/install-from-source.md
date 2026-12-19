@@ -106,14 +106,15 @@ App 启动 `Contents/Resources/pcm2blackhole` 时使用固定顺序的 8 项参�
 
 ## 可选：实时转写配置
 
-实时转写默认关闭，属于可选功能；ASR 服务实现与部署材料不在本仓库，App 是纯客户端，不安装模型、不启动本地 ASR 运行时、不下载权重。未配置或服务不可达时只影响转写，不影响录音、虚拟麦克风与 Typeless。
+实时转写默认关闭，属于可选功能；**本仓库不内置生产 ASR 服务、模型、权重或运行时**，App 是纯客户端，不安装模型、不启动本地 ASR 运行时、不下载权重。未配置或服务不可达时只影响转写，不影响录音、虚拟麦克风与 Typeless。
 
-- 在 App 设置页「实时转写」填写服务地址（根地址，不要带 `/v1`）、API Key、模型、语言与传输模式（自动 / 流式 / 批量），保存后开关才可用。
-- 「快速预设」提供 OpenAI / Groq / 本地服务三项，选中后自动填入服务地址、模型与推荐传输模式，其余字段仍可手动修改。
-- 「发送测试音频」用 1.5 秒代码合成音向当前表单地址发一次真实上传，只证明服务接受上传并返回响应，不会开启开关，也不证明录音链路或流式模式。
+- 在 App 设置页「实时转写」选择协议（OpenAI 兼容或原生 `/inference`）并填写服务地址（根地址，不要带 `/v1`；原生协议可填如 `http://127.0.0.1:8080`）、API Key、模型、语言与传输模式（自动 / 流式 / 批量），保存后开关才可用；选择原生 `/inference` 时传输模式固定为批量，本地免 Key 服务可将 API Key 留空（匿名发送，不发 `Authorization`）。
+- 「快速预设」提供 OpenAI / Groq / 本地服务 / whisper.cpp 四项，选中后自动填入服务地址、模型、协议与推荐传输模式，其余字段仍可手动修改；其中 whisper.cpp 为原生 `/inference`（`http://127.0.0.1:8080`、批量、免 Key），本地服务为 OpenAI 兼容（`http://127.0.0.1:8390`）。
+- 「发送测试音频」用 1.5 秒代码合成音按当前表单协议向当前地址发一次真实上传，只证明服务接受上传并返回响应，不会开启开关，也不证明录音链路或流式模式。
 - API Key 默认隐藏并可切换显示；macOS Keychain 不可用时回退到 App 容器内的 0600 文件，仍不可用则只保存在进程内存、重启 App 后需要重新填写。
 - 已保存的本地录音也可在详情页「更多操作」或列表右键选择「转写 / 重新转写」，使用同一套 ASR 配置；未配置服务时没有该入口。
-- 使用云端 ASR 时音频会离开本机，受服务商条款约束；whisper.cpp / mlx-whisper 等本地服务需要先提供 OpenAI 兼容 shim，仓库不含 shim。
+- 自行搭建本地 ASR 可参考 [examples/asr-shims/README.md](../examples/asr-shims/README.md)：whisper.cpp server 可直连原生 `/inference`，`examples/asr-shims/mlx_whisper_shim.py` 为 mlx-whisper 提供 OpenAI 兼容端点（Apple Silicon）。示例不随安装包打包，也不内置模型、权重或运行时。
+- 使用云端 ASR 时音频会离开本机，受服务商条款约束；本地服务示例默认只绑定回环 `127.0.0.1`，不要公开暴露。
 
 ## 单独调试 App 或桥接
 
@@ -186,4 +187,5 @@ ffmpeg -re -f s16le -ar 48000 -ac 1 -i ./tone48k.raw -f s16le - | ./pcm2blackhol
 - [contributing/verification.md](contributing/verification.md)：验证门禁、离线检查与真机检查口径。
 - [packaging/README.md](../packaging/README.md) 与 [DEPLOYMENT.md](../DEPLOYMENT.md)：打包脚本、产物结构、部署验收与回滚。
 - [bridge/README.md](../bridge/README.md)：桥接参数、自测、readback watchdog 与 30 分钟 soak。
+- [examples/asr-shims/README.md](../examples/asr-shims/README.md)：可选本地 ASR 示例（whisper.cpp 直连原生 `/inference` 与 mlx-whisper shim）；不随安装包打包。
 - [RELEASING.md](RELEASING.md)：未签名二进制 Release 的构建、Draft 上传与人工发布流程。

@@ -10,9 +10,10 @@ import '../platform/asr_config.dart';
 ///
 /// Kept out of [AppSettings]: R1b freezes that class at exactly five fields and
 /// `app_settings.json` sanitizes unknown keys on startup. This file therefore
-/// owns `{enabled, baseUrl, apiKeyRef, model, language, mode, chunkSeconds,
-/// timeoutMs}` and **never contains the API key** — the key lives in the
-/// Keychain or process memory, referenced only by [AsrSettings.apiKeyRef].
+/// owns `{enabled, baseUrl, apiKeyRef, model, language, mode, protocol,
+/// chunkSeconds, timeoutMs}` and **never contains the API key** — the key lives
+/// in the Keychain or process memory, referenced only by
+/// [AsrSettings.apiKeyRef].
 ///
 /// Same fail-closed semantics as [AppSettingsStore]: only an explicit
 /// `"enabled": true` turns the feature on; a missing, unreadable, corrupt or

@@ -263,7 +263,7 @@ App 首次打开都可能被 Gatekeeper 拦截：右键 pkg/App → 打开，或
 ## 许可
 
 根 `LICENSE` 已定稿：MIT（Copyright (c) 2026 Lionelsy，另含 Portions Copyright
-(c) 2026 Rocky Shi），覆盖 `bridge/`、`packaging/`、仓库文档，以及
+(c) 2026 Rocky Shi），覆盖 `bridge/`、`packaging/`、`examples/`、仓库文档，以及
 `soundcore-manager/` 中的本地修改与新增。
 
 - **soundcore-manager/**：上游代码保持 MIT（Copyright (c) 2026 Rocky Shi，

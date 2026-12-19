@@ -1540,6 +1540,11 @@ void main() {
       reason: '原声直通/远端/衣领/贴嘴分段按钮必须全部纳入 Tab 覆盖',
     );
     expect(
+      countBase('settings-asr-protocol'),
+      AsrApiProtocol.values.length,
+      reason: 'OpenAI 兼容/原生 /inference 分段按钮必须全部纳入 Tab 覆盖',
+    );
+    expect(
       countBase('settings-asr-mode'),
       AsrMode.values.length,
       reason: '自动/流式/批量分段按钮必须全部纳入 Tab 覆盖',
@@ -1547,6 +1552,7 @@ void main() {
     expect(countBase('settings-asr-preset-openai'), 1);
     expect(countBase('settings-asr-preset-groq'), 1);
     expect(countBase('settings-asr-preset-local'), 1);
+    expect(countBase('settings-asr-preset-whispercpp'), 1);
     for (final label in const [
       'settings-asr-base-url',
       'settings-asr-api-key',

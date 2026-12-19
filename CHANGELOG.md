@@ -253,8 +253,10 @@ WAV 隔离取舍等）。以下只记录代码、测试与构建层面的变化�
   本地服务；地址一律不带 `/v1`），选中后自动填地址、模型与推荐传输模式，仍可手动
   修改任意字段；「发送测试音频」用 1.5 秒代码合成音向当前表单地址发一次真实上传，
   只证明「服务接受上传并返回响应」，不证明录音链路，也不证明流式模式。whisper.cpp /
-  mlx-whisper 需要先写 shim，仓库不含 shim
-  （`soundcore-manager/lib/platform/transcription_presets.dart`）。
+  mlx-whisper 当时需要自行准备 shim（本仓库当时不含示例）
+  （`soundcore-manager/lib/platform/transcription_presets.dart`）。注：本条记录
+  1.2.0+10 当时的状态；后续版本已支持原生 `/inference`、新增 whisper.cpp 预设（共四条）
+  并在 `examples/asr-shims/` 提供可选示例，见当前文档。
 - **固件兼容性提示**：设备页、首次连接引导与连接/绑定失败提示会说明 03.56+ 可能要求
   绑定密钥认证（本版本未实现），高于已验证基线 04.92 的固件兼容性未验证；只提示，
   不改变绑定/录音行为（`soundcore-manager/lib/protocol/firmware_compat.dart`）。

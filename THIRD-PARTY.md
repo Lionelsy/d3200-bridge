@@ -203,11 +203,15 @@ Flutter 构建在 App bundle 的 `flutter_assets` 下生成 `NOTICES.Z`，解压
 
 ## 7. 可选 ASR 功能
 
-App 保留可选的 ASR（语音转写）功能代码，但 **ASR 服务不在本仓库**，属于可选功能，
-不随源码发布提供，也不随 App 或驱动产物分发：
+App 保留可选的 ASR（语音转写）功能代码，支持 OpenAI 兼容与原生 `/inference` 两种协议，
+属于可选功能，不随 App 或驱动产物分发：
 
-- 本仓库不包含 ASR 服务端、Python 依赖、模型权重或参考部署脚本。
-- 若要启用，需自行部署服务，并逐项核对所用依赖与模型权重的许可证与安全边界。
+- 本仓库不内置生产 ASR 服务端、模型权重或运行时；安装包与驱动包不包含这些内容。若要启用，
+  需自行部署服务，并逐项核对所用依赖与模型权重的许可证与安全边界。
+- `examples/asr-shims/` 提供不随安装包打包的可选示例（`mlx_whisper_shim.py` 与说明文档），
+  按根 `LICENSE` 的 MIT 条款授权：`mlx_whisper_shim.py` 仅使用 Python 3 标准库并在转写时
+  惰性调用使用者自行安装的第三方运行时，不内置模型、权重或运行时。mlx-whisper、whisper.cpp
+  等第三方工具不在本仓库内，遵循各自许可。
 - 该服务不参与 `PcmTap → pcm2blackhole → soundcore Work` 麦克风链路；它的监听地址、
   鉴权与 TLS 配置由使用者负责。不要把未加鉴权的明文服务暴露到公网或不可信局域网。
 

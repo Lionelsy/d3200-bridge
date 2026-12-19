@@ -46,6 +46,7 @@ const _apiKeyField = ValueKey('settings-asr-api-key');
 const _modelField = ValueKey('settings-asr-model');
 const _languageField = ValueKey('settings-asr-language');
 const _modeField = ValueKey('settings-asr-mode');
+const _protocolField = ValueKey('settings-asr-protocol');
 const _chunkField = ValueKey('settings-asr-chunk-seconds');
 const _timeoutField = ValueKey('settings-asr-timeout-ms');
 const _saveButton = ValueKey('settings-asr-save');
@@ -131,12 +132,12 @@ void main() {
   });
 
   group('预设表', () {
-    test('三条 OpenAI 兼容预设：地址不带 /v1、能被规范化，mode/model/note 齐全', () {
-      expect(asrPresets, hasLength(3));
+    test('四条预设：地址不带 /v1、能被规范化，protocol/mode/model/note 齐全', () {
+      expect(asrPresets, hasLength(4));
       final byId = {for (final preset in asrPresets) preset.id: preset};
       expect(
         byId.keys,
-        containsAll(const ['openai', 'groq', 'local']),
+        containsAll(const ['openai', 'groq', 'local', 'whispercpp']),
         reason: '预设 id 是 UI key settings-asr-preset-<id> 的稳定标识',
       );
       for (final preset in asrPresets) {
@@ -146,7 +147,7 @@ void main() {
         expect(
           preset.baseUrl,
           isNot(contains('/v1')),
-          reason: '客户端自己拼 /v1/audio/transcriptions；地址带 /v1 会变成 /v1/v1/…',
+          reason: '客户端自己拼端点路径；地址带 /v1 会变成 /v1/v1/…',
         );
         expect(
           normalizedAsrBaseUrl(preset.baseUrl),
@@ -162,15 +163,26 @@ void main() {
       expect(byId['openai']!.baseUrl, 'https://api.openai.com');
       expect(byId['openai']!.model, 'gpt-transcribe');
       expect(byId['openai']!.mode, AsrMode.batch);
+      expect(byId['openai']!.protocol, AsrApiProtocol.openAi);
       expect(byId['groq']!.baseUrl, 'https://api.groq.com/openai');
       expect(byId['groq']!.model, 'whisper-large-v3-turbo');
       expect(byId['groq']!.mode, AsrMode.batch);
+      expect(byId['groq']!.protocol, AsrApiProtocol.openAi);
       expect(byId['local']!.baseUrl, 'http://127.0.0.1:8390');
       expect(byId['local']!.model, '', reason: '本地服务模型留空用服务端默认');
       expect(byId['local']!.mode, AsrMode.auto);
+      expect(byId['local']!.protocol, AsrApiProtocol.openAi);
+      expect(byId['whispercpp']!.label, 'whisper.cpp');
+      expect(byId['whispercpp']!.baseUrl, 'http://127.0.0.1:8080');
+      expect(byId['whispercpp']!.model, '', reason: '原生预设不填模型（也不发送 model）');
+      expect(byId['whispercpp']!.mode, AsrMode.batch);
+      expect(byId['whispercpp']!.protocol, AsrApiProtocol.inference);
+      expect(byId['whispercpp']!.language, isNull, reason: '保留用户输入的语言');
+      expect(byId['whispercpp']!.note, contains('/inference'));
+      expect(byId['whispercpp']!.note, contains('免 Key'));
     });
 
-    test('语言策略：OpenAI 预设清空（空串），Groq/本地保留用户输入（null）', () {
+    test('语言策略：OpenAI 预设清空（空串），其余预设保留用户输入（null）', () {
       final byId = {for (final preset in asrPresets) preset.id: preset};
       expect(
         byId['openai']!.language,
@@ -179,6 +191,7 @@ void main() {
       );
       expect(byId['groq']!.language, isNull, reason: 'null = 保留用户当前输入，不得静默覆盖');
       expect(byId['local']!.language, isNull, reason: 'null = 保留用户当前输入，不得静默覆盖');
+      expect(byId['whispercpp']!.language, isNull, reason: 'null = 保留用户当前输入，不得静默覆盖');
     });
 
     test('预设表是纯数据：无文件/进程 I/O、不引用本地模型目录', () {
@@ -203,7 +216,7 @@ void main() {
           reason: '预设文件必须保持纯数据（命中 $forbidden）',
         );
       }
-      // 地址只允许 http(s)：预设只描述 OpenAI 兼容的 HTTP 服务。
+      // 地址只允许 http(s)：预设只描述 HTTP 服务。
       for (final preset in asrPresets) {
         expect(
           Uri.parse(preset.baseUrl).scheme,
@@ -225,6 +238,7 @@ void main() {
 
       expect(_fieldText(tester, _urlField), 'https://api.groq.com/openai');
       expect(_fieldText(tester, _modelField), 'whisper-large-v3-turbo');
+      expect(_protocolSelection(tester), {AsrApiProtocol.openAi});
       expect(_modeSelection(tester), {AsrMode.batch});
       expect(
         _fieldText(tester, _apiKeyField),
@@ -303,6 +317,7 @@ void main() {
       expect(json['chunkSeconds'], 9);
       expect(json['timeoutMs'], 20000);
       expect(json['mode'], 'batch', reason: '预设选的传输模式在保存后保留');
+      expect(json['protocol'], 'openai', reason: 'OpenAI 兼容预设保存 protocol=openai');
       expect(
         raw,
         isNot(contains('whisper-large-v3-turbo')),
@@ -311,6 +326,72 @@ void main() {
       await _settleAndReanchorSaves(tester);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'whisper.cpp 预设填入原生 /inference 与批量：保留语言、禁用模式选择，落盘 protocol=inference',
+      (tester) async {
+        await _pumpSettings(tester);
+
+        await _enterField(tester, _languageField, 'zh');
+        await _tapPreset(tester, 'whispercpp');
+
+        expect(_fieldText(tester, _urlField), 'http://127.0.0.1:8080');
+        expect(_fieldText(tester, _modelField), '');
+        expect(_protocolSelection(tester), {AsrApiProtocol.inference});
+        expect(_modeSelection(tester), {AsrMode.batch});
+        expect(
+          tester
+              .widget<SegmentedButton<AsrMode>>(find.byKey(_modeField))
+              .onSelectionChanged,
+          isNull,
+          reason: '原生 /inference 强制批量并禁用模式选择',
+        );
+        expect(
+          find.byKey(const ValueKey('settings-asr-protocol-hint')),
+          findsOneWidget,
+        );
+        expect(
+          _fieldText(tester, _languageField),
+          'zh',
+          reason: 'whisper.cpp 预设保留用户输入的语言',
+        );
+        expect(_fieldText(tester, _apiKeyField), isEmpty, reason: '预设不替用户填 Key');
+        expect(
+          find.byKey(const ValueKey('settings-asr-unsaved-hint')),
+          findsOneWidget,
+        );
+
+        await _tapButton(tester, _saveButton);
+        await _settleAsync(
+          tester,
+          () =>
+              find.text('已保存。').evaluate().isNotEmpty &&
+              AsrService.instance.settings.protocol == AsrApiProtocol.inference,
+          reason: '原生预设保存完成',
+        );
+        final raw = (await tester.runAsync(() => _settingsFile.readAsString()))!;
+        final json = jsonDecode(raw) as Map<String, dynamic>;
+        expect(json['baseUrl'], 'http://127.0.0.1:8080');
+        expect(json['protocol'], 'inference');
+        expect(json['mode'], 'batch', reason: '即使原表单为自动，也强制落盘批量');
+        expect(json['language'], 'zh');
+        expect(json.containsKey('model'), isFalse, reason: '模型留空不落盘 model');
+        expect(
+          find.byKey(const ValueKey('settings-asr-unsaved-hint')),
+          findsNothing,
+          reason: '保存成功后未保存提示消失',
+        );
+        expect(
+          tester
+              .widget<SegmentedButton<AsrMode>>(find.byKey(_modeField))
+              .onSelectionChanged,
+          isNull,
+          reason: '保存后原生协议仍锁定批量',
+        );
+        await _settleAndReanchorSaves(tester);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 
   group('设置页：发送测试音频', () {
@@ -368,6 +449,90 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      '实测原生 /inference：切协议后只发一次 POST /inference，无 model、字段顺序固定',
+      (tester) async {
+        final server = (await tester.runAsync(FakeAsrServer.start))!;
+        addTearDown(server.close);
+        await _pumpSettings(tester);
+
+        await _tapProtocol(tester, AsrApiProtocol.inference);
+        await _enterField(tester, _urlField, server.baseUrl);
+        await _enterField(tester, _modelField, 'my-form-model');
+        await _enterField(tester, _languageField, 'zh');
+        await _enterField(tester, _apiKeyField, 'form-native-7');
+        await _tapButton(tester, _testButton);
+        await _settleAsync(
+          tester,
+          () => server.inferenceRequests == 1,
+          reason: '原生实测上传到达假服务',
+        );
+        await _settleAsync(
+          tester,
+          () => find.byKey(_testResult).evaluate().isNotEmpty,
+          reason: '结果面板出现',
+        );
+
+        expect(server.openAiTranscriptionRequests, 0);
+        expect(server.inferenceRequests, 1);
+        expect(server.getPaths, isEmpty, reason: '实测不探测 /health 或 /v1/models');
+        expect(server.sawStreamRequest, isFalse, reason: '原生实测不握手流式');
+        final upload = server.batches.single;
+        expect(upload.method, 'POST');
+        expect(upload.uri.path, '/inference');
+        expect(
+          upload.parts.map((part) => part.name).toList(),
+          ['file', 'response_format', 'language'],
+          reason: '原生 multipart 顺序：file → response_format=json → language',
+        );
+        expect(
+          upload.fields.containsKey('model'),
+          isFalse,
+          reason: '原生 /inference 不发送 model（即使表单里填过）',
+        );
+        expect(upload.fields['response_format'], 'json');
+        expect(upload.fields['language'], 'zh');
+        expect(upload.authorization, 'Bearer form-native-7');
+        expect(upload.headers['transfer-encoding'], isNull);
+        expect(upload.headers['content-length']?.single, isNotEmpty);
+        final wav = upload.wav;
+        expect(wav, isNotNull);
+        expect(wav!.riff, 'RIFF');
+        expect(wav.sampleRate, 16000);
+        expect(wav.channels, 1);
+        expect(wav.bitsPerSample, 16);
+        expect(wav.dataLength, 48000, reason: '1.5 s × 16 kHz × 2 B');
+        expect(
+          await tester.runAsync(() => _settingsFile.exists()),
+          isFalse,
+          reason: '实测不得把表单值写盘',
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('实测把当前协议透传给 controller', (tester) async {
+      final gate = Completer<AsrTranscriptionTestResult>();
+      final c = _PendingTestController(gate);
+      await _pumpSettings(tester, controller: c);
+
+      await _tapProtocol(tester, AsrApiProtocol.inference);
+      await _tapButton(tester, _testButton);
+      expect(c.testCalls, 1);
+      expect(c.lastProtocol, AsrApiProtocol.inference);
+
+      gate.complete(
+        const AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.success,
+          message: '测试音频转写成功',
+          text: '完成',
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
 
     testWidgets('实测成功：结果面板显示服务返回文本', (tester) async {
       final server = (await tester.runAsync(FakeAsrServer.start))!;
@@ -954,6 +1119,7 @@ class _PendingTestController extends RecorderController {
 
   final Completer<AsrTranscriptionTestResult> gate;
   int testCalls = 0;
+  AsrApiProtocol? lastProtocol;
 
   @override
   Future<AsrSettings> loadAsrSettings() async => const AsrSettings();
@@ -965,8 +1131,10 @@ class _PendingTestController extends RecorderController {
     required String language,
     required int timeoutMs,
     String? apiKey,
+    AsrApiProtocol protocol = AsrApiProtocol.openAi,
   }) {
     testCalls++;
+    lastProtocol = protocol;
     return gate.future;
   }
 }
@@ -1061,6 +1229,23 @@ Future<void> _enterField(WidgetTester tester, Key key, String text) async {
 
 Set<AsrMode> _modeSelection(WidgetTester tester) =>
     tester.widget<SegmentedButton<AsrMode>>(find.byKey(_modeField)).selected;
+
+Set<AsrApiProtocol> _protocolSelection(WidgetTester tester) => tester
+    .widget<SegmentedButton<AsrApiProtocol>>(find.byKey(_protocolField))
+    .selected;
+
+Future<void> _tapProtocol(
+  WidgetTester tester,
+  AsrApiProtocol protocol,
+) async {
+  final selector = find.byKey(_protocolField);
+  await tester.ensureVisible(selector);
+  await tester.pump();
+  await tester.tap(
+    find.descendant(of: selector, matching: find.text(protocol.label)),
+  );
+  await tester.pump();
+}
 
 VoidCallback? _onPressedOf(WidgetTester tester, Key key) =>
     tester.widget<ButtonStyleButton>(find.byKey(key)).onPressed;

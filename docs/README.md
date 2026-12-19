@@ -36,6 +36,17 @@
 | [CHANGELOG.md](../CHANGELOG.md) | 用户 / 贡献者 | 中文 | 版本变更记录与版本号事实。 |
 | [docs/README.md](README.md) | 所有人 | 中文 | 本索引：公开文档入口、语言标注与维护规则。 |
 
+## 示例
+
+实时转写是可选功能，支持 OpenAI 兼容与原生 `/inference` 两种协议，设置页提供 OpenAI / Groq / 本地服务 / whisper.cpp 四条快速预设；仓库不内置生产 ASR 服务、模型、权重或运行时。以下示例仅供自行搭建本地 ASR 服务时参考，不随安装包打包。
+
+| 路径 | 受众 | 语言 | 用途 |
+|---|---|---|---|
+| [examples/asr-shims/README.md](../examples/asr-shims/README.md) | 自行搭建本地 ASR 的用户 / 贡献者 | 中文 | 可选 ASR 示例：whisper.cpp server 直连原生 `/inference`（`127.0.0.1:8080`、批量、免 Key）与 mlx-whisper 的 OpenAI 兼容 shim（`127.0.0.1:8390`）的启动步骤、预设用法与隐私提醒。 |
+| [examples/asr-shims/mlx_whisper_shim.py](../examples/asr-shims/mlx_whisper_shim.py) | 自行搭建本地 ASR 的用户 / 贡献者 | English | 极简 OpenAI 兼容 HTTP shim（Python 3 标准库）：`/health`、`/v1/models`、`/v1/audio/transcriptions`，仅在转写时惰性导入 `mlx_whisper`；不内置模型、权重或运行时。 |
+
+示例按项目 MIT 许可（根 [LICENSE](../LICENSE) 覆盖）；`mlx-whisper` 等第三方工具不在本仓库内，遵循各自许可。
+
 ## 合规、安全与社区
 
 许可与安全披露以根 `LICENSE`、`NOTICE`、`THIRD-PARTY.md` 为准；安全漏洞只通过 GitHub Security Advisories 私下报告，不要开公开 Issue。
@@ -68,7 +79,7 @@
 | [packaging/install-notes.txt](../packaging/install-notes.txt) | 最终用户（随 Release 提供） | 中文 | 精简安装说明：校验和、Gatekeeper 放行、安装、升级与卸载。 |
 | [packaging/driver/DEPRECATED.md](../packaging/driver/DEPRECATED.md) | 维护者 / 迁移用户 | English | 两代历史遗留驱动 bundle 的文件名与 bundle ID 对照（只按文件名 + bundle ID 判断）。 |
 | [bridge/README.md](../bridge/README.md) | 贡献者 / 调试者 | 中文 | `pcm2blackhole` 桥接原理、构建、调试、自测与故障排查。 |
-| [soundcore-manager/README.md](../soundcore-manager/README.md) | 贡献者 / 调试者 | 中文 | Flutter App 的结构、构建、运行、测试与可选实时转写说明。 |
+| [soundcore-manager/README.md](../soundcore-manager/README.md) | 贡献者 / 调试者 | 中文 | Flutter App 的结构、构建、运行、测试与可选实时转写说明（OpenAI 兼容与原生 `/inference` 两种协议）。 |
 | [docs/ui/design-technical-spec.md](ui/design-technical-spec.md) | 贡献者 / 设计维护者 | 中文 | 菜单栏 NSPopover、多选整理与分阶段实施的交互与技术设计规格。 |
 | [docs/ui/design-visual-spec.md](ui/design-visual-spec.md) | 贡献者 / 设计维护者 | 中文 | 音频工作台的视觉设计规格与落地更新记录。 |
 | [docs/images/README.md](images/README.md) | 截图贡献者 / 维护者 | 中文 | 截图与占位图规范；当前唯一占位图 `docs/images/workbench-placeholder.svg` 为本项目原创示意图、按 MIT 授权，不属于 `NOTICE` 的 26 个第三方/品牌图片。 |

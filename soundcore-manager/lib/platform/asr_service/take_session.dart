@@ -470,6 +470,16 @@ class _TakeSession {
       final text = await retryPolicy.run<String>(
         () {
           if (stopped()) throw const AsrRequestCancelledException();
+          if (settings.protocol == AsrApiProtocol.inference) {
+            return service._httpClient.transcribeInferenceWav(
+              endpoint.inferenceUri,
+              wavBytes: wav,
+              bearer: apiKey,
+              language: settings.language,
+              timeout: settings.timeout,
+              abort: abort,
+            );
+          }
           return service._httpClient.transcribeWav(
             endpoint.transcriptionsUri,
             wavBytes: wav,

@@ -1307,12 +1307,14 @@ class RecorderController extends ChangeNotifier {
     required String language,
     required int timeoutMs,
     String? apiKey,
+    AsrApiProtocol protocol = AsrApiProtocol.openAi,
   }) => _asr.testTranscription(
     baseUrl: baseUrl,
     model: model,
     language: language,
     timeoutMs: timeoutMs,
     apiKey: apiKey,
+    protocol: protocol,
   );
 
   @visibleForTesting

@@ -208,9 +208,10 @@ class AsrHttpResult {
 
 /// Small HTTP client used only by the ASR service.
 ///
-/// Uses `dart:io` directly (no third-party dependency). Every request sets
-/// `Authorization: Bearer` and an explicit `Content-Length` on bodies; the key
-/// is never placed in a URL query string.
+/// Uses `dart:io` directly (no third-party dependency). Requests send
+/// `Authorization: Bearer` only when a non-empty bearer key is configured
+/// (anonymous local services omit the header), and bodies carry an explicit
+/// `Content-Length`; the key is never placed in a URL query string.
 class AsrHttpClient {
   AsrHttpClient({
     HttpClient? client,
@@ -255,7 +256,8 @@ class AsrHttpClient {
     return AsrHttpResult(statusCode: response.statusCode, body: body);
   }
 
-  /// POSTs one 16 kHz mono WAV chunk as multipart/form-data.
+  /// POSTs one 16 kHz mono WAV chunk as multipart/form-data to the
+  /// OpenAI-compatible `/v1/audio/transcriptions` endpoint.
   ///
   /// Returns the recognized text. A 401/403 is surfaced as
   /// [AsrTransportFailure.auth] so the caller never retries it. Every upload
@@ -269,17 +271,69 @@ class AsrHttpClient {
     Duration timeout = const Duration(seconds: 15),
     Duration? inactivityTimeout,
     AsrRequestAbort? abort,
+  }) {
+    final fields = <String, String>{
+      'response_format': 'json',
+      if (model.trim().isNotEmpty) 'model': _sanitizeField(model),
+      if (language.trim().isNotEmpty) 'language': _sanitizeField(language),
+    };
+    return _transcribeMultipart(
+      uri,
+      wavBytes: wavBytes,
+      bearer: bearer,
+      fields: fields,
+      timeout: timeout,
+      inactivityTimeout: inactivityTimeout,
+      abort: abort,
+    );
+  }
+
+  /// POSTs one 16 kHz mono WAV chunk to the native `/inference` endpoint.
+  ///
+  /// Multipart fields are fixed to `file` → `response_format=json` →
+  /// `language` (omitted when empty); no `model` field is sent. The bearer
+  /// header is omitted when no key is configured (anonymous servers), and the
+  /// remaining timeout/cancellation/classification contract is shared with
+  /// [transcribeWav].
+  Future<String> transcribeInferenceWav(
+    Uri uri, {
+    required List<int> wavBytes,
+    String? bearer,
+    required String language,
+    Duration timeout = const Duration(seconds: 15),
+    Duration? inactivityTimeout,
+    AsrRequestAbort? abort,
+  }) {
+    final fields = <String, String>{
+      'response_format': 'json',
+      if (language.trim().isNotEmpty) 'language': _sanitizeField(language),
+    };
+    return _transcribeMultipart(
+      uri,
+      wavBytes: wavBytes,
+      bearer: bearer,
+      fields: fields,
+      timeout: timeout,
+      inactivityTimeout: inactivityTimeout,
+      abort: abort,
+    );
+  }
+
+  /// Shared multipart WAV upload used by both wire protocols.
+  Future<String> _transcribeMultipart(
+    Uri uri, {
+    required List<int> wavBytes,
+    String? bearer,
+    required Map<String, String> fields,
+    required Duration timeout,
+    Duration? inactivityTimeout,
+    AsrRequestAbort? abort,
   }) async {
     _throwIfAborted(abort);
     final stopwatch = Stopwatch()..start();
     final boundary =
         '----anker-asr-${DateTime.now().microsecondsSinceEpoch}-'
         '${Random().nextInt(1 << 32).toRadixString(16)}';
-    final fields = <String, String>{
-      'response_format': 'json',
-      if (model.trim().isNotEmpty) 'model': _sanitizeField(model),
-      if (language.trim().isNotEmpty) 'language': _sanitizeField(language),
-    };
     final contentLength = _multipartContentLength(
       boundary,
       wavBytes.length,

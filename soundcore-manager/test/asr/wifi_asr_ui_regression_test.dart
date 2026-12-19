@@ -3452,6 +3452,7 @@ class _AsrUiController extends RecorderController {
     required String language,
     required int timeoutMs,
     String? apiKey,
+    AsrApiProtocol protocol = AsrApiProtocol.openAi,
   }) async {
     testCalls++;
     return const AsrTranscriptionTestResult(

@@ -166,7 +166,15 @@ void main() {
           .allMatches(source)
           .map((match) => match.group(1)!)
           .toList();
-      expect(urls, hasLength(3), reason: '三条预设的 baseUrl 都必须能被扫描到');
+      expect(urls, hasLength(4), reason: '四条预设的 baseUrl 都必须能被扫描到');
+      expect(
+        urls,
+        containsAll(const [
+          'http://127.0.0.1:8390',
+          'http://127.0.0.1:8080',
+        ]),
+        reason: '本地 OpenAI 兼容与原生 /inference 预设的地址都要可扫描',
+      );
       for (final url in urls) {
         expect(
           Uri.parse(url).scheme,
