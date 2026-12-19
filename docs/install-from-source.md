@@ -133,7 +133,7 @@ flutter build macos --debug
 
 ```bash
 cd bridge
-swiftc -swift-version 5 -o pcm2blackhole main.swift AudioProcessor.swift DriftResampler.swift \
+swiftc -swift-version 5 -o pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
   -framework AVFoundation -framework CoreAudio
 ./pcm2blackhole --self-test              # 纯逻辑自检，不需要音频设备
 ```

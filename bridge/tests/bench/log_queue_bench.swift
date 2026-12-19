@@ -1,7 +1,7 @@
 // Offline benchmark for the bridge asynchronous log queue.
 //
-// Compiled together with the declarations extracted verbatim from
-// bridge/main.swift by extract_log_queue.py. Stderr is redirected to a
+// Compiled together with the declarations extracted verbatim from the
+// combined bridge sources by extract_log_queue.py. Stderr is redirected to a
 // private file under the explicitly provided D3200_BENCH_TMP directory (the
 // system temporary directory APIs do not follow TMPDIR on macOS), and the
 // file is removed again before the program exits.

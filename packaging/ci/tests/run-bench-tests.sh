@@ -19,6 +19,8 @@ SUMMARIZER="$ROOT/bridge/tests/bench/summarize_bench.py"
 LOG_BENCH="$ROOT/bridge/tests/bench/log_queue_bench.swift"
 EXPECTED="$ROOT/bridge/tests/bench/expected_benchmarks.txt"
 MAIN_SWIFT="$ROOT/bridge/main.swift"
+POLICY_SWIFT="$ROOT/bridge/BridgePolicy.swift"
+SELFTEST_SWIFT="$ROOT/bridge/BridgeSelfTest.swift"
 DART_BENCH="$ROOT/soundcore-manager/tool/bench/dart_bench_test.dart"
 DART_COMMON="$ROOT/soundcore-manager/tool/bench/bench_common.dart"
 DSP_BENCH="$ROOT/bridge/tests/bench/dsp_bench.swift"
@@ -26,7 +28,8 @@ ALLOC_COUNTER="$ROOT/bridge/tests/bench/alloc_counter.c"
 
 for required in \
   "$RUNNER" "$EXTRACTOR" "$SUMMARIZER" "$LOG_BENCH" "$EXPECTED" \
-  "$MAIN_SWIFT" "$DART_BENCH" "$DART_COMMON" "$DSP_BENCH" "$ALLOC_COUNTER"
+  "$MAIN_SWIFT" "$POLICY_SWIFT" "$SELFTEST_SWIFT" \
+  "$DART_BENCH" "$DART_COMMON" "$DSP_BENCH" "$ALLOC_COUNTER"
 do
   if [ ! -f "$required" ]; then
     echo "missing required file: $required" >&2
@@ -39,6 +42,9 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/bench-runner-tests.XXXXXX")"
+# Read-only combined bridge source for the extractor behaviour checks.
+BRIDGE_SOURCES="$WORK/bridge-sources.swift"
+cat "$MAIN_SWIFT" "$POLICY_SWIFT" "$SELFTEST_SWIFT" > "$BRIDGE_SOURCES"
 ACTIVE_RUNNER_PID=""
 RUNNER_RC=""
 SENTINEL_PID=""
@@ -269,7 +275,7 @@ assert_present "log bench: keeps an absolute throughput floor" "$LOG_BENCH" "log
 # ---------------------------------------------------------------------------
 OUT_SWIFT="$WORK/LogQueueDecls.swift"
 expect_rc "extractor: extracts the real bridge/main.swift" 0 \
-  python3 "$EXTRACTOR" "$MAIN_SWIFT" "$OUT_SWIFT"
+  python3 "$EXTRACTOR" "$BRIDGE_SOURCES" "$OUT_SWIFT"
 if [ -f "$OUT_SWIFT" ]; then
   for token in \
     "import Foundation" \

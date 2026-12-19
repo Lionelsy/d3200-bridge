@@ -279,9 +279,10 @@ done
 
 # ------------------------------------------------------------- 2. Swift parse
 section 2 "Bridge compiles (parse only)"
-# All three bridge sources: main.swift, the sound-field DSP and the drift
-# resampler. Parsing only main.swift would miss syntax errors in the other two.
-BRIDGE_SWIFT_FILES=(bridge/main.swift bridge/AudioProcessor.swift bridge/DriftResampler.swift)
+# All five bridge sources: main.swift, BridgePolicy.swift, BridgeSelfTest.swift,
+# the sound-field DSP and the drift resampler. Parsing only main.swift would
+# miss syntax errors in the other files.
+BRIDGE_SWIFT_FILES=(bridge/main.swift bridge/BridgePolicy.swift bridge/BridgeSelfTest.swift bridge/AudioProcessor.swift bridge/DriftResampler.swift)
 MISSING_SWIFT=0
 for f in "${BRIDGE_SWIFT_FILES[@]}"; do
   if [ ! -f "$f" ]; then

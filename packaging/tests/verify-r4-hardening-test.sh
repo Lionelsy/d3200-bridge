@@ -2,9 +2,9 @@
 # Static/behavioural tests for verify-r4.sh hardening.
 #
 # Pins three properties of the local gate:
-#   1. the Swift parse stage covers all three bridge sources (main.swift, the
-#      sound-field DSP and the drift resampler), and the command it runs still
-#      parses the real tree;
+#   1. the Swift parse stage covers all five bridge sources (main.swift,
+#      BridgePolicy.swift, BridgeSelfTest.swift, the sound-field DSP and the
+#      drift resampler), and the command it runs still parses the real tree;
 #   2. every inspection temp directory is created under one TMP_ROOT;
 #   3. that TMP_ROOT is removed on every exit path, including an argument error
 #      (`exit 2`) and `--help` (`exit 0`).
@@ -28,17 +28,19 @@ CASES=0
 ok()  { printf 'OK    %s\n' "$*"; }
 bad() { printf 'BAD   %s\n' "$*"; FAIL=1; }
 
-# ---- 1. the parse stage names all three bridge sources ----------------------
+# ---- 1. the parse stage names all five bridge sources -----------------------
 CASES=$((CASES + 1))
 LIST_LINE="$(grep -nF 'BRIDGE_SWIFT_FILES=(' "$VERIFY" | head -1 | cut -d: -f1 || true)"
 PARSE_LINE="$(grep -nF 'swiftc -parse "${BRIDGE_SWIFT_FILES[@]}"' "$VERIFY" | head -1 | cut -d: -f1 || true)"
 if [ -n "$LIST_LINE" ] && [ -n "$PARSE_LINE" ] \
    && sed -n "${LIST_LINE}p" "$VERIFY" | grep -qF 'bridge/main.swift' \
+   && sed -n "${LIST_LINE}p" "$VERIFY" | grep -qF 'bridge/BridgePolicy.swift' \
+   && sed -n "${LIST_LINE}p" "$VERIFY" | grep -qF 'bridge/BridgeSelfTest.swift' \
    && sed -n "${LIST_LINE}p" "$VERIFY" | grep -qF 'bridge/AudioProcessor.swift' \
    && sed -n "${LIST_LINE}p" "$VERIFY" | grep -qF 'bridge/DriftResampler.swift'; then
-  ok "verify-r4 parses main.swift, AudioProcessor.swift and DriftResampler.swift"
+  ok "verify-r4 parses main.swift, BridgePolicy.swift, BridgeSelfTest.swift, AudioProcessor.swift and DriftResampler.swift"
 else
-  bad "verify-r4's Swift parse stage does not cover all three bridge sources"
+  bad "verify-r4's Swift parse stage does not cover all five bridge sources"
 fi
 
 # Run the array definition and the parse command as the script spells them, so
@@ -48,7 +50,7 @@ if command -v swiftc >/dev/null 2>&1; then
   if [ -n "$LIST_LINE" ] && [ -n "$PARSE_LINE" ] && (
       cd "$ROOT"
       eval "$(sed -n "${LIST_LINE}p" "$VERIFY")"
-      [ "${#BRIDGE_SWIFT_FILES[@]}" -eq 3 ] || exit 1
+      [ "${#BRIDGE_SWIFT_FILES[@]}" -eq 5 ] || exit 1
       swiftc -parse "${BRIDGE_SWIFT_FILES[@]}"
     ) > "$WORK/parse.out" 2>&1; then
     ok "the lifted swiftc -parse command accepts the current bridge sources"

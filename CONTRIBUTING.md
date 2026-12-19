@@ -95,7 +95,7 @@ cd soundcore-manager
 flutter pub get
 flutter analyze
 flutter test                    # 全量
-flutter test test/menu_bar_native_source_test.dart   # 只跑相关文件（示例）
+flutter test test/tooling/menu_bar_native_source_test.dart   # 只跑相关文件（示例）
 flutter build macos --debug
 ```
 
@@ -120,7 +120,7 @@ helper 在临时目录与嵌入后均以 ad-hoc 无 entitlements 签名，App �
 
 ```bash
 cd bridge
-swiftc -swift-version 5 -o pcm2blackhole main.swift AudioProcessor.swift DriftResampler.swift \
+swiftc -swift-version 5 -o pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
   -framework AVFoundation -framework CoreAudio
 ```
 
@@ -281,7 +281,7 @@ bash packaging/ci/run-bench.sh               # 离线性能基准（Dart 热路�
   （可用 `--out-dir` 保存 JSON；该基准不接入 GitHub CI，5× 回归阈值由本机或工作流门禁确认，
   真机音频时序与 soak 仍需部署机验收）。
 
-新增测试应与主题对应，放在公开树的现有测试文件或新增的 `soundcore-manager/test/*_test.dart`、
+新增测试应与主题对应，放在公开树的现有测试文件或新增的 `soundcore-manager/test/<category>/*_test.dart`（`<category>` 为现有分类目录之一）、
 `packaging/tests/*.sh` 或 `packaging/ci/tests/run-*.sh` 中，自包含、离线、不依赖真实设备、
 网络、真实时钟或共享临时目录；CI 辅助脚本自测统一用 `run-*.sh` 命名，由
 `packaging/ci/run-packaging-tests.sh` 与 `run-shellcheck.sh` 的通配自动纳入。发现生产

@@ -73,7 +73,7 @@ Typeless 等输入应用
 
 ## 桥接队列与自愈
 
-桥接的核心不是“把声卡写满”，而是把播放器队列稳定控制在实时边缘；时间参数与决策都在 `bridge/main.swift`，`--self-test` 可在无音频设备的机器上运行纯决策自测。
+桥接的核心不是“把声卡写满”，而是把播放器队列稳定控制在实时边缘；纯决策策略与门控（`RestartPolicy`、`QueueDecision`、`RenderQueueAccounting`、`MonitorSleepState`、`PrerollGate` 等）在 `bridge/BridgePolicy.swift`，入口、运行时以及运行时的时间参数与阈值（如 `probeThreshold`、队列日志 5 s 节拍、漂移校正增益与限幅、1 Hz 检查定时器、tap stale 2 s）在 `bridge/main.swift`，`--self-test` 可在无音频设备的机器上运行 `bridge/BridgeSelfTest.swift` 的纯决策自测。
 
 - **闭环积压**：真实积压按 `RenderQueueAccounting` 计算为 `scheduledTotal − renderedTotal`，`renderedTotal` 由 `playerTime.sampleTime` 增量折入；只承认已调度帧的渲染，播放器空转造成的时间线前进是未调度的静音，不能透支为后续缓冲额度。目标积压 120 ms，`queue=` 日志约每 5 s 一条（完全静音超过 10 s 后不再打印 `queue=0ms`）。
 - **积压丢弃**：1 Hz 评估；`queueMs > 320` 连续 2 次才判定陈旧积压，执行 `player.stop()` + `player.play()` + `resetQueueAccounting()` + `resampler.reset()`，日志为 `queue <n>ms -> drop stale backlog (generation <n>)`。`player.stop()` 会把 `playerTime.sampleTime` 归零，因此重置已调度/已渲染/最后采样位置与 buffer 代次必须同时发生，否则会反复误判积压。
@@ -247,7 +247,9 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 
 | 文件 | 作用 |
 |---|---|
-| [bridge/main.swift](../bridge/main.swift) | 命令行参数、按 HAL 插件 ID 选设备、队列闭环与重启、readback watchdog、空闲休眠、profile 目录监听、健康日志行 |
+| [bridge/main.swift](../bridge/main.swift) | 命令行参数、按 HAL 插件 ID 选设备、队列闭环与重启、readback watchdog、健康日志行 |
+| [bridge/BridgePolicy.swift](../bridge/BridgePolicy.swift) | 纯决策：队列/重启策略、渲染队列记账、no-hear 门控、空闲休眠/预卷状态机、队列日志门、DSP facade、profile 目录监听与 `readProfileFile` |
+| [bridge/BridgeSelfTest.swift](../bridge/BridgeSelfTest.swift) | `--self-test` 的离线自检断言（队列、休眠、预卷、DSP facade 等纯决策路径） |
 | [bridge/DriftResampler.swift](../bridge/DriftResampler.swift) | PCM16 单声道流式线性插值重采样与 `step` 夹紧 |
 | [bridge/AudioProcessor.swift](../bridge/AudioProcessor.swift) | 四档声场 DSP 参数、慢 AGC、expander 与 2 ms 前瞻限幅 |
 | [soundcore-manager/lib/audio/pcm_tap.dart](../soundcore-manager/lib/audio/pcm_tap.dart) | `127.0.0.1:17890` 回环广播、慢客户端断开与监听生命周期 |

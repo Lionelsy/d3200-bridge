@@ -106,9 +106,13 @@ run_build() { # <case-name>; sets RC, combined output in $WORK/<case>.out
     eval "$FN"
     WORK="$cw/work"
     BRIDGE_SRC="$cw/main.swift"
+    POLICY_SRC="$cw/BridgePolicy.swift"
+    SELFTEST_SRC="$cw/BridgeSelfTest.swift"
     DSP_SRC="$cw/AudioProcessor.swift"
     RESAMPLER_SRC="$cw/DriftResampler.swift"
     printf '// src\n' > "$BRIDGE_SRC"
+    printf '// policy\n' > "$POLICY_SRC"
+    printf '// selftest\n' > "$SELFTEST_SRC"
     printf '// dsp\n' > "$DSP_SRC"
     printf '// resampler\n' > "$RESAMPLER_SRC"
     PATH="$STUBBIN:$PATH"
@@ -158,6 +162,15 @@ if grep -qF 'args=-O -swift-version 5' "$TESTDIR/swiftc.log" \
   ok "both swiftc invocations keep the production flags and frameworks"
 else
   bad "swiftc flags/frameworks changed"
+  sed 's/^/      /' "$TESTDIR/swiftc.log" 2>/dev/null || true
+fi
+
+CASES=$((CASES + 1))
+if [ "$(grep -cF -- 'BridgePolicy.swift' "$TESTDIR/swiftc.log")" -eq 2 ] \
+   && [ "$(grep -cF -- 'BridgeSelfTest.swift' "$TESTDIR/swiftc.log")" -eq 2 ]; then
+  ok "both swiftc invocations compile BridgePolicy.swift and BridgeSelfTest.swift"
+else
+  bad "swiftc source list is missing BridgePolicy.swift or BridgeSelfTest.swift"
   sed 's/^/      /' "$TESTDIR/swiftc.log" 2>/dev/null || true
 fi
 

@@ -4,9 +4,10 @@
 # What it does, all read-only for the repo and the system:
 #   0. syntax-checks this script and the declaration extractor, checks both
 #      are executable, and runs the extractor self-test;
-#   1. extracts the pure decision declarations from bridge/main.swift into a
-#      scratch file and compiles/runs the idle-sleep harness with Foundation
-#      and Darwin only (no AVFoundation or CoreAudio);
+#   1. extracts the pure decision declarations from the combined bridge sources
+#      (bridge/main.swift, bridge/BridgePolicy.swift, bridge/BridgeSelfTest.swift)
+#      into a scratch file and compiles/runs the idle-sleep harness with
+#      Foundation and Darwin only (no AVFoundation or CoreAudio);
 #   2. compiles/runs the log-queue harness the same way, captures its stderr
 #      and asserts the flushed probe line reached it;
 #   3. checks source order: handleRestartFailure flushes the log queue before
@@ -36,6 +37,8 @@ bad()  { printf 'BAD   %s\n' "$*"; FAIL=1; }
 info() { printf '      %s\n' "$*"; }
 
 SRC="$ROOT/bridge/main.swift"
+POLICY_SRC="$ROOT/bridge/BridgePolicy.swift"
+SELFTEST_SRC="$ROOT/bridge/BridgeSelfTest.swift"
 HARNESS_DIR="$ROOT/bridge/tests/harness"
 EXTRACTOR="$HARNESS_DIR/extract_declarations.sh"
 SUPPORT="$HARNESS_DIR/harness_support.swift"
@@ -45,9 +48,16 @@ SELF="$ROOT/bridge/tests/run-harness-extra-tests.sh"
 
 command -v swiftc >/dev/null 2>&1 || { echo "swiftc not found" >&2; exit 2; }
 [ -f "$SRC" ] || { echo "missing $SRC" >&2; exit 2; }
+[ -f "$POLICY_SRC" ] || { echo "missing $POLICY_SRC" >&2; exit 2; }
+[ -f "$SELFTEST_SRC" ] || { echo "missing $SELFTEST_SRC" >&2; exit 2; }
 for required in "$EXTRACTOR" "$SUPPORT" "$IDLE_SRC" "$LOGQ_SRC" "$SELF"; do
   [ -f "$required" ] || { echo "missing $required" >&2; exit 2; }
 done
+
+# Extractor input: read-only combined bridge source. SRC stays pointed at
+# main.swift for the source-order checks in step 3.
+ALL_SRC="$WORK/bridge-sources.swift"
+cat "$SRC" "$POLICY_SRC" "$SELFTEST_SRC" > "$ALL_SRC"
 
 # ---------------------------------------------------------------------------
 step "0/5 syntax check and extractor self-test"
@@ -84,7 +94,7 @@ step "1/5 extract declarations and run idle-sleep harness"
 SLICED="$WORK/sliced.swift"
 EX_LOG="$WORK/extract.log"
 EX_RC=0
-if "$EXTRACTOR" extract "$SRC" "$SLICED" > "$EX_LOG" 2>&1; then
+if "$EXTRACTOR" extract "$ALL_SRC" "$SLICED" > "$EX_LOG" 2>&1; then
   EX_RC=0
 else
   EX_RC=$?
@@ -194,7 +204,7 @@ step "3/5 source-order checks (restart flush, SIGPIPE, idle-sleep default)"
 RESTART_BLOCK="$WORK/restart-failure.swift"
 RESTART_ERR="$WORK/restart.err"
 RB_RC=0
-if "$EXTRACTOR" --block 'func handleRestartFailure(' > "$RESTART_BLOCK" 2> "$RESTART_ERR"; then
+if "$EXTRACTOR" --block 'func handleRestartFailure(' "$SRC" > "$RESTART_BLOCK" 2> "$RESTART_ERR"; then
   RB_RC=0
 else
   RB_RC=$?

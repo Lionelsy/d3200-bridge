@@ -1,0 +1,111 @@
+part of '../asr_service.dart';
+
+extension _AsrServiceEventsHealth on AsrService {
+  void _setHealth(AsrServiceHealth next) {
+    if (_health.value == next) return;
+    _health.value = next;
+  }
+
+  void _setDetail(String? detail) {
+    final safe = detail == null
+        ? null
+        : redactAsrSecretText(detail, secret: _apiKey);
+    if (_healthDetail.value == safe) return;
+    _healthDetail.value = safe;
+  }
+
+  // ── Session callbacks (called from _TakeSession) ─────────────────────
+
+  void _sessionReady(_TakeSession session) {
+    if (!_started || _shuttingDown || session.isStopping) return;
+    _setHealth(AsrServiceHealth.ready);
+    _setDetail(_withTransportNote('ASR 服务已就绪（${session.transportLabel}）'));
+    _flushPendingTakes();
+  }
+
+  void _sessionRecovering(_TakeSession session, String detail) {
+    if (!_started || _shuttingDown || session.isStopping) return;
+    // The external enum stays at six values; "recovering" is represented as
+    // starting plus a detail line, so the controller never sees a failed edge
+    // for a reconnect attempt.
+    _setHealth(AsrServiceHealth.starting);
+    _setDetail(detail);
+  }
+
+  void _sessionLost(_TakeSession session, String reason) {
+    if (!_started || _shuttingDown) return;
+    if (_settings.mode == AsrMode.auto) _autoDowngradeToBatch = true;
+    _setHealth(AsrServiceHealth.failed);
+    _setDetail(reason);
+    _emitError(session, 'session_lost');
+  }
+
+  void _sessionAuthFailed(_TakeSession session, String reason) {
+    if (!_started || _shuttingDown) return;
+    _setHealth(AsrServiceHealth.failed);
+    _setDetail(reason);
+    _emitError(session, 'auth_failed');
+  }
+
+  void _sessionBatchFailed(_TakeSession session, String reason) {
+    if (!_started || _shuttingDown || session.isStopping) return;
+    _setHealth(AsrServiceHealth.failed);
+    _setDetail(reason);
+  }
+
+  void _noteAutoDowngrade(String reason) {
+    _autoDowngradeToBatch = true;
+    _transport = _Transport.batch;
+    _transportPrepared = true;
+    _log('[ASR] auto: 流式握手失败，本 take 起降级为批量：$reason');
+    if (!_started || _shuttingDown) return;
+    _setHealth(AsrServiceHealth.ready);
+    _setDetail('流式不可用，已降级为批量模式');
+    _flushPendingTakes();
+  }
+
+  void _emitPartial(_TakeSession session, String text) {
+    _emit(
+      AsrEvent(
+        type: 'partial',
+        takeToken: session.token,
+        fileId: session.fileId,
+        text: text,
+      ),
+    );
+  }
+
+  void _emitFinal(_TakeSession session, String text) {
+    _emit(
+      AsrEvent(
+        type: 'final',
+        takeToken: session.token,
+        fileId: session.fileId,
+        text: text,
+      ),
+    );
+  }
+
+  void _emitError(_TakeSession session, String code) {
+    _emit(
+      AsrEvent(
+        type: 'error',
+        takeToken: session.token,
+        fileId: session.fileId,
+        code: code,
+      ),
+    );
+  }
+
+  /// Service-level failure without a live take session (probe/start). The
+  /// controller ignores `takeToken: 0` for transcript gating but still records
+  /// the error, so a failed probe is observable rather than silent.
+  void _emitServiceError(String code) {
+    _emit(AsrEvent(type: 'error', takeToken: 0, code: code));
+  }
+
+  void _emit(AsrEvent event) {
+    if (_events.isClosed) return;
+    _events.add(event);
+  }
+}

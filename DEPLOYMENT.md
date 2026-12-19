@@ -147,7 +147,7 @@ slice 都在。任何一条不满足都算打包失败。
 
 ```bash
 cd bridge
-swiftc -swift-version 5 -o pcm2blackhole main.swift AudioProcessor.swift DriftResampler.swift \
+swiftc -swift-version 5 -o pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
   -framework AVFoundation -framework CoreAudio
 ./pcm2blackhole --tcp 127.0.0.1:17890    # 或从 stdin 读 PCM
 ```
@@ -330,7 +330,8 @@ bridge/soak-30m-<UTC>-<DURATION>s[-force].log
 并中止。watcher 本身死亡、或心跳/队列采样没跑到最后，同样判 FAIL。
 
 helper 来源与新鲜度：默认 `./pcm2blackhole`（bridge 目录内）。脚本会比较它与
-`main.swift` / `AudioProcessor.swift` / `DriftResampler.swift` 的 mtime，源码更新而二进制
+`main.swift` / `BridgePolicy.swift` / `BridgeSelfTest.swift` / `AudioProcessor.swift` /
+`DriftResampler.swift` 的 mtime，源码更新而二进制
 过期时拒绝运行并打印重编命令。用 `--helper` 指向 App 内的打包产物时不做 mtime 检查——
 那是 `packaging/build-installer.sh` 用 `swiftc -O` 为 arm64 + x86_64 编出的 universal
 二进制再嵌入的，与仓库里手工编译的 `./pcm2blackhole` 不是同一个文件。
@@ -415,7 +416,7 @@ ffmpeg -f s16le -ar 48000 -ac 1 -i tone48k.raw -f s16le - | ./pcm2blackhole "sou
 
 ```bash
 cd bridge
-swiftc -swift-version 5 -o pcm2blackhole-wdtest main.swift AudioProcessor.swift DriftResampler.swift \
+swiftc -swift-version 5 -o pcm2blackhole-wdtest main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
   -framework AVFoundation -framework CoreAudio
 
 sleep 5 &
@@ -495,7 +496,7 @@ sudo ./packaging/uninstall.sh --legacy   # 另删两代历史遗留驱动
 
 本地可以证明的：
 
-- `bash -n bridge/soak-30m.sh`、`swiftc -parse bridge/main.swift`；
+- `bash -n bridge/soak-30m.sh`、`swiftc -parse bridge/main.swift bridge/BridgePolicy.swift bridge/BridgeSelfTest.swift bridge/AudioProcessor.swift bridge/DriftResampler.swift`；
 - `./bridge/soak-30m.sh --verify-log DIR` 对合成日志复现 `ACCEPTED` / `FAILED` 与漂移断言
   （不需要设备、ffmpeg 或 helper）；
 - 参数拼装单测、shutdown 语义、源码契约测试；

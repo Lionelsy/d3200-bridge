@@ -1,0 +1,1108 @@
+// ③ ASR 实时转写 × 录音主链路：RecorderController 集成。
+//
+// 用 fake BLE（照 take_identity_controller_test 的包协议应答）驱动真实
+// RecorderController，用 fake AsrService（子类覆写 events/health/probe/
+// start/stop/startTake/bindFile/stopTake/loadSettings）作纯网络客户端的
+// 替身——不存在真实进程、socket 或本地运行时。正向等待一律是条件轮询
+// `_until`；只有「不得发生」断言（旧 token 不上屏）用一个 20 ms 的观察窗，
+// 它不是同步手段，也不决定任何一个正向断言。
+//
+// 覆盖 ask ③④ 的控制器侧条目：
+//   - 开关默认关：take 全流程不启动客户端、不发 start 会话，partial 事件被门禁丢弃；
+//   - 服务不可用（unavailable）：设置页置灰依据成立、不启动、录音完全不受影响；
+//     持久化开的开关启动探测失败时回落关闭且不回写配置；
+//   - 录音中 partial 上屏（fake helper 流）：只进 recordingView 的 text，
+//     旧 token 一律丢弃；
+//   - stop 后 final 按 takeToken/fileId 落 TranscriptStore（byPath+byFileId
+//     双 key + 落盘 + 无 fileId 回退 identity + 空 text 不落）；
+//   - 新 take 不串旧 transcript：旧 token partial 不上屏、bogus token
+//     final 全拒、迟到的旧 final 只落自己的 file；
+//   - 同一 fileId 新 take：迟到旧 final 的 token ≠ expectedToken → 丢弃，
+//     live partial 永远优先于 stored；
+//   - transportEnded=recording_paused：不发 stopTake，恢复后同一 token 的
+//     partial 继续上屏；
+//   - 25-key 菜单栏快照与录音状态机在 partial/helper 崩溃期间完全不变；
+//   - takeSuperseded 边沿：stopTake 发出、partial 立即清。
+//   - probeAsrEnvironment 是纯探测：failed→stopped 只更新 health/detail，
+//     不 start/不写开关/不 startTake，录音与 25-key 快照不变。
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:anker_recorder/ble/ble_service.dart';
+import 'package:anker_recorder/ble/realtime_stream.dart';
+import 'package:anker_recorder/platform/asr_config.dart';
+import 'package:anker_recorder/platform/asr_secret_store.dart';
+import 'package:anker_recorder/platform/asr_service.dart';
+import 'package:anker_recorder/protocol/commands.dart';
+import 'package:anker_recorder/protocol/frame.dart';
+import 'package:anker_recorder/protocol/models.dart';
+import 'package:anker_recorder/state/app_settings_store.dart';
+import 'package:anker_recorder/state/device_store.dart';
+import 'package:anker_recorder/state/menu_bar_snapshot.dart';
+import 'package:anker_recorder/state/recorder_controller.dart';
+import 'package:anker_recorder/state/take_identity_store.dart';
+import 'package:anker_recorder/state/transcript_store.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+import '../support/app_test_root.dart';
+import '../support/asr_fakes.dart';
+
+late AppTestRoot _testRoot;
+late File _journalFile;
+late Directory _settingsDir;
+
+const String _deviceId = 'DEV-ASR';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // 真实 loopback（FakeAsrServer）测试需要真的 HttpClient；flutter_test 的
+  // binding 默认把它替换成「永远 400」的 mock。
+  HttpOverrides.global = null;
+
+  setUpAll(() async {
+    _testRoot = await installAppTestRoot('anker_asr_integration_');
+    _journalFile = File(
+      p.join(_testRoot.root.path, 'AnkerRecorder', 'take_identity.json'),
+    );
+    _settingsDir = await Directory.systemTemp.createTemp(
+      'anker_asr_integration_settings_',
+    );
+    AppSettingsStore.debugFileOverride = File(
+      p.join(_settingsDir.path, 'app_settings.json'),
+    );
+    DeviceStore.debugFileOverride = File(
+      p.join(_settingsDir.path, 'bound_device.json'),
+    );
+  });
+
+  tearDownAll(() async {
+    AppSettingsStore.debugFileOverride = null;
+    DeviceStore.debugFileOverride = null;
+    try {
+      await _settingsDir.delete(recursive: true);
+    } catch (_) {}
+    await removeAppTestRoot(_testRoot);
+  });
+
+  setUp(() async {
+    // 自动删除保持关：转写测试绝不能顺手武装设备端删除。
+    await AppSettingsStore.save(
+      const AppSettings(autoDeleteDeviceRecordings: false),
+    );
+    if (await _journalFile.exists()) await _journalFile.delete();
+    final backup = File('${_journalFile.path}.bak');
+    if (await backup.exists()) await backup.delete();
+    final quarantine = Directory(
+      p.join(_testRoot.exportsDir.path, '.quarantine'),
+    );
+    if (await quarantine.exists()) {
+      await quarantine.delete(recursive: true);
+    }
+    if (await _testRoot.exportsDir.exists()) {
+      for (final file in _testRoot.exportsDir.listSync().whereType<File>()) {
+        await file.delete();
+      }
+    }
+  });
+
+  test('开关默认关：App take 全流程不拉起 helper、不发 start 会话、partial 被门禁丢弃',
+      () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    final fileId = _newFileId();
+
+    final token = await _beginAppTake(c, ble, fileId: fileId);
+
+    expect(c.asrEnabled, isFalse, reason: '开关默认关');
+    expect(asr.startCalls, 0, reason: '开关关：绝不启动 ASR 客户端');
+    expect(asr.startTakeTokens, isEmpty, reason: '开关关：不发 {op:start}');
+    expect(asr.bindFileCalls, isEmpty);
+    expect(asr.stopTakeTokens, isEmpty);
+
+    // 就算（未启动的）客户端发来事件，门禁也必须丢弃：不上屏、不落库。
+    asr.emit(
+      AsrEvent(
+        type: 'partial',
+        takeToken: token,
+        fileId: fileId,
+        text: '不该出现的草稿',
+      ),
+    );
+    await _until(() => true);
+    final ref = c.currentRecordingReference;
+    expect(ref, isNotNull);
+    expect(
+      c.recordingView(ref!).text,
+      '',
+      reason: 'asrEnabled=false 时 partial 门禁直接丢弃（recorder_controller.dart:1611）',
+    );
+    expect(c.transcriptsByFileId[fileId], isNull);
+
+    await _stopFlow(c, ble);
+  });
+
+  test('探测通过开开关：startRecord 发 {op:start}、1A06 钉住后补发 {op:file}、关开关停止监督',
+      () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    final fileId = _newFileId();
+
+    await c.setAsrEnabled(true);
+    expect(c.asrEnabled, isTrue);
+    expect(asr.startCalls, 1, reason: '开关开：启动 ASR 客户端（fake 记账）');
+
+    final token = await _beginAppTake(c, ble, fileId: fileId);
+    expect(
+      asr.startTakeTokens,
+      [token],
+      reason: 'App take 开始（0x18/82 01 成功）即开 helper 会话，且只开一次',
+    );
+    expect(
+      asr.bindFileCalls,
+      contains((token: token, fileId: fileId)),
+      reason: 'fileId 钉住后补发 {op:file}（recorder_controller.dart:1818）',
+    );
+
+    await c.setAsrEnabled(false);
+    expect(c.asrEnabled, isFalse);
+    expect(asr.stopCalls, 1, reason: '关开关：停止监督');
+
+    await _stopFlow(c, ble);
+  });
+
+  test('服务不可用（unavailable）：置灰依据、不启动、录音完全不受影响', () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr()
+      ..probeResult = const AsrAvailability.unavailable('ASR 服务不可达');
+    final c = _controller(ble, store, asr);
+    final fileId = _newFileId();
+
+    await c.probeAsrEnvironment();
+    expect(asr.health.value, AsrServiceHealth.unavailable, reason: '设置页置灰依据');
+
+    await c.setAsrEnabled(true);
+    expect(
+      c.asrEnabled,
+      isFalse,
+      reason: '探测不过保持关：fail-closed，绝不在不可用时启动',
+    );
+    expect(asr.startCalls, 0);
+
+    // 录音主链路完全不受影响：开关想开开不了，take 照常开始、照常收流。
+    await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+    expect(c.recording, isTrue);
+    expect(asr.startTakeTokens, isEmpty);
+
+    await _stopFlow(c, ble);
+    expect(asr.stopTakeTokens, isEmpty, reason: 'asr 关闭时传输结束不发 {op:stop}');
+  });
+
+  test('持久化开的开关 + 服务不可达：启动回落关闭且不回写配置', () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr()
+      ..settings = const AsrSettings(
+        enabled: true,
+        baseUrl: 'http://127.0.0.1:1',
+      )
+      ..probeResult = const AsrAvailability.unavailable('ASR 服务不可达');
+    final c = _controller(ble, store, asr, loadPersistedState: true);
+
+    await _until(
+      () => asr.probeCalls >= 1,
+      reason: '启动时读取持久化开关并触发探测',
+    );
+    expect(
+      c.asrEnabled,
+      isFalse,
+      reason: '探测失败即回落关闭（内存态），录音主流程零影响',
+    );
+    expect(asr.startCalls, 0, reason: '不可达绝不启动客户端');
+    expect(
+      asr.setEnabledCalls,
+      isEmpty,
+      reason: '落在文件里的 enabled=true 保留：本次只回落内存态，不改写配置',
+    );
+  });
+
+  test('录音中 partial 上屏：只进 recordingView，旧 token 丢弃，25-key 快照与状态机不变',
+      () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    final fileId = _newFileId();
+
+    await c.setAsrEnabled(true);
+    final token = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+    final ref = await _currentRef(c, fileId);
+
+    final snapshotBefore = MenuBarSnapshot.fromController(c).toJson();
+    final statusBefore = c.statusMessage;
+    expect(snapshotBefore.keys, hasLength(25), reason: '25-key 冻结（基线自证）');
+
+    asr.emit(
+      AsrEvent(type: 'partial', takeToken: token, fileId: fileId, text: '实时草稿一'),
+    );
+    await _until(() => c.recordingView(ref).text == '实时草稿一');
+
+    // 第二条 partial 是累积草稿的最新版：直接替换。
+    asr.emit(
+      AsrEvent(type: 'partial', takeToken: token, fileId: fileId, text: '实时草稿二'),
+    );
+    await _until(() => c.recordingView(ref).text == '实时草稿二');
+
+    // 旧/未知 token 的 partial 必须静默丢弃，不得污染当前展示。
+    asr.emit(
+      AsrEvent(
+        type: 'partial',
+        takeToken: token + 999,
+        fileId: fileId,
+        text: '别的 take 的草稿',
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(
+      c.recordingView(ref).text,
+      '实时草稿二',
+      reason: 'token 不匹配的 partial 一律丢弃，不能串入其它 take 的草稿',
+    );
+
+    // 25-key 快照与状态机：partial 期间逐字段不变。
+    final snapshotAfter = MenuBarSnapshot.fromController(c).toJson();
+    expect(snapshotAfter.keys, hasLength(25));
+    expect(
+      snapshotAfter,
+      snapshotBefore,
+      reason: 'partial 绝不泄入菜单栏快照（status/home subtitle 消费方）',
+    );
+    expect(
+      c.statusMessage,
+      statusBefore,
+      reason: 'statusMessage 是多方消费的语义字段，partial 不得写入',
+    );
+    expect(c.recording, isTrue);
+    expect(c.recordingPaused, isFalse);
+    expect(c.canStopRecording, isTrue);
+    expect(c.canStartRecording, isFalse);
+    expect(
+      c.transcriptsByFileId[fileId],
+      isNull,
+      reason: 'partial 只是草稿：不落 TranscriptStore',
+    );
+
+    await _stopFlow(c, ble);
+  });
+
+  test('stop 后 final 按 takeToken/fileId 落 TranscriptStore：双 key、落盘、无 fileId 回退 identity、空文本不落',
+      () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    final fileId = _newFileId();
+
+    await c.setAsrEnabled(true);
+    final token = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+    final ref = await _currentRef(c, fileId);
+    final path = await _exportPath(c, fileId);
+
+    asr.emit(
+      AsrEvent(type: 'partial', takeToken: token, fileId: fileId, text: '传输中的草稿'),
+    );
+    await _until(() => c.recordingView(ref).text == '传输中的草稿');
+
+    await _stopFlow(c, ble);
+    expect(
+      asr.stopTakeTokens,
+      contains(token),
+      reason: '传输结束边界给 helper 发 {op:stop}（暂停 settle 不算结束）',
+    );
+    expect(
+      c.recordingView(ref).text,
+      '',
+      reason: '传输边沿清掉实时草稿：等 final 落库后由 stored 接管',
+    );
+
+    // ① 事件不带 fileId：回退 take identity 里的 fileId。
+    asr.emit(AsrEvent(type: 'final', takeToken: token, text: '最终转写文本'));
+    await _until(() => c.transcriptsByFileId[fileId] == '最终转写文本');
+    expect(
+      c.transcriptsByPath[path],
+      '最终转写文本',
+      reason: 'byPath + byFileId 双 key 同步',
+    );
+    expect(
+      c.recordingView(ref).text,
+      '最终转写文本',
+      reason: 'final（权威文本）落库后由 stored 接管展示',
+    );
+
+    // ② 同 token 的重复 final（重放）整体覆盖，不追加。
+    asr.emit(
+      AsrEvent(type: 'final', takeToken: token, fileId: fileId, text: '最终转写文本 v2'),
+    );
+    await _until(() => c.transcriptsByFileId[fileId] == '最终转写文本 v2');
+    expect(c.transcriptsByPath[path], '最终转写文本 v2');
+
+    // ③ 空文本 final：清草稿但不落库。
+    asr.emit(AsrEvent(type: 'final', takeToken: token, fileId: fileId, text: '  '));
+    await _until(() => true);
+    expect(
+      c.transcriptsByFileId[fileId],
+      '最终转写文本 v2',
+      reason: '无有效文本（过短/静音）没有可落库的内容',
+    );
+
+    // 落盘：TranscriptStore 单入口持久化，重启后可读回。
+    await TranscriptStore.debugDrainPendingWrites();
+    final persisted = await TranscriptStore.load();
+    expect(persisted.byFileId[fileId], '最终转写文本 v2');
+    expect(persisted.byPath[path], '最终转写文本 v2');
+  });
+
+  test('新 take 不串旧 transcript：旧 token partial 不上屏、bogus token 全拒、迟到旧 final 只落自己的 file',
+      () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    final fileIdA = _newFileId();
+    final fileIdB = _newFileId();
+
+    await c.setAsrEnabled(true);
+
+    // take A：file A，final 落库。
+    final tokenA = await _beginAppTake(c, ble, fileId: fileIdA, sequences: [0, 1]);
+    await _stopFlow(c, ble);
+    asr.emit(
+      AsrEvent(type: 'final', takeToken: tokenA, fileId: fileIdA, text: '甲 take 的转写'),
+    );
+    await _until(() => c.transcriptsByFileId[fileIdA] == '甲 take 的转写');
+
+    // take B：file B（新 file id），等开始门禁重新放行。
+    await _until(() => c.canStartRecording, reason: 'take A 收尾后新 take 放行');
+    final tokenB = await _beginAppTake(c, ble, fileId: fileIdB, sequences: [0, 1]);
+    expect(tokenB, isNot(tokenA));
+    final refB = await _currentRef(c, fileIdB);
+
+    // ① 旧 token 的 partial 不得出现在新 take 的视图上。
+    asr.emit(
+      AsrEvent(
+        type: 'partial',
+        takeToken: tokenA,
+        fileId: fileIdA,
+        text: '旧 take 的草稿',
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(
+      c.recordingView(refB).text,
+      '',
+      reason: '新 take 的 expectedToken 是 tokenB：旧 token 一律静默丢弃',
+    );
+
+    // ② 台账里没有身份的 bogus token：final 整份拒绝，不落任何地方。
+    asr.emit(
+      AsrEvent(type: 'final', takeToken: tokenB + 5000, fileId: fileIdB, text: '无主 final'),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(c.transcriptsByFileId[fileIdB], isNull);
+    expect(c.transcriptsByFileId[fileIdA], '甲 take 的转写', reason: '旧数据不受影响');
+
+    // ③ 迟到的旧 token final（精修慢于新 take 开始）：只落自己的 file A。
+    asr.emit(
+      AsrEvent(
+        type: 'final',
+        takeToken: tokenA,
+        fileId: fileIdA,
+        text: '甲 take 的转写（精修补全）',
+      ),
+    );
+    await _until(
+      () => c.transcriptsByFileId[fileIdA] == '甲 take 的转写（精修补全）',
+    );
+    expect(
+      c.transcriptsByFileId[fileIdB],
+      isNull,
+      reason: '旧 token 的 final 绝不写新 take 的 file（同 token 覆盖只对自己的 file）',
+    );
+
+    // ④ 新 take 自己的 final 正常落库，两条互不污染。
+    asr.emit(
+      AsrEvent(type: 'final', takeToken: tokenB, fileId: fileIdB, text: '乙 take 的转写'),
+    );
+    await _until(() => c.transcriptsByFileId[fileIdB] == '乙 take 的转写');
+    expect(c.transcriptsByFileId[fileIdA], '甲 take 的转写（精修补全）');
+
+    await _stopFlow(c, ble);
+  });
+
+  test('同一 fileId 新 take：迟到的旧 final 被 expectedToken 丢弃，live partial 盖住 stored',
+      () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    // 故意复用同一个设备 file id：旧 take 的 final 晚于新 take 到达。
+    final fileId = _newFileId();
+
+    await c.setAsrEnabled(true);
+
+    // take A：写入旧转写，然后正常停止。
+    final tokenA = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+    await _stopFlow(c, ble);
+    asr.emit(
+      AsrEvent(type: 'final', takeToken: tokenA, fileId: fileId, text: '旧 take 的转写'),
+    );
+    await _until(() => c.transcriptsByFileId[fileId] == '旧 take 的转写');
+
+    // take B：同一 fileId 的新 take。fresh-open 退役旧 sidecar/转写。
+    await _until(() => c.canStartRecording, reason: 'take A 收尾后新 take 放行');
+    final tokenB = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+    expect(tokenB, isNot(tokenA));
+    final refB = await _currentRef(c, fileId);
+    await _until(
+      () => c.transcriptsByFileId[fileId] == null,
+      reason: '同一 fileId 的新 take 必须退役旧 take 的落库转写',
+    );
+
+    // 旧的 final 迟到：token 与当前 take 不匹配 → 整份丢弃，绝不拼接。
+    asr.emit(
+      AsrEvent(
+        type: 'final',
+        takeToken: tokenA,
+        fileId: fileId,
+        text: '旧 take 迟到的精修',
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(
+      c.transcriptsByFileId[fileId],
+      isNull,
+      reason: '迟到旧 final 的 token ≠ expectedToken，且指向当前 file，必须丢弃',
+    );
+    expect(
+      c.recordingView(refB).text,
+      '',
+      reason: '旧 stored 不得冒充新 take 的转写',
+    );
+
+    // 新 take 的 live partial 优先于任何 stored。
+    asr.emit(
+      AsrEvent(
+        type: 'partial',
+        takeToken: tokenB,
+        fileId: fileId,
+        text: '新 take 的草稿',
+      ),
+    );
+    await _until(() => c.recordingView(refB).text == '新 take 的草稿');
+
+    // 新 take 的 final 落库后，旧文本仍不得拼接进来。
+    asr.emit(
+      AsrEvent(
+        type: 'final',
+        takeToken: tokenB,
+        fileId: fileId,
+        text: '新 take 的转写',
+      ),
+    );
+    await _until(() => c.transcriptsByFileId[fileId] == '新 take 的转写');
+    expect(c.recordingView(refB).text, '新 take 的转写');
+
+    // 已落库文本之后再来同 token 的 partial：live 必须优先显示。
+    asr.emit(
+      AsrEvent(
+        type: 'partial',
+        takeToken: tokenB,
+        fileId: fileId,
+        text: '新 take 的后续草稿',
+      ),
+    );
+    await _until(() => c.recordingView(refB).text == '新 take 的后续草稿');
+
+    await _stopFlow(c, ble);
+  });
+
+  test('transportEnded=暂停：不发 stopTake、清草稿，恢复后同一 token 的 partial 仍上屏', () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    final fileId = _newFileId();
+
+    await c.setAsrEnabled(true);
+    final token = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+    final ref = await _currentRef(c, fileId);
+
+    asr.emit(
+      AsrEvent(type: 'partial', takeToken: token, fileId: fileId, text: '暂停前的草稿'),
+    );
+    await _until(() => c.recordingView(ref).text == '暂停前的草稿');
+
+    // 设备确认的暂停 settle：不是传输结束，ASR 会话必须保持挂起等待恢复。
+    c.handleRealtimeStateForTesting(
+      RealtimeStreamState(
+        active: false,
+        fileId: fileId,
+        bytesReceived: 320,
+        finalizeReason: 'recording_paused',
+        takeToken: token,
+      ),
+    );
+    await _until(() => c.recordingView(ref).text == '', reason: '暂停边沿清掉草稿');
+    // 「不得发送 stop」是负向断言：给一个观察窗，不是同步手段。
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(
+      asr.stopTakeTokens,
+      isNot(contains(token)),
+      reason: '暂停例外：transportEnded 不得给暂停的 take 发 {op:stop}',
+    );
+
+    // 恢复：同一 take token 继续产生 partial，仍必须上屏。
+    asr.emit(
+      AsrEvent(type: 'partial', takeToken: token, fileId: fileId, text: '恢复后的草稿'),
+    );
+    await _until(() => c.recordingView(ref).text == '恢复后的草稿');
+
+    await _stopFlow(c, ble);
+  });
+
+  test('helper 崩溃（health failed = session-lost）：清实时草稿、放弃展示，录音状态机不变', () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    final fileId = _newFileId();
+
+    await c.setAsrEnabled(true);
+    final token = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+    final ref = await _currentRef(c, fileId);
+
+    asr.emit(
+      AsrEvent(type: 'partial', takeToken: token, fileId: fileId, text: '崩溃前的草稿'),
+    );
+    await _until(() => c.recordingView(ref).text == '崩溃前的草稿');
+    final snapshotBefore = MenuBarSnapshot.fromController(c).toJson();
+
+    // 连接中断 = session-lost 信号（AsrServiceHealth.failed）。
+    asr.setHealth(AsrServiceHealth.failed);
+    await _until(() => c.recordingView(ref).text == '');
+    expect(
+      MenuBarSnapshot.fromController(c).toJson(),
+      snapshotBefore,
+      reason: 'helper 死活不进任何录音 gate：快照不变',
+    );
+    expect(c.recording, isTrue, reason: 'session-lost 清草稿，但绝不打断录音');
+    expect(c.canStopRecording, isTrue);
+
+    await _stopFlow(c, ble);
+  });
+
+  test('takeSuperseded 边沿：给被顶掉的 token 发 {op:stop}、partial 立即清', () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    final fileId = _newFileId();
+
+    await c.setAsrEnabled(true);
+    final token = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+    final ref = await _currentRef(c, fileId);
+
+    asr.emit(
+      AsrEvent(type: 'partial', takeToken: token, fileId: fileId, text: '将被顶掉的草稿'),
+    );
+    await _until(() => c.recordingView(ref).text == '将被顶掉的草稿');
+
+    c.handleRealtimeStateForTesting(
+      RealtimeStreamState(
+        active: false,
+        fileId: fileId,
+        bytesReceived: 320,
+        finalizeReason: RealtimeStreamState.takeSupersededFinalizeReason,
+        takeToken: token,
+      ),
+    );
+    await _until(() => asr.stopTakeTokens.contains(token));
+    expect(
+      c.recordingView(ref).text,
+      '',
+      reason: '被顶掉的 take 音频到此为止：旧 partial 是陈旧展示，token 边沿立即清',
+    );
+    expect(
+      c.transcriptsByFileId[fileId],
+      isNull,
+      reason: '被顶掉的 take 从未发布，final 也无从落库',
+    );
+  });
+
+  test('probeAsrEnvironment（真实服务）：failed→stopped 只探测，不启动/不写开关，录音不受影响',
+      () async {
+    final server = await FakeAsrServer.start();
+    addTearDown(server.close);
+    final savedSettings = <AsrSettings>[];
+    final service = AsrService.forTesting(
+      settingsLoader: () async => AsrSettings(
+        baseUrl: server.baseUrl,
+        mode: AsrMode.batch,
+        timeoutMs: 3000,
+      ),
+      settingsSaver: (settings) async => savedSettings.add(settings),
+      secretStore: MemoryAsrSecretStore(),
+      pcmPort: 1,
+      logSink: (message) {},
+    );
+    addTearDown(service.dispose);
+
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final c = _controller(ble, store, service);
+    final fileId = _newFileId();
+
+    server.healthStatus = 500;
+    server.modelsStatus = 500;
+    final snapshotBefore = MenuBarSnapshot.fromController(c).toJson();
+    final statusBefore = c.statusMessage;
+
+    await c.probeAsrEnvironment();
+    expect(service.health.value, AsrServiceHealth.failed);
+    expect(service.healthDetail.value, contains('/health: HTTP 500'));
+    expect(c.asrEnabled, isFalse, reason: '探测失败不打开开关');
+
+    server.healthStatus = 200;
+    server.modelsStatus = 200;
+    await c.probeAsrEnvironment();
+
+    expect(
+      service.health.value,
+      AsrServiceHealth.stopped,
+      reason: '未 start 的服务检查成功只能回到 stopped',
+    );
+    expect(service.healthDetail.value, contains('ASR 服务可用（批量）'));
+    expect(c.asrEnabled, isFalse, reason: '重新检查绝不自动打开开关');
+    expect(savedSettings, isEmpty, reason: '只探测，不写配置/不改 enabled');
+    expect(
+      MenuBarSnapshot.fromController(c).toJson(),
+      snapshotBefore,
+      reason: '探测结果不进 25-key 菜单栏快照',
+    );
+    expect(c.statusMessage, statusBefore);
+
+    // 录音主链路照常：开关仍关 → 不建 ASR 会话、不尝试 WS、不上传。
+    final token = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+    expect(token, greaterThan(0));
+    expect(c.recording, isTrue);
+    expect(c.canStopRecording, isTrue);
+    expect(service.health.value, AsrServiceHealth.stopped);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(server.streams, isEmpty);
+    expect(server.transcriptionRequests, 0, reason: '开关仍关：take 不得触发上传');
+    expect(server.batches, isEmpty);
+
+    await _stopFlow(c, ble);
+    expect(c.recording, isFalse);
+  });
+
+  test('probeAsrEnvironment 是纯探测：不 start/不写开关/不 startTake，录音中调用 25-key 不变',
+      () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr()
+      ..probeResult = const AsrAvailability.unavailable('ASR 服务不可达');
+    final c = _controller(ble, store, asr);
+    final fileId = _newFileId();
+
+    await c.setAsrEnabled(true);
+    expect(c.asrEnabled, isFalse, reason: '探测失败保持关（fail-closed）');
+    expect(asr.startCalls, 0);
+    final probeCallsBefore = asr.probeCalls;
+
+    final token = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+    expect(token, greaterThan(0));
+    final snapshotBefore = MenuBarSnapshot.fromController(c).toJson();
+    final statusBefore = c.statusMessage;
+
+    asr.probeResult = const AsrAvailability.ok();
+    await c.probeAsrEnvironment();
+
+    expect(asr.probeCalls, probeCallsBefore + 1, reason: '生产入口确实调用了 probe');
+    expect(asr.startCalls, 0, reason: '重新检查绝不 start');
+    expect(asr.stopCalls, 0);
+    expect(asr.setEnabledCalls, isEmpty, reason: '重新检查不写开关');
+    expect(c.asrEnabled, isFalse, reason: '探测成功也不自动打开开关');
+    expect(asr.startTakeTokens, isEmpty, reason: '开关关：录音不建立 ASR 会话');
+    expect(MenuBarSnapshot.fromController(c).toJson(), snapshotBefore);
+    expect(c.statusMessage, statusBefore);
+    expect(c.recording, isTrue);
+    expect(c.canStopRecording, isTrue);
+
+    await _stopFlow(c, ble);
+  });
+}
+
+// ── 测试脚手架 ──────────────────────────────────────────────────────────
+
+TakeIdentityStore _newStore() {
+  final store = TakeIdentityStore(debugFile: _journalFile);
+  addTearDown(store.close);
+  return store;
+}
+
+RecorderController _controller(
+  _FakeBle ble,
+  TakeIdentityStore store,
+  AsrService asr, {
+  bool loadPersistedState = false,
+}) {
+  // 时钟注入但取「构造时刻」：App token 由它铸造（毫秒），而
+  // `_newFileId()` 的设备文件 id 基于 墙钟+5 分钟。若注入一个超前于墙钟
+  // 的时刻，1A06 声明的文件会因「比开始时间旧」被 plausibility 门拒绝，
+  // fileId 永远钉不上 take。同一时钟也让 activeTakeElapsed 保持恒定，
+  // 25-key 快照深比较不受计时影响。
+  final fixedNow = DateTime.now();
+  final controller = RecorderController(
+    loadPersistedState: loadPersistedState,
+    ble: ble,
+    clock: () => fixedNow,
+    takeIdentityStore: store,
+    asrService: asr,
+    deviceStartProbeTimeout: const Duration(milliseconds: 40),
+    deviceDeleteFlushDelay: const Duration(milliseconds: 20),
+    deviceDeleteRetryDelays: const [Duration(milliseconds: 60)],
+    deviceDeleteAckQuietWindow: const Duration(milliseconds: 10),
+    fileListQuietWindow: const Duration(milliseconds: 20),
+    fileListPageTimeout: const Duration(milliseconds: 300),
+    fileListRunTimeout: const Duration(milliseconds: 600),
+  );
+  // 无设备应答 ECDH 握手。
+  controller.encryptReady = true;
+  controller.connected = true;
+  controller.phase = AppPhase.ready;
+  controller.activeDevice = ScannedDevice(
+    id: _deviceId,
+    name: 'Recorder $_deviceId',
+    rssi: -50,
+  );
+  addTearDown(controller.dispose);
+  return controller;
+}
+
+/// App start（probe=false 空闲）→ 1A06 → [sequences] 全部收到。
+Future<int> _beginAppTake(
+  RecorderController c,
+  _FakeBle ble, {
+  required int fileId,
+  List<int> sequences = const [0],
+}) async {
+  ble.deviceInfoRecording = false;
+  expect(await c.startRecord(), isTrue);
+  ble.emitRecordStatus(fileId);
+  await _until(
+    () => c.realtimeState.active && c.realtimeState.fileId == fileId,
+    reason: 'realtime active for $fileId',
+  );
+  for (final seq in sequences) {
+    ble.emitSlice(seq);
+    await Future<void>.delayed(Duration.zero);
+  }
+  await _until(
+    () => c.realtimeState.bytesReceived == sequences.length * 160,
+    reason: 'bytes received for $fileId',
+  );
+  final token = c.realtimeState.takeToken;
+  expect(token, isNotNull, reason: 'live 会话必须带 take token');
+  return token!;
+}
+
+/// App stop（0x18/82 00）→ status 0 → 1A0A：完整收尾一个 take。
+Future<void> _stopFlow(RecorderController c, _FakeBle ble) async {
+  if (c.recording) {
+    await c.stopRecord();
+    ble.emitStatus(0);
+    await _until(() => !c.recording);
+  }
+  ble.emitFileDone();
+  await _until(() => !c.realtimeState.active);
+}
+
+Future<RecordingReference> _currentRef(RecorderController c, int fileId) async {
+  await _until(
+    () =>
+        c.currentRecordingReference != null &&
+        c.currentRecordingReference!.fileId == fileId,
+    reason: '当前会话已绑定 $fileId',
+  );
+  return c.currentRecordingReference!;
+}
+
+/// localPathsByFileId 里登记了 [fileId] 的规范导出路径。
+Future<String> _exportPath(RecorderController c, int fileId) async {
+  await _until(
+    () => c.localPathsByFileId[fileId] != null,
+    reason: 'fileId $fileId 的本地路径已登记',
+  );
+  return c.localPathsByFileId[fileId]!;
+}
+
+Future<void> _until(
+  bool Function() predicate, {
+  Duration timeout = const Duration(seconds: 5),
+  String? reason,
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!predicate()) {
+    if (DateTime.now().isAfter(deadline)) {
+      fail('timed out waiting for ${reason ?? 'condition'}');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+}
+
+int _fileIdCounter = 0;
+
+/// 设在「现在」之后，RTC 兼容门才会放行（照 take_identity 测试的取法）。
+int _newFileId() {
+  final seconds =
+      DateTime.now()
+          .add(const Duration(minutes: 5))
+          .millisecondsSinceEpoch ~/
+      1000;
+  return seconds + 4000 + _fileIdCounter++;
+}
+
+/// 一个 1A08 切片：9 字节头 + [seq u32][flags][TOC 0xbc][填充]。
+Uint8List _sliceRaw(int seq, {int fill = 0x11}) {
+  final raw = Uint8List(9 + 4 + 1 + 160);
+  raw.setRange(9, 13, u32Le(seq));
+  raw[13] = 0;
+  raw[14] = 0xbc;
+  for (var i = 15; i < raw.length; i++) {
+    raw[i] = fill;
+  }
+  return raw;
+}
+
+DecodedPacket _packet(
+  int cmdType,
+  int cmdId, {
+  List<int> payload = const [],
+  Uint8List? raw,
+}) => DecodedPacket(
+  raw: raw ?? Uint8List(0),
+  statusByte: 1,
+  cmdType: cmdType,
+  cmdId: cmdId,
+  payload: Uint8List.fromList(payload),
+);
+
+bool _isCmd(List<int> frame, int type, int id) =>
+    frame.length >= 7 && frame[5] == type && frame[6] == id;
+
+class _FakeBle extends BleService {
+  final _packets = StreamController<DecodedPacket>.broadcast();
+  final _connection = StreamController<bool>.broadcast();
+
+  bool connectedFlag = true;
+
+  /// null 表示从不回答 getDeviceInfo。
+  bool? deviceInfoRecording = false;
+
+  bool _closed = false;
+
+  @override
+  Stream<DecodedPacket> get packets => _packets.stream;
+
+  @override
+  Stream<bool> get connectionState => _connection.stream;
+
+  @override
+  Stream<List<ScannedDevice>> get scanResults => const Stream.empty();
+
+  @override
+  Stream<String> get logs => const Stream.empty();
+
+  @override
+  bool get isConnected => connectedFlag;
+
+  @override
+  Future<void> writeCommand(List<int> frame) async {
+    if (_closed) return;
+    if (!connectedFlag) throw StateError('未连接');
+    if (_isCmd(frame, RxCmd.deviceInfoType, RxCmd.deviceInfoId)) {
+      final recording = deviceInfoRecording;
+      if (recording != null) {
+        Timer.run(() {
+          if (_closed) return;
+          emitDeviceInfo(recording);
+        });
+      }
+      return;
+    }
+    if (_isCmd(frame, RxCmd.transportTypeAlt, RxCmd.fileListId)) {
+      // 空清单页：无文件、无 current-transport 尾巴。
+      final data = ByteData(2 + 8);
+      data.setUint16(0, 0, Endian.little);
+      Timer.run(() {
+        if (_closed) return;
+        _emit(
+          _packet(
+            RxCmd.transportTypeAlt,
+            RxCmd.fileListId,
+            payload: data.buffer.asUint8List(),
+          ),
+        );
+      });
+      return;
+    }
+    if (_isCmd(frame, RxCmd.transportType, RxCmd.deleteId)) {
+      Timer.run(() {
+        if (_closed) return;
+        _emit(_packet(RxCmd.transportType, RxCmd.deleteId));
+      });
+      return;
+    }
+  }
+
+  @override
+  Future<void> dispose() async {
+    if (_closed) return;
+    _closed = true;
+    await _packets.close();
+    await _connection.close();
+  }
+
+  void _emit(DecodedPacket packet) {
+    if (_closed || _packets.isClosed) return;
+    _packets.add(packet);
+  }
+
+  void emitDeviceInfo(bool recording) {
+    final raw = Uint8List(66);
+    raw[9] = 0;
+    raw[10] = 8;
+    raw[11] = 1;
+    raw[59] = recording ? 1 : 0;
+    _emit(_packet(RxCmd.deviceInfoType, RxCmd.deviceInfoId, raw: raw));
+  }
+
+  void emitRecordStatus(int fileId) => _emit(
+    _packet(RxCmd.transportType, RxCmd.recordStatusId, payload: u32Le(fileId)),
+  );
+
+  /// `0x18/0x82` status：0 停止、1 开始、2 暂停。
+  void emitStatus(int status, {int? durationSec}) {
+    final payload = durationSec == null
+        ? <int>[status]
+        : <int>[status, 0x01, ...u32Le(durationSec), 0, 0, 0];
+    _emit(_packet(RxCmd.audioType, RxCmd.audioControlId, payload: payload));
+  }
+
+  void emitSlice(int seq, {int fill = 0x11}) => _emit(
+    _packet(
+      RxCmd.transportType,
+      RxCmd.fileSliceId,
+      raw: _sliceRaw(seq, fill: fill),
+    ),
+  );
+
+  void emitFileDone() =>
+      _emit(_packet(RxCmd.transportType, RxCmd.fileDoneId));
+}
+
+/// ASR 客户端的替身：只记账、不联网；事件由测试显式注入。
+class _FakeAsr extends AsrService {
+  _FakeAsr() : super.forTesting();
+
+  final _events = StreamController<AsrEvent>.broadcast();
+  final _health = ValueNotifier<AsrServiceHealth>(AsrServiceHealth.unknown);
+
+  int startCalls = 0;
+  int stopCalls = 0;
+  int probeCalls = 0;
+  final startTakeTokens = <int>[];
+  final bindFileCalls = <({int token, int fileId})>[];
+  final stopTakeTokens = <int>[];
+  final setEnabledCalls = <bool>[];
+
+  /// 启动时 `_loadAsrEnabled()` 读到的持久化配置。
+  @override
+  AsrSettings settings = const AsrSettings();
+
+  AsrAvailability probeResult = const AsrAvailability.ok();
+
+  @override
+  Future<AsrSettings> loadSettings() async => settings;
+
+  @override
+  Future<void> setEnabled(bool enabled) async {
+    setEnabledCalls.add(enabled);
+  }
+
+  void emit(AsrEvent event) => _events.add(event);
+
+  void setHealth(AsrServiceHealth value) => _health.value = value;
+
+  @override
+  Stream<AsrEvent> get events => _events.stream;
+
+  @override
+  ValueListenable<AsrServiceHealth> get health => _health;
+
+  @override
+  Future<AsrAvailability> probe() async {
+    probeCalls++;
+    if (probeResult.available) {
+      if (_health.value == AsrServiceHealth.unknown) {
+        _health.value = AsrServiceHealth.stopped;
+      }
+    } else {
+      _health.value = AsrServiceHealth.unavailable;
+    }
+    return probeResult;
+  }
+
+  @override
+  void start() => startCalls++;
+
+  @override
+  Future<void> stop({Duration grace = const Duration(milliseconds: 400)}) async {
+    stopCalls++;
+    if (_health.value == AsrServiceHealth.starting ||
+        _health.value == AsrServiceHealth.ready) {
+      _health.value = AsrServiceHealth.stopped;
+    }
+  }
+
+  @override
+  void startTake(int takeToken, {int? fileId}) => startTakeTokens.add(takeToken);
+
+  @override
+  void bindFile(int takeToken, int fileId) =>
+      bindFileCalls.add((token: takeToken, fileId: fileId));
+
+  @override
+  void stopTake(int takeToken) => stopTakeTokens.add(takeToken);
+}

@@ -33,8 +33,8 @@
 #      instants and notification storms.
 #
 # The source-ORDER half of the reset proof (长停顿判断与 reset 位于 process 之前)
-# lives in soundcore-manager/test/bridge_schedule_order_test.dart and runs
-# with `flutter test`. Steps 6-8 are read-only greps over bridge/main.swift
+# lives in soundcore-manager/test/tooling/bridge_schedule_order_test.dart and runs
+# with `flutter test`. Steps 6-8 are read-only greps over the bridge sources
 # plus one hermetic Swift build: they pin the shape of the idle-sleep path
 # (default path unchanged, wake on the first PCM block, pre-roll cap in time
 # and bytes, fuse on wake failure, directory-level profile watch, queue-log
@@ -64,7 +64,14 @@ command -v swiftc >/dev/null 2>&1 || { echo "swiftc not found" >&2; exit 2; }
 # a mention inside `//` can never satisfy a check; helpers_self_test() below
 # proves that both for the predicates and for the slice extractors.
 # ---------------------------------------------------------------------------
-SRC="$ROOT/bridge/main.swift"
+[ -f "$ROOT/bridge/main.swift" ] || { echo "missing bridge/main.swift" >&2; exit 2; }
+[ -f "$ROOT/bridge/BridgePolicy.swift" ] || { echo "missing bridge/BridgePolicy.swift" >&2; exit 2; }
+[ -f "$ROOT/bridge/BridgeSelfTest.swift" ] || { echo "missing bridge/BridgeSelfTest.swift" >&2; exit 2; }
+BRIDGE_SOURCES="$WORK/bridge-sources.swift"
+cat "$ROOT/bridge/main.swift" \
+    "$ROOT/bridge/BridgePolicy.swift" \
+    "$ROOT/bridge/BridgeSelfTest.swift" > "$BRIDGE_SOURCES"
+SRC="$BRIDGE_SOURCES"
 
 strip_comments() { sed -e 's|//.*||'; }
 
@@ -551,6 +558,8 @@ fi
 step "2/10 full bridge compile + --self-test (main.swift regression)"
 if swiftc -swift-version 5 -o "$WORK/pcm2blackhole-test" \
      "$ROOT/bridge/main.swift" \
+     "$ROOT/bridge/BridgePolicy.swift" \
+     "$ROOT/bridge/BridgeSelfTest.swift" \
      "$ROOT/bridge/AudioProcessor.swift" \
      "$ROOT/bridge/DriftResampler.swift" \
      -framework AVFoundation -framework CoreAudio 2> "$WORK/bridge-build.err"; then
@@ -559,7 +568,7 @@ else
   bad "bridge compiled"
   cat "$WORK/bridge-build.err" >&2
 fi
-# --self-test never touches CoreAudio (main.swift:340); safe on a machine
+# --self-test never touches CoreAudio; safe on a machine
 # without the virtual device.
 if "$WORK/pcm2blackhole-test" --self-test 2>&1 | tee "$WORK/selftest.log" \
    && grep -q '^SELF-TEST PASS$' "$WORK/selftest.log"; then

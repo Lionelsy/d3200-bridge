@@ -88,7 +88,8 @@
 #
 # Preconditions: ffmpeg with -readrate and -readrate_initial_burst (probed from
 # `ffmpeg -h full`, then a 0.05 s lavfi sine smoke run); an executable helper; a
-# helper newer than main.swift / AudioProcessor.swift / DriftResampler.swift
+# helper newer than main.swift / BridgePolicy.swift / BridgeSelfTest.swift /
+# AudioProcessor.swift / DriftResampler.swift
 # when it lives in this directory (a stale binary is refused); "$DEVICE" present
 # in `system_profiler SPAudioDataType`; and a helper that rejects
 # `--parent-pid 0` with "[Bridge] bad --parent-pid value". That probe is what
@@ -1009,7 +1010,7 @@ if [ ! -x "$HELPER" ]; then
   echo "helper not executable: $HELPER" >&2
   if [ "$HELPER_EXPLICIT" -eq 0 ]; then
     echo "build it from the current source first (needs Xcode command line tools):" >&2
-    echo "  swiftc -swift-version 5 -o pcm2blackhole main.swift AudioProcessor.swift DriftResampler.swift -framework AVFoundation -framework CoreAudio" >&2
+    echo "  swiftc -swift-version 5 -o pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift -framework AVFoundation -framework CoreAudio" >&2
     echo "or test a packaged helper:" >&2
     echo "  --helper \"/Applications/D3200 Bridge.app/Contents/Resources/pcm2blackhole\"" >&2
   fi
@@ -1023,7 +1024,7 @@ HELPER="$HELPER_DIR/$(basename "$HELPER")"
 # time is recorded by the installer, not by these files.
 if [ "$HELPER_DIR" = "$SCRIPT_DIR" ]; then
   stale=""
-  for src in main.swift AudioProcessor.swift DriftResampler.swift; do
+  for src in main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift; do
     if [ "$src" -nt "$HELPER" ]; then
       stale="$stale $src"
     fi
@@ -1031,7 +1032,7 @@ if [ "$HELPER_DIR" = "$SCRIPT_DIR" ]; then
   if [ -n "$stale" ]; then
     echo "REFUSED: $HELPER is older than:$stale" >&2
     echo "  a stale binary does not match the source; rebuild it:" >&2
-    echo "    swiftc -swift-version 5 -o pcm2blackhole main.swift AudioProcessor.swift DriftResampler.swift -framework AVFoundation -framework CoreAudio" >&2
+    echo "    swiftc -swift-version 5 -o pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift -framework AVFoundation -framework CoreAudio" >&2
     echo "  or test the packaged helper instead:" >&2
     echo "    --helper \"/Applications/D3200 Bridge.app/Contents/Resources/pcm2blackhole\"" >&2
     exit 1

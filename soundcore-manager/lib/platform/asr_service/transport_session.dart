@@ -1,0 +1,187 @@
+part of '../asr_service.dart';
+
+extension _AsrServiceTransportSession on AsrService {
+  Future<void> _startInternal() async {
+    try {
+      if (!_settingsLoaded) {
+        // A direct start() may run before the first explicit load; read the
+        // persisted settings without overriding the starting health state.
+        await _loadSettings(publishHealth: false);
+      }
+      if (!_started || _shuttingDown) return;
+      // Reuse the transport decision probe() just made; a forced re-prepare
+      // here would open a second WebSocket on every enable.
+      final prepared = await _prepareTransport();
+      if (!_started || _shuttingDown) return;
+      if (!prepared.ok) {
+        final failed = !prepared.configError;
+        _setHealth(
+          failed ? AsrServiceHealth.failed : AsrServiceHealth.unavailable,
+        );
+        _setDetail(prepared.reason);
+        if (failed) _emitServiceError('start_failed');
+        return;
+      }
+      _setHealth(AsrServiceHealth.ready);
+      _setDetail(_withTransportNote('ASR 服务已就绪（${_transportLabel()}）'));
+      _flushPendingTakes();
+    } catch (error) {
+      if (!_started || _shuttingDown) return;
+      final safe = redactAsrSecretText('$error', secret: _apiKey);
+      _log('[ASR] start failed: $safe');
+      _setHealth(AsrServiceHealth.failed);
+      _setDetail('ASR 服务连接失败：$safe');
+      _emitServiceError('start_failed');
+    }
+  }
+
+  Future<void> _stop(Duration grace) async {
+    _shuttingDown = true;
+    _started = false;
+    _pending.clear();
+    final sessions = _sessions.values.toList(growable: false);
+    _sessions.clear();
+    _fileIds.clear();
+    try {
+      await Future.wait(sessions.map((session) => session.abort()))
+          .timeout(grace);
+    } catch (_) {
+      // Shutdown must not wait forever on a dead socket.
+    }
+    _transportPrepared = false;
+    _transport = _Transport.none;
+    if (_endpoint == null) {
+      _setHealth(AsrServiceHealth.unavailable);
+      _setDetail(
+        _settings.baseUrl.trim().isEmpty
+            ? '未配置 ASR 服务地址'
+            : 'ASR 服务地址无效（仅支持 http/https/ws/wss）',
+      );
+    } else {
+      _setHealth(AsrServiceHealth.stopped);
+      _setDetail('在线转写已停止');
+    }
+    _shuttingDown = false;
+  }
+
+  Future<void> _restartForNewSettings() async {
+    final sessions = _sessions.values.toList(growable: false);
+    _sessions.clear();
+    _fileIds.clear();
+    _pending.clear();
+    try {
+      await Future.wait(sessions.map((session) => session.abort()))
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {}
+    _transportPrepared = false;
+    _transport = _Transport.none;
+    if (!_settings.enabled || _endpoint == null) {
+      _started = false;
+      _applyConfiguredHealth();
+      return;
+    }
+    _started = true;
+    _setHealth(AsrServiceHealth.starting);
+    _setDetail('配置已更新，正在重新连接 ASR 服务…');
+    unawaited(_startInternal());
+  }
+
+  void _flushPendingTakes() {
+    if (!_started || _health.value != AsrServiceHealth.ready) return;
+    if (_pending.isEmpty) return;
+    final queued = _pending.toList(growable: false);
+    _pending.clear();
+    for (final item in queued) {
+      _beginTake(item.token);
+    }
+  }
+
+  void _beginTake(int takeToken) {
+    if (!_started || _shuttingDown) return;
+    // Also checked here because queued takes are flushed from session/probe
+    // callbacks that can race a settings save failure.
+    if (_secretSavePending) return;
+    if (_sessions.containsKey(takeToken)) return;
+    final endpoint = _endpoint;
+    if (endpoint == null || _transport == _Transport.none) return;
+    final session = _TakeSession(
+      service: this,
+      token: takeToken,
+      fileId: _fileIds[takeToken],
+      mode: _transport,
+      endpoint: endpoint,
+      apiKey: _apiKey,
+      settings: _settings,
+      pcmPort: _pcmPort,
+      tailDrain: _tailDrain,
+      finalTimeout: _finalTimeout,
+      maxBatchPendingChunks: _maxBatchPendingChunks,
+      connectTimeout: _connectTimeout,
+      retryPolicy: _retryPolicy,
+      maxStreamBufferBytes: _maxStreamBufferBytes,
+      log: (message) => _log(redactAsrSecretText(message, secret: _apiKey)),
+    );
+    _sessions[takeToken] = session;
+    unawaited(session.start());
+  }
+
+  void _onSessionDone(int takeToken) {
+    _sessions.remove(takeToken);
+    _fileIds.remove(takeToken);
+  }
+
+  /// Auto mode may fall back to batch on a non-auth WebSocket failure; stream
+  /// mode must fail closed. Returns null when the caller should switch to
+  /// batch.
+  _Preparation? _streamProbeFallback(String message) {
+    if (_settings.mode == AsrMode.auto) {
+      _autoDowngradeToBatch = true;
+      _transportNote = '流式不可用（$message），已降级为批量；批量上传转写尚未验证';
+      return null;
+    }
+    return _Preparation.fail('ASR WebSocket 握手失败：$message；服务可能只提供批量接口，请改用批量模式');
+  }
+
+  _Transport _selectTransport({required bool healthy}) {
+    if (_settings.mode == AsrMode.batch) return _Transport.batch;
+    if (_settings.mode == AsrMode.stream) return _Transport.stream;
+    if (_autoDowngradeToBatch) return _Transport.batch;
+    return healthy ? _Transport.stream : _Transport.batch;
+  }
+
+  void _applyConfiguredHealth() {
+    if (_started) return;
+    if (_endpoint == null) {
+      _setHealth(AsrServiceHealth.unavailable);
+      _setDetail(
+        _settings.baseUrl.trim().isEmpty
+            ? '未配置 ASR 服务地址'
+            : 'ASR 服务地址无效（仅支持 http/https/ws/wss）',
+      );
+    } else {
+      _setHealth(AsrServiceHealth.stopped);
+      _setDetail('未启用在线转写');
+    }
+  }
+
+  String _transportLabel() {
+    return switch (_transport) {
+      _Transport.stream => '流式',
+      _Transport.batch => '批量',
+      _Transport.none => '未连接',
+    };
+  }
+
+  /// Appends the preparation caveat (WS skipped/downgraded, batch upload not
+  /// verified) so the settings page never overstates what was checked.
+  String _withTransportNote(String base) {
+    final note = _transportNote;
+    return note == null || note.isEmpty ? base : '$base；$note';
+  }
+
+  /// The first successful batch upload proves the POST leg; drop the
+  /// "upload not verified" caveat from subsequent status lines.
+  void _onBatchUploadVerified() {
+    _transportNote = null;
+  }
+}

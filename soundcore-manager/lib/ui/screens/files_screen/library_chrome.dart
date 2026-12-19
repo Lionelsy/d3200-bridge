@@ -1,0 +1,1060 @@
+part of '../files_screen.dart';
+
+class _LibraryTabs extends StatelessWidget {
+  const _LibraryTabs({
+    required this.controller,
+    required this.currentIndex,
+    required this.localCount,
+    required this.deviceCount,
+    required this.localSelectedCount,
+    required this.deviceSelectedCount,
+  });
+
+  final TabController controller;
+  final int currentIndex;
+  final int localCount;
+  final int deviceCount;
+  final int localSelectedCount;
+  final int deviceSelectedCount;
+
+  @override
+  Widget build(BuildContext context) {
+    // Keep the 36 pt segmented look at normal text sizes, but let the tabs
+    // grow when large text would otherwise be clipped.
+    final height = MediaQuery.textScalerOf(context).scale(13) > 18
+        ? null
+        : AppLayout.tabBarHeight;
+
+    Widget tab({
+      required String label,
+      required Key indicatorKey,
+      required bool current,
+      required int selectedCount,
+    }) {
+      final showIndicator = !current && selectedCount > 0;
+      return Tab(
+        height: height,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            // The existing `本地 (n)` / `设备端 (n)` text stays untouched; a
+            // narrow window may ellipsize it instead of overflowing.
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (showIndicator) ...[
+              const SizedBox(width: 4),
+              _TabSelectionIndicator(key: indicatorKey, count: selectedCount),
+            ],
+          ],
+        ),
+      );
+    }
+
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppColors.border)),
+      ),
+      child: SizedBox(
+        height: height,
+        child: TabBar(
+          controller: controller,
+          dividerColor: Colors.transparent,
+          dividerHeight: 0,
+          indicator: const BoxDecoration(
+            color: AppColors.accentSoft,
+            borderRadius: AppRadius.controlBorder,
+          ),
+          indicatorSize: TabBarIndicatorSize.tab,
+          indicatorPadding: const EdgeInsets.only(bottom: AppSpacing.xs),
+          labelColor: AppColors.accent,
+          unselectedLabelColor: AppColors.textSecondary,
+          labelStyle: AppType.button,
+          unselectedLabelStyle: AppType.button.copyWith(
+            fontWeight: FontWeight.w500,
+            color: AppColors.textSecondary,
+          ),
+          labelPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+          tabs: [
+            tab(
+              label: localCount > 0 ? '本地 ($localCount)' : '本地',
+              indicatorKey: const ValueKey('tab-local-selection-indicator'),
+              current: currentIndex == 0,
+              selectedCount: localSelectedCount,
+            ),
+            tab(
+              label: deviceCount > 0 ? '设备端 ($deviceCount)' : '设备端',
+              indicatorKey: const ValueKey('tab-device-selection-indicator'),
+              current: currentIndex == 1,
+              selectedCount: deviceSelectedCount,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// §3.6 cross-tab selection hint: 16 pt count pill shown on the non-current
+/// tab. It only reports the other side's selection; switching tabs leaves the
+/// selection intact and never triggers a cross-tab action.
+class _TabSelectionIndicator extends StatelessWidget {
+  const _TabSelectionIndicator({super.key, required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: '已选 $count 项',
+      excludeSemantics: true,
+      child: Container(
+        constraints: const BoxConstraints(
+          minWidth: AppLayout.selectionBadgeMinWidth,
+        ),
+        height: 16,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+        decoration: const BoxDecoration(
+          color: AppColors.accentSoft,
+          borderRadius: AppRadius.pillBorder,
+        ),
+        child: Text(
+          '$count',
+          maxLines: 1,
+          // Keep the badge legible without letting a 2.0× system scale
+          // overflow its pill; two-digit counts widen horizontally.
+          textScaler: TextScaler.noScaling,
+          style: const TextStyle(
+            fontSize: 10,
+            height: 1,
+            fontWeight: FontWeight.w600,
+            color: AppColors.accent,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SelectionToolbar extends StatelessWidget {
+  const _SelectionToolbar({
+    required this.count,
+    required this.saveLabel,
+    required this.allSelected,
+    this.onSelectAll,
+    this.onClear,
+    this.onCancel,
+    this.onSave,
+    this.onDelete,
+    this.onRename,
+    this.showRename = false,
+    this.saving = false,
+    this.deleting = false,
+    this.showDownloadMenu = false,
+    this.onBleDownload,
+    this.bleDownloadDisabledReason,
+    this.batchProgress,
+    this.batchActive = false,
+    this.batchCancelRequested = false,
+    this.onCancelBatch,
+  });
+  final int count;
+  final String saveLabel;
+  final bool allSelected;
+  final VoidCallback? onSelectAll;
+  final VoidCallback? onClear;
+  final VoidCallback? onCancel;
+  final VoidCallback? onSave;
+  final VoidCallback? onDelete;
+  final VoidCallback? onRename;
+  final bool showRename;
+  final bool saving;
+  final bool deleting;
+
+  /// Device tab only: the 24 px chevron beside「下载所选」.
+  final bool showDownloadMenu;
+
+  /// Null makes the BLE menu item disabled; [bleDownloadDisabledReason]
+  /// explains why next to the label.
+  final VoidCallback? onBleDownload;
+  final String? bleDownloadDisabledReason;
+
+  /// Non-null while a serial batch owns the toolbar.
+  final BatchProgress? batchProgress;
+
+  /// True from the moment a serial batch owns the link, including the
+  /// preparation phase before the first [BatchProgress] is published.
+  ///
+  /// Only the device tab sets this (from
+  /// `RecorderController.bleBatchDownloadActive`); the local list never owns
+  /// the BLE link, so its toolbar leaves the default `false`.
+  final bool batchActive;
+
+  /// True after the user asked to stop the batch; the current item (or the
+  /// preparation step) still runs before the loop exits.
+  final bool batchCancelRequested;
+
+  final VoidCallback? onCancelBatch;
+
+  Widget _progress(bool reduceMotion) => SizedBox.square(
+    dimension: 20,
+    child: reduceMotion
+        ? const Icon(
+            Icons.hourglass_top_rounded,
+            size: 18,
+            color: AppColors.accent,
+          )
+        : const CircularProgressIndicator(strokeWidth: 2),
+  );
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final reduceMotion = MediaQuery.disableAnimationsOf(context);
+      final compact =
+          constraints.maxWidth < 340 ||
+          MediaQuery.textScalerOf(context).scale(14) > 18;
+      // 32 pt text actions keep the macOS control size; the icon actions keep
+      // their 48 pt hit target.
+      final textButtonStyle = TextButton.styleFrom(
+        minimumSize: const Size(44, AppLayout.controlMd),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        foregroundColor: AppColors.textSecondary,
+        textStyle: AppType.secondary,
+      );
+      final iconButtonStyle = IconButton.styleFrom(
+        minimumSize: const Size.square(AppLayout.selectionBarHeight),
+        visualDensity: VisualDensity.standard,
+      );
+      final progress = batchProgress;
+      // `batchActive` covers the preparation window (local catalog reload +
+      // per-file stat) before the first item publishes a [BatchProgress];
+      // without it the whole window had no visible stop entry.
+      final showsBleProgress =
+          batchActive ||
+          (progress != null && progress.kind == BatchProgressKind.bleDownload);
+      Widget toolbarRow() => Container(
+        key: const ValueKey('recording-selection-toolbar'),
+        // 48 pt matches the icon hit targets; the 1 px bottom border is a
+        // foreground decoration so it never changes the bar's height.
+        height: AppLayout.selectionBarHeight,
+        color: AppColors.surfaceAlt,
+        foregroundDecoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: AppColors.border)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Semantics(
+                      label: '已选 $count 项',
+                      excludeSemantics: true,
+                      child: Text(
+                        compact ? '$count 项' : '已选 $count 项',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppType.rowTitle,
+                      ),
+                    ),
+                  ),
+                  if (compact)
+                    IconButton(
+                      tooltip: allSelected ? '清空' : '全选',
+                      style: iconButtonStyle,
+                      onPressed: allSelected ? onClear : onSelectAll,
+                      icon: Icon(
+                        allSelected
+                            ? Icons.deselect_rounded
+                            : Icons.select_all_rounded,
+                      ),
+                    )
+                  else ...[
+                    TextButton(
+                      style: textButtonStyle,
+                      onPressed: onSelectAll,
+                      child: const Text('全选'),
+                    ),
+                    TextButton(
+                      style: textButtonStyle,
+                      onPressed: onClear,
+                      child: const Text('清空'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: saveLabel,
+              style: iconButtonStyle,
+              onPressed: onSave,
+              icon: saving
+                  ? _progress(reduceMotion)
+                  : const Icon(Icons.save_alt_rounded),
+            ),
+            if (showDownloadMenu)
+              SizedBox(
+                width: 24,
+                height: AppLayout.selectionBarHeight,
+                child: PopupMenuButton<String>(
+                  key: const ValueKey('device-download-menu'),
+                  tooltip: '通过蓝牙逐个下载…',
+                  padding: EdgeInsets.zero,
+                  onSelected: (value) {
+                    if (value == 'ble') onBleDownload?.call();
+                  },
+                  itemBuilder: (context) => [
+                    PopupMenuItem<String>(
+                      value: 'ble',
+                      enabled: onBleDownload != null,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('通过蓝牙逐个下载…'),
+                          if (bleDownloadDisabledReason != null)
+                            Text(
+                              bleDownloadDisabledReason!,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  child: const Center(
+                    child: Icon(
+                      Icons.expand_more_rounded,
+                      size: 18,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            if (showRename)
+              IconButton(
+                key: const ValueKey('local-rename-selected'),
+                tooltip: '重命名',
+                style: iconButtonStyle,
+                onPressed: onRename,
+                icon: const Icon(Icons.edit),
+              ),
+            IconButton(
+              tooltip: deleting ? '删除中…' : '删除所选',
+              onPressed: onDelete,
+              style: iconButtonStyle,
+              color: AppColors.coral,
+              icon: deleting
+                  ? _progress(reduceMotion)
+                  : const Icon(Icons.delete_outline_rounded),
+            ),
+            IconButton(
+              tooltip: '取消选择',
+              style: iconButtonStyle,
+              onPressed: onCancel,
+              icon: const Icon(Icons.close_rounded),
+            ),
+          ],
+        ),
+      );
+
+      Widget batchStrip() {
+        // No [BatchProgress] yet: the batch is still reloading the local
+        // catalog and stat-ing copies before its first `1A/07`. The controller
+        // already owns the link, so keep a stop entry and a label instead of
+        // showing nothing. The label stays static because this phase has no
+        // measurable progress; an indeterminate bar would animate forever.
+        final preparing = progress == null;
+        final stopping = batchCancelRequested;
+        final title = preparing
+            ? (stopping ? '正在停止批量下载…' : '正在准备批量下载…')
+            : stopping
+            ? '正在停止…（当前项完成后停止）'
+            : '正在下载 ${progress.index}/${progress.total}… '
+                  '${progress.label}';
+        final progressValue = progress == null
+            ? null
+            : progress.total > 0
+            ? progress.index / progress.total
+            : null;
+        return Padding(
+          key: const ValueKey('device-download-progress'),
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Tooltip(
+                      message: title,
+                      excludeFromSemantics: true,
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                    if (!preparing) ...[
+                      const SizedBox(height: 4),
+                      if (!reduceMotion || progressValue != null)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(1),
+                          child: LinearProgressIndicator(
+                            minHeight: 2,
+                            value: progressValue,
+                            backgroundColor: AppColors.border,
+                            color: AppColors.accent,
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                key: const ValueKey('device-download-stop'),
+                // Stop is between items only: this callback must stay
+                // `cancelBleBatchDownload`, never `cancelBleDownload` (the
+                // latter aborts the in-flight pull and truncates a `.part`).
+                onPressed: preparing
+                    ? (stopping ? null : onCancelBatch)
+                    : (progress.canCancel && !stopping)
+                    ? onCancelBatch
+                    : null,
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(44, 40),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+                child: const Text('停止'),
+              ),
+            ],
+          ),
+        );
+      }
+
+      if (!showsBleProgress) return toolbarRow();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [toolbarRow(), batchStrip()],
+      );
+    },
+  );
+}
+
+/// §8.5 hidden-selection band: 28 pt minimum, warning fill, 11 pt warning
+/// text.
+///
+/// Selections hidden by the current query stay selected, so this band tells
+/// the user that batch actions still include them. The copy wraps instead of
+/// truncating when a narrow window or large text needs more than one line.
+class _HiddenSelectionHint extends StatelessWidget {
+  const _HiddenSelectionHint({super.key, required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final message = '其中 $count 项不在当前搜索结果中（已一并选中）';
+    return Container(
+      constraints: const BoxConstraints(minHeight: 28),
+      alignment: Alignment.centerLeft,
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+      decoration: const BoxDecoration(
+        color: AppColors.warningFill,
+        borderRadius: AppRadius.controlBorder,
+      ),
+      child: Tooltip(
+        message: message,
+        excludeFromSemantics: true,
+        child: Text(
+          message,
+          style: const TextStyle(
+            fontSize: 11,
+            height: 1.0,
+            color: AppColors.warning,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Persistent stale-catalog strip above a library list.
+///
+/// A cached, non-empty list that failed to reload must not look fresh: the
+/// strip stays until a reload succeeds (the controller clears its failure flag
+/// at the entry of a scan). While a retry runs it reports progress instead of
+/// repeating the failure and hiding the button. The local and device tabs use
+/// the same strip with their own copy and keys.
+class _LibraryStaleStrip extends StatelessWidget {
+  const _LibraryStaleStrip({
+    required this.stripKey,
+    required this.failureText,
+    required this.retryingText,
+    required this.retryKey,
+    required this.retrying,
+    required this.onRetry,
+    this.retryEnabled = true,
+    this.blockedText,
+  });
+
+  final Key stripKey;
+  final String failureText;
+  final String retryingText;
+  final Key retryKey;
+  final bool retrying;
+  final VoidCallback onRetry;
+
+  /// False when the controller would ignore a refresh (export/download/batch/
+  /// connecting). The failure stays visible, but a dead-looking enabled button
+  /// must not promise a retry that cannot run.
+  final bool retryEnabled;
+
+  /// Replaces [failureText] while [retryEnabled] is false, naming what blocks
+  /// the retry.
+  final String? blockedText;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = retrying
+        ? retryingText
+        : retryEnabled
+        ? failureText
+        : blockedText ?? failureText;
+    return Container(
+      key: stripKey,
+      padding: const EdgeInsets.only(
+        left: AppSpacing.sm,
+        top: AppSpacing.sm,
+        right: AppSpacing.xs,
+        bottom: AppSpacing.sm,
+      ),
+      decoration: const BoxDecoration(
+        color: AppColors.warningFill,
+        borderRadius: AppRadius.controlBorder,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppType.meta.copyWith(color: AppColors.warning),
+            ),
+          ),
+          if (!retrying)
+            TextButton(
+              key: retryKey,
+              onPressed: retryEnabled ? onRetry : null,
+              style: TextButton.styleFrom(
+                // A compact 16 pt box clipped the 14 pt CJK label; the action
+                // keeps the height of every other secondary action instead.
+                minimumSize: const Size(44, 32),
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.standard,
+                textStyle: AppType.meta.copyWith(
+                  color: AppColors.warning,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              child: const Text('重试'),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact device/local storage strip above the tabs.
+///
+/// Borderless by design: the library keeps its flat, dense look and the
+/// existing "no card" assertions stay valid. Two 11 pt summary lines: the
+/// device/local figures, then the auto-delete policy; the WAV action (and the
+/// optional pending-delete retry) keeps the content column's right edge below
+/// them, so a wrapping policy never leaves the actions at the left edge.
+class _StorageOverviewCard extends StatelessWidget {
+  const _StorageOverviewCard({
+    required this.controller,
+    this.onWavCleanupFinished,
+    this.compact = false,
+  });
+
+  final RecorderController controller;
+
+  /// One-line variant for the 720×560 minimum window.
+  final bool compact;
+
+  /// Lets the local tab prune an expanded selection after WAV cleanup.
+  final VoidCallback? onWavCleanupFinished;
+
+  Widget _text(String value, {Color color = AppColors.textSecondary}) =>
+      Text(value, style: AppType.meta.copyWith(color: color));
+
+  Future<void> _openWavCleanup(BuildContext context) async {
+    await showWavCleanupSheet(context, controller);
+    onWavCleanupFinished?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final StorageSummary summary = controller.storageSummary;
+    final retry = summary.pendingDeletes > 0 && controller.connected;
+    if (compact) {
+      final pending = summary.pendingDeletes > 0
+          ? ' · ${summary.pendingLabel}'
+          : '';
+      return SizedBox(
+        key: const ValueKey('storage-overview'),
+        height: AppLayout.controlMd,
+        child: Row(
+          children: [
+            Expanded(
+              child: Tooltip(
+                message: '用完删除设备录音：${summary.autoDeleteEnabled ? "开" : "关"}',
+                child: Text(
+                  '设备存储 ${summary.deviceLabel} · 本地 ${summary.localLabel}$pending',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppType.meta.copyWith(color: AppColors.textSecondary),
+                ),
+              ),
+            ),
+            if (retry)
+              TextButton(
+                key: const ValueKey('retry-pending-deletes'),
+                onPressed: controller.retryPendingDeviceDeletes,
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(44, AppLayout.controlMd),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  textStyle: AppType.secondary.copyWith(
+                    color: AppColors.accent,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                child: const Text('重试'),
+              ),
+            TextButton(
+              key: const ValueKey('wav-storage-details'),
+              onPressed: () => _openWavCleanup(context),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(44, AppLayout.controlMd),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                textStyle: AppType.meta.copyWith(
+                  color: AppColors.accent,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              child: Text(summary.wavLabel),
+            ),
+          ],
+        ),
+      );
+    }
+    return Column(
+      key: const ValueKey('storage-overview'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          spacing: AppSpacing.md,
+          runSpacing: AppSpacing.xxs,
+          children: [
+            _text('设备存储 ${summary.deviceLabel}'),
+            _text('本地 ${summary.localLabel}'),
+            if (summary.pendingDeletes > 0)
+              _text(summary.pendingLabel, color: AppColors.warning),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xxs),
+        // Policy on its own line; the action group keeps the content column's
+        // right edge even when it has to wrap below the policy text.
+        Text(
+          '用完删除设备录音：${summary.autoDeleteEnabled ? "开" : "关"}',
+          style: AppType.meta.copyWith(color: AppColors.textSecondary),
+        ),
+        const SizedBox(height: AppSpacing.xxs),
+        // The actions stay one group anchored to the row end; the nested wrap
+        // lets the labels grow instead of overflowing at 2× text.
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.end,
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.xxs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (retry)
+                TextButton(
+                  key: const ValueKey('retry-pending-deletes'),
+                  onPressed: controller.retryPendingDeviceDeletes,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(44, AppLayout.controlMd),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.standard,
+                    textStyle: AppType.secondary.copyWith(
+                      color: AppColors.accent,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  child: const Text('重试'),
+                ),
+              // No horizontal padding: the label's right edge is the content
+              // column's right edge, and the row anchors every action there.
+              TextButton(
+                key: const ValueKey('wav-storage-details'),
+                onPressed: () => _openWavCleanup(context),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(44, AppLayout.controlMd),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.standard,
+                  textStyle: AppType.meta.copyWith(
+                    color: AppColors.accent,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                child: Text(summary.wavLabel),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+String _sortLabel(RecordingSort sort) {
+  switch (sort) {
+    case RecordingSort.newest:
+      return '最新优先';
+    case RecordingSort.oldest:
+      return '最早优先';
+    case RecordingSort.name:
+      return '名称';
+    case RecordingSort.duration:
+      return '时长';
+  }
+}
+
+/// Current sort shown next to the sort trigger when there is room.
+String _sortStatusLabel(RecordingSort sort) {
+  switch (sort) {
+    case RecordingSort.newest:
+      return '按时间 · 新→旧';
+    case RecordingSort.oldest:
+      return '按时间 · 旧→新';
+    case RecordingSort.name:
+      return '按名称';
+    case RecordingSort.duration:
+      return '按时长';
+  }
+}
+
+/// Below this width the sort trigger collapses to its 40×40 icon form.
+const double _sortLabelMinWidth = 420;
+
+/// Search field + sort menu shared by both library tabs.
+class _RecordingSearchBar extends StatefulWidget {
+  const _RecordingSearchBar({
+    required this.fieldKey,
+    required this.boxKey,
+    required this.sortKey,
+    required this.hint,
+    required this.controller,
+    required this.sort,
+    required this.onQueryChanged,
+    required this.onSortChanged,
+    required this.onClear,
+    this.focusNode,
+    this.selecting = false,
+    this.onToggleSelecting,
+    this.selectKey,
+  });
+
+  final Key fieldKey;
+  final Key boxKey;
+  final Key sortKey;
+  final String hint;
+  final TextEditingController controller;
+
+  /// Optional owner-provided node (the library keeps one per tab so switching
+  /// tabs can drop focus and a click can focus the search). When null the bar
+  /// creates and disposes its own.
+  final FocusNode? focusNode;
+  final RecordingSort sort;
+  final ValueChanged<String> onQueryChanged;
+  final ValueChanged<RecordingSort> onSortChanged;
+  final VoidCallback onClear;
+
+  /// Explicit selection entry (§8.1): idle shows 「选择」, selecting 「完成」.
+  /// Hidden when [onToggleSelecting] is null.
+  final bool selecting;
+  final VoidCallback? onToggleSelecting;
+  final Key? selectKey;
+
+  @override
+  State<_RecordingSearchBar> createState() => _RecordingSearchBarState();
+}
+
+class _RecordingSearchBarState extends State<_RecordingSearchBar> {
+  late FocusNode _focusNode;
+  late bool _ownsFocusNode;
+  bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _attachFocusNode();
+  }
+
+  void _attachFocusNode() {
+    _ownsFocusNode = widget.focusNode == null;
+    _focusNode = widget.focusNode ?? FocusNode(debugLabel: 'library-search');
+    _focusNode.addListener(_handleFocusChange);
+    _focused = _focusNode.hasFocus;
+  }
+
+  void _detachFocusNode() {
+    _focusNode.removeListener(_handleFocusChange);
+    if (_ownsFocusNode) _focusNode.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RecordingSearchBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.focusNode, widget.focusNode)) {
+      _detachFocusNode();
+      _attachFocusNode();
+    }
+  }
+
+  void _handleFocusChange() {
+    if (!mounted || _focused == _focusNode.hasFocus) return;
+    setState(() => _focused = _focusNode.hasFocus);
+  }
+
+  @override
+  void dispose() {
+    _detachFocusNode();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasQuery = widget.controller.text.isNotEmpty;
+    final statusLabel = _sortStatusLabel(widget.sort);
+    final showSortLabel =
+        MediaQuery.textScalerOf(context).scale(13) <= 18;
+
+    Widget fieldBody() => Row(
+      children: [
+        const SizedBox(width: AppSpacing.sm),
+        const Icon(Icons.search_rounded, size: 16, color: AppColors.iconMuted),
+        const SizedBox(width: AppSpacing.xs),
+        Expanded(
+          child: TextField(
+            key: widget.fieldKey,
+            focusNode: _focusNode,
+            controller: widget.controller,
+            onChanged: widget.onQueryChanged,
+            onSubmitted: widget.onQueryChanged,
+            textInputAction: TextInputAction.search,
+            textAlignVertical: TextAlignVertical.center,
+            style: AppType.body,
+            decoration: InputDecoration(
+              isDense: true,
+              filled: false,
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              hintText: widget.hint,
+              hintStyle: AppType.body.copyWith(color: AppColors.textMuted),
+              contentPadding: const EdgeInsets.symmetric(
+                vertical: AppLayout.searchFieldVerticalPadding,
+              ),
+            ),
+          ),
+        ),
+        if (hasQuery) const SizedBox(width: 28, height: 28),
+        const SizedBox(width: AppSpacing.xs),
+      ],
+    );
+
+    Container fieldShell() => Container(
+      key: widget.boxKey,
+      constraints: const BoxConstraints(
+        minHeight: AppLayout.searchFieldMinHeight,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: AppRadius.controlBorder,
+      ),
+      // The 2 px focus ring lives in the foreground decoration so switching
+      // focus never changes the field's measured 34 pt height.
+      foregroundDecoration: BoxDecoration(
+        borderRadius: AppRadius.controlBorder,
+        border: Border.all(
+          color: _focused ? AppColors.focus : AppColors.borderInput,
+          width: _focused ? 2 : 1,
+        ),
+      ),
+      child: fieldBody(),
+    );
+
+    // §10.4: the visual field keeps a 34 pt minimum height at normal text
+    // scales; larger scales grow it instead of clipping. The clear button
+    // lives in a 40 pt overlay instead of the field row, so entering a query
+    // cannot grow the field.
+    final Widget field = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 40),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          fieldShell(),
+          if (hasQuery)
+            Positioned(
+              right: 0,
+              top: 0,
+              bottom: 0,
+              child: _LibraryClearButton(onPressed: widget.onClear),
+            ),
+        ],
+      ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final expandSortLabel =
+            showSortLabel && constraints.maxWidth >= _sortLabelMinWidth;
+        return Row(
+          children: [
+            Expanded(child: field),
+            const SizedBox(width: AppSpacing.sm),
+            SizedBox(
+              width: expandSortLabel ? null : 40,
+              height: 40,
+              child: PopupMenuButton<RecordingSort>(
+                key: widget.sortKey,
+                tooltip: expandSortLabel ? '排序' : '排序：$statusLabel',
+                initialValue: widget.sort,
+                onSelected: widget.onSortChanged,
+                padding: EdgeInsets.zero,
+                itemBuilder: (_) => [
+                  for (final option in RecordingSort.values)
+                    PopupMenuItem(value: option, child: Text(_sortLabel(option))),
+                ],
+                child: expandSortLabel
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.sm,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.sort_rounded,
+                              size: 18,
+                              color: AppColors.textSecondary,
+                            ),
+                            const SizedBox(width: AppSpacing.xs),
+                            Text(
+                              statusLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppType.secondary,
+                            ),
+                          ],
+                        ),
+                      )
+                    : const Center(
+                        child: Icon(
+                          Icons.sort_rounded,
+                          size: 18,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+              ),
+            ),
+            if (widget.selectKey != null || widget.onToggleSelecting != null) ...[
+              const SizedBox(width: AppSpacing.xs),
+              // §8.1 explicit entry: 40 pt hit target, 12 pt secondary label.
+              // The text may grow with the text scale; the search field keeps
+              // the remaining width and stays usable down to 320 / 2.0×.
+              SizedBox(
+                height: 40,
+                child: TextButton(
+                  key: widget.selectKey,
+                  onPressed: widget.onToggleSelecting,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 40),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    textStyle: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  child: Text(
+                    widget.selecting ? '完成' : '选择',
+                    maxLines: 1,
+                    softWrap: false,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Search clear control: 28 pt visual icon with a 40 pt hit target (§10.4).
+class _LibraryClearButton extends StatelessWidget {
+  const _LibraryClearButton({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: '清除搜索',
+      onPressed: onPressed,
+      icon: const Icon(Icons.close_rounded, size: 14),
+      color: AppColors.textMuted,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+      style: IconButton.styleFrom(
+        minimumSize: const Size.square(40),
+        maximumSize: const Size.square(40),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: const RoundedRectangleBorder(),
+      ),
+    );
+  }
+}

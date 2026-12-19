@@ -163,7 +163,7 @@ echo "==> compiling bridge helper for the host architecture"
 (
   cd "$ROOT/bridge" || exit 2
   swiftc -swift-version 5 -o "$WORK/pcm2blackhole" \
-    main.swift AudioProcessor.swift DriftResampler.swift \
+    main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
     -framework AVFoundation -framework CoreAudio
 )
 codesign --force -s - "$WORK/pcm2blackhole"

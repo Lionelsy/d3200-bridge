@@ -538,11 +538,11 @@ build_universal_bridge() {
   local arm_log="$WORK/swiftc-arm64.log" x86_log="$WORK/swiftc-x86_64.log"
   local pid_arm pid_x86 rc_arm=0 rc_x86=0
   swiftc -O -swift-version 5 -target arm64-apple-macos12.0 \
-    -o "$WORK/bridge-arm64" "$BRIDGE_SRC" "$DSP_SRC" "$RESAMPLER_SRC" \
+    -o "$WORK/bridge-arm64" "$BRIDGE_SRC" "$POLICY_SRC" "$SELFTEST_SRC" "$DSP_SRC" "$RESAMPLER_SRC" \
     -framework AVFoundation -framework CoreAudio >"$arm_log" 2>&1 &
   pid_arm=$!
   swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 \
-    -o "$WORK/bridge-x86_64" "$BRIDGE_SRC" "$DSP_SRC" "$RESAMPLER_SRC" \
+    -o "$WORK/bridge-x86_64" "$BRIDGE_SRC" "$POLICY_SRC" "$SELFTEST_SRC" "$DSP_SRC" "$RESAMPLER_SRC" \
     -framework AVFoundation -framework CoreAudio >"$x86_log" 2>&1 &
   pid_x86=$!
   wait "$pid_arm" || rc_arm=$?
@@ -561,6 +561,8 @@ build_universal_bridge() {
 
 echo "==> 2/5 Building universal bridge"
 BRIDGE_SRC="$ROOT/bridge/main.swift"
+POLICY_SRC="$ROOT/bridge/BridgePolicy.swift"
+SELFTEST_SRC="$ROOT/bridge/BridgeSelfTest.swift"
 DSP_SRC="$ROOT/bridge/AudioProcessor.swift"
 RESAMPLER_SRC="$ROOT/bridge/DriftResampler.swift"
 rm -rf "$WORK"

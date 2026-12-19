@@ -6,7 +6,7 @@
 # Runs three groups of micro-benchmarks against the current working tree:
 #   1. Dart benchmarks in soundcore-manager/tool/bench (flutter test)
 #   2. Bridge DSP and allocation benchmarks in bridge/tests/bench
-#   3. Bridge log queue throughput (declarations extracted from bridge/main.swift)
+#   3. Bridge log queue throughput (declarations extracted from bridge sources)
 # and prints one summary table. No audio device, network, installer or
 # privilege is used; all build products and temporary files stay in a private
 # directory that is removed on exit.
@@ -103,9 +103,11 @@ require_tool python3
 for required in \
   "$ROOT/soundcore-manager/pubspec.yaml" \
   "$ROOT/soundcore-manager/tool/bench/dart_bench_test.dart" \
+  "$ROOT/bridge/main.swift" \
+  "$ROOT/bridge/BridgePolicy.swift" \
+  "$ROOT/bridge/BridgeSelfTest.swift" \
   "$ROOT/bridge/AudioProcessor.swift" \
   "$ROOT/bridge/DriftResampler.swift" \
-  "$ROOT/bridge/main.swift" \
   "$ROOT/bridge/tests/bench/alloc_counter.c" \
   "$ROOT/bridge/tests/bench/dsp_bench.swift" \
   "$ROOT/bridge/tests/bench/extract_log_queue.py" \
@@ -120,6 +122,11 @@ done
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/d3200-bench.XXXXXX")"
 mkdir -p "$WORK/tmp"
+# Read-only combined bridge source for the log-queue declaration extractor.
+BRIDGE_SOURCES="$WORK/bridge-sources.swift"
+cat "$ROOT/bridge/main.swift" \
+    "$ROOT/bridge/BridgePolicy.swift" \
+    "$ROOT/bridge/BridgeSelfTest.swift" > "$BRIDGE_SOURCES"
 CHILD_PID=""
 KILLER_PID=""
 WATCHDOG_PID=""
@@ -317,7 +324,7 @@ run_checked 45 "$WORK/dsp_bench" > "$WORK/dsp.jsonl"
 
 echo "==> [3/3] Bridge log queue benchmark"
 run_checked 35 python3 "$ROOT/bridge/tests/bench/extract_log_queue.py" \
-  "$ROOT/bridge/main.swift" "$WORK/LogQueueDecls.swift"
+  "$BRIDGE_SOURCES" "$WORK/LogQueueDecls.swift"
 run_checked 35 swiftc -O -swift-version 5 \
   "$WORK/LogQueueDecls.swift" \
   "$ROOT/bridge/tests/bench/log_queue_bench.swift" \

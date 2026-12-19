@@ -44,7 +44,7 @@ x86_64 两个 slice 编译好，`lipo` 成 universal，放进 App 内部。
 
 ```bash
 cd bridge
-swiftc -swift-version 5 -o pcm2blackhole main.swift AudioProcessor.swift DriftResampler.swift \
+swiftc -swift-version 5 -o pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
   -framework AVFoundation -framework CoreAudio
 ```
 

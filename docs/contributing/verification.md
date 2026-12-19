@@ -62,11 +62,11 @@ cd soundcore-manager && flutter test          # TMPDIR 指向 runner.temp 下的
 cd soundcore-manager && flutter build macos --debug
 cd bridge && swiftc -O -swift-version 5 -target arm64-apple-macos12.0 \
   -o "$RUNNER_TEMP/pcm2blackhole-arm64" \
-  main.swift AudioProcessor.swift DriftResampler.swift \
+  main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
   -framework AVFoundation -framework CoreAudio
 cd bridge && swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 \
   -o "$RUNNER_TEMP/pcm2blackhole-x86_64" \
-  main.swift AudioProcessor.swift DriftResampler.swift \
+  main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
   -framework AVFoundation -framework CoreAudio
 lipo -create "$RUNNER_TEMP/pcm2blackhole-arm64" "$RUNNER_TEMP/pcm2blackhole-x86_64" \
   -output "$RUNNER_TEMP/pcm2blackhole"
@@ -182,7 +182,7 @@ Actions 已实跑**；首次真实运行必须记录 run URL/结果。完整维�
 | `cd soundcore-manager && flutter analyze` | Dart 静态分析 | 与 CI 相同 |
 | `cd soundcore-manager && flutter test` | 全量 Dart 测试 | 与 CI 相同；定向测试见下 |
 | `cd soundcore-manager && flutter build macos --debug` | debug App 可编译，触发 `pod install` | 与 CI 相同 |
-| `cd bridge && swiftc -swift-version 5 -o /tmp/pcm2blackhole main.swift AudioProcessor.swift DriftResampler.swift -framework AVFoundation -framework CoreAudio`，再对二进制跑 `strings -a` 加 `grep -F` 检查三个标记（`--parent-pid`、`engine restart succeeded`、`--monitor-idle-sleep`），并运行 `/tmp/pcm2blackhole --self-test` | 桥接独立编译 + 标记 + 离线自测 | 与 CI 相同（CI 另外用 `arm64` 与 `x86_64` 两个 target 编译后 `lipo -create`，再过 `packaging/ci/check-helper-arch.sh`）；`--parent-pid` 缺失 = 父进程监督失效 |
+| `cd bridge && swiftc -swift-version 5 -o /tmp/pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift -framework AVFoundation -framework CoreAudio`，再对二进制跑 `strings -a` 加 `grep -F` 检查三个标记（`--parent-pid`、`engine restart succeeded`、`--monitor-idle-sleep`），并运行 `/tmp/pcm2blackhole --self-test` | 桥接独立编译 + 标记 + 离线自测 | 与 CI 相同（CI 另外用 `arm64` 与 `x86_64` 两个 target 编译后 `lipo -create`，再过 `packaging/ci/check-helper-arch.sh`）；`--parent-pid` 缺失 = 父进程监督失效 |
 | `./packaging/verify-r4.sh` | 驱动改名/部署静态检查；缺产物报 SKIP | `packaging/verify-r4.sh:4-18` |
 | `./packaging/verify-r4.sh --require-artifacts` | 缺 `dist/r4` 产物即 FAIL | 同上 |
 | `./packaging/verify-r4.sh --require-deployable` | `dist/` 是一套一致、可安装的产物 | 安装前必跑；构建与 `build-installer` 说明见 [docs/install-from-source.md](../install-from-source.md) |
@@ -204,9 +204,9 @@ Actions 已实跑**；首次真实运行必须记录 run URL/结果。完整维�
 
 ```bash
 cd soundcore-manager
-flutter test test/bridge_parent_args_test.dart
-flutter test test/bridge_health_test.dart
-flutter test test/menu_bar_snapshot_test.dart
+flutter test test/platform/bridge_parent_args_test.dart
+flutter test test/platform/bridge_health_test.dart
+flutter test test/ui/menu_bar_snapshot_test.dart
 ```
 
 桥接/soak 相关改动的非硬件验证是上面的独立 `swiftc` 编译 + 标记检查（以及
@@ -361,8 +361,8 @@ open "soundcore-manager/build/macos/Build/Products/Debug/D3200 Bridge.app"
   A missing or malformed allowlist fails the gate; it is never treated as empty.
 
 当前只保留基础最小条目：检测器自身 + 两个合成测试夹具
-（`soundcore-manager/test/bridge_parent_args_test.dart`、
-`soundcore-manager/test/menu_bar_snapshot_test.dart`）。
+（`soundcore-manager/test/platform/bridge_parent_args_test.dart`、
+`soundcore-manager/test/ui/menu_bar_snapshot_test.dart`）。
 不要把开发过程中的临时目录、构建产物、未发布的调查记录或旧驱动 bundle 路径加进 allowlist；
 allowlist 只用于两类真实存在的误报（见上）。发布签收只接受 `--head-only --strict-hygiene`：
 先跑 `--hygiene-only`（非 strict）看清单，确认后由维护者在最终提交上跑 strict 签收。

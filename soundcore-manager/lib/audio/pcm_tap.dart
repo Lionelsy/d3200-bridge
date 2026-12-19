@@ -36,7 +36,7 @@ class PcmTap {
   /// consumer (the bundled bridge, the App's ASR client session) drains the
   /// socket as fast as bytes arrive, so it stays near zero; only a peer that
   /// stops reading entirely — after which Dart's own buffer would grow
-  /// unbounded (~5.6 MB/min, see `test/pcm_tap_deferred_test.dart`) — can hold
+  /// unbounded (~5.6 MB/min, see `test/audio/pcm_tap_deferred_test.dart`) — can hold
   /// this level.
   static const int slowClientHighWaterMarkBytes = 128 * 1024;
 

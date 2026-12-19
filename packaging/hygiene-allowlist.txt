@@ -15,5 +15,5 @@
 # public tree; every entry must be a real tracked file with a concrete reason.
 #
 absolute-home-path	packaging/verify-publish-snapshot.sh	the gate script contains its own scan-pattern literal; exact-path self entry keeps every other file visible
-absolute-home-path	soundcore-manager/test/bridge_parent_args_test.dart	synthetic argv fixture: absolute profile path handed to buildBridgeHelperArgs (line 10); the test never reads it
-absolute-home-path	soundcore-manager/test/menu_bar_snapshot_test.dart	synthetic error-text fixture at line 1231: a raw path string that must never become a menu-bar busy label
+absolute-home-path	soundcore-manager/test/platform/bridge_parent_args_test.dart	synthetic argv fixture: absolute profile path handed to buildBridgeHelperArgs (line 10); the test never reads it
+absolute-home-path	soundcore-manager/test/ui/menu_bar_snapshot_test.dart	synthetic error-text fixture at line 1231: a raw path string that must never become a menu-bar busy label

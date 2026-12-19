@@ -4,7 +4,7 @@
 // touches CoreAudio — plus this file. bridge/main.swift (the program entry
 // with AVAudioEngine) is deliberately NOT part of the compile set, so
 // schedule(_:) itself cannot run here; the source-order half of the proof is
-// soundcore-manager/test/bridge_schedule_order_test.dart.
+// soundcore-manager/test/tooling/bridge_schedule_order_test.dart.
 //
 // What this harness proves (all bit-exact, deterministic, no audio device):
 //

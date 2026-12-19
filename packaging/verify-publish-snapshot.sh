@@ -463,7 +463,7 @@ stage_debug_build() {
 stage_bridge() {
   local bin="$WORK/bin/pcm2blackhole" bridge_strings
   (cd "$SNAP/bridge" && swiftc -swift-version 5 -o "$bin" \
-    main.swift AudioProcessor.swift DriftResampler.swift \
+    main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
     -framework AVFoundation -framework CoreAudio) || return 1
   bridge_strings="$(strings -a "$bin")"
   printf '%s' "$bridge_strings" | grep -F -- '--parent-pid' >/dev/null || {

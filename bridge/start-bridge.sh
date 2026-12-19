@@ -27,7 +27,7 @@ SCAN_INTERVAL=5
 
 if [ ! -x ./pcm2blackhole ]; then
   echo "pcm2blackhole missing; build it with:"
-  echo "  swiftc -swift-version 5 -o pcm2blackhole main.swift AudioProcessor.swift DriftResampler.swift -framework AVFoundation -framework CoreAudio"
+  echo "  swiftc -swift-version 5 -o pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift -framework AVFoundation -framework CoreAudio"
   exit 1
 fi
 

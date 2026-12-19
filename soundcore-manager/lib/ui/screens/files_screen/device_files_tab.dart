@@ -1,0 +1,944 @@
+part of '../files_screen.dart';
+
+class _DeviceFilesTab extends StatefulWidget {
+  const _DeviceFilesTab({
+    super.key,
+    required this.busy,
+    required this.query,
+    required this.sort,
+    required this.searchController,
+    required this.onQueryChanged,
+    required this.onSortChanged,
+    this.searchFocusNode,
+    this.onSelect,
+    this.highlightFileId,
+  });
+
+  final bool busy;
+  final String query;
+  final RecordingSort sort;
+  final TextEditingController searchController;
+  final FocusNode? searchFocusNode;
+  final ValueChanged<String> onQueryChanged;
+  final ValueChanged<RecordingSort> onSortChanged;
+
+  /// See [_LocalExportsTab.highlightFileId].
+  final int? highlightFileId;
+
+  /// See [_LocalExportsTab.onSelect].
+  final ValueChanged<RecordingReference>? onSelect;
+
+  @override
+  State<_DeviceFilesTab> createState() => _DeviceFilesTabState();
+}
+
+class _DeviceFilesTabState extends State<_DeviceFilesTab> {
+  /// True between the start and the end of [refreshDeviceFiles] so the stale
+  /// strip can say「正在重新读取设备列表…」without the controller's failure flag
+  /// flickering off at the entry of a retry.
+  bool _retryingDevice = false;
+  final FocusNode _listFocusNode = FocusNode(
+    debugLabel: 'device-recordings-list',
+  );
+
+  @override
+  void dispose() {
+    _listFocusNode.dispose();
+    super.dispose();
+  }
+
+  /// Drops keyboard focus from this tab's list and rows when the tab hides.
+  void unfocusList() {
+    if (_listFocusNode.hasFocus) _listFocusNode.unfocus();
+  }
+
+  KeyEventResult _handleListKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
+      return KeyEventResult.ignored;
+    }
+    if (_focusIsInEditable()) return KeyEventResult.ignored;
+    final keyboard = HardwareKeyboard.instance;
+    final key = event.logicalKey;
+    final c = context.read<RecorderController>();
+    if (key == LogicalKeyboardKey.escape) {
+      if (c.selecting && !widget.busy) c.toggleSelecting();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.delete ||
+        key == LogicalKeyboardKey.backspace) {
+      if (c.selecting) {
+        final filtered = FileLibrary.deviceFiles(
+          files: c.files,
+          query: widget.query,
+          sort: widget.sort,
+        );
+        final visibleIds = widget.query.isNotEmpty
+            ? filtered.map((file) => file.fileId).toSet()
+            : const <int>{};
+        final hiddenSelectedCount = widget.query.isNotEmpty
+            ? c.selectedFileIds.where((id) => !visibleIds.contains(id)).length
+            : 0;
+        final deleting = c.deletingDeviceFileIds.isNotEmpty;
+        final unknownTake = c.deviceTakeMayBeOpen;
+        final batchExportBlocked =
+            widget.busy || c.fileProcessingBusy || unknownTake;
+        final selectedLocked = c.selectedFileIds.any(
+          (id) => !c.canDeleteDeviceFile(id),
+        );
+        if (!batchExportBlocked &&
+            !selectedLocked &&
+            c.selectedFileIds.isNotEmpty &&
+            !deleting) {
+          unawaited(
+            _deleteSelected(context, c, hiddenCount: hiddenSelectedCount),
+          );
+        }
+      }
+      return KeyEventResult.handled;
+    }
+    if (keyboard.isMetaPressed && key == LogicalKeyboardKey.keyA) {
+      if (!widget.busy) {
+        final filtered = FileLibrary.deviceFiles(
+          files: c.files,
+          query: widget.query,
+          sort: widget.sort,
+        );
+        final selectableIds = <int>[
+          for (final file in filtered)
+            if (!c
+                .recordingView(RecordingReference(fileId: file.fileId))
+                .audioLocked)
+              file.fileId,
+        ];
+        if (selectableIds.isNotEmpty) {
+          c.selectFiles(selectableIds);
+        }
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  /// Mirrors the controller's suppression gate in [refreshDeviceFiles].
+  ///
+  /// A suppressed refresh returns without emitting progress; the strip must
+  /// therefore disable its 重试 and say why instead of leaving an enabled
+  /// button that can never send a request.
+  static bool _refreshSuppressed(RecorderController c) =>
+      c.isExporting ||
+      c.needsWifiJoin ||
+      c.downloadingFileId != null ||
+      // The batch reserves the link before `phase` turns busy.
+      c.bleBatchDownloadActive ||
+      c.phase == AppPhase.busy ||
+      c.phase == AppPhase.connecting;
+
+  /// Pull-to-refresh and the stale strip's retry share one path.
+  ///
+  /// A failed reload keeps `c.files` (the controller never replaces the rows
+  /// on error). The failure is reported by the persistent strip above the
+  /// list, not by a one-shot SnackBar: a cached, non-empty list that failed to
+  /// reload must keep saying so until a reload succeeds. The empty list keeps
+  /// its own retryable failure hint instead. Nothing retries automatically.
+  Future<void> _refreshDeviceList() async {
+    final controller = context.read<RecorderController>();
+    if (_refreshSuppressed(controller)) {
+      // A pull can still reach here even though the strip's button is
+      // disabled; explain instead of silently doing nothing.
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('正在导出或下载，完成后可刷新设备列表')),
+      );
+      return;
+    }
+    setState(() => _retryingDevice = true);
+    try {
+      await controller.refreshDeviceFiles();
+    } finally {
+      if (mounted) setState(() => _retryingDevice = false);
+    }
+  }
+
+  Future<void> _deleteSelected(
+    BuildContext context,
+    RecorderController controller, {
+    required int hiddenCount,
+  }) async {
+    if (controller.selectedFileIds.isEmpty) return;
+    final selectedIds = controller.selectedFileIds.toList(growable: false);
+    final count = selectedIds.length;
+    final missingLocalCount = selectedIds
+        .where((id) => !controller.hasLocalExportCopyFresh(id))
+        .length;
+    final localCount = count - missingLocalCount;
+    final hiddenSuffix = hiddenCount > 0
+        ? '\n其中 $hiddenCount 项不在当前搜索结果中，已一并选中。'
+        : '';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('删除设备端录音？'),
+        content: Text(
+          '将删除设备上的 $count 个录音；其中 $missingLocalCount 个尚未保存到本地，删除后无法恢复。本地已保存的 $localCount 个不受影响。'
+          '$hiddenSuffix',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('删除', style: TextStyle(color: AppColors.coral)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    await _runBatchDelete(context, controller);
+  }
+
+  /// Runs the already-confirmed batch delete and offers a targeted retry.
+  ///
+  /// The controller only removes confirmed ids from the selection, so a
+  /// partial failure leaves the unconfirmed rows selected for this action.
+  ///
+  /// [fileIds] is the failure snapshot handed to 「重试未确认项」. It is
+  /// intersected with the live selection so rows checked after the SnackBar
+  /// appeared are never deleted without their own confirmation. A null value
+  /// means the first call, which uses the controller's current selection.
+  Future<void> _runBatchDelete(
+    BuildContext context,
+    RecorderController controller, {
+    Iterable<int>? fileIds,
+  }) async {
+    final requested = fileIds
+        ?.where(controller.selectedFileIds.contains)
+        .toList(growable: false);
+    if (requested != null && requested.isEmpty) return;
+    final outcome = requested == null
+        ? await controller.deleteSelectedDeviceFilesConfirmed()
+        : await controller.deleteDeviceFilesConfirmed(requested);
+    if (!context.mounted) return;
+    final failedIds = List<int>.of(outcome.failed)..sort();
+    final unconfirmed = failedIds.length;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          unconfirmed == 0
+              ? '已删除 ${outcome.deleted} 个设备端录音'
+              : '已删除 ${outcome.deleted} 项，$unconfirmed 项未确认',
+        ),
+        action: unconfirmed == 0
+            ? null
+            : SnackBarAction(
+                label: '重试未确认项',
+                onPressed: () {
+                  if (!context.mounted) return;
+                  _runBatchDelete(context, controller, fileIds: failedIds);
+                },
+              ),
+      ),
+    );
+  }
+
+  /// Confirm and run the serial BLE download for the current selection.
+  ///
+  /// [fileIds] is the retry target: only the previous `remainingIds`, with no
+  /// second confirmation. The first call snapshots every selected row and then
+  /// drops rows with an exact local copy, so a truncated file is still offered
+  /// for download even though the cheap "has a local copy" check hides it from
+  /// the Wi-Fi count.
+  Future<void> _downloadSelectedOverBle(
+    BuildContext context,
+    RecorderController controller, {
+    Iterable<int>? fileIds,
+  }) async {
+    final retry = fileIds != null;
+    final initialSelection = controller.selectedFileIds.toSet();
+    var ids = retry
+        ? fileIds.toList(growable: false)
+        : controller.selectedFiles
+              .map((file) => file.fileId)
+              .toList(growable: false);
+    if (ids.isEmpty) return;
+    if (!retry) {
+      // The menu cannot await file lengths while building, so the decision is
+      // made here with the controller's own exact completeness gate. Otherwise
+      // a truncated local `.opus` would be treated as downloaded and the batch
+      // entry could never repair it.
+      final complete = <int>{};
+      for (final id in ids) {
+        if (await controller.hasCompleteLocalExportCopy(id)) complete.add(id);
+      }
+      ids = ids.where((id) => !complete.contains(id)).toList(growable: false);
+      if (!context.mounted) return;
+      // Reading exact file lengths takes an await per row; the user can change
+      // the selection meanwhile. Never start a batch for rows they dropped.
+      final stillSelected = controller.selectedFileIds;
+      ids = ids.where(stillSelected.contains).toList(growable: false);
+      final selectionChanged =
+          stillSelected.length != initialSelection.length ||
+          !stillSelected.containsAll(initialSelection);
+      if (ids.isEmpty) {
+        // A selection change can add a row that still needs downloading; do
+        // not tell the user everything is local when the snapshot no longer
+        // describes what is selected.
+        if (selectionChanged) return;
+        final messenger = ScaffoldMessenger.of(context);
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(const SnackBar(content: Text('所选录音均已有完整本地副本')));
+        return;
+      }
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          scrollable: true,
+          title: const Text('通过蓝牙逐个下载'),
+          content: Text('将逐个下载所选的 ${ids.length} 个录音；期间请保持设备连接。可随时停止，当前项会先完成。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('开始下载'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !context.mounted) return;
+    }
+
+    final outcome = await controller.downloadFilesOverBle(ids);
+    if (!context.mounted) return;
+    final pending = outcome.remainingIds;
+    if (pending.isEmpty) {
+      // All requested items are complete locally: leave selection mode.
+      if (controller.selecting) controller.toggleSelecting();
+    } else {
+      // Failed / unstarted rows stay selected so the retry target is visible.
+      // If the user left selection mode while the batch ran, do not reopen it.
+      if (controller.selecting) controller.selectFiles(pending);
+    }
+
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    if (outcome.cancelled) {
+      // The user stopped the batch: it is neither a failure nor a list of
+      // unfinished work. The remaining rows stay selected (above) so an
+      // explicit retry is still possible, but no retry action is offered and
+      // no "未完成" count is shown. Items that failed before the stop are
+      // still named: the controller clears `errorMessage` for a cancelled
+      // batch, so this SnackBar is the only place left to show them.
+      final stopped = <String>['已停止批量下载', '已下载 ${outcome.downloaded} 个'];
+      if (outcome.failed.isNotEmpty) {
+        stopped.add(
+          '${outcome.failed.length} 个失败（${outcome.failed.first.reason}）',
+        );
+      }
+      messenger.showSnackBar(SnackBar(content: Text(stopped.join('；'))));
+      return;
+    }
+    final parts = <String>['已下载 ${outcome.downloaded} 个'];
+    if (outcome.skipped > 0) {
+      parts.add('${outcome.skipped} 个已有本地副本');
+    }
+    if (pending.isNotEmpty) {
+      parts.add('${pending.length} 个未完成');
+    }
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(parts.join('；')),
+        action: pending.isEmpty
+            ? null
+            : SnackBarAction(
+                label: '重试未完成',
+                onPressed: () {
+                  if (!context.mounted) return;
+                  _downloadSelectedOverBle(
+                    context,
+                    controller,
+                    fileIds: pending,
+                  );
+                },
+              ),
+      ),
+    );
+  }
+
+  /// UI mirror of the controller's batch guard, with a reason the menu shows
+  /// when the item is disabled. The controller re-checks everything.
+  ///
+  /// [selectedCount] is the raw selection count: the exact "already complete"
+  /// filter runs asynchronously when the action is taken, so a selection of
+  /// truncated copies must not be disabled here.
+  String? _bleDownloadBlockedReason(
+    RecorderController c, {
+    required bool busy,
+    required bool unknownTake,
+    required int selectedCount,
+    required bool selectedLocked,
+  }) {
+    // Covers the whole run, including the preparation before the first item
+    // publishes its [BatchProgress].
+    if (c.bleBatchDownloadActive) return '正在批量下载';
+    if (unknownTake) return '录音状态待确认，请先结束录音';
+    if (selectedCount == 0) return '请先选择录音';
+    if (selectedLocked || c.fileProcessingBusy) return '录音保存后再下载';
+    if (!c.connected) return '请先连接设备';
+    if (c.autoTransferActive ||
+        c.activeBleDownloadFileId != null ||
+        c.deletingDeviceFileIds.isNotEmpty ||
+        c.isExporting ||
+        c.isWifiExportSession) {
+      return '当前传输结束后再下载';
+    }
+    if (!c.canDownloadOverBle || busy) return '当前传输结束后再下载';
+    return null;
+  }
+
+  /// Single-row delete: always confirm, and spell out the irreversible loss
+  /// when there is no local copy. The row is never removed optimistically —
+  /// [RecorderController.deleteDeviceFileConfirmed] only reports success after
+  /// the device ACKs or a fresh list omits the file.
+  Future<void> _deleteOne(
+    BuildContext context,
+    RecorderController controller,
+    OfflineFileEntry file,
+  ) async {
+    // Read at open time with a forced re-read (no cached WAV header): a
+    // background auto-export may have registered a local copy since this row
+    // was built, and a conversion may have changed it. The exactness rule is
+    // the same one the delete path uses.
+    final hasLocal = controller.hasLocalExportCopyFresh(file.fileId);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('删除这个设备端录音？'),
+        content: Text(
+          hasLocal
+              ? '本地已保存副本，删除设备上的这个录音不会影响本地文件。此操作无法撤销。'
+              : '尚未保存到本地，删除后无法恢复。\n'
+                    '将永久删除设备上的这个录音，此操作无法撤销。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('删除', style: TextStyle(color: AppColors.coral)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    final outcome = await controller.deleteDeviceFileConfirmed(file.fileId);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          outcome.deleted ? '已删除设备端录音' : '删除未确认，设备端录音仍保留，请稍后重试',
+        ),
+      ),
+    );
+  }
+
+  /// Live count for the non-current-tab indicator. Device selection is owned
+  /// by the controller, so it survives this State being rebuilt or disposed.
+  int get selectedCount {
+    if (!mounted) return 0;
+    final controller = context.read<RecorderController>();
+    return controller.selecting ? controller.selectedFileIds.length : 0;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.watch<RecorderController>();
+    final refreshSuppressed = _refreshSuppressed(c);
+    // One exactness scan per build. The same list answers the download-all
+    // button (count + lock reason), the selection save count and each row's
+    //「已下载」marker; asking the getter again for each of those would repeat
+    // the per-candidate stat. This is a build-local value — never a cache
+    // across builds, and never delete/export evidence.
+    final unexported = c.unexportedFiles;
+    final downloadableCount = unexported.length;
+    final anyDownloadLocked = unexported.any(
+      (file) =>
+          c.recordingView(RecordingReference(fileId: file.fileId)).audioLocked,
+    );
+    final filtered = FileLibrary.deviceFiles(
+      files: c.files,
+      query: widget.query,
+      sort: widget.sort,
+    );
+    // Rows read their marker from this map instead of calling the by-id
+    // `hasLocalExportCopy` (which re-scans `files` and probes the disk again
+    // for every visible row). `unexported` is judged entry by entry, so the
+    // membership set is identity-based; first-wins in `files` order matches
+    // what `hasLocalExportCopy` answers if a pathological duplicate id
+    // appears more than once.
+    final unexportedEntries = Set<OfflineFileEntry>.identity()
+      ..addAll(unexported);
+    final hasLocalByFileId = <int, bool>{};
+    for (final file in c.files) {
+      hasLocalByFileId.putIfAbsent(
+        file.fileId,
+        () => !unexportedEntries.contains(file),
+      );
+    }
+    // Every selection-derived scan is gated on selection mode (same rule as
+    // the local tab): the normal list must not pay recordingView/lookups for
+    // rows the user is not acting on.
+    final selecting = c.selecting;
+    // §8.5: the warning only counts this tab's selection; the controller keeps
+    // hidden ids selected so batch actions still include them.
+    final visibleIds = selecting && widget.query.isNotEmpty
+        ? filtered.map((file) => file.fileId).toSet()
+        : const <int>{};
+    final hiddenSelectedCount = selecting && widget.query.isNotEmpty
+        ? c.selectedFileIds.where((id) => !visibleIds.contains(id)).length
+        : 0;
+    final selectableIds = selecting
+        ? filtered
+              .where(
+                (file) => !c
+                    .recordingView(RecordingReference(fileId: file.fileId))
+                    .audioLocked,
+              )
+              .map((file) => file.fileId)
+              .toList()
+        : const <int>[];
+    // Same set and order as the old `selectedUnexportedFiles` (both are a
+    // filter of `files`), without a second disk scan.
+    final selectedDownloadableCount = selecting
+        ? unexported
+              .where((file) => c.selectedFileIds.contains(file.fileId))
+              .length
+        : 0;
+    final selectedLocked =
+        selecting &&
+        c.selectedFileIds.any((id) => !c.canDeleteDeviceFile(id));
+    final deleting = c.deletingDeviceFileIds.isNotEmpty;
+    // A "may still hold an App take" device cannot safely lose any row: the
+    // controller does not know which file belongs to the unresolved take.
+    // Batch exports carry the same risk (export also reads/unlocks the take),
+    // so both fail closed.
+    final unknownTake = c.deviceTakeMayBeOpen;
+    // `fileProcessingBusy` closes every batch write. A single row that
+    // is NOT part of the in-flight take keeps its own delete; the locked row
+    // itself is disabled by its own `audioLocked`.
+    final batchExportBlocked =
+        widget.busy || c.fileProcessingBusy || unknownTake;
+    // The BLE menu now submits every selected row and filters exact-complete
+    // copies asynchronously, so its lock check covers all selected rows (a
+    // truncated copy can still be locked by an in-flight take).
+    final selectedFilesLocked =
+        selecting &&
+        c.selectedFiles.any(
+          (file) => c
+              .recordingView(
+                RecordingReference(
+                  fileId: file.fileId,
+                  path: c.localPathFor(file.fileId),
+                ),
+              )
+              .audioLocked,
+        );
+    final bleDownloadBlockedReason = _bleDownloadBlockedReason(
+      c,
+      busy: widget.busy,
+      unknownTake: unknownTake,
+      selectedCount: c.selectedFileIds.length,
+      selectedLocked: selectedFilesLocked,
+    );
+    // 「通过 Wi-Fi 下载全部」 has no menu row to explain a disabled state, so
+    // it carries its own reason. Derived separately from
+    // [_bleDownloadBlockedReason]: the button does not need a selection.
+    final downloadAllBlockedReason = !c.connected
+        ? '请先连接设备'
+        : unknownTake
+        ? '录音状态待确认，请先结束录音'
+        : anyDownloadLocked
+        ? '录音保存后再下载'
+        : batchExportBlocked
+        ? '当前传输结束后再下载'
+        : null;
+
+    final headerChildren = <Widget>[
+        if (unknownTake) ...[
+          InlineBanner(
+            key: const ValueKey('device-unknown-take-banner'),
+            message: '录音状态待确认：请先结束录音，确认设备状态后再下载或删除设备端录音。',
+            color: AppColors.amber,
+            icon: Icons.help_outline_rounded,
+            maxLines: null,
+          ),
+          const SizedBox(height: 8),
+        ],
+        // The button is hidden while selecting, but its box stays in
+        // the layout so the search row (and the whole list below it) never
+        // moves when selection mode is entered or left.
+        if (downloadableCount > 0) ...[
+          Visibility(
+            visible: !c.selecting,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: ExcludeFocus(
+              excluding: c.selecting,
+              child: downloadAllBlockedReason == null
+                  ? OutlinedButton.icon(
+                      onPressed: () => startWifiExport(context, c),
+                      icon: const Icon(Icons.wifi_rounded),
+                      label: const Text('通过 Wi-Fi 下载全部'),
+                    )
+                  : Tooltip(
+                      message: downloadAllBlockedReason,
+                      child: OutlinedButton.icon(
+                        onPressed: null,
+                        icon: const Icon(Icons.wifi_rounded),
+                        label: const Text('通过 Wi-Fi 下载全部'),
+                      ),
+                    ),
+            ),
+          ),
+          // Two stacked actions need their own breathing room; the button
+          // must not sit flush against the search row below it.
+          const SizedBox(height: AppSpacing.sm),
+        ],
+        _RecordingSearchBar(
+          fieldKey: const ValueKey('device-recording-search'),
+          boxKey: const ValueKey('device-recording-search-box'),
+          sortKey: const ValueKey('device-recording-sort'),
+          selectKey: const ValueKey('device-select-toggle'),
+          hint: '搜索录音',
+          controller: widget.searchController,
+          focusNode: widget.searchFocusNode,
+          sort: widget.sort,
+          selecting: c.selecting,
+          // §D9: the field must never leave selection mode unreachable. While
+          // a transfer owns the link, 「完成」still exits an existing
+          // selection; only *entering* selection is closed.
+          onToggleSelecting: (widget.busy && !c.selecting)
+              ? null
+              : c.toggleSelecting,
+          onQueryChanged: widget.onQueryChanged,
+          onSortChanged: widget.onSortChanged,
+          onClear: () {
+            widget.searchController.clear();
+            widget.onQueryChanged('');
+          },
+        ),
+        // §D9: the selection bar sits below the search field, so the field
+        // keeps its position when selection mode is entered or left.
+        if (c.selecting && c.files.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.xs),
+          _SelectionToolbar(
+            count: c.selectedFileIds.length,
+            allSelected:
+                selectableIds.isNotEmpty &&
+                selectableIds.every(c.selectedFileIds.contains),
+            saveLabel: selectedDownloadableCount == 0 ? '所选已下载' : '下载所选',
+            onSelectAll: widget.busy || selectableIds.isEmpty
+                ? null
+                : () => c.selectFiles(selectableIds),
+            onClear: widget.busy || c.selectedFileIds.isEmpty
+                ? null
+                : c.clearSelection,
+            onCancel: widget.busy ? null : c.toggleSelecting,
+            onSave:
+                batchExportBlocked ||
+                    selectedLocked ||
+                    selectedDownloadableCount == 0
+                ? null
+                : () => startWifiExport(context, c),
+            showDownloadMenu: true,
+            onBleDownload: bleDownloadBlockedReason == null
+                ? () => _downloadSelectedOverBle(context, c)
+                : null,
+            bleDownloadDisabledReason: bleDownloadBlockedReason,
+            batchProgress: c.batchProgress,
+            batchActive: c.bleBatchDownloadActive,
+            batchCancelRequested: c.bleBatchDownloadCancelRequested,
+            onCancelBatch: c.cancelBleBatchDownload,
+            onDelete:
+                batchExportBlocked ||
+                    selectedLocked ||
+                    c.selectedFileIds.isEmpty ||
+                    deleting
+                ? null
+                : () => _deleteSelected(
+                    context,
+                    c,
+                    hiddenCount: hiddenSelectedCount,
+                  ),
+          ),
+        ],
+        // A busy window disables the toolbar's own ✕; the strip names the exit
+        // that still works instead of leaving selection mode stranded.
+        if (c.selecting && widget.busy) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            '正在处理，可用搜索行的「完成」退出选择',
+            key: const ValueKey('device-selection-busy-hint'),
+            style: AppType.meta.copyWith(color: AppColors.textSecondary),
+          ),
+        ],
+        if (c.selecting && hiddenSelectedCount > 0) ...[
+          const SizedBox(height: AppSpacing.xs),
+          _HiddenSelectionHint(
+            key: const ValueKey('device-hidden-selection'),
+            count: hiddenSelectedCount,
+          ),
+        ],
+        // The device list is cached across a failed refresh, so keep saying it
+        // may be stale until a reload succeeds. Only the connected, non-empty
+        // list gets the strip: the empty list has its own retryable failure
+        // hint, and a disconnected tab must not render cached rows at all.
+        if (c.connected &&
+            c.files.isNotEmpty &&
+            (c.deviceLibraryLoadFailed || _retryingDevice)) ...[
+          const SizedBox(height: AppSpacing.xs),
+          _LibraryStaleStrip(
+            stripKey: const ValueKey('device-list-stale'),
+            failureText: '刷新设备列表失败，列表可能不是最新',
+            retryingText: '正在重新读取设备列表…',
+            retryKey: const ValueKey('retry-device-list-stale'),
+            retrying: _retryingDevice,
+            retryEnabled: !refreshSuppressed,
+            blockedText: '正在导出或下载，完成后再刷新列表',
+            onRetry: _refreshDeviceList,
+          ),
+        ],
+        if (c.selecting || downloadableCount > 0)
+          const SizedBox(height: AppSpacing.sm),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final textScaler = MediaQuery.textScalerOf(context);
+        final minHeaderViewport = math.max(40.0, textScaler.scale(13) + 28.0);
+        final deviceRowReserve =
+            AppLayout.deviceRowHeight +
+            (textScaler.scale(13) - 13).clamp(0.0, double.infinity) * 2;
+        final rowsReserve = deviceRowReserve * 2 + 1;
+        final deviceHeaderMaxHeight = constraints.maxHeight.isFinite
+            ? math.min(
+                constraints.maxHeight,
+                math.max(minHeaderViewport, constraints.maxHeight - rowsReserve),
+              )
+            : minHeaderViewport + rowsReserve;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: deviceHeaderMaxHeight),
+              child: SingleChildScrollView(
+                key: const ValueKey('device-header-scroll'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: headerChildren,
+                ),
+              ),
+            ),
+            Expanded(
+              child: Focus(
+                focusNode: _listFocusNode,
+                canRequestFocus: true,
+                skipTraversal: true,
+                onKeyEvent: _handleListKey,
+                child: _RefreshArea(
+                  refreshKey: const ValueKey('device-recordings-refresh'),
+                  onRefresh: _refreshDeviceList,
+                  notificationPredicate: (notification) =>
+                      c.connected &&
+                      !widget.busy &&
+                      !c.selecting &&
+                      notification.depth == 0 &&
+                      notification.metrics.axis == Axis.vertical,
+                  child: !c.connected
+                ? _ScrollableHint(
+                    hint: _Hint(
+                      icon: Icons.link_off_rounded,
+                      title: '未连接设备',
+                      body: '扫描附近的 soundcore Work（D3200）并连接，即可列出设备端录音。',
+                      // Same contract as the device page: a scan is allowed
+                      // while already scanning (the sheet restarts the ladder),
+                      // but not while a connection is in flight.
+                      action: FilledButton.icon(
+                        key: const ValueKey('device-empty-scan'),
+                        onPressed: c.phase == AppPhase.connecting
+                            ? null
+                            : () => showScanDevicesSheet(context),
+                        icon: const Icon(Icons.radar_rounded, size: 14),
+                        label: const Text('扫描设备'),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, AppLayout.controlMd),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.md,
+                          ),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          textStyle: AppType.button,
+                        ),
+                      ),
+                    ),
+                  )
+                : c.files.isEmpty && c.deviceFilesLoading
+                ? const _LoadingHint(
+                    key: ValueKey('device-list-loading'),
+                    label: '正在获取录音列表…',
+                  )
+                : c.files.isEmpty && c.deviceLibraryLoadFailed
+                ? _ScrollableHint(
+                    hint: _Hint(
+                      icon: Icons.error_outline_rounded,
+                      title: '无法获取录音列表',
+                      body: '请检查设备连接后重试，或下拉刷新。',
+                      action: TextButton(
+                        key: const ValueKey('retry-device-list'),
+                        onPressed: c.refreshDeviceFiles,
+                        child: const Text('重试'),
+                      ),
+                    ),
+                  )
+                : c.files.isEmpty
+                ? _ScrollableHint(
+                    hint: _Hint(
+                      icon: Icons.inbox_rounded,
+                      title: '设备上暂无录音',
+                      body: '下拉刷新录音列表。',
+                      productImage: 'assets/product/d3200_device_white.webp',
+                      action: TextButton(
+                        key: const ValueKey('refresh-device-list'),
+                        onPressed: c.refreshDeviceFiles,
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(0, AppLayout.controlMd),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm,
+                          ),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          textStyle: AppType.button.copyWith(
+                            color: AppColors.accent,
+                          ),
+                        ),
+                        child: const Text('刷新'),
+                      ),
+                    ),
+                  )
+                : filtered.isEmpty
+                ? _ScrollableHint(
+                    hint: _Hint(
+                      icon: Icons.search_off_rounded,
+                      title: '没有匹配的录音',
+                      body: '换个关键词试试，或清除搜索。',
+                      action: TextButton(
+                        key: const ValueKey('clear-device-search'),
+                        onPressed: () {
+                          widget.searchController.clear();
+                          widget.onQueryChanged('');
+                        },
+                        child: const Text('清除搜索'),
+                      ),
+                    ),
+                  )
+                : ListView.separated(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    key: const PageStorageKey('device-recordings-scroll'),
+                    padding: const EdgeInsets.only(bottom: 20),
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, _) =>
+                        const Divider(height: 1, color: AppColors.border),
+                    itemBuilder: (context, i) {
+                      final f = filtered[i];
+                      final selected = c.selectedFileIds.contains(f.fileId);
+                      // Build-local, first-wins per id; see hasLocalByFileId.
+                      final hasLocal = hasLocalByFileId[f.fileId] ?? false;
+                      final downloading = c.activeBleDownloadFileId == f.fileId;
+                      final deletingFile = c.isDeletingDeviceFile(f.fileId);
+                      final locked = c
+                          .recordingView(
+                            RecordingReference(
+                              fileId: f.fileId,
+                              path: c.localPathFor(f.fileId),
+                            ),
+                          )
+                          .audioLocked;
+                      return _DeviceFileTile(
+                        file: f,
+                        selecting: c.selecting,
+                        selected: selected,
+                        current:
+                            !c.selecting && widget.highlightFileId == f.fileId,
+                        locked: locked,
+                        hasLocal: hasLocal,
+                        downloading: downloading,
+                        deleting: deletingFile,
+                        onTap: c.selecting
+                            ? (widget.busy || locked
+                                  ? null
+                                  : () => c.toggleFileSelected(f.fileId))
+                            : widget.onSelect == null
+                            ? () => RecordingNavigation.open(
+                                context,
+                                RecordingReference(
+                                  fileId: f.fileId,
+                                  path: c.localPathFor(f.fileId),
+                                ),
+                              )
+                            : () => widget.onSelect!(
+                                RecordingReference(
+                                  fileId: f.fileId,
+                                  path: c.localPathFor(f.fileId),
+                                ),
+                              ),
+                        onLongPress: widget.busy || locked
+                            ? null
+                            : () {
+                                HapticFeedback.selectionClick();
+                                if (!c.selecting) {
+                                  c.selectOnly(f.fileId);
+                                } else if (!selected) {
+                                  c.toggleFileSelected(f.fileId);
+                                }
+                              },
+                        onSelectRow: widget.busy || locked
+                            ? null
+                            : () => c.selectOnly(f.fileId),
+                        onToggleSelected: widget.busy || locked
+                            ? null
+                            : () => c.toggleFileSelected(f.fileId),
+                        onExport:
+                            !c.canDownloadOverBle ||
+                                downloading ||
+                                hasLocal ||
+                                locked
+                            ? null
+                            : () => c.downloadFileOverBle(f),
+                        onCancelDownload: downloading && c.canCancelBleDownload
+                            ? c.cancelBleDownload
+                            : null,
+                        onDelete:
+                            widget.busy || !c.canDeleteDeviceFile(f.fileId)
+                            ? null
+                            : () => _deleteOne(context, c, f),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}

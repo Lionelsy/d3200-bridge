@@ -88,7 +88,7 @@ expect_fail() { # <desc> <app> <fresh> <needle> [extra-needle...]
 echo "==> compiling bridge sources for the happy path"
 GOOD="$WORK/pcm2blackhole"
 if ! ( cd "$ROOT/bridge" && swiftc -swift-version 5 -o "$GOOD" \
-    main.swift AudioProcessor.swift DriftResampler.swift \
+    main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
     -framework AVFoundation -framework CoreAudio ); then
   echo "bridge compile failed; cannot run the happy path" >&2
   exit 1

@@ -14,11 +14,12 @@
 #
 # Two compile sets:
 #   1. adversarial_bridge_harness.swift + the pure decision declarations the
-#      runner extracts from bridge/main.swift (Foundation plus the AVFoundation
-#      type alias the buffer-capacity helper returns) + AudioProcessor.swift.
-#      bridge/main.swift is a program entry point and cannot be linked into a
-#      second executable, so its declarations are copied into the scratch
-#      directory verbatim.
+#      runner extracts from the combined bridge sources (bridge/main.swift,
+#      bridge/BridgePolicy.swift and bridge/BridgeSelfTest.swift; Foundation
+#      plus the AVFoundation type alias the buffer-capacity helper returns) +
+#      AudioProcessor.swift. The combined sources include a program entry
+#      point and cannot be linked into a second executable, so the declarations
+#      are copied into the scratch directory verbatim.
 #   2. The full helper, for the command-line checks.
 #
 # Run: bash bridge/tests/run-adversarial-tests.sh
@@ -36,12 +37,23 @@ bad()  { printf 'BAD   %s\n' "$*"; FAIL=1; }
 info() { printf '      %s\n' "$*"; }
 
 SRC="$ROOT/bridge/main.swift"
+POLICY_SRC="$ROOT/bridge/BridgePolicy.swift"
+SELFTEST_SRC="$ROOT/bridge/BridgeSelfTest.swift"
 HARNESS_SRC="$ROOT/bridge/tests/adversarial_bridge_harness.swift"
 
 command -v swiftc >/dev/null 2>&1 || { echo "swiftc not found" >&2; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 not found (needed to extract the pure declarations)" >&2; exit 2; }
 [ -f "$SRC" ] || { echo "missing $SRC" >&2; exit 2; }
+[ -f "$POLICY_SRC" ] || { echo "missing $POLICY_SRC" >&2; exit 2; }
+[ -f "$SELFTEST_SRC" ] || { echo "missing $SELFTEST_SRC" >&2; exit 2; }
 [ -f "$HARNESS_SRC" ] || { echo "missing $HARNESS_SRC" >&2; exit 2; }
+
+# Read-only combined bridge source for the declaration extractor and the
+# source-order checks; AudioProcessor.swift and DriftResampler.swift are
+# compiled separately and are intentionally not concatenated here.
+BRIDGE_SOURCES="$WORK/bridge-sources.swift"
+cat "$SRC" "$POLICY_SRC" "$SELFTEST_SRC" > "$BRIDGE_SOURCES"
+SRC="$BRIDGE_SOURCES"
 
 # ---------------------------------------------------------------------------
 # Source helpers (comments are stripped before matching so a mention inside a
@@ -287,7 +299,7 @@ helpers_self_test
 # ---------------------------------------------------------------------------
 # Step 1: extract the pure decision declarations and report what is missing.
 # ---------------------------------------------------------------------------
-step "1/4 extract the pure decision declarations from bridge/main.swift"
+step "1/4 extract the pure decision declarations from the bridge sources"
 
 EXTRACT_RC=0
 if python3 "$ROOT/bridge/tests/adversarial_extract_decls.py" "$SRC" "$WORK/adversarial_decls.swift" > "$WORK/extract.log" 2>&1; then
@@ -365,6 +377,8 @@ step "3/4 idle-sleep command-line surface (compiled helper, --self-test only)"
 HELPER_RC=0
 if swiftc -swift-version 5 -o "$WORK/pcm2blackhole" \
      "$ROOT/bridge/main.swift" \
+     "$ROOT/bridge/BridgePolicy.swift" \
+     "$ROOT/bridge/BridgeSelfTest.swift" \
      "$ROOT/bridge/AudioProcessor.swift" \
      "$ROOT/bridge/DriftResampler.swift" \
      -framework AVFoundation -framework CoreAudio 2> "$WORK/bridge-build.err"; then

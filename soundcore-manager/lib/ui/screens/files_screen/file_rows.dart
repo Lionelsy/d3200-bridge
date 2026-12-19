@@ -1,0 +1,1062 @@
+part of '../files_screen.dart';
+
+class _LocalExportCard extends StatelessWidget {
+  const _LocalExportCard({
+    required this.path,
+    this.selecting = false,
+    this.selected = false,
+    this.current = false,
+    this.onSelect,
+    this.onSelectRow,
+    this.onSelected,
+    this.onLongPress,
+    this.onRename,
+    this.onTranscribe,
+    this.onCancelTranscribe,
+    this.onShare,
+    this.onDelete,
+    this.onRevealInFinder,
+  });
+
+  final String path;
+  final bool selecting;
+  final bool selected;
+
+  /// This row owns the detail pane (workbench). Shown only outside selection
+  /// mode; it never changes the checkbox value.
+  final bool current;
+
+  final ValueChanged<RecordingReference>? onSelect;
+
+  /// Context-menu「选择」: enter selection mode with this row checked.
+  final VoidCallback? onSelectRow;
+  final VoidCallback? onSelected;
+  final VoidCallback? onLongPress;
+
+  /// Context-menu actions. Null closes the entry while the tab is busy; an
+  /// audio-locked row additionally disables every mutation locally.
+  final VoidCallback? onRename;
+
+  /// Local-file transcription. Null = not available (tab busy, or nothing to
+  /// transcribe); the menu also hides the entry entirely when ASR is not
+  /// configured.
+  final VoidCallback? onTranscribe;
+
+  /// Cancels the running transcription for this row. Null = no job.
+  final VoidCallback? onCancelTranscribe;
+
+  final ValueChanged<Rect?>? onShare;
+  final VoidCallback? onDelete;
+
+  /// Optional test seam for「在 Finder 中显示」; null keeps `open -R`.
+  final Future<void> Function(String path)? onRevealInFinder;
+
+  Rect? _rowRect(BuildContext context) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  /// Plays this local file from the context menu.
+  ///
+  /// Mirrors [InlinePlayer]'s failure reporting: the controller clears
+  /// `playingPath` on missing/empty files, so show the new error rather than
+  /// leaving the user with a menu that appeared to do nothing.
+  Future<void> _play(BuildContext context) async {
+    final controller = context.read<RecorderController>();
+    final before = controller.errorMessage;
+    await controller.playExported(
+      path,
+      fileId: controller.fileIdFromPath(path),
+    );
+    if (!context.mounted) return;
+    final error = controller.errorMessage;
+    if (error == null || error == before) return;
+    if (controller.playingPath == path && controller.isPlaying) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+  }
+
+  static Future<void> _revealInFinder(String path) async {
+    if (!Platform.isMacOS) return;
+    try {
+      await Process.run('open', ['-R', path]);
+    } on ProcessException {
+      // The row can disappear between the menu opening and the action; there
+      // is nothing useful to show for a failed Finder reveal.
+    }
+  }
+
+  /// macOS secondary-click (right-click or Control-click) menu.
+  ///
+  /// Opening the menu never changes selection: no toggle callback is invoked
+  /// here, and every action is deliberately scoped to this row.
+  Future<void> _showContextMenu(
+    BuildContext context,
+    Offset globalPosition,
+  ) async {
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (overlay == null) return;
+    final controller = context.read<RecorderController>();
+    final reference = RecordingReference(
+      fileId: controller.fileIdFromPath(path),
+      path: path,
+    );
+    final origin = _rowRect(context);
+    final locked = controller.recordingView(reference).audioLocked;
+    final encryptedRaw = ExportCatalog.isEncryptedRawPath(path);
+    final job = controller.localTranscriptionFor(path);
+    final hasTranscript =
+        controller.recordingView(reference).text.trim().isNotEmpty;
+    final action = await showMenu<_LocalRowAction>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromPoints(globalPosition, globalPosition),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        _rowMenuItem(
+          key: ValueKey('local-row-menu-$path-select'),
+          value: _LocalRowAction.select,
+          label: '选择',
+          enabled: !locked && onSelectRow != null,
+        ),
+        _rowMenuItem(
+          key: ValueKey('local-row-menu-$path-play'),
+          value: _LocalRowAction.play,
+          label: '播放',
+          enabled: !locked && !encryptedRaw,
+          hint: encryptedRaw ? '加密未解密，不可播放' : null,
+        ),
+        _rowMenuItem(
+          key: ValueKey('local-row-menu-$path-rename'),
+          value: _LocalRowAction.rename,
+          label: '重命名…',
+          enabled: !locked && onRename != null,
+        ),
+        // A running job swaps the entry for its cancel action; with no job the
+        // transcription entry only exists when ASR is configured (owner
+        // decision: hidden, not rendered-disabled).
+        if (job != null)
+          _rowMenuItem(
+            key: ValueKey('local-row-menu-$path-cancel-transcribe'),
+            value: _LocalRowAction.cancelTranscribe,
+            label: '取消转写',
+            enabled: !job.cancelling && onCancelTranscribe != null,
+          )
+        else if (controller.asrConfigured)
+          _rowMenuItem(
+            key: ValueKey('local-row-menu-$path-transcribe'),
+            value: _LocalRowAction.transcribe,
+            label: hasTranscript ? '重新转写' : '转写',
+            enabled: !locked && !encryptedRaw && onTranscribe != null,
+            hint: encryptedRaw ? '加密未解密，无法转写' : null,
+          ),
+        if (Platform.isMacOS)
+          _rowMenuItem(
+            key: ValueKey('local-row-menu-$path-reveal'),
+            value: _LocalRowAction.reveal,
+            label: '在 Finder 中显示',
+            enabled: true,
+          ),
+        _rowMenuItem(
+          key: ValueKey('local-row-menu-$path-share'),
+          value: _LocalRowAction.share,
+          label: '分享…',
+          enabled: !locked && onShare != null,
+        ),
+        _rowMenuItem(
+          key: ValueKey('local-row-menu-$path-delete'),
+          value: _LocalRowAction.delete,
+          label: '删除…',
+          enabled: !locked && onDelete != null,
+        ),
+      ],
+    );
+    if (action == null || !context.mounted) return;
+    switch (action) {
+      case _LocalRowAction.select:
+        onSelectRow?.call();
+      case _LocalRowAction.play:
+        await _play(context);
+      case _LocalRowAction.rename:
+        onRename?.call();
+      case _LocalRowAction.transcribe:
+        onTranscribe?.call();
+      case _LocalRowAction.cancelTranscribe:
+        onCancelTranscribe?.call();
+      case _LocalRowAction.reveal:
+        await (onRevealInFinder ?? _revealInFinder)(path);
+      case _LocalRowAction.share:
+        onShare?.call(origin);
+      case _LocalRowAction.delete:
+        onDelete?.call();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.watch<RecorderController>();
+    final reference = RecordingReference(
+      fileId: c.fileIdFromPath(path),
+      path: path,
+    );
+    final recording = c.recordingView(reference);
+    // recording.text is already normalized by transcriptForPath; normalizing
+    // the whole transcript again here only fed a 2-line preview.
+    final text = recording.text;
+    final loaded = c.playingPath == path;
+    final encryptedRaw = ExportCatalog.isEncryptedRawPath(path);
+    final duration = FilesBody.formatDuration(c.localDurationForPath(path));
+    // The unresolved take is scoped to its own row: after a drop the device
+    // may still be recording the take this mirror belongs to, so that row must
+    // not look like a finished recording. Other historical rows stay normal.
+    final unknownHere = c.deviceTakeMayBeOpenFor(reference);
+    // Live/paused/finalizing rows come from the shared take-state helper; a
+    // locked row without a session (legacy realtime lock) still reads as
+    // 「正在保存」 rather than pretending it has nothing in flight.
+    final status =
+        recordingRowStatus(
+          recording,
+          hasTranscript: text.isNotEmpty,
+          unknown: unknownHere,
+          encryptedRaw: encryptedRaw,
+        ) ??
+        (recording.audioLocked ? '正在保存' : null);
+    // Recording date next to the duration/status. Only named files get it: an
+    // unnamed row's title already is the recording time.
+    final recordedAt =
+        reference.fileId == null ||
+            ExportCatalog.editableLabelFromPath(path).isEmpty
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(reference.fileId! * 1000);
+    final dateText = recordedAt == null
+        ? null
+        : recordedAt.year == DateTime.now().year
+        ? '${_two(recordedAt.month)}-${_two(recordedAt.day)} '
+              '${_two(recordedAt.hour)}:${_two(recordedAt.minute)}'
+        : '${recordedAt.year}-${_two(recordedAt.month)}-${_two(recordedAt.day)}';
+    // The title keeps one line at normal text sizes; at 2.0× a single line
+    // would clip the only label the row has.
+    final titleLines = MediaQuery.textScalerOf(context).scale(1) >= 2.0 ? 2 : 1;
+    final dateColumn = dateText == null
+        ? null
+        : Text(
+            dateText,
+            key: ValueKey('recording-date-$path'),
+            maxLines: 1,
+            textAlign: TextAlign.end,
+            overflow: TextOverflow.ellipsis,
+            style: AppType.meta,
+          );
+    // Multi-select and the「当前详情」marker share one decoration; the marker
+    // is suppressed in selection mode so it never reads as a checked row.
+    final decorated = selected || (!selecting && current);
+    // One row-level label keeps VoiceOver from stitching title, duration,
+    // status, date and preview into five unrelated stops. The checkbox and the
+    // trailing action stay outside the ExcludeSemantics subtree so they keep
+    // their own states.
+    final semanticsLabel =
+        '${recording.title}，$duration'
+        '${status == null ? '' : '，$status'}'
+        '${dateText == null ? '' : '，$dateText'}';
+    void openContextMenuAtCenter() {
+      final rect = _rowRect(context);
+      unawaited(_showContextMenu(context, rect?.center ?? Offset.zero));
+    }
+
+    final VoidCallback? effectiveOnTap = selecting
+        ? (recording.audioLocked ? null : onSelected)
+        : onSelect == null
+        ? () => RecordingNavigation.open(context, reference)
+        : () => onSelect!(reference);
+
+    KeyEventResult handleRowKey(FocusNode rowFocus, KeyEvent event) {
+      if (!rowFocus.hasPrimaryFocus) return KeyEventResult.ignored;
+      if (event is KeyUpEvent) return KeyEventResult.ignored;
+      final isDown = event is KeyDownEvent;
+      final keyboard = HardwareKeyboard.instance;
+      final key = event.logicalKey;
+      final isEnter =
+          key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter;
+      final isMenu =
+          key == LogicalKeyboardKey.contextMenu ||
+          (keyboard.isShiftPressed && key == LogicalKeyboardKey.f10);
+      final isCommandDown =
+          keyboard.isMetaPressed && key == LogicalKeyboardKey.arrowDown;
+      if (selecting) {
+        if (key == LogicalKeyboardKey.space || isEnter) {
+          if (isDown) effectiveOnTap?.call();
+          return KeyEventResult.handled;
+        }
+        if (isCommandDown) return KeyEventResult.handled;
+        if (isMenu) {
+          if (isDown) openContextMenuAtCenter();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      }
+      if (key == LogicalKeyboardKey.space) {
+        if (isDown && !recording.audioLocked && !encryptedRaw) {
+          unawaited(_play(context));
+        }
+        return KeyEventResult.handled;
+      }
+      if (isCommandDown) {
+        if (isDown) effectiveOnTap?.call();
+        return KeyEventResult.handled;
+      }
+      if (isEnter) {
+        if (isDown) onRename?.call();
+        return KeyEventResult.handled;
+      }
+      if (isMenu) {
+        if (isDown) openContextMenuAtCenter();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    return Semantics(
+      key: ValueKey('local-row-semantics-$path'),
+      container: true,
+      selected: selected,
+      button: true,
+      label: semanticsLabel,
+      customSemanticsActions: {
+        const CustomSemanticsAction(label: '操作菜单'): openContextMenuAtCenter,
+      },
+      child: Container(
+        key: ValueKey('recording-row-selection-bar-$path'),
+        // Foreground: paint the bar over the full-width row without insetting
+        // the InkWell, so the left 3 pt stays clickable and content keeps 12 pt.
+        foregroundDecoration: BoxDecoration(
+          border: Border(
+            left: BorderSide(
+              color: decorated ? AppColors.accent : Colors.transparent,
+              width: 3,
+            ),
+          ),
+        ),
+        child: Material(
+          color: decorated ? AppColors.selected : Colors.transparent,
+          child: _RowKeyGuard(
+            onKeyEvent: handleRowKey,
+            builder: (context, rowFocusNode) => InkWell(
+              key: ValueKey('recording-row-$path'),
+              focusNode: rowFocusNode,
+              splashFactory: NoSplash.splashFactory,
+              onLongPress: onLongPress == null
+                  ? null
+                  : () {
+                      rowFocusNode.requestFocus();
+                      onLongPress!.call();
+                    },
+              onSecondaryTapDown: (details) {
+                rowFocusNode.requestFocus();
+                _showContextMenu(context, details.globalPosition);
+              },
+              onTap: effectiveOnTap == null
+                  ? null
+                  : () {
+                      rowFocusNode.requestFocus();
+                      effectiveOnTap();
+                    },
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: AppLayout.localRowHeight,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
+                  child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (selecting)
+                      // 24 pt footprint instead of the Material default 48 pt
+                      // padded box: the checkbox must not push the title in.
+                      SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: Center(
+                          child: Checkbox(
+                            value: selected,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            visualDensity: VisualDensity.compact,
+                            onChanged:
+                                recording.audioLocked || onSelected == null
+                                ? null
+                                : (_) => onSelected?.call(),
+                          ),
+                        ),
+                      )
+                    else
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          top: AppSpacing.xxs,
+                          right: AppSpacing.md,
+                        ),
+                        child: Icon(
+                          loaded
+                              ? Icons.graphic_eq_rounded
+                              : Icons.audio_file_outlined,
+                          color: loaded
+                              ? AppColors.accent
+                              : AppColors.iconMuted,
+                          size: 20,
+                        ),
+                      ),
+                    Expanded(
+                      child: ExcludeSemantics(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // The row title stays one line, so a renamed long title
+                            // is only readable from the hover tooltip. Manual
+                            // trigger mode keeps the platform long-press gesture
+                            // free for entering selection mode.
+                            Tooltip(
+                              message: recording.title,
+                              triggerMode: TooltipTriggerMode.manual,
+                              excludeFromSemantics: true,
+                              child: Text(
+                                recording.title,
+                                maxLines: titleLines,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppType.rowTitle,
+                              ),
+                            ),
+                            const SizedBox(height: AppSpacing.xxs),
+                            Row(
+                              children: [
+                                Expanded(
+                                  // The row only listens to the narrow
+                                  // transcription signal for its own label:
+                                  // chunk progress never rebuilds the library.
+                                  child:
+                                      ValueListenableBuilder<
+                                        LocalTranscriptionProgress?
+                                      >(
+                                        valueListenable: c.localTranscription,
+                                        builder: (context, _, _) {
+                                          final running = c
+                                              .localTranscriptionFor(path);
+                                          final label = running == null
+                                              ? '$duration${status == null ? '' : ' · $status'}'
+                                              : running.cancelling
+                                              ? '正在取消转写…'
+                                              : running.starting
+                                              ? '准备转写…'
+                                              : '转写中 ${(running.fraction * 100).round().clamp(0, 100)}%';
+                                          return Text(
+                                            label,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: AppType.meta.copyWith(
+                                              color: AppColors.textSecondary,
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                ),
+                                if (dateColumn != null) ...[
+                                  const SizedBox(width: AppSpacing.sm),
+                                  // The date is a fixed-width trailing column at
+                                  // normal sizes, so the status absorbs the
+                                  // remaining width and only the date stays flush
+                                  // with the row end. At 2.0× its intrinsic width
+                                  // can exceed the row: share the space instead of
+                                  // overflowing.
+                                  if (MediaQuery.textScalerOf(context)
+                                          .scale(1) >=
+                                      2.0)
+                                    Expanded(child: dateColumn)
+                                  else
+                                    dateColumn,
+                                ],
+                              ],
+                            ),
+                            if (text.isNotEmpty && !selecting) ...[
+                              const SizedBox(height: AppSpacing.xs),
+                              Text(
+                                text,
+                                key: ValueKey('recording-preview-$path'),
+                                // 72 pt rows keep one preview line: title 18 +
+                                // meta 14 + preview 17 + 16 pt padding = 65, so
+                                // the row stays scannable without hiding it.
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppType.body.copyWith(
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    // The lock is outside every `selecting` branch: a row that
+                    // cannot be checked must keep saying why while the checkbox
+                    // is disabled.
+                    if (recording.audioLocked)
+                      const Padding(
+                        padding: EdgeInsets.only(
+                          top: AppSpacing.xxs,
+                          left: AppSpacing.sm,
+                        ),
+                        child: Tooltip(
+                          message: '录音保存后可选择',
+                          child: Icon(
+                            Icons.lock_outline_rounded,
+                            color: AppColors.iconMuted,
+                            size: 12,
+                          ),
+                        ),
+                      ),
+                    if (!selecting)
+                      const Padding(
+                        padding: EdgeInsets.only(
+                          top: AppSpacing.xxs,
+                          left: AppSpacing.sm,
+                        ),
+                        child: Icon(
+                          Icons.chevron_right_rounded,
+                          color: AppColors.iconMuted,
+                          size: 16,
+                        ),
+                      ),
+                    if (selecting) const SizedBox(width: AppSpacing.sm),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      ),
+    );
+  }
+
+  static String _two(int value) => value.toString().padLeft(2, '0');
+}
+
+enum _LocalRowAction {
+  select,
+  play,
+  rename,
+  transcribe,
+  cancelTranscribe,
+  reveal,
+  share,
+  delete,
+}
+
+enum _DeviceRowAction { select, download, delete, rename }
+
+/// Shared row context-menu item.
+///
+/// Disabled entries stay visible so the menu does not change height between
+/// states; the optional [hint] is used for the device rename explanation.
+PopupMenuItem<T> _rowMenuItem<T>({
+  required Key key,
+  required T value,
+  required String label,
+  required bool enabled,
+  String? hint,
+}) {
+  final color = enabled ? AppColors.textPrimary : AppColors.textMuted;
+  return PopupMenuItem<T>(
+    key: key,
+    value: value,
+    enabled: enabled,
+    height: hint == null ? kMinInteractiveDimension : 60,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: AppType.rowTitle.copyWith(color: color)),
+        if (hint != null) ...[
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            hint,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: AppType.meta.copyWith(color: AppColors.textMuted),
+          ),
+        ],
+      ],
+    ),
+  );
+}
+
+/// Single local-recording rename dialog (row context menu).
+///
+/// The batch dialog owns bulk templates; this one reuses the same label
+/// validation and keeps the `fileId_` prefix via [ExportCatalog].
+class _RenameLocalDialog extends StatefulWidget {
+  const _RenameLocalDialog({required this.path});
+
+  final String path;
+
+  @override
+  State<_RenameLocalDialog> createState() => _RenameLocalDialogState();
+}
+
+class _RenameLocalDialogState extends State<_RenameLocalDialog> {
+  late final _input = TextEditingController(
+    text: ExportCatalog.editableLabelFromPath(widget.path),
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final error = ExportCatalog.validateLabel(_input.text);
+    if (error != null) {
+      setState(() => _error = error);
+      return;
+    }
+    Navigator.pop(context, _input.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('重命名录音'),
+    content: TextField(
+      key: ValueKey('local-row-rename-input-${widget.path}'),
+      controller: _input,
+      autofocus: true,
+      maxLength: 100,
+      decoration: InputDecoration(
+        labelText: '录音名称',
+        errorText: _error,
+        counterText: '',
+      ),
+      onSubmitted: (_) => _submit(),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      FilledButton(onPressed: _submit, child: const Text('保存')),
+    ],
+  );
+}
+
+/// Device-side file row: export / delete only (no playback).
+/// Playback is available after Wi‑Fi export under「已导出（本地）」.
+class _DeviceFileTile extends StatefulWidget {
+  const _DeviceFileTile({
+    required this.file,
+    required this.selecting,
+    required this.selected,
+    required this.hasLocal,
+    required this.downloading,
+    this.current = false,
+    this.locked = false,
+    this.deleting = false,
+    this.onTap,
+    this.onLongPress,
+    this.onSelectRow,
+    this.onToggleSelected,
+    this.onExport,
+    this.onCancelDownload,
+    this.onDelete,
+  });
+
+  final OfflineFileEntry file;
+  final bool selecting;
+  final bool selected;
+
+  /// This row owns the detail pane (workbench). Shown only outside selection
+  /// mode; it never changes the checkbox value.
+  final bool current;
+
+  /// The row's recording is still being saved; the checkbox and every
+  /// mutation are disabled, and a 12 pt lock explains why.
+  final bool locked;
+
+  final bool hasLocal;
+  final bool downloading;
+  final bool deleting;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+
+  /// Context-menu「选择」: enter selection mode with this device row checked.
+  final VoidCallback? onSelectRow;
+
+  /// Selection toggle for the real checkbox. Null while the row is locked or
+  /// the tab is busy, matching the row's tap availability.
+  final VoidCallback? onToggleSelected;
+  final VoidCallback? onExport;
+
+  /// Shown while this row's manual/batch pull can be interrupted. Null for a
+  /// background auto transfer, which has no user-facing cancel.
+  final VoidCallback? onCancelDownload;
+  final VoidCallback? onDelete;
+
+  @override
+  State<_DeviceFileTile> createState() => _DeviceFileTileState();
+}
+
+class _DeviceFileTileState extends State<_DeviceFileTile> {
+  /// Secondary-click menu scoped to this row. It never touches selection.
+  Future<void> _showContextMenu(
+    BuildContext context,
+    Offset globalPosition,
+  ) async {
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (overlay == null) return;
+    final renameHint = '设备端名称由录音 ID 生成，暂不支持重命名';
+    final action = await showMenu<_DeviceRowAction>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromPoints(globalPosition, globalPosition),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        _rowMenuItem(
+          key: ValueKey('device-row-menu-${widget.file.fileId}-select'),
+          value: _DeviceRowAction.select,
+          label: '选择',
+          enabled: widget.onSelectRow != null,
+        ),
+        _rowMenuItem(
+          key: ValueKey('device-row-menu-${widget.file.fileId}'),
+          value: _DeviceRowAction.download,
+          label: '下载',
+          enabled: widget.onExport != null,
+        ),
+        _rowMenuItem(
+          key: ValueKey('device-row-menu-${widget.file.fileId}-delete'),
+          value: _DeviceRowAction.delete,
+          label: '删除…',
+          enabled: widget.onDelete != null,
+        ),
+        _rowMenuItem(
+          key: ValueKey('device-row-menu-${widget.file.fileId}-rename'),
+          value: _DeviceRowAction.rename,
+          label: '重命名',
+          enabled: false,
+          hint: renameHint,
+        ),
+      ],
+    );
+    if (action == null || !context.mounted) return;
+    switch (action) {
+      case _DeviceRowAction.select:
+        widget.onSelectRow?.call();
+      case _DeviceRowAction.download:
+        widget.onExport?.call();
+      case _DeviceRowAction.delete:
+        widget.onDelete?.call();
+      case _DeviceRowAction.rename:
+        // The device protocol has no rename frame; the item is always
+        // disabled and kept visible only to explain why.
+        break;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final file = widget.file;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    // The actions are always painted: a hover-only reveal left a transparent
+    // 48 pt hit target that Tab, VoiceOver and pointer could reach but nobody
+    // could see. They were already laid out at every opacity, so showing them
+    // costs no row height and never reflows.
+    // Multi-select and the「当前详情」marker share one decoration; the marker
+    // is suppressed in selection mode so it never reads as a checked row.
+    final decorated = widget.selected || (!widget.selecting && widget.current);
+    final semanticsLabel =
+        '${file.title}，${file.sizeLabel}${widget.hasLocal ? '，已下载' : ''}';
+    void openContextMenuAtCenter() {
+      final box = context.findRenderObject() as RenderBox?;
+      final center = box == null
+          ? Offset.zero
+          : box.localToGlobal(box.size.center(Offset.zero));
+      unawaited(_showContextMenu(context, center));
+    }
+
+    KeyEventResult handleRowKey(FocusNode rowFocus, KeyEvent event) {
+      if (!rowFocus.hasPrimaryFocus) return KeyEventResult.ignored;
+      if (event is KeyUpEvent) return KeyEventResult.ignored;
+      final isDown = event is KeyDownEvent;
+      final keyboard = HardwareKeyboard.instance;
+      final key = event.logicalKey;
+      final isEnter =
+          key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter;
+      final isMenu =
+          key == LogicalKeyboardKey.contextMenu ||
+          (keyboard.isShiftPressed && key == LogicalKeyboardKey.f10);
+      final isCommandDown =
+          keyboard.isMetaPressed && key == LogicalKeyboardKey.arrowDown;
+      if (widget.selecting) {
+        if (key == LogicalKeyboardKey.space || isEnter) {
+          if (isDown) widget.onTap?.call();
+          return KeyEventResult.handled;
+        }
+        if (isCommandDown) return KeyEventResult.handled;
+        if (isMenu) {
+          if (isDown) openContextMenuAtCenter();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      }
+      if (key == LogicalKeyboardKey.space || isEnter) {
+        return KeyEventResult.ignored;
+      }
+      if (isCommandDown) {
+        if (isDown) widget.onTap?.call();
+        return KeyEventResult.handled;
+      }
+      if (isMenu) {
+        if (isDown) openContextMenuAtCenter();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    return Semantics(
+      key: ValueKey('device-row-semantics-${file.fileId}'),
+      container: true,
+      selected: widget.selected,
+      button: true,
+      label: semanticsLabel,
+      customSemanticsActions: {
+        const CustomSemanticsAction(label: '操作菜单'): openContextMenuAtCenter,
+      },
+      child: Container(
+        key: ValueKey('device-recording-row-selection-bar-${file.fileId}'),
+        // Foreground: paint the bar over the full-width row without
+        // insetting the InkWell, so the left 3 pt stays clickable and
+        // content keeps 12 pt.
+        foregroundDecoration: BoxDecoration(
+          border: Border(
+            left: BorderSide(
+              color: decorated ? AppColors.accent : Colors.transparent,
+              width: 3,
+            ),
+          ),
+        ),
+        child: Material(
+          color: decorated ? AppColors.selected : Colors.transparent,
+          child: _RowKeyGuard(
+            onKeyEvent: handleRowKey,
+            builder: (context, rowFocusNode) => InkWell(
+              key: ValueKey('device-recording-row-${file.fileId}'),
+              focusNode: rowFocusNode,
+              splashFactory: NoSplash.splashFactory,
+              onLongPress: widget.onLongPress == null
+                  ? null
+                  : () {
+                      rowFocusNode.requestFocus();
+                      widget.onLongPress!.call();
+                    },
+              onSecondaryTapDown: (details) {
+                rowFocusNode.requestFocus();
+                _showContextMenu(context, details.globalPosition);
+              },
+              onTap: widget.onTap == null
+                  ? null
+                  : () {
+                      rowFocusNode.requestFocus();
+                      widget.onTap!.call();
+                    },
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: AppLayout.deviceRowHeight,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
+                  child: Row(
+                  children: [
+                      if (widget.selecting) ...[
+                        // 24 pt footprint instead of the Material default
+                        // 48 pt padded box, which grew the 56 pt row.
+                        SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: Center(
+                            child: Checkbox(
+                              key: ValueKey(
+                                'device-select-checkbox-${file.fileId}',
+                              ),
+                              value: widget.selected,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              visualDensity: VisualDensity.compact,
+                              onChanged: widget.onToggleSelected == null
+                                  ? null
+                                  : (_) => widget.onToggleSelected!(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                      ],
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: const BoxDecoration(
+                          borderRadius: AppRadius.panelBorder,
+                          color: AppColors.accentSoft,
+                        ),
+                        child: Icon(
+                          widget.hasLocal
+                              ? Icons.audiotrack_rounded
+                              : Icons.audiotrack_outlined,
+                          size: 20,
+                          color: AppColors.accent,
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      Expanded(
+                        // The row Semantics node carries title/status;
+                        // excluding the duplicate text nodes keeps screen
+                        // readers from reading the row twice. The checkbox
+                        // stays outside so its checked state is still
+                        // announced separately.
+                        child: ExcludeSemantics(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Tooltip(
+                                message: file.title,
+                                triggerMode: TooltipTriggerMode.manual,
+                                excludeFromSemantics: true,
+                                child: Text(
+                                  file.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppType.rowTitle,
+                                ),
+                              ),
+                              const SizedBox(height: AppSpacing.xxs),
+                              Text(
+                                '${file.sizeLabel}'
+                                '${widget.hasLocal ? ' · 已下载' : ''}',
+                                style: AppType.meta.copyWith(
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      // The lock is outside every `selecting` branch: a row
+                      // that cannot be checked must keep saying why while the
+                      // checkbox is disabled.
+                      if (widget.locked)
+                        const Padding(
+                          padding: EdgeInsets.only(left: AppSpacing.sm),
+                          child: Tooltip(
+                            message: '录音保存后可选择',
+                            child: Icon(
+                              Icons.lock_outline_rounded,
+                              color: AppColors.iconMuted,
+                              size: 12,
+                            ),
+                          ),
+                        ),
+                      if (!widget.selecting)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (widget.downloading &&
+                                widget.onCancelDownload != null)
+                              IconButton(
+                                key: ValueKey(
+                                  'device-cancel-download-${file.fileId}',
+                                ),
+                                tooltip: '取消下载',
+                                onPressed: widget.onCancelDownload,
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  color: AppColors.danger,
+                                ),
+                              )
+                            else
+                              // The row label already announces「已下载」, so
+                              // the disabled download button must not add a
+                              // second, node-only stop. Excluding the whole
+                              // button (not just the icon) also drops the
+                              // IconButton's own button/enabled semantics.
+                              ExcludeSemantics(
+                                excluding:
+                                    widget.hasLocal && !widget.downloading,
+                                child: IconButton(
+                                  tooltip: widget.hasLocal
+                                      ? '已下载'
+                                      : widget.downloading
+                                      ? '正在下载'
+                                      : '通过蓝牙下载',
+                                  onPressed: widget.onExport,
+                                  icon: widget.downloading
+                                      ? _deviceRowSpinner(
+                                          reduceMotion: reduceMotion,
+                                          color: AppColors.success,
+                                          strokeWidth: 2.5,
+                                          staticIcon: Icons.downloading_rounded,
+                                        )
+                                      : Icon(
+                                          widget.hasLocal
+                                              ? Icons.download_done_rounded
+                                              : Icons.download_rounded,
+                                          color:
+                                              widget.hasLocal ||
+                                                  widget.onExport == null
+                                              ? AppColors.iconMuted
+                                              : AppColors.success,
+                                        ),
+                                ),
+                              ),
+                            IconButton(
+                              tooltip: widget.deleting ? '正在删除' : '在设备上删除',
+                              onPressed: widget.onDelete,
+                              icon: widget.deleting
+                                  ? _deviceRowSpinner(
+                                      reduceMotion: reduceMotion,
+                                      color: AppColors.danger,
+                                      strokeWidth: 2,
+                                      staticIcon: Icons.hourglass_top_rounded,
+                                    )
+                                  : Icon(
+                                      Icons.delete_outline_rounded,
+                                      // A visible but disabled destructive
+                                      // control must not keep the danger
+                                      // colour; muted marks it unclickable.
+                                      color: widget.onDelete == null
+                                          ? AppColors.iconMuted
+                                          : AppColors.danger,
+                                    ),
+                            ),
+                          ],
+                        ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      ),
+    );
+  }
+}

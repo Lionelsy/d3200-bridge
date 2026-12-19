@@ -73,7 +73,7 @@ The full-path constraint is fixed at 48 kHz / 16-bit / mono, but formats differ 
 
 ## Bridge queue and recovery
 
-The bridge's core is not "filling up the sound card" but holding the player queue stably near the live edge; timing parameters and decisions live in `bridge/main.swift`, and `--self-test` runs a pure decision self-test on machines without audio hardware.
+The bridge's core is not "filling up the sound card" but holding the player queue stably near the live edge; pure decision policies and gates (`RestartPolicy`, `QueueDecision`, `RenderQueueAccounting`, `MonitorSleepState`, `PrerollGate`, etc.) live in `bridge/BridgePolicy.swift`, while the entry point, runtime, and runtime timing parameters and thresholds (such as `probeThreshold`, the 5 s queue-log cadence, the drift-correction gain and clamp, the 1 Hz check timers, and the 2 s tap-stale threshold) live in `bridge/main.swift`; `--self-test` runs the pure decision self-test in `bridge/BridgeSelfTest.swift` on machines without audio hardware.
 
 - **Closed-loop backlog**: real backlog is computed by `RenderQueueAccounting` as `scheduledTotal − renderedTotal`, with `renderedTotal` folded in incrementally from `playerTime.sampleTime`; only frames already scheduled can render, and timeline advance while the player idles is unscheduled silence and cannot be overdrawn as credit for later buffers. Target backlog 120 ms; `queue=` lines are logged roughly every 5 s (after more than 10 s of complete silence, `queue=0ms` is no longer printed).
 - **Backlog drop**: evaluated at 1 Hz; stale backlog is declared only after `queueMs > 320` on 2 consecutive checks, executing `player.stop()` + `player.play()` + `resetQueueAccounting()` + `resampler.reset()`, logged as `queue <n>ms -> drop stale backlog (generation <n>)`. `player.stop()` resets `playerTime.sampleTime` to zero, so resetting scheduled/rendered/last-sample positions and the buffer generation must happen together; otherwise backlog is repeatedly misjudged.
@@ -247,7 +247,9 @@ All paths below are relative to the repository root; verify by symbol name/const
 
 | File | Purpose |
 |---|---|
-| [bridge/main.swift](../bridge/main.swift) | CLI arguments, device selection by HAL plug-in ID, closed-loop queue and restart, readback watchdog, idle sleep, profile directory watching, health log lines |
+| [bridge/main.swift](../bridge/main.swift) | CLI arguments, device selection by HAL plug-in ID, closed-loop queue and restart, readback watchdog, health log lines |
+| [bridge/BridgePolicy.swift](../bridge/BridgePolicy.swift) | Pure decisions: queue/restart policy, render queue accounting, no-hear gating, idle-sleep/pre-roll state machines, queue-log gate, DSP facade, profile directory watching and `readProfileFile` |
+| [bridge/BridgeSelfTest.swift](../bridge/BridgeSelfTest.swift) | Offline self-test assertions for `--self-test` (queue, sleep, pre-roll, DSP facade and other pure decision paths) |
 | [bridge/DriftResampler.swift](../bridge/DriftResampler.swift) | PCM16 mono streaming linear-interpolation resampling and `step` clamping |
 | [bridge/AudioProcessor.swift](../bridge/AudioProcessor.swift) | Four-profile soundfield DSP parameters, slow AGC, expander, and 2 ms look-ahead limiter |
 | [soundcore-manager/lib/audio/pcm_tap.dart](../soundcore-manager/lib/audio/pcm_tap.dart) | `127.0.0.1:17890` loopback broadcast, slow-client disconnect, and listener lifecycle |

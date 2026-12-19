@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Extract the bridge log-queue declarations from bridge/main.swift.
+"""Extract the bridge log-queue declarations from the combined bridge sources.
 
-bridge/main.swift is a program entry point, so its log queue declarations are
-copied verbatim into a scratch Swift file compiled with the log-queue
-benchmark. Only top-level declarations are considered, located on a code view
-with comments and string literals blanked out. Every anchor must match
-exactly one top-level declaration: a missing or duplicated anchor is an error
-instead of a guess, so a change to the production log implementation makes the
-benchmark fail loudly rather than test an older copy.
+The combined bridge sources (bridge/main.swift, bridge/BridgePolicy.swift,
+bridge/BridgeSelfTest.swift) include a program entry point, so the log queue
+declarations are copied verbatim into a scratch Swift file compiled with the
+log-queue benchmark. Only top-level declarations are considered, located on a
+code view with comments and string literals blanked out. Every anchor must
+match exactly one top-level declaration: a missing or duplicated anchor is an
+error instead of a guess, so a change to the production log implementation
+makes the benchmark fail loudly rather than test an older copy.
 
-Usage: extract_log_queue.py <bridge/main.swift> <out.swift>
+Usage: extract_log_queue.py <bridge-sources.swift> <out.swift>
 
 Exit codes: 0 success, 2 usage error, missing/duplicate anchor or I/O error.
 """
@@ -226,8 +227,8 @@ def main() -> int:
         return 2
 
     output = (
-        "// Generated from bridge/main.swift by extract_log_queue.py; do not "
-        "edit.\n"
+        "// Generated from the combined bridge sources by extract_log_queue.py; "
+        "do not edit.\n"
         "import Foundation\n\n" + "\n\n".join(blocks) + "\n"
     )
     try:

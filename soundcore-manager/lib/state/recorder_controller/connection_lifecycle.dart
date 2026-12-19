@@ -1,0 +1,808 @@
+part of '../recorder_controller.dart';
+
+extension _RecorderControllerConnectionLifecycle on RecorderController {
+  Future<void> _loadPersistedDevice() async {
+    final saved = await _persistedDeviceLoader();
+    if (saved.device == null && !saved.bound) return;
+    lastKnownDevice = saved.device;
+    lastKnownInfo = saved.info;
+    // DeviceStore only returns info whose infoDeviceId matched the saved
+    // device; the owner keeps the strict `infoForDevice` lookup honest.
+    _lastKnownInfoDeviceId = saved.info == null ? null : saved.device?.id;
+    if (saved.bound) bound = true;
+    // Surface on Device tab even before this session connects.
+    activeDevice ??= lastKnownDevice;
+    notifyListeners();
+    if (saved.bound && saved.device != null) {
+      unawaited(_startBoundDeviceReconnect());
+    }
+  }
+
+  Future<void> _startBoundDeviceReconnect() async {
+    if (connected ||
+        phase == AppPhase.scanning ||
+        phase == AppPhase.connecting ||
+        _ble.isConnecting) {
+      return;
+    }
+    statusMessage = '正在自动连接已绑定设备…';
+    await startScan();
+  }
+
+  /// Record the target recorder identity captured for the pending shortcut
+  /// request. An unknown target (neither id nor MAC yet) stays unknown so a
+  /// concurrent connect may claim the request until persisted state resolves.
+  void _captureRecordingShortcutTarget(ScannedDevice? target) {
+    if (target == null) return;
+    final id = target.id.isEmpty ? null : target.id;
+    final mac = target.macAddress;
+    if (id == null && mac == null) return;
+    _recordingShortcutTargetId = id;
+    _recordingShortcutTargetMac = mac;
+    _recordingShortcutTargetKnown = true;
+  }
+
+  bool _deviceMatchesRecordingShortcutTarget(ScannedDevice d) {
+    if (!_recordingShortcutTargetKnown) return true;
+    final targetId = _recordingShortcutTargetId;
+    final targetMac = _recordingShortcutTargetMac;
+    if (targetId != null && d.id == targetId) return true;
+    if (targetMac != null &&
+        d.macAddress != null &&
+        d.macAddress == targetMac) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Whether a resolved target identity still matches the device the bound
+  /// connect attempt claimed. Missing claim identity cannot prove a mismatch.
+  bool _shortcutTargetMatchesClaimedDevice() {
+    if (!_recordingShortcutTargetKnown) return true;
+    final claimedId = _recordingShortcutConnectDeviceId;
+    final claimedMac = _recordingShortcutConnectDeviceMac;
+    if (claimedId == null && claimedMac == null) return true;
+    final targetId = _recordingShortcutTargetId;
+    final targetMac = _recordingShortcutTargetMac;
+    if (claimedId != null && targetId != null && claimedId == targetId) {
+      return true;
+    }
+    if (claimedMac != null && targetMac != null && claimedMac == targetMac) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Bind a pending shortcut request to the connect attempt that just started.
+  /// A request already owned by another attempt, or whose known target is a
+  /// different recorder, is discarded instead of riding along.
+  void _claimRecordingShortcutForConnect(
+    int attemptEpoch,
+    ScannedDevice device,
+  ) {
+    if (!_recordingShortcutPending) return;
+    final boundEpoch = _recordingShortcutConnectEpoch;
+    if (boundEpoch != null && boundEpoch != attemptEpoch) {
+      _finishRecordingShortcut();
+      return;
+    }
+    if (_recordingShortcutTargetKnown &&
+        !_deviceMatchesRecordingShortcutTarget(device)) {
+      _finishRecordingShortcut();
+      return;
+    }
+    _recordingShortcutConnecting = true;
+    _recordingShortcutConnectEpoch = attemptEpoch;
+    _recordingShortcutConnectDeviceId = device.id;
+    _recordingShortcutConnectDeviceMac = device.macAddress;
+    _recordingShortcutTimer?.cancel();
+    _recordingShortcutTimer = null;
+  }
+
+  /// Called when a connect attempt leaves its async chain. The attempt stops
+  /// owning the request; if it still owns the controller state and a dead link
+  /// ended the attempt, the pending shortcut fails once with disconnect copy.
+  void _releaseRecordingShortcutForConnect(int attemptEpoch) {
+    final stillActive = _activeConnectAttemptEpoch == attemptEpoch;
+    if (stillActive) _activeConnectAttemptEpoch = null;
+    final boundToAttempt =
+        _recordingShortcutPending &&
+        _recordingShortcutConnectEpoch == attemptEpoch;
+    if (boundToAttempt) {
+      _finishRecordingShortcut();
+    }
+    if (!stillActive ||
+        _disposed ||
+        _explicitDisconnect ||
+        attemptEpoch != _connectAttemptEpoch) {
+      return;
+    }
+    final deadLink = !connected || !_ble.isConnected;
+    if (deadLink) {
+      // A silent `isConnected` drop emits no connectionState event, so this
+      // release is the only place that can retire the dead link. Keeping
+      // `connected = true` makes offline paths (`_tryAutoConnectBoundDevice`,
+      // `_canRetryBoundConnection`, `canStartRecording`) treat it as live.
+      connected = false;
+      _acceptDeviceInfo = false;
+      if (phase == AppPhase.connecting ||
+          phase == AppPhase.ready ||
+          phase == AppPhase.busy) {
+        phase = AppPhase.idle;
+      }
+    } else if (phase == AppPhase.connecting) {
+      phase = AppPhase.idle;
+    }
+    if (!boundToAttempt) return;
+    statusMessage = '快捷录音未开始';
+    errorMessage = '连接已断开，请重新连接后重试';
+    notifyListeners();
+  }
+
+  bool _isRecordingShortcutCurrent(int epoch) =>
+      !_disposed &&
+      _recordingShortcutPending &&
+      epoch == _recordingShortcutEpoch;
+
+  void _startRecordingShortcutScanTimeout(int requestEpoch) {
+    _recordingShortcutTimer?.cancel();
+    _recordingShortcutTimer = Timer(recordingShortcutScanTimeout, () {
+      if (!_isRecordingShortcutCurrent(requestEpoch) ||
+          _recordingShortcutConnecting) {
+        return;
+      }
+      _failRecordingShortcut('未在 30 秒内找到已绑定的录音豆，请靠近设备后重试');
+    });
+  }
+
+  void _finishRecordingShortcut() {
+    _recordingShortcutEpoch++;
+    _recordingShortcutPending = false;
+    _recordingShortcutConnecting = false;
+    _recordingShortcutConnectEpoch = null;
+    _recordingShortcutConnectDeviceId = null;
+    _recordingShortcutConnectDeviceMac = null;
+    _recordingShortcutTargetId = null;
+    _recordingShortcutTargetMac = null;
+    _recordingShortcutTargetKnown = false;
+    _recordingShortcutTimer?.cancel();
+    _recordingShortcutTimer = null;
+  }
+
+  void _failRecordingShortcut(String message) {
+    _finishRecordingShortcut();
+    statusMessage = '快捷录音未开始';
+    errorMessage = message;
+    notifyListeners();
+  }
+
+  /// Returns null when there was no shortcut request, true for success/no-op,
+  /// and false when the BLE start command failed.
+  Future<bool?> _runPendingRecordingShortcutIfReady() async {
+    if (!_recordingShortcutPending || _recordingShortcutStarting) return null;
+    if (recording) {
+      _finishRecordingShortcut();
+      statusMessage = '录音中';
+      notifyListeners();
+      return true;
+    }
+    if (!connected || !_ble.isConnected) return null;
+    if (_wifiExportBlocksRecording) {
+      _failRecordingShortcut('正在导出录音，暂时无法开始新的录音');
+      return false;
+    }
+    if (blocksNewTake) {
+      _failRecordingShortcut(
+        _finalizingInProgress ? '录音正在保存，请稍后再按一次操作按钮' : '设备正忙，请稍后再按一次操作按钮',
+      );
+      return false;
+    }
+
+    _finishRecordingShortcut();
+    _recordingShortcutStarting = true;
+    try {
+      final started = await _startRecordChecked();
+      if (!started && !_disposed && !_explicitDisconnect) {
+        statusMessage = '快捷录音未开始';
+        notifyListeners();
+      }
+      return started;
+    } finally {
+      _recordingShortcutStarting = false;
+    }
+  }
+
+  Future<void> _tryAutoConnectBoundDevice(List<ScannedDevice> scanned) async {
+    if (!bound ||
+        connected ||
+        phase == AppPhase.connecting ||
+        _ble.isConnecting ||
+        // The user disconnected on purpose. `forceDisconnect` stops the scan,
+        // but a result batch already in flight on the stream still lands here;
+        // it must not reconnect (and, once the link is up, clear) that window.
+        _explicitDisconnect) {
+      return;
+    }
+    final saved = lastKnownDevice;
+    if (saved == null) return;
+
+    ScannedDevice? target;
+    for (final candidate in scanned) {
+      final sameId = candidate.id == saved.id;
+      final sameMac =
+          saved.macAddress != null &&
+          candidate.macAddress != null &&
+          candidate.macAddress == saved.macAddress;
+      if (sameId || sameMac) {
+        target = candidate;
+        break;
+      }
+    }
+    if (target == null) return;
+
+    await connect(target);
+  }
+
+  /// Snapshots the current device state and queues it for serial persistence.
+  ///
+  /// Every persistence trigger goes through this one entry point. The snapshot
+  /// is taken now, not when the write runs; the queue coalesces superseded
+  /// snapshots and writes in order, so a fast A→B switch always ends with B on
+  /// disk even if A's write is still in flight.
+  void _scheduleDevicePersist() {
+    if (_disposed) return;
+    final d = activeDevice ?? lastKnownDevice;
+    // Only persist battery/info that provably belongs to the saved device;
+    // DeviceStore rejects a mismatched `infoDeviceId` as a second guard.
+    final model = infoForDevice(d?.id);
+    _devicePersist.schedule((
+      bound: bound,
+      device: d,
+      info: d == null ? null : model,
+      infoDeviceId: d != null && model != null ? d.id : null,
+    ));
+  }
+
+  Future<void> _writeDeviceSnapshot(_DeviceSnapshot snapshot) async {
+    if (_disposed) return;
+    final d = snapshot.device;
+    if (d == null && !snapshot.bound) {
+      await DeviceStore.clear();
+      return;
+    }
+    await DeviceStore.save(
+      bound: snapshot.bound,
+      device: d,
+      info: snapshot.info,
+      infoDeviceId: snapshot.infoDeviceId,
+    );
+  }
+
+  /// True when the chain that captured [epoch] no longer owns the state.
+  bool _connectChainSuperseded(int epoch) =>
+      _disposed ||
+      epoch != _connectAttemptEpoch ||
+      !connected ||
+      !_ble.isConnected;
+
+  /// True while the handshake that captured [epoch] still belongs to a live
+  /// link. A finished handshake on a dead link must publish nothing.
+  bool _handshakeSessionAlive(int epoch) =>
+      !_disposed &&
+      epoch == _connectAttemptEpoch &&
+      connected &&
+      _ble.isConnected;
+
+  /// True while [epoch] still owns the current connect generation on a live
+  /// controller state. Unlike [_handshakeSessionAlive], a wire deadline that
+  /// disconnects the underlying link does not supersede the epoch: that
+  /// failure belongs to this link and must still be reported. A teardown, a
+  /// drop, a new connect attempt or dispose must publish nothing late.
+  bool _handshakeEpochCurrent(int epoch) =>
+      !_disposed && epoch == _connectAttemptEpoch && connected;
+
+  void _restoreReadyAfterHandshake(int epoch) {
+    if (_handshakeSessionAlive(epoch) && phase == AppPhase.busy) {
+      phase = AppPhase.ready;
+    }
+  }
+
+  String _firmwareVersionFor(String? deviceId) {
+    if (deviceId == null) return '';
+    return infoForDevice(deviceId)?.firmwareVersion ?? '';
+  }
+
+  /// Firmware clause for an error about [deviceId] (null = current owner).
+  ///
+  /// Connect passes the attempt target explicitly: its catch resets
+  /// `activeDevice` to `lastKnownDevice`, and a failed *new* device must never
+  /// borrow the previous device's firmware.
+  String? _firmwareClauseFor({String? deviceId, bool includeUnknown = true}) =>
+      FirmwareCompat.failureClause(
+        _firmwareVersionFor(deviceId ?? _currentDeviceId),
+        unknownClause: includeUnknown,
+      );
+
+  /// Clear the possibly-open take only for the current device (and any
+  /// unknown-owner wildcard). A fresh proof for device B must not clear A's
+  /// unresolved take.
+  void _clearDeviceTakeMayBeOpenForCurrentDevice() {
+    _deviceTakeMayBeOpenDevices.remove(_currentDeviceId);
+    _deviceTakeMayBeOpenDevices.remove(null);
+    // The same proof also ends this App's ownership of the current take.
+    _appTakeStarted = false;
+  }
+
+  Future<void> _finishTimedOutScan() async {
+    if (_recordingShortcutPending && _recordingShortcutConnectEpoch == null) {
+      _failRecordingShortcut('未在 30 秒内找到已绑定的录音豆，请靠近设备后重试');
+    }
+    await stopScan();
+    _scheduleBoundReconnect();
+  }
+
+  void _onAdapterOn(bool on) {
+    if (_disposed || !on) return;
+    // Reuse the one fail-closed gate that already encodes the user's explicit
+    // disconnect, busy export, Wi-Fi session, connect-in-flight and idle-phase
+    // requirements. This path must never bypass `_explicitDisconnect`.
+    if (!_canRetryBoundConnection) return;
+    _resetBoundReconnectBackoff();
+    unawaited(startScan());
+  }
+
+  void _scheduleBoundReconnect({String retryReason = '未找到已绑定设备'}) {
+    // startScan awaits the BLE stack before this point; the controller can be
+    // disposed in the meantime, and a timer must not outlive it.
+    if (_disposed) return;
+    if (!_canRetryBoundConnection || _boundReconnectTimer != null) return;
+    final index = _boundReconnectAttempt < RecorderController._boundReconnectDelays.length
+        ? _boundReconnectAttempt
+        : RecorderController._boundReconnectDelays.length - 1;
+    final delay = RecorderController._boundReconnectDelays[index];
+    _boundReconnectAttempt++;
+    statusMessage = '$retryReason，${delay.inSeconds} 秒后自动重试…';
+    notifyListeners();
+    _boundReconnectTimer = Timer(delay, () {
+      _boundReconnectTimer = null;
+      if (_canRetryBoundConnection) {
+        unawaited(startScan());
+      }
+    });
+  }
+
+  void _resetBoundReconnectBackoff() {
+    _boundReconnectTimer?.cancel();
+    _boundReconnectTimer = null;
+    _boundReconnectAttempt = 0;
+  }
+
+  /// Scope reset/sync feedback to the device being connected.
+  ///
+  /// Connecting to the same device keeps a reset success notice (the expected
+  /// reboot/reconnect path); switching to another device drops A's pending
+  /// action and message so a late A ACK can never appear under B. A device
+  /// switch also drops A's finalize-tail claims and pending deletes: both are
+  /// addressed by `fileId` alone, which is only unique per recorder.
+  void _beginDeviceActionScope(String? targetId) {
+    if (targetId != _currentDeviceId) {
+      _retireAppTakeOnDeviceSwitch(targetId);
+      _dropDeviceDeleteStateForOtherDevice(targetId);
+    }
+    if (_deviceActionMessage != null &&
+        _deviceActionMessageDeviceId != targetId) {
+      _clearDeviceActionState();
+    }
+    final pending = _pendingDeviceAction;
+    if (pending != null &&
+        (pending.deviceId != targetId ||
+            pending.kind != _DeviceActionKind.reset)) {
+      _pendingDeviceAction = null;
+    }
+  }
+
+  /// Retires in-memory App take state when [connect] targets another recorder.
+  ///
+  /// A passive link drop keeps the old device's owner-scoped stop latch so a
+  /// reconnect to that same recorder can still stop its open take. Switching
+  /// to a different recorder is a hard boundary for the in-memory take: its
+  /// journal row becomes interrupted, and its token/paused memo must never
+  /// leak into the new device's device-key take or make exit send `00` there.
+  void _retireAppTakeOnDeviceSwitch(String? targetId) {
+    final previousId = _currentDeviceId;
+    if (targetId == previousId) return;
+    final take = _appTake;
+    if (take != null) {
+      _dropAppTake(
+        reason: 'device switched to ${targetId ?? "-"}',
+        phase: TakePhase.interrupted,
+        fileId: take.fileId ?? _deviceReportedFileId,
+      );
+    }
+    final memo = _pausedAppTakeMemo;
+    if (memo != null) {
+      _journalTake(
+        token: memo.token,
+        owner: TakeOwner.app,
+        phase: TakePhase.interrupted,
+        fileId: memo.fileId,
+        startedAt: memo.startedAt,
+        preStartIds: memo.preStartIds,
+        fileIdWasPreExisting: memo.fileIdWasPreExisting,
+        identityUnproven: memo.identityUnproven,
+      );
+      if (_takeToken == memo.token) {
+        _rememberRetiredPreStartIds(memo.token, take: memo);
+        _takeToken = null;
+      }
+      _pausedAppTakeMemo = null;
+    }
+    final token = _takeToken;
+    if (token != null) {
+      if (token > 0) {
+        _finishOrphanToken(
+          token,
+          phase: TakePhase.interrupted,
+          fileId: _deviceReportedFileId,
+        );
+      } else {
+        _finishNonAppToken(token);
+      }
+    }
+    _appTakeStarted = false;
+    _resumeHint = null;
+    _resumePendingTake = null;
+    _restoredTake = null;
+    _clearAttemptBackgroundSink();
+  }
+
+  /// Forget delete intents that belong to the recorder being left behind.
+  ///
+  /// The device file is never deleted from the new device and the local copy
+  /// is kept; only the in-memory claim/candidate is dropped.
+  void _dropDeviceDeleteStateForOtherDevice(String? targetId) {
+    if (_offlineDeleteClaims.isEmpty &&
+        _pendingDeviceDeletes.isEmpty &&
+        _deviceDeleteStatuses.isEmpty) {
+      return;
+    }
+    final droppedClaims = _offlineDeleteClaims.length;
+    final droppedCandidates = _pendingDeviceDeletes.length;
+    _offlineDeleteClaims.clear();
+    _pendingDeviceDeletes.clear();
+    // File ids are only unique per recorder, so a decision recorded for the
+    // previous device must never be shown for the next one.
+    _clearDeviceDeleteStatuses();
+    _deviceDeleteRetryTimer?.cancel();
+    _deviceDeleteRetryTimer = null;
+    _deviceDeleteFlushTimer?.cancel();
+    _deviceDeleteFlushTimer = null;
+    _deviceDeleteRetryAttempts = 0;
+    _deviceDeleteDirty = false;
+    stderr.writeln(
+      '[MicMode] drop $droppedClaims claim(s) and $droppedCandidates '
+      'delete candidate(s): switching to device ${targetId ?? "-"}',
+    );
+    unawaited(_persistSettings());
+  }
+
+  void _clearDeviceActionState() {
+    _deviceActionMessage = null;
+    _deviceActionMessageDeviceId = null;
+    deviceActionFailed = false;
+  }
+
+  _PendingDeviceAction _recordPendingDeviceAction(_DeviceActionKind kind) {
+    final action = _PendingDeviceAction(
+      kind: kind,
+      deviceId: _currentDeviceId,
+      epoch: _connectionEpoch,
+      startedAt: _deleteClock.elapsed,
+      allowDrop: kind == _DeviceActionKind.reset,
+    );
+    _pendingDeviceAction = action;
+    return action;
+  }
+
+  /// Consume a reset/sync ACK only when it matches the action in flight.
+  ///
+  /// Both commands answer with an id-only ACK and no device identity, so the
+  /// captured device + link epoch are the whole correlation. Reset additionally
+  /// tolerates the expected reboot drop for a bounded window; sync never does.
+  void _handleDeviceActionAck(_DeviceActionKind kind, bool success) {
+    final pending = _pendingDeviceAction;
+    if (pending == null || pending.kind != kind) return;
+    if (pending.deviceId != _currentDeviceId) return;
+    final elapsed = _deleteClock.elapsed - pending.startedAt;
+    final dropWindowOpen =
+        pending.allowDrop && elapsed <= RecorderController._resetActionDropWindow;
+    final accepted = kind == _DeviceActionKind.reset
+        ? (connected && pending.epoch == _connectionEpoch) || dropWindowOpen
+        : connected && pending.epoch == _connectionEpoch;
+    if (!accepted) return;
+    _pendingDeviceAction = null;
+    _deviceActionMessage = switch (kind) {
+      _DeviceActionKind.reset => success ? '设备已重置' : '重置失败',
+      _DeviceActionKind.syncTime => success ? '时钟已同步' : '时钟同步失败',
+    };
+    _deviceActionMessageDeviceId = pending.deviceId ?? _currentDeviceId;
+    deviceActionFailed = !success;
+    notifyListeners();
+  }
+
+  /// Why a connect request must be refused, or null when it may proceed.
+  ///
+  /// Runs before any state change so a refused request never steals the
+  /// active slot or flips the phase. `blocksRecordingControl` deliberately
+  /// excludes the interruptible auto-transfer.
+  String? _connectBlockedReason(ScannedDevice? target) =>
+      _connectBlockedReasonForId(target?.id);
+
+  String? _connectBlockedReasonForId(String? targetId) {
+    if (isWifiExportSession || isExporting) {
+      return '正在导出录音，暂时无法连接设备';
+    }
+    if (blocksRecordingControl) {
+      return '设备正忙，请稍后再试';
+    }
+    // A live take owns the current link. Switching or tearing it down while
+    // recording would drop the active stream, so reconnect waits for stop.
+    if (recording) {
+      return '录音中不能连接设备，请先结束录音';
+    }
+    // A paused take is still open on the device. Switching to a different
+    // device would abandon it; reconnecting the same device is allowed.
+    if (recordingPaused && targetId != _currentDeviceId) {
+      return '录音已暂停，请继续或结束当前录音';
+    }
+    return null;
+  }
+
+  /// Clears every per-link encryption artifact before a new link or after a
+  /// teardown. A pending handshake settles `false` immediately so its callers
+  /// never wait for the old link's timeout; the ECDH keypair is discarded so
+  /// the next link derives a fresh one.
+  void _resetEncryptSessionForNewLink() {
+    encryptReady = false;
+    final handshake = _encryptCompleter;
+    if (handshake != null && !handshake.isCompleted) {
+      handshake.complete(false);
+    }
+    _encryptCompleter = null;
+    _encryptHandshakeEpoch = null;
+    _encryptInFlight = null;
+    _crypto.resetSession();
+  }
+
+  /// Finalizes the live BLE export before the link is torn down.
+  ///
+  /// Idempotent: concurrent callers share the same in-flight stop, and a
+  /// completed stop simply runs again (a no-op once the stream detached). The
+  /// finalize reason is `stop`, which is not a 1A0A `done`, so it can never
+  /// queue a device delete.
+  Future<void> _stopRealtimeBeforeDisconnect() {
+    final inFlight = _realtimeStopInFlight;
+    if (inFlight != null) return inFlight;
+    late final Future<void> future;
+    future = _realtime
+        .stop()
+        .then<void>((_) {})
+        .catchError((Object error) {
+          debugPrint('[Realtime] stop before disconnect failed: $error');
+        })
+        .whenComplete(() {
+          if (identical(_realtimeStopInFlight, future)) {
+            _realtimeStopInFlight = null;
+          }
+        });
+    _realtimeStopInFlight = future;
+    return future;
+  }
+
+  Future<bool> _establishEncryptSessionOnce({required Duration timeout}) async {
+    if (!_ble.isConnected) return false;
+    if (encryptReady && _crypto.hasSession) return true;
+
+    // The link generation this handshake belongs to. A handshake that settles
+    // after a teardown or a drop must publish nothing.
+    final handshakeEpoch = _connectAttemptEpoch;
+    if (!_handshakeEpochCurrent(handshakeEpoch)) return false;
+
+    final mac =
+        activeDevice?.macAddress ??
+        info?.boxMac ??
+        activeDevice?.id ??
+        'unknown';
+    statusMessage = '正在准备设备…';
+    phase = AppPhase.busy;
+    notifyListeners();
+
+    final completer = _encryptCompleter = Completer<bool>();
+    _encryptHandshakeEpoch = handshakeEpoch;
+    try {
+      final pub = _crypto.ensureKeyPair();
+      // Feishu stores MAC on EncryptMessageDispatch for session storage key.
+      logs = [
+        'ENCRYPT TX pub ${pub.length}B mac=$mac',
+        ...logs,
+      ].take(80).toList();
+      await _writeWire(DeviceCommands.notifyEncryptPublicKey(pub));
+      // The field may be cleared by a teardown while the write is in flight;
+      // the local reference still resolves the handshake instead of throwing.
+      final ok = await completer.future.timeout(timeout);
+      if (!_handshakeSessionAlive(handshakeEpoch)) {
+        // The link/epoch this handshake belonged to is gone. Publish nothing:
+        // the drop path already reset encryptReady/phase and armed a scan.
+        return false;
+      }
+      encryptReady = ok;
+      statusMessage = ok ? '设备已就绪' : '设备准备失败，请重新连接';
+      phase = AppPhase.ready;
+      notifyListeners();
+      return ok;
+    } on TimeoutException {
+      // A teardown, a newer connect attempt or dispose superseded this
+      // handshake while the timeout fired: do not publish an error on a link
+      // the controller no longer owns.
+      if (!_handshakeEpochCurrent(handshakeEpoch)) return false;
+      encryptReady = false;
+      errorMessage = FirmwareCompat.appendClause(
+        '设备准备超时，请重新连接',
+        _firmwareClauseFor(includeUnknown: false),
+      );
+      statusMessage = '设备准备超时，请重新连接';
+      _restoreReadyAfterHandshake(handshakeEpoch);
+      notifyListeners();
+      return false;
+    } catch (e) {
+      // A forced teardown fails the in-flight write synchronously; a newer
+      // connect attempt abandons it the same way. Never surface that stale
+      // failure as an error or notify after the link is gone / disposed.
+      if (!_handshakeEpochCurrent(handshakeEpoch)) return false;
+      logAppError('encrypt session', e);
+      encryptReady = false;
+      errorMessage = FirmwareCompat.appendClause(
+        bleErrorText(e),
+        _firmwareClauseFor(includeUnknown: false),
+      );
+      // The optimistic 「正在准备设备…」 label must not outlive the failure,
+      // but a newer status from a concurrent packet/flow must win.
+      if (statusMessage == '正在准备设备…') statusMessage = null;
+      _restoreReadyAfterHandshake(handshakeEpoch);
+      notifyListeners();
+      return false;
+    } finally {
+      if (identical(_encryptCompleter, completer)) {
+        _encryptCompleter = null;
+        if (_encryptHandshakeEpoch == handshakeEpoch) {
+          _encryptHandshakeEpoch = null;
+        }
+      }
+    }
+  }
+
+  /// Poll device info while connected so mic/case battery stay fresh.
+  /// Live 0x01/0x03 pushes are also handled, but many firmwares only update on query.
+  void _startBatteryPoll() {
+    _batteryPollTimer?.cancel();
+    if (!connected) return;
+    _batteryPollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!connected || !_ble.isConnected) return;
+      if (phase == AppPhase.busy || phase == AppPhase.connecting) return;
+      if (isWifiExportSession || isExporting) return;
+      unawaited(refreshInfo(silent: true));
+    });
+  }
+
+  void _stopBatteryPoll() {
+    _batteryPollTimer?.cancel();
+    _batteryPollTimer = null;
+  }
+
+  /// The self-test's start: the same flow, tagged with its attempt id.
+  ///
+  /// The tag is what lets the controller inject the minted take token for
+  /// *this* press only (a normal start never injects one), so a queued
+  /// self-test that a normal start takes over can never adopt — and stop —
+  /// the take the user just started.
+  Future<bool> _startRecordForSelfTest(int attempt) async {
+    if (_startCancelNotice) clearStartCancelNotice();
+    try {
+      return await _startRecordChecked(attempt);
+    } finally {
+      _cancelledSelfTestAttempts.remove(attempt);
+    }
+  }
+
+  /// The self-test start window closed without a token: remember [attempt] so
+  /// its late continuation cannot send `01`, mint a token, or start ASR.
+  /// Attempt ids are monotonic; a newer retry never clears this marker.
+  void _onSelfTestStartTimeout(int attempt) {
+    _cancelledSelfTestAttempts.add(attempt);
+    if (_startQueued && _startQueuedAttemptId == attempt) {
+      _cancelQueuedSelfTestStart(attempt);
+    }
+  }
+
+  /// Stops the self-test's take — but only while it is still *this* take.
+  ///
+  /// The token guard is the ownership proof: a superseded or queued run never
+  /// stops a take it does not own, and the "当前没有录音" path is never hit.
+  Future<void> _stopSelfTestTake(int _, int takeToken) async {
+    if (_disposed) return;
+    if (_takeToken != takeToken || !(recording || recordingPaused)) return;
+    await stopRecord();
+  }
+
+  /// Drops a queued self-test start that still belongs to [attempt].
+  bool _cancelQueuedSelfTestStart(int attempt) {
+    if (!_startQueued || _startQueuedAttemptId != attempt) return false;
+    // Detach the ownership first: `_clearQueuedStart` must not report this
+    // attempt as abandoned (the runner finishes it as cancelled instead).
+    _startQueuedAttemptId = null;
+    _clearQueuedStart();
+    return true;
+  }
+
+  bool _selfTestAttemptCancelled(int? attempt) =>
+      attempt != null && _cancelledSelfTestAttempts.contains(attempt);
+
+  void _schedulePostBindFileRefresh() {
+    _postBindFileRefreshTimer?.cancel();
+    _postBindFileRefreshTimer = Timer(const Duration(milliseconds: 700), () {
+      if (!connected || !bound || isExporting || needsWifiJoin) return;
+      unawaited(listFiles());
+    });
+  }
+
+  void _observeBatteryPercent(int? percent, String? deviceId) {
+    if (deviceId != _lowBatteryLatchDeviceId) {
+      _lowBatteryLatchDeviceId = deviceId;
+      _lowBatteryLatched = false;
+    }
+    if (percent == null) return;
+    if (percent > RecorderController.lowBatteryPercent) {
+      _lowBatteryLatched = false;
+      return;
+    }
+    if (_lowBatteryLatched) return;
+    _lowBatteryLatched = true;
+    unawaited(SystemNotifications.instance.notify(AppNotificationKind.lowBattery));
+  }
+
+  void _onEncryptResponse(DecodedPacket p) {
+    // Feishu EncryptMessageDispatch: need full frame ≥ 106
+    // device pubkey @9 (65B), shared @74 (32B)
+    final raw = p.raw;
+    logs = [
+      'ENCRYPT RX ok=${p.isSuccess} len=${raw.length}',
+      ...logs,
+    ].take(80).toList();
+    final completer = _encryptCompleter;
+    if (completer == null || completer.isCompleted) return;
+    // A reply from a dead/previous link must not complete a newer handshake or
+    // recreate session state after teardown.
+    if (_encryptHandshakeEpoch != _connectAttemptEpoch ||
+        !connected ||
+        !_ble.isConnected) {
+      return;
+    }
+    if (raw.length < 106) {
+      completer.complete(false);
+      return;
+    }
+    final devPub = Uint8List.fromList(raw.sublist(9, 74));
+    final devShared = Uint8List.fromList(raw.sublist(74, 106));
+    final ok = _crypto.completeHandshake(
+      devicePublicKey: devPub,
+      deviceSharedKey: devShared,
+    );
+    if (!identical(_encryptCompleter, completer) ||
+        completer.isCompleted ||
+        _encryptHandshakeEpoch != _connectAttemptEpoch) {
+      return;
+    }
+    encryptReady = ok;
+    completer.complete(ok);
+  }
+}

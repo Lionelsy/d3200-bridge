@@ -79,8 +79,8 @@ REAL_PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}"
   cd "$APP"
   HOME="$D13_HOME" PUB_CACHE="$REAL_PUB_CACHE" \
     flutter test \
-      test/bridge_service_profile_path_test.dart \
-      test/startup_timeline_wiring_test.dart
+      test/platform/bridge_service_profile_path_test.dart \
+      test/platform/startup_timeline_wiring_test.dart
 )
 if [[ -e "$D13_HOME/Library/Application Support/AnkerRecorder/audio_profile.json" ]]; then
   echo "P3 gate failed: profile write reached the throwaway HOME" >&2
@@ -108,7 +108,7 @@ stage "standalone bridge compile"
 (
   cd "$BRIDGE"
   swiftc -swift-version 5 -o "$WORK/pcm2blackhole" \
-    main.swift AudioProcessor.swift DriftResampler.swift \
+    main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
     -framework AVFoundation -framework CoreAudio
   # The checker below asserts `codesign --verify --strict` on this helper. The
   # linker ad-hoc signs arm64 output, but an x86_64 build made on an Intel Mac
