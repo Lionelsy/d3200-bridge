@@ -455,7 +455,7 @@ if [ -n "$SHA" ] && OUT_TEXT="$(bash "$FIX/packaging/ci/release-assets.sh" stage
     && grep -qF '未公证' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF 'SHA256SUMS.txt' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF 'GPL-3.0-only' "$OUT_DIR/RELEASE-NOTES.md" \
-    && grep -qF 'FlutterBluePlus' "$OUT_DIR/RELEASE-NOTES.md" \
+    && grep -qF '全部软件依赖均采用 OSI 认可的开源许可' "$OUT_DIR/RELEASE-NOTES.md" \
     && ! grep -qF '{{' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -Fxq 'D3200Bridge-1.2.3/soundcore-manager/pubspec.yaml' \
       < <(tar -tzf "$OUT_DIR/D3200Bridge-1.2.3-source.tar.gz") \

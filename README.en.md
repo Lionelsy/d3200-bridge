@@ -6,7 +6,7 @@ Turns the Feishu edition of the Anker AI voice recorder (D3200 / soundcore Work)
 
 [![Release v1.2.1](https://img.shields.io/badge/release-v1.2.1-1A6E76)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.2.1) [![macOS 12+ universal](https://img.shields.io/badge/macOS-12%2B%20universal-1A6E76)](INSTALL.en.md) [![pkg unsigned | ad-hoc app/driver](https://img.shields.io/badge/pkg-unsigned%20%7C%20ad--hoc%20app%2Fdriver-C43C3F)](INSTALL.en.md) [![License: MIT + GPL-3.0-only · see notices](https://img.shields.io/badge/license-MIT%20%2B%20GPL--3.0--only%20%c2%B7%20see%20notices-555555)](README.en.md#license-and-third-party-notices)
 
-> **Notice:** This is a **third-party, unofficial** project (not affiliated with Anker Innovations, soundcore, or ByteDance / Feishu). The current release **`v1.2.1`** (`1.2.1+13`) provides unsigned macOS universal installers built by GitHub Actions (app and driver are ad-hoc signed; pkg is unsigned and not notarized; the initial `1.1.5` release was source-only). The BLE client depends on `flutter_blue_plus` 2.3.10 under the **non-commercial** FlutterBluePlus License 1.5 (free for personal, non-profit, and accredited educational use; for-profit use requires a commercial license and relicensing is prohibited) — see [FlutterBluePlus license (non-commercial)](#flutterblueplus-license-non-commercial).
+> **Notice:** This is a **third-party, unofficial** project (not affiliated with Anker Innovations, soundcore, or ByteDance / Feishu). The current published release **`v1.2.1`** (`1.2.1+13`) provides unsigned macOS universal installers built by GitHub Actions (app and driver are ad-hoc signed; pkg is unsigned and not notarized; the initial `1.1.5` release was source-only); that historical build follows the license notices published with it (see the corresponding Release and `CHANGELOG.md`). The current **source tree** (after `v1.2.1`, with the next version not yet released) has every software dependency in its dependency tree under an OSI-approved open-source license; the tree contains no component under a custom, non-commercial or source-available license. BLE is implemented by the app's native Swift layer directly using the system CoreBluetooth framework, with no third-party BLE component.
 
 ## Quick start
 
@@ -159,19 +159,6 @@ This is a third-party, unofficial project, not affiliated with, sponsored by, au
 
 The device protocol comes from community reverse engineering and the upstream open-source project, and a firmware update may break the protocol. Names such as "soundcore Work" and "Anker" are used only to describe compatible hardware and software, and the rights remain with their respective owners. This repository contains no vendor firmware, vendor private keys, or code from the official app.
 
-## FlutterBluePlus license (non-commercial)
-
-The BLE client in this project depends on **`flutter_blue_plus` 2.3.10**, which uses the **FlutterBluePlus License 1.5** (a non-OSI custom license, not an open-source license):
-
-- Free for personal, non-profit, and accredited educational institutions.
-- Any for-profit use (including personal commercial use) requires a commercial license from the rights holder, and **relicensing is prohibited**.
-- The license allows personal and non-profit organizations to distribute source code or binaries under its conditions, but it is not an OSI / MIT / BSD-style open-source license and must not be used as an MIT / BSD license.
-- **This project is maintained as a non-commercial project and does not provide commercial licensing.** If you want to use, distribute, or republish this project in a for-profit setting, obtain a commercial license from the rights holder first.
-- The MIT license for this project's own code and documentation does not change the license terms of `flutter_blue_plus` 2.3.10 above; distributing source or binaries must also comply with FlutterBluePlus License 1.5.
-- Before evaluating commercial use, read the full license text in [LICENSES/](LICENSES/) and consult a professional; this project does not provide legal advice or commercial licensing.
-
-Full terms and the third-party component list are in [THIRD-PARTY.md](THIRD-PARTY.md) (Chinese) and [LICENSES/](LICENSES/).
-
 ## License and third-party notices
 
 - **Original code and documentation are MIT:** `bridge/`, `packaging/`, `examples/`, repository documentation, and the local modifications and additions in `soundcore-manager/` are **Copyright (c) 2026 Lionelsy**; the root [LICENSE](LICENSE) is the MIT text plus a scope statement, and attribution and exclusions are in [NOTICE](NOTICE) (Chinese).
@@ -181,7 +168,7 @@ Full terms and the third-party component list are in [THIRD-PARTY.md](THIRD-PART
 - **`blackhole-src/README.md` is licensed MIT:** it is this project's rewritten driver guide, not the upstream README, and is explicitly not part of the "upstream documentation and brand assets not relicensed" group; the upstream copyright and trademark notices it repeats remain with Existential Audio Inc.
 - **Images and brand assets are outside the MIT or GPL-3.0-only grant:** rights to the App icon, in-app product images, driver icon `D3200Mic.icns`, BlackHole brand assets, and Apple system screenshots remain with their respective owners; all 26 existing third-party/brand image files in the repository are retained (see [NOTICE](NOTICE) (Chinese)); `docs/images/workbench-placeholder.svg` is an original schematic by this project, licensed under MIT, is not one of those 26 files, and does not change that statement.
 - **When distributing the driver binary:** you must provide the GPLv3 §6 Corresponding Source or a written offer with the driver binary; the same Release ships the frozen-tag source archive `D3200Bridge-<version>-source.tar.gz`, `LICENSE`, `NOTICE`, `THIRD-PARTY.md`, and `LICENSES.tar.gz`; see [THIRD-PARTY.md](THIRD-PARTY.md) (Chinese) and [docs/RELEASING.md](docs/RELEASING.md) (Chinese).
-- **Non-commercial dependency `flutter_blue_plus` 2.3.10:** subject to the non-OSI FlutterBluePlus License 1.5 (commercial license required for for-profit use; relicensing prohibited); see [FlutterBluePlus license (non-commercial)](#flutterblueplus-license-non-commercial) above.
+- **Every software dependency is under an OSI-approved open-source license (100% OSI):** Every software dependency in the current dependency tree is under an OSI-approved open-source license; the tree contains no component under a custom, non-commercial or source-available license. This statement covers the software dependency tree only (`soundcore-manager/pubspec.lock`, `LICENSES/pub-dependencies.tsv`, and native components); BLE is implemented by the app's native Swift layer directly using the system CoreBluetooth framework, with no third-party BLE component; Material Icons (CC BY 4.0 font asset), images and brand assets, and the upstream documentation and assets retained under `blackhole-src/` are outside its scope.
 - **Other third-party components:** complete lists, versions, and license texts for libopus (BSD-3-Clause), Flutter / Dart (BSD-3-Clause), Material Icons (Google, CC BY 4.0; attribution in [NOTICE](NOTICE) (Chinese)), pointycastle / scrypt, and other components are in [THIRD-PARTY.md](THIRD-PARTY.md) (Chinese) and [LICENSES/](LICENSES/).
 - **Historical driver bundles:** the public tree does not include old driver bundles; install and uninstall scripts identify and clean up historical drivers only by bundle filename and bundle ID, never by display name — see "Upgrade and migration" in [INSTALL.en.md](INSTALL.en.md).
 

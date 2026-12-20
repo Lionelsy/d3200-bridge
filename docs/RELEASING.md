@@ -71,7 +71,7 @@ shasum -a 256 -c SHA256SUMS.txt
   的 `driver_source=dist/r4/D3200Mic.driver`、`app_aot_marker=helper args parent-pid` 与
   `app_name=D3200 Bridge.app` 行；
 - `RELEASE-NOTES.md` 含“未签名”“未公证”、`SHA256SUMS.txt`、`SOURCE-SHA.txt`、
-  `GPL-3.0-only`、`FlutterBluePlus`、源码归档名、release tag、source SHA 与
+  `GPL-3.0-only`、`全部软件依赖均采用 OSI 认可的开源许可`、源码归档名、release tag、source SHA 与
   `VERSION+BUILD_NUMBER` 等必备披露，且没有未替换占位符；GPLv3 §6 对应源码说明由
   `release-notes-template.md` 模板渲染保留（校验器只检查上述必备披露字符串）；
 - 目录中没有任何多余文件、缺失文件、目录或符号链接。
@@ -175,16 +175,14 @@ secret。
 - [ ] 正文包含许可边界：自有代码 MIT、上游 `soundcore-manager/` MIT、`blackhole-src/`
       可构建驱动代码与构建文件 GPL-3.0-only（上游文档与品牌素材不由本项目重新许可，
       `blackhole-src/README.md` 为本项目重写、按 MIT）、图片与品牌素材不在本项目 MIT 或
-      GPL-3.0-only 授予范围内、`flutter_blue_plus` 2.3.10 的 FlutterBluePlus License 1.5
-      （非 OSI；个人、非营利与经认证教育机构免费；任何营利使用含个人商业使用需商业许可且
-      禁止再许可 relicensing is prohibited；本项目按非商业项目维护、不提供商业授权）。
+      GPL-3.0-only 授予范围内；当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件。
 - [ ] 正文指向同一 Release 的固定 tag 源码归档与 `LICENSE` / `NOTICE` /
       `THIRD-PARTY.md` / `LICENSES.tar.gz`，并保留 GPLv3 §6 对应源码说明。
 - [ ] 正文没有把离线门禁说成真机验证；固件 03.56+ 绑定密钥认证未实现与高于 04.92 基线
       未验证的限制仍在。
 - [ ] 仓库 `README.md` / `README.en.md` 的版本号、Release tag 与静态徽章链接，以及
       `INSTALL.md` / `INSTALL.en.md` 的版本号与 Release tag 已随本次版本更新（徽章不暗示
-      FlutterBluePlus 或图片已纳入 MIT/GPL）。
+      任何第三方组件或图片已纳入 MIT/GPL）。
 - [ ] **真机验收已完成适用的检查**（BLE 配对/连接、设备按键录音、自动删除、驱动安装/
       重载、CoreAudio 实际输出、Wi-Fi 导出/热点、30 分钟 soak 等；见
       [DEPLOYMENT.md](../DEPLOYMENT.md) 与

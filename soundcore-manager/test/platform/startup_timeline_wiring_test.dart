@@ -148,7 +148,9 @@ void main() {
           'WidgetsFlutterBinding.ensureInitialized();',
         );
         final constructor = main.indexOf('final startup = StartupTimeline(');
-        final bleSetup = main.indexOf('FlutterBluePlus.setOptions');
+        final bleSetup = main.indexOf(
+          'final controller = RecorderController();',
+        );
         expect(ensure, greaterThanOrEqualTo(0));
         expect(constructor, greaterThan(ensure));
         expect(bleSetup, greaterThan(constructor));

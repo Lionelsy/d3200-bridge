@@ -198,7 +198,7 @@ void main() {
       <int>[1, 1],
       reason: 'a link to id-a does not satisfy a request for id-b',
     );
-    expect(service.device?.remoteId.str, 'id-b');
+    expect(service.device?.remoteId, 'id-b');
     expect(service.isConnecting, isFalse);
     expect(events, isNot(contains(true)));
   });

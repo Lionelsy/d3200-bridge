@@ -206,7 +206,7 @@ sudo pkgutil --forget io.github.lionelsy.d3200mic.driver
 - **[blackhole-src/README.md](blackhole-src/README.md)（MIT）**：这是本项目重写的驱动说明，不是上游 README，作为仓库文档按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。
 - **图片与品牌素材不在许可授予范围内**：App 图标、App 内产品图、驱动图标、BlackHole 与 Apple 图片不在本项目的 MIT 或 GPL-3.0-only 授予范围内，权利归各自权利人；原有 26 个图片文件全部保留（详见 [NOTICE](NOTICE) 与 [THIRD-PARTY.md](THIRD-PARTY.md)）。
 - **驱动二进制的对应源码（GPLv3 §6）**：分发驱动二进制（`D3200Mic-Driver.pkg` 或 `D3200Bridge-Installer.pkg` 内的驱动）时，必须随包提供对应源码或 GPLv3 §6 允许的书面 offer。本仓库 Release 在同一 Release 随附固定 tag 的源码归档 `D3200Bridge-<version>-source.tar.gz`（`v1.2.1` 为 `D3200Bridge-1.2.1-source.tar.gz`）、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`。
-- **FlutterBluePlus 2.3.10（非商业许可）**：`flutter_blue_plus` 2.3.10 使用非 OSI 的 **FlutterBluePlus License 1.5**：个人、非营利与经认证教育机构免费；任何营利使用（含个人商业使用）需商业许可，且**禁止再许可（relicensing is prohibited）**；本项目按非商业项目维护，不提供商业授权；个人与非营利可按许可条件分发源码或二进制。它不是开源许可，不能当作 MIT / BSD 使用。
+- **全部软件依赖均采用 OSI 认可的开源许可**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。
 - 其余依赖的完整声明见 [THIRD-PARTY.md](THIRD-PARTY.md) 与 [LICENSES/](LICENSES/)。以上为事实与许可范围说明，不构成法律意见。
 
 ---

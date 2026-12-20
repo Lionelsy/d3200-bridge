@@ -32,19 +32,15 @@ D3200 Bridge 是 macOS App，把飞书版安克录音豆（蓝牙设备名 `soun
   `io.github.lionelsy.d3200mic.driver`，可执行文件 `D3200Mic`，图标
   `D3200Mic.icns`；驱动 bundle 内含 GPL 全文 `LICENSE` 与本修改声明 `NOTICE`。
   GPL 对应源码的获取方式见 `THIRD-PARTY.md` 第 4 节与 `packaging/install-notes.txt`。
-- **FlutterBluePlus 2.3.10**（Copyright (c) 2026 Chip Weinberger）及其非 Windows
-  federated packages（`flutter_blue_plus_darwin`、`_linux`、`_web`、
-  `_platform_interface` 等）：FlutterBluePlus License 1.5（自定义许可，非 OSI 认证）。
-  个人、研究、非营利与经认证的教育机构（accredited educational institutions）用途
-  免费；任何营利使用（包括个人的商业使用）需要商业许可；禁止 relicense。该许可允许
-  个人与非营利组织在满足其条件时分发源码或二进制；营利分发前必须取得商业许可。它不
-  改变本仓库的许可证，详见 `THIRD-PARTY.md`。Windows 专用的
-  `flutter_blue_plus_winrt` 0.0.20 按 MIT 授权，只出现在依赖树中，不随 macOS 版分发。
 - **其他第三方组件**：flutter_opus（MIT）、libopus 1.4（BSD-3-Clause）、Flutter / Dart
   SDK（BSD-3-Clause）、pointycastle（包级 MIT 全文见
   `LICENSES/pointycastle-4.0.0-LICENSE.txt`；scrypt 子组件为 Apache-2.0，Copyright
   Will Glozer）、Material Icons（Google，CC BY 4.0）等。完整清单、版本、来源与许可
   全文见 `THIRD-PARTY.md` 与 `LICENSES/`。
+  当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
+  该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
+  与原生组件）；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/`
+  中保留的上游文档与素材不在该句范围内。
 
 ### Material Icons 署名（CC BY 4.0）
 
@@ -90,8 +86,11 @@ D3200 Bridge 是 macOS App，把飞书版安克录音豆（蓝牙设备名 `soun
   等文档与品牌素材不由本项目重新许可，权利按 `blackhole-src/LICENSE`
   的保留声明处理。`blackhole-src/README.md` 是本项目重写的驱动说明，按 MIT 授权。
 - **第三方组件**：flutter_opus、libopus、Flutter / Dart SDK、pointycastle、scrypt、
-  Material Icons、FlutterBluePlus 等按 `THIRD-PARTY.md` 与 `LICENSES/` 中各自的许可
-  授权；FlutterBluePlus 为非商业自定义许可，详见上文。
+  Material Icons 等按 `THIRD-PARTY.md` 与 `LICENSES/` 中各自的许可授权。
+  当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
+  该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
+  与原生组件）；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/`
+  中保留的上游文档与素材不在该句范围内。
 - **图片与品牌素材**：Anker / soundcore 产品图、App 图标、驱动图标、BlackHole 素材与
   Apple 截图不在根许可的授权范围内，权利归各自权利人，见上一节。
 - **历史遗留驱动**：公开树不包含旧驱动 bundle，只保留 `packaging/driver/DEPRECATED.md`

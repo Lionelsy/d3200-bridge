@@ -42,6 +42,13 @@
 		A1B2C3D4E5F60718293A4C06 /* AudioInputGuardBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C05 /* AudioInputGuardBoundaryTests.swift */; };
 		A1B2C3D4E5F60718293A4C08 /* NotificationServiceBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C07 /* NotificationServiceBoundaryTests.swift */; };
 		A1B2C3D4E5F60718293A4C0A /* LoginItemErrorDomainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C09 /* LoginItemErrorDomainTests.swift */; };
+		A1B2C3D4E5F60718293A4D04 /* BleChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D03 /* BleChannel.swift */; };
+		A1B2C3D4E5F60718293A4D06 /* BleCentralService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D05 /* BleCentralService.swift */; };
+		A1B2C3D4E5F60718293A4D08 /* BleCentralTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D07 /* BleCentralTypes.swift */; };
+		A1B2C3D4E5F60718293A4D0A /* CoreBluetoothRadio.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D09 /* CoreBluetoothRadio.swift */; };
+		A1B2C3D4E5F60718293A4D0C /* BleCentralServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D0B /* BleCentralServiceTests.swift */; };
+		A1B2C3D4E5F60718293A4D0E /* BleChannelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D0D /* BleChannelTests.swift */; };
+		A1B2C3D4E5F60718293A4D10 /* BleCentralTypesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D0F /* BleCentralTypesTests.swift */; };
 		331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C80D7294CF71000263BE5 /* RunnerTests.swift */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
 		33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC10F02044A3C60003C045 /* AppDelegate.swift */; };
@@ -105,6 +112,13 @@
 		A1B2C3D4E5F60718293A4C05 /* AudioInputGuardBoundaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioInputGuardBoundaryTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4C07 /* NotificationServiceBoundaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationServiceBoundaryTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4C09 /* LoginItemErrorDomainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItemErrorDomainTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4D03 /* BleChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BleChannel.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4D05 /* BleCentralService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BleCentralService.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4D07 /* BleCentralTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BleCentralTypes.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4D09 /* CoreBluetoothRadio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreBluetoothRadio.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4D0B /* BleCentralServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BleCentralServiceTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4D0D /* BleChannelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BleChannelTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4D0F /* BleCentralTypesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BleCentralTypesTests.swift; sourceTree = "<group>"; };
 		14EDA83A68245334B41C32F5 /* Pods-Runner.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.debug.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"; sourceTree = "<group>"; };
 		16091BBF37E1A6DA0D8FAB49 /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		331C80D5294CF71000263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -187,6 +201,17 @@
 			path = Wifi;
 			sourceTree = "<group>";
 		};
+		A1B2C3D4E5F60718293A4D01 /* Ble */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D4E5F60718293A4D03 /* BleChannel.swift */,
+				A1B2C3D4E5F60718293A4D05 /* BleCentralService.swift */,
+				A1B2C3D4E5F60718293A4D07 /* BleCentralTypes.swift */,
+				A1B2C3D4E5F60718293A4D09 /* CoreBluetoothRadio.swift */,
+			);
+			path = Ble;
+			sourceTree = "<group>";
+		};
 		331C80D6294CF71000263BE5 /* RunnerTests */ = {
 			isa = PBXGroup;
 			children = (
@@ -206,6 +231,9 @@
 				A1B2C3D4E5F60718293A4C05 /* AudioInputGuardBoundaryTests.swift */,
 				A1B2C3D4E5F60718293A4C07 /* NotificationServiceBoundaryTests.swift */,
 				A1B2C3D4E5F60718293A4C09 /* LoginItemErrorDomainTests.swift */,
+				A1B2C3D4E5F60718293A4D0B /* BleCentralServiceTests.swift */,
+				A1B2C3D4E5F60718293A4D0D /* BleChannelTests.swift */,
+				A1B2C3D4E5F60718293A4D0F /* BleCentralTypesTests.swift */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -276,6 +304,7 @@
 				A1B2C3D4E5F60718293A4B12 /* AudioInput */,
 				A1B2C3D4E5F60718293A4B1B /* Notifications */,
 				A1B2C3D4E5F60718293A4B1C /* Wifi */,
+				A1B2C3D4E5F60718293A4D01 /* Ble */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -548,6 +577,9 @@
 				A1B2C3D4E5F60718293A4C06 /* AudioInputGuardBoundaryTests.swift in Sources */,
 				A1B2C3D4E5F60718293A4C08 /* NotificationServiceBoundaryTests.swift in Sources */,
 				A1B2C3D4E5F60718293A4C0A /* LoginItemErrorDomainTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4D0C /* BleCentralServiceTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4D0E /* BleChannelTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4D10 /* BleCentralTypesTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -559,6 +591,10 @@
 				A1B2C3D4E5F60718293A4B15 /* AudioInputMonitor.swift in Sources */,
 				A1B2C3D4E5F60718293A4B18 /* NotificationService.swift in Sources */,
 				A1B2C3D4E5F60718293A4B1A /* WifiNetworkChannel.swift in Sources */,
+				A1B2C3D4E5F60718293A4D04 /* BleChannel.swift in Sources */,
+				A1B2C3D4E5F60718293A4D06 /* BleCentralService.swift in Sources */,
+				A1B2C3D4E5F60718293A4D08 /* BleCentralTypes.swift in Sources */,
+				A1B2C3D4E5F60718293A4D0A /* CoreBluetoothRadio.swift in Sources */,
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				A1B2C3D4E5F60718293A4B0B /* WindowPreferences.swift in Sources */,

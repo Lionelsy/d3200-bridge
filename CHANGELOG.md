@@ -19,6 +19,24 @@
 - 本文件只记录代码与构建层面的变化。涉及 BLE 配对/电量、设备按键录音、自动删除、驱动重载
   等硬件行为的变化，在真机验收前不会写成“已验证”。
 
+## [Unreleased]
+
+### Changed
+
+- BLE 改由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth
+  （`soundcore-manager/macos/Runner/Ble/`），不引入第三方 BLE 组件；Dart 侧通过
+  `BleTransport` 端口访问原生层。当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，
+  不含自定义许可、非商业许可或来源许可限制的组件。
+- 移除 `flutter_blue_plus` 2.3.10 及其连带包（含 `flutter_blue_plus` 自身共 11 个包，
+  `pubspec.lock` 由 113 个包减至 102 个；含其传递依赖包与 `bluez`、`dbus`、`xml`、
+  `petitparser` 等连带依赖）。
+
+### Removed
+
+- 自本版本起移除 `flutter_blue_plus`；1.2.1 及更早版本的二进制仍包含它，其许可条件不因
+  本版本移除而改变。同时删除 `LICENSES/` 中对应的专用许可文件；下方历史条目保留当时的
+  记录。
+
 ## [1.2.1+13] — 2026-12-18
 
 已发布为 `v1.2.1`（未签名二进制 Release，由 GitHub Actions 从冻结 tag/SHA 构建，上传

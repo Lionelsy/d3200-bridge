@@ -4,6 +4,13 @@
 # Builds a minimal public-tree fixture (no .git, like a source tarball) and
 # checks:
 #   - the baseline fixture passes;
+#   - stale FlutterBluePlus wording injected into the fixture NOTICE fails
+#     and reports "NOTICE no longer lists FlutterBluePlus";
+#   - the public docs and dependency manifests copied into the fixture are
+#     really scanned: injecting FlutterBluePlus / flutter_blue_plus into every
+#     3b public doc or 3c manifest must fail with the matching
+#     "<path> has no stale ... reference" / "<path> has no ... dependency"
+#     lines (a path typo or a removed scan loop cannot pass vacuously);
 #   - an extra file under LICENSES/ not listed in SHA256SUMS fails;
 #   - a SHA256SUMS missing entry or a hash mismatch fails;
 #   - driver-scripts without the executable bit (tarball loses -x) fail,
@@ -33,8 +40,9 @@ bad() { printf 'BAD   %s\n' "$*"; FAIL=1; }
 make_tree() { # <dir>
   local t="$1"
   rm -rf "$t"
-  mkdir -p "$t/packaging/driver-scripts" "$t/packaging/driver" "$t/LICENSES" \
-    "$t/soundcore-manager" "$t/blackhole-src/BlackHole"
+  mkdir -p "$t/packaging/driver-scripts" "$t/packaging/driver" "$t/packaging/ci" \
+    "$t/LICENSES" "$t/soundcore-manager/macos/Flutter" "$t/blackhole-src/BlackHole" \
+    "$t/docs/contributing" "$t/.github"
   cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD-PARTY.md" "$t/"
   cp -R "$ROOT/LICENSES/." "$t/LICENSES/"
   cp "$ROOT/soundcore-manager/LICENSE" "$ROOT/soundcore-manager/LICENSE.local" "$t/soundcore-manager/"
@@ -46,7 +54,43 @@ make_tree() { # <dir>
   cp "$ROOT/packaging/driver-scripts/preinstall" "$ROOT/packaging/driver-scripts/postinstall" \
      "$t/packaging/driver-scripts/"
   chmod 755 "$t/packaging/driver-scripts/preinstall" "$t/packaging/driver-scripts/postinstall"
+  # Public docs scanned by section 3b and manifests scanned by section 3c.
+  # lacks() passes vacuously for missing files, so the fixture must include
+  # real copies for these loops to be exercised at all.
+  local doc
+  for doc in "${PUBLIC_DOCS_3B[@]}"; do
+    case "$doc" in
+      LICENSE|NOTICE|THIRD-PARTY.md) continue ;;
+    esac
+    cp "$ROOT/$doc" "$t/$doc"
+  done
+  cp "$ROOT/soundcore-manager/pubspec.yaml" "$ROOT/soundcore-manager/pubspec.lock" \
+     "$t/soundcore-manager/"
+  cp "$ROOT/soundcore-manager/macos/Flutter/GeneratedPluginRegistrant.swift" \
+     "$t/soundcore-manager/macos/Flutter/"
 }
+
+PUBLIC_DOCS_3B=(
+  LICENSE NOTICE THIRD-PARTY.md
+  CONTRIBUTING.md
+  README.md README.en.md
+  INSTALL.md INSTALL.en.md
+  DEPLOYMENT.md SECURITY.md
+  docs/README.md docs/RELEASING.md
+  docs/architecture.md docs/architecture.en.md
+  docs/install-from-source.md docs/install-from-source.en.md
+  docs/contributing/verification.md
+  soundcore-manager/README.md
+  packaging/README.md packaging/install-notes.txt
+  packaging/ci/release-notes-template.md
+  .github/pull_request_template.md
+)
+
+MANIFESTS_3C=(
+  soundcore-manager/pubspec.yaml
+  soundcore-manager/pubspec.lock
+  soundcore-manager/macos/Flutter/GeneratedPluginRegistrant.swift
+)
 
 run_verify() { # <tree> <outfile> [PATH override via env already set]
   local t="$1" out="$2"
@@ -77,11 +121,72 @@ expect_fail() { # <desc> <tree> <needle>
   fi
 }
 
+expect_fail_mentions() { # <desc> <tree> <needle>...
+  local desc="$1" t="$2" out="$WORK/fail.out" needle missing=0
+  shift 2
+  CASES=$((CASES + 1))
+  if run_verify "$t" "$out"; then
+    bad "$desc (expected FAIL, got PASS)"
+    return
+  fi
+  for needle in "$@"; do
+    if ! grep -qF -- "$needle" "$out"; then
+      missing=1
+      printf '      missing failure line: %s\n' "$needle" >&2
+    fi
+  done
+  if [ "$missing" -eq 0 ]; then
+    ok "$desc"
+  else
+    bad "$desc (missing expected failure lines)"
+    grep -E '^FAIL' "$out" | head -5 | sed 's/^/      /'
+  fi
+}
+
 T="$WORK/tree"
 
 # 1. baseline tarball-style tree (no .git) passes.
 make_tree "$T"
 expect_pass "baseline fixture without .git passes" "$T"
+
+# 1b. stale FlutterBluePlus wording in NOTICE fails.
+make_tree "$T"
+printf '\nFlutterBluePlus\n' >> "$T/NOTICE"
+expect_fail "NOTICE listing FlutterBluePlus is rejected" "$T" "NOTICE no longer lists FlutterBluePlus"
+
+# 1c. every public doc in the 3b list is really scanned for stale wording.
+make_tree "$T"
+needles=()
+for doc in "${PUBLIC_DOCS_3B[@]}"; do
+  printf '\nFlutterBluePlus\n' >> "$T/$doc"
+  needles+=("$doc has no stale FlutterBluePlus reference")
+done
+expect_fail_mentions "every 3b public doc rejects FlutterBluePlus" "$T" "${needles[@]}"
+
+make_tree "$T"
+needles=()
+for doc in "${PUBLIC_DOCS_3B[@]}"; do
+  printf '\nflutter_blue_plus\n' >> "$T/$doc"
+  needles+=("$doc has no stale flutter_blue_plus reference")
+done
+expect_fail_mentions "every 3b public doc rejects flutter_blue_plus" "$T" "${needles[@]}"
+
+# 1d. every dependency manifest in the 3c list is really scanned.
+make_tree "$T"
+needles=()
+for doc in "${MANIFESTS_3C[@]}"; do
+  printf '\nflutter_blue_plus\n' >> "$T/$doc"
+  needles+=("$doc has no flutter_blue_plus dependency")
+done
+expect_fail_mentions "every 3c manifest rejects flutter_blue_plus" "$T" "${needles[@]}"
+
+make_tree "$T"
+needles=()
+for doc in "${MANIFESTS_3C[@]}"; do
+  printf '\nFlutterBluePlus\n' >> "$T/$doc"
+  needles+=("$doc has no FlutterBluePlus dependency")
+done
+expect_fail_mentions "every 3c manifest rejects FlutterBluePlus" "$T" "${needles[@]}"
 
 # 2. unlisted extra file under LICENSES/ fails.
 make_tree "$T"

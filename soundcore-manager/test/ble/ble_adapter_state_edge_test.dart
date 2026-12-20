@@ -9,19 +9,19 @@
 // remote ids case-insensitively, query system devices with the D3200 service
 // filter, and treat lookup failures as "not connected".
 //
-// The platform is faked once at the `FlutterBluePlusPlatform` seam so the real
-// `FlutterBluePlus.adapterState` / `connectedDevices` / `systemDevices`
-// behavior drives the tests. No platform channel, radio or device is touched.
+// The platform is faked at the BleTransport seam: FakeBleTransport drives the
+// real adapter/connection/system-device paths. No platform channel, radio or
+// device is touched.
 
-import 'dart:async';
 import 'dart:io';
 
 import 'package:anker_recorder/ble/ble_service.dart';
+import 'package:anker_recorder/ble/ble_types.dart';
 import 'package:anker_recorder/ble/uuids.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
-// ignore: depend_on_referenced_packages
-import 'package:flutter_blue_plus_platform_interface/flutter_blue_plus_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../support/fake_ble_transport.dart';
+import '../support/timer_probe.dart';
 
 /// Polls [predicate] until it holds; fails the test instead of hanging.
 Future<void> _until(
@@ -38,140 +38,26 @@ Future<void> _until(
   }
 }
 
-final class _FakeAdapterPlatform extends FlutterBluePlusPlatform {
-  final StreamController<BmBluetoothAdapterState> adapterStates =
-      StreamController<BmBluetoothAdapterState>.broadcast();
-  final StreamController<BmConnectionStateResponse> connectionStates =
-      StreamController<BmConnectionStateResponse>.broadcast();
-
-  BmAdapterStateEnum currentState = BmAdapterStateEnum.on;
-  bool supported = true;
-  int isSupportedCalls = 0;
-
-  List<BmBluetoothDevice> systemDevices = const <BmBluetoothDevice>[];
-  Object? systemDevicesError;
-  int systemDevicesCalls = 0;
-  List<Guid>? lastSystemWithServices;
-
-  final Set<String> _connectedIds = <String>{};
-
-  void resetForTest() {
-    supported = true;
-    isSupportedCalls = 0;
-    systemDevices = const <BmBluetoothDevice>[];
-    systemDevicesError = null;
-    systemDevicesCalls = 0;
-    lastSystemWithServices = null;
-  }
-
-  void emitAdapterState(BmAdapterStateEnum state) {
-    currentState = state;
-    adapterStates.add(BmBluetoothAdapterState(adapterState: state));
-  }
-
-  void emitConnected(String id) {
-    _connectedIds.add(id);
-    connectionStates.add(
-      BmConnectionStateResponse(
-        remoteId: DeviceIdentifier(id),
-        connectionState: BmConnectionStateEnum.connected,
-        disconnectReasonCode: 0,
-        disconnectReasonString: null,
-      ),
-    );
-  }
-
-  Future<void> disconnectTracked() async {
-    final ids = _connectedIds.toList();
-    _connectedIds.clear();
-    for (final id in ids) {
-      connectionStates.add(
-        BmConnectionStateResponse(
-          remoteId: DeviceIdentifier(id),
-          connectionState: BmConnectionStateEnum.disconnected,
-          disconnectReasonCode: 0,
-          disconnectReasonString: 'test cleanup',
-        ),
-      );
-    }
-    if (ids.isNotEmpty) {
-      await _until(
-        () => FlutterBluePlus.connectedDevices.every(
-          (device) => !ids.contains(device.remoteId.str),
-        ),
-        reason: 'tracked test connections cleared',
-      );
-    }
-  }
-
-  @override
-  Stream<BmBluetoothAdapterState> get onAdapterStateChanged =>
-      adapterStates.stream;
-
-  @override
-  Stream<BmConnectionStateResponse> get onConnectionStateChanged =>
-      connectionStates.stream;
-
-  @override
-  Future<BmBluetoothAdapterState> getAdapterState(
-    BmBluetoothAdapterStateRequest request,
-  ) async {
-    return BmBluetoothAdapterState(adapterState: currentState);
-  }
-
-  @override
-  Future<bool> isSupported(BmIsSupportedRequest request) async {
-    isSupportedCalls++;
-    return supported;
-  }
-
-  @override
-  Future<BmDevicesList> getSystemDevices(
-    BmSystemDevicesRequest request,
-  ) async {
-    systemDevicesCalls++;
-    lastSystemWithServices = request.withServices;
-    final error = systemDevicesError;
-    if (error != null) throw error;
-    return BmDevicesList(devices: systemDevices);
-  }
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  late _FakeAdapterPlatform fake;
+  late FakeBleTransport fake;
 
-  setUpAll(() async {
-    fake = _FakeAdapterPlatform();
-    FlutterBluePlusPlatform.instance = fake;
-    // Trigger the one-time FlutterBluePlus initialization so its global
-    // adapter/connection listeners attach to this single fake and stay
-    // attached for every test in the file.
-    await FlutterBluePlus.isSupported.timeout(const Duration(seconds: 2));
-  });
-
-  Future<void> setAdapterState(BmAdapterStateEnum state) async {
+  Future<void> setAdapterState(BluetoothAdapterState state) async {
     fake.emitAdapterState(state);
     await _until(
-      () => FlutterBluePlus.adapterStateNow.name == state.name,
-      reason: 'adapter state ${state.name} reaching FlutterBluePlus',
+      () => fake.adapterStateNow == state,
+      reason: 'adapter state ${state.name} reaching the transport',
     );
   }
 
   setUp(() async {
-    await fake.disconnectTracked();
-    fake.resetForTest();
-    await setAdapterState(BmAdapterStateEnum.on);
-  });
-
-  tearDown(() async {
-    await fake.disconnectTracked();
+    fake = FakeBleTransport(initialAdapterState: BluetoothAdapterState.on);
   });
 
   test('initial on only primes the edge detector; repeated on, off->on and '
       'double ensureBluetoothReady yield one true edge', () async {
-    final service = BleService();
+    final service = BleService(transport: fake);
     addTearDown(service.dispose);
     final edges = <bool>[];
     final sub = service.adapterOn.listen(edges.add);
@@ -186,13 +72,15 @@ void main() {
       reason: 'an app start with Bluetooth already on is not a recovery',
     );
 
-    fake.emitAdapterState(BmAdapterStateEnum.on);
+    // Force the duplicate through the transport stream: the fake normally
+    // dedupes identical states, which would make this assertion vacuous.
+    fake.emitAdapterState(BluetoothAdapterState.on, force: true);
     await Future<void>.delayed(Duration.zero);
     await Future<void>.delayed(Duration.zero);
     expect(edges, isEmpty, reason: 'a repeated on is not a transition');
 
-    fake.emitAdapterState(BmAdapterStateEnum.off);
-    fake.emitAdapterState(BmAdapterStateEnum.on);
+    fake.emitAdapterState(BluetoothAdapterState.off);
+    fake.emitAdapterState(BluetoothAdapterState.on);
     await _until(
       () => edges.any((on) => on),
       reason: 'the genuine off->on true edge',
@@ -209,8 +97,8 @@ void main() {
 
   test('turningOn and turningOff are filtered until on settles the readiness '
       'wait', () async {
-    await setAdapterState(BmAdapterStateEnum.turningOn);
-    final service = BleService();
+    await setAdapterState(BluetoothAdapterState.turningOn);
+    final service = BleService(transport: fake);
     addTearDown(service.dispose);
     final edges = <bool>[];
     final sub = service.adapterOn.listen(edges.add);
@@ -231,7 +119,7 @@ void main() {
       reason: 'an initially turningOn adapter is not settled yet',
     );
 
-    fake.emitAdapterState(BmAdapterStateEnum.turningOff);
+    fake.emitAdapterState(BluetoothAdapterState.turningOff);
     await Future<void>.delayed(Duration.zero);
     await Future<void>.delayed(Duration.zero);
     expect(
@@ -240,7 +128,7 @@ void main() {
       reason: 'turningOff is a transient state and must not settle the wait',
     );
 
-    fake.emitAdapterState(BmAdapterStateEnum.on);
+    fake.emitAdapterState(BluetoothAdapterState.on);
     await ready.timeout(const Duration(seconds: 2));
     expect(completed, isTrue);
     await _until(
@@ -252,7 +140,7 @@ void main() {
 
   test('isSupported=false throws the actionable unsupported error', () async {
     fake.supported = false;
-    final service = BleService();
+    final service = BleService(transport: fake);
     addTearDown(service.dispose);
 
     await expectLater(
@@ -269,8 +157,8 @@ void main() {
   });
 
   test('unauthorized adapter throws the permission error', () async {
-    await setAdapterState(BmAdapterStateEnum.unauthorized);
-    final service = BleService();
+    await setAdapterState(BluetoothAdapterState.unauthorized);
+    final service = BleService(transport: fake);
     addTearDown(service.dispose);
 
     final expected = Platform.isMacOS
@@ -285,8 +173,8 @@ void main() {
   });
 
   test('unavailable adapter throws the unavailable error', () async {
-    await setAdapterState(BmAdapterStateEnum.unavailable);
-    final service = BleService();
+    await setAdapterState(BluetoothAdapterState.unavailable);
+    final service = BleService(transport: fake);
     addTearDown(service.dispose);
 
     await expectLater(
@@ -302,11 +190,8 @@ void main() {
   });
 
   test('off adapter throws the turn-on guidance error', () async {
-    // On Android the off branch first asks the system to turn Bluetooth on;
-    // this host suite exercises the immediate fail-closed guidance path.
-    if (Platform.isAndroid) return;
-    await setAdapterState(BmAdapterStateEnum.off);
-    final service = BleService();
+    await setAdapterState(BluetoothAdapterState.off);
+    final service = BleService(transport: fake);
     addTearDown(service.dispose);
 
     await expectLater(
@@ -324,15 +209,13 @@ void main() {
   test('isD3200ConnectedToSystem matches app connections case-insensitively '
       'without querying system devices', () async {
     if (!Platform.isIOS && !Platform.isMacOS) return;
-    final service = BleService();
+    final service = BleService(transport: fake);
     addTearDown(service.dispose);
     const connectedId = 'AA:BB:CC:DD:EE:A1';
-    fake.emitConnected(connectedId);
+    fake.emitConnection(connectedId, connected: true);
     await _until(
-      () => FlutterBluePlus.connectedDevices.any(
-        (device) => device.remoteId.str == connectedId,
-      ),
-      reason: 'the app connection state reaching FlutterBluePlus',
+      () => fake.connectedRemoteIds.any((id) => id == connectedId),
+      reason: 'the app connection state reaching the transport',
     );
 
     expect(
@@ -349,15 +232,10 @@ void main() {
   test('isD3200ConnectedToSystem matches system devices and filters by the '
       'D3200 service', () async {
     if (!Platform.isIOS && !Platform.isMacOS) return;
-    final service = BleService();
+    final service = BleService(transport: fake);
     addTearDown(service.dispose);
     const systemId = 'AA:BB:CC:DD:EE:B2';
-    fake.systemDevices = <BmBluetoothDevice>[
-      BmBluetoothDevice(
-        remoteId: DeviceIdentifier(systemId),
-        platformName: 'soundcore Work',
-      ),
-    ];
+    fake.systemDevicesResult = <String>[systemId];
 
     expect(
       await service.isD3200ConnectedToSystem('aa:bb:cc:dd:ee:b2'),
@@ -381,7 +259,7 @@ void main() {
   test('isD3200ConnectedToSystem treats a system lookup failure as not '
       'connected', () async {
     if (!Platform.isIOS && !Platform.isMacOS) return;
-    final service = BleService();
+    final service = BleService(transport: fake);
     addTearDown(service.dispose);
     fake.systemDevicesError = StateError('synthetic system lookup failure');
 
@@ -390,5 +268,47 @@ void main() {
       isFalse,
     );
     expect(fake.systemDevicesCalls, 1);
+  });
+
+  test('a closed adapter-state stream falls back instead of throwing '
+      'StateError and leaves no pending timer', () async {
+    final probe = TimerProbe();
+    addTearDown(probe.cancelAll);
+    final service = BleService();
+    addTearDown(() async {
+      try {
+        await service.dispose().timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    });
+
+    Object? error;
+    try {
+      await probe.run(() => service.ensureBluetoothReady());
+    } catch (e) {
+      error = e;
+    }
+    expect(
+      error,
+      isNot(isA<StateError>()),
+      reason: 'stream completion is a snapshot, not an empty .first error',
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      probe.hasActiveTimers,
+      isFalse,
+      reason: 'the adapter-state timeout timer is cancelled on stream close',
+    );
+
+    Object? scanError;
+    try {
+      await probe.run(
+        () => service.startScan(timeout: const Duration(milliseconds: 50)),
+      );
+    } catch (e) {
+      scanError = e;
+    }
+    expect(scanError, isNot(isA<StateError>()));
+    await Future<void>.delayed(Duration.zero);
+    expect(probe.hasActiveTimers, isFalse);
   });
 }

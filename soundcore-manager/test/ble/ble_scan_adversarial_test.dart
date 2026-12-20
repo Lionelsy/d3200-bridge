@@ -9,14 +9,14 @@
 // subclass that overrides the writable `adsSeen` accessor pair.
 //
 // Every case drives the real `startScan()` / `stopScan()` / `dispose()` path and
-// replaces only the FlutterBluePlus calls through the service's test seams.
+// replaces only the platform transport calls through the service's test seams.
 
 import 'dart:async';
 
 import 'package:anker_recorder/ble/ble_service.dart';
+import 'package:anker_recorder/ble/ble_types.dart';
 import 'package:anker_recorder/ble/uuids.dart';
 import 'package:anker_recorder/protocol/models.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const String _idA = 'AA:BB:CC:DD:EE:11';
@@ -591,11 +591,10 @@ ScanResult _advertisement({
   int rssi = -50,
 }) {
   return ScanResult(
-    device: BluetoothDevice.fromId(id),
+    remoteId: id,
     advertisementData: AdvertisementData(
       advName: name,
       txPowerLevel: null,
-      appearance: null,
       connectable: true,
       manufacturerData: const <int, List<int>>{},
       serviceData: const <Guid, List<int>>{},

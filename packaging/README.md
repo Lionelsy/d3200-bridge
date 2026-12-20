@@ -280,10 +280,7 @@ App 首次打开都可能被 Gatekeeper 拦截：右键 pkg/App → 打开，或
   并指向固定 tag；同一 Release 随附固定 tag 源码归档、`LICENSE`、`NOTICE`、
   `THIRD-PARTY.md` 与 `LICENSES.tar.gz`，详见 `../THIRD-PARTY.md` 第 4 节。
 - **第三方组件**：按 `../THIRD-PARTY.md` 与 `../LICENSES/` 中各自的许可授权。
-  `flutter_blue_plus` 2.3.10 使用非 OSI 的 FlutterBluePlus License 1.5：个人、非营利与
-  经认证教育机构免费；任何营利使用（含个人商业使用）需商业许可，且禁止再许可
-  （relicensing is prohibited）；本项目按非商业项目维护、不提供商业授权；该许可允许个人
-  与非营利按许可条件分发源码或二进制。
+  当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
 - **图片与品牌素材**：App 图标、App 内产品图、驱动图标与 `blackhole-src/Images` 中的
   图片呈现的是 Anker/soundcore 产品（或 BlackHole/Apple 素材），权利归各自权利人，
   不在本项目的 MIT 或 GPL-3.0-only 授权范围内。

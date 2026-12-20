@@ -1,9 +1,8 @@
-# Dart/Flutter 依赖许可清单 — 生成于 2026-12-05；Flutter 3.50.0 / Dart 3.14.0；数据源 pubspec.lock + pub cache LICENSE 原文 + 构建 NOTICES.Z
+# Dart/Flutter 依赖许可清单 — 生成于 2026-12-20；Flutter 3.50.0 / Dart 3.14.0；数据源 soundcore-manager/pubspec.lock（102 个包） + pub cache LICENSE 原文 + 构建 NOTICES.Z
 name	version	direct	license	origin	obligations	notes
 args	2.7.0	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 async	2.13.1	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 audio_session	0.2.4	transitive	MIT	pub.dev	保留版权声明与许可全文	macOS 原生插件（Swift，SPM 静态链入）
-bluez	0.8.3	transitive	MPL-2.0	pub.dev	保留许可文本；分发时 MPL 覆盖文件的源码需可得	Linux BlueZ 绑定（MPL-2.0），不随 macOS 版分发
 boolean_selector	2.1.2	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	仅 dev/test 依赖，不进入发布产物
 characters	1.4.1	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 clock	1.1.3	transitive	Apache-2.0	pub.dev	随附 Apache-2.0 副本、保留 NOTICE（如有）、标注修改	纯 Dart，AOT 编入 App.framework
@@ -13,7 +12,6 @@ convert	3.1.2	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文�
 cross_file	0.3.5+4	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 crypto	3.0.7	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 cupertino_ui	1.1.6	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
-dbus	0.7.14	transitive	MPL-2.0	pub.dev	保留许可文本；分发时 MPL 覆盖文件的源码需可得	Linux D-Bus 绑定（MPL-2.0），不随 macOS 版分发
 fake_async	1.3.3	transitive	Apache-2.0	pub.dev	随附 Apache-2.0 副本、保留 NOTICE（如有）、标注修改	仅 dev/test 依赖，不进入发布产物
 ffi	2.2.0	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 ffi_leak_tracker	0.1.2	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
@@ -28,13 +26,6 @@ file_selector_web	0.9.5	transitive	BSD-3-Clause	pub.dev	保留版权声明、许
 file_selector_windows	0.9.3+5	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	Windows 专用实现，不随 macOS 版分发
 fixnum	1.1.1	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 flutter	0.0.0	direct	BSD-3-Clause (Flutter SDK)	Flutter SDK	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework；SDK 包，无独立 LICENSE 文件，由 Flutter 根 LICENSE（BSD-3）覆盖
-flutter_blue_plus	2.3.10	direct	FlutterBluePlus License 1.5 (custom, non-OSI)	pub.dev	保留完整许可文本；个人/非营利/教育免费；营利组织须购商业许可；不得改授权	纯 Dart，AOT 编入 App.framework；许可证非 OSI；NOTICES 已含自定义许可正文，但未含 NOTICE.md 中的遗留 BSD-3 文本
-flutter_blue_plus_android	9.0.3	transitive	FlutterBluePlus License 1.5 (custom, non-OSI)	pub.dev	保留完整许可文本；个人/非营利/教育免费；营利组织须购商业许可；不得改授权	Android 专用实现，不随 macOS 版分发（其 Gradle 含 license ping）；许可证非 OSI；NOTICES 已含自定义许可正文，但未含 NOTICE.md 中的遗留 BSD-3 文本；android/license_ping.gradle 在构建期向 Google Apps Script 外发包名/应用名
-flutter_blue_plus_darwin	9.0.3	transitive	FlutterBluePlus License 1.5 (custom, non-OSI)	pub.dev	保留完整许可文本；个人/非营利/教育免费；营利组织须购商业许可；不得改授权	macOS 原生插件（ObjC/Swift，SPM 静态链入）；许可证非 OSI；NOTICES 已含自定义许可正文，但未含 NOTICE.md 中的遗留 BSD-3 文本
-flutter_blue_plus_linux	9.0.3	transitive	FlutterBluePlus License 1.5 (custom, non-OSI)	pub.dev	保留完整许可文本；个人/非营利/教育免费；营利组织须购商业许可；不得改授权	Linux 专用实现，不随 macOS 版分发；许可证非 OSI；NOTICES 已含自定义许可正文，但未含 NOTICE.md 中的遗留 BSD-3 文本
-flutter_blue_plus_platform_interface	9.0.3	transitive	FlutterBluePlus License 1.5 (custom, non-OSI)	pub.dev	保留完整许可文本；个人/非营利/教育免费；营利组织须购商业许可；不得改授权	纯 Dart，AOT 编入 App.framework；许可证非 OSI；NOTICES 已含自定义许可正文，但未含 NOTICE.md 中的遗留 BSD-3 文本
-flutter_blue_plus_web	9.0.3	transitive	FlutterBluePlus License 1.5 (custom, non-OSI)	pub.dev	保留完整许可文本；个人/非营利/教育免费；营利组织须购商业许可；不得改授权	Web 专用实现，不随 macOS 版分发；许可证非 OSI；NOTICES 已含自定义许可正文，但未含 NOTICE.md 中的遗留 BSD-3 文本
-flutter_blue_plus_winrt	0.0.20	transitive	MIT	pub.dev	保留版权声明与许可全文	Windows 专用实现，不随 macOS 版分发
 flutter_lints	6.0.0	direct	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	仅 dev/test 依赖，不进入发布产物
 flutter_localizations	0.0.0	transitive	BSD-3-Clause (Flutter SDK)	Flutter SDK	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework；SDK 包，无独立 LICENSE 文件，由 Flutter 根 LICENSE（BSD-3）覆盖
 flutter_opus	1.0.4	direct	MIT (wrapper) + BSD-3-Clause (libopus 1.4)	pub.dev	保留 flutter_opus 的 MIT 文本；libopus 1.4 的 BSD-3 文本与专利声明已收录于 LICENSES/libopus-COPYING.txt（sha256 与审计副本一致）	macOS 原生插件（Swift + 预编译 libopus.a，CocoaPods）；macos/lib/libopus.a 为 libopus 1.4（x86_64+arm64，strings 可证）；包内无 Opus COPYING
@@ -76,7 +67,6 @@ permission_handler_apple	9.4.10	transitive	MIT	pub.dev	保留版权声明与许�
 permission_handler_html	0.1.3+5	transitive	MIT	pub.dev	保留版权声明与许可全文	Web 专用实现，不随 macOS 版分发
 permission_handler_platform_interface	4.3.0	transitive	MIT	pub.dev	保留版权声明与许可全文	纯 Dart，AOT 编入 App.framework
 permission_handler_windows	0.2.1	transitive	MIT	pub.dev	保留版权声明与许可全文	Windows 专用实现，不随 macOS 版分发
-petitparser	7.0.2	transitive	MIT	pub.dev	保留版权声明与许可全文	纯 Dart，AOT 编入 App.framework
 platform	3.1.6	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 plugin_platform_interface	2.1.8	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 pointycastle	4.0.0	direct	MIT (package) + Apache-2.0 (scrypt subcomponent)	pub.dev	保留 pointycastle 包级 MIT 版权与许可全文（LICENSES/pointycastle-4.0.0-LICENSE.txt）；另保留 Will Glozer scrypt 的 Apache-2.0 文本与署名（LICENSES/pointycastle-4.0.0-LICENSE-scrypt.txt、LICENSES/pointycastle-4.0.0-ATTRIBUTION.txt）	纯 Dart，AOT 编入 App.framework；scrypt 源码头注明基于 https://github.com/wg/scrypt
@@ -111,5 +101,4 @@ web_socket	1.0.1	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全�
 web_socket_channel	3.0.3	direct	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 win32	6.3.0	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	Windows API 绑定，不随 macOS 版分发
 xdg_directories	1.1.0	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	Linux 目录约定，不随 macOS 版分发
-xml	6.6.1	transitive	MIT	pub.dev	保留版权声明与许可全文	纯 Dart，AOT 编入 App.framework
 yaml	3.1.3	transitive	MIT	pub.dev	保留版权声明与许可全文	纯 Dart，AOT 编入 App.framework

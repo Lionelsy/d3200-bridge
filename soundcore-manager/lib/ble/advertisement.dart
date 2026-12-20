@@ -1,4 +1,4 @@
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'ble_types.dart';
 
 import '../protocol/models.dart';
 import 'uuids.dart';
@@ -18,7 +18,7 @@ class AdvertisementParser {
     final adv = r.advertisementData;
     final name = _bestName(r);
     return ScannedDevice(
-      id: r.device.remoteId.str,
+      id: r.remoteId,
       name: name.isNotEmpty ? name : '未知 BLE 设备',
       rssi: r.rssi,
       advName: adv.advName.isNotEmpty ? adv.advName : null,
@@ -112,7 +112,7 @@ class AdvertisementParser {
     serviceUuid ??= serviceUuids.isNotEmpty ? serviceUuids.first.str128 : null;
 
     return ScannedDevice(
-      id: r.device.remoteId.str,
+      id: r.remoteId,
       name: _friendlyName(
         localName: name.isNotEmpty ? name : null,
         productCode: productCode,
@@ -144,13 +144,13 @@ class AdvertisementParser {
         .join('|');
     final name = _bestName(r);
     return 'rssi=${r.rssi} name="$name" connectable=${adv.connectable} '
-        'svc=[$su] svcData=[$sd] mfg=[$mfg] id=${r.device.remoteId.str}';
+        'svc=[$su] svcData=[$sd] mfg=[$mfg] id=${r.remoteId}';
   }
 
   static String _bestName(ScanResult r) {
     final adv = r.advertisementData.advName.trim();
     if (adv.isNotEmpty) return adv;
-    final p = r.device.platformName.trim();
+    final p = r.platformName.trim();
     if (p.isNotEmpty) return p;
     return '';
   }

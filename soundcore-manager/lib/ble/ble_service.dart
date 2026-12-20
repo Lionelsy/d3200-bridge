@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../protocol/frame.dart';
@@ -10,7 +10,10 @@ import '../protocol/models.dart';
 import '../platform/app_log.dart';
 import 'advertisement.dart';
 import 'ble_error_text.dart';
+import 'ble_types.dart';
 import 'emit_throttle.dart';
+import 'transport/ble_transport.dart';
+import 'transport/method_channel_ble_transport.dart';
 import 'uuids.dart';
 
 /// BLE scan / connect / notify pipeline for D3200.
@@ -18,6 +21,11 @@ import 'uuids.dart';
 /// Discovery matches Feishu: passive BLE advertisement scan (no classic pairing).
 /// Connection is a direct GATT connect to WRITE/NOTIFY characteristics.
 class BleService {
+  BleService({BleTransport? transport})
+    : _transport = transport ?? MethodChannelBleTransport();
+
+  final BleTransport _transport;
+
   final _rxBuffer = <int>[];
   final _packetController = StreamController<DecodedPacket>.broadcast();
   final _scanController = StreamController<List<ScannedDevice>>.broadcast();
@@ -30,8 +38,8 @@ class BleService {
   StreamSubscription<BluetoothConnectionState>? _connSub;
   StreamSubscription<BluetoothAdapterState>? _adapterOnSub;
 
-  BluetoothDevice? _device;
-  BluetoothCharacteristic? _writeChar;
+  BleRemoteDevice? _device;
+  BleGattCharacteristic? _writeChar;
 
   /// True only after write/notify characteristics are ready.
   bool _fullyReady = false;
@@ -57,7 +65,7 @@ class BleService {
 
   /// Replaces the private attempt body in host tests (no platform channel).
   @visibleForTesting
-  Future<void> Function(BluetoothDevice device, int attempt, int maxAttempts)?
+  Future<void> Function(BleRemoteDevice device, int attempt, int maxAttempts)?
   debugConnectOnce;
 
   /// Test seam replacing the platform disconnect in [_cleanupSession].
@@ -90,11 +98,11 @@ class BleService {
   @visibleForTesting
   Future<void> Function()? debugPrepareScan;
 
-  /// Test seam replacing `FlutterBluePlus.startScan` in [startScan].
+  /// Test seam replacing the transport start-scan call in [startScan].
   @visibleForTesting
   Future<void> Function()? debugPlatformStartScan;
 
-  /// Test seam replacing `FlutterBluePlus.stopScan` in [_stopScanAndWait].
+  /// Test seam replacing the transport stop-scan call in [_stopScanAndWait].
   @visibleForTesting
   Future<void> Function()? debugPlatformStopScan;
 
@@ -148,7 +156,7 @@ class BleService {
 
   bool get isConnected => _device != null && _writeChar != null && _fullyReady;
   bool get isConnecting => _connecting;
-  BluetoothDevice? get device => _device;
+  BleRemoteDevice? get device => _device;
 
   int _rxLogCount = 0;
 
@@ -175,7 +183,7 @@ class BleService {
   void _ensureAdapterWatch() {
     if (_adapterWatchInstalled) return;
     _adapterWatchInstalled = true;
-    _adapterOnSub = FlutterBluePlus.adapterState.listen(
+    _adapterOnSub = _transport.adapterState.listen(
       (state) {
         final on = state == BluetoothAdapterState.on;
         final previous = _adapterWasOn;
@@ -221,30 +229,56 @@ class BleService {
   Future<BluetoothAdapterState> _waitForStableAdapterState({
     Duration timeout = const Duration(seconds: 10),
   }) async {
-    // Kick the platform channel so macOS creates CBCentralManager.
-    final stream = FlutterBluePlus.adapterState;
+    // Kick the transport so the platform creates its central manager.
+    final stream = _transport.adapterState;
+    final settled = Completer<BluetoothAdapterState>();
+    StreamSubscription<BluetoothAdapterState>? subscription;
+    subscription = stream
+        .where(
+          (s) =>
+              s != BluetoothAdapterState.unknown &&
+              s != BluetoothAdapterState.turningOn &&
+              s != BluetoothAdapterState.turningOff,
+        )
+        .listen(
+          (state) {
+            if (!settled.isCompleted) settled.complete(state);
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            if (!settled.isCompleted) {
+              settled.completeError(error, stackTrace);
+            }
+          },
+          onDone: () {
+            // A transport whose platform layer is unavailable emits its
+            // snapshot and closes the stream. Fall back to the last known
+            // state instead of letting `.first` throw `StateError: No element`.
+            if (!settled.isCompleted) {
+              settled.complete(_transport.adapterStateNow);
+            }
+          },
+        );
 
     try {
-      return await stream
-          .where(
-            (s) =>
-                s != BluetoothAdapterState.unknown &&
-                s != BluetoothAdapterState.turningOn &&
-                s != BluetoothAdapterState.turningOff,
-          )
-          .first
-          .timeout(timeout);
-    } on TimeoutException {
-      final now = FlutterBluePlus.adapterStateNow;
-      _log('Adapter state still unsettled after ${timeout.inSeconds}s → $now');
-      return now;
+      return await settled.future.timeout(
+        timeout,
+        onTimeout: () {
+          final now = _transport.adapterStateNow;
+          _log(
+            'Adapter state still unsettled after ${timeout.inSeconds}s → $now',
+          );
+          return now;
+        },
+      );
+    } finally {
+      await subscription.cancel();
     }
   }
 
   /// Ensures we can scan/connect. Throws a human-readable [Exception] on hard fail.
   Future<void> ensureBluetoothReady() async {
     _ensureAdapterWatch();
-    if (!await FlutterBluePlus.isSupported) {
+    if (!await _transport.isSupported()) {
       throw Exception('此设备不支持蓝牙低功耗（BLE）。');
     }
 
@@ -267,19 +301,6 @@ class BleService {
     }
 
     if (state == BluetoothAdapterState.off) {
-      // Android can request turn-on; macOS must be toggled in Control Center.
-      if (Platform.isAndroid) {
-        try {
-          _log('Requesting Bluetooth turnOn…');
-          await FlutterBluePlus.turnOn(timeout: 20);
-          state = await _waitForStableAdapterState(
-            timeout: const Duration(seconds: 15),
-          );
-          if (state == BluetoothAdapterState.on) return;
-        } catch (e) {
-          _log('turnOn failed: $e');
-        }
-      }
       throw Exception(
         '应用检测到蓝牙似乎已关闭。\n'
         '请在控制中心确认蓝牙已开启，然后重新扫描。\n'
@@ -337,7 +358,7 @@ class BleService {
       if (_disposed || gen != _scanGen) return;
 
       final source =
-          debugScanResultSource?.call() ?? _platformScanResultSource();
+          debugScanResultSource?.call() ?? _transport.onScanResults;
       final sub = source.listen(_handleScanBatch);
       if (_disposed || gen != _scanGen) {
         await sub.cancel();
@@ -359,12 +380,7 @@ class BleService {
       if (platformStart != null) {
         await platformStart();
       } else {
-        await FlutterBluePlus.startScan(
-          timeout: timeout,
-          androidUsesFineLocation: true,
-          // continuousDuplicates helps catch intermittent ads on Apple platforms
-          continuousUpdates: true,
-        );
+        await _transport.startScan(timeout: timeout);
       }
       if (_disposed) {
         // dispose ran while the platform start was in flight: release the
@@ -372,7 +388,7 @@ class BleService {
         if (identical(_scanSub, sub)) _scanSub = null;
         await sub.cancel();
         try {
-          await (debugPlatformStopScan?.call() ?? FlutterBluePlus.stopScan());
+          await (debugPlatformStopScan?.call() ?? _transport.stopScan());
         } catch (_) {}
         return;
       }
@@ -387,7 +403,7 @@ class BleService {
             _scanGen == _scanStartGen && gen != _scanStartGen;
         if (!newerStartStillOwns) {
           try {
-            await (debugPlatformStopScan?.call() ?? FlutterBluePlus.stopScan());
+            await (debugPlatformStopScan?.call() ?? _transport.stopScan());
           } catch (_) {}
         }
       }
@@ -400,24 +416,11 @@ class BleService {
         if (identical(_scanSub, installed)) _scanSub = null;
         await installed?.cancel();
         try {
-          await (debugPlatformStopScan?.call() ?? FlutterBluePlus.stopScan());
+          await (debugPlatformStopScan?.call() ?? _transport.stopScan());
         } catch (_) {}
       }
       rethrow;
     }
-  }
-
-  /// Result stream for a new round.
-  ///
-  /// When the platform still reports scanning (its stop did not settle before
-  /// [scanStopWaitTimeout]), FlutterBluePlus.onScanResults replays the previous
-  /// round's cached result snapshot on subscribe. Skip that first replayed
-  /// event so old peripherals cannot enter this round's state.
-  Stream<List<ScanResult>> _platformScanResultSource() {
-    if (FlutterBluePlus.isScanningNow) {
-      return FlutterBluePlus.onScanResults.skip(1);
-    }
-    return FlutterBluePlus.onScanResults;
   }
 
   void _beginScanRound() {
@@ -440,7 +443,7 @@ class BleService {
   void _handleScanBatch(List<ScanResult> results) {
     if (_disposed || results.isEmpty) return;
     for (final r in results) {
-      final id = r.device.remoteId.str;
+      final id = r.remoteId;
 
       // Count and log each unique peripheral once per scan round.
       if (_loggedIds.add(id)) {
@@ -501,19 +504,19 @@ class BleService {
     try {
       await ensureBluetoothReady();
       final normalizedId = remoteId.toLowerCase();
-      final appConnected = FlutterBluePlus.connectedDevices.any(
-        (device) => device.remoteId.str.toLowerCase() == normalizedId,
+      final appConnected = _transport.connectedRemoteIds.any(
+        (id) => id.toLowerCase() == normalizedId,
       );
       if (appConnected) {
         _log('Restored app connection for $remoteId');
         return true;
       }
 
-      final systemDevices = await FlutterBluePlus.systemDevices([
+      final systemDevices = await _transport.systemDevices([
         AnkerUuids.d3200Service,
       ]);
       final systemConnected = systemDevices.any(
-        (device) => device.remoteId.str.toLowerCase() == normalizedId,
+        (id) => id.toLowerCase() == normalizedId,
       );
       if (systemConnected) {
         _log('Found system-connected D3200 $remoteId');
@@ -528,12 +531,12 @@ class BleService {
   /// Stop scan and wait until the central reports not scanning.
   /// Concurrent scan + connect is a common cause of flaky first GATT connect.
   Future<void> _stopScanAndWait() async {
-    final wasScanning = FlutterBluePlus.isScanningNow || _scanSub != null;
+    final wasScanning = _transport.isScanningNow || _scanSub != null;
     final sub = _scanSub;
     _scanSub = null;
     await sub?.cancel();
     try {
-      await (debugPlatformStopScan?.call() ?? FlutterBluePlus.stopScan());
+      await (debugPlatformStopScan?.call() ?? _transport.stopScan());
     } catch (_) {}
     _scanThrottle.flushNow();
 
@@ -541,7 +544,7 @@ class BleService {
 
     // Wait for platform scan to fully stop (macOS/iOS especially).
     final deadline = DateTime.now().add(scanStopWaitTimeout);
-    while (FlutterBluePlus.isScanningNow && DateTime.now().isBefore(deadline)) {
+    while (_transport.isScanningNow && DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
     // Extra settle so CoreBluetooth releases the radio for connect.
@@ -566,7 +569,7 @@ class BleService {
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
       if (_connectGen != entryGen) throw StateError('连接已取消');
-      if (isConnected && _device?.remoteId.str == remoteId) return;
+      if (isConnected && _device?.remoteId == remoteId) return;
       if (_connecting) {
         throw StateError('连接进行中，请稍候');
       }
@@ -584,15 +587,15 @@ class BleService {
 
       // Tear down any previous session without broadcasting false disconnect
       // storms if we were never fully ready. Local state clears synchronously;
-      // platform teardown is fire-and-forget so an in-flight connect/write
-      // holding the FBP operation mutex cannot block this attempt.
+      // platform teardown is fire-and-forget so a stuck platform connect/write
+      // cannot block this attempt.
       final wasReady = _fullyReady;
       _cleanupSession(emitDisconnect: wasReady);
       if (gen != _connectGen) return;
       await Future<void>.delayed(connectSettleDelay);
       if (gen != _connectGen) return;
 
-      final device = BluetoothDevice.fromId(remoteId);
+      final device = _transport.peer(remoteId);
       _device = device;
 
       Object? lastError;
@@ -639,8 +642,9 @@ class BleService {
           _log('Connect attempt $attempt/$maxAttempts failed: $e');
           _writeChar = null;
           _fullyReady = false;
-          // Best effort and non-blocking: the FBP operation mutex may be held
-          // by the attempt that just failed (e.g. a stuck platform connect).
+          // Best effort and non-blocking: the platform operation may still be
+          // held by the attempt that just failed (e.g. a stuck platform
+          // connect).
           _startPlatformDisconnect(device);
           if (gen != _connectGen) return;
           await _connSub?.cancel();
@@ -683,16 +687,16 @@ class BleService {
 
   /// Starts a best-effort platform disconnect without waiting for it.
   ///
-  /// Uses `queue: false` so FlutterBluePlus skips its global operation mutex
-  /// (which may be held by the in-flight connect/write being torn down).
-  /// Failures, synchronous throws and never-completing futures are absorbed;
-  /// no timer is created on this path.
-  void _startPlatformDisconnect(BluetoothDevice device) {
+  /// Local state is already cleared; the disconnect is fire-and-forget so a
+  /// stuck platform connect/write cannot block teardown. Failures, synchronous
+  /// throws and never-completing futures are absorbed; no timer is created on
+  /// this path.
+  void _startPlatformDisconnect(BleRemoteDevice device) {
     final debug = debugPlatformDisconnect;
     try {
       final Future<dynamic> pending = debug != null
           ? debug(device)
-          : device.disconnect(queue: false);
+          : device.disconnect();
       unawaited(pending.then<void>((_) {}, onError: (Object _) {}));
     } catch (_) {
       // Local state is already cleared; the platform failure is inert.
@@ -700,7 +704,7 @@ class BleService {
   }
 
   Future<void> _connectOnce(
-    BluetoothDevice device, {
+    BleRemoteDevice device, {
     required int attempt,
     required int maxAttempts,
     required int gen,
@@ -718,7 +722,7 @@ class BleService {
     }
 
     _log(
-      'GATT connect to ${device.remoteId.str} '
+      'GATT connect to ${device.remoteId} '
       '(attempt $attempt/$maxAttempts, no classic pairing)…',
     );
 
@@ -726,6 +730,8 @@ class BleService {
     await _connSub?.cancel();
     if (gen != _connectGen) throw const _ConnectSuperseded();
     final linkUp = Completer<void>();
+    Object? linkUpError;
+    var sawInitialState = false;
     // Registered so disconnect() can cancel the wait immediately.
     _linkUpWaiter = linkUp;
     try {
@@ -737,6 +743,13 @@ class BleService {
         if (gen != _connectGen) return;
         final up = s == BluetoothConnectionState.connected;
         _log('connectionState → $s');
+        if (!sawInitialState) {
+          sawInitialState = true;
+          // The transport contract replays the current state first. A
+          // disconnected replay describes the state before this request; only
+          // a connected replay already proves the link is up.
+          if (!up) return;
+        }
         if (up && !linkUp.isCompleted) {
           linkUp.complete();
         }
@@ -745,6 +758,17 @@ class BleService {
         // mid-connect and allowing multi-tap races.
         if (!up) {
           _writeChar = null;
+          if (!linkUp.isCompleted) {
+            // Accepted-only connect: didFailToConnect arrives as a
+            // disconnected event without ever publishing connected. Fail the
+            // link-up wait now instead of holding the attempt for 18 s.
+            linkUpError ??= PlatformException(
+              code: 'connect',
+              message: 'device is disconnected',
+              details: device.remoteId,
+            );
+            linkUp.complete();
+          }
           if (_fullyReady) {
             _fullyReady = false;
             _emitConnection(false);
@@ -763,15 +787,11 @@ class BleService {
           if (connectDebug != null) {
             await connectDebug(device);
           } else {
-            await device.connect(
-              license: License.nonprofit,
-              autoConnect: false,
-              mtu: null,
-              timeout: const Duration(seconds: 25),
-            );
+            await device.connect(timeout: const Duration(seconds: 25));
           }
         } catch (e) {
-          // FBP may throw if already connecting/connected — recover if link is up.
+          // The port may throw if already connecting/connected — recover if
+          // the link is up.
           final msg = e.toString().toLowerCase();
           if (isConnectedNow() ||
               msg.contains('already_connected') ||
@@ -796,6 +816,11 @@ class BleService {
           },
         );
       }
+      if (gen != _connectGen) throw const _ConnectSuperseded();
+      final connectFailure = linkUpError;
+      if (connectFailure != null) {
+        throw connectFailure;
+      }
     } finally {
       if (identical(_linkUpWaiter, linkUp)) {
         _linkUpWaiter = null;
@@ -813,11 +838,6 @@ class BleService {
       throw StateError('Device dropped right after connect');
     }
 
-    if (Platform.isAndroid) {
-      try {
-        await device.requestMtu(247);
-      } catch (_) {}
-    }
     if (gen != _connectGen) throw const _ConnectSuperseded();
 
     final services = await _discoverServicesWithRetry(device, gen: gen);
@@ -873,20 +893,20 @@ class BleService {
 
     _log(
       'Connected. write=${write.uuid} notify=${notify.uuid} '
-      'services=${services.length}',
+      'services=${services.length} mtu=${device.mtuNow}',
     );
   }
 
   /// Pure characteristic selection over discovered services.
-  static ({BluetoothCharacteristic? write, BluetoothCharacteristic? notify})
-  _selectCharacteristics(List<BluetoothService> services) {
-    BluetoothCharacteristic? write;
-    BluetoothCharacteristic? notify;
+  static ({BleGattCharacteristic? write, BleGattCharacteristic? notify})
+  _selectCharacteristics(List<BleGattService> services) {
+    BleGattCharacteristic? write;
+    BleGattCharacteristic? notify;
 
     // 1) Exact protocol UUIDs (0x7777/0x8888): D3200-owned services first,
     //    then every service — the UUIDs are protocol constants and may live
     //    outside the advertised 020cf5da service on some firmwares.
-    final ordered = <BluetoothService>[
+    final ordered = <BleGattService>[
       ...services.where((s) => AnkerUuids.isD3200Service(s.uuid)),
       ...services.where((s) => !AnkerUuids.isD3200Service(s.uuid)),
     ];
@@ -926,12 +946,12 @@ class BleService {
 
   /// Test-only entry point for [_selectCharacteristics].
   @visibleForTesting
-  static ({BluetoothCharacteristic? write, BluetoothCharacteristic? notify})
-  debugSelectCharacteristics(List<BluetoothService> services) =>
+  static ({BleGattCharacteristic? write, BleGattCharacteristic? notify})
+  debugSelectCharacteristics(List<BleGattService> services) =>
       _selectCharacteristics(services);
 
-  Future<List<BluetoothService>> _discoverServicesWithRetry(
-    BluetoothDevice device, {
+  Future<List<BleGattService>> _discoverServicesWithRetry(
+    BleRemoteDevice device, {
     required int gen,
   }) async {
     Object? lastError;
@@ -1042,6 +1062,7 @@ class BleService {
     _scanThrottle.dispose();
     await disconnect();
     await stopScan();
+    await _transport.dispose();
     await _adapterOnSub?.cancel();
     _adapterOnSub = null;
     await _packetController.close();

@@ -4272,9 +4272,9 @@ class RecorderController extends ChangeNotifier {
         notifyListeners();
       }
       if (!connected && phase == AppPhase.scanning) {
-        // FlutterBluePlus stops its native scan when the timeout elapses, but
-        // startScan() returns as soon as scanning begins. Mirror that timeout
-        // in controller state so the UI cannot remain stuck on a dead scan.
+        // The native scan stops when the timeout elapses, but startScan()
+        // returns as soon as scanning begins. Mirror that timeout in
+        // controller state so the UI cannot remain stuck on a dead scan.
         _scanTimeoutTimer = Timer(_bleScanTimeout, () {
           if (!connected && phase == AppPhase.scanning) {
             unawaited(_finishTimedOutScan());

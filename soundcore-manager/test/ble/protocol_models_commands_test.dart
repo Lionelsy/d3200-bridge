@@ -17,12 +17,12 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:anker_recorder/ble/ble_types.dart';
 import 'package:anker_recorder/ble/uuids.dart';
 import 'package:anker_recorder/protocol/commands.dart';
 import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/wifi/wifi_export_service.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Locks one full phone → device frame built by [ProtocolFrame.encode].

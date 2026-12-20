@@ -7,10 +7,17 @@
 #   * LICENSES/pub-dependencies.tsv (one row per package in pubspec.lock,
 #     version, direct/transitive column, non-empty license and obligations)
 #   * LICENSES/ dedicated license texts for packages that ship separate files
-#     (Flutter SDK, flutter_blue_plus, flutter_opus/libopus, pointycastle)
+#     (Flutter SDK, flutter_opus/libopus, pointycastle)
+#   * license family allowlist: every license value in the TSV license column
+#     must contain no non-commercial/custom/non-OSI qualifier (even inside
+#     parenthesized notes), and after dropping parenthesized notes must be an
+#     allowlisted OSI license family or a "+"-combined list of allowlisted
+#     families; the aggregate marker 聚合许可 is accepted only for the
+#     explicitly allowlisted existing SDK aggregate package (sky_engine)
 #
 # The dependency list and counts are read from pubspec.lock at run time;
-# nothing is hardcoded beyond the package-name to license-file mapping.
+# nothing is hardcoded beyond the package-name to license-file mapping and the
+# license-family allowlist.
 #
 # Usage: bash packaging/ci/check-deps-license.sh
 # Exit codes: 0 pass, 1 inventory mismatch, 2 missing input.
@@ -217,6 +224,65 @@ awk -F'\t' '
 TSV_DIFF="$WORK/tsv-diff.txt"
 awk -F'\t' '
   function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+  function strip_notes(s, start, stop, rest, olen, clen, changed) {
+    olen = length("（")
+    clen = length("）")
+    while (1) {
+      changed = 0
+      if (gsub(/\([^()]*\)/, "", s) > 0) changed = 1
+      start = index(s, "（")
+      if (start > 0) {
+        rest = substr(s, start + olen)
+        stop = index(rest, "）")
+        if (stop > 0) {
+          s = substr(s, 1, start - 1) substr(rest, stop + clen)
+          changed = 1
+        }
+      }
+      if (!changed) break
+    }
+    return s
+  }
+  function license_has_forbidden_qualifier(raw, lower) {
+    # Scan the ORIGINAL license value, including text inside parentheses.
+    # A qualifier such as "MIT (non-commercial)" must never be stripped down
+    # to a bare allowlisted family.
+    lower = tolower(raw)
+    if (lower ~ /non-commercial|noncommercial|non commercial|non-osi|non_osi|non osi|非商业|非 ?osi|custom|自定义|proprietary|source-available|source available|commons clause|sspl|polyform|business source|evaluation|research only/) return 1
+    return 0
+  }
+  function license_family_allowed(name, raw, stripped, n, i, part, parts) {
+    if (license_has_forbidden_qualifier(raw)) return 0
+    stripped = trim(strip_notes(raw))
+    # Use an anchored regex rather than == for the non-ASCII marker: macOS awk
+    # compares multibyte strings collation-aware, where distinct hanzi can
+    # compare equal. Only the existing SDK engine aggregate package is
+    # allowed to use this marker; arbitrary packages cannot bypass the list.
+    if (stripped ~ /^聚合许可$/) return (name in aggregate_allowed)
+    if (length(stripped) == 0) return 0
+    n = split(stripped, parts, /[ \t]*\+[ \t]*/)
+    for (i = 1; i <= n; i++) {
+      part = trim(parts[i])
+      if (!(part in allowed)) return 0
+    }
+    return 1
+  }
+  BEGIN {
+    allowed["MIT"] = 1
+    allowed["BSD-2-Clause"] = 1
+    allowed["BSD-3-Clause"] = 1
+    allowed["Apache-2.0"] = 1
+    allowed["ISC"] = 1
+    allowed["MPL-2.0"] = 1
+    allowed["GPL-3.0-only"] = 1
+    allowed["GPL-3.0-or-later"] = 1
+    allowed["LGPL-2.1-only"] = 1
+    allowed["LGPL-3.0-only"] = 1
+    # Explicit allowlist of existing aggregate-license rows. Currently the
+    # Dart/Flutter SDK engine package sky_engine is the only such entry in
+    # LICENSES/pub-dependencies.tsv.
+    aggregate_allowed["sky_engine"] = 1
+  }
   FILENAME == ARGV[1] {
     lock_ver[$1] = $2
     lock_kind[$1] = $3
@@ -262,6 +328,9 @@ awk -F'\t' '
     if (lic == "") {
       printf "LICENSES/pub-dependencies.tsv license is empty for %s\n", name
       bad = 1
+    } else if (!license_family_allowed(name, lic)) {
+      printf "license family not allowlisted: %s: %s\n", name, lic
+      bad = 1
     }
     if (oblig == "") {
       printf "LICENSES/pub-dependencies.tsv obligations are empty for %s\n", name
@@ -302,10 +371,6 @@ while IFS=$'\t' read -r name ver dep; do
   case "$name" in
     flutter|flutter_test)
       check_license_file "$LICENSE_DIR/Flutter-SDK-LICENSE.txt" "$name"
-      ;;
-    flutter_blue_plus)
-      check_license_file "$LICENSE_DIR/FlutterBluePlus-${ver}-LICENSE.txt" "$name"
-      check_license_file "$LICENSE_DIR/FlutterBluePlus-${ver}-NOTICE.md" "$name"
       ;;
     flutter_opus)
       check_license_file "$LICENSE_DIR/flutter_opus-${ver}-LICENSE.txt" "$name"

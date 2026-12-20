@@ -5,14 +5,18 @@
 # story about licensing and product identity:
 #   1. root LICENSE — MIT text for the project's own code + explicit scope
 #   2. NOTICE — attribution, same-name/different-object rule, image rights
-#   3. THIRD-PARTY.md — third-party inventory incl. the FlutterBluePlus
-#      non-OSI license, with the allowed-distribution nuance intact
+#   3. THIRD-PARTY.md — third-party inventory + all-OSI-approved dependency
+#      statement, plus reverse assertions against stale FlutterBluePlus /
+#      non-OSI / commercial-license wording in LICENSE, NOTICE and
+#      THIRD-PARTY.md
 #   4. upstream notices — soundcore-manager (MIT) and blackhole-src
 #      (GPL-3.0-only modified build) kept intact
 #   5. LICENSES/ — vendored texts present and SHA256SUMS verifies
 #   6. no draft / candidate / placeholder wording in license-facing docs
 #   7. packaging docs agree with packaging/product.env, and the public tree
 #      contains no preview bundle ID, private-doc reference or personal path
+#   8. public docs and dependency manifests carry no stale FlutterBluePlus
+#      wording (CHANGELOG.md is intentionally excluded: it keeps history)
 #
 # It works with or without .git metadata (a `.git` directory, a `.git` gitdir
 # pointer file in a linked worktree or submodule, or none inside `git archive`),
@@ -26,7 +30,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
+cd "$ROOT" || exit 2
 PRODUCT_ENV="$ROOT/packaging/product.env"
 [ -f "$PRODUCT_ENV" ] || { echo "missing product env: $PRODUCT_ENV" >&2; exit 2; }
 # shellcheck disable=SC1090
@@ -94,14 +98,26 @@ has LICENSE "THE SOFTWARE IS PROVIDED" "MIT warranty disclaimer present"
 has LICENSE "License scope" "LICENSE states the license scope"
 has LICENSE "GPL-3.0-only" "LICENSE scopes blackhole-src as GPL-3.0-only"
 has LICENSE "blackhole-src/" "LICENSE names the GPL directory"
-has LICENSE "FlutterBluePlus" "LICENSE points at the FlutterBluePlus exception"
+has LICENSE "under an OSI-approved open-source license" "LICENSE states all software dependencies use OSI-approved licenses"
 has LICENSE "not covered by the MIT or GPL-3.0-only grants" "LICENSE excludes image/brand rights"
 has LICENSE "examples/" "LICENSE scopes examples/ under the MIT grant"
 has LICENSE "examples/asr-shims/README.md" "LICENSE names the optional ASR examples"
 lacks_re LICENSE '<COPYRIGHT[[:space:]]+HOLDER' "no unresolved copyright placeholder"
+# Reverse assertions: the dependency tree is all-OSI now, so stale
+# FlutterBluePlus / non-commercial wording must be gone. Keep the bare
+# "relicens" check off LICENSE (its "not relicensed" clause is legitimate)
+# and never match bare "商业许可" (the standard sentence says "非商业许可").
+lacks LICENSE "FlutterBluePlus" "LICENSE no longer lists FlutterBluePlus"
+lacks LICENSE "flutter_blue_plus" "LICENSE no longer references flutter_blue_plus"
+lacks LICENSE "营利使用" "LICENSE has no commercial-use restriction wording"
+lacks LICENSE "需商业许可" "LICENSE has no commercial-license requirement wording (需商业许可)"
+lacks LICENSE "需要商业许可" "LICENSE has no commercial-license requirement wording (需要商业许可)"
+lacks LICENSE "商业授权" "LICENSE has no commercial-authorization wording"
+lacks LICENSE "relicensing is prohibited" "LICENSE no longer states relicensing is prohibited"
+lacks LICENSE "禁止再许可" "LICENSE no longer prohibits sublicensing"
 
 # ---------------------------------------------------------------------------
-# 2. NOTICE: attribution, same-name rule, image rights, FlutterBluePlus
+# 2. NOTICE: attribution, same-name rule, image rights, OSI statement
 # ---------------------------------------------------------------------------
 group "2 NOTICE (attribution + identity)"
 has NOTICE "同名但不是同一个对象" "NOTICE explains the same-name/different-object rule"
@@ -111,34 +127,88 @@ has NOTICE "GPL-3.0-only" "NOTICE scopes the driver under GPL-3.0-only"
 has NOTICE "examples/" "NOTICE includes examples/ in the root license scope"
 has NOTICE "blackhole-src/NOTICE" "NOTICE points at the GPL modification notice"
 has NOTICE "Rocky Shi" "NOTICE keeps the upstream MIT attribution"
-has NOTICE "FlutterBluePlus" "NOTICE discloses FlutterBluePlus"
-has NOTICE "非 OSI" "NOTICE states FlutterBluePlus is non-OSI"
-has NOTICE "商业许可" "NOTICE states commercial use needs a commercial license"
+has NOTICE "全部软件依赖均采用 OSI 认可的开源许可" "NOTICE states all software dependencies use OSI-approved licenses"
 has NOTICE "图片与品牌素材" "NOTICE has an image/brand-rights section"
 has NOTICE "不在本项目的 MIT 或 GPL-3.0-only 授权范围内" "NOTICE excludes image/brand rights"
 has NOTICE "$LEGACY_DRIVER_NAME_A" "NOTICE lists the oldest legacy bundle"
 has NOTICE "$LEGACY_DRIVER_ID_A" "NOTICE lists the oldest legacy bundle ID"
 has NOTICE "$LEGACY_DRIVER_NAME_B" "NOTICE lists the second legacy bundle"
 has NOTICE "$LEGACY_DRIVER_ID_B" "NOTICE lists the second legacy bundle ID"
+# Reverse assertions: stale FlutterBluePlus / non-commercial wording must be
+# gone. Never match bare "商业许可": the required OSI sentence contains
+# "非商业许可".
+lacks NOTICE "FlutterBluePlus" "NOTICE no longer lists FlutterBluePlus"
+lacks NOTICE "flutter_blue_plus" "NOTICE no longer references flutter_blue_plus"
+lacks NOTICE "营利使用" "NOTICE has no commercial-use restriction wording"
+lacks NOTICE "需商业许可" "NOTICE has no commercial-license requirement wording (需商业许可)"
+lacks NOTICE "需要商业许可" "NOTICE has no commercial-license requirement wording (需要商业许可)"
+lacks NOTICE "商业授权" "NOTICE has no commercial-authorization wording"
+lacks NOTICE "relicens" "NOTICE has no relicense/relicensing wording"
+lacks NOTICE "relicensing is prohibited" "NOTICE no longer states relicensing is prohibited"
+lacks NOTICE "禁止再许可" "NOTICE no longer prohibits sublicensing"
 
 # ---------------------------------------------------------------------------
-# 3. THIRD-PARTY.md: inventory + FlutterBluePlus nuance
+# 3. THIRD-PARTY.md: inventory + all-OSI-approved dependency statement
 # ---------------------------------------------------------------------------
 group "3 THIRD-PARTY.md (third-party inventory)"
-for comp in "flutter_opus" "libopus" "pointycastle" "Material Icons" "FlutterBluePlus"; do
+for comp in "flutter_opus" "libopus" "pointycastle" "Material Icons"; do
   has THIRD-PARTY.md "$comp" "THIRD-PARTY.md lists $comp"
 done
-has THIRD-PARTY.md "FlutterBluePlus License 1.5" "FlutterBluePlus license version stated"
-has THIRD-PARTY.md "非 OSI" "FlutterBluePlus is marked non-OSI"
-has THIRD-PARTY.md "营利使用" "FlutterBluePlus commercial-use restriction stated"
-has THIRD-PARTY.md "商业许可" "FlutterBluePlus commercial license requirement stated"
-has THIRD-PARTY.md "relicense" "FlutterBluePlus no-sublicense rule stated"
-has THIRD-PARTY.md "个人/非营利可按该许可分发源码或" "FlutterBluePlus permits non-commercial binary distribution"
+has THIRD-PARTY.md "全部软件依赖均采用 OSI 认可的开源许可" "THIRD-PARTY.md states all software dependencies use OSI-approved licenses"
 lacks THIRD-PARTY.md "禁止二进制分发" "no false claim that binary distribution is forbidden"
 has THIRD-PARTY.md "BSD-3-Clause" "libopus/Flutter licenses inventoried"
 has THIRD-PARTY.md "CC BY 4.0" "Material Icons CC BY 4.0 stated"
 has THIRD-PARTY.md "GPLv3 §6" "GPL corresponding-source mechanism stated"
 has THIRD-PARTY.md "对应源码" "GPL corresponding source requirement stated"
+# Reverse assertions: stale FlutterBluePlus / non-commercial wording must be
+# gone. Never match bare "商业许可": the required OSI sentence contains
+# "非商业许可".
+lacks THIRD-PARTY.md "FlutterBluePlus" "THIRD-PARTY.md no longer lists FlutterBluePlus"
+lacks THIRD-PARTY.md "flutter_blue_plus" "THIRD-PARTY.md no longer references flutter_blue_plus"
+lacks THIRD-PARTY.md "营利使用" "THIRD-PARTY.md has no commercial-use restriction wording"
+lacks THIRD-PARTY.md "需商业许可" "THIRD-PARTY.md has no commercial-license requirement wording (需商业许可)"
+lacks THIRD-PARTY.md "需要商业许可" "THIRD-PARTY.md has no commercial-license requirement wording (需要商业许可)"
+lacks THIRD-PARTY.md "商业授权" "THIRD-PARTY.md has no commercial-authorization wording"
+lacks THIRD-PARTY.md "relicens" "THIRD-PARTY.md has no relicense/relicensing wording"
+lacks THIRD-PARTY.md "relicensing is prohibited" "THIRD-PARTY.md no longer states relicensing is prohibited"
+lacks THIRD-PARTY.md "禁止再许可" "THIRD-PARTY.md no longer prohibits sublicensing"
+
+# ---------------------------------------------------------------------------
+# 3b. public docs: no stale FlutterBluePlus / flutter_blue_plus wording
+# ---------------------------------------------------------------------------
+group "3b public docs (no stale FlutterBluePlus references)"
+# CHANGELOG.md is deliberately excluded: it keeps the historical entries that
+# document the removal. Missing files pass via lacks(), keeping the tarball
+# fixture in verify-license-coverage-test.sh working without every doc.
+for f in \
+  LICENSE NOTICE THIRD-PARTY.md \
+  CONTRIBUTING.md \
+  README.md README.en.md \
+  INSTALL.md INSTALL.en.md \
+  DEPLOYMENT.md SECURITY.md \
+  docs/README.md docs/RELEASING.md \
+  docs/architecture.md docs/architecture.en.md \
+  docs/install-from-source.md docs/install-from-source.en.md \
+  docs/contributing/verification.md \
+  soundcore-manager/README.md \
+  packaging/README.md packaging/install-notes.txt \
+  packaging/ci/release-notes-template.md \
+  .github/pull_request_template.md; do
+  lacks "$f" "FlutterBluePlus" "$f has no stale FlutterBluePlus reference"
+  lacks "$f" "flutter_blue_plus" "$f has no stale flutter_blue_plus reference"
+done
+
+# ---------------------------------------------------------------------------
+# 3c. dependency manifests: FlutterBluePlus must stay out of the tree
+# ---------------------------------------------------------------------------
+group "3c dependency manifests (no FlutterBluePlus dependency)"
+for f in \
+  soundcore-manager/pubspec.yaml \
+  soundcore-manager/pubspec.lock \
+  soundcore-manager/macos/Flutter/GeneratedPluginRegistrant.swift; do
+  lacks "$f" "flutter_blue_plus" "$f has no flutter_blue_plus dependency"
+  lacks "$f" "FlutterBluePlus" "$f has no FlutterBluePlus dependency"
+done
 
 # ---------------------------------------------------------------------------
 # 4. upstream notices: soundcore-manager MIT, blackhole-src GPL
@@ -164,13 +234,11 @@ has blackhole-src/BlackHole/BlackHole.c "Modified 2026-12 by Lionelsy" "BlackHol
 # 4b. installer scripts must keep their executable bit (tarball and git index)
 # ---------------------------------------------------------------------------
 group "4b installer script permissions"
-DRIVER_SCRIPTS_OK=1
 for s in packaging/driver-scripts/preinstall packaging/driver-scripts/postinstall; do
   if [ -f "$s" ] && [ -x "$s" ]; then
     pass "$s is present and executable"
   else
     fail "$s is missing or not executable (Installer silently skips it)"
-    DRIVER_SCRIPTS_OK=0
   fi
 done
 if has_git_metadata; then
@@ -223,8 +291,6 @@ for f in \
   GPL-3.0-BlackHole.txt \
   Flutter-SDK-LICENSE.txt \
   MIT-Soundcore-Manager.txt \
-  FlutterBluePlus-2.3.10-LICENSE.txt \
-  FlutterBluePlus-2.3.10-NOTICE.md \
   libopus-COPYING.txt \
   flutter_opus-1.0.4-LICENSE.txt \
   MaterialIcons-LICENSE.txt \

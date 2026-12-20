@@ -14,9 +14,7 @@ import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/device_delete_policy.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/ui/widgets/scan_sheet.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
-// ignore: depend_on_referenced_packages
-import 'package:flutter_blue_plus_platform_interface/flutter_blue_plus_platform_interface.dart';
+import 'package:anker_recorder/ble/ble_types.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -24,6 +22,7 @@ import 'package:provider/provider.dart';
 
 import '../support/app_test_root.dart';
 import '../support/fake_ble_service_base.dart';
+import '../support/fake_ble_transport.dart';
 
 late AppTestRoot _testRoot;
 
@@ -334,153 +333,25 @@ class _ControllerFakeBle extends FakeBleServiceBase {
   }
 }
 
-final class _FakeFbpPlatform extends FlutterBluePlusPlatform {
-  final StreamController<BmConnectionStateResponse> connectionStates =
-      StreamController<BmConnectionStateResponse>.broadcast();
-  final StreamController<BmBluetoothAdapterState> adapterStates =
-      StreamController<BmBluetoothAdapterState>.broadcast();
-  final StreamController<BmDiscoverServicesResult> discoveredServices =
-      StreamController<BmDiscoverServicesResult>.broadcast();
-  final StreamController<BmDescriptorData> descriptorWritten =
-      StreamController<BmDescriptorData>.broadcast();
-
-  Future<bool> Function(BmConnectRequest request)? onConnect;
-  Future<bool> Function(BmDisconnectRequest request)? onDisconnect;
-  Future<bool> Function(BmDiscoverServicesRequest request)? onDiscoverServices;
-
-  int connectCalls = 0;
-  int disconnectCalls = 0;
-  int discoverCalls = 0;
-  final List<String> disconnectedIds = <String>[];
-
-  void resetForTest() {
-    onConnect = null;
-    onDisconnect = null;
-    onDiscoverServices = null;
-    connectCalls = 0;
-    disconnectCalls = 0;
-    discoverCalls = 0;
-    disconnectedIds.clear();
-  }
-
-  void emitConnection(String remoteId, BmConnectionStateEnum state) {
-    connectionStates.add(
-      BmConnectionStateResponse(
-        remoteId: DeviceIdentifier(remoteId),
-        connectionState: state,
-        disconnectReasonCode: 0,
-        disconnectReasonString: 'test',
-      ),
-    );
-  }
-
-  @override
-  Stream<BmConnectionStateResponse> get onConnectionStateChanged =>
-      connectionStates.stream;
-
-  @override
-  Stream<BmBluetoothAdapterState> get onAdapterStateChanged =>
-      adapterStates.stream;
-
-  @override
-  Stream<BmDiscoverServicesResult> get onDiscoveredServices =>
-      discoveredServices.stream;
-
-  @override
-  Stream<BmDescriptorData> get onDescriptorWritten => descriptorWritten.stream;
-
-  @override
-  Future<BmBluetoothAdapterState> getAdapterState(
-    BmBluetoothAdapterStateRequest request,
-  ) async => BmBluetoothAdapterState(adapterState: BmAdapterStateEnum.on);
-
-  @override
-  Future<bool> stopScan(BmStopScanRequest request) async => false;
-
-  @override
-  Future<bool> connect(BmConnectRequest request) {
-    connectCalls++;
-    final handler = onConnect;
-    if (handler != null) return handler(request);
-    return Future<bool>.value(false);
-  }
-
-  @override
-  Future<bool> disconnect(BmDisconnectRequest request) {
-    disconnectCalls++;
-    disconnectedIds.add(request.remoteId.str);
-    final handler = onDisconnect;
-    if (handler != null) return handler(request);
-    return Future<bool>.value(false);
-  }
-
-  @override
-  Future<bool> discoverServices(BmDiscoverServicesRequest request) {
-    discoverCalls++;
-    final handler = onDiscoverServices;
-    if (handler != null) return handler(request);
-    return Future<bool>.value(false);
-  }
-
-  @override
-  Future<bool> setNotifyValue(BmSetNotifyValueRequest request) async => false;
-}
-
-_FakeFbpPlatform _fbp = _FakeFbpPlatform();
+FakeBleTransport _fbp = FakeBleTransport();
 
 Future<void> _primeAdapterState() async {
-  await FlutterBluePlus.adapterState.first.timeout(const Duration(seconds: 2));
+  await _fbp.adapterState.first.timeout(const Duration(seconds: 2));
 }
 
-BmDiscoverServicesResult _d3200Services(String remoteId) {
-  final id = DeviceIdentifier(remoteId);
+List<FakeBleGattService> _d3200Services(String remoteId) {
   final serviceUuid = AnkerUuids.d3200Service;
-  BmCharacteristicProperties props({bool write = false, bool notify = false}) =>
-      BmCharacteristicProperties(
-        broadcast: false,
-        read: false,
-        writeWithoutResponse: false,
-        write: write,
-        notify: notify,
-        indicate: false,
-        authenticatedSignedWrites: false,
-        extendedProperties: false,
-        notifyEncryptionRequired: false,
-        indicateEncryptionRequired: false,
-      );
-  return BmDiscoverServicesResult(
-    remoteId: id,
-    services: [
-      BmBluetoothService(
-        remoteId: id,
-        primaryServiceUuid: null,
-        serviceUuid: serviceUuid,
-        characteristics: [
-          BmBluetoothCharacteristic(
-            remoteId: id,
-            primaryServiceUuid: null,
-            serviceUuid: serviceUuid,
-            characteristicUuid: AnkerUuids.write,
-            instanceId: 0,
-            descriptors: [],
-            properties: props(write: true),
-          ),
-          BmBluetoothCharacteristic(
-            remoteId: id,
-            primaryServiceUuid: null,
-            serviceUuid: serviceUuid,
-            characteristicUuid: AnkerUuids.readNotify,
-            instanceId: 0,
-            descriptors: [],
-            properties: props(notify: true),
-          ),
-        ],
-      ),
-    ],
-    success: true,
-    errorCode: 0,
-    errorString: '',
+  final write = FakeBleGattCharacteristic(
+    AnkerUuids.write,
+    const CharacteristicProperties(write: true),
   );
+  final notify = FakeBleGattCharacteristic(
+    AnkerUuids.readNotify,
+    const CharacteristicProperties(notify: true),
+  );
+  return <FakeBleGattService>[
+    FakeBleGattService(serviceUuid, <FakeBleGattCharacteristic>[write, notify]),
+  ];
 }
 
 /// A sheet controller whose [connect] never completes on its own, so an
@@ -517,8 +388,7 @@ void main() {
 
   setUpAll(() async {
     _testRoot = await installAppTestRoot('anker_realtime_connect_regression_');
-    _fbp = _FakeFbpPlatform();
-    FlutterBluePlusPlatform.instance = _fbp;
+    _fbp = FakeBleTransport();
   });
 
   tearDownAll(() async {
@@ -1544,9 +1414,10 @@ void main() {
       const id = 'AA:BB:CC:DD:EE:41';
       _fbp.resetForTest();
       await _primeAdapterState();
-      _fbp.onConnect = (request) async => true;
-      _fbp.onDisconnect = (request) async => false;
-      final service = BleService()..connectSettleDelay = Duration.zero;
+      _fbp.onConnect = (device, timeout) async {};
+      _fbp.onDisconnect = (device) async {};
+      final service = BleService(transport: _fbp)
+        ..connectSettleDelay = Duration.zero;
       addTearDown(() async {
         await service.dispose();
       });
@@ -1559,8 +1430,8 @@ void main() {
         () => _fbp.connectCalls == 1,
         reason: 'the platform connect starts',
       );
-      // The fake platform reported a pending link: FBP connect holds the
-      // global BLE operation mutex while it waits for the connection event.
+      // The fake transport accepted the connect request without emitting a
+      // connected event, so the attempt is still waiting for link-up.
       await _pump(60);
       expect(service.isConnecting, isTrue);
       expect(service.device, isNotNull);
@@ -1573,7 +1444,7 @@ void main() {
         timeoutError = e;
       }
       if (timeoutError != null) {
-        _fbp.emitConnection(id, BmConnectionStateEnum.disconnected);
+        _fbp.emitConnection(id, connected: false);
         try {
           await connectFuture.timeout(const Duration(seconds: 2));
         } catch (_) {}
@@ -1597,7 +1468,7 @@ void main() {
       );
 
       // Release the platform connect waiting on its state event.
-      _fbp.emitConnection(id, BmConnectionStateEnum.disconnected);
+      _fbp.emitConnection(id, connected: false);
       try {
         await connectFuture.timeout(const Duration(seconds: 2));
       } catch (_) {}
@@ -1609,19 +1480,14 @@ void main() {
         const id = 'AA:BB:CC:DD:EE:42';
         _fbp.resetForTest();
         await _primeAdapterState();
-        _fbp.onConnect = (request) async {
-          _fbp.emitConnection(
-            request.remoteId.str,
-            BmConnectionStateEnum.connected,
-          );
-          return true;
+        _fbp.onConnect = (device, timeout) async {
+          _fbp.emitConnection(device.remoteId, connected: true);
         };
-        _fbp.onDisconnect = (request) async => false;
-        _fbp.onDiscoverServices = (request) async {
-          _fbp.discoveredServices.add(_d3200Services(request.remoteId.str));
-          return true;
-        };
-        final service = BleService()..connectSettleDelay = Duration.zero;
+        _fbp.onDisconnect = (device) async {};
+        _fbp.onDiscoverServices = (device) async =>
+            _d3200Services(device.remoteId);
+        final service = BleService(transport: _fbp)
+          ..connectSettleDelay = Duration.zero;
         addTearDown(() async {
           await service.dispose();
         });
@@ -1735,9 +1601,10 @@ void main() {
       const nextId = 'AA:BB:CC:DD:EE:62';
       _fbp.resetForTest();
       await _primeAdapterState();
-      _fbp.onConnect = (request) async => false;
-      _fbp.onDisconnect = (request) async => false;
-      final service = BleService()..connectSettleDelay = Duration.zero;
+      _fbp.onConnect = (device, timeout) async {};
+      _fbp.onDisconnect = (device) async {};
+      final service = BleService(transport: _fbp)
+        ..connectSettleDelay = Duration.zero;
       addTearDown(() async {
         await service.dispose();
       });
@@ -1776,7 +1643,7 @@ void main() {
 
       final attempts = <String>[];
       service.debugConnectOnce = (device, attempt, maxAttempts) async {
-        attempts.add(device.remoteId.str);
+        attempts.add(device.remoteId);
       };
       await service.connect(nextId).timeout(const Duration(seconds: 1));
       expect(attempts, [nextId]);
@@ -1788,15 +1655,16 @@ void main() {
       const id = 'AA:BB:CC:DD:EE:63';
       _fbp.resetForTest();
       await _primeAdapterState();
-      final gate = Completer<bool>();
-      _fbp.onConnect = (request) {
-        if (request.remoteId.str == id) return gate.future;
-        return Future<bool>.value(false);
+      final gate = Completer<void>();
+      _fbp.onConnect = (device, timeout) {
+        if (device.remoteId == id) return gate.future;
+        return Future<void>.value();
       };
-      _fbp.onDisconnect = (request) async => false;
-      final service = BleService()..connectSettleDelay = Duration.zero;
+      _fbp.onDisconnect = (device) async {};
+      final service = BleService(transport: _fbp)
+        ..connectSettleDelay = Duration.zero;
       addTearDown(() async {
-        if (!gate.isCompleted) gate.complete(false);
+        if (!gate.isCompleted) gate.complete();
         await service.dispose();
       });
       final events = <bool>[];
@@ -1819,7 +1687,7 @@ void main() {
         timeoutError = e;
       }
       if (timeoutError != null) {
-        gate.complete(false);
+        gate.complete();
         try {
           await connectFuture.timeout(const Duration(seconds: 2));
         } catch (_) {}
@@ -1838,9 +1706,46 @@ void main() {
       expect(service.device, isNull);
       expect(events, [false]);
 
-      gate.complete(false);
+      gate.complete();
       await connectFuture.timeout(const Duration(seconds: 2));
       expect(service.isConnected, isFalse);
+    });
+
+    test('a didFailToConnect before connected fails link-up fast on every '
+        'retry instead of waiting out the 18 s timeout', () async {
+      const id = 'AA:BB:CC:DD:EE:64';
+      _fbp.resetForTest();
+      await _primeAdapterState();
+      _fbp.onConnect = (device, timeout) async {
+        // Accepted-only connect followed by a terminal disconnect push without
+        // ever publishing connected (the didFailToConnect path).
+        _fbp.emitConnection(device.remoteId, connected: false);
+      };
+      _fbp.onDisconnect = (device) async {};
+      final service = BleService(transport: _fbp)
+        ..connectSettleDelay = Duration.zero;
+      service.debugRetryDelay = (_) => Duration.zero;
+      addTearDown(() async {
+        await service.dispose();
+      });
+
+      final watch = Stopwatch()..start();
+      await expectLater(service.connect(id), throwsA(isA<StateError>()));
+      watch.stop();
+
+      expect(
+        _fbp.connectCalls,
+        4,
+        reason: 'every failed attempt is surfaced, not hidden behind timeout',
+      );
+      expect(
+        watch.elapsed,
+        lessThan(const Duration(seconds: 3)),
+        reason: 'no attempt may wait the 18 s link-up timeout',
+      );
+      expect(service.isConnected, isFalse);
+      expect(service.isConnecting, isFalse);
+      expect(service.device, isNull);
     });
   });
 }

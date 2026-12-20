@@ -2,9 +2,9 @@
 // per-peripheral counting, leading + trailing emission and teardown safety.
 //
 // Every case drives the real `startScan()` / `stopScan()` / `dispose()` path.
-// Only the FlutterBluePlus calls are replaced (prepare, result source, platform
-// start/stop) through the service's test seams; the round bookkeeping, parsing,
-// sorting and throttle are the production code.
+// Only the platform transport calls are replaced (prepare, result source,
+// platform start/stop) through the service's test seams; the round
+// bookkeeping, parsing, sorting and throttle are the production code.
 //
 // Real timers are used: awaiting a stream subscription's cancellation inside a
 // fake-async widget test does not resume the body, so the round hand-off could
@@ -15,9 +15,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:anker_recorder/ble/ble_service.dart';
+import 'package:anker_recorder/ble/ble_types.dart';
 import 'package:anker_recorder/ble/uuids.dart';
 import 'package:anker_recorder/protocol/models.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -392,14 +392,46 @@ void main() {
     );
   });
 
-  test('the result source is the non-replaying scan stream', () {
+  test('the result source is the non-replaying transport scan stream', () {
     final source = File('lib/ble/ble_service.dart').readAsStringSync();
-    expect(source, contains('onScanResults'));
+    final transport = File(
+      'lib/ble/transport/method_channel_ble_transport.dart',
+    ).readAsStringSync();
     expect(
       source,
-      isNot(contains('FlutterBluePlus.scanResults.listen')),
-      reason: 'listening to the replaying stream would re-emit the previous '
-          'round results into a new round',
+      contains('debugScanResultSource?.call() ?? _transport.onScanResults'),
+      reason: 'the service must consume the non-replaying port scan stream',
+    );
+    expect(
+      source,
+      isNot(contains('onScanResults.skip(')),
+      reason: 'the port drops stale scan rounds itself; skip() would also '
+          'hide results from a new round',
+    );
+    expect(
+      transport,
+      contains('scanId != currentId'),
+      reason: 'the port must drop advertisements from an older scan round',
+    );
+    expect(
+      source,
+      isNot(contains('flutter_blue_plus')),
+      reason: 'the Dart BLE layer must not depend on the retired plugin',
+    );
+    expect(
+      source,
+      isNot(contains('FlutterBluePlus')),
+      reason: 'the Dart BLE layer must not depend on the retired plugin',
+    );
+    expect(
+      transport,
+      isNot(contains('flutter_blue_plus')),
+      reason: 'the Dart BLE layer must not depend on the retired plugin',
+    );
+    expect(
+      transport,
+      isNot(contains('FlutterBluePlus')),
+      reason: 'the Dart BLE layer must not depend on the retired plugin',
     );
   });
 }
@@ -484,11 +516,10 @@ ScanResult _advertisement({
   int rssi = -50,
 }) {
   return ScanResult(
-    device: BluetoothDevice.fromId(id),
+    remoteId: id,
     advertisementData: AdvertisementData(
       advName: name,
       txPowerLevel: null,
-      appearance: null,
       connectable: true,
       manufacturerData: const <int, List<int>>{},
       serviceData: const <Guid, List<int>>{},

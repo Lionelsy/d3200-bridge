@@ -299,7 +299,7 @@ verify_release_dir() { # <assets-dir> <source-sha> <release-tag>
     "SHA256SUMS.txt" \
     "SOURCE-SHA.txt" \
     "GPL-3.0-only" \
-    "FlutterBluePlus" \
+    "全部软件依赖均采用 OSI 认可的开源许可" \
     "$source_archive" \
     "$release_tag" \
     "$source_sha" \

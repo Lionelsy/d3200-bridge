@@ -71,6 +71,34 @@ Typeless 等输入应用
 - **回环边界**：`127.0.0.1:17890` 仅绑定 IPv4 回环、无鉴权；App 每次启动都会 bind，但设备不录音时连接收不到 PCM，设备录音期间同机任意进程都可连上读取。威胁模型假设单用户 Mac，详见 [SECURITY.md](../SECURITY.md)。
 - **PcmTap 连接管理**：accept 后立即 `socket.listen` 回收空闲或半关闭对端的 EOF，避免 CLOSE_WAIT 客户端残留；广播直接 `socket.add()`，不每帧 `flush()`（会触发 `StreamSink is bound to a stream` 并丢客户端）；`dispose` 先做 250 ms 优雅关闭再强制销毁。测试不得指向真实 17890，使用系统分配端口（`port 0`）。
 
+## BLE 层（原生 CoreBluetooth）
+
+BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth 实现，不引入第三方 BLE 插件。分层与调用路径：
+
+```text
+BleService（Dart 编排：扫描轮次、连接代次、重试、特征选择、帧重组）
+  │ 依赖端口
+  ▼
+BleTransport（lib/ble/transport/ble_transport.dart；生产 MethodChannelBleTransport，测试 FakeBleTransport）
+  │ soundcore/ble (MethodChannel) + soundcore/ble/notifications (EventChannel)
+  ▼
+BleChannel（macos/Runner/Ble/BleChannel.swift：参数校验、主线程投递）
+  │ BLE 专用串行队列（io.github.lionelsy.d3200bridge.ble，QoS .userInitiated）
+  ▼
+BleCentralService（macos/Runner/Ble/BleCentralService.swift：扫描/连接/待决请求/超时/清理状态机，不 import CoreBluetooth）
+  │ BleRadio 协议端口
+  ▼
+CoreBluetoothRadio（macos/Runner/Ble/CoreBluetoothRadio.swift：唯一 import CoreBluetooth 的文件，持有 CBCentralManager/CBPeripheral）
+  ▼
+CBCentralManager / CBPeripheral
+```
+
+- **通道与事件**：`soundcore/ble`（MethodChannel）承载 `getAdapterState`、`subscribe`/`unsubscribe`、`startScan`/`stopScan`、`getSystemDevices`、`connect`/`disconnect`、`discoverServices`、`setNotifyValue`、`writeCharacteristic`，原生→Dart 推送 `adapterStateChanged`、`scanStateChanged`、`scanResult`、`connectionStateChanged`。`soundcore/ble/notifications`（EventChannel）只承载通知数据：按到达顺序合批，每个主线程 turn 至多一条消息，保留每条通知边界、不拼接字节，无监听者时丢弃；载荷为 `List<Map>`，每项键精确为 `remote_id`（`String`）、`service_uuid` 与 `characteristic_uuid`（`String`）、`value`（`FlutterStandardTypedData`）。该 `List<Map>` 条目形状是定稿契约，取代早期草案的 `List<Uint8List>`，Dart 与 Swift 两侧按此对齐。
+- **线程与生命周期**：CoreBluetooth 回调与 `BleCentralService` 状态只在专用串行队列 `io.github.lionelsy.d3200bridge.ble`（QoS `.userInitiated`）上访问，无锁；`BleChannel` 是唯一把 Flutter 调用/回调投递到主线程的文件（私有 `deliverOnMain`），`BleCentralService` 与 `CoreBluetoothRadio` 不出现 `DispatchQueue.main`。`BleChannel.install(messenger:)` 只注册两个通道，不创建 service/central；首个合法方法调用或通知 EventChannel `listen` 才通过可注入的 `radioFactory` 创建一次（未知方法、`bad_args` 与未创建前的 `unsubscribe` 不创建），`unsubscribe`/`onCancel` 后延迟 1 s 复查，无订阅者且无监听者时停扫、断开并清理。
+- **标识与 UUID 线格式**：`remoteId`/`remote_id` 原样使用 `CBPeripheral.identifier.uuidString`（大写 8-4-4-4-12）；服务、特征与服务数据 UUID 的线格式统一为小写带连字符 128-bit（`0000xxxx-0000-1000-8000-00805f9b34fb`），输入解析大小写不敏感并接受 32 位无连字符，规范化后再匹配；Dart `Guid.str128` 同样输出小写。日志不记录特征值、写入内容或通知数据。
+- **状态回放与状态恢复**：状态回放不走 EventChannel；原生在 `subscribe` 应答之后（主线程顺序排在应答后）推送当前 `adapterStateChanged`，并对每个当前 connected 会话（含 `willRestoreState` 恢复的 connected 会话）推送 `connectionStateChanged(connected)`，扫描中可再推 `scanStateChanged`；已 connected 的 `connect` 请求幂等成功。状态恢复不依赖 CoreBluetooth state restoration：macOS 上是否实际触发未核实，系统已连接设备的查询主路径是 `getSystemDevices`；`willRestoreState` 恢复的非 connected peripheral 只保留在 `knownPeers`、不自动重连，会话终结后释放。
+- **测试与验证边界**：Dart 侧以 `FakeBleTransport` 覆盖扫描轮次（旧 `scan_id` 结果丢弃）、连接代次、通知订阅与状态镜像；RunnerTests 的 `BleCentralServiceTests` 用可注入的 `BleTestRadio`、`BleChannelTests` 用 `BleChannelFakeRadio` 与自建 `BleRecordingMessenger` 覆盖状态机与通道编解码，`BleCentralTypesTests` 只做 `BleCentralTypes` 的 UUID 规范化、状态映射与 payload 线协议（纯类型编解码）检查；三者都不创建真实 `CBCentralManager`、不触发蓝牙权限；`test/tooling/ble_native_source_test.dart` 守卫通道名、线程规则、pbxproj 注册与依赖移除。离线测试与 CI 不等于真机验收：真实 BLE 配对/连接、通知合批时序、权限提示、前后台与状态恢复行为仍需真机确认，未执行项保持未验证。
+
 ## 桥接队列与自愈
 
 桥接的核心不是“把声卡写满”，而是把播放器队列稳定控制在实时边缘；纯决策策略与门控（`RestartPolicy`、`QueueDecision`、`RenderQueueAccounting`、`MonitorSleepState`、`PrerollGate` 等）在 `bridge/BridgePolicy.swift`，入口、运行时以及运行时的时间参数与阈值（如 `probeThreshold`、队列日志 5 s 节拍、漂移校正增益与限幅、1 Hz 检查定时器、tap stale 2 s）在 `bridge/main.swift`，`--self-test` 可在无音频设备的机器上运行 `bridge/BridgeSelfTest.swift` 的纯决策自测。
@@ -205,7 +233,7 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 - **源码归档与许可材料**：`D3200Bridge-<version>-source.tar.gz` 由冻结提交的 `git archive` 生成，只含 `D3200Bridge-<version>/` 前缀下的公开文件（无 `dist/`、私有路径或构建产物），并与 `LICENSE`、`NOTICE`、`THIRD-PARTY.md`、`LICENSES.tar.gz` 同 Release 发布；`LICENSES.tar.gz` 只含 `LICENSES/`。`SOURCE-SHA.txt` / `RELEASE-INFO.txt` 记录冻结源提交与版本/构建号，`build-manifest.txt` 记录驱动 SHA-256 与 App 标记。
 - **签名事实**：App 与驱动为 **ad-hoc 签名**，`D3200Bridge-Installer.pkg` / `D3200Mic-Driver.pkg` **未签名、未公证**，没有 Apple Developer ID、证书或 notarization 步骤，工作流不持有任何签名 secret；文档与 Release notes 不得把它描述为签名或公证过的构建。Gatekeeper 放行方式见 [INSTALL.md](../INSTALL.md)（右键打开或「仍要打开」），不要关闭 SIP 或 Gatekeeper。
 - **工作流加固**：release/CI 的 actions 固定到完整 commit SHA，`flutter pub get` 使用 `--enforce-lockfile`，artifact 上传设置 `overwrite: true`；macOS job 使用编号 runner `macos-15`（不使用已退役的旧标签或 `macos-latest`）。`release-assets.sh` 还校验 `SOURCE-SHA.txt`、`RELEASE-INFO.txt`、`build-manifest.txt`、源码归档前缀与 commit id、`LICENSES.tar.gz` 仅含 `LICENSES/`、目录无多余/缺失文件或符号链接。
-- **发布说明渲染**：`RELEASE-NOTES.md` 由 `packaging/ci/release-notes-template.md` 用固定占位符渲染，只使用既有占位符、不硬编码当前版本/tag/SHA；校验器要求正文包含未签名/未公证、`SHA256SUMS.txt`、`SOURCE-SHA.txt`、`GPL-3.0-only`、依赖非商业许可提示、源码归档名等必备披露且无未替换占位符。
+- **发布说明渲染**：`RELEASE-NOTES.md` 由 `packaging/ci/release-notes-template.md` 用固定占位符渲染，只使用既有占位符、不硬编码当前版本/tag/SHA；校验器要求正文包含未签名/未公证、`SHA256SUMS.txt`、`SOURCE-SHA.txt`、`GPL-3.0-only`、全部软件依赖均采用 OSI 认可的开源许可、源码归档名等必备披露且无未替换占位符。
 - **卸载脚本**：Release 随附的 `uninstall.sh` 与仓库 `packaging/uninstall.sh` 一样**强制要求 root**，未提权会直接退出；可用形式只有 `sudo bash uninstall.sh` 或 `chmod +x uninstall.sh && sudo ./uninstall.sh`（仓库内为 `sudo ./packaging/uninstall.sh`）。默认只删除当前驱动 `D3200Mic.driver`，`--legacy` 才按 bundle 文件名 + bundle ID 清理历史遗留驱动。
 - **构建与运行**：构建机 macOS 13.5+、Xcode 15+、Flutter 3.50.0 stable、CocoaPods（`flutter build macos` 触发 `pod install`）；`soundcore-manager/pubspec.lock` 的下界是 Dart ≥3.13 / Flutter ≥3.47，Flutter 3.47–3.49 未验证。运行机需 macOS 12+、Apple Silicon 与 Intel（universal），使用 pkg 安装需管理员密码但不需要开发环境。
 
@@ -217,13 +245,13 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 - **上游文档与品牌素材**：`blackhole-src/` 中的上游 `CHANGELOG.md`、`VERSION`、`Installer/*.html`、`Images/`、`BlackHole.icns` 等文档与品牌素材**不由本项目重新许可**，权利归各自权利人；[blackhole-src/README.md](../blackhole-src/README.md) 是本项目重写的驱动说明，不是上游 README，按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。
 - **图片与品牌素材**：App 图标、App 内产品图、驱动图标 `D3200Mic.icns`、`blackhole-src/Images/` 中的 BlackHole 素材与 Apple 系统截图不在本项目的 MIT 或 GPL-3.0-only 授予范围内，权利归各自权利人；公开树原有 26 个第三方/品牌图片文件全部保留，`docs/images/workbench-placeholder.svg` 为本项目原创示意图、按 MIT 授权，不计入这 26 个文件，也不改动 NOTICE 的 26 文件声明。
 - **GPLv3 §6 对应源码与同 Release 材料**：分发驱动二进制时，必须按 GPLv3 §6 在同一渠道提供对应源码或提供该条款允许的书面 offer；GitHub Release 流程会在同一 Release 随附固定 tag 源码归档 `D3200Bridge-<version>-source.tar.gz`、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`。驱动 bundle 内同时携带 GPL 全文 `Contents/Resources/LICENSE` 与修改声明 `Contents/Resources/NOTICE`。
-- **FlutterBluePlus 2.3.10 非商业许可**：`flutter_blue_plus` 2.3.10 使用 **FlutterBluePlus License 1.5**（自定义许可，**非 OSI**，不是开源许可）；个人、非营利与经认证的教育机构免费；任何营利使用（包括个人商业使用及营利组织内使用）都必须向权利人取得商业许可，且**禁止再许可（relicensing is prohibited）**；本项目按非商业项目维护、不提供商业授权，也不改变该许可；该许可允许个人与非营利组织按许可条件分发源码或二进制。完整条款见 [THIRD-PARTY.md](../THIRD-PARTY.md) 与 [LICENSES/](../LICENSES/)。
+- **依赖许可**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。完整清单见 [THIRD-PARTY.md](../THIRD-PARTY.md) 与 [LICENSES/](../LICENSES/)。
 - **其余第三方组件与声明**：libopus 1.4（BSD-3-Clause）、Flutter / Dart SDK（BSD-3-Clause）、Material Icons（Google，CC BY 4.0，署名与许可链接见 [NOTICE](../NOTICE)）、pointycastle（MIT，scrypt 子组件 Apache-2.0）等逐项清单与许可全文见 [THIRD-PARTY.md](../THIRD-PARTY.md) 与 [LICENSES/](../LICENSES/)；以上为事实与许可范围说明，不构成法律意见，对外分发前建议咨询律师。
 
 ## 验证边界
 
 - **离线门禁不等于真机验收**：仓库的离线门禁（如 `packaging/verify-offline.sh`）、单元测试、桥接 `--self-test`、发布资产校验与离线性能基准只证明代码逻辑与打包契约；它们不能证明设备音频链路、HAL 驱动或真实硬件时序，不能据此声称某项通过了真机验收。门禁分类、通过判定与记录格式见 [contributing/verification.md](contributing/verification.md)。
-- **未验收硬件/端到端项**：BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点（含断点续传与自动加入真实热点）、驱动安装/HAL 重载、CoreAudio 实际输出，以及部署机上的 30 分钟 soak；此外回读监听空闲休眠的唤醒时序、默认输入守卫在真实蓝牙耳机切换下的行为、主窗口可见性推送与提醒横幅在真实窗口下的表现等仍需真机确认。未执行的项目必须记为 blocked / 未验证，不能写成通过或已经过硬件验收。
+- **未验收硬件/端到端项**：BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点（含断点续传与自动加入真实热点）、驱动安装/HAL 重载、CoreAudio 实际输出，以及部署机上的 30 分钟 soak；此外回读监听空闲休眠的唤醒时序、默认输入守卫在真实蓝牙耳机切换下的行为、主窗口可见性推送与提醒横幅在真实窗口下的表现等仍需真机确认。原生 CoreBluetooth BLE 层的 RunnerTests 与离线测试只用 `BleTestRadio`/`BleChannelFakeRadio`/`BleRecordingMessenger` 与 `FakeBleTransport` 覆盖状态机与通道契约，不触真实 `CBCentralManager`、蓝牙权限或硬件，不能替代上述真机验收。未执行的项目必须记为 blocked / 未验证，不能写成通过或已经过硬件验收。
 - **固件边界**：固件基线为 **04.92**，高于 04.92 基线未验证；固件 03.56+ 的绑定密钥认证**未实现**（上游后续改动不在本仓库），App 只在设备页、首次连接引导与连接/绑定失败提示中给出固件版本提示，只提示，不改变绑定与录音行为。协议来自社区逆向，固件升级后可能失效。
 - **Soak 与部署验收**：30 分钟 soak 属于部署机手动步骤（`bridge/soak-30m.sh`，含 300 s 漂移窗口与日志四态判定），不能在离线环境或 CI 中替代；部署步骤、看门狗人工验收与回滚见 [DEPLOYMENT.md](../DEPLOYMENT.md)。本地测试通过不等于 GitHub Actions 已实跑，未实际运行的 workflow 不得记为 PASS。
 - **已知限制**：仅 macOS（无 Windows / Linux 实现）；`127.0.0.1:17890` 回环无鉴权；端到端约 1–1.5 s 固有延迟；`BlackHole2ch.driver` 可与本项目驱动共存，但系统输入与 Typeless 不要选错设备，也不要建聚合设备；仓库不包含厂商固件、厂商私钥或官方 App 代码；不要与官方 BlackHole 混用输入选择。
@@ -256,6 +284,11 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 | [bridge/DriftResampler.swift](../bridge/DriftResampler.swift) | PCM16 单声道流式线性插值重采样与 `step` 夹紧 |
 | [bridge/AudioProcessor.swift](../bridge/AudioProcessor.swift) | 四档声场 DSP 参数、慢 AGC、expander 与 2 ms 前瞻限幅 |
 | [soundcore-manager/lib/audio/pcm_tap.dart](../soundcore-manager/lib/audio/pcm_tap.dart) | `127.0.0.1:17890` 回环广播、慢客户端断开与监听生命周期 |
+| [soundcore-manager/lib/ble/transport/ble_transport.dart](../soundcore-manager/lib/ble/transport/ble_transport.dart) | Dart BLE 端口 `BleTransport` 与设备/服务/特征接口（测试注入 `FakeBleTransport`） |
+| [soundcore-manager/lib/ble/transport/method_channel_ble_transport.dart](../soundcore-manager/lib/ble/transport/method_channel_ble_transport.dart) | 生产 BLE 传输：`soundcore/ble` 与 `soundcore/ble/notifications` 编解码、状态镜像与 `scan_id` 过滤 |
+| [soundcore-manager/macos/Runner/Ble/BleChannel.swift](../soundcore-manager/macos/Runner/Ble/BleChannel.swift) | 原生 BLE 通道胶水：两通道注册、按需创建、主线程投递与通知合批 |
+| [soundcore-manager/macos/Runner/Ble/BleCentralService.swift](../soundcore-manager/macos/Runner/Ble/BleCentralService.swift) | 原生 BLE 状态机（不 import CoreBluetooth，经 `BleRadio` 端口驱动） |
+| [soundcore-manager/macos/Runner/Ble/CoreBluetoothRadio.swift](../soundcore-manager/macos/Runner/Ble/CoreBluetoothRadio.swift) | `BleRadio` 实现：`CBCentralManager`/`CBPeripheral`、UUID 展开与状态恢复处理 |
 | [soundcore-manager/lib/platform/bridge_service.dart](../soundcore-manager/lib/platform/bridge_service.dart) | helper 启动参数、退避重启、日志写入与 1 MB 轮转、profile 文件原子写 |
 | [soundcore-manager/lib/platform/bridge_health.dart](../soundcore-manager/lib/platform/bridge_health.dart) | 三轴健康解析、失败原因保留、`正常`/`正常（空闲）` 标签与 `endToEndReady` |
 | [soundcore-manager/lib/state/app_settings_store.dart](../soundcore-manager/lib/state/app_settings_store.dart) | 配置默认值、损坏文件 fail-closed、`.corrupt.bak`/`.legacy.bak` 与单键原子更新 |

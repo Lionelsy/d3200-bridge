@@ -160,10 +160,12 @@ swiftc -swift-version 5 -o pcm2blackhole main.swift BridgePolicy.swift BridgeSel
 ### 1.4 构建时的许可材料
 
 驱动来自 GPL-3.0-only 的 BlackHole 修改版（见 [blackhole-src/LICENSE](blackhole-src/LICENSE)
-与 [blackhole-src/NOTICE](blackhole-src/NOTICE)），App 使用第三方依赖，其中
-`flutter_blue_plus` 2.3.10 使用非 OSI 的 FlutterBluePlus License 1.5：个人、非营利与
-经认证教育机构免费；任何营利使用（含个人商业使用）需商业许可，且禁止再许可
-（relicensing is prohibited）；本项目按非商业项目维护、不提供商业授权。
+与 [blackhole-src/NOTICE](blackhole-src/NOTICE)），App 使用第三方依赖：
+当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
+该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
+与原生组件）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方
+BLE 组件；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中
+保留的上游文档与素材不在该句范围内。
 通过 GitHub Release 分发二进制时（发布流程见 [docs/RELEASING.md](docs/RELEASING.md)），
 必须在同一 Release 随附根 [LICENSE](LICENSE)、[NOTICE](NOTICE)、
 [THIRD-PARTY.md](THIRD-PARTY.md)、`LICENSES.tar.gz`，并按 GPLv3 §6 提供固定 tag 的
@@ -548,10 +550,10 @@ CoreAudio 写入虚拟设备，是否构成单一作品或聚合需律师确认�
 - **图片与品牌素材不在许可授予范围内**：App 图标、App 内产品图、驱动图标、BlackHole 与
   Apple 图片不在本项目的 MIT 或 GPL-3.0-only 授予范围内，权利归各自权利人（见
   [NOTICE](NOTICE) 与 [THIRD-PARTY.md](THIRD-PARTY.md)）。
-- **FlutterBluePlus 2.3.10（非商业许可）**：`flutter_blue_plus` 2.3.10 使用非 OSI 的
-  FlutterBluePlus License 1.5：个人、非营利与经认证教育机构免费；任何营利使用（含个人
-  商业使用）需商业许可，且禁止再许可（relicensing is prohibited）；本项目按非商业项目
-  维护、不提供商业授权；个人与非营利可按许可条件分发源码或二进制。
+- **全部软件依赖均采用 OSI 认可的开源许可**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件）；
+  BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；
+  Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的
+  上游文档与素材不在该句范围内。
 
 分发驱动二进制（`D3200Mic-Driver.pkg` 或 `D3200Bridge-Installer.pkg` 内的驱动）时，
 必须按 GPLv3 §6 随包提供对应源码或书面 offer；通过 GitHub Release 分发时，release

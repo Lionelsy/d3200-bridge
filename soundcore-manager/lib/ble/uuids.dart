@@ -1,4 +1,4 @@
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'ble_types.dart';
 
 /// GATT / advertisement identifiers from the reverse-engineered device
 /// protocol + BlueDeviceModelHelper.
@@ -20,7 +20,7 @@ class AnkerUuids {
         g.str128.toLowerCase() == d3200Service.str128.toLowerCase();
   }
 
-  /// Short-form matches flutter_blue sometimes reports.
+  /// Short-form matches the platform may report.
   static bool isWrite(Guid g) =>
       g == write || g.str128.toUpperCase().contains('00007777');
 

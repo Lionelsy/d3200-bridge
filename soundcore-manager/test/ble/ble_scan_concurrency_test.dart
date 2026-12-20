@@ -8,14 +8,14 @@
 // subscription alive.
 //
 // The tests drive the real `startScan()` / `stopScan()` path and replace only
-// FlutterBluePlus calls through the service's test seams.
+// platform transport calls through the service's test seams.
 
 import 'dart:async';
 
 import 'package:anker_recorder/ble/ble_service.dart';
+import 'package:anker_recorder/ble/ble_types.dart';
 import 'package:anker_recorder/ble/uuids.dart';
 import 'package:anker_recorder/protocol/models.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const String _idA = 'AA:BB:CC:DD:EE:21';
@@ -425,11 +425,10 @@ ScanResult _advertisement({
   int rssi = -50,
 }) {
   return ScanResult(
-    device: BluetoothDevice.fromId(id),
+    remoteId: id,
     advertisementData: AdvertisementData(
       advName: name,
       txPowerLevel: null,
-      appearance: null,
       connectable: true,
       manufacturerData: const <int, List<int>>{},
       serviceData: const <Guid, List<int>>{},

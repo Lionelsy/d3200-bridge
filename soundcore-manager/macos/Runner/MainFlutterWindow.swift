@@ -17,6 +17,9 @@ class MainFlutterWindow: NSWindow {
   private let notificationChannel = SystemNotificationChannel()
   /// Retains the Wi-Fi capability channel for the same reason.
   private let wifiChannel = WifiNetworkChannel()
+  /// Retains the BLE channel; the central manager itself is created lazily on
+  /// the first legal BLE call or notification subscription.
+  private let bleChannel = BleChannel()
 
   /// Test seams. RunnerTests replace the store so they never read/write the
   /// developer's defaults, and set `terminateHandler` so exercising the
@@ -161,6 +164,9 @@ class MainFlutterWindow: NSWindow {
     // before `flutterEngine.run`.
     notificationChannel.install(messenger: messenger)
     wifiChannel.install(messenger: messenger)
+    // Native BLE channels. Registration only: the CoreBluetooth central is
+    // created lazily on first use, so launch never prompts for Bluetooth.
+    bleChannel.install(messenger: messenger)
 
     super.awakeFromNib()
 

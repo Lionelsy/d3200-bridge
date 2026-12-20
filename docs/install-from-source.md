@@ -175,7 +175,7 @@ ffmpeg -re -f s16le -ar 48000 -ac 1 -i ./tone48k.raw -f s16le - | ./pcm2blackhol
 - 发布边界：发布资产由 GitHub Actions 从冻结 tag/SHA 构建，先上传 Draft，再由维护者人工发布；App 与驱动为 ad-hoc 签名，pkg 未签名、未公证，没有 Apple Developer ID。不要为了安装或调试关闭 SIP 或 Gatekeeper，也不要手工把本机 `dist/` 上传为 Release。
 - 许可边界：本项目自有代码与文档采用 MIT（`Copyright (c) 2026 Lionelsy`）；上游 `soundcore-manager/` 保持 MIT（保留 `Copyright (c) 2026 Rocky Shi`）；`blackhole-src/` 中可构建驱动的代码与构建文件按 GPL-3.0-only 授权，该目录中的上游文档与品牌素材不由本项目重新许可，而 `blackhole-src/README.md` 是本项目重写的驱动说明、按 MIT 授权、不属于“上游文档与品牌素材不重新许可”之列；App 图标、App 内产品图、驱动图标与 BlackHole/Apple 图片不在本项目 MIT 或 GPL-3.0-only 的授予范围内，权利归各自权利人。
 - 分发驱动二进制时，须按 GPLv3 §6 随包提供对应源码或书面 offer；项目的二进制 Release 在同一 Release 随附固定 tag 源码归档、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`。直接许可链接见 [soundcore-manager/LICENSE](../soundcore-manager/LICENSE)、[blackhole-src/LICENSE](../blackhole-src/LICENSE)、[blackhole-src/NOTICE](../blackhole-src/NOTICE)。
-- `flutter_blue_plus` 2.3.10 使用非 OSI 的 FlutterBluePlus License 1.5（不是开源许可）：个人、非营利与经认证教育机构免费；任何营利使用（含个人商业使用）需向权利人取得商业许可，且禁止再许可（relicensing is prohibited）；本项目按非商业项目维护，不提供商业授权；个人与非营利组织可按许可条件分发源码或二进制。完整第三方清单见 [THIRD-PARTY.md](../THIRD-PARTY.md) 与 [NOTICE](../NOTICE)。
+- **全部软件依赖均采用 OSI 认可的开源许可**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。完整第三方清单见 [THIRD-PARTY.md](../THIRD-PARTY.md) 与 [NOTICE](../NOTICE)。
 
 ## 相关文档
 

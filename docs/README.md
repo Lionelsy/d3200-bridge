@@ -56,14 +56,12 @@
 | [LICENSE](../LICENSE) | 所有人 / 分发者 | English | MIT 全文与适用范围（自有代码与文档 Copyright (c) 2026 Lionelsy；保留 soundcore-manager 上游 MIT 声明）。 |
 | [NOTICE](../NOTICE) | 所有人 / 分发者 | 中文 | 版权归属、上游归因、图片权利、排除项与 26 个第三方/品牌图片声明。 |
 | [THIRD-PARTY.md](../THIRD-PARTY.md) | 所有人 / 分发者 | 中文 | 第三方组件、版本、许可证清单、已知例外与 GPLv3 §6 对应源码说明。 |
-| [LICENSES/FlutterBluePlus-2.3.10-LICENSE.txt](../LICENSES/FlutterBluePlus-2.3.10-LICENSE.txt) | 所有人 / 分发者 | English | 第三方 BLE 插件的 FlutterBluePlus License 1.5 全文；非 OSI 的非商业许可，条款与限制见下方许可段落。 |
-| [LICENSES/FlutterBluePlus-2.3.10-NOTICE.md](../LICENSES/FlutterBluePlus-2.3.10-NOTICE.md) | 所有人 / 分发者 | English | 上游 NOTICE 保留的旧版 BSD-3 声明全文（2.3.10 按 FlutterBluePlus License 1.5 授权）。 |
 | [SECURITY.md](../SECURITY.md) | 报告者 / 所有人 | 中文 | 威胁模型、漏洞报告渠道（GitHub Security Advisories）与已知风险。 |
 | [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) | 社区成员 | 中文导言 + Contributor Covenant 2.1 英文原文 | 行为准则、适用范围与举报渠道。 |
 
 许可要点：自有代码与文档采用 MIT（Copyright (c) 2026 Lionelsy）；上游 `soundcore-manager/` 保持 MIT（Copyright (c) 2026 Rocky Shi），许可见 [soundcore-manager/LICENSE](../soundcore-manager/LICENSE)；`blackhole-src/` 中可构建驱动的代码与构建文件为 GPL-3.0-only，上游文档与品牌素材不由本项目重新许可（其中 `blackhole-src/README.md` 是本项目重写的驱动说明、按 MIT 授权，不属于“上游文档与品牌素材不重新许可”之列），许可见 [blackhole-src/LICENSE](../blackhole-src/LICENSE) 与 [blackhole-src/NOTICE](../blackhole-src/NOTICE)；图片与品牌素材不在本项目 MIT 或 GPL-3.0-only 授予范围内。分发驱动二进制须按 GPLv3 §6 随包提供对应源码或书面 offer，同一 Release 随附固定 tag 源码归档、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`。
 
-`flutter_blue_plus` 2.3.10 使用非 OSI 的 FlutterBluePlus License 1.5：个人、非营利与经认证教育机构免费；任何营利使用（含个人商业使用）需商业许可，且禁止再许可（relicensing is prohibited）；本项目按非商业项目维护，不提供商业授权。个人/非营利可按许可条件分发源码或二进制。完整条款文本见 [LICENSES/FlutterBluePlus-2.3.10-LICENSE.txt](../LICENSES/FlutterBluePlus-2.3.10-LICENSE.txt)，补充说明见 [THIRD-PARTY.md](../THIRD-PARTY.md)；上游 NOTICE 保留的旧版 BSD-3 文本见 [LICENSES/FlutterBluePlus-2.3.10-NOTICE.md](../LICENSES/FlutterBluePlus-2.3.10-NOTICE.md)。
+当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。完整第三方清单见 [THIRD-PARTY.md](../THIRD-PARTY.md)，许可全文见 [LICENSES/](../LICENSES/)。
 
 ## 贡献、验证与发布
 

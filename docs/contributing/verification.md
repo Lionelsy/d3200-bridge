@@ -113,16 +113,20 @@ exit "$status"                                           # 汇总所有步骤后
   的直接依赖（direct main / direct dev）集合与版本；`LICENSES/pub-dependencies.tsv` 的全部
   数据行对照 `pubspec.lock` 全部 packages（direct + transitive）逐行校验 name、version、
   kind（第 3 列 `direct`，值只能是 `direct`/`transitive`）、license 与 obligations（必填
-  非空），缺失、重复、多余、版本漂移、分类错误或空字段都会失败；`LICENSES/` 下的独立许可
-  文本只检查脚本已映射的四个分组（Flutter SDK 的 flutter/flutter_test、flutter_blue_plus、
-  flutter_opus + libopus、pointycastle，共 8 个文件），并不要求每个直接依赖都有独立许可
-  文本。
+  非空），缺失、重复、多余、版本漂移、分类错误或空字段都会失败；同时校验许可族白名单：
+  对 TSV 第 4 列去掉括号注释后按 `+` 拆分，每一段必须属于允许的开源许可族（MIT、
+  BSD-2-Clause、BSD-3-Clause、Apache-2.0、ISC、MPL-2.0、GPL-3.0-only、GPL-3.0-or-later、
+  LGPL-2.1-only、LGPL-3.0-only），或整体为“聚合许可”，否则失败并输出
+  `license family not allowlisted: <name>: <license>`。`LICENSES/` 下的独立许可文本只检查
+  脚本已映射的三个分组（Flutter SDK 的 flutter/flutter_test、flutter_opus + libopus、
+  pointycastle，共 6 个文件），并不要求每个直接依赖都有独立许可文本。
 - 桥接离线运行器（`bridge/tests/run-*.sh`）与驱动宿主侧测试都只用临时目录与用户态
   编译器/ASan，不安装任何东西、不碰 `/Library/Audio/Plug-Ins/HAL`、不访问真实设备或网络。
 - shellcheck 策略：`packaging/ci/run-shellcheck.sh` 在本机缺 shellcheck 时打印显式
   `SKIP` 并 exit 0，带 `--require` 时 exit 2；CI 缺工具时先用 Homebrew 安装，再以
   `--require` 运行（安装失败或工具仍缺席都会让 job 失败）。lint 范围是
-  `packaging/ci/run-shellcheck.sh` 里的显式清单加上 `packaging/ci/tests/run-*.sh`，参数为
+  `packaging/ci/run-shellcheck.sh` 里的显式清单（含 `packaging/verify-license.sh` 与
+  `packaging/tests/verify-license-coverage-test.sh`）加上 `packaging/ci/tests/run-*.sh`，参数为
   `--shell=bash --severity=warning`；不使用 `packaging/ci/*.sh` 通配。
 - 预计 CI 耗时增量（估计，非实测）：新 job 的本地等效命令约 2–2.5 分钟，GitHub runner
   预计 3–6 分钟；它与 `macos` 并行，墙钟增量预计接近 0，计费分钟预计 +4–6 分钟。
@@ -191,7 +195,7 @@ Actions 已实跑**；首次真实运行必须记录 run URL/结果。完整维�
 | `./packaging/verify-publish-snapshot.sh --head-only --strict-hygiene` | 发布签收：HEAD 树 + 卫生 allowlist | 最终签收用；见 §5 |
 | `./packaging/verify-license.sh` | 许可文件、声明与公开身份讲的是同一个故事 | `packaging/verify-offline.sh` 的第一阶段 |
 | `bash packaging/ci/run-packaging-tests.sh` | 同一批运行打包脚本测试与 CI 辅助脚本自测（`packaging/tests/*.sh` 与 `packaging/ci/tests/run-*.sh`），任一失败仍跑完其余项并汇总为失败 | 只读源码 + 临时目录，不构建安装包、不安装；内嵌 helper 用例只在已有 debug 构建产物时检查它（没有则 SKIP） |
-| `bash packaging/ci/check-deps-license.sh` | `THIRD-PARTY.md` §5.1 的直接依赖集合/版本一致；`LICENSES/pub-dependencies.tsv` 全部行对照 `pubspec.lock` 全部 packages（direct + transitive）逐行校验 name/version/kind/license/obligations；`LICENSES/` 独立许可文本只覆盖四个已映射分组（8 个文件） | 与 CI 相同；不调用 Flutter、不联网 |
+| `bash packaging/ci/check-deps-license.sh` | `THIRD-PARTY.md` §5.1 的直接依赖集合/版本一致；`LICENSES/pub-dependencies.tsv` 全部行对照 `pubspec.lock` 全部 packages（direct + transitive）逐行校验 name/version/kind/license/obligations；许可族白名单校验（TSV 第 4 列去掉括号注释后按 `+` 拆分，须全部属于允许的开源许可族或整体为“聚合许可”）；`LICENSES/` 独立许可文本只覆盖三个已映射分组（Flutter SDK、flutter_opus + libopus、pointycastle，共 6 个文件） | 与 CI 相同；不调用 Flutter、不联网 |
 | `bash packaging/ci/check-helper-arch.sh <helper>` | 断言 helper 的 `lipo -archs` 精确包含 `arm64` 与 `x86_64`（`arm64e`/`x86_64h` 不算） | 与 CI 相同 |
 | `bash packaging/ci/run-shellcheck.sh [--require]` | 对 CI 辅助脚本显式清单做 `shellcheck --shell=bash --severity=warning` | 本机缺 shellcheck 时默认打印显式 `SKIP` 并 exit 0；`--require` 缺工具 exit 2 |
 | `bash packaging/ci/run-bench.sh [--list] [--out-dir DIR]` | 离线性能基准：3 组 15 条（Dart 热路径、桥接四档声场与热路径分配、日志队列吞吐），按带名称的回归阈值判定（关键基准为参考中位数的 5× 余量，日志队列吞吐按本机直写基线校准并设绝对下限） | 需 `flutter`/`swiftc`/`clang`/`python3`；不触碰音频设备、网络或安装器，私有临时目录退出即删；默认只打印摘要，`--out-dir` 才写出 `results.jsonl`/`results.json`；不接入 GitHub CI；自测 `packaging/ci/tests/run-bench-tests.sh` 由 `run-packaging-tests.sh` 通配执行（不要求 Flutter/swiftc/clang） |

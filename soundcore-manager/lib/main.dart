@@ -5,7 +5,6 @@ import 'dart:ui' show AppExitResponse;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:provider/provider.dart';
 
 import 'audio/audio_profile.dart';
@@ -43,19 +42,6 @@ Future<void> main() async {
   // Non-blocking: a missing handler leaves native.statusItem absent and must
   // never delay BLE setup or runApp.
   unawaited(queryNativeStartup(startup));
-  if (defaultTargetPlatform == TargetPlatform.iOS ||
-      defaultTargetPlatform == TargetPlatform.macOS) {
-    try {
-      // Must be set before RecorderController creates BleService. This lets
-      // Core Bluetooth restore active connections after background eviction.
-      await FlutterBluePlus.setOptions(restoreState: true);
-      // The plugin's per-notification logs are very noisy at debug level and
-      // slow down the BLE event path; keep warnings and errors only.
-      await FlutterBluePlus.setLogLevel(LogLevel.warning);
-    } catch (error) {
-      debugPrint('[BLE] State restoration setup failed: $error');
-    }
-  }
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,

@@ -6,7 +6,7 @@
 
 [![Release v1.2.1](https://img.shields.io/badge/release-v1.2.1-1A6E76)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.2.1) [![macOS 12+ universal](https://img.shields.io/badge/macOS-12%2B%20universal-1A6E76)](INSTALL.md) [![pkg unsigned | ad-hoc app/driver](https://img.shields.io/badge/pkg-unsigned%20%7C%20ad--hoc%20app%2Fdriver-C43C3F)](INSTALL.md) [![License: MIT + GPL-3.0-only · see notices](https://img.shields.io/badge/license-MIT%20%2B%20GPL--3.0--only%20%c2%B7%20see%20notices-555555)](README.md#许可与第三方内容)
 
-> **重要说明**：本项目为**第三方非官方**工具（与 Anker / soundcore / 飞书无关）。当前版本 **`v1.2.1`**（`1.2.1+13`）提供由 GitHub Actions 构建的未签名 macOS universal 安装包（App 与驱动为 ad-hoc 签名，pkg 未签名、未公证；首个公开版 `1.1.5` 为仅源码发布）。依赖组件 `flutter_blue_plus` 2.3.10 采用**非商业**的 FlutterBluePlus License 1.5（个人、非营利与经认证教育机构免费，营利使用需商业许可且禁止再许可），详见 [FlutterBluePlus 许可（非商业）](#flutterblueplus-许可非商业)。
+> **重要说明**：本项目为**第三方非官方**工具（与 Anker / soundcore / 飞书无关）。当前已发布的 **`v1.2.1`**（`1.2.1+13`）提供由 GitHub Actions 构建的未签名 macOS universal 安装包（App 与驱动为 ad-hoc 签名，pkg 未签名、未公证；首个公开版 `1.1.5` 为仅源码发布），该历史构建按其发布时的许可说明（见对应 Release 与 `CHANGELOG.md`）。当前**源码树**（`v1.2.1` 之后、下一版本尚未发布）中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件。
 
 ## 快速开始
 
@@ -159,19 +159,6 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；安装完成后
 
 设备协议来自社区逆向与上游开源项目，固件升级后协议可能失效。「soundcore Work」「Anker」等名称仅用于说明兼容的硬件与软件，权利归各自权利人。本仓库不包含厂商固件、厂商私钥或官方 App 的代码。
 
-## FlutterBluePlus 许可（非商业）
-
-本项目的 BLE 客户端依赖 **`flutter_blue_plus` 2.3.10**，它使用 **FlutterBluePlus License 1.5**（非 OSI 的自定义许可，不是开源许可）：
-
-- 个人、非营利与经认证的教育机构免费。
-- 任何营利使用（包括个人商业使用）都需要向权利人取得商业许可，且**禁止再许可（relicensing is prohibited）**。
-- 该许可允许个人与非营利组织按许可条件分发源码或二进制，但它不是 OSI / MIT / BSD 一类开源许可，不能当作 MIT / BSD 许可使用。
-- **本项目按非商业项目维护，不提供商业授权。** 如果要在营利场景使用、分发或再发布本项目，请先自行取得权利人的商业许可。
-- 本项目自身代码与文档的 MIT 授权不改变 `flutter_blue_plus` 2.3.10 的上述许可条件；分发源码或二进制时须同时遵守 FlutterBluePlus License 1.5。
-- 商用评估前请阅读 [LICENSES/](LICENSES/) 中的许可全文并咨询专业人士；本项目不提供法律意见或商业授权。
-
-完整条款与第三方组件清单见 [THIRD-PARTY.md](THIRD-PARTY.md) 与 [LICENSES/](LICENSES/)。
-
 ## 许可与第三方内容
 
 - **自有代码与文档采用 MIT**：`bridge/`、`packaging/`、`examples/`、仓库文档，以及 `soundcore-manager/` 的本地修改与新增部分，版权为 **Copyright (c) 2026 Lionelsy**；根 [LICENSE](LICENSE) 是 MIT 全文加适用范围说明，归因与排除项见 [NOTICE](NOTICE)。
@@ -181,7 +168,7 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；安装完成后
 - **`blackhole-src/README.md` 按 MIT 授权**：它是本项目重写的驱动说明，不是上游 README，明确不属于“上游文档与品牌素材不重新许可”之列；其中重复的上游版权与商标声明仍归 Existential Audio Inc.。
 - **图片与品牌素材不在 MIT 或 GPL-3.0-only 授予范围内**：App 图标、App 内产品图、驱动图标 `D3200Mic.icns`、BlackHole 品牌素材与 Apple 系统截图的权利归各自权利人，仓库原有 26 个第三方/品牌图片文件全部保留（见 [NOTICE](NOTICE)）；`docs/images/workbench-placeholder.svg` 是本项目原创示意图，按 MIT 授权，不属于这 26 个文件，也不改动该声明。
 - **分发驱动二进制时**：须按 GPLv3 §6 随包提供对应源码或书面 offer；同一 Release 随附固定 tag 的源码归档 `D3200Bridge-<version>-source.tar.gz`、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`，详见 [THIRD-PARTY.md](THIRD-PARTY.md) 与 [docs/RELEASING.md](docs/RELEASING.md)。
-- **非商业依赖 `flutter_blue_plus` 2.3.10**：受非 OSI 的 FlutterBluePlus License 1.5 约束（营利使用需商业许可且禁止再许可），详见上文 [FlutterBluePlus 许可（非商业）](#flutterblueplus-许可非商业)。
+- **全部软件依赖均采用 OSI 认可的开源许可（100% OSI）**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。
 - **其余第三方组件**：libopus（BSD-3-Clause）、Flutter / Dart（BSD-3-Clause）、Material Icons（Google，CC BY 4.0，署名见 [NOTICE](NOTICE)）、pointycastle / scrypt 等组件的完整清单、版本与许可全文见 [THIRD-PARTY.md](THIRD-PARTY.md) 与 [LICENSES/](LICENSES/)。
 - **历史遗留驱动**：公开树不包含旧驱动 bundle；安装与卸载脚本只按 bundle 文件名与 bundle ID 识别并清理历史遗留驱动，不按显示名删除，详见 [INSTALL.md](INSTALL.md) 的「升级与迁移」。
 

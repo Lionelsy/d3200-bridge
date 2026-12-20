@@ -12,18 +12,19 @@
 
 import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/ble/uuids.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:anker_recorder/ble/ble_types.dart';
+import 'package:anker_recorder/ble/transport/ble_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// A service with the given [uuid] and characteristics.
-class _Service implements BluetoothService {
+class _Service implements BleGattService {
   _Service(this.uuid, this.characteristics);
 
   @override
   final Guid uuid;
 
   @override
-  final List<BluetoothCharacteristic> characteristics;
+  final List<BleGattCharacteristic> characteristics;
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -31,18 +32,20 @@ class _Service implements BluetoothService {
 }
 
 /// A characteristic with a fixed UUID and property set.
-class _Characteristic extends BluetoothCharacteristic {
-  _Characteristic(Guid uuid, this._properties)
-    : super(
-        remoteId: DeviceIdentifier('test-device'),
-        serviceUuid: Guid('00000000-0000-1000-8000-00805f9b34fb'),
-        characteristicUuid: uuid,
-      );
+class _Characteristic implements BleGattCharacteristic {
+  _Characteristic(this.uuid, this._properties);
+
+  @override
+  final Guid uuid;
 
   final CharacteristicProperties _properties;
 
   @override
   CharacteristicProperties get properties => _properties;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
 }
 
 const _writable = CharacteristicProperties(write: true);

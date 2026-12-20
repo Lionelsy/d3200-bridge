@@ -39,11 +39,13 @@ cd "$ROOT" || exit 2
 
 FILES=(
   "packaging/embed-debug-helper.sh"
+  "packaging/verify-license.sh"
   "packaging/ci/check-deps-license.sh"
   "packaging/ci/check-helper-arch.sh"
   "packaging/ci/release-assets.sh"
   "packaging/ci/run-packaging-tests.sh"
   "packaging/ci/run-shellcheck.sh"
+  "packaging/tests/verify-license-coverage-test.sh"
 )
 for t in "$ROOT"/packaging/ci/tests/run-*.sh; do
   [ -f "$t" ] || continue

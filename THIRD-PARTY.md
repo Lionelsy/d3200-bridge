@@ -3,8 +3,10 @@
 本文件是仓库与 macOS 产物（App + 虚拟声卡驱动）的第三方组件许可索引。它记录组件、
 版本、许可证、来源路径变量与修改状态，并说明 `NOTICES.Z` 的覆盖范围与已知例外。
 
-- 生成日期：2026-12-05
-- 适用基线：当前源码 `1.2.1+13`（发布为 tag `v1.2.1`），公开历史为单一根提交；首个
+- 生成日期：2026-12-20
+- 适用基线：当前源码树（`main` 上 `v1.2.1` 之后的未发布变更，版本 `1.2.1+13`）对应本文件所述的
+  102 包全 OSI 依赖清单；已发布的 `v1.2.1` tag 指向提交 `7488b42`，其安装包与源码归档仍按当时
+  的依赖清单与许可说明（含历史旧依赖），不适用本文件当前清单。公开历史为单一根提交；首个
   公开版本记为 `1.1.5`。公开仓库：<https://github.com/lionelsy/d3200-bridge>
   （以实际发布 tag 为准）；Flutter 3.50.0 / Dart 3.14.0
 - 许可状态：已定稿。根 `LICENSE` 是 MIT 全文加适用范围说明，自有代码
@@ -25,9 +27,9 @@
 | `PUB_CACHE` | `${PUB_CACHE:-$HOME/.pub-cache}` | pub.dev 包缓存根目录 |
 | `OPUS_COPYING` | libopus 1.4 的 `COPYING` 文本；本仓库副本见 `LICENSES/libopus-COPYING.txt` | 已收录为 `LICENSES/libopus-COPYING.txt` |
 
-依赖版本以 `soundcore-manager/pubspec.lock` 为准。完整 113 项依赖索引见
-`LICENSES/pub-dependencies.tsv`（16 个直接依赖 + 97 个传递依赖，113 个唯一包名；
-文件共 115 行 = 1 行注释 + 1 行表头 + 113 行数据）；该 TSV 逐项给出组件、版本、
+依赖版本以 `soundcore-manager/pubspec.lock` 为准。完整 102 项依赖索引见
+`LICENSES/pub-dependencies.tsv`（15 个直接依赖 + 87 个传递依赖，102 个唯一包名；
+文件共 104 行 = 1 行注释 + 1 行表头 + 102 行数据）；该 TSV 逐项给出组件、版本、
 直接/传递、许可证、来源、义务与备注。
 
 ## 2. 组件总表
@@ -36,14 +38,15 @@
 |---|---|---|---|---|---|
 | soundcore-manager（Flutter App） | 基于上游 `d296a1c` 的本地分支 | MIT（上游）+ 本地修改与新增的 MIT 声明（`LICENSE.local`，与根 MIT 一致） | 上游 `tacshi/Soundcore`；本地 `soundcore-manager/` | 是 | 上游全文见 `soundcore-manager/LICENSE`；本地修改声明见 `soundcore-manager/LICENSE.local` |
 | BlackHole（虚拟声卡驱动源码） | 0.7.1（上游 `6008d29`） | GPL-3.0-only（`blackhole-src/` 中可构建驱动的代码与构建文件） | 上游 `ExistentialAudio/BlackHole`；本地 `blackhole-src/` | 是 | 修改声明见 `blackhole-src/BlackHole/BlackHole.c` 文件头与 `blackhole-src/NOTICE`；上游文档与图片不由本项目重新许可，不在本项目授权范围内 |
-| FlutterBluePlus | 2.3.10 | FlutterBluePlus License 1.5（自定义、非 OSI） | `$PUB_CACHE/hosted/pub.dev/flutter_blue_plus-2.3.10/` | 否 | 营利使用需商业许可；禁止 relicense；含构建期许可遥测条款 |
-| flutter_blue_plus_darwin | 9.0.3 | FlutterBluePlus License 1.5 | `$PUB_CACHE/hosted/pub.dev/flutter_blue_plus_darwin-9.0.3/` | 否 | macOS 原生实现，随 App 静态链接 |
 | flutter_opus | 1.0.4 | MIT | `$PUB_CACHE/hosted/pub.dev/flutter_opus-1.0.4/` | 否 | macOS 插件；链接预编译 `libopus.a` |
 | libopus | 1.4 | BSD-3-Clause | Xiph.Org；经 flutter_opus 静态链接 | 否 | 完整 `COPYING`（含专利声明）见 `LICENSES/libopus-COPYING.txt` |
 | Flutter SDK / Dart SDK | Flutter 3.50.0 / Dart 3.14.0 | BSD-3-Clause | `$FLUTTER_ROOT/LICENSE` | 否 | 见 `LICENSES/Flutter-SDK-LICENSE.txt`；`NOTICES.Z` 另有引擎聚合声明 |
 | Material Icons（Google） | Flutter SDK 3.50.0 内置字体 | CC BY 4.0 | `$FLUTTER_ROOT/bin/cache/artifacts/material_fonts/MaterialIcons_LICENSE.txt` | 否 | 见 `LICENSES/MaterialIcons-LICENSE.txt` 与 `LICENSES/MaterialIcons-ATTRIBUTION.txt`；署名与许可链接见 `NOTICE` |
-| Dart / Flutter pub 依赖（其余） | 按 `pubspec.lock` | BSD-3-Clause / MIT / Apache-2.0 / MPL-2.0 等 | pub.dev（逐项见 TSV） | 否 | 113 项完整索引见 `LICENSES/pub-dependencies.tsv` |
+| Dart / Flutter pub 依赖（其余） | 按 `pubspec.lock` | BSD-3-Clause / MIT / Apache-2.0 等 | pub.dev（逐项见 TSV） | 否 | 102 项完整索引见 `LICENSES/pub-dependencies.tsv` |
 | Anker / soundcore 产品图、App 图标、驱动图标、BlackHole 素材与 Apple 截图 | — | 第三方版权/商标 | 上游导入 / 上游 BlackHole 素材 | 否 | 保留并注明权利；不在本项目的 MIT 或 GPL-3.0-only 授权范围内；见第 8 节 |
+
+App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；实现位于
+`macos/Runner/Ble/`。CoreBluetooth 是 macOS 系统框架，不属于第三方组件。
 
 ## 3. soundcore-manager（Flutter App）
 
@@ -104,14 +107,13 @@
 
 ### 5.1 直接依赖
 
-以下 16 个直接依赖均有明确许可证；完整行（含版本、来源、义务与备注）见
+以下 15 个直接依赖均有明确许可证；完整行（含版本、来源、义务与备注）见
 `LICENSES/pub-dependencies.tsv`。
 
 | 包 | 版本 | 许可证 |
 |---|---|---|
 | file_selector | 1.1.0 | BSD-3-Clause |
 | flutter | 0.0.0（SDK） | BSD-3-Clause（Flutter SDK） |
-| flutter_blue_plus | 2.3.10 | FlutterBluePlus License 1.5（自定义、非 OSI） |
 | flutter_lints | 6.0.0 | BSD-3-Clause |
 | flutter_opus | 1.0.4 | MIT（wrapper）+ BSD-3-Clause（libopus 1.4） |
 | flutter_test | 0.0.0（SDK） | BSD-3-Clause（Flutter SDK） |
@@ -126,31 +128,29 @@
 | url_launcher | 6.3.2 | BSD-3-Clause |
 | web_socket_channel | 3.0.3 | BSD-3-Clause |
 
-FlutterBluePlus 的 `NOTICE.md` 保留旧版 BSD-3 文本，适用于 1.36.8 及更早的发布；
-2.3.10 按 FlutterBluePlus License 1.5 授权，但为完整保留上游 NOTICE，仍将其全文收录为
-`LICENSES/FlutterBluePlus-2.3.10-NOTICE.md`。License 1.5 的序言也建议继续遵守这些
-BSD-3 条款（该序言声明自身不构成约束性条款）。
-
 ### 5.2 传递依赖与许可族
 
-`LICENSES/pub-dependencies.tsv` 的 113 个唯一包名按许可证族统计：
+`LICENSES/pub-dependencies.tsv` 的 102 个唯一包名按许可证族统计：
 
 | 许可证族 | 数量 |
 |---|---|
 | BSD-3-Clause | 79 |
-| MIT | 20 |
-| FlutterBluePlus License 1.5 | 6 |
+| MIT | 17 |
 | Apache-2.0 | 4 |
-| MPL-2.0（bluez / dbus，Linux 专用） | 2 |
 | BSD-3-Clause + Apache-2.0（file_selector_android 的 aFileChooser） | 1 |
 | 聚合许可（引擎第三方声明） | 1 |
 
-- **无 unknown / 空 license 行**：113 行全部有明确许可证值。以下多许可或例外行单独
+当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
+该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
+与原生组件）；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/`
+中保留的上游文档与素材不在该句范围内。依赖的许可族白名单由
+`packaging/ci/check-deps-license.sh` 校验。
+
+- **无 unknown / 空 license 行**：102 行全部有明确许可证值。以下多许可或例外行单独
   说明：
   - `file_selector_android`：BSD-3-Clause + Apache-2.0（内嵌 aFileChooser）；Android
     专用，不随 macOS 产物分发。
   - `flutter_opus`：MIT wrapper + BSD-3-Clause（libopus 1.4）；libopus 文本单独收录。
-  - `flutter_blue_plus_winrt` 0.0.20：MIT；Windows 专用实现，不随 macOS 产物分发。
   - `pointycastle`：包级 MIT；`licenses/LICENSE-scrypt.txt` 为 Apache-2.0
     （Copyright Will Glozer），已收录为
     `LICENSES/pointycastle-4.0.0-LICENSE-scrypt.txt`，并在 `NOTICE` 与
@@ -160,13 +160,12 @@ BSD-3 条款（该序言声明自身不构成约束性条款）。
 - 仅 dev/test 的依赖（如 `fake_async`、`flutter_lints`、`test_api`、`leak_tracker*`
   等）不进入发布产物，但仍列入 TSV 以便完整索引。
 - Android / iOS / Linux / Web / Windows 专用实现不随 macOS 产物分发；如果将来发布
-  对应平台构建，需按 TSV 与各包 LICENSE 重新核对，尤其是 `flutter_blue_plus_android`
-  的构建期许可遥测与 `bluez` / `dbus` 的 MPL-2.0 义务。
+  对应平台构建，需按 TSV 与各包 LICENSE 重新核对。
 
 ### 5.3 NOTICES.Z 的覆盖与例外
 
 Flutter 构建在 App bundle 的 `flutter_assets` 下生成 `NOTICES.Z`，解压后是编译进 App
-的 Dart/Flutter 包许可汇总。对 `NOTICES.Z` 的解压文本逐名核对：113 个依赖中 108 个有
+的 Dart/Flutter 包许可汇总。对 `NOTICES.Z` 的解压文本逐名核对：102 个依赖中 97 个有
 独立包名行；以下 5 个没有独立包名行，但内容以其他方式覆盖：
 
 | 包 | NOTICES.Z 中的覆盖方式 |
@@ -183,11 +182,12 @@ Flutter 构建在 App bundle 的 `flutter_assets` 下生成 `NOTICES.Z`，解压
 
 ## 6. 原生 macOS 组件
 
-以下组件通过 CocoaPods 或 Swift Package Manager 静态链接/嵌入 macOS App：
+以下组件通过 CocoaPods 或 Swift Package Manager 静态链接/嵌入 macOS App。
+BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件（实现位于
+`macos/Runner/Ble/`；CoreBluetooth 为系统框架，不在本节表格内）：
 
 | 组件 | 版本 | 许可证 | 来源 | 说明 |
 |---|---|---|---|---|
-| flutter_blue_plus_darwin | 9.0.3 | FlutterBluePlus License 1.5 | `$PUB_CACHE/.../flutter_blue_plus_darwin-9.0.3/` | macOS 蓝牙实现；受商业许可限制 |
 | flutter_opus | 1.0.4 | MIT + BSD-3-Clause（libopus） | `$PUB_CACHE/.../flutter_opus-1.0.4/` | CocoaPods；链接 `macos/lib/libopus.a` |
 | just_audio | 0.10.6 | MIT | `$PUB_CACHE/.../just_audio-0.10.6/` | macOS Swift/AVFoundation |
 | audio_session | 0.2.4 | MIT | `$PUB_CACHE/.../audio_session-0.2.4/` | macOS 原生插件 |
@@ -198,8 +198,8 @@ Flutter 构建在 App bundle 的 `flutter_assets` 下生成 `NOTICES.Z`，解压
 | objective_c | 9.4.1 | BSD-3-Clause | `$PUB_CACHE/.../objective_c-9.4.1/` | NativeAssets 生成并内嵌 framework |
 | FlutterMacOS | Flutter 3.50.0 | BSD-3-Clause | Flutter SDK `Flutter/ephemeral` | CocoaPods 本地 pod；按 SDK 根 LICENSE |
 
-`bridge/` 下的 Swift 代码是本项目原创，按根 `LICENSE` 的 MIT 条款授权，不在本节第三方
-组件之列。
+`bridge/` 下的 Swift 代码与本项目原创的 `macos/Runner/Ble/` 原生 Swift BLE 层按根
+`LICENSE` 的 MIT 条款授权，不在本节第三方组件之列。
 
 ## 7. 可选 ASR 功能
 
@@ -255,10 +255,6 @@ cmp "$PUB_CACHE/hosted/pub.dev/pointycastle-4.0.0/LICENSE" \
     LICENSES/pointycastle-4.0.0-LICENSE.txt
 cmp "$PUB_CACHE/hosted/pub.dev/pointycastle-4.0.0/licenses/LICENSE-scrypt.txt" \
     LICENSES/pointycastle-4.0.0-LICENSE-scrypt.txt
-cmp "$PUB_CACHE/hosted/pub.dev/flutter_blue_plus-2.3.10/LICENSE" \
-    LICENSES/FlutterBluePlus-2.3.10-LICENSE.txt
-cmp "$PUB_CACHE/hosted/pub.dev/flutter_blue_plus-2.3.10/NOTICE.md" \
-    LICENSES/FlutterBluePlus-2.3.10-NOTICE.md
 cmp "$PUB_CACHE/hosted/pub.dev/flutter_opus-1.0.4/LICENSE" \
     LICENSES/flutter_opus-1.0.4-LICENSE.txt
 cmp "$FLUTTER_ROOT/bin/cache/artifacts/material_fonts/MaterialIcons_LICENSE.txt" \
@@ -273,10 +269,10 @@ python3 -I - <<'PY'
 import csv, io
 lines = [l for l in open('LICENSES/pub-dependencies.tsv', encoding='utf-8-sig').read().splitlines() if not l.startswith('#')]
 rows = list(csv.DictReader(io.StringIO('\n'.join(lines)), delimiter='\t'))
-assert len(rows) == 113, len(rows)
-assert len({r['name'] for r in rows}) == 113
+assert len(rows) == 102, len(rows)
+assert len({r['name'] for r in rows}) == 102
 assert all(r['license'].strip() for r in rows)
-print('OK: 113 unique dependencies, all with explicit license')
+print('OK: 102 unique dependencies, all with explicit license')
 PY
 ```
 
@@ -289,10 +285,13 @@ PY
   声明，与根许可一致。
 - `blackhole-src/` 中可构建驱动的代码与构建文件按 GPL-3.0-only；该目录的上游文档与
   品牌素材不由本项目重新许可，图片与品牌素材不在本项目授权范围内。
-- FlutterBluePlus License 1.5 是非 OSI 自定义许可；个人/非营利可按该许可分发源码或
-  二进制；经认证的教育机构（accredited educational institutions）另有免费例外；任何
-  营利使用（包括个人的商业使用）需要商业许可，且禁止 relicense。本项目定位为非商业；
-  这不是本仓库可以代为判断的法律问题。
+- 当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
+  该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
+  与原生组件）；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/`
+  中保留的上游文档与素材不在该句范围内。许可族白名单由
+  `packaging/ci/check-deps-license.sh` 校验（见 `CONTRIBUTING.md` §5 第 14 条）；依赖的
+  具体许可与义务以本文件与 `LICENSES/` 为准；这不是本仓库可以代为判断的
+  法律问题。
 - 本仓库的 GitHub Release 流程（`docs/RELEASING.md`）可提供未签名、未公证的预编译
   安装包与驱动包，并在同一 Release 附上固定 tag 源码归档、许可与第三方声明；该流程不
   改变许可边界。MIT App 与 GPL 驱动不链接，App 通过 CoreAudio 写虚拟设备；二者装进

@@ -207,9 +207,6 @@ App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.
   - 许可：根 LICENSE 为 MIT（自有代码与文档）；soundcore-manager/ 上游
     保持 MIT（Copyright (c) 2026 Rocky Shi）；blackhole-src/ 中可构建驱动的
     代码与构建文件为 GPL-3.0-only 修改版，上游文档与品牌素材不重新许可。
-    FlutterBluePlus 2.3.10 为非 OSI 自定义许可：个人、非营利与经认证教育机构
-    免费；任何营利使用（含个人商业使用）需商业许可，且禁止再许可
-    （relicensing is prohibited）；本项目按非商业项目维护，不提供商业授权；
-    个人与非营利可按许可条件分发源码或二进制。详见仓库根 LICENSE、
-    NOTICE、THIRD-PARTY.md 与 LICENSES/。
+    当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
+    详见仓库根 LICENSE、NOTICE、THIRD-PARTY.md 与 LICENSES/。
   - 以上是事实与许可范围说明，不构成法律意见；对外分发前建议咨询律师。

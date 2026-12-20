@@ -13,6 +13,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:anker_recorder/ble/ble_service.dart';
+import 'package:anker_recorder/ble/ble_types.dart';
 import 'package:anker_recorder/ble/realtime_stream.dart';
 import 'package:anker_recorder/ble/wire_arbiter.dart';
 import 'package:anker_recorder/crypto/device_crypto.dart';
@@ -20,7 +21,6 @@ import 'package:anker_recorder/protocol/commands.dart';
 import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -1462,7 +1462,7 @@ void main() {
       await second.timeout(const Duration(seconds: 1));
       expect(attempts, 2);
       expect(service.isConnecting, isFalse);
-      expect(service.device?.remoteId.str, 'remote-second');
+      expect(service.device?.remoteId, 'remote-second');
     });
   });
 
@@ -1647,7 +1647,7 @@ void main() {
       Future<void>? second;
       service.debugConnectOnce = (device, attempt, maxAttempts) async {
         final index = ++calls;
-        attemptedIds.add(device.remoteId.str);
+        attemptedIds.add(device.remoteId);
         if (index == 1) {
           if (!firstEntered.isCompleted) firstEntered.complete();
           await gateFirst.future;

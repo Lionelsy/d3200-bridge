@@ -77,6 +77,7 @@ Release，不会自动发布。流程、候选资产校验与发布前人工检�
 | 路径 | 说明 |
 |---|---|
 | `soundcore-manager/` | Flutter macOS App（PCM tap + 内置桥接；上游 `tacshi/Soundcore`，MIT） |
+| `soundcore-manager/macos/Runner/Ble/` | BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；包含 `BleChannel`、`BleCentralService`、`CoreBluetoothRadio` 等文件 |
 | `blackhole-src/` | 虚拟声卡源码（BlackHole 0.7.1 修改版；构建为 `D3200Mic.driver`，显示名 `soundcore Work`） |
 | `bridge/` | Swift 桥接 `pcm2blackhole`，可独立编译调试 |
 | `packaging/` | 驱动与安装包的构建、卸载与验证脚本 |
@@ -240,12 +241,13 @@ bash packaging/ci/run-bench.sh               # 离线性能基准（Dart 热路�
     删除或改写上游 MIT / GPL 声明，或把 BlackHole 的代码改标为 MIT。仓库提供可选的未签名
     二进制 Release 流程（见 `docs/RELEASING.md`）：只能由 GitHub Actions 从冻结 tag/SHA
     构建、先上传到 Draft 并人工复核发布，不新增 Apple Developer ID 签名 / 公证步骤，不得
-    把 ad-hoc/未签名资产描述为已签名或已公证；`flutter_blue_plus` 2.3.10 使用非 OSI 的
-    FlutterBluePlus License 1.5（非商业许可）：个人、非营利与经认证教育机构免费，任何营利
-    使用（含个人商业使用）需商业许可且禁止再许可（relicensing is prohibited），本项目按
-    非商业项目维护、不提供商业授权；必须在 `README.md` / `README.en.md` 与 `THIRD-PARTY.md`
-    显著披露，不得写成“禁止二进制分发”（该许可允许个人与非营利组织按条件分发源码或二进制）；
-    详细条款见 §9。
+    把 ad-hoc/未签名资产描述为已签名或已公证。依赖树保持全 OSI 许可：
+    当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
+    该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
+    与原生组件）；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/`
+    中保留的上游文档与素材不在该句范围内。新增依赖必须通过
+    `packaging/ci/check-deps-license.sh` 的许可族白名单，并在 `THIRD-PARTY.md`
+    §5.1/§5.2 与 `LICENSES/pub-dependencies.tsv` 登记；详细条款见 §9。
 
 ## 6. 提交内容规范
 
@@ -321,11 +323,14 @@ Wi-Fi 导出与断点续传、热点自动加入及等待超时后平台迟到�
   Existential Audio 对官方编译二进制的权利，`:7-9` 保留名称、logo、包装设计、美术素材与
   商标；上游文档与图片不由本项目重新许可，不在本项目授权范围内；`blackhole-src/README.md`
   是本项目重写的驱动说明，按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。
-- **FlutterBluePlus 2.3.10 是非商业许可**（`soundcore-manager/pubspec.lock` 锁定版本）：
-  `flutter_blue_plus` 2.3.10 使用非 OSI 的 FlutterBluePlus License 1.5：个人、非营利与经认证教育
-  机构免费；任何营利使用（含个人商业使用）需商业许可，且禁止再许可（relicensing is prohibited）；
-  本项目按非商业项目维护、不提供商业授权；该许可允许个人与非营利按许可条件分发源码或二进制。
-  不要在未取得商业许可的情况下把它用于营利分发。
+- **依赖许可**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
+  该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
+  与原生组件）；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/`
+  中保留的上游文档与素材不在该句范围内。新增或升级依赖必须通过
+  `packaging/ci/check-deps-license.sh` 的许可族白名单校验，并在 `THIRD-PARTY.md`
+  §5.1/§5.2 与 `LICENSES/pub-dependencies.tsv` 登记；许可族不在白名单内、使用自定义许可、
+  非商业许可或来源许可限制的组件不得加入依赖树。依赖的完整清单与许可见 `THIRD-PARTY.md` 与
+  `LICENSES/`。
 - 不要删除或改写上游声明，也不要在未确认许可的情况下引入或升级第三方组件；第三方组件
   的完整清单与许可见 `THIRD-PARTY.md` 与 `LICENSES/`。
 - 本项目**不要求签署 CLA**。提交 PR 即表示你同意：你的贡献按发布版本中该文件适用的许可

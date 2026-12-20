@@ -12,9 +12,9 @@
 // Pure Dart fixtures: no BLE radio, platform channel, network or device.
 
 import 'package:anker_recorder/ble/advertisement.dart';
+import 'package:anker_recorder/ble/ble_types.dart';
 import 'package:anker_recorder/ble/uuids.dart';
 import 'package:anker_recorder/protocol/models.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _advId = 'AA:BB:CC:DD:EE:01';
@@ -30,11 +30,10 @@ ScanResult _scan({
   bool connectable = true,
 }) {
   return ScanResult(
-    device: BluetoothDevice.fromId(id),
+    remoteId: id,
     advertisementData: AdvertisementData(
       advName: advName,
       txPowerLevel: null,
-      appearance: null,
       connectable: connectable,
       manufacturerData: manufacturerData,
       serviceData: serviceData,

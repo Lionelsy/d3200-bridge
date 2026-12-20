@@ -22,6 +22,9 @@ soundcore Work --BLE--> 本 App --PCM 48 kHz/16-bit/mono--> 127.0.0.1:17890
 
 - `lib/audio/pcm_tap.dart`：监听 `127.0.0.1:17890`，把每帧实时 Opus 解码出的 PCM16
   （48 kHz、单声道、小端）广播给本机客户端；同目录还有实时电平、声场配置与 Ogg/WAV 转换。
+- `lib/ble/`：扫描广播解析、GATT 请求、实时流与离线文件拉取；通过 `BleTransport` 端口访问
+  平台能力（生产实现 `MethodChannelBleTransport`，测试注入假实现），平台实现位于
+  `macos/Runner/Ble/`。
 - `lib/platform/bridge_service.dart`：启动并监督 `Contents/Resources/pcm2blackhole`，
   崩溃自动重启；日志写入 App 容器的 `Library/Logs/soundcore-bridge.log`（串行写入，超 1 MB
   轮转到 `.log.1`）。
@@ -53,7 +56,20 @@ lib/
 ├── theme/       # 主题与配色
 ├── ui/          # 首页（home/）、设备、本地库、设置、详情页面与组件
 └── wifi/        # SoftAP 连接与批量导出
+
+macos/
+└── Runner/
+    └── Ble/     # 原生 BLE 层：BleChannel、BleCentralService、CoreBluetoothRadio
 ```
+
+`macos/Runner/Ble/` 是 App 内原生 Swift BLE 层：`BleChannel` 注册 MethodChannel
+`soundcore/ble` 与通知 EventChannel `soundcore/ble/notifications`，`BleCentralService`
+维护扫描、连接、待决请求与写入状态机，`CoreBluetoothRadio` 直接使用系统框架 CoreBluetooth
+（`CBCentralManager` / `CBPeripheral`），不引入第三方 BLE 组件。Dart 侧通过 `BleTransport`
+端口访问该层，不直接依赖平台通道。原生 Swift 测试（`macos/RunnerTests/` 的
+`BleCentralTypesTests`、`BleCentralServiceTests`、`BleChannelTests`）使用假 radio 与假消息
+网关覆盖纯逻辑、状态机与通道契约，不创建真实 CoreBluetooth 对象；BLE 配对、连接与设备按键
+录音等硬件行为仍需真机验证，尚未标记为已验证。
 
 ## 构建与运行
 
@@ -160,7 +176,6 @@ ASR 配置；未配置服务时不显示该入口，直接从 `.opus` 解码，�
 与品牌素材不重新许可，与本目录的 MIT 代码不冲突；`blackhole-src/README.md` 是本项目重写的
 驱动说明，按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。App 图标、App 内产品图
 与 BlackHole/Apple 图片不在本项目 MIT 或 GPL-3.0-only 授予范围内，权利归各自权利人。第三方
-依赖见根 [THIRD-PARTY.md](../THIRD-PARTY.md)：`flutter_blue_plus` 2.3.10 使用非 OSI 的
-FlutterBluePlus License 1.5，个人、非营利与经认证教育机构免费，任何营利使用（含个人商业使用）
-需商业许可且禁止再许可（relicensing is prohibited），本项目按非商业项目维护、不提供商业授权。
+依赖见根 [THIRD-PARTY.md](../THIRD-PARTY.md)：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
+该句只陈述当前软件依赖树，BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件，Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。
 App 的 `PRODUCT_COPYRIGHT`（`macos/Runner/Configs/AppInfo.xcconfig`）应与上述署名保持一致。

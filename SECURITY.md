@@ -100,6 +100,8 @@ App 保留可选的 ASR（语音转写）功能代码，支持 OpenAI 兼容与�
 - 驱动从 `blackhole-src/` 源码构建（`packaging/build-driver.sh`，产物
   `dist/r4/D3200Mic.driver`），App 从 `soundcore-manager/` 构建；桥接从 `bridge/` 源码
   构建，不下载预编译 helper。
+- BLE 由 App 内原生 Swift 层（`soundcore-manager/macos/Runner/Ble/`）直接使用系统框架
+  CoreBluetooth，不再经过第三方 BLE 插件。
 - `flutter build` 会通过 CocoaPods 拉取 pod 源码，版本由已入库的
   `soundcore-manager/macos/Podfile.lock` 锁定。
 - 仓库里的构建脚本使用 ad-hoc 签名（`packaging/build-driver.sh`、
