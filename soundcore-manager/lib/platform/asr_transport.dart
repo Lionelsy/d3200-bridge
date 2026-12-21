@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
 import '../l10n/app_l10n.dart';
+import 'asr_provider_adapter.dart';
 
 /// Whether an ASR API key can be placed verbatim in an HTTP header value.
 ///
@@ -205,10 +206,17 @@ class AsrRequestCancelledException implements Exception {
 /// network failure.
 @immutable
 class AsrHttpResult {
-  const AsrHttpResult({required this.statusCode, required this.body});
+  const AsrHttpResult({
+    required this.statusCode,
+    required this.body,
+    this.headers = const <String, String>{},
+  });
 
   final int statusCode;
   final Uint8List body;
+
+  /// Response headers with lower-cased names (last/joined values).
+  final Map<String, String> headers;
 
   bool get isSuccess => statusCode >= 200 && statusCode < 300;
 
@@ -278,6 +286,97 @@ class AsrHttpClient {
       inactivityTimeout: defaultInactivityTimeout,
     );
     return AsrHttpResult(statusCode: response.statusCode, body: body);
+  }
+
+  /// Sends one generic batch request built by a provider adapter.
+  ///
+  /// Unlike [transcribeWav]/[transcribeInferenceWav], non-2xx responses are
+  /// returned as [AsrHttpResult] so the adapter's `parseBatchResponse` can map
+  /// provider error codes. Transport-level failures (timeouts, network,
+  /// cancellation) still throw [AsrTransportException] /
+  /// [AsrRequestCancelledException]. Timeout, cancellation and response-size
+  /// semantics are shared with the legacy batch path.
+  Future<AsrHttpResult> send(
+    AsrBatchRequest request, {
+    Duration timeout = const Duration(seconds: 15),
+    Duration? inactivityTimeout,
+    AsrRequestAbort? abort,
+  }) async {
+    final method = request.method;
+    final uri = request.uri;
+    final headers = request.headers;
+    final contentType = request.contentType;
+    final bodyBytes = request.bodyBytes;
+    _throwIfAborted(abort);
+    final stopwatch = Stopwatch()..start();
+    HttpClientRequest? httpRequest;
+    try {
+      httpRequest = await _open(
+        method,
+        uri,
+        timeout: _remaining(stopwatch, timeout),
+        contentType: contentType,
+        abort: abort,
+      );
+      try {
+        for (final entry in headers.entries) {
+          final name = entry.key;
+          final lower = name.toLowerCase();
+          if (lower == 'content-type' ||
+              lower == 'content-length' ||
+              lower == 'transfer-encoding' ||
+              lower == 'accept-encoding') {
+            continue;
+          }
+          httpRequest.headers.set(name, entry.value);
+        }
+      } on FormatException {
+        httpRequest.abort();
+        throw AsrTransportException(
+          AsrTransportFailure.network,
+          AppL10n.current.asrSecretInvalidKeyFormat,
+          permanent: true,
+        );
+      }
+      httpRequest.contentLength = bodyBytes.length;
+      _throwIfAborted(abort);
+      if (bodyBytes.isNotEmpty) httpRequest.add(bodyBytes);
+      await _flushRequest(
+        httpRequest,
+        _remaining(stopwatch, timeout),
+        abort: abort,
+      );
+      final response = await _closeRequest(
+        httpRequest,
+        _remaining(stopwatch, timeout),
+        abort: abort,
+      );
+      httpRequest = null;
+      final responseHeaders = <String, String>{};
+      response.headers.forEach((name, values) {
+        responseHeaders[name.toLowerCase()] = values.join(', ');
+      });
+      final responseBody = await _readBody(
+        response,
+        stopwatch,
+        timeout,
+        inactivityTimeout: inactivityTimeout ?? defaultInactivityTimeout,
+        abort: abort,
+      );
+      return AsrHttpResult(
+        statusCode: response.statusCode,
+        body: responseBody,
+        headers: responseHeaders,
+      );
+    } catch (error) {
+      try {
+        httpRequest?.abort();
+      } catch (_) {}
+      if (abort?.isAborted ?? false) {
+        throw const AsrRequestCancelledException();
+      }
+      rethrow;
+    }
   }
 
   /// POSTs one 16 kHz mono WAV chunk as multipart/form-data to the

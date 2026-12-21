@@ -1,0 +1,423 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:anker_recorder/platform/app_paths.dart';
+import 'package:anker_recorder/platform/asr_profile.dart';
+import 'package:anker_recorder/platform/asr_secret_bundle.dart';
+import 'package:anker_recorder/platform/asr_secret_bundle_store.dart';
+import 'package:anker_recorder/platform/asr_secret_store.dart';
+import 'package:anker_recorder/state/asr_profile_store.dart';
+import 'package:anker_recorder/state/asr_profile_transaction.dart';
+import 'package:anker_recorder/state/asr_secret_save_journal.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+import '../support/app_test_root.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late AppTestRoot root;
+
+  setUpAll(() async {
+    root = await installAppTestRoot('anker_journal_v2_');
+  });
+
+  tearDownAll(() async {
+    await AsrProfileStore.debugDrainPendingWrites();
+    await removeAppTestRoot(root);
+  });
+
+  File journalFile() =>
+      File(p.join(root.root.path, AppPaths.appDirName, 'asr_secret_save.json'));
+  File profilesFile() =>
+      File(p.join(root.root.path, AppPaths.appDirName, 'asr_profiles.json'));
+
+  Future<void> clean() async {
+    for (final file in [
+      journalFile(),
+      File('${journalFile().path}.tmp'),
+      profilesFile(),
+      File('${profilesFile().path}.tmp'),
+    ]) {
+      if (await file.exists()) await file.delete();
+    }
+  }
+
+  setUp(clean);
+  tearDown(clean);
+
+  AsrProfile writeProfile() => AsrProfile(
+    id: 'p_abc12345',
+    label: 'Doubao',
+    provider: AsrProviderIds.doubaoStream,
+    secretRef: 'keychain:p_abc12345',
+  );
+
+  group('journal v2 records', () {
+    test('write record serializes exact v2 field order and round-trips', () async {
+      final journal = AsrSecretSaveJournal();
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opWrite,
+          profileId: 'p_abc12345',
+          targetRef: 'keychain:p_abc12345',
+        ),
+        isTrue,
+      );
+      expect(
+        await journalFile().readAsString(),
+        '{"version":2,"op":"write","profileId":"p_abc12345","targetRef":"keychain:p_abc12345"}',
+      );
+      final record = await journal.read();
+      expect(record, isNotNull);
+      expect(record!.version, 2);
+      expect(record.op, AsrSecretSaveRecord.opWrite);
+      expect(record.profileId, 'p_abc12345');
+      expect(record.targetRef, 'keychain:p_abc12345');
+      expect(record.isWrite, isTrue);
+      expect(await journal.exists(), isTrue);
+      expect(await journal.clear(), isTrue);
+      expect(await journal.read(), isNull);
+    });
+
+    test('clear and delete ops are recognized', () async {
+      final journal = AsrSecretSaveJournal();
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opClear,
+          profileId: 'p_abc12345',
+          targetRef: 'file0600:p_abc12345',
+        ),
+        isTrue,
+      );
+      expect((await journal.read())!.op, AsrSecretSaveRecord.opClear);
+
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opDelete,
+          profileId: 'p_abc12345',
+          targetRef: 'keychain:p_abc12345',
+        ),
+        isTrue,
+      );
+      final deleteRecord = await journal.read();
+      expect(deleteRecord!.version, 2);
+      expect(deleteRecord.op, AsrSecretSaveRecord.opDelete);
+      expect(deleteRecord.isDelete, isTrue);
+      expect(deleteRecord.profileId, 'p_abc12345');
+      expect(deleteRecord.targetRef, 'keychain:p_abc12345');
+      expect(
+        await journalFile().readAsString(),
+        contains('"op":"delete"'),
+      );
+    });
+
+    test('rejects delete without valid profileId and invalid profile ids', () async {
+      final journal = AsrSecretSaveJournal();
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opDelete,
+          profileId: '',
+          targetRef: 'x',
+        ),
+        isFalse,
+      );
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opWrite,
+          profileId: '../bad',
+          targetRef: 'keychain:x',
+        ),
+        isFalse,
+      );
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opDelete,
+          profileId: 'p_abc12345',
+          targetRef: null,
+        ),
+        isTrue,
+      );
+      expect(await journal.read(), isNotNull);
+    });
+
+    test('v1 journal format and exact serialization remain unchanged', () async {
+      final journal = AsrSecretSaveJournal();
+      expect(
+        await journal.mark(
+          op: AsrSecretSaveRecord.opWrite,
+          targetRef: 'file0600',
+        ),
+        isTrue,
+      );
+      expect(
+        await journalFile().readAsString(),
+        '{"version":1,"op":"write","targetRef":"file0600"}',
+      );
+      final record = await journal.read();
+      expect(record!.version, 1);
+      expect(record.profileId, isNull);
+      expect(record.isV2, isFalse);
+      expect(record.targetRef, 'file0600');
+    });
+
+    test('malformed/unknown journal versions fail closed as unreadable', () async {
+      final journal = AsrSecretSaveJournal();
+      for (final raw in <String>[
+        '{"version":1,"op":"delete","targetRef":"keychain"}',
+        '{"version":2,"op":"write","profileId":"bad","targetRef":"x"}',
+        '{"version":2,"op":"bogus","profileId":"p_abc12345","targetRef":"x"}',
+        '{"version":3,"op":"write","profileId":"p_abc12345","targetRef":"x"}',
+        '{"version":2,"op":"write","profileId":3,"targetRef":"x"}',
+        '{"version":1,"op":"write","targetRef":7}',
+        '{broken',
+      ]) {
+        await journalFile().writeAsString(raw);
+        final record = await journal.read();
+        expect(record, isNotNull, reason: raw);
+        expect(record!.targetRef, isNull, reason: raw);
+        expect(record.version, 1, reason: raw);
+        expect(record.profileId, isNull, reason: raw);
+      }
+    });
+
+    test('jsonEncode of v2 record omits legacy fields as expected', () {
+      const record = AsrSecretSaveRecord(
+        op: AsrSecretSaveRecord.opClear,
+        profileId: 'p_abc12345',
+        targetRef: 'keychain:p_abc12345',
+        version: 2,
+      );
+      expect(jsonEncode(record.toJson()), contains('"version":2'));
+      expect(jsonEncode(record.toJson()), contains('"profileId":"p_abc12345"'));
+    });
+  });
+
+  group('profile secret transactions (write/clear/delete)', () {
+    late MemoryAsrSecretBundleStore secretStore;
+
+    setUp(() async {
+      secretStore = MemoryAsrSecretBundleStore();
+      await clean();
+    });
+
+    test('write commits marker -> config -> secret -> clear', () async {
+      final store = AsrProfileStore();
+      final tx = AsrProfileTransaction(profileStore: store);
+      final document = AsrProfilesDocument(
+        profiles: <AsrProfile>[
+          AsrProfile(
+            id: 'p_abc12345',
+            label: 'Doubao',
+            provider: AsrProviderIds.doubaoStream,
+            secretRef: 'memory:p_abc12345',
+          ),
+        ],
+      );
+      final updated = document.profiles.single.copyWith(
+        verifiedAt: '2026-12-21T10:00:00Z',
+      );
+      final result = await tx.saveProfile(
+        document: document,
+        updated: updated,
+        bundle: const AsrSecretBundle(appId: 'a', accessToken: 't'),
+        secretStore: secretStore,
+      );
+      expect(result, AsrProfileTxResult.committed);
+      expect(await journalFile().exists(), isFalse);
+      expect(await secretStore.read(), const AsrSecretBundle(
+        appId: 'a',
+        accessToken: 't',
+      ));
+      final saved = await store.load();
+      expect(saved.profiles.single.verifiedAt, '2026-12-21T10:00:00Z');
+    });
+
+    test('write crash before secret write leaves marker; recovery blocks', () async {
+      final store = AsrProfileStore();
+      final journal = AsrSecretSaveJournal();
+      final document = AsrProfilesDocument(
+        profiles: <AsrProfile>[
+          AsrProfile(
+            id: 'p_abc12345',
+            label: 'Doubao',
+            provider: AsrProviderIds.doubaoStream,
+            secretRef: 'memory:p_abc12345',
+          ),
+        ],
+      );
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opWrite,
+          profileId: 'p_abc12345',
+          targetRef: 'memory:p_abc12345',
+        ),
+        isTrue,
+      );
+      expect(await store.save(document), isTrue);
+      final record = await journal.read();
+      expect(record!.op, AsrSecretSaveRecord.opWrite);
+      expect(record.profileId, 'p_abc12345');
+      final tx = AsrProfileTransaction(profileStore: store);
+      expect(await tx.recoverPending(), AsrProfileTxResult.blocked);
+      expect(await journalFile().exists(), isTrue);
+    });
+
+    test('clear deletes scoped secret and never touches legacy ref', () async {
+      final store = AsrProfileStore();
+      final tx = AsrProfileTransaction(profileStore: store);
+      await secretStore.write(const AsrSecretBundle(apiKey: 'sk-old'));
+      final document = AsrProfilesDocument(
+        profiles: <AsrProfile>[
+          AsrProfile(
+            id: 'p_abc12345',
+            label: 'Doubao',
+            provider: AsrProviderIds.doubaoStream,
+            secretRef: 'memory:p_abc12345',
+          ),
+        ],
+      );
+      await store.save(document);
+      final updated = document.profiles.single.copyWith(
+        secretRef: null,
+        verifiedAt: null,
+      );
+      final result = await tx.saveProfile(
+        document: document,
+        updated: updated,
+        clearSecret: true,
+        secretStore: secretStore,
+      );
+      expect(result, AsrProfileTxResult.committed);
+      expect(await secretStore.read(), isNull);
+      expect((await store.load()).profiles.single.secretRef, isNull);
+      expect(await journalFile().exists(), isFalse);
+    });
+
+    test('clear crash marker remains and delete transaction removes config/secret', () async {
+      final store = AsrProfileStore();
+      await secretStore.write(const AsrSecretBundle(apiKey: 'sk-old'));
+      final document = AsrProfilesDocument(
+        activeProfileId: 'p_abc12345',
+        profiles: <AsrProfile>[writeProfile()],
+      );
+      await store.save(document);
+
+      final tx = AsrProfileTransaction(profileStore: store);
+      final deleted = await tx.deleteProfile(
+        document: document,
+        profileId: 'p_abc12345',
+        secretStores: <AsrSecretBundleStore>[secretStore],
+      );
+      expect(deleted, AsrProfileTxResult.committed);
+      final loaded = await store.load();
+      expect(loaded.profiles, isEmpty);
+      expect(loaded.activeProfileId, isNull);
+      expect(await secretStore.read(), isNull);
+      expect(await journalFile().exists(), isFalse);
+    });
+
+    test('delete marker after config removal rolls forward secret deletion', () async {
+      final store = AsrProfileStore();
+      final journal = AsrSecretSaveJournal();
+      await store.save(AsrProfilesDocument());
+      await secretStore.write(const AsrSecretBundle(apiKey: 'sk-orphan'));
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opDelete,
+          profileId: 'p_abc12345',
+          targetRef: 'memory:p_abc12345',
+        ),
+        isTrue,
+      );
+      final tx = AsrProfileTransaction(profileStore: store);
+      final result = await tx.recoverPending(
+        secretStoresByProfile: <String, List<AsrSecretBundleStore>>{
+          'p_abc12345': <AsrSecretBundleStore>[secretStore],
+        },
+      );
+      expect(result, AsrProfileTxResult.committed);
+      expect(await secretStore.read(), isNull);
+      expect(await journalFile().exists(), isFalse);
+    });
+
+    test('delete marker with profile still active removes it on recovery', () async {
+      final store = AsrProfileStore();
+      final journal = AsrSecretSaveJournal();
+      await store.save(
+        AsrProfilesDocument(
+          activeProfileId: 'p_abc12345',
+          profiles: <AsrProfile>[writeProfile()],
+        ),
+      );
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opDelete,
+          profileId: 'p_abc12345',
+          targetRef: 'keychain:p_abc12345',
+        ),
+        isTrue,
+      );
+      final tx = AsrProfileTransaction(profileStore: store);
+      expect(
+        await tx.recoverPending(),
+        AsrProfileTxResult.committed,
+      );
+      final loaded = await store.load();
+      expect(loaded.profiles, isEmpty);
+      expect(loaded.activeProfileId, isNull);
+    });
+
+    test('v1 marker stays blocked and is not rewritten by recovery', () async {
+      final store = AsrProfileStore();
+      final journal = AsrSecretSaveJournal();
+      await journal.mark(op: AsrSecretSaveRecord.opWrite, targetRef: 'file0600');
+      final before = await journalFile().readAsString();
+      final tx = AsrProfileTransaction(profileStore: store);
+      expect(await tx.recoverPending(), AsrProfileTxResult.blocked);
+      expect(await journalFile().readAsString(), before);
+    });
+
+    test('write failure to secret keeps marker and does not clear it', () async {
+      final store = AsrProfileStore();
+      final journal = AsrSecretSaveJournal();
+      final failing = _FailingBundleStore();
+      final tx = AsrProfileTransaction(profileStore: store);
+      final document = AsrProfilesDocument(
+        profiles: <AsrProfile>[
+          AsrProfile(
+            id: 'p_abc12345',
+            label: 'x',
+            provider: AsrProviderIds.openAi,
+            secretRef: 'memory:p_abc12345',
+          ),
+        ],
+      );
+      final result = await tx.saveProfile(
+        document: document,
+        updated: document.profiles.single,
+        bundle: const AsrSecretBundle(apiKey: 'sk-1'),
+        secretStore: failing,
+      );
+      expect(result, AsrProfileTxResult.secretUnconfirmed);
+      expect(await journalFile().exists(), isTrue);
+      expect((await journal.read())!.op, AsrSecretSaveRecord.opWrite);
+    });
+  });
+}
+
+class _FailingBundleStore implements AsrSecretBundleStore {
+  @override
+  AsrSecretBackend get backend => AsrSecretBackend.memory;
+  @override
+  Future<bool> exists() async => false;
+  @override
+  Future<AsrSecretProbe> probe() async => const AsrSecretProbe.available();
+  @override
+  Future<AsrSecretBundle?> read() async => null;
+  @override
+  Future<bool> write(AsrSecretBundle bundle) async => false;
+  @override
+  Future<void> delete() async {}
+}

@@ -38,6 +38,8 @@ class AppPaths {
 
   static const String _exportsDirName = 'exports';
   static const String _shareDirName = 'share';
+  static const String _asrSecretsDirName = 'asr_secrets';
+  static final RegExp _profileIdPattern = RegExp(r'^p_[a-z0-9_]{1,32}$');
 
   /// Explicit per-test root. Set by `installAppTestRoot()` from
   /// `test/support/app_test_root.dart`. Null in production.
@@ -115,6 +117,31 @@ class AppPaths {
     final base = testRoot?.path ?? ((home == null || home.isEmpty) ? null : home);
     if (base != null) return p.join(base, 'Library', 'Logs', fileName);
     return p.join(Directory.systemTemp.path, fileName);
+  }
+
+  // ── ASR profile secrets ────────────────────────────────────────────
+
+  /// `<support>/AnkerRecorder/asr_secrets`, never created.
+  ///
+  /// Holds one 0600 JSON file per profile when the Keychain is unavailable.
+  static Future<Directory> asrSecretsDirectory() async => Directory(
+    p.join(
+      (await appSupportDirectory()).path,
+      _asrSecretsDirName,
+    ),
+  );
+
+  /// `<support>/AnkerRecorder/asr_secrets/<profileId>.json`, created directory.
+  ///
+  /// [profileId] is restricted to the profile id alphabet (no path
+  /// separators), so the file can never escape the App container.
+  static Future<File> asrSecretBundleFile(String profileId) async {
+    if (!_profileIdPattern.hasMatch(profileId)) {
+      throw ArgumentError.value(profileId, 'profileId', 'invalid profile id');
+    }
+    final dir = await asrSecretsDirectory();
+    await _ensureDirectory(dir);
+    return File(p.join(dir.path, '$profileId.json'));
   }
 
   // ── Exports ─────────────────────────────────────────────────────────

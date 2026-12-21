@@ -86,8 +86,12 @@ class KeychainAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
   KeychainAsrSecretStore({
     MethodChannel? channel,
     Duration probeTimeout = const Duration(seconds: 3),
+    String? account,
   }) : _channel = channel,
-       _probeTimeout = probeTimeout;
+       _probeTimeout = probeTimeout,
+       _account = account == null || account.isEmpty
+           ? KeychainAsrSecretStore.account
+           : account;
 
   static const String channelName = 'soundcore/keychain';
 
@@ -97,6 +101,15 @@ class KeychainAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
 
   final MethodChannel? _channel;
   final Duration _probeTimeout;
+  final String _account;
+
+  /// The Keychain account this store addresses (`api-key` by default).
+  String get accountName => _account;
+
+  bool get usesDefaultAccount => _account == KeychainAsrSecretStore.account;
+
+  Map<String, Object?>? _accountArgs() =>
+      usesDefaultAccount ? null : <String, Object?>{'account': _account};
 
   MethodChannel get _effectiveChannel =>
       _channel ?? const MethodChannel(channelName);
@@ -159,7 +172,7 @@ class KeychainAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
     if (!Platform.isMacOS) return null;
     try {
       final value = await _effectiveChannel
-          .invokeMethod<String?>('get')
+          .invokeMethod<String?>('get', _accountArgs())
           .timeout(_probeTimeout);
       return value;
     } on TimeoutException {
@@ -178,8 +191,10 @@ class KeychainAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
     if (!Platform.isMacOS) return false;
     if (secret.isEmpty) return false;
     try {
+      final args = <String, Object?>{'value': secret};
+      if (!usesDefaultAccount) args['account'] = _account;
       final written = await _effectiveChannel
-          .invokeMethod<bool>('set', <String, Object?>{'value': secret})
+          .invokeMethod<bool>('set', args)
           .timeout(_probeTimeout);
       return written == true;
     } on TimeoutException {
@@ -198,7 +213,7 @@ class KeychainAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
     if (!Platform.isMacOS) return;
     try {
       await _effectiveChannel
-          .invokeMethod<void>('delete')
+          .invokeMethod<void>('delete', _accountArgs())
           .timeout(_probeTimeout);
     } on TimeoutException {
       // Best effort: a missing item is not an error.
@@ -211,12 +226,35 @@ class KeychainAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
     }
   }
 
+  /// Whether an item for [accountName] exists (new platform `exists` call).
+  ///
+  /// Missing plugin / platform errors fail closed to false.
+  Future<bool> exists() async {
+    if (!Platform.isMacOS) return false;
+    try {
+      final value = await _effectiveChannel
+          .invokeMethod<bool>('exists', <String, Object?>{
+            'account': _account,
+          })
+          .timeout(_probeTimeout);
+      return value == true;
+    } on TimeoutException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   @override
   Future<bool> deleteWithResult() async {
     if (!Platform.isMacOS) return true;
     try {
       await _effectiveChannel
-          .invokeMethod<void>('delete')
+          .invokeMethod<void>('delete', _accountArgs())
           .timeout(_probeTimeout);
       return true;
     } on TimeoutException {
@@ -374,6 +412,9 @@ class FileAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
     }
   }
 }
+
+/// Sets [path] to 0600 with the host libc for profile-scoped secret files.
+bool restrictAsrSecretFileToOwner(String path) => _restrictToOwner(path);
 
 /// Sets [path] to 0600 with the host libc. Dart has no chmod API; the lookup is
 /// local only and never spawns a process.

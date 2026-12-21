@@ -283,29 +283,85 @@ extension WorkbenchWindowFramePolicy {
 
 /// `soundcore/keychain`: the only native piece of the ASR client.
 ///
-/// Stores exactly one generic-password item with a fixed service/account pair
-/// (must match `KeychainAsrSecretStore` in lib/platform/asr_secret_store.dart);
-/// callers cannot address arbitrary keychain items. Queries pin
-/// `kSecUseDataProtectionKeychain` so the probe fails deterministically instead
-/// of silently landing in the legacy file-based keychain. Secrets are never
-/// logged.
+/// Stores generic-password items in the App's ASR service. The legacy
+/// default account is `api-key` (must match `KeychainAsrSecretStore` in
+/// lib/platform/asr_secret_store.dart); profile-scoped accounts are
+/// `profile.<profileId>`. Queries pin `kSecUseDataProtectionKeychain` so the
+/// probe fails deterministically instead of silently landing in the legacy
+/// file-based keychain. Secrets are never logged.
 final class AsrKeychainChannel {
   static let channelName = "soundcore/keychain"
   static let service = "io.github.lionelsy.d3200bridge.asr"
   /// Keychain services written by earlier builds. They are read once to
-  /// migrate an existing API key into `service`; the delete path removes
-  /// every one of them. Newest first: a user who upgraded through every
-  /// generation and changed the key in the middle must get the preview-era key
-  /// instead of the oldest one. The oldest value is assembled from parts so
-  /// that namespace is not reintroduced as a literal.
+  /// migrate an existing API key into `service` when the default account is
+  /// requested; the default delete path removes every one of them. Newest
+  /// first: a user who upgraded through every generation and changed the key
+  /// in the middle must get the preview-era key instead of the oldest one.
+  /// The oldest value is assembled from parts so that namespace is not
+  /// reintroduced as a literal.
   static let legacyServices = [
     "dev.d3200.bridge.asr",
     ["com", "anker", "ankerRecorder", "asr"].joined(separator: "."),
   ]
   static let account = "api-key"
+  static let defaultAccount = "api-key"
+
+  /// Injectable Keychain calls for RunnerTests; production uses `.live`.
+  struct Operations {
+    var copyMatching: ([String: Any], Bool) -> (OSStatus, Data?)
+    var add: ([String: Any]) -> OSStatus
+    var update: ([String: Any], [String: Any]) -> OSStatus
+    var delete: ([String: Any]) -> OSStatus
+
+    static let live = Operations(
+      copyMatching: { query, returnData in
+        var q = query
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        q[kSecReturnData as String] = returnData
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &item)
+        return (status, item as? Data)
+      },
+      add: { query in
+        SecItemAdd(query as CFDictionary, nil)
+      },
+      update: { query, attributes in
+        SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+      },
+      delete: { query in
+        SecItemDelete(query as CFDictionary)
+      }
+    )
+  }
+
+  /// How a method call's optional `account` argument is interpreted.
+  ///
+  /// Missing account -> default `api-key` with legacy migration enabled.
+  /// Explicit account -> only that account, no legacy migration/deletion.
+  struct AccountSelection: Equatable {
+    let account: String
+    let usesLegacyMigration: Bool
+  }
+
+  /// Delivers a platform-channel reply. Production replies on the main
+  /// thread; tests inject a synchronous scheduler so no main run loop pumping
+  /// is required.
+  typealias ReplyScheduler = (@escaping () -> Void) -> Void
 
   private let queue = DispatchQueue(label: "soundcore.asr.keychain")
+  private let operations: Operations
+  private let replyScheduler: ReplyScheduler
   private var channel: FlutterMethodChannel?
+
+  init(
+    operations: Operations = .live,
+    replyScheduler: @escaping ReplyScheduler = { block in
+      DispatchQueue.main.async(execute: block)
+    }
+  ) {
+    self.operations = operations
+    self.replyScheduler = replyScheduler
+  }
 
   func install(messenger: FlutterBinaryMessenger) {
     let methodChannel = FlutterMethodChannel(
@@ -322,7 +378,10 @@ final class AsrKeychainChannel {
     channel = methodChannel
   }
 
-  private static func query(service: String) -> [String: Any] {
+  static func query(
+    service: String,
+    account: String = AsrKeychainChannel.account
+  ) -> [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
@@ -331,30 +390,45 @@ final class AsrKeychainChannel {
     ]
   }
 
+  /// Parses the optional `account` argument. Returns nil for a malformed
+  /// arguments object or an empty/non-string/control-character account.
+  static func resolveAccount(_ arguments: Any?) -> AccountSelection? {
+    guard let arguments else {
+      return AccountSelection(account: account, usesLegacyMigration: true)
+    }
+    guard let map = arguments as? [String: Any] else { return nil }
+    guard let raw = map["account"] else {
+      return AccountSelection(account: account, usesLegacyMigration: true)
+    }
+    guard let value = raw as? String, !value.isEmpty else { return nil }
+    guard value.unicodeScalars.allSatisfy({ scalar in
+      scalar.value >= 0x20 && scalar.value != 0x7F
+    }) else { return nil }
+    return AccountSelection(account: value, usesLegacyMigration: false)
+  }
+
   private var baseQuery: [String: Any] {
-    Self.query(service: Self.service)
+    Self.query(service: Self.service, account: Self.account)
   }
 
   /// Reads one generic-password item and reports the raw OSStatus so the
   /// caller can distinguish "not found" (migrate) from a real failure.
-  private static func readSecret(service: String) -> (status: OSStatus, data: Data?) {
-    var query = Self.query(service: service)
-    query[kSecMatchLimit as String] = kSecMatchLimitOne
-    query[kSecReturnData as String] = true
-    var item: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &item)
-    return (status, item as? Data)
+  private static func readSecret(
+    service: String,
+    account: String = AsrKeychainChannel.account,
+    operations: Operations
+  ) -> (status: OSStatus, data: Data?) {
+    let query = Self.query(service: service, account: account)
+    return operations.copyMatching(query, true)
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let baseQuery = self.baseQuery
+    let operations = self.operations
     switch call.method {
     case "probe":
-      queue.async { [baseQuery] in
-        var query = baseQuery
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        query[kSecReturnData as String] = false
-        let status = SecItemCopyMatching(query as CFDictionary, nil)
+      queue.async {
+        let (status, _) = operations.copyMatching(baseQuery, false)
         // errSecItemNotFound still means the keychain is usable.
         let available = status == errSecSuccess || status == errSecItemNotFound
         let reply: [String: Any] = [
@@ -362,40 +436,92 @@ final class AsrKeychainChannel {
           "status": Int(status),
           "message": Self.message(for: status) as Any,
         ]
-        Self.reply(result, reply)
+        self.reply(result, reply)
       }
     case "get":
+      guard let selection = Self.resolveAccount(call.arguments) else {
+        self.replyError(
+          result,
+          code: "bad_args",
+          message: "get requires a non-empty string account"
+        )
+        return
+      }
       queue.async {
-        let current = Self.readSecret(service: Self.service)
+        if !selection.usesLegacyMigration {
+          let current = Self.readSecret(
+            service: Self.service,
+            account: selection.account,
+            operations: operations
+          )
+          switch current.status {
+          case errSecSuccess:
+            guard let data = current.data else {
+              self.reply(result, nil)
+              return
+            }
+            self.reply(result, String(data: data, encoding: .utf8))
+          case errSecItemNotFound:
+            self.reply(result, nil)
+          default:
+            self.replyError(
+              result,
+              code: "keychain_get_failed",
+              status: current.status
+            )
+          }
+          return
+        }
+        let current = Self.readSecret(
+          service: Self.service,
+          account: Self.account,
+          operations: operations
+        )
         switch current.status {
         case errSecSuccess:
           guard let data = current.data else {
-            Self.reply(result, nil)
+            self.reply(result, nil)
             return
           }
-          Self.reply(result, String(data: data, encoding: .utf8))
+          self.reply(result, String(data: data, encoding: .utf8))
         case errSecItemNotFound:
           for legacyService in Self.legacyServices {
-            let legacy = Self.readSecret(service: legacyService)
+            let legacy = Self.readSecret(
+              service: legacyService,
+              account: Self.account,
+              operations: operations
+            )
             if legacy.status == errSecItemNotFound {
               continue
             }
             guard legacy.status == errSecSuccess, let data = legacy.data else {
-              Self.replyError(result, code: "keychain_get_failed", status: legacy.status)
+              self.replyError(
+                result,
+                code: "keychain_get_failed",
+                status: legacy.status
+              )
               return
             }
             // Migrate the pre-rename item into the new service. A failed add
             // must not hide the user's key, so it is returned either way.
-            var migrated = Self.query(service: Self.service)
+            var migrated = Self.query(
+              service: Self.service,
+              account: Self.account
+            )
             migrated[kSecValueData as String] = data
-            migrated[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            _ = SecItemAdd(migrated as CFDictionary, nil)
-            Self.reply(result, String(data: data, encoding: .utf8))
+            migrated[kSecAttrAccessible as String] =
+              kSecAttrAccessibleAfterFirstUnlock
+            _ = operations.add(migrated)
+            self.reply(result, String(data: data, encoding: .utf8))
             return
           }
-          Self.reply(result, nil)
+          self.reply(result, nil)
         default:
-          Self.replyError(result, code: "keychain_get_failed", status: current.status)
+          self.replyError(
+            result,
+            code: "keychain_get_failed",
+            status: current.status
+          )
         }
       }
     case "set":
@@ -411,42 +537,102 @@ final class AsrKeychainChannel {
         ))
         return
       }
+      guard let selection = Self.resolveAccount(arguments) else {
+        self.replyError(
+          result,
+          code: "bad_args",
+          message: "set requires a non-empty string account"
+        )
+        return
+      }
       let secret = Data(value.utf8)
-      queue.async { [baseQuery] in
-        var query = baseQuery
+      queue.async {
+        var query = Self.query(
+          service: Self.service,
+          account: selection.account
+        )
         let attributes = [kSecValueData as String: secret]
-        var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        var status = operations.update(query, attributes)
         if status == errSecItemNotFound {
           query[kSecValueData as String] = secret
-          query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-          status = SecItemAdd(query as CFDictionary, nil)
+          query[kSecAttrAccessible as String] =
+            kSecAttrAccessibleAfterFirstUnlock
+          status = operations.add(query)
         }
         if status == errSecSuccess {
-          Self.reply(result, true)
+          self.reply(result, true)
         } else {
-          Self.replyError(result, code: "keychain_set_failed", status: status)
+          self.replyError(result, code: "keychain_set_failed", status: status)
         }
       }
     case "delete":
+      guard let selection = Self.resolveAccount(call.arguments) else {
+        self.replyError(
+          result,
+          code: "bad_args",
+          message: "delete requires a non-empty string account"
+        )
+        return
+      }
       queue.async {
-        var statuses = [SecItemDelete(Self.query(service: Self.service) as CFDictionary)]
-        // Also forget the migrated-from items: otherwise a stale copy would
-        // keep coming back through the migration path.
-        for legacyService in Self.legacyServices {
-          statuses.append(
-            SecItemDelete(Self.query(service: legacyService) as CFDictionary)
-          )
+        var statuses = [
+          operations.delete(
+            Self.query(service: Self.service, account: selection.account)
+          ),
+        ]
+        if selection.usesLegacyMigration {
+          // Also forget the migrated-from items: otherwise a stale copy would
+          // keep coming back through the migration path.
+          for legacyService in Self.legacyServices {
+            statuses.append(
+              operations.delete(
+                Self.query(service: legacyService, account: Self.account)
+              )
+            )
+          }
         }
         let ok = statuses.allSatisfy {
           $0 == errSecSuccess || $0 == errSecItemNotFound
         }
         if ok {
-          Self.reply(result, nil)
+          self.reply(result, nil)
         } else {
           let failure = statuses.first {
             $0 != errSecSuccess && $0 != errSecItemNotFound
           } ?? errSecInternalError
-          Self.replyError(result, code: "keychain_delete_failed", status: failure)
+          self.replyError(
+            result,
+            code: "keychain_delete_failed",
+            status: failure
+          )
+        }
+      }
+    case "exists":
+      guard let selection = Self.resolveAccount(call.arguments) else {
+        self.replyError(
+          result,
+          code: "bad_args",
+          message: "exists requires a non-empty string account"
+        )
+        return
+      }
+      queue.async {
+        let query = Self.query(
+          service: Self.service,
+          account: selection.account
+        )
+        let (status, _) = operations.copyMatching(query, false)
+        switch status {
+        case errSecSuccess:
+          self.reply(result, true)
+        case errSecItemNotFound:
+          self.reply(result, false)
+        default:
+          self.replyError(
+            result,
+            code: "keychain_exists_failed",
+            status: status
+          )
         }
       }
     default:
@@ -458,18 +644,18 @@ final class AsrKeychainChannel {
     return SecCopyErrorMessageString(status, nil) as String?
   }
 
-  /// Replies from the main thread; platform channels expect that.
-  private static func reply(_ result: @escaping FlutterResult, _ value: Any?) {
-    DispatchQueue.main.async { result(value) }
+  /// Replies through the configured scheduler (main thread in production).
+  private func reply(_ result: @escaping FlutterResult, _ value: Any?) {
+    replyScheduler { result(value) }
   }
 
-  private static func replyError(
+  private func replyError(
     _ result: @escaping FlutterResult,
     code: String,
     status: OSStatus
   ) {
-    let detail = message(for: status) ?? "OSStatus \(status)"
-    DispatchQueue.main.async {
+    let detail = Self.message(for: status) ?? "OSStatus \(status)"
+    replyScheduler {
       result(FlutterError(
         code: code,
         message: detail,
@@ -477,26 +663,18 @@ final class AsrKeychainChannel {
       ))
     }
   }
+
+  private func replyError(
+    _ result: @escaping FlutterResult,
+    code: String,
+    message: String
+  ) {
+    replyScheduler {
+      result(FlutterError(code: code, message: message, details: nil))
+    }
+  }
 }
 
-/// `soundcore/audioInput`: the read-only HAL probe plus the two user actions.
-///
-/// - `status` → `{supported, pluginInstalled, deviceID?, isDefault?,
-///   defaultInputName?}`; HAL failures degrade to `supported == false`
-///   instead of throwing.
-/// - `setDefault` → bool: one attempt to make the virtual microphone the
-///   system default input. `false` means "open System Settings instead".
-/// - `openSettings` → bool: the Sound settings pane deep link.
-/// - `setAutoRestore` ← bool → the applied bool; a malformed argument replies
-///   `false` without forwarding.
-/// - `subscribe` / `unsubscribe` → true (idempotent).
-/// - pushes while subscribed: `statusChanged` carrying the status dictionary
-///   and `autoRestorePaused` with no arguments.
-///
-/// Every call goes through `controller.audioInputMonitor` — the same instance
-/// the popover row reads — so there is exactly one injected probe seam. The
-/// HAL work runs on the probe's background queue; both commands reply on the
-/// main queue only after the asynchronous probe finished.
 final class AudioInputChannel {
   static let channelName = "soundcore/audioInput"
 

@@ -1,0 +1,282 @@
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+
+import 'asr_profile.dart';
+import 'asr_secret_bundle.dart';
+
+/// What the outer service should do before declaring a profile ready.
+///
+/// `none` means zero network requests: credentials complete is enough.
+enum AsrPreparationPlan { healthAndModels, health, none }
+
+/// Stable error categories shared by every provider adapter.
+enum AsrProviderErrorKind {
+  auth,
+  notEnabled,
+  quota,
+  invalidRequest,
+  network,
+  timeout,
+  server,
+  emptyAudio,
+  unknown,
+}
+
+/// ARB keys used by [AsrProviderError.userMessageKey].
+///
+/// Adapters never embed user-visible copy or raw server response bodies.
+class AsrErrorKeys {
+  AsrErrorKeys._();
+
+  static const String auth = 'settingsAsrErrorAuth';
+  static const String notEnabled = 'settingsAsrErrorNotEnabled';
+  static const String quota = 'settingsAsrErrorQuota';
+  static const String invalidRequest = 'settingsAsrErrorInvalidRequest';
+  static const String network = 'settingsAsrErrorNetwork';
+  static const String timeout = 'settingsAsrErrorTimeout';
+  static const String server = 'settingsAsrErrorServer';
+  static const String emptyAudio = 'settingsAsrErrorEmptyAudio';
+  static const String unknown = 'settingsAsrErrorUnknown';
+  static const String clockSkew = 'settingsAsrErrorClockSkew';
+  static const String invalidAudioFormat = 'settingsAsrErrorInvalidAudio';
+  static const String keepAudioContinuous = 'settingsAsrErrorKeepAudio';
+  static const String audioTooLong = 'settingsAsrErrorAudioTooLong';
+  static const String audioTooShort = 'settingsAsrErrorAudioTooShort';
+  static const String idleTimeout = 'settingsAsrErrorIdleTimeout';
+  static const String chunkTooLarge = 'settingsAsrErrorChunkTooLarge';
+  static const String providerNotConfigured = 'settingsAsrErrorNotConfigured';
+}
+
+/// Structured adapter error. User-visible text comes from ARB via
+/// [userMessageKey]; [providerCode] is kept only for matching/tests/logs.
+@immutable
+class AsrProviderError implements Exception {
+  const AsrProviderError({
+    required this.kind,
+    this.httpStatus,
+    this.providerCode,
+    required this.userMessageKey,
+    this.retryable = false,
+  });
+
+  final AsrProviderErrorKind kind;
+  final int? httpStatus;
+  final String? providerCode;
+  final String userMessageKey;
+  final bool retryable;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'kind': kind.name,
+    'httpStatus': httpStatus,
+    'providerCode': providerCode,
+    'userMessageKey': userMessageKey,
+    'retryable': retryable,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is AsrProviderError &&
+      other.kind == kind &&
+      other.httpStatus == httpStatus &&
+      other.providerCode == providerCode &&
+      other.userMessageKey == userMessageKey &&
+      other.retryable == retryable;
+
+  @override
+  int get hashCode =>
+      Object.hash(kind, httpStatus, providerCode, userMessageKey, retryable);
+
+  @override
+  String toString() =>
+      'AsrProviderError(kind: ${kind.name}, httpStatus: $httpStatus, '
+      'providerCode: $providerCode, userMessageKey: $userMessageKey, '
+      'retryable: $retryable)';
+}
+
+/// Thrown by adapter methods that report a structured [AsrProviderError].
+class AsrProviderException implements Exception {
+  const AsrProviderException(this.error);
+
+  final AsrProviderError error;
+
+  @override
+  String toString() => 'AsrProviderException($error)';
+}
+
+/// Adapter capabilities used by the Hub/service for UI hints and scheduling.
+@immutable
+class AsrProviderCapabilities {
+  const AsrProviderCapabilities({
+    this.supportsBatch = false,
+    this.supportsStream = false,
+    this.maxStreamSeconds,
+    this.hasHealthProbe = false,
+    this.fileViaStream = false,
+  });
+
+  final bool supportsBatch;
+  final bool supportsStream;
+  final int? maxStreamSeconds;
+  final bool hasHealthProbe;
+  final bool fileViaStream;
+}
+
+/// The sole input to the generic HTTP transport batch path.
+@immutable
+class AsrBatchRequest {
+  AsrBatchRequest({
+    required this.method,
+    required this.uri,
+    Map<String, String> headers = const <String, String>{},
+    this.contentType,
+    required Uint8List bodyBytes,
+  }) : headers = Map<String, String>.unmodifiable(headers),
+       bodyBytes = Uint8List.fromList(bodyBytes);
+
+  final String method;
+  final Uri uri;
+  final Map<String, String> headers;
+  final String? contentType;
+  final Uint8List bodyBytes;
+
+  int get contentLength => bodyBytes.length;
+}
+
+/// Stream event emitted by [AsrStreamSession.events].
+enum AsrStreamEventType { partial, finalText, error, ready }
+
+@immutable
+class AsrStreamEvent {
+  const AsrStreamEvent.partial(this.text)
+    : type = AsrStreamEventType.partial,
+      error = null;
+  const AsrStreamEvent.finalText(this.text)
+    : type = AsrStreamEventType.finalText,
+      error = null;
+  const AsrStreamEvent.error(this.error)
+    : type = AsrStreamEventType.error,
+      text = null;
+  const AsrStreamEvent.ready()
+    : type = AsrStreamEventType.ready,
+      text = null,
+      error = null;
+
+  final AsrStreamEventType type;
+  final String? text;
+  final AsrProviderError? error;
+}
+
+/// Callback sink handed to [AsrProviderAdapter.openStream].
+///
+/// Adapters invoke these callbacks and also mirror them onto
+/// [AsrStreamSession.events].
+class AsrStreamOutput {
+  const AsrStreamOutput({
+    this.onPartial,
+    this.onFinal,
+    this.onError,
+    this.onReady,
+  });
+
+  final void Function(String text)? onPartial;
+  final void Function(String text)? onFinal;
+  final void Function(AsrProviderError error)? onError;
+  final void Function()? onReady;
+}
+
+/// One streaming recognition session. Input chunks are 16 kHz mono PCM16;
+/// frame slicing is the adapter's responsibility. Reconnect ladders, final
+/// timeouts, throttling and queue limits stay in the outer service.
+abstract interface class AsrStreamSession {
+  Stream<AsrStreamEvent> get events;
+
+  void sendPcm16(Uint8List chunk);
+
+  Future<void> close();
+}
+
+/// Protocol implementation for one provider id. Implementations must be
+/// stateless: each session is built from profile + secret bundle.
+abstract interface class AsrProviderAdapter {
+  String get id;
+
+  AsrProviderCapabilities get capabilities;
+
+  AsrSecretSchema get secretSchema;
+
+  AsrPreparationPlan plan(AsrProfile profile);
+
+  AsrBatchRequest buildBatch(
+    AsrProfile profile,
+    AsrSecretBundle secret, {
+    required Uint8List wav16k,
+  });
+
+  String parseBatchResponse(
+    int status,
+    Map<String, String> headers,
+    String body,
+  );
+
+  AsrStreamSession openStream(
+    AsrProfile profile,
+    AsrSecretBundle secret,
+    AsrStreamOutput out,
+  );
+}
+
+/// Multipart builder shared by the built-in adapters.
+///
+/// Produces the exact same bytes as the historical transport helper for the
+/// same boundary and field order (`file` first, then fields in insertion
+/// order, CRLF text framing, `chunk.wav` / `audio/wav`).
+@immutable
+class AsrMultipartPayload {
+  const AsrMultipartPayload({
+    required this.boundary,
+    required this.contentType,
+    required this.bodyBytes,
+  });
+
+  final String boundary;
+  final String contentType;
+  final Uint8List bodyBytes;
+}
+
+AsrMultipartPayload buildAsrMultipart({
+  required List<int> wavBytes,
+  required Map<String, String> fields,
+  String? boundary,
+}) {
+  final actualBoundary =
+      boundary ??
+      '----anker-asr-${DateTime.now().microsecondsSinceEpoch}-'
+          '${Random().nextInt(1 << 32).toRadixString(16)}';
+  final builder = BytesBuilder(copy: false);
+  void text(String value) => builder.add(utf8.encode(value));
+  text('--$actualBoundary\r\n');
+  text(
+    'Content-Disposition: form-data; name="file"; filename="chunk.wav"\r\n',
+  );
+  text('Content-Type: audio/wav\r\n\r\n');
+  builder.add(wavBytes);
+  text('\r\n');
+  for (final entry in fields.entries) {
+    text('--$actualBoundary\r\n');
+    text('Content-Disposition: form-data; name="${entry.key}"\r\n\r\n');
+    text('${sanitizeAsrMultipartField(entry.value)}\r\n');
+  }
+  text('--$actualBoundary--\r\n');
+  return AsrMultipartPayload(
+    boundary: actualBoundary,
+    contentType: 'multipart/form-data; boundary=$actualBoundary',
+    bodyBytes: builder.takeBytes(),
+  );
+}
+
+/// Strips CR/LF from text field values so they cannot inject multipart parts.
+String sanitizeAsrMultipartField(String value) =>
+    value.replaceAll(RegExp(r'[\r\n]'), ' ').trim();

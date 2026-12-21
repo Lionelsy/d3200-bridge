@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../platform/app_paths.dart';
+import '../platform/asr_profile.dart';
 
 /// One durable record of an in-flight ASR secret save.
 ///
@@ -13,38 +14,70 @@ import '../platform/app_paths.dart';
 /// callers fail closed instead of guessing which backend to clear.
 @immutable
 class AsrSecretSaveRecord {
-  const AsrSecretSaveRecord({required this.op, this.targetRef});
+  const AsrSecretSaveRecord({
+    required this.op,
+    this.targetRef,
+    this.version = 1,
+    this.profileId,
+  });
 
   static const String opWrite = 'write';
   static const String opClear = 'clear';
+  static const String opDelete = 'delete';
+  static const int legacyVersion = 1;
+  static const int profilesVersion = 2;
 
-  /// `write` or `clear`.
+  /// `write`, `clear` or `delete` (v2 only).
   final String op;
 
-  /// Backend ref the operation targets (`keychain`, `file0600`, `memory`).
-  /// Null when the record is corrupt/unreadable or the operation had no ref.
+  /// Backend ref the operation targets (`keychain`, `file0600`, `memory`,
+  /// or a profile-scoped `keychain:<id>` / `file0600:<id>` reference). Null
+  /// when the record is corrupt/unreadable or the operation had no ref.
   final String? targetRef;
+
+  /// Marker format version: 1 for legacy settings, 2 for profile operations.
+  final int version;
+
+  /// Profile id for v2 records (`p_...`), null for v1 legacy records.
+  final String? profileId;
 
   bool get isWrite => op == opWrite;
   bool get isClear => op == opClear;
+  bool get isDelete => op == opDelete;
+  bool get isV2 => version == profilesVersion;
 
-  Map<String, Object?> toJson() => <String, Object?>{
-    'version': 1,
-    'op': op,
-    'targetRef': targetRef,
-  };
+  Map<String, Object?> toJson() {
+    if (version == profilesVersion) {
+      return <String, Object?>{
+        'version': 2,
+        'op': op,
+        'profileId': profileId,
+        'targetRef': targetRef,
+      };
+    }
+    return <String, Object?>{
+      'version': 1,
+      'op': op,
+      'targetRef': targetRef,
+    };
+  }
 
   @override
   bool operator ==(Object other) =>
       other is AsrSecretSaveRecord &&
       other.op == op &&
-      other.targetRef == targetRef;
+      other.targetRef == targetRef &&
+      other.version == version &&
+      other.profileId == profileId;
 
   @override
-  int get hashCode => Object.hash(op, targetRef);
+  int get hashCode => Object.hash(op, targetRef, version, profileId);
 
   @override
-  String toString() => 'AsrSecretSaveRecord(op: $op, targetRef: $targetRef)';
+  String toString() => version == profilesVersion
+      ? 'AsrSecretSaveRecord(v2, op: $op, profileId: $profileId, '
+            'targetRef: $targetRef)'
+      : 'AsrSecretSaveRecord(op: $op, targetRef: $targetRef)';
 }
 
 /// Alias for callers that prefer the longer, class-qualified name.
@@ -116,13 +149,33 @@ class AsrSecretSaveJournal {
         final version = decoded['version'];
         final op = decoded['op'];
         final target = decoded['targetRef'];
-        final validOp =
-            op == AsrSecretSaveRecord.opWrite ||
-            op == AsrSecretSaveRecord.opClear;
         final validTarget = target == null || target is String;
-        if (version == 1 && validOp && validTarget) {
-          final ref = target is String && target.isNotEmpty ? target : null;
-          return AsrSecretSaveRecord(op: op as String, targetRef: ref);
+        if (version == 1) {
+          final validOp =
+              op == AsrSecretSaveRecord.opWrite ||
+              op == AsrSecretSaveRecord.opClear;
+          if (validOp && validTarget) {
+            final ref = target is String && target.isNotEmpty ? target : null;
+            return AsrSecretSaveRecord(op: op as String, targetRef: ref);
+          }
+        } else if (version == 2) {
+          final profileId = decoded['profileId'];
+          final validOp =
+              op == AsrSecretSaveRecord.opWrite ||
+              op == AsrSecretSaveRecord.opClear ||
+              op == AsrSecretSaveRecord.opDelete;
+          if (validOp &&
+              validTarget &&
+              profileId is String &&
+              AsrSecretRefs.isValidProfileId(profileId)) {
+            final ref = target is String && target.isNotEmpty ? target : null;
+            return AsrSecretSaveRecord(
+              op: op as String,
+              targetRef: ref,
+              version: 2,
+              profileId: profileId,
+            );
+          }
         }
       }
     } catch (_) {
@@ -172,15 +225,43 @@ class AsrSecretSaveJournal {
     final normalizedRef = targetRef == null || targetRef.isEmpty
         ? null
         : targetRef;
+    return _writeRecord(
+      AsrSecretSaveRecord(op: op, targetRef: normalizedRef),
+    );
+  }
+
+  /// Atomically records an in-flight v2 profile operation (`write`, `clear`
+  /// or `delete`) naming the profile id and its scoped secret ref.
+  Future<bool> markProfile({
+    required String op,
+    required String profileId,
+    String? targetRef,
+  }) async {
+    final validOp = op == AsrSecretSaveRecord.opWrite ||
+        op == AsrSecretSaveRecord.opClear ||
+        op == AsrSecretSaveRecord.opDelete;
+    if (!validOp || !AsrSecretRefs.isValidProfileId(profileId)) return false;
+    final normalizedRef = targetRef == null || targetRef.isEmpty
+        ? null
+        : targetRef;
+    return _writeRecord(
+      AsrSecretSaveRecord(
+        op: op,
+        targetRef: normalizedRef,
+        version: 2,
+        profileId: profileId,
+      ),
+    );
+  }
+
+  Future<bool> _writeRecord(AsrSecretSaveRecord record) async {
     File? temporary;
     try {
       final file = await _file();
       await file.parent.create(recursive: true);
       temporary = File('${file.path}.tmp');
       await temporary.writeAsString(
-        jsonEncode(
-          AsrSecretSaveRecord(op: op, targetRef: normalizedRef).toJson(),
-        ),
+        jsonEncode(record.toJson()),
         flush: true,
       );
       await temporary.rename(file.path);

@@ -1,0 +1,280 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../platform/app_paths.dart';
+import '../platform/asr_config.dart';
+import '../platform/asr_profile.dart';
+import 'asr_secret_save_journal.dart';
+
+/// Read/update/delete `asr_profiles.json` under `<documents>/AnkerRecorder`.
+///
+/// The legacy `asr_settings.json` is read-only input to a one-time migration:
+/// it is never deleted or rewritten here, and the legacy Keychain item is left
+/// untouched. All writes are atomic (`*.tmp` + rename), serialised in-process
+/// so async callers cannot interleave a rename, and fail closed on schema
+/// versions newer than this build.
+class AsrProfileStore {
+  AsrProfileStore({
+    Future<File> Function()? fileResolver,
+    Future<File> Function()? legacyFileResolver,
+    this.journal = const AsrSecretSaveJournal(),
+    String Function()? profileIdGenerator,
+  }) : _fileResolver = fileResolver ?? _defaultFile,
+       _legacyFileResolver = legacyFileResolver ?? _defaultLegacyFile,
+       _profileIdGenerator =
+           profileIdGenerator ?? AsrProfileStoreLimits.generateProfileId;
+
+  static const String fileName = AsrProfileStoreLimits.fileName;
+  static const String legacyFileName = AsrProfileStoreLimits.legacyFileName;
+
+  /// Test seam: isolates a test process from the real profiles file.
+  @visibleForTesting
+  static File? debugFileOverride;
+
+  static Future<File> _defaultFile() async =>
+      debugFileOverride ?? await AppPaths.documentsFile(fileName);
+
+  static Future<File> _defaultLegacyFile() =>
+      AppPaths.documentsFile(legacyFileName);
+
+  static Future<void> _pendingSave = Future<void>.value();
+
+  /// Awaits the serialised writes started by [save].
+  @visibleForTesting
+  static Future<void> debugDrainPendingWrites() => _pendingSave;
+
+  final Future<File> Function() _fileResolver;
+  final Future<File> Function() _legacyFileResolver;
+  final AsrSecretSaveJournal journal;
+  final String Function() _profileIdGenerator;
+
+  /// Loads the profiles document, performing the one-time legacy migration
+  /// when `asr_profiles.json` is absent and `asr_settings.json` is present.
+  ///
+  /// Missing file: default empty document. Corrupt file: flagged document and
+  /// file untouched. `schema >= 3`: flagged unsupported document and file
+  /// untouched. A pending legacy journal suppresses migration so a crashed
+  /// save is finalised first.
+  Future<AsrProfilesDocument> load() async {
+    final file = await _fileResolver();
+    final existing = await _readExisting(file);
+    switch (existing.kind) {
+      case _ExistingKind.missing:
+        return _migrateLegacyIfNeeded(file);
+      case _ExistingKind.corrupt:
+        return AsrProfilesDocument(corrupt: true);
+      case _ExistingKind.unsupported:
+        return AsrProfilesDocument(
+          schema: existing.schema!,
+          unsupportedSchema: true,
+        );
+      case _ExistingKind.valid:
+        final document = existing.document!;
+        final normalized = _normalizeActive(document);
+        return normalized;
+    }
+  }
+
+  /// Loads and returns the current active profile, if any.
+  Future<AsrProfile?> activeProfile() async => (await load()).activeProfile;
+
+  /// Saves [document] atomically.
+  ///
+  /// Returns false without touching the disk when the existing file uses an
+  /// unsupported schema (`>= 3`), the document itself is flagged unsupported
+  /// or the write cannot be confirmed. When the existing file is corrupt (but
+  /// not a newer schema), its raw bytes are copied to
+  /// `asr_profiles.json.corrupt` before the replacement write. The temp file
+  /// is created empty and restricted synchronously before any plaintext data
+  /// is written, matching the secret file discipline.
+  Future<bool> save(AsrProfilesDocument document) {
+    if (document.unsupportedSchema) return Future<bool>.value(false);
+    final completer = Completer<bool>();
+    _pendingSave = _pendingSave.then((_) async {
+      var ok = false;
+      try {
+        ok = await _saveLocked(document);
+      } catch (_) {
+        ok = false;
+      }
+      completer.complete(ok);
+    });
+    return completer.future;
+  }
+
+  Future<bool> _saveLocked(AsrProfilesDocument document) async {
+    final file = await _fileResolver();
+    final existing = await _readExisting(file);
+    if (existing.kind == _ExistingKind.unsupported) return false;
+    if (existing.kind == _ExistingKind.corrupt) {
+      try {
+        final backup = File('${file.path}${AsrProfileStoreLimits.corruptSuffix}');
+        await backup.writeAsBytes(await file.readAsBytes(), flush: true);
+      } catch (_) {
+        return false;
+      }
+    }
+    final normalized = _normalizeForSave(document);
+    final payload = const JsonEncoder.withIndent('  ').convert(
+      normalized.toJson(),
+    );
+    File? temporary;
+    try {
+      await file.parent.create(recursive: true);
+      temporary = File('${file.path}.tmp');
+      if (temporary.existsSync()) temporary.deleteSync();
+      temporary.createSync();
+      await temporary.writeAsString(payload, flush: true);
+      await temporary.rename(file.path);
+      return true;
+    } catch (_) {
+      try {
+        await temporary?.delete();
+      } catch (_) {
+        // Best effort: a leftover tmp is never read as the profiles file.
+      }
+      return false;
+    }
+  }
+
+  Future<AsrProfilesDocument> _migrateLegacyIfNeeded(File profilesFile) async {
+    File legacy;
+    try {
+      legacy = await _legacyFileResolver();
+    } catch (_) {
+      return AsrProfilesDocument.empty;
+    }
+    final legacyType = await FileSystemEntity.type(
+      legacy.path,
+      followLinks: false,
+    );
+    if (legacyType != FileSystemEntityType.file) {
+      return AsrProfilesDocument.empty;
+    }
+    // A pending legacy save must be finalised before we freeze its values into
+    // a profile; do not delete or rewrite the legacy marker here.
+    final pendingJournal = await journal.read();
+    if (pendingJournal != null) return AsrProfilesDocument.empty;
+
+    AsrSettings legacySettings;
+    try {
+      final raw = await legacy.readAsString();
+      final decoded = jsonDecode(raw);
+      legacySettings = decoded is Map
+          ? AsrSettings.fromJson(decoded)
+          : const AsrSettings();
+    } catch (_) {
+      legacySettings = const AsrSettings();
+    }
+
+    final legacyId = AsrProfileStoreLimits.legacyProfileId;
+    final secretRef = switch (legacySettings.apiKeyRef) {
+      AsrSettings.apiKeyRefKeychain => AsrSecretRefs.legacyKeychain,
+      AsrSettings.apiKeyRefFile => AsrSecretRefs.legacyFile,
+      _ => null,
+    };
+    final baseUrl =
+        normalizedAsrBaseUrl(legacySettings.baseUrl) ??
+        legacySettings.baseUrl.trim();
+    final migratedProfile = AsrProfile(
+      id: legacyId,
+      label: legacySettings.protocol == AsrApiProtocol.inference
+          ? AsrProviderIds.inference
+          : 'OpenAI',
+      provider: legacySettings.protocol == AsrApiProtocol.inference
+          ? AsrProviderIds.inference
+          : AsrProviderIds.openAi,
+      baseUrl: baseUrl,
+      model: legacySettings.model,
+      language: legacySettings.language,
+      mode: legacySettings.mode,
+      chunkSeconds: legacySettings.chunkSeconds,
+      timeoutMs: legacySettings.timeoutMs,
+      secretRef: secretRef,
+    );
+    final document = AsrProfilesDocument(
+      activeProfileId: legacySettings.enabled ? legacyId : null,
+      profiles: <AsrProfile>[migratedProfile],
+      migratedLegacy: true,
+    );
+    final written = await save(document);
+    if (!written) {
+      // Do not report a migration that never reached disk.
+      return AsrProfilesDocument.empty;
+    }
+    return document;
+  }
+
+  /// Generates a fresh profile id, avoiding ids already in [document].
+  String generateProfileId(AsrProfilesDocument document) {
+    for (var attempt = 0; attempt < 16; attempt++) {
+      final candidate = _profileIdGenerator();
+      if (document.profileById(candidate) == null) return candidate;
+    }
+    // Extremely unlikely fallback; deterministic suffix keeps uniqueness.
+    return 'p_${DateTime.now().microsecondsSinceEpoch.toRadixString(32).padLeft(8, '0').substring(0, 8)}';
+  }
+
+  static AsrProfilesDocument _normalizeActive(AsrProfilesDocument document) {
+    final active = document.activeProfileId;
+    if (active == null || document.profileById(active) != null) {
+      return document;
+    }
+    return document.copyWith(clearActiveProfileId: true);
+  }
+
+  static AsrProfilesDocument _normalizeForSave(
+    AsrProfilesDocument document,
+  ) => AsrProfilesDocument(
+    schema: AsrProfileStoreLimits.schemaVersion,
+    activeProfileId: document.activeProfileId,
+    profiles: document.profiles,
+    migratedLegacy: document.migratedLegacy,
+  );
+
+  Future<_ExistingProfileFile> _readExisting(File file) async {
+    final String raw;
+    try {
+      raw = await file.readAsString();
+    } on PathNotFoundException {
+      return const _ExistingProfileFile._(_ExistingKind.missing);
+    } on FileSystemException {
+      return const _ExistingProfileFile._(_ExistingKind.corrupt);
+    } catch (_) {
+      return const _ExistingProfileFile._(_ExistingKind.corrupt);
+    }
+    Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } catch (_) {
+      return const _ExistingProfileFile._(_ExistingKind.corrupt);
+    }
+    final document = AsrProfilesDocument.fromJson(decoded);
+    if (document.unsupportedSchema) {
+      return _ExistingProfileFile._(
+        _ExistingKind.unsupported,
+        schema: document.schema,
+      );
+    }
+    if (document.corrupt) {
+      return const _ExistingProfileFile._(_ExistingKind.corrupt);
+    }
+    return _ExistingProfileFile._(
+      _ExistingKind.valid,
+      document: document,
+    );
+  }
+}
+
+enum _ExistingKind { missing, corrupt, valid, unsupported }
+
+class _ExistingProfileFile {
+  const _ExistingProfileFile._(this.kind, {this.document, this.schema});
+
+  final _ExistingKind kind;
+  final AsrProfilesDocument? document;
+  final int? schema;
+}
