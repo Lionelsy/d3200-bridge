@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../platform/main_window_visibility.dart';
 import '../../platform/system_notification.dart';
 import '../../theme/app_theme.dart';
@@ -179,6 +180,7 @@ class _NotificationBannerHostState extends State<NotificationBannerHost>
   Widget build(BuildContext context) {
     final event = _current;
     if (event == null) return const SizedBox.shrink();
+    final l = context.l10n;
     final time = _formatTime(event.time);
     return Material(
       key: const ValueKey('app-notification-banner'),
@@ -207,7 +209,11 @@ class _NotificationBannerHostState extends State<NotificationBannerHost>
                   child: Semantics(
                     liveRegion: true,
                     container: true,
-                    label: '${event.title}。${event.body}。$time',
+                    label: l.homeNotificationBannerSemantics(
+                      event.title,
+                      event.body,
+                      time,
+                    ),
                     child: ExcludeSemantics(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -245,7 +251,7 @@ class _NotificationBannerHostState extends State<NotificationBannerHost>
                 ),
                 IconButton(
                   key: const ValueKey('notification-banner-close'),
-                  tooltip: '关闭提醒',
+                  tooltip: l.homeNotificationCloseTooltip,
                   onPressed: _advance,
                   icon: const Icon(Icons.close_rounded, size: 18),
                 ),

@@ -57,6 +57,7 @@ class RealtimeStreamState {
     this.path,
     this.bytesReceived = 0,
     this.message = '',
+    String? messageKey,
     this.finalizeReason,
     this.sequenceGaps = 0,
     this.resumedSession = false,
@@ -64,13 +65,20 @@ class RealtimeStreamState {
     this.identityUnproven = false,
     this.takeToken,
     this.quarantinedPath,
-  });
+  }) : _messageKeyOverride = messageKey;
 
   final bool active;
   final int? fileId;
   final String? path;
   final int bytesReceived;
   final String message;
+
+  /// Explicit semantic key set by producers that know the message meaning
+  /// without inspecting localized text.
+  ///
+  /// When non-null, [messageKey] returns this value verbatim, so a producer
+  /// can keep the progress identity stable after its message is localized.
+  final String? _messageKeyOverride;
 
   /// Why the live session ended: `stop`, `switch`, `rejected`, `done`,
   /// `recording_stopped` (a generic stop/recovery final), `recording_paused`
@@ -135,12 +143,17 @@ class RealtimeStreamState {
 
   /// Semantic identity of [message].
   ///
-  /// Every `实时接收 N KB` progress text maps to [progressMessageKey]; all
-  /// other messages keep their own text. Compare this key (plus
-  /// [bytesReceived]) to detect a meaningful message change without treating
-  /// a 50 Hz byte counter as a state edge.
+  /// An explicit `messageKey` passed at construction (or through [copyWith])
+  /// wins. Otherwise every `实时接收 N KB` progress text maps to
+  /// [progressMessageKey] for backward compatibility, and all other messages
+  /// keep their own text. Compare this key (plus [bytesReceived]) to detect a
+  /// meaningful message change without treating a 50 Hz byte counter as a
+  /// state edge.
   String get messageKey =>
-      message.startsWith(receivingMessagePrefix) ? progressMessageKey : message;
+      _messageKeyOverride ??
+      (message.startsWith(receivingMessagePrefix)
+          ? progressMessageKey
+          : message);
 
   RealtimeStreamState copyWith({
     bool? active,
@@ -148,6 +161,7 @@ class RealtimeStreamState {
     String? path,
     int? bytesReceived,
     String? message,
+    String? messageKey,
     String? finalizeReason,
     int? sequenceGaps,
     bool? resumedSession,
@@ -159,6 +173,7 @@ class RealtimeStreamState {
     bool clearFinalizeReason = false,
     bool clearTakeToken = false,
     bool clearQuarantinedPath = false,
+    bool clearMessageKey = false,
   }) {
     return RealtimeStreamState(
       active: active ?? this.active,
@@ -166,6 +181,9 @@ class RealtimeStreamState {
       path: clearFile ? null : (path ?? this.path),
       bytesReceived: bytesReceived ?? this.bytesReceived,
       message: message ?? this.message,
+      messageKey: clearMessageKey
+          ? null
+          : (messageKey ?? _messageKeyOverride),
       finalizeReason: clearFinalizeReason
           ? null
           : (finalizeReason ?? this.finalizeReason),

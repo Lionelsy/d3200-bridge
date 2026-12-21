@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
+import '../l10n/app_l10n.dart';
+
 /// Whether an ASR API key can be placed verbatim in an HTTP header value.
 ///
 /// Header values must be visible ASCII without spaces or control characters;
@@ -21,12 +23,15 @@ bool isAsrKeyHeaderSafe(String apiKey) {
 }
 
 /// User-facing rejection for an API key entered or submitted in a form.
+///
+/// Retained as the Chinese default constant for const-initializer callers;
+/// localized paths read [AppL10n.current.asrSecretInvalidKeyFormat].
 const String asrInvalidKeyMessage =
     'API Key 格式无效：不能包含空格、换行或非 ASCII 字符，请重新输入';
 
 /// User-facing rejection for an invalid API key already present in storage.
-const String asrInvalidStoredKeyMessage =
-    '已保存的 API Key 格式无效：包含不可用于请求头的字符，请重新输入 API Key';
+String get asrInvalidStoredKeyMessage =>
+    AppL10n.current.asrSecretInvalidStoredKey;
 
 final RegExp _asrHeaderBlockPattern = RegExp(
   r'(?:FormatException:[ \t]*)?Invalid HTTP header field value:(?!\s*<redacted>)[^\r\n]*(?:\r?\n(?!\d{4}-\d{2}-\d{2}T)[^\r\n]*){0,8}?\r?\n[ \t]*\^[ \t]*(?=\r?\n|$)',
@@ -115,6 +120,16 @@ String redactAsrSecretText(String text, {String? secret}) {
 /// events; nothing in here ever blocks the recording path.
 enum AsrTransportFailure { network, timeout, http, auth }
 
+/// Structured WebSocket handshake failure detail, independent of the active
+/// locale, so ASR health notes can be re-rendered after a locale switch.
+enum AsrWebSocketFailureKind {
+  httpStatus,
+  timeout,
+  cannotConnect,
+  handshakeFailed,
+  invalidKeyFormat,
+}
+
 class AsrTransportException implements Exception {
   const AsrTransportException(
     this.kind,
@@ -122,6 +137,8 @@ class AsrTransportException implements Exception {
     this.statusCode,
     this.retryAfter,
     this.permanent = false,
+    this.wsFailureKind,
+    this.wsFailureDetail,
   });
 
   final AsrTransportFailure kind;
@@ -133,6 +150,13 @@ class AsrTransportException implements Exception {
 
   /// Permanent failures (TLS handshake, closed client) are never retried.
   final bool permanent;
+
+  /// Structured WebSocket failure kind, when this exception came from a
+  /// handshake. Null for HTTP/batch errors and manually constructed errors.
+  final AsrWebSocketFailureKind? wsFailureKind;
+
+  /// Raw (redacted) detail substituted into the localized WebSocket template.
+  final String? wsFailureDetail;
 
   bool get isAuth => kind == AsrTransportFailure.auth;
 
@@ -226,10 +250,10 @@ class AsrHttpClient {
   final Duration defaultInactivityTimeout;
   bool _closed = false;
 
-  static const String _timeoutOpen = 'ASR 服务连接超时';
-  static const String _timeoutRequest = 'ASR 批量请求超时';
-  static const String _timeoutResponse = 'ASR 服务响应超时';
-  static const String _timeoutBody = 'ASR 服务响应读取超时';
+  static String get _timeoutOpen => AppL10n.current.asrErrorTimeoutOpen;
+  static String get _timeoutRequest => AppL10n.current.asrErrorTimeoutRequest;
+  static String get _timeoutResponse => AppL10n.current.asrErrorTimeoutResponse;
+  static String get _timeoutBody => AppL10n.current.asrErrorTimeoutBody;
 
   Future<AsrHttpResult> get(
     Uri uri, {
@@ -368,7 +392,7 @@ class AsrHttpClient {
             : AsrTransportFailure.http;
         throw AsrTransportException(
           kind,
-          'ASR 批量请求返回 HTTP $status',
+          AppL10n.current.asrErrorBatchHttpStatus(status),
           statusCode: status,
           retryAfter: retryAfter,
         );
@@ -407,9 +431,9 @@ class AsrHttpClient {
     AsrRequestAbort? abort,
   }) async {
     if (_closed) {
-      throw const AsrTransportException(
+      throw AsrTransportException(
         AsrTransportFailure.network,
-        'ASR HTTP 客户端已关闭',
+        AppL10n.current.asrErrorHttpClientClosed,
         permanent: true,
       );
     }
@@ -417,14 +441,14 @@ class AsrHttpClient {
     if (bearer != null &&
         bearer.isNotEmpty &&
         !isAsrKeyHeaderSafe(bearer)) {
-      throw const AsrTransportException(
+      throw AsrTransportException(
         AsrTransportFailure.network,
-        asrInvalidKeyMessage,
+        AppL10n.current.asrSecretInvalidKeyFormat,
         permanent: true,
       );
     }
     if (timeout <= Duration.zero) {
-      throw const AsrTransportException(
+      throw AsrTransportException(
         AsrTransportFailure.timeout,
         _timeoutOpen,
       );
@@ -460,9 +484,9 @@ class AsrHttpClient {
       try {
         request.abort();
       } catch (_) {}
-      throw const AsrTransportException(
+      throw AsrTransportException(
         AsrTransportFailure.network,
-        asrInvalidKeyMessage,
+        AppL10n.current.asrSecretInvalidKeyFormat,
         permanent: true,
       );
     }
@@ -484,7 +508,7 @@ class AsrHttpClient {
       try {
         request.abort();
       } catch (_) {}
-      throw const AsrTransportException(
+      throw AsrTransportException(
         AsrTransportFailure.timeout,
         _timeoutRequest,
       );
@@ -521,7 +545,7 @@ class AsrHttpClient {
       try {
         request.abort();
       } catch (_) {}
-      throw const AsrTransportException(
+      throw AsrTransportException(
         AsrTransportFailure.timeout,
         _timeoutResponse,
       );
@@ -574,7 +598,7 @@ class AsrHttpClient {
 
     void onTimeout() {
       fail(
-        const AsrTransportException(AsrTransportFailure.timeout, _timeoutBody),
+        AsrTransportException(AsrTransportFailure.timeout, _timeoutBody),
       );
     }
 
@@ -597,9 +621,9 @@ class AsrHttpClient {
           total += chunk.length;
           if (total > maxResponseBytes) {
             fail(
-              const AsrTransportException(
+              AsrTransportException(
                 AsrTransportFailure.http,
-                'ASR 服务响应过大',
+                AppL10n.current.asrErrorResponseTooLarge,
               ),
             );
             return;
@@ -618,9 +642,9 @@ class AsrHttpClient {
           final declared = response.contentLength;
           if (declared >= 0 && total < declared) {
             fail(
-              const AsrTransportException(
+              AsrTransportException(
                 AsrTransportFailure.network,
-                'ASR 服务响应读取失败：连接提前关闭',
+                AppL10n.current.asrErrorResponseClosedEarly,
               ),
             );
             return;
@@ -749,8 +773,9 @@ class AsrHttpClient {
         error is AsrRequestCancelledException) {
       return error;
     }
+    final l = AppL10n.current;
     if (error is TimeoutException) {
-      return const AsrTransportException(
+      return AsrTransportException(
         AsrTransportFailure.timeout,
         _timeoutOpen,
       );
@@ -758,20 +783,20 @@ class AsrHttpClient {
     if (error is HandshakeException || error is TlsException) {
       return AsrTransportException(
         AsrTransportFailure.network,
-        'ASR 服务连接失败：$error',
+        l.asrErrorConnectFailed('$error'),
         permanent: true,
       );
     }
     if (error is SocketException) {
       return AsrTransportException(
         AsrTransportFailure.network,
-        '无法连接 ASR 服务：${error.message}',
+        l.asrErrorCannotConnect(error.message),
       );
     }
     if (error is HttpException) {
       return AsrTransportException(
         AsrTransportFailure.network,
-        'ASR 服务 HTTP 错误：${error.message}',
+        l.asrErrorHttpError(error.message),
       );
     }
     if (error is IOException) {
@@ -779,7 +804,7 @@ class AsrHttpClient {
       // as a raw exception the UI could see.
       return AsrTransportException(
         AsrTransportFailure.network,
-        'ASR 服务连接失败：$error',
+        l.asrErrorConnectFailed('$error'),
       );
     }
     return error;
@@ -790,8 +815,9 @@ class AsrHttpClient {
         error is AsrRequestCancelledException) {
       return error;
     }
+    final l = AppL10n.current;
     if (error is TimeoutException) {
-      return const AsrTransportException(
+      return AsrTransportException(
         AsrTransportFailure.timeout,
         _timeoutRequest,
       );
@@ -799,20 +825,20 @@ class AsrHttpClient {
     if (error is HandshakeException || error is TlsException) {
       return AsrTransportException(
         AsrTransportFailure.network,
-        'ASR 批量请求失败：$error',
+        l.asrErrorBatchRequestFailed('$error'),
         permanent: true,
       );
     }
     if (error is SocketException) {
       return AsrTransportException(
         AsrTransportFailure.network,
-        'ASR 批量请求失败：${error.message}',
+        l.asrErrorBatchRequestFailed(error.message),
       );
     }
     if (error is IOException) {
       return AsrTransportException(
         AsrTransportFailure.network,
-        'ASR 批量请求失败：$error',
+        l.asrErrorBatchRequestFailed('$error'),
       );
     }
     return error;
@@ -823,8 +849,9 @@ class AsrHttpClient {
         error is AsrRequestCancelledException) {
       return error;
     }
+    final l = AppL10n.current;
     if (error is TimeoutException) {
-      return const AsrTransportException(
+      return AsrTransportException(
         AsrTransportFailure.timeout,
         _timeoutResponse,
       );
@@ -832,27 +859,27 @@ class AsrHttpClient {
     if (error is HandshakeException || error is TlsException) {
       return AsrTransportException(
         AsrTransportFailure.network,
-        'ASR 服务响应失败：$error',
+        l.asrErrorResponseFailed('$error'),
         permanent: true,
       );
     }
     if (error is SocketException) {
       return AsrTransportException(
         AsrTransportFailure.network,
-        'ASR 服务响应中断：${error.message}',
+        l.asrErrorResponseInterrupted(error.message),
       );
     }
     if (error is HttpException) {
       return AsrTransportException(
         AsrTransportFailure.network,
-        'ASR 服务响应失败：${error.message}',
+        l.asrErrorResponseFailed(error.message),
       );
     }
     if (error is IOException) {
       // The TLS handshake can fail here on HTTPS endpoints; keep it classified.
       return AsrTransportException(
         AsrTransportFailure.network,
-        'ASR 服务响应失败：$error',
+        l.asrErrorResponseFailed('$error'),
       );
     }
     return error;
@@ -863,8 +890,9 @@ class AsrHttpClient {
         error is AsrRequestCancelledException) {
       return error;
     }
+    final l = AppL10n.current;
     if (error is TimeoutException) {
-      return const AsrTransportException(
+      return AsrTransportException(
         AsrTransportFailure.timeout,
         _timeoutBody,
       );
@@ -872,32 +900,32 @@ class AsrHttpClient {
     if (error is HandshakeException || error is TlsException) {
       return AsrTransportException(
         AsrTransportFailure.network,
-        'ASR 服务响应读取失败：$error',
+        l.asrErrorResponseReadFailed('$error'),
         permanent: true,
       );
     }
     if (error is SocketException) {
       return AsrTransportException(
         AsrTransportFailure.network,
-        'ASR 服务响应读取失败：${error.message}',
+        l.asrErrorResponseReadFailed(error.message),
       );
     }
     if (error is HttpException) {
       return AsrTransportException(
         AsrTransportFailure.network,
-        'ASR 服务响应读取失败：${error.message}',
+        l.asrErrorResponseReadFailed(error.message),
       );
     }
     if (error is IOException) {
       // A broken or undecryptable TLS stream also surfaces as an IOException.
       return AsrTransportException(
         AsrTransportFailure.network,
-        'ASR 服务响应读取失败：$error',
+        l.asrErrorResponseReadFailed('$error'),
       );
     }
     return AsrTransportException(
       AsrTransportFailure.network,
-      'ASR 服务响应读取失败：$error',
+      l.asrErrorResponseReadFailed('$error'),
     );
   }
 
@@ -982,10 +1010,11 @@ class AsrWebSocketConnection {
     if (bearer != null &&
         bearer.isNotEmpty &&
         !isAsrKeyHeaderSafe(bearer)) {
-      throw const AsrTransportException(
+      throw AsrTransportException(
         AsrTransportFailure.network,
-        asrInvalidKeyMessage,
+        AppL10n.current.asrSecretInvalidKeyFormat,
         permanent: true,
+        wsFailureKind: AsrWebSocketFailureKind.invalidKeyFormat,
       );
     }
     final client = HttpClient()..connectionTimeout = timeout;
@@ -1013,10 +1042,11 @@ class AsrWebSocketConnection {
       } on FormatException {
         request.abort();
         client.close(force: true);
-        throw const AsrTransportException(
+        throw AsrTransportException(
           AsrTransportFailure.network,
-          asrInvalidKeyMessage,
+          AppL10n.current.asrSecretInvalidKeyFormat,
           permanent: true,
+          wsFailureKind: AsrWebSocketFailureKind.invalidKeyFormat,
         );
       }
       final response = await request.close().timeout(timeout);
@@ -1031,8 +1061,9 @@ class AsrWebSocketConnection {
             : AsrTransportFailure.http;
         throw AsrTransportException(
           kind,
-          'ASR WebSocket 握手返回 HTTP $code',
+          AppL10n.current.asrErrorWsHandshakeHttp(code),
           statusCode: code,
+          wsFailureKind: AsrWebSocketFailureKind.httpStatus,
         );
       }
       final socket = await response.detachSocket().timeout(timeout);
@@ -1045,36 +1076,47 @@ class AsrWebSocketConnection {
     } on TimeoutException {
       request?.abort();
       client.close(force: true);
-      throw const AsrTransportException(
+      throw AsrTransportException(
         AsrTransportFailure.timeout,
-        'ASR WebSocket 握手超时',
+        AppL10n.current.asrErrorWsHandshakeTimeout,
+        wsFailureKind: AsrWebSocketFailureKind.timeout,
       );
     } on SocketException catch (error) {
       client.close(force: true);
       throw AsrTransportException(
         AsrTransportFailure.network,
-        '无法连接 ASR WebSocket：${error.message}',
+        AppL10n.current.asrErrorWsCannotConnect(error.message),
+        wsFailureKind: AsrWebSocketFailureKind.cannotConnect,
+        wsFailureDetail: redactAsrSecretText(error.message, secret: bearer),
       );
     } on HttpException catch (error) {
       client.close(force: true);
       throw AsrTransportException(
         AsrTransportFailure.network,
-        'ASR WebSocket 握手失败：${error.message}',
+        AppL10n.current.asrErrorWsHandshakeFailed(error.message),
+        wsFailureKind: AsrWebSocketFailureKind.handshakeFailed,
+        wsFailureDetail: redactAsrSecretText(error.message, secret: bearer),
       );
     } on IOException catch (error) {
       // Self-signed/untrusted wss certificates surface as HandshakeException
       // (a TlsException/IOException), not SocketException.
       client.close(force: true);
+      final detail = redactAsrSecretText('$error', secret: bearer);
       throw AsrTransportException(
         AsrTransportFailure.network,
-        'ASR WebSocket 握手失败：${redactAsrSecretText('$error', secret: bearer)}',
+        AppL10n.current.asrErrorWsHandshakeFailed(detail),
+        wsFailureKind: AsrWebSocketFailureKind.handshakeFailed,
+        wsFailureDetail: detail,
       );
     } catch (error) {
       client.close(force: true);
       if (error is AsrTransportException) rethrow;
+      final detail = redactAsrSecretText('$error', secret: bearer);
       throw AsrTransportException(
         AsrTransportFailure.network,
-        'ASR WebSocket 握手失败：${redactAsrSecretText('$error', secret: bearer)}',
+        AppL10n.current.asrErrorWsHandshakeFailed(detail),
+        wsFailureKind: AsrWebSocketFailureKind.handshakeFailed,
+        wsFailureDetail: detail,
       );
     }
   }
@@ -1146,9 +1188,12 @@ Future<void> probeAsrWebSocket(
     rethrow;
   } catch (error) {
     // Keep the failure classified; never surface a raw exception to the UI.
+    final detail = redactAsrSecretText('$error', secret: bearer);
     throw AsrTransportException(
       AsrTransportFailure.network,
-      'ASR WebSocket 握手失败：${redactAsrSecretText('$error', secret: bearer)}',
+      AppL10n.current.asrErrorWsHandshakeFailed(detail),
+      wsFailureKind: AsrWebSocketFailureKind.handshakeFailed,
+      wsFailureDetail: detail,
     );
   }
   try {

@@ -53,25 +53,27 @@ extension _RecorderControllerLocalWavCleanup on RecorderController {
   ///
   /// [includeRunning] is false only for the re-checks inside
   /// [executeWavCleanup], which own `_wavCleanupRunning` themselves.
-  String? _wavCleanupBlockedReason({bool includeRunning = true}) {
+  UserMessage? _wavCleanupBlockedReason({bool includeRunning = true}) {
     if (includeRunning && _wavCleanupRunning) {
-      return '正在清理 WAV，请稍后重试';
+      return M.wavCleanupRunning;
     }
-    if (_liveProcessing) return '录音正在使用，请结束后再清理';
-    if (recordingPaused) return '录音已暂停，请结束后再清理';
-    if (realtimeState.active) return '正在接收录音，请结束后再清理';
-    if (deviceTakeMayBeOpen) return '录音状态待确认，请先结束录音';
-    if (_liveStartRunning != null) return '正在开始录音，请稍后重试';
+    if (_liveProcessing) return M.wavCleanupRecordingInUse;
+    if (recordingPaused) return M.wavCleanupRecordingPaused;
+    if (realtimeState.active) return M.wavCleanupReceivingRecording;
+    if (deviceTakeMayBeOpen) return M.blockedTakeUnknown;
+    if (_liveStartRunning != null) return M.wavCleanupStartingRecording;
     final deviceId = activeDevice?.id ?? lastKnownDevice?.id;
     if (infoForDevice(deviceId)?.recording == true) {
-      return '设备正在录音，请结束后再清理';
+      return M.wavCleanupDeviceRecording;
     }
     final transfer = _transferMutationBlockedReason;
     if (transfer != null) return transfer;
     if (_wavConversions.isNotEmpty) {
-      return '正在准备播放文件，请稍后重试';
+      return M.wavCleanupPreparingPlayback;
     }
-    if (_finalizingRecordings.isNotEmpty) return '录音正在保存，请稍后重试';
+    if (_finalizingRecordings.isNotEmpty) {
+      return M.wavCleanupSavingRecording;
+    }
     return null;
   }
 
@@ -100,7 +102,9 @@ extension _RecorderControllerLocalWavCleanup on RecorderController {
       plan = await WavCleanup.scan(
         exportsDirectory: await _localExportDirectory(),
         catalogPaths: Map<int, String>.of(localPathsByFileId),
-        blockedReason: _wavCleanupBlockedReason(includeRunning: includeRunning),
+        blockedReason: _wavCleanupBlockedReason(
+          includeRunning: includeRunning,
+        )?.text(AppL10n.current),
         isLocked: (id, wavPath, opusPath) =>
             _isRecordingAudioLocked(id, wavPath) ||
             _isRecordingAudioLocked(id, opusPath) ||
@@ -118,7 +122,9 @@ extension _RecorderControllerLocalWavCleanup on RecorderController {
       );
     } catch (error) {
       debugPrint('[WavCleanup] scan failed: $error');
-      plan = const WavCleanupPlan(blockedReason: '无法读取本地录音目录，请稍后重试');
+      plan = WavCleanupPlan(
+        blockedReason: AppL10n.current.wavCleanupStateScanFailed,
+      );
     }
     _lastWavStorageScanAt = now;
     _wavCleanupPlan = plan;
@@ -188,7 +194,9 @@ extension _RecorderControllerLocalWavCleanup on RecorderController {
   Future<({WavCleanupCandidate? candidate, String? failure})>
   _verifyWavCandidateForDelete(WavCleanupCandidate candidate) async {
     final blocked = _wavCleanupBlockedReason(includeRunning: false);
-    if (blocked != null) return (candidate: null, failure: blocked);
+    if (blocked != null) {
+      return (candidate: null, failure: blocked.text(AppL10n.current));
+    }
     // A long transcription can be running while the user starts a cleanup
     // from a stale preview; never unlink bytes that are being uploaded.
     final transcribing =
@@ -205,15 +213,18 @@ extension _RecorderControllerLocalWavCleanup on RecorderController {
     }
     if (_isRecordingAudioLocked(candidate.fileId, candidate.wavPath) ||
         _isRecordingAudioLocked(candidate.fileId, candidate.opusPath)) {
-      return (candidate: null, failure: '录音正在使用');
+      return (candidate: null, failure: AppL10n.current.errorRecordingInUse);
     }
     if (playingPath == candidate.wavPath ||
         playingPath == candidate.opusPath ||
         playingFileId == candidate.fileId) {
-      return (candidate: null, failure: '正在播放');
+      return (candidate: null, failure: AppL10n.current.statusPlaying);
     }
     if (_offlineDeleteClaims.containsKey(candidate.fileId)) {
-      return (candidate: null, failure: '设备端删除待确认，暂不清理');
+      return (
+        candidate: null,
+        failure: AppL10n.current.wavCleanupStateDeviceDeleteClaimed,
+      );
     }
     final check = await WavCleanup.verifyCandidate(candidate);
     if (!check.passed) {
@@ -227,49 +238,56 @@ extension _RecorderControllerLocalWavCleanup on RecorderController {
       fileId: candidate.fileId,
     );
     if (verdict != OpusSampleVerdict.ok) {
-      return (candidate: null, failure: 'Opus 抽检失败，WAV 已保留');
+      return (
+        candidate: null,
+        failure: AppL10n.current.wavCleanupStateOpusProbeFailed,
+      );
     }
     // A claim can appear while the proof is being read; the WAV must survive
     // that window too. (This closes the verify window only — the unlink in
     // [executeWavCleanup] re-checks under [_withDeviceDeleteLock], which is
     // the only writer of the claim map.)
     if (_offlineDeleteClaims.containsKey(candidate.fileId)) {
-      return (candidate: null, failure: '设备端删除待确认，暂不清理');
+      return (
+        candidate: null,
+        failure: AppL10n.current.wavCleanupStateDeviceDeleteClaimed,
+      );
     }
     return (candidate: check.candidate, failure: null);
   }
 
   String _wavSkipReasonText(WavCleanupSkipReason reason) {
+    final l = AppL10n.current;
     switch (reason) {
       case WavCleanupSkipReason.blocked:
-        return '当前状态不允许清理';
+        return l.wavCleanupStateSkipBlocked;
       case WavCleanupSkipReason.missingId:
       case WavCleanupSkipReason.missingOpus:
       case WavCleanupSkipReason.duplicateOpus:
       case WavCleanupSkipReason.duplicateWav:
-        return '不是唯一的 WAV + Opus 组合';
+        return l.wavCleanupStateSkipNotUniquePair;
       case WavCleanupSkipReason.notCatalogPath:
-        return '不是当前本地录音路径';
+        return l.wavCleanupStateSkipNotCatalogPath;
       case WavCleanupSkipReason.opusEmpty:
       case WavCleanupSkipReason.opusNotFrameAligned:
       case WavCleanupSkipReason.opusIsOgg:
       case WavCleanupSkipReason.unreadable:
-        return 'Opus 无法验证';
+        return l.wavCleanupStateSkipOpusUnverified;
       case WavCleanupSkipReason.wavTooSmall:
       case WavCleanupSkipReason.wavHeaderMismatch:
-        return 'WAV 头与 Opus 不匹配';
+        return l.wavCleanupStateSkipWavHeaderMismatch;
       case WavCleanupSkipReason.sizeMismatch:
-        return 'WAV 与 Opus 大小不匹配';
+        return l.wavCleanupStateSkipWavSizeMismatch;
       case WavCleanupSkipReason.opusNewerThanWav:
-        return 'Opus 比 WAV 新';
+        return l.wavCleanupStateSkipOpusNewer;
       case WavCleanupSkipReason.recordingLocked:
-        return '录音正在使用';
+        return l.errorRecordingInUse;
       case WavCleanupSkipReason.playing:
-        return '正在播放';
+        return l.statusPlaying;
       case WavCleanupSkipReason.changedWhileChecking:
-        return '文件已变化';
+        return l.wavCleanupStateSkipChanged;
       case WavCleanupSkipReason.deviceDeleteClaimed:
-        return '设备端删除待确认，暂不清理';
+        return l.wavCleanupStateDeviceDeleteClaimed;
     }
   }
 }

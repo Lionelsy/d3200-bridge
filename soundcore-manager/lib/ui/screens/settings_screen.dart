@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
 import '../../audio/audio_profile.dart';
+import '../../l10n/app_l10n.dart';
 import '../../platform/app_paths.dart';
 import '../../platform/asr_config.dart';
 import '../../platform/asr_service.dart';
@@ -28,6 +29,7 @@ import '../../state/export_catalog.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
+import '../widgets/adaptive_segmented.dart';
 import '../widgets/app_page_scaffold.dart';
 import '../widgets/section_group.dart';
 import '../widgets/self_test_dialog.dart';
@@ -101,9 +103,10 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.watch<RecorderController>();
+    final l = context.l10n;
 
     return AppPageScaffold(
-      title: '偏好设置',
+      title: l.settingsPageTitle,
       maxContentWidth: _maxContentWidth,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(
@@ -113,17 +116,26 @@ class SettingsScreen extends StatelessWidget {
           AppSpacing.xl,
         ),
         children: [
-          const SectionLabel('传输'),
+          SectionLabel(l.settingsSectionGeneral),
+          SectionGroup(
+            key: const ValueKey('settings-general-group'),
+            child: _LanguageRow(
+              value: c.appLocale,
+              onChanged: c.setAppLocale,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          SectionLabel(l.settingsSectionTransfer),
           SectionGroup(
             key: const ValueKey('settings-transfer-group'),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _SettingsSwitch(
-                  title: '自动传输',
+                  title: l.settingsAutoTransferTitle,
                   subtitle: c.autoTransferActive
-                      ? '正在传输设备端未导出录音…'
-                      : '自动下载设备上的历史录音',
+                      ? l.settingsAutoTransferSubtitleActive
+                      : l.settingsAutoTransferSubtitleIdle,
                   value: c.autoRealtime,
                   onChanged: c.setAutoRealtime,
                 ),
@@ -132,13 +144,13 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
-          const SectionLabel('录音声场'),
+          SectionLabel(l.settingsSectionAudioProfile),
           SectionGroup(
             key: const ValueKey('settings-audio-profile-group'),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SegmentedButton<AudioProfile>(
+                AdaptiveSegmented<AudioProfile>(
                   segments: [
                     for (final profile in AudioProfile.values)
                       ButtonSegment(value: profile, label: Text(profile.label)),
@@ -160,9 +172,9 @@ class SettingsScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xs),
-                const Text(
-                  '只影响虚拟麦克风输出，不改变设备内的原始录音。',
-                  style: TextStyle(
+                Text(
+                  l.settingsAudioProfileNote,
+                  style: const TextStyle(
                     color: AppColors.textSecondary,
                     fontSize: 12,
                   ),
@@ -171,7 +183,7 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
-          const SectionLabel('录音保留'),
+          SectionLabel(l.settingsSectionRetention),
           SectionGroup(
             key: const ValueKey('settings-device-retention-group'),
             child: Column(
@@ -179,22 +191,16 @@ class SettingsScreen extends StatelessWidget {
               children: [
                 _SettingsSwitch(
                   key: const ValueKey('settings-auto-delete'),
-                  title: '用完删除设备录音',
-                  subtitle:
-                      '作为麦克风录完后，仅当本 App 开始并正常结束、且 Mac 本地副本完整校验'
-                      '通过时，才删除设备内的本次录音。设备按键开始、暂停过或断连过的录音保留；'
-                      'Mac 副本和文字稿保留。该开关默认开启。',
+                  title: l.settingsAutoDeleteTitle,
+                  subtitle: l.settingsAutoDeleteSubtitle,
                   value: c.autoDeleteDeviceRecordings,
                   onChanged: c.setAutoDeleteDeviceRecordings,
                 ),
                 const Divider(height: AppSpacing.xxl),
                 _SettingsSwitch(
                   key: const ValueKey('settings-auto-wav'),
-                  title: '同时保留 WAV 副本',
-                  subtitle:
-                      '默认关闭：录音只保留原始 .opus；播放与分享按需生成 .ogg，转写由 ASR 服务'
-                      '处理。开启后新录音额外生成 48 kHz WAV（约 5.76 MB/分钟）。历史 WAV 仍可在'
-                      '「清理 WAV 副本」中删除。',
+                  title: l.settingsAutoWavTitle,
+                  subtitle: l.settingsAutoWavSubtitle,
                   value: c.autoGenerateWav,
                   onChanged: c.settingsReady ? c.setAutoGenerateWav : null,
                 ),
@@ -202,13 +208,13 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
-          const SectionLabel('实时转写'),
+          SectionLabel(l.settingsSectionAsr),
           const SectionGroup(
             key: ValueKey('settings-asr-group'),
             child: _AsrSection(),
           ),
           const SizedBox(height: AppSpacing.lg),
-          const SectionLabel('音频链路'),
+          SectionLabel(l.settingsSectionAudioPipeline),
           SectionGroup(
             key: const ValueKey('settings-audio-pipeline-group'),
             child: Column(
@@ -216,13 +222,16 @@ class SettingsScreen extends StatelessWidget {
                 // The group already contributes the label→row rhythm; the
                 // first InfoRow must not add a second 8 pt top padding or the
                 // 音频链路 title-to-first-row ink gap reaches 30 pt.
-                const InfoRow(
-                  label: '虚拟麦克风',
+                InfoRow(
+                  label: l.settingsAudioPipelineMicLabel,
                   value: virtualMicDeviceName,
-                  padding: EdgeInsets.only(bottom: AppSpacing.sm),
+                  padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                 ),
                 const Divider(),
-                const InfoRow(label: '格式', value: '48 kHz / PCM16 / 单声道'),
+                InfoRow(
+                  label: l.settingsAudioPipelineFormatLabel,
+                  value: l.settingsAudioPipelineFormatValue,
+                ),
                 const Divider(),
                 // Live helper health. The app cannot tell "engine running"
                 // from "audio reaching soundcore Work", so this renders the
@@ -233,7 +242,10 @@ class SettingsScreen extends StatelessWidget {
                       _BridgeStatusRow(health: controller.bridgeHealth),
                 ),
                 const Divider(),
-                const InfoRow(label: '目标设备', value: virtualMicDeviceName),
+                InfoRow(
+                  label: l.settingsAudioPipelineTargetLabel,
+                  value: virtualMicDeviceName,
+                ),
                 // Default-input detection: the group also states the two
                 // identities the user confuses — the Bluetooth device and the
                 // virtual microphone — plus the current system default input.
@@ -257,7 +269,7 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
-          const SectionLabel('诊断'),
+          SectionLabel(l.settingsSectionDiagnostics),
           SectionGroup(
             key: const ValueKey('settings-diagnostics-group'),
             child: Column(
@@ -280,7 +292,7 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
-          const SectionLabel('提醒'),
+          SectionLabel(l.settingsSectionNotifications),
           const SectionGroup(
             key: ValueKey('settings-notifications-group'),
             child: _NotificationsSection(),
@@ -289,7 +301,7 @@ class SettingsScreen extends StatelessWidget {
           // Kept after the read-only diagnostics row: the existing settings
           // groups must all stay above the fold at 720x1600 with 2x text, and
           // this group is the only one that may scroll into view.
-          const SectionLabel('启动与窗口'),
+          SectionLabel(l.settingsSectionStartup),
           const SectionGroup(
             key: ValueKey('settings-startup-group'),
             child: _StartupSection(),

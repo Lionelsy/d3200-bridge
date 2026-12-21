@@ -7,10 +7,12 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../crypto/device_crypto.dart';
+import '../l10n/app_l10n.dart';
 import '../platform/app_paths.dart';
 import '../protocol/commands.dart';
 import '../protocol/frame.dart';
 import '../state/export_catalog.dart';
+import 'ble_error_text.dart';
 import 'emit_throttle.dart';
 
 part 'realtime_stream/models.dart';
@@ -528,8 +530,10 @@ class RealtimeBleStream {
               fileId: fileId,
               path: _path,
               bytesReceived: _received,
-              message:
-                  '${RealtimeStreamState.receivingMessagePrefix}${(_received / 1024).toStringAsFixed(1)} KB',
+              message: AppL10n.current.realtimeReceiving(
+                (_received / 1024).toStringAsFixed(1),
+              ),
+              messageKey: RealtimeStreamState.progressMessageKey,
               sequenceGaps: _sequenceGaps,
               resumedSession: _resumedSession,
               integritySuspect: _integritySuspect,
@@ -689,7 +693,8 @@ class RealtimeBleStream {
                   fileId: fileId,
                   path: _path,
                   bytesReceived: _received,
-                  message: '实时传输中…',
+                  message: AppL10n.current.realtimeTransferring,
+                  clearMessageKey: true,
                   sequenceGaps: _sequenceGaps,
                   resumedSession: _resumedSession,
                   integritySuspect: _integritySuspect,
@@ -744,7 +749,7 @@ class RealtimeBleStream {
           await _finalize(
             keepActive: false,
             reason: 'start_failed',
-            emptyMessage: '实时传输启动失败',
+            emptyMessage: AppL10n.current.realtimeStartFailed,
           );
         }
       }
@@ -844,7 +849,10 @@ class RealtimeBleStream {
         // The canonical name still exists (a directory, a failed move, or a
         // file re-created while we were quarantining): appending now would
         // splice the new take onto unknown bytes.
-        throw StateError('无法隔离旧录音文件 $path');
+        throw BleError(
+          BleFailureKind.quarantineFailed,
+          AppL10n.current.realtimeQuarantineFailed(path),
+        );
       }
       _quarantinedPath =
           quarantine.canonicalPath ??
@@ -1069,7 +1077,7 @@ class RealtimeBleStream {
         _finalize(
           keepActive: false,
           reason: 'rejected',
-          emptyMessage: '设备拒绝了实时传输请求',
+          emptyMessage: AppL10n.current.realtimeRequestRejected,
         ),
       );
       return;
@@ -1315,7 +1323,8 @@ class RealtimeBleStream {
           fileId: fileId,
           path: _path,
           bytesReceived: _received,
-          message: '实时传输中…',
+          message: AppL10n.current.realtimeTransferring,
+          clearMessageKey: true,
           sequenceGaps: _sequenceGaps,
           resumedSession: _resumedSession,
           integritySuspect: _integritySuspect,

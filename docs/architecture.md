@@ -145,10 +145,10 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 
 | 模式 id | App 显示名 | 用途与参数概要 |
 |---|---|---|
-| `far` | 远端 | 桌面/房间另一端；高通 90 Hz、presence shelf 2500 Hz +1.5 dB、目标 RMS −20 dBFS、增益范围 −20…+26 dB、噪声门 −58 dB / 1.5:1 |
-| `shirt` | 衣领 | 默认档（领口/胸前）；高通 130 Hz、目标 RMS −20 dBFS、增益范围 −20…+16 dB、噪声门 −62 dB / 1.25:1 |
-| `close` | 贴嘴 | 离嘴 10 cm 内；高通 170 Hz、目标 RMS −20 dBFS、增益范围 −30…+2 dB、不启用 expander（比例 1）、限幅防爆音 |
-| `off` | 原声 | 全旁路软件声场处理，直接输出设备原始解码音频 |
+| `far` | 远端 / Distant | 桌面/房间另一端；高通 90 Hz、presence shelf 2500 Hz +1.5 dB、目标 RMS −20 dBFS、增益范围 −20…+26 dB、噪声门 −58 dB / 1.5:1 |
+| `shirt` | 衣领 / Collar | 默认档（领口/胸前）；高通 130 Hz、目标 RMS −20 dBFS、增益范围 −20…+16 dB、噪声门 −62 dB / 1.25:1 |
+| `close` | 贴嘴 / Close | 离嘴 10 cm 内；高通 170 Hz、目标 RMS −20 dBFS、增益范围 −30…+2 dB、不启用 expander（比例 1）、限幅防爆音 |
+| `off` | 原声 / Original | 全旁路软件声场处理，直接输出设备原始解码音频 |
 
 - **默认与参数来源**：App 默认声场为 `shirt`；独立运行 Swift 桥接且未给 `--profile` 时默认 `off`，非法值也回退 `off`。若同时给 `--profile` 与可读的 `--profile-file`，启动初值以文件内容为准。
 - **DSP 链**：前三档按「高通 →（仅 `far` 有非零增益的）presence shelf 2500 Hz +1.5 dB → 慢 AGC（目标 −20 dBFS，30 ms 首音斜坡）→ 软 expander / 噪声门 → 2 ms 前瞻限幅（−3 dBFS）」处理；AGC 与 expander 每 4 个样本计算一次线性增益并在块内插值，2 ms 前瞻限幅与 30 ms 斜坡逐样本运行。`off` 完全旁路 DSP，并保留奇数字节跨块拼接对齐；跨越 `off` 边界的切换会重置滤波与前瞻状态，其它档位切换用 30 ms 斜坡避免可闻跳变。
@@ -175,6 +175,7 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 | 三栏工作台 8 pt 把手 | `listPaneWidth` | 未设置（默认 320） | 启动时异步恢复，非法值忽略并夹紧到 300–440；拖动松手（仅宽度变化）或键盘/语义步进按单键写入；窄窗夹紧（900 pt 窗最大 348、1120 pt 窗最大 432）不覆盖偏好 |
 | 设置 → 启动与窗口 →「静默启动」/「关闭窗口时隐藏到菜单栏」 | `silentStart` / `hideOnClose` | 关 / 开 | 静默启动在下次启动生效；关窗行为由原生窗口按缓存偏好执行，写入失败回滚内存值 |
 | 设置 → 录音声场 | `audioProfile` | `shirt` | 启动时作为 `--profile` 初值并写 profile 文件；之后切换经 profile 文件热切换 |
+| 设置 → 语言 | `appLocale` | `system` | ASCII 值 `system` / `zh` / `en`；默认 `system` 不落盘，显式设置才写入；未知或损坏值回退 `system` 且不改写原文件；选择后界面即时切换并落盘，写失败回滚并提示保存失败 |
 
 - **不跨进程的待删队列**：`pendingDeviceDeletes` 启动时清空内存候选并写回，旧进程遗留待删队列绝不恢复；关闭「用完删除设备录音」会同时取消已排队但未发送的删除与只读状态展示。
 - **损坏设置的 fail-closed**：`_failClosed` 只把 `autoDeleteDeviceRecordings` 与 `autoDeleteNoticeSeen` 置 false，其它项取默认；`update()` 遇到损坏文件也先备份 `.corrupt.bak` 再从 fail-closed 基线起步，不会因一次偏好保存重新启用删除。
@@ -217,13 +218,32 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 - **菜单栏模式**：App 以 `LSUIElement` 运行，无 Dock 图标；状态栏图标与 popover 在 `MainFlutterWindow.awakeFromNib` 安装（`applicationDidFinishLaunching` 在本项目构建中不触发）。为保证静默启动也能运行 Dart、PcmTap 与通道，使用显式 `FlutterEngine(name:project:)`，先装完全部原生 channel 再 `run(withEntrypoint:)`；不要改回隐式 engine。
 - **窗口行为**：关闭主窗口调用 `orderOut` 隐藏（不是退出），蓝牙、录音与桥接继续；`applicationShouldTerminateAfterLastWindowClosed=false`。`awakeFromNib` 与原生可见性推送（`soundcore/window` 的 `mainWindowVisible` 查询与 `windowVisibilityChanged`）共同支持静默启动、最小化与从菜单栏重开。
 - **popover 与旧菜单**：左键打开 300 pt 宽 NSPopover（高度 120–360 pt，内容驱动），包含状态头、录音 transport、声场四档、默认输入三态、「最近提醒」、「更多…」与「打开工作台」；右键打开固定的 17 行旧菜单（含连接/绑定/录音/声场/退出等全部命令与 8 个候选设备槽）。具体分区尺寸、token 与交互细节见 [design-technical-spec.md](ui/design-technical-spec.md) 与 [design-visual-spec.md](ui/design-visual-spec.md)，像素细节不在本文重复。
-- **快照契约**：`MenuBarSnapshot.toJson()` 冻结 25 个顶层键（另含 `devices` 的设备键约定）的名称/顺序/类型不变；`defaultInputState` 与 `recentAlerts` 是 native-local 字段，不增加快照键或通道方法。1 Hz 录音计时心跳在 `MenuBarPresenter`，复用 `status` 键让「已录 mm:ss」刷新，停止/dispose 必须取消，不新增 `updateRecordingClock`，也不把周期调到 ≤200 ms。
+- **快照契约**：`MenuBarSnapshot.toJson()` 冻结 25 个顶层键（另含 `devices` 的设备键约定）的名称/顺序/类型不变；`defaultInputState` 与 `recentAlerts` 是 native-local 字段，不增加快照键或通道方法（界面本地化另经同通道的 `updateLocalization` 旁路方法下发文案表，不改变快照契约，见「界面本地化」）。1 Hz 录音计时心跳在 `MenuBarPresenter`，复用 `status` 键让「已录 mm:ss」刷新，停止/dispose 必须取消，不新增 `updateRecordingClock`，也不把周期调到 ≤200 ms。
 - **默认输入三态**：原生 `AudioInputMonitor` 按 HAL 插件 bundle ID `io.github.lionelsy.d3200mic.driver` 定位虚拟麦克风（绝不按显示名），在专用串行 `halQueue` 读 HAL，状态三态（已设为默认 / 非默认 / 未知）fail-closed；首页工作台、菜单栏与设置页共用。「设为默认输入」只尝试一次，写后复核 `isDefault == true`，失败回退打开系统声音设置（macOS 13+ 用 `com.apple.Sound-Settings.extension`，更早回退 `com.apple.preference.sound?input`）。
 - **应用内提醒**：沙盒 + ad-hoc 签名下无法使用系统通知中心，提醒只走应用内：提示音（两次至少间隔 2 s）、状态栏未读角标、「最近提醒」列表与主窗口顶部浮层横幅。五类提醒为录音意外中断、电量低、桥接未就绪、后台转写完成、自动切回暂停；事件经只读广播流 `SystemNotifications.events` 仅在投递成功后发射。
 - **保留与展示**：原生 `NotificationService` 保留最近 20 条，popover 只展示最新 5 条；打开 popover 只清未读角标并保留列表；列表为空时不占高度。主窗口横幅同时 1 条、额外 FIFO 最多排队 8 条（超出丢最旧），5 s 自动收起并可手动关闭；标题最多 2 行、正文最多 3 行并提供完整 Tooltip。
 - **主窗口可见性**：提醒横幅以 `lifecycleVisible && native != false` 组合可见性；`mainWindowVisible` 查询返回 `{visible: bool}`，`windowVisibilityChanged` 仅在首次查询后外发并去重。原生主窗口不可见或生命周期进入不可见时清空当前与队列、取消 5 s timer 并忽略新事件，恢复后不补弹；原生可见性未知（通道不可用）时回退到生命周期判断（`inactive` 仍视为可见）。
 - **窗口 frame 记忆**：`MainFlutterWindow` 先读保存的 `NSWindow Frame soundcore.workbench.b1` 决定首次启动是否居中，再注册 `setFrameAutosaveName`，避免自动保存覆盖首次居中判断。
 - **窄信号**：播放位置只写 `RecorderController.playbackPosition`（`ValueListenable<Duration>`）由 `InlinePlayer` 局部重建；实时电平走局部 `ValueListenable`/Stream，不触发全局 `notifyListeners()`；实时状态/进度通知 150 ms leading+trailing 合并，finalize 与状态边沿立即通知，掉线/`forceDisconnect`/dispose 重置节流窗口。
+
+## 界面本地化（中英双语）
+
+App 界面、原生菜单栏与系统资源支持简体中文与 English，默认「跟随系统」。所有用户可见文案以 ARB 为单一来源，生成代码入库；不要把它们重新写回 Dart / Swift 字面量。
+
+- **ARB 单一来源与生成文件**：`soundcore-manager/l10n.yaml` 以 `lib/l10n/app_zh.arb` 为模板（中文值是被替换字面量的逐字节原文），`lib/l10n/app_en.arb` 为英文；`flutter gen-l10n` 生成 `lib/l10n/generated/app_localizations*.dart` 并入库，生成文件不得手改。`flutter test` 不会重新生成，因此 `packaging/verify-offline.sh` 与 CI 的 `macos` job 在 analyze 之前重新运行 `flutter gen-l10n`，对 `soundcore-manager/lib/l10n/generated` 全文件生成排序后的 SHA-256 清单并比对生成前后是否一致（CI 另断言该目录在 git status 中无未跟踪或未提交改动）。`lib/l10n/app_l10n.dart` 提供 `AppLocale`（`system` / `zh` / `en`）、`AppLocaleResolver`、`AppL10n` 与 `context.l10n`；`app_messages.dart` 提供 `UserMessage`、`StatusKind`、规范消息目录 `M` 与 `UserFacingException`；`app_locale_binding.dart` 负责根部件语言绑定与启动引导；`menu_bar_localization.dart` 生成原生菜单栏文案表。
+- **语言解析与持久化**：语言偏好是 `app_settings.json` 的 `appLocale` 键（ASCII 值 `system` / `zh` / `en`，默认 `system` 且默认值不落盘；未知或损坏值回退 `system` 且不改写原文件）。显式 `zh` / `en` 直接生效；`system` 按 macOS 首选语言列表顺序解析：简体中文（`zh` 且不是 `Hant`、国家码不是 `TW` / `HK` / `MO`）→ 中文，`en` → English，其它语言或无匹配 → English；繁体中文有意解析为 English（与 macOS bundle 回退方向一致）。启动时 `bootstrapAppL10n()` 以 250 ms 预算读取偏好并先应用，避免英文系统首帧闪中文；设置加载完成后由 `AppLocaleBinding` 校正：`AppL10n.apply` → `MaterialApp` 重建 → `RecorderController.retranslate()` 重投控制器状态文案 → 推送原生菜单栏文案表 → 下一帧刷新登录项状态。测试进程在 `test/flutter_test_config.dart` 把「跟随系统」固定为 `zh_CN`，旧测试的中文断言不变。
+- **三层取词口**：
+  1. widget 层：`context.l10n`。树内有 `AppLocalizations` 时取树内实例（随 `MaterialApp.locale` 重建），否则回退 `AppL10n.current`；只能在 build / 回调里调用。
+  2. 非 widget 层：`AppL10n.current`。初值为中文，应用代码中只有 `bootstrapAppL10n` 与 `AppLocaleBinding` 调用 `AppL10n.apply()`；`MaterialApp` 显式设置 `locale`、`supportedLocales: [zh, en]` 与 `AppLocalizations.delegate` + `GlobalMaterialLocalizations.delegates`。`GlobalMaterialLocalizations` 只从 `material_ui` 取，手写代码不得 import `package:flutter_localizations`（只有生成文件可以）。
+  3. 原生旁路表：Dart 在 `soundcore/menubar` 通道用 `updateLocalization` 下发 `{locale, strings}`，共 58 个字段，键与 Swift `MenuBarStrings` 的字段一一对应；`{name}` / `{value}` / `{text}` 占位符由 Swift 替换。Swift 只持表，并内置与中文 ARB 一致的中文默认表，供 Dart 首次推送前与原生测试默认使用；同语言不重复推送，失败只记日志不抛错。`MenuBarSnapshot` 的 25 个顶层键契约不变。切换过渡期冻结标签（`正在连接…` / `录音状态待确认`）同时匹配当前表与上一张表；`MenuBarPopoverController` 的 `force` 刷新绕过 context 相等早退并重测高度；`alertTimeFormatter` 随语言更新；原生 `LoginItemService` 只报 ASCII 原因码（`requiresApproval` / `macos12` / `notInApplications` / `invalidSignature` / `operationFailed` / `unavailable`），由 Dart 负责文案并保留兼容 `detail`。
+- **非 widget 层的 S / M / E 规则**：
+  - **S（结构化状态投影）**：状态对象只存枚举与参数，不存文案；文案是读取时投影的纯函数（可选 `AppLocalizations? l10n` 参数缺省 `AppL10n.current`）。例如 `BridgeHealth.reason` / `nextStep` / `label` / `axisSummary`、`LoginItemState.label` / `localizedDetail`、`AudioProfile.label` / `description`、`AsrMode` / `AsrApiProtocol` 标签、`recording_presentation.dart` 的展示函数与 `SystemNotifications` 的提醒文案表。
+  - **M（控制器状态字段）**：`RecorderController.statusMessage` / `errorMessage` 的来源是 `UserMessage`（目录 `M` 与 `StatusKind`），对外仍是同名同类型的 getter / setter，直接赋值的哨兵字符串保持兼容；`retranslate()` 只重投这两个字符串并通知一次，不触碰设备、录音、播放或导出状态；控制流读 `statusKind` 而不是比较中文文案。
+  - **E（一次性结果与异常）**：产生时用 `AppL10n.current` 定语言，之后不重投（SnackBar、已完成结果、历史提醒条目保留产生时的语言）。面向用户的异常抛 `UserFacingException(UserMessage)`，`BleError` / `WifiExportStateError` 携带与语言无关的 kind；`bleErrorText` / `wifiExportErrorText` 在英文模式下对未类型化字符串 fail-closed 为通用错误，中文模式保留既有兼容路径。
+- **逻辑令牌去字符串化**：控制流不再依赖中文子串匹配。实时流进度节流使用显式 `messageKey`（生产构造点传入 `RealtimeStreamState.progressMessageKey`，旧式中文前缀构造只保留兼容路径）；播放 / 列表 / 录音状态判定读 `StatusKind`；批量重命名失败类型读 `BatchRenameFailureKind`；完整性校验提示读进度快照的 `verifyingIntegrity` 布尔；连接引导的电池图标读 `BatteryPack` 枚举；批量重命名模板令牌改为稳定 id，解析同时接受中文名与英文别名（`{original}` / `{date}` / `{time}` / `{seq}` / `{seq:N}`），显示使用本地化标签。
+- **原生与系统资源**：运行期可见的菜单栏 / popover / 解绑弹窗文案走上述 `updateLocalization` 旁路表，登录项状态文案由 Dart 按原生原因码渲染并在语言切换后重新读取，两者均随应用内「语言」设置即时切换。`MainMenu.xib`（Base 为英文源）与 `Info.plist` 权限说明走 macOS 标准 `.lproj` 本地化：`zh-Hans.lproj/MainMenu.strings`（覆盖 xib 每个带标题元素，共 64 项）、`zh-Hans.lproj/InfoPlist.strings`（四条权限说明）、`en.lproj/InfoPlist.strings`；`CFBundleLocalizations` 为 `en` 与 `zh-Hans`。系统资源在启动时按系统语言选定，**不跟随应用内「语言」设置**：应用内强制 English 而系统为简体中文时主菜单仍是中文，权限弹窗语言同样只随系统；这是已知限制。
+- **禁译清单**：任何语言下原样保留——产品与设备身份 `D3200 Bridge`、`soundcore Work`、`D3200Mic.driver`、`D3200`、`soundcore`；第三方名称 `Typeless`、`Auto-detect`、`Finder`、`OpenAI`；技术单位与缩写 `WAV`、`Opus`、`Ogg`、`BLE`、`PCM16`、`48 kHz`、`RMS`、`dBFS`、`dBm`、`KB/MB/GB`、`SSID`、`API Key`（不得写 `ApiKey`）、`/inference`、`/v1`；文件名与路径 `.opus`、`.wav`、`.opus.bin`、`.part`、`.incomplete`、`Documents/AnkerRecorder/exports`、`Library/Logs/soundcore-bridge.log`；端口与地址 `17890`、`http://127.0.0.1:8390`、`http://127.0.0.1:8080`；`app_settings.json` 与 `asr_settings.json` 全部键及 store 文件名；通道名、方法名、`MenuBarSnapshot` 25 键、`AppNotificationKind.name`、`LoginItemStatus` 线上串、`AudioProfile.id`、`AsrMode.wireName`、`AsrApiProtocol.wireName` 等线协议值；helper stderr 标记（`pcm2blackhole ready:`、`device not found:`、`[Bridge] connected to` 等）；全部 `ValueKey`；数字格式 `mm:ss`、`h:mm:ss`、`yyyy-MM-dd`、`HH:mm`。日志（`debugPrint` / `NSLog` / `logAppError`）、诊断包里的原始日志、helper stderr、线协议值与配置键不翻译。
+- **文案与校验规则**：中文 ARB 值与被替换的原字面量逐字节一致；英文值不得含 CJK 与全角标点（仅 `settingsLanguageTitle` 的 `语言 / Language` 与 `settingsLanguageZh` 的 `简体中文` 两个白名单键），一律使用弯引号 `’` 而非直引号 `'`，不得含禁用 token（本地运行时、模型名或 `ApiKey` 等）；含禁译标识符的中文键，其英文值必须保留同一标识符。`lib/l10n/` 之外的 `lib/**/*.dart` 不得新增中文字符串字面量，源码卫生门禁只白名单既有固定项（如 BLE 广播名匹配的 `'录音'` 与诊断脱敏正则）；原生 Swift 的中文字面量只允许留在 `MenuBarStrings.zh`、`LoginItemMessage`、登录项兼容 `detail`（含错误模板）与冻结标签。测试覆盖：`test/l10n/`（语言解析、设置持久化与切换、ARB 键集 / 占位符 / CJK / 引号 / 禁用 token、生成代码、长度预算）、`test/ui/en_layout_matrix_test.dart`、`test/tooling/` 的 `native_l10n_source_test.dart`、`menu_bar_localization_test.dart`、`menu_bar_xib_strings_test.dart` 与源码卫生门禁，以及原生 `RunnerTests` 的 `MenuBarLocalizationTests` 与 bundle 本地化资源断言；原生语言切换用例需要 GUI 会话，不进 CI，真机界面验收前不得记为已验证（门禁细节见 [contributing/verification.md](contributing/verification.md)）。
 
 ## 发布资产与签名
 
@@ -284,6 +304,10 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 | [bridge/DriftResampler.swift](../bridge/DriftResampler.swift) | PCM16 单声道流式线性插值重采样与 `step` 夹紧 |
 | [bridge/AudioProcessor.swift](../bridge/AudioProcessor.swift) | 四档声场 DSP 参数、慢 AGC、expander 与 2 ms 前瞻限幅 |
 | [soundcore-manager/lib/audio/pcm_tap.dart](../soundcore-manager/lib/audio/pcm_tap.dart) | `127.0.0.1:17890` 回环广播、慢客户端断开与监听生命周期 |
+| [soundcore-manager/lib/l10n/app_l10n.dart](../soundcore-manager/lib/l10n/app_l10n.dart) | `AppLocale`、`AppLocaleResolver`、`AppL10n` 与 `context.l10n` 取词口 |
+| [soundcore-manager/lib/l10n/app_messages.dart](../soundcore-manager/lib/l10n/app_messages.dart) | `UserMessage`、`StatusKind`、规范消息目录 `M` 与 `UserFacingException` |
+| [soundcore-manager/lib/l10n/menu_bar_localization.dart](../soundcore-manager/lib/l10n/menu_bar_localization.dart) | 原生菜单栏文案表 `MenuBarLocalization.payload` 与 `updateLocalization` 推送 |
+| [soundcore-manager/macos/Runner/MenuBar/MenuBarStrings.swift](../soundcore-manager/macos/Runner/MenuBar/MenuBarStrings.swift) | 原生菜单栏文案表结构与内置中文默认表 |
 | [soundcore-manager/lib/ble/transport/ble_transport.dart](../soundcore-manager/lib/ble/transport/ble_transport.dart) | Dart BLE 端口 `BleTransport` 与设备/服务/特征接口（测试注入 `FakeBleTransport`） |
 | [soundcore-manager/lib/ble/transport/method_channel_ble_transport.dart](../soundcore-manager/lib/ble/transport/method_channel_ble_transport.dart) | 生产 BLE 传输：`soundcore/ble` 与 `soundcore/ble/notifications` 编解码、状态镜像与 `scan_id` 过滤 |
 | [soundcore-manager/macos/Runner/Ble/BleChannel.swift](../soundcore-manager/macos/Runner/Ble/BleChannel.swift) | 原生 BLE 通道胶水：两通道注册、按需创建、主线程投递与通知合批 |

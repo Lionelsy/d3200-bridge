@@ -2,11 +2,16 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
 import '../../state/storage_summary.dart';
 import '../../state/wav_cleanup.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
+
+/// Locally detected cleanup failure, kept as a semantic value instead of a
+/// localized string so the sheet re-renders it in the current locale.
+enum _LocalCleanupRefusal { failed, partialFailed }
 
 /// Opened from the storage strip. Shows a dry-run first; deletion additionally
 /// requires the second confirmation dialog.
@@ -46,11 +51,12 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
   WavCleanupPlan? _plan;
   bool _loading = true;
   bool _running = false;
-  String? _loadError;
+  bool _loadFailed = false;
 
   /// Last result of the separate stale-`.part` cleanup, shown inline because
   /// that action keeps the sheet open.
   WavCleanupOutcome? _partialOutcome;
+  _LocalCleanupRefusal? _partialRefusal;
 
   /// Result of the last WAV-pair cleanup that kept the sheet open.
   ///
@@ -58,6 +64,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
   /// (every file refused, a partial failure, a refusal) stays here so every
   /// failure reason remains visible instead of disappearing with the sheet.
   WavCleanupOutcome? _lastOutcome;
+  _LocalCleanupRefusal? _lastRefusal;
 
   /// Per-row cleanup selection. Empty on load: the sheet never preselects a
   /// WAV, because the device copy may already be gone and the local Opus may
@@ -76,7 +83,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
       if (!mounted) return;
       setState(() {
         _plan = plan;
-        _loadError = null;
+        _loadFailed = false;
         if (!keepSelection) {
           _selected.clear();
         } else if (plan.blockedReason == null) {
@@ -96,7 +103,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _loadError = '无法统计 WAV，请稍后重试';
+        _loadFailed = true;
         _loading = false;
       });
     }
@@ -112,7 +119,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
     // is disabled in that state, and this guard is the second line of defence
     // so a stale plan can never drive another delete. The controller still
     // re-proves every candidate inside `executeWavCleanup`.
-    if (_loadError != null || !identical(plan, _plan)) return;
+    if (_loadFailed || !identical(plan, _plan)) return;
     final selected = _selectedCandidates(plan);
     if (selected.isEmpty) return;
     final bytes = selected.fold<int>(
@@ -121,44 +128,46 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
     );
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        // A long, multi-sentence consent text must stay readable (short
-        // window / large text scale) instead of clipping its last lines.
-        scrollable: true,
-        title: const Text('删除这些 WAV？'),
-        content: Text(
-          '将永久删除选中的 ${selected.length} 个 WAV'
-          '（约 ${StorageSummary.formatBytes(bytes)}），'
-          '保留对应的 Opus 原始录音、转写、说话人姓名和翻译。'
-          '之后播放会按需生成 Ogg，App 不会再自动为它生成 WAV'
-          '（Opus 之后被替换时除外）。'
-          'Opus 仅校验了大小与帧对齐，未验证能否解码；'
-          '若 Opus 损坏，播放可能失败。'
-          '此操作无法撤销。\n\n'
-          '设备副本可能已被自动删除，本机 Opus 可能是唯一副本。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
+      builder: (dialogContext) {
+        final l = dialogContext.l10n;
+        return AlertDialog(
+          // A long, multi-sentence consent text must stay readable (short
+          // window / large text scale) instead of clipping its last lines.
+          scrollable: true,
+          title: Text(l.wavCleanupDeleteDialogTitle),
+          content: Text(
+            l.wavCleanupDeleteDialogBody(
+              selected.length,
+              StorageSummary.formatBytes(bytes),
+            ),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('清理', style: TextStyle(color: AppColors.coral)),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(l.commonCancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(
+                l.wavCleanupConfirm,
+                style: const TextStyle(color: AppColors.coral),
+              ),
+            ),
+          ],
+        );
+      },
     );
     if (confirmed != true || !mounted) return;
     // The sheet may have rescanned while the dialog was open (or a previous
     // load failed); never execute against a plan the inventory no longer
     // matches.
-    if (_loadError != null || !identical(plan, _plan)) return;
+    if (_loadFailed || !identical(plan, _plan)) return;
 
     final messenger = ScaffoldMessenger.of(context);
     setState(() {
       _running = true;
       _lastOutcome = null;
+      _lastRefusal = null;
     });
     try {
       final outcome = await widget.controller.executeWavCleanup(
@@ -169,7 +178,9 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
       if (outcome.deleted > 0 && outcome.failed.isEmpty) {
         setState(() => _running = false);
         Navigator.of(context).pop();
-        messenger.showSnackBar(SnackBar(content: Text(_outcomeText(outcome))));
+        messenger.showSnackBar(
+          SnackBar(content: Text(_outcomeText(context.l10n, outcome))),
+        );
         return;
       }
       // Anything short of a clean full success keeps the sheet open: the user
@@ -182,35 +193,44 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
     } catch (error) {
       debugPrint('[WavCleanup] execute failed: $error');
       if (!mounted) return;
-      setState(
-        () =>
-            _lastOutcome = const WavCleanupOutcome(refusedReason: '清理失败，请稍后重试'),
-      );
+      setState(() {
+        _lastOutcome = const WavCleanupOutcome();
+        _lastRefusal = _LocalCleanupRefusal.failed;
+      });
     } finally {
       if (mounted) setState(() => _running = false);
     }
   }
 
-  String _outcomeText(WavCleanupOutcome outcome) {
+  String _outcomeText(AppLocalizations l, WavCleanupOutcome outcome) {
     if (outcome.deleted == 0) {
-      return outcome.refusedReason ?? '没有可清理的 WAV';
+      return outcome.refusedReason ?? l.wavCleanupNothingToClean;
     }
     final freed = StorageSummary.formatBytes(outcome.freedBytes);
     if (outcome.failed.isEmpty) {
-      return '已清理 ${outcome.deleted} 个 WAV，释放 $freed';
+      return l.wavCleanupOutcomeSuccess(outcome.deleted, freed);
     }
-    return '已清理 ${outcome.deleted} 个 WAV，释放 $freed，'
-        '${outcome.failed.length} 个已保留';
+    return l.wavCleanupOutcomePartial(
+      outcome.deleted,
+      freed,
+      outcome.failed.length,
+    );
   }
 
   /// Headline for a cleanup that stayed in the sheet.
-  String _runHeadline(WavCleanupOutcome outcome) {
+  String _runHeadline(AppLocalizations l, WavCleanupOutcome outcome) {
     if (outcome.deleted > 0) {
-      return '已清理 ${outcome.deleted} 个 WAV，释放 '
-          '${StorageSummary.formatBytes(outcome.freedBytes)}；'
-          '${outcome.failed.length} 个已保留。';
+      return l.wavCleanupRunHeadlinePartial(
+        outcome.deleted,
+        StorageSummary.formatBytes(outcome.freedBytes),
+        outcome.failed.length,
+      );
     }
-    return outcome.refusedReason ?? '没有清理任何 WAV。';
+    return outcome.refusedReason ??
+        switch (_lastRefusal) {
+          _LocalCleanupRefusal.failed => l.wavCleanupFailed,
+          _ => l.wavCleanupNothingCleaned,
+        };
   }
 
   /// Second confirmation, then the controller's own stale-`.part` cleanup.
@@ -219,39 +239,45 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
   /// and re-checks every file, so the result (and
   /// `WavCleanupOutcome.refusedReason`) is what the sheet reports.
   Future<void> _confirmAndRunPartials(WavCleanupPlan plan) async {
-    if (_loadError != null || !identical(plan, _plan)) return;
+    if (_loadFailed || !identical(plan, _plan)) return;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        // The consent text can run several paragraphs at the 560 pt minimum
-        // window or 2x text; keep the last sentences reachable by scrolling.
-        scrollable: true,
-        title: const Text('清理未完成文件？'),
-        content: Text(
-          '将永久删除闲置超过 10 分钟的 .wav.part / .opus.part 临时文件'
-          '（当前约 ${plan.stalePartialCount} 个，'
-          '${StorageSummary.formatBytes(plan.stalePartialBytes)}）。\n\n'
-          '不会删除 .opus.incomplete，也不会删除最终的 .wav / .opus / '
-          '.opus.bin、转写、说话人姓名或设备端录音。实际清理数量以执行结果为准。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
+      builder: (dialogContext) {
+        final l = dialogContext.l10n;
+        return AlertDialog(
+          // The consent text can run several paragraphs at the 560 pt minimum
+          // window or 2x text; keep the last sentences reachable by scrolling.
+          scrollable: true,
+          title: Text(l.wavCleanupPartialDialogTitle),
+          content: Text(
+            l.wavCleanupPartialDialogBody(
+              plan.stalePartialCount,
+              StorageSummary.formatBytes(plan.stalePartialBytes),
+            ),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('清理', style: TextStyle(color: AppColors.coral)),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(l.commonCancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(
+                l.wavCleanupConfirm,
+                style: const TextStyle(color: AppColors.coral),
+              ),
+            ),
+          ],
+        );
+      },
     );
     if (confirmed != true || !mounted) return;
-    if (_loadError != null || !identical(plan, _plan)) return;
+    if (_loadFailed || !identical(plan, _plan)) return;
 
     setState(() {
       _running = true;
       _partialOutcome = null;
+      _partialRefusal = null;
     });
     try {
       final outcome = await widget.controller.executePartialCleanup();
@@ -263,27 +289,34 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
       setState(() => _partialOutcome = outcome);
     } catch (_) {
       if (!mounted) return;
-      setState(
-        () => _partialOutcome = const WavCleanupOutcome(
-          refusedReason: '无法清理未完成文件，请稍后重试',
-        ),
-      );
+      setState(() {
+        _partialOutcome = const WavCleanupOutcome();
+        _partialRefusal = _LocalCleanupRefusal.partialFailed;
+      });
     } finally {
       if (mounted) setState(() => _running = false);
     }
   }
 
-  String _partialHeadline(WavCleanupOutcome outcome) {
+  String _partialHeadline(AppLocalizations l, WavCleanupOutcome outcome) {
     if (outcome.deleted > 0) {
-      return '已清理 ${outcome.deleted} 个，释放 '
-          '${StorageSummary.formatBytes(outcome.freedBytes)}';
+      return l.wavCleanupPartialSuccess(
+        outcome.deleted,
+        StorageSummary.formatBytes(outcome.freedBytes),
+      );
     }
     if (outcome.refusedReason != null) return outcome.refusedReason!;
-    return outcome.failed.isEmpty ? '没有可清理的未完成文件' : '未清理任何未完成文件';
+    if (_partialRefusal == _LocalCleanupRefusal.partialFailed) {
+      return l.wavCleanupPartialFailed;
+    }
+    return outcome.failed.isEmpty
+        ? l.wavCleanupPartialEmpty
+        : l.wavCleanupPartialNoneCleaned;
   }
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final plan = _plan;
     final selectedCandidates = plan == null
         ? const <WavCleanupCandidate>[]
@@ -298,14 +331,14 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
         !_running &&
         // A failed rescan keeps the old plan for display only; it must never
         // be offered for execution again.
-        _loadError == null &&
+        !_loadFailed &&
         plan != null &&
         plan.blockedReason == null &&
         selectedCount > 0;
     final canCleanPartials =
         !_loading &&
         !_running &&
-        _loadError == null &&
+        !_loadFailed &&
         plan != null &&
         plan.blockedReason == null &&
         plan.stalePartialCount > 0;
@@ -344,13 +377,9 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text('清理 WAV 副本', style: AppType.sectionTitle),
+                    Text(l.wavCleanupTitle, style: AppType.sectionTitle),
                     const SizedBox(height: AppSpacing.sm),
-                    Text(
-                      '同时存在 WAV 与其原始 Opus 时，可以删除体积更大的 WAV。'
-                      'Opus、转写和翻译会保留；只有唯一 Opus 且 WAV 头/大小完全匹配的录音才会列出。',
-                      style: AppType.secondary,
-                    ),
+                    Text(l.wavCleanupIntro, style: AppType.secondary),
                     const SizedBox(height: AppSpacing.sm),
                     // The safety note is the one line the user must not miss;
                     // give it the warning fill instead of the smallest type.
@@ -365,7 +394,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                         borderRadius: AppRadius.controlBorder,
                       ),
                       child: Text(
-                        '设备副本可能已被自动删除，本机 Opus 可能是唯一副本。',
+                        l.wavCleanupDeviceWarning,
                         style: AppType.secondary.copyWith(
                           color: AppColors.warning,
                         ),
@@ -384,16 +413,16 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                           ),
                         ),
                       )
-                    else if (_loadError != null)
+                    else if (_loadFailed)
                       Column(
                         key: const ValueKey('wav-cleanup-load-error'),
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text(_loadError!, style: AppType.body),
+                          Text(l.wavCleanupLoadFailed, style: AppType.body),
                           const SizedBox(height: AppSpacing.xxs),
                           Text(
-                            '本地目录暂时不可用；上次清理结果（如有）仍保留，重新扫描后再试。',
+                            l.wavCleanupLoadErrorHint,
                             style: AppType.meta,
                           ),
                           const SizedBox(height: AppSpacing.sm),
@@ -407,7 +436,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                                       setState(() => _loading = true);
                                       unawaited(_load(keepSelection: true));
                                     },
-                              child: const Text('重新扫描'),
+                              child: Text(l.wavCleanupRescan),
                             ),
                           ),
                         ],
@@ -426,37 +455,61 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                           spacing: AppSpacing.xxs,
                           children: [
                             Text(
-                              '本地 WAV ${plan.wavCount} 个 · '
-                              '${StorageSummary.formatBytes(plan.wavBytes)}',
+                              l.wavCleanupLocalWavStats(
+                                plan.wavCount,
+                                StorageSummary.formatBytes(plan.wavBytes),
+                              ),
                               style: AppType.secondary,
                             ),
                             Text(
-                              'Opus ${plan.opusCount} 个 · '
-                              '${StorageSummary.formatBytes(plan.opusBytes)}',
+                              l.wavCleanupOpusStats(
+                                plan.opusCount,
+                                StorageSummary.formatBytes(plan.opusBytes),
+                              ),
                               style: AppType.secondary,
                             ),
                             Text(
-                              '未完成 .opus.incomplete ${plan.incompleteCount} 个 · '
-                              '${StorageSummary.formatBytes(plan.incompleteBytes)}'
-                              '${plan.partialWavCount == 0 ? ' · 合计 ${StorageSummary.formatBytes(plan.trackedBytes)}' : ''}',
+                              plan.partialWavCount == 0
+                                  ? l.wavCleanupIncompleteOpusStatsWithTotal(
+                                      plan.incompleteCount,
+                                      StorageSummary.formatBytes(
+                                        plan.incompleteBytes,
+                                      ),
+                                      StorageSummary.formatBytes(
+                                        plan.trackedBytes,
+                                      ),
+                                    )
+                                  : l.wavCleanupIncompleteOpusStats(
+                                      plan.incompleteCount,
+                                      StorageSummary.formatBytes(
+                                        plan.incompleteBytes,
+                                      ),
+                                    ),
                               style: AppType.secondary,
                             ),
                             if (plan.partialWavCount > 0) ...[
                               Text(
-                                '未完成 .wav.part ${plan.partialWavCount} 个 · '
-                                '${StorageSummary.formatBytes(plan.partialWavBytes)}',
+                                l.wavCleanupPartialWavStats(
+                                  plan.partialWavCount,
+                                  StorageSummary.formatBytes(
+                                    plan.partialWavBytes,
+                                  ),
+                                ),
                                 style: AppType.secondary,
                               ),
                               Text(
-                                '合计 ${StorageSummary.formatBytes(plan.trackedBytes)}',
+                                l.wavCleanupTotalStats(
+                                  StorageSummary.formatBytes(plan.trackedBytes),
+                                ),
                                 style: AppType.secondary,
                               ),
                             ],
                             if (plan.rawOpusCount > 0)
                               Text(
-                                '加密原始文件 .opus.bin ${plan.rawOpusCount} 个 · '
-                                '${StorageSummary.formatBytes(plan.rawOpusBytes)}'
-                                '（不计入合计）',
+                                l.wavCleanupRawOpusStats(
+                                  plan.rawOpusCount,
+                                  StorageSummary.formatBytes(plan.rawOpusBytes),
+                                ),
                                 style: AppType.meta,
                               ),
                           ],
@@ -492,27 +545,32 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                                         setState(() => _loading = true);
                                         unawaited(_load(keepSelection: true));
                                       },
-                                child: const Text('重新扫描'),
+                                child: Text(l.wavCleanupRescan),
                               ),
                             ),
                           ],
                         )
                       else ...[
                         Text(
-                          '可清理 ${plan.reclaimableCount} 个 · 约 '
-                          '${StorageSummary.formatBytes(plan.reclaimableBytes)}',
+                          l.wavCleanupReclaimableSummary(
+                            plan.reclaimableCount,
+                            StorageSummary.formatBytes(plan.reclaimableBytes),
+                          ),
                           key: const ValueKey('wav-cleanup-summary'),
                           style: AppType.rowTitle,
                         ),
                         const SizedBox(height: AppSpacing.sm),
                         Text(
-                          '扫描结果；执行时会重新校验每个文件，不匹配的会保留。',
+                          l.wavCleanupScanNote,
                           key: const ValueKey('wav-cleanup-scan-note'),
                           style: AppType.meta,
                         ),
                         if (plan.candidates.isNotEmpty) ...[
                           const SizedBox(height: AppSpacing.sm),
-                          Text('勾选要清理的 WAV（默认不选）：', style: AppType.secondary),
+                          Text(
+                            l.wavCleanupSelectPrompt,
+                            style: AppType.secondary,
+                          ),
                           const SizedBox(height: AppSpacing.sm),
                           Wrap(
                             key: const ValueKey('wav-cleanup-bulk-actions'),
@@ -531,7 +589,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                                           ),
                                         );
                                       }),
-                                child: const Text('全选'),
+                                child: Text(l.librarySelectAll),
                               ),
                               TextButton(
                                 key: const ValueKey(
@@ -540,11 +598,13 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                                 onPressed: _running || selectedCount == 0
                                     ? null
                                     : () => setState(_selected.clear),
-                                child: const Text('清空'),
+                                child: Text(l.libraryClearSelection),
                               ),
                               Text(
-                                '已选 $selectedCount 个 · 约 '
-                                '${StorageSummary.formatBytes(selectedBytes)}',
+                                l.wavCleanupSelectedTotal(
+                                  selectedCount,
+                                  StorageSummary.formatBytes(selectedBytes),
+                                ),
                                 key: const ValueKey(
                                   'wav-cleanup-selected-total',
                                 ),
@@ -588,10 +648,10 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                                     ),
                                   ),
                                   subtitle: Tooltip(
-                                    message: _candidateSubtitle(candidate),
+                                    message: _candidateSubtitle(l, candidate),
                                     excludeFromSemantics: true,
                                     child: Text(
-                                      _candidateSubtitle(candidate),
+                                      _candidateSubtitle(l, candidate),
                                       style: AppType.meta,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
@@ -604,10 +664,8 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                           const SizedBox(height: AppSpacing.sm),
                           Text(
                             plan.wavCount == 0
-                                ? '本地没有 WAV 副本。'
-                                : '没有可清理的 WAV。只有同时存在唯一 Opus、'
-                                      'WAV 头/大小匹配且未被录音或播放占用的录音才会列出；'
-                                      '下方是跳过原因统计。',
+                                ? l.wavCleanupNoWav
+                                : l.wavCleanupNothingCleanable,
                             key: const ValueKey('wav-cleanup-empty'),
                             style: AppType.meta,
                           ),
@@ -615,7 +673,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                         if (claimSkips > 0) ...[
                           const SizedBox(height: AppSpacing.sm),
                           Text(
-                            '$claimSkips 个 WAV 的设备端删除待确认，暂不清理。',
+                            l.wavCleanupClaimSkips(claimSkips),
                             key: const ValueKey('wav-cleanup-claims'),
                             style: AppType.meta,
                           ),
@@ -623,8 +681,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                         if (otherSkips > 0) ...[
                           const SizedBox(height: AppSpacing.sm),
                           Text(
-                            '$otherSkips 个 WAV 暂不清理（缺少唯一 Opus，'
-                            '或大小/头/时间不匹配）。',
+                            l.wavCleanupOtherSkips(otherSkips),
                             style: AppType.meta,
                           ),
                         ],
@@ -632,9 +689,10 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                       if (plan.stalePartialCount > 0) ...[
                         const SizedBox(height: AppSpacing.md),
                         Text(
-                          '未完成的 .wav.part / .opus.part ${plan.stalePartialCount} 个 · '
-                          '${StorageSummary.formatBytes(plan.stalePartialBytes)}'
-                          '（闲置超过 10 分钟）',
+                          l.wavCleanupStalePartialsStats(
+                            plan.stalePartialCount,
+                            StorageSummary.formatBytes(plan.stalePartialBytes),
+                          ),
                           key: const ValueKey('wav-cleanup-partials-stats'),
                           style: AppType.secondary,
                         ),
@@ -647,7 +705,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                           onPressed: canCleanPartials
                               ? () => _confirmAndRunPartials(plan)
                               : null,
-                          child: const Text('清理未完成文件（.part）'),
+                          child: Text(l.wavCleanupPartialsButton),
                         ),
                       ],
                     ],
@@ -659,7 +717,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                     if (_lastOutcome != null) ...[
                       const SizedBox(height: AppSpacing.md),
                       Text(
-                        _runHeadline(_lastOutcome!),
+                        _runHeadline(l, _lastOutcome!),
                         key: const ValueKey('wav-cleanup-run-result'),
                         style: AppType.body,
                       ),
@@ -697,13 +755,15 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                     if (_partialOutcome != null) ...[
                       const SizedBox(height: AppSpacing.sm),
                       Text(
-                        _partialHeadline(_partialOutcome!),
+                        _partialHeadline(l, _partialOutcome!),
                         key: const ValueKey('wav-cleanup-partial-result'),
                         style: AppType.secondary,
                       ),
                       if (_partialOutcome!.failed.isNotEmpty)
                         Text(
-                          '${_partialOutcome!.failed.length} 个文件未能删除',
+                          l.wavCleanupPartialFailedCount(
+                            _partialOutcome!.failed.length,
+                          ),
                           key: const ValueKey('wav-cleanup-partial-failed'),
                           style: AppType.meta,
                         ),
@@ -719,7 +779,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                 child: const LinearProgressIndicator(),
               ),
               const SizedBox(height: AppSpacing.sm),
-              Text('正在清理，请勿退出…', style: AppType.secondary),
+              Text(l.wavCleanupRunning, style: AppType.secondary),
               const SizedBox(height: AppSpacing.sm),
             ],
             Row(
@@ -730,13 +790,13 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                   onPressed: _running
                       ? null
                       : () => Navigator.of(context).pop(),
-                  child: const Text('取消'),
+                  child: Text(l.commonCancel),
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 FilledButton(
                   key: const ValueKey('wav-cleanup-confirm'),
                   onPressed: canClean ? () => _confirmAndRun(plan) : null,
-                  child: const Text('清理'),
+                  child: Text(l.wavCleanupConfirm),
                 ),
               ],
             ),
@@ -750,10 +810,13 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
   ///
   /// Everything is derived from the plan (timestamp-shaped file id + proven WAV
   /// size), so rendering a long list never touches the filesystem.
-  static String _candidateSubtitle(WavCleanupCandidate candidate) {
+  static String _candidateSubtitle(
+    AppLocalizations l,
+    WavCleanupCandidate candidate,
+  ) {
     final recordedAt = candidate.recordedAt;
     final date = recordedAt == null
-        ? '日期未知'
+        ? l.wavCleanupDateUnknown
         : '${recordedAt.year}-${_two(recordedAt.month)}-'
               '${_two(recordedAt.day)} ${_two(recordedAt.hour)}:'
               '${_two(recordedAt.minute)}';

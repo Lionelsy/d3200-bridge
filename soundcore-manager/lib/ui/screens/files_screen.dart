@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../platform/asr_local_transcription.dart';
 import '../../protocol/models.dart';
 import '../../state/export_catalog.dart';

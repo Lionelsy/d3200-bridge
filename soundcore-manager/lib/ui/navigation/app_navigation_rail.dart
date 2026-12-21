@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
@@ -26,6 +27,7 @@ class AppNavigationRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<RecorderController>();
+    final l = context.l10n;
     return Container(
       key: const ValueKey('app-navigation-rail'),
       width: AppLayout.railWidth,
@@ -37,7 +39,7 @@ class AppNavigationRail extends StatelessWidget {
             _RailItem(
               key: const ValueKey('nav-home'),
               icon: Icons.home_rounded,
-              label: '首页',
+              label: l.navHome,
               selected: index == 0,
               onTap: () => onSelect(0),
             ),
@@ -45,7 +47,7 @@ class AppNavigationRail extends StatelessWidget {
             _RailItem(
               key: const ValueKey('nav-device'),
               icon: Icons.devices_rounded,
-              label: '设备',
+              label: l.navDevice,
               selected: index == 1,
               onTap: () => onSelect(1),
             ),
@@ -53,7 +55,7 @@ class AppNavigationRail extends StatelessWidget {
             _RailItem(
               key: const ValueKey('nav-settings'),
               icon: Icons.settings_rounded,
-              label: '设置',
+              label: l.navSettings,
               selected: index == 2,
               onTap: () => onSelect(2),
             ),
@@ -76,9 +78,10 @@ class _RailRecordControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = controller.canStartRecording;
+    final l = context.l10n;
     return IconButton(
       key: const ValueKey('rail-record-control'),
-      tooltip: '开始录音',
+      tooltip: l.menuStartRecording,
       onPressed: enabled ? controller.startRecord : null,
       icon: const Icon(Icons.fiber_manual_record_rounded, size: 16),
       style: IconButton.styleFrom(
@@ -165,17 +168,23 @@ class _RailItemState extends State<_RailItem> {
                       Icon(widget.icon, color: color, size: 20),
                       const SizedBox(height: AppSpacing.xs),
                       // The outer Semantics owns the button label; keep the
-                      // visible copy out of the computed node.
-                      ExcludeSemantics(
-                        child: Text(
-                          widget.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppType.meta.copyWith(
-                            color: color,
-                            fontWeight: selected
-                                ? FontWeight.w600
-                                : FontWeight.w500,
+                      // visible copy out of the computed node. The 64 pt rail
+                      // can truncate a long label, so the full text stays in a
+                      // pointer tooltip.
+                      Tooltip(
+                        message: widget.label,
+                        excludeFromSemantics: true,
+                        child: ExcludeSemantics(
+                          child: Text(
+                            widget.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppType.meta.copyWith(
+                              color: color,
+                              fontWeight: selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                            ),
                           ),
                         ),
                       ),

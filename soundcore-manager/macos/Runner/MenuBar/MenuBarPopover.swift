@@ -121,10 +121,30 @@ enum MenuBarTransportRowID: Equatable {
 
 /// The two frozen state labels have exactly one owner in the native source
 /// set (technical spec §2.5); `AppDelegate` compares against these constants
-/// instead of duplicating the literals.
+/// instead of duplicating the literals. The transition helpers also consult
+/// the previous table so a snapshot and a localization push crossing in
+/// flight never misclassify the state.
 enum MenuBarFrozenLabels {
   static let connecting = "正在连接…"
   static let takeStateUnknown = "录音状态待确认"
+
+  static func isConnecting(
+    _ stateLabel: String,
+    current: MenuBarStrings,
+    previous: MenuBarStrings
+  ) -> Bool {
+    stateLabel == current.stateConnecting
+      || stateLabel == previous.stateConnecting
+  }
+
+  static func isTakeStateUnknown(
+    _ stateLabel: String,
+    current: MenuBarStrings,
+    previous: MenuBarStrings
+  ) -> Bool {
+    stateLabel == current.stateTakeUnknown
+      || stateLabel == previous.stateTakeUnknown
+  }
 }
 
 /// One sound-field chip: the frozen id the command sends and its short label.
@@ -137,12 +157,15 @@ struct MenuBarProfileOption: Equatable {
 /// them. Both surfaces render this one list, so their ids, titles and order
 /// cannot drift apart. The bypass mode stays last.
 enum MenuBarProfileOptions {
-  static let all = [
-    MenuBarProfileOption(id: "far", title: "远端"),
-    MenuBarProfileOption(id: "shirt", title: "衣领"),
-    MenuBarProfileOption(id: "close", title: "贴嘴"),
-    MenuBarProfileOption(id: "off", title: "原声"),
-  ]
+  static var all: [MenuBarProfileOption] {
+    let strings = MenuBarStrings.current
+    return [
+      MenuBarProfileOption(id: "far", title: strings.profileFar),
+      MenuBarProfileOption(id: "shirt", title: strings.profileShirt),
+      MenuBarProfileOption(id: "close", title: strings.profileClose),
+      MenuBarProfileOption(id: "off", title: strings.profileOff),
+    ]
+  }
 
   /// The id a chip may highlight, or `nil` when the snapshot carries no known
   /// mode. An unknown or padded id highlights nothing instead of guessing.
@@ -168,17 +191,19 @@ enum MenuBarDefaultInputState: Equatable {
   }
 
   var title: String {
-    self == .notDefault ? "设为默认输入" : "默认输入"
+    let strings = MenuBarStrings.current
+    return self == .notDefault ? strings.setDefaultInput : strings.defaultInput
   }
 
   var detail: String {
+    let strings = MenuBarStrings.current
     switch self {
     case .isDefault:
-      return "已设为默认"
+      return strings.defaultInputIsDefault
     case .notDefault:
-      return "非默认"
+      return strings.defaultInputNotDefault
     case .unknown:
-      return "未知"
+      return strings.defaultInputUnknown
     }
   }
 
@@ -334,19 +359,22 @@ struct MenuBarPopoverContext: Equatable {
     )
   }
 
-  /// Shown until the first `updateSnapshot` arrives.
-  static let preSnapshot = MenuBarPopoverContext(stateLabel: "未连接")
+  /// Shown until the first `updateSnapshot` arrives. The empty `stateLabel`
+  /// falls back to the active table's disconnected copy.
+  static let preSnapshot = MenuBarPopoverContext()
 
   // MARK: - State model (technical spec §2.5)
 
-  /// Comparisons use `MenuBarFrozenLabels`, the single native owner of the
-  /// frozen connecting label (technical spec §2.5).
-  var isConnecting: Bool { stateLabel == MenuBarFrozenLabels.connecting }
+  /// Comparisons use `MenuBarFrozenLabels` with the current and previous
+  /// tables so the transition window stays stable (technical spec §2.5).
+  var isConnecting: Bool {
+    MenuBarFrozenLabels.isConnecting(stateLabel, current: MenuBarStrings.current, previous: MenuBarStrings.previous)
+  }
 
   /// Same for the frozen unknown-take label (technical spec §2.5).
   /// `takeStateUnknown` below is its snapshot-facing alias.
   var isTakeStateUnknown: Bool {
-    stateLabel == MenuBarFrozenLabels.takeStateUnknown
+    MenuBarFrozenLabels.isTakeStateUnknown(stateLabel, current: MenuBarStrings.current, previous: MenuBarStrings.previous)
   }
 
   /// Derived field of the contract; never stored or sent over the channel.
@@ -484,13 +512,13 @@ struct MenuBarPopoverContext: Equatable {
 
   var displayStateLabel: String {
     let label = stateLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-    return label.isEmpty ? "未连接" : label
+    return label.isEmpty ? MenuBarStrings.current.stateDisconnected : label
   }
 
   /// Separators the snapshot puts right after `stateLabel` when the second
   /// line continues it ("已暂停，设备仍保留本次录音").
   private static let statusSeparators: Set<Character> = [
-    "，", ",", "、", "：", ":", "·",
+    "，", ",", "、", "：", ":", "·", ";",
   ]
 
   /// The second state line; hidden when empty, identical to the first line, or
@@ -517,47 +545,58 @@ struct MenuBarPopoverContext: Equatable {
     return stripped.isEmpty ? nil : String(stripped)
   }
 
-  /// Unknown while connected reads 读取中…; unknown while offline reads —.
-  /// A cached last-known value stays visible offline.
+  /// Unknown while connected reads the localized reading label; unknown while
+  /// offline reads —. A cached last-known value stays visible offline.
   var micBatteryText: String {
+    let strings = MenuBarStrings.current
     if let micBattery {
-      return "\(micBattery)%" + (micCharging ? " 充电中" : "")
+      return "\(micBattery)%" + (micCharging ? strings.batteryChargingShort : "")
     }
-    return connected ? "读取中…" : "—"
+    return connected ? strings.batteryReading : "—"
   }
 
   /// The whole box segment is hidden when the box battery is unknown; it never
   /// renders — (kept asymmetric on purpose so the box row stays optional).
   var boxBatteryText: String? {
+    let strings = MenuBarStrings.current
     guard let boxBattery else { return nil }
-    return "\(boxBattery)%" + (boxCharging ? " 充电中" : "")
+    return "\(boxBattery)%" + (boxCharging ? strings.batteryChargingShort : "")
   }
 
   var deviceRowText: String {
-    guard connected else { return "未连接" }
-    var parts = ["已连接", "麦克风 \(micBatteryText)"]
+    let strings = MenuBarStrings.current
+    guard connected else { return strings.stateDisconnected }
+    var parts = [
+      strings.stateConnected,
+      strings.micBatteryShort.replacingOccurrences(of: "{value}", with: micBatteryText),
+    ]
     if let boxBatteryText {
-      parts.append("充电盒 \(boxBatteryText)")
+      parts.append(strings.boxBatteryShort.replacingOccurrences(of: "{value}", with: boxBatteryText))
     }
     return parts.joined(separator: " · ")
   }
 
   /// Combined Device/State label (technical spec §2.10): the battery segment
-  /// is omitted when unknown instead of reading 读取中… or —. The box battery
-  /// is announced at the same granularity; its visible segment stays in the
-  /// battery tooltip because the 300 pt header cannot fit two percentages.
+  /// is omitted when unknown instead of reading the reading label or —. The
+  /// box battery is announced at the same granularity; its visible segment
+  /// stays in the battery tooltip because the 300 pt header cannot fit two
+  /// percentages.
   var accessibilityLabel: String {
-    var parts = ["设备 \(deviceTitle)", displayStateLabel]
+    let strings = MenuBarStrings.current
+    var parts = [
+      strings.axDevice.replacingOccurrences(of: "{name}", with: deviceTitle),
+      displayStateLabel,
+    ]
     if let status = displayStatus {
       parts.append(status)
     }
     if let micBattery {
-      parts.append("麦克风 \(micBattery)%")
+      parts.append(strings.micBatteryShort.replacingOccurrences(of: "{value}", with: "\(micBattery)%"))
     }
     if let boxBattery {
-      parts.append("充电盒 \(boxBattery)%")
+      parts.append(strings.boxBatteryShort.replacingOccurrences(of: "{value}", with: "\(boxBattery)%"))
     }
-    return parts.joined(separator: "，")
+    return parts.joined(separator: strings.axListSeparator)
   }
 }
 
@@ -602,9 +641,16 @@ struct MenuBarMenuAnchorView: NSViewRepresentable {
 /// work on the macOS 12 baseline; newer observation macros are not used.
 final class MenuBarPopoverModel: ObservableObject {
   @Published var context: MenuBarPopoverContext
+  /// The active copy table the view renders. A localization push republishes
+  /// it so every row re-reads the new titles.
+  @Published var strings: MenuBarStrings
 
-  init(context: MenuBarPopoverContext) {
+  init(
+    context: MenuBarPopoverContext,
+    strings: MenuBarStrings = MenuBarStrings.current
+  ) {
     self.context = context
+    self.strings = strings
   }
 }
 
@@ -643,9 +689,17 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
   /// The newest context received while the popover was closed. It is replayed
   /// on the show path, so a closed panel costs no SwiftUI update.
   private var pendingContext: MenuBarPopoverContext?
+  /// Set by a localization push while the popover is closed; the staged
+  /// context is applied with `force` and re-measured when the panel opens.
+  private var pendingForce = false
   /// True between `popoverWillShow` and `popoverDidShow`. Updates that land in
   /// that window are applied instead of staged.
   private var isAboutToShow = false
+#if DEBUG
+  /// Native-test counters for the force-apply / measurement seams.
+  private var forceApplyCount = 0
+  private var layoutMeasureCount = 0
+#endif
   /// Monotonic `ProcessInfo.systemUptime` of the last close. Wall-clock time
   /// must not decide the reopen window: an NTP or manual clock jump could
   /// otherwise disable the status-item click.
@@ -721,6 +775,9 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
   /// on NSHostingController, so the size is pushed explicitly.
   func updateContentSize() {
     guard let view = popover.contentViewController?.view else { return }
+#if DEBUG
+    layoutMeasureCount += 1
+#endif
     view.layoutSubtreeIfNeeded()
     let height = MenuBarPopoverController.clampedHeight(
       fitting: view.fittingSize.height
@@ -754,18 +811,25 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
   /// Stages the context while the popover is closed and applies it only on the
   /// show path, so a closed panel costs no SwiftUI update. The newest value
   /// always overwrites the staged one, and a value equal to the applied one
-  /// clears the stage instead of leaving a redundant replay behind.
-  func update(context: MenuBarPopoverContext) {
+  /// clears the stage instead of leaving a redundant replay behind. `force`
+  /// (used by a localization push) bypasses the equality short-circuit and
+  /// marks the staged value for a forced re-measure on open.
+  func update(context: MenuBarPopoverContext, force: Bool = false) {
     guard Thread.isMainThread else {
       DispatchQueue.main.async { [weak self] in
-        self?.update(context: context)
+        self?.update(context: context, force: force)
       }
       return
     }
     if popover.isShown || isAboutToShow {
-      apply(context)
+      apply(context, force: force)
     } else {
-      pendingContext = (context == lastContext) ? nil : context
+      if force || context != lastContext || pendingForce {
+        pendingContext = context
+        pendingForce = pendingForce || force
+      } else {
+        pendingContext = nil
+      }
     }
   }
 
@@ -773,22 +837,35 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
   /// changed, so repeated snapshots never re-layout the popover. A change
   /// re-measures the fitting height only when a section's visibility or the
   /// content height changed (technical spec §2.6); battery/profile/can*
-  /// updates skip the expensive `fittingSize` pass.
-  private func apply(_ context: MenuBarPopoverContext) {
-    guard context != lastContext else { return }
+  /// updates skip the expensive `fittingSize` pass. A localization push sets
+  /// `force` so the new table and a fresh measurement are applied even when
+  /// the context value itself is unchanged.
+  private func apply(_ context: MenuBarPopoverContext, force: Bool = false) {
+    let nextStrings = MenuBarStrings.current
+    let stringsChanged = model.strings != nextStrings
+    guard force || stringsChanged || context != lastContext else { return }
     let layoutChanged = context.layoutKey != lastLayoutKey
     lastContext = context
     lastLayoutKey = context.layoutKey
+    model.strings = nextStrings
     model.context = context
-    guard layoutChanged else { return }
+#if DEBUG
+    if force {
+      forceApplyCount += 1
+    }
+#endif
+    guard force || layoutChanged || stringsChanged else { return }
     updateContentSizeDeferred()
   }
 
   /// Replays the staged context once the popover is about to show.
   private func flushPendingContext() {
-    guard let pending = pendingContext else { return }
+    let force = pendingForce
+    pendingForce = false
+    guard pendingContext != nil || force else { return }
+    let pending = pendingContext ?? lastContext
     pendingContext = nil
-    apply(pending)
+    apply(pending, force: force)
   }
 
 #if DEBUG
@@ -799,6 +876,22 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
 
   var pendingContextForTesting: MenuBarPopoverContext? {
     pendingContext
+  }
+
+  var stringsForTesting: MenuBarStrings {
+    model.strings
+  }
+
+  var pendingForceForTesting: Bool {
+    pendingForce
+  }
+
+  var forceApplyCountForTesting: Int {
+    forceApplyCount
+  }
+
+  var layoutMeasureCountForTesting: Int {
+    layoutMeasureCount
   }
 
   func flushPendingContextForTesting() {
@@ -1120,6 +1213,7 @@ private struct MenuBarRow: View {
   var tint: Color? = nil
   var isEnabled = true
   var showsProgress = false
+  var unavailableSuffix: String = MenuBarStrings.current.rowUnavailableSuffix
   var action: (() -> Void)? = nil
   var identifier: String? = nil
 
@@ -1134,7 +1228,7 @@ private struct MenuBarRow: View {
       .disabled(!isEnabled)
       .onHover { inside in hovering = inside && isEnabled }
       .accessibilityIdentifier(identifier ?? "menubar.popover.row")
-      .help(isEnabled ? title : title + "（当前不可用）")
+      .help(isEnabled ? title : title + unavailableSuffix)
     } else {
       // Read-only rows are addressable too: the permanent default-input row
       // renders its title/detail without an action in two of three states.
@@ -1239,6 +1333,7 @@ struct MenuBarPopoverView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var context: MenuBarPopoverContext { model.context }
+  private var strings: MenuBarStrings { model.strings }
 
   private var errorText: String? {
     let text = context.error?
@@ -1322,11 +1417,11 @@ struct MenuBarPopoverView: View {
   }
 
   private var headerBatteryHelp: String {
-    var parts = ["麦克风 \(context.micBatteryText)"]
+    var parts = [strings.micBatteryShort.replacingOccurrences(of: "{value}", with: context.micBatteryText)]
     if let box = context.boxBatteryText {
-      parts.append("充电盒 \(box)")
+      parts.append(strings.boxBatteryShort.replacingOccurrences(of: "{value}", with: box))
     }
-    return parts.joined(separator: "，")
+    return parts.joined(separator: strings.axListSeparator)
   }
 
   var body: some View {
@@ -1457,7 +1552,7 @@ struct MenuBarPopoverView: View {
       // repeat the header for saves.
       return MenuBarRowSpec(
         icon: "hourglass",
-        title: "请稍候",
+        title: strings.busyPleaseWait,
         action: nil,
         enabled: false,
         tint: nil,
@@ -1466,7 +1561,7 @@ struct MenuBarPopoverView: View {
     case .stopScan:
       return MenuBarRowSpec(
         icon: "stop.circle",
-        title: "停止扫描",
+        title: strings.stopScan,
         action: .stopScan,
         enabled: context.canStopScan,
         tint: nil
@@ -1474,7 +1569,7 @@ struct MenuBarPopoverView: View {
     case .stopRecording:
       return MenuBarRowSpec(
         icon: "stop.fill",
-        title: "结束录音",
+        title: strings.stopRecording,
         action: .stopRecording,
         enabled: context.canStop,
         tint: MenuBarPalette.record
@@ -1482,7 +1577,7 @@ struct MenuBarPopoverView: View {
     case .takeStateUnknown:
       return MenuBarRowSpec(
         icon: "exclamationmark.triangle.fill",
-        title: "录音状态待确认",
+        title: strings.stateTakeUnknown,
         action: nil,
         enabled: false,
         tint: MenuBarPalette.warning
@@ -1493,7 +1588,7 @@ struct MenuBarPopoverView: View {
       // unchanged.
       return MenuBarRowSpec(
         icon: "xmark.circle",
-        title: "取消自动开始",
+        title: strings.cancelQueuedStart,
         action: .stopRecording,
         enabled: context.canStop,
         tint: nil
@@ -1501,7 +1596,7 @@ struct MenuBarPopoverView: View {
     case .startRecording:
       return MenuBarRowSpec(
         icon: "mic.fill",
-        title: "开始录音",
+        title: strings.startRecording,
         action: .startRecording,
         enabled: context.canStart,
         tint: MenuBarPalette.record
@@ -1509,7 +1604,7 @@ struct MenuBarPopoverView: View {
     case .connectBoundDevice:
       return MenuBarRowSpec(
         icon: "link",
-        title: "连接 " + context.deviceTitle,
+        title: strings.connectNamed.replacingOccurrences(of: "{name}", with: context.deviceTitle),
         action: .connectBoundDevice,
         enabled: true,
         tint: nil
@@ -1517,7 +1612,7 @@ struct MenuBarPopoverView: View {
     case .scan:
       return MenuBarRowSpec(
         icon: "dot.radiowaves.left.and.right",
-        title: "扫描附近设备",
+        title: strings.scanNearby,
         action: .startScan,
         enabled: context.canScan,
         tint: nil
@@ -1525,7 +1620,7 @@ struct MenuBarPopoverView: View {
     case .pauseRecording:
       return MenuBarRowSpec(
         icon: "pause.fill",
-        title: "暂停录音",
+        title: strings.pauseRecording,
         action: .pauseRecording,
         enabled: context.canPause,
         tint: nil
@@ -1533,7 +1628,7 @@ struct MenuBarPopoverView: View {
     case .resumeRecording:
       return MenuBarRowSpec(
         icon: "play.fill",
-        title: "继续录音",
+        title: strings.resumeRecording,
         action: .resumeRecording,
         enabled: context.canResume,
         tint: nil
@@ -1544,7 +1639,7 @@ struct MenuBarPopoverView: View {
       // the old unconditional `enabled: true` branch there.
       return MenuBarRowSpec(
         icon: "link",
-        title: "连接设备",
+        title: strings.connectDevice,
         action: .connectBoundDevice,
         enabled: context.canConnectBoundDevice,
         tint: nil
@@ -1569,6 +1664,7 @@ struct MenuBarPopoverView: View {
       tint: spec.tint,
       isEnabled: spec.action != nil && spec.enabled,
       showsProgress: spec.progress,
+      unavailableSuffix: strings.rowUnavailableSuffix,
       action: spec.action.map { action in
         { onAction(action) }
       },
@@ -1579,11 +1675,12 @@ struct MenuBarPopoverView: View {
   private var moreRow: some View {
     MenuBarRow(
       icon: "ellipsis.circle",
-      title: "更多…",
+      title: strings.more,
       showsChevron: true,
+      unavailableSuffix: strings.rowUnavailableSuffix,
       action: {
         guard let anchor = menuAnchor.view else {
-          NSLog("[MenuBar] 更多 menu anchor missing; skip legacy menu")
+          NSLog("[MenuBar] more menu anchor missing; skip legacy menu")
           return
         }
         onShowAllCommands(anchor)
@@ -1596,7 +1693,8 @@ struct MenuBarPopoverView: View {
   private var workbenchRow: some View {
     MenuBarRow(
       icon: "macwindow",
-      title: "打开工作台",
+      title: strings.openWorkbench,
+      unavailableSuffix: strings.rowUnavailableSuffix,
       action: onShowWindow,
       identifier: "menubar.popover.workbench"
     )
@@ -1635,7 +1733,7 @@ struct MenuBarPopoverView: View {
     }
     .buttonStyle(.plain)
     .help(text)
-    .accessibilityLabel("错误：" + text + "，打开工作台查看")
+    .accessibilityLabel(strings.axError.replacingOccurrences(of: "{text}", with: text))
     .accessibilityIdentifier("menubar.popover.error")
   }
 
@@ -1651,19 +1749,44 @@ struct MenuBarPopoverView: View {
   /// The four frozen sound-field modes as one chip row. The current mode is
   /// highlighted; tapping a chip sends `.setAudioProfile` with the frozen id,
   /// so the legacy menu checkmark moves exactly as it does from that menu.
+  ///
+  /// The caption is the first layout candidate and drops out when the
+  /// localized caption and the four chips would not fit in the fixed row.
   private var profileRow: some View {
+    profileRowLayout
+      .padding(.horizontal, MenuBarPopoverMetrics.rowInset)
+      .frame(height: MenuBarPopoverMetrics.rowHeight)
+      .accessibilityIdentifier("menubar.popover.profile")
+  }
+
+  /// On macOS 13 and later the caption is attempted first and the chip-only
+  /// row is the fallback. Older systems keep the caption row; every label is
+  /// still capped at one line.
+  @ViewBuilder
+  private var profileRowLayout: some View {
+    if #available(macOS 13.0, *) {
+      ViewThatFits(in: .horizontal) {
+        profileRowContent(showLabel: true)
+        profileRowContent(showLabel: false)
+      }
+    } else {
+      profileRowContent(showLabel: true)
+    }
+  }
+
+  private func profileRowContent(showLabel: Bool) -> some View {
     HStack(spacing: 4) {
-      Text("声场")
-        .font(.system(size: 11))
-        .foregroundColor(MenuBarPalette.textMuted)
+      if showLabel {
+        Text(strings.soundFieldLabel)
+          .font(.system(size: 11))
+          .foregroundColor(MenuBarPalette.textMuted)
+          .lineLimit(1)
+      }
       Spacer(minLength: 8)
       ForEach(MenuBarProfileOptions.all, id: \.id) { option in
         profileChip(option)
       }
     }
-    .padding(.horizontal, MenuBarPopoverMetrics.rowInset)
-    .frame(height: MenuBarPopoverMetrics.rowHeight)
-    .accessibilityIdentifier("menubar.popover.profile")
   }
 
   @ViewBuilder
@@ -1691,6 +1814,7 @@ struct MenuBarPopoverView: View {
         .foregroundColor(
           selected ? MenuBarPalette.accent : MenuBarPalette.textSecondary
         )
+        .lineLimit(1)
         .padding(.horizontal, 8)
         .frame(height: 24)
         .background(
@@ -1728,7 +1852,7 @@ struct MenuBarPopoverView: View {
   /// non-empty: an empty alert service leaves no placeholder strip behind.
   private var alertSection: some View {
     VStack(spacing: MenuBarPopoverMetrics.rowGap) {
-      Text("最近提醒")
+      Text(strings.recentAlerts)
         .font(.system(size: 11))
         .foregroundColor(MenuBarPalette.textMuted)
         .frame(height: MenuBarPopoverMetrics.alertCaptionHeight)

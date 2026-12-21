@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../protocol/models.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
@@ -21,6 +22,7 @@ class AppSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<RecorderController>();
+    final l = context.l10n;
     final device = controller.activeDevice ?? controller.lastKnownDevice;
     // Owner-scoped: never fall back to `lastKnownInfo` without a device id or
     // another device's battery would be shown under the current name.
@@ -43,7 +45,7 @@ class AppSidebar extends StatelessWidget {
                   _SidebarItem(
                     key: const ValueKey('nav-home'),
                     icon: Icons.home_rounded,
-                    label: '首页',
+                    label: l.navHome,
                     selected: index == 0,
                     onTap: () => onSelect(0),
                     count: controller.exportedPaths.length,
@@ -52,7 +54,7 @@ class AppSidebar extends StatelessWidget {
                   _SidebarItem(
                     key: const ValueKey('nav-device'),
                     icon: Icons.devices_rounded,
-                    label: '设备',
+                    label: l.navDevice,
                     selected: index == 1,
                     onTap: () => onSelect(1),
                     count: controller.files.length,
@@ -61,7 +63,7 @@ class AppSidebar extends StatelessWidget {
                   _SidebarItem(
                     key: const ValueKey('nav-settings'),
                     icon: Icons.settings_rounded,
-                    label: '设置',
+                    label: l.navSettings,
                     selected: index == 2,
                     onTap: () => onSelect(2),
                   ),
@@ -72,7 +74,7 @@ class AppSidebar extends StatelessWidget {
               connected: controller.connected,
               hasDevice: controller.displayDevice != null,
               name: controller.displayDevice == null
-                  ? '未连接设备'
+                  ? l.commonNoDeviceConnected
                   : controller.displayDeviceName,
               info: info,
             ),
@@ -91,6 +93,7 @@ class _SidebarHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final battery = info == null ? null : '${info!.displayBatteryPercent}%';
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -110,7 +113,17 @@ class _SidebarHeader extends StatelessWidget {
                 color: AppColors.accent,
               ),
               const SizedBox(width: AppSpacing.sm),
-              Text('录音豆', style: AppType.sectionTitle),
+              Flexible(
+                child: Tooltip(
+                  message: l.navBrand,
+                  child: Text(
+                    l.navBrand,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppType.sectionTitle,
+                  ),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: AppSpacing.md),
@@ -140,7 +153,7 @@ class _SidebarHeader extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  connected ? '已连接' : '未连接',
+                  connected ? l.menuStateConnected : l.menuStateDisconnected,
                   style: AppType.meta.copyWith(color: AppColors.textSecondary),
                 ),
                 if (connected && battery != null)
@@ -303,12 +316,17 @@ class _SidebarDeviceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final parts = <String>[];
-    if (info?.battery != null) parts.add('麦克风 ${info!.battery}%');
-    if (info?.boxBattery != null) parts.add('充电盒 ${info!.boxBattery}%');
+    if (info?.battery != null) {
+      parts.add(l.menuMicBatteryShort('${info!.battery}%'));
+    }
+    if (info?.boxBattery != null) {
+      parts.add(l.menuBoxBatteryShort('${info!.boxBattery}%'));
+    }
     final batteryLine = connected
-        ? (parts.isEmpty ? '读取中…' : parts.join(' · '))
-        : (hasDevice ? '上次连接' : '未连接');
+        ? (parts.isEmpty ? l.menuBatteryReading : parts.join(' · '))
+        : (hasDevice ? l.commonLastConnected : l.menuStateDisconnected);
 
     return Container(
       constraints: const BoxConstraints(minHeight: 56),

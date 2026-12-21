@@ -7,6 +7,29 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/app_l10n.dart';
+
+/// Why macOS could not offer or complete the requested login-item state.
+///
+/// The raw values are the ASCII reason codes sent by the native side; they are
+/// never translated and unknown codes are ignored.
+enum LoginItemReason {
+  requiresApproval,
+  macos12,
+  notInApplications,
+  invalidSignature,
+  operationFailed,
+  unavailable;
+
+  static LoginItemReason? parse(Object? raw) {
+    if (raw is! String) return null;
+    for (final value in values) {
+      if (value.name == raw) return value;
+    }
+    return null;
+  }
+}
+
 /// How macOS currently treats this app as a login item.
 ///
 /// This is always a *system* answer. The app deliberately does not persist a
@@ -34,13 +57,29 @@ enum LoginItemStatus {
 /// Snapshot of the platform login-item state plus an optional actionable hint.
 @immutable
 class LoginItemState {
-  const LoginItemState({required this.status, this.detail});
+  const LoginItemState({
+    required this.status,
+    this.detail,
+    this.reason,
+    this.errorText,
+    this.errorCode,
+  });
 
   final LoginItemStatus status;
 
   /// Human-readable explanation for [LoginItemStatus.error] /
   /// [LoginItemStatus.unsupported] / [LoginItemStatus.requiresApproval].
   final String? detail;
+
+  /// Machine-readable reason code from the native side, when present.
+  final LoginItemReason? reason;
+
+  /// The original system error text for [LoginItemReason.operationFailed].
+  final String? errorText;
+
+  /// ASCII `"<domain> <code>"` suffix for [LoginItemReason.operationFailed],
+  /// formatted with the active locale's brackets when displayed.
+  final String? errorCode;
 
   /// The switch is "on" for both enabled and requiresApproval: the app is
   /// registered, but the latter still needs the user's approval.
@@ -56,12 +95,40 @@ class LoginItemState {
       status == LoginItemStatus.notRegistered;
 
   String get label => switch (status) {
-    LoginItemStatus.enabled => '已开启',
-    LoginItemStatus.requiresApproval => '已注册，等待系统允许',
-    LoginItemStatus.notRegistered => '未开启',
-    LoginItemStatus.unsupported => '当前环境不支持自动设置',
-    LoginItemStatus.error => '登录项状态异常',
+    LoginItemStatus.enabled => AppL10n.current.loginItemLabelEnabled,
+    LoginItemStatus.requiresApproval =>
+      AppL10n.current.loginItemLabelRequiresApproval,
+    LoginItemStatus.notRegistered => AppL10n.current.loginItemLabelNotRegistered,
+    LoginItemStatus.unsupported => AppL10n.current.loginItemLabelUnsupported,
+    LoginItemStatus.error => AppL10n.current.loginItemLabelError,
   };
+
+  /// The detail text in the requested language. Native reason codes win over
+  /// the legacy `detail` string; without a reason code the detail is returned
+  /// unchanged.
+  String? localizedDetail(AppLocalizations l) {
+    return switch (reason) {
+      LoginItemReason.requiresApproval => l.loginItemRequiresApproval,
+      LoginItemReason.macos12 => l.loginItemMacos12,
+      LoginItemReason.notInApplications => l.loginItemNotInApplications,
+      LoginItemReason.invalidSignature => l.loginItemInvalidSignature,
+      LoginItemReason.operationFailed => _localizedOperationFailed(l),
+      LoginItemReason.unavailable => l.loginItemUnavailable,
+      null => detail,
+    };
+  }
+
+  String? _localizedOperationFailed(AppLocalizations l) {
+    final error = errorText?.trim();
+    if (error != null && error.isNotEmpty) {
+      final code = errorCode?.trim();
+      final formatted = code != null && code.isNotEmpty
+          ? l.loginItemPlatformErrorWithMessage(error, code)
+          : error;
+      return l.loginItemOperationFailed(formatted);
+    }
+    return detail;
+  }
 }
 
 /// Contract for the macOS login-item adapter. Tests inject a fake; the
@@ -83,7 +150,9 @@ abstract class LoginItemService {
 ///
 /// Native contract (implemented by the macOS Runner):
 /// - `status` → `{status: <enabled|requiresApproval|notRegistered|unsupported|
-///   error>, detail?: String}`
+///   error>, detail?: String, reason?: <requiresApproval|macos12|
+///   notInApplications|invalidSignature|operationFailed|unavailable>,
+///   errorText?: String, errorCode?: String}`
 /// - `setEnabled` with `{enabled: bool}` → same shape
 /// - `openSettings` → bool
 ///
@@ -106,9 +175,9 @@ class MethodChannelLoginItemService implements LoginItemService {
   @override
   Future<LoginItemState> readStatus() async {
     if (!Platform.isMacOS) {
-      return const LoginItemState(
+      return LoginItemState(
         status: LoginItemStatus.unsupported,
-        detail: '登录项仅在 macOS 可用。',
+        detail: AppL10n.current.loginItemOnlyOnMacos,
       );
     }
     try {
@@ -116,9 +185,9 @@ class MethodChannelLoginItemService implements LoginItemService {
         await _effectiveChannel.invokeMethod<Object?>(statusMethod),
       );
     } on MissingPluginException {
-      return const LoginItemState(
+      return LoginItemState(
         status: LoginItemStatus.unsupported,
-        detail: '当前构建未提供登录项控制；请在「系统设置 → 通用 → 登录项」中手动添加本 App。',
+        detail: AppL10n.current.loginItemChannelUnavailable,
       );
     } on PlatformException catch (error) {
       return LoginItemState(
@@ -131,9 +200,9 @@ class MethodChannelLoginItemService implements LoginItemService {
   @override
   Future<LoginItemState> setEnabled(bool enabled) async {
     if (!Platform.isMacOS) {
-      return const LoginItemState(
+      return LoginItemState(
         status: LoginItemStatus.unsupported,
-        detail: '登录项仅在 macOS 可用。',
+        detail: AppL10n.current.loginItemOnlyOnMacos,
       );
     }
     try {
@@ -143,9 +212,9 @@ class MethodChannelLoginItemService implements LoginItemService {
         }),
       );
     } on MissingPluginException {
-      return const LoginItemState(
+      return LoginItemState(
         status: LoginItemStatus.unsupported,
-        detail: '当前构建未提供登录项控制；请在「系统设置 → 通用 → 登录项」中手动添加本 App。',
+        detail: AppL10n.current.loginItemChannelUnavailable,
       );
     } on PlatformException catch (error) {
       return LoginItemState(
@@ -177,11 +246,23 @@ class MethodChannelLoginItemService implements LoginItemService {
   LoginItemState _decode(Object? result) {
     Object? rawValue;
     String? detail;
+    LoginItemReason? reason;
+    String? errorText;
+    String? errorCode;
     if (result is Map) {
       rawValue = result['status'];
       final message = result['detail'];
       detail = message is String && message.trim().isNotEmpty
           ? message.trim()
+          : null;
+      reason = LoginItemReason.parse(result['reason']);
+      final error = result['errorText'];
+      errorText = error is String && error.trim().isNotEmpty
+          ? error.trim()
+          : null;
+      final code = result['errorCode'];
+      errorCode = code is String && code.trim().isNotEmpty
+          ? code.trim()
           : null;
     } else {
       rawValue = result;
@@ -202,14 +283,29 @@ class MethodChannelLoginItemService implements LoginItemService {
     };
     return LoginItemState(
       status: status,
-      detail: detail ?? (rawValue == null ? '登录项状态不可用。' : null),
+      detail:
+          detail ??
+          (rawValue == null
+              ? AppL10n.current.loginItemStatusUnavailable
+              : null),
+      reason: reason,
+      errorText: errorText,
+      errorCode: errorCode,
     );
   }
 
   String _platformDetail(PlatformException error) {
+    final l = AppL10n.current;
     final message = error.message?.trim();
-    final suffix = error.code.trim().isEmpty ? '' : '（${error.code}）';
-    if (message != null && message.isNotEmpty) return '$message$suffix';
-    return '登录项操作失败$suffix';
+    final code = error.code;
+    final hasCode = code.trim().isNotEmpty;
+    if (message != null && message.isNotEmpty) {
+      return hasCode
+          ? l.loginItemPlatformErrorWithMessage(message, code)
+          : message;
+    }
+    return hasCode
+        ? l.loginItemPlatformError(code)
+        : l.loginItemPlatformErrorGeneric;
   }
 }

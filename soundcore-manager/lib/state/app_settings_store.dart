@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../l10n/app_l10n.dart';
 import '../platform/app_paths.dart';
 
 /// Lightweight JSON settings for recording preferences.
@@ -46,6 +47,8 @@ class AppSettingsStore {
     'monitorSleepWhenIdle',
     'autoJoinSoftAp',
     'listPaneWidth',
+    // UI language preference (`system` / `zh` / `en`).
+    'appLocale',
   };
 
   static Future<void> _pendingSave = Future.value();
@@ -377,6 +380,7 @@ abstract class _PreferenceSettings {
     this.monitorSleepWhenIdle = true,
     this.autoJoinSoftAp = false,
     this.listPaneWidth,
+    this.appLocale = AppLocale.system,
   });
 
   /// Start with only the menu-bar icon instead of opening the main window.
@@ -435,6 +439,9 @@ abstract class _PreferenceSettings {
   /// Width of the library pane in points; `null` means "use the default".
   /// Only a finite positive number is ever persisted.
   final double? listPaneWidth;
+
+  /// UI language preference: `system` (follow macOS), `zh` or `en`.
+  final AppLocale appLocale;
 }
 
 /// Sentinel for [AppSettings.copyWith]: distinguishes "keep the current pane
@@ -462,6 +469,7 @@ class AppSettings extends _PreferenceSettings {
     super.monitorSleepWhenIdle,
     super.autoJoinSoftAp,
     super.listPaneWidth,
+    super.appLocale,
   });
 
   /// Automatically arm the live microphone session after connecting or when
@@ -506,6 +514,7 @@ class AppSettings extends _PreferenceSettings {
     bool? monitorSleepWhenIdle,
     bool? autoJoinSoftAp,
     Object? listPaneWidth = _listPaneWidthUnset,
+    AppLocale? appLocale,
   }) {
     return AppSettings(
       autoRealtime: autoRealtime ?? this.autoRealtime,
@@ -536,6 +545,7 @@ class AppSettings extends _PreferenceSettings {
       listPaneWidth: identical(listPaneWidth, _listPaneWidthUnset)
           ? this.listPaneWidth
           : _positiveDouble(listPaneWidth),
+      appLocale: appLocale ?? this.appLocale,
     );
   }
 
@@ -574,6 +584,10 @@ class AppSettings extends _PreferenceSettings {
         listPaneWidth!.isFinite &&
         listPaneWidth! > 0)
       'listPaneWidth': listPaneWidth,
+    // `system` is the default and stays omitted, so an untouched file keeps
+    // its original three-key shape and the legacy-key detector never sees a
+    // new key on upgrade.
+    if (appLocale != AppLocale.system) 'appLocale': appLocale.persistedName,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> map) {
@@ -618,6 +632,7 @@ class AppSettings extends _PreferenceSettings {
       monitorSleepWhenIdle: map['monitorSleepWhenIdle'] != false,
       autoJoinSoftAp: map['autoJoinSoftAp'] == true,
       listPaneWidth: _positiveDouble(map['listPaneWidth']),
+      appLocale: AppLocale.parse(map['appLocale']),
     );
   }
 

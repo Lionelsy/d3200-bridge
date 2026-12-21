@@ -1,3 +1,4 @@
+import '../l10n/app_l10n.dart';
 import '../state/device_delete_status.dart';
 import '../state/recorder_controller.dart';
 
@@ -31,13 +32,19 @@ RecordingTakeState recordingTakeState(
 }
 
 /// Short label for a status row / pill.
-String recordingTakeLabel(RecordingTakeState state) => switch (state) {
-  RecordingTakeState.live => '录音中',
-  RecordingTakeState.paused => '已暂停',
-  RecordingTakeState.unknown => '录音状态待确认',
-  RecordingTakeState.finalizing => '正在保存',
-  RecordingTakeState.none => '',
-};
+String recordingTakeLabel(
+  RecordingTakeState state, {
+  AppLocalizations? l10n,
+}) {
+  final l = l10n ?? AppL10n.current;
+  return switch (state) {
+    RecordingTakeState.live => l.statusRecording,
+    RecordingTakeState.paused => l.commonPaused,
+    RecordingTakeState.unknown => l.menuStateTakeUnknown,
+    RecordingTakeState.finalizing => l.commonSaving,
+    RecordingTakeState.none => '',
+  };
+}
 
 /// Formats a recorded or elapsed duration as `mm:ss`, or `h:mm:ss` from one
 /// hour on.
@@ -57,26 +64,45 @@ String formatRecordedDuration(Duration duration) {
 }
 
 /// Detail-page header: falls back to the transcript title while idle.
-String recordingDetailHeaderLabel(RecordingTakeState state) =>
-    state == RecordingTakeState.none ? '文字稿' : recordingTakeLabel(state);
+String recordingDetailHeaderLabel(
+  RecordingTakeState state, {
+  AppLocalizations? l10n,
+}) {
+  final l = l10n ?? AppL10n.current;
+  return state == RecordingTakeState.none
+      ? l.recordingTranscriptTitle
+      : recordingTakeLabel(state, l10n: l);
+}
 
 /// Detail-page bottom controls: the finalizing copy keeps the noun.
-String recordingControlsLabel(RecordingTakeState state) => switch (state) {
-  RecordingTakeState.live => '录音中',
-  RecordingTakeState.paused => '已暂停',
-  RecordingTakeState.unknown => '录音状态待确认',
-  RecordingTakeState.finalizing => '正在保存录音',
-  RecordingTakeState.none => '',
-};
+String recordingControlsLabel(
+  RecordingTakeState state, {
+  AppLocalizations? l10n,
+}) {
+  final l = l10n ?? AppL10n.current;
+  return switch (state) {
+    RecordingTakeState.live => l.statusRecording,
+    RecordingTakeState.paused => l.commonPaused,
+    RecordingTakeState.unknown => l.menuStateTakeUnknown,
+    RecordingTakeState.finalizing => l.recordingSavingTake,
+    RecordingTakeState.none => '',
+  };
+}
 
 /// Activity bar entry label. The bar is still tappable while finalizing.
-String activeRecordingBarLabel(RecordingTakeState state) => switch (state) {
-  RecordingTakeState.live => '录音中 · 打开',
-  RecordingTakeState.paused => '录音已暂停 · 打开',
-  RecordingTakeState.unknown => '录音状态待确认 · 打开',
-  RecordingTakeState.finalizing => '正在保存 · 打开',
-  RecordingTakeState.none => '打开录音',
-};
+String activeRecordingBarLabel(
+  RecordingTakeState state, {
+  AppLocalizations? l10n,
+}) {
+  final l = l10n ?? AppL10n.current;
+  return switch (state) {
+    RecordingTakeState.live => l.recordingBarLiveOpen,
+    RecordingTakeState.paused => l.recordingBarPausedOpen,
+    RecordingTakeState.unknown => l.recordingBarUnknownOpen,
+    RecordingTakeState.finalizing => l.recordingBarSavingOpen,
+    RecordingTakeState.none => l.recordingBarOpen,
+  };
+}
 
 /// Whether the shell should show the activity bar for [view].
 ///
@@ -104,11 +130,15 @@ String? recordingRowStatus(
   required bool hasTranscript,
   bool unknown = false,
   bool encryptedRaw = false,
+  AppLocalizations? l10n,
 }) {
+  final l = l10n ?? AppL10n.current;
   final state = recordingTakeState(view, unknown: unknown);
-  if (state != RecordingTakeState.none) return recordingTakeLabel(state);
-  if (encryptedRaw) return '加密未解密，不可播放';
-  return hasTranscript ? '有文字稿' : null;
+  if (state != RecordingTakeState.none) {
+    return recordingTakeLabel(state, l10n: l);
+  }
+  if (encryptedRaw) return l.recordingRowNotDecrypted;
+  return hasTranscript ? l.recordingRowHasTranscript : null;
 }
 
 /// Detail-page line for the controller's device-delete decision.
@@ -119,30 +149,45 @@ String? recordingRowStatus(
 /// a missing status must not be rendered at all (see
 /// [RecorderController.deviceDeleteStatusForFileId] — null means “no decision”,
 /// never “confirmed”).
-String deviceDeleteStatusLabel(DeviceDeleteStatus status) {
-  final local = status.localCopyConfirmed ? '本地副本已确认 · ' : '';
+String deviceDeleteStatusLabel(
+  DeviceDeleteStatus status, {
+  AppLocalizations? l10n,
+}) {
+  final l = l10n ?? AppL10n.current;
   return switch (status.stage) {
     // A pending finalize-tail claim can still be short of the device manifest:
     // the realtime mirror has every received byte, but the tail has not been
     // pulled yet. Do not claim the full local copy is confirmed here.
     DeviceDeleteStage.pending => status.localCopyConfirmed
-        ? '本地实时副本已收全 · 设备文件待删除'
-        : '设备文件待删除',
-    DeviceDeleteStage.deleted => '$local设备文件已删除',
-    DeviceDeleteStage.unknown => '删除状态未知 · 设备录音可能仍在',
+        ? l.recordingDeviceDeletePendingConfirmed
+        : l.recordingDeviceDeletePending,
+    DeviceDeleteStage.deleted => status.localCopyConfirmed
+        ? l.recordingDeviceDeleteDeletedConfirmed
+        : l.recordingDeviceDeleteDeleted,
+    DeviceDeleteStage.unknown => l.recordingDeviceDeleteUnknown,
     DeviceDeleteStage.kept => switch (status.reason) {
-      DeviceDeleteReason.localIncomplete => '本地副本未确认 · 设备录音已保留',
-      DeviceDeleteReason.manifestMismatch => '本地副本已确认 · 设备文件与本地不一致，已保留',
-      DeviceDeleteReason.manifestStale => '设备文件在结束录音后发生变化 · 已保留',
-      DeviceDeleteReason.pausedTake => '本次录音包含暂停 · 设备录音已保留',
-      DeviceDeleteReason.interruptedTake => '录音过程中连接中断 · 设备录音已保留',
-      DeviceDeleteReason.deviceKeyTake => '不是由 App 结束的录音 · 设备录音已保留',
-      DeviceDeleteReason.autoDeleteDisabled => '未开启用完删除 · 设备录音已保留',
-      DeviceDeleteReason.ackRejected => '设备拒绝了删除请求 · 设备录音已保留',
-      DeviceDeleteReason.stillPresent => '设备上仍有该录音 · 可重试删除',
-      DeviceDeleteReason.supersededByNewTake => '已开始新录音 · 上一条设备录音已保留',
-      DeviceDeleteReason.fileIdReused => '设备文件编号已变化 · 设备录音已保留',
-      _ => '$local设备录音已保留',
+      DeviceDeleteReason.localIncomplete =>
+        l.recordingDeviceDeleteKeptLocalIncomplete,
+      DeviceDeleteReason.manifestMismatch =>
+        l.recordingDeviceDeleteKeptManifestMismatch,
+      DeviceDeleteReason.manifestStale =>
+        l.recordingDeviceDeleteKeptManifestStale,
+      DeviceDeleteReason.pausedTake => l.recordingDeviceDeleteKeptPausedTake,
+      DeviceDeleteReason.interruptedTake =>
+        l.recordingDeviceDeleteKeptInterruptedTake,
+      DeviceDeleteReason.deviceKeyTake =>
+        l.recordingDeviceDeleteKeptDeviceKeyTake,
+      DeviceDeleteReason.autoDeleteDisabled =>
+        l.recordingDeviceDeleteKeptAutoDeleteDisabled,
+      DeviceDeleteReason.ackRejected => l.recordingDeviceDeleteKeptAckRejected,
+      DeviceDeleteReason.stillPresent => l.recordingDeviceDeleteKeptStillPresent,
+      DeviceDeleteReason.supersededByNewTake =>
+        l.recordingDeviceDeleteKeptSupersededByNewTake,
+      DeviceDeleteReason.fileIdReused =>
+        l.recordingDeviceDeleteKeptFileIdReused,
+      _ => status.localCopyConfirmed
+          ? l.recordingDeviceDeleteKeptLocalConfirmed
+          : l.recordingDeviceDeleteKept,
     },
   };
 }
@@ -166,21 +211,23 @@ String emptyRecordingHint(
   RecordingViewData view, {
   bool unknown = false,
   bool hasDeviceDownload = true,
+  AppLocalizations? l10n,
 }) {
+  final l = l10n ?? AppL10n.current;
   final state = recordingTakeState(view, unknown: unknown);
   if (state == RecordingTakeState.live || state == RecordingTakeState.paused) {
-    return '本段录音还没有文字稿';
+    return l.recordingEmptyHintLive;
   }
   if (state == RecordingTakeState.finalizing) {
-    return '录音保存后即可播放';
+    return l.recordingEmptyHintFinalizing;
   }
   if (state == RecordingTakeState.unknown) {
-    return '录音状态确认后即可播放';
+    return l.recordingEmptyHintUnknown;
   }
   if (hasDeviceDownload && showsDeviceDownload(view, unknown: unknown)) {
-    return '下载录音后即可播放';
+    return l.recordingEmptyHintDownload;
   }
-  return '这段录音没有文字稿';
+  return l.recordingEmptyHintNone;
 }
 
 /// Wide/medium workbench third-pane selection.

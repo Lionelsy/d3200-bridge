@@ -147,7 +147,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
       // A pull can still reach here even though the strip's button is
       // disabled; explain instead of silently doing nothing.
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('正在导出或下载，完成后可刷新设备列表')),
+        SnackBar(content: Text(context.l10n.libraryRefreshBlockedExporting)),
       );
       return;
     }
@@ -171,26 +171,32 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
         .where((id) => !controller.hasLocalExportCopyFresh(id))
         .length;
     final localCount = count - missingLocalCount;
-    final hiddenSuffix = hiddenCount > 0
-        ? '\n其中 $hiddenCount 项不在当前搜索结果中，已一并选中。'
-        : '';
+    final l = context.l10n;
+    final body = hiddenCount > 0
+        ? l.libraryDeleteDeviceBatchBodyHidden(
+            count,
+            missingLocalCount,
+            localCount,
+            hiddenCount,
+          )
+        : l.libraryDeleteDeviceBatchBody(count, missingLocalCount, localCount);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         scrollable: true,
-        title: const Text('删除设备端录音？'),
-        content: Text(
-          '将删除设备上的 $count 个录音；其中 $missingLocalCount 个尚未保存到本地，删除后无法恢复。本地已保存的 $localCount 个不受影响。'
-          '$hiddenSuffix',
-        ),
+        title: Text(l.libraryDeleteDeviceBatchTitle),
+        content: Text(body),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
+            child: Text(l.commonCancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('删除', style: TextStyle(color: AppColors.coral)),
+            child: Text(
+              l.libraryDelete,
+              style: const TextStyle(color: AppColors.coral),
+            ),
           ),
         ],
       ),
@@ -224,18 +230,19 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
     final failedIds = List<int>.of(outcome.failed)..sort();
     final unconfirmed = failedIds.length;
     final messenger = ScaffoldMessenger.of(context);
+    final l = context.l10n;
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
         content: Text(
           unconfirmed == 0
-              ? '已删除 ${outcome.deleted} 个设备端录音'
-              : '已删除 ${outcome.deleted} 项，$unconfirmed 项未确认',
+              ? l.libraryDeletedDeviceCount(outcome.deleted)
+              : l.libraryDeletedDevicePartial(outcome.deleted, unconfirmed),
         ),
         action: unconfirmed == 0
             ? null
             : SnackBarAction(
-                label: '重试未确认项',
+                label: l.libraryRetryUnconfirmed,
                 onPressed: () {
                   if (!context.mounted) return;
                   _runBatchDelete(context, controller, fileIds: failedIds);
@@ -289,24 +296,28 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
         // describes what is selected.
         if (selectionChanged) return;
         final messenger = ScaffoldMessenger.of(context);
+        final l = context.l10n;
         messenger.hideCurrentSnackBar();
-        messenger.showSnackBar(const SnackBar(content: Text('所选录音均已有完整本地副本')));
+        messenger.showSnackBar(
+          SnackBar(content: Text(l.libraryAllSelectedHaveLocalCopy)),
+        );
         return;
       }
+      final l = context.l10n;
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           scrollable: true,
-          title: const Text('通过蓝牙逐个下载'),
-          content: Text('将逐个下载所选的 ${ids.length} 个录音；期间请保持设备连接。可随时停止，当前项会先完成。'),
+          title: Text(l.libraryBleDownloadDialogTitle),
+          content: Text(l.libraryBleDownloadDialogBody(ids.length)),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('取消'),
+              child: Text(l.commonCancel),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('开始下载'),
+              child: Text(l.libraryStartDownload),
             ),
           ],
         ),
@@ -327,6 +338,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
     }
 
     final messenger = ScaffoldMessenger.of(context);
+    final l = context.l10n;
     messenger.hideCurrentSnackBar();
     if (outcome.cancelled) {
       // The user stopped the batch: it is neither a failure nor a list of
@@ -335,29 +347,36 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
       // no "未完成" count is shown. Items that failed before the stop are
       // still named: the controller clears `errorMessage` for a cancelled
       // batch, so this SnackBar is the only place left to show them.
-      final stopped = <String>['已停止批量下载', '已下载 ${outcome.downloaded} 个'];
-      if (outcome.failed.isNotEmpty) {
-        stopped.add(
-          '${outcome.failed.length} 个失败（${outcome.failed.first.reason}）',
-        );
-      }
-      messenger.showSnackBar(SnackBar(content: Text(stopped.join('；'))));
+      final text = outcome.failed.isNotEmpty
+          ? l.libraryBatchStoppedWithFailure(
+              outcome.downloaded,
+              outcome.failed.length,
+              outcome.failed.first.reason,
+            )
+          : l.libraryBatchStoppedSummary(outcome.downloaded);
+      messenger.showSnackBar(SnackBar(content: Text(text)));
       return;
     }
-    final parts = <String>['已下载 ${outcome.downloaded} 个'];
-    if (outcome.skipped > 0) {
-      parts.add('${outcome.skipped} 个已有本地副本');
-    }
-    if (pending.isNotEmpty) {
-      parts.add('${pending.length} 个未完成');
-    }
+    final hasSkipped = outcome.skipped > 0;
+    final hasPending = pending.isNotEmpty;
+    final text = hasSkipped && hasPending
+        ? l.libraryBatchDownloadedSkippedPending(
+            outcome.downloaded,
+            outcome.skipped,
+            pending.length,
+          )
+        : hasSkipped
+        ? l.libraryBatchDownloadedSkipped(outcome.downloaded, outcome.skipped)
+        : hasPending
+        ? l.libraryBatchDownloadedPending(outcome.downloaded, pending.length)
+        : l.libraryBatchDownloadedCount(outcome.downloaded);
     messenger.showSnackBar(
       SnackBar(
-        content: Text(parts.join('；')),
+        content: Text(text),
         action: pending.isEmpty
             ? null
             : SnackBarAction(
-                label: '重试未完成',
+                label: l.libraryRetryUnfinished,
                 onPressed: () {
                   if (!context.mounted) return;
                   _downloadSelectedOverBle(
@@ -383,22 +402,25 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
     required bool unknownTake,
     required int selectedCount,
     required bool selectedLocked,
+    required AppLocalizations l,
   }) {
     // Covers the whole run, including the preparation before the first item
     // publishes its [BatchProgress].
-    if (c.bleBatchDownloadActive) return '正在批量下载';
-    if (unknownTake) return '录音状态待确认，请先结束录音';
-    if (selectedCount == 0) return '请先选择录音';
-    if (selectedLocked || c.fileProcessingBusy) return '录音保存后再下载';
-    if (!c.connected) return '请先连接设备';
+    if (c.bleBatchDownloadActive) return l.libraryBlockedBatchDownloading;
+    if (unknownTake) return l.libraryBlockedTakeUnknown;
+    if (selectedCount == 0) return l.libraryBlockedNoSelection;
+    if (selectedLocked || c.fileProcessingBusy) {
+      return l.libraryBlockedWaitForSave;
+    }
+    if (!c.connected) return l.libraryBlockedNotConnected;
     if (c.autoTransferActive ||
         c.activeBleDownloadFileId != null ||
         c.deletingDeviceFileIds.isNotEmpty ||
         c.isExporting ||
         c.isWifiExportSession) {
-      return '当前传输结束后再下载';
+      return l.libraryBlockedTransferBusy;
     }
-    if (!c.canDownloadOverBle || busy) return '当前传输结束后再下载';
+    if (!c.canDownloadOverBle || busy) return l.libraryBlockedTransferBusy;
     return null;
   }
 
@@ -416,25 +438,28 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
     // was built, and a conversion may have changed it. The exactness rule is
     // the same one the delete path uses.
     final hasLocal = controller.hasLocalExportCopyFresh(file.fileId);
+    final l = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         scrollable: true,
-        title: const Text('删除这个设备端录音？'),
+        title: Text(l.libraryDeleteDeviceSingleTitle),
         content: Text(
           hasLocal
-              ? '本地已保存副本，删除设备上的这个录音不会影响本地文件。此操作无法撤销。'
-              : '尚未保存到本地，删除后无法恢复。\n'
-                    '将永久删除设备上的这个录音，此操作无法撤销。',
+              ? l.libraryDeleteDeviceSingleHasLocalBody
+              : l.libraryDeleteDeviceSingleNoLocalBody,
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
+            child: Text(l.commonCancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('删除', style: TextStyle(color: AppColors.coral)),
+            child: Text(
+              l.libraryDelete,
+              style: const TextStyle(color: AppColors.coral),
+            ),
           ),
         ],
       ),
@@ -446,7 +471,9 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          outcome.deleted ? '已删除设备端录音' : '删除未确认，设备端录音仍保留，请稍后重试',
+          outcome.deleted
+              ? l.libraryDeletedDeviceSingle
+              : l.libraryDeleteDeviceUnconfirmed,
         ),
       ),
     );
@@ -463,6 +490,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
   @override
   Widget build(BuildContext context) {
     final c = context.watch<RecorderController>();
+    final l = context.l10n;
     final refreshSuppressed = _refreshSuppressed(c);
     // One exactness scan per build. The same list answers the download-all
     // button (count + lock reason), the selection save count and each row's
@@ -559,25 +587,26 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
       unknownTake: unknownTake,
       selectedCount: c.selectedFileIds.length,
       selectedLocked: selectedFilesLocked,
+      l: l,
     );
     // 「通过 Wi-Fi 下载全部」 has no menu row to explain a disabled state, so
     // it carries its own reason. Derived separately from
     // [_bleDownloadBlockedReason]: the button does not need a selection.
     final downloadAllBlockedReason = !c.connected
-        ? '请先连接设备'
+        ? l.libraryBlockedNotConnected
         : unknownTake
-        ? '录音状态待确认，请先结束录音'
+        ? l.libraryBlockedTakeUnknown
         : anyDownloadLocked
-        ? '录音保存后再下载'
+        ? l.libraryBlockedWaitForSave
         : batchExportBlocked
-        ? '当前传输结束后再下载'
+        ? l.libraryBlockedTransferBusy
         : null;
 
     final headerChildren = <Widget>[
         if (unknownTake) ...[
           InlineBanner(
             key: const ValueKey('device-unknown-take-banner'),
-            message: '录音状态待确认：请先结束录音，确认设备状态后再下载或删除设备端录音。',
+            message: l.libraryUnknownTakeBanner,
             color: AppColors.amber,
             icon: Icons.help_outline_rounded,
             maxLines: null,
@@ -599,14 +628,14 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                   ? OutlinedButton.icon(
                       onPressed: () => startWifiExport(context, c),
                       icon: const Icon(Icons.wifi_rounded),
-                      label: const Text('通过 Wi-Fi 下载全部'),
+                      label: Text(l.libraryDownloadAllOverWifi),
                     )
                   : Tooltip(
                       message: downloadAllBlockedReason,
                       child: OutlinedButton.icon(
                         onPressed: null,
                         icon: const Icon(Icons.wifi_rounded),
-                        label: const Text('通过 Wi-Fi 下载全部'),
+                        label: Text(l.libraryDownloadAllOverWifi),
                       ),
                     ),
             ),
@@ -620,7 +649,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
           boxKey: const ValueKey('device-recording-search-box'),
           sortKey: const ValueKey('device-recording-sort'),
           selectKey: const ValueKey('device-select-toggle'),
-          hint: '搜索录音',
+          hint: l.librarySearchDeviceHint,
           controller: widget.searchController,
           focusNode: widget.searchFocusNode,
           sort: widget.sort,
@@ -647,7 +676,9 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
             allSelected:
                 selectableIds.isNotEmpty &&
                 selectableIds.every(c.selectedFileIds.contains),
-            saveLabel: selectedDownloadableCount == 0 ? '所选已下载' : '下载所选',
+            saveLabel: selectedDownloadableCount == 0
+                ? l.librarySelectedAlreadyDownloaded
+                : l.libraryDownloadSelected,
             onSelectAll: widget.busy || selectableIds.isEmpty
                 ? null
                 : () => c.selectFiles(selectableIds),
@@ -688,7 +719,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
         if (c.selecting && widget.busy) ...[
           const SizedBox(height: AppSpacing.xs),
           Text(
-            '正在处理，可用搜索行的「完成」退出选择',
+            l.libraryDeviceSelectionBusyHint,
             key: const ValueKey('device-selection-busy-hint'),
             style: AppType.meta.copyWith(color: AppColors.textSecondary),
           ),
@@ -710,12 +741,12 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
           const SizedBox(height: AppSpacing.xs),
           _LibraryStaleStrip(
             stripKey: const ValueKey('device-list-stale'),
-            failureText: '刷新设备列表失败，列表可能不是最新',
-            retryingText: '正在重新读取设备列表…',
+            failureText: l.libraryDeviceListStale,
+            retryingText: l.libraryReloadingDeviceList,
             retryKey: const ValueKey('retry-device-list-stale'),
             retrying: _retryingDevice,
             retryEnabled: !refreshSuppressed,
-            blockedText: '正在导出或下载，完成后再刷新列表',
+            blockedText: l.libraryDeviceListRefreshBlocked,
             onRetry: _refreshDeviceList,
           ),
         ],
@@ -725,7 +756,12 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final textScaler = MediaQuery.textScalerOf(context);
-        final minHeaderViewport = math.max(40.0, textScaler.scale(13) + 28.0);
+        // Leave room for two wrapped lines of the hidden-selection hint
+        // (11 pt at height 1.25) plus the trailing spacing below the header.
+        final minHeaderViewport = math.max(
+          math.max(40.0, textScaler.scale(13) + 28.0),
+          (textScaler.scale(11) * 1.25 * 2 + AppSpacing.sm).ceil() + 1.0,
+        );
         final deviceRowReserve =
             AppLayout.deviceRowHeight +
             (textScaler.scale(13) - 13).clamp(0.0, double.infinity) * 2;
@@ -769,8 +805,8 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                 ? _ScrollableHint(
                     hint: _Hint(
                       icon: Icons.link_off_rounded,
-                      title: '未连接设备',
-                      body: '扫描附近的 soundcore Work（D3200）并连接，即可列出设备端录音。',
+                      title: l.commonNoDeviceConnected,
+                      body: l.libraryDeviceDisconnectedBody,
                       // Same contract as the device page: a scan is allowed
                       // while already scanning (the sheet restarts the ladder),
                       // but not while a connection is in flight.
@@ -780,7 +816,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                             ? null
                             : () => showScanDevicesSheet(context),
                         icon: const Icon(Icons.radar_rounded, size: 14),
-                        label: const Text('扫描设备'),
+                        label: Text(l.libraryScanDevices),
                         style: FilledButton.styleFrom(
                           minimumSize: const Size(0, AppLayout.controlMd),
                           padding: const EdgeInsets.symmetric(
@@ -793,20 +829,20 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                     ),
                   )
                 : c.files.isEmpty && c.deviceFilesLoading
-                ? const _LoadingHint(
+                ? _LoadingHint(
                     key: ValueKey('device-list-loading'),
-                    label: '正在获取录音列表…',
+                    label: l.statusListingFiles,
                   )
                 : c.files.isEmpty && c.deviceLibraryLoadFailed
                 ? _ScrollableHint(
                     hint: _Hint(
                       icon: Icons.error_outline_rounded,
-                      title: '无法获取录音列表',
-                      body: '请检查设备连接后重试，或下拉刷新。',
+                      title: l.libraryDeviceLoadFailedTitle,
+                      body: l.libraryDeviceLoadFailedBody,
                       action: TextButton(
                         key: const ValueKey('retry-device-list'),
                         onPressed: c.refreshDeviceFiles,
-                        child: const Text('重试'),
+                        child: Text(l.libraryRetry),
                       ),
                     ),
                   )
@@ -814,8 +850,8 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                 ? _ScrollableHint(
                     hint: _Hint(
                       icon: Icons.inbox_rounded,
-                      title: '设备上暂无录音',
-                      body: '下拉刷新录音列表。',
+                      title: l.libraryDeviceEmptyTitle,
+                      body: l.libraryDeviceEmptyBody,
                       productImage: 'assets/product/d3200_device_white.webp',
                       action: TextButton(
                         key: const ValueKey('refresh-device-list'),
@@ -830,7 +866,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                             color: AppColors.accent,
                           ),
                         ),
-                        child: const Text('刷新'),
+                        child: Text(l.libraryRefresh),
                       ),
                     ),
                   )
@@ -838,15 +874,15 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                 ? _ScrollableHint(
                     hint: _Hint(
                       icon: Icons.search_off_rounded,
-                      title: '没有匹配的录音',
-                      body: '换个关键词试试，或清除搜索。',
+                      title: l.libraryNoMatchesTitle,
+                      body: l.libraryNoMatchesBody,
                       action: TextButton(
                         key: const ValueKey('clear-device-search'),
                         onPressed: () {
                           widget.searchController.clear();
                           widget.onQueryChanged('');
                         },
-                        child: const Text('清除搜索'),
+                        child: Text(l.libraryClearSearch),
                       ),
                     ),
                   )

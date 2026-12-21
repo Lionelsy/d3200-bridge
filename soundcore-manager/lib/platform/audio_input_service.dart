@@ -8,6 +8,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/app_l10n.dart';
 import '../state/app_settings_store.dart';
 import 'system_notification.dart';
 
@@ -201,10 +202,10 @@ class MethodChannelAudioInputService implements AudioInputService {
   static const String autoRestorePausedEvent = 'autoRestorePaused';
 
   /// Copy for the breaker alert; the length and the settings pointer are
-  /// required parts of the notice.
-  static const String inputGuardPausedTitle = '默认输入守护已暂停';
-  static const String inputGuardPausedBody =
-      '检测到默认输入被反复切换，自动切回已暂停 60 秒。可在设置中关闭「自动切回默认输入」。';
+  /// required parts of the notice. Resolved in the active locale at read time.
+  static String get inputGuardPausedTitle =>
+      AppL10n.current.inputGuardPausedTitle;
+  static String get inputGuardPausedBody => AppL10n.current.inputGuardPausedBody;
 
   /// The guard reads are pushed natively; this poll is the outer safety net
   /// and the only status source for a build without the native listener.

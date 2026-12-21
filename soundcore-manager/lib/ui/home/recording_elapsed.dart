@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../platform/main_window_visibility.dart';
 import '../../state/recorder_controller.dart';
 import '../recording_presentation.dart';
@@ -113,14 +114,15 @@ class _RecordingBarLabelState extends State<RecordingBarLabel>
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final elapsed = widget.controller.activeTakeElapsed;
     final live = widget.state == RecordingTakeState.live && elapsed != null;
     final running = live && Visibility.of(context) && _windowVisible;
     _syncClock(running, live: live);
     final cached = _elapsed;
     final text = live && cached != null
-        ? '录音中 ${formatRecordedDuration(cached)} · 打开'
-        : activeRecordingBarLabel(widget.state);
+        ? l.homeRecordingElapsedOpen(formatRecordedDuration(cached))
+        : activeRecordingBarLabel(widget.state, l10n: l);
     return Text(
       text,
       key: const ValueKey('active-recording-bar-label'),

@@ -102,12 +102,14 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
     final saved = c.wifiExportSavedPaths;
     if (c.wifiExportVerified && saved.isNotEmpty) {
       Navigator.of(context).pop();
-      final bleNote = c.connected ? '' : ' 蓝牙已断开，正在自动重连…';
+      final savedText = c.connected
+          ? context.l10n.wifiSheetSavedCount(saved.length)
+          : context.l10n.wifiSheetSavedCountBle(saved.length);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
-            content: Text('已保存 ${saved.length} 个文件$bleNote'),
+            content: Text(savedText),
             duration: const Duration(seconds: 5),
           ),
         );
@@ -164,40 +166,45 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
       await openAppSettings();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('请返回「设置」首页，点击「无线局域网」加入热点'),
-          duration: Duration(seconds: 4),
+        SnackBar(
+          content: Text(context.l10n.wifiSheetIosOpenSettingsHint),
+          duration: const Duration(seconds: 4),
         ),
       );
     }
   }
 
   Future<void> _copyJoinHint(String ssid, String password) async {
+    final l = context.l10n;
     await Clipboard.setData(
-      ClipboardData(
-        text:
-            '网络名称：$ssid\n密码：$password\n'
-            '（若列表里找不到，用「其他…」手动加入，可能为隐藏网络）',
-      ),
+      ClipboardData(text: l.wifiSheetJoinHintClipboard(ssid, password)),
     );
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('已复制 SSID 与密码')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(l.wifiSheetCopiedCredentials)),
+    );
   }
 
   /// Copies one credential row and confirms which value landed on the
   /// clipboard. The row action used to write silently, leaving the user to
   /// wonder whether the tap registered.
-  Future<void> _copyField(String label, String value) async {
+  Future<void> _copyField(WifiCredentialKind kind, String value) async {
     await Clipboard.setData(ClipboardData(text: value));
     if (!mounted) return;
+    final l = context.l10n;
+    final text = switch (kind) {
+      WifiCredentialKind.ssid => l.wifiSheetCopiedSsid,
+      WifiCredentialKind.password => l.wifiSheetCopiedPassword,
+      WifiCredentialKind.endpoint => l.wifiSheetCopiedEndpoint,
+    };
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('已复制 $label')));
+      ..showSnackBar(SnackBar(content: Text(text)));
   }
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final c = context.watch<RecorderController>();
     final p = c.exportProgress;
     final ssid = p.ssid ?? '—';
@@ -233,27 +240,35 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
             // No drag handle: the sheet cannot be dragged or tapped away, so a
             // 40×4 grabber would advertise an interaction that does not exist.
             Text(
-              transferring ? '正在导出…' : 'Wi‑Fi 导出',
+              transferring
+                  ? l.wifiSheetTitleTransferring
+                  : l.wifiSheetTitle,
               style: Theme.of(context).textTheme.headlineMedium,
             ),
             const SizedBox(height: 12),
             // Step checklist
-            _ExportStep(index: 1, title: '设备已应答热点（IP 已就绪）', done: true),
+            _ExportStep(
+              index: 1,
+              title: l.wifiSheetStep1Title,
+              done: true,
+            ),
             _ExportStep(
               index: 2,
               title: _probing
-                  ? '正在检测热点…'
+                  ? l.wifiSheetStep2Probing
                   : _reachable
-                  ? '已连接到设备 Wi‑Fi'
-                  : '手动加入热点（可能隐藏）',
+                  ? l.wifiSheetStep2Connected
+                  : l.wifiSheetStep2Manual,
               done: _reachable || transferring,
               active: _probing && !transferring,
             ),
             _ExportStep(
               index: 3,
               title: transferring
-                  ? (p.message.isNotEmpty ? p.message : '传输文件中…')
-                  : '传输并保存到本机',
+                  ? (p.message.isNotEmpty
+                        ? p.message
+                        : l.wifiSheetStep3TransferringFallback)
+                  : l.wifiSheetStep3Title,
               // Green only when the controller verified real saved files. A
               // raw `done` (all rejected / partial) must not look finished.
               done: verified && saved.isNotEmpty,
@@ -293,10 +308,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'SSID「$ssid」是发给录音豆的热点名（与飞书相同：WiFi-时间戳）。\n'
-                      '列表里经常看不到它——多为隐藏网络，请用系统「其他…」手动输入加入，'
-                      '不要只在「其他网络」列表里找。\n'
-                      '录音豆请保持开机并打开充电盒；热点为 2.4GHz，约需几秒才就绪。',
+                      l.wifiSheetHotspotInfoCard(ssid),
                       style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 12,
@@ -313,22 +325,26 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
               child: Column(
                 children: [
                   _CredRow(
-                    label: 'SSID',
+                    kind: WifiCredentialKind.ssid,
                     value: ssid,
-                    onCopy: () => _copyField('SSID', ssid),
+                    onCopy: () => _copyField(WifiCredentialKind.ssid, ssid),
                   ),
                   const Divider(height: 18, color: AppColors.border),
                   _CredRow(
-                    label: '密码',
+                    kind: WifiCredentialKind.password,
                     value: password,
-                    onCopy: () => _copyField('密码', password),
+                    onCopy: () =>
+                        _copyField(WifiCredentialKind.password, password),
                   ),
                   if (ep != null) ...[
                     const Divider(height: 18, color: AppColors.border),
                     _CredRow(
-                      label: '端点',
+                      kind: WifiCredentialKind.endpoint,
                       value: ep.displayEndpoint,
-                      onCopy: () => _copyField('端点', ep.displayEndpoint),
+                      onCopy: () => _copyField(
+                        WifiCredentialKind.endpoint,
+                        ep.displayEndpoint,
+                      ),
                     ),
                   ],
                 ],
@@ -341,15 +357,17 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                     constraints.maxWidth < 340 ||
                     MediaQuery.textScalerOf(context).scale(12) > 18;
                 final settingsButton = AccentButton(
-                  label: '打开 Wi‑Fi 设置',
+                  label: l.wifiSheetOpenWifiSettings,
                   icon: Icons.settings_rounded,
                   filled: false,
+                  wrapLabel: true,
                   onPressed: transferring ? null : _openWifiSettings,
                 );
                 final copyButton = AccentButton(
-                  label: '复制凭证',
+                  label: l.wifiSheetCopyCredentials,
                   icon: Icons.copy_all_rounded,
                   filled: false,
+                  wrapLabel: true,
                   onPressed: transferring
                       ? null
                       : () => _copyJoinHint(ssid, password),
@@ -371,10 +389,12 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
               },
             ),
             const SizedBox(height: 8),
-            const Text(
-              '检测到设备热点网络后会自动开始导出；若未检测到，可手动加入热点后点下方按钮继续。'
-              '检测仅检查本机网络，不会提前占用设备的 WebSocket 端口。',
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 11),
+            Text(
+              l.wifiSheetAutoDetectNote,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 11,
+              ),
             ),
             // Only shown before the first (automatic) attempt — once that's
             // resolved (success navigates away; failure shows p.error below
@@ -382,17 +402,22 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
             // button implying a start that already stalled.
             if (_reachable && !transferring && !_autoStarted) ...[
               const SizedBox(height: 8),
-              const Row(
+              Row(
                 children: [
-                  Icon(
+                  const Icon(
                     Icons.check_circle_rounded,
                     color: AppColors.mint,
                     size: 16,
                   ),
-                  SizedBox(width: 6),
-                  Text(
-                    '已检测到设备网络，正在开始导出…',
-                    style: TextStyle(color: AppColors.mint, fontSize: 12),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      l.wifiSheetAutoStartNotice,
+                      style: const TextStyle(
+                        color: AppColors.mint,
+                        fontSize: 12,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -412,8 +437,16 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
               if (p.totalFiles > 0) ...[
                 const SizedBox(height: 6),
                 Text(
-                  '文件 ${p.currentFileIndex.clamp(0, p.totalFiles) + (p.phase == ExportPhase.transferring && p.currentFileIndex < p.totalFiles ? 1 : 0)} / ${p.totalFiles}'
-                  '${p.bytesExpected > 0 ? ' · ${(p.bytesReceived / 1024).toStringAsFixed(1)} / ${(p.bytesExpected / 1024).toStringAsFixed(1)} KB' : ''}',
+                  _exportFileProgressText(
+                    l,
+                    p,
+                    current:
+                        p.currentFileIndex.clamp(0, p.totalFiles) +
+                        (p.phase == ExportPhase.transferring &&
+                                p.currentFileIndex < p.totalFiles
+                            ? 1
+                            : 0),
+                  ),
                   style: const TextStyle(
                     color: AppColors.textMuted,
                     fontSize: 11,
@@ -430,16 +463,18 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
               ),
             ] else if (failure) ...[
               const SizedBox(height: 12),
-              const InlineBanner(
-                key: ValueKey('wifi-export-error'),
-                message: '导出未完成，没有可用的本地文件。',
+              InlineBanner(
+                key: const ValueKey('wifi-export-error'),
+                message: l.wifiSheetExportFailedNoFiles,
                 maxLines: 4,
               ),
             ],
             if (rejected.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
-                '未通过完整性校验：${rejected.join('、')}',
+                l.wifiSheetIntegrityFailed(
+                  rejected.join(l.wifiSheetRejectedListSeparator),
+                ),
                 key: const ValueKey('wifi-export-rejected'),
                 style: const TextStyle(
                   color: AppColors.coral,
@@ -452,9 +487,10 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
             if (failure)
               AccentButton(
                 key: const ValueKey('wifi-export-close'),
-                label: '关闭',
+                label: l.commonClose,
                 icon: Icons.close_rounded,
                 color: AppColors.textMuted,
+                wrapLabel: true,
                 onPressed: () {
                   // Nothing verified was saved: drop the failed session state
                   // before leaving so the Files banner does not keep showing a
@@ -467,19 +503,21 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
               AccentButton(
                 key: const ValueKey('wifi-export-primary'),
                 label: transferring
-                    ? '导出中…'
+                    ? l.wifiSheetExportingButton
                     : _reachable
-                    ? '开始导出'
-                    : '我已加入 Wi‑Fi — 继续',
+                    ? l.wifiSheetStartExport
+                    : l.wifiSheetJoinedWifiContinue,
                 icon: Icons.download_done_rounded,
                 color: AppColors.mint,
+                wrapLabel: true,
                 onPressed: transferring ? null : _continueExport,
               ),
               const SizedBox(height: 10),
               AccentButton(
-                label: '取消导出',
+                label: l.wifiSheetCancelExport,
                 filled: false,
                 color: AppColors.textMuted,
+                wrapLabel: true,
                 onPressed: () async {
                   await c.cancelWifiExport();
                   if (context.mounted) Navigator.of(context).pop();
@@ -586,32 +624,44 @@ class _ExportStep extends StatelessWidget {
   }
 }
 
+/// Which credential a [_CredRow] displays; drives the row label, copy tooltip
+/// and copied-confirmation copy without inspecting localized text.
+enum WifiCredentialKind { ssid, password, endpoint }
+
 class _CredRow extends StatelessWidget {
   const _CredRow({
-    required this.label,
+    required this.kind,
     required this.value,
     required this.onCopy,
   });
 
-  final String label;
+  final WifiCredentialKind kind;
   final String value;
   final VoidCallback onCopy;
 
-  static String _copyTooltip(String label) => switch (label) {
-    'SSID' => '复制 SSID',
-    '密码' => '复制密码',
-    '端点' => '复制端点',
-    _ => '复制$label',
-  };
+  static String _label(WifiCredentialKind kind, AppLocalizations l) =>
+      switch (kind) {
+        WifiCredentialKind.ssid => 'SSID',
+        WifiCredentialKind.password => l.wifiSheetPasswordLabel,
+        WifiCredentialKind.endpoint => l.wifiSheetEndpointLabel,
+      };
+
+  static String _copyTooltip(WifiCredentialKind kind, AppLocalizations l) =>
+      switch (kind) {
+        WifiCredentialKind.ssid => l.wifiSheetCopySsidTooltip,
+        WifiCredentialKind.password => l.wifiSheetCopyPasswordTooltip,
+        WifiCredentialKind.endpoint => l.wifiSheetCopyEndpointTooltip,
+      };
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     return Row(
       children: [
         SizedBox(
           width: 72,
           child: Text(
-            label,
+            _label(kind, l),
             style: const TextStyle(
               color: AppColors.textSecondary,
               fontSize: 12,
@@ -630,7 +680,7 @@ class _CredRow extends StatelessWidget {
           ),
         ),
         IconButton(
-          tooltip: _copyTooltip(label),
+          tooltip: _copyTooltip(kind, l),
           onPressed: onCopy,
           icon: const Icon(Icons.copy_rounded, size: 18),
           color: AppColors.accent,

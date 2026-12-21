@@ -1,10 +1,11 @@
 # macOS CI: no signing identity, no stored credentials, no GUI-only tests.
 #
 # What this runs (see docs/contributing/verification.md):
-#   * the `macos` job: flutter analyze / flutter test / flutter build macos
-#     --debug in soundcore-manager (debug only; ad-hoc signing is enough to
-#     compile), a universal bridge compile (arm64 + x86_64), the helper
-#     marker strings and the bridge offline self-test
+#   * the `macos` job: flutter gen-l10n freshness / flutter analyze /
+#     flutter test / flutter build macos --debug in soundcore-manager (debug
+#     only; ad-hoc signing is enough to compile), a universal bridge compile
+#     (arm64 + x86_64), the helper marker strings and the bridge offline
+#     self-test
 #   * the `offline-checks` job (no Flutter, no GUI, no driver or installer
 #     build): license/identity gates, dependency-license consistency, the
 #     packaging script and CI helper self-tests, the bridge offline test
@@ -70,6 +71,28 @@ jobs:
       - name: flutter pub get
         working-directory: soundcore-manager
         run: flutter pub get --enforce-lockfile
+
+      - name: flutter gen-l10n freshness
+        run: |
+          set -euo pipefail
+          generated="soundcore-manager/lib/l10n/generated"
+          hash_generated() {
+            find "$generated" -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256
+          }
+          before="$(hash_generated)"
+          (cd soundcore-manager && flutter gen-l10n)
+          after="$(hash_generated)"
+          if [ "$before" != "$after" ]; then
+            echo "generated localization files are out of sync with lib/l10n/*.arb" >&2
+            echo "run 'cd soundcore-manager && flutter gen-l10n' and commit the result" >&2
+            diff -u <(printf '%s\n' "$before") <(printf '%s\n' "$after") >&2 || true
+            exit 1
+          fi
+          if [ -n "$(git status --porcelain --untracked-files=all -- "$generated")" ]; then
+            echo "generated localization files must be tracked and free of uncommitted changes" >&2
+            git status --porcelain --untracked-files=all -- "$generated" >&2 || true
+            exit 1
+          fi
 
       - name: flutter analyze
         working-directory: soundcore-manager

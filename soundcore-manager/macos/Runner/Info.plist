@@ -12,6 +12,11 @@
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>zh-Hans</string>
+	</array>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
@@ -35,7 +40,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>D3200 Bridge connects directly to your recorder's Wi-Fi hotspot to export recordings.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>用于检测虚拟麦克风是否真的在输出声音（readback watchdog）。</string>
+	<string>D3200 Bridge uses the microphone to verify that the virtual microphone is actually producing sound (readback watchdog).</string>
 	<key>CFBundleDisplayName</key>
 	<string>D3200 Bridge</string>
 	<key>LSUIElement</key>

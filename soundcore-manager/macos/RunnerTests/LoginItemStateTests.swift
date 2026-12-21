@@ -678,4 +678,309 @@ final class LoginItemStateTests: XCTestCase {
       return XCTFail("unknown methods must reply with FlutterMethodNotImplemented")
     }
   }
+
+  // MARK: - Reason codes and system error text
+
+  func testReasonRawValuesMatchTheDartContract() {
+    XCTAssertEqual(
+      LoginItemReason.requiresApproval.rawValue,
+      "requiresApproval"
+    )
+    XCTAssertEqual(LoginItemReason.macos12.rawValue, "macos12")
+    XCTAssertEqual(
+      LoginItemReason.notInApplications.rawValue,
+      "notInApplications"
+    )
+    XCTAssertEqual(
+      LoginItemReason.invalidSignature.rawValue,
+      "invalidSignature"
+    )
+    XCTAssertEqual(LoginItemReason.operationFailed.rawValue, "operationFailed")
+    XCTAssertEqual(LoginItemReason.unavailable.rawValue, "unavailable")
+  }
+
+  func testStateMapperAttachesReasonOnlyForRequiresApproval() {
+    let approval = LoginItemStateMapper.state(forRawValue: 2)
+    XCTAssertEqual(approval.status, .requiresApproval)
+    XCTAssertEqual(approval.reason, .requiresApproval)
+    XCTAssertNil(approval.errorText)
+    let approvalPayload = approval.dictionary
+    XCTAssertEqual(approvalPayload["reason"] as? String, "requiresApproval")
+    XCTAssertNil(approvalPayload["errorText"])
+    XCTAssertEqual(approvalPayload.count, 3)
+
+    for raw in [0, 1, 3, 4, -1, Int.max] {
+      let state = LoginItemStateMapper.state(forRawValue: raw)
+      XCTAssertNil(state.reason, "raw \(raw) must not carry a reason")
+      XCTAssertNil(state.errorText, "raw \(raw) must not carry an error text")
+      XCTAssertNil(state.dictionary["reason"], "raw \(raw) payload")
+      XCTAssertNil(state.dictionary["errorText"], "raw \(raw) payload")
+    }
+  }
+
+  func testErrorMapperAttachesReasonCodes() {
+    let invalid = LoginItemErrorMapper.state(
+      for: error(LoginItemErrorMapper.invalidSignature)
+    )
+    XCTAssertEqual(invalid.status, .error)
+    XCTAssertEqual(invalid.reason, .invalidSignature)
+    XCTAssertNil(invalid.errorText)
+    XCTAssertEqual(invalid.dictionary["reason"] as? String, "invalidSignature")
+    XCTAssertNil(invalid.dictionary["errorText"])
+    XCTAssertEqual(invalid.dictionary.count, 3)
+
+    let denied = LoginItemErrorMapper.state(
+      for: error(LoginItemErrorMapper.launchDeniedByUser)
+    )
+    XCTAssertEqual(denied.status, .requiresApproval)
+    XCTAssertEqual(denied.reason, .requiresApproval)
+    XCTAssertNil(denied.errorText)
+    XCTAssertEqual(denied.dictionary["reason"] as? String, "requiresApproval")
+    XCTAssertNil(denied.dictionary["errorText"])
+    XCTAssertEqual(denied.dictionary.count, 3)
+
+    // A foreign domain's code 3 is not a signature failure; it is the generic
+    // operation failure and keeps the system error text.
+    let foreignSignature = LoginItemErrorMapper.state(
+      for: NSError(
+        domain: "CustomDomain",
+        code: LoginItemErrorMapper.invalidSignature,
+        userInfo: [NSLocalizedDescriptionKey: "foreign signature error"]
+      )
+    )
+    XCTAssertEqual(foreignSignature.status, .error)
+    XCTAssertEqual(foreignSignature.reason, .operationFailed)
+    XCTAssertTrue(
+      foreignSignature.errorText?.contains("foreign signature error") == true
+    )
+    XCTAssertEqual(foreignSignature.errorCode, "CustomDomain 3")
+  }
+
+  func testOperationFailedCarriesTheSystemErrorText() {
+    let state = LoginItemErrorMapper.state(
+      for: NSError(
+        domain: "CustomDomain",
+        code: 77,
+        userInfo: [NSLocalizedDescriptionKey: "boom"]
+      )
+    )
+    XCTAssertEqual(state.status, .error)
+    XCTAssertEqual(state.reason, .operationFailed)
+    let expectedErrorText = "boom"
+    let expectedErrorCode = "CustomDomain 77"
+    XCTAssertEqual(state.errorText, expectedErrorText)
+    XCTAssertEqual(state.errorCode, expectedErrorCode)
+    XCTAssertEqual(state.detail, "登录项操作失败：boom（CustomDomain 77）")
+
+    let payload = state.dictionary
+    XCTAssertEqual(payload["reason"] as? String, "operationFailed")
+    XCTAssertEqual(payload["errorText"] as? String, expectedErrorText)
+    XCTAssertEqual(payload["errorCode"] as? String, expectedErrorCode)
+    XCTAssertEqual(payload["detail"] as? String, state.detail)
+    XCTAssertEqual(payload.count, 5)
+
+    let serviceState = LoginItemErrorMapper.state(
+      for: NSError(
+        domain: LoginItemErrorMapper.serviceManagementDomain,
+        code: 42
+      )
+    )
+    XCTAssertEqual(serviceState.status, .error)
+    XCTAssertEqual(serviceState.reason, .operationFailed)
+    let serviceErrorText = serviceState.errorText ?? ""
+    let serviceErrorCode = serviceState.errorCode ?? ""
+    XCTAssertFalse(serviceErrorText.isEmpty)
+    XCTAssertEqual(serviceErrorCode, "SMAppServiceErrorDomain 42")
+    XCTAssertEqual(
+      serviceState.detail,
+      "登录项操作失败：\(serviceErrorText)（\(serviceErrorCode)）"
+    )
+    XCTAssertEqual(
+      serviceState.dictionary["errorText"] as? String,
+      serviceErrorText
+    )
+    XCTAssertEqual(
+      serviceState.dictionary["errorCode"] as? String,
+      serviceErrorCode
+    )
+  }
+
+  func testUnsupportedStatesDeriveReasonFromDetail() {
+    let cases: [(String, LoginItemReason)] = [
+      (LoginItemMessage.macos12, .macos12),
+      (LoginItemMessage.notInApplications, .notInApplications),
+      ("macOS 12 不支持", .unavailable),
+      (LoginItemMessage.invalidSignature, .unavailable),
+    ]
+    for (detail, expected) in cases {
+      let state = LoginItemErrorMapper.unsupportedState(detail: detail)
+      XCTAssertEqual(state.status, .unsupported)
+      XCTAssertEqual(state.detail, detail)
+      XCTAssertEqual(state.reason, expected, detail)
+      XCTAssertNil(state.errorText, detail)
+      XCTAssertEqual(
+        state.dictionary["reason"] as? String,
+        expected.rawValue,
+        detail
+      )
+      XCTAssertNil(state.dictionary["errorText"], detail)
+      XCTAssertEqual(
+        LoginItemErrorMapper.unsupportedReason(for: detail),
+        expected,
+        detail
+      )
+    }
+
+    let macos12Error = LoginItemErrorMapper.state(
+      for: LoginItemOperationError.unsupported(LoginItemMessage.macos12)
+    )
+    XCTAssertEqual(macos12Error.status, .unsupported)
+    XCTAssertEqual(macos12Error.reason, .macos12)
+    XCTAssertEqual(macos12Error.detail, LoginItemMessage.macos12)
+
+    let notInAppsError = LoginItemErrorMapper.state(
+      for: LoginItemOperationError.unsupported(
+        LoginItemMessage.notInApplications
+      )
+    )
+    XCTAssertEqual(notInAppsError.reason, .notInApplications)
+    XCTAssertEqual(notInAppsError.detail, LoginItemMessage.notInApplications)
+
+    let otherError = LoginItemErrorMapper.state(
+      for: LoginItemOperationError.unsupported("不在应用程序文件夹")
+    )
+    XCTAssertEqual(otherError.reason, .unavailable)
+    XCTAssertEqual(otherError.detail, "不在应用程序文件夹")
+  }
+
+  func testDictionaryOmitsAbsentReasonAndEmptyErrorText() {
+    let bare = LoginItemState(status: .enabled, detail: nil)
+    XCTAssertEqual(bare.dictionary.count, 1)
+    XCTAssertNil(bare.dictionary["reason"])
+    XCTAssertNil(bare.dictionary["errorText"])
+    XCTAssertNil(bare.dictionary["errorCode"])
+    XCTAssertNil(bare.reason)
+    XCTAssertNil(bare.errorText)
+    XCTAssertNil(bare.errorCode)
+
+    let empty = LoginItemState(
+      status: .error,
+      detail: "",
+      reason: nil,
+      errorText: ""
+    )
+    XCTAssertEqual(empty.dictionary.count, 1)
+    XCTAssertEqual(empty.dictionary["status"] as? String, "error")
+
+    let reasonOnly = LoginItemState(
+      status: .error,
+      detail: "detail",
+      reason: .operationFailed,
+      errorText: ""
+    )
+    XCTAssertEqual(reasonOnly.dictionary.count, 3)
+    XCTAssertEqual(reasonOnly.dictionary["reason"] as? String, "operationFailed")
+    XCTAssertNil(reasonOnly.dictionary["errorText"])
+    XCTAssertNil(reasonOnly.dictionary["errorCode"])
+  }
+
+  func testChannelCarriesReasonAndErrorTextWithoutChangingDetail() {
+    let service = FakeLoginItemService()
+    service.state = LoginItemState(
+      status: .requiresApproval,
+      detail: LoginItemMessage.requiresApproval,
+      reason: .requiresApproval
+    )
+    let approvalPayload = statePayload(
+      LoginItemHarness(service).invoke(LoginItemChannel.statusMethod)
+    )
+    XCTAssertEqual(approvalPayload?["status"] as? String, "requiresApproval")
+    XCTAssertEqual(
+      approvalPayload?["detail"] as? String,
+      LoginItemMessage.requiresApproval
+    )
+    XCTAssertEqual(approvalPayload?["reason"] as? String, "requiresApproval")
+    XCTAssertNil(approvalPayload?["errorText"])
+
+    service.state = LoginItemErrorMapper.state(
+      for: NSError(
+        domain: "CustomDomain",
+        code: 77,
+        userInfo: [NSLocalizedDescriptionKey: "boom"]
+      )
+    )
+    let failurePayload = statePayload(
+      LoginItemHarness(service).invoke(LoginItemChannel.statusMethod)
+    )
+    XCTAssertEqual(failurePayload?["status"] as? String, "error")
+    XCTAssertEqual(failurePayload?["reason"] as? String, "operationFailed")
+    XCTAssertEqual(failurePayload?["errorText"] as? String, "boom")
+    XCTAssertEqual(failurePayload?["errorCode"] as? String, "CustomDomain 77")
+    XCTAssertEqual(
+      failurePayload?["detail"] as? String,
+      "登录项操作失败：boom（CustomDomain 77）"
+    )
+
+    let invalidService = FakeLoginItemService()
+    invalidService.registerError = error(LoginItemErrorMapper.invalidSignature)
+    let invalidPayload = statePayload(
+      LoginItemHarness(invalidService).invoke(
+        LoginItemChannel.setEnabledMethod,
+        ["enabled": true]
+      )
+    )
+    XCTAssertEqual(invalidPayload?["status"] as? String, "error")
+    XCTAssertEqual(invalidPayload?["reason"] as? String, "invalidSignature")
+    XCTAssertEqual(
+      invalidPayload?["detail"] as? String,
+      LoginItemMessage.invalidSignature
+    )
+    XCTAssertNil(invalidPayload?["errorText"])
+
+    let deniedService = FakeLoginItemService()
+    deniedService.registerError = error(LoginItemErrorMapper.launchDeniedByUser)
+    let deniedPayload = statePayload(
+      LoginItemHarness(deniedService).invoke(
+        LoginItemChannel.setEnabledMethod,
+        ["enabled": true]
+      )
+    )
+    XCTAssertEqual(deniedPayload?["status"] as? String, "requiresApproval")
+    XCTAssertEqual(deniedPayload?["reason"] as? String, "requiresApproval")
+    XCTAssertEqual(
+      deniedPayload?["detail"] as? String,
+      LoginItemMessage.requiresApproval
+    )
+  }
+
+  func testChannelUnsupportedReasonFollowsTheAvailabilityDetail() {
+    let cases: [(String, String)] = [
+      (LoginItemMessage.macos12, "macos12"),
+      (LoginItemMessage.notInApplications, "notInApplications"),
+      ("macOS 12 不支持", "unavailable"),
+    ]
+    for (detail, expectedReason) in cases {
+      let service = FakeLoginItemService()
+      service.availability = .unsupported(detail)
+      let harness = LoginItemHarness(service)
+      for enabled in [true, false] {
+        let payload = statePayload(
+          harness.invoke(
+            LoginItemChannel.setEnabledMethod,
+            ["enabled": enabled]
+          )
+        )
+        XCTAssertEqual(payload?["status"] as? String, "unsupported")
+        XCTAssertEqual(payload?["detail"] as? String, detail)
+        XCTAssertEqual(
+          payload?["reason"] as? String,
+          expectedReason,
+          detail
+        )
+        XCTAssertNil(payload?["errorText"])
+      }
+      XCTAssertEqual(service.registerCalls, 0)
+      XCTAssertEqual(service.unregisterCalls, 0)
+    }
+  }
 }

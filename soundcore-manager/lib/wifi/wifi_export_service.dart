@@ -10,6 +10,7 @@ import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../crypto/device_crypto.dart';
+import '../l10n/app_l10n.dart';
 import '../platform/app_paths.dart';
 import '../protocol/commands.dart';
 import '../protocol/frame.dart';
@@ -366,7 +367,10 @@ class WifiExportService {
 
   void _throwIfSessionEnded(int runEpoch, int token) {
     if (_sessionEnded(runEpoch, token)) {
-      throw StateError('已取消 Wi-Fi 导出');
+      throw WifiExportStateError(
+        WifiExportErrorKind.cancelled,
+        AppL10n.current.wifiErrorExportCancelled,
+      );
     }
   }
 
@@ -435,7 +439,7 @@ class WifiExportService {
       token,
       ExportProgress(
         phase: ExportPhase.openingSoftAp,
-        message: '正在开启设备 SoftAP…',
+        message: AppL10n.current.wifiProgressOpeningSoftAp,
         ssid: s,
         password: pw,
       ),
@@ -466,7 +470,10 @@ class WifiExportService {
           !pkt.isSuccess) {
         if (!configCompleter.isCompleted) {
           configCompleter.completeError(
-            StateError('设备拒绝 Wi‑Fi 配置（flag=${pkt.successFlag}）'),
+            WifiExportStateError(
+              WifiExportErrorKind.rejected,
+              AppL10n.current.wifiErrorRejected,
+            ),
           );
         }
       }
@@ -485,27 +492,40 @@ class WifiExportService {
         final ep = await configured.timeout(timeout);
         if (_sessionEnded(runEpoch, token)) {
           if (_cancelledSince(runEpoch)) {
-            throw StateError('已取消 Wi-Fi 导出');
+            throw WifiExportStateError(
+              WifiExportErrorKind.cancelled,
+              AppL10n.current.wifiErrorExportCancelled,
+            );
           }
           // A newer session woke this stale 1A05 wait early. Keep the same
           // timeout classification the caller would have seen on timeout, but
           // never publish an error over the newer session.
           throw WifiExportFailure(
             softApTimeoutMessage,
-            configFailure ?? StateError('已取消 Wi-Fi 导出'),
+            configFailure ??
+                WifiExportStateError(
+                  WifiExportErrorKind.cancelled,
+                  AppL10n.current.wifiErrorExportCancelled,
+                ),
           );
         }
         if (ep == null) {
-          throw configFailure ?? StateError('设备未返回 Wi‑Fi 配置');
+          throw configFailure ??
+              WifiExportStateError(
+                WifiExportErrorKind.noConfig,
+                AppL10n.current.wifiErrorNoConfig,
+              );
         }
         _emitForSession(
           token,
           _progress.copyWith(
             phase: ExportPhase.awaitJoin,
-            message: '设备热点启动中…',
+            message: AppL10n.current.wifiProgressStartingHotspot,
             endpoint: ep,
             ssid: s,
             password: pw,
+            autoJoinStage: WifiAutoJoinStage.starting,
+            verifyingIntegrity: false,
           ),
         );
         if (identical(_bleSub, subscription)) {
@@ -524,14 +544,18 @@ class WifiExportService {
         if (!_autoJoinActive && (autoJoiner == null || !autoJoinHotspot)) {
           _emitForSession(
             token,
-            _progress.copyWith(message: '设备热点已就绪，请加入「$s」'),
+            _progress.copyWith(
+              message: AppL10n.current.wifiProgressJoinHotspot(s),
+              clearAutoJoinStage: true,
+              verifyingIntegrity: false,
+            ),
           );
           succeeded = true;
           return ep;
         }
-        final String message;
+        final ({String message, WifiAutoJoinStage? autoJoinStage}) autoJoin;
         try {
-          message = await _autoJoinSoftAp(s, pw, runEpoch, token);
+          autoJoin = await _autoJoinSoftAp(s, pw, runEpoch, token);
         } on StateError {
           // A newer session superseded this attempt while auto-join was
           // pending. Its own caller still gets the SoftAP endpoint, while
@@ -542,7 +566,15 @@ class WifiExportService {
           rethrow;
         }
         _throwIfSessionEnded(runEpoch, token);
-        _emitForSession(token, _progress.copyWith(message: message));
+        _emitForSession(
+          token,
+          _progress.copyWith(
+            message: autoJoin.message,
+            autoJoinStage: autoJoin.autoJoinStage,
+            clearAutoJoinStage: autoJoin.autoJoinStage == null,
+            verifyingIntegrity: false,
+          ),
+        );
         succeeded = true;
         return ep;
       } on TimeoutException catch (e) {
@@ -556,7 +588,9 @@ class WifiExportService {
           _progress.copyWith(
             phase: ExportPhase.error,
             error: softApTimeoutMessage,
-            message: '设备热点超时',
+            message: AppL10n.current.wifiProgressHotspotTimeout,
+            clearAutoJoinStage: true,
+            verifyingIntegrity: false,
           ),
         );
         throw WifiExportFailure(softApTimeoutMessage, e);
@@ -592,7 +626,12 @@ class WifiExportService {
     bool useSsl = true,
   }) async {
     if (files.isEmpty) return const [];
-    if (_cancelled) throw StateError('已取消 Wi-Fi 导出');
+    if (_cancelled) {
+      throw WifiExportStateError(
+        WifiExportErrorKind.cancelled,
+        AppL10n.current.wifiErrorExportCancelled,
+      );
+    }
     final pending = _openSoftApTransferToken;
     final int token;
     if (pending != null && _isLatestSession(pending)) {
@@ -626,11 +665,15 @@ class WifiExportService {
       sessionToken,
       _progress.copyWith(
         phase: ExportPhase.connectingWs,
-        message: '正在连接 WebSocket ${endpoint.displayEndpoint}…',
+        message: AppL10n.current.wifiProgressConnectingWs(
+          endpoint.displayEndpoint,
+        ),
         endpoint: endpoint,
         totalFiles: files.length,
         currentFileIndex: 0,
         clearError: true,
+        clearAutoJoinStage: true,
+        verifyingIntegrity: false,
       ),
     );
 
@@ -655,11 +698,15 @@ class WifiExportService {
           sessionToken,
           _progress.copyWith(
             phase: ExportPhase.done,
-            message: paths.isEmpty ? '未保存任何文件' : '已导出 ${paths.length} 个文件',
+            message: paths.isEmpty
+                ? AppL10n.current.wifiProgressNoFilesSaved
+                : AppL10n.current.wifiProgressExportedCount(paths.length),
             currentFileIndex: files.length,
             totalFiles: files.length,
             savedPaths: List.unmodifiable(paths),
             clearError: true,
+            clearAutoJoinStage: true,
+            verifyingIntegrity: false,
           ),
         );
         return paths;
@@ -702,13 +749,15 @@ class WifiExportService {
             sessionToken,
             _progress.copyWith(
               phase: ExportPhase.transferring,
-              message: '已保存 ${p.basename(path)}',
+              message: AppL10n.current.wifiProgressSavedFile(p.basename(path)),
               currentFileId: item.fileId,
               currentFileIndex: i + 1,
               totalFiles: files.length,
               bytesReceived: item.payloadBytes,
               bytesExpected: item.payloadBytes,
               savedPaths: List.unmodifiable(saved),
+              clearAutoJoinStage: true,
+              verifyingIntegrity: false,
             ),
           );
           continue;
@@ -717,12 +766,14 @@ class WifiExportService {
           sessionToken,
           _progress.copyWith(
             phase: ExportPhase.transferring,
-            message: '正在传输 ${f.title}…',
+            message: AppL10n.current.wifiProgressTransferring(f.title),
             currentFileId: f.fileId,
             currentFileIndex: i,
             totalFiles: files.length,
             bytesReceived: 0,
             bytesExpected: f.payloadBytes,
+            clearAutoJoinStage: true,
+            verifyingIntegrity: false,
           ),
         );
         final path = await _transferOne(
@@ -737,9 +788,11 @@ class WifiExportService {
             sessionToken,
             _progress.copyWith(
               savedPaths: List.unmodifiable(saved),
-              message: '已保存 ${p.basename(path)}',
+              message: AppL10n.current.wifiProgressSavedFile(p.basename(path)),
               currentFileIndex: i + 1,
               bytesReceived: f.payloadBytes,
+              clearAutoJoinStage: true,
+              verifyingIntegrity: false,
             ),
           );
         }
@@ -774,9 +827,13 @@ class WifiExportService {
         sessionToken,
         _progress.copyWith(
           phase: ExportPhase.done,
-          message: saved.isEmpty ? '未保存任何文件' : '已导出 ${saved.length} 个文件',
+          message: saved.isEmpty
+              ? AppL10n.current.wifiProgressNoFilesSaved
+              : AppL10n.current.wifiProgressExportedCount(saved.length),
           currentFileIndex: files.length,
           savedPaths: List.unmodifiable(saved),
+          clearAutoJoinStage: true,
+          verifyingIntegrity: false,
         ),
       );
       return saved;
@@ -786,8 +843,10 @@ class WifiExportService {
           _emit(
             _progress.copyWith(
               phase: ExportPhase.idle,
-              message: '已取消导出',
+              message: AppL10n.current.statusExportCancelled,
               clearError: true,
+              clearAutoJoinStage: true,
+              verifyingIntegrity: false,
             ),
           );
         }
@@ -797,11 +856,13 @@ class WifiExportService {
         sessionToken,
         _progress.copyWith(
           phase: ExportPhase.error,
-          message: '导出失败',
+          message: AppL10n.current.statusExportFailed,
           // The raw exception (with its WebSocket/Socket details) stays in
           // `_log`; the UI only receives safe, actionable copy.
           error: wifiExportErrorText(e),
           savedPaths: List.unmodifiable(saved),
+          clearAutoJoinStage: true,
+          verifyingIntegrity: false,
         ),
       );
       rethrow;
@@ -869,7 +930,7 @@ class WifiExportService {
   Future<List<String>> continuePendingBatch() async {
     final endpoint = _progress.endpoint;
     if (endpoint == null) {
-      throw const WifiExportFailure(softApTimeoutMessage);
+      throw WifiExportFailure(softApTimeoutMessage);
     }
     return continuePendingBatchTo(endpoint);
   }
@@ -990,7 +1051,14 @@ class WifiExportService {
       _fileDone!.complete();
     }
     if (_isLatestSession(token)) {
-      _emit(_progress.copyWith(phase: ExportPhase.idle, message: '已取消导出'));
+      _emit(
+        _progress.copyWith(
+          phase: ExportPhase.idle,
+          message: AppL10n.current.statusExportCancelled,
+          clearAutoJoinStage: true,
+          verifyingIntegrity: false,
+        ),
+      );
     }
     // UI cancellation must not wait for a pending TLS handshake, WebSocket
     // close frame, or BLE write after the Wi-Fi handoff dropped GATT.

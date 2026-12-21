@@ -98,6 +98,7 @@ class _LocalExportCard extends StatelessWidget {
         Overlay.of(context).context.findRenderObject() as RenderBox?;
     if (overlay == null) return;
     final controller = context.read<RecorderController>();
+    final l = context.l10n;
     final reference = RecordingReference(
       fileId: controller.fileIdFromPath(path),
       path: path,
@@ -118,20 +119,20 @@ class _LocalExportCard extends StatelessWidget {
         _rowMenuItem(
           key: ValueKey('local-row-menu-$path-select'),
           value: _LocalRowAction.select,
-          label: '选择',
+          label: l.librarySelect,
           enabled: !locked && onSelectRow != null,
         ),
         _rowMenuItem(
           key: ValueKey('local-row-menu-$path-play'),
           value: _LocalRowAction.play,
-          label: '播放',
+          label: l.libraryPlay,
           enabled: !locked && !encryptedRaw,
-          hint: encryptedRaw ? '加密未解密，不可播放' : null,
+          hint: encryptedRaw ? l.recordingRowNotDecrypted : null,
         ),
         _rowMenuItem(
           key: ValueKey('local-row-menu-$path-rename'),
           value: _LocalRowAction.rename,
-          label: '重命名…',
+          label: l.libraryRenameMenu,
           enabled: !locked && onRename != null,
         ),
         // A running job swaps the entry for its cancel action; with no job the
@@ -141,34 +142,34 @@ class _LocalExportCard extends StatelessWidget {
           _rowMenuItem(
             key: ValueKey('local-row-menu-$path-cancel-transcribe'),
             value: _LocalRowAction.cancelTranscribe,
-            label: '取消转写',
+            label: l.libraryCancelTranscribe,
             enabled: !job.cancelling && onCancelTranscribe != null,
           )
         else if (controller.asrConfigured)
           _rowMenuItem(
             key: ValueKey('local-row-menu-$path-transcribe'),
             value: _LocalRowAction.transcribe,
-            label: hasTranscript ? '重新转写' : '转写',
+            label: hasTranscript ? l.libraryRetranscribe : l.libraryTranscribe,
             enabled: !locked && !encryptedRaw && onTranscribe != null,
-            hint: encryptedRaw ? '加密未解密，无法转写' : null,
+            hint: encryptedRaw ? l.libraryEncryptedCannotTranscribe : null,
           ),
         if (Platform.isMacOS)
           _rowMenuItem(
             key: ValueKey('local-row-menu-$path-reveal'),
             value: _LocalRowAction.reveal,
-            label: '在 Finder 中显示',
+            label: l.libraryRevealInFinder,
             enabled: true,
           ),
         _rowMenuItem(
           key: ValueKey('local-row-menu-$path-share'),
           value: _LocalRowAction.share,
-          label: '分享…',
+          label: l.libraryShareMenu,
           enabled: !locked && onShare != null,
         ),
         _rowMenuItem(
           key: ValueKey('local-row-menu-$path-delete'),
           value: _LocalRowAction.delete,
-          label: '删除…',
+          label: l.libraryDeleteMenu,
           enabled: !locked && onDelete != null,
         ),
       ],
@@ -197,6 +198,7 @@ class _LocalExportCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.watch<RecorderController>();
+    final l = context.l10n;
     final reference = RecordingReference(
       fileId: c.fileIdFromPath(path),
       path: path,
@@ -221,8 +223,9 @@ class _LocalExportCard extends StatelessWidget {
           hasTranscript: text.isNotEmpty,
           unknown: unknownHere,
           encryptedRaw: encryptedRaw,
+          l10n: l,
         ) ??
-        (recording.audioLocked ? '正在保存' : null);
+        (recording.audioLocked ? l.commonSaving : null);
     // Recording date next to the duration/status. Only named files get it: an
     // unnamed row's title already is the recording time.
     final recordedAt =
@@ -256,10 +259,18 @@ class _LocalExportCard extends StatelessWidget {
     // status, date and preview into five unrelated stops. The checkbox and the
     // trailing action stay outside the ExcludeSemantics subtree so they keep
     // their own states.
-    final semanticsLabel =
-        '${recording.title}，$duration'
-        '${status == null ? '' : '，$status'}'
-        '${dateText == null ? '' : '，$dateText'}';
+    final semanticsLabel = status != null && dateText != null
+        ? l.libraryRowSemanticsStatusDate(
+            recording.title,
+            duration,
+            status,
+            dateText,
+          )
+        : status != null
+        ? l.libraryRowSemanticsExtra(recording.title, duration, status)
+        : dateText != null
+        ? l.libraryRowSemanticsExtra(recording.title, duration, dateText)
+        : l.libraryRowSemantics(recording.title, duration);
     void openContextMenuAtCenter() {
       final rect = _rowRect(context);
       unawaited(_showContextMenu(context, rect?.center ?? Offset.zero));
@@ -325,7 +336,8 @@ class _LocalExportCard extends StatelessWidget {
       button: true,
       label: semanticsLabel,
       customSemanticsActions: {
-        const CustomSemanticsAction(label: '操作菜单'): openContextMenuAtCenter,
+        CustomSemanticsAction(label: l.libraryActionMenu):
+            openContextMenuAtCenter,
       },
       child: Container(
         key: ValueKey('recording-row-selection-bar-$path'),
@@ -449,10 +461,14 @@ class _LocalExportCard extends StatelessWidget {
                                           final label = running == null
                                               ? '$duration${status == null ? '' : ' · $status'}'
                                               : running.cancelling
-                                              ? '正在取消转写…'
+                                              ? l.libraryCancellingTranscription
                                               : running.starting
-                                              ? '准备转写…'
-                                              : '转写中 ${(running.fraction * 100).round().clamp(0, 100)}%';
+                                              ? l.libraryPreparingTranscription
+                                              : l.libraryTranscribingPercent(
+                                                  (running.fraction * 100)
+                                                      .round()
+                                                      .clamp(0, 100),
+                                                );
                                           return Text(
                                             label,
                                             maxLines: 1,
@@ -504,14 +520,14 @@ class _LocalExportCard extends StatelessWidget {
                     // cannot be checked must keep saying why while the checkbox
                     // is disabled.
                     if (recording.audioLocked)
-                      const Padding(
-                        padding: EdgeInsets.only(
+                      Padding(
+                        padding: const EdgeInsets.only(
                           top: AppSpacing.xxs,
                           left: AppSpacing.sm,
                         ),
                         child: Tooltip(
-                          message: '录音保存后可选择',
-                          child: Icon(
+                          message: l.libraryLockedSelectAfterSave,
+                          child: const Icon(
                             Icons.lock_outline_rounded,
                             color: AppColors.iconMuted,
                             size: 12,
@@ -574,19 +590,34 @@ PopupMenuItem<T> _rowMenuItem<T>({
     key: key,
     value: value,
     enabled: enabled,
+    // In material_ui 1.11 `height` is a minimum height, so the two-line hint
+    // variant can still grow with large text instead of clipping.
     height: hint == null ? kMinInteractiveDimension : 60,
     child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: AppType.rowTitle.copyWith(color: color)),
+        Tooltip(
+          message: label,
+          excludeFromSemantics: true,
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppType.rowTitle.copyWith(color: color),
+          ),
+        ),
         if (hint != null) ...[
           const SizedBox(height: AppSpacing.xxs),
-          Text(
-            hint,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: AppType.meta.copyWith(color: AppColors.textMuted),
+          Tooltip(
+            message: hint,
+            excludeFromSemantics: true,
+            child: Text(
+              hint,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppType.meta.copyWith(color: AppColors.textMuted),
+            ),
           ),
         ],
       ],
@@ -620,7 +651,10 @@ class _RenameLocalDialogState extends State<_RenameLocalDialog> {
   }
 
   void _submit() {
-    final error = ExportCatalog.validateLabel(_input.text);
+    final error = ExportCatalog.validateLabel(
+      _input.text,
+      l10n: context.l10n,
+    );
     if (error != null) {
       setState(() => _error = error);
       return;
@@ -629,29 +663,32 @@ class _RenameLocalDialogState extends State<_RenameLocalDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    title: const Text('重命名录音'),
-    content: TextField(
-      key: ValueKey('local-row-rename-input-${widget.path}'),
-      controller: _input,
-      autofocus: true,
-      maxLength: 100,
-      decoration: InputDecoration(
-        labelText: '录音名称',
-        errorText: _error,
-        counterText: '',
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    return AlertDialog(
+      scrollable: true,
+      title: Text(l.libraryRenameRecordingTitle),
+      content: TextField(
+        key: ValueKey('local-row-rename-input-${widget.path}'),
+        controller: _input,
+        autofocus: true,
+        maxLength: 100,
+        decoration: InputDecoration(
+          labelText: l.libraryRecordingNameLabel,
+          errorText: _error,
+          counterText: '',
+        ),
+        onSubmitted: (_) => _submit(),
       ),
-      onSubmitted: (_) => _submit(),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
-      ),
-      FilledButton(onPressed: _submit, child: const Text('保存')),
-    ],
-  );
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(l.commonCancel),
+        ),
+        FilledButton(onPressed: _submit, child: Text(l.librarySave)),
+      ],
+    );
+  }
 }
 
 /// Device-side file row: export / delete only (no playback).
@@ -719,7 +756,8 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
     final overlay =
         Overlay.of(context).context.findRenderObject() as RenderBox?;
     if (overlay == null) return;
-    final renameHint = '设备端名称由录音 ID 生成，暂不支持重命名';
+    final l = context.l10n;
+    final renameHint = l.libraryDeviceRenameUnsupported;
     final action = await showMenu<_DeviceRowAction>(
       context: context,
       position: RelativeRect.fromRect(
@@ -730,25 +768,25 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
         _rowMenuItem(
           key: ValueKey('device-row-menu-${widget.file.fileId}-select'),
           value: _DeviceRowAction.select,
-          label: '选择',
+          label: l.librarySelect,
           enabled: widget.onSelectRow != null,
         ),
         _rowMenuItem(
           key: ValueKey('device-row-menu-${widget.file.fileId}'),
           value: _DeviceRowAction.download,
-          label: '下载',
+          label: l.libraryDownload,
           enabled: widget.onExport != null,
         ),
         _rowMenuItem(
           key: ValueKey('device-row-menu-${widget.file.fileId}-delete'),
           value: _DeviceRowAction.delete,
-          label: '删除…',
+          label: l.libraryDeleteMenu,
           enabled: widget.onDelete != null,
         ),
         _rowMenuItem(
           key: ValueKey('device-row-menu-${widget.file.fileId}-rename'),
           value: _DeviceRowAction.rename,
-          label: '重命名',
+          label: l.libraryRename,
           enabled: false,
           hint: renameHint,
         ),
@@ -771,6 +809,7 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final file = widget.file;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     // The actions are always painted: a hover-only reveal left a transparent
@@ -780,8 +819,9 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
     // Multi-select and the「当前详情」marker share one decoration; the marker
     // is suppressed in selection mode so it never reads as a checked row.
     final decorated = widget.selected || (!widget.selecting && widget.current);
-    final semanticsLabel =
-        '${file.title}，${file.sizeLabel}${widget.hasLocal ? '，已下载' : ''}';
+    final semanticsLabel = widget.hasLocal
+        ? l.libraryDeviceRowSemanticsDownloaded(file.title, file.sizeLabel)
+        : l.libraryRowSemantics(file.title, file.sizeLabel);
     void openContextMenuAtCenter() {
       final box = context.findRenderObject() as RenderBox?;
       final center = box == null
@@ -837,7 +877,8 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
       button: true,
       label: semanticsLabel,
       customSemanticsActions: {
-        const CustomSemanticsAction(label: '操作菜单'): openContextMenuAtCenter,
+        CustomSemanticsAction(label: l.libraryActionMenu):
+            openContextMenuAtCenter,
       },
       child: Container(
         key: ValueKey('device-recording-row-selection-bar-${file.fileId}'),
@@ -950,8 +991,11 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                               ),
                               const SizedBox(height: AppSpacing.xxs),
                               Text(
-                                '${file.sizeLabel}'
-                                '${widget.hasLocal ? ' · 已下载' : ''}',
+                                widget.hasLocal
+                                    ? l.libraryDeviceMetaDownloaded(
+                                        file.sizeLabel,
+                                      )
+                                    : file.sizeLabel,
                                 style: AppType.meta.copyWith(
                                   color: AppColors.textSecondary,
                                 ),
@@ -964,11 +1008,11 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                       // that cannot be checked must keep saying why while the
                       // checkbox is disabled.
                       if (widget.locked)
-                        const Padding(
-                          padding: EdgeInsets.only(left: AppSpacing.sm),
+                        Padding(
+                          padding: const EdgeInsets.only(left: AppSpacing.sm),
                           child: Tooltip(
-                            message: '录音保存后可选择',
-                            child: Icon(
+                            message: l.libraryLockedSelectAfterSave,
+                            child: const Icon(
                               Icons.lock_outline_rounded,
                               color: AppColors.iconMuted,
                               size: 12,
@@ -985,7 +1029,7 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                                 key: ValueKey(
                                   'device-cancel-download-${file.fileId}',
                                 ),
-                                tooltip: '取消下载',
+                                tooltip: l.libraryCancelDownload,
                                 onPressed: widget.onCancelDownload,
                                 icon: const Icon(
                                   Icons.close_rounded,
@@ -1003,10 +1047,10 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                                     widget.hasLocal && !widget.downloading,
                                 child: IconButton(
                                   tooltip: widget.hasLocal
-                                      ? '已下载'
+                                      ? l.libraryDownloaded
                                       : widget.downloading
-                                      ? '正在下载'
-                                      : '通过蓝牙下载',
+                                      ? l.libraryDownloading
+                                      : l.libraryDownloadOverBluetooth,
                                   onPressed: widget.onExport,
                                   icon: widget.downloading
                                       ? _deviceRowSpinner(
@@ -1028,7 +1072,9 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                                 ),
                               ),
                             IconButton(
-                              tooltip: widget.deleting ? '正在删除' : '在设备上删除',
+                              tooltip: widget.deleting
+                                  ? l.libraryDeletingDevice
+                                  : l.libraryDeleteOnDevice,
                               onPressed: widget.onDelete,
                               icon: widget.deleting
                                   ? _deviceRowSpinner(

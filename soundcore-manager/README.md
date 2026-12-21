@@ -129,7 +129,11 @@ flutter test
   （`listPaneWidth` 宽度记忆，300–440 pt）、跨断点共享库页状态；本地默认只保留 `.opus`，
   「同时保留 WAV 副本」（`autoGenerateWav`）默认关闭；
 - 自动删除设备录音的 fail-closed 判据与 take 身份持久化；
-- 声场 DSP 的四档热切换（`off` 为直通，不做软件声场处理）。
+- 声场 DSP 的四档热切换（`off` 为直通，不做软件声场处理）；
+- 界面语言：简体中文 / English（设置 → 语言：跟随系统 / 简体中文 / English）；文案集中在
+  `lib/l10n/` 的 ARB 与 `flutter gen-l10n` 生成的 `AppLocalizations`，原生菜单栏经
+  `soundcore/menubar` 的 `updateLocalization` 旁路表热切换，主菜单与权限说明走 macOS 资源
+  本地化（`zh-Hans.lproj/`、`en.lproj/`）。
 
 本仓库的源码已经包含全部改动，不需要再对现有目录打任何补丁。
 

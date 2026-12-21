@@ -1,18 +1,22 @@
 part of '../wifi_export_service.dart';
 
 extension _WifiExportAutoJoin on WifiExportService {
-  Future<String> _autoJoinSoftAp(
+  Future<({String message, WifiAutoJoinStage? autoJoinStage})>
+  _autoJoinSoftAp(
     String ssid,
     String password,
     int runEpoch,
     int sessionToken,
   ) async {
-    final manual = '设备热点已就绪，请加入「$ssid」';
+    final manual = AppL10n.current.wifiProgressJoinHotspot(ssid);
     final signal = _cancelSignal;
 
     void throwIfCancelled() {
       if (_sessionEnded(runEpoch, sessionToken)) {
-        throw StateError('已取消 Wi-Fi 导出');
+        throw WifiExportStateError(
+          WifiExportErrorKind.cancelled,
+          AppL10n.current.wifiErrorExportCancelled,
+        );
       }
     }
 
@@ -28,14 +32,17 @@ extension _WifiExportAutoJoin on WifiExportService {
       );
       if (restoreOutcome.kind == _WaitKind.cancelled ||
           _sessionEnded(runEpoch, sessionToken)) {
-        throw StateError('已取消 Wi-Fi 导出');
+        throw WifiExportStateError(
+          WifiExportErrorKind.cancelled,
+          AppL10n.current.wifiErrorExportCancelled,
+        );
       }
     }
     throwIfCancelled();
     final joiner = autoJoiner;
     if (joiner == null || !autoJoinHotspot) {
       throwIfCancelled();
-      return manual;
+      return (message: manual, autoJoinStage: null);
     }
 
     final capability = await _waitCancelable<bool>(
@@ -46,7 +53,10 @@ extension _WifiExportAutoJoin on WifiExportService {
     );
     if (capability.kind == _WaitKind.cancelled ||
         _sessionEnded(runEpoch, sessionToken)) {
-      throw StateError('已取消 Wi-Fi 导出');
+      throw WifiExportStateError(
+        WifiExportErrorKind.cancelled,
+        AppL10n.current.wifiErrorExportCancelled,
+      );
     }
     if (capability.kind == _WaitKind.error) {
       _log(
@@ -56,7 +66,7 @@ extension _WifiExportAutoJoin on WifiExportService {
     }
     if (capability.kind != _WaitKind.value || capability.value != true) {
       throwIfCancelled();
-      return manual;
+      return (message: manual, autoJoinStage: null);
     }
 
     throwIfCancelled();
@@ -66,7 +76,11 @@ extension _WifiExportAutoJoin on WifiExportService {
     throwIfCancelled();
     _emitForSession(
       sessionToken,
-      _progress.copyWith(message: '正在自动连接设备热点「$ssid」…'),
+      _progress.copyWith(
+        message: AppL10n.current.wifiProgressAutoJoining(ssid),
+        autoJoinStage: WifiAutoJoinStage.joining,
+        verifyingIntegrity: false,
+      ),
     );
 
     Future<WifiAutoJoinStatus> joinFuture;
@@ -79,7 +93,10 @@ extension _WifiExportAutoJoin on WifiExportService {
         _autoJoinOwnerToken = null;
       }
       throwIfCancelled();
-      return '未能自动连接设备热点，请手动加入「$ssid」';
+      return (
+        message: AppL10n.current.wifiProgressAutoJoinFailed(ssid),
+        autoJoinStage: null,
+      );
     }
 
     var joinSettled = false;
@@ -143,20 +160,29 @@ extension _WifiExportAutoJoin on WifiExportService {
     if (outcome.cancelled || _sessionEnded(runEpoch, sessionToken)) {
       gaveUp = true;
       restoreLateIfNeeded();
-      throw StateError('已取消 Wi-Fi 导出');
+      throw WifiExportStateError(
+        WifiExportErrorKind.cancelled,
+        AppL10n.current.wifiErrorExportCancelled,
+      );
     }
     if (outcome.timedOut) {
       gaveUp = true;
       restoreLateIfNeeded();
       throwIfCancelled();
-      return '未能自动连接设备热点，请手动加入「$ssid」';
+      return (
+        message: AppL10n.current.wifiProgressAutoJoinFailed(ssid),
+        autoJoinStage: null,
+      );
     }
     if (outcome.failed) {
       gaveUp = true;
       restoreLateIfNeeded();
       throwIfCancelled();
       _log('Wi-Fi auto-join status: ${WifiAutoJoinStatus.failed.name}');
-      return '未能自动连接设备热点，请手动加入「$ssid」';
+      return (
+        message: AppL10n.current.wifiProgressAutoJoinFailed(ssid),
+        autoJoinStage: null,
+      );
     }
     final status = outcome.status!;
     if (status != WifiAutoJoinStatus.joined) {
@@ -164,11 +190,17 @@ extension _WifiExportAutoJoin on WifiExportService {
       restoreLateIfNeeded();
       throwIfCancelled();
       _log('Wi-Fi auto-join status: ${status.name}');
-      return '未能自动连接设备热点，请手动加入「$ssid」';
+      return (
+        message: AppL10n.current.wifiProgressAutoJoinFailed(ssid),
+        autoJoinStage: null,
+      );
     }
     throwIfCancelled();
     _log('Wi-Fi auto-join status: ${status.name}');
-    return '已连接设备热点「$ssid」';
+    return (
+      message: AppL10n.current.wifiProgressAutoJoined(ssid),
+      autoJoinStage: WifiAutoJoinStage.connected,
+    );
   }
 
   Future<_WaitOutcome<T>> _waitCancelable<T>({

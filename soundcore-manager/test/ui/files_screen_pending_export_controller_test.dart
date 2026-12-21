@@ -1056,6 +1056,7 @@ class _PendingWifi extends WifiExportService {
           ssid: ssid ?? endpoint.ssid,
           password: password ?? endpoint.password,
           endpoint: endpoint,
+          autoJoinStage: WifiAutoJoinStage.starting,
         ),
       );
       await Future<void>.delayed(Duration.zero);

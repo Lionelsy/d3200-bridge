@@ -33,10 +33,10 @@ class _BridgeLogRow extends StatelessWidget {
     try {
       final result = await Process.run('open', [_file.path]);
       if (result.exitCode != 0 && context.mounted) {
-        _toast(context, '无法打开桥接日志');
+        _toast(context, context.l10n.bridgeLogOpenFailed);
       }
     } catch (_) {
-      if (context.mounted) _toast(context, '无法打开桥接日志');
+      if (context.mounted) _toast(context, context.l10n.bridgeLogOpenFailed);
     }
   }
 
@@ -45,13 +45,15 @@ class _BridgeLogRow extends StatelessWidget {
       final text = await readBridgeLogTail(_file);
       if (!context.mounted) return;
       if (text.isEmpty) {
-        _toast(context, '桥接日志为空');
+        _toast(context, context.l10n.bridgeLogEmpty);
         return;
       }
       await Clipboard.setData(ClipboardData(text: text));
-      if (context.mounted) _toast(context, '已复制最近 $bridgeLogTailLines 行');
+      if (context.mounted) {
+        _toast(context, context.l10n.bridgeLogCopiedTail(bridgeLogTailLines));
+      }
     } catch (_) {
-      if (context.mounted) _toast(context, '无法读取桥接日志');
+      if (context.mounted) _toast(context, context.l10n.bridgeLogReadFailed);
     }
   }
 
@@ -60,10 +62,11 @@ class _BridgeLogRow extends StatelessWidget {
     return ValueListenableBuilder<BridgeHealth>(
       valueListenable: _health,
       builder: (context, _, _) {
+        final l = context.l10n;
         final exists = _file.existsSync();
-        final title = const Text('桥接日志', style: AppType.rowTitle);
+        final title = Text(l.bridgeLogTitle, style: AppType.rowTitle);
         final subtitle = Text(
-          exists ? '用于诊断 soundcore Work 无声、helper 重启等问题' : '还没有日志；桥接启动后会生成',
+          exists ? l.bridgeLogSubtitleExists : l.bridgeLogSubtitleMissing,
           style: const TextStyle(
             color: AppColors.textMuted,
             fontSize: 12,
@@ -78,13 +81,13 @@ class _BridgeLogRow extends StatelessWidget {
               key: const ValueKey('settings-bridge-log-copy'),
               style: _rowActionStyle,
               onPressed: exists ? () => _copy(context) : null,
-              child: const Text('复制最近 50 行'),
+              child: Text(l.bridgeLogCopyTail),
             ),
             TextButton(
               key: const ValueKey('settings-bridge-log-open'),
               style: _rowActionStyle,
               onPressed: exists ? () => _open(context) : null,
-              child: const Text('打开'),
+              child: Text(l.bridgeLogOpen),
             ),
           ],
         );
@@ -186,7 +189,7 @@ class _MonitorSleepRowState extends State<_MonitorSleepRow> {
         _value = previous;
         _saving = false;
       });
-      _showSettingsToast(context, '保存失败：无法写入设置');
+      _showSettingsToast(context, context.l10n.settingsSaveWriteFailed);
       return;
     }
     if (!mounted) return;
@@ -197,12 +200,11 @@ class _MonitorSleepRowState extends State<_MonitorSleepRow> {
   Widget build(BuildContext context) {
     final value = _value;
     if (value == null) return const SizedBox.shrink();
+    final l = context.l10n;
     return _SettingsSwitch(
       key: const ValueKey('settings-monitor-idle-sleep'),
-      title: '空闲时暂停回读监听',
-      subtitle:
-          '默认开启：空闲时暂停回读监听，通常可让菜单栏麦克风指示灯熄灭；极端情况下录音开头'
-          '可能延迟恢复。下次桥接启动后生效。',
+      title: l.bridgeMonitorIdleSleepTitle,
+      subtitle: l.bridgeMonitorIdleSleepSubtitle,
       value: value,
       onChanged: _saving ? null : _toggle,
     );
@@ -234,7 +236,7 @@ class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
 
   Future<String?> _defaultPickDirectory() {
     return getDirectoryPath(
-      confirmButtonText: '保存',
+      confirmButtonText: context.l10n.librarySave,
       canCreateDirectories: true,
     );
   }
@@ -267,13 +269,16 @@ class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
       if (!mounted) return;
       _showSettingsToast(
         context,
-        '已导出诊断包：${p.basename(result.path)}（${result.bytes} 字节，已脱敏）',
+        context.l10n.settingsDiagnosticsExportSuccess(
+          p.basename(result.path),
+          result.bytes,
+        ),
       );
     } catch (_) {
       if (mounted) {
         _showSettingsToast(
           context,
-          '导出失败：无法写入诊断包。请检查目标文件夹的写入权限，或重新选择文件夹后重试。',
+          context.l10n.settingsDiagnosticsExportFailed,
         );
       }
     } finally {
@@ -288,18 +293,19 @@ class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
       final directory = await resolve();
       if (!mounted) return;
       if (!directory.existsSync()) {
-        _showSettingsToast(
-          context,
-          '尚未创建隔离目录：当新录音与已有录音编号重复、需要隔离旧文件时才会创建。',
-        );
+        _showSettingsToast(context, context.l10n.settingsQuarantineMissing);
         return;
       }
       final open = widget.openDirectoryPath ?? _defaultOpenDirectory;
       final opened = await open(directory.path);
       if (!mounted) return;
-      if (!opened) _showSettingsToast(context, _quarantineOpenFailureToast);
+      if (!opened) {
+        _showSettingsToast(context, context.l10n.settingsQuarantineOpenFailed);
+      }
     } catch (_) {
-      if (mounted) _showSettingsToast(context, _quarantineOpenFailureToast);
+      if (mounted) {
+        _showSettingsToast(context, context.l10n.settingsQuarantineOpenFailed);
+      }
     }
   }
 
@@ -333,6 +339,7 @@ class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.sm),
       child: Wrap(
@@ -345,25 +352,29 @@ class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
             key: const ValueKey('settings-self-test'),
             style: _rowActionStyle,
             onPressed: () => showSelfTestDialog(context),
-            child: const Text('试音自检'),
+            child: Text(l.selfTestTitle),
           ),
           TextButton(
             key: const ValueKey('settings-export-diagnostics'),
             style: _rowActionStyle,
             onPressed: _exporting ? null : _exportDiagnostics,
-            child: Text(_exporting ? '正在导出…' : '导出诊断包…'),
+            child: Text(
+              _exporting
+                  ? l.wifiSheetTitleTransferring
+                  : l.settingsDiagnosticsExportAction,
+            ),
           ),
           TextButton(
             key: const ValueKey('settings-open-quarantine'),
             style: _rowActionStyle,
             onPressed: _openQuarantine,
-            child: const Text('打开隔离目录'),
+            child: Text(l.settingsOpenQuarantineAction),
           ),
           TextButton(
             key: const ValueKey('settings-device-recheck'),
             style: _rowActionStyle,
             onPressed: _openDeviceRecheck,
-            child: const Text('重新校验并删除设备副本'),
+            child: Text(l.settingsDeviceRecheckAction),
           ),
         ],
       ),
@@ -383,91 +394,114 @@ class _DeviceRecheckEntry {
   final DeviceDeleteStatus status;
 }
 
-String _deviceRecheckReasonText(DeviceDeleteReason? reason) {
+String _deviceRecheckReasonText(
+  DeviceDeleteReason? reason,
+  AppLocalizations l,
+) {
   switch (reason) {
     case DeviceDeleteReason.localIncomplete:
-      return '本地副本尚未确认完整';
+      return l.settingsDeviceRecheckReasonLocalIncomplete;
     case DeviceDeleteReason.manifestPending:
-      return '设备清单中尚未列出该设备副本';
+      return l.settingsDeviceRecheckReasonManifestPending;
     case DeviceDeleteReason.manifestStale:
-      return '设备副本在结束录音后发生变化';
+      return l.settingsDeviceRecheckReasonManifestStale;
     case DeviceDeleteReason.deviceBusy:
-      return '设备当前忙碌或在录音';
+      return l.settingsDeviceRecheckReasonDeviceBusy;
     case DeviceDeleteReason.awaitingConfirmation:
-      return '设备尚未确认删除结果';
+      return l.settingsDeviceRecheckReasonAwaitingConfirmation;
     case DeviceDeleteReason.pausedTake:
-      return '本次录音包含暂停';
+      return l.settingsDeviceRecheckReasonPausedTake;
     case DeviceDeleteReason.interruptedTake:
-      return '录音过程中连接中断';
+      return l.settingsDeviceRecheckReasonInterruptedTake;
     case DeviceDeleteReason.deviceKeyTake:
-      return '不是由本 App 结束的录音';
+      return l.settingsDeviceRecheckReasonDeviceKeyTake;
     case DeviceDeleteReason.manifestMismatch:
-      return '设备副本与本地副本不一致';
+      return l.settingsDeviceRecheckReasonManifestMismatch;
     case DeviceDeleteReason.ackRejected:
-      return '设备拒绝了删除请求';
+      return l.settingsDeviceRecheckReasonAckRejected;
     case DeviceDeleteReason.stillPresent:
-      return '设备上仍有该设备副本';
+      return l.settingsDeviceRecheckReasonStillPresent;
     case DeviceDeleteReason.supersededByNewTake:
-      return '已开始新录音，上一条不再删除';
+      return l.settingsDeviceRecheckReasonSupersededByNewTake;
     case DeviceDeleteReason.fileIdReused:
-      return '设备副本编号发生变化';
+      return l.settingsDeviceRecheckReasonFileIdReused;
     case DeviceDeleteReason.autoDeleteDisabled:
-      return '未开启「用完删除设备录音」';
+      return l.settingsDeviceRecheckReasonAutoDeleteDisabled;
     case DeviceDeleteReason.listTimeout:
-      return '读取设备清单超时';
+      return l.settingsDeviceRecheckReasonListTimeout;
     case DeviceDeleteReason.disconnected:
-      return '设备连接已断开';
+      return l.settingsDeviceRecheckReasonDisconnected;
     case DeviceDeleteReason.confirmed:
-      return '删除未完成';
+      return l.settingsDeviceRecheckReasonConfirmed;
     case null:
-      return '当前条件不满足';
+      return l.settingsDeviceRecheckReasonUnknown;
   }
 }
 
-String _deviceRecheckStatusLabel(DeviceDeleteStatus status) {
-  final local = status.localCopyConfirmed ? '本地副本已确认 · ' : '';
+String _deviceRecheckStatusLabel(
+  DeviceDeleteStatus status,
+  AppLocalizations l,
+) {
+  final localCopyConfirmed = status.localCopyConfirmed;
   return switch (status.stage) {
-    DeviceDeleteStage.pending => status.localCopyConfirmed
-        ? '本地实时副本已收全 · 设备副本待删除'
-        : '设备副本待删除',
-    DeviceDeleteStage.deleted => '$local设备副本已删除',
-    DeviceDeleteStage.unknown => '删除状态未知 · 设备副本可能仍在',
+    DeviceDeleteStage.pending => localCopyConfirmed
+        ? l.settingsDeviceRecheckStatusPendingLocalConfirmed
+        : l.settingsDeviceRecheckStatusPending,
+    DeviceDeleteStage.deleted => localCopyConfirmed
+        ? l.settingsDeviceRecheckStatusDeletedLocalConfirmed
+        : l.settingsDeviceRecheckStatusDeleted,
+    DeviceDeleteStage.unknown => l.settingsDeviceRecheckStatusUnknown,
     DeviceDeleteStage.kept => switch (status.reason) {
-      DeviceDeleteReason.localIncomplete => '本地副本未确认 · 设备副本已保留',
-      DeviceDeleteReason.manifestMismatch => '本地副本已确认 · 设备副本与本地不一致，已保留',
-      DeviceDeleteReason.manifestStale => '设备副本在结束录音后发生变化 · 已保留',
-      DeviceDeleteReason.pausedTake => '本次录音包含暂停 · 设备副本已保留',
-      DeviceDeleteReason.interruptedTake => '录音过程中连接中断 · 设备副本已保留',
-      DeviceDeleteReason.deviceKeyTake => '不是由本 App 结束的录音 · 设备副本已保留',
-      DeviceDeleteReason.autoDeleteDisabled => '未开启用完删除 · 设备副本已保留',
-      DeviceDeleteReason.ackRejected => '设备拒绝了删除请求 · 设备副本已保留',
-      DeviceDeleteReason.stillPresent => '设备上仍有该设备副本 · 可重试删除',
-      DeviceDeleteReason.supersededByNewTake => '已开始新录音 · 上一条设备副本已保留',
-      DeviceDeleteReason.fileIdReused => '设备副本编号已变化 · 已保留',
-      _ => '$local设备副本已保留',
+      DeviceDeleteReason.localIncomplete =>
+        l.settingsDeviceRecheckStatusKeptLocalIncomplete,
+      DeviceDeleteReason.manifestMismatch =>
+        l.settingsDeviceRecheckStatusKeptManifestMismatch,
+      DeviceDeleteReason.manifestStale =>
+        l.settingsDeviceRecheckStatusKeptManifestStale,
+      DeviceDeleteReason.pausedTake =>
+        l.settingsDeviceRecheckStatusKeptPausedTake,
+      DeviceDeleteReason.interruptedTake =>
+        l.settingsDeviceRecheckStatusKeptInterruptedTake,
+      DeviceDeleteReason.deviceKeyTake =>
+        l.settingsDeviceRecheckStatusKeptDeviceKeyTake,
+      DeviceDeleteReason.autoDeleteDisabled =>
+        l.settingsDeviceRecheckStatusKeptAutoDeleteDisabled,
+      DeviceDeleteReason.ackRejected =>
+        l.settingsDeviceRecheckStatusKeptAckRejected,
+      DeviceDeleteReason.stillPresent =>
+        l.settingsDeviceRecheckStatusKeptStillPresent,
+      DeviceDeleteReason.supersededByNewTake =>
+        l.settingsDeviceRecheckStatusKeptSuperseded,
+      DeviceDeleteReason.fileIdReused =>
+        l.settingsDeviceRecheckStatusKeptFileIdReused,
+      _ => localCopyConfirmed
+          ? l.settingsDeviceRecheckStatusKeptLocalConfirmed
+          : l.settingsDeviceRecheckStatusKept,
     },
   };
 }
 
-const String _quarantineOpenFailureToast =
-    '无法打开隔离目录。请稍后重试，或在 Finder 中查看导出目录下的 .quarantine 文件夹。';
-
-const String _deviceRecheckUnavailableHint =
-    '请先连接设备、开启「用完删除设备录音」，并等待录音、导出或清理结束后重试';
-
-String _deviceRecheckResultText(DeviceDeleteRecheckResult result) {
+String _deviceRecheckResultText(
+  DeviceDeleteRecheckResult result,
+  AppLocalizations l,
+) {
   switch (result.outcome) {
     case DeviceDeleteRecheckOutcome.deleted:
-      return '已删除设备副本';
+      return l.settingsDeviceRecheckResultDeleted;
     case DeviceDeleteRecheckOutcome.kept:
-      return '保留：${_deviceRecheckReasonText(result.reason)}';
+      return l.settingsDeviceRecheckKept(
+        _deviceRecheckReasonText(result.reason, l),
+      );
     case DeviceDeleteRecheckOutcome.unavailable:
       final reason = result.reason;
+      final hint = l.settingsDeviceRecheckUnavailableHint;
       if (reason != null) {
-        return '不可用：${_deviceRecheckReasonText(reason)}。'
-            '$_deviceRecheckUnavailableHint';
+        return l.settingsDeviceRecheckUnavailableWithReason(
+          _deviceRecheckReasonText(reason, l),
+          hint,
+        );
       }
-      return '不可用：当前无法确认。$_deviceRecheckUnavailableHint';
+      return l.settingsDeviceRecheckUnavailable(hint);
   }
 }
 
@@ -495,27 +529,27 @@ class _DeviceRecheckDialogState extends State<_DeviceRecheckDialog> {
     if (_running.contains(fileId) || _isDeleted(fileId)) return;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        scrollable: true,
-        title: const Text('确认删除设备副本？'),
-        content: const Text(
-          '只会在同一套完整性与设备清单校验通过时请求删除设备副本；'
-          'Mac 本地副本会保留。此操作无法撤销。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text(
-              '确认删除',
-              style: TextStyle(color: AppColors.danger),
+      builder: (dialogContext) {
+        final l = dialogContext.l10n;
+        return AlertDialog(
+          scrollable: true,
+          title: Text(l.settingsDeviceRecheckConfirmTitle),
+          content: Text(l.settingsDeviceRecheckConfirmBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(l.commonCancel),
             ),
-          ),
-        ],
-      ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(
+                l.settingsDeviceRecheckConfirmDelete,
+                style: const TextStyle(color: AppColors.danger),
+              ),
+            ),
+          ],
+        );
+      },
     );
     if (confirmed != true || !mounted) return;
     setState(() => _running.add(fileId));
@@ -534,21 +568,22 @@ class _DeviceRecheckDialogState extends State<_DeviceRecheckDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final entries = widget.entries;
     return AlertDialog(
       scrollable: true,
-      title: const Text('重新校验并删除设备副本'),
+      title: Text(l.settingsDeviceRecheckAction),
       content: entries.isEmpty
-          ? const Text(
-              '没有可重新校验的设备副本。',
-              key: ValueKey('device-recheck-empty'),
+          ? Text(
+              l.settingsDeviceRecheckEmpty,
+              key: const ValueKey('device-recheck-empty'),
             )
           : Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (final entry in entries) ...[
-                  _buildEntry(entry),
+                  _buildEntry(entry, l),
                   if (entry != entries.last)
                     const SizedBox(height: AppSpacing.sm),
                 ],
@@ -557,13 +592,13 @@ class _DeviceRecheckDialogState extends State<_DeviceRecheckDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('关闭'),
+          child: Text(l.commonClose),
         ),
       ],
     );
   }
 
-  Widget _buildEntry(_DeviceRecheckEntry entry) {
+  Widget _buildEntry(_DeviceRecheckEntry entry, AppLocalizations l) {
     final result = _results[entry.fileId];
     final running = _running.contains(entry.fileId);
     final deleted = result?.outcome == DeviceDeleteRecheckOutcome.deleted;
@@ -582,7 +617,7 @@ class _DeviceRecheckDialogState extends State<_DeviceRecheckDialog> {
                   if (result == null) ...[
                     const SizedBox(height: AppSpacing.xxs),
                     Text(
-                      _deviceRecheckStatusLabel(entry.status),
+                      _deviceRecheckStatusLabel(entry.status, l),
                       style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 12,
@@ -600,7 +635,7 @@ class _DeviceRecheckDialogState extends State<_DeviceRecheckDialog> {
               onPressed: (running || deleted)
                   ? null
                   : () => _confirmAndRun(entry.fileId),
-              child: const Text('重新校验'),
+              child: Text(l.settingsDeviceRecheckRun),
             ),
           ],
         ),
@@ -608,7 +643,7 @@ class _DeviceRecheckDialogState extends State<_DeviceRecheckDialog> {
           Padding(
             padding: const EdgeInsets.only(top: AppSpacing.xs),
             child: Text(
-              _deviceRecheckResultText(result),
+              _deviceRecheckResultText(result, l),
               key: ValueKey('device-recheck-result-${entry.fileId}'),
               style: const TextStyle(
                 color: AppColors.textSecondary,
@@ -650,7 +685,7 @@ class _BridgeStatusRow extends StatelessWidget {
       children: [
         InfoRow(
           key: const ValueKey('settings-bridge-status'),
-          label: '桥接状态',
+          label: context.l10n.bridgeStatusLabel,
           value: health.label,
         ),
         if (explain) ...[

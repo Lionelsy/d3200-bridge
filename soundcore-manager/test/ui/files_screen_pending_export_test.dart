@@ -289,6 +289,7 @@ void main() {
               phase: ExportPhase.awaitJoin,
               message: '设备热点启动中…',
               endpoint: _fakeEndpoint,
+              autoJoinStage: WifiAutoJoinStage.starting,
             ),
             verified: false,
             continueEnabled: false,
@@ -300,6 +301,7 @@ void main() {
               phase: ExportPhase.awaitJoin,
               message: '正在自动连接设备热点「WiFi-test」…',
               endpoint: _fakeEndpoint,
+              autoJoinStage: WifiAutoJoinStage.joining,
             ),
             verified: false,
             continueEnabled: false,
@@ -311,6 +313,7 @@ void main() {
               phase: ExportPhase.awaitJoin,
               message: '已连接设备热点「WiFi-test」',
               endpoint: _fakeEndpoint,
+              autoJoinStage: WifiAutoJoinStage.connected,
             ),
             verified: false,
             continueEnabled: false,
@@ -334,6 +337,7 @@ void main() {
             progress: ExportProgress(
               phase: ExportPhase.done,
               message: '正在校验文件完整性…',
+              verifyingIntegrity: true,
             ),
             verified: false,
             continueEnabled: false,
@@ -1039,6 +1043,7 @@ void main() {
           ..nextPlan = _planFor(id, 160)
           ..rawPaths = const []
           ..awaitJoinMessage = '未能自动连接设备热点，请手动加入「WiFi-test」'
+          ..awaitJoinStage = null
           ..waitResult = false;
         final c = makeController();
         await c.refreshPendingWifiExportForTesting();
@@ -1114,6 +1119,7 @@ void main() {
           ..nextPlan = _planFor(id, 160)
           ..rawPaths = const []
           ..awaitJoinMessage = '未能自动连接设备热点，请手动加入「WiFi-test」'
+          ..awaitJoinStage = null
           ..waitResult = false;
         final cleanupGate = Completer<void>();
         _wifi.waitGate = cleanupGate;
@@ -1524,6 +1530,7 @@ class _TestWifi extends WifiExportService {
   WifiExportPlan? nextPlan;
   List<String> rawPaths = const [];
   String awaitJoinMessage = '设备热点启动中…';
+  WifiAutoJoinStage? awaitJoinStage = WifiAutoJoinStage.starting;
   bool waitResult = true;
   Completer<void>? openGate;
   Completer<void>? waitGate;
@@ -1570,6 +1577,7 @@ class _TestWifi extends WifiExportService {
         ssid: endpoint.ssid,
         password: endpoint.password,
         endpoint: endpoint,
+        autoJoinStage: awaitJoinStage,
       ),
     );
     await Future<void>.delayed(Duration.zero);

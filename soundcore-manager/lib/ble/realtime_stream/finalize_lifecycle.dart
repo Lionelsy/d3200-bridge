@@ -189,7 +189,7 @@ extension _RealtimeStreamFinalize on RealtimeBleStream {
             fileId: id,
             path: null,
             bytesReceived: bytes,
-            message: '实时文件不完整',
+            message: AppL10n.current.realtimeFileIncomplete,
             finalizeReason: reason,
             sequenceGaps: gaps,
             resumedSession: resumed,
@@ -212,7 +212,7 @@ extension _RealtimeStreamFinalize on RealtimeBleStream {
             fileId: id,
             path: null,
             bytesReceived: bytes,
-            message: '实时文件已被新录音接替',
+            message: AppL10n.current.realtimeTakeSuperseded,
             finalizeReason: reason,
             sequenceGaps: gaps,
             resumedSession: resumed,
@@ -229,7 +229,9 @@ extension _RealtimeStreamFinalize on RealtimeBleStream {
           fileId: id,
           path: path,
           bytesReceived: bytes,
-          message: keepActive ? '已暂停接收' : '实时文件已保存',
+          message: keepActive
+              ? AppL10n.current.realtimeReceivePaused
+              : AppL10n.current.realtimeFileSaved,
           finalizeReason: reason,
           sequenceGaps: gaps,
           resumedSession: resumed,

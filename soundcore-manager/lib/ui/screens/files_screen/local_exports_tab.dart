@@ -206,13 +206,14 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
 
   Future<void> _saveSelected(BuildContext context, Set<String> selected) async {
     if (selected.isEmpty || _mutationInFlight) return;
+    final l = context.l10n;
     setState(() => _saving = true);
     try {
       final paths = await context
           .read<RecorderController>()
           .prepareLocalSharePaths(selected);
       if (!context.mounted) return;
-      if (paths.isEmpty) throw StateError('所选文件不存在');
+      if (paths.isEmpty) throw StateError('selected_file_missing');
 
       final box = context.findRenderObject() as RenderBox?;
       final origin = box == null
@@ -221,8 +222,8 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
       final result = await SharePlus.instance.share(
         ShareParams(
           files: paths.map(XFile.new).toList(),
-          title: '保存或分享录音',
-          subject: '录音导出',
+          title: l.libraryShareTitle,
+          subject: l.libraryShareSubject,
           sharePositionOrigin: origin,
         ),
       );
@@ -237,15 +238,13 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            '无法分享：${error.failed.length} 个文件无法导出，请检查文件后重试',
-          ),
+          content: Text(l.libraryShareFailedCount(error.failed.length)),
         ),
       );
     } catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('无法打开分享菜单，请重试')));
+          .showSnackBar(SnackBar(content: Text(l.libraryShareMenuFailed)));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -265,31 +264,32 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     required int hiddenCount,
     bool single = false,
   }) async {
-    final hiddenSuffix = hiddenCount > 0
-        ? '\n其中 $hiddenCount 项不在当前搜索结果中，已一并选中。'
-        : '';
-    const copies = '同一录音的 .wav/.opus/.ogg/.opus.bin 副本会一并删除。';
+    final l = context.l10n;
+    final title = single
+        ? l.libraryDeleteLocalSingleTitle
+        : l.libraryDeleteLocalBatchTitle;
+    final body = single
+        ? l.libraryDeleteLocalSingleBody
+        : hiddenCount > 0
+        ? l.libraryDeleteLocalBatchBodyHidden(count, hiddenCount)
+        : l.libraryDeleteLocalBatchBody(count);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         scrollable: true,
-        title: Text(single ? '删除这个本地录音？' : '删除所选录音？'),
-        content: Text(
-          single
-              ? '将永久删除这个本地录音，以及对应的文字稿/说话人姓名/翻译；'
-                    '$copies此操作无法撤销。'
-              : '将永久删除所选的 $count 个本地录音，以及对应的文字稿/说话人姓名/翻译；'
-                    '$copies此操作无法撤销。'
-                    '$hiddenSuffix',
-        ),
+        title: Text(title),
+        content: Text(body),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
+            child: Text(l.commonCancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('删除', style: TextStyle(color: AppColors.coral)),
+            child: Text(
+              l.libraryDelete,
+              style: const TextStyle(color: AppColors.coral),
+            ),
           ),
         ],
       ),
@@ -341,9 +341,12 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     final failed =
         result.failed.isNotEmpty || controller.exportedPaths.contains(path);
     final messenger = ScaffoldMessenger.of(context);
+    final l = context.l10n;
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
-      SnackBar(content: Text(failed ? '删除失败，请重试' : '已删除 1 个录音')),
+      SnackBar(
+        content: Text(failed ? l.libraryDeleteFailed : l.libraryDeletedCount(1)),
+      ),
     );
   }
 
@@ -357,18 +360,19 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     Rect? origin,
   ) async {
     if (_mutationInFlight) return;
+    final l = context.l10n;
     setState(() => _saving = true);
     try {
       final paths = await context
           .read<RecorderController>()
           .prepareLocalSharePaths([path]);
-      if (paths.isEmpty) throw StateError('录音文件不存在');
+      if (paths.isEmpty) throw StateError('recording_file_missing');
       if (!context.mounted) return;
       await SharePlus.instance.share(
         ShareParams(
           files: paths.map(XFile.new).toList(),
-          title: '保存或分享录音',
-          subject: '录音导出',
+          title: l.libraryShareTitle,
+          subject: l.libraryShareSubject,
           sharePositionOrigin: origin,
         ),
       );
@@ -376,15 +380,13 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            '无法分享：${error.failed.length} 个文件无法导出，请检查文件后重试',
-          ),
+          content: Text(l.libraryShareFailedCount(error.failed.length)),
         ),
       );
     } catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('无法打开分享菜单，请重试')));
+          .showSnackBar(SnackBar(content: Text(l.libraryShareMenuFailed)));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -419,8 +421,11 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
       // reason instead of collapsing every failure into the generic copy; only
       // an unknown or empty-message error gets the fallback.
       final reason = error is StateError ? error.message.trim() : '';
+      final l = context.l10n;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(reason.isEmpty ? '无法重命名，请检查名称后重试' : reason)),
+        SnackBar(
+          content: Text(reason.isEmpty ? l.libraryRenameFailedGeneric : reason),
+        ),
       );
     } finally {
       if (mounted) setState(() => _renaming = false);
@@ -525,18 +530,22 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     });
 
     final messenger = ScaffoldMessenger.of(context);
+    final l = context.l10n;
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
         content: Text(
           failedPaths.isEmpty
-              ? '已删除 ${result.deleted} 个录音'
-              : '已删除 ${result.deleted} 个录音，${failedPaths.length} 个失败',
+              ? l.libraryDeletedCount(result.deleted)
+              : l.libraryDeletedWithFailures(
+                  result.deleted,
+                  failedPaths.length,
+                ),
         ),
         action: failedPaths.isEmpty
             ? null
             : SnackBarAction(
-                label: '重试',
+                label: l.libraryRetry,
                 onPressed: () {
                   if (!mounted) return;
                   _runDeleteSelected(context, paths: failedPaths);
@@ -601,13 +610,14 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
 
     final messenger = ScaffoldMessenger.of(this.context);
     messenger.hideCurrentSnackBar();
+    final l = this.context.l10n;
     final text = outcome.failed.isEmpty
         ? outcome.renamed > 0
-              ? '已重命名 ${outcome.renamed} 个录音'
-              : '没有需要重命名的录音'
+              ? l.libraryRenamedCount(outcome.renamed)
+              : l.libraryNothingToRename
         : outcome.renamed > 0
-        ? '已重命名 ${outcome.renamed} 个录音，${outcome.failed.length} 个失败'
-        : '${outcome.failed.length} 个重命名失败';
+        ? l.libraryRenamedWithFailures(outcome.renamed, outcome.failed.length)
+        : l.libraryRenameFailedCount(outcome.failed.length);
     messenger.showSnackBar(SnackBar(content: Text(text)));
   }
 
@@ -697,6 +707,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
   Widget build(BuildContext context) {
     super.build(context);
     final c = context.watch<RecorderController>();
+    final l = context.l10n;
     bool selectable(String path) => _isSelectablePath(c, path);
     // Never mutate `_selected` in build. Locked/stale rows are filtered into a
     // derived set used for the count and every batch action; when a lock
@@ -749,7 +760,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
           boxKey: const ValueKey('local-recording-search-box'),
           sortKey: const ValueKey('local-recording-sort'),
           selectKey: const ValueKey('local-select-toggle'),
-          hint: '搜索标题或文字稿',
+          hint: l.librarySearchLocalHint,
           controller: widget.searchController,
           focusNode: widget.searchFocusNode,
           sort: widget.sort,
@@ -769,7 +780,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                 selectablePaths.isNotEmpty &&
                 selectablePaths.every(effectiveSelected.contains),
             saving: _saving,
-            saveLabel: _saving ? '保存中…' : '保存所选',
+            saveLabel: _saving ? l.librarySavingLabel : l.librarySaveSelected,
             showRename: true,
             onRename: renameDisabled ? null : () => _renameSelected(context),
             onSelectAll: _saving || _deleting || selectablePaths.isEmpty
@@ -810,8 +821,8 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
           const SizedBox(height: AppSpacing.xs),
           _LibraryStaleStrip(
             stripKey: const ValueKey('local-list-stale'),
-            failureText: '刷新本地列表失败，列表可能不是最新',
-            retryingText: '正在重新读取本地库…',
+            failureText: l.libraryLocalListStale,
+            retryingText: l.libraryReloadingLocalList,
             retryKey: const ValueKey('retry-local-list-stale'),
             retrying: _retryingLocal,
             onRetry: _refreshLocalList,
@@ -838,20 +849,20 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                   notification.depth == 0 &&
                   notification.metrics.axis == Axis.vertical,
               child: widget.paths.isEmpty && c.localFilesLoading
-                ? const _LoadingHint(
-                    key: ValueKey('local-list-loading'),
-                    label: '正在读取本地录音…',
+                ? _LoadingHint(
+                    key: const ValueKey('local-list-loading'),
+                    label: l.libraryLoadingLocal,
                   )
                 : widget.paths.isEmpty && c.localLibraryLoadFailed
                 ? _ScrollableHint(
                     hint: _Hint(
                       icon: Icons.error_outline_rounded,
-                      title: '无法读取本地录音',
-                      body: '本地目录暂时不可用，请重试。',
+                      title: l.libraryLocalLoadFailedTitle,
+                      body: l.libraryLocalLoadFailedBody,
                       action: TextButton(
                         key: const ValueKey('retry-local-list'),
                         onPressed: c.refreshLocalFiles,
-                        child: const Text('重试'),
+                        child: Text(l.libraryRetry),
                       ),
                     ),
                   )
@@ -859,8 +870,8 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                 ? _ScrollableHint(
                     hint: _Hint(
                       icon: Icons.folder_open_rounded,
-                      title: '暂无本地录音',
-                      body: '用设备开始录音，或在「设备端」下载已有录音。',
+                      title: l.libraryLocalEmptyTitle,
+                      body: l.libraryLocalEmptyBody,
                       action: Wrap(
                         alignment: WrapAlignment.center,
                         crossAxisAlignment: WrapCrossAlignment.center,
@@ -876,7 +887,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                               Icons.fiber_manual_record_rounded,
                               size: 14,
                             ),
-                            label: const Text('开始录音'),
+                            label: Text(l.menuStartRecording),
                             style: FilledButton.styleFrom(
                               minimumSize: const Size(0, AppLayout.controlMd),
                               padding: const EdgeInsets.symmetric(
@@ -906,7 +917,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                            child: const Text('查看设备端'),
+                            child: Text(l.libraryViewDeviceTab),
                           ),
                         ],
                       ),
@@ -916,12 +927,12 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                 ? _ScrollableHint(
                     hint: _Hint(
                       icon: Icons.search_off_rounded,
-                      title: '没有匹配的录音',
-                      body: '换个关键词试试，或清除搜索。',
+                      title: l.libraryNoMatchesTitle,
+                      body: l.libraryNoMatchesBody,
                       action: TextButton(
                         key: const ValueKey('clear-local-search'),
                         onPressed: _clearSearch,
-                        child: const Text('清除搜索'),
+                        child: Text(l.libraryClearSearch),
                       ),
                     ),
                   )

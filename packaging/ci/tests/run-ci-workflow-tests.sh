@@ -103,6 +103,28 @@ macos_runs = macos_steps.map { |s| s["run"].to_s }.join("\n")
   check(failures, macos_runs.include?(cmd), "macos job still runs: #{cmd}")
 end
 
+gen_step = macos_steps.find { |s| s["name"].to_s == "flutter gen-l10n freshness" }
+check(failures, !gen_step.nil?, "macos job has the flutter gen-l10n freshness step")
+if gen_step
+  gen_run = gen_step["run"].to_s
+  generate_index = macos_steps.index(gen_step)
+  analyze_index = macos_steps.index { |s| s["name"].to_s == "flutter analyze" }
+  check(failures, gen_run.include?("flutter gen-l10n"),
+        "gen-l10n freshness reruns flutter gen-l10n")
+  check(failures,
+        gen_run.include?("shasum -a 256") &&
+          gen_run.include?("LC_ALL=C sort -z") &&
+          gen_run.include?("before=") &&
+          gen_run.include?("after="),
+        "gen-l10n freshness compares sorted SHA-256 lists before and after generation")
+  check(failures,
+        gen_run.include?('git status --porcelain --untracked-files=all -- "$generated"'),
+        "gen-l10n freshness rejects untracked or uncommitted generated files")
+  check(failures,
+        !analyze_index.nil? && generate_index < analyze_index,
+        "gen-l10n freshness runs before flutter analyze")
+end
+
 bridge_step = macos_steps.find { |s| s["name"].to_s.include?("bridge universal compile") }
 check(failures, !bridge_step.nil?, "macos job has the universal bridge compile step")
 if bridge_step

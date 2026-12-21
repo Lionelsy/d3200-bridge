@@ -1,3 +1,5 @@
+import '../l10n/app_l10n.dart';
+
 /// Inventory of supported `.wav` files in the exports directory.
 ///
 /// [reclaimableBytes] only counts WAVs whose raw Opus is still beside them and
@@ -79,15 +81,26 @@ class StorageSummary {
     return '${_formatKb(boundedUsed)} / ${_formatKb(boundedTotal)}';
   }
 
-  /// `12 个 · 45.6 MB`.
-  String get localLabel => '$localCount 个 · ${_formatBytes(localBytes)}';
+  /// `12 个 · 45.6 MB`, in [AppL10n.current].
+  String get localLabel => localLabelFor(AppL10n.current);
 
-  /// `待自动删除 2`.
-  String get pendingLabel => '待自动删除 $pendingDeletes';
+  /// Localized projection of [localLabel] for an explicit [l].
+  String localLabelFor(AppLocalizations l) =>
+      l.storageLocalSummary(localCount, _formatBytes(localBytes));
 
-  /// `WAV 9 · 可清理约 1.8 GB`.
-  String get wavLabel =>
-      'WAV ${wav.count} · 可清理约 ${_formatBytes(wav.reclaimableBytes)}';
+  /// `待自动删除 2`, in [AppL10n.current].
+  String get pendingLabel => pendingLabelFor(AppL10n.current);
+
+  /// Localized projection of [pendingLabel] for an explicit [l].
+  String pendingLabelFor(AppLocalizations l) =>
+      l.storagePendingDeleteLabel(pendingDeletes);
+
+  /// `WAV 9 · 可清理约 1.8 GB`, in [AppL10n.current].
+  String get wavLabel => wavLabelFor(AppL10n.current);
+
+  /// Localized projection of [wavLabel] for an explicit [l].
+  String wavLabelFor(AppLocalizations l) =>
+      l.storageWavSummary(wav.count, _formatBytes(wav.reclaimableBytes));
 
   static String _formatKb(int kb) {
     if (kb >= 1024 * 1024) {

@@ -1390,6 +1390,14 @@ void main() {
 
   // ── Device header bounds ──────────────────────────────────────────────
 
+  /// Mirrors the device header's minimum viewport in device_files_tab.dart:
+  /// when the hidden-selection hint wraps to two lines at 2x, the viewport must
+  /// still fit both lines plus the trailing spacing used after the header.
+  double deviceHeaderMinViewport(TextScaler scaler) => math.max(
+    math.max(40.0, scaler.scale(13) + 28.0),
+    (scaler.scale(11) * 1.25 * 2 + AppSpacing.sm).ceil() + 1.0,
+  );
+
   ({
     double cap,
     double headerHeight,
@@ -1458,7 +1466,7 @@ void main() {
     await openDeviceTab(tester, 20);
 
     final scaler = const TextScaler.linear(1);
-    final minHeaderViewport = math.max(40.0, scaler.scale(13) + 28.0);
+    final minHeaderViewport = deviceHeaderMinViewport(scaler);
     final deviceRowReserve =
         AppLayout.deviceRowHeight +
         (scaler.scale(13) - 13) * 2;
@@ -1503,12 +1511,12 @@ void main() {
     await tester.pump();
 
     final scaler = const TextScaler.linear(2);
-    final minHeaderViewport = math.max(40.0, scaler.scale(13) + 28.0);
+    final minHeaderViewport = deviceHeaderMinViewport(scaler);
     final deviceRowReserve =
         AppLayout.deviceRowHeight +
         (scaler.scale(13) - 13) * 2;
     final rowsReserve = deviceRowReserve * 2 + 1;
-    expect(minHeaderViewport, 54);
+    expect(minHeaderViewport, 64);
     expect(deviceRowReserve, 82);
     expect(rowsReserve, 165);
 
@@ -1570,7 +1578,7 @@ void main() {
     await openDeviceTab(tester, 2);
 
     final scaler = const TextScaler.linear(1);
-    final minHeaderViewport = math.max(40.0, scaler.scale(13) + 28.0);
+    final minHeaderViewport = deviceHeaderMinViewport(scaler);
     final deviceRowReserve =
         AppLayout.deviceRowHeight +
         (scaler.scale(13) - 13) * 2;
@@ -1610,7 +1618,7 @@ void main() {
     await tester.pump();
 
     final scaler = const TextScaler.linear(2);
-    final minHeaderViewport = math.max(40.0, scaler.scale(13) + 28.0);
+    final minHeaderViewport = deviceHeaderMinViewport(scaler);
     final deviceRowReserve =
         AppLayout.deviceRowHeight +
         (scaler.scale(13) - 13) * 2;

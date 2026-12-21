@@ -57,6 +57,9 @@ CI 有两个并行 job：
 ```bash
 flutter --version
 cd soundcore-manager && flutter pub get --enforce-lockfile
+(cd soundcore-manager && flutter gen-l10n)
+# 生成前后比对 soundcore-manager/lib/l10n/generated 全文件排序后的 shasum -a 256 清单；
+# CI 另断言该目录在 git status --porcelain --untracked-files=all 中为空
 cd soundcore-manager && flutter analyze
 cd soundcore-manager && flutter test          # TMPDIR 指向 runner.temp 下的独立临时目录，并断言未写共享 temp 根
 cd soundcore-manager && flutter build macos --debug
@@ -78,14 +81,17 @@ strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- '--monitor-idle-sleep'
 "$RUNNER_TEMP/pcm2blackhole" --self-test
 ```
 
-这条 job 证明：Dart 代码通过 analyze 与全量单元/组件测试（含测试内 `git diff HEAD`
-用例，checkout 提供 `.git`）、debug App 能编译、桥接能编出同时含 `arm64` 与 `x86_64`
-的 universal helper 且保留 `--parent-pid`、`engine restart succeeded` 与
-`--monitor-idle-sleep` 三个标记（标记契约见 `packaging/verify-offline.sh:120-133`），
+这条 job 证明：生成的多语言代码与 `soundcore-manager/lib/l10n/*.arb` 同步
+（`flutter gen-l10n` 前后 `lib/l10n/generated/` 全文件的排序 SHA-256 清单一致，且该目录
+在 git status 中无未跟踪或未提交改动；`flutter test` 自身不会重新生成，生成文件必须入库）、Dart 代码通过 analyze 与全量单元/组件测试（含测试内 `git diff HEAD`
+用例，checkout 提供 `.git`；以及 ARB 一致性、生成代码不含漏译中文、英文长度预算、
+本地化源码卫生门禁与英文布局矩阵）、debug App 能编译、桥接能编出同时含 `arm64` 与
+`x86_64` 的 universal helper 且保留 `--parent-pid`、`engine restart succeeded` 与
+`--monitor-idle-sleep` 三个标记（标记契约见 `packaging/verify-offline.sh:156-169`），
 并通过离线 `--self-test`。
 
-它**不**证明：原生 RunnerTests、Release App/安装包/驱动、真实音频设备、BLE、自动删除、
-Typeless 转写。
+它**不**证明：原生 RunnerTests（含菜单栏本地化与 bundle 资源本地化用例）、Release
+App/安装包/驱动、真实音频设备、BLE、自动删除、Typeless 转写。
 
 ### `offline-checks`（offline static checks）
 
@@ -185,6 +191,7 @@ Actions 已实跑**；首次真实运行必须记录 run URL/结果。完整维�
 |---|---|---|
 | `cd soundcore-manager && flutter analyze` | Dart 静态分析 | 与 CI 相同 |
 | `cd soundcore-manager && flutter test` | 全量 Dart 测试 | 与 CI 相同；定向测试见下 |
+| 记录 `soundcore-manager/lib/l10n/generated` 全文件的排序 `shasum -a 256` 清单 → `(cd soundcore-manager && flutter gen-l10n)` → 再比对清单 | `lib/l10n/generated/` 与 `lib/l10n/*.arb` 同步（`flutter test` 不会重新生成）；CI 另断言该目录 `git status --porcelain --untracked-files=all` 为空 | 与 CI 相同；不一致时重跑 `flutter gen-l10n` 并提交生成结果，禁止手改生成文件 |
 | `cd soundcore-manager && flutter build macos --debug` | debug App 可编译，触发 `pod install` | 与 CI 相同 |
 | `cd bridge && swiftc -swift-version 5 -o /tmp/pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift -framework AVFoundation -framework CoreAudio`，再对二进制跑 `strings -a` 加 `grep -F` 检查三个标记（`--parent-pid`、`engine restart succeeded`、`--monitor-idle-sleep`），并运行 `/tmp/pcm2blackhole --self-test` | 桥接独立编译 + 标记 + 离线自测 | 与 CI 相同（CI 另外用 `arm64` 与 `x86_64` 两个 target 编译后 `lipo -create`，再过 `packaging/ci/check-helper-arch.sh`）；`--parent-pid` 缺失 = 父进程监督失效 |
 | `./packaging/verify-r4.sh` | 驱动改名/部署静态检查；缺产物报 SKIP | `packaging/verify-r4.sh:4-18` |
@@ -213,6 +220,15 @@ flutter test test/platform/bridge_health_test.dart
 flutter test test/ui/menu_bar_snapshot_test.dart
 ```
 
+涉及界面文案、ARB 或菜单栏本地化时，另跑 `test/l10n/` 下的相关测试（如
+`arb_parity_test.dart`、`arb_forbidden_token_test.dart`、`generated_code_test.dart`、
+`en_length_budget_test.dart`、`app_locale_resolver_test.dart`、
+`app_settings_locale_test.dart`）、`test/ui/settings_language_row_test.dart`、
+`test/ui/en_layout_matrix_test.dart` 与 `test/tooling/` 的 `native_l10n_source_test.dart`、
+`menu_bar_localization_test.dart`、`menu_bar_xib_strings_test.dart`；本地化源码卫生门禁
+（`lib/l10n/` 之外的 `lib/**/*.dart` 不得新增中文字符串字面量，只白名单既有固定项）随全量
+`flutter test` 运行。原生菜单栏语言切换用例见 §3。
+
 桥接/soak 相关改动的非硬件验证是上面的独立 `swiftc` 编译 + 标记检查（以及
 `--self-test`）；30 分钟 soak 属于硬件门禁（§4）。
 
@@ -222,7 +238,7 @@ Flutter 的 macOS debug 构建不会重新编译或重新嵌入
 `Contents/Resources/pcm2blackhole`：改过 `bridge/` 之后重新构建 Debug App，内嵌的仍可能是
 上一次构建的二进制。`packaging/check-embedded-helper.sh` 是只校验门禁，
 `packaging/verify-offline.sh` 的 embedded debug helper stage 也只校验不重嵌
-（`packaging/verify-offline.sh:135-137`）。
+（`packaging/verify-offline.sh:171-173`）。
 
 `packaging/embed-debug-helper.sh` 负责重新编译并嵌入：
 
@@ -252,7 +268,7 @@ Flutter 的 macOS debug 构建不会重新编译或重新嵌入
 
 原生 RunnerTests（先构建 debug App，让 `macos/Pods` 与 `Podfile.lock` 同步；
 否则 `xcodebuild test` 会在 `[CP] Check Pods Manifest.lock` 阶段中止，
-`packaging/verify-offline.sh:91-105`）：
+`packaging/verify-offline.sh:112-128`）：
 
 ```bash
 cd soundcore-manager
@@ -265,11 +281,24 @@ xcodebuild test -quiet \
   -only-testing:RunnerTests
 ```
 
-`./packaging/verify-offline.sh` 覆盖同一条链的本地门禁：analyze、全量 `flutter test`、
-debug 构建、上面的 RunnerTests、桥接编译/标记、debug helper 嵌入检查（脚本头
-`packaging/verify-offline.sh:2-16`；RunnerTests 在 `:99-105`；桥接标记在 `:120-133`；
-embedded debug helper 检查在 `:135-137`，只校验不重嵌）。它包含 GUI 步骤：没有 GUI 会话时，
-手动跑其余 stage 并把 RunnerTests 记为 BLOCKED，不要把整个脚本报成 PASS。
+`./packaging/verify-offline.sh` 覆盖同一条链的本地门禁：许可检查、gen-l10n 新鲜度、
+analyze、全量 `flutter test`、debug 构建、上面的 RunnerTests、桥接编译/标记、debug helper
+嵌入检查（脚本头 `packaging/verify-offline.sh:1-17`；gen-l10n 新鲜度在 `:49-67`；
+RunnerTests 在 `:120-141`，从 xcresult 统计并打印 `Executed N tests`，低于 400 或出现
+failed/skipped 即失败；桥接标记在 `:156-169`；embedded debug helper 检查在 `:171-173`，只校验不重嵌）。
+它包含 GUI 步骤：没有 GUI 会话时，手动跑其余 stage 并把 RunnerTests 记为 BLOCKED，
+不要把整个脚本报成 PASS。
+
+RunnerTests 中的语言切换用例覆盖：原生菜单栏内置中文默认表、Dart 通过
+`updateLocalization` 推送 `{locale, strings}` 后静态菜单 / popover 行标题 / 声场 chip /
+默认输入行 / 辅助功能标签 / tooltip 的切换、过渡期冻结标签双表匹配、`revision` 触发重绘、
+`force` 刷新并重测高度、提醒时间格式 locale 与畸形载荷拒绝，以及 bundle 声明
+`CFBundleLocalizations`（`en` + `zh-Hans`）、`Bundle.main.localizations` 含 `zh-Hans`、
+`zh-Hans.lproj/InfoPlist.strings` 恰有四个权限说明键
+（`soundcore-manager/macos/RunnerTests/MenuBarLocalizationTests.swift` 与
+`RunnerTests.swift`）。这些用例同样需要已登录的 macOS GUI 会话，不进 CI；无 GUI 时记
+BLOCKED。它们只验证原生层行为，不等于真机界面语言切换、主菜单或权限弹窗语言已经验收；
+真机确认前不得记为已验证。
 
 debug 产物名由 `soundcore-manager/macos/Runner/Configs/AppInfo.xcconfig` 的
 `PRODUCT_NAME` 决定（当前是 `D3200 Bridge`）。`packaging/verify-offline.sh` 的

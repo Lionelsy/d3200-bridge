@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
@@ -20,18 +21,24 @@ class AutoDeleteNoticeBanner extends StatelessWidget {
   /// already watch; null falls back to the ambient [Provider].
   final RecorderController? controller;
 
-  static const String title = '用完删除设备录音（已开启）';
+  /// Current-locale title. Kept as a static getter for existing callers and
+  /// tests; prefer [titleFor] inside widgets that already resolved a locale.
+  static String get title => titleFor(AppL10n.current);
+
+  static String titleFor(AppLocalizations l) => l.homeAutoDeleteNoticeTitle;
+
+  /// Current-locale [summary]. See [title].
+  static String get summary => summaryFor(AppL10n.current);
 
   /// Two-line summary for the Files header card. The full disclosure stays in
   /// [message] behind 「详情」 so the card cannot push the storage overview out
   /// of the bounded (45 %) header.
-  static const String summary = '仅 App 开始并正常结束、本地副本完整时删除；其余保留。';
+  static String summaryFor(AppLocalizations l) => l.homeAutoDeleteNoticeSummary;
 
-  static const String message =
-      '这是已有设置，不是本次更新新增的删除行为。仅当本次录音由本 App 开始并正常结束、'
-      '且 Mac 本地副本完整校验通过时，才会删除设备内的这份录音。\n'
-      '设备按键开始的录音、暂停过或断连过的录音一律保留；Mac 副本和文字稿始终保留。\n'
-      '可在「设置 → 录音保留」关闭该功能；关闭这张卡片后不再提示。';
+  /// Current-locale [message]. See [title].
+  static String get message => messageFor(AppL10n.current);
+
+  static String messageFor(AppLocalizations l) => l.homeAutoDeleteNoticeMessage;
 
   @override
   Widget build(BuildContext context) {
@@ -43,14 +50,15 @@ class AutoDeleteNoticeBanner extends StatelessWidget {
       listenable: c,
       builder: (context, _) {
         if (!c.shouldShowAutoDeleteNotice) return const SizedBox.shrink();
+        final l = context.l10n;
         return Padding(
           // The parent Files header can scroll; the banner only needs to
           // separate itself from the export/storage cards below.
           padding: const EdgeInsets.only(bottom: AppSpacing.sm),
           child: InlineBanner(
             key: const ValueKey('auto-delete-notice'),
-            title: title,
-            message: summary,
+            title: titleFor(l),
+            message: summaryFor(l),
             color: AppColors.accent,
             icon: Icons.info_outline_rounded,
             // The header above the storage card is height-bounded, so the card
@@ -75,27 +83,30 @@ class AutoDeleteNoticeBanner extends StatelessWidget {
 Future<void> _showNoticeDetails(BuildContext context) {
   return showDialog<void>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: const Text(AutoDeleteNoticeBanner.title),
-      content: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.5,
-        ),
-        child: SingleChildScrollView(
-          key: const ValueKey('auto-delete-notice-details-scroll'),
-          child: SelectableText(
-            AutoDeleteNoticeBanner.message,
-            key: const ValueKey('auto-delete-notice-details'),
-            style: AppType.body,
+    builder: (dialogContext) {
+      final l = dialogContext.l10n;
+      return AlertDialog(
+        title: Text(AutoDeleteNoticeBanner.titleFor(l)),
+        content: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.5,
+          ),
+          child: SingleChildScrollView(
+            key: const ValueKey('auto-delete-notice-details-scroll'),
+            child: SelectableText(
+              AutoDeleteNoticeBanner.messageFor(l),
+              key: const ValueKey('auto-delete-notice-details'),
+              style: AppType.body,
+            ),
           ),
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(),
-          child: const Text('关闭'),
-        ),
-      ],
-    ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(l.commonClose),
+          ),
+        ],
+      );
+    },
   );
 }

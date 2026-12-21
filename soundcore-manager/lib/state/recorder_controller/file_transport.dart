@@ -224,7 +224,9 @@ extension _RecorderControllerFileTransport on RecorderController {
     void Function()? onWireCompleted,
   }) {
     if (_wireBroken || !_ble.isConnected) {
-      return Future<void>.error(StateError('未连接'));
+      return Future<void>.error(
+        StateError(AppL10n.current.menuStateDisconnected),
+      );
     }
     return _wire.write(
       frame,
@@ -240,7 +242,9 @@ extension _RecorderControllerFileTransport on RecorderController {
   /// they can never overtake a control frame that was enqueued first.
   Future<void> _writeStreaming(List<int> frame) {
     if (_wireBroken || !_ble.isConnected) {
-      return Future<void>.error(StateError('未连接'));
+      return Future<void>.error(
+        StateError(AppL10n.current.menuStateDisconnected),
+      );
     }
     return _wire.write(frame, wireClass: WireClass.streaming);
   }
@@ -250,7 +254,9 @@ extension _RecorderControllerFileTransport on RecorderController {
     bool Function() stillValid,
   ) {
     if (_wireBroken || !_ble.isConnected) {
-      return Future<void>.error(StateError('未连接'));
+      return Future<void>.error(
+        StateError(AppL10n.current.menuStateDisconnected),
+      );
     }
     return _wire.write(
       frame,
@@ -275,21 +281,68 @@ extension _RecorderControllerFileTransport on RecorderController {
     }
   }
 
+  /// Error message for [base] with the current device's firmware advice.
+  ///
+  /// The raw firmware version is captured when the error is raised; the base
+  /// sentence and the firmware clause are rendered together in the active
+  /// locale so a locale switch re-translates both.
+  UserMessage _firmwareAdvisedError(UserMessage base) {
+    final version = _firmwareVersionFor(_currentDeviceId);
+    return UserMessage(
+      key: base.key,
+      args: base.args,
+      statusKind: base.statusKind,
+      includesAction: base.includesAction,
+      build: (l, args) => FirmwareCompat.appendClause(
+        base.build(l, args),
+        FirmwareCompat.failureClause(version, l10n: l),
+      ),
+    );
+  }
+
   Future<bool> _sendChecked(
     List<int> frame, {
-    String? label,
+    UserMessage? label,
+    void Function()? onWireStarted,
+    void Function()? onWireCompleted,
+  }) {
+    return _sendCheckedWithLabel(
+      frame,
+      label: label,
+      onWireStarted: onWireStarted,
+      onWireCompleted: onWireCompleted,
+    );
+  }
+
+  Future<bool> _sendCheckedWithLabel(
+    List<int> frame, {
+    UserMessage? label,
+    String? legacyLabel,
     void Function()? onWireStarted,
     void Function()? onWireCompleted,
   }) async {
     if (!_ble.isConnected) {
-      errorMessage = '未连接';
+      _setError(M.notConnected);
       notifyListeners();
       return false;
     }
-    final previousStatus = statusMessage;
+    final previousStatus = _captureStatus();
+    final expectedStatus = label != null
+        ? _statusSnapshotFor(label)
+        : legacyLabel != null
+        ? (
+            source: null,
+            kind: RecorderController._legacyStatusKind(legacyLabel),
+            text: legacyLabel,
+          )
+        : null;
     if (_interactiveWriteDepth == 0) phase = AppPhase.busy;
     _interactiveWriteDepth++;
-    if (label != null) statusMessage = label;
+    if (label != null) {
+      _setStatus(label);
+    } else if (legacyLabel != null) {
+      _setStatusText(legacyLabel);
+    }
     notifyListeners();
     try {
       await _writeWire(
@@ -300,22 +353,24 @@ extension _RecorderControllerFileTransport on RecorderController {
       );
       // A command just went through — any earlier error (e.g. a stale
       // "未连接" from a command that raced a disconnect) is no longer true.
-      errorMessage = null;
+      _setErrorText(null);
       return true;
     } on TimeoutException {
-      if (label != null && statusMessage == label) {
-        statusMessage = previousStatus;
+      if (expectedStatus != null &&
+          _sameStatusSnapshot(_captureStatus(), expectedStatus)) {
+        _restoreStatus(previousStatus);
       }
-      errorMessage = '设备无响应，请重新连接';
+      _setError(M.deviceNoResponse);
       return false;
     } catch (e) {
       // Only roll back the optimistic label we set; a newer status from a
       // concurrent packet/flow must win.
-      if (label != null && statusMessage == label) {
-        statusMessage = previousStatus;
+      if (expectedStatus != null &&
+          _sameStatusSnapshot(_captureStatus(), expectedStatus)) {
+        _restoreStatus(previousStatus);
       }
       logAppError('wire write', e);
-      errorMessage = bleErrorText(e);
+      _setErrorText(bleErrorText(e));
       return false;
     } finally {
       _interactiveWriteDepth--;
@@ -387,10 +442,11 @@ extension _RecorderControllerFileTransport on RecorderController {
     phase = connected ? AppPhase.ready : AppPhase.idle;
   }
 
-  Future<void> _send(List<int> frame, {String? label}) async {
+  Future<void> _send(List<int> frame, {UserMessage? label}) async {
     await _sendChecked(frame, label: label);
   }
 
+  /// Sends a command with a legacy plain-text status label.
   /// Starts (or joins) a list generation and waits until its first write has
   /// been issued. Used by call sites that only need the request on the wire.
   Future<void> _requestFileList(
@@ -535,7 +591,7 @@ extension _RecorderControllerFileTransport on RecorderController {
       if (run.publish) {
         final sent = await _sendChecked(
           DeviceCommands.listFilesWithEndTime(page: 0),
-          label: '正在获取录音列表…',
+          label: M.listingFiles,
           onWireCompleted: markOnWire,
         );
         if (!sent) {
@@ -556,7 +612,7 @@ extension _RecorderControllerFileTransport on RecorderController {
     } catch (error) {
       debugPrint('[Files] list request failed: $error');
       if (run.publish) {
-        errorMessage = '无法获取录音列表，请重试';
+        _setError(M.listFilesFailed);
       }
       _finishFileListRun(run, _FileListResult.writeFailed, suspect: true);
     } finally {
@@ -628,18 +684,18 @@ extension _RecorderControllerFileTransport on RecorderController {
           // cancellation suppression; an empty page is not evidence that the
           // device dropped the id.
           if (!run.suspect && files.isNotEmpty) _pruneUserCancelledExportIds();
-          statusMessage = '${files.length} 条录音';
+          _setStatus(M.recordingCount(files.length));
           final lastList = run.lastList;
           if (lastList != null) {
             _kickRealtimeFromFileList(lastList, run: run);
             _scheduleAutoTransferMissing();
           }
         } else if (result == _FileListResult.timeout) {
-          errorMessage = '刷新超时，请下拉重试';
+          _setError(M.refreshTimeout);
         } else if (result == _FileListResult.incomplete) {
-          errorMessage ??= '无法获取全部录音，请刷新重试';
+          if (errorMessage == null) _setError(M.loadAllRecordingsFailed);
         } else if (result == _FileListResult.writeFailed) {
-          errorMessage ??= '无法获取录音列表，请重试';
+          if (errorMessage == null) _setError(M.listFilesFailed);
         }
       }
       // Only a complete, non-suspect generation may later supply a manifest to
@@ -732,7 +788,7 @@ extension _RecorderControllerFileTransport on RecorderController {
       run.page++;
       final requestedPage = run.page;
       if (run.publish) {
-        statusMessage = '正在获取录音列表…（${files.length} 条）';
+        _setStatus(M.listingFilesCount(files.length));
         notifyListeners();
       }
       unawaited(
@@ -753,8 +809,9 @@ extension _RecorderControllerFileTransport on RecorderController {
                 return;
               }
               if (run.publish) {
-                statusMessage =
-                    '${files.length} 条录音（第 ${requestedPage + 1} 页无响应）';
+                _setStatus(
+                  M.recordingsPageTimeout(files.length, requestedPage + 1),
+                );
               }
               _finishFileListRun(
                 run,
@@ -765,7 +822,7 @@ extension _RecorderControllerFileTransport on RecorderController {
           } catch (error) {
             debugPrint('[Files] list page request failed: $error');
             if (run.publish) {
-              errorMessage = '无法获取全部录音，请刷新重试';
+              _setError(M.loadAllRecordingsFailed);
             }
             _finishFileListRun(run, _FileListResult.incomplete, suspect: true);
           }
@@ -916,7 +973,7 @@ extension _RecorderControllerFileTransport on RecorderController {
       if (missing.isEmpty) {
         // A claim-only pass has nothing to say to the user when the device
         // inventory has not (re)listed its file yet; keep the status quiet.
-        if (!forAutoDelete) statusMessage = '已导出录音已是最新';
+        if (!forAutoDelete) _setStatus(M.exportsUpToDate);
         return;
       }
 
@@ -932,15 +989,36 @@ extension _RecorderControllerFileTransport on RecorderController {
           received: 0,
           expected: file.payloadBytes,
         );
-        String progressMessage([String progress = '']) {
+        UserMessage progressMessage({int? received, int? expected}) {
           final deviceIds = files.map((file) => file.fileId).toSet();
           final completed = deviceIds.intersection(completeIds).length;
-          return '自动传输 $completed/${deviceIds.length}$progress · ${file.title}';
+          final total = deviceIds.length;
+          if (received != null && expected != null) {
+            final receivedText = StorageSummary.formatBytes(received);
+            if (expected > 0) {
+              final percent = (received * 100 / expected).clamp(0, 100).floor();
+              return M.autoTransferProgress(
+                completed,
+                total,
+                percent,
+                receivedText,
+                StorageSummary.formatBytes(expected),
+                file.title,
+              );
+            }
+            return M.autoTransferUnknownSize(
+              completed,
+              total,
+              receivedText,
+              file.title,
+            );
+          }
+          return M.autoTransfer(completed, total, file.title);
         }
 
         var lastProgressAt = DateTime.fromMillisecondsSinceEpoch(0);
         try {
-          statusMessage = progressMessage();
+          _setStatus(progressMessage());
           notifyListeners();
           final rawPath = await _pullDeviceFile(
             file,
@@ -959,8 +1037,8 @@ extension _RecorderControllerFileTransport on RecorderController {
                 received: received,
                 expected: expected,
               );
-              statusMessage = progressMessage(
-                _downloadProgressSuffix(received, expected),
+              _setStatus(
+                progressMessage(received: received, expected: expected),
               );
               notifyListeners();
             },
@@ -983,7 +1061,7 @@ extension _RecorderControllerFileTransport on RecorderController {
           completeIds.add(file.fileId);
           exported++;
           if (!_shouldYieldAutoTransfer(forAutoDelete: forAutoDelete)) {
-            statusMessage = progressMessage();
+            _setStatus(progressMessage());
           }
           notifyListeners();
         } on BleFilePullCancelled {
@@ -999,14 +1077,14 @@ extension _RecorderControllerFileTransport on RecorderController {
       }
 
       if (failed.isNotEmpty) {
-        errorMessage = '有 ${failed.length} 条录音自动传输失败，刷新后将重试';
+        _setError(M.autoTransferFailed(failed.length));
       }
       if (!_autoTransferYieldRequested) {
-        statusMessage = exported > 0
-            ? '已自动传输 $exported 条录音'
-            : failed.isEmpty
-            ? statusMessage
-            : '自动传输未完成';
+        if (exported > 0) {
+          _setStatus(M.autoTransferDone(exported));
+        } else if (failed.isNotEmpty) {
+          _setStatus(M.autoTransferIncomplete);
+        }
       }
     } finally {
       _autoDownloadingFileId = null;
@@ -1042,18 +1120,27 @@ extension _RecorderControllerFileTransport on RecorderController {
     }
   }
 
-  /// ` 45% · 1.2 MB / 2.7 MB`, or ` · 已收 1.2 MB（大小未知）`.
+  /// Download progress message for [received]/[expected] bytes of [title].
   ///
-  /// Appended to the existing download status line; the percentage keeps the
-  /// historical wording while the byte pair makes an unknown/advancing total
-  /// explainable.
-  String _downloadProgressSuffix(int received, int expected) {
+  /// Whole-sentence templates: the percentage and byte pair (or the
+  /// unknown-size wording) are part of the localized message, never
+  /// concatenated fragments.
+  UserMessage _downloadProgressStatus(
+    int received,
+    int expected,
+    String title,
+  ) {
+    final receivedText = StorageSummary.formatBytes(received);
     if (expected > 0) {
       final percent = (received * 100 / expected).clamp(0, 100).floor();
-      return ' $percent% · ${StorageSummary.formatBytes(received)} / '
-          '${StorageSummary.formatBytes(expected)}';
+      return M.downloadingProgress(
+        percent,
+        receivedText,
+        StorageSummary.formatBytes(expected),
+        title,
+      );
     }
-    return ' · 已收 ${StorageSummary.formatBytes(received)}（大小未知）';
+    return M.downloadingUnknownSize(receivedText, title);
   }
 
   /// Whether this pass must stop touching the BLE transport.
@@ -1170,8 +1257,12 @@ extension _RecorderControllerFileTransport on RecorderController {
         if (activeDevice != null) lastKnownDevice = activeDevice;
         _scheduleDevicePersist();
         if (!silentAnswer) {
-          statusMessage =
-              '麦克风 ${info?.battery ?? "—"}% · 充电盒 ${info?.boxBattery ?? "—"}%';
+          _setStatus(
+            M.micBoxBattery(
+              '${info?.battery ?? "—"}',
+              '${info?.boxBattery ?? "—"}',
+            ),
+          );
         }
         final hex = info?.rawHex ?? '';
         if (hex.isNotEmpty) {
@@ -1198,7 +1289,7 @@ extension _RecorderControllerFileTransport on RecorderController {
           DeviceInfoModel.batteryRemaining(micRaw),
           _currentDeviceId,
         );
-        statusMessage = '麦克风 $mic% · 充电盒 $box%';
+        _setStatus(M.micBoxBattery('$mic', '$box'));
         logs = [
           'BATT mic=$mic% (raw $micRaw) box=$box% (raw $boxRaw)',
           ...logs,
@@ -1215,7 +1306,7 @@ extension _RecorderControllerFileTransport on RecorderController {
         _infoDeviceId = _currentDeviceId;
         lastKnownInfo = info;
         _lastKnownInfoDeviceId = _infoDeviceId;
-        statusMessage = micChg || boxChg ? '充电中…' : '未充电';
+        _setStatus(micChg || boxChg ? M.charging : M.notCharging);
         // Charging transitions often don't include % — refresh full device info.
         unawaited(
           Future<void>.delayed(
@@ -1247,8 +1338,8 @@ extension _RecorderControllerFileTransport on RecorderController {
       if (!staleSinglePage) {
         stateTouched = true;
         if (run == null || run.publish) {
-          statusMessage = '设备拒绝了录音列表请求';
-          errorMessage = '设备拒绝了录音列表请求，当前固件可能需要官方 App 授权';
+          _setStatus(M.fileListRejected);
+          _setError(M.fileListRejectedFirmware);
         }
         _finishFileListRun(run, _FileListResult.rejected, suspect: true);
         if (run == null) notifyListeners();
@@ -1268,7 +1359,7 @@ extension _RecorderControllerFileTransport on RecorderController {
         stateTouched = true;
         final list = OfflineFileList.parse(p.payload);
         files = _sortFilesNewestFirst(list.files);
-        statusMessage = '${files.length} 条录音';
+        _setStatus(M.recordingCount(files.length));
         _kickRealtimeFromFileList(list);
         _scheduleAutoTransferMissing();
         _reschedulePendingDeviceDeletes();
@@ -1312,7 +1403,7 @@ extension _RecorderControllerFileTransport on RecorderController {
       // During a manual delete the flow owns the messaging: a generic
       // "文件已删除" must not appear before the list confirms it.
       if (!_deviceDeleteConfirmationActive) {
-        statusMessage = p.isSuccess ? '文件已删除' : '删除失败';
+        _setStatus(p.isSuccess ? M.fileDeleted : M.deleteFailed);
         if (p.isSuccess) unawaited(listFiles());
       }
     }
@@ -1376,7 +1467,7 @@ extension _RecorderControllerFileTransport on RecorderController {
           // Unbind ACK
           if (ok) {
             bound = false;
-            statusMessage = '已解绑（可重新扫描连接）';
+            _setStatus(M.unbound);
             _scheduleDevicePersist();
             // Match Feishu: drop link after successful unbind — but never
             // force a disconnect mid-take. The status above stays visible; the
@@ -1392,17 +1483,11 @@ extension _RecorderControllerFileTransport on RecorderController {
               }),
             );
           } else if (unconfirmed) {
-            statusMessage = '解绑结果未确认';
-            errorMessage = FirmwareCompat.appendClause(
-              '解绑结果未确认，请重新连接后确认设备状态',
-              _firmwareClauseFor(),
-            );
+            _setStatus(M.unbindUnconfirmed);
+            _setError(_firmwareAdvisedError(M.unbindUnconfirmedReconnect));
           } else {
-            statusMessage = '解绑失败';
-            errorMessage = FirmwareCompat.appendClause(
-              '解绑失败，请重新连接后重试',
-              _firmwareClauseFor(),
-            );
+            _setStatus(M.unbindFailed);
+            _setError(_firmwareAdvisedError(M.unbindFailedReconnect));
           }
         } else {
           // Bind ACK (or unknown — treat as bind)
@@ -1410,20 +1495,14 @@ extension _RecorderControllerFileTransport on RecorderController {
             bound = true;
             if (activeDevice != null) lastKnownDevice = activeDevice;
             _scheduleDevicePersist();
-            statusMessage = '正在绑定…';
+            _setStatus(M.binding);
             _schedulePostBindFileRefresh();
           } else if (unconfirmed) {
-            statusMessage = '绑定结果未确认';
-            errorMessage = FirmwareCompat.appendClause(
-              '绑定结果未确认，请重新连接后确认绑定状态',
-              _firmwareClauseFor(),
-            );
+            _setStatus(M.bindUnconfirmed);
+            _setError(_firmwareAdvisedError(M.bindUnconfirmedReconnect));
           } else {
-            statusMessage = '绑定失败';
-            errorMessage = FirmwareCompat.appendClause(
-              '绑定失败，请重新连接后重试',
-              _firmwareClauseFor(),
-            );
+            _setStatus(M.bindFailed);
+            _setError(_firmwareAdvisedError(M.bindFailedReconnect));
           }
         }
       } else if (p.cmdId == RxCmd.bindConfirmId) {
@@ -1433,20 +1512,14 @@ extension _RecorderControllerFileTransport on RecorderController {
           bound = true;
           if (activeDevice != null) lastKnownDevice = activeDevice;
           _scheduleDevicePersist();
-          statusMessage = '已绑定';
+          _setStatus(M.bound);
           _schedulePostBindFileRefresh();
         } else if (unconfirmed) {
-          statusMessage = '绑定确认结果未确认';
-          errorMessage = FirmwareCompat.appendClause(
-            '绑定确认结果未确认，请重新连接后确认绑定状态',
-            _firmwareClauseFor(),
-          );
+          _setStatus(M.bindConfirmUnconfirmed);
+          _setError(_firmwareAdvisedError(M.bindConfirmUnconfirmedReconnect));
         } else {
-          statusMessage = '绑定确认失败';
-          errorMessage = FirmwareCompat.appendClause(
-            '绑定失败，请重新连接后重试',
-            _firmwareClauseFor(),
-          );
+          _setStatus(M.bindConfirmFailed);
+          _setError(_firmwareAdvisedError(M.bindFailedReconnect));
         }
       }
     }

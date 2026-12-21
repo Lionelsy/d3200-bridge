@@ -222,7 +222,7 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
                   exactPath: candidate.exactPath,
                 );
                 stderr.writeln('[MicMode] deleted device file $id (written)');
-                statusMessage = '已删除设备端录音（本次）';
+                _setStatus(M.deviceRecordingDeleted);
                 notifyListeners();
               } else {
                 _recordDeviceDeleteStatus(
@@ -504,7 +504,7 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
                 exactPath: candidate.exactPath,
               );
               stderr.writeln('[MicMode] deleted device file $id');
-              statusMessage = '已删除设备端录音（本次）';
+              _setStatus(M.deviceRecordingDeleted);
               notifyListeners();
               break;
             case _AutoDeleteEvidence.present:
@@ -739,14 +739,29 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
     );
   }
 
+  /// Builds a failed manual-delete outcome and publishes its status/error.
+  ///
+  /// [statusToken]/[errorToken] are catalog messages (re-translated on locale
+  /// switch). The plain [status]/[error] strings remain for legacy callers
+  /// whose copy has not moved to the catalog yet.
   DeviceDeleteOutcome _deleteFailure(
     int fileId,
     DeviceDeleteFailure failure, {
     String? status,
     String? error,
+    UserMessage? statusToken,
+    UserMessage? errorToken,
   }) {
-    if (status != null) statusMessage = status;
-    if (error != null) errorMessage = error;
+    if (statusToken != null) {
+      _setStatus(statusToken);
+    } else if (status != null) {
+      _setStatusText(status);
+    }
+    if (errorToken != null) {
+      _setError(errorToken);
+    } else if (error != null) {
+      _setErrorText(error);
+    }
     notifyListeners();
     return DeviceDeleteOutcome(
       fileId: fileId,
@@ -768,7 +783,7 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
       return _deleteFailure(
         fileId,
         DeviceDeleteFailure.notConnected,
-        error: '未连接',
+        errorToken: M.notConnected,
       );
     }
 
@@ -778,7 +793,7 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
       return _deleteFailure(
         fileId,
         DeviceDeleteFailure.notConnected,
-        error: '未连接',
+        errorToken: M.notConnected,
       );
     }
 
@@ -788,8 +803,8 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
       return _deleteFailure(
         fileId,
         DeviceDeleteFailure.disconnected,
-        status: '删除未确认',
-        error: '删除结果未确认，请重连后刷新',
+        statusToken: M.deleteUnconfirmed,
+        errorToken: M.deleteUnconfirmedReconnect,
       );
     }
     final ack = await write.ack;
@@ -798,16 +813,16 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
       return _deleteFailure(
         fileId,
         DeviceDeleteFailure.ackRejected,
-        status: '删除失败',
-        error: '设备拒绝了删除请求',
+        statusToken: M.deleteFailed,
+        errorToken: M.deviceRejectedDelete,
       );
     }
     if (ack.status == _DeleteAckStatus.aborted) {
       return _deleteFailure(
         fileId,
         DeviceDeleteFailure.disconnected,
-        status: '删除未确认',
-        error: '删除结果未确认，请重连后刷新',
+        statusToken: M.deleteUnconfirmed,
+        errorToken: M.deleteUnconfirmedReconnect,
       );
     }
 
@@ -830,16 +845,16 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
       return _deleteFailure(
         fileId,
         DeviceDeleteFailure.disconnected,
-        status: '删除未确认',
-        error: '删除结果未确认，请重连后刷新',
+        statusToken: M.deleteUnconfirmed,
+        errorToken: M.deleteUnconfirmedReconnect,
       );
     }
     if (snapshot.files.any((f) => f.fileId == fileId)) {
       return _deleteFailure(
         fileId,
         DeviceDeleteFailure.notConfirmed,
-        status: '删除结果未确认',
-        error: '删除结果未确认，请重试',
+        statusToken: M.deleteResultUnconfirmed,
+        errorToken: M.deleteUnconfirmedRetry,
       );
     }
 
@@ -873,8 +888,8 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
       _deviceDeleteRetryTimer?.cancel();
       _deviceDeleteRetryTimer = null;
     }
-    statusMessage = '文件已删除';
-    errorMessage = null;
+    _setStatus(M.fileDeleted);
+    _setError(null);
     notifyListeners();
     return DeviceDeleteOutcome(fileId: fileId, deleted: true);
   }

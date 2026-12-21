@@ -143,6 +143,7 @@ void _mirrorPackage(Directory root, Directory mirror) {
   copyFile('pubspec.lock');
   copyFile('.flutter-plugins-dependencies');
   copyFile('analysis_options.yaml');
+  copyFile('l10n.yaml');
   for (final name in const [
     'package_config.json',
     'package_graph.json',

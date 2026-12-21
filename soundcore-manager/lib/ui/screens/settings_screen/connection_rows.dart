@@ -84,7 +84,7 @@ class _AutoJoinSoftApRowState extends State<_AutoJoinSoftApRow> {
         _value = previous;
         _saving = false;
       });
-      _showSettingsToast(context, '保存失败：无法写入设置');
+      _showSettingsToast(context, context.l10n.settingsSaveWriteFailed);
       return;
     }
     if (!mounted) return;
@@ -95,16 +95,15 @@ class _AutoJoinSoftApRowState extends State<_AutoJoinSoftApRow> {
   Widget build(BuildContext context) {
     final value = _value;
     if (!_available || value == null) return const SizedBox.shrink();
+    final l = context.l10n;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Divider(height: AppSpacing.xxl),
         _SettingsSwitch(
           key: const ValueKey('settings-auto-join-softap'),
-          title: '导出时自动连接设备热点',
-          subtitle:
-              '默认关闭：批量导出时尝试自动连接设备热点。自动连接失败或无权限时会回退到'
-              '手动加入，并在导出弹窗提供「打开 Wi-Fi 设置」引导；下次导出时生效。',
+          title: l.settingsAutoJoinSoftApTitle,
+          subtitle: l.settingsAutoJoinSoftApSubtitle,
           value: value,
           onChanged: _saving ? null : _toggle,
         ),
@@ -148,13 +147,11 @@ class _AutoRestoreGuardSwitchState extends State<_AutoRestoreGuardSwitch> {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     return _SettingsSwitch(
       key: const ValueKey('settings-auto-restore-input'),
-      title: '防止蓝牙耳机抢走麦克风',
-      subtitle:
-          '默认关闭：即默认输入守护（自动切回默认输入）。仅当你原本使用 '
-          '$virtualMicDeviceName 作为默认输入，且因蓝牙耳机戴上或摘下被系统切走时，'
-          '尝试自动切回；手动切换输入时通常不会自动切回，实际表现取决于系统如何触发切换。',
+      title: l.connectionAutoRestoreGuardTitle,
+      subtitle: l.connectionAutoRestoreGuardSubtitle(virtualMicDeviceName),
       value: widget.value,
       onChanged: (widget.ready && !_saving) ? _toggle : null,
     );
@@ -190,31 +187,35 @@ class _AudioInputRows extends StatefulWidget {
 class _AudioInputRowsState extends State<_AudioInputRows> {
   bool _fixing = false;
 
-  String get _bluetoothValue {
-    if (widget.connected && widget.recording) return '已连接 · 录音中';
-    if (widget.connected) return '已连接';
-    if (widget.bound) return '已绑定，未连接';
-    return '未连接';
+  String _bluetoothValue(AppLocalizations l) {
+    if (widget.connected && widget.recording) {
+      return l.connectionBluetoothConnectedRecording;
+    }
+    if (widget.connected) return l.menuStateConnected;
+    if (widget.bound) return l.connectionBluetoothBoundNotConnected;
+    return l.menuStateDisconnected;
   }
 
-  String get _driverValue {
+  String _driverValue(AppLocalizations l) {
     final status = widget.status;
-    if (!status.supported) return '未检测';
-    if (!status.pluginInstalled) return '未安装';
-    if (status.deviceId == null) return '已安装，设备不可用';
-    return 'D3200Mic.driver 已安装';
+    if (!status.supported) return l.connectionStatusNotChecked;
+    if (!status.pluginInstalled) return l.connectionDriverNotInstalled;
+    if (status.deviceId == null) return l.connectionDriverInstalledUnavailable;
+    return l.connectionDriverInstalled;
   }
 
-  String get _systemInputValue {
+  String _systemInputValue(AppLocalizations l) {
     final status = widget.status;
-    if (!status.supported) return '未检测';
+    if (!status.supported) return l.connectionStatusNotChecked;
     if (status.isDefault == true) return virtualMicDeviceName;
     if (status.isDefault == false) {
       final name = status.defaultInputName;
-      if (name == null) return '其他设备（不是 $virtualMicDeviceName）';
-      return '$name（不是 $virtualMicDeviceName）';
+      if (name == null) {
+        return l.connectionSystemInputOtherDevice(virtualMicDeviceName);
+      }
+      return l.connectionSystemInputNamedDevice(name, virtualMicDeviceName);
     }
-    return '无法读取系统默认输入';
+    return l.connectionSystemInputUnreadable;
   }
 
   Future<void> _fixDefaultInput() async {
@@ -231,33 +232,35 @@ class _AudioInputRowsState extends State<_AudioInputRows> {
     _showSettingsToast(
       context,
       switched
-          ? '已设为默认输入：$virtualMicDeviceName'
-          : '未能自动切换，已尝试打开系统设置；若系统设置未打开，请手动打开「系统设置 → 声音 → 输入」'
-                '选择 $virtualMicDeviceName。',
+          ? context.l10n.connectionDefaultInputSetToast(virtualMicDeviceName)
+          : context.l10n.connectionDefaultInputSwitchFailedToast(
+              virtualMicDeviceName,
+            ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         InfoRow(
           key: const ValueKey('settings-input-device'),
-          label: '蓝牙设备',
-          value: _bluetoothValue,
+          label: l.connectionBluetoothDeviceLabel,
+          value: _bluetoothValue(l),
         ),
         const Divider(),
         InfoRow(
           key: const ValueKey('settings-input-driver'),
-          label: '驱动',
-          value: _driverValue,
+          label: l.connectionDriverLabel,
+          value: _driverValue(l),
         ),
         const Divider(),
         InfoRow(
           key: const ValueKey('settings-input-system'),
-          label: '系统输入',
-          value: _systemInputValue,
+          label: l.connectionSystemInputLabel,
+          value: _systemInputValue(l),
         ),
         Align(
           alignment: Alignment.centerRight,
@@ -265,7 +268,7 @@ class _AudioInputRowsState extends State<_AudioInputRows> {
             key: const ValueKey('settings-fix-default-input'),
             style: _rowActionStyle,
             onPressed: _fixing ? null : _fixDefaultInput,
-            child: const Text('设为默认输入'),
+            child: Text(l.menuSetDefaultInput),
           ),
         ),
       ],

@@ -76,7 +76,7 @@ extension _RecorderControllerTakeIdentity on RecorderController {
 
   void _requireFinishedRecording(String path) {
     if (_isRecordingAudioLocked(fileIdFromPath(path), path)) {
-      throw StateError('录音保存后再试');
+      throw StateError(M.errorSaveThenRetry.text(AppL10n.current));
     }
   }
 

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 
@@ -217,30 +218,48 @@ class StatusPill extends StatelessWidget {
         borderRadius: AppRadius.pillBorder,
         border: Border.all(color: color.withValues(alpha: 0.35)),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 13, color: color),
-            const SizedBox(width: 5),
-          ] else ...[
-            Container(
-              width: 6,
-              height: 6,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            ),
-            const SizedBox(width: 6),
-          ],
-          Text(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final labelText = Text(
             label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: textColor ?? color,
               fontSize: 12,
               fontWeight: FontWeight.w600,
               letterSpacing: 0.2,
             ),
-          ),
-        ],
+          );
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 13, color: color),
+                const SizedBox(width: 5),
+              ] else ...[
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              // A bounded parent lets the label ellipsize instead of pushing
+              // a non-flex row past its edge. Callers that measure the pill
+              // intrinsically (scan sheet FittedBox) stay unbounded and keep
+              // the plain Text so no flex child is laid out without room.
+              if (constraints.hasBoundedWidth)
+                Flexible(child: labelText)
+              else
+                labelText,
+            ],
+          );
+        },
       ),
     );
   }
@@ -263,7 +282,7 @@ class InlineBanner extends StatelessWidget {
     this.maxLines = 3,
     this.onDismiss,
     this.onDetails,
-    this.detailsLabel = '详情',
+    this.detailsLabel,
     this.liveRegion = true,
   });
 
@@ -277,11 +296,15 @@ class InlineBanner extends StatelessWidget {
   final int? maxLines;
   final VoidCallback? onDismiss;
   final VoidCallback? onDetails;
-  final String detailsLabel;
+
+  /// Details action label; null falls back to the localized common copy at
+  /// build time so the default can follow the active locale.
+  final String? detailsLabel;
   final bool liveRegion;
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     return Semantics(
       liveRegion: liveRegion,
       container: true,
@@ -341,7 +364,7 @@ class InlineBanner extends StatelessWidget {
                           ),
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
-                        child: Text(detailsLabel),
+                        child: Text(detailsLabel ?? l.commonDetails),
                       ),
                     ),
                 ],
@@ -349,7 +372,7 @@ class InlineBanner extends StatelessWidget {
             ),
             if (onDismiss != null)
               IconButton(
-                tooltip: '关闭',
+                tooltip: l.commonClose,
                 visualDensity: VisualDensity.compact,
                 onPressed: onDismiss,
                 icon: const Icon(Icons.close_rounded, size: 18),
@@ -388,10 +411,15 @@ class BatteryRing extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final value = percent;
     final p = value == null ? 0.0 : value.clamp(0, 100) / 100.0;
     final color = batteryColorFor(value);
-    final label = value == null ? '电量未知' : '$value%${charging ? '，充电中' : ''}';
+    final label = value == null
+        ? l.commonBatteryUnknown
+        : charging
+        ? l.commonBatteryChargingLabel('$value%')
+        : '$value%';
 
     return SizedBox(
       width: size,
@@ -432,7 +460,7 @@ class BatteryRing extends StatelessWidget {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      charging ? '充电中' : '电量',
+                      charging ? l.commonCharging : l.commonBattery,
                       style: AppType.meta.copyWith(color: AppColors.textMuted),
                     ),
                   ],
@@ -458,6 +486,7 @@ class BatteryGauge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final value = percent;
     final color = batteryColorFor(value);
     return Row(
@@ -485,7 +514,7 @@ class BatteryGauge extends StatelessWidget {
             minHeight: AppLayout.gaugeThickness,
             color: color,
             backgroundColor: AppColors.surfaceAlt,
-            semanticsLabel: '电量',
+            semanticsLabel: l.commonBattery,
           ),
         ),
       ],
@@ -543,6 +572,7 @@ class AccentButton extends StatelessWidget {
     this.expand = true,
     this.tooltip,
     this.height = AppLayout.controlLg,
+    this.wrapLabel = false,
   });
 
   final String label;
@@ -561,6 +591,12 @@ class AccentButton extends StatelessWidget {
   /// command is unavailable). Rendered as a [Tooltip] around the button.
   final String? tooltip;
 
+  /// Whether a long label may wrap onto multiple lines inside the button.
+  ///
+  /// Keeps the default single-line ellipsis for compact controls; sheets with
+  /// full-width primary actions opt in so translated labels stay complete.
+  final bool wrapLabel;
+
   @override
   Widget build(BuildContext context) {
     final c = color ?? AppColors.accent;
@@ -575,11 +611,17 @@ class AccentButton extends StatelessWidget {
           const SizedBox(width: AppSpacing.sm),
         ],
         Flexible(
-          child: Text(
-            label,
-            overflow: TextOverflow.ellipsis,
-            style: AppType.button.copyWith(color: foreground),
-          ),
+          child: wrapLabel
+              ? Text(
+                  label,
+                  softWrap: true,
+                  style: AppType.button.copyWith(color: foreground),
+                )
+              : Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppType.button.copyWith(color: foreground),
+                ),
         ),
       ],
     );

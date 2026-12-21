@@ -67,7 +67,10 @@ extension _WifiExportJournalOps on WifiExportService {
     }
     return _serializeJournal(() async {
       if (!_isLatestSession(sessionToken)) {
-        throw StateError('已取消 Wi-Fi 导出');
+        throw WifiExportStateError(
+          WifiExportErrorKind.cancelled,
+          AppL10n.current.wifiErrorExportCancelled,
+        );
       }
       final epoch = ++_planEpoch;
       _discardedEpoch = null;

@@ -7,6 +7,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../protocol/frame.dart';
 import '../protocol/models.dart';
+import '../l10n/app_l10n.dart';
 import '../platform/app_log.dart';
 import 'advertisement.dart';
 import 'ble_error_text.dart';
@@ -279,7 +280,10 @@ class BleService {
   Future<void> ensureBluetoothReady() async {
     _ensureAdapterWatch();
     if (!await _transport.isSupported()) {
-      throw Exception('此设备不支持蓝牙低功耗（BLE）。');
+      throw BleError(
+        BleFailureKind.unsupported,
+        AppL10n.current.bleErrorUnsupported,
+      );
     }
 
     var state = await _waitForStableAdapterState();
@@ -288,23 +292,28 @@ class BleService {
     if (state == BluetoothAdapterState.on) return;
 
     if (state == BluetoothAdapterState.unauthorized) {
-      throw Exception(
+      final l = AppL10n.current;
+      throw BleError(
         Platform.isMacOS
-            ? 'D3200 Bridge 未获得蓝牙权限。\n'
-                  '系统设置 → 隐私与安全性 → 蓝牙 → 启用本应用后重试。'
-            : '蓝牙权限被拒绝。请允许 D3200 Bridge 使用蓝牙后重试。',
+            ? BleFailureKind.permissionDeniedMacos
+            : BleFailureKind.permissionDenied,
+        Platform.isMacOS
+            ? l.bleErrorPermissionDeniedMacos
+            : l.bleErrorPermissionDenied,
       );
     }
 
     if (state == BluetoothAdapterState.unavailable) {
-      throw Exception('此设备上蓝牙不可用。');
+      throw BleError(
+        BleFailureKind.unavailable,
+        AppL10n.current.bleErrorUnavailable,
+      );
     }
 
     if (state == BluetoothAdapterState.off) {
-      throw Exception(
-        '应用检测到蓝牙似乎已关闭。\n'
-        '请在控制中心确认蓝牙已开启，然后重新扫描。\n'
-        '若仍卡住：完全退出应用后重开（macOS 权限提示）。',
+      throw BleError(
+        BleFailureKind.adapterOff,
+        AppL10n.current.bleErrorAdapterOff,
       );
     }
 
@@ -315,7 +324,10 @@ class BleService {
       return;
     }
 
-    throw Exception('蓝牙未就绪（状态：$state）。');
+    throw BleError(
+      BleFailureKind.notReady,
+      AppL10n.current.bleErrorNotReady('$state'),
+    );
   }
 
   /// Monotonic generation of scan requests. [startScan] and [stopScan] both
@@ -565,13 +577,26 @@ class BleService {
         // A disconnect (or a newer explicit connect) cancels this queued
         // request: never let a waiter reconnect a device the user just tore
         // down.
-        if (_connectGen != entryGen) throw StateError('连接已取消');
+        if (_connectGen != entryGen) {
+          throw BleError(
+            BleFailureKind.connectCancelled,
+            AppL10n.current.bleErrorConnectCancelled,
+          );
+        }
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
-      if (_connectGen != entryGen) throw StateError('连接已取消');
+      if (_connectGen != entryGen) {
+        throw BleError(
+          BleFailureKind.connectCancelled,
+          AppL10n.current.bleErrorConnectCancelled,
+        );
+      }
       if (isConnected && _device?.remoteId == remoteId) return;
       if (_connecting) {
-        throw StateError('连接进行中，请稍候');
+        throw BleError(
+          BleFailureKind.connectInProgress,
+          AppL10n.current.bleErrorConnectInProgress,
+        );
       }
       // If previous failed, fall through to a fresh attempt.
     }
@@ -668,7 +693,11 @@ class BleService {
       _writeChar = null;
       _fullyReady = false;
       _emitConnection(false);
-      throw StateError(_friendlyConnectError(lastError));
+      throw BleError(
+        BleFailureKind.mapped,
+        _friendlyConnectError(lastError),
+        includesAction: true,
+      );
     } finally {
       if (_connectingGen == gen) {
         _connecting = false;
@@ -984,13 +1013,12 @@ class BleService {
 
   static String _friendlyConnectError(Object? e) {
     final s = e?.toString() ?? 'unknown error';
+    final l = AppL10n.current;
     if (s.contains('discoverServices') && s.contains('disconnected')) {
-      return '建立 GATT 时连接中断。\n'
-          '请将录音豆靠近电脑并保持唤醒，然后重试。\n'
-          '提示：先关闭占用设备的其他应用（如飞书）再试。';
+      return l.bleErrorGattDisconnected;
     }
     if (s.contains('Timeout') || s.contains('timeout')) {
-      return '连接超时。请靠近设备后重试。';
+      return l.bleErrorConnectTimeout;
     }
     // Anything else is unmapped: one safe reason + action, never the raw
     // PlatformException/StateError text.
@@ -1014,7 +1042,12 @@ class BleService {
 
   Future<void> writeCommand(List<int> frame) async {
     final c = _writeChar;
-    if (c == null || !_fullyReady) throw StateError('未连接');
+    if (c == null || !_fullyReady) {
+      throw BleError(
+        BleFailureKind.notConnected,
+        AppL10n.current.menuStateDisconnected,
+      );
+    }
     _log('TX ${frame.toHex()}');
     final withoutResp = c.properties.writeWithoutResponse;
     await c.write(frame, withoutResponse: withoutResp);

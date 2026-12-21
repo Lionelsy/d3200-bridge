@@ -28,7 +28,7 @@
 | `OPUS_COPYING` | libopus 1.4 的 `COPYING` 文本；本仓库副本见 `LICENSES/libopus-COPYING.txt` | 已收录为 `LICENSES/libopus-COPYING.txt` |
 
 依赖版本以 `soundcore-manager/pubspec.lock` 为准。完整 102 项依赖索引见
-`LICENSES/pub-dependencies.tsv`（15 个直接依赖 + 87 个传递依赖，102 个唯一包名；
+`LICENSES/pub-dependencies.tsv`（17 个直接依赖 + 85 个传递依赖，102 个唯一包名；
 文件共 104 行 = 1 行注释 + 1 行表头 + 102 行数据）；该 TSV 逐项给出组件、版本、
 直接/传递、许可证、来源、义务与备注。
 
@@ -107,7 +107,7 @@ App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三�
 
 ### 5.1 直接依赖
 
-以下 15 个直接依赖均有明确许可证；完整行（含版本、来源、义务与备注）见
+以下 17 个直接依赖均有明确许可证；完整行（含版本、来源、义务与备注）见
 `LICENSES/pub-dependencies.tsv`。
 
 | 包 | 版本 | 许可证 |
@@ -115,8 +115,10 @@ App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三�
 | file_selector | 1.1.0 | BSD-3-Clause |
 | flutter | 0.0.0（SDK） | BSD-3-Clause（Flutter SDK） |
 | flutter_lints | 6.0.0 | BSD-3-Clause |
+| flutter_localizations | 0.0.0（SDK） | BSD-3-Clause（Flutter SDK） |
 | flutter_opus | 1.0.4 | MIT（wrapper）+ BSD-3-Clause（libopus 1.4） |
 | flutter_test | 0.0.0（SDK） | BSD-3-Clause（Flutter SDK） |
+| intl | 0.20.3 | BSD-3-Clause |
 | just_audio | 0.10.6 | MIT（Android 端另含 Apache-2.0 ExoPlayer，不随 macOS 分发） |
 | material_ui | 1.11.0 | BSD-3-Clause |
 | path | 1.9.1 | BSD-3-Clause |

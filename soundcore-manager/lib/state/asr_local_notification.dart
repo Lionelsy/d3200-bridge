@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 
+import '../l10n/app_l10n.dart';
 import '../platform/system_notification.dart';
 
 /// Signature of the in-app notification entry point.
@@ -73,7 +74,11 @@ class LocalTranscriptionCompletionGate {
       if (isCancelled?.call() ?? false) return;
       final send = notifier ?? SystemNotifications.instance.notify;
       final name = p.basename(fileName);
-      final body = '$name 已完成（耗时 ${_formatElapsed(elapsed)}）';
+      final l = AppL10n.current;
+      final body = l.asrLocalTranscriptionDoneBody(
+        name,
+        _formatElapsed(elapsed, l),
+      );
       var cancelObserved = false;
       if (cancelSignal != null) {
         unawaited(
@@ -99,7 +104,7 @@ class LocalTranscriptionCompletionGate {
       Future<void>.sync(
         () => send(
           AppNotificationKind.transcriptionDone,
-          title: '转写完成',
+          title: l.noticeTranscriptionDoneTitle,
           body: body,
           background: true,
           elapsed: elapsed,
@@ -150,9 +155,9 @@ class LocalTranscriptionCompletionGate {
     return finished.future;
   }
 
-  static String _formatElapsed(Duration elapsed) {
+  static String _formatElapsed(Duration elapsed, AppLocalizations l) {
     final seconds = elapsed.inSeconds;
-    if (seconds < 60) return '$seconds 秒';
-    return '${seconds ~/ 60} 分 ${seconds % 60} 秒';
+    if (seconds < 60) return l.asrLocalElapsedSeconds(seconds);
+    return l.asrLocalElapsedMinutesSeconds(seconds ~/ 60, seconds % 60);
   }
 }

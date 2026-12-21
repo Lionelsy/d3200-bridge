@@ -19,6 +19,7 @@ class _LibraryTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     // Keep the 36 pt segmented look at normal text sizes, but let the tabs
     // grow when large text would otherwise be clipped.
     final height = MediaQuery.textScalerOf(context).scale(13) > 18
@@ -83,13 +84,17 @@ class _LibraryTabs extends StatelessWidget {
           labelPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
           tabs: [
             tab(
-              label: localCount > 0 ? '本地 ($localCount)' : '本地',
+              label: localCount > 0
+                  ? l.libraryTabLocalCount(localCount)
+                  : l.libraryTabLocal,
               indicatorKey: const ValueKey('tab-local-selection-indicator'),
               current: currentIndex == 0,
               selectedCount: localSelectedCount,
             ),
             tab(
-              label: deviceCount > 0 ? '设备端 ($deviceCount)' : '设备端',
+              label: deviceCount > 0
+                  ? l.libraryTabDeviceCount(deviceCount)
+                  : l.libraryTabDevice,
               indicatorKey: const ValueKey('tab-device-selection-indicator'),
               current: currentIndex == 1,
               selectedCount: deviceSelectedCount,
@@ -112,7 +117,7 @@ class _TabSelectionIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label: '已选 $count 项',
+      label: context.l10n.librarySelectedCount(count),
       excludeSemantics: true,
       child: Container(
         constraints: const BoxConstraints(
@@ -141,6 +146,34 @@ class _TabSelectionIndicator extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Text scale relative to the nominal 1× size for [fontSize].
+///
+/// Used to grow compact-layout thresholds with the user's text scale while
+/// keeping the 1× boundaries unchanged.
+double _textScaleFactor(BuildContext context, double fontSize) =>
+    MediaQuery.textScalerOf(context).scale(fontSize) / fontSize;
+
+/// Width of [text] laid out as a single unconstrained line at the ambient
+/// text scale, using the same merged style as a rendered `Text`.
+double _singleLineTextWidth(
+  BuildContext context,
+  String text,
+  TextStyle style,
+) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: text,
+      style: DefaultTextStyle.of(context).style.merge(style),
+    ),
+    maxLines: 1,
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
 }
 
 class _SelectionToolbar extends StatelessWidget {
@@ -217,10 +250,36 @@ class _SelectionToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
+      final l = context.l10n;
       final reduceMotion = MediaQuery.disableAnimationsOf(context);
+      final textScaler = MediaQuery.textScalerOf(context);
+      // Text actions size to their label (12 pt secondary text plus 6 pt
+      // padding on each side, floored at the 44 pt minimum); the trailing
+      // icon actions keep their fixed 48 pt targets (24 pt for the BLE
+      // chevron). The count label is flexible: it ellipsizes with a full
+      // tooltip, so only the non-flex controls decide whether the row has to
+      // fall back to icons. The width threshold grows with the text scale.
+      final selectAllWidth = math.max(
+        44.0,
+        _singleLineTextWidth(context, l.librarySelectAll, AppType.secondary) +
+            12,
+      );
+      final clearWidth = math.max(
+        44.0,
+        _singleLineTextWidth(
+              context,
+              l.libraryClearSelection,
+              AppType.secondary,
+            ) +
+            12,
+      );
+      final trailingWidth =
+          AppLayout.selectionBarHeight * (showRename ? 4 : 3) +
+          (showDownloadMenu ? 24.0 : 0.0);
       final compact =
-          constraints.maxWidth < 340 ||
-          MediaQuery.textScalerOf(context).scale(14) > 18;
+          constraints.maxWidth < 340 * _textScaleFactor(context, 14) ||
+          textScaler.scale(14) > 18 ||
+          selectAllWidth + clearWidth + trailingWidth > constraints.maxWidth;
       // 32 pt text actions keep the macOS control size; the icon actions keep
       // their 48 pt hit target.
       final textButtonStyle = TextButton.styleFrom(
@@ -244,8 +303,12 @@ class _SelectionToolbar extends StatelessWidget {
       Widget toolbarRow() => Container(
         key: const ValueKey('recording-selection-toolbar'),
         // 48 pt matches the icon hit targets; the 1 px bottom border is a
-        // foreground decoration so it never changes the bar's height.
-        height: AppLayout.selectionBarHeight,
+        // foreground decoration so it never changes the bar's height. The
+        // height is a minimum so scaled text actions can grow the strip
+        // instead of clipping.
+        constraints: const BoxConstraints(
+          minHeight: AppLayout.selectionBarHeight,
+        ),
         color: AppColors.surfaceAlt,
         foregroundDecoration: const BoxDecoration(
           border: Border(bottom: BorderSide(color: AppColors.border)),
@@ -256,20 +319,28 @@ class _SelectionToolbar extends StatelessWidget {
               child: Row(
                 children: [
                   Flexible(
-                    child: Semantics(
-                      label: '已选 $count 项',
-                      excludeSemantics: true,
-                      child: Text(
-                        compact ? '$count 项' : '已选 $count 项',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppType.rowTitle,
+                    child: Tooltip(
+                      message: l.librarySelectedCount(count),
+                      excludeFromSemantics: true,
+                      child: Semantics(
+                        label: l.librarySelectedCount(count),
+                        excludeSemantics: true,
+                        child: Text(
+                          compact
+                              ? l.librarySelectedCountShort(count)
+                              : l.librarySelectedCount(count),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppType.rowTitle,
+                        ),
                       ),
                     ),
                   ),
                   if (compact)
                     IconButton(
-                      tooltip: allSelected ? '清空' : '全选',
+                      tooltip: allSelected
+                          ? l.libraryClearSelection
+                          : l.librarySelectAll,
                       style: iconButtonStyle,
                       onPressed: allSelected ? onClear : onSelectAll,
                       icon: Icon(
@@ -282,12 +353,12 @@ class _SelectionToolbar extends StatelessWidget {
                     TextButton(
                       style: textButtonStyle,
                       onPressed: onSelectAll,
-                      child: const Text('全选'),
+                      child: Text(l.librarySelectAll),
                     ),
                     TextButton(
                       style: textButtonStyle,
                       onPressed: onClear,
-                      child: const Text('清空'),
+                      child: Text(l.libraryClearSelection),
                     ),
                   ],
                 ],
@@ -307,7 +378,7 @@ class _SelectionToolbar extends StatelessWidget {
                 height: AppLayout.selectionBarHeight,
                 child: PopupMenuButton<String>(
                   key: const ValueKey('device-download-menu'),
-                  tooltip: '通过蓝牙逐个下载…',
+                  tooltip: l.libraryBleDownloadOneByOne,
                   padding: EdgeInsets.zero,
                   onSelected: (value) {
                     if (value == 'ble') onBleDownload?.call();
@@ -316,20 +387,39 @@ class _SelectionToolbar extends StatelessWidget {
                     PopupMenuItem<String>(
                       value: 'ble',
                       enabled: onBleDownload != null,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text('通过蓝牙逐个下载…'),
-                          if (bleDownloadDisabledReason != null)
-                            Text(
-                              bleDownloadDisabledReason!,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: AppColors.textMuted,
+                      // Cap the item width so long English labels and
+                      // disabled reasons stay inside the compact panel.
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 260),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Tooltip(
+                              message: l.libraryBleDownloadOneByOne,
+                              excludeFromSemantics: true,
+                              child: Text(
+                                l.libraryBleDownloadOneByOne,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                        ],
+                            if (bleDownloadDisabledReason != null)
+                              Tooltip(
+                                message: bleDownloadDisabledReason!,
+                                excludeFromSemantics: true,
+                                child: Text(
+                                  bleDownloadDisabledReason!,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.textMuted,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -345,13 +435,13 @@ class _SelectionToolbar extends StatelessWidget {
             if (showRename)
               IconButton(
                 key: const ValueKey('local-rename-selected'),
-                tooltip: '重命名',
+                tooltip: l.libraryRename,
                 style: iconButtonStyle,
                 onPressed: onRename,
                 icon: const Icon(Icons.edit),
               ),
             IconButton(
-              tooltip: deleting ? '删除中…' : '删除所选',
+              tooltip: deleting ? l.libraryDeleting : l.libraryDeleteSelected,
               onPressed: onDelete,
               style: iconButtonStyle,
               color: AppColors.coral,
@@ -360,7 +450,7 @@ class _SelectionToolbar extends StatelessWidget {
                   : const Icon(Icons.delete_outline_rounded),
             ),
             IconButton(
-              tooltip: '取消选择',
+              tooltip: l.libraryCancelSelection,
               style: iconButtonStyle,
               onPressed: onCancel,
               icon: const Icon(Icons.close_rounded),
@@ -378,11 +468,14 @@ class _SelectionToolbar extends StatelessWidget {
         final preparing = progress == null;
         final stopping = batchCancelRequested;
         final title = preparing
-            ? (stopping ? '正在停止批量下载…' : '正在准备批量下载…')
+            ? (stopping ? l.libraryBatchStopping : l.libraryBatchPreparing)
             : stopping
-            ? '正在停止…（当前项完成后停止）'
-            : '正在下载 ${progress.index}/${progress.total}… '
-                  '${progress.label}';
+            ? l.libraryBatchStoppingCurrentItem
+            : l.libraryBatchDownloading(
+                progress.index,
+                progress.total,
+                progress.label,
+              );
         final progressValue = progress == null
             ? null
             : progress.total > 0
@@ -442,7 +535,7 @@ class _SelectionToolbar extends StatelessWidget {
                   minimumSize: const Size(44, 40),
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                 ),
-                child: const Text('停止'),
+                child: Text(l.libraryStop),
               ),
             ],
           ),
@@ -472,7 +565,7 @@ class _HiddenSelectionHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final message = '其中 $count 项不在当前搜索结果中（已一并选中）';
+    final message = context.l10n.libraryHiddenSelectionHint(count);
     return Container(
       constraints: const BoxConstraints(minHeight: 28),
       alignment: Alignment.centerLeft,
@@ -488,7 +581,7 @@ class _HiddenSelectionHint extends StatelessWidget {
           message,
           style: const TextStyle(
             fontSize: 11,
-            height: 1.0,
+            height: 1.25,
             color: AppColors.warning,
           ),
         ),
@@ -534,6 +627,7 @@ class _LibraryStaleStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final text = retrying
         ? retryingText
         : retryEnabled
@@ -577,7 +671,7 @@ class _LibraryStaleStrip extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              child: const Text('重试'),
+              child: Text(l.libraryRetry),
             ),
         ],
       ),
@@ -617,58 +711,120 @@ class _StorageOverviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final StorageSummary summary = controller.storageSummary;
     final retry = summary.pendingDeletes > 0 && controller.connected;
+    final autoDeleteText = summary.autoDeleteEnabled
+        ? l.libraryAutoDeleteEnabled
+        : l.libraryAutoDeleteDisabled;
     if (compact) {
-      final pending = summary.pendingDeletes > 0
-          ? ' · ${summary.pendingLabel}'
-          : '';
+      final pending = summary.pendingDeletes > 0 ? summary.pendingLabel : null;
+      final summaryLine = pending == null
+          ? l.libraryStorageSummaryCompact(
+              summary.deviceLabel,
+              summary.localLabel,
+            )
+          : l.libraryStorageSummaryCompactPending(
+              summary.deviceLabel,
+              summary.localLabel,
+              pending,
+            );
       return SizedBox(
         key: const ValueKey('storage-overview'),
         height: AppLayout.controlMd,
-        child: Row(
-          children: [
-            Expanded(
-              child: Tooltip(
-                message: '用完删除设备录音：${summary.autoDeleteEnabled ? "开" : "关"}',
-                child: Text(
-                  '设备存储 ${summary.deviceLabel} · 本地 ${summary.localLabel}$pending',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppType.meta.copyWith(color: AppColors.textSecondary),
-                ),
-              ),
-            ),
-            if (retry)
-              TextButton(
-                key: const ValueKey('retry-pending-deletes'),
-                onPressed: controller.retryPendingDeviceDeletes,
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(44, AppLayout.controlMd),
-                  padding: EdgeInsets.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  textStyle: AppType.secondary.copyWith(
-                    color: AppColors.accent,
-                    fontWeight: FontWeight.w600,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // The actions keep their single-line 32 pt row, but a long label
+            // (for example English WAV copy at the 320 pt list pane) must
+            // ellipsize instead of pushing the row past its edge. Leave the
+            // summary a minimum slot; when the labels fit (every existing
+            // short one) the measured layout is unchanged.
+            final retryReserve = retry
+                ? math.min(
+                    constraints.maxWidth,
+                    math.max(
+                      44.0,
+                      _singleLineTextWidth(
+                            context,
+                            l.libraryRetry,
+                            AppType.secondary.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ) +
+                          1,
+                    ),
+                  )
+                : 0.0;
+            final wavMaxWidth = math.max(
+              0.0,
+              constraints.maxWidth -
+                  retryReserve -
+                  (retry ? AppSpacing.sm : 0) -
+                  48,
+            );
+            return Row(
+              children: [
+                Expanded(
+                  child: Tooltip(
+                    message: autoDeleteText,
+                    child: Text(
+                      summaryLine,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.meta.copyWith(
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
                   ),
                 ),
-                child: const Text('重试'),
-              ),
-            TextButton(
-              key: const ValueKey('wav-storage-details'),
-              onPressed: () => _openWavCleanup(context),
-              style: TextButton.styleFrom(
-                minimumSize: const Size(44, AppLayout.controlMd),
-                padding: EdgeInsets.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                textStyle: AppType.meta.copyWith(
-                  color: AppColors.accent,
-                  fontWeight: FontWeight.w600,
+                if (retry)
+                  TextButton(
+                    key: const ValueKey('retry-pending-deletes'),
+                    onPressed: controller.retryPendingDeviceDeletes,
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(44, AppLayout.controlMd),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      textStyle: AppType.secondary.copyWith(
+                        color: AppColors.accent,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    child: Text(
+                      l.libraryRetry,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      softWrap: false,
+                    ),
+                  ),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: wavMaxWidth),
+                  child: TextButton(
+                    key: const ValueKey('wav-storage-details'),
+                    onPressed: () => _openWavCleanup(context),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(44, AppLayout.controlMd),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      textStyle: AppType.meta.copyWith(
+                        color: AppColors.accent,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    child: Tooltip(
+                      message: summary.wavLabel,
+                      child: Text(
+                        summary.wavLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        softWrap: false,
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-              child: Text(summary.wavLabel),
-            ),
-          ],
+              ],
+            );
+          },
         ),
       );
     }
@@ -681,8 +837,8 @@ class _StorageOverviewCard extends StatelessWidget {
           spacing: AppSpacing.md,
           runSpacing: AppSpacing.xxs,
           children: [
-            _text('设备存储 ${summary.deviceLabel}'),
-            _text('本地 ${summary.localLabel}'),
+            _text(l.libraryStorageDevice(summary.deviceLabel)),
+            _text(l.libraryStorageLocal(summary.localLabel)),
             if (summary.pendingDeletes > 0)
               _text(summary.pendingLabel, color: AppColors.warning),
           ],
@@ -691,7 +847,7 @@ class _StorageOverviewCard extends StatelessWidget {
         // Policy on its own line; the action group keeps the content column's
         // right edge even when it has to wrap below the policy text.
         Text(
-          '用完删除设备录音：${summary.autoDeleteEnabled ? "开" : "关"}',
+          autoDeleteText,
           style: AppType.meta.copyWith(color: AppColors.textSecondary),
         ),
         const SizedBox(height: AppSpacing.xxs),
@@ -719,7 +875,7 @@ class _StorageOverviewCard extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  child: const Text('重试'),
+                  child: Text(l.libraryRetry),
                 ),
               // No horizontal padding: the label's right edge is the content
               // column's right edge, and the row anchors every action there.
@@ -746,30 +902,30 @@ class _StorageOverviewCard extends StatelessWidget {
   }
 }
 
-String _sortLabel(RecordingSort sort) {
+String _sortLabel(RecordingSort sort, AppLocalizations l) {
   switch (sort) {
     case RecordingSort.newest:
-      return '最新优先';
+      return l.librarySortNewest;
     case RecordingSort.oldest:
-      return '最早优先';
+      return l.librarySortOldest;
     case RecordingSort.name:
-      return '名称';
+      return l.librarySortName;
     case RecordingSort.duration:
-      return '时长';
+      return l.librarySortDuration;
   }
 }
 
 /// Current sort shown next to the sort trigger when there is room.
-String _sortStatusLabel(RecordingSort sort) {
+String _sortStatusLabel(RecordingSort sort, AppLocalizations l) {
   switch (sort) {
     case RecordingSort.newest:
-      return '按时间 · 新→旧';
+      return l.librarySortStatusNewest;
     case RecordingSort.oldest:
-      return '按时间 · 旧→新';
+      return l.librarySortStatusOldest;
     case RecordingSort.name:
-      return '按名称';
+      return l.librarySortStatusName;
     case RecordingSort.duration:
-      return '按时长';
+      return l.librarySortStatusDuration;
   }
 }
 
@@ -864,8 +1020,9 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final hasQuery = widget.controller.text.isNotEmpty;
-    final statusLabel = _sortStatusLabel(widget.sort);
+    final statusLabel = _sortStatusLabel(widget.sort, l);
     final showSortLabel =
         MediaQuery.textScalerOf(context).scale(13) <= 18;
 
@@ -953,49 +1110,73 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
           children: [
             Expanded(child: field),
             const SizedBox(width: AppSpacing.sm),
-            SizedBox(
-              width: expandSortLabel ? null : 40,
-              height: 40,
-              child: PopupMenuButton<RecordingSort>(
-                key: widget.sortKey,
-                tooltip: expandSortLabel ? '排序' : '排序：$statusLabel',
-                initialValue: widget.sort,
-                onSelected: widget.onSortChanged,
-                padding: EdgeInsets.zero,
-                itemBuilder: (_) => [
-                  for (final option in RecordingSort.values)
-                    PopupMenuItem(value: option, child: Text(_sortLabel(option))),
-                ],
-                child: expandSortLabel
-                    ? Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.sm,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.sort_rounded,
-                              size: 18,
-                              color: AppColors.textSecondary,
-                            ),
-                            const SizedBox(width: AppSpacing.xs),
-                            Text(
-                              statusLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppType.secondary,
-                            ),
-                          ],
-                        ),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                // The expanded label must never be laid out at an unbounded
+                // width: cap it so a long status ellipsizes (with its full
+                // text tooltip) instead of squeezing the search field.
+                maxWidth: expandSortLabel
+                    ? math.min(
+                        240 * _textScaleFactor(context, 13),
+                        constraints.maxWidth * 0.55,
                       )
-                    : const Center(
-                        child: Icon(
-                          Icons.sort_rounded,
-                          size: 18,
-                          color: AppColors.textSecondary,
-                        ),
+                    : 40,
+              ),
+              child: SizedBox(
+                width: expandSortLabel ? null : 40,
+                height: 40,
+                child: PopupMenuButton<RecordingSort>(
+                  key: widget.sortKey,
+                  tooltip: expandSortLabel
+                      ? l.librarySortTooltip
+                      : l.librarySortTooltipWithStatus(statusLabel),
+                  initialValue: widget.sort,
+                  onSelected: widget.onSortChanged,
+                  padding: EdgeInsets.zero,
+                  itemBuilder: (_) => [
+                    for (final option in RecordingSort.values)
+                      PopupMenuItem(
+                        value: option,
+                        child: Text(_sortLabel(option, l)),
                       ),
+                  ],
+                  child: expandSortLabel
+                      ? Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.sort_rounded,
+                                size: 18,
+                                color: AppColors.textSecondary,
+                              ),
+                              const SizedBox(width: AppSpacing.xs),
+                              Flexible(
+                                child: Tooltip(
+                                  message: statusLabel,
+                                  excludeFromSemantics: true,
+                                  child: Text(
+                                    statusLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppType.secondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : const Center(
+                          child: Icon(
+                            Icons.sort_rounded,
+                            size: 18,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                ),
               ),
             ),
             if (widget.selectKey != null || widget.onToggleSelecting != null) ...[
@@ -1019,7 +1200,7 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
                     ),
                   ),
                   child: Text(
-                    widget.selecting ? '完成' : '选择',
+                    widget.selecting ? l.libraryDone : l.librarySelect,
                     maxLines: 1,
                     softWrap: false,
                   ),
@@ -1042,7 +1223,7 @@ class _LibraryClearButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return IconButton(
-      tooltip: '清除搜索',
+      tooltip: context.l10n.libraryClearSearch,
       onPressed: onPressed,
       icon: const Icon(Icons.close_rounded, size: 14),
       color: AppColors.textMuted,

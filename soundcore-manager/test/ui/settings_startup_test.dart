@@ -1554,6 +1554,7 @@ void main() {
     expect(countBase('settings-asr-preset-local'), 1);
     expect(countBase('settings-asr-preset-whispercpp'), 1);
     for (final label in const [
+      'settings-app-locale',
       'settings-asr-base-url',
       'settings-asr-api-key',
       'settings-asr-model',
@@ -1798,12 +1799,16 @@ class _CountingSettingsController extends RecorderController {
 }
 
 bool _isInteractiveControl(Widget widget) =>
-    widget is Switch || widget is ButtonStyleButton || widget is TextField;
+    widget is Switch ||
+    widget is ButtonStyleButton ||
+    widget is TextField ||
+    widget is PopupMenuButton;
 
 bool _isEnabledInteractiveControl(Widget widget) {
   if (widget is Switch) return widget.onChanged != null;
   if (widget is ButtonStyleButton) return widget.onPressed != null;
   if (widget is TextField) return widget.enabled ?? true;
+  if (widget is PopupMenuButton) return widget.enabled;
   return false;
 }
 

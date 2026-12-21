@@ -12,21 +12,65 @@ enum LoginItemStatus: String, Equatable {
   case error
 }
 
+/// Stable ASCII cause code sent alongside the legacy localized `detail`.
+/// Dart uses it to render the copy in the active app language; the raw values
+/// are the wire contract and must stay byte-identical to
+/// `LoginItemReason` in `lib/platform/login_item_service.dart`.
+enum LoginItemReason: String, Equatable {
+  case requiresApproval
+  case macos12
+  case notInApplications
+  case invalidSignature
+  case operationFailed
+  case unavailable
+}
+
 /// One immutable system answer plus an optional actionable explanation.
 struct LoginItemState: Equatable {
   let status: LoginItemStatus
   let detail: String?
+  /// ASCII cause for localized rendering; omitted from the wire when nil.
+  let reason: LoginItemReason?
+  /// Raw platform error description for `operationFailed`; omitted when empty.
+  let errorText: String?
+  /// ASCII `"<domain> <code>"` suffix for `operationFailed`, without brackets;
+  /// Dart wraps it through the localized error template; omitted when empty.
+  let errorCode: String?
+
+  init(
+    status: LoginItemStatus,
+    detail: String?,
+    reason: LoginItemReason? = nil,
+    errorText: String? = nil,
+    errorCode: String? = nil
+  ) {
+    self.status = status
+    self.detail = detail
+    self.reason = reason
+    self.errorText = errorText
+    self.errorCode = errorCode
+  }
 
   var isEnabled: Bool {
     status == .enabled || status == .requiresApproval
   }
 
-  /// Wire shape: `{status: String, detail?: String}`. A nil detail is omitted
-  /// rather than sent as `null`.
+  /// Wire shape: `{status: String, detail?: String, reason?: String,
+  /// errorText?: String, errorCode?: String}`. Nil/empty optional fields are
+  /// omitted rather than sent as `null`.
   var dictionary: [String: Any] {
     var payload: [String: Any] = ["status": status.rawValue]
     if let detail, !detail.isEmpty {
       payload["detail"] = detail
+    }
+    if let reason {
+      payload["reason"] = reason.rawValue
+    }
+    if let errorText, !errorText.isEmpty {
+      payload["errorText"] = errorText
+    }
+    if let errorCode, !errorCode.isEmpty {
+      payload["errorCode"] = errorCode
     }
     return payload
   }
@@ -69,7 +113,11 @@ enum LoginItemStateMapper {
 
   static func state(forRawValue raw: Int) -> LoginItemState {
     let status = status(forRawValue: raw)
-    return LoginItemState(status: status, detail: detail(for: status))
+    return LoginItemState(
+      status: status,
+      detail: detail(for: status),
+      reason: status == .requiresApproval ? .requiresApproval : nil
+    )
   }
 
   static func detail(for status: LoginItemStatus) -> String? {
@@ -102,7 +150,7 @@ enum LoginItemErrorMapper {
   static func state(for error: Error) -> LoginItemState {
     if let operationError = error as? LoginItemOperationError,
        case .unsupported(let reason) = operationError {
-      return LoginItemState(status: .unsupported, detail: reason)
+      return unsupportedState(detail: reason)
     }
     let nsError = error as NSError
     guard nsError.domain == serviceManagementDomain else {
@@ -112,23 +160,46 @@ enum LoginItemErrorMapper {
     case invalidSignature:
       return LoginItemState(
         status: .error,
-        detail: LoginItemMessage.invalidSignature
+        detail: LoginItemMessage.invalidSignature,
+        reason: .invalidSignature
       )
     case launchDeniedByUser:
       return LoginItemState(
         status: .requiresApproval,
-        detail: LoginItemMessage.requiresApproval
+        detail: LoginItemMessage.requiresApproval,
+        reason: .requiresApproval
       )
     default:
       return genericState(for: nsError)
     }
   }
 
-  private static func genericState(for nsError: NSError) -> LoginItemState {
+  /// The single `.unsupported` constructor shared by the error mapper, the
+  /// system service and the channel. Keeps the legacy localized `detail` while
+  /// deriving the ASCII cause Dart uses for the active language.
+  static func unsupportedState(detail: String) -> LoginItemState {
     LoginItemState(
+      status: .unsupported,
+      detail: detail,
+      reason: unsupportedReason(for: detail)
+    )
+  }
+
+  static func unsupportedReason(for detail: String) -> LoginItemReason {
+    if detail == LoginItemMessage.macos12 { return .macos12 }
+    if detail == LoginItemMessage.notInApplications { return .notInApplications }
+    return .unavailable
+  }
+
+  private static func genericState(for nsError: NSError) -> LoginItemState {
+    let errorText = nsError.localizedDescription
+    let errorCode = "\(nsError.domain) \(nsError.code)"
+    return LoginItemState(
       status: .error,
-      detail: "登录项操作失败：\(nsError.localizedDescription)"
-        + "（\(nsError.domain) \(nsError.code)）"
+      detail: "登录项操作失败：\(errorText)（\(errorCode)）",
+      reason: .operationFailed,
+      errorText: errorText,
+      errorCode: errorCode
     )
   }
 }
@@ -193,11 +264,10 @@ final class SystemLoginItemService: LoginItemServicing {
   func currentState() -> LoginItemState {
     switch availability {
     case .unsupported(let reason):
-      return LoginItemState(status: .unsupported, detail: reason)
+      return LoginItemErrorMapper.unsupportedState(detail: reason)
     case .available:
       guard #available(macOS 13.0, *) else {
-        return LoginItemState(
-          status: .unsupported,
+        return LoginItemErrorMapper.unsupportedState(
           detail: LoginItemMessage.macos12
         )
       }
@@ -341,7 +411,7 @@ final class LoginItemChannel {
       // Never call register/unregister on macOS 12, outside /Applications, or
       // in a build without the adapter. Report the reason instead of reusing
       // an unrelated cached status.
-      return LoginItemState(status: .unsupported, detail: reason)
+      return LoginItemErrorMapper.unsupportedState(detail: reason)
     }
 
     do {

@@ -15,7 +15,12 @@ extension _WifiExportSession on WifiExportService {
     final previousConfig = _wifiConfigCompleter;
     _wifiConfigCompleter = null;
     if (previousConfig != null && !previousConfig.isCompleted) {
-      previousConfig.completeError(StateError('已取消 Wi-Fi 导出'));
+      previousConfig.completeError(
+        WifiExportStateError(
+          WifiExportErrorKind.cancelled,
+          AppL10n.current.wifiErrorExportCancelled,
+        ),
+      );
     }
     final token = ++_sessionSeq;
     _activeSessionToken = token;

@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../audio/ogg_opus.dart';
 import '../audio/opus_pcm_decoder.dart';
+import '../l10n/app_l10n.dart';
 import '../state/asr_local_notification.dart';
 import 'asr_config.dart';
 import 'asr_transport.dart';
@@ -120,9 +121,12 @@ class LocalTranscriptionOutcome {
     this.text = '',
   });
 
-  const LocalTranscriptionOutcome.done(this.text)
-    : status = LocalTranscriptionStatus.done,
-      message = '已转写文字稿';
+  factory LocalTranscriptionOutcome.done(String text) =>
+      LocalTranscriptionOutcome(
+        status: LocalTranscriptionStatus.done,
+        message: AppL10n.current.asrLocalDone,
+        text: text,
+      );
 
   const LocalTranscriptionOutcome.failed(this.message)
     : status = LocalTranscriptionStatus.failed,
@@ -268,12 +272,14 @@ class LocalPcm16Reader {
     final lower = path.toLowerCase();
     // Before any file access: ciphertext must never reach the Opus decoder.
     if (lower.endsWith('.opus.bin')) {
-      throw const LocalTranscriptionFailure('加密未解密，无法转写');
+      throw LocalTranscriptionFailure(
+        AppL10n.current.libraryEncryptedCannotTranscribe,
+      );
     }
     if (lower.endsWith('.ogg')) {
       final sibling = await _findOpusSibling(path);
       if (sibling == null) {
-        throw const LocalTranscriptionFailure('缺少原始 .opus（.ogg 只是播放副本）');
+        throw LocalTranscriptionFailure(AppL10n.current.asrLocalMissingOpus);
       }
       return _openOpus(sibling, decoderFactory ?? _defaultDecoderFactory);
     }
@@ -281,7 +287,7 @@ class LocalPcm16Reader {
       return _openOpus(path, decoderFactory ?? _defaultDecoderFactory);
     }
     if (lower.endsWith('.wav')) return _openWav(path);
-    throw const LocalTranscriptionFailure('不支持的文件格式');
+    throw LocalTranscriptionFailure(AppL10n.current.asrLocalUnsupportedFormat);
   }
 
   static Future<String?> _findOpusSibling(String path) async {
@@ -317,16 +323,16 @@ class LocalPcm16Reader {
     try {
       final header = await input.read(WavPcm16Header.headerBytes);
       if (!OggOpus.isWav(header) || header.length < WavPcm16Header.headerBytes) {
-        throw const LocalTranscriptionFailure('不是可识别的 WAV 文件');
+        throw LocalTranscriptionFailure(AppL10n.current.asrLocalNotWav);
       }
       final parsed = WavPcm16Header.parse(header, length);
       if (parsed == null) {
         if (!WavPcm16Header._formatSupported(header)) {
-          throw const LocalTranscriptionFailure(
-            'WAV 格式不受支持（需要 PCM16 单声道 16 kHz 或 48 kHz）',
+          throw LocalTranscriptionFailure(
+            AppL10n.current.asrLocalUnsupportedWav,
           );
         }
-        throw const LocalTranscriptionFailure('WAV 没有音频数据');
+        throw LocalTranscriptionFailure(AppL10n.current.asrLocalWavNoAudio);
       }
       await input.setPosition(parsed.dataOffset);
       final reader = LocalPcm16Reader._(
@@ -359,7 +365,7 @@ class LocalPcm16Reader {
       final prefix = await input.read(12);
       await input.setPosition(0);
       if (OggOpus.isOgg(prefix)) {
-        throw const LocalTranscriptionFailure('需要原始 Opus 帧');
+        throw LocalTranscriptionFailure(AppL10n.current.asrLocalRawOpusRequired);
       }
       final reader = LocalPcm16Reader._(
         sampleRate: OggOpus.sampleRate,
@@ -436,7 +442,7 @@ class LocalPcm16Reader {
           if (pcm.isNotEmpty) return pcm.takeBytes();
         }
         if (decodedFrames == 0) {
-          throw const LocalTranscriptionFailure('Opus 解码失败');
+          throw LocalTranscriptionFailure(AppL10n.current.asrLocalOpusDecodeFailed);
         }
         return null;
       }
@@ -484,7 +490,7 @@ class LocalPcm16Reader {
     _statChecks++;
     final stat = await _file.stat();
     if (stat.size != _initialLength || stat.modified != _initialModified) {
-      throw const LocalTranscriptionFailure('文件在转写期间发生变化');
+      throw LocalTranscriptionFailure(AppL10n.current.asrLocalFileChanged);
     }
   }
 

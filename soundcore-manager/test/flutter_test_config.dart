@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show Locale;
 
+import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/app_paths.dart';
 import 'package:anker_recorder/platform/bridge_service.dart';
 import 'package:anker_recorder/state/app_settings_store.dart';
@@ -18,6 +20,13 @@ import 'package:flutter_test/flutter_test.dart';
 /// path_provider throws, so suites that mock path_provider keep their own
 /// directory and files that never touch app paths are unaffected.
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
+  // Pin "follow system" to Simplified Chinese for every test file. The
+  // flutter_test binding reports `en_US` by default, so production roots that
+  // resolve the `system` preference would otherwise switch to English and
+  // break the existing Chinese UI expectations.
+  AppLocaleResolver.debugSystemLocalesOverride = const <Locale>[
+    Locale('zh', 'CN'),
+  ];
   final root = await Directory.systemTemp.createTemp('anker_test_');
   AppPaths.debugFallbackRoot = root;
   // `BridgeService` resolves its profile file from `$HOME`, which

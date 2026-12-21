@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,42 @@ void main() {
   final popover = File('macos/Runner/MenuBar/MenuBarPopover.swift')
       .readAsStringSync();
   final appDelegate = File('macos/Runner/AppDelegate.swift').readAsStringSync();
+  final menuBarStrings = File('macos/Runner/MenuBar/MenuBarStrings.swift')
+      .readAsStringSync();
+
+  /// Parses the literal fields of the built-in `MenuBarStrings.zh` table.
+  /// The two frozen state labels reference `MenuBarFrozenLabels` constants,
+  /// which keep their single owner in `MenuBarPopover.swift`.
+  Map<String, String> parseSwiftZhTable() {
+    final start = menuBarStrings.indexOf('static let zh = MenuBarStrings(');
+    if (start < 0) fail('MenuBarStrings.swift has no zh table');
+    final end = menuBarStrings.indexOf('\n  )', start);
+    if (end < 0) fail('MenuBarStrings.zh is not terminated');
+    final block = menuBarStrings.substring(start, end);
+    final values = <String, String>{};
+    for (final line in block.split('\n')) {
+      final match = RegExp(r'^\s*(\w+):\s*(.+?),?\s*$').firstMatch(line);
+      if (match == null) continue;
+      final field = match.group(1)!;
+      var raw = match.group(2)!.trim();
+      if (raw.endsWith(',')) raw = raw.substring(0, raw.length - 1).trim();
+      if (raw.startsWith('"') && raw.endsWith('"')) {
+        values[field] = raw
+            .substring(1, raw.length - 1)
+            .replaceAll(r'\"', '"')
+            .replaceAll(r'\\', '\\');
+      } else if (raw.startsWith('MenuBarFrozenLabels.')) {
+        final constant = raw.substring('MenuBarFrozenLabels.'.length);
+        final pattern = RegExp(
+          'static let ${RegExp.escape(constant)} = "([^"]+)"',
+        );
+        values[field] = pattern.firstMatch(popover)!.group(1)!;
+      }
+    }
+    return values;
+  }
+
+  final zhStrings = parseSwiftZhTable();
 
   /// The `spec(for:)` switch arm for one row ID, from `case .<name>:` to the
   /// next case. Row order is *not* asserted here: `transportRowIDs` owns it and
@@ -136,62 +173,86 @@ void main() {
         isNot(contains('transportSecondary')),
         reason: 'the legacy helper is not the view order source',
       );
-      expect(popover, contains('"结束录音"'));
-      expect(popover, contains('"开始录音"'));
-      expect(popover, contains('"暂停录音"'));
-      expect(popover, contains('"继续录音"'));
-      expect(popover, contains('"更多…"'));
-      expect(popover, contains('"打开工作台"'));
+      // The zh copy lives in the built-in table; the view reads the table
+      // through `strings.<field>` instead of local literals.
+      for (final (field, zh) in const [
+        ('stopRecording', '结束录音'),
+        ('startRecording', '开始录音'),
+        ('pauseRecording', '暂停录音'),
+        ('resumeRecording', '继续录音'),
+        ('more', '更多…'),
+        ('openWorkbench', '打开工作台'),
+      ]) {
+        expect(zhStrings[field], zh, reason: 'default table copy: $field');
+        expect(popover, contains('strings.$field'));
+      }
     });
 
     test('stop and pause labels stay mapped to their row IDs', () {
       final stop = specCase('stopRecording');
-      expect(stop, contains('title: "结束录音"'));
+      expect(stop, contains('title: strings.stopRecording'));
       expect(stop, contains('action: .stopRecording'));
+      expect(zhStrings['stopRecording'], '结束录音');
       final pause = specCase('pauseRecording');
-      expect(pause, contains('title: "暂停录音"'));
+      expect(pause, contains('title: strings.pauseRecording'));
       expect(pause, contains('action: .pauseRecording'));
+      expect(zhStrings['pauseRecording'], '暂停录音');
     });
 
     test('popover copy keeps the compact command wording', () {
-      for (final title in const [
-        '结束录音',
-        '开始录音',
-        '暂停录音',
-        '继续录音',
-        '取消自动开始',
-        '停止扫描',
-        '连接设备',
-        '请稍候',
-        '录音状态待确认',
-        '更多…',
-        '打开工作台',
+      for (final (field, zh) in const [
+        ('stopRecording', '结束录音'),
+        ('startRecording', '开始录音'),
+        ('pauseRecording', '暂停录音'),
+        ('resumeRecording', '继续录音'),
+        ('cancelQueuedStart', '取消自动开始'),
+        ('stopScan', '停止扫描'),
+        ('connectDevice', '连接设备'),
+        ('busyPleaseWait', '请稍候'),
+        ('stateTakeUnknown', '录音状态待确认'),
+        ('more', '更多…'),
+        ('openWorkbench', '打开工作台'),
+        ('scanNearby', '扫描附近设备'),
       ]) {
         expect(
+          zhStrings[field],
+          zh,
+          reason: 'popover row copy drifted in the default table: $field',
+        );
+        expect(
           popover,
-          contains('title: "$title"'),
-          reason: 'popover row copy drifted: $title',
+          contains('title: strings.$field'),
+          reason: 'popover row must read strings.$field',
         );
       }
-      expect(popover, contains('title: "连接 " + context.deviceTitle'));
-      expect(popover, contains('title: "扫描附近设备"'));
+      expect(
+        popover,
+        contains(
+          'title: strings.connectNamed.replacingOccurrences(of: "{name}", with: context.deviceTitle)',
+        ),
+      );
+      expect(zhStrings['connectNamed'], '连接 {name}');
+      expect(zhStrings['scanNearby'], '扫描附近设备');
     });
 
     test('a queued start replaces the start row with its cancel action', () {
       final queued = specCase('cancelQueuedStart');
       // No take exists, so the row reuses the stop command under the honest
       // label; `transportRowIDs` emits it instead of 开始录音.
-      expect(queued, contains('title: "取消自动开始"'));
+      expect(queued, contains('title: strings.cancelQueuedStart'));
       expect(queued, contains('action: .stopRecording'));
       expect(queued, contains('enabled: context.canStop'));
+      expect(zhStrings['cancelQueuedStart'], '取消自动开始');
       // The queued row replaces the start row, so 开始录音 stays one row.
       final start = specCase('startRecording');
-      expect(start, contains('title: "开始录音"'));
+      expect(start, contains('title: strings.startRecording'));
       expect(start, contains('action: .startRecording'));
     });
 
     test('no old sections, footer toolbar or duplicate workbench entries', () {
-      expect(popover, isNot(contains('soundField')));
+      // `soundFieldLabel` is the new table key; the removed *section* was a
+      // standalone `soundField` identifier.
+      expect(RegExp(r'\bsoundField\b').hasMatch(popover), isFalse);
       expect(popover, isNot(contains('connectionSection')));
       expect(popover, isNot(contains('errorBanner')));
       expect(popover, isNot(contains('private var footer')));
@@ -351,8 +412,25 @@ void main() {
       expect(rowChevron, greaterThan(rowDetail));
       expect(
         row,
-        contains('.help(isEnabled ? title : title + "（当前不可用）")'),
+        contains(
+          'var unavailableSuffix: String = MenuBarStrings.current.rowUnavailableSuffix',
+        ),
+        reason: 'the disabled-row tooltip suffix comes from the active table',
+      );
+      expect(
+        row,
+        contains('.help(isEnabled ? title : title + unavailableSuffix)'),
         reason: 'a disabled row keeps its title in the tooltip',
+      );
+      expect(zhStrings['rowUnavailableSuffix'], '（当前不可用）');
+      // Every action-row call site passes the active table's suffix so a
+      // localization push reaches the tooltip without rebuilding the view.
+      expect(
+        'unavailableSuffix: strings.rowUnavailableSuffix'
+            .allMatches(popover)
+            .length,
+        3,
+        reason: 'transport row + 更多… + 打开工作台 all pass the suffix',
       );
       expect(
         row,
@@ -378,17 +456,24 @@ void main() {
         'private var moreRow: some View {',
         'private var workbenchRow: some View {',
       );
-      expect(more, contains('title: "更多…"'));
+      expect(more, contains('title: strings.more'));
+      expect(more, contains('unavailableSuffix: strings.rowUnavailableSuffix'));
       expect(more, contains('showsChevron: true'));
       expect(more, contains('"menubar.popover.more"'));
+      expect(zhStrings['more'], '更多…');
 
       final workbench = sourceBetween(
         popover,
         'private var workbenchRow: some View {',
         '// MARK: Error',
       );
-      expect(workbench, contains('title: "打开工作台"'));
+      expect(workbench, contains('title: strings.openWorkbench'));
+      expect(
+        workbench,
+        contains('unavailableSuffix: strings.rowUnavailableSuffix'),
+      );
       expect(workbench, contains('"menubar.popover.workbench"'));
+      expect(zhStrings['openWorkbench'], '打开工作台');
 
       final error = sourceBetween(
         popover,
@@ -407,7 +492,14 @@ void main() {
         reason: 'a 10% warning wash separates the banner from action rows',
       );
       expect(error, contains('.help(text)'));
-      expect(error, contains('"错误：" + text + "，打开工作台查看"'));
+      expect(
+        error,
+        contains(
+          'accessibilityLabel(strings.axError.replacingOccurrences(of: "{text}", with: text))',
+        ),
+        reason: 'the error VoiceOver label is a table template, not a literal',
+      );
+      expect(zhStrings['axError'], '错误：{text}，打开工作台查看');
 
       final separator = popover.substring(
         popover.indexOf('private var separator: some View {'),
@@ -447,9 +539,12 @@ void main() {
       expect(error, contains('.help(text)'));
       expect(
         error,
-        contains('"错误：" + text + "，打开工作台查看"'),
+        contains(
+          'accessibilityLabel(strings.axError.replacingOccurrences(of: "{text}", with: text))',
+        ),
         reason: 'VoiceOver must read the whole reason and next step',
       );
+      expect(zhStrings['axError'], '错误：{text}，打开工作台查看');
     });
 
     test('long header text truncates instead of growing the 52 pt header', () {
@@ -532,12 +627,23 @@ void main() {
         '\n}',
       );
       var lastId = -1;
-      for (final id in const ['far', 'shirt', 'close', 'off']) {
+      for (final (id, field, zh) in const [
+        ('far', 'profileFar', '远端'),
+        ('shirt', 'profileShirt', '衣领'),
+        ('close', 'profileClose', '贴嘴'),
+        ('off', 'profileOff', '原声'),
+      ]) {
         expect(
           options,
           contains('id: "$id"'),
           reason: 'the chip row must offer the frozen id $id',
         );
+        expect(
+          options,
+          contains('title: strings.$field'),
+          reason: 'the chip title must read strings.$field',
+        );
+        expect(zhStrings[field], zh);
         final at = options.indexOf('"$id"');
         expect(
           at,
@@ -546,9 +652,9 @@ void main() {
         );
         lastId = at;
       }
-      for (final title in const ['远端', '衣领', '贴嘴', '原声']) {
-        expect(options, contains('title: "$title"'));
-      }
+      expect(options, contains('let strings = MenuBarStrings.current'));
+      expect(popover, contains('Text(strings.soundFieldLabel)'));
+      expect(zhStrings['soundFieldLabel'], '声场');
       expect(popover, contains('menubar.popover.profile.'));
       expect(popover, contains('.setAudioProfile(id)'));
       expect(popover, contains('.accessibilityAddTraits(.isSelected)'));
@@ -564,10 +670,20 @@ void main() {
       ]) {
         expect(popover, contains(state));
       }
-      for (final detail in const ['"已设为默认"', '"非默认"', '"未知"']) {
-        expect(popover, contains(detail));
+      for (final field in const [
+        'defaultInputIsDefault',
+        'defaultInputNotDefault',
+        'defaultInputUnknown',
+      ]) {
+        expect(popover, contains('strings.$field'));
       }
-      expect(popover, contains('"设为默认输入"'));
+      expect(zhStrings['defaultInputIsDefault'], '已设为默认');
+      expect(zhStrings['defaultInputNotDefault'], '非默认');
+      expect(zhStrings['defaultInputUnknown'], '未知');
+      expect(popover, contains('strings.setDefaultInput'));
+      expect(popover, contains('strings.defaultInput'));
+      expect(zhStrings['setDefaultInput'], '设为默认输入');
+      expect(zhStrings['defaultInput'], '默认输入');
       expect(popover, contains('.fixDefaultInput'));
       expect(popover, contains('"menubar.popover.defaultInput"'));
       // The old suppressible warning row is gone: the row renders in every
@@ -597,7 +713,8 @@ void main() {
         reason: 'the alert row is declared before the action row',
       );
       expect(popover, contains('"menubar.popover.alerts"'));
-      expect(popover, contains('"最近提醒"'));
+      expect(popover, contains('Text(strings.recentAlerts)'));
+      expect(zhStrings['recentAlerts'], '最近提醒');
       expect(
         popover,
         contains('.frame(height: MenuBarPopoverMetrics.alertCaptionHeight)'),
@@ -713,7 +830,29 @@ void main() {
       // the detail would announce only 「未连接」 and hide the running export.
       expect(label, contains('if let status = displayStatus'));
       expect(label, contains('parts.append(status)'));
-      expect(label, contains('parts.append("麦克风 \\(micBattery)%")'));
+      expect(
+        label,
+        contains(
+          'strings.micBatteryShort.replacingOccurrences(of: "{value}", with: "\\(micBattery)%")',
+        ),
+      );
+      expect(
+        label,
+        contains(
+          'strings.boxBatteryShort.replacingOccurrences(of: "{value}", with: "\\(boxBattery)%")',
+        ),
+      );
+      expect(
+        label,
+        contains(
+          'strings.axDevice.replacingOccurrences(of: "{name}", with: deviceTitle)',
+        ),
+      );
+      expect(label, contains('parts.joined(separator: strings.axListSeparator)'));
+      expect(zhStrings['micBatteryShort'], '麦克风 {value}');
+      expect(zhStrings['boxBatteryShort'], '充电盒 {value}');
+      expect(zhStrings['axDevice'], '设备 {name}');
+      expect(zhStrings['axListSeparator'], '，');
     });
   });
 
@@ -842,7 +981,7 @@ void main() {
         'private static let statusSeparators: Set<Character> = [',
         ']',
       );
-      for (final separator in const ['，', ',', '、', '：', ':', '·']) {
+      for (final separator in const ['，', ',', '、', '：', ':', '·', ';']) {
         expect(
           separators,
           contains('"$separator"'),
@@ -856,12 +995,30 @@ void main() {
       () {
         final snapshot = File('lib/state/menu_bar_snapshot.dart')
             .readAsStringSync();
-        expect(snapshot, contains("if (paused) return '已暂停，设备仍保留本次录音';"));
-        expect(snapshot, contains("if (startQueued) return '正在保存上一段，将自动开始';"));
+        final arbZh =
+            jsonDecode(File('lib/l10n/app_zh.arb').readAsStringSync())
+                as Map<String, dynamic>;
+        expect(
+          arbZh['snapshotStatusPausedKept'],
+          '已暂停，设备仍保留本次录音',
+          reason: 'the paused status line stays byte-equal to the stripped copy',
+        );
+        expect(
+          arbZh['homeQueuedStartPending'],
+          '正在保存上一段，将自动开始',
+          reason: 'the queued status line stays byte-equal to the stripped copy',
+        );
+        expect(
+          arbZh['commonPaused'],
+          '已暂停',
+          reason: 'the state line stays the bare label that gets stripped',
+        );
+        expect(snapshot, contains('l.snapshotStatusPausedKept'));
+        expect(snapshot, contains('l.homeQueuedStartPending'));
         expect(
           snapshot,
-          contains("if (paused) return '已暂停';"),
-          reason: 'the state line stays the bare label that gets stripped',
+          contains('l.commonPaused'),
+          reason: 'the state label reads the short ARB label that Swift strips',
         );
       },
     );
@@ -875,9 +1032,20 @@ void main() {
         '/// Holds the live AppKit view',
       );
       expect(label, contains('if let micBattery {'));
-      expect(label, contains('parts.append("麦克风 \\(micBattery)%")'));
+      expect(
+        label,
+        contains(
+          'strings.micBatteryShort.replacingOccurrences(of: "{value}", with: "\\(micBattery)%")',
+        ),
+      );
       expect(label, contains('if let boxBattery {'));
-      expect(label, contains(r'parts.append("充电盒 \(boxBattery)%")'));
+      expect(
+        label,
+        contains(
+          'strings.boxBatteryShort.replacingOccurrences(of: "{value}", with: "\\(boxBattery)%")',
+        ),
+      );
+      expect(label, contains('parts.joined(separator: strings.axListSeparator)'));
 
       final headerBatteryText = sourceBetween(
         popover,
@@ -901,7 +1069,22 @@ void main() {
         'var body: some View {',
       );
       expect(headerBatteryHelp, contains('context.boxBatteryText'));
-      expect(headerBatteryHelp, contains(r'parts.append("充电盒 \(box)")'));
+      expect(
+        headerBatteryHelp,
+        contains(
+          'strings.micBatteryShort.replacingOccurrences(of: "{value}", with: context.micBatteryText)',
+        ),
+      );
+      expect(
+        headerBatteryHelp,
+        contains(
+          'strings.boxBatteryShort.replacingOccurrences(of: "{value}", with: box)',
+        ),
+      );
+      expect(
+        headerBatteryHelp,
+        contains('parts.joined(separator: strings.axListSeparator)'),
+      );
     });
   });
 
@@ -1031,7 +1214,8 @@ void main() {
       () {
         final row = busyRow();
         expect(row, contains('icon: "hourglass"'));
-        expect(row, contains('title: "请稍候"'));
+        expect(row, contains('title: strings.busyPleaseWait'));
+        expect(zhStrings['busyPleaseWait'], '请稍候');
         expect(row, contains('action: nil'));
         expect(row, contains('enabled: false'));
         expect(row, contains('progress: true'));
@@ -1048,7 +1232,12 @@ void main() {
     );
 
     test('the popover holds exactly one 请稍候 and no hard-coded save label', () {
-      expect('请稍候'.allMatches(popover).length, 1);
+      // The zh copy lives in the default table; the popover itself carries
+      // the literal zero times and reads the table exactly once (the `.wait`
+      // spec arm).
+      expect(zhStrings['busyPleaseWait'], '请稍候');
+      expect('请稍候'.allMatches(popover).length, 0);
+      expect('strings.busyPleaseWait'.allMatches(popover).length, 1);
       expect(
         popover,
         isNot(contains('正在保存')),

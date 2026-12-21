@@ -72,4 +72,87 @@ final class RunnerBundleContractTests: XCTestCase {
       "the current service is not a legacy source"
     )
   }
+
+  // MARK: - Localization resources
+
+  private func runnerResourceURL(_ relativePath: String) -> URL {
+    URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent() // RunnerTests
+      .deletingLastPathComponent() // macos
+      .appendingPathComponent("Runner")
+      .appendingPathComponent(relativePath)
+  }
+
+  /// The app bundle advertises both interface localizations so macOS picks
+  /// English or Simplified Chinese for the main menu and the usage strings.
+  func testTheMacOSBundleDeclaresBothLocalizations() throws {
+    let data = try Data(contentsOf: runnerResourceURL("Info.plist"))
+    let plist = try XCTUnwrap(
+      PropertyListSerialization.propertyList(
+        from: data,
+        options: [],
+        format: nil
+      ) as? [String: Any],
+      "the Runner Info.plist must be a dictionary"
+    )
+    let localizations = try XCTUnwrap(
+      plist["CFBundleLocalizations"] as? [String],
+      "Info.plist must declare CFBundleLocalizations"
+    )
+    XCTAssertTrue(localizations.contains("en"))
+    XCTAssertTrue(localizations.contains("zh-Hans"))
+    XCTAssertEqual(Set(localizations), ["en", "zh-Hans"])
+  }
+
+  /// The built app bundle must actually ship the Simplified Chinese
+  /// localization directory compiled from the localized resources.
+  func testTheMainBundleExposesSimplifiedChineseLocalization() {
+    XCTAssertTrue(
+      Bundle.main.localizations.contains("zh-Hans"),
+      "Bundle.main.localizations must contain zh-Hans, got \(Bundle.main.localizations)"
+    )
+  }
+
+  /// `zh-Hans.lproj/InfoPlist.strings` holds exactly the four usage
+  /// descriptions and their Simplified Chinese copy.
+  func testZhHansInfoPlistStringsHasExactlyFourKeys() throws {
+    let data = try Data(
+      contentsOf: runnerResourceURL("zh-Hans.lproj/InfoPlist.strings")
+    )
+    let table = try XCTUnwrap(
+      PropertyListSerialization.propertyList(
+        from: data,
+        options: [],
+        format: nil
+      ) as? [String: String],
+      "InfoPlist.strings must parse to a string dictionary"
+    )
+    let expectedKeys: Set<String> = [
+      "NSBluetoothAlwaysUsageDescription",
+      "NSBluetoothPeripheralUsageDescription",
+      "NSLocalNetworkUsageDescription",
+      "NSMicrophoneUsageDescription",
+    ]
+    XCTAssertEqual(table.count, 4)
+    XCTAssertEqual(Set(table.keys), expectedKeys)
+    for key in expectedKeys {
+      XCTAssertFalse(table[key]?.isEmpty ?? true, "\(key) must have copy")
+    }
+    XCTAssertEqual(
+      table["NSBluetoothAlwaysUsageDescription"],
+      "D3200 Bridge 使用蓝牙查找并管理你的 soundcore Work 设备。"
+    )
+    XCTAssertEqual(
+      table["NSBluetoothPeripheralUsageDescription"],
+      table["NSBluetoothAlwaysUsageDescription"]
+    )
+    XCTAssertEqual(
+      table["NSLocalNetworkUsageDescription"],
+      "D3200 Bridge 会直接连接录音豆的 Wi-Fi 热点以导出录音。"
+    )
+    XCTAssertEqual(
+      table["NSMicrophoneUsageDescription"],
+      "用于检测虚拟麦克风是否真的在输出声音（readback watchdog）。"
+    )
+  }
 }

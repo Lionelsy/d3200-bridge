@@ -49,19 +49,25 @@ void main() {
   });
 
   test('Cmd+W closes the main window through the safe close policy', () {
+    // Base.lproj is the English source; the Chinese titles live in the
+    // zh-Hans strings file keyed by the xib ObjectIDs.
     final xib = read('macos/Runner/Base.lproj/MainMenu.xib');
-    final windowMenu = slice(xib, 'title="窗口"', '</menu>');
-    expect(windowMenu, contains('title="关闭窗口"'));
+    final windowMenu = slice(xib, 'title="Window"', '</menu>');
+    expect(windowMenu, contains('title="Close"'));
     expect(windowMenu, contains('keyEquivalent="w"'));
     expect(windowMenu, contains('selector="closeMainWindow:"'));
     expect(windowMenu, contains('target="Voe-Tx-rLC"'));
 
-    final closeItem = slice(xib, '<menuItem title="关闭窗口"', '</menuItem>');
+    final closeItem = slice(xib, '<menuItem title="Close"', '</menuItem>');
     expect(
       closeItem,
       isNot(contains('keyEquivalentModifierMask')),
       reason: 'no explicit mask keeps the default Command modifier (⌘W)',
     );
+
+    final zhStrings = read('macos/Runner/zh-Hans.lproj/MainMenu.strings');
+    expect(zhStrings, contains('"Td7-aD-5lo.title" = "窗口";'));
+    expect(zhStrings, contains('"W22-Cl-001.title" = "关闭窗口";'));
 
     // The xib targets the AppDelegate object, not the first responder.
     final delegateObject = slice(

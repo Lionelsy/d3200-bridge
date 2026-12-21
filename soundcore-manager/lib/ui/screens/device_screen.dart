@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../protocol/firmware_compat.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
@@ -9,20 +10,6 @@ import '../widgets/app_page_scaffold.dart';
 import '../widgets/scan_sheet.dart';
 import '../widgets/section_group.dart';
 import '../widgets/widgets.dart';
-
-/// True when [error] already carries the same firmware advice the passive
-/// banner would state.
-///
-/// A failure message gets the advice appended once; showing the banner on top
-/// would repeat the same sentence. Only the matching firmware clause counts:
-/// an unrelated failure keeps the banner.
-bool _errorCarriesFirmwareAdvice(String? error, String firmwareVersion) {
-  if (error == null) return false;
-  final clause = FirmwareCompat.failureClause(firmwareVersion);
-  if (clause == null) return false;
-  final advice = clause.startsWith('；') ? clause.substring(1) : clause;
-  return error.contains(advice);
-}
 
 /// Device tab (visual spec §6.2).
 ///
@@ -36,6 +23,7 @@ class DeviceScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.watch<RecorderController>();
+    final l = context.l10n;
     if (!c.connected) {
       return _OfflineDeviceView(controller: c);
     }
@@ -49,14 +37,18 @@ class DeviceScreen extends StatelessWidget {
     final productLabel = productCode != null && productCode.isNotEmpty
         ? productCode
         : (device?.isD3200 == true ? 'D3200' : '—');
-    final title = device?.displayName ?? '已连接';
+    final title = device?.displayName ?? l.menuStateConnected;
     final error = c.errorMessage;
     // Passive firmware compatibility notice (never dismissible): it explains a
     // suspected 0B/8B binding-key gate or a firmware newer than the verified
     // baseline without claiming the link is broken. An error that already
     // carries the same advice owns the sentence instead.
     final firmwareNotice =
-        _errorCarriesFirmwareAdvice(error, c.currentFirmwareVersion)
+        FirmwareCompat.errorCarriesFailureAdvice(
+          error,
+          c.currentFirmwareVersion,
+          l10n: l,
+        )
         ? null
         : c.firmwareCompatibilityNotice;
     final actionMessage = c.currentDeviceActionMessage;
@@ -68,16 +60,20 @@ class DeviceScreen extends StatelessWidget {
     // Bind/unbind share the controller guard's inputs. Keeping this derived
     // from the same facts means the buttons cannot look live while
     // `bindDevice()`/`unbindDevice()` would reject them.
-    final pairingBlocked = _pairingBlockedReason(c);
+    final pairingBlocked = _pairingBlockedReason(c, l);
     final canDisconnect = _canDisconnect(c);
     // The reset button is disabled by several independent guards; keep the
     // reason it actually failed on instead of one generic sentence.
-    final resetBlockedReason = c.canResetDevice ? null : _resetBlockedReason(c);
+    final resetBlockedReason = c.canResetDevice
+        ? null
+        : _resetBlockedReason(c, l);
     return AppPageScaffold(
-      title: '设备',
+      title: l.navDevice,
       actions: [
         IconButton(
-          tooltip: c.phase == AppPhase.busy ? '正在处理设备指令，请稍候' : '刷新',
+          tooltip: c.phase == AppPhase.busy
+              ? l.deviceCommandBusy
+              : l.libraryRefresh,
           onPressed: c.phase == AppPhase.busy ? null : c.refreshInfo,
           icon: const Icon(Icons.refresh_rounded),
         ),
@@ -85,10 +81,10 @@ class DeviceScreen extends StatelessWidget {
           // The controller refuses this while a take is open; disable the
           // button too so the guard is visible instead of a silent no-op.
           tooltip: c.recording || c.recordingPaused
-              ? '录音中不能断开连接'
+              ? l.deviceDisconnectBlockedRecording
               : c.deviceTakeMayBeOpen
-              ? '设备可能仍在录音，请先结束录音'
-              : '断开连接',
+              ? l.deviceTakeOpenHint
+              : l.menuDisconnectDevice,
           onPressed: canDisconnect ? c.disconnectDevice : null,
           // An explicit colour overrides the theme's disabled foreground, so
           // a disabled link must fade here too instead of staying full red.
@@ -150,7 +146,7 @@ class DeviceScreen extends StatelessWidget {
                 if (c.startCancelNotice) ...[
                   InlineBanner(
                     key: const ValueKey('device-start-cancel-notice'),
-                    message: '已取消自动开始',
+                    message: l.homeAutoStartCancelled,
                     color: AppColors.mint,
                     icon: Icons.check_circle_outline_rounded,
                     onDismiss: c.clearStartCancelNotice,
@@ -158,8 +154,8 @@ class DeviceScreen extends StatelessWidget {
                   const SizedBox(height: AppSpacing.md),
                 ],
                 if (takeUnknown) ...[
-                  const InlineBanner(
-                    message: '录音状态待确认；点「开始录音」会先检查设备是否仍在录音，或点「结束录音」收尾。',
+                  InlineBanner(
+                    message: l.deviceTakeUnknownHint,
                     color: AppColors.amber,
                     icon: Icons.help_outline_rounded,
                   ),
@@ -177,7 +173,7 @@ class DeviceScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: AppSpacing.md),
                 ],
-                const SectionLabel('电量'),
+                SectionLabel(l.commonBattery),
                 SectionGroup(
                   key: const ValueKey('device-battery-section'),
                   padding: const EdgeInsets.symmetric(
@@ -195,11 +191,11 @@ class DeviceScreen extends StatelessWidget {
                       // `info == null` means no snapshot has arrived for this
                       // device yet; the rings stay 「—」 instead of inventing 0 %.
                       if (info == null)
-                        const Padding(
-                          padding: EdgeInsets.only(top: AppSpacing.sm),
+                        Padding(
+                          padding: const EdgeInsets.only(top: AppSpacing.sm),
                           child: Text(
-                            '电量读取中…',
-                            style: TextStyle(
+                            l.deviceBatteryReading,
+                            style: const TextStyle(
                               color: AppColors.textMuted,
                               fontSize: 12,
                             ),
@@ -209,13 +205,13 @@ class DeviceScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.lg),
-                const SectionLabel('录音'),
+                SectionLabel(l.commonRecordingTitle),
                 SectionGroup(
                   key: const ValueKey('device-recording-section'),
                   child: _RecordingControls(controller: c),
                 ),
                 const SizedBox(height: AppSpacing.lg),
-                const SectionLabel('配对绑定'),
+                SectionLabel(l.deviceSectionPairing),
                 SectionGroup(
                   key: const ValueKey('device-pairing-section'),
                   child: Column(
@@ -225,14 +221,16 @@ class DeviceScreen extends StatelessWidget {
                         children: [
                           Expanded(
                             child: AccentButton(
-                              label: c.bound ? '已绑定' : '绑定',
+                              label: c.bound ? l.deviceBound : l.deviceBind,
                               icon: Icons.link_rounded,
                               height: AppLayout.controlMd,
                               // Mirror the controller guard: no bind while a take
                               // is open (including a dropped take the device may
                               // still hold), so the button cannot look clickable
                               // and then do nothing.
-                              tooltip: c.bound ? '当前设备已绑定' : pairingBlocked,
+                              tooltip: c.bound
+                                  ? l.deviceBoundTooltip
+                                  : pairingBlocked,
                               onPressed: c.bound || pairingBlocked != null
                                   ? null
                                   : () => _runPairingAction(
@@ -245,12 +243,14 @@ class DeviceScreen extends StatelessWidget {
                           const SizedBox(width: AppSpacing.sm),
                           Expanded(
                             child: AccentButton(
-                              label: '解绑',
+                              label: l.menuUnbind,
                               icon: Icons.link_off_rounded,
                               filled: false,
                               color: AppColors.textSecondary,
                               height: AppLayout.controlMd,
-                              tooltip: !c.bound ? '当前设备未绑定' : pairingBlocked,
+                              tooltip: !c.bound
+                                  ? l.deviceUnboundTooltip
+                                  : pairingBlocked,
                               onPressed: !c.bound || pairingBlocked != null
                                   ? null
                                   : () async {
@@ -259,17 +259,17 @@ class DeviceScreen extends StatelessWidget {
                                         builder: (ctx) => AlertDialog(
                                           backgroundColor: AppColors.bgCard,
                                           scrollable: true,
-                                          title: const Text('确认解绑？'),
+                                          title: Text(l.menuUnbindTitle),
                                           // The four sentences the menu bar
                                           // shows for the same action
                                           // (AppDelegate.makeUnbindAlert,
                                           // technical spec §6.2).
-                                          content: const Text(
-                                            '解绑命令与飞书相同，payload 00。\n'
-                                            '解绑不会清空录音或恢复出厂。\n'
-                                            '成功后会断开连接。\n'
-                                            '解绑只移除本机的绑定记录，设备上的录音仍会保留。',
-                                            style: TextStyle(
+                                          content: Text(
+                                            '${l.menuUnbindBody1}\n'
+                                            '${l.menuUnbindBody2}\n'
+                                            '${l.menuUnbindBody3}\n'
+                                            '${l.menuUnbindBody4}',
+                                            style: const TextStyle(
                                               color: AppColors.textSecondary,
                                               height: 1.4,
                                             ),
@@ -278,14 +278,14 @@ class DeviceScreen extends StatelessWidget {
                                             TextButton(
                                               onPressed: () =>
                                                   Navigator.pop(ctx, false),
-                                              child: const Text('取消'),
+                                              child: Text(l.commonCancel),
                                             ),
                                             TextButton(
                                               onPressed: () =>
                                                   Navigator.pop(ctx, true),
-                                              child: const Text(
-                                                '解绑',
-                                                style: TextStyle(
+                                              child: Text(
+                                                l.menuUnbind,
+                                                style: const TextStyle(
                                                   color: AppColors.danger,
                                                 ),
                                               ),
@@ -300,7 +300,10 @@ class DeviceScreen extends StatelessWidget {
                                       // the dialog was open. Surface the reason
                                       // where the action was taken instead of
                                       // relying on the top-of-list banner.
-                                      final blocked = _pairingBlockedReason(c);
+                                      final blocked = _pairingBlockedReason(
+                                        c,
+                                        context.l10n,
+                                      );
                                       if (blocked != null) {
                                         ScaffoldMessenger.of(context)
                                             .showSnackBar(
@@ -322,33 +325,36 @@ class DeviceScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.lg),
-                const SectionLabel('设备信息'),
+                SectionLabel(l.deviceSectionInfo),
                 SectionGroup(
                   key: const ValueKey('device-info-section'),
                   child: Column(
                     children: [
-                      InfoRow(label: '产品', value: productLabel),
+                      InfoRow(label: l.deviceInfoProduct, value: productLabel),
                       const Divider(),
                       InfoRow(
-                        label: '序列号',
+                        label: l.deviceInfoSerial,
                         value: info?.serialNumber.isNotEmpty == true
                             ? info!.serialNumber
                             : '—',
                       ),
                       const Divider(),
                       InfoRow(
-                        label: '固件版本',
+                        label: l.deviceInfoFirmware,
                         value: info?.firmwareVersion.isNotEmpty == true
                             ? info!.firmwareVersion
                             : '—',
                       ),
                       const Divider(),
-                      InfoRow(label: '存储', value: info?.storageLabel ?? '—'),
+                      InfoRow(
+                        label: l.deviceInfoStorage,
+                        value: info?.storageLabel ?? '—',
+                      ),
                     ],
                   ),
                 ),
                 const SizedBox(height: AppSpacing.lg),
-                const SectionLabel('危险操作'),
+                SectionLabel(l.deviceSectionDanger),
                 // Give the red frame breathing room under the label and
                 // match the inset the flat groups use above.
                 const SizedBox(height: AppSpacing.md),
@@ -365,13 +371,10 @@ class DeviceScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Text(
-                        '恢复出厂会清除设备设置；设备端录音不会自动备份，请先在「录音库」的设备端下载需要保留的录音。',
-                        style: AppType.body,
-                      ),
+                      Text(l.deviceFactoryResetWarning, style: AppType.body),
                       const SizedBox(height: AppSpacing.md),
                       AccentButton(
-                        label: '恢复出厂设置',
+                        label: l.deviceFactoryReset,
                         icon: Icons.restart_alt_rounded,
                         color: AppColors.danger,
                         filled: false,
@@ -384,23 +387,25 @@ class DeviceScreen extends StatelessWidget {
                                   builder: (ctx) => AlertDialog(
                                     backgroundColor: AppColors.bgCard,
                                     scrollable: true,
-                                    title: const Text('确定恢复出厂设置？'),
-                                    content: const Column(
+                                    title: Text(
+                                      l.deviceFactoryResetConfirmTitle,
+                                    ),
+                                    content: Column(
                                       mainAxisSize: MainAxisSize.min,
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          '将发送重置指令，设备将恢复默认设置。',
-                                          style: TextStyle(
+                                          l.deviceFactoryResetConfirmBody1,
+                                          style: const TextStyle(
                                             color: AppColors.textSecondary,
                                             height: 1.4,
                                           ),
                                         ),
-                                        SizedBox(height: AppSpacing.sm),
+                                        const SizedBox(height: AppSpacing.sm),
                                         Text(
-                                          '本操作不会自动备份设备端录音，请先在「录音库」的设备端下载需要保留的录音。',
-                                          style: TextStyle(
+                                          l.deviceFactoryResetConfirmBody2,
+                                          style: const TextStyle(
                                             color: AppColors.textSecondary,
                                             height: 1.4,
                                           ),
@@ -411,14 +416,14 @@ class DeviceScreen extends StatelessWidget {
                                       TextButton(
                                         onPressed: () =>
                                             Navigator.pop(ctx, false),
-                                        child: const Text('取消'),
+                                        child: Text(l.commonCancel),
                                       ),
                                       TextButton(
                                         onPressed: () =>
                                             Navigator.pop(ctx, true),
-                                        child: const Text(
-                                          '确认恢复出厂设置',
-                                          style: TextStyle(
+                                        child: Text(
+                                          l.deviceFactoryResetConfirmAction,
+                                          style: const TextStyle(
                                             color: AppColors.danger,
                                           ),
                                         ),
@@ -464,8 +469,11 @@ class _RecordingControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = controller;
+    final l = context.l10n;
     final start = AccentButton(
-      label: c.recording ? '录音中…' : (c.recordingPaused ? '已暂停' : '开始录音'),
+      label: c.recording
+          ? l.deviceRecordingActive
+          : (c.recordingPaused ? l.commonPaused : l.menuStartRecording),
       icon: Icons.mic_rounded,
       color: AppColors.record,
       // `canStartRecording` allows the unknown-take state: the controller
@@ -478,7 +486,7 @@ class _RecordingControls extends StatelessWidget {
     // record fill; pausing stays an outline.
     final resuming = c.recordingPaused;
     final pause = AccentButton(
-      label: resuming ? '继续' : '暂停',
+      label: resuming ? l.commonResume : l.detailPause,
       icon: resuming ? Icons.play_arrow_rounded : Icons.pause_rounded,
       filled: resuming,
       color: resuming ? AppColors.record : AppColors.amber,
@@ -490,7 +498,7 @@ class _RecordingControls extends StatelessWidget {
       key: const ValueKey('stop-recording-device'),
       // A queued start has no take to end: the same command only cancels the
       // parked 0x18/82 01.
-      label: c.startQueued ? '取消自动开始' : '结束录音',
+      label: c.startQueued ? l.menuCancelQueuedStart : l.menuStopRecording,
       icon: Icons.stop_rounded,
       filled: false,
       color: AppColors.record,
@@ -499,7 +507,7 @@ class _RecordingControls extends StatelessWidget {
       onPressed: c.canStopRecording ? c.stopRecord : null,
     );
     final sync = AccentButton(
-      label: '同步设备时钟',
+      label: l.deviceSyncClock,
       icon: Icons.schedule_rounded,
       filled: false,
       height: AppLayout.controlMd,
@@ -572,23 +580,40 @@ class _DeviceIdentity extends StatelessWidget {
         ),
         const SizedBox(width: AppSpacing.lg),
         Expanded(
-          child: Row(
-            children: [
-              Flexible(
-                child: Tooltip(
-                  message: title,
-                  excludeFromSemantics: true,
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppType.pageTitle,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // The pill stays a non-flex child right after the name (its
+              // position is pinned by layout tests), but bounding it lets the
+              // label ellipsize instead of overflowing a narrow header. Leave
+              // room for the 8 pt gap so the row can never exceed its width.
+              final pillMaxWidth = constraints.maxWidth > AppSpacing.sm
+                  ? constraints.maxWidth - AppSpacing.sm
+                  : 0.0;
+              return Row(
+                children: [
+                  Flexible(
+                    child: Tooltip(
+                      message: title,
+                      excludeFromSemantics: true,
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppType.pageTitle,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              const StatusPill(label: '已连接', color: AppColors.success),
-            ],
+                  const SizedBox(width: AppSpacing.sm),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: pillMaxWidth),
+                    child: StatusPill(
+                      label: context.l10n.menuStateConnected,
+                      color: AppColors.success,
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ],
@@ -617,15 +642,16 @@ class _BatteryReadout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final gauge = MediaQuery.textScalerOf(context).scale(1) >= 1.3;
     final mic = _BatteryColumn(
-      label: '麦克风',
+      label: l.deviceMicLabel,
       percent: micPercent,
       charging: micCharging,
       gauge: gauge,
     );
     final box = _BatteryColumn(
-      label: '充电盒',
+      label: l.deviceBoxLabel,
       percent: boxPercent,
       charging: boxCharging,
       gauge: gauge,
@@ -707,16 +733,18 @@ bool _canDisconnect(RecorderController c) =>
 ///
 /// Each guard keeps its own wording: a busy control channel or an in-flight
 /// start must not be reported as an unresolved take.
-String _resetBlockedReason(RecorderController c) {
-  if (!c.connected) return '请先连接设备';
-  if (c.autoTransferActive) return '正在传输录音，请稍候';
-  if (c.deviceTakeMayBeOpen) return '设备可能仍在录音，请先结束录音';
-  if (c.fileProcessingBusy) return '正在处理录音，请稍候';
+String _resetBlockedReason(RecorderController c, AppLocalizations l) {
+  if (!c.connected) return l.libraryBlockedNotConnected;
+  if (c.autoTransferActive) return l.deviceResetBlockedTransfer;
+  if (c.deviceTakeMayBeOpen) return l.deviceTakeOpenHint;
+  if (c.fileProcessingBusy) return l.deviceResetBlockedProcessing;
   if (c.blocksRecordingControl) {
-    return c.phase == AppPhase.busy ? '正在处理设备指令，请稍候' : '正在开始录音，请稍候';
+    return c.phase == AppPhase.busy
+        ? l.deviceCommandBusy
+        : l.deviceResetBlockedStarting;
   }
-  if (c.busyKind == BusyKind.saving) return '正在保存录音，请稍候';
-  return '当前无法恢复出厂设置';
+  if (c.busyKind == BusyKind.saving) return l.deviceResetBlockedSaving;
+  return l.deviceResetBlockedGeneric;
 }
 
 /// Why binding/unbinding is currently refused.
@@ -725,15 +753,15 @@ String _resetBlockedReason(RecorderController c) {
 /// paused take, a dropped take the device may still hold, and a busy device
 /// command all reject the write. The page uses the same list for disablement,
 /// tooltips and the post-dialog SnackBar.
-String? _pairingBlockedReason(RecorderController c) {
-  if (!c.connected) return '请先连接设备';
+String? _pairingBlockedReason(RecorderController c, AppLocalizations l) {
+  if (!c.connected) return l.libraryBlockedNotConnected;
   if (c.recording || c.recordingPaused) {
-    return '录音中不能绑定或解绑，请先结束录音';
+    return l.devicePairBlockedRecording;
   }
   if (c.deviceTakeMayBeOpen) {
-    return '录音状态待确认，请先结束录音再绑定或解绑';
+    return l.devicePairBlockedTakeUnknown;
   }
-  if (c.phase == AppPhase.busy) return '正在处理设备指令，请稍候';
+  if (c.phase == AppPhase.busy) return l.deviceCommandBusy;
   return null;
 }
 
@@ -764,6 +792,7 @@ class _OfflineDeviceView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = controller;
+    final l = context.l10n;
     final d = c.displayDevice;
     final connecting = c.phase == AppPhase.connecting;
     final scanning = c.phase == AppPhase.scanning;
@@ -774,25 +803,29 @@ class _OfflineDeviceView extends StatelessWidget {
     // the owner-scoped lastKnownInfo) is its only firmware surface. An error
     // that already carries the same advice keeps the sentence instead.
     final firmwareNotice =
-        _errorCarriesFirmwareAdvice(error, c.currentFirmwareVersion)
+        FirmwareCompat.errorCarriesFailureAdvice(
+          error,
+          c.currentFirmwareVersion,
+          l10n: l,
+        )
         ? null
         : c.firmwareCompatibilityNotice;
     final canScan = !connecting;
     final statusText = connecting
-        ? '正在连接设备…'
+        ? l.deviceConnectingDevice
         : scanning
-        ? '正在扫描附近设备…'
-        : '设备已断开。点下方按钮扫描并重新连接。';
+        ? l.homeScanningNearby
+        : l.deviceOfflineHint;
     final scanLabel = connecting
-        ? '正在连接…'
+        ? l.menuStateConnecting
         : scanning
-        ? '正在扫描…'
+        ? l.deviceScanning
         : c.bound
-        ? '重新连接已绑定设备'
-        : '扫描并连接';
+        ? l.deviceReconnectBound
+        : l.deviceScanAndConnect;
 
     return AppPageScaffold(
-      title: '设备',
+      title: l.navDevice,
       maxContentWidth: AppLayout.contentMaxWidth,
       contentPadding: AppSpacing.xl,
       child: ListView(
@@ -861,7 +894,7 @@ class _OfflineDeviceView extends StatelessWidget {
                     child: StatusPill(
                       // `boundAdvertised` is the device's own flag, not this
                       // Mac's binding, so it must not read as 「已绑定」 here.
-                      label: c.bound ? '已绑定' : '设备端已绑定',
+                      label: c.bound ? l.deviceBound : l.deviceBoundOnDevice,
                       color: AppColors.accent,
                     ),
                   ),
@@ -895,7 +928,7 @@ class _OfflineDeviceView extends StatelessWidget {
                       : null,
                   label: scanLabel,
                   icon: Icons.radar_rounded,
-                  tooltip: c.bound ? '重新连接已绑定设备' : null,
+                  tooltip: c.bound ? l.deviceReconnectBound : null,
                   onPressed: canScan
                       ? () => showScanDevicesSheet(context)
                       : null,
@@ -913,15 +946,13 @@ class _OfflineDeviceView extends StatelessWidget {
                 ),
                 const SizedBox(height: AppSpacing.md),
                 Text(
-                  '尚未连接设备',
+                  l.deviceNoDeviceTitle,
                   textAlign: TextAlign.center,
                   style: AppType.sectionTitle,
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 Text(
-                  connecting || scanning
-                      ? statusText
-                      : '扫描附近的 soundcore Work（D3200）并连接。',
+                  connecting || scanning ? statusText : l.deviceScanHint,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     color: AppColors.textMuted,
@@ -933,9 +964,11 @@ class _OfflineDeviceView extends StatelessWidget {
                   key: c.bound
                       ? const ValueKey('device-offline-reconnect')
                       : null,
-                  label: c.bound ? '重新连接已绑定设备' : '扫描设备',
+                  label: c.bound
+                      ? l.deviceReconnectBound
+                      : l.libraryScanDevices,
                   icon: Icons.radar_rounded,
-                  tooltip: c.bound ? '重新连接已绑定设备' : null,
+                  tooltip: c.bound ? l.deviceReconnectBound : null,
                   onPressed: canScan
                       ? () => showScanDevicesSheet(context)
                       : null,
@@ -955,7 +988,7 @@ class _OfflineProductImage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       image: true,
-      label: '设备离线，蓝牙连接已断开',
+      label: context.l10n.deviceOfflineSemantics,
       child: SizedBox(
         width: 220,
         height: 142,

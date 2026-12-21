@@ -2,10 +2,11 @@
 # Offline acceptance gate for the no-hardware period.
 #
 # Runs the checks that can decide code correctness without the D3200, a real
-# audio device, or any GUI: Dart analyze/tests, a debug macOS build, native
-# RunnerTests, a standalone bridge compile + marker check, and an assertion
-# that the debug app embeds that same helper surface (the Flutter build step
-# does not re-embed Contents/Resources/pcm2blackhole).
+# audio device, or any GUI: generated localization freshness, Dart
+# analyze/tests, a debug macOS build, native RunnerTests, a standalone bridge
+# compile + marker check, and an assertion that the debug app embeds that same
+# helper surface (the Flutter build step does not re-embed
+# Contents/Resources/pcm2blackhole).
 #
 # It never installs anything, never uses sudo, never touches
 # /Library/Audio/Plug-Ins/HAL, and never starts the helper or ffmpeg.
@@ -44,6 +45,26 @@ need codesign
 
 stage "license and notice files"
 bash "$ROOT/packaging/verify-license.sh"
+
+stage "flutter gen-l10n freshness"
+# The ARB files are the single source of truth; lib/l10n/generated is checked
+# in and must match what gen-l10n produces. flutter test does not regenerate
+# it, so stale generated code would otherwise pass analyze and the test suite.
+# Compare sorted SHA-256 lists before and after generation so this also works
+# before the generated files are tracked (git diff stays 0 for untracked paths).
+GEN_DIR="soundcore-manager/lib/l10n/generated"
+hash_generated() {
+  (cd "$ROOT" && find "$GEN_DIR" -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256)
+}
+gen_before="$(hash_generated)"
+(cd "$APP" && flutter gen-l10n)
+gen_after="$(hash_generated)"
+if [ "$gen_before" != "$gen_after" ]; then
+  echo "generated localization files are out of sync with lib/l10n/*.arb" >&2
+  echo "run 'cd soundcore-manager && flutter gen-l10n' and commit the result" >&2
+  diff -u <(printf '%s\n' "$gen_before") <(printf '%s\n' "$gen_after") >&2 || true
+  exit 1
+fi
 
 stage "flutter analyze"
 (cd "$APP" && flutter analyze)
@@ -97,12 +118,27 @@ stage "flutter build macos --debug"
 (cd "$APP" && flutter build macos --debug)
 
 stage "native RunnerTests"
+RESULT_BUNDLE="$WORK/RunnerTests.xcresult"
 (cd "$APP" && xcodebuild test -quiet \
   -workspace macos/Runner.xcworkspace \
   -scheme Runner \
   -configuration Debug \
   -destination 'platform=macOS' \
-  -only-testing:RunnerTests)
+  -only-testing:RunnerTests \
+  -resultBundlePath "$RESULT_BUNDLE")
+RESULT_SUMMARY="$WORK/runnertests-summary.json"
+xcrun xcresulttool get test-results summary \
+  --path "$RESULT_BUNDLE" --compact > "$RESULT_SUMMARY"
+total_tests="$(plutil -extract totalTestCount raw -o - "$RESULT_SUMMARY")"
+passed_tests="$(plutil -extract passedTests raw -o - "$RESULT_SUMMARY")"
+failed_tests="$(plutil -extract failedTests raw -o - "$RESULT_SUMMARY")"
+skipped_tests="$(plutil -extract skippedTests raw -o - "$RESULT_SUMMARY")"
+echo "Executed $total_tests tests (passed=$passed_tests failed=$failed_tests skipped=$skipped_tests)"
+if [ "$total_tests" -lt 400 ] || [ "$passed_tests" -lt 400 ] ||
+   [ "$failed_tests" -ne 0 ] || [ "$skipped_tests" -ne 0 ]; then
+  echo "RunnerTests count check failed: expected >= 400 executed and passing tests, 0 failed/skipped" >&2
+  exit 1
+fi
 
 stage "standalone bridge compile"
 (

@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../platform/asr_local_transcription.dart';
 import '../../platform/main_window_visibility.dart';
 import '../../protocol/models.dart';
@@ -19,6 +20,7 @@ import '../../state/storage_summary.dart';
 import '../../state/transcript_text.dart';
 import '../../theme/app_tokens.dart';
 import '../recording_presentation.dart';
+import '../widgets/adaptive_segmented.dart';
 import '../widgets/inline_player.dart';
 import '../widgets/live_level_bars.dart';
 import '../widgets/scan_sheet.dart';
@@ -71,6 +73,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
 
   Future<void> _share(RecordingViewData recording) async {
     if (_sharing) return;
+    final l = context.l10n;
     final path = recording.path;
     if (path == null || recording.audioLocked) return;
     _sharing = true;
@@ -78,7 +81,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
       final paths = await context
           .read<RecorderController>()
           .prepareLocalSharePaths([path]);
-      if (paths.isEmpty) throw StateError('录音文件不存在');
+      if (paths.isEmpty) throw StateError('recording_file_missing');
       if (!mounted) return;
       final box = context.findRenderObject() as RenderBox?;
       await SharePlus.instance.share(
@@ -91,11 +94,9 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
         ),
       );
     } on LocalSharePreparationException catch (error) {
-      _notice(
-        '无法分享：${error.failed.length} 个文件无法导出，请检查文件后重试',
-      );
+      _notice(l.libraryShareFailedCount(error.failed.length));
     } catch (error) {
-      _notice('无法分享，请重试');
+      _notice(l.detailShareFailed);
     } finally {
       _sharing = false;
     }
@@ -103,12 +104,13 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
 
   Future<void> _save(RecordingViewData recording) async {
     if (_saving) return;
+    final l = context.l10n;
     if (recording.audioLocked || recording.path == null) return;
     if (Platform.isIOS) return _share(recording);
     _saving = true;
     try {
       final destination = await getDirectoryPath(
-        confirmButtonText: '保存',
+        confirmButtonText: l.librarySave,
         canCreateDirectories: true,
       );
       if (destination == null || !mounted) return;
@@ -117,28 +119,31 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
       ], destination);
       _notice(
         result.failed.isEmpty
-            ? '已保存录音${result.transcripts > 0 ? '和文字稿' : ''}'
-            : '保存失败，请重试',
+            ? result.transcripts > 0
+                  ? l.detailSavedRecordingWithTranscript
+                  : l.detailSavedRecording
+            : l.detailSaveFailed,
       );
     } catch (error) {
-      _notice('无法保存，请重试');
+      _notice(l.detailSaveError);
     } finally {
       _saving = false;
     }
   }
 
   Future<void> _rename(RecordingViewData recording) async {
+    final l = context.l10n;
     final path = recording.path;
     if (path == null || recording.audioLocked) return;
     final label = await showDialog<String>(
       context: context,
       builder: (_) => _NameDialog(
-        title: '重命名录音',
-        label: '录音名称',
+        title: l.libraryRenameRecordingTitle,
+        label: l.libraryRecordingNameLabel,
         initialName: ExportCatalog.editableLabelFromPath(path),
         maxLength: 100,
         validate: (value) {
-          ExportCatalog.renamedFileName(path, value);
+          ExportCatalog.renamedFileName(path, value, l10n: l);
           return value.trim();
         },
       ),
@@ -149,14 +154,15 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     } on StateError catch (error) {
       // The controller's own reason (missing file, duplicate name, …) is the
       // actionable part; a generic sentence would hide it.
-      _notice('无法重命名：${error.message}');
+      _notice(l.detailRenameFailedWithReason(error.message));
     } catch (error) {
-      _notice('无法重命名，请检查名称后重试');
+      _notice(l.libraryRenameFailedGeneric);
     }
   }
 
   Future<void> _exportWav(RecordingViewData recording) async {
     if (_exportingWav) return;
+    final l = context.l10n;
     final path = recording.path;
     if (path == null || recording.audioLocked) return;
     _exportingWav = true;
@@ -164,16 +170,17 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
       final controller = context.read<RecorderController>();
       final produced = await controller.exportLocalAsWav(path);
       if (!mounted) return;
-      _notice('已导出 ${produced.split('/').last}');
+      _notice(l.detailWavExported(produced.split('/').last));
     } catch (error) {
       if (!mounted) return;
-      _notice('无法导出 WAV，请重试');
+      _notice(l.errorExportWavFailed);
     } finally {
       _exportingWav = false;
     }
   }
 
   Future<void> _transcribe(RecordingViewData recording) async {
+    final l = context.l10n;
     final path = recording.path;
     if (path == null) return;
     final startedKey = widget.reference.key;
@@ -189,7 +196,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     if (!mounted || widget.reference.key != startedKey) return;
     _notice(
       outcome.status == LocalTranscriptionStatus.cancelled
-          ? '已取消转写'
+          ? l.detailTranscribeCancelled
           : outcome.message,
     );
   }
@@ -212,35 +219,36 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
 
   Future<void> _delete(RecordingViewData recording) async {
     if (_deleting) return;
+    final l = context.l10n;
     final path = recording.path;
     if (path == null || recording.audioLocked) return;
     _deleting = true;
     try {
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
-          scrollable: true,
-          title: const Text('删除这个本地录音？'),
-          content: const Text(
-            '将永久删除这个本地录音，以及对应的文字稿/说话人姓名/翻译；'
-            '同一录音的 .wav/.opus/.ogg/.opus.bin 副本会一并删除。此操作无法撤销。',
-          ),
-          actions: [
-            TextButton(
-              key: const ValueKey('recording-detail-delete-cancel'),
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('取消'),
-            ),
-            TextButton(
-              key: const ValueKey('recording-detail-delete-confirm'),
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text(
-                '删除',
-                style: TextStyle(color: AppColors.coral),
+        builder: (dialogContext) {
+          final dialogL = dialogContext.l10n;
+          return AlertDialog(
+            scrollable: true,
+            title: Text(dialogL.libraryDeleteLocalSingleTitle),
+            content: Text(dialogL.libraryDeleteLocalSingleBody),
+            actions: [
+              TextButton(
+                key: const ValueKey('recording-detail-delete-cancel'),
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: Text(dialogL.commonCancel),
               ),
-            ),
-          ],
-        ),
+              TextButton(
+                key: const ValueKey('recording-detail-delete-confirm'),
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: Text(
+                  dialogL.libraryDelete,
+                  style: const TextStyle(color: AppColors.coral),
+                ),
+              ),
+            ],
+          );
+        },
       );
       if (confirmed != true || !mounted) return;
       final controller = context.read<RecorderController>();
@@ -251,7 +259,11 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
           result.failed.isNotEmpty || controller.exportedPaths.contains(path);
       messenger.hideCurrentSnackBar();
       messenger.showSnackBar(
-        SnackBar(content: Text(failed ? '删除失败，请重试' : '已删除 1 个录音')),
+        SnackBar(
+          content: Text(
+            failed ? l.libraryDeleteFailed : l.detailDeletedOne,
+          ),
+        ),
       );
       if (!failed &&
           !widget.embedded &&
@@ -265,6 +277,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
   }
 
   Future<void> _speakers(RecordingViewData recording) async {
+    final l = context.l10n;
     final path = recording.path;
     if (path == null || recording.audioLocked) return;
     final controller = context.read<RecorderController>();
@@ -280,11 +293,14 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
           child: ListView(
             shrinkWrap: true,
             children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 0, 20, 12),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                 child: Text(
-                  '说话人姓名',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                  context.l10n.detailSpeakerNames,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
               for (final speaker in controller.transcriptSpeakersForPath(path))
@@ -302,17 +318,17 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     final name = await showDialog<String>(
       context: context,
       builder: (_) => _NameDialog(
-        title: '重命名说话人',
-        label: '说话人姓名',
+        title: l.detailRenameSpeakerTitle,
+        label: l.detailSpeakerNames,
         initialName: speaker.displayLabel,
         maxLength: 40,
         inputKey: const ValueKey('speaker-name-input'),
         validate: (value) {
           final name = value
               .trim()
-              .replaceFirst(RegExp(r'[:：]\s*$'), '')
+              .replaceFirst(RegExp('[:\uFF1A]\\s*\$'), '')
               .trimRight();
-          if (name.isEmpty) throw ArgumentError('请输入说话人姓名');
+          if (name.isEmpty) throw ArgumentError(l.detailSpeakerNameRequired);
           return name;
         },
       ),
@@ -321,7 +337,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     try {
       await controller.renameTranscriptSpeaker(path, speaker.id, name);
     } catch (error) {
-      _notice('无法保存姓名，请重试');
+      _notice(l.detailSpeakerSaveFailed);
     }
   }
 
@@ -348,8 +364,9 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     bool fileReady, {
     bool compact = false,
   }) {
+    final l = context.l10n;
     return IconButton(
-      tooltip: '分享录音',
+      tooltip: l.detailShareTooltip,
       onPressed: fileReady ? () => _share(recording) : null,
       iconSize: compact ? 18 : null,
       // 28 pt visual (spec §4.6) backed by the theme's padded tap target:
@@ -398,8 +415,9 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
         !transcribingHere &&
         !mutationBusy;
     final revealEnabled = path != null;
+    final l = context.l10n;
     return PopupMenuButton<String>(
-      tooltip: '更多操作',
+      tooltip: l.detailMoreTooltip,
       iconSize: compact ? 18 : null,
       padding: compact ? EdgeInsets.zero : const EdgeInsets.all(8),
       // `constraints` on PopupMenuButton sizes the *menu* (showMenu), not the
@@ -435,12 +453,12 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
         PopupMenuItem(
           value: 'rename',
           enabled: fileReady,
-          child: const Text('重命名'),
+          child: Text(l.libraryRename),
         ),
         PopupMenuItem(
           value: 'save',
           enabled: fileReady,
-          child: const Text('保存录音'),
+          child: Text(l.detailMenuSave),
         ),
         PopupMenuItem(
           value: 'wav',
@@ -448,7 +466,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
               fileReady &&
               recording.path != null &&
               recording.path!.endsWith('.opus'),
-          child: const Text('导出为 WAV'),
+          child: Text(l.detailMenuExportWav),
         ),
         // Owner decision: with no ASR base URL configured the entry is not
         // rendered at all (not rendered-disabled), so the R1b menu-count
@@ -457,24 +475,26 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
           PopupMenuItem(
             value: 'transcribe',
             enabled: canTranscribe,
-            child: Text(hasTranscript ? '重新转写' : '转写'),
+            child: Text(
+              hasTranscript ? l.libraryRetranscribe : l.libraryTranscribe,
+            ),
           ),
         if (hasSpeakers)
           PopupMenuItem(
             value: 'speakers',
             enabled: fileReady,
-            child: const Text('说话人姓名'),
+            child: Text(l.detailSpeakerNames),
           ),
         if (Platform.isMacOS)
           PopupMenuItem(
             value: 'reveal',
             enabled: revealEnabled,
-            child: const Text('在 Finder 中显示'),
+            child: Text(l.libraryRevealInFinder),
           ),
         PopupMenuItem(
           value: 'delete',
           enabled: deleteReady && !_deleting,
-          child: const Text('删除…'),
+          child: Text(l.libraryDeleteMenu),
         ),
       ],
     );
@@ -573,6 +593,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final c = context.watch<RecorderController>();
     final recording = c.recordingView(widget.reference);
     final translated = recording.translation?.text ?? '';
@@ -654,10 +675,16 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                     Expanded(
                       child: Align(
                         alignment: Alignment.centerLeft,
-                        child: SegmentedButton<bool>(
-                          segments: const [
-                            ButtonSegment(value: false, label: Text('原文')),
-                            ButtonSegment(value: true, label: Text('译文')),
+                        child: AdaptiveSegmented<bool>(
+                          segments: [
+                            ButtonSegment(
+                              value: false,
+                              label: Text(l.detailOriginalLabel),
+                            ),
+                            ButtonSegment(
+                              value: true,
+                              label: Text(l.detailTranslationLabel),
+                            ),
                           ],
                           selected: {_showTranslation},
                           showSelectedIcon: false,
@@ -669,7 +696,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                   else
                     Expanded(
                       child: Text(
-                        recordingDetailHeaderLabel(takeState),
+                        recordingDetailHeaderLabel(takeState, l10n: l),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(color: AppColors.textSecondary),
@@ -677,16 +704,16 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                     ),
                   IconButton(
                     tooltip: _showTranslation && hasTranslation
-                        ? '复制译文'
-                        : '复制原文',
+                        ? l.detailCopyTranslation
+                        : l.detailCopyOriginal,
                     onPressed: text.isEmpty
                         ? null
                         : () async {
                             await Clipboard.setData(ClipboardData(text: text));
                             _notice(
                               _showTranslation && hasTranslation
-                                  ? '已复制译文'
-                                  : '已复制原文',
+                                  ? l.detailCopiedTranslation
+                                  : l.detailCopiedOriginal,
                             );
                           },
                     icon: const Icon(Icons.copy_outlined),
@@ -1071,6 +1098,7 @@ class _EmbeddedLiveHeroState extends State<_EmbeddedLiveHero>
     // mounted; Visibility.of rebuilds us when the tab hides or returns so the
     // 1 Hz leaf clock only ticks while the hero is actually visible.
     final visible = Visibility.of(context) && _windowVisible;
+    final l = context.l10n;
     _syncClock(elapsed != null && visible);
     final busy = c.phase == AppPhase.busy;
     final showPause = c.recording;
@@ -1132,7 +1160,10 @@ class _EmbeddedLiveHeroState extends State<_EmbeddedLiveHero>
                           ),
                         ),
                         Text(
-                          recordingTakeLabel(RecordingTakeState.live),
+                          recordingTakeLabel(
+                            RecordingTakeState.live,
+                            l10n: l,
+                          ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppType.meta.copyWith(
@@ -1164,7 +1195,7 @@ class _EmbeddedLiveHeroState extends State<_EmbeddedLiveHero>
                   if (showPause)
                     _action(
                       key: const ValueKey('pause-recording'),
-                      tooltip: '暂停',
+                      tooltip: l.detailPause,
                       icon: Icons.pause_rounded,
                       onPressed: busy ? null : c.pauseRecord,
                     ),
@@ -1172,7 +1203,7 @@ class _EmbeddedLiveHeroState extends State<_EmbeddedLiveHero>
                     const SizedBox(width: AppSpacing.xs),
                     _action(
                       key: const ValueKey('stop-recording'),
-                      tooltip: '结束',
+                      tooltip: l.detailEnd,
                       icon: Icons.stop_rounded,
                       onPressed: busy ? null : c.stopRecord,
                     ),
@@ -1290,10 +1321,10 @@ class _DeviceDeleteStatusLine extends StatelessWidget {
           const SizedBox(width: AppSpacing.xs),
           Expanded(
             child: Tooltip(
-              message: deviceDeleteStatusLabel(status),
+              message: deviceDeleteStatusLabel(status, l10n: context.l10n),
               excludeFromSemantics: true,
               child: Text(
-                deviceDeleteStatusLabel(status),
+                deviceDeleteStatusLabel(status, l10n: context.l10n),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: AppType.meta.copyWith(color: color),
@@ -1318,11 +1349,14 @@ class _LocalTranscriptionStatus extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final label = job.cancelling
-        ? '正在取消转写…'
+        ? l.libraryCancellingTranscription
         : job.starting
-        ? '准备转写…'
-        : '转写中 ${(job.fraction * 100).round().clamp(0, 100)}%';
+        ? l.libraryPreparingTranscription
+        : l.libraryTranscribingPercent(
+            (job.fraction * 100).round().clamp(0, 100),
+          );
     return _detailColumn(
       key: const ValueKey('local-transcription-progress'),
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
@@ -1364,7 +1398,7 @@ class _LocalTranscriptionStatus extends StatelessWidget {
                 ? null
                 : () =>
                       context.read<RecorderController>().cancelLocalTranscription(),
-            child: Text(job.cancelling ? '正在取消…' : '取消'),
+            child: Text(job.cancelling ? l.detailCancelling : l.commonCancel),
           ),
         ],
       ),
@@ -1397,7 +1431,7 @@ class _EncryptedRawNotice extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
               child: Text(
-                '加密未解密，不可播放 · 可在设备端重新下载',
+                context.l10n.detailEncryptedRawNotice,
                 textAlign: TextAlign.center,
                 style: AppType.meta.copyWith(color: AppColors.textSecondary),
               ),
@@ -1455,7 +1489,7 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
       while (runes.length > 1200) {
         var end = 1200;
         for (var index = 1199; index > 800; index--) {
-          if (' 。！？.!?'.runes.contains(runes[index])) {
+          if (' \u3002\uFF01\uFF1F.!?'.runes.contains(runes[index])) {
             end = index + 1;
             break;
           }
@@ -1576,7 +1610,7 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
                 _follow();
               },
               icon: const Icon(Icons.arrow_downward_rounded),
-              label: const Text('最新内容'),
+              label: Text(context.l10n.detailFollowLatest),
             ),
           ),
       ],
@@ -1609,9 +1643,10 @@ class _LiveControls extends StatelessWidget {
                 (c.recording || c.recordingPaused)));
     // Legacy views may only set `audioLocked`; they used to keep the saving
     // copy, so keep it rather than rendering an empty bar.
+    final l = context.l10n;
     final label = takeState == RecordingTakeState.none
-        ? '正在保存录音'
-        : recordingControlsLabel(takeState);
+        ? l.recordingSavingTake
+        : recordingControlsLabel(takeState, l10n: l);
     return Container(
       // Same 1 px top separator as the file transport: the border is painted
       // by the Container so the opaque Material cannot cover it.
@@ -1639,21 +1674,21 @@ class _LiveControls extends StatelessWidget {
                     key: const ValueKey('connect-device'),
                     onPressed: () => showScanDevicesSheet(context),
                     icon: const Icon(Icons.radar_rounded),
-                    label: const Text('连接设备'),
+                    label: Text(l.menuConnectDevice),
                   ),
                 if (showPause)
                   FilledButton.icon(
                     key: const ValueKey('pause-recording'),
                     onPressed: busy ? null : c.pauseRecord,
                     icon: const Icon(Icons.pause_rounded),
-                    label: const Text('暂停'),
+                    label: Text(l.detailPause),
                   ),
                 if (showResume)
                   FilledButton.icon(
                     key: const ValueKey('resume-recording'),
                     onPressed: busy ? null : c.resumeRecord,
                     icon: const Icon(Icons.play_arrow_rounded),
-                    label: const Text('继续'),
+                    label: Text(l.commonResume),
                   ),
                 if (showStop)
                   OutlinedButton.icon(
@@ -1664,7 +1699,7 @@ class _LiveControls extends StatelessWidget {
                     ),
                     onPressed: busy ? null : c.stopRecord,
                     icon: const Icon(Icons.stop_rounded, size: 18),
-                    label: const Text('结束'),
+                    label: Text(l.detailEnd),
                   ),
               ],
             ),
@@ -1687,6 +1722,7 @@ class _EmptyRecording extends StatelessWidget {
   final bool hasDeviceDownload;
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 32),
       child: Text(
@@ -1694,6 +1730,7 @@ class _EmptyRecording extends StatelessWidget {
           recording,
           unknown: unknown,
           hasDeviceDownload: hasDeviceDownload,
+          l10n: l,
         ),
         textAlign: TextAlign.center,
         style: const TextStyle(
@@ -1731,6 +1768,7 @@ class _DeviceDownload extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final c = context.watch<RecorderController>();
     final id = recording.reference.fileId;
     if (id == null) return const SizedBox.shrink();
@@ -1755,10 +1793,10 @@ class _DeviceDownload extends StatelessWidget {
             ),
             label: Text(
               !c.connected
-                  ? '连接设备'
+                  ? l.menuConnectDevice
                   : downloading
-                  ? '下载中…'
-                  : '下载录音',
+                  ? l.detailDownloading
+                  : l.detailDownloadRecording,
             ),
           ),
           if (downloading) ...[
@@ -1774,10 +1812,13 @@ class _DeviceDownload extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 ownProgress.expected > 0
-                    ? '已收 ${StorageSummary.formatBytes(ownProgress.received)}'
-                          ' / ${StorageSummary.formatBytes(ownProgress.expected)}'
-                    : '已收 ${StorageSummary.formatBytes(ownProgress.received)}'
-                          '（大小未知）',
+                    ? l.detailReceivedKnown(
+                        StorageSummary.formatBytes(ownProgress.received),
+                        StorageSummary.formatBytes(ownProgress.expected),
+                      )
+                    : l.detailReceivedUnknownSize(
+                        StorageSummary.formatBytes(ownProgress.received),
+                      ),
                 style: AppType.meta,
               ),
             ],
@@ -1786,7 +1827,7 @@ class _DeviceDownload extends StatelessWidget {
               TextButton(
                 key: const ValueKey('device-detail-cancel-download'),
                 onPressed: c.cancelBleDownload,
-                child: const Text('取消下载'),
+                child: Text(l.libraryCancelDownload),
               ),
             ],
           ],
@@ -1851,9 +1892,12 @@ class _NameDialogState extends State<_NameDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: Text(context.l10n.commonCancel),
       ),
-      FilledButton(onPressed: _submit, child: const Text('保存')),
+      FilledButton(
+        onPressed: _submit,
+        child: Text(context.l10n.librarySave),
+      ),
     ],
   );
 }

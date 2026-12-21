@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import '../widgets/widgets.dart';
@@ -23,6 +24,7 @@ class AppBottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     return Container(
       key: const ValueKey('bottom-navigation-bar'),
       constraints: const BoxConstraints(minHeight: AppLayout.bottomNavHeight),
@@ -42,21 +44,21 @@ class AppBottomNav extends StatelessWidget {
           _BottomNavItem(
             key: const ValueKey('nav-home'),
             icon: Icons.home_rounded,
-            label: '首页',
+            label: l.navHome,
             selected: index == 0,
             onTap: () => onSelect(0),
           ),
           _BottomNavItem(
             key: const ValueKey('nav-device'),
             icon: Icons.devices_rounded,
-            label: '设备',
+            label: l.navDevice,
             selected: index == 1,
             onTap: () => onSelect(1),
           ),
           _BottomNavItem(
             key: const ValueKey('nav-settings'),
             icon: Icons.settings_rounded,
-            label: '设置',
+            label: l.navSettings,
             selected: index == 2,
             onTap: () => onSelect(2),
           ),

@@ -27,14 +27,14 @@ file_selector_windows	0.9.3+5	transitive	BSD-3-Clause	pub.dev	保留版权声明
 fixnum	1.1.1	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 flutter	0.0.0	direct	BSD-3-Clause (Flutter SDK)	Flutter SDK	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework；SDK 包，无独立 LICENSE 文件，由 Flutter 根 LICENSE（BSD-3）覆盖
 flutter_lints	6.0.0	direct	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	仅 dev/test 依赖，不进入发布产物
-flutter_localizations	0.0.0	transitive	BSD-3-Clause (Flutter SDK)	Flutter SDK	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework；SDK 包，无独立 LICENSE 文件，由 Flutter 根 LICENSE（BSD-3）覆盖
+flutter_localizations	0.0.0	direct	BSD-3-Clause (Flutter SDK)	Flutter SDK	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework；SDK 包，无独立 LICENSE 文件，由 Flutter 根 LICENSE（BSD-3）覆盖
 flutter_opus	1.0.4	direct	MIT (wrapper) + BSD-3-Clause (libopus 1.4)	pub.dev	保留 flutter_opus 的 MIT 文本；libopus 1.4 的 BSD-3 文本与专利声明已收录于 LICENSES/libopus-COPYING.txt（sha256 与审计副本一致）	macOS 原生插件（Swift + 预编译 libopus.a，CocoaPods）；macos/lib/libopus.a 为 libopus 1.4（x86_64+arm64，strings 可证）；包内无 Opus COPYING
 flutter_test	0.0.0	direct	BSD-3-Clause (Flutter SDK)	Flutter SDK	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	仅 dev/test 依赖，不进入发布产物；SDK 包，无独立 LICENSE 文件，由 Flutter 根 LICENSE（BSD-3）覆盖
 flutter_web_plugins	0.0.0	transitive	BSD-3-Clause (Flutter SDK)	Flutter SDK	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework；SDK 包，无独立 LICENSE 文件，由 Flutter 根 LICENSE（BSD-3）覆盖
 hooks	2.0.2	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 http	1.6.0	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 http_parser	4.1.2	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
-intl	0.20.3	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
+intl	0.20.3	direct	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 jni	1.0.0	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	Android/JVM 桥，不随 macOS 版分发
 jni_flutter	1.0.1	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	Android/JVM 桥，不随 macOS 版分发
 just_audio	0.10.6	direct	MIT (+ Apache-2.0 ExoPlayer, Android only)	pub.dev	保留 MIT 版权与许可全文；Android 端另需 Apache-2.0 与 ExoPlayer 声明	macOS 原生插件（Swift/AVFoundation，SPM 静态链入）

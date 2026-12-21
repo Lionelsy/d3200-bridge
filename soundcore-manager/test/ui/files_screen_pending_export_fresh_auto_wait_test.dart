@@ -440,6 +440,7 @@ class _TestWifi extends WifiExportService {
   WifiExportPlan? nextPlan;
   List<String> rawPaths = const [];
   String awaitJoinMessage = '设备热点启动中…';
+  WifiAutoJoinStage? awaitJoinStage = WifiAutoJoinStage.starting;
   bool waitResult = true;
   Completer<void>? afterOpening;
   Completer<void>? openGate;
@@ -488,6 +489,7 @@ class _TestWifi extends WifiExportService {
         ssid: endpoint.ssid,
         password: endpoint.password,
         endpoint: endpoint,
+        autoJoinStage: awaitJoinStage,
       ),
     );
     await Future<void>.delayed(Duration.zero);

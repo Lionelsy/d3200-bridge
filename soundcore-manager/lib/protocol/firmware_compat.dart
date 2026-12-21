@@ -8,6 +8,8 @@
 // threshold is a hypothesis, not a captured fact: every sentence here says
 // 「可能」 and never claims the device rejected anything.
 
+import '../l10n/app_l10n.dart';
+
 /// Coarse compatibility tier for a device-reported firmware string.
 enum FirmwareTier {
   /// The firmware this repository verified end to end.
@@ -64,15 +66,20 @@ abstract final class FirmwareCompat {
 
   /// Long passive explanation for the Device tab; null when there is nothing
   /// to explain (verified / older / unknown).
-  static String? passiveNotice(String raw) {
+  ///
+  /// [l10n] is the locale the caller renders in; defaults to the runtime
+  /// locale.
+  static String? passiveNotice(String raw, {AppLocalizations? l10n}) {
     final version = raw.trim();
+    final l = l10n ?? AppL10n.current;
     return switch (tierFor(raw)) {
-      FirmwareTier.bindingKeyAuthSuspected =>
-        '当前固件 $version 可能需要绑定密钥认证（0B/8B），本版本未实现；'
-            '绑定、解绑与设备端录音列表可能被设备拒绝。',
-      FirmwareTier.newerThanVerified =>
-        '当前固件 $version 高于本版本验证过的 $verifiedBaseline，兼容性未验证；'
-            '若连接或录音列表失败，可能与固件版本有关。',
+      FirmwareTier.bindingKeyAuthSuspected => l.firmwarePassiveBindingKey(
+        version,
+      ),
+      FirmwareTier.newerThanVerified => l.firmwarePassiveNewer(
+        version,
+        verifiedBaseline,
+      ),
       FirmwareTier.verified ||
       FirmwareTier.other ||
       FirmwareTier.unknown => null,
@@ -81,11 +88,14 @@ abstract final class FirmwareCompat {
 
   /// One-line hint for the onboarding success step (banner capped at two
   /// lines); null for every tier without advice.
-  static String? shortNotice(String raw) {
+  static String? shortNotice(String raw, {AppLocalizations? l10n}) {
     final version = raw.trim();
+    final l = l10n ?? AppL10n.current;
     return switch (tierFor(raw)) {
-      FirmwareTier.bindingKeyAuthSuspected => '固件 $version 可能需绑定密钥认证',
-      FirmwareTier.newerThanVerified => '固件 $version 高于已验证版本',
+      FirmwareTier.bindingKeyAuthSuspected => l.firmwareShortBindingKey(
+        version,
+      ),
+      FirmwareTier.newerThanVerified => l.firmwareShortNewer(version),
       FirmwareTier.verified ||
       FirmwareTier.other ||
       FirmwareTier.unknown => null,
@@ -97,26 +107,98 @@ abstract final class FirmwareCompat {
   /// [unknownClause] adds 「；设备固件版本未能识别」 when the device never
   /// reported a usable version. Connect/handshake failures pass `false` so a
   /// first-time link never invents a version.
-  static String? failureClause(String raw, {bool unknownClause = true}) {
+  static String? failureClause(
+    String raw, {
+    bool unknownClause = true,
+    AppLocalizations? l10n,
+  }) {
     final version = raw.trim();
+    final l = l10n ?? AppL10n.current;
     return switch (tierFor(raw)) {
-      FirmwareTier.bindingKeyAuthSuspected => '；固件 $version 可能需绑定密钥认证',
-      FirmwareTier.newerThanVerified => '；固件 $version 高于已验证版本',
-      FirmwareTier.unknown => unknownClause ? '；设备固件版本未能识别' : null,
+      FirmwareTier.bindingKeyAuthSuspected => l.firmwareClauseBindingKey(
+        version,
+      ),
+      FirmwareTier.newerThanVerified => l.firmwareClauseNewer(version),
+      FirmwareTier.unknown => unknownClause ? l.firmwareClauseUnknown : null,
       FirmwareTier.verified || FirmwareTier.other => null,
     };
   }
 
+  /// [failureClause] without its leading separator, for matching against an
+  /// existing error message.
+  ///
+  /// Both CJK and ASCII separators (「；」 / `;`) and surrounding whitespace are
+  /// stripped so the advice does not depend on one locale's punctuation.
+  static String? failureAdvice(
+    String raw, {
+    bool unknownClause = true,
+    AppLocalizations? l10n,
+  }) {
+    final clause = failureClause(
+      raw,
+      unknownClause: unknownClause,
+      l10n: l10n,
+    );
+    if (clause == null) return null;
+    final advice = _stripLeadingSeparator(clause);
+    return advice.isEmpty ? null : advice;
+  }
+
+  /// True when [error] already carries the same firmware advice the passive
+  /// notice or onboarding hint would show.
+  ///
+  /// A failure message gets the advice appended once; the separate notice or
+  /// hint must not repeat that sentence. Only the matching firmware clause
+  /// counts: an unrelated failure keeps the notice.
+  static bool errorCarriesFailureAdvice(
+    String? error,
+    String raw, {
+    bool unknownClause = true,
+    AppLocalizations? l10n,
+  }) {
+    if (error == null || error.isEmpty) return false;
+    final advice = failureAdvice(
+      raw,
+      unknownClause: unknownClause,
+      l10n: l10n,
+    );
+    if (advice == null) return false;
+    return error.contains(advice);
+  }
+
+  static String _stripLeadingSeparator(String clause) {
+    var rest = clause.trimLeft();
+    if (rest.startsWith('；') || rest.startsWith(';')) {
+      rest = rest.substring(1);
+    }
+    return rest.trimLeft();
+  }
+
   /// Joins [clause] to [message] without doubling sentence punctuation.
   ///
-  /// A message that already ended its sentence (。！？) takes the clause as the
-  /// next sentence; otherwise the clause keeps its own leading 「；」.
-  static String appendClause(String message, String? clause) {
+  /// A message that already ended its sentence takes the clause as the next
+  /// sentence: CJK endings ([。！？]) join directly, ASCII endings ([.!?]) join
+  /// with a single space. Otherwise the clause keeps its own leading separator
+  /// (「；」 or `;`). The rule is locale-agnostic so English copy never needs a
+  /// Chinese separator just to be joined.
+  static String appendClause(
+    String message,
+    String? clause, {
+    AppLocalizations? l10n,
+  }) {
     if (clause == null || clause.isEmpty) return message;
-    final rest = clause.startsWith('；') ? clause.substring(1) : clause;
+    final rest = _stripLeadingSeparator(clause);
     if (message.isEmpty) return rest;
-    const sentenceEnds = ['。', '！', '？'];
-    if (sentenceEnds.any(message.endsWith)) return '$message$rest';
+    if (rest.isEmpty) return message;
+    final trimmed = message.trimRight();
+    if (trimmed.isEmpty) return message;
+    const cjkSentenceEnds = ['。', '！', '？'];
+    if (cjkSentenceEnds.any(trimmed.endsWith)) return '$message$rest';
+    const asciiSentenceEnds = ['.', '!', '?'];
+    if (asciiSentenceEnds.any(trimmed.endsWith)) {
+      final gap = trimmed.length < message.length ? '' : ' ';
+      return '$message$gap$rest';
+    }
     return '$message$clause';
   }
 }

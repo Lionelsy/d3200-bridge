@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../l10n/app_l10n.dart';
 import 'audio_input_service.dart';
 import 'bridge_log.dart';
 import 'bridge_service.dart';
@@ -41,7 +42,9 @@ class DiagnosticsExportResult {
 ({String text, int replacements}) redactDiagnosticsText(
   String input, {
   required String homeDirectory,
+  AppLocalizations? l10n,
 }) {
+  final l = l10n ?? AppL10n.current;
   var text = input;
   var replacements = 0;
 
@@ -105,13 +108,14 @@ class DiagnosticsExportResult {
 
   // Values run to the end of the line unless another labelled secret begins
   // on the same line, so spaces inside SSIDs and passphrases are covered too.
+  // The non-ASCII password label and full-width colon stay data-driven.
   const value = r'''(?:"[^"\r\n]*"?|'[^'\r\n]*'?|[^\r\n]*?)'''
-      r'''(?=[ \t]+(?:api[_-]?key|token|secret|passwd|password|SSID)\b[ \t]*[:=：]|[ \t]*密码[ \t]*[:：=]|[\r\n]|$)''';
+      r'''(?=[ \t]+(?:api[_-]?key|token|secret|passwd|password|SSID)\b[ \t]*[=:\uFF1A]|[ \t]*\u5bc6\u7801[ \t]*[=:\uFF1A]|[\r\n]|$)''';
 
   // 5. Generic key/value credentials.
   apply(
     RegExp(
-      r'\b(api[_-]?key|token|secret|passwd|password)\b[ \t]*[:=：][ \t]*'
+      r'\b(api[_-]?key|token|secret|passwd|password)\b[ \t]*[=:\uFF1A][ \t]*'
       '$value',
       caseSensitive: false,
     ),
@@ -129,7 +133,7 @@ class DiagnosticsExportResult {
   );
   apply(
     RegExp(
-      r'\bSSID\b[ \t]*[:=：][ \t]*'
+      r'\bSSID\b[ \t]*[=:\uFF1A][ \t]*'
       '$value',
       caseSensitive: false,
     ),
@@ -138,8 +142,8 @@ class DiagnosticsExportResult {
 
   // 8. Wi-Fi password labels, including the Chinese label.
   apply(
-    RegExp(r'密码[ \t]*[:：=][ \t]*' '$value'),
-    (_) => '密码=<redacted>',
+    RegExp(r'\u5bc6\u7801[ \t]*[=:\uFF1A][ \t]*' '$value'),
+    (_) => l.diagRedactedPassword,
   );
 
   // 9. Bluetooth addresses in either separator style.
@@ -157,6 +161,12 @@ class DiagnosticsExportResult {
 
   return (text: text, replacements: replacements);
 }
+
+/// Structured outcome of reading one log tail for the diagnostics bundle.
+///
+/// The startup summary branches on this state instead of comparing localized
+/// placeholder text.
+enum _LogTailState { ok, empty, missing, unreadable }
 
 /// Builds a single redacted diagnostics text file from bounded log tails, the
 /// startup summary and a point-in-time audio input snapshot.
@@ -193,6 +203,9 @@ class DiagnosticsExporter {
   Future<DiagnosticsExportResult> exportBundle({
     required String destinationPath,
   }) async {
+    // One locale snapshot drives the header, placeholders, comparisons and
+    // redaction so they can never disagree within a single export.
+    final l = AppL10n.current;
     final now = _clock();
     final File bridgeFile;
     if (_bridgeLogFile != null) {
@@ -212,41 +225,49 @@ class DiagnosticsExporter {
       bridgeFile,
       lines: _maxLinesPerLog,
       maxBytes: _maxBytesPerLog,
+      l10n: l,
     );
     final asrTail = await _readLogTail(
       asrFile,
       lines: _maxLinesPerLog,
       maxBytes: _maxBytesPerLog,
+      l10n: l,
     );
 
-    final startupBody = _startupBody(bridgeTail);
-    final audioBody = await _audioInputBody(snapshotReader);
+    final startupBody = _startupBody(bridgeTail, l);
+    final audioBody = await _audioInputBody(snapshotReader, l);
     final header = StringBuffer()
-      ..writeln('# 诊断信息')
-      ..writeln('- 生成时间: ${now.toIso8601String()}')
+      ..writeln(l.diagHeaderTitle)
+      ..writeln(l.diagHeaderGeneratedAt(now.toIso8601String()))
       ..writeln(
-        '- 系统: ${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+        l.diagHeaderSystem(
+          '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+        ),
       )
       ..writeln('- Dart: ${Platform.version}')
-      ..writeln('- 日志上限: $_maxLinesPerLog 行 / $_maxBytesPerLog 字节（每份）');
+      ..writeln(l.diagHeaderLogLimit(_maxLinesPerLog, _maxBytesPerLog));
 
     final raw = StringBuffer()
       ..write(header)
       ..writeln()
-      ..writeln('## 启动耗时')
+      ..writeln(l.diagSectionStartup)
       ..writeln(startupBody)
       ..writeln()
-      ..writeln('## 音频输入')
+      ..writeln(l.diagSectionAudioInput)
       ..writeln(audioBody)
       ..writeln()
-      ..writeln('## 桥接日志')
+      ..writeln(l.diagSectionBridgeLog)
       ..writeln(bridgeTail.body)
       ..writeln()
-      ..writeln('## ASR 日志')
+      ..writeln(l.diagSectionAsrLog)
       ..writeln(asrTail.body);
 
     final home = _homeDirectory ?? Platform.environment['HOME'] ?? '';
-    final redacted = redactDiagnosticsText(raw.toString(), homeDirectory: home);
+    final redacted = redactDiagnosticsText(
+      raw.toString(),
+      homeDirectory: home,
+      l10n: l,
+    );
     final bytes = utf8.encode(redacted.text);
 
     var targetPath = destinationPath;
@@ -279,7 +300,7 @@ class DiagnosticsExporter {
       if (error is FileSystemException) {
         throw FileSystemException(error.message, targetPath, error.osError);
       }
-      throw FileSystemException('无法写入诊断包：$error', targetPath);
+      throw FileSystemException(l.diagWriteFailed('$error'), targetPath);
     }
 
     return DiagnosticsExportResult(
@@ -290,46 +311,68 @@ class DiagnosticsExporter {
     );
   }
 
-  Future<({String tail, String body})> _readLogTail(
+  Future<({String tail, String body, _LogTailState state})> _readLogTail(
     File file, {
     required int lines,
     required int maxBytes,
+    required AppLocalizations l10n,
   }) async {
     try {
-      if (!await file.exists()) return (tail: '', body: '(文件不存在)');
-      if (await file.length() == 0) return (tail: '', body: '(空)');
+      if (!await file.exists()) {
+        return (tail: '', body: l10n.diagLogMissing, state: _LogTailState.missing);
+      }
+      if (await file.length() == 0) {
+        return (tail: '', body: l10n.diagLogEmpty, state: _LogTailState.empty);
+      }
       final tail = await readBridgeLogTail(
         file,
         lines: lines,
         maxBytes: maxBytes,
       );
-      if (tail.isEmpty) return (tail: '', body: '(空)');
-      return (tail: tail, body: tail);
+      if (tail.isEmpty) {
+        return (tail: '', body: l10n.diagLogEmpty, state: _LogTailState.empty);
+      }
+      return (tail: tail, body: tail, state: _LogTailState.ok);
     } catch (_) {
-      return (tail: '', body: '(日志不可读)');
+      return (
+        tail: '',
+        body: l10n.diagLogUnreadable,
+        state: _LogTailState.unreadable,
+      );
     }
   }
 
-  String _startupBody(({String tail, String body}) bridge) {
-    if (bridge.body == '(文件不存在)') return '(文件不存在)';
-    if (bridge.body == '(日志不可读)') return '(日志不可读)';
-    if (bridge.tail.isEmpty) return '(无 [Startup] 记录)';
+  String _startupBody(
+    ({String tail, String body, _LogTailState state}) bridge,
+    AppLocalizations l10n,
+  ) {
+    switch (bridge.state) {
+      case _LogTailState.missing:
+        return l10n.diagLogMissing;
+      case _LogTailState.unreadable:
+        return l10n.diagLogUnreadable;
+      case _LogTailState.ok:
+      case _LogTailState.empty:
+        break;
+    }
+    if (bridge.tail.isEmpty) return l10n.diagStartupNoRecords;
     final lines = bridge.tail
         .split('\n')
         .where((line) => line.contains('[Startup]'))
         .toList(growable: false);
-    if (lines.isEmpty) return '(无 [Startup] 记录)';
+    if (lines.isEmpty) return l10n.diagStartupNoRecords;
     return lines.join('\n');
   }
 
   Future<String> _audioInputBody(
     Future<AudioInputStatus> Function() reader,
+    AppLocalizations l10n,
   ) async {
     AudioInputStatus status;
     try {
       status = await reader().timeout(const Duration(seconds: 2));
     } catch (_) {
-      return '(音频输入快照不可用)';
+      return l10n.diagAudioSnapshotUnavailable;
     }
     final buffer = StringBuffer()
       ..writeln('supported: ${status.supported}')

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../l10n/app_l10n.dart';
 import 'frame.dart';
 
 class DeviceInfoModel {
@@ -367,7 +368,7 @@ class OfflineFileEntry {
     if (d != null) {
       return '${d.year}-${_p(d.month)}-${_p(d.day)} ${_p(d.hour)}:${_p(d.minute)}';
     }
-    return '文件 $fileId';
+    return AppL10n.current.protocolFileLabel(fileId);
   }
 
   String get sizeLabel {
@@ -479,7 +480,7 @@ class ScannedDevice {
     } else if (id.isNotEmpty) {
       parts.add(_shortId(id));
     }
-    if (isBoundAdvertised) parts.add('已绑定');
+    if (isBoundAdvertised) parts.add(AppL10n.current.deviceBound);
     return parts.join(' · ');
   }
 

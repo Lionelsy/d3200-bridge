@@ -4,6 +4,8 @@
 // transcription of a saved local file; these functions only normalize and
 // decorate that stored text for display.
 
+import '../l10n/app_l10n.dart';
+
 /// One diarized speaker found in a completed transcript.
 class TranscriptSpeaker {
   const TranscriptSpeaker({
@@ -23,6 +25,17 @@ final RegExp _transcriptSpeakerPrefix = RegExp(
   multiLine: true,
 );
 
+/// Localized default label for the diarized speaker [id].
+String transcriptDefaultSpeakerLabel(String id, {AppLocalizations? l10n}) =>
+    (l10n ?? AppL10n.current).transcriptDefaultSpeaker(id);
+
+/// Whether [label] is the current-locale default label for speaker [id].
+bool isTranscriptDefaultSpeakerLabel(
+  String label,
+  String id, {
+  AppLocalizations? l10n,
+}) => label == transcriptDefaultSpeakerLabel(id, l10n: l10n);
+
 /// Extract diarized speakers in first-appearance order.
 List<TranscriptSpeaker> extractTranscriptSpeakers(
   String transcript, {
@@ -33,7 +46,7 @@ List<TranscriptSpeaker> extractTranscriptSpeakers(
   for (final match in _transcriptSpeakerPrefix.allMatches(transcript)) {
     final id = match.group(1)!.trim();
     if (id.isEmpty || !seen.add(id)) continue;
-    final defaultLabel = '说话人 $id';
+    final defaultLabel = transcriptDefaultSpeakerLabel(id);
     final alias = aliases[id]?.trim();
     speakers.add(
       TranscriptSpeaker(

@@ -21,6 +21,87 @@ void _showSettingsToast(BuildContext context, String text) {
     ..showSnackBar(SnackBar(content: Text(text)));
 }
 
+class _LanguageRow extends StatelessWidget {
+  const _LanguageRow({required this.value, required this.onChanged});
+
+  final AppLocale value;
+  final Future<SettingsApplyResult> Function(AppLocale) onChanged;
+
+  static String _labelFor(BuildContext context, AppLocale locale) {
+    final l = context.l10n;
+    return switch (locale) {
+      AppLocale.system => l.settingsLanguageSystem,
+      AppLocale.zh => l.settingsLanguageZh,
+      AppLocale.en => l.settingsLanguageEn,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l.settingsLanguageTitle, style: AppType.rowTitle),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                l.settingsLanguageSubtitle,
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12,
+                  height: 1.3,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: AppSpacing.md),
+        SizedBox(
+          height: 40,
+          child: PopupMenuButton<AppLocale>(
+            key: const ValueKey('settings-app-locale'),
+            tooltip: l.settingsLanguageTitle,
+            initialValue: value,
+            padding: EdgeInsets.zero,
+            onSelected: (next) async {
+              final result = await onChanged(next);
+              if (!context.mounted || result.ok) return;
+              _showSettingsToast(context, result.message);
+            },
+            itemBuilder: (context) => [
+              for (final option in AppLocale.values)
+                PopupMenuItem<AppLocale>(
+                  key: ValueKey('settings-app-locale-${option.persistedName}'),
+                  value: option,
+                  child: Text(_labelFor(context, option)),
+                ),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(_labelFor(context, value), style: AppType.secondary),
+                  const SizedBox(width: AppSpacing.xs),
+                  const Icon(
+                    Icons.arrow_drop_down,
+                    size: 18,
+                    color: AppColors.textSecondary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _SettingsSwitch extends StatelessWidget {
   const _SettingsSwitch({
     super.key,

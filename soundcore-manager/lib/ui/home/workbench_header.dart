@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
@@ -31,7 +34,11 @@ class WorkbenchHeader extends StatelessWidget {
   /// Secondary entry for an offline link; falls back to the shared scan sheet.
   final VoidCallback? onScan;
 
-  static const String title = '录音库';
+  /// Current-locale page title. Kept as a static getter for callers and tests
+  /// that read it without a build context; prefer [titleFor] inside widgets.
+  static String get title => titleFor(AppL10n.current);
+
+  static String titleFor(AppLocalizations l) => l.homeWorkbenchTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -39,6 +46,7 @@ class WorkbenchHeader extends StatelessWidget {
     // compact control choice must still follow the user's setting; only the
     // text inside the 68 pt chrome is clamped.
     final systemTextScaler = MediaQuery.textScalerOf(context);
+    final l = context.l10n;
     final c = context.watch<RecorderController>();
     final reference = c.currentRecordingReference;
     final view = reference == null ? null : c.recordingView(reference);
@@ -46,11 +54,13 @@ class WorkbenchHeader extends StatelessWidget {
     final online = c.connected;
     final name = online
         ? c.displayDeviceName
-        : (c.displayDevice != null ? c.displayDeviceName : '未连接设备');
+        : (c.displayDevice != null
+              ? c.displayDeviceName
+              : l.commonNoDeviceConnected);
     final pillLabel = switch (state) {
-      RecordingTakeState.live => '录音中',
-      RecordingTakeState.paused => '已暂停',
-      RecordingTakeState.finalizing => '正在保存',
+      RecordingTakeState.live => l.statusRecording,
+      RecordingTakeState.paused => l.commonPaused,
+      RecordingTakeState.finalizing => l.commonSaving,
       _ => null,
     };
     final pillColor = switch (state) {
@@ -96,12 +106,14 @@ class WorkbenchHeader extends StatelessWidget {
         (info.battery != null ? info.charging : info.boxCharging);
     // `displayBatteryPercent` falls back to the charge case; say which one the
     // number belongs to instead of showing a bare percentage.
-    final batterySource = battery == null
-        ? null
-        : info!.battery != null
-        ? '麦克风'
-        : '充电盒';
-    final statusLabel = _statusLabel(state, online: online, phase: c.phase);
+    final micBattery =
+        battery != null && info != null && info.battery != null;
+    final statusLabel = _statusLabel(
+      state,
+      online: online,
+      phase: c.phase,
+      l: l,
+    );
     final dotColor = _statusDotColor(state, online: online, phase: c.phase);
 
     return MediaQuery.withClampedTextScaling(
@@ -120,11 +132,61 @@ class WorkbenchHeader extends StatelessWidget {
         ),
         child: LayoutBuilder(
           builder: (context, constraints) {
-            // Collapse by pane width or when large text would otherwise squeeze
-            // the device name; the icon controls keep the same 32 pt footprint.
+            final clampedTextScaler = MediaQuery.textScalerOf(context);
+            final textScale = _scaleFactor(systemTextScaler, 13);
+            final fixedRowWidth = _fixedRowWidth(
+              context,
+              l: l,
+              title: titleFor(l),
+              pillLabel: pillLabel,
+              hasBattery: battery != null,
+              showScan: !online && onScan != null,
+              textScaler: clampedTextScaler,
+            );
+            // Collapse by pane width, by a large system text scale, or when
+            // the measured fixed row content (title, scan label, record label,
+            // battery/pill plus a minimum name slot) no longer fit; the icon
+            // controls keep the same 32 pt footprint.
             final compact =
-                constraints.maxWidth + horizontalPadding * 2 < 360 ||
-                systemTextScaler.scale(13) > 18;
+                constraints.maxWidth + horizontalPadding * 2 <
+                    360 * textScale ||
+                systemTextScaler.scale(13) > 18 ||
+                fixedRowWidth + 48 * textScale > constraints.maxWidth;
+            // Both the title and the take pill are bounded so long copy
+            // ellipsizes instead of pushing the row past its edge. They stay
+            // non-flex so the device-name Expanded absorbs the remaining
+            // width and the trailing action stays on the row's right edge.
+            final titleText = titleFor(l);
+            final titleMaxWidth = constraints.maxWidth * 0.5;
+            final titleWidth = math.min(
+              titleMaxWidth,
+              _singleLineWidth(
+                context,
+                titleText,
+                style: AppType.pageTitle,
+                textScaler: clampedTextScaler,
+              ),
+            );
+            final batteryReserve = battery == null
+                ? 0.0
+                : AppSpacing.sm +
+                      14 +
+                      AppSpacing.xxs +
+                      _singleLineWidth(
+                        context,
+                        '100%',
+                        style: AppType.meta,
+                        textScaler: clampedTextScaler,
+                      );
+            final pillMaxWidth = math.max(
+              0.0,
+              constraints.maxWidth -
+                  titleWidth -
+                  AppSpacing.sm -
+                  batteryReserve -
+                  AppSpacing.sm -
+                  AppSpacing.xxs,
+            );
             // The status line only gets its own tooltip when the single-line
             // text actually truncates and differs from the dot's state word;
             // an untruncated or identical short line is already fully covered
@@ -152,11 +214,17 @@ class WorkbenchHeader extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    const Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppType.pageTitle,
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: titleMaxWidth),
+                      child: Tooltip(
+                        message: titleText,
+                        child: Text(
+                          titleText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppType.pageTitle,
+                        ),
+                      ),
                     ),
                     const SizedBox(width: AppSpacing.sm),
                     Expanded(
@@ -177,7 +245,7 @@ class WorkbenchHeader extends StatelessWidget {
                       const SizedBox(width: AppSpacing.sm),
                       _BatteryLabel(
                         percent: battery,
-                        source: batterySource!,
+                        mic: micBattery,
                         charging: charging,
                       ),
                     ],
@@ -186,7 +254,7 @@ class WorkbenchHeader extends StatelessWidget {
                       if (compact)
                         IconButton(
                           key: const ValueKey('workbench-scan'),
-                          tooltip: '扫描',
+                          tooltip: l.commonScan,
                           onPressed: onScan,
                           icon: const Icon(Icons.radar_rounded, size: 16),
                           style: IconButton.styleFrom(
@@ -198,7 +266,7 @@ class WorkbenchHeader extends StatelessWidget {
                         )
                       else
                         Tooltip(
-                          message: '扫描',
+                          message: l.commonScan,
                           child: TextButton.icon(
                             key: const ValueKey('workbench-scan'),
                             onPressed: onScan,
@@ -211,19 +279,22 @@ class WorkbenchHeader extends StatelessWidget {
                               textStyle: AppType.button,
                             ),
                             icon: const Icon(Icons.radar_rounded, size: 16),
-                            label: const Text('扫描'),
+                            label: Text(l.commonScan),
                           ),
                         ),
                     ],
                     const SizedBox(width: AppSpacing.sm),
                     if (pillLabel != null)
-                      StatusPill(
-                        key: const ValueKey('workbench-take-pill'),
-                        label: pillLabel,
-                        color: pillColor,
-                        fillColor: pillFillColor,
-                        textColor: pillTextColor,
-                        icon: pillIcon,
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: pillMaxWidth),
+                        child: StatusPill(
+                          key: const ValueKey('workbench-take-pill'),
+                          label: pillLabel,
+                          color: pillColor,
+                          fillColor: pillFillColor,
+                          textColor: pillTextColor,
+                          icon: pillIcon,
+                        ),
                       )
                     else
                       _RecordControl(compact: compact, controller: c),
@@ -298,6 +369,111 @@ bool _exceedsSingleLine(
   return exceeded;
 }
 
+/// Text scale multiplier relative to the base font size.
+double _scaleFactor(TextScaler scaler, double fontSize) {
+  if (fontSize <= 0) return 1;
+  return scaler.scale(fontSize) / fontSize;
+}
+
+/// Intrinsic one-line width of [text] in [style] at [textScaler].
+double _singleLineWidth(
+  BuildContext context,
+  String text, {
+  required TextStyle style,
+  required TextScaler textScaler,
+}) {
+  if (text.isEmpty) return 0;
+  final resolved = DefaultTextStyle.of(context).style.merge(style);
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: resolved),
+    maxLines: 1,
+    textDirection: Directionality.of(context),
+    textScaler: textScaler,
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
+}
+
+/// Fixed (non-flex) width of the header's identity/action row when the
+/// labelled controls are shown. The device-name slot is reserved separately
+/// so a long name always keeps room to ellipsize.
+double _fixedRowWidth(
+  BuildContext context, {
+  required AppLocalizations l,
+  required String title,
+  required String? pillLabel,
+  required bool hasBattery,
+  required bool showScan,
+  required TextScaler textScaler,
+}) {
+  var width =
+      _singleLineWidth(
+        context,
+        title,
+        style: AppType.pageTitle,
+        textScaler: textScaler,
+      ) +
+      AppSpacing.sm;
+  if (hasBattery) {
+    // 14 pt icon + 2 pt gap + the widest three-digit percentage readout.
+    width +=
+        AppSpacing.sm +
+        14 +
+        AppSpacing.xxs +
+        _singleLineWidth(
+          context,
+          '100%',
+          style: AppType.meta,
+          textScaler: textScaler,
+        );
+  }
+  if (showScan) {
+    width +=
+        AppSpacing.sm +
+        16 +
+        AppSpacing.sm +
+        _singleLineWidth(
+          context,
+          l.commonScan,
+          style: AppType.button,
+          textScaler: textScaler,
+        ) +
+        AppSpacing.sm * 2;
+  }
+  // Fixed gap before the pill/record action.
+  width += AppSpacing.sm;
+  if (pillLabel != null) {
+    width +=
+        10 * 2 +
+        13 +
+        5 +
+        _singleLineWidth(
+          context,
+          pillLabel,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.2,
+          ),
+          textScaler: textScaler,
+        );
+  } else {
+    // 12 pt horizontal padding each side + 14 pt icon + 8 pt icon gap.
+    width +=
+        AppSpacing.md * 2 +
+        14 +
+        AppSpacing.sm +
+        _singleLineWidth(
+          context,
+          l.menuStartRecording,
+          style: AppType.button,
+          textScaler: textScaler,
+        );
+  }
+  return width;
+}
+
 class _RecordControl extends StatelessWidget {
   const _RecordControl({required this.compact, required this.controller});
 
@@ -312,11 +488,12 @@ class _RecordControl extends StatelessWidget {
   Widget build(BuildContext context) {
     final enabled = controller.canStartRecording;
     final onPressed = enabled ? controller.startRecord : null;
+    final l = context.l10n;
 
     if (compact) {
       return IconButton(
         key: const ValueKey('workbench-record-control'),
-        tooltip: '开始录音',
+        tooltip: l.menuStartRecording,
         onPressed: onPressed,
         icon: const Icon(Icons.fiber_manual_record_rounded, size: 14),
         style: IconButton.styleFrom(
@@ -334,12 +511,16 @@ class _RecordControl extends StatelessWidget {
     }
 
     return Tooltip(
-      message: '开始录音',
+      message: l.menuStartRecording,
       child: FilledButton.icon(
         key: const ValueKey('workbench-record-control'),
         onPressed: onPressed,
         icon: const Icon(Icons.fiber_manual_record_rounded, size: 14),
-        label: const Text('开始录音'),
+        label: Text(
+          l.menuStartRecording,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         style: FilledButton.styleFrom(
           minimumSize: const Size(0, AppLayout.controlMd),
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
@@ -396,20 +577,21 @@ String _statusLabel(
   RecordingTakeState state, {
   required bool online,
   required AppPhase phase,
+  required AppLocalizations l,
 }) {
   return switch (state) {
-    RecordingTakeState.live => '录音中',
-    RecordingTakeState.paused => '已暂停',
-    RecordingTakeState.finalizing => '正在保存',
-    RecordingTakeState.unknown => '录音状态待确认',
+    RecordingTakeState.live => l.statusRecording,
+    RecordingTakeState.paused => l.commonPaused,
+    RecordingTakeState.finalizing => l.commonSaving,
+    RecordingTakeState.unknown => l.menuStateTakeUnknown,
     RecordingTakeState.none =>
       online
-          ? '已连接'
+          ? l.menuStateConnected
           : phase == AppPhase.connecting
-          ? '正在连接'
+          ? l.commonConnecting
           : phase == AppPhase.scanning
-          ? '正在扫描'
-          : '未连接',
+          ? l.commonScanning
+          : l.menuStateDisconnected,
   };
 }
 
@@ -436,23 +618,29 @@ Color _statusDotColor(
 class _BatteryLabel extends StatelessWidget {
   const _BatteryLabel({
     required this.percent,
-    required this.source,
+    required this.mic,
     this.charging = false,
   });
 
   final int percent;
 
-  /// 麦克风 / 充电盒 — which pack [percent] belongs to.
-  final String source;
+  /// Whether [percent] belongs to the microphone pack (true) or the charge
+  /// case (false). Kept as a structured flag so the tooltip picks a whole
+  /// localized template instead of concatenating a translated fragment.
+  final bool mic;
 
   final bool charging;
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final value = percent.clamp(0, 100);
+    final valueText = '$value%';
     final color = value > 20 ? AppColors.success : AppColors.warning;
     return Tooltip(
-      message: '$source电量 $value%',
+      message: mic
+          ? l.menuMicBatteryTooltip(valueText)
+          : l.menuBoxBatteryTooltip(valueText),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -463,7 +651,7 @@ class _BatteryLabel extends StatelessWidget {
           ),
           const SizedBox(width: AppSpacing.xxs),
           Text(
-            '$value%',
+            valueText,
             style: AppType.meta.copyWith(color: AppColors.textSecondary),
           ),
         ],

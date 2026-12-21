@@ -1,3 +1,4 @@
+import '../l10n/app_l10n.dart';
 import '../platform/bridge_health.dart';
 import '../protocol/models.dart';
 import 'recorder_controller.dart';
@@ -158,7 +159,11 @@ class MenuBarSnapshot {
     'canStopScan': canStopScan,
   };
 
-  static MenuBarSnapshot fromController(RecorderController controller) {
+  static MenuBarSnapshot fromController(
+    RecorderController controller, {
+    AppLocalizations? l10n,
+  }) {
+    final l = l10n ?? AppL10n.current;
     final scanning = controller.phase == AppPhase.scanning;
     final connecting = controller.phase == AppPhase.connecting;
     // `busy` is a *capability* flag: it mirrors what the controller refuses
@@ -201,8 +206,9 @@ class MenuBarSnapshot {
     // itself is derived from structured controller state, never from raw
     // status/error text, so no exception string becomes a label.
     final busyKind = busy ? controller.busyKind : null;
-    final busyLabel = _busyLabel(busyKind);
-    final stateLabel = _stateLabel(
+    final busyLabel = _busyLabel(busyKind, l);
+    final state = _stateLabel(
+      l: l,
       recording: recording,
       paused: paused,
       startQueued: startQueued,
@@ -213,17 +219,19 @@ class MenuBarSnapshot {
       connected: controller.connected,
       busyLabel: busyLabel,
     );
+    final stateLabel = state.label;
     // Never surface the raw controller status here: during a recording it is
     // «录音中 · 文件 <fileId>», which leaks a device RTC id into the menu bar.
     // The panel instead shows a live elapsed time (local press clock) or a
     // short action hint; stale «已停止录音…» lines are dropped entirely.
     final status = _statusText(
+      l: l,
       recording: recording,
       paused: paused,
       startQueued: startQueued,
       busy: busy,
       busyLabel: busyLabel,
-      stateLabel: stateLabel,
+      busyLabelShown: state.busyLabelShown,
       elapsed: controller.activeTakeElapsed,
     );
 
@@ -242,8 +250,13 @@ class MenuBarSnapshot {
       audioProfile: controller.audioProfile.id,
       stateLabel: stateLabel,
       status: status,
-      error: controller.errorMessage ??
-          _bridgeHint(controller.bridgeHealth, connected: controller.connected),
+      error:
+          controller.errorMessage ??
+          _bridgeHint(
+            controller.bridgeHealth,
+            connected: controller.connected,
+            l: l,
+          ),
       devices: _candidates(controller),
       takeStateUnknown: takeStateUnknown,
       startQueued: startQueued,
@@ -259,11 +272,23 @@ class MenuBarSnapshot {
   /// (and every starting state) adds nothing, so a cold start never flashes.
   ///
   /// The wording is composed from the same [BridgeHealth.reason]/[nextStep]
-  /// the settings page and Home banner render. The 25-key JSON contract is
-  /// unchanged: the hint reuses `error`.
-  static String? _bridgeHint(BridgeHealth health, {required bool connected}) {
+  /// the settings page and Home banner render. Each shape is a single whole
+  /// sentence template from the ARB so localized fragments are never
+  /// concatenated. The 25-key JSON contract is unchanged: the hint reuses
+  /// `error`.
+  static String? _bridgeHint(
+    BridgeHealth health, {
+    required bool connected,
+    required AppLocalizations l,
+  }) {
     if (health.isFailed) {
-      return _bridgeNotice('桥接异常', health);
+      return _bridgeNotice(
+        health,
+        l: l,
+        bare: l.snapshotBridgeError,
+        withReason: l.snapshotBridgeErrorReason,
+        withStep: l.snapshotBridgeErrorWithStep,
+      );
     }
     if (!connected ||
         health.state != BridgeState.ready ||
@@ -271,20 +296,41 @@ class MenuBarSnapshot {
         health.engineAxis != BridgeAxisState.up) {
       return null;
     }
-    return _bridgeNotice('桥接未就绪', health);
+    return _bridgeNotice(
+      health,
+      l: l,
+      bare: l.notifyBridgeUnhealthyTitle,
+      withReason: l.snapshotBridgeNotReadyReason,
+      withStep: l.snapshotBridgeNotReadyWithStep,
+    );
   }
 
-  static String _bridgeNotice(String prefix, BridgeHealth health) {
+  static String _bridgeNotice(
+    BridgeHealth health, {
+    required AppLocalizations l,
+    required String bare,
+    required String Function(String reason) withReason,
+    required String Function(String reason, String nextStep) withStep,
+  }) {
     final reason = health.reason;
+    if (reason == null) return bare;
     final nextStep = health.nextStep;
-    if (reason == null) return prefix;
-    return nextStep == null ? '$prefix：$reason' : '$prefix：$reason；$nextStep';
+    if (nextStep == null) return withReason(reason);
+    return withStep(_withoutTrailingSentencePeriod(reason, l), nextStep);
   }
 
-  /// The Dart-side owner of the frozen connecting literal. The native side
-  /// owns the same string in `MenuBarFrozenLabels.connecting`; both must stay
-  /// byte-equal because `isConnecting` is a string comparison.
-  static const String _connectingLabel = '正在连接…';
+  /// The English with-step templates add `. ` before the next step; built-in
+  /// health detail sentences already end with a period, so strip it once to
+  /// avoid `..`. The Chinese template uses `；` and keeps the reason verbatim.
+  static String _withoutTrailingSentencePeriod(
+    String reason,
+    AppLocalizations l,
+  ) {
+    if (l.localeName.startsWith('zh')) return reason;
+    return reason.endsWith('.')
+        ? reason.substring(0, reason.length - 1)
+        : reason;
+  }
 
   /// Busy wording for each display-only [BusyKind].
   ///
@@ -292,28 +338,33 @@ class MenuBarSnapshot {
   /// (not the case today); it falls back to a neutral label rather than a
   /// wrong one. These labels never gate anything — `busy` and the `can*`
   /// capabilities stay independent.
-  static String _busyLabel(BusyKind? kind) {
+  static String _busyLabel(BusyKind? kind, AppLocalizations l) {
     switch (kind) {
       case BusyKind.connecting:
-        return _connectingLabel;
+        return l.menuStateConnecting;
       case BusyKind.exporting:
-        return '正在导出…';
+        return l.wifiSheetTitleTransferring;
       case BusyKind.downloading:
-        return '正在下载…';
+        return l.snapshotBusyDownloading;
       case BusyKind.deleting:
-        return '正在删除…';
+        return l.snapshotBusyDeleting;
       case BusyKind.syncing:
-        return '正在同步…';
+        return l.snapshotBusySyncing;
       case BusyKind.saving:
-        return '正在保存…';
+        return l.snapshotBusySaving;
       case null:
-        return '正在处理…';
+        return l.snapshotBusyWorking;
     }
   }
 
   /// Priority: recording > paused > queued start > connecting > scanning >
   /// takeUnknown > connected (busy label while busy) > offline.
-  static String _stateLabel({
+  ///
+  /// [busyLabelShown] reports structurally whether [label] already carries
+  /// [busyLabel] (the connecting state and the connected-but-busy state), so
+  /// [_statusText] never compares localized strings.
+  static ({String label, bool busyLabelShown}) _stateLabel({
+    required AppLocalizations l,
     required bool recording,
     required bool paused,
     required bool startQueued,
@@ -324,17 +375,25 @@ class MenuBarSnapshot {
     required bool connected,
     required String busyLabel,
   }) {
-    if (recording) return '录音中';
-    if (paused) return '已暂停';
+    if (recording) return (label: l.statusRecording, busyLabelShown: false);
+    if (paused) return (label: l.commonPaused, busyLabelShown: false);
     // The start already queued behind the previous take's save step. This wins
     // over the idle labels so the menu says what will happen next.
-    if (startQueued) return '正在保存上一段…';
-    if (connecting) return _connectingLabel;
-    if (scanning) return '正在扫描…';
-    if (takeStateUnknown) return '录音状态待确认';
-    if (connected && busy) return busyLabel;
-    if (connected) return '已连接';
-    return '未连接';
+    if (startQueued) {
+      return (label: l.snapshotStateSavingPrevious, busyLabelShown: false);
+    }
+    if (connecting) {
+      // `busyKind` is `BusyKind.connecting` in this phase, so the busy label
+      // and this state label resolve to the same ARB key.
+      return (label: l.menuStateConnecting, busyLabelShown: true);
+    }
+    if (scanning) return (label: l.deviceScanning, busyLabelShown: false);
+    if (takeStateUnknown) {
+      return (label: l.menuStateTakeUnknown, busyLabelShown: false);
+    }
+    if (connected && busy) return (label: busyLabel, busyLabelShown: true);
+    if (connected) return (label: l.menuStateConnected, busyLabelShown: false);
+    return (label: l.menuStateDisconnected, busyLabelShown: false);
   }
 
   /// One short second line for the menu bar panel.
@@ -348,22 +407,23 @@ class MenuBarSnapshot {
   /// While busy, the line repeats the operation only when the state line does
   /// not already carry it (offline export keeps 「未连接」 as the state line).
   static String? _statusText({
+    required AppLocalizations l,
     required bool recording,
     required bool paused,
     required bool startQueued,
     required bool busy,
     required String busyLabel,
-    required String stateLabel,
+    required bool busyLabelShown,
     required Duration? elapsed,
   }) {
     if (recording) {
       final total = elapsed;
-      if (total == null) return '正在收录音频';
-      return '已录 ${_formatElapsed(total)}';
+      if (total == null) return l.snapshotStatusReceivingAudio;
+      return l.snapshotStatusRecordedElapsed(_formatElapsed(total));
     }
-    if (paused) return '已暂停，设备仍保留本次录音';
-    if (startQueued) return '正在保存上一段，将自动开始';
-    if (busy && busyLabel != stateLabel) return busyLabel;
+    if (paused) return l.snapshotStatusPausedKept;
+    if (startQueued) return l.homeQueuedStartPending;
+    if (busy && !busyLabelShown) return busyLabel;
     return null;
   }
 

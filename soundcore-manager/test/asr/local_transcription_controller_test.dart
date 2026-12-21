@@ -18,6 +18,8 @@ import 'dart:typed_data';
 
 import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/ble/ble_service.dart';
+import 'package:anker_recorder/ble/realtime_stream.dart';
+import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
 import 'package:anker_recorder/platform/asr_local_transcription.dart';
 import 'package:anker_recorder/platform/asr_service.dart';
@@ -30,6 +32,7 @@ import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/state/transcript_store.dart';
 import 'package:anker_recorder/state/wav_cleanup.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' show Locale;
 import 'package:path/path.dart' as p;
 
 import '../support/app_test_root.dart';
@@ -776,6 +779,40 @@ void main() {
     expect(http.timeouts, [const Duration(seconds: 7)]);
     expect(http.uploads.single.model, 'test-model');
     expect(http.uploads.single.language, 'zh');
+  });
+
+  test('未保存的录音被拒绝转写时返回当前语言的提示（en）', () async {
+    AppL10n.apply(const Locale('en'));
+    addTearDown(() => AppL10n.apply(const Locale('zh')));
+    final en = lookupAppLocalizations(const Locale('en'));
+    const fileId = 2099;
+    final path = _writeWav(fileId);
+    final asr = _LocalAsr(
+      settingsLoader: () async => _settings,
+      secretStore: RecordingSecretStore(initial: 'sk-test'),
+      httpClient: RecordingHttpClient(),
+    );
+    addTearDown(asr.dispose);
+    final c = _controller(asr: asr);
+    await c.loadAsrSettings();
+    c
+      ..recording = true
+      ..realtimeState = const RealtimeStreamState(
+        active: true,
+        fileId: fileId,
+      );
+
+    final outcome = await c.transcribeLocalExport(path);
+
+    expect(outcome.status, LocalTranscriptionStatus.failed);
+    expect(outcome.message, en.errorSaveThenRetry);
+    expect(outcome.message, 'Try again after the recording is saved');
+    expect(outcome.message, isNot('录音保存后再试'));
+    expect(
+      RegExp(r'[\u3400-\u4dbf\u4e00-\u9fff]').hasMatch(outcome.message),
+      isFalse,
+    );
+    expect(c.localTranscription.value, isNull);
   });
 }
 

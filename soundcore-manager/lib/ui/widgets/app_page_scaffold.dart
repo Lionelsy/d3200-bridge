@@ -77,7 +77,14 @@ class AppPageScaffold extends StatelessWidget {
                         titleSpacing: 0,
                         title: Padding(
                           padding: EdgeInsets.only(left: inset),
-                          child: Text(title!),
+                          child: Tooltip(
+                            message: title!,
+                            child: Text(
+                              title!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                         ),
                         actions: actions,
                         actionsPadding: EdgeInsets.only(right: inset),

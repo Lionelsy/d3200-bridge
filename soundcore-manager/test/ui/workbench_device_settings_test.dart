@@ -287,6 +287,7 @@ void main() {
 
     expect(find.text('偏好设置'), findsOneWidget);
     for (final key in const [
+      'settings-general-group',
       'settings-transfer-group',
       'settings-audio-profile-group',
       'settings-device-retention-group',
@@ -299,9 +300,10 @@ void main() {
       expect(find.byKey(ValueKey(key)), findsOneWidget);
     }
 
-    // New rows stay inside the existing groups: every existing preference keeps
-    // its position and 「启动与窗口」 is last. Assert the composed order (which
-    // is what the page's ListView actually builds), not just key presence.
+    // New rows stay inside the existing groups: the language row leads in
+    // 「通用」, every existing preference keeps its position and
+    // 「启动与窗口」 is last. Assert the composed order (which is what the
+    // page's ListView actually builds), not just key presence.
     final list = tester.widget<ListView>(find.byType(ListView));
     final delegate = list.childrenDelegate as SliverChildListDelegate;
     expect(
@@ -310,6 +312,7 @@ void main() {
           if (child is SectionGroup) child.key,
       ],
       const [
+        ValueKey('settings-general-group'),
         ValueKey('settings-transfer-group'),
         ValueKey('settings-audio-profile-group'),
         ValueKey('settings-device-retention-group'),
@@ -326,8 +329,8 @@ void main() {
         for (final child in delegate.children)
           if (child is SectionLabel) child.text,
       ],
-      const ['传输', '录音声场', '录音保留', '实时转写', '音频链路', '诊断', '提醒', '启动与窗口'],
-      reason: 'the appended group label must follow the diagnostics label',
+      const ['通用', '传输', '录音声场', '录音保留', '实时转写', '音频链路', '诊断', '提醒', '启动与窗口'],
+      reason: 'the language group label leads; existing labels keep their order',
     );
 
     // The retention description states the existing delete scope and

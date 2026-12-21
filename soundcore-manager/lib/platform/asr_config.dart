@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../l10n/app_l10n.dart';
+
 /// How the App talks to the user-configured ASR service.
 ///
 /// The App is a pure client now: it never spawns a local process and never
@@ -22,9 +24,9 @@ enum AsrMode {
   };
 
   String get label => switch (this) {
-    AsrMode.auto => '自动',
-    AsrMode.stream => '流式',
-    AsrMode.batch => '批量',
+    AsrMode.auto => AppL10n.current.asrConfigModeAuto,
+    AsrMode.stream => AppL10n.current.asrConfigModeStream,
+    AsrMode.batch => AppL10n.current.asrConfigModeBatch,
   };
 
   static AsrMode parse(Object? raw) {
@@ -55,8 +57,8 @@ enum AsrApiProtocol {
   };
 
   String get label => switch (this) {
-    AsrApiProtocol.openAi => 'OpenAI 兼容',
-    AsrApiProtocol.inference => '原生 /inference',
+    AsrApiProtocol.openAi => AppL10n.current.asrConfigProtocolOpenAi,
+    AsrApiProtocol.inference => AppL10n.current.asrConfigProtocolInference,
   };
 
   /// Fail-closed: only `inference` (trimmed, case-insensitive) selects the

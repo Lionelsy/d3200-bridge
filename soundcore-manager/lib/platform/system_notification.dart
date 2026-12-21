@@ -18,6 +18,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/app_l10n.dart';
 import '../state/app_settings_store.dart';
 
 /// The five alert kinds. The member order is frozen: `name` is the wire string
@@ -172,22 +173,32 @@ class SystemNotifications {
   static const int maximumTitleScalars = 120;
   static const int maximumBodyScalars = 500;
 
-  static const Map<AppNotificationKind, List<String>> _defaultCopy =
-      <AppNotificationKind, List<String>>{
-        AppNotificationKind.recordingDisconnected: <String>[
-          '录音已断开',
-          '设备连接中断，本次录音已结束。',
-        ],
-        AppNotificationKind.lowBattery: <String>['录音豆电量低', '请尽快充电，避免录音中断。'],
-        AppNotificationKind.bridgeUnhealthy: <String>[
-          '桥接未就绪',
-          '虚拟麦克风暂时无法送出声音，请打开设置查看原因。',
-        ],
-        AppNotificationKind.transcriptionDone: <String>[
-          '转写完成',
-          '后台转写已生成结果，可在本地库查看。',
-        ],
-      };
+  /// Default copy for [kind] in the active locale, resolved at notify time.
+  ///
+  /// [AppNotificationKind.inputGuardPaused] has no default copy: the caller
+  /// supplies both halves.
+  static ({String title, String body})? _defaultCopy(
+    AppNotificationKind kind,
+    AppLocalizations l,
+  ) => switch (kind) {
+    AppNotificationKind.recordingDisconnected => (
+      title: l.noticeRecordingDisconnectedTitle,
+      body: l.noticeRecordingDisconnectedBody,
+    ),
+    AppNotificationKind.lowBattery => (
+      title: l.noticeLowBatteryTitle,
+      body: l.noticeLowBatteryBody,
+    ),
+    AppNotificationKind.bridgeUnhealthy => (
+      title: l.noticeBridgeUnhealthyTitle,
+      body: l.noticeBridgeUnhealthyBody,
+    ),
+    AppNotificationKind.transcriptionDone => (
+      title: l.noticeTranscriptionDoneTitle,
+      body: l.noticeTranscriptionDoneBody,
+    ),
+    AppNotificationKind.inputGuardPaused => null,
+  };
 
   final SystemNotificationSink _ownSink;
   final AppSettings Function()? _resolver;
@@ -315,14 +326,14 @@ class SystemNotifications {
         }
       }
 
-      final copy = _defaultCopy[kind];
+      final copy = _defaultCopy(kind, AppL10n.current);
       final effectiveTitle =
           (callerTitle != null && callerTitle.trim().isNotEmpty)
           ? callerTitle
-          : (copy?[0] ?? '');
+          : (copy?.title ?? '');
       final effectiveBody = (callerBody != null && callerBody.trim().isNotEmpty)
           ? callerBody
-          : (copy?[1] ?? '');
+          : (copy?.body ?? '');
 
       // The dedupe key is written before the send is awaited: two calls for one
       // reason in the same turn must still deliver once, and a failed send

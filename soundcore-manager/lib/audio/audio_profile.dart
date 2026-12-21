@@ -1,3 +1,4 @@
+import '../l10n/app_l10n.dart';
 import 'live_level_meter.dart';
 
 /// Placement presets applied by the bundled `pcm2blackhole` bridge.
@@ -5,16 +6,30 @@ import 'live_level_meter.dart';
 /// The device itself has no scene-mode command, so these only change the
 /// software DSP before the PCM reaches the virtual microphone.
 enum AudioProfile {
-  far('far', '远端', '设备放在桌面或房间另一侧；强 AGC、噪声门、轻微存在感提升'),
-  shirt('shirt', '衣领', '夹在衣领/胸前，距嘴约 15–30 cm；去衣物低频、中度 AGC'),
-  close('close', '贴嘴', '麦克风正对嘴，距离 10 cm 以内；衰减为主、防爆音限幅'),
-  off('off', '原声', '关闭软件声场处理，直接输出原始解码音频');
+  far('far'),
+  shirt('shirt'),
+  close('close'),
+  off('off');
 
-  const AudioProfile(this.id, this.label, this.description);
+  const AudioProfile(this.id);
 
   final String id;
-  final String label;
-  final String description;
+
+  /// Localized label, projected from the same keys the menu bar uses.
+  String get label => switch (this) {
+    AudioProfile.far => AppL10n.current.menuProfileFar,
+    AudioProfile.shirt => AppL10n.current.menuProfileShirt,
+    AudioProfile.close => AppL10n.current.menuProfileClose,
+    AudioProfile.off => AppL10n.current.menuProfileOff,
+  };
+
+  /// Localized one-line placement description.
+  String get description => switch (this) {
+    AudioProfile.far => AppL10n.current.profileFarDescription,
+    AudioProfile.shirt => AppL10n.current.profileShirtDescription,
+    AudioProfile.close => AppL10n.current.profileCloseDescription,
+    AudioProfile.off => AppL10n.current.profileOffDescription,
+  };
 
   static AudioProfile parse(String? value) {
     final id = value?.trim();

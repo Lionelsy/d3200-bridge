@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../state/export_catalog.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
@@ -28,6 +30,37 @@ class BatchRenameDialog extends StatefulWidget {
 }
 
 enum _RowStatus { success, unchanged, failed }
+
+/// Semantic template placeholders. Parsing, rendering and insertion switch on
+/// the kind (and an optional sequence width), never on the displayed text.
+enum BatchRenameTokenKind { original, sequence, date, time }
+
+/// One token chip: its semantic [kind], the stable legacy token id used for
+/// the widget key across locales, and the optional zero-padding [width] for
+/// sequence tokens.
+class _TemplateTokenSpec {
+  const _TemplateTokenSpec(this.kind, this.legacyId, {this.width});
+
+  final BatchRenameTokenKind kind;
+  final String legacyId;
+  final int? width;
+
+  /// Localized token body without the surrounding braces.
+  String label(AppLocalizations l) => switch (kind) {
+    BatchRenameTokenKind.original => l.batchRenameTokenOriginal,
+    BatchRenameTokenKind.sequence =>
+      width == null
+          ? l.batchRenameTokenSequence
+          : width == 2
+          ? l.batchRenameTokenSequencePadded
+          : '${l.batchRenameTokenSequence}:${width!.toString().padLeft(2, '0')}',
+    BatchRenameTokenKind.date => l.batchRenameTokenDate,
+    BatchRenameTokenKind.time => l.batchRenameTokenTime,
+  };
+
+  /// Displayed chip text, wrapped in ASCII braces in every locale.
+  String display(AppLocalizations l) => '{${label(l)}}';
+}
 
 class _ItemResult {
   const _ItemResult(this.status, {this.reason, this.newPath});
@@ -79,19 +112,25 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
   static const String _initialTemplate = '';
 
   /// Variable chips offered below the template field, in display order.
-  static const List<String> _templateTokens = [
-    '{原名称}',
-    '{序号}',
-    '{序号:02}',
-    '{日期}',
-    '{时间}',
+  ///
+  /// The legacy ids stay fixed in every locale so widget keys remain stable.
+  static const List<_TemplateTokenSpec> _templateTokens = [
+    _TemplateTokenSpec(BatchRenameTokenKind.original, '{原名称}'),
+    _TemplateTokenSpec(BatchRenameTokenKind.sequence, '{序号}'),
+    _TemplateTokenSpec(
+      BatchRenameTokenKind.sequence,
+      '{序号:02}',
+      width: 2,
+    ),
+    _TemplateTokenSpec(BatchRenameTokenKind.date, '{日期}'),
+    _TemplateTokenSpec(BatchRenameTokenKind.time, '{时间}'),
   ];
 
   late final List<_RenameRow> _rows;
   final _template = TextEditingController();
   final _templateFocus = FocusNode(debugLabel: 'batch-rename-template');
   final Map<String, _ItemResult> _results = {};
-  final Map<String, String> _diskConflicts = {};
+  final Set<String> _diskConflicts = {};
   final List<String> _newPaths = [];
   List<BatchRenameFailure> _failed = const [];
 
@@ -174,20 +213,25 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
     ];
   }
 
-  String? _validationError(_RenameRow row) {
-    final error = ExportCatalog.validateLabel(row.text.text);
+  String? _validationError(_RenameRow row, [AppLocalizations? l10n]) {
+    final l = l10n ?? AppL10n.current;
+    final error = ExportCatalog.validateLabel(row.text.text, l10n: l);
     if (error != null) return error;
     try {
-      ExportCatalog.renamedFileName(row.path, row.text.text);
+      ExportCatalog.renamedFileName(row.path, row.text.text, l10n: l);
     } on ArgumentError catch (error) {
       return '${error.message}';
     }
     return null;
   }
 
-  String? _targetName(_RenameRow row) {
+  String? _targetName(_RenameRow row, [AppLocalizations? l10n]) {
     try {
-      return ExportCatalog.renamedFileName(row.path, row.text.text);
+      return ExportCatalog.renamedFileName(
+        row.path,
+        row.text.text,
+        l10n: l10n ?? AppL10n.current,
+      );
     } on ArgumentError {
       return null;
     }
@@ -218,12 +262,16 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
     return refs;
   }
 
-  String? _errorFor(_RenameRow row, Map<String, int> duplicates) {
-    final validation = _validationError(row);
+  String? _errorFor(
+    _RenameRow row,
+    Map<String, int> duplicates,
+    AppLocalizations l,
+  ) {
+    final validation = _validationError(row, l);
     if (validation != null) return validation;
     final duplicate = duplicates[row.path];
-    if (duplicate != null) return '与第 $duplicate 项重名';
-    return _diskConflicts[row.path];
+    if (duplicate != null) return l.batchRenameDuplicateItem(duplicate);
+    return _diskConflicts.contains(row.path) ? l.batchRenameFileExists : null;
   }
 
   bool get _canSubmit {
@@ -231,7 +279,8 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
     final active = _activeRows();
     if (active.isEmpty) return false;
     final duplicates = _duplicateRefs(active);
-    return active.every((row) => _errorFor(row, duplicates) == null);
+    final l = AppL10n.current;
+    return active.every((row) => _errorFor(row, duplicates, l) == null);
   }
 
   TextEditingController? get _focusedEditingController {
@@ -277,7 +326,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
       final target = _targetPath(row);
       if (target != null && target != row.path) targets[row] = target;
     }
-    final conflicts = <String, String>{};
+    final conflicts = <String>{};
     for (final entry in targets.entries) {
       try {
         if (!_targetExists(entry.value)) continue;
@@ -289,9 +338,9 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
             _isSameNameIgnoringCase(entry.key.path, entry.value)) {
           continue;
         }
-        conflicts[entry.key.path] = '同名文件已存在';
+        conflicts.add(entry.key.path);
       } on FileSystemException {
-        conflicts[entry.key.path] = '同名文件已存在';
+        conflicts.add(entry.key.path);
       }
     }
     _diskConflicts
@@ -361,21 +410,38 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
   static String _formatTime(DateTime value) =>
       '${_two(value.hour)}${_two(value.minute)}';
 
-  static final RegExp _templateToken = RegExp(r'\{(原名称|序号(?::\d+)?|日期|时间)\}');
+  /// Matches a template token by its Chinese or English alias; only sequence
+  /// tokens accept a `:NN` width (for example `{序号:02}` or `{seq:02}`).
+  static final RegExp _templateToken = RegExp(
+    r'\{(原名称|original|日期|date|时间|time|(?:序号|seq)(?::\d+)?)\}',
+  );
+
+  static (BatchRenameTokenKind, int?) _parseToken(String token) {
+    if (token == '原名称' || token == 'original') {
+      return (BatchRenameTokenKind.original, null);
+    }
+    if (token == '日期' || token == 'date') {
+      return (BatchRenameTokenKind.date, null);
+    }
+    if (token == '时间' || token == 'time') {
+      return (BatchRenameTokenKind.time, null);
+    }
+    final colon = token.indexOf(':');
+    final width = colon < 0 ? null : int.tryParse(token.substring(colon + 1));
+    return (BatchRenameTokenKind.sequence, width);
+  }
 
   String _renderTemplate(String template, _RenameRow row, int sequence) {
     final when = _timestampFor(row.path);
     return template.replaceAllMapped(_templateToken, (match) {
-      final token = match.group(1)!;
+      final (kind, width) = _parseToken(match.group(1)!);
       // The label the dialog opened with, not whatever a previous template
       // application (or a manual edit) left in the field: reading the live
       // text would stack the previous result on every additional apply.
-      if (token == '原名称') return row.initialLabel;
-      if (token == '日期') return _formatDate(when);
-      if (token == '时间') return _formatTime(when);
-      if (token == '序号') return '$sequence';
-      final width = int.tryParse(token.substring('序号:'.length)) ?? 0;
-      return '$sequence'.padLeft(width, '0');
+      if (kind == BatchRenameTokenKind.original) return row.initialLabel;
+      if (kind == BatchRenameTokenKind.date) return _formatDate(when);
+      if (kind == BatchRenameTokenKind.time) return _formatTime(when);
+      return '$sequence'.padLeft(width ?? 0, '0');
     });
   }
 
@@ -464,6 +530,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
 
   Future<void> _submit() async {
     if (!_canSubmit) return;
+    final l = context.l10n;
     final active = _activeRows();
     final items = [
       for (final row in active) (path: row.path, label: row.text.text.trim()),
@@ -496,7 +563,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
             BatchRenameFailure(
               path: item.path,
               label: item.label,
-              reason: '无法重命名，请稍后重试',
+              reason: l.batchRenameFailedUnknown,
             ),
         ],
         newPaths: const [],
@@ -519,7 +586,11 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
       }
       final oldName = _basename(item.path);
       try {
-        final newName = ExportCatalog.renamedFileName(item.path, item.label);
+        final newName = ExportCatalog.renamedFileName(
+          item.path,
+          item.label,
+          l10n: l,
+        );
         results[item.path] = newName == oldName
             ? const _ItemResult(_RowStatus.unchanged)
             : _ItemResult(
@@ -586,16 +657,19 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
     foregroundColor: AppColors.textSecondary,
   );
 
-  Widget _header() => Row(
+  Widget _header(AppLocalizations l) => Row(
     children: [
       Expanded(
-        child: Text('重命名 ${_rows.length} 个录音', style: AppType.sectionTitle),
+        child: Text(
+          l.batchRenameTitle(_rows.length),
+          style: AppType.sectionTitle,
+        ),
       ),
       _withActivationShortcuts(
         enabled: !_submitting,
         onActivate: _cancel,
         child: IconButton(
-          tooltip: '关闭',
+          tooltip: l.commonClose,
           visualDensity: VisualDensity.compact,
           onPressed: _submitting ? null : _cancel,
           icon: const Icon(
@@ -608,43 +682,50 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
     ],
   );
 
-  Widget _templateTokenChip(String token) => Tooltip(
-    message: '在光标处插入 $token',
-    child: _withActivationShortcuts(
-      enabled: !_submitting,
-      onActivate: () => _insertTemplateToken(token),
-      child: TextButton(
-        key: ValueKey('batch-rename-token-$token'),
-        onPressed: _submitting ? null : () => _insertTemplateToken(token),
-        style: TextButton.styleFrom(
-          minimumSize: const Size(0, AppLayout.tokenChipMinHeight),
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-          shape: const RoundedRectangleBorder(
-            borderRadius: AppRadius.pillBorder,
+  Widget _templateTokenChip(AppLocalizations l, _TemplateTokenSpec spec) {
+    final display = spec.display(l);
+    return Tooltip(
+      message: l.batchRenameInsertTokenTooltip(display),
+      child: _withActivationShortcuts(
+        enabled: !_submitting,
+        onActivate: () => _insertTemplateToken(display),
+        child: TextButton(
+          key: ValueKey('batch-rename-token-${spec.legacyId}'),
+          onPressed: _submitting ? null : () => _insertTemplateToken(display),
+          style: TextButton.styleFrom(
+            minimumSize: const Size(0, AppLayout.tokenChipMinHeight),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+            shape: const RoundedRectangleBorder(
+              borderRadius: AppRadius.pillBorder,
+            ),
+            side: const BorderSide(color: AppColors.border),
+            backgroundColor: AppColors.surfaceAlt,
+            foregroundColor: AppColors.textSecondary,
+            textStyle: AppType.meta,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.standard,
           ),
-          side: const BorderSide(color: AppColors.border),
-          backgroundColor: AppColors.surfaceAlt,
-          foregroundColor: AppColors.textSecondary,
-          textStyle: AppType.meta,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          visualDensity: VisualDensity.standard,
+          child: Text(display),
         ),
-        child: Text(token),
       ),
-    ),
-  );
+    );
+  }
 
-  Widget _templateSection() {
+  Widget _templateSection(AppLocalizations l) {
+    final hint = l.batchRenameTemplateHint(
+      '{${l.batchRenameTokenDate}}',
+      '{${l.batchRenameTokenSequencePadded}}',
+    );
     final templateField = Semantics(
       container: true,
-      label: '模板',
+      label: l.batchRenameTemplateLabel,
       child: TextField(
         key: const ValueKey('batch-rename-template'),
         controller: _template,
         focusNode: _templateFocus,
         autofocus: true,
         style: const TextStyle(fontSize: 13, color: AppColors.textPrimary),
-        decoration: _inputDecoration(hint: '{日期} 会议 {序号:02}', error: false),
+        decoration: _inputDecoration(hint: hint, error: false),
       ),
     );
     final applyButton = _withActivationShortcuts(
@@ -654,7 +735,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
         key: const ValueKey('batch-rename-apply-template'),
         onPressed: _submitting ? null : _applyTemplate,
         style: _smallButtonStyle,
-        child: const Text('应用到全部'),
+        child: Text(l.batchRenameApplyToAll),
       ),
     );
     final tokenChips = Wrap(
@@ -662,11 +743,11 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
       runSpacing: AppSpacing.xs,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        for (final token in _templateTokens) _templateTokenChip(token),
+        for (final token in _templateTokens) _templateTokenChip(l, token),
       ],
     );
     final resetButton = Tooltip(
-      message: '恢复初始模板',
+      message: l.batchRenameResetTooltip,
       child: _withActivationShortcuts(
         enabled: !_submitting,
         onActivate: _resetTemplate,
@@ -674,18 +755,26 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
           key: const ValueKey('batch-rename-template-reset'),
           onPressed: _submitting ? null : _resetTemplate,
           style: _smallButtonStyle,
-          child: const Text('重置'),
+          child: Text(l.batchRenameReset),
         ),
       ),
     );
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth < 320) {
+        final scaleFactor = MediaQuery.textScalerOf(context).scale(14) / 14;
+        // Grow the stacking threshold with the text scale, but never past
+        // the widest possible dialog content: at that width the horizontal
+        // layout still fits at 2×, while narrower dialogs stack.
+        final stackBelow = math.min(
+          320 * scaleFactor,
+          AppLayout.dialogMaxWidth - AppSpacing.xl * 2,
+        );
+        if (constraints.maxWidth < stackBelow) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const ExcludeSemantics(
-                child: Text('模板', style: AppType.secondary),
+              ExcludeSemantics(
+                child: Text(l.batchRenameTemplateLabel, style: AppType.secondary),
               ),
               const SizedBox(height: AppSpacing.xs),
               templateField,
@@ -706,8 +795,11 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
                 // The visible label and the field's accessible name would
                 // otherwise be read twice; the semantics wrapper above owns
                 // the name.
-                const ExcludeSemantics(
-                  child: Text('模板', style: AppType.secondary),
+                ExcludeSemantics(
+                  child: Text(
+                    l.batchRenameTemplateLabel,
+                    style: AppType.secondary,
+                  ),
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(child: templateField),
@@ -729,7 +821,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
     );
   }
 
-  Widget _rowField(_RenameRow row, String? error) {
+  Widget _rowField(AppLocalizations l, _RenameRow row, String? error) {
     final target = error == null ? _targetName(row) : null;
     final index = row.number;
     return Padding(
@@ -746,7 +838,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
                 // as a separate node.
                 child: Semantics(
                   container: true,
-                  label: '第 $index 项，后缀 ${row.suffix}',
+                  label: l.batchRenameRowSemantics(index, row.suffix),
                   child: TextField(
                     key: ValueKey('batch-rename-field-${row.path}'),
                     controller: row.text,
@@ -804,7 +896,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
     );
   }
 
-  Widget _resultRow(_RenameRow row, _ItemResult result) {
+  Widget _resultRow(AppLocalizations l, _RenameRow row, _ItemResult result) {
     final failed = result.status == _RowStatus.failed;
     final color = switch (result.status) {
       _RowStatus.success => AppColors.success,
@@ -817,11 +909,15 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
       _RowStatus.unchanged => Icons.remove_circle_outline_rounded,
     };
     final text = switch (result.status) {
-      _RowStatus.success =>
-        '${row.initialLabel}：已重命名为 '
-            '${_basename(result.newPath ?? row.path)}',
-      _RowStatus.failed => '${row.initialLabel}：失败 · ${result.reason}',
-      _RowStatus.unchanged => '${row.initialLabel}：未修改',
+      _RowStatus.success => l.batchRenameRowRenamed(
+        row.initialLabel,
+        _basename(result.newPath ?? row.path),
+      ),
+      _RowStatus.failed => l.batchRenameRowFailed(
+        row.initialLabel,
+        result.reason ?? '',
+      ),
+      _RowStatus.unchanged => l.batchRenameRowUnchanged(row.initialLabel),
     };
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.xxs),
@@ -848,7 +944,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
     );
   }
 
-  Widget _resultList() => Container(
+  Widget _resultList(AppLocalizations l) => Container(
     key: const ValueKey('batch-rename-result'),
     margin: const EdgeInsets.only(top: AppSpacing.xs),
     padding: const EdgeInsets.all(AppSpacing.sm),
@@ -861,12 +957,12 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final row in _rows)
-          if (_results[row.path] case final result?) _resultRow(row, result),
+          if (_results[row.path] case final result?) _resultRow(l, row, result),
       ],
     ),
   );
 
-  Widget _progress() {
+  Widget _progress(AppLocalizations l) {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final indeterminate = _total == 0;
     final showBar = !(reduceMotion && indeterminate);
@@ -882,12 +978,12 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
             backgroundColor: AppColors.surfaceAlt,
           ),
         if (showBar) const SizedBox(height: AppSpacing.xs),
-        Text('正在重命名 $_done/$_total…', style: AppType.meta),
+        Text(l.batchRenameProgress(_done, _total), style: AppType.meta),
       ],
     );
   }
 
-  Widget _actions(bool retry, bool canSubmit) {
+  Widget _actions(AppLocalizations l, bool retry, bool canSubmit) {
     final buttonStyle = FilledButton.styleFrom(
       // Height comes from the global 32 pt control theme.
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
@@ -908,7 +1004,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
               key: const ValueKey('batch-rename-cancel'),
               onPressed: _submitting ? null : _cancel,
               style: _smallButtonStyle,
-              child: const Text('取消'),
+              child: Text(l.commonCancel),
             ),
           ),
           FilledButton(
@@ -917,10 +1013,19 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
             ),
             onPressed: canSubmit ? () => unawaited(_submit()) : null,
             style: buttonStyle,
-            child: Text(retry ? '重试失败项' : '重命名 ${_rows.length} 个'),
+            child: Text(
+              retry
+                  ? l.batchRenameRetryFailed
+                  : l.batchRenameSubmit(_rows.length),
+            ),
           ),
         ];
-        if (constraints.maxWidth < 300) {
+        final scaleFactor = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final stackBelow = math.min(
+          300 * scaleFactor,
+          AppLayout.dialogMaxWidth - AppSpacing.xl * 2,
+        );
+        if (constraints.maxWidth < stackBelow) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: AppSpacing.sm,
@@ -941,10 +1046,11 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final active = _activeRows();
     final duplicates = _duplicateRefs(active);
     final errors = <String, String>{
-      for (final row in active) row.path: ?_errorFor(row, duplicates),
+      for (final row in active) row.path: ?_errorFor(row, duplicates, l),
     };
     final canSubmit = _canSubmit;
     final retry = _attempted && _failed.isNotEmpty;
@@ -980,36 +1086,36 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _header(),
+                    _header(l),
                     const SizedBox(height: AppSpacing.xs),
-                    const Text(
-                      '名称只改变显示标签；文件名保留录音 ID 前缀，以维持与设备录音的关联。',
-                      style: AppType.secondary,
-                    ),
+                    Text(l.batchRenameIntro, style: AppType.secondary),
                     const SizedBox(height: AppSpacing.lg),
                     Flexible(
                       child: SingleChildScrollView(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            _templateSection(),
+                            _templateSection(l),
                             // Results belong above the per-item fields: after
                             // a partial failure the user must see what
                             // happened without scrolling past N read-only
                             // rows. The rows themselves stay rendered.
-                            if (_attempted) _resultList(),
+                            if (_attempted) _resultList(l),
                             const SizedBox(height: AppSpacing.lg),
-                            const Text('逐项预览', style: AppType.overline),
+                            Text(
+                              l.batchRenamePreviewTitle,
+                              style: AppType.overline,
+                            ),
                             const SizedBox(height: AppSpacing.xs),
                             for (final row in _rows)
-                              _rowField(row, errors[row.path]),
+                              _rowField(l, row, errors[row.path]),
                           ],
                         ),
                       ),
                     ),
-                    if (_submitting) _progress(),
+                    if (_submitting) _progress(l),
                     const SizedBox(height: AppSpacing.lg),
-                    _actions(retry, canSubmit),
+                    _actions(l, retry, canSubmit),
                   ],
                 ),
               ),

@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../l10n/app_l10n.dart';
+
 /// Visible name of the virtual microphone the bridge plays into.
 ///
 /// The driver publishes the same name as the Bluetooth device; they are two
@@ -53,6 +55,49 @@ enum ReadbackCause {
   permission,
 }
 
+/// Built-in copy source for [BridgeHealth.detail].
+///
+/// The state object stores only the kind (plus an optional argument for the
+/// device name); the text is projected in the active locale at read time.
+enum _HealthDetailKind {
+  driverMissing,
+  deviceIdFailed,
+  engineStartFailed,
+  engineRestartFailed,
+  engineRecovered,
+  spawnFailed,
+  notBundled,
+  helperExited,
+  tcpConnectFailed,
+  monitorIssue,
+  readbackOk,
+  monitorInterrupted,
+  outputSilent,
+  outputReady,
+  readbackIdle,
+  permission,
+}
+
+/// Built-in copy source for [BridgeHealth.reason].
+enum _HealthReasonKind {
+  monitorIssue,
+  monitorInterrupted,
+  outputSilent,
+  permission,
+}
+
+/// Built-in copy source for [BridgeHealth.nextStep].
+enum _HealthNextStepKind {
+  waitAutoRetry,
+  reinstallDriver,
+  releasePort,
+  checkMic,
+  waitAutoRecover,
+  reinstallApp,
+  logFallback,
+  permission,
+}
+
 /// UI-ready projection of the helper's stderr.
 ///
 /// The helper is a separate process, so the app only learns that the virtual
@@ -68,14 +113,25 @@ class BridgeHealth {
     this.engineAxis = BridgeAxisState.unknown,
     this.tcpAxis = BridgeAxisState.unknown,
     this.readbackAxis = BridgeAxisState.unknown,
-    this.detail,
     this.lastError,
     this.degraded = false,
     this.failureKind = BridgeFailureKind.none,
     this.readbackCause = ReadbackCause.none,
-    this._reason,
-    this._nextStep,
-  });
+    this.retrying = false,
+    String? detail,
+    String? reason,
+    String? nextStep,
+    _HealthDetailKind? sourceDetailKind,
+    String? sourceDetailArg,
+    _HealthReasonKind? sourceReasonKind,
+    _HealthNextStepKind? sourceNextStepKind,
+  }) : _detailOverride = detail,
+       _detailKind = sourceDetailKind,
+       _detailArg = sourceDetailArg,
+       _reasonOverride = reason,
+       _reasonKind = sourceReasonKind,
+       _nextStepOverride = nextStep,
+       _nextStepKind = sourceNextStepKind;
 
   /// The helper is being spawned (or restarted) and has not reported yet.
   ///
@@ -88,7 +144,8 @@ class BridgeHealth {
   ///
   /// [detail] is the historical diagnostic copy; the UI now renders [reason]
   /// and [nextStep] instead, so an old detail string can never mask an
-  /// unconfirmed axis.
+  /// unconfirmed axis. An explicit [detail]/[reason]/[nextStep] is treated as
+  /// already-resolved copy and returned unchanged.
   const BridgeHealth.ready({
     String? detail,
     bool degraded = false,
@@ -99,6 +156,7 @@ class BridgeHealth {
     String? nextStep,
     BridgeFailureKind failureKind = BridgeFailureKind.none,
     ReadbackCause readbackCause = ReadbackCause.none,
+    bool retrying = false,
   }) : this._(
          state: BridgeState.ready,
          detail: detail,
@@ -110,6 +168,7 @@ class BridgeHealth {
          nextStep: nextStep,
          failureKind: failureKind,
          readbackCause: readbackCause,
+         retrying: retrying,
        );
 
   /// The helper cannot deliver audio. [detail] is the user-facing hint,
@@ -126,6 +185,7 @@ class BridgeHealth {
     String? nextStep,
     BridgeFailureKind failureKind = BridgeFailureKind.none,
     ReadbackCause readbackCause = ReadbackCause.none,
+    bool retrying = false,
   }) : this._(
          state: BridgeState.failed,
          detail: detail,
@@ -138,15 +198,10 @@ class BridgeHealth {
          nextStep: nextStep,
          failureKind: failureKind,
          readbackCause: readbackCause,
+         retrying: retrying,
        );
 
   final BridgeState state;
-
-  /// Short Chinese hint; null while starting or for a fully ready bridge.
-  ///
-  /// Retained for diagnosis/back-compat only — the settings page, Home banner
-  /// and menu bar render [reason]/[nextStep].
-  final String? detail;
 
   /// The raw helper stderr line behind a failure, verbatim.
   final String? lastError;
@@ -171,8 +226,19 @@ class BridgeHealth {
   /// Why readback is not up; `permission` is sticky for the process lifetime.
   final ReadbackCause readbackCause;
 
-  final String? _reason;
-  final String? _nextStep;
+  /// Whether the helper has already reported a retry after a failure.
+  ///
+  /// Structured so retries never stack a suffix and no copy comparison is
+  /// needed to keep the earlier failure text.
+  final bool retrying;
+
+  final String? _detailOverride;
+  final _HealthDetailKind? _detailKind;
+  final String? _detailArg;
+  final String? _reasonOverride;
+  final _HealthReasonKind? _reasonKind;
+  final String? _nextStepOverride;
+  final _HealthNextStepKind? _nextStepKind;
 
   bool get isReady => state == BridgeState.ready;
   bool get isFailed => state == BridgeState.failed;
@@ -200,14 +266,35 @@ class BridgeHealth {
   /// A surface may explain when the bridge is neither starting nor complete.
   bool get needsExplanation => state != BridgeState.starting && !endToEndReady;
 
+  /// Short user-facing hint, projected in the active locale for built-in
+  /// states. An explicit detail passed to a public constructor is treated as
+  /// already-resolved copy and returned unchanged.
+  ///
+  /// Retained for diagnosis/back-compat only — the settings page, Home banner
+  /// and menu bar render [reason]/[nextStep].
+  String? get detail {
+    final override = _detailOverride;
+    if (override != null) return override;
+    final kind = _detailKind;
+    if (kind == null) return null;
+    final l = AppL10n.current;
+    final base = _localizedDetail(l, kind, _detailArg);
+    if (!retrying || _detailIncludesRetrying(kind)) return base;
+    final suffix = l.healthRetryingSuffix;
+    return AppL10n.isZh ? '$base$suffix' : '$base $suffix';
+  }
+
   /// User-facing cause. Non-null whenever the bridge is not end-to-end ready,
   /// including the cold-start [BridgeState.starting] projection. Surfaces
   /// still suppress starting through [needsExplanation]; the public contract
   /// is simply "not ready ⇒ explain", so a caller never has to special-case
   /// the starting state to get a non-null cause.
   String? get reason {
-    if (_reason != null) return _reason;
-    if (state == BridgeState.starting) return '桥接启动中';
+    final override = _reasonOverride;
+    if (override != null) return override;
+    final kind = _reasonKind;
+    if (kind != null) return _localizedReason(AppL10n.current, kind);
+    if (state == BridgeState.starting) return AppL10n.current.healthStarting;
     if (state == BridgeState.failed) return detail;
     if (endToEndReady) return null;
     return _axisReason;
@@ -215,9 +302,16 @@ class BridgeHealth {
 
   /// The concrete next action for [reason]; same nullability contract.
   String? get nextStep {
-    if (_nextStep != null) return _nextStep;
-    if (state == BridgeState.starting) return '等待桥接启动后重试';
-    if (state == BridgeState.failed) return '查看桥接日志后重试';
+    final override = _nextStepOverride;
+    if (override != null) return override;
+    final kind = _nextStepKind;
+    if (kind != null) return _localizedNextStep(AppL10n.current, kind);
+    if (state == BridgeState.starting) {
+      return AppL10n.current.healthNextStepWaitStart;
+    }
+    if (state == BridgeState.failed) {
+      return AppL10n.current.homeBridgeNoticeFallback;
+    }
     if (endToEndReady) return null;
     return _axisNextStep;
   }
@@ -228,39 +322,75 @@ class BridgeHealth {
   /// all three axes up. Other partial states keep their cause visible as
   /// 「未就绪」/「正常（受限）」 instead of pretending to be fine.
   String get label {
+    final l = AppL10n.current;
     switch (state) {
       case BridgeState.starting:
-        return '启动中';
+        return l.healthLabelStarting;
       case BridgeState.failed:
-        return '异常';
+        return l.healthLabelFailed;
       case BridgeState.ready:
-        if (readbackIdle) return '正常（空闲）';
-        if (endToEndReady) return '正常';
+        if (readbackIdle) return l.healthLabelNormalIdle;
+        if (endToEndReady) return l.healthLabelNormal;
         if (engineAxis == BridgeAxisState.up &&
             tcpAxis == BridgeAxisState.up &&
             readbackAxis == BridgeAxisState.degraded) {
-          return '正常（受限）';
+          return l.healthLabelNormalLimited;
         }
-        return '未就绪';
+        return l.healthLabelNotReady;
     }
   }
 
   /// Compact per-axis line for the settings page.
-  String get axisSummary =>
-      '引擎：${_axisLabel(engineAxis)} · '
-      '链路：${_axisLabel(tcpAxis)} · '
-      '回读：${_axisLabel(readbackAxis)}';
+  String get axisSummary {
+    final l = AppL10n.current;
+    return l.healthAxisSummary(
+      _axisLabel(l, engineAxis),
+      _axisLabel(l, tcpAxis),
+      _axisLabel(l, readbackAxis),
+    );
+  }
 
   String get _axisReason {
-    if (engineAxis != BridgeAxisState.up) return '音频引擎未就绪';
-    if (tcpAxis != BridgeAxisState.up) return '音频通道尚未接通';
-    return '回读检测未就绪';
+    final l = AppL10n.current;
+    if (engineAxis != BridgeAxisState.up) return l.healthReasonEngineNotReady;
+    if (tcpAxis != BridgeAxisState.up) return l.healthReasonTcpNotReady;
+    return l.healthReasonReadbackNotReady;
   }
 
   String get _axisNextStep {
-    if (engineAxis != BridgeAxisState.up) return '等待桥接启动后重试';
-    if (tcpAxis != BridgeAxisState.up) return '确认 17890 端口空闲后重试';
-    return '检查麦克风权限后重试';
+    final l = AppL10n.current;
+    if (engineAxis != BridgeAxisState.up) return l.healthNextStepWaitStart;
+    if (tcpAxis != BridgeAxisState.up) return l.healthNextStepCheckPort;
+    return l.healthNextStepCheckMic;
+  }
+
+  /// Locale-independent identity of the copy source behind [reason].
+  ///
+  /// Alert dedupe combines it with the state enums so the same failure keeps
+  /// one cause across retries and language switches. Built-in copy maps to its
+  /// stable kind name; explicit copy is the already-resolved text.
+  String get causeIdentity {
+    final reasonOverride = _reasonOverride;
+    if (reasonOverride != null) return reasonOverride;
+    final detailOverride = _detailOverride;
+    switch (state) {
+      case BridgeState.starting:
+        return 'starting';
+      case BridgeState.failed:
+        final detailKind = _detailKind;
+        if (detailKind != null) return 'builtin:${detailKind.name}';
+        return detailOverride ?? '';
+      case BridgeState.ready:
+        final reasonKind = _reasonKind;
+        if (reasonKind != null) return 'reason:${reasonKind.name}';
+        if (endToEndReady) {
+          if (detailOverride != null) return detailOverride;
+          final detailKind = _detailKind;
+          if (detailKind != null) return 'builtin:${detailKind.name}';
+          return 'ready';
+        }
+        return 'axes:${engineAxis.name},${tcpAxis.name},${readbackAxis.name}';
+    }
   }
 
   @override
@@ -275,6 +405,7 @@ class BridgeHealth {
       other.degraded == degraded &&
       other.failureKind == failureKind &&
       other.readbackCause == readbackCause &&
+      other.retrying == retrying &&
       // Semantic copy: an explicit reason equal to the derived fallback is
       // the same health, and any real wording change still rebuilds the UI.
       other.reason == reason &&
@@ -291,6 +422,7 @@ class BridgeHealth {
     degraded,
     failureKind,
     readbackCause,
+    retrying,
     reason,
     nextStep,
   );
@@ -302,13 +434,87 @@ class BridgeHealth {
       'reason: $reason, nextStep: $nextStep, lastError: $lastError)';
 }
 
-String _axisLabel(BridgeAxisState axis) => switch (axis) {
-  BridgeAxisState.unknown => '未确认',
-  BridgeAxisState.up => '正常',
-  BridgeAxisState.degraded => '受限',
-  BridgeAxisState.down => '未就绪',
-  BridgeAxisState.idle => '空闲',
+String _axisLabel(AppLocalizations l, BridgeAxisState axis) => switch (axis) {
+  BridgeAxisState.unknown => l.healthAxisUnknown,
+  BridgeAxisState.up => l.healthLabelNormal,
+  BridgeAxisState.degraded => l.healthAxisDegraded,
+  BridgeAxisState.down => l.healthLabelNotReady,
+  BridgeAxisState.idle => l.healthAxisIdle,
 };
+
+/// Whether the built-in detail copy already says the helper is retrying, so
+/// [BridgeHealth.detail] must not append [healthRetryingSuffix] again.
+bool _detailIncludesRetrying(_HealthDetailKind kind) => switch (kind) {
+  _HealthDetailKind.engineStartFailed ||
+  _HealthDetailKind.engineRestartFailed ||
+  _HealthDetailKind.spawnFailed ||
+  _HealthDetailKind.helperExited => true,
+  _ => false,
+};
+
+String _localizedDetail(
+  AppLocalizations l,
+  _HealthDetailKind kind,
+  String? arg,
+) => switch (kind) {
+  _HealthDetailKind.driverMissing => l.healthDetailDriverMissing(
+    arg ?? virtualMicDeviceName,
+  ),
+  _HealthDetailKind.deviceIdFailed => l.healthDetailDeviceIdFailed(
+    arg ?? virtualMicDeviceName,
+  ),
+  _HealthDetailKind.engineStartFailed => l.healthDetailEngineStartFailed,
+  _HealthDetailKind.engineRestartFailed => l.healthDetailEngineRestartFailed,
+  _HealthDetailKind.engineRecovered => l.healthDetailEngineRecovered,
+  _HealthDetailKind.spawnFailed => l.healthDetailSpawnFailed,
+  _HealthDetailKind.notBundled => l.healthDetailNotBundled,
+  _HealthDetailKind.helperExited => l.healthDetailHelperExited,
+  _HealthDetailKind.tcpConnectFailed => l.healthDetailTcpConnectFailed,
+  _HealthDetailKind.monitorIssue => l.healthDetailMonitorIssue,
+  _HealthDetailKind.readbackOk => l.healthDetailReadbackOk,
+  _HealthDetailKind.monitorInterrupted => l.healthDetailMonitorInterrupted,
+  _HealthDetailKind.outputSilent => l.healthDetailOutputSilent,
+  _HealthDetailKind.outputReady => l.healthDetailOutputReady,
+  _HealthDetailKind.readbackIdle => l.healthDetailReadbackIdle,
+  _HealthDetailKind.permission => l.healthMicPermissionDetail,
+};
+
+String _localizedReason(AppLocalizations l, _HealthReasonKind kind) =>
+    switch (kind) {
+      _HealthReasonKind.monitorIssue => l.healthDetailMonitorIssue,
+      _HealthReasonKind.monitorInterrupted => l.healthDetailMonitorInterrupted,
+      _HealthReasonKind.outputSilent => l.healthDetailOutputSilent,
+      _HealthReasonKind.permission => l.healthMicPermissionReason,
+    };
+
+String _localizedNextStep(AppLocalizations l, _HealthNextStepKind kind) =>
+    switch (kind) {
+      _HealthNextStepKind.waitAutoRetry => l.healthNextStepWaitAutoRetry,
+      _HealthNextStepKind.reinstallDriver => l.healthNextStepReinstallDriver,
+      _HealthNextStepKind.releasePort => l.healthNextStepReleasePort,
+      _HealthNextStepKind.checkMic => l.healthNextStepCheckMic,
+      _HealthNextStepKind.waitAutoRecover => l.healthNextStepWaitAutoRecover,
+      _HealthNextStepKind.reinstallApp => l.healthNextStepReinstallApp,
+      _HealthNextStepKind.logFallback => l.homeBridgeNoticeFallback,
+      _HealthNextStepKind.permission => l.healthMicPermissionNextStep,
+    };
+
+_HealthReasonKind? _reasonKindForCause(ReadbackCause cause) => switch (cause) {
+  ReadbackCause.none => null,
+  ReadbackCause.monitorIssue => _HealthReasonKind.monitorInterrupted,
+  ReadbackCause.monitorStale => _HealthReasonKind.monitorInterrupted,
+  ReadbackCause.outputSilent => _HealthReasonKind.outputSilent,
+  ReadbackCause.permission => _HealthReasonKind.permission,
+};
+
+_HealthNextStepKind? _nextStepKindForCause(ReadbackCause cause) =>
+    switch (cause) {
+      ReadbackCause.none => null,
+      ReadbackCause.monitorIssue => _HealthNextStepKind.waitAutoRecover,
+      ReadbackCause.monitorStale => _HealthNextStepKind.waitAutoRecover,
+      ReadbackCause.outputSilent => _HealthNextStepKind.waitAutoRecover,
+      ReadbackCause.permission => _HealthNextStepKind.permission,
+    };
 
 /// One stderr line → health, or null when the line says nothing about health.
 ///
@@ -331,44 +537,42 @@ BridgeHealth? bridgeHealthFromLogLine(String line) {
   if (text.startsWith(deviceNotFound)) {
     final target = text.substring(deviceNotFound.length).trim();
     final name = target.isEmpty ? virtualMicDeviceName : target;
-    final detail = '未找到虚拟声卡 $name，请检查驱动';
-    return BridgeHealth.failed(
-      detail: detail,
-      reason: detail,
-      nextStep: '重装驱动后重试',
+    return BridgeHealth._(
+      state: BridgeState.failed,
+      sourceDetailKind: _HealthDetailKind.driverMissing,
+      sourceDetailArg: name,
+      sourceNextStepKind: _HealthNextStepKind.reinstallDriver,
       lastError: text,
       engineAxis: BridgeAxisState.down,
       failureKind: BridgeFailureKind.driver,
     );
   }
   if (text.startsWith('setDeviceID failed')) {
-    final detail = '无法绑定虚拟声卡 $virtualMicDeviceName，请重装驱动';
-    return BridgeHealth.failed(
-      detail: detail,
-      reason: detail,
-      nextStep: '重装驱动后重试',
+    return BridgeHealth._(
+      state: BridgeState.failed,
+      sourceDetailKind: _HealthDetailKind.deviceIdFailed,
+      sourceDetailArg: virtualMicDeviceName,
+      sourceNextStepKind: _HealthNextStepKind.reinstallDriver,
       lastError: text,
       engineAxis: BridgeAxisState.down,
       failureKind: BridgeFailureKind.deviceId,
     );
   }
   if (text.startsWith('engine start failed')) {
-    const detail = '音频引擎启动失败，正在重试';
-    return BridgeHealth.failed(
-      detail: detail,
-      reason: detail,
-      nextStep: '等待桥接自动重试，或查看桥接日志',
+    return BridgeHealth._(
+      state: BridgeState.failed,
+      sourceDetailKind: _HealthDetailKind.engineStartFailed,
+      sourceNextStepKind: _HealthNextStepKind.waitAutoRetry,
       lastError: text,
       engineAxis: BridgeAxisState.down,
       failureKind: BridgeFailureKind.engineStart,
     );
   }
   if (text.startsWith('[Bridge] engine restart failed')) {
-    const detail = '音频引擎重启失败，正在重试';
-    return BridgeHealth.failed(
-      detail: detail,
-      reason: detail,
-      nextStep: '等待桥接自动重试，或查看桥接日志',
+    return BridgeHealth._(
+      state: BridgeState.failed,
+      sourceDetailKind: _HealthDetailKind.engineRestartFailed,
+      sourceNextStepKind: _HealthNextStepKind.waitAutoRetry,
       lastError: text,
       engineAxis: BridgeAxisState.down,
       failureKind: BridgeFailureKind.engineRestart,
@@ -377,18 +581,18 @@ BridgeHealth? bridgeHealthFromLogLine(String line) {
   if (text.startsWith('[Bridge] engine restart succeeded')) {
     // Only clears an engine failure in [nextBridgeHealth]; other axes keep
     // whatever the process history proved. `detail` stays diagnostic only.
-    return const BridgeHealth.ready(
-      detail: '音频引擎已恢复',
+    return const BridgeHealth._(
+      state: BridgeState.ready,
+      sourceDetailKind: _HealthDetailKind.engineRecovered,
       engineAxis: BridgeAxisState.up,
     );
   }
   if (text.startsWith('[Bridge] start failed')) {
     // Spawning the binary failed (missing execute bit, sandbox denial, …).
-    const detail = '桥接进程启动失败，正在重试';
-    return BridgeHealth.failed(
-      detail: detail,
-      reason: detail,
-      nextStep: '查看桥接日志后重试',
+    return BridgeHealth._(
+      state: BridgeState.failed,
+      sourceDetailKind: _HealthDetailKind.spawnFailed,
+      sourceNextStepKind: _HealthNextStepKind.logFallback,
       lastError: text,
       engineAxis: BridgeAxisState.down,
       tcpAxis: BridgeAxisState.down,
@@ -397,11 +601,10 @@ BridgeHealth? bridgeHealthFromLogLine(String line) {
     );
   }
   if (text.startsWith('[Bridge] helper not bundled')) {
-    const detail = '未找到内置桥接程序，请重新安装 App';
-    return BridgeHealth.failed(
-      detail: detail,
-      reason: detail,
-      nextStep: '重新安装 App',
+    return BridgeHealth._(
+      state: BridgeState.failed,
+      sourceDetailKind: _HealthDetailKind.notBundled,
+      sourceNextStepKind: _HealthNextStepKind.reinstallApp,
       lastError: text,
       engineAxis: BridgeAxisState.down,
       tcpAxis: BridgeAxisState.down,
@@ -410,11 +613,10 @@ BridgeHealth? bridgeHealthFromLogLine(String line) {
     );
   }
   if (text.startsWith('[Bridge] helper exited (code')) {
-    const detail = '桥接进程已退出，正在重试';
-    return BridgeHealth.failed(
-      detail: detail,
-      reason: detail,
-      nextStep: '等待桥接自动重试，或查看桥接日志',
+    return BridgeHealth._(
+      state: BridgeState.failed,
+      sourceDetailKind: _HealthDetailKind.helperExited,
+      sourceNextStepKind: _HealthNextStepKind.waitAutoRetry,
       lastError: text,
       engineAxis: BridgeAxisState.down,
       tcpAxis: BridgeAxisState.down,
@@ -423,25 +625,28 @@ BridgeHealth? bridgeHealthFromLogLine(String line) {
     );
   }
   if (text.startsWith('[Bridge] could not connect to')) {
-    const detail = '无法连接 App 的音频通道，请检查端口是否被占用';
-    return BridgeHealth.failed(
-      detail: detail,
-      reason: detail,
-      nextStep: '释放 17890 端口再试',
+    return BridgeHealth._(
+      state: BridgeState.failed,
+      sourceDetailKind: _HealthDetailKind.tcpConnectFailed,
+      sourceNextStepKind: _HealthNextStepKind.releasePort,
       lastError: text,
       tcpAxis: BridgeAxisState.down,
       failureKind: BridgeFailureKind.tcpConnect,
     );
   }
   if (text.startsWith('[Bridge] connected to')) {
-    return const BridgeHealth.ready(tcpAxis: BridgeAxisState.up);
+    return const BridgeHealth._(
+      state: BridgeState.ready,
+      tcpAxis: BridgeAxisState.up,
+    );
   }
 
   if (text.startsWith('[Bridge] monitor start failed')) {
-    return const BridgeHealth.ready(
-      detail: '回读检测未就绪，请检查麦克风权限',
-      reason: '回读检测未就绪，请检查麦克风权限',
-      nextStep: '检查麦克风权限后重试',
+    return const BridgeHealth._(
+      state: BridgeState.ready,
+      sourceDetailKind: _HealthDetailKind.monitorIssue,
+      sourceReasonKind: _HealthReasonKind.monitorIssue,
+      sourceNextStepKind: _HealthNextStepKind.checkMic,
       degraded: true,
       readbackAxis: BridgeAxisState.degraded,
       readbackCause: ReadbackCause.monitorIssue,
@@ -451,8 +656,9 @@ BridgeHealth? bridgeHealthFromLogLine(String line) {
     // The tap is armed, not proven to have delivered a sample. Only a missing
     // TCP line keeps this from being end-to-end ready; `detail` stays
     // diagnostic and is no longer rendered by any surface.
-    return const BridgeHealth.ready(
-      detail: '回读正常',
+    return const BridgeHealth._(
+      state: BridgeState.ready,
+      sourceDetailKind: _HealthDetailKind.readbackOk,
       readbackAxis: BridgeAxisState.up,
     );
   }
@@ -461,10 +667,11 @@ BridgeHealth? bridgeHealthFromLogLine(String line) {
     // The monitor itself is broken: readback is limited, not "no output".
     // Both paths rebuild the monitor immediately, so `monitor listening` is
     // the recovery evidence.
-    return const BridgeHealth.ready(
-      detail: '回读检测中断，正在恢复',
-      reason: '回读检测中断，正在恢复',
-      nextStep: '等待桥接自动恢复，或查看桥接日志',
+    return const BridgeHealth._(
+      state: BridgeState.ready,
+      sourceDetailKind: _HealthDetailKind.monitorInterrupted,
+      sourceReasonKind: _HealthReasonKind.monitorInterrupted,
+      sourceNextStepKind: _HealthNextStepKind.waitAutoRecover,
       degraded: true,
       readbackAxis: BridgeAxisState.degraded,
       readbackCause: ReadbackCause.monitorIssue,
@@ -476,10 +683,11 @@ BridgeHealth? bridgeHealthFromLogLine(String line) {
     // (the monitor engine was still running). Keep this cause distinct so
     // `engine restart succeeded` can clear it instead of leaving the UI
     // permanently at 回读检测中断.
-    return const BridgeHealth.ready(
-      detail: '回读检测中断，正在恢复',
-      reason: '回读检测中断，正在恢复',
-      nextStep: '等待桥接自动恢复，或查看桥接日志',
+    return const BridgeHealth._(
+      state: BridgeState.ready,
+      sourceDetailKind: _HealthDetailKind.monitorInterrupted,
+      sourceReasonKind: _HealthReasonKind.monitorInterrupted,
+      sourceNextStepKind: _HealthNextStepKind.waitAutoRecover,
       degraded: true,
       readbackAxis: BridgeAxisState.degraded,
       readbackCause: ReadbackCause.monitorStale,
@@ -487,18 +695,20 @@ BridgeHealth? bridgeHealthFromLogLine(String line) {
   }
   if (text.startsWith('[Bridge] watchdog: output silent at device')) {
     // The only line that proves the device side stopped producing audio.
-    return const BridgeHealth.ready(
-      detail: '未检测到虚拟麦克风输出，正在恢复',
-      reason: '未检测到虚拟麦克风输出，正在恢复',
-      nextStep: '等待桥接自动恢复，或查看桥接日志',
+    return const BridgeHealth._(
+      state: BridgeState.ready,
+      sourceDetailKind: _HealthDetailKind.outputSilent,
+      sourceReasonKind: _HealthReasonKind.outputSilent,
+      sourceNextStepKind: _HealthNextStepKind.waitAutoRecover,
       degraded: true,
       readbackAxis: BridgeAxisState.down,
       readbackCause: ReadbackCause.outputSilent,
     );
   }
   if (text.startsWith('pcm2blackhole ready:')) {
-    return const BridgeHealth.ready(
-      detail: '输出设备已就绪',
+    return const BridgeHealth._(
+      state: BridgeState.ready,
+      sourceDetailKind: _HealthDetailKind.outputReady,
       engineAxis: BridgeAxisState.up,
     );
   }
@@ -507,7 +717,7 @@ BridgeHealth? bridgeHealthFromLogLine(String line) {
   // the engine (a restart may be in progress), so only the startup line
   // counts.
   if (text.startsWith('[Bridge] audio profile=') && !text.contains('(live)')) {
-    return const BridgeHealth.ready();
+    return const BridgeHealth._(state: BridgeState.ready);
   }
   return null;
 }
@@ -515,6 +725,9 @@ BridgeHealth? bridgeHealthFromLogLine(String line) {
 /// The helper's readback watchdog needs microphone permission. Without it the
 /// engine still plays audio, but the detector for a silently dead output is
 /// off, so the bridge must stay visible as degraded instead of a bare 正常.
+///
+/// Retained as the Chinese compat constant for const-context callers; the
+/// localized projection lives in the `health*` ARB keys (with identical zh).
 const String microphonePermissionDetail =
     '麦克风权限未授予，无声检测已停用，请在系统设置中允许 D3200 Bridge 使用麦克风';
 
@@ -524,29 +737,8 @@ const String microphonePermissionReason = '麦克风权限未授予，回读检�
 /// Action paired with [microphonePermissionReason].
 const String microphonePermissionNextStep = '在系统设置中允许麦克风';
 
-const String _retryingSuffix = '（正在重试）';
-
-String _withRetrySuffix(String text) =>
-    text.endsWith(_retryingSuffix) ? text : '$text$_retryingSuffix';
-
 BridgeAxisState _mergeAxis(BridgeAxisState evidence, BridgeAxisState known) =>
     evidence == BridgeAxisState.unknown ? known : evidence;
-
-String? _causeReason(ReadbackCause cause) => switch (cause) {
-  ReadbackCause.none => null,
-  ReadbackCause.monitorIssue => '回读检测中断，正在恢复',
-  ReadbackCause.monitorStale => '回读检测中断，正在恢复',
-  ReadbackCause.outputSilent => '未检测到虚拟麦克风输出，正在恢复',
-  ReadbackCause.permission => microphonePermissionReason,
-};
-
-String? _causeNextStep(ReadbackCause cause) => switch (cause) {
-  ReadbackCause.none => null,
-  ReadbackCause.monitorIssue => '等待桥接自动恢复，或查看桥接日志',
-  ReadbackCause.monitorStale => '等待桥接自动恢复，或查看桥接日志',
-  ReadbackCause.outputSilent => '等待桥接自动恢复，或查看桥接日志',
-  ReadbackCause.permission => microphonePermissionNextStep,
-};
 
 /// Stateful companion to [bridgeHealthFromLogLine].
 ///
@@ -555,8 +747,8 @@ String? _causeNextStep(ReadbackCause cause) => switch (cause) {
 ///  - app-side `[Bridge] profile=` is written before every spawn, so it is the
 ///    process boundary: a new helper must re-prove engine, TCP and readback;
 ///  - a missing driver/setDeviceID/engine-start/TCP failure stays the *reason*
-///    when the helper then exits, instead of degrading to the generic
-///    「桥接进程已退出」 — the exit only proves it is retrying, not what broke;
+///    when the helper then exits, instead of degrading to the generic exit —
+///    the exit only proves it is retrying, not what broke;
 ///  - the microphone-permission degraded ready survives later `monitor
 ///    listening`/engine-recovery lines from the same helper process, because
 ///    the watchdog is still disabled;
@@ -580,10 +772,11 @@ BridgeHealth nextBridgeHealth(BridgeHealth current, String line) {
   if (permission) {
     // A dead helper's TCC line is stale; the failure owns the surface.
     if (current.isFailed) return current;
-    return BridgeHealth.ready(
-      detail: microphonePermissionDetail,
-      reason: microphonePermissionReason,
-      nextStep: microphonePermissionNextStep,
+    return BridgeHealth._(
+      state: BridgeState.ready,
+      sourceDetailKind: _HealthDetailKind.permission,
+      sourceReasonKind: _HealthReasonKind.permission,
+      sourceNextStepKind: _HealthNextStepKind.permission,
       degraded: true,
       engineAxis: current.engineAxis,
       tcpAxis: current.tcpAxis,
@@ -603,8 +796,9 @@ BridgeHealth nextBridgeHealth(BridgeHealth current, String line) {
         (current.readbackAxis == BridgeAxisState.up ||
             current.readbackAxis == BridgeAxisState.idle) &&
         current.readbackCause == ReadbackCause.none) {
-      return BridgeHealth.ready(
-        detail: '回读检测空闲休眠',
+      return BridgeHealth._(
+        state: BridgeState.ready,
+        sourceDetailKind: _HealthDetailKind.readbackIdle,
         engineAxis: current.engineAxis,
         tcpAxis: current.tcpAxis,
         readbackAxis: BridgeAxisState.idle,
@@ -622,7 +816,7 @@ BridgeHealth nextBridgeHealth(BridgeHealth current, String line) {
   if (current.isFailed &&
       text.startsWith('[Bridge] audio profile=') &&
       !text.contains('(live)')) {
-    return const BridgeHealth.ready();
+    return const BridgeHealth._(state: BridgeState.ready);
   }
 
   // TCC permission is sticky for the process lifetime. Nothing the same
@@ -630,10 +824,16 @@ BridgeHealth nextBridgeHealth(BridgeHealth current, String line) {
   // boundary above clears it. Later ready lines still prove the engine and
   // TCP axes, so those are merged instead of freezing the old projection.
   if (current.isReady && current.permissionSticky && next.isReady) {
-    return BridgeHealth.ready(
-      detail: current.detail,
-      reason: current.reason,
-      nextStep: current.nextStep,
+    return BridgeHealth._(
+      state: BridgeState.ready,
+      detail: current._detailOverride,
+      sourceDetailKind: current._detailKind,
+      sourceDetailArg: current._detailArg,
+      reason: current._reasonOverride,
+      sourceReasonKind: current._reasonKind,
+      nextStep: current._nextStepOverride,
+      sourceNextStepKind: current._nextStepKind,
+      retrying: current.retrying,
       degraded: true,
       engineAxis: _mergeAxis(next.engineAxis, current.engineAxis),
       tcpAxis: _mergeAxis(next.tcpAxis, current.tcpAxis),
@@ -650,12 +850,27 @@ BridgeHealth nextBridgeHealth(BridgeHealth current, String line) {
         current.failureKind != BridgeFailureKind.none &&
         current.failureKind != BridgeFailureKind.exit) {
       // Keep the actionable cause; the exit only starts the retry ladder.
-      final detail = _withRetrySuffix(current.detail ?? next.detail!);
-      final reason = _withRetrySuffix(current.reason ?? detail);
-      return BridgeHealth.failed(
-        detail: detail,
-        reason: reason,
-        nextStep: current.nextStep,
+      final hasCurrentDetail =
+          current._detailOverride != null || current._detailKind != null;
+      final detailOverride = hasCurrentDetail
+          ? current._detailOverride
+          : next._detailOverride;
+      final detailKind = hasCurrentDetail
+          ? current._detailKind
+          : next._detailKind;
+      final detailArg = hasCurrentDetail
+          ? current._detailArg
+          : next._detailArg;
+      return BridgeHealth._(
+        state: BridgeState.failed,
+        detail: detailOverride,
+        sourceDetailKind: detailKind,
+        sourceDetailArg: detailArg,
+        reason: current._reasonOverride,
+        sourceReasonKind: current._reasonKind,
+        nextStep: current._nextStepOverride,
+        sourceNextStepKind: current._nextStepKind,
+        retrying: true,
         lastError: current.lastError,
         engineAxis: _mergeAxis(next.engineAxis, current.engineAxis),
         tcpAxis: _mergeAxis(next.tcpAxis, current.tcpAxis),
@@ -666,21 +881,27 @@ BridgeHealth nextBridgeHealth(BridgeHealth current, String line) {
     }
 
     // The retry spawn repeats the same failure line before it exits again;
-    // the 「正在重试」 suffix is still true and must not flicker off.
+    // the retrying state is still true and must not flicker off.
     if (current.isFailed &&
-        (current.detail?.endsWith(_retryingSuffix) ?? false) &&
+        current.retrying &&
         next.lastError == current.lastError) {
       return current;
     }
 
-    return BridgeHealth.failed(
-      detail: next.detail!,
+    return BridgeHealth._(
+      state: BridgeState.failed,
+      detail: next._detailOverride,
+      sourceDetailKind: next._detailKind,
+      sourceDetailArg: next._detailArg,
       lastError: next.lastError,
       engineAxis: _mergeAxis(next.engineAxis, current.engineAxis),
       tcpAxis: _mergeAxis(next.tcpAxis, current.tcpAxis),
       readbackAxis: _mergeAxis(next.readbackAxis, current.readbackAxis),
-      reason: next.reason,
-      nextStep: next.nextStep,
+      reason: next._reasonOverride,
+      sourceReasonKind: next._reasonKind,
+      nextStep: next._nextStepOverride,
+      sourceNextStepKind: next._nextStepKind,
+      retrying: next.retrying,
       failureKind: next.failureKind,
       readbackCause: next.readbackCause != ReadbackCause.none
           ? next.readbackCause
@@ -703,27 +924,29 @@ BridgeHealth nextBridgeHealth(BridgeHealth current, String line) {
         readback = BridgeAxisState.up;
         cause = ReadbackCause.none;
       }
-      return BridgeHealth.ready(
-        detail: '音频引擎已恢复',
+      return BridgeHealth._(
+        state: BridgeState.ready,
+        sourceDetailKind: _HealthDetailKind.engineRecovered,
         engineAxis: BridgeAxisState.up,
         tcpAxis: current.tcpAxis,
         readbackAxis: readback,
         readbackCause: cause,
-        reason: _causeReason(cause),
-        nextStep: _causeNextStep(cause),
+        sourceReasonKind: _reasonKindForCause(cause),
+        sourceNextStepKind: _nextStepKindForCause(cause),
         degraded: cause != ReadbackCause.none,
       );
     }
     if (text.startsWith('[Bridge] connected to') &&
         current.failureKind == BridgeFailureKind.tcpConnect) {
       final cause = current.readbackCause;
-      return BridgeHealth.ready(
+      return BridgeHealth._(
+        state: BridgeState.ready,
         engineAxis: current.engineAxis,
         tcpAxis: BridgeAxisState.up,
         readbackAxis: current.readbackAxis,
         readbackCause: cause,
-        reason: _causeReason(cause),
-        nextStep: _causeNextStep(cause),
+        sourceReasonKind: _reasonKindForCause(cause),
+        sourceNextStepKind: _nextStepKindForCause(cause),
         degraded: cause != ReadbackCause.none,
       );
     }
@@ -753,16 +976,41 @@ BridgeHealth nextBridgeHealth(BridgeHealth current, String line) {
     readbackCause = ReadbackCause.none;
   }
 
-  return BridgeHealth.ready(
-    detail: next.detail ?? current.detail,
+  final nextHasDetail =
+      next._detailOverride != null || next._detailKind != null;
+  final detailOverride = nextHasDetail
+      ? next._detailOverride
+      : current._detailOverride;
+  final detailKind = nextHasDetail ? next._detailKind : current._detailKind;
+  final detailArg = nextHasDetail ? next._detailArg : current._detailArg;
+  final nextHasReason =
+      next._reasonOverride != null || next._reasonKind != null;
+  final reasonOverride = nextHasReason ? next._reasonOverride : null;
+  final reasonKind = nextHasReason
+      ? next._reasonKind
+      : _reasonKindForCause(readbackCause);
+  final nextHasNextStep =
+      next._nextStepOverride != null || next._nextStepKind != null;
+  final nextStepOverride = nextHasNextStep ? next._nextStepOverride : null;
+  final nextStepKind = nextHasNextStep
+      ? next._nextStepKind
+      : _nextStepKindForCause(readbackCause);
+
+  return BridgeHealth._(
+    state: BridgeState.ready,
+    detail: detailOverride,
+    sourceDetailKind: detailKind,
+    sourceDetailArg: detailArg,
     engineAxis: engineAxis,
     tcpAxis: tcpAxis,
     readbackAxis: readbackAxis,
     readbackCause: readbackCause,
-    // Only an explicitly-set reason/nextStep belongs to the line; the merged
+    // Only an explicit-set reason/nextStep belongs to the line; the merged
     // axes decide the fallback so a pre-merge generic hint cannot stick.
-    reason: next._reason ?? _causeReason(readbackCause),
-    nextStep: next._nextStep ?? _causeNextStep(readbackCause),
+    reason: reasonOverride,
+    sourceReasonKind: reasonKind,
+    nextStep: nextStepOverride,
+    sourceNextStepKind: nextStepKind,
     degraded: readbackCause != ReadbackCause.none,
   );
 }

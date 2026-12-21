@@ -1,46 +1,75 @@
 part of '../recorder_controller.dart';
 
+/// Why a BLE batch must stop before its next item, if anything.
+enum _BleBatchStop { disconnected, recordingInUse }
+
+/// Why a BLE batch may not start at all.
+enum _BleBatchBlock {
+  transferBusy,
+  wavCleanupRunning,
+  recordingInUse,
+  takeUnconfirmed,
+  notConnected,
+}
+
 extension _RecorderControllerWifiExport on RecorderController {
   /// Shared, fail-closed guard for the whole batch.
   ///
   /// This intentionally duplicates the single-file checks instead of calling
   /// [downloadFileOverBle] once per id: the UI's `busy` is not a security
   /// boundary, and a batch must refuse before any pull (not midway).
-  String? _bleBatchDownloadBlockedReason(List<int> ids) {
-    if (_bleBatchDownloadRunning) return '当前传输结束后再下载';
-    if (_wavCleanupRunning) return '正在清理 WAV，请稍后重试';
+  _BleBatchBlock? _bleBatchDownloadBlockedReason(List<int> ids) {
+    if (_bleBatchDownloadRunning) return _BleBatchBlock.transferBusy;
+    if (_wavCleanupRunning) return _BleBatchBlock.wavCleanupRunning;
     if (_liveProcessing ||
         realtimeState.active ||
         _liveStartRunning != null ||
         _finalizingRecordings.isNotEmpty ||
         ids.any((id) => _isRecordingAudioLocked(id, localPathFor(id)))) {
-      return '录音保存后再下载';
+      return _BleBatchBlock.recordingInUse;
     }
-    if (deviceTakeMayBeOpen) return '录音状态待确认，请先结束录音';
-    if (!connected || !_ble.isConnected) return '请先通过 BLE 连接';
+    if (deviceTakeMayBeOpen) return _BleBatchBlock.takeUnconfirmed;
+    if (!connected || !_ble.isConnected) return _BleBatchBlock.notConnected;
     if (autoTransferActive ||
         activeBleDownloadFileId != null ||
         deletingDeviceFileIds.isNotEmpty ||
         !canDownloadOverBle) {
-      return '当前传输结束后再下载';
+      return _BleBatchBlock.transferBusy;
     }
     return null;
+  }
+
+  UserMessage _bleBatchBlockMessage(_BleBatchBlock block) {
+    return switch (block) {
+      _BleBatchBlock.transferBusy => M.blockedTransferBusy,
+      _BleBatchBlock.wavCleanupRunning => M.wavCleanupRunning,
+      _BleBatchBlock.recordingInUse => M.blockedWaitForSave,
+      _BleBatchBlock.takeUnconfirmed => M.blockedTakeUnknown,
+      _BleBatchBlock.notConnected => M.connectBleFirst,
+    };
   }
 
   /// Why the batch must not start its next item, if anything.
   ///
   /// [canDownloadOverBle] cannot be used here: it is false while this batch
   /// owns the pull by design.
-  String? _bleBatchStopReason() {
-    if (!connected || !_ble.isConnected) return '连接中断';
+  _BleBatchStop? _bleBatchStopReason() {
+    if (!connected || !_ble.isConnected) return _BleBatchStop.disconnected;
     if (_liveProcessing ||
         realtimeState.active ||
         _liveStartRunning != null ||
         _finalizingRecordings.isNotEmpty ||
         deviceTakeMayBeOpen) {
-      return '录音正在使用';
+      return _BleBatchStop.recordingInUse;
     }
     return null;
+  }
+
+  UserMessage _bleBatchStopMessage(_BleBatchStop stop) {
+    return switch (stop) {
+      _BleBatchStop.disconnected => M.connectionLost,
+      _BleBatchStop.recordingInUse => M.recordingInUse,
+    };
   }
 
   /// The single-item pull + convert + register body.
@@ -55,8 +84,8 @@ extension _RecorderControllerWifiExport on RecorderController {
     if (_disposed) return _BleDownloadResult.cancelled;
     downloadingFileId = file.fileId;
     phase = AppPhase.busy;
-    errorMessage = null;
-    statusMessage = '正在下载 ${file.title}…';
+    _setError(null);
+    _setStatus(M.downloadingFile(file.title));
     _bleDownloadProgress = BleDownloadProgress(
       fileId: file.fileId,
       received: 0,
@@ -69,11 +98,11 @@ extension _RecorderControllerWifiExport on RecorderController {
       if (_disposed) return _BleDownloadResult.cancelled;
       // The auto transfer may have finished this file while yielding.
       if ((await _completeLocalExportIds([file])).contains(file.fileId)) {
-        statusMessage = '已下载 ${file.title}';
+        _setStatus(M.downloadedFile(file.title));
         return _BleDownloadResult.skipped;
       }
       if (_manualPullCancelRequested || _bleBatchCancelRequested) {
-        statusMessage = '已取消下载';
+        _setStatus(M.downloadCancelled);
         return _BleDownloadResult.cancelled;
       }
       if (!encryptReady) await establishEncryptSession();
@@ -86,14 +115,14 @@ extension _RecorderControllerWifiExport on RecorderController {
       // Starting a manual pull in that window would put the pull's `1A/07`
       // right behind the live one and let its tail pollute the live export.
       if (realtimeState.active || _liveStartRunning != null) {
-        statusMessage = '录音保存后再下载';
+        _setStatus(M.blockedWaitForSave);
         return _BleDownloadResult.recordingInUse;
       }
       // Last cancellation checkpoint: `BleFilePull.pullFile` resets its own
       // `_cancelled` at entry, so a cancel that arrived during the yield or
       // the encrypt handshake would otherwise be lost.
       if (_manualPullCancelRequested || _bleBatchCancelRequested) {
-        statusMessage = '已取消下载';
+        _setStatus(M.downloadCancelled);
         return _BleDownloadResult.cancelled;
       }
 
@@ -119,9 +148,7 @@ extension _RecorderControllerWifiExport on RecorderController {
             received: received,
             expected: expected,
           );
-          statusMessage =
-              '正在下载${_downloadProgressSuffix(received, expected)} '
-              '· ${file.title}';
+          _setStatus(_downloadProgressStatus(received, expected, file.title));
           notifyListeners();
         },
       );
@@ -133,20 +160,20 @@ extension _RecorderControllerWifiExport on RecorderController {
           'DOWNLOAD ${file.fileId} missing after conversion: $path',
           ...logs,
         ].take(80).toList();
-        errorMessage = '下载失败，请重新连接设备后重试';
-        statusMessage = '下载失败';
+        _setError(M.downloadFailed);
+        _setStatus(M.downloadFailedStatus);
         return _BleDownloadResult.failed;
       }
       _registerExportedPaths([path]);
       _forgetFailedBackgroundWavConversion(file.fileId);
-      statusMessage = '已下载 ${file.title}';
+      _setStatus(M.downloadedFile(file.title));
       return _BleDownloadResult.downloaded;
     } on BleFilePullCancelled {
-      statusMessage = '已取消下载';
+      _setStatus(M.downloadCancelled);
       return _BleDownloadResult.cancelled;
     } catch (e) {
-      errorMessage = '下载失败，请重新连接设备后重试';
-      statusMessage = '下载失败';
+      _setError(M.downloadFailed);
+      _setStatus(M.downloadFailedStatus);
       return _BleDownloadResult.failed;
     }
   }
@@ -197,8 +224,8 @@ extension _RecorderControllerWifiExport on RecorderController {
   void _scheduleSupersededHandshakeUndo({
     required Future<bool> handshake,
     required int run,
-    required String? status,
-    required String? error,
+    _StatusSnapshot? status,
+    _ErrorSnapshot? error,
   }) {
     final epoch = ++_wifiOutcomeEpoch;
     void restore() {
@@ -211,9 +238,29 @@ extension _RecorderControllerWifiExport on RecorderController {
           _wifiResumeTransferRunning) {
         return;
       }
-      if (statusMessage == status && errorMessage == error) return;
-      statusMessage = status;
-      errorMessage = error;
+      final currentStatus = _captureStatus();
+      final currentError = _captureError();
+      final statusChanged = status == null
+          ? currentStatus.source != null || currentStatus.text != null
+          : !_sameStatusSnapshot(currentStatus, status);
+      final errorChanged = error == null
+          ? currentError.source != null || currentError.text != null
+          : !_sameErrorSnapshot(currentError, error);
+      if (!statusChanged && !errorChanged) return;
+      if (statusChanged) {
+        if (status == null) {
+          _setStatus(null);
+        } else {
+          _restoreStatus(status);
+        }
+      }
+      if (errorChanged) {
+        if (error == null) {
+          _setError(null);
+        } else {
+          _restoreError(error);
+        }
+      }
       notifyListeners();
     }
 
@@ -294,7 +341,9 @@ extension _RecorderControllerWifiExport on RecorderController {
         a.currentFileIndex != b.currentFileIndex ||
         a.totalFiles != b.totalFiles ||
         !listEquals(a.savedPaths, b.savedPaths) ||
-        a.error != b.error;
+        a.error != b.error ||
+        a.autoJoinStage != b.autoJoinStage ||
+        a.verifyingIntegrity != b.verifyingIntegrity;
   }
 
   /// Schedules the single trailing notify for a progress-only update.
@@ -357,10 +406,10 @@ extension _RecorderControllerWifiExport on RecorderController {
     wifiExportRejectedPaths = const [];
     _resetWifiProgressThrottle();
     _pendingExportTargets = [for (final item in plan.items) item.entry];
-    errorMessage = null;
+    _setError(null);
     _wifiContinueBusyRun = run;
     phase = AppPhase.busy;
-    statusMessage = '正在继续导出…';
+    _setStatus(M.continuingExport);
     notifyListeners();
     try {
       if (!encryptReady) {
@@ -380,7 +429,7 @@ extension _RecorderControllerWifiExport on RecorderController {
         // SoftAP/join/transfer finishes.
         phase = AppPhase.busy;
         if (!ok) {
-          statusMessage = '录音暂时无法解密，请重新连接设备后重试';
+          _setStatus(M.decryptFailedReconnect);
           notifyListeners();
         }
       }
@@ -393,7 +442,7 @@ extension _RecorderControllerWifiExport on RecorderController {
       );
       if (!current()) return;
       _wifiResumePlan = plan;
-      statusMessage = '请连接 Wi-Fi「${ep.ssid}」，等待网络就绪…';
+      _setStatus(M.connectWifiHotspot(ep.ssid));
       notifyListeners();
       final ready = await _wifi.waitForSoftApNetwork(endpoint: ep);
       if (!current()) return;
@@ -402,12 +451,14 @@ extension _RecorderControllerWifiExport on RecorderController {
         // resume transfer while this wait was pending; its wait failure is
         // then stale and must not rewind the transfer's phase or copy.
         if (_wifiResumeTransferRunning || _wifiResumePlan == null) return;
-        statusMessage = '未能自动连接设备热点，请手动加入后点「继续导出」';
+        _setStatus(M.autoJoinHotspotFailed);
         exportProgress = exportProgress.copyWith(
           phase: ExportPhase.awaitJoin,
           endpoint: exportProgress.endpoint ?? ep,
           ssid: exportProgress.ssid ?? ep.ssid,
           password: exportProgress.password ?? ep.password,
+          clearAutoJoinStage: true,
+          verifyingIntegrity: false,
         );
         notifyListeners();
         return;
@@ -424,13 +475,15 @@ extension _RecorderControllerWifiExport on RecorderController {
       wifiExportRejectedPaths = const [];
       exportProgress = exportProgress.copyWith(
         phase: ExportPhase.error,
-        message: '导出失败',
+        message: AppL10n.current.statusExportFailed,
         savedPaths: const [],
         error: message,
+        clearAutoJoinStage: true,
+        verifyingIntegrity: false,
       );
-      errorMessage = message;
+      _setErrorText(message);
       phase = connected ? AppPhase.ready : AppPhase.idle;
-      statusMessage = '导出失败';
+      _setStatus(M.exportFailed);
       notifyListeners();
     } finally {
       if (_wifiContinueBusyRun == run) _wifiContinueBusyRun = null;
@@ -489,13 +542,15 @@ extension _RecorderControllerWifiExport on RecorderController {
       wifiExportRejectedPaths = const [];
       exportProgress = exportProgress.copyWith(
         phase: ExportPhase.error,
-        message: '导出失败',
+        message: AppL10n.current.statusExportFailed,
         savedPaths: const [],
         error: message,
+        clearAutoJoinStage: true,
+        verifyingIntegrity: false,
       );
-      errorMessage = message;
+      _setErrorText(message);
       phase = connected ? AppPhase.ready : AppPhase.idle;
-      statusMessage = '导出失败';
+      _setStatus(M.exportFailed);
       notifyListeners();
       return (ran: true, paths: const <String>[]);
     } finally {
@@ -562,39 +617,48 @@ extension _RecorderControllerWifiExport on RecorderController {
     });
     wifiExportVerified = true;
     final allRejected = paths.isEmpty && targets.isNotEmpty;
-    // One fixed Chinese reason plus one action. Failing names belong in
+    // One fixed reason plus one action. Failing names belong in
     // wifiExportRejectedPaths and raw exceptions in the log; neither may be
     // spliced back into this banner/sheet/SnackBar/menu-bar copy.
-    String? exportError;
+    UserMessage? exportErrorToken;
     if (conversionFailed && incomplete) {
-      exportError = 'WAV 转码失败，部分文件未通过完整性校验，请重新导出。';
+      exportErrorToken = M.exportWavConversionPartial;
     } else if (conversionFailed) {
-      exportError = 'WAV 转码失败，请重新导出。';
+      exportErrorToken = M.exportWavConversionFailed;
     } else if (incomplete) {
-      exportError = '未通过完整性校验，请重新导出。';
+      exportErrorToken = M.exportIntegrityFailed;
     } else if (allRejected) {
-      exportError = '没有可用的导出文件，请重试';
+      exportErrorToken = M.exportNoUsableFiles;
     }
+    final l = AppL10n.current;
+    final exportError = exportErrorToken?.text(l);
     _registerExportedPaths(paths);
     // The export just wrote whole files: show their size now rather than
     // waiting out the throttle window.
     _scheduleLocalStorageRefresh(immediate: true);
     _pendingExportTargets = [];
     phase = connected ? AppPhase.ready : AppPhase.idle;
-    statusMessage = paths.isEmpty
-        ? '导出完成但没有完整文件'
-        : '已导出 ${paths.length} 个完整文件'
-              '${encryptReady ? "（已解密）" : ""}';
+    _setStatus(
+      paths.isEmpty
+          ? M.exportDoneNoFiles
+          : encryptReady
+          ? M.exportedFilesDecrypted(paths.length)
+          : M.exportedFiles(paths.length),
+    );
     // WAV conversion runs per file after the transfer; surface failures and
     // rejected partial files instead of silently registering them.
-    errorMessage = exportError;
+    _setError(exportErrorToken);
     exportProgress = exportProgress.copyWith(
       phase: allRejected ? ExportPhase.error : ExportPhase.done,
-      message: paths.isEmpty ? '导出完成但没有完整文件' : '已导出 ${paths.length} 个完整文件',
+      message: paths.isEmpty
+          ? l.statusExportDoneNoFiles
+          : l.statusExportedFiles(paths.length),
       // Override the service's raw list: UI must consume the verified one.
       savedPaths: List.unmodifiable(paths),
       error: exportError,
       clearError: exportError == null,
+      clearAutoJoinStage: true,
+      verifyingIntegrity: false,
     );
     selecting = false;
     selectedFileIds.clear();

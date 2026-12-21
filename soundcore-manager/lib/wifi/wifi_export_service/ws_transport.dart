@@ -24,7 +24,12 @@ extension _WifiExportTransport on WifiExportService {
           sessionToken,
           _progress.copyWith(
             phase: ExportPhase.connectingWs,
-            message: '正在连接 WebSocket ${ep.displayEndpoint}…（$attempt/3）',
+            message: AppL10n.current.wifiProgressConnectingWsAttempt(
+              ep.displayEndpoint,
+              attempt,
+            ),
+            clearAutoJoinStage: true,
+            verifyingIntegrity: false,
           ),
         );
         WebSocketChannel? candidate;
@@ -279,7 +284,12 @@ extension _WifiExportTransport on WifiExportService {
       // A keyed head is a promise that the stream is ciphertext. Falling back
       // to raw bytes would save ciphertext under a `.opus` name.
       _rawFallbackChunks++;
-      _failTransfer(StateError('无法解密文件 ${head.fileId} 的数据（文件密钥不可用），已放弃本次导出。'));
+      _failTransfer(
+        WifiExportStateError(
+          WifiExportErrorKind.decryptUnavailable,
+          AppL10n.current.wifiErrorDecryptUnavailable(head.fileId),
+        ),
+      );
     } else {
       _log('Decrypt ready for file $id');
     }
@@ -328,7 +338,12 @@ extension _WifiExportTransport on WifiExportService {
     if (!_headReceived) {
       // Without this file's head the mode (plaintext vs ciphertext) is
       // unknowable. Writing anyway is how ciphertext used to become .opus.
-      _failTransfer(StateError('未收到文件头，无法确认加密状态，已放弃本次导出。'));
+      _failTransfer(
+        WifiExportStateError(
+          WifiExportErrorKind.noFileHead,
+          AppL10n.current.wifiErrorNoFileHead,
+        ),
+      );
       return;
     }
     // Layout after offset 9: repeated [seq u32 LE][flags u8][160 data][pad u8?]
@@ -362,7 +377,12 @@ extension _WifiExportTransport on WifiExportService {
         );
         if (plain == null) {
           _rawFallbackChunks++;
-          _failTransfer(StateError('文件 $fileId 的切片解密失败，已放弃本次导出。'));
+          _failTransfer(
+            WifiExportStateError(
+              WifiExportErrorKind.sliceDecryptFailed,
+              AppL10n.current.wifiErrorSliceDecryptFailed(fileId),
+            ),
+          );
           return;
         }
         out = plain;
@@ -376,7 +396,12 @@ extension _WifiExportTransport on WifiExportService {
           // "Should decrypt but no decryptor": this is the raw-fallback case
           // that used to be silently written as .opus. Count it and fail.
           _rawFallbackChunks++;
-          _failTransfer(StateError('文件数据未解密（缺少可用的文件密钥），已放弃本次导出。'));
+          _failTransfer(
+            WifiExportStateError(
+              WifiExportErrorKind.dataNotDecrypted,
+              AppL10n.current.wifiErrorDataNotDecrypted,
+            ),
+          );
           return;
         }
       }
@@ -385,7 +410,12 @@ extension _WifiExportTransport on WifiExportService {
       // exact byte requirement it could otherwise slip past the total-length
       // check by displacing a missing frame.
       if (expectedFrames > 0 && seq >= expectedFrames) {
-        _failTransfer(StateError('切片 $seq 超出文件长度（$expectedFrames 帧），已放弃本次导出。'));
+        _failTransfer(
+          WifiExportStateError(
+            WifiExportErrorKind.sliceOutOfRange,
+            AppL10n.current.wifiErrorSliceOutOfRange(seq, expectedFrames),
+          ),
+        );
         return;
       }
       // Duplicate handling happens after decryption/marker validation because
@@ -396,12 +426,20 @@ extension _WifiExportTransport on WifiExportService {
       final previous = _seenSeqHashes[seq];
       if (previous != null) {
         if (previous == hash) continue;
-        _failTransfer(StateError('切片 $seq 与已接收的内容不一致，已放弃本次导出。'));
+        _failTransfer(
+          WifiExportStateError(
+            WifiExportErrorKind.sliceConflict,
+            AppL10n.current.wifiErrorSliceConflict(seq),
+          ),
+        );
         return;
       }
       if (seq != _lastSeq + 1) {
         _failTransfer(
-          StateError('切片序号不连续（期望 ${_lastSeq + 1}，收到 $seq），已放弃本次导出。'),
+          WifiExportStateError(
+            WifiExportErrorKind.sliceSequence,
+            AppL10n.current.wifiErrorSliceSequence(_lastSeq + 1, seq),
+          ),
         );
         return;
       }
@@ -522,7 +560,10 @@ extension _WifiExportTransport on WifiExportService {
           if (head.errorCode != 0 && head.errorCode != 0xFF) {
             // Feishu treats code 1 = not exists, 2 = local error, 3 = already complete
             if (head.errorCode == 1) {
-              throw StateError('设备上找不到文件 ${file.fileId}');
+              throw WifiExportStateError(
+                WifiExportErrorKind.fileNotFound,
+                AppL10n.current.wifiErrorFileNotFound(file.fileId),
+              );
             }
             if (head.errorCode == 3) {
               _log('File already complete on device side');
@@ -573,9 +614,12 @@ extension _WifiExportTransport on WifiExportService {
       _throwIfLinkLostIncomplete();
 
       if (_sliceBytes == 0) {
-        throw StateError(
-          '未收到文件 ${file.fileId} 的数据。'
-          '请确认已加入 SoftAP ${_progress.ssid ?? ""}。',
+        throw WifiExportStateError(
+          WifiExportErrorKind.noFileData,
+          AppL10n.current.wifiErrorNoFileData(
+            file.fileId,
+            _progress.ssid ?? "",
+          ),
         );
       }
 
@@ -588,18 +632,24 @@ extension _WifiExportTransport on WifiExportService {
       // alone proves contiguous coverage even after old hashes are evicted.
       final requiredBytes = _expectedSize;
       if (requiredBytes <= 0) {
-        throw StateError(
-          '无法确认文件 ${file.fileId} 的长度（清单与文件头都未给出大小），'
-          '已放弃本次导出。',
+        throw WifiExportStateError(
+          WifiExportErrorKind.unknownLength,
+          AppL10n.current.wifiErrorUnknownLength(file.fileId),
         );
       }
       final expectedFrames =
           requiredBytes ~/ OfflineFileEntry.payloadBytesPerFrame;
       final contiguous = expectedFrames > 0 && _lastSeq == expectedFrames - 1;
       if (_sliceBytes != requiredBytes || !contiguous) {
-        throw StateError(
-          '未接收完整文件 ${file.fileId}（$_sliceBytes/$requiredBytes 字节，'
-          '${_lastSeq + 1}/$expectedFrames 帧），已放弃本次导出。',
+        throw WifiExportStateError(
+          WifiExportErrorKind.incompleteFile,
+          AppL10n.current.wifiErrorIncompleteFile(
+            file.fileId,
+            _sliceBytes,
+            requiredBytes,
+            _lastSeq + 1,
+            expectedFrames,
+          ),
         );
       }
 
@@ -634,9 +684,13 @@ extension _WifiExportTransport on WifiExportService {
       _throwIfSessionEnded(runEpoch, sessionToken);
       final length = await partFile.length();
       if (length != requiredBytes) {
-        throw StateError(
-          '未接收完整文件 ${file.fileId}（$length/$requiredBytes 字节），'
-          '已放弃本次导出。',
+        throw WifiExportStateError(
+          WifiExportErrorKind.incompleteFileBytes,
+          AppL10n.current.wifiErrorIncompleteFileBytes(
+            file.fileId,
+            length,
+            requiredBytes,
+          ),
         );
       }
       // Record the commit before publishing so an interrupted run never
@@ -706,9 +760,9 @@ extension _WifiExportTransport on WifiExportService {
   void _throwIfMismatchedHead(int requestedId) {
     final headId = _mismatchedHeadId;
     if (headId == null) return;
-    throw StateError(
-      '设备返回了其他文件 ($headId) 的数据，而不是 $requestedId。'
-      '请在录音结束后重试。',
+    throw WifiExportStateError(
+      WifiExportErrorKind.unexpectedFile,
+      AppL10n.current.bleErrorUnexpectedFile(headId, requestedId),
     );
   }
 }

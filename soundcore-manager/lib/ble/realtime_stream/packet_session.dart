@@ -275,8 +275,10 @@ extension _RealtimeStreamPackets on RealtimeBleStream {
         fileId: _fileId,
         path: _path,
         bytesReceived: _received,
-        message:
-            '${RealtimeStreamState.receivingMessagePrefix}${(_received / 1024).toStringAsFixed(1)} KB',
+        message: AppL10n.current.realtimeReceiving(
+          (_received / 1024).toStringAsFixed(1),
+        ),
+        messageKey: RealtimeStreamState.progressMessageKey,
         sequenceGaps: _sequenceGaps,
         resumedSession: _resumedSession,
         integritySuspect: _integritySuspect,

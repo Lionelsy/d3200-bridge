@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/app_l10n.dart';
 import '../state/asr_secret_save_journal.dart';
 import '../state/asr_settings_store.dart';
 import 'app_paths.dart';
@@ -70,6 +71,29 @@ class AsrLocalClient {
     );
   }
 }
+
+/// Semantic kind of the extra preparation caveat appended to ASR health copy.
+///
+/// Stored instead of the rendered text so a later locale switch renders the
+/// caveat in the same language as the base line it is joined to.
+enum _TransportNoteKind {
+  batch,
+  streamProbeSkipped,
+  streamDowngradedHttp,
+  streamDowngradedTimeout,
+  streamDowngradedCannotConnect,
+  streamDowngradedHandshakeFailed,
+  streamDowngradedInvalidKey,
+  streamDowngradedRaw,
+}
+
+typedef _TransportNote = ({_TransportNoteKind kind, int statusCode, String detail});
+
+const _TransportNote _batchTransportNote = (
+  kind: _TransportNoteKind.batch,
+  statusCode: 0,
+  detail: '',
+);
 
 /// A pure client for a user-configured ASR service (OpenAI-compatible or
 /// native `/inference`).
@@ -297,18 +321,11 @@ class AsrService {
   /// configuration are never used for the new one.
   int _credentialsEpoch = 0;
 
-  static const String _keyStateUnconfirmed = 'API Key 状态待确认，请重新保存设置';
-  static const String _pendingSaveRequiresKey =
-      '上次 ASR 保存未完成，请重新填写 API Key 或清除后重试';
-  static const String _keySaveUnconfirmed = 'API Key 保存状态待确认，请重试';
-  static const String _journalClearFailed = '配置已保存，但保存状态未清理，请重试';
-  static const String _pendingClearTargetUnknown = '无法确认要清除的密钥后端，请重新填写 API Key';
-
   _Transport _transport = _Transport.none;
   bool _transportPrepared = false;
   Future<_Preparation>? _preparing;
   bool _autoDowngradeToBatch = false;
-  String? _transportNote;
+  _TransportNote? _transportNote;
 
   bool _started = false;
   bool _shuttingDown = false;
@@ -405,10 +422,11 @@ class AsrService {
   Future<AsrLocalOpen> openLocalTranscription() async {
     final endpoint = _endpoint;
     if (endpoint == null) {
+      final l = AppL10n.current;
       return AsrLocalOpen.unavailable(
         _settings.baseUrl.trim().isEmpty
-            ? '未配置 ASR 服务地址'
-            : 'ASR 服务地址无效（仅支持 http/https/ws/wss）',
+            ? l.asrHealthNotConfigured
+            : l.asrHealthInvalidUrl,
       );
     }
     final keyError = await _ensureKey();
@@ -446,10 +464,11 @@ class AsrService {
     String? apiKey,
     AsrApiProtocol protocol = AsrApiProtocol.openAi,
   }) async {
+    final l = AppL10n.current;
     if (_testing) {
-      return const AsrTranscriptionTestResult(
+      return AsrTranscriptionTestResult(
         kind: AsrTranscriptionTestKind.busy,
-        message: '已有一次实测在进行中，请等待它结束',
+        message: l.asrTestBusy,
       );
     }
     _testing = true;
@@ -457,24 +476,24 @@ class AsrService {
       final epoch = _credentialsEpoch;
       final endpoint = AsrEndpoint.tryParse(baseUrl);
       if (endpoint == null) {
-        return const AsrTranscriptionTestResult(
+        return AsrTranscriptionTestResult(
           kind: AsrTranscriptionTestKind.invalidUrl,
-          message: '服务地址无效：仅支持 http/https/ws/wss，且不能包含账号、查询参数或片段',
+          message: l.asrErrorInvalidUrl,
         );
       }
       if (_secretSavePending) {
-        return const AsrTranscriptionTestResult(
+        return AsrTranscriptionTestResult(
           kind: AsrTranscriptionTestKind.keyUnavailable,
-          message: _keyStateUnconfirmed,
+          message: l.asrSecretKeyStateUnconfirmed,
         );
       }
       final formKey = apiKey?.trim() ?? '';
       String? bearer;
       if (formKey.isNotEmpty) {
         if (!isAsrKeyHeaderSafe(formKey)) {
-          return const AsrTranscriptionTestResult(
+          return AsrTranscriptionTestResult(
             kind: AsrTranscriptionTestKind.keyUnavailable,
-            message: asrInvalidKeyMessage,
+            message: l.asrSecretInvalidKeyFormat,
           );
         }
         bearer = formKey;
@@ -492,11 +511,9 @@ class AsrService {
         if (hasSavedKey &&
             normalizedAsrBaseUrl(baseUrl) !=
                 normalizedAsrBaseUrl(_settings.baseUrl)) {
-          return const AsrTranscriptionTestResult(
+          return AsrTranscriptionTestResult(
             kind: AsrTranscriptionTestKind.keyRequired,
-            message:
-                '这是尚未保存的新地址：请填写该服务的 API Key'
-                '（已保存的 Key 不会发往其他地址）',
+            message: l.asrTestNewAddressNeedsKey,
           );
         }
         final keyError = await _ensureKey();
@@ -507,9 +524,9 @@ class AsrService {
           );
         }
         if (_credentialsBlocked(epoch) != null) {
-          return const AsrTranscriptionTestResult(
+          return AsrTranscriptionTestResult(
             kind: AsrTranscriptionTestKind.stale,
-            message: _keyStateUnconfirmed,
+            message: l.asrSecretKeyStateUnconfirmed,
           );
         }
         bearer = _apiKey;
@@ -539,9 +556,9 @@ class AsrService {
                 timeout: Duration(milliseconds: timeout),
               );
         if (_credentialsBlocked(epoch) != null) {
-          result = const AsrTranscriptionTestResult(
+          result = AsrTranscriptionTestResult(
             kind: AsrTranscriptionTestKind.stale,
-            message: _keyStateUnconfirmed,
+            message: l.asrSecretKeyStateUnconfirmed,
           );
         } else {
           result = _mapTranscriptionTestText(text);
@@ -552,9 +569,9 @@ class AsrService {
         // The upload primitives only throw AsrTransportException; keep any
         // unexpected failure classified and body-free instead of surfacing it
         // raw.
-        result = const AsrTranscriptionTestResult(
+        result = AsrTranscriptionTestResult(
           kind: AsrTranscriptionTestKind.network,
-          message: 'ASR 服务请求失败，请检查服务地址与网络',
+          message: l.asrTestRequestFailed,
         );
       }
       _log('[ASR] transcribe test: ${result.kind.name}');
@@ -569,17 +586,18 @@ class AsrService {
   /// [AsrHttpClient.transcribeWav] returns the whole body when JSON has no
   /// `text` field, so an error object would otherwise look like a transcript.
   static AsrTranscriptionTestResult _mapTranscriptionTestText(String raw) {
+    final l = AppL10n.current;
     final trimmed = raw.trim();
     if (trimmed.isEmpty) {
-      return const AsrTranscriptionTestResult(
+      return AsrTranscriptionTestResult(
         kind: AsrTranscriptionTestKind.emptyText,
-        message: '服务返回 200，但没有可识别的文本',
+        message: l.asrTestEmptyText,
       );
     }
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-      return const AsrTranscriptionTestResult(
+      return AsrTranscriptionTestResult(
         kind: AsrTranscriptionTestKind.notText,
-        message: '服务返回 200，但内容不是转写文本（可能是错误信息）；请检查服务地址与模型',
+        message: l.asrTestNotText,
       );
     }
     final clean = trimmed
@@ -588,7 +606,7 @@ class AsrService {
     final text = clean.length > 500 ? '${clean.substring(0, 500)}…' : clean;
     return AsrTranscriptionTestResult(
       kind: AsrTranscriptionTestKind.success,
-      message: '服务接受上传并返回了文本；这只证明批量上传可转写，流式模式仍需真实录音验证',
+      message: l.asrTestSuccess,
       text: text,
     );
   }
@@ -600,14 +618,13 @@ class AsrService {
     AsrTransportException error, {
     required int timeoutMs,
   }) {
+    final l = AppL10n.current;
     switch (error.kind) {
       case AsrTransportFailure.auth:
         return AsrTranscriptionTestResult(
           kind: AsrTranscriptionTestKind.authFailed,
           statusCode: error.statusCode,
-          message:
-              '鉴权失败（HTTP ${error.statusCode ?? '401/403'}）：'
-              '请检查 API Key 是否属于该服务',
+          message: l.asrTestAuthFailed('${error.statusCode ?? '401/403'}'),
         );
       case AsrTransportFailure.http:
         final code = error.statusCode;
@@ -615,22 +632,22 @@ class AsrService {
           kind: AsrTranscriptionTestKind.httpFailure,
           statusCode: code,
           message: switch (code) {
-            400 => 'HTTP 400：模型名或参数不被接受，请检查模型、语言与音频格式',
-            404 => 'HTTP 404：端点不存在；服务地址不要带 /v1，填写服务根地址即可',
-            413 => 'HTTP 413：测试音频体积被服务拒绝',
-            415 => 'HTTP 415：服务不接受 WAV 上传格式',
-            422 => 'HTTP 422：请求参数不被接受，请检查模型与语言',
-            429 => 'HTTP 429：请求被限流，请稍后再试',
+            400 => l.asrTestHttp400,
+            404 => l.asrTestHttp404,
+            413 => l.asrTestHttp413,
+            415 => l.asrTestHttp415,
+            422 => l.asrTestHttp422,
+            429 => l.asrTestHttp429,
             _ =>
               code != null && code >= 500
-                  ? 'HTTP $code：服务端内部错误，请查看服务日志'
-                  : 'HTTP ${code ?? '?'}：服务拒绝了这次上传',
+                  ? l.asrTestHttpServerError(code)
+                  : l.asrTestHttpRejected('${code ?? '?'}'),
           },
         );
       case AsrTransportFailure.timeout:
         return AsrTranscriptionTestResult(
           kind: AsrTranscriptionTestKind.timeout,
-          message: '请求超时（$timeoutMs ms）：服务无响应，或模型首次加载较慢',
+          message: l.asrTestTimeout(timeoutMs),
         );
       case AsrTransportFailure.network:
         return AsrTranscriptionTestResult(
@@ -696,6 +713,7 @@ class AsrService {
     bool clearKey = false,
     bool? enabledOverride,
   }) async {
+    final l = AppL10n.current;
     // Invalidate prepares that read credentials before this save. Bumped again
     // around the key backend operation below.
     _credentialsEpoch++;
@@ -707,7 +725,7 @@ class AsrService {
     if (next.baseUrl.isNotEmpty && normalizedAsrBaseUrl(next.baseUrl) == null) {
       return AsrSettingsApplyResult(
         ok: false,
-        message: '服务地址无效：仅支持 http/https/ws/wss，且不能包含账号、查询参数或片段',
+        message: l.asrErrorInvalidUrl,
         settings: _settings,
         backend: _secretStore?.backend,
       );
@@ -725,7 +743,7 @@ class AsrService {
       _log('[ASR] settings save rejected: invalid API Key format');
       return AsrSettingsApplyResult(
         ok: false,
-        message: '$asrInvalidKeyMessage；配置未保存',
+        message: l.asrErrorInvalidKeyNotSaved(l.asrSecretInvalidKeyFormat),
         settings: _settings,
         backend: _secretStore?.backend,
       );
@@ -745,7 +763,7 @@ class AsrService {
     if (hadPending && !keyOp) {
       return AsrSettingsApplyResult(
         ok: false,
-        message: _pendingSaveRequiresKey,
+        message: l.asrSecretPendingSaveRequiresKey,
         settings: _settings,
         backend: _secretStore?.backend,
       );
@@ -761,7 +779,7 @@ class AsrService {
         // An unknown ref is a corrupt/legacy setting: never guess a backend.
         return AsrSettingsApplyResult(
           ok: false,
-          message: '不支持的 API Key 存储（$ref）；请重新填写 API Key',
+          message: l.asrSecretUnsupportedBackend(ref),
           settings: _settings,
           backend: _secretStore?.backend,
         );
@@ -780,7 +798,7 @@ class AsrService {
       if (hadPending && (ref == null || ref.isEmpty)) {
         return AsrSettingsApplyResult(
           ok: false,
-          message: _pendingClearTargetUnknown,
+          message: l.asrSecretClearTargetUnknown,
           settings: _settings,
           backend: _secretStore?.backend,
         );
@@ -788,7 +806,7 @@ class AsrService {
       if (ref != null && ref.isNotEmpty && backendForSecretRef(ref) == null) {
         return AsrSettingsApplyResult(
           ok: false,
-          message: '不支持的 API Key 存储（$ref）；无法清除，请重新填写 API Key',
+          message: l.asrSecretUnsupportedBackendClear(ref),
           settings: _settings,
           backend: _secretStore?.backend,
         );
@@ -811,7 +829,7 @@ class AsrService {
         _log('[ASR] secret-save journal mark failed; settings/key unchanged');
         return AsrSettingsApplyResult(
           ok: false,
-          message: '无法记录 API Key 保存状态，配置未保存；请重试',
+          message: l.asrSecretJournalMarkFailed,
           settings: _settings,
           backend: _secretStore?.backend,
         );
@@ -842,11 +860,14 @@ class AsrService {
       );
       final String message;
       if (hadPending) {
-        message = '配置保存失败：$safeError；$_pendingSaveRequiresKey';
+        message = l.asrErrorSaveFailedPending(
+          safeError,
+          l.asrSecretPendingSaveRequiresKey,
+        );
       } else if (journalCleared) {
-        message = '配置保存失败：$safeError，请重试';
+        message = l.asrErrorSaveFailed(safeError);
       } else {
-        message = '配置保存失败：$safeError；保存状态未能清理，请重试';
+        message = l.asrErrorSaveFailedJournal(safeError);
       }
       return AsrSettingsApplyResult(
         ok: false,
@@ -875,7 +896,7 @@ class AsrService {
         );
         return AsrSettingsApplyResult(
           ok: false,
-          message: _keySaveUnconfirmed,
+          message: l.asrSecretKeySaveUnconfirmed,
           settings: _settings,
           backend: store.backend,
         );
@@ -894,7 +915,7 @@ class AsrService {
         );
         return AsrSettingsApplyResult(
           ok: false,
-          message: _keySaveUnconfirmed,
+          message: l.asrSecretKeySaveUnconfirmed,
           settings: _settings,
           backend: store.backend,
         );
@@ -945,7 +966,7 @@ class AsrService {
         _applyConfiguredHealth();
         return AsrSettingsApplyResult(
           ok: false,
-          message: _journalClearFailed,
+          message: l.asrErrorJournalClearFailed,
           settings: next,
           backend: _secretStore?.backend,
         );
@@ -966,17 +987,18 @@ class AsrService {
       // The success notice describes this save's key operation, not a cached
       // backend from an earlier probe.
       message = switch (keyStore!.backend) {
-        AsrSecretBackend.file =>
-          '已保存。Keychain 不可用，API Key 已保存到 App 容器内的 0600 文件'
-              '（仅当前用户可读），重启后无需重新填写。',
-        AsrSecretBackend.memory =>
-          '已保存。Keychain 与容器文件均不可用，API Key 仅保存在本次运行内存，重启后需重新填写。',
-        AsrSecretBackend.keychain => '已保存，API Key 已存入 Keychain。',
+        AsrSecretBackend.file => l.asrServiceSavedKeyFile,
+        AsrSecretBackend.memory => l.asrServiceSavedKeyMemory,
+        AsrSecretBackend.keychain => l.asrServiceSavedKeyKeychain,
       };
     } else if (keyCleared) {
-      message = '已保存，已清除 API Key（${keyStore?.backend.label ?? "密钥后端"}）。';
+      message = l.asrServiceSavedKeyCleared(
+        keyStore?.backend.label ?? l.asrSecretBackendFallback,
+      );
     } else {
-      message = next.hasBaseUrl ? '已保存。' : '已保存；填写服务地址后即可开启在线转写。';
+      message = next.hasBaseUrl
+          ? l.asrServiceSaved
+          : l.asrServiceSavedNeedsUrl;
     }
     return AsrSettingsApplyResult(
       ok: true,
@@ -1002,15 +1024,16 @@ class AsrService {
       _autoDowngradeToBatch = false;
       final endpoint = _endpoint;
       if (endpoint == null) {
+        final l = AppL10n.current;
         final reason = _settings.baseUrl.trim().isEmpty
-            ? '未配置 ASR 服务地址'
-            : 'ASR 服务地址无效（仅支持 http/https/ws/wss）';
+            ? l.asrHealthNotConfigured
+            : l.asrHealthInvalidUrl;
         _setHealth(AsrServiceHealth.unavailable);
         _setDetail(reason);
         return AsrAvailability.unavailable(reason);
       }
       _setHealth(AsrServiceHealth.starting);
-      _setDetail('正在检查 ASR 服务…');
+      _setDetail(AppL10n.current.asrHealthChecking);
       final prepared = await _prepareTransport(force: true);
       if (!prepared.ok) {
         final failed = !prepared.configError;
@@ -1022,11 +1045,15 @@ class AsrService {
         return AsrAvailability.unavailable(prepared.reason);
       }
       _setHealth(_started ? AsrServiceHealth.ready : AsrServiceHealth.stopped);
-      _setDetail(_withTransportNote('ASR 服务可用（${_transportLabel()}）'));
+      _setDetail(
+        _withTransportNote(
+          AppL10n.current.asrHealthAvailable(_transportLabel()),
+        ),
+      );
       return const AsrAvailability.ok();
     } catch (error) {
       final safe = redactAsrSecretText('$error', secret: _apiKey);
-      final reason = 'ASR 服务检查失败：$safe';
+      final reason = AppL10n.current.asrHealthCheckFailed(safe);
       _log('[ASR] probe failed: $safe');
       _setHealth(AsrServiceHealth.failed);
       _setDetail(reason);
@@ -1042,7 +1069,7 @@ class AsrService {
     if (_shuttingDown || _started) return;
     _started = true;
     _setHealth(AsrServiceHealth.starting);
-    _setDetail('正在连接 ASR 服务…');
+    _setDetail(AppL10n.current.asrHealthConnecting);
     unawaited(_startInternal());
   }
 
@@ -1106,7 +1133,7 @@ class AsrService {
         _transport = _Transport.batch;
         _transportPrepared = true;
         _setHealth(AsrServiceHealth.ready);
-        _setDetail('流式会话已中断，后续录音改用批量模式');
+        _setDetail(AppL10n.current.asrHealthStreamInterruptedBatch);
       } else {
         return;
       }
@@ -1145,7 +1172,10 @@ class AsrService {
     // in-memory) must never be served from a previously prepared transport.
     if (_secretSavePending) {
       return Future<_Preparation>.value(
-        const _Preparation.fail(_keyStateUnconfirmed, configError: true),
+        _Preparation.fail(
+          AppL10n.current.asrSecretKeyStateUnconfirmed,
+          configError: true,
+        ),
       );
     }
     if (!force && _transportPrepared && _transport != _Transport.none) {
@@ -1169,10 +1199,16 @@ class AsrService {
   /// credentials epoch after this prepare began, invalidates the prepare.
   _Preparation? _credentialsBlocked(int epoch) {
     if (_secretSavePending) {
-      return const _Preparation.fail(_keyStateUnconfirmed, configError: true);
+      return _Preparation.fail(
+        AppL10n.current.asrSecretKeyStateUnconfirmed,
+        configError: true,
+      );
     }
     if (epoch != _credentialsEpoch) {
-      return const _Preparation.fail(_keyStateUnconfirmed, configError: true);
+      return _Preparation.fail(
+        AppL10n.current.asrSecretKeyStateUnconfirmed,
+        configError: true,
+      );
     }
     return null;
   }
@@ -1186,20 +1222,29 @@ class AsrService {
     try {
       journalRecord = await _saveJournal.read();
     } catch (_) {
-      return const _Preparation.fail(_keyStateUnconfirmed, configError: true);
+      return _Preparation.fail(
+        AppL10n.current.asrSecretKeyStateUnconfirmed,
+        configError: true,
+      );
     }
     if (journalRecord != null) {
       _saveJournalRecord = journalRecord;
       _secretSavePending = true;
       _apiKey = null;
       _apiKeyLoaded = false;
-      return const _Preparation.fail(_keyStateUnconfirmed, configError: true);
+      return _Preparation.fail(
+        AppL10n.current.asrSecretKeyStateUnconfirmed,
+        configError: true,
+      );
     }
     var blocked = _credentialsBlocked(epoch);
     if (blocked != null) return blocked;
     final endpoint = _endpoint;
     if (endpoint == null) {
-      return const _Preparation.fail('未配置 ASR 服务地址', configError: true);
+      return _Preparation.fail(
+        AppL10n.current.asrHealthNotConfigured,
+        configError: true,
+      );
     }
     final keyError = await _ensureKey();
     if (keyError != null) {
@@ -1212,10 +1257,11 @@ class AsrService {
         bearer.isNotEmpty &&
         !isAsrKeyHeaderSafe(bearer)) {
       _apiKey = null;
-      _apiKeyError = asrInvalidStoredKeyMessage;
+      final l = AppL10n.current;
+      _apiKeyError = l.asrSecretInvalidStoredKey;
       _log('[ASR] stored API Key rejected: invalid header characters');
-      return const _Preparation.fail(
-        asrInvalidStoredKeyMessage,
+      return _Preparation.fail(
+        l.asrSecretInvalidStoredKey,
         configError: true,
       );
     }
@@ -1248,17 +1294,20 @@ class AsrService {
       } else if (nativeHealth != null &&
           _isAuthStatus(nativeHealth.statusCode)) {
         return _Preparation.fail(
-          'ASR 服务鉴权失败（HTTP ${nativeHealth.statusCode}）',
+          AppL10n.current.asrHealthAuthFailedHttp(nativeHealth.statusCode),
           configError: true,
         );
       } else {
+        final l = AppL10n.current;
         final reason = nativeHealthFailure != null
             ? '/health: $nativeHealthFailure'
-            : '/health: HTTP ${nativeHealth?.statusCode ?? "无响应"}';
-        return _Preparation.fail('ASR 服务不可用（$reason）');
+            : '/health: HTTP ${nativeHealth?.statusCode ?? l.asrHealthNoResponse}';
+        return _Preparation.fail(
+          l.asrHealthUnavailableWithReason(reason),
+        );
       }
       if (selected == _Transport.batch) {
-        _transportNote ??= '批量模式仅验证连通/鉴权，未验证上传转写';
+        _transportNote ??= _batchTransportNote;
       }
       blocked = _credentialsBlocked(epoch);
       if (blocked != null) return blocked;
@@ -1298,7 +1347,7 @@ class AsrService {
         );
         if (_isAuthStatus(authModels.statusCode)) {
           return _Preparation.fail(
-            'ASR 服务鉴权失败（HTTP ${authModels.statusCode}）',
+            AppL10n.current.asrHealthAuthFailedHttp(authModels.statusCode),
             configError: true,
           );
         }
@@ -1308,7 +1357,7 @@ class AsrService {
       selected = _selectTransport(healthy: true);
     } else if (health != null && _isAuthStatus(health.statusCode)) {
       return _Preparation.fail(
-        'ASR 服务鉴权失败（HTTP ${health.statusCode}）',
+        AppL10n.current.asrHealthAuthFailedHttp(health.statusCode),
         configError: true,
       );
     } else {
@@ -1329,10 +1378,11 @@ class AsrService {
         selected = _selectTransport(healthy: false);
       } else if (models != null && _isAuthStatus(models.statusCode)) {
         return _Preparation.fail(
-          'ASR 服务鉴权失败（HTTP ${models.statusCode}）',
+          AppL10n.current.asrHealthAuthFailedHttp(models.statusCode),
           configError: true,
         );
       } else {
+        final l = AppL10n.current;
         final reasons = <String>[];
         if (healthFailure != null) {
           reasons.add('/health: $healthFailure');
@@ -1344,8 +1394,15 @@ class AsrService {
         } else if (models != null) {
           reasons.add('/v1/models: HTTP ${models.statusCode}');
         }
+        final reason = reasons.fold<String>(
+          '',
+          (joined, part) =>
+              joined.isEmpty ? part : l.asrHealthReasonsJoin(joined, part),
+        );
         return _Preparation.fail(
-          'ASR 服务不可用（${reasons.isEmpty ? "无响应" : reasons.join("；")}）',
+          l.asrHealthUnavailableWithReason(
+            reason.isEmpty ? l.asrHealthNoResponse : reason,
+          ),
         );
       }
     }
@@ -1357,7 +1414,11 @@ class AsrService {
       if (_sessions.isNotEmpty) {
         // Never race a live take with a second connection; say so instead of
         // silently claiming the stream works.
-        _transportNote = '录音进行中，跳过 WebSocket 探测；流式传输未验证';
+        _transportNote = (
+          kind: _TransportNoteKind.streamProbeSkipped,
+          statusCode: 0,
+          detail: '',
+        );
       } else {
         blocked = _credentialsBlocked(epoch);
         if (blocked != null) return blocked;
@@ -1375,17 +1436,20 @@ class AsrService {
             // A definite WebSocket auth failure must not silently downgrade:
             // the same key would fail the batch path too.
             return _Preparation.fail(
-              'ASR WebSocket 鉴权失败（HTTP ${error.statusCode ?? "401/403"}）；'
-              '请检查 API Key 或改用批量模式',
+              AppL10n.current.asrHealthWsAuthFailed(
+                '${error.statusCode ?? '401/403'}',
+              ),
             );
           }
           final fallback = _streamProbeFallback(
+            error,
             redactAsrSecretText(error.message, secret: bearer),
           );
           if (fallback != null) return fallback;
           selected = _Transport.batch;
         } catch (error) {
           final fallback = _streamProbeFallback(
+            null,
             redactAsrSecretText('$error', secret: bearer),
           );
           if (fallback != null) return fallback;
@@ -1394,7 +1458,7 @@ class AsrService {
       }
     }
     if (selected == _Transport.batch) {
-      _transportNote ??= '批量模式仅验证连通/鉴权，未验证上传转写';
+      _transportNote ??= _batchTransportNote;
     }
     // The save may have landed while the last request was in flight; never
     // publish a storable transport decision for stale credentials.
@@ -1412,7 +1476,7 @@ class AsrService {
     if (_secretSavePending) {
       // Never read whatever is in the backend while a save is unresolved: the
       // settings file may already name a different endpoint/ref.
-      return _keyStateUnconfirmed;
+      return AppL10n.current.asrSecretKeyStateUnconfirmed;
     }
     if (_apiKeyLoaded) {
       final cached = _apiKey;
@@ -1420,7 +1484,7 @@ class AsrService {
           cached.isNotEmpty &&
           !isAsrKeyHeaderSafe(cached)) {
         _apiKey = null;
-        _apiKeyError = asrInvalidStoredKeyMessage;
+        _apiKeyError = AppL10n.current.asrSecretInvalidStoredKey;
         _log('[ASR] stored API Key rejected: invalid header characters');
       }
       return _apiKeyError;
@@ -1436,7 +1500,7 @@ class AsrService {
       // Legacy/unknown storage: never fall back to reading plaintext settings.
       _apiKey = null;
       _apiKeyLoaded = true;
-      _apiKeyError = '不支持的 API Key 存储（$ref）；请在设置中重新填写';
+      _apiKeyError = AppL10n.current.asrSecretUnsupportedBackendSettings(ref);
       return _apiKeyError;
     }
     final store = await _storeForRef(ref);
@@ -1448,16 +1512,16 @@ class AsrService {
       // Without the cache, the next prepare would skip the read and continue
       // with a null key (fail-open).
       final probe = await store.probe();
+      final l = AppL10n.current;
       if (store.backend == AsrSecretBackend.memory) {
-        _apiKeyError =
-            'API Key 不可用（${store.backend.label}）：Key 只存在于进程内存，'
-            '重启后已丢失；请在设置中重新填写';
+        _apiKeyError = l.asrSecretUnavailableMemory(store.backend.label);
       } else if (!probe.available) {
-        _apiKeyError =
-            'API Key 不可用（${store.backend.label}：${_probeReason(probe)}）；'
-            '请在设置中重新填写';
+        _apiKeyError = l.asrSecretUnavailableWithReason(
+          store.backend.label,
+          _probeReason(probe),
+        );
       } else {
-        _apiKeyError = 'API Key 不可用（${store.backend.label}）；请在设置中重新填写';
+        _apiKeyError = l.asrSecretUnavailable(store.backend.label);
       }
       return _apiKeyError;
     }
@@ -1465,7 +1529,7 @@ class AsrService {
     if (!isAsrKeyHeaderSafe(trimmed)) {
       _apiKey = null;
       _apiKeyLoaded = true;
-      _apiKeyError = asrInvalidStoredKeyMessage;
+      _apiKeyError = AppL10n.current.asrSecretInvalidStoredKey;
       _log('[ASR] stored API Key rejected: invalid header characters');
       return _apiKeyError;
     }
@@ -1476,10 +1540,15 @@ class AsrService {
   }
 
   static String _probeReason(AsrSecretProbe probe) {
+    final l = AppL10n.current;
     final reason = (probe.reason ?? '').trim();
     final status = probe.status;
-    if (status == null) return reason.isEmpty ? '不可用' : reason;
+    if (status == null) {
+      return reason.isEmpty ? l.asrSecretProbeUnavailable : reason;
+    }
     if (reason.contains('$status')) return reason;
-    return reason.isEmpty ? 'OSStatus $status' : '$reason（OSStatus $status）';
+    return reason.isEmpty
+        ? 'OSStatus $status'
+        : l.asrSecretProbeReasonWithStatus(reason, status);
   }
 }

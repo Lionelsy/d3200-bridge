@@ -85,7 +85,7 @@ class _NotificationsSectionState extends State<_NotificationsSection> {
         _settings = previous;
         _saving = false;
       });
-      _showSettingsToast(context, '保存失败：无法写入设置');
+      _showSettingsToast(context, context.l10n.settingsSaveWriteFailed);
       return;
     }
     if (!mounted) return;
@@ -96,14 +96,15 @@ class _NotificationsSectionState extends State<_NotificationsSection> {
   Widget build(BuildContext context) {
     final settings = _settings;
     if (settings == null) return const SizedBox.shrink();
+    final l = context.l10n;
     final master = settings.systemNotificationsEnabled;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _SettingsSwitch(
           key: const ValueKey('settings-notify-master'),
-          title: '启用提醒',
-          subtitle: '总开关：关闭后不再显示应用内提醒与提示音；各类提醒保留各自设置。',
+          title: l.notifyMasterTitle,
+          subtitle: l.notifyMasterSubtitle,
           value: master,
           onChanged: _saving
               ? null
@@ -112,8 +113,8 @@ class _NotificationsSectionState extends State<_NotificationsSection> {
         const SizedBox(height: AppSpacing.sm),
         _SettingsSwitch(
           key: const ValueKey('settings-notify-recording-disconnected'),
-          title: '录音意外中断',
-          subtitle: '设备连接中断、录音意外结束时提示。',
+          title: l.notifyRecordingInterruptedTitle,
+          subtitle: l.notifyRecordingInterruptedSubtitle,
           value: settings.notifyRecordingDisconnected,
           onChanged: (_saving || !master)
               ? null
@@ -125,8 +126,8 @@ class _NotificationsSectionState extends State<_NotificationsSection> {
         const SizedBox(height: AppSpacing.sm),
         _SettingsSwitch(
           key: const ValueKey('settings-notify-low-battery'),
-          title: '设备电量低',
-          subtitle: '设备电量不足、可能中断录音时提示。',
+          title: l.notifyLowBatteryTitle,
+          subtitle: l.notifyLowBatterySubtitle,
           value: settings.notifyLowBattery,
           onChanged: (_saving || !master)
               ? null
@@ -135,8 +136,8 @@ class _NotificationsSectionState extends State<_NotificationsSection> {
         const SizedBox(height: AppSpacing.sm),
         _SettingsSwitch(
           key: const ValueKey('settings-notify-bridge-unhealthy'),
-          title: '桥接未就绪',
-          subtitle: '虚拟麦克风暂时无法送出声音时提示。',
+          title: l.notifyBridgeUnhealthyTitle,
+          subtitle: l.notifyBridgeUnhealthySubtitle,
           value: settings.notifyBridgeUnhealthy,
           onChanged: (_saving || !master)
               ? null
@@ -145,8 +146,8 @@ class _NotificationsSectionState extends State<_NotificationsSection> {
         const SizedBox(height: AppSpacing.sm),
         _SettingsSwitch(
           key: const ValueKey('settings-notify-transcription-done'),
-          title: '后台转写完成',
-          subtitle: '后台转写完成且超过 30 秒时提醒，避免打断当前操作。',
+          title: l.notifyTranscriptionDoneTitle,
+          subtitle: l.notifyTranscriptionDoneSubtitle,
           value: settings.notifyTranscriptionDone,
           onChanged: (_saving || !master)
               ? null
@@ -155,8 +156,8 @@ class _NotificationsSectionState extends State<_NotificationsSection> {
         const SizedBox(height: AppSpacing.sm),
         _SettingsSwitch(
           key: const ValueKey('settings-notify-input-guard-paused'),
-          title: '自动切回暂停',
-          subtitle: '「防止蓝牙耳机抢走麦克风」连续触发后暂停时提示。',
+          title: l.notifyInputGuardPausedTitle,
+          subtitle: l.notifyInputGuardPausedSubtitle,
           value: settings.notifyInputGuardPaused,
           onChanged: (_saving || !master)
               ? null
@@ -165,8 +166,8 @@ class _NotificationsSectionState extends State<_NotificationsSection> {
         const SizedBox(height: AppSpacing.sm),
         _SettingsSwitch(
           key: const ValueKey('settings-alert-sound'),
-          title: '提示音',
-          subtitle: '应用内提醒出现时播放系统提示音。',
+          title: l.notifyAlertSoundTitle,
+          subtitle: l.notifyAlertSoundSubtitle,
           value: settings.alertSoundEnabled,
           onChanged: (_saving || !master)
               ? null
@@ -232,15 +233,16 @@ class _StartupSectionState extends State<_StartupSection> {
     final controller = context.read<RecorderController>();
     final opened = await controller.openLoginItemsSettings();
     if (!mounted || opened) return;
-    _toast('无法打开登录项设置，请手动打开「系统设置 → 通用 → 登录项」。');
+    _toast(context.l10n.startupOpenLoginItemsFailed);
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.watch<RecorderController>();
+    final l = context.l10n;
     final state = c.loginItemState;
     final status = state?.status;
-    final detail = state?.detail;
+    final detail = state?.localizedDetail(l);
     final busy = c.loginItemBusy;
     final showApproval = status == LoginItemStatus.requiresApproval;
     final showError = status == LoginItemStatus.error;
@@ -251,15 +253,17 @@ class _StartupSectionState extends State<_StartupSection> {
       LoginItemStatus.unsupported => AppColors.textMuted,
       _ => AppColors.textSecondary,
     };
-    final statusText = busy ? '正在处理登录项状态…' : state?.label ?? '正在读取登录项状态…';
+    final statusText = busy
+        ? l.startupLoginItemBusy
+        : state?.label ?? l.startupLoginItemLoading;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _SettingsSwitch(
           key: const ValueKey('settings-launch-at-login'),
-          title: '登录时自动启动',
-          subtitle: '登录 macOS 后自动在菜单栏启动（使用系统登录项）。',
+          title: l.startupLaunchAtLoginTitle,
+          subtitle: l.startupLaunchAtLoginSubtitle,
           // Drive the switch only by the system status. requiresApproval is
           // "registered but still needs the user", so it also shows as on.
           value: state?.isEnabled ?? false,
@@ -297,7 +301,7 @@ class _StartupSectionState extends State<_StartupSection> {
                   onPressed: () {
                     unawaited(c.refreshLoginItemStatus());
                   },
-                  child: const Text('刷新状态'),
+                  child: Text(l.startupRefreshStatus),
                 ),
             ],
           ),
@@ -316,12 +320,12 @@ class _StartupSectionState extends State<_StartupSection> {
             ),
           ),
         if (showApproval) ...[
-          const Padding(
-            padding: EdgeInsets.only(top: AppSpacing.xs),
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
             child: Text(
-              '系统已登记，但还需要允许本 App。请打开登录项设置并开启本 App。',
-              key: ValueKey('settings-login-item-approval'),
-              style: TextStyle(
+              l.startupLoginItemApprovalHint,
+              key: const ValueKey('settings-login-item-approval'),
+              style: const TextStyle(
                 color: AppColors.warning,
                 fontSize: 12,
                 height: 1.3,
@@ -334,7 +338,7 @@ class _StartupSectionState extends State<_StartupSection> {
               key: const ValueKey('settings-open-login-items'),
               style: _rowActionStyle,
               onPressed: busy ? null : _openLoginItems,
-              child: const Text('打开登录项设置'),
+              child: Text(l.startupOpenLoginItems),
             ),
           ),
         ],
@@ -349,24 +353,24 @@ class _StartupSectionState extends State<_StartupSection> {
                   : () {
                       unawaited(c.refreshLoginItemStatus());
                     },
-              child: const Text('重试'),
+              child: Text(l.libraryRetry),
             ),
           ),
         const Divider(height: AppSpacing.xxl),
         _SettingsSwitch(
           key: const ValueKey('settings-silent-start'),
-          title: '静默启动',
-          subtitle: '启动后只显示菜单栏图标，不自动打开主窗口。仍可从菜单栏打开工作台。',
+          title: l.startupSilentStartTitle,
+          subtitle: l.startupSilentStartSubtitle,
           value: c.silentStart,
           onChanged: c.settingsReady ? _setSilentStart : null,
         ),
         const Divider(height: AppSpacing.xxl),
         _SettingsSwitch(
           key: const ValueKey('settings-hide-on-close'),
-          title: '关闭窗口时隐藏到菜单栏',
+          title: l.startupHideOnCloseTitle,
           subtitle: c.hideOnClose
-              ? '点关闭按钮时隐藏主窗口，App 和菜单栏图标继续运行。'
-              : '点关闭按钮时退出 App。录音中会先安全结束本次录音，不会截断设备文件。',
+              ? l.startupHideOnCloseSubtitleOn
+              : l.startupHideOnCloseSubtitleOff,
           value: c.hideOnClose,
           onChanged: c.settingsReady ? _setHideOnClose : null,
         ),

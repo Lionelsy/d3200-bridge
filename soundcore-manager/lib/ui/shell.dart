@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../l10n/app_l10n.dart';
 import '../state/recorder_controller.dart';
 import '../theme/app_theme.dart';
 import '../theme/app_tokens.dart';
@@ -457,6 +458,7 @@ class _ActiveRecordingBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.watch<RecorderController>();
+    final l = context.l10n;
     final reference = c.currentRecordingReference;
     final view = reference == null ? null : c.recordingView(reference);
     final state = recordingTakeState(view, unknown: c.deviceTakeMayBeOpen);
@@ -506,12 +508,12 @@ class _ActiveRecordingBar extends StatelessWidget {
           key: const ValueKey('active-recording-bar-connect'),
           onPressed: () => showScanDevicesSheet(context),
           icon: const Icon(Icons.radar_rounded),
-          label: const Text('连接设备'),
+          label: Text(l.menuConnectDevice),
         ),
       if (showPause)
         IconButton(
           key: const ValueKey('active-recording-bar-pause'),
-          tooltip: '暂停录音',
+          tooltip: l.menuPauseRecording,
           onPressed: c.canPauseRecording ? c.pauseRecord : null,
           icon: const Icon(Icons.pause_rounded),
         ),
@@ -520,12 +522,12 @@ class _ActiveRecordingBar extends StatelessWidget {
           key: const ValueKey('active-recording-bar-resume'),
           onPressed: c.canResumeRecording ? c.resumeRecord : null,
           icon: const Icon(Icons.play_arrow_rounded),
-          label: const Text('继续'),
+          label: Text(l.commonResume),
         ),
       if (showStop)
         IconButton(
           key: const ValueKey('active-recording-bar-stop'),
-          tooltip: '结束录音',
+          tooltip: l.menuStopRecording,
           // Ending a take is a recording action, not a destructive delete;
           // keep the record red while `danger` stays on delete/error. The
           // disabled state falls back to the muted foreground so an
@@ -592,9 +594,10 @@ class _CompactPlayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.watch<RecorderController>();
+    final l = context.l10n;
     final path = c.playingPath;
     final title = path == null
-        ? '录音'
+        ? l.commonRecordingTitle
         : c
               .recordingView(
                 RecordingReference(fileId: c.fileIdFromPath(path), path: path),
@@ -622,14 +625,16 @@ class _CompactPlayer extends StatelessWidget {
           ),
         ),
         IconButton(
-          tooltip: c.isPlaying ? '暂停播放' : '继续播放',
+          tooltip: c.isPlaying
+              ? l.commonPausePlayback
+              : l.commonResumePlayback,
           onPressed: c.togglePlayPause,
           icon: Icon(
             c.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
           ),
         ),
         IconButton(
-          tooltip: '关闭播放器',
+          tooltip: l.shellClosePlayer,
           onPressed: c.stopPlayback,
           icon: const Icon(Icons.close_rounded),
         ),

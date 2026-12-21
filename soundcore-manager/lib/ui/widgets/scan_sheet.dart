@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../protocol/models.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
@@ -228,30 +229,35 @@ class _ScanDevicesSheetState extends State<ScanDevicesSheet> {
 
   /// Title and close share one row so the sheet top does not start with an
   /// empty line; the 40 pt icon box ends on the 24 pt content edge.
-  Widget _header(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(
-      AppSpacing.xl,
-      AppSpacing.sm,
-      AppSpacing.xl,
-      0,
-    ),
-    child: Row(
-      children: [
-        const Expanded(child: Text('扫描设备', style: AppType.sectionTitle)),
-        IconButton(
-          tooltip: '关闭',
-          padding: EdgeInsets.zero,
-          // The 40 pt icon box is the hit target; keep it from growing to the
-          // padded 48 pt Material default so it ends on the 24 pt edge.
-          style: IconButton.styleFrom(
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  Widget _header(BuildContext context) {
+    final l = context.l10n;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.xl,
+        AppSpacing.sm,
+        AppSpacing.xl,
+        0,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(l.libraryScanDevices, style: AppType.sectionTitle),
           ),
-          onPressed: () => Navigator.pop(context),
-          icon: const Icon(Icons.close_rounded),
-        ),
-      ],
-    ),
-  );
+          IconButton(
+            tooltip: l.commonClose,
+            padding: EdgeInsets.zero,
+            // The 40 pt icon box is the hit target; keep it from growing to the
+            // padded 48 pt Material default so it ends on the 24 pt edge.
+            style: IconButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(Icons.close_rounded),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Feishu-style guide: seat mic in case, short-press bottom button.
@@ -307,6 +313,7 @@ class _ConnectGuidePanelState extends State<_ConnectGuidePanel>
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.xl,
@@ -383,14 +390,14 @@ class _ConnectGuidePanelState extends State<_ConnectGuidePanel>
             ),
           ),
           const SizedBox(height: AppSpacing.xl),
-          const Text(
-            '将麦克风放入充电盒',
+          Text(
+            l.scanGuideTitle,
             textAlign: TextAlign.center,
             style: AppType.sectionTitle,
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(
-            '短按充电盒下方按钮完成连接',
+            l.scanGuideBody,
             textAlign: TextAlign.center,
             style: AppType.body.copyWith(color: AppColors.textSecondary),
           ),
@@ -413,12 +420,17 @@ class _ConnectGuidePanelState extends State<_ConnectGuidePanel>
                   ),
                 ),
                 const SizedBox(width: AppSpacing.sm),
-                Text(
-                  widget.connecting ? '正在连接设备…' : '正在等待设备广播…',
-                  style: AppType.secondary.copyWith(
-                    color: widget.connecting
-                        ? AppColors.mint
-                        : AppColors.textMuted,
+                Flexible(
+                  child: Text(
+                    widget.connecting
+                        ? l.deviceConnectingDevice
+                        : l.scanWaitingBroadcast,
+                    textAlign: TextAlign.center,
+                    style: AppType.secondary.copyWith(
+                      color: widget.connecting
+                          ? AppColors.mint
+                          : AppColors.textMuted,
+                    ),
                   ),
                 ),
               ],
@@ -431,7 +443,7 @@ class _ConnectGuidePanelState extends State<_ConnectGuidePanel>
                 size: 22,
                 color: AppColors.accent,
               ),
-              label: const Text('重新扫描'),
+              label: Text(l.wavCleanupRescan),
             ),
           _AdsSeenLine(scanning: widget.scanning),
           if (widget.error != null) ...[
@@ -499,7 +511,7 @@ class _AdsSeenLineState extends State<_AdsSeenLine> {
     return Padding(
       padding: const EdgeInsets.only(top: AppSpacing.sm),
       child: Text(
-        '已见 $adsSeen 台 BLE 设备，无匹配 D3200 — 请重启录音豆后重试',
+        context.l10n.scanAdsSeen(adsSeen),
         style: AppType.meta,
       ),
     );
@@ -534,11 +546,12 @@ class _FoundDevicesPanel extends StatelessWidget {
   Future<void> _showErrorDetails(BuildContext context) {
     final message = error;
     if (message == null) return Future<void>.value();
+    final l = context.l10n;
     return showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         scrollable: true,
-        title: const Text('错误详情'),
+        title: Text(l.libraryErrorDetailsTitle),
         content: ConstrainedBox(
           constraints: BoxConstraints(
             maxHeight:
@@ -557,7 +570,7 @@ class _FoundDevicesPanel extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('关闭'),
+            child: Text(l.commonClose),
           ),
         ],
       ),
@@ -566,6 +579,7 @@ class _FoundDevicesPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     // The whole panel scrolls as one list: at the smallest supported window
     // with 2x text, the header, a three-line error banner and the rescan row
     // can otherwise consume the entire 82% sheet height and leave the device
@@ -599,7 +613,7 @@ class _FoundDevicesPanel extends StatelessWidget {
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   Text(
-                    connecting ? '正在连接…' : '发现设备，点选连接',
+                    connecting ? l.menuStateConnecting : l.scanFoundDevices,
                     style: TextStyle(
                       fontWeight: FontWeight.w600,
                       fontSize: 14,
@@ -609,11 +623,11 @@ class _FoundDevicesPanel extends StatelessWidget {
                     ),
                   ),
                   if (scanning)
-                    const Padding(
-                      padding: EdgeInsets.only(top: AppSpacing.xs),
+                    Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.xs),
                       child: Text(
-                        '继续扫描中…',
-                        style: TextStyle(
+                        l.scanScanningMore,
+                        style: const TextStyle(
                           fontSize: 12,
                           color: AppColors.textMuted,
                         ),
@@ -658,7 +672,7 @@ class _FoundDevicesPanel extends StatelessWidget {
               ),
               child: TextButton(
                 onPressed: busy ? null : onRescan,
-                child: const Text('重新扫描'),
+                child: Text(l.wavCleanupRescan),
               ),
             ),
           ],
@@ -683,13 +697,14 @@ class _SheetDeviceTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     // Product image / accent border mark the actual scan target. A generic
     // soundcore-branded advertisement (productCode SOUNDCORE or "work" in the
     // name) must not look like the D3200; its product code still shows in the
     // subtitle.
     final match = device.isD3200;
     final status = connecting
-        ? const StatusPill(label: '连接中', color: AppColors.accent)
+        ? StatusPill(label: l.scanConnectingPill, color: AppColors.accent)
         // RSSI is the only signal-strength cue; the D3200 product code is
         // already in the subtitle, so every row can be compared by signal.
         : StatusPill(label: '${device.rssi} dBm', color: AppColors.textMuted);
@@ -697,7 +712,7 @@ class _SheetDeviceTile extends StatelessWidget {
     // name would squeeze the name to zero (320 pt sheet); stack it under the
     // subtitle instead so both stay readable.
     final stackStatus = MediaQuery.textScalerOf(context).scale(1) > 1.3;
-    final subtitleText = connecting ? '正在连接…' : device.subtitle;
+    final subtitleText = connecting ? l.menuStateConnecting : device.subtitle;
     return SurfaceCard(
       onTap: busy ? null : onTap,
       borderColor: connecting

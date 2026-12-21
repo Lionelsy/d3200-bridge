@@ -5,6 +5,7 @@ import 'package:flutter/services.dart'
     show KeyDownEvent, KeyRepeatEvent, KeyUpEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import '../widgets/widgets.dart';
@@ -214,6 +215,7 @@ class _PaneHandleState extends State<_PaneHandle> {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final effective = _effective();
     final increased = _valueLabel(
       (effective + AppSpacing.sm)
@@ -230,15 +232,15 @@ class _PaneHandleState extends State<_PaneHandle> {
       child: Semantics(
         container: true,
         slider: true,
-        label: '调整录音库宽度',
+        label: l.homePaneHandleLabel,
         value: _valueLabel(effective),
         increasedValue: increased,
         decreasedValue: decreased,
-        hint: '左右拖动或用方向键微调',
+        hint: l.homePaneHandleHint,
         onIncrease: () => _step(AppSpacing.sm),
         onDecrease: () => _step(-AppSpacing.sm),
         child: Tooltip(
-          message: '拖动调整录音库宽度，方向键左右微调',
+          message: l.homePaneHandleTooltip,
           child: Focus(
             focusNode: _focusNode,
             onKeyEvent: _onKey,

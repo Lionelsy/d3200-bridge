@@ -1,3 +1,4 @@
+import '../l10n/app_l10n.dart';
 import '../protocol/models.dart';
 
 /// Pure ordering/deduplication helpers for device and local recording lists.
@@ -44,28 +45,34 @@ class ExportCatalog {
   /// Returns the user-facing error, or null when [label] is valid. This is the
   /// single source of truth for the rename dialog preview AND the on-disk
   /// rename path.
-  static String? validateLabel(String label) {
+  static String? validateLabel(String label, {AppLocalizations? l10n}) {
+    final l = l10n ?? AppL10n.current;
     final trimmed = label.trim();
-    if (trimmed.isEmpty) return '请输入文件名';
+    if (trimmed.isEmpty) return l.exportLabelEmpty;
     // Keep the historical limit: String.length counts UTF-16 code units
     // (an emoji counts as 2), not runes.
-    if (trimmed.length > 100) return '文件名不能超过 100 个字符';
+    if (trimmed.length > 100) return l.exportLabelTooLong;
     if (_unsafeLabelChars.hasMatch(trimmed)) {
-      return '文件名不能包含 \\ / : * ? " < > |';
+      return l.exportLabelInvalidChars;
     }
     return null;
   }
 
   /// Builds a user-friendly filename while retaining the leading device file
   /// id used to match the recording with the device inventory.
-  static String renamedFileName(String path, String label) {
+  static String renamedFileName(
+    String path,
+    String label, {
+    AppLocalizations? l10n,
+  }) {
+    final l = l10n ?? AppL10n.current;
     final name = path.split('/').last;
     final id = fileIdFromPath(path);
-    if (id == null) throw ArgumentError('无法识别录音编号');
+    if (id == null) throw ArgumentError(l.errorUnknownRecordingId);
 
     final suffix = _suffixForPath(name);
-    if (suffix == null) throw ArgumentError('不支持此文件格式');
-    final error = validateLabel(label);
+    if (suffix == null) throw ArgumentError(l.exportUnsupportedFormat);
+    final error = validateLabel(label, l10n: l);
     if (error != null) throw ArgumentError(error);
     return '${id}_${label.trim()}$suffix';
   }

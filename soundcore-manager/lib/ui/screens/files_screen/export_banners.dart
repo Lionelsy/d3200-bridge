@@ -4,11 +4,12 @@ part of '../files_screen.dart';
 /// lines so a long backend message cannot push the library out of view; this
 /// dialog keeps the complete message scrollable.
 Future<void> _showFilesErrorDetails(BuildContext context, String message) {
+  final l = context.l10n;
   return showDialog<void>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       scrollable: true,
-      title: const Text('错误详情'),
+      title: Text(l.libraryErrorDetailsTitle),
       content: ConstrainedBox(
         constraints: BoxConstraints(
           maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.4,
@@ -25,7 +26,7 @@ Future<void> _showFilesErrorDetails(BuildContext context, String message) {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dialogContext).pop(),
-          child: const Text('关闭'),
+          child: Text(l.commonClose),
         ),
       ],
     ),
@@ -40,6 +41,7 @@ class _ExportBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = controller;
+    final l = context.l10n;
     final p = c.exportProgress;
     if (p.phase == ExportPhase.idle) return const SizedBox.shrink();
 
@@ -72,9 +74,9 @@ class _ExportBanner extends StatelessWidget {
         .take(3)
         .map((e) => e.split('/').last)
         .join(', ');
-    final savedText =
-        '已保存到应用 Documents/AnkerRecorder/exports\n'
-        '$savedNames${savedPaths.length > 3 ? ' 等 ${savedPaths.length} 个' : ''}';
+    final savedText = savedPaths.length > 3
+        ? l.libraryExportSavedPathsMore(savedNames, savedPaths.length)
+        : l.libraryExportSavedPaths(savedNames);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final progressValue = p.phase == ExportPhase.transferring
         ? p.batchFraction
@@ -94,13 +96,13 @@ class _ExportBanner extends StatelessWidget {
               Expanded(
                 child: Text(
                   verifying
-                      ? '正在校验文件完整性…'
+                      ? l.libraryVerifyingIntegrity
                       // An all-rejected transfer sets phase=error while the
                       // controller's message still says 「导出完成但没有完整
                       // 文件」. Never echo a completion word for a failed
                       // transfer; the error line below carries the detail.
                       : p.phase == ExportPhase.error
-                      ? '导出未完成'
+                      ? l.libraryExportIncomplete
                       : p.message.isNotEmpty
                       ? p.message
                       : p.phase.name,
@@ -115,7 +117,7 @@ class _ExportBanner extends StatelessWidget {
               ),
               if (p.phase == ExportPhase.done || p.phase == ExportPhase.error)
                 IconButton(
-                  tooltip: '关闭',
+                  tooltip: l.commonClose,
                   onPressed: c.clearExportState,
                   icon: const Icon(Icons.close, size: 18),
                   color: AppColors.textMuted,
@@ -123,7 +125,7 @@ class _ExportBanner extends StatelessWidget {
               else if (p.phase != ExportPhase.idle)
                 TextButton(
                   onPressed: c.cancelWifiExport,
-                  child: const Text('取消'),
+                  child: Text(l.commonCancel),
                 ),
             ],
           ),
@@ -143,8 +145,16 @@ class _ExportBanner extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               p.totalFiles > 0
-                  ? '文件 ${p.currentFileIndex.clamp(0, p.totalFiles) + (p.phase == ExportPhase.transferring && p.currentFileIndex < p.totalFiles ? 1 : 0)} / ${p.totalFiles}'
-                        '${p.bytesExpected > 0 ? ' · ${(p.bytesReceived / 1024).toStringAsFixed(1)} / ${(p.bytesExpected / 1024).toStringAsFixed(1)} KB' : ''}'
+                  ? _exportFileProgressText(
+                      l,
+                      p,
+                      current:
+                          p.currentFileIndex.clamp(0, p.totalFiles) +
+                          (p.phase == ExportPhase.transferring &&
+                                  p.currentFileIndex < p.totalFiles
+                              ? 1
+                              : 0),
+                    )
                   : '',
               style: const TextStyle(
                 color: AppColors.textSecondary,
@@ -197,40 +207,64 @@ const _pendingErrorKey = ValueKey('files-pending-export-error');
 const _pendingVerifyingKey = ValueKey('files-pending-export-verifying');
 const _pendingStatusKey = ValueKey('files-pending-export-status');
 
-const _pendingContinueFailedMessage = '未能开始继续导出：请确认设备已连接，且当前没有录音或传输。';
-const _pendingManualContinueFailedMessage = '未能开始继续导出：请确认已加入设备热点后重试。';
-const _pendingDiscardFailedMessage = '未能丢弃续传计划，请稍后重试。';
-
-const _pendingAutoStartingMessage = '设备热点启动中…';
-const _pendingAutoJoiningPrefix = '正在自动连接设备热点';
-const _pendingAutoConnectedPrefix = '已连接设备热点';
+/// Action failures shown inside the pending-export banner.
+///
+/// Stored as a structured kind (plus an optional detail string) instead of a
+/// localized message, so the banner renders the current locale at build time.
+enum _PendingActionError {
+  continueFailed,
+  manualContinueFailed,
+  discardFailed,
+  discardWithDetail,
+  cancelFailedWithDetail,
+}
 
 bool _isAutoJoinProgress(ExportProgress p) =>
-    p.phase == ExportPhase.awaitJoin &&
-    (p.message == _pendingAutoStartingMessage ||
-        p.message.startsWith(_pendingAutoJoiningPrefix) ||
-        p.message.startsWith(_pendingAutoConnectedPrefix));
+    p.phase == ExportPhase.awaitJoin && p.autoJoinStage != null;
 
-String? _continueBlockedReason(RecorderController c, ExportProgress p) {
+String? _continueBlockedReason(
+  RecorderController c,
+  ExportProgress p,
+  AppLocalizations l,
+) {
   if (p.phase == ExportPhase.done && !c.wifiExportVerified) {
-    return '正在校验文件完整性…';
+    return l.libraryVerifyingIntegrity;
   }
-  if (!c.connected) return '请先连接设备后再继续导出';
-  if (c.deviceTakeMayBeOpen) return '录音状态待确认，请先结束录音';
+  if (!c.connected) return l.libraryContinueBlockedNotConnected;
+  if (c.deviceTakeMayBeOpen) return l.libraryBlockedTakeUnknown;
   if (c.recording ||
       c.recordingPaused ||
       c.realtimeState.active ||
       c.fileProcessingBusy) {
-    return '录音保存完成后再继续导出';
+    return l.libraryContinueBlockedRecording;
   }
   if (c.bleBatchDownloadActive ||
       c.downloadingFileId != null ||
       c.autoTransferActive) {
-    return '当前传输结束后再继续导出';
+    return l.libraryContinueBlockedTransfer;
   }
-  if (c.isWifiExportSession || c.isExporting) return '当前导出结束后再继续';
-  if (c.phase == AppPhase.busy) return '设备忙碌中，请稍后再继续导出';
+  if (c.isWifiExportSession || c.isExporting) {
+    return l.libraryContinueBlockedExport;
+  }
+  if (c.phase == AppPhase.busy) return l.libraryContinueBlockedDeviceBusy;
   return null;
+}
+
+/// Formats the `文件 a / b` progress line, with byte counts when known.
+String _exportFileProgressText(
+  AppLocalizations l,
+  ExportProgress p, {
+  required int current,
+}) {
+  if (p.bytesExpected > 0) {
+    return l.libraryFileProgressWithBytes(
+      current,
+      p.totalFiles,
+      (p.bytesReceived / 1024).toStringAsFixed(1),
+      (p.bytesExpected / 1024).toStringAsFixed(1),
+    );
+  }
+  return l.libraryFileProgress(current, p.totalFiles);
 }
 
 /// Keyed message slot so finders and accessibility can target the wrapper
@@ -267,7 +301,29 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
   AppPhase? _continueBaselinePhase;
   bool _discarding = false;
   bool _cancelling = false;
-  String? _actionError;
+  _PendingActionError? _actionError;
+  String? _actionErrorDetail;
+
+  void _clearActionError() {
+    _actionError = null;
+    _actionErrorDetail = null;
+  }
+
+  String? _actionErrorText(AppLocalizations l) {
+    final detail = _actionErrorDetail ?? '';
+    return switch (_actionError) {
+      null => null,
+      _PendingActionError.continueFailed => l.libraryPendingContinueFailed,
+      _PendingActionError.manualContinueFailed =>
+        l.libraryPendingManualContinueFailed,
+      _PendingActionError.discardFailed => l.libraryPendingDiscardFailed,
+      _PendingActionError.discardWithDetail =>
+        l.libraryPendingDiscardFailedWithDetail(detail),
+      _PendingActionError.cancelFailedWithDetail => l.libraryCancelExportFailed(
+        detail,
+      ),
+    };
+  }
 
   @override
   void didUpdateWidget(covariant _PendingExportBanner oldWidget) {
@@ -293,7 +349,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
   void _startContinue() {
     final c = widget.controller;
     if (_pendingContinueFuture != null || _discarding || _cancelling) return;
-    setState(() => _actionError = null);
+    setState(_clearActionError);
     final baselineProgress = c.exportProgress;
     final baselinePhase = c.phase;
     _continueBaselineProgress = baselineProgress;
@@ -329,7 +385,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
                 c.hasPendingWifiExport &&
                 !c.isWifiExportSession &&
                 !c.isExporting)) {
-          _actionError = _pendingContinueFailedMessage;
+          _actionError = _PendingActionError.continueFailed;
         }
       });
     });
@@ -341,7 +397,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
   void _startManualContinue() {
     final c = widget.controller;
     if (_manualContinueFuture != null || _discarding || _cancelling) return;
-    setState(() => _actionError = null);
+    setState(_clearActionError);
     final baselineProgress = c.exportProgress;
     final baselinePhase = c.phase;
     var failed = false;
@@ -368,7 +424,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
       setState(() {
         _manualContinueFuture = null;
         if (failed || !finalChanged) {
-          _actionError = _pendingManualContinueFailedMessage;
+          _actionError = _PendingActionError.manualContinueFailed;
         }
       });
     });
@@ -382,12 +438,17 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
     final c = widget.controller;
     setState(() {
       _cancelling = true;
-      _actionError = null;
+      _clearActionError();
     });
     try {
       await c.cancelWifiExport();
     } catch (e) {
-      if (mounted) setState(() => _actionError = '取消导出失败：$e');
+      if (mounted) {
+        setState(() {
+          _actionError = _PendingActionError.cancelFailedWithDetail;
+          _actionErrorDetail = '$e';
+        });
+      }
     } finally {
       if (mounted) setState(() => _cancelling = false);
     }
@@ -398,7 +459,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
     final c = widget.controller;
     setState(() {
       _discarding = true;
-      _actionError = null;
+      _clearActionError();
     });
     final pendingFuture = _pendingContinueFuture;
     final manualFuture = _manualContinueFuture;
@@ -457,9 +518,13 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
     setState(() {
       _discarding = false;
       if (!cleared) {
-        _actionError = lastError == null
-            ? _pendingDiscardFailedMessage
-            : '未能丢弃续传计划：$lastError';
+        if (lastError == null) {
+          _actionError = _PendingActionError.discardFailed;
+          _actionErrorDetail = null;
+        } else {
+          _actionError = _PendingActionError.discardWithDetail;
+          _actionErrorDetail = '$lastError';
+        }
       }
     });
   }
@@ -467,6 +532,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
+    final l = context.l10n;
     final p = c.exportProgress;
     final hasFuture =
         _pendingContinueFuture != null || _manualContinueFuture != null;
@@ -502,9 +568,9 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
     final actionsLocked = _discarding || _cancelling;
     final showCancel = activeJobs ? !preparing : hasFuture;
     final blockedReason = hasFuture
-        ? '正在继续导出…'
-        : _continueBlockedReason(c, p);
-    final errorText = _actionError ?? p.error;
+        ? l.libraryContinuingExport
+        : _continueBlockedReason(c, p, l);
+    final errorText = _actionErrorText(l) ?? p.error;
 
     final bool continueEnabled;
     if (activeJobs) {
@@ -526,7 +592,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Text(
-              '上次导出未完成',
+              l.libraryPendingExportTitle,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: AppType.rowTitle,
@@ -535,9 +601,9 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
         ],
       ),
       const SizedBox(height: AppSpacing.xxs),
-      const Text(
-        '继续会重新开启设备热点并传输剩余文件；丢弃不会删除已导出的文件。',
-        style: TextStyle(
+      Text(
+        l.libraryPendingExportBody,
+        style: const TextStyle(
           color: AppColors.textSecondary,
           fontSize: 12,
           height: 1.4,
@@ -549,7 +615,9 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
       children.add(const SizedBox(height: AppSpacing.xs));
       children.add(
         Text(
-          _discarding ? '正在丢弃续传计划…' : '正在取消导出…',
+          _discarding
+              ? l.libraryDiscardingPendingPlan
+              : l.libraryCancellingExport,
           key: _pendingStatusKey,
           style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
         ),
@@ -560,7 +628,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
         children.add(
           _pendingMessage(
             _pendingVerifyingKey,
-            '正在校验文件完整性…',
+            l.libraryVerifyingIntegrity,
             style: const TextStyle(
               color: AppColors.amber,
               fontSize: 12,
@@ -568,7 +636,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
             ),
           ),
         );
-        if (p.message.isNotEmpty && p.message != '正在校验文件完整性…') {
+        if (p.message.isNotEmpty && !p.verifyingIntegrity) {
           children.add(const SizedBox(height: AppSpacing.xxs));
           children.add(
             Text(
@@ -582,15 +650,15 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
         }
       } else if (preparing) {
         children.add(
-          const Text(
-            '正在准备继续导出…',
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+          Text(
+            l.libraryPreparingResumeExport,
+            style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
           ),
         );
       } else {
         children.add(
           Text(
-            p.message.isNotEmpty ? p.message : '正在继续导出…',
+            p.message.isNotEmpty ? p.message : l.libraryContinuingExport,
             style: const TextStyle(
               color: AppColors.textPrimary,
               fontWeight: FontWeight.w600,
@@ -615,8 +683,13 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
             children.add(const SizedBox(height: AppSpacing.xxs));
             children.add(
               Text(
-                '文件 ${p.currentFileIndex.clamp(0, p.totalFiles) + (p.currentFileIndex < p.totalFiles ? 1 : 0)} / ${p.totalFiles}'
-                '${p.bytesExpected > 0 ? ' · ${(p.bytesReceived / 1024).toStringAsFixed(1)} / ${(p.bytesExpected / 1024).toStringAsFixed(1)} KB' : ''}',
+                _exportFileProgressText(
+                  l,
+                  p,
+                  current:
+                      p.currentFileIndex.clamp(0, p.totalFiles) +
+                      (p.currentFileIndex < p.totalFiles ? 1 : 0),
+                ),
                 style: const TextStyle(
                   color: AppColors.textSecondary,
                   fontSize: 11,
@@ -662,7 +735,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
             children: [
               if (ssid != null)
                 Text(
-                  'SSID：$ssid',
+                  l.libraryPendingSsidValue(ssid),
                   style: const TextStyle(
                     color: AppColors.textSecondary,
                     fontSize: 12,
@@ -670,7 +743,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
                 ),
               if (password != null)
                 Text(
-                  '密码：$password',
+                  l.libraryPendingPasswordValue(password),
                   style: const TextStyle(
                     color: AppColors.textSecondary,
                     fontSize: 12,
@@ -725,7 +798,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
         children: [
           AccentButton(
             key: _pendingContinueKey,
-            label: '继续',
+            label: l.libraryContinue,
             height: AppLayout.controlMd,
             expand: false,
             tooltip: continueTooltip,
@@ -735,7 +808,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
           ),
           AccentButton(
             key: _pendingDiscardKey,
-            label: '丢弃',
+            label: l.libraryDiscard,
             height: AppLayout.controlMd,
             expand: false,
             filled: false,
@@ -745,7 +818,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
           if (showCancel)
             AccentButton(
               key: _pendingCancelKey,
-              label: '取消',
+              label: l.commonCancel,
               height: AppLayout.controlMd,
               expand: false,
               filled: false,

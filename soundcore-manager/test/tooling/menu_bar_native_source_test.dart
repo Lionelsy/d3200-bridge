@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +19,21 @@ void main() {
   final mainDart = File('lib/main.dart').readAsStringSync();
   final startupDart = File('lib/platform/startup_timeline.dart')
       .readAsStringSync();
+  final menuBarStrings = File('macos/Runner/MenuBar/MenuBarStrings.swift')
+      .readAsStringSync();
+  final popoverSource = File('macos/Runner/MenuBar/MenuBarPopover.swift')
+      .readAsStringSync();
+  final mainMenuStrings = File(
+    'macos/Runner/zh-Hans.lproj/MainMenu.strings',
+  ).readAsStringSync();
+  final localizationDart = File('lib/l10n/menu_bar_localization.dart')
+      .readAsStringSync();
+  final arbZh =
+      jsonDecode(File('lib/l10n/app_zh.arb').readAsStringSync())
+          as Map<String, dynamic>;
+  final arbEn =
+      jsonDecode(File('lib/l10n/app_en.arb').readAsStringSync())
+          as Map<String, dynamic>;
 
   // Called from `main()` before any test starts, so it cannot use `expect`.
   String slice(String source, String start, String end) {
@@ -40,6 +56,54 @@ void main() {
 
   String renderBodyOf(String source) =>
       slice(source, 'private func render()', 'private func connectBoundDevice');
+
+  /// Parses the literal fields of the built-in `MenuBarStrings.zh` table.
+  /// The two frozen state labels reference `MenuBarFrozenLabels` constants,
+  /// which keep their single owner in `MenuBarPopover.swift`.
+  Map<String, String> parseSwiftZhTable() {
+    final start = menuBarStrings.indexOf('static let zh = MenuBarStrings(');
+    if (start < 0) throw StateError('MenuBarStrings.swift has no zh table');
+    final end = menuBarStrings.indexOf('\n  )', start);
+    if (end < 0) throw StateError('MenuBarStrings.zh is not terminated');
+    final block = menuBarStrings.substring(start, end);
+    final values = <String, String>{};
+    for (final line in block.split('\n')) {
+      final match = RegExp(r'^\s*(\w+):\s*(.+?),?\s*$').firstMatch(line);
+      if (match == null) continue;
+      final field = match.group(1)!;
+      var raw = match.group(2)!.trim();
+      if (raw.endsWith(',')) raw = raw.substring(0, raw.length - 1).trim();
+      if (raw.startsWith('"') && raw.endsWith('"')) {
+        values[field] = raw
+            .substring(1, raw.length - 1)
+            .replaceAll(r'\"', '"')
+            .replaceAll(r'\\', '\\');
+      } else if (raw.startsWith('MenuBarFrozenLabels.')) {
+        final constant = raw.substring('MenuBarFrozenLabels.'.length);
+        final pattern = RegExp(
+          'static let ${RegExp.escape(constant)} = "([^"]+)"',
+        );
+        values[field] = pattern.firstMatch(popoverSource)!.group(1)!;
+      }
+    }
+    return values;
+  }
+
+  /// Parses a `.strings` file into its raw key → value map.
+  Map<String, String> parseStringsFile(String source) {
+    final entries = <String, String>{};
+    final pattern = RegExp(r'"([^"]+)"\s*=\s*"((?:[^"\\]|\\.)*)";');
+    for (final match in pattern.allMatches(source)) {
+      entries[match.group(1)!] = match
+          .group(2)!
+          .replaceAll(r'\"', '"')
+          .replaceAll(r'\\', '\\');
+    }
+    return entries;
+  }
+
+  final zhStrings = parseSwiftZhTable();
+  final mainMenuEntries = parseStringsFile(mainMenuStrings);
 
   final setupBody = slice(
     native,
@@ -176,6 +240,7 @@ void main() {
 
     test('Dart and native agree on the channel name and all menu methods', () {
       expect(mainDart, contains("'soundcore/menubar'"));
+      expect(localizationDart, contains("'soundcore/menubar'"));
       for (final method in <String>[
         'updateSnapshot',
         'resumeRecording',
@@ -185,10 +250,20 @@ void main() {
         'stopScan',
         'bindDevice',
         'unbindDevice',
+        'updateLocalization',
       ]) {
         expect(native, contains('"$method"'), reason: 'native lacks $method');
-        expect(mainDart, contains("'$method'"), reason: 'Dart lacks $method');
+        // `updateLocalization` is owned by the localization helper; the menu
+        // command surface stays in main.dart.
+        final dartSource = method == 'updateLocalization'
+            ? localizationDart
+            : mainDart;
+        expect(dartSource, contains("'$method'"), reason: 'Dart lacks $method');
       }
+      expect(
+        localizationDart,
+        contains("static const String method = 'updateLocalization';"),
+      );
       // ⌘F was the only menu command with no counterpart on one side; the
       // channel itself stays.
       expect(mainDart, isNot(contains('focusLibrarySearch')));
@@ -239,29 +314,48 @@ void main() {
       ]);
     });
 
-    test('pre-snapshot state shows 未连接 and disables all recording items', () {
-      expect(setupBody, contains('makeDisabledItem("状态：未连接")'));
-      expect(setupBody, contains('renderedKey = ""'));
-      expect(setupBody, contains('render()'));
-      for (final item in <String>[
-        'startItem',
-        'pauseItem',
-        'resumeItem',
-        'stopItem',
-      ]) {
+    test(
+      'pre-snapshot state uses the default disconnected copy and disables '
+      'all recording items',
+      () {
+        // The zh copy lives in `MenuBarStrings.zh`; `setupStatusItem` reads
+        // the active table through `strings.<field>`.
+        expect(zhStrings['stateRowPrefix'], '状态：{value}');
+        expect(zhStrings['stateDisconnected'], '未连接');
         expect(
           setupBody,
-          contains('$item.isEnabled = false'),
-          reason: '$item must start disabled until the first snapshot',
+          contains(
+            'makeDisabledItem(strings.stateRowPrefix.replacingOccurrences(of: "{value}", with: strings.stateDisconnected))',
+          ),
         );
-      }
-      expect(setupBody, contains('makeItem("开始录音"'));
-      expect(setupBody, contains('makeItem("暂停录音"'));
-      expect(setupBody, contains('makeItem("继续录音"'));
-      expect(setupBody, contains('makeItem("结束录音"'));
-      expect(setupBody, contains('makeItem("显示主窗口"'));
-      expect(setupBody, contains('makeItem("退出 D3200 Bridge"'));
-    });
+        expect(setupBody, contains('applyStaticTitles()'));
+        expect(setupBody, contains('renderedKey = ""'));
+        expect(setupBody, contains('render()'));
+        for (final item in <String>[
+          'startItem',
+          'pauseItem',
+          'resumeItem',
+          'stopItem',
+        ]) {
+          expect(
+            setupBody,
+            contains('$item.isEnabled = false'),
+            reason: '$item must start disabled until the first snapshot',
+          );
+        }
+        for (final (field, zh) in const [
+          ('startRecording', '开始录音'),
+          ('pauseRecording', '暂停录音'),
+          ('resumeRecording', '继续录音'),
+          ('stopRecording', '结束录音'),
+          ('showMainWindow', '显示主窗口'),
+          ('quitApp', '退出 D3200 Bridge'),
+        ]) {
+          expect(zhStrings[field], zh);
+          expect(setupBody, contains('makeItem(strings.$field,'));
+        }
+      },
+    );
 
     test(
       'connection area uses one submenu and eight fixed candidate slots',
@@ -273,12 +367,20 @@ void main() {
         );
         expect(connectBody, contains('for _ in 0..<8'));
         expect(connectBody, contains('candidateSlots = slots'));
-        expect(connectBody, contains('makeItem("扫描附近设备"'));
-        expect(connectBody, contains('makeItem("停止扫描"'));
+        expect(zhStrings['scanNearby'], '扫描附近设备');
+        expect(zhStrings['stopScan'], '停止扫描');
+        expect(connectBody, contains('makeItem(strings.scanNearby,'));
+        expect(connectBody, contains('makeItem(strings.stopScan,'));
         expect(connectBody, contains('scan.isEnabled = false'));
         expect(connectBody, contains('stop.isEnabled = false'));
         // Candidate titles mark the bound device without rebuilding the menu.
-        expect(native, contains('slot.title = isBound ? name + " 已绑定" : name'));
+        expect(zhStrings['boundSuffix'], '{name} 已绑定');
+        expect(
+          native,
+          contains(
+            'slot.title = isBound ? strings.boundSuffix.replacingOccurrences(of: "{name}", with: name) : name',
+          ),
+        );
         expect(native, contains('connectRoot?.isHidden = connected'));
         expect(
           native,
@@ -334,7 +436,20 @@ void main() {
         'private func connectBoundDevice',
       );
       // Status line, optional detail line and the ⚠ error line (spec :212-213).
-      expect(renderBody, contains('statusRow?.title = "状态：" + stateLabel'));
+      expect(zhStrings['stateRowPrefix'], '状态：{value}');
+      expect(zhStrings['stateDisconnected'], '未连接');
+      expect(
+        renderBody,
+        contains(
+          'statusRow?.title = strings.stateRowPrefix.replacingOccurrences(of: "{value}", with: stateLabel)',
+        ),
+      );
+      expect(
+        renderBody,
+        contains(
+          'let stateLabel = storedString(SnapshotKey.stateLabel) ?? strings.stateDisconnected',
+        ),
+      );
       expect(renderBody, contains('statusDetailRow?.title = statusText'));
       expect(renderBody, contains('statusDetailRow?.isHidden = false'));
       expect(renderBody, contains('statusDetailRow?.isHidden = true'));
@@ -357,9 +472,17 @@ void main() {
           'let offlineName = (bound && !connected && !hasBoundCandidate) ? deviceName : ""',
         ),
       );
+      expect(zhStrings['connectMenuTitle'], '连接');
+      expect(zhStrings['connectNamed'], '连接 {name}');
       expect(
         renderBody,
-        contains('connectOfflineItem?.title = "连接 " + offlineName'),
+        contains('connectOfflineItem?.title = strings.connectMenuTitle'),
+      );
+      expect(
+        renderBody,
+        contains(
+          'connectOfflineItem?.title = strings.connectNamed.replacingOccurrences(of: "{name}", with: offlineName)',
+        ),
       );
       expect(
         renderBody,
@@ -396,17 +519,28 @@ void main() {
     });
 
     test('battery rows and status item title follow the battery contract', () {
+      expect(zhStrings['micBatteryPrefix'], '麦克风电量：{value}');
+      expect(zhStrings['boxBatteryPrefix'], '充电盒电量：{value}');
+      expect(zhStrings['batteryReading'], '读取中…');
+      expect(zhStrings['batteryChargingSuffix'], '（充电中）');
+      expect(zhStrings['micBatteryTooltip'], '麦克风电量 {value}');
+      expect(zhStrings['boxBatteryTooltip'], '充电盒电量 {value}');
       expect(
         native,
         contains(
-          r'micBatteryRow?.title = "麦克风电量：\(mic)%" + (micCharging ? "（充电中）" : "")',
+          r'micBatteryRow?.title = strings.micBatteryPrefix.replacingOccurrences(of: "{value}", with: "\(mic)%" + (micCharging ? strings.batteryChargingSuffix : ""))',
         ),
       );
-      expect(native, contains('micBatteryRow?.title = "麦克风电量：读取中…"'));
       expect(
         native,
         contains(
-          r'boxBatteryRow?.title = "充电盒电量：\(box)%" + (boxCharging ? "（充电中）" : "")',
+          'micBatteryRow?.title = strings.micBatteryPrefix.replacingOccurrences(of: "{value}", with: strings.batteryReading)',
+        ),
+      );
+      expect(
+        native,
+        contains(
+          r'boxBatteryRow?.title = strings.boxBatteryPrefix.replacingOccurrences(of: "{value}", with: "\(box)%" + (boxCharging ? strings.batteryChargingSuffix : ""))',
         ),
       );
       expect(native, contains('boxBatteryRow?.isHidden = true'));
@@ -440,6 +574,18 @@ void main() {
         contains('button.toolTip = toolTip.isEmpty ? nil : toolTip'),
       );
       expect(
+        native,
+        contains(
+          r'toolTipParts.append(strings.micBatteryTooltip.replacingOccurrences(of: "{value}", with: "\(mic)%" + (micCharging ? strings.batteryChargingSuffix : "")))',
+        ),
+      );
+      expect(
+        native,
+        contains(
+          r'toolTipParts.append(strings.boxBatteryTooltip.replacingOccurrences(of: "{value}", with: "\(box)%" + (boxCharging ? strings.batteryChargingSuffix : "")))',
+        ),
+      );
+      expect(
         renderBodyOf(native),
         contains('toolTipParts.append("⚠ " + errorText)'),
         reason: 'the error must be reachable from the tooltip/help text',
@@ -467,17 +613,38 @@ void main() {
         );
       }
       // These labels have exactly one owner in the native source set; a
-      // mismatch silently freezes the icon on the previous state.
+      // mismatch silently freezes the icon on the previous state. The table
+      // helper matches against both the current and the previous table so a
+      // snapshot and a localization push crossing in flight never misclassify
+      // the connecting/unknown states.
       expect(
         renderBody,
-        contains('connecting: stateLabel == MenuBarFrozenLabels.connecting'),
+        contains(
+          'connecting: MenuBarFrozenLabels.isConnecting(stateLabel, current: strings, previous: previousStrings)',
+        ),
       );
       expect(
         renderBody,
         contains(
-          'takeStateUnknown: stateLabel == MenuBarFrozenLabels.takeStateUnknown',
+          'takeStateUnknown: MenuBarFrozenLabels.isTakeStateUnknown(stateLabel, current: strings, previous: previousStrings)',
         ),
       );
+      expect(popoverSource, contains('static func isConnecting('));
+      expect(popoverSource, contains('current: MenuBarStrings'));
+      expect(popoverSource, contains('previous: MenuBarStrings'));
+      expect(popoverSource, contains('static func isTakeStateUnknown('));
+      // The default zh table resolves the two frozen labels from their single
+      // owner instead of duplicating the literals.
+      expect(
+        menuBarStrings,
+        contains('stateConnecting: MenuBarFrozenLabels.connecting,'),
+      );
+      expect(
+        menuBarStrings,
+        contains('stateTakeUnknown: MenuBarFrozenLabels.takeStateUnknown,'),
+      );
+      expect(zhStrings['stateConnecting'], '正在连接…');
+      expect(zhStrings['stateTakeUnknown'], '录音状态待确认');
       expect(renderBody, contains('button.appearsDisabled = !connected'));
       expect(
         renderBody,
@@ -513,7 +680,7 @@ void main() {
     }
 
     test(
-      'every visible title is localized and the product name is spelled out',
+      'every Base title is English and the product name is spelled out',
       () {
         final titles = RegExp(r'<(?:menuItem|menu)\b[^>]*\btitle="([^"]*)"')
             .allMatches(xib)
@@ -521,16 +688,16 @@ void main() {
             .toSet();
         expect(titles, isNotEmpty);
         // The root menu title never appears in the menu bar. The product name
-        // is the only title that is not translated; AppKit never substitutes
-        // the old placeholder, so it has to be the real name.
+        // is not translated; AppKit never substitutes the old placeholder, so
+        // it has to be the real name.
         titles.remove('Main Menu');
         expect(
           titles,
           containsAll(<String>[
             'D3200 Bridge',
-            '关于 D3200 Bridge',
-            '隐藏 D3200 Bridge',
-            '退出 D3200 Bridge',
+            'About D3200 Bridge',
+            'Hide D3200 Bridge',
+            'Quit D3200 Bridge',
           ]),
         );
         expect(
@@ -538,106 +705,155 @@ void main() {
           isNot(contains('APP_NAME')),
           reason: 'every placeholder must be replaced with the product name',
         );
-        final visible = titles
-            .where((title) => !title.contains('D3200 Bridge'))
-            .toList();
-        expect(visible, isNotEmpty);
-        for (final title in visible) {
+        // Base.lproj is the English source of truth: unsupported system
+        // languages fall back to English, so no Base title may be Chinese.
+        for (final title in titles) {
           expect(
-            RegExp(r'[\u4e00-\u9fff]').hasMatch(title),
-            isTrue,
-            reason: 'menu title "$title" is not localized',
+            RegExp(
+              r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]',
+            ).hasMatch(title),
+            isFalse,
+            reason: 'Base menu title "$title" must not contain CJK',
           );
           expect(
-            RegExp(r'^[A-Za-z0-9 .,:/…\-]+$').hasMatch(title),
+            RegExp(r'[\u3000-\u303f\uff00-\uffef]').hasMatch(title),
             isFalse,
-            reason: 'menu title "$title" is still pure English',
+            reason: 'Base menu title "$title" must use ASCII punctuation',
           );
         }
         expect(
-          visible,
+          titles,
           containsAll(<String>[
-            '编辑',
-            '显示',
-            '窗口',
-            '帮助',
-            '撤销',
-            '重做',
-            '剪切',
-            '拷贝',
-            '粘贴',
-            '粘贴并匹配样式',
-            '删除',
-            '全选',
-            '查找',
-            '拼写和语法',
-            '替换',
-            '变换',
-            '语音',
-            '查找并替换…',
-            '查找下一个',
-            '查找上一个',
-            '使用所选内容查找',
-            '跳到所选内容',
-            '显示拼写和语法',
-            '立即检查文稿',
-            '键入时检查拼写',
-            '检查拼写和语法',
-            '自动纠正拼写',
-            '显示替换',
-            '智能拷贝/粘贴',
-            '智能引号',
-            '智能破折号',
-            '智能链接',
-            '数据检测器',
-            '文本替换',
-            '转换为大写',
-            '转换为小写',
-            '首字母大写',
-            '开始朗读',
-            '停止朗读',
-            '进入全屏',
-            '关闭窗口',
-            '最小化',
-            '缩放',
-            '全部置于顶层',
+            'D3200 Bridge',
+            'About D3200 Bridge',
+            'Hide D3200 Bridge',
+            'Quit D3200 Bridge',
+            'Edit',
+            'View',
+            'Window',
+            'Help',
+            'Undo',
+            'Redo',
+            'Cut',
+            'Copy',
+            'Paste',
+            'Paste and Match Style',
+            'Delete',
+            'Select All',
+            'Find',
+            'Spelling and Grammar',
+            'Substitutions',
+            'Transformations',
+            'Speech',
+            'Find and Replace…',
+            'Find Next',
+            'Find Previous',
+            'Use Selection for Find',
+            'Jump to Selection',
+            'Show Spelling and Grammar',
+            'Check Document Now',
+            'Check Spelling While Typing',
+            'Check Grammar With Spelling',
+            'Correct Spelling Automatically',
+            'Show Substitutions',
+            'Smart Copy/Paste',
+            'Smart Quotes',
+            'Smart Dashes',
+            'Smart Links',
+            'Data Detectors',
+            'Text Replacement',
+            'Make Upper Case',
+            'Make Lower Case',
+            'Capitalize',
+            'Start Speaking',
+            'Stop Speaking',
+            'Enter Full Screen',
+            'Close',
+            'Minimize',
+            'Zoom',
+            'Bring All to Front',
           ]),
         );
-        for (final english in const [
-          'Preferences',
-          'Services',
-          'About',
-          'Hide',
-          'Hide Others',
-          'Show All',
-          'Quit',
-          'Edit',
-          'Undo',
-          'Redo',
-          'Cut',
-          'Copy',
-          'Paste',
-          'Delete',
-          'Select All',
-          'Find',
-          'Spelling',
-          'Substitutions',
-          'Transformations',
-          'Speech',
-          'View',
-          'Window',
-          'Close',
-          'Minimize',
-          'Zoom',
-          'Bring All to Front',
-          'Help',
+        // The Chinese titles moved verbatim into the zh-Hans strings table,
+        // keyed by the xib ObjectIDs.
+        expect(mainMenuEntries, hasLength(64));
+        for (final zh in const <String>[
+          '编辑',
+          '显示',
+          '窗口',
+          '帮助',
+          '撤销',
+          '重做',
+          '剪切',
+          '拷贝',
+          '粘贴',
+          '粘贴并匹配样式',
+          '删除',
+          '全选',
+          '查找',
+          '拼写和语法',
+          '替换',
+          '变换',
+          '语音',
+          '查找并替换…',
+          '查找下一个',
+          '查找上一个',
+          '使用所选内容查找',
+          '跳到所选内容',
+          '显示拼写和语法',
+          '立即检查文稿',
+          '键入时检查拼写',
+          '检查拼写和语法',
+          '自动纠正拼写',
+          '显示替换',
+          '智能拷贝/粘贴',
+          '智能引号',
+          '智能破折号',
+          '智能链接',
+          '数据检测器',
+          '文本替换',
+          '转换为大写',
+          '转换为小写',
+          '首字母大写',
+          '开始朗读',
+          '停止朗读',
+          '进入全屏',
+          '关闭窗口',
+          '最小化',
+          '缩放',
+          '全部置于顶层',
         ]) {
           expect(
-            titles,
-            isNot(contains(english)),
-            reason: 'the visible title "$english" must be localized',
+            mainMenuEntries.values,
+            contains(zh),
+            reason: 'zh-Hans MainMenu.strings lost "$zh"',
           );
         }
+        for (final (id, zh) in const <(String, String)>[
+          ('AYu-sK-qS6', 'Main Menu'),
+          ('1Xt-HY-uBw', 'D3200 Bridge'),
+          ('uQy-DD-JDr', 'D3200 Bridge'),
+          ('5kV-Vb-QxS', '关于 D3200 Bridge'),
+          ('NMo-om-nkz', '服务'),
+          ('Olw-nP-bQN', '隐藏 D3200 Bridge'),
+          ('Vdr-fp-XzO', '隐藏其他'),
+          ('Kd2-mp-pUS', '全部显示'),
+          ('4sb-4s-VLi', '退出 D3200 Bridge'),
+          ('5QF-Oa-p0T', '编辑'),
+          ('H8h-7b-M4v', '显示'),
+          ('Td7-aD-5lo', '窗口'),
+          ('W22-Cl-001', '关闭窗口'),
+          ('EPT-qC-fAb', '帮助'),
+          ('QvC-M9-y7g', 'D3200 Bridge'),
+        ]) {
+          expect(
+            mainMenuEntries['$id.title'],
+            zh,
+            reason: 'zh-Hans ObjectID mapping for $id',
+          );
+        }
+        expect(xib, isNot(contains('关于 D3200 Bridge')));
+        expect(mainMenuStrings, isNot(contains('Preferences')));
       },
     );
 
@@ -650,16 +866,27 @@ void main() {
         expect(appleEnd, greaterThan(appleStart));
         final apple = xib.substring(appleStart, appleEnd);
         expect(itemTitles(apple), <String>[
-          '关于 D3200 Bridge',
+          'About D3200 Bridge',
           '---',
-          '服务',
+          'Services',
           '---',
-          '隐藏 D3200 Bridge',
-          '隐藏其他',
-          '全部显示',
+          'Hide D3200 Bridge',
+          'Hide Others',
+          'Show All',
           '---',
-          '退出 D3200 Bridge',
+          'Quit D3200 Bridge',
         ]);
+        // The same app menu in Chinese, keyed by the frozen xib ObjectIDs.
+        for (final (id, zh) in const <(String, String)>[
+          ('5kV-Vb-QxS', '关于 D3200 Bridge'),
+          ('NMo-om-nkz', '服务'),
+          ('Olw-nP-bQN', '隐藏 D3200 Bridge'),
+          ('Vdr-fp-XzO', '隐藏其他'),
+          ('Kd2-mp-pUS', '全部显示'),
+          ('4sb-4s-VLi', '退出 D3200 Bridge'),
+        ]) {
+          expect(mainMenuEntries['$id.title'], zh);
+        }
         // A dead standard item with no action/target used to sit here and was
         // permanently disabled by AppKit; it must not come back.
         expect(xib, isNot(contains('Preferences…')));
@@ -681,9 +908,10 @@ void main() {
       expect(windowTag, contains('customClass="MainFlutterWindow"'));
       expect(windowTag, contains('releasedWhenClosed="NO"'));
       expect(xib, isNot(contains('APP_NAME')));
+      expect(mainMenuEntries['QvC-M9-y7g.title'], 'D3200 Bridge');
     });
 
-    test('the Window menu keeps 关闭窗口 first with the default ⌘W', () {
+    test('the Window menu keeps Close first with the default ⌘W', () {
       final windowStart = xib.indexOf('systemMenu="window"');
       expect(windowStart, greaterThanOrEqualTo(0));
       final window = xib.substring(
@@ -691,15 +919,24 @@ void main() {
         xib.indexOf('</menu>', windowStart),
       );
       expect(itemTitles(window), <String>[
-        '关闭窗口',
+        'Close',
         '---',
-        '最小化',
-        '缩放',
+        'Minimize',
+        'Zoom',
         '---',
-        '全部置于顶层',
+        'Bring All to Front',
       ]);
+      for (final (id, zh) in const <(String, String)>[
+        ('Td7-aD-5lo', '窗口'),
+        ('W22-Cl-001', '关闭窗口'),
+        ('OY7-WF-poV', '最小化'),
+        ('R4o-n2-Eq4', '缩放'),
+        ('LE2-aR-0XJ', '全部置于顶层'),
+      ]) {
+        expect(mainMenuEntries['$id.title'], zh);
+      }
 
-      final close = itemBlock('关闭窗口');
+      final close = itemBlock('Close');
       expect(close, isNotNull);
       expect(close!, contains('keyEquivalent="w"'));
       expect(
@@ -737,37 +974,43 @@ void main() {
       );
 
       expect(
-        itemBlock('关于 D3200 Bridge'),
+        itemBlock('About D3200 Bridge'),
         contains('selector="orderFrontStandardAboutPanel:"'),
       );
-      expect(itemBlock('撤销'), contains('selector="undo:"'));
-      expect(itemBlock('重做'), contains('selector="redo:"'));
-      expect(itemBlock('全选'), contains('selector="selectAll:"'));
-      expect(itemBlock('退出 D3200 Bridge'), contains('selector="terminate:"'));
-      expect(itemBlock('隐藏其他'), contains('selector="hideOtherApplications:"'));
-      expect(itemBlock('全部显示'), contains('selector="unhideAllApplications:"'));
-      expect(itemBlock('关闭窗口'), contains('selector="closeMainWindow:"'));
-      expect(itemBlock('关闭窗口'), contains('target="Voe-Tx-rLC"'));
+      expect(itemBlock('Undo'), contains('selector="undo:"'));
+      expect(itemBlock('Redo'), contains('selector="redo:"'));
+      expect(itemBlock('Select All'), contains('selector="selectAll:"'));
+      expect(itemBlock('Quit D3200 Bridge'), contains('selector="terminate:"'));
+      expect(
+        itemBlock('Hide Others'),
+        contains('selector="hideOtherApplications:"'),
+      );
+      expect(
+        itemBlock('Show All'),
+        contains('selector="unhideAllApplications:"'),
+      );
+      expect(itemBlock('Close'), contains('selector="closeMainWindow:"'));
+      expect(itemBlock('Close'), contains('target="Voe-Tx-rLC"'));
 
       for (final entry in const <String, String>{
-        '隐藏 D3200 Bridge': 'h',
-        '隐藏其他': 'h',
-        '退出 D3200 Bridge': 'q',
-        '撤销': 'z',
-        '重做': 'Z',
-        '剪切': 'x',
-        '拷贝': 'c',
-        '粘贴': 'v',
-        '粘贴并匹配样式': 'V',
-        '全选': 'a',
-        '查找下一个': 'g',
-        '查找上一个': 'G',
-        '使用所选内容查找': 'e',
-        '跳到所选内容': 'j',
-        '显示拼写和语法': ':',
-        '立即检查文稿': ';',
-        '进入全屏': 'f',
-        '关闭窗口': 'w',
+        'Hide D3200 Bridge': 'h',
+        'Hide Others': 'h',
+        'Quit D3200 Bridge': 'q',
+        'Undo': 'z',
+        'Redo': 'Z',
+        'Cut': 'x',
+        'Copy': 'c',
+        'Paste': 'v',
+        'Paste and Match Style': 'V',
+        'Select All': 'a',
+        'Find Next': 'g',
+        'Find Previous': 'G',
+        'Use Selection for Find': 'e',
+        'Jump to Selection': 'j',
+        'Show Spelling and Grammar': ':',
+        'Check Document Now': ';',
+        'Enter Full Screen': 'f',
+        'Close': 'w',
       }.entries) {
         expect(
           RegExp(
@@ -780,19 +1023,19 @@ void main() {
       }
 
       expect(
-        itemBlock('查找并替换…'),
+        itemBlock('Find and Replace…'),
         contains('keyEquivalentModifierMask" option="YES" command="YES"'),
       );
       expect(
-        itemBlock('粘贴并匹配样式'),
+        itemBlock('Paste and Match Style'),
         contains('keyEquivalentModifierMask" option="YES" command="YES"'),
       );
       expect(
-        itemBlock('隐藏其他'),
+        itemBlock('Hide Others'),
         contains('keyEquivalentModifierMask" option="YES" command="YES"'),
       );
       expect(
-        itemBlock('进入全屏'),
+        itemBlock('Enter Full Screen'),
         contains('keyEquivalentModifierMask" control="YES" command="YES"'),
       );
     });
@@ -805,12 +1048,13 @@ void main() {
           .allMatches(xib)
           .map((match) => match.group(1)!)
           .toList();
-      expect(fItems, <String>['进入全屏']);
+      expect(fItems, <String>['Enter Full Screen']);
 
       // The item that used to own ⌘F is gone entirely. The ⌘W close command
       // must survive the deletion, still wired to the AppDelegate.
       expect(xib, isNot(contains('title="查找…"')));
-      final close = itemBlock('关闭窗口');
+      expect(xib, isNot(contains('title="Find…"')));
+      final close = itemBlock('Close');
       expect(close, isNotNull);
       expect(close!, contains('keyEquivalent="w"'));
       expect(close, contains('selector="closeMainWindow:"'));
@@ -870,10 +1114,9 @@ void main() {
   });
 
   group('native copy and frozen labels', () {
-    final popover = File('macos/Runner/MenuBar/MenuBarPopover.swift')
-        .readAsStringSync();
+    final popover = popoverSource;
 
-    test('native frozen labels are byte-equal to the Dart snapshot', () {
+    test('frozen labels agree across ARB, Swift default table and snapshot', () {
       final connecting = RegExp(r'static let connecting = "([^"]+)"')
           .firstMatch(popover)!
           .group(1)!;
@@ -882,31 +1125,118 @@ void main() {
           .group(1)!;
       expect(connecting, '正在连接…');
       expect(unknown, '录音状态待确认');
-      expect(snapshotDart, contains("_connectingLabel = '$connecting';"));
+
+      // Three-way consistency: ARB zh == MenuBarStrings.zh (resolved through
+      // the frozen labels) == MenuBarFrozenLabels. The Dart snapshot reads
+      // both labels from the generated localizations instead of carrying a
+      // frozen literal of its own.
+      expect(arbZh['menuStateConnecting'], connecting);
+      expect(arbZh['menuStateTakeUnknown'], unknown);
+      expect(zhStrings['stateConnecting'], connecting);
+      expect(zhStrings['stateTakeUnknown'], unknown);
       expect(
-        snapshotDart,
-        contains("if (takeStateUnknown) return '$unknown';"),
+        menuBarStrings,
+        contains('stateConnecting: MenuBarFrozenLabels.connecting,'),
+      );
+      expect(
+        menuBarStrings,
+        contains('stateTakeUnknown: MenuBarFrozenLabels.takeStateUnknown,'),
+      );
+      expect(snapshotDart, contains('l.menuStateConnecting'));
+      expect(snapshotDart, contains('l.menuStateTakeUnknown'));
+      expect(snapshotDart, isNot(contains('_connectingLabel')));
+      expect(snapshotDart, isNot(contains("'$connecting'")));
+      expect(snapshotDart, isNot(contains("'$unknown'")));
+
+      // English must actually differ; otherwise the frozen comparison would
+      // silently match the English labels too.
+      expect(arbEn['menuStateConnecting'], isNot(connecting));
+      expect(arbEn['menuStateTakeUnknown'], isNot(unknown));
+      expect(arbEn['menuStateConnecting'], isA<String>());
+      expect(arbEn['menuStateTakeUnknown'], isA<String>());
+      expect(
+        RegExp(
+          r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]',
+        ).hasMatch(arbEn['menuStateConnecting']! as String),
+        isFalse,
+      );
+      expect(
+        RegExp(
+          r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]',
+        ).hasMatch(arbEn['menuStateTakeUnknown']! as String),
+        isFalse,
       );
     });
 
-    test('the legacy menu and the popover share one transport wording', () {
-      for (final title in const ['开始录音', '暂停录音', '继续录音', '结束录音']) {
+    test('the legacy menu and the popover share one default table wording', () {
+      for (final (field, zh) in const [
+        ('startRecording', '开始录音'),
+        ('pauseRecording', '暂停录音'),
+        ('resumeRecording', '继续录音'),
+        ('stopRecording', '结束录音'),
+      ]) {
+        expect(zhStrings[field], zh, reason: 'default table $field');
         expect(
           native,
-          contains('makeItem("$title"'),
-          reason: 'legacy menu item $title',
+          contains('makeItem(strings.$field,'),
+          reason: 'legacy menu item $field must read the active table',
         );
         expect(
           popover,
-          contains('title: "$title"'),
-          reason: 'popover row $title',
+          contains('title: strings.$field,'),
+          reason: 'popover row $field must read the active table',
         );
       }
-      expect(popover, contains('title: "取消自动开始"'));
-      expect(popover, contains('title: "停止扫描"'));
-      expect(popover, contains('title: "连接设备"'));
-      expect(popover, contains('title: "更多…"'));
-      expect(popover, contains('title: "打开工作台"'));
+      for (final (field, zh) in const [
+        ('cancelQueuedStart', '取消自动开始'),
+        ('stopScan', '停止扫描'),
+        ('connectDevice', '连接设备'),
+        ('more', '更多…'),
+        ('openWorkbench', '打开工作台'),
+      ]) {
+        expect(zhStrings[field], zh, reason: 'default table $field');
+        expect(popover, contains('title: strings.$field'));
+      }
+    });
+
+    test('the string table merges only known string fields', () {
+      final fields = RegExp(r'^\s*var (\w+): String$', multiLine: true)
+          .allMatches(menuBarStrings)
+          .map((match) => match.group(1)!)
+          .toList();
+      expect(fields, hasLength(58));
+      expect(menuBarStrings, contains('var revision: Int = 0'));
+      expect(
+        menuBarStrings,
+        contains('static private(set) var current = MenuBarStrings.zh'),
+      );
+      expect(
+        menuBarStrings,
+        contains('static private(set) var previous = MenuBarStrings.zh'),
+      );
+      expect(
+        menuBarStrings,
+        contains('static func activate(_ next: MenuBarStrings)'),
+      );
+      expect(menuBarStrings, contains('static func resetForTesting()'));
+      expect(
+        menuBarStrings,
+        contains('func merging(_ values: [String: Any]) -> MenuBarStrings'),
+      );
+      for (final field in fields) {
+        expect(
+          menuBarStrings,
+          contains(
+            'if let v = values["$field"] as? String { copy.$field = v }',
+          ),
+          reason: 'merging must copy the String value for $field',
+        );
+      }
+      // Only the known 58 fields are read; unknown keys and non-String values
+      // fall through untouched.
+      expect('values["'.allMatches(menuBarStrings).length, 58);
+      expect(menuBarStrings, contains('var copy = self'));
+      expect(menuBarStrings, isNot(contains('values["locale"]')));
     });
 
     test('the snapshot key contract stays 25 keys / 29 literals', () {
@@ -1001,27 +1331,52 @@ void main() {
       final alertBody = slice(
         native,
         'private func presentUnbindConfirmation()',
+        'private func makeUnbindAlert()',
+      );
+      // The wording and button labels come from the active string table; the
+      // default zh values keep the frozen unbind contract.
+      expect(zhStrings['unbindTitle'], '确认解绑？');
+      expect(zhStrings['unbindBody1'], '解绑命令与飞书相同，payload 00。');
+      expect(zhStrings['unbindBody2'], '解绑不会清空录音或恢复出厂。');
+      expect(zhStrings['unbindBody3'], '成功后会断开连接。');
+      expect(zhStrings['unbindBody4'], '解绑只移除本机的绑定记录，设备上的录音仍会保留。');
+      expect(zhStrings['cancel'], '取消');
+      expect(zhStrings['unbind'], '解绑');
+      final alertFactory = slice(
+        native,
+        'private func makeUnbindAlert()',
         '@objc private func quit()',
       );
-      expect(alertBody, contains('alert.messageText = "确认解绑？"'));
-      expect(alertBody, contains('解绑命令与飞书相同，payload 00。'));
-      expect(alertBody, contains('解绑不会清空录音或恢复出厂。'));
-      expect(alertBody, contains('成功后会断开连接。'));
-      expect(alertBody, contains('解绑只移除本机的绑定记录，设备上的录音仍会保留。'));
-      // 取消 is first and Escape, 解绑 is second and destructive, so
+      expect(alertFactory, contains('alert.messageText = strings.unbindTitle'));
+      for (final field in const [
+        'unbindBody1',
+        'unbindBody2',
+        'unbindBody3',
+        'unbindBody4',
+      ]) {
+        expect(
+          alertFactory,
+          contains('strings.$field,'),
+          reason: 'the alert body must read strings.$field',
+        );
+      }
+      expect(alertFactory, contains('].joined(separator: "\\n")'));
+      // Cancel is first and Escape, Unbind is second and destructive, so
       // Return answers the alert with Cancel.
-      expect(alertBody, contains('alert.addButton(withTitle: "取消")'));
-      expect(alertBody, contains('alert.addButton(withTitle: "解绑")'));
+      expect(alertFactory, contains('alert.addButton(withTitle: strings.cancel)'));
+      expect(alertFactory, contains('alert.addButton(withTitle: strings.unbind)'));
       expect(
-        alertBody.indexOf('alert.addButton(withTitle: "取消")'),
-        lessThan(alertBody.indexOf('alert.addButton(withTitle: "解绑")')),
+        alertFactory.indexOf('alert.addButton(withTitle: strings.cancel)'),
+        lessThan(
+          alertFactory.indexOf('alert.addButton(withTitle: strings.unbind)'),
+        ),
       );
       expect(
-        alertBody,
+        alertFactory,
         contains(r'alert.buttons.first?.keyEquivalent = "\u{1b}"'),
       );
       expect(
-        alertBody,
+        alertFactory,
         contains('alert.buttons[1].hasDestructiveAction = true'),
       );
       expect(alertBody, contains('alert.runModal()'));
@@ -1084,9 +1439,18 @@ void main() {
 
   group('legacy menu entries', () {
     test('disconnect, bind and unbind keep their legacy selectors', () {
-      expect(native, contains('makeItem("断开连接", #selector(disconnectDevice))'));
-      expect(native, contains('makeItem("绑定设备", #selector(bindDevice))'));
-      expect(native, contains('makeItem("解绑设备…", #selector(unbindDevice))'));
+      expect(zhStrings['disconnectDevice'], '断开连接');
+      expect(zhStrings['bindDevice'], '绑定设备');
+      expect(zhStrings['unbindDevice'], '解绑设备…');
+      expect(
+        native,
+        contains('makeItem(strings.disconnectDevice, #selector(disconnectDevice))'),
+      );
+      expect(native, contains('makeItem(strings.bindDevice, #selector(bindDevice))'));
+      expect(
+        native,
+        contains('makeItem(strings.unbindDevice, #selector(unbindDevice))'),
+      );
       // The popover never owned these commands: its unreachable action
       // cases and the unbind-sheet callback were deleted and neither may
       // return.
@@ -1103,44 +1467,68 @@ void main() {
     });
 
     test('the legacy audio profile menu keeps four modes and checkmarks', () {
-      final popoverSource = File('macos/Runner/MenuBar/MenuBarPopover.swift')
-          .readAsStringSync();
       final profileBody = slice(
         native,
         'private func makeAudioProfileMenu()',
-        'private func makeConnectMenu()',
+        'private func applyStaticTitles()',
       );
       // The menu consumes the one shared option list instead of keeping a
       // second copy of the four (id, title) tuples.
       expect(profileBody, contains('MenuBarProfileOptions.all'));
       expect(profileBody, isNot(contains('("far", "远端")')));
       expect(profileBody, isNot(contains('("off", "原声")')));
-      expect(profileBody, contains('NSMenuItem(title: "声场模式"'));
+      expect(zhStrings['audioProfileMenuTitle'], '声场模式');
+      expect(
+        profileBody,
+        contains('NSMenuItem(title: strings.audioProfileMenuTitle'),
+      );
       expect(profileBody, contains('#selector(chooseAudioProfile(_:))'));
       expect(profileBody, contains('item.representedObject = '));
       expect(profileBody, contains('item.state = '));
       expect(profileBody, contains('profileItems['));
 
-      // Exactly these four (id, title) tuples, in the settings-page order:
+      // Exactly these four (id, field) tuples, in the settings-page order:
       // the bypass mode stays last so both surfaces agree on the segments.
+      // The titles come from the active table.
       final options = slice(
         popoverSource,
         'enum MenuBarProfileOptions {',
         '\n}',
       );
+      expect(options, contains('let strings = MenuBarStrings.current'));
       var lastId = -1;
       for (final tuple in const [
-        ('far', '远端'),
-        ('shirt', '衣领'),
-        ('close', '贴嘴'),
-        ('off', '原声'),
+        ('far', 'profileFar', '远端'),
+        ('shirt', 'profileShirt', '衣领'),
+        ('close', 'profileClose', '贴嘴'),
+        ('off', 'profileOff', '原声'),
       ]) {
         expect(options, contains('id: "${tuple.$1}"'));
-        expect(options, contains('title: "${tuple.$2}"'));
+        expect(options, contains('title: strings.${tuple.$2}'));
+        expect(zhStrings[tuple.$2], tuple.$3);
         final at = options.indexOf('"${tuple.$1}"');
         expect(at, greaterThan(lastId), reason: 'shared option order');
         lastId = at;
       }
+
+      // A localization push re-applies the legacy titles too.
+      final staticTitles = slice(
+        native,
+        'private func applyStaticTitles()',
+        'private func makeConnectMenu()',
+      );
+      expect(
+        staticTitles,
+        contains('audioProfileRootItem?.title = strings.audioProfileMenuTitle'),
+      );
+      expect(
+        staticTitles,
+        contains('for option in MenuBarProfileOptions.all {'),
+      );
+      expect(
+        staticTitles,
+        contains('profileItems[option.id]?.title = option.title'),
+      );
 
       final selectBody = slice(
         native,
@@ -1262,6 +1650,8 @@ void main() {
       expect(seam, contains('static func snapshot()'));
       expect(seam, contains('static func setOnDidChange('));
       expect(seam, contains('static func markAllRead()'));
+      expect(seam, contains('static func setAlertLocale('));
+      expect(seam, contains('static func alertLocaleIdentifier()'));
 
       final controller = native.substring(
         native.indexOf('final class MenuBarController'),
@@ -1368,7 +1758,7 @@ void main() {
     test('the context and the typed action carry the new data', () {
       final contextBody = slice(
         native,
-        'private func updatePopoverContext()',
+        'private func updatePopoverContext(force: Bool = false)',
         'private func handlePopoverAction(',
       );
       expect(
@@ -1382,6 +1772,17 @@ void main() {
       expect(contextBody, contains('recentAlerts: notificationRecent'));
       expect(contextBody, isNot(contains('MenuBarDefaultInputRow')));
       expect(contextBody, isNot(contains('defaultInputWarning')));
+      expect(
+        contextBody,
+        contains('popoverController?.update(context: context, force: true)'),
+        reason: 'a localization push forces the popover to re-apply',
+      );
+      expect(
+        contextBody,
+        contains(
+          'stateLabel: storedString(SnapshotKey.stateLabel) ?? strings.stateDisconnected',
+        ),
+      );
 
       final handler = slice(
         native,
@@ -1390,6 +1791,184 @@ void main() {
       );
       expect(handler, contains('case .setAudioProfile(let id):'));
       expect(handler, contains('applyAudioProfile(id)'));
+    });
+  });
+
+  group('localization push', () {
+    test('the soundcore/menubar channel routes updateLocalization', () {
+      expect(native, contains('call.method == "updateLocalization"'));
+      expect(
+        native,
+        contains('handleLocalizationCall(arguments: call.arguments, result: result)'),
+      );
+      final handler = slice(
+        native,
+        'func handleLocalizationCall(arguments: Any?, result: @escaping FlutterResult)',
+        'func applyLocalization(_ payload: [String: Any])',
+      );
+      expect(handler, contains('guard let payload = arguments as? [String: Any]'));
+      expect(handler, contains('let locale = payload["locale"] as? String'));
+      expect(handler, contains('locale == "zh" || locale == "en"'));
+      expect(handler, contains('payload["strings"] is [String: Any]'));
+      expect(handler, contains('code: "bad_args"'));
+      expect(
+        handler,
+        contains('message: "updateLocalization expects {locale: zh|en, strings: map}"'),
+      );
+      expect(handler, contains('applyLocalization(payload)'));
+      expect(handler, contains('result(nil)'));
+    });
+
+    test('applyLocalization swaps the table and refreshes every surface', () {
+      final applyBody = slice(
+        native,
+        'func applyLocalization(_ payload: [String: Any])',
+        'private static func boolValue(',
+      );
+      expect(applyBody, contains('let merged = strings.merging(values)'));
+      expect(
+        applyBody,
+        contains('if merged == strings && locale == stringsLocale {'),
+        reason: 'the same locale and table must not repaint',
+      );
+      expect(applyBody, contains('previousStrings = strings'));
+      expect(applyBody, contains('next.revision = strings.revision + 1'));
+      expect(applyBody, contains('strings = next'));
+      expect(applyBody, contains('stringsLocale = locale'));
+      expect(applyBody, contains('MenuBarStrings.activate(next)'));
+      expect(applyBody, contains('applyStaticTitles()'));
+      expect(applyBody, contains('renderedKey = ""'));
+      expect(applyBody, contains('render()'));
+      expect(applyBody, contains('updatePopoverContext(force: true)'));
+      expect(
+        applyBody,
+        contains('let localeIdentifier = locale == "zh" ? "zh_CN" : "en_US"'),
+      );
+      expect(applyBody, contains('Task { @MainActor [weak self] in'));
+      expect(
+        applyBody,
+        contains('NotificationServiceAccess.setAlertLocale(localeIdentifier)'),
+      );
+      expect(applyBody, contains('self?.refreshAlertPresentation()'));
+      expect(
+        applyBody,
+        contains('alertBadge?.setAccessibilityLabel(strings.badgeUnread)'),
+      );
+      expect(
+        applyBody,
+        isNot(contains('MainActor.assumeIsolated')),
+        reason: 'macOS 12 has no assumeIsolated; the formatter hop uses Task',
+      );
+
+      // The controller stores the active and previous tables and starts in zh.
+      expect(native, contains('private var strings = MenuBarStrings.zh'));
+      expect(
+        native,
+        contains('private var previousStrings = MenuBarStrings.zh'),
+      );
+      expect(native, contains('private var stringsLocale = "zh"'));
+
+      // Static titles are re-applied to every one-shot menu item.
+      final staticTitles = slice(
+        native,
+        'private func applyStaticTitles()',
+        'private func makeConnectMenu()',
+      );
+      for (final item in const [
+        'disconnectItem',
+        'bindItem',
+        'unbindItem',
+        'startItem',
+        'pauseItem',
+        'resumeItem',
+        'stopItem',
+        'showWindowItem',
+        'quitItem',
+        'connectRoot',
+        'connectOfflineItem',
+        'scanItem',
+        'stopScanItem',
+        'audioProfileRootItem',
+      ]) {
+        expect(
+          staticTitles,
+          contains('$item?.title = strings.'),
+          reason: '$item must be retitled after a localization push',
+        );
+      }
+    });
+
+    test('render includes the table revision and reads the active table', () {
+      final renderBody = renderBodyOf(native);
+      expect(renderBody, contains('"rev\\(strings.revision)"'));
+      expect(
+        renderBody,
+        contains(
+          'let stateLabel = storedString(SnapshotKey.stateLabel) ?? strings.stateDisconnected',
+        ),
+      );
+      expect(
+        renderBody,
+        contains(
+          'statusRow?.title = strings.stateRowPrefix.replacingOccurrences(of: "{value}", with: stateLabel)',
+        ),
+      );
+      expect(
+        renderBody,
+        contains(
+          'deviceRow?.title = strings.deviceRowPrefix.replacingOccurrences(of: "{value}", with: deviceName)',
+        ),
+      );
+      expect(
+        renderBody,
+        contains(
+          'deviceRow?.title = strings.deviceRowPrefix.replacingOccurrences(of: "{value}", with: "")',
+        ),
+      );
+      expect(
+        renderBody,
+        contains('MenuBarFrozenLabels.isConnecting(stateLabel, current: strings, previous: previousStrings)'),
+      );
+      expect(
+        renderBody,
+        contains(
+          'MenuBarFrozenLabels.isTakeStateUnknown(stateLabel, current: strings, previous: previousStrings)',
+        ),
+      );
+    });
+
+    test('the debug seam resets the table and exposes localization probes', () {
+      final install = slice(
+        native,
+        'func installForTesting() {',
+        'func uninstallForTesting() {',
+      );
+      expect(install, contains('strings = MenuBarStrings.zh'));
+      expect(install, contains('previousStrings = MenuBarStrings.zh'));
+      expect(install, contains('stringsLocale = "zh"'));
+      expect(install, contains('MenuBarStrings.resetForTesting()'));
+      final uninstall = slice(
+        native,
+        'func uninstallForTesting() {',
+        'var statusItemForTesting:',
+      );
+      expect(uninstall, contains('strings = MenuBarStrings.zh'));
+      expect(uninstall, contains('previousStrings = MenuBarStrings.zh'));
+      expect(uninstall, contains('stringsLocale = "zh"'));
+      expect(uninstall, contains('MenuBarStrings.resetForTesting()'));
+      for (final seam in const [
+        'var stringsForTesting: MenuBarStrings',
+        'var previousStringsForTesting: MenuBarStrings',
+        'var stringsLocaleForTesting: String',
+        'var renderedKeyForTesting: String',
+        'func alertBadgeAccessibilityLabelForTesting() -> String?',
+        'func alertLocaleIdentifierForTesting() -> String',
+        'var popoverForceApplyCountForTesting: Int',
+        'var popoverLayoutMeasureCountForTesting: Int',
+        'func makeUnbindAlertForTesting() -> NSAlert',
+      ]) {
+        expect(native, contains(seam), reason: 'missing debug seam $seam');
+      }
     });
   });
 

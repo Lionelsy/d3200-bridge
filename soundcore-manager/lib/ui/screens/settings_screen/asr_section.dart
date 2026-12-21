@@ -147,18 +147,22 @@ class _AsrSectionState extends State<_AsrSection> {
 
   /// Exact copy for the request-timeout validation, shared by 保存 and
   /// 发送测试音频 so the two paths cannot drift.
-  static String? _timeoutValidationError(int? timeout) {
+  static String? _timeoutValidationError(int? timeout, AppLocalizations l) {
     if (timeout == null ||
         timeout < AsrSettings.minTimeoutMs ||
         timeout > AsrSettings.maxTimeoutMs) {
-      return '请求超时需为 ${AsrSettings.minTimeoutMs}–${AsrSettings.maxTimeoutMs} 毫秒'
-          '（即 1–120 秒，默认 ${AsrSettings.defaultTimeoutMs}）';
+      return l.asrSettingsTimeoutRangeError(
+        AsrSettings.minTimeoutMs,
+        AsrSettings.maxTimeoutMs,
+        AsrSettings.defaultTimeoutMs,
+      );
     }
     return null;
   }
 
   Future<void> _save() async {
     if (_saving || _probing || _testing) return;
+    final l = context.l10n;
     // Validate before touching the key backend, the settings file or the
     // running session: an out-of-range value must never be silently clamped.
     final chunk = int.tryParse(_chunkSeconds.text.trim());
@@ -167,10 +171,13 @@ class _AsrSectionState extends State<_AsrSection> {
         chunk == null ||
             chunk < AsrSettings.minChunkSeconds ||
             chunk > AsrSettings.maxChunkSeconds
-        ? '批量分块需为 ${AsrSettings.minChunkSeconds}–${AsrSettings.maxChunkSeconds} '
-              '的整数秒（默认 ${AsrSettings.defaultChunkSeconds}）'
+        ? l.asrSettingsChunkRangeError(
+            AsrSettings.minChunkSeconds,
+            AsrSettings.maxChunkSeconds,
+            AsrSettings.defaultChunkSeconds,
+          )
         : null;
-    final timeoutError = _timeoutValidationError(timeout);
+    final timeoutError = _timeoutValidationError(timeout, l);
     if (chunkError != null || timeoutError != null) {
       setState(() {
         _apiKeyError = null;
@@ -181,7 +188,11 @@ class _AsrSectionState extends State<_AsrSection> {
       messenger
         ?..hideCurrentSnackBar()
         ..showSnackBar(
-          SnackBar(content: Text('未保存：${chunkError ?? timeoutError}')),
+          SnackBar(
+            content: Text(
+              l.asrSettingsUnsavedSnack(chunkError ?? timeoutError!),
+            ),
+          ),
         );
       return;
     }
@@ -189,7 +200,7 @@ class _AsrSectionState extends State<_AsrSection> {
     final controller = context.read<RecorderController>();
     final key = _apiKey.text.trim();
     if (key.isNotEmpty && !isAsrKeyHeaderSafe(key)) {
-      const keyError = asrInvalidKeyMessage;
+      final keyError = l.asrSecretInvalidKeyFormat;
       setState(() {
         _apiKeyError = keyError;
         _chunkError = null;
@@ -198,7 +209,9 @@ class _AsrSectionState extends State<_AsrSection> {
       final messenger = ScaffoldMessenger.maybeOf(context);
       messenger
         ?..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('未保存：$keyError')));
+        ..showSnackBar(
+          SnackBar(content: Text(l.asrSettingsUnsavedSnack(keyError))),
+        );
       return;
     }
     final candidate = _settings.copyWith(
@@ -286,8 +299,9 @@ class _AsrSectionState extends State<_AsrSection> {
   /// untouched.
   Future<void> _testTranscription() async {
     if (_testing || _saving || _probing) return;
+    final l = context.l10n;
     final rawTimeout = int.tryParse(_timeoutMs.text.trim());
-    final timeoutError = _timeoutValidationError(rawTimeout);
+    final timeoutError = _timeoutValidationError(rawTimeout, l);
     if (rawTimeout == null || timeoutError != null) {
       setState(() {
         _apiKeyError = null;
@@ -296,13 +310,17 @@ class _AsrSectionState extends State<_AsrSection> {
       final messenger = ScaffoldMessenger.maybeOf(context);
       messenger
         ?..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('未实测：$timeoutError')));
+        ..showSnackBar(
+          SnackBar(
+            content: Text(l.asrSettingsNotTestedSnack(timeoutError!)),
+          ),
+        );
       return;
     }
     final controller = context.read<RecorderController>();
     final key = _apiKey.text.trim();
     if (key.isNotEmpty && !isAsrKeyHeaderSafe(key)) {
-      const keyError = asrInvalidKeyMessage;
+      final keyError = l.asrSecretInvalidKeyFormat;
       setState(() {
         _apiKeyError = keyError;
         _timeoutError = null;
@@ -310,7 +328,9 @@ class _AsrSectionState extends State<_AsrSection> {
       final messenger = ScaffoldMessenger.maybeOf(context);
       messenger
         ?..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('未实测：$keyError')));
+        ..showSnackBar(
+          SnackBar(content: Text(l.asrSettingsNotTestedSnack(keyError))),
+        );
       return;
     }
     setState(() {
@@ -336,13 +356,12 @@ class _AsrSectionState extends State<_AsrSection> {
     setState(() => _testResult = result);
   }
 
-  String get _keyHint {
+  String _keyHint(AppLocalizations l) {
     return switch (_settings.apiKeyRef) {
-      AsrSettings.apiKeyRefKeychain => '已保存到 Keychain；留空保持不变',
-      AsrSettings.apiKeyRefFile => 'Keychain 不可用：已保存到 App 容器内 0600 文件；留空保持不变',
-      AsrSettings.apiKeyRefMemory =>
-        'Keychain 与容器文件均不可用：Key 仅保存在本次运行内存，重启后需重新填写',
-      _ => '未设置（服务端未启用鉴权时可留空）',
+      AsrSettings.apiKeyRefKeychain => l.asrSettingsKeyHintKeychain,
+      AsrSettings.apiKeyRefFile => l.asrSettingsKeyHintFile,
+      AsrSettings.apiKeyRefMemory => l.asrSettingsKeyHintMemory,
+      _ => l.asrSettingsKeyHintNone,
     };
   }
 
@@ -373,18 +392,32 @@ class _AsrSectionState extends State<_AsrSection> {
         children: [first, const SizedBox(height: AppSpacing.sm), second],
       );
     }
-    return Row(
-      children: [
-        Expanded(child: first),
-        const SizedBox(width: AppSpacing.sm),
-        Expanded(child: second),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final stack =
+            constraints.maxWidth < (2 * 240 + AppSpacing.sm) * scale;
+        if (stack) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [first, const SizedBox(height: AppSpacing.sm), second],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: first),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(child: second),
+          ],
+        );
+      },
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.watch<RecorderController>();
+    final l = context.l10n;
     final stackedFields = MediaQuery.textScalerOf(context).scale(1) >= 1.3;
     return ValueListenableBuilder<AsrServiceHealth>(
       valueListenable: AsrService.instance.health,
@@ -435,8 +468,13 @@ class _AsrSectionState extends State<_AsrSection> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _SettingsSwitch(
-                  title: '录音实时转文字',
-                  subtitle: _subtitle(health, detail, configured: configured),
+                  title: l.asrSettingsSwitchTitle,
+                  subtitle: _subtitle(
+                    health,
+                    detail,
+                    configured: configured,
+                    l: l,
+                  ),
                   subtitleColor: subtitleColor,
                   // Show the real switch state. While failed/unavailable the
                   // switch cannot be turned on but an already-enabled feature
@@ -470,17 +508,17 @@ class _AsrSectionState extends State<_AsrSection> {
                                   ),
                                 ),
                                 const SizedBox(width: 6),
-                                const Text('正在检查…'),
+                                Text(l.asrSettingsChecking),
                               ],
                             )
-                          : const Text('重新检查服务'),
+                          : Text(l.asrSettingsRecheckAction),
                     ),
                   ),
                   const SizedBox(height: AppSpacing.xs),
-                  const Text(
-                    '只验证连通性，不会自动开启转写，也不会启动服务。',
-                    key: ValueKey('settings-asr-recheck-hint'),
-                    style: TextStyle(
+                  Text(
+                    l.asrSettingsRecheckHint,
+                    key: const ValueKey('settings-asr-recheck-hint'),
+                    style: const TextStyle(
                       color: AppColors.textMuted,
                       fontSize: 12,
                       height: 1.3,
@@ -489,23 +527,20 @@ class _AsrSectionState extends State<_AsrSection> {
                 ],
                 const SizedBox(height: AppSpacing.sm),
                 if (!configured && _loaded)
-                  const Text(
-                    '先在下面填写 ASR 服务地址（例如 http://127.0.0.1:8390），'
-                    '保存后开关才会可用。未配置或服务不可达时录音完全不受影响。',
-                    style: TextStyle(
+                  Text(
+                    l.asrSettingsConfigureFirstHint,
+                    style: const TextStyle(
                       color: AppColors.textSecondary,
                       fontSize: 12,
                       height: 1.3,
                     ),
                   ),
                 if (_settings.apiKeyRef == AsrSettings.apiKeyRefFile)
-                  const Padding(
-                    padding: EdgeInsets.only(top: AppSpacing.xs),
+                  Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.xs),
                     child: Text(
-                      'macOS Keychain 当前不可用（ad-hoc 签名沙箱常见），'
-                      'API Key 已保存在 App 容器内的 0600 文件（仅当前用户可读）；'
-                      '重启 App 后无需重新填写。',
-                      style: TextStyle(
+                      l.asrSettingsKeyStorageFileNote,
+                      style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 12,
                         height: 1.3,
@@ -513,12 +548,11 @@ class _AsrSectionState extends State<_AsrSection> {
                     ),
                   ),
                 if (_settings.apiKeyRef == AsrSettings.apiKeyRefMemory)
-                  const Padding(
-                    padding: EdgeInsets.only(top: AppSpacing.xs),
+                  Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.xs),
                     child: Text(
-                      'macOS Keychain 与 App 容器文件均不可用，'
-                      'API Key 只保存在本进程内存，不会写入磁盘；重启 App 后需要重新填写。',
-                      style: TextStyle(
+                      l.asrSettingsKeyStorageMemoryNote,
+                      style: const TextStyle(
                         color: AppColors.warning,
                         fontSize: 12,
                         height: 1.3,
@@ -526,11 +560,11 @@ class _AsrSectionState extends State<_AsrSection> {
                     ),
                   ),
                 if (!_loaded)
-                  const Padding(
-                    padding: EdgeInsets.only(top: AppSpacing.sm),
+                  Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.sm),
                     child: Text(
-                      '正在读取服务配置…',
-                      style: TextStyle(
+                      l.asrSettingsLoadingConfig,
+                      style: const TextStyle(
                         color: AppColors.textMuted,
                         fontSize: 12,
                       ),
@@ -559,16 +593,14 @@ class _AsrSectionState extends State<_AsrSection> {
                           onPressed: _saving || _probing || _testing
                               ? null
                               : () => _applyPreset(preset),
-                          child: Text(preset.label),
+                          child: Text(_presetLabel(preset, l)),
                         ),
                     ],
                   ),
                   const SizedBox(height: AppSpacing.xs),
-                  const Text(
-                    '快速预设只填服务地址、模型、协议与传输模式：地址不要带 /v1；'
-                    'OpenAI 预设会清空语言，其余预设保留你填写的语言；'
-                    '原生 /inference 固定为批量、免 Key。其余字段仍可手动修改。',
-                    style: TextStyle(
+                  Text(
+                    l.asrSettingsPresetHint,
+                    style: const TextStyle(
                       color: AppColors.textMuted,
                       fontSize: 12,
                       height: 1.3,
@@ -578,7 +610,7 @@ class _AsrSectionState extends State<_AsrSection> {
                   _AsrField(
                     key: const ValueKey('settings-asr-base-url'),
                     controller: _baseUrl,
-                    label: '服务地址',
+                    label: l.asrSettingsBaseUrlLabel,
                     hint: 'http://127.0.0.1:8390',
                     onChanged: (_) => setState(() {}),
                   ),
@@ -587,13 +619,15 @@ class _AsrSectionState extends State<_AsrSection> {
                     key: const ValueKey('settings-asr-api-key'),
                     controller: _apiKey,
                     label: 'API Key',
-                    hint: _keyHint,
+                    hint: _keyHint(l),
                     obscureText: !_apiKeyVisible,
                     errorText: _apiKeyError,
                     onChanged: _onKeyInputChanged,
                     suffixIcon: IconButton(
                       key: const ValueKey('settings-asr-api-key-visibility'),
-                      tooltip: _apiKeyVisible ? '隐藏 API Key' : '显示 API Key',
+                      tooltip: _apiKeyVisible
+                          ? l.asrSettingsHideKeyTooltip
+                          : l.asrSettingsShowKeyTooltip,
                       onPressed: () {
                         final next = !_apiKeyVisible;
                         if (!next) FocusScope.of(context).unfocus();
@@ -625,16 +659,16 @@ class _AsrSectionState extends State<_AsrSection> {
                           onPressed: _saving
                               ? null
                               : () => setState(() => _clearKey = true),
-                          child: const Text('清除已保存的 API Key'),
+                          child: Text(l.asrSettingsClearSavedKey),
                         ),
                       )
                     else
                       Row(
                         key: const ValueKey('settings-asr-clear-key-pending'),
                         children: [
-                          const Expanded(
+                          Expanded(
                             child: Text(
-                              '保存后将清除 API Key',
+                              l.asrSettingsClearKeyPending,
                               style: AppType.secondary,
                             ),
                           ),
@@ -646,7 +680,7 @@ class _AsrSectionState extends State<_AsrSection> {
                             onPressed: _saving
                                 ? null
                                 : () => setState(() => _clearKey = false),
-                            child: const Text('取消'),
+                            child: Text(l.commonCancel),
                           ),
                         ],
                       ),
@@ -658,22 +692,22 @@ class _AsrSectionState extends State<_AsrSection> {
                     _AsrField(
                       key: const ValueKey('settings-asr-model'),
                       controller: _model,
-                      label: '模型',
-                      hint: '留空使用服务端默认',
+                      label: l.asrSettingsModelLabel,
+                      hint: l.asrSettingsModelHint,
                       onChanged: (_) => setState(() {}),
                     ),
                     _AsrField(
                       key: const ValueKey('settings-asr-language'),
                       controller: _language,
-                      label: '语言',
-                      hint: 'zh / en；留空自动',
+                      label: l.asrSettingsLanguageLabel,
+                      hint: l.asrSettingsLanguageHint,
                       onChanged: (_) => setState(() {}),
                     ),
                     stacked: stackedFields,
                   ),
                   const SizedBox(height: AppSpacing.sm),
-                  SegmentedButton<AsrApiProtocol>(
-                    key: const ValueKey('settings-asr-protocol'),
+                  AdaptiveSegmented<AsrApiProtocol>(
+                    controlKey: const ValueKey('settings-asr-protocol'),
                     segments: [
                       for (final protocol in AsrApiProtocol.values)
                         ButtonSegment(
@@ -693,10 +727,10 @@ class _AsrSectionState extends State<_AsrSection> {
                   ),
                   if (_protocol == AsrApiProtocol.inference) ...[
                     const SizedBox(height: AppSpacing.xs),
-                    const Text(
-                      '原生 /inference 固定使用批量模式；API Key 可留空（匿名发送）。',
-                      key: ValueKey('settings-asr-protocol-hint'),
-                      style: TextStyle(
+                    Text(
+                      l.asrSettingsProtocolHint,
+                      key: const ValueKey('settings-asr-protocol-hint'),
+                      style: const TextStyle(
                         color: AppColors.textMuted,
                         fontSize: 12,
                         height: 1.3,
@@ -704,8 +738,8 @@ class _AsrSectionState extends State<_AsrSection> {
                     ),
                   ],
                   const SizedBox(height: AppSpacing.sm),
-                  SegmentedButton<AsrMode>(
-                    key: const ValueKey('settings-asr-mode'),
+                  AdaptiveSegmented<AsrMode>(
+                    controlKey: const ValueKey('settings-asr-mode'),
                     segments: [
                       for (final mode in AsrMode.values)
                         ButtonSegment(value: mode, label: Text(mode.label)),
@@ -730,8 +764,10 @@ class _AsrSectionState extends State<_AsrSection> {
                     _AsrField(
                       key: const ValueKey('settings-asr-chunk-seconds'),
                       controller: _chunkSeconds,
-                      label: '批量分块（秒）',
-                      hint: '默认 ${AsrSettings.defaultChunkSeconds}',
+                      label: l.asrSettingsChunkLabel,
+                      hint: l.asrSettingsDefaultHint(
+                        AsrSettings.defaultChunkSeconds,
+                      ),
                       keyboardType: TextInputType.number,
                       errorText: _chunkError,
                       onChanged: (_) {
@@ -743,8 +779,10 @@ class _AsrSectionState extends State<_AsrSection> {
                     _AsrField(
                       key: const ValueKey('settings-asr-timeout-ms'),
                       controller: _timeoutMs,
-                      label: '请求超时（毫秒）',
-                      hint: '默认 ${AsrSettings.defaultTimeoutMs}',
+                      label: l.asrSettingsTimeoutLabel,
+                      hint: l.asrSettingsDefaultHint(
+                        AsrSettings.defaultTimeoutMs,
+                      ),
                       keyboardType: TextInputType.number,
                       errorText: _timeoutError,
                       onChanged: (_) {
@@ -773,9 +811,9 @@ class _AsrSectionState extends State<_AsrSection> {
                         Expanded(
                           child: Semantics(
                             liveRegion: true,
-                            child: const Text(
-                              '有未保存的更改',
-                              style: TextStyle(
+                            child: Text(
+                              l.asrSettingsUnsavedChanges,
+                              style: const TextStyle(
                                 color: AppColors.warning,
                                 fontSize: 12,
                                 height: 1.3,
@@ -820,10 +858,10 @@ class _AsrSectionState extends State<_AsrSection> {
                                     ),
                                   ),
                                   const SizedBox(width: 6),
-                                  const Text('正在实测…'),
+                                  Text(l.asrSettingsTesting),
                                 ],
                               )
-                            : const Text('发送测试音频'),
+                            : Text(l.asrSettingsTestAction),
                       ),
                       FilledButton(
                         key: const ValueKey('settings-asr-save'),
@@ -849,18 +887,14 @@ class _AsrSectionState extends State<_AsrSection> {
                                   ),
                                 ),
                               )
-                            : const Text('保存服务配置'),
+                            : Text(l.asrSettingsSaveAction),
                       ),
                     ],
                   ),
                   const SizedBox(height: AppSpacing.xs),
-                  const Text(
-                    '音频会发送到上面配置的 ASR 服务。转写失败、服务不可达或开关关闭时，'
-                    '录音、虚拟麦克风与 Typeless 链路完全不受影响。'
-                    '对本地录音点「转写 / 重新转写」也会把该录音上传到上面配置的服务'
-                    '（即使实时开关关闭）。「发送测试音频」会用 1.5 秒代码合成音向当前'
-                    '表单地址发一次真实上传；它不会开启开关，也不代表流式模式可用。',
-                    style: TextStyle(
+                  Text(
+                    l.asrSettingsBodyNote,
+                    style: const TextStyle(
                       color: AppColors.textMuted,
                       fontSize: 12,
                       height: 1.3,
@@ -879,27 +913,33 @@ class _AsrSectionState extends State<_AsrSection> {
     );
   }
 
+  /// Preset button label: only the `local` preset carries localized copy;
+  /// project-name presets keep [AsrPreset.label] in every language.
+  static String _presetLabel(AsrPreset preset, AppLocalizations l) =>
+      preset.id == 'local' ? l.presetLabelLocal : preset.label;
+
   static String _subtitle(
     AsrServiceHealth health,
     String? detail, {
     required bool configured,
+    required AppLocalizations l,
   }) {
     if (!configured) {
-      return detail ?? '未配置 ASR 服务；填写地址后即可开启。';
+      return detail ?? l.asrSettingsSubtitleUnconfigured;
     }
     switch (health) {
       case AsrServiceHealth.unknown:
-        return '正在读取服务配置…';
+        return l.asrSettingsLoadingConfig;
       case AsrServiceHealth.unavailable:
-        return detail ?? 'ASR 服务不可用，功能已停用；录音不受影响。';
+        return detail ?? l.asrSettingsSubtitleUnavailable;
       case AsrServiceHealth.starting:
-        return detail ?? '正在连接 ASR 服务…录音中实时显示初稿。';
+        return detail ?? l.asrSettingsSubtitleStarting;
       case AsrServiceHealth.ready:
-        return detail ?? 'ASR 服务已就绪。录音中实时显示初稿，结束后整段精修。';
+        return detail ?? l.asrSettingsSubtitleReady;
       case AsrServiceHealth.failed:
-        return detail ?? 'ASR 服务会话中断；录音不受影响。';
+        return detail ?? l.asrSettingsSubtitleFailed;
       case AsrServiceHealth.stopped:
-        return '开启后录音中实时显示文字初稿，结束后整段精修。默认关闭。';
+        return l.asrSettingsSubtitleStopped;
     }
   }
 }
@@ -949,11 +989,11 @@ class _AsrTestResultPanel extends StatelessWidget {
             ),
           ),
         if (success)
-          const Padding(
-            padding: EdgeInsets.only(top: AppSpacing.xxs),
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xxs),
             child: Text(
-              '只证明服务接受上传并返回了响应；流式模式仍需真实录音验证。',
-              style: TextStyle(
+              context.l10n.asrSettingsTestResultHint,
+              style: const TextStyle(
                 color: AppColors.textMuted,
                 fontSize: 12,
                 height: 1.3,
@@ -1071,8 +1111,16 @@ class _AsrFieldState extends State<_AsrField> {
       style: const TextStyle(fontSize: 13),
       decoration: InputDecoration(
         isDense: true,
-        labelText: widget.label,
+        label: Tooltip(
+          message: widget.label,
+          child: Text(
+            widget.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
         hintText: widget.hint,
+        hintMaxLines: 1,
         errorText: errorText,
         errorMaxLines: 3,
         hintStyle: const TextStyle(fontSize: 12),

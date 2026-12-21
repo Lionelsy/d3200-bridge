@@ -327,8 +327,12 @@ extension _RecorderControllerRecordingLive on RecorderController {
           notifyListeners();
         }),
       );
-      statusMessage =
-          '实时录音已保存 ${s.path!.split('/').last}（${(s.bytesReceived / 1024).toStringAsFixed(1)} KB）';
+      _setStatus(
+        M.liveRecordingSaved(
+          s.path!.split('/').last,
+          (s.bytesReceived / 1024).toStringAsFixed(1),
+        ),
+      );
     } else if (transportEnded) {
       // A stream that ends without data never produces a WAV finalize step.
       _scheduleAutoTransferMissing();
@@ -486,8 +490,8 @@ extension _RecorderControllerRecordingLive on RecorderController {
     if (!encryptReady) {
       final ok = await establishEncryptSession();
       if (!ok) {
-        statusMessage = '录音暂时无法解密，请重新连接设备后重试';
-        errorMessage = '设备未就绪，无法接收实时录音';
+        _setStatus(M.decryptFailedReconnect);
+        _setError(M.deviceNotReadyLive);
         notifyListeners();
         return;
       }
@@ -501,19 +505,17 @@ extension _RecorderControllerRecordingLive on RecorderController {
     } catch (e) {
       debugPrint('[Realtime] listFiles failed: $e');
     }
-    // The list request above reports its own progress ('正在获取录音列表…').
+    // The list request above reports its own progress (StatusKind.listingFiles).
     // Only claim the status while that progress — or the recording state this
     // arm belongs to — is still what the user sees: a bind/unbind/delete ACK
     // that landed while the request was in flight must not be overwritten by
     // a late hint from a take that has since been superseded.
-    final currentStatus = statusMessage ?? '';
     final stillArming =
-        currentStatus.startsWith('正在获取录音列表') ||
-        currentStatus == '录音中' ||
-        currentStatus.startsWith('录音中 · ');
+        statusKind == StatusKind.listingFiles ||
+        statusKind == StatusKind.recording;
     if (stillArming) {
       // Packet handler will call _kickRealtimeFromFileList when list arrives.
-      statusMessage = recordingNow ? '实时传输：等待当前录音文件…' : '正在检查未导出录音…';
+      _setStatus(recordingNow ? M.liveWaitingForFile : M.checkingUnexported);
       notifyListeners();
     }
     debugPrint('[Realtime] arm auto stream ($reason)');
@@ -597,7 +599,7 @@ extension _RecorderControllerRecordingLive on RecorderController {
 
     if (fileId == null || fileId <= 0) {
       if (recording || info?.recording == true) {
-        statusMessage = '等待录音开始…';
+        _setStatus(M.waitingForRecordingStart);
         notifyListeners();
       }
       return;
@@ -677,7 +679,7 @@ extension _RecorderControllerRecordingLive on RecorderController {
     // single runner, so a burst of 1A/06/list updates cannot interleave two
     // starts (or two `1A/11` takeovers) on the wire.
     _requestLiveStart(fileId);
-    statusMessage = '正在接收录音…';
+    _setStatus(M.receivingRecording);
     notifyListeners();
   }
 
@@ -1058,8 +1060,8 @@ extension _RecorderControllerRecordingLive on RecorderController {
       if (!encryptReady) {
         final ok = await establishEncryptSession();
         if (!ok) {
-          statusMessage = '录音暂时无法解密，请重新连接设备后重试';
-          errorMessage = '设备未就绪，无法接收实时录音';
+          _setStatus(M.decryptFailedReconnect);
+          _setError(M.deviceNotReadyLive);
           notifyListeners();
           return;
         }

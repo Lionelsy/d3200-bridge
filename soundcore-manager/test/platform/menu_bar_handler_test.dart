@@ -276,6 +276,59 @@ void main() {
     );
   });
 
+  test('localization pushes ride soundcore/menubar before the presenter', () {
+    final source = File('lib/main.dart').readAsStringSync();
+    final localization = File('lib/l10n/menu_bar_localization.dart')
+        .readAsStringSync();
+
+    // Wire shape: method name, channel and {locale, strings} payload.
+    expect(
+      localization,
+      contains("static const String method = 'updateLocalization';"),
+    );
+    expect(localization, contains("const MethodChannel('soundcore/menubar')"));
+    expect(localization, contains('invokeMethod<void>('));
+    expect(localization, contains('MenuBarLocalization.method,'));
+    expect(localization, contains('MenuBarLocalization.payload(l10n),'));
+    expect(localization, contains("'locale':"));
+    expect(localization, contains("'strings':"));
+    expect(
+      localization,
+      contains("l.localeName.startsWith('zh') ? 'zh' : 'en'"),
+    );
+
+    // Startup: the initial push is awaited inside the macOS block, right
+    // before the presenter is constructed (and started).
+    final macosBlock = source.indexOf(
+      'if (defaultTargetPlatform == TargetPlatform.macOS) {',
+    );
+    final push = source.indexOf('await pushMenuBarLocalization();', macosBlock);
+    final presenter = source.indexOf(
+      '_menuBarPresenter = MenuBarPresenter(',
+      macosBlock,
+    );
+    expect(macosBlock, greaterThanOrEqualTo(0));
+    expect(push, greaterThan(macosBlock));
+    expect(presenter, greaterThan(push));
+    expect(
+      source,
+      contains("import 'l10n/menu_bar_localization.dart';"),
+    );
+
+    // Locale switches re-push only after the binding applied the new locale.
+    expect(source, contains('onLocaleApplied: (_) {'));
+    expect(source, contains('unawaited(pushMenuBarLocalization());'));
+
+    // The push stays outside StartupTimeline: no new mark or segment.
+    expect(source, isNot(contains('pushMenuBarLocalization(startup')));
+    expect(localization, isNot(contains('StartupTimeline')));
+    expect(localization, isNot(contains('startup_timeline')));
+    expect(
+      File('lib/platform/startup_timeline.dart').readAsStringSync(),
+      isNot(contains('menuBarLocalization')),
+    );
+  });
+
   test('main() actually registers the handler and starts the presenter', () {
     final source = File('lib/main.dart').readAsStringSync();
 

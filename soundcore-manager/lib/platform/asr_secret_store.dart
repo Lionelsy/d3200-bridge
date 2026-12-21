@@ -13,6 +13,8 @@ import 'package:flutter/services.dart';
 
 import 'app_paths.dart';
 import 'asr_config.dart';
+import '../l10n/app_l10n.dart';
+
 /// Backend that currently holds the API key.
 enum AsrSecretBackend {
   keychain,
@@ -26,9 +28,9 @@ enum AsrSecretBackend {
   };
 
   String get label => switch (this) {
-    AsrSecretBackend.keychain => 'macOS Keychain',
-    AsrSecretBackend.file => 'App 容器内 0600 文件',
-    AsrSecretBackend.memory => '本次运行内存',
+    AsrSecretBackend.keychain => AppL10n.current.asrSecretBackendKeychain,
+    AsrSecretBackend.file => AppL10n.current.asrSecretBackendFile,
+    AsrSecretBackend.memory => AppL10n.current.asrSecretBackendMemory,
   };
 }
 
@@ -105,7 +107,9 @@ class KeychainAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
   @override
   Future<AsrSecretProbe> probe() async {
     if (!Platform.isMacOS) {
-      return const AsrSecretProbe.unavailable('Keychain 仅在 macOS 可用');
+      return AsrSecretProbe.unavailable(
+        AppL10n.current.asrSecretKeychainOnlyMacos,
+      );
     }
     try {
       final result = await _effectiveChannel
@@ -121,22 +125,32 @@ class KeychainAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
       final message = result is Map && result['message'] is String
           ? result['message'] as String
           : null;
+      final l = AppL10n.current;
       return AsrSecretProbe.unavailable(
-        message ?? 'Keychain 不可用${status == null ? '' : '（OSStatus $status）'}',
+        message ??
+            (status == null
+                ? l.asrSecretKeychainUnavailable
+                : l.asrSecretKeychainUnavailableStatus(status)),
         status: status,
       );
     } on TimeoutException {
-      return const AsrSecretProbe.unavailable('Keychain 探测超时（3 s）');
+      return AsrSecretProbe.unavailable(
+        AppL10n.current.asrSecretKeychainProbeTimeout,
+      );
     } on MissingPluginException {
-      return const AsrSecretProbe.unavailable('Keychain 通道未注册');
+      return AsrSecretProbe.unavailable(
+        AppL10n.current.asrSecretKeychainChannelMissing,
+      );
     } on PlatformException catch (error) {
       final status = error.details is int ? error.details as int : null;
       return AsrSecretProbe.unavailable(
-        error.message ?? 'Keychain 探测失败',
+        error.message ?? AppL10n.current.asrSecretKeychainProbeFailed,
         status: status,
       );
     } catch (error) {
-      return AsrSecretProbe.unavailable('Keychain 探测失败：$error');
+      return AsrSecretProbe.unavailable(
+        AppL10n.current.asrSecretKeychainProbeFailedWithError('$error'),
+      );
     }
   }
 
@@ -261,13 +275,15 @@ class FileAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
       final restricted = _restrictToOwner(probeFile.path);
       final mode = (await probeFile.stat()).mode & 0x1FF;
       if (!restricted || mode != ownerReadWriteMode) {
-        return const AsrSecretProbe.unavailable(
-          'App 容器内密钥文件无法设置为 0600',
+        return AsrSecretProbe.unavailable(
+          AppL10n.current.asrSecretFileChmodFailed,
         );
       }
       return const AsrSecretProbe.available();
     } catch (error) {
-      return AsrSecretProbe.unavailable('App 容器内密钥文件不可用：$error');
+      return AsrSecretProbe.unavailable(
+        AppL10n.current.asrSecretFileUnavailable('$error'),
+      );
     } finally {
       try {
         // Delete this probe's own temp file only; the stored key is never

@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../../audio/audio_profile.dart';
 import '../../audio/live_level_meter.dart';
+import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
 import '../../state/self_test.dart';
 import '../../theme/app_tokens.dart';
@@ -75,21 +76,21 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
     return ValueListenableBuilder<SelfTestState>(
       valueListenable: controller.selfTestState,
       builder: (context, state, _) {
+        final l = context.l10n;
         return PopScope(
           canPop: !state.running || _closing,
           child: AlertDialog(
             key: const ValueKey('self-test-dialog'),
             scrollable: true,
-            title: const Text('试音自检'),
+            title: Text(l.selfTestTitle),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  '录 3 秒检查设备原始输入的电平，结果会保存为一条本地录音。'
-                  '电平不含声场处理：声场只影响虚拟麦克风输出。',
-                  key: ValueKey('self-test-explainer'),
-                  style: TextStyle(
+                Text(
+                  l.selfTestExplainer,
+                  key: const ValueKey('self-test-explainer'),
+                  style: const TextStyle(
                     color: AppColors.textSecondary,
                     fontSize: 12,
                     height: 1.3,
@@ -97,7 +98,7 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
                 ),
                 const SizedBox(height: AppSpacing.md),
                 Text(
-                  _statusText(state),
+                  _statusText(l, state),
                   key: const ValueKey('self-test-status'),
                   style: AppType.rowTitle,
                 ),
@@ -114,8 +115,10 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
                 ValueListenableBuilder<LiveLevel>(
                   valueListenable: controller.liveInputLevel,
                   builder: (context, level, _) => Text(
-                    'RMS ${level.rmsDb.toStringAsFixed(0)} dBFS · '
-                    '峰值 ${level.peakDb.toStringAsFixed(0)} dBFS',
+                    l.selfTestLevelReadout(
+                      level.rmsDb.toStringAsFixed(0),
+                      level.peakDb.toStringAsFixed(0),
+                    ),
                     key: const ValueKey('self-test-level-readout'),
                     style: AppType.meta,
                   ),
@@ -123,7 +126,7 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
                 if (state.phase == SelfTestPhase.done &&
                     state.verdict != SelfTestVerdict.none) ...[
                   const SizedBox(height: AppSpacing.sm),
-                  _resultBlock(controller, state),
+                  _resultBlock(l, controller, state),
                 ],
               ],
             ),
@@ -131,12 +134,12 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
               TextButton(
                 key: const ValueKey('self-test-close'),
                 onPressed: () => _close(controller, state),
-                child: const Text('关闭'),
+                child: Text(l.commonClose),
               ),
               TextButton(
                 key: const ValueKey('self-test-primary'),
                 onPressed: _primaryAction(controller, state),
-                child: Text(_primaryLabel(state)),
+                child: Text(_primaryLabel(l, state)),
               ),
             ],
           ),
@@ -160,7 +163,11 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
     navigator.pop();
   }
 
-  Widget _resultBlock(RecorderController controller, SelfTestState state) {
+  Widget _resultBlock(
+    AppLocalizations l,
+    RecorderController controller,
+    SelfTestState state,
+  ) {
     final recommendation = recommendProfileForSelfTest(
       rmsDb: state.maxRmsDb,
       peakDb: state.maxPeakDb,
@@ -171,16 +178,21 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '实测 RMS ${state.maxRmsDb.toStringAsFixed(1)} dBFS · '
-          '峰值 ${state.maxPeakDb.toStringAsFixed(1)} dBFS',
+          l.selfTestResultReadout(
+            state.maxRmsDb.toStringAsFixed(1),
+            state.maxPeakDb.toStringAsFixed(1),
+          ),
           key: const ValueKey('self-test-result-readout'),
           style: AppType.meta,
         ),
         const SizedBox(height: AppSpacing.xs),
         Text(
           recommendation == null
-              ? '没有明确的声场建议，可按当前声场继续试听。'
-              : '参考建议：${recommendation.label}声场。${recommendation.description}',
+              ? l.selfTestNoRecommendation
+              : l.selfTestRecommendation(
+                  recommendation.label,
+                  recommendation.description,
+                ),
           key: const ValueKey('self-test-recommendation'),
           style: const TextStyle(
             color: AppColors.textSecondary,
@@ -189,10 +201,10 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
           ),
         ),
         const SizedBox(height: AppSpacing.xxs),
-        const Text(
-          '建议按本次实测电平给出，阈值仅作参考，不替代实际听感。',
-          key: ValueKey('self-test-recommendation-note'),
-          style: TextStyle(
+        Text(
+          l.selfTestRecommendationNote,
+          key: const ValueKey('self-test-recommendation-note'),
+          style: const TextStyle(
             color: AppColors.textMuted,
             fontSize: 11,
             height: 1.3,
@@ -206,13 +218,13 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
               controller.setAudioProfile(recommendation);
               setState(() => _appliedProfile = recommendation);
             },
-            child: const Text('切换到推荐声场'),
+            child: Text(l.selfTestApplyProfile),
           ),
         ],
         if (_appliedProfile != null) ...[
           const SizedBox(height: AppSpacing.xxs),
           Text(
-            '已切换到「${_appliedProfile!.label}」声场',
+            l.selfTestAppliedProfile(_appliedProfile!.label),
             key: const ValueKey('self-test-applied'),
             style: const TextStyle(
               color: AppColors.success,
@@ -243,50 +255,51 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
     }
   }
 
-  String _primaryLabel(SelfTestState state) {
+  String _primaryLabel(AppLocalizations l, SelfTestState state) {
     switch (state.phase) {
       case SelfTestPhase.starting:
       case SelfTestPhase.waiting:
       case SelfTestPhase.recording:
-        return '取消';
+        return l.commonCancel;
       case SelfTestPhase.stopping:
-        return '请稍候';
+        return l.menuBusyPleaseWait;
       case SelfTestPhase.idle:
       case SelfTestPhase.done:
       case SelfTestPhase.failed:
-        return '开始试音';
+        return l.selfTestStart;
     }
   }
 
-  String _statusText(SelfTestState state) {
+  String _statusText(AppLocalizations l, SelfTestState state) {
     switch (state.phase) {
       case SelfTestPhase.idle:
-        return '准备就绪';
+        return l.selfTestStatusReady;
       case SelfTestPhase.starting:
-        return '正在开始录音…';
+        return l.statusStartingRecording;
       case SelfTestPhase.waiting:
-        return '等待设备声音…';
+        return l.selfTestStatusWaiting;
       case SelfTestPhase.recording:
-        return '正在测量 3 秒…';
+        return l.selfTestStatusMeasuring;
       case SelfTestPhase.stopping:
-        return '正在结束试音录音…';
+        return l.selfTestStatusStopping;
       case SelfTestPhase.done:
         return switch (state.verdict) {
-          SelfTestVerdict.ok => '音量正常',
-          SelfTestVerdict.tooQuiet => '音量偏小：请靠近麦克风或提高说话音量',
-          SelfTestVerdict.clipping => '接近削波：请离远一点或降低音量',
-          SelfTestVerdict.none => '试音已取消',
+          SelfTestVerdict.ok => l.selfTestVerdictOk,
+          SelfTestVerdict.tooQuiet => l.selfTestVerdictTooQuiet,
+          SelfTestVerdict.clipping => l.selfTestVerdictClipping,
+          SelfTestVerdict.none => l.selfTestVerdictCancelled,
         };
       case SelfTestPhase.failed:
         return switch (state.failure) {
-          SelfTestFailure.none || SelfTestFailure.error => '试音失败，请重试',
-          SelfTestFailure.startRefused => '未能开始：请确认设备已连接且当前没有录音',
-          SelfTestFailure.startTimeout => '等待开始超时，请重试',
-          SelfTestFailure.noSignal => '没有收到设备声音：请确认设备正在录音',
-          SelfTestFailure.interrupted => '录音被中断，请重试',
-          SelfTestFailure.superseded => '试音已被取消',
-          SelfTestFailure.stopTimeout => '结束录音超时，请在设备上停止录音',
-          SelfTestFailure.disconnected => '设备连接已断开，请重新连接后重试',
+          SelfTestFailure.none ||
+          SelfTestFailure.error => l.selfTestFailedRetry,
+          SelfTestFailure.startRefused => l.selfTestFailedStartRefused,
+          SelfTestFailure.startTimeout => l.selfTestFailedStartTimeout,
+          SelfTestFailure.noSignal => l.selfTestFailedNoSignal,
+          SelfTestFailure.interrupted => l.selfTestFailedInterrupted,
+          SelfTestFailure.superseded => l.selfTestFailedSuperseded,
+          SelfTestFailure.stopTimeout => l.selfTestFailedStopTimeout,
+          SelfTestFailure.disconnected => l.selfTestFailedDisconnected,
         };
     }
   }

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart'
     show compute, kDebugMode, visibleForTesting;
 
+import '../l10n/app_l10n.dart';
 import 'ogg_opus.dart';
 import 'opus_pcm_decoder.dart';
 
@@ -37,7 +38,7 @@ class OpusWave {
   static Future<String> convertRawFile(String path) async {
     if (path.endsWith('.wav')) return path;
     if (path.endsWith('.opus.bin')) {
-      throw StateError('加密的原始文件无法转换');
+      throw StateError(AppL10n.current.audioErrorRawEncrypted);
     }
 
     // Awaited after the two format early-returns and before any file access so
@@ -50,14 +51,18 @@ class OpusWave {
     }
 
     final source = File(path);
-    if (!await source.exists()) throw StateError('文件不存在：$path');
-    if (await source.length() == 0) throw StateError('文件为空');
+    if (!await source.exists()) {
+      throw StateError(AppL10n.current.audioErrorFileMissing(path));
+    }
+    if (await source.length() == 0) {
+      throw StateError(AppL10n.current.audioErrorEmptyFile);
+    }
 
     final input = await source.open();
     try {
       final prefix = await input.read(12);
       if (OggOpus.isOgg(prefix)) {
-        throw StateError('需要原始 Opus 帧');
+        throw StateError(AppL10n.current.asrLocalRawOpusRequired);
       }
     } finally {
       await input.close();
@@ -75,7 +80,9 @@ class OpusWave {
           ? compute(_convertToPartial, job)
           : _convertToPartial(job);
       final pcmLength = await conversion;
-      if (pcmLength == 0) throw StateError('Opus 解码失败');
+      if (pcmLength == 0) {
+        throw StateError(AppL10n.current.asrLocalOpusDecodeFailed);
+      }
       completed = true;
     } finally {
       if (!completed && await partial.exists()) {

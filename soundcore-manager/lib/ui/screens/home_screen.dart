@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../l10n/app_l10n.dart';
+import '../../l10n/app_messages.dart';
 import '../../platform/bridge_health.dart';
 import '../../state/app_settings_store.dart';
 import '../../state/recorder_controller.dart';
@@ -109,11 +111,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// Prefer real connection/STT status; never keep a stale "正在播放" line.
-  static String _idleStatus(RecorderController c) {
+  static String _idleStatus(RecorderController c, AppLocalizations l) {
     final m = c.statusMessage;
-    if (m == null || m.isEmpty) return '已连接';
-    if (m.startsWith('正在播放') || m.startsWith('正在准备播放')) {
-      return '已连接';
+    if (m == null || m.isEmpty) return l.menuStateConnected;
+    final kind = c.statusKind;
+    if (kind == StatusKind.playing || kind == StatusKind.preparingPlayback) {
+      return l.menuStateConnected;
     }
     return m;
   }
@@ -125,14 +128,18 @@ class _HomeScreenState extends State<HomeScreen> {
   /// line left after a finished take). Only an offline app with no known
   /// device still asks the user to scan; a bound/remembered device is shown as
   /// a previous connection instead.
-  static String? _subtitle(RecorderController c, RecordingTakeState state) {
+  static String? _subtitle(
+    RecorderController c,
+    RecordingTakeState state,
+    AppLocalizations l,
+  ) {
     // A queued start is a transport fact, not a take state: it must be visible
     // even while the previous take's view still reads «正在保存».
     // The transport may still be finalizing and will later overwrite
     // statusMessage with 「实时录音已保存…」; the cancellation notice must win
     // until it expires so the user actually sees their press worked.
-    if (c.startCancelNotice) return '已取消自动开始';
-    if (c.startQueued) return '正在保存上一段，将自动开始';
+    if (c.startCancelNotice) return l.homeAutoStartCancelled;
+    if (c.startQueued) return l.homeQueuedStartPending;
     // A failed bridge explains why audio never reaches the Mac. It must win
     // over the live-take early return below, otherwise the one scenario A1
     // exists for (device connected + recording + soundcore Work down) is invisible.
@@ -143,28 +150,30 @@ class _HomeScreenState extends State<HomeScreen> {
       case RecordingTakeState.live:
         return null;
       case RecordingTakeState.paused:
-        return '已暂停';
+        return l.commonPaused;
       case RecordingTakeState.unknown:
-        return '录音状态待确认';
+        return l.menuStateTakeUnknown;
       case RecordingTakeState.finalizing:
-        return '正在保存';
+        return l.commonSaving;
       case RecordingTakeState.none:
         break;
     }
-    if (c.phase == AppPhase.connecting) return '正在连接…';
+    if (c.phase == AppPhase.connecting) return l.menuStateConnecting;
     if (!c.connected) {
-      if (c.phase == AppPhase.scanning) return '正在扫描附近设备…';
-      if (c.lastKnownDevice != null) return '上次连接';
-      return '点「扫描」查找 soundcore Work';
+      if (c.phase == AppPhase.scanning) return l.homeScanningNearby;
+      if (c.lastKnownDevice != null) return l.commonLastConnected;
+      return l.homeScanToFindDevice;
     }
     // A live stream without a derived view state (realtime active before the
     // status frame arrives) keeps the historical behaviour of no subtitle.
     if (c.isLiveSession) return null;
     if (c.isPlaying) {
       final m = c.statusMessage;
-      return m != null && m.startsWith('正在播放') ? m : '正在播放';
+      return c.statusKind == StatusKind.playing && m != null
+          ? m
+          : l.statusPlaying;
     }
-    return _idleStatus(c);
+    return _idleStatus(c, l);
   }
 
   /// Shell-managed selection wins; standalone embedding keeps local state.
@@ -203,7 +212,11 @@ class _HomeScreenState extends State<HomeScreen> {
   /// the bridge notice, so a 720×560 window at 2× text still keeps two full
   /// library rows. [horizontalPadding] stays 0 because [FilesBody.padding]
   /// already insets its header.
-  static Widget _bridgeNotice(RecorderController c, double horizontalPadding) {
+  static Widget _bridgeNotice(
+    RecorderController c,
+    double horizontalPadding,
+    AppLocalizations l,
+  ) {
     final health = c.bridgeHealth;
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -215,7 +228,7 @@ class _HomeScreenState extends State<HomeScreen> {
       child: InlineBanner(
         key: const ValueKey('workbench-bridge-notice'),
         title: health.reason,
-        message: health.nextStep ?? '查看桥接日志后重试',
+        message: health.nextStep ?? l.homeBridgeNoticeFallback,
         color: health.isFailed ? AppColors.danger : AppColors.warning,
         icon: Icons.info_outline_rounded,
       ),
@@ -241,11 +254,12 @@ class _HomeScreenState extends State<HomeScreen> {
   static Widget _defaultInputNotice(
     RecorderController c,
     double horizontalPadding,
+    AppLocalizations l,
   ) {
     final name = c.audioInput.defaultInputName;
     final message = name == null
-        ? 'Typeless 设为 Auto-detect 时会跟随系统默认输入。'
-        : '当前：$name。Typeless 设为 Auto-detect 时会跟随系统默认输入。';
+        ? l.homeDefaultInputHint
+        : l.homeDefaultInputHintCurrent(name);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         horizontalPadding,
@@ -255,21 +269,29 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       child: InlineBanner(
         key: const ValueKey('workbench-default-input-notice'),
-        title: '系统默认输入不是 soundcore Work',
+        title: l.homeDefaultInputNoticeTitle,
         message: message,
         color: AppColors.warning,
         icon: Icons.info_outline_rounded,
         onDetails: () => unawaited(c.fixDefaultInput()),
-        detailsLabel: '设为默认输入',
+        detailsLabel: l.menuSetDefaultInput,
       ),
     );
   }
 
   /// One banner slot: the bridge cause wins, the input hint only fills it when
   /// the bridge is healthy. Both call sites must agree.
-  static Widget? _headerNotice(RecorderController c, double horizontalPadding) {
-    if (_showBridgeNotice(c)) return _bridgeNotice(c, horizontalPadding);
-    if (_showInputNotice(c)) return _defaultInputNotice(c, horizontalPadding);
+  static Widget? _headerNotice(
+    RecorderController c,
+    double horizontalPadding,
+    AppLocalizations l,
+  ) {
+    if (_showBridgeNotice(c)) {
+      return _bridgeNotice(c, horizontalPadding, l);
+    }
+    if (_showInputNotice(c)) {
+      return _defaultInputNotice(c, horizontalPadding, l);
+    }
     return null;
   }
 
@@ -289,7 +311,7 @@ class _HomeScreenState extends State<HomeScreen> {
       child: FilesBody(
         key: _filesBodyKey,
         padding: padding,
-        headerNotice: _headerNotice(c, 0),
+        headerNotice: _headerNotice(c, 0, context.l10n),
         onSelect: onSelect,
         highlightReference: highlightReference,
       ),
@@ -378,10 +400,11 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.watch<RecorderController>();
+    final l = context.l10n;
     final reference = c.currentRecordingReference;
     final view = reference == null ? null : c.recordingView(reference);
     final state = recordingTakeState(view, unknown: c.deviceTakeMayBeOpen);
-    final subtitle = _subtitle(c, state);
+    final subtitle = _subtitle(c, state, l);
 
     // The workbench decision follows the window, not this page's inner
     // width: at 900 the 64 pt rail leaves 836 pt for the three panes.
@@ -399,6 +422,7 @@ class _WorkbenchDetailEmpty extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     return Center(
       child: Container(
         key: const ValueKey('workbench-detail-empty'),
@@ -416,14 +440,14 @@ class _WorkbenchDetailEmpty extends StatelessWidget {
             // No selection cannot be acted on from here, and the empty library
             // list on the left already offers the two real entries; this pane
             // only states what will appear here.
-            const Text(
-              '暂无可预览的录音',
+            Text(
+              l.homeDetailEmptyTitle,
               textAlign: TextAlign.center,
               style: AppType.sectionTitle,
             ),
             const SizedBox(height: AppSpacing.xs),
             Text(
-              '用「开始录音」录制，或在「设备端」下载后，会在这里预览。',
+              l.homeDetailEmptyBody,
               textAlign: TextAlign.center,
               style: AppType.secondary.copyWith(color: AppColors.textMuted),
             ),

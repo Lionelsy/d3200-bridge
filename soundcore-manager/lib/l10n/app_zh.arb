@@ -1,0 +1,3531 @@
+{
+  "settingsLanguageTitle": "语言 / Language",
+  "settingsLanguageSubtitle": "「跟随系统」使用 macOS 的首选语言。",
+  "settingsLanguageSystem": "跟随系统",
+  "settingsLanguageZh": "简体中文",
+  "settingsLanguageEn": "English",
+  "statusAppExiting": "App 正在退出",
+  "errorSaveFailed": "保存失败：{error}",
+  "@errorSaveFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "commonCancel": "取消",
+  "menuStateConnecting": "正在连接…",
+  "menuStateTakeUnknown": "录音状态待确认",
+  "menuStateDisconnected": "未连接",
+  "menuStateConnected": "已连接",
+  "menuBusyPleaseWait": "请稍候",
+  "menuStartRecording": "开始录音",
+  "menuPauseRecording": "暂停录音",
+  "menuResumeRecording": "继续录音",
+  "menuStopRecording": "结束录音",
+  "menuCancelQueuedStart": "取消自动开始",
+  "menuDisconnectDevice": "断开连接",
+  "menuBindDevice": "绑定设备",
+  "menuUnbindDevice": "解绑设备…",
+  "menuConnectDevice": "连接设备",
+  "menuConnectMenuTitle": "连接",
+  "menuConnectNamed": "连接 {name}",
+  "@menuConnectNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "menuBoundSuffix": "{name} 已绑定",
+  "@menuBoundSuffix": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "menuScanNearby": "扫描附近设备",
+  "menuStopScan": "停止扫描",
+  "menuShowMainWindow": "显示主窗口",
+  "menuOpenWorkbench": "打开工作台",
+  "menuMore": "更多…",
+  "menuQuitApp": "退出 D3200 Bridge",
+  "menuAudioProfileMenuTitle": "声场模式",
+  "menuSoundFieldLabel": "声场",
+  "menuProfileFar": "远端",
+  "menuProfileShirt": "衣领",
+  "menuProfileClose": "贴嘴",
+  "menuProfileOff": "原声",
+  "menuStateRowPrefix": "状态：{value}",
+  "@menuStateRowPrefix": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "menuDeviceRowPrefix": "设备：{value}",
+  "@menuDeviceRowPrefix": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "menuMicBatteryPrefix": "麦克风电量：{value}",
+  "@menuMicBatteryPrefix": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "menuBoxBatteryPrefix": "充电盒电量：{value}",
+  "@menuBoxBatteryPrefix": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "menuMicBatteryTooltip": "麦克风电量 {value}",
+  "@menuMicBatteryTooltip": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "menuBoxBatteryTooltip": "充电盒电量 {value}",
+  "@menuBoxBatteryTooltip": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "menuMicBatteryShort": "麦克风 {value}",
+  "@menuMicBatteryShort": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "menuBoxBatteryShort": "充电盒 {value}",
+  "@menuBoxBatteryShort": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "menuBatteryReading": "读取中…",
+  "menuBatteryChargingSuffix": "（充电中）",
+  "menuBatteryChargingShort": " 充电中",
+  "menuSetDefaultInput": "设为默认输入",
+  "menuDefaultInput": "默认输入",
+  "menuDefaultInputIsDefault": "已设为默认",
+  "menuDefaultInputNotDefault": "非默认",
+  "menuDefaultInputUnknown": "未知",
+  "menuRowUnavailableSuffix": "（当前不可用）",
+  "menuRecentAlerts": "最近提醒",
+  "menuBadgeUnread": "有未读提醒",
+  "menuAxDevice": "设备 {name}",
+  "@menuAxDevice": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "menuAxListSeparator": "，",
+  "menuAxError": "错误：{text}，打开工作台查看",
+  "@menuAxError": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "menuUnbindTitle": "确认解绑？",
+  "menuUnbindBody1": "解绑命令与飞书相同，payload 00。",
+  "menuUnbindBody2": "解绑不会清空录音或恢复出厂。",
+  "menuUnbindBody3": "成功后会断开连接。",
+  "menuUnbindBody4": "解绑只移除本机的绑定记录，设备上的录音仍会保留。",
+  "menuUnbind": "解绑",
+  "loginItemRequiresApproval": "已注册，等待系统允许。请在「系统设置 → 通用 → 登录项」中允许本 App。",
+  "loginItemMacos12": "当前 macOS 版本不支持自动设置登录项（需 macOS 13 或更新版本）。请在「系统偏好设置 → 用户与群组 → 登录项」中手动添加本 App。",
+  "loginItemNotInApplications": "请先把 App 移到「应用程序」文件夹，再开启登录时自动启动。",
+  "loginItemInvalidSignature": "当前构建为 ad-hoc 签名，系统拒绝注册登录项。请在「系统设置 → 通用 → 登录项」中手动添加本 App。",
+  "loginItemOperationFailed": "登录项操作失败：{error}",
+  "@loginItemOperationFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "loginItemUnavailable": "当前环境不支持自动设置登录项。",
+  "loginItemOnlyOnMacos": "登录项仅在 macOS 可用。",
+  "loginItemChannelUnavailable": "当前构建未提供登录项控制；请在「系统设置 → 通用 → 登录项」中手动添加本 App。",
+  "loginItemStatusUnavailable": "登录项状态不可用。",
+  "loginItemPlatformErrorWithMessage": "{message}（{code}）",
+  "@loginItemPlatformErrorWithMessage": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      },
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "loginItemPlatformError": "登录项操作失败（{code}）",
+  "@loginItemPlatformError": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "loginItemPlatformErrorGeneric": "登录项操作失败",
+  "statusPreparingDevice": "正在准备设备…",
+  "statusPlaying": "正在播放",
+  "statusPlayingAt": "正在播放 · {sec}s",
+  "@statusPlayingAt": {
+    "placeholders": {
+      "sec": {
+        "type": "String"
+      }
+    }
+  },
+  "statusPreparingPlayback": "正在准备播放…",
+  "statusListingFiles": "正在获取录音列表…",
+  "statusRecording": "录音中",
+  "statusRecordingFile": "录音中 · 文件 {fileId}",
+  "@statusRecordingFile": {
+    "placeholders": {
+      "fileId": {
+        "type": "int"
+      }
+    }
+  },
+  "statusSaved": "已保存",
+  "statusExportCancelled": "已取消导出",
+  "errorExportWavFailed": "无法导出 WAV，请重试",
+  "errorPreparePlaybackFailed": "无法准备播放，录音已保留，请重试",
+  "errorDeviceNoResponse": "设备无响应，请重新连接",
+  "transcriptDefaultSpeaker": "说话人 {id}",
+  "@transcriptDefaultSpeaker": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "statusStartingRecording": "正在开始录音…",
+  "statusGettingDeviceInfo": "正在获取设备信息…",
+  "statusSyncingClock": "正在同步时钟…",
+  "statusPausingRecording": "正在暂停录音…",
+  "statusResumingRecording": "正在继续录音…",
+  "statusStoppingRecording": "正在结束录音…",
+  "statusBinding": "正在绑定…",
+  "statusUnbinding": "正在解绑…",
+  "statusFactoryReset": "正在恢复出厂…",
+  "statusEnablingFindMy": "正在开启查找…",
+  "statusDisablingFindMy": "正在关闭查找…",
+  "statusLoginItemEnabled": "已开启登录时自动启动",
+  "statusLoginItemDisabled": "已关闭登录时自动启动",
+  "errorLoginItemBusy": "正在处理登录项状态，请稍候",
+  "errorLoginItemStatusUnread": "尚未读取登录项状态，请稍后重试",
+  "errorLoginItemUnsupported": "当前环境不支持自动设置登录项",
+  "errorLoginItemStatusError": "登录项状态异常，请重试",
+  "errorLoginItemSetFailed": "登录项设置失败",
+  "errorLoginItemNotEffective": "登录项未生效；请在「系统设置 → 通用 → 登录项」中允许本 App。",
+  "errorLoginItemStillEnabled": "登录项仍处于开启状态；请在「系统设置 → 通用 → 登录项」中关闭。",
+  "errorLoginItemReadFailed": "读取登录项状态失败：{error}",
+  "@errorLoginItemReadFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "commonClose": "关闭",
+  "commonDetails": "详情",
+  "commonResume": "继续",
+  "commonPaused": "已暂停",
+  "commonSaving": "正在保存",
+  "commonScan": "扫描",
+  "commonScanning": "正在扫描",
+  "commonConnecting": "正在连接",
+  "commonLastConnected": "上次连接",
+  "commonNoDeviceConnected": "未连接设备",
+  "commonRecordingTitle": "录音",
+  "commonBattery": "电量",
+  "commonBatteryUnknown": "电量未知",
+  "commonCharging": "充电中",
+  "commonBatteryChargingLabel": "{percent}，充电中",
+  "@commonBatteryChargingLabel": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "commonPausePlayback": "暂停播放",
+  "commonResumePlayback": "继续播放",
+  "navHome": "首页",
+  "navDevice": "设备",
+  "navSettings": "设置",
+  "navBrand": "录音豆",
+  "shellClosePlayer": "关闭播放器",
+  "homeWorkbenchTitle": "录音库",
+  "homeAutoDeleteNoticeTitle": "用完删除设备录音（已开启）",
+  "homeAutoDeleteNoticeSummary": "仅 App 开始并正常结束、本地副本完整时删除；其余保留。",
+  "homeAutoDeleteNoticeMessage": "这是已有设置，不是本次更新新增的删除行为。仅当本次录音由本 App 开始并正常结束、且 Mac 本地副本完整校验通过时，才会删除设备内的这份录音。\n设备按键开始的录音、暂停过或断连过的录音一律保留；Mac 副本和文字稿始终保留。\n可在「设置 → 录音保留」关闭该功能；关闭这张卡片后不再提示。",
+  "homeNotificationBannerSemantics": "{title}。{body}。{time}",
+  "@homeNotificationBannerSemantics": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "body": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "homeNotificationCloseTooltip": "关闭提醒",
+  "homeRecordingElapsedOpen": "录音中 {elapsed} · 打开",
+  "@homeRecordingElapsedOpen": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      }
+    }
+  },
+  "homeScanningNearby": "正在扫描附近设备…",
+  "homeScanToFindDevice": "点「扫描」查找 soundcore Work",
+  "homeAutoStartCancelled": "已取消自动开始",
+  "homeQueuedStartPending": "正在保存上一段，将自动开始",
+  "homeBridgeNoticeFallback": "查看桥接日志后重试",
+  "homeDefaultInputHint": "Typeless 设为 Auto-detect 时会跟随系统默认输入。",
+  "homeDefaultInputHintCurrent": "当前：{name}。Typeless 设为 Auto-detect 时会跟随系统默认输入。",
+  "@homeDefaultInputHintCurrent": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "homeDefaultInputNoticeTitle": "系统默认输入不是 soundcore Work",
+  "homeDetailEmptyTitle": "暂无可预览的录音",
+  "homeDetailEmptyBody": "用「开始录音」录制，或在「设备端」下载后，会在这里预览。",
+  "homePaneHandleLabel": "调整录音库宽度",
+  "homePaneHandleHint": "左右拖动或用方向键微调",
+  "homePaneHandleTooltip": "拖动调整录音库宽度，方向键左右微调",
+  "recordingTranscriptTitle": "文字稿",
+  "recordingSavingTake": "正在保存录音",
+  "recordingBarLiveOpen": "录音中 · 打开",
+  "recordingBarPausedOpen": "录音已暂停 · 打开",
+  "recordingBarUnknownOpen": "录音状态待确认 · 打开",
+  "recordingBarSavingOpen": "正在保存 · 打开",
+  "recordingBarOpen": "打开录音",
+  "recordingRowNotDecrypted": "加密未解密，不可播放",
+  "recordingRowHasTranscript": "有文字稿",
+  "recordingDeviceDeletePendingConfirmed": "本地实时副本已收全 · 设备文件待删除",
+  "recordingDeviceDeletePending": "设备文件待删除",
+  "recordingDeviceDeleteDeletedConfirmed": "本地副本已确认 · 设备文件已删除",
+  "recordingDeviceDeleteDeleted": "设备文件已删除",
+  "recordingDeviceDeleteUnknown": "删除状态未知 · 设备录音可能仍在",
+  "recordingDeviceDeleteKeptLocalIncomplete": "本地副本未确认 · 设备录音已保留",
+  "recordingDeviceDeleteKeptManifestMismatch": "本地副本已确认 · 设备文件与本地不一致，已保留",
+  "recordingDeviceDeleteKeptManifestStale": "设备文件在结束录音后发生变化 · 已保留",
+  "recordingDeviceDeleteKeptPausedTake": "本次录音包含暂停 · 设备录音已保留",
+  "recordingDeviceDeleteKeptInterruptedTake": "录音过程中连接中断 · 设备录音已保留",
+  "recordingDeviceDeleteKeptDeviceKeyTake": "不是由 App 结束的录音 · 设备录音已保留",
+  "recordingDeviceDeleteKeptAutoDeleteDisabled": "未开启用完删除 · 设备录音已保留",
+  "recordingDeviceDeleteKeptAckRejected": "设备拒绝了删除请求 · 设备录音已保留",
+  "recordingDeviceDeleteKeptStillPresent": "设备上仍有该录音 · 可重试删除",
+  "recordingDeviceDeleteKeptSupersededByNewTake": "已开始新录音 · 上一条设备录音已保留",
+  "recordingDeviceDeleteKeptFileIdReused": "设备文件编号已变化 · 设备录音已保留",
+  "recordingDeviceDeleteKeptLocalConfirmed": "本地副本已确认 · 设备录音已保留",
+  "recordingDeviceDeleteKept": "设备录音已保留",
+  "recordingEmptyHintLive": "本段录音还没有文字稿",
+  "recordingEmptyHintFinalizing": "录音保存后即可播放",
+  "recordingEmptyHintUnknown": "录音状态确认后即可播放",
+  "recordingEmptyHintDownload": "下载录音后即可播放",
+  "recordingEmptyHintNone": "这段录音没有文字稿",
+  "libraryTabLocal": "本地",
+  "libraryTabLocalCount": "本地 ({count})",
+  "@libraryTabLocalCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryTabDevice": "设备端",
+  "libraryTabDeviceCount": "设备端 ({count})",
+  "@libraryTabDeviceCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "librarySelectedCount": "已选 {count} 项",
+  "@librarySelectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "librarySelectedCountShort": "{count} 项",
+  "@librarySelectedCountShort": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "librarySelectAll": "全选",
+  "libraryClearSelection": "清空",
+  "libraryBleDownloadOneByOne": "通过蓝牙逐个下载…",
+  "libraryRename": "重命名",
+  "libraryDeleting": "删除中…",
+  "libraryDeleteSelected": "删除所选",
+  "libraryCancelSelection": "取消选择",
+  "libraryBatchStopping": "正在停止批量下载…",
+  "libraryBatchPreparing": "正在准备批量下载…",
+  "libraryBatchStoppingCurrentItem": "正在停止…（当前项完成后停止）",
+  "libraryBatchDownloading": "正在下载 {index}/{total}… {label}",
+  "@libraryBatchDownloading": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryStop": "停止",
+  "libraryHiddenSelectionHint": "其中 {count} 项不在当前搜索结果中（已一并选中）",
+  "@libraryHiddenSelectionHint": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryRetry": "重试",
+  "libraryStorageDevice": "设备存储 {device}",
+  "@libraryStorageDevice": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryStorageLocal": "本地 {local}",
+  "@libraryStorageLocal": {
+    "placeholders": {
+      "local": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryStorageSummaryCompact": "设备存储 {device} · 本地 {local}",
+  "@libraryStorageSummaryCompact": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "local": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryStorageSummaryCompactPending": "设备存储 {device} · 本地 {local} · {pending}",
+  "@libraryStorageSummaryCompactPending": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "local": {
+        "type": "String"
+      },
+      "pending": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryAutoDeleteEnabled": "用完删除设备录音：开",
+  "libraryAutoDeleteDisabled": "用完删除设备录音：关",
+  "librarySortNewest": "最新优先",
+  "librarySortOldest": "最早优先",
+  "librarySortName": "名称",
+  "librarySortDuration": "时长",
+  "librarySortStatusNewest": "按时间 · 新→旧",
+  "librarySortStatusOldest": "按时间 · 旧→新",
+  "librarySortStatusName": "按名称",
+  "librarySortStatusDuration": "按时长",
+  "librarySortTooltip": "排序",
+  "librarySortTooltipWithStatus": "排序：{status}",
+  "@librarySortTooltipWithStatus": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryDone": "完成",
+  "librarySelect": "选择",
+  "libraryClearSearch": "清除搜索",
+  "libraryPlay": "播放",
+  "libraryRenameMenu": "重命名…",
+  "libraryCancelTranscribe": "取消转写",
+  "libraryRetranscribe": "重新转写",
+  "libraryTranscribe": "转写",
+  "libraryEncryptedCannotTranscribe": "加密未解密，无法转写",
+  "libraryRevealInFinder": "在 Finder 中显示",
+  "libraryShareMenu": "分享…",
+  "libraryDeleteMenu": "删除…",
+  "libraryRowSemantics": "{title}，{detail}",
+  "@libraryRowSemantics": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryRowSemanticsExtra": "{title}，{detail}，{extra}",
+  "@libraryRowSemanticsExtra": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "detail": {
+        "type": "String"
+      },
+      "extra": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryRowSemanticsStatusDate": "{title}，{duration}，{status}，{date}",
+  "@libraryRowSemanticsStatusDate": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      },
+      "status": {
+        "type": "String"
+      },
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryActionMenu": "操作菜单",
+  "libraryCancellingTranscription": "正在取消转写…",
+  "libraryPreparingTranscription": "准备转写…",
+  "libraryTranscribingPercent": "转写中 {percent}%",
+  "@libraryTranscribingPercent": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryLockedSelectAfterSave": "录音保存后可选择",
+  "libraryRenameRecordingTitle": "重命名录音",
+  "libraryRecordingNameLabel": "录音名称",
+  "librarySave": "保存",
+  "libraryDeviceRenameUnsupported": "设备端名称由录音 ID 生成，暂不支持重命名",
+  "libraryDownload": "下载",
+  "libraryDeviceRowSemanticsDownloaded": "{title}，{size}，已下载",
+  "@libraryDeviceRowSemanticsDownloaded": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryDeviceMetaDownloaded": "{size} · 已下载",
+  "@libraryDeviceMetaDownloaded": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryCancelDownload": "取消下载",
+  "libraryDownloaded": "已下载",
+  "libraryDownloading": "正在下载",
+  "libraryDownloadOverBluetooth": "通过蓝牙下载",
+  "libraryDeletingDevice": "正在删除",
+  "libraryDeleteOnDevice": "在设备上删除",
+  "libraryShareTitle": "保存或分享录音",
+  "libraryShareSubject": "录音导出",
+  "libraryShareFailedCount": "无法分享：{count} 个文件无法导出，请检查文件后重试",
+  "@libraryShareFailedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryShareMenuFailed": "无法打开分享菜单，请重试",
+  "libraryDeleteLocalSingleTitle": "删除这个本地录音？",
+  "libraryDeleteLocalBatchTitle": "删除所选录音？",
+  "libraryDeleteLocalSingleBody": "将永久删除这个本地录音，以及对应的文字稿/说话人姓名/翻译；同一录音的 .wav/.opus/.ogg/.opus.bin 副本会一并删除。此操作无法撤销。",
+  "libraryDeleteLocalBatchBody": "将永久删除所选的 {count} 个本地录音，以及对应的文字稿/说话人姓名/翻译；同一录音的 .wav/.opus/.ogg/.opus.bin 副本会一并删除。此操作无法撤销。",
+  "@libraryDeleteLocalBatchBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryDeleteLocalBatchBodyHidden": "将永久删除所选的 {count} 个本地录音，以及对应的文字稿/说话人姓名/翻译；同一录音的 .wav/.opus/.ogg/.opus.bin 副本会一并删除。此操作无法撤销。\n其中 {hiddenCount} 项不在当前搜索结果中，已一并选中。",
+  "@libraryDeleteLocalBatchBodyHidden": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "hiddenCount": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryDelete": "删除",
+  "libraryDeleteFailed": "删除失败，请重试",
+  "libraryDeletedCount": "已删除 {count} 个录音",
+  "@libraryDeletedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryDeletedWithFailures": "已删除 {deleted} 个录音，{failed} 个失败",
+  "@libraryDeletedWithFailures": {
+    "placeholders": {
+      "deleted": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryRenameFailedGeneric": "无法重命名，请检查名称后重试",
+  "libraryRenamedCount": "已重命名 {count} 个录音",
+  "@libraryRenamedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryNothingToRename": "没有需要重命名的录音",
+  "libraryRenamedWithFailures": "已重命名 {renamed} 个录音，{failed} 个失败",
+  "@libraryRenamedWithFailures": {
+    "placeholders": {
+      "renamed": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryRenameFailedCount": "{count} 个重命名失败",
+  "@libraryRenameFailedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "librarySearchLocalHint": "搜索标题或文字稿",
+  "librarySavingLabel": "保存中…",
+  "librarySaveSelected": "保存所选",
+  "libraryLocalListStale": "刷新本地列表失败，列表可能不是最新",
+  "libraryReloadingLocalList": "正在重新读取本地库…",
+  "libraryLoadingLocal": "正在读取本地录音…",
+  "libraryLocalLoadFailedTitle": "无法读取本地录音",
+  "libraryLocalLoadFailedBody": "本地目录暂时不可用，请重试。",
+  "libraryLocalEmptyTitle": "暂无本地录音",
+  "libraryLocalEmptyBody": "用设备开始录音，或在「设备端」下载已有录音。",
+  "libraryViewDeviceTab": "查看设备端",
+  "libraryNoMatchesTitle": "没有匹配的录音",
+  "libraryNoMatchesBody": "换个关键词试试，或清除搜索。",
+  "libraryRefreshBlockedExporting": "正在导出或下载，完成后可刷新设备列表",
+  "libraryDeleteDeviceBatchTitle": "删除设备端录音？",
+  "libraryDeleteDeviceSingleTitle": "删除这个设备端录音？",
+  "libraryDeleteDeviceBatchBody": "将删除设备上的 {count} 个录音；其中 {missingLocal} 个尚未保存到本地，删除后无法恢复。本地已保存的 {local} 个不受影响。",
+  "@libraryDeleteDeviceBatchBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "missingLocal": {
+        "type": "int"
+      },
+      "local": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryDeleteDeviceBatchBodyHidden": "将删除设备上的 {count} 个录音；其中 {missingLocal} 个尚未保存到本地，删除后无法恢复。本地已保存的 {local} 个不受影响。\n其中 {hiddenCount} 项不在当前搜索结果中，已一并选中。",
+  "@libraryDeleteDeviceBatchBodyHidden": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "missingLocal": {
+        "type": "int"
+      },
+      "local": {
+        "type": "int"
+      },
+      "hiddenCount": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryDeletedDeviceCount": "已删除 {count} 个设备端录音",
+  "@libraryDeletedDeviceCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryDeletedDevicePartial": "已删除 {deleted} 项，{unconfirmed} 项未确认",
+  "@libraryDeletedDevicePartial": {
+    "placeholders": {
+      "deleted": {
+        "type": "int"
+      },
+      "unconfirmed": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryRetryUnconfirmed": "重试未确认项",
+  "libraryAllSelectedHaveLocalCopy": "所选录音均已有完整本地副本",
+  "libraryBleDownloadDialogTitle": "通过蓝牙逐个下载",
+  "libraryBleDownloadDialogBody": "将逐个下载所选的 {count} 个录音；期间请保持设备连接。可随时停止，当前项会先完成。",
+  "@libraryBleDownloadDialogBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryStartDownload": "开始下载",
+  "libraryBatchStoppedSummary": "已停止批量下载；已下载 {downloaded} 个",
+  "@libraryBatchStoppedSummary": {
+    "placeholders": {
+      "downloaded": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchStoppedWithFailure": "已停止批量下载；已下载 {downloaded} 个；{failed} 个失败（{reason}）",
+  "@libraryBatchStoppedWithFailure": {
+    "placeholders": {
+      "downloaded": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryBatchDownloadedCount": "已下载 {downloaded} 个",
+  "@libraryBatchDownloadedCount": {
+    "placeholders": {
+      "downloaded": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchDownloadedSkipped": "已下载 {downloaded} 个；{skipped} 个已有本地副本",
+  "@libraryBatchDownloadedSkipped": {
+    "placeholders": {
+      "downloaded": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchDownloadedPending": "已下载 {downloaded} 个；{pending} 个未完成",
+  "@libraryBatchDownloadedPending": {
+    "placeholders": {
+      "downloaded": {
+        "type": "int"
+      },
+      "pending": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchDownloadedSkippedPending": "已下载 {downloaded} 个；{skipped} 个已有本地副本；{pending} 个未完成",
+  "@libraryBatchDownloadedSkippedPending": {
+    "placeholders": {
+      "downloaded": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      },
+      "pending": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryRetryUnfinished": "重试未完成",
+  "libraryBlockedBatchDownloading": "正在批量下载",
+  "libraryBlockedTakeUnknown": "录音状态待确认，请先结束录音",
+  "libraryBlockedNoSelection": "请先选择录音",
+  "libraryBlockedWaitForSave": "录音保存后再下载",
+  "libraryBlockedNotConnected": "请先连接设备",
+  "libraryBlockedTransferBusy": "当前传输结束后再下载",
+  "libraryUnknownTakeBanner": "录音状态待确认：请先结束录音，确认设备状态后再下载或删除设备端录音。",
+  "libraryDownloadAllOverWifi": "通过 Wi-Fi 下载全部",
+  "librarySearchDeviceHint": "搜索录音",
+  "librarySelectedAlreadyDownloaded": "所选已下载",
+  "libraryDownloadSelected": "下载所选",
+  "libraryDeviceSelectionBusyHint": "正在处理，可用搜索行的「完成」退出选择",
+  "libraryDeviceListStale": "刷新设备列表失败，列表可能不是最新",
+  "libraryReloadingDeviceList": "正在重新读取设备列表…",
+  "libraryDeviceListRefreshBlocked": "正在导出或下载，完成后再刷新列表",
+  "libraryDeviceDisconnectedBody": "扫描附近的 soundcore Work（D3200）并连接，即可列出设备端录音。",
+  "libraryScanDevices": "扫描设备",
+  "libraryDeviceLoadFailedTitle": "无法获取录音列表",
+  "libraryDeviceLoadFailedBody": "请检查设备连接后重试，或下拉刷新。",
+  "libraryDeviceEmptyTitle": "设备上暂无录音",
+  "libraryDeviceEmptyBody": "下拉刷新录音列表。",
+  "libraryRefresh": "刷新",
+  "libraryErrorDetailsTitle": "错误详情",
+  "libraryExportSavedPaths": "已保存到应用 Documents/AnkerRecorder/exports\n{savedNames}",
+  "@libraryExportSavedPaths": {
+    "placeholders": {
+      "savedNames": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryExportSavedPathsMore": "已保存到应用 Documents/AnkerRecorder/exports\n{savedNames} 等 {count} 个",
+  "@libraryExportSavedPathsMore": {
+    "placeholders": {
+      "savedNames": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryVerifyingIntegrity": "正在校验文件完整性…",
+  "libraryExportIncomplete": "导出未完成",
+  "libraryFileProgress": "文件 {current} / {total}",
+  "@libraryFileProgress": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryFileProgressWithBytes": "文件 {current} / {total} · {received} / {expected} KB",
+  "@libraryFileProgressWithBytes": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "received": {
+        "type": "String"
+      },
+      "expected": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryPendingContinueFailed": "未能开始继续导出：请确认设备已连接，且当前没有录音或传输。",
+  "libraryPendingManualContinueFailed": "未能开始继续导出：请确认已加入设备热点后重试。",
+  "libraryPendingDiscardFailed": "未能丢弃续传计划，请稍后重试。",
+  "libraryCancelExportFailed": "取消导出失败：{error}",
+  "@libraryCancelExportFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryPendingDiscardFailedWithDetail": "未能丢弃续传计划：{error}",
+  "@libraryPendingDiscardFailedWithDetail": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryContinueBlockedNotConnected": "请先连接设备后再继续导出",
+  "libraryContinueBlockedRecording": "录音保存完成后再继续导出",
+  "libraryContinueBlockedTransfer": "当前传输结束后再继续导出",
+  "libraryContinueBlockedExport": "当前导出结束后再继续",
+  "libraryContinueBlockedDeviceBusy": "设备忙碌中，请稍后再继续导出",
+  "libraryContinuingExport": "正在继续导出…",
+  "libraryPendingExportTitle": "上次导出未完成",
+  "libraryPendingExportBody": "继续会重新开启设备热点并传输剩余文件；丢弃不会删除已导出的文件。",
+  "libraryDiscardingPendingPlan": "正在丢弃续传计划…",
+  "libraryCancellingExport": "正在取消导出…",
+  "libraryPreparingResumeExport": "正在准备继续导出…",
+  "libraryPendingSsidValue": "SSID：{ssid}",
+  "@libraryPendingSsidValue": {
+    "placeholders": {
+      "ssid": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryPendingPasswordValue": "密码：{password}",
+  "@libraryPendingPasswordValue": {
+    "placeholders": {
+      "password": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryContinue": "继续",
+  "@libraryContinue": {
+    "description": "Continue action in the pending export banner and export resume prompts; distinct from recording resume (commonResume)."
+  },
+  "libraryDiscard": "丢弃",
+  "wifiSheetSavedCount": "已保存 {count} 个文件",
+  "@wifiSheetSavedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiSheetSavedCountBle": "已保存 {count} 个文件 蓝牙已断开，正在自动重连…",
+  "@wifiSheetSavedCountBle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiSheetIosOpenSettingsHint": "请返回「设置」首页，点击「无线局域网」加入热点",
+  "wifiSheetJoinHintClipboard": "网络名称：{ssid}\n密码：{password}\n（若列表里找不到，用「其他…」手动加入，可能为隐藏网络）",
+  "@wifiSheetJoinHintClipboard": {
+    "placeholders": {
+      "ssid": {
+        "type": "String"
+      },
+      "password": {
+        "type": "String"
+      }
+    }
+  },
+  "wifiSheetCopiedCredentials": "已复制 SSID 与密码",
+  "wifiSheetCopiedSsid": "已复制 SSID",
+  "wifiSheetCopiedPassword": "已复制 密码",
+  "wifiSheetCopiedEndpoint": "已复制 端点",
+  "wifiSheetTitle": "Wi‑Fi 导出",
+  "wifiSheetTitleTransferring": "正在导出…",
+  "wifiSheetStep1Title": "设备已应答热点（IP 已就绪）",
+  "wifiSheetStep2Probing": "正在检测热点…",
+  "wifiSheetStep2Connected": "已连接到设备 Wi‑Fi",
+  "wifiSheetStep2Manual": "手动加入热点（可能隐藏）",
+  "wifiSheetStep3TransferringFallback": "传输文件中…",
+  "wifiSheetStep3Title": "传输并保存到本机",
+  "wifiSheetHotspotInfoCard": "SSID「{ssid}」是发给录音豆的热点名（与飞书相同：WiFi-时间戳）。\n列表里经常看不到它——多为隐藏网络，请用系统「其他…」手动输入加入，不要只在「其他网络」列表里找。\n录音豆请保持开机并打开充电盒；热点为 2.4GHz，约需几秒才就绪。",
+  "@wifiSheetHotspotInfoCard": {
+    "placeholders": {
+      "ssid": {
+        "type": "String"
+      }
+    }
+  },
+  "wifiSheetPasswordLabel": "密码",
+  "wifiSheetEndpointLabel": "端点",
+  "wifiSheetOpenWifiSettings": "打开 Wi‑Fi 设置",
+  "wifiSheetCopyCredentials": "复制凭证",
+  "wifiSheetAutoDetectNote": "检测到设备热点网络后会自动开始导出；若未检测到，可手动加入热点后点下方按钮继续。检测仅检查本机网络，不会提前占用设备的 WebSocket 端口。",
+  "wifiSheetAutoStartNotice": "已检测到设备网络，正在开始导出…",
+  "wifiSheetIntegrityFailed": "未通过完整性校验：{files}",
+  "@wifiSheetIntegrityFailed": {
+    "placeholders": {
+      "files": {
+        "type": "String"
+      }
+    }
+  },
+  "wifiSheetRejectedListSeparator": "、",
+  "wifiSheetExportFailedNoFiles": "导出未完成，没有可用的本地文件。",
+  "wifiSheetExportingButton": "导出中…",
+  "wifiSheetStartExport": "开始导出",
+  "wifiSheetJoinedWifiContinue": "我已加入 Wi‑Fi — 继续",
+  "wifiSheetCancelExport": "取消导出",
+  "wifiSheetCopySsidTooltip": "复制 SSID",
+  "wifiSheetCopyPasswordTooltip": "复制密码",
+  "wifiSheetCopyEndpointTooltip": "复制端点",
+  "libraryDeleteDeviceSingleHasLocalBody": "本地已保存副本，删除设备上的这个录音不会影响本地文件。此操作无法撤销。",
+  "libraryDeleteDeviceSingleNoLocalBody": "尚未保存到本地，删除后无法恢复。\n将永久删除设备上的这个录音，此操作无法撤销。",
+  "libraryDeletedDeviceSingle": "已删除设备端录音",
+  "libraryDeleteDeviceUnconfirmed": "删除未确认，设备端录音仍保留，请稍后重试",
+  "detailShareFailed": "无法分享，请重试",
+  "detailSavedRecording": "已保存录音",
+  "detailSavedRecordingWithTranscript": "已保存录音和文字稿",
+  "detailSaveFailed": "保存失败，请重试",
+  "detailSaveError": "无法保存，请重试",
+  "detailRenameFailedWithReason": "无法重命名：{reason}",
+  "@detailRenameFailedWithReason": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "detailWavExported": "已导出 {name}",
+  "@detailWavExported": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "detailTranscribeCancelled": "已取消转写",
+  "detailDeletedOne": "已删除 1 个录音",
+  "detailSpeakerNames": "说话人姓名",
+  "detailRenameSpeakerTitle": "重命名说话人",
+  "detailSpeakerNameRequired": "请输入说话人姓名",
+  "detailSpeakerSaveFailed": "无法保存姓名，请重试",
+  "detailShareTooltip": "分享录音",
+  "detailMoreTooltip": "更多操作",
+  "detailMenuSave": "保存录音",
+  "detailMenuExportWav": "导出为 WAV",
+  "detailOriginalLabel": "原文",
+  "detailTranslationLabel": "译文",
+  "detailCopyTranslation": "复制译文",
+  "detailCopyOriginal": "复制原文",
+  "detailCopiedTranslation": "已复制译文",
+  "detailCopiedOriginal": "已复制原文",
+  "detailPause": "暂停",
+  "detailEnd": "结束",
+  "detailCancelling": "正在取消…",
+  "detailEncryptedRawNotice": "加密未解密，不可播放 · 可在设备端重新下载",
+  "detailFollowLatest": "最新内容",
+  "detailDownloading": "下载中…",
+  "detailDownloadRecording": "下载录音",
+  "detailReceivedKnown": "已收 {received} / {expected}",
+  "@detailReceivedKnown": {
+    "placeholders": {
+      "received": {
+        "type": "String"
+      },
+      "expected": {
+        "type": "String"
+      }
+    }
+  },
+  "detailReceivedUnknownSize": "已收 {received}（大小未知）",
+  "@detailReceivedUnknownSize": {
+    "placeholders": {
+      "received": {
+        "type": "String"
+      }
+    }
+  },
+  "playerProgressLabel": "播放进度",
+  "playerPauseTooltip": "暂停播放（空格）",
+  "playerPlayTooltip": "播放录音（空格）",
+  "playerBack5Tooltip": "后退 5 秒（←）",
+  "playerForward5Tooltip": "前进 5 秒（→）",
+  "playerSpeedTooltip": "播放速度",
+  "batchRenameTokenOriginal": "原名称",
+  "batchRenameTokenSequence": "序号",
+  "batchRenameTokenSequencePadded": "序号:02",
+  "batchRenameTokenDate": "日期",
+  "batchRenameTokenTime": "时间",
+  "batchRenameDuplicateItem": "与第 {index} 项重名",
+  "@batchRenameDuplicateItem": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "batchRenameFileExists": "同名文件已存在",
+  "batchRenameFailedUnknown": "无法重命名，请稍后重试",
+  "batchRenameTitle": "重命名 {count} 个录音",
+  "@batchRenameTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "batchRenameInsertTokenTooltip": "在光标处插入 {token}",
+  "@batchRenameInsertTokenTooltip": {
+    "placeholders": {
+      "token": {
+        "type": "String"
+      }
+    }
+  },
+  "batchRenameTemplateLabel": "模板",
+  "batchRenameTemplateHint": "{date} 会议 {seq}",
+  "@batchRenameTemplateHint": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      },
+      "seq": {
+        "type": "String"
+      }
+    }
+  },
+  "batchRenameApplyToAll": "应用到全部",
+  "batchRenameResetTooltip": "恢复初始模板",
+  "batchRenameReset": "重置",
+  "batchRenameRowSemantics": "第 {index} 项，后缀 {suffix}",
+  "@batchRenameRowSemantics": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "suffix": {
+        "type": "String"
+      }
+    }
+  },
+  "batchRenameRowRenamed": "{label}：已重命名为 {name}",
+  "@batchRenameRowRenamed": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "batchRenameRowFailed": "{label}：失败 · {reason}",
+  "@batchRenameRowFailed": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "batchRenameRowUnchanged": "{label}：未修改",
+  "@batchRenameRowUnchanged": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "batchRenameProgress": "正在重命名 {done}/{total}…",
+  "@batchRenameProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "batchRenameRetryFailed": "重试失败项",
+  "batchRenameSubmit": "重命名 {count} 个",
+  "@batchRenameSubmit": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "batchRenameIntro": "名称只改变显示标签；文件名保留录音 ID 前缀，以维持与设备录音的关联。",
+  "batchRenamePreviewTitle": "逐项预览",
+  "selfTestTitle": "试音自检",
+  "selfTestExplainer": "录 3 秒检查设备原始输入的电平，结果会保存为一条本地录音。电平不含声场处理：声场只影响虚拟麦克风输出。",
+  "selfTestLevelReadout": "RMS {rms} dBFS · 峰值 {peak} dBFS",
+  "@selfTestLevelReadout": {
+    "placeholders": {
+      "rms": {
+        "type": "String"
+      },
+      "peak": {
+        "type": "String"
+      }
+    }
+  },
+  "selfTestResultReadout": "实测 RMS {rms} dBFS · 峰值 {peak} dBFS",
+  "@selfTestResultReadout": {
+    "placeholders": {
+      "rms": {
+        "type": "String"
+      },
+      "peak": {
+        "type": "String"
+      }
+    }
+  },
+  "selfTestNoRecommendation": "没有明确的声场建议，可按当前声场继续试听。",
+  "selfTestRecommendation": "参考建议：{profile}声场。{description}",
+  "@selfTestRecommendation": {
+    "placeholders": {
+      "profile": {
+        "type": "String"
+      },
+      "description": {
+        "type": "String"
+      }
+    }
+  },
+  "selfTestRecommendationNote": "建议按本次实测电平给出，阈值仅作参考，不替代实际听感。",
+  "selfTestApplyProfile": "切换到推荐声场",
+  "selfTestAppliedProfile": "已切换到「{profile}」声场",
+  "@selfTestAppliedProfile": {
+    "placeholders": {
+      "profile": {
+        "type": "String"
+      }
+    }
+  },
+  "selfTestStart": "开始试音",
+  "selfTestStatusReady": "准备就绪",
+  "selfTestStatusWaiting": "等待设备声音…",
+  "selfTestStatusMeasuring": "正在测量 3 秒…",
+  "selfTestStatusStopping": "正在结束试音录音…",
+  "selfTestVerdictOk": "音量正常",
+  "selfTestVerdictTooQuiet": "音量偏小：请靠近麦克风或提高说话音量",
+  "selfTestVerdictClipping": "接近削波：请离远一点或降低音量",
+  "selfTestVerdictCancelled": "试音已取消",
+  "selfTestFailedRetry": "试音失败，请重试",
+  "selfTestFailedStartRefused": "未能开始：请确认设备已连接且当前没有录音",
+  "selfTestFailedStartTimeout": "等待开始超时，请重试",
+  "selfTestFailedNoSignal": "没有收到设备声音：请确认设备正在录音",
+  "selfTestFailedInterrupted": "录音被中断，请重试",
+  "selfTestFailedSuperseded": "试音已被取消",
+  "selfTestFailedStopTimeout": "结束录音超时，请在设备上停止录音",
+  "selfTestFailedDisconnected": "设备连接已断开，请重新连接后重试",
+  "transcribeConfirmTitle": "重新转写？",
+  "transcribeConfirmBody": "将用新的转写结果覆盖现有文字稿。旧译文不会再显示（译文数据仍保留在本机）。",
+  "transcribeContinue": "继续转写",
+  "wavCleanupLoadFailed": "无法统计 WAV，请稍后重试",
+  "wavCleanupDeleteDialogTitle": "删除这些 WAV？",
+  "wavCleanupDeleteDialogBody": "将永久删除选中的 {count} 个 WAV（约 {size}），保留对应的 Opus 原始录音、转写、说话人姓名和翻译。之后播放会按需生成 Ogg，App 不会再自动为它生成 WAV（Opus 之后被替换时除外）。Opus 仅校验了大小与帧对齐，未验证能否解码；若 Opus 损坏，播放可能失败。此操作无法撤销。\n\n设备副本可能已被自动删除，本机 Opus 可能是唯一副本。",
+  "@wavCleanupDeleteDialogBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "wavCleanupConfirm": "清理",
+  "wavCleanupFailed": "清理失败，请稍后重试",
+  "wavCleanupNothingToClean": "没有可清理的 WAV",
+  "wavCleanupOutcomeSuccess": "已清理 {count} 个 WAV，释放 {size}",
+  "@wavCleanupOutcomeSuccess": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "wavCleanupOutcomePartial": "已清理 {deleted} 个 WAV，释放 {size}，{kept} 个已保留",
+  "@wavCleanupOutcomePartial": {
+    "placeholders": {
+      "deleted": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      },
+      "kept": {
+        "type": "int"
+      }
+    }
+  },
+  "wavCleanupRunHeadlinePartial": "已清理 {deleted} 个 WAV，释放 {size}；{kept} 个已保留。",
+  "@wavCleanupRunHeadlinePartial": {
+    "placeholders": {
+      "deleted": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      },
+      "kept": {
+        "type": "int"
+      }
+    }
+  },
+  "wavCleanupNothingCleaned": "没有清理任何 WAV。",
+  "wavCleanupPartialDialogTitle": "清理未完成文件？",
+  "wavCleanupPartialDialogBody": "将永久删除闲置超过 10 分钟的 .wav.part / .opus.part 临时文件（当前约 {count} 个，{size}）。\n\n不会删除 .opus.incomplete，也不会删除最终的 .wav / .opus / .opus.bin、转写、说话人姓名或设备端录音。实际清理数量以执行结果为准。",
+  "@wavCleanupPartialDialogBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "wavCleanupPartialFailed": "无法清理未完成文件，请稍后重试",
+  "wavCleanupPartialSuccess": "已清理 {count} 个，释放 {size}",
+  "@wavCleanupPartialSuccess": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "wavCleanupPartialEmpty": "没有可清理的未完成文件",
+  "wavCleanupPartialNoneCleaned": "未清理任何未完成文件",
+  "wavCleanupTitle": "清理 WAV 副本",
+  "wavCleanupIntro": "同时存在 WAV 与其原始 Opus 时，可以删除体积更大的 WAV。Opus、转写和翻译会保留；只有唯一 Opus 且 WAV 头/大小完全匹配的录音才会列出。",
+  "wavCleanupDeviceWarning": "设备副本可能已被自动删除，本机 Opus 可能是唯一副本。",
+  "wavCleanupLoadErrorHint": "本地目录暂时不可用；上次清理结果（如有）仍保留，重新扫描后再试。",
+  "wavCleanupRescan": "重新扫描",
+  "wavCleanupLocalWavStats": "本地 WAV {count} 个 · {size}",
+  "@wavCleanupLocalWavStats": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "wavCleanupOpusStats": "Opus {count} 个 · {size}",
+  "@wavCleanupOpusStats": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "wavCleanupIncompleteOpusStats": "未完成 .opus.incomplete {count} 个 · {size}",
+  "@wavCleanupIncompleteOpusStats": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "wavCleanupIncompleteOpusStatsWithTotal": "未完成 .opus.incomplete {count} 个 · {size} · 合计 {total}",
+  "@wavCleanupIncompleteOpusStatsWithTotal": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "wavCleanupPartialWavStats": "未完成 .wav.part {count} 个 · {size}",
+  "@wavCleanupPartialWavStats": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "wavCleanupTotalStats": "合计 {size}",
+  "@wavCleanupTotalStats": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "wavCleanupRawOpusStats": "加密原始文件 .opus.bin {count} 个 · {size}（不计入合计）",
+  "@wavCleanupRawOpusStats": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "wavCleanupReclaimableSummary": "可清理 {count} 个 · 约 {size}",
+  "@wavCleanupReclaimableSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "wavCleanupScanNote": "扫描结果；执行时会重新校验每个文件，不匹配的会保留。",
+  "wavCleanupSelectPrompt": "勾选要清理的 WAV（默认不选）：",
+  "wavCleanupSelectedTotal": "已选 {count} 个 · 约 {size}",
+  "@wavCleanupSelectedTotal": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "wavCleanupNoWav": "本地没有 WAV 副本。",
+  "wavCleanupNothingCleanable": "没有可清理的 WAV。只有同时存在唯一 Opus、WAV 头/大小匹配且未被录音或播放占用的录音才会列出；下方是跳过原因统计。",
+  "wavCleanupClaimSkips": "{count} 个 WAV 的设备端删除待确认，暂不清理。",
+  "@wavCleanupClaimSkips": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wavCleanupOtherSkips": "{count} 个 WAV 暂不清理（缺少唯一 Opus，或大小/头/时间不匹配）。",
+  "@wavCleanupOtherSkips": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wavCleanupStalePartialsStats": "未完成的 .wav.part / .opus.part {count} 个 · {size}（闲置超过 10 分钟）",
+  "@wavCleanupStalePartialsStats": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "wavCleanupPartialsButton": "清理未完成文件（.part）",
+  "wavCleanupPartialFailedCount": "{count} 个文件未能删除",
+  "@wavCleanupPartialFailedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wavCleanupRunning": "正在清理，请勿退出…",
+  "wavCleanupDateUnknown": "日期未知",
+  "deviceCommandBusy": "正在处理设备指令，请稍候",
+  "deviceDisconnectBlockedRecording": "录音中不能断开连接",
+  "deviceTakeOpenHint": "设备可能仍在录音，请先结束录音",
+  "deviceTakeUnknownHint": "录音状态待确认；点「开始录音」会先检查设备是否仍在录音，或点「结束录音」收尾。",
+  "deviceBatteryReading": "电量读取中…",
+  "deviceSectionPairing": "配对绑定",
+  "deviceBound": "已绑定",
+  "deviceBind": "绑定",
+  "deviceBoundTooltip": "当前设备已绑定",
+  "deviceUnboundTooltip": "当前设备未绑定",
+  "deviceSectionInfo": "设备信息",
+  "deviceInfoProduct": "产品",
+  "deviceInfoSerial": "序列号",
+  "deviceInfoFirmware": "固件版本",
+  "deviceInfoStorage": "存储",
+  "deviceSectionDanger": "危险操作",
+  "deviceFactoryResetWarning": "恢复出厂会清除设备设置；设备端录音不会自动备份，请先在「录音库」的设备端下载需要保留的录音。",
+  "deviceFactoryReset": "恢复出厂设置",
+  "deviceFactoryResetConfirmTitle": "确定恢复出厂设置？",
+  "deviceFactoryResetConfirmBody1": "将发送重置指令，设备将恢复默认设置。",
+  "deviceFactoryResetConfirmBody2": "本操作不会自动备份设备端录音，请先在「录音库」的设备端下载需要保留的录音。",
+  "deviceFactoryResetConfirmAction": "确认恢复出厂设置",
+  "deviceRecordingActive": "录音中…",
+  "deviceSyncClock": "同步设备时钟",
+  "deviceMicLabel": "麦克风",
+  "deviceBoxLabel": "充电盒",
+  "deviceResetBlockedTransfer": "正在传输录音，请稍候",
+  "deviceResetBlockedProcessing": "正在处理录音，请稍候",
+  "deviceResetBlockedStarting": "正在开始录音，请稍候",
+  "deviceResetBlockedSaving": "正在保存录音，请稍候",
+  "deviceResetBlockedGeneric": "当前无法恢复出厂设置",
+  "devicePairBlockedRecording": "录音中不能绑定或解绑，请先结束录音",
+  "devicePairBlockedTakeUnknown": "录音状态待确认，请先结束录音再绑定或解绑",
+  "deviceConnectingDevice": "正在连接设备…",
+  "deviceOfflineHint": "设备已断开。点下方按钮扫描并重新连接。",
+  "deviceScanning": "正在扫描…",
+  "deviceReconnectBound": "重新连接已绑定设备",
+  "deviceScanAndConnect": "扫描并连接",
+  "deviceBoundOnDevice": "设备端已绑定",
+  "deviceNoDeviceTitle": "尚未连接设备",
+  "deviceScanHint": "扫描附近的 soundcore Work（D3200）并连接。",
+  "deviceOfflineSemantics": "设备离线，蓝牙连接已断开",
+  "onboardTipRecordBody": "按下按键开始录音\n再次按下即可结束",
+  "onboardTipWearTitle": "佩戴麦克风",
+  "onboardTipWearBody": "推开磁吸垫片\n夹在衣物边缘",
+  "onboardNext": "下一步",
+  "onboardTipSyncTitle": "下载录音",
+  "@onboardTipSyncTitle": {
+    "description": "Title of the final onboarding tip slide about downloading device recordings (plural); distinct from the single-file download action detailDownloadRecording."
+  },
+  "onboardTipSyncBody": "在设置中开启自动传输，可下载设备上的录音",
+  "onboardGotIt": "我知道了",
+  "onboardCloseGuide": "关闭引导",
+  "onboardConnectSuccess": "连接成功",
+  "onboardConnectLost": "连接已断开",
+  "onboardConnectLostBody": "设备连接已断开，请关闭后重新扫描并连接。",
+  "onboardConnectFailedDetails": "连接失败详情",
+  "scanGuideTitle": "将麦克风放入充电盒",
+  "scanGuideBody": "短按充电盒下方按钮完成连接",
+  "scanWaitingBroadcast": "正在等待设备广播…",
+  "scanAdsSeen": "已见 {count} 台 BLE 设备，无匹配 D3200 — 请重启录音豆后重试",
+  "@scanAdsSeen": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "scanFoundDevices": "发现设备，点选连接",
+  "scanScanningMore": "继续扫描中…",
+  "scanConnectingPill": "连接中",
+  "scanUnknownDeviceName": "未知 BLE 设备",
+  "settingsPageTitle": "偏好设置",
+  "settingsSectionGeneral": "通用",
+  "settingsSectionTransfer": "传输",
+  "settingsAutoTransferTitle": "自动传输",
+  "settingsAutoTransferSubtitleActive": "正在传输设备端未导出录音…",
+  "settingsAutoTransferSubtitleIdle": "自动下载设备上的历史录音",
+  "settingsSectionAudioProfile": "录音声场",
+  "settingsAudioProfileNote": "只影响虚拟麦克风输出，不改变设备内的原始录音。",
+  "settingsSectionRetention": "录音保留",
+  "settingsAutoDeleteTitle": "用完删除设备录音",
+  "settingsAutoDeleteSubtitle": "作为麦克风录完后，仅当本 App 开始并正常结束、且 Mac 本地副本完整校验通过时，才删除设备内的本次录音。设备按键开始、暂停过或断连过的录音保留；Mac 副本和文字稿保留。该开关默认开启。",
+  "settingsAutoWavTitle": "同时保留 WAV 副本",
+  "settingsAutoWavSubtitle": "默认关闭：录音只保留原始 .opus；播放与分享按需生成 .ogg，转写由 ASR 服务处理。开启后新录音额外生成 48 kHz WAV（约 5.76 MB/分钟）。历史 WAV 仍可在「清理 WAV 副本」中删除。",
+  "settingsSectionAsr": "实时转写",
+  "settingsSectionAudioPipeline": "音频链路",
+  "settingsAudioPipelineMicLabel": "虚拟麦克风",
+  "settingsAudioPipelineFormatLabel": "格式",
+  "settingsAudioPipelineFormatValue": "48 kHz / PCM16 / 单声道",
+  "settingsAudioPipelineTargetLabel": "目标设备",
+  "settingsSectionDiagnostics": "诊断",
+  "settingsSectionNotifications": "提醒",
+  "settingsSectionStartup": "启动与窗口",
+  "settingsSaveWriteFailed": "保存失败：无法写入设置",
+  "settingsAutoJoinSoftApTitle": "导出时自动连接设备热点",
+  "settingsAutoJoinSoftApSubtitle": "默认关闭：批量导出时尝试自动连接设备热点。自动连接失败或无权限时会回退到手动加入，并在导出弹窗提供「打开 Wi-Fi 设置」引导；下次导出时生效。",
+  "connectionAutoRestoreGuardTitle": "防止蓝牙耳机抢走麦克风",
+  "connectionAutoRestoreGuardSubtitle": "默认关闭：即默认输入守护（自动切回默认输入）。仅当你原本使用 {device} 作为默认输入，且因蓝牙耳机戴上或摘下被系统切走时，尝试自动切回；手动切换输入时通常不会自动切回，实际表现取决于系统如何触发切换。",
+  "@connectionAutoRestoreGuardSubtitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "connectionBluetoothConnectedRecording": "已连接 · 录音中",
+  "connectionBluetoothBoundNotConnected": "已绑定，未连接",
+  "connectionStatusNotChecked": "未检测",
+  "connectionDriverNotInstalled": "未安装",
+  "connectionDriverInstalledUnavailable": "已安装，设备不可用",
+  "connectionDriverInstalled": "D3200Mic.driver 已安装",
+  "connectionSystemInputOtherDevice": "其他设备（不是 {device}）",
+  "@connectionSystemInputOtherDevice": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "connectionSystemInputNamedDevice": "{name}（不是 {device}）",
+  "@connectionSystemInputNamedDevice": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "connectionSystemInputUnreadable": "无法读取系统默认输入",
+  "connectionDefaultInputSetToast": "已设为默认输入：{device}",
+  "@connectionDefaultInputSetToast": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "connectionDefaultInputSwitchFailedToast": "未能自动切换，已尝试打开系统设置；若系统设置未打开，请手动打开「系统设置 → 声音 → 输入」选择 {device}。",
+  "@connectionDefaultInputSwitchFailedToast": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "connectionBluetoothDeviceLabel": "蓝牙设备",
+  "connectionDriverLabel": "驱动",
+  "connectionSystemInputLabel": "系统输入",
+  "notifyMasterTitle": "启用提醒",
+  "notifyMasterSubtitle": "总开关：关闭后不再显示应用内提醒与提示音；各类提醒保留各自设置。",
+  "notifyRecordingInterruptedTitle": "录音意外中断",
+  "notifyRecordingInterruptedSubtitle": "设备连接中断、录音意外结束时提示。",
+  "notifyLowBatteryTitle": "设备电量低",
+  "notifyLowBatterySubtitle": "设备电量不足、可能中断录音时提示。",
+  "notifyBridgeUnhealthyTitle": "桥接未就绪",
+  "notifyBridgeUnhealthySubtitle": "虚拟麦克风暂时无法送出声音时提示。",
+  "notifyTranscriptionDoneTitle": "后台转写完成",
+  "notifyTranscriptionDoneSubtitle": "后台转写完成且超过 30 秒时提醒，避免打断当前操作。",
+  "notifyInputGuardPausedTitle": "自动切回暂停",
+  "notifyInputGuardPausedSubtitle": "「防止蓝牙耳机抢走麦克风」连续触发后暂停时提示。",
+  "notifyAlertSoundTitle": "提示音",
+  "notifyAlertSoundSubtitle": "应用内提醒出现时播放系统提示音。",
+  "startupOpenLoginItemsFailed": "无法打开登录项设置，请手动打开「系统设置 → 通用 → 登录项」。",
+  "startupLoginItemBusy": "正在处理登录项状态…",
+  "startupLoginItemLoading": "正在读取登录项状态…",
+  "startupLaunchAtLoginTitle": "登录时自动启动",
+  "startupLaunchAtLoginSubtitle": "登录 macOS 后自动在菜单栏启动（使用系统登录项）。",
+  "startupRefreshStatus": "刷新状态",
+  "startupLoginItemApprovalHint": "系统已登记，但还需要允许本 App。请打开登录项设置并开启本 App。",
+  "startupOpenLoginItems": "打开登录项设置",
+  "startupSilentStartTitle": "静默启动",
+  "startupSilentStartSubtitle": "启动后只显示菜单栏图标，不自动打开主窗口。仍可从菜单栏打开工作台。",
+  "startupHideOnCloseTitle": "关闭窗口时隐藏到菜单栏",
+  "startupHideOnCloseSubtitleOn": "点关闭按钮时隐藏主窗口，App 和菜单栏图标继续运行。",
+  "startupHideOnCloseSubtitleOff": "点关闭按钮时退出 App。录音中会先安全结束本次录音，不会截断设备文件。",
+  "bridgeLogOpenFailed": "无法打开桥接日志",
+  "bridgeLogEmpty": "桥接日志为空",
+  "bridgeLogCopiedTail": "已复制最近 {lines} 行",
+  "@bridgeLogCopiedTail": {
+    "placeholders": {
+      "lines": {
+        "type": "int"
+      }
+    }
+  },
+  "bridgeLogReadFailed": "无法读取桥接日志",
+  "bridgeLogTitle": "桥接日志",
+  "bridgeLogSubtitleExists": "用于诊断 soundcore Work 无声、helper 重启等问题",
+  "bridgeLogSubtitleMissing": "还没有日志；桥接启动后会生成",
+  "bridgeLogCopyTail": "复制最近 50 行",
+  "bridgeLogOpen": "打开",
+  "bridgeMonitorIdleSleepTitle": "空闲时暂停回读监听",
+  "bridgeMonitorIdleSleepSubtitle": "默认开启：空闲时暂停回读监听，通常可让菜单栏麦克风指示灯熄灭；极端情况下录音开头可能延迟恢复。下次桥接启动后生效。",
+  "settingsDiagnosticsExportSuccess": "已导出诊断包：{name}（{bytes} 字节，已脱敏）",
+  "@settingsDiagnosticsExportSuccess": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "bytes": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsDiagnosticsExportFailed": "导出失败：无法写入诊断包。请检查目标文件夹的写入权限，或重新选择文件夹后重试。",
+  "settingsQuarantineMissing": "尚未创建隔离目录：当新录音与已有录音编号重复、需要隔离旧文件时才会创建。",
+  "settingsQuarantineOpenFailed": "无法打开隔离目录。请稍后重试，或在 Finder 中查看导出目录下的 .quarantine 文件夹。",
+  "settingsDiagnosticsExportAction": "导出诊断包…",
+  "settingsOpenQuarantineAction": "打开隔离目录",
+  "settingsDeviceRecheckAction": "重新校验并删除设备副本",
+  "settingsDeviceRecheckReasonLocalIncomplete": "本地副本尚未确认完整",
+  "settingsDeviceRecheckReasonManifestPending": "设备清单中尚未列出该设备副本",
+  "settingsDeviceRecheckReasonManifestStale": "设备副本在结束录音后发生变化",
+  "settingsDeviceRecheckReasonDeviceBusy": "设备当前忙碌或在录音",
+  "settingsDeviceRecheckReasonAwaitingConfirmation": "设备尚未确认删除结果",
+  "settingsDeviceRecheckReasonPausedTake": "本次录音包含暂停",
+  "settingsDeviceRecheckReasonInterruptedTake": "录音过程中连接中断",
+  "settingsDeviceRecheckReasonDeviceKeyTake": "不是由本 App 结束的录音",
+  "settingsDeviceRecheckReasonManifestMismatch": "设备副本与本地副本不一致",
+  "settingsDeviceRecheckReasonAckRejected": "设备拒绝了删除请求",
+  "settingsDeviceRecheckReasonStillPresent": "设备上仍有该设备副本",
+  "settingsDeviceRecheckReasonSupersededByNewTake": "已开始新录音，上一条不再删除",
+  "settingsDeviceRecheckReasonFileIdReused": "设备副本编号发生变化",
+  "settingsDeviceRecheckReasonAutoDeleteDisabled": "未开启「用完删除设备录音」",
+  "settingsDeviceRecheckReasonListTimeout": "读取设备清单超时",
+  "settingsDeviceRecheckReasonDisconnected": "设备连接已断开",
+  "settingsDeviceRecheckReasonConfirmed": "删除未完成",
+  "settingsDeviceRecheckReasonUnknown": "当前条件不满足",
+  "settingsDeviceRecheckStatusPendingLocalConfirmed": "本地实时副本已收全 · 设备副本待删除",
+  "settingsDeviceRecheckStatusPending": "设备副本待删除",
+  "settingsDeviceRecheckStatusDeletedLocalConfirmed": "本地副本已确认 · 设备副本已删除",
+  "settingsDeviceRecheckStatusDeleted": "设备副本已删除",
+  "settingsDeviceRecheckStatusUnknown": "删除状态未知 · 设备副本可能仍在",
+  "settingsDeviceRecheckStatusKeptLocalIncomplete": "本地副本未确认 · 设备副本已保留",
+  "settingsDeviceRecheckStatusKeptManifestMismatch": "本地副本已确认 · 设备副本与本地不一致，已保留",
+  "settingsDeviceRecheckStatusKeptManifestStale": "设备副本在结束录音后发生变化 · 已保留",
+  "settingsDeviceRecheckStatusKeptPausedTake": "本次录音包含暂停 · 设备副本已保留",
+  "settingsDeviceRecheckStatusKeptInterruptedTake": "录音过程中连接中断 · 设备副本已保留",
+  "settingsDeviceRecheckStatusKeptDeviceKeyTake": "不是由本 App 结束的录音 · 设备副本已保留",
+  "settingsDeviceRecheckStatusKeptAutoDeleteDisabled": "未开启用完删除 · 设备副本已保留",
+  "settingsDeviceRecheckStatusKeptAckRejected": "设备拒绝了删除请求 · 设备副本已保留",
+  "settingsDeviceRecheckStatusKeptStillPresent": "设备上仍有该设备副本 · 可重试删除",
+  "settingsDeviceRecheckStatusKeptSuperseded": "已开始新录音 · 上一条设备副本已保留",
+  "settingsDeviceRecheckStatusKeptFileIdReused": "设备副本编号已变化 · 已保留",
+  "settingsDeviceRecheckStatusKeptLocalConfirmed": "本地副本已确认 · 设备副本已保留",
+  "settingsDeviceRecheckStatusKept": "设备副本已保留",
+  "settingsDeviceRecheckKept": "保留：{reason}",
+  "@settingsDeviceRecheckKept": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsDeviceRecheckUnavailableWithReason": "不可用：{reason}。{hint}",
+  "@settingsDeviceRecheckUnavailableWithReason": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      },
+      "hint": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsDeviceRecheckUnavailable": "不可用：当前无法确认。{hint}",
+  "@settingsDeviceRecheckUnavailable": {
+    "placeholders": {
+      "hint": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsDeviceRecheckUnavailableHint": "请先连接设备、开启「用完删除设备录音」，并等待录音、导出或清理结束后重试",
+  "settingsDeviceRecheckResultDeleted": "已删除设备副本",
+  "settingsDeviceRecheckConfirmTitle": "确认删除设备副本？",
+  "settingsDeviceRecheckConfirmBody": "只会在同一套完整性与设备清单校验通过时请求删除设备副本；Mac 本地副本会保留。此操作无法撤销。",
+  "settingsDeviceRecheckConfirmDelete": "确认删除",
+  "settingsDeviceRecheckEmpty": "没有可重新校验的设备副本。",
+  "settingsDeviceRecheckRun": "重新校验",
+  "bridgeStatusLabel": "桥接状态",
+  "asrSettingsTimeoutRangeError": "请求超时需为 {minMs}–{maxMs} 毫秒（即 1–120 秒，默认 {defaultMs}）",
+  "@asrSettingsTimeoutRangeError": {
+    "placeholders": {
+      "minMs": {
+        "type": "int"
+      },
+      "maxMs": {
+        "type": "int"
+      },
+      "defaultMs": {
+        "type": "int"
+      }
+    }
+  },
+  "asrSettingsChunkRangeError": "批量分块需为 {minSeconds}–{maxSeconds} 的整数秒（默认 {defaultSeconds}）",
+  "@asrSettingsChunkRangeError": {
+    "placeholders": {
+      "minSeconds": {
+        "type": "int"
+      },
+      "maxSeconds": {
+        "type": "int"
+      },
+      "defaultSeconds": {
+        "type": "int"
+      }
+    }
+  },
+  "asrSettingsUnsavedSnack": "未保存：{error}",
+  "@asrSettingsUnsavedSnack": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "asrSettingsNotTestedSnack": "未实测：{error}",
+  "@asrSettingsNotTestedSnack": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "asrSettingsKeyHintKeychain": "已保存到 Keychain；留空保持不变",
+  "asrSettingsKeyHintFile": "Keychain 不可用：已保存到 App 容器内 0600 文件；留空保持不变",
+  "asrSettingsKeyHintMemory": "Keychain 与容器文件均不可用：Key 仅保存在本次运行内存，重启后需重新填写",
+  "asrSettingsKeyHintNone": "未设置（服务端未启用鉴权时可留空）",
+  "asrSettingsSwitchTitle": "录音实时转文字",
+  "asrSettingsChecking": "正在检查…",
+  "asrSettingsRecheckAction": "重新检查服务",
+  "asrSettingsRecheckHint": "只验证连通性，不会自动开启转写，也不会启动服务。",
+  "asrSettingsConfigureFirstHint": "先在下面填写 ASR 服务地址（例如 http://127.0.0.1:8390），保存后开关才会可用。未配置或服务不可达时录音完全不受影响。",
+  "asrSettingsKeyStorageFileNote": "macOS Keychain 当前不可用（ad-hoc 签名沙箱常见），API Key 已保存在 App 容器内的 0600 文件（仅当前用户可读）；重启 App 后无需重新填写。",
+  "asrSettingsKeyStorageMemoryNote": "macOS Keychain 与 App 容器文件均不可用，API Key 只保存在本进程内存，不会写入磁盘；重启 App 后需要重新填写。",
+  "asrSettingsLoadingConfig": "正在读取服务配置…",
+  "asrSettingsPresetHint": "快速预设只填服务地址、模型、协议与传输模式：地址不要带 /v1；OpenAI 预设会清空语言，其余预设保留你填写的语言；原生 /inference 固定为批量、免 Key。其余字段仍可手动修改。",
+  "asrSettingsBaseUrlLabel": "服务地址",
+  "asrSettingsHideKeyTooltip": "隐藏 API Key",
+  "asrSettingsShowKeyTooltip": "显示 API Key",
+  "asrSettingsClearSavedKey": "清除已保存的 API Key",
+  "asrSettingsClearKeyPending": "保存后将清除 API Key",
+  "asrSettingsModelLabel": "模型",
+  "asrSettingsModelHint": "留空使用服务端默认",
+  "asrSettingsLanguageLabel": "语言",
+  "asrSettingsLanguageHint": "zh / en；留空自动",
+  "asrSettingsProtocolHint": "原生 /inference 固定使用批量模式；API Key 可留空（匿名发送）。",
+  "asrSettingsChunkLabel": "批量分块（秒）",
+  "asrSettingsDefaultHint": "默认 {value}",
+  "@asrSettingsDefaultHint": {
+    "placeholders": {
+      "value": {
+        "type": "int"
+      }
+    }
+  },
+  "asrSettingsTimeoutLabel": "请求超时（毫秒）",
+  "asrSettingsUnsavedChanges": "有未保存的更改",
+  "asrSettingsTesting": "正在实测…",
+  "asrSettingsTestAction": "发送测试音频",
+  "asrSettingsSaveAction": "保存服务配置",
+  "asrSettingsBodyNote": "音频会发送到上面配置的 ASR 服务。转写失败、服务不可达或开关关闭时，录音、虚拟麦克风与 Typeless 链路完全不受影响。对本地录音点「转写 / 重新转写」也会把该录音上传到上面配置的服务（即使实时开关关闭）。「发送测试音频」会用 1.5 秒代码合成音向当前表单地址发一次真实上传；它不会开启开关，也不代表流式模式可用。",
+  "asrSettingsSubtitleUnconfigured": "未配置 ASR 服务；填写地址后即可开启。",
+  "asrSettingsSubtitleUnavailable": "ASR 服务不可用，功能已停用；录音不受影响。",
+  "asrSettingsSubtitleStarting": "正在连接 ASR 服务…录音中实时显示初稿。",
+  "asrSettingsSubtitleReady": "ASR 服务已就绪。录音中实时显示初稿，结束后整段精修。",
+  "asrSettingsSubtitleFailed": "ASR 服务会话中断；录音不受影响。",
+  "asrSettingsSubtitleStopped": "开启后录音中实时显示文字初稿，结束后整段精修。默认关闭。",
+  "asrSettingsTestResultHint": "只证明服务接受上传并返回了响应；流式模式仍需真实录音验证。",
+  "presetLabelLocal": "本地服务",
+  "asrConfigModeAuto": "自动",
+  "asrConfigModeStream": "流式",
+  "asrConfigModeBatch": "批量",
+  "asrConfigProtocolOpenAi": "OpenAI 兼容",
+  "asrConfigProtocolInference": "原生 /inference",
+  "statusAutoRetry": "{reason}，{seconds} 秒后自动重试…",
+  "@statusAutoRetry": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      },
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "statusReasonDeviceNotFound": "未找到已绑定设备",
+  "statusReasonScanStartFailed": "扫描启动失败",
+  "statusAutoStartCancelled": "自动开始已取消",
+  "statusShortcutNotStarted": "快捷录音未开始",
+  "statusShortcutStarting": "正在开始快捷录音…",
+  "statusShortcutPreparingConnection": "快捷录音：正在准备连接…",
+  "statusShortcutConnecting": "快捷录音：正在连接 {name}…",
+  "@statusShortcutConnecting": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "statusNoActiveRecording": "当前没有录音",
+  "statusNoPausedRecording": "当前没有暂停的录音",
+  "statusCheckingBluetooth": "正在检查蓝牙…",
+  "statusRestoringConnection": "正在恢复 {name} 的连接…",
+  "@statusRestoringConnection": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "statusScanningSoundcore": "正在扫描 soundcore Work（D3200）…",
+  "statusConnectingTo": "正在连接 {name}…",
+  "@statusConnectingTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "statusBatchDownloaded": "已下载 {count} 个录音",
+  "@statusBatchDownloaded": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "statusBatchDownloadedPartial": "已下载 {downloaded} 个录音，{pending} 个未完成",
+  "@statusBatchDownloadedPartial": {
+    "placeholders": {
+      "downloaded": {
+        "type": "int"
+      },
+      "pending": {
+        "type": "int"
+      }
+    }
+  },
+  "statusBatchDownloadStopped": "已停止批量下载",
+  "statusSelectedHaveLocalCopy": "所选录音均已有本地副本",
+  "statusSavedCopies": "已另存 {audios} 个录音、{transcripts} 份转写",
+  "@statusSavedCopies": {
+    "placeholders": {
+      "audios": {
+        "type": "int"
+      },
+      "transcripts": {
+        "type": "int"
+      }
+    }
+  },
+  "statusSavedCopiesWithFailures": "另存完成：{audios} 个录音，{failed} 个失败",
+  "@statusSavedCopiesWithFailures": {
+    "placeholders": {
+      "audios": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "statusDeletedLocal": "已删除 {count} 个本地录音",
+  "@statusDeletedLocal": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "statusRenamedTo": "已重命名为 {name}",
+  "@statusRenamedTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "statusRenameSummaryRenamedUnchanged": "已重命名 {renamed} 个录音，{unchanged} 个未修改",
+  "@statusRenameSummaryRenamedUnchanged": {
+    "placeholders": {
+      "renamed": {
+        "type": "int"
+      },
+      "unchanged": {
+        "type": "int"
+      }
+    }
+  },
+  "statusRenameSummaryAll": "已重命名 {renamed} 个录音，{unchanged} 个未修改，{failed} 个失败",
+  "@statusRenameSummaryAll": {
+    "placeholders": {
+      "renamed": {
+        "type": "int"
+      },
+      "unchanged": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "statusRenameSummaryUnchanged": "{count} 个未修改",
+  "@statusRenameSummaryUnchanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "statusRenameSummaryUnchangedFailed": "{unchanged} 个未修改，{failed} 个失败",
+  "@statusRenameSummaryUnchangedFailed": {
+    "placeholders": {
+      "unchanged": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "statusRenameSummaryFailed": "{count} 个失败",
+  "@statusRenameSummaryFailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "statusDeleteUnavailable": "暂时无法删除",
+  "statusDeletingFiles": "正在删除文件…",
+  "statusDeletingProgress": "正在删除 {index}/{total}…",
+  "@statusDeletingProgress": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "statusDeleteResultUnconfirmed": "删除结果未确认",
+  "statusPreparingDownload": "正在准备下载…",
+  "statusOpeningDeviceWifi": "正在开启设备 Wi‑Fi…",
+  "statusConnectDeviceWifi": "请连接 Wi‑Fi「{ssid}」，然后点「继续导出」",
+  "@statusConnectDeviceWifi": {
+    "placeholders": {
+      "ssid": {
+        "type": "String"
+      }
+    }
+  },
+  "statusWifiTransferDecrypting": "正在通过 Wi‑Fi 传输并解密…",
+  "statusWifiTransferring": "正在通过 Wi‑Fi 传输…",
+  "statusExportFailed": "导出失败",
+  "statusCannotPlay": "无法播放",
+  "statusPreparingPlaybackNamed": "正在准备播放 {name}…",
+  "@statusPreparingPlaybackNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "statusPlayingNamed": "正在播放 {name}",
+  "@statusPlayingNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "statusCredentialsCopied": "凭证已复制",
+  "statusWifiCredentialsClipboard": "SSID：{ssid}\n密码：{password}",
+  "@statusWifiCredentialsClipboard": {
+    "placeholders": {
+      "ssid": {
+        "type": "String"
+      },
+      "password": {
+        "type": "String"
+      }
+    }
+  },
+  "statusCurrentRecordingTitle": "当前录音",
+  "statusRecordingStopped": "已停止录音",
+  "statusStateWithDuration": "{label}（{durationSec}s）",
+  "@statusStateWithDuration": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "durationSec": {
+        "type": "int"
+      }
+    }
+  },
+  "statusRecordingSaving": "录音正在保存",
+  "statusExportingRecording": "正在导出录音",
+  "statusDeviceAlreadyRecording": "设备已在录音",
+  "statusDeviceRecordingUnknown": "无法确认设备录音状态",
+  "statusDeviceIdleUnconfirmed": "无法确认设备空闲，请重试",
+  "statusSavingPreviousTake": "正在保存上一段，将自动开始…",
+  "statusLiveRecordingSaved": "实时录音已保存 {name}（{size} KB）",
+  "@statusLiveRecordingSaved": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "statusDecryptFailedReconnect": "录音暂时无法解密，请重新连接设备后重试",
+  "statusLiveWaitingForFile": "实时传输：等待当前录音文件…",
+  "statusCheckingUnexported": "正在检查未导出录音…",
+  "statusWaitingForRecordingStart": "等待录音开始…",
+  "statusReceivingRecording": "正在接收录音…",
+  "statusAutoConnectingBound": "正在自动连接已绑定设备…",
+  "statusDeviceResetDone": "设备已重置",
+  "errorDeviceResetFailed": "重置失败",
+  "statusClockSynced": "时钟已同步",
+  "errorClockSyncFailed": "时钟同步失败",
+  "statusDeviceReady": "设备已就绪",
+  "statusDevicePrepareFailed": "设备准备失败，请重新连接",
+  "statusTranscriptionUnpersisted": "已转写但无法写入本地转写库，重启后可能丢失",
+  "statusSkipped": "已跳过",
+  "statusWavCleanupPartialKept": "已清理 {deleted} 个 WAV，{kept} 个已保留",
+  "@statusWavCleanupPartialKept": {
+    "placeholders": {
+      "deleted": {
+        "type": "int"
+      },
+      "kept": {
+        "type": "int"
+      }
+    }
+  },
+  "errorAllExported": "所有录音均已导出",
+  "errorSelectedExported": "所选录音均已导出",
+  "errorAppExiting": "应用正在退出",
+  "errorAutoTransferBusy": "正在自动传输，请稍后再试",
+  "errorBatchDownloadBusy": "正在批量下载，请稍后再试",
+  "errorConnectionInterrupted": "连接中断",
+  "errorDownloadCancelled": "下载已取消",
+  "statusDownloadFailed": "下载失败",
+  "errorRecordingInUse": "录音正在使用",
+  "errorBatchDownloadStoppedDisconnected": "连接中断，批量下载已停止",
+  "errorBatchDownloadStoppedRecordingInUse": "录音正在使用，批量下载已停止",
+  "errorBatchDownloadIncomplete": "有 {count} 个录音未下载完成",
+  "@errorBatchDownloadIncomplete": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "errorBatchDownloadInProgressExport": "批量下载进行中，请稍后再导出",
+  "errorConnectBleFirst": "请先通过 BLE 连接",
+  "errorConnectionSwitched": "连接已切换",
+  "errorConnectionNotKept": "连接未能保持",
+  "errorDeleteAfterSave": "录音保存后再删除",
+  "errorDeleteFailedRetry": "无法删除，请稍后重试",
+  "errorDeleteUnconfirmedRefresh": "{count} 个录音未确认删除，请刷新后重试",
+  "@errorDeleteUnconfirmedRefresh": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "errorDestinationNotWritable": "无法写入所选文件夹，请更换位置后重试",
+  "errorDeviceAlreadyRecording": "设备已在录音，请先在设备上结束当前录音",
+  "errorDeviceBusyLater": "设备正忙，请稍后再试",
+  "errorDeviceBusyPressAgain": "设备正忙，请稍后再按一次操作按钮",
+  "errorDeviceDeleteConfirming": "设备端删除确认中，请稍后重试",
+  "errorDeviceMayBeRecording": "设备可能已在录音，请稍后重试",
+  "errorDeviceMayStillRecord": "设备可能仍在录音，请重新连接或先在设备上结束录音",
+  "errorDeviceNotReadyLive": "设备未就绪，无法接收实时录音",
+  "statusDevicePrepareTimeout": "设备准备超时，请重新连接",
+  "errorDeviceNotInScan": "设备已不在扫描结果中，请重新扫描",
+  "errorNoSavedDevice": "没有已保存的设备，请先扫描附近设备",
+  "errorDeviceStillRecordingDisconnect": "设备可能仍在录音，请先结束录音再断开连接",
+  "errorEncryptedFileCannotExport": "加密文件无法导出",
+  "errorExportingCannotConnect": "正在导出录音，暂时无法连接设备",
+  "errorExportingCannotStart": "正在导出录音，暂时无法开始新的录音",
+  "errorFileEmptyCannotPlay": "文件为空，无法播放",
+  "errorFileNotFound": "文件不存在",
+  "errorFileFailureLine": "{name}：{reason}",
+  "@errorFileFailureLine": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "errorRecordingFileMissing": "录音文件不存在",
+  "errorFileGoneRefresh": "文件已不存在，请刷新列表",
+  "errorInvalidPlayableAudio": "封装后的音频无效（{bytes}B）",
+  "@errorInvalidPlayableAudio": {
+    "placeholders": {
+      "bytes": {
+        "type": "int"
+      }
+    }
+  },
+  "errorLocalDirInaccessible": "本地录音目录暂时不可访问，未删除任何录音；请检查权限后重试",
+  "errorNoFilesSelected": "未选择文件",
+  "errorNotConnectedDeleteAfterSave": "未连接；录音保存后再删除",
+  "errorPausedResumeOrStop": "录音已暂停，请继续或结束当前录音",
+  "errorPlaybackControlFailed": "无法控制播放，请重新打开录音",
+  "errorPlaybackFailedRedownload": "无法播放录音，请重新下载后重试",
+  "errorPlaybackSpeedFailed": "无法更改播放速度，请重试",
+  "errorPlayableFileFailed": "无法生成可播放文件",
+  "errorPreviousRecordingSaving": "上一段录音正在保存，请稍后再开始",
+  "errorRecordingNotFoundRedownload": "找不到录音，请重新下载",
+  "errorRecordingNotFoundRefresh": "录音不存在，请刷新后重试",
+  "errorShortcutScanTimeout": "未在 30 秒内找到已绑定的录音豆，请靠近设备后重试",
+  "errorShortcutTargetChanged": "快捷录音目标已变更，请重新连接后重试",
+  "errorShortcutConnectionEnding": "连接正在结束，请稍后重试",
+  "errorShortcutNoBoundDevice": "未找到已绑定的录音豆，请先在应用中连接设备",
+  "errorSpeakerNameTooLong": "说话人姓名不能超过 40 个字符",
+  "errorSpeakerNotFound": "说话人不存在",
+  "errorSaveBeforeReset": "录音保存后再重置",
+  "errorSaveBeforeExport": "录音保存后再导出",
+  "errorSavingTryAgainButton": "录音正在保存，请稍后再按一次操作按钮",
+  "errorTranscriptionBusy": "已有转写任务在进行",
+  "errorTranscriptionEmpty": "未识别到文字",
+  "errorTranscriptionFailed": "转写失败：{detail}",
+  "@errorTranscriptionFailed": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "errorTranscriptionInProgress": "正在转写录音，请稍后重试",
+  "errorTranscriptStoreUnreadable": "无法读取本地转写，请重启应用后重试",
+  "errorUnknownRecordingId": "无法识别录音编号",
+  "errorWavCleanupStale": "所选 WAV 已变化，请刷新后重试",
+  "errorWavCleanupTranscriptSaveFailed": "无法保存转写，WAV 已保留",
+  "errorWavCleanupTranscriptUnreadable": "无法读取本地转写，WAV 已保留",
+  "errorWavCleanupNothingSelected": "没有选择要清理的 WAV",
+  "errorTransferBusyRetry": "当前有导出/下载任务，请稍后重试",
+  "errorCannotStartRecording": "无法开始录音",
+  "errorSaveThenRetry": "录音保存后再试",
+  "errorWriteTranscriptFailed": "无法写入转写",
+  "errorCleanupStateWriteFailed": "无法记录清理状态",
+  "errorDisconnectedReconnect": "连接已断开，请重新连接后重试",
+  "errorDeviceWifiNotReady": "设备 Wi‑Fi 未就绪，请重新开始导出",
+  "errorSeekFailed": "无法跳转，请重试",
+  "errorDisconnectBlockedRecording": "录音中不能断开连接，请先结束录音",
+  "errorConnectBlockedRecording": "录音中不能连接设备，请先结束录音",
+  "errorPreviousSaveTimeout": "上一段录音保存超时，请稍后再开始",
+  "snapshotBusyDownloading": "正在下载…",
+  "snapshotBusyDeleting": "正在删除…",
+  "snapshotBusySyncing": "正在同步…",
+  "snapshotBusySaving": "正在保存…",
+  "snapshotBusyWorking": "正在处理…",
+  "snapshotStateSavingPrevious": "正在保存上一段…",
+  "snapshotStatusReceivingAudio": "正在收录音频",
+  "snapshotStatusRecordedElapsed": "已录 {elapsed}",
+  "@snapshotStatusRecordedElapsed": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      }
+    }
+  },
+  "snapshotStatusPausedKept": "已暂停，设备仍保留本次录音",
+  "snapshotBridgeError": "桥接异常",
+  "snapshotBridgeErrorReason": "桥接异常：{reason}",
+  "@snapshotBridgeErrorReason": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "snapshotBridgeErrorWithStep": "桥接异常：{reason}；{nextStep}",
+  "@snapshotBridgeErrorWithStep": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      },
+      "nextStep": {
+        "type": "String"
+      }
+    }
+  },
+  "snapshotBridgeNotReadyReason": "桥接未就绪：{reason}",
+  "@snapshotBridgeNotReadyReason": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "snapshotBridgeNotReadyWithStep": "桥接未就绪：{reason}；{nextStep}",
+  "@snapshotBridgeNotReadyWithStep": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      },
+      "nextStep": {
+        "type": "String"
+      }
+    }
+  },
+  "storageLocalSummary": "{count} 个 · {size}",
+  "@storageLocalSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "storagePendingDeleteLabel": "待自动删除 {count}",
+  "@storagePendingDeleteLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "storageWavSummary": "WAV {count} · 可清理约 {size}",
+  "@storageWavSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "errorListFilesFailed": "无法获取录音列表，请重试",
+  "statusRecordingCount": "{count} 条录音",
+  "@statusRecordingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "errorRefreshTimeout": "刷新超时，请下拉重试",
+  "errorLoadAllRecordingsFailed": "无法获取全部录音，请刷新重试",
+  "statusListingFilesCount": "正在获取录音列表…（{count} 条）",
+  "@statusListingFilesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "statusRecordingsPageTimeout": "{count} 条录音（第 {page} 页无响应）",
+  "@statusRecordingsPageTimeout": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "page": {
+        "type": "int"
+      }
+    }
+  },
+  "statusExportsUpToDate": "已导出录音已是最新",
+  "statusAutoTransfer": "自动传输 {completed}/{total} · {title}",
+  "@statusAutoTransfer": {
+    "placeholders": {
+      "completed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "statusAutoTransferProgress": "自动传输 {completed}/{total} {percent}% · {received} / {expected} · {title}",
+  "@statusAutoTransferProgress": {
+    "placeholders": {
+      "completed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "percent": {
+        "type": "int"
+      },
+      "received": {
+        "type": "String"
+      },
+      "expected": {
+        "type": "String"
+      },
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "statusAutoTransferUnknownSize": "自动传输 {completed}/{total} · 已收 {received}（大小未知） · {title}",
+  "@statusAutoTransferUnknownSize": {
+    "placeholders": {
+      "completed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "received": {
+        "type": "String"
+      },
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "errorAutoTransferFailed": "有 {count} 条录音自动传输失败，刷新后将重试",
+  "@errorAutoTransferFailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "statusAutoTransferDone": "已自动传输 {count} 条录音",
+  "@statusAutoTransferDone": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "statusAutoTransferIncomplete": "自动传输未完成",
+  "statusMicBoxBattery": "麦克风 {mic}% · 充电盒 {box}%",
+  "@statusMicBoxBattery": {
+    "placeholders": {
+      "mic": {
+        "type": "String"
+      },
+      "box": {
+        "type": "String"
+      }
+    }
+  },
+  "statusCharging": "充电中…",
+  "statusNotCharging": "未充电",
+  "statusFileListRejected": "设备拒绝了录音列表请求",
+  "errorFileListRejectedFirmware": "设备拒绝了录音列表请求，当前固件可能需要官方 App 授权",
+  "statusFileDeleted": "文件已删除",
+  "statusDeleteFailed": "删除失败",
+  "statusUnbound": "已解绑（可重新扫描连接）",
+  "statusUnbindUnconfirmed": "解绑结果未确认",
+  "errorUnbindUnconfirmed": "解绑结果未确认，请重新连接后确认设备状态",
+  "statusUnbindFailed": "解绑失败",
+  "errorUnbindFailed": "解绑失败，请重新连接后重试",
+  "statusBindUnconfirmed": "绑定结果未确认",
+  "errorBindUnconfirmed": "绑定结果未确认，请重新连接后确认绑定状态",
+  "statusBindFailed": "绑定失败",
+  "errorBindFailed": "绑定失败，请重新连接后重试",
+  "statusBindConfirmUnconfirmed": "绑定确认结果未确认",
+  "errorBindConfirmUnconfirmed": "绑定确认结果未确认，请重新连接后确认绑定状态",
+  "statusBindConfirmFailed": "绑定确认失败",
+  "statusDownloadingFile": "正在下载 {title}…",
+  "@statusDownloadingFile": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "statusDownloadedFile": "已下载 {title}",
+  "@statusDownloadedFile": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "statusDownloadCancelled": "已取消下载",
+  "errorDownloadFailed": "下载失败，请重新连接设备后重试",
+  "statusDownloadingProgress": "正在下载 {percent}% · {received} / {expected} · {title}",
+  "@statusDownloadingProgress": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      },
+      "received": {
+        "type": "String"
+      },
+      "expected": {
+        "type": "String"
+      },
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "statusDownloadingUnknownSize": "正在下载 · 已收 {received}（大小未知） · {title}",
+  "@statusDownloadingUnknownSize": {
+    "placeholders": {
+      "received": {
+        "type": "String"
+      },
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "statusConnectWifiHotspot": "请连接 Wi-Fi「{ssid}」，等待网络就绪…",
+  "@statusConnectWifiHotspot": {
+    "placeholders": {
+      "ssid": {
+        "type": "String"
+      }
+    }
+  },
+  "statusAutoJoinHotspotFailed": "未能自动连接设备热点，请手动加入后点「继续导出」",
+  "errorExportWavConversionPartial": "WAV 转码失败，部分文件未通过完整性校验，请重新导出。",
+  "errorExportWavConversionFailed": "WAV 转码失败，请重新导出。",
+  "errorExportIntegrityFailed": "未通过完整性校验，请重新导出。",
+  "errorExportNoUsableFiles": "没有可用的导出文件，请重试",
+  "statusExportDoneNoFiles": "导出完成但没有完整文件",
+  "statusExportedFiles": "已导出 {count} 个完整文件",
+  "@statusExportedFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "statusExportedFilesDecrypted": "已导出 {count} 个完整文件（已解密）",
+  "@statusExportedFilesDecrypted": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "statusDeviceRecordingDeleted": "已删除设备端录音（本次）",
+  "statusDeleteUnconfirmed": "删除未确认",
+  "errorDeleteUnconfirmedReconnect": "删除结果未确认，请重连后刷新",
+  "errorDeleteUnconfirmedRetry": "删除结果未确认，请重试",
+  "wavCleanupStateCleanupRunning": "正在清理 WAV，请稍后重试",
+  "wavCleanupStateRecordingInUse": "录音正在使用，请结束后再清理",
+  "wavCleanupStateRecordingPaused": "录音已暂停，请结束后再清理",
+  "wavCleanupStateReceivingRecording": "正在接收录音，请结束后再清理",
+  "wavCleanupStateStartingRecording": "正在开始录音，请稍后重试",
+  "wavCleanupStateDeviceRecording": "设备正在录音，请结束后再清理",
+  "wavCleanupStatePreparingPlayback": "正在准备播放文件，请稍后重试",
+  "wavCleanupStateSavingRecording": "录音正在保存，请稍后重试",
+  "wavCleanupStateScanFailed": "无法读取本地录音目录，请稍后重试",
+  "wavCleanupStateOpusProbeFailed": "Opus 抽检失败，WAV 已保留",
+  "wavCleanupStateDeviceDeleteClaimed": "设备端删除待确认，暂不清理",
+  "wavCleanupStateSkipBlocked": "当前状态不允许清理",
+  "wavCleanupStateSkipNotUniquePair": "不是唯一的 WAV + Opus 组合",
+  "wavCleanupStateSkipNotCatalogPath": "不是当前本地录音路径",
+  "wavCleanupStateSkipOpusUnverified": "Opus 无法验证",
+  "wavCleanupStateSkipWavHeaderMismatch": "WAV 头与 Opus 不匹配",
+  "wavCleanupStateSkipWavSizeMismatch": "WAV 与 Opus 大小不匹配",
+  "wavCleanupStateSkipOpusNewer": "Opus 比 WAV 新",
+  "wavCleanupStateSkipChanged": "文件已变化",
+  "localLibraryTranscriptStoreUnreadable": "转写库读取失败，已停止写盘",
+  "localLibraryTempFileCreateFailed": "无法创建临时文件",
+  "healthStarting": "桥接启动中",
+  "healthNextStepWaitStart": "等待桥接启动后重试",
+  "healthNextStepWaitAutoRetry": "等待桥接自动重试，或查看桥接日志",
+  "healthNextStepReinstallDriver": "重装驱动后重试",
+  "healthNextStepCheckPort": "确认 17890 端口空闲后重试",
+  "healthNextStepReleasePort": "释放 17890 端口再试",
+  "healthNextStepCheckMic": "检查麦克风权限后重试",
+  "healthNextStepWaitAutoRecover": "等待桥接自动恢复，或查看桥接日志",
+  "healthNextStepReinstallApp": "重新安装 App",
+  "healthReasonEngineNotReady": "音频引擎未就绪",
+  "healthReasonTcpNotReady": "音频通道尚未接通",
+  "healthReasonReadbackNotReady": "回读检测未就绪",
+  "healthDetailDriverMissing": "未找到虚拟声卡 {name}，请检查驱动",
+  "@healthDetailDriverMissing": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "healthDetailDeviceIdFailed": "无法绑定虚拟声卡 {name}，请重装驱动",
+  "@healthDetailDeviceIdFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "healthDetailEngineStartFailed": "音频引擎启动失败，正在重试",
+  "healthDetailEngineRestartFailed": "音频引擎重启失败，正在重试",
+  "healthDetailEngineRecovered": "音频引擎已恢复",
+  "healthDetailSpawnFailed": "桥接进程启动失败，正在重试",
+  "healthDetailNotBundled": "未找到内置桥接程序，请重新安装 App",
+  "healthDetailHelperExited": "桥接进程已退出，正在重试",
+  "healthDetailTcpConnectFailed": "无法连接 App 的音频通道，请检查端口是否被占用",
+  "healthDetailMonitorIssue": "回读检测未就绪，请检查麦克风权限",
+  "healthDetailReadbackOk": "回读正常",
+  "healthDetailMonitorInterrupted": "回读检测中断，正在恢复",
+  "healthDetailOutputSilent": "未检测到虚拟麦克风输出，正在恢复",
+  "healthDetailOutputReady": "输出设备已就绪",
+  "healthDetailReadbackIdle": "回读检测空闲休眠",
+  "healthMicPermissionDetail": "麦克风权限未授予，无声检测已停用，请在系统设置中允许 D3200 Bridge 使用麦克风",
+  "healthMicPermissionReason": "麦克风权限未授予，回读检测受限",
+  "healthMicPermissionNextStep": "在系统设置中允许麦克风",
+  "healthRetryingSuffix": "（正在重试）",
+  "healthLabelStarting": "启动中",
+  "healthLabelFailed": "异常",
+  "healthLabelNormalIdle": "正常（空闲）",
+  "healthLabelNormal": "正常",
+  "healthLabelNormalLimited": "正常（受限）",
+  "healthLabelNotReady": "未就绪",
+  "healthAxisUnknown": "未确认",
+  "healthAxisDegraded": "受限",
+  "healthAxisIdle": "空闲",
+  "healthAxisSummary": "引擎：{engine} · 链路：{link} · 回读：{readback}",
+  "@healthAxisSummary": {
+    "placeholders": {
+      "engine": {
+        "type": "String"
+      },
+      "link": {
+        "type": "String"
+      },
+      "readback": {
+        "type": "String"
+      }
+    }
+  },
+  "noticeRecordingDisconnectedTitle": "录音已断开",
+  "noticeRecordingDisconnectedBody": "设备连接中断，本次录音已结束。",
+  "noticeLowBatteryTitle": "录音豆电量低",
+  "noticeLowBatteryBody": "请尽快充电，避免录音中断。",
+  "noticeBridgeUnhealthyTitle": "桥接未就绪",
+  "@noticeBridgeUnhealthyTitle": {
+    "description": "Runtime in-app alert title for AppNotificationKind.bridgeUnhealthy (default copy in system_notification.dart)."
+  },
+  "noticeBridgeUnhealthyBody": "虚拟麦克风暂时无法送出声音，请打开设置查看原因。",
+  "noticeTranscriptionDoneTitle": "转写完成",
+  "noticeTranscriptionDoneBody": "后台转写已生成结果，可在本地库查看。",
+  "diagHeaderTitle": "# 诊断信息",
+  "diagHeaderGeneratedAt": "- 生成时间: {time}",
+  "@diagHeaderGeneratedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "diagHeaderSystem": "- 系统: {system}",
+  "@diagHeaderSystem": {
+    "placeholders": {
+      "system": {
+        "type": "String"
+      }
+    }
+  },
+  "diagHeaderLogLimit": "- 日志上限: {lines} 行 / {bytes} 字节（每份）",
+  "@diagHeaderLogLimit": {
+    "placeholders": {
+      "lines": {
+        "type": "int"
+      },
+      "bytes": {
+        "type": "int"
+      }
+    }
+  },
+  "diagSectionStartup": "## 启动耗时",
+  "diagSectionAudioInput": "## 音频输入",
+  "diagSectionBridgeLog": "## 桥接日志",
+  "diagSectionAsrLog": "## ASR 日志",
+  "diagLogMissing": "(文件不存在)",
+  "diagLogEmpty": "(空)",
+  "diagLogUnreadable": "(日志不可读)",
+  "diagStartupNoRecords": "(无 [Startup] 记录)",
+  "diagAudioSnapshotUnavailable": "(音频输入快照不可用)",
+  "diagRedactedPassword": "密码=<redacted>",
+  "diagWriteFailed": "无法写入诊断包：{error}",
+  "@diagWriteFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "loginItemLabelEnabled": "已开启",
+  "loginItemLabelRequiresApproval": "已注册，等待系统允许",
+  "loginItemLabelNotRegistered": "未开启",
+  "loginItemLabelUnsupported": "当前环境不支持自动设置",
+  "loginItemLabelError": "登录项状态异常",
+  "inputGuardPausedTitle": "默认输入守护已暂停",
+  "inputGuardPausedBody": "检测到默认输入被反复切换，自动切回已暂停 60 秒。可在设置中关闭「自动切回默认输入」。",
+  "asrLocalTranscriptionDoneBody": "{name} 已完成（耗时 {elapsed}）",
+  "@asrLocalTranscriptionDoneBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "elapsed": {
+        "type": "String"
+      }
+    }
+  },
+  "asrLocalElapsedSeconds": "{seconds} 秒",
+  "@asrLocalElapsedSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "asrLocalElapsedMinutesSeconds": "{minutes} 分 {seconds} 秒",
+  "@asrLocalElapsedMinutesSeconds": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      },
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "asrLocalDone": "已转写文字稿",
+  "asrLocalMissingOpus": "缺少原始 .opus（.ogg 只是播放副本）",
+  "asrLocalUnsupportedFormat": "不支持的文件格式",
+  "asrLocalNotWav": "不是可识别的 WAV 文件",
+  "asrLocalUnsupportedWav": "WAV 格式不受支持（需要 PCM16 单声道 16 kHz 或 48 kHz）",
+  "asrLocalWavNoAudio": "WAV 没有音频数据",
+  "asrLocalRawOpusRequired": "需要原始 Opus 帧",
+  "asrLocalOpusDecodeFailed": "Opus 解码失败",
+  "asrLocalFileChanged": "文件在转写期间发生变化",
+  "asrSecretBackendKeychain": "macOS Keychain",
+  "asrSecretBackendFile": "App 容器内 0600 文件",
+  "asrSecretBackendMemory": "本次运行内存",
+  "asrSecretBackendFallback": "密钥后端",
+  "asrSecretKeychainOnlyMacos": "Keychain 仅在 macOS 可用",
+  "asrSecretKeychainUnavailable": "Keychain 不可用",
+  "asrSecretKeychainUnavailableStatus": "Keychain 不可用（OSStatus {status}）",
+  "@asrSecretKeychainUnavailableStatus": {
+    "placeholders": {
+      "status": {
+        "type": "int"
+      }
+    }
+  },
+  "asrSecretKeychainProbeTimeout": "Keychain 探测超时（3 s）",
+  "asrSecretKeychainChannelMissing": "Keychain 通道未注册",
+  "asrSecretKeychainProbeFailed": "Keychain 探测失败",
+  "asrSecretKeychainProbeFailedWithError": "Keychain 探测失败：{error}",
+  "@asrSecretKeychainProbeFailedWithError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "asrSecretFileChmodFailed": "App 容器内密钥文件无法设置为 0600",
+  "asrSecretFileUnavailable": "App 容器内密钥文件不可用：{error}",
+  "@asrSecretFileUnavailable": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "asrSecretKeyStateUnconfirmed": "API Key 状态待确认，请重新保存设置",
+  "asrSecretPendingSaveRequiresKey": "上次 ASR 保存未完成，请重新填写 API Key 或清除后重试",
+  "asrSecretKeySaveUnconfirmed": "API Key 保存状态待确认，请重试",
+  "asrErrorJournalClearFailed": "配置已保存，但保存状态未清理，请重试",
+  "asrSecretClearTargetUnknown": "无法确认要清除的密钥后端，请重新填写 API Key",
+  "asrHealthNotConfigured": "未配置 ASR 服务地址",
+  "asrHealthInvalidUrl": "ASR 服务地址无效（仅支持 http/https/ws/wss）",
+  "asrTestBusy": "已有一次实测在进行中，请等待它结束",
+  "asrErrorInvalidUrl": "服务地址无效：仅支持 http/https/ws/wss，且不能包含账号、查询参数或片段",
+  "asrTestNewAddressNeedsKey": "这是尚未保存的新地址：请填写该服务的 API Key（已保存的 Key 不会发往其他地址）",
+  "asrTestRequestFailed": "ASR 服务请求失败，请检查服务地址与网络",
+  "asrTestEmptyText": "服务返回 200，但没有可识别的文本",
+  "asrTestNotText": "服务返回 200，但内容不是转写文本（可能是错误信息）；请检查服务地址与模型",
+  "asrTestSuccess": "服务接受上传并返回了文本；这只证明批量上传可转写，流式模式仍需真实录音验证",
+  "asrTestAuthFailed": "鉴权失败（HTTP {status}）：请检查 API Key 是否属于该服务",
+  "@asrTestAuthFailed": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "asrTestHttp400": "HTTP 400：模型名或参数不被接受，请检查模型、语言与音频格式",
+  "asrTestHttp404": "HTTP 404：端点不存在；服务地址不要带 /v1，填写服务根地址即可",
+  "asrTestHttp413": "HTTP 413：测试音频体积被服务拒绝",
+  "asrTestHttp415": "HTTP 415：服务不接受 WAV 上传格式",
+  "asrTestHttp422": "HTTP 422：请求参数不被接受，请检查模型与语言",
+  "asrTestHttp429": "HTTP 429：请求被限流，请稍后再试",
+  "asrTestHttpServerError": "HTTP {code}：服务端内部错误，请查看服务日志",
+  "@asrTestHttpServerError": {
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "asrTestHttpRejected": "HTTP {code}：服务拒绝了这次上传",
+  "@asrTestHttpRejected": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "asrTestTimeout": "请求超时（{timeoutMs} ms）：服务无响应，或模型首次加载较慢",
+  "@asrTestTimeout": {
+    "placeholders": {
+      "timeoutMs": {
+        "type": "int"
+      }
+    }
+  },
+  "asrErrorInvalidKeyNotSaved": "{message}；配置未保存",
+  "@asrErrorInvalidKeyNotSaved": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "asrSecretUnsupportedBackend": "不支持的 API Key 存储（{backend}）；请重新填写 API Key",
+  "@asrSecretUnsupportedBackend": {
+    "placeholders": {
+      "backend": {
+        "type": "String"
+      }
+    }
+  },
+  "asrSecretUnsupportedBackendClear": "不支持的 API Key 存储（{backend}）；无法清除，请重新填写 API Key",
+  "@asrSecretUnsupportedBackendClear": {
+    "placeholders": {
+      "backend": {
+        "type": "String"
+      }
+    }
+  },
+  "asrSecretUnsupportedBackendSettings": "不支持的 API Key 存储（{backend}）；请在设置中重新填写",
+  "@asrSecretUnsupportedBackendSettings": {
+    "placeholders": {
+      "backend": {
+        "type": "String"
+      }
+    }
+  },
+  "asrSecretJournalMarkFailed": "无法记录 API Key 保存状态，配置未保存；请重试",
+  "asrErrorSaveFailedPending": "配置保存失败：{error}；{pending}",
+  "@asrErrorSaveFailedPending": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      },
+      "pending": {
+        "type": "String"
+      }
+    }
+  },
+  "asrErrorSaveFailed": "配置保存失败：{error}，请重试",
+  "@asrErrorSaveFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "asrErrorSaveFailedJournal": "配置保存失败：{error}；保存状态未能清理，请重试",
+  "@asrErrorSaveFailedJournal": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "asrServiceSavedKeyFile": "已保存。Keychain 不可用，API Key 已保存到 App 容器内的 0600 文件（仅当前用户可读），重启后无需重新填写。",
+  "asrServiceSavedKeyMemory": "已保存。Keychain 与容器文件均不可用，API Key 仅保存在本次运行内存，重启后需重新填写。",
+  "asrServiceSavedKeyKeychain": "已保存，API Key 已存入 Keychain。",
+  "asrServiceSavedKeyCleared": "已保存，已清除 API Key（{backend}）。",
+  "@asrServiceSavedKeyCleared": {
+    "placeholders": {
+      "backend": {
+        "type": "String"
+      }
+    }
+  },
+  "asrServiceSaved": "已保存。",
+  "asrServiceSavedNeedsUrl": "已保存；填写服务地址后即可开启在线转写。",
+  "asrHealthChecking": "正在检查 ASR 服务…",
+  "asrHealthAvailable": "ASR 服务可用（{transport}）",
+  "@asrHealthAvailable": {
+    "placeholders": {
+      "transport": {
+        "type": "String"
+      }
+    }
+  },
+  "asrHealthCheckFailed": "ASR 服务检查失败：{error}",
+  "@asrHealthCheckFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "asrHealthConnecting": "正在连接 ASR 服务…",
+  "asrHealthStreamInterruptedBatch": "流式会话已中断，后续录音改用批量模式",
+  "asrHealthAuthFailedHttp": "ASR 服务鉴权失败（HTTP {status}）",
+  "@asrHealthAuthFailedHttp": {
+    "placeholders": {
+      "status": {
+        "type": "int"
+      }
+    }
+  },
+  "asrHealthNoResponse": "无响应",
+  "asrHealthUnavailableWithReason": "ASR 服务不可用（{reason}）",
+  "@asrHealthUnavailableWithReason": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "asrHealthReasonsJoin": "{first}；{second}",
+  "@asrHealthReasonsJoin": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "asrHealthBatchNote": "批量模式仅验证连通/鉴权，未验证上传转写",
+  "asrHealthStreamProbeSkipped": "录音进行中，跳过 WebSocket 探测；流式传输未验证",
+  "asrHealthWsAuthFailed": "ASR WebSocket 鉴权失败（HTTP {status}）；请检查 API Key 或改用批量模式",
+  "@asrHealthWsAuthFailed": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "asrSecretUnavailableMemory": "API Key 不可用（{backend}）：Key 只存在于进程内存，重启后已丢失；请在设置中重新填写",
+  "@asrSecretUnavailableMemory": {
+    "placeholders": {
+      "backend": {
+        "type": "String"
+      }
+    }
+  },
+  "asrSecretUnavailableWithReason": "API Key 不可用（{backend}：{reason}）；请在设置中重新填写",
+  "@asrSecretUnavailableWithReason": {
+    "placeholders": {
+      "backend": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "asrSecretUnavailable": "API Key 不可用（{backend}）；请在设置中重新填写",
+  "@asrSecretUnavailable": {
+    "placeholders": {
+      "backend": {
+        "type": "String"
+      }
+    }
+  },
+  "asrSecretProbeUnavailable": "不可用",
+  "asrSecretProbeReasonWithStatus": "{reason}（OSStatus {status}）",
+  "@asrSecretProbeReasonWithStatus": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      },
+      "status": {
+        "type": "int"
+      }
+    }
+  },
+  "asrHealthReady": "ASR 服务已就绪（{transport}）",
+  "@asrHealthReady": {
+    "placeholders": {
+      "transport": {
+        "type": "String"
+      }
+    }
+  },
+  "asrHealthStreamFallbackBatch": "流式不可用，已降级为批量模式",
+  "asrHealthStopped": "在线转写已停止",
+  "asrHealthNotEnabled": "未启用在线转写",
+  "asrHealthReconnecting": "配置已更新，正在重新连接 ASR 服务…",
+  "asrHealthStreamDowngraded": "流式不可用（{message}），已降级为批量；批量上传转写尚未验证",
+  "@asrHealthStreamDowngraded": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "asrHealthWsHandshakeFallback": "ASR WebSocket 握手失败：{message}；服务可能只提供批量接口，请改用批量模式",
+  "@asrHealthWsHandshakeFallback": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "asrHealthAuthFailedCode": "ASR 鉴权失败（{code}）",
+  "@asrHealthAuthFailedCode": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "asrHealthReconnectExhausted": "ASR 连接中断，重连 {attempts} 次失败",
+  "@asrHealthReconnectExhausted": {
+    "placeholders": {
+      "attempts": {
+        "type": "int"
+      }
+    }
+  },
+  "asrHealthReconnectingAttempt": "ASR 连接中断，正在重连（{attempt}/{maxAttempts}）…",
+  "@asrHealthReconnectingAttempt": {
+    "placeholders": {
+      "attempt": {
+        "type": "int"
+      },
+      "maxAttempts": {
+        "type": "int"
+      }
+    }
+  },
+  "asrSecretInvalidKeyFormat": "API Key 格式无效：不能包含空格、换行或非 ASCII 字符，请重新输入",
+  "asrSecretInvalidStoredKey": "已保存的 API Key 格式无效：包含不可用于请求头的字符，请重新输入 API Key",
+  "asrErrorTimeoutOpen": "ASR 服务连接超时",
+  "asrErrorTimeoutRequest": "ASR 批量请求超时",
+  "asrErrorTimeoutResponse": "ASR 服务响应超时",
+  "asrErrorTimeoutBody": "ASR 服务响应读取超时",
+  "asrErrorBatchHttpStatus": "ASR 批量请求返回 HTTP {status}",
+  "@asrErrorBatchHttpStatus": {
+    "placeholders": {
+      "status": {
+        "type": "int"
+      }
+    }
+  },
+  "asrErrorHttpClientClosed": "ASR HTTP 客户端已关闭",
+  "asrErrorResponseTooLarge": "ASR 服务响应过大",
+  "asrErrorResponseClosedEarly": "ASR 服务响应读取失败：连接提前关闭",
+  "asrErrorConnectFailed": "ASR 服务连接失败：{error}",
+  "@asrErrorConnectFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "asrErrorCannotConnect": "无法连接 ASR 服务：{error}",
+  "@asrErrorCannotConnect": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "asrErrorHttpError": "ASR 服务 HTTP 错误：{error}",
+  "@asrErrorHttpError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "asrErrorBatchRequestFailed": "ASR 批量请求失败：{error}",
+  "@asrErrorBatchRequestFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "asrErrorResponseFailed": "ASR 服务响应失败：{error}",
+  "@asrErrorResponseFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "asrErrorResponseInterrupted": "ASR 服务响应中断：{error}",
+  "@asrErrorResponseInterrupted": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "asrErrorResponseReadFailed": "ASR 服务响应读取失败：{error}",
+  "@asrErrorResponseReadFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "asrErrorWsHandshakeHttp": "ASR WebSocket 握手返回 HTTP {code}",
+  "@asrErrorWsHandshakeHttp": {
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "asrErrorWsHandshakeTimeout": "ASR WebSocket 握手超时",
+  "asrErrorWsCannotConnect": "无法连接 ASR WebSocket：{error}",
+  "@asrErrorWsCannotConnect": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "asrErrorWsHandshakeFailed": "ASR WebSocket 握手失败：{error}",
+  "@asrErrorWsHandshakeFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "bleErrorGeneric": "设备通信中断，请重新连接",
+  "bleErrorRetryAction": "请重试或重新连接设备。",
+  "bleErrorUnsupported": "此设备不支持蓝牙低功耗（BLE）。",
+  "bleErrorPermissionDeniedMacos": "D3200 Bridge 未获得蓝牙权限。\n系统设置 → 隐私与安全性 → 蓝牙 → 启用本应用后重试。",
+  "bleErrorPermissionDenied": "蓝牙权限被拒绝。请允许 D3200 Bridge 使用蓝牙后重试。",
+  "bleErrorUnavailable": "此设备上蓝牙不可用。",
+  "bleErrorAdapterOff": "应用检测到蓝牙似乎已关闭。\n请在控制中心确认蓝牙已开启，然后重新扫描。\n若仍卡住：完全退出应用后重开（macOS 权限提示）。",
+  "bleErrorNotReady": "蓝牙未就绪（状态：{state}）。",
+  "@bleErrorNotReady": {
+    "placeholders": {
+      "state": {
+        "type": "String"
+      }
+    }
+  },
+  "bleErrorConnectCancelled": "连接已取消",
+  "bleErrorConnectInProgress": "连接进行中，请稍候",
+  "bleErrorGattDisconnected": "建立 GATT 时连接中断。\n请将录音豆靠近电脑并保持唤醒，然后重试。\n提示：先关闭占用设备的其他应用（如飞书）再试。",
+  "bleErrorConnectTimeout": "连接超时。请靠近设备后重试。",
+  "bleErrorWriteExportFailed": "写入 BLE 导出失败: {error}",
+  "@bleErrorWriteExportFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "bleErrorDecryptUnavailable": "无法解密文件 {fileId} 的数据（文件密钥不可用），已放弃本次下载。",
+  "@bleErrorDecryptUnavailable": {
+    "placeholders": {
+      "fileId": {
+        "type": "int"
+      }
+    }
+  },
+  "bleErrorSliceDecryptFailed": "无法解密切片 {seq}（文件 {fileId}），已放弃本次下载。",
+  "@bleErrorSliceDecryptFailed": {
+    "placeholders": {
+      "seq": {
+        "type": "int"
+      },
+      "fileId": {
+        "type": "int"
+      }
+    }
+  },
+  "bleErrorPlaintextFrameInvalid": "设备返回了未加密的数据，但切片 {seq} 不是明文音频帧，已放弃本次下载。",
+  "@bleErrorPlaintextFrameInvalid": {
+    "placeholders": {
+      "seq": {
+        "type": "int"
+      }
+    }
+  },
+  "bleErrorMissingFileHead": "设备未返回文件 {fileId} 的文件头，已放弃本次下载。",
+  "@bleErrorMissingFileHead": {
+    "placeholders": {
+      "fileId": {
+        "type": "int"
+      }
+    }
+  },
+  "bleErrorNoFileHead": "未收到文件 {fileId} 的文件头。",
+  "@bleErrorNoFileHead": {
+    "placeholders": {
+      "fileId": {
+        "type": "int"
+      }
+    }
+  },
+  "bleErrorUnexpectedFile": "设备返回了其他文件 ({headId}) 的数据，而不是 {requestedId}。请在录音结束后重试。",
+  "@bleErrorUnexpectedFile": {
+    "placeholders": {
+      "headId": {
+        "type": "int"
+      },
+      "requestedId": {
+        "type": "int"
+      }
+    }
+  },
+  "bleErrorChannelClosed": "写入通道已关闭",
+  "realtimeReceiving": "实时接收 {kb} KB",
+  "@realtimeReceiving": {
+    "placeholders": {
+      "kb": {
+        "type": "String"
+      }
+    }
+  },
+  "realtimeTransferring": "实时传输中…",
+  "realtimeStartFailed": "实时传输启动失败",
+  "realtimeRequestRejected": "设备拒绝了实时传输请求",
+  "realtimeFileIncomplete": "实时文件不完整",
+  "realtimeTakeSuperseded": "实时文件已被新录音接替",
+  "realtimeReceivePaused": "已暂停接收",
+  "realtimeFileSaved": "实时文件已保存",
+  "realtimeQuarantineFailed": "无法隔离旧录音文件 {path}",
+  "@realtimeQuarantineFailed": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "realtimeQuarantineTargetExists": "隔离目标已存在",
+  "wifiErrorSoftApTimeout": "设备热点没有就绪，请重新开始导出。",
+  "wifiErrorLinkLost": "与设备的连接已断开，导出没有完成。请确认设备热点仍可连接后重新导出。",
+  "wifiErrorGeneric": "导出失败。请保持设备靠近电脑后重新导出。",
+  "wifiErrorTimeout": "导出超时。请确认设备热点仍可连接后重新导出。",
+  "wifiErrorWebSocket": "无法连接设备热点，导出没有开始。请确认已加入设备热点后重新导出。",
+  "wifiErrorRejected": "设备拒绝了 Wi-Fi 配置，请重新开始导出。",
+  "wifiErrorSelfHealAction": "请保持设备靠近电脑后重新导出。",
+  "wifiErrorExportCancelled": "已取消 Wi-Fi 导出",
+  "wifiErrorNoConfig": "设备未返回 Wi‑Fi 配置",
+  "wifiProgressOpeningSoftAp": "正在开启设备 SoftAP…",
+  "wifiProgressStartingHotspot": "设备热点启动中…",
+  "wifiProgressJoinHotspot": "设备热点已就绪，请加入「{ssid}」",
+  "@wifiProgressJoinHotspot": {
+    "placeholders": {
+      "ssid": {
+        "type": "String"
+      }
+    }
+  },
+  "wifiProgressHotspotTimeout": "设备热点超时",
+  "wifiProgressConnectingWs": "正在连接 WebSocket {endpoint}…",
+  "@wifiProgressConnectingWs": {
+    "placeholders": {
+      "endpoint": {
+        "type": "String"
+      }
+    }
+  },
+  "wifiProgressConnectingWsAttempt": "正在连接 WebSocket {endpoint}…（{attempt}/3）",
+  "@wifiProgressConnectingWsAttempt": {
+    "placeholders": {
+      "endpoint": {
+        "type": "String"
+      },
+      "attempt": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiProgressNoFilesSaved": "未保存任何文件",
+  "wifiProgressExportedCount": "已导出 {count} 个文件",
+  "@wifiProgressExportedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiProgressSavedFile": "已保存 {name}",
+  "@wifiProgressSavedFile": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "wifiProgressTransferring": "正在传输 {title}…",
+  "@wifiProgressTransferring": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "wifiProgressAutoJoining": "正在自动连接设备热点「{ssid}」…",
+  "@wifiProgressAutoJoining": {
+    "placeholders": {
+      "ssid": {
+        "type": "String"
+      }
+    }
+  },
+  "wifiProgressAutoJoinFailed": "未能自动连接设备热点，请手动加入「{ssid}」",
+  "@wifiProgressAutoJoinFailed": {
+    "placeholders": {
+      "ssid": {
+        "type": "String"
+      }
+    }
+  },
+  "wifiProgressAutoJoined": "已连接设备热点「{ssid}」",
+  "@wifiProgressAutoJoined": {
+    "placeholders": {
+      "ssid": {
+        "type": "String"
+      }
+    }
+  },
+  "wifiErrorDecryptUnavailable": "无法解密文件 {fileId} 的数据（文件密钥不可用），已放弃本次导出。",
+  "@wifiErrorDecryptUnavailable": {
+    "placeholders": {
+      "fileId": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiErrorNoFileHead": "未收到文件头，无法确认加密状态，已放弃本次导出。",
+  "wifiErrorSliceDecryptFailed": "文件 {fileId} 的切片解密失败，已放弃本次导出。",
+  "@wifiErrorSliceDecryptFailed": {
+    "placeholders": {
+      "fileId": {
+        "type": "String"
+      }
+    }
+  },
+  "wifiErrorDataNotDecrypted": "文件数据未解密（缺少可用的文件密钥），已放弃本次导出。",
+  "wifiErrorSliceOutOfRange": "切片 {seq} 超出文件长度（{expectedFrames} 帧），已放弃本次导出。",
+  "@wifiErrorSliceOutOfRange": {
+    "placeholders": {
+      "seq": {
+        "type": "int"
+      },
+      "expectedFrames": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiErrorSliceConflict": "切片 {seq} 与已接收的内容不一致，已放弃本次导出。",
+  "@wifiErrorSliceConflict": {
+    "placeholders": {
+      "seq": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiErrorSliceSequence": "切片序号不连续（期望 {expected}，收到 {seq}），已放弃本次导出。",
+  "@wifiErrorSliceSequence": {
+    "placeholders": {
+      "expected": {
+        "type": "int"
+      },
+      "seq": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiErrorFileNotFound": "设备上找不到文件 {fileId}",
+  "@wifiErrorFileNotFound": {
+    "placeholders": {
+      "fileId": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiErrorNoFileData": "未收到文件 {fileId} 的数据。请确认已加入 SoftAP {ssid}。",
+  "@wifiErrorNoFileData": {
+    "placeholders": {
+      "fileId": {
+        "type": "int"
+      },
+      "ssid": {
+        "type": "String"
+      }
+    }
+  },
+  "wifiErrorUnknownLength": "无法确认文件 {fileId} 的长度（清单与文件头都未给出大小），已放弃本次导出。",
+  "@wifiErrorUnknownLength": {
+    "placeholders": {
+      "fileId": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiErrorIncompleteFile": "未接收完整文件 {fileId}（{received}/{expected} 字节，{frames}/{expectedFrames} 帧），已放弃本次导出。",
+  "@wifiErrorIncompleteFile": {
+    "placeholders": {
+      "fileId": {
+        "type": "int"
+      },
+      "received": {
+        "type": "int"
+      },
+      "expected": {
+        "type": "int"
+      },
+      "frames": {
+        "type": "int"
+      },
+      "expectedFrames": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiErrorIncompleteFileBytes": "未接收完整文件 {fileId}（{received}/{expected} 字节），已放弃本次导出。",
+  "@wifiErrorIncompleteFileBytes": {
+    "placeholders": {
+      "fileId": {
+        "type": "int"
+      },
+      "received": {
+        "type": "int"
+      },
+      "expected": {
+        "type": "int"
+      }
+    }
+  },
+  "profileFarDescription": "设备放在桌面或房间另一侧；强 AGC、噪声门、轻微存在感提升",
+  "profileShirtDescription": "夹在衣领/胸前，距嘴约 15–30 cm；去衣物低频、中度 AGC",
+  "profileCloseDescription": "麦克风正对嘴，距离 10 cm 以内；衰减为主、防爆音限幅",
+  "profileOffDescription": "关闭软件声场处理，直接输出原始解码音频",
+  "audioErrorFileMissing": "文件不存在：{path}",
+  "@audioErrorFileMissing": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "audioErrorEmptyFile": "文件为空",
+  "audioErrorPlayableInvalid": "生成的可播放文件无效",
+  "audioErrorSourceChanged": "源文件已改变，请重试",
+  "audioErrorNoAudioData": "无音频数据",
+  "audioErrorRawEncrypted": "加密的原始文件无法转换",
+  "firmwarePassiveBindingKey": "当前固件 {version} 可能需要绑定密钥认证（0B/8B），本版本未实现；绑定、解绑与设备端录音列表可能被设备拒绝。",
+  "@firmwarePassiveBindingKey": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "firmwarePassiveNewer": "当前固件 {version} 高于本版本验证过的 {baseline}，兼容性未验证；若连接或录音列表失败，可能与固件版本有关。",
+  "@firmwarePassiveNewer": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "baseline": {
+        "type": "String"
+      }
+    }
+  },
+  "firmwareShortBindingKey": "固件 {version} 可能需绑定密钥认证",
+  "@firmwareShortBindingKey": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "firmwareShortNewer": "固件 {version} 高于已验证版本",
+  "@firmwareShortNewer": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "firmwareClauseBindingKey": "；固件 {version} 可能需绑定密钥认证",
+  "@firmwareClauseBindingKey": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "firmwareClauseNewer": "；固件 {version} 高于已验证版本",
+  "@firmwareClauseNewer": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "firmwareClauseUnknown": "；设备固件版本未能识别",
+  "protocolFileLabel": "文件 {fileId}",
+  "@protocolFileLabel": {
+    "placeholders": {
+      "fileId": {
+        "type": "int"
+      }
+    }
+  },
+  "exportLabelEmpty": "请输入文件名",
+  "exportLabelTooLong": "文件名不能超过 100 个字符",
+  "exportLabelInvalidChars": "文件名不能包含 \\ / : * ? \" < > |",
+  "exportUnsupportedFormat": "不支持此文件格式"
+}

@@ -1,24 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../protocol/firmware_compat.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import 'widgets.dart';
-
-/// True when [error] already carries the same firmware advice the success
-/// step would show as its own hint.
-///
-/// The failure banner gets the advice appended once; the hint must not repeat
-/// it. An unrelated failure keeps the hint.
-bool _errorCarriesFirmwareAdvice(String? error, String firmwareVersion) {
-  if (error == null) return false;
-  final clause = FirmwareCompat.failureClause(firmwareVersion);
-  if (clause == null) return false;
-  final advice = clause.startsWith('；') ? clause.substring(1) : clause;
-  return error.contains(advice);
-}
 
 /// Feishu-style post-connect success + tips carousel.
 ///
@@ -40,23 +28,23 @@ class _ConnectOnboardingState extends State<ConnectOnboarding> {
   /// 0 = success; 1..2 = tips; 3 = auto-sync finale.
   int _step = 0;
 
-  static const _tipPages = <_TipPage>[
+  static List<_TipPage> _tipPages(AppLocalizations l) => <_TipPage>[
     _TipPage(
-      title: '开始录音',
-      body: '按下按键开始录音\n再次按下即可结束',
+      title: l.menuStartRecording,
+      body: l.onboardTipRecordBody,
       image: 'assets/product/guide_record.webp',
       highlight: _TipHighlight.recordButton,
     ),
     _TipPage(
-      title: '佩戴麦克风',
-      body: '推开磁吸垫片\n夹在衣物边缘',
+      title: l.onboardTipWearTitle,
+      body: l.onboardTipWearBody,
       image: 'assets/product/guide_wear.webp',
       highlight: _TipHighlight.none,
     ),
   ];
 
   void _next() {
-    if (_step < 1 + _tipPages.length) {
+    if (_step < 1 + _tipPages(AppL10n.current).length) {
       setState(() => _step++);
     } else {
       widget.onDone();
@@ -76,6 +64,8 @@ class _ConnectOnboardingState extends State<ConnectOnboarding> {
   }
 
   Widget _buildStep(BuildContext context) {
+    final l = context.l10n;
+    final tipPages = _tipPages(l);
     if (_step == 0) {
       return _SuccessStep(
         onContinue: _next,
@@ -83,28 +73,28 @@ class _ConnectOnboardingState extends State<ConnectOnboarding> {
       );
     }
     final tipIndex = _step - 1;
-    if (tipIndex < _tipPages.length) {
-      final page = _tipPages[tipIndex];
+    if (tipIndex < tipPages.length) {
+      final page = tipPages[tipIndex];
       return _TipStep(
         page: page,
         pageIndex: tipIndex,
-        pageCount: _tipPages.length + 1, // tips + finale
-        primaryLabel: '下一步',
+        pageCount: tipPages.length + 1, // tips + finale
+        primaryLabel: l.onboardNext,
         onPrimary: _next,
         onClose: widget.onClose ?? widget.onDone,
       );
     }
     // Finale: auto-sync (local equivalent of Feishu 智能纪要).
     return _TipStep(
-      page: const _TipPage(
-        title: '下载录音',
-        body: '在设置中开启自动传输，可下载设备上的录音',
+      page: _TipPage(
+        title: l.onboardTipSyncTitle,
+        body: l.onboardTipSyncBody,
         image: 'assets/product/guide_sync.webp',
         highlight: _TipHighlight.none,
       ),
-      pageIndex: _tipPages.length,
-      pageCount: _tipPages.length + 1,
-      primaryLabel: '我知道了',
+      pageIndex: tipPages.length,
+      pageCount: tipPages.length + 1,
+      primaryLabel: l.onboardGotIt,
       onPrimary: widget.onDone,
       onClose: widget.onClose ?? widget.onDone,
       primaryFilled: true,
@@ -146,6 +136,7 @@ class _SuccessStep extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final c = context.watch<RecorderController>();
     final connected = c.connected;
     final device = c.activeDevice ?? c.lastKnownDevice;
@@ -164,7 +155,11 @@ class _SuccessStep extends StatelessWidget {
     // carries the same firmware advice keeps that one sentence.
     final fwShort =
         connected &&
-            !_errorCarriesFirmwareAdvice(error, c.currentFirmwareVersion)
+            !FirmwareCompat.errorCarriesFailureAdvice(
+              error,
+              c.currentFirmwareVersion,
+              l10n: l,
+            )
         ? c.firmwareShortNotice
         : null;
     final readingBattery = connected && info == null;
@@ -176,13 +171,13 @@ class _SuccessStep extends StatelessWidget {
           Align(
             alignment: Alignment.centerRight,
             child: IconButton(
-              tooltip: '关闭引导',
+              tooltip: l.onboardCloseGuide,
               onPressed: onClose,
               icon: const Icon(Icons.close_rounded),
             ),
           ),
           Text(
-            connected ? '连接成功' : '连接已断开',
+            connected ? l.onboardConnectSuccess : l.onboardConnectLost,
             textAlign: TextAlign.center,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -194,12 +189,12 @@ class _SuccessStep extends StatelessWidget {
           ),
           if (!connected) ...[
             const SizedBox(height: 10),
-            const Text(
-              '设备连接已断开，请关闭后重新扫描并连接。',
+            Text(
+              l.onboardConnectLostBody,
               textAlign: TextAlign.center,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
+              style: const TextStyle(
                 fontSize: 13,
                 height: 1.35,
                 color: AppColors.textSecondary,
@@ -253,7 +248,8 @@ class _SuccessStep extends StatelessWidget {
                                         'assets/product/guide_connect_device.webp',
                                     percent: mic,
                                     charging: micCharging,
-                                    label: '麦克风',
+                                    label: l.deviceMicLabel,
+                                    pack: BatteryPack.mic,
                                   ),
                                 ),
                                 const SizedBox(width: 12),
@@ -263,7 +259,8 @@ class _SuccessStep extends StatelessWidget {
                                         'assets/product/guide_connect_case.webp',
                                     percent: box,
                                     charging: boxCharging,
-                                    label: '充电盒',
+                                    label: l.deviceBoxLabel,
+                                    pack: BatteryPack.box,
                                   ),
                                 ),
                               ],
@@ -271,9 +268,9 @@ class _SuccessStep extends StatelessWidget {
                           ),
                           if (readingBattery) ...[
                             const SizedBox(height: 8),
-                            const Text(
-                              '电量读取中…',
-                              style: TextStyle(
+                            Text(
+                              l.deviceBatteryReading,
+                              style: const TextStyle(
                                 fontSize: 12,
                                 color: AppColors.textMuted,
                               ),
@@ -298,7 +295,7 @@ class _SuccessStep extends StatelessWidget {
               // the user to close and rescan, so the primary action must close
               // the sheet instead of opening the recording-tips carousel.
               onPressed: connected ? onContinue : onClose,
-              child: Text(connected ? '继续' : '关闭'),
+              child: Text(connected ? l.libraryContinue : l.commonClose),
             ),
           ),
         ],
@@ -309,11 +306,12 @@ class _SuccessStep extends StatelessWidget {
 
 /// Shows the whole failure reason when the success-step banner clamps it.
 Future<void> _showErrorDetails(BuildContext context, String error) {
+  final l = context.l10n;
   return showDialog<void>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       scrollable: true,
-      title: const Text('连接失败详情'),
+      title: Text(l.onboardConnectFailedDetails),
       content: ConstrainedBox(
         constraints: BoxConstraints(
           maxHeight:
@@ -333,18 +331,23 @@ Future<void> _showErrorDetails(BuildContext context, String error) {
         TextButton(
           key: const ValueKey('onboarding-error-details-close'),
           onPressed: () => Navigator.of(dialogContext).pop(),
-          child: const Text('关闭'),
+          child: Text(l.commonClose),
         ),
       ],
     ),
   );
 }
 
+/// Which product's battery a card describes; drives the fallback icon
+/// independently of the localized label.
+enum BatteryPack { mic, box }
+
 class _BatteryProductCard extends StatelessWidget {
   const _BatteryProductCard({
     required this.image,
     required this.percent,
     required this.label,
+    required this.pack,
     this.charging = false,
   });
 
@@ -354,10 +357,12 @@ class _BatteryProductCard extends StatelessWidget {
   /// 「—」 instead of a fabricated 0 %. Zero still renders as `0%`.
   final int? percent;
   final String label;
+  final BatteryPack pack;
   final bool charging;
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final value = percent;
     final p = value == null ? 0.0 : value.clamp(0, 100) / 100.0;
     return Column(
@@ -370,7 +375,7 @@ class _BatteryProductCard extends StatelessWidget {
             image,
             fit: BoxFit.contain,
             errorBuilder: (_, _, _) => Icon(
-              label.contains('盒')
+              pack == BatteryPack.box
                   ? Icons.battery_charging_full_rounded
                   : Icons.mic_external_on_rounded,
               size: 72,
@@ -388,11 +393,11 @@ class _BatteryProductCard extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (charging) ...[
-                const Icon(
+                Icon(
                   Icons.bolt_rounded,
                   color: AppColors.amber,
                   size: 14,
-                  semanticLabel: '充电中',
+                  semanticLabel: l.commonCharging,
                 ),
                 const SizedBox(width: AppSpacing.xxs),
               ],
@@ -460,7 +465,7 @@ class _TipStep extends StatelessWidget {
           Align(
             alignment: Alignment.centerRight,
             child: IconButton(
-              tooltip: '关闭引导',
+              tooltip: context.l10n.onboardCloseGuide,
               onPressed: onClose,
               icon: const Icon(Icons.close_rounded),
             ),

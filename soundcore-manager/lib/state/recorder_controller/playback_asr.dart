@@ -223,7 +223,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       stderr.writeln('[Asr] local transcript persist failed: $error');
       return LocalTranscriptionOutcome(
         status: LocalTranscriptionStatus.doneUnpersisted,
-        message: '已转写但无法写入本地转写库，重启后可能丢失',
+        message: AppL10n.current.statusTranscriptionUnpersisted,
         text: text,
       );
     }
@@ -326,10 +326,9 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
 
   /// Drop playback-only status so Home header does not stick on "正在播放".
   void _clearPlayingStatus() {
-    final m = statusMessage;
-    if (m == null) return;
-    if (m.startsWith('正在播放') || m.startsWith('正在准备播放')) {
-      statusMessage = null;
+    if (statusKind == StatusKind.playing ||
+        statusKind == StatusKind.preparingPlayback) {
+      _setStatus(null);
     }
   }
 
@@ -347,7 +346,9 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
   String? _localTranscriptionBlockedReason({int? fileId, String? path}) {
     final job = localTranscription.value;
     if (job == null) return null;
-    return job.matches(fileId: fileId, path: path) ? '正在转写录音，请稍后重试' : null;
+    return job.matches(fileId: fileId, path: path)
+        ? AppL10n.current.errorTranscriptionInProgress
+        : null;
   }
 
   /// Forget a playback selection whose file no longer exists.
@@ -397,14 +398,16 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
         await _player.play();
         if (!_isPlaybackControlCurrent(gen)) return;
         final sec = duration.inMilliseconds / 1000.0;
-        statusMessage = duration > Duration.zero
-            ? '正在播放 · ${sec.toStringAsFixed(1)}s'
-            : '正在播放';
+        _setStatus(
+          duration > Duration.zero
+              ? M.playingAt(sec.toStringAsFixed(1))
+              : M.playing,
+        );
       }
       notifyListeners();
     } catch (e) {
       if (!_isPlaybackControlCurrent(gen)) return;
-      errorMessage = '无法控制播放，请重新打开录音';
+      _setError(M.playbackControlFailed);
       notifyListeners();
     }
   }

@@ -5,10 +5,12 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../crypto/device_crypto.dart';
+import '../l10n/app_l10n.dart';
 import '../platform/app_paths.dart';
 import '../protocol/commands.dart';
 import '../protocol/frame.dart';
 import '../protocol/models.dart';
+import 'ble_error_text.dart';
 import 'slice_write_queue.dart';
 
 class BleFilePullCancelled implements Exception {
@@ -140,7 +142,12 @@ class BleFilePull {
     }
 
     final writes = writeQueue = SliceWriteQueue((error) {
-      fail(StateError('写入 BLE 导出失败: $error'));
+      fail(
+        BleError(
+          BleFailureKind.writeExportFailed,
+          AppL10n.current.bleErrorWriteExportFailed('$error'),
+        ),
+      );
     });
 
     bool coverageComplete() =>
@@ -197,9 +204,9 @@ class BleFilePull {
           if (!decrypt) {
             _log('head id=${secret.fileId} has no usable file key — refusing');
             fail(
-              StateError(
-                '无法解密文件 ${file.fileId} 的数据（文件密钥不可用），'
-                '已放弃本次下载。',
+              BleError(
+                BleFailureKind.decryptUnavailable,
+                AppL10n.current.bleErrorDecryptUnavailable(file.fileId),
               ),
             );
             return;
@@ -267,15 +274,23 @@ class BleFilePull {
               data: chunk,
             );
             if (plain == null || plain.isEmpty) {
-              fail(StateError('无法解密切片 $seq（文件 ${file.fileId}），已放弃本次下载。'));
+              fail(
+                BleError(
+                  BleFailureKind.sliceDecryptFailed,
+                  AppL10n.current.bleErrorSliceDecryptFailed(
+                    seq,
+                    file.fileId,
+                  ),
+                ),
+              );
               return;
             }
             chunk = plain;
           } else if (chunk.isEmpty || chunk[0] != 0xbc) {
             fail(
-              StateError(
-                '设备返回了未加密的数据，但切片 $seq 不是明文音频帧，'
-                '已放弃本次下载。',
+              BleError(
+                BleFailureKind.plaintextFrameInvalid,
+                AppL10n.current.bleErrorPlaintextFrameInvalid(seq),
               ),
             );
             return;
@@ -337,12 +352,18 @@ class BleFilePull {
           _cancelCompleter!.future,
         ]).timeout(const Duration(seconds: 15));
       } on TimeoutException {
-        throw StateError('设备未返回文件 ${file.fileId} 的文件头，已放弃本次下载。');
+        throw BleError(
+          BleFailureKind.missingFileHead,
+          AppL10n.current.bleErrorMissingFileHead(file.fileId),
+        );
       }
       if (_cancelled) throw const BleFilePullCancelled();
       if (fatalError != null) throw fatalError!;
       if (!headReceived) {
-        throw StateError('未收到文件 ${file.fileId} 的文件头。');
+        throw BleError(
+          BleFailureKind.noFileHead,
+          AppL10n.current.bleErrorNoFileHead(file.fileId),
+        );
       }
 
       while (true) {
@@ -450,9 +471,9 @@ class BleFilePull {
     }
   }
 
-  static StateError _mismatchError(int headId, int requestedId) => StateError(
-    '设备返回了其他文件 ($headId) 的数据，而不是 $requestedId。'
-    '请在录音结束后重试。',
+  static StateError _mismatchError(int headId, int requestedId) => BleError(
+    BleFailureKind.unexpectedFile,
+    AppL10n.current.bleErrorUnexpectedFile(headId, requestedId),
   );
 
   Future<Directory> _exportDir() => AppPaths.ensureExportsDirectory();

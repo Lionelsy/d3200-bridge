@@ -1,5 +1,6 @@
 import 'ble_types.dart';
 
+import '../l10n/app_l10n.dart';
 import '../protocol/models.dart';
 import 'uuids.dart';
 
@@ -19,7 +20,7 @@ class AdvertisementParser {
     final name = _bestName(r);
     return ScannedDevice(
       id: r.remoteId,
-      name: name.isNotEmpty ? name : '未知 BLE 设备',
+      name: name.isNotEmpty ? name : AppL10n.current.scanUnknownDeviceName,
       rssi: r.rssi,
       advName: adv.advName.isNotEmpty ? adv.advName : null,
       serviceUuid: adv.serviceUuids.isNotEmpty

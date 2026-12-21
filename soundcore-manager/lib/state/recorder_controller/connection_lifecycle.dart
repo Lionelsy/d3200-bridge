@@ -1,5 +1,25 @@
 part of '../recorder_controller.dart';
 
+/// Device setup timeout error with the firmware compatibility clause appended
+/// in the active locale.
+///
+/// The raw firmware string is captured when the timeout fires; the localized
+/// base copy and the firmware clause are both re-rendered on locale changes.
+UserMessage _devicePrepareTimeoutMessage(String firmwareRaw) => UserMessage(
+  key: M.devicePrepareTimeout.key,
+  args: <String, Object>{'firmware': firmwareRaw},
+  includesAction: true,
+  build: (l, args) => FirmwareCompat.appendClause(
+    l.statusDevicePrepareTimeout,
+    FirmwareCompat.failureClause(
+      args['firmware'] as String,
+      unknownClause: false,
+      l10n: l,
+    ),
+    l10n: l,
+  ),
+);
+
 extension _RecorderControllerConnectionLifecycle on RecorderController {
   Future<void> _loadPersistedDevice() async {
     final saved = await _persistedDeviceLoader();
@@ -25,7 +45,7 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
         _ble.isConnecting) {
       return;
     }
-    statusMessage = '正在自动连接已绑定设备…';
+    _setStatus(M.autoConnectingBound);
     await startScan();
   }
 
@@ -134,8 +154,8 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
       phase = AppPhase.idle;
     }
     if (!boundToAttempt) return;
-    statusMessage = '快捷录音未开始';
-    errorMessage = '连接已断开，请重新连接后重试';
+    _setStatus(M.shortcutNotStarted);
+    _setError(M.disconnectedReconnect);
     notifyListeners();
   }
 
@@ -151,7 +171,7 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
           _recordingShortcutConnecting) {
         return;
       }
-      _failRecordingShortcut('未在 30 秒内找到已绑定的录音豆，请靠近设备后重试');
+      _failRecordingShortcut(M.shortcutScanTimeout);
     });
   }
 
@@ -169,10 +189,20 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
     _recordingShortcutTimer = null;
   }
 
-  void _failRecordingShortcut(String message) {
+  /// Fails the pending shortcut request with [message] as the error copy.
+  ///
+  /// [message] is either a catalog [UserMessage] (re-rendered on locale
+  /// changes), a [UserFacingException], or an already-localized legacy string.
+  void _failRecordingShortcut(Object message) {
     _finishRecordingShortcut();
-    statusMessage = '快捷录音未开始';
-    errorMessage = message;
+    _setStatus(M.shortcutNotStarted);
+    if (message is UserMessage) {
+      _setError(message);
+    } else if (message is UserFacingException) {
+      _setError(message.message);
+    } else {
+      _setErrorText(message as String);
+    }
     notifyListeners();
   }
 
@@ -182,18 +212,18 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
     if (!_recordingShortcutPending || _recordingShortcutStarting) return null;
     if (recording) {
       _finishRecordingShortcut();
-      statusMessage = '录音中';
+      _setStatus(M.recording);
       notifyListeners();
       return true;
     }
     if (!connected || !_ble.isConnected) return null;
     if (_wifiExportBlocksRecording) {
-      _failRecordingShortcut('正在导出录音，暂时无法开始新的录音');
+      _failRecordingShortcut(M.exportingCannotStart);
       return false;
     }
     if (blocksNewTake) {
       _failRecordingShortcut(
-        _finalizingInProgress ? '录音正在保存，请稍后再按一次操作按钮' : '设备正忙，请稍后再按一次操作按钮',
+        _finalizingInProgress ? M.savingTryAgainButton : M.deviceBusyPressAgain,
       );
       return false;
     }
@@ -203,7 +233,7 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
     try {
       final started = await _startRecordChecked();
       if (!started && !_disposed && !_explicitDisconnect) {
-        statusMessage = '快捷录音未开始';
+        _setStatus(M.shortcutNotStarted);
         notifyListeners();
       }
       return started;
@@ -317,11 +347,15 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
   /// Connect passes the attempt target explicitly: its catch resets
   /// `activeDevice` to `lastKnownDevice`, and a failed *new* device must never
   /// borrow the previous device's firmware.
-  String? _firmwareClauseFor({String? deviceId, bool includeUnknown = true}) =>
-      FirmwareCompat.failureClause(
-        _firmwareVersionFor(deviceId ?? _currentDeviceId),
-        unknownClause: includeUnknown,
-      );
+  String? _firmwareClauseFor({
+    String? deviceId,
+    bool includeUnknown = true,
+    AppLocalizations? l10n,
+  }) => FirmwareCompat.failureClause(
+    _firmwareVersionFor(deviceId ?? _currentDeviceId),
+    unknownClause: includeUnknown,
+    l10n: l10n ?? AppL10n.current,
+  );
 
   /// Clear the possibly-open take only for the current device (and any
   /// unknown-owner wildcard). A fresh proof for device B must not clear A's
@@ -335,7 +369,7 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
 
   Future<void> _finishTimedOutScan() async {
     if (_recordingShortcutPending && _recordingShortcutConnectEpoch == null) {
-      _failRecordingShortcut('未在 30 秒内找到已绑定的录音豆，请靠近设备后重试');
+      _failRecordingShortcut(M.shortcutScanTimeout);
     }
     await stopScan();
     _scheduleBoundReconnect();
@@ -351,7 +385,7 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
     unawaited(startScan());
   }
 
-  void _scheduleBoundReconnect({String retryReason = '未找到已绑定设备'}) {
+  void _scheduleBoundReconnect({Object? retryReason}) {
     // startScan awaits the BLE stack before this point; the controller can be
     // disposed in the meantime, and a timer must not outlive it.
     if (_disposed) return;
@@ -361,7 +395,17 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
         : RecorderController._boundReconnectDelays.length - 1;
     final delay = RecorderController._boundReconnectDelays[index];
     _boundReconnectAttempt++;
-    statusMessage = '$retryReason，${delay.inSeconds} 秒后自动重试…';
+    final String reasonKey;
+    if (retryReason == null) {
+      reasonKey = M.retryReasonDeviceNotFound.key;
+    } else if (retryReason is UserMessage) {
+      reasonKey = retryReason.key;
+    } else if (retryReason is UserFacingException) {
+      reasonKey = retryReason.message.key;
+    } else {
+      reasonKey = '$retryReason';
+    }
+    _setStatus(M.autoRetry(reasonKey, delay.inSeconds));
     notifyListeners();
     _boundReconnectTimer = Timer(delay, () {
       _boundReconnectTimer = null;
@@ -521,9 +565,12 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
         : connected && pending.epoch == _connectionEpoch;
     if (!accepted) return;
     _pendingDeviceAction = null;
+    final l10n = AppL10n.current;
     _deviceActionMessage = switch (kind) {
-      _DeviceActionKind.reset => success ? '设备已重置' : '重置失败',
-      _DeviceActionKind.syncTime => success ? '时钟已同步' : '时钟同步失败',
+      _DeviceActionKind.reset =>
+        success ? l10n.statusDeviceResetDone : l10n.errorDeviceResetFailed,
+      _DeviceActionKind.syncTime =>
+        success ? l10n.statusClockSynced : l10n.errorClockSyncFailed,
     };
     _deviceActionMessageDeviceId = pending.deviceId ?? _currentDeviceId;
     deviceActionFailed = !success;
@@ -535,25 +582,25 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
   /// Runs before any state change so a refused request never steals the
   /// active slot or flips the phase. `blocksRecordingControl` deliberately
   /// excludes the interruptible auto-transfer.
-  String? _connectBlockedReason(ScannedDevice? target) =>
+  UserMessage? _connectBlockedReason(ScannedDevice? target) =>
       _connectBlockedReasonForId(target?.id);
 
-  String? _connectBlockedReasonForId(String? targetId) {
+  UserMessage? _connectBlockedReasonForId(String? targetId) {
     if (isWifiExportSession || isExporting) {
-      return '正在导出录音，暂时无法连接设备';
+      return M.exportingCannotConnect;
     }
     if (blocksRecordingControl) {
-      return '设备正忙，请稍后再试';
+      return M.deviceBusyLater;
     }
     // A live take owns the current link. Switching or tearing it down while
     // recording would drop the active stream, so reconnect waits for stop.
     if (recording) {
-      return '录音中不能连接设备，请先结束录音';
+      return M.connectBlockedRecording;
     }
     // A paused take is still open on the device. Switching to a different
     // device would abandon it; reconnecting the same device is allowed.
     if (recordingPaused && targetId != _currentDeviceId) {
-      return '录音已暂停，请继续或结束当前录音';
+      return M.pausedResumeOrStop;
     }
     return null;
   }
@@ -613,7 +660,7 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
         info?.boxMac ??
         activeDevice?.id ??
         'unknown';
-    statusMessage = '正在准备设备…';
+    _setStatus(M.preparingDevice);
     phase = AppPhase.busy;
     notifyListeners();
 
@@ -636,7 +683,7 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
         return false;
       }
       encryptReady = ok;
-      statusMessage = ok ? '设备已就绪' : '设备准备失败，请重新连接';
+      _setStatus(ok ? M.deviceReady : M.devicePrepareFailed);
       phase = AppPhase.ready;
       notifyListeners();
       return ok;
@@ -646,11 +693,10 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
       // the controller no longer owns.
       if (!_handshakeEpochCurrent(handshakeEpoch)) return false;
       encryptReady = false;
-      errorMessage = FirmwareCompat.appendClause(
-        '设备准备超时，请重新连接',
-        _firmwareClauseFor(includeUnknown: false),
+      _setError(
+        _devicePrepareTimeoutMessage(_firmwareVersionFor(_currentDeviceId)),
       );
-      statusMessage = '设备准备超时，请重新连接';
+      _setStatus(M.devicePrepareTimeout);
       _restoreReadyAfterHandshake(handshakeEpoch);
       notifyListeners();
       return false;
@@ -661,13 +707,20 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
       if (!_handshakeEpochCurrent(handshakeEpoch)) return false;
       logAppError('encrypt session', e);
       encryptReady = false;
-      errorMessage = FirmwareCompat.appendClause(
-        bleErrorText(e),
-        _firmwareClauseFor(includeUnknown: false),
+      final l10n = AppL10n.current;
+      _setErrorText(
+        FirmwareCompat.appendClause(
+          bleErrorText(e),
+          _firmwareClauseFor(includeUnknown: false, l10n: l10n),
+          l10n: l10n,
+        ),
       );
       // The optimistic 「正在准备设备…」 label must not outlive the failure,
       // but a newer status from a concurrent packet/flow must win.
-      if (statusMessage == '正在准备设备…') statusMessage = null;
+      if (_statusSource == M.preparingDevice ||
+          (_statusSource == null && statusMessage == '正在准备设备…')) {
+        _setStatus(null);
+      }
       _restoreReadyAfterHandshake(handshakeEpoch);
       notifyListeners();
       return false;

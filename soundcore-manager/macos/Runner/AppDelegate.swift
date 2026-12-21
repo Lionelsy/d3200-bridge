@@ -139,7 +139,7 @@ private final class StatusAlertBadgeView: NSView {
     layer?.cornerRadius = frameRect.height / 2
     isHidden = true
     setAccessibilityRole(.staticText)
-    setAccessibilityLabel("有未读提醒")
+    setAccessibilityLabel(MenuBarStrings.current.badgeUnread)
   }
 
   @available(*, unavailable)
@@ -188,6 +188,20 @@ private final class StatusAlertBadgeView: NSView {
     return formatter
   }()
 
+  /// Switches the alert timestamp formatter to the active app language
+  /// (`zh` → `zh_CN`, `en` → `en_US`) and asks the popover to refresh.
+  @MainActor
+  static func setAlertLocale(_ identifier: String) {
+    alertTimeFormatter.locale = Locale(identifier: identifier)
+  }
+
+  /// The formatter's current locale identifier; used by the native tests to
+  /// prove a localization push updated the formatter.
+  @MainActor
+  static func alertLocaleIdentifier() -> String {
+    (alertTimeFormatter.locale ?? Locale.current).identifier
+  }
+
   private static func presentation(
     _ event: AppAlertEvent
   ) -> MenuBarAlertPresentation {
@@ -209,6 +223,12 @@ private final class StatusAlertBadgeView: NSView {
 /// menu that AppKit is currently tracking.
 final class MenuBarController: NSObject {
   static let shared = MenuBarController()
+
+  /// Active copy table pushed by Dart over `updateLocalization`, plus the
+  /// table it replaced (kept for the frozen-label transition window).
+  private var strings = MenuBarStrings.zh
+  private var previousStrings = MenuBarStrings.zh
+  private var stringsLocale = "zh"
 
   /// JSON keys of `updateSnapshot`. Kept as literals so the native source test
   /// can assert that the parser and the Dart `toJson()` stay aligned.
@@ -277,6 +297,7 @@ final class MenuBarController: NSObject {
   var audioInputMonitor: AudioInputMonitoring = AudioInputMonitor.shared
   private var profileItems: [String: NSMenuItem] = [:]
   private var currentProfile = "shirt"
+  private var audioProfileRootItem: NSMenuItem?
   /// Plain caches fed by `NotificationServiceAccess`: the non-isolated snapshot
   /// and menu code reads these, never the main-actor service itself.
   private var notificationUnreadCount = 0
@@ -352,6 +373,8 @@ final class MenuBarController: NSObject {
           let snapshot = call.arguments as? [String: Any]
           self?.applySnapshot(snapshot)
           result(nil)
+        } else if call.method == "updateLocalization" {
+          self?.handleLocalizationCall(arguments: call.arguments, result: result)
         } else {
           result(FlutterMethodNotImplemented)
         }
@@ -462,16 +485,16 @@ final class MenuBarController: NSObject {
     // Without this AppKit overrides every custom `isEnabled` we set.
     menu.autoenablesItems = false
 
-    let statusRow = makeDisabledItem("状态：未连接")
+    let statusRow = makeDisabledItem(strings.stateRowPrefix.replacingOccurrences(of: "{value}", with: strings.stateDisconnected))
     let statusDetailRow = makeDisabledItem("")
     statusDetailRow.isHidden = true
     let errorRow = makeDisabledItem("")
     errorRow.isHidden = true
-    let deviceRow = makeDisabledItem("设备：")
+    let deviceRow = makeDisabledItem(strings.deviceRowPrefix.replacingOccurrences(of: "{value}", with: ""))
     deviceRow.isHidden = true
-    let micBatteryRow = makeDisabledItem("麦克风电量：读取中…")
+    let micBatteryRow = makeDisabledItem(strings.micBatteryPrefix.replacingOccurrences(of: "{value}", with: strings.batteryReading))
     micBatteryRow.isHidden = true
-    let boxBatteryRow = makeDisabledItem("充电盒电量：读取中…")
+    let boxBatteryRow = makeDisabledItem(strings.boxBatteryPrefix.replacingOccurrences(of: "{value}", with: strings.batteryReading))
     boxBatteryRow.isHidden = true
 
     menu.addItem(statusRow)
@@ -486,17 +509,17 @@ final class MenuBarController: NSObject {
     let connectRoot = makeConnectMenu()
     menu.addItem(connectRoot)
 
-    let disconnectItem = makeItem("断开连接", #selector(disconnectDevice))
+    let disconnectItem = makeItem(strings.disconnectDevice, #selector(disconnectDevice))
     disconnectItem.isHidden = true
     disconnectItem.isEnabled = false
     menu.addItem(disconnectItem)
 
-    let bindItem = makeItem("绑定设备", #selector(bindDevice))
+    let bindItem = makeItem(strings.bindDevice, #selector(bindDevice))
     bindItem.isHidden = true
     bindItem.isEnabled = false
     menu.addItem(bindItem)
 
-    let unbindItem = makeItem("解绑设备…", #selector(unbindDevice))
+    let unbindItem = makeItem(strings.unbindDevice, #selector(unbindDevice))
     unbindItem.isHidden = true
     unbindItem.isEnabled = false
     menu.addItem(unbindItem)
@@ -504,19 +527,19 @@ final class MenuBarController: NSObject {
     menu.addItem(.separator())
     let separatorBeforeTransport = menu.items.last
 
-    let startItem = makeItem("开始录音", #selector(startRecording))
+    let startItem = makeItem(strings.startRecording, #selector(startRecording))
     startItem.isEnabled = false
     menu.addItem(startItem)
 
-    let pauseItem = makeItem("暂停录音", #selector(pauseRecording))
+    let pauseItem = makeItem(strings.pauseRecording, #selector(pauseRecording))
     pauseItem.isEnabled = false
     menu.addItem(pauseItem)
 
-    let resumeItem = makeItem("继续录音", #selector(resumeRecording))
+    let resumeItem = makeItem(strings.resumeRecording, #selector(resumeRecording))
     resumeItem.isEnabled = false
     menu.addItem(resumeItem)
 
-    let stopItem = makeItem("结束录音", #selector(stopRecording))
+    let stopItem = makeItem(strings.stopRecording, #selector(stopRecording))
     stopItem.isEnabled = false
     menu.addItem(stopItem)
 
@@ -524,10 +547,10 @@ final class MenuBarController: NSObject {
     menu.addItem(makeAudioProfileMenu())
     menu.addItem(.separator())
 
-    let showWindowItem = makeItem("显示主窗口", #selector(showMainWindow))
+    let showWindowItem = makeItem(strings.showMainWindow, #selector(showMainWindow))
     menu.addItem(showWindowItem)
 
-    let quitItem = makeItem("退出 D3200 Bridge", #selector(quit))
+    let quitItem = makeItem(strings.quitApp, #selector(quit))
     menu.addItem(quitItem)
 
     self.statusRow = statusRow
@@ -561,7 +584,8 @@ final class MenuBarController: NSObject {
     statusItem = item
     statusItemInstalledAt = ProcessInfo.processInfo.systemUptime
 
-    // Draw the pre-snapshot state (状态：未连接 + recording items disabled).
+    // Draw the pre-snapshot state using the active string table.
+    applyStaticTitles()
     renderedKey = ""
     render()
   }
@@ -583,9 +607,34 @@ final class MenuBarController: NSObject {
       profileItems[option.id] = item
       submenu.addItem(item)
     }
-    let root = NSMenuItem(title: "声场模式", action: nil, keyEquivalent: "")
+    let root = NSMenuItem(title: strings.audioProfileMenuTitle, action: nil, keyEquivalent: "")
     root.submenu = submenu
+    audioProfileRootItem = root
     return root
+  }
+
+  /// Re-applies every title that does not depend on the snapshot after a
+  /// localization push swapped the active string table. The dynamic rows
+  /// (status/device/battery/error/candidates) are rewritten by the forced
+  /// `render()` that follows.
+  private func applyStaticTitles() {
+    disconnectItem?.title = strings.disconnectDevice
+    bindItem?.title = strings.bindDevice
+    unbindItem?.title = strings.unbindDevice
+    startItem?.title = strings.startRecording
+    pauseItem?.title = strings.pauseRecording
+    resumeItem?.title = strings.resumeRecording
+    stopItem?.title = strings.stopRecording
+    showWindowItem?.title = strings.showMainWindow
+    quitItem?.title = strings.quitApp
+    connectRoot?.title = strings.connectDevice
+    connectOfflineItem?.title = strings.connectMenuTitle
+    scanItem?.title = strings.scanNearby
+    stopScanItem?.title = strings.stopScan
+    audioProfileRootItem?.title = strings.audioProfileMenuTitle
+    for option in MenuBarProfileOptions.all {
+      profileItems[option.id]?.title = option.title
+    }
   }
 
   /// Builds the connection submenu once. Candidate devices use eight fixed
@@ -594,7 +643,7 @@ final class MenuBarController: NSObject {
     let submenu = NSMenu()
     submenu.autoenablesItems = false
 
-    let offline = NSMenuItem(title: "连接", action: #selector(connectBoundDevice), keyEquivalent: "")
+    let offline = NSMenuItem(title: strings.connectMenuTitle, action: #selector(connectBoundDevice), keyEquivalent: "")
     offline.target = self
     offline.isHidden = true
     offline.isEnabled = false
@@ -616,15 +665,15 @@ final class MenuBarController: NSObject {
     submenu.addItem(.separator())
     let connectSeparatorAfterCandidates = submenu.items.last
 
-    let scan = makeItem("扫描附近设备", #selector(startScan))
+    let scan = makeItem(strings.scanNearby, #selector(startScan))
     scan.isEnabled = false
     submenu.addItem(scan)
 
-    let stop = makeItem("停止扫描", #selector(stopScan))
+    let stop = makeItem(strings.stopScan, #selector(stopScan))
     stop.isEnabled = false
     submenu.addItem(stop)
 
-    let root = NSMenuItem(title: "连接设备", action: nil, keyEquivalent: "")
+    let root = NSMenuItem(title: strings.connectDevice, action: nil, keyEquivalent: "")
     root.submenu = submenu
 
     candidatesSubmenu = submenu
@@ -732,6 +781,68 @@ final class MenuBarController: NSObject {
     snap[SnapshotKey.devices] = parsed
   }
 
+  // MARK: - Localization
+
+  /// Channel-facing entry for `updateLocalization`. A malformed payload is
+  /// rejected as a whole with `bad_args` and leaves the menu untouched.
+  func handleLocalizationCall(arguments: Any?, result: @escaping FlutterResult) {
+    guard let payload = arguments as? [String: Any],
+          let locale = payload["locale"] as? String,
+          locale == "zh" || locale == "en",
+          payload["strings"] is [String: Any] else {
+      result(FlutterError(
+        code: "bad_args",
+        message: "updateLocalization expects {locale: zh|en, strings: map}",
+        details: nil
+      ))
+      return
+    }
+    applyLocalization(payload)
+    result(nil)
+  }
+
+  /// Merges one `updateLocalization` payload into the active table. Invalid
+  /// payloads are ignored as a whole; valid ones are applied on the main
+  /// thread and repaint the menu, popover, alert timestamps and badge label.
+  @discardableResult
+  func applyLocalization(_ payload: [String: Any]) -> Bool {
+    guard let locale = payload["locale"] as? String,
+          locale == "zh" || locale == "en",
+          let values = payload["strings"] as? [String: Any] else {
+      return false
+    }
+    guard Thread.isMainThread else {
+      DispatchQueue.main.async { [weak self] in
+        self?.applyLocalization(payload)
+      }
+      return true
+    }
+
+    let merged = strings.merging(values)
+    if merged == strings && locale == stringsLocale {
+      return true
+    }
+
+    previousStrings = strings
+    var next = merged
+    next.revision = strings.revision + 1
+    strings = next
+    stringsLocale = locale
+    MenuBarStrings.activate(next)
+    applyStaticTitles()
+    renderedKey = ""
+    render()
+    updatePopoverContext(force: true)
+
+    let localeIdentifier = locale == "zh" ? "zh_CN" : "en_US"
+    Task { @MainActor [weak self] in
+      NotificationServiceAccess.setAlertLocale(localeIdentifier)
+      self?.refreshAlertPresentation()
+    }
+    alertBadge?.setAccessibilityLabel(strings.badgeUnread)
+    return true
+  }
+
   /// Flutter decodes `bool` as a CFBoolean-backed NSNumber. Only that type is
   /// accepted so a numeric field can never flip a boolean by accident.
   private static func boolValue(_ any: Any?) -> Bool? {
@@ -816,7 +927,7 @@ final class MenuBarController: NSObject {
     let recording = storedBool(SnapshotKey.recording) ?? false
     let paused = storedBool(SnapshotKey.paused) ?? false
     let deviceName = storedString(SnapshotKey.deviceName) ?? ""
-    let stateLabel = storedString(SnapshotKey.stateLabel) ?? "未连接"
+    let stateLabel = storedString(SnapshotKey.stateLabel) ?? strings.stateDisconnected
     let statusText = storedString(SnapshotKey.status) ?? ""
     let errorText = storedString(SnapshotKey.error) ?? ""
     let micBattery = storedInt(SnapshotKey.micBattery)
@@ -837,6 +948,7 @@ final class MenuBarController: NSObject {
     let canStopScan = storedBool(SnapshotKey.canStopScan) ?? false
 
     var keyParts: [String] = [
+      "rev\(strings.revision)",
       connected ? "c1" : "c0",
       bound ? "b1" : "b0",
       scanning ? "s1" : "s0",
@@ -877,7 +989,7 @@ final class MenuBarController: NSObject {
     if key == renderedKey { return }
     renderedKey = key
 
-    statusRow?.title = "状态：" + stateLabel
+    statusRow?.title = strings.stateRowPrefix.replacingOccurrences(of: "{value}", with: stateLabel)
 
     if statusText.isEmpty {
       statusDetailRow?.title = ""
@@ -896,23 +1008,23 @@ final class MenuBarController: NSObject {
     }
 
     if deviceName.isEmpty {
-      deviceRow?.title = "设备："
+      deviceRow?.title = strings.deviceRowPrefix.replacingOccurrences(of: "{value}", with: "")
       deviceRow?.isHidden = true
     } else {
-      deviceRow?.title = "设备：" + deviceName
+      deviceRow?.title = strings.deviceRowPrefix.replacingOccurrences(of: "{value}", with: deviceName)
       deviceRow?.isHidden = false
     }
 
     if connected {
       if let mic = micBattery {
-        micBatteryRow?.title = "麦克风电量：\(mic)%" + (micCharging ? "（充电中）" : "")
+        micBatteryRow?.title = strings.micBatteryPrefix.replacingOccurrences(of: "{value}", with: "\(mic)%" + (micCharging ? strings.batteryChargingSuffix : ""))
       } else {
-        micBatteryRow?.title = "麦克风电量：读取中…"
+        micBatteryRow?.title = strings.micBatteryPrefix.replacingOccurrences(of: "{value}", with: strings.batteryReading)
       }
       micBatteryRow?.isHidden = false
 
       if let box = boxBattery {
-        boxBatteryRow?.title = "充电盒电量：\(box)%" + (boxCharging ? "（充电中）" : "")
+        boxBatteryRow?.title = strings.boxBatteryPrefix.replacingOccurrences(of: "{value}", with: "\(box)%" + (boxCharging ? strings.batteryChargingSuffix : ""))
         boxBatteryRow?.isHidden = false
       } else {
         boxBatteryRow?.isHidden = true
@@ -936,7 +1048,7 @@ final class MenuBarController: NSObject {
     let connectAllowed = !busy && !recording
     let offlineName = (bound && !connected && !hasBoundCandidate) ? deviceName : ""
     if offlineName.isEmpty {
-      connectOfflineItem?.title = "连接"
+      connectOfflineItem?.title = strings.connectMenuTitle
       connectOfflineItem?.representedObject = nil
       connectOfflineItem?.isHidden = true
       connectOfflineItem?.isEnabled = false
@@ -945,7 +1057,7 @@ final class MenuBarController: NSObject {
       // device itself. Picking an id from `devices` used to connect whichever
       // bound-advertising device appeared first, and left the item disabled
       // when the real device was not advertising.
-      connectOfflineItem?.title = "连接 " + offlineName
+      connectOfflineItem?.title = strings.connectNamed.replacingOccurrences(of: "{name}", with: offlineName)
       connectOfflineItem?.representedObject = nil
       connectOfflineItem?.isHidden = false
       connectOfflineItem?.isEnabled = connectAllowed
@@ -956,7 +1068,7 @@ final class MenuBarController: NSObject {
         let entry = devices[index]
         let name = entry[SnapshotKey.name] as? String ?? ""
         let isBound = entry[SnapshotKey.boundAdvertised] as? Bool ?? false
-        slot.title = isBound ? name + " 已绑定" : name
+        slot.title = isBound ? strings.boundSuffix.replacingOccurrences(of: "{name}", with: name) : name
         let id = entry[SnapshotKey.id] as? String
         slot.representedObject = id
         slot.isEnabled = id != nil && !busy && !recording && (!paused || isBound)
@@ -1039,10 +1151,10 @@ final class MenuBarController: NSObject {
       if !deviceName.isEmpty { toolTipParts.append(deviceName) }
       if !stateLabel.isEmpty { toolTipParts.append(stateLabel) }
       if connected, let mic = micBattery {
-        toolTipParts.append("麦克风电量 \(mic)%" + (micCharging ? "（充电中）" : ""))
+        toolTipParts.append(strings.micBatteryTooltip.replacingOccurrences(of: "{value}", with: "\(mic)%" + (micCharging ? strings.batteryChargingSuffix : "")))
       }
       if connected, let box = boxBattery {
-        toolTipParts.append("充电盒电量 \(box)%" + (boxCharging ? "（充电中）" : ""))
+        toolTipParts.append(strings.boxBatteryTooltip.replacingOccurrences(of: "{value}", with: "\(box)%" + (boxCharging ? strings.batteryChargingSuffix : "")))
       }
       if !errorText.isEmpty { toolTipParts.append("⚠ " + errorText) }
       let toolTip = toolTipParts.joined(separator: " · ")
@@ -1053,8 +1165,8 @@ final class MenuBarController: NSObject {
           recording: recording,
           paused: paused,
           scanning: scanning,
-          connecting: stateLabel == MenuBarFrozenLabels.connecting,
-          takeStateUnknown: stateLabel == MenuBarFrozenLabels.takeStateUnknown
+          connecting: MenuBarFrozenLabels.isConnecting(stateLabel, current: strings, previous: previousStrings),
+          takeStateUnknown: MenuBarFrozenLabels.isTakeStateUnknown(stateLabel, current: strings, previous: previousStrings)
         )
         if let image = statusSymbolImage(symbolName) {
           button.image = image
@@ -1163,7 +1275,7 @@ final class MenuBarController: NSObject {
   /// `defaultInputState` and `recentAlerts` are native-local: they add no key
   /// to the 25-key payload. While the popover is closed the controller stages
   /// this value and replays it when the panel opens.
-  private func updatePopoverContext() {
+  private func updatePopoverContext(force: Bool = false) {
     let devices = candidateDevices().compactMap { entry -> MenuBarPopoverDevice? in
       guard let id = entry[SnapshotKey.id] as? String else { return nil }
       return MenuBarPopoverDevice(
@@ -1186,7 +1298,7 @@ final class MenuBarController: NSObject {
       micCharging: storedBool(SnapshotKey.micCharging) ?? false,
       boxCharging: storedBool(SnapshotKey.boxCharging) ?? false,
       audioProfile: storedString(SnapshotKey.audioProfile) ?? "",
-      stateLabel: storedString(SnapshotKey.stateLabel) ?? "未连接",
+      stateLabel: storedString(SnapshotKey.stateLabel) ?? strings.stateDisconnected,
       status: storedString(SnapshotKey.status),
       error: storedString(SnapshotKey.error),
       devices: devices,
@@ -1204,7 +1316,11 @@ final class MenuBarController: NSObject {
       ),
       recentAlerts: notificationRecent
     )
-    popoverController?.update(context: context)
+    if force {
+      popoverController?.update(context: context, force: true)
+    } else {
+      popoverController?.update(context: context)
+    }
   }
 
   /// Maps one typed popover command onto the existing menu actions. The
@@ -1510,15 +1626,15 @@ final class MenuBarController: NSObject {
   /// destructive, so Return answers the alert with Cancel.
   private func makeUnbindAlert() -> NSAlert {
     let alert = NSAlert()
-    alert.messageText = "确认解绑？"
-    alert.informativeText = """
-    解绑命令与飞书相同，payload 00。
-    解绑不会清空录音或恢复出厂。
-    成功后会断开连接。
-    解绑只移除本机的绑定记录，设备上的录音仍会保留。
-    """
-    alert.addButton(withTitle: "取消")
-    alert.addButton(withTitle: "解绑")
+    alert.messageText = strings.unbindTitle
+    alert.informativeText = [
+      strings.unbindBody1,
+      strings.unbindBody2,
+      strings.unbindBody3,
+      strings.unbindBody4,
+    ].joined(separator: "\n")
+    alert.addButton(withTitle: strings.cancel)
+    alert.addButton(withTitle: strings.unbind)
     alert.buttons.first?.keyEquivalent = "\u{1b}"
     if #available(macOS 11.0, *), alert.buttons.count > 1 {
       alert.buttons[1].hasDestructiveAction = true
@@ -1562,6 +1678,12 @@ final class MenuBarController: NSObject {
 /// reachable from the same file.
 extension MenuBarController {
   func installForTesting() {
+    // Start every test from the built-in zh table so a pushed language from
+    // a previous test can never leak into the next one.
+    strings = MenuBarStrings.zh
+    previousStrings = MenuBarStrings.zh
+    stringsLocale = "zh"
+    MenuBarStrings.resetForTesting()
     if statusItem == nil {
       setupStatusItem()
     }
@@ -1612,6 +1734,11 @@ extension MenuBarController {
     quitItem = nil
     profileItems = [:]
     currentProfile = "shirt"
+    audioProfileRootItem = nil
+    strings = MenuBarStrings.zh
+    previousStrings = MenuBarStrings.zh
+    stringsLocale = "zh"
+    MenuBarStrings.resetForTesting()
     symbolImages = [:]
     symbolImageBuilds = 0
     alertBadge = nil
@@ -1623,6 +1750,32 @@ extension MenuBarController {
   var statusItemForTesting: NSStatusItem? { statusItem }
   var legacyMenuForTesting: NSMenu? { legacyMenu }
   var popoverControllerForTesting: MenuBarPopoverController? { popoverController }
+  var profileItemsForTesting: [String: NSMenuItem] { profileItems }
+  var audioProfileRootItemForTesting: NSMenuItem? { audioProfileRootItem }
+  var stringsForTesting: MenuBarStrings { strings }
+  var previousStringsForTesting: MenuBarStrings { previousStrings }
+  var stringsLocaleForTesting: String { stringsLocale }
+  var renderedKeyForTesting: String { renderedKey }
+
+  func alertBadgeAccessibilityLabelForTesting() -> String? {
+    alertBadge?.accessibilityLabel()
+  }
+
+  var popoverForceApplyCountForTesting: Int {
+    popoverController?.forceApplyCountForTesting ?? 0
+  }
+  var popoverLayoutMeasureCountForTesting: Int {
+    popoverController?.layoutMeasureCountForTesting ?? 0
+  }
+
+  @MainActor
+  func alertLocaleIdentifierForTesting() -> String {
+    NotificationServiceAccess.alertLocaleIdentifier()
+  }
+
+  func makeUnbindAlertForTesting() -> NSAlert {
+    makeUnbindAlert()
+  }
 
   /// Routes one typed popover command through the production switch. The
   /// channel is nil in tests, so the command only moves local state (for

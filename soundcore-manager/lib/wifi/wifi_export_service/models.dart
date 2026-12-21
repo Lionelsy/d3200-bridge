@@ -31,8 +31,24 @@ enum ExportPhase {
   error,
 }
 
+/// Structured stage of the automatic hotspot join shown during
+/// [ExportPhase.awaitJoin].
+///
+/// Only an automatic join carries a stage; a manual joinable prompt, a
+/// transfer, completion, failure or cancel has a null stage.
+enum WifiAutoJoinStage {
+  /// Waiting for the device SoftAP to come up before the first join attempt.
+  starting,
+
+  /// The app is actively associating with the device hotspot.
+  joining,
+
+  /// The automatic association succeeded.
+  connected,
+}
+
 class ExportProgress {
-  ExportProgress({
+  const ExportProgress({
     this.phase = ExportPhase.idle,
     this.message = '',
     this.ssid,
@@ -45,6 +61,8 @@ class ExportProgress {
     this.bytesExpected = 0,
     this.savedPaths = const [],
     this.error,
+    this.autoJoinStage,
+    this.verifyingIntegrity = false,
   });
 
   final ExportPhase phase;
@@ -59,6 +77,16 @@ class ExportProgress {
   final int bytesExpected;
   final List<String> savedPaths;
   final String? error;
+
+  /// Automatic hotspot-join stage while [phase] is [ExportPhase.awaitJoin].
+  ///
+  /// Null for a manual joinable prompt and for every other phase.
+  final WifiAutoJoinStage? autoJoinStage;
+
+  /// True when [message] is the integrity-verification placeholder rather
+  /// than a separate detail line, so the UI must not repeat it below the
+  /// verification headline.
+  final bool verifyingIntegrity;
 
   double get fileFraction {
     if (bytesExpected <= 0) return 0;
@@ -86,6 +114,9 @@ class ExportProgress {
     List<String>? savedPaths,
     String? error,
     bool clearError = false,
+    WifiAutoJoinStage? autoJoinStage,
+    bool clearAutoJoinStage = false,
+    bool? verifyingIntegrity,
   }) {
     return ExportProgress(
       phase: phase ?? this.phase,
@@ -100,6 +131,10 @@ class ExportProgress {
       bytesExpected: bytesExpected ?? this.bytesExpected,
       savedPaths: savedPaths ?? this.savedPaths,
       error: clearError ? null : (error ?? this.error),
+      autoJoinStage: clearAutoJoinStage
+          ? null
+          : (autoJoinStage ?? this.autoJoinStage),
+      verifyingIntegrity: verifyingIntegrity ?? this.verifyingIntegrity,
     );
   }
 }

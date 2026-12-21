@@ -130,7 +130,9 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     if (_transcriptsLoadFailed) {
       const reason = '转写库读取失败，已停止写盘';
       logAppError(reason, StateError('transcripts.json unreadable'));
-      if (strict) throw StateError(reason);
+      if (strict) {
+        throw StateError(AppL10n.current.localLibraryTranscriptStoreUnreadable);
+      }
       return;
     }
     await TranscriptStore.save(
@@ -985,7 +987,7 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       created.add(candidate.path);
       return candidate;
     }
-    throw StateError('无法创建临时文件');
+    throw StateError(AppL10n.current.localLibraryTempFileCreateFailed);
   }
 
   /// Copies [source] onto the already-reserved [targetPath] through a unique
@@ -1184,18 +1186,19 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     String targetPath, {
     required bool caseOnly,
   }) async {
+    final l = AppL10n.current;
     if (caseOnly) {
       // Re-check the inode and the case-only shape right before the exception;
       // the target may have been replaced since the pre-check.
       if (!await _sameFile(source.path, targetPath) ||
           !_isSameNameIgnoringCase(source.path, targetPath)) {
-        return '同名文件已存在';
+        return l.batchRenameFileExists;
       }
       try {
         await source.rename(targetPath);
         return null;
       } on FileSystemException {
-        return '无法重命名，请稍后重试';
+        return l.batchRenameFailedUnknown;
       }
     }
 
@@ -1206,8 +1209,10 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       // EEXIST (errno 17 on macOS/Linux) is the only code that means the
       // target name is taken. EACCES/EPERM/ENOSPC/ENOTDIR/EISDIR are real
       // filesystem failures and must not be misreported as a name conflict.
-      if (error.osError?.errorCode == RecorderController._eexistErrno) return '同名文件已存在';
-      return '无法重命名，请稍后重试';
+      if (error.osError?.errorCode == RecorderController._eexistErrno) {
+        return l.batchRenameFileExists;
+      }
+      return l.batchRenameFailedUnknown;
     }
     try {
       await source.rename(targetPath);
@@ -1216,7 +1221,7 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       try {
         await target.delete();
       } catch (_) {}
-      return '无法重命名，请稍后重试';
+      return l.batchRenameFailedUnknown;
     }
   }
 
@@ -1420,8 +1425,10 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       }
       if (register) {
         _registerExportedPaths([producedPath]);
-        if (errorMessage == '无法准备播放，录音已保留，请重试') {
-          errorMessage = null;
+        if (_errorSource == M.preparePlaybackFailed ||
+            (_errorSource == null &&
+                errorMessage == '无法准备播放，录音已保留，请重试')) {
+          _setErrorText(null);
         }
         notifyListeners();
       }
@@ -1448,7 +1455,7 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       if (conversionFailures != null) {
         conversionFailures.add(failure);
       } else if (!background) {
-        errorMessage = '无法准备播放，录音已保留，请重试';
+        _setError(M.preparePlaybackFailed);
         notifyListeners();
       }
       return path;

@@ -149,7 +149,10 @@ extension _RealtimeStreamStart on RealtimeBleStream {
           ),
         );
         if (await target.exists()) {
-          throw FileSystemException('隔离目标已存在', target.path);
+          throw FileSystemException(
+            AppL10n.current.realtimeQuarantineTargetExists,
+            target.path,
+          );
         }
         final source = File(entity.path);
         try {

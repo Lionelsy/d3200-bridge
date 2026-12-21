@@ -1,0 +1,4 @@
+"NSBluetoothAlwaysUsageDescription" = "D3200 Bridge 使用蓝牙查找并管理你的 soundcore Work 设备。";
+"NSBluetoothPeripheralUsageDescription" = "D3200 Bridge 使用蓝牙查找并管理你的 soundcore Work 设备。";
+"NSLocalNetworkUsageDescription" = "D3200 Bridge 会直接连接录音豆的 Wi-Fi 热点以导出录音。";
+"NSMicrophoneUsageDescription" = "用于检测虚拟麦克风是否真的在输出声音（readback watchdog）。";

@@ -21,6 +21,27 @@
 
 ## [Unreleased]
 
+### Added
+
+- App 界面新增简体中文与 English 双语，并在 设置 → 语言 提供「跟随系统 / 简体中文 /
+  English」三档选择（`app_settings.json` 的 `appLocale` 键，默认跟随系统，选择后即时切换并
+  持久化）。「跟随系统」按 macOS 首选语言列表顺序解析：简体中文（`zh` 且不是 `Hant`、国家码
+  不是 `TW` / `HK` / `MO`）→ 中文，`en` → English，其它语言或无匹配 → English；繁体中文有意
+  解析为 English（例如 `[fr-FR, zh-CN]` 会继续匹配到 `zh-CN` 并显示中文）。默认「跟随系统」
+  意味着：英文系统、繁体中文系统及其它非简体中文系统升级后，界面会从此前固定的中文显示为
+  English（主菜单与权限说明随系统语言在启动时生效）。如需保持中文，请在 设置 → 语言 →
+  简体中文（Settings → Language → 简体中文）切换。原生菜单栏（状态栏菜单、popover 与解绑弹窗）
+  经 `soundcore/menubar` 的 `updateLocalization` 文案表随应用内语言即时切换，登录项状态文案由
+  Dart 按原生原因码渲染并随语言刷新；主菜单（`MainMenu.xib`）与权限说明
+  （`InfoPlist.strings`）走 macOS 标准资源本地化，随系统语言在启动时生效，不跟随应用内语言
+  设置。
+- 界面与菜单栏文案以 ARB 为唯一可维护来源（`soundcore-manager/lib/l10n/app_zh.arb` /
+  `app_en.arb`，`flutter gen-l10n` 生成的 `lib/l10n/generated/` 入库）；原生菜单栏的 Swift
+  侧另保留一张与中文 ARB 一致的内置 zh 兜底表，供 Dart 首次推送前与原生测试默认使用；widget
+  经 `context.l10n`、非 widget 层经 `AppL10n.current` 取词，非 widget 层按结构化状态投影、
+  控制器可重译消息（`UserMessage` / `StatusKind` / `retranslate()`）与一次性结果三类规则
+  处理。
+
 ### Changed
 
 - BLE 改由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth
@@ -30,6 +51,16 @@
 - 移除 `flutter_blue_plus` 2.3.10 及其连带包（含 `flutter_blue_plus` 自身共 11 个包，
   `pubspec.lock` 由 113 个包减至 102 个；含其传递依赖包与 `bluez`、`dbus`、`xml`、
   `petitparser` 等连带依赖）。
+- 原被当作逻辑令牌的中文状态/错误字符串改为枚举、语义标签或消息键：实时流进度节流改用显式
+  `messageKey`，播放/列表/录音状态判定读 `StatusKind`，批量重命名失败类型、完整性校验提示
+  与错误归一化不再依赖中文子串匹配，英文界面下行为一致。
+- 依赖调整：`flutter_localizations`（Flutter SDK）与 `intl`（0.20.3）从传递依赖提升为直接
+  依赖（[`soundcore-manager/pubspec.yaml`](soundcore-manager/pubspec.yaml)），供
+  `gen-l10n` 生成代码与本地化 delegate 使用；不新增包，二者均为 BSD-3-Clause，当前依赖树
+  仍全部为 OSI 认可的开源许可。
+- 原生 RunnerTests 新增菜单栏本地化与 bundle 本地化资源用例（需要 GUI 会话，不进 CI）；
+  英文布局矩阵、文案长度预算与生成代码检查在离线测试中覆盖。真机界面语言切换、主菜单与
+  权限弹窗语言尚未在真机上验收，不在此标记为已验证。
 
 ### Removed
 

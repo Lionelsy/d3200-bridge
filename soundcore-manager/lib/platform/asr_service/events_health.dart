@@ -19,7 +19,11 @@ extension _AsrServiceEventsHealth on AsrService {
   void _sessionReady(_TakeSession session) {
     if (!_started || _shuttingDown || session.isStopping) return;
     _setHealth(AsrServiceHealth.ready);
-    _setDetail(_withTransportNote('ASR 服务已就绪（${session.transportLabel}）'));
+    _setDetail(
+      _withTransportNote(
+        AppL10n.current.asrHealthReady(session.transportLabel),
+      ),
+    );
     _flushPendingTakes();
   }
 
@@ -60,7 +64,7 @@ extension _AsrServiceEventsHealth on AsrService {
     _log('[ASR] auto: 流式握手失败，本 take 起降级为批量：$reason');
     if (!_started || _shuttingDown) return;
     _setHealth(AsrServiceHealth.ready);
-    _setDetail('流式不可用，已降级为批量模式');
+    _setDetail(AppL10n.current.asrHealthStreamFallbackBatch);
     _flushPendingTakes();
   }
 

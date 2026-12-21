@@ -23,14 +23,18 @@ extension _AsrServiceTransportSession on AsrService {
         return;
       }
       _setHealth(AsrServiceHealth.ready);
-      _setDetail(_withTransportNote('ASR 服务已就绪（${_transportLabel()}）'));
+      _setDetail(
+        _withTransportNote(
+          AppL10n.current.asrHealthReady(_transportLabel()),
+        ),
+      );
       _flushPendingTakes();
     } catch (error) {
       if (!_started || _shuttingDown) return;
       final safe = redactAsrSecretText('$error', secret: _apiKey);
       _log('[ASR] start failed: $safe');
       _setHealth(AsrServiceHealth.failed);
-      _setDetail('ASR 服务连接失败：$safe');
+      _setDetail(AppL10n.current.asrErrorConnectFailed(safe));
       _emitServiceError('start_failed');
     }
   }
@@ -51,15 +55,16 @@ extension _AsrServiceTransportSession on AsrService {
     _transportPrepared = false;
     _transport = _Transport.none;
     if (_endpoint == null) {
+      final l = AppL10n.current;
       _setHealth(AsrServiceHealth.unavailable);
       _setDetail(
         _settings.baseUrl.trim().isEmpty
-            ? '未配置 ASR 服务地址'
-            : 'ASR 服务地址无效（仅支持 http/https/ws/wss）',
+            ? l.asrHealthNotConfigured
+            : l.asrHealthInvalidUrl,
       );
     } else {
       _setHealth(AsrServiceHealth.stopped);
-      _setDetail('在线转写已停止');
+      _setDetail(AppL10n.current.asrHealthStopped);
     }
     _shuttingDown = false;
   }
@@ -82,7 +87,7 @@ extension _AsrServiceTransportSession on AsrService {
     }
     _started = true;
     _setHealth(AsrServiceHealth.starting);
-    _setDetail('配置已更新，正在重新连接 ASR 服务…');
+    _setDetail(AppL10n.current.asrHealthReconnecting);
     unawaited(_startInternal());
   }
 
@@ -133,13 +138,37 @@ extension _AsrServiceTransportSession on AsrService {
   /// Auto mode may fall back to batch on a non-auth WebSocket failure; stream
   /// mode must fail closed. Returns null when the caller should switch to
   /// batch.
-  _Preparation? _streamProbeFallback(String message) {
+  _Preparation? _streamProbeFallback(
+    AsrTransportException? error,
+    String message,
+  ) {
     if (_settings.mode == AsrMode.auto) {
       _autoDowngradeToBatch = true;
-      _transportNote = '流式不可用（$message），已降级为批量；批量上传转写尚未验证';
+      final wsKind = error?.wsFailureKind;
+      final kind = switch (wsKind) {
+        AsrWebSocketFailureKind.httpStatus
+            when error?.statusCode != null =>
+          _TransportNoteKind.streamDowngradedHttp,
+        AsrWebSocketFailureKind.timeout =>
+          _TransportNoteKind.streamDowngradedTimeout,
+        AsrWebSocketFailureKind.cannotConnect =>
+          _TransportNoteKind.streamDowngradedCannotConnect,
+        AsrWebSocketFailureKind.handshakeFailed =>
+          _TransportNoteKind.streamDowngradedHandshakeFailed,
+        AsrWebSocketFailureKind.invalidKeyFormat =>
+          _TransportNoteKind.streamDowngradedInvalidKey,
+        _ => _TransportNoteKind.streamDowngradedRaw,
+      };
+      _transportNote = (
+        kind: kind,
+        statusCode: error?.statusCode ?? 0,
+        detail: error?.wsFailureDetail ?? message,
+      );
       return null;
     }
-    return _Preparation.fail('ASR WebSocket 握手失败：$message；服务可能只提供批量接口，请改用批量模式');
+    return _Preparation.fail(
+      AppL10n.current.asrHealthWsHandshakeFallback(message),
+    );
   }
 
   _Transport _selectTransport({required bool healthy}) {
@@ -155,23 +184,25 @@ extension _AsrServiceTransportSession on AsrService {
   void _applyConfiguredHealth() {
     if (_started) return;
     if (_endpoint == null) {
+      final l = AppL10n.current;
       _setHealth(AsrServiceHealth.unavailable);
       _setDetail(
         _settings.baseUrl.trim().isEmpty
-            ? '未配置 ASR 服务地址'
-            : 'ASR 服务地址无效（仅支持 http/https/ws/wss）',
+            ? l.asrHealthNotConfigured
+            : l.asrHealthInvalidUrl,
       );
     } else {
       _setHealth(AsrServiceHealth.stopped);
-      _setDetail('未启用在线转写');
+      _setDetail(AppL10n.current.asrHealthNotEnabled);
     }
   }
 
   String _transportLabel() {
+    final l = AppL10n.current;
     return switch (_transport) {
-      _Transport.stream => '流式',
-      _Transport.batch => '批量',
-      _Transport.none => '未连接',
+      _Transport.stream => l.asrConfigModeStream,
+      _Transport.batch => l.asrConfigModeBatch,
+      _Transport.none => l.menuStateDisconnected,
     };
   }
 
@@ -179,7 +210,33 @@ extension _AsrServiceTransportSession on AsrService {
   /// verified) so the settings page never overstates what was checked.
   String _withTransportNote(String base) {
     final note = _transportNote;
-    return note == null || note.isEmpty ? base : '$base；$note';
+    if (note == null) return base;
+    final l = AppL10n.current;
+    final text = switch (note.kind) {
+      _TransportNoteKind.batch => l.asrHealthBatchNote,
+      _TransportNoteKind.streamProbeSkipped => l.asrHealthStreamProbeSkipped,
+      _TransportNoteKind.streamDowngradedHttp => l.asrHealthStreamDowngraded(
+        l.asrErrorWsHandshakeHttp(note.statusCode),
+      ),
+      _TransportNoteKind.streamDowngradedTimeout => l.asrHealthStreamDowngraded(
+        l.asrErrorWsHandshakeTimeout,
+      ),
+      _TransportNoteKind.streamDowngradedCannotConnect =>
+        l.asrHealthStreamDowngraded(
+          l.asrErrorWsCannotConnect(note.detail),
+        ),
+      _TransportNoteKind.streamDowngradedHandshakeFailed =>
+        l.asrHealthStreamDowngraded(
+          l.asrErrorWsHandshakeFailed(note.detail),
+        ),
+      _TransportNoteKind.streamDowngradedInvalidKey =>
+        l.asrHealthStreamDowngraded(l.asrSecretInvalidKeyFormat),
+      _TransportNoteKind.streamDowngradedRaw => l.asrHealthStreamDowngraded(
+        note.detail,
+      ),
+    };
+    if (text.isEmpty) return base;
+    return l.asrHealthReasonsJoin(base, text);
   }
 
   /// The first successful batch upload proves the POST leg; drop the

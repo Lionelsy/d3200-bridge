@@ -18,6 +18,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:anker_recorder/audio/audio_profile.dart';
+import 'package:anker_recorder/l10n/app_l10n.dart';
+import 'package:anker_recorder/l10n/menu_bar_localization.dart';
 import 'package:anker_recorder/main.dart';
 import 'package:anker_recorder/platform/bridge_service.dart';
 import 'package:anker_recorder/platform/menu_bar_presenter.dart';
@@ -273,6 +275,133 @@ void main() {
           isNot(contains("import '../state/")),
           reason: 'the timeline must not depend on controller state',
         );
+      },
+    );
+
+    test('the initial localization push precedes the presenter on macOS', () {
+      final main = _source('lib/main.dart');
+      final macos = main.indexOf(
+        'if (defaultTargetPlatform == TargetPlatform.macOS) {',
+      );
+      final push = main.indexOf('await pushMenuBarLocalization();', macos);
+      final presenter = main.indexOf(
+        '_menuBarPresenter = MenuBarPresenter(',
+        macos,
+      );
+      expect(macos, greaterThanOrEqualTo(0));
+      expect(push, greaterThan(macos));
+      expect(
+        presenter,
+        greaterThan(push),
+        reason: 'the native table must be ready before the first snapshot',
+      );
+      expect(
+        main.contains(
+          RegExp(
+            r'await pushMenuBarLocalization\(\);\s*'
+            r'_menuBarPresenter = MenuBarPresenter\(',
+          ),
+        ),
+        isTrue,
+      );
+      // The push takes no StartupTimeline argument and adds no mark/segment.
+      expect(main, isNot(contains('pushMenuBarLocalization(startup')));
+      final localization = _source('lib/l10n/menu_bar_localization.dart');
+      expect(localization, isNot(contains('StartupTimeline')));
+      expect(localization, isNot(contains('startup_timeline')));
+      expect(
+        _source('lib/platform/startup_timeline.dart'),
+        isNot(contains('menuBarLocalization')),
+        reason: 'the menu-bar table push is not a cold-start segment',
+      );
+    });
+
+    test('the initial localization push waits for bootstrapAppL10n', () {
+      final main = _source('lib/main.dart');
+      final declaration = RegExp(r'final (\w+) = bootstrapAppL10n\(')
+          .firstMatch(main);
+      expect(
+        declaration,
+        isNotNull,
+        reason: 'startup must keep the bootstrap future so macOS can await it',
+      );
+      final future = declaration!.group(1)!;
+      expect(
+        main,
+        isNot(contains('unawaited(bootstrapAppL10n(')),
+        reason: 'the bootstrap must be awaited before the first table push',
+      );
+      expect(
+        main.indexOf('final controller = RecorderController();'),
+        greaterThan(declaration.start),
+      );
+      final macos = main.indexOf(
+        'if (defaultTargetPlatform == TargetPlatform.macOS) {',
+      );
+      final awaitBootstrap = main.indexOf('await $future;', macos);
+      final push = main.indexOf('await pushMenuBarLocalization();', macos);
+      expect(macos, greaterThanOrEqualTo(0));
+      expect(awaitBootstrap, greaterThan(macos));
+      expect(
+        push,
+        greaterThan(awaitBootstrap),
+        reason:
+            'the first menu-bar table must carry the locale the bootstrap '
+            'resolved',
+      );
+    });
+
+    test(
+      'locale switches re-push localization from the macOS binding callback',
+      () {
+        final main = _source('lib/main.dart');
+        final binding = main.indexOf('AppLocaleBinding(');
+        expect(binding, greaterThanOrEqualTo(0));
+        final callback = main.indexOf('onLocaleApplied: (_) {', binding);
+        expect(callback, greaterThan(binding));
+        final blockStart = main.indexOf('{', callback);
+        final blockEnd = main.indexOf('\n      },', blockStart);
+        expect(blockEnd, greaterThan(blockStart));
+        final block = main.substring(blockStart, blockEnd);
+        expect(
+          block,
+          contains('if (defaultTargetPlatform == TargetPlatform.macOS) {'),
+        );
+        expect(block, contains('unawaited(pushMenuBarLocalization());'));
+      },
+    );
+
+    test(
+      'the initial push sends updateLocalization with the active locale',
+      () async {
+        const channel = MethodChannel('soundcore/menubar');
+        final calls = <MethodCall>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (call) async {
+              calls.add(call);
+              return null;
+            });
+        addTearDown(
+          () => TestDefaultBinaryMessengerBinding
+              .instance
+              .defaultBinaryMessenger
+              .setMockMethodCallHandler(channel, null),
+        );
+        resetMenuBarLocalizationPushState();
+        addTearDown(resetMenuBarLocalizationPushState);
+        AppL10n.apply(const Locale('zh'));
+        addTearDown(() => AppL10n.apply(const Locale('zh')));
+
+        await pushMenuBarLocalization();
+
+        expect(calls, hasLength(1));
+        expect(calls.single.method, 'updateLocalization');
+        final payload = calls.single.arguments as Map<Object?, Object?>;
+        expect(payload['locale'], 'zh');
+        final strings = payload['strings'] as Map<Object?, Object?>;
+        expect(strings, hasLength(58));
+        expect(strings.containsKey('locale'), isFalse);
+        expect(strings['stateConnecting'], '正在连接…');
       },
     );
 

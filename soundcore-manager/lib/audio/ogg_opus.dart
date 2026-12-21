@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show compute;
 
+import '../l10n/app_l10n.dart';
+
 /// Wrap D3200 raw AES-decrypted Opus frames (fixed 160-byte slices) into an
 /// Ogg Opus file playable by AVFoundation / just_audio.
 ///
@@ -48,7 +50,7 @@ class OggOpus {
         rethrow;
       }
     }
-    throw StateError('无法创建临时文件');
+    throw StateError(AppL10n.current.localLibraryTempFileCreateFailed);
   }
 
   static Future<void> _deleteQuietly(File file) async {
@@ -257,15 +259,15 @@ class OggOpus {
     // PathNotFoundException from open() and a directory as FileSystemException,
     // instead of the StateError below.
     if (!await file.exists()) {
-      throw StateError('文件不存在：$path');
+      throw StateError(AppL10n.current.audioErrorFileMissing(path));
     }
     final name = path.split('/').last;
     if (name.endsWith('.opus.bin')) {
-      throw StateError('加密未解密，不可播放');
+      throw StateError(AppL10n.current.recordingRowNotDecrypted);
     }
     final head = await _readHead(file);
     if (head.isEmpty) {
-      throw StateError('文件为空');
+      throw StateError(AppL10n.current.audioErrorEmptyFile);
     }
     // WAV/Ogg are already playable; only the header prefix is needed.
     if (isOgg(head) || isWav(head)) return path;
@@ -276,7 +278,7 @@ class OggOpus {
     final oggFile = File(oggPath);
     final rawStat = await file.stat();
     if (rawStat.size <= 0 && rawStat.type == FileSystemEntityType.file) {
-      throw StateError('文件为空');
+      throw StateError(AppL10n.current.audioErrorEmptyFile);
     }
     if (await oggFile.exists()) {
       final oggStat = await oggFile.stat();
@@ -322,7 +324,11 @@ class OggOpus {
   }) async {
     final temp = await _reserveTemp(target);
     try {
-      await compute(_muxRawOpusToTemp, (source: sourcePath, temp: temp.path));
+      await compute(_muxRawOpusToTemp, (
+        source: sourcePath,
+        temp: temp.path,
+        emptyMessage: AppL10n.current.audioErrorEmptyFile,
+      ));
       final writtenLength = await temp.length();
       final head = await _readPrefix(temp, _oggHeadProbeBytes);
       final tailLength = math.min(writtenLength, _oggTailProbeBytes);
@@ -335,14 +341,14 @@ class OggOpus {
       if (granule == null ||
           (expectedSourceSize != null &&
               !_granuleMatchesRawLength(granule, expectedSourceSize))) {
-        throw StateError('生成的可播放文件无效');
+        throw StateError(AppL10n.current.audioErrorPlayableInvalid);
       }
       if (expectedSourceSize != null && expectedSourceModified != null) {
         final current = await File(sourcePath).stat();
         if (current.type != FileSystemEntityType.file ||
             current.size != expectedSourceSize ||
             current.modified != expectedSourceModified) {
-          throw StateError('源文件已改变，请重试');
+          throw StateError(AppL10n.current.audioErrorSourceChanged);
         }
       }
       await temp.rename(target.path);
@@ -373,15 +379,15 @@ class OggOpus {
   ) async {
     final sourceName = sourcePath.split('/').last;
     if (sourceName.endsWith('.opus.bin')) {
-      throw StateError('加密文件无法导出');
+      throw StateError(AppL10n.current.errorEncryptedFileCannotExport);
     }
     final source = File(sourcePath);
     if (!await source.exists()) {
-      throw StateError('文件不存在：$sourcePath');
+      throw StateError(AppL10n.current.audioErrorFileMissing(sourcePath));
     }
     final head = await _readHead(source);
     if (head.isEmpty) {
-      throw StateError('文件为空');
+      throw StateError(AppL10n.current.audioErrorEmptyFile);
     }
     final target = File(targetPath);
     if (isOgg(head) || isWav(head)) {
@@ -398,7 +404,7 @@ class OggOpus {
       return;
     }
     if (!sourceName.endsWith('.opus')) {
-      throw StateError('不支持的文件格式');
+      throw StateError(AppL10n.current.asrLocalUnsupportedFormat);
     }
 
     final sourceStat = await source.stat();
@@ -420,14 +426,14 @@ class OggOpus {
   /// a time to [job.temp], so peak memory stays proportional to a page instead
   /// of the whole recording.
   static Future<void> _muxRawOpusToTemp(
-    ({String source, String temp}) job,
+    ({String source, String temp, String emptyMessage}) job,
   ) async {
     final input = await File(job.source).open();
     RandomAccessFile? output;
     try {
       final first = input.readSync(_readChunkBytes);
       if (first.isEmpty) {
-        throw StateError('文件为空');
+        throw StateError(job.emptyMessage);
       }
       output = await File(job.temp).open(mode: FileMode.write);
       final out = output;
@@ -559,7 +565,7 @@ class OggOpus {
   /// Mux fixed-size (or trailing partial) frames into Ogg Opus bytes.
   static Uint8List muxRawFrames(Uint8List raw) {
     if (raw.isEmpty) {
-      throw StateError('无音频数据');
+      throw StateError(AppL10n.current.audioErrorNoAudioData);
     }
     final out = BytesBuilder(copy: false);
     _muxPackets(_packetsFromBytes(raw), out.add);

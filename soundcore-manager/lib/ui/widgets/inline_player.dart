@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
@@ -49,6 +50,7 @@ class InlinePlayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = context.l10n;
     final c = context.watch<RecorderController>();
     final loaded = c.playingPath == path;
     final playing = loaded && c.isPlaying;
@@ -105,7 +107,7 @@ class InlinePlayer extends StatelessWidget {
                           horizontal: AppSpacing.md,
                           vertical: AppSpacing.xs,
                         ),
-                        label: '播放进度',
+                        label: l.playerProgressLabel,
                         showValueIndicator: ShowValueIndicator.never,
                         semanticFormatterCallback: (value) {
                           final totalMs = c.duration.inMilliseconds > 0
@@ -166,7 +168,9 @@ class InlinePlayer extends StatelessWidget {
                           width: 40,
                           height: 40,
                           child: Tooltip(
-                            message: playing ? '暂停播放（空格）' : '播放录音（空格）',
+                            message: playing
+                                ? l.playerPauseTooltip
+                                : l.playerPlayTooltip,
                             child: Icon(
                               playing
                                   ? Icons.pause_rounded
@@ -181,7 +185,7 @@ class InlinePlayer extends StatelessWidget {
                     const SizedBox(width: AppSpacing.sm),
                     _IconBtn(
                       icon: Icons.replay_5_rounded,
-                      tooltip: '后退 5 秒（←）',
+                      tooltip: l.playerBack5Tooltip,
                       onPressed: canSeek
                           ? () => c.seekBy(const Duration(seconds: -5))
                           : null,
@@ -189,7 +193,7 @@ class InlinePlayer extends StatelessWidget {
                     const SizedBox(width: AppSpacing.xs),
                     _IconBtn(
                       icon: Icons.forward_5_rounded,
-                      tooltip: '前进 5 秒（→）',
+                      tooltip: l.playerForward5Tooltip,
                       onPressed: canSeek
                           ? () => c.seekBy(const Duration(seconds: 5))
                           : null,
@@ -197,7 +201,7 @@ class InlinePlayer extends StatelessWidget {
                   ],
                 ),
                 PopupMenuButton<double>(
-                  tooltip: '播放速度',
+                  tooltip: l.playerSpeedTooltip,
                   initialValue: c.playbackSpeed,
                   onSelected: c.setPlaybackSpeed,
                   itemBuilder: (_) => [

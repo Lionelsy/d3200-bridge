@@ -46,12 +46,12 @@ extension _RecorderControllerRecordingTake on RecorderController {
       if (abandoned != null && !_disposed) {
         _selfTest.onAttemptAbandoned(abandoned);
       }
-      statusMessage = '自动开始已取消';
-      errorMessage = '上一段录音保存超时，请稍后再开始';
+      _setStatus(M.autoStartTimedOut);
+      _setError(M.previousSaveTimeout);
       notifyListeners();
     });
-    statusMessage = '正在保存上一段，将自动开始…';
-    errorMessage = null;
+    _setStatus(M.savingPreviousTake);
+    _setError(null);
     notifyListeners();
     return true;
   }
@@ -106,7 +106,7 @@ extension _RecorderControllerRecordingTake on RecorderController {
       final attempt = _startQueuedAttemptId;
       _startQueuedAttemptId = null;
       _clearQueuedStart();
-      statusMessage = '正在开始录音…';
+      _setStatus(M.startingRecording);
       notifyListeners();
       unawaited(
         _startRecordChecked(attempt).then((ok) {
@@ -148,15 +148,15 @@ extension _RecorderControllerRecordingTake on RecorderController {
     if (_disposed || _explicitDisconnect) return false;
     if (selfTestCancelled()) return false;
     if (_wifiExportBlocksRecording) {
-      statusMessage = '正在导出录音';
-      errorMessage = '正在导出录音，暂时无法开始新的录音';
+      _setStatus(M.exportingRecording);
+      _setError(M.exportingCannotStart);
       notifyListeners();
       return false;
     }
     // Never start a second take on top of a running/paused one.
     if (recording || recordingPaused) {
-      statusMessage = '设备已在录音';
-      errorMessage = '设备已在录音，请先在设备上结束当前录音';
+      _setStatus(M.deviceAlreadyRecording);
+      _setError(M.deviceAlreadyRecordingError);
       notifyListeners();
       return false;
     }
@@ -169,8 +169,8 @@ extension _RecorderControllerRecordingTake on RecorderController {
       if (_canQueueStart) {
         return _queueStartAfterPreviousTake(selfTestAttemptId);
       }
-      statusMessage = '录音正在保存';
-      errorMessage = '上一段录音正在保存，请稍后再开始';
+      _setStatus(M.recordingSaving);
+      _setError(M.previousRecordingSaving);
       notifyListeners();
       return false;
     }
@@ -195,8 +195,8 @@ extension _RecorderControllerRecordingTake on RecorderController {
         return false;
       }
       if (deviceRecording == true) {
-        statusMessage = '设备已在录音';
-        errorMessage = '设备已在录音，请先在设备上结束当前录音';
+        _setStatus(M.deviceAlreadyRecording);
+        _setError(M.deviceAlreadyRecordingError);
         notifyListeners();
         _resumeAutoDeletesAfterStartAbort();
         return false;
@@ -204,8 +204,8 @@ extension _RecorderControllerRecordingTake on RecorderController {
       // Fail closed only when an earlier App take may still be open on this
       // device: an unanswered probe is not proof that a second take is safe.
       if (deviceRecording == null && deviceTakeMayBeOpen) {
-        statusMessage = '无法确认设备录音状态';
-        errorMessage = '设备可能仍在录音，请重新连接或先在设备上结束录音';
+        _setStatus(M.deviceRecordingUnknown);
+        _setError(M.deviceMayStillRecord);
         notifyListeners();
         _resumeAutoDeletesAfterStartAbort();
         return false;
@@ -303,7 +303,7 @@ extension _RecorderControllerRecordingTake on RecorderController {
       final gate = _openStartAckGate(isResume: false);
       final sent = await _sendChecked(
         DeviceCommands.startRecord(),
-        label: '正在开始录音…',
+        label: M.startingRecording,
         onWireStarted: () => gate.wireStarted = true,
       );
       if (!sent) {
@@ -471,14 +471,14 @@ extension _RecorderControllerRecordingTake on RecorderController {
     if (_pendingDeviceDeletes.isNotEmpty) _scheduleDeviceDeleteFlush();
     if (!_disposed) {
       if (deviceBusy) {
-        statusMessage = '设备已在录音';
-        errorMessage = '设备已在录音，请先在设备上结束当前录音';
+        _setStatus(M.deviceAlreadyRecording);
+        _setError(M.deviceAlreadyRecordingError);
       } else if (wifiExportBlocked) {
-        statusMessage = '正在导出录音';
-        errorMessage = '正在导出录音，暂时无法开始新的录音';
+        _setStatus(M.exportingRecording);
+        _setError(M.exportingCannotStart);
       } else {
-        statusMessage = '无法确认设备空闲，请重试';
-        errorMessage = '设备可能已在录音，请稍后重试';
+        _setStatus(M.deviceIdleUnconfirmed);
+        _setError(M.deviceMayBeRecording);
       }
       notifyListeners();
     }
@@ -811,7 +811,7 @@ extension _RecorderControllerRecordingTake on RecorderController {
       // A candidate held by `currentlyRecording` is now unblocked; the device
       // never sends another trigger for it.
       _reschedulePendingDeviceDeletes();
-      statusMessage = '已停止录音（${durationSec}s）';
+      _setStatus(M.recordingStoppedWithDuration(durationSec));
       notifyListeners();
       return;
     }
@@ -1175,7 +1175,11 @@ extension _RecorderControllerRecordingTake on RecorderController {
       }
       _bindCurrentRecording(fileId: fileId);
       _currentRecording?.paused = false;
-      statusMessage = fileId != null && fileId > 0 ? '录音中 · 文件 $fileId' : '录音中';
+      _setStatus(
+        fileId != null && fileId > 0
+            ? M.recordingFile(fileId)
+            : M.recording,
+      );
       // The current recording always streams live over BLE — the PCM tap and
       // the device-delete guard need it. `autoRealtime` ("自动传输") only gates
       // catching up on already-finished, un-exported recordings (see
@@ -1194,11 +1198,14 @@ extension _RecorderControllerRecordingTake on RecorderController {
     } else {
       _currentRecording?.paused = status == 2;
       _currentRecording?.finalizing = status == 0 && realtimeState.active;
-      final label = status == 2 ? '已暂停' : '已停止录音';
       if (durationSec != null && durationSec > 0) {
-        statusMessage = '$label（${durationSec}s）';
+        _setStatus(
+          status == 2
+              ? M.pausedWithDuration(durationSec)
+              : M.recordingStoppedWithDuration(durationSec),
+        );
       } else {
-        statusMessage = label;
+        _setStatus(status == 2 ? M.paused : M.recordingStopped);
       }
       // Deliberately no delete enqueue here: auto-delete only trusts the realtime
       // `done` final. Status 0 alone (key stop, lost 1A0A, pause) never

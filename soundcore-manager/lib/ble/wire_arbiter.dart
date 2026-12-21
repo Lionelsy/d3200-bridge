@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:collection';
 
+import '../l10n/app_l10n.dart';
+
 /// Priority/lifetime class of one BLE write.
 ///
 /// The class selects the deadline only. It never changes queue order: the
@@ -129,7 +131,9 @@ class WireArbiter {
     void Function()? onWireCompleted,
   }) {
     if (_disposed) {
-      return Future<void>.error(StateError('写入通道已关闭'));
+      return Future<void>.error(
+        StateError(AppL10n.current.bleErrorChannelClosed),
+      );
     }
     final job = _WireJob(
       frame,
@@ -183,7 +187,7 @@ class WireArbiter {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    _failAllJobs(StateError('写入通道已关闭'));
+    _failAllJobs(StateError(AppL10n.current.bleErrorChannelClosed));
   }
 
   void _enqueue(_WireJob job) {

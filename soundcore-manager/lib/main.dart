@@ -8,12 +8,16 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import 'audio/audio_profile.dart';
+import 'l10n/app_l10n.dart';
+import 'l10n/app_locale_binding.dart';
+import 'l10n/menu_bar_localization.dart';
 import 'platform/app_shutdown.dart';
 import 'platform/asr_service.dart';
 import 'platform/bridge_health_wiring.dart';
 import 'platform/bridge_service.dart';
 import 'platform/menu_bar_presenter.dart';
 import 'platform/startup_timeline.dart';
+import 'state/app_settings_store.dart';
 import 'state/menu_bar_snapshot.dart';
 import 'state/recorder_controller.dart';
 import 'state/transcript_store.dart';
@@ -54,6 +58,9 @@ Future<void> main() async {
   // Measure the unawaited transcript load without making it a startup
   // dependency: the sink only records a timeline mark in memory.
   TranscriptStore.loadTimingSink = startup.markTranscripts;
+  final l10nBootstrap = bootstrapAppL10n(
+    loadPreference: () async => (await AppSettingsStore.load()).appLocale,
+  );
   final controller = RecorderController();
   final bridgeHealthRelease = BridgeHealthRelease();
   final shutdown = AppShutdownCoordinator(
@@ -83,6 +90,11 @@ Future<void> main() async {
   );
   _registerMenuBarChannel(controller, shutdown);
   if (defaultTargetPlatform == TargetPlatform.macOS) {
+    // The first native menu-bar table must carry the resolved locale (not the
+    // default zh table), so wait for the bootstrap started above before the
+    // presenter can emit its first snapshot.
+    await l10nBootstrap;
+    await pushMenuBarLocalization();
     _menuBarPresenter = MenuBarPresenter(
       source: controller,
       snapshot: () => MenuBarSnapshot.fromController(controller),
@@ -272,11 +284,21 @@ class _SoundcoreManagerAppState extends State<SoundcoreManagerApp> {
 
   @override
   Widget build(BuildContext context) {
-    final app = MaterialApp(
-      title: 'D3200 Bridge',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.light,
-      home: const AppShell(),
+    final app = AppLocaleBinding(
+      onLocaleApplied: (_) {
+        if (defaultTargetPlatform == TargetPlatform.macOS) {
+          unawaited(pushMenuBarLocalization());
+        }
+      },
+      builder: (context, locale) => MaterialApp(
+        title: 'D3200 Bridge',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light,
+        locale: locale,
+        supportedLocales: AppL10n.supportedLocales,
+        localizationsDelegates: AppL10n.delegates,
+        home: const AppShell(),
+      ),
     );
     final controller = widget.controller;
     if (controller != null) {

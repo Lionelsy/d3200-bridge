@@ -20,14 +20,16 @@ const String _retryingClause = '，正在重试';
 
 /// Stable, non-empty dedupe key for one unhealthy bridge state.
 ///
-/// The key combines the state, the concrete failure kind and the user-facing
-/// reason so unrelated causes never collide; the retry wording is stripped so
-/// the same failure repeated by the retry ladder stays one cause.
+/// The key combines the state enums with the locale-independent copy identity
+/// of the health, so unrelated causes never collide and the same failure keeps
+/// one cause across retries and language switches. Legacy retry wording in
+/// explicit copy is stripped so the old fixtures stay equivalent.
 String bridgeUnhealthyCause(BridgeHealth health) {
-  final reasonText = (health.reason ?? health.detail ?? '')
+  final reasonText = health.causeIdentity
       .replaceAll(_retryingSuffix, '')
       .replaceAll(_retryingClause, '');
-  return '${health.state.name}|${health.failureKind.name}|$reasonText';
+  return '${health.state.name}|${health.failureKind.name}|'
+      '${health.readbackCause.name}|$reasonText';
 }
 
 /// Turns observed bridge health into in-app unhealthy alerts.

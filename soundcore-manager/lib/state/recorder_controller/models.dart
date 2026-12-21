@@ -32,6 +32,12 @@ class DeviceDeleteRecheckResult {
 /// does). The interruptible background auto transfer yields `null`.
 enum BusyKind { connecting, exporting, downloading, deleting, syncing, saving }
 
+/// Why a local batch rename item failed, independent of localized copy.
+///
+/// Callers that need to branch on the cause must read this kind instead of
+/// comparing the human-readable [BatchRenameFailure.reason] text.
+enum BatchRenameFailureKind { other, recordingInUse }
+
 /// One failed item in a local batch rename. [reason] is user-readable and
 /// specific (`同名文件已存在`, `文件名不合法`, ...), never a generic fallback.
 class BatchRenameFailure {
@@ -39,12 +45,16 @@ class BatchRenameFailure {
     required this.path,
     required this.label,
     required this.reason,
+    this.kind = BatchRenameFailureKind.other,
   });
 
   /// The original path; failed items are never moved.
   final String path;
   final String label;
   final String reason;
+
+  /// Structured failure category; defaults to [BatchRenameFailureKind.other].
+  final BatchRenameFailureKind? kind;
 }
 
 /// Raised by [RecorderController.prepareLocalSharePaths] when a selected

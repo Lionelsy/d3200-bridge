@@ -195,7 +195,7 @@ bash packaging/ci/run-bench.sh               # 离线性能基准（Dart 热路�
 
 ## 5. 不要做的事（安全与契约边界）
 
-以下 14 条是项目的硬性约定；改动前先读对应源码与 `docs/contributing/verification.md`。
+以下 15 条是项目的硬性约定；改动前先读对应源码与 `docs/contributing/verification.md`。
 
 1. 音频链路固定 **48 kHz / PCM16 / 单声道**（设备实时流 160 B / 20 ms）；解码器、PcmTap
    与桥接输入格式都必须是 48 kHz。
@@ -248,6 +248,16 @@ bash packaging/ci/run-bench.sh               # 离线性能基准（Dart 热路�
     中保留的上游文档与素材不在该句范围内。新增依赖必须通过
     `packaging/ci/check-deps-license.sh` 的许可族白名单，并在 `THIRD-PARTY.md`
     §5.1/§5.2 与 `LICENSES/pub-dependencies.tsv` 登记；详细条款见 §9。
+15. 用户可见界面文案只进 ARB 单一来源：`soundcore-manager/lib/l10n/app_zh.arb`（模板）与
+    `app_en.arb`，经 `flutter gen-l10n` 生成的 `soundcore-manager/lib/l10n/generated/`
+    必须入库并随 ARB 同步更新，生成文件不得手改；widget 用 `context.l10n`、非 widget 层用
+    `AppL10n.current` 取词，原生菜单栏经 `soundcore/menubar` 的 `updateLocalization`
+    旁路表下发，不要新增 Swift 硬编码文案。产品与设备身份、第三方名称、技术单位与缩写、
+    文件名与路径、端口与地址、配置键、线协议值、helper stderr 标记与 `ValueKey` 一律禁译
+    （清单见 `docs/architecture.md` 的界面本地化一节）。`lib/l10n/` 之外不得新增中文字符串
+    字面量，源码卫生门禁只白名单既有固定项；英文 ARB 值不得含 CJK（仅语言名白名单
+    `settingsLanguageTitle`、`settingsLanguageZh`）、直引号 `'`、全角标点或禁用 token，
+    且必须保留中文值中的禁译标识符。
 
 ## 6. 提交内容规范
 

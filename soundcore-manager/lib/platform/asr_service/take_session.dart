@@ -93,7 +93,12 @@ class _TakeSession {
 
   bool get isStopping => _stopping || _finished || _aborted;
 
-  String get transportLabel => mode == _Transport.stream ? '流式' : '批量';
+  String get transportLabel {
+    final l = AppL10n.current;
+    return mode == _Transport.stream
+        ? l.asrConfigModeStream
+        : l.asrConfigModeBatch;
+  }
 
   Future<void> start() async {
     unawaited(_connectAudio());
@@ -322,7 +327,10 @@ class _TakeSession {
     if (code == 'auth_failed' ||
         code == 'unauthorized' ||
         code == 'forbidden') {
-      service._sessionAuthFailed(this, 'ASR 鉴权失败（$code）');
+      service._sessionAuthFailed(
+        this,
+        AppL10n.current.asrHealthAuthFailedCode(code),
+      );
       unawaited(_finishWithoutFinal());
       return;
     }
@@ -352,13 +360,19 @@ class _TakeSession {
     if (_stopping || _finished) return;
     _reconnectAttempts++;
     if (_reconnectAttempts > _maxReconnectAttempts) {
-      service._sessionLost(this, 'ASR 连接中断，重连 $_maxReconnectAttempts 次失败');
+      service._sessionLost(
+        this,
+        AppL10n.current.asrHealthReconnectExhausted(_maxReconnectAttempts),
+      );
       unawaited(_finishWithoutFinal());
       return;
     }
     service._sessionRecovering(
       this,
-      'ASR 连接中断，正在重连（$_reconnectAttempts/$_maxReconnectAttempts）…',
+      AppL10n.current.asrHealthReconnectingAttempt(
+        _reconnectAttempts,
+        _maxReconnectAttempts,
+      ),
     );
     final delay = Duration(milliseconds: 250 * (1 << (_reconnectAttempts - 1)));
     log('[ASR] 连接中断（$reason），${delay.inMilliseconds}ms 后重连');
