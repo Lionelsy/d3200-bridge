@@ -2442,14 +2442,25 @@ void main() {
       expect(getBody, contains('for legacyService in Self.legacyServices'));
       expect(
         getBody,
-        contains('let legacy = Self.readSecret(service: legacyService)'),
+        matches(
+          RegExp(
+            r'let legacy = Self\.readSecret\(\s*service: legacyService,',
+          ),
+        ),
       );
-      expect(getBody, contains('var migrated = Self.query(service: Self.service)'));
-      expect(getBody, contains('migrated[kSecValueData as String] = data'));
-      expect(getBody, contains('SecItemAdd(migrated as CFDictionary, nil)'));
       expect(
         getBody,
-        contains('Self.reply(result, String(data: data, encoding: .utf8))'),
+        matches(
+          RegExp(
+            r'var migrated = Self\.query\(\s*service: Self\.service,',
+          ),
+        ),
+      );
+      expect(getBody, contains('migrated[kSecValueData as String] = data'));
+      expect(getBody, contains('_ = operations.add(migrated)'));
+      expect(
+        getBody,
+        contains('self.reply(result, String(data: data, encoding: .utf8))'),
       );
       final deleteBody = slice(windowSource, 'case "delete":', 'default:');
       expect(deleteBody, contains('for legacyService in Self.legacyServices'));

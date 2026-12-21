@@ -40,11 +40,26 @@ class AsrProfileStore {
   static Future<File> _defaultLegacyFile() =>
       AppPaths.documentsFile(legacyFileName);
 
-  static Future<void> _pendingSave = Future<void>.value();
+  static bool _saveActive = false;
+  static final List<_QueuedProfileSave> _saveQueue = <_QueuedProfileSave>[];
+  static Completer<void>? _activeSaveDone;
 
   /// Awaits the serialised writes started by [save].
+  ///
+  /// Unlike a static Future chain (which binds later listeners to the zone of
+  /// the first caller), each queued write runs in its caller's zone and its
+  /// returned future lives in that zone. This keeps widget-test FakeAsync
+  /// zones from poisoning later tests' saves.
   @visibleForTesting
-  static Future<void> debugDrainPendingWrites() => _pendingSave;
+  static Future<void> debugDrainPendingWrites() {
+    final pending = <Future<void>>[
+      if (_activeSaveDone != null) _activeSaveDone!.future,
+      for (final item in _saveQueue)
+        if (!item.completer.isCompleted) item.completer.future.then((_) {}),
+    ];
+    if (pending.isEmpty) return Future<void>.value();
+    return Future.wait<void>(pending).then((_) {});
+  }
 
   final Future<File> Function() _fileResolver;
   final Future<File> Function() _legacyFileResolver;
@@ -93,16 +108,43 @@ class AsrProfileStore {
   Future<bool> save(AsrProfilesDocument document) {
     if (document.unsupportedSchema) return Future<bool>.value(false);
     final completer = Completer<bool>();
-    _pendingSave = _pendingSave.then((_) async {
+    _saveQueue.add(
+      _QueuedProfileSave(
+        document: document,
+        completer: completer,
+        zone: Zone.current,
+        operation: () => _saveLocked(document),
+      ),
+    );
+    _pumpQueue();
+    return completer.future;
+  }
+
+  static void _pumpQueue() {
+    if (_saveActive || _saveQueue.isEmpty) return;
+    final item = _saveQueue.removeAt(0);
+    _saveActive = true;
+    final done = Completer<void>();
+    _activeSaveDone = done;
+    item.zone.run(() async {
       var ok = false;
       try {
-        ok = await _saveLocked(document);
+        ok = await item.operation();
       } catch (_) {
         ok = false;
       }
-      completer.complete(ok);
+      if (!item.completer.isCompleted) item.completer.complete(ok);
+      // Make sure the next queued save starts even if a completer listener
+      // throws.
+      try {
+        _saveActive = false;
+        _activeSaveDone = null;
+        if (!done.isCompleted) done.complete();
+        _pumpQueue();
+      } catch (_) {
+        if (!done.isCompleted) done.complete();
+      }
     });
-    return completer.future;
   }
 
   Future<bool> _saveLocked(AsrProfilesDocument document) async {
@@ -277,4 +319,19 @@ class _ExistingProfileFile {
   final _ExistingKind kind;
   final AsrProfilesDocument? document;
   final int? schema;
+}
+
+
+class _QueuedProfileSave {
+  _QueuedProfileSave({
+    required this.document,
+    required this.completer,
+    required this.zone,
+    required this.operation,
+  });
+
+  final AsrProfilesDocument document;
+  final Completer<bool> completer;
+  final Zone zone;
+  final Future<bool> Function() operation;
 }

@@ -13,6 +13,7 @@ import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/platform/app_paths.dart';
 import 'package:anker_recorder/platform/audio_input_service.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
+import 'package:anker_recorder/platform/asr_profile.dart';
 import 'package:anker_recorder/platform/asr_local_transcription.dart';
 import 'package:anker_recorder/platform/asr_secret_store.dart';
 import 'package:anker_recorder/platform/asr_service.dart';
@@ -162,6 +163,9 @@ Future<void> _cleanupBetweenTests() async {
     'take_identity.json',
     'wifi_export_journal.json',
     'asr_settings.json',
+    'asr_profiles.json',
+    'asr_profiles.json.tmp',
+    'asr_profiles.json.corrupt',
     'asr_secret_save.json',
   ]) {
     await _deleteFileQuiet(
@@ -252,6 +256,10 @@ class _AsrUiController extends RecorderController {
 
   @override
   Future<AsrSettings> loadAsrSettings() async => savedSettings;
+
+  @override
+  Future<AsrProfilesDocument> loadAsrProfiles() async =>
+      AsrProfilesDocument.empty;
 
   @override
   Future<AsrSettingsApplyResult> saveAsrSettings(

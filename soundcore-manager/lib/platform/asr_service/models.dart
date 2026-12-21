@@ -337,3 +337,51 @@ class _SettingsJob {
     if (!enabledDone.isCompleted) enabledDone.complete();
   }
 }
+
+/// Outcome of one profile save/delete transaction.
+enum AsrProfileSaveFailure {
+  invalidProfile,
+  missingCredentials,
+  invalidCredentials,
+  unsupportedSchema,
+  blocked,
+  markFailed,
+  configFailed,
+  secretUnconfirmed,
+  journalClearFailed,
+}
+
+/// Result of saving or deleting a transcription profile.
+@immutable
+class AsrProfileSaveResult {
+  const AsrProfileSaveResult({
+    required this.ok,
+    required this.failure,
+    required this.message,
+    required this.document,
+    this.profile,
+  });
+
+  final bool ok;
+  final AsrProfileSaveFailure? failure;
+  final String message;
+  final AsrProfilesDocument document;
+  final AsrProfile? profile;
+
+  const AsrProfileSaveResult.ok({
+    required this.message,
+    required this.document,
+    this.profile,
+  }) : ok = true,
+       failure = null;
+
+  const AsrProfileSaveResult.error({
+    required this.failure,
+    required this.message,
+    required this.document,
+    this.profile,
+  }) : ok = false;
+}
+
+/// Credential completeness for one profile (UI badge, no network).
+enum AsrProfileCredentialStatus { complete, missing, unconfirmed }

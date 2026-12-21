@@ -159,6 +159,7 @@ const List<AsrProviderCatalogEntry> transcriptionProviderCatalog =
         label: 'iFlytek Dictation',
         note: 'WebSocket dictation with 60 s session rotation; needs App ID, key and secret.',
         mode: AsrMode.stream,
+        privacyUrl: 'https://www.xfyun.cn/doc/policy/privacy.html',
       ),
       AsrProviderCatalogEntry(
         id: 'xfyunLfasr',

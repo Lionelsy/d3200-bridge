@@ -83,7 +83,11 @@ extension _AsrServiceSettingsCredentials on AsrService {
   Future<void> _runSettingsJob(_SettingsJob job) async {
     try {
       if (job.kind == _SettingsJobKind.enabled) {
-        await _applyEnabledLocked(job.enabled!);
+        if (profilesEnabled) {
+          await _applyProfileEnabled(job.enabled!);
+        } else {
+          await _applyEnabledLocked(job.enabled!);
+        }
         job.completeEnabled();
       } else {
         final result = await _applySettingsLocked(

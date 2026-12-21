@@ -6,7 +6,12 @@ extension _AsrServiceTransportSession on AsrService {
       if (!_settingsLoaded) {
         // A direct start() may run before the first explicit load; read the
         // persisted settings without overriding the starting health state.
-        await _loadSettings(publishHealth: false);
+        if (profilesEnabled) {
+          await loadProfiles(publishHealth: false);
+          await _syncLegacySettingsFromProfiles(publishHealth: false);
+        } else {
+          await _loadSettings(publishHealth: false);
+        }
       }
       if (!_started || _shuttingDown) return;
       // Reuse the transport decision probe() just made; a forced re-prepare
@@ -54,8 +59,18 @@ extension _AsrServiceTransportSession on AsrService {
     }
     _transportPrepared = false;
     _transport = _Transport.none;
-    if (_endpoint == null) {
-      final l = AppL10n.current;
+    final l = AppL10n.current;
+    final active = profilesEnabled && _profilesLoaded
+        ? _runtimeActiveProfile
+        : null;
+    final activeAdapter = active == null
+        ? null
+        : AsrProviderRegistry.byId(active.provider);
+    if (active != null &&
+        activeAdapter?.plan(active) == AsrPreparationPlan.none) {
+      _setHealth(AsrServiceHealth.stopped);
+      _setDetail(l.asrHealthNotEnabled);
+    } else if (_endpoint == null) {
       _setHealth(AsrServiceHealth.unavailable);
       _setDetail(
         _settings.baseUrl.trim().isEmpty
@@ -64,7 +79,7 @@ extension _AsrServiceTransportSession on AsrService {
       );
     } else {
       _setHealth(AsrServiceHealth.stopped);
-      _setDetail(AppL10n.current.asrHealthStopped);
+      _setDetail(l.asrHealthStopped);
     }
     _shuttingDown = false;
   }
@@ -80,7 +95,15 @@ extension _AsrServiceTransportSession on AsrService {
     } catch (_) {}
     _transportPrepared = false;
     _transport = _Transport.none;
-    if (!_settings.enabled || _endpoint == null) {
+    final active = profilesEnabled && _profilesLoaded
+        ? _runtimeActiveProfile
+        : null;
+    final activeAdapter = active == null
+        ? null
+        : AsrProviderRegistry.byId(active.provider);
+    final planNone = active != null &&
+        activeAdapter?.plan(active) == AsrPreparationPlan.none;
+    if (!_settings.enabled || (_endpoint == null && !planNone)) {
       _started = false;
       _applyConfiguredHealth();
       return;
@@ -183,6 +206,54 @@ extension _AsrServiceTransportSession on AsrService {
 
   void _applyConfiguredHealth() {
     if (_started) return;
+    if (profilesEnabled && _profilesLoaded) {
+      final l = AppL10n.current;
+      if (_profileUnsupportedSchema) {
+        _setHealth(AsrServiceHealth.unavailable);
+        _setDetail(l.settingsAsrProfileUnsupportedSchema);
+        return;
+      }
+      if (_profileCorrupt) {
+        _setHealth(AsrServiceHealth.unavailable);
+        _setDetail(l.settingsAsrProfileCorrupt);
+        return;
+      }
+      if (_profileBlocked) {
+        _setHealth(AsrServiceHealth.unavailable);
+        _setDetail(l.settingsAsrProfileBlocked);
+        return;
+      }
+      final profile = _runtimeActiveProfile;
+      if (profile == null) {
+        if (_settings.hasBaseUrl && _endpoint != null) {
+          // Legacy save compatibility: a legacy `saveAsrSettings` may commit
+          // `_settings` just before its compat profile is written. Fall
+          // through to the endpoint check instead of forcing unavailable.
+        } else {
+          _setHealth(AsrServiceHealth.unavailable);
+          _setDetail(
+            _profilesDocument.profiles.isEmpty
+                ? l.asrHealthNotConfigured
+                : l.settingsAsrErrorNotConfigured,
+          );
+          return;
+        }
+      }
+      if (profile != null &&
+          _endpoint == null &&
+          profile.provider != AsrProviderIds.openAi &&
+          profile.provider != AsrProviderIds.inference) {
+        final adapter = AsrProviderRegistry.byId(profile.provider);
+        if (adapter?.plan(profile) == AsrPreparationPlan.none) {
+          _transport = _profileTransportFor(profile, adapter!);
+          // Not prepared until probe/start validates the credential bundle.
+          _transportPrepared = false;
+          _setHealth(AsrServiceHealth.stopped);
+          _setDetail(l.asrHealthNotEnabled);
+          return;
+        }
+      }
+    }
     if (_endpoint == null) {
       final l = AppL10n.current;
       _setHealth(AsrServiceHealth.unavailable);

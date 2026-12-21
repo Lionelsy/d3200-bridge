@@ -12,10 +12,19 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../l10n/app_l10n.dart';
+import '../state/asr_profile_store.dart';
+import '../state/asr_profile_transaction.dart';
 import '../state/asr_secret_save_journal.dart';
 import '../state/asr_settings_store.dart';
 import 'app_paths.dart';
 import 'asr_config.dart';
+import 'asr_profile.dart';
+import 'asr_provider_adapter.dart';
+import 'asr_provider_registry.dart';
+import 'asr_service/adapters/inference_adapter.dart';
+import 'asr_service/adapters/openai_adapter.dart';
+import 'asr_secret_bundle.dart';
+import 'asr_secret_bundle_store.dart';
 import 'asr_secret_store.dart';
 import 'asr_transport.dart';
 import 'transcription_presets.dart';
@@ -25,6 +34,7 @@ part 'asr_service/take_session.dart';
 part 'asr_service/settings_credentials.dart';
 part 'asr_service/transport_session.dart';
 part 'asr_service/events_health.dart';
+part 'asr_service/profile_runtime.dart';
 
 /// A one-shot upload handle for a saved local file.
 ///
@@ -130,6 +140,9 @@ class AsrService {
     required int maxStreamBufferBytes,
     MethodChannel? keychainChannel,
     FileAsrSecretStore? fileStore,
+    AsrProfileStore? profileStore,
+    AsrProfileTransaction? profileTransaction,
+    AsrSecretBundleStore? profileSecretStore,
     required void Function(String message)? logSink,
   }) : assert(maxBatchPendingChunks > 0),
        assert(maxStreamBufferBytes > 0),
@@ -151,6 +164,9 @@ class AsrService {
        _maxStreamBufferBytes = maxStreamBufferBytes,
        _keychainChannel = keychainChannel,
        _fileStore = fileStore,
+       _profileStore = profileStore,
+       _profileTransaction = profileTransaction,
+       _profileSecretStoreOverride = profileSecretStore,
        _logSink = logSink;
 
   /// Upper bound on batch chunks that are queued but not uploading yet.
@@ -185,6 +201,9 @@ class AsrService {
     saveJournal: const AsrSecretSaveJournal(),
     retryPolicy: const AsrRetryPolicy(),
     maxStreamBufferBytes: defaultMaxStreamBufferBytes,
+    profileStore: AsrProfileStore(),
+    profileTransaction: null,
+    profileSecretStore: null,
     logSink: null,
   );
 
@@ -217,6 +236,9 @@ class AsrService {
     int maxStreamBufferBytes = defaultMaxStreamBufferBytes,
     MethodChannel? keychainChannel,
     FileAsrSecretStore? fileStore,
+    AsrProfileStore? profileStore,
+    AsrProfileTransaction? profileTransaction,
+    AsrSecretBundleStore? profileSecretStore,
     void Function(String message)? logSink,
   }) : this._(
          settingsLoader: settingsLoader ?? _defaultTestSettingsLoader,
@@ -236,6 +258,9 @@ class AsrService {
          maxStreamBufferBytes: maxStreamBufferBytes,
          keychainChannel: keychainChannel,
          fileStore: fileStore,
+         profileStore: profileStore,
+         profileTransaction: profileTransaction,
+         profileSecretStore: profileSecretStore,
          logSink: logSink ?? _noopLog,
        );
 
@@ -271,6 +296,9 @@ class AsrService {
   final int _maxStreamBufferBytes;
   final MethodChannel? _keychainChannel;
   final FileAsrSecretStore? _fileStore;
+  final AsrProfileStore? _profileStore;
+  final AsrProfileTransaction? _profileTransaction;
+  final AsrSecretBundleStore? _profileSecretStoreOverride;
   final MemoryAsrSecretStore _memoryStore = MemoryAsrSecretStore();
   final void Function(String message)? _logSink;
 
@@ -313,6 +341,22 @@ class AsrService {
   /// [AsrSecretSaveJournal], so a restart keeps preparation blocked until a
   /// save with a key operation succeeds and the marker is gone.
   bool _secretSavePending = false;
+
+  // Track D profile runtime state. `_profilesEnabled` is true only for the
+  // production singleton or tests that inject a profile store/transaction; the
+  // legacy testing constructor keeps its exact pre-profile semantics.
+  AsrProfilesDocument _profilesDocument = AsrProfilesDocument.empty;
+  bool _profilesLoaded = false;
+  bool _profileBlocked = false;
+  bool _profileUnsupportedSchema = false;
+  bool _profileCorrupt = false;
+  bool _profileMigrationFallback = false;
+  String? _lastProfileId;
+  String? _profileSecretCacheKey;
+  AsrSecretBundle? _profileSecretCache;
+  String? _profileSecretCacheError;
+  final Map<String, MemoryAsrSecretBundleStore> _profileMemoryStores =
+      <String, MemoryAsrSecretBundleStore>{};
 
   /// Bumped when [applySettings] starts, around the key backend operation, and
   /// around every settings commit (URL-only saves included). An in-flight
@@ -395,8 +439,9 @@ class AsrService {
   ///
   /// The secret-save journal is re-read on every load, so a save interrupted
   /// in an earlier process keeps [probe]/[start] blocked after a restart.
-  Future<AsrSettings> loadSettings() =>
-      _loadSettings(publishHealth: true);
+  Future<AsrSettings> loadSettings() => profilesEnabled
+      ? _loadSettingsWithProfiles(publishHealth: true)
+      : _loadSettings(publishHealth: true);
 
   /// Persists the master switch without touching a running session.
   ///
@@ -980,6 +1025,9 @@ class AsrService {
     } else {
       _applyConfiguredHealth();
     }
+    if (profilesEnabled) {
+      await _syncCompatProfileFromLegacy(next);
+    }
 
     final backend = keyStore?.backend ?? _secretStore?.backend;
     final String message;
@@ -1022,6 +1070,58 @@ class AsrService {
       // downgrade. Take-time session_lost still keeps the batch fallback for
       // the next take; only this user-visible "check again" resets it.
       _autoDowngradeToBatch = false;
+      if (profilesEnabled) {
+        final l = AppL10n.current;
+        if (_profileUnsupportedSchema || _profileCorrupt || _profileBlocked) {
+          final reason = _profileUnsupportedSchema
+              ? l.settingsAsrProfileUnsupportedSchema
+              : _profileCorrupt
+                  ? l.settingsAsrProfileCorrupt
+                  : l.settingsAsrProfileBlocked;
+          _setHealth(AsrServiceHealth.unavailable);
+          _setDetail(reason);
+          return AsrAvailability.unavailable(reason);
+        }
+        final profile = _runtimeActiveProfile;
+        if (profile == null) {
+          final reason = _profilesDocument.profiles.isEmpty
+              ? l.asrHealthNotConfigured
+              : l.settingsAsrErrorNotConfigured;
+          _setHealth(AsrServiceHealth.unavailable);
+          _setDetail(reason);
+          return AsrAvailability.unavailable(reason);
+        }
+        final adapter = AsrProviderRegistry.byId(profile.provider);
+        if (adapter == null) {
+          final reason = l.settingsAsrErrorNotConfigured;
+          _setHealth(AsrServiceHealth.unavailable);
+          _setDetail(reason);
+          return AsrAvailability.unavailable(reason);
+        }
+        final secret = await _readBundleForProfile(profile, useCache: true);
+        if (secret.error != null) {
+          _setHealth(AsrServiceHealth.unavailable);
+          _setDetail(secret.error);
+          return AsrAvailability.unavailable(secret.error!);
+        }
+        final enforceCredentials = !(_isLegacyMigrationProfile(profile) &&
+            profile.provider == AsrProviderIds.openAi);
+        if (enforceCredentials &&
+            !adapter.secretSchema.isComplete(profile, secret.bundle)) {
+          final reason = l.settingsAsrProfileCredentialMissing;
+          _setHealth(AsrServiceHealth.unavailable);
+          _setDetail(reason);
+          return AsrAvailability.unavailable(reason);
+        }
+        if (adapter.plan(profile) == AsrPreparationPlan.none) {
+          _transport = _profileTransportFor(profile, adapter);
+          _transportPrepared = true;
+          _transportNote = null;
+          _setHealth(_started ? AsrServiceHealth.ready : AsrServiceHealth.stopped);
+          _setDetail(l.asrHealthAvailable(_transportLabel()));
+          return const AsrAvailability.ok();
+        }
+      }
       final endpoint = _endpoint;
       if (endpoint == null) {
         final l = AppL10n.current;
@@ -1214,6 +1314,10 @@ class AsrService {
   }
 
   Future<_Preparation> _doPrepare(int epoch) async {
+    if (profilesEnabled) {
+      final profileOutcome = await _prepareProfileRuntime(epoch);
+      if (profileOutcome != null) return profileOutcome;
+    }
     // A direct `start()`/`probe()` can run without a preceding `loadSettings`.
     // The in-memory flag alone would miss a marker left by an earlier process,
     // so read the durable record first. Its targetRef is kept for a later
@@ -1473,6 +1577,9 @@ class AsrService {
       statusCode == 401 || statusCode == 403;
 
   Future<String?> _ensureKey() async {
+    if (profilesEnabled && _profilesLoaded) {
+      return _ensureProfileKey();
+    }
     if (_secretSavePending) {
       // Never read whatever is in the backend while a save is unresolved: the
       // settings file may already name a different endpoint/ref.

@@ -32,8 +32,14 @@ import 'dart:io';
 import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/ble/realtime_stream.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
+import 'package:anker_recorder/platform/asr_profile.dart';
+import 'package:anker_recorder/platform/asr_secret_bundle.dart';
+import 'package:anker_recorder/platform/asr_secret_bundle_store.dart';
 import 'package:anker_recorder/platform/asr_secret_store.dart';
 import 'package:anker_recorder/platform/asr_service.dart';
+import 'package:anker_recorder/state/asr_profile_store.dart';
+import 'package:anker_recorder/state/asr_profile_transaction.dart';
+import 'package:anker_recorder/state/asr_secret_save_journal.dart';
 import 'package:anker_recorder/protocol/commands.dart';
 import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/protocol/models.dart';
@@ -761,9 +767,145 @@ void main() {
 
     await _stopFlow(c, ble);
   });
+
+  test('Track D: activeProfileId == null 时 controller 探测/开启均零联网，录音不受影响', () async {
+    final server = await FakeAsrServer.start();
+    addTearDown(server.close);
+    final harness = await _profileHarness(server, activeId: null);
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final c = _controller(ble, store, harness.service);
+
+    await c.loadAsrProfiles();
+    expect(c.activeAsrProfileId, isNull);
+    expect(c.asrProfiles, hasLength(1));
+    await c.probeAsrEnvironment();
+    expect(harness.service.health.value, AsrServiceHealth.unavailable);
+    expect(c.asrEnabled, isFalse);
+    expect(
+      server.requests,
+      isEmpty,
+      reason: 'activeProfileId == null：probe 不得发出任何 HTTP/WS 请求',
+    );
+
+    await c.setAsrEnabled(true);
+    expect(c.asrEnabled, isFalse, reason: 'Off 状态不可通过探测开启');
+    expect(server.requests, isEmpty, reason: '开启失败也不得联网');
+
+    // 录音主链路完全不受影响。
+    final fileId = _newFileId();
+    final token = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+    expect(token, greaterThan(0));
+    expect(server.requests, isEmpty);
+    await _stopFlow(c, ble);
+    c.dispose();
+  });
+
+  test('Track D: 激活配置但凭据缺失时 controller 探测/开启均零联网', () async {
+    final server = await FakeAsrServer.start();
+    addTearDown(server.close);
+    final harness = await _profileHarness(
+      server,
+      activeId: 'p_missing1',
+      secret: null,
+    );
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final c = _controller(ble, store, harness.service);
+
+    await c.loadAsrProfiles();
+    expect(c.activeAsrProfileId, 'p_missing1');
+    expect(
+      c.asrProfileCredentialStatusFor('p_missing1'),
+      AsrProfileCredentialStatus.missing,
+    );
+    await c.probeAsrEnvironment();
+    expect(harness.service.health.value, AsrServiceHealth.unavailable);
+    expect(c.asrEnabled, isFalse);
+    expect(
+      server.requests,
+      isEmpty,
+      reason: '激活但凭据缺失：probe 不得发出任何 HTTP/WS 请求',
+    );
+
+    await c.setAsrEnabled(true);
+    expect(c.asrEnabled, isFalse);
+    expect(server.requests, isEmpty);
+
+    final fileId = _newFileId();
+    final token = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+    expect(token, greaterThan(0));
+    expect(server.requests, isEmpty);
+    await _stopFlow(c, ble);
+    c.dispose();
+  });
 }
 
 // ── 测试脚手架 ──────────────────────────────────────────────────────────
+
+Future<({AsrService service, AsrProfileStore store})> _profileHarness(
+  FakeAsrServer server, {
+  required String? activeId,
+  String? secret = 'sk-integration',
+}) async {
+  final stamp = DateTime.now().microsecondsSinceEpoch;
+  final profilesFile = File(
+    p.join(_settingsDir.path, 'profiles_$stamp.json'),
+  );
+  final legacyFile = File(
+    p.join(_settingsDir.path, 'legacy_$stamp.json'),
+  );
+  final journalFile = File(
+    p.join(_settingsDir.path, 'journal_$stamp.json'),
+  );
+  AsrSecretSaveJournal.debugFileOverride = journalFile;
+  addTearDown(() async {
+    AsrSecretSaveJournal.debugFileOverride = null;
+    await AsrProfileStore.debugDrainPendingWrites();
+    for (final file in <File>[profilesFile, legacyFile, journalFile]) {
+      try {
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+    }
+  });
+  final store = AsrProfileStore(
+    fileResolver: () async => profilesFile,
+    legacyFileResolver: () async => legacyFile,
+  );
+  final memory = MemoryAsrSecretBundleStore();
+  if (secret != null) {
+    await memory.write(AsrSecretBundle(apiKey: secret));
+  }
+  await store.save(
+    AsrProfilesDocument(
+      activeProfileId: activeId,
+      profiles: <AsrProfile>[
+        AsrProfile(
+          id: 'p_missing1',
+          label: 'OpenAI',
+          provider: AsrProviderIds.openAi,
+          baseUrl: server.baseUrl,
+          model: 'gpt-transcribe',
+          secretRef: 'memory:p_missing1',
+        ),
+      ],
+    ),
+  );
+  final service = AsrService.forTesting(
+    settingsLoader: () async => const AsrSettings(),
+    settingsSaver: (_) async {},
+    secretStore: MemoryAsrSecretStore(),
+    profileStore: store,
+    profileTransaction: AsrProfileTransaction(profileStore: store),
+    profileSecretStore: memory,
+    pcmPort: 1,
+    logSink: (_) {},
+  );
+  addTearDown(service.dispose);
+  return (service: service, store: store);
+}
 
 TakeIdentityStore _newStore() {
   final store = TakeIdentityStore(debugFile: _journalFile);

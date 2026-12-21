@@ -12,6 +12,7 @@ import 'dart:typed_data';
 import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/platform/app_paths.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
+import 'package:anker_recorder/platform/asr_profile.dart';
 import 'package:anker_recorder/platform/asr_local_transcription.dart';
 import 'package:anker_recorder/platform/asr_service.dart';
 import 'package:anker_recorder/platform/asr_transport.dart';
@@ -3421,6 +3422,10 @@ class _AsrUiController extends RecorderController {
 
   @override
   Future<AsrSettings> loadAsrSettings() async => settings;
+
+  @override
+  Future<AsrProfilesDocument> loadAsrProfiles() async =>
+      AsrProfilesDocument.empty;
 
   @override
   Future<AsrSettingsApplyResult> saveAsrSettings(

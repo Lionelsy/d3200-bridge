@@ -7780,6 +7780,546 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'不支持此文件格式'**
   String get exportUnsupportedFormat;
+
+  /// No description provided for @settingsAsrHubTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'转写服务'**
+  String get settingsAsrHubTitle;
+
+  /// No description provided for @settingsAsrOptionOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'不使用'**
+  String get settingsAsrOptionOff;
+
+  /// No description provided for @settingsAsrGroupCloud.
+  ///
+  /// In zh, this message translates to:
+  /// **'云端服务'**
+  String get settingsAsrGroupCloud;
+
+  /// No description provided for @settingsAsrGroupLocal.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地引擎'**
+  String get settingsAsrGroupLocal;
+
+  /// No description provided for @settingsAsrAddProfile.
+  ///
+  /// In zh, this message translates to:
+  /// **'添加服务'**
+  String get settingsAsrAddProfile;
+
+  /// No description provided for @settingsAsrProfileLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'名称'**
+  String get settingsAsrProfileLabel;
+
+  /// No description provided for @settingsAsrProfileLabelHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'例如：我的转写服务'**
+  String get settingsAsrProfileLabelHint;
+
+  /// No description provided for @settingsAsrProviderLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务商'**
+  String get settingsAsrProviderLabel;
+
+  /// No description provided for @settingsAsrProviderOpenAi.
+  ///
+  /// In zh, this message translates to:
+  /// **'OpenAI 兼容'**
+  String get settingsAsrProviderOpenAi;
+
+  /// No description provided for @settingsAsrProviderInference.
+  ///
+  /// In zh, this message translates to:
+  /// **'原生 /inference'**
+  String get settingsAsrProviderInference;
+
+  /// No description provided for @settingsAsrProviderDoubao.
+  ///
+  /// In zh, this message translates to:
+  /// **'火山引擎豆包'**
+  String get settingsAsrProviderDoubao;
+
+  /// No description provided for @settingsAsrProviderXfyunIat.
+  ///
+  /// In zh, this message translates to:
+  /// **'科大讯飞·语音听写'**
+  String get settingsAsrProviderXfyunIat;
+
+  /// No description provided for @settingsAsrProviderXfyunLfasr.
+  ///
+  /// In zh, this message translates to:
+  /// **'科大讯飞·录音文件转写'**
+  String get settingsAsrProviderXfyunLfasr;
+
+  /// No description provided for @settingsAsrProviderSiliconflow.
+  ///
+  /// In zh, this message translates to:
+  /// **'硅基流动'**
+  String get settingsAsrProviderSiliconflow;
+
+  /// No description provided for @settingsAsrProviderTogether.
+  ///
+  /// In zh, this message translates to:
+  /// **'Together'**
+  String get settingsAsrProviderTogether;
+
+  /// No description provided for @settingsAsrProviderMistral.
+  ///
+  /// In zh, this message translates to:
+  /// **'Mistral'**
+  String get settingsAsrProviderMistral;
+
+  /// No description provided for @settingsAsrProviderGroq.
+  ///
+  /// In zh, this message translates to:
+  /// **'Groq'**
+  String get settingsAsrProviderGroq;
+
+  /// No description provided for @settingsAsrProviderCustom.
+  ///
+  /// In zh, this message translates to:
+  /// **'自定义'**
+  String get settingsAsrProviderCustom;
+
+  /// No description provided for @settingsAsrProfileEditTooltip.
+  ///
+  /// In zh, this message translates to:
+  /// **'编辑'**
+  String get settingsAsrProfileEditTooltip;
+
+  /// No description provided for @settingsAsrProfileDeleteTooltip.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除'**
+  String get settingsAsrProfileDeleteTooltip;
+
+  /// No description provided for @settingsAsrProfileTestTooltip.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送测试音频'**
+  String get settingsAsrProfileTestTooltip;
+
+  /// No description provided for @settingsAsrSecretKey.
+  ///
+  /// In zh, this message translates to:
+  /// **'API Key'**
+  String get settingsAsrSecretKey;
+
+  /// No description provided for @settingsAsrSecretAppId.
+  ///
+  /// In zh, this message translates to:
+  /// **'App ID'**
+  String get settingsAsrSecretAppId;
+
+  /// No description provided for @settingsAsrSecretApiSecret.
+  ///
+  /// In zh, this message translates to:
+  /// **'APISecret'**
+  String get settingsAsrSecretApiSecret;
+
+  /// No description provided for @settingsAsrSecretAccessToken.
+  ///
+  /// In zh, this message translates to:
+  /// **'Access Token'**
+  String get settingsAsrSecretAccessToken;
+
+  /// No description provided for @settingsAsrSecretHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'留空保持不变'**
+  String get settingsAsrSecretHint;
+
+  /// No description provided for @settingsAsrSecretHintNew.
+  ///
+  /// In zh, this message translates to:
+  /// **'请输入凭据'**
+  String get settingsAsrSecretHintNew;
+
+  /// No description provided for @settingsAsrSecretStored.
+  ///
+  /// In zh, this message translates to:
+  /// **'已保存（留空保持不变）'**
+  String get settingsAsrSecretStored;
+
+  /// No description provided for @settingsAsrOptionResourceId.
+  ///
+  /// In zh, this message translates to:
+  /// **'资源 ID'**
+  String get settingsAsrOptionResourceId;
+
+  /// No description provided for @settingsAsrOptionAuthMode.
+  ///
+  /// In zh, this message translates to:
+  /// **'鉴权方式'**
+  String get settingsAsrOptionAuthMode;
+
+  /// No description provided for @settingsAsrOptionAuthModeAppKey.
+  ///
+  /// In zh, this message translates to:
+  /// **'App ID + Access Token'**
+  String get settingsAsrOptionAuthModeAppKey;
+
+  /// No description provided for @settingsAsrOptionAuthModeSingle.
+  ///
+  /// In zh, this message translates to:
+  /// **'单 Key 鉴权'**
+  String get settingsAsrOptionAuthModeSingle;
+
+  /// No description provided for @settingsAsrOptionFileMode.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件转写模式'**
+  String get settingsAsrOptionFileMode;
+
+  /// No description provided for @settingsAsrOptionFileModeAuto.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动（55 秒内用听写）'**
+  String get settingsAsrOptionFileModeAuto;
+
+  /// No description provided for @settingsAsrOptionFileModeIat.
+  ///
+  /// In zh, this message translates to:
+  /// **'语音听写'**
+  String get settingsAsrOptionFileModeIat;
+
+  /// No description provided for @settingsAsrOptionFileModeLfasr.
+  ///
+  /// In zh, this message translates to:
+  /// **'录音文件转写'**
+  String get settingsAsrOptionFileModeLfasr;
+
+  /// No description provided for @settingsAsrOptionFieldProfile.
+  ///
+  /// In zh, this message translates to:
+  /// **'兼容字段档'**
+  String get settingsAsrOptionFieldProfile;
+
+  /// No description provided for @settingsAsrOptionFieldProfileOpenAi.
+  ///
+  /// In zh, this message translates to:
+  /// **'OpenAI 标准'**
+  String get settingsAsrOptionFieldProfileOpenAi;
+
+  /// No description provided for @settingsAsrOptionFieldProfileMinimal.
+  ///
+  /// In zh, this message translates to:
+  /// **'精简'**
+  String get settingsAsrOptionFieldProfileMinimal;
+
+  /// No description provided for @settingsAsrOptionFieldProfileTogether.
+  ///
+  /// In zh, this message translates to:
+  /// **'Together'**
+  String get settingsAsrOptionFieldProfileTogether;
+
+  /// No description provided for @settingsAsrOptionFieldProfileMistral.
+  ///
+  /// In zh, this message translates to:
+  /// **'Mistral'**
+  String get settingsAsrOptionFieldProfileMistral;
+
+  /// No description provided for @settingsAsrStatusUnverified.
+  ///
+  /// In zh, this message translates to:
+  /// **'未验证'**
+  String get settingsAsrStatusUnverified;
+
+  /// No description provided for @settingsAsrStatusCredentialMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'凭据缺失'**
+  String get settingsAsrStatusCredentialMissing;
+
+  /// No description provided for @settingsAsrStatusVerified.
+  ///
+  /// In zh, this message translates to:
+  /// **'已验证'**
+  String get settingsAsrStatusVerified;
+
+  /// No description provided for @settingsAsrStatusNotDownloaded.
+  ///
+  /// In zh, this message translates to:
+  /// **'未下载模型'**
+  String get settingsAsrStatusNotDownloaded;
+
+  /// No description provided for @settingsAsrDeleteTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除这个服务？'**
+  String get settingsAsrDeleteTitle;
+
+  /// No description provided for @settingsAsrDeleteBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'将删除配置「{name}」及其保存的凭据；历史录音与转写不受影响。'**
+  String settingsAsrDeleteBody(String name);
+
+  /// No description provided for @settingsAsrDeleteConfirmAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除'**
+  String get settingsAsrDeleteConfirmAction;
+
+  /// No description provided for @settingsAsrNoProfiles.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有添加服务'**
+  String get settingsAsrNoProfiles;
+
+  /// No description provided for @settingsAsrLocalReserved.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地引擎将在后续版本提供；当前可使用云端服务或填写本地地址。'**
+  String get settingsAsrLocalReserved;
+
+  /// No description provided for @settingsAsrPrivacyTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'隐私说明'**
+  String get settingsAsrPrivacyTitle;
+
+  /// No description provided for @settingsAsrPrivacyBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'转写期间音频会发送到 {host}；关闭转写后不会建立任何连接。凭据保存在钥匙串。'**
+  String settingsAsrPrivacyBody(String host);
+
+  /// No description provided for @settingsAsrPrivacyAudio.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送内容：转写期间的 16 kHz 单声道音频，以及你主动测试时的 1.5 秒合成测试音（不含人声）。'**
+  String get settingsAsrPrivacyAudio;
+
+  /// No description provided for @settingsAsrPrivacyWhen.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送时机：仅在录音进行中、在详情页点击转写，或点击「发送测试音频」时；关闭转写后不建立连接。'**
+  String get settingsAsrPrivacyWhen;
+
+  /// No description provided for @settingsAsrPrivacyCredentials.
+  ///
+  /// In zh, this message translates to:
+  /// **'凭据存放：钥匙串（不可用时回退到 App 容器内 0600 文件）；日志不含密钥与音频。'**
+  String get settingsAsrPrivacyCredentials;
+
+  /// No description provided for @settingsAsrPrivacyRetention.
+  ///
+  /// In zh, this message translates to:
+  /// **'留存：音频留存与服务商使用条款由 {provider} 决定。'**
+  String settingsAsrPrivacyRetention(String provider);
+
+  /// No description provided for @settingsAsrPrivacyPolicyLink.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看隐私政策'**
+  String get settingsAsrPrivacyPolicyLink;
+
+  /// No description provided for @settingsAsrLocalPrivacyNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地转写不上传音频；模型下载前会展示来源、许可、体积与校验和。'**
+  String get settingsAsrLocalPrivacyNote;
+
+  /// No description provided for @settingsAsrErrorAuth.
+  ///
+  /// In zh, this message translates to:
+  /// **'鉴权失败，请检查凭据是否正确'**
+  String get settingsAsrErrorAuth;
+
+  /// No description provided for @settingsAsrErrorNotEnabled.
+  ///
+  /// In zh, this message translates to:
+  /// **'该应用未开通此服务，请在服务商控制台开通后重试'**
+  String get settingsAsrErrorNotEnabled;
+
+  /// No description provided for @settingsAsrErrorQuota.
+  ///
+  /// In zh, this message translates to:
+  /// **'配额不足或请求被限流，请稍后重试'**
+  String get settingsAsrErrorQuota;
+
+  /// No description provided for @settingsAsrErrorInvalidRequest.
+  ///
+  /// In zh, this message translates to:
+  /// **'请求参数不被接受，请检查配置后重试'**
+  String get settingsAsrErrorInvalidRequest;
+
+  /// No description provided for @settingsAsrErrorNetwork.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法连接服务，请检查网络或端点地址'**
+  String get settingsAsrErrorNetwork;
+
+  /// No description provided for @settingsAsrErrorTimeout.
+  ///
+  /// In zh, this message translates to:
+  /// **'请求超时，请稍后重试'**
+  String get settingsAsrErrorTimeout;
+
+  /// No description provided for @settingsAsrErrorServer.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务商内部错误，请稍后重试'**
+  String get settingsAsrErrorServer;
+
+  /// No description provided for @settingsAsrErrorEmptyAudio.
+  ///
+  /// In zh, this message translates to:
+  /// **'音频为空或没有可识别的语音'**
+  String get settingsAsrErrorEmptyAudio;
+
+  /// No description provided for @settingsAsrErrorUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'转写服务返回了未知错误'**
+  String get settingsAsrErrorUnknown;
+
+  /// No description provided for @settingsAsrErrorClockSkew.
+  ///
+  /// In zh, this message translates to:
+  /// **'系统时间与服务商偏差超过 5 分钟，请校准系统时间'**
+  String get settingsAsrErrorClockSkew;
+
+  /// No description provided for @settingsAsrErrorInvalidAudio.
+  ///
+  /// In zh, this message translates to:
+  /// **'音频格式不受支持，请检查采样率与编码'**
+  String get settingsAsrErrorInvalidAudio;
+
+  /// No description provided for @settingsAsrErrorKeepAudio.
+  ///
+  /// In zh, this message translates to:
+  /// **'8 秒内没有收到音频，请保持连续送音频'**
+  String get settingsAsrErrorKeepAudio;
+
+  /// No description provided for @settingsAsrErrorAudioTooLong.
+  ///
+  /// In zh, this message translates to:
+  /// **'音频时长超过单次限制，请缩短或分段后重试'**
+  String get settingsAsrErrorAudioTooLong;
+
+  /// No description provided for @settingsAsrErrorAudioTooShort.
+  ///
+  /// In zh, this message translates to:
+  /// **'音频时长过短，无法识别'**
+  String get settingsAsrErrorAudioTooShort;
+
+  /// No description provided for @settingsAsrErrorIdleTimeout.
+  ///
+  /// In zh, this message translates to:
+  /// **'会话空闲超时，请重试'**
+  String get settingsAsrErrorIdleTimeout;
+
+  /// No description provided for @settingsAsrErrorChunkTooLarge.
+  ///
+  /// In zh, this message translates to:
+  /// **'音频分块过大，请调小分块后重试'**
+  String get settingsAsrErrorChunkTooLarge;
+
+  /// No description provided for @settingsAsrErrorNotConfigured.
+  ///
+  /// In zh, this message translates to:
+  /// **'请先选择或配置转写服务'**
+  String get settingsAsrErrorNotConfigured;
+
+  /// No description provided for @settingsAsrFallbackIatNotice.
+  ///
+  /// In zh, this message translates to:
+  /// **'录音文件转写未开通或配额不足，已改用语音听写分段转写'**
+  String get settingsAsrFallbackIatNotice;
+
+  /// No description provided for @settingsAsrProfileSaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'已保存服务配置。'**
+  String get settingsAsrProfileSaved;
+
+  /// No description provided for @settingsAsrProfileCredentialMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'请填写必填凭据后再保存'**
+  String get settingsAsrProfileCredentialMissing;
+
+  /// No description provided for @settingsAsrProfileInvalidId.
+  ///
+  /// In zh, this message translates to:
+  /// **'配置标识无效'**
+  String get settingsAsrProfileInvalidId;
+
+  /// No description provided for @settingsAsrProfileInvalidSecret.
+  ///
+  /// In zh, this message translates to:
+  /// **'凭据格式无效：不能包含空格、换行或非 ASCII 字符'**
+  String get settingsAsrProfileInvalidSecret;
+
+  /// No description provided for @settingsAsrProfileNotFound.
+  ///
+  /// In zh, this message translates to:
+  /// **'配置不存在或已被删除'**
+  String get settingsAsrProfileNotFound;
+
+  /// No description provided for @settingsAsrProfileDeleteFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除配置失败：{error}'**
+  String settingsAsrProfileDeleteFailed(String error);
+
+  /// No description provided for @settingsAsrProfileUnsupportedSchema.
+  ///
+  /// In zh, this message translates to:
+  /// **'配置由更新版本的 App 创建，当前版本不会修改它'**
+  String get settingsAsrProfileUnsupportedSchema;
+
+  /// No description provided for @settingsAsrProfileCorrupt.
+  ///
+  /// In zh, this message translates to:
+  /// **'配置文件损坏；首次保存时会先备份原文件'**
+  String get settingsAsrProfileCorrupt;
+
+  /// No description provided for @settingsAsrProfileBlocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'上次保存尚未确认，请先重新保存该服务'**
+  String get settingsAsrProfileBlocked;
+
+  /// No description provided for @settingsAsrProfileSecretSaveFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'凭据保存失败，请重试'**
+  String get settingsAsrProfileSecretSaveFailed;
+
+  /// No description provided for @settingsAsrProfileJournalFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法记录保存状态，配置未保存；请重试'**
+  String get settingsAsrProfileJournalFailed;
+
+  /// No description provided for @settingsAsrProfileTestSuccess.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务接受测试音频并返回了文本'**
+  String get settingsAsrProfileTestSuccess;
+
+  /// No description provided for @settingsAsrProfileTestFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'测试失败：{error}'**
+  String settingsAsrProfileTestFailed(String error);
+
+  /// No description provided for @settingsAsrProfileSecretUnconfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'凭据状态待确认，请重新保存该服务'**
+  String get settingsAsrProfileSecretUnconfirmed;
 }
 
 class _AppLocalizationsDelegate

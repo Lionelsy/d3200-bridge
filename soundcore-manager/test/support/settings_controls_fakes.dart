@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:anker_recorder/platform/asr_config.dart';
+import 'package:anker_recorder/platform/asr_profile.dart';
+import 'package:anker_recorder/platform/asr_secret_bundle.dart';
+import 'package:anker_recorder/platform/asr_service.dart';
 import 'package:anker_recorder/platform/audio_input_service.dart';
 import 'package:anker_recorder/platform/login_item_service.dart';
 import 'package:anker_recorder/state/device_delete_status.dart';
@@ -92,6 +95,135 @@ class SettingsControlsController extends RecorderController {
 
   @override
   Future<AsrSettings> loadAsrSettings() async => const AsrSettings();
+
+  int asrProbeCalls = 0;
+
+  @override
+  Future<void> probeAsrEnvironment() async {
+    asrProbeCalls++;
+    notifyListeners();
+  }
+
+  AsrProfilesDocument profilesDocument = AsrProfilesDocument.empty;
+  Map<String, AsrProfileCredentialStatus> profileCredentials =
+      <String, AsrProfileCredentialStatus>{};
+  final List<String?> activeProfileSets = <String?>[];
+  final List<AsrProfile> savedProfiles = <AsrProfile>[];
+  final List<String> deletedProfileIds = <String>[];
+  final List<String> testedProfileIds = <String>[];
+
+  @override
+  List<AsrProfile> get asrProfiles => profilesDocument.profiles;
+
+  @override
+  String? get activeAsrProfileId => profilesDocument.activeProfileId;
+
+  @override
+  bool get asrProfilesLoaded => true;
+
+  @override
+  Future<AsrProfilesDocument> loadAsrProfiles() async => profilesDocument;
+
+  @override
+  Future<bool> setActiveAsrProfile(String? profileId) async {
+    activeProfileSets.add(profileId);
+    profilesDocument = profilesDocument.copyWith(
+      activeProfileId: profileId,
+      clearActiveProfileId: profileId == null,
+    );
+    notifyListeners();
+    return true;
+  }
+
+  @override
+  AsrProfileCredentialStatus asrProfileCredentialStatusFor(String profileId) =>
+      profileCredentials[profileId] ??
+      super.asrProfileCredentialStatusFor(profileId);
+
+  @override
+  Future<AsrProfileSaveResult> saveAsrProfile({
+    required AsrProfile profile,
+    AsrSecretBundle? secretFields,
+    bool clearSecret = false,
+  }) async {
+    var saved = profile;
+    if (secretFields != null && secretFields.isNotEmpty) {
+      saved = saved.copyWith(
+        secretRef: saved.secretRef ?? 'memory:${saved.id}',
+        verifiedAt: null,
+      );
+      profileCredentials[saved.id] = AsrProfileCredentialStatus.complete;
+    } else if (clearSecret) {
+      saved = saved.copyWith(secretRef: null, verifiedAt: null);
+      profileCredentials[saved.id] = AsrProfileCredentialStatus.missing;
+    }
+    final next = profilesDocument.copyWith(
+      profiles: <AsrProfile>[
+        for (final p in profilesDocument.profiles)
+          if (p.id == saved.id) saved else p,
+        if (profilesDocument.profileById(saved.id) == null) saved,
+      ],
+    );
+    profilesDocument = next;
+    savedProfiles.add(saved);
+    notifyListeners();
+    return AsrProfileSaveResult.ok(
+      message: '已保存。',
+      document: next,
+      profile: saved,
+    );
+  }
+
+  @override
+  Future<AsrProfileSaveResult> deleteAsrProfile(String profileId) async {
+    final next = profilesDocument.copyWith(
+      profiles: <AsrProfile>[
+        for (final p in profilesDocument.profiles)
+          if (p.id != profileId) p,
+      ],
+      clearActiveProfileId: profilesDocument.activeProfileId == profileId,
+    );
+    profilesDocument = next;
+    profileCredentials.remove(profileId);
+    deletedProfileIds.add(profileId);
+    notifyListeners();
+    return AsrProfileSaveResult.ok(message: '已保存。', document: next);
+  }
+
+  @override
+  Future<AsrTranscriptionTestResult> testAsrProfile(
+    AsrProfile profile, {
+    AsrSecretBundle? secretFields,
+    bool savedProfile = true,
+  }) async {
+    testedProfileIds.add(profile.id);
+    if (savedProfile) {
+      final index = profilesDocument.profiles.indexWhere(
+        (p) => p.id == profile.id,
+      );
+      if (index >= 0) {
+        final existing = profilesDocument.profiles[index];
+        final verified = existing.copyWith(
+          verifiedAt: DateTime.now().toUtc().toIso8601String(),
+        );
+        profilesDocument = profilesDocument.copyWith(
+          profiles: <AsrProfile>[
+            for (final p in profilesDocument.profiles)
+              if (p.id == profile.id) verified else p,
+          ],
+        );
+        profileCredentials[profile.id] ??=
+            AsrProfileCredentialStatus.complete;
+        notifyListeners();
+      }
+    }
+    return const AsrTranscriptionTestResult(
+      kind: AsrTranscriptionTestKind.success,
+      message: '测试成功',
+      text: 'ok',
+    );
+  }
+
 
   @override
   Future<void> refreshLoginItemStatus() async {}

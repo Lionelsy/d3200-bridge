@@ -3527,5 +3527,130 @@
   "exportLabelEmpty": "请输入文件名",
   "exportLabelTooLong": "文件名不能超过 100 个字符",
   "exportLabelInvalidChars": "文件名不能包含 \\ / : * ? \" < > |",
-  "exportUnsupportedFormat": "不支持此文件格式"
+  "exportUnsupportedFormat": "不支持此文件格式",
+  "settingsAsrHubTitle": "转写服务",
+  "settingsAsrOptionOff": "不使用",
+  "settingsAsrGroupCloud": "云端服务",
+  "settingsAsrGroupLocal": "本地引擎",
+  "settingsAsrAddProfile": "添加服务",
+  "settingsAsrProfileLabel": "名称",
+  "settingsAsrProfileLabelHint": "例如：我的转写服务",
+  "settingsAsrProviderLabel": "服务商",
+  "settingsAsrProviderOpenAi": "OpenAI 兼容",
+  "settingsAsrProviderInference": "原生 /inference",
+  "settingsAsrProviderDoubao": "火山引擎豆包",
+  "settingsAsrProviderXfyunIat": "科大讯飞·语音听写",
+  "settingsAsrProviderXfyunLfasr": "科大讯飞·录音文件转写",
+  "settingsAsrProviderSiliconflow": "硅基流动",
+  "settingsAsrProviderTogether": "Together",
+  "settingsAsrProviderMistral": "Mistral",
+  "settingsAsrProviderGroq": "Groq",
+  "settingsAsrProviderCustom": "自定义",
+  "settingsAsrProfileEditTooltip": "编辑",
+  "settingsAsrProfileDeleteTooltip": "删除",
+  "settingsAsrProfileTestTooltip": "发送测试音频",
+  "settingsAsrSecretKey": "API Key",
+  "settingsAsrSecretAppId": "App ID",
+  "settingsAsrSecretApiSecret": "APISecret",
+  "settingsAsrSecretAccessToken": "Access Token",
+  "settingsAsrSecretHint": "留空保持不变",
+  "settingsAsrSecretHintNew": "请输入凭据",
+  "settingsAsrSecretStored": "已保存（留空保持不变）",
+  "settingsAsrOptionResourceId": "资源 ID",
+  "settingsAsrOptionAuthMode": "鉴权方式",
+  "settingsAsrOptionAuthModeAppKey": "App ID + Access Token",
+  "settingsAsrOptionAuthModeSingle": "单 Key 鉴权",
+  "settingsAsrOptionFileMode": "文件转写模式",
+  "settingsAsrOptionFileModeAuto": "自动（55 秒内用听写）",
+  "settingsAsrOptionFileModeIat": "语音听写",
+  "settingsAsrOptionFileModeLfasr": "录音文件转写",
+  "settingsAsrOptionFieldProfile": "兼容字段档",
+  "settingsAsrOptionFieldProfileOpenAi": "OpenAI 标准",
+  "settingsAsrOptionFieldProfileMinimal": "精简",
+  "settingsAsrOptionFieldProfileTogether": "Together",
+  "settingsAsrOptionFieldProfileMistral": "Mistral",
+  "settingsAsrStatusUnverified": "未验证",
+  "settingsAsrStatusCredentialMissing": "凭据缺失",
+  "settingsAsrStatusVerified": "已验证",
+  "settingsAsrStatusNotDownloaded": "未下载模型",
+  "settingsAsrDeleteTitle": "删除这个服务？",
+  "settingsAsrDeleteBody": "将删除配置「{name}」及其保存的凭据；历史录音与转写不受影响。",
+  "@settingsAsrDeleteBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrDeleteConfirmAction": "删除",
+  "settingsAsrNoProfiles": "还没有添加服务",
+  "settingsAsrLocalReserved": "本地引擎将在后续版本提供；当前可使用云端服务或填写本地地址。",
+  "settingsAsrPrivacyTitle": "隐私说明",
+  "settingsAsrPrivacyBody": "转写期间音频会发送到 {host}；关闭转写后不会建立任何连接。凭据保存在钥匙串。",
+  "@settingsAsrPrivacyBody": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrPrivacyAudio": "发送内容：转写期间的 16 kHz 单声道音频，以及你主动测试时的 1.5 秒合成测试音（不含人声）。",
+  "settingsAsrPrivacyWhen": "发送时机：仅在录音进行中、在详情页点击转写，或点击「发送测试音频」时；关闭转写后不建立连接。",
+  "settingsAsrPrivacyCredentials": "凭据存放：钥匙串（不可用时回退到 App 容器内 0600 文件）；日志不含密钥与音频。",
+  "settingsAsrPrivacyRetention": "留存：音频留存与服务商使用条款由 {provider} 决定。",
+  "@settingsAsrPrivacyRetention": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrPrivacyPolicyLink": "查看隐私政策",
+  "settingsAsrLocalPrivacyNote": "本地转写不上传音频；模型下载前会展示来源、许可、体积与校验和。",
+  "settingsAsrErrorAuth": "鉴权失败，请检查凭据是否正确",
+  "settingsAsrErrorNotEnabled": "该应用未开通此服务，请在服务商控制台开通后重试",
+  "settingsAsrErrorQuota": "配额不足或请求被限流，请稍后重试",
+  "settingsAsrErrorInvalidRequest": "请求参数不被接受，请检查配置后重试",
+  "settingsAsrErrorNetwork": "无法连接服务，请检查网络或端点地址",
+  "settingsAsrErrorTimeout": "请求超时，请稍后重试",
+  "settingsAsrErrorServer": "服务商内部错误，请稍后重试",
+  "settingsAsrErrorEmptyAudio": "音频为空或没有可识别的语音",
+  "settingsAsrErrorUnknown": "转写服务返回了未知错误",
+  "settingsAsrErrorClockSkew": "系统时间与服务商偏差超过 5 分钟，请校准系统时间",
+  "settingsAsrErrorInvalidAudio": "音频格式不受支持，请检查采样率与编码",
+  "settingsAsrErrorKeepAudio": "8 秒内没有收到音频，请保持连续送音频",
+  "settingsAsrErrorAudioTooLong": "音频时长超过单次限制，请缩短或分段后重试",
+  "settingsAsrErrorAudioTooShort": "音频时长过短，无法识别",
+  "settingsAsrErrorIdleTimeout": "会话空闲超时，请重试",
+  "settingsAsrErrorChunkTooLarge": "音频分块过大，请调小分块后重试",
+  "settingsAsrErrorNotConfigured": "请先选择或配置转写服务",
+  "settingsAsrFallbackIatNotice": "录音文件转写未开通或配额不足，已改用语音听写分段转写",
+  "settingsAsrProfileSaved": "已保存服务配置。",
+  "settingsAsrProfileCredentialMissing": "请填写必填凭据后再保存",
+  "settingsAsrProfileInvalidId": "配置标识无效",
+  "settingsAsrProfileInvalidSecret": "凭据格式无效：不能包含空格、换行或非 ASCII 字符",
+  "settingsAsrProfileNotFound": "配置不存在或已被删除",
+  "settingsAsrProfileDeleteFailed": "删除配置失败：{error}",
+  "@settingsAsrProfileDeleteFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrProfileUnsupportedSchema": "配置由更新版本的 App 创建，当前版本不会修改它",
+  "settingsAsrProfileCorrupt": "配置文件损坏；首次保存时会先备份原文件",
+  "settingsAsrProfileBlocked": "上次保存尚未确认，请先重新保存该服务",
+  "settingsAsrProfileSecretSaveFailed": "凭据保存失败，请重试",
+  "settingsAsrProfileJournalFailed": "无法记录保存状态，配置未保存；请重试",
+  "settingsAsrProfileTestSuccess": "服务接受测试音频并返回了文本",
+  "settingsAsrProfileTestFailed": "测试失败：{error}",
+  "@settingsAsrProfileTestFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrProfileSecretUnconfirmed": "凭据状态待确认，请重新保存该服务"
 }

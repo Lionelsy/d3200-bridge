@@ -23,6 +23,18 @@ class _AsrSectionState extends State<_AsrSection> {
   final TextEditingController _chunkSeconds = TextEditingController();
   final TextEditingController _timeoutMs = TextEditingController();
 
+  // Track D profile hub/editor state.
+  final TextEditingController _label = TextEditingController();
+  final _MaskableTextEditingController _appId =
+      _MaskableTextEditingController();
+  final _MaskableTextEditingController _apiSecret =
+      _MaskableTextEditingController();
+  final _MaskableTextEditingController _accessToken =
+      _MaskableTextEditingController();
+  final TextEditingController _resourceId = TextEditingController();
+  final TextEditingController _extraOptionName = TextEditingController();
+  final TextEditingController _extraOptionValue = TextEditingController();
+
   AsrMode _mode = AsrMode.auto;
   AsrApiProtocol _protocol = AsrApiProtocol.openAi;
   AsrSettings _settings = const AsrSettings();
@@ -40,6 +52,28 @@ class _AsrSectionState extends State<_AsrSection> {
   String _baselineChunk = '${AsrSettings.defaultChunkSeconds}';
   String _baselineTimeout = '${AsrSettings.defaultTimeoutMs}';
 
+  // Profile hub list/editor state.
+  List<AsrProfile> _profiles = <AsrProfile>[];
+  String? _activeProfileId;
+  String? _editingProfileId;
+  String? _draftProfileId;
+  String _provider = AsrProviderIds.openAi;
+  String _authMode = 'appKey';
+  String _fileMode = 'auto';
+  String _fieldProfile = 'openai';
+  bool _profileEditMode = false;
+  bool _editorOpen = true;
+  bool _profilesUnsupported = false;
+  bool _profilesCorrupt = false;
+  bool _profilesBlocked = false;
+  bool _showAddPicker = false;
+  String _baselineLabel = '';
+  String _baselineProvider = AsrProviderIds.openAi;
+  String _baselineResourceId = '';
+  String _baselineAuthMode = 'appKey';
+  String _baselineFileMode = 'auto';
+  String _baselineFieldProfile = 'openai';
+
   bool get _isDirty {
     if (!_loaded) return false;
     return _baseUrl.text != _baselineUrl ||
@@ -49,6 +83,16 @@ class _AsrSectionState extends State<_AsrSection> {
         _protocol != _baselineProtocol ||
         _chunkSeconds.text.trim() != _baselineChunk ||
         _timeoutMs.text.trim() != _baselineTimeout ||
+        (_profileEditMode &&
+            (_label.text != _baselineLabel ||
+                _provider != _baselineProvider ||
+                _resourceId.text.trim() != _baselineResourceId ||
+                _authMode != _baselineAuthMode ||
+                _fileMode != _baselineFileMode ||
+                _fieldProfile != _baselineFieldProfile ||
+                _appId.text.trim().isNotEmpty ||
+                _apiSecret.text.trim().isNotEmpty ||
+                _accessToken.text.trim().isNotEmpty)) ||
         _apiKey.text.trim().isNotEmpty ||
         _clearKey;
   }
@@ -85,34 +129,129 @@ class _AsrSectionState extends State<_AsrSection> {
     _language.dispose();
     _chunkSeconds.dispose();
     _timeoutMs.dispose();
+    _label.dispose();
+    _appId.dispose();
+    _apiSecret.dispose();
+    _accessToken.dispose();
+    _resourceId.dispose();
+    _extraOptionName.dispose();
+    _extraOptionValue.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
-    final settings = await context.read<RecorderController>().loadAsrSettings();
+    final controller = context.read<RecorderController>();
+    final settings = await controller.loadAsrSettings();
+    AsrProfilesDocument doc;
+    try {
+      doc = await controller.loadAsrProfiles();
+    } catch (_) {
+      doc = AsrProfilesDocument.empty;
+    }
     if (!mounted) return;
+    final legacyId = AsrProfileStoreLimits.legacyProfileId;
+    final active = doc.activeProfile;
+    final legacy = doc.profileById(legacyId);
+    AsrProfile? formProfile;
+    if (active != null) {
+      formProfile = active;
+    } else if (doc.migratedLegacy && legacy != null) {
+      // A freshly migrated legacy config stays editable in the legacy form
+      // even when activeProfileId is null (enabled=false).
+      formProfile = legacy;
+    }
+    final useProfileEditor =
+        formProfile != null &&
+        (formProfile.id != legacyId ||
+            (formProfile.provider != AsrProviderIds.openAi &&
+                formProfile.provider != AsrProviderIds.inference));
     final loadedMode = settings.protocol == AsrApiProtocol.inference
         ? AsrMode.batch
         : settings.mode;
+    final editorOpen = formProfile == null || formProfile.id == legacyId;
+    final provider = useProfileEditor
+        ? formProfile.provider
+        : settings.protocol == AsrApiProtocol.inference
+        ? AsrProviderIds.inference
+        : AsrProviderIds.openAi;
+    final initialResource =
+        formProfile?.optionString('resourceId') ??
+        (provider == AsrProviderIds.doubaoStream
+            ? 'volc.seedasr.sauc.duration'
+            : '');
+    final initialAuth = formProfile?.optionString('authMode') ?? 'appKey';
+    final initialFileMode = formProfile?.optionString('fileMode') ?? 'auto';
+    final initialFieldProfile =
+        formProfile?.optionString('fieldProfile') ??
+        (provider == AsrProviderIds.openAi ? 'openai' : '');
+    final label = formProfile?.label ?? '';
+    final baseUrl = useProfileEditor ? formProfile.baseUrl : settings.baseUrl;
+    final model = useProfileEditor ? formProfile.model : settings.model;
+    final language = useProfileEditor
+        ? formProfile.language
+        : settings.language;
+    final chunkSeconds = useProfileEditor
+        ? formProfile.chunkSeconds
+        : settings.chunkSeconds;
+    final timeoutMs = useProfileEditor
+        ? formProfile.timeoutMs
+        : settings.timeoutMs;
+    final mode = useProfileEditor
+        ? (provider == AsrProviderIds.inference
+              ? AsrMode.batch
+              : formProfile.mode)
+        : loadedMode;
+    final protocol = provider == AsrProviderIds.inference
+        ? AsrApiProtocol.inference
+        : AsrApiProtocol.openAi;
     setState(() {
       _settings = settings;
-      _baseUrl.text = settings.baseUrl;
-      _model.text = settings.model;
-      _language.text = settings.language;
-      _chunkSeconds.text = '${settings.chunkSeconds}';
-      _timeoutMs.text = '${settings.timeoutMs}';
-      _mode = loadedMode;
-      _protocol = settings.protocol;
-      _baselineUrl = settings.baseUrl;
-      _baselineModel = settings.model;
-      _baselineLanguage = settings.language;
-      _baselineMode = loadedMode;
-      _baselineProtocol = settings.protocol;
-      _baselineChunk = '${settings.chunkSeconds}';
-      _baselineTimeout = '${settings.timeoutMs}';
+      _profiles = List<AsrProfile>.from(doc.profiles);
+      _activeProfileId = doc.activeProfileId;
+      _profilesUnsupported = doc.unsupportedSchema;
+      _profilesCorrupt = doc.corrupt;
+      _profilesBlocked = controller.asrProfilesBlocked;
+      _editingProfileId = formProfile?.id;
+      _draftProfileId = null;
+      _profileEditMode = useProfileEditor;
+      _editorOpen = editorOpen;
+      _provider = provider;
+      _label.text = label;
+      _baseUrl.text = baseUrl;
+      _model.text = model;
+      _language.text = language;
+      _chunkSeconds.text = '$chunkSeconds';
+      _timeoutMs.text = '$timeoutMs';
+      _mode = mode;
+      _protocol = protocol;
+      _resourceId.text = initialResource;
+      _authMode = initialAuth;
+      _fileMode = initialFileMode;
+      _fieldProfile = initialFieldProfile;
+      _extraOptionName.clear();
+      _extraOptionValue.clear();
+      _baselineLabel = label;
+      _baselineProvider = provider;
+      _baselineResourceId = initialResource;
+      _baselineAuthMode = initialAuth;
+      _baselineFileMode = initialFileMode;
+      _baselineFieldProfile = initialFieldProfile;
+      _baselineUrl = baseUrl;
+      _baselineModel = model;
+      _baselineLanguage = language;
+      _baselineMode = mode;
+      _baselineProtocol = protocol;
+      _baselineChunk = '$chunkSeconds';
+      _baselineTimeout = '$timeoutMs';
+      _apiKey.clear();
+      _appId.clear();
+      _apiSecret.clear();
+      _accessToken.clear();
       _apiKeyError = null;
       _chunkError = null;
       _timeoutError = null;
+      _clearKey = false;
+      _testResult = null;
       _loaded = true;
     });
   }
@@ -145,6 +284,1307 @@ class _AsrSectionState extends State<_AsrSection> {
     });
   }
 
+  // ── Track D profile Hub helpers ─────────────────────────────────────
+
+  String _providerLabel(String providerId, AppLocalizations l) {
+    return switch (providerId) {
+      AsrProviderIds.openAi => l.settingsAsrProviderOpenAi,
+      AsrProviderIds.inference => l.settingsAsrProviderInference,
+      AsrProviderIds.doubaoStream => l.settingsAsrProviderDoubao,
+      AsrProviderIds.xfyunIat => l.settingsAsrProviderXfyunIat,
+      AsrProviderIds.xfyunLfasr => l.settingsAsrProviderXfyunLfasr,
+      _ => providerId,
+    };
+  }
+
+  String _catalogEntryLabel(AsrProviderCatalogEntry entry, AppLocalizations l) {
+    return switch (entry.id) {
+      'openai' => l.settingsAsrProviderOpenAi,
+      'groq' => l.settingsAsrProviderGroq,
+      'siliconflow' => l.settingsAsrProviderSiliconflow,
+      'together' => l.settingsAsrProviderTogether,
+      'mistral' => l.settingsAsrProviderMistral,
+      'custom' => l.settingsAsrProviderCustom,
+      'local' => l.presetLabelLocal,
+      'doubao' => l.settingsAsrProviderDoubao,
+      'xfyunIat' => l.settingsAsrProviderXfyunIat,
+      'xfyunLfasr' => l.settingsAsrProviderXfyunLfasr,
+      _ => entry.label,
+    };
+  }
+
+  bool _isLocalProfile(AsrProfile profile) =>
+      profile.provider == AsrProviderIds.inference;
+
+  bool _isCloudProvider(String providerId) =>
+      providerId != AsrProviderIds.inference;
+
+  AsrProviderAdapter? _adapterFor(String providerId) =>
+      AsrProviderRegistry.byId(providerId);
+
+  Set<String> _visibleSecretFields() {
+    final adapter = _adapterFor(_provider);
+    if (adapter == null) return <String>{AsrSecretFields.apiKey};
+    final schema = adapter.secretSchema;
+    final modeName = schema.modes.containsKey(_authMode)
+        ? _authMode
+        : schema.defaultMode;
+    final fields = schema.modes[modeName]?.fields ?? const <String>{};
+    if (_provider == AsrProviderIds.openAi ||
+        _provider == AsrProviderIds.inference) {
+      return <String>{AsrSecretFields.apiKey};
+    }
+    return fields;
+  }
+
+  bool _optionSupported(String optionKey) {
+    final adapter = _adapterFor(_provider);
+    if (adapter == null) return false;
+    if (optionKey == 'authMode' && adapter.secretSchema.modes.length > 1) {
+      return true;
+    }
+    if (optionKey == 'fieldProfile' && _provider == AsrProviderIds.openAi) {
+      return true;
+    }
+    return adapter.secretSchema.optionFields.containsKey(optionKey);
+  }
+
+  String _privacyHostForForm(String providerId) {
+    final raw = _baseUrl.text.trim();
+    if (raw.isNotEmpty) {
+      final uri = Uri.tryParse(raw);
+      if (uri != null && uri.host.isNotEmpty) return uri.host;
+    }
+    return switch (providerId) {
+      AsrProviderIds.openAi => 'api.openai.com',
+      AsrProviderIds.doubaoStream => 'openspeech.bytedance.com',
+      AsrProviderIds.xfyunIat => 'iat-api.xfyun.cn',
+      AsrProviderIds.xfyunLfasr => 'raasr.xfyun.cn',
+      AsrProviderIds.inference => '127.0.0.1',
+      _ => providerId,
+    };
+  }
+
+  void _captureBaselines() {
+    _baselineLabel = _label.text;
+    _baselineProvider = _provider;
+    _baselineResourceId = _resourceId.text.trim();
+    _baselineAuthMode = _authMode;
+    _baselineFileMode = _fileMode;
+    _baselineFieldProfile = _fieldProfile;
+    _baselineUrl = _baseUrl.text;
+    _baselineModel = _model.text;
+    _baselineLanguage = _language.text;
+    _baselineMode = _mode;
+    _baselineProtocol = _protocol;
+    _baselineChunk = _chunkSeconds.text.trim();
+    _baselineTimeout = _timeoutMs.text.trim();
+  }
+
+  void _setProviderDefaults(String providerId, {bool clearSecrets = false}) {
+    _provider = providerId;
+    if (providerId == AsrProviderIds.inference) {
+      _protocol = AsrApiProtocol.inference;
+      _mode = AsrMode.batch;
+    } else if (providerId == AsrProviderIds.doubaoStream ||
+        providerId == AsrProviderIds.xfyunIat) {
+      _protocol = AsrApiProtocol.openAi;
+      _mode = AsrMode.stream;
+    } else if (providerId == AsrProviderIds.xfyunLfasr) {
+      _protocol = AsrApiProtocol.openAi;
+      _mode = AsrMode.batch;
+    } else {
+      _protocol = AsrApiProtocol.openAi;
+      if (_mode == AsrMode.stream) _mode = AsrMode.batch;
+    }
+    _authMode = providerId == AsrProviderIds.doubaoStream
+        ? 'appKey'
+        : 'default';
+    _fileMode = 'auto';
+    _fieldProfile = providerId == AsrProviderIds.openAi ? 'openai' : '';
+    _resourceId.text = providerId == AsrProviderIds.doubaoStream
+        ? 'volc.seedasr.sauc.duration'
+        : '';
+    if (clearSecrets) {
+      _apiKey.clear();
+      _appId.clear();
+      _apiSecret.clear();
+      _accessToken.clear();
+    }
+  }
+
+  void _populateFromProfile(AsrProfile profile, {required bool editMode}) {
+    final isInference = profile.provider == AsrProviderIds.inference;
+    setState(() {
+      _editingProfileId = profile.id;
+      _draftProfileId = null;
+      _profileEditMode = editMode;
+      _editorOpen = true;
+      _provider = profile.provider;
+      _label.text = profile.label;
+      _baseUrl.text = profile.baseUrl;
+      _model.text = profile.model;
+      _language.text = profile.language;
+      _chunkSeconds.text = '${profile.chunkSeconds}';
+      _timeoutMs.text = '${profile.timeoutMs}';
+      _mode = isInference ? AsrMode.batch : profile.mode;
+      _protocol = isInference
+          ? AsrApiProtocol.inference
+          : AsrApiProtocol.openAi;
+      _authMode =
+          profile.optionString('authMode') ??
+          (profile.provider == AsrProviderIds.doubaoStream
+              ? 'appKey'
+              : 'default');
+      _fileMode = profile.optionString('fileMode') ?? 'auto';
+      _fieldProfile =
+          profile.optionString('fieldProfile') ??
+          (profile.provider == AsrProviderIds.openAi ? 'openai' : '');
+      _resourceId.text =
+          profile.optionString('resourceId') ??
+          (profile.provider == AsrProviderIds.doubaoStream
+              ? 'volc.seedasr.sauc.duration'
+              : '');
+      _apiKey.clear();
+      _appId.clear();
+      _apiSecret.clear();
+      _accessToken.clear();
+      _apiKeyError = null;
+      _chunkError = null;
+      _timeoutError = null;
+      _clearKey = false;
+      _testResult = null;
+      _captureBaselines();
+    });
+  }
+
+  Future<void> _selectAsrProfile(String? profileId) async {
+    if (_saving || _probing || _testing) return;
+    final controller = context.read<RecorderController>();
+    final ok = await controller.setActiveAsrProfile(profileId);
+    if (!mounted) return;
+    if (!ok) {
+      _showSnack(context.l10n.settingsAsrProfileNotFound);
+      return;
+    }
+    final profiles = controller.asrProfiles;
+    setState(() {
+      _activeProfileId = profileId;
+      if (profiles.isNotEmpty || profileId == null) {
+        _profiles = List<AsrProfile>.from(profiles);
+      }
+    });
+  }
+
+  Future<void> _showAddServicePicker() async {
+    if (_saving || _probing || _testing) return;
+    setState(() => _showAddPicker = true);
+    final l = context.l10n;
+    AsrProviderCatalogEntry? selected;
+    try {
+      selected = await showDialog<AsrProviderCatalogEntry>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          key: const ValueKey('settings-asr-add-dialog'),
+          title: Text(l.settingsAsrAddProfile),
+          content: SizedBox(
+            width: 380,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  for (final entry in transcriptionProviderCatalog)
+                    ListTile(
+                      key: ValueKey('settings-asr-preset-${entry.id}'),
+                      dense: true,
+                      title: Text(_catalogEntryLabel(entry, l)),
+                      subtitle: Text(_providerLabel(entry.providerId, l)),
+                      onTap: () => Navigator.of(dialogContext).pop(entry),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(l.commonCancel),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _showAddPicker = false);
+    }
+    if (!mounted || selected == null) return;
+    _applyCatalogEntry(selected);
+  }
+
+  void _applyCatalogEntry(AsrProviderCatalogEntry entry) {
+    final l = context.l10n;
+    final controller = context.read<RecorderController>();
+    final id = controller.generateAsrProfileId();
+    setState(() {
+      _draftProfileId = id;
+      _editingProfileId = null;
+      _profileEditMode = true;
+      _editorOpen = true;
+      _provider = entry.providerId;
+      _label.text = _catalogEntryLabel(entry, l);
+      _baseUrl.text = entry.baseUrl;
+      _model.text = entry.model;
+      final language = entry.language;
+      if (language != null) _language.text = language;
+      _protocol = entry.protocol;
+      _mode = entry.protocol == AsrApiProtocol.inference
+          ? AsrMode.batch
+          : entry.mode;
+      _chunkSeconds.text = '${AsrSettings.defaultChunkSeconds}';
+      _timeoutMs.text = '${AsrSettings.defaultTimeoutMs}';
+      _resourceId.text =
+          (entry.options['resourceId'] as String?) ??
+          (entry.providerId == AsrProviderIds.doubaoStream
+              ? 'volc.seedasr.sauc.duration'
+              : '');
+      _authMode =
+          (entry.options['authMode'] as String?) ??
+          (entry.providerId == AsrProviderIds.doubaoStream
+              ? 'appKey'
+              : 'default');
+      _fileMode = (entry.options['fileMode'] as String?) ?? 'auto';
+      _fieldProfile =
+          (entry.options['fieldProfile'] as String?) ??
+          (entry.providerId == AsrProviderIds.openAi ? 'openai' : '');
+      _apiKey.clear();
+      _appId.clear();
+      _apiSecret.clear();
+      _accessToken.clear();
+      _apiKeyError = null;
+      _chunkError = null;
+      _timeoutError = null;
+      _clearKey = false;
+      _testResult = null;
+      _captureBaselines();
+    });
+  }
+
+  AsrSecretBundle _secretBundleFromForm() => AsrSecretBundle(
+    apiKey: _apiKey.text.trim(),
+    appId: _appId.text.trim(),
+    apiSecret: _apiSecret.text.trim(),
+    accessToken: _accessToken.text.trim(),
+  );
+
+  AsrProfile _profileFromForm(AppLocalizations l, {String? id}) {
+    final resolvedId =
+        id ??
+        _editingProfileId ??
+        _draftProfileId ??
+        context.read<RecorderController>().generateAsrProfileId();
+    AsrProfile? existing;
+    for (final profile in _profiles) {
+      if (profile.id == resolvedId) {
+        existing = profile;
+        break;
+      }
+    }
+    final options = <String, Object?>{...?existing?.options};
+    switch (_provider) {
+      case AsrProviderIds.doubaoStream:
+        final resource = _resourceId.text.trim();
+        options['resourceId'] = resource.isEmpty
+            ? 'volc.seedasr.sauc.duration'
+            : resource;
+        options['authMode'] = _authMode;
+      case AsrProviderIds.xfyunLfasr:
+        options['fileMode'] = _fileMode;
+      case AsrProviderIds.openAi:
+        if (_fieldProfile.isNotEmpty) {
+          options['fieldProfile'] = _fieldProfile;
+        }
+      default:
+        if (_fieldProfile.isNotEmpty) {
+          options['fieldProfile'] = _fieldProfile;
+        }
+    }
+    final label = _label.text.trim().isEmpty
+        ? _providerLabel(_provider, l)
+        : _label.text.trim();
+    return AsrProfile(
+      id: resolvedId,
+      label: label,
+      provider: _provider,
+      baseUrl: _baseUrl.text.trim(),
+      model: _model.text.trim(),
+      language: _language.text.trim(),
+      mode: _provider == AsrProviderIds.inference ? AsrMode.batch : _mode,
+      chunkSeconds:
+          int.tryParse(_chunkSeconds.text.trim()) ??
+          AsrSettings.defaultChunkSeconds,
+      timeoutMs:
+          int.tryParse(_timeoutMs.text.trim()) ?? AsrSettings.defaultTimeoutMs,
+      options: options,
+      secretRef: existing?.secretRef,
+      verifiedAt: existing?.verifiedAt,
+    );
+  }
+
+  String? _validateChunkTimeout(AppLocalizations l) {
+    final chunk = int.tryParse(_chunkSeconds.text.trim());
+    final timeout = int.tryParse(_timeoutMs.text.trim());
+    final chunkError =
+        chunk == null ||
+            chunk < AsrSettings.minChunkSeconds ||
+            chunk > AsrSettings.maxChunkSeconds
+        ? l.asrSettingsChunkRangeError(
+            AsrSettings.minChunkSeconds,
+            AsrSettings.maxChunkSeconds,
+            AsrSettings.defaultChunkSeconds,
+          )
+        : null;
+    final timeoutError = _timeoutValidationError(timeout, l);
+    if (chunkError == null && timeoutError == null) return null;
+    setState(() {
+      _apiKeyError = null;
+      _chunkError = chunkError;
+      _timeoutError = timeoutError;
+    });
+    return chunkError ?? timeoutError;
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _saveProfile() async {
+    if (_saving || _probing || _testing) return;
+    final l = context.l10n;
+    final validation = _validateChunkTimeout(l);
+    if (validation != null) {
+      _showSnack(l.asrSettingsUnsavedSnack(validation));
+      return;
+    }
+    final secret = _secretBundleFromForm();
+    if (!secret.isValid) {
+      _showSnack(l.settingsAsrProfileInvalidSecret);
+      return;
+    }
+    final rawUrl = _baseUrl.text.trim();
+    if (rawUrl.isNotEmpty && normalizedAsrBaseUrl(rawUrl) == null) {
+      _showSnack(l.asrErrorInvalidUrl);
+      return;
+    }
+    final controller = context.read<RecorderController>();
+    final profile = _profileFromForm(l);
+    setState(() {
+      _saving = true;
+      _apiKeyError = null;
+      _chunkError = null;
+      _timeoutError = null;
+    });
+    late final AsrProfileSaveResult result;
+    try {
+      result = await controller.saveAsrProfile(
+        profile: profile,
+        secretFields: secret.isEmpty ? null : secret,
+        clearSecret: _clearKey && secret.isEmpty,
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+    if (!mounted) return;
+    if (result.ok) {
+      final next = result.profile ?? profile;
+      setState(() {
+        _profiles = List<AsrProfile>.from(result.document.profiles);
+        _activeProfileId = result.document.activeProfileId;
+        _editingProfileId = next.id;
+        _draftProfileId = null;
+        _profileEditMode = true;
+        _editorOpen = true;
+        _provider = next.provider;
+        _label.text = next.label;
+        _baseUrl.text = next.baseUrl;
+        _model.text = next.model;
+        _language.text = next.language;
+        _chunkSeconds.text = '${next.chunkSeconds}';
+        _timeoutMs.text = '${next.timeoutMs}';
+        _mode = next.provider == AsrProviderIds.inference
+            ? AsrMode.batch
+            : next.mode;
+        _protocol = next.provider == AsrProviderIds.inference
+            ? AsrApiProtocol.inference
+            : AsrApiProtocol.openAi;
+        _authMode =
+            next.optionString('authMode') ??
+            (next.provider == AsrProviderIds.doubaoStream
+                ? 'appKey'
+                : 'default');
+        _fileMode = next.optionString('fileMode') ?? 'auto';
+        _fieldProfile =
+            next.optionString('fieldProfile') ??
+            (next.provider == AsrProviderIds.openAi ? 'openai' : '');
+        _resourceId.text =
+            next.optionString('resourceId') ??
+            (next.provider == AsrProviderIds.doubaoStream
+                ? 'volc.seedasr.sauc.duration'
+                : '');
+        _apiKey.clear();
+        _appId.clear();
+        _apiSecret.clear();
+        _accessToken.clear();
+        _apiKeyError = null;
+        _chunkError = null;
+        _timeoutError = null;
+        _clearKey = false;
+        _testResult = null;
+        _captureBaselines();
+      });
+    }
+    _showSnack(result.message);
+  }
+
+  Future<void> _deleteProfile(AsrProfile profile) async {
+    if (_saving || _probing || _testing) return;
+    final l = context.l10n;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const ValueKey('settings-asr-delete-dialog'),
+        title: Text(l.settingsAsrDeleteTitle),
+        content: Text(l.settingsAsrDeleteBody(profile.label)),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l.commonCancel),
+          ),
+          FilledButton(
+            key: const ValueKey('settings-asr-delete-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l.settingsAsrDeleteConfirmAction),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    final controller = context.read<RecorderController>();
+    setState(() => _saving = true);
+    late final AsrProfileSaveResult result;
+    try {
+      result = await controller.deleteAsrProfile(profile.id);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+    if (!mounted) return;
+    if (result.ok) {
+      setState(() {
+        _profiles = List<AsrProfile>.from(result.document.profiles);
+        _activeProfileId = result.document.activeProfileId;
+        if (_editingProfileId == profile.id) {
+          _editingProfileId = null;
+          _draftProfileId = null;
+          _profileEditMode = false;
+          _editorOpen = true;
+          _provider = AsrProviderIds.openAi;
+          _label.clear();
+          _baseUrl.clear();
+          _model.clear();
+          _language.clear();
+          _apiKey.clear();
+          _appId.clear();
+          _apiSecret.clear();
+          _accessToken.clear();
+          _resourceId.clear();
+          _mode = AsrMode.auto;
+          _protocol = AsrApiProtocol.openAi;
+          _testResult = null;
+          _captureBaselines();
+        }
+      });
+    }
+    _showSnack(result.message);
+  }
+
+  Future<void> _testProfileRow(AsrProfile profile) async {
+    if (_testing || _saving || _probing) return;
+    final controller = context.read<RecorderController>();
+    setState(() => _testing = true);
+    late final AsrTranscriptionTestResult result;
+    try {
+      result = await controller.testAsrProfile(profile, savedProfile: true);
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
+    if (!mounted) return;
+    setState(() {
+      _profiles = List<AsrProfile>.from(controller.asrProfiles);
+      _activeProfileId = controller.activeAsrProfileId;
+    });
+    _showSnack(
+      result.isSuccess
+          ? context.l10n.settingsAsrProfileTestSuccess
+          : result.message,
+    );
+  }
+
+  Future<void> _testProfileForm() async {
+    if (_testing || _saving || _probing) return;
+    final l = context.l10n;
+    final validation = _validateChunkTimeout(l);
+    if (validation != null) {
+      _showSnack(l.asrSettingsNotTestedSnack(validation));
+      return;
+    }
+    final secret = _secretBundleFromForm();
+    if (!secret.isValid) {
+      _showSnack(l.settingsAsrProfileInvalidSecret);
+      return;
+    }
+    final rawUrl = _baseUrl.text.trim();
+    if (rawUrl.isNotEmpty && normalizedAsrBaseUrl(rawUrl) == null) {
+      _showSnack(l.asrErrorInvalidUrl);
+      return;
+    }
+    final controller = context.read<RecorderController>();
+    final profile = _profileFromForm(l);
+    final saved = _profiles.any((item) => item.id == profile.id);
+    setState(() {
+      _testing = true;
+      _testResult = null;
+    });
+    late final AsrTranscriptionTestResult result;
+    try {
+      result = await controller.testAsrProfile(
+        profile,
+        secretFields: secret.isEmpty ? null : secret,
+        savedProfile: saved,
+      );
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
+    if (!mounted) return;
+    setState(() {
+      _testResult = result;
+      if (result.isSuccess && saved) {
+        _profiles = List<AsrProfile>.from(controller.asrProfiles);
+        _activeProfileId = controller.activeAsrProfileId;
+      }
+    });
+  }
+
+  Widget _profileStatusBadge(
+    AsrProfile profile,
+    AppLocalizations l,
+    RecorderController c,
+  ) {
+    final status = c.asrProfileCredentialStatusFor(profile.id);
+    final String label;
+    final Color color;
+    if (status != AsrProfileCredentialStatus.complete) {
+      label = l.settingsAsrStatusCredentialMissing;
+      color = AppColors.warning;
+    } else if (profile.hasVerifiedAt) {
+      label = l.settingsAsrStatusVerified;
+      color = AppColors.textSecondary;
+    } else {
+      label = l.settingsAsrStatusUnverified;
+      color = AppColors.textSecondary;
+    }
+    return Text(
+      label,
+      key: ValueKey('settings-asr-profile-status-${profile.id}'),
+      style: TextStyle(color: color, fontSize: 12, height: 1.3),
+    );
+  }
+
+  Widget _profileRow(
+    AsrProfile profile,
+    AppLocalizations l,
+    RecorderController c,
+  ) {
+    final selected = _activeProfileId == profile.id;
+    final status = c.asrProfileCredentialStatusFor(profile.id);
+    return Container(
+      key: ValueKey('settings-asr-profile-${profile.id}'),
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          IconButton(
+            key: ValueKey('settings-asr-profile-select-${profile.id}'),
+            tooltip: selected
+                ? l.settingsAsrStatusVerified
+                : l.settingsAsrProfileLabel,
+            onPressed: (_saving || _probing || _testing)
+                ? null
+                : () => _selectAsrProfile(profile.id),
+            icon: Icon(
+              selected ? Icons.radio_button_checked : Icons.radio_button_off,
+              size: 20,
+              color: selected ? AppColors.accent : AppColors.textMuted,
+            ),
+            constraints: const BoxConstraints.tightFor(
+              width: AppLayout.controlMd,
+              height: AppLayout.controlMd,
+            ),
+            padding: EdgeInsets.zero,
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  profile.label,
+                  style: AppType.rowTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                _profileStatusBadge(profile, l, c),
+              ],
+            ),
+          ),
+          if (selected && status == AsrProfileCredentialStatus.complete)
+            Tooltip(
+              message: l.settingsAsrProfileTestTooltip,
+              child: TextButton(
+                key: ValueKey('settings-asr-profile-test-${profile.id}'),
+                style: _rowActionStyle,
+                onPressed: _testing || _saving || _probing
+                    ? null
+                    : () => _testProfileRow(profile),
+                child: Text(l.asrSettingsTestAction),
+              ),
+            )
+          else
+            IconButton(
+              key: ValueKey('settings-asr-profile-test-${profile.id}'),
+              tooltip: l.settingsAsrProfileTestTooltip,
+              onPressed: _testing || _saving || _probing
+                  ? null
+                  : () => _testProfileRow(profile),
+              icon: const Icon(Icons.graphic_eq, size: 18),
+            ),
+          IconButton(
+            key: ValueKey('settings-asr-profile-edit-${profile.id}'),
+            tooltip: l.settingsAsrProfileEditTooltip,
+            onPressed: _saving || _probing || _testing
+                ? null
+                : () => _populateFromProfile(profile, editMode: true),
+            icon: const Icon(Icons.edit_outlined, size: 18),
+          ),
+          IconButton(
+            key: ValueKey('settings-asr-profile-delete-${profile.id}'),
+            tooltip: l.settingsAsrProfileDeleteTooltip,
+            onPressed: _saving || _probing || _testing
+                ? null
+                : () => _deleteProfile(profile),
+            icon: const Icon(Icons.delete_outline, size: 18),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHub(AppLocalizations l, RecorderController c) {
+    final cloud = _profiles.where((p) => !_isLocalProfile(p)).toList();
+    final local = _profiles.where(_isLocalProfile).toList();
+    final reserved = transcriptionProviderCatalog.lastWhere(
+      (entry) => entry.providerId == AsrProviderIds.inference,
+      orElse: () => transcriptionProviderCatalog.last,
+    );
+    return Column(
+      key: const ValueKey('settings-asr-hub'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          l.settingsAsrHubTitle,
+          style: const TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            height: 1.3,
+          ),
+        ),
+        if (_profilesUnsupported)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: Text(
+              l.settingsAsrProfileUnsupportedSchema,
+              key: const ValueKey('settings-asr-profiles-unsupported'),
+              style: const TextStyle(
+                color: AppColors.warning,
+                fontSize: 12,
+                height: 1.3,
+              ),
+            ),
+          ),
+        if (_profilesCorrupt)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: Text(
+              l.settingsAsrProfileCorrupt,
+              key: const ValueKey('settings-asr-profiles-corrupt'),
+              style: const TextStyle(
+                color: AppColors.warning,
+                fontSize: 12,
+                height: 1.3,
+              ),
+            ),
+          ),
+        if (_profilesBlocked)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: Text(
+              l.settingsAsrProfileBlocked,
+              key: const ValueKey('settings-asr-profiles-blocked'),
+              style: const TextStyle(
+                color: AppColors.warning,
+                fontSize: 12,
+                height: 1.3,
+              ),
+            ),
+          ),
+        const SizedBox(height: AppSpacing.xs),
+        Container(
+          key: const ValueKey('settings-asr-profile-list'),
+          decoration: BoxDecoration(
+            borderRadius: AppRadius.controlBorder,
+            border: Border.all(color: AppColors.border),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              InkWell(
+                key: const ValueKey('settings-asr-profile-off'),
+                canRequestFocus: false,
+                onTap: (_saving || _probing || _testing)
+                    ? null
+                    : () => _selectAsrProfile(null),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        key: const ValueKey('settings-asr-profile-select-off'),
+                        onPressed: (_saving || _probing || _testing)
+                            ? null
+                            : () => _selectAsrProfile(null),
+                        icon: Icon(
+                          _activeProfileId == null
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_off,
+                          size: 20,
+                          color: _activeProfileId == null
+                              ? AppColors.accent
+                              : AppColors.textMuted,
+                        ),
+                        constraints: const BoxConstraints.tightFor(
+                          width: AppLayout.controlMd,
+                          height: AppLayout.controlMd,
+                        ),
+                        padding: EdgeInsets.zero,
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(
+                        child: Text(
+                          l.settingsAsrOptionOff,
+                          style: AppType.rowTitle,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.xs, bottom: 2),
+                child: Text(
+                  l.settingsAsrGroupCloud,
+                  style: const TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+              if (cloud.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+                  child: Text(
+                    l.settingsAsrNoProfiles,
+                    key: const ValueKey('settings-asr-no-profiles'),
+                    style: AppType.secondary,
+                  ),
+                )
+              else
+                for (final profile in cloud) _profileRow(profile, l, c),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.xs, bottom: 2),
+                child: Text(
+                  l.settingsAsrGroupLocal,
+                  style: const TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+              for (final profile in local) _profileRow(profile, l, c),
+              Padding(
+                key: const ValueKey('settings-asr-local-reserved'),
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            reserved.label,
+                            style: AppType.secondary,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            l.settingsAsrStatusNotDownloaded,
+                            style: const TextStyle(
+                              color: AppColors.textMuted,
+                              fontSize: 11,
+                              height: 1.3,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: const ValueKey('settings-asr-add'),
+                style: const ButtonStyle(
+                  minimumSize: WidgetStatePropertyAll(
+                    Size(0, AppLayout.controlMd),
+                  ),
+                ),
+                onPressed: _saving || _probing || _testing
+                    ? null
+                    : _showAddServicePicker,
+                icon: const Icon(Icons.add, size: 16),
+                label: Text(l.settingsAsrAddProfile),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xxs),
+            Text(
+              _isLocalProfile(_profileFromFormPreview())
+                  ? l.settingsAsrLocalPrivacyNote
+                  : l.settingsAsrLocalReserved,
+              style: const TextStyle(
+                color: AppColors.textMuted,
+                fontSize: 11,
+                height: 1.3,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  AsrProfile _profileFromFormPreview() => AsrProfile(
+    id: _editingProfileId ?? _draftProfileId ?? 'p_preview0',
+    label: _label.text,
+    provider: _provider,
+    options: _provider == AsrProviderIds.doubaoStream
+        ? <String, Object?>{
+            'authMode': _authMode,
+            'resourceId': _resourceId.text,
+          }
+        : _provider == AsrProviderIds.xfyunLfasr
+        ? <String, Object?>{'fileMode': _fileMode}
+        : const <String, Object?>{},
+  );
+
+  Widget _buildPrivacyCard(AppLocalizations l) {
+    if (!_isCloudProvider(_provider)) return const SizedBox.shrink();
+    final host = _privacyHostForForm(_provider);
+    final providerLabel = _providerLabel(_provider, l);
+    final entry = transcriptionProviderCatalog
+        .where((item) => item.providerId == _provider)
+        .cast<AsrProviderCatalogEntry?>()
+        .firstWhere((item) => item?.privacyUrl != null, orElse: () => null);
+    return Container(
+      key: const ValueKey('settings-asr-privacy'),
+      margin: const EdgeInsets.only(top: AppSpacing.sm),
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: AppRadius.controlBorder,
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            l.settingsAsrPrivacyTitle,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              height: 1.3,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(l.settingsAsrPrivacyBody(host), style: AppType.secondary),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(l.settingsAsrPrivacyAudio, style: AppType.secondary),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(l.settingsAsrPrivacyWhen, style: AppType.secondary),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(l.settingsAsrPrivacyCredentials, style: AppType.secondary),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            l.settingsAsrPrivacyRetention(providerLabel),
+            style: AppType.secondary,
+          ),
+          if (entry?.privacyUrl != null) ...[
+            const SizedBox(height: AppSpacing.xxs),
+            Text(
+              l.settingsAsrPrivacyPolicyLink,
+              style: const TextStyle(
+                color: AppColors.textMuted,
+                fontSize: 11,
+                height: 1.3,
+              ),
+            ),
+            SelectableText(
+              entry!.privacyUrl!,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 11,
+                height: 1.3,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOptionDropdown({
+    required String optionKey,
+    required String label,
+    required String value,
+    required List<(String, String)> options,
+    required bool enabled,
+  }) {
+    return InputDecorator(
+      decoration: InputDecoration(
+        isDense: true,
+        labelText: label,
+        border: const OutlineInputBorder(borderRadius: AppRadius.controlBorder),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: AppSpacing.xs,
+        ),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          key: ValueKey('settings-asr-option-$optionKey'),
+          value: options.any((item) => item.$1 == value) ? value : null,
+          isExpanded: true,
+          isDense: true,
+          items: [
+            for (final option in options)
+              DropdownMenuItem<String>(
+                value: option.$1,
+                child: Text(option.$2, overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: enabled
+              ? (next) {
+                  if (next == null) return;
+                  setState(() {
+                    _setOptionValue(optionKey, next);
+                    _testResult = null;
+                  });
+                }
+              : null,
+        ),
+      ),
+    );
+  }
+
+  void _setOptionValue(String optionKey, String value) {
+    switch (optionKey) {
+      case 'authMode':
+        _authMode = value;
+      case 'fileMode':
+        _fileMode = value;
+      case 'fieldProfile':
+        _fieldProfile = value;
+      default:
+        _resourceId.text = value;
+    }
+  }
+
+  Widget _buildProviderAndSecretEditor(AppLocalizations l) {
+    final adapter = _adapterFor(_provider);
+    final providerIds = <String>[
+      for (final entry in transcriptionProviderCatalog) entry.providerId,
+    ];
+    final uniqueProviders = <String>[];
+    for (final id in providerIds) {
+      if (!uniqueProviders.contains(id)) uniqueProviders.add(id);
+    }
+    final fields = _visibleSecretFields();
+    final editingExisting =
+        _editingProfileId != null &&
+        _profiles.any((p) => p.id == _editingProfileId);
+    final keyHint = _profileEditMode
+        ? editingExisting
+              ? l.settingsAsrSecretStored
+              : l.settingsAsrSecretHintNew
+        : _keyHint(l);
+    final secretHint = editingExisting
+        ? l.settingsAsrSecretHint
+        : l.settingsAsrSecretHintNew;
+    final showSecretKey =
+        !_profileEditMode || fields.contains(AsrSecretFields.apiKey);
+    final hasStoredProfileSecret =
+        _profileEditMode &&
+        editingExisting &&
+        _profiles.any((p) => p.id == _editingProfileId && p.secretRef != null);
+    final showClear =
+        (!_profileEditMode && _settings.apiKeyRef != null) ||
+        hasStoredProfileSecret;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _AsrField(
+          key: const ValueKey('settings-asr-label'),
+          controller: _label,
+          label: l.settingsAsrProfileLabel,
+          hint: l.settingsAsrProfileLabelHint,
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        InputDecorator(
+          decoration: InputDecoration(
+            isDense: true,
+            labelText: l.settingsAsrProviderLabel,
+            border: const OutlineInputBorder(
+              borderRadius: AppRadius.controlBorder,
+            ),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
+            ),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              key: const ValueKey('settings-asr-provider'),
+              value: uniqueProviders.contains(_provider) ? _provider : null,
+              isExpanded: true,
+              isDense: true,
+              items: [
+                for (final id in uniqueProviders)
+                  DropdownMenuItem<String>(
+                    value: id,
+                    child: Text(
+                      _providerLabel(id, l),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: (_saving || _probing || _testing)
+                  ? null
+                  : (next) {
+                      if (next == null) return;
+                      setState(() {
+                        _setProviderDefaults(next, clearSecrets: true);
+                        _testResult = null;
+                      });
+                    },
+            ),
+          ),
+        ),
+        if (showSecretKey) ...[
+          const SizedBox(height: AppSpacing.sm),
+          _AsrField(
+            key: const ValueKey('settings-asr-api-key'),
+            controller: _apiKey,
+            label: l.settingsAsrSecretKey,
+            hint: keyHint,
+            obscureText: !_apiKeyVisible,
+            errorText: _apiKeyError,
+            onChanged: _onKeyInputChanged,
+            suffixIcon: IconButton(
+              key: const ValueKey('settings-asr-api-key-visibility'),
+              tooltip: _apiKeyVisible
+                  ? l.asrSettingsHideKeyTooltip
+                  : l.asrSettingsShowKeyTooltip,
+              onPressed: () {
+                final next = !_apiKeyVisible;
+                if (!next) FocusScope.of(context).unfocus();
+                setState(() => _apiKeyVisible = next);
+              },
+              icon: Icon(
+                _apiKeyVisible ? Icons.visibility_off : Icons.visibility,
+              ),
+              iconSize: 18,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(
+                width: AppLayout.controlMd,
+                height: AppLayout.controlMd,
+              ),
+            ),
+          ),
+        ],
+        if (fields.contains(AsrSecretFields.appId)) ...[
+          const SizedBox(height: AppSpacing.sm),
+          _AsrField(
+            key: const ValueKey('settings-asr-secret-app-id'),
+            controller: _appId,
+            label: l.settingsAsrSecretAppId,
+            hint: secretHint,
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
+        if (fields.contains(AsrSecretFields.apiSecret)) ...[
+          const SizedBox(height: AppSpacing.sm),
+          _AsrField(
+            key: const ValueKey('settings-asr-secret-api-secret'),
+            controller: _apiSecret,
+            label: l.settingsAsrSecretApiSecret,
+            hint: secretHint,
+            obscureText: true,
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
+        if (fields.contains(AsrSecretFields.accessToken)) ...[
+          const SizedBox(height: AppSpacing.sm),
+          _AsrField(
+            key: const ValueKey('settings-asr-secret-access-token'),
+            controller: _accessToken,
+            label: l.settingsAsrSecretAccessToken,
+            hint: secretHint,
+            obscureText: true,
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
+        if (showClear && !_apiKeyHasText) ...[
+          if (!_clearKey)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                key: const ValueKey('settings-asr-clear-key'),
+                style: _rowActionStyle,
+                onPressed: _saving
+                    ? null
+                    : () => setState(() => _clearKey = true),
+                child: Text(l.asrSettingsClearSavedKey),
+              ),
+            )
+          else
+            Row(
+              key: const ValueKey('settings-asr-clear-key-pending'),
+              children: [
+                Expanded(
+                  child: Text(
+                    l.asrSettingsClearKeyPending,
+                    style: AppType.secondary,
+                  ),
+                ),
+                TextButton(
+                  key: const ValueKey('settings-asr-clear-key-cancel'),
+                  style: _rowActionStyle,
+                  onPressed: _saving
+                      ? null
+                      : () => setState(() => _clearKey = false),
+                  child: Text(l.commonCancel),
+                ),
+              ],
+            ),
+        ],
+        if (_optionSupported('authMode') &&
+            (adapter?.secretSchema.modes.length ?? 0) > 1) ...[
+          const SizedBox(height: AppSpacing.sm),
+          _buildOptionDropdown(
+            optionKey: 'authMode',
+            label: l.settingsAsrOptionAuthMode,
+            value: _authMode,
+            options: [
+              ('appKey', l.settingsAsrOptionAuthModeAppKey),
+              ('apiKey', l.settingsAsrOptionAuthModeSingle),
+            ],
+            enabled: !(_saving || _probing || _testing),
+          ),
+        ],
+        if (_optionSupported('resourceId')) ...[
+          const SizedBox(height: AppSpacing.sm),
+          _AsrField(
+            key: const ValueKey('settings-asr-option-resourceId'),
+            controller: _resourceId,
+            label: l.settingsAsrOptionResourceId,
+            hint: 'volc.seedasr.sauc.duration',
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
+        if (_optionSupported('fileMode')) ...[
+          const SizedBox(height: AppSpacing.sm),
+          _buildOptionDropdown(
+            optionKey: 'fileMode',
+            label: l.settingsAsrOptionFileMode,
+            value: _fileMode,
+            options: [
+              ('auto', l.settingsAsrOptionFileModeAuto),
+              ('iat', l.settingsAsrOptionFileModeIat),
+              ('lfasr', l.settingsAsrOptionFileModeLfasr),
+            ],
+            enabled: !(_saving || _probing || _testing),
+          ),
+        ],
+        if (_optionSupported('fieldProfile')) ...[
+          const SizedBox(height: AppSpacing.sm),
+          _buildOptionDropdown(
+            optionKey: 'fieldProfile',
+            label: l.settingsAsrOptionFieldProfile,
+            value: _fieldProfile,
+            options: [
+              ('openai', l.settingsAsrOptionFieldProfileOpenAi),
+              ('minimal', l.settingsAsrOptionFieldProfileMinimal),
+              ('together', l.settingsAsrOptionFieldProfileTogether),
+              ('mistral', l.settingsAsrOptionFieldProfileMistral),
+            ],
+            enabled: !(_saving || _probing || _testing),
+          ),
+        ],
+      ],
+    );
+  }
+
   /// Exact copy for the request-timeout validation, shared by 保存 and
   /// 发送测试音频 so the two paths cannot drift.
   static String? _timeoutValidationError(int? timeout, AppLocalizations l) {
@@ -162,6 +1602,10 @@ class _AsrSectionState extends State<_AsrSection> {
 
   Future<void> _save() async {
     if (_saving || _probing || _testing) return;
+    if (_profileEditMode) {
+      await _saveProfile();
+      return;
+    }
     final l = context.l10n;
     // Validate before touching the key backend, the settings file or the
     // running session: an out-of-range value must never be silently clamped.
@@ -299,6 +1743,10 @@ class _AsrSectionState extends State<_AsrSection> {
   /// untouched.
   Future<void> _testTranscription() async {
     if (_testing || _saving || _probing) return;
+    if (_profileEditMode) {
+      await _testProfileForm();
+      return;
+    }
     final l = context.l10n;
     final rawTimeout = int.tryParse(_timeoutMs.text.trim());
     final timeoutError = _timeoutValidationError(rawTimeout, l);
@@ -311,9 +1759,7 @@ class _AsrSectionState extends State<_AsrSection> {
       messenger
         ?..hideCurrentSnackBar()
         ..showSnackBar(
-          SnackBar(
-            content: Text(l.asrSettingsNotTestedSnack(timeoutError!)),
-          ),
+          SnackBar(content: Text(l.asrSettingsNotTestedSnack(timeoutError!))),
         );
       return;
     }
@@ -389,18 +1835,25 @@ class _AsrSectionState extends State<_AsrSection> {
     if (stacked) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [first, const SizedBox(height: AppSpacing.sm), second],
+        children: [
+          first,
+          const SizedBox(height: AppSpacing.sm),
+          second,
+        ],
       );
     }
     return LayoutBuilder(
       builder: (context, constraints) {
         final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-        final stack =
-            constraints.maxWidth < (2 * 240 + AppSpacing.sm) * scale;
+        final stack = constraints.maxWidth < (2 * 240 + AppSpacing.sm) * scale;
         if (stack) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [first, const SizedBox(height: AppSpacing.sm), second],
+            children: [
+              first,
+              const SizedBox(height: AppSpacing.sm),
+              second,
+            ],
           );
         }
         return Row(
@@ -572,337 +2025,363 @@ class _AsrSectionState extends State<_AsrSection> {
                   )
                 else ...[
                   const SizedBox(height: AppSpacing.sm),
-                  // 「快速预设」 sits directly above the form so it fills
-                  // address/model/mode without changing the group's first row
-                  // (the switch above owns the label→row rhythm).
-                  Wrap(
-                    spacing: AppSpacing.sm,
-                    runSpacing: AppSpacing.sm,
-                    children: [
-                      for (final preset in asrPresets)
-                        OutlinedButton(
-                          key: ValueKey('settings-asr-preset-${preset.id}'),
-                          style: const ButtonStyle(
-                            minimumSize: WidgetStatePropertyAll(
-                              Size(0, AppLayout.controlMd),
-                            ),
-                            padding: WidgetStatePropertyAll(
-                              EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-                            ),
-                          ),
-                          onPressed: _saving || _probing || _testing
-                              ? null
-                              : () => _applyPreset(preset),
-                          child: Text(_presetLabel(preset, l)),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(
-                    l.asrSettingsPresetHint,
-                    style: const TextStyle(
-                      color: AppColors.textMuted,
-                      fontSize: 12,
-                      height: 1.3,
-                    ),
-                  ),
+                  _buildHub(l, c),
                   const SizedBox(height: AppSpacing.sm),
-                  _AsrField(
-                    key: const ValueKey('settings-asr-base-url'),
-                    controller: _baseUrl,
-                    label: l.asrSettingsBaseUrlLabel,
-                    hint: 'http://127.0.0.1:8390',
-                    onChanged: (_) => setState(() {}),
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  _AsrField(
-                    key: const ValueKey('settings-asr-api-key'),
-                    controller: _apiKey,
-                    label: 'API Key',
-                    hint: _keyHint(l),
-                    obscureText: !_apiKeyVisible,
-                    errorText: _apiKeyError,
-                    onChanged: _onKeyInputChanged,
-                    suffixIcon: IconButton(
-                      key: const ValueKey('settings-asr-api-key-visibility'),
-                      tooltip: _apiKeyVisible
-                          ? l.asrSettingsHideKeyTooltip
-                          : l.asrSettingsShowKeyTooltip,
-                      onPressed: () {
-                        final next = !_apiKeyVisible;
-                        if (!next) FocusScope.of(context).unfocus();
-                        setState(() => _apiKeyVisible = next);
-                      },
-                      icon: Icon(
-                        _apiKeyVisible
-                            ? Icons.visibility_off
-                            : Icons.visibility,
+                  if (!_profileEditMode || _editorOpen) ...[
+                    if (_profileEditMode) ...[
+                      _buildProviderAndSecretEditor(l),
+                      const SizedBox(height: AppSpacing.md),
+                      _AsrField(
+                        key: const ValueKey('settings-asr-base-url'),
+                        controller: _baseUrl,
+                        label: l.asrSettingsBaseUrlLabel,
+                        hint: 'https://api.openai.com/v1',
+                        onChanged: (_) => setState(() {}),
                       ),
-                      iconSize: 18,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(
-                        width: AppLayout.controlMd,
-                        height: AppLayout.controlMd,
-                      ),
-                    ),
-                  ),
-                  // Reversible clear: marking swaps the button for a plain
-                  // statement plus 「取消」, so the same area never shows two
-                  // controls that claim to clear the key.
-                  if (_settings.apiKeyRef != null && !_apiKeyHasText) ...[
-                    if (!_clearKey)
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          key: const ValueKey('settings-asr-clear-key'),
-                          style: _rowActionStyle,
-                          onPressed: _saving
-                              ? null
-                              : () => setState(() => _clearKey = true),
-                          child: Text(l.asrSettingsClearSavedKey),
-                        ),
-                      )
-                    else
-                      Row(
-                        key: const ValueKey('settings-asr-clear-key-pending'),
+                      _buildPrivacyCard(l),
+                    ] else ...[
+                      // 「快速预设」 sits directly above the form so it fills
+                      // address/model/mode without changing the group's first row
+                      // (the switch above owns the label→row rhythm).
+                      Wrap(
+                        spacing: AppSpacing.sm,
+                        runSpacing: AppSpacing.sm,
                         children: [
-                          Expanded(
-                            child: Text(
-                              l.asrSettingsClearKeyPending,
-                              style: AppType.secondary,
+                          for (final preset
+                              in _showAddPicker
+                                  ? const <AsrPreset>[]
+                                  : asrPresets)
+                            OutlinedButton(
+                              key: ValueKey('settings-asr-preset-${preset.id}'),
+                              style: const ButtonStyle(
+                                minimumSize: WidgetStatePropertyAll(
+                                  Size(0, AppLayout.controlMd),
+                                ),
+                                padding: WidgetStatePropertyAll(
+                                  EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.sm,
+                                  ),
+                                ),
+                              ),
+                              onPressed: _saving || _probing || _testing
+                                  ? null
+                                  : () => _applyPreset(preset),
+                              child: Text(_presetLabel(preset, l)),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(
+                        l.asrSettingsPresetHint,
+                        style: const TextStyle(
+                          color: AppColors.textMuted,
+                          fontSize: 12,
+                          height: 1.3,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      _AsrField(
+                        key: const ValueKey('settings-asr-base-url'),
+                        controller: _baseUrl,
+                        label: l.asrSettingsBaseUrlLabel,
+                        hint: 'http://127.0.0.1:8390',
+                        onChanged: (_) => setState(() {}),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      _AsrField(
+                        key: const ValueKey('settings-asr-api-key'),
+                        controller: _apiKey,
+                        label: 'API Key',
+                        hint: _keyHint(l),
+                        obscureText: !_apiKeyVisible,
+                        errorText: _apiKeyError,
+                        onChanged: _onKeyInputChanged,
+                        suffixIcon: IconButton(
+                          key: const ValueKey(
+                            'settings-asr-api-key-visibility',
+                          ),
+                          tooltip: _apiKeyVisible
+                              ? l.asrSettingsHideKeyTooltip
+                              : l.asrSettingsShowKeyTooltip,
+                          onPressed: () {
+                            final next = !_apiKeyVisible;
+                            if (!next) FocusScope.of(context).unfocus();
+                            setState(() => _apiKeyVisible = next);
+                          },
+                          icon: Icon(
+                            _apiKeyVisible
+                                ? Icons.visibility_off
+                                : Icons.visibility,
+                          ),
+                          iconSize: 18,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: AppLayout.controlMd,
+                            height: AppLayout.controlMd,
+                          ),
+                        ),
+                      ),
+                      // Reversible clear: marking swaps the button for a plain
+                      // statement plus 「取消」, so the same area never shows two
+                      // controls that claim to clear the key.
+                      if (_settings.apiKeyRef != null && !_apiKeyHasText) ...[
+                        if (!_clearKey)
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                              key: const ValueKey('settings-asr-clear-key'),
+                              style: _rowActionStyle,
+                              onPressed: _saving
+                                  ? null
+                                  : () => setState(() => _clearKey = true),
+                              child: Text(l.asrSettingsClearSavedKey),
+                            ),
+                          )
+                        else
+                          Row(
+                            key: const ValueKey(
+                              'settings-asr-clear-key-pending',
+                            ),
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  l.asrSettingsClearKeyPending,
+                                  style: AppType.secondary,
+                                ),
+                              ),
+                              TextButton(
+                                key: const ValueKey(
+                                  'settings-asr-clear-key-cancel',
+                                ),
+                                style: _rowActionStyle,
+                                onPressed: _saving
+                                    ? null
+                                    : () => setState(() => _clearKey = false),
+                                child: Text(l.commonCancel),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ],
+                    // Two stacked input rows need more than a hairline gap so
+                    // the API Key field does not read as part of the 模型 row.
+                    const SizedBox(height: AppSpacing.md),
+                    _fieldPair(
+                      _AsrField(
+                        key: const ValueKey('settings-asr-model'),
+                        controller: _model,
+                        label: l.asrSettingsModelLabel,
+                        hint: l.asrSettingsModelHint,
+                        onChanged: (_) => setState(() {}),
+                      ),
+                      _AsrField(
+                        key: const ValueKey('settings-asr-language'),
+                        controller: _language,
+                        label: l.asrSettingsLanguageLabel,
+                        hint: l.asrSettingsLanguageHint,
+                        onChanged: (_) => setState(() {}),
+                      ),
+                      stacked: stackedFields,
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    AdaptiveSegmented<AsrApiProtocol>(
+                      controlKey: const ValueKey('settings-asr-protocol'),
+                      segments: [
+                        for (final protocol in AsrApiProtocol.values)
+                          ButtonSegment(
+                            value: protocol,
+                            label: Text(protocol.label),
+                          ),
+                      ],
+                      selected: {_protocol},
+                      showSelectedIcon: false,
+                      onSelectionChanged: _saving
+                          ? null
+                          : (selection) {
+                              if (selection.isNotEmpty) {
+                                _onProtocolChanged(selection.first);
+                              }
+                            },
+                    ),
+                    if (_protocol == AsrApiProtocol.inference) ...[
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(
+                        l.asrSettingsProtocolHint,
+                        key: const ValueKey('settings-asr-protocol-hint'),
+                        style: const TextStyle(
+                          color: AppColors.textMuted,
+                          fontSize: 12,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: AppSpacing.sm),
+                    AdaptiveSegmented<AsrMode>(
+                      controlKey: const ValueKey('settings-asr-mode'),
+                      segments: [
+                        for (final mode in AsrMode.values)
+                          ButtonSegment(value: mode, label: Text(mode.label)),
+                      ],
+                      selected: {
+                        _protocol == AsrApiProtocol.inference
+                            ? AsrMode.batch
+                            : _mode,
+                      },
+                      showSelectedIcon: false,
+                      onSelectionChanged:
+                          (_saving || _protocol == AsrApiProtocol.inference)
+                          ? null
+                          : (selection) {
+                              if (selection.isNotEmpty) {
+                                setState(() => _mode = selection.first);
+                              }
+                            },
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    _fieldPair(
+                      _AsrField(
+                        key: const ValueKey('settings-asr-chunk-seconds'),
+                        controller: _chunkSeconds,
+                        label: l.asrSettingsChunkLabel,
+                        hint: l.asrSettingsDefaultHint(
+                          AsrSettings.defaultChunkSeconds,
+                        ),
+                        keyboardType: TextInputType.number,
+                        errorText: _chunkError,
+                        onChanged: (_) {
+                          setState(() {
+                            if (_chunkError != null) _chunkError = null;
+                          });
+                        },
+                      ),
+                      _AsrField(
+                        key: const ValueKey('settings-asr-timeout-ms'),
+                        controller: _timeoutMs,
+                        label: l.asrSettingsTimeoutLabel,
+                        hint: l.asrSettingsDefaultHint(
+                          AsrSettings.defaultTimeoutMs,
+                        ),
+                        keyboardType: TextInputType.number,
+                        errorText: _timeoutError,
+                        onChanged: (_) {
+                          setState(() {
+                            if (_timeoutError != null) _timeoutError = null;
+                          });
+                        },
+                      ),
+                      stacked: stackedFields,
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    if (_isDirty) ...[
+                      Row(
+                        key: const ValueKey('settings-asr-unsaved-hint'),
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.only(top: 1),
+                            child: Icon(
+                              Icons.info_outline,
+                              size: 14,
+                              color: AppColors.warning,
                             ),
                           ),
-                          TextButton(
-                            key: const ValueKey(
-                              'settings-asr-clear-key-cancel',
+                          const SizedBox(width: AppSpacing.xs),
+                          Expanded(
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                l.asrSettingsUnsavedChanges,
+                                style: const TextStyle(
+                                  color: AppColors.warning,
+                                  fontSize: 12,
+                                  height: 1.3,
+                                ),
+                              ),
                             ),
-                            style: _rowActionStyle,
-                            onPressed: _saving
-                                ? null
-                                : () => setState(() => _clearKey = false),
-                            child: Text(l.commonCancel),
                           ),
                         ],
                       ),
-                  ],
-                  // Two stacked input rows need more than a hairline gap so
-                  // the API Key field does not read as part of the 模型 row.
-                  const SizedBox(height: AppSpacing.md),
-                  _fieldPair(
-                    _AsrField(
-                      key: const ValueKey('settings-asr-model'),
-                      controller: _model,
-                      label: l.asrSettingsModelLabel,
-                      hint: l.asrSettingsModelHint,
-                      onChanged: (_) => setState(() {}),
-                    ),
-                    _AsrField(
-                      key: const ValueKey('settings-asr-language'),
-                      controller: _language,
-                      label: l.asrSettingsLanguageLabel,
-                      hint: l.asrSettingsLanguageHint,
-                      onChanged: (_) => setState(() {}),
-                    ),
-                    stacked: stackedFields,
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  AdaptiveSegmented<AsrApiProtocol>(
-                    controlKey: const ValueKey('settings-asr-protocol'),
-                    segments: [
-                      for (final protocol in AsrApiProtocol.values)
-                        ButtonSegment(
-                          value: protocol,
-                          label: Text(protocol.label),
-                        ),
+                      const SizedBox(height: AppSpacing.xs),
                     ],
-                    selected: {_protocol},
-                    showSelectedIcon: false,
-                    onSelectionChanged: _saving
-                        ? null
-                        : (selection) {
-                            if (selection.isNotEmpty) {
-                              _onProtocolChanged(selection.first);
-                            }
-                          },
-                  ),
-                  if (_protocol == AsrApiProtocol.inference) ...[
+                    // One row keeps the ASR section's added height near zero.
+                    // Wrap (not Row) so a 520 pt window at 2× text can put the
+                    // two actions on separate lines instead of overflowing.
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.sm,
+                      children: [
+                        TextButton(
+                          key: const ValueKey('settings-asr-test'),
+                          style: _rowActionStyle,
+                          onPressed: _testing || _saving || _probing
+                              ? null
+                              : _testTranscription,
+                          child: _testing
+                              ? Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: TickerMode(
+                                        enabled:
+                                            !MediaQuery.disableAnimationsOf(
+                                              context,
+                                            ),
+                                        child: const CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(l.asrSettingsTesting),
+                                  ],
+                                )
+                              : Text(l.asrSettingsTestAction),
+                        ),
+                        FilledButton(
+                          key: const ValueKey('settings-asr-save'),
+                          onPressed: _saving || _probing || _testing
+                              ? null
+                              : _save,
+                          child: _saving
+                              ? SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: TickerMode(
+                                    enabled: !MediaQuery.disableAnimationsOf(
+                                      context,
+                                    ),
+                                    // The filled button's background is the accent
+                                    // colour; the default indicator colour would
+                                    // draw the same hue on top of itself.
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onPrimary,
+                                    ),
+                                  ),
+                                )
+                              : Text(l.asrSettingsSaveAction),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: AppSpacing.xs),
                     Text(
-                      l.asrSettingsProtocolHint,
-                      key: const ValueKey('settings-asr-protocol-hint'),
+                      l.asrSettingsBodyNote,
                       style: const TextStyle(
                         color: AppColors.textMuted,
                         fontSize: 12,
                         height: 1.3,
                       ),
                     ),
-                  ],
-                  const SizedBox(height: AppSpacing.sm),
-                  AdaptiveSegmented<AsrMode>(
-                    controlKey: const ValueKey('settings-asr-mode'),
-                    segments: [
-                      for (final mode in AsrMode.values)
-                        ButtonSegment(value: mode, label: Text(mode.label)),
+                    if (_testResult != null) ...[
+                      const SizedBox(height: AppSpacing.xs),
+                      _AsrTestResultPanel(result: _testResult!),
                     ],
-                    selected: {
-                      _protocol == AsrApiProtocol.inference
-                          ? AsrMode.batch
-                          : _mode,
-                    },
-                    showSelectedIcon: false,
-                    onSelectionChanged:
-                        (_saving || _protocol == AsrApiProtocol.inference)
-                            ? null
-                            : (selection) {
-                                if (selection.isNotEmpty) {
-                                  setState(() => _mode = selection.first);
-                                }
-                              },
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  _fieldPair(
-                    _AsrField(
-                      key: const ValueKey('settings-asr-chunk-seconds'),
-                      controller: _chunkSeconds,
-                      label: l.asrSettingsChunkLabel,
-                      hint: l.asrSettingsDefaultHint(
-                        AsrSettings.defaultChunkSeconds,
-                      ),
-                      keyboardType: TextInputType.number,
-                      errorText: _chunkError,
-                      onChanged: (_) {
-                        setState(() {
-                          if (_chunkError != null) _chunkError = null;
-                        });
-                      },
-                    ),
-                    _AsrField(
-                      key: const ValueKey('settings-asr-timeout-ms'),
-                      controller: _timeoutMs,
-                      label: l.asrSettingsTimeoutLabel,
-                      hint: l.asrSettingsDefaultHint(
-                        AsrSettings.defaultTimeoutMs,
-                      ),
-                      keyboardType: TextInputType.number,
-                      errorText: _timeoutError,
-                      onChanged: (_) {
-                        setState(() {
-                          if (_timeoutError != null) _timeoutError = null;
-                        });
-                      },
-                    ),
-                    stacked: stackedFields,
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  if (_isDirty) ...[
-                    Row(
-                      key: const ValueKey('settings-asr-unsaved-hint'),
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Padding(
-                          padding: EdgeInsets.only(top: 1),
-                          child: Icon(
-                            Icons.info_outline,
-                            size: 14,
-                            color: AppColors.warning,
-                          ),
-                        ),
-                        const SizedBox(width: AppSpacing.xs),
-                        Expanded(
-                          child: Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              l.asrSettingsUnsavedChanges,
-                              style: const TextStyle(
-                                color: AppColors.warning,
-                                fontSize: 12,
-                                height: 1.3,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                  ],
-                  // One row keeps the ASR section's added height near zero.
-                  // Wrap (not Row) so a 520 pt window at 2× text can put the
-                  // two actions on separate lines instead of overflowing.
-                  Wrap(
-                    alignment: WrapAlignment.end,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: AppSpacing.sm,
-                    runSpacing: AppSpacing.sm,
-                    children: [
-                      TextButton(
-                        key: const ValueKey('settings-asr-test'),
-                        style: _rowActionStyle,
-                        onPressed: _testing || _saving || _probing
-                            ? null
-                            : _testTranscription,
-                        child: _testing
-                            ? Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: TickerMode(
-                                      enabled:
-                                          !MediaQuery.disableAnimationsOf(
-                                            context,
-                                          ),
-                                      child: const CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(l.asrSettingsTesting),
-                                ],
-                              )
-                            : Text(l.asrSettingsTestAction),
-                      ),
-                      FilledButton(
-                        key: const ValueKey('settings-asr-save'),
-                        onPressed: _saving || _probing || _testing
-                            ? null
-                            : _save,
-                        child: _saving
-                            ? SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: TickerMode(
-                                  enabled: !MediaQuery.disableAnimationsOf(
-                                    context,
-                                  ),
-                                  // The filled button's background is the accent
-                                  // colour; the default indicator colour would
-                                  // draw the same hue on top of itself.
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onPrimary,
-                                  ),
-                                ),
-                              )
-                            : Text(l.asrSettingsSaveAction),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(
-                    l.asrSettingsBodyNote,
-                    style: const TextStyle(
-                      color: AppColors.textMuted,
-                      fontSize: 12,
-                      height: 1.3,
-                    ),
-                  ),
-                  if (_testResult != null) ...[
-                    const SizedBox(height: AppSpacing.xs),
-                    _AsrTestResultPanel(result: _testResult!),
                   ],
                 ],
               ],
@@ -1029,10 +2508,7 @@ class _MaskableTextEditingController extends TextEditingController {
         withComposing: withComposing,
       );
     }
-    return TextSpan(
-      style: style,
-      text: '•' * value.text.length,
-    );
+    return TextSpan(style: style, text: '•' * value.text.length);
   }
 }
 
@@ -1124,9 +2600,7 @@ class _AsrFieldState extends State<_AsrField> {
         errorText: errorText,
         errorMaxLines: 3,
         hintStyle: const TextStyle(fontSize: 12),
-        border: const OutlineInputBorder(
-          borderRadius: AppRadius.controlBorder,
-        ),
+        border: const OutlineInputBorder(borderRadius: AppRadius.controlBorder),
         suffixIcon: suffixIcon,
         suffixIconConstraints: suffixIcon == null
             ? null

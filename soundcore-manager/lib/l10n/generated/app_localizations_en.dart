@@ -4949,4 +4949,316 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get exportUnsupportedFormat => 'Unsupported file format';
+
+  @override
+  String get settingsAsrHubTitle => 'Transcription service';
+
+  @override
+  String get settingsAsrOptionOff => 'Off';
+
+  @override
+  String get settingsAsrGroupCloud => 'Cloud services';
+
+  @override
+  String get settingsAsrGroupLocal => 'Local engines';
+
+  @override
+  String get settingsAsrAddProfile => 'Add service';
+
+  @override
+  String get settingsAsrProfileLabel => 'Name';
+
+  @override
+  String get settingsAsrProfileLabelHint => 'e.g. My transcription service';
+
+  @override
+  String get settingsAsrProviderLabel => 'Provider';
+
+  @override
+  String get settingsAsrProviderOpenAi => 'OpenAI-compatible';
+
+  @override
+  String get settingsAsrProviderInference => 'Native /inference';
+
+  @override
+  String get settingsAsrProviderDoubao => 'Volcengine Doubao';
+
+  @override
+  String get settingsAsrProviderXfyunIat => 'iFlytek Dictation';
+
+  @override
+  String get settingsAsrProviderXfyunLfasr => 'iFlytek File Transcription';
+
+  @override
+  String get settingsAsrProviderSiliconflow => 'SiliconFlow';
+
+  @override
+  String get settingsAsrProviderTogether => 'Together';
+
+  @override
+  String get settingsAsrProviderMistral => 'Mistral';
+
+  @override
+  String get settingsAsrProviderGroq => 'Groq';
+
+  @override
+  String get settingsAsrProviderCustom => 'Custom';
+
+  @override
+  String get settingsAsrProfileEditTooltip => 'Edit';
+
+  @override
+  String get settingsAsrProfileDeleteTooltip => 'Delete';
+
+  @override
+  String get settingsAsrProfileTestTooltip => 'Send test audio';
+
+  @override
+  String get settingsAsrSecretKey => 'API Key';
+
+  @override
+  String get settingsAsrSecretAppId => 'App ID';
+
+  @override
+  String get settingsAsrSecretApiSecret => 'APISecret';
+
+  @override
+  String get settingsAsrSecretAccessToken => 'Access Token';
+
+  @override
+  String get settingsAsrSecretHint => 'Leave blank to keep current';
+
+  @override
+  String get settingsAsrSecretHintNew => 'Enter credentials';
+
+  @override
+  String get settingsAsrSecretStored => 'Saved (leave blank to keep)';
+
+  @override
+  String get settingsAsrOptionResourceId => 'Resource ID';
+
+  @override
+  String get settingsAsrOptionAuthMode => 'Auth mode';
+
+  @override
+  String get settingsAsrOptionAuthModeAppKey => 'App ID + Access Token';
+
+  @override
+  String get settingsAsrOptionAuthModeSingle => 'Single key';
+
+  @override
+  String get settingsAsrOptionFileMode => 'File mode';
+
+  @override
+  String get settingsAsrOptionFileModeAuto => 'Auto (dictation up to 55 s)';
+
+  @override
+  String get settingsAsrOptionFileModeIat => 'Dictation';
+
+  @override
+  String get settingsAsrOptionFileModeLfasr => 'File transcription';
+
+  @override
+  String get settingsAsrOptionFieldProfile => 'Field profile';
+
+  @override
+  String get settingsAsrOptionFieldProfileOpenAi => 'OpenAI standard';
+
+  @override
+  String get settingsAsrOptionFieldProfileMinimal => 'Minimal';
+
+  @override
+  String get settingsAsrOptionFieldProfileTogether => 'Together';
+
+  @override
+  String get settingsAsrOptionFieldProfileMistral => 'Mistral';
+
+  @override
+  String get settingsAsrStatusUnverified => 'Not verified';
+
+  @override
+  String get settingsAsrStatusCredentialMissing => 'Credentials missing';
+
+  @override
+  String get settingsAsrStatusVerified => 'Verified';
+
+  @override
+  String get settingsAsrStatusNotDownloaded => 'Model not downloaded';
+
+  @override
+  String get settingsAsrDeleteTitle => 'Delete this service?';
+
+  @override
+  String settingsAsrDeleteBody(String name) {
+    return 'This removes $name and its saved credentials. Recordings and transcripts are unaffected.';
+  }
+
+  @override
+  String get settingsAsrDeleteConfirmAction => 'Delete';
+
+  @override
+  String get settingsAsrNoProfiles => 'No services added yet';
+
+  @override
+  String get settingsAsrLocalReserved =>
+      'Local engines arrive in a later release; use a cloud service or enter a local address for now.';
+
+  @override
+  String get settingsAsrPrivacyTitle => 'Privacy';
+
+  @override
+  String settingsAsrPrivacyBody(String host) {
+    return 'While transcription is on, audio is sent to $host. No connection is made while it is off. Credentials are stored in the keychain.';
+  }
+
+  @override
+  String get settingsAsrPrivacyAudio =>
+      'Sent: 16 kHz mono audio during transcription, plus a 1.5 s synthetic test tone (no voice) when you run a test.';
+
+  @override
+  String get settingsAsrPrivacyWhen =>
+      'When: only during a recording, when you transcribe from the detail page, or when you run Send test audio. No connection is made while transcription is off.';
+
+  @override
+  String get settingsAsrPrivacyCredentials =>
+      'Credentials: keychain, with a 0600 file in the app container as fallback; logs never include keys or audio.';
+
+  @override
+  String settingsAsrPrivacyRetention(String provider) {
+    return 'Retention: audio retention and terms are set by $provider.';
+  }
+
+  @override
+  String get settingsAsrPrivacyPolicyLink => 'View privacy policy';
+
+  @override
+  String get settingsAsrLocalPrivacyNote =>
+      'Local transcription keeps audio on this device; source, license, size, and checksum are shown before downloading a model.';
+
+  @override
+  String get settingsAsrErrorAuth =>
+      'Authentication failed. Check your credentials.';
+
+  @override
+  String get settingsAsrErrorNotEnabled =>
+      'This service is not enabled for the app. Enable it in the provider console and retry.';
+
+  @override
+  String get settingsAsrErrorQuota =>
+      'Quota exceeded or rate limited. Retry later.';
+
+  @override
+  String get settingsAsrErrorInvalidRequest =>
+      'The request was rejected. Check the configuration and retry.';
+
+  @override
+  String get settingsAsrErrorNetwork =>
+      'Could not reach the service. Check the network or endpoint.';
+
+  @override
+  String get settingsAsrErrorTimeout => 'Request timed out. Retry later.';
+
+  @override
+  String get settingsAsrErrorServer =>
+      'The provider returned a server error. Retry later.';
+
+  @override
+  String get settingsAsrErrorEmptyAudio =>
+      'The audio is empty or contains no recognizable speech.';
+
+  @override
+  String get settingsAsrErrorUnknown =>
+      'The transcription service returned an unknown error.';
+
+  @override
+  String get settingsAsrErrorClockSkew =>
+      'The system clock differs from the provider by more than 5 minutes. Correct the system time.';
+
+  @override
+  String get settingsAsrErrorInvalidAudio =>
+      'The audio format is not supported. Check sample rate and encoding.';
+
+  @override
+  String get settingsAsrErrorKeepAudio =>
+      'No audio arrived for 8 seconds. Keep sending audio continuously.';
+
+  @override
+  String get settingsAsrErrorAudioTooLong =>
+      'The audio exceeds the single-request limit. Shorten it or split it and retry.';
+
+  @override
+  String get settingsAsrErrorAudioTooShort =>
+      'The audio is too short to transcribe.';
+
+  @override
+  String get settingsAsrErrorIdleTimeout =>
+      'The session timed out while idle. Retry.';
+
+  @override
+  String get settingsAsrErrorChunkTooLarge =>
+      'The audio chunk is too large. Reduce the chunk size and retry.';
+
+  @override
+  String get settingsAsrErrorNotConfigured =>
+      'Select or configure a transcription service first.';
+
+  @override
+  String get settingsAsrFallbackIatNotice =>
+      'File transcription is unavailable or out of quota, so segmented dictation was used instead.';
+
+  @override
+  String get settingsAsrProfileSaved => 'Service profile saved.';
+
+  @override
+  String get settingsAsrProfileCredentialMissing =>
+      'Fill in the required credentials before saving.';
+
+  @override
+  String get settingsAsrProfileInvalidId => 'Invalid profile id.';
+
+  @override
+  String get settingsAsrProfileInvalidSecret =>
+      'Invalid credentials: no spaces, newlines, or non-ASCII characters.';
+
+  @override
+  String get settingsAsrProfileNotFound =>
+      'The profile does not exist or was deleted.';
+
+  @override
+  String settingsAsrProfileDeleteFailed(String error) {
+    return 'Could not delete the profile: $error';
+  }
+
+  @override
+  String get settingsAsrProfileUnsupportedSchema =>
+      'This configuration was created by a newer app version and will not be modified.';
+
+  @override
+  String get settingsAsrProfileCorrupt =>
+      'The configuration file is damaged; the original will be backed up before the first save.';
+
+  @override
+  String get settingsAsrProfileBlocked =>
+      'A previous save is unconfirmed. Save this service again first.';
+
+  @override
+  String get settingsAsrProfileSecretSaveFailed =>
+      'Could not save credentials. Retry.';
+
+  @override
+  String get settingsAsrProfileJournalFailed =>
+      'Could not record the save state; nothing was saved. Retry.';
+
+  @override
+  String get settingsAsrProfileTestSuccess =>
+      'The service accepted the test audio and returned text.';
+
+  @override
+  String settingsAsrProfileTestFailed(String error) {
+    return 'Test failed: $error';
+  }
+
+  @override
+  String get settingsAsrProfileSecretUnconfirmed =>
+      'Credential state is unconfirmed. Save this service again.';
 }

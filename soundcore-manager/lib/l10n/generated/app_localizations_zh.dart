@@ -4481,4 +4481,287 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get exportUnsupportedFormat => '不支持此文件格式';
+
+  @override
+  String get settingsAsrHubTitle => '转写服务';
+
+  @override
+  String get settingsAsrOptionOff => '不使用';
+
+  @override
+  String get settingsAsrGroupCloud => '云端服务';
+
+  @override
+  String get settingsAsrGroupLocal => '本地引擎';
+
+  @override
+  String get settingsAsrAddProfile => '添加服务';
+
+  @override
+  String get settingsAsrProfileLabel => '名称';
+
+  @override
+  String get settingsAsrProfileLabelHint => '例如：我的转写服务';
+
+  @override
+  String get settingsAsrProviderLabel => '服务商';
+
+  @override
+  String get settingsAsrProviderOpenAi => 'OpenAI 兼容';
+
+  @override
+  String get settingsAsrProviderInference => '原生 /inference';
+
+  @override
+  String get settingsAsrProviderDoubao => '火山引擎豆包';
+
+  @override
+  String get settingsAsrProviderXfyunIat => '科大讯飞·语音听写';
+
+  @override
+  String get settingsAsrProviderXfyunLfasr => '科大讯飞·录音文件转写';
+
+  @override
+  String get settingsAsrProviderSiliconflow => '硅基流动';
+
+  @override
+  String get settingsAsrProviderTogether => 'Together';
+
+  @override
+  String get settingsAsrProviderMistral => 'Mistral';
+
+  @override
+  String get settingsAsrProviderGroq => 'Groq';
+
+  @override
+  String get settingsAsrProviderCustom => '自定义';
+
+  @override
+  String get settingsAsrProfileEditTooltip => '编辑';
+
+  @override
+  String get settingsAsrProfileDeleteTooltip => '删除';
+
+  @override
+  String get settingsAsrProfileTestTooltip => '发送测试音频';
+
+  @override
+  String get settingsAsrSecretKey => 'API Key';
+
+  @override
+  String get settingsAsrSecretAppId => 'App ID';
+
+  @override
+  String get settingsAsrSecretApiSecret => 'APISecret';
+
+  @override
+  String get settingsAsrSecretAccessToken => 'Access Token';
+
+  @override
+  String get settingsAsrSecretHint => '留空保持不变';
+
+  @override
+  String get settingsAsrSecretHintNew => '请输入凭据';
+
+  @override
+  String get settingsAsrSecretStored => '已保存（留空保持不变）';
+
+  @override
+  String get settingsAsrOptionResourceId => '资源 ID';
+
+  @override
+  String get settingsAsrOptionAuthMode => '鉴权方式';
+
+  @override
+  String get settingsAsrOptionAuthModeAppKey => 'App ID + Access Token';
+
+  @override
+  String get settingsAsrOptionAuthModeSingle => '单 Key 鉴权';
+
+  @override
+  String get settingsAsrOptionFileMode => '文件转写模式';
+
+  @override
+  String get settingsAsrOptionFileModeAuto => '自动（55 秒内用听写）';
+
+  @override
+  String get settingsAsrOptionFileModeIat => '语音听写';
+
+  @override
+  String get settingsAsrOptionFileModeLfasr => '录音文件转写';
+
+  @override
+  String get settingsAsrOptionFieldProfile => '兼容字段档';
+
+  @override
+  String get settingsAsrOptionFieldProfileOpenAi => 'OpenAI 标准';
+
+  @override
+  String get settingsAsrOptionFieldProfileMinimal => '精简';
+
+  @override
+  String get settingsAsrOptionFieldProfileTogether => 'Together';
+
+  @override
+  String get settingsAsrOptionFieldProfileMistral => 'Mistral';
+
+  @override
+  String get settingsAsrStatusUnverified => '未验证';
+
+  @override
+  String get settingsAsrStatusCredentialMissing => '凭据缺失';
+
+  @override
+  String get settingsAsrStatusVerified => '已验证';
+
+  @override
+  String get settingsAsrStatusNotDownloaded => '未下载模型';
+
+  @override
+  String get settingsAsrDeleteTitle => '删除这个服务？';
+
+  @override
+  String settingsAsrDeleteBody(String name) {
+    return '将删除配置「$name」及其保存的凭据；历史录音与转写不受影响。';
+  }
+
+  @override
+  String get settingsAsrDeleteConfirmAction => '删除';
+
+  @override
+  String get settingsAsrNoProfiles => '还没有添加服务';
+
+  @override
+  String get settingsAsrLocalReserved => '本地引擎将在后续版本提供；当前可使用云端服务或填写本地地址。';
+
+  @override
+  String get settingsAsrPrivacyTitle => '隐私说明';
+
+  @override
+  String settingsAsrPrivacyBody(String host) {
+    return '转写期间音频会发送到 $host；关闭转写后不会建立任何连接。凭据保存在钥匙串。';
+  }
+
+  @override
+  String get settingsAsrPrivacyAudio =>
+      '发送内容：转写期间的 16 kHz 单声道音频，以及你主动测试时的 1.5 秒合成测试音（不含人声）。';
+
+  @override
+  String get settingsAsrPrivacyWhen =>
+      '发送时机：仅在录音进行中、在详情页点击转写，或点击「发送测试音频」时；关闭转写后不建立连接。';
+
+  @override
+  String get settingsAsrPrivacyCredentials =>
+      '凭据存放：钥匙串（不可用时回退到 App 容器内 0600 文件）；日志不含密钥与音频。';
+
+  @override
+  String settingsAsrPrivacyRetention(String provider) {
+    return '留存：音频留存与服务商使用条款由 $provider 决定。';
+  }
+
+  @override
+  String get settingsAsrPrivacyPolicyLink => '查看隐私政策';
+
+  @override
+  String get settingsAsrLocalPrivacyNote => '本地转写不上传音频；模型下载前会展示来源、许可、体积与校验和。';
+
+  @override
+  String get settingsAsrErrorAuth => '鉴权失败，请检查凭据是否正确';
+
+  @override
+  String get settingsAsrErrorNotEnabled => '该应用未开通此服务，请在服务商控制台开通后重试';
+
+  @override
+  String get settingsAsrErrorQuota => '配额不足或请求被限流，请稍后重试';
+
+  @override
+  String get settingsAsrErrorInvalidRequest => '请求参数不被接受，请检查配置后重试';
+
+  @override
+  String get settingsAsrErrorNetwork => '无法连接服务，请检查网络或端点地址';
+
+  @override
+  String get settingsAsrErrorTimeout => '请求超时，请稍后重试';
+
+  @override
+  String get settingsAsrErrorServer => '服务商内部错误，请稍后重试';
+
+  @override
+  String get settingsAsrErrorEmptyAudio => '音频为空或没有可识别的语音';
+
+  @override
+  String get settingsAsrErrorUnknown => '转写服务返回了未知错误';
+
+  @override
+  String get settingsAsrErrorClockSkew => '系统时间与服务商偏差超过 5 分钟，请校准系统时间';
+
+  @override
+  String get settingsAsrErrorInvalidAudio => '音频格式不受支持，请检查采样率与编码';
+
+  @override
+  String get settingsAsrErrorKeepAudio => '8 秒内没有收到音频，请保持连续送音频';
+
+  @override
+  String get settingsAsrErrorAudioTooLong => '音频时长超过单次限制，请缩短或分段后重试';
+
+  @override
+  String get settingsAsrErrorAudioTooShort => '音频时长过短，无法识别';
+
+  @override
+  String get settingsAsrErrorIdleTimeout => '会话空闲超时，请重试';
+
+  @override
+  String get settingsAsrErrorChunkTooLarge => '音频分块过大，请调小分块后重试';
+
+  @override
+  String get settingsAsrErrorNotConfigured => '请先选择或配置转写服务';
+
+  @override
+  String get settingsAsrFallbackIatNotice => '录音文件转写未开通或配额不足，已改用语音听写分段转写';
+
+  @override
+  String get settingsAsrProfileSaved => '已保存服务配置。';
+
+  @override
+  String get settingsAsrProfileCredentialMissing => '请填写必填凭据后再保存';
+
+  @override
+  String get settingsAsrProfileInvalidId => '配置标识无效';
+
+  @override
+  String get settingsAsrProfileInvalidSecret => '凭据格式无效：不能包含空格、换行或非 ASCII 字符';
+
+  @override
+  String get settingsAsrProfileNotFound => '配置不存在或已被删除';
+
+  @override
+  String settingsAsrProfileDeleteFailed(String error) {
+    return '删除配置失败：$error';
+  }
+
+  @override
+  String get settingsAsrProfileUnsupportedSchema => '配置由更新版本的 App 创建，当前版本不会修改它';
+
+  @override
+  String get settingsAsrProfileCorrupt => '配置文件损坏；首次保存时会先备份原文件';
+
+  @override
+  String get settingsAsrProfileBlocked => '上次保存尚未确认，请先重新保存该服务';
+
+  @override
+  String get settingsAsrProfileSecretSaveFailed => '凭据保存失败，请重试';
+
+  @override
+  String get settingsAsrProfileJournalFailed => '无法记录保存状态，配置未保存；请重试';
+
+  @override
+  String get settingsAsrProfileTestSuccess => '服务接受测试音频并返回了文本';
+
+  @override
+  String settingsAsrProfileTestFailed(String error) {
+    return '测试失败：$error';
+  }
+
+  @override
+  String get settingsAsrProfileSecretUnconfirmed => '凭据状态待确认，请重新保存该服务';
 }

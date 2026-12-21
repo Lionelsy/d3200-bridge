@@ -99,17 +99,29 @@ void main() {
     } catch (_) {}
     AsrSettingsStore.debugFileOverride = null;
     if (await _settingsFile.exists()) await _settingsFile.delete();
-    // A failed-save test plants a *directory* at `<settings>.tmp`; a plain
-    // File.delete() would throw on it. Clear both shapes so one failing test
-    // cannot poison the next setUp.
-    final temporary = File('${_settingsFile.path}.tmp');
-    if (await temporary.exists()) {
-      await temporary.delete();
-    } else {
-      final temporaryDir = Directory('${_settingsFile.path}.tmp');
-      if (await temporaryDir.exists()) {
-        await temporaryDir.delete(recursive: true);
+    // Track D: the schema-2 profile document and its secret/journal markers
+    // live next to the legacy settings file. Clear every shape so a migrated
+    // profile from one test cannot shadow the next test's legacy fixture.
+    final appDir = _settingsFile.parent;
+    for (final name in <String>[
+      'asr_profiles.json',
+      'asr_profiles.json.tmp',
+      'asr_profiles.json.corrupt',
+      'asr_secret_save.json',
+      'asr_secret_save.json.tmp',
+      'asr_settings.json.tmp',
+    ]) {
+      final entity = File(p.join(appDir.path, name));
+      if (await entity.exists()) {
+        await entity.delete();
+      } else {
+        final dir = Directory(p.join(appDir.path, name));
+        if (await dir.exists()) await dir.delete(recursive: true);
       }
+    }
+    final secretsDir = Directory(p.join(appDir.path, 'asr_secrets'));
+    if (await secretsDir.exists()) {
+      await secretsDir.delete(recursive: true);
     }
   });
 
@@ -1209,7 +1221,8 @@ void main() {
       tester,
       () =>
           AsrService.instance.settings.chunkSeconds == 60 &&
-          AsrService.instance.settings.timeoutMs == 120000,
+          AsrService.instance.settings.timeoutMs == 120000 &&
+          tester.widget<FilledButton>(find.byKey(_saveButton)).onPressed != null,
       reason: '上边界保存完成',
     );
     var saved = jsonDecode(
@@ -1236,7 +1249,8 @@ void main() {
       tester,
       () =>
           AsrService.instance.settings.chunkSeconds == 1 &&
-          AsrService.instance.settings.timeoutMs == 1000,
+          AsrService.instance.settings.timeoutMs == 1000 &&
+          tester.widget<FilledButton>(find.byKey(_saveButton)).onPressed != null,
       reason: '下边界保存完成',
     );
     saved = jsonDecode(
@@ -1794,7 +1808,9 @@ void main() {
         tester,
         () =>
             AsrService.instance.settings.baseUrl == server.baseUrl &&
-            find.text('已保存。').evaluate().isNotEmpty,
+            find.text('已保存。').evaluate().isNotEmpty &&
+            tester.widget<FilledButton>(find.byKey(_saveButton)).onPressed !=
+                null,
         reason: '修复后保存成功',
       );
       await tester.pump();
@@ -2526,6 +2542,7 @@ bool _labelIsTruncated(RenderParagraph paragraph) {
 
 Future<void> _writeSettings(AsrSettings settings) async {
   await _settingsFile.parent.create(recursive: true);
+  await _clearProfileDocument();
   await _settingsFile.writeAsString(jsonEncode(settings.toJson()));
 }
 
@@ -2533,7 +2550,25 @@ Future<void> _writeSettings(AsrSettings settings) async {
 /// prove [AsrSettings.fromJson] still clamps an old/hand-edited file.
 Future<void> _writeRawSettings(String raw) async {
   await _settingsFile.parent.create(recursive: true);
+  await _clearProfileDocument();
   await _settingsFile.writeAsString(raw);
+}
+
+/// Legacy fixture writers model a pre-migration install: the schema-2
+/// document must be absent so `AsrProfileStore.load()` migrates the written
+/// `asr_settings.json` once instead of honoring a previous test's profile.
+Future<void> _clearProfileDocument() async {
+  for (final name in <String>[
+    'asr_profiles.json',
+    'asr_profiles.json.tmp',
+    'asr_profiles.json.corrupt',
+    'asr_secret_save.json',
+  ]) {
+    final entity = File('${_settingsFile.parent.path}/$name');
+    if (await entity.exists()) {
+      await entity.delete();
+    }
+  }
 }
 
 /// Enters text into an ASR field, scrolling it into view first.

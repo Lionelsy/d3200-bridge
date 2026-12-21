@@ -26,6 +26,8 @@ import '../platform/app_log.dart';
 import '../platform/app_paths.dart';
 import '../platform/asr_config.dart';
 import '../platform/asr_local_transcription.dart';
+import '../platform/asr_profile.dart';
+import '../platform/asr_secret_bundle.dart';
 import '../platform/asr_service.dart';
 import '../platform/asr_transport.dart';
 import '../platform/audio_input_service.dart';
@@ -1358,6 +1360,195 @@ class RecorderController extends ChangeNotifier {
     protocol: protocol,
   );
 
+  // ── Track D profile hub (schema 2) ───────────────────────────────────
+
+  /// Latest loaded profile document (local-only).
+  AsrProfilesDocument asrProfilesDocument = AsrProfilesDocument.empty;
+  bool asrProfilesLoaded = false;
+  bool asrProfilesUnsupportedSchema = false;
+  bool asrProfilesCorrupt = false;
+  bool asrProfilesBlocked = false;
+  final Map<String, AsrProfileCredentialStatus> _asrProfileCredentials =
+      <String, AsrProfileCredentialStatus>{};
+
+  List<AsrProfile> get asrProfiles => asrProfilesDocument.profiles;
+  String? get activeAsrProfileId => asrProfilesDocument.activeProfileId;
+
+  AsrProfileCredentialStatus asrProfileCredentialStatusFor(String profileId) =>
+      _asrProfileCredentials[profileId] ?? AsrProfileCredentialStatus.missing;
+
+  void _adoptAsrProfilesDocument(AsrProfilesDocument document) {
+    asrProfilesDocument = document;
+    asrProfilesLoaded = true;
+    asrProfilesUnsupportedSchema = document.unsupportedSchema;
+    asrProfilesCorrupt = document.corrupt;
+    asrProfilesBlocked = _asr.profilesBlocked;
+    final ids = <String>{for (final profile in document.profiles) profile.id};
+    _asrProfileCredentials.removeWhere((id, _) => !ids.contains(id));
+  }
+
+  Future<void> _refreshAsrProfileCredentials() async {
+    for (final profile in asrProfilesDocument.profiles) {
+      try {
+        _asrProfileCredentials[profile.id] =
+            await _asr.profileCredentialStatus(profile);
+      } catch (_) {
+        _asrProfileCredentials[profile.id] =
+            AsrProfileCredentialStatus.unconfirmed;
+      }
+    }
+  }
+
+  /// Loads profiles, migrates the legacy config once and refreshes credential
+  /// completeness badges. Local-only, no network.
+  Future<AsrProfilesDocument> loadAsrProfiles() {
+    return _enqueueAsrOp(() async {
+      AsrProfilesDocument document;
+      try {
+        document = await _asr.loadProfiles();
+      } catch (_) {
+        document = AsrProfilesDocument(corrupt: true);
+      }
+      _adoptAsrProfilesDocument(document);
+      await _refreshAsrProfileCredentials();
+      notifyListeners();
+      return document;
+    });
+  }
+
+  /// Switches the active profile (null = Off). Writes only the profile
+  /// selection; never probes or establishes a connection.
+  Future<bool> setActiveAsrProfile(String? profileId) {
+    return _enqueueAsrOp(() async {
+      bool ok;
+      try {
+        ok = await _asr.setActiveProfile(profileId);
+      } catch (_) {
+        ok = false;
+      }
+      if (!ok) {
+        notifyListeners();
+        return false;
+      }
+      _adoptAsrProfilesDocument(_asr.profilesDocument);
+      await _refreshAsrProfileCredentials();
+      if (profileId == null && asrEnabled) {
+        asrEnabled = false;
+        _clearLivePartial(immediate: true);
+        try {
+          await _asr.stop();
+        } catch (_) {}
+      }
+      notifyListeners();
+      return true;
+    });
+  }
+
+  Future<AsrProfileSaveResult> saveAsrProfile({
+    required AsrProfile profile,
+    AsrSecretBundle? secretFields,
+    bool clearSecret = false,
+  }) {
+    return _enqueueAsrOp(() async {
+      AsrProfileSaveResult result;
+      try {
+        result = await _asr.saveProfile(
+          profile: profile,
+          secretFields: secretFields,
+          clearSecret: clearSecret,
+        );
+      } catch (error) {
+        result = AsrProfileSaveResult.error(
+          failure: AsrProfileSaveFailure.configFailed,
+          message: redactAsrSecretText('$error'),
+          document: asrProfilesDocument,
+          profile: profile,
+        );
+      }
+      _adoptAsrProfilesDocument(result.document);
+      await _refreshAsrProfileCredentials();
+      if (result.ok &&
+          asrEnabled &&
+          activeAsrProfileId == null) {
+        asrEnabled = false;
+        _clearLivePartial(immediate: true);
+      }
+      notifyListeners();
+      return result;
+    });
+  }
+
+  Future<AsrProfileSaveResult> deleteAsrProfile(String profileId) {
+    return _enqueueAsrOp(() async {
+      final wasActive = activeAsrProfileId == profileId;
+      AsrProfileSaveResult result;
+      try {
+        result = await _asr.deleteProfile(profileId);
+      } catch (error) {
+        result = AsrProfileSaveResult.error(
+          failure: AsrProfileSaveFailure.configFailed,
+          message: redactAsrSecretText('$error'),
+          document: asrProfilesDocument,
+        );
+      }
+      _adoptAsrProfilesDocument(result.document);
+      await _refreshAsrProfileCredentials();
+      if (result.ok && wasActive && asrEnabled) {
+        asrEnabled = false;
+        _clearLivePartial(immediate: true);
+        try {
+          await _asr.stop();
+        } catch (_) {}
+      }
+      notifyListeners();
+      return result;
+    });
+  }
+
+  /// Tests a saved or draft profile with the 1.5 s synthetic tone. Does not
+  /// change the live switch or health; a successful saved profile is stamped
+  /// with `verifiedAt` for the UI badge.
+  Future<AsrTranscriptionTestResult> testAsrProfile(
+    AsrProfile profile, {
+    AsrSecretBundle? secretFields,
+    bool savedProfile = true,
+  }) async {
+    AsrTranscriptionTestResult result;
+    try {
+      result = await _asr.testProfile(
+        profile,
+        secretFields: secretFields,
+        persistVerification: false,
+      );
+    } catch (error) {
+      result = AsrTranscriptionTestResult(
+        kind: AsrTranscriptionTestKind.network,
+        message: AppL10n.current.settingsAsrProfileTestFailed(
+          redactAsrSecretText('$error', secrets: secretFields?.values ?? const <String>[]),
+        ),
+      );
+    }
+    if (result.isSuccess && savedProfile && _asr.profilesLoaded) {
+      final marked = await _asr.markProfileVerified(profile.id);
+      if (marked.ok) {
+        _adoptAsrProfilesDocument(marked.document);
+        await _refreshAsrProfileCredentials();
+        notifyListeners();
+      }
+    }
+    return result;
+  }
+
+  String generateAsrProfileId() {
+    for (var attempt = 0; attempt < 16; attempt++) {
+      final candidate = AsrProfileStoreLimits.generateProfileId();
+      if (asrProfilesDocument.profileById(candidate) == null) {
+        return candidate;
+      }
+    }
+    return 'p_${DateTime.now().microsecondsSinceEpoch.toRadixString(32).padLeft(8, '0').substring(0, 8)}';
+  }
+
   @visibleForTesting
   void handleRecordAnnouncementForTesting(int fileId) =>
       _recordAnnouncedFileForAppTake(fileId);
@@ -2180,7 +2371,8 @@ class RecorderController extends ChangeNotifier {
   /// 与设置页的 `configured = _loaded && _settings.hasBaseUrl` 同义；刻意
   /// 不用 [asrEnabled]/`AsrSettings.enabled`（实时开关），否则「实时录音时
   /// 忘了开 ASR」的用户永远看不到本地转写入口。
-  bool get asrConfigured => _asr.settings.hasBaseUrl;
+  bool get asrConfigured =>
+      _asr.settings.hasBaseUrl || _asr.activeProfile != null;
 
   /// The running job that targets [path], matched by file id or exact path.
   LocalTranscriptionProgress? localTranscriptionFor(String path) {
