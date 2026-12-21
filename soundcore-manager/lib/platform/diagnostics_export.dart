@@ -84,6 +84,26 @@ class DiagnosticsExportResult {
     (_) => 'Authorization: Bearer <redacted>',
   );
 
+  // 3b. Provider-specific API headers (some providers put credentials or
+  //     resource identifiers in custom headers instead of Authorization).
+  apply(
+    RegExp(
+      r'\b(x-api-access-key|x-api-app-key|x-api-resource-id|x-api-key|xi-api-key)\b[ \t]*[:=][ \t]*(?!<redacted>)[^\r\n]*',
+      caseSensitive: false,
+    ),
+    (match) => '${match.group(1)}: <redacted>',
+  );
+
+  // 3c. Sensitive URL query parameters (iFlytek signed URLs carry
+  //     authorization/signature/signa/token in the query string).
+  apply(
+    RegExp(
+      r'''([?&](?:authorization|signature|signa|token)=)(?!<redacted>)([^&#\s"']*)''',
+      caseSensitive: false,
+    ),
+    (match) => '${match.group(1)}<redacted>',
+  );
+
   // 4. Standalone Bearer tokens, including quoted or spaced multi-token values.
   apply(
     RegExp(
@@ -116,6 +136,7 @@ class DiagnosticsExportResult {
   apply(
     RegExp(
       r'\b(api[_-]?key|token|secret|passwd|password)\b[ \t]*[=:\uFF1A][ \t]*'
+      r'(?!<redacted>)'
       '$value',
       caseSensitive: false,
     ),

@@ -134,46 +134,61 @@ void main() {
       }
     });
 
-    test('ASR 预设表是纯数据：无文件/进程 I/O、不引用本地模型目录', () {
-      // 预设表刻意不叫 asr_*.dart：它要列出第三方模型 id（例如 whisper
-      // 系列），而上面那条用例对 asr_* 文件禁掉这些字样。这里把「它也
+    test('ASR 预设表与目录是纯数据：无文件/进程 I/O、不引用本地模型目录', () {
+      // 预设表/目录刻意不叫 asr_*.dart：它们要列出第三方模型 id（例如 whisper
+      // 系列），而上面那条用例对 asr_* 文件禁掉这些字样。这里把「它们也
       // 不能变成运行时耦合」钉成门禁：只允许纯常量与代码合成的测试音。
-      final presets = File(
-        p.join('lib', 'platform', 'transcription_presets.dart'),
-      );
-      expect(
-        presets.existsSync(),
-        isTrue,
-        reason: 'ASR 预设与测试音必须留在 lib/platform 的纯数据文件里',
-      );
-      final source = presets.readAsStringSync();
-      for (final forbidden in const [
-        'File(',
-        'Process.',
-        'models/',
-        'GGUF',
-        'checkpoint',
-        'asr/env',
-        'python',
-      ]) {
+      final presetFiles = <File>[
+        File(p.join('lib', 'platform', 'transcription_presets.dart')),
+        File(
+          p.join('lib', 'platform', 'transcription_provider_catalog.dart'),
+        ),
+      ];
+      for (final file in presetFiles) {
         expect(
-          source.toLowerCase(),
-          isNot(contains(forbidden.toLowerCase())),
-          reason: '${rel(presets)} 必须保持纯数据（命中 $forbidden）',
+          file.existsSync(),
+          isTrue,
+          reason: 'ASR 预设/目录必须留在 lib/platform 的纯数据文件里',
+        );
+        final lower = file.readAsStringSync().toLowerCase();
+        for (final forbidden in const [
+          'File(',
+          'Process.',
+          'models/',
+          'GGUF',
+          'checkpoint',
+          'asr/env',
+          'python',
+        ]) {
+          expect(
+            lower,
+            isNot(contains(forbidden.toLowerCase())),
+            reason: '${rel(file)} 必须保持纯数据（命中 $forbidden）',
+          );
+        }
+      }
+      final urls = <String>[];
+      for (final file in presetFiles) {
+        final source = file.readAsStringSync();
+        urls.addAll(
+          RegExp(r'''baseUrl:\s*['"]([^'"]+)['"]''')
+              .allMatches(source)
+              .map((match) => match.group(1)!),
         );
       }
-      final urls = RegExp(r'''baseUrl:\s*['"]([^'"]+)['"]''')
-          .allMatches(source)
-          .map((match) => match.group(1)!)
-          .toList();
-      expect(urls, hasLength(4), reason: '四条预设的 baseUrl 都必须能被扫描到');
+      expect(urls, hasLength(14), reason: '两份文件的非空预设 baseUrl 都必须能被扫描到');
       expect(
         urls,
         containsAll(const [
           'http://127.0.0.1:8390',
           'http://127.0.0.1:8080',
+          'https://api.openai.com',
+          'https://api.groq.com/openai',
+          'https://api.siliconflow.cn',
+          'https://api.together.ai',
+          'https://api.mistral.ai',
         ]),
-        reason: '本地 OpenAI 兼容与原生 /inference 预设的地址都要可扫描',
+        reason: '本地与各 OpenAI 兼容预设的地址都要可扫描',
       );
       for (final url in urls) {
         expect(

@@ -1,0 +1,163 @@
+import 'dart:convert';
+
+import 'package:anker_recorder/platform/asr_secret_bundle.dart';
+import 'package:anker_recorder/platform/asr_transport.dart';
+import 'package:anker_recorder/platform/diagnostics_export.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  group('redactAsrSecretText', () {
+    test('redacts all four bundle fields and leaves ordinary text intact', () {
+      const bundle = AsrSecretBundle(
+        apiKey: 'sk-bundle-api-key-123',
+        appId: 'app-bundle-456',
+        apiSecret: 'secret-bundle-789',
+        accessToken: 'token-bundle-000',
+      );
+      final raw =
+          'provider error for app=${bundle.appId}, key=${bundle.apiKey}, '
+          'secret=${bundle.apiSecret}, access=${bundle.accessToken}; '
+          'status=401 retry later';
+      final redacted = redactAsrSecretText(raw, bundle: bundle);
+      for (final value in bundle.values) {
+        expect(redacted, isNot(contains(value)), reason: value);
+      }
+      expect(redacted, contains('status=401 retry later'));
+      expect(redacted, contains('<redacted>'));
+      expect(
+        redactAsrSecretBundleText(raw, bundle),
+        redacted,
+      );
+    });
+
+    test('redacts URL-encoded and JSON-escaped occurrences', () {
+      const raw = 'a+b/c=quote"slash\\end';
+      final encoded = Uri.encodeQueryComponent(raw);
+      final escaped = jsonEncode(raw).substring(1, jsonEncode(raw).length - 1);
+      final text = 'url?x=$encoded json="$escaped"';
+      final redacted = redactAsrSecretText(
+        text,
+        secrets: const <String>[raw],
+      );
+      expect(redacted, isNot(contains(encoded)));
+      expect(redacted, isNot(contains(escaped)));
+      expect(redacted, isNot(contains(raw)));
+      expect(redacted, contains('url?x=<redacted>'));
+    });
+
+    test('masks provider headers and signed URL query parameters', () {
+      const text =
+          'X-Api-Access-Key: access-1\n'
+          'X-Api-App-Key=app-1\n'
+          'x-api-resource-id: res-1\n'
+          'X-Api-Key: key-1\n'
+          'xi-api-key: xi-1\n'
+          'wss://iat-api.xfyun.cn/v2/iat?authorization=QUJD%2B%2F%3D'
+          '&date=Wed%2C%2010%20Jul%202019%2007%3A35%3A43%20GMT'
+          '&host=iat-api.xfyun.cn&signature=abc%2B&signa=def%3D&token=jwt-1';
+      final redacted = redactAsrSecretText(text);
+      for (final secret in <String>[
+        'access-1',
+        'app-1',
+        'res-1',
+        'key-1',
+        'xi-1',
+        'QUJD',
+        'abc%2B',
+        'def%3D',
+        'jwt-1',
+      ]) {
+        expect(redacted, isNot(contains(secret)), reason: secret);
+      }
+      expect(redacted, contains('X-Api-Access-Key: <redacted>'));
+      expect(redacted, contains('X-Api-App-Key: <redacted>'));
+      expect(redacted, contains('x-api-resource-id: <redacted>'));
+      expect(redacted, contains('X-Api-Key: <redacted>'));
+      expect(redacted, contains('xi-api-key: <redacted>'));
+      expect(redacted, contains('authorization=<redacted>'));
+      expect(redacted, contains('signature=<redacted>'));
+      expect(redacted, contains('signa=<redacted>'));
+      expect(redacted, contains('token=<redacted>'));
+      expect(redacted, contains('date=Wed%2C%2010%20Jul%202019'));
+      expect(redacted, contains('host=iat-api.xfyun.cn'));
+      expect(redacted, isNot(contains('iat-api.xfyun.cn?authorization=')));
+      expect(redacted, isNot(contains('authorization=QUJD')));
+
+      expect(
+        redactAsrUrlQuery(
+          'https://x.test/ws?authorization=a&signature=b&signa=c&token=d#frag',
+        ),
+        'https://x.test/ws?authorization=<redacted>&signature=<redacted>'
+        '&signa=<redacted>&token=<redacted>#frag',
+      );
+      expect(
+        redactAsrSignedUrl('https://x.test/ws?token=abc'),
+        'https://x.test/ws?token=<redacted>',
+      );
+    });
+
+    test('redaction is idempotent', () {
+      const sample =
+          'Authorization: Bearer sk-123456\n'
+          'X-Api-Key: key-1\n'
+          'https://h/p?authorization=abc&token=def';
+      final once = redactAsrSecretText(sample);
+      final twice = redactAsrSecretText(once);
+      expect(twice, once);
+    });
+  });
+
+  group('diagnostics export redaction', () {
+    test('masks new provider headers and sensitive query parameters', () {
+      const sample =
+          'X-Api-Access-Key: access-secret\n'
+          'X-Api-App-Key: app-secret\n'
+          'x-api-resource-id: resource-secret\n'
+          'X-Api-Key: key-secret\n'
+          'xi-api-key: xi-secret\n'
+          'url wss://iat-api.xfyun.cn/v2/iat?authorization=auth-secret'
+          '&date=Wed&host=iat-api.xfyun.cn&signature=sig-secret'
+          '&signa=signa-secret&token=token-secret\n'
+          'ordinary line stays';
+      final result = redactDiagnosticsText(
+        sample,
+        homeDirectory: '/Users/tester',
+      );
+      for (final secret in <String>[
+        'access-secret',
+        'app-secret',
+        'resource-secret',
+        'key-secret',
+        'xi-secret',
+        'auth-secret',
+        'sig-secret',
+        'signa-secret',
+        'token-secret',
+      ]) {
+        expect(result.text, isNot(contains(secret)), reason: secret);
+      }
+      expect(result.text, contains('date=Wed'));
+      expect(result.text, contains('host=iat-api.xfyun.cn'));
+      expect(result.text, contains('ordinary line stays'));
+      expect(result.text, contains('<redacted>'));
+      final again = redactDiagnosticsText(
+        result.text,
+        homeDirectory: '/Users/tester',
+      );
+      expect(again.text, result.text);
+    });
+
+    test('existing Authorization/Bearer/prefix redaction still works', () {
+      const sample =
+          'Authorization: Bearer sk-abcdef123456\n'
+          'api_key=abc123\n';
+      final result = redactDiagnosticsText(
+        sample,
+        homeDirectory: '/Users/tester',
+      );
+      expect(result.text, isNot(contains('sk-abcdef123456')));
+      expect(result.text, isNot(contains('abc123')));
+      expect(result.text, contains('Authorization: Bearer <redacted>'));
+    });
+  });
+}

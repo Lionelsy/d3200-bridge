@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import '../l10n/app_l10n.dart';
 import 'asr_provider_adapter.dart';
+import 'asr_secret_bundle.dart';
 
 /// Whether an ASR API key can be placed verbatim in an HTTP header value.
 ///
@@ -61,10 +62,28 @@ final RegExp _asrInvalidHeaderPhrase = RegExp(
   caseSensitive: false,
 );
 final RegExp _asrAuthorizationWord = RegExp(
-  r'\bauthorization\b',
+  r'\bauthorization\b(?!\s*=)',
   caseSensitive: false,
 );
 final RegExp _asrBearerWord = RegExp(r'\bbearer\b', caseSensitive: false);
+final RegExp _asrProviderHeaderPattern = RegExp(
+  r'\b(x-api-access-key|x-api-app-key|x-api-resource-id|x-api-key|xi-api-key)\b[ \t]*[:=][ \t]*(?!<redacted>)[^\r\n]*',
+  caseSensitive: false,
+);
+final RegExp _asrSensitiveQueryPattern = RegExp(
+  r'([?&](?:authorization|signature|signa|token)=)(?!<redacted>)([^&#\s]*)',
+  caseSensitive: false,
+);
+
+/// Masks sensitive query-string parameters (iFlytek signed URLs carry
+/// `authorization`, `signature`, `signa` and token values in the query).
+String redactAsrUrlQuery(String text) => text.replaceAllMapped(
+  _asrSensitiveQueryPattern,
+  (match) => '${match.group(1)}<redacted>',
+);
+
+/// Alias used by callers that describe the input as a signed URL.
+String redactAsrSignedUrl(String text) => redactAsrUrlQuery(text);
 
 /// Removes API keys, bearer headers and raw header-validation exception text
 /// from a message destined for logs, health details, diagnostics or the UI.
@@ -72,16 +91,42 @@ final RegExp _asrBearerWord = RegExp(r'\bbearer\b', caseSensitive: false);
 /// Ordinary error text is preserved so existing user-facing diagnostics keep
 /// their information. When [secret] is available its exact value (and, for
 /// keys containing line breaks, each non-trivial line) is also replaced.
-String redactAsrSecretText(String text, {String? secret}) {
+String redactAsrSecretText(
+  String text, {
+  String? secret,
+  Iterable<String> secrets = const <String>[],
+  AsrSecretBundle? bundle,
+}) {
   var result = text;
   if (result.isEmpty) return result;
 
   result = result.replaceAllMapped(_asrHeaderBlockPattern, (_) => '<redacted>');
   result = result.replaceAllMapped(_asrHeaderLinePattern, (_) => '<redacted>');
+  result = result.replaceAllMapped(
+    _asrAuthorizationPattern,
+    (_) => '<redacted>',
+  );
+  result = result.replaceAllMapped(
+    _asrProviderHeaderPattern,
+    (match) => '${match.group(1)}: <redacted>',
+  );
+  result = result.replaceAllMapped(
+    _asrSensitiveQueryPattern,
+    (match) => '${match.group(1)}<redacted>',
+  );
 
-  final rawSecret = secret?.trim() ?? '';
-  if (rawSecret.isNotEmpty) {
-    final candidates = <String>{rawSecret};
+  final rawSecrets = <String>{
+    ?secret,
+    ...secrets,
+    if (bundle != null) ...bundle.values,
+  };
+  final candidates = <String>{};
+  for (final raw in rawSecrets) {
+    final rawSecret = raw.trim();
+    if (rawSecret.isEmpty) continue;
+    candidates.add(rawSecret);
+    final queryEncoded = Uri.encodeQueryComponent(rawSecret);
+    if (queryEncoded.isNotEmpty) candidates.add(queryEncoded);
     try {
       final encoded = jsonEncode(rawSecret);
       if (encoded.length >= 2) {
@@ -100,14 +145,13 @@ String redactAsrSecretText(String text, {String? secret}) {
         } catch (_) {}
       }
     }
-    final sorted = candidates.where((value) => value.isNotEmpty).toList()
-      ..sort((a, b) => b.length.compareTo(a.length));
-    for (final candidate in sorted) {
-      result = result.replaceAll(candidate, '<redacted>');
-    }
+  }
+  final sorted = candidates.where((value) => value.isNotEmpty).toList()
+    ..sort((a, b) => b.length.compareTo(a.length));
+  for (final candidate in sorted) {
+    result = result.replaceAll(candidate, '<redacted>');
   }
 
-  result = result.replaceAllMapped(_asrAuthorizationPattern, (_) => '<redacted>');
   result = result.replaceAllMapped(_asrBearerPattern, (_) => '<redacted>');
   result = result.replaceAllMapped(_asrSkPrefixPattern, (_) => '<redacted>');
   result = result.replaceAll(_asrInvalidHeaderPhrase, '<redacted>');
@@ -116,6 +160,10 @@ String redactAsrSecretText(String text, {String? secret}) {
   result = result.replaceAll(_asrBearerWord, '<redacted>');
   return result;
 }
+
+/// Redacts every non-empty field of [bundle] from [text].
+String redactAsrSecretBundleText(String text, AsrSecretBundle bundle) =>
+    redactAsrSecretText(text, bundle: bundle);
 
 /// Classified transport failure. The service maps these onto health and error
 /// events; nothing in here ever blocks the recording path.
@@ -1104,7 +1152,9 @@ class AsrWebSocketConnection {
   static Future<AsrWebSocketConnection> connect(
     Uri uri, {
     String? bearer,
+    Map<String, String>? headers,
     Duration timeout = const Duration(seconds: 15),
+    bool redactQuery = false,
   }) async {
     if (bearer != null &&
         bearer.isNotEmpty &&
@@ -1116,6 +1166,16 @@ class AsrWebSocketConnection {
         wsFailureKind: AsrWebSocketFailureKind.invalidKeyFormat,
       );
     }
+    String sanitizeDetail(String detail) {
+      var safe = redactAsrSecretText(
+        detail,
+        secret: bearer,
+        secrets: headers?.values ?? const <String>[],
+      );
+      if (redactQuery) safe = redactAsrUrlQuery(safe);
+      return safe;
+    }
+
     final client = HttpClient()..connectionTimeout = timeout;
     HttpClientRequest? request;
     try {
@@ -1135,7 +1195,26 @@ class AsrWebSocketConnection {
         request.headers.set('Sec-WebSocket-Version', '13');
         request.headers.set('Sec-WebSocket-Key', _webSocketKey());
         request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-        if (bearer != null && bearer.isNotEmpty) {
+        if (headers != null) {
+          for (final entry in headers.entries) {
+            final lower = entry.key.toLowerCase();
+            if (lower == 'host' ||
+                lower == 'connection' ||
+                lower == 'upgrade' ||
+                lower == 'sec-websocket-version' ||
+                lower == 'sec-websocket-key' ||
+                lower == 'accept-encoding') {
+              continue;
+            }
+            request.headers.set(entry.key, entry.value);
+          }
+        }
+        if (bearer != null &&
+            bearer.isNotEmpty &&
+            (headers == null ||
+                !headers.keys.any(
+                  (name) => name.toLowerCase() == 'authorization',
+                ))) {
           request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $bearer');
         }
       } on FormatException {
@@ -1186,7 +1265,7 @@ class AsrWebSocketConnection {
         AsrTransportFailure.network,
         AppL10n.current.asrErrorWsCannotConnect(error.message),
         wsFailureKind: AsrWebSocketFailureKind.cannotConnect,
-        wsFailureDetail: redactAsrSecretText(error.message, secret: bearer),
+        wsFailureDetail: sanitizeDetail(error.message),
       );
     } on HttpException catch (error) {
       client.close(force: true);
@@ -1194,13 +1273,13 @@ class AsrWebSocketConnection {
         AsrTransportFailure.network,
         AppL10n.current.asrErrorWsHandshakeFailed(error.message),
         wsFailureKind: AsrWebSocketFailureKind.handshakeFailed,
-        wsFailureDetail: redactAsrSecretText(error.message, secret: bearer),
+        wsFailureDetail: sanitizeDetail(error.message),
       );
     } on IOException catch (error) {
       // Self-signed/untrusted wss certificates surface as HandshakeException
       // (a TlsException/IOException), not SocketException.
       client.close(force: true);
-      final detail = redactAsrSecretText('$error', secret: bearer);
+      final detail = sanitizeDetail('$error');
       throw AsrTransportException(
         AsrTransportFailure.network,
         AppL10n.current.asrErrorWsHandshakeFailed(detail),
@@ -1210,7 +1289,7 @@ class AsrWebSocketConnection {
     } catch (error) {
       client.close(force: true);
       if (error is AsrTransportException) rethrow;
-      final detail = redactAsrSecretText('$error', secret: bearer);
+      final detail = sanitizeDetail('$error');
       throw AsrTransportException(
         AsrTransportFailure.network,
         AppL10n.current.asrErrorWsHandshakeFailed(detail),

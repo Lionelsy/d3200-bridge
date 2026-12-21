@@ -30,6 +30,7 @@ class AsrPreset {
     required this.mode,
     this.protocol = AsrApiProtocol.openAi,
     this.language,
+    this.options = const <String, Object?>{},
   });
 
   /// Stable identifier; the settings page renders it as
@@ -56,6 +57,9 @@ class AsrPreset {
 
   /// `null` keeps the user's current language input; `''` clears it.
   final String? language;
+
+  /// Provider adapter options (e.g. `fieldProfile`) prefilled by the Hub.
+  final Map<String, Object?> options;
 }
 
 /// Built-in quick-fill templates: OpenAI-compatible and native `/inference`.
@@ -68,6 +72,7 @@ const List<AsrPreset> asrPresets = <AsrPreset>[
     note: '官方服务：地址不要带 /v1；该模型使用语言数组，语言请留空',
     mode: AsrMode.batch,
     language: '',
+    options: <String, Object?>{'fieldProfile': 'openai'},
   ),
   AsrPreset(
     id: 'groq',
@@ -76,6 +81,7 @@ const List<AsrPreset> asrPresets = <AsrPreset>[
     model: 'whisper-large-v3-turbo',
     note: '地址自带 /openai，不要再加 /v1；语言保留你当前填写的内容',
     mode: AsrMode.batch,
+    options: <String, Object?>{'fieldProfile': 'openai'},
   ),
   AsrPreset(
     id: 'local',
@@ -93,6 +99,43 @@ const List<AsrPreset> asrPresets = <AsrPreset>[
     note: '原生 /inference 批量上传、免 Key；语言保留你当前填写的内容',
     mode: AsrMode.batch,
     protocol: AsrApiProtocol.inference,
+  ),
+  AsrPreset(
+    id: 'siliconflow',
+    label: 'SiliconFlow',
+    baseUrl: 'https://api.siliconflow.cn',
+    model: 'FunAudioLLM/SenseVoiceSmall',
+    note: 'SiliconFlow: sends only file and model; omits language and response_format',
+    mode: AsrMode.batch,
+    language: '',
+    options: <String, Object?>{'fieldProfile': 'minimal'},
+  ),
+  AsrPreset(
+    id: 'together',
+    label: 'Together',
+    baseUrl: 'https://api.together.ai',
+    model: 'openai/whisper-large-v3',
+    note: 'Together: auto language detection must be sent explicitly as auto',
+    mode: AsrMode.batch,
+    options: <String, Object?>{'fieldProfile': 'together'},
+  ),
+  AsrPreset(
+    id: 'mistral',
+    label: 'Mistral',
+    baseUrl: 'https://api.mistral.ai',
+    model: 'voxtral-mini-transcribe-3-0',
+    note: 'Mistral: omits response_format and keeps language optional',
+    mode: AsrMode.batch,
+    options: <String, Object?>{'fieldProfile': 'mistral'},
+  ),
+  AsrPreset(
+    id: 'custom',
+    label: 'Custom',
+    baseUrl: '',
+    model: '',
+    note: 'Custom OpenAI-compatible endpoint: fill base URL and model',
+    mode: AsrMode.auto,
+    options: <String, Object?>{'fieldProfile': 'openai'},
   ),
 ];
 

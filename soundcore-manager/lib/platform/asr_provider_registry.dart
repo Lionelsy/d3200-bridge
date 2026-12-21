@@ -1,7 +1,10 @@
 import 'asr_profile.dart';
 import 'asr_provider_adapter.dart';
+import 'asr_service/adapters/doubao_adapter.dart';
 import 'asr_service/adapters/inference_adapter.dart';
 import 'asr_service/adapters/openai_adapter.dart';
+import 'asr_service/adapters/xfyun_iat_adapter.dart';
+import 'asr_service/adapters/xfyun_lfasr_adapter.dart';
 
 /// Registry of built-in provider adapters keyed by persistent provider id.
 ///
@@ -14,6 +17,9 @@ class AsrProviderRegistry {
       <String, AsrProviderAdapter>{
         AsrProviderIds.openAi: const AsrOpenAiAdapter(),
         AsrProviderIds.inference: const AsrInferenceAdapter(),
+        AsrProviderIds.doubaoStream: const AsrDoubaoAdapter(),
+        AsrProviderIds.xfyunIat: const AsrXfyunIatAdapter(),
+        AsrProviderIds.xfyunLfasr: const AsrXfyunLfasrAdapter(),
       };
 
   static List<AsrProviderAdapter> get all =>
@@ -42,11 +48,14 @@ class AsrProviderRegistry {
     _adapters[adapter.id] = adapter;
   }
 
-  /// Restores the built-in two-adapter baseline (used by tests).
+  /// Restores the built-in adapter baseline (used by tests).
   static void resetBuiltIns() {
     _adapters
       ..clear()
       ..[AsrProviderIds.openAi] = const AsrOpenAiAdapter()
-      ..[AsrProviderIds.inference] = const AsrInferenceAdapter();
+      ..[AsrProviderIds.inference] = const AsrInferenceAdapter()
+      ..[AsrProviderIds.doubaoStream] = const AsrDoubaoAdapter()
+      ..[AsrProviderIds.xfyunIat] = const AsrXfyunIatAdapter()
+      ..[AsrProviderIds.xfyunLfasr] = const AsrXfyunLfasrAdapter();
   }
 }

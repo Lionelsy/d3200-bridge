@@ -7,8 +7,11 @@ import 'package:anker_recorder/platform/asr_profile.dart';
 import 'package:anker_recorder/platform/asr_provider_adapter.dart';
 import 'package:anker_recorder/platform/asr_provider_registry.dart';
 import 'package:anker_recorder/platform/asr_secret_bundle.dart';
+import 'package:anker_recorder/platform/asr_service/adapters/doubao_adapter.dart';
 import 'package:anker_recorder/platform/asr_service/adapters/inference_adapter.dart';
 import 'package:anker_recorder/platform/asr_service/adapters/openai_adapter.dart';
+import 'package:anker_recorder/platform/asr_service/adapters/xfyun_iat_adapter.dart';
+import 'package:anker_recorder/platform/asr_service/adapters/xfyun_lfasr_adapter.dart';
 import 'package:anker_recorder/platform/asr_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -36,7 +39,7 @@ void main() {
   );
 
   group('registry and built-in metadata', () {
-    test('registers openAi and inference built-ins with expected plans', () {
+    test('registers all built-ins with expected plans', () {
       expect(
         AsrProviderRegistry.byId(AsrProviderIds.openAi),
         isA<AsrOpenAiAdapter>(),
@@ -45,7 +48,19 @@ void main() {
         AsrProviderRegistry.byId(AsrProviderIds.inference),
         isA<AsrInferenceAdapter>(),
       );
-      expect(AsrProviderRegistry.all, hasLength(2));
+      expect(
+        AsrProviderRegistry.byId(AsrProviderIds.doubaoStream),
+        isA<AsrDoubaoAdapter>(),
+      );
+      expect(
+        AsrProviderRegistry.byId(AsrProviderIds.xfyunIat),
+        isA<AsrXfyunIatAdapter>(),
+      );
+      expect(
+        AsrProviderRegistry.byId(AsrProviderIds.xfyunLfasr),
+        isA<AsrXfyunLfasrAdapter>(),
+      );
+      expect(AsrProviderRegistry.all, hasLength(5));
       expect(
         const AsrOpenAiAdapter().plan(profile()),
         AsrPreparationPlan.healthAndModels,
@@ -57,12 +72,54 @@ void main() {
         AsrPreparationPlan.health,
       );
       expect(
+        const AsrDoubaoAdapter().plan(
+          profile(provider: AsrProviderIds.doubaoStream),
+        ),
+        AsrPreparationPlan.none,
+      );
+      expect(
+        const AsrXfyunIatAdapter().plan(
+          profile(provider: AsrProviderIds.xfyunIat),
+        ),
+        AsrPreparationPlan.none,
+      );
+      expect(
+        const AsrXfyunLfasrAdapter().plan(
+          profile(provider: AsrProviderIds.xfyunLfasr),
+        ),
+        AsrPreparationPlan.none,
+      );
+      expect(
         AsrProviderRegistry.requireAdapter(AsrProviderIds.openAi).id,
         AsrProviderIds.openAi,
       );
       expect(
         () => AsrProviderRegistry.requireAdapter('missing'),
         throwsA(isA<AsrProviderException>()),
+      );
+    });
+
+
+    test('plan=none adapters make zero network requests during planning', () async {
+      final server = await FakeAsrServer.start();
+      addTearDown(server.close);
+      final profiles = <AsrProfile>[
+        profile(
+          provider: AsrProviderIds.doubaoStream,
+          baseUrl: server.baseUrl,
+        ),
+        profile(provider: AsrProviderIds.xfyunIat, baseUrl: server.baseUrl),
+        profile(provider: AsrProviderIds.xfyunLfasr, baseUrl: server.baseUrl),
+      ];
+      for (final item in profiles) {
+        final adapter = AsrProviderRegistry.requireAdapter(item.provider);
+        expect(adapter.plan(item), AsrPreparationPlan.none, reason: item.provider);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(
+        server.requests,
+        isEmpty,
+        reason: 'plan=none must not issue health/models/auth requests',
       );
     });
 

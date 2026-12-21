@@ -23,6 +23,7 @@ import 'package:anker_recorder/platform/asr_config.dart';
 import 'package:anker_recorder/platform/asr_service.dart';
 import 'package:anker_recorder/platform/asr_transport.dart';
 import 'package:anker_recorder/platform/transcription_presets.dart';
+import 'package:anker_recorder/platform/transcription_provider_catalog.dart';
 import 'package:anker_recorder/state/asr_settings_store.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
@@ -132,12 +133,21 @@ void main() {
   });
 
   group('预设表', () {
-    test('四条预设：地址不带 /v1、能被规范化，protocol/mode/model/note 齐全', () {
-      expect(asrPresets, hasLength(4));
+    test('八条预设：地址不带 /v1、能被规范化，protocol/mode/model/note 齐全', () {
+      expect(asrPresets, hasLength(8));
       final byId = {for (final preset in asrPresets) preset.id: preset};
       expect(
         byId.keys,
-        containsAll(const ['openai', 'groq', 'local', 'whispercpp']),
+        containsAll(const [
+          'openai',
+          'groq',
+          'local',
+          'whispercpp',
+          'siliconflow',
+          'together',
+          'mistral',
+          'custom',
+        ]),
         reason: '预设 id 是 UI key settings-asr-preset-<id> 的稳定标识',
       );
       for (final preset in asrPresets) {
@@ -149,6 +159,10 @@ void main() {
           isNot(contains('/v1')),
           reason: '客户端自己拼端点路径；地址带 /v1 会变成 /v1/v1/…',
         );
+        if (preset.id == 'custom') {
+          expect(preset.baseUrl, isEmpty, reason: '自定义预设的地址由用户填写');
+          continue;
+        }
         expect(
           normalizedAsrBaseUrl(preset.baseUrl),
           preset.baseUrl,
@@ -180,6 +194,83 @@ void main() {
       expect(byId['whispercpp']!.language, isNull, reason: '保留用户输入的语言');
       expect(byId['whispercpp']!.note, contains('/inference'));
       expect(byId['whispercpp']!.note, contains('免 Key'));
+      expect(byId['siliconflow']!.baseUrl, 'https://api.siliconflow.cn');
+      expect(byId['siliconflow']!.model, 'FunAudioLLM/SenseVoiceSmall');
+      expect(byId['siliconflow']!.mode, AsrMode.batch);
+      expect(byId['siliconflow']!.protocol, AsrApiProtocol.openAi);
+      expect(byId['siliconflow']!.options['fieldProfile'], 'minimal');
+      expect(byId['together']!.baseUrl, 'https://api.together.ai');
+      expect(byId['together']!.model, 'openai/whisper-large-v3');
+      expect(byId['together']!.mode, AsrMode.batch);
+      expect(byId['together']!.protocol, AsrApiProtocol.openAi);
+      expect(byId['together']!.options['fieldProfile'], 'together');
+      expect(byId['mistral']!.baseUrl, 'https://api.mistral.ai');
+      expect(byId['mistral']!.model, 'voxtral-mini-transcribe-3-0');
+      expect(byId['mistral']!.mode, AsrMode.batch);
+      expect(byId['mistral']!.protocol, AsrApiProtocol.openAi);
+      expect(byId['mistral']!.options['fieldProfile'], 'mistral');
+      expect(byId['custom']!.baseUrl, '');
+      expect(byId['custom']!.model, '');
+      expect(byId['custom']!.mode, AsrMode.auto);
+      expect(byId['custom']!.protocol, AsrApiProtocol.openAi);
+      expect(byId['custom']!.options['fieldProfile'], 'openai');
+
+      expect(transcriptionProviderCatalog, hasLength(11));
+      final catalog = {
+        for (final entry in transcriptionProviderCatalog) entry.id: entry,
+      };
+      expect(
+        catalog.keys.toSet(),
+        <String>{
+          'openai',
+          'groq',
+          'siliconflow',
+          'together',
+          'mistral',
+          'custom',
+          'local',
+          'whispercpp',
+          'doubao',
+          'xfyunIat',
+          'xfyunLfasr',
+        },
+      );
+      for (final entry in transcriptionProviderCatalog) {
+        expect(entry.id.trim(), isNotEmpty);
+        expect(entry.providerId.trim(), isNotEmpty);
+        expect(entry.label.trim(), isNotEmpty);
+        expect(entry.note.trim(), isNotEmpty);
+        expect(
+          entry.providerId,
+          anyOf(
+            'openAi',
+            'inference',
+            'doubaoStream',
+            'xfyunIat',
+            'xfyunLfasr',
+          ),
+        );
+      }
+      for (final entry in catalog.values) {
+        final legacy = byId[entry.id];
+        if (legacy == null) continue;
+        expect(entry.baseUrl, legacy.baseUrl, reason: entry.id);
+        expect(entry.model, legacy.model, reason: entry.id);
+        expect(entry.mode, legacy.mode, reason: entry.id);
+        expect(entry.protocol, legacy.protocol, reason: entry.id);
+        expect(entry.language, legacy.language, reason: entry.id);
+        expect(entry.options, legacy.options, reason: entry.id);
+      }
+      expect(catalog['doubao']!.providerId, 'doubaoStream');
+      expect(
+        catalog['doubao']!.options['resourceId'],
+        'volc.seedasr.sauc.duration',
+      );
+      expect(catalog['xfyunIat']!.providerId, 'xfyunIat');
+      expect(catalog['xfyunLfasr']!.providerId, 'xfyunLfasr');
+      expect(catalog['xfyunLfasr']!.options['fileMode'], 'auto');
+      expect(findAsrProviderPreset('doubao')?.providerId, 'doubaoStream');
+      expect(findAsrProviderPreset('missing'), isNull);
     });
 
     test('语言策略：OpenAI 预设清空（空串），其余预设保留用户输入（null）', () {
@@ -192,36 +283,58 @@ void main() {
       expect(byId['groq']!.language, isNull, reason: 'null = 保留用户当前输入，不得静默覆盖');
       expect(byId['local']!.language, isNull, reason: 'null = 保留用户当前输入，不得静默覆盖');
       expect(byId['whispercpp']!.language, isNull, reason: 'null = 保留用户当前输入，不得静默覆盖');
+      expect(
+        byId['siliconflow']!.language,
+        '',
+        reason: 'SiliconFlow minimal 字段档不发 language，选预设清空语言',
+      );
+      expect(byId['together']!.language, isNull);
+      expect(byId['mistral']!.language, isNull);
+      expect(byId['custom']!.language, isNull);
     });
 
-    test('预设表是纯数据：无文件/进程 I/O、不引用本地模型目录', () {
-      final file = File(
-        p.join('lib', 'platform', 'transcription_presets.dart'),
-      );
-      expect(file.existsSync(), isTrue, reason: '预设表必须存在于 lib/platform');
-      final source = file.readAsStringSync();
-      final lower = source.toLowerCase();
-      for (final forbidden in const [
-        'File(',
-        'Process.',
-        'models/',
-        'GGUF',
-        'checkpoint',
-        'asr/env',
-        'python',
+    test('预设表与目录是纯数据：无文件/进程 I/O、不引用本地模型目录', () {
+      for (final name in const [
+        'transcription_presets.dart',
+        'transcription_provider_catalog.dart',
       ]) {
-        expect(
-          lower,
-          isNot(contains(forbidden.toLowerCase())),
-          reason: '预设文件必须保持纯数据（命中 $forbidden）',
-        );
+        final file = File(p.join('lib', 'platform', name));
+        expect(file.existsSync(), isTrue, reason: '预设文件必须存在于 lib/platform：$name');
+        final lower = file.readAsStringSync().toLowerCase();
+        for (final forbidden in const [
+          'File(',
+          'Process.',
+          'models/',
+          'GGUF',
+          'checkpoint',
+          'asr/env',
+          'python',
+        ]) {
+          expect(
+            lower,
+            isNot(contains(forbidden.toLowerCase())),
+            reason: '$name 必须保持纯数据（命中 $forbidden）',
+          );
+        }
       }
-      // 地址只允许 http(s)：预设只描述 HTTP 服务。
+      // 地址只允许 http(s)：预设只描述 HTTP 服务；自定义预设由用户填写。
       for (final preset in asrPresets) {
+        if (preset.baseUrl.isEmpty) {
+          expect(preset.id, 'custom');
+          continue;
+        }
         expect(
           Uri.parse(preset.baseUrl).scheme,
           anyOf('http', 'https'),
           reason: '预设地址只允许 http(s)：${preset.baseUrl}',
+        );
+      }
+      for (final entry in transcriptionProviderCatalog) {
+        if (entry.baseUrl.isEmpty) continue;
+        expect(
+          Uri.parse(entry.baseUrl).scheme,
+          anyOf('http', 'https'),
+          reason: '目录地址只允许 http(s)：${entry.baseUrl}',
         );
       }
     });
