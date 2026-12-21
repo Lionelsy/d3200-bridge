@@ -168,7 +168,7 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 | 设置 → 录音保留 →「同时保留 WAV 副本」 | `autoGenerateWav` | 关 | 只对之后完成的录音生效，不回填历史；详情页显式「导出为 WAV」不受此开关限制 |
 | 设置 → 音频链路 →「防止蓝牙耳机抢走麦克风」 | `autoRestoreDefaultInput` | 关 | 启动载入并立即推给原生；只在前一稳定默认输入是 `soundcore Work` 且有系统设备变化时尝试自动切回；10 s 内第 4 次切回会暂停守卫 60 s 并发应用内提醒「默认输入守护已暂停」 |
 | 设置 → 诊断 →「空闲时暂停回读监听」 | `monitorSleepWhenIdle` | 开 | 下一次 helper 启动时生效（需已重编/重嵌 helper）；为 true 追加 `--monitor-idle-sleep`；设置文件损坏/不可读时按默认 true 处理，仅设置加载器抛异常时回退常开 |
-| 设置 → 传输 →「导出时自动连接设备热点」 | `autoJoinSoftAp` | 关 | 下次开始或继续 Wi-Fi 导出时读取；仅系统支持自动加入时显示；结束后恢复原网络，失败回退手动连接 |
+| 设置 → 传输 →「加入设备热点的方式」 | `wifiJoinMode` | `auto`（默认不落盘） | `auto`（优先 CoreWLAN、失败回退 `networksetup`）/ `manual`（仅手动加入）；下次开始或继续 Wi-Fi 导出时读取；损坏或不可读设置文件 fail-closed 为 `manual`；不再读取旧键 `autoJoinSoftAp` |
 | 设置 → 传输 →「自动传输」 | `autoRealtime` | 开 | 控制自动下载/补齐设备端已完成但未导出的历史录音（关闭时仍会为待删除校验拉取确切的 finalize 尾文件）；当前录音始终实时流式传输，不受此开关控制；它不是实时转写开关 |
 | 设置 → 实时转写（主配置 `asr_profiles.json`，schema 2） | `profiles` / `activeProfileId` | 无 profile / `activeProfileId=null`（关闭） | 多服务配置中心；每个 profile 含 `label`、`provider`、`baseUrl`、`model`、`language`、`mode`、`chunkSeconds`、`timeoutMs`、`options`、`secretRef`、`verifiedAt`；`baseUrl` 为空表示使用该服务商的默认端点（按已配置处理）；切换启用项写入 `activeProfileId`，实时转写已开启时会探测并重启；旧版 `asr_settings.json` 仅在 `asr_profiles.json` 不存在时只读迁移一次，不删除/改写旧文件；写入失败时当次只读展示并在下次启动重试 |
 | 设置 → 实时转写 → 本地引擎 | `asr_profiles.json` 的 `p_local_engine` profile `options`（`engine=pcm2text`、`modelId`、`idleTimeoutSeconds`、`mirrorUrl`）与容器内 `transcription-models/` 文件 | 无本地 profile / 未下载模型 | 固定 profile id `p_local_engine`，provider 为 `inference`；`idleTimeoutSeconds` 默认 120、范围 30–1800；运行时 `baseUrl` 与随机 `localEngineToken` 只存在内存副本，不写回配置、不写入日志；模型按需下载到 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/<fileName>`，下载前检查可用空间 ≥1.2×，完成时校验固定字节数、SHA-256 与 GGUF 魔数并写入 `manifest.json`；默认不下载权重、未启用不启动 `pcm2text` |
@@ -199,12 +199,13 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 - **WAV 清理**：历史 WAV 副本通过「清理 WAV 副本」删除；清理只把有对应 `.opus` 且首尾指纹匹配的 WAV 作为候选，缺少可靠对应副本或部分文件不会进入候选，标记与证明存于 `exports/.wav-cleanup/`，避免误删唯一录音。
 - **本地试音自检**：设置 → 诊断的「试音自检」录 3 s 测量窗，按 RMS/峰值阈值给出太轻、削波等判定，显示实测 RMS/峰值（dBFS）与参考推荐声场并可一键切换；电平取设备原始输入，不含声场处理，也不改变虚拟麦克风输出。
 - **诊断动作**：设置 → 诊断提供「导出诊断包…」（对日志尾部与路径自动脱敏）、「打开隔离目录」（`exports/.quarantine`）与「重新校验并删除设备副本」（仅对已保留或状态未知的录音，重新校验通过后才请求删除）。
-- **持久文件布局**：实时文件密钥与 take 记录位于容器 `Library/Application Support/AnkerRecorder/`（`realtime_file_keys.json`、`take_identity.json`）；`app_settings.json`、`asr_profiles.json`、只读兼容的旧版 `asr_settings.json` 与 `wifi_export_journal.json` 位于 `Documents/AnkerRecorder/`；ASR 凭据写入标记 `asr_secret_save.json`、Keychain 不可用时的逐 profile 凭据文件 `asr_secrets/<profileId>.json` 与本地模型目录 `transcription-models/<modelId>/<fileName>`（含 `.part` 与 `manifest.json`）位于 `Library/Application Support/AnkerRecorder/`；`AnkerRecorder` 目录名为兼容保留。
+- **持久文件布局**：实时文件密钥与 take 记录位于容器 `Library/Application Support/AnkerRecorder/`（`realtime_file_keys.json`、`take_identity.json`）；`app_settings.json`、`asr_profiles.json`、只读兼容的旧版 `asr_settings.json` 与 `wifi_export_journal.json` 位于 `Documents/AnkerRecorder/`；一次性热点会话 journal `wifi_hotspot_session.json`（目标 SSID、设备 IP、原网络类型/名称、阶段与开始时间，不含密码）、ASR 凭据写入标记 `asr_secret_save.json`、Keychain 不可用时的逐 profile 凭据文件 `asr_secrets/<profileId>.json` 与本地模型目录 `transcription-models/<modelId>/<fileName>`（含 `.part` 与 `manifest.json`）位于 `Library/Application Support/AnkerRecorder/`；`AnkerRecorder` 目录名为兼容保留。
 
 ### Wi-Fi 导出与断点续传
 
-- **SoftAP 流程**：App 通过 BLE `1A05` 下发**本地毫秒时间戳**生成的凭证 `WiFi-{ms}` / `{ms}`（由 App 生成，不是设备派生），设备回 `1A05` 给出 IP:port；用户加入热点后经 WebSocket `ws/wss://ip:port` 与 UDP keepalive `:32003` 传输，每文件 `1A07` 请求/头 → `1A08` 切片 → `1A0A` done，结束发 `FINISH` 与 BLE `1A02` 关闭。
-- **提交与保护**：传输先写 `.part`，长度与完整性/解密校验通过后原子 rename 为 `<fileId>.opus`；失败/取消只删本次的 `.part`，已提交文件不回滚。热点探测每 1.5 s 轮询、最长 2 min、可取消；「导出时自动连接设备热点」开启且系统支持时，结束后恢复原网络，等待关联超时后若平台迟到成功且原网络记录仍属本次尝试，会自动尝试切回原网络一次（切回失败保留记录供后续重试）。
+- **SoftAP 流程**：App 通过 BLE `1A05` 下发**本地毫秒时间戳**生成的凭证 `WiFi-{ms}` / `{ms}`（由 App 生成，不是设备派生），设备回 `1A05` 给出 IP:port；加入热点后经 WebSocket `ws/wss://ip:port` 与 UDP keepalive `:32003` 传输，每文件 `1A07` 请求/头 → `1A08` 切片 → `1A0A` done，结束发 `FINISH` 与 BLE `1A02` 关闭。
+- **一键连接、离开与恢复**：默认「通过 Wi-Fi 下载全部」点击即走一键流程（设置可改手动）。原生 `soundcore/wifi` 能力快照 v2 提供 `associated`、`ssidState`（`known`/`unnamed`/`notAssociated`/`unknown`）、`canDisassociate` 与 `backend`；原生层以 `CWWiFiClient.shared().interface()` 的 CoreWLAN 为主（定向扫描最长 4 s、关联最长 12 s），失败回退 `/usr/sbin/networksetup -setairportnetwork`，并提供 `disassociate()`；加入准入为 `supported && poweredOn && canDisassociate && ssidState != unknown`，不申请定位权限，不修改 Wi-Fi 电源开关。初始态分为 S1（已关联且 SSID 可读）、S2（已关联但 SSID 被隐藏）、S3（未关联）；离开过程 L 固定顺序：停 WebSocket/UDP → BLE 在 8 s 预算内重连并发送 `closeWifiMode`（`1A/02`）→ `disassociate()` → 每 0.5 s 子网探测最长 6 s → 仍连接时以 1 s 间隔重试最多 3 次，同时后台每 5 s 重试 BLE 关热点最长 60 s → 仍失败进入 `attention`。恢复过程 R 非阻塞：S3 确认未关联即 `left`；S2 等最多 8 s 回到任意非热点网络；S1 等最多 8 s 自动回连，否则 `associateSaved(previous)` 并以子网与 SSID 复核，失败进入 `attention`。会话 journal `wifi_hotspot_session.json` 在 prepare 时原子写入、L+R 完成后删除，损坏按存在即执行一次 L 处理；正常退出经 `AppShutdownCoordinator` 在 1300 ms 预算内快速 `disassociate()`，崩溃后下次启动恢复执行 L 与 R。
+- **提交与保护**：传输先写 `.part`，长度与完整性/解密校验通过后原子 rename 为 `<fileId>.opus`；失败/取消只删本次的 `.part`，已提交文件不回滚。热点探测每 1.5 s 轮询、最长 2 min、可取消；取消、传输失败、加入失败与设备提前关闭热点都进入离开流程，等待关联超时后若平台迟到成功且原网络记录仍属本次尝试，会自动尝试切回原网络一次（切回失败保留记录供后续重试）。
 - **断点续传**：`Documents/AnkerRecorder/wifi_export_journal.json` 记录目标目录、按 `fileId`/`payloadBytes` 的计划与已提交字节（精确匹配才算 committed），再次导出同批文件跳过已提交项；损坏、版本不匹配或目标目录不匹配的 journal 按可再生的缓存丢弃，批次重新开始；journal 不保存热点凭证、IP 或端口。续传不是设置开关：存在未完成批次时录音库顶部显示「上次导出未完成」横幅（继续/丢弃/传输中取消）；取消靠单调 epoch 与每次 attempt 自有的 `.part` 防止旧协程覆盖已提交文件。
 
 ### 可选实时转写
@@ -280,7 +281,7 @@ App 界面、原生菜单栏与系统资源支持简体中文与 English，默�
 ## 验证边界
 
 - **离线门禁不等于真机验收**：仓库的离线门禁（如 `packaging/verify-offline.sh`）、单元测试、桥接 `--self-test`、发布资产校验与离线性能基准只证明代码逻辑与打包契约；它们不能证明设备音频链路、HAL 驱动或真实硬件时序，不能据此声称某项通过了真机验收。门禁分类、通过判定与记录格式见 [contributing/verification.md](contributing/verification.md)。
-- **未验收硬件/端到端项**：BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点（含断点续传与自动加入真实热点）、驱动安装/HAL 重载、CoreAudio 实际输出，以及部署机上的 30 分钟 soak；此外回读监听空闲休眠的唤醒时序、默认输入守卫在真实蓝牙耳机切换下的行为、主窗口可见性推送与提醒横幅在真实窗口下的表现等仍需真机确认。原生 CoreBluetooth BLE 层的 RunnerTests 与离线测试只用 `BleTestRadio`/`BleChannelFakeRadio`/`BleRecordingMessenger` 与 `FakeBleTransport` 覆盖状态机与通道契约，不触真实 `CBCentralManager`、蓝牙权限或硬件，不能替代上述真机验收。未执行的项目必须记为 blocked / 未验证，不能写成通过或已经过硬件验收。
+- **未验收硬件/端到端项**：BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点（含断点续传与一键连接/离开/恢复的真实热点行为，以及真机与跨 macOS 版本矩阵 D1–D11）、驱动安装/HAL 重载、CoreAudio 实际输出，以及部署机上的 30 分钟 soak；此外回读监听空闲休眠的唤醒时序、默认输入守卫在真实蓝牙耳机切换下的行为、主窗口可见性推送与提醒横幅在真实窗口下的表现等仍需真机确认。原生 CoreBluetooth BLE 层的 RunnerTests 与离线测试只用 `BleTestRadio`/`BleChannelFakeRadio`/`BleRecordingMessenger` 与 `FakeBleTransport` 覆盖状态机与通道契约，不触真实 `CBCentralManager`、蓝牙权限或硬件，不能替代上述真机验收。未执行的项目必须记为 blocked / 未验证，不能写成通过或已经过硬件验收。
 - **本地转写引擎与模型**：离线引擎测试与模型商店测试覆盖回环 token 鉴权、父进程 / 空闲退出、目录纯数据、模型大小 / SHA-256 / GGUF 魔数校验、`.part` 续传与错误路径；真实 App 内的模型下载、沙箱内 helper 启动、真实语音转写质量 / 速度 / 内存、长音频与 30 分钟 soak、自定义镜像、Intel 原生与 macOS 12 / 13 尚未完成真机验收；模型下载依赖外部网络与公开源可用性，离线测试不能替代真机确认。
 - **固件边界**：固件基线为 **04.92**，高于 04.92 基线未验证；固件 03.56+ 的绑定密钥认证**未实现**（上游后续改动不在本仓库），App 只在设备页、首次连接引导与连接/绑定失败提示中给出固件版本提示，只提示，不改变绑定与录音行为。协议来自社区逆向，固件升级后可能失效。
 - **Soak 与部署验收**：30 分钟 soak 属于部署机手动步骤（`bridge/soak-30m.sh`，含 300 s 漂移窗口与日志四态判定），不能在离线环境或 CI 中替代；部署步骤、看门狗人工验收与回滚见 [DEPLOYMENT.md](../DEPLOYMENT.md)。本地测试通过不等于 GitHub Actions 已实跑，未实际运行的 workflow 不得记为 PASS。
@@ -337,7 +338,8 @@ App 界面、原生菜单栏与系统资源支持简体中文与 English，默�
 | [soundcore-manager/lib/state/take_identity_store.dart](../soundcore-manager/lib/state/take_identity_store.dart) | take 身份 journal 的原子写、`.bak` 与损坏 fail-closed |
 | [soundcore-manager/lib/platform/audio_input_service.dart](../soundcore-manager/lib/platform/audio_input_service.dart) | 默认输入三态模型、自动还原开关缓存与暂停提醒入口 |
 | [soundcore-manager/lib/state/recorder_controller.dart](../soundcore-manager/lib/state/recorder_controller.dart) | 录音状态机、实时解码与 PcmTap 镜像、take 身份、自动删除编排与新体验层状态 |
-| [soundcore-manager/lib/wifi/wifi_export_service.dart](../soundcore-manager/lib/wifi/wifi_export_service.dart) | SoftAP `1A05` 凭证生成、WebSocket 传输、`.part` 原子提交与自动加入 |
+| [soundcore-manager/lib/wifi/wifi_export_service.dart](../soundcore-manager/lib/wifi/wifi_export_service.dart) | SoftAP `1A05` 凭证生成、WebSocket 传输、`.part` 原子提交与一键热点编排（离开/恢复/attention） |
+| [soundcore-manager/lib/platform/wifi_network_service.dart](../soundcore-manager/lib/platform/wifi_network_service.dart) | `soundcore/wifi` 通道能力 v2、加入准入、离开过程 L、恢复过程 R 与会话 journal 原子存取（不新增后台看护进程） |
 | [soundcore-manager/lib/platform/asr_secret_store.dart](../soundcore-manager/lib/platform/asr_secret_store.dart) | ASR Keychain 新 service、0600 文件 fallback 与密钥后端选择 |
 | [soundcore-manager/lib/platform/asr_secret_bundle_store.dart](../soundcore-manager/lib/platform/asr_secret_bundle_store.dart) | 逐 profile 凭据 bundle 的 Keychain / 0600 文件存储与 `exists` 查询 |
 | [soundcore-manager/lib/platform/asr_profile.dart](../soundcore-manager/lib/platform/asr_profile.dart) | 多服务 profile 模型、provider id、schema 2 文档与 `secretRef` 作用域校验 |
