@@ -5303,7 +5303,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsAsrLocalErrorProxy =>
-      'The system proxy uses a PAC script, so automatic retry is unavailable. Use a custom mirror instead.';
+      'The system proxy configuration is not supported (for example a PAC script or SOCKS), so automatic retry is unavailable. Use a custom mirror instead.';
 
   @override
   String get settingsAsrLocalErrorDelete =>

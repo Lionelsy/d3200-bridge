@@ -36,7 +36,7 @@
 
 提交任何日志前，请删除或替换：
 
-- API Key、Bearer token、`Authorization` 头、Cookie；
+- API Key、Bearer token、`Authorization` 头、Cookie、本地引擎的 `X-D3200-Token` 与随机 token；
 - Wi-Fi 密码与 SSID（导出用的热点凭据由 App 用本地毫秒时间戳生成，不是设备派生，仍按凭据处理）；
 - 设备序列号、MAC 地址、配对/解密材料（`keys.json` 等）；
 - 含用户名的本机绝对路径（保留 `~/…` 形式即可）；
@@ -78,45 +78,85 @@ PCM 内容，但仍可能包含设备标识与路径。
    资产集或 Release 完整。也可按 [docs/install-from-source.md](docs/install-from-source.md)
    从源码自行构建；文档入口见 [docs/README.md](docs/README.md)。
    校验和只证明文件与清单一致，不能替代来源验证；不要关闭 SIP 或 Gatekeeper。
+5. **本地转写 helper 的随机 token 经命令行参数传递。** `pcm2text` 每次启动由 App 生成新的
+   随机 token 并通过 `--token` 参数传给 helper（同用户进程可能从 `ps` 看到进程参数），
+   所有请求（含 `/health`）需携带 `X-D3200-Token`，缺失或错误返回 401。token 只保存在
+   App 进程内存与本次 helper 进程参数中，不写入配置文件、不写入日志；威胁模型同样假设
+   **单用户 Mac**，不要在多用户或不可信本机进程环境下依赖该 token 作为隔离边界。
 
 ## 可选的 ASR 功能
 
-App 保留可选的 ASR（语音转写）功能代码，支持本地 OpenAI 兼容 / 原生 `/inference` 服务与
-多家云端服务商适配器（火山引擎豆包流式、科大讯飞语音听写 / 录音文件 / 实时语音转写、
-阿里云百炼实时 / 批量、Deepgram、ElevenLabs、Together 实时转写）；**本仓库不内置生产 ASR
-服务、模型、权重或运行时**，也不随 App 或驱动安装包分发，属于可选功能。实时转写默认关闭，
-它不参与 `PcmTap → pcm2blackhole → soundcore Work` 麦克风链路。启用时请注意：
+App 保留可选的 ASR（语音转写）功能代码，支持**内置本地引擎**（独立 helper `pcm2text`
++ 用户按需下载的 OSI 开源模型）、本地 OpenAI 兼容 / 原生 `/inference` 服务与多家云端
+服务商适配器（火山引擎豆包流式、科大讯飞语音听写 / 录音文件 / 实时语音转写、阿里云百炼
+实时 / 批量、Deepgram、ElevenLabs、Together 实时转写）；**除内置本地 helper `pcm2text`
+外，本仓库与安装包不内置云端 ASR 服务端或模型权重**（`*.gguf` 不入库、不随源码归档或
+安装包分发），本地引擎的 helper
+二进制由 `engine/` 源码构建并随 App 分发，模型权重只在用户明确操作时下载到 App 沙箱容器。
+实时转写默认关闭，它不参与 `PcmTap → pcm2blackhole → soundcore Work` 麦克风链路。启用时
+请注意：
 
 - 多服务配置保存在 `asr_profiles.json`（schema 2），只存服务地址、模型、语言、选项与
   `secretRef` 引用，不写入明文凭据；旧版 `asr_settings.json` 只在首次加载时只读迁移一次，
-  不删除或改写，迁移结果写入失败时当次只读展示并在下次启动重试。
+  不删除或改写，迁移结果写入失败时当次只读展示并在下次启动重试。本地引擎 profile 的
+  `options` 只持久化 `engine=pcm2text`、`modelId`、`idleTimeoutSeconds` 与可选
+  `mirrorUrl`；运行时回环端点与随机 token 只存在内存副本，不写回配置、不写入日志。
 - 每个服务的凭据按 profile 隔离保存在系统 Keychain（service
   `io.github.lionelsy.d3200bridge.asr`，account `profile.<profileId>`）；Keychain 不可用时
   回退到 App 容器内 0600 文件 `Library/Application Support/AnkerRecorder/asr_secrets/<profileId>.json`
   或内存。不要跨 profile 复制凭据，也不要把旧版只读迁移引用当作新服务凭据使用。
-- **按需联网、无后台出站**：未开启实时转写且不点击测试、转写或「重新检查服务」时，App 不会
-  向任何 ASR 服务发起请求，没有后台轮询或自动上传。只有用户主动发送测试音频、点击
-  「重新检查服务」、对已保存录音发起转写、开启实时转写（触发一次探测）、在实时转写已开启时
-  切换启用服务，或录音且实时转写开启时，音频才会发送到当前启用的 profile 所指向的服务；使用云端服务时音频会离开本机并受服务商
-  条款与隐私政策约束，请先核对服务地址与对应隐私政策。
-- 仓库与安装包不含生产 ASR 服务端、模型权重或运行时；`examples/asr-shims/` 只提供不随
-  安装包打包的可选示例（按项目 MIT 许可），其中 `mlx_whisper_shim.py` 仅使用 Python 3
-  标准库并在转写时惰性调用你自行安装的第三方运行时，不内置模型、权重或运行时。如需启用，
-  请自行部署服务，并逐项核对所用依赖与模型权重的许可与安全边界。
-- 服务由使用者自行配置监听地址、鉴权与 TLS；**不要**把未加鉴权的明文服务暴露到公网或
+- **按需联网、无后台出站**：默认不下载模型权重，未启用本地引擎时不启动 `pcm2text`；只有
+  用户在「设置 → 实时转写 → 本地引擎」主动点击下载 / 续传模型或启用本地引擎后才启动
+  helper，模型下载只在你主动点击下载 / 续传时连接模型来源（或自定义镜像）。未开启实时转写
+  且不点击测试、转写或「重新检查服务」时，App 不会向任何 ASR 服务发起请求，没有后台轮询或
+  自动上传。只有用户主动发送测试音频、点击「重新检查服务」、对已保存录音发起转写、开启
+  实时转写（触发一次探测）、在实时转写已开启时切换启用服务，或录音且实时转写开启时，音频
+  才会发送到当前启用的 profile 所指向的服务；使用云端服务时音频会离开本机并受服务商条款
+  与隐私政策约束，请先核对服务地址与对应隐私政策；使用本地引擎时音频只在本机回环传输，
+  不离开本机。
+- **内置本地引擎边界**：`pcm2text` 只绑定 IPv4 回环 `127.0.0.1` 的动态端口（`--port 0`），
+  拒绝非回环 `--host`，进程没有任何出站网络连接；每次启动生成 256-bit 随机 token（仅内存
+  保存，经命令行参数传给同机 helper），所有请求包括 `/health` 都要求 `X-D3200-Token`，
+  缺失或错误在路由与读取请求体之前返回 401；`--parent-pid` 父进程消失时自停，空闲 120 秒
+  （可配置 30–1800 秒）自动退出，也可在设置页「立即释放」；停止时先 SIGTERM，等待 300 ms
+  后仍未退出才 SIGKILL。helper 不记录 token、音频或转写文本；请求体上限 256 MiB、单连接
+  串行处理并带请求头 / 请求体 / 响应写超时。安全边界仍按**单用户 Mac**：同用户进程可能从
+  进程参数读取 token，本地转写也不提供对同用户恶意进程的隔离。
+- **模型下载与校验**：模型目录是纯数据（4 档 OSI 开源模型，每条固定字节数、SHA-256、
+  文件名与许可）；下载前检查可用空间不少于模型体积的 1.2 倍，先写 `.part`（支持续传），
+  完成后校验固定字节数、SHA-256 与 GGUF 魔数，通过后才原子改名并写入 `manifest.json`；
+  取消保留 `.part` 供续传，失败会清理本次 `.part`。自定义镜像仍按目录中固定的 SHA-256
+  校验，不因镜像来源放宽校验；模型写入 App 沙箱容器
+  `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/<fileName>`。
+  模型权重来自公开源，本项目未对权重做独立法律核验，也不对权重再许可；模型文件只按固定
+  校验和与格式校验，不承诺对恶意构造模型的内容安全审计，请只从你信任的目录来源 / 镜像下载。
+- 除内置本地 helper `pcm2text` 外，仓库与安装包不含云端 ASR 服务端或模型权重；`examples/asr-shims/` 只提供不随安装包打包的
+  可选示例（按项目 MIT 许可），其中 `mlx_whisper_shim.py` 仅使用 Python 3 标准库并在转写时
+  惰性调用你自行安装的第三方运行时，不内置模型、权重或运行时。如需启用，请自行部署服务，
+  并逐项核对所用依赖与模型权重的许可与安全边界。
+- 外部服务由使用者自行配置监听地址、鉴权与 TLS；**不要**把未加鉴权的明文服务暴露到公网或
   不可信局域网。`examples/asr-shims/mlx_whisper_shim.py` 默认无鉴权且只绑定
   `127.0.0.1:8390`。
 - ASR 的 API Key / Access Token / APISecret 等凭据不要写进命令行参数（会出现在同机其他
   用户的 `ps` 输出里）或提交到仓库；用 App 内的 profile 凭据存储或环境变量。日志与错误
-  信息会对常见凭据形式脱敏，但脱敏不能替代人工检查，公开前请再次核对。
+  信息会对常见凭据形式脱敏，但脱敏不能替代人工检查，公开前请再次核对。本地引擎的随机
+  token 由 App 生成并经命令行参数传给同机 helper，不能当作跨用户隔离凭据。
 - 云端适配器只通过本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端
-  验证；服务商接口、模型可用性、配额与计费以官方为准。
+  验证；服务商接口、模型可用性、配额与计费以官方为准。本地引擎的离线测试覆盖回环鉴权、
+  父进程 / 空闲退出、模型校验与错误路径，但真实 App 内的模型下载、沙箱内 helper 启动、
+  真实语音转写质量 / 速度 / 内存、长音频与 30 分钟 soak、自定义镜像、Intel 原生与
+  macOS 12 / 13 尚未完成真机验收，离线测试不能替代真机确认。
 
 ## 构建与供应链
 
 - 驱动从 `blackhole-src/` 源码构建（`packaging/build-driver.sh`，产物
   `dist/r4/D3200Mic.driver`），App 从 `soundcore-manager/` 构建；桥接从 `bridge/` 源码
-  构建，不下载预编译 helper。
+  构建，不下载预编译 helper。本地转写 helper 从 `engine/` 源码构建
+  （`packaging/build-engine.sh`，产物 `dist/r4/pcm2text` 及可选的 `pcm2text-libs/`）：
+  `--from-source` 使用固定 tag/commit 的 `transcribe.cpp` v0.6.0 源码静态链接，
+  `--precompiled` 使用固定版本并按 SHA-256 校验的官方预编译库，两种路径都不下载模型权重。
+  该脚本不安装任何东西、不调用 `sudo`，产物由 `packaging/build-installer.sh` 嵌入
+  `Contents/Resources/pcm2text` 并 ad-hoc 重签。
 - BLE 由 App 内原生 Swift 层（`soundcore-manager/macos/Runner/Ble/`）直接使用系统框架
   CoreBluetooth，不再经过第三方 BLE 插件。
 - `flutter build` 会通过 CocoaPods 拉取 pod 源码，版本由已入库的
@@ -133,8 +173,9 @@ App 保留可选的 ASR（语音转写）功能代码，支持本地 OpenAI 兼�
 Keychain（service `io.github.lionelsy.d3200bridge.asr`，account `profile.<profileId>`）或
 容器内 0600 文件 / 内存；旧版 `asr_settings.json` 与旧凭据只读迁移、不删除，迁移写入
 失败时只读展示并在下次启动重试。凭据不会写入配置 JSON；删除 profile 只删除该 profile
-自己的凭据，不会删除旧版只读引用或其它 profile 的数据。日志与错误信息会脱敏，但不要将
-真实密钥写入命令行、仓库或公开 issue。
+自己的凭据，不会删除旧版只读引用或其它 profile 的数据。本地引擎 profile 只持久化模型
+id、空闲时长与可选镜像地址，随机 token 与回环端点不写入配置 JSON、不写入日志。日志与
+错误信息会脱敏，但不要将真实密钥或本地引擎 token 写入命令行、仓库或公开 issue。
 
 ## 不在范围内
 

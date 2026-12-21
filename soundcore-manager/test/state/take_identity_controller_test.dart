@@ -210,8 +210,17 @@ class _FakeBle extends BleService {
       return;
     }
     if (_isCmd(frame, RxCmd.transportType, RxCmd.fileHeadId)) {
-      final gate = _startGates[_frameFileId(frame)];
+      final fileId = _frameFileId(frame);
+      final gate = _startGates[fileId];
       if (gate != null) await gate.future;
+      // A real device answers a 1A/07 start with a 1A/07 head. Emit the short
+      // (no-key) head so a conservative transport takeover can clear its head
+      // boundary just as it does on hardware; otherwise a background pull that
+      // races the new take leaves the fake's plaintext slices dropped forever.
+      Timer.run(() {
+        if (_closed) return;
+        emitShortHead(fileId);
+      });
     }
   }
 
@@ -262,6 +271,19 @@ class _FakeBle extends BleService {
           payload: u32Le(fileId),
         ),
       );
+
+  /// A short (no-key) `1A/07` head: transport boundary with the id at offset 9.
+  void emitShortHead(int fileId) {
+    final raw = Uint8List(13);
+    raw.setRange(9, 13, u32Le(fileId));
+    _emit(
+      _packet(
+        RxCmd.transportType,
+        RxCmd.fileHeadId,
+        raw: raw,
+      ),
+    );
+  }
 
   /// `0x18/0x82` status: `0` stop (with an optional duration), `1` start,
   /// `2` pause. The frame never carries a file id.

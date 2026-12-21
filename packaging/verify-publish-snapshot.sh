@@ -24,7 +24,11 @@
 # script with a hardcoded home directory.
 #
 # Hygiene inventory: absolute-home-path, os-cruft, credential-shaped content
-# and names, and files over 1 MiB. Only file names are printed, never content.
+# and names, model weight/binary files (*.gguf, *.bin, *.safetensors, *.onnx)
+# and files over 1 MiB. Model weight/binary files are forbidden unconditionally:
+# they are never allowlistable and fail the hygiene stage even without
+# --strict-hygiene, whether they sit in the snapshot tree or in the real git
+# index. Only file names are printed, never content.
 # Findings can be suppressed only by packaging/hygiene-allowlist.txt, one
 # TAB-separated `category<TAB>path<TAB>reason` per line. Matching is exact on
 # category + path; wildcards, absolute paths, directory entries (including
@@ -309,8 +313,8 @@ stage_snapshot() {
   fi
 }
 
-# Only these categories may be suppressed. A credential-shaped finding must
-# never be allowlisted; os-cruft is a deletion, not a decision.
+# Only these categories may be suppressed. A credential-shaped or model-weight
+# finding must never be allowlisted; os-cruft is a deletion, not a decision.
 HYGIENE_CATEGORIES="absolute-home-path large-file-over-1MiB"
 FINDINGS="$WORK/hygiene.tsv"
 ALLOWED_KEYS="$WORK/hygiene-allowed.keys"
@@ -373,6 +377,7 @@ parse_hygiene_allowlist() { # <file> <keys-out>
 
 stage_hygiene() {
   local n allowed=0 blocked=0 cat path detail
+  local weight_findings weight_list weight_rel
   : > "$FINDINGS"
   while IFS= read -r f; do
     [ -n "$f" ] && record_finding "absolute-home-path" "${f#"$SNAP"/}" "contains an absolute /Users/ path"
@@ -392,11 +397,38 @@ stage_hygiene() {
   done < <(find "$SNAP" -path "$SNAP/.git" -prune -o \
     \( -name '.env' -o -name '.env.*' -o -name '*.pem' -o -name '*.p12' \
       -o -name '*.mobileprovision' -o -name 'id_rsa*' \) -print || true)
+  # Model weights and binary model files must never be tracked or published.
+  # Match only the trailing extension so text, scripts and fixtures whose
+  # names merely mention a weight (e.g. model.bin.txt) are untouched.
+  weight_list=""
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    weight_rel="${f#"$SNAP"/}"
+    record_finding "model-weight-file" "$weight_rel" \
+      "model weight/binary file must never be tracked or published"
+    weight_list="$weight_list$weight_rel"$'\n'
+  done < <(find "$SNAP" -path "$SNAP/.git" -prune -o \
+    \( -type f -o -type l \) \
+    \( -iname '*.gguf' -o -iname '*.bin' -o -iname '*.safetensors' -o -iname '*.onnx' \) -print || true)
+  # The publish snapshot can drop a working-tree deletion while the repository
+  # still tracks the weight in HEAD/index, so scan the real index as well.
+  if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    while IFS= read -r weight_rel; do
+      [ -n "$weight_rel" ] || continue
+      if printf '%s' "$weight_list" | grep -Fx -- "$weight_rel" >/dev/null; then
+        continue
+      fi
+      record_finding "model-weight-file" "$weight_rel" \
+        "tracked file has a forbidden model-weight extension"
+      weight_list="$weight_list$weight_rel"$'\n'
+    done < <(git -C "$ROOT" ls-files | grep -Ei '\.(gguf|bin|safetensors|onnx)$' || true)
+  fi
   while IFS= read -r f; do
     [ -n "$f" ] && record_finding "large-file-over-1MiB" "${f#"$SNAP"/}" "$(du -h "$f" | cut -f1)"
   done < <(find "$SNAP" -path "$SNAP/.git" -prune -o -type f -size +1M -print | sort || true)
 
   n="$(wc -l < "$FINDINGS" | tr -d ' ')"
+  weight_findings="$(awk -F'\t' '$1 == "model-weight-file" { c++ } END { print c + 0 }' "$FINDINGS")"
   echo "    $n hygiene finding(s); file names only, never their content"
 
   parse_hygiene_allowlist "$SNAP/packaging/hygiene-allowlist.txt" "$ALLOWED_KEYS" || return 1
@@ -419,6 +451,14 @@ stage_hygiene() {
       printf '      %-26s %s (%s)\n' "$cat" "$path" "$detail"
     done
     if [ "$blocked" -gt 80 ]; then echo "      ... $((blocked - 80)) more" >&2; fi
+  fi
+  # Weight files are a hard failure even without --strict-hygiene and cannot
+  # be suppressed by the allowlist.
+  if [ "$weight_findings" -gt 0 ]; then
+    echo "    FAIL  $weight_findings model weight/binary file(s) found in the publish tree or git index:" >&2
+    awk -F'\t' '$1 == "model-weight-file" { print "      " $2 " (" $3 ")" }' "$FINDINGS" >&2
+    echo "    FAIL  remove them from the repository: *.gguf, *.bin, *.safetensors and *.onnx must never be tracked or published" >&2
+    return 1
   fi
   if [ "$STRICT_HYGIENE" -eq 1 ] && [ "$blocked" -ne 0 ]; then return 1; fi
   return 0

@@ -2,10 +2,12 @@ import 'package:flutter/foundation.dart';
 
 import '../l10n/app_l10n.dart';
 
-/// How the App talks to the user-configured ASR service.
+/// How the App talks to a user-configured ASR service.
 ///
-/// The App is a pure client now: it never spawns a local process and never
-/// knows where the server's model or virtual environment lives.
+/// The ASR client is a pure network client: it never spawns a child process
+/// and never resolves a server's model files or runtime tree. The optional
+/// built-in local engine is supervised separately and exposes only a loopback
+/// endpoint.
 enum AsrMode {
   /// Probe the service and use WebSocket streaming when available, falling back
   /// to batch HTTP only at a take boundary.

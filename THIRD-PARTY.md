@@ -3,11 +3,12 @@
 本文件是仓库与 macOS 产物（App + 虚拟声卡驱动）的第三方组件许可索引。它记录组件、
 版本、许可证、来源路径变量与修改状态，并说明 `NOTICES.Z` 的覆盖范围与已知例外。
 
-- 生成日期：2026-12-21
+- 生成日期：2026-12-22
 - 适用基线：当前版本 `v1.3.0`（`1.3.0+14`，发布 tag `v1.3.0`）对应本文件所述的 102 包全 OSI
-  依赖清单；更早的 `v1.2.1` tag（提交 `7488b42`）的安装包与源码归档仍按当时的依赖清单与许可
-  说明（含历史旧依赖），不适用本文件当前清单。公开历史为单一根提交；首个公开版本记为
-  `1.1.5`。公开仓库：<https://github.com/lionelsy/d3200-bridge>（以实际发布 tag 为准）；
+  依赖清单与 4 个原生转写引擎组件（均为 MIT）；更早的 `v1.2.1` tag（提交 `7488b42`）的
+  安装包与源码归档仍按当时的依赖清单与许可说明（含历史旧依赖），不适用本文件当前清单。
+  公开历史为单一根提交；首个公开版本记为 `1.1.5`。公开仓库：
+  <https://github.com/lionelsy/d3200-bridge>（以实际发布 tag 为准）；
   Flutter 3.50.0 / Dart 3.14.0
 - 许可状态：已定稿。根 `LICENSE` 是 MIT 全文加适用范围说明，自有代码
   Copyright (c) 2026 Lionelsy；`soundcore-manager/` 上游代码为 MIT（Copyright (c)
@@ -32,6 +33,11 @@
 文件共 104 行 = 1 行注释 + 1 行表头 + 102 行数据）；该 TSV 逐项给出组件、版本、
 直接/传递、许可证、来源、义务与备注。
 
+原生转写引擎组件索引见 `LICENSES/native-dependencies.tsv`（4 个组件：`transcribe.cpp`、
+`ggml`、`miniz`、`silero_vad`；文件共 6 行 = 1 行注释 + 1 行表头 + 4 行数据），列格式与
+`pub-dependencies.tsv` 相同，逐项给出组件、版本或类型、直接/传递、许可证、来源、义务与
+备注；与第 6.1 节表格一致。
+
 ## 2. 组件总表
 
 | 组件 | 版本 | 许可证 | 来源 | 是否修改 | 说明 |
@@ -43,6 +49,8 @@
 | Flutter SDK / Dart SDK | Flutter 3.50.0 / Dart 3.14.0 | BSD-3-Clause | `$FLUTTER_ROOT/LICENSE` | 否 | 见 `LICENSES/Flutter-SDK-LICENSE.txt`；`NOTICES.Z` 另有引擎聚合声明 |
 | Material Icons（Google） | Flutter SDK 3.50.0 内置字体 | CC BY 4.0 | `$FLUTTER_ROOT/bin/cache/artifacts/material_fonts/MaterialIcons_LICENSE.txt` | 否 | 见 `LICENSES/MaterialIcons-LICENSE.txt` 与 `LICENSES/MaterialIcons-ATTRIBUTION.txt`；署名与许可链接见 `NOTICE` |
 | Dart / Flutter pub 依赖（其余） | 按 `pubspec.lock` | BSD-3-Clause / MIT / Apache-2.0 等 | pub.dev（逐项见 TSV） | 否 | 102 项完整索引见 `LICENSES/pub-dependencies.tsv` |
+| pcm2text（本地转写 helper） | 1.0.0（仓库 `engine/` 源码） | MIT（根 `LICENSE`） | 本地 `engine/`；构建脚本 `packaging/build-engine.sh` | 是（本项目自有） | 本地转写引擎 helper；未使用第三方 HTTP 库（HTTP/1.1 解析与回环服务器为自写 `engine/src/http.cpp`）；第三方原生组件见下一行与第 6.1 节 |
+| transcribe.cpp / ggml / miniz / silero_vad | transcribe.cpp 0.6.0（其余随其内嵌，vendored） | MIT | GitHub `handy-computer/transcribe.cpp` v0.6.0 官方发布件 | 否 | 本地转写后端及其内嵌组件；逐项索引见 `LICENSES/native-dependencies.tsv` 与第 6.1 节；许可全文见 `LICENSES/` |
 | Anker / soundcore 产品图、App 图标、驱动图标、BlackHole 素材与 Apple 截图 | — | 第三方版权/商标 | 上游导入 / 上游 BlackHole 素材 | 否 | 保留并注明权利；不在本项目的 MIT 或 GPL-3.0-only 授权范围内；见第 8 节 |
 
 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；实现位于
@@ -143,9 +151,9 @@ App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三�
 | 聚合许可（引擎第三方声明） | 1 |
 
 当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
-该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
-与原生组件）；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/`
-中保留的上游文档与素材不在该句范围内。依赖的许可族白名单由
+该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`、
+`LICENSES/native-dependencies.tsv` 与原生组件）；Material Icons 为 CC BY 4.0 字体素材，
+图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。依赖的许可族白名单由
 `packaging/ci/check-deps-license.sh` 校验。
 
 - **无 unknown / 空 license 行**：102 行全部有明确许可证值。以下多许可或例外行单独
@@ -203,19 +211,78 @@ BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引�
 `bridge/` 下的 Swift 代码与本项目原创的 `macos/Runner/Ble/` 原生 Swift BLE 层按根
 `LICENSE` 的 MIT 条款授权，不在本节第三方组件之列。
 
+### 6.1 本地转写引擎原生组件（pcm2text / transcribe.cpp）
+
+`engine/` 下的 `pcm2text`（本地转写 helper）是本项目自有代码，按根 `LICENSE` 的 MIT 条款
+授权，不属于第三方组件。其 HTTP/1.1 解析、回环监听与路由在 `engine/src/http.cpp` 与
+`engine/src/server.cpp` 中自写，**未使用任何第三方 HTTP 库**（没有 cpp-httplib 等第三方
+HTTP 组件），因此没有额外的 HTTP 许可条目。`pcm2text` 可执行文件仅链接系统库；预编译模式
+的转写库只依赖 macOS 系统框架（Accelerate、Metal、MetalKit、Foundation、CoreFoundation、
+libc++、libSystem），这些是系统组件，不是第三方组件。
+
+下表为 `pcm2text` 的第三方原生组件，是 `LICENSES/native-dependencies.tsv` 的对应清单：
+
+| 组件 | 版本 | 许可证 | 来源 | 说明 |
+|---|---|---|---|---|
+| transcribe.cpp | 0.6.0 | MIT | GitHub `handy-computer/transcribe.cpp` v0.6.0（tag `v0.6.0` / commit `fcdf11ce393741db1bf7a84c9d3b6d74c6684866`；官方 Release 预编译包与源码 tag） | `pcm2text` 转写后端（C ABI）；许可全文见 `LICENSES/transcribe.cpp-0.6.0-LICENSE.txt`；二进制仅由 `packaging/build-engine.sh` 构建，不提交入库 |
+| ggml | vendored | MIT | 随 `transcribe.cpp` 0.6.0 内嵌（官方发布件 `licenses/ggml/LICENSE`） | CPU/Metal 张量库组件（`libggml*.dylib` 来源）；许可全文见 `LICENSES/ggml-LICENSE.txt` |
+| miniz | vendored | MIT | 随 `transcribe.cpp` 0.6.0 内嵌（官方发布件 `licenses/src/third_party/miniz/LICENSE`） | 压缩库组件；许可全文见 `LICENSES/miniz-LICENSE.txt` |
+| silero_vad | vendored | MIT | 随 `transcribe.cpp` 0.6.0 内嵌（官方发布件 `licenses/src/third_party/silero_vad/LICENSE`） | VAD 组件；许可全文见 `LICENSES/silero_vad-LICENSE.txt` |
+
+- 上表与 `LICENSES/native-dependencies.tsv` 一致；`packaging/ci/check-deps-license.sh` 校验
+  两者一致、7 列格式、许可族白名单与对应许可文本存在。
+- 许可文本逐字取自官方 Release 包 `transcribe-native-0.6.0-macos-arm64-metal.tar.gz`
+  （SHA-256 `fd0449374270bf29e38669dbb503d9ab646b0ee6f04a6fff208f2e76c41bde2a`）与
+  `transcribe-native-0.6.0-macos-x86_64-cpu.tar.gz`（SHA-256
+  `0b5382a82b973c6d2bed58a6fb309af0eb863fc3296a220d5f548dc2c7c3967f`）内的 `licenses/`
+  目录；两个发布包中的对应文件逐字节一致。官方发布件 `licenses/` 随附的许可文本共四份，
+  均已收录到 `LICENSES/`。
+- 本项目未修改 `transcribe.cpp`、`ggml`、`miniz`、`silero_vad` 的源码；`packaging/build-engine.sh`
+  的两种构建路径（`--precompiled` 使用官方预编译 dylib 并以 `dlopen` 加载、`--from-source`
+  从固定 tag/commit 源码静态链接）使用同一组 MIT 授权的 v0.6.0 组件。对外分发 `pcm2text`
+  二进制时须随附根 `LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES/`（发布流程的
+  `LICENSES.tar.gz` 已包含上述文本）。
+- 本节仅登记 `engine/` 引擎组件；第 6 节中通过 CocoaPods/SPM 引入的 macOS 原生插件均对应
+  `soundcore-manager/pubspec.lock` 中的 pub 包，已逐项登记在 `LICENSES/pub-dependencies.tsv`。
+
 ## 7. 可选 ASR 功能
 
-App 保留可选的 ASR（语音转写）功能代码，支持 OpenAI 兼容、原生 `/inference` 与多家云端
-服务商适配器（由使用者自行配置），属于可选功能，不随 App 或驱动产物分发：
+App 保留可选的 ASR（语音转写）功能代码，支持内置本地引擎（独立 helper `pcm2text` + 用户按需下载的 OSI 模型，见 §7.1）、OpenAI 兼容、原生 `/inference` 与多家云端
+服务商适配器（由使用者自行配置），属于可选功能；外部 ASR 服务不随 App 或驱动产物分发：
 
-- 本仓库不内置生产 ASR 服务端、模型权重或运行时；安装包与驱动包不包含这些内容。若要启用，
-  需自行部署服务，并逐项核对所用依赖与模型权重的许可证与安全边界。
+- 云端/外部 ASR 服务由使用者自行部署或配置；除内置本地 helper `pcm2text` 外，本仓库不内置云端 ASR 服务端或模型权重。
 - `examples/asr-shims/` 提供不随安装包打包的可选示例（`mlx_whisper_shim.py` 与说明文档），
   按根 `LICENSE` 的 MIT 条款授权：`mlx_whisper_shim.py` 仅使用 Python 3 标准库并在转写时
   惰性调用使用者自行安装的第三方运行时，不内置模型、权重或运行时。mlx-whisper、whisper.cpp
   等第三方工具不在本仓库内，遵循各自许可。
 - 该服务不参与 `PcmTap → pcm2blackhole → soundcore Work` 麦克风链路；它的监听地址、
   鉴权与 TLS 配置由使用者负责。不要把未加鉴权的明文服务暴露到公网或不可信局域网。
+
+### 7.1 本地转写引擎与可选下载的模型权重
+
+- **本地引擎**：`engine/` 的 `pcm2text` helper 源码按根 `LICENSE` 的 MIT 条款授权；其第三方
+  原生组件（`transcribe.cpp`、`ggml`、`miniz`、`silero_vad`）均为 MIT，逐项见第 6.1 节与
+  `LICENSES/native-dependencies.tsv`。`pcm2text` 仅监听 `127.0.0.1`、每次启动使用随机
+  token、不含第三方 HTTP 库；预编译转写库由 `packaging/build-engine.sh` 从固定版本的官方
+  发布件获取，不提交进 git 仓库。
+- **模型权重不进入仓库，也不随仓库捆绑**：git 仓库、源码归档与安装包均不包含模型权重文件
+  （仓库中没有任何 `*.gguf` 权重）。默认不下载权重，未启用本地引擎时不启动 helper；只有
+  用户明确选择后，才会从配置的来源下载开源模型到应用自己的沙箱容器，并按目录中固定的字节
+  数与 SHA-256 校验。
+- 以下模型为**可选下载**，不属于已捆绑依赖，不计入 `LICENSES/pub-dependencies.tsv` 或
+  `LICENSES/native-dependencies.tsv`：
+
+| 模型（目录 id） | 权重文件 | 来源仓库 | 许可（目录记录） |
+|---|---|---|---|
+| Whisper base Q8_0（`whisper-base-q8_0`） | `whisper-base-Q8_0.gguf` | `handy-computer/whisper-base-gguf` | Apache-2.0 |
+| Qwen3-ASR-0.6B Q4_K_M（`qwen3-asr-0.6b-q4km`） | `Qwen3-ASR-0.6B-Q4_K_M.gguf` | `handy-computer/Qwen3-ASR-0.6B-gguf` | Apache-2.0 |
+| Qwen3-ASR-1.7B Q4_K_M（`qwen3-asr-1.7b-q4km`） | `Qwen3-ASR-1.7B-Q4_K_M.gguf` | `handy-computer/Qwen3-ASR-1.7B-gguf` | Apache-2.0 |
+| Whisper large-v3-turbo Q5_K_M（`whisper-large-v3-turbo-q5km`） | `whisper-large-v3-turbo-Q5_K_M.gguf` | `handy-computer/whisper-large-v3-turbo-gguf` | MIT |
+
+- 上表许可列来自应用模型目录（`TranscriptionModel.license` 的 SPDX 标识）记录的上游仓库
+  声明；本项目未对权重文件本身做独立的法律核验，也不对这些权重再许可。使用或再分发下载到
+  的权重时，仍以对应上游仓库的模型卡与许可文件为准；如需把权重与产物一起分发，应自行复核
+  对应仓库的许可条款。模型下载与权重的安全边界不改变第 5 节与第 10 节的依赖树口径。
 
 ## 8. 图片与品牌素材
 
@@ -262,6 +329,16 @@ cmp "$PUB_CACHE/hosted/pub.dev/flutter_opus-1.0.4/LICENSE" \
 cmp "$FLUTTER_ROOT/bin/cache/artifacts/material_fonts/MaterialIcons_LICENSE.txt" \
     LICENSES/MaterialIcons-LICENSE.txt
 cmp "$FLUTTER_ROOT/LICENSE" LICENSES/Flutter-SDK-LICENSE.txt
+# 原生转写引擎许可文本逐字取自 transcribe.cpp v0.6.0 官方 Release 包的 licenses/ 目录；
+# 如需与上游逐字节比对，从对应发布包（arm64-metal 或 x86_64-cpu）解出后执行：
+cmp /path/to/transcribe-native-macos-arm64-metal/licenses/LICENSE \
+    LICENSES/transcribe.cpp-0.6.0-LICENSE.txt
+cmp /path/to/transcribe-native-macos-arm64-metal/licenses/ggml/LICENSE \
+    LICENSES/ggml-LICENSE.txt
+cmp /path/to/transcribe-native-macos-arm64-metal/licenses/src/third_party/miniz/LICENSE \
+    LICENSES/miniz-LICENSE.txt
+cmp /path/to/transcribe-native-macos-arm64-metal/licenses/src/third_party/silero_vad/LICENSE \
+    LICENSES/silero_vad-LICENSE.txt
 ```
 
 `LICENSES/pub-dependencies.tsv` 的完整性可用以下方式核对（需 Python 3）：
@@ -278,6 +355,21 @@ print('OK: 102 unique dependencies, all with explicit license')
 PY
 ```
 
+`LICENSES/native-dependencies.tsv` 的完整性可用以下方式核对（需 Python 3）：
+
+```bash
+python3 -I - <<'PY'
+import csv, io
+lines = [l for l in open('LICENSES/native-dependencies.tsv', encoding='utf-8-sig').read().splitlines() if not l.startswith('#')]
+rows = list(csv.DictReader(io.StringIO('\n'.join(lines)), delimiter='\t'))
+assert len(rows) == 4, len(rows)
+assert {r['name'] for r in rows} == {'transcribe.cpp', 'ggml', 'miniz', 'silero_vad'}
+assert all(r['license'] == 'MIT' for r in rows)
+assert all(r['origin'].strip() and r['obligations'].strip() and r['notes'].strip() for r in rows)
+print('OK: 4 native engine components, all MIT')
+PY
+```
+
 ## 10. 许可与发布状态
 
 - 根 `LICENSE` 已定稿：MIT 覆盖本项目自有代码与文档（Copyright (c) 2026 Lionelsy，
@@ -288,12 +380,16 @@ PY
 - `blackhole-src/` 中可构建驱动的代码与构建文件按 GPL-3.0-only；该目录的上游文档与
   品牌素材不由本项目重新许可，图片与品牌素材不在本项目授权范围内。
 - 当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
-  该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
-  与原生组件）；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/`
-  中保留的上游文档与素材不在该句范围内。许可族白名单由
-  `packaging/ci/check-deps-license.sh` 校验（见 `CONTRIBUTING.md` §5 第 14 条）；依赖的
+该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`、
+`LICENSES/native-dependencies.tsv` 与原生组件）；Material Icons 为 CC BY 4.0 字体素材，
+图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。许可族白名单由
+`packaging/ci/check-deps-license.sh` 校验（见 `CONTRIBUTING.md` §5 第 14 条）；依赖的
   具体许可与义务以本文件与 `LICENSES/` 为准；这不是本仓库可以代为判断的
   法律问题。
+- 本地转写引擎的原生第三方组件（`transcribe.cpp`、`ggml`、`miniz`、`silero_vad`）均为 MIT，
+  许可全文收录于 `LICENSES/` 并登记在 `LICENSES/native-dependencies.tsv`；`pcm2text` 的 HTTP
+  服务为自写代码，未使用任何第三方 HTTP 库或组件。可选下载的模型权重不进入仓库、不随仓库
+  捆绑，不改变上述依赖树口径（见第 7.1 节）。
 - 本仓库的 GitHub Release 流程（`docs/RELEASING.md`）可提供未签名、未公证的预编译
   安装包与驱动包，并在同一 Release 附上固定 tag 源码归档、许可与第三方声明；该流程不
   改变许可边界。MIT App 与 GPL 驱动不链接，App 通过 CoreAudio 写虚拟设备；二者装进

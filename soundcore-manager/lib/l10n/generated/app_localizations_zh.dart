@@ -4821,7 +4821,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAsrLocalErrorManifest => '写入模型清单失败';
 
   @override
-  String get settingsAsrLocalErrorProxy => '系统代理使用 PAC 脚本，无法自动重试；请改用自定义镜像';
+  String get settingsAsrLocalErrorProxy =>
+      '系统代理配置不受支持（例如 PAC 脚本或 SOCKS），无法自动重试；请改用自定义镜像';
 
   @override
   String get settingsAsrLocalErrorDelete => '删除模型失败，请重试';

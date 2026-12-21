@@ -244,10 +244,13 @@ bash packaging/ci/run-bench.sh               # 离线性能基准（Dart 热路�
     把 ad-hoc/未签名资产描述为已签名或已公证。依赖树保持全 OSI 许可：
     当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
     该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
-    与原生组件）；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/`
-    中保留的上游文档与素材不在该句范围内。新增依赖必须通过
+    与原生组件 `LICENSES/native-dependencies.tsv`）；本地转写 helper 的第三方原生组件
+    （transcribe.cpp、ggml、miniz、silero_vad）均为 MIT；可选下载的模型权重不进入仓库、
+    不随仓库捆绑，也不计入依赖树；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及
+    `blackhole-src/` 中保留的上游文档与素材不在该句范围内。新增依赖必须通过
     `packaging/ci/check-deps-license.sh` 的许可族白名单，并在 `THIRD-PARTY.md`
-    §5.1/§5.2 与 `LICENSES/pub-dependencies.tsv` 登记；详细条款见 §9。
+    （pub 依赖见 §5.1/§5.2，原生组件见 §6.1）与对应的 `LICENSES/pub-dependencies.tsv` /
+    `LICENSES/native-dependencies.tsv` 登记；模型权重与示例不进入依赖树（见 §9）。
 15. 用户可见界面文案只进 ARB 单一来源：`soundcore-manager/lib/l10n/app_zh.arb`（模板）与
     `app_en.arb`，经 `flutter gen-l10n` 生成的 `soundcore-manager/lib/l10n/generated/`
     必须入库并随 ARB 同步更新，生成文件不得手改；widget 用 `context.l10n`、非 widget 层用
@@ -335,10 +338,13 @@ Wi-Fi 导出与断点续传、热点自动加入及等待超时后平台迟到�
   是本项目重写的驱动说明，按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。
 - **依赖许可**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
   该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
-  与原生组件）；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/`
-  中保留的上游文档与素材不在该句范围内。新增或升级依赖必须通过
+  与原生组件 `LICENSES/native-dependencies.tsv`）；本地转写 helper 的第三方原生组件
+  （transcribe.cpp、ggml、miniz、silero_vad）均为 MIT；可选下载的模型权重不进入仓库、不随
+  仓库捆绑，也不计入依赖树；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及
+  `blackhole-src/` 中保留的上游文档与素材不在该句范围内。新增或升级依赖必须通过
   `packaging/ci/check-deps-license.sh` 的许可族白名单校验，并在 `THIRD-PARTY.md`
-  §5.1/§5.2 与 `LICENSES/pub-dependencies.tsv` 登记；许可族不在白名单内、使用自定义许可、
+  （pub 依赖见 §5.1/§5.2，原生组件见 §6.1）与对应的 `LICENSES/pub-dependencies.tsv` /
+  `LICENSES/native-dependencies.tsv` 登记；许可族不在白名单内、使用自定义许可、
   非商业许可或来源许可限制的组件不得加入依赖树。依赖的完整清单与许可见 `THIRD-PARTY.md` 与
   `LICENSES/`。
 - 不要删除或改写上游声明，也不要在未确认许可的情况下引入或升级第三方组件；第三方组件

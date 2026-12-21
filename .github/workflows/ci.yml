@@ -4,12 +4,14 @@
 #   * the `macos` job: flutter gen-l10n freshness / flutter analyze /
 #     flutter test / flutter build macos --debug in soundcore-manager (debug
 #     only; ad-hoc signing is enough to compile), a universal bridge compile
-#     (arm64 + x86_64), the helper marker strings and the bridge offline
-#     self-test
+#     (arm64 + x86_64), the helper marker strings, the bridge offline
+#     self-test, and the universal pcm2text transcription helper built from
+#     the pinned precompiled lane with arch/marker/smoke checks
 #   * the `offline-checks` job (no Flutter, no GUI, no driver or installer
 #     build): license/identity gates, dependency-license consistency, the
-#     packaging script and CI helper self-tests, the bridge offline test
-#     runners, the driver host-side tests and shellcheck over the CI scripts
+#     packaging script and CI helper self-tests, the pcm2text engine offline
+#     tests, the bridge offline test runners, the driver host-side tests and
+#     shellcheck over the CI scripts
 #
 # What the `macos` and `offline-checks` jobs deliberately do NOT run:
 #   * the native menu-bar XCTest suite in soundcore-manager/macos: it needs a
@@ -141,6 +143,24 @@ jobs:
       - name: bridge self-test
         run: '"$RUNNER_TEMP/pcm2blackhole" --self-test'
 
+      - name: pcm2text helper build (pinned precompiled) + arch/marker check
+        run: |
+          set -euo pipefail
+          bash packaging/build-engine.sh --precompiled
+          bash packaging/ci/check-helper-arch.sh dist/r4/pcm2text
+          strings -a dist/r4/pcm2text | grep -F -- 'X-D3200-Token' >/dev/null
+          strings -a dist/r4/pcm2text | grep -F -- 'pcm2text starting' >/dev/null
+          strings -a dist/r4/pcm2text | grep -F -- 'pcm2text listening {"port":' >/dev/null
+          strings -a dist/r4/pcm2text | grep -F -- 'pcm2text model-loading' >/dev/null
+          strings -a dist/r4/pcm2text | grep -F -- 'pcm2text ready {"port":' >/dev/null
+          strings -a dist/r4/pcm2text | grep -F -- 'pcm2text idle-exit' >/dev/null
+          if strings -a dist/r4/pcm2text | grep -F -- 'PCM2TEXT_STUB_' >/dev/null; then
+            echo "pcm2text must not ship the offline stub backend" >&2
+            exit 1
+          fi
+          dist/r4/pcm2text --help >/dev/null
+          echo "pcm2text helper markers present"
+
   offline-checks:
     name: offline static checks
     runs-on: macos-15
@@ -162,6 +182,9 @@ jobs:
 
       - name: packaging tests and CI helper self-tests
         run: bash packaging/ci/run-packaging-tests.sh
+
+      - name: pcm2text engine offline tests
+        run: bash engine/tests/run.sh
 
       - name: bridge offline test runners
         run: |

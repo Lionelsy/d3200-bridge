@@ -8402,7 +8402,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsAsrLocalErrorProxy.
   ///
   /// In zh, this message translates to:
-  /// **'系统代理使用 PAC 脚本，无法自动重试；请改用自定义镜像'**
+  /// **'系统代理配置不受支持（例如 PAC 脚本或 SOCKS），无法自动重试；请改用自定义镜像'**
   String get settingsAsrLocalErrorProxy;
 
   /// No description provided for @settingsAsrLocalErrorDelete.

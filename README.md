@@ -24,13 +24,14 @@ Release 资产还包含单独驱动包 `D3200Mic-Driver.pkg`、安装说明、�
 
 ## 这是什么
 
-D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；安装完成后由 App 自动启动桥接，日常使用不需要终端或开发环境（首次下载校验时会用终端执行一次 `shasum`）。
+D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成，并附带可按需启用的本地转写 helper `pcm2text`（默认不启动、不下载模型权重）；安装完成后由 App 自动启动桥接，日常使用不需要终端或开发环境（首次下载校验时会用终端执行一次 `shasum`）。
 
 > 录音豆（蓝牙设备 **`soundcore Work`**，D3200）→ **D3200 Bridge**（BLE 连接并解码为 PCM 48 kHz / 16-bit / 单声道，写入本机 `127.0.0.1:17890`）→ 内置桥接 **`pcm2blackhole`** → 虚拟麦克风 **`soundcore Work`** → **Typeless** 等应用。
 
 - **D3200 Bridge**：显示名 `D3200 Bridge`，bundle ID `io.github.lionelsy.d3200bridge`；负责扫描和连接录音豆、控制录音、管理本地录音库，并把实时音频送到本机回环端口。
 - **虚拟声卡驱动**：bundle 为 `D3200Mic.driver`，bundle ID `io.github.lionelsy.d3200mic.driver`，可执行文件 `D3200Mic`，图标 `D3200Mic.icns`；安装后在系统里显示为虚拟麦克风 `soundcore Work`。
 - **内置桥接**：`pcm2blackhole` 把 `127.0.0.1:17890` 的 PCM 写入虚拟麦克风，由 App 启动并监督；技术规格与硬性约束见 [docs/architecture.md](docs/architecture.md)，界面与交互规格见 [docs/ui/design-technical-spec.md](docs/ui/design-technical-spec.md) 与 [docs/ui/design-visual-spec.md](docs/ui/design-visual-spec.md)。
+- **本地转写 helper（可选，默认不启动）**：安装包内置 `pcm2text`（transcribe.cpp v0.6.0），只在本机回环端口提供转写接口，无出站网络连接；模型权重不随仓库或安装包分发，需在 App 内按需下载到沙箱容器。
 - **安装包**：一键安装包 `D3200Bridge-Installer.pkg` 同时安装 App 与驱动；只需单独修复或重装驱动时使用 `D3200Mic-Driver.pkg`。
 
 ## 两个同名的 soundcore Work
@@ -56,7 +57,7 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；安装完成后
 - **用完删除设备录音（默认开）**：只删除 App 自己开始并正常结束、且 Mac 本地副本完整校验通过的实时会话；设备按键开始/停止、暂停、断连的录音一律保留；设置损坏或不可读时回退为关闭（不删除任何设备录音）。
 - **同时保留 WAV 副本（默认关）**：设置 → 录音保留 → 同时保留 WAV 副本开启后，仅对之后完成的录音额外生成 WAV，不回填历史；详情页「更多操作 → 导出为 WAV」的单次导出不受该开关限制。
 - **Wi-Fi 导出与续传**：在「录音库」→「设备端」点「通过 Wi-Fi 下载全部」，按提示连接录音豆热点后批量导出设备端录音；未完成批次可在录音库顶部横幅选择继续或丢弃（丢弃不会删除已导出文件）；macOS 15+ 首次导出需在「系统设置 → 隐私与安全性 → 本地网络」中允许 `D3200 Bridge`；「导出时自动连接设备热点」默认关，仅在系统支持自动加入时显示。
-- **实时转写（默认关）**：可选功能，提供多服务配置中心：可添加、编辑、删除多个转写服务并在「不使用 / 某服务」之间选择；内置本地 / OpenAI 兼容服务、原生 `/inference`（如 whisper.cpp）以及火山引擎豆包、科大讯飞（语音听写 / 录音文件 / 实时语音转写）、阿里云百炼（实时 / 批量）、Deepgram、ElevenLabs、Together 等云端适配器（共 17 条预设）；云端适配器仅通过本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端验证，接口、配额与计费以服务商官方为准；只连接你自行配置或自建的服务，已保存录音可在详情页或右键选择「转写 / 重新转写」，未配置服务时不显示入口；仓库不内置生产 ASR 服务、模型或权重，`examples/asr-shims/` 仅提供不随安装包打包的可选示例。
+- **实时转写（默认关）**：可选功能，提供多服务配置中心：可添加、编辑、删除多个转写服务并在「不使用 / 某服务」之间选择；支持内置本地引擎（独立 helper `pcm2text` + 用户按需下载的 OSI 开源模型）、OpenAI 兼容服务、原生 `/inference`（如 whisper.cpp）以及火山引擎豆包、科大讯飞（语音听写 / 录音文件 / 实时语音转写）、阿里云百炼（实时 / 批量）、Deepgram、ElevenLabs、Together 等云端适配器（共 17 条预设）；云端适配器仅通过本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端验证，接口、配额与计费以服务商官方为准；只连接内置本地引擎、你自行配置或自建的服务，已保存录音可在详情页或右键选择「转写 / 重新转写」，未配置服务时不显示入口；除内置本地 helper `pcm2text` 外，仓库与安装包不内置云端 ASR 服务端或模型权重，`examples/asr-shims/` 仅提供不随安装包打包的可选示例。
 - **菜单栏与提醒**：菜单栏图标可开始、暂停、继续、结束录音，切换声场，查看连接与默认输入状态以及「最近提醒」；关闭窗口只是隐藏到菜单栏，录音与桥接继续。应用内提醒（提示音、未读角标、「最近提醒」、主窗口横幅）默认开，保留最近 20 条，菜单栏面板显示其中 5 条，打开面板只清除未读角标。
 - **默认输入守卫（默认关）**：设置 → 音频链路开启「防止蓝牙耳机抢走麦克风」后，系统默认输入原为虚拟麦克风且被蓝牙耳机等设备变化切走时会尝试自动切回；「设为默认输入」只尝试一次，失败时打开系统声音设置。
 - **后台监听空闲休眠（默认开）与诊断**：设置 → 诊断「空闲时暂停回读监听」默认开启（下一次启动生效）；空闲时暂停后台监听，通常可让菜单栏麦克风指示灯熄灭，音频到来时自动唤醒，极端情况下录音开头可能延迟恢复，期间界面可能显示「正常（空闲）」；同一页还提供本地试音自检、导出诊断包与重新校验并删除设备副本。
@@ -98,18 +99,19 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；安装完成后
 
 - **多服务配置中心**：设置 → 实时转写 管理多个转写服务配置（保存在 `asr_profiles.json`），可为每个服务命名、选择服务商、填写地址 / 模型 / 语言 / 传输模式等，并在列表中选择当前启用项或「不使用」。每个服务有独立的凭据引用，API Key 等敏感字段不写入 `asr_profiles.json`；旧版 `asr_settings.json` 只在首次加载时只读迁移一次，不会被删除或改写；若迁移结果无法落盘，当次以只读方式展示并在下次启动重试，不会丢失原配置。
 - **支持的本地与通用协议**：OpenAI 兼容（批量 `/v1/audio/transcriptions`，OpenAI 适配器可选流式 `/v1/stream`）与原生 `/inference`（如 whisper.cpp server，仅批量、免 Key）；内置 OpenAI、Groq、SiliconFlow、Together、Mistral、自定义 OpenAI 兼容服务、本地免 Key 服务（`http://127.0.0.1:8390`）与 whisper.cpp（`/inference`，`http://127.0.0.1:8080`）预设，不同服务商所需的字段差异（如 `languages[]`、字段配置、是否发送 `response_format`）由预设选项处理。
+- **内置本地引擎（按需启用）**：使用随安装包分发的独立 helper `pcm2text`（transcribe.cpp v0.6.0，无出站网络）在本机转写，默认不启动、不下载权重。可在「设置 → 实时转写 → 本地引擎」从 4 档 OSI 开源模型（Whisper base Q8_0、Qwen3-ASR-0.6B Q4_K_M（推荐）、Qwen3-ASR-1.7B Q4_K_M、Whisper large-v3-turbo Q5_K_M；Apache-2.0 或 MIT）中一键下载到 App 沙箱容器 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/<fileName>`；下载前要求可用空间不少于模型体积的 1.2 倍，完成后校验固定字节数、SHA-256 与 GGUF 魔数并写入 `manifest.json`，支持 `.part` 续传与删除，自定义镜像同样按固定 SHA-256 校验。helper 只监听回环 `127.0.0.1` 的动态端口（`--port 0`），每次启动生成随机 token（仅内存保存、不落盘、不写入日志，经命令行参数传给同机 helper），所有请求包括 `/health` 都需携带 `X-D3200-Token`，缺失或错误返回 401；空闲 120 秒（可配置 30–1800 秒）自动退出，可在设置页「立即释放」，父进程退出时也会自停。本地转写时音频只在本机回环传输，不上传到外网。
 - **支持的云端服务**：火山引擎豆包流式、科大讯飞语音听写 / 录音文件转写 / 实时语音转写、阿里云百炼实时转写 / 批量转写、Deepgram、ElevenLabs、Together 实时转写；不同服务按自身能力使用流式或批量，带默认端点的服务在地址留空时使用官方默认端点。
 - **测试与转写入口**：内置预设与自定义服务均可一键填入表单字段并继续手动修改；「发送测试音频」用 1.5 秒合成音按当前服务配置上传一次，只证明服务接受请求并返回响应；每个已保存服务可单独测试，编辑页会显示对应服务商的隐私政策链接（若提供）；已保存录音可在详情页「更多操作」或列表右键选择「转写 / 重新转写」，未配置服务时没有该入口。
-- **按需联网、无后台出站**：App 只作为客户端工作，不安装模型、不启动本地 ASR 运行时、不下载权重；未开启实时转写且不点击测试 / 转写 / 「重新检查服务」时不会向任何 ASR 服务发起请求，没有后台轮询或自动上传。只有当你主动发送测试音频、点击「重新检查服务」、对已保存录音发起转写、开启实时转写（触发一次探测）或在已开启时切换启用服务，以及在录音且实时转写开启时，音频才会发送到你配置的服务。使用云端服务时音频会离开本机并受服务商条款约束；使用本地服务时音频不会离开本机。
+- **按需联网、无后台出站**：默认不下载模型权重，未启用本地引擎时不会启动 `pcm2text` helper；只有你在「设置 → 实时转写 → 本地引擎」主动下载 / 续传模型或启用本地引擎后才会启动 helper，模型下载只在你主动点击下载 / 续传时连接模型来源（或自定义镜像）。未开启实时转写且不点击测试 / 转写 / 「重新检查服务」时不会向任何 ASR 服务发起请求，没有后台轮询或自动上传。只有当你主动发送测试音频、点击「重新检查服务」、对已保存录音发起转写、开启实时转写（触发一次探测）或在已开启时切换启用服务，以及在录音且实时转写开启时，音频才会发送到你配置的服务。使用云端服务时音频会离开本机并受服务商条款约束；使用本地引擎或本地服务时音频不会离开本机。
 - **凭据存储**：每个服务的凭据按 profile 隔离保存，优先存入系统 Keychain（service `io.github.lionelsy.d3200bridge.asr`，account `profile.<profileId>`），不可用时回退到 App 容器内 0600 文件或内存；删除服务只删除该服务自己的凭据，旧版只读迁移引用保持不动。旧版 Keychain 条目的一次性迁移规则见 [docs/migrate-from-preview.md](docs/migrate-from-preview.md)。
-- **不内置服务端**：本仓库不内置生产 ASR 服务、模型或权重；`examples/asr-shims/` 仅提供不随安装包打包的可选示例（说明见 [examples/asr-shims/README.md](examples/asr-shims/README.md)）。
+- **不内置云端服务端与权重**：除内置本地 helper `pcm2text` 外，本仓库与安装包不内置云端 ASR 服务端，也不附带模型权重（`*.gguf` 不入库、不随源码归档分发）；本地引擎按需从公开源下载模型到 App 沙箱容器。`examples/asr-shims/` 仅提供不随安装包打包的可选示例（说明见 [examples/asr-shims/README.md](examples/asr-shims/README.md)）。
 
 ## 数据与隐私
 
 - 录音、设置与绑定信息默认保存在本机 App 容器内（`~/Library/Containers/io.github.lionelsy.d3200bridge`），不会自动上传。
-- 只有当你主动发送测试音频、点击「重新检查服务」、对已保存录音发起转写、开启实时转写（触发一次探测）或在录音且实时转写开启时，音频或录音才会发送到你配置的服务；未开启实时转写且无上述操作时不会发起 ASR 出站请求。使用本地服务时音频不会离开本机。
-- ASR 多服务配置保存在 `asr_profiles.json`，敏感凭据按 profile 隔离保存在系统 Keychain 或 App 容器内 0600 文件 / 内存，不写入配置文件。
-- 本机回环端口 `127.0.0.1:17890` 没有鉴权，App 启动后即监听；只有设备处于录音状态时才有 PCM 数据，但同机其他进程可以连接并读取录音期间的音频。
+- 只有当你主动发送测试音频、点击「重新检查服务」、对已保存录音发起转写、开启实时转写（触发一次探测）或在录音且实时转写开启时，音频或录音才会发送到你配置的服务；未开启实时转写且无上述操作时不会发起 ASR 出站请求。使用本地引擎时音频只在本机 `127.0.0.1` 回环传输，不离开本机；使用云端服务时音频会离开本机。模型下载只在你主动点击下载 / 续传时连接模型来源（或自定义镜像）。
+- ASR 多服务配置保存在 `asr_profiles.json`，敏感凭据按 profile 隔离保存在系统 Keychain 或 App 容器内 0600 文件 / 内存，不写入配置文件；本地引擎每次启动的随机 token 只保存在进程内存，经命令行参数传给 helper，不落盘、不写入日志。
+- 本机回环端口 `127.0.0.1:17890` 没有鉴权，App 启动后即监听；只有设备处于录音状态时才有 PCM 数据，但同机其他进程可以连接并读取录音期间的音频。本地转写 helper 的端口只绑定回环并使用每次启动的随机 token 鉴权（所有请求含 `/health` 都要求 `X-D3200-Token`，缺失或错误返回 401）；token 经命令行参数传给 helper，同机其他进程仍可能从进程参数读取，威胁模型仍是单用户 Mac。
 - 桥接与 App 日志、本地录音都位于 App 容器内；日志位置和排查方法见 [INSTALL.md](INSTALL.md)，威胁模型、已知设计限制与漏洞报告方式见 [SECURITY.md](SECURITY.md)。
 - 卸载脚本只移除驱动，不删除 App、本地录音与日志；彻底移除 App、容器、登录项与安装收据的步骤见 [INSTALL.md](INSTALL.md)。
 
@@ -123,6 +125,7 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；安装完成后
 - **提醒只在应用内呈现**：不使用 macOS 通知中心；提醒通过提示音、未读角标、菜单栏面板「最近提醒」与主窗口横幅显示，App 隐藏到菜单栏时不会弹出系统通知。
 - **未签名、未公证**：App 与驱动为 ad-hoc 签名，pkg 未签名且未公证，没有 Apple Developer ID；首次安装与打开需按 [INSTALL.md](INSTALL.md) 放行 Gatekeeper，且不要关闭 SIP 或 Gatekeeper。
 - **云端 ASR 适配器**：所有云端服务适配器均以本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端验证；服务商接口、模型可用性、配额与计费以官方为准，启用前请用「发送测试音频」核对并阅读对应隐私政策。
+- **内置本地引擎**：默认不启动、不下载模型；离线引擎测试覆盖回环鉴权、`--parent-pid` / 空闲退出、模型校验与错误路径，但真实 App 内模型下载与沙箱内 helper 启动、真实语音转写质量 / 速度 / 内存、长音频与 30 分钟 soak、自定义镜像、Intel 原生与 macOS 12 / 13 尚未完成真机验收；模型下载也依赖外部网络与公开源可用性。
 
 ## 常见问题
 
@@ -143,7 +146,8 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；安装完成后
 - [docs/README.md](docs/README.md)：全部公开文档的总索引，逐项标注语言与用途。
 - [INSTALL.md](INSTALL.md)（[English](INSTALL.en.md)）：安装、Gatekeeper 放行、首次配置、升级与迁移、卸载、常见问题。
 - [docs/install-from-source.md](docs/install-from-source.md)（[English](docs/install-from-source.en.md)）：从源码构建的前提、步骤与产物。
-- [examples/asr-shims/README.md](examples/asr-shims/README.md)：可选的本地 ASR 示例（whisper.cpp server 直连原生 `/inference` 与 mlx-whisper 的 OpenAI 兼容 shim）；不随安装包打包，不内置模型、权重或运行时。
+- [examples/asr-shims/README.md](examples/asr-shims/README.md)：可选的本地 ASR 示例（whisper.cpp server 直连原生 `/inference` 与 mlx-whisper 的 OpenAI 兼容 shim）；不随安装包打包，示例本身不内置模型、权重或运行时。
+- [engine/README.md](engine/README.md)：本地转写 helper `pcm2text` 的接口、生命周期标记、模型后端与构建测试说明。
 - [docs/migrate-from-preview.md](docs/migrate-from-preview.md)（[English](docs/migrate-from-preview.en.md)）：从旧预览版迁移本地数据与密钥。
 - [docs/architecture.md](docs/architecture.md)（[English](docs/architecture.en.md)）：音频链路、技术规格、术语与硬性约束。
 - 维护、发布与许可：[DEPLOYMENT.md](DEPLOYMENT.md)、[docs/RELEASING.md](docs/RELEASING.md)、[CONTRIBUTING.md](CONTRIBUTING.md)、[SECURITY.md](SECURITY.md)、[THIRD-PARTY.md](THIRD-PARTY.md)。
@@ -171,7 +175,7 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；安装完成后
 - **`blackhole-src/README.md` 按 MIT 授权**：它是本项目重写的驱动说明，不是上游 README，明确不属于“上游文档与品牌素材不重新许可”之列；其中重复的上游版权与商标声明仍归 Existential Audio Inc.。
 - **图片与品牌素材不在 MIT 或 GPL-3.0-only 授予范围内**：App 图标、App 内产品图、驱动图标 `D3200Mic.icns`、BlackHole 品牌素材与 Apple 系统截图的权利归各自权利人，仓库原有 26 个第三方/品牌图片文件全部保留（见 [NOTICE](NOTICE)）；`docs/images/workbench-placeholder.svg` 是本项目原创示意图，按 MIT 授权，不属于这 26 个文件，也不改动该声明。
 - **分发驱动二进制时**：须按 GPLv3 §6 随包提供对应源码或书面 offer；同一 Release 随附固定 tag 的源码归档 `D3200Bridge-<version>-source.tar.gz`、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`，详见 [THIRD-PARTY.md](THIRD-PARTY.md) 与 [docs/RELEASING.md](docs/RELEASING.md)。
-- **全部软件依赖均采用 OSI 认可的开源许可（100% OSI）**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。
+- **全部软件依赖均采用 OSI 认可的开源许可（100% OSI）**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件 `LICENSES/native-dependencies.tsv`）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；本地转写 helper 的第三方原生组件（transcribe.cpp、ggml、miniz、silero_vad）均为 MIT；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。可选下载的模型权重（Apache-2.0 / MIT，见 [THIRD-PARTY.md](THIRD-PARTY.md) 第 7.1 节）不进入仓库、不随仓库捆绑，也不计入依赖树。
 - **其余第三方组件**：libopus（BSD-3-Clause）、Flutter / Dart（BSD-3-Clause）、Material Icons（Google，CC BY 4.0，署名见 [NOTICE](NOTICE)）、pointycastle / scrypt 等组件的完整清单、版本与许可全文见 [THIRD-PARTY.md](THIRD-PARTY.md) 与 [LICENSES/](LICENSES/)。
 - **历史遗留驱动**：公开树不包含旧驱动 bundle；安装与卸载脚本只按 bundle 文件名与 bundle ID 识别并清理历史遗留驱动，不按显示名删除，详见 [INSTALL.md](INSTALL.md) 的「升级与迁移」。
 

@@ -343,7 +343,7 @@ final class ModelTransferChannelTests: XCTestCase {
 
   // MARK: - Proxy parsing
 
-  func testProxyParserReturnsEmptyForMissingDisabledOrPACOnlySettings() {
+  func testProxyParserReturnsEmptyForMissingDisabledAndFlagsPACOnlySettings() {
     XCTAssertTrue(ModelTransferChannel.parseSystemProxySettings(nil).isEmpty)
     XCTAssertTrue(ModelTransferChannel.parseSystemProxySettings([:]).isEmpty)
 
@@ -366,10 +366,19 @@ final class ModelTransferChannelTests: XCTestCase {
       "ProxyAutoConfigEnable": 1,
       "ProxyAutoConfigURLString": "http://pac.proxy.invalid/proxy.pac",
     ]
-    XCTAssertTrue(
-      ModelTransferChannel.parseSystemProxySettings(pacOnly).isEmpty,
-      "PAC is not resolved or enabled by the native parser"
+    let pacPayload = ModelTransferChannel.parseSystemProxySettings(pacOnly)
+    XCTAssertEqual(pacPayload.count, 1)
+    XCTAssertEqual(
+      pacPayload[ModelTransferChannel.proxyAutoConfigKey] as? Bool,
+      true,
+      "PAC-only settings are flagged without resolving the script"
     )
+
+    let pacDisabled: [String: Any] = [
+      "ProxyAutoConfigEnable": 0,
+      "ProxyAutoConfigURLString": "http://pac.proxy.invalid/proxy.pac",
+    ]
+    XCTAssertTrue(ModelTransferChannel.parseSystemProxySettings(pacDisabled).isEmpty)
   }
 
   func testProxyParserReadsHTTPProxy() {
@@ -540,6 +549,18 @@ final class ModelTransferChannelTests: XCTestCase {
     }
     let emptyPayload = empty as? [String: Any]
     XCTAssertEqual(emptyPayload?.isEmpty, true)
+
+    backend.rawProxy = [
+      "ProxyAutoConfigEnable": 1,
+      "ProxyAutoConfigURLString": "http://pac.proxy.invalid/proxy.pac",
+    ]
+    guard case .success(let pac) = messenger.invoke("systemProxySettings")
+    else {
+      return XCTFail("systemProxySettings must reply for PAC-only settings")
+    }
+    let pacPayload = pac as? [String: Any]
+    XCTAssertEqual(pacPayload?.count, 1)
+    XCTAssertEqual(pacPayload?[ModelTransferChannel.proxyAutoConfigKey] as? Bool, true)
   }
 
   func testLiveSystemProxySettingsParseToTheDocumentedShape() {
@@ -553,13 +574,20 @@ final class ModelTransferChannelTests: XCTestCase {
       "httpsPort",
       "socksProxy",
       "socksPort",
+      ModelTransferChannel.proxyAutoConfigKey,
     ]
     XCTAssertTrue(
       Set(payload.keys).isSubset(of: allowed),
       "unexpected proxy keys: \(payload.keys.sorted())"
     )
     for (key, value) in payload {
-      if key.hasSuffix("Proxy") {
+      if key == ModelTransferChannel.proxyAutoConfigKey {
+        XCTAssertEqual(
+          value as? Bool,
+          true,
+          "\(key) must be true when present"
+        )
+      } else if key.hasSuffix("Proxy") {
         let host = value as? String
         XCTAssertFalse(host?.isEmpty ?? true, "\(key) must be a non-empty host")
       } else {

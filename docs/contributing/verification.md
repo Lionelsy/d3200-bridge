@@ -393,9 +393,11 @@ open "soundcore-manager/build/macos/Build/Products/Debug/D3200 Bridge.app"
 - allowlist 缺失或格式错误时门禁直接失败，不会静默当成空表。
   A missing or malformed allowlist fails the gate; it is never treated as empty.
 
-当前只保留基础最小条目：检测器自身 + 两个合成测试夹具
+当前只保留基础最小条目：检测器自身 + 三个合成测试夹具
 （`soundcore-manager/test/platform/bridge_parent_args_test.dart`、
-`soundcore-manager/test/ui/menu_bar_snapshot_test.dart`）。
+`soundcore-manager/test/ui/menu_bar_snapshot_test.dart`、
+`soundcore-manager/test/asr/asr_redaction_test.dart`，后者仅向 `redactDiagnosticsText`
+传入合成的主目录路径，测试本身从不读取该路径）。
 不要把开发过程中的临时目录、构建产物、未发布的调查记录或旧驱动 bundle 路径加进 allowlist；
 allowlist 只用于两类真实存在的误报（见上）。发布签收只接受 `--head-only --strict-hygiene`：
 先跑 `--hygiene-only`（非 strict）看清单，确认后由维护者在最终提交上跑 strict 签收。

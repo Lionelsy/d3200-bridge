@@ -1,0 +1,6 @@
+# Native 依赖许可清单 — 2026-12-22；direct/transitive 同 pub-dependencies.tsv（vendored 组件随 transcribe.cpp 传递引入）；数据源 engine/（pcm2text）、packaging/build-engine.sh 固定的 transcribe.cpp v0.6.0 官方发布件 licenses/ 原文与 THIRD-PARTY.md 6.1
+name	version	direct	license	origin	obligations	notes
+transcribe.cpp	0.6.0	direct	MIT	GitHub handy-computer/transcribe.cpp v0.6.0（tag v0.6.0 / commit fcdf11ce393741db1bf7a84c9d3b6d74c6684866；官方 Release 预编译包与源码 tag）	保留版权声明与 MIT 许可全文（LICENSES/transcribe.cpp-0.6.0-LICENSE.txt）	pcm2text 转写后端（C ABI）；静态链接或 dlopen libtranscribe.dylib；二进制仅由 packaging/build-engine.sh 构建，不提交入库
+ggml	vendored	transitive	MIT	随 transcribe.cpp v0.6.0 内嵌（官方发布件 licenses/ggml/LICENSE；Copyright (c) 2023-2026 The ggml authors）	保留版权声明与 MIT 许可全文（LICENSES/ggml-LICENSE.txt）	transcribe.cpp 后端的 CPU/Metal 张量库组件（libggml*.dylib 来源）；本项目未修改
+miniz	vendored	transitive	MIT	随 transcribe.cpp v0.6.0 内嵌（官方发布件 licenses/src/third_party/miniz/LICENSE；Copyright RAD Game Tools / Valve Software / Rich Geldreich / Tenacious Software）	保留版权声明与许可全文（LICENSES/miniz-LICENSE.txt）	transcribe.cpp 内嵌的压缩库组件；本项目未修改
+silero_vad	vendored	transitive	MIT	随 transcribe.cpp v0.6.0 内嵌（官方发布件 licenses/src/third_party/silero_vad/LICENSE；Copyright (c) 2020-present Silero Team）	保留版权声明与 MIT 许可全文（LICENSES/silero_vad-LICENSE.txt）	transcribe.cpp 内嵌的 VAD 组件；pcm2text 自身的长音频能量切分为 engine/src/vad.cpp 自写；本项目未修改

@@ -23,7 +23,7 @@
 | CocoaPods | 需已安装；`flutter build macos` 会触发 `pod install`，缺失会构建失败 |
 | 网络 | 首次构建需要联网访问 pub.dev 与 CocoaPods 源 |
 | 可选 ffmpeg | 仅用于桥接自测生成 48 kHz 测试音，不参与正式构建 |
-| 运行目标 | 产物部署目标为 **macOS 12.0 及以上**；驱动与桥接为 universal（arm64 + x86_64），Apple Silicon 与 Intel 均可运行 |
+| 运行目标 | 产物部署目标为 **macOS 12.0 及以上**；驱动、桥接与 `pcm2text` helper 均为 universal（arm64 + x86_64），Apple Silicon 与 Intel 均可运行 |
 | 签名 | 不需要 Apple Developer 账号、证书或 Team ID；App 与驱动为 ad-hoc 签名，pkg 未签名、未公证 |
 | 平台 | 仅支持 macOS；不支持 Windows 或 Linux（桥接依赖 AVFoundation / CoreAudio，驱动是 macOS HAL 插件） |
 
@@ -50,20 +50,20 @@
 ```
 
 - `build-driver.sh`：用 `xcodebuild` 构建 arm64 + x86_64 的 universal 驱动，改名 bundle 与可执行文件、写入 `Info.plist`、ad-hoc 重签并校验，产出 `dist/r4/D3200Mic.driver` 与 `dist/r4/D3200Mic-Driver.pkg`；输入与工具链未变时复用缓存，任一不一致时全量重建。
-- `build-installer.sh --build-app`：先运行 `flutter build macos --release`，再分别用 `swiftc` 编译 arm64 与 x86_64 桥接并 `lipo` 成 universal helper，嵌入 `D3200 Bridge.app`，用显式 `Release.entitlements` 重签 App，最后生成一键安装包（驱动 + App）并写入顶层 `dist/D3200Mic-Driver.pkg`。
+- `build-installer.sh --build-app`：先运行 `flutter build macos --release`，再分别用 `swiftc` 编译 arm64 与 x86_64 桥接并 `lipo` 成 universal helper，嵌入 `D3200 Bridge.app`；同时要求 `dist/r4/pcm2text`（本地转写 helper），缺失时先运行 `packaging/build-engine.sh`（使用固定版本 transcribe.cpp v0.6.0 源码或按 SHA-256 固定的预编译库），把 `pcm2text`（以及预编译模式下的 `pcm2text-libs/`）嵌入 `Contents/Resources/` 并 ad-hoc 重签，随后用显式 `Release.entitlements` 重签 App，最后生成一键安装包（驱动 + App）并写入顶层 `dist/D3200Mic-Driver.pkg`。
 - 不要在 `soundcore-manager/` 等子目录里执行这两条命令，也不要在它们之前手动运行 `cd soundcore-manager && flutter build macos --release`。
 - 版本号默认从 `soundcore-manager/pubspec.yaml` 的 `version` 解析（当前 `1.3.0+14` 得到短版本 `1.3.0` 与构建号 `14`），不需要手动改版本号；`VERSION` 与 `BUILD_NUMBER` 仅供一次性覆盖，格式非法时脚本直接失败。
 - 构建前 `build-driver.sh` 会把 `dist/` 里不匹配当前产品名的旧 App 或安装包移到 `dist/archive/<时间戳>/`，归档目录里的包不要双击。
 - `build-installer.sh` 末尾会自动运行 `./packaging/verify-r4.sh --require-deployable`；失败时脚本删除 `dist/build-manifest.txt` 与 `dist/SHA256SUMS` 并返回非零，这份 `dist/` 不能用于安装或验收。
-- 首次构建需要网络下载 Flutter 与 CocoaPods 依赖；构建过程不需要启动 App、不需要连接录音豆、也不需要预先安装驱动。
+- 首次构建需要网络下载 Flutter、CocoaPods 依赖，以及 `build-engine.sh` 所需的固定版本 transcribe.cpp 源码或按 SHA-256 固定的预编译库（不下载模型权重）；构建过程不需要启动 App、不需要连接录音豆、也不需要预先安装驱动。
 
 ## 为什么用 --build-app
 
 - `build-installer.sh` 默认**不调用 Flutter**：它复用已有 Release App（默认 `soundcore-manager/build/macos/Build/Products/Release/D3200 Bridge.app`），并在打包前检查该 App 的 `App.framework` Dart AOT 镜像是否含 `helper args parent-pid` 与 `--parent-pid` 标记；缺失（旧版 App 产物）时拒绝打包并提示改用 `--build-app`。
-- `--build-app` 在打包脚本中是唯一会运行 Flutter 的路径，也是首次构建与部署构建应使用的参数：它总是重新构建默认位置的 Release App，再重编并嵌入 universal helper、重签 App 并打包。
+- `--build-app` 在打包脚本中是唯一会运行 Flutter 的路径，也是首次构建与部署构建应使用的参数：它总是重新构建默认位置的 Release App，再重编并嵌入 universal `pcm2blackhole` 与 `pcm2text` helper、重签 App 并打包。
 - `APP_SRC` 与 `--build-app` 互斥：显式指定 `APP_SRC` 时不能加 `--build-app`；`--build-app` 不会使用自定义 App 路径。
-- 单独运行 `flutter build macos --release` 后直接使用其产物时会保留旧 helper（`flutter build` 不会重编或重嵌 `Contents/Resources/pcm2blackhole`），该产物不要直接用于打包或验收；Release 请按「构建步骤」运行 `./packaging/build-installer.sh --build-app` 重新构建、编译并嵌入 universal helper 后打包，不要先手动 `flutter build` 后再加 `--build-app`（那才是重复构建；默认 `build-installer.sh` 会在打包时重新编译 universal helper 并嵌入、重签 App）。`embed-debug-helper.sh` 仅适用于 Debug 产物，会拒绝修改 Release 或 `dist/` 产物。
-- 混用新旧产物会失败或表现为无麦克风：App 默认以 9 项参数启动 helper（含 `--monitor-idle-sleep`），旧 helper 不认识该参数会在启动时退出；旧 App 缺少父进程监督绑定。打包脚本会检查 AOT 标记、helper 的 `--parent-pid`、`engine restart succeeded`、插件 ID `io.github.lionelsy.d3200mic.driver`、设备名 `soundcore Work` 且不含旧名 `Anker Mic`，任一不满足即失败。
+- 单独运行 `flutter build macos --release` 后直接使用其产物时会保留旧 helper（`flutter build` 不会重编或重嵌 `Contents/Resources/pcm2blackhole` 与 `Contents/Resources/pcm2text`），该产物不要直接用于打包或验收；Release 请按「构建步骤」运行 `./packaging/build-installer.sh --build-app` 重新构建、编译并嵌入 universal helper 后打包，不要先手动 `flutter build` 后再加 `--build-app`（那才是重复构建；默认 `build-installer.sh` 会在打包时重新编译 universal 桥接并嵌入、校验并嵌入 `pcm2text`、重签 App）。`embed-debug-helper.sh` 仅适用于 Debug 产物，会拒绝修改 Release 或 `dist/` 产物。
+- 混用新旧产物会失败或表现为无麦克风：App 默认以 9 项参数启动桥接 helper（含 `--monitor-idle-sleep`），旧 helper 不认识该参数会在启动时退出；旧 App 缺少父进程监督绑定。打包脚本会检查 AOT 标记、桥接 helper 的 `--parent-pid`、`engine restart succeeded`、插件 ID `io.github.lionelsy.d3200mic.driver`、设备名 `soundcore Work` 且不含旧名 `Anker Mic`，并检查嵌入的 `pcm2text` 为 universal、ad-hoc 签名且包含必需生命周期标记；任一不满足即失败。
 - 因此部署构建固定按「构建步骤」的两条命令执行，不要手工拼接旧 App、旧 helper 或旧驱动。
 
 ## 产物
@@ -71,7 +71,7 @@
 构建与校验通过后，`dist/` 下应有：
 
 ```text
-dist/D3200 Bridge.app            # Release App（内置 universal helper）
+dist/D3200 Bridge.app            # Release App（内置 universal pcm2blackhole 与 pcm2text helper）
 dist/D3200Bridge-Installer.pkg   # 一键安装：驱动 + App
 dist/D3200Mic-Driver.pkg         # 只含虚拟麦克风驱动
 dist/INSTALL-NOTES.txt           # 给最终用户的安装说明
@@ -80,6 +80,8 @@ dist/build-manifest.txt          # 构建指纹；仅自检与 --require-deploya
 dist/SHA256SUMS                  # 本机构建 dist 的校验清单
 dist/r4/D3200Mic.driver          # universal 驱动 bundle
 dist/r4/D3200Mic-Driver.pkg      # 驱动包（与顶层同名包内容等价）
+dist/r4/pcm2text                 # universal 本地转写 helper（build-engine.sh 产物，不入库）
+dist/r4/pcm2text-libs/           # 可选：预编译 dlopen 模式的固定版本转写库（不入库）
 ```
 
 - `dist/archive/<YYYYmmdd-HHMMSS>/` 是构建前隔离的旧产物，不要双击。
@@ -104,17 +106,22 @@ App 启动 `Contents/Resources/pcm2blackhole` 时使用固定顺序的 8 项参�
 - `--monitor-idle-sleep`：无值布尔参数，对应设置 → 诊断「空闲时暂停回读监听」（后端配置键 `monitorSleepWhenIdle`，默认开启，下一次 helper 启动才生效）；为 true 时追加第 9 项，关闭时只传前 8 项。启用后回读监听在空闲 20 s 后休眠并释放监听引擎，来音频时重建唤醒；唤醒失败会在本 helper 进程余下时间禁用休眠。独立运行桥接时默认不传该参数（回读监听常开）。
 - 旧 helper 不认识 `--monitor-idle-sleep`，收到后会直接退出，所以修改桥接或参数契约后必须重新走 `--build-app`（或 Debug 用 `embed-debug-helper.sh`）。参数细节、日志与回读监听说明见 [bridge/README.md](../bridge/README.md) 与 [architecture.md](architecture.md)。
 
+### 本地转写 helper（`pcm2text`）
+
+App 只在本地引擎 profile 启用且模型就绪时启动 `Contents/Resources/pcm2text`，参数由 `TranscriptionEngineService` 固定构造（`--parent-pid`、`--host 127.0.0.1`、`--port 0`、`--token`、`--model`、`--language`、`--idle-timeout`、`--threads`）。默认不启动、不下载模型权重；模型由用户在设置页按需下载到 App 容器并校验固定字节数、SHA-256 与 GGUF 魔数。`--token` 每次启动随机生成、只存在内存并经参数传给同机 helper（不落盘、不写入日志）；所有请求（含 `/health`）需携带 `X-D3200-Token`。不要手动启动第二个实例或复用旧 token。接口、生命周期标记与离线测试见 [engine/README.md](../engine/README.md)。
+
 ## 可选：实时转写配置
 
-实时转写默认关闭，属于可选功能；**本仓库不内置生产 ASR 服务、模型、权重或运行时**，App 是纯客户端，不安装模型、不启动本地 ASR 运行时、不下载权重。未配置或服务不可达时只影响转写，不影响录音、虚拟麦克风与 Typeless。
+实时转写默认关闭，属于可选功能；**除内置本地 helper `pcm2text` 外，本仓库与安装包不内置云端 ASR 服务端或模型权重**（`*.gguf` 不入库、不随源码归档或安装包分发）。云端/外部服务仍是纯客户端：ASR 客户端本身不直接启动外部进程、不安装模型、不下载权重；可选的本地引擎由独立监督器在该 profile 被使用且模型就绪时按需启动随 App 分发的 `pcm2text` helper，默认不启动、不下载权重，模型权重只在用户明确操作时下载到 App 沙箱容器。未配置或服务不可达时只影响转写，不影响录音、虚拟麦克风与 Typeless。
 
 - 在 App 设置页「实时转写」选择协议（OpenAI 兼容或原生 `/inference`）并填写服务地址（根地址，不要带 `/v1`；原生协议可填如 `http://127.0.0.1:8080`）、API Key、模型、语言与传输模式（自动 / 流式 / 批量），保存后开关才可用；选择原生 `/inference` 时传输模式固定为批量，本地免 Key 服务可将 API Key 留空（匿名发送，不发 `Authorization`）。
 - 「快速预设」提供 OpenAI / Groq / 本地服务 / whisper.cpp 四项，选中后自动填入服务地址、模型、协议与推荐传输模式，其余字段仍可手动修改；其中 whisper.cpp 为原生 `/inference`（`http://127.0.0.1:8080`、批量、免 Key），本地服务为 OpenAI 兼容（`http://127.0.0.1:8390`）。
+- 内置本地引擎（设置 → 实时转写 → 本地引擎）：可从 4 档 OSI 开源模型（Whisper base Q8_0、Qwen3-ASR-0.6B Q4_K_M（推荐）、Qwen3-ASR-1.7B Q4_K_M、Whisper large-v3-turbo Q5_K_M；Apache-2.0 / MIT）一键下载到 App 容器 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/<fileName>`；下载前检查可用空间 ≥1.2×，完成后校验固定字节数、SHA-256 与 GGUF 魔数并写入 `manifest.json`，支持 `.part` 续传与删除，自定义镜像仍按固定 SHA-256 校验。helper 只监听回环 `127.0.0.1` 动态端口（`--port 0`），每次启动随机 token 鉴权（所有请求含 `/health` 需 `X-D3200-Token`，缺失或错误返回 401），无出站网络，空闲 120 秒自动退出（可配置 30–1800 秒，也可「立即释放」），父进程退出时自停；本地转写音频只在本机回环传输。真实 App 内模型下载、沙箱内 helper 启动与真实语音转写质量 / 长时稳定性仍待真机确认。
 - 「发送测试音频」用 1.5 秒代码合成音按当前表单协议向当前地址发一次真实上传，只证明服务接受上传并返回响应，不会开启开关，也不证明录音链路或流式模式。
 - API Key 默认隐藏并可切换显示；macOS Keychain 不可用时回退到 App 容器内的 0600 文件，仍不可用则只保存在进程内存、重启 App 后需要重新填写。
-- 已保存的本地录音也可在详情页「更多操作」或列表右键选择「转写 / 重新转写」，使用同一套 ASR 配置；未配置服务时没有该入口。
+- 已保存的本地录音也可在详情页「更多操作」或列表右键选择「转写 / 重新转写」，使用同一套 ASR 配置（包括本地引擎 profile；模型未下载时会提示先下载）；未配置服务时没有该入口。
 - 自行搭建本地 ASR 可参考 [examples/asr-shims/README.md](../examples/asr-shims/README.md)：whisper.cpp server 可直连原生 `/inference`，`examples/asr-shims/mlx_whisper_shim.py` 为 mlx-whisper 提供 OpenAI 兼容端点（Apple Silicon）。示例不随安装包打包，也不内置模型、权重或运行时。
-- 使用云端 ASR 时音频会离开本机，受服务商条款约束；本地服务示例默认只绑定回环 `127.0.0.1`，不要公开暴露。
+- 有独立本地引擎时，本地转写只通过回环与 helper 通信，音频不离开本机；使用云端 ASR 时音频会离开本机，受服务商条款约束。本地服务示例默认只绑定回环 `127.0.0.1`，不要公开暴露。
 
 ## 单独调试 App 或桥接
 
@@ -126,8 +133,8 @@ flutter pub get
 flutter build macos --debug
 ```
 
-- 单独 `flutter build` **不会**重编或重新嵌入 `Contents/Resources/pcm2blackhole`，它保留上一次嵌入的二进制（可能是旧版）。
-- Debug 构建后如需让内嵌 helper 与 `bridge/` 源码一致，在仓库根目录运行 `./packaging/embed-debug-helper.sh`：脚本用宿主架构现编 helper、嵌入 Debug 产物、用 `DebugProfile.entitlements` 重签 App，并运行 `packaging/check-embedded-helper.sh` 校验。
+- 单独 `flutter build` **不会**重编或重新嵌入 `Contents/Resources/pcm2blackhole` 与 `Contents/Resources/pcm2text`，它保留上一次嵌入的二进制（可能是旧版）。
+- Debug 构建后如需让内嵌桥接 helper 与 `bridge/` 源码一致，在仓库根目录运行 `./packaging/embed-debug-helper.sh`：脚本用宿主架构现编桥接 helper、嵌入 Debug 产物、用 `DebugProfile.entitlements` 重签 App，并运行 `packaging/check-embedded-helper.sh` 校验；它不重编本地转写 helper。
 - `./packaging/embed-debug-helper.sh --check` 只编译并校验、不修改 App；`--app <path>` 指定 Debug bundle；`--help` 查看用法。脚本拒绝修改 `dist/`、Release 产物与 `/Applications` 下的 App，重嵌前请先退出正在运行的 Debug App；它只用于本机调试，不能替代 Release 打包与验收。
 
 **只调试桥接（不需要启动 App）**

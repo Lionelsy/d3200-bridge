@@ -152,6 +152,28 @@ if self_test_step
         "bridge self-test runs the compiled helper with --self-test")
 end
 
+pcm2text_step = macos_steps.find { |s| s["name"].to_s.include?("pcm2text helper build") }
+check(failures, !pcm2text_step.nil?, "macos job has the pcm2text helper build step")
+if pcm2text_step
+  p_run = pcm2text_step["run"].to_s
+  check(failures, p_run.include?("packaging/build-engine.sh --precompiled"),
+        "pcm2text helper step builds the pinned precompiled lane")
+  check(failures, p_run.include?("packaging/ci/check-helper-arch.sh dist/r4/pcm2text"),
+        "pcm2text helper step runs check-helper-arch.sh on dist/r4/pcm2text")
+  check(failures, p_run.include?("X-D3200-Token"),
+        "pcm2text helper step checks the auth header marker")
+  check(failures, p_run.include?('pcm2text listening {"port":'),
+        "pcm2text helper step checks the listening marker")
+  check(failures, p_run.include?('pcm2text ready {"port":'),
+        "pcm2text helper step checks the ready marker")
+  check(failures, p_run.include?("PCM2TEXT_STUB_"),
+        "pcm2text helper step rejects the offline stub backend")
+  check(failures, p_run.include?("dist/r4/pcm2text --help"),
+        "pcm2text helper step smoke-tests the built binary")
+  check(failures, p_run.include?("strings -a dist/r4/pcm2text"),
+        "pcm2text helper step inspects the built binary markers")
+end
+
 # --- offline-checks job ----------------------------------------------------
 offline = jobs["offline-checks"] || {}
 check(failures, offline["runs-on"] == "macos-15", "offline-checks runs on macos-15")
@@ -167,12 +189,18 @@ check(failures, !checkout.nil? && checkout.dig("with", "persist-credentials") ==
   "packaging/verify-r4.sh",
   "packaging/ci/check-deps-license.sh",
   "packaging/ci/run-packaging-tests.sh",
+  "engine/tests/run.sh",
   "bridge/tests/run-*.sh",
   "blackhole-src/BlackHoleTests/run-host-tests.sh",
   "run-shellcheck.sh --require",
 ].each do |cmd|
   check(failures, offline_runs.include?(cmd), "offline-checks runs: #{cmd}")
 end
+engine_test_step = offline_steps.find { |s| s["run"].to_s == "bash engine/tests/run.sh" }
+check(failures, !engine_test_step.nil?,
+      "offline-checks has a dedicated pcm2text engine offline test step")
+check(failures, !offline_runs.include?("build-engine.sh"),
+      "offline-checks stays offline and does not run the network build-engine step")
 check(failures, offline_runs.include?("status=1") && offline_runs.include?('exit "$status"'),
       "bridge runner loop accumulates failures and exits with the status")
 check(failures, offline_runs.include?("brew install shellcheck"),

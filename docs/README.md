@@ -38,12 +38,13 @@
 
 ## 示例
 
-实时转写是可选功能，提供多服务配置中心，支持 OpenAI 兼容、原生 `/inference` 与多家云端服务商适配器（内置 17 条预设）；云端适配器仅通过本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端验证；仓库不内置生产 ASR 服务、模型、权重或运行时。以下示例仅供自行搭建本地 ASR 服务时参考，不随安装包打包。
+实时转写是可选功能，提供多服务配置中心，支持内置本地引擎（独立 helper `pcm2text` + 用户按需下载的 OSI 模型）、OpenAI 兼容、原生 `/inference` 与多家云端服务商适配器（内置 17 条预设）；云端适配器仅通过本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端验证；除内置本地 helper `pcm2text` 外，仓库与安装包不内置云端 ASR 服务端或模型权重（`*.gguf` 不入库），模型权重只在用户明确操作时下载到 App 沙箱容器并校验固定字节数、SHA-256 与 GGUF 魔数。以下示例仅供自行搭建本地 ASR 服务时参考，不随安装包打包。
 
 | 路径 | 受众 | 语言 | 用途 |
 |---|---|---|---|
 | [examples/asr-shims/README.md](../examples/asr-shims/README.md) | 自行搭建本地 ASR 的用户 / 贡献者 | 中文 | 可选 ASR 示例：whisper.cpp server 直连原生 `/inference`（`127.0.0.1:8080`、批量、免 Key）与 mlx-whisper 的 OpenAI 兼容 shim（`127.0.0.1:8390`）的启动步骤、预设用法与隐私提醒。 |
 | [examples/asr-shims/mlx_whisper_shim.py](../examples/asr-shims/mlx_whisper_shim.py) | 自行搭建本地 ASR 的用户 / 贡献者 | English | 极简 OpenAI 兼容 HTTP shim（Python 3 标准库）：`/health`、`/v1/models`、`/v1/audio/transcriptions`，仅在转写时惰性导入 `mlx_whisper`；不内置模型、权重或运行时。 |
+| [engine/README.md](../engine/README.md) | 贡献者 / 调试者 | English | 本地转写 helper `pcm2text` 的接口、鉴权、生命周期标记、VAD 分段、后端与构建测试说明。 |
 
 示例按项目 MIT 许可（根 [LICENSE](../LICENSE) 覆盖）；`mlx-whisper` 等第三方工具不在本仓库内，遵循各自许可。
 
@@ -59,13 +60,13 @@
 | [SECURITY.md](../SECURITY.md) | 报告者 / 所有人 | 中文 | 威胁模型、漏洞报告渠道（GitHub Security Advisories）与已知风险。 |
 | [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) | 社区成员 | 中文导言 + Contributor Covenant 2.1 英文原文 | 行为准则、适用范围与举报渠道。 |
 
-许可要点：自有代码与文档采用 MIT（Copyright (c) 2026 Lionelsy）；上游 `soundcore-manager/` 保持 MIT（Copyright (c) 2026 Rocky Shi），许可见 [soundcore-manager/LICENSE](../soundcore-manager/LICENSE)；`blackhole-src/` 中可构建驱动的代码与构建文件为 GPL-3.0-only，上游文档与品牌素材不由本项目重新许可（其中 `blackhole-src/README.md` 是本项目重写的驱动说明、按 MIT 授权，不属于“上游文档与品牌素材不重新许可”之列），许可见 [blackhole-src/LICENSE](../blackhole-src/LICENSE) 与 [blackhole-src/NOTICE](../blackhole-src/NOTICE)；图片与品牌素材不在本项目 MIT 或 GPL-3.0-only 授予范围内。分发驱动二进制须按 GPLv3 §6 随包提供对应源码或书面 offer，同一 Release 随附固定 tag 源码归档、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`。
+许可要点：自有代码与文档采用 MIT（Copyright (c) 2026 Lionelsy，含 `engine/` 的 `pcm2text` helper）；上游 `soundcore-manager/` 保持 MIT（Copyright (c) 2026 Rocky Shi），许可见 [soundcore-manager/LICENSE](../soundcore-manager/LICENSE)；`blackhole-src/` 中可构建驱动的代码与构建文件为 GPL-3.0-only，上游文档与品牌素材不由本项目重新许可（其中 `blackhole-src/README.md` 是本项目重写的驱动说明、按 MIT 授权，不属于“上游文档与品牌素材不重新许可”之列），许可见 [blackhole-src/LICENSE](../blackhole-src/LICENSE) 与 [blackhole-src/NOTICE](../blackhole-src/NOTICE)；图片与品牌素材不在本项目 MIT 或 GPL-3.0-only 授予范围内。分发驱动二进制须按 GPLv3 §6 随包提供对应源码或书面 offer，同一 Release 随附固定 tag 源码归档、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`。
 
-当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。完整第三方清单见 [THIRD-PARTY.md](../THIRD-PARTY.md)，许可全文见 [LICENSES/](../LICENSES/)。
+当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件 `LICENSES/native-dependencies.tsv`）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；本地转写 helper 的第三方原生组件（transcribe.cpp、ggml、miniz、silero_vad）均为 MIT；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。可选下载的模型权重（Apache-2.0 / MIT）不进入仓库、不随仓库捆绑，也不计入依赖树。完整第三方清单见 [THIRD-PARTY.md](../THIRD-PARTY.md)，许可全文见 [LICENSES/](../LICENSES/)。
 
 ## 贡献、验证与发布
 
-离线门禁与单元测试不等于真机验收；BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、CoreAudio 实际输出与 30 分钟 soak 等真机项未在离线门禁中覆盖。固件 03.56+ 的绑定密钥认证未实现，高于 04.92 基线未验证。
+离线门禁与单元测试不等于真机验收；BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、CoreAudio 实际输出与 30 分钟 soak 等真机项未在离线门禁中覆盖；本地转写 helper 在真实 App 内的模型下载、沙箱内启动、真实语音转写质量 / 速度 / 内存、长音频与 30 分钟 soak、自定义镜像、Intel 原生与 macOS 12 / 13 同样未完成真机验收。固件 03.56+ 的绑定密钥认证未实现，高于 04.92 基线未验证。
 
 | 路径 | 受众 | 语言 | 用途 |
 |---|---|---|---|
@@ -77,7 +78,7 @@
 | [packaging/install-notes.txt](../packaging/install-notes.txt) | 最终用户（随 Release 提供） | 中文 | 精简安装说明：校验和、Gatekeeper 放行、安装、升级与卸载。 |
 | [packaging/driver/DEPRECATED.md](../packaging/driver/DEPRECATED.md) | 维护者 / 迁移用户 | English | 两代历史遗留驱动 bundle 的文件名与 bundle ID 对照（只按文件名 + bundle ID 判断）。 |
 | [bridge/README.md](../bridge/README.md) | 贡献者 / 调试者 | 中文 | `pcm2blackhole` 桥接原理、构建、调试、自测与故障排查。 |
-| [soundcore-manager/README.md](../soundcore-manager/README.md) | 贡献者 / 调试者 | 中文 | Flutter App 的结构、构建、运行、测试与可选实时转写说明（多服务配置中心、本地与云端适配器）。 |
+| [soundcore-manager/README.md](../soundcore-manager/README.md) | 贡献者 / 调试者 | 中文 | Flutter App 的结构、构建、运行、测试与可选实时转写说明（多服务配置中心、本地引擎与模型管理、本地与云端适配器）。 |
 | [docs/ui/design-technical-spec.md](ui/design-technical-spec.md) | 贡献者 / 设计维护者 | 中文 | 菜单栏 NSPopover、多选整理与分阶段实施的交互与技术设计规格。 |
 | [docs/ui/design-visual-spec.md](ui/design-visual-spec.md) | 贡献者 / 设计维护者 | 中文 | 音频工作台的视觉设计规格与落地更新记录。 |
 | [docs/images/README.md](images/README.md) | 截图贡献者 / 维护者 | 中文 | 截图与占位图规范；当前唯一占位图 `docs/images/workbench-placeholder.svg` 为本项目原创示意图、按 MIT 授权，不属于 `NOTICE` 的 26 个第三方/品牌图片。 |

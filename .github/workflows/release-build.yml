@@ -81,6 +81,7 @@ jobs:
           bash packaging/ci/check-deps-license.sh
           bash packaging/ci/run-packaging-tests.sh
           status=0
+          bash engine/tests/run.sh || status=1
           for t in bridge/tests/run-*.sh; do
             echo "==> $t"
             bash "$t" || status=1
@@ -103,6 +104,10 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
+          # pcm2text: CMake source build when cmake >= 3.16 is on PATH,
+          # otherwise the pinned precompiled libraries (build-engine.sh
+          # verifies the pinned hashes, arch/minos/otool markers and signature).
+          ./packaging/build-engine.sh
           ./packaging/build-driver.sh
           ./packaging/build-installer.sh --build-app
           # flutter build runs pod install; CocoaPods derives the local

@@ -27,10 +27,13 @@ enum ModelTransferDiskError: Error, LocalizedError, Equatable {
 ///  * `beginActivity` / `endActivity` with `ProcessInfo` activity tokens.
 ///
 /// Proxy auto-configuration (PAC) is deliberately not resolved or enabled:
-/// the parser reports only explicit HTTP, HTTPS and SOCKS proxies so the
-/// caller can surface a hint and fall back to a direct connection.
+/// the parser reports explicit HTTP, HTTPS and SOCKS proxies, and a PAC-only
+/// configuration is reported as `proxyAutoConfig: true` so the caller can
+/// surface the unsupported-proxy hint and fall back to a direct connection.
 final class ModelTransferChannel {
   static let channelName = "soundcore/modelTransfer"
+  /// Wire key set to `true` when only a PAC script is enabled.
+  static let proxyAutoConfigKey = "proxyAutoConfig"
 
   /// Injectable system calls. Production uses `.live`; RunnerTests inject
   /// fakes so no test depends on the host's proxies, free disk space or
@@ -237,9 +240,12 @@ final class ModelTransferChannel {
   /// Pure parser for `CFNetworkCopySystemProxySettings()` dictionaries.
   ///
   /// Only explicitly enabled HTTP, HTTPS and SOCKS proxies with a non-empty
-  /// host and a port in `1...65535` are reported. Disabled entries, malformed
-  /// ports and PAC-only configurations are omitted. The returned map is empty
-  /// when no manual proxy is usable.
+  /// host and a port in `1...65535` are reported. Disabled entries and
+  /// malformed ports are omitted. When no manual proxy is usable and
+  /// `ProxyAutoConfigEnable` is truthy, the returned map contains
+  /// `proxyAutoConfig: true` so the caller can show the PAC hint; the script
+  /// itself is never resolved, fetched or applied. The returned map is empty
+  /// when no explicit proxy or PAC is configured.
   static func parseSystemProxySettings(_ raw: [String: Any]?) -> [String: Any] {
     guard let raw, !raw.isEmpty else { return [:] }
     var payload: [String: Any] = [:]
@@ -266,6 +272,10 @@ final class ModelTransferChannel {
     ) {
       payload["socksProxy"] = socks.host
       payload["socksPort"] = socks.port
+    }
+    if payload.isEmpty,
+       boolValue(raw[kCFNetworkProxiesProxyAutoConfigEnable as String]) {
+      payload[proxyAutoConfigKey] = true
     }
     return payload
   }

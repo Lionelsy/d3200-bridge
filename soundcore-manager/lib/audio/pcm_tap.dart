@@ -12,9 +12,10 @@ import '../platform/app_log.dart';
 ///
 /// The App's ASR client is just another independent loopback client: it reads
 /// its own copy of this stream and relays it to a user-configured HTTP/WS ASR
-/// service. That service never connects to port 17890 directly, and the App
-/// never spawns a local ASR process or model runtime (pure client; see
-/// `platform/asr_service.dart`).
+/// service (or to the optional local engine's loopback endpoint). The endpoint
+/// never connects to port 17890 directly, and the ASR client itself spawns no
+/// process; the local transcription engine is supervised separately (see
+/// `platform/transcription_engine_service.dart`).
 class PcmTap {
   PcmTap({
     this.port = defaultPort,

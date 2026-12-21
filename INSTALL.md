@@ -110,7 +110,8 @@ codesign -dv "/Applications/D3200 Bridge.app"           # 安装后预期 Signat
 - **桥接自动启动**：桥接由 App 自动启动并写入虚拟麦克风，不需要终端或任何脚本；只有设备处于录音状态时才会有实时音频。**不要使用聚合设备**（Aggregate Device），它会导致虚拟麦克风没有声音。
 - **后台监听空闲休眠（默认开）**：设置 → 诊断 →「空闲时暂停回读监听」默认开启，暂停空闲时的回读监听以释放麦克风占用；音频到来时会自动唤醒，期间界面可能显示「正常（空闲）」，极端情况下录音开头可能延迟恢复；更改在下一次启动 App 生效，可在同一设置中关闭。唤醒时序仍待真机确认。
 - **录音保留**：设置 → 录音保留 → 「用完删除设备录音」默认开启：只删除 App 自己开始并正常结束、且本地副本完整的实时录音；设备按键开始/停止、暂停、断连的录音会保留。「同时保留 WAV 副本」默认关闭，默认只保留 `.opus`。
-- **声场模式与实时转写**：声场模式（设置或菜单栏可切换）：`远端` / `衣领` / `贴嘴` / `原声`；`原声` 关闭软件声场处理，直接输出设备解码后的音频。实时转写默认关闭，设置 → 实时转写 提供多服务配置中心：可添加、编辑、删除多个 ASR 服务，并在列表中选择当前启用项或「不使用」，支持本地 / OpenAI 兼容、原生 `/inference` 与火山引擎豆包、科大讯飞、阿里云百炼、Deepgram、ElevenLabs、Together 等云端适配器（共 17 条预设）；云端适配器仅通过本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端验证，服务商接口、模型可用性、配额与计费以官方为准；仓库不内置生产 ASR 服务、模型或权重，`examples/asr-shims/` 仅提供不随安装包打包的可选示例。
+- **声场模式与实时转写**：声场模式（设置或菜单栏可切换）：`远端` / `衣领` / `贴嘴` / `原声`；`原声` 关闭软件声场处理，直接输出设备解码后的音频。实时转写默认关闭，设置 → 实时转写 提供多服务配置中心：可添加、编辑、删除多个 ASR 服务，并在列表中选择当前启用项或「不使用」，支持内置本地引擎（独立 helper `pcm2text` + 按需下载的 OSI 模型）、OpenAI 兼容、原生 `/inference` 与火山引擎豆包、科大讯飞、阿里云百炼、Deepgram、ElevenLabs、Together 等云端适配器（共 17 条预设）；云端适配器仅通过本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端验证，服务商接口、模型可用性、配额与计费以官方为准；除内置本地 helper `pcm2text` 外，仓库与安装包不内置云端 ASR 服务端或模型权重，`examples/asr-shims/` 仅提供不随安装包打包的可选示例。
+- **内置本地引擎（默认不启动）**：设置 → 实时转写 → 本地引擎 可从 4 档 OSI 模型（Whisper base Q8_0、Qwen3-ASR-0.6B Q4_K_M（推荐）、Qwen3-ASR-1.7B Q4_K_M、Whisper large-v3-turbo Q5_K_M；Apache-2.0 / MIT）中按需一键下载到 App 容器 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/<fileName>`；下载前检查可用空间 ≥1.2×，完成后校验固定字节数、SHA-256 与 GGUF 魔数并支持 `.part` 续传与删除。默认不下载权重、未启用不启动 helper；helper 只监听回环 `127.0.0.1` 动态端口，每次启动生成随机 token（所有请求含 `/health` 需 `X-D3200-Token`，缺失或错误返回 401），无出站网络，空闲 120 秒自动退出（可配置 30–1800 秒，也可在设置页「立即释放」）；本地转写音频只在本机回环传输，不上传到外网。真实 App 内模型下载与转写质量 / 长时稳定性仍待真机确认。
 - **试音自检**：设置 → 诊断 提供「试音自检」：录 3 秒给出音量太轻 / 削波判定、实测 RMS 与峰值，并可一键切换到推荐声场；录音时的实时电平显示设备原始输入，不含声场处理。
 - **应用内提醒**：应用内提醒默认开启，包含提示音、状态栏角标、菜单栏「最近提醒」与主窗口顶部横幅；可在 设置 → 提醒 调整总开关、分类与提示音。
 - **菜单栏模式**：App 以菜单栏模式运行：关窗只是隐藏，蓝牙连接、录音与桥接继续在后台；菜单栏图标提供显示主窗口、开始/暂停/继续/结束录音、切换声场与退出。
@@ -140,7 +141,7 @@ chmod +x uninstall.sh && sudo ./uninstall.sh
 1. 退出 App，并到 **系统偏好设置 → 用户与群组 → 登录项**（macOS 12）或 **系统设置 → 通用 → 登录项**（macOS 13+）移除 `D3200 Bridge`。
 2. 运行带 `--legacy` 的卸载命令删除 HAL 中的驱动（含两代历史遗留）。
 3. 把 `/Applications/D3200 Bridge.app` 移入废纸篓。
-4. 删除 App 容器：`~/Library/Containers/io.github.lionelsy.d3200bridge`（内含本地录音、日志、设置与可能保存的 ASR 密钥）。删除前确认没有要保留的录音；建议在 Finder 中把该文件夹移到废纸篓。
+4. 删除 App 容器：`~/Library/Containers/io.github.lionelsy.d3200bridge`（内含本地录音、日志、设置、按需下载的本地模型与可能保存的 ASR 密钥）。删除前确认没有要保留的录音；建议在 Finder 中把该文件夹移到废纸篓。
 5. 如需要，清理当前安装收据：
 
 ```bash
@@ -200,13 +201,13 @@ sudo pkgutil --forget io.github.lionelsy.d3200mic.driver
 
 ## 许可与第三方内容
 
-- **自有代码与文档（MIT）**：`bridge/`、`packaging/`、`examples/`、文档，以及 `soundcore-manager/` 的本地修改与新增部分，版权为 **Copyright (c) 2026 Lionelsy**，按 [LICENSE](LICENSE) 的 MIT 条款授权；根 [LICENSE](LICENSE) 是 MIT 全文加适用范围说明，[NOTICE](NOTICE) 记录归因与排除项。
+- **自有代码与文档（MIT）**：`bridge/`、`packaging/`、`examples/`、`engine/`、文档，以及 `soundcore-manager/` 的本地修改与新增部分，版权为 **Copyright (c) 2026 Lionelsy**，按 [LICENSE](LICENSE) 的 MIT 条款授权；根 [LICENSE](LICENSE) 是 MIT 全文加适用范围说明，[NOTICE](NOTICE) 记录归因与排除项。
 - **上游 `soundcore-manager/`（MIT）**：来自 [tacshi/Soundcore](https://github.com/tacshi/Soundcore)，**Copyright (c) 2026 Rocky Shi**，MIT 声明原样保留在 [soundcore-manager/LICENSE](soundcore-manager/LICENSE)。
 - **`blackhole-src/` 可构建驱动的代码与构建文件（GPL-3.0-only）**：`BlackHole/` 下的 C 源码与 plist、Xcode 工程及其 workspace/scheme、测试、安装/卸载脚本按 GPL-3.0-only 授权，并带 GPLv3 §5(a) 修改声明；全文见 [blackhole-src/LICENSE](blackhole-src/LICENSE)，修改声明见 [blackhole-src/NOTICE](blackhole-src/NOTICE)。该目录中的上游文档与品牌素材不由本项目重新许可。
 - **[blackhole-src/README.md](blackhole-src/README.md)（MIT）**：这是本项目重写的驱动说明，不是上游 README，作为仓库文档按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。
 - **图片与品牌素材不在许可授予范围内**：App 图标、App 内产品图、驱动图标、BlackHole 与 Apple 图片不在本项目的 MIT 或 GPL-3.0-only 授予范围内，权利归各自权利人；原有 26 个图片文件全部保留（详见 [NOTICE](NOTICE) 与 [THIRD-PARTY.md](THIRD-PARTY.md)）。
 - **驱动二进制的对应源码（GPLv3 §6）**：分发驱动二进制（`D3200Mic-Driver.pkg` 或 `D3200Bridge-Installer.pkg` 内的驱动）时，必须随包提供对应源码或 GPLv3 §6 允许的书面 offer。本仓库 Release 在同一 Release 随附固定 tag 的源码归档 `D3200Bridge-<version>-source.tar.gz`（`v1.3.0` 为 `D3200Bridge-1.3.0-source.tar.gz`）、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`。
-- **全部软件依赖均采用 OSI 认可的开源许可**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。
+- **全部软件依赖均采用 OSI 认可的开源许可**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件 `LICENSES/native-dependencies.tsv`）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；本地转写 helper 的第三方原生组件（transcribe.cpp、ggml、miniz、silero_vad）均为 MIT；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。可选下载的模型权重（Apache-2.0 / MIT，见 [THIRD-PARTY.md](THIRD-PARTY.md) 第 7.1 节）不进入仓库、不随仓库捆绑，也不计入依赖树。
 - 其余依赖的完整声明见 [THIRD-PARTY.md](THIRD-PARTY.md) 与 [LICENSES/](LICENSES/)。以上为事实与许可范围说明，不构成法律意见。
 
 ---
@@ -218,6 +219,7 @@ sudo pkgutil --forget io.github.lionelsy.d3200mic.driver
 - [docs/migrate-from-preview.md](docs/migrate-from-preview.md)：升级与迁移全文（三代驱动、旧容器、Keychain、收据与权限）
 - [docs/architecture.md](docs/architecture.md)：架构、术语、默认值与技术细节
 - [bridge/README.md](bridge/README.md)：桥接行为、自测与故障排查
+- [engine/README.md](engine/README.md)：本地转写 helper `pcm2text` 的接口、生命周期标记与构建测试说明
 - [DEPLOYMENT.md](DEPLOYMENT.md)：源码构建、部署、30 分钟 soak 与回滚
 - [docs/RELEASING.md](docs/RELEASING.md)：Release 流程与资产校验
 - [README.md](README.md) · [packaging/README.md](packaging/README.md) · [THIRD-PARTY.md](THIRD-PARTY.md)

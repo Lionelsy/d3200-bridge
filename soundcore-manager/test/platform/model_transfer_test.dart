@@ -53,6 +53,10 @@ void main() {
       'httpsPort',
       'socksPort',
     ]);
+    expect(
+      MethodChannelModelTransferPlatform.proxyAutoConfigKey,
+      'proxyAutoConfig',
+    );
   });
 
   test(
@@ -118,6 +122,30 @@ void main() {
       'httpsPort': 8443,
     });
   });
+
+  test(
+    'systemProxySettings keeps proxyAutoConfig only when true',
+    () async {
+      const platform = MethodChannelModelTransferPlatform();
+      handler = (call) async => <Object?, Object?>{
+        'proxyAutoConfig': true,
+        'httpPort': 'bad',
+        'unknown': true,
+      };
+      expect(await platform.systemProxySettings(), <String, Object?>{
+        'proxyAutoConfig': true,
+      });
+
+      for (final value in <Object?>[false, 1, 'true', null]) {
+        handler = (call) async => <String, Object?>{'proxyAutoConfig': value};
+        expect(
+          await platform.systemProxySettings(),
+          isEmpty,
+          reason: 'proxyAutoConfig=$value',
+        );
+      }
+    },
+  );
 
   test(
     'systemProxySettings returns an empty map when no proxy is configured',

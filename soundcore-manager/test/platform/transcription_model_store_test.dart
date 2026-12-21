@@ -1837,6 +1837,36 @@ void main() {
       },
     );
 
+    test(
+      'PAC-only settings report proxy-unsupported without retrying',
+      () async {
+        final payload = _ggufPayload(2048);
+        final direct = await startServer((request, server) async {
+          await _respond(request, utf8.encode('direct fail'), status: 503);
+        });
+        final model = _modelFor(
+          payload,
+          sources: <TranscriptionModelSource>[
+            TranscriptionModelSource.huggingFace(
+              repo: 'test/repo',
+              path: 'test-model-Q4_K_M.gguf',
+              baseUrl: 'http://127.0.0.1:${direct.port}',
+            ),
+          ],
+        );
+        final platform = _FakePlatform()
+          ..proxySettings = <String, Object?>{'proxyAutoConfig': true};
+        final store = newStore(platform: platform);
+        await store.download(model);
+
+        final state = store.stateFor(model.id);
+        expect(state.status, TranscriptionModelStatus.failed);
+        expect(state.error, TranscriptionModelErrors.proxyUnsupported);
+        expect(direct.requests, hasLength(1));
+        expect(platform.proxyCalls, 1);
+      },
+    );
+
     test('integrity failures are not retried through the proxy', () async {
       final expected = _ggufPayload(2048, seed: 1);
       final served = _ggufPayload(2048, seed: 2);

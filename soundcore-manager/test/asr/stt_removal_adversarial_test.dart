@@ -1,11 +1,22 @@
-// Independent adversarial review of the STT removal change (history kept).
+// Adversarial review of the built-in STT removal and its naming red lines
+// (history kept).
+//
+// Intent: the in-app STT subsystem was removed and does not come back. Local
+// transcription is now provided by a separate bundled helper (`pcm2text`, an
+// independent loopback process) and OSI-licensed models the user downloads on
+// demand into the app container; neither is an in-app STT module, settings
+// key, API key or view-model state. The token lists below stay as naming
+// hygiene red lines for lib/: the local engine and model manager use
+// `transcriptionEngine` / `TranscriptionModel*` naming instead of the banned
+// `speech_*`, `stt*`, `moss`, `soniox`, `applespeech`, `ApiKey` or
+// `package:http/` forms.
 //
 // Written from two invariants, deliberately *not* from the implementation's own
 // tests:
 //   1. historical transcripts.json data must stay readable (text, speakers,
 //      aliases, translation, provider/revision schema);
-//   2. speech-to-text must not come back: no modules, no settings keys, no
-//      API keys, no STT state on view models, and the audio chain untouched.
+//   2. built-in STT stays removed: no modules, no settings keys, no API keys,
+//      no STT state on view models, and the audio chain untouched.
 //
 // Nothing here binds a socket (no port 17890), talks BLE, or reads/writes the
 // real app container: transcripts/settings go to a fresh temp directory.

@@ -2,7 +2,8 @@
 
 本目录是项目里的 Flutter macOS 客户端（产品显示名 **D3200 Bridge**，bundle ID
 `io.github.lionelsy.d3200bridge`）：BLE 连接 `soundcore Work`（D3200）、控制录音、
-把实时音频镜像到本机回环端口、管理本地录音库，并监督内置的 Swift 桥接。
+把实时音频镜像到本机回环端口、管理本地录音库，并监督内置的 Swift 桥接；可选本地转写
+helper `pcm2text` 按需启动，模型权重不随仓库或安装包分发。
 
 本项目是第三方、非官方项目，与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系。
 完整说明见根目录 **[README.md](../README.md)**，安装、Gatekeeper 放行与卸载见 **[INSTALL.md](../INSTALL.md)**，从源码构建见 **[docs/install-from-source.md](../docs/install-from-source.md)**，公开文档索引见 **[docs/README.md](../docs/README.md)**。
@@ -14,6 +15,9 @@
 ```
 soundcore Work --BLE--> 本 App --PCM 48 kHz/16-bit/mono--> 127.0.0.1:17890
     --> pcm2blackhole（App 内置，自动启动）--> soundcore Work（虚拟麦克风）--> Typeless
+
+可选转写：127.0.0.1:17890 的另一条回环客户端（App 内 ASR）
+    --> pcm2text（本地引擎，默认不启动，用户按需下载模型）或用户配置的 ASR 服务
 ```
 
 蓝牙设备与虚拟麦克风都叫 `soundcore Work`：前者是录音豆广播的硬件名，后者是
@@ -30,6 +34,13 @@ soundcore Work --BLE--> 本 App --PCM 48 kHz/16-bit/mono--> 127.0.0.1:17890
   轮转到 `.log.1`）。
 - `lib/platform/bridge_health.dart`：把 helper 日志归并为 engine / TCP / readback 三轴
   健康状态（回读轴含空闲休眠态 `idle`，空闲时显示「正常（空闲）」且仍视为端到端就绪）。
+- `lib/platform/transcription_engine_service.dart`：按需启动并监督
+  `Contents/Resources/pcm2text`（`--parent-pid`、`--port 0`、每次启动随机 `--token`），
+  解析 stderr 生命周期标记并只暴露回环端点；`lib/platform/transcription_model_catalog.dart`
+  是 4 档 OSI 模型的纯数据目录，`lib/platform/transcription_model_store.dart` 负责按需
+  下载、`.part` 续传、固定字节数 / SHA-256 / GGUF 魔数校验与 `manifest.json`；
+  `lib/platform/model_transfer.dart` 是原生 `soundcore/modelTransfer` 通道封装
+  （可用空间、系统代理与防休眠活动）。
 - `lib/platform/main_window_visibility.dart`：`soundcore/window` 的原生主窗口可见性窄信号
   （`mainWindowVisible` 查询与 `windowVisibilityChanged` 推送），供主窗口提醒横幅判断窗口
   是否真的可见；`lib/platform/system_notification.dart` 管理应用内提醒与只读事件流。
@@ -50,7 +61,7 @@ lib/
 ├── audio/       # PcmTap、Opus→PCM、声场 DSP 配置
 ├── ble/         # 扫描广播、GATT、实时流、离线文件拉取
 ├── crypto/      # 设备端 ECDH / AES 会话加解密
-├── platform/    # 桥接监督与健康、主窗口可见性、应用内提醒、默认输入与 ASR、菜单栏、启动时间线
+├── platform/    # 桥接/本地转写监督与健康、模型目录与下载、主窗口可见性、应用内提醒、默认输入与 ASR、菜单栏、启动时间线
 ├── protocol/    # 帧格式、命令字、数据模型
 ├── state/       # Provider 状态：设备、录音、本地库、设置、take 身份
 ├── theme/       # 主题与配色
@@ -88,8 +99,9 @@ open "build/macos/Build/Products/Debug/D3200 Bridge.app"
 > `Soundcore Manager.app` 与 `安克录音豆.app`）不在本仓库中，也不要启动本机残留的旧
 > 构建，避免与新 App 争用 17890 端口。
 
-> 单独 `flutter build` **不会**重编/重嵌 `Contents/Resources/pcm2blackhole`；发布或验收
-> 必须从仓库根目录走 `packaging/build-installer.sh --build-app`，它会重编、重嵌并重签。
+> 单独 `flutter build` **不会**重编/重嵌 `Contents/Resources/pcm2blackhole` 与
+> `Contents/Resources/pcm2text`（以及可选的 `pcm2text-libs/`）；发布或验收必须从仓库根目录走
+> `packaging/build-installer.sh --build-app`，它会重编、重嵌并重签。
 > 从源码构建与打包见 [docs/install-from-source.md](../docs/install-from-source.md)；安装与卸载见 [INSTALL.md](../INSTALL.md)；升级与迁移见 [docs/migrate-from-preview.md](../docs/migrate-from-preview.md)。
 
 ## 测试
@@ -100,22 +112,26 @@ flutter test
 ```
 
 测试覆盖协议帧编解码、设备加解密、PCM tap、桥接参数与三轴健康（含回读空闲态）、录音状态机、
-自动删除判据与 take 身份、本地库与 ASR 客户端契约、Wi-Fi 导出与续传竞态、实时电平与试音
-自检、应用内提醒与主窗口横幅的原生可见性、默认输入守卫、主题令牌、响应式布局与无障碍/键盘
-交互等。仓库另有离线门禁 `packaging/verify-offline.sh`，会跑静态分析与全量测试；本目录的
+自动删除判据与 take 身份、本地库与 ASR 客户端契约、本地转写 helper 监督 / 模型目录 / 模型
+商店边界、Wi-Fi 导出与续传竞态、实时电平与试音自检、应用内提醒与主窗口横幅的原生可见性、
+默认输入守卫、主题令牌、响应式布局与无障碍/键盘交互等。仓库另有离线门禁
+`packaging/verify-offline.sh`，会跑静态分析与全量测试；本目录的
 文档整理没有代替它执行。门禁口径见
 [../docs/contributing/verification.md](../docs/contributing/verification.md)。
 
 ## 与上游的差异
 
 本目录来自 [tacshi/Soundcore](https://github.com/tacshi/Soundcore)（MIT，基线
-`d296a1c`）。上游的云端与设备端转写子系统已从本分支移除；当前版本的转写只作为
-**可选的、用户自行配置或自建服务**的客户端存在（见下）。同时新增了：
+`d296a1c`）。上游的云端与设备端转写子系统已从本分支移除；当前版本的转写以**内置本地引擎
+（独立 helper `pcm2text` + 用户按需下载的 OSI 模型）与可选的、用户自行配置或自建服务的
+客户端**存在（见下）。同时新增了：
 
 - 实时 PCM 镜像（17890）与内置桥接监督/健康；可选的回读监听空闲休眠
   （`monitorSleepWhenIdle`，设置 → 诊断「空闲时暂停回读监听」，默认开启）；
 - 实时电平与 3 秒试音自检（实测 RMS / 峰值、推荐声场与一键切换）；
 - 离线转写（本地 `.opus` 直解）与 ASR 快速预设、测试上传、API Key 显隐与未保存提示；
+- 内置本地转写引擎（独立 helper `pcm2text`）与本地模型管理：4 档 OSI 模型按需一键下载、
+  固定字节数 / SHA-256 / GGUF 魔数校验、`.part` 续传与删除；默认不启动、不下载权重；
 - 应用内提醒（提示音、状态栏未读红点、菜单栏「最近提醒」）、主窗口提醒横幅及其原生主窗口
   可见性信号（`soundcore/window`）；不使用系统通知中心；
 - 默认输入检测与引导切换（`autoRestoreDefaultInput` 默认输入守卫、设置页与首页 / 菜单栏
@@ -139,13 +155,26 @@ flutter test
 
 ## 可选实时转写
 
-App 是纯客户端，只连接用户自行配置或自建的 ASR 服务（本地或云端；默认关闭，服务不可用
-不影响录音和虚拟麦克风），提供多服务配置中心（`asr_profiles.json`，可添加 / 编辑 / 删除
-多个服务，并在列表中选择当前启用项或「不使用」），支持 OpenAI 兼容、原生 `/inference` 与多家云端服务商适配器。
-云端适配器仅通过本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端验证；服务商接口、
-模型可用性、配额与计费以官方为准，启用前请用「发送测试音频」核对并阅读对应隐私政策。
-**本仓库不内置生产 ASR 服务、模型、权重或运行时**；本仓库只保留 App 侧客户端功能代码，
-它是可选功能，不属于麦克风链路。
+实时转写默认关闭，服务不可用不影响录音和虚拟麦克风，提供多服务配置中心（`asr_profiles.json`，
+可添加 / 编辑 / 删除多个服务，并在列表中选择当前启用项或「不使用」），支持内置本地引擎
+（独立 helper `pcm2text` + 用户按需下载的 OSI 模型）、OpenAI 兼容、原生 `/inference` 与
+多家云端服务商适配器。云端适配器仅通过本地假服务完成离线契约测试，未使用真实服务账号或
+真实网络做端到端验证；服务商接口、模型可用性、配额与计费以官方为准，启用前请用「发送测试
+音频」核对并阅读对应隐私政策。**除内置本地 helper `pcm2text` 外，本仓库与安装包不内置云端 ASR 服务端或模型权重**（`*.gguf`
+不入库、不随源码归档分发）；本地引擎 `pcm2text` 由 `engine/` 源码构建并随 App 分发，它是
+可选功能，不属于麦克风链路。
+
+内置本地引擎（默认不启动、不下载权重）：在「设置 → 实时转写 → 本地引擎」可从 4 档 OSI
+开源模型（Whisper base Q8_0、Qwen3-ASR-0.6B Q4_K_M（推荐）、Qwen3-ASR-1.7B Q4_K_M、
+Whisper large-v3-turbo Q5_K_M；Apache-2.0 或 MIT）中一键下载到 App 容器
+`Library/Application Support/AnkerRecorder/transcription-models/<modelId>/<fileName>`；
+下载前要求可用空间 ≥1.2×，完成后校验固定字节数、SHA-256 与 GGUF 魔数并写入 `manifest.json`，
+支持 `.part` 续传与删除，自定义镜像仍按固定 SHA-256 校验。helper 只监听回环 `127.0.0.1`
+的动态端口（`--port 0`），每次启动生成随机 token（仅内存保存、不落盘、不写入日志，经命令行
+参数传给同机 helper），所有请求含 `/health` 都要求 `X-D3200-Token`，缺失或错误返回 401；
+无出站网络连接；空闲 120 秒（可配置 30–1800 秒）自动退出，可在设置页「立即释放」，父进程
+退出时也会自停。本地转写时音频只在本机回环传输，不上传到外网。真实 App 内的模型下载、
+沙箱内 helper 启动与真实语音转写质量 / 长时稳定性仍待真机确认。
 
 设置页内置 17 条预设（本地 / 自定义 / 云端），包括 OpenAI、Groq、SiliconFlow、Together、
 Mistral、自定义 OpenAI 兼容服务、本地免 Key 服务（`http://127.0.0.1:8390`）、whisper.cpp
@@ -161,7 +190,8 @@ server 可直连原生 `/inference`，`mlx_whisper_shim.py` 为 mlx-whisper 提�
 示例不随安装包打包，也不内置模型、权重或运行时。
 
 已保存的本地录音也可以在详情页「更多操作」或列表右键选择「转写 / 重新转写」，使用同一套
-ASR 配置；未配置服务时不显示该入口，直接从 `.opus` 解码，实时开关关闭时同样可用。
+ASR 配置（包括本地引擎 profile；模型未下载时会提示先下载）；未配置服务时不显示该入口，
+直接从 `.opus` 解码，实时开关关闭时同样可用。
 
 ## 文档
 
@@ -172,6 +202,7 @@ ASR 配置；未配置服务时不显示该入口，直接从 `.opus` 解码，�
 - [docs/install-from-source.md](../docs/install-from-source.md)：从源码构建 App、驱动与安装包。
 - [docs/migrate-from-preview.md](../docs/migrate-from-preview.md)：从旧版升级与迁移。
 - [../bridge/README.md](../bridge/README.md)：桥接原理与调试。
+- [../engine/README.md](../engine/README.md)：本地转写 helper `pcm2text` 的接口、生命周期标记与构建测试说明。
 - [../examples/asr-shims/README.md](../examples/asr-shims/README.md)：可选本地 ASR 示例（whisper.cpp 直连与 mlx-whisper shim）。
 - [../packaging/README.md](../packaging/README.md)：打包与安装包。
 - [../docs/contributing/verification.md](../docs/contributing/verification.md)：验证门禁。

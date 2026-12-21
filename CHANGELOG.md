@@ -20,6 +20,53 @@
 - 本文件只记录代码与构建层面的变化。涉及 BLE 配对/电量、设备按键录音、自动删除、驱动重载
   等硬件行为的变化，在真机验收前不会写成“已验证”。
 
+## [Unreleased] — 2026-12-22
+
+未发布、未打新 tag；`soundcore-manager/pubspec.yaml` 仍为 `1.3.0+14`。本轮新增本地转写引擎
+与按需模型管理；以下只记录代码、测试与构建层面的变化。离线检查与单元测试通过不等于真机
+验收：真实 App 内的模型下载、沙箱内 helper 启动、真实语音转写质量 / 速度 / 内存、长音频与
+30 分钟 soak、自定义镜像、Intel 原生与 macOS 12 / 13 等仍须在部署机实测，不在此标记为已验证。
+
+### Added
+
+- **内置本地转写引擎 `pcm2text`**：`engine/` 提供 C++17 本地转写 helper（transcribe.cpp
+  v0.6.0），随 App 分发到 `Contents/Resources/pcm2text`；只绑定回环 `127.0.0.1` 的动态
+  端口（`--port 0`），无出站网络，每次启动生成 256-bit 随机 token（仅内存保存、经命令行
+  参数传给同机 helper），所有请求（含 `/health`）要求 `X-D3200-Token`，内置长音频 VAD
+  切分、空闲超时退出与 `--parent-pid` 自停；`engine/tests/run.sh` 覆盖离线 stub、VAD 与
+  鉴权 / 生命周期测试，`packaging/build-engine.sh` 产出 universal 二进制并校验 `minos` 与
+  动态库依赖。
+- **本地模型目录与下载管理**：设置 → 实时转写 → 本地引擎提供 4 档 OSI 开源模型（Whisper
+  base Q8_0、Qwen3-ASR-0.6B Q4_K_M（推荐）、Qwen3-ASR-1.7B Q4_K_M、Whisper
+  large-v3-turbo Q5_K_M；Apache-2.0 / MIT），每条固定字节数、SHA-256、文件名与许可；默认
+  不下载权重、未启用不启动 helper，仅在用户点击下载 / 续传时连接模型来源或自定义镜像。下载
+  前检查可用空间 ≥1.2×，先写 `.part`（支持续传），完成后校验固定字节数、SHA-256 与 GGUF
+  魔数并原子写入 `manifest.json`；取消保留 `.part`，失败清理 `.part`，支持删除模型并释放
+  空间，自定义镜像仍按固定 SHA-256 校验。
+- **本地引擎监督器与原生通道**：`TranscriptionEngineService` 按需启动 `pcm2text`、解析
+  `ready` 动态端口、120 秒可配空闲退出与「立即释放」、退避重启、防休眠 activity 与
+  SIGTERM→300 ms→SIGKILL 停止；`soundcore/modelTransfer` 原生只读通道提供可用磁盘空间、
+  系统代理设置（仅报告显式 HTTP / HTTPS / SOCKS 与 PAC-only 标记，不解析 PAC 脚本）与
+  防休眠 token，在 `flutterEngine.run` 前安装；`AsrService` 经仅内存的 runtime profile
+  接入本地引擎端点与 token（不落盘、不入日志），未下载模型 fail-closed。设置页新增本地
+  引擎分组（模型卡片、下载 / 取消 / 续传 / 切换 / 删除、自定义镜像 URL、空闲时长、立即
+  释放）与双语 ARB 文案。
+- **打包与许可**：`packaging/build-installer.sh` / `verify-r4.sh` 校验并嵌入 universal
+  `pcm2text` helper 与可选 sidecars，发布快照门禁新增禁止 `*.gguf` / `*.bin` /
+  `*.safetensors` / `*.onnx` 权重入库检查；`LICENSES/` 新增 transcribe.cpp / ggml /
+  miniz / silero_vad 许可文本与 `native-dependencies.tsv`，`THIRD-PARTY.md` 与
+  `check-deps-license.sh` / `verify-license.sh` 同步登记；CI 与 Release 构建工作流接入新
+  门禁。
+- **边界测试与公开文档**：耦合审计测试演进为 `transcription_engine_boundary_test.dart`
+  （严格进程 / 模型红线白名单），转写协议移除测试保留命名红线；公开文档同步内置本地
+  helper、默认不下载权重、回环专用与隐私边界，并统一口径为「除内置本地 helper `pcm2text`
+  外不内置云端 ASR 服务端或模型权重」。
+
+### Changed
+
+- 实时转写设置页与文档更新本地引擎与模型管理入口；`stt_removal_adversarial_test.dart`
+  仅更新意图说明，保留全部命名红线断言。
+
 ## [1.3.0+14] — 2026-12-21
 
 对应发布 tag `v1.3.0`（未签名二进制 Release，由 GitHub Actions 从冻结 tag/SHA 构建，上传
@@ -40,7 +87,7 @@ BLE 配对/连接、设备按键录音、自动删除、Wi‑Fi 导出/热点、
   协议上传；已保存录音的「转写 / 重新转写」保持可用。
 - 新增可选示例 `examples/asr-shims/`：whisper.cpp server 直连原生 `/inference` 的说明，以及
   仅使用 Python 3 标准库、为 mlx-whisper 提供 OpenAI 兼容端点的 `mlx_whisper_shim.py`；示例
-  不随安装包打包，仓库仍不内置生产 ASR 服务、模型、权重或运行时。
+  不随安装包打包，示例自身不内置模型、权重或运行时；仓库与安装包不内置云端 ASR 服务端或模型权重。
 - App 界面新增简体中文与 English 双语，并在 设置 → 语言 提供「跟随系统 / 简体中文 /
   English」三档选择（`app_settings.json` 的 `appLocale` 键，默认跟随系统，选择后即时切换并
   持久化）。「跟随系统」按 macOS 首选语言列表顺序解析：简体中文（`zh` 且不是 `Hant`、国家码

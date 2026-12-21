@@ -1053,6 +1053,9 @@ class TranscriptionModelStore extends ChangeNotifier {
     if (settings.isEmpty) return const _ProxyDecision.none();
     final directive = _proxyDirectiveForUri(uri, settings);
     if (directive != null) return _ProxyDecision.proxy(directive);
+    // SOCKS-only settings and the native PAC-only marker (`proxyAutoConfig`)
+    // have no HTTP/HTTPS endpoint; both report the generic unsupported-proxy
+    // hint without retrying.
     return const _ProxyDecision.unsupported();
   }
 

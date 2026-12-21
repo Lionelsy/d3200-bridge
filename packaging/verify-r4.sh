@@ -21,7 +21,9 @@
 # Only --require-deployable proves that dist/ is an installable set: it needs
 # dist/build-manifest.txt, an app with the helper parent-pid binding and no
 # get-task-allow, dist/uninstall.sh, one driver binary shared by the
-# top-level and one-click packages, and a complete dist/SHA256SUMS.
+# top-level and one-click packages, a universal ad-hoc signed pcm2text helper
+# (and its dlopen sidecars when present) embedded in the app payload, and a
+# complete dist/SHA256SUMS.
 #
 # Never installs, never escalates privileges, never touches
 # /Library/Audio/Plug-Ins/HAL and never reloads coreaudiod: it only reads
@@ -761,6 +763,11 @@ else
     printf '%s\n' "$app_bom" | grep -qF "$APP_NAME/Contents/Resources/pcm2blackhole" \
       && ok "installer app component installs the embedded bridge" \
       || bad "installer app component does not install Contents/Resources/pcm2blackhole" "rebuild it with packaging/build-installer.sh"
+    if printf '%s\n' "$app_bom" | grep -qF "$APP_NAME/Contents/Resources/pcm2text"; then
+      ok "installer app component installs the embedded transcription helper"
+    else
+      gate 2 "installer app component does not install Contents/Resources/pcm2text" "rebuild it with packaging/build-installer.sh"
+    fi
     drv_bom=$(lsbom -f "$PRODUCT_EXPAND/driver.pkg/Bom" 2>/dev/null || true)
     printf '%s\n' "$drv_bom" | grep -qF "HAL/$DRIVER_NAME" \
       && ok "installer driver component installs HAL/$DRIVER_NAME" \
@@ -945,6 +952,319 @@ check_pkg_appledouble() { # <pkg> <label>
   rm -rf "$exp"
   return 0
 }
+
+# ---------------------------------------------------- pcm2text helper checks
+# The local transcription helper (engine/ -> packaging/build-engine.sh) ships
+# as Contents/Resources/pcm2text: a universal arm64 + x86_64 Mach-O, ad-hoc
+# signed, built for macOS 12.0 (minos <= 12.0) and linking system libraries
+# only (otool -L). It must carry the stable lifecycle/auth markers and must
+# never be the offline test stub backend.
+PCM2TEXT_MARKERS=(
+  'X-D3200-Token'
+  'pcm2text starting'
+  'pcm2text listening {"port":'
+  'pcm2text model-loading'
+  'pcm2text ready {"port":'
+  'pcm2text inference {"ms":'
+  'pcm2text idle-exit'
+  'pcm2text failed {"reason":'
+  '/health'
+  '/inference'
+  '127.0.0.1'
+  'loading model'
+)
+PCM2TEXT_FORBIDDEN_MARKERS=('PCM2TEXT_STUB_' 'stub[')
+PCM2TEXT_SIDECAR_DUALS=(libtranscribe.dylib libggml.dylib libggml-base.dylib libggml-cpu.dylib)
+PCM2TEXT_SIDECAR_METAL=libggml-metal.dylib
+PCM2TEXT_SIDECAR_ALL=(libtranscribe.dylib libggml.dylib libggml-base.dylib libggml-cpu.dylib libggml-metal.dylib)
+
+pcm2text_minos_pairs() { # <binary>; prints "<arch> <minos>" per slice ("default" for single-arch)
+  vtool -show-build "$1" 2>/dev/null | awk '
+    /\(architecture [^)]+\):/ {
+      line = $0
+      sub(/.*\(architecture /, "", line)
+      sub(/\):.*/, "", line)
+      arch = line
+      next
+    }
+    arch == "" && $1 == "minos" { print "default", $2; next }
+    arch != "" && $1 == "minos" { print arch, $2; arch = "" }
+  '
+}
+
+pcm2text_minos_le_12() { # <version>
+  awk -v v="$1" 'BEGIN {
+    n = split(v, p, ".")
+    if (n < 1 || n > 3) exit 1
+    for (i = 1; i <= n; i++) if (p[i] !~ /^[0-9]+$/) exit 1
+    major = p[1] + 0
+    minor = (n >= 2) ? p[2] + 0 : 0
+    patch = (n >= 3) ? p[3] + 0 : 0
+    if (major < 12) exit 0
+    if (major == 12 && minor == 0 && patch == 0) exit 0
+    exit 1
+  }'
+}
+
+pcm2text_check_minos() { # <binary> <arch>...
+  local bin="$1" arch pairs version default_version missing="" exceeded=""
+  shift
+  pairs="$(pcm2text_minos_pairs "$bin")"
+  if [ -z "$pairs" ]; then
+    printf 'vtool -show-build reported no minos\n'
+    return 1
+  fi
+  default_version="$(printf '%s\n' "$pairs" | awk '$1 == "default" { print $2; exit }')"
+  for arch in "$@"; do
+    version="$(printf '%s\n' "$pairs" | awk -v a="$arch" '$1 == a { print $2; exit }')"
+    if [ -z "$version" ]; then
+      version="$default_version"
+    fi
+    if [ -z "$version" ]; then
+      missing="$missing $arch"
+      continue
+    fi
+    if ! pcm2text_minos_le_12 "$version"; then
+      exceeded="$exceeded $arch=$version"
+    fi
+  done
+  if [ -n "$missing" ]; then
+    printf 'missing minos for slice(s):%s\n' "$missing"
+    return 1
+  fi
+  if [ -n "$exceeded" ]; then
+    printf 'minos exceeds 12.0:%s\n' "$exceeded"
+    return 1
+  fi
+  return 0
+}
+
+pcm2text_otool_deps() { # <binary>; prints one dependency path per line
+  otool -L "$1" 2>/dev/null | awk '
+    /^[[:space:]]+/ {
+      line = $0
+      sub(/^[[:space:]]+/, "", line)
+      sub(/ \(compatibility version .*$/, "", line)
+      sub(/ \(current version .*$/, "", line)
+      if (line != "") print line
+    }
+  '
+}
+
+pcm2text_check_otool() { # <binary> <main|sidecar> <self-name>
+  local bin="$1" mode="$2" self="$3" deps dep bad="" count=0 sibling sidecars
+  deps="$(pcm2text_otool_deps "$bin")"
+  if [ -z "$deps" ]; then
+    printf 'otool -L listed no dependencies\n'
+    return 1
+  fi
+  sidecars=" ${PCM2TEXT_SIDECAR_ALL[*]} "
+  while IFS= read -r dep; do
+    [ -n "$dep" ] || continue
+    count=$((count + 1))
+    case "$dep" in
+      /usr/lib/*|/System/Library/Frameworks/*|/System/Library/PrivateFrameworks/*) continue ;;
+    esac
+    if [ "$mode" = "sidecar" ]; then
+      if [ "$dep" = "@rpath/$self" ]; then
+        continue
+      fi
+      case "$dep" in
+        @loader_path/*)
+          sibling="${dep#@loader_path/}"
+          case "$sidecars" in
+            *" $sibling "*) continue ;;
+          esac
+          ;;
+      esac
+    fi
+    bad="$bad $dep"
+  done <<< "$deps"
+  if [ "$count" -eq 0 ]; then
+    printf 'otool -L listed no dependencies\n'
+    return 1
+  fi
+  if [ -n "$bad" ]; then
+    printf 'non-system dependencies:%s\n' "$bad"
+    return 1
+  fi
+  return 0
+}
+
+pcm2text_check_strings() { # <binary>
+  local bin="$1" all marker
+  all="$(strings -a "$bin" 2>/dev/null || true)"
+  for marker in "${PCM2TEXT_MARKERS[@]}"; do
+    if ! printf '%s' "$all" | grep -F -- "$marker" >/dev/null; then
+      printf "missing marker '%s'\n" "$marker"
+      return 1
+    fi
+  done
+  for marker in "${PCM2TEXT_FORBIDDEN_MARKERS[@]}"; do
+    if printf '%s' "$all" | grep -F -- "$marker" >/dev/null; then
+      printf "contains forbidden test-stub marker '%s'\n" "$marker"
+      return 1
+    fi
+  done
+  return 0
+}
+
+pcm2text_report_failure() { # <label> <severity> <message> <hint>
+  local label="$1" severity="$2" msg="$3" hint="$4"
+  if [ "$severity" = "payload" ]; then
+    gate 2 "$label $msg" "$hint"
+  else
+    bad "$label $msg" "$hint"
+  fi
+}
+
+check_pcm2text_binary() { # <path> <label> [dist|payload]
+  local bin="$1" label="$2" severity="${3:-dist}" hint archs out problem
+  if [ "$severity" = "payload" ]; then
+    hint="rebuild with ./packaging/build-installer.sh --build-app"
+  else
+    hint="run ./packaging/build-engine.sh"
+  fi
+  if [ ! -f "$bin" ]; then
+    pcm2text_report_failure "$label" "$severity" "is missing" "$hint"
+    return 0
+  fi
+  if [ -x "$bin" ]; then
+    ok "$label is executable"
+  else
+    pcm2text_report_failure "$label" "$severity" "is not executable" "$hint"
+  fi
+  archs="$(lipo -archs "$bin" 2>/dev/null || true)"
+  case " $(printf '%s' "$archs" | tr -s '[:space:]' ' ') " in
+    *" arm64 "*) ok "$label has an arm64 slice" ;;
+    *) pcm2text_report_failure "$label" "$severity" "has no arm64 slice (lipo -archs: ${archs:-<empty>})" "$hint" ;;
+  esac
+  case " $(printf '%s' "$archs" | tr -s '[:space:]' ' ') " in
+    *" x86_64 "*) ok "$label has an x86_64 slice" ;;
+    *) pcm2text_report_failure "$label" "$severity" "has no x86_64 slice (lipo -archs: ${archs:-<empty>})" "$hint" ;;
+  esac
+  if out="$(codesign --verify --strict "$bin" 2>&1)"; then
+    ok "$label codesign --verify --strict"
+  else
+    pcm2text_report_failure "$label" "$severity" "fails codesign --verify --strict" "$out"
+  fi
+  out="$(codesign -dv --verbose=2 "$bin" 2>&1 || true)"
+  if printf '%s' "$out" | grep -qF 'Signature=adhoc'; then
+    ok "$label is ad-hoc signed"
+  else
+    pcm2text_report_failure "$label" "$severity" "is not ad-hoc signed" "$hint"
+  fi
+  if problem="$(pcm2text_check_minos "$bin" arm64 x86_64)"; then
+    ok "$label minos <= 12.0 (arm64, x86_64)"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the minos <= 12.0 check ($problem)" "$hint"
+  fi
+  if problem="$(pcm2text_check_otool "$bin" main "$(basename "$bin")")"; then
+    ok "$label links only system libraries (otool -L)"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the otool -L check ($problem)" "$hint"
+  fi
+  if problem="$(pcm2text_check_strings "$bin")"; then
+    ok "$label carries the required pcm2text markers (no stub markers)"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the marker check ($problem)" "$hint"
+  fi
+  return 0
+}
+
+check_pcm2text_sidecars() { # <directory> <label> [dist|payload]
+  local dir="$1" label="$2" severity="${3:-dist}" hint lib archs norm problems="" entry base
+  if [ "$severity" = "payload" ]; then
+    hint="rebuild with ./packaging/build-installer.sh --build-app"
+  else
+    hint="run ./packaging/build-engine.sh"
+  fi
+  if [ ! -d "$dir" ]; then
+    pcm2text_report_failure "$label" "$severity" "sidecar directory is missing" "$hint"
+    return 0
+  fi
+  while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    base="$(basename "$entry")"
+    case " ${PCM2TEXT_SIDECAR_ALL[*]} " in
+      *" $base "*) ;;
+      *) problems="$problems unexpected-entry:$base" ;;
+    esac
+  done < <(find "$dir" -mindepth 1 -maxdepth 1 -print 2>/dev/null)
+  for lib in "${PCM2TEXT_SIDECAR_ALL[@]}"; do
+    if [ ! -f "$dir/$lib" ] || [ -L "$dir/$lib" ]; then
+      problems="$problems missing:$lib"
+      continue
+    fi
+    if ! codesign --verify --strict "$dir/$lib" >/dev/null 2>&1; then
+      problems="$problems unsigned:$lib"
+    fi
+    archs="$(lipo -archs "$dir/$lib" 2>/dev/null || true)"
+    norm="$(printf '%s' "$archs" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
+    if [ "$lib" = "$PCM2TEXT_SIDECAR_METAL" ]; then
+      if [ "$norm" != "arm64" ]; then
+        problems="$problems arch:$lib=${norm:-empty}"
+      fi
+      if ! pcm2text_check_minos "$dir/$lib" arm64 >/dev/null 2>&1; then
+        problems="$problems minos:$lib"
+      fi
+    else
+      case " ${PCM2TEXT_SIDECAR_DUALS[*]} " in
+        *" $lib "*) ;;
+        *) problems="$problems unexpected-dual:$lib" ;;
+      esac
+      case " $norm " in
+        *" arm64 "*) ;;
+        *) problems="$problems arch:$lib=${norm:-empty}" ;;
+      esac
+      case " $norm " in
+        *" x86_64 "*) ;;
+        *) problems="$problems arch:$lib=${norm:-empty}" ;;
+      esac
+      if ! pcm2text_check_minos "$dir/$lib" arm64 x86_64 >/dev/null 2>&1; then
+        problems="$problems minos:$lib"
+      fi
+    fi
+    if ! pcm2text_check_otool "$dir/$lib" sidecar "$lib" >/dev/null 2>&1; then
+      problems="$problems otool:$lib"
+    fi
+  done
+  if [ -n "$problems" ]; then
+    pcm2text_report_failure "$label" "$severity" "failed sidecar checks:$problems" "$hint"
+  else
+    ok "$label has five signed universal sidecars (minos <= 12.0, system-only otool -L)"
+  fi
+  return 0
+}
+
+check_pcm2text_in_app() { # <app> <label> [dist|payload]
+  local app="$1" label="$2" severity="${3:-payload}" helper libs
+  helper="$app/Contents/Resources/pcm2text"
+  check_pcm2text_binary "$helper" "$label transcription helper" "$severity"
+  libs="$app/Contents/Resources/pcm2text-libs"
+  if [ -d "$OUT/pcm2text-libs" ]; then
+    check_pcm2text_sidecars "$libs" "$label transcription sidecars" "$severity"
+  elif [ -d "$libs" ]; then
+    pcm2text_report_failure "$label" "$severity" "carries unexpected transcription sidecars for a static helper" "rebuild with ./packaging/build-installer.sh --build-app"
+  else
+    ok "$label needs no transcription sidecars (static pcm2text helper)"
+  fi
+  return 0
+}
+
+# --------------------------------------------------- 12b. pcm2text artifact
+section "12b" "dist/r4/pcm2text"
+PCM2TEXT_BIN="$OUT/pcm2text"
+if [ ! -f "$PCM2TEXT_BIN" ]; then
+  artifact_missing "$PCM2TEXT_BIN" "run ./packaging/build-engine.sh"
+else
+  check_pcm2text_binary "$PCM2TEXT_BIN" "pcm2text" dist
+fi
+if [ -d "$OUT/pcm2text-libs" ]; then
+  check_pcm2text_sidecars "$OUT/pcm2text-libs" "dist/r4/pcm2text-libs" dist
+elif [ -f "$PCM2TEXT_BIN" ]; then
+  ok "dist/r4/pcm2text-libs absent (statically linked helper; no dlopen sidecars)"
+fi
 
 # ----------------------------------------------------------- 13. driver pkg
 section 13 "dist/r4/$DRIVER_PKG_NAME"
@@ -1144,6 +1464,7 @@ if [ ! -d "$DIST_APP" ]; then
   optional_artifact "$DIST_APP" "build it with ./packaging/build-installer.sh --build-app"
 else
   check_release_app "$DIST_APP" "dist/$APP_NAME"
+  check_pcm2text_in_app "$DIST_APP" "dist/$APP_NAME" payload
 fi
 
 # ------------------------------------------------------- 15. uninstaller (H.4)
@@ -1274,6 +1595,7 @@ fi
 
 # (c) manifest-authoritative consistency (spec H.6 + R6 M2/M3).
 MANIFEST_SHA="$(manifest_field driver_sha256)"
+PCM2TEXT_MANIFEST_SHA="$(manifest_field pcm2text_sha256)"
 if [ ! -f "$MANIFEST" ]; then
   if [ "$DEPLOYABLE" -eq 1 ]; then
     bad "dist/build-manifest.txt is missing; this dist is not a verified deployable set" "run ./packaging/build-installer.sh --build-app"
@@ -1318,6 +1640,15 @@ else
       fi
     fi
   fi
+  if [ -z "$PCM2TEXT_MANIFEST_SHA" ]; then
+    gate 1 "dist/build-manifest.txt has no pcm2text_sha256" "delete it and rebuild with ./packaging/build-installer.sh --build-app"
+  elif [ -f "$DIST_APP/Contents/Resources/pcm2text" ]; then
+    if [ "$(file_sha256 "$DIST_APP/Contents/Resources/pcm2text")" = "$PCM2TEXT_MANIFEST_SHA" ]; then
+      ok "dist/$APP_NAME transcription helper matches build-manifest pcm2text_sha256"
+    else
+      gate 1 "dist/$APP_NAME transcription helper does not match build-manifest pcm2text_sha256" "the dist mixes builds; rebuild everything"
+    fi
+  fi
 fi
 
 # (d) manifests must declare the source they were built from.
@@ -1339,6 +1670,15 @@ else
     gate 2 "one-click app payload is missing $APP_NAME" "rebuild with ./packaging/build-installer.sh --build-app"
   else
     check_release_app "$PAYLOAD_APP" "installer app payload"
+    check_pcm2text_in_app "$PAYLOAD_APP" "installer app payload" payload
+    PAYLOAD_PCM2TEXT="$PAYLOAD_APP/Contents/Resources/pcm2text"
+    if [ -n "$PCM2TEXT_MANIFEST_SHA" ] && [ -f "$PAYLOAD_PCM2TEXT" ]; then
+      if [ "$(file_sha256 "$PAYLOAD_PCM2TEXT")" = "$PCM2TEXT_MANIFEST_SHA" ]; then
+        ok "installer transcription helper matches build-manifest pcm2text_sha256"
+      else
+        gate 1 "installer transcription helper does not match build-manifest pcm2text_sha256" "the dist mixes builds; rebuild everything"
+      fi
+    fi
     if [ -d "$DIST_APP" ]; then
       DIST_AOT="$(app_aot_image "$DIST_APP")"
       PKG_AOT="$(app_aot_image "$PAYLOAD_APP")"
@@ -1353,6 +1693,24 @@ else
         ok "installer embedded helper matches dist/$APP_NAME"
       else
         gate 2 "installer embedded helper differs from dist/$APP_NAME" "rebuild with ./packaging/build-installer.sh --build-app"
+      fi
+      DIST_PCM2TEXT="$DIST_APP/Contents/Resources/pcm2text"
+      if [ -f "$DIST_PCM2TEXT" ] && [ -f "$PAYLOAD_PCM2TEXT" ] && cmp -s "$DIST_PCM2TEXT" "$PAYLOAD_PCM2TEXT"; then
+        ok "installer transcription helper matches dist/$APP_NAME"
+      else
+        gate 2 "installer transcription helper differs from dist/$APP_NAME" "rebuild with ./packaging/build-installer.sh --build-app"
+      fi
+      DIST_PCM_LIBS="$DIST_APP/Contents/Resources/pcm2text-libs"
+      PKG_PCM_LIBS="$PAYLOAD_APP/Contents/Resources/pcm2text-libs"
+      if [ -d "$DIST_PCM_LIBS" ] || [ -d "$PKG_PCM_LIBS" ]; then
+        for lib in "${PCM2TEXT_SIDECAR_ALL[@]}"; do
+          if [ -f "$DIST_PCM_LIBS/$lib" ] && [ -f "$PKG_PCM_LIBS/$lib" ] \
+             && cmp -s "$DIST_PCM_LIBS/$lib" "$PKG_PCM_LIBS/$lib"; then
+            ok "installer transcription sidecar $lib matches dist/$APP_NAME"
+          else
+            gate 2 "installer transcription sidecar $lib differs from dist/$APP_NAME" "rebuild with ./packaging/build-installer.sh --build-app"
+          fi
+        done
       fi
     fi
   fi

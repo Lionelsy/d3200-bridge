@@ -176,10 +176,13 @@ const _TransportNote _batchTransportNote = (
 /// A pure client for a user-configured ASR service (OpenAI-compatible or
 /// native `/inference`).
 ///
-/// The App no longer spawns a child process or looks for a local runtime
-/// tree: it connects to the service over HTTP/WebSocket, forwards the decoded
-/// 48 kHz PCM16 mono stream that [PcmTap] already broadcasts on
-/// 127.0.0.1:17890, and maps server messages back onto [AsrEvent].
+/// This service never spawns a child process or looks for a local runtime
+/// tree: it connects to the configured endpoint over HTTP/WebSocket, forwards
+/// the decoded 48 kHz PCM16 mono stream that [PcmTap] already broadcasts on
+/// 127.0.0.1:17890, and maps server messages back onto [AsrEvent]. When the
+/// optional built-in local engine profile is active, its loopback endpoint and
+/// per-spawn token are resolved through injected engine supervisor and model
+/// store dependencies; spawning happens only inside that supervisor.
 ///
 /// A second, explicitly user-triggered path uploads already-saved local files
 /// through [openLocalTranscription] / [AsrLocalClient.upload]. That path is a
@@ -1333,7 +1336,7 @@ class AsrService {
   }
 
   /// Probes the service (HTTP `/health`, falling back to `/v1/models`) and
-  /// updates health. Never spawns anything and never blocks recording.
+  /// updates health. Never spawns a process itself and never blocks recording.
   ///
   /// Any unexpected failure (TLS handshake, secret-store I/O, malformed
   /// response) is contained here: health lands on [AsrServiceHealth.failed]

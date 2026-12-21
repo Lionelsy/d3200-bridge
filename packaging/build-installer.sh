@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds everything a fresh Mac needs, with no developer tools on the target:
 #
-#   dist/D3200 Bridge.app                   release app (bridge embedded)
+#   dist/D3200 Bridge.app                   release app (bridge and pcm2text embedded)
 #   dist/D3200Bridge-Installer.pkg          one-click installer (driver + app)
 #   dist/D3200Mic-Driver.pkg                virtual microphone driver only
 #   dist/uninstall.sh                       uninstaller (copy of packaging/uninstall.sh)
@@ -20,6 +20,9 @@
 # Reusing an existing app is only safe when its App.framework carries the
 # helper parent-pid binding; stale apps are refused before anything is packed.
 # The driver bundle comes from dist/r4/D3200Mic.driver (build-driver.sh).
+# The local transcription helper comes from dist/r4/pcm2text
+# (packaging/build-engine.sh); when it is absent this script runs
+# build-engine.sh before touching previous deployment state.
 set -euo pipefail
 # Every file this script creates must stay world-readable: the HAL driver is
 # loaded by coreaudiod, which does not run as the building user. A restrictive
@@ -291,6 +294,196 @@ preflight_driver_identity() {
   fi
 }
 
+# Local transcription helper: dist/r4/pcm2text (built by packaging/build-engine.sh;
+# universal arm64 + x86_64, ad-hoc signed). When the precompiled dlopen engine
+# was used, dist/r4/pcm2text-libs/ carries the five sidecar dylibs and they are
+# embedded next to the helper as Contents/Resources/pcm2text-libs.
+PCM2TEXT="$ROOT/dist/r4/pcm2text"
+PCM2TEXT_SOURCE="dist/r4/pcm2text"
+PCM2TEXT_SIDECARS=(
+  libtranscribe.dylib
+  libggml.dylib
+  libggml-base.dylib
+  libggml-cpu.dylib
+  libggml-metal.dylib
+)
+
+preflight_pcm2text_helper() {
+  if [ ! -f "$PCM2TEXT" ]; then
+    echo "transcription helper not found: $PCM2TEXT" >&2
+    echo "build it first with: ./packaging/build-engine.sh" >&2
+    exit 1
+  fi
+  if [ ! -x "$PCM2TEXT" ]; then
+    echo "transcription helper is not executable: $PCM2TEXT" >&2
+    echo "rebuild it with: ./packaging/build-engine.sh" >&2
+    exit 1
+  fi
+}
+
+# Ensure a helper file is ad-hoc signed. A binary that already verifies with
+# an ad-hoc signature (build-engine.sh signs its outputs) is left byte-identical
+# so the embedded copy stays comparable with dist/r4; anything unsigned or
+# signed differently is re-signed ad hoc.
+ensure_adhoc_signed() { # <path>
+  local path="$1" sig
+  if codesign --verify --strict "$path" >/dev/null 2>&1; then
+    sig="$(codesign -dv --verbose=2 "$path" 2>&1 || true)"
+    if printf '%s' "$sig" | grep -qF 'Signature=adhoc'; then
+      return 0
+    fi
+  fi
+  if ! codesign --force -s - "$path"; then
+    echo "ad-hoc signing failed: $path" >&2
+    return 1
+  fi
+  if ! codesign --verify --strict "$path" >/dev/null 2>&1; then
+    echo "ad-hoc signature does not verify: $path" >&2
+    return 1
+  fi
+  return 0
+}
+
+# Copy the local transcription helper (and, for the precompiled dlopen engine,
+# its five sidecar dylibs) into the staged app. Every copied file is compared
+# byte-for-byte with its source before signing; stale sidecars from an earlier
+# build are removed. Fail closed: an app must never ship without the helper.
+embed_pcm2text_helper() { # <app>
+  local app="$1" helper libs_src libs_dst lib extra base
+  helper="$app/Contents/Resources/pcm2text"
+  if [ ! -f "$PCM2TEXT" ]; then
+    echo "transcription helper not found: $PCM2TEXT" >&2
+    return 1
+  fi
+  if ! cp "$PCM2TEXT" "$helper"; then
+    echo "cannot copy the transcription helper into $helper" >&2
+    return 1
+  fi
+  chmod 0755 "$helper" || return 1
+  if ! cmp -s "$PCM2TEXT" "$helper"; then
+    echo "embedded transcription helper copy differs from $PCM2TEXT" >&2
+    return 1
+  fi
+  ensure_adhoc_signed "$helper" || return 1
+  libs_src="$(dirname "$PCM2TEXT")/pcm2text-libs"
+  libs_dst="$app/Contents/Resources/pcm2text-libs"
+  rm -rf "$libs_dst"
+  if [ -d "$libs_src" ]; then
+    mkdir -p "$libs_dst" || return 1
+    while IFS= read -r extra; do
+      [ -n "$extra" ] || continue
+      base="$(basename "$extra")"
+      case " ${PCM2TEXT_SIDECARS[*]} " in
+        *" $base "*) ;;
+        *)
+          echo "unexpected entry in $libs_src: $base" >&2
+          return 1
+          ;;
+      esac
+    done < <(find "$libs_src" -mindepth 1 -maxdepth 1 -print)
+    for lib in "${PCM2TEXT_SIDECARS[@]}"; do
+      if [ ! -f "$libs_src/$lib" ] || [ -L "$libs_src/$lib" ]; then
+        echo "missing transcription helper sidecar: $libs_src/$lib" >&2
+        return 1
+      fi
+      if ! cp "$libs_src/$lib" "$libs_dst/$lib"; then
+        echo "cannot copy transcription helper sidecar $lib" >&2
+        return 1
+      fi
+      chmod 0755 "$libs_dst/$lib" || return 1
+      if ! cmp -s "$libs_src/$lib" "$libs_dst/$lib"; then
+        echo "embedded transcription helper sidecar differs: $lib" >&2
+        return 1
+      fi
+      ensure_adhoc_signed "$libs_dst/$lib" || return 1
+    done
+  fi
+  return 0
+}
+
+require_pcm2text_helper() { # <app> [label]
+  local app="$1" where="${2:-$1}" helper marker
+  helper="$app/Contents/Resources/pcm2text"
+  if [ ! -f "$helper" ]; then
+    echo "$where: embedded transcription helper not found: $helper" >&2
+    return 1
+  fi
+  if [ ! -x "$helper" ]; then
+    echo "$where: embedded transcription helper is not executable: $helper" >&2
+    return 1
+  fi
+  if ! codesign --verify --strict "$helper" >/dev/null 2>&1; then
+    echo "$where: embedded transcription helper signature does not verify" >&2
+    return 1
+  fi
+  load_strings_once "$helper" || true
+  for marker in \
+    'X-D3200-Token' \
+    'pcm2text starting' \
+    'pcm2text listening {"port":' \
+    'pcm2text model-loading' \
+    'pcm2text ready {"port":' \
+    'pcm2text inference {"ms":' \
+    'pcm2text idle-exit' \
+    'pcm2text failed {"reason":' \
+    '/health' \
+    '/inference' \
+    '127.0.0.1' \
+    'loading model'; do
+    if ! printf '%s' "$LOADED_STRINGS" | grep -F -- "$marker" >/dev/null; then
+      echo "$where: embedded transcription helper is missing '$marker' (rebuild it with packaging/build-engine.sh)" >&2
+      return 1
+    fi
+  done
+  if printf '%s' "$LOADED_STRINGS" | grep -F -- 'PCM2TEXT_STUB_' >/dev/null \
+     || printf '%s' "$LOADED_STRINGS" | grep -F -- 'stub[' >/dev/null; then
+    echo "$where: embedded transcription helper contains test-stub markers (never ship the stub backend)" >&2
+    return 1
+  fi
+  return 0
+}
+
+require_pcm2text_sidecars() { # <app> [label]
+  local app="$1" where="${2:-$1}" libs_src libs_dst lib sig
+  libs_src="$(dirname "$PCM2TEXT")/pcm2text-libs"
+  libs_dst="$app/Contents/Resources/pcm2text-libs"
+  if [ ! -d "$libs_src" ]; then
+    if [ -d "$libs_dst" ]; then
+      echo "$where: embedded transcription sidecars present for a static helper: $libs_dst" >&2
+      return 1
+    fi
+    return 0
+  fi
+  if [ ! -d "$libs_dst" ]; then
+    echo "$where: embedded transcription sidecars not found: $libs_dst" >&2
+    return 1
+  fi
+  for lib in "${PCM2TEXT_SIDECARS[@]}"; do
+    if [ ! -f "$libs_dst/$lib" ]; then
+      echo "$where: embedded transcription sidecar not found: $libs_dst/$lib" >&2
+      return 1
+    fi
+    if ! cmp -s "$libs_src/$lib" "$libs_dst/$lib"; then
+      # embed_pcm2text_helper ad-hoc signs an unsigned (or non-ad-hoc) source
+      # copy, so only a source that already verifies as ad-hoc must stay
+      # byte-identical.
+      sig=""
+      if codesign --verify --strict "$libs_src/$lib" >/dev/null 2>&1; then
+        sig="$(codesign -dv --verbose=2 "$libs_src/$lib" 2>&1 || true)"
+      fi
+      if printf '%s' "$sig" | grep -qF 'Signature=adhoc'; then
+        echo "$where: embedded transcription sidecar differs from $libs_src/$lib" >&2
+        return 1
+      fi
+    fi
+    if ! codesign --verify --strict "$libs_dst/$lib" >/dev/null 2>&1; then
+      echo "$where: embedded transcription sidecar signature does not verify: $libs_dst/$lib" >&2
+      return 1
+    fi
+  done
+  return 0
+}
+
 usage() {
   cat <<'USAGE'
 Usage: ./packaging/build-installer.sh [--build-app]
@@ -306,6 +499,8 @@ Usage: ./packaging/build-installer.sh [--build-app]
 
 驱动来自 dist/r4/D3200Mic.driver，先运行 ./packaging/build-driver.sh；
 可用 DRIVER_SRC=/path/to/D3200Mic.driver 覆盖。
+本地转写 helper 来自 dist/r4/pcm2text：缺失时本脚本先运行
+./packaging/build-engine.sh 构建；仍缺失则拒绝打包。
 App 会用 soundcore-manager/macos/Runner/Release.entitlements 重签，
 并断言安装包里没有 get-task-allow。
 本脚本只构建，不安装、不需要 sudo。
@@ -337,6 +532,20 @@ fi
 # manifest is deleted and before the Release app is required or built, so a
 # wrong DRIVER_SRC can never look like a missing-app problem.
 preflight_driver_identity
+
+# The local transcription helper is mandatory: embed a fresh build-engine
+# output, or reuse dist/r4/pcm2text. Build it before any state change so a
+# failed engine build leaves the previous manifest/checksums untouched; if it
+# is still missing after build-engine.sh, refuse to package.
+if [ ! -f "$PCM2TEXT" ]; then
+  echo "==> pcm2text helper not found at $PCM2TEXT_SOURCE; running packaging/build-engine.sh"
+  if ! bash "$ROOT/packaging/build-engine.sh"; then
+    echo "failed to build the local transcription helper with packaging/build-engine.sh" >&2
+    echo "run ./packaging/build-engine.sh and rerun ./packaging/build-installer.sh" >&2
+    exit 1
+  fi
+fi
+preflight_pcm2text_helper
 
 # Any rebuild invalidates the previous deployment fingerprint and checksum
 # list. If this run does not reach (and pass) the deployable self-check, neither
@@ -606,6 +815,14 @@ if ! cmp -s "$WORK/pcm2blackhole" "$HELPER"; then
   exit 1
 fi
 codesign --force -s - "$HELPER"
+# The local transcription helper (and its dlopen sidecars when present) must be
+# inside the bundle before the app is signed so the seal covers it.
+echo "    embedding the local transcription helper"
+if ! embed_pcm2text_helper "$APP"; then
+  echo "refusing to sign an app without a valid pcm2text transcription helper: $APP" >&2
+  exit 1
+fi
+PCM2TEXT_HELPER="$APP/Contents/Resources/pcm2text"
 # License/notice files must be inside the bundle before the app is signed,
 # otherwise the seal would not cover them and codesign --verify would fail.
 echo "    staging LICENSE/NOTICE/THIRD-PARTY.md/LICENSES into Contents/Resources"
@@ -634,6 +851,19 @@ fi
 helper_archs=$(lipo -archs "$HELPER" 2>/dev/null || true)
 case "$helper_archs" in *arm64*) ;; *) echo "embedded bridge has no arm64 slice ($helper_archs)" >&2; exit 1 ;; esac
 case "$helper_archs" in *x86_64*) ;; *) echo "embedded bridge has no x86_64 slice ($helper_archs)" >&2; exit 1 ;; esac
+if [ ! -x "$PCM2TEXT_HELPER" ]; then
+  echo "embedded transcription helper is missing or not executable: $PCM2TEXT_HELPER" >&2
+  exit 1
+fi
+if ! require_pcm2text_helper "$APP" "staged app"; then
+  exit 1
+fi
+if ! require_pcm2text_sidecars "$APP" "staged app"; then
+  exit 1
+fi
+pcm_helper_archs=$(lipo -archs "$PCM2TEXT_HELPER" 2>/dev/null || true)
+case "$pcm_helper_archs" in *arm64*) ;; *) echo "embedded transcription helper has no arm64 slice ($pcm_helper_archs)" >&2; exit 1 ;; esac
+case "$pcm_helper_archs" in *x86_64*) ;; *) echo "embedded transcription helper has no x86_64 slice ($pcm_helper_archs)" >&2; exit 1 ;; esac
 
 echo "==> 4/5 Building driver pkg"
 # Existence and identity were already enforced by preflight_driver_identity();
@@ -693,8 +923,11 @@ if printf '%s' "$d_strings" | grep -F 'Anker Mic' >/dev/null; then
 fi
 codesign --verify --deep --strict "$DRIVER"
 DRIVER_SHA256="$(shasum -a 256 "$DRIVER_BIN" | awk '{print $1}')"
+PCM2TEXT_SHA256="$(shasum -a 256 "$PCM2TEXT_HELPER" | awk '{print $1}')"
 echo "    driver_source: $DRIVER_SOURCE"
 echo "    driver_sha256: $DRIVER_SHA256"
+echo "    pcm2text_source: $PCM2TEXT_SOURCE"
+echo "    pcm2text_sha256: $PCM2TEXT_SHA256"
 rm -rf "$WORK/driver-root"
 mkdir -p "$WORK/driver-root/Library/Audio/Plug-Ins/HAL"
 ditto "$DRIVER" "$WORK/driver-root/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME"
@@ -744,6 +977,15 @@ if ! pkgutil --payload-files "$WORK/app.pkg" > "$WORK/payload-app.txt"; then
 fi
 if ! grep -qF "$APP_NAME/Contents/Resources/pcm2blackhole" "$WORK/payload-app.txt"; then
   echo "app.pkg payload is missing $APP_NAME/Contents/Resources/pcm2blackhole" >&2
+  exit 1
+fi
+if ! grep -qF "$APP_NAME/Contents/Resources/pcm2text" "$WORK/payload-app.txt"; then
+  echo "app.pkg payload is missing $APP_NAME/Contents/Resources/pcm2text" >&2
+  exit 1
+fi
+if [ -d "$(dirname "$PCM2TEXT")/pcm2text-libs" ] \
+   && ! grep -qF "$APP_NAME/Contents/Resources/pcm2text-libs/libtranscribe.dylib" "$WORK/payload-app.txt"; then
+  echo "app.pkg payload is missing $APP_NAME/Contents/Resources/pcm2text-libs" >&2
   exit 1
 fi
 if ! grep -qF "$APP_NAME/Contents/MacOS/" "$WORK/payload-app.txt"; then
@@ -852,6 +1094,12 @@ if printf '%s\n' "$DRIVER_FILES" | grep -F 'BlackHole2ch' >/dev/null; then
 fi
 printf '%s\n' "$APP_FILES" | grep -F "$APP_NAME/Contents/Resources/pcm2blackhole" >/dev/null \
   || note_fail "app component does not install the embedded bridge"
+printf '%s\n' "$APP_FILES" | grep -F "$APP_NAME/Contents/Resources/pcm2text" >/dev/null \
+  || note_fail "app component does not install the embedded transcription helper"
+if [ -d "$(dirname "$PCM2TEXT")/pcm2text-libs" ]; then
+  printf '%s\n' "$APP_FILES" | grep -F "$APP_NAME/Contents/Resources/pcm2text-libs/libtranscribe.dylib" >/dev/null \
+    || note_fail "app component does not install the transcription helper sidecars"
+fi
 printf '%s\n' "$APP_FILES" | grep -F "$APP_NAME/Contents/MacOS/" >/dev/null \
   || note_fail "app component does not install the app executable"
 for legacy in $LEGACY_DRIVER_IDS; do
@@ -877,6 +1125,26 @@ check_driver_payload_binary() { # <expanded component pkg> <label>
   echo "    ok: $label driver binary matches $DRIVER_SOURCE"
 }
 check_driver_payload_binary "$WORK/product-expand/driver.pkg" "one-click installer"
+# The app component must carry the exact signed transcription helper (and
+# sidecars, when present) that this build embedded into the staged app.
+PAYLOAD_PCM2TEXT="$WORK/product-expand/app.pkg/Payload/$APP_NAME/Contents/Resources/pcm2text"
+if [ ! -f "$PAYLOAD_PCM2TEXT" ]; then
+  note_fail "one-click installer app payload has no embedded transcription helper"
+elif ! cmp -s "$PCM2TEXT_HELPER" "$PAYLOAD_PCM2TEXT"; then
+  note_fail "one-click installer transcription helper differs from the staged app helper"
+else
+  echo "    ok: one-click installer transcription helper matches the staged app helper"
+fi
+if [ -d "$APP/Contents/Resources/pcm2text-libs" ]; then
+  for lib in "${PCM2TEXT_SIDECARS[@]}"; do
+    PAYLOAD_LIB="$WORK/product-expand/app.pkg/Payload/$APP_NAME/Contents/Resources/pcm2text-libs/$lib"
+    if [ ! -f "$PAYLOAD_LIB" ]; then
+      note_fail "one-click installer app payload has no transcription sidecar: $lib"
+    elif ! cmp -s "$APP/Contents/Resources/pcm2text-libs/$lib" "$PAYLOAD_LIB"; then
+      note_fail "one-click installer transcription sidecar differs from the staged app: $lib"
+    fi
+  done
+fi
 
 rm -rf "$WORK/top-driver-expand"
 if ! pkgutil --expand-full "$DIST/$DRIVER_PKG_NAME" "$WORK/top-driver-expand"; then
@@ -896,9 +1164,11 @@ fi
 # Re-check the shipped app copies, not only the staging directory.
 if require_parent_pid_binding "$DIST/$APP_NAME" "dist/$APP_NAME" \
   && require_helper_parent_pid "$DIST/$APP_NAME" "dist/$APP_NAME" \
+  && require_pcm2text_helper "$DIST/$APP_NAME" "dist/$APP_NAME" \
+  && require_pcm2text_sidecars "$DIST/$APP_NAME" "dist/$APP_NAME" \
   && require_app_entitlements "$DIST/$APP_NAME" "dist/$APP_NAME" \
   && codesign --verify --deep --strict "$DIST/$APP_NAME"; then
-  echo "    ok: dist/$APP_NAME keeps the parent-pid binding, helper marker and release entitlements"
+  echo "    ok: dist/$APP_NAME keeps the parent-pid binding, helper markers, transcription helper and release entitlements"
 else
   note_fail "dist/$APP_NAME failed the release-app checks"
 fi
@@ -914,6 +1184,8 @@ cat > "$MANIFEST" <<EOF
 built_at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 driver_sha256=$DRIVER_SHA256
 driver_source=$DRIVER_SOURCE
+pcm2text_sha256=$PCM2TEXT_SHA256
+pcm2text_source=$PCM2TEXT_SOURCE
 app_aot_marker=helper args parent-pid
 app_name=$APP_NAME
 EOF

@@ -1372,7 +1372,7 @@
   "settingsAsrLocalErrorChecksum": "File checksum mismatch. Download again.",
   "settingsAsrLocalErrorInvalidFile": "The downloaded file format is not valid.",
   "settingsAsrLocalErrorManifest": "Could not write the model manifest.",
-  "settingsAsrLocalErrorProxy": "The system proxy uses a PAC script, so automatic retry is unavailable. Use a custom mirror instead.",
+  "settingsAsrLocalErrorProxy": "The system proxy configuration is not supported (for example a PAC script or SOCKS), so automatic retry is unavailable. Use a custom mirror instead.",
   "settingsAsrLocalErrorDelete": "Could not delete the model. Retry.",
   "settingsAsrLocalErrorGeneric": "Download failed. Retry.",
   "settingsAsrLocalMirrorLabel": "Mirror URL",

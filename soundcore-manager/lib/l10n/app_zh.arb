@@ -3718,7 +3718,7 @@
   "settingsAsrLocalErrorChecksum": "文件校验和不匹配，请重新下载",
   "settingsAsrLocalErrorInvalidFile": "下载的文件格式无效",
   "settingsAsrLocalErrorManifest": "写入模型清单失败",
-  "settingsAsrLocalErrorProxy": "系统代理使用 PAC 脚本，无法自动重试；请改用自定义镜像",
+  "settingsAsrLocalErrorProxy": "系统代理配置不受支持（例如 PAC 脚本或 SOCKS），无法自动重试；请改用自定义镜像",
   "settingsAsrLocalErrorDelete": "删除模型失败，请重试",
   "settingsAsrLocalErrorGeneric": "下载失败，请重试",
   "settingsAsrLocalMirrorLabel": "自定义镜像 URL",

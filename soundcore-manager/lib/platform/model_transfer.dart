@@ -16,8 +16,9 @@ abstract class ModelTransferPlatform {
   Future<int> availableDiskBytes(String path);
 
   /// System proxy settings with the optional keys `httpProxy`, `httpPort`,
-  /// `httpsProxy`, `httpsPort`, `socksProxy`, `socksPort`; empty when no
-  /// explicit proxy is configured.
+  /// `httpsProxy`, `httpsPort`, `socksProxy`, `socksPort`, plus
+  /// `proxyAutoConfig: true` when only a PAC script is enabled; empty when no
+  /// explicit proxy or PAC is configured.
   Future<Map<String, Object?>> systemProxySettings();
 
   /// Starts an anti-sleep activity and returns its token id.
@@ -42,7 +43,9 @@ abstract class ModelTransferPlatform {
 ///
 /// Wire contract (implemented by the macOS Runner):
 /// - `availableDiskBytes` `{path: String}` -> `int`;
-/// - `systemProxySettings` -> `Map` (empty when no proxy);
+/// - `systemProxySettings` -> `Map` (empty when no proxy; `proxyAutoConfig:
+///   true` for a PAC-only configuration, which the downloader surfaces as an
+///   unsupported-proxy hint);
 /// - `beginActivity` `{reason: String}` -> `int`;
 /// - `endActivity` `{id: int}` -> `null`.
 class MethodChannelModelTransferPlatform implements ModelTransferPlatform {
@@ -55,6 +58,7 @@ class MethodChannelModelTransferPlatform implements ModelTransferPlatform {
   static const String beginActivityMethod = 'beginActivity';
   static const String endActivityMethod = 'endActivity';
 
+  static const String proxyAutoConfigKey = 'proxyAutoConfig';
   static const List<String> proxyHostKeys = <String>[
     'httpProxy',
     'httpsProxy',
@@ -106,6 +110,9 @@ class MethodChannelModelTransferPlatform implements ModelTransferPlatform {
       if (value is int && value > 0 && value <= 65535) {
         settings[key] = value;
       }
+    }
+    if (reply[proxyAutoConfigKey] == true) {
+      settings[proxyAutoConfigKey] = true;
     }
     return settings;
   }

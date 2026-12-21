@@ -11,7 +11,9 @@
 #      THIRD-PARTY.md
 #   4. upstream notices — soundcore-manager (MIT) and blackhole-src
 #      (GPL-3.0-only modified build) kept intact
-#   5. LICENSES/ — vendored texts present and SHA256SUMS verifies
+#   5. LICENSES/ — vendored texts present (including the native engine
+#      components), LICENSES/native-dependencies.tsv well-formed, and
+#      SHA256SUMS verifies
 #   6. no draft / candidate / placeholder wording in license-facing docs
 #   7. packaging docs agree with packaging/product.env, and the public tree
 #      contains no preview bundle ID, private-doc reference or personal path
@@ -151,10 +153,21 @@ lacks NOTICE "禁止再许可" "NOTICE no longer prohibits sublicensing"
 # 3. THIRD-PARTY.md: inventory + all-OSI-approved dependency statement
 # ---------------------------------------------------------------------------
 group "3 THIRD-PARTY.md (third-party inventory)"
-for comp in "flutter_opus" "libopus" "pointycastle" "Material Icons"; do
+for comp in "flutter_opus" "libopus" "pointycastle" "Material Icons" \
+  "pcm2text" "transcribe.cpp" "ggml" "miniz" "silero_vad"; do
   has THIRD-PARTY.md "$comp" "THIRD-PARTY.md lists $comp"
 done
 has THIRD-PARTY.md "全部软件依赖均采用 OSI 认可的开源许可" "THIRD-PARTY.md states all software dependencies use OSI-approved licenses"
+has THIRD-PARTY.md "native-dependencies.tsv" "THIRD-PARTY.md references native-dependencies.tsv"
+has THIRD-PARTY.md "LICENSES/transcribe.cpp-0.6.0-LICENSE.txt" "THIRD-PARTY.md references the transcribe.cpp license text"
+has THIRD-PARTY.md "LICENSES/ggml-LICENSE.txt" "THIRD-PARTY.md references the ggml license text"
+has THIRD-PARTY.md "LICENSES/miniz-LICENSE.txt" "THIRD-PARTY.md references the miniz license text"
+has THIRD-PARTY.md "LICENSES/silero_vad-LICENSE.txt" "THIRD-PARTY.md references the silero_vad license text"
+has THIRD-PARTY.md "未使用任何第三方 HTTP 库" "THIRD-PARTY.md states pcm2text uses no third-party HTTP library"
+has THIRD-PARTY.md "模型权重不进入仓库，也不随仓库捆绑" "THIRD-PARTY.md states model weights are not bundled"
+has THIRD-PARTY.md "可选下载" "THIRD-PARTY.md marks model weights as optional downloads"
+has THIRD-PARTY.md "transcribe-native-0.6.0-macos-arm64-metal.tar.gz" "THIRD-PARTY.md records the pinned upstream release artifacts"
+has THIRD-PARTY.md "transcribe-native-0.6.0-macos-x86_64-cpu.tar.gz" "THIRD-PARTY.md records the pinned x86_64 upstream release artifact"
 lacks THIRD-PARTY.md "禁止二进制分发" "no false claim that binary distribution is forbidden"
 has THIRD-PARTY.md "BSD-3-Clause" "libopus/Flutter licenses inventoried"
 has THIRD-PARTY.md "CC BY 4.0" "Material Icons CC BY 4.0 stated"
@@ -297,13 +310,73 @@ for f in \
   MaterialIcons-ATTRIBUTION.txt \
   pointycastle-4.0.0-LICENSE.txt \
   pointycastle-4.0.0-LICENSE-scrypt.txt \
-  pub-dependencies.tsv; do
+  transcribe.cpp-0.6.0-LICENSE.txt \
+  ggml-LICENSE.txt \
+  miniz-LICENSE.txt \
+  silero_vad-LICENSE.txt \
+  pub-dependencies.tsv \
+  native-dependencies.tsv; do
   if [ -s "LICENSES/$f" ]; then
     pass "LICENSES/$f present"
   else
     fail "LICENSES/$f missing or empty"
   fi
 done
+# Native engine license texts: attribution lines and the MIT grant/disclaimer
+# must be intact (miniz uses the MIT-equivalent permission text without the
+# "MIT License" title, so check its copyright + grant + disclaimer instead).
+has LICENSES/transcribe.cpp-0.6.0-LICENSE.txt "MIT License" "transcribe.cpp license text is MIT"
+has LICENSES/transcribe.cpp-0.6.0-LICENSE.txt "Copyright (c) 2026 The transcribe.cpp authors" "transcribe.cpp license keeps upstream copyright"
+has LICENSES/transcribe.cpp-0.6.0-LICENSE.txt "Permission is hereby granted, free of charge" "transcribe.cpp license keeps MIT grant"
+has LICENSES/transcribe.cpp-0.6.0-LICENSE.txt "THE SOFTWARE IS PROVIDED" "transcribe.cpp license keeps MIT disclaimer"
+has LICENSES/ggml-LICENSE.txt "MIT License" "ggml license text is MIT"
+has LICENSES/ggml-LICENSE.txt "Copyright (c) 2023-2026 The ggml authors" "ggml license keeps upstream copyright"
+has LICENSES/ggml-LICENSE.txt "Permission is hereby granted, free of charge" "ggml license keeps MIT grant"
+has LICENSES/ggml-LICENSE.txt "THE SOFTWARE IS PROVIDED" "ggml license keeps MIT disclaimer"
+has LICENSES/miniz-LICENSE.txt "Copyright 2013-2014 RAD Game Tools and Valve Software" "miniz license keeps upstream copyright"
+has LICENSES/miniz-LICENSE.txt "Permission is hereby granted, free of charge" "miniz license keeps MIT grant"
+has LICENSES/miniz-LICENSE.txt "THE SOFTWARE IS PROVIDED" "miniz license keeps MIT disclaimer"
+has LICENSES/silero_vad-LICENSE.txt "MIT License" "silero_vad license text is MIT"
+has LICENSES/silero_vad-LICENSE.txt "Copyright (c) 2020-present Silero Team" "silero_vad license keeps upstream copyright"
+has LICENSES/silero_vad-LICENSE.txt "Permission is hereby granted, free of charge" "silero_vad license keeps MIT grant"
+has LICENSES/silero_vad-LICENSE.txt "THE SOFTWARE IS PROVIDED" "silero_vad license keeps MIT disclaimer"
+
+# Native dependency TSV: 7 columns in the pub-TSV shape, explicit fields and
+# the four engine components must be present.
+if [ -s LICENSES/native-dependencies.tsv ]; then
+  if awk -F'\t' '
+    $1 == "name" && $2 == "version" && $3 == "direct" && $4 == "license" && $5 == "origin" && $6 == "obligations" && $7 == "notes" { found = 1 }
+    END { exit !found }
+  ' LICENSES/native-dependencies.tsv; then
+    pass "native-dependencies.tsv has the 7-column pub-TSV header"
+  else
+    fail "native-dependencies.tsv is missing the 7-column pub-TSV header"
+  fi
+  native_tsv_errors="$(awk -F'\t' '
+    /^#/ { next }
+    $1 == "name" && $2 == "version" { next }
+    NF != 7 { printf "line %d has %d column(s), expected 7; ", NR, NF; bad = 1 }
+    $1 == "" || $2 == "" || $3 == "" || $4 == "" || $5 == "" || $6 == "" || $7 == "" {
+      printf "line %d has an empty field; ", NR; bad = 1
+    }
+    END { exit bad }
+  ' LICENSES/native-dependencies.tsv 2>/dev/null || true)"
+  if [ -z "$native_tsv_errors" ] && [ "$(awk -F'\t' '/^#/ { next } $1 == "name" && $2 == "version" { next } NF == 7 { n++ } END { print n + 0 }' LICENSES/native-dependencies.tsv)" -gt 0 ]; then
+    pass "native-dependencies.tsv rows have 7 non-empty columns"
+  else
+    fail "native-dependencies.tsv has malformed or empty rows (${native_tsv_errors:-no data rows})"
+  fi
+  for comp in transcribe.cpp ggml miniz silero_vad; do
+    lic="$(awk -F'\t' -v c="$comp" '$1 == c { print $4 }' LICENSES/native-dependencies.tsv)"
+    if [ -n "$lic" ]; then
+      pass "native-dependencies.tsv lists $comp"
+    else
+      fail "native-dependencies.tsv is missing required component $comp"
+    fi
+  done
+else
+  fail "native-dependencies.tsv missing or empty; cannot validate native inventory"
+fi
 if [ -s LICENSES/SHA256SUMS ]; then
   pass "LICENSES/SHA256SUMS present"
 else
@@ -369,6 +442,19 @@ else
   diff -u "$license_listed.sorted" "$license_actual" 2>/dev/null | sed -n '1,12p' | sed 's/^/      /' >&2 || true
 fi
 rm -f "$license_listed" "$license_listed.sorted" "$license_actual"
+for f in \
+  LICENSES/transcribe.cpp-0.6.0-LICENSE.txt \
+  LICENSES/ggml-LICENSE.txt \
+  LICENSES/miniz-LICENSE.txt \
+  LICENSES/silero_vad-LICENSE.txt \
+  LICENSES/native-dependencies.tsv; do
+  if [ -f LICENSES/SHA256SUMS ] \
+     && awk -v p="$f" 'length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && $2 == p { found = 1 } END { exit !found }' LICENSES/SHA256SUMS 2>/dev/null; then
+    pass "SHA256SUMS lists $f"
+  else
+    fail "SHA256SUMS is missing a checksum entry for $f"
+  fi
+done
 
 # ---------------------------------------------------------------------------
 # 6. no draft / candidate / placeholder wording

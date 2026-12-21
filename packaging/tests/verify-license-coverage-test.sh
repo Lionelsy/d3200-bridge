@@ -13,6 +13,11 @@
 #     lines (a path typo or a removed scan loop cannot pass vacuously);
 #   - an extra file under LICENSES/ not listed in SHA256SUMS fails;
 #   - a SHA256SUMS missing entry or a hash mismatch fails;
+#   - the native engine license texts, native-dependencies.tsv and the
+#     THIRD-PARTY.md native/optional-weight statements are really checked:
+#     missing texts/TSV, malformed or incomplete TSV rows, altered upstream
+#     attribution, removed native statements and a missing SHA256SUMS entry
+#     must all fail;
 #   - driver-scripts without the executable bit (tarball loses -x) fail,
 #     mode 0755 passes;
 #   - with .git metadata present (directory, or a regular file holding a
@@ -338,6 +343,72 @@ else
   bad "tarball without .git unexpectedly invoked git"
   sed 's/^/      /' "$GIT_STUB_LOG"
 fi
+
+# 9. native engine license texts, native-dependencies.tsv and THIRD-PARTY 6.1.
+for lic in \
+  transcribe.cpp-0.6.0-LICENSE.txt \
+  ggml-LICENSE.txt \
+  miniz-LICENSE.txt \
+  silero_vad-LICENSE.txt; do
+  make_tree "$T"
+  rm -f "$T/LICENSES/$lic"
+  expect_fail "missing LICENSES/$lic is rejected" "$T" "LICENSES/$lic missing or empty"
+done
+
+make_tree "$T"
+rm -f "$T/LICENSES/native-dependencies.tsv"
+expect_fail "missing native-dependencies.tsv is rejected" "$T" "LICENSES/native-dependencies.tsv missing or empty"
+
+make_tree "$T"
+awk -F'\t' -v OFS='\t' '$1 == "ggml" { $7 = "" } { print }' \
+  "$T/LICENSES/native-dependencies.tsv" > "$WORK/native.tmp"
+mv "$WORK/native.tmp" "$T/LICENSES/native-dependencies.tsv"
+expect_fail "native-dependencies.tsv row with an empty field is rejected" "$T" \
+  "native-dependencies.tsv has malformed or empty rows"
+
+make_tree "$T"
+awk -F'\t' -v OFS='\t' '$1 == "miniz" { NF = 6 } { print }' \
+  "$T/LICENSES/native-dependencies.tsv" > "$WORK/native.tmp"
+mv "$WORK/native.tmp" "$T/LICENSES/native-dependencies.tsv"
+expect_fail "native-dependencies.tsv row with 6 columns is rejected" "$T" \
+  "line 5 has 6 column(s), expected 7"
+
+make_tree "$T"
+grep -v '^silero_vad[[:space:]]' "$T/LICENSES/native-dependencies.tsv" > "$WORK/native.tmp"
+mv "$WORK/native.tmp" "$T/LICENSES/native-dependencies.tsv"
+expect_fail "native-dependencies.tsv missing a required component is rejected" "$T" \
+  "native-dependencies.tsv is missing required component silero_vad"
+
+make_tree "$T"
+sed 's/Copyright (c) 2023-2026 The ggml authors/Copyright (c) 9999 Somebody Else/' \
+  "$T/LICENSES/ggml-LICENSE.txt" > "$WORK/ggml.tmp"
+mv "$WORK/ggml.tmp" "$T/LICENSES/ggml-LICENSE.txt"
+expect_fail "altered ggml attribution is rejected" "$T" \
+  "ggml license keeps upstream copyright"
+
+make_tree "$T"
+sed 's/未使用任何第三方 HTTP 库/使用了第三方 HTTP 库/' "$T/THIRD-PARTY.md" > "$WORK/tp.tmp"
+mv "$WORK/tp.tmp" "$T/THIRD-PARTY.md"
+expect_fail "removed no-third-party-HTTP statement is rejected" "$T" \
+  "THIRD-PARTY.md states pcm2text uses no third-party HTTP library"
+
+make_tree "$T"
+sed 's/模型权重不进入仓库，也不随仓库捆绑/模型权重随仓库捆绑/' "$T/THIRD-PARTY.md" > "$WORK/tp.tmp"
+mv "$WORK/tp.tmp" "$T/THIRD-PARTY.md"
+expect_fail "removed no-bundled-weights statement is rejected" "$T" \
+  "THIRD-PARTY.md states model weights are not bundled"
+
+make_tree "$T"
+sed 's/silero_vad/silero_removed/g' "$T/THIRD-PARTY.md" > "$WORK/tp.tmp"
+mv "$WORK/tp.tmp" "$T/THIRD-PARTY.md"
+expect_fail "THIRD-PARTY.md missing a native component is rejected" "$T" \
+  "THIRD-PARTY.md lists silero_vad"
+
+make_tree "$T"
+grep -vF 'LICENSES/ggml-LICENSE.txt' "$T/LICENSES/SHA256SUMS" > "$WORK/sums.tmp"
+mv "$WORK/sums.tmp" "$T/LICENSES/SHA256SUMS"
+expect_fail "SHA256SUMS missing the ggml license entry is rejected" "$T" \
+  "SHA256SUMS is missing a checksum entry for LICENSES/ggml-LICENSE.txt"
 
 if [ "$FAIL" -eq 0 ]; then
   echo "VERIFY-LICENSE COVERAGE TESTS: ALL PASS ($CASES checks, temp fixture trees only)"

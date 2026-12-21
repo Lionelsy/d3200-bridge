@@ -16,22 +16,23 @@ D3200 Bridge（macOS App，Flutter）
   │ 实时 Opus 解码 → PCM 48 kHz / 16-bit / 单声道
   ▼
 127.0.0.1:17890（PcmTap 广播，仅本机回环 TCP，无鉴权）
-  ▼
-pcm2blackhole（App 内置 Swift 桥接，随 App 启动；队列闭环 / 声场 DSP / readback watchdog）
-  ▼
-soundcore Work（虚拟麦克风，D3200Mic.driver，改名的 BlackHole 0.7.1）
-  ▼
-Typeless 等输入应用
+  ├──▶ pcm2blackhole（App 内置 Swift 桥接，随 App 启动；队列闭环 / 声场 DSP / readback watchdog）
+  │      ▼
+  │    soundcore Work（虚拟麦克风，D3200Mic.driver，改名的 BlackHole 0.7.1）
+  │      ▼
+  │    Typeless 等输入应用
+  └──▶ 可选：ASR 客户端（App 内独立回环客户端）→ pcm2text（本地引擎，默认不启动）或用户配置的 ASR 服务
 ```
 
 - **D3200 Bridge（App，`soundcore-manager/`）**：Flutter macOS 应用，负责 BLE 扫描/连接/绑定、录音控制（`0x18/0x82`：`01` 开始、`02` 暂停、`00` 结束）、实时 Opus 解码与 PcmTap 广播、本地录音库、Wi-Fi 批量导出、可选 ASR 客户端、菜单栏、设置与应用内提醒；目录说明见 [soundcore-manager/README.md](../soundcore-manager/README.md)。
 - **PcmTap（`lib/audio/pcm_tap.dart`）**：只绑定 IPv4 回环 `127.0.0.1:17890`；App 启动即监听（与是否连接设备无关），只有设备处于录音状态时才广播 PCM。它是多客户端广播：内置桥接与启用的 ASR 客户端各自建立独立回环 TCP 连接读取自己的副本；连续 10 次 1 Hz 采样都高于 128 KiB 发送高水位且完全不消费的慢客户端会被断开（`SO_NWRITE` 读取失败时 fail-open）。
 - **pcm2blackhole（`bridge/`）**：App 内置在 `Contents/Resources/pcm2blackhole` 的 universal Swift helper，由 App 启动并监督（退出按退避重试）。支持 `--tcp host:port` 或 stdin 输入；输出设备只在 HAL 插件 `io.github.lionelsy.d3200mic.driver` 的设备列表内按名称查找，默认 `soundcore Work`，插件未装或无该设备时打印 `device not found` 并以 1 退出，不回退到插件外同名设备；命令行与 soak 说明见 [bridge/README.md](../bridge/README.md)。
+- **pcm2text（`engine/`，本地转写 helper，可选）**：App 内置在 `Contents/Resources/pcm2text` 的 universal C++17 helper，由 `TranscriptionEngineService` 按需启动并监督，默认不启动、不下载模型权重。它调用 transcribe.cpp v0.6.0 将 16 kHz 单声道 PCM16 WAV 转为文本，只监听回环 `127.0.0.1` 的动态端口（`--port 0`），每次启动生成随机 token，所有请求（含 `/health`）要求 `X-D3200-Token`；不发起出站网络连接；空闲 120 秒（可配置 30–1800 秒）或父进程退出时自停；接口、stderr 标记与构建方式见 [engine/README.md](../engine/README.md)。
 - **D3200Mic.driver（`blackhole-src/`）**：基于 BlackHole 0.7.1 修改并改名编译的 macOS HAL 虚拟声卡，universal，ad-hoc 签名，安装到 `/Library/Audio/Plug-Ins/HAL/`；在系统「声音 → 输入」与 Typeless 麦克风列表中显示为 `soundcore Work`。它同时包含 GPL-3.0-only 的可构建代码与构建文件（见「许可边界」）；驱动说明见 [blackhole-src/README.md](../blackhole-src/README.md)，输入/输出控制解耦见 [audio-input-independence.md](audio-input-independence.md)。
-- **可选 ASR 客户端**：App 以多服务配置中心（`asr_profiles.json`，schema 2）管理本地与云端转写服务配置；作为独立 TCP 客户端读取 PcmTap 的 48 kHz PCM 副本，经当前启用 profile 对应的 provider adapter 转发到用户配置的服务（OpenAI 兼容、原生 `/inference` 与多家云端服务商适配器）；仓库不内置生产 ASR 服务、模型或权重，可选示例见 [examples/asr-shims/README.md](../examples/asr-shims/README.md)，移除它不影响麦克风链路。
+- **可选 ASR 客户端**：App 以多服务配置中心（`asr_profiles.json`，schema 2）管理本地与云端转写服务配置；作为独立 TCP 客户端读取 PcmTap 的 48 kHz PCM 副本，经当前启用 profile 对应的 provider adapter 转发到用户配置的服务（OpenAI 兼容、原生 `/inference` 与多家云端服务商适配器），本地引擎 profile（`p_local_engine`）则在需要时由独立监督器启动 `pcm2text` 并只通过回环端点访问。除内置本地 helper `pcm2text` 外，仓库与安装包不内置云端 ASR 服务端或模型权重（`*.gguf` 不入库、不随源码归档分发），模型由用户在 App 内按需下载到沙箱容器；可选示例见 [examples/asr-shims/README.md](../examples/asr-shims/README.md)，移除转写不影响麦克风链路。
 - **不使用的方案**：绝不引入聚合设备（Aggregate Device）；把只含虚拟声卡的聚合设备设为默认输入会让环回静音。蓝牙设备与虚拟麦克风同名但不是同一个对象，排查时按上下文区分。
-- **运行与构建前提**：运行需 macOS 12 及以上、Apple Silicon 与 Intel（App、驱动、桥接均 universal），用 pkg 安装不需要开发环境但需要管理员密码；构建机需 macOS 13.5+、Xcode 15+、Flutter 3.50.0 stable（`pubspec.lock` 下界为 Dart ≥3.13 / Flutter ≥3.47，Flutter 3.47–3.49 未验证）与 CocoaPods（`flutter build macos` 会触发 `pod install`）。
-- **版本锁步**：App（AOT 中的 parent-pid 绑定）、helper（`--parent-pid`）、Release entitlements、顶层驱动包与一键包里的驱动二进制必须来自同一次构建；`packaging/build-installer.sh --build-app` 负责重编 App、编译 universal helper、嵌入并重签，末尾运行 `verify-r4.sh --require-deployable`，而单独 `flutter build` 不会重嵌 helper。打包脚本细节见 [packaging/README.md](../packaging/README.md)。
+- **运行与构建前提**：运行需 macOS 12 及以上、Apple Silicon 与 Intel（App、驱动、桥接与 `pcm2text` helper 均为 universal），用 pkg 安装不需要开发环境但需要管理员密码；构建机需 macOS 13.5+、Xcode 15+、Flutter 3.50.0 stable（`pubspec.lock` 下界为 Dart ≥3.13 / Flutter ≥3.47，Flutter 3.47–3.49 未验证）与 CocoaPods（`flutter build macos` 会触发 `pod install`）。`packaging/build-engine.sh` 构建 `pcm2text` 时需要 CMake（`--from-source`）或联网获取固定版本预编译库（`--precompiled`），两者均不下载模型权重。
+- **版本锁步**：App（AOT 中的 parent-pid 绑定）、helper（`--parent-pid`）、Release entitlements、顶层驱动包与一键包里的驱动二进制必须来自同一次构建；`packaging/build-installer.sh --build-app` 负责重编 App、编译 universal 桥接与 `pcm2text` helper、嵌入并重签，末尾运行 `verify-r4.sh --require-deployable`，而单独 `flutter build` 不会重嵌 helper（`pcm2blackhole` 与 `pcm2text` 均保留旧版）。打包脚本细节见 [packaging/README.md](../packaging/README.md)。
 
 ## 产品身份与命名
 
@@ -170,6 +171,7 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 | 设置 → 传输 →「导出时自动连接设备热点」 | `autoJoinSoftAp` | 关 | 下次开始或继续 Wi-Fi 导出时读取；仅系统支持自动加入时显示；结束后恢复原网络，失败回退手动连接 |
 | 设置 → 传输 →「自动传输」 | `autoRealtime` | 开 | 控制自动下载/补齐设备端已完成但未导出的历史录音（关闭时仍会为待删除校验拉取确切的 finalize 尾文件）；当前录音始终实时流式传输，不受此开关控制；它不是实时转写开关 |
 | 设置 → 实时转写（主配置 `asr_profiles.json`，schema 2） | `profiles` / `activeProfileId` | 无 profile / `activeProfileId=null`（关闭） | 多服务配置中心；每个 profile 含 `label`、`provider`、`baseUrl`、`model`、`language`、`mode`、`chunkSeconds`、`timeoutMs`、`options`、`secretRef`、`verifiedAt`；`baseUrl` 为空表示使用该服务商的默认端点（按已配置处理）；切换启用项写入 `activeProfileId`，实时转写已开启时会探测并重启；旧版 `asr_settings.json` 仅在 `asr_profiles.json` 不存在时只读迁移一次，不删除/改写旧文件；写入失败时当次只读展示并在下次启动重试 |
+| 设置 → 实时转写 → 本地引擎 | `asr_profiles.json` 的 `p_local_engine` profile `options`（`engine=pcm2text`、`modelId`、`idleTimeoutSeconds`、`mirrorUrl`）与容器内 `transcription-models/` 文件 | 无本地 profile / 未下载模型 | 固定 profile id `p_local_engine`，provider 为 `inference`；`idleTimeoutSeconds` 默认 120、范围 30–1800；运行时 `baseUrl` 与随机 `localEngineToken` 只存在内存副本，不写回配置、不写入日志；模型按需下载到 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/<fileName>`，下载前检查可用空间 ≥1.2×，完成时校验固定字节数、SHA-256 与 GGUF 魔数并写入 `manifest.json`；默认不下载权重、未启用不启动 `pcm2text` |
 | 旧版 `asr_settings.json`（只读兼容输入） | 旧版 `enabled` 等键 | 不写入 | 只在一次性迁移时读取；损坏或不完整的旧文件不会迁移为空配置；迁移后的 profile 通过只读 legacy 引用读取旧凭据 |
 | 设置 → 录音保留 →「用完删除设备录音」 | `autoDeleteDeviceRecordings` | 开 | 启动时从设置文件载入到内存；界面切换即时生效并取消已排队但未发送的删除；每次删除候选判定使用当前内存开关值（运行中外部修改设置文件不会被热读取，需重启 App 重新载入）；设置文件损坏/不可读/非普通文件时启动加载走 fail-closed（本项为关）；合法 JSON 中该键存在但不是 `true` 也视为关 |
 | 一次性提示标记（无独立设置项） | `autoDeleteNoticeSeen` | 关 | 只有真实 JSON `true` 才视为已读；缺省或损坏值保持提示可显示，与删除开关相反方向 fail-closed |
@@ -197,7 +199,7 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 - **WAV 清理**：历史 WAV 副本通过「清理 WAV 副本」删除；清理只把有对应 `.opus` 且首尾指纹匹配的 WAV 作为候选，缺少可靠对应副本或部分文件不会进入候选，标记与证明存于 `exports/.wav-cleanup/`，避免误删唯一录音。
 - **本地试音自检**：设置 → 诊断的「试音自检」录 3 s 测量窗，按 RMS/峰值阈值给出太轻、削波等判定，显示实测 RMS/峰值（dBFS）与参考推荐声场并可一键切换；电平取设备原始输入，不含声场处理，也不改变虚拟麦克风输出。
 - **诊断动作**：设置 → 诊断提供「导出诊断包…」（对日志尾部与路径自动脱敏）、「打开隔离目录」（`exports/.quarantine`）与「重新校验并删除设备副本」（仅对已保留或状态未知的录音，重新校验通过后才请求删除）。
-- **持久文件布局**：实时文件密钥与 take 记录位于容器 `Library/Application Support/AnkerRecorder/`（`realtime_file_keys.json`、`take_identity.json`）；`app_settings.json`、`asr_profiles.json`、只读兼容的旧版 `asr_settings.json` 与 `wifi_export_journal.json` 位于 `Documents/AnkerRecorder/`；ASR 凭据写入标记 `asr_secret_save.json` 与 Keychain 不可用时的逐 profile 凭据文件 `asr_secrets/<profileId>.json` 位于 `Library/Application Support/AnkerRecorder/`；`AnkerRecorder` 目录名为兼容保留。
+- **持久文件布局**：实时文件密钥与 take 记录位于容器 `Library/Application Support/AnkerRecorder/`（`realtime_file_keys.json`、`take_identity.json`）；`app_settings.json`、`asr_profiles.json`、只读兼容的旧版 `asr_settings.json` 与 `wifi_export_journal.json` 位于 `Documents/AnkerRecorder/`；ASR 凭据写入标记 `asr_secret_save.json`、Keychain 不可用时的逐 profile 凭据文件 `asr_secrets/<profileId>.json` 与本地模型目录 `transcription-models/<modelId>/<fileName>`（含 `.part` 与 `manifest.json`）位于 `Library/Application Support/AnkerRecorder/`；`AnkerRecorder` 目录名为兼容保留。
 
 ### Wi-Fi 导出与断点续传
 
@@ -207,17 +209,18 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 
 ### 可选实时转写
 
-- **纯客户端与出站边界**：实时转写默认关闭，未配置服务不影响麦克风链路。App 只作为客户端工作，不安装模型、不启动本地 ASR 运行时、不下载权重；仓库不内置生产 ASR 服务、模型或权重，`examples/asr-shims/` 提供不随安装包打包的可选示例（whisper.cpp server 直连说明与 mlx-whisper 的 OpenAI 兼容 shim）。没有后台轮询或自动上传：未开启实时转写且不执行测试、转写或「重新检查服务」时不会向任何 ASR 服务发出请求；只有用户主动发送测试音频、点击「重新检查服务」、对已保存录音发起转写、开启实时转写（触发一次探测）、在实时转写已开启时切换启用服务，或录音且实时转写开启时，App 才会连接配置的服务（服务从不直接连接 `17890`，实时录音由 App 另开一条 PcmTap 回环客户端读取自己的 PCM 副本）。
-- **多服务配置中心（`asr_profiles.json`，schema 2）**：文档结构为 `{schema, activeProfileId, profiles[]}`；`activeProfileId == null` 表示「关闭」，否则必须是已有 profile id。每个 profile 字段为 `id`（持久化 `p_...`）、`label`、`provider`、`baseUrl`、`model`、`language`、`mode`、`chunkSeconds`、`timeoutMs`、`options`（非敏感适配器选项）、`secretRef`、`verifiedAt`。`provider` 与 `secretRef` 的线值属于持久数据，不得改名；`baseUrl` 为空表示使用该服务商默认端点，按已配置处理。未知 `options` 键原样保留；文件损坏、schema 不受支持、行字段非法或 `secretRef` 指向其他 profile 时 fail-closed。设置页「实时转写」可添加 / 编辑 / 删除 / 选择服务或选「关闭」，也可从 17 条预设（本地与 OpenAI 兼容、原生 `/inference` 与各云端服务）一键填入后手动修改。
+- **客户端与出站边界**：实时转写默认关闭，未配置服务不影响麦克风链路。云端/外部服务仍是纯客户端：ASR 客户端本身不直接启动外部进程、不安装模型、不下载权重；可选的本地引擎由 App 的独立监督器在该 profile 被使用且模型就绪时按需启动内置 helper `pcm2text`，默认不启动、不下载权重。除内置本地 helper `pcm2text` 外，仓库与安装包不内置云端 ASR 服务端或模型权重（`*.gguf` 不入库、不随源码归档分发），`examples/asr-shims/` 提供不随安装包打包的可选示例（whisper.cpp server 直连说明与 mlx-whisper 的 OpenAI 兼容 shim）。没有后台轮询或自动上传：未开启实时转写且不执行测试、转写或「重新检查服务」时不会向任何 ASR 服务发出请求；只有用户主动发送测试音频、点击「重新检查服务」、对已保存录音发起转写、开启实时转写（触发一次探测）、在实时转写已开启时切换启用服务，或录音且实时转写开启时，App 才会连接配置的服务（服务从不直接连接 `17890`，实时录音由 App 另开一条 PcmTap 回环客户端读取自己的 PCM 副本）。使用云端服务时音频离开本机；使用本地引擎或本地服务时音频只在本机回环传输。
+- **本地引擎与模型下载**：固定 profile id `p_local_engine`，provider 为 `inference`，持久化 `options` 只含 `engine=pcm2text`、`modelId`、`idleTimeoutSeconds`（默认 120，范围 30–1800）与可选 `mirrorUrl`；运行时端点与 token 只存在内存副本。模型目录（`TranscriptionModelCatalog`）是纯数据：4 档 OSI 开源模型（Whisper base Q8_0、Qwen3-ASR-0.6B Q4_K_M（默认推荐）、Qwen3-ASR-1.7B Q4_K_M、Whisper large-v3-turbo Q5_K_M，许可 Apache-2.0 或 MIT），每条固定字节数、SHA-256、文件名与许可。用户点击下载 / 续传时才联网把文件写入容器 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/<fileName>`；下载前检查可用空间 ≥1.2×，先写 `.part`（支持续传），完成后校验固定字节数、SHA-256 与 GGUF 魔数并原子写入 `manifest.json`；自定义镜像同样按固定 SHA-256 校验；取消时保留 `.part` 供续传，失败时清理本次 `.part`。helper 只监听回环 `127.0.0.1` 的动态端口（`--port 0`），不发起任何出站网络连接；每次启动生成 256-bit 随机 token，只保存在进程内存并经命令行参数传给 helper（不落盘、不写入日志，同机同用户进程可能从进程参数读取），所有请求（含 `/health`）要求 `X-D3200-Token`，缺失或错误返回 401；空闲 120 秒自动退出，可「立即释放」，父进程退出时也会自停。
+- **多服务配置中心（`asr_profiles.json`，schema 2）**：文档结构为 `{schema, activeProfileId, profiles[]}`；`activeProfileId == null` 表示「关闭」，否则必须是已有 profile id。每个 profile 字段为 `id`（持久化 `p_...`）、`label`、`provider`、`baseUrl`、`model`、`language`、`mode`、`chunkSeconds`、`timeoutMs`、`options`（非敏感适配器选项）、`secretRef`、`verifiedAt`。`provider` 与 `secretRef` 的线值属于持久数据，不得改名；`baseUrl` 为空表示使用该服务商默认端点，按已配置处理。未知 `options` 键原样保留；文件损坏、schema 不受支持、行字段非法或 `secretRef` 指向其他 profile 时 fail-closed。设置页「实时转写」可添加 / 编辑 / 删除 / 选择服务或选「关闭」，也可从 17 条预设（本地与 OpenAI 兼容、原生 `/inference` 与各云端服务）一键填入后手动修改；本地引擎 profile 使用固定 id `p_local_engine`，在各 profile 中单独展示模型管理与引擎设置。
 - **旧版迁移与只读降级**：仅当 `asr_profiles.json` 不存在且旧版 `asr_settings.json` 是普通文件时执行一次性迁移：旧协议 `inference` 映射为 `inference`，否则映射为 `openAi`；旧 Key 引用映射为只读 legacy 引用；旧 `enabled` 为真时选中迁移出的 profile。旧文件损坏或存在未完成的旧版保存标记时不迁移为空配置；迁移写入失败时，迁移结果仅在内存中只读展示，旧文件与旧凭据保持可读，下次启动重试，不丢失原配置。迁移从不删除或改写 `asr_settings.json` 与旧凭据；删除已迁移 profile 也不会删除 legacy 引用。旧版 Keychain 条目的一次性迁移规则见 [migrate-from-preview.md](migrate-from-preview.md)（公开文档其余位置不写旧 service 名）。
 - **事务与恢复**：profile 保存、清除凭据、删除 profile 走固定顺序的日志事务（标记 → 写配置 → 写/清凭据 → 清标记），写入 `asr_profiles.json.corrupt` 备份与临时文件原子替换；任一步未确认时保留 `asr_secret_save.json` 标记，后续准备 / 测试 / 保存 / 启动保持 fail-closed 阻塞，直到用户重试或丢弃并按记录中的 `targetRef` 恢复，避免崩溃或密钥写入失败后永久锁死。
 - **凭据存储与隔离**：每个 profile 的敏感字段保存在 `AsrSecretBundle`（字段由 provider 的 secret schema 决定，例如 API Key，或 App ID + APISecret / Access Token）；`secretRef` 只允许指向该 profile 自己的作用域引用（`keychain:<profileId>` / `file0600:<profileId>` / `memory:<profileId>`）或两条只读 legacy 引用，不能跨 profile 读取。Keychain 主路径使用 service `io.github.lionelsy.d3200bridge.asr`、account `profile.<profileId>`；Keychain 不可用时回退到 0600 文件 `asr_secrets/<profileId>.json`（先设权限再写），再回退内存。敏感值不写入 `asr_profiles.json`，日志与错误信息脱敏，服务端原始响应体不回显。
 - **Provider 适配器**：内置 11 个 provider adapter（`openAi`、`inference`、`doubaoStream`、`xfyunIat`、`xfyunLfasr`、`xfyunRtasr`、`dashscopeParaformer`、`dashscopeQwenAsr`、`deepgramNova`、`elevenLabsScribe`、`togetherRealtime`），由注册表统一暴露能力（批量 / 流式 / 文件经流式）与准备计划（`healthAndModels` / `health` / `none`）：
-  - **本地与通用协议**：`openAi` 批量走 `POST /v1/audio/transcriptions`，可选流式 `/v1/stream`；按 `options.fieldProfile` 处理服务商差异（如 `languages[]` 字段、`minimal` 仅发送文件与模型、`together` 显式 `auto`、`mistral` 省略 `response_format`）；本地免 Key 服务常驻 `options.authMode='none'`，不发送 `Authorization`。`inference` 原生 `/inference` 只以 `GET /health` 探测、固定批量 `POST /inference`，multipart 字段顺序固定，可选匿名访问。`openAi` / `inference` 的 `options` 随 legacy 表单与快速预设一起保留。
+  - **本地与通用协议**：`openAi` 批量走 `POST /v1/audio/transcriptions`，可选流式 `/v1/stream`；按 `options.fieldProfile` 处理服务商差异（如 `languages[]` 字段、`minimal` 仅发送文件与模型、`together` 显式 `auto`、`mistral` 省略 `response_format`）；本地免 Key 服务常驻 `options.authMode='none'`，不发送 `Authorization`。`inference` 原生 `/inference` 只以 `GET /health` 探测、固定批量 `POST /inference`，multipart 字段顺序固定，可选匿名访问；本地引擎 profile 复用 `inference` 适配器，运行时 profile 带上内存中的 `localEngineToken` 时所有请求（含 `/health`）附加 `X-D3200-Token`，端点由 `TranscriptionEngineService.ensureReady` 提供的 `http://127.0.0.1:<动态端口>` 注入，不写回配置。`openAi` / `inference` 的 `options` 随 legacy 表单与快速预设一起保留。
   - **常用云端服务**：`doubaoStream` 走二进制 WebSocket（默认 `resourceId=volc.seedasr.sauc.duration`），快速推送按静音切段并支持取消与进度；`xfyunIat` 走 WebSocket 语音听写，60 s 会话轮换，`wpgs` 结果按闭区间 `rg` 与 `sn` 合并；`xfyunLfasr` 走上传 + 轮询，`fileMode=auto` 在 ≤55 s 时优先 IAT，10105/11200 等场景按适配器规则回退并给出用户提示。
   - **扩展云端服务**：`xfyunRtasr` 为 URL 签名的原始 16 kHz PCM WebSocket（`appid`/`ts`/`signa`，关闭发送 `{"end":true}`，解析 `type=0/1` JSON 字符串结果）；`dashscopeParaformer` 为双向 WebSocket（要求填写工作区 Base URL，客户端 `header.action` 发 `run-task` / `finish-task`，按 100 ms 帧发送 PCM 并解析 `result-generated`）；`dashscopeQwenAsr` 为 OpenAI 兼容 `chat/completions` + base64 音频，单块不超过 5 分钟；`deepgramNova` 为 `Authorization: Token` 的 WebSocket 原始 PCM，带 KeepAlive 与 CloseStream 并等待最终结果；`elevenLabsScribe` 为 multipart `POST /v1/speech-to-text`（`xi-api-key`，必填 `model_id`）；`togetherRealtime` 为 OpenAI Realtime 兼容事件（`session.update` / `input_audio_buffer.append` / `commit`，解析 delta 与 completed）。
 - **测试与转写入口**：设置 → 实时转写 的每个已保存服务可单独测试，编辑页显示对应服务商的隐私政策链接（若提供）；「发送测试音频」用 1.5 秒代码合成音（440 Hz + 660 Hz，16 kHz PCM16 单声道）按当前 profile 的模式与适配器能力选择流式或批量上传（支持批量且模式不为 `stream` 时优先批量，纯流式适配器走流式；LFASR 强制走文件转写），只证明服务接受请求并返回响应。已保存录音可在详情页「更多操作」或列表右键「转写 / 重新转写」，直接从 `.opus` 解码一次为 16 kHz PCM：Doubao 静音切段快速推送并保留已完成前缀，IAT 按 ≤55 s 分段（优先静音），LFASR 走 `fileMode=auto` 上传轮询，其他支持 `fileViaStream` 的适配器经流式会话发送，批量适配器按 `chunkSeconds` 分块上传并汇报进度、支持取消；未配置服务时（`asrConfigured` 为假：无 active profile 且 legacy 无地址）没有该入口。
-- **验证边界**：云端适配器均通过本地假 HTTP / WebSocket 服务完成离线契约测试，未使用真实服务账号或真实网络做端到端验证；服务商接口、模型可用性与配额以官方为准，首次使用请先发送测试音频核对。
+- **验证边界**：云端适配器均通过本地假 HTTP / WebSocket 服务完成离线契约测试，未使用真实服务账号或真实网络做端到端验证；服务商接口、模型可用性与配额以官方为准，首次使用请先发送测试音频核对。本地引擎的离线测试覆盖回环 token 鉴权（缺失 / 错误返回 401）、`--parent-pid` / 空闲退出、模型目录纯数据、固定大小与 SHA-256 / GGUF 魔数校验、`.part` 续传与错误路径；真实 App 内的模型下载、沙箱内 helper 启动、真实语音的转写质量 / 速度 / 内存、长音频与 30 分钟 soak、自定义镜像、Intel 原生与 macOS 12 / 13 尚未完成真机验收。
 
 ## 菜单栏、窗口与提醒
 
@@ -265,22 +268,23 @@ App 界面、原生菜单栏与系统资源支持简体中文与 English，默�
 
 ## 许可边界
 
-- **本项目自有代码与文档**：`bridge/`、`packaging/`、`examples/`、仓库文档，以及 `soundcore-manager/` 的本地修改与新增，采用 MIT，版权为 `Copyright (c) 2026 Lionelsy`；根 [LICENSE](../LICENSE) 是 MIT 全文加适用范围说明，[NOTICE](../NOTICE) 记录归因、图片权利与排除项；面向用户的完整披露见 [README.md](../README.md) 的许可与第三方内容一节。
+- **本项目自有代码与文档**：`bridge/`、`packaging/`、`examples/`、`engine/`、仓库文档，以及 `soundcore-manager/` 的本地修改与新增，采用 MIT，版权为 `Copyright (c) 2026 Lionelsy`；根 [LICENSE](../LICENSE) 是 MIT 全文加适用范围说明，[NOTICE](../NOTICE) 记录归因、图片权利与排除项；面向用户的完整披露见 [README.md](../README.md) 的许可与第三方内容一节。
 - **上游 `soundcore-manager/`**：来自 `tacshi/Soundcore` 的上游代码保持 MIT，`Copyright (c) 2026 Rocky Shi` 原样保留在 [soundcore-manager/LICENSE](../soundcore-manager/LICENSE)；本地修改另见 `soundcore-manager/LICENSE.local`，不替换上游声明。
 - **`blackhole-src/` 驱动许可**：该目录中可构建驱动的代码与构建文件——`BlackHole/` 下的 C 源码与 plist、Xcode 工程及其 workspace/scheme、`BlackHoleTests/`、`Installer/` 与 `Uninstaller/` 下的安装/卸载脚本——按 **GPL-3.0-only** 授权，带 GPLv3 §5(a) 修改声明；全文见 [blackhole-src/LICENSE](../blackhole-src/LICENSE)，修改声明见 [blackhole-src/NOTICE](../blackhole-src/NOTICE)。
 - **上游文档与品牌素材**：`blackhole-src/` 中的上游 `CHANGELOG.md`、`VERSION`、`Installer/*.html`、`Images/`、`BlackHole.icns` 等文档与品牌素材**不由本项目重新许可**，权利归各自权利人；[blackhole-src/README.md](../blackhole-src/README.md) 是本项目重写的驱动说明，不是上游 README，按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。
 - **图片与品牌素材**：App 图标、App 内产品图、驱动图标 `D3200Mic.icns`、`blackhole-src/Images/` 中的 BlackHole 素材与 Apple 系统截图不在本项目的 MIT 或 GPL-3.0-only 授予范围内，权利归各自权利人；公开树原有 26 个第三方/品牌图片文件全部保留，`docs/images/workbench-placeholder.svg` 为本项目原创示意图、按 MIT 授权，不计入这 26 个文件，也不改动 NOTICE 的 26 文件声明。
 - **GPLv3 §6 对应源码与同 Release 材料**：分发驱动二进制时，必须按 GPLv3 §6 在同一渠道提供对应源码或提供该条款允许的书面 offer；GitHub Release 流程会在同一 Release 随附固定 tag 源码归档 `D3200Bridge-<version>-source.tar.gz`、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`。驱动 bundle 内同时携带 GPL 全文 `Contents/Resources/LICENSE` 与修改声明 `Contents/Resources/NOTICE`。
-- **依赖许可**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。完整清单见 [THIRD-PARTY.md](../THIRD-PARTY.md) 与 [LICENSES/](../LICENSES/)。
+- **依赖许可**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件 `LICENSES/native-dependencies.tsv`）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；本地转写 helper 的第三方原生组件（transcribe.cpp、ggml、miniz、silero_vad）均为 MIT，HTTP/1.1 解析与回环服务为 `engine/` 自写代码、无第三方 HTTP 库；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。可选下载的模型权重（Apache-2.0 / MIT）不进入仓库、不随仓库捆绑、也不计入依赖树，详见 [THIRD-PARTY.md](../THIRD-PARTY.md) 第 6.1 与 7.1 节。完整清单见 [THIRD-PARTY.md](../THIRD-PARTY.md) 与 [LICENSES/](../LICENSES/)。
 - **其余第三方组件与声明**：libopus 1.4（BSD-3-Clause）、Flutter / Dart SDK（BSD-3-Clause）、Material Icons（Google，CC BY 4.0，署名与许可链接见 [NOTICE](../NOTICE)）、pointycastle（MIT，scrypt 子组件 Apache-2.0）等逐项清单与许可全文见 [THIRD-PARTY.md](../THIRD-PARTY.md) 与 [LICENSES/](../LICENSES/)；以上为事实与许可范围说明，不构成法律意见，对外分发前建议咨询律师。
 
 ## 验证边界
 
 - **离线门禁不等于真机验收**：仓库的离线门禁（如 `packaging/verify-offline.sh`）、单元测试、桥接 `--self-test`、发布资产校验与离线性能基准只证明代码逻辑与打包契约；它们不能证明设备音频链路、HAL 驱动或真实硬件时序，不能据此声称某项通过了真机验收。门禁分类、通过判定与记录格式见 [contributing/verification.md](contributing/verification.md)。
 - **未验收硬件/端到端项**：BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点（含断点续传与自动加入真实热点）、驱动安装/HAL 重载、CoreAudio 实际输出，以及部署机上的 30 分钟 soak；此外回读监听空闲休眠的唤醒时序、默认输入守卫在真实蓝牙耳机切换下的行为、主窗口可见性推送与提醒横幅在真实窗口下的表现等仍需真机确认。原生 CoreBluetooth BLE 层的 RunnerTests 与离线测试只用 `BleTestRadio`/`BleChannelFakeRadio`/`BleRecordingMessenger` 与 `FakeBleTransport` 覆盖状态机与通道契约，不触真实 `CBCentralManager`、蓝牙权限或硬件，不能替代上述真机验收。未执行的项目必须记为 blocked / 未验证，不能写成通过或已经过硬件验收。
+- **本地转写引擎与模型**：离线引擎测试与模型商店测试覆盖回环 token 鉴权、父进程 / 空闲退出、目录纯数据、模型大小 / SHA-256 / GGUF 魔数校验、`.part` 续传与错误路径；真实 App 内的模型下载、沙箱内 helper 启动、真实语音转写质量 / 速度 / 内存、长音频与 30 分钟 soak、自定义镜像、Intel 原生与 macOS 12 / 13 尚未完成真机验收；模型下载依赖外部网络与公开源可用性，离线测试不能替代真机确认。
 - **固件边界**：固件基线为 **04.92**，高于 04.92 基线未验证；固件 03.56+ 的绑定密钥认证**未实现**（上游后续改动不在本仓库），App 只在设备页、首次连接引导与连接/绑定失败提示中给出固件版本提示，只提示，不改变绑定与录音行为。协议来自社区逆向，固件升级后可能失效。
 - **Soak 与部署验收**：30 分钟 soak 属于部署机手动步骤（`bridge/soak-30m.sh`，含 300 s 漂移窗口与日志四态判定），不能在离线环境或 CI 中替代；部署步骤、看门狗人工验收与回滚见 [DEPLOYMENT.md](../DEPLOYMENT.md)。本地测试通过不等于 GitHub Actions 已实跑，未实际运行的 workflow 不得记为 PASS。
-- **已知限制**：仅 macOS（无 Windows / Linux 实现）；`127.0.0.1:17890` 回环无鉴权；端到端约 1–1.5 s 固有延迟；`BlackHole2ch.driver` 可与本项目驱动共存，但系统输入与 Typeless 不要选错设备，也不要建聚合设备；仓库不包含厂商固件、厂商私钥或官方 App 代码；不要与官方 BlackHole 混用输入选择。
+- **已知限制**：仅 macOS（无 Windows / Linux 实现）；`127.0.0.1:17890` 回环无鉴权；端到端约 1–1.5 s 固有延迟；`BlackHole2ch.driver` 可与本项目驱动共存，但系统输入与 Typeless 不要选错设备，也不要建聚合设备；仓库不包含厂商固件、厂商私钥或官方 App 代码；不要与官方 BlackHole 混用输入选择；本地转写 helper 的随机 token 经命令行参数传递，同一用户的其他进程可能从进程参数读取，威胁模型仍按单用户 Mac。
 
 ## 术语
 
@@ -293,7 +297,8 @@ App 界面、原生菜单栏与系统资源支持简体中文与 English，默�
 | 三轴健康 | 桥接健康的三条独立证据：engine（`pcm2blackhole ready:`）、TCP（`[Bridge] connected to`）、readback（`[Bridge] monitor listening on`）；全 up 为「正常」，回读有意休眠为「正常（空闲）」。 |
 | 回读监听空闲休眠 | 可选行为（App 配置 `monitorSleepWhenIdle` 默认开，独立 helper 默认关闭）：空闲 20 s 后释放回读监听引擎，来音频时重建唤醒。 |
 | 声场模式 | 桥接在虚拟麦克风输出前应用的软件 DSP 四档：`far` 远端、`shirt` 衣领、`close` 贴嘴、`off` 原声；只影响虚拟麦克风输出。 |
-| ASR | 可选的实时 / 本地录音转写客户端功能：多服务配置中心（`asr_profiles.json`）连接用户配置的本地或云端服务（OpenAI 兼容、原生 `/inference` 与云端 provider 适配器）；仓库不内置生产 ASR 服务、模型与权重，可选示例见 `examples/asr-shims/`。 |
+| ASR | 可选的实时 / 本地录音转写客户端功能：多服务配置中心（`asr_profiles.json`）连接用户配置的本地或云端服务（OpenAI 兼容、原生 `/inference` 与云端 provider 适配器），本地引擎 profile（`p_local_engine`）按需启动 `pcm2text`；除内置本地 helper `pcm2text` 外，仓库与安装包不内置云端 ASR 服务端或模型权重，可选示例见 `examples/asr-shims/`。 |
+| 本地转写引擎 / pcm2text | App 内置的可选转写 helper（`Contents/Resources/pcm2text`，由 `TranscriptionEngineService` 监督），只监听回环动态端口、每次启动随机 token 鉴权、无出站网络；模型权重由用户按需下载到 App 沙箱容器并做固定大小 / SHA-256 / GGUF 魔数校验。 |
 | SoftAP | 录音豆自己开的 Wi-Fi 热点，用于 Wi-Fi 批量导出；凭证由 App 用本地毫秒时间戳生成（`WiFi-{ms}` / `{ms}`），不是设备派生。 |
 | take | 设备端的一次录音文件及其归属/身份/完整性元数据；同一 `fileId` 可对应多次 take，自动删除与导出追加都按 take 身份判定。 |
 | 旧驱动 / legacy | 历史遗留的旧 HAL 驱动 bundle，仅按 bundle 文件名 + `CFBundleIdentifier` 两对判定（不按显示名、`CFBundleName` 或 UID）；清理见迁移文档。 |
@@ -320,6 +325,11 @@ App 界面、原生菜单栏与系统资源支持简体中文与 English，默�
 | [soundcore-manager/macos/Runner/Ble/BleCentralService.swift](../soundcore-manager/macos/Runner/Ble/BleCentralService.swift) | 原生 BLE 状态机（不 import CoreBluetooth，经 `BleRadio` 端口驱动） |
 | [soundcore-manager/macos/Runner/Ble/CoreBluetoothRadio.swift](../soundcore-manager/macos/Runner/Ble/CoreBluetoothRadio.swift) | `BleRadio` 实现：`CBCentralManager`/`CBPeripheral`、UUID 展开与状态恢复处理 |
 | [soundcore-manager/lib/platform/bridge_service.dart](../soundcore-manager/lib/platform/bridge_service.dart) | helper 启动参数、退避重启、日志写入与 1 MB 轮转、profile 文件原子写 |
+| [soundcore-manager/lib/platform/transcription_engine_service.dart](../soundcore-manager/lib/platform/transcription_engine_service.dart) | 本地转写 helper 监督：启动参数（`--parent-pid` / `--port 0` / 随机 `--token`）、回环端点、stderr 标记解析、空闲 / 退出与停止 |
+| [soundcore-manager/lib/platform/transcription_model_catalog.dart](../soundcore-manager/lib/platform/transcription_model_catalog.dart) | 本地模型纯数据目录：4 档 OSI 模型、固定字节数 / SHA-256 / 许可、下载来源 |
+| [soundcore-manager/lib/platform/transcription_model_store.dart](../soundcore-manager/lib/platform/transcription_model_store.dart) | 模型按需下载、`.part` 续传、字节数 / SHA-256 / GGUF 魔数校验、`manifest.json` 与删除 |
+| [soundcore-manager/lib/platform/model_transfer.dart](../soundcore-manager/lib/platform/model_transfer.dart) | 原生 `soundcore/modelTransfer` 通道封装（可用空间查询、系统代理、防休眠活动），不直接做文件或进程 I/O |
+| [soundcore-manager/lib/platform/app_paths.dart](../soundcore-manager/lib/platform/app_paths.dart) | App 容器目录与文件路径的唯一所有者（含 `transcription-models/`） |
 | [soundcore-manager/lib/platform/bridge_health.dart](../soundcore-manager/lib/platform/bridge_health.dart) | 三轴健康解析、失败原因保留、`正常`/`正常（空闲）` 标签与 `endToEndReady` |
 | [soundcore-manager/lib/state/app_settings_store.dart](../soundcore-manager/lib/state/app_settings_store.dart) | 配置默认值、损坏文件 fail-closed、`.corrupt.bak`/`.legacy.bak` 与单键原子更新 |
 | [soundcore-manager/lib/state/device_delete_policy.dart](../soundcore-manager/lib/state/device_delete_policy.dart) | 自动删除归属、本地完整性与 manifest 精确匹配的纯决策 |
@@ -339,7 +349,9 @@ App 界面、原生菜单栏与系统资源支持简体中文与 English，默�
 | [soundcore-manager/lib/platform/asr_config.dart](../soundcore-manager/lib/platform/asr_config.dart) | 旧版 ASR 协议（`openai` / `inference`）、模式、端点推导与 legacy 设置 JSON 模型 |
 | [soundcore-manager/lib/platform/asr_transport.dart](../soundcore-manager/lib/platform/asr_transport.dart) | ASR HTTP/WS 客户端：批量上传、原生 `/inference`、超时/取消/鉴权分类 |
 | [soundcore-manager/lib/platform/asr_service/adapters/](../soundcore-manager/lib/platform/asr_service/adapters/) | 内置 provider adapter 实现（OpenAI 兼容、原生 `/inference` 与云端流式/批量协议） |
+| [soundcore-manager/lib/platform/asr_service/profile_local_engine.dart](../soundcore-manager/lib/platform/asr_service/profile_local_engine.dart) | 本地引擎 profile 解析：`p_local_engine` 选项、就绪模型查询、内存 token 注入与不落盘剥离 |
 | [examples/asr-shims/mlx_whisper_shim.py](../examples/asr-shims/mlx_whisper_shim.py) | 可选示例：mlx-whisper 的 OpenAI 兼容本地 shim（不随安装包打包） |
+| [engine/README.md](../engine/README.md) | `pcm2text` 接口、鉴权、生命周期标记、VAD 分段、后端与构建测试说明 |
 | [blackhole-src/BlackHole/BlackHole.c](../blackhole-src/BlackHole/BlackHole.c) | 驱动名/插件 ID、Float32 双声道 ring、输入输出控制解耦、默认输出 scope 关闭 |
 | [packaging/product.env](../packaging/product.env) | App/驱动/安装包/旧驱动身份变量 |
 | [packaging/ci/release-assets.sh](../packaging/ci/release-assets.sh) | Release 精确资产集 staging 与 verify |

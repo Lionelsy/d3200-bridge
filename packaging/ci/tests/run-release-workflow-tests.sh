@@ -142,9 +142,11 @@ b_runs = b_steps.map { |s| s["run"].to_s }.join("\n")
   "verify-r4.sh",
   "check-deps-license.sh",
   "run-packaging-tests.sh",
+  "engine/tests/run.sh",
   "run-shellcheck.sh --require",
   "verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer",
   "flutter pub get --enforce-lockfile",
+  "build-engine.sh",
   "build-driver.sh",
   "build-installer.sh --build-app",
   "git checkout HEAD -- soundcore-manager/macos/Podfile.lock",
@@ -167,6 +169,19 @@ b_idx = b_order.map { |n| b_names.index(n) }
 check(failures,
       b_idx.none?(&:nil?) && b_idx.each_cons(2).all? { |a, b| a < b },
       "build steps run identity -> gates -> snapshot -> build/stage -> upload in order")
+b_gates = b_steps.find { |s| s["name"] == "Offline gates" }
+b_gates_run = b_gates ? b_gates["run"].to_s : ""
+check(failures, b_gates_run.include?("bash engine/tests/run.sh"),
+      "offline gates run the pcm2text engine offline tests")
+b_build = b_steps.find { |s| s["name"] == "Build unsigned release app, driver and installer" }
+b_build_run = b_build ? b_build["run"].to_s : ""
+check(failures,
+      b_build_run.include?("./packaging/build-engine.sh") &&
+        b_build_run.include?("./packaging/build-driver.sh") &&
+        b_build_run.include?("./packaging/build-installer.sh --build-app") &&
+        b_build_run.index("./packaging/build-engine.sh") < b_build_run.index("./packaging/build-driver.sh") &&
+        b_build_run.index("./packaging/build-driver.sh") < b_build_run.index("./packaging/build-installer.sh --build-app"),
+      "build step builds pcm2text, then the driver, then the installer")
 b_upload = b_steps.find { |s| s["uses"].to_s.start_with?("actions/upload-artifact@") }
 check(failures,
       !b_upload.nil? &&
