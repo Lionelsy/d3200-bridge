@@ -870,6 +870,25 @@ PIDFILE
 trap 'printf "terminated\n" >> "$HELPER_LOG"; exit 0' TERM
 while [ ! -f "$STOP_FILE" ]; do command sleep 0.1; done
 LINGER
+    else
+      # Give the start-bridge.sh nc stub a chance to log this attempt before
+      # the helper vanishes. On a loaded runner a zero-linger helper can exit
+      # before the stub has run, which makes backoff-linger report that nc was
+      # never invoked even though the script did launch it.
+      cat <<'WAIT_NC'
+if [ -n "${NC_LOG:-}" ]; then
+  want="$(grep -c '^helper ' "$HELPER_LOG" 2>/dev/null || true)"
+  want="${want:-1}"
+  i=0
+  while [ "$i" -lt 40 ]; do
+    got="$(grep -c '^nc ' "$NC_LOG" 2>/dev/null || true)"
+    got="${got:-0}"
+    [ "$got" -ge "$want" ] && break
+    command sleep 0.05
+    i=$(( i + 1 ))
+  done
+fi
+WAIT_NC
     fi
     printf 'exit 0\n'
   } > "$1/pcm2blackhole"
