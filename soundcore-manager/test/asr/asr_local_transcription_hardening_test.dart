@@ -116,7 +116,7 @@ void main() {
     },
   );
 
-  test('Retry-After zero retries immediately with no timer or backoff delay', () async {
+  test('Retry-After zero still honors the policy base backoff', () async {
     final temp = _TempDir();
     final file = temp.write('retry_zero.wav', _wav16k(32000));
     final gate = _GateSpy();
@@ -124,14 +124,15 @@ void main() {
     final uploads = <int>[];
     final progress = <({int chunks, double fraction})>[];
     addTearDown(probe.cancelAll);
+    final stopwatch = Stopwatch()..start();
 
     late Future<String> pending;
     probe.run(() {
       pending = LocalTranscriptionService(
         retryPolicy: const AsrRetryPolicy(
           maxAttempts: 2,
-          baseDelay: Duration(seconds: 30),
-          maxDelay: Duration(seconds: 30),
+          baseDelay: Duration(milliseconds: 20),
+          maxDelay: Duration(milliseconds: 20),
         ),
         completionGate: gate,
       ).transcribe(
@@ -160,12 +161,54 @@ void main() {
     expect(uploads, <int>[44 + 32000, 44 + 32000]);
     expect(progress, [(chunks: 1, fraction: 1.0)]);
     expect(gate.calls, hasLength(1));
-    expect(probe.activeTimers, isEmpty);
     expect(
-      probe.created,
-      0,
-      reason: 'zero Retry-After must not arm the base backoff timer',
+      stopwatch.elapsedMilliseconds,
+      greaterThanOrEqualTo(15),
+      reason: 'max(policy backoff, Retry-After 0) must wait the base delay',
     );
+    expect(probe.activeTimers, isEmpty);
     await waitUntil(() => probe.activeTimers.isEmpty, reason: 'settled');
   });
+
+  test('profile whole-file progress coalesces bursts and flushes the final fraction', () async {
+    final temp = _TempDir();
+    final file = temp.write('whole_progress.wav', _wav16k(3200));
+    final probe = TimerProbe();
+    addTearDown(probe.cancelAll);
+    final updates = <double>[];
+
+    late Future<String> pending;
+    probe.run(() {
+      pending = const LocalTranscriptionService().transcribeWholeFile(
+        path: file.path,
+        progressInterval: const Duration(milliseconds: 50),
+        onProgress: (_, fraction) => updates.add(fraction),
+        onNotice: (_) {},
+        run: (pcm16k, {
+          required onProgress,
+          required isCancelled,
+          required verifyUnchanged,
+          required onNotice,
+        }) async {
+          for (var i = 1; i <= 20; i++) {
+            onProgress(i / 20);
+          }
+          await verifyUnchanged();
+          return '合并成功';
+        },
+      );
+    });
+
+    final text = await pending.timeout(const Duration(seconds: 2));
+    expect(text, '合并成功');
+    expect(updates, isNotEmpty);
+    expect(updates.last, 1.0);
+    expect(
+      updates.length,
+      lessThan(10),
+      reason: 'rapid progress callbacks are coalesced into one trailing update',
+    );
+    expect(probe.activeTimers, isEmpty);
+  });
+
 }

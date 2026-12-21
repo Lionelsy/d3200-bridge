@@ -106,7 +106,9 @@ class AsrProfileStore {
   /// is created empty and restricted synchronously before any plaintext data
   /// is written, matching the secret file discipline.
   Future<bool> save(AsrProfilesDocument document) {
-    if (document.unsupportedSchema) return Future<bool>.value(false);
+    if (document.unsupportedSchema || !_isValidDocument(document)) {
+      return Future<bool>.value(false);
+    }
     final completer = Completer<bool>();
     _saveQueue.add(
       _QueuedProfileSave(
@@ -205,11 +207,12 @@ class AsrProfileStore {
     try {
       final raw = await legacy.readAsString();
       final decoded = jsonDecode(raw);
-      legacySettings = decoded is Map
-          ? AsrSettings.fromJson(decoded)
-          : const AsrSettings();
+      if (decoded is! Map) return AsrProfilesDocument.empty;
+      legacySettings = AsrSettings.fromJson(decoded);
     } catch (_) {
-      legacySettings = const AsrSettings();
+      // A corrupt legacy file must not be migrated into an empty profile that
+      // would overwrite the user's real (unreadable) configuration.
+      return AsrProfilesDocument.empty;
     }
 
     final legacyId = AsrProfileStoreLimits.legacyProfileId;
@@ -221,20 +224,25 @@ class AsrProfileStore {
     final baseUrl =
         normalizedAsrBaseUrl(legacySettings.baseUrl) ??
         legacySettings.baseUrl.trim();
+    final provider = legacySettings.protocol == AsrApiProtocol.inference
+        ? AsrProviderIds.inference
+        : AsrProviderIds.openAi;
     final migratedProfile = AsrProfile(
       id: legacyId,
-      label: legacySettings.protocol == AsrApiProtocol.inference
+      label: provider == AsrProviderIds.inference
           ? AsrProviderIds.inference
           : 'OpenAI',
-      provider: legacySettings.protocol == AsrApiProtocol.inference
-          ? AsrProviderIds.inference
-          : AsrProviderIds.openAi,
+      provider: provider,
       baseUrl: baseUrl,
       model: legacySettings.model,
       language: legacySettings.language,
       mode: legacySettings.mode,
       chunkSeconds: legacySettings.chunkSeconds,
       timeoutMs: legacySettings.timeoutMs,
+      options: provider == AsrProviderIds.openAi &&
+              legacySettings.apiKeyRef == null
+          ? const <String, Object?>{'authMode': 'none'}
+          : const <String, Object?>{},
       secretRef: secretRef,
     );
     final document = AsrProfilesDocument(
@@ -244,10 +252,28 @@ class AsrProfileStore {
     );
     final written = await save(document);
     if (!written) {
-      // Do not report a migration that never reached disk.
-      return AsrProfilesDocument.empty;
+      // Keep the migrated view read-only in memory when the profiles file
+      // cannot be written; the legacy file and its credential stay readable
+      // and a later launch can retry the migration without losing the user's
+      // configuration.
+      return document;
     }
     return document;
+  }
+
+  bool _isValidDocument(AsrProfilesDocument document) {
+    final seen = <String>{};
+    for (final profile in document.profiles) {
+      if (!AsrSecretRefs.isValidProfileId(profile.id)) return false;
+      if (!seen.add(profile.id)) return false;
+      if (profile.provider.isEmpty) return false;
+      if (!AsrSecretRefs.isValidForProfile(profile.secretRef, profile.id)) {
+        return false;
+      }
+    }
+    final active = document.activeProfileId;
+    if (active != null && !seen.contains(active)) return false;
+    return true;
   }
 
   /// Generates a fresh profile id, avoiding ids already in [document].

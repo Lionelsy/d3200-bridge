@@ -1,4 +1,4 @@
-// Track D D2: AsrService profile runtime (schema 2) integration.
+// AsrService profile runtime (schema 2) integration.
 //
 // Covers plan=none zero-network start, activeProfileId == null and missing
 // credentials fail-closed behavior, Hub switching without network, and the
@@ -51,13 +51,17 @@ void main() {
 
   AsrService newService(
     AsrProfileStore store,
-    MemoryAsrSecretBundleStore memory,
-  ) => AsrService.forTesting(
+    AsrSecretBundleStore memory, {
+    AsrSecretSaveJournal journal = const AsrSecretSaveJournal(),
+  }) => AsrService.forTesting(
     settingsLoader: () async => const AsrSettings(),
     settingsSaver: (_) async {},
     secretStore: MemoryAsrSecretStore(),
     profileStore: store,
-    profileTransaction: AsrProfileTransaction(profileStore: store),
+    profileTransaction: AsrProfileTransaction(
+      profileStore: store,
+      journal: journal,
+    ),
     profileSecretStore: memory,
     pcmPort: 1,
     logSink: (_) {},
@@ -132,6 +136,33 @@ void main() {
       'p_doubao1',
       reason: 'enabled write persists only the active profile id',
     );
+  });
+
+  test('injected refusing HttpClient observes zero connection attempts for plan=none and Off', () async {
+    var openCalls = 0;
+    await HttpOverrides.runZoned(() async {
+      final store = newStore();
+      final memory = MemoryAsrSecretBundleStore();
+      await memory.write(
+        const AsrSecretBundle(appId: 'app-zero', accessToken: 'token-zero'),
+      );
+      await store.save(
+        AsrProfilesDocument(
+          activeProfileId: 'p_zero001',
+          profiles: <AsrProfile>[doubaoProfile('p_zero001')],
+        ),
+      );
+      final service = newService(store, memory);
+      addTearDown(service.dispose);
+      await service.loadSettings();
+      expect((await service.probe()).available, isTrue);
+      await service.setEnabled(true);
+      service.start();
+      await waitUntil(() => service.health.value == AsrServiceHealth.ready);
+      await service.stop();
+      expect(service.profilesBlocked, isFalse);
+    }, createHttpClient: (_) => _CountingHttpClient(() => openCalls++));
+    expect(openCalls, 0, reason: 'plan=none start must not call HttpClient.openUrl');
   });
 
   test(
@@ -274,8 +305,13 @@ void main() {
     expect(server.requests, isEmpty);
     expect(
       service.health.value,
-      AsrServiceHealth.stopped,
-      reason: 'running profile is stopped without connecting the new one',
+      AsrServiceHealth.ready,
+      reason: 'switching while enabled restarts and stays ready for plan=none',
+    );
+    expect(
+      server.requests,
+      isEmpty,
+      reason: 'plan=none profile switch still makes zero network requests',
     );
 
     final off = await service.setActiveProfile(null);
@@ -359,6 +395,102 @@ void main() {
     expect(server.requests, isEmpty);
   });
 
+  test('journal clear failure stays actionable and retry resolves the marker', () async {
+    final store = newStore();
+    final memory = MemoryAsrSecretBundleStore();
+    final service = newService(
+      store,
+      memory,
+      journal: _FailOnceClearJournal(),
+    );
+    addTearDown(service.dispose);
+    await service.loadSettings();
+
+    final result = await service.saveProfile(
+      profile: doubaoProfile('p_journal1'),
+      secretFields: const AsrSecretBundle(
+        appId: 'app-journal',
+        accessToken: 'token-journal',
+      ),
+    );
+    expect(result.ok, isFalse);
+    expect(result.failure, AsrProfileSaveFailure.journalClearFailed);
+    expect(result.document.profileById('p_journal1'), isNotNull);
+    expect(service.profilesBlocked, isTrue);
+    expect((await service.probe()).available, isFalse);
+    expect(
+      (await service.probe()).reason,
+      contains(lookupAppLocalizations(const Locale('zh')).settingsAsrProfileBlocked),
+    );
+
+    final retry = await service.retryPendingProfileTransaction();
+    expect(retry.ok, isTrue);
+    expect(service.profilesBlocked, isFalse);
+    expect(await AsrSecretSaveJournal().exists(), isFalse);
+    expect(await service.setActiveProfile('p_journal1'), isTrue);
+    final availability = await service.probe();
+    expect(availability.available, isTrue, reason: availability.reason);
+  });
+
+  test('secret write failure blocks only until a credentialed re-save succeeds', () async {
+    final store = newStore();
+    final memory = _FailOnceBundleStore();
+    final service = newService(store, memory);
+    addTearDown(service.dispose);
+    await service.loadSettings();
+
+    final profile = doubaoProfile('p_retry01');
+    final failed = await service.saveProfile(
+      profile: profile,
+      secretFields: const AsrSecretBundle(
+        appId: 'app-retry',
+        accessToken: 'token-retry',
+      ),
+    );
+    expect(failed.ok, isFalse);
+    expect(failed.failure, AsrProfileSaveFailure.secretUnconfirmed);
+    expect(service.profilesBlocked, isTrue);
+    expect((await service.probe()).available, isFalse);
+
+    final retried = await service.saveProfile(
+      profile: profile,
+      secretFields: const AsrSecretBundle(
+        appId: 'app-retry',
+        accessToken: 'token-retry',
+      ),
+    );
+    expect(retried.ok, isTrue);
+    expect(service.profilesBlocked, isFalse);
+    expect(await AsrSecretSaveJournal().exists(), isFalse);
+    expect(await service.setActiveProfile('p_retry01'), isTrue);
+    final availability = await service.probe();
+    expect(availability.available, isTrue, reason: availability.reason);
+  });
+
+  test('discardPendingProfileTransaction clears a blocked write marker', () async {
+    final store = newStore();
+    final memory = _AlwaysFailWriteStore();
+    final service = newService(store, memory);
+    addTearDown(service.dispose);
+    await service.loadSettings();
+
+    final failed = await service.saveProfile(
+      profile: doubaoProfile('p_discard1'),
+      secretFields: const AsrSecretBundle(
+        appId: 'app-discard',
+        accessToken: 'token-discard',
+      ),
+    );
+    expect(failed.ok, isFalse);
+    expect(service.profilesBlocked, isTrue);
+    expect(await AsrSecretSaveJournal().exists(), isTrue);
+
+    final discarded = await service.discardPendingProfileTransaction();
+    expect(discarded.ok, isTrue);
+    expect(service.profilesBlocked, isFalse);
+    expect(await AsrSecretSaveJournal().exists(), isFalse);
+  });
+
   test('profile document round-trips through service store with unknown options preserved', () async {
     final store = newStore();
     final memory = MemoryAsrSecretBundleStore();
@@ -387,4 +519,93 @@ void main() {
     ) as Map;
     expect(raw['schema'], 2);
   });
+}
+
+
+class _FailOnceClearJournal extends AsrSecretSaveJournal {
+  bool _failed = false;
+
+  @override
+  Future<bool> clear() async {
+    if (!_failed) {
+      _failed = true;
+      return false;
+    }
+    return super.clear();
+  }
+}
+
+class _FailOnceBundleStore implements AsrSecretBundleStore {
+  final MemoryAsrSecretBundleStore _inner = MemoryAsrSecretBundleStore();
+  bool _failedWrite = false;
+
+  @override
+  AsrSecretBackend get backend => _inner.backend;
+
+  @override
+  Future<bool> exists() => _inner.exists();
+
+  @override
+  Future<AsrSecretProbe> probe() => _inner.probe();
+
+  @override
+  Future<AsrSecretBundle?> read() => _inner.read();
+
+  @override
+  Future<bool> write(AsrSecretBundle bundle) async {
+    if (!_failedWrite) {
+      _failedWrite = true;
+      return false;
+    }
+    return _inner.write(bundle);
+  }
+
+  @override
+  Future<void> delete() => _inner.delete();
+}
+
+class _AlwaysFailWriteStore implements AsrSecretBundleStore {
+  final MemoryAsrSecretBundleStore _inner = MemoryAsrSecretBundleStore();
+
+  @override
+  AsrSecretBackend get backend => _inner.backend;
+
+  @override
+  Future<bool> exists() => _inner.exists();
+
+  @override
+  Future<AsrSecretProbe> probe() => _inner.probe();
+
+  @override
+  Future<AsrSecretBundle?> read() => _inner.read();
+
+  @override
+  Future<bool> write(AsrSecretBundle bundle) async => false;
+
+  @override
+  Future<void> delete() => _inner.delete();
+}
+
+
+class _CountingHttpClient implements HttpClient {
+  _CountingHttpClient(this.onOpen);
+
+  final void Function() onOpen;
+
+  @override
+  Duration? connectionTimeout;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) {
+    onOpen();
+    return Future<HttpClientRequest>.error(
+      const SocketException('test network disabled'),
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

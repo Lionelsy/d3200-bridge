@@ -406,7 +406,7 @@ class AsrService {
   /// save with a key operation succeeds and the marker is gone.
   bool _secretSavePending = false;
 
-  // Track D profile runtime state. `_profilesEnabled` is true only for the
+  // Profile runtime state. `_profilesEnabled` is true only for the
   // production singleton or tests that inject a profile store/transaction; the
   // legacy testing constructor keeps its exact pre-profile semantics.
   AsrProfilesDocument _profilesDocument = AsrProfilesDocument.empty;
@@ -421,6 +421,30 @@ class AsrService {
   String? _profileSecretCacheError;
   final Map<String, MemoryAsrSecretBundleStore> _profileMemoryStores =
       <String, MemoryAsrSecretBundleStore>{};
+
+  /// Non-empty credential values remembered for log redaction. Kept across
+  /// cache invalidation so late error text from a previous profile still
+  /// cannot leak a secret after switching profiles.
+  final Set<String> _redactionSecrets = <String>{};
+
+  void _rememberSecrets(Iterable<String> values) {
+    for (final value in values) {
+      if (value.length < 4) continue;
+      _redactionSecrets.add(value);
+      if (_redactionSecrets.length > 32) {
+        _redactionSecrets.remove(_redactionSecrets.first);
+      }
+    }
+  }
+
+  String _redactSensitive(String message, {Iterable<String> extra = const []}) {
+    final secrets = <String>{
+      if (_apiKey != null && _apiKey!.isNotEmpty) _apiKey!,
+      ..._redactionSecrets,
+      ...extra,
+    };
+    return redactAsrSecretText(message, secrets: secrets);
+  }
 
   /// Bumped when [applySettings] starts, around the key backend operation, and
   /// around every settings commit (URL-only saves included). An in-flight
@@ -471,7 +495,7 @@ class AsrService {
   AsrSecretBackend? get secretBackend => _secretStore?.backend;
 
   void _log(String message) {
-    final safe = redactAsrSecretText(message);
+    final safe = _redactSensitive(message);
     final sink = _logSink;
     if (sink != null) {
       sink(safe);
@@ -543,6 +567,9 @@ class AsrService {
       }
       if (_profileBlocked) {
         return AsrLocalOpen.unavailable(l.settingsAsrProfileBlocked);
+      }
+      if (_secretSavePending) {
+        return AsrLocalOpen.unavailable(l.asrSecretKeyStateUnconfirmed);
       }
       final profile = _runtimeActiveProfile;
       if (profile == null) {
@@ -847,6 +874,15 @@ class AsrService {
   /// rename each other's temp file and leave the file and the in-memory
   /// snapshot at whichever save won. Queueing keeps call order and makes the
   /// last save the final state.
+  Map<String, Object?>? _pendingLegacyProfileOptions;
+
+  /// Non-secret preset options (for example `fieldProfile`) carried into the
+  /// profile row synced by the next legacy save. Kept out of [applySettings]'s
+  /// public signature so existing fakes/overrides stay source compatible.
+  void setPendingLegacyProfileOptions(Map<String, Object?>? options) {
+    _pendingLegacyProfileOptions = options;
+  }
+
   Future<AsrSettingsApplyResult> applySettings(
     AsrSettings candidate, {
     String? apiKey,
@@ -858,11 +894,14 @@ class AsrService {
     final bool? toggleIntent = _pendingToggleCount > 0
         ? _pendingToggleIntent
         : null;
+    final profileOptions = _pendingLegacyProfileOptions;
+    _pendingLegacyProfileOptions = null;
     final job = _SettingsJob.apply(
       candidate,
       apiKey: apiKey,
       clearKey: clearKey,
       enabledOverride: toggleIntent,
+      profileOptions: profileOptions,
     );
     _enqueueSettingsJob(job);
     return job.result.future;
@@ -879,6 +918,7 @@ class AsrService {
     String? apiKey,
     bool clearKey = false,
     bool? enabledOverride,
+    Map<String, Object?>? profileOptions,
   }) async {
     final l = AppL10n.current;
     // Invalidate prepares that read credentials before this save. Bumped again
@@ -1115,10 +1155,16 @@ class AsrService {
       _apiKey = newKey;
       _apiKeyLoaded = true;
       _apiKeyError = null;
+      _rememberSecrets(<String>[newKey]);
     } else if (keyCleared) {
       _apiKey = null;
       _apiKeyLoaded = true;
       _apiKeyError = null;
+    }
+    if (profilesEnabled) {
+      _invalidateProfileCredentials();
+      _credentialsEpoch++;
+      _preparing = null;
     }
     _credentialsEpoch++;
 
@@ -1142,13 +1188,19 @@ class AsrService {
       _saveJournalRecord = null;
     }
 
+    if (profilesEnabled) {
+      await _syncCompatProfileFromLegacy(
+        next,
+        profileOptions: profileOptions,
+      );
+      _invalidateProfileCredentials();
+      _credentialsEpoch++;
+      _preparing = null;
+    }
     if (_started) {
       await _restartForNewSettings();
     } else {
       _applyConfiguredHealth();
-    }
-    if (profilesEnabled) {
-      await _syncCompatProfileFromLegacy(next);
     }
 
     final backend = keyStore?.backend ?? _secretStore?.backend;
@@ -1204,6 +1256,12 @@ class AsrService {
           _setDetail(reason);
           return AsrAvailability.unavailable(reason);
         }
+        if (_secretSavePending) {
+          final reason = l.asrSecretKeyStateUnconfirmed;
+          _setHealth(AsrServiceHealth.unavailable);
+          _setDetail(reason);
+          return AsrAvailability.unavailable(reason);
+        }
         final profile = _runtimeActiveProfile;
         if (profile == null) {
           final reason = _profilesDocument.profiles.isEmpty
@@ -1213,6 +1271,8 @@ class AsrService {
           _setDetail(reason);
           return AsrAvailability.unavailable(reason);
         }
+        final epoch = _credentialsEpoch;
+        final profileId = profile.id;
         final adapter = AsrProviderRegistry.byId(profile.provider);
         if (adapter == null) {
           final reason = l.settingsAsrErrorNotConfigured;
@@ -1221,15 +1281,19 @@ class AsrService {
           return AsrAvailability.unavailable(reason);
         }
         final secret = await _readBundleForProfile(profile, useCache: true);
+        if (_runtimeActiveProfile?.id != profileId ||
+            _credentialsBlocked(epoch) != null) {
+          final reason = l.asrSecretKeyStateUnconfirmed;
+          _setHealth(AsrServiceHealth.unavailable);
+          _setDetail(reason);
+          return AsrAvailability.unavailable(reason);
+        }
         if (secret.error != null) {
           _setHealth(AsrServiceHealth.unavailable);
           _setDetail(secret.error);
           return AsrAvailability.unavailable(secret.error!);
         }
-        final enforceCredentials = !(_isLegacyMigrationProfile(profile) &&
-            profile.provider == AsrProviderIds.openAi);
-        if (enforceCredentials &&
-            !adapter.secretSchema.isComplete(profile, secret.bundle)) {
+        if (!adapter.secretSchema.isComplete(profile, secret.bundle)) {
           final reason = l.settingsAsrProfileCredentialMissing;
           _setHealth(AsrServiceHealth.unavailable);
           _setDetail(reason);
@@ -1275,7 +1339,9 @@ class AsrService {
       return const AsrAvailability.ok();
     } catch (error) {
       final safe = redactAsrSecretText('$error', secret: _apiKey);
-      final reason = AppL10n.current.asrHealthCheckFailed(safe);
+      final reason = _failedHealthDetail(
+        AppL10n.current.asrHealthCheckFailed(safe),
+      );
       _log('[ASR] probe failed: $safe');
       _setHealth(AsrServiceHealth.failed);
       _setDetail(reason);
@@ -1327,6 +1393,7 @@ class AsrService {
     // that was never written/cleared. Never open a take (and never reuse the
     // cached key) until a save with a key operation resolves the marker.
     if (_secretSavePending) return;
+    if (profilesEnabled && _profilesLoaded && _profileBlocked) return;
     _fileIds[takeToken] = fileId;
     final existing = _sessions[takeToken];
     if (existing != null) {
@@ -1385,6 +1452,21 @@ class AsrService {
     }
     final session = _sessions[takeToken];
     if (session != null) unawaited(session.stop());
+  }
+
+  /// Actively closes the cloud stream session for a paused take while keeping
+  /// the take itself alive. Audio buffered from PcmTap is retained and flushed
+  /// after [resumeTake] reopens the provider session. No-op for legacy and
+  /// batch sessions.
+  void pauseTake(int takeToken) {
+    final session = _sessions[takeToken];
+    if (session is _ProfileTakeSession) session.pause();
+  }
+
+  /// Reopens the cloud stream session closed by [pauseTake] for the same take.
+  void resumeTake(int takeToken) {
+    final session = _sessions[takeToken];
+    if (session is _ProfileTakeSession) session.resume();
   }
 
   // ── Preparation / health ─────────────────────────────────────────────
@@ -1765,6 +1847,7 @@ class AsrService {
     _apiKey = trimmed;
     _apiKeyLoaded = true;
     _apiKeyError = null;
+    _rememberSecrets(<String>[trimmed]);
     return null;
   }
 

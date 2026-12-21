@@ -7,11 +7,23 @@ extension _AsrServiceEventsHealth on AsrService {
   }
 
   void _setDetail(String? detail) {
-    final safe = detail == null
-        ? null
-        : redactAsrSecretText(detail, secret: _apiKey);
+    final safe = detail == null ? null : _redactSensitive(detail);
     if (_healthDetail.value == safe) return;
     _healthDetail.value = safe;
+  }
+
+  /// Formats a failed-health detail with both the reason and an actionable
+  /// next step (blueprint §7.1).
+  String _failedHealthDetail(String reason) {
+    final l = AppL10n.current;
+    final trimmed = reason.trim();
+    if (trimmed.isEmpty) return l.asrHealthFailedNextStep;
+    return l.asrHealthFailedWithNextStep(trimmed, l.asrHealthFailedNextStep);
+  }
+
+  void _setFailedHealth(String reason) {
+    _setHealth(AsrServiceHealth.failed);
+    _setDetail(_failedHealthDetail(reason));
   }
 
   // ── Session callbacks (called from _TakeSession) ─────────────────────
@@ -39,22 +51,22 @@ extension _AsrServiceEventsHealth on AsrService {
   void _sessionLost(_TakeSessionHandle session, String reason) {
     if (!_started || _shuttingDown) return;
     if (_settings.mode == AsrMode.auto) _autoDowngradeToBatch = true;
-    _setHealth(AsrServiceHealth.failed);
-    _setDetail(reason);
+    _setFailedHealth(reason);
     _emitError(session, 'session_lost');
   }
 
   void _sessionAuthFailed(_TakeSessionHandle session, String reason) {
     if (!_started || _shuttingDown) return;
-    _setHealth(AsrServiceHealth.failed);
-    _setDetail(reason);
+    _setFailedHealth(reason);
     _emitError(session, 'auth_failed');
   }
 
   void _sessionBatchFailed(_TakeSessionHandle session, String reason) {
-    if (!_started || _shuttingDown || session.isStopping) return;
-    _setHealth(AsrServiceHealth.failed);
-    _setDetail(reason);
+    // Stop-phase batch failures (for example LFASR finalization timing out
+    // while the take is stopping) must still reach health instead of being
+    // swallowed as if the session had already finished cleanly.
+    if (!_started || _shuttingDown) return;
+    _setFailedHealth(reason);
   }
 
   void _noteAutoDowngrade(String reason) {

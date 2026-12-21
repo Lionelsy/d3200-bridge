@@ -20,11 +20,13 @@ extension _AsrServiceTransportSession on AsrService {
       if (!_started || _shuttingDown) return;
       if (!prepared.ok) {
         final failed = !prepared.configError;
-        _setHealth(
-          failed ? AsrServiceHealth.failed : AsrServiceHealth.unavailable,
-        );
-        _setDetail(prepared.reason);
-        if (failed) _emitServiceError('start_failed');
+        if (failed) {
+          _setFailedHealth(prepared.reason);
+          _emitServiceError('start_failed');
+        } else {
+          _setHealth(AsrServiceHealth.unavailable);
+          _setDetail(prepared.reason);
+        }
         return;
       }
       _setHealth(AsrServiceHealth.ready);
@@ -38,8 +40,7 @@ extension _AsrServiceTransportSession on AsrService {
       if (!_started || _shuttingDown) return;
       final safe = redactAsrSecretText('$error', secret: _apiKey);
       _log('[ASR] start failed: $safe');
-      _setHealth(AsrServiceHealth.failed);
-      _setDetail(AppL10n.current.asrErrorConnectFailed(safe));
+      _setFailedHealth(AppL10n.current.asrErrorConnectFailed(safe));
       _emitServiceError('start_failed');
     }
   }
@@ -129,6 +130,7 @@ extension _AsrServiceTransportSession on AsrService {
     // Also checked here because queued takes are flushed from session/probe
     // callbacks that can race a settings save failure.
     if (_secretSavePending) return;
+    if (profilesEnabled && _profilesLoaded && _profileBlocked) return;
     if (_sessions.containsKey(takeToken)) return;
     final activeProfile = profilesEnabled && _profilesLoaded && !_profileBlocked
         ? _runtimeActiveProfile

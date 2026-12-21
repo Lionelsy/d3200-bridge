@@ -30,9 +30,8 @@ String xfyunRfc1123Date(DateTime dateTime) =>
 /// `Base64(HMAC-SHA1(MD5hex(appId + ts), apiSecret))`.
 ///
 /// Note the HMAC input is the *hex string* of the MD5 digest (not raw digest
-/// bytes), matching the official example vector:
-/// `appId=595f23df, ts=1512041814, secret=d9f4...` ->
-/// `IrrzsJeOFk1NGfJHW6SkHUoN9CU=`.
+/// bytes), matching the official signing example. The golden test vector lives
+/// in the test suite rather than in library comments.
 String xfyunLfasrSigna({
   required String appId,
   required String apiSecret,

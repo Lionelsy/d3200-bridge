@@ -8,11 +8,18 @@ import 'package:anker_recorder/platform/asr_provider_adapter.dart';
 import 'package:anker_recorder/platform/asr_secret_bundle.dart';
 import 'package:anker_recorder/platform/asr_service/adapters/doubao_adapter.dart';
 import 'package:anker_recorder/platform/asr_service/adapters/doubao_protocol.dart';
+import 'package:anker_recorder/platform/asr_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/asr_cloud_fakes.dart';
 
 /// Builds a server frame with an optional sequence/event prefix.
+///
+/// Layout mirrors the official Volcengine SAUC bidirectional streaming sample
+/// (`sauc_python/protocol.py`): 4-byte header, optional big-endian int32
+/// sequence/event, uint32 payload size, then gzip(JSON) payload bytes. The
+/// fixed-literal test below keeps this expectation independent of encoder
+/// helpers.
 Uint8List _serverFrame({
   int messageType = DoubaoMessageType.serverFullResponse,
   int flags = DoubaoFlags.posSequence,
@@ -104,6 +111,40 @@ void main() {
         () => DoubaoHeader.parse(Uint8List(3)),
         throwsFormatException,
       );
+    });
+
+    test('official response frame layout parses from manual literal bytes', () {
+      final payload = gzip.encode(utf8.encode('{"result":{"text":"官方样例"}}'));
+      final bytes = BytesBuilder(copy: false)
+        ..add(<int>[0x11, 0x91, 0x11, 0x00])
+        ..add(<int>[0, 0, 0, 7])
+        ..add(<int>[
+          (payload.length >> 24) & 0xff,
+          (payload.length >> 16) & 0xff,
+          (payload.length >> 8) & 0xff,
+          payload.length & 0xff,
+        ])
+        ..add(payload);
+      final parsed = parseDoubaoResponse(bytes.takeBytes());
+      expect(parsed.isServerFullResponse, isTrue);
+      expect(parsed.sequence, 7);
+      expect(parsed.flags, 0x1);
+      expect(parsed.payloadMsg, <String, Object?>{
+        'result': <String, Object?>{'text': '官方样例'},
+      });
+      expect(parsed.decodeFailed, isFalse);
+    });
+
+    test('malformed gzip payload marks decodeFailed instead of empty text', () {
+      final bytes = BytesBuilder(copy: false)
+        ..add(<int>[0x11, 0x93, 0x11, 0x00])
+        ..add(<int>[0, 0, 0, -2])
+        ..add(<int>[0, 0, 0, 4])
+        ..add(<int>[1, 2, 3, 4]);
+      final parsed = parseDoubaoResponse(bytes.takeBytes());
+      expect(parsed.isLastPackage, isTrue);
+      expect(parsed.decodeFailed, isTrue);
+      expect(parsed.payloadMsg, isNull);
     });
 
     test('full client request frame with gzip off is byte-exact', () {
@@ -234,6 +275,12 @@ void main() {
         expect(error.kind, AsrProviderErrorKind.server);
         expect(error.retryable, isTrue);
       }
+      final ended = mapDoubaoErrorCode(45000091);
+      expect(ended.kind, AsrProviderErrorKind.invalidRequest);
+      expect(ended.retryable, isFalse);
+      final jitter = mapDoubaoErrorCode(55000031);
+      expect(jitter.kind, AsrProviderErrorKind.server);
+      expect(jitter.retryable, isTrue);
       expect(mapDoubaoHttpError(401).kind, AsrProviderErrorKind.auth);
       expect(mapDoubaoHttpError(403).userMessageKey, AsrErrorKeys.auth);
       expect(
@@ -481,6 +528,33 @@ void main() {
       );
     });
 
+    test('splitFastPushPcm16k cuts at the last silent frame in the lookback window', () {
+      const sampleRate = 16000;
+      const seconds = 14;
+      final pcm = Uint8List(sampleRate * 2 * seconds);
+      final view = ByteData.sublistView(pcm);
+      for (var i = 0; i < pcm.length ~/ 2; i++) {
+        view.setInt16(i * 2, 1200, Endian.little);
+      }
+      // Silence at 8.00 s..8.04 s (one 40 ms frame), inside [start+5 s, limit).
+      final silentStart = 8 * sampleRate * 2;
+      final silentEnd = silentStart + 40 * sampleRate * 2 ~/ 1000;
+      for (var pos = silentStart; pos < silentEnd; pos += 2) {
+        view.setInt16(pos, 0, Endian.little);
+      }
+      final segments = AsrDoubaoAdapter.splitFastPushPcm16k(
+        pcm,
+        maxSeconds: 12,
+      );
+      expect(segments, hasLength(2));
+      expect(
+        segments.first.length,
+        silentEnd,
+        reason: 'cut at the end of the last silent 40 ms frame, not the 12 s limit',
+      );
+      expect(segments.last.length, pcm.length - silentEnd);
+    });
+
     test('splitFastPushPcm16k caps each segment and prefers silence', () {
       const sampleRate = 16000;
       const seconds = 12; // 12 s at max 5 s -> 3 segments
@@ -502,6 +576,117 @@ void main() {
         segments.fold<int>(0, (sum, segment) => sum + segment.length),
         pcm.length,
       );
+    });
+
+    test('transcribePcm16k abort cancels pre-aborted and in-flight fast push', () async {
+      final wsServer = await FakeCloudWsServer.start((connection) {
+        connection.incoming.listen((_) {});
+      });
+      addTearDown(wsServer.close);
+      const adapter = AsrDoubaoAdapter();
+      final profile = _profile(
+        baseUrl: wsServer.wsBase,
+        options: const <String, Object?>{'authMode': 'apiKey'},
+      );
+      const secret = AsrSecretBundle(apiKey: 'key-abort');
+      final pcm = Uint8List(6400);
+      final preAborted = AsrRequestAbort()..abort();
+      await expectLater(
+        adapter.transcribePcm16k(
+          profile,
+          secret,
+          pcm,
+          timeout: const Duration(seconds: 5),
+          abort: preAborted,
+        ),
+        throwsA(isA<AsrRequestCancelledException>()),
+      );
+      expect(wsServer.connections, isEmpty);
+
+      final abort = AsrRequestAbort();
+      final future = adapter.transcribePcm16k(
+        profile,
+        secret,
+        pcm,
+        timeout: const Duration(seconds: 5),
+        abort: abort,
+      );
+      await wsServer.waitForConnections(1);
+      await waitForCondition(
+        () => wsServer.connections.single.messages.isNotEmpty,
+        timeout: const Duration(seconds: 5),
+        reason: 'Doubao initial frame reaches server',
+      );
+      final stopwatch = Stopwatch()..start();
+      abort.abort();
+      await expectLater(future, throwsA(isA<AsrRequestCancelledException>()));
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
+    });
+
+    test('initial request defaults model_name=bigmodel and omits undocumented language/result_type', () async {
+      Map<String, Object?>? initialJson;
+      final wsServer = await FakeCloudWsServer.start((connection) {
+        connection.incoming.listen((data) async {
+          if (data is! List<int> || data.length < 4) return;
+          final bytes = data is Uint8List ? data : Uint8List.fromList(data);
+          final header = DoubaoHeader.parse(bytes);
+          if (header.messageType == DoubaoMessageType.clientFullRequest) {
+            final body = Uint8List.sublistView(bytes, header.headerSize * 4);
+            final size = ByteData.sublistView(body).getUint32(4, Endian.big);
+            final compressed = Uint8List.sublistView(body, 8, 8 + size);
+            final json = jsonDecode(
+              utf8.decode(gzip.decode(compressed)),
+            ) as Map<String, dynamic>;
+            initialJson = json;
+          }
+          if (header.flags & DoubaoFlags.negSequence != 0) {
+            await connection.sendBytes(
+              _serverFrame(
+                flags: DoubaoFlags.posSequence | DoubaoFlags.negSequence,
+                sequence: 2,
+                payload: const <String, Object?>{
+                  'result': <String, Object?>{'text': 'ok'},
+                },
+              ),
+            );
+          }
+        });
+      });
+      addTearDown(wsServer.close);
+      final ready = Completer<void>();
+      final session = const AsrDoubaoAdapter().openStream(
+        _profile(baseUrl: wsServer.wsBase, model: '').copyWith(
+          language: 'zh',
+          options: const <String, Object?>{'result_type': 'single'},
+        ),
+        const AsrSecretBundle(appId: 'app-1', accessToken: 'token-1'),
+        AsrStreamOutput(
+          onReady: () {
+            if (!ready.isCompleted) ready.complete();
+          },
+        ),
+      );
+      addTearDown(() async {
+        try {
+          await session.close();
+        } catch (_) {}
+      });
+      await wsServer.waitForConnections(1);
+      await ready.future.timeout(const Duration(seconds: 5));
+      await waitForCondition(
+        () => initialJson != null,
+        timeout: const Duration(seconds: 5),
+        reason: 'initial Doubao request payload',
+      );
+      final connection = wsServer.connections.single;
+      expect(connection.headers['x-api-resource-id'], [
+        AsrDoubaoAdapter.defaultResourceId,
+      ]);
+      final request = initialJson!['request']! as Map;
+      expect(request['model_name'], 'bigmodel');
+      expect(request.containsKey('language'), isFalse);
+      expect(request.containsKey('result_type'), isFalse);
+      await session.close();
     });
 
     test('buildBatch/openStream invalid base URL fail with invalidRequest', () {

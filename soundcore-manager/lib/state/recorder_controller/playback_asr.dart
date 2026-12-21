@@ -188,6 +188,13 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       _asrFinalTokenByFileId.remove(_asrFinalTokenByFileId.keys.first);
     }
     _claimAsrFileOwner(fileId, event.takeToken);
+    final metadataKey = _recordingKey(fileId: fileId, path: path);
+    final existingMeta = _transcriptMetadata[metadataKey];
+    _transcriptMetadata[metadataKey] = TranscriptMetadata(
+      provider: _activeAsrProviderId(),
+      sourceLanguage: existingMeta?.sourceLanguage,
+      revision: existingMeta?.revision ?? 0,
+    );
     stderr.writeln(
       '[Asr] final stored file=$fileId path=${path == null ? "-" : "yes"} '
       'len=${text.length} token=${event.takeToken}',
@@ -211,13 +218,11 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     transcriptsByPath[path] = text;
     final key = _recordingKey(fileId: fileId, path: path);
     final metadata = _transcriptMetadata[key];
-    if (metadata != null) {
-      _transcriptMetadata[key] = TranscriptMetadata(
-        provider: metadata.provider,
-        sourceLanguage: metadata.sourceLanguage,
-        revision: metadata.revision + 1,
-      );
-    }
+    _transcriptMetadata[key] = TranscriptMetadata(
+      provider: _activeAsrProviderId(),
+      sourceLanguage: metadata?.sourceLanguage,
+      revision: metadata == null ? 0 : metadata.revision + 1,
+    );
     try {
       await _persistTranscripts(strict: true);
       return LocalTranscriptionOutcome.done(

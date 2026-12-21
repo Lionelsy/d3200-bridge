@@ -132,6 +132,7 @@ class DoubaoResponse {
     this.payloadSize,
     Uint8List? payloadBytes,
     this.payloadMsg,
+    this.decodeFailed = false,
   }) : payloadBytes = payloadBytes ?? _emptyBytes;
 
   final DoubaoHeader header;
@@ -144,6 +145,11 @@ class DoubaoResponse {
   final int? payloadSize;
   final Uint8List payloadBytes;
   final Object? payloadMsg;
+
+  /// True when a non-empty payload failed gzip decompression or JSON decoding.
+  /// Callers must treat this as an error instead of silently reusing stale
+  /// partial text (especially for the final response frame).
+  final bool decodeFailed;
 
   bool get isServerError =>
       messageType == DoubaoMessageType.serverErrorResponse ||
@@ -314,25 +320,28 @@ DoubaoResponse parseDoubaoResponse(Uint8List bytes, {bool decompress = true}) {
   }
   final rawPayload = Uint8List.fromList(payload);
   var decodedBytes = rawPayload;
+  var decodeFailed = false;
   if (rawPayload.isNotEmpty &&
       header.compression == DoubaoCompression.gzip &&
       decompress) {
     try {
       decodedBytes = Uint8List.fromList(gzip.decode(rawPayload));
     } catch (_) {
-      // Keep raw bytes; the caller treats a missing payload as an error.
+      decodeFailed = true;
       decodedBytes = rawPayload;
     }
   }
   Object? payloadMsg;
-  if (decodedBytes.isNotEmpty &&
+  if (!decodeFailed &&
+      decodedBytes.isNotEmpty &&
       header.serialization == DoubaoSerialization.json) {
     try {
       payloadMsg = jsonDecode(utf8.decode(decodedBytes));
     } catch (_) {
+      decodeFailed = true;
       payloadMsg = null;
     }
-  } else if (decodedBytes.isNotEmpty) {
+  } else if (!decodeFailed && decodedBytes.isNotEmpty) {
     payloadMsg = decodedBytes;
   }
 
@@ -347,5 +356,6 @@ DoubaoResponse parseDoubaoResponse(Uint8List bytes, {bool decompress = true}) {
     payloadSize: payloadSize,
     payloadBytes: decodedBytes,
     payloadMsg: payloadMsg,
+    decodeFailed: decodeFailed,
   );
 }

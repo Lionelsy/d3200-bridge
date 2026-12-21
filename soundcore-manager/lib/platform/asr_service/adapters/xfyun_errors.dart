@@ -9,7 +9,7 @@ AsrProviderError mapXfyunIatCode(
   String? messageKeyOverride,
 }) {
   final code = _parseCode(rawCode);
-  final providerCode = code?.toString() ?? (rawCode?.toString());
+  final providerCode = sanitizeAsrProviderCode(code?.toString() ?? rawCode);
   if (code == 10005) {
     return AsrProviderError(
       kind: AsrProviderErrorKind.auth,
@@ -85,7 +85,7 @@ AsrProviderError mapXfyunLfasrCode(
     return AsrProviderError(
       kind: AsrProviderErrorKind.auth,
       httpStatus: httpStatus,
-      providerCode: code?.toString() ?? rawCode?.toString(),
+      providerCode: sanitizeAsrProviderCode(code?.toString() ?? rawCode),
       userMessageKey: AsrErrorKeys.auth,
     );
   }

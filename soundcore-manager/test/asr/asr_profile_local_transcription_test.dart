@@ -1,4 +1,4 @@
-// Track D: detail-page local file transcription through the RecorderController
+// Detail-page local file transcription through the RecorderController
 // and active cloud profiles.
 //
 // Covers:
@@ -41,6 +41,7 @@ import 'package:path/path.dart' as p;
 
 import '../support/app_test_root.dart';
 import '../support/asr_cloud_fakes.dart';
+import '../support/asr_fakes.dart';
 import '../support/wav_cleanup_fixtures.dart';
 
 late AppTestRoot _root;
@@ -96,6 +97,7 @@ class _FakeLfasrHttp {
   static Future<_FakeLfasrHttp> start({
     required String uploadJson,
     required List<String> resultJsonSequence,
+    Completer<void>? responseGate,
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final fake = _FakeLfasrHttp._(server);
@@ -113,20 +115,25 @@ class _FakeLfasrHttp {
           bodyBytes: Uint8List.fromList(body),
         ),
       );
-      request.response.persistentConnection = false;
-      request.response.headers.contentType = ContentType.json;
-      if (request.uri.path == '/v2/api/upload') {
-        request.response.write(uploadJson);
-      } else if (request.uri.path == '/v2/api/getResult') {
-        final index = resultIndex < resultJsonSequence.length
-            ? resultIndex
-            : resultJsonSequence.length - 1;
-        resultIndex++;
-        request.response.write(resultJsonSequence[index]);
-      } else {
-        request.response.statusCode = HttpStatus.notFound;
+      if (responseGate != null) await responseGate.future;
+      try {
+        request.response.persistentConnection = false;
+        request.response.headers.contentType = ContentType.json;
+        if (request.uri.path == '/v2/api/upload') {
+          request.response.write(uploadJson);
+        } else if (request.uri.path == '/v2/api/getResult') {
+          final index = resultIndex < resultJsonSequence.length
+              ? resultIndex
+              : resultJsonSequence.length - 1;
+          resultIndex++;
+          request.response.write(resultJsonSequence[index]);
+        } else {
+          request.response.statusCode = HttpStatus.notFound;
+        }
+        await request.response.close();
+      } catch (_) {
+        // The client aborted or timed out while the response was gated.
       }
-      await request.response.close();
     });
     return fake;
   }
@@ -177,14 +184,18 @@ AsrProfile _profile({
   required String id,
   required String provider,
   String baseUrl = '',
+  String model = '',
   int timeoutMs = 10000,
+  int chunkSeconds = 6,
   Map<String, Object?> options = const <String, Object?>{},
 }) => AsrProfile(
   id: id,
   label: provider,
   provider: provider,
   baseUrl: baseUrl,
+  model: model,
   timeoutMs: timeoutMs,
+  chunkSeconds: chunkSeconds,
   options: options,
   secretRef: 'memory:$id',
 );
@@ -193,6 +204,7 @@ Future<AsrService> _serviceFor({
   required AsrProfile profile,
   required AsrSecretBundle secret,
   AsrHttpClient? httpClient,
+  AsrRetryPolicy retryPolicy = const AsrRetryPolicy(),
 }) async {
   final store = AsrProfileStore(
     fileResolver: () async =>
@@ -217,6 +229,7 @@ Future<AsrService> _serviceFor({
     profileTransaction: AsrProfileTransaction(profileStore: store),
     profileSecretStore: memory,
     pcmPort: 0,
+    retryPolicy: retryPolicy,
     logSink: (_) {},
   );
   addTearDown(service.dispose);
@@ -427,6 +440,83 @@ void main() {
     expect(c.localTranscription.value, isNull);
   });
 
+  test('openAi-compatible local transcript uses fieldProfile multipart, chunks, and retries 429', () async {
+    final server = await FakeAsrServer.start();
+    addTearDown(server.close);
+    server.transcriptionStatusFor = (upload) =>
+        upload.index == 0 ? 429 : 200;
+    server.transcriptionRetryAfter = '0';
+    server.transcriptionText = (upload) => '块${upload.index}';
+
+    const fileId = 3003;
+    final path = _writeWav16k(fileId, 7);
+    final asr = await _serviceFor(
+      profile: _profile(
+        id: 'p_openai_local',
+        provider: AsrProviderIds.openAi,
+        baseUrl: server.baseUrl,
+        model: 'FunAudioLLM/SenseVoiceSmall',
+        options: const <String, Object?>{'fieldProfile': 'minimal'},
+      ),
+      secret: const AsrSecretBundle(apiKey: 'sk-local-profile'),
+      retryPolicy: const AsrRetryPolicy(
+        baseDelay: Duration(milliseconds: 5),
+        maxDelay: Duration(milliseconds: 5),
+      ),
+    );
+    final c = _controller(asr);
+    await c.loadAsrSettings();
+
+    final outcome = await c.transcribeLocalExport(path);
+
+    expect(outcome.status, LocalTranscriptionStatus.done);
+    expect(outcome.text, '块1块2');
+    expect(server.openAiBatches, hasLength(3));
+    for (final upload in server.openAiBatches) {
+      expect(upload.fields.keys.toSet(), <String>{'model'});
+      expect(upload.fields['model'], 'FunAudioLLM/SenseVoiceSmall');
+      expect(upload.authorization, 'Bearer sk-local-profile');
+    }
+    expect(server.openAiBatches[0].wavBytes.length, 44 + 6 * 32000);
+    expect(server.openAiBatches[1].wavBytes.length, 44 + 6 * 32000);
+    expect(server.openAiBatches[2].wavBytes.length, 44 + 1 * 32000);
+  });
+
+  test('local profile transcription cancel maps to cancelled, not failed', () async {
+    final server = await FakeAsrServer.start();
+    addTearDown(server.close);
+    server.transcriptionDelay = const Duration(milliseconds: 500);
+    server.transcriptionText = (_) => '不应到达';
+
+    const fileId = 3004;
+    final path = _writeWav16k(fileId, 1);
+    final asr = await _serviceFor(
+      profile: _profile(
+        id: 'p_openai_cancel',
+        provider: AsrProviderIds.openAi,
+        baseUrl: server.baseUrl,
+        model: 'gpt-transcribe',
+      ),
+      secret: const AsrSecretBundle(apiKey: 'sk-cancel-profile'),
+    );
+    final c = _controller(asr);
+    await c.loadAsrSettings();
+
+    final future = c.transcribeLocalExport(path);
+    await waitUntil(
+      () => c.localTranscription.value != null,
+      reason: 'local transcription started',
+    );
+    await waitUntil(
+      () => server.openAiTranscriptionRequests >= 1,
+      reason: 'upload in flight',
+    );
+    c.cancelLocalTranscription();
+    final outcome = await future.timeout(const Duration(seconds: 3));
+    expect(outcome.status, LocalTranscriptionStatus.cancelled);
+    expect(c.localTranscription.value, isNull);
+  });
+
   test('xfyunLfasr fileMode=auto routes <=55 s files to signed IAT only', () async {
     final ws = await FakeCloudWsServer.start((connection) {
       connection.incoming.listen((data) async {
@@ -603,6 +693,95 @@ void main() {
     final stored = await TranscriptStore.load();
     expect(stored.byPath[path], '长文件批量');
     expect(stored.byFileId[fileId], '长文件批量');
+  });
+
+  test('xfyunLfasr slow upload timeout maps to failure instead of hanging', () async {
+    final gate = Completer<void>();
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete();
+    });
+    final http = await _FakeLfasrHttp.start(
+      uploadJson: '{"code":"000000","data":"order-slow"}',
+      resultJsonSequence: const <String>[],
+      responseGate: gate,
+    );
+    addTearDown(http.close);
+
+    const fileId = 3012;
+    final path = _writeWav16k(fileId, 60);
+    final asr = await _serviceFor(
+      profile: _profile(
+        id: 'p_lfasr_slow',
+        provider: AsrProviderIds.xfyunLfasr,
+        baseUrl: 'http://127.0.0.1:${http.port}',
+        timeoutMs: 1000,
+        options: const <String, Object?>{'fileMode': 'lfasr'},
+      ),
+      secret: const AsrSecretBundle(
+        appId: 'app-slow',
+        apiSecret: 'secret-slow',
+      ),
+      retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+    );
+    final c = _controller(asr);
+    await c.loadAsrSettings();
+
+    final stopwatch = Stopwatch()..start();
+    final outcome = await c.transcribeLocalExport(path).timeout(
+      const Duration(seconds: 4),
+    );
+
+    expect(outcome.status, LocalTranscriptionStatus.failed);
+    expect(outcome.message, isNotEmpty);
+    expect(outcome.text, isEmpty);
+    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 3)));
+    expect(http.requests, hasLength(1));
+    expect(http.requests.single.uri.path, '/v2/api/upload');
+  });
+
+  test('xfyunLfasr slow upload cancellation returns cancelled promptly', () async {
+    final gate = Completer<void>();
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete();
+    });
+    final http = await _FakeLfasrHttp.start(
+      uploadJson: '{"code":"000000","data":"order-cancel"}',
+      resultJsonSequence: const <String>[],
+      responseGate: gate,
+    );
+    addTearDown(http.close);
+
+    const fileId = 3013;
+    final path = _writeWav16k(fileId, 60);
+    final asr = await _serviceFor(
+      profile: _profile(
+        id: 'p_lfasr_cancel',
+        provider: AsrProviderIds.xfyunLfasr,
+        baseUrl: 'http://127.0.0.1:${http.port}',
+        timeoutMs: 5000,
+        options: const <String, Object?>{'fileMode': 'lfasr'},
+      ),
+      secret: const AsrSecretBundle(
+        appId: 'app-cancel',
+        apiSecret: 'secret-cancel',
+      ),
+    );
+    final c = _controller(asr);
+    await c.loadAsrSettings();
+
+    final future = c.transcribeLocalExport(path);
+    await waitUntil(
+      () => http.requests.any((request) => request.uri.path == '/v2/api/upload'),
+      reason: 'LFASR upload reached gated server',
+    );
+    final stopwatch = Stopwatch()..start();
+    c.cancelLocalTranscription();
+    final outcome = await future.timeout(const Duration(seconds: 2));
+
+    expect(outcome.status, LocalTranscriptionStatus.cancelled);
+    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
+    expect(http.requests, hasLength(1));
+    gate.complete();
   });
 
   test('xfyunLfasr auto 10105/11200 falls back to segmented IAT and surfaces notice', () async {

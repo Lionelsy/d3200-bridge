@@ -8060,7 +8060,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsAsrDeleteBody.
   ///
   /// In zh, this message translates to:
-  /// **'将删除配置「{name}」及其保存的凭据；历史录音与转写不受影响。'**
+  /// **'将删除配置「{name}」及其保存的凭据；从旧版本迁移的遗留密钥条目会保留；历史录音与转写不受影响。'**
   String settingsAsrDeleteBody(String name);
 
   /// No description provided for @settingsAsrDeleteConfirmAction.
@@ -8326,6 +8326,66 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'豆包文件转写失败，当前仅支持实时录音转写'**
   String get settingsAsrErrorFileRealtimeOnly;
+
+  /// No description provided for @settingsAsrProfileDeleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已删除服务配置。'**
+  String get settingsAsrProfileDeleted;
+
+  /// No description provided for @settingsAsrProfileDiscarded.
+  ///
+  /// In zh, this message translates to:
+  /// **'已放弃未确认的更改。'**
+  String get settingsAsrProfileDiscarded;
+
+  /// No description provided for @settingsAsrProfileBlockedRetry.
+  ///
+  /// In zh, this message translates to:
+  /// **'重试保存'**
+  String get settingsAsrProfileBlockedRetry;
+
+  /// No description provided for @settingsAsrProfileBlockedDiscard.
+  ///
+  /// In zh, this message translates to:
+  /// **'放弃未确认更改'**
+  String get settingsAsrProfileBlockedDiscard;
+
+  /// No description provided for @settingsAsrOptionNoAuth.
+  ///
+  /// In zh, this message translates to:
+  /// **'无需 API Key'**
+  String get settingsAsrOptionNoAuth;
+
+  /// No description provided for @settingsAsrProfileSelectTooltip.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择此服务'**
+  String get settingsAsrProfileSelectTooltip;
+
+  /// No description provided for @settingsAsrProfileSelectedTooltip.
+  ///
+  /// In zh, this message translates to:
+  /// **'已选中'**
+  String get settingsAsrProfileSelectedTooltip;
+
+  /// No description provided for @settingsAsrOptionOffSelectTooltip.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭转写服务'**
+  String get settingsAsrOptionOffSelectTooltip;
+
+  /// No description provided for @asrHealthFailedNextStep.
+  ///
+  /// In zh, this message translates to:
+  /// **'请检查配置并点击「重新检测」，或点击「发送测试音频」验证服务'**
+  String get asrHealthFailedNextStep;
+
+  /// No description provided for @asrHealthFailedWithNextStep.
+  ///
+  /// In zh, this message translates to:
+  /// **'{reason}；下一步：{nextStep}'**
+  String asrHealthFailedWithNextStep(String reason, String nextStep);
 }
 
 class _AppLocalizationsDelegate

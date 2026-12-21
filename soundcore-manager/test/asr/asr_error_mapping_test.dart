@@ -153,6 +153,32 @@ void main() {
     );
   });
 
+  test('error.code shapes providerCode with sanitization and never echoes raw body', () {
+    final error = mapOpenAiHttpError(
+      status: 400,
+      body: '{"error":{"code":"model_not_found","message":"echo sk-server-secret"}}',
+    );
+    expect(error.kind, AsrProviderErrorKind.invalidRequest);
+    expect(error.providerCode, 'model_not_found');
+    expect(error.toString(), isNot(contains('sk-server-secret')));
+    expect(error.toString(), isNot(contains('echo')));
+    expect(error.toString(), isNot(contains('raw')));
+
+    final hostile = mapOpenAiHttpError(
+      status: 400,
+      body:
+          '{"error":{"code":"bad code\\n\\u0000sk-leak-${'x' * 80}","message":"raw"}}',
+    );
+    expect(hostile.providerCode, isNotNull);
+    expect(hostile.providerCode!.length, lessThanOrEqualTo(64));
+    expect(
+      hostile.providerCode,
+      matches(RegExp(r'^[A-Za-z0-9_.:-]+$')),
+      reason: 'providerCode is restricted to a small ASCII charset',
+    );
+    expect(hostile.toString(), isNot(contains('raw')));
+  });
+
   test('adapters map HTTP errors through parseBatchResponse without body leaks', () {
     final profile = AsrProfile(
       id: 'p_errors01',

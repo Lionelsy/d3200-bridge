@@ -8,6 +8,7 @@ import 'package:anker_recorder/platform/asr_provider_adapter.dart';
 import 'package:anker_recorder/platform/asr_secret_bundle.dart';
 import 'package:anker_recorder/platform/asr_service/adapters/xfyun_iat_adapter.dart';
 import 'package:anker_recorder/platform/asr_service/adapters/xfyun_lfasr_adapter.dart';
+import 'package:anker_recorder/platform/asr_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/asr_cloud_fakes.dart';
@@ -273,28 +274,100 @@ void main() {
       expect(jsonEncode(last), '{"data":{"status":2}}');
     });
 
-    test('wpg dynamic correction apd/rpl merge', () {
+    test('wpgs official pgs/rg sequence uses closed sn ranges, max-sc cw and seg_id/ls', () {
+      // Official shape from iFlytek IAT WebAPI documentation (/v2/iat,
+      // business.dwa=wpgs, dynamic correction): results carry sn, pgs
+      // (apd|rpl), rg=[start,end] (closed sn range replaced by an rpl result),
+      // ls=true on the last result of a segment, optional seg_id, and ws[].cw[]
+      // candidates with confidence sc. A replacement result's own sn sits
+      // outside the range it replaces, so deleting the closed range must not
+      // discard earlier slices.
       final merger = XfyunIatResultMerger();
-      String apply(int sn, String text, {String pgs = 'apd', List<int>? rg}) {
-        return merger.apply(<String, Object?>{
-          'sn': sn,
-          'pgs': pgs,
-          ...?(rg == null ? null : <String, Object?>{'rg': rg}),
-          'ws': <Object?>[
+      Map<String, Object?> result({
+        required int sn,
+        String? pgs,
+        List<int>? rg,
+        bool? ls,
+        Object? segId,
+        List<Map<String, Object?>>? ws,
+      }) => <String, Object?>{
+        'sn': sn,
+        'pgs': ?pgs,
+        'rg': ?rg,
+        'ls': ?ls,
+        'seg_id': ?segId,
+        'ws': ws ??
+            <Object?>[
+              <String, Object?>{
+                'cw': <Object?>[
+                  <String, Object?>{'w': '', 'sc': 1},
+                ],
+              },
+            ],
+      };
+      String apply(Map<String, Object?> item) => merger.apply(item);
+      List<Map<String, Object?>> word(String text, {bool withSc = true}) =>
+          <Map<String, Object?>>[
+            <String, Object?>{
+              'w': text,
+              if (withSc) 'sc': 1,
+            },
+          ];
+
+      expect(apply(result(sn: 1, pgs: 'apd', segId: 's1', ws: word('今天'))), '今天');
+      expect(apply(result(sn: 2, pgs: 'apd', segId: 's1', ws: word('天气'))), '今天天气');
+      expect(
+        apply(result(sn: 3, pgs: 'rpl', rg: <int>[1, 2], segId: 's1', ws: word('今天天气真'))),
+        '今天天气真',
+        reason: 'closed sn range [1,2] removes both slices; open interval would keep 天气',
+      );
+      // cw candidates pick the highest sc (not concatenation), falling back to
+      // the first candidate when sc is absent.
+      expect(
+        apply(result(
+          sn: 4,
+          pgs: 'apd',
+          segId: 's1',
+          ws: <Map<String, Object?>>[
             <String, Object?>{
               'cw': <Object?>[
-                <String, Object?>{'w': text},
+                <String, Object?>{'w': '错', 'sc': 0.2},
+                <String, Object?>{'w': '不错', 'sc': 0.9},
+                <String, Object?>{'w': '还行', 'sc': 0.5},
               ],
             },
           ],
-        });
-      }
-
-      expect(apply(1, '今天'), '今天');
-      expect(apply(2, '天'), '今天天');
-      expect(apply(3, '天气', pgs: 'rpl', rg: <int>[2, 3]), '今天天气');
-      expect(apply(4, '很好'), '今天天气很好');
-      expect(merger.text, '今天天气很好');
+        )),
+        '今天天气真不错',
+      );
+      expect(
+        apply(result(
+          sn: 5,
+          pgs: 'apd',
+          segId: 's1',
+          ws: <Map<String, Object?>>[
+            <String, Object?>{
+              'cw': <Object?>[
+                <String, Object?>{'w': '。'},
+                <String, Object?>{'w': '？'},
+              ],
+            },
+          ],
+        )),
+        '今天天气真不错。',
+        reason: 'first candidate wins when no cw candidate has sc',
+      );
+      // A new seg_id commits the previous segment before appending; ls=true
+      // commits the active segment as final.
+      expect(
+        apply(result(sn: 1, pgs: 'apd', segId: 's2', ws: word('第二段'))),
+        '今天天气真不错。第二段',
+      );
+      expect(
+        apply(result(sn: 2, pgs: 'apd', ls: true, segId: 's2', ws: word('结束'))),
+        '今天天气真不错。第二段结束',
+      );
+      expect(apply(result(sn: 1, pgs: 'apd', segId: 's2', ws: word('新段'))), '今天天气真不错。第二段结束新段');
       merger.clear();
       expect(merger.text, '');
       expect(merger.isEmpty, isTrue);
@@ -769,6 +842,50 @@ void main() {
     });
   });
 
+  group('IAT cancellation', () {
+    test('transcribePcm16k abort cancels promptly without waiting for server final', () async {
+      final ws = await FakeCloudWsServer.start((connection) {
+        connection.incoming.listen((_) {});
+      });
+      addTearDown(ws.close);
+      final preAborted = AsrRequestAbort()..abort();
+      await expectLater(
+        const AsrXfyunIatAdapter().transcribePcm16k(
+          _iatProfile(baseUrl: '${ws.wsBase}/v2/iat'),
+          _secret,
+          _pcmFrame(),
+          timeout: const Duration(seconds: 5),
+          abort: preAborted,
+        ),
+        throwsA(isA<AsrRequestCancelledException>()),
+      );
+      expect(ws.connections, isEmpty);
+
+      final abort = AsrRequestAbort();
+      final future = const AsrXfyunIatAdapter().transcribePcm16k(
+        _iatProfile(baseUrl: '${ws.wsBase}/v2/iat'),
+        _secret,
+        _pcmFrame(),
+        timeout: const Duration(seconds: 5),
+        abort: abort,
+      );
+      await ws.waitForConnections(1);
+      await waitForCondition(
+        () => ws.connections.single.messages.isNotEmpty,
+        timeout: const Duration(seconds: 5),
+        reason: 'IAT stream receives audio before cancel',
+      );
+      final stopwatch = Stopwatch()..start();
+      abort.abort();
+      await expectLater(future, throwsA(isA<AsrRequestCancelledException>()));
+      expect(
+        stopwatch.elapsed,
+        lessThan(const Duration(seconds: 1)),
+        reason: 'abort must not wait for the final timeout',
+      );
+    });
+  });
+
   group('LFASR adapter', () {
     test('metadata, schema, upload/getResult request wire and golden signa', () {
       final adapter = AsrXfyunLfasrAdapter(
@@ -1131,6 +1248,45 @@ void main() {
       expect(notices, [AsrXfyunLfasrAdapter.fallbackIatNoticeKey]);
       // IAT fallback for 60 s splits into at least two ≤55 s segments.
       expect(wsServer.connections.length, greaterThanOrEqualTo(2));
+    });
+
+    test('transcribeFile abort cancels pre-aborted and mid-poll promptly', () async {
+      final http = await _FakeLfasrHttp.start(
+        uploadJson: '{"code":"000000","data":"order-abort"}',
+        resultJsonSequence: const <String>[
+          '{"code":"000000","data":{"orderInfo":{"status":3}}}',
+        ],
+      );
+      addTearDown(http.close);
+      final preAborted = AsrRequestAbort()..abort();
+      await expectLater(
+        const AsrXfyunLfasrAdapter().transcribeFile(
+          _lfasrProfile(baseUrl: 'http://127.0.0.1:${http.port}'),
+          _secret,
+          _wav16k(56),
+          abort: preAborted,
+        ),
+        throwsA(isA<AsrRequestCancelledException>()),
+      );
+      expect(http.requests, isEmpty);
+
+      final abort = AsrRequestAbort();
+      final future = const AsrXfyunLfasrAdapter().transcribeFile(
+        _lfasrProfile(baseUrl: 'http://127.0.0.1:${http.port}'),
+        _secret,
+        _wav16k(56),
+        pollInterval: const Duration(seconds: 10),
+        abort: abort,
+      );
+      await waitForCondition(
+        () => http.requests.any((r) => r.uri.path == '/v2/api/getResult'),
+        timeout: const Duration(seconds: 5),
+        reason: 'LFASR reaches getResult polling before cancel',
+      );
+      final stopwatch = Stopwatch()..start();
+      abort.abort();
+      await expectLater(future, throwsA(isA<AsrRequestCancelledException>()));
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
     });
   });
 }

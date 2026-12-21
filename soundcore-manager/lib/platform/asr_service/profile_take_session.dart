@@ -1,10 +1,11 @@
 part of '../asr_service.dart';
 
-/// Live take session backed by a Track D cloud provider adapter.
+/// Live take session backed by a cloud provider adapter.
 ///
 /// It owns the same PcmTap loopback input and stop/final lifecycle as
-/// [_TakeSession], but forwards 16 kHz PCM into `adapter.openStream` (or, for
-/// an LFASR profile without an IAT key, uploads the accumulated take on stop).
+/// [_TakeSession], but forwards audio into `adapter.openStream` (streaming
+/// profiles), chunks batch uploads for OpenAI-compatible profiles in batch
+/// mode, or uploads the accumulated take on stop for an LFASR-only profile.
 class _ProfileTakeSession implements _TakeSessionHandle {
   _ProfileTakeSession({
     required this.service,
@@ -47,6 +48,9 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   AsrProviderAdapter? _streamAdapter;
   AsrProfile? _streamProfile;
   bool _lfasrBatchMode = false;
+  bool _batchMode = false;
+  bool _streamNeeds48k = false;
+  bool _paused = false;
 
   bool _stopping = false;
   bool _finished = false;
@@ -59,6 +63,17 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   String? _finalText;
   Future<void>? _stopFuture;
   Future<void>? _lfasrStopFuture;
+  AsrRequestAbort? _lfasrAbort;
+
+  // Batch mode (OpenAI-compatible live takes).
+  Timer? _chunkTimer;
+  final BytesBuilder _batchBuffer = BytesBuilder(copy: false);
+  final ListQueue<Uint8List> _batchQueue = ListQueue<Uint8List>();
+  bool _batchLoopActive = false;
+  Future<void> _batchChain = Future<void>.value();
+  AsrRequestAbort? _batchAbort;
+  String _batchText = '';
+  static const int _maxBatchPendingChunks = 8;
 
   // Audio (PcmTap loopback).
   Socket? _audio;
@@ -72,6 +87,14 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   int _reconnectAttempts = 0;
   static const int _maxReconnectAttempts = 3;
 
+  void _log(String message, {Iterable<String> extra = const <String>[]}) {
+    final secrets = <String>{
+      ...?_secret?.values,
+      ...extra,
+    };
+    log(redactAsrSecretText(message, secrets: secrets));
+  }
+
   @override
   bool get isStopping => _stopping || _finished || _aborted;
 
@@ -80,11 +103,23 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     final l = AppL10n.current;
     return _lfasrBatchMode && _streamAdapter == null
         ? l.asrConfigModeBatch
+        : _batchMode
+        ? l.asrConfigModeBatch
         : l.asrConfigModeStream;
   }
 
   @override
   Future<void> start() async {
+    if (service._profileBlocked || service._secretSavePending) {
+      service._sessionAuthFailed(
+        this,
+        service._profileBlocked
+            ? AppL10n.current.settingsAsrProfileBlocked
+            : AppL10n.current.asrSecretKeyStateUnconfirmed,
+      );
+      await abort();
+      return;
+    }
     unawaited(_connectAudio());
     try {
       final resolved = await service._readBundleForProfile(
@@ -107,6 +142,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
         return;
       }
       _secret = secret;
+      service._rememberSecrets(secret.values);
       if (profile.provider == AsrProviderIds.xfyunLfasr) {
         if (secret.apiKey.trim().isNotEmpty) {
           _streamProfile = profile.copyWith(
@@ -121,14 +157,20 @@ class _ProfileTakeSession implements _TakeSessionHandle {
           _startLfasrBatch();
           return;
         }
+      } else if (adapter is AsrOpenAiAdapter &&
+          (profile.mode == AsrMode.batch ||
+              service._transport == _Transport.batch)) {
+        _startBatch();
+        return;
       } else {
         _streamAdapter = adapter;
         _streamProfile = profile;
+        _streamNeeds48k = adapter is AsrOpenAiAdapter;
       }
       _openStreamSession();
     } catch (error) {
-      final safe = redactAsrSecretText('$error');
-      log('[ASR] profile take start failed: $safe');
+      final safe = service._redactSensitive('$error');
+      _log('[ASR] profile take start failed: $safe');
       service._sessionLost(this, AppL10n.current.asrHealthCheckFailed(safe));
       await abort();
     }
@@ -142,8 +184,162 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     service._sessionReady(this);
   }
 
-  void _openStreamSession() {
+  void _startBatch() {
     if (_finished || _stopping || _aborted) return;
+    _batchMode = true;
+    _startChunkTimer();
+    service._sessionReady(this);
+  }
+
+  void _startChunkTimer() {
+    _chunkTimer?.cancel();
+    final seconds = profile.chunkSeconds.clamp(
+      AsrSettings.minChunkSeconds,
+      AsrSettings.maxChunkSeconds,
+    );
+    _chunkTimer = Timer.periodic(Duration(seconds: seconds), (_) {
+      _dispatchBatchChunk();
+    });
+  }
+
+  void _dispatchBatchChunk() {
+    if (_finished || _aborted || _finalEmitted) return;
+    final raw = _batchBuffer.takeBytes();
+    if (raw.isEmpty) return;
+    if (_batchQueue.length >= _maxBatchPendingChunks) {
+      final dropped = _batchQueue.removeFirst();
+      _log(
+        '[ASR] 批量待发队列已满（上限 $_maxBatchPendingChunks 块），'
+        '丢弃最旧未发分块（${dropped.length} 字节）',
+      );
+    }
+    _batchQueue.add(raw);
+    _pumpBatchQueue();
+  }
+
+  void _pumpBatchQueue() {
+    if (_batchLoopActive) return;
+    _batchLoopActive = true;
+    final next = _batchChain.then((_) => _drainBatchQueue());
+    _batchChain = next.catchError((Object _) {});
+  }
+
+  Future<void> _drainBatchQueue() async {
+    try {
+      while (_batchQueue.isNotEmpty) {
+        if (_aborted || _finalEmitted) return;
+        final raw = _batchQueue.removeFirst();
+        try {
+          await _postBatchChunk(raw);
+        } catch (error) {
+          _log('[ASR] 批量分块中断：$error');
+        }
+      }
+    } finally {
+      _batchLoopActive = false;
+    }
+  }
+
+  Future<void> _sleepUnlessAborted(
+    Duration delay,
+    AsrRequestAbort abort,
+  ) async {
+    if (abort.isAborted || delay <= Duration.zero) return;
+    final completer = Completer<void>();
+    Timer? timer;
+    var settled = false;
+    void finish() {
+      if (settled) return;
+      settled = true;
+      timer?.cancel();
+      if (!completer.isCompleted) completer.complete();
+    }
+
+    timer = Timer(delay, finish);
+    abort.whenAborted.then((_) => finish());
+    await completer.future;
+  }
+
+  Future<void> _postBatchChunk(Uint8List pcm16) async {
+    if (_finished || _aborted || _finalEmitted) return;
+    final secret = _secret;
+    if (secret == null) return;
+    final wav = buildWav16k(pcm16);
+    final requestAbort = AsrRequestAbort();
+    _batchAbort = requestAbort;
+    bool stopped() =>
+        _aborted || _finished || _finalEmitted || requestAbort.isAborted;
+    try {
+      final request = adapter.buildBatch(profile, secret, wav16k: wav);
+      final response = await service._httpClient.sendWithRetry(
+        request,
+        policy: service._retryPolicy,
+        timeout: Duration(milliseconds: profile.timeoutMs),
+        abort: requestAbort,
+        shouldStop: stopped,
+        onRetry: (error, nextAttempt, delay) {
+          _log(
+            '[ASR] 批量分块第 $nextAttempt 次尝试（${error.kind.name}'
+            '${error.statusCode == null ? '' : ' ${error.statusCode}'}，'
+            '等待 ${delay.inMilliseconds}ms）',
+          );
+        },
+        sleep: (delay) => _sleepUnlessAborted(delay, requestAbort),
+      );
+      final text = adapter.parseBatchResponse(
+        response.statusCode,
+        response.headers,
+        response.text,
+      );
+      if (stopped()) return;
+      if (text.isNotEmpty) {
+        _batchText = joinAsrText(_batchText, text);
+        service._emitPartial(this, _batchText);
+      }
+      service._sessionReady(this);
+    } on AsrRequestCancelledException {
+      return;
+    } on AsrProviderException catch (error) {
+      if (stopped()) return;
+      final l = AppL10n.current;
+      final message = service._renderAsrErrorKey(error.error.userMessageKey);
+      final safe = message.isEmpty ? l.settingsAsrErrorUnknown : message;
+      _log(
+        '[ASR] 批量分块失败 kind=${error.error.kind.name} '
+        'code=${sanitizeAsrProviderCode(error.error.providerCode) ?? "-"} '
+        'message=$safe',
+      );
+      if (error.error.kind == AsrProviderErrorKind.auth) {
+        service._sessionAuthFailed(this, safe);
+        unawaited(abort());
+      } else {
+        service._sessionBatchFailed(this, safe);
+        service._emitError(this, error.error.userMessageKey);
+      }
+    } on AsrTransportException catch (error) {
+      if (stopped()) return;
+      final safe = service._redactSensitive(error.message);
+      _log('[ASR] 批量分块失败：$safe');
+      if (error.isAuth) {
+        service._sessionAuthFailed(this, safe);
+        unawaited(abort());
+      } else {
+        service._sessionBatchFailed(this, safe);
+        service._emitError(this, 'batch_failed');
+      }
+    } catch (error) {
+      if (stopped()) return;
+      final safe = service._redactSensitive('$error');
+      _log('[ASR] 批量分块异常：$safe');
+      service._sessionBatchFailed(this, safe);
+      service._emitError(this, 'batch_failed');
+    } finally {
+      if (identical(_batchAbort, requestAbort)) _batchAbort = null;
+    }
+  }
+
+  void _openStreamSession() {
+    if (_finished || _stopping || _aborted || _paused) return;
     final streamAdapter = _streamAdapter;
     final streamProfile = _streamProfile;
     final secret = _secret;
@@ -153,23 +349,33 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     final generation = ++_sessionGeneration;
     _streamReady = false;
     try {
-      final session = streamAdapter.openStream(
-        streamProfile,
-        secret,
-        AsrStreamOutput(
-          onReady: () => _onStreamReady(generation),
-          onPartial: (text) => _onStreamPartial(generation, text),
-          onFinal: (text) => _onStreamFinal(generation, text),
-          onError: (error) => _onStreamError(generation, error),
-        ),
+      final out = AsrStreamOutput(
+        onReady: () => _onStreamReady(generation),
+        onPartial: (text) => _onStreamPartial(generation, text),
+        onFinal: (text) => _onStreamFinal(generation, text),
+        onError: (error) => _onStreamError(generation, error),
       );
+      final AsrStreamSession session;
+      if (streamAdapter is AsrOpenAiAdapter) {
+        session = streamAdapter.openStreamWithContext(
+          streamProfile,
+          secret,
+          out,
+          token: token,
+          fileId: fileId,
+        );
+      } else {
+        session = streamAdapter.openStream(streamProfile, secret, out);
+      }
       _session = session;
     } on AsrProviderException catch (error) {
       _handleProviderError(generation, error.error);
     } catch (error) {
+      final safe = service._redactSensitive('$error');
+      _log('[ASR] profile stream open failed: $safe');
       _handleProviderError(
         generation,
-        AsrProviderError(
+        const AsrProviderError(
           kind: AsrProviderErrorKind.network,
           userMessageKey: AsrErrorKeys.network,
           retryable: true,
@@ -179,29 +385,24 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   }
 
   void _onStreamReady(int generation) {
-    if (generation != _sessionGeneration ||
-        _finished ||
-        _aborted ||
-        _stopping) {
-      return;
-    }
+    if (generation != _sessionGeneration || _finished || _aborted) return;
     _streamReady = true;
-    _reconnectAttempts = 0;
-    service._sessionReady(this);
-    _flushBufferedAudio();
-  }
-
-  void _flushBufferedAudio() {
-    final session = _session;
-    if (session == null || !_streamReady) return;
+    if (!_stopping) service._sessionReady(this);
+    // Even while stopping, flush whatever PcmTap audio is still buffered so
+    // the adapter's close() can include the tail (P1-4).
     final pending = _stream.takeWithDangling();
     if (pending.isEmpty) return;
+    final session = _session;
+    if (session == null) {
+      _stream.add(pending);
+      return;
+    }
     try {
       session.sendPcm16(pending);
     } catch (error) {
-      log('[ASR] 补发云适配器流式缓冲失败：$error');
+      _log('[ASR] 补发云适配器流式缓冲失败：$error');
       _stream.add(pending);
-      _scheduleReconnect('send flush failed');
+      if (!_stopping) _scheduleReconnect('send flush failed');
     }
   }
 
@@ -214,6 +415,10 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     }
     final segment = raw.trim();
     if (segment.isEmpty) return;
+    // A valid server partial proves the connection works end to end; only
+    // now reset the reconnect ladder so repeated handshake-then-error cycles
+    // still exhaust after the bounded attempts.
+    _reconnectAttempts = 0;
     final combined = joinAsrText(_textPrefix, segment);
     if (combined == _lastPartial) return;
     _lastPartial = combined;
@@ -222,6 +427,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
 
   void _onStreamFinal(int generation, String raw) {
     if (generation != _sessionGeneration || _finished || _aborted) return;
+    _reconnectAttempts = 0;
     final text = joinAsrText(_textPrefix, raw.trim());
     if (_stopping) {
       _finalText = text;
@@ -245,9 +451,15 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     final l = AppL10n.current;
     final message = service._renderAsrErrorKey(error.userMessageKey);
     final safeMessage = message.isEmpty ? l.settingsAsrErrorUnknown : message;
-    log(
+    final status = error.httpStatus;
+    final handshakeDetail = status != null && status >= 100 && status <= 599
+        ? l.asrErrorWsHandshakeHttp(status)
+        : safeMessage;
+    _log(
       '[ASR] profile stream error kind=${error.kind.name} '
-      'code=${error.providerCode ?? "-"} message=$safeMessage',
+      'http=${status ?? "-"} '
+      'code=${sanitizeAsrProviderCode(error.providerCode) ?? "-"} '
+      'message=$safeMessage detail=${service._redactSensitive(handshakeDetail)}',
     );
     if (error.kind == AsrProviderErrorKind.auth) {
       service._sessionAuthFailed(this, safeMessage);
@@ -265,7 +477,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       unawaited(abort());
       return;
     }
-    if (error.retryable && !_stopping) {
+    if (error.retryable && !_stopping && !_paused) {
       _scheduleReconnect(safeMessage);
       return;
     }
@@ -275,7 +487,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   }
 
   void _scheduleReconnect(String reason) {
-    if (_stopping || _finished || _aborted) return;
+    if (_stopping || _finished || _aborted || _paused) return;
     // Keep the last confirmed partial as the prefix for the next provider
     // session so the reconnect never drops text that was already shown.
     if (_lastPartial.isNotEmpty) _textPrefix = _lastPartial;
@@ -300,10 +512,12 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     final delay = Duration(
       milliseconds: 250 * (1 << (_reconnectAttempts - 1)),
     );
-    log('[ASR] 云适配器连接中断（$reason），${delay.inMilliseconds}ms 后重连');
+    _log(
+      '[ASR] 云适配器连接中断（$reason），${delay.inMilliseconds}ms 后重连',
+    );
     _reconnectTimer?.cancel();
     _reconnectTimer = Timer(delay, () {
-      if (_stopping || _finished || _aborted) return;
+      if (_stopping || _finished || _aborted || _paused) return;
       _openStreamSession();
     });
   }
@@ -316,6 +530,37 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     if (session != null) {
       unawaited(session.close().catchError((Object _) {}));
     }
+  }
+
+  /// Pause: close the provider stream so the idle socket/charge stops while
+  /// keeping the take, accumulated prefix and buffered audio alive.
+  void pause() {
+    if (_finished || _aborted || _stopping || _paused) return;
+    _paused = true;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    if (!_lfasrBatchMode && !_batchMode) {
+      _cleanupSession();
+    } else if (_batchMode) {
+      _chunkTimer?.cancel();
+      _chunkTimer = null;
+    }
+  }
+
+  /// Resume: reopen the provider stream for the same take. The reconnect
+  /// ladder restarts from zero so a pause cannot permanently exhaust it.
+  void resume() {
+    if (_finished || _aborted || _stopping || !_paused) return;
+    _paused = false;
+    if (_lfasrBatchMode) return;
+    if (_batchMode) {
+      _startChunkTimer();
+      return;
+    }
+    _reconnectAttempts = 0;
+    if (_lastPartial.isNotEmpty) _textPrefix = _lastPartial;
+    _cleanupSession();
+    _openStreamSession();
   }
 
   // ── PcmTap loopback ──────────────────────────────────────────────────
@@ -344,7 +589,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     } catch (error) {
       _audioAttempts++;
       if (_audioAttempts == 1) {
-        log('[ASR] PcmTap 127.0.0.1:$pcmPort 暂不可用：$error');
+        _log('[ASR] PcmTap 127.0.0.1:$pcmPort 暂不可用：$error');
       }
       _scheduleAudioReconnect();
     }
@@ -355,7 +600,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       _audio?.destroy();
     } catch (_) {}
     _audio = null;
-    if (error != null) log('[ASR] PcmTap 读取中断：$error');
+    if (error != null) _log('[ASR] PcmTap 读取中断：$error');
     _scheduleAudioReconnect();
   }
 
@@ -368,19 +613,43 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   }
 
   void _onAudioData(Uint8List data) {
-    if (_finished || _aborted || data.isEmpty) return;
-    final pcm16 = _downsampler.process(data);
-    if (pcm16.isEmpty) return;
+    if (_finished || _aborted || data.isEmpty || _paused) return;
     if (_lfasrBatchMode) {
+      final pcm16 = _downsampler.process(data);
+      if (pcm16.isEmpty) return;
       _lfasrPcm.add(pcm16);
       return;
     }
+    if (_batchMode) {
+      final pcm16 = _downsampler.process(data);
+      if (pcm16.isEmpty) return;
+      _batchBuffer.add(pcm16);
+      return;
+    }
+    if (_streamNeeds48k) {
+      // The local `/v1/stream` protocol consumes 48 kHz PCM16 directly.
+      final session = _session;
+      if (session != null && _streamReady) {
+        try {
+          session.sendPcm16(data);
+        } catch (error) {
+          _log('[ASR] 云适配器发送失败：$error');
+          _stream.add(data);
+          _scheduleReconnect('send failed');
+        }
+        return;
+      }
+      _stream.add(data);
+      return;
+    }
+    final pcm16 = _downsampler.process(data);
+    if (pcm16.isEmpty) return;
     final session = _session;
     if (session != null && _streamReady) {
       try {
         session.sendPcm16(pcm16);
       } catch (error) {
-        log('[ASR] 云适配器发送失败：$error');
+        _log('[ASR] 云适配器发送失败：$error');
         _stream.add(pcm16);
         _scheduleReconnect('send failed');
       }
@@ -409,6 +678,8 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     _stopping = true;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _chunkTimer?.cancel();
+    _chunkTimer = null;
 
     if (tailDrain > Duration.zero) {
       await Future<void>.delayed(tailDrain);
@@ -429,6 +700,8 @@ class _ProfileTakeSession implements _TakeSessionHandle {
 
     if (_lfasrBatchMode && _streamAdapter == null) {
       await _stopLfasrBatch();
+    } else if (_batchMode) {
+      await _stopBatch();
     } else {
       await _stopStream();
     }
@@ -439,15 +712,25 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   Future<void> _stopStream() async {
     final session = _session;
     if (session != null) {
+      // Flush the adapter-outer buffer before close so audio buffered during
+      // handshake/reconnect is still sent as the final tail.
+      final pending = _stream.takeWithDangling();
+      if (pending.isNotEmpty) {
+        try {
+          session.sendPcm16(pending);
+        } catch (error) {
+          _log('[ASR] 停止前补发尾部音频失败：$error');
+        }
+      }
       try {
         await session.close().timeout(finalTimeout);
       } on TimeoutException {
-        log(
+        _log(
           '[ASR] final 超时（${finalTimeout.inMilliseconds}ms），'
           '使用本地草稿兜底',
         );
       } catch (error) {
-        log('[ASR] 云适配器关闭异常：$error');
+        _log('[ASR] 云适配器关闭异常：$error');
       }
       _session = null;
       _sessionGeneration++;
@@ -456,6 +739,46 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     if (_aborted) return;
     final text = _finalText ?? _lastPartial;
     _emitFinalOnce(text);
+  }
+
+  Future<void> _stopBatch() async {
+    _chunkTimer?.cancel();
+    _chunkTimer = null;
+    try {
+      await _batchChain.timeout(finalTimeout);
+    } on TimeoutException {
+      _log('[ASR] 等待批量分块超时，继续发送尾块');
+    } catch (_) {}
+    if (_aborted) return;
+    final tail = _batchBuffer.takeBytes();
+    if (tail.isNotEmpty) {
+      _dispatchBatchChunkForTail(tail);
+      try {
+        await _batchChain.timeout(finalTimeout);
+      } on TimeoutException {
+        _log('[ASR] 尾块转写超时，使用已累积文本兜底');
+      } catch (_) {}
+      if (_aborted) return;
+    }
+    _emitFinalOnce(_batchText);
+  }
+
+  void _dispatchBatchChunkForTail(Uint8List raw) {
+    _batchQueue.add(raw);
+    _pumpBatchQueue();
+  }
+
+  Duration _lfasrFinalBudget(Uint8List pcm) {
+    final audioMs = (pcm.length ~/ 2) * 1000 ~/ 16000;
+    final audioDuration = Duration(milliseconds: audioMs);
+    final processingFloor = audioDuration ~/ 4;
+    final processing = processingFloor > const Duration(seconds: 60)
+        ? processingFloor
+        : const Duration(seconds: 60);
+    // Polling budget: 100 polls × 2 s + two request timeouts + scheduling
+    // overhead (matches AsrXfyunLfasrAdapter's own total budget).
+    const pollBudget = Duration(seconds: 235);
+    return processing + pollBudget;
   }
 
   Future<void> _stopLfasrBatch() async {
@@ -481,6 +804,8 @@ class _ProfileTakeSession implements _TakeSessionHandle {
         'fileMode': AsrXfyunLfasrAdapter.fileModeLfasr,
       },
     );
+    final abort = AsrRequestAbort();
+    _lfasrAbort = abort;
     var settled = false;
     final operation = () async {
       try {
@@ -489,44 +814,58 @@ class _ProfileTakeSession implements _TakeSessionHandle {
           secret,
           buildWav16k(pcm),
           client: service._httpClient,
+          abort: abort,
+          retryPolicy: service._retryPolicy,
         );
         if (_aborted || settled) return;
         _finalText = result.text;
+      } on AsrRequestCancelledException {
+        if (_aborted || settled) return;
+        final l = AppL10n.current;
+        settled = true;
+        service._sessionBatchFailed(this, l.settingsAsrErrorTimeout);
+        service._emitError(this, AsrErrorKeys.timeout);
       } on AsrProviderException catch (error) {
         if (_aborted || settled) return;
         final l = AppL10n.current;
         final message = service._renderAsrErrorKey(error.error.userMessageKey);
-        service._sessionBatchFailed(
-          this,
-          message.isEmpty ? l.settingsAsrErrorUnknown : message,
+        final safe = message.isEmpty ? l.settingsAsrErrorUnknown : message;
+        _log(
+          '[ASR] LFASR final failed kind=${error.error.kind.name} '
+          'code=${sanitizeAsrProviderCode(error.error.providerCode) ?? "-"} '
+          'message=$safe',
         );
+        service._sessionBatchFailed(this, safe);
         service._emitError(this, error.error.userMessageKey);
       } on AsrTransportException catch (error) {
         if (_aborted || settled) return;
-        service._sessionBatchFailed(
-          this,
-          redactAsrSecretText(error.message, secrets: secret.values),
-        );
+        final safe = service._redactSensitive(error.message);
+        _log('[ASR] LFASR final transport failed: $safe');
+        service._sessionBatchFailed(this, safe);
         service._emitError(this, 'batch_failed');
       } catch (error) {
         if (_aborted || settled) return;
-        service._sessionBatchFailed(
-          this,
-          redactAsrSecretText('$error', secrets: secret.values),
-        );
+        final safe = service._redactSensitive('$error');
+        _log('[ASR] LFASR final failed: $safe');
+        service._sessionBatchFailed(this, safe);
         service._emitError(this, 'batch_failed');
       }
     }();
     _lfasrStopFuture = operation;
+    final budget = _lfasrFinalBudget(pcm);
     try {
-      await operation.timeout(finalTimeout);
+      await operation.timeout(budget);
       settled = true;
     } on TimeoutException {
       settled = true;
-      log(
-        '[ASR] 文件转写 final 超时（${finalTimeout.inMilliseconds}ms），'
-        '使用本地草稿兜底',
+      abort.abort();
+      _log(
+        '[ASR] 文件转写 final 超时（${budget.inMilliseconds}ms），'
+        '报告超时错误',
       );
+      final l = AppL10n.current;
+      service._sessionBatchFailed(this, l.settingsAsrErrorTimeout);
+      service._emitError(this, AsrErrorKeys.timeout);
     }
     if (_aborted) return;
     _emitFinalOnce(_finalText ?? '');
@@ -543,8 +882,12 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     _finished = true;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _chunkTimer?.cancel();
+    _chunkTimer = null;
     _audioReconnect?.cancel();
     _audioReconnect = null;
+    _batchAbort?.abort();
+    _lfasrAbort?.abort();
     final audio = _audio;
     _audio = null;
     try {
@@ -570,6 +913,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   void _emitFinalOnce(String text) {
     if (_finalEmitted || _aborted) return;
     _finalEmitted = true;
+    _batchAbort?.abort();
     service._emitFinal(this, text);
   }
 

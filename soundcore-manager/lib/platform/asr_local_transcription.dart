@@ -740,6 +740,7 @@ class LocalTranscriptionService {
     bool Function()? isCancelled,
     Future<void>? cancelSignal,
     void Function(String noticeKey)? onNotice,
+    Duration progressInterval = const Duration(milliseconds: 150),
   }) async {
     final stopwatch = Stopwatch()..start();
     final reader = await LocalPcm16Reader.open(
@@ -749,6 +750,68 @@ class LocalTranscriptionService {
     final abort = AsrRequestAbort();
     Timer? pollTimer;
     var closed = false;
+    Timer? progressTimer;
+    var lastProgressAt = DateTime.fromMillisecondsSinceEpoch(0);
+    int? pendingChunks;
+    double? pendingFraction;
+    int? emittedChunks;
+    double? emittedFraction;
+
+    void emitProgress(int chunks, double fraction) {
+      final sink = onProgress;
+      if (sink == null) return;
+      final value = fraction.clamp(0.0, 1.0).toDouble();
+      final now = DateTime.now();
+      final hasPending = pendingChunks != null;
+      if (!hasPending &&
+          (emittedChunks == null ||
+              now.difference(lastProgressAt) >= progressInterval)) {
+        lastProgressAt = now;
+        emittedChunks = chunks;
+        emittedFraction = value;
+        sink(chunks, value);
+        return;
+      }
+      pendingChunks = chunks;
+      pendingFraction = value;
+      if (progressTimer != null) return;
+      final elapsed = now.difference(lastProgressAt);
+      final remaining = progressInterval - elapsed;
+      progressTimer = Timer(
+        remaining.isNegative ? Duration.zero : remaining,
+        () {
+          progressTimer = null;
+          if (closed) return;
+          final nextChunks = pendingChunks;
+          final nextFraction = pendingFraction;
+          pendingChunks = null;
+          pendingFraction = null;
+          if (nextChunks == null || nextFraction == null) return;
+          lastProgressAt = DateTime.now();
+          emittedChunks = nextChunks;
+          emittedFraction = nextFraction;
+          sink(nextChunks, nextFraction);
+        },
+      );
+    }
+
+    void flushProgress() {
+      progressTimer?.cancel();
+      progressTimer = null;
+      final sink = onProgress;
+      final nextChunks = pendingChunks;
+      final nextFraction = pendingFraction;
+      pendingChunks = null;
+      pendingFraction = null;
+      if (sink == null || nextChunks == null || nextFraction == null) return;
+      if (emittedChunks == nextChunks && emittedFraction == nextFraction) {
+        return;
+      }
+      lastProgressAt = DateTime.now();
+      emittedChunks = nextChunks;
+      emittedFraction = nextFraction;
+      sink(nextChunks, nextFraction);
+    }
     if (cancelSignal != null) {
       unawaited(
         cancelSignal.then<void>(
@@ -791,7 +854,7 @@ class LocalTranscriptionService {
         final pcm16k = downsample == null ? raw : downsample.process(raw);
         if (pcm16k.isEmpty) continue;
         pcm.add(pcm16k);
-        onProgress?.call(0, reader.fraction);
+        emitProgress(0, reader.fraction);
       }
       if (cancelledNow()) {
         throw const AsrRequestCancelledException();
@@ -802,7 +865,7 @@ class LocalTranscriptionService {
         pcmBytes,
         onProgress: (fraction) {
           if (cancelledNow()) return;
-          onProgress?.call(0, fraction.clamp(0.0, 1.0).toDouble());
+          emitProgress(0, fraction);
         },
         isCancelled: cancelledNow,
         verifyUnchanged: reader.verifyUnchanged,
@@ -812,6 +875,7 @@ class LocalTranscriptionService {
         throw const AsrRequestCancelledException();
       }
       await reader.verifyUnchanged();
+      flushProgress();
       if (text.trim().isEmpty) return text;
       await _notifyCompletion(
         fileName: p.basename(path),
@@ -829,6 +893,7 @@ class LocalTranscriptionService {
       throw LocalTranscriptionFailure(redactAsrSecretText(error.message));
     } finally {
       closed = true;
+      progressTimer?.cancel();
       pollTimer?.cancel();
       await reader.close();
     }

@@ -44,6 +44,9 @@ class AsrProfileTransaction {
     if (!AsrSecretRefs.isValidProfileId(updated.id)) {
       return AsrProfileTxResult.configFailed;
     }
+    if (!AsrSecretRefs.isValidForProfile(updated.secretRef, updated.id)) {
+      return AsrProfileTxResult.configFailed;
+    }
     if (bundle != null && clearSecret) {
       return AsrProfileTxResult.configFailed;
     }
@@ -162,49 +165,138 @@ class AsrProfileTransaction {
     return AsrProfileTxResult.committed;
   }
 
-  /// Rolls forward an interrupted v2 delete marker; v2 write/clear markers
-  /// stay pending (the caller must ask the user to save again) unless their
-  /// configuration row is already gone, in which case we still keep blocking.
+  /// Rolls forward an interrupted v2 transaction.
+  ///
+  /// * `delete`: removes the profile row and deletes the credential referenced
+  ///   by `record.targetRef` (reconstructed through [secretStoreResolver] or
+  ///   supplied via [secretStoresByProfile]). The journal marker is only
+  ///   cleared after the target credential is confirmed gone.
+  /// * `clear`: once the configuration row no longer points at the old target,
+  ///   deletes the target credential and clears the marker. If the config
+  ///   still points at the target (the config write never committed), the
+  ///   marker is rolled back so the existing credential remains usable.
+  /// * `write`: stays [AsrProfileTxResult.blocked]; the user must re-save with
+  ///   credentials (which overwrites the marker in [saveProfile]).
   ///
   /// Returns [AsrProfileTxResult.committed] when there is nothing pending or
-  /// the delete roll-forward completed, [AsrProfileTxResult.blocked] when a
-  /// marker must keep blocking preparation, and failure stages otherwise.
+  /// the roll-forward completed, [AsrProfileTxResult.blocked] when a marker
+  /// must keep blocking preparation, and failure stages otherwise.
   Future<AsrProfileTxResult> recoverPending({
     Map<String, List<AsrSecretBundleStore>> secretStoresByProfile =
         const <String, List<AsrSecretBundleStore>>{},
+    AsrSecretBundleStore? Function(String profileId, String? targetRef)?
+    secretStoreResolver,
   }) async {
     final record = await journal.read();
     if (record == null) return AsrProfileTxResult.committed;
     if (!record.isV2 || record.profileId == null) {
       return AsrProfileTxResult.blocked;
     }
-    if (!record.isDelete) return AsrProfileTxResult.blocked;
     final profileId = record.profileId!;
+    final targetRef = record.targetRef;
+    final scoped = AsrSecretRefs.parseScoped(targetRef);
+    if (targetRef != null &&
+        targetRef.isNotEmpty &&
+        !AsrSecretRefs.isLegacy(targetRef) &&
+        (scoped == null || scoped.profileId != profileId)) {
+      return AsrProfileTxResult.blocked;
+    }
+    if (record.isWrite) return AsrProfileTxResult.blocked;
     final document = await profileStore.load();
     if (document.unsupportedSchema || document.corrupt) {
       return AsrProfileTxResult.blocked;
     }
-    if (document.profileById(profileId) != null ||
-        document.activeProfileId == profileId) {
-      final remaining = <AsrProfile>[
-        for (final profile in document.profiles)
-          if (profile.id != profileId) profile,
-      ];
-      final saved = await profileStore.save(
-        document.copyWith(
-          profiles: remaining,
-          clearActiveProfileId: document.activeProfileId == profileId,
-        ),
-      );
-      if (!saved) return AsrProfileTxResult.configFailed;
+    if (record.isDelete) {
+      final existing = document.profileById(profileId);
+      if (existing != null || document.activeProfileId == profileId) {
+        final remaining = <AsrProfile>[
+          for (final profile in document.profiles)
+            if (profile.id != profileId) profile,
+        ];
+        final saved = await profileStore.save(
+          document.copyWith(
+            profiles: remaining,
+            clearActiveProfileId: document.activeProfileId == profileId,
+          ),
+        );
+        if (!saved) return AsrProfileTxResult.configFailed;
+      }
+    } else if (record.isClear) {
+      final existing = document.profileById(profileId);
+      if (existing != null && existing.secretRef == targetRef) {
+        // The configuration write never committed (crash/failure after the
+        // marker was written), so the clear did not happen. Roll the marker
+        // back and leave the existing credential intact instead of locking
+        // the profile until the user deletes it.
+        final cleared = await journal.clear();
+        if (!cleared) return AsrProfileTxResult.journalClearFailed;
+        return AsrProfileTxResult.committed;
+      }
+    } else {
+      return AsrProfileTxResult.blocked;
     }
-    for (final store in secretStoresByProfile[profileId] ?? const <AsrSecretBundleStore>[]) {
-      final deleted = await _deleteSecret(store, record.targetRef ?? profileId);
-      if (!deleted) return AsrProfileTxResult.secretUnconfirmed;
+    if (scoped != null) {
+      final stores = _storesFor(
+        profileId: profileId,
+        targetRef: targetRef,
+        secretStoresByProfile: secretStoresByProfile,
+        secretStoreResolver: secretStoreResolver,
+      );
+      if (stores.isEmpty) return AsrProfileTxResult.secretUnconfirmed;
+      for (final store in stores) {
+        final deleted = await _deleteSecret(store, targetRef ?? profileId);
+        if (!deleted) return AsrProfileTxResult.secretUnconfirmed;
+      }
     }
     final cleared = await journal.clear();
     if (!cleared) return AsrProfileTxResult.journalClearFailed;
     return AsrProfileTxResult.committed;
+  }
+
+  /// Explicit user action for a blocked profile transaction.
+  ///
+  /// `delete` / `clear` roll forward (deleting the scoped credential when
+  /// required); a pending `write` marker is discarded and its marker cleared.
+  /// The caller is expected to refresh its document after this returns.
+  Future<AsrProfileTxResult> discardPending({
+    Map<String, List<AsrSecretBundleStore>> secretStoresByProfile =
+        const <String, List<AsrSecretBundleStore>>{},
+    AsrSecretBundleStore? Function(String profileId, String? targetRef)?
+    secretStoreResolver,
+  }) async {
+    final record = await journal.read();
+    if (record == null) return AsrProfileTxResult.committed;
+    if (!record.isV2 || record.profileId == null) {
+      return AsrProfileTxResult.blocked;
+    }
+    if (record.isDelete || record.isClear) {
+      return recoverPending(
+        secretStoresByProfile: secretStoresByProfile,
+        secretStoreResolver: secretStoreResolver,
+      );
+    }
+    if (!record.isWrite) return AsrProfileTxResult.blocked;
+    final cleared = await journal.clear();
+    if (!cleared) return AsrProfileTxResult.journalClearFailed;
+    return AsrProfileTxResult.committed;
+  }
+
+  List<AsrSecretBundleStore> _storesFor({
+    required String profileId,
+    required String? targetRef,
+    required Map<String, List<AsrSecretBundleStore>> secretStoresByProfile,
+    required AsrSecretBundleStore? Function(String profileId, String? targetRef)?
+    secretStoreResolver,
+  }) {
+    final stores = <AsrSecretBundleStore>[];
+    final supplied =
+        secretStoresByProfile[profileId] ?? const <AsrSecretBundleStore>[];
+    for (final store in supplied) {
+      if (!stores.contains(store)) stores.add(store);
+    }
+    final resolved = secretStoreResolver?.call(profileId, targetRef);
+    if (resolved != null && !stores.contains(resolved)) stores.add(resolved);
+    return stores;
   }
 
   Future<bool> _deleteSecret(

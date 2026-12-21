@@ -280,3 +280,26 @@ AsrMultipartPayload buildAsrMultipart({
 /// Strips CR/LF from text field values so they cannot inject multipart parts.
 String sanitizeAsrMultipartField(String value) =>
     value.replaceAll(RegExp(r'[\r\n]'), ' ').trim();
+
+/// Limits server-supplied error codes to a short log-safe ASCII token so a
+/// malicious or verbose body cannot smuggle secrets/newlines into logs.
+String? sanitizeAsrProviderCode(Object? raw) {
+  if (raw == null) return null;
+  final text = raw.toString().trim();
+  if (text.isEmpty) return null;
+  final buffer = StringBuffer();
+  for (final unit in text.codeUnits) {
+    final allowed =
+        (unit >= 0x30 && unit <= 0x39) ||
+        (unit >= 0x41 && unit <= 0x5a) ||
+        (unit >= 0x61 && unit <= 0x7a) ||
+        unit == 0x5f ||
+        unit == 0x2d ||
+        unit == 0x2e ||
+        unit == 0x3a;
+    if (allowed) buffer.writeCharCode(unit);
+    if (buffer.length >= 64) break;
+  }
+  final clean = buffer.toString();
+  return clean.isEmpty ? null : clean;
+}

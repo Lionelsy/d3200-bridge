@@ -74,6 +74,14 @@ class AsrSecretBundle {
     if (accessToken.isNotEmpty) yield accessToken;
   }
 
+  /// Copy containing only fields allowed by a provider secret schema.
+  AsrSecretBundle filteredTo(Set<String> fields) => AsrSecretBundle(
+    apiKey: fields.contains(AsrSecretFields.apiKey) ? apiKey : '',
+    appId: fields.contains(AsrSecretFields.appId) ? appId : '',
+    apiSecret: fields.contains(AsrSecretFields.apiSecret) ? apiSecret : '',
+    accessToken: fields.contains(AsrSecretFields.accessToken) ? accessToken : '',
+  );
+
   /// True when every non-empty field uses only printable ASCII 0x21–0x7E.
   bool get isValid {
     for (final value in values) {
@@ -213,6 +221,10 @@ class AsrSecretSchema {
   final Map<String, List<String>> optionFields;
 
   static const String authModeOption = 'authMode';
+
+  /// Explicit "no credentials required" auth mode (for example a local
+  /// OpenAI-compatible endpoint). Persisted in `profile.options`.
+  static const String authModeNone = 'none';
 
   String resolveModeName(AsrProfile profile) {
     final configured = profile.optionString(authModeOption);

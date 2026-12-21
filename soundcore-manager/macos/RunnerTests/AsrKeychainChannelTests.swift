@@ -13,6 +13,9 @@ final class AsrKeychainChannelTests: XCTestCase {
     private(set) var deleted: [String] = []
     private(set) var added: [String] = []
     private(set) var updated: [String] = []
+    private(set) var copyRequests: [
+      (service: String, account: String, returnData: Bool)
+    ] = []
 
     private func key(_ service: String, _ account: String) -> String {
       "\(service)|\(account)"
@@ -32,6 +35,7 @@ final class AsrKeychainChannelTests: XCTestCase {
           guard let self else { return (errSecInternalError, nil) }
           let service = query[kSecAttrService as String] as? String ?? ""
           let account = query[kSecAttrAccount as String] as? String ?? ""
+          self.copyRequests.append((service, account, returnData))
           guard let data = self.items[self.key(service, account)] else {
             return (errSecItemNotFound, nil)
           }
@@ -365,5 +369,42 @@ final class AsrKeychainChannelTests: XCTestCase {
       return XCTFail("exists must succeed")
     }
     XCTAssertEqual(value as? Bool, false)
+    XCTAssertFalse(keychain.copyRequests.isEmpty)
+    XCTAssertTrue(
+      keychain.copyRequests.allSatisfy { !$0.returnData },
+      "exists must request presence only, never the secret data"
+    )
+  }
+
+  func testExistsDefaultFindsLegacyServiceWithoutMigratingOrReading() {
+    let keychain = FakeKeychain()
+    keychain.seed(service: "dev.d3200.bridge.asr", value: "preview-key")
+    let messenger = makeChannel(keychain)
+    guard case .success(let value) = messenger.invoke("exists") else {
+      return XCTFail("exists must succeed")
+    }
+    XCTAssertEqual(value as? Bool, true)
+    XCTAssertTrue(keychain.added.isEmpty, "exists must not migrate")
+    XCTAssertTrue(
+      keychain.copyRequests.allSatisfy { !$0.returnData },
+      "exists must not read key data"
+    )
+  }
+
+  func testExistsExplicitProfileAccountDoesNotQueryLegacyServices() {
+    let keychain = FakeKeychain()
+    keychain.seed(service: "dev.d3200.bridge.asr", value: "preview-key")
+    let messenger = makeChannel(keychain)
+    guard case .success(let value) = messenger.invoke(
+      "exists",
+      arguments: ["account": "profile.p_missing"]
+    ) else {
+      return XCTFail("exists must succeed")
+    }
+    XCTAssertEqual(value as? Bool, false)
+    XCTAssertEqual(keychain.copyRequests.count, 1)
+    XCTAssertEqual(keychain.copyRequests.first?.service, AsrKeychainChannel.service)
+    XCTAssertEqual(keychain.copyRequests.first?.account, "profile.p_missing")
+    XCTAssertEqual(keychain.copyRequests.first?.returnData, false)
   }
 }

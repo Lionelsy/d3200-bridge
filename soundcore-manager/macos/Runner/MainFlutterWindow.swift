@@ -617,23 +617,34 @@ final class AsrKeychainChannel {
         return
       }
       queue.async {
-        let query = Self.query(
-          service: Self.service,
-          account: selection.account
-        )
-        let (status, _) = operations.copyMatching(query, false)
-        switch status {
-        case errSecSuccess:
-          self.reply(result, true)
-        case errSecItemNotFound:
-          self.reply(result, false)
-        default:
-          self.replyError(
-            result,
-            code: "keychain_exists_failed",
-            status: status
-          )
+        // Default account keeps the legacy lookup: an existing pre-rename
+        // item counts as present without migrating or reading its secret.
+        var services = [Self.service]
+        if selection.usesLegacyMigration {
+          services.append(contentsOf: Self.legacyServices)
         }
+        for service in services {
+          let query = Self.query(
+            service: service,
+            account: selection.account
+          )
+          let (status, _) = operations.copyMatching(query, false)
+          switch status {
+          case errSecSuccess:
+            self.reply(result, true)
+            return
+          case errSecItemNotFound:
+            continue
+          default:
+            self.replyError(
+              result,
+              code: "keychain_exists_failed",
+              status: status
+            )
+            return
+          }
+        }
+        self.reply(result, false)
       }
     default:
       result(FlutterMethodNotImplemented)

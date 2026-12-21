@@ -1315,7 +1315,7 @@
   "settingsAsrStatusVerified": "Verified",
   "settingsAsrStatusNotDownloaded": "Model not downloaded",
   "settingsAsrDeleteTitle": "Delete this service?",
-  "settingsAsrDeleteBody": "This removes {name} and its saved credentials. Recordings and transcripts are unaffected.",
+  "settingsAsrDeleteBody": "This removes {name} and its saved credentials. Legacy key items migrated from older versions are kept. Recordings and transcripts are unaffected.",
   "settingsAsrDeleteConfirmAction": "Delete",
   "settingsAsrNoProfiles": "No services added yet",
   "settingsAsrLocalReserved": "Local engines arrive in a later release; use a cloud service or enter a local address for now.",
@@ -1359,5 +1359,15 @@
   "settingsAsrProfileTestSuccess": "The service accepted the test audio and returned text.",
   "settingsAsrProfileTestFailed": "Test failed: {error}",
   "settingsAsrProfileSecretUnconfirmed": "Credential state is unconfirmed. Save this service again.",
-  "settingsAsrErrorFileRealtimeOnly": "Doubao file transcription failed. Only live recording transcription is supported for now."
+  "settingsAsrErrorFileRealtimeOnly": "Doubao file transcription failed. Only live recording transcription is supported for now.",
+  "settingsAsrProfileDeleted": "Service profile deleted.",
+  "settingsAsrProfileDiscarded": "Unconfirmed changes discarded.",
+  "settingsAsrProfileBlockedRetry": "Retry save",
+  "settingsAsrProfileBlockedDiscard": "Discard changes",
+  "settingsAsrOptionNoAuth": "No API Key required",
+  "settingsAsrProfileSelectTooltip": "Select this service",
+  "settingsAsrProfileSelectedTooltip": "Selected",
+  "settingsAsrOptionOffSelectTooltip": "Turn off transcription service",
+  "asrHealthFailedNextStep": "Check the configuration and recheck, or send test audio to verify the service",
+  "asrHealthFailedWithNextStep": "{reason}. Next: {nextStep}"
 }

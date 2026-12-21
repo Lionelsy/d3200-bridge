@@ -295,7 +295,7 @@ void main() {
       expect(await journalFile().exists(), isFalse);
     });
 
-    test('clear crash marker remains and delete transaction removes config/secret', () async {
+    test('delete transaction removes config/secret and clears marker', () async {
       final store = AsrProfileStore();
       await secretStore.write(const AsrSecretBundle(apiKey: 'sk-old'));
       final document = AsrProfilesDocument(
@@ -361,9 +361,14 @@ void main() {
       );
       final tx = AsrProfileTransaction(profileStore: store);
       expect(
-        await tx.recoverPending(),
+        await tx.recoverPending(
+          secretStoresByProfile: <String, List<AsrSecretBundleStore>>{
+            'p_abc12345': <AsrSecretBundleStore>[secretStore],
+          },
+        ),
         AsrProfileTxResult.committed,
       );
+      expect(await secretStore.read(), isNull);
       final loaded = await store.load();
       expect(loaded.profiles, isEmpty);
       expect(loaded.activeProfileId, isNull);
@@ -377,6 +382,168 @@ void main() {
       final tx = AsrProfileTransaction(profileStore: store);
       expect(await tx.recoverPending(), AsrProfileTxResult.blocked);
       expect(await journalFile().readAsString(), before);
+    });
+
+    test('clear crash before config write rolls back marker and keeps secret', () async {
+      final store = AsrProfileStore();
+      final journal = AsrSecretSaveJournal();
+      await secretStore.write(const AsrSecretBundle(apiKey: 'sk-keep'));
+      await store.save(
+        AsrProfilesDocument(
+          activeProfileId: 'p_abc12345',
+          profiles: <AsrProfile>[
+            writeProfile().copyWith(secretRef: 'memory:p_abc12345'),
+          ],
+        ),
+      );
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opClear,
+          profileId: 'p_abc12345',
+          targetRef: 'memory:p_abc12345',
+        ),
+        isTrue,
+      );
+      final tx = AsrProfileTransaction(profileStore: store, journal: journal);
+      expect(await tx.recoverPending(), AsrProfileTxResult.committed);
+      expect(await journalFile().exists(), isFalse);
+      expect(await secretStore.read(), const AsrSecretBundle(apiKey: 'sk-keep'));
+      expect((await store.load()).profiles.single.secretRef, 'memory:p_abc12345');
+    });
+
+    test('clear crash after config write deletes secret and clears marker', () async {
+      final store = AsrProfileStore();
+      final journal = AsrSecretSaveJournal();
+      await secretStore.write(const AsrSecretBundle(apiKey: 'sk-delete'));
+      await store.save(
+        AsrProfilesDocument(
+          profiles: <AsrProfile>[
+            writeProfile().copyWith(secretRef: null),
+          ],
+        ),
+      );
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opClear,
+          profileId: 'p_abc12345',
+          targetRef: 'memory:p_abc12345',
+        ),
+        isTrue,
+      );
+      final tx = AsrProfileTransaction(profileStore: store, journal: journal);
+      expect(
+        await tx.recoverPending(
+          secretStoreResolver: (_, _) => secretStore,
+        ),
+        AsrProfileTxResult.committed,
+      );
+      expect(await secretStore.read(), isNull);
+      expect(await journalFile().exists(), isFalse);
+    });
+
+    test('journal clear failure keeps marker and a re-save with credentials resolves it', () async {
+      final store = AsrProfileStore();
+      final journal = _FailOnceClearJournal();
+      final tx = AsrProfileTransaction(profileStore: store, journal: journal);
+      final document = AsrProfilesDocument(
+        profiles: <AsrProfile>[writeProfile()],
+      );
+      final first = await tx.saveProfile(
+        document: document,
+        updated: document.profiles.single,
+        bundle: const AsrSecretBundle(apiKey: 'sk-first'),
+        secretStore: secretStore,
+      );
+      expect(first, AsrProfileTxResult.journalClearFailed);
+      expect(await journalFile().exists(), isTrue);
+      expect((await journal.read())!.op, AsrSecretSaveRecord.opWrite);
+      expect(await secretStore.read(), const AsrSecretBundle(apiKey: 'sk-first'));
+      expect((await store.load()).profiles.single.secretRef, 'keychain:p_abc12345');
+
+      final retried = await tx.saveProfile(
+        document: await store.load(),
+        updated: (await store.load()).profiles.single,
+        bundle: const AsrSecretBundle(apiKey: 'sk-second'),
+        secretStore: secretStore,
+      );
+      expect(retried, AsrProfileTxResult.committed);
+      expect(await journalFile().exists(), isFalse);
+      expect(await secretStore.read(), const AsrSecretBundle(apiKey: 'sk-second'));
+    });
+
+    test('write secret failure can be retried with credentials or discarded', () async {
+      final store = AsrProfileStore();
+      final journal = AsrSecretSaveJournal();
+      final tx = AsrProfileTransaction(profileStore: store, journal: journal);
+      final document = AsrProfilesDocument(
+        profiles: <AsrProfile>[writeProfile()],
+      );
+      final failed = await tx.saveProfile(
+        document: document,
+        updated: document.profiles.single,
+        bundle: const AsrSecretBundle(apiKey: 'sk-retry'),
+        secretStore: _FailingBundleStore(),
+      );
+      expect(failed, AsrProfileTxResult.secretUnconfirmed);
+      expect(await journalFile().exists(), isTrue);
+
+      final retried = await tx.saveProfile(
+        document: await store.load(),
+        updated: (await store.load()).profiles.single,
+        bundle: const AsrSecretBundle(apiKey: 'sk-retry'),
+        secretStore: secretStore,
+      );
+      expect(retried, AsrProfileTxResult.committed);
+      expect(await journalFile().exists(), isFalse);
+      expect(await secretStore.read(), const AsrSecretBundle(apiKey: 'sk-retry'));
+
+      // A fresh write marker with no readable bundle can still be discarded
+      // (rollback) instead of locking the profile.
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opWrite,
+          profileId: 'p_abc12345',
+          targetRef: 'memory:p_abc12345',
+        ),
+        isTrue,
+      );
+      expect(await tx.discardPending(), AsrProfileTxResult.committed);
+      expect(await journalFile().exists(), isFalse);
+    });
+
+    test('delete recovery retries deletion until the target is confirmed gone', () async {
+      final store = AsrProfileStore();
+      final journal = AsrSecretSaveJournal();
+      final failing = _FailingDeleteStore(secretStore);
+      await secretStore.write(const AsrSecretBundle(apiKey: 'sk-orphan'));
+      await store.save(AsrProfilesDocument());
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opDelete,
+          profileId: 'p_abc12345',
+          targetRef: 'memory:p_abc12345',
+        ),
+        isTrue,
+      );
+      final tx = AsrProfileTransaction(profileStore: store, journal: journal);
+      expect(
+        await tx.recoverPending(
+          secretStoreResolver: (_, _) => failing,
+        ),
+        AsrProfileTxResult.secretUnconfirmed,
+      );
+      expect(await journalFile().exists(), isTrue);
+      expect(await secretStore.read(), isNotNull);
+
+      failing.failDelete = false;
+      expect(
+        await tx.recoverPending(
+          secretStoreResolver: (_, _) => failing,
+        ),
+        AsrProfileTxResult.committed,
+      );
+      expect(await secretStore.read(), isNull);
+      expect(await journalFile().exists(), isFalse);
     });
 
     test('write failure to secret keeps marker and does not clear it', () async {
@@ -420,4 +587,54 @@ class _FailingBundleStore implements AsrSecretBundleStore {
   Future<bool> write(AsrSecretBundle bundle) async => false;
   @override
   Future<void> delete() async {}
+}
+
+
+class _FailOnceClearJournal extends AsrSecretSaveJournal {
+  bool _failed = false;
+
+  @override
+  Future<bool> clear() async {
+    if (!_failed) {
+      _failed = true;
+      return false;
+    }
+    return super.clear();
+  }
+}
+
+class _FailingDeleteStore
+    implements AsrSecretBundleStore, AsrSecretBundleStoreDeletion {
+  _FailingDeleteStore(this.inner);
+
+  final MemoryAsrSecretBundleStore inner;
+  bool failDelete = true;
+
+  @override
+  AsrSecretBackend get backend => inner.backend;
+
+  @override
+  Future<bool> exists() => inner.exists();
+
+  @override
+  Future<AsrSecretProbe> probe() => inner.probe();
+
+  @override
+  Future<AsrSecretBundle?> read() => inner.read();
+
+  @override
+  Future<bool> write(AsrSecretBundle bundle) => inner.write(bundle);
+
+  @override
+  Future<void> delete() async {
+    if (failDelete) throw StateError('delete failed');
+    await inner.delete();
+  }
+
+  @override
+  Future<bool> deleteWithResult() async {
+    if (failDelete) return false;
+    await inner.delete();
+    return true;
+  }
 }

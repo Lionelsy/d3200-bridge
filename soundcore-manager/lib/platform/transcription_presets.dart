@@ -72,7 +72,10 @@ const List<AsrPreset> asrPresets = <AsrPreset>[
     note: '官方服务：地址不要带 /v1；该模型使用语言数组，语言请留空',
     mode: AsrMode.batch,
     language: '',
-    options: <String, Object?>{'fieldProfile': 'openai'},
+    options: <String, Object?>{
+      'fieldProfile': 'openai',
+      'languageField': 'languages[]',
+    },
   ),
   AsrPreset(
     id: 'groq',
@@ -88,8 +91,9 @@ const List<AsrPreset> asrPresets = <AsrPreset>[
     label: '本地服务',
     baseUrl: 'http://127.0.0.1:8390',
     model: '',
-    note: '本地 OpenAI 兼容服务的默认端口；模型留空用服务端默认',
+    note: '本地 OpenAI 兼容服务的默认端口；模型留空用服务端默认；无需 API Key',
     mode: AsrMode.auto,
+    options: <String, Object?>{'authMode': 'none'},
   ),
   AsrPreset(
     id: 'whispercpp',

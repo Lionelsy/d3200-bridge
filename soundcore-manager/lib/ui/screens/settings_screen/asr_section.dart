@@ -23,7 +23,7 @@ class _AsrSectionState extends State<_AsrSection> {
   final TextEditingController _chunkSeconds = TextEditingController();
   final TextEditingController _timeoutMs = TextEditingController();
 
-  // Track D profile hub/editor state.
+  // Profile hub/editor state.
   final TextEditingController _label = TextEditingController();
   final _MaskableTextEditingController _appId =
       _MaskableTextEditingController();
@@ -67,6 +67,7 @@ class _AsrSectionState extends State<_AsrSection> {
   bool _profilesCorrupt = false;
   bool _profilesBlocked = false;
   bool _showAddPicker = false;
+  Map<String, Object?> _legacyOptions = <String, Object?>{};
   String _baselineLabel = '';
   String _baselineProvider = AsrProviderIds.openAi;
   String _baselineResourceId = '';
@@ -179,7 +180,8 @@ class _AsrSectionState extends State<_AsrSection> {
         (provider == AsrProviderIds.doubaoStream
             ? 'volc.seedasr.sauc.duration'
             : '');
-    final initialAuth = formProfile?.optionString('authMode') ?? 'appKey';
+    final initialAuth =
+        formProfile?.optionString('authMode') ?? _defaultAuthModeFor(provider);
     final initialFileMode = formProfile?.optionString('fileMode') ?? 'auto';
     final initialFieldProfile =
         formProfile?.optionString('fieldProfile') ??
@@ -230,6 +232,9 @@ class _AsrSectionState extends State<_AsrSection> {
       _fieldProfile = initialFieldProfile;
       _extraOptionName.clear();
       _extraOptionValue.clear();
+      _legacyOptions = <String, Object?>{...?formProfile?.options};
+      _apiKeyHasText = false;
+      _apiKeyVisible = false;
       _baselineLabel = label;
       _baselineProvider = provider;
       _baselineResourceId = initialResource;
@@ -265,11 +270,15 @@ class _AsrSectionState extends State<_AsrSection> {
       _baseUrl.text = preset.baseUrl;
       _model.text = preset.model;
       _protocol = preset.protocol;
+      _provider = preset.protocol == AsrApiProtocol.inference
+          ? AsrProviderIds.inference
+          : AsrProviderIds.openAi;
       _mode = preset.protocol == AsrApiProtocol.inference
           ? AsrMode.batch
           : preset.mode;
       final language = preset.language;
       if (language != null) _language.text = language;
+      _legacyOptions = <String, Object?>{...preset.options};
       _testResult = null;
     });
   }
@@ -279,12 +288,26 @@ class _AsrSectionState extends State<_AsrSection> {
   void _onProtocolChanged(AsrApiProtocol protocol) {
     setState(() {
       _protocol = protocol;
-      if (protocol == AsrApiProtocol.inference) _mode = AsrMode.batch;
+      if (protocol == AsrApiProtocol.inference) {
+        _mode = AsrMode.batch;
+        _provider = AsrProviderIds.inference;
+      } else if (_provider == AsrProviderIds.inference) {
+        _provider = AsrProviderIds.openAi;
+      }
       _testResult = null;
     });
   }
 
-  // ── Track D profile Hub helpers ─────────────────────────────────────
+  // ── Profile Hub helpers ────────────────────────────────────────────
+
+  static String _defaultAuthModeFor(String providerId) {
+    if (providerId == AsrProviderIds.doubaoStream) return 'appKey';
+    if (providerId == AsrProviderIds.openAi) return 'apiKey';
+    return 'default';
+  }
+
+  static bool _isAuthNone(String authMode) =>
+      authMode == AsrSecretSchema.authModeNone;
 
   String _providerLabel(String providerId, AppLocalizations l) {
     return switch (providerId) {
@@ -330,9 +353,12 @@ class _AsrSectionState extends State<_AsrSection> {
         ? _authMode
         : schema.defaultMode;
     final fields = schema.modes[modeName]?.fields ?? const <String>{};
-    if (_provider == AsrProviderIds.openAi ||
-        _provider == AsrProviderIds.inference) {
-      return <String>{AsrSecretFields.apiKey};
+    if (_provider == AsrProviderIds.inference) return <String>{};
+    if (_provider == AsrProviderIds.openAi) {
+      if (_isAuthNone(_authMode)) return <String>{};
+      return fields.contains(AsrSecretFields.apiKey)
+          ? <String>{AsrSecretFields.apiKey}
+          : const <String>{};
     }
     return fields;
   }
@@ -397,9 +423,7 @@ class _AsrSectionState extends State<_AsrSection> {
       _protocol = AsrApiProtocol.openAi;
       if (_mode == AsrMode.stream) _mode = AsrMode.batch;
     }
-    _authMode = providerId == AsrProviderIds.doubaoStream
-        ? 'appKey'
-        : 'default';
+    _authMode = _defaultAuthModeFor(providerId);
     _fileMode = 'auto';
     _fieldProfile = providerId == AsrProviderIds.openAi ? 'openai' : '';
     _resourceId.text = providerId == AsrProviderIds.doubaoStream
@@ -410,6 +434,9 @@ class _AsrSectionState extends State<_AsrSection> {
       _appId.clear();
       _apiSecret.clear();
       _accessToken.clear();
+      _apiKeyHasText = false;
+      _apiKeyVisible = false;
+      _clearKey = false;
     }
   }
 
@@ -433,9 +460,7 @@ class _AsrSectionState extends State<_AsrSection> {
           : AsrApiProtocol.openAi;
       _authMode =
           profile.optionString('authMode') ??
-          (profile.provider == AsrProviderIds.doubaoStream
-              ? 'appKey'
-              : 'default');
+          _defaultAuthModeFor(profile.provider);
       _fileMode = profile.optionString('fileMode') ?? 'auto';
       _fieldProfile =
           profile.optionString('fieldProfile') ??
@@ -453,6 +478,8 @@ class _AsrSectionState extends State<_AsrSection> {
       _chunkError = null;
       _timeoutError = null;
       _clearKey = false;
+      _apiKeyHasText = false;
+      _apiKeyVisible = false;
       _testResult = null;
       _captureBaselines();
     });
@@ -470,6 +497,7 @@ class _AsrSectionState extends State<_AsrSection> {
     final profiles = controller.asrProfiles;
     setState(() {
       _activeProfileId = profileId;
+      _profilesBlocked = controller.asrProfilesBlocked;
       if (profiles.isNotEmpty || profileId == null) {
         _profiles = List<AsrProfile>.from(profiles);
       }
@@ -549,9 +577,7 @@ class _AsrSectionState extends State<_AsrSection> {
               : '');
       _authMode =
           (entry.options['authMode'] as String?) ??
-          (entry.providerId == AsrProviderIds.doubaoStream
-              ? 'appKey'
-              : 'default');
+          _defaultAuthModeFor(entry.providerId);
       _fileMode = (entry.options['fileMode'] as String?) ?? 'auto';
       _fieldProfile =
           (entry.options['fieldProfile'] as String?) ??
@@ -564,17 +590,23 @@ class _AsrSectionState extends State<_AsrSection> {
       _chunkError = null;
       _timeoutError = null;
       _clearKey = false;
+      _apiKeyHasText = false;
+      _apiKeyVisible = false;
       _testResult = null;
       _captureBaselines();
     });
   }
 
-  AsrSecretBundle _secretBundleFromForm() => AsrSecretBundle(
-    apiKey: _apiKey.text.trim(),
-    appId: _appId.text.trim(),
-    apiSecret: _apiSecret.text.trim(),
-    accessToken: _accessToken.text.trim(),
-  );
+  AsrSecretBundle _secretBundleFromForm() {
+    final raw = AsrSecretBundle(
+      apiKey: _apiKey.text.trim(),
+      appId: _appId.text.trim(),
+      apiSecret: _apiSecret.text.trim(),
+      accessToken: _accessToken.text.trim(),
+    );
+    if (!_profileEditMode) return raw;
+    return raw.filteredTo(_visibleSecretFields());
+  }
 
   AsrProfile _profileFromForm(AppLocalizations l, {String? id}) {
     final resolvedId =
@@ -602,6 +634,12 @@ class _AsrSectionState extends State<_AsrSection> {
       case AsrProviderIds.openAi:
         if (_fieldProfile.isNotEmpty) {
           options['fieldProfile'] = _fieldProfile;
+        }
+        if (_isAuthNone(_authMode)) {
+          options[AsrSecretSchema.authModeOption] =
+              AsrSecretSchema.authModeNone;
+        } else {
+          options.remove(AsrSecretSchema.authModeOption);
         }
       default:
         if (_fieldProfile.isNotEmpty) {
@@ -689,20 +727,34 @@ class _AsrSectionState extends State<_AsrSection> {
     });
     late final AsrProfileSaveResult result;
     try {
+      final editingHasSecret = _profiles.any(
+        (item) => item.id == profile.id && item.secretRef != null,
+      );
+      final noAuth = _profileEditMode &&
+          _provider == AsrProviderIds.openAi &&
+          _isAuthNone(_authMode);
       result = await controller.saveAsrProfile(
         profile: profile,
         secretFields: secret.isEmpty ? null : secret,
-        clearSecret: _clearKey && secret.isEmpty,
+        clearSecret:
+            secret.isEmpty &&
+            (_clearKey || (noAuth && editingHasSecret)),
       );
     } finally {
       if (mounted) setState(() => _saving = false);
     }
     if (!mounted) return;
-    if (result.ok) {
-      final next = result.profile ?? profile;
-      setState(() {
-        _profiles = List<AsrProfile>.from(result.document.profiles);
-        _activeProfileId = result.document.activeProfileId;
+    setState(() {
+      // Adopt the returned document even on error outcomes (for example
+      // journalClearFailed/secretUnconfirmed): the runtime may already have
+      // committed the profile document while reporting an error.
+      _profiles = List<AsrProfile>.from(result.document.profiles);
+      _activeProfileId = result.document.activeProfileId;
+      _profilesBlocked = controller.asrProfilesBlocked;
+      _profilesUnsupported = result.document.unsupportedSchema;
+      _profilesCorrupt = result.document.corrupt;
+      if (result.ok) {
+        final next = result.profile ?? profile;
         _editingProfileId = next.id;
         _draftProfileId = null;
         _profileEditMode = true;
@@ -722,9 +774,7 @@ class _AsrSectionState extends State<_AsrSection> {
             : AsrApiProtocol.openAi;
         _authMode =
             next.optionString('authMode') ??
-            (next.provider == AsrProviderIds.doubaoStream
-                ? 'appKey'
-                : 'default');
+            _defaultAuthModeFor(next.provider);
         _fileMode = next.optionString('fileMode') ?? 'auto';
         _fieldProfile =
             next.optionString('fieldProfile') ??
@@ -742,10 +792,94 @@ class _AsrSectionState extends State<_AsrSection> {
         _chunkError = null;
         _timeoutError = null;
         _clearKey = false;
+        _apiKeyHasText = false;
+        _apiKeyVisible = false;
         _testResult = null;
         _captureBaselines();
-      });
+      }
+    });
+    _showSnack(result.message);
+  }
+
+  void _resetEditorAfterDelete() {
+    _editingProfileId = null;
+    _draftProfileId = null;
+    // Stay on the Hub without falling back to the legacy single-config form.
+    _profileEditMode = true;
+    _editorOpen = false;
+    _provider = AsrProviderIds.openAi;
+    _label.clear();
+    _baseUrl.clear();
+    _model.clear();
+    _language.clear();
+    _chunkSeconds.text = '${AsrSettings.defaultChunkSeconds}';
+    _timeoutMs.text = '${AsrSettings.defaultTimeoutMs}';
+    _resourceId.clear();
+    _authMode = _defaultAuthModeFor(_provider);
+    _fileMode = 'auto';
+    _fieldProfile = '';
+    _mode = AsrMode.auto;
+    _protocol = AsrApiProtocol.openAi;
+    _apiKey.clear();
+    _appId.clear();
+    _apiSecret.clear();
+    _accessToken.clear();
+    _apiKeyError = null;
+    _chunkError = null;
+    _timeoutError = null;
+    _clearKey = false;
+    _apiKeyHasText = false;
+    _apiKeyVisible = false;
+    _testResult = null;
+    _extraOptionName.clear();
+    _extraOptionValue.clear();
+    _legacyOptions = <String, Object?>{};
+    _captureBaselines();
+  }
+
+  Future<void> _retryBlockedTransaction() async {
+    if (_saving || _probing || _testing) return;
+    final controller = context.read<RecorderController>();
+    setState(() => _saving = true);
+    late final AsrProfileSaveResult result;
+    try {
+      result = await controller.retryPendingAsrProfileTransaction();
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
+    if (!mounted) return;
+    setState(() {
+      _profiles = List<AsrProfile>.from(result.document.profiles);
+      _activeProfileId = result.document.activeProfileId;
+      _profilesBlocked = controller.asrProfilesBlocked;
+      _profilesUnsupported = result.document.unsupportedSchema;
+      _profilesCorrupt = result.document.corrupt;
+    });
+    _showSnack(result.message);
+  }
+
+  Future<void> _discardBlockedTransaction() async {
+    if (_saving || _probing || _testing) return;
+    final controller = context.read<RecorderController>();
+    setState(() => _saving = true);
+    late final AsrProfileSaveResult result;
+    try {
+      result = await controller.discardPendingAsrProfileTransaction();
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+    if (!mounted) return;
+    setState(() {
+      _profiles = List<AsrProfile>.from(result.document.profiles);
+      _activeProfileId = result.document.activeProfileId;
+      _profilesBlocked = controller.asrProfilesBlocked;
+      _profilesUnsupported = result.document.unsupportedSchema;
+      _profilesCorrupt = result.document.corrupt;
+      if (_editingProfileId != null &&
+          result.document.profileById(_editingProfileId!) == null) {
+        _resetEditorAfterDelete();
+      }
+    });
     _showSnack(result.message);
   }
 
@@ -781,37 +915,29 @@ class _AsrSectionState extends State<_AsrSection> {
       if (mounted) setState(() => _saving = false);
     }
     if (!mounted) return;
-    if (result.ok) {
-      setState(() {
-        _profiles = List<AsrProfile>.from(result.document.profiles);
-        _activeProfileId = result.document.activeProfileId;
-        if (_editingProfileId == profile.id) {
-          _editingProfileId = null;
-          _draftProfileId = null;
-          _profileEditMode = false;
-          _editorOpen = true;
-          _provider = AsrProviderIds.openAi;
-          _label.clear();
-          _baseUrl.clear();
-          _model.clear();
-          _language.clear();
-          _apiKey.clear();
-          _appId.clear();
-          _apiSecret.clear();
-          _accessToken.clear();
-          _resourceId.clear();
-          _mode = AsrMode.auto;
-          _protocol = AsrApiProtocol.openAi;
-          _testResult = null;
-          _captureBaselines();
-        }
-      });
-    }
-    _showSnack(result.message);
+    setState(() {
+      _profiles = List<AsrProfile>.from(result.document.profiles);
+      _activeProfileId = result.document.activeProfileId;
+      _profilesBlocked = controller.asrProfilesBlocked;
+      _profilesUnsupported = result.document.unsupportedSchema;
+      _profilesCorrupt = result.document.corrupt;
+      final deletedFromDocument =
+          result.document.profileById(profile.id) == null;
+      if (deletedFromDocument &&
+          (_editingProfileId == profile.id ||
+              _draftProfileId == profile.id)) {
+        _resetEditorAfterDelete();
+      }
+    });
+    _showSnack(
+      result.ok
+          ? l.settingsAsrProfileDeleted
+          : l.settingsAsrProfileDeleteFailed(result.message),
+    );
   }
 
   Future<void> _testProfileRow(AsrProfile profile) async {
-    if (_testing || _saving || _probing) return;
+    if (_testing || _saving || _probing || _profilesBlocked) return;
     final controller = context.read<RecorderController>();
     setState(() => _testing = true);
     late final AsrTranscriptionTestResult result;
@@ -824,6 +950,7 @@ class _AsrSectionState extends State<_AsrSection> {
     setState(() {
       _profiles = List<AsrProfile>.from(controller.asrProfiles);
       _activeProfileId = controller.activeAsrProfileId;
+      _profilesBlocked = controller.asrProfilesBlocked;
     });
     _showSnack(
       result.isSuccess
@@ -833,7 +960,7 @@ class _AsrSectionState extends State<_AsrSection> {
   }
 
   Future<void> _testProfileForm() async {
-    if (_testing || _saving || _probing) return;
+    if (_testing || _saving || _probing || _profilesBlocked) return;
     final l = context.l10n;
     final validation = _validateChunkTimeout(l);
     if (validation != null) {
@@ -918,8 +1045,8 @@ class _AsrSectionState extends State<_AsrSection> {
           IconButton(
             key: ValueKey('settings-asr-profile-select-${profile.id}'),
             tooltip: selected
-                ? l.settingsAsrStatusVerified
-                : l.settingsAsrProfileLabel,
+                ? l.settingsAsrProfileSelectedTooltip
+                : l.settingsAsrProfileSelectTooltip,
             onPressed: (_saving || _probing || _testing)
                 ? null
                 : () => _selectAsrProfile(profile.id),
@@ -950,22 +1077,36 @@ class _AsrSectionState extends State<_AsrSection> {
             ),
           ),
           if (selected && status == AsrProfileCredentialStatus.complete)
-            Tooltip(
-              message: l.settingsAsrProfileTestTooltip,
-              child: TextButton(
-                key: ValueKey('settings-asr-profile-test-${profile.id}'),
-                style: _rowActionStyle,
-                onPressed: _testing || _saving || _probing
-                    ? null
-                    : () => _testProfileRow(profile),
-                child: Text(l.asrSettingsTestAction),
+            Flexible(
+              child: Tooltip(
+                message: l.settingsAsrProfileTestTooltip,
+                child: TextButton(
+                  key: ValueKey('settings-asr-profile-test-${profile.id}'),
+                  style: const ButtonStyle(
+                    minimumSize: WidgetStatePropertyAll(
+                      Size(0, AppLayout.controlMd),
+                    ),
+                    padding: WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: AppSpacing.xxs),
+                    ),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: _testing || _saving || _probing || _profilesBlocked
+                      ? null
+                      : () => _testProfileRow(profile),
+                  child: Text(
+                    l.asrSettingsTestAction,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ),
             )
           else
             IconButton(
               key: ValueKey('settings-asr-profile-test-${profile.id}'),
               tooltip: l.settingsAsrProfileTestTooltip,
-              onPressed: _testing || _saving || _probing
+              onPressed: _testing || _saving || _probing || _profilesBlocked
                   ? null
                   : () => _testProfileRow(profile),
               icon: const Icon(Icons.graphic_eq, size: 18),
@@ -1040,14 +1181,44 @@ class _AsrSectionState extends State<_AsrSection> {
         if (_profilesBlocked)
           Padding(
             padding: const EdgeInsets.only(top: AppSpacing.xs),
-            child: Text(
-              l.settingsAsrProfileBlocked,
-              key: const ValueKey('settings-asr-profiles-blocked'),
-              style: const TextStyle(
-                color: AppColors.warning,
-                fontSize: 12,
-                height: 1.3,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l.settingsAsrProfileBlocked,
+                  key: const ValueKey('settings-asr-profiles-blocked'),
+                  style: const TextStyle(
+                    color: AppColors.warning,
+                    fontSize: 12,
+                    height: 1.3,
+                  ),
+                ),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    OutlinedButton(
+                      key: const ValueKey(
+                        'settings-asr-profiles-blocked-retry',
+                      ),
+                      onPressed: _saving || _probing || _testing
+                          ? null
+                          : _retryBlockedTransaction,
+                      child: Text(l.settingsAsrProfileBlockedRetry),
+                    ),
+                    TextButton(
+                      key: const ValueKey(
+                        'settings-asr-profiles-blocked-discard',
+                      ),
+                      style: _rowActionStyle,
+                      onPressed: _saving || _probing || _testing
+                          ? null
+                          : _discardBlockedTransaction,
+                      child: Text(l.settingsAsrProfileBlockedDiscard),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         const SizedBox(height: AppSpacing.xs),
@@ -1073,6 +1244,7 @@ class _AsrSectionState extends State<_AsrSection> {
                     children: [
                       IconButton(
                         key: const ValueKey('settings-asr-profile-select-off'),
+                        tooltip: l.settingsAsrOptionOffSelectTooltip,
                         onPressed: (_saving || _probing || _testing)
                             ? null
                             : () => _selectAsrProfile(null),
@@ -1223,17 +1395,44 @@ class _AsrSectionState extends State<_AsrSection> {
           }
         : _provider == AsrProviderIds.xfyunLfasr
         ? <String, Object?>{'fileMode': _fileMode}
+        : _provider == AsrProviderIds.openAi && _isAuthNone(_authMode)
+        ? const <String, Object?>{
+            AsrSecretSchema.authModeOption: AsrSecretSchema.authModeNone,
+          }
         : const <String, Object?>{},
   );
+
+  AsrProviderCatalogEntry? _catalogEntryForPrivacy(String providerId) {
+    final rawUrl = normalizedAsrBaseUrl(_baseUrl.text.trim());
+    for (final item in transcriptionProviderCatalog) {
+      if (item.providerId != providerId || item.privacyUrl == null) continue;
+      if (rawUrl != null &&
+          item.baseUrl.isNotEmpty &&
+          normalizedAsrBaseUrl(item.baseUrl) == rawUrl) {
+        return item;
+      }
+    }
+    for (final item in transcriptionProviderCatalog) {
+      if (item.providerId == providerId && item.privacyUrl != null) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _openPrivacyUrl(String url) async {
+    try {
+      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    } catch (_) {
+      // Opening the browser is best effort; the URL stays selectable.
+    }
+  }
 
   Widget _buildPrivacyCard(AppLocalizations l) {
     if (!_isCloudProvider(_provider)) return const SizedBox.shrink();
     final host = _privacyHostForForm(_provider);
     final providerLabel = _providerLabel(_provider, l);
-    final entry = transcriptionProviderCatalog
-        .where((item) => item.providerId == _provider)
-        .cast<AsrProviderCatalogEntry?>()
-        .firstWhere((item) => item?.privacyUrl != null, orElse: () => null);
+    final entry = _catalogEntryForPrivacy(_provider);
     return Container(
       key: const ValueKey('settings-asr-privacy'),
       margin: const EdgeInsets.only(top: AppSpacing.sm),
@@ -1270,20 +1469,36 @@ class _AsrSectionState extends State<_AsrSection> {
           ),
           if (entry?.privacyUrl != null) ...[
             const SizedBox(height: AppSpacing.xxs),
-            Text(
-              l.settingsAsrPrivacyPolicyLink,
-              style: const TextStyle(
-                color: AppColors.textMuted,
-                fontSize: 11,
-                height: 1.3,
+            TextButton(
+              key: const ValueKey('settings-asr-privacy-link'),
+              onPressed: () => _openPrivacyUrl(entry.privacyUrl!),
+              style: TextButton.styleFrom(
+                padding: EdgeInsets.zero,
+                minimumSize: Size.zero,
+                alignment: Alignment.centerLeft,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-            ),
-            SelectableText(
-              entry!.privacyUrl!,
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 11,
-                height: 1.3,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l.settingsAsrPrivacyPolicyLink,
+                    style: const TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 11,
+                      height: 1.3,
+                    ),
+                  ),
+                  Text(
+                    entry!.privacyUrl!,
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 11,
+                      height: 1.3,
+                      decoration: TextDecoration.underline,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -1340,6 +1555,16 @@ class _AsrSectionState extends State<_AsrSection> {
     switch (optionKey) {
       case 'authMode':
         _authMode = value;
+        final allowed = _visibleSecretFields();
+        if (!allowed.contains(AsrSecretFields.apiKey)) {
+          _apiKey.clear();
+          _apiKeyHasText = false;
+        }
+        if (!allowed.contains(AsrSecretFields.appId)) _appId.clear();
+        if (!allowed.contains(AsrSecretFields.apiSecret)) _apiSecret.clear();
+        if (!allowed.contains(AsrSecretFields.accessToken)) {
+          _accessToken.clear();
+        }
       case 'fileMode':
         _fileMode = value;
       case 'fieldProfile':
@@ -1430,6 +1655,31 @@ class _AsrSectionState extends State<_AsrSection> {
             ),
           ),
         ),
+        if (_profileEditMode && _provider == AsrProviderIds.openAi) ...[
+          const SizedBox(height: AppSpacing.xs),
+          SwitchListTile(
+            key: const ValueKey('settings-asr-option-authNone'),
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: Text(l.settingsAsrOptionNoAuth),
+            value: _isAuthNone(_authMode),
+            onChanged: (_saving || _probing || _testing)
+                ? null
+                : (enabled) {
+                    setState(() {
+                      _authMode = enabled
+                          ? AsrSecretSchema.authModeNone
+                          : 'apiKey';
+                      if (enabled) {
+                        _apiKey.clear();
+                        _apiKeyHasText = false;
+                        _clearKey = false;
+                      }
+                      _testResult = null;
+                    });
+                  },
+          ),
+        ],
         if (showSecretKey) ...[
           const SizedBox(height: AppSpacing.sm),
           _AsrField(
@@ -1469,6 +1719,7 @@ class _AsrSectionState extends State<_AsrSection> {
             controller: _appId,
             label: l.settingsAsrSecretAppId,
             hint: secretHint,
+            obscureText: true,
             onChanged: (_) => setState(() {}),
           ),
         ],
@@ -1494,7 +1745,7 @@ class _AsrSectionState extends State<_AsrSection> {
             onChanged: (_) => setState(() {}),
           ),
         ],
-        if (showClear && !_apiKeyHasText) ...[
+        if (showClear && showSecretKey && !_apiKeyHasText) ...[
           if (!_clearKey)
             Align(
               alignment: Alignment.centerRight,
@@ -1528,7 +1779,8 @@ class _AsrSectionState extends State<_AsrSection> {
               ],
             ),
         ],
-        if (_optionSupported('authMode') &&
+        if (_provider == AsrProviderIds.doubaoStream &&
+            _optionSupported('authMode') &&
             (adapter?.secretSchema.modes.length ?? 0) > 1) ...[
           const SizedBox(height: AppSpacing.sm),
           _buildOptionDropdown(
@@ -1674,6 +1926,7 @@ class _AsrSectionState extends State<_AsrSection> {
       _chunkError = null;
       _timeoutError = null;
     });
+    controller.setPendingLegacyAsrProfileOptions(_legacyOptions);
     late final AsrSettingsApplyResult result;
     try {
       result = await controller.saveAsrSettings(
@@ -1742,7 +1995,7 @@ class _AsrSectionState extends State<_AsrSection> {
   /// only output. The live switch, health, PcmTap and the take protocol are
   /// untouched.
   Future<void> _testTranscription() async {
-    if (_testing || _saving || _probing) return;
+    if (_testing || _saving || _probing || _profilesBlocked) return;
     if (_profileEditMode) {
       await _testProfileForm();
       return;
@@ -1880,7 +2133,11 @@ class _AsrSectionState extends State<_AsrSection> {
           builder: (context, detail, _) {
             // Availability follows the *saved* configuration; typing a URL
             // only takes effect after “保存服务配置”.
-            final configured = _loaded && _settings.hasBaseUrl;
+            final configured =
+                _loaded &&
+                (_settings.hasBaseUrl ||
+                    c.asrConfigured ||
+                    _activeProfileId != null);
             // Only a confirmed-usable service may be toggled: ready (running)
             // or stopped (configured but idle). failed/unavailable must grey
             // the switch out; unknown (not loaded/probed) and starting (probe
@@ -2087,6 +2344,7 @@ class _AsrSectionState extends State<_AsrSection> {
                         hint: 'http://127.0.0.1:8390',
                         onChanged: (_) => setState(() {}),
                       ),
+                      _buildPrivacyCard(l),
                       const SizedBox(height: AppSpacing.sm),
                       _AsrField(
                         key: const ValueKey('settings-asr-api-key'),
@@ -2166,23 +2424,33 @@ class _AsrSectionState extends State<_AsrSection> {
                     // Two stacked input rows need more than a hairline gap so
                     // the API Key field does not read as part of the 模型 row.
                     const SizedBox(height: AppSpacing.md),
-                    _fieldPair(
+                    if (_profileEditMode &&
+                        _provider == AsrProviderIds.doubaoStream)
                       _AsrField(
                         key: const ValueKey('settings-asr-model'),
                         controller: _model,
                         label: l.asrSettingsModelLabel,
                         hint: l.asrSettingsModelHint,
                         onChanged: (_) => setState(() {}),
+                      )
+                    else
+                      _fieldPair(
+                        _AsrField(
+                          key: const ValueKey('settings-asr-model'),
+                          controller: _model,
+                          label: l.asrSettingsModelLabel,
+                          hint: l.asrSettingsModelHint,
+                          onChanged: (_) => setState(() {}),
+                        ),
+                        _AsrField(
+                          key: const ValueKey('settings-asr-language'),
+                          controller: _language,
+                          label: l.asrSettingsLanguageLabel,
+                          hint: l.asrSettingsLanguageHint,
+                          onChanged: (_) => setState(() {}),
+                        ),
+                        stacked: stackedFields,
                       ),
-                      _AsrField(
-                        key: const ValueKey('settings-asr-language'),
-                        controller: _language,
-                        label: l.asrSettingsLanguageLabel,
-                        hint: l.asrSettingsLanguageHint,
-                        onChanged: (_) => setState(() {}),
-                      ),
-                      stacked: stackedFields,
-                    ),
                     const SizedBox(height: AppSpacing.sm),
                     AdaptiveSegmented<AsrApiProtocol>(
                       controlKey: const ValueKey('settings-asr-protocol'),
@@ -2315,7 +2583,11 @@ class _AsrSectionState extends State<_AsrSection> {
                         TextButton(
                           key: const ValueKey('settings-asr-test'),
                           style: _rowActionStyle,
-                          onPressed: _testing || _saving || _probing
+                          onPressed:
+                              _testing ||
+                                  _saving ||
+                                  _probing ||
+                                  _profilesBlocked
                               ? null
                               : _testTranscription,
                           child: _testing

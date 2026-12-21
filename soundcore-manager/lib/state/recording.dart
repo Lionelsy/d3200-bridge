@@ -1,3 +1,4 @@
+import '../platform/asr_profile.dart';
 import 'legacy_stt_provider.dart';
 
 /// Navigation identity survives a live recording acquiring its file id/path.
@@ -26,23 +27,45 @@ class TranscriptMetadata {
     this.revision = 0,
   });
 
-  final SttProvider provider;
+  /// Legacy enum value for pre-existing records, or a provider id string for
+  /// transcripts written by the profile ASR hub.
+  final Object provider;
   final String? sourceLanguage;
   final int revision;
 
+  String get providerId =>
+      provider is SttProvider ? (provider as SttProvider).name : '$provider';
+
   Map<String, Object?> toJson() => {
-    'provider': provider.name,
+    'provider': providerId,
     'sourceLanguage': sourceLanguage,
     'revision': revision,
   };
 
-  factory TranscriptMetadata.fromJson(Map json) => TranscriptMetadata(
-    provider: SttProvider.parse(json['provider']) ?? SttProvider.soniox,
-    sourceLanguage: json['sourceLanguage'] is String
-        ? json['sourceLanguage'] as String
-        : null,
-    revision: json['revision'] is int ? json['revision'] as int : 0,
-  );
+  static const Set<String> _knownProviderIds = <String>{
+    AsrProviderIds.openAi,
+    AsrProviderIds.inference,
+    AsrProviderIds.doubaoStream,
+    AsrProviderIds.xfyunIat,
+    AsrProviderIds.xfyunLfasr,
+  };
+
+  factory TranscriptMetadata.fromJson(Map json) {
+    final raw = json['provider'];
+    final legacy = SttProvider.parse(raw);
+    final Object provider =
+        legacy ??
+        (raw is String && _knownProviderIds.contains(raw)
+            ? raw
+            : SttProvider.soniox);
+    return TranscriptMetadata(
+      provider: provider,
+      sourceLanguage: json['sourceLanguage'] is String
+          ? json['sourceLanguage'] as String
+          : null,
+      revision: json['revision'] is int ? json['revision'] as int : 0,
+    );
+  }
 }
 
 /// A stored translation of a historical transcript. Read-only.

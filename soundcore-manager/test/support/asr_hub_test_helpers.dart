@@ -1,4 +1,4 @@
-// Shared navigation helpers for the Track D transcription Hub widget tests.
+// Shared navigation helpers for the transcription Hub widget tests.
 //
 // `pumpAsrHub` mounts the settings page on the fake controller used by widget
 // tests (no disk, Keychain or network) and waits until the ASR section has

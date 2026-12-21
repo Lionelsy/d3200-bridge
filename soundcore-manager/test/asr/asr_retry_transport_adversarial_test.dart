@@ -327,7 +327,7 @@ void main() {
       expect(sleeps, isEmpty);
     });
 
-    test('Retry-After zero still flows through the sleep callback and retries', () async {
+    test('Retry-After zero is bounded by the policy base backoff', () async {
       final sleeps = <Duration>[];
       var attempts = 0;
       final text = await const AsrRetryPolicy().run<String>(
@@ -347,7 +347,7 @@ void main() {
       );
       expect(text, 'ok');
       expect(attempts, 2);
-      expect(sleeps, [Duration.zero]);
+      expect(sleeps, [const Duration(milliseconds: 300)]);
     });
 
     test('a cancellation exception thrown by the attempt is not retried', () async {

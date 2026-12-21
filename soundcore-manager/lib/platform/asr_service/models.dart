@@ -1,6 +1,7 @@
 part of '../asr_service.dart';
 
 bool _usesProfileAdapterProvider(String provider) =>
+    provider == AsrProviderIds.openAi ||
     provider == AsrProviderIds.doubaoStream ||
     provider == AsrProviderIds.xfyunIat ||
     provider == AsrProviderIds.xfyunLfasr;
@@ -339,6 +340,7 @@ class _SettingsJob {
     required this.apiKey,
     required this.clearKey,
     this.enabledOverride,
+    this.profileOptions,
   }) : kind = _SettingsJobKind.apply,
        enabled = null,
        result = Completer<AsrSettingsApplyResult>(),
@@ -350,6 +352,7 @@ class _SettingsJob {
       apiKey = null,
       clearKey = false,
       enabledOverride = null,
+      profileOptions = null,
       result = Completer<AsrSettingsApplyResult>(),
       enabledDone = Completer<void>();
 
@@ -358,6 +361,7 @@ class _SettingsJob {
   final String? apiKey;
   final bool clearKey;
   final bool? enabledOverride;
+  final Map<String, Object?>? profileOptions;
   final bool? enabled;
   final Completer<AsrSettingsApplyResult> result;
   final Completer<void> enabledDone;

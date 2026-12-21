@@ -208,14 +208,27 @@ class AsrXfyunLfasrAdapter implements AsrProviderAdapter {
     final orderInfoMap = orderInfo is Map ? orderInfo : null;
     final rawStatus =
         orderInfoMap?['status'] ?? dataMap?['status'] ?? decoded['status'];
-    final statusCode = rawStatus == null ? 3 : _parseInt(rawStatus) ?? 3;
+    final parsedStatus = rawStatus == null ? null : _parseInt(rawStatus);
+    final statusCode = parsedStatus ?? -3;
     final orderResult = _findOrderResult(dataMap, decoded);
     final text = _parseLfasrText(orderResult);
-    final failed = statusCode == -1 || statusCode == -2;
+    const knownPending = <int>{0, 1, 2, 3};
+    const knownCompleted = <int>{4, 9};
+    final known = parsedStatus != null &&
+        (knownPending.contains(parsedStatus) ||
+            knownCompleted.contains(parsedStatus) ||
+            parsedStatus == -1 ||
+            parsedStatus == -2);
+    // Unknown or missing status is fail-closed: treating it as "still
+    // processing" would poll 100 times for a malformed response.
+    final failed = parsedStatus == null ||
+        parsedStatus == -1 ||
+        parsedStatus == -2 ||
+        !known;
     final completed = !failed &&
-        (statusCode == 4 ||
-            statusCode == 9 ||
-            (statusCode == 0 &&
+        (parsedStatus == 4 ||
+            parsedStatus == 9 ||
+            (parsedStatus == 0 &&
                 orderResult != null &&
                 text.isNotEmpty));
     return XfyunLfasrResult(
@@ -277,18 +290,88 @@ class AsrXfyunLfasrAdapter implements AsrProviderAdapter {
     Duration? pollInterval,
     int? maxPollCount,
     void Function(String noticeKey)? onNotice,
+    AsrRequestAbort? abort,
+    Duration? totalTimeout,
+    AsrRetryPolicy retryPolicy = const AsrRetryPolicy(),
   }) async {
+    void throwIfAborted() {
+      if (abort?.isAborted ?? false) {
+        throw const AsrRequestCancelledException();
+      }
+    }
+
+    throwIfAborted();
     final mode = _fileMode(profile);
     final durationMs = xfyunWavDurationMs(wav16k) ?? _estimateDurationMs(wav16k);
+    final hasKey = secret.apiKey.trim().isNotEmpty;
+    // `fileMode=auto` without an IAT apiKey must route straight to LFASR:
+    // sending the short file to IAT otherwise fails with providerNotConfigured.
     final useIat = mode == fileModeIat ||
         (mode == fileModeAuto &&
+            hasKey &&
             durationMs <= maxIatSegmentSeconds * 1000);
     if (useIat) {
-      final text = await _transcribeWithIat(profile, secret, wav16k);
+      final text = await _transcribeWithIat(
+        profile,
+        secret,
+        wav16k,
+        abort: abort,
+      );
       return AsrXfyunFileResult(text: text);
     }
     final http = client ?? AsrHttpClient();
     final ownsClient = client == null;
+    final interval = pollInterval ?? defaultPollInterval;
+    final limit = maxPollCount ?? maxPolls;
+    final perRequest = Duration(milliseconds: profile.timeoutMs);
+    final overallLimit =
+        totalTimeout ??
+        interval * limit +
+            perRequest * 2 +
+            const Duration(seconds: 5);
+    final stopwatch = Stopwatch()..start();
+
+    Duration remainingBudget() {
+      final left = overallLimit - stopwatch.elapsed;
+      if (left <= Duration.zero) {
+        throw const AsrProviderException(
+          AsrProviderError(
+            kind: AsrProviderErrorKind.timeout,
+            userMessageKey: AsrErrorKeys.timeout,
+            retryable: true,
+          ),
+        );
+      }
+      return left;
+    }
+
+    Duration requestTimeout() {
+      final left = remainingBudget();
+      return left < perRequest ? left : perRequest;
+    }
+
+    Future<AsrXfyunFileResult> handleFallback(
+      AsrProviderException error,
+    ) async {
+      if (mode == fileModeAuto && _isFallbackCode(error.error.providerCode)) {
+        if (!hasKey) throw error;
+        throwIfAborted();
+        onNotice?.call(fallbackIatNoticeKey);
+        final text = await _transcribeWithIatSegmented(
+          profile,
+          secret,
+          wav16k,
+          abort: abort,
+        );
+        return AsrXfyunFileResult(
+          text: text,
+          usedIatFallback: true,
+          noticeKey: fallbackIatNoticeKey,
+        );
+      }
+      throw error;
+    }
+
     try {
       String orderId;
       try {
@@ -298,9 +381,11 @@ class AsrXfyunLfasrAdapter implements AsrProviderAdapter {
           wav16k: wav16k,
           durationMs: durationMs,
         );
-        final uploadResult = await http.send(
+        final uploadResult = await http.sendWithRetry(
           uploadRequest,
-          timeout: Duration(milliseconds: profile.timeoutMs),
+          policy: retryPolicy,
+          timeout: requestTimeout(),
+          abort: abort,
         );
         orderId = parseUploadResponse(
           uploadResult.statusCode,
@@ -308,52 +393,45 @@ class AsrXfyunLfasrAdapter implements AsrProviderAdapter {
           uploadResult.text,
         );
       } on AsrProviderException catch (error) {
-        if (mode == fileModeAuto && _isFallbackCode(error.error.providerCode)) {
-          if (secret.apiKey.isEmpty) rethrow;
-          onNotice?.call(fallbackIatNoticeKey);
-          final text = await _transcribeWithIatSegmented(
+        return await handleFallback(error);
+      }
+      for (var attempt = 0; attempt < limit; attempt++) {
+        throwIfAborted();
+        try {
+          final request = buildGetResultRequest(
             profile,
             secret,
-            wav16k,
+            orderId: orderId,
           );
-          return AsrXfyunFileResult(
-            text: text,
-            usedIatFallback: true,
-            noticeKey: fallbackIatNoticeKey,
+          final result = await http.sendWithRetry(
+            request,
+            policy: retryPolicy,
+            timeout: requestTimeout(),
+            abort: abort,
           );
-        }
-        rethrow;
-      }
-      final interval = pollInterval ?? defaultPollInterval;
-      final limit = maxPollCount ?? maxPolls;
-      for (var attempt = 0; attempt < limit; attempt++) {
-        final request = buildGetResultRequest(
-          profile,
-          secret,
-          orderId: orderId,
-        );
-        final result = await http.send(
-          request,
-          timeout: Duration(milliseconds: profile.timeoutMs),
-        );
-        final parsed = parseResultResponse(
-          result.statusCode,
-          result.headers,
-          result.text,
-        );
-        if (parsed.isCompleted) {
-          return AsrXfyunFileResult(text: parsed.text);
-        }
-        if (parsed.isFailed) {
-          throw const AsrProviderException(
-            AsrProviderError(
-              kind: AsrProviderErrorKind.server,
-              userMessageKey: AsrErrorKeys.server,
-            ),
+          final parsed = parseResultResponse(
+            result.statusCode,
+            result.headers,
+            result.text,
           );
+          if (parsed.isCompleted) {
+            return AsrXfyunFileResult(text: parsed.text);
+          }
+          if (parsed.isFailed) {
+            throw const AsrProviderException(
+              AsrProviderError(
+                kind: AsrProviderErrorKind.server,
+                userMessageKey: AsrErrorKeys.server,
+              ),
+            );
+          }
+        } on AsrProviderException catch (error) {
+          return await handleFallback(error);
         }
-        if (attempt + 1 < limit && interval > Duration.zero) {
-          await Future<void>.delayed(interval);
+        if (attempt + 1 < limit) {
+          final left = remainingBudget();
+          final delay = interval < left ? interval : left;
+          await _sleepUnlessAborted(delay, abort);
         }
       }
       throw const AsrProviderException(
@@ -371,8 +449,9 @@ class AsrXfyunLfasrAdapter implements AsrProviderAdapter {
   Future<String> _transcribeWithIat(
     AsrProfile profile,
     AsrSecretBundle secret,
-    Uint8List wav16k,
-  ) async {
+    Uint8List wav16k, {
+    AsrRequestAbort? abort,
+  }) async {
     if (secret.apiKey.isEmpty) {
       throw const AsrProviderException(
         AsrProviderError(
@@ -389,14 +468,16 @@ class AsrXfyunLfasrAdapter implements AsrProviderAdapter {
       secret,
       pcm,
       timeout: Duration(milliseconds: profile.timeoutMs),
+      abort: abort,
     );
   }
 
   Future<String> _transcribeWithIatSegmented(
     AsrProfile profile,
     AsrSecretBundle secret,
-    Uint8List wav16k,
-  ) async {
+    Uint8List wav16k, {
+    AsrRequestAbort? abort,
+  }) async {
     if (secret.apiKey.isEmpty) {
       throw const AsrProviderException(
         AsrProviderError(
@@ -414,11 +495,15 @@ class AsrXfyunLfasrAdapter implements AsrProviderAdapter {
     final iat = AsrXfyunIatAdapter(now: now);
     final buffer = StringBuffer();
     for (final segment in segments) {
+      if (abort?.isAborted ?? false) {
+        throw const AsrRequestCancelledException();
+      }
       final text = await iat.transcribePcm16k(
         iatProfile,
         secret,
         segment,
         timeout: Duration(milliseconds: profile.timeoutMs),
+        abort: abort,
       );
       buffer.write(text);
     }
@@ -510,6 +595,29 @@ class AsrXfyunFileResult {
   final String text;
   final bool usedIatFallback;
   final String? noticeKey;
+}
+
+Future<void> _sleepUnlessAborted(
+  Duration delay,
+  AsrRequestAbort? abort,
+) async {
+  if (abort?.isAborted ?? false) {
+    throw const AsrRequestCancelledException();
+  }
+  if (delay <= Duration.zero) return;
+  final completer = Completer<void>();
+  Timer? timer;
+  void finish() {
+    timer?.cancel();
+    if (!completer.isCompleted) completer.complete();
+  }
+
+  timer = Timer(delay, finish);
+  abort?.whenAborted.then((_) => finish());
+  await completer.future;
+  if (abort?.isAborted ?? false) {
+    throw const AsrRequestCancelledException();
+  }
 }
 
 bool _isSuccessCode(Object? raw) {

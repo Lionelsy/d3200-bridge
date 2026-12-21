@@ -22,6 +22,7 @@ import 'package:anker_recorder/ble/realtime_stream.dart';
 import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
 import 'package:anker_recorder/platform/asr_local_transcription.dart';
+import 'package:anker_recorder/platform/asr_profile.dart';
 import 'package:anker_recorder/platform/asr_service.dart';
 import 'package:anker_recorder/platform/asr_transport.dart';
 import 'package:anker_recorder/protocol/frame.dart';
@@ -472,7 +473,9 @@ void main() {
     expect((await legacy.transcribeLocalExport(legacyPath)).status,
         LocalTranscriptionStatus.done);
     final storedAfter = await TranscriptStore.load();
-    expect(storedAfter.metadata.containsKey('file:$legacyId'), isFalse);
+    final legacyMeta = storedAfter.metadata['file:$legacyId'];
+    expect(legacyMeta, isNotNull);
+    expect(legacyMeta!.providerId, AsrProviderIds.openAi);
     expect(
       legacy
           .recordingView(

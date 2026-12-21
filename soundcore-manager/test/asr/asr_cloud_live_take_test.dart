@@ -1,4 +1,4 @@
-// Track D: live take integration for cloud provider profiles.
+// Live take integration for cloud provider profiles.
 //
 // Exercises AsrService.startTake/stopTake with active doubaoStream, xfyunIat
 // and xfyunLfasr profiles against loopback fakes (FakePcmTap + FakeCloudWsServer
@@ -9,6 +9,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anker_recorder/audio/opus_sample_probe.dart';
+import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
 import 'package:anker_recorder/platform/asr_profile.dart';
 import 'package:anker_recorder/platform/asr_secret_bundle.dart';
@@ -19,7 +21,10 @@ import 'package:anker_recorder/platform/asr_transport.dart';
 import 'package:anker_recorder/platform/asr_service/adapters/doubao_protocol.dart';
 import 'package:anker_recorder/state/asr_profile_store.dart';
 import 'package:anker_recorder/state/asr_profile_transaction.dart';
+import 'package:anker_recorder/protocol/frame.dart';
+import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/asr_secret_save_journal.dart';
+import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -357,6 +362,7 @@ void main() {
 
   test('xfyunIat live take signs the URL, streams 40 ms frames, emits partial/final', () async {
     final received = <Map<String, dynamic>>[];
+    var sentCorrection = false;
     final ws = await FakeCloudWsServer.start((connection) {
       connection.incoming.listen((data) async {
         if (data is! String) return;
@@ -382,6 +388,28 @@ void main() {
               },
             },
           });
+        } else if (dataMap is Map &&
+            dataMap['status'] == 1 &&
+            !sentCorrection) {
+          sentCorrection = true;
+          await connection.sendText(<String, Object?>{
+            'code': 0,
+            'sid': 's-live',
+            'data': <String, Object?>{
+              'status': 1,
+              'result': <String, Object?>{
+                'sn': 2,
+                'pgs': 'apd',
+                'ws': <Object?>[
+                  <String, Object?>{
+                    'cw': <Object?>[
+                      <String, Object?>{'w': '错误'},
+                    ],
+                  },
+                ],
+              },
+            },
+          });
         } else if (dataMap is Map && dataMap['status'] == 2) {
           await connection.sendText(<String, Object?>{
             'code': 0,
@@ -389,7 +417,9 @@ void main() {
             'data': <String, Object?>{
               'status': 2,
               'result': <String, Object?>{
-                'sn': 1,
+                'sn': 3,
+                'pgs': 'rpl',
+                'rg': <int>[1, 2],
                 'ls': true,
                 'ws': <Object?>[
                   <String, Object?>{
@@ -442,6 +472,10 @@ void main() {
     await waitUntil(
       () => h.partials.any((event) => event.text == '听写'),
       reason: 'iat partial',
+    );
+    await waitUntil(
+      () => h.partials.any((event) => event.text == '听写错误'),
+      reason: 'iat append partial before dynamic correction',
     );
     await waitUntil(
       () => received.length >= 7,
@@ -557,11 +591,15 @@ void main() {
   });
 
   test('xfyunLfasr live take with apiKey maps to a signed IAT stream', () async {
+    var receivedAudio = false;
     final ws = await FakeCloudWsServer.start((connection) {
       connection.incoming.listen((data) async {
         if (data is! String) return;
         final map = jsonDecode(data) as Map<String, dynamic>;
         final dataMap = map['data'];
+        if (dataMap is Map && dataMap['status'] != 2) {
+          receivedAudio = true;
+        }
         if (dataMap is Map && dataMap['status'] == 2) {
           await connection.sendText(<String, Object?>{
             'code': 0,
@@ -621,6 +659,10 @@ void main() {
     );
 
     await h.tap.write(pcm16(200));
+    await waitUntil(
+      () => receivedAudio,
+      reason: 'IAT mapped stream forwarded audio before stop',
+    );
     final finalFuture = h.nextFinal();
     h.service.stopTake(89);
     final finalEvent = await finalFuture;
@@ -632,11 +674,15 @@ void main() {
   });
 
   test('xfyunIat live reconnect keeps the confirmed partial prefix', () async {
+    final receivedAudioOn = <int>{};
     final ws = await FakeCloudWsServer.start((connection) {
       connection.incoming.listen((data) async {
         if (data is! String) return;
         final map = jsonDecode(data) as Map<String, dynamic>;
         final dataMap = map['data'];
+        if (dataMap is Map && dataMap['status'] != 2) {
+          receivedAudioOn.add(connection.index);
+        }
         if (connection.index == 0 && dataMap is Map && dataMap['status'] == 0) {
           await connection.sendText(<String, Object?>{
             'code': 0,
@@ -706,6 +752,12 @@ void main() {
       timeout: const Duration(seconds: 5),
       reason: 'reconnected provider session',
     );
+    await h.tap.write(pcm16(100));
+    await waitUntil(
+      () => receivedAudioOn.contains(1),
+      timeout: const Duration(seconds: 5),
+      reason: 'post-reconnect audio reaches the new provider session',
+    );
     final finalFuture = h.nextFinal();
     h.service.stopTake(91);
     final finalEvent = await finalFuture;
@@ -713,6 +765,376 @@ void main() {
     expect(finalEvent.fileId, 6);
     expect(finalEvent.text, '前半后半');
     expect(h.errors, isEmpty);
+  });
+
+  test('xfyunIat pause closes the provider stream and resume reopens for the same take', () async {
+    final ws = await FakeCloudWsServer.start((connection) {
+      connection.incoming.listen((data) async {
+        if (data is! String) return;
+        final map = jsonDecode(data) as Map<String, dynamic>;
+        final dataMap = map['data'];
+        if (dataMap is Map && dataMap['status'] == 0 && connection.index == 0) {
+          await connection.sendText(<String, Object?>{
+            'code': 0,
+            'sid': 's-pause-0',
+            'data': <String, Object?>{
+              'status': 1,
+              'result': <String, Object?>{
+                'sn': 1,
+                'pgs': 'apd',
+                'ws': <Object?>[
+                  <String, Object?>{
+                    'cw': <Object?>[
+                      <String, Object?>{'w': '前半'},
+                    ],
+                  },
+                ],
+              },
+            },
+          });
+        } else if (dataMap is Map && dataMap['status'] == 2) {
+          await connection.sendText(<String, Object?>{
+            'code': 0,
+            'sid': 's-pause-${connection.index}',
+            'data': <String, Object?>{
+              'status': 2,
+              'result': <String, Object?>{
+                'sn': 1,
+                'ls': true,
+                'ws': <Object?>[
+                  <String, Object?>{
+                    'cw': <Object?>[
+                      <String, Object?>{'w': connection.index == 0 ? '前半' : '后半'},
+                    ],
+                  },
+                ],
+              },
+            },
+          });
+        }
+      });
+    });
+    addTearDown(ws.close);
+
+    final h = await _boot(
+      profile: _profile(
+        id: 'p_live_iat_pause',
+        provider: AsrProviderIds.xfyunIat,
+        baseUrl: '${ws.wsBase}/v2/iat',
+        timeoutMs: 4000,
+      ),
+      secret: const AsrSecretBundle(
+        appId: 'app-pause',
+        apiKey: 'key-pause',
+        apiSecret: 'secret-pause',
+      ),
+    );
+
+    h.service.startTake(81, fileId: 11);
+    await ws.waitForConnections(1);
+    await h.tap.waitForClients(1);
+    await h.tap.write(pcm16(100));
+    await waitUntil(
+      () => h.partials.any((event) => event.text == '前半'),
+      reason: 'partial before pause',
+    );
+
+    h.service.pauseTake(81);
+    await ws.connections.single.waitClosed().timeout(
+      const Duration(seconds: 4),
+    );
+    final framesBeforeResume = ws.connections.single.messages.length;
+    await h.tap.write(pcm16(100));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(
+      ws.connections.single.messages.length,
+      framesBeforeResume,
+      reason: 'paused provider stream must not receive new audio',
+    );
+
+    h.service.resumeTake(81);
+    await ws.waitForConnections(2);
+    await h.tap.write(pcm16(100));
+    await waitUntil(
+      () => ws.connections[1].messages.isNotEmpty,
+      reason: 'resumed provider session receives audio',
+    );
+    final finalFuture = h.nextFinal();
+    h.service.stopTake(81);
+    final finalEvent = await finalFuture;
+    expect(finalEvent.takeToken, 81);
+    expect(finalEvent.text, '前半后半');
+    expect(h.errors, isEmpty);
+  });
+
+  test('stop during provider handshake flushes buffered tail before closing', () async {
+    final handshakeGate = Completer<void>();
+    final handshakeStarted = Completer<void>();
+    final ws = await FakeCloudWsServer.start(
+      (connection) {
+        connection.incoming.listen((data) async {
+          if (data is! String) return;
+          final map = jsonDecode(data) as Map<String, dynamic>;
+          final dataMap = map['data'];
+          if (dataMap is Map && dataMap['status'] == 2) {
+            await connection.sendText(<String, Object?>{
+              'code': 0,
+              'sid': 's-stop-tail',
+              'data': <String, Object?>{
+                'status': 2,
+                'result': <String, Object?>{
+                  'sn': 1,
+                  'ls': true,
+                  'ws': <Object?>[
+                    <String, Object?>{
+                      'cw': <Object?>[
+                        <String, Object?>{'w': '停止补发'},
+                      ],
+                    },
+                  ],
+                },
+              },
+            });
+          }
+        });
+      },
+      beforeUpgrade: (_) async {
+        if (!handshakeStarted.isCompleted) handshakeStarted.complete();
+        await handshakeGate.future;
+      },
+    );
+    addTearDown(ws.close);
+
+    final h = await _boot(
+      profile: _profile(
+        id: 'p_live_stop_tail',
+        provider: AsrProviderIds.xfyunIat,
+        baseUrl: '${ws.wsBase}/v2/iat',
+        timeoutMs: 4000,
+      ),
+      secret: const AsrSecretBundle(
+        appId: 'app-stop-tail',
+        apiKey: 'key-stop-tail',
+        apiSecret: 'secret-stop-tail',
+      ),
+    );
+    h.service.startTake(83, fileId: 13);
+    await handshakeStarted.future.timeout(const Duration(seconds: 4));
+    await h.tap.waitForClients(1);
+    await h.tap.write(pcm16(160));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    final finalFuture = h.nextFinal();
+    h.service.stopTake(83);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    handshakeGate.complete();
+
+    await waitUntil(
+      () => ws.connections.isNotEmpty && ws.connections.single.messages.length >= 3,
+      reason: 'handshake completes and stop flushes header/audio/final frames',
+    );
+    final messages = ws.connections.single.messages
+        .whereType<String>()
+        .map((raw) => jsonDecode(raw) as Map<String, dynamic>)
+        .toList();
+    final statuses = messages
+        .map((message) => (message['data'] as Map?)?['status'])
+        .whereType<int>()
+        .toList();
+    expect(statuses, containsAllInOrder(<int>[0, 1, 2]));
+    final finalEvent = await finalFuture;
+    expect(finalEvent.takeToken, 83);
+    expect(finalEvent.text, '停止补发');
+    expect(h.errors, isEmpty);
+  });
+
+  test('late provider final/partial/error after stop are ignored', () async {
+    final ws = await FakeCloudWsServer.start((connection) {
+      connection.incoming.listen((data) async {
+        if (data is! List<int> || data.length < 4) return;
+        final bytes = data is Uint8List ? data : Uint8List.fromList(data);
+        final header = DoubaoHeader.parse(bytes);
+        if (header.messageType == DoubaoMessageType.clientFullRequest) {
+          await connection.sendBytes(
+            _doubaoServerFrame(
+              flags: DoubaoFlags.posSequence,
+              sequence: 2,
+              payload: const <String, Object?>{
+                'result': <String, Object?>{'text': '草稿'},
+              },
+            ),
+          );
+        } else if (header.flags & DoubaoFlags.negSequence != 0) {
+          unawaited(
+            Future<void>.delayed(const Duration(milliseconds: 300), () async {
+              await connection.sendBytes(
+                _doubaoServerFrame(
+                  flags: DoubaoFlags.posSequence,
+                  sequence: 3,
+                  payload: const <String, Object?>{
+                    'result': <String, Object?>{'text': '晚到'},
+                  },
+                ),
+              );
+              await connection.sendBytes(
+                _doubaoServerFrame(
+                  messageType: DoubaoMessageType.serverErrorResponse,
+                  flags: 0,
+                  errorCode: 45000081,
+                  payload: const <String, Object?>{},
+                ),
+              );
+              await connection.sendBytes(
+                _doubaoServerFrame(
+                  flags: DoubaoFlags.posSequence | DoubaoFlags.negSequence,
+                  sequence: 4,
+                  payload: const <String, Object?>{
+                    'result': <String, Object?>{'text': '晚到终稿'},
+                  },
+                ),
+              );
+            }),
+          );
+        }
+      });
+    });
+    addTearDown(ws.close);
+
+    final h = await _boot(
+      profile: _profile(
+        id: 'p_live_late',
+        provider: AsrProviderIds.doubaoStream,
+        baseUrl: ws.wsBase,
+        timeoutMs: 2000,
+        options: const <String, Object?>{'authMode': 'apiKey'},
+      ),
+      secret: const AsrSecretBundle(apiKey: 'key-late'),
+      finalTimeout: const Duration(milliseconds: 120),
+    );
+    h.service.startTake(82, fileId: 12);
+    await ws.waitForConnections(1);
+    await h.tap.waitForClients(1);
+    await waitUntil(
+      () => h.partials.any((event) => event.text == '草稿'),
+      reason: 'initial partial before stop',
+    );
+    await h.tap.write(pcm16(100));
+    final finalFuture = h.nextFinal();
+    h.service.stopTake(82);
+    final finalEvent = await finalFuture;
+    expect(finalEvent.text, '草稿');
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(h.finals, hasLength(1));
+    expect(h.finals.single.text, '草稿');
+    expect(h.partials.where((event) => event.text == '晚到'), isEmpty);
+    expect(h.errors, isEmpty);
+  });
+
+  test('controller + real service: default-endpoint profile enables and startTake works after enabled switch', () async {
+    final ws = await FakeCloudWsServer.start((connection) {
+      connection.incoming.listen((_) {});
+    });
+    addTearDown(ws.close);
+    final dir = await Directory.systemTemp.createTemp('anker_switch_live_');
+    AsrSecretSaveJournal.debugFileOverride = File(
+      p.join(dir.path, 'asr_secret_save.json'),
+    );
+    addTearDown(() async {
+      AsrSecretSaveJournal.debugFileOverride = null;
+      await AsrProfileStore.debugDrainPendingWrites();
+      try {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      } catch (_) {}
+    });
+    final store = AsrProfileStore(
+      fileResolver: () async => File(p.join(dir.path, 'asr_profiles.json')),
+      legacyFileResolver: () async =>
+          File(p.join(dir.path, 'asr_settings.json')),
+    );
+    final memory = MemoryAsrSecretBundleStore();
+    await memory.write(
+      const AsrSecretBundle(appId: 'app-switch', accessToken: 'token-switch'),
+    );
+    await store.save(
+      AsrProfilesDocument(
+        profiles: <AsrProfile>[
+          _profile(
+            id: 'p_switch1',
+            provider: AsrProviderIds.doubaoStream,
+            baseUrl: ws.wsBase,
+            options: const <String, Object?>{'authMode': 'appKey'},
+          ),
+          _profile(
+            id: 'p_switch2',
+            provider: AsrProviderIds.doubaoStream,
+            baseUrl: ws.wsBase,
+            options: const <String, Object?>{'authMode': 'appKey'},
+          ),
+        ],
+      ),
+    );
+    final tap = await FakePcmTap.start();
+    addTearDown(tap.close);
+    final service = AsrService.forTesting(
+      settingsLoader: () async => const AsrSettings(),
+      settingsSaver: (_) async {},
+      secretStore: MemoryAsrSecretStore(),
+      profileStore: store,
+      profileTransaction: AsrProfileTransaction(profileStore: store),
+      profileSecretStore: memory,
+      pcmPort: tap.port,
+      tailDrain: Duration.zero,
+      finalTimeout: const Duration(seconds: 2),
+      logSink: (_) {},
+    );
+    addTearDown(service.dispose);
+    await service.loadSettings();
+
+    final controller = RecorderController(
+      ble: _NoopBle(),
+      loadPersistedState: false,
+      asrService: service,
+      persistedDeviceLoader: () async =>
+          (bound: false, device: null, info: null),
+      audioProfileSink: (_) async {},
+      opusSampleProbe: (_) async => OpusSampleVerdict.ok,
+    );
+    addTearDown(controller.dispose);
+    await controller.loadAsrProfiles();
+    expect(controller.activeAsrProfileId, isNull);
+
+    expect(await controller.setActiveAsrProfile('p_switch1'), isTrue);
+    expect(controller.activeAsrProfileId, 'p_switch1');
+    expect(
+      controller.asrConfigured,
+      isTrue,
+      reason: 'default-endpoint profile has empty baseUrl but is configured',
+    );
+    expect(controller.asrEnabled, isFalse);
+
+    await controller.setAsrEnabled(true);
+    expect(controller.asrEnabled, isTrue);
+    await waitUntil(
+      () => service.health.value == AsrServiceHealth.ready,
+      reason: 'service ready after enabling default-endpoint profile',
+    );
+    service.startTake(90, fileId: 1);
+    await ws.waitForConnections(1);
+    await tap.waitForClients(1);
+
+    expect(await controller.setActiveAsrProfile('p_switch2'), isTrue);
+    expect(controller.activeAsrProfileId, 'p_switch2');
+    expect(controller.asrEnabled, isTrue);
+    await waitUntil(
+      () => service.health.value == AsrServiceHealth.ready,
+      reason: 'service ready after switching while enabled',
+    );
+    service.startTake(91, fileId: 2);
+    await ws.waitForConnections(2);
+    await waitUntil(
+      () => tap.acceptedCount >= 2,
+      reason: 'new take session after enabled profile switch',
+    );
   });
 
   test('doubaoStream live auth error marks health failed without reconnect', () async {
@@ -746,4 +1168,25 @@ void main() {
     expect(ws.connections, isEmpty);
     expect(h.finals, isEmpty);
   });
+}
+
+
+class _NoopBle extends BleService {
+  @override
+  Stream<DecodedPacket> get packets => const Stream.empty();
+
+  @override
+  Stream<bool> get connectionState => const Stream.empty();
+
+  @override
+  Stream<List<ScannedDevice>> get scanResults => const Stream.empty();
+
+  @override
+  Stream<String> get logs => const Stream.empty();
+
+  @override
+  bool get isConnected => false;
+
+  @override
+  Future<void> writeCommand(List<int> frame) async {}
 }

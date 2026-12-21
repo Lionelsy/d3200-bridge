@@ -849,6 +849,7 @@ extension _RecorderControllerRecordingTake on RecorderController {
           fileIdWasPreExisting: pausedTake?.fileIdWasPreExisting ?? false,
           identityUnproven: pausedTake?.identityUnproven ?? false,
         );
+        _asr.pauseTake(pausedToken);
       }
     } else if (status == 0) {
       // Capture the file this stop proof names before the raw cache is
@@ -1058,6 +1059,10 @@ extension _RecorderControllerRecordingTake on RecorderController {
       return;
     }
     recording = active;
+    if (active && status == 1) {
+      final resumeToken = _appTake?.token ?? _takeToken;
+      if (resumeToken != null) _asr.resumeTake(resumeToken);
+    }
     _recordWireStatus = status;
     // A take that is already open — device key, another host, or our own start
     // — satisfies the user's intent and supersedes a queued start.

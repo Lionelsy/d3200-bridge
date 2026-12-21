@@ -4622,7 +4622,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String settingsAsrDeleteBody(String name) {
-    return '将删除配置「$name」及其保存的凭据；历史录音与转写不受影响。';
+    return '将删除配置「$name」及其保存的凭据；从旧版本迁移的遗留密钥条目会保留；历史录音与转写不受影响。';
   }
 
   @override
@@ -4767,4 +4767,36 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsAsrErrorFileRealtimeOnly => '豆包文件转写失败，当前仅支持实时录音转写';
+
+  @override
+  String get settingsAsrProfileDeleted => '已删除服务配置。';
+
+  @override
+  String get settingsAsrProfileDiscarded => '已放弃未确认的更改。';
+
+  @override
+  String get settingsAsrProfileBlockedRetry => '重试保存';
+
+  @override
+  String get settingsAsrProfileBlockedDiscard => '放弃未确认更改';
+
+  @override
+  String get settingsAsrOptionNoAuth => '无需 API Key';
+
+  @override
+  String get settingsAsrProfileSelectTooltip => '选择此服务';
+
+  @override
+  String get settingsAsrProfileSelectedTooltip => '已选中';
+
+  @override
+  String get settingsAsrOptionOffSelectTooltip => '关闭转写服务';
+
+  @override
+  String get asrHealthFailedNextStep => '请检查配置并点击「重新检测」，或点击「发送测试音频」验证服务';
+
+  @override
+  String asrHealthFailedWithNextStep(String reason, String nextStep) {
+    return '$reason；下一步：$nextStep';
+  }
 }

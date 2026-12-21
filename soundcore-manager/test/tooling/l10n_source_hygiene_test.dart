@@ -463,7 +463,7 @@ final Map<String, List<_LiteralAllowance>> _allowances =
             '官方服务：地址不要带 /v1；该模型使用语言数组，语言请留空',
             '地址自带 /openai，不要再加 /v1；语言保留你当前填写的内容',
             '本地服务',
-            '本地 OpenAI 兼容服务的默认端口；模型留空用服务端默认',
+            '本地 OpenAI 兼容服务的默认端口；模型留空用服务端默认；无需 API Key',
             '原生 /inference 批量上传、免 Key；语言保留你当前填写的内容',
           },
         ),

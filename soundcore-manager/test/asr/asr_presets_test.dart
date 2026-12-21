@@ -273,6 +273,130 @@ void main() {
       expect(findAsrProviderPreset('missing'), isNull);
     });
 
+    test('cloud preset catalog entries assert every field exactly', () {
+      final byId = {
+        for (final entry in transcriptionProviderCatalog) entry.id: entry,
+      };
+      void expectEntry(
+        String id, {
+        required String providerId,
+        required String baseUrl,
+        required String model,
+        required AsrMode mode,
+        required AsrApiProtocol protocol,
+        required String? language,
+        required Map<String, Object?> options,
+        required String? privacyUrl,
+      }) {
+        final entry = byId[id]!;
+        expect(entry.providerId, providerId, reason: '$id.providerId');
+        expect(entry.baseUrl, baseUrl, reason: '$id.baseUrl');
+        expect(entry.model, model, reason: '$id.model');
+        expect(entry.mode, mode, reason: '$id.mode');
+        expect(entry.protocol, protocol, reason: '$id.protocol');
+        expect(entry.language, language, reason: '$id.language');
+        expect(entry.options, options, reason: '$id.options');
+        expect(entry.privacyUrl, privacyUrl, reason: '$id.privacyUrl');
+        expect(entry.label.trim(), isNotEmpty, reason: '$id.label');
+        expect(entry.note.trim(), isNotEmpty, reason: '$id.note');
+      }
+
+      expectEntry(
+        'openai',
+        providerId: 'openAi',
+        baseUrl: 'https://api.openai.com',
+        model: 'gpt-transcribe',
+        mode: AsrMode.batch,
+        protocol: AsrApiProtocol.openAi,
+        language: '',
+        options: const <String, Object?>{
+          'fieldProfile': 'openai',
+          'languageField': 'languages[]',
+        },
+        privacyUrl: 'https://openai.com/policies/privacy-policy',
+      );
+      expectEntry(
+        'groq',
+        providerId: 'openAi',
+        baseUrl: 'https://api.groq.com/openai',
+        model: 'whisper-large-v3-turbo',
+        mode: AsrMode.batch,
+        protocol: AsrApiProtocol.openAi,
+        language: null,
+        options: const <String, Object?>{'fieldProfile': 'openai'},
+        privacyUrl: 'https://groq.com/privacy-policy',
+      );
+      expectEntry(
+        'siliconflow',
+        providerId: 'openAi',
+        baseUrl: 'https://api.siliconflow.cn',
+        model: 'FunAudioLLM/SenseVoiceSmall',
+        mode: AsrMode.batch,
+        protocol: AsrApiProtocol.openAi,
+        language: '',
+        options: const <String, Object?>{'fieldProfile': 'minimal'},
+        privacyUrl: 'https://siliconflow.cn/privacy-policy',
+      );
+      expectEntry(
+        'together',
+        providerId: 'openAi',
+        baseUrl: 'https://api.together.ai',
+        model: 'openai/whisper-large-v3',
+        mode: AsrMode.batch,
+        protocol: AsrApiProtocol.openAi,
+        language: null,
+        options: const <String, Object?>{'fieldProfile': 'together'},
+        privacyUrl: 'https://www.together.ai/privacy',
+      );
+      expectEntry(
+        'mistral',
+        providerId: 'openAi',
+        baseUrl: 'https://api.mistral.ai',
+        model: 'voxtral-mini-transcribe-3-0',
+        mode: AsrMode.batch,
+        protocol: AsrApiProtocol.openAi,
+        language: null,
+        options: const <String, Object?>{'fieldProfile': 'mistral'},
+        privacyUrl: 'https://mistral.ai/terms#privacy-policy',
+      );
+      expectEntry(
+        'doubao',
+        providerId: 'doubaoStream',
+        baseUrl: '',
+        model: '',
+        mode: AsrMode.stream,
+        protocol: AsrApiProtocol.openAi,
+        language: null,
+        options: const <String, Object?>{
+          'resourceId': 'volc.seedasr.sauc.duration',
+          'authMode': 'appKey',
+        },
+        privacyUrl: 'https://www.volcengine.com/docs/6561/1354868',
+      );
+      expectEntry(
+        'xfyunIat',
+        providerId: 'xfyunIat',
+        baseUrl: '',
+        model: '',
+        mode: AsrMode.stream,
+        protocol: AsrApiProtocol.openAi,
+        language: null,
+        options: const <String, Object?>{},
+        privacyUrl: 'https://www.xfyun.cn/doc/policy/privacy.html',
+      );
+      expectEntry(
+        'xfyunLfasr',
+        providerId: 'xfyunLfasr',
+        baseUrl: '',
+        model: '',
+        mode: AsrMode.batch,
+        protocol: AsrApiProtocol.openAi,
+        language: null,
+        options: const <String, Object?>{'fileMode': 'auto'},
+        privacyUrl: 'https://www.xfyun.cn/doc/policy/privacy.html',
+      );
+    });
+
     test('语言策略：OpenAI 预设清空（空串），其余预设保留用户输入（null）', () {
       final byId = {for (final preset in asrPresets) preset.id: preset};
       expect(

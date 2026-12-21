@@ -768,7 +768,7 @@ void main() {
     await _stopFlow(c, ble);
   });
 
-  test('Track D: activeProfileId == null 时 controller 探测/开启均零联网，录音不受影响', () async {
+  test('activeProfileId == null 时 controller 探测/开启均零联网，录音不受影响', () async {
     final server = await FakeAsrServer.start();
     addTearDown(server.close);
     final harness = await _profileHarness(server, activeId: null);
@@ -802,7 +802,7 @@ void main() {
     c.dispose();
   });
 
-  test('Track D: 激活配置但凭据缺失时 controller 探测/开启均零联网', () async {
+  test('激活配置但凭据缺失时 controller 探测/开启均零联网', () async {
     final server = await FakeAsrServer.start();
     addTearDown(server.close);
     final harness = await _profileHarness(

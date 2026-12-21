@@ -434,7 +434,11 @@ void main() {
       expect(live.events.where((e) => e.isFinal), isEmpty);
       expect(live.events.where((e) => e.isError), hasLength(1));
       expect(live.events.single.code, 'auth_failed');
-      expect(live.service.healthDetail.value, 'ASR 鉴权失败（$code）');
+      expect(
+        live.service.healthDetail.value,
+        'ASR 鉴权失败（$code）；下一步：'
+        '请检查配置并点击「重新检测」，或点击「发送测试音频」验证服务',
+      );
     });
   }
 
@@ -736,7 +740,7 @@ void main() {
     expect(server.streams.length, 1, reason: 'no second session was opened');
   });
 
-  test('batch retries immediately on Retry-After zero without base backoff', () async {
+  test('batch honors max(policy backoff, Retry-After zero)', () async {
     final server = await FakeAsrServer.start();
     final tap = await FakePcmTap.start();
     addTearDown(() async {
@@ -753,8 +757,8 @@ void main() {
       tap: tap,
       settings: settings,
       retryPolicy: const AsrRetryPolicy(
-        baseDelay: Duration(minutes: 5),
-        maxDelay: Duration(minutes: 5),
+        baseDelay: Duration(milliseconds: 40),
+        maxDelay: Duration(milliseconds: 40),
       ),
     );
     addTearDown(live.close);
@@ -765,11 +769,9 @@ void main() {
     await tap.drainAndWaitForReconnect();
 
     live.service.stopTake(41);
-    // A five-minute base backoff would blow the condition-wait deadline;
-    // Retry-After: 0 completes the retry immediately instead.
     await waitUntil(
       () => live.events.any((e) => e.isFinal && e.takeToken == 41),
-      reason: 'final after zero-delay retry',
+      reason: 'final after policy-bounded retry',
     );
 
     expect(server.batches, hasLength(2));
@@ -786,7 +788,7 @@ void main() {
     expect(live.events.where((e) => e.isError), isEmpty);
     expect(
       live.logs.any(
-        (line) => line.contains('第 2 次尝试') && line.contains('等待 0ms'),
+        (line) => line.contains('第 2 次尝试') && line.contains('等待 40ms'),
       ),
       isTrue,
     );

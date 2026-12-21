@@ -105,6 +105,39 @@ void main() {
       final twice = redactAsrSecretText(once);
       expect(twice, once);
     });
+    test('short secrets are not globally replaced', () {
+      const text = 'ordinary x and app=x text';
+      expect(
+        redactAsrSecretText(text, secrets: const <String>['x']),
+        text,
+      );
+      expect(
+        redactAsrSecretText('apiSecret=abc', secrets: const <String>['abc']),
+        isNot(contains('=abc')),
+      );
+    });
+
+    test('redacts Token/Basic schemes, assignments and encoded query keys', () {
+      const text =
+          'Authorization: Token tok-value-123\n'
+          'Authorization: Basic dXNlcjpwYXNz\n'
+          'apiSecret=secret-value accessToken=token-value\n'
+          'GET /v2/iat?%61uthorization=encoded-secret&date=Wed\n';
+      final redacted = redactAsrSecretText(text);
+      for (final secret in <String>[
+        'tok-value-123',
+        'dXNlcjpwYXNz',
+        'secret-value',
+        'token-value',
+        'encoded-secret',
+      ]) {
+        expect(redacted, isNot(contains(secret)), reason: secret);
+      }
+      expect(redacted, isNot(contains('Authorization: Token')));
+      expect(redacted, isNot(contains('Authorization: Basic')));
+      expect(redacted, contains('date=Wed'));
+      expect(redacted, contains('%61uthorization=<redacted>'));
+    });
   });
 
   group('diagnostics export redaction', () {
@@ -145,6 +178,31 @@ void main() {
         homeDirectory: '/Users/tester',
       );
       expect(again.text, result.text);
+    });
+
+    test('masks Token/Basic Authorization, secret assignments and encoded query keys', () {
+      const sample =
+          'Authorization: Token tok-value-123\n'
+          'Authorization: Basic dXNlcjpwYXNz\n'
+          'apiSecret=secret-value accessToken=token-value\n'
+          'GET /v2/iat?%61uthorization=encoded-secret&date=Wed&host=iat-api.xfyun.cn\n';
+      final result = redactDiagnosticsText(
+        sample,
+        homeDirectory: '/Users/tester',
+      );
+      for (final secret in <String>[
+        'tok-value-123',
+        'dXNlcjpwYXNz',
+        'secret-value',
+        'token-value',
+        'encoded-secret',
+      ]) {
+        expect(result.text, isNot(contains(secret)), reason: secret);
+      }
+      expect(result.text, contains('Authorization: <redacted>'));
+      expect(result.text, contains('%61uthorization=<redacted>'));
+      expect(result.text, contains('date=Wed'));
+      expect(result.text, contains('host=iat-api.xfyun.cn'));
     });
 
     test('existing Authorization/Bearer/prefix redaction still works', () {

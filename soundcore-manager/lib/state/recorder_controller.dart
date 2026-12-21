@@ -1382,12 +1382,23 @@ class RecorderController extends ChangeNotifier {
 
   /// 保存服务配置；Key 只写入 Keychain/内存，绝不进入 settings JSON。
   /// 服务运行中时会用新配置重连。
+  Map<String, Object?>? _pendingLegacyAsrProfileOptions;
+
+  /// Carries legacy quick-preset options into the next [saveAsrSettings]
+  /// call without changing its public signature.
+  void setPendingLegacyAsrProfileOptions(Map<String, Object?>? options) {
+    _pendingLegacyAsrProfileOptions = options;
+  }
+
   Future<AsrSettingsApplyResult> saveAsrSettings(
     AsrSettings settings, {
     String? apiKey,
     bool clearKey = false,
   }) {
     return _enqueueAsrOp(() async {
+      final profileOptions = _pendingLegacyAsrProfileOptions;
+      _pendingLegacyAsrProfileOptions = null;
+      _asr.setPendingLegacyProfileOptions(profileOptions);
       final result = await _asr.applySettings(
         settings.copyWith(enabled: asrEnabled),
         apiKey: apiKey,
@@ -1428,7 +1439,7 @@ class RecorderController extends ChangeNotifier {
     protocol: protocol,
   );
 
-  // ── Track D profile hub (schema 2) ───────────────────────────────────
+  // ── Profile hub (schema 2) ───────────────────────────────────────────
 
   /// Latest loaded profile document (local-only).
   AsrProfilesDocument asrProfilesDocument = AsrProfilesDocument.empty;
@@ -1484,8 +1495,10 @@ class RecorderController extends ChangeNotifier {
     });
   }
 
-  /// Switches the active profile (null = Off). Writes only the profile
-  /// selection; never probes or establishes a connection.
+  /// Switches the active profile (null = Off). Selecting while ASR is off
+  /// only writes the selection; when ASR is already enabled, the service is
+  /// probed and restarted for the new profile so the switch never looks on
+  /// while live takes silently no-op.
   Future<bool> setActiveAsrProfile(String? profileId) {
     return _enqueueAsrOp(() async {
       bool ok;
@@ -1506,6 +1519,23 @@ class RecorderController extends ChangeNotifier {
         try {
           await _asr.stop();
         } catch (_) {}
+      } else if (profileId != null && asrEnabled) {
+        try {
+          final availability = await _asr.probe();
+          if (availability.available) {
+            _asr.start();
+          } else {
+            asrEnabled = false;
+            _clearLivePartial(immediate: true);
+          }
+        } catch (error) {
+          asrEnabled = false;
+          _clearLivePartial(immediate: true);
+          stderr.writeln(
+            '[Asr] profile switch restart failed: '
+            '${redactAsrSecretText('$error')}',
+          );
+        }
       }
       notifyListeners();
       return true;
@@ -1571,6 +1601,59 @@ class RecorderController extends ChangeNotifier {
       notifyListeners();
       return result;
     });
+  }
+
+  Future<AsrProfileSaveResult> retryPendingAsrProfileTransaction() {
+    return _enqueueAsrOp(() async {
+      AsrProfileSaveResult result;
+      try {
+        result = await _asr.retryPendingProfileTransaction();
+      } catch (error) {
+        result = AsrProfileSaveResult.error(
+          failure: AsrProfileSaveFailure.configFailed,
+          message: redactAsrSecretText('$error'),
+          document: asrProfilesDocument,
+        );
+      }
+      _adoptAsrProfilesDocument(result.document);
+      await _refreshAsrProfileCredentials();
+      notifyListeners();
+      return result;
+    });
+  }
+
+  Future<AsrProfileSaveResult> discardPendingAsrProfileTransaction() {
+    return _enqueueAsrOp(() async {
+      AsrProfileSaveResult result;
+      try {
+        result = await _asr.discardPendingProfileTransaction();
+      } catch (error) {
+        result = AsrProfileSaveResult.error(
+          failure: AsrProfileSaveFailure.configFailed,
+          message: redactAsrSecretText('$error'),
+          document: asrProfilesDocument,
+        );
+      }
+      _adoptAsrProfilesDocument(result.document);
+      await _refreshAsrProfileCredentials();
+      if (result.ok && activeAsrProfileId == null && asrEnabled) {
+        asrEnabled = false;
+        _clearLivePartial(immediate: true);
+        try {
+          await _asr.stop();
+        } catch (_) {}
+      }
+      notifyListeners();
+      return result;
+    });
+  }
+
+  String _activeAsrProviderId() {
+    final profile = _asr.activeProfile;
+    if (profile != null) return profile.provider;
+    return _asr.settings.protocol == AsrApiProtocol.inference
+        ? AsrProviderIds.inference
+        : AsrProviderIds.openAi;
   }
 
   /// Tests a saved or draft profile with the 1.5 s synthetic tone. Does not
@@ -2439,8 +2522,19 @@ class RecorderController extends ChangeNotifier {
   /// 与设置页的 `configured = _loaded && _settings.hasBaseUrl` 同义；刻意
   /// 不用 [asrEnabled]/`AsrSettings.enabled`（实时开关），否则「实时录音时
   /// 忘了开 ASR」的用户永远看不到本地转写入口。
-  bool get asrConfigured =>
-      _asr.settings.hasBaseUrl || _asr.activeProfile != null;
+  bool get asrConfigured {
+    if (_asr.settings.hasBaseUrl) return true;
+    final profile = _asr.activeProfile;
+    if (profile == null) return false;
+    final raw = profile.baseUrl.trim();
+    // Hand-edited legacy rows with an invalid URL or the empty migrated
+    // legacy placeholder stay unconfigured (fail-closed).
+    if (raw.isNotEmpty && normalizedAsrBaseUrl(raw) == null) return false;
+    if (raw.isEmpty && profile.id == AsrProfileStoreLimits.legacyProfileId) {
+      return false;
+    }
+    return true;
+  }
 
   /// The running job that targets [path], matched by file id or exact path.
   LocalTranscriptionProgress? localTranscriptionFor(String path) {

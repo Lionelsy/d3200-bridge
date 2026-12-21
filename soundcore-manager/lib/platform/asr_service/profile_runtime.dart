@@ -95,18 +95,23 @@ extension AsrServiceProfiles on AsrService {
     }
     if (record == null) {
       _profileBlocked = false;
+      _secretSavePending = false;
+      _saveJournalRecord = null;
       return document;
     }
     _saveJournalRecord = record;
-    if (record.isV2 && record.isDelete && record.profileId != null) {
-      final stores = await _secretStoresForProfileRecord(record.profileId!);
+    if (record.isV2 && record.profileId != null) {
       final recovered = await _effectiveProfileTransaction.recoverPending(
-        secretStoresByProfile: <String, List<AsrSecretBundleStore>>{
-          record.profileId!: stores,
-        },
+        secretStoreResolver: (profileId, targetRef) =>
+            _bundleStoreForRefNow(
+              targetRef,
+              profileId: profileId,
+              forWrite: true,
+            ),
       );
       if (recovered == AsrProfileTxResult.committed) {
         _profileBlocked = false;
+        _secretSavePending = false;
         _saveJournalRecord = null;
         try {
           return await _effectiveProfileStore.load();
@@ -114,31 +119,16 @@ extension AsrServiceProfiles on AsrService {
           return document;
         }
       }
-      _profileBlocked = recovered != AsrProfileTxResult.committed;
+      _profileBlocked = true;
+      _secretSavePending = true;
       return document;
     }
+    // Legacy v1 marker or unreadable journal: keep every profile path blocked
+    // until the legacy save with a key operation (or explicit resolution)
+    // finishes.
     _profileBlocked = true;
+    _secretSavePending = true;
     return document;
-  }
-
-  Future<List<AsrSecretBundleStore>> _secretStoresForProfileRecord(
-    String profileId,
-  ) async {
-    final existing = _profilesDocument.profileById(profileId);
-    final stores = <AsrSecretBundleStore>[];
-    final override = _profileSecretStoreOverride;
-    if (override != null) {
-      stores.add(override);
-      return stores;
-    }
-    final ref = existing?.secretRef;
-    final store = await _bundleStoreForRef(
-      ref,
-      profileId: profileId,
-      forWrite: false,
-    );
-    if (store != null) stores.add(store);
-    return stores;
   }
 
   /// Applies the active profile to the legacy [AsrSettings] snapshot so the
@@ -219,15 +209,12 @@ extension AsrServiceProfiles on AsrService {
       record = const AsrSecretSaveRecord(op: AsrSecretSaveRecord.opWrite);
     }
     _saveJournalRecord = record;
-    if (record != null && record.isV2) {
+    if (record != null) {
       _profileBlocked = true;
-      _secretSavePending = true;
-    } else if (record != null) {
-      // Legacy v1 marker: existing legacy behavior keeps preparation blocked.
       _secretSavePending = true;
     } else {
       _secretSavePending = false;
-      if (!_profileBlocked) _profileBlocked = false;
+      _profileBlocked = false;
     }
   }
 
@@ -292,7 +279,17 @@ extension AsrServiceProfiles on AsrService {
     String? ref, {
     required String profileId,
     required bool forWrite,
-  }) async {
+  }) async => _bundleStoreForRefNow(
+    ref,
+    profileId: profileId,
+    forWrite: forWrite,
+  );
+
+  AsrSecretBundleStore? _bundleStoreForRefNow(
+    String? ref, {
+    required String profileId,
+    required bool forWrite,
+  }) {
     final override = _profileSecretStoreOverride;
     if (override != null) return override;
     final parsed = AsrSecretRefs.parseScoped(ref);
@@ -349,11 +346,9 @@ extension AsrServiceProfiles on AsrService {
         final backendRef = ref == AsrSecretRefs.legacyKeychain
             ? AsrSettings.apiKeyRefKeychain
             : AsrSettings.apiKeyRefFile;
+        String? raw;
         if (_secretStoreOverride != null) {
-          final raw = await _secretStoreOverride.read();
-          if (raw != null && raw.isNotEmpty) {
-            bundle = AsrSecretBundle(apiKey: raw.trim());
-          }
+          raw = await _secretStoreOverride.read();
         } else {
           final store = storeForSecretRef(
             backendRef,
@@ -365,12 +360,20 @@ extension AsrServiceProfiles on AsrService {
           if (store == null) {
             error = l.asrSecretUnsupportedBackendSettings(backendRef);
           } else {
-            final raw = await store.read();
-            if (raw != null && raw.isNotEmpty) {
-              bundle = AsrSecretBundle(apiKey: raw.trim());
-            } else if (!AsrSecretRefs.isLegacy(profile.secretRef)) {
+            raw = await store.read();
+            if ((raw == null || raw.isEmpty) &&
+                !AsrSecretRefs.isLegacy(profile.secretRef)) {
               error = l.asrSecretUnavailable(store.backend.label);
             }
+          }
+        }
+        if (raw != null && raw.isNotEmpty) {
+          final candidate = AsrSecretBundle(apiKey: raw.trim());
+          if (!candidate.isValid) {
+            error = l.asrSecretInvalidStoredKey;
+            _log('[ASR] stored API Key rejected: invalid header characters');
+          } else {
+            bundle = candidate;
           }
         }
       } else {
@@ -401,11 +404,9 @@ extension AsrServiceProfiles on AsrService {
       }
     } catch (err) {
       error = l.settingsAsrProfileSecretUnconfirmed;
-      _log(
-        '[ASR] profile secret read failed: '
-        '${redactAsrSecretText('$err', secret: _apiKey)}',
-      );
+      _log('[ASR] profile secret read failed: ${_redactSensitive('$err')}');
     }
+    if (bundle != null) _rememberSecrets(bundle.values);
     final resolved = bundle ?? AsrSecretBundle.empty;
     if (useCache) {
       _profileSecretCacheKey = cacheKey;
@@ -423,14 +424,76 @@ extension AsrServiceProfiles on AsrService {
   Future<AsrProfileCredentialStatus> profileCredentialStatus(
     AsrProfile profile,
   ) async {
-    if (_profileBlocked) return AsrProfileCredentialStatus.unconfirmed;
+    if (_profileBlocked || _secretSavePending) {
+      return AsrProfileCredentialStatus.unconfirmed;
+    }
     final adapter = AsrProviderRegistry.byId(profile.provider);
     if (adapter == null) return AsrProfileCredentialStatus.missing;
-    final result = await _readBundleForProfile(profile);
-    if (result.error != null) return AsrProfileCredentialStatus.unconfirmed;
-    return adapter.secretSchema.isComplete(profile, result.bundle)
-        ? AsrProfileCredentialStatus.complete
-        : AsrProfileCredentialStatus.missing;
+    final required = adapter.secretSchema.requiredFields(profile);
+    if (required.isEmpty) return AsrProfileCredentialStatus.complete;
+    final ref = profile.secretRef;
+    if (ref == null || ref.isEmpty) {
+      return AsrProfileCredentialStatus.missing;
+    }
+    try {
+      if (AsrSecretRefs.isLegacy(ref) || ref == AsrSecretRefs.legacyKeychain) {
+        // Legacy default-account Keychain lookup retains the pre-profile
+        // migration query (and never reads the secret just for a UI badge).
+        if (ref == AsrSecretRefs.legacyKeychain) {
+          final store = KeychainAsrSecretStore(
+            channel: _keychainChannel,
+            probeTimeout: _keychainProbeTimeout,
+          );
+          final exists = await store.exists();
+          if (!exists) return AsrProfileCredentialStatus.missing;
+          if (required.length <= 1) {
+            return AsrProfileCredentialStatus.complete;
+          }
+          final result = await _readBundleForProfile(profile);
+          if (result.error != null) {
+            return AsrProfileCredentialStatus.unconfirmed;
+          }
+          return adapter.secretSchema.isComplete(profile, result.bundle)
+              ? AsrProfileCredentialStatus.complete
+              : AsrProfileCredentialStatus.missing;
+        }
+        final store = _fileStore ?? FileAsrSecretStore();
+        final exists = await store.exists();
+        if (!exists) return AsrProfileCredentialStatus.missing;
+        if (required.length <= 1) {
+          return AsrProfileCredentialStatus.complete;
+        }
+        final result = await _readBundleForProfile(profile);
+        if (result.error != null) {
+          return AsrProfileCredentialStatus.unconfirmed;
+        }
+        return adapter.secretSchema.isComplete(profile, result.bundle)
+            ? AsrProfileCredentialStatus.complete
+            : AsrProfileCredentialStatus.missing;
+      }
+      final parsed = AsrSecretRefs.parseScoped(ref);
+      if (parsed == null) return AsrProfileCredentialStatus.missing;
+      final store = await _bundleStoreForRef(
+        ref,
+        profileId: parsed.profileId,
+        forWrite: false,
+      );
+      if (store == null) return AsrProfileCredentialStatus.missing;
+      final exists = await store.exists();
+      if (!exists) return AsrProfileCredentialStatus.missing;
+      if (required.length <= 1) {
+        // A single-field bundle that exists is complete; the badge never
+        // reads the full secret JSON in the common single-key case.
+        return AsrProfileCredentialStatus.complete;
+      }
+      final result = await _readBundleForProfile(profile);
+      if (result.error != null) return AsrProfileCredentialStatus.unconfirmed;
+      return adapter.secretSchema.isComplete(profile, result.bundle)
+          ? AsrProfileCredentialStatus.complete
+          : AsrProfileCredentialStatus.missing;
+    } catch (_) {
+      return AsrProfileCredentialStatus.unconfirmed;
+    }
   }
 
   Future<bool> profileHasRequiredCredentials(AsrProfile profile) async =>
@@ -450,7 +513,20 @@ extension AsrServiceProfiles on AsrService {
       );
     }
     _testing = true;
+    AsrSecretBundle? resolvedBundle;
     try {
+      if (_profileBlocked) {
+        return AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.keyUnavailable,
+          message: l.settingsAsrProfileBlocked,
+        );
+      }
+      if (_secretSavePending) {
+        return AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.keyUnavailable,
+          message: l.asrSecretKeyStateUnconfirmed,
+        );
+      }
       final adapter = AsrProviderRegistry.byId(profile.provider);
       if (adapter == null) {
         return AsrTranscriptionTestResult(
@@ -479,13 +555,17 @@ extension AsrServiceProfiles on AsrService {
           error: null,
         );
       }
-      if (!resolved.bundle.isValid) {
+      resolvedBundle = resolved.bundle.filteredTo(
+        adapter.secretSchema.allowedFields(profile),
+      );
+      if (!resolvedBundle.isValid) {
         return AsrTranscriptionTestResult(
           kind: AsrTranscriptionTestKind.keyUnavailable,
           message: l.settingsAsrProfileInvalidSecret,
         );
       }
-      if (!adapter.secretSchema.isComplete(profile, resolved.bundle)) {
+      _rememberSecrets(resolvedBundle.values);
+      if (!adapter.secretSchema.isComplete(profile, resolvedBundle)) {
         return AsrTranscriptionTestResult(
           kind: AsrTranscriptionTestKind.keyUnavailable,
           message: l.settingsAsrProfileCredentialMissing,
@@ -500,46 +580,61 @@ extension AsrServiceProfiles on AsrService {
       if (profile.provider == AsrProviderIds.xfyunLfasr) {
         final lfasr =
             AsrProviderRegistry.requireAdapter(profile.provider) as dynamic;
+        final lfasrProfile = profile.copyWith(
+          options: <String, Object?>{
+            ...profile.options,
+            'fileMode': AsrXfyunLfasrAdapter.fileModeLfasr,
+          },
+        );
         final result = await lfasr.transcribeFile(
-          profile,
-          resolved.bundle,
+          lfasrProfile,
+          resolvedBundle,
           wav,
           client: _httpClient,
-          pollInterval: const Duration(milliseconds: 200),
-          maxPollCount: 5,
+          pollInterval: const Duration(seconds: 1),
+          maxPollCount: 120,
+          retryPolicy: _retryPolicy,
         );
         text = result.text as String;
-      } else if (adapter.capabilities.supportsStream) {
-        final pcm = AsrDownsampler48to16().process(
-          _upsampleTestPcm16To48k(buildAsrTestPcm16k()),
-        );
-        text = await _runStreamTest(
-          profile,
-          adapter,
-          resolved.bundle,
-          pcm,
-          Duration(milliseconds: timeoutMs),
-        );
-      } else if (adapter.capabilities.supportsBatch) {
-        final request = adapter.buildBatch(
-          profile,
-          resolved.bundle,
-          wav16k: wav,
-        );
-        final result = await _httpClient.send(
-          request,
-          timeout: Duration(milliseconds: timeoutMs),
-        );
-        text = adapter.parseBatchResponse(
-          result.statusCode,
-          result.headers,
-          result.text,
-        );
       } else {
-        return AsrTranscriptionTestResult(
-          kind: AsrTranscriptionTestKind.invalidUrl,
-          message: l.settingsAsrErrorNotConfigured,
-        );
+        // Prefer batch for auto/batch modes when the adapter supports it:
+        // remote OpenAI-compatible providers never implement `/v1/stream`,
+        // and legacy migrated auto profiles must keep using the batch POST.
+        final preferBatch =
+            adapter.capabilities.supportsBatch && profile.mode != AsrMode.stream;
+        if (!preferBatch && adapter.capabilities.supportsStream) {
+          final pcm16 = buildAsrTestPcm16k();
+          final streamPcm = profile.provider == AsrProviderIds.openAi
+              ? _upsampleTestPcm16To48k(pcm16)
+              : Uint8List.fromList(pcm16);
+          text = await _runStreamTest(
+            profile,
+            adapter,
+            resolvedBundle,
+            streamPcm,
+            Duration(milliseconds: timeoutMs),
+          );
+        } else if (adapter.capabilities.supportsBatch) {
+          final request = adapter.buildBatch(
+            profile,
+            resolvedBundle,
+            wav16k: wav,
+          );
+          final result = await _httpClient.send(
+            request,
+            timeout: Duration(milliseconds: timeoutMs),
+          );
+          text = adapter.parseBatchResponse(
+            result.statusCode,
+            result.headers,
+            result.text,
+          );
+        } else {
+          return AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.invalidUrl,
+            message: l.settingsAsrErrorNotConfigured,
+          );
+        }
       }
       final mapped = AsrService._mapTranscriptionTestText(text);
       if (mapped.isSuccess && persistVerification) {
@@ -554,9 +649,9 @@ extension AsrServiceProfiles on AsrService {
         timeoutMs: profile.timeoutMs,
       );
     } catch (error) {
-      final safe = redactAsrSecretText(
+      final safe = _redactSensitive(
         '$error',
-        secrets: secretFields?.values ?? const <String>[],
+        extra: resolvedBundle?.values ?? const <String>[],
       );
       _log('[ASR] profile test failed: $safe');
       return AsrTranscriptionTestResult(
@@ -586,44 +681,73 @@ extension AsrServiceProfiles on AsrService {
     AsrProfile profile,
     AsrProviderAdapter adapter,
     AsrSecretBundle bundle,
-    Uint8List pcm16k,
+    Uint8List pcm,
     Duration timeout,
   ) async {
     final completer = Completer<String>();
-    final session = adapter.openStream(
-      profile,
-      bundle,
-      AsrStreamOutput(
-        onFinal: (text) {
-          if (!completer.isCompleted) completer.complete(text);
-        },
-        onError: (error) {
-          if (!completer.isCompleted) {
-            completer.completeError(AsrProviderException(error));
+    var settled = false;
+    void succeed(String text) {
+      if (settled || completer.isCompleted) return;
+      settled = true;
+      completer.complete(text);
+    }
+
+    void fail(AsrProviderError error) {
+      if (settled || completer.isCompleted) return;
+      settled = true;
+      completer.completeError(AsrProviderException(error));
+    }
+
+    AsrStreamSession? session;
+    StreamSubscription<AsrStreamEvent>? sub;
+    try {
+      session = adapter.openStream(
+        profile,
+        bundle,
+        AsrStreamOutput(
+          onFinal: succeed,
+          onError: fail,
+        ),
+      );
+      // Listen immediately so no event emitted by close() can become an
+      // unhandled asynchronous error while we await send/close below.
+      sub = session.events.listen(
+        (event) {
+          if (event.type == AsrStreamEventType.finalText) {
+            succeed(event.text ?? '');
+          } else if (event.type == AsrStreamEventType.error &&
+              event.error != null) {
+            fail(event.error!);
           }
         },
-      ),
-    );
-    final sub = session.events.listen((event) {
-      if (event.type == AsrStreamEventType.finalText) {
-        if (!completer.isCompleted) completer.complete(event.text ?? '');
-      } else if (event.type == AsrStreamEventType.error &&
-          event.error != null) {
-        if (!completer.isCompleted) {
-          completer.completeError(AsrProviderException(event.error!));
-        }
-      }
-    });
-    try {
+        onError: (Object error) {
+          fail(
+            AsrProviderError(
+              kind: AsrProviderErrorKind.network,
+              userMessageKey: AsrErrorKeys.network,
+              retryable: true,
+            ),
+          );
+        },
+      );
+      unawaited(completer.future.then((_) {}, onError: (_) {}));
       const chunk = 3200;
-      for (var i = 0; i < pcm16k.length; i += chunk) {
-        final end = (i + chunk < pcm16k.length) ? i + chunk : pcm16k.length;
-        session.sendPcm16(Uint8List.sublistView(pcm16k, i, end));
+      for (var i = 0; i < pcm.length; i += chunk) {
+        final end = (i + chunk < pcm.length) ? i + chunk : pcm.length;
+        session.sendPcm16(Uint8List.sublistView(pcm, i, end));
       }
       await session.close();
       return await completer.future.timeout(timeout);
     } finally {
-      await sub.cancel();
+      await sub?.cancel();
+      final active = session;
+      if (active != null) {
+        try {
+          await active.close().timeout(const Duration(seconds: 1));
+        } catch (_) {
+          // Best effort: the session may already be closed or failed.
+        }
+      }
     }
   }
 
@@ -674,7 +798,11 @@ extension AsrServiceProfiles on AsrService {
   }
 
   /// Switches the active profile (null = Off). Writes only `activeProfileId`:
-  /// no network requests, no probe and no legacy settings rewrite.
+  /// no network requests, no probe and no legacy settings rewrite inside this
+  /// method. When the service is already running and a profile is selected it
+  /// aborts old sessions and keeps the switch enabled so the next
+  /// prepare/start uses the new profile instead of silently dropping to
+  /// stopped.
   Future<bool> setActiveProfile(String? profileId) async {
     if (!profilesEnabled) return false;
     if (!_profilesLoaded) await loadProfiles(publishHealth: false);
@@ -693,13 +821,12 @@ extension AsrServiceProfiles on AsrService {
     // fallback: the persisted activeProfileId is now authoritative.
     _profileMigrationFallback = false;
     if (profileId != null) _lastProfileId = profileId;
-    _profileBlocked = false;
     _invalidateProfileCredentials();
     _resetTransportState();
-    if (_started) {
-      // Switching away from a running profile must not keep old audio
-      // sessions alive, and it must not open a network connection for the new
-      // profile. Drop to stopped until the next explicit enable/start.
+    _credentialsEpoch++;
+    _preparing = null;
+    final wasStarted = _started;
+    if (wasStarted && profileId == null) {
       final sessions = _sessions.values.toList(growable: false);
       _sessions.clear();
       _fileIds.clear();
@@ -710,7 +837,11 @@ extension AsrServiceProfiles on AsrService {
       }
     }
     await _syncLegacySettingsFromProfiles(publishHealth: false);
-    _applyConfiguredHealth();
+    if (profileId != null && wasStarted) {
+      await _restartForNewSettings();
+    } else {
+      _applyConfiguredHealth();
+    }
     if (_runtimeActiveProfile == null) {
       _setHealth(AsrServiceHealth.unavailable);
       _setDetail(
@@ -755,16 +886,87 @@ extension AsrServiceProfiles on AsrService {
       );
     }
     if (_profileCorrupt) {
-      // The store backs up the corrupt file before replacing it; log only.
       _log('[ASR] saving over a corrupt profiles file (backup preserved)');
     }
-    if (_profileBlocked) {
-      return AsrProfileSaveResult.error(
-        failure: AsrProfileSaveFailure.blocked,
-        message: l.settingsAsrProfileBlocked,
-        document: _profilesDocument,
-        profile: profile,
-      );
+    final existing = _profilesDocument.profileById(profile.id);
+    final incomingRaw = secretFields ?? AsrSecretBundle.empty;
+    var resolvingBlocked = false;
+    if (_profileBlocked || _secretSavePending) {
+      AsrSecretSaveRecord? pending;
+      try {
+        pending = await _saveJournal.read();
+      } catch (_) {
+        pending = null;
+      }
+      if (pending != null) _saveJournalRecord = pending;
+      if (pending != null &&
+          pending.isV2 &&
+          pending.profileId == profile.id &&
+          !pending.isDelete) {
+        if (pending.isClear &&
+            existing != null &&
+            existing.secretRef == null &&
+            incomingRaw.isEmpty &&
+            !clearSecret) {
+          final recovered = await _effectiveProfileTransaction.recoverPending(
+            secretStoreResolver: (profileId, targetRef) =>
+                _bundleStoreForRefNow(
+                  targetRef,
+                  profileId: profileId,
+                  forWrite: true,
+                ),
+          );
+          if (recovered == AsrProfileTxResult.committed) {
+            await _reloadProfilesAfterResolution();
+            _profileBlocked = false;
+            _secretSavePending = false;
+            _saveJournalRecord = null;
+            _invalidateProfileCredentials();
+            _resetTransportState();
+            _credentialsEpoch++;
+            _preparing = null;
+            await _syncLegacySettingsFromProfiles(publishHealth: false);
+            if (_started) {
+              await _restartForNewSettings();
+            } else {
+              _applyConfiguredHealth();
+            }
+            return AsrProfileSaveResult.ok(
+              message: l.settingsAsrProfileSaved,
+              document: _profilesDocument,
+              profile: _profilesDocument.profileById(profile.id) ?? profile,
+            );
+          }
+          _profileBlocked = true;
+          _secretSavePending = true;
+          return AsrProfileSaveResult.error(
+            failure: AsrProfileSaveFailure.secretUnconfirmed,
+            message: l.settingsAsrProfileSecretUnconfirmed,
+            document: _profilesDocument,
+            profile: existing,
+          );
+        }
+        final hasCredentialOp = incomingRaw.isNotEmpty || clearSecret;
+        if (hasCredentialOp) {
+          // A pending write is resolved by re-saving with credentials; a
+          // pending clear still attached to the current ref is rolled back
+          // (config never committed) before applying the new save.
+          resolvingBlocked = pending.isWrite || pending.isClear;
+        } else if (pending.isWrite && existing != null) {
+          final current = await _readBundleForProfile(existing);
+          if (current.error == null && current.bundle.isNotEmpty) {
+            resolvingBlocked = true;
+          }
+        }
+      }
+      if (!resolvingBlocked) {
+        return AsrProfileSaveResult.error(
+          failure: AsrProfileSaveFailure.blocked,
+          message: l.settingsAsrProfileBlocked,
+          document: _profilesDocument,
+          profile: profile,
+        );
+      }
     }
     final adapter = AsrProviderRegistry.byId(profile.provider);
     if (adapter == null) {
@@ -775,9 +977,7 @@ extension AsrServiceProfiles on AsrService {
         profile: profile,
       );
     }
-    final existing = _profilesDocument.profileById(profile.id);
-    final incoming = secretFields ?? AsrSecretBundle.empty;
-    if (!incoming.isValid) {
+    if (!incomingRaw.isValid) {
       return AsrProfileSaveResult.error(
         failure: AsrProfileSaveFailure.invalidCredentials,
         message: l.settingsAsrProfileInvalidSecret,
@@ -785,9 +985,24 @@ extension AsrServiceProfiles on AsrService {
         profile: profile,
       );
     }
+    // P2-17: only persist fields allowed by the selected auth mode/schema.
+    final allowed = adapter.secretSchema.allowedFields(profile);
+    final incoming = incomingRaw.filteredTo(allowed);
     var bundle = incoming;
-    var writeBundle = incoming.isNotEmpty;
-    if (writeBundle && !clearSecret && keepExistingSecret && existing != null) {
+    var writeBundle = bundle.isNotEmpty;
+    if (!writeBundle && resolvingBlocked && existing != null) {
+      final current = await _readBundleForProfile(existing);
+      if (current.error != null || current.bundle.isEmpty) {
+        return AsrProfileSaveResult.error(
+          failure: AsrProfileSaveFailure.secretUnconfirmed,
+          message: current.error ?? l.settingsAsrProfileSecretUnconfirmed,
+          document: _profilesDocument,
+          profile: existing,
+        );
+      }
+      bundle = current.bundle.filteredTo(allowed);
+      writeBundle = bundle.isNotEmpty;
+    } else if (writeBundle && !clearSecret && keepExistingSecret && existing != null) {
       final current = await _readBundleForProfile(existing);
       if (current.error == null) {
         bundle = AsrSecretBundle(
@@ -803,16 +1018,17 @@ extension AsrServiceProfiles on AsrService {
           accessToken: incoming.accessToken.isNotEmpty
               ? incoming.accessToken
               : current.bundle.accessToken,
-        );
-        writeBundle = bundle != current.bundle;
+        ).filteredTo(allowed);
+        writeBundle = bundle != current.bundle.filteredTo(allowed);
       }
     }
     if (clearSecret) {
       // Clearing replaces the old bundle: when new fields are supplied only
       // those fields are stored; an empty incoming bundle clears everything.
       bundle = incoming;
-      writeBundle = incoming.isNotEmpty;
+      writeBundle = bundle.isNotEmpty;
     }
+    if (resolvingBlocked && bundle.isNotEmpty) writeBundle = true;
     if (writeBundle && !bundle.isValid) {
       return AsrProfileSaveResult.error(
         failure: AsrProfileSaveFailure.invalidCredentials,
@@ -822,6 +1038,14 @@ extension AsrServiceProfiles on AsrService {
       );
     }
     var updated = profile;
+    if (!AsrSecretRefs.isValidForProfile(updated.secretRef, updated.id)) {
+      return AsrProfileSaveResult.error(
+        failure: AsrProfileSaveFailure.configFailed,
+        message: l.settingsAsrProfileInvalidId,
+        document: _profilesDocument,
+        profile: updated,
+      );
+    }
     AsrSecretBundleStore? store = _profileSecretStoreOverride;
     if (writeBundle) {
       if (updated.secretRef == null ||
@@ -830,7 +1054,8 @@ extension AsrServiceProfiles on AsrService {
         final reusable = existing?.secretRef;
         if (reusable != null &&
             !AsrSecretRefs.isLegacy(reusable) &&
-            AsrSecretRefs.parseScoped(reusable) != null) {
+            AsrSecretRefs.parseScoped(reusable) != null &&
+            AsrSecretRefs.isValidForProfile(reusable, updated.id)) {
           updated = updated.copyWith(secretRef: reusable);
         } else {
           store = await resolveAsrSecretBundleStore(
@@ -842,6 +1067,7 @@ extension AsrServiceProfiles on AsrService {
               updated.id,
               MemoryAsrSecretBundleStore.new,
             ),
+            log: (message) => _log('[ASR] secret backend fallback: $message'),
           );
           updated = updated.copyWith(
             secretRef: _scopedRefForBackend(updated.id, store.backend),
@@ -851,7 +1077,7 @@ extension AsrServiceProfiles on AsrService {
       if (store == null) {
         final ref = updated.secretRef;
         final parsed = AsrSecretRefs.parseScoped(ref);
-        if (parsed == null) {
+        if (parsed == null || parsed.profileId != updated.id) {
           return AsrProfileSaveResult.error(
             failure: AsrProfileSaveFailure.configFailed,
             message: l.settingsAsrProfileSecretSaveFailed,
@@ -893,6 +1119,14 @@ extension AsrServiceProfiles on AsrService {
       final oldRef = existing?.secretRef ?? updated.secretRef;
       final parsed = AsrSecretRefs.parseScoped(oldRef);
       if (parsed != null) {
+        if (parsed.profileId != updated.id) {
+          return AsrProfileSaveResult.error(
+            failure: AsrProfileSaveFailure.configFailed,
+            message: l.settingsAsrProfileInvalidId,
+            document: _profilesDocument,
+            profile: updated,
+          );
+        }
         store = await _bundleStoreForRef(
           oldRef,
           profileId: parsed.profileId,
@@ -913,7 +1147,8 @@ extension AsrServiceProfiles on AsrService {
           profile: updated,
         );
       }
-      if (!adapter.secretSchema.isComplete(updated, current.bundle)) {
+      final currentFiltered = current.bundle.filteredTo(allowed);
+      if (!adapter.secretSchema.isComplete(updated, currentFiltered)) {
         return AsrProfileSaveResult.error(
           failure: AsrProfileSaveFailure.missingCredentials,
           message: l.settingsAsrProfileCredentialMissing,
@@ -921,13 +1156,13 @@ extension AsrServiceProfiles on AsrService {
           profile: updated,
         );
       }
-      // Keep the existing scoped/legacy ref when no secret operation occurs.
       updated = updated.copyWith(
         secretRef: _mergeSecretRef(existing.secretRef, updated.secretRef),
       );
     } else {
       // New profile without any credentials: only valid when schema requires
-      // none (e.g. local inference).
+      // none (e.g. local inference or an explicit no-auth OpenAI-compatible
+      // endpoint).
       if (!adapter.secretSchema.isComplete(updated, AsrSecretBundle.empty)) {
         return AsrProfileSaveResult.error(
           failure: AsrProfileSaveFailure.missingCredentials,
@@ -938,6 +1173,14 @@ extension AsrServiceProfiles on AsrService {
       }
       updated = updated.copyWith(secretRef: null);
     }
+    if (!AsrSecretRefs.isValidForProfile(updated.secretRef, updated.id)) {
+      return AsrProfileSaveResult.error(
+        failure: AsrProfileSaveFailure.configFailed,
+        message: l.settingsAsrProfileInvalidId,
+        document: _profilesDocument,
+        profile: updated,
+      );
+    }
     if (existing != null &&
         (writeBundle ||
             clearSecret ||
@@ -945,10 +1188,17 @@ extension AsrServiceProfiles on AsrService {
             existing.baseUrl != updated.baseUrl ||
             existing.model != updated.model ||
             existing.language != updated.language ||
+            existing.mode != updated.mode ||
+            existing.chunkSeconds != updated.chunkSeconds ||
+            existing.timeoutMs != updated.timeoutMs ||
+            !mapEquals(existing.options, updated.options) ||
             existing.secretRef != updated.secretRef)) {
-      // A changed configuration/credential is no longer verified.
+      // Any critical configuration/credential change invalidates verification.
       updated = updated.copyWith(verifiedAt: null);
     }
+    final AsrSecretBackend? keyBackend = writeBundle || clearSecret
+        ? store?.backend
+        : null;
     final wasRuntimeActive = _runtimeActiveProfile?.id == updated.id;
     final tx = await _effectiveProfileTransaction.saveProfile(
       document: _profilesDocument,
@@ -957,29 +1207,42 @@ extension AsrServiceProfiles on AsrService {
       clearSecret: clearSecret && !writeBundle,
       secretStore: store,
     );
+    AsrProfilesDocument nextDocument() => _profilesDocument.copyWith(
+      profiles: <AsrProfile>[
+        for (final p in _profilesDocument.profiles)
+          if (p.id == updated.id) updated else p,
+        if (existing == null) updated,
+      ],
+    );
     switch (tx) {
       case AsrProfileTxResult.committed:
       case AsrProfileTxResult.journalClearFailed:
-        final next = _profilesDocument.copyWith(
-          profiles: <AsrProfile>[
-            for (final p in _profilesDocument.profiles)
-              if (p.id == updated.id) updated else p,
-            if (existing == null) updated,
-          ],
-        );
+      case AsrProfileTxResult.secretUnconfirmed:
+        final next = nextDocument();
         _profilesDocument = next;
         _profileCorrupt = false;
-        _profileBlocked = tx == AsrProfileTxResult.journalClearFailed;
-        if (tx == AsrProfileTxResult.journalClearFailed) {
-          _secretSavePending = true;
-        } else {
-          _secretSavePending = false;
-        }
         _invalidateProfileCredentials();
+        _resetTransportState();
+        _credentialsEpoch++;
+        _preparing = null;
         await _syncLegacySettingsFromProfiles(publishHealth: false);
-        if (_started && wasRuntimeActive) {
+        if (tx == AsrProfileTxResult.committed) {
+          _profileBlocked = false;
+          _secretSavePending = false;
+          _saveJournalRecord = null;
+        } else {
+          _profileBlocked = true;
+          _secretSavePending = true;
+        }
+        if (tx == AsrProfileTxResult.committed) {
+          if (_started && wasRuntimeActive) {
+            await _restartForNewSettings();
+          } else if (!_started) {
+            _applyConfiguredHealth();
+          }
+        } else if (_started) {
           await _restartForNewSettings();
-        } else if (!_started) {
+        } else {
           _applyConfiguredHealth();
         }
         if (tx == AsrProfileTxResult.journalClearFailed) {
@@ -990,14 +1253,35 @@ extension AsrServiceProfiles on AsrService {
             profile: updated,
           );
         }
+        if (tx == AsrProfileTxResult.secretUnconfirmed) {
+          return AsrProfileSaveResult.error(
+            failure: AsrProfileSaveFailure.secretUnconfirmed,
+            message: l.settingsAsrProfileSecretUnconfirmed,
+            document: next,
+            profile: updated,
+          );
+        }
+        final String savedMessage;
+        if (writeBundle) {
+          savedMessage = switch (keyBackend) {
+            AsrSecretBackend.file => l.asrServiceSavedKeyFile,
+            AsrSecretBackend.memory => l.asrServiceSavedKeyMemory,
+            _ => l.settingsAsrProfileSaved,
+          };
+        } else if (clearSecret) {
+          savedMessage = keyBackend == null
+              ? l.settingsAsrProfileSaved
+              : l.asrServiceSavedKeyCleared(keyBackend.label);
+        } else {
+          savedMessage = l.settingsAsrProfileSaved;
+        }
         return AsrProfileSaveResult.ok(
-          message: writeBundle || clearSecret
-              ? l.asrServiceSaved
-              : l.settingsAsrProfileSaved,
+          message: savedMessage,
           document: next,
           profile: updated,
         );
       case AsrProfileTxResult.markFailed:
+        await _markProfilesBlockedAndSync();
         return AsrProfileSaveResult.error(
           failure: AsrProfileSaveFailure.markFailed,
           message: l.settingsAsrProfileJournalFailed,
@@ -1005,20 +1289,15 @@ extension AsrServiceProfiles on AsrService {
           profile: updated,
         );
       case AsrProfileTxResult.configFailed:
+        await _markProfilesBlockedAndSync();
         return AsrProfileSaveResult.error(
           failure: AsrProfileSaveFailure.configFailed,
           message: l.asrErrorSaveFailed(l.settingsAsrProfileSaved),
           document: _profilesDocument,
           profile: updated,
         );
-      case AsrProfileTxResult.secretUnconfirmed:
-        return AsrProfileSaveResult.error(
-          failure: AsrProfileSaveFailure.secretUnconfirmed,
-          message: l.settingsAsrProfileSecretUnconfirmed,
-          document: _profilesDocument,
-          profile: updated,
-        );
       case AsrProfileTxResult.blocked:
+        await _markProfilesBlockedAndSync();
         return AsrProfileSaveResult.error(
           failure: AsrProfileSaveFailure.blocked,
           message: l.settingsAsrProfileBlocked,
@@ -1026,6 +1305,288 @@ extension AsrServiceProfiles on AsrService {
           profile: updated,
         );
     }
+  }
+
+  Future<void> _markProfilesBlockedAndSync() async {
+    _invalidateProfileCredentials();
+    _resetTransportState();
+    _credentialsEpoch++;
+    _preparing = null;
+    await _syncLegacySettingsFromProfiles(publishHealth: false);
+    // Re-assert after sync: _refreshPendingMarkerState may have cleared the
+    // flag when a pre-mark config failure left no journal file.
+    _profileBlocked = true;
+    _secretSavePending = true;
+    if (_started) {
+      await _restartForNewSettings();
+    } else {
+      _applyConfiguredHealth();
+    }
+  }
+
+  Future<void> _reloadProfilesAfterResolution() async {
+    try {
+      final document = await _effectiveProfileStore.load();
+      _profilesDocument = document;
+      _profileUnsupportedSchema = document.unsupportedSchema;
+      _profileCorrupt = document.corrupt;
+    } catch (_) {
+      // Keep the in-memory snapshot; the journal is already resolved.
+    }
+  }
+
+  /// User-initiated retry for a blocked profile transaction. Replays the
+  /// credential operation when possible (clear/delete roll forward; write
+  /// rewrites the still-readable credential bundle).
+  Future<AsrProfileSaveResult> retryPendingProfileTransaction() async {
+    if (!profilesEnabled) {
+      return AsrProfileSaveResult.error(
+        failure: AsrProfileSaveFailure.configFailed,
+        message: AppL10n.current.settingsAsrErrorUnknown,
+        document: _profilesDocument,
+      );
+    }
+    final l = AppL10n.current;
+    if (!_profilesLoaded) await loadProfiles(publishHealth: false);
+    if (!_profileBlocked && !_secretSavePending) {
+      return AsrProfileSaveResult.ok(
+        message: l.settingsAsrProfileSaved,
+        document: _profilesDocument,
+      );
+    }
+    AsrSecretSaveRecord? record;
+    try {
+      record = await _saveJournal.read();
+    } catch (_) {
+      record = null;
+    }
+    if (record == null) {
+      // In-memory fail-closed state without a durable marker (for example a
+      // pre-mark config failure): acknowledge and reload the on-disk state.
+      _profileBlocked = false;
+      _secretSavePending = false;
+      _saveJournalRecord = null;
+      await _reloadProfilesAfterResolution();
+      _invalidateProfileCredentials();
+      _resetTransportState();
+      _credentialsEpoch++;
+      _preparing = null;
+      await _syncLegacySettingsFromProfiles(publishHealth: false);
+      if (_started) {
+        if (_runtimeActiveProfile == null) {
+          await stop();
+          _applyConfiguredHealth();
+        } else {
+          await _restartForNewSettings();
+        }
+      } else {
+        _applyConfiguredHealth();
+      }
+      return AsrProfileSaveResult.ok(
+        message: l.settingsAsrProfileSaved,
+        document: _profilesDocument,
+      );
+    }
+    _saveJournalRecord = record;
+    if (!record.isV2 || record.profileId == null) {
+      return AsrProfileSaveResult.error(
+        failure: AsrProfileSaveFailure.blocked,
+        message: l.settingsAsrProfileBlocked,
+        document: _profilesDocument,
+      );
+    }
+    if (record.isDelete || record.isClear) {
+      final recovered = await _effectiveProfileTransaction.recoverPending(
+        secretStoreResolver: (profileId, targetRef) => _bundleStoreForRefNow(
+          targetRef,
+          profileId: profileId,
+          forWrite: true,
+        ),
+      );
+      if (recovered == AsrProfileTxResult.committed) {
+        await _reloadProfilesAfterResolution();
+        _profileBlocked = false;
+        _secretSavePending = false;
+        _saveJournalRecord = null;
+        _profileCorrupt = false;
+        _invalidateProfileCredentials();
+        _resetTransportState();
+        _credentialsEpoch++;
+        _preparing = null;
+        await _syncLegacySettingsFromProfiles(publishHealth: false);
+        if (_started) {
+          if (_runtimeActiveProfile == null) {
+            await stop();
+            _applyConfiguredHealth();
+          } else {
+            await _restartForNewSettings();
+          }
+        } else {
+          _applyConfiguredHealth();
+        }
+        return AsrProfileSaveResult.ok(
+          message: l.settingsAsrProfileSaved,
+          document: _profilesDocument,
+        );
+      }
+      _profileBlocked = true;
+      _secretSavePending = true;
+      return _profileTxFailureResult(recovered);
+    }
+    if (record.isWrite) {
+      final profile = _profilesDocument.profileById(record.profileId);
+      if (profile == null) {
+        return AsrProfileSaveResult.error(
+          failure: AsrProfileSaveFailure.blocked,
+          message: l.settingsAsrProfileBlocked,
+          document: _profilesDocument,
+          profile: null,
+        );
+      }
+      final current = await _readBundleForProfile(profile);
+      if (current.error != null || current.bundle.isEmpty) {
+        return AsrProfileSaveResult.error(
+          failure: AsrProfileSaveFailure.secretUnconfirmed,
+          message: l.settingsAsrProfileSecretUnconfirmed,
+          document: _profilesDocument,
+          profile: profile,
+        );
+      }
+      return saveProfile(
+        profile: profile,
+        secretFields: current.bundle,
+        keepExistingSecret: false,
+      );
+    }
+    return AsrProfileSaveResult.error(
+      failure: AsrProfileSaveFailure.blocked,
+      message: l.settingsAsrProfileBlocked,
+      document: _profilesDocument,
+    );
+  }
+
+  /// Explicitly discards an unconfirmed transaction. Pending write markers are
+  /// dropped; clear/delete markers roll forward (deleting the scoped
+  /// credential) before clearing, so no orphaned secret is left behind.
+  Future<AsrProfileSaveResult> discardPendingProfileTransaction() async {
+    if (!profilesEnabled) {
+      return AsrProfileSaveResult.error(
+        failure: AsrProfileSaveFailure.configFailed,
+        message: AppL10n.current.settingsAsrErrorUnknown,
+        document: _profilesDocument,
+      );
+    }
+    final l = AppL10n.current;
+    if (!_profilesLoaded) await loadProfiles(publishHealth: false);
+    if (!_profileBlocked && !_secretSavePending) {
+      return AsrProfileSaveResult.ok(
+        message: l.settingsAsrProfileDiscarded,
+        document: _profilesDocument,
+      );
+    }
+    AsrSecretSaveRecord? record;
+    try {
+      record = await _saveJournal.read();
+    } catch (_) {
+      record = null;
+    }
+    if (record == null) {
+      _profileBlocked = false;
+      _secretSavePending = false;
+      _saveJournalRecord = null;
+      await _reloadProfilesAfterResolution();
+      _invalidateProfileCredentials();
+      _resetTransportState();
+      _credentialsEpoch++;
+      _preparing = null;
+      await _syncLegacySettingsFromProfiles(publishHealth: false);
+      if (_started) {
+        if (_runtimeActiveProfile == null) {
+          await stop();
+          _applyConfiguredHealth();
+        } else {
+          await _restartForNewSettings();
+        }
+      } else {
+        _applyConfiguredHealth();
+      }
+      return AsrProfileSaveResult.ok(
+        message: l.settingsAsrProfileDiscarded,
+        document: _profilesDocument,
+      );
+    }
+    if (!record.isV2 || record.profileId == null) {
+      return AsrProfileSaveResult.error(
+        failure: AsrProfileSaveFailure.blocked,
+        message: l.settingsAsrProfileBlocked,
+        document: _profilesDocument,
+      );
+    }
+    _saveJournalRecord = record;
+    final discarded = await _effectiveProfileTransaction.discardPending(
+      secretStoreResolver: (profileId, targetRef) => _bundleStoreForRefNow(
+        targetRef,
+        profileId: profileId,
+        forWrite: true,
+      ),
+    );
+    if (discarded == AsrProfileTxResult.committed) {
+      await _reloadProfilesAfterResolution();
+      _profileBlocked = false;
+      _secretSavePending = false;
+      _saveJournalRecord = null;
+      _profileCorrupt = false;
+      _invalidateProfileCredentials();
+      _resetTransportState();
+      _credentialsEpoch++;
+      _preparing = null;
+      await _syncLegacySettingsFromProfiles(publishHealth: false);
+      if (_started) {
+        if (_runtimeActiveProfile == null) {
+          await stop();
+          _applyConfiguredHealth();
+        } else {
+          await _restartForNewSettings();
+        }
+      } else {
+        _applyConfiguredHealth();
+      }
+      return AsrProfileSaveResult.ok(
+        message: l.settingsAsrProfileDiscarded,
+        document: _profilesDocument,
+      );
+    }
+    _profileBlocked = true;
+    _secretSavePending = true;
+    return _profileTxFailureResult(discarded);
+  }
+
+  AsrProfileSaveResult _profileTxFailureResult(AsrProfileTxResult tx) {
+    final l = AppL10n.current;
+    final failure = switch (tx) {
+      AsrProfileTxResult.markFailed => AsrProfileSaveFailure.markFailed,
+      AsrProfileTxResult.configFailed => AsrProfileSaveFailure.configFailed,
+      AsrProfileTxResult.secretUnconfirmed =>
+        AsrProfileSaveFailure.secretUnconfirmed,
+      AsrProfileTxResult.journalClearFailed =>
+        AsrProfileSaveFailure.journalClearFailed,
+      _ => AsrProfileSaveFailure.blocked,
+    };
+    final message = switch (failure) {
+      AsrProfileSaveFailure.markFailed ||
+      AsrProfileSaveFailure.journalClearFailed =>
+        l.settingsAsrProfileJournalFailed,
+      AsrProfileSaveFailure.configFailed =>
+        l.asrErrorSaveFailed(l.settingsAsrProfileSaved),
+      AsrProfileSaveFailure.secretUnconfirmed =>
+        l.settingsAsrProfileSecretUnconfirmed,
+      _ => l.settingsAsrProfileBlocked,
+    };
+    return AsrProfileSaveResult.error(
+      failure: failure,
+      message: message,
+      document: _profilesDocument,
+    );
   }
 
   String? _mergeSecretRef(String? existing, String? candidate) {
@@ -1124,11 +1685,38 @@ extension AsrServiceProfiles on AsrService {
         document: _profilesDocument,
       );
     }
+    if (_profileBlocked || _secretSavePending) {
+      AsrSecretSaveRecord? pending;
+      try {
+        pending = await _saveJournal.read();
+      } catch (_) {
+        pending = null;
+      }
+      if (pending != null) _saveJournalRecord = pending;
+      // Deleting the profile that owns the pending v2 marker is a valid
+      // recovery path; other profiles' markers must not be overwritten.
+      if (pending == null ||
+          !pending.isV2 ||
+          pending.profileId != profileId) {
+        return AsrProfileSaveResult.error(
+          failure: AsrProfileSaveFailure.blocked,
+          message: l.settingsAsrProfileBlocked,
+          document: _profilesDocument,
+        );
+      }
+    }
     final wasRuntimeActive = _runtimeActiveProfile?.id == profileId;
     final previousActive = _profilesDocument.activeProfileId;
     final stores = <AsrSecretBundleStore>[];
     final scoped = AsrSecretRefs.parseScoped(existing.secretRef);
     if (scoped != null) {
+      if (scoped.profileId != profileId) {
+        return AsrProfileSaveResult.error(
+          failure: AsrProfileSaveFailure.configFailed,
+          message: l.settingsAsrProfileInvalidId,
+          document: _profilesDocument,
+        );
+      }
       final store = await _bundleStoreForRef(
         existing.secretRef,
         profileId: scoped.profileId,
@@ -1141,22 +1729,23 @@ extension AsrServiceProfiles on AsrService {
       profileId: profileId,
       secretStores: stores,
     );
+    AsrProfilesDocument nextDocument() => _profilesDocument.copyWith(
+      profiles: <AsrProfile>[
+        for (final p in _profilesDocument.profiles)
+          if (p.id != profileId) p,
+      ],
+      clearActiveProfileId: _profilesDocument.activeProfileId == profileId,
+    );
     switch (tx) {
       case AsrProfileTxResult.committed:
       case AsrProfileTxResult.journalClearFailed:
-        final next = _profilesDocument.copyWith(
-          profiles: <AsrProfile>[
-            for (final p in _profilesDocument.profiles)
-              if (p.id != profileId) p,
-          ],
-          clearActiveProfileId: _profilesDocument.activeProfileId == profileId,
-        );
+      case AsrProfileTxResult.secretUnconfirmed:
+        final next = nextDocument();
         _profilesDocument = next;
+        _profileCorrupt = false;
         if (profileId == AsrProfileStoreLimits.legacyProfileId) {
           _profileMigrationFallback = false;
         }
-        _profileBlocked = tx == AsrProfileTxResult.journalClearFailed;
-        _secretSavePending = _profileBlocked;
         if (previousActive == profileId && _lastProfileId == profileId) {
           _lastProfileId = next.profiles.isEmpty
               ? null
@@ -1164,11 +1753,22 @@ extension AsrServiceProfiles on AsrService {
         }
         _invalidateProfileCredentials();
         _resetTransportState();
+        _credentialsEpoch++;
+        _preparing = null;
         if (_started && wasRuntimeActive) {
           await stop();
         }
         await _syncLegacySettingsFromProfiles(publishHealth: false);
-        _applyConfiguredHealth();
+        _profileBlocked = tx != AsrProfileTxResult.committed;
+        _secretSavePending = _profileBlocked;
+        if (tx == AsrProfileTxResult.committed) {
+          _saveJournalRecord = null;
+        }
+        if (tx != AsrProfileTxResult.committed && _started) {
+          await _restartForNewSettings();
+        } else if (!_started) {
+          _applyConfiguredHealth();
+        }
         if (tx == AsrProfileTxResult.journalClearFailed) {
           return AsrProfileSaveResult.error(
             failure: AsrProfileSaveFailure.journalClearFailed,
@@ -1176,29 +1776,33 @@ extension AsrServiceProfiles on AsrService {
             document: next,
           );
         }
+        if (tx == AsrProfileTxResult.secretUnconfirmed) {
+          return AsrProfileSaveResult.error(
+            failure: AsrProfileSaveFailure.secretUnconfirmed,
+            message: l.settingsAsrProfileSecretUnconfirmed,
+            document: next,
+          );
+        }
         return AsrProfileSaveResult.ok(
-          message: l.settingsAsrProfileSaved,
+          message: l.settingsAsrProfileDeleted,
           document: next,
         );
       case AsrProfileTxResult.markFailed:
+        await _markProfilesBlockedAndSync();
         return AsrProfileSaveResult.error(
           failure: AsrProfileSaveFailure.markFailed,
           message: l.settingsAsrProfileJournalFailed,
           document: _profilesDocument,
         );
       case AsrProfileTxResult.configFailed:
+        await _markProfilesBlockedAndSync();
         return AsrProfileSaveResult.error(
           failure: AsrProfileSaveFailure.configFailed,
           message: l.asrErrorSaveFailed(l.settingsAsrProfileNotFound),
           document: _profilesDocument,
         );
-      case AsrProfileTxResult.secretUnconfirmed:
-        return AsrProfileSaveResult.error(
-          failure: AsrProfileSaveFailure.secretUnconfirmed,
-          message: l.settingsAsrProfileSecretUnconfirmed,
-          document: _profilesDocument,
-        );
       case AsrProfileTxResult.blocked:
+        await _markProfilesBlockedAndSync();
         return AsrProfileSaveResult.error(
           failure: AsrProfileSaveFailure.blocked,
           message: l.settingsAsrProfileBlocked,
@@ -1250,6 +1854,12 @@ extension AsrServiceProfiles on AsrService {
     if (_profileBlocked) {
       return _Preparation.fail(l.settingsAsrProfileBlocked, configError: true);
     }
+    if (_secretSavePending) {
+      return _Preparation.fail(
+        l.asrSecretKeyStateUnconfirmed,
+        configError: true,
+      );
+    }
     final profile = _runtimeActiveProfile;
     if (profile == null) {
       return _Preparation.fail(
@@ -1257,6 +1867,7 @@ extension AsrServiceProfiles on AsrService {
         configError: true,
       );
     }
+    final profileId = profile.id;
     final adapter = AsrProviderRegistry.byId(profile.provider);
     if (adapter == null) {
       return _Preparation.fail(
@@ -1265,14 +1876,17 @@ extension AsrServiceProfiles on AsrService {
       );
     }
     final secret = await _readBundleForProfile(profile, useCache: true);
+    if (_runtimeActiveProfile?.id != profileId ||
+        _credentialsBlocked(epoch) != null) {
+      return _Preparation.fail(
+        l.asrSecretKeyStateUnconfirmed,
+        configError: true,
+      );
+    }
     if (secret.error != null) {
       return _Preparation.fail(secret.error!, configError: true);
     }
-    final enforceCredentials =
-        !(_isLegacyMigrationProfile(profile) &&
-            profile.provider == AsrProviderIds.openAi);
-    if (enforceCredentials &&
-        !adapter.secretSchema.isComplete(profile, secret.bundle)) {
+    if (!adapter.secretSchema.isComplete(profile, secret.bundle)) {
       return _Preparation.fail(
         l.settingsAsrProfileCredentialMissing,
         configError: true,
@@ -1323,6 +1937,21 @@ extension AsrServiceProfiles on AsrService {
       _apiKeyError = AppL10n.current.settingsAsrProfileBlocked;
       return _apiKeyError;
     }
+    if (_secretSavePending) {
+      _apiKey = null;
+      _apiKeyLoaded = true;
+      _apiKeyError = AppL10n.current.asrSecretKeyStateUnconfirmed;
+      return _apiKeyError;
+    }
+    final adapter = AsrProviderRegistry.byId(profile.provider);
+    if (adapter != null &&
+        adapter.secretSchema.resolveModeName(profile) ==
+            AsrSecretSchema.authModeNone) {
+      _apiKey = null;
+      _apiKeyLoaded = true;
+      _apiKeyError = null;
+      return null;
+    }
     final secret = await _readBundleForProfile(profile, useCache: true);
     if (secret.error != null) {
       _apiKey = null;
@@ -1332,13 +1961,9 @@ extension AsrServiceProfiles on AsrService {
     }
     final apiKey = secret.bundle.apiKey;
     if (apiKey.isEmpty) {
-      final adapter = AsrProviderRegistry.byId(profile.provider);
       final required =
           adapter?.secretSchema.requiredFields(profile) ?? const <String>{};
-      final allowAnonymousCompat =
-          _isLegacyMigrationProfile(profile) &&
-          profile.provider == AsrProviderIds.openAi;
-      if (required.contains(AsrSecretFields.apiKey) && !allowAnonymousCompat) {
+      if (required.contains(AsrSecretFields.apiKey)) {
         _apiKey = null;
         _apiKeyLoaded = true;
         _apiKeyError = AppL10n.current.settingsAsrProfileCredentialMissing;
@@ -1364,7 +1989,10 @@ extension AsrServiceProfiles on AsrService {
 
   /// Syncs the legacy migrated profile after a legacy `applySettings` save so
   /// the Hub list and the old editor never diverge.
-  Future<void> _syncCompatProfileFromLegacy(AsrSettings settings) async {
+  Future<void> _syncCompatProfileFromLegacy(
+    AsrSettings settings, {
+    Map<String, Object?>? profileOptions,
+  }) async {
     if (!profilesEnabled || !_profilesLoaded) return;
     if (_profileUnsupportedSchema || _profileCorrupt) return;
     AsrProfile? profile = _runtimeActiveProfile;
@@ -1375,14 +2003,27 @@ extension AsrServiceProfiles on AsrService {
       // active profile (user chose Off) are left untouched.
       if (_profilesDocument.profiles.isNotEmpty) return;
       final legacyId = AsrProfileStoreLimits.legacyProfileId;
+      final provider = settings.protocol == AsrApiProtocol.inference
+          ? AsrProviderIds.inference
+          : AsrProviderIds.openAi;
+      final noKey = settings.apiKeyRef == null ||
+          settings.apiKeyRef!.isEmpty;
+      final legacyOptions = <String, Object?>{};
+      if (provider == AsrProviderIds.openAi) {
+        _copyLegacyPresetOptions(legacyOptions, profileOptions);
+        if (noKey) {
+          legacyOptions[AsrSecretSchema.authModeOption] =
+              AsrSecretSchema.authModeNone;
+        } else {
+          legacyOptions.remove(AsrSecretSchema.authModeOption);
+        }
+      }
       profile = AsrProfile(
         id: legacyId,
-        label: settings.protocol == AsrApiProtocol.inference
+        label: provider == AsrProviderIds.inference
             ? AsrProviderIds.inference
             : 'OpenAI',
-        provider: settings.protocol == AsrApiProtocol.inference
-            ? AsrProviderIds.inference
-            : AsrProviderIds.openAi,
+        provider: provider,
         baseUrl: settings.baseUrl,
         model: settings.model,
         language: settings.language,
@@ -1391,6 +2032,7 @@ extension AsrServiceProfiles on AsrService {
             : settings.mode,
         chunkSeconds: settings.chunkSeconds,
         timeoutMs: settings.timeoutMs,
+        options: legacyOptions,
         secretRef: switch (settings.apiKeyRef) {
           AsrSettings.apiKeyRefKeychain => AsrSecretRefs.legacyKeychain,
           AsrSettings.apiKeyRefFile => AsrSecretRefs.legacyFile,
@@ -1412,6 +2054,36 @@ extension AsrServiceProfiles on AsrService {
         profile.provider != AsrProviderIds.inference) {
       return;
     }
+    final noKey = settings.apiKeyRef == null || settings.apiKeyRef!.isEmpty;
+    final options = <String, Object?>{...profile.options};
+    if (profile.provider == AsrProviderIds.openAi) {
+      _copyLegacyPresetOptions(options, profileOptions);
+      if (noKey) {
+        options[AsrSecretSchema.authModeOption] =
+            AsrSecretSchema.authModeNone;
+      } else if (options[AsrSecretSchema.authModeOption] ==
+          AsrSecretSchema.authModeNone) {
+        options.remove(AsrSecretSchema.authModeOption);
+      }
+    }
+    final secretRef = profile.id == AsrProfileStoreLimits.legacyProfileId
+        ? switch (settings.apiKeyRef) {
+            AsrSettings.apiKeyRefKeychain => AsrSecretRefs.legacyKeychain,
+            AsrSettings.apiKeyRefFile => AsrSecretRefs.legacyFile,
+            _ => null,
+          }
+        : profile.secretRef;
+    final nextMode = settings.protocol == AsrApiProtocol.inference
+        ? AsrMode.batch
+        : settings.mode;
+    final changed =
+        profile.baseUrl != settings.baseUrl ||
+        profile.model != settings.model ||
+        profile.language != settings.language ||
+        profile.mode != nextMode ||
+        profile.chunkSeconds != settings.chunkSeconds ||
+        profile.timeoutMs != settings.timeoutMs ||
+        !mapEquals(profile.options, options);
     final nextProfile = AsrProfile(
       id: profile.id,
       label: profile.label,
@@ -1419,14 +2091,12 @@ extension AsrServiceProfiles on AsrService {
       baseUrl: settings.baseUrl,
       model: settings.model,
       language: settings.language,
-      mode: settings.protocol == AsrApiProtocol.inference
-          ? AsrMode.batch
-          : settings.mode,
+      mode: nextMode,
       chunkSeconds: settings.chunkSeconds,
       timeoutMs: settings.timeoutMs,
-      options: profile.options,
-      secretRef: profile.secretRef,
-      verifiedAt: profile.verifiedAt,
+      options: options,
+      secretRef: secretRef,
+      verifiedAt: changed ? null : profile.verifiedAt,
     );
     final nextDoc = _profilesDocument.copyWith(
       profiles: <AsrProfile>[
@@ -1438,12 +2108,30 @@ extension AsrServiceProfiles on AsrService {
     if (saved) _profilesDocument = nextDoc;
   }
 
+  /// Copies non-secret preset options (field profile / language field) from
+  /// the legacy quick-fill form into the compatible profile row.
+  void _copyLegacyPresetOptions(
+    Map<String, Object?> target,
+    Map<String, Object?>? source,
+  ) {
+    if (source == null) return;
+    for (final key in const <String>['fieldProfile', 'languageField']) {
+      final value = source[key];
+      if (value is String && value.isNotEmpty) {
+        target[key] = value;
+      }
+    }
+  }
+
   /// Profile-mode counterpart of legacy setEnabled: toggles activeProfileId
   /// (remembering the last active id for re-enable) without network traffic.
   Future<bool> _applyProfileEnabled(bool enabled) async {
     if (!profilesEnabled) return false;
     if (!_profilesLoaded) await loadProfiles(publishHealth: false);
-    if (_profileUnsupportedSchema || _profileCorrupt || _profileBlocked) {
+    if (_profileUnsupportedSchema ||
+        _profileCorrupt ||
+        _profileBlocked ||
+        _secretSavePending) {
       _lastEnabledSaveFailed = true;
       return true;
     }
@@ -1513,6 +2201,8 @@ extension AsrServiceProfiles on AsrService {
     }
     _invalidateProfileCredentials();
     _resetTransportState();
+    _credentialsEpoch++;
+    _preparing = null;
     return true;
   }
 }

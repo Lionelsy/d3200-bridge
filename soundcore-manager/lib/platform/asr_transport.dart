@@ -49,6 +49,10 @@ final RegExp _asrBearerPattern = RegExp(
   r'\bbearer\b[ \t]*(?:"[^"\r\n]*"|[^\r\n]*)?',
   caseSensitive: false,
 );
+final RegExp _asrAuthSchemePattern = RegExp(
+  r'\b(?:basic|token)\b[ \t]+(?:"[^"\r\n]*"|[A-Za-z0-9._~+/=-]{6,})',
+  caseSensitive: false,
+);
 final RegExp _asrSkPrefixPattern = RegExp(
   r'''(?<![A-Za-z0-9])sk-[^\s"'\\\r\n<>]*''',
   caseSensitive: false,
@@ -65,15 +69,19 @@ final RegExp _asrAuthorizationWord = RegExp(
   r'\bauthorization\b(?!\s*=)',
   caseSensitive: false,
 );
-final RegExp _asrBearerWord = RegExp(r'\bbearer\b', caseSensitive: false);
 final RegExp _asrProviderHeaderPattern = RegExp(
-  r'\b(x-api-access-key|x-api-app-key|x-api-resource-id|x-api-key|xi-api-key)\b[ \t]*[:=][ \t]*(?!<redacted>)[^\r\n]*',
+  r'\b(x-api-access-key|x-api-app-key|x-api-resource-id|x-api-key|xi-api-key)\b[ \t]*[:=](?![ \t]*<redacted>)[ \t]*[^\r\n]*',
   caseSensitive: false,
 );
 final RegExp _asrSensitiveQueryPattern = RegExp(
-  r'([?&](?:authorization|signature|signa|token)=)(?!<redacted>)([^&#\s]*)',
+  r'([?&](?:%61uthorization|authorization|signature|signa|token|apiSecret|accessToken|apiKey|api_key)=)(?!<redacted>)([^&#\s]*)',
   caseSensitive: false,
 );
+final RegExp _asrSensitiveAssignmentPattern = RegExp(
+  r'\b(apiSecret|accessToken|apiKey|api_key|x-api-access-key|x-api-app-key|x-api-key|xi-api-key)[ \t]*[:=](?![ \t]*<redacted>)[ \t]*[^\r\n]*',
+  caseSensitive: false,
+);
+final RegExp _asrBearerWord = RegExp(r'\bbearer\b', caseSensitive: false);
 
 /// Masks sensitive query-string parameters (iFlytek signed URLs carry
 /// `authorization`, `signature`, `signa` and token values in the query).
@@ -114,6 +122,10 @@ String redactAsrSecretText(
     _asrSensitiveQueryPattern,
     (match) => '${match.group(1)}<redacted>',
   );
+  result = result.replaceAllMapped(
+    _asrSensitiveAssignmentPattern,
+    (match) => '${match.group(1)}: <redacted>',
+  );
 
   final rawSecrets = <String>{
     ?secret,
@@ -123,7 +135,10 @@ String redactAsrSecretText(
   final candidates = <String>{};
   for (final raw in rawSecrets) {
     final rawSecret = raw.trim();
-    if (rawSecret.isEmpty) continue;
+    // Very short values (for example a 1-char appId) would corrupt ordinary
+    // log text if replaced globally; the pattern rules above still cover
+    // their labelled forms.
+    if (rawSecret.length < 4) continue;
     candidates.add(rawSecret);
     final queryEncoded = Uri.encodeQueryComponent(rawSecret);
     if (queryEncoded.isNotEmpty) candidates.add(queryEncoded);
@@ -153,6 +168,7 @@ String redactAsrSecretText(
   }
 
   result = result.replaceAllMapped(_asrBearerPattern, (_) => '<redacted>');
+  result = result.replaceAllMapped(_asrAuthSchemePattern, (_) => '<redacted>');
   result = result.replaceAllMapped(_asrSkPrefixPattern, (_) => '<redacted>');
   result = result.replaceAll(_asrInvalidHeaderPhrase, '<redacted>');
   result = result.replaceAll(_asrFormatExceptionWord, '<redacted>');
@@ -424,6 +440,107 @@ class AsrHttpClient {
         throw const AsrRequestCancelledException();
       }
       rethrow;
+    }
+  }
+
+  /// Sends [request] with [AsrRetryPolicy] retries for transient transport
+  /// failures and retryable HTTP statuses (408/429/5xx).
+  ///
+  /// 429/503 `Retry-After` is parsed from the response headers and the delay is
+  /// `max(policy backoff, Retry-After)`; a value larger than
+  /// [AsrRetryPolicy.maxRetryAfter] fails fast without another attempt. Once
+  /// attempts are exhausted, the last HTTP response is returned unchanged so
+  /// the adapter's parser can map the provider-specific error body.
+  Future<AsrHttpResult> sendWithRetry(
+    AsrBatchRequest request, {
+    AsrRetryPolicy policy = const AsrRetryPolicy(),
+    Duration timeout = const Duration(seconds: 15),
+    Duration? inactivityTimeout,
+    AsrRequestAbort? abort,
+    bool Function()? shouldStop,
+    void Function(AsrTransportException error, int nextAttempt, Duration delay)?
+    onRetry,
+    Future<void> Function(Duration delay)? sleep,
+  }) async {
+    bool stopped() =>
+        (abort?.isAborted ?? false) || (shouldStop?.call() ?? false);
+
+    Future<void> wait(Duration delay) async {
+      if (sleep != null) {
+        await sleep(delay);
+        return;
+      }
+      if (delay <= Duration.zero) return;
+      final completer = Completer<void>();
+      Timer? timer;
+      void finish() {
+        timer?.cancel();
+        if (!completer.isCompleted) completer.complete();
+      }
+
+      timer = Timer(delay, finish);
+      abort?.whenAborted.then((_) => finish());
+      await completer.future;
+    }
+
+    Duration attemptDelay(int attemptNumber, Duration? serverDelay) {
+      final exponential = policy.baseDelay * (1 << (attemptNumber - 1));
+      final policyDelay = exponential > policy.maxDelay
+          ? policy.maxDelay
+          : exponential;
+      if (serverDelay != null && serverDelay > policyDelay) {
+        return serverDelay;
+      }
+      return policyDelay;
+    }
+
+    for (var attemptNumber = 1; ; attemptNumber++) {
+      if (stopped()) throw const AsrRequestCancelledException();
+      try {
+        final result = await send(
+          request,
+          timeout: timeout,
+          inactivityTimeout: inactivityTimeout,
+          abort: abort,
+        );
+        if (stopped()) throw const AsrRequestCancelledException();
+        final status = result.statusCode;
+        final retryableStatus =
+            status == 408 || status == 429 || status >= 500;
+        if (!retryableStatus || attemptNumber >= policy.maxAttempts) {
+          return result;
+        }
+        final serverDelay = AsrRetryPolicy.parseRetryAfter(
+          result.headers['retry-after'],
+        );
+        if (serverDelay != null && serverDelay > policy.maxRetryAfter) {
+          return result;
+        }
+        final delay = attemptDelay(attemptNumber, serverDelay);
+        onRetry?.call(
+          AsrTransportException(
+            AsrTransportFailure.http,
+            AppL10n.current.asrErrorBatchHttpStatus(status),
+            statusCode: status,
+            retryAfter: serverDelay,
+          ),
+          attemptNumber + 1,
+          delay,
+        );
+        await wait(delay);
+      } on AsrTransportException catch (error) {
+        if (stopped()) throw const AsrRequestCancelledException();
+        if (attemptNumber >= policy.maxAttempts || !error.isRetryable) {
+          rethrow;
+        }
+        final serverDelay = error.retryAfter;
+        if (serverDelay != null && serverDelay > policy.maxRetryAfter) {
+          rethrow;
+        }
+        final delay = attemptDelay(attemptNumber, serverDelay);
+        onRetry?.call(error, attemptNumber + 1, delay);
+        await wait(delay);
+      }
     }
   }
 
@@ -1621,12 +1738,14 @@ class AsrRetryPolicy {
         if (serverDelay != null && serverDelay > maxRetryAfter) {
           rethrow;
         }
+        final exponential = baseDelay * (1 << (attemptNumber - 1));
+        final policyDelay = exponential > maxDelay ? maxDelay : exponential;
+        // Honor Retry-After but never wait less than the policy backoff.
         final Duration delay;
         if (serverDelay != null) {
-          delay = serverDelay;
+          delay = serverDelay > policyDelay ? serverDelay : policyDelay;
         } else {
-          final exponential = baseDelay * (1 << (attemptNumber - 1));
-          delay = exponential > maxDelay ? maxDelay : exponential;
+          delay = policyDelay;
         }
         final nextAttempt = attemptNumber + 1;
         onRetry?.call(error, nextAttempt, delay);

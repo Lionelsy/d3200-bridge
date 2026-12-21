@@ -294,6 +294,7 @@ Future<AsrSecretBundleStore> resolveAsrSecretBundleStore({
   MethodChannel? keychainChannel,
   Duration probeTimeout = const Duration(seconds: 3),
   MemoryAsrSecretBundleStore? memoryStore,
+  void Function(String message)? log,
 }) async {
   if (override != null) {
     await override.probe();
@@ -306,8 +307,23 @@ Future<AsrSecretBundleStore> resolveAsrSecretBundleStore({
   );
   final keychainProbe = await keychain.probe();
   if (keychainProbe.available) return keychain;
+  final keychainReason = (keychainProbe.reason ?? '').trim();
+  final keychainStatus = keychainProbe.status;
+  log?.call(
+    'Keychain unavailable'
+    '${keychainStatus == null ? '' : ' (OSStatus $keychainStatus)'}'
+    '${keychainReason.isEmpty ? '' : ': $keychainReason'}',
+  );
   final file = FileAsrSecretBundleStore(profileId: profileId);
   final fileProbe = await file.probe();
-  if (fileProbe.available) return file;
+  if (fileProbe.available) {
+    log?.call('keychain unavailable; using 0600 container file');
+    return file;
+  }
+  final fileReason = (fileProbe.reason ?? '').trim();
+  log?.call(
+    'container file unavailable'
+    '${fileReason.isEmpty ? '' : ': $fileReason'}; using process memory',
+  );
   return memoryStore ?? MemoryAsrSecretBundleStore();
 }

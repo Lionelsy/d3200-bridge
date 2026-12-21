@@ -5090,7 +5090,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String settingsAsrDeleteBody(String name) {
-    return 'This removes $name and its saved credentials. Recordings and transcripts are unaffected.';
+    return 'This removes $name and its saved credentials. Legacy key items migrated from older versions are kept. Recordings and transcripts are unaffected.';
   }
 
   @override
@@ -5265,4 +5265,38 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsAsrErrorFileRealtimeOnly =>
       'Doubao file transcription failed. Only live recording transcription is supported for now.';
+
+  @override
+  String get settingsAsrProfileDeleted => 'Service profile deleted.';
+
+  @override
+  String get settingsAsrProfileDiscarded => 'Unconfirmed changes discarded.';
+
+  @override
+  String get settingsAsrProfileBlockedRetry => 'Retry save';
+
+  @override
+  String get settingsAsrProfileBlockedDiscard => 'Discard changes';
+
+  @override
+  String get settingsAsrOptionNoAuth => 'No API Key required';
+
+  @override
+  String get settingsAsrProfileSelectTooltip => 'Select this service';
+
+  @override
+  String get settingsAsrProfileSelectedTooltip => 'Selected';
+
+  @override
+  String get settingsAsrOptionOffSelectTooltip =>
+      'Turn off transcription service';
+
+  @override
+  String get asrHealthFailedNextStep =>
+      'Check the configuration and recheck, or send test audio to verify the service';
+
+  @override
+  String asrHealthFailedWithNextStep(String reason, String nextStep) {
+    return '$reason. Next: $nextStep';
+  }
 }

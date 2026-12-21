@@ -174,6 +174,31 @@ class SettingsControlsController extends RecorderController {
     );
   }
 
+  int retryPendingCalls = 0;
+  int discardPendingCalls = 0;
+
+  @override
+  Future<AsrProfileSaveResult> retryPendingAsrProfileTransaction() async {
+    retryPendingCalls++;
+    asrProfilesBlocked = false;
+    notifyListeners();
+    return AsrProfileSaveResult.ok(
+      message: '已重试',
+      document: profilesDocument,
+    );
+  }
+
+  @override
+  Future<AsrProfileSaveResult> discardPendingAsrProfileTransaction() async {
+    discardPendingCalls++;
+    asrProfilesBlocked = false;
+    notifyListeners();
+    return AsrProfileSaveResult.ok(
+      message: '已放弃',
+      document: profilesDocument,
+    );
+  }
+
   @override
   Future<AsrProfileSaveResult> deleteAsrProfile(String profileId) async {
     final next = profilesDocument.copyWith(

@@ -58,6 +58,15 @@ class AsrSecretRefs {
 
   static bool isValidProfileId(String? id) =>
       id != null && _profileIdPattern.hasMatch(id);
+
+  /// A profile may only reference its own scoped credential entry, or one of
+  /// the two read-only legacy references left by the pre-profile build.
+  static bool isValidForProfile(String? ref, String profileId) {
+    if (ref == null || ref.isEmpty) return true;
+    if (isLegacy(ref)) return true;
+    final parsed = parseScoped(ref);
+    return parsed != null && parsed.profileId == profileId;
+  }
 }
 
 /// Immutable persisted configuration for one transcription provider profile.
@@ -209,6 +218,10 @@ class AsrProfile {
     final normalizedLabel = (label as String?)?.trim() ?? '';
     final normalizedSecretRef = (secretRef as String?)?.trim() ?? '';
     final normalizedVerifiedAt = (verifiedAt as String?)?.trim() ?? '';
+    final secretRefValue = normalizedSecretRef.isEmpty
+        ? null
+        : normalizedSecretRef;
+    if (!AsrSecretRefs.isValidForProfile(secretRefValue, id)) return null;
     return AsrProfile(
       id: id,
       label: normalizedLabel.isEmpty ? provider : normalizedLabel,
@@ -220,7 +233,7 @@ class AsrProfile {
       chunkSeconds: (chunkSeconds as int?) ?? 6,
       timeoutMs: (timeoutMs as int?) ?? 15000,
       options: parsedOptions,
-      secretRef: normalizedSecretRef.isEmpty ? null : normalizedSecretRef,
+      secretRef: secretRefValue,
       verifiedAt: normalizedVerifiedAt.isEmpty ? null : normalizedVerifiedAt,
     );
   }

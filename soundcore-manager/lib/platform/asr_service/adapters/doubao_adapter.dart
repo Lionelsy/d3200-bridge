@@ -21,6 +21,7 @@ class AsrDoubaoAdapter implements AsrProviderAdapter {
   static const String defaultEndpoint =
       'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async';
   static const String defaultResourceId = 'volc.seedasr.sauc.duration';
+  static const String defaultModel = 'bigmodel';
   static const String authModeAppKey = 'appKey';
   static const String authModeSingle = 'apiKey';
   static const int frameBytes = 6400;
@@ -120,9 +121,11 @@ class AsrDoubaoAdapter implements AsrProviderAdapter {
     String? requestId,
   }) {
     final mode = secretSchema.resolveModeName(profile);
+    final configuredResource = profile.optionString('resourceId')?.trim() ?? '';
     final headers = <String, String>{
-      'X-Api-Resource-Id':
-          profile.optionString('resourceId') ?? defaultResourceId,
+      'X-Api-Resource-Id': configuredResource.isEmpty
+          ? defaultResourceId
+          : configuredResource,
       'X-Api-Request-Id': requestId ?? _uuidV4(),
     };
     if (mode == authModeSingle) {
@@ -149,7 +152,7 @@ class AsrDoubaoAdapter implements AsrProviderAdapter {
     final frameBytes = (16000 * 2 * frameMilliseconds) ~/ 1000;
     final maxBytes = 16000 * 2 * safeMaxSeconds;
     if (pcm16k.length <= maxBytes) {
-      return <Uint8List>[Uint8List.fromList(pcm16k)];
+      return <Uint8List>[Uint8List.sublistView(pcm16k)];
     }
     final segments = <Uint8List>[];
     var start = 0;
@@ -161,7 +164,8 @@ class AsrDoubaoAdapter implements AsrProviderAdapter {
       }
       final limit = start + maxBytes;
       var cut = limit;
-      // Look back at most 5 seconds for a 40 ms silent frame boundary.
+      // Prefer the last 40 ms silent frame in [start + 5 s, limit); if there
+      // is no silence in that window, fall back to the hard limit boundary.
       var foundSilenceEnd = -1;
       final lookback = min(start + 5 * 16000 * 2, limit - frameBytes);
       var pos = start;
@@ -180,24 +184,44 @@ class AsrDoubaoAdapter implements AsrProviderAdapter {
     return segments;
   }
 
-  /// Fast-push transcription helper: splits long audio at ≤10 min segments and
-  /// pushes each segment through the streaming protocol, concatenating finals.
+  /// Fast-push transcription helper: splits long audio at ≤10 min segments
+  /// once and pushes each segment through the streaming protocol, preserving
+  /// the completed prefix via [onSegmentText] / [onProgress] if a later
+  /// segment fails.
   Future<String> transcribePcm16k(
     AsrProfile profile,
     AsrSecretBundle secret,
     Uint8List pcm16k, {
     Duration? timeout,
+    AsrRequestAbort? abort,
+    void Function(int completedBytes, int totalBytes)? onProgress,
+    void Function(String completedText)? onSegmentText,
   }) async {
+    void throwIfAborted() {
+      if (abort?.isAborted ?? false) {
+        throw const AsrRequestCancelledException();
+      }
+    }
+
+    throwIfAborted();
     final segments = splitFastPushPcm16k(pcm16k);
     final buffer = StringBuffer();
+    var completedBytes = 0;
+    onProgress?.call(0, pcm16k.length);
     for (final segment in segments) {
+      throwIfAborted();
       final result = await _transcribeSegment(
         profile,
         secret,
         segment,
         timeout: timeout,
+        abort: abort,
       );
+      throwIfAborted();
       buffer.write(result);
+      completedBytes += segment.length;
+      onProgress?.call(completedBytes, pcm16k.length);
+      onSegmentText?.call(buffer.toString());
     }
     return buffer.toString();
   }
@@ -207,7 +231,11 @@ class AsrDoubaoAdapter implements AsrProviderAdapter {
     AsrSecretBundle secret,
     Uint8List pcm, {
     Duration? timeout,
+    AsrRequestAbort? abort,
   }) async {
+    if (abort?.isAborted ?? false) {
+      throw const AsrRequestCancelledException();
+    }
     final completer = Completer<String>();
     final session = openStream(
       profile,
@@ -223,50 +251,80 @@ class AsrDoubaoAdapter implements AsrProviderAdapter {
         },
       ),
     );
-    session.events.listen((event) {
+    final sub = session.events.listen((event) {
       if (event.type == AsrStreamEventType.finalText &&
           !completer.isCompleted) {
         completer.complete(event.text ?? '');
       } else if (event.type == AsrStreamEventType.error &&
           !completer.isCompleted) {
         completer.completeError(
-          AsrProviderException(event.error ?? const AsrProviderError(
-            kind: AsrProviderErrorKind.unknown,
-            userMessageKey: AsrErrorKeys.unknown,
-          )),
+          AsrProviderException(
+            event.error ??
+                const AsrProviderError(
+                  kind: AsrProviderErrorKind.unknown,
+                  userMessageKey: AsrErrorKeys.unknown,
+                ),
+          ),
         );
       }
     });
-    session.sendPcm16(pcm);
-    unawaited(session.close());
+    unawaited(completer.future.then((_) {}, onError: (_) {}));
+    if (abort != null) {
+      abort.whenAborted.then((_) {
+        if (!completer.isCompleted) {
+          completer.completeError(const AsrRequestCancelledException());
+        }
+      });
+    }
     final limit = timeout ?? Duration(milliseconds: profile.timeoutMs);
-    return completer.future.timeout(
-      limit,
-      onTimeout: () => throw const AsrProviderException(
-        AsrProviderError(
-          kind: AsrProviderErrorKind.timeout,
-          userMessageKey: AsrErrorKeys.timeout,
-          retryable: true,
-        ),
-      ),
-    );
+    var timedOut = false;
+    try {
+      session.sendPcm16(pcm);
+      unawaited(session.close());
+      return await completer.future.timeout(
+        limit,
+        onTimeout: () {
+          timedOut = true;
+          throw const AsrProviderException(
+            AsrProviderError(
+              kind: AsrProviderErrorKind.timeout,
+              userMessageKey: AsrErrorKeys.timeout,
+              retryable: true,
+            ),
+          );
+        },
+      );
+    } finally {
+      await sub.cancel();
+      if (timedOut || (abort?.isAborted ?? false)) {
+        final active = session;
+        if (active is _DoubaoStreamSession) {
+          await active.cancel();
+        } else {
+          unawaited(active.close().catchError((Object _) {}));
+        }
+      }
+    }
   }
 
   Map<String, Object?> _initialPayload(AsrProfile profile) {
     final options = profile.options;
+    final model = profile.model.trim();
     final request = <String, Object?>{
-      if (profile.model.trim().isNotEmpty)
-        'model_name': profile.model.trim(),
+      // model_name is mandatory for the SAUC request; default to bigmodel
+      // when a legacy/default preset did not set one.
+      'model_name': model.isEmpty ? defaultModel : model,
       'enable_itn': _boolOption(profile, 'enableItn', true),
       'enable_punc': _boolOption(profile, 'enablePunc', true),
       'enable_ddc': _boolOption(profile, 'enableDdc', true),
       'show_utterances': _boolOption(profile, 'showUtterances', true),
-      if (profile.language.trim().isNotEmpty)
-        'language': profile.language.trim(),
+      // `request.language` is not part of the documented bidirectional
+      // streaming request body; the profile language field is ignored here.
     };
+    // `result_type=single` would make the server only return the final slice;
+    // keep multi-result streaming semantics and ignore that option.
     for (final key in const <String>[
       'enable_nonstream',
-      'result_type',
       'end_window_size',
       'vad_segment',
     ]) {
@@ -361,7 +419,7 @@ class _DoubaoStreamSession implements AsrStreamSession {
   final bool compress;
   final StreamController<AsrStreamEvent> _events =
       StreamController<AsrStreamEvent>.broadcast();
-  final BytesBuilder _pendingAudio = BytesBuilder(copy: false);
+  final _PcmQueue _pendingAudio = _PcmQueue();
   final Completer<void> _done = Completer<void>();
   AsrWebSocketConnection? _connection;
   StreamSubscription<Object?>? _subscription;
@@ -370,6 +428,7 @@ class _DoubaoStreamSession implements AsrStreamSession {
   bool _connected = false;
   bool _closing = false;
   bool _lastFrameSent = false;
+  bool _flushRunning = false;
   int _sequence = 1;
   String _latestText = '';
   bool _finalEmitted = false;
@@ -421,8 +480,9 @@ class _DoubaoStreamSession implements AsrStreamSession {
       connection.sendBytes(initial);
       out.onReady?.call();
       _events.add(const AsrStreamEvent.ready());
-      _flushAudio();
-      if (_closing) _sendLastFrame();
+      // Flush asynchronously in small batches so a multi-minute fast-push
+      // never blocks the UI isolate and cooperates with close/cancel.
+      _requestFlush();
     } on AsrTransportException catch (error) {
       _fail(_mapTransportError(error));
     } catch (_) {
@@ -436,22 +496,42 @@ class _DoubaoStreamSession implements AsrStreamSession {
     }
   }
 
-  void _flushAudio() {
-    final connection = _connection;
-    if (connection == null || !connection.isOpen) return;
-    while (!_lastFrameSent && _pendingAudio.length >= AsrDoubaoAdapter.frameBytes) {
-      final bytes = _pendingAudio.takeBytes();
-      final frame = bytes.sublist(0, AsrDoubaoAdapter.frameBytes);
-      final rest = bytes.sublist(AsrDoubaoAdapter.frameBytes);
-      if (rest.isNotEmpty) _pendingAudio.add(rest);
-      connection.sendBytes(
-        encodeDoubaoAudioRequest(
-          sequence: _sequence++,
-          audio: frame,
-          isLast: false,
-          compress: compress,
-        ),
-      );
+  void _requestFlush() {
+    if (_closed || _flushRunning || _lastFrameSent) return;
+    unawaited(_flushLoop());
+  }
+
+  Future<void> _flushLoop() async {
+    _flushRunning = true;
+    var sinceYield = 0;
+    try {
+      while (!_closed && !_lastFrameSent) {
+        final connection = _connection;
+        if (connection == null || !connection.isOpen) return;
+        if (_pendingAudio.length >= AsrDoubaoAdapter.frameBytes) {
+          final frame = _pendingAudio.take(AsrDoubaoAdapter.frameBytes);
+          connection.sendBytes(
+            encodeDoubaoAudioRequest(
+              sequence: _sequence++,
+              audio: frame,
+              isLast: false,
+              compress: compress,
+            ),
+          );
+          sinceYield++;
+          if (sinceYield >= 8) {
+            sinceYield = 0;
+            await Future<void>.delayed(Duration.zero);
+          }
+          continue;
+        }
+        if (_closing) {
+          _sendLastFrame();
+        }
+        return;
+      }
+    } finally {
+      _flushRunning = false;
     }
   }
 
@@ -459,7 +539,7 @@ class _DoubaoStreamSession implements AsrStreamSession {
     final connection = _connection;
     if (connection == null || !connection.isOpen || _lastFrameSent) return;
     _lastFrameSent = true;
-    final remaining = _pendingAudio.takeBytes();
+    final remaining = _pendingAudio.takeRemaining();
     connection.sendBytes(
       encodeDoubaoAudioRequest(
         sequence: _sequence++,
@@ -545,6 +625,16 @@ class _DoubaoStreamSession implements AsrStreamSession {
     }
     if (response.isServerError) {
       _fail(mapDoubaoErrorCode(response.errorCode ?? _errorCodeFromPayload(response)));
+      return;
+    }
+    if (response.decodeFailed) {
+      _fail(
+        const AsrProviderError(
+          kind: AsrProviderErrorKind.server,
+          userMessageKey: AsrErrorKeys.server,
+          retryable: true,
+        ),
+      );
       return;
     }
     if (response.isServerAck) return;
@@ -640,17 +730,24 @@ class _DoubaoStreamSession implements AsrStreamSession {
     if (_closed) return;
     _closed = true;
     _closeTimer?.cancel();
+    _closeTimer = null;
     await _subscription?.cancel();
-    await _connection?.close();
+    _subscription = null;
+    final connection = _connection;
+    _connection = null;
+    _connected = false;
+    await connection?.close();
     if (!_done.isCompleted) _done.complete();
     await _events.close();
   }
+
+  Future<void> cancel() => _finish();
 
   @override
   void sendPcm16(Uint8List chunk) {
     if (_closed || chunk.isEmpty) return;
     _pendingAudio.add(chunk);
-    if (_connected) _flushAudio();
+    if (_connected) _requestFlush();
   }
 
   @override
@@ -661,20 +758,66 @@ class _DoubaoStreamSession implements AsrStreamSession {
     }
     _closing = true;
     if (_connected) {
-      _flushAudio();
-      _sendLastFrame();
+      _requestFlush();
     } else {
-      // Connection may still be in progress; _connect sends the last frame
-      // after the initial request. Bound the wait allowed for handshake/final.
+      // Connection may still be in progress; _connect sends the initial frame
+      // and then flushes/tails once connected. Bound the wait with a timer so
+      // a hung handshake cannot strand close().
       _startCloseTimer();
     }
-    await Future.any<void>(<Future<void>>[_done.future, _timeoutFuture()]);
-    await _finish();
+    await _done.future;
+  }
+}
+
+/// Offset-based PCM queue: O(1) append and no repeated whole-buffer copies.
+class _PcmQueue {
+  final List<Uint8List> _chunks = <Uint8List>[];
+  int _head = 0;
+  int _headOffset = 0;
+  int _length = 0;
+
+  int get length => _length;
+
+  void add(Uint8List chunk) {
+    if (chunk.isEmpty) return;
+    _chunks.add(chunk);
+    _length += chunk.length;
   }
 
-  Future<void> _timeoutFuture() => Future<void>.delayed(
-    timeout + const Duration(seconds: 1),
-  );
+  Uint8List take(int count) {
+    if (count <= 0) return Uint8List(0);
+    final n = count > _length ? _length : count;
+    final out = Uint8List(n);
+    var written = 0;
+    while (written < n) {
+      final chunk = _chunks[_head];
+      final available = chunk.length - _headOffset;
+      final copyLength = n - written < available ? n - written : available;
+      out.setRange(
+        written,
+        written + copyLength,
+        chunk,
+        _headOffset,
+      );
+      written += copyLength;
+      _headOffset += copyLength;
+      _length -= copyLength;
+      if (_headOffset >= chunk.length) {
+        _headOffset = 0;
+        _head++;
+        if (_head > 32 && _head * 2 >= _chunks.length) {
+          _chunks.removeRange(0, _head);
+          _head = 0;
+        } else if (_head >= _chunks.length) {
+          _chunks.clear();
+          _head = 0;
+        }
+      }
+    }
+    return out;
+  }
+
+  Uint8List takeRemaining() => take(_length);
 }
 
 /// Maps Doubao server error codes per the SAUC protocol.
@@ -683,7 +826,7 @@ AsrProviderError mapDoubaoErrorCode(
   int? httpStatus,
 }) {
   final code = _asInt(rawCode);
-  final providerCode = code?.toString() ?? rawCode?.toString();
+  final providerCode = sanitizeAsrProviderCode(code?.toString() ?? rawCode);
   if (code == 45000001) {
     return AsrProviderError(
       kind: AsrProviderErrorKind.invalidRequest,
@@ -717,7 +860,18 @@ AsrProviderError mapDoubaoErrorCode(
       userMessageKey: AsrErrorKeys.invalidAudioFormat,
     );
   }
-  if (code == 55000000 || code == 55000001 || code == 55001010) {
+  if (code == 45000091) {
+    return AsrProviderError(
+      kind: AsrProviderErrorKind.invalidRequest,
+      httpStatus: httpStatus,
+      providerCode: providerCode,
+      userMessageKey: AsrErrorKeys.invalidRequest,
+    );
+  }
+  if (code == 55000000 ||
+      code == 55000001 ||
+      code == 55000031 ||
+      code == 55001010) {
     return AsrProviderError(
       kind: AsrProviderErrorKind.server,
       httpStatus: httpStatus,
@@ -738,6 +892,7 @@ AsrProviderError mapDoubaoErrorCode(
 }
 
 AsrProviderError mapDoubaoHttpError(int status, {String? providerCode}) {
+  providerCode = sanitizeAsrProviderCode(providerCode);
   if (status == 401 || status == 403) {
     return AsrProviderError(
       kind: AsrProviderErrorKind.auth,

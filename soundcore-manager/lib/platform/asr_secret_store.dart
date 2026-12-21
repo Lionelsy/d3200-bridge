@@ -232,10 +232,10 @@ class KeychainAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
   Future<bool> exists() async {
     if (!Platform.isMacOS) return false;
     try {
-      final value = await _effectiveChannel
-          .invokeMethod<bool>('exists', <String, Object?>{
-            'account': _account,
-          })
+      final args = _accountArgs();
+      final value = await (args == null
+              ? _effectiveChannel.invokeMethod<bool>('exists')
+              : _effectiveChannel.invokeMethod<bool>('exists', args))
           .timeout(_probeTimeout);
       return value == true;
     } on TimeoutException {
@@ -384,6 +384,15 @@ class FileAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
     }
   }
 
+  Future<bool> exists() async {
+    try {
+      final file = await _fileResolver();
+      return await file.exists();
+    } catch (_) {
+      return false;
+    }
+  }
+
   @override
   Future<void> delete() async {
     try {
@@ -491,6 +500,8 @@ class MemoryAsrSecretStore implements AsrSecretStore, AsrSecretStoreDeletion {
   Future<void> delete() async {
     _secret = null;
   }
+
+  Future<bool> exists() async => _secret != null && _secret!.trim().isNotEmpty;
 
   @override
   Future<bool> deleteWithResult() async {

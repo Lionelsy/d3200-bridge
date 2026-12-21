@@ -66,14 +66,25 @@ class FakeCloudWsConnection {
 }
 
 class FakeCloudWsServer {
-  FakeCloudWsServer._(this._server, this._handler, this._rejectStatus);
+  FakeCloudWsServer._(
+    this._server,
+    this._handler,
+    this._rejectStatus,
+    this._beforeUpgrade,
+  );
 
   static Future<FakeCloudWsServer> start(
     void Function(FakeCloudWsConnection connection)? handler, {
     int? rejectStatus,
+    Future<void> Function(HttpRequest request)? beforeUpgrade,
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final fake = FakeCloudWsServer._(server, handler, rejectStatus);
+    final fake = FakeCloudWsServer._(
+      server,
+      handler,
+      rejectStatus,
+      beforeUpgrade,
+    );
     server.listen(fake._handle, onError: (_) {});
     return fake;
   }
@@ -81,6 +92,7 @@ class FakeCloudWsServer {
   final HttpServer _server;
   final void Function(FakeCloudWsConnection connection)? _handler;
   final int? _rejectStatus;
+  final Future<void> Function(HttpRequest request)? _beforeUpgrade;
   final List<FakeCloudWsConnection> connections = <FakeCloudWsConnection>[];
   bool _closed = false;
 
@@ -94,6 +106,8 @@ class FakeCloudWsServer {
       await request.response.close();
       return;
     }
+    final beforeUpgrade = _beforeUpgrade;
+    if (beforeUpgrade != null) await beforeUpgrade(request);
     final ws = await WebSocketTransformer.upgrade(request);
     final headers = <String, List<String>>{};
     request.headers.forEach((name, values) {

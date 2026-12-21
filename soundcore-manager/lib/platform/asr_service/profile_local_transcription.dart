@@ -1,11 +1,11 @@
 part of '../asr_service.dart';
 
-/// Profile-backed local file transcription for the Track D cloud adapters.
+/// Profile-backed local file transcription for the cloud adapters.
 ///
 /// The controller decodes the local file once into 16 kHz PCM and invokes this
 /// runner. Each provider keeps its own file strategy:
 /// * Doubao streams ≤10 minute silence-split fast-push segments; failure maps
-///   to an actionable realtime-only hint;
+///   to an actionable realtime-only hint and reports any completed prefix;
 /// * iFlytek IAT splits long files into ≤55 s segments (silence preferring);
 /// * iFlytek LFASR routes through `fileMode=auto`, including its 10105/11200
 ///   fallback to segmented IAT with a user-visible notice.
@@ -18,10 +18,20 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
     AsrLocalPcmCallbacks callbacks,
   ) async {
     final l = AppL10n.current;
+    _rememberSecrets(bundle.values);
     final timeout = Duration(milliseconds: profile.timeoutMs);
+    final abort = AsrRequestAbort();
+    final cancelPoll = Timer.periodic(const Duration(milliseconds: 100), (_) {
+      if (abort.isAborted) return;
+      try {
+        if (callbacks.isCancelled()) abort.abort();
+      } catch (_) {
+        abort.abort();
+      }
+    });
 
     void throwIfCancelled() {
-      if (callbacks.isCancelled()) {
+      if (callbacks.isCancelled() || abort.isAborted) {
         throw const AsrRequestCancelledException();
       }
     }
@@ -47,140 +57,202 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
       );
     }
 
+    String withCompletedPrefix(String extra, String completed) {
+      if (completed.trim().isEmpty) return extra;
+      return '$extra\n${completed.trim()}';
+    }
+
     double progress(int done, int total) =>
         total <= 0 ? 1 : (done / total).clamp(0.0, 1.0).toDouble();
 
-    if (pcm16k.isEmpty) {
-      await verify();
-      return '';
-    }
+    try {
+      if (pcm16k.isEmpty) {
+        await verify();
+        return '';
+      }
 
-    switch (profile.provider) {
-      case AsrProviderIds.doubaoStream:
-        final AsrDoubaoAdapter doubao = adapter is AsrDoubaoAdapter
-            ? adapter
-            : const AsrDoubaoAdapter();
-        final segments = AsrDoubaoAdapter.splitFastPushPcm16k(pcm16k);
-        var text = '';
-        var completed = 0;
-        callbacks.onProgress(0);
-        for (final segment in segments) {
-          await verify();
+      switch (profile.provider) {
+        case AsrProviderIds.doubaoStream:
+          final AsrDoubaoAdapter doubao = adapter is AsrDoubaoAdapter
+              ? adapter
+              : const AsrDoubaoAdapter();
+          var completedText = '';
+          callbacks.onProgress(0);
           try {
-            final part = await doubao.transcribePcm16k(
+            // Splitting happens exactly once inside the adapter; this runner
+            // consumes the same PCM buffer without a second copy.
+            final text = await doubao.transcribePcm16k(
               profile,
               bundle,
-              segment,
+              pcm16k,
               timeout: timeout,
+              abort: abort,
+              onProgress: (done, total) {
+                if (callbacks.isCancelled()) {
+                  abort.abort();
+                  return;
+                }
+                callbacks.onProgress(progress(done, total));
+              },
+              onSegmentText: (text) => completedText = text,
             );
-            text = joinAsrText(text, part);
+            await verify();
+            return text;
+          } on AsrRequestCancelledException {
+            rethrow;
           } on AsrProviderException catch (error) {
             failWithKey(
               error.error.userMessageKey,
-              extra: l.settingsAsrErrorFileRealtimeOnly,
+              extra: withCompletedPrefix(
+                l.settingsAsrErrorFileRealtimeOnly,
+                completedText,
+              ),
             );
           } on AsrTransportException catch (error) {
             failWithMessage(
               error.message,
-              extra: l.settingsAsrErrorFileRealtimeOnly,
+              extra: withCompletedPrefix(
+                l.settingsAsrErrorFileRealtimeOnly,
+                completedText,
+              ),
             );
           }
-          completed += segment.length;
-          callbacks.onProgress(progress(completed, pcm16k.length));
-        }
-        await verify();
-        return text;
 
-      case AsrProviderIds.xfyunIat:
-        final AsrXfyunIatAdapter iat = adapter is AsrXfyunIatAdapter
-            ? adapter
-            : const AsrXfyunIatAdapter();
-        final segments = splitPcm16kForIat(pcm16k);
-        var text = '';
-        var completed = 0;
-        callbacks.onProgress(0);
-        for (final segment in segments) {
+        case AsrProviderIds.xfyunIat:
+          final AsrXfyunIatAdapter iat = adapter is AsrXfyunIatAdapter
+              ? adapter
+              : const AsrXfyunIatAdapter();
+          final segments = splitPcm16kForIat(pcm16k);
+          var text = '';
+          var completed = 0;
+          callbacks.onProgress(0);
+          for (final segment in segments) {
+            await verify();
+            try {
+              final part = await iat.transcribePcm16k(
+                profile,
+                bundle,
+                segment,
+                timeout: timeout,
+                abort: abort,
+              );
+              text = joinAsrText(text, part);
+            } on AsrRequestCancelledException {
+              rethrow;
+            } on AsrProviderException catch (error) {
+              failWithKey(
+                error.error.userMessageKey,
+                extra: withCompletedPrefix('', text),
+              );
+            } on AsrTransportException catch (error) {
+              failWithMessage(error.message, extra: withCompletedPrefix('', text));
+            }
+            completed += segment.length;
+            callbacks.onProgress(progress(completed, pcm16k.length));
+          }
           await verify();
+          return text;
+
+        case AsrProviderIds.xfyunLfasr:
+          final AsrXfyunLfasrAdapter lfasr = adapter is AsrXfyunLfasrAdapter
+              ? adapter
+              : const AsrXfyunLfasrAdapter();
+          await verify();
+          final noticed = <String>{};
+          void emitNotice(String key) {
+            if (key.isNotEmpty && noticed.add(key)) {
+              callbacks.onNotice(key);
+            }
+          }
+
+          final wav = buildWav16k(pcm16k);
+          final AsrXfyunFileResult result;
           try {
-            final part = await iat.transcribePcm16k(
+            result = await lfasr.transcribeFile(
               profile,
               bundle,
-              segment,
-              timeout: timeout,
+              wav,
+              client: _httpClient,
+              onNotice: emitNotice,
+              abort: abort,
+              retryPolicy: _retryPolicy,
             );
-            text = joinAsrText(text, part);
+          } on AsrRequestCancelledException {
+            rethrow;
           } on AsrProviderException catch (error) {
             failWithKey(error.error.userMessageKey);
           } on AsrTransportException catch (error) {
             failWithMessage(error.message);
           }
-          completed += segment.length;
-          callbacks.onProgress(progress(completed, pcm16k.length));
-        }
-        await verify();
-        return text;
-
-      case AsrProviderIds.xfyunLfasr:
-        final AsrXfyunLfasrAdapter lfasr = adapter is AsrXfyunLfasrAdapter
-            ? adapter
-            : const AsrXfyunLfasrAdapter();
-        await verify();
-        final noticed = <String>{};
-        void emitNotice(String key) {
-          if (key.isNotEmpty && noticed.add(key)) {
-            callbacks.onNotice(key);
-          }
-        }
-
-        final wav = buildWav16k(pcm16k);
-        final AsrXfyunFileResult result;
-        try {
-          result = await lfasr.transcribeFile(
-            profile,
-            bundle,
-            wav,
-            client: _httpClient,
-            onNotice: emitNotice,
-          );
-        } on AsrProviderException catch (error) {
-          failWithKey(error.error.userMessageKey);
-        } on AsrTransportException catch (error) {
-          failWithMessage(error.message);
-        }
-        final noticeKey = result.noticeKey;
-        if (noticeKey != null) emitNotice(noticeKey);
-        callbacks.onProgress(1);
-        await verify();
-        return result.text;
-
-      default:
-        if (adapter.capabilities.supportsBatch) {
+          final noticeKey = result.noticeKey;
+          if (noticeKey != null) emitNotice(noticeKey);
+          callbacks.onProgress(1);
           await verify();
-          final request = adapter.buildBatch(
-            profile,
-            bundle,
-            wav16k: buildWav16k(pcm16k),
-          );
-          try {
-            final response = await _httpClient.send(
-              request,
-              timeout: timeout,
-            );
-            final result = adapter.parseBatchResponse(
-              response.statusCode,
-              response.headers,
-              response.text,
-            );
-            callbacks.onProgress(1);
+          return result.text;
+
+        default:
+          if (adapter.capabilities.supportsBatch) {
             await verify();
-            return result;
-          } on AsrProviderException catch (error) {
-            failWithKey(error.error.userMessageKey);
-          } on AsrTransportException catch (error) {
-            failWithMessage(error.message);
+            final chunkBytes =
+                profile.chunkSeconds.clamp(1, 60) * 32000;
+            var text = '';
+            var completed = 0;
+            callbacks.onProgress(0);
+            for (var offset = 0; offset < pcm16k.length; offset += chunkBytes) {
+              final end = offset + chunkBytes < pcm16k.length
+                  ? offset + chunkBytes
+                  : pcm16k.length;
+              final chunk = Uint8List.sublistView(pcm16k, offset, end);
+              await verify();
+              try {
+                final request = adapter.buildBatch(
+                  profile,
+                  bundle,
+                  wav16k: buildWav16k(chunk),
+                );
+                final response = await _httpClient.sendWithRetry(
+                  request,
+                  policy: _retryPolicy,
+                  timeout: timeout,
+                  abort: abort,
+                  shouldStop: () => callbacks.isCancelled(),
+                  onRetry: (error, nextAttempt, delay) {
+                    _log(
+                      '[ASR] 本地批量分块第 $nextAttempt 次尝试（${error.kind.name}'
+                      '${error.statusCode == null ? '' : ' ${error.statusCode}'}，'
+                      '等待 ${delay.inMilliseconds}ms）',
+                    );
+                  },
+                );
+                final part = adapter.parseBatchResponse(
+                  response.statusCode,
+                  response.headers,
+                  response.text,
+                );
+                text = joinAsrText(text, part);
+              } on AsrRequestCancelledException {
+                rethrow;
+              } on AsrProviderException catch (error) {
+                failWithKey(
+                  error.error.userMessageKey,
+                  extra: withCompletedPrefix('', text),
+                );
+              } on AsrTransportException catch (error) {
+                failWithMessage(
+                  error.message,
+                  extra: withCompletedPrefix('', text),
+                );
+              }
+              completed += chunk.length;
+              callbacks.onProgress(progress(completed, pcm16k.length));
+            }
+            await verify();
+            return text;
           }
-        }
-        failWithKey(AsrErrorKeys.providerNotConfigured);
+          failWithKey(AsrErrorKeys.providerNotConfigured);
+      }
+    } finally {
+      cancelPoll.cancel();
     }
   }
 }

@@ -17,6 +17,8 @@ class AsrOpenAiAdapter implements AsrProviderAdapter {
   static const String fieldProfileMinimal = 'minimal';
   static const String fieldProfileTogether = 'together';
   static const String fieldProfileMistral = 'mistral';
+  static const String languageFieldOption = 'languageField';
+  static const String languageFieldArray = 'languages[]';
 
   @override
   String get id => AsrProviderIds.openAi;
@@ -32,6 +34,7 @@ class AsrOpenAiAdapter implements AsrProviderAdapter {
   AsrSecretSchema get secretSchema => const AsrSecretSchema(
     modes: <String, AsrSecretMode>{
       'apiKey': AsrSecretMode(required: <String>{AsrSecretFields.apiKey}),
+      AsrSecretSchema.authModeNone: AsrSecretMode(),
     },
     defaultMode: 'apiKey',
   );
@@ -63,6 +66,7 @@ class AsrOpenAiAdapter implements AsrProviderAdapter {
     final fieldProfile =
         profile.optionString('fieldProfile') ?? fieldProfileOpenAi;
     final fields = <String, String>{};
+    final languageField = profile.optionString(languageFieldOption);
     switch (fieldProfile) {
       case fieldProfileMinimal:
         if (model.isNotEmpty) fields['model'] = model;
@@ -78,16 +82,16 @@ class AsrOpenAiAdapter implements AsrProviderAdapter {
         fields['response_format'] = 'json';
         if (model.isNotEmpty) fields['model'] = model;
         if (language.isNotEmpty) {
-          if (model.toLowerCase() == 'gpt-transcribe') {
-            fields['languages[]'] = language;
-          } else {
-            fields['language'] = language;
-          }
+          fields[languageField == languageFieldArray
+              ? languageFieldArray
+              : 'language'] = language;
         }
     }
     final payload = buildAsrMultipart(wavBytes: wav16k, fields: fields);
     final headers = <String, String>{};
-    if (secret.apiKey.isNotEmpty) {
+    final noAuth = secretSchema.resolveModeName(profile) ==
+        AsrSecretSchema.authModeNone;
+    if (!noAuth && secret.apiKey.isNotEmpty) {
       headers['Authorization'] = 'Bearer ${secret.apiKey}';
     }
     return AsrBatchRequest(
@@ -139,14 +143,42 @@ class AsrOpenAiAdapter implements AsrProviderAdapter {
         ),
       );
     }
+    return openStreamWithContext(profile, secret, out);
+  }
+
+  /// Same as [openStream] with the live take's token/fileId so the local
+  /// `/v1/stream` protocol can include them in the mandatory `start` frame.
+  AsrStreamSession openStreamWithContext(
+    AsrProfile profile,
+    AsrSecretBundle secret,
+    AsrStreamOutput out, {
+    int token = 0,
+    int? fileId,
+  }) {
+    final baseUrl = profile.baseUrl.trim().isEmpty
+        ? defaultBaseUrl
+        : profile.baseUrl;
+    final endpoint = AsrEndpoint.tryParse(baseUrl);
+    if (endpoint == null) {
+      throw const AsrProviderException(
+        AsrProviderError(
+          kind: AsrProviderErrorKind.invalidRequest,
+          userMessageKey: AsrErrorKeys.invalidRequest,
+        ),
+      );
+    }
+    final noAuth = secretSchema.resolveModeName(profile) ==
+        AsrSecretSchema.authModeNone;
     return _OpenAiStreamSession(
       uri: endpoint.streamUri(
         model: profile.model,
         language: profile.language,
       ),
-      bearer: secret.apiKey.isEmpty ? null : secret.apiKey,
+      bearer: noAuth || secret.apiKey.isEmpty ? null : secret.apiKey,
       timeout: Duration(milliseconds: profile.timeoutMs),
       out: out,
+      token: token,
+      fileId: fileId,
     );
   }
 }
@@ -217,13 +249,10 @@ String? _extractProviderCode(String? body) {
     if (decoded is! Map) return null;
     final error = decoded['error'];
     if (error is Map) {
-      final code = error['code'];
-      if (code is String && code.isNotEmpty) return code;
-      if (code != null) return '$code';
+      final code = sanitizeAsrProviderCode(error['code']);
+      if (code != null) return code;
     }
-    final code = decoded['code'];
-    if (code is String && code.isNotEmpty) return code;
-    if (code != null) return '$code';
+    return sanitizeAsrProviderCode(decoded['code']);
   } catch (_) {
     // Error bodies may be HTML/plain text; never propagate them.
   }
@@ -236,6 +265,8 @@ class _OpenAiStreamSession implements AsrStreamSession {
     required this.bearer,
     required this.timeout,
     required this.out,
+    required this.token,
+    required this.fileId,
   }) {
     unawaited(_connect());
   }
@@ -244,13 +275,21 @@ class _OpenAiStreamSession implements AsrStreamSession {
   final String? bearer;
   final Duration timeout;
   final AsrStreamOutput out;
+  final int token;
+  final int? fileId;
   final StreamController<AsrStreamEvent> _events =
       StreamController<AsrStreamEvent>.broadcast();
   final BytesBuilder _pendingAudio = BytesBuilder(copy: false);
   AsrWebSocketConnection? _connection;
   StreamSubscription<Object?>? _subscription;
+  Timer? _closeTimer;
+  Completer<void>? _finalCompleter;
+  Future<void>? _closeFuture;
   bool _closed = false;
+  bool _closing = false;
   bool _started = false;
+  bool _readyEmitted = false;
+  bool _finalReceived = false;
   String _prefix = '';
   String _lastPartial = '';
 
@@ -271,15 +310,19 @@ class _OpenAiStreamSession implements AsrStreamSession {
       _connection = connection;
       _subscription = connection.messages.listen(
         _onMessage,
-        onError: (Object error) => _emitError(
-          AsrProviderError(
-            kind: AsrProviderErrorKind.network,
-            userMessageKey: AsrErrorKeys.network,
-            retryable: true,
-          ),
-        ),
+        onError: (Object error) {
+          if (!_finalReceived && !_closed) {
+            _emitError(
+              AsrProviderError(
+                kind: AsrProviderErrorKind.network,
+                userMessageKey: AsrErrorKeys.network,
+                retryable: true,
+              ),
+            );
+          }
+        },
         onDone: () {
-          if (!_closed) {
+          if (!_closed && !_closing && !_finalReceived) {
             _emitError(
               const AsrProviderError(
                 kind: AsrProviderErrorKind.network,
@@ -291,10 +334,13 @@ class _OpenAiStreamSession implements AsrStreamSession {
         },
         cancelOnError: false,
       );
-      connection.sendText(<String, Object?>{'type': 'start'});
+      connection.sendText(<String, Object?>{
+        'type': 'start',
+        'token': token,
+        if (fileId != null) 'fileId': fileId,
+      });
       _started = true;
-      out.onReady?.call();
-      _events.add(const AsrStreamEvent.ready());
+      _emitReadyOnce();
       final buffered = _pendingAudio.takeBytes();
       if (buffered.isNotEmpty) connection.sendBytes(buffered);
     } on AsrTransportException catch (error) {
@@ -327,6 +373,13 @@ class _OpenAiStreamSession implements AsrStreamSession {
     }
   }
 
+  void _emitReadyOnce() {
+    if (_readyEmitted) return;
+    _readyEmitted = true;
+    out.onReady?.call();
+    if (!_events.isClosed) _events.add(const AsrStreamEvent.ready());
+  }
+
   void _onMessage(Object? data) {
     if (_closed || data is! String) return;
     AsrServerMessage? message;
@@ -338,8 +391,7 @@ class _OpenAiStreamSession implements AsrStreamSession {
     if (message == null) return;
     switch (message.type) {
       case 'ready':
-        out.onReady?.call();
-        _events.add(const AsrStreamEvent.ready());
+        _emitReadyOnce();
       case 'partial':
         final text = (message.text ?? '').trim();
         if (text.isEmpty) return;
@@ -349,21 +401,30 @@ class _OpenAiStreamSession implements AsrStreamSession {
           _lastPartial = text;
         }
         out.onPartial?.call(_lastPartial);
-        _events.add(AsrStreamEvent.partial(_lastPartial));
+        if (!_events.isClosed) {
+          _events.add(AsrStreamEvent.partial(_lastPartial));
+        }
       case 'final':
         final combined = _appendFinal(message.text ?? '');
         _prefix = combined;
         _lastPartial = '';
+        _finalReceived = true;
         out.onFinal?.call(combined);
-        _events.add(AsrStreamEvent.finalText(combined));
+        if (!_events.isClosed) {
+          _events.add(AsrStreamEvent.finalText(combined));
+        }
+        final waiter = _finalCompleter;
+        if (waiter != null && !waiter.isCompleted) waiter.complete();
       case 'error':
         _emitError(
           AsrProviderError(
             kind: AsrProviderErrorKind.unknown,
-            providerCode: message.code,
+            providerCode: sanitizeAsrProviderCode(message.code),
             userMessageKey: AsrErrorKeys.unknown,
           ),
         );
+        final waiter = _finalCompleter;
+        if (waiter != null && !waiter.isCompleted) waiter.complete();
     }
   }
 
@@ -391,19 +452,37 @@ class _OpenAiStreamSession implements AsrStreamSession {
   }
 
   @override
-  Future<void> close() async {
+  Future<void> close() {
+    _closeFuture ??= _closeInternal();
+    return _closeFuture!;
+  }
+
+  Future<void> _closeInternal() async {
     if (_closed) return;
-    _closed = true;
+    _closing = true;
     final connection = _connection;
-    if (connection != null && connection.isOpen) {
+    if (connection != null && connection.isOpen && _started) {
+      final completer = _finalCompleter ??= Completer<void>();
       try {
-        connection.sendText(<String, Object?>{'type': 'stop'});
+        connection.sendText(<String, Object?>{'type': 'stop', 'token': token});
       } catch (_) {
-        // Best effort before closing the socket.
+        if (!completer.isCompleted) completer.complete();
+      }
+      if (!_finalReceived && !completer.isCompleted) {
+        try {
+          await completer.future.timeout(timeout);
+        } on TimeoutException {
+          // The caller's finalTimeout/take path handles a missing server final.
+        }
       }
     }
+    _closeTimer?.cancel();
+    _closeTimer = null;
     await _subscription?.cancel();
+    _subscription = null;
     await connection?.close();
+    _connection = null;
+    _closed = true;
     await _events.close();
   }
 }

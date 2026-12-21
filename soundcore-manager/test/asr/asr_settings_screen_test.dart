@@ -99,7 +99,7 @@ void main() {
     } catch (_) {}
     AsrSettingsStore.debugFileOverride = null;
     if (await _settingsFile.exists()) await _settingsFile.delete();
-    // Track D: the schema-2 profile document and its secret/journal markers
+    // The schema-2 profile document and its secret/journal markers
     // live next to the legacy settings file. Clear every shape so a migrated
     // profile from one test cannot shadow the next test's legacy fixture.
     final appDir = _settingsFile.parent;

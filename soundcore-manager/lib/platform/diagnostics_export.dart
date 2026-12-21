@@ -78,17 +78,24 @@ class DiagnosticsExportResult {
   // 3. Authorization headers before the generic Bearer rule.
   apply(
     RegExp(
-      r'authorization[ \t]*:[ \t]*bearer[ \t]+(?!<redacted>)[^\r\n]*',
+      r'authorization[ \t]*:[ \t]*bearer(?![ \t]+<redacted>)[ \t]+[^\r\n]*',
       caseSensitive: false,
     ),
     (_) => 'Authorization: Bearer <redacted>',
+  );
+  apply(
+    RegExp(
+      r'authorization[ \t]*:[ \t]*(?:basic|token)(?![ \t]+<redacted>)[ \t]+[^\r\n]*',
+      caseSensitive: false,
+    ),
+    (_) => 'Authorization: <redacted>',
   );
 
   // 3b. Provider-specific API headers (some providers put credentials or
   //     resource identifiers in custom headers instead of Authorization).
   apply(
     RegExp(
-      r'\b(x-api-access-key|x-api-app-key|x-api-resource-id|x-api-key|xi-api-key)\b[ \t]*[:=][ \t]*(?!<redacted>)[^\r\n]*',
+      r'\b(apiSecret|accessToken|x-api-access-key|x-api-app-key|x-api-resource-id|x-api-key|xi-api-key)\b[ \t]*[:=](?![ \t]*<redacted>)[ \t]*[^\r\n]*',
       caseSensitive: false,
     ),
     (match) => '${match.group(1)}: <redacted>',
@@ -98,7 +105,7 @@ class DiagnosticsExportResult {
   //     authorization/signature/signa/token in the query string).
   apply(
     RegExp(
-      r'''([?&](?:authorization|signature|signa|token)=)(?!<redacted>)([^&#\s"']*)''',
+      r'''([?&](?:%61uthorization|authorization|signature|signa|token|apiSecret|accessToken|apiKey|api_key)=)(?!<redacted>)([^&#\s"']*)''',
       caseSensitive: false,
     ),
     (match) => '${match.group(1)}<redacted>',
@@ -114,14 +121,14 @@ class DiagnosticsExportResult {
   );
   apply(
     RegExp(
-      r'^[ \t]*Bearer[ \t]+(?!<redacted>)[^\r\n]+',
+      r'^[ \t]*Bearer(?![ \t]+<redacted>)[ \t]+[^\r\n]+',
       caseSensitive: false,
       multiLine: true,
     ),
     (_) => 'Bearer <redacted>',
   );
   final bearer = RegExp(
-    r'\bBearer[ \t]+(?!<redacted>)[A-Za-z0-9._~+/=-]{6,}(?:[ \t]+[A-Za-z0-9._~+/=-]{6,})*',
+    r'\bBearer(?![ \t]+<redacted>)[ \t]+[A-Za-z0-9._~+/=-]{6,}(?:[ \t]+[A-Za-z0-9._~+/=-]{6,})*',
     caseSensitive: false,
   );
   apply(bearer, (_) => 'Bearer <redacted>');
@@ -135,8 +142,7 @@ class DiagnosticsExportResult {
   // 5. Generic key/value credentials.
   apply(
     RegExp(
-      r'\b(api[_-]?key|token|secret|passwd|password)\b[ \t]*[=:\uFF1A][ \t]*'
-      r'(?!<redacted>)'
+      r'\b(api[_-]?key|token|secret|passwd|password)\b[ \t]*[=:\uFF1A](?![ \t]*<redacted>)[ \t]*'
       '$value',
       caseSensitive: false,
     ),
@@ -154,7 +160,7 @@ class DiagnosticsExportResult {
   );
   apply(
     RegExp(
-      r'\bSSID\b[ \t]*[=:\uFF1A][ \t]*'
+      r'\bSSID\b[ \t]*[=:\uFF1A](?![ \t]*<redacted>)[ \t]*'
       '$value',
       caseSensitive: false,
     ),

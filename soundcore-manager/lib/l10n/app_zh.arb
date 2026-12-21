@@ -3574,7 +3574,7 @@
   "settingsAsrStatusVerified": "已验证",
   "settingsAsrStatusNotDownloaded": "未下载模型",
   "settingsAsrDeleteTitle": "删除这个服务？",
-  "settingsAsrDeleteBody": "将删除配置「{name}」及其保存的凭据；历史录音与转写不受影响。",
+  "settingsAsrDeleteBody": "将删除配置「{name}」及其保存的凭据；从旧版本迁移的遗留密钥条目会保留；历史录音与转写不受影响。",
   "@settingsAsrDeleteBody": {
     "placeholders": {
       "name": {
@@ -3653,5 +3653,25 @@
     }
   },
   "settingsAsrProfileSecretUnconfirmed": "凭据状态待确认，请重新保存该服务",
-  "settingsAsrErrorFileRealtimeOnly": "豆包文件转写失败，当前仅支持实时录音转写"
+  "settingsAsrErrorFileRealtimeOnly": "豆包文件转写失败，当前仅支持实时录音转写",
+  "settingsAsrProfileDeleted": "已删除服务配置。",
+  "settingsAsrProfileDiscarded": "已放弃未确认的更改。",
+  "settingsAsrProfileBlockedRetry": "重试保存",
+  "settingsAsrProfileBlockedDiscard": "放弃未确认更改",
+  "settingsAsrOptionNoAuth": "无需 API Key",
+  "settingsAsrProfileSelectTooltip": "选择此服务",
+  "settingsAsrProfileSelectedTooltip": "已选中",
+  "settingsAsrOptionOffSelectTooltip": "关闭转写服务",
+  "asrHealthFailedNextStep": "请检查配置并点击「重新检测」，或点击「发送测试音频」验证服务",
+  "asrHealthFailedWithNextStep": "{reason}；下一步：{nextStep}",
+  "@asrHealthFailedWithNextStep": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      },
+      "nextStep": {
+        "type": "String"
+      }
+    }
+  }
 }

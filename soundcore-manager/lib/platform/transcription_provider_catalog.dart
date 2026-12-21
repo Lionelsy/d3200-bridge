@@ -1,4 +1,4 @@
-// Pure-data provider catalog for Track D profile presets.
+// Pure-data provider catalog for profile presets.
 //
 // Deliberately NOT named `asr_*.dart`: model ids from third-party providers
 // live here (and in transcription_presets.dart) while the ASR source audit
@@ -73,7 +73,11 @@ const List<AsrProviderCatalogEntry> transcriptionProviderCatalog =
         note: 'Official OpenAI endpoint; gpt-transcribe takes languages[] and json only.',
         mode: AsrMode.batch,
         language: '',
-        options: <String, Object?>{'fieldProfile': 'openai'},
+        options: <String, Object?>{
+          'fieldProfile': 'openai',
+          'languageField': 'languages[]',
+        },
+        privacyUrl: 'https://openai.com/policies/privacy-policy',
       ),
       AsrProviderCatalogEntry(
         id: 'groq',
@@ -84,6 +88,7 @@ const List<AsrProviderCatalogEntry> transcriptionProviderCatalog =
         note: 'Groq OpenAI-compatible root already includes /openai.',
         mode: AsrMode.batch,
         options: <String, Object?>{'fieldProfile': 'openai'},
+        privacyUrl: 'https://groq.com/privacy-policy',
       ),
       AsrProviderCatalogEntry(
         id: 'siliconflow',
@@ -95,6 +100,7 @@ const List<AsrProviderCatalogEntry> transcriptionProviderCatalog =
         mode: AsrMode.batch,
         language: '',
         options: <String, Object?>{'fieldProfile': 'minimal'},
+        privacyUrl: 'https://siliconflow.cn/privacy-policy',
       ),
       AsrProviderCatalogEntry(
         id: 'together',
@@ -105,6 +111,7 @@ const List<AsrProviderCatalogEntry> transcriptionProviderCatalog =
         note: 'Auto language detection must be sent explicitly as auto.',
         mode: AsrMode.batch,
         options: <String, Object?>{'fieldProfile': 'together'},
+        privacyUrl: 'https://www.together.ai/privacy',
       ),
       AsrProviderCatalogEntry(
         id: 'mistral',
@@ -115,6 +122,7 @@ const List<AsrProviderCatalogEntry> transcriptionProviderCatalog =
         note: 'Mistral omits response_format.',
         mode: AsrMode.batch,
         options: <String, Object?>{'fieldProfile': 'mistral'},
+        privacyUrl: 'https://mistral.ai/terms#privacy-policy',
       ),
       AsrProviderCatalogEntry(
         id: 'custom',
@@ -131,6 +139,7 @@ const List<AsrProviderCatalogEntry> transcriptionProviderCatalog =
         baseUrl: 'http://127.0.0.1:8390',
         note: 'Local OpenAI-compatible service on the default port.',
         mode: AsrMode.auto,
+        options: <String, Object?>{'authMode': 'none'},
       ),
       AsrProviderCatalogEntry(
         id: 'whispercpp',

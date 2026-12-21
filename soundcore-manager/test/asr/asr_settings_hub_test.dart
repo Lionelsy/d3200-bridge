@@ -1,4 +1,4 @@
-// Track D D2: Settings 「转写服务」 Hub + profile editor + privacy disclosure.
+// Settings 「转写服务」 Hub + profile editor + privacy disclosure.
 //
 // The widget tests use the fake controller (no disk/Keychain/network) and the
 // generated ARB copy for both Chinese and English. Each locale runs the full
@@ -469,4 +469,52 @@ void main() {
       },
     );
   }
+
+  testWidgets('blocked transaction banner exposes retry and discard actions', (
+    tester,
+  ) async {
+    final l = lookupAppLocalizations(const Locale('zh'));
+    final c = _hubController();
+    c.asrProfilesBlocked = true;
+    await pumpAsrHub(tester, controller: c, locale: AppLocale.zh);
+
+    expect(
+      find.byKey(const ValueKey('settings-asr-profiles-blocked')),
+      findsOneWidget,
+    );
+    expect(find.text(l.settingsAsrProfileBlocked), findsOneWidget);
+    final retry = find.byKey(
+      const ValueKey('settings-asr-profiles-blocked-retry'),
+    );
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(c.retryPendingCalls, 1);
+    expect(
+      find.byKey(const ValueKey('settings-asr-profiles-blocked')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('blocked transaction banner discard action calls the controller', (
+    tester,
+  ) async {
+    final c = _hubController();
+    c.asrProfilesBlocked = true;
+    await pumpAsrHub(tester, controller: c, locale: AppLocale.zh);
+    final discard = find.byKey(
+      const ValueKey('settings-asr-profiles-blocked-discard'),
+    );
+    await tester.ensureVisible(discard);
+    await tester.tap(discard);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(c.discardPendingCalls, 1);
+    expect(
+      find.byKey(const ValueKey('settings-asr-profiles-blocked')),
+      findsNothing,
+    );
+  });
+
 }

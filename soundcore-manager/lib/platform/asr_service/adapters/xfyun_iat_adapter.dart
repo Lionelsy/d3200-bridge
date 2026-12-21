@@ -108,6 +108,13 @@ class AsrXfyunIatAdapter implements AsrProviderAdapter {
     AsrProfile profile,
     AsrSecretBundle secret,
     AsrStreamOutput out,
+  ) => _openStreamWithPolicy(profile, secret, out, rotationPolicy);
+
+  AsrStreamSession _openStreamWithPolicy(
+    AsrProfile profile,
+    AsrSecretBundle secret,
+    AsrStreamOutput out,
+    XfyunIatRotationPolicy policy,
   ) {
     final baseUri = _xfyunEndpointUri(
       profile.baseUrl,
@@ -128,7 +135,7 @@ class AsrXfyunIatAdapter implements AsrProviderAdapter {
       secret: secret,
       out: out,
       now: now ?? DateTime.now,
-      rotationPolicy: rotationPolicy,
+      rotationPolicy: policy,
     );
   }
 
@@ -141,9 +148,21 @@ class AsrXfyunIatAdapter implements AsrProviderAdapter {
     AsrSecretBundle secret,
     Uint8List pcm16k, {
     Duration? timeout,
+    AsrRequestAbort? abort,
   }) async {
+    if (pcm16k.isEmpty) {
+      throw const AsrProviderException(
+        AsrProviderError(
+          kind: AsrProviderErrorKind.emptyAudio,
+          userMessageKey: AsrErrorKeys.emptyAudio,
+        ),
+      );
+    }
+    if (abort?.isAborted ?? false) {
+      throw const AsrRequestCancelledException();
+    }
     final completer = Completer<String>();
-    final session = openStream(
+    final session = _openStreamWithPolicy(
       profile,
       secret,
       AsrStreamOutput(
@@ -156,8 +175,9 @@ class AsrXfyunIatAdapter implements AsrProviderAdapter {
           }
         },
       ),
+      XfyunIatRotationPolicy.fileTranscription,
     );
-    session.events.listen((event) {
+    final sub = session.events.listen((event) {
       if (event.type == AsrStreamEventType.finalText &&
           !completer.isCompleted) {
         completer.complete(event.text ?? '');
@@ -174,19 +194,40 @@ class AsrXfyunIatAdapter implements AsrProviderAdapter {
         );
       }
     });
-    session.sendPcm16(pcm16k);
-    unawaited(session.close());
-    final limit = timeout ?? Duration(milliseconds: profile.timeoutMs);
-    return completer.future.timeout(
-      limit,
-      onTimeout: () => throw const AsrProviderException(
-        AsrProviderError(
-          kind: AsrProviderErrorKind.timeout,
-          userMessageKey: AsrErrorKeys.timeout,
-          retryable: true,
+    unawaited(completer.future.then((_) {}, onError: (_) {}));
+    abort?.whenAborted.then((_) {
+      if (!completer.isCompleted) {
+        completer.completeError(const AsrRequestCancelledException());
+      }
+    });
+    try {
+      session.sendPcm16(pcm16k);
+      unawaited(session.close());
+      final limit = timeout ?? Duration(milliseconds: profile.timeoutMs);
+      return await completer.future.timeout(
+        limit,
+        onTimeout: () => throw const AsrProviderException(
+          AsrProviderError(
+            kind: AsrProviderErrorKind.timeout,
+            userMessageKey: AsrErrorKeys.timeout,
+            retryable: true,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      await sub.cancel();
+      try {
+        if (abort?.isAborted ?? false) {
+          if (session is _XfyunIatSession) {
+            await session.cancel();
+          } else {
+            unawaited(session.close().catchError((Object _) {}));
+          }
+        } else {
+          await session.close();
+        }
+      } catch (_) {}
+    }
   }
 }
 
@@ -217,13 +258,26 @@ class XfyunIatRotationPolicy {
   final Duration hardCut;
   final int frameMilliseconds;
   final int silenceRmsThreshold;
+
+  /// Offline whole-file segments are pre-split to ≤55 s and must not create
+  /// unused pre-opened WebSocket sessions while fast-pushing audio.
+  static const XfyunIatRotationPolicy fileTranscription =
+      XfyunIatRotationPolicy(
+        preOpenAfter: Duration(days: 3650),
+        switchMinElapsed: Duration(days: 3650),
+        hardCut: Duration(days: 3650),
+      );
 }
 
 enum XfyunIatRotationAction { none, preOpen, switchSegment, hardCut }
 
 /// Pure state machine deciding when to pre-open, switch or hard-cut an IAT
-/// session. Time is supplied by the caller so tests can drive it without
-/// sleeping for a minute.
+/// session.
+///
+/// Rotation is driven by the number of PCM samples actually sent when the
+/// caller supplies [sampleCount] (the authoritative audio clock), falling back
+/// to the caller-provided timestamp for existing callers/tests. Silence is
+/// accumulated per processed frame.
 class XfyunIatRotationTracker {
   XfyunIatRotationTracker({
     required this.policy,
@@ -236,6 +290,7 @@ class XfyunIatRotationTracker {
   late DateTime _startedAt;
   bool preOpenRequested = false;
   int consecutiveSilenceMs = 0;
+  int _samplesProcessed = 0;
 
   DateTime get startedAt => _startedAt;
 
@@ -243,18 +298,31 @@ class XfyunIatRotationTracker {
     _startedAt = startedAt;
     preOpenRequested = false;
     consecutiveSilenceMs = 0;
+    _samplesProcessed = 0;
   }
 
   XfyunIatRotationAction step({
     required DateTime now,
     required bool isSilentFrame,
+    int sampleCount = 0,
   }) {
     if (isSilentFrame) {
       consecutiveSilenceMs += policy.frameMilliseconds;
     } else {
       consecutiveSilenceMs = 0;
     }
-    final elapsed = now.difference(_startedAt);
+    if (sampleCount > 0) _samplesProcessed += sampleCount;
+    final wallElapsed = now.difference(_startedAt);
+    final sampleElapsed = Duration(
+      microseconds: _samplesProcessed > 0
+          ? (_samplesProcessed * 1000000) ~/ 16000
+          : 0,
+    );
+    final elapsed = _samplesProcessed > 0 &&
+            sampleElapsed > Duration.zero &&
+            wallElapsed < sampleElapsed
+        ? sampleElapsed
+        : wallElapsed;
     if (elapsed >= policy.hardCut) return XfyunIatRotationAction.hardCut;
     if (elapsed >= policy.switchMinElapsed &&
         consecutiveSilenceMs >= policy.silenceSwitch.inMilliseconds) {
@@ -269,19 +337,37 @@ class XfyunIatRotationTracker {
 }
 
 /// Merges iFlytek `wpgs` dynamic-correction results (`apd` / `rpl` / `rg`).
+///
+/// Official semantics (讯飞开放平台「语音听写（流式版）WebAPI」动态修正
+/// `dwa=wpgs` 文档): each result carries `sn`; when `pgs=="rpl"`, old slices
+/// whose `sn` is in the closed interval `rg=[start, end]` are removed before
+/// the current `sn` result is written. `ls`/`seg_id` mark a sentence or
+/// session boundary: slices before the boundary are committed and never
+/// deleted by a later segment's `rg`/`sn` reuse.
 class XfyunIatResultMerger {
   final Map<int, String> _segments = <int, String>{};
+  final StringBuffer _committed = StringBuffer();
   int _lastSn = 0;
+  String? _segmentKey;
 
   String get text {
     final keys = _segments.keys.toList()..sort();
-    return keys.map((key) => _segments[key] ?? '').join();
+    final active = keys.map((key) => _segments[key] ?? '').join();
+    return '${_committed.toString()}$active';
   }
 
-  bool get isEmpty => _segments.isEmpty;
+  bool get isEmpty => _committed.isEmpty && _segments.isEmpty;
 
   String apply(Object? result) {
     if (result is! Map) return text;
+    final segId = result['seg_id'] ?? result['segId'];
+    final segKey = segId?.toString();
+    if (segKey != null && segKey.isNotEmpty) {
+      if (_segmentKey != null && _segmentKey != segKey) {
+        _commitActiveSegment();
+      }
+      _segmentKey = segKey;
+    }
     final rawSn = result['sn'];
     final sn = rawSn == null ? _lastSn + 1 : _parseInt(rawSn);
     if (sn > _lastSn) _lastSn = sn;
@@ -294,16 +380,36 @@ class XfyunIatResultMerger {
         final end = _parseInt(rg[1]);
         final lower = min(start, end);
         final upper = max(start, end);
+        // Closed interval by official `rg=[start, end]` semantics: every old
+        // sn in the range is removed before writing the current sn.
         _segments.removeWhere((key, _) => key >= lower && key <= upper);
       }
     }
     _segments[sn] = incoming;
+    final ls = result['ls'];
+    final isLast =
+        ls == true ||
+        ls == 1 ||
+        (ls is String && ls.toLowerCase() == 'true');
+    if (isLast) _commitActiveSegment();
     return text;
+  }
+
+  void _commitActiveSegment() {
+    if (_segments.isEmpty) return;
+    final keys = _segments.keys.toList()..sort();
+    for (final key in keys) {
+      _committed.write(_segments[key] ?? '');
+    }
+    _segments.clear();
+    _lastSn = 0;
   }
 
   void clear() {
     _segments.clear();
+    _committed.clear();
     _lastSn = 0;
+    _segmentKey = null;
   }
 
   static String _extractText(Map<Object?, Object?> result) {
@@ -314,10 +420,30 @@ class XfyunIatResultMerger {
         if (item is! Map) continue;
         final cw = item['cw'];
         if (cw is List) {
+          Map? best;
+          num bestScore = double.negativeInfinity;
+          Map? first;
           for (final word in cw) {
-            if (word is Map && word['w'] is String) {
-              buffer.write(word['w'] as String);
+            if (word is! Map) continue;
+            final text = word['w'];
+            if (text is! String) continue;
+            first ??= word;
+            final score = word['sc'];
+            final numeric = score is num
+                ? score
+                : (score is String ? num.tryParse(score.trim()) : null);
+            if (best == null ||
+                (numeric != null &&
+                    (numeric > bestScore ||
+                        (numeric == bestScore &&
+                            best['w'] == null)))) {
+              best = word;
+              bestScore = numeric ?? double.negativeInfinity;
             }
+          }
+          final chosen = best ?? first;
+          if (chosen != null && chosen['w'] is String) {
+            buffer.write(chosen['w'] as String);
           }
         } else if (item['w'] is String) {
           buffer.write(item['w'] as String);
@@ -625,6 +751,8 @@ class _IatSegment {
   }
 
   Future<void> _closeConnection() async {
+    _finishTimer?.cancel();
+    _finishTimer = null;
     if (_disposed) return;
     _disposed = true;
     final subscription = _subscription;
@@ -655,6 +783,7 @@ class _IatSegment {
     _failed = true;
     _disposed = true;
     _finishTimer?.cancel();
+    _finishTimer = null;
     if (!finished.isCompleted) finished.complete();
     final subscription = _subscription;
     final connection = _connection;
@@ -703,6 +832,7 @@ class _XfyunIatSession implements AsrStreamSession {
   bool _closed = false;
   bool _closing = false;
   bool _failed = false;
+  bool _receivedAudio = false;
   bool _readyEmitted = false;
   bool _finalEmitted = false;
   String _lastPartial = '';
@@ -774,7 +904,11 @@ class _XfyunIatSession implements AsrStreamSession {
       frame,
       thresholdRms: rotationPolicy.silenceRmsThreshold,
     );
-    final action = _tracker.step(now: nowValue, isSilentFrame: silent);
+    final action = _tracker.step(
+      now: nowValue,
+      isSilentFrame: silent,
+      sampleCount: frame.length ~/ 2,
+    );
     switch (action) {
       case XfyunIatRotationAction.none:
         break;
@@ -812,6 +946,7 @@ class _XfyunIatSession implements AsrStreamSession {
   @override
   void sendPcm16(Uint8List chunk) {
     if (_closed || _closing || _failed || chunk.isEmpty) return;
+    _receivedAudio = true;
     _frameBuffer.add(chunk);
     _drainFrames();
   }
@@ -839,6 +974,13 @@ class _XfyunIatSession implements AsrStreamSession {
 
   void _failSegment(_IatSegment segment, AsrProviderError error) {
     if (_failed || _closed) return;
+    if (!identical(segment, _active) && _segments.contains(segment)) {
+      // A pre-opened segment that was never used must not fail the active
+      // session (for example the server idle-closes it before the switch).
+      _segments.remove(segment);
+      segment.abandonWithError();
+      return;
+    }
     _failed = true;
     out.onError?.call(error);
     _emit(AsrStreamEvent.error(error));
@@ -854,6 +996,28 @@ class _XfyunIatSession implements AsrStreamSession {
     unawaited(_events.close());
   }
 
+  /// Cancels the session immediately without sending final frames or waiting
+  /// for server finals. Used by caller cancellation (`AsrRequestAbort`).
+  Future<void> cancel() async {
+    _failed = true;
+    _closed = true;
+    _closing = false;
+    for (final segment in _segments) {
+      segment.abandonWithError();
+    }
+    _segments.clear();
+    _frameBuffer.clear();
+    if (!_shutdown.isCompleted) _shutdown.complete();
+    final pending = _closeFuture;
+    if (pending != null) {
+      try {
+        await pending;
+      } catch (_) {}
+    } else if (!_events.isClosed) {
+      await _events.close();
+    }
+  }
+
   @override
   Future<void> close() {
     _closeFuture ??= _closeInternal();
@@ -867,6 +1031,20 @@ class _XfyunIatSession implements AsrStreamSession {
     }
     if (_closed) return;
     _closing = true;
+    final hadAudio = _receivedAudio ||
+        _segments.any((segment) => segment.didSendAnyFrame) ||
+        _frameBuffer.length > 0;
+    if (!hadAudio) {
+      const error = AsrProviderError(
+        kind: AsrProviderErrorKind.emptyAudio,
+        userMessageKey: AsrErrorKeys.emptyAudio,
+      );
+      _failed = true;
+      out.onError?.call(error);
+      _emit(AsrStreamEvent.error(error));
+      _shutdownAfterFailure();
+      return;
+    }
     final residual = _frameBuffer.takeBytes();
     _frameBuffer.clear();
     _onFrameBufferResidual(residual);
@@ -888,6 +1066,9 @@ class _XfyunIatSession implements AsrStreamSession {
         timeout + const Duration(seconds: 2),
       );
     } on TimeoutException {
+      for (final segment in _segments) {
+        if (!segment.isFinal) segment._finishTimer?.cancel();
+      }
       _emitFinal(_finalCombinedText());
     }
     if (!_failed) {

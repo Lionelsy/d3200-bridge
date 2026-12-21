@@ -13,6 +13,7 @@ import 'package:anker_recorder/platform/asr_service/adapters/openai_adapter.dart
 import 'package:anker_recorder/platform/asr_service/adapters/xfyun_iat_adapter.dart';
 import 'package:anker_recorder/platform/asr_service/adapters/xfyun_lfasr_adapter.dart';
 import 'package:anker_recorder/platform/asr_transport.dart';
+import 'package:anker_recorder/platform/transcription_provider_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/asr_fakes.dart';
@@ -306,11 +307,17 @@ void main() {
       expect(mistralBody, isNot(contains('response_format')));
       expect(mistralBody, contains('name="language"\r\n\r\nfr\r\n'));
 
+      final openaiPreset = findAsrProviderPreset('openai')!;
+      expect(
+        openaiPreset.options['languageField'],
+        AsrOpenAiAdapter.languageFieldArray,
+      );
       final gptTranscribe = const AsrOpenAiAdapter().buildBatch(
         profile(
           baseUrl: 'https://api.openai.com',
           model: 'gpt-transcribe',
           language: 'zh',
+          options: openaiPreset.options,
         ),
         const AsrSecretBundle(apiKey: 'sk-test'),
         wav16k: Uint8List(0),

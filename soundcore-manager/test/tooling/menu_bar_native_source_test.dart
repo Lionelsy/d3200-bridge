@@ -2464,6 +2464,26 @@ void main() {
       );
       final deleteBody = slice(windowSource, 'case "delete":', 'default:');
       expect(deleteBody, contains('for legacyService in Self.legacyServices'));
+
+      // The production Keychain path must still call the real Security
+      // framework primitives, not only the injectable wrappers.
+      final liveBlock = slice(
+        windowSource,
+        'static let live = Operations(',
+        '/// How a method call',
+      );
+      expect(
+        liveBlock,
+        contains('SecItemCopyMatching(q as CFDictionary, &item)'),
+      );
+      expect(liveBlock, contains('SecItemAdd(query as CFDictionary, nil)'));
+      expect(
+        liveBlock,
+        contains(
+          'SecItemUpdate(query as CFDictionary, attributes as CFDictionary)',
+        ),
+      );
+      expect(liveBlock, contains('SecItemDelete(query as CFDictionary)'));
     });
   });
 }

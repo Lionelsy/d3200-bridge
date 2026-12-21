@@ -139,7 +139,9 @@ void main() {
 
       expect(await store.exists(), isTrue);
       expect(calls.last.method, 'exists');
-      expect(calls.last.arguments, {'account': 'api-key'});
+      // Default-account exists deliberately sends no account argument so the
+      // native side can check the legacy services without reading a secret.
+      expect(calls.last.arguments, isNull);
 
       expect(await store.deleteWithResult(), isTrue);
       expect(calls.last.method, 'delete');

@@ -95,6 +95,7 @@ extension _AsrServiceSettingsCredentials on AsrService {
           apiKey: job.apiKey,
           clearKey: job.clearKey,
           enabledOverride: job.enabledOverride,
+          profileOptions: job.profileOptions,
         );
         job.complete(result);
       }
