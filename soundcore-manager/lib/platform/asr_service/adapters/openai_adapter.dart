@@ -259,7 +259,7 @@ String? _extractProviderCode(String? body) {
   return null;
 }
 
-class _OpenAiStreamSession implements AsrStreamSession {
+class _OpenAiStreamSession implements AsrCancellableStreamSession {
   _OpenAiStreamSession({
     required this.uri,
     required this.bearer,
@@ -268,7 +268,7 @@ class _OpenAiStreamSession implements AsrStreamSession {
     required this.token,
     required this.fileId,
   }) {
-    unawaited(_connect());
+    _connectFuture = _connect();
   }
 
   final Uri uri;
@@ -277,6 +277,7 @@ class _OpenAiStreamSession implements AsrStreamSession {
   final AsrStreamOutput out;
   final int token;
   final int? fileId;
+  late final Future<void> _connectFuture;
   final StreamController<AsrStreamEvent> _events =
       StreamController<AsrStreamEvent>.broadcast();
   final BytesBuilder _pendingAudio = BytesBuilder(copy: false);
@@ -457,11 +458,47 @@ class _OpenAiStreamSession implements AsrStreamSession {
     return _closeFuture!;
   }
 
+  @override
+  Future<void> cancel() async {
+    if (_closed) return;
+    _closed = true;
+    _closing = true;
+    _closeTimer?.cancel();
+    _closeTimer = null;
+    _pendingAudio.clear();
+    final waiter = _finalCompleter;
+    if (waiter != null && !waiter.isCompleted) waiter.complete();
+    try {
+      await _subscription?.cancel();
+    } catch (_) {}
+    _subscription = null;
+    final connection = _connection;
+    _connection = null;
+    if (connection != null) {
+      try {
+        await connection.close();
+      } catch (_) {}
+    }
+    if (!_events.isClosed) await _events.close();
+  }
+
   Future<void> _closeInternal() async {
     if (_closed) return;
     _closing = true;
+    // Wait (bounded) for an in-flight handshake so audio buffered during it is
+    // flushed and a stop sent instead of tearing the socket down prematurely.
+    try {
+      await _connectFuture.timeout(timeout);
+    } catch (_) {}
+    if (_closed) return;
     final connection = _connection;
     if (connection != null && connection.isOpen && _started) {
+      final pending = _pendingAudio.takeBytes();
+      if (pending.isNotEmpty) {
+        try {
+          connection.sendBytes(pending);
+        } catch (_) {}
+      }
       final completer = _finalCompleter ??= Completer<void>();
       try {
         connection.sendText(<String, Object?>{'type': 'stop', 'token': token});

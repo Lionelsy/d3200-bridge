@@ -13,6 +13,7 @@ import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
 import 'package:anker_recorder/platform/asr_profile.dart';
+import 'package:anker_recorder/platform/asr_provider_adapter.dart';
 import 'package:anker_recorder/platform/asr_secret_bundle.dart';
 import 'package:anker_recorder/platform/asr_secret_bundle_store.dart';
 import 'package:anker_recorder/platform/asr_secret_store.dart';
@@ -149,6 +150,65 @@ class _LiveHarness {
     try {
       if (await dir.exists()) await dir.delete(recursive: true);
     } catch (_) {}
+  }
+}
+
+class _GatedSecretStore implements AsrSecretBundleStore {
+  _GatedSecretStore(this._inner);
+
+  final AsrSecretBundleStore _inner;
+  Completer<void>? readGate;
+
+  @override
+  AsrSecretBackend get backend => _inner.backend;
+
+  @override
+  Future<AsrSecretProbe> probe() => _inner.probe();
+
+  @override
+  Future<AsrSecretBundle?> read() async {
+    final gate = readGate;
+    if (gate != null) await gate.future;
+    return _inner.read();
+  }
+
+  @override
+  Future<bool> write(AsrSecretBundle bundle) => _inner.write(bundle);
+
+  @override
+  Future<void> delete() => _inner.delete();
+
+  @override
+  Future<bool> exists() => _inner.exists();
+}
+
+class _BatchReply {
+  _BatchReply(this.status, this.body);
+
+  final int status;
+  final String body;
+}
+
+class _CapturingHttpClient extends AsrHttpClient {
+  _CapturingHttpClient(this.reply);
+
+  final _BatchReply Function(int index) reply;
+  final List<AsrBatchRequest> requests = <AsrBatchRequest>[];
+
+  @override
+  Future<AsrHttpResult> send(
+    AsrBatchRequest request, {
+    Duration timeout = const Duration(seconds: 15),
+    Duration? inactivityTimeout,
+    AsrRequestAbort? abort,
+  }) async {
+    requests.add(request);
+    final next = reply(requests.length - 1);
+    return AsrHttpResult(
+      statusCode: next.status,
+      headers: const <String, String>{},
+      body: Uint8List.fromList(utf8.encode(next.body)),
+    );
   }
 }
 
@@ -1168,6 +1228,349 @@ void main() {
     expect(ws.connections, isEmpty);
     expect(h.finals, isEmpty);
   });
+
+  test('xfyunLfasr live failure reports an error without an empty final', () async {
+    final http = await _FakeLfasrHttp.start(
+      uploadJson: '{"code":"999999","message":"upload failed"}',
+      resultJsonSequence: const <String>[],
+    );
+    addTearDown(http.close);
+    final h = await _boot(
+      profile: _profile(
+        id: 'p_live_lfasr_fail',
+        provider: AsrProviderIds.xfyunLfasr,
+        baseUrl: 'http://127.0.0.1:${http.port}',
+        timeoutMs: 2000,
+      ),
+      secret: const AsrSecretBundle(
+        appId: 'app-lfail',
+        apiSecret: 'secret-lfail',
+      ),
+    );
+    h.service.startTake(90, fileId: 5);
+    await h.tap.waitForClients(1);
+    await waitUntil(
+      () => h.service.health.value == AsrServiceHealth.ready,
+      reason: 'lfasr batch session ready',
+    );
+    await h.tap.write(pcm16(300, amplitude: 1000));
+    await h.tap.drainAndWaitForReconnect();
+    h.service.stopTake(90);
+    await waitUntil(
+      () => h.errors.isNotEmpty,
+      reason: 'LFASR failure emits an error event',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(h.finals, isEmpty);
+    expect(h.errors.first.code, isNotEmpty);
+  });
+
+  test('empty provider finals do not reset the reconnect ladder', () async {
+    final ws = await FakeCloudWsServer.start((connection) {
+      connection.incoming.listen((data) async {
+        if (data is! String) return;
+        final map = jsonDecode(data) as Map<String, dynamic>;
+        final dataMap = map['data'];
+        if (dataMap is Map && dataMap['status'] == 2) return;
+        await connection.sendText(<String, Object?>{
+          'code': 0,
+          'data': <String, Object?>{'status': 2},
+        });
+      });
+    });
+    addTearDown(ws.close);
+    final h = await _boot(
+      profile: _profile(
+        id: 'p_live_iat_empty',
+        provider: AsrProviderIds.xfyunIat,
+        baseUrl: '${ws.wsBase}/v2/iat',
+        timeoutMs: 3000,
+      ),
+      secret: const AsrSecretBundle(
+        appId: 'app-empty',
+        apiKey: 'key-empty',
+        apiSecret: 'secret-empty',
+      ),
+    );
+    h.service.startTake(92, fileId: 7);
+    await ws.waitForConnections(1);
+    await h.tap.waitForClients(1);
+    for (var i = 0; i < 4; i++) {
+      await ws.waitForConnections(i + 1, timeout: const Duration(seconds: 5));
+      await h.tap.write(pcm16(100, amplitude: 1000));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    await waitUntil(
+      () => h.errors.any((event) => event.code == 'session_lost'),
+      timeout: const Duration(seconds: 6),
+      reason: 'reconnect ladder exhausted after empty finals',
+    );
+    expect(ws.connections.length, 4);
+  });
+
+  test('stop during reconnect backoff opens a session and flushes residual audio', () async {
+    final conn1Audio = <String>[];
+    final ws = await FakeCloudWsServer.start((connection) {
+      connection.incoming.listen((data) async {
+        if (data is! String) return;
+        final map = jsonDecode(data) as Map<String, dynamic>;
+        final dataMap = map['data'];
+        if (connection.index == 0) {
+          if (dataMap is Map && dataMap['status'] != 2) {
+            await connection.close();
+          }
+          return;
+        }
+        if (dataMap is Map && dataMap['audio'] is String) {
+          conn1Audio.add(dataMap['audio'] as String);
+        }
+        if (dataMap is Map && dataMap['status'] == 2) {
+          await connection.sendText(<String, Object?>{
+            'code': 0,
+            'data': <String, Object?>{
+              'status': 2,
+              'result': <String, Object?>{
+                'sn': 1,
+                'ls': true,
+                'ws': <Object?>[
+                  <String, Object?>{
+                    'cw': <Object?>[
+                      <String, Object?>{'w': '补发'},
+                    ],
+                  },
+                ],
+              },
+            },
+          });
+        }
+      });
+    });
+    addTearDown(ws.close);
+    final h = await _boot(
+      profile: _profile(
+        id: 'p_live_iat_backoff',
+        provider: AsrProviderIds.xfyunIat,
+        baseUrl: '${ws.wsBase}/v2/iat',
+        timeoutMs: 3000,
+      ),
+      secret: const AsrSecretBundle(
+        appId: 'app-backoff',
+        apiKey: 'key-backoff',
+        apiSecret: 'secret-backoff',
+      ),
+    );
+    h.service.startTake(93, fileId: 8);
+    await ws.waitForConnections(1);
+    await h.tap.waitForClients(1);
+    await h.tap.write(pcm16(100, amplitude: 1000));
+    await waitUntil(
+      () => h.service.health.value == AsrServiceHealth.starting,
+      reason: 'reconnect backoff entered',
+    );
+    await h.tap.write(pcm16(100, amplitude: 1000));
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    final finalFuture = h.nextFinal();
+    h.service.stopTake(93);
+    final finalEvent = await finalFuture.timeout(const Duration(seconds: 5));
+    expect(finalEvent.text, '补发');
+    expect(ws.connections.length, 2);
+    expect(conn1Audio, isNotEmpty);
+    expect(h.errors, isEmpty);
+  });
+
+  test('service stop cancels an in-flight D3 stream promptly', () async {
+    final ws = await FakeCloudWsServer.start((connection) {
+      connection.incoming.listen((_) {});
+    });
+    addTearDown(ws.close);
+    final h = await _boot(
+      profile: AsrProfile(
+        id: 'p_live_together_abort',
+        label: 'together',
+        provider: AsrProviderIds.togetherRealtime,
+        baseUrl: '${ws.wsBase}/v1/realtime',
+        model: 'realtime-test-model',
+        timeoutMs: 5000,
+        secretRef: 'memory:p_live_together_abort',
+      ),
+      secret: const AsrSecretBundle(apiKey: 'key-together-abort'),
+      finalTimeout: const Duration(seconds: 2),
+    );
+    h.service.startTake(94, fileId: 9);
+    await ws.waitForConnections(1);
+    await h.tap.waitForClients(1);
+    await h.tap.write(pcm16(300, amplitude: 1000));
+    await waitUntil(
+      () => ws.connections.single.messages.any((message) {
+        if (message is! String) return false;
+        final map = jsonDecode(message);
+        return map is Map && map['type'] == 'input_audio_buffer.append';
+      }),
+      reason: 'audio append reached the server',
+    );
+    final watch = Stopwatch()..start();
+    await h.service.stop(grace: const Duration(seconds: 2));
+    watch.stop();
+    expect(watch.elapsed, lessThan(const Duration(milliseconds: 800)));
+    await ws.connections.single
+        .waitClosed()
+        .timeout(const Duration(milliseconds: 800));
+  });
+
+  test('batch live take keeps audio buffered before credentials resolve', () async {
+    final dir = await Directory.systemTemp.createTemp('anker_batch_lead_');
+    AsrSecretSaveJournal.debugFileOverride = File(
+      p.join(dir.path, 'asr_secret_save.json'),
+    );
+    final store = AsrProfileStore(
+      fileResolver: () async => File(p.join(dir.path, 'asr_profiles.json')),
+      legacyFileResolver: () async =>
+          File(p.join(dir.path, 'asr_settings.json')),
+    );
+    final memory = MemoryAsrSecretBundleStore();
+    const secret = AsrSecretBundle(apiKey: 'key-batch');
+    await memory.write(secret);
+    final gated = _GatedSecretStore(memory);
+    final profile = AsrProfile(
+      id: 'p_batch_lead',
+      label: 'qwen',
+      provider: AsrProviderIds.dashscopeQwenAsr,
+      baseUrl: 'http://127.0.0.1:9/compatible-mode/v1',
+      model: 'qwen3-asr-flash',
+      mode: AsrMode.batch,
+      chunkSeconds: 6,
+      timeoutMs: 3000,
+      secretRef: 'memory:p_batch_lead',
+    );
+    await store.save(
+      AsrProfilesDocument(
+        activeProfileId: profile.id,
+        profiles: <AsrProfile>[profile],
+      ),
+    );
+    final api = _CapturingHttpClient(
+      (_) => _BatchReply(200, jsonEncode(<String, Object?>{
+        'choices': <Object?>[
+          <String, Object?>{
+            'message': <String, Object?>{'content': '批量结果'},
+          },
+        ],
+      })),
+    );
+    final tap = await FakePcmTap.start();
+    final service = AsrService.forTesting(
+      settingsLoader: () async => const AsrSettings(),
+      settingsSaver: (_) async {},
+      secretStore: MemoryAsrSecretStore(),
+      httpClient: api,
+      profileStore: store,
+      profileTransaction: AsrProfileTransaction(profileStore: store),
+      profileSecretStore: gated,
+      pcmPort: tap.port,
+      tailDrain: Duration.zero,
+      finalTimeout: const Duration(seconds: 2),
+      connectTimeout: const Duration(seconds: 2),
+      logSink: (_) {},
+    );
+    final h = _LiveHarness(service, tap, dir);
+    addTearDown(h.dispose);
+    await service.loadSettings();
+    final availability = await service.probe();
+    expect(availability.available, isTrue, reason: availability.reason);
+    service.start();
+    await waitUntil(
+      () => service.health.value == AsrServiceHealth.ready,
+      reason: 'batch profile ready',
+    );
+
+    final changed = profile.copyWith(secretRef: 'file0600:p_batch_lead');
+    await store.save(
+      AsrProfilesDocument(
+        activeProfileId: changed.id,
+        profiles: <AsrProfile>[changed],
+      ),
+    );
+    await service.loadProfiles(publishHealth: false);
+    final gate = Completer<void>();
+    gated.readGate = gate;
+
+    service.startTake(95, fileId: 12);
+    await tap.waitForClients(1);
+    await tap.write(pcm16(500, amplitude: 1000));
+    await tap.drainAndWaitForReconnect();
+    gate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final finalFuture = h.nextFinal();
+    service.stopTake(95);
+    final finalEvent = await finalFuture;
+
+    expect(finalEvent.text, '批量结果');
+    expect(api.requests, hasLength(1));
+    final body = jsonDecode(utf8.decode(api.requests.single.bodyBytes)) as Map;
+    final messages = body['messages'] as List;
+    final userContent = (messages[1] as Map)['content'] as List;
+    final inputAudio = (userContent.single as Map)['input_audio'] as Map;
+    final dataUri = inputAudio['data'] as String;
+    final wav = Uint8List.fromList(
+      base64Decode(dataUri.substring(dataUri.indexOf(',') + 1)),
+    );
+    expect(wav.length, greaterThan(44 + 1000));
+    final view = ByteData.sublistView(wav);
+    var nonZero = false;
+    for (var i = 44; i + 1 < wav.length; i += 2) {
+      if (view.getInt16(i, Endian.little) != 0) {
+        nonZero = true;
+        break;
+      }
+    }
+    expect(nonZero, isTrue, reason: 'leading audio survives credential wait');
+  });
+
+  test('batch terminal invalidRequest aborts remaining chunks', () async {
+    final api = _CapturingHttpClient(
+      (_) => _BatchReply(400, '{"error":{"code":"InvalidParameter","message":"bad"}}'),
+    );
+    final profile = AsrProfile(
+      id: 'p_batch_abort',
+      label: 'qwen',
+      provider: AsrProviderIds.dashscopeQwenAsr,
+      baseUrl: 'http://127.0.0.1:9/compatible-mode/v1',
+      model: 'qwen3-asr-flash',
+      mode: AsrMode.batch,
+      chunkSeconds: 1,
+      timeoutMs: 3000,
+      secretRef: 'memory:p_batch_abort',
+    );
+    final h = await _boot(
+      profile: profile,
+      secret: const AsrSecretBundle(apiKey: 'key-batch-abort'),
+      httpClient: api,
+    );
+    h.service.startTake(96, fileId: 13);
+    await h.tap.waitForClients(1);
+    await h.tap.write(pcm16(500, amplitude: 1000));
+    await waitUntil(
+      () => api.requests.isNotEmpty,
+      timeout: const Duration(seconds: 4),
+      reason: 'first chunk upload',
+    );
+    await waitUntil(
+      () => h.errors.any((event) => event.code == AsrErrorKeys.invalidRequest),
+      timeout: const Duration(seconds: 3),
+      reason: 'terminal invalidRequest error event',
+    );
+    await waitUntil(
+      () => h.tap.clientCount == 0,
+      timeout: const Duration(seconds: 3),
+      reason: 'take session aborted after terminal error',
+    );
+    await h.tap.write(pcm16(1500, amplitude: 1000));
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    expect(api.requests, hasLength(1));
+    expect(h.finals, isEmpty);
+    h.service.stopTake(96);
+  });
+
 }
 
 
@@ -1189,4 +1592,5 @@ class _NoopBle extends BleService {
 
   @override
   Future<void> writeCommand(List<int> frame) async {}
+
 }

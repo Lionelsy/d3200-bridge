@@ -35,7 +35,7 @@ class AsrXfyunRtasrAdapter implements AsrProviderAdapter {
     supportsBatch: false,
     supportsStream: true,
     hasHealthProbe: false,
-    fileViaStream: true,
+    fileViaStream: false,
   );
 
   @override
@@ -129,7 +129,7 @@ class AsrXfyunRtasrAdapter implements AsrProviderAdapter {
   }
 }
 
-class _XfyunRtasrSession implements AsrStreamSession {
+class _XfyunRtasrSession implements AsrCancellableStreamSession {
   _XfyunRtasrSession({
     required this.uri,
     required this.timeout,
@@ -137,6 +137,9 @@ class _XfyunRtasrSession implements AsrStreamSession {
   }) {
     _connectFuture = _connect();
   }
+
+  // Bound audio buffered before the handshake completes (30 s @ 16 kHz PCM16).
+  static const int _maxPendingAudioBytes = 16000 * 2 * 30;
 
   final Uri uri;
   final Duration timeout;
@@ -155,7 +158,9 @@ class _XfyunRtasrSession implements AsrStreamSession {
   bool _finalEmitted = false;
   bool _readyEmitted = false;
   bool _endSent = false;
-  final BytesBuilder _pendingAudio = BytesBuilder(copy: false);
+  final CloudPcmQueue _pendingAudio = CloudPcmQueue(
+    maxBytes: _maxPendingAudioBytes,
+  );
   String _committed = '';
   String _partial = '';
 
@@ -187,11 +192,23 @@ class _XfyunRtasrSession implements AsrStreamSession {
           );
         },
         onDone: () {
-          if (_done.isCompleted) return;
-          if (!_failed && !_closed) _completeDone();
+          if (_closed || _failed) return;
+          if (!_closing) {
+            // A server-side close mid-take must surface as a retryable error
+            // so the take layer reconnects instead of silently dropping audio.
+            _fail(
+              const AsrProviderError(
+                kind: AsrProviderErrorKind.network,
+                userMessageKey: AsrErrorKeys.network,
+                retryable: true,
+              ),
+            );
+            return;
+          }
+          _completeDone();
         },
       );
-      final pending = _pendingAudio.takeBytes();
+      final pending = _pendingAudio.takeRemaining();
       if (pending.isNotEmpty) connection.sendBytes(pending);
       _emitReady();
     } on AsrTransportException catch (error) {
@@ -363,6 +380,18 @@ class _XfyunRtasrSession implements AsrStreamSession {
     return _closeFuture!;
   }
 
+  @override
+  Future<void> cancel() async {
+    if (_closed) return;
+    _failed = true;
+    _closed = true;
+    _pendingAudio.clear();
+    _completeDone();
+    await _dispose(sendEnd: false);
+    _closed = true;
+    if (!_events.isClosed) await _events.close();
+  }
+
   Future<void> _closeInternal() async {
     if (_closed) return;
     _closing = true;
@@ -370,7 +399,7 @@ class _XfyunRtasrSession implements AsrStreamSession {
       await _connectFuture.timeout(timeout);
     } catch (_) {}
     if (!_failed && _connection != null) {
-      final pending = _pendingAudio.takeBytes();
+      final pending = _pendingAudio.takeRemaining();
       if (pending.isNotEmpty) _connection!.sendBytes(pending);
     }
     if (!_failed && !_endSent && _connection != null) {

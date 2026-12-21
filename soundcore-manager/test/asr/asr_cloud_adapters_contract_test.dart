@@ -8,6 +8,7 @@ import 'package:anker_recorder/platform/asr_profile.dart';
 import 'package:anker_recorder/platform/asr_provider_adapter.dart';
 import 'package:anker_recorder/platform/asr_provider_registry.dart';
 import 'package:anker_recorder/platform/asr_secret_bundle.dart';
+import 'package:anker_recorder/platform/asr_service/adapters/cloud_adapter_support.dart';
 import 'package:anker_recorder/platform/asr_service/adapters/dashscope_paraformer_adapter.dart';
 import 'package:anker_recorder/platform/asr_service/adapters/dashscope_qwen_adapter.dart';
 import 'package:anker_recorder/platform/asr_service/adapters/deepgram_nova_adapter.dart';
@@ -103,6 +104,31 @@ void main() {
         expect(adapter.plan(_profile(id: 'p_testplan', provider: id)),
             AsrPreparationPlan.none);
       }
+    });
+
+    test('streaming-only cloud adapters fail closed for local files', () {
+      for (final id in <String>[
+        AsrProviderIds.xfyunRtasr,
+        AsrProviderIds.dashscopeParaformer,
+        AsrProviderIds.deepgramNova,
+        AsrProviderIds.togetherRealtime,
+      ]) {
+        final capabilities = AsrProviderRegistry.requireAdapter(id).capabilities;
+        expect(capabilities.supportsStream, isTrue, reason: id);
+        expect(capabilities.fileViaStream, isFalse, reason: id);
+      }
+      expect(
+        AsrProviderRegistry.requireAdapter(AsrProviderIds.dashscopeParaformer)
+            .capabilities
+            .requiresBaseUrl,
+        isTrue,
+      );
+      expect(
+        AsrProviderRegistry.requireAdapter(AsrProviderIds.xfyunRtasr)
+            .capabilities
+            .requiresBaseUrl,
+        isFalse,
+      );
     });
 
     test('catalog exposes 17 presets with privacy links and new cloud entries', () {
@@ -289,6 +315,37 @@ void main() {
       expect(sink.errors.single.toString(), isNot(contains('sk-secret')));
       expect(sink.finals, isEmpty);
     });
+
+    test('server closing mid-take surfaces a retryable network error', () async {
+      final ws = await FakeCloudWsServer.start((connection) {
+        var closed = false;
+        connection.incoming.listen((data) async {
+          if (closed || data is String) return;
+          closed = true;
+          await connection.close();
+        });
+      });
+      addTearDown(ws.close);
+      final sink = _StreamSink();
+      const adapter = AsrXfyunRtasrAdapter();
+      final session = adapter.openStream(
+        _profile(
+          id: 'p_testrtasrclose',
+          provider: AsrProviderIds.xfyunRtasr,
+          baseUrl: '${ws.wsBase}/v1/ws',
+        ),
+        const AsrSecretBundle(appId: 'app-c', apiKey: 'key-c'),
+        sink.output,
+      );
+      addTearDown(session.close);
+      await ws.waitForConnections(1);
+      await sink.ready.future.timeout(const Duration(seconds: 3));
+      session.sendPcm16(Uint8List.fromList(<int>[1, 2, 3, 4]));
+      await sink.failed.future.timeout(const Duration(seconds: 3));
+      expect(sink.errors.single.kind, AsrProviderErrorKind.network);
+      expect(sink.errors.single.retryable, isTrue);
+      expect(sink.finals, isEmpty);
+    });
   });
 
   group('dashscopeParaformer', () {
@@ -448,6 +505,66 @@ void main() {
       expect(error.retryable, isTrue);
       expect(error.providerCode, 'Throttling.RateQuota');
       expect(error.toString(), isNot(contains('secret echo')));
+
+      final rateLimited = mapDashscopeError(
+        status: 429,
+        code: 'rate_limit_exceeded',
+        message: 'slow down secret echo',
+      );
+      expect(rateLimited.kind, AsrProviderErrorKind.quota);
+      expect(rateLimited.retryable, isTrue);
+      expect(rateLimited.toString(), isNot(contains('secret echo')));
+
+      final bad = mapDashscopeError(
+        status: 400,
+        code: 'InvalidParameter',
+        message: 'bad secret echo',
+      );
+      expect(bad.kind, AsrProviderErrorKind.invalidRequest);
+      expect(bad.retryable, isFalse);
+    });
+
+    test('server closing mid-take surfaces a retryable network error', () async {
+      final ws = await FakeCloudWsServer.start((connection) {
+        connection.incoming.listen((data) async {
+          if (data is String) {
+            final map = jsonDecode(data) as Map<String, dynamic>;
+            final header = map['header'] as Map?;
+            if (header?['action'] == 'run-task') {
+              await connection.sendText(<String, Object?>{
+                'header': <String, Object?>{
+                  'event': 'task-started',
+                  'task_id': header?['task_id'],
+                },
+                'payload': <String, Object?>{},
+              });
+            }
+            return;
+          }
+          await connection.close();
+        });
+      });
+      addTearDown(ws.close);
+      final sink = _StreamSink();
+      const adapter = AsrDashscopeParaformerAdapter();
+      final session = adapter.openStream(
+        _profile(
+          id: 'p_testparaclose',
+          provider: AsrProviderIds.dashscopeParaformer,
+          baseUrl: '${ws.wsBase}/api-ws/v1/inference',
+          model: 'paraformer-realtime-v2',
+        ),
+        const AsrSecretBundle(apiKey: 'key-para-close'),
+        sink.output,
+      );
+      addTearDown(session.close);
+      await ws.waitForConnections(1);
+      await sink.ready.future.timeout(const Duration(seconds: 3));
+      session.sendPcm16(Uint8List(3200));
+      await sink.failed.future.timeout(const Duration(seconds: 3));
+      expect(sink.errors.single.kind, AsrProviderErrorKind.network);
+      expect(sink.errors.single.retryable, isTrue);
+      expect(sink.finals, isEmpty);
     });
   });
 
@@ -650,6 +767,93 @@ void main() {
         hasLength(1),
       );
     });
+
+    test('server closing mid-take surfaces a retryable network error', () async {
+      final ws = await FakeCloudWsServer.start((connection) {
+        var closed = false;
+        connection.incoming.listen((data) async {
+          if (closed || data is String) return;
+          closed = true;
+          await connection.close();
+        });
+      });
+      addTearDown(ws.close);
+      final sink = _StreamSink();
+      const adapter = AsrDeepgramNovaAdapter();
+      final session = adapter.openStream(
+        _profile(
+          id: 'p_testdgclose',
+          provider: AsrProviderIds.deepgramNova,
+          baseUrl: '${ws.wsBase}/v1/listen',
+          model: 'nova-3',
+          language: 'zh-CN',
+        ),
+        const AsrSecretBundle(apiKey: 'key-dg-close'),
+        sink.output,
+      );
+      addTearDown(session.close);
+      await ws.waitForConnections(1);
+      await sink.ready.future.timeout(const Duration(seconds: 3));
+      session.sendPcm16(Uint8List(3200));
+      await sink.failed.future.timeout(const Duration(seconds: 3));
+      expect(sink.errors.single.kind, AsrProviderErrorKind.network);
+      expect(sink.errors.single.retryable, isTrue);
+      expect(sink.finals, isEmpty);
+    });
+
+    test('CloseStream keeps collecting trailing finals until server close or tail window', () async {
+      final ws = await FakeCloudWsServer.start((connection) {
+        connection.incoming.listen((data) async {
+          if (data is! String) return;
+          final map = jsonDecode(data) as Map<String, dynamic>;
+          if (map['type'] != 'CloseStream') return;
+          await connection.sendText(<String, Object?>{
+            'type': 'Results',
+            'is_final': true,
+            'channel': <String, Object?>{
+              'alternatives': <Object?>[
+                <String, Object?>{'transcript': '第一部分'},
+              ],
+            },
+          });
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await connection.sendText(<String, Object?>{
+            'type': 'Results',
+            'is_final': true,
+            'channel': <String, Object?>{
+              'alternatives': <Object?>[
+                <String, Object?>{'transcript': '第二部分'},
+              ],
+            },
+          });
+        });
+      });
+      addTearDown(ws.close);
+      final sink = _StreamSink();
+      const adapter = AsrDeepgramNovaAdapter(
+        closeTailWindow: Duration(milliseconds: 80),
+      );
+      final session = adapter.openStream(
+        _profile(
+          id: 'p_testdgtail',
+          provider: AsrProviderIds.deepgramNova,
+          baseUrl: '${ws.wsBase}/v1/listen',
+          model: 'nova-3',
+        ),
+        const AsrSecretBundle(apiKey: 'key-dg-tail'),
+        sink.output,
+      );
+      addTearDown(session.close);
+      await ws.waitForConnections(1);
+      await sink.ready.future.timeout(const Duration(seconds: 3));
+      session.sendPcm16(Uint8List(3200));
+      final watch = Stopwatch()..start();
+      await session.close().timeout(const Duration(seconds: 3));
+      watch.stop();
+      expect(sink.finals, <String>['第一部分 第二部分']);
+      expect(sink.errors, isEmpty);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+    });
   });
 
   group('elevenLabsScribe', () {
@@ -760,7 +964,12 @@ void main() {
       await sink.ready.future.timeout(const Duration(seconds: 3));
       final connection = ws.connections.single;
       expect(connection.uri.queryParameters['model'], 'realtime-test-model');
+      expect(
+        connection.uri.queryParameters['input_audio_format'],
+        'pcm_s16le_16000',
+      );
       expect(connection.headers['authorization'], <String>['Bearer key-together']);
+      expect(connection.headers['openai-beta'], <String>['realtime=v1']);
 
       final pcm = Uint8List.fromList(List<int>.filled(3200, 3));
       session.sendPcm16(pcm);
@@ -784,7 +993,11 @@ void main() {
       expect(clientMessages.first['type'], 'session.update');
       final updateSession =
           (clientMessages.first['session'] as Map<String, dynamic>);
-      expect(updateSession['input_audio_format'], 'pcm16');
+      expect(
+        AsrTogetherRealtimeAdapter.inputAudioFormat,
+        'pcm_s16le_16000',
+      );
+      expect(updateSession['input_audio_format'], 'pcm_s16le_16000');
       expect(
         (updateSession['input_audio_transcription'] as Map)['model'],
         'realtime-test-model',
@@ -798,6 +1011,41 @@ void main() {
       );
     });
 
+
+    test('server closing mid-take surfaces a retryable network error', () async {
+      final ws = await FakeCloudWsServer.start((connection) {
+        var closed = false;
+        connection.incoming.listen((data) async {
+          if (closed || data is! String) return;
+          final map = jsonDecode(data) as Map<String, dynamic>;
+          if (map['type'] != 'input_audio_buffer.append') return;
+          closed = true;
+          await connection.close();
+        });
+      });
+      addTearDown(ws.close);
+      final sink = _StreamSink();
+      const adapter = AsrTogetherRealtimeAdapter();
+      final session = adapter.openStream(
+        _profile(
+          id: 'p_testtogetherclose',
+          provider: AsrProviderIds.togetherRealtime,
+          baseUrl: '${ws.wsBase}/v1/realtime',
+          model: 'realtime-test-model',
+        ),
+        const AsrSecretBundle(apiKey: 'key-together-close'),
+        sink.output,
+      );
+      addTearDown(session.close);
+      await ws.waitForConnections(1);
+      await sink.ready.future.timeout(const Duration(seconds: 3));
+      session.sendPcm16(Uint8List(3200));
+      await sink.failed.future.timeout(const Duration(seconds: 3));
+      expect(sink.errors.single.kind, AsrProviderErrorKind.network);
+      expect(sink.errors.single.retryable, isTrue);
+      expect(sink.finals, isEmpty);
+    });
+
     test('error classifier maps auth and quota without raw text', () {
       final auth = mapTogetherRealtimeError(
         code: 'authentication_error',
@@ -808,6 +1056,38 @@ void main() {
       final quota = mapTogetherRealtimeError(code: 'rate_limit_exceeded');
       expect(quota.kind, AsrProviderErrorKind.quota);
       expect(quota.retryable, isTrue);
+    });
+  });
+
+  group('CloudPcmQueue', () {
+    test('keeps offset order and drops oldest bytes past maxBytes', () {
+      final queue = CloudPcmQueue(maxBytes: 6);
+      final drop1 = queue.add(Uint8List.fromList(<int>[1, 2, 3, 4]));
+      final drop2 = queue.add(Uint8List.fromList(<int>[5, 6, 7, 8]));
+      expect(drop1, 0);
+      expect(drop2, 2);
+      expect(queue.length, 6);
+      expect(queue.take(3), <int>[3, 4, 5]);
+      expect(queue.length, 3);
+      queue.add(Uint8List.fromList(<int>[9, 10, 11]));
+      expect(queue.length, 6);
+      expect(queue.takeRemaining(), <int>[6, 7, 8, 9, 10, 11]);
+      expect(queue.isEmpty, isTrue);
+      expect(queue.take(4), isEmpty);
+    });
+
+    test('take across chunk boundaries compacts without losing bytes', () {
+      final queue = CloudPcmQueue();
+      for (var i = 0; i < 80; i++) {
+        queue.add(Uint8List.fromList(<int>[i, i + 1]));
+      }
+      expect(queue.length, 160);
+      final first = queue.take(100);
+      expect(first, hasLength(100));
+      expect(first.first, 0);
+      expect(first.last, 50);
+      expect(queue.takeRemaining(), hasLength(60));
+      expect(queue.isEmpty, isTrue);
     });
   });
 }

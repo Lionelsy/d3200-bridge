@@ -208,6 +208,23 @@ class AsrProfileStore {
       final raw = await legacy.readAsString();
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return AsrProfilesDocument.empty;
+      // Only migrate when the legacy JSON actually contains at least one
+      // recognizable settings field; an unrelated/empty JSON object must not
+      // become an empty `p_legacy001` profile.
+      const recognizableFields = <String>{
+        'enabled',
+        'baseUrl',
+        'apiKeyRef',
+        'model',
+        'language',
+        'mode',
+        'protocol',
+        'chunkSeconds',
+        'timeoutMs',
+      };
+      if (!decoded.keys.any((key) => recognizableFields.contains(key))) {
+        return AsrProfilesDocument.empty;
+      }
       legacySettings = AsrSettings.fromJson(decoded);
     } catch (_) {
       // A corrupt legacy file must not be migrated into an empty profile that

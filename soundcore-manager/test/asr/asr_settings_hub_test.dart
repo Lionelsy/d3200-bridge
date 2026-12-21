@@ -470,6 +470,35 @@ void main() {
     );
   }
 
+  testWidgets('OpenAI preset editor saves the languages[] languageField option', (
+    tester,
+  ) async {
+    final c = _hubController();
+    await pumpAsrHub(tester, controller: c, locale: AppLocale.zh);
+    final add = find.byKey(const ValueKey('settings-asr-add'));
+    await tester.ensureVisible(add);
+    await tester.pump();
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-asr-preset-openai')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      _textField(const ValueKey('settings-asr-api-key')),
+      'sk-openai',
+    );
+    final save = find.byKey(const ValueKey('settings-asr-save'));
+    await tester.ensureVisible(save);
+    await tester.pump();
+    await tester.tap(save);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(c.savedProfiles, hasLength(1));
+    final saved = c.savedProfiles.single;
+    expect(saved.provider, AsrProviderIds.openAi);
+    expect(saved.options['fieldProfile'], 'openai');
+    expect(saved.options['languageField'], 'languages[]');
+  });
+
   testWidgets('blocked transaction banner exposes retry and discard actions', (
     tester,
   ) async {

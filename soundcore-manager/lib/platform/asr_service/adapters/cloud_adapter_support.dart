@@ -207,3 +207,96 @@ Future<void> abortableDelay(
   abort.whenAborted.then((_) => finish());
   await completer.future;
 }
+
+/// Offset-based PCM queue: O(1) append and no repeated whole-buffer copies.
+///
+/// When [maxBytes] is set, appending past the bound drops the oldest bytes so
+/// audio buffered during a slow handshake cannot grow memory without limit.
+class CloudPcmQueue {
+  CloudPcmQueue({this.maxBytes});
+
+  final int? maxBytes;
+  final List<Uint8List> _chunks = <Uint8List>[];
+  int _head = 0;
+  int _headOffset = 0;
+  int _length = 0;
+
+  int get length => _length;
+  bool get isEmpty => _length == 0;
+  bool get isNotEmpty => _length > 0;
+
+  /// Appends [chunk] and returns the number of oldest bytes dropped by the
+  /// [maxBytes] bound (0 when nothing was dropped).
+  int add(Uint8List chunk) {
+    if (chunk.isEmpty) return 0;
+    _chunks.add(chunk);
+    _length += chunk.length;
+    final limit = maxBytes;
+    if (limit == null || _length <= limit) return 0;
+    return dropOldest(_length - limit);
+  }
+
+  /// Drops up to [count] oldest bytes and returns how many were removed.
+  int dropOldest(int count) {
+    if (count <= 0 || _length == 0) return 0;
+    var remaining = count > _length ? _length : count;
+    final dropped = remaining;
+    while (remaining > 0) {
+      final chunk = _chunks[_head];
+      final available = chunk.length - _headOffset;
+      final step = remaining < available ? remaining : available;
+      _headOffset += step;
+      _length -= step;
+      remaining -= step;
+      if (_headOffset >= chunk.length) {
+        _headOffset = 0;
+        _head++;
+        if (_head > 32 && _head * 2 >= _chunks.length) {
+          _chunks.removeRange(0, _head);
+          _head = 0;
+        } else if (_head >= _chunks.length) {
+          _chunks.clear();
+          _head = 0;
+        }
+      }
+    }
+    return dropped;
+  }
+
+  Uint8List take(int count) {
+    if (count <= 0 || _length == 0) return Uint8List(0);
+    final n = count > _length ? _length : count;
+    final out = Uint8List(n);
+    var written = 0;
+    while (written < n) {
+      final chunk = _chunks[_head];
+      final available = chunk.length - _headOffset;
+      final copyLength = n - written < available ? n - written : available;
+      out.setRange(written, written + copyLength, chunk, _headOffset);
+      written += copyLength;
+      _headOffset += copyLength;
+      _length -= copyLength;
+      if (_headOffset >= chunk.length) {
+        _headOffset = 0;
+        _head++;
+        if (_head > 32 && _head * 2 >= _chunks.length) {
+          _chunks.removeRange(0, _head);
+          _head = 0;
+        } else if (_head >= _chunks.length) {
+          _chunks.clear();
+          _head = 0;
+        }
+      }
+    }
+    return out;
+  }
+
+  Uint8List takeRemaining() => take(_length);
+
+  void clear() {
+    _chunks.clear();
+    _head = 0;
+    _headOffset = 0;
+    _length = 0;
+  }
+}

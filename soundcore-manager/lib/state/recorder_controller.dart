@@ -27,6 +27,7 @@ import '../platform/app_paths.dart';
 import '../platform/asr_config.dart';
 import '../platform/asr_local_transcription.dart';
 import '../platform/asr_profile.dart';
+import '../platform/asr_provider_registry.dart';
 import '../platform/asr_secret_bundle.dart';
 import '../platform/asr_service.dart';
 import '../platform/asr_transport.dart';
@@ -1527,10 +1528,16 @@ class RecorderController extends ChangeNotifier {
           } else {
             asrEnabled = false;
             _clearLivePartial(immediate: true);
+            try {
+              await _asr.stop();
+            } catch (_) {}
           }
         } catch (error) {
           asrEnabled = false;
           _clearLivePartial(immediate: true);
+          try {
+            await _asr.stop();
+          } catch (_) {}
           stderr.writeln(
             '[Asr] profile switch restart failed: '
             '${redactAsrSecretText('$error')}',
@@ -1578,7 +1585,6 @@ class RecorderController extends ChangeNotifier {
 
   Future<AsrProfileSaveResult> deleteAsrProfile(String profileId) {
     return _enqueueAsrOp(() async {
-      final wasActive = activeAsrProfileId == profileId;
       AsrProfileSaveResult result;
       try {
         result = await _asr.deleteProfile(profileId);
@@ -1591,7 +1597,7 @@ class RecorderController extends ChangeNotifier {
       }
       _adoptAsrProfilesDocument(result.document);
       await _refreshAsrProfileCredentials();
-      if (result.ok && wasActive && asrEnabled) {
+      if (activeAsrProfileId == null && asrEnabled) {
         asrEnabled = false;
         _clearLivePartial(immediate: true);
         try {
@@ -1617,6 +1623,13 @@ class RecorderController extends ChangeNotifier {
       }
       _adoptAsrProfilesDocument(result.document);
       await _refreshAsrProfileCredentials();
+      if (activeAsrProfileId == null && asrEnabled) {
+        asrEnabled = false;
+        _clearLivePartial(immediate: true);
+        try {
+          await _asr.stop();
+        } catch (_) {}
+      }
       notifyListeners();
       return result;
     });
@@ -1636,7 +1649,7 @@ class RecorderController extends ChangeNotifier {
       }
       _adoptAsrProfilesDocument(result.document);
       await _refreshAsrProfileCredentials();
-      if (result.ok && activeAsrProfileId == null && asrEnabled) {
+      if (activeAsrProfileId == null && asrEnabled) {
         asrEnabled = false;
         _clearLivePartial(immediate: true);
         try {
@@ -2530,6 +2543,10 @@ class RecorderController extends ChangeNotifier {
     // Hand-edited legacy rows with an invalid URL or the empty migrated
     // legacy placeholder stay unconfigured (fail-closed).
     if (raw.isNotEmpty && normalizedAsrBaseUrl(raw) == null) return false;
+    final adapter = AsrProviderRegistry.byId(profile.provider);
+    if (adapter?.capabilities.requiresBaseUrl ?? false) {
+      return raw.isNotEmpty;
+    }
     if (raw.isEmpty && profile.id == AsrProfileStoreLimits.legacyProfileId) {
       return false;
     }

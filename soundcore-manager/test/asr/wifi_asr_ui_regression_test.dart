@@ -13,6 +13,7 @@ import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/platform/app_paths.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
 import 'package:anker_recorder/platform/asr_profile.dart';
+import 'package:anker_recorder/platform/asr_secret_bundle.dart';
 import 'package:anker_recorder/platform/asr_local_transcription.dart';
 import 'package:anker_recorder/platform/asr_service.dart';
 import 'package:anker_recorder/platform/asr_transport.dart';
@@ -3448,6 +3449,20 @@ class _AsrUiController extends RecorderController {
     toggleValues.add(value);
     asrEnabled = value;
     notifyListeners();
+  }
+
+  @override
+  Future<AsrTranscriptionTestResult> testAsrProfile(
+    AsrProfile profile, {
+    AsrSecretBundle? secretFields,
+    bool savedProfile = true,
+  }) async {
+    testCalls++;
+    return const AsrTranscriptionTestResult(
+      kind: AsrTranscriptionTestKind.success,
+      message: 'ok',
+      text: 'ok',
+    );
   }
 
   @override

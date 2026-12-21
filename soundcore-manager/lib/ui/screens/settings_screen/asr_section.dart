@@ -61,6 +61,7 @@ class _AsrSectionState extends State<_AsrSection> {
   String _authMode = 'appKey';
   String _fileMode = 'auto';
   String _fieldProfile = 'openai';
+  String _languageField = '';
   bool _profileEditMode = false;
   bool _editorOpen = true;
   bool _profilesUnsupported = false;
@@ -74,6 +75,7 @@ class _AsrSectionState extends State<_AsrSection> {
   String _baselineAuthMode = 'appKey';
   String _baselineFileMode = 'auto';
   String _baselineFieldProfile = 'openai';
+  String _baselineLanguageField = '';
 
   bool get _isDirty {
     if (!_loaded) return false;
@@ -91,6 +93,7 @@ class _AsrSectionState extends State<_AsrSection> {
                 _authMode != _baselineAuthMode ||
                 _fileMode != _baselineFileMode ||
                 _fieldProfile != _baselineFieldProfile ||
+                _languageField != _baselineLanguageField ||
                 _appId.text.trim().isNotEmpty ||
                 _apiSecret.text.trim().isNotEmpty ||
                 _accessToken.text.trim().isNotEmpty)) ||
@@ -186,6 +189,8 @@ class _AsrSectionState extends State<_AsrSection> {
     final initialFieldProfile =
         formProfile?.optionString('fieldProfile') ??
         (provider == AsrProviderIds.openAi ? 'openai' : '');
+    final initialLanguageField =
+        formProfile?.optionString(AsrOpenAiAdapter.languageFieldOption) ?? '';
     final label = formProfile?.label ?? '';
     final baseUrl = useProfileEditor ? formProfile.baseUrl : settings.baseUrl;
     final model = useProfileEditor ? formProfile.model : settings.model;
@@ -230,6 +235,7 @@ class _AsrSectionState extends State<_AsrSection> {
       _authMode = initialAuth;
       _fileMode = initialFileMode;
       _fieldProfile = initialFieldProfile;
+      _languageField = initialLanguageField;
       _extraOptionName.clear();
       _extraOptionValue.clear();
       _legacyOptions = <String, Object?>{...?formProfile?.options};
@@ -241,6 +247,7 @@ class _AsrSectionState extends State<_AsrSection> {
       _baselineAuthMode = initialAuth;
       _baselineFileMode = initialFileMode;
       _baselineFieldProfile = initialFieldProfile;
+      _baselineLanguageField = initialLanguageField;
       _baselineUrl = baseUrl;
       _baselineModel = model;
       _baselineLanguage = language;
@@ -357,6 +364,28 @@ class _AsrSectionState extends State<_AsrSection> {
   bool _isCloudProvider(String providerId) =>
       providerId != AsrProviderIds.inference;
 
+  bool _isProfileConfigured(String? id) {
+    if (id == null) return false;
+    AsrProfile? profile;
+    for (final item in _profiles) {
+      if (item.id == id) {
+        profile = item;
+        break;
+      }
+    }
+    if (profile == null) return false;
+    final raw = profile.baseUrl.trim();
+    if (raw.isNotEmpty && normalizedAsrBaseUrl(raw) == null) return false;
+    final adapter = _adapterFor(profile.provider);
+    if (adapter?.capabilities.requiresBaseUrl ?? false) {
+      return raw.isNotEmpty;
+    }
+    if (raw.isEmpty && profile.id == AsrProfileStoreLimits.legacyProfileId) {
+      return false;
+    }
+    return true;
+  }
+
   AsrProviderAdapter? _adapterFor(String providerId) =>
       AsrProviderRegistry.byId(providerId);
 
@@ -419,6 +448,7 @@ class _AsrSectionState extends State<_AsrSection> {
     _baselineAuthMode = _authMode;
     _baselineFileMode = _fileMode;
     _baselineFieldProfile = _fieldProfile;
+    _baselineLanguageField = _languageField;
     _baselineUrl = _baseUrl.text;
     _baselineModel = _model.text;
     _baselineLanguage = _language.text;
@@ -455,6 +485,7 @@ class _AsrSectionState extends State<_AsrSection> {
     _authMode = _defaultAuthModeFor(providerId);
     _fileMode = 'auto';
     _fieldProfile = providerId == AsrProviderIds.openAi ? 'openai' : '';
+    _languageField = '';
     _resourceId.text = providerId == AsrProviderIds.doubaoStream
         ? 'volc.seedasr.sauc.duration'
         : '';
@@ -494,6 +525,8 @@ class _AsrSectionState extends State<_AsrSection> {
       _fieldProfile =
           profile.optionString('fieldProfile') ??
           (profile.provider == AsrProviderIds.openAi ? 'openai' : '');
+      _languageField =
+          profile.optionString(AsrOpenAiAdapter.languageFieldOption) ?? '';
       _resourceId.text =
           profile.optionString('resourceId') ??
           (profile.provider == AsrProviderIds.doubaoStream
@@ -611,6 +644,9 @@ class _AsrSectionState extends State<_AsrSection> {
       _fieldProfile =
           (entry.options['fieldProfile'] as String?) ??
           (entry.providerId == AsrProviderIds.openAi ? 'openai' : '');
+      _languageField =
+          (entry.options[AsrOpenAiAdapter.languageFieldOption] as String?) ??
+          '';
       _apiKey.clear();
       _appId.clear();
       _apiSecret.clear();
@@ -663,6 +699,12 @@ class _AsrSectionState extends State<_AsrSection> {
       case AsrProviderIds.openAi:
         if (_fieldProfile.isNotEmpty) {
           options['fieldProfile'] = _fieldProfile;
+        }
+        final languageField = _languageField.trim();
+        if (languageField.isNotEmpty) {
+          options[AsrOpenAiAdapter.languageFieldOption] = languageField;
+        } else {
+          options.remove(AsrOpenAiAdapter.languageFieldOption);
         }
         if (_isAuthNone(_authMode)) {
           options[AsrSecretSchema.authModeOption] =
@@ -746,6 +788,11 @@ class _AsrSectionState extends State<_AsrSection> {
       _showSnack(l.asrErrorInvalidUrl);
       return;
     }
+    final adapter = _adapterFor(_provider);
+    if ((adapter?.capabilities.requiresBaseUrl ?? false) && rawUrl.isEmpty) {
+      _showSnack(l.settingsAsrProfileBaseUrlRequired);
+      return;
+    }
     final controller = context.read<RecorderController>();
     final profile = _profileFromForm(l);
     setState(() {
@@ -808,6 +855,8 @@ class _AsrSectionState extends State<_AsrSection> {
         _fieldProfile =
             next.optionString('fieldProfile') ??
             (next.provider == AsrProviderIds.openAi ? 'openai' : '');
+        _languageField =
+            next.optionString(AsrOpenAiAdapter.languageFieldOption) ?? '';
         _resourceId.text =
             next.optionString('resourceId') ??
             (next.provider == AsrProviderIds.doubaoStream
@@ -847,6 +896,7 @@ class _AsrSectionState extends State<_AsrSection> {
     _authMode = _defaultAuthModeFor(_provider);
     _fileMode = 'auto';
     _fieldProfile = '';
+    _languageField = '';
     _mode = AsrMode.auto;
     _protocol = AsrApiProtocol.openAi;
     _apiKey.clear();
@@ -2069,14 +2119,70 @@ class _AsrSectionState extends State<_AsrSection> {
     });
     late final AsrTranscriptionTestResult result;
     try {
-      result = await controller.testAsrTranscription(
-        baseUrl: _baseUrl.text,
-        model: _model.text,
-        language: _language.text,
-        timeoutMs: rawTimeout,
-        apiKey: key.isEmpty ? null : key,
-        protocol: _protocol,
-      );
+      final rawUrl = _baseUrl.text.trim();
+      final sameAddress =
+          normalizedAsrBaseUrl(rawUrl) ==
+          normalizedAsrBaseUrl(_settings.baseUrl);
+      final hasSavedKey = (_settings.apiKeyRef ?? '').isNotEmpty;
+      final savedRef = sameAddress
+          ? switch (_settings.apiKeyRef) {
+              AsrSettings.apiKeyRefKeychain => AsrSecretRefs.legacyKeychain,
+              AsrSettings.apiKeyRefFile => AsrSecretRefs.legacyFile,
+              _ => null,
+            }
+          : null;
+      final memorySaved =
+          sameAddress && hasSavedKey && savedRef == null && _settings.apiKeyRef == AsrSettings.apiKeyRefMemory;
+      if (key.isEmpty && hasSavedKey && !sameAddress) {
+        result = AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.keyRequired,
+          message: l.asrTestNewAddressNeedsKey,
+        );
+      } else if (key.isEmpty && memorySaved) {
+        result = await controller.testAsrTranscription(
+          baseUrl: _baseUrl.text,
+          model: _model.text,
+          language: _language.text,
+          timeoutMs: rawTimeout,
+          apiKey: null,
+          protocol: _protocol,
+        );
+      } else {
+        final provider = _protocol == AsrApiProtocol.inference
+            ? AsrProviderIds.inference
+            : AsrProviderIds.openAi;
+        final options = <String, Object?>{..._legacyOptions};
+        if (provider == AsrProviderIds.openAi) {
+          if (key.isEmpty && savedRef == null) {
+            options[AsrSecretSchema.authModeOption] =
+                AsrSecretSchema.authModeNone;
+          } else {
+            options.remove(AsrSecretSchema.authModeOption);
+          }
+        }
+        final profile = AsrProfile(
+          id: AsrProfileStoreLimits.legacyProfileId,
+          label: provider == AsrProviderIds.inference ? 'inference' : 'OpenAI',
+          provider: provider,
+          baseUrl: rawUrl,
+          model: _model.text.trim(),
+          language: _language.text.trim(),
+          mode: provider == AsrProviderIds.inference ? AsrMode.batch : _mode,
+          chunkSeconds:
+              int.tryParse(_chunkSeconds.text.trim()) ??
+              AsrSettings.defaultChunkSeconds,
+          timeoutMs: rawTimeout,
+          options: options,
+          secretRef: savedRef,
+        );
+        result = await controller.testAsrProfile(
+          profile,
+          secretFields: key.isEmpty
+              ? null
+              : AsrSecretBundle(apiKey: key),
+          savedProfile: false,
+        );
+      }
     } finally {
       if (mounted) setState(() => _testing = false);
     }
@@ -2166,7 +2272,7 @@ class _AsrSectionState extends State<_AsrSection> {
                 _loaded &&
                 (_settings.hasBaseUrl ||
                     c.asrConfigured ||
-                    _activeProfileId != null);
+                    _isProfileConfigured(_activeProfileId));
             // Only a confirmed-usable service may be toggled: ready (running)
             // or stopped (configured but idle). failed/unavailable must grey
             // the switch out; unknown (not loaded/probed) and starting (probe

@@ -868,6 +868,133 @@ void main() {
     }
   });
 
+  test('delete active profile disables asrEnabled and stops the service', () async {
+    final profile = _profile(
+      id: 'p_ctrl_del',
+      provider: AsrProviderIds.doubaoStream,
+      options: const <String, Object?>{
+        'resourceId': 'volc.seedasr.sauc.duration',
+        'authMode': 'appKey',
+      },
+    );
+    final asr = await _serviceFor(
+      profile: profile,
+      secret: const AsrSecretBundle(appId: 'app-del', accessToken: 'token-del'),
+    );
+    final c = _controller(asr);
+    await c.loadAsrSettings();
+    await c.loadAsrProfiles();
+    await c.setAsrEnabled(true);
+    expect(c.asrEnabled, isTrue);
+    await waitUntil(
+      () => asr.health.value == AsrServiceHealth.ready,
+      reason: 'service ready after enabling',
+    );
+
+    final deleted = await c.deleteAsrProfile(profile.id);
+    expect(deleted.ok, isTrue);
+    expect(c.activeAsrProfileId, isNull);
+    expect(c.asrEnabled, isFalse);
+    await waitUntil(
+      () => asr.health.value != AsrServiceHealth.ready,
+      reason: 'service stopped after deleting the active profile',
+    );
+  });
+
+  test('paraformer without baseUrl is unconfigured in the controller', () async {
+    final profile = _profile(
+      id: 'p_ctrl_para',
+      provider: AsrProviderIds.dashscopeParaformer,
+      model: 'paraformer-realtime-v2',
+    );
+    final asr = await _serviceFor(
+      profile: profile,
+      secret: const AsrSecretBundle(apiKey: 'key-para-ctrl'),
+    );
+    final c = _controller(asr);
+    await c.loadAsrSettings();
+    await c.loadAsrProfiles();
+    expect(c.asrConfigured, isFalse);
+    final saved = await c.saveAsrProfile(
+      profile: AsrProfile(
+        id: 'p_ctrl_para2',
+        label: 'Paraformer 2',
+        provider: AsrProviderIds.dashscopeParaformer,
+        model: 'paraformer-realtime-v2',
+      ),
+      secretFields: const AsrSecretBundle(apiKey: 'key-para-ctrl2'),
+    );
+    expect(saved.ok, isFalse);
+    expect(saved.failure, AsrProfileSaveFailure.invalidProfile);
+    expect(saved.message, _zh.settingsAsrProfileBaseUrlRequired);
+  });
+
+  test('streaming-only cloud profiles fail closed for local file transcription', () async {
+    final ws = await FakeCloudWsServer.start((connection) {
+      connection.incoming.listen((_) {});
+    });
+    addTearDown(ws.close);
+    final providers = <({String provider, String baseUrl, String model})>[
+      (
+        provider: AsrProviderIds.xfyunRtasr,
+        baseUrl: '${ws.wsBase}/v1/ws',
+        model: '',
+      ),
+      (
+        provider: AsrProviderIds.dashscopeParaformer,
+        baseUrl: '${ws.wsBase}/api-ws/v1/inference',
+        model: 'paraformer-realtime-v2',
+      ),
+      (
+        provider: AsrProviderIds.deepgramNova,
+        baseUrl: '${ws.wsBase}/v1/listen',
+        model: 'nova-3',
+      ),
+      (
+        provider: AsrProviderIds.togetherRealtime,
+        baseUrl: '${ws.wsBase}/v1/realtime',
+        model: 'realtime-test-model',
+      ),
+    ];
+    var fileId = 3040;
+    for (final entry in providers) {
+      fileId++;
+      final path = _writeWav16k(fileId, 1);
+      final suffix = fileId;
+      final asr = await _serviceFor(
+        profile: _profile(
+          id: 'p_nofile_$suffix',
+          provider: entry.provider,
+          baseUrl: entry.baseUrl,
+          model: entry.model,
+          timeoutMs: 2000,
+        ),
+        secret: const AsrSecretBundle(
+          appId: 'app-nofile',
+          apiKey: 'key-nofile',
+          apiSecret: 'secret-nofile',
+        ),
+      );
+      final c = _controller(asr);
+      await c.loadAsrSettings();
+
+      final outcome = await c.transcribeLocalExport(path);
+
+      expect(
+        outcome.status,
+        LocalTranscriptionStatus.failed,
+        reason: entry.provider,
+      );
+      expect(outcome.text, isEmpty, reason: entry.provider);
+      expect(
+        outcome.message,
+        contains(_zh.settingsAsrErrorFileNotSupported),
+        reason: entry.provider,
+      );
+    }
+    expect(ws.connections, isEmpty);
+  });
+
   test('xfyunIat local file splits >55 s into multiple signed sessions', () async {
     final ws = await FakeCloudWsServer.start((connection) {
       connection.incoming.listen((data) async {

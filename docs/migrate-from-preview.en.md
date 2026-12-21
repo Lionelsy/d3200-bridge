@@ -125,14 +125,17 @@ The directory name with the bundle ID under Application Support is determined by
 
 ## Keychain migration
 
-The ASR key is normally stored in the macOS Keychain; the current service is `io.github.lionelsy.d3200bridge.asr` (account `api-key`), and older generations used two historical services: the old preview app's `dev.d3200.bridge.asr` and the earliest generation's `com.anker.ankerRecorder.asr`. Migration is performed automatically by the new app on the first read of the key; no manual export or modification of Keychain items is required:
+In the current multi-service configuration (`asr_profiles.json`), each service's credentials are isolated per profile in the macOS Keychain: service `io.github.lionelsy.d3200bridge.asr`, account `profile.<profileId>`; when the Keychain is unavailable (for example, Keychain probing fails under an ad-hoc signed sandbox build), the app falls back to the 0600 file `Library/Application Support/AnkerRecorder/asr_secrets/<profileId>.json` inside the container or memory only (re-enter after restart).
 
-- On first read, if the current service `io.github.lionelsy.d3200bridge.asr` already has an item, it is used directly; if not, the app checks the legacy services in "preview first" order: first `dev.d3200.bridge.asr`, then `com.anker.ankerRecorder.asr`; it reads only the first legacy item found and migrates it to the current service, and does not continue reading the other legacy item.
+The legacy single-service default credential (account `api-key`) and its two historical services are migrated read-only: the old preview app's `dev.d3200.bridge.asr` and the earliest generation's `com.anker.ankerRecorder.asr`. No manual export or modification of Keychain items is required:
+
+- On the first read of the legacy default key, if the current service `io.github.lionelsy.d3200bridge.asr` already has an item for the `api-key` account, it is used directly; if not, the app checks the legacy services in "preview first" order: first `dev.d3200.bridge.asr`, then `com.anker.ankerRecorder.asr`; it reads only the first legacy item found and migrates it to the `api-key` account of the current service, and does not continue reading the other legacy item.
 - If the user upgraded across multiple generations and changed the key in between, the preview item wins, avoiding retrieval of an older-generation key.
-- Reading a legacy item does not delete it; deleting the ASR key in Settings clears the current service and both legacy items, preventing a leftover copy from reappearing through the migration path.
-- When neither legacy item exists, Settings shows unconfigured; re-enter the key. Migration does not and should not show the real key in any terminal command, log, or screenshot.
-- When the Keychain is unavailable (for example, Keychain probing fails under an ad-hoc signed sandbox build), the app stores the ASR key in the 0600 file `asr_api_key` inside the container; that file is already copied as the second path in App container migration and needs no separate handling.
-- Migration targets only the fixed service and account for the ASR API key; it does not read, migrate, or delete other applications' Keychain items.
+- Reading a legacy item does not delete it; the migrated configuration references the default credential through a read-only legacy reference (`legacy-keychain` / `legacy-file0600`), and the legacy `asr_settings.json` is never rewritten or deleted.
+- Deleting a transcription service or clearing its credentials in Settings removes only that service's own profile credentials (`profile.<profileId>` or the matching 0600 file); it does not delete the default `api-key` item of the current service or the two legacy service items, and the read-only legacy references remain in place.
+- When neither legacy item nor the default `api-key` item exists, the legacy configuration shows unconfigured; re-enter the key. Migration does not and should not show the real key in any terminal command, log, or screenshot.
+- When the Keychain is unavailable for the legacy path (for example, Keychain probing fails under an ad-hoc signed sandbox build), the app stores the legacy ASR key in the 0600 file `asr_api_key` inside the container; that file is already copied as the second path in app container migration and needs no separate handling. Profile credentials use the `asr_secrets/<profileId>.json` files above in the same `AnkerRecorder` directory and are copied with the container as described.
+- Migration targets only the fixed service and account for the legacy default ASR key; it does not read, migrate, or delete other applications' Keychain items or other profiles' items.
 
 ## Install receipts and permissions
 

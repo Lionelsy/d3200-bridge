@@ -38,6 +38,8 @@ import 'dart:io';
 
 import 'package:anker_recorder/platform/app_paths.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
+import 'package:anker_recorder/platform/asr_profile.dart';
+import 'package:anker_recorder/platform/asr_secret_bundle.dart';
 import 'package:anker_recorder/platform/asr_service.dart';
 import 'package:anker_recorder/state/asr_settings_store.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
@@ -727,7 +729,13 @@ void main() {
       isNotNull,
       reason: 'stopped 时「重新检查服务」必须可点',
     );
-    expect(_textInside('重新检查服务'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(_asrGroup),
+        matching: find.text('重新检查服务'),
+      ),
+      findsOneWidget,
+    );
     expect(
       tester.getTopRight(_recheckButtonFinder()).dx,
       closeTo(tester.getTopRight(find.byKey(_asrGroup)).dx, 0.5),
@@ -2480,6 +2488,23 @@ class _AsrTestController extends RecorderController {
   }
 
   @override
+  Future<AsrTranscriptionTestResult> testAsrProfile(
+    AsrProfile profile, {
+    AsrSecretBundle? secretFields,
+    bool savedProfile = true,
+  }) async {
+    testCalls++;
+    lastTestProtocol = profile.provider == AsrProviderIds.inference
+        ? AsrApiProtocol.inference
+        : AsrApiProtocol.openAi;
+    return testResult ??
+        const AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.invalidUrl,
+          message: '未配置测试结果',
+        );
+  }
+
+  @override
   Future<AsrTranscriptionTestResult> testAsrTranscription({
     required String baseUrl,
     required String model,
@@ -2718,6 +2743,13 @@ Future<void> _tapProtocol(WidgetTester tester, AsrApiProtocol protocol) async {
     find.descendant(of: selector, matching: find.text(protocol.label)),
   );
   await tester.pump();
+  // Switching protocols toggles the privacy card above the form; re-anchor
+  // so callers can still find the control at large text scales.
+  final attached = find.byKey(_protocolField, skipOffstage: false);
+  if (attached.evaluate().isNotEmpty) {
+    await tester.ensureVisible(attached);
+    await tester.pump();
+  }
 }
 
 Finder _textField(Key key) =>

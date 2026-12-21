@@ -372,6 +372,54 @@ void main() {
       expect(merger.text, '');
       expect(merger.isEmpty, isTrue);
     });
+
+    test('invalid sn or rg results are skipped fail-closed', () {
+      final merger = XfyunIatResultMerger();
+      Map<String, Object?> result({
+        Object? sn,
+        String? pgs,
+        Object? rg,
+        List<Map<String, Object?>>? ws,
+      }) => <String, Object?>{
+        'sn': ?sn,
+        'pgs': ?pgs,
+        'rg': ?rg,
+        'ws': ws ??
+            <Object?>[
+              <String, Object?>{
+                'cw': <Object?>[
+                  <String, Object?>{'w': '甲', 'sc': 1},
+                ],
+              },
+            ],
+      };
+      expect(merger.apply(result(sn: 1, pgs: 'apd')), '甲');
+      expect(
+        merger.apply(result(sn: 2, pgs: 'rpl', rg: <Object?>['bad', 2])),
+        '甲',
+        reason: 'malformed rg skips the whole replacement result',
+      );
+      expect(
+        merger.apply(result(sn: 2, pgs: 'rpl', rg: <Object?>[0, 1])),
+        '甲',
+        reason: 'non-positive rg bounds are invalid',
+      );
+      expect(
+        merger.apply(result(sn: 'x', pgs: 'apd')),
+        '甲',
+        reason: 'malformed sn is skipped',
+      );
+      expect(
+        merger.apply(result(sn: -1, pgs: 'apd')),
+        '甲',
+        reason: 'non-positive sn is skipped',
+      );
+      expect(
+        merger.apply(result(sn: 2, pgs: 'apd')),
+        '甲甲',
+        reason: 'valid next result still applies after skipped frames',
+      );
+    });
   });
 
   group('IAT rotation state machine', () {
@@ -640,6 +688,144 @@ void main() {
       expect(errors.single.userMessageKey, AsrErrorKeys.auth);
       expect(errors.single.toString(), isNot(contains('raw-body')));
       expect(errors.single.toString(), isNot(contains('secret-test')));
+    });
+
+    test('early active status=2 while not closing emits onFinal', () async {
+      final wsServer = await FakeCloudWsServer.start((connection) {
+        connection.incoming.listen((data) async {
+          if (data is! String) return;
+          final map = jsonDecode(data) as Map<String, dynamic>;
+          final dataMap = map['data'];
+          if (dataMap is Map && dataMap['status'] != 2) {
+            await connection.sendText(<String, Object?>{
+              'code': 0,
+              'data': <String, Object?>{
+                'status': 1,
+                'result': <String, Object?>{
+                  'sn': 1,
+                  'pgs': 'apd',
+                  'ws': <Object?>[
+                    <String, Object?>{
+                      'cw': <Object?>[
+                        <String, Object?>{'w': '提前'},
+                      ],
+                    },
+                  ],
+                },
+              },
+            });
+            await connection.sendText(<String, Object?>{
+              'code': 0,
+              'data': <String, Object?>{
+                'status': 2,
+                'result': <String, Object?>{
+                  'sn': 2,
+                  'pgs': 'apd',
+                  'ls': true,
+                  'ws': <Object?>[
+                    <String, Object?>{
+                      'cw': <Object?>[
+                        <String, Object?>{'w': '结束'},
+                      ],
+                    },
+                  ],
+                },
+              },
+            });
+          }
+        });
+      });
+      addTearDown(wsServer.close);
+      final ready = Completer<void>();
+      final finals = <String>[];
+      final errors = <AsrProviderError>[];
+      final session = const AsrXfyunIatAdapter().openStream(
+        _iatProfile(
+          baseUrl: '${wsServer.wsBase}/v2/iat',
+          timeoutMs: 2000,
+        ),
+        _secret,
+        AsrStreamOutput(
+          onReady: () {
+            if (!ready.isCompleted) ready.complete();
+          },
+          onFinal: finals.add,
+          onError: errors.add,
+        ),
+      );
+      addTearDown(() async {
+        try {
+          await (session as AsrCancellableStreamSession).cancel();
+        } catch (_) {}
+      });
+      await wsServer.waitForConnections(1);
+      await ready.future.timeout(const Duration(seconds: 3));
+      session.sendPcm16(_pcmFrame());
+      await waitForCondition(
+        () => finals.isNotEmpty,
+        reason: 'early active final',
+      );
+      expect(finals, <String>['提前结束']);
+      expect(errors, isEmpty);
+    });
+
+    test('failure of an old active segment awaiting its final is not swallowed', () async {
+      var fakeNow = DateTime.utc(2026, 1, 1);
+      final wsServer = await FakeCloudWsServer.start((connection) {
+        connection.incoming.listen((data) async {
+          if (data is! String) return;
+          final map = jsonDecode(data) as Map<String, dynamic>;
+          final dataMap = map['data'];
+          if (connection.index == 0 &&
+              dataMap is Map &&
+              dataMap['status'] == 2) {
+            await connection.close();
+          }
+        });
+      });
+      addTearDown(wsServer.close);
+      final ready = Completer<void>();
+      final errors = <AsrProviderError>[];
+      final adapter = AsrXfyunIatAdapter(now: () => fakeNow);
+      final session = adapter.openStream(
+        _iatProfile(
+          baseUrl: '${wsServer.wsBase}/v2/iat',
+          timeoutMs: 3000,
+        ),
+        _secret,
+        AsrStreamOutput(
+          onReady: () {
+            if (!ready.isCompleted) ready.complete();
+          },
+          onError: errors.add,
+        ),
+      );
+      addTearDown(() async {
+        try {
+          await (session as AsrCancellableStreamSession).cancel();
+        } catch (_) {}
+      });
+      await wsServer.waitForConnections(1);
+      await ready.future.timeout(const Duration(seconds: 3));
+      session.sendPcm16(_pcmFrame());
+      await waitForCondition(
+        () => wsServer.connections[0].messages.isNotEmpty,
+        reason: 'first segment received audio',
+      );
+      fakeNow = fakeNow.add(const Duration(seconds: 45));
+      session.sendPcm16(_pcmFrame(amplitude: 0));
+      await wsServer.waitForConnections(2);
+      fakeNow = fakeNow.add(const Duration(seconds: 5));
+      for (var i = 0; i < 8; i++) {
+        session.sendPcm16(_pcmFrame(amplitude: 0));
+      }
+      await waitForCondition(
+        () => errors.isNotEmpty,
+        timeout: const Duration(seconds: 5),
+        reason: 'old active segment failure surfaces',
+      );
+      expect(errors.single.kind, AsrProviderErrorKind.network);
+      expect(errors.single.retryable, isTrue);
     });
 
     test('buildBatch/openStream invalid input fail closed', () {

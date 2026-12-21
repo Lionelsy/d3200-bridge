@@ -182,6 +182,16 @@ void main() {
     expect(await profilesFile().exists(), isFalse);
   });
 
+  test('legacy JSON without recognizable fields does not migrate', () async {
+    await legacyFile().writeAsString('{"unrelated":true,"version":1}');
+    final loaded = await AsrProfileStore().load();
+    expect(loaded.migratedLegacy, isFalse);
+    expect(loaded.corrupt, isFalse);
+    expect(loaded.profiles, isEmpty);
+    expect(loaded.activeProfileId, isNull);
+    expect(await profilesFile().exists(), isFalse);
+  });
+
   test('legacy file corrupt fails closed without creating an empty profile', () async {
     const corrupt = '{broken';
     await legacyFile().writeAsString(corrupt);

@@ -8126,25 +8126,25 @@ abstract class AppLocalizations {
   /// No description provided for @settingsAsrPrivacyBody.
   ///
   /// In zh, this message translates to:
-  /// **'转写期间音频会发送到 {host}；关闭转写后不会建立任何连接。凭据保存在钥匙串。'**
+  /// **'转写期间音频会发送到 {host}；关闭转写后不会自动建立连接，手动点击「重新检查服务」会发起一次连通性检查。'**
   String settingsAsrPrivacyBody(String host);
 
   /// No description provided for @settingsAsrPrivacyAudio.
   ///
   /// In zh, this message translates to:
-  /// **'发送内容：转写期间的 16 kHz 单声道音频，以及你主动测试时的 1.5 秒合成测试音（不含人声）。'**
+  /// **'发送内容：转写期间的 16 kHz 单声道音频（OpenAI 流式为 48 kHz），以及你主动测试时的 1.5 秒合成测试音（不含人声）。'**
   String get settingsAsrPrivacyAudio;
 
   /// No description provided for @settingsAsrPrivacyWhen.
   ///
   /// In zh, this message translates to:
-  /// **'发送时机：仅在录音进行中、在详情页点击转写，或点击「发送测试音频」时；关闭转写后不建立连接。'**
+  /// **'发送时机：仅在录音进行中、在详情页点击转写、点击「发送测试音频」，或手动点击「重新检查服务」时；关闭转写后不会自动建立连接。'**
   String get settingsAsrPrivacyWhen;
 
   /// No description provided for @settingsAsrPrivacyCredentials.
   ///
   /// In zh, this message translates to:
-  /// **'凭据存放：钥匙串（不可用时回退到 App 容器内 0600 文件）；日志不含密钥与音频。'**
+  /// **'凭据存放：钥匙串；不可用时依次回退到 App 容器内 0600 文件或仅内存（重启后需重新填写）；日志不含密钥与音频。'**
   String get settingsAsrPrivacyCredentials;
 
   /// No description provided for @settingsAsrPrivacyRetention.
@@ -8324,7 +8324,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsAsrProfileBlocked.
   ///
   /// In zh, this message translates to:
-  /// **'上次保存尚未确认，请先重新保存该服务'**
+  /// **'上次保存尚未确认，请在下方选择「重试保存」或「放弃未确认更改」'**
   String get settingsAsrProfileBlocked;
 
   /// No description provided for @settingsAsrProfileSecretSaveFailed.
@@ -8363,6 +8363,12 @@ abstract class AppLocalizations {
   /// **'豆包文件转写失败，当前仅支持实时录音转写'**
   String get settingsAsrErrorFileRealtimeOnly;
 
+  /// No description provided for @settingsAsrErrorFileNotSupported.
+  ///
+  /// In zh, this message translates to:
+  /// **'该服务暂不支持本地文件转写'**
+  String get settingsAsrErrorFileNotSupported;
+
   /// No description provided for @settingsAsrProfileDeleted.
   ///
   /// In zh, this message translates to:
@@ -8386,6 +8392,18 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'放弃未确认更改'**
   String get settingsAsrProfileBlockedDiscard;
+
+  /// No description provided for @settingsAsrProfileNoPending.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有待确认的保存。'**
+  String get settingsAsrProfileNoPending;
+
+  /// No description provided for @settingsAsrProfileBaseUrlRequired.
+  ///
+  /// In zh, this message translates to:
+  /// **'请填写服务地址后再保存'**
+  String get settingsAsrProfileBaseUrlRequired;
 
   /// No description provided for @settingsAsrOptionNoAuth.
   ///
@@ -8414,7 +8432,7 @@ abstract class AppLocalizations {
   /// No description provided for @asrHealthFailedNextStep.
   ///
   /// In zh, this message translates to:
-  /// **'请检查配置并点击「重新检测」，或点击「发送测试音频」验证服务'**
+  /// **'请检查配置并点击「重新检查服务」，或点击「发送测试音频」验证服务'**
   String get asrHealthFailedNextStep;
 
   /// No description provided for @asrHealthFailedWithNextStep.

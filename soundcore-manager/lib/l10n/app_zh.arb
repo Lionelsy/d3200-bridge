@@ -3592,7 +3592,7 @@
   "settingsAsrNoProfiles": "还没有添加服务",
   "settingsAsrLocalReserved": "本地引擎将在后续版本提供；当前可使用云端服务或填写本地地址。",
   "settingsAsrPrivacyTitle": "隐私说明",
-  "settingsAsrPrivacyBody": "转写期间音频会发送到 {host}；关闭转写后不会建立任何连接。凭据保存在钥匙串。",
+  "settingsAsrPrivacyBody": "转写期间音频会发送到 {host}；关闭转写后不会自动建立连接，手动点击「重新检查服务」会发起一次连通性检查。",
   "@settingsAsrPrivacyBody": {
     "placeholders": {
       "host": {
@@ -3600,9 +3600,9 @@
       }
     }
   },
-  "settingsAsrPrivacyAudio": "发送内容：转写期间的 16 kHz 单声道音频，以及你主动测试时的 1.5 秒合成测试音（不含人声）。",
-  "settingsAsrPrivacyWhen": "发送时机：仅在录音进行中、在详情页点击转写，或点击「发送测试音频」时；关闭转写后不建立连接。",
-  "settingsAsrPrivacyCredentials": "凭据存放：钥匙串（不可用时回退到 App 容器内 0600 文件）；日志不含密钥与音频。",
+  "settingsAsrPrivacyAudio": "发送内容：转写期间的 16 kHz 单声道音频（OpenAI 流式为 48 kHz），以及你主动测试时的 1.5 秒合成测试音（不含人声）。",
+  "settingsAsrPrivacyWhen": "发送时机：仅在录音进行中、在详情页点击转写、点击「发送测试音频」，或手动点击「重新检查服务」时；关闭转写后不会自动建立连接。",
+  "settingsAsrPrivacyCredentials": "凭据存放：钥匙串；不可用时依次回退到 App 容器内 0600 文件或仅内存（重启后需重新填写）；日志不含密钥与音频。",
   "settingsAsrPrivacyRetention": "留存：音频留存与服务商使用条款由 {provider} 决定。",
   "@settingsAsrPrivacyRetention": {
     "placeholders": {
@@ -3646,7 +3646,7 @@
   },
   "settingsAsrProfileUnsupportedSchema": "配置由更新版本的 App 创建，当前版本不会修改它",
   "settingsAsrProfileCorrupt": "配置文件损坏；首次保存时会先备份原文件",
-  "settingsAsrProfileBlocked": "上次保存尚未确认，请先重新保存该服务",
+  "settingsAsrProfileBlocked": "上次保存尚未确认，请在下方选择「重试保存」或「放弃未确认更改」",
   "settingsAsrProfileSecretSaveFailed": "凭据保存失败，请重试",
   "settingsAsrProfileJournalFailed": "无法记录保存状态，配置未保存；请重试",
   "settingsAsrProfileTestSuccess": "服务接受测试音频并返回了文本",
@@ -3660,15 +3660,18 @@
   },
   "settingsAsrProfileSecretUnconfirmed": "凭据状态待确认，请重新保存该服务",
   "settingsAsrErrorFileRealtimeOnly": "豆包文件转写失败，当前仅支持实时录音转写",
+  "settingsAsrErrorFileNotSupported": "该服务暂不支持本地文件转写",
   "settingsAsrProfileDeleted": "已删除服务配置。",
   "settingsAsrProfileDiscarded": "已放弃未确认的更改。",
   "settingsAsrProfileBlockedRetry": "重试保存",
   "settingsAsrProfileBlockedDiscard": "放弃未确认更改",
+  "settingsAsrProfileNoPending": "没有待确认的保存。",
+  "settingsAsrProfileBaseUrlRequired": "请填写服务地址后再保存",
   "settingsAsrOptionNoAuth": "无需 API Key",
   "settingsAsrProfileSelectTooltip": "选择此服务",
   "settingsAsrProfileSelectedTooltip": "已选中",
   "settingsAsrOptionOffSelectTooltip": "关闭转写服务",
-  "asrHealthFailedNextStep": "请检查配置并点击「重新检测」，或点击「发送测试音频」验证服务",
+  "asrHealthFailedNextStep": "请检查配置并点击「重新检查服务」，或点击「发送测试音频」验证服务",
   "asrHealthFailedWithNextStep": "{reason}；下一步：{nextStep}",
   "@asrHealthFailedWithNextStep": {
     "placeholders": {

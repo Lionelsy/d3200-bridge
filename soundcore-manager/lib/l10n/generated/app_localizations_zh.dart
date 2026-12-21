@@ -4657,20 +4657,20 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String settingsAsrPrivacyBody(String host) {
-    return '转写期间音频会发送到 $host；关闭转写后不会建立任何连接。凭据保存在钥匙串。';
+    return '转写期间音频会发送到 $host；关闭转写后不会自动建立连接，手动点击「重新检查服务」会发起一次连通性检查。';
   }
 
   @override
   String get settingsAsrPrivacyAudio =>
-      '发送内容：转写期间的 16 kHz 单声道音频，以及你主动测试时的 1.5 秒合成测试音（不含人声）。';
+      '发送内容：转写期间的 16 kHz 单声道音频（OpenAI 流式为 48 kHz），以及你主动测试时的 1.5 秒合成测试音（不含人声）。';
 
   @override
   String get settingsAsrPrivacyWhen =>
-      '发送时机：仅在录音进行中、在详情页点击转写，或点击「发送测试音频」时；关闭转写后不建立连接。';
+      '发送时机：仅在录音进行中、在详情页点击转写、点击「发送测试音频」，或手动点击「重新检查服务」时；关闭转写后不会自动建立连接。';
 
   @override
   String get settingsAsrPrivacyCredentials =>
-      '凭据存放：钥匙串（不可用时回退到 App 容器内 0600 文件）；日志不含密钥与音频。';
+      '凭据存放：钥匙串；不可用时依次回退到 App 容器内 0600 文件或仅内存（重启后需重新填写）；日志不含密钥与音频。';
 
   @override
   String settingsAsrPrivacyRetention(String provider) {
@@ -4764,7 +4764,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAsrProfileCorrupt => '配置文件损坏；首次保存时会先备份原文件';
 
   @override
-  String get settingsAsrProfileBlocked => '上次保存尚未确认，请先重新保存该服务';
+  String get settingsAsrProfileBlocked => '上次保存尚未确认，请在下方选择「重试保存」或「放弃未确认更改」';
 
   @override
   String get settingsAsrProfileSecretSaveFailed => '凭据保存失败，请重试';
@@ -4787,6 +4787,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAsrErrorFileRealtimeOnly => '豆包文件转写失败，当前仅支持实时录音转写';
 
   @override
+  String get settingsAsrErrorFileNotSupported => '该服务暂不支持本地文件转写';
+
+  @override
   String get settingsAsrProfileDeleted => '已删除服务配置。';
 
   @override
@@ -4797,6 +4800,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsAsrProfileBlockedDiscard => '放弃未确认更改';
+
+  @override
+  String get settingsAsrProfileNoPending => '没有待确认的保存。';
+
+  @override
+  String get settingsAsrProfileBaseUrlRequired => '请填写服务地址后再保存';
 
   @override
   String get settingsAsrOptionNoAuth => '无需 API Key';
@@ -4811,7 +4820,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAsrOptionOffSelectTooltip => '关闭转写服务';
 
   @override
-  String get asrHealthFailedNextStep => '请检查配置并点击「重新检测」，或点击「发送测试音频」验证服务';
+  String get asrHealthFailedNextStep => '请检查配置并点击「重新检查服务」，或点击「发送测试音频」验证服务';
 
   @override
   String asrHealthFailedWithNextStep(String reason, String nextStep) {

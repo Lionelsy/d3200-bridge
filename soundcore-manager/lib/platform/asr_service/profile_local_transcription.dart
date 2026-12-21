@@ -195,6 +195,7 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
               adapter.capabilities.fileViaStream) {
             await verify();
             final completer = Completer<String>();
+            final ready = Completer<void>();
             var settled = false;
             void succeed(String text) {
               if (settled || completer.isCompleted) return;
@@ -216,13 +217,18 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
                 profile,
                 bundle,
                 AsrStreamOutput(
+                  onReady: () {
+                    if (!ready.isCompleted) ready.complete();
+                  },
                   onFinal: succeed,
                   onError: fail,
                 ),
               );
               sub = session.events.listen(
                 (event) {
-                  if (event.type == AsrStreamEventType.finalText) {
+                  if (event.type == AsrStreamEventType.ready) {
+                    if (!ready.isCompleted) ready.complete();
+                  } else if (event.type == AsrStreamEventType.finalText) {
                     succeed(event.text ?? '');
                   } else if (event.type == AsrStreamEventType.error &&
                       event.error != null) {
@@ -231,18 +237,34 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
                 },
               );
               unawaited(completer.future.then((_) {}, onError: (_) {}));
-              const chunk = 3200;
-              for (var offset = 0; offset < pcm16k.length; offset += chunk) {
+              await Future.any<void>(<Future<void>>[
+                ready.future,
+                completer.future.then<void>((_) {}, onError: (_) {}),
+                abort.whenAborted.then<void>((_) {
+                  throw const AsrRequestCancelledException();
+                }),
+              ]).timeout(timeout);
+              if (!settled && !completer.isCompleted) {
+                const chunk = 3200;
+                for (var offset = 0; offset < pcm16k.length; offset += chunk) {
+                  await verify();
+                  final end = offset + chunk < pcm16k.length
+                      ? offset + chunk
+                      : pcm16k.length;
+                  session.sendPcm16(
+                    Uint8List.sublistView(pcm16k, offset, end),
+                  );
+                  callbacks.onProgress(progress(end, pcm16k.length));
+                  await Future<void>.delayed(Duration.zero);
+                }
                 await verify();
-                final end = offset + chunk < pcm16k.length
-                    ? offset + chunk
-                    : pcm16k.length;
-                session.sendPcm16(Uint8List.sublistView(pcm16k, offset, end));
-                callbacks.onProgress(progress(end, pcm16k.length));
-                await Future<void>.delayed(Duration.zero);
+                await Future.any<void>(<Future<void>>[
+                  session.close(),
+                  abort.whenAborted.then<void>((_) {
+                    throw const AsrRequestCancelledException();
+                  }),
+                ]).timeout(timeout);
               }
-              await verify();
-              await session.close();
               final text = await Future.any<String>(<Future<String>>[
                 completer.future,
                 abort.whenAborted.then<String>((_) {
@@ -253,6 +275,8 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
               return text;
             } on AsrRequestCancelledException {
               rethrow;
+            } on TimeoutException {
+              failWithKey(AsrErrorKeys.timeout);
             } on AsrProviderException catch (error) {
               failWithKey(error.error.userMessageKey);
             } on AsrTransportException catch (error) {
@@ -262,7 +286,12 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
               final active = session;
               if (active != null) {
                 try {
-                  await active.close().timeout(const Duration(seconds: 1));
+                  if (abort.isAborted &&
+                      active is AsrCancellableStreamSession) {
+                    await active.cancel().timeout(const Duration(seconds: 1));
+                  } else {
+                    await active.close().timeout(const Duration(seconds: 1));
+                  }
                 } catch (_) {
                   // Best effort: the session may already be closed or failed.
                 }
@@ -327,7 +356,9 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
             await verify();
             return text;
           }
-          failWithKey(AsrErrorKeys.providerNotConfigured);
+          // Streaming-only providers without paced realtime playback cannot
+          // safely transcribe a whole local file; fail closed explicitly.
+          failWithKey(AsrErrorKeys.localFileNotSupported);
       }
     } finally {
       cancelPoll.cancel();

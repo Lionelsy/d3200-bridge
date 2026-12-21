@@ -188,6 +188,10 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   void _startBatch() {
     if (_finished || _stopping || _aborted) return;
     _batchMode = true;
+    // Audio that arrived while credentials were being resolved must become the
+    // first batch chunk instead of being dropped (mirrors _startLfasrBatch).
+    final pending = _stream.takeWithDangling();
+    if (pending.isNotEmpty) _batchBuffer.add(pending);
     _startChunkTimer();
     service._sessionReady(this);
   }
@@ -313,6 +317,14 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       if (error.error.kind == AsrProviderErrorKind.auth) {
         service._sessionAuthFailed(this, safe);
         unawaited(abort());
+      } else if (error.error.kind == AsrProviderErrorKind.notEnabled ||
+          error.error.kind == AsrProviderErrorKind.quota ||
+          error.error.kind == AsrProviderErrorKind.invalidRequest ||
+          error.error.kind == AsrProviderErrorKind.emptyAudio) {
+        // Terminal provider rejection: stop uploading further chunks.
+        service._sessionBatchFailed(this, safe);
+        service._emitError(this, error.error.userMessageKey);
+        unawaited(abort());
       } else {
         service._sessionBatchFailed(this, safe);
         service._emitError(this, error.error.userMessageKey);
@@ -339,8 +351,9 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     }
   }
 
-  void _openStreamSession() {
-    if (_finished || _stopping || _aborted || _paused) return;
+  void _openStreamSession({bool ignoreStopping = false}) {
+    if (_finished || _aborted || _paused) return;
+    if (_stopping && !ignoreStopping) return;
     final streamAdapter = _streamAdapter;
     final streamProfile = _streamProfile;
     final secret = _secret;
@@ -370,10 +383,15 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       }
       _session = session;
     } on AsrProviderException catch (error) {
+      if (_stopping) {
+        _log('[ASR] profile stream open failed while stopping');
+        return;
+      }
       _handleProviderError(generation, error.error);
     } catch (error) {
       final safe = service._redactSensitive('$error');
       _log('[ASR] profile stream open failed: $safe');
+      if (_stopping) return;
       _handleProviderError(
         generation,
         const AsrProviderError(
@@ -428,8 +446,11 @@ class _ProfileTakeSession implements _TakeSessionHandle {
 
   void _onStreamFinal(int generation, String raw) {
     if (generation != _sessionGeneration || _finished || _aborted) return;
-    _reconnectAttempts = 0;
-    final text = joinAsrText(_textPrefix, raw.trim());
+    final trimmed = raw.trim();
+    // Only a non-empty provider final proves the session worked end to end;
+    // an empty final must not reset the reconnect ladder.
+    if (trimmed.isNotEmpty) _reconnectAttempts = 0;
+    final text = joinAsrText(_textPrefix, trimmed);
     if (_stopping) {
       _finalText = text;
       return;
@@ -469,7 +490,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       return;
     }
     if (error.kind == AsrProviderErrorKind.notEnabled ||
-        error.kind == AsrProviderErrorKind.quota ||
+        (error.kind == AsrProviderErrorKind.quota && !error.retryable) ||
         error.kind == AsrProviderErrorKind.invalidRequest ||
         error.kind == AsrProviderErrorKind.emptyAudio) {
       service._sessionBatchFailed(this, safeMessage);
@@ -529,7 +550,11 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     final session = _session;
     _session = null;
     if (session != null) {
-      unawaited(session.close().catchError((Object _) {}));
+      if (session is AsrCancellableStreamSession) {
+        unawaited(session.cancel().catchError((Object _) {}));
+      } else {
+        unawaited(session.close().catchError((Object _) {}));
+      }
     }
   }
 
@@ -711,6 +736,15 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   }
 
   Future<void> _stopStream() async {
+    final hasPending =
+        _stream.bufferedBytes > 0 || _stream.danglingByte != null;
+    if (_session == null && hasPending && !_paused && !_aborted) {
+      // Stop arrived during reconnect backoff: open one fresh session now so
+      // the residual audio is flushed instead of dropped.
+      _reconnectTimer?.cancel();
+      _reconnectTimer = null;
+      _openStreamSession(ignoreStopping: true);
+    }
     final session = _session;
     if (session != null) {
       // Flush the adapter-outer buffer before close so audio buffered during
@@ -807,7 +841,20 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     );
     final abort = AsrRequestAbort();
     _lfasrAbort = abort;
+    final budget = _lfasrFinalBudget(pcm);
+    // Hand the outer budget to the adapter and derive the poll count from the
+    // remaining time after two per-request timeouts and scheduling slack.
+    final perRequest = Duration(milliseconds: profile.timeoutMs);
+    final fixedOverhead = perRequest * 2 + const Duration(seconds: 5);
+    final pollBudget = budget > fixedOverhead
+        ? budget - fixedOverhead
+        : Duration.zero;
+    const pollInterval = Duration(seconds: 2);
+    final derivedMaxPolls =
+        pollBudget.inMilliseconds ~/ pollInterval.inMilliseconds;
+    final maxPollCount = derivedMaxPolls < 1 ? 1 : derivedMaxPolls;
     var settled = false;
+    var failed = false;
     final operation = () async {
       try {
         final result = await lfasr.transcribeFile(
@@ -815,8 +862,11 @@ class _ProfileTakeSession implements _TakeSessionHandle {
           secret,
           buildWav16k(pcm),
           client: service._httpClient,
+          pollInterval: pollInterval,
+          maxPollCount: maxPollCount,
           abort: abort,
           retryPolicy: service._retryPolicy,
+          totalTimeout: budget,
         );
         if (_aborted || settled) return;
         _finalText = result.text;
@@ -824,6 +874,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
         if (_aborted || settled) return;
         final l = AppL10n.current;
         settled = true;
+        failed = true;
         service._sessionBatchFailed(this, l.settingsAsrErrorTimeout);
         service._emitError(this, AsrErrorKeys.timeout);
       } on AsrProviderException catch (error) {
@@ -836,29 +887,35 @@ class _ProfileTakeSession implements _TakeSessionHandle {
           'code=${sanitizeAsrProviderCode(error.error.providerCode) ?? "-"} '
           'message=$safe',
         );
+        settled = true;
+        failed = true;
         service._sessionBatchFailed(this, safe);
         service._emitError(this, error.error.userMessageKey);
       } on AsrTransportException catch (error) {
         if (_aborted || settled) return;
         final safe = service._redactSensitive(error.message);
         _log('[ASR] LFASR final transport failed: $safe');
+        settled = true;
+        failed = true;
         service._sessionBatchFailed(this, safe);
         service._emitError(this, 'batch_failed');
       } catch (error) {
         if (_aborted || settled) return;
         final safe = service._redactSensitive('$error');
         _log('[ASR] LFASR final failed: $safe');
+        settled = true;
+        failed = true;
         service._sessionBatchFailed(this, safe);
         service._emitError(this, 'batch_failed');
       }
     }();
     _lfasrStopFuture = operation;
-    final budget = _lfasrFinalBudget(pcm);
     try {
       await operation.timeout(budget);
       settled = true;
     } on TimeoutException {
       settled = true;
+      failed = true;
       abort.abort();
       _log(
         '[ASR] 文件转写 final 超时（${budget.inMilliseconds}ms），'
@@ -868,7 +925,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       service._sessionBatchFailed(this, l.settingsAsrErrorTimeout);
       service._emitError(this, AsrErrorKeys.timeout);
     }
-    if (_aborted) return;
+    if (_aborted || failed) return;
     _emitFinalOnce(_finalText ?? '');
   }
 
@@ -899,7 +956,11 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     _session = null;
     if (session != null) {
       try {
-        await session.close().timeout(finalTimeout);
+        if (session is AsrCancellableStreamSession) {
+          await session.cancel().timeout(finalTimeout);
+        } else {
+          await session.close().timeout(finalTimeout);
+        }
       } catch (_) {}
     }
     final lfasrFuture = _lfasrStopFuture;

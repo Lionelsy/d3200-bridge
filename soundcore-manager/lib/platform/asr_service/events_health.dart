@@ -16,7 +16,12 @@ extension _AsrServiceEventsHealth on AsrService {
   /// next step (blueprint §7.1).
   String _failedHealthDetail(String reason) {
     final l = AppL10n.current;
-    final trimmed = reason.trim();
+    // Strip trailing sentence punctuation so joining with the English
+    // `{reason}. Next: ...` template never produces `..`.
+    final trimmed = reason
+        .trim()
+        .replaceFirst(RegExp(r'[.。!！?？;；:：]+$'), '')
+        .trim();
     if (trimmed.isEmpty) return l.asrHealthFailedNextStep;
     return l.asrHealthFailedWithNextStep(trimmed, l.asrHealthFailedNextStep);
   }

@@ -267,15 +267,32 @@ class AsrProfileTransaction {
     final record = await journal.read();
     if (record == null) return AsrProfileTxResult.committed;
     if (!record.isV2 || record.profileId == null) {
-      return AsrProfileTxResult.blocked;
+      // v1 legacy marker or an unreadable/corrupt marker: explicit discard
+      // clears it without guessing a credential target.
+      final cleared = await journal.clear();
+      return cleared
+          ? AsrProfileTxResult.committed
+          : AsrProfileTxResult.journalClearFailed;
     }
     if (record.isDelete || record.isClear) {
-      return recoverPending(
+      final result = await recoverPending(
         secretStoresByProfile: secretStoresByProfile,
         secretStoreResolver: secretStoreResolver,
       );
+      if (result != AsrProfileTxResult.blocked) return result;
+      // A mismatched/unsupported marker cannot be rolled forward; explicit
+      // discard still clears it so the user is never locked out.
+      final cleared = await journal.clear();
+      return cleared
+          ? AsrProfileTxResult.committed
+          : AsrProfileTxResult.journalClearFailed;
     }
-    if (!record.isWrite) return AsrProfileTxResult.blocked;
+    if (!record.isWrite) {
+      final cleared = await journal.clear();
+      return cleared
+          ? AsrProfileTxResult.committed
+          : AsrProfileTxResult.journalClearFailed;
+    }
     final cleared = await journal.clear();
     if (!cleared) return AsrProfileTxResult.journalClearFailed;
     return AsrProfileTxResult.committed;

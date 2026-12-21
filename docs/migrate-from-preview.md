@@ -125,14 +125,17 @@ Application Support 下带 bundle ID 的目录名由 App 自己的 bundle ID 决
 
 ## Keychain 密钥迁移
 
-ASR 密钥通常保存在 macOS Keychain，当前 service 是 `io.github.lionelsy.d3200bridge.asr`（account 为 `api-key`）；旧代使用两个历史 service：旧预览版的 `dev.d3200.bridge.asr` 与最早一代的 `com.anker.ankerRecorder.asr`。迁移由新 App 在首次读取密钥时自动完成，不需要手动导出或修改 Keychain 条目：
+当前多服务配置（`asr_profiles.json`）中，每个服务的凭据按 profile 隔离保存在 macOS Keychain：service 为 `io.github.lionelsy.d3200bridge.asr`，account 为 `profile.<profileId>`；Keychain 不可用时（例如 ad-hoc 签名的沙箱构建下 Keychain 探测失败），回退到 App 容器内 0600 文件 `Library/Application Support/AnkerRecorder/asr_secrets/<profileId>.json` 或仅内存（重启后需重新填写）。
 
-- 首次读取时，若当前 service `io.github.lionelsy.d3200bridge.asr` 已有条目，就直接使用；没有时按「预览版优先」顺序检查旧 service：先 `dev.d3200.bridge.asr`，再 `com.anker.ankerRecorder.asr`，只读一次找到的第一个旧条目并迁移到当前 service，不会继续读取另一个旧条目。
+旧版单服务配置的默认凭据（account 为 `api-key`）及其两个历史 service：旧预览版的 `dev.d3200.bridge.asr` 与最早一代的 `com.anker.ankerRecorder.asr` 只读迁移，不需要手动导出或修改 Keychain 条目：
+
+- 首次读取旧版默认密钥时，若当前 service `io.github.lionelsy.d3200bridge.asr` 的 `api-key` account 已有条目，就直接使用；没有时按「预览版优先」顺序检查旧 service：先 `dev.d3200.bridge.asr`，再 `com.anker.ankerRecorder.asr`，只读一次找到的第一个旧条目并迁移到当前 service 的 `api-key` account，不会继续读取另一个旧条目。
 - 如果用户跨多代升级且中途改过密钥，预览版的条目优先，避免取回更早一代的旧密钥。
-- 读取旧条目不会删除它；在设置页删除 ASR 密钥时，会同时清除当前 service 与两个旧条目，避免残留副本通过迁移路径再次出现。
-- 两个旧条目都不存在时，设置页显示未配置，重新填写即可；迁移不需要也不应该在任何终端命令、日志或截图中展示真实密钥。
-- Keychain 不可用时（例如 ad-hoc 签名的沙箱构建下 Keychain 探测失败），App 会把 ASR 密钥保存在容器内的 0600 文件 `asr_api_key`；该文件已在 App 容器迁移的第二处路径中一并复制，无需单独处理。
-- 迁移只针对 ASR API Key 对应的固定 service 与 account，不会读取、迁移或删除 Keychain 中的其它应用条目。
+- 读取旧条目不会删除它；迁移结果在配置中以只读旧版引用（`legacy-keychain` / `legacy-file0600`）指向默认凭据，旧版 `asr_settings.json` 也不会被改写或删除。
+- 在设置页删除某个转写服务或清除其凭据，只删除该服务自己的 profile 凭据（`profile.<profileId>` 或对应的 0600 文件），不会删除当前 service 的默认 `api-key` 条目或两个旧 service 条目，旧版只读引用继续保留。
+- 两个旧条目与默认 `api-key` 都不存在时，旧版配置显示未配置，重新填写即可；迁移不需要也不应该在任何终端命令、日志或截图中展示真实密钥。
+- 旧版 Keychain 不可用时（例如 ad-hoc 签名的沙箱构建下 Keychain 探测失败），App 会把旧版 ASR 密钥保存在容器内的 0600 文件 `asr_api_key`；该文件已在 App 容器迁移的第二处路径中一并复制，无需单独处理。profile 凭据使用上面的 `asr_secrets/<profileId>.json`，位于同一 `AnkerRecorder` 目录下，按容器迁移说明整体复制即可。
+- 迁移只针对旧版 ASR 默认密钥对应的固定 service 与 account，不会读取、迁移或删除 Keychain 中的其它应用条目或其它 profile 的条目。
 
 ## 安装收据与权限
 

@@ -16,12 +16,18 @@ import 'cloud_adapter_support.dart';
 class AsrDeepgramNovaAdapter implements AsrProviderAdapter {
   const AsrDeepgramNovaAdapter({
     this.keepAliveInterval = const Duration(seconds: 5),
+    this.closeTailWindow = const Duration(seconds: 2),
   });
 
   static const String defaultBaseUrl = 'wss://api.deepgram.com';
   static const String defaultPath = '/v1/listen';
 
   final Duration keepAliveInterval;
+
+  /// After the first final Results frame arrives in response to CloseStream,
+  /// keep reading for up to this long (or until the server closes) so trailing
+  /// final segments are not truncated at the first `is_final`.
+  final Duration closeTailWindow;
 
   @override
   String get id => AsrProviderIds.deepgramNova;
@@ -31,7 +37,7 @@ class AsrDeepgramNovaAdapter implements AsrProviderAdapter {
     supportsBatch: false,
     supportsStream: true,
     hasHealthProbe: false,
-    fileViaStream: true,
+    fileViaStream: false,
   );
 
   @override
@@ -118,38 +124,44 @@ class AsrDeepgramNovaAdapter implements AsrProviderAdapter {
       apiKey: secret.apiKey,
       timeout: Duration(milliseconds: profile.timeoutMs.clamp(1000, 120000)),
       keepAliveInterval: keepAliveInterval,
+      closeTailWindow: closeTailWindow,
       out: out,
     );
   }
 }
 
-class _DeepgramNovaSession implements AsrStreamSession {
+class _DeepgramNovaSession implements AsrCancellableStreamSession {
   _DeepgramNovaSession({
     required this.uri,
     required this.apiKey,
     required this.timeout,
     required this.keepAliveInterval,
+    required this.closeTailWindow,
     required this.out,
   }) {
     _connectFuture = _connect();
   }
 
   static const int _frameBytes = 3200; // 100 ms @ 16 kHz PCM16 mono.
+  // Bound audio buffered before the handshake completes (30 s @ 16 kHz PCM16).
+  static const int _maxPendingAudioBytes = 16000 * 2 * 30;
 
   final Uri uri;
   final String apiKey;
   final Duration timeout;
   final Duration keepAliveInterval;
+  final Duration closeTailWindow;
   final AsrStreamOutput out;
   final StreamController<AsrStreamEvent> _events =
       StreamController<AsrStreamEvent>.broadcast();
   final Completer<void> _closedCompleter = Completer<void>();
-  final BytesBuilder _audio = BytesBuilder(copy: false);
+  final CloudPcmQueue _audio = CloudPcmQueue(maxBytes: _maxPendingAudioBytes);
   late final Future<void> _connectFuture;
   AsrWebSocketConnection? _connection;
   StreamSubscription<Object?>? _subscription;
   Future<void>? _closeFuture;
   Timer? _keepAliveTimer;
+  Timer? _closeTailTimer;
 
   bool _closing = false;
   bool _closed = false;
@@ -191,6 +203,19 @@ class _DeepgramNovaSession implements AsrStreamSession {
           );
         },
         onDone: () {
+          if (_closed || _failed) return;
+          if (!_closing) {
+            // A server-side close mid-take must surface as a retryable error
+            // so the take layer reconnects instead of silently dropping audio.
+            _fail(
+              const AsrProviderError(
+                kind: AsrProviderErrorKind.network,
+                userMessageKey: AsrErrorKeys.network,
+                retryable: true,
+              ),
+            );
+            return;
+          }
           if (!_closedCompleter.isCompleted) _closedCompleter.complete();
         },
       );
@@ -244,6 +269,8 @@ class _DeepgramNovaSession implements AsrStreamSession {
     _failed = true;
     _keepAliveTimer?.cancel();
     _keepAliveTimer = null;
+    _closeTailTimer?.cancel();
+    _closeTailTimer = null;
     out.onError?.call(error);
     if (!_events.isClosed) _events.add(AsrStreamEvent.error(error));
     unawaited(_dispose().then((_) async {
@@ -294,7 +321,16 @@ class _DeepgramNovaSession implements AsrStreamSession {
       _interim = '';
       if (_committed.isNotEmpty) _emitPartial(_committed);
       if (_closing && !_closedCompleter.isCompleted) {
-        _closedCompleter.complete();
+        // Wait for the server to close (or a bounded tail window) so trailing
+        // final Results frames after CloseStream are still collected.
+        _closeTailTimer?.cancel();
+        if (closeTailWindow <= Duration.zero) {
+          _closedCompleter.complete();
+        } else {
+          _closeTailTimer = Timer(closeTailWindow, () {
+            if (!_closedCompleter.isCompleted) _closedCompleter.complete();
+          });
+        }
       }
     } else if (text.isNotEmpty) {
       _interim = text;
@@ -315,11 +351,7 @@ class _DeepgramNovaSession implements AsrStreamSession {
 
   void _drainAudio() {
     while (_audio.length >= _frameBytes) {
-      final all = _audio.takeBytes();
-      final frame = Uint8List.fromList(all.sublist(0, _frameBytes));
-      if (all.length > _frameBytes) {
-        _audio.add(all.sublist(_frameBytes));
-      }
+      final frame = _audio.take(_frameBytes);
       _sendAudioFrame(frame);
     }
   }
@@ -337,6 +369,21 @@ class _DeepgramNovaSession implements AsrStreamSession {
     return _closeFuture!;
   }
 
+  @override
+  Future<void> cancel() async {
+    if (_closed) return;
+    _failed = true;
+    _closed = true;
+    _keepAliveTimer?.cancel();
+    _keepAliveTimer = null;
+    _closeTailTimer?.cancel();
+    _closeTailTimer = null;
+    _audio.clear();
+    await _dispose();
+    _closed = true;
+    if (!_events.isClosed) await _events.close();
+  }
+
   Future<void> _closeInternal() async {
     if (_closed) return;
     _closing = true;
@@ -347,7 +394,7 @@ class _DeepgramNovaSession implements AsrStreamSession {
     } catch (_) {}
     if (!_failed && _connection != null) {
       _drainAudio();
-      final residual = _audio.takeBytes();
+      final residual = _audio.takeRemaining();
       if (residual.isNotEmpty) _sendAudioFrame(residual);
       if (!_closeStreamSent) {
         _closeStreamSent = true;
@@ -373,6 +420,9 @@ class _DeepgramNovaSession implements AsrStreamSession {
   Future<void> _dispose() async {
     _keepAliveTimer?.cancel();
     _keepAliveTimer = null;
+    _closeTailTimer?.cancel();
+    _closeTailTimer = null;
+    _audio.clear();
     try {
       await _subscription?.cancel();
     } catch (_) {}

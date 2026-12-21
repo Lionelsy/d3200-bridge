@@ -62,14 +62,22 @@ AsrProviderError mapTogetherRealtimeError({
 
 /// Together Realtime streaming adapter using OpenAI-compatible event names.
 ///
-/// Appends base64 PCM16 chunks through `input_audio_buffer.append` and waits
-/// for `conversation.item.input_audio_transcription.completed` after the
+/// Together's `/v1/realtime` WebSocket consumes 16 kHz PCM16 little-endian
+/// audio, selected by the documented format name `pcm_s16le_16000` in both the
+/// handshake query string and `session.update` (see `docs.together.ai`;
+/// Together does not use OpenAI's 24 kHz `pcm16` format). The handshake also
+/// carries `OpenAI-Beta: realtime=v1`. Audio is appended as base64 chunks
+/// through `input_audio_buffer.append`, and the adapter waits for
+/// `conversation.item.input_audio_transcription.completed` after the
 /// close-time buffer commit.
 class AsrTogetherRealtimeAdapter implements AsrProviderAdapter {
   const AsrTogetherRealtimeAdapter();
 
   static const String defaultBaseUrl = 'wss://api.together.ai';
   static const String defaultPath = '/v1/realtime';
+
+  /// Together Realtime PCM16 input format (16 kHz mono little-endian).
+  static const String inputAudioFormat = 'pcm_s16le_16000';
 
   @override
   String get id => AsrProviderIds.togetherRealtime;
@@ -79,7 +87,7 @@ class AsrTogetherRealtimeAdapter implements AsrProviderAdapter {
     supportsBatch: false,
     supportsStream: true,
     hasHealthProbe: false,
-    fileViaStream: true,
+    fileViaStream: false,
   );
 
   @override
@@ -129,6 +137,7 @@ class AsrTogetherRealtimeAdapter implements AsrProviderAdapter {
       defaultPath: defaultPath,
       query: <String, String>{
         if (model.isNotEmpty) 'model': model,
+        'input_audio_format': AsrTogetherRealtimeAdapter.inputAudioFormat,
       },
     );
     if (uri == null) {
@@ -167,7 +176,7 @@ class AsrTogetherRealtimeAdapter implements AsrProviderAdapter {
   }
 }
 
-class _TogetherRealtimeSession implements AsrStreamSession {
+class _TogetherRealtimeSession implements AsrCancellableStreamSession {
   _TogetherRealtimeSession({
     required this.uri,
     required this.apiKey,
@@ -178,7 +187,9 @@ class _TogetherRealtimeSession implements AsrStreamSession {
     _connectFuture = _connect();
   }
 
-  static const int _frameBytes = 3200;
+  static const int _frameBytes = 3200; // 100 ms @ 16 kHz PCM16 mono.
+  // Bound audio buffered before the handshake completes (30 s @ 16 kHz PCM16).
+  static const int _maxPendingAudioBytes = 16000 * 2 * 30;
 
   final Uri uri;
   final String apiKey;
@@ -188,7 +199,7 @@ class _TogetherRealtimeSession implements AsrStreamSession {
   final StreamController<AsrStreamEvent> _events =
       StreamController<AsrStreamEvent>.broadcast();
   final Completer<void> _committed = Completer<void>();
-  final BytesBuilder _audio = BytesBuilder(copy: false);
+  final CloudPcmQueue _audio = CloudPcmQueue(maxBytes: _maxPendingAudioBytes);
   late final Future<void> _connectFuture;
   AsrWebSocketConnection? _connection;
   StreamSubscription<Object?>? _subscription;
@@ -212,6 +223,7 @@ class _TogetherRealtimeSession implements AsrStreamSession {
       final connection = await AsrWebSocketConnection.connect(
         uri,
         bearer: apiKey,
+        headers: const <String, String>{'OpenAI-Beta': 'realtime=v1'},
         timeout: timeout,
         redactQuery: true,
       );
@@ -233,6 +245,19 @@ class _TogetherRealtimeSession implements AsrStreamSession {
           );
         },
         onDone: () {
+          if (_closed || _failed) return;
+          if (!_closing) {
+            // A server-side close mid-take must surface as a retryable error
+            // so the take layer reconnects instead of silently dropping audio.
+            _fail(
+              const AsrProviderError(
+                kind: AsrProviderErrorKind.network,
+                userMessageKey: AsrErrorKeys.network,
+                retryable: true,
+              ),
+            );
+            return;
+          }
           if (!_committed.isCompleted) _committed.complete();
         },
       );
@@ -240,7 +265,9 @@ class _TogetherRealtimeSession implements AsrStreamSession {
         'type': 'session.update',
         'session': <String, Object?>{
           'modalities': <String>['text'],
-          'input_audio_format': 'pcm16',
+          // Together `/v1/realtime` uses 16 kHz PCM16 LE named
+          // `pcm_s16le_16000` per docs.together.ai (not OpenAI's 24 kHz pcm16).
+          'input_audio_format': AsrTogetherRealtimeAdapter.inputAudioFormat,
           'input_audio_transcription': <String, Object?>{'model': model},
           'turn_detection': null,
         },
@@ -361,11 +388,7 @@ class _TogetherRealtimeSession implements AsrStreamSession {
 
   void _drainAudio() {
     while (_audio.length >= _frameBytes) {
-      final all = _audio.takeBytes();
-      final frame = Uint8List.fromList(all.sublist(0, _frameBytes));
-      if (all.length > _frameBytes) {
-        _audio.add(all.sublist(_frameBytes));
-      }
+      final frame = _audio.take(_frameBytes);
       _sendAudioFrame(frame);
     }
   }
@@ -383,6 +406,18 @@ class _TogetherRealtimeSession implements AsrStreamSession {
     return _closeFuture!;
   }
 
+  @override
+  Future<void> cancel() async {
+    if (_closed) return;
+    _failed = true;
+    _closed = true;
+    if (!_committed.isCompleted) _committed.complete();
+    _audio.clear();
+    await _dispose();
+    _closed = true;
+    if (!_events.isClosed) await _events.close();
+  }
+
   Future<void> _closeInternal() async {
     if (_closed) return;
     _closing = true;
@@ -391,7 +426,7 @@ class _TogetherRealtimeSession implements AsrStreamSession {
     } catch (_) {}
     if (!_failed && _connection != null) {
       _drainAudio();
-      final residual = _audio.takeBytes();
+      final residual = _audio.takeRemaining();
       if (residual.isNotEmpty) _sendAudioFrame(residual);
       if (!_commitSent && (_receivedAudio || _committedText.isNotEmpty || _deltaText.isNotEmpty)) {
         _commitSent = true;
@@ -419,6 +454,7 @@ class _TogetherRealtimeSession implements AsrStreamSession {
   }
 
   Future<void> _dispose() async {
+    _audio.clear();
     try {
       await _subscription?.cancel();
     } catch (_) {}

@@ -546,6 +546,43 @@ void main() {
       expect(await journalFile().exists(), isFalse);
     });
 
+    test('discardPending clears v1, corrupt, and mismatched markers', () async {
+      final store = AsrProfileStore();
+      final journal = AsrSecretSaveJournal();
+      final tx = AsrProfileTransaction(profileStore: store, journal: journal);
+
+      expect(
+        await journal.mark(
+          op: AsrSecretSaveRecord.opWrite,
+          targetRef: 'file0600',
+        ),
+        isTrue,
+      );
+      expect(await tx.discardPending(), AsrProfileTxResult.committed);
+      expect(await journalFile().exists(), isFalse);
+
+      await journalFile().parent.create(recursive: true);
+      await journalFile().writeAsString('{broken');
+      expect(await tx.discardPending(), AsrProfileTxResult.committed);
+      expect(await journalFile().exists(), isFalse);
+
+      for (final op in <String>[
+        AsrSecretSaveRecord.opDelete,
+        AsrSecretSaveRecord.opClear,
+      ]) {
+        expect(
+          await journal.markProfile(
+            op: op,
+            profileId: 'p_abc12345',
+            targetRef: 'memory:p_other123',
+          ),
+          isTrue,
+        );
+        expect(await tx.discardPending(), AsrProfileTxResult.committed);
+        expect(await journalFile().exists(), isFalse);
+      }
+    });
+
     test('write failure to secret keeps marker and does not clear it', () async {
       final store = AsrProfileStore();
       final journal = AsrSecretSaveJournal();

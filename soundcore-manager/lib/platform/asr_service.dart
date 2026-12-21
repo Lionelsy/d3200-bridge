@@ -553,6 +553,7 @@ class AsrService {
   /// backend/probing rules cannot drift). No request is sent and no take,
   /// session, event or socket is touched.
   Future<AsrLocalOpen> openLocalTranscription() async {
+    final epoch = _credentialsEpoch;
     if (profilesEnabled && !_profilesLoaded) {
       await loadProfiles(publishHealth: false);
       await _syncLegacySettingsFromProfiles(publishHealth: false);
@@ -583,8 +584,34 @@ class AsrService {
       if (adapter == null) {
         return AsrLocalOpen.unavailable(l.settingsAsrErrorNotConfigured);
       }
+      if (adapter.capabilities.requiresBaseUrl &&
+          profile.baseUrl.trim().isEmpty) {
+        return AsrLocalOpen.unavailable(l.settingsAsrErrorNotConfigured);
+      }
+      final supportsLocalFile =
+          profile.provider == AsrProviderIds.doubaoStream ||
+          profile.provider == AsrProviderIds.xfyunIat ||
+          profile.provider == AsrProviderIds.xfyunLfasr ||
+          adapter.capabilities.supportsBatch ||
+          (adapter.capabilities.supportsStream &&
+              adapter.capabilities.fileViaStream);
+      if (!supportsLocalFile) {
+        return AsrLocalOpen.unavailable(
+          _renderAsrErrorKey(AsrErrorKeys.localFileNotSupported),
+        );
+      }
       if (_usesProfileAdapterProvider(profile.provider)) {
+        final profileId = profile.id;
         final secret = await _readBundleForProfile(profile, useCache: true);
+        final blocked = _credentialsBlocked(epoch);
+        if (blocked != null ||
+            _profileBlocked ||
+            _secretSavePending ||
+            _runtimeActiveProfile?.id != profileId) {
+          return AsrLocalOpen.unavailable(
+            blocked?.reason ?? l.asrSecretKeyStateUnconfirmed,
+          );
+        }
         if (secret.error != null) {
           return AsrLocalOpen.unavailable(secret.error!);
         }
@@ -622,6 +649,8 @@ class AsrService {
     }
     final keyError = await _ensureKey();
     if (keyError != null) return AsrLocalOpen.unavailable(keyError);
+    final blocked = _credentialsBlocked(epoch);
+    if (blocked != null) return AsrLocalOpen.unavailable(blocked.reason);
     return AsrLocalOpen.ready(
       AsrLocalClient._(
         endpoint: endpoint,
@@ -673,6 +702,12 @@ class AsrService {
         return AsrTranscriptionTestResult(
           kind: AsrTranscriptionTestKind.invalidUrl,
           message: l.asrErrorInvalidUrl,
+        );
+      }
+      if (profilesEnabled && _profileBlocked) {
+        return AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.keyUnavailable,
+          message: l.settingsAsrProfileBlocked,
         );
       }
       if (_secretSavePending) {
@@ -965,6 +1000,18 @@ class AsrService {
     if (readRecord != null) _saveJournalRecord = readRecord;
     final pendingRecord =
         readRecord ?? (_secretSavePending ? _saveJournalRecord : null);
+    // A v2 profile marker must never be overwritten by a legacy v1 save:
+    // resolve it through the profile Hub (retry/discard) first.
+    if (pendingRecord?.isV2 ?? false) {
+      _profileBlocked = true;
+      _secretSavePending = true;
+      return AsrSettingsApplyResult(
+        ok: false,
+        message: l.settingsAsrProfileBlocked,
+        settings: _settings,
+        backend: _secretStore?.backend,
+      );
+    }
     final hadPending = _secretSavePending || readRecord != null;
     if (hadPending) _secretSavePending = true;
     if (hadPending && !keyOp) {
@@ -1295,6 +1342,13 @@ class AsrService {
         }
         if (!adapter.secretSchema.isComplete(profile, secret.bundle)) {
           final reason = l.settingsAsrProfileCredentialMissing;
+          _setHealth(AsrServiceHealth.unavailable);
+          _setDetail(reason);
+          return AsrAvailability.unavailable(reason);
+        }
+        if (adapter.capabilities.requiresBaseUrl &&
+            profile.baseUrl.trim().isEmpty) {
+          final reason = l.settingsAsrErrorNotConfigured;
           _setHealth(AsrServiceHealth.unavailable);
           _setDetail(reason);
           return AsrAvailability.unavailable(reason);

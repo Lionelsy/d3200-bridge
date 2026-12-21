@@ -34,7 +34,9 @@ AsrProviderError mapDashscopeError({
   if (lower.contains('throttl') ||
       lower.contains('quota') ||
       lower.contains('ratelimit') ||
-      lower.contains('flowcontrol')) {
+      lower.contains('rate limit') ||
+      lower.contains('flowcontrol') ||
+      status == 429) {
     return AsrProviderError(
       kind: AsrProviderErrorKind.quota,
       httpStatus: status,
@@ -90,7 +92,8 @@ class AsrDashscopeParaformerAdapter implements AsrProviderAdapter {
     supportsBatch: false,
     supportsStream: true,
     hasHealthProbe: false,
-    fileViaStream: true,
+    fileViaStream: false,
+    requiresBaseUrl: true,
   );
 
   @override
@@ -172,7 +175,7 @@ class AsrDashscopeParaformerAdapter implements AsrProviderAdapter {
   }
 }
 
-class _DashscopeParaformerSession implements AsrStreamSession {
+class _DashscopeParaformerSession implements AsrCancellableStreamSession {
   _DashscopeParaformerSession({
     required this.uri,
     required this.apiKey,
@@ -185,6 +188,8 @@ class _DashscopeParaformerSession implements AsrStreamSession {
   }
 
   static const int _frameBytes = 3200; // 100 ms @ 16 kHz PCM16 mono.
+  // Bound audio buffered before task-started (30 s @ 16 kHz PCM16).
+  static const int _maxPendingAudioBytes = 16000 * 2 * 30;
 
   final Uri uri;
   final String apiKey;
@@ -197,7 +202,7 @@ class _DashscopeParaformerSession implements AsrStreamSession {
       StreamController<AsrStreamEvent>.broadcast();
   final Completer<void> _started = Completer<void>();
   final Completer<void> _finished = Completer<void>();
-  final BytesBuilder _audio = BytesBuilder(copy: false);
+  final CloudPcmQueue _audio = CloudPcmQueue(maxBytes: _maxPendingAudioBytes);
   final Map<String, String> _sentences = <String, String>{};
   final List<String> _sentenceOrder = <String>[];
   late final Future<void> _connectFuture;
@@ -241,6 +246,19 @@ class _DashscopeParaformerSession implements AsrStreamSession {
           );
         },
         onDone: () {
+          if (_closed || _failed) return;
+          if (!_closing) {
+            // A server-side close mid-take must surface as a retryable error
+            // so the take layer reconnects instead of silently dropping audio.
+            _fail(
+              const AsrProviderError(
+                kind: AsrProviderErrorKind.network,
+                userMessageKey: AsrErrorKeys.network,
+                retryable: true,
+              ),
+            );
+            return;
+          }
           if (!_finished.isCompleted) _finished.complete();
         },
       );
@@ -393,22 +411,15 @@ class _DashscopeParaformerSession implements AsrStreamSession {
   void _drainAudio() {
     if (_connection == null || _failed || _closed) return;
     while (_audio.length >= _frameBytes) {
-      final all = _audio.takeBytes();
-      final frame = Uint8List.fromList(all.sublist(0, _frameBytes));
-      if (all.length > _frameBytes) {
-        _audio.add(all.sublist(_frameBytes));
-      }
+      final frame = _audio.take(_frameBytes);
       _connection!.sendBytes(frame);
     }
   }
 
   void _flushResidual() {
     if (_connection == null || _failed || _closed) return;
-    final residual = _audio.takeBytes();
-    if (residual.isNotEmpty && _started.isCompleted) {
-      _connection!.sendBytes(residual);
-    } else if (residual.isNotEmpty) {
-      _audio.add(residual);
+    if (_audio.isNotEmpty && _started.isCompleted) {
+      _connection!.sendBytes(_audio.takeRemaining());
     }
   }
 
@@ -423,6 +434,19 @@ class _DashscopeParaformerSession implements AsrStreamSession {
   Future<void> close() {
     _closeFuture ??= _closeInternal();
     return _closeFuture!;
+  }
+
+  @override
+  Future<void> cancel() async {
+    if (_closed) return;
+    _failed = true;
+    _closed = true;
+    if (!_started.isCompleted) _started.complete();
+    if (!_finished.isCompleted) _finished.complete();
+    _audio.clear();
+    await _dispose();
+    _closed = true;
+    if (!_events.isClosed) await _events.close();
   }
 
   Future<void> _closeInternal() async {
@@ -474,6 +498,7 @@ class _DashscopeParaformerSession implements AsrStreamSession {
   }
 
   Future<void> _dispose() async {
+    _audio.clear();
     try {
       await _subscription?.cancel();
     } catch (_) {}

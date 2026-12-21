@@ -5127,20 +5127,20 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String settingsAsrPrivacyBody(String host) {
-    return 'While transcription is on, audio is sent to $host. No connection is made while it is off. Credentials are stored in the keychain.';
+    return 'Transcription sends audio to $host. Off means no automatic connection; Recheck service sends one connectivity check.';
   }
 
   @override
   String get settingsAsrPrivacyAudio =>
-      'Sent: 16 kHz mono audio during transcription, plus a 1.5 s synthetic test tone (no voice) when you run a test.';
+      'Sent: 16 kHz mono audio during transcription (48 kHz for OpenAI streaming), plus a 1.5 s synthetic test tone (no voice) when you run a test.';
 
   @override
   String get settingsAsrPrivacyWhen =>
-      'When: only during a recording, when you transcribe from the detail page, or when you run Send test audio. No connection is made while transcription is off.';
+      'When: during a recording, transcription from the detail page, Send test audio, or Recheck service. Off means no automatic connection.';
 
   @override
   String get settingsAsrPrivacyCredentials =>
-      'Credentials: keychain, with a 0600 file in the app container as fallback; logs never include keys or audio.';
+      'Credentials: keychain, falling back to a 0600 file in the app container, then memory only (re-enter after restart); logs never include keys or audio.';
 
   @override
   String settingsAsrPrivacyRetention(String provider) {
@@ -5258,7 +5258,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsAsrProfileBlocked =>
-      'A previous save is unconfirmed. Save this service again first.';
+      'A previous save is unconfirmed. Choose Retry save or Discard changes below.';
 
   @override
   String get settingsAsrProfileSecretSaveFailed =>
@@ -5286,6 +5286,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Doubao file transcription failed. Only live recording transcription is supported for now.';
 
   @override
+  String get settingsAsrErrorFileNotSupported =>
+      'This service does not support local file transcription yet.';
+
+  @override
   String get settingsAsrProfileDeleted => 'Service profile deleted.';
 
   @override
@@ -5296,6 +5300,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsAsrProfileBlockedDiscard => 'Discard changes';
+
+  @override
+  String get settingsAsrProfileNoPending => 'No pending save to retry.';
+
+  @override
+  String get settingsAsrProfileBaseUrlRequired =>
+      'Enter the service URL before saving.';
 
   @override
   String get settingsAsrOptionNoAuth => 'No API Key required';
@@ -5312,7 +5323,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get asrHealthFailedNextStep =>
-      'Check the configuration and recheck, or send test audio to verify the service';
+      'Check the configuration and use Recheck service, or send test audio to verify the service';
 
   @override
   String asrHealthFailedWithNextStep(String reason, String nextStep) {

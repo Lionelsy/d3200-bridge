@@ -20,6 +20,8 @@ import 'dart:io';
 
 import 'package:anker_recorder/platform/app_paths.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
+import 'package:anker_recorder/platform/asr_profile.dart';
+import 'package:anker_recorder/platform/asr_secret_bundle.dart';
 import 'package:anker_recorder/platform/asr_service.dart';
 import 'package:anker_recorder/platform/asr_transport.dart';
 import 'package:anker_recorder/platform/transcription_presets.dart';
@@ -1372,6 +1374,19 @@ class _PendingTestController extends RecorderController {
 
   @override
   Future<AsrSettings> loadAsrSettings() async => const AsrSettings();
+
+  @override
+  Future<AsrTranscriptionTestResult> testAsrProfile(
+    AsrProfile profile, {
+    AsrSecretBundle? secretFields,
+    bool savedProfile = true,
+  }) {
+    testCalls++;
+    lastProtocol = profile.provider == AsrProviderIds.inference
+        ? AsrApiProtocol.inference
+        : AsrApiProtocol.openAi;
+    return gate.future;
+  }
 
   @override
   Future<AsrTranscriptionTestResult> testAsrTranscription({

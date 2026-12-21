@@ -48,6 +48,7 @@ class AsrErrorKeys {
   static const String idleTimeout = 'settingsAsrErrorIdleTimeout';
   static const String chunkTooLarge = 'settingsAsrErrorChunkTooLarge';
   static const String providerNotConfigured = 'settingsAsrErrorNotConfigured';
+  static const String localFileNotSupported = 'settingsAsrErrorFileNotSupported';
 }
 
 /// Structured adapter error. User-visible text comes from ARB via
@@ -115,6 +116,7 @@ class AsrProviderCapabilities {
     this.maxStreamSeconds,
     this.hasHealthProbe = false,
     this.fileViaStream = false,
+    this.requiresBaseUrl = false,
   });
 
   final bool supportsBatch;
@@ -122,6 +124,10 @@ class AsrProviderCapabilities {
   final int? maxStreamSeconds;
   final bool hasHealthProbe;
   final bool fileViaStream;
+
+  /// Whether the provider has no default endpoint (for example a
+  /// workspace-specific URL); an empty `baseUrl` is then unconfigured.
+  final bool requiresBaseUrl;
 }
 
 /// The sole input to the generic HTTP transport batch path.
@@ -196,6 +202,13 @@ abstract interface class AsrStreamSession {
   void sendPcm16(Uint8List chunk);
 
   Future<void> close();
+}
+
+/// Optional immediate-cancellation capability for adapters whose graceful
+/// [AsrStreamSession.close] waits for a server final frame. [cancel] tears the
+/// connection down without waiting and without emitting a final transcript.
+abstract interface class AsrCancellableStreamSession implements AsrStreamSession {
+  Future<void> cancel();
 }
 
 /// Protocol implementation for one provider id. Implementations must be

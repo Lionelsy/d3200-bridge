@@ -17,6 +17,7 @@ import '../../platform/asr_profile.dart';
 import '../../platform/asr_provider_adapter.dart';
 import '../../platform/asr_provider_registry.dart';
 import '../../platform/asr_secret_bundle.dart';
+import '../../platform/asr_service/adapters/openai_adapter.dart';
 import '../../platform/asr_service.dart';
 import '../../platform/asr_transport.dart';
 import '../../platform/audio_input_service.dart';

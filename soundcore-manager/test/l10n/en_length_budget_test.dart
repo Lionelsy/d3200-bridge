@@ -324,6 +324,9 @@ const Map<String, String> _slotFor = <String, String>{
   'settingsAsrProfileTestFailed': _slotAlertBody,
   'settingsAsrProfileSecretUnconfirmed': _slotAlertBody,
   'settingsAsrErrorFileRealtimeOnly': _slotAlertBody,
+  'settingsAsrErrorFileNotSupported': _slotAlertBody,
+  'settingsAsrProfileNoPending': _slotAlertBody,
+  'settingsAsrProfileBaseUrlRequired': _slotAlertBody,
   'asrHealthFailedNextStep': _slotSettingsRowSubtitle,
   'asrHealthFailedWithNextStep': _slotAlertBody,
 };

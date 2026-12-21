@@ -360,6 +360,29 @@ class XfyunIatResultMerger {
 
   String apply(Object? result) {
     if (result is! Map) return text;
+    final rawSn = result['sn'];
+    final int sn;
+    if (rawSn == null) {
+      sn = _lastSn + 1;
+    } else {
+      final parsed = _tryParseInt(rawSn);
+      if (parsed == null || parsed <= 0) return text;
+      sn = parsed;
+    }
+    final pgs = result['pgs']?.toString();
+    int? rangeLower;
+    int? rangeUpper;
+    if (pgs == 'rpl') {
+      final rg = result['rg'];
+      if (rg is! List || rg.length < 2) return text;
+      final start = _tryParseInt(rg[0]);
+      final end = _tryParseInt(rg[1]);
+      if (start == null || end == null || start <= 0 || end <= 0) {
+        return text;
+      }
+      rangeLower = min(start, end);
+      rangeUpper = max(start, end);
+    }
     final segId = result['seg_id'] ?? result['segId'];
     final segKey = segId?.toString();
     if (segKey != null && segKey.isNotEmpty) {
@@ -368,22 +391,14 @@ class XfyunIatResultMerger {
       }
       _segmentKey = segKey;
     }
-    final rawSn = result['sn'];
-    final sn = rawSn == null ? _lastSn + 1 : _parseInt(rawSn);
     if (sn > _lastSn) _lastSn = sn;
     final incoming = _extractText(result);
-    final pgs = result['pgs']?.toString();
-    if (pgs == 'rpl') {
-      final rg = result['rg'];
-      if (rg is List && rg.length >= 2) {
-        final start = _parseInt(rg[0]);
-        final end = _parseInt(rg[1]);
-        final lower = min(start, end);
-        final upper = max(start, end);
-        // Closed interval by official `rg=[start, end]` semantics: every old
-        // sn in the range is removed before writing the current sn.
-        _segments.removeWhere((key, _) => key >= lower && key <= upper);
-      }
+    if (rangeLower != null && rangeUpper != null) {
+      // Closed interval by official `rg=[start, end]` semantics: every old
+      // sn in the range is removed before writing the current sn.
+      _segments.removeWhere(
+        (key, _) => key >= rangeLower! && key <= rangeUpper!,
+      );
     }
     _segments[sn] = incoming;
     final ls = result['ls'];
@@ -543,6 +558,13 @@ int _parseInt(Object? raw) {
   if (raw is num) return raw.toInt();
   if (raw is String) return int.tryParse(raw.trim()) ?? 0;
   return 0;
+}
+
+int? _tryParseInt(Object? raw) {
+  if (raw is int) return raw;
+  if (raw is num) return raw.isFinite ? raw.toInt() : null;
+  if (raw is String) return int.tryParse(raw.trim());
+  return null;
 }
 
 class _IatSegment {
@@ -794,7 +816,7 @@ class _IatSegment {
   }
 }
 
-class _XfyunIatSession implements AsrStreamSession {
+class _XfyunIatSession implements AsrCancellableStreamSession {
   _XfyunIatSession({
     required this.baseUri,
     required this.path,
@@ -872,6 +894,16 @@ class _XfyunIatSession implements AsrStreamSession {
   void _onSegmentFinalized(_IatSegment segment) {
     if (segment.index == _active.index && _closing) {
       _maybeEmitFinal();
+      return;
+    }
+    if (segment.index == _active.index &&
+        !_closing &&
+        !_failed &&
+        !_closed) {
+      // The provider finalized the active segment before the App asked to
+      // stop (for example an early status=2); emit it so the take layer can
+      // rotate to a fresh session instead of silently dropping later audio.
+      _emitFinal(_finalCombinedText());
     }
   }
 
@@ -974,9 +1006,14 @@ class _XfyunIatSession implements AsrStreamSession {
 
   void _failSegment(_IatSegment segment, AsrProviderError error) {
     if (_failed || _closed) return;
-    if (!identical(segment, _active) && _segments.contains(segment)) {
-      // A pre-opened segment that was never used must not fail the active
-      // session (for example the server idle-closes it before the switch).
+    if (segment.isFinal) return;
+    if (!identical(segment, _active) &&
+        !segment.didSendAnyFrame &&
+        _segments.contains(segment)) {
+      // Only a pre-opened segment that never sent audio may be dropped without
+      // failing the session (for example a server idle-close before it becomes
+      // active). An earlier active segment still awaiting its final keeps its
+      // failure visible so no transcript is lost silently.
       _segments.remove(segment);
       segment.abandonWithError();
       return;
@@ -998,6 +1035,7 @@ class _XfyunIatSession implements AsrStreamSession {
 
   /// Cancels the session immediately without sending final frames or waiting
   /// for server finals. Used by caller cancellation (`AsrRequestAbort`).
+  @override
   Future<void> cancel() async {
     _failed = true;
     _closed = true;

@@ -3,6 +3,7 @@
 // Covers plan=none zero-network start, activeProfileId == null and missing
 // credentials fail-closed behavior, Hub switching without network, and the
 // journaled save/clear/delete transactions through the service API.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -24,6 +25,7 @@ import '../support/asr_fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  HttpOverrides.global = null;
 
   late Directory tempDir;
   late FakeAsrServer server;
@@ -63,6 +65,7 @@ void main() {
       journal: journal,
     ),
     profileSecretStore: memory,
+    saveJournal: journal,
     pcmPort: 1,
     logSink: (_) {},
   );
@@ -491,6 +494,362 @@ void main() {
     expect(await AsrSecretSaveJournal().exists(), isFalse);
   });
 
+  test('clear marker recovery continues the save and preserves edits', () async {
+    final store = newStore();
+    final memory = MemoryAsrSecretBundleStore();
+    await memory.write(const AsrSecretBundle(apiKey: 'sk-old-clear'));
+    final original = AsrProfile(
+      id: 'p_clearnone',
+      label: 'OpenAI anon',
+      provider: AsrProviderIds.openAi,
+      baseUrl: server.baseUrl,
+      model: 'gpt-transcribe',
+      options: const <String, Object?>{'authMode': 'none'},
+    );
+    await store.save(
+      AsrProfilesDocument(
+        activeProfileId: original.id,
+        profiles: <AsrProfile>[original],
+      ),
+    );
+    final journal = _FailOnceClearJournal();
+    expect(
+      await journal.markProfile(
+        op: AsrSecretSaveRecord.opClear,
+        profileId: original.id,
+        targetRef: 'memory:p_clearnone',
+      ),
+      isTrue,
+    );
+    final service = newService(store, memory, journal: journal);
+    addTearDown(service.dispose);
+    await service.loadSettings();
+    expect(service.profilesBlocked, isTrue);
+
+    final edited = original.copyWith(label: 'Edited label', timeoutMs: 23000);
+    final saved = await service.saveProfile(profile: edited);
+    expect(saved.ok, isTrue);
+    expect(saved.profile?.label, 'Edited label');
+    expect(saved.profile?.timeoutMs, 23000);
+    expect(saved.profile?.secretRef, isNull);
+    expect(service.profilesBlocked, isFalse);
+    expect(await journal.exists(), isFalse);
+    expect((await store.load()).profiles.single.label, 'Edited label');
+  });
+
+  test('new credentials roll forward the old clear target before writing', () async {
+    final store = newStore();
+    final inner = MemoryAsrSecretBundleStore();
+    await inner.write(const AsrSecretBundle(apiKey: 'sk-old-target'));
+    final recording = _RecordingBundleStore(inner);
+    final existing = AsrProfile(
+      id: 'p_roll0001',
+      label: 'Doubao',
+      provider: AsrProviderIds.doubaoStream,
+      baseUrl: server.baseUrl,
+      mode: AsrMode.stream,
+      options: const <String, Object?>{
+        'resourceId': 'volc.seedasr.sauc.duration',
+        'authMode': 'appKey',
+      },
+      secretRef: null,
+    );
+    await store.save(
+      AsrProfilesDocument(
+        activeProfileId: existing.id,
+        profiles: <AsrProfile>[existing],
+      ),
+    );
+    final journal = _FailOnceClearJournal();
+    expect(
+      await journal.markProfile(
+        op: AsrSecretSaveRecord.opClear,
+        profileId: existing.id,
+        targetRef: 'memory:p_roll0001',
+      ),
+      isTrue,
+    );
+    final service = newService(store, recording, journal: journal);
+    addTearDown(service.dispose);
+    await service.loadSettings();
+    expect(service.profilesBlocked, isTrue);
+
+    final saved = await service.saveProfile(
+      profile: existing.copyWith(label: 'Rolled forward'),
+      secretFields: const AsrSecretBundle(
+        appId: 'app-new',
+        accessToken: 'token-new',
+      ),
+    );
+    expect(saved.ok, isTrue, reason: saved.message);
+    expect(saved.profile?.secretRef, 'memory:p_roll0001');
+    expect(saved.profile?.label, 'Rolled forward');
+    expect(await journal.exists(), isFalse);
+    expect(service.profilesBlocked, isFalse);
+    final deleteIndex = recording.ops.indexOf('delete');
+    final writeIndex = recording.ops.lastIndexOf('write');
+    expect(deleteIndex, isNonNegative, reason: 'old target secret deleted');
+    expect(writeIndex, isNonNegative, reason: 'new secret written');
+    expect(
+      deleteIndex,
+      lessThan(writeIndex),
+      reason: 'old target must be deleted before writing the new secret',
+    );
+    expect(
+      await inner.read(),
+      const AsrSecretBundle(appId: 'app-new', accessToken: 'token-new'),
+    );
+  });
+
+  test('retry with no pending marker reports no pending save', () async {
+    final store = newStore();
+    final memory = MemoryAsrSecretBundleStore();
+    final service = newService(store, memory);
+    addTearDown(service.dispose);
+    await service.loadSettings();
+    final retried = await service.retryPendingProfileTransaction();
+    expect(retried.ok, isTrue);
+    expect(
+      retried.message,
+      lookupAppLocalizations(const Locale('zh')).settingsAsrProfileNoPending,
+    );
+  });
+
+  test('blocked state allows disabling but rejects non-null profile switch', () async {
+    final store = newStore();
+    final memory = _AlwaysFailWriteStore(failWrites: false);
+    await memory.write(
+      const AsrSecretBundle(appId: 'app-a', accessToken: 'token-a'),
+    );
+    final active = doubaoProfile('p_blocked1', baseUrl: server.baseUrl);
+    final other = doubaoProfile('p_blocked2', baseUrl: server.baseUrl);
+    await store.save(
+      AsrProfilesDocument(
+        activeProfileId: active.id,
+        profiles: <AsrProfile>[active, other],
+      ),
+    );
+    final service = newService(store, memory);
+    addTearDown(service.dispose);
+    await service.loadSettings();
+    await service.probe();
+    await service.setEnabled(true);
+    expect(service.settings.enabled, isTrue);
+    service.start();
+    await waitUntil(
+      () => service.health.value == AsrServiceHealth.ready,
+      reason: 'profile service ready',
+    );
+    memory.failWrites = true;
+    final failed = await service.saveProfile(
+      profile: active,
+      secretFields: const AsrSecretBundle(
+        appId: 'app-a',
+        accessToken: 'token-b',
+      ),
+    );
+    expect(failed.ok, isFalse);
+    expect(service.profilesBlocked, isTrue);
+
+    expect(await service.setActiveProfile(other.id), isFalse);
+    expect(service.activeProfile?.id, active.id);
+
+    await service.setEnabled(false);
+    expect(service.lastEnabledSaveFailed, isFalse);
+    expect(service.settings.enabled, isFalse);
+    expect((await store.load()).activeProfileId, active.id);
+  });
+
+  test('blocked legacy testTranscription returns blocked before any request', () async {
+    final store = newStore();
+    final memory = MemoryAsrSecretBundleStore();
+    final journalFile = File(p.join(tempDir.path, 'asr_secret_save.json'));
+    await journalFile.parent.create(recursive: true);
+    await journalFile.writeAsString('{broken');
+    final service = newService(store, memory);
+    addTearDown(service.dispose);
+    await service.loadSettings();
+    expect(service.profilesBlocked, isTrue);
+    final result = await service.testTranscription(
+      baseUrl: server.baseUrl,
+      model: 'gpt-transcribe',
+      language: 'zh',
+      timeoutMs: 2000,
+      apiKey: 'sk-test',
+    );
+    expect(result.kind, AsrTranscriptionTestKind.keyUnavailable);
+    expect(
+      result.message,
+      lookupAppLocalizations(const Locale('zh')).settingsAsrProfileBlocked,
+    );
+    expect(server.requests, isEmpty);
+  });
+
+  test('legacy save is rejected while a v2 profile marker exists', () async {
+    final store = newStore();
+    final memory = MemoryAsrSecretBundleStore();
+    final journal = AsrSecretSaveJournal();
+    final journalFile = File(p.join(tempDir.path, 'asr_secret_save.json'));
+    expect(
+      await journal.markProfile(
+        op: AsrSecretSaveRecord.opWrite,
+        profileId: 'p_v2marker1',
+        targetRef: 'memory:p_v2marker1',
+      ),
+      isTrue,
+    );
+    final before = await journalFile.readAsString();
+    final service = newService(store, memory);
+    addTearDown(service.dispose);
+    await service.loadSettings();
+    final result = await service.applySettings(
+      const AsrSettings(
+        enabled: true,
+        baseUrl: 'https://legacy.example',
+        apiKeyRef: AsrSettings.apiKeyRefMemory,
+        model: 'gpt-transcribe',
+      ),
+      apiKey: 'sk-legacy',
+    );
+    expect(result.ok, isFalse);
+    expect(
+      result.message,
+      lookupAppLocalizations(const Locale('zh')).settingsAsrProfileBlocked,
+    );
+    expect(service.profilesBlocked, isTrue);
+    expect(await journalFile.readAsString(), before);
+  });
+
+  test('paraformer requires baseUrl for probe, save, and testProfile', () async {
+    final store = newStore();
+    final memory = MemoryAsrSecretBundleStore();
+    await memory.write(const AsrSecretBundle(apiKey: 'key-para'));
+    final profile = AsrProfile(
+      id: 'p_para0001',
+      label: 'Paraformer',
+      provider: AsrProviderIds.dashscopeParaformer,
+      model: 'paraformer-realtime-v2',
+      secretRef: 'memory:p_para0001',
+    );
+    await store.save(
+      AsrProfilesDocument(
+        activeProfileId: profile.id,
+        profiles: <AsrProfile>[profile],
+      ),
+    );
+    final service = newService(store, memory);
+    addTearDown(service.dispose);
+    await service.loadSettings();
+    final availability = await service.probe();
+    expect(availability.available, isFalse);
+    expect(
+      availability.reason,
+      lookupAppLocalizations(const Locale('zh')).settingsAsrErrorNotConfigured,
+    );
+    final local = await service.openLocalTranscription();
+    expect(local.isReady, isFalse);
+    final tested = await service.testProfile(profile);
+    expect(tested.kind, AsrTranscriptionTestKind.invalidUrl);
+    expect(
+      tested.message,
+      lookupAppLocalizations(const Locale('zh')).settingsAsrProfileBaseUrlRequired,
+    );
+    final saved = await service.saveProfile(
+      profile: AsrProfile(
+        id: 'p_para0002',
+        label: 'Paraformer 2',
+        provider: AsrProviderIds.dashscopeParaformer,
+        model: 'paraformer-realtime-v2',
+      ),
+      secretFields: const AsrSecretBundle(apiKey: 'key-para2'),
+    );
+    expect(saved.ok, isFalse);
+    expect(saved.failure, AsrProfileSaveFailure.invalidProfile);
+    expect(
+      saved.message,
+      lookupAppLocalizations(const Locale('zh')).settingsAsrProfileBaseUrlRequired,
+    );
+  });
+
+  test('openLocalTranscription and testProfile recheck epoch after awaits', () async {
+    final store = newStore();
+    final inner = MemoryAsrSecretBundleStore();
+    await inner.write(
+      const AsrSecretBundle(appId: 'app-epoch', accessToken: 'token-epoch'),
+    );
+    final gated = _GateBundleStore(inner);
+    final profile = doubaoProfile('p_epoch001', baseUrl: server.baseUrl);
+    await store.save(
+      AsrProfilesDocument(
+        activeProfileId: profile.id,
+        profiles: <AsrProfile>[profile],
+      ),
+    );
+    final service = newService(store, gated);
+    addTearDown(service.dispose);
+    await service.loadSettings();
+
+    final localGate = Completer<void>();
+    final localStarted = Completer<void>();
+    gated.onRead = () {
+      if (!localStarted.isCompleted) localStarted.complete();
+    };
+    gated.gate = localGate;
+    final localFuture = service.openLocalTranscription();
+    await localStarted.future.timeout(const Duration(seconds: 3));
+    expect(await service.setActiveProfile(null), isTrue);
+    localGate.complete();
+    final local = await localFuture;
+    expect(local.isReady, isFalse);
+
+    // Restore active profile with a fresh cache miss for testProfile.
+    await service.setActiveProfile(profile.id);
+    final testGate = Completer<void>();
+    final testStarted = Completer<void>();
+    gated.onRead = () {
+      if (!testStarted.isCompleted) testStarted.complete();
+    };
+    gated.gate = testGate;
+    gated.clearCacheReadDone = false;
+    final testFuture = service.testProfile(profile);
+    await testStarted.future.timeout(const Duration(seconds: 3));
+    expect(await service.setActiveProfile(null), isTrue);
+    testGate.complete();
+    final tested = await testFuture;
+    expect(tested.kind, AsrTranscriptionTestKind.stale);
+  });
+
+  test('stream testProfile waits for ready and reports the streamed final', () async {
+    final store = newStore();
+    final memory = MemoryAsrSecretBundleStore();
+    await memory.write(const AsrSecretBundle(apiKey: 'sk-stream-test'));
+    final profile = AsrProfile(
+      id: 'p_stream01',
+      label: 'OpenAI stream',
+      provider: AsrProviderIds.openAi,
+      baseUrl: server.baseUrl,
+      model: 'gpt-transcribe',
+      mode: AsrMode.stream,
+      options: const <String, Object?>{'fieldProfile': 'openai'},
+      secretRef: 'memory:p_stream01',
+    );
+    await store.save(
+      AsrProfilesDocument(
+        activeProfileId: profile.id,
+        profiles: <AsrProfile>[profile],
+      ),
+    );
+    final service = newService(store, memory);
+    addTearDown(service.dispose);
+    await service.loadSettings();
+    server.sendReadyOnStart = true;
+    final result = await service.testProfile(profile);
+    expect(result.isSuccess, isTrue, reason: result.message);
+    expect(result.text, contains('收到'));
+    expect(server.sawStreamRequest, isTrue);
+    expect(server.streams, hasLength(1));
+  });
+
   test('profile document round-trips through service store with unknown options preserved', () async {
     final store = newStore();
     final memory = MemoryAsrSecretBundleStore();
@@ -565,7 +924,10 @@ class _FailOnceBundleStore implements AsrSecretBundleStore {
 }
 
 class _AlwaysFailWriteStore implements AsrSecretBundleStore {
+  _AlwaysFailWriteStore({this.failWrites = true});
+
   final MemoryAsrSecretBundleStore _inner = MemoryAsrSecretBundleStore();
+  bool failWrites;
 
   @override
   AsrSecretBackend get backend => _inner.backend;
@@ -580,12 +942,86 @@ class _AlwaysFailWriteStore implements AsrSecretBundleStore {
   Future<AsrSecretBundle?> read() => _inner.read();
 
   @override
-  Future<bool> write(AsrSecretBundle bundle) async => false;
+  Future<bool> write(AsrSecretBundle bundle) async =>
+      failWrites ? false : _inner.write(bundle);
 
   @override
   Future<void> delete() => _inner.delete();
 }
 
+
+class _RecordingBundleStore implements AsrSecretBundleStore {
+  _RecordingBundleStore(this.inner);
+
+  final MemoryAsrSecretBundleStore inner;
+  final List<String> ops = <String>[];
+
+  @override
+  AsrSecretBackend get backend => inner.backend;
+
+  @override
+  Future<bool> exists() {
+    ops.add('exists');
+    return inner.exists();
+  }
+
+  @override
+  Future<AsrSecretProbe> probe() => inner.probe();
+
+  @override
+  Future<AsrSecretBundle?> read() {
+    ops.add('read');
+    return inner.read();
+  }
+
+  @override
+  Future<bool> write(AsrSecretBundle bundle) {
+    ops.add('write');
+    return inner.write(bundle);
+  }
+
+  @override
+  Future<void> delete() {
+    ops.add('delete');
+    return inner.delete();
+  }
+}
+
+class _GateBundleStore implements AsrSecretBundleStore {
+  _GateBundleStore(this.inner);
+
+  final MemoryAsrSecretBundleStore inner;
+  Completer<void>? gate;
+  void Function()? onRead;
+  bool clearCacheReadDone = false;
+
+  @override
+  AsrSecretBackend get backend => inner.backend;
+
+  @override
+  Future<bool> exists() => inner.exists();
+
+  @override
+  Future<AsrSecretProbe> probe() => inner.probe();
+
+  @override
+  Future<AsrSecretBundle?> read() async {
+    final readGate = gate;
+    if (readGate != null) {
+      onRead?.call();
+      await readGate.future;
+      gate = null;
+      onRead = null;
+    }
+    return inner.read();
+  }
+
+  @override
+  Future<bool> write(AsrSecretBundle bundle) => inner.write(bundle);
+
+  @override
+  Future<void> delete() => inner.delete();
+}
 
 class _CountingHttpClient implements HttpClient {
   _CountingHttpClient(this.onOpen);
