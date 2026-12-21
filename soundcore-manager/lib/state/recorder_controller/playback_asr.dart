@@ -204,6 +204,8 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     required int fileId,
     required String path,
     required String text,
+    String? notice,
+    String? noticeKey,
   }) async {
     transcriptsByFileId[fileId] = text;
     transcriptsByPath[path] = text;
@@ -218,13 +220,20 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     }
     try {
       await _persistTranscripts(strict: true);
-      return LocalTranscriptionOutcome.done(text);
+      return LocalTranscriptionOutcome.done(
+        text,
+        notice: notice,
+        noticeKey: noticeKey,
+      );
     } catch (error) {
       stderr.writeln('[Asr] local transcript persist failed: $error');
+      final base = AppL10n.current.statusTranscriptionUnpersisted;
       return LocalTranscriptionOutcome(
         status: LocalTranscriptionStatus.doneUnpersisted,
-        message: AppL10n.current.statusTranscriptionUnpersisted,
+        message: notice == null ? base : '$base\n$notice',
         text: text,
+        notice: notice,
+        noticeKey: noticeKey,
       );
     }
   }

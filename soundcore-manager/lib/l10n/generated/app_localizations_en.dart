@@ -5261,4 +5261,8 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsAsrProfileSecretUnconfirmed =>
       'Credential state is unconfirmed. Save this service again.';
+
+  @override
+  String get settingsAsrErrorFileRealtimeOnly =>
+      'Doubao file transcription failed. Only live recording transcription is supported for now.';
 }

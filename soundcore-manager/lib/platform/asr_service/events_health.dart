@@ -16,7 +16,7 @@ extension _AsrServiceEventsHealth on AsrService {
 
   // ── Session callbacks (called from _TakeSession) ─────────────────────
 
-  void _sessionReady(_TakeSession session) {
+  void _sessionReady(_TakeSessionHandle session) {
     if (!_started || _shuttingDown || session.isStopping) return;
     _setHealth(AsrServiceHealth.ready);
     _setDetail(
@@ -27,7 +27,7 @@ extension _AsrServiceEventsHealth on AsrService {
     _flushPendingTakes();
   }
 
-  void _sessionRecovering(_TakeSession session, String detail) {
+  void _sessionRecovering(_TakeSessionHandle session, String detail) {
     if (!_started || _shuttingDown || session.isStopping) return;
     // The external enum stays at six values; "recovering" is represented as
     // starting plus a detail line, so the controller never sees a failed edge
@@ -36,7 +36,7 @@ extension _AsrServiceEventsHealth on AsrService {
     _setDetail(detail);
   }
 
-  void _sessionLost(_TakeSession session, String reason) {
+  void _sessionLost(_TakeSessionHandle session, String reason) {
     if (!_started || _shuttingDown) return;
     if (_settings.mode == AsrMode.auto) _autoDowngradeToBatch = true;
     _setHealth(AsrServiceHealth.failed);
@@ -44,14 +44,14 @@ extension _AsrServiceEventsHealth on AsrService {
     _emitError(session, 'session_lost');
   }
 
-  void _sessionAuthFailed(_TakeSession session, String reason) {
+  void _sessionAuthFailed(_TakeSessionHandle session, String reason) {
     if (!_started || _shuttingDown) return;
     _setHealth(AsrServiceHealth.failed);
     _setDetail(reason);
     _emitError(session, 'auth_failed');
   }
 
-  void _sessionBatchFailed(_TakeSession session, String reason) {
+  void _sessionBatchFailed(_TakeSessionHandle session, String reason) {
     if (!_started || _shuttingDown || session.isStopping) return;
     _setHealth(AsrServiceHealth.failed);
     _setDetail(reason);
@@ -68,7 +68,7 @@ extension _AsrServiceEventsHealth on AsrService {
     _flushPendingTakes();
   }
 
-  void _emitPartial(_TakeSession session, String text) {
+  void _emitPartial(_TakeSessionHandle session, String text) {
     _emit(
       AsrEvent(
         type: 'partial',
@@ -79,7 +79,7 @@ extension _AsrServiceEventsHealth on AsrService {
     );
   }
 
-  void _emitFinal(_TakeSession session, String text) {
+  void _emitFinal(_TakeSessionHandle session, String text) {
     _emit(
       AsrEvent(
         type: 'final',
@@ -90,7 +90,7 @@ extension _AsrServiceEventsHealth on AsrService {
     );
   }
 
-  void _emitError(_TakeSession session, String code) {
+  void _emitError(_TakeSessionHandle session, String code) {
     _emit(
       AsrEvent(
         type: 'error',

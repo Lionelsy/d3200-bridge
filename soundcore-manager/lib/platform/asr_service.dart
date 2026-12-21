@@ -21,8 +21,11 @@ import 'asr_config.dart';
 import 'asr_profile.dart';
 import 'asr_provider_adapter.dart';
 import 'asr_provider_registry.dart';
+import 'asr_service/adapters/doubao_adapter.dart';
 import 'asr_service/adapters/inference_adapter.dart';
 import 'asr_service/adapters/openai_adapter.dart';
+import 'asr_service/adapters/xfyun_iat_adapter.dart';
+import 'asr_service/adapters/xfyun_lfasr_adapter.dart';
 import 'asr_secret_bundle.dart';
 import 'asr_secret_bundle_store.dart';
 import 'asr_secret_store.dart';
@@ -35,6 +38,18 @@ part 'asr_service/settings_credentials.dart';
 part 'asr_service/transport_session.dart';
 part 'asr_service/events_health.dart';
 part 'asr_service/profile_runtime.dart';
+part 'asr_service/profile_take_session.dart';
+part 'asr_service/profile_local_transcription.dart';
+
+/// Profile-backed whole-file transcription primitive.
+///
+/// The service builds this closure from the active profile, adapter and secret
+/// bundle so the controller can stream one decoded recording through the
+/// adapter without exposing adapter internals to UI/state code.
+typedef AsrLocalPcmRunner = Future<String> Function(
+  Uint8List pcm16k,
+  AsrLocalPcmCallbacks callbacks,
+);
 
 /// A one-shot upload handle for a saved local file.
 ///
@@ -44,22 +59,59 @@ part 'asr_service/profile_runtime.dart';
 @immutable
 class AsrLocalClient {
   const AsrLocalClient._({
-    required this.endpoint,
+    required AsrEndpoint? endpoint,
     required this.bearer,
     required this.settings,
     required AsrHttpClient http,
-  }) : _http = http;
+    AsrLocalPcmRunner? profileRunner,
+    List<String> secretValues = const <String>[],
+  }) : _endpoint = endpoint,
+       _http = http,
+       _profileRunner = profileRunner,
+       secretValues = secretValues;
 
-  final AsrEndpoint endpoint;
+  final AsrEndpoint? _endpoint;
+
+  /// Legacy HTTP endpoint. Profile-backed clients use [transcribePcm16k] and
+  /// never touch this getter.
+  AsrEndpoint get endpoint =>
+      _endpoint ?? (throw StateError('profile client has no HTTP endpoint'));
   final String? bearer;
   final AsrSettings settings;
   final AsrHttpClient _http;
+  final AsrLocalPcmRunner? _profileRunner;
+
+  /// Every non-empty credential value belonging to this client, for redaction.
+  final List<String> secretValues;
+
+  /// Whether this handle transcribes whole 16 kHz PCM via a provider adapter.
+  bool get supportsWholeFilePcm => _profileRunner != null;
 
   /// Uploads one 16 kHz PCM16 mono WAV and returns the recognized text.
   ///
   /// [abort] cancels the request in flight: the connection is closed and the
   /// call fails with [AsrRequestCancelledException].
   Future<String> upload(List<int> wavBytes, {AsrRequestAbort? abort}) {
+    final profileRunner = _profileRunner;
+    if (profileRunner != null) {
+      final pcm = xfyunExtractWavPcm16k(Uint8List.fromList(wavBytes));
+      final callbackAbort = abort ?? AsrRequestAbort();
+      return profileRunner(
+        pcm,
+        AsrLocalPcmCallbacks(
+          onProgress: (_) {},
+          isCancelled: () => callbackAbort.isAborted,
+          verifyUnchanged: () async {},
+          onNotice: (_) {},
+        ),
+      ).then<String>((text) {
+        if (callbackAbort.isAborted) {
+          throw const AsrRequestCancelledException();
+        }
+        return text;
+      });
+    }
+    final endpoint = this.endpoint;
     if (settings.protocol == AsrApiProtocol.inference) {
       return _http.transcribeInferenceWav(
         endpoint.inferenceUri,
@@ -79,6 +131,18 @@ class AsrLocalClient {
       timeout: settings.timeout,
       abort: abort,
     );
+  }
+
+  /// Streams one whole 16 kHz PCM16 buffer through an adapter-backed profile.
+  Future<String> transcribePcm16k(
+    Uint8List pcm16k,
+    AsrLocalPcmCallbacks callbacks,
+  ) {
+    final runner = _profileRunner;
+    if (runner == null) {
+      throw StateError('local transcription client is not profile-backed');
+    }
+    return runner(pcm16k, callbacks);
   }
 }
 
@@ -379,7 +443,7 @@ class AsrService {
   /// gates takes, the live switch or shutdown.
   bool _testing = false;
 
-  final Map<int, _TakeSession> _sessions = <int, _TakeSession>{};
+  final Map<int, _TakeSessionHandle> _sessions = <int, _TakeSessionHandle>{};
   final Map<int, int?> _fileIds = <int, int?>{};
   final List<_PendingTake> _pending = <_PendingTake>[];
 
@@ -465,6 +529,61 @@ class AsrService {
   /// backend/probing rules cannot drift). No request is sent and no take,
   /// session, event or socket is touched.
   Future<AsrLocalOpen> openLocalTranscription() async {
+    if (profilesEnabled && !_profilesLoaded) {
+      await loadProfiles(publishHealth: false);
+      await _syncLegacySettingsFromProfiles(publishHealth: false);
+    }
+    if (profilesEnabled && _profilesLoaded) {
+      final l = AppL10n.current;
+      if (_profileUnsupportedSchema) {
+        return AsrLocalOpen.unavailable(l.settingsAsrProfileUnsupportedSchema);
+      }
+      if (_profileCorrupt) {
+        return AsrLocalOpen.unavailable(l.settingsAsrProfileCorrupt);
+      }
+      if (_profileBlocked) {
+        return AsrLocalOpen.unavailable(l.settingsAsrProfileBlocked);
+      }
+      final profile = _runtimeActiveProfile;
+      if (profile == null) {
+        return AsrLocalOpen.unavailable(
+          _profilesDocument.profiles.isEmpty
+              ? l.asrHealthNotConfigured
+              : l.settingsAsrErrorNotConfigured,
+        );
+      }
+      final adapter = AsrProviderRegistry.byId(profile.provider);
+      if (adapter == null) {
+        return AsrLocalOpen.unavailable(l.settingsAsrErrorNotConfigured);
+      }
+      if (_usesProfileAdapterProvider(profile.provider)) {
+        final secret = await _readBundleForProfile(profile, useCache: true);
+        if (secret.error != null) {
+          return AsrLocalOpen.unavailable(secret.error!);
+        }
+        if (!adapter.secretSchema.isComplete(profile, secret.bundle)) {
+          return AsrLocalOpen.unavailable(l.settingsAsrProfileCredentialMissing);
+        }
+        final bundle = secret.bundle;
+        return AsrLocalOpen.ready(
+          AsrLocalClient._(
+            endpoint: null,
+            bearer: bundle.apiKey.isEmpty ? null : bundle.apiKey,
+            settings: _settings,
+            http: _httpClient,
+            secretValues: bundle.values.toList(growable: false),
+            profileRunner: (pcm16k, callbacks) =>
+                _runProfileLocalTranscription(
+                  profile,
+                  adapter,
+                  bundle,
+                  pcm16k,
+                  callbacks,
+                ),
+          ),
+        );
+      }
+    }
     final endpoint = _endpoint;
     if (endpoint == null) {
       final l = AppL10n.current;
@@ -482,6 +601,9 @@ class AsrService {
         bearer: _apiKey,
         settings: _settings,
         http: _httpClient,
+        secretValues: _apiKey == null || _apiKey!.isEmpty
+            ? const <String>[]
+            : <String>[_apiKey!],
       ),
     );
   }

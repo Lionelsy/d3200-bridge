@@ -1,12 +1,24 @@
 part of '../asr_service.dart';
 
+/// Common handle used by the service for legacy and profile take sessions.
+abstract interface class _TakeSessionHandle {
+  int get token;
+  int? get fileId;
+  set fileId(int? value);
+  bool get isStopping;
+  String get transportLabel;
+  Future<void> start();
+  Future<void> stop();
+  Future<void> abort();
+}
+
 /// One WebSocket or batch session per App take.
 ///
 /// Owns a fresh TCP connection to the PcmTap loopback port. The connection is
 /// drained before `stop` is sent so the device's last buffered frames reach the
 /// service; the session then waits for the server final (stream) or flushes the
 /// remaining WAV chunk (batch), with a bounded local-final fallback.
-class _TakeSession {
+class _TakeSession implements _TakeSessionHandle {
   _TakeSession({
     required this.service,
     required this.token,
@@ -32,7 +44,9 @@ class _TakeSession {
   }
 
   final AsrService service;
+  @override
   final int token;
+  @override
   int? fileId;
   _Transport mode;
   final AsrEndpoint endpoint;
@@ -91,8 +105,10 @@ class _TakeSession {
   Future<void> _postChain = Future<void>.value();
   AsrRequestAbort? _batchAbort;
 
+  @override
   bool get isStopping => _stopping || _finished || _aborted;
 
+  @override
   String get transportLabel {
     final l = AppL10n.current;
     return mode == _Transport.stream
@@ -100,6 +116,7 @@ class _TakeSession {
         : l.asrConfigModeBatch;
   }
 
+  @override
   Future<void> start() async {
     unawaited(_connectAudio());
     if (mode == _Transport.stream) {
@@ -548,6 +565,7 @@ class _TakeSession {
 
   // ── Stop / abort ─────────────────────────────────────────────────────
 
+  @override
   Future<void> stop() {
     final existing = _stopFuture;
     if (existing != null) return existing;
@@ -660,6 +678,7 @@ class _TakeSession {
 
   /// Tears the session down without emitting a final (setting off, shutdown,
   /// auth failure, or reconnect exhaustion).
+  @override
   Future<void> abort() async {
     if (_finished) return;
     _aborted = true;

@@ -130,6 +130,31 @@ extension _AsrServiceTransportSession on AsrService {
     // callbacks that can race a settings save failure.
     if (_secretSavePending) return;
     if (_sessions.containsKey(takeToken)) return;
+    final activeProfile = profilesEnabled && _profilesLoaded && !_profileBlocked
+        ? _runtimeActiveProfile
+        : null;
+    if (activeProfile != null &&
+        _usesProfileAdapterProvider(activeProfile.provider)) {
+      final adapter = AsrProviderRegistry.byId(activeProfile.provider);
+      if (adapter != null) {
+        final profileSession = _ProfileTakeSession(
+          service: this,
+          token: takeToken,
+          fileId: _fileIds[takeToken],
+          profile: activeProfile,
+          adapter: adapter,
+          pcmPort: _pcmPort,
+          tailDrain: _tailDrain,
+          finalTimeout: _finalTimeout,
+          connectTimeout: _connectTimeout,
+          maxStreamBufferBytes: _maxStreamBufferBytes,
+          log: (message) => _log(redactAsrSecretText(message)),
+        );
+        _sessions[takeToken] = profileSession;
+        unawaited(profileSession.start());
+        return;
+      }
+    }
     final endpoint = _endpoint;
     if (endpoint == null || _transport == _Transport.none) return;
     final session = _TakeSession(

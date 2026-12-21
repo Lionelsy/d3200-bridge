@@ -20,6 +20,16 @@ typedef WavChunkUpload = Future<String> Function(List<int> wavBytes);
 typedef AbortableWavChunkUpload =
     Future<String> Function(List<int> wavBytes, {AsrRequestAbort? abort});
 
+/// Whole-file 16 kHz PCM transcriber used by adapter-backed profiles.
+typedef WholeFilePcmUpload =
+    Future<String> Function(
+      Uint8List pcm16k, {
+      required void Function(double fraction) onProgress,
+      required bool Function() isCancelled,
+      required Future<void> Function() verifyUnchanged,
+      required void Function(String noticeKey) onNotice,
+    });
+
 /// A bare-Opus frame decoder; the production implementation wraps
 /// [OpusPcmDecoder] and tests inject scripted ones.
 abstract interface class PcmFrameDecoder {
@@ -119,18 +129,29 @@ class LocalTranscriptionOutcome {
     required this.status,
     required this.message,
     this.text = '',
+    this.notice,
+    this.noticeKey,
   });
 
-  factory LocalTranscriptionOutcome.done(String text) =>
-      LocalTranscriptionOutcome(
-        status: LocalTranscriptionStatus.done,
-        message: AppL10n.current.asrLocalDone,
-        text: text,
-      );
+  factory LocalTranscriptionOutcome.done(
+    String text, {
+    String? notice,
+    String? noticeKey,
+  }) => LocalTranscriptionOutcome(
+    status: LocalTranscriptionStatus.done,
+    message: notice == null
+        ? AppL10n.current.asrLocalDone
+        : '${AppL10n.current.asrLocalDone}\n$notice',
+    text: text,
+    notice: notice,
+    noticeKey: noticeKey,
+  );
 
   const LocalTranscriptionOutcome.failed(this.message)
     : status = LocalTranscriptionStatus.failed,
-      text = '';
+      text = '',
+      notice = null,
+      noticeKey = null;
 
   final LocalTranscriptionStatus status;
 
@@ -139,6 +160,12 @@ class LocalTranscriptionOutcome {
 
   /// Stitched text, or `''` when nothing was produced.
   final String text;
+
+  /// Optional user-visible notice appended to the completion message.
+  final String? notice;
+
+  /// Semantic ARB key backing [notice], when one exists.
+  final String? noticeKey;
 }
 
 /// Splits a 16 kHz PCM16 stream into fixed-size upload chunks.
@@ -693,6 +720,113 @@ class LocalTranscriptionService {
         throw const LocalTranscriptionCancelled();
       }
       return text;
+    } finally {
+      closed = true;
+      pollTimer?.cancel();
+      await reader.close();
+    }
+  }
+
+  /// Transcribes one whole local file through a profile-backed PCM runner.
+  ///
+  /// The legacy [transcribe] path keeps its chunked WAV uploads; cloud
+  /// adapters need the decoded 16 kHz PCM as a whole so Doubao can split
+  /// ≤10 min silence segments, IAT can segment ≤55 s, and LFASR can receive
+  /// one WAV with `fileMode=auto` routing.
+  Future<String> transcribeWholeFile({
+    required String path,
+    required WholeFilePcmUpload run,
+    void Function(int uploadedChunks, double fraction)? onProgress,
+    bool Function()? isCancelled,
+    Future<void>? cancelSignal,
+    void Function(String noticeKey)? onNotice,
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    final reader = await LocalPcm16Reader.open(
+      path,
+      decoderFactory: _decoderFactory,
+    );
+    final abort = AsrRequestAbort();
+    Timer? pollTimer;
+    var closed = false;
+    if (cancelSignal != null) {
+      unawaited(
+        cancelSignal.then<void>(
+          (_) => abort.abort(),
+          onError: (Object _, StackTrace _) => abort.abort(),
+        ),
+      );
+    }
+    if (isCancelled != null) {
+      pollTimer = Timer.periodic(_cancelPollInterval, (_) {
+        if (closed || abort.isAborted) return;
+        try {
+          if (isCancelled()) abort.abort();
+        } catch (_) {
+          // A throwing predicate must not break the job.
+        }
+      });
+    }
+    bool cancelledNow() {
+      if (abort.isAborted) return true;
+      try {
+        return isCancelled?.call() ?? false;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    try {
+      final downsample = reader.sampleRate == 48000
+          ? AsrDownsampler48to16()
+          : null;
+      final pcm = BytesBuilder(copy: false);
+      await reader.verifyUnchanged();
+      while (true) {
+        if (cancelledNow()) {
+          throw const AsrRequestCancelledException();
+        }
+        final raw = await reader.read();
+        if (raw == null) break;
+        final pcm16k = downsample == null ? raw : downsample.process(raw);
+        if (pcm16k.isEmpty) continue;
+        pcm.add(pcm16k);
+        onProgress?.call(0, reader.fraction);
+      }
+      if (cancelledNow()) {
+        throw const AsrRequestCancelledException();
+      }
+      await reader.verifyUnchanged();
+      final pcmBytes = pcm.takeBytes();
+      final text = await run(
+        pcmBytes,
+        onProgress: (fraction) {
+          if (cancelledNow()) return;
+          onProgress?.call(0, fraction.clamp(0.0, 1.0).toDouble());
+        },
+        isCancelled: cancelledNow,
+        verifyUnchanged: reader.verifyUnchanged,
+        onNotice: onNotice ?? (_) {},
+      );
+      if (cancelledNow()) {
+        throw const AsrRequestCancelledException();
+      }
+      await reader.verifyUnchanged();
+      if (text.trim().isEmpty) return text;
+      await _notifyCompletion(
+        fileName: p.basename(path),
+        elapsed: stopwatch.elapsed,
+        abort: abort,
+        cancelledNow: cancelledNow,
+      );
+      if (cancelledNow()) {
+        throw const AsrRequestCancelledException();
+      }
+      return text;
+    } on AsrRequestCancelledException {
+      throw const LocalTranscriptionCancelled();
+    } on AsrTransportException catch (error) {
+      throw LocalTranscriptionFailure(redactAsrSecretText(error.message));
     } finally {
       closed = true;
       pollTimer?.cancel();

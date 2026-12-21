@@ -1,5 +1,10 @@
 part of '../asr_service.dart';
 
+bool _usesProfileAdapterProvider(String provider) =>
+    provider == AsrProviderIds.doubaoStream ||
+    provider == AsrProviderIds.xfyunIat ||
+    provider == AsrProviderIds.xfyunLfasr;
+
 /// One parsed ASR event.
 ///
 /// The shape is unchanged from the previous process-based implementation so the
@@ -265,6 +270,38 @@ class AsrLocalOpen {
   final String? unavailableReason;
 
   bool get isReady => client != null;
+}
+
+/// Callbacks supplied while a profile adapter transcribes one local file.
+@immutable
+class AsrLocalPcmCallbacks {
+  const AsrLocalPcmCallbacks({
+    required this.onProgress,
+    required this.isCancelled,
+    required this.verifyUnchanged,
+    required this.onNotice,
+  });
+
+  final void Function(double fraction) onProgress;
+  final bool Function() isCancelled;
+  final Future<void> Function() verifyUnchanged;
+  final void Function(String noticeKey) onNotice;
+}
+
+/// User-facing failure from a profile-backed local transcription run.
+///
+/// [message] is already rendered from ARB keys and never contains raw server
+/// bodies. [noticeKey] carries an optional semantic notice (for example the
+/// iFlytek LFASR-to-dictation fallback) for callers that need to render or
+/// test it separately.
+class AsrLocalProfileException implements Exception {
+  const AsrLocalProfileException(this.message, {this.noticeKey});
+
+  final String message;
+  final String? noticeKey;
+
+  @override
+  String toString() => 'AsrLocalProfileException($message)';
 }
 
 // ── Internal types ─────────────────────────────────────────────────────

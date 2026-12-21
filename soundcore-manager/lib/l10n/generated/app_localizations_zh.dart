@@ -4764,4 +4764,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsAsrProfileSecretUnconfirmed => '凭据状态待确认，请重新保存该服务';
+
+  @override
+  String get settingsAsrErrorFileRealtimeOnly => '豆包文件转写失败，当前仅支持实时录音转写';
 }

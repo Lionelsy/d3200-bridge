@@ -3652,5 +3652,6 @@
       }
     }
   },
-  "settingsAsrProfileSecretUnconfirmed": "凭据状态待确认，请重新保存该服务"
+  "settingsAsrProfileSecretUnconfirmed": "凭据状态待确认，请重新保存该服务",
+  "settingsAsrErrorFileRealtimeOnly": "豆包文件转写失败，当前仅支持实时录音转写"
 }

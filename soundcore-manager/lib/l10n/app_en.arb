@@ -1358,5 +1358,6 @@
   "settingsAsrProfileJournalFailed": "Could not record the save state; nothing was saved. Retry.",
   "settingsAsrProfileTestSuccess": "The service accepted the test audio and returned text.",
   "settingsAsrProfileTestFailed": "Test failed: {error}",
-  "settingsAsrProfileSecretUnconfirmed": "Credential state is unconfirmed. Save this service again."
+  "settingsAsrProfileSecretUnconfirmed": "Credential state is unconfirmed. Save this service again.",
+  "settingsAsrErrorFileRealtimeOnly": "Doubao file transcription failed. Only live recording transcription is supported for now."
 }

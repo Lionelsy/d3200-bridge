@@ -1160,7 +1160,7 @@ class RecorderController extends ChangeNotifier {
       starting: true,
     );
     notifyListeners(); // 开始边沿：本任务唯一一次
-    String? localSecret;
+    var localSecrets = const <String>[];
     try {
       // The constructor starts `_loadPersistedTranscripts()` unawaited, so at
       // this point `_transcriptsLoadFailed` may still be the default `false`
@@ -1197,51 +1197,111 @@ class RecorderController extends ChangeNotifier {
         );
       }
       final client = open.client!;
-      localSecret = client.bearer;
-      final text = await const LocalTranscriptionService().transcribe(
-        path: path,
-        settings: client.settings,
-        upload: client.upload,
-        onProgress: (uploaded, fraction) {
-          // 晚到的进度绝不能写已 dispose 的 notifier。
-          if (_disposed) return;
-          final job = _localTranscription.value;
-          if (job == null || job.path != path) return;
-          _localTranscription.value = job.copyWith(
-            uploadedChunks: uploaded,
-            fraction: fraction,
-            starting: false,
-          );
-        },
-        isCancelled: () =>
-            _disposed || (_localTranscription.value?.cancelling ?? false),
-      );
+      localSecrets = client.secretValues.isEmpty && client.bearer != null
+          ? <String>[client.bearer!]
+          : client.secretValues;
+      final noticeKeys = <String>[];
+      void recordNotice(String key) {
+        if (key.isNotEmpty && !noticeKeys.contains(key)) noticeKeys.add(key);
+      }
+
+      final text = client.supportsWholeFilePcm
+          ? await const LocalTranscriptionService().transcribeWholeFile(
+              path: path,
+              run: (pcm16k, {
+                required onProgress,
+                required isCancelled,
+                required verifyUnchanged,
+                required onNotice,
+              }) => client.transcribePcm16k(
+                pcm16k,
+                AsrLocalPcmCallbacks(
+                  onProgress: onProgress,
+                  isCancelled: isCancelled,
+                  verifyUnchanged: verifyUnchanged,
+                  onNotice: (key) {
+                    recordNotice(key);
+                    onNotice(key);
+                  },
+                ),
+              ),
+              onProgress: (uploaded, fraction) {
+                if (_disposed) return;
+                final job = _localTranscription.value;
+                if (job == null || job.path != path) return;
+                _localTranscription.value = job.copyWith(
+                  uploadedChunks: uploaded,
+                  fraction: fraction,
+                  starting: false,
+                );
+              },
+              isCancelled: () =>
+                  _disposed ||
+                  (_localTranscription.value?.cancelling ?? false),
+              onNotice: recordNotice,
+            )
+          : await const LocalTranscriptionService().transcribe(
+              path: path,
+              settings: client.settings,
+              upload: client.upload,
+              onProgress: (uploaded, fraction) {
+                // 晚到的进度绝不能写已 dispose 的 notifier。
+                if (_disposed) return;
+                final job = _localTranscription.value;
+                if (job == null || job.path != path) return;
+                _localTranscription.value = job.copyWith(
+                  uploadedChunks: uploaded,
+                  fraction: fraction,
+                  starting: false,
+                );
+              },
+              isCancelled: () =>
+                  _disposed ||
+                  (_localTranscription.value?.cancelling ?? false),
+            );
       final trimmed = text.trim();
       if (trimmed.isEmpty) {
         return LocalTranscriptionOutcome.failed(
           AppL10n.current.errorTranscriptionEmpty,
         );
       }
+      final noticeKey = noticeKeys.isEmpty ? null : noticeKeys.first;
+      final notice = noticeKey == null
+          ? null
+          : _localTranscriptionNoticeText(noticeKey);
       return await _applyLocalTranscript(
         fileId: fileId,
         path: path,
         text: trimmed,
+        notice: notice,
+        noticeKey: noticeKey,
       );
     } on LocalTranscriptionCancelled {
       return LocalTranscriptionOutcome(
         status: LocalTranscriptionStatus.cancelled,
         message: AppL10n.current.detailTranscribeCancelled,
       );
+    } on AsrLocalProfileException catch (error) {
+      final base = redactAsrSecretText(
+        error.message,
+        secrets: localSecrets,
+      );
+      final notice = error.noticeKey == null
+          ? null
+          : _localTranscriptionNoticeText(error.noticeKey!);
+      return LocalTranscriptionOutcome.failed(
+        notice == null ? base : '$base\n$notice',
+      );
     } on LocalTranscriptionFailure catch (error) {
       return LocalTranscriptionOutcome.failed(
-        redactAsrSecretText(error.message, secret: localSecret),
+        redactAsrSecretText(error.message, secrets: localSecrets),
       );
     } on AsrTransportException catch (error) {
       return LocalTranscriptionOutcome.failed(
-        redactAsrSecretText(error.message, secret: localSecret),
+        redactAsrSecretText(error.message, secrets: localSecrets),
       );
     } catch (error) {
-      final safe = redactAsrSecretText('$error', secret: localSecret);
+      final safe = redactAsrSecretText('$error', secrets: localSecrets);
       stderr.writeln('[Asr] local transcription failed: $safe');
       return LocalTranscriptionOutcome.failed(
         AppL10n.current.errorTranscriptionFailed(safe),
@@ -1252,6 +1312,14 @@ class RecorderController extends ChangeNotifier {
         notifyListeners(); // 结束边沿：成功/取消/失败/异常共用
       }
     }
+  }
+
+  String? _localTranscriptionNoticeText(String key) {
+    final l = AppL10n.current;
+    return switch (key) {
+      'settingsAsrFallbackIatNotice' => l.settingsAsrFallbackIatNotice,
+      _ => null,
+    };
   }
 
   /// 请求取消当前本地转写；只翻窄信号（UI 由 ValueListenableBuilder 刷新），
