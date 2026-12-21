@@ -643,7 +643,7 @@ writer=""
 case "$MODE" in
   A) limit=12 ;;
   B)
-    limit=15
+    limit=20
     (
       n=0
       while [ ! -f "$WRITER_STOP" ]; do
@@ -651,7 +651,7 @@ case "$MODE" in
         [ "$v" -gt 200 ] && v=200
         printf '[Bridge] queue=%sms\n' "$v" >> "$FAKE_LOG"
         n=$(( n + 1 ))
-        command sleep 0.15
+        command sleep 0.03
       done
     ) &
     writer=$!

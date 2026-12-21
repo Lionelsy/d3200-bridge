@@ -55,6 +55,18 @@ trap cleanup EXIT INT TERM
 cat > "$SB/pcm2blackhole" <<'STUB_HELPER'
 #!/bin/bash
 printf 'helper %s %s\n' "$$" "$*" >> "$HELPER_LOG"
+# Wait briefly until this attempt's nc stub has started and logged its pid so
+# stop_helper tests reaping a live idle nc client rather than racing bash init.
+want="$(grep -c '^helper ' "$HELPER_LOG" 2>/dev/null || true)"
+want="${want:-1}"
+i=0
+while [ "$i" -lt 40 ]; do
+  got="$(grep -c '^nc ' "$NC_LOG" 2>/dev/null || true)"
+  got="${got:-0}"
+  [ "$got" -ge "$want" ] && break
+  command sleep 0.05
+  i=$(( i + 1 ))
+done
 exit 0
 STUB_HELPER
 chmod +x "$SB/pcm2blackhole"
@@ -63,8 +75,8 @@ chmod +x "$SB/pcm2blackhole"
 # stop.
 cat > "$BIN/nc" <<'STUB_NC'
 #!/bin/bash
-printf 'nc %s %s\n' "$$" "$*" >> "$NC_LOG"
 trap 'exit 0' TERM
+printf 'nc %s %s\n' "$$" "$*" >> "$NC_LOG"
 while :; do command sleep 0.2; done
 STUB_NC
 chmod +x "$BIN/nc"
