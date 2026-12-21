@@ -129,6 +129,7 @@ class _Rig {
     String? modelRootOverride,
     _FakePlatform? platform,
     Future<Process> Function(List<String> args)? customLauncher,
+    Duration Function(int seconds)? idleReclaimDelay,
     this.withLauncher = true,
     this.exitOnSigterm = true,
     this.exitOnSigkill = true,
@@ -158,6 +159,7 @@ class _Rig {
       logSink: logs.add,
       now: now,
       tokenFactory: tokenFactory,
+      idleReclaimDelay: idleReclaimDelay,
     );
     addTearDown(_dispose);
   }
@@ -485,6 +487,138 @@ void main() {
               rig.service.health.value.state ==
               TranscriptionEngineState.stopped,
           description: 'idle reclaim stopped the helper',
+          timeout: const Duration(seconds: 3),
+        );
+        expect(process.kills, contains(ProcessSignal.sigterm));
+      },
+    );
+
+    test(
+      'hot reuse cancels and reschedules the keep-ready release timer',
+      () async {
+        final rig = _Rig(
+          idleReclaimDelay: (_) => const Duration(milliseconds: 800),
+        );
+        rig.service.setKeepReadyDuringRecording(true);
+        final firstFuture = rig.service.ensureReady(
+          modelId: 'm1',
+          modelPath: '/tmp/a.gguf',
+          idleTimeoutSeconds: 120,
+        );
+        final p1 = await _waitForProcess(rig.processes, 0);
+        expect(_argValue(rig.launches.single, '--idle-timeout'), '0');
+        _emitReady(p1, 46201);
+        final endpoint = await firstFuture;
+
+        rig.service.setKeepReadyDuringRecording(false);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(
+          rig.service.health.value.state,
+          TranscriptionEngineState.ready,
+        );
+
+        final reused = await rig.service.ensureReady(
+          modelId: 'm1',
+          modelPath: '/tmp/a.gguf',
+          idleTimeoutSeconds: 120,
+        );
+        expect(reused, endpoint);
+        expect(rig.launches, hasLength(1));
+
+        // Past the original release deadline the helper must still be alive
+        // because the hot reuse rescheduled the timer.
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        expect(
+          rig.service.health.value.state,
+          TranscriptionEngineState.ready,
+        );
+        expect(p1.kills, isEmpty);
+
+        await _waitUntil(
+          () =>
+              rig.service.health.value.state ==
+              TranscriptionEngineState.stopped,
+          description: 'rescheduled idle reclaim stopped the helper',
+          timeout: const Duration(seconds: 3),
+        );
+        expect(p1.kills, contains(ProcessSignal.sigterm));
+        await rig.service.stop();
+      },
+    );
+
+    test(
+      'enabling keep-ready does not SIGTERM a helper while a request is in flight',
+      () async {
+        final rig = _Rig();
+        final firstFuture = rig.service.ensureReady(
+          modelId: 'm1',
+          modelPath: '/tmp/a.gguf',
+          idleTimeoutSeconds: 120,
+        );
+        final p1 = await _waitForProcess(rig.processes, 0);
+        _emitReady(p1, 46301);
+        await firstFuture;
+        expect(rig.service.inFlightRequests, 0);
+
+        rig.service.beginRequest();
+        expect(rig.service.inFlightRequests, 1);
+        rig.service.setKeepReadyDuringRecording(true);
+        await _settle();
+        expect(p1.kills, isEmpty);
+        expect(rig.launches, hasLength(1));
+        expect(
+          rig.service.health.value.state,
+          TranscriptionEngineState.ready,
+        );
+
+        rig.service.endRequest();
+        expect(rig.service.inFlightRequests, 0);
+        final p2 = await _waitForProcess(rig.processes, 1);
+        expect(p1.kills, contains(ProcessSignal.sigterm));
+        expect(_argValue(rig.launches[1], '--idle-timeout'), '0');
+        _emitReady(p2, 46302);
+        final restarted = await rig.service.ensureReady(
+          modelId: 'm1',
+          modelPath: '/tmp/a.gguf',
+          idleTimeoutSeconds: 120,
+        );
+        expect(restarted.baseUrl.port, 46302);
+        expect(rig.launches, hasLength(2));
+        await rig.service.stop();
+      },
+    );
+
+    test(
+      'an in-flight request cancels idle reclaim until completion',
+      () async {
+        final rig = _Rig(
+          idleReclaimDelay: (_) => const Duration(milliseconds: 250),
+        );
+        rig.service.setKeepReadyDuringRecording(true);
+        final future = rig.service.ensureReady(
+          modelId: 'm1',
+          modelPath: '/tmp/a.gguf',
+          idleTimeoutSeconds: 120,
+        );
+        final process = await _waitForProcess(rig.processes, 0);
+        _emitReady(process, 46401);
+        await future;
+
+        rig.service.setKeepReadyDuringRecording(false);
+        rig.service.beginRequest();
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        expect(
+          rig.service.health.value.state,
+          TranscriptionEngineState.ready,
+        );
+        expect(process.kills, isEmpty);
+
+        rig.service.endRequest();
+        await _waitUntil(
+          () =>
+              rig.service.health.value.state ==
+              TranscriptionEngineState.stopped,
+          description: 'idle reclaim after last request',
           timeout: const Duration(seconds: 3),
         );
         expect(process.kills, contains(ProcessSignal.sigterm));

@@ -1,6 +1,7 @@
 #include "server.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
@@ -75,6 +76,100 @@ bool valid_language_value(const std::string& lang) {
 std::string json_error_body(const std::string& message) {
     return "{\"error\":\"" + json_escape(message) + "\"}";
 }
+
+struct IdleState {
+    std::mutex mutex;
+    bool enabled = false;
+    std::chrono::steady_clock::time_point deadline;
+    std::atomic<int> active_requests{0};
+
+    void arm(std::chrono::steady_clock::time_point ready_time, int timeout_s) {
+        std::lock_guard<std::mutex> lock(mutex);
+        enabled = timeout_s > 0;
+        if (timeout_s > 0) {
+            deadline = ready_time + std::chrono::seconds(timeout_s);
+        }
+    }
+
+    void snapshot(bool& armed, std::chrono::steady_clock::time_point& value) {
+        std::lock_guard<std::mutex> lock(mutex);
+        armed = enabled;
+        value = deadline;
+    }
+
+    void request_started(int timeout_s) {
+        std::lock_guard<std::mutex> lock(mutex);
+        active_requests.fetch_add(1, std::memory_order_relaxed);
+        if (enabled && timeout_s > 0) {
+            deadline = std::chrono::steady_clock::now() +
+                       std::chrono::seconds(timeout_s);
+        }
+    }
+
+    void request_finished(int timeout_s, bool completed) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (active_requests.load(std::memory_order_relaxed) > 0) {
+            active_requests.fetch_sub(1, std::memory_order_relaxed);
+        }
+        if (completed && enabled && timeout_s > 0) {
+            deadline = std::chrono::steady_clock::now() +
+                       std::chrono::seconds(timeout_s);
+        }
+    }
+
+    bool expire_if_idle(int timeout_s) {
+        if (timeout_s <= 0) return false;
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!enabled || active_requests.load(std::memory_order_relaxed) != 0) {
+            return false;
+        }
+        if (std::chrono::steady_clock::now() < deadline) return false;
+        g_shutdown_requested.store(true, std::memory_order_relaxed);
+        return true;
+    }
+
+    int poll_timeout_ms(int timeout_s, int fallback_ms) {
+        if (timeout_s <= 0) return fallback_ms;
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!enabled || active_requests.load(std::memory_order_relaxed) != 0) {
+            return fallback_ms;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) return 0;
+        const auto remaining =
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline -
+                                                                  now)
+                .count();
+        if (remaining < fallback_ms) {
+            return remaining <= 0 ? 0 : static_cast<int>(remaining);
+        }
+        return fallback_ms;
+    }
+};
+
+class ActiveRequestGuard {
+ public:
+    ActiveRequestGuard(IdleState& idle, int timeout_s, Connection& connection)
+        : idle_(idle), timeout_s_(timeout_s), connection_(connection) {
+        idle_.request_started(timeout_s_);
+        connection_.refresh_idle_deadline(timeout_s_);
+    }
+
+    ~ActiveRequestGuard() {
+        idle_.request_finished(
+            timeout_s_, connection_.authenticated() &&
+                            !connection_.cancelled() &&
+                            !connection_.timed_out());
+    }
+
+    ActiveRequestGuard(const ActiveRequestGuard&) = delete;
+    ActiveRequestGuard& operator=(const ActiveRequestGuard&) = delete;
+
+ private:
+    IdleState& idle_;
+    int timeout_s_;
+    Connection& connection_;
+};
 
 struct RuntimeState {
     enum class Step { Loading, Ready, Failed };
@@ -276,7 +371,7 @@ void process_inference(const Request& request, const Options& options,
 
 void handle_connection(Connection& connection, const Options& options,
                        Backend& backend, const RuntimeState& runtime,
-                       std::mutex& inference_mutex) {
+                       std::mutex& inference_mutex, IdleState& idle) {
     if (shutdown_flag().load(std::memory_order_relaxed)) return;
     Request request;
     const HeadReadResult head = connection.read_head(request);
@@ -308,6 +403,8 @@ void handle_connection(Connection& connection, const Options& options,
         return;
     }
     connection.mark_authenticated();
+    ActiveRequestGuard active_request(idle, options.idle_timeout_s,
+                                      connection);
 
     std::string path = request.target;
     const size_t query = path.find('?');
@@ -363,6 +460,7 @@ void handle_connection(Connection& connection, const Options& options,
                               response_body, aborted);
         }
         if (aborted) return;
+        connection.refresh_idle_deadline(options.idle_timeout_s);
         connection.send_response(status, response_body);
         return;
     }
@@ -481,9 +579,7 @@ int run_server(const Options& options, std::unique_ptr<Backend> backend) {
 
     int exit_code = 0;
     bool ready_active = false;
-    bool idle_enabled = false;
-    std::mutex idle_mutex;
-    std::chrono::steady_clock::time_point idle_deadline;
+    IdleState idle;
     std::mutex inference_mutex;
 
     // A bounded worker pool keeps unauthenticated or stalled sockets from
@@ -517,34 +613,15 @@ int run_server(const Options& options, std::unique_ptr<Backend> backend) {
                 }
                 bool idle_armed = false;
                 std::chrono::steady_clock::time_point connection_idle;
-                {
-                    std::lock_guard<std::mutex> lock(idle_mutex);
-                    idle_armed = idle_enabled;
-                    connection_idle = idle_deadline;
-                }
+                idle.snapshot(idle_armed, connection_idle);
                 Connection connection(client_fd, &shutdown_flag(), idle_armed,
                                       connection_idle);
-                bool count_as_activity = false;
                 try {
                     handle_connection(connection, options, *backend, runtime,
-                                      inference_mutex);
-                    count_as_activity = connection.authenticated() &&
-                                        !connection.cancelled() &&
-                                        !connection.timed_out();
+                                      inference_mutex, idle);
                 } catch (const std::exception&) {
                     // Allocation failure or similar: close this connection;
                     // the process stays alive for the next request.
-                }
-                // Only a completed authenticated request resets the idle
-                // timer. Unauthorized attempts, timeouts, stalled/drip
-                // connections and cancelled reads must not extend it.
-                if (idle_armed && count_as_activity) {
-                    std::lock_guard<std::mutex> lock(idle_mutex);
-                    if (idle_enabled) {
-                        idle_deadline =
-                            std::chrono::steady_clock::now() +
-                            std::chrono::seconds(options.idle_timeout_s);
-                    }
                 }
             }
         });
@@ -578,17 +655,8 @@ int run_server(const Options& options, std::unique_ptr<Backend> backend) {
         loader.join();
         if (step == RuntimeState::Step::Failed) return 1;
         ready_active = true;
-        if (options.idle_timeout_s > 0) {
-            std::lock_guard<std::mutex> lock(idle_mutex);
-            idle_enabled = true;
-            idle_deadline =
-                ready_time + std::chrono::seconds(options.idle_timeout_s);
-        }
+        idle.arm(ready_time, options.idle_timeout_s);
         return 0;
-    };
-    auto current_idle_deadline = [&]() {
-        std::lock_guard<std::mutex> lock(idle_mutex);
-        return idle_deadline;
     };
     while (true) {
         if (promote_ready() != 0) {
@@ -613,26 +681,15 @@ int run_server(const Options& options, std::unique_ptr<Backend> backend) {
             break;
         }
         if (ready_active && options.idle_timeout_s > 0 &&
-            std::chrono::steady_clock::now() >= current_idle_deadline()) {
+            idle.expire_if_idle(options.idle_timeout_s)) {
             log_line("pcm2text idle-exit");
             exit_code = 0;
-            shutdown_flag().store(true, std::memory_order_relaxed);
             break;
         }
 
         int timeout_ms = 100;
         if (ready_active && options.idle_timeout_s > 0) {
-            const auto now = std::chrono::steady_clock::now();
-            const auto idle = current_idle_deadline();
-            if (now >= idle) continue;
-            const auto remaining =
-                std::chrono::duration_cast<std::chrono::milliseconds>(
-                    idle - now)
-                    .count();
-            if (remaining < timeout_ms) {
-                timeout_ms = static_cast<int>(remaining);
-            }
-            if (timeout_ms < 0) timeout_ms = 0;
+            timeout_ms = idle.poll_timeout_ms(options.idle_timeout_s, timeout_ms);
         }
         struct pollfd descriptor;
         descriptor.fd = listen_fd;

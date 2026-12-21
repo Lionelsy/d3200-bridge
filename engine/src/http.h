@@ -80,6 +80,16 @@ class Connection {
     void mark_authenticated();
     bool authenticated() const { return authenticated_; }
 
+    // Resets the connection's read/write idle deadline from now. Used when a
+    // request starts or finishes inference so a long in-flight request is not
+    // cancelled by the idle timeout that was armed before it arrived.
+    void refresh_idle_deadline(int timeout_s) {
+        if (timeout_s > 0) {
+            idle_deadline_ =
+                std::chrono::steady_clock::now() + std::chrono::seconds(timeout_s);
+        }
+    }
+
     // True when a wait stopped because of shutdown or the idle deadline.
     bool cancelled() const { return cancelled_; }
 

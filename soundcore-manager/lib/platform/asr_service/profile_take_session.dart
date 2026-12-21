@@ -364,7 +364,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
           _aborted || _finished || _finalEmitted || requestAbort.isAborted;
       try {
         final request = adapter.buildBatch(profile, secret, wav16k: wav);
-        final response = await service._httpClient.sendWithRetry(
+        Future<AsrHttpResult> sendChunk() => service._httpClient.sendWithRetry(
           request,
           policy: retriedLocal
               ? const AsrRetryPolicy(maxAttempts: 1)
@@ -381,6 +381,9 @@ class _ProfileTakeSession implements _TakeSessionHandle {
           },
           sleep: (delay) => _sleepUnlessAborted(delay, requestAbort),
         );
+        final response = _localEngineSourceProfile != null
+            ? await service._localEngineService.trackRequest(sendChunk)
+            : await sendChunk();
         final text = adapter.parseBatchResponse(
           response.statusCode,
           response.headers,

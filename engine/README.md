@@ -159,6 +159,8 @@ variables read by the stub:
 
 - `PCM2TEXT_STUB_LOAD_DELAY_MS=<n>` - delay load to exercise the 503 window;
 - `PCM2TEXT_STUB_LOAD_FAIL=1` - make load fail to exercise failure handling;
+- `PCM2TEXT_STUB_TRANSCRIBE_DELAY_MS=<n>` - delay each transcribe call to
+  exercise long in-flight requests against `--idle-timeout`;
 - `PCM2TEXT_STUB_MAX_AUDIO_MS=<n>` - report `max_audio_ms` (0 = unlimited) to
   exercise the server-side VAD limit clamp.
 

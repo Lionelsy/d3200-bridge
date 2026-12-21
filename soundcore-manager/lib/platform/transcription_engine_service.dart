@@ -225,7 +225,8 @@ class TranscriptionEngineService {
       _maxRestartAttempts = 5,
       _logSink = null,
       _now = DateTime.now,
-      _tokenFactory = null;
+      _tokenFactory = null,
+      _idleReclaimDelay = null;
 
   /// Test seam with injectable process launcher, platform, clock and timers.
   ///
@@ -248,6 +249,7 @@ class TranscriptionEngineService {
     void Function(String message)? logSink,
     DateTime Function()? now,
     String Function()? tokenFactory,
+    Duration Function(int seconds)? idleReclaimDelay,
   }) : _testLauncher = launcher,
        _helperPathOverride = helperPath,
        _modelRootOverride = modelRootOverride,
@@ -259,7 +261,8 @@ class TranscriptionEngineService {
        _maxRestartAttempts = maxRestartAttempts,
        _logSink = logSink,
        _now = now ?? DateTime.now,
-       _tokenFactory = tokenFactory;
+       _tokenFactory = tokenFactory,
+       _idleReclaimDelay = idleReclaimDelay;
 
   /// Process-wide instance used by the app.
   static final TranscriptionEngineService instance =
@@ -291,6 +294,7 @@ class TranscriptionEngineService {
   final void Function(String message)? _logSink;
   final DateTime Function() _now;
   final String Function()? _tokenFactory;
+  final Duration Function(int seconds)? _idleReclaimDelay;
 
   _EngineConfig? _activeConfig;
   _EngineConfig? _failureConfig;
@@ -309,6 +313,8 @@ class TranscriptionEngineService {
 
   bool _disposed = false;
   bool _keepReadyDuringRecording = false;
+  bool _keepAliveSwitchDeferred = false;
+  int _inFlightRequests = 0;
 
   int _activityEpoch = 0;
   int? _activityId;
@@ -331,7 +337,46 @@ class TranscriptionEngineService {
       _cancelIdleReclaim();
       _switchReadyRunToKeepAlive();
     } else {
+      _keepAliveSwitchDeferred = false;
       _scheduleIdleReclaimForCurrentRun();
+    }
+  }
+
+  /// Number of local transcription requests currently in flight.
+  int get inFlightRequests => _inFlightRequests;
+
+  /// Marks the start of one local transcription request.
+  ///
+  /// While any request is in flight the idle reclaim timer is cancelled and
+  /// enabling keep-ready defers its idle=0 restart instead of terminating the
+  /// helper mid-request.
+  void beginRequest() {
+    _inFlightRequests++;
+    _cancelIdleReclaim();
+  }
+
+  /// Marks one local transcription request complete.
+  void endRequest() {
+    if (_inFlightRequests == 0) return;
+    _inFlightRequests--;
+    if (_inFlightRequests > 0) return;
+    if (_keepReadyDuringRecording) {
+      if (_keepAliveSwitchDeferred) {
+        _keepAliveSwitchDeferred = false;
+        _switchReadyRunToKeepAlive();
+      }
+      return;
+    }
+    _scheduleIdleReclaimForCurrentRun();
+  }
+
+  /// Runs [action] while tracking one in-flight local transcription request.
+  Future<T> trackRequest<T>(Future<T> Function() action) async {
+    beginRequest();
+    try {
+      return await action();
+    } finally {
+      endRequest();
     }
   }
 
@@ -344,9 +389,27 @@ class TranscriptionEngineService {
     if (_disposed) return;
     final run = _currentRun;
     final config = _activeConfig;
-    if (run == null || config == null) return;
-    if (run.cancelled || run.idleExit || run.failedReason != null) return;
-    if (config.idleTimeoutSeconds <= 0 || run.idleTimeoutSeconds == 0) return;
+    if (run == null || config == null) {
+      _keepAliveSwitchDeferred = false;
+      return;
+    }
+    if (run.cancelled || run.idleExit || run.failedReason != null) {
+      _keepAliveSwitchDeferred = false;
+      return;
+    }
+    if (config.idleTimeoutSeconds <= 0 || run.idleTimeoutSeconds == 0) {
+      _keepAliveSwitchDeferred = false;
+      return;
+    }
+    if (_inFlightRequests > 0) {
+      _keepAliveSwitchDeferred = true;
+      _log(
+        '[Engine] keep-ready enabled; deferring idle=0s restart while '
+        '$_inFlightRequests request(s) are in flight',
+      );
+      return;
+    }
+    _keepAliveSwitchDeferred = false;
     _log(
       '[Engine] keep-ready enabled; restarting helper with idle=0s '
       '(was ${run.idleTimeoutSeconds}s)',
@@ -381,7 +444,9 @@ class TranscriptionEngineService {
 
   void _scheduleIdleReclaimForCurrentRun() {
     _cancelIdleReclaim();
-    if (_disposed || _keepReadyDuringRecording) return;
+    if (_disposed || _keepReadyDuringRecording || _inFlightRequests > 0) {
+      return;
+    }
     final run = _currentRun;
     final config = _activeConfig;
     if (run == null || config == null) return;
@@ -393,9 +458,12 @@ class TranscriptionEngineService {
     }
     if (run.idleTimeoutSeconds != 0 || config.idleTimeoutSeconds <= 0) return;
     final seconds = config.idleTimeoutSeconds;
-    _idleReclaimTimer = Timer(Duration(seconds: seconds), () {
+    final delay =
+        _idleReclaimDelay?.call(seconds) ?? Duration(seconds: seconds);
+    _idleReclaimTimer = Timer(delay, () {
       _idleReclaimTimer = null;
       if (_disposed || _keepReadyDuringRecording) return;
+      if (_inFlightRequests > 0) return;
       if (!identical(_currentRun, run) || run.cancelled || !run.ready) return;
       _log('[Engine] idle reclaim after ${seconds}s; stopping helper');
       unawaited(stop());
@@ -559,6 +627,10 @@ class TranscriptionEngineService {
         readyRun.config == config &&
         _endpoint != null &&
         _health.value.state == TranscriptionEngineState.ready) {
+      // A hot reuse is new activity: restart the keep-ready release timer
+      // from now (or cancel it while requests are in flight) so a newly
+      // started request is not killed at the previous release deadline.
+      _scheduleIdleReclaimForCurrentRun();
       return Future<TranscriptionEngineEndpoint>.value(_endpoint);
     }
 
@@ -928,6 +1000,7 @@ class TranscriptionEngineService {
     if (run.idleExit) return;
     _cancelRunReadyTimer(run);
     _cancelIdleReclaim();
+    _keepAliveSwitchDeferred = false;
     run.idleExit = true;
     _endpoint = null;
     _activeConfig = null;
@@ -1070,6 +1143,7 @@ class TranscriptionEngineService {
 
   void _enterFailed(String reason, {required String nextStep}) {
     _cancelIdleReclaim();
+    _keepAliveSwitchDeferred = false;
     _retryTimer?.cancel();
     _retryTimer = null;
     _activeConfig = null;
@@ -1141,6 +1215,7 @@ class TranscriptionEngineService {
 
   Future<void> _performStop(Duration grace) async {
     _cancelIdleReclaim();
+    _keepAliveSwitchDeferred = false;
     _retryTimer?.cancel();
     _retryTimer = null;
     final pending = _pendingStart;

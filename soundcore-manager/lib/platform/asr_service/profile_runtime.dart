@@ -664,10 +664,13 @@ extension AsrServiceProfiles on AsrService {
             resolvedBundle,
             wav16k: wav,
           );
-          final result = await _httpClient.send(
+          Future<AsrHttpResult> sendRequest() => _httpClient.send(
             request,
             timeout: Duration(milliseconds: timeoutMs),
           );
+          final result = AsrLocalEngineProfile.matches(profile)
+              ? await _localEngineService.trackRequest(sendRequest)
+              : await sendRequest();
           text = adapter.parseBatchResponse(
             result.statusCode,
             result.headers,

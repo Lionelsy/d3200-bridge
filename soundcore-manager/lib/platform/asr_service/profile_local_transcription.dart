@@ -16,6 +16,33 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
     AsrSecretBundle bundle,
     Uint8List pcm16k,
     AsrLocalPcmCallbacks callbacks,
+  ) {
+    if (AsrLocalEngineProfile.matches(profile)) {
+      return _localEngineService.trackRequest(
+        () => _runProfileLocalTranscriptionBody(
+          profile,
+          adapter,
+          bundle,
+          pcm16k,
+          callbacks,
+        ),
+      );
+    }
+    return _runProfileLocalTranscriptionBody(
+      profile,
+      adapter,
+      bundle,
+      pcm16k,
+      callbacks,
+    );
+  }
+
+  Future<String> _runProfileLocalTranscriptionBody(
+    AsrProfile profile,
+    AsrProviderAdapter adapter,
+    AsrSecretBundle bundle,
+    Uint8List pcm16k,
+    AsrLocalPcmCallbacks callbacks,
   ) async {
     final l = AppL10n.current;
     final localEngineToken = AsrLocalEngineProfile.tokenOf(profile);

@@ -943,6 +943,39 @@ def test_idle_timeout():
         )
 
 
+def test_idle_timeout_in_flight_transcription():
+    # A transcription that crosses --idle-timeout must finish with a normal
+    # response; the server may only idle-exit after the timeout elapses again
+    # following request completion.
+    delay_ms = 1500
+    with launch(
+        extra_args=["--idle-timeout", "1"],
+        env_extra={"PCM2TEXT_STUB_TRANSCRIBE_DELAY_MS": str(delay_ms)},
+    ) as server:
+        port = server.wait_ready()
+        started = time.monotonic()
+        response = post_inference(port, short_wav(0.2), timeout=10.0)
+        finished = time.monotonic()
+        assert response[0] == 200, response
+        assert parse_json_body(response[2])["text"] == "stub[3200|auto]"
+        assert finished - started >= 1.4, (
+            "request did not cross the idle timeout: %.2fs" % (finished - started)
+        )
+        assert server.proc.poll() is None, (
+            "server exited while the request was in flight"
+        )
+        assert "pcm2text idle-exit" not in server.snapshot(), server.snapshot()
+        rc = server.wait_exit(timeout=4.0)
+        exited = time.monotonic()
+        assert rc == 0, "idle-exit code %r" % rc
+        assert "pcm2text idle-exit" in server.snapshot(), server.snapshot()
+        idle_after = exited - finished
+        assert 0.6 <= idle_after <= 3.0, (
+            "server did not wait an idle timeout after completion: %.2fs"
+            % idle_after
+        )
+
+
 def build_long_periodic():
     # 190 cycles of 2 s tone + 1.5 s silence = 665 s (> 10 min).
     cycle = tone_pcm16(2.0) + silence_pcm16(1.5)
@@ -1457,6 +1490,7 @@ TESTS = [
     test_load_failure,
     test_parent_pid,
     test_idle_timeout,
+    test_idle_timeout_in_flight_transcription,
     test_stalled_connection_lifecycle,
     test_slow_drip_and_idle,
     test_model_max_audio_clamp,

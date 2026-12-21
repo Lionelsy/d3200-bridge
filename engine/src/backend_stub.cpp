@@ -6,6 +6,7 @@
 //   PCM2TEXT_STUB_LOAD_DELAY_MS=<n>  delay model load to exercise 503 states
 //   PCM2TEXT_STUB_LOAD_FAIL=1        make load fail to exercise failure paths
 //   PCM2TEXT_STUB_MAX_AUDIO_MS=<n>   report model max_audio_ms (0 = unlimited)
+//   PCM2TEXT_STUB_TRANSCRIBE_DELAY_MS=<n>  delay each transcribe call
 #include "backend.h"
 
 #include <cerrno>
@@ -76,6 +77,11 @@ class StubBackend : public Backend {
         if (count == 0) {
             error = "empty input";
             return false;
+        }
+        const long long delay_ms =
+            stub_env_int("PCM2TEXT_STUB_TRANSCRIBE_DELAY_MS", 0, 600000);
+        if (delay_ms > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
         }
         const std::string lang = language.empty() ? "auto" : language;
         text = "stub[" + std::to_string(count) + "|" + lang + "]";
