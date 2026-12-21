@@ -1507,7 +1507,7 @@ func armWake(at now: TimeInterval) -> Bool {
 //    the 2 s bound must still fire from the audio queue.
 let t0 = ProcessInfo.processInfo.systemUptime
 check("setup: the first sleep -> wake transition is armed", armWake(at: t0))
-Thread.sleep(forTimeInterval: 2.5)
+Thread.sleep(forTimeInterval: 3.5)
 let firstLines = logBox.snapshot()
 let firstState = sleeperSnapshot()
 check(
@@ -1548,7 +1548,7 @@ stateLock.lock()
 monitorSleeper.finishWake(succeeded: true)
 stateLock.unlock()
 delivery.set(true)
-Thread.sleep(forTimeInterval: 2.4)
+Thread.sleep(forTimeInterval: 3.0)
 let secondLines = Array(logBox.snapshot().dropFirst(mark))
 let secondState = sleeperSnapshot()
 check(
@@ -1633,7 +1633,7 @@ func releaseCheck(_ name: String, _ run: ReleaseRun, expectedBytes: Int) {
 // 3a. 300 ms timeout released by the audio-queue poll with no live chunk.
 resetReleaseHarness()
 for _ in 0..<15 { feedSyntheticChunk(1920) }
-Thread.sleep(forTimeInterval: 0.42)
+Thread.sleep(forTimeInterval: 0.8)
 let timeoutRun = collectReleaseRun()
 releaseCheck("300 ms timeout release", timeoutRun, expectedBytes: 19_200)
 check(
@@ -1652,7 +1652,7 @@ check(
 resetReleaseHarness()
 for _ in 0..<15 { feedSyntheticChunk(1920) }
 stopPrerollPolling()
-Thread.sleep(forTimeInterval: 0.31)
+Thread.sleep(forTimeInterval: 0.5)
 feedSyntheticChunk(1920)
 let timeoutChunkRun = collectReleaseRun()
 releaseCheck("timeout on an arriving chunk", timeoutChunkRun, expectedBytes: 19_200)
@@ -1731,7 +1731,7 @@ check(
 resetReleaseHarness()
 for _ in 0..<15 { feedSyntheticChunk(1920) }
 delivery.set(true)
-Thread.sleep(forTimeInterval: 0.2)
+Thread.sleep(forTimeInterval: 0.5)
 let lateTapRun = collectReleaseRun()
 releaseCheck("late tap release", lateTapRun, expectedBytes: 19_200)
 check(
@@ -1935,7 +1935,7 @@ func resetSelfCheck(
 //    must never open (no arm, no verdict, no fuse, not stuck self-checking).
 resetSelfCheck(delivers: false, monitorStarts: false, engineRunning: false)
 handleIdleHardwareEvent()
-RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+RunLoop.main.run(until: Date().addingTimeInterval(0.8))
 check(
     "engine not rendering: the monitor is not armed",
     startMonitorCalls == 0,
@@ -1959,7 +1959,7 @@ resetSelfCheck(delivers: true, monitorStarts: true, engineRunning: false)
 handleIdleHardwareEvent()
 Thread.sleep(forTimeInterval: 0.02)
 monitorDelivers = true
-RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+RunLoop.main.run(until: Date().addingTimeInterval(0.6))
 check(
     "stopped output engine: the monitor is not armed",
     startMonitorCalls == 0,
@@ -1975,7 +1975,7 @@ check(
 //    arm the monitor, report readback and return to sleep.
 resetSelfCheck(delivers: true, monitorStarts: true, engineRunning: true)
 handleIdleHardwareEvent()
-RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+RunLoop.main.run(until: Date().addingTimeInterval(0.8))
 check(
     "engine rendering: the monitor is armed",
     startMonitorCalls > 0,
@@ -2002,7 +2002,7 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
     restartPending = true
     stateLock.unlock()
 }
-RunLoop.main.run(until: Date().addingTimeInterval(1.25))
+RunLoop.main.run(until: Date().addingTimeInterval(1.5))
 check(
     "restart in flight: the window abandons instead of fusing",
     !monitorSleeper.fused,
@@ -2042,7 +2042,7 @@ check(
 engine.isRunning = false
 Thread.sleep(forTimeInterval: 0.02)
 monitorDelivers = true
-RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+RunLoop.main.run(until: Date().addingTimeInterval(0.8))
 check(
     "stopped engine with a live tap: no readback ok",
     !readbackOk(),

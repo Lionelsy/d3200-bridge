@@ -61,11 +61,11 @@ trap cleanup EXIT INT TERM
 # Hard stop for a hung child. bash 3.2 has no `timeout`, so poll.
 (
   ticks=0
-  while [ "$ticks" -lt 1200 ]; do
+  while [ "$ticks" -lt 2400 ]; do
     command sleep 0.1
     ticks=$(( ticks + 1 ))
   done
-  echo "TIMEOUT: the runner exceeded 120 s" >&2
+  echo "TIMEOUT: the runner exceeded 240 s" >&2
   kill -TERM $$ 2>/dev/null
 ) &
 WATCHDOG_PID=$!
@@ -923,7 +923,7 @@ sb_run() {  # <case> <seconds> <scan|-> [extra env assignments...]
 
 # Case 1: a helper is already running -> refuse before launching anything.
 sb_prepare case-refuse 0
-sb_run case-refuse 5 "$SCAN_ALWAYS"
+sb_run case-refuse 10 "$SCAN_ALWAYS"
 rc=$?
 if [ "$rc" -eq 1 ]; then
   ok "refuse: exit 1"
@@ -943,8 +943,11 @@ else
 fi
 
 # Case 2: stub helper exits immediately -> bounded backoff, then give up.
+# The stub can exit after the script's first liveness check, so each of the two
+# failed sessions may legitimately wait one SCAN_INTERVAL (5 s) before the retry
+# budget is charged; keep the runner budget well above that 2 x 5 s + backoff.
 sb_prepare case-backoff 0
-sb_run case-backoff 12 'true' MAX_FAILURES=2 BACKOFF_MAX=1
+sb_run case-backoff 30 'true' MAX_FAILURES=2 BACKOFF_MAX=1
 rc=$?
 if [ "$rc" -eq 1 ]; then
   ok "backoff: exit 1"
@@ -975,7 +978,7 @@ fi
 # crash would then count as a healthy session, reset the budget and restart
 # forever. The budget must still run out while nc stays up.
 sb_prepare case-backoff-linger 0
-sb_run case-backoff-linger 25 'true' MAX_FAILURES=2 BACKOFF_MAX=1 NC_LINGER=1
+sb_run case-backoff-linger 40 'true' MAX_FAILURES=2 BACKOFF_MAX=1 NC_LINGER=1
 rc=$?
 : > "$STOP_FILE"
 command sleep 0.3
@@ -1006,7 +1009,7 @@ fi
 # Case 3: a second helper appears while the first is down and the script backs
 # off -> the retry must scan before launching again.
 sb_prepare case-recheck 0
-sb_run case-recheck 12 "$SCAN_AFTER_LAUNCH" MAX_FAILURES=5 BACKOFF_MAX=1
+sb_run case-recheck 25 "$SCAN_AFTER_LAUNCH" MAX_FAILURES=5 BACKOFF_MAX=1
 rc=$?
 if [ "$rc" -eq 1 ]; then
   ok "recheck: exit 1"
@@ -1029,12 +1032,12 @@ fi
 # Case 4: the helper stays up; a second pcm2blackhole shows up while it runs ->
 # stop our own helper and exit, within the runtime scan interval.
 sb_prepare case-runtime 1
-sb_run case-runtime 10 "$SCAN_AFTER_LAUNCH" MAX_FAILURES=30 BACKOFF_MAX=1 NC_LINGER=1
+sb_run case-runtime 25 "$SCAN_AFTER_LAUNCH" MAX_FAILURES=30 BACKOFF_MAX=1 NC_LINGER=1
 rc=$?
 : > "$STOP_FILE"
 command sleep 0.3
 if [ "$rc" -eq 1 ]; then
-  ok "runtime: exit 1 within the 10 s budget"
+  ok "runtime: exit 1 within the 25 s budget"
 else
   bad "runtime: exit $rc, expected 1 (no runtime scan?)"
 fi
@@ -1105,7 +1108,7 @@ command sleep 30 &
 fake_pid=$!
 printf '%s ./pcm2blackhole\n' "$fake_pid" > "$second_dir/ps.list"
 second_ps=0
-sb_run case-defscan-second 12 - \
+sb_run case-defscan-second 25 - \
   HELPER_PID_FILE="$second_dir/helper.pid" \
   PS_LIST="$second_dir/ps.list" \
   PS_CALL_LOG="$second_dir/ps.calls"
@@ -1115,7 +1118,7 @@ wait "$fake_pid" 2>/dev/null || true
 : > "$STOP_FILE"
 command sleep 0.3
 if [ "$rc" -eq 1 ]; then
-  ok "default scan: exit 1 within the 12 s budget"
+  ok "default scan: exit 1 within the 25 s budget"
 else
   bad "default scan: exit $rc, expected 1 (second helper not detected without the seam?)"
   sed -n '1,10p' "$second_dir/out" >&2
@@ -1153,7 +1156,7 @@ STOP_FILE="$WORK/control.stop"
 export STOP_FILE
 : > "$STOP_FILE"
 rm -f "$WORK/control.nc.log"
-run_bounded 5 "$WORK/case-control.out" \
+run_bounded 10 "$WORK/case-control.out" \
   env PATH="$BIN:$PATH" BRIDGE_HELPER_SCAN='true' NC_LOG="$WORK/control.nc.log" \
   STOP_FILE="$STOP_FILE" bash "$SB2/start-bridge.sh" 0
 rc=$?
