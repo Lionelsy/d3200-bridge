@@ -1250,6 +1250,8 @@
   "wifiSheetNetworkRestored": "Your network has been restored",
   "wifiSheetNetworkLeftHotspot": "Disconnected from the device hotspot",
   "wifiSheetNetworkAttention": "This Mac is still connected to the device hotspot",
+  "wifiStartupRecoveryRestoredNotice": "An interrupted Wi-Fi export was detected. The device hotspot was disconnected and your previous network was restored.",
+  "wifiStartupRecoveryLeftNotice": "An interrupted Wi-Fi export was detected. The device hotspot was disconnected.",
   "wifiSheetRetryLeave": "Try again",
   "wifiSheetRetryAutoJoin": "Retry automatic connection",
   "wifiProgressAutoJoinAdminRequired": "Administrator authorization is required to join automatically. Join manually and open Wi-Fi Settings.",

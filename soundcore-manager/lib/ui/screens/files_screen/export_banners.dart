@@ -219,6 +219,58 @@ class _ExportBanner extends StatelessWidget {
   }
 }
 
+/// Home/Files banner after startup recovered an interrupted hotspot session.
+class _HotspotRecoveryBanner extends StatelessWidget {
+  const _HotspotRecoveryBanner({required this.controller});
+
+  final RecorderController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final l = context.l10n;
+    final notice = c.wifiHotspotRecoveryNotice;
+    if (notice == null) return const SizedBox.shrink();
+    final message = notice == WifiHotspotRecoveryNotice.restored
+        ? l.wifiStartupRecoveryRestoredNotice
+        : l.wifiStartupRecoveryLeftNotice;
+    return SurfaceCard(
+      key: const ValueKey('files-hotspot-recovery-banner'),
+      borderColor: AppColors.mint.withValues(alpha: 0.55),
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.check_circle_outline_rounded,
+            color: AppColors.mint,
+            size: 18,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              key: const ValueKey('files-hotspot-recovery-message'),
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 12,
+                height: 1.4,
+              ),
+            ),
+          ),
+          IconButton(
+            key: const ValueKey('files-hotspot-recovery-dismiss'),
+            tooltip: l.commonClose,
+            onPressed: c.dismissWifiHotspotRecoveryNotice,
+            icon: const Icon(Icons.close, size: 18),
+            color: AppColors.textMuted,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Home/Files banner for an unfinished hotspot cleanup (still on the device
 /// hotspot or the previous network could not be confirmed).
 class _HotspotAttentionBanner extends StatelessWidget {

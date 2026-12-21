@@ -252,6 +252,11 @@ class _FilesBodyState extends State<FilesBody>
                         _HotspotAttentionBanner(controller: c),
                         const SizedBox(height: AppSpacing.sm),
                       ],
+                      if (!c.wifiHotspotNeedsAttention &&
+                          c.wifiHotspotRecoveryNotice != null) ...[
+                        _HotspotRecoveryBanner(controller: c),
+                        const SizedBox(height: AppSpacing.sm),
+                      ],
                       // The error card goes before the auto-delete disclosure:
                       // the latter can be ~200 pt tall and would push a real
                       // failure below the fold of the header budget.

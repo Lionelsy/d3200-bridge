@@ -449,6 +449,66 @@ void main() {
     await pumpEventQueue();
     expect(wifi.retryStartupCalls, 1);
     expect(c.wifiHotspotNeedsAttention, isFalse);
+    expect(c.wifiHotspotRecoveryNotice, WifiHotspotRecoveryNotice.restored);
+  });
+
+  test('startup hotspot recovery restored surfaces a dismissible notice',
+      () async {
+    wifi.recoveryResult =
+        const WifiRecoveryResult(WifiRecoveryOutcome.restored);
+    final c = controller(load: true);
+    await _until(
+      () => c.wifiHotspotRecoveryNotice == WifiHotspotRecoveryNotice.restored,
+      reason: 'restored startup recovery notice',
+    );
+    expect(c.wifiHotspotNeedsAttention, isFalse);
+    var notifies = 0;
+    c.addListener(() => notifies++);
+    c.dismissWifiHotspotRecoveryNotice();
+    expect(c.wifiHotspotRecoveryNotice, isNull);
+    expect(notifies, 1);
+    c.dismissWifiHotspotRecoveryNotice();
+    expect(notifies, 1, reason: 'dismissing an absent notice is a no-op');
+  });
+
+  test('startup hotspot recovery left and corrupt journal surface left notice',
+      () async {
+    for (final outcome in const [
+      WifiRecoveryOutcome.left,
+      WifiRecoveryOutcome.corruptDisconnected,
+    ]) {
+      wifi.recoveryResult = WifiRecoveryResult(outcome);
+      final c = controller(load: true);
+      await _until(
+        () => c.wifiHotspotRecoveryNotice == WifiHotspotRecoveryNotice.left,
+        reason: 'left startup recovery notice for $outcome',
+      );
+      expect(c.wifiHotspotNeedsAttention, isFalse);
+    }
+  });
+
+  test('startup recovery that did not run L leaves no success notice',
+      () async {
+    wifi.recoveryResult =
+        const WifiRecoveryResult(WifiRecoveryOutcome.notOnHotspot);
+    final c = controller(load: true);
+    await _until(() => wifi.recoverCalls == 1, reason: 'recovery probe');
+    await pumpEventQueue();
+    expect(c.wifiHotspotNeedsAttention, isFalse);
+    expect(c.wifiHotspotRecoveryNotice, isNull);
+  });
+
+  test('new Wi-Fi export progress clears a startup recovery notice', () async {
+    wifi.recoveryResult =
+        const WifiRecoveryResult(WifiRecoveryOutcome.restored);
+    final c = controller(load: true);
+    await _until(
+      () => c.wifiHotspotRecoveryNotice == WifiHotspotRecoveryNotice.restored,
+      reason: 'restored startup recovery notice',
+    );
+    wifi.emit(const ExportProgress(phase: ExportPhase.openingSoftAp));
+    await pumpEventQueue();
+    expect(c.wifiHotspotRecoveryNotice, isNull);
   });
 
   test('progress attention edges drive wifiHotspotNeedsAttention', () async {

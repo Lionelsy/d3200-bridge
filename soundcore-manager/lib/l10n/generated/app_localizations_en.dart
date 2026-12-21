@@ -4854,6 +4854,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'This Mac is still connected to the device hotspot';
 
   @override
+  String get wifiStartupRecoveryRestoredNotice =>
+      'An interrupted Wi-Fi export was detected. The device hotspot was disconnected and your previous network was restored.';
+
+  @override
+  String get wifiStartupRecoveryLeftNotice =>
+      'An interrupted Wi-Fi export was detected. The device hotspot was disconnected.';
+
+  @override
   String get wifiSheetRetryLeave => 'Try again';
 
   @override

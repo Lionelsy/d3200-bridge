@@ -4385,6 +4385,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get wifiSheetNetworkAttention => '这台 Mac 仍连接着设备热点';
 
   @override
+  String get wifiStartupRecoveryRestoredNotice =>
+      '检测到上次 Wi‑Fi 导出意外中断，已自动断开设备热点并恢复原网络。';
+
+  @override
+  String get wifiStartupRecoveryLeftNotice => '检测到上次 Wi‑Fi 导出意外中断，已自动断开设备热点。';
+
+  @override
   String get wifiSheetRetryLeave => '再试一次';
 
   @override

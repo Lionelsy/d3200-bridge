@@ -8057,15 +8057,29 @@ class RecorderController extends ChangeNotifier {
 
   bool _hasPendingWifiExport = false;
   bool _wifiHotspotAttention = false;
+  WifiHotspotRecoveryNotice? _wifiHotspotRecoveryNotice;
 
   /// True when the hotspot session needs attention (still connected or the
   /// previous network could not be confirmed).
   bool get wifiHotspotNeedsAttention => _wifiHotspotAttention;
 
+  /// User-visible notice that startup cleaned up an interrupted hotspot
+  /// session; null when there is nothing to show.
+  WifiHotspotRecoveryNotice? get wifiHotspotRecoveryNotice =>
+      _wifiHotspotRecoveryNotice;
+
+  /// Dismisses the startup recovery notice.
+  void dismissWifiHotspotRecoveryNotice() {
+    if (_wifiHotspotRecoveryNotice == null) return;
+    _wifiHotspotRecoveryNotice = null;
+    notifyListeners();
+  }
+
   void _handleHotspotAttentionChanged(bool attention) {
     if (_disposed) return;
     if (_wifiHotspotAttention == attention) return;
     _wifiHotspotAttention = attention;
+    if (attention) _wifiHotspotRecoveryNotice = null;
     notifyListeners();
   }
 
@@ -8116,6 +8130,11 @@ class RecorderController extends ChangeNotifier {
             result == WifiRestoreResult.left ||
             result == WifiRestoreResult.notOnDeviceHotspot) {
           _wifiHotspotAttention = false;
+          if (result == WifiRestoreResult.restored) {
+            _wifiHotspotRecoveryNotice = WifiHotspotRecoveryNotice.restored;
+          } else if (result == WifiRestoreResult.left) {
+            _wifiHotspotRecoveryNotice = WifiHotspotRecoveryNotice.left;
+          }
           notifyListeners();
         }
       }

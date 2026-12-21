@@ -7661,6 +7661,18 @@ abstract class AppLocalizations {
   /// **'这台 Mac 仍连接着设备热点'**
   String get wifiSheetNetworkAttention;
 
+  /// No description provided for @wifiStartupRecoveryRestoredNotice.
+  ///
+  /// In zh, this message translates to:
+  /// **'检测到上次 Wi‑Fi 导出意外中断，已自动断开设备热点并恢复原网络。'**
+  String get wifiStartupRecoveryRestoredNotice;
+
+  /// No description provided for @wifiStartupRecoveryLeftNotice.
+  ///
+  /// In zh, this message translates to:
+  /// **'检测到上次 Wi‑Fi 导出意外中断，已自动断开设备热点。'**
+  String get wifiStartupRecoveryLeftNotice;
+
   /// No description provided for @wifiSheetRetryLeave.
   ///
   /// In zh, this message translates to:

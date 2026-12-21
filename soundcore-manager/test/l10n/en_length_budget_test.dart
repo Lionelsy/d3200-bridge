@@ -238,6 +238,8 @@ const Map<String, String> _slotFor = <String, String>{
   'wifiSheetNetworkRestored': _slotAlertBody,
   'wifiSheetNetworkLeftHotspot': _slotAlertBody,
   'wifiSheetNetworkAttention': _slotAlertBody,
+  'wifiStartupRecoveryRestoredNotice': _slotAlertBody,
+  'wifiStartupRecoveryLeftNotice': _slotAlertBody,
   'wifiProgressAutoJoinAdminRequired': _slotAlertBody,
   'wifiProgressAutoJoinWifiOff': _slotAlertBody,
 

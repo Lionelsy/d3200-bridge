@@ -94,6 +94,25 @@ class _SheetController extends RecorderController {
   Future<void> cancelWifiExport() async {}
 }
 
+class _RecoveryController extends RecorderController {
+  _RecoveryController() : super(loadPersistedState: false) {
+    connected = true;
+  }
+
+  WifiHotspotRecoveryNotice? notice = WifiHotspotRecoveryNotice.restored;
+  int dismissCalls = 0;
+
+  @override
+  WifiHotspotRecoveryNotice? get wifiHotspotRecoveryNotice => notice;
+
+  @override
+  void dismissWifiHotspotRecoveryNotice() {
+    dismissCalls++;
+    notice = null;
+    notifyListeners();
+  }
+}
+
 class _AttentionController extends RecorderController {
   _AttentionController() : super(loadPersistedState: false) {
     connected = true;
@@ -228,6 +247,51 @@ void main() {
     addTearDown(manual.dispose);
     await _openSheet(tester, manual, locale: AppLocale.en);
     expect(find.byKey(const ValueKey('wifi-join-retry-auto')), findsNothing);
+  });
+
+  testWidgets('home recovery banner shows restored/left copy and dismisses', (
+    tester,
+  ) async {
+    for (final locale in const [AppLocale.zh, AppLocale.en]) {
+      final l = lookupAppLocalizations(
+        Locale(locale == AppLocale.zh ? 'zh' : 'en'),
+      );
+      final c = _RecoveryController();
+      addTearDown(c.dispose);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await pumpLocalized(
+        tester,
+        const Scaffold(body: FilesBody()),
+        locale: locale,
+        size: const Size(800, 1100),
+        controller: c,
+      );
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('files-hotspot-recovery-banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(l.wifiStartupRecoveryRestoredNotice),
+        findsOneWidget,
+      );
+
+      c.notice = WifiHotspotRecoveryNotice.left;
+      c.notifyListeners();
+      await tester.pump();
+      expect(find.text(l.wifiStartupRecoveryLeftNotice), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('files-hotspot-recovery-dismiss')),
+      );
+      await tester.pump();
+      expect(c.dismissCalls, 1);
+      expect(
+        find.byKey(const ValueKey('files-hotspot-recovery-banner')),
+        findsNothing,
+      );
+    }
   });
 
   testWidgets('home attention banner offers retry and Wi-Fi settings', (

@@ -285,6 +285,9 @@ extension _RecorderControllerWifiExport on RecorderController {
     if (_disposed) return;
     final previous = exportProgress;
     exportProgress = p;
+    if (p.phase != ExportPhase.idle && _wifiHotspotRecoveryNotice != null) {
+      _wifiHotspotRecoveryNotice = null;
+    }
     if (p.autoJoinStage == WifiAutoJoinStage.attention) {
       _wifiHotspotAttention = true;
     } else if (p.autoJoinStage == WifiAutoJoinStage.restored ||
@@ -713,15 +716,25 @@ extension _RecorderControllerWifiExport on RecorderController {
       final result = await _wifi.recoverHotspotSession();
       if (_disposed) return;
       switch (result.outcome) {
-        case WifiRecoveryOutcome.restored ||
-            WifiRecoveryOutcome.left ||
-            WifiRecoveryOutcome.notOnHotspot ||
-            WifiRecoveryOutcome.none:
+        case WifiRecoveryOutcome.restored:
           _wifiHotspotAttention = false;
+          _wifiHotspotRecoveryNotice = WifiHotspotRecoveryNotice.restored;
+          notifyListeners();
+        case WifiRecoveryOutcome.left:
+          _wifiHotspotAttention = false;
+          _wifiHotspotRecoveryNotice = WifiHotspotRecoveryNotice.left;
+          notifyListeners();
         case WifiRecoveryOutcome.corruptDisconnected:
           _wifiHotspotAttention = false;
+          _wifiHotspotRecoveryNotice = WifiHotspotRecoveryNotice.left;
+          notifyListeners();
+        case WifiRecoveryOutcome.notOnHotspot ||
+            WifiRecoveryOutcome.none:
+          _wifiHotspotAttention = false;
+          _wifiHotspotRecoveryNotice = null;
         case WifiRecoveryOutcome.attention:
           _wifiHotspotAttention = true;
+          _wifiHotspotRecoveryNotice = null;
           notifyListeners();
         case WifiRecoveryOutcome.unknown:
           break;

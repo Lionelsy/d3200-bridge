@@ -20,6 +20,15 @@ class WifiEndpoint {
   String toString() => 'WifiEndpoint($ssid → $displayEndpoint)';
 }
 
+/// User-visible notice after startup recovered an interrupted hotspot session.
+enum WifiHotspotRecoveryNotice {
+  /// The previous network was restored.
+  restored,
+
+  /// The Mac was cleanly disconnected (no previous network / corrupt journal).
+  left,
+}
+
 enum ExportPhase {
   idle,
   openingSoftAp,

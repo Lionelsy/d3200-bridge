@@ -3353,6 +3353,8 @@
   "wifiSheetNetworkRestored": "已恢复原来的网络",
   "wifiSheetNetworkLeftHotspot": "已断开设备热点",
   "wifiSheetNetworkAttention": "这台 Mac 仍连接着设备热点",
+  "wifiStartupRecoveryRestoredNotice": "检测到上次 Wi‑Fi 导出意外中断，已自动断开设备热点并恢复原网络。",
+  "wifiStartupRecoveryLeftNotice": "检测到上次 Wi‑Fi 导出意外中断，已自动断开设备热点。",
   "wifiSheetRetryLeave": "再试一次",
   "wifiSheetRetryAutoJoin": "重试自动连接",
   "wifiProgressAutoJoinAdminRequired": "系统要求管理员授权，无法自动加入设备热点，请手动加入并打开 Wi‑Fi 设置。",
