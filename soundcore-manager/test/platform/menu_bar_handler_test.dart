@@ -31,6 +31,9 @@ class _FakeTarget implements ShutdownTarget {
   }
 
   @override
+  Future<void> leaveDeviceHotspot() async {}
+
+  @override
   Future<bool> waitUntilStopped(Duration timeout) async => true;
 }
 

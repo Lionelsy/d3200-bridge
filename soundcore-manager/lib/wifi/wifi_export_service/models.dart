@@ -27,15 +27,15 @@ enum ExportPhase {
   connectingWs,
   transferring,
   closing,
+  leaving,
   done,
   error,
 }
 
-/// Structured stage of the automatic hotspot join shown during
-/// [ExportPhase.awaitJoin].
+/// Structured stage of the hotspot session lifecycle.
 ///
-/// Only an automatic join carries a stage; a manual joinable prompt, a
-/// transfer, completion, failure or cancel has a null stage.
+/// Also carries the final network outcome while [ExportPhase.done] after the
+/// export: restored / left / attention.
 enum WifiAutoJoinStage {
   /// Waiting for the device SoftAP to come up before the first join attempt.
   starting,
@@ -45,6 +45,21 @@ enum WifiAutoJoinStage {
 
   /// The automatic association succeeded.
   connected,
+
+  /// The export finished and the app is disconnecting the hotspot (L).
+  leaving,
+
+  /// The hotspot is gone and the previous network is being restored (R).
+  restoring,
+
+  /// The original network was restored.
+  restored,
+
+  /// The Mac is cleanly disconnected from the hotspot (S3 / no previous).
+  left,
+
+  /// The Mac may still be on the hotspot or the network needs attention.
+  attention,
 }
 
 class ExportProgress {

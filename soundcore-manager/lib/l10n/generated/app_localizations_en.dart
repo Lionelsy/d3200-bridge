@@ -2307,6 +2307,35 @@ class AppLocalizationsEn extends AppLocalizations {
       'Off by default: batch exports try to connect to the device hotspot automatically. If auto-join fails or is not permitted, it falls back to manual join and the export dialog offers “Open Wi-Fi Settings”; takes effect on the next export.';
 
   @override
+  String get settingsWifiJoinModeTitle => 'How to join the device hotspot';
+
+  @override
+  String get settingsWifiJoinModeAuto => 'Automatic (recommended)';
+
+  @override
+  String get settingsWifiJoinModeManual => 'Manual';
+
+  @override
+  String get settingsWifiCapabilityNamed =>
+      'The current network name is readable; the export switches back to it afterwards.';
+
+  @override
+  String get settingsWifiCapabilityUnnamed =>
+      'The current network name is unavailable; after the export the hotspot is disconnected and the system reconnects automatically.';
+
+  @override
+  String get settingsWifiCapabilityNotAssociated =>
+      'Not connected to Wi-Fi; the export disconnects the hotspot afterwards.';
+
+  @override
+  String get settingsWifiCapabilityOff =>
+      'Wi-Fi is off. Turn it on before automatic joining.';
+
+  @override
+  String get settingsWifiCapabilityUnknown =>
+      'Current Wi-Fi status is unavailable; the export tries automatic joining first.';
+
+  @override
   String get connectionAutoRestoreGuardTitle => 'Stop headset mic takeover';
 
   @override
@@ -4798,6 +4827,45 @@ class AppLocalizationsEn extends AppLocalizations {
   String wifiProgressAutoJoined(String ssid) {
     return 'Connected to device hotspot “$ssid”';
   }
+
+  @override
+  String get wifiSheetJoiningHotspot => 'Connecting to the device hotspot…';
+
+  @override
+  String get wifiSheetOneClickNotice =>
+      'During the export this Mac temporarily joins the device hotspot and has no internet access. It disconnects and restores your network afterwards.';
+
+  @override
+  String get wifiSheetSwitchToManual => 'Join manually instead';
+
+  @override
+  String get wifiSheetLeavingHotspot =>
+      'Export done. Disconnecting from the hotspot and restoring your network…';
+
+  @override
+  String get wifiSheetNetworkRestored => 'Your network has been restored';
+
+  @override
+  String get wifiSheetNetworkLeftHotspot =>
+      'Disconnected from the device hotspot';
+
+  @override
+  String get wifiSheetNetworkAttention =>
+      'This Mac is still connected to the device hotspot';
+
+  @override
+  String get wifiSheetRetryLeave => 'Try again';
+
+  @override
+  String get wifiSheetRetryAutoJoin => 'Retry automatic connection';
+
+  @override
+  String get wifiProgressAutoJoinAdminRequired =>
+      'Administrator authorization is required to join automatically. Join manually and open Wi-Fi Settings.';
+
+  @override
+  String get wifiProgressAutoJoinWifiOff =>
+      'Wi-Fi is off. Turn it on, then join the device hotspot manually.';
 
   @override
   String wifiErrorDecryptUnavailable(int fileId) {

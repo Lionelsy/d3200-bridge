@@ -329,7 +329,7 @@ void main() {
         'alertSoundEnabled',
         'autoRestoreDefaultInput',
         'monitorSleepWhenIdle',
-        'autoJoinSoftAp',
+        'wifiJoinMode',
         'listPaneWidth',
       ]) {
         expect(store, contains("'$key'"), reason: 'missing settings key $key');

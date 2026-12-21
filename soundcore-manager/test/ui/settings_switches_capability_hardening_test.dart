@@ -8,6 +8,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:anker_recorder/l10n/app_l10n.dart';
+import 'package:anker_recorder/platform/wifi_network_service.dart';
 import 'package:anker_recorder/state/app_settings_store.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
@@ -125,6 +127,7 @@ Future<void> _pumpSettings(
   WidgetTester tester,
   SettingsControlsController controller, {
   Future<bool> Function()? canAutoJoinProbe,
+  Future<WifiNetworkStatus> Function()? wifiCapabilityProbe,
 }) async {
   tester.view.physicalSize = const Size(720, 4000);
   tester.view.devicePixelRatio = 1;
@@ -139,6 +142,7 @@ Future<void> _pumpSettings(
           key: UniqueKey(),
           bridgeLogFile: _bridgeLogFile,
           canAutoJoinProbe: canAutoJoinProbe ?? () async => false,
+          wifiCapabilityProbe: wifiCapabilityProbe,
         ),
       ),
     ),
@@ -181,7 +185,7 @@ void main() {
     const preset = <String, Object?>{
       'autoRestoreDefaultInput': true,
       'monitorSleepWhenIdle': false,
-      'autoJoinSoftAp': true,
+      'wifiJoinMode': 'manual',
       'listPaneWidth': 360,
     };
     await _writeSettingsJson(tester, preset);
@@ -213,7 +217,7 @@ void main() {
         'autoGenerateWav': true,
         'autoRestoreDefaultInput': true,
         'monitorSleepWhenIdle': false,
-        'autoJoinSoftAp': true,
+        'wifiJoinMode': 'manual',
         'listPaneWidth': 360.0,
       });
 
@@ -229,7 +233,7 @@ void main() {
         'autoDeleteDeviceRecordings': true,
         'autoRestoreDefaultInput': true,
         'monitorSleepWhenIdle': false,
-        'autoJoinSoftAp': true,
+        'wifiJoinMode': 'manual',
         'listPaneWidth': 360.0,
       });
       expect(tester.takeException(), isNull);
@@ -239,7 +243,7 @@ void main() {
       await _unmount(tester);
       await tester.runAsync(_deleteSettingsArtifacts);
       await _writeSettingsJson(tester, const <String, Object?>{
-        'autoJoinSoftAp': true,
+        'wifiJoinMode': 'manual',
       });
       final gated = _newController()..settingsReadyValue = false;
       await _pumpSettings(tester, gated, canAutoJoinProbe: () async => false);
@@ -254,7 +258,7 @@ void main() {
       expect(gated.autoGenerateWav, isFalse);
       await settleSettingsWrites(tester);
       expect(await _readSettingsJson(tester), <String, dynamic>{
-        'autoJoinSoftAp': true,
+        'wifiJoinMode': 'manual',
       });
       expect(tester.widget<Switch>(gatedSwitch).value, isFalse);
 
@@ -275,13 +279,28 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    final l = lookupAppLocalizations(const Locale('zh'));
+    const named = WifiNetworkStatus(
+      supported: true,
+      poweredOn: true,
+      ssidState: WifiSsidState.known,
+      ssid: 'Home',
+      canDisassociate: true,
+    );
+    const off = WifiNetworkStatus(
+      supported: true,
+      poweredOn: false,
+      ssidState: WifiSsidState.notAssociated,
+      canDisassociate: true,
+    );
 
-    // Scenario 1: a newer probe wins; a late stale probe cannot hide it.
+    // Scenario 1: the newest probe resolves first; a late stale probe must not
+    // overwrite the subtitle or selection.
     var probeCalls = 0;
-    final gates = <Completer<bool>>[];
-    Future<bool> probe() {
+    final gates = <Completer<WifiNetworkStatus>>[];
+    Future<WifiNetworkStatus> probe() {
       probeCalls++;
-      final gate = Completer<bool>();
+      final gate = Completer<WifiNetworkStatus>();
       gates.add(gate);
       return gate.future;
     }
@@ -304,7 +323,7 @@ void main() {
                 SettingsScreen(
                   key: const ValueKey('settings-auto-join-page'),
                   bridgeLogFile: _bridgeLogFile,
-                  canAutoJoinProbe: probe,
+                  wifiCapabilityProbe: probe,
                 ),
               ],
             ),
@@ -320,6 +339,8 @@ void main() {
     tab.value = 2;
     await tester.pump();
     await _settle(tester, () => probeCalls == 1, reason: '首次可见发起探测');
+    expect(find.byKey(const ValueKey(_autoJoinKey)), findsOneWidget);
+    expect(find.text(l.settingsWifiCapabilityUnknown), findsOneWidget);
     tab.value = 0;
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
@@ -327,42 +348,45 @@ void main() {
     await tester.pump();
     await _settle(tester, () => probeCalls == 2, reason: '再次可见重新探测');
 
-    // The newest probe resolves first and renders the switch (default off).
-    gates[1].complete(true);
+    gates[1].complete(named);
     await _settle(
       tester,
-      () =>
-          find.byKey(const ValueKey(_autoJoinKey)).evaluate().isNotEmpty,
-      reason: '新探测完成后渲染自动连接热点开关',
+      () => find.text(l.settingsWifiCapabilityNamed).evaluate().isNotEmpty,
+      reason: '新探测完成后更新副标题',
     );
-    expect(tester.widget<Switch>(_switchOf(_autoJoinKey)).value, isFalse);
+    final control = find.byKey(const ValueKey('settings-wifi-join-mode'));
+    expect(tester.widget(control), isA<SegmentedButton<WifiJoinMode>>());
+    expect(
+      tester.widget<SegmentedButton<WifiJoinMode>>(control).selected,
+      {WifiJoinMode.auto},
+    );
     expect(_dividersIn(_transferGroupKey), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // The stale probe arrives late with a different result; it must be
-    // dropped by the revision guard.
-    gates[0].complete(false);
+    // Stale probe arrives late with a different result; revision guard drops it.
+    gates[0].complete(off);
     for (var i = 0; i < 5; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 2)),
       );
       await tester.pump();
     }
-    expect(find.byKey(const ValueKey(_autoJoinKey)), findsOneWidget);
-    expect(tester.widget<Switch>(_switchOf(_autoJoinKey)).value, isFalse);
-    expect(_dividersIn(_transferGroupKey), findsOneWidget);
+    expect(find.text(l.settingsWifiCapabilityNamed), findsOneWidget);
+    expect(find.text(l.settingsWifiCapabilityOff), findsNothing);
+    expect(control, findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await _unmount(tester);
     await tester.runAsync(_deleteSettingsArtifacts);
 
-    // Scenario 2: an old probe completing true while hidden cannot render
-    // after the row is shown again until the fresh probe resolves.
+    // Scenario 2: an old probe completing while hidden cannot overwrite the
+    // fresh row after it is shown again; the row stays rendered with unknown
+    // status until the new probe resolves.
     var probeCalls2 = 0;
-    final gates2 = <Completer<bool>>[];
-    Future<bool> probe2() {
+    final gates2 = <Completer<WifiNetworkStatus>>[];
+    Future<WifiNetworkStatus> probe2() {
       probeCalls2++;
-      final gate = Completer<bool>();
+      final gate = Completer<WifiNetworkStatus>();
       gates2.add(gate);
       return gate.future;
     }
@@ -385,7 +409,7 @@ void main() {
                 SettingsScreen(
                   key: const ValueKey('settings-auto-join-page-2'),
                   bridgeLogFile: _bridgeLogFile,
-                  canAutoJoinProbe: probe2,
+                  wifiCapabilityProbe: probe2,
                 ),
               ],
             ),
@@ -404,7 +428,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     // The first probe completes while the page is hidden.
-    gates2[0].complete(true);
+    gates2[0].complete(named);
     for (var i = 0; i < 5; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 2)),
@@ -422,24 +446,22 @@ void main() {
       );
       await tester.pump();
     }
+    expect(find.byKey(const ValueKey(_autoJoinKey)), findsOneWidget);
     expect(
-      find.byKey(const ValueKey(_autoJoinKey)),
+      find.text(l.settingsWifiCapabilityNamed),
       findsNothing,
-      reason: '旧探测即使为 true 也不能在重显后提前渲染',
+      reason: '旧探测即使已成功也不能在重显后提前显示',
     );
+    expect(find.text(l.settingsWifiCapabilityUnknown), findsOneWidget);
 
-    gates2[1].complete(false);
-    for (var i = 0; i < 5; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 2)),
-      );
-      await tester.pump();
-    }
-    expect(find.byKey(const ValueKey(_autoJoinKey)), findsNothing);
-    expect(
-      find.byKey(const ValueKey(_transferGroupKey)),
-      findsOneWidget,
+    gates2[1].complete(off);
+    await _settle(
+      tester,
+      () => find.text(l.settingsWifiCapabilityOff).evaluate().isNotEmpty,
+      reason: '第二次探测结果生效',
     );
+    expect(find.byKey(const ValueKey(_autoJoinKey)), findsOneWidget);
+    expect(find.byKey(const ValueKey(_transferGroupKey)), findsOneWidget);
     expect(tester.takeException(), isNull);
     await _unmount(tester);
   });

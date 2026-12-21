@@ -59,6 +59,12 @@ class _GatedWifiPlatform implements WifiNetworkPlatform {
     associates.add(ssid);
     return true;
   }
+
+  @override
+  Future<WifiDisassociateResult> disassociate() async {
+    status = _status(state: WifiSsidState.notAssociated, ssid: null);
+    return const WifiDisassociateResult(ok: true, stillAssociated: false);
+  }
 }
 
 void main() {

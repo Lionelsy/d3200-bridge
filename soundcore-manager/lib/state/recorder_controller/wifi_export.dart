@@ -285,6 +285,12 @@ extension _RecorderControllerWifiExport on RecorderController {
     if (_disposed) return;
     final previous = exportProgress;
     exportProgress = p;
+    if (p.autoJoinStage == WifiAutoJoinStage.attention) {
+      _wifiHotspotAttention = true;
+    } else if (p.autoJoinStage == WifiAutoJoinStage.restored ||
+        p.autoJoinStage == WifiAutoJoinStage.left) {
+      _wifiHotspotAttention = false;
+    }
     final now = _now();
     final last = _lastWifiProgressNotifyAt;
     if (last == null) {
@@ -396,7 +402,8 @@ extension _RecorderControllerWifiExport on RecorderController {
       return;
     }
     try {
-      _wifi.autoJoinHotspot = (await AppSettingsStore.load()).autoJoinSoftAp;
+      _wifi.autoJoinHotspot =
+          (await AppSettingsStore.load()).wifiJoinMode == WifiJoinMode.auto;
     } catch (_) {
       _wifi.autoJoinHotspot = false;
     }
@@ -648,6 +655,7 @@ extension _RecorderControllerWifiExport on RecorderController {
     // WAV conversion runs per file after the transfer; surface failures and
     // rejected partial files instead of silently registering them.
     _setError(exportErrorToken);
+    final hotspotStage = exportProgress.autoJoinStage;
     exportProgress = exportProgress.copyWith(
       phase: allRejected ? ExportPhase.error : ExportPhase.done,
       message: paths.isEmpty
@@ -657,7 +665,8 @@ extension _RecorderControllerWifiExport on RecorderController {
       savedPaths: List.unmodifiable(paths),
       error: exportError,
       clearError: exportError == null,
-      clearAutoJoinStage: true,
+      autoJoinStage: hotspotStage,
+      clearAutoJoinStage: hotspotStage == null,
       verifyingIntegrity: false,
     );
     selecting = false;
@@ -672,4 +681,54 @@ extension _RecorderControllerWifiExport on RecorderController {
       unawaited(startScan());
     }
   }
+
+  Future<bool> _reconnectBleForHotspotClose() async {
+    if (_disposed) return false;
+    if (_ble.isConnected) {
+      if (encryptReady) return true;
+      return establishEncryptSession(timeout: const Duration(seconds: 5));
+    }
+    if (!bound || _explicitDisconnect) return false;
+    if (!_ble.isConnecting) {
+      _preserveOutcomeOnScan = true;
+      unawaited(startScan());
+    }
+    final deadline = DateTime.now().add(const Duration(milliseconds: 7000));
+    while (!_disposed && DateTime.now().isBefore(deadline)) {
+      if (_ble.isConnected) {
+        if (encryptReady) return true;
+        final ok = await establishEncryptSession(
+          timeout: const Duration(seconds: 4),
+        );
+        if (ok) return true;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return false;
+  }
+
+  Future<void> _recoverWifiHotspotSession() async {
+    if (_disposed) return;
+    try {
+      final result = await _wifi.recoverHotspotSession();
+      if (_disposed) return;
+      switch (result.outcome) {
+        case WifiRecoveryOutcome.restored ||
+            WifiRecoveryOutcome.left ||
+            WifiRecoveryOutcome.notOnHotspot ||
+            WifiRecoveryOutcome.none:
+          _wifiHotspotAttention = false;
+        case WifiRecoveryOutcome.corruptDisconnected:
+          _wifiHotspotAttention = false;
+        case WifiRecoveryOutcome.attention:
+          _wifiHotspotAttention = true;
+          notifyListeners();
+        case WifiRecoveryOutcome.unknown:
+          break;
+      }
+    } catch (e) {
+      logAppError('Wi-Fi hotspot recovery', e);
+    }
+  }
+
 }

@@ -84,7 +84,44 @@ class _FakePlatform implements WifiNetworkPlatform {
     if (error != null) throw error;
     final gate = associateGate;
     if (gate != null) return gate.future;
+    if (associateResult) {
+      status = WifiNetworkStatus(
+        supported: true,
+        poweredOn: true,
+        ssidState: WifiSsidState.known,
+        ssid: ssid,
+        canDisassociate: true,
+      );
+    }
     return Future<bool>.value(associateResult);
+  }
+
+  bool disassociateResult = true;
+  bool disassociateStillAssociated = false;
+  Object? disassociateError;
+  Completer<WifiDisassociateResult>? disassociateGate;
+  int disassociateCalls = 0;
+
+  @override
+  Future<WifiDisassociateResult> disassociate() {
+    disassociateCalls++;
+    final error = disassociateError;
+    if (error != null) throw error;
+    final gate = disassociateGate;
+    if (gate != null) return gate.future;
+    final result = WifiDisassociateResult(
+      ok: disassociateResult,
+      stillAssociated: disassociateStillAssociated,
+    );
+    if (disassociateResult && !disassociateStillAssociated) {
+      status = WifiNetworkStatus(
+        supported: true,
+        poweredOn: true,
+        ssidState: WifiSsidState.notAssociated,
+        canDisassociate: true,
+      );
+    }
+    return Future<WifiDisassociateResult>.value(result);
   }
 }
 
@@ -98,6 +135,14 @@ WifiNetworkService _service(
   capabilityTimeout: capability,
   joinTimeout: join,
   restoreTimeout: restore,
+  confirmTimeout: const Duration(milliseconds: 20),
+  confirmInterval: const Duration(milliseconds: 4),
+  leaveConfirmTimeout: const Duration(milliseconds: 20),
+  leavePollInterval: const Duration(milliseconds: 4),
+  leaveRetryDelay: const Duration(milliseconds: 4),
+  leaveAttempts: 4,
+  restoreWait: Duration.zero,
+  restorePollInterval: const Duration(milliseconds: 4),
 );
 
 /// Lets pending microtasks and timers run.

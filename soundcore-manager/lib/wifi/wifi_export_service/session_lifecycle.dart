@@ -6,6 +6,7 @@ extension _WifiExportSession on WifiExportService {
   /// the new one. Runs synchronously before any await in [openSoftAp] or a
   /// direct transfer.
   int _beginSession() {
+    _cancelBleCloseRetry();
     final previousSignal = _cancelSignal;
     _cancelSignal = Completer<void>();
     if (!previousSignal.isCompleted) previousSignal.complete();

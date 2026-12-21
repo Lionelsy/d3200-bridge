@@ -88,6 +88,7 @@ class _FakeJoiner implements WifiAutoJoiner {
   Future<WifiAutoJoinStatus> joinHidden({
     required String ssid,
     required String password,
+    Future<bool> Function()? confirmOnHotspot,
   }) {
     joinCalls++;
     joinRequests.add((ssid: ssid, password: password));
@@ -97,12 +98,36 @@ class _FakeJoiner implements WifiAutoJoiner {
   }
 
   @override
-  Future<void> restorePrevious() {
+  Future<WifiRestoreResult> restorePrevious({
+    Future<bool> Function()? isOnHotspot,
+  }) async {
     restoreCalls++;
     final handler = restoreHandler;
-    if (handler == null) return Future<void>.value();
-    return handler();
+    if (handler != null) await handler();
+    return WifiRestoreResult.restored;
   }
+
+  @override
+  Future<WifiPrepareResult> prepareSession({
+    required String targetSsid,
+    required String deviceIp,
+  }) async => const WifiPrepareResult.unknown();
+
+  @override
+  Future<WifiLeaveResult> leave({
+    Future<bool> Function()? isOnHotspot,
+  }) async => WifiLeaveResult.left;
+
+  @override
+  Future<void> clearSession() async {}
+
+  @override
+  Future<void> leaveForShutdown() async {}
+
+  @override
+  Future<WifiRecoveryResult> recoverInterruptedSession({
+    Future<bool> Function()? isOnHotspot,
+  }) async => const WifiRecoveryResult(WifiRecoveryOutcome.none);
 }
 
 class _FakeBlePackets {
@@ -707,6 +732,10 @@ void main() {
     addTearDown(sub.cancel);
 
     var injected = false;
+    var matchingTimers = 0;
+    // The prepare step creates the first bounded wait with the same timeout
+    // (it is cancelled once prepareSession resolves immediately). The second
+    // matching timer is the canAutoJoin capability timeout.
     await runZoned(() async {
       await expectLater(
         _open(service, ssid: 'WiFi-priority-2'),
@@ -715,11 +744,14 @@ void main() {
     }, zoneSpecification: ZoneSpecification(
       createTimer: (self, parent, zone, duration, callback) {
         if (duration == capabilityTimeout && !injected) {
-          injected = true;
-          return parent.createTimer(zone, duration, () {
-            unawaited(service.cancel());
-            callback();
-          });
+          matchingTimers++;
+          if (matchingTimers == 2) {
+            injected = true;
+            return parent.createTimer(zone, duration, () {
+              unawaited(service.cancel());
+              callback();
+            });
+          }
         }
         return parent.createTimer(zone, duration, callback);
       },
@@ -1147,7 +1179,7 @@ void main() {
     );
   });
 
-  test('cancel returns fast and restores even if closeWifiMode BLE hangs',
+  test('cancel returns fast and keeps BLE close before leave/restore',
       () async {
     final ble = _FakeBlePackets();
     addTearDown(ble.dispose);
@@ -1155,6 +1187,7 @@ void main() {
     addTearDown(() {
       if (!blocked.isCompleted) blocked.complete();
     });
+    var closeRequested = false;
     final joiner = _FakeJoiner();
     final service = _autoService(
       ble: ble,
@@ -1162,6 +1195,7 @@ void main() {
       autoJoinRestoreTimeout: const Duration(seconds: 2),
       bleWrite: (frame) {
         if (frame.length >= 7 && frame[5] == 0x1A && frame[6] == 0x02) {
+          closeRequested = true;
           return blocked.future;
         }
         return ble.write(frame);
@@ -1178,22 +1212,39 @@ void main() {
     watch.stop();
     expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
     await _waitUntil(
-      () => joiner.restoreCalls >= 1,
-      reason: 'cancel restore runs independently of teardown',
+      () => closeRequested,
+      reason: 'cancel teardown sends closeWifiMode',
       timeout: const Duration(seconds: 2),
     );
-    expect(joiner.restoreCalls, 1);
+    await _pump();
+    expect(
+      joiner.restoreCalls,
+      0,
+      reason: 'leave and restore wait for the BLE close step',
+    );
+    expect(service.lastLeaveOutcome, isNull);
+    expect(service.lastRestoreOutcome, isNull);
     if (!blocked.isCompleted) blocked.complete();
+    await _waitUntil(
+      () => service.lastRestoreOutcome != null,
+      reason: 'cleanup completes after BLE close returns',
+      timeout: const Duration(seconds: 2),
+    );
+    expect(service.lastLeaveOutcome, WifiLeaveResult.left);
+    expect(service.lastRestoreOutcome, WifiRestoreResult.restored);
+    expect(joiner.restoreCalls, 1);
     await _pump();
   });
 
-  test('transferFiles finally restores while closeWifiMode BLE hangs', () async {
+  test('transferFiles waits for BLE close before restore even when it hangs',
+      () async {
     final ble = _FakeBlePackets();
     addTearDown(ble.dispose);
     final blocked = Completer<void>();
     addTearDown(() {
       if (!blocked.isCompleted) blocked.complete();
     });
+    var closeRequested = false;
     final joiner = _FakeJoiner();
     final service = _autoService(
       ble: ble,
@@ -1201,6 +1252,7 @@ void main() {
       autoJoinRestoreTimeout: const Duration(seconds: 2),
       bleWrite: (frame) {
         if (frame.length >= 7 && frame[5] == 0x1A && frame[6] == 0x02) {
+          closeRequested = true;
           return blocked.future;
         }
         return ble.write(frame);
@@ -1218,16 +1270,23 @@ void main() {
       useSsl: false,
     );
     await _waitUntil(
-      () => joiner.restoreCalls >= 1,
-      reason: 'restore runs before blocked teardown completes',
-      timeout: const Duration(seconds: 2),
+      () => closeRequested,
+      reason: 'transfer teardown sends closeWifiMode',
+      timeout: const Duration(seconds: 5),
     );
-    expect(joiner.restoreCalls, 1);
+    await _pump();
+    expect(
+      joiner.restoreCalls,
+      0,
+      reason: 'restore runs only after the BLE close step returns',
+    );
     if (!blocked.isCompleted) blocked.complete();
     final saved = await transfer.timeout(const Duration(seconds: 5));
     expect(saved, [_root.exportPath(1713000021)]);
     await _pump();
     expect(joiner.restoreCalls, 1);
+    expect(service.current.phase, ExportPhase.done);
+    expect(service.current.autoJoinStage, WifiAutoJoinStage.restored);
   });
 
   test('restorePrevious errors and hangs stay silent and do not alter result',

@@ -3788,6 +3788,54 @@ abstract class AppLocalizations {
   /// **'默认关闭：批量导出时尝试自动连接设备热点。自动连接失败或无权限时会回退到手动加入，并在导出弹窗提供「打开 Wi-Fi 设置」引导；下次导出时生效。'**
   String get settingsAutoJoinSoftApSubtitle;
 
+  /// No description provided for @settingsWifiJoinModeTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'加入设备热点的方式'**
+  String get settingsWifiJoinModeTitle;
+
+  /// No description provided for @settingsWifiJoinModeAuto.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动（推荐）'**
+  String get settingsWifiJoinModeAuto;
+
+  /// No description provided for @settingsWifiJoinModeManual.
+  ///
+  /// In zh, this message translates to:
+  /// **'手动'**
+  String get settingsWifiJoinModeManual;
+
+  /// No description provided for @settingsWifiCapabilityNamed.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前网络名可读，导出后会切回该网络。'**
+  String get settingsWifiCapabilityNamed;
+
+  /// No description provided for @settingsWifiCapabilityUnnamed.
+  ///
+  /// In zh, this message translates to:
+  /// **'读不到当前网络名：导出后会断开热点并由系统自动回连。'**
+  String get settingsWifiCapabilityUnnamed;
+
+  /// No description provided for @settingsWifiCapabilityNotAssociated.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前未连接 Wi‑Fi：导出后会断开热点。'**
+  String get settingsWifiCapabilityNotAssociated;
+
+  /// No description provided for @settingsWifiCapabilityOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'Wi‑Fi 未打开，自动连接前需要先打开。'**
+  String get settingsWifiCapabilityOff;
+
+  /// No description provided for @settingsWifiCapabilityUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法检测当前 Wi‑Fi 状态，导出前会先尝试自动连接。'**
+  String get settingsWifiCapabilityUnknown;
+
   /// No description provided for @connectionAutoRestoreGuardTitle.
   ///
   /// In zh, this message translates to:
@@ -7570,6 +7618,72 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'已连接设备热点「{ssid}」'**
   String wifiProgressAutoJoined(String ssid);
+
+  /// No description provided for @wifiSheetJoiningHotspot.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在连接设备热点…'**
+  String get wifiSheetJoiningHotspot;
+
+  /// No description provided for @wifiSheetOneClickNotice.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出期间这台 Mac 会临时连接设备热点，期间无法上网；结束后会自动断开并恢复原来的网络。'**
+  String get wifiSheetOneClickNotice;
+
+  /// No description provided for @wifiSheetSwitchToManual.
+  ///
+  /// In zh, this message translates to:
+  /// **'改为手动加入'**
+  String get wifiSheetSwitchToManual;
+
+  /// No description provided for @wifiSheetLeavingHotspot.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出完成，正在断开设备热点并恢复网络…'**
+  String get wifiSheetLeavingHotspot;
+
+  /// No description provided for @wifiSheetNetworkRestored.
+  ///
+  /// In zh, this message translates to:
+  /// **'已恢复原来的网络'**
+  String get wifiSheetNetworkRestored;
+
+  /// No description provided for @wifiSheetNetworkLeftHotspot.
+  ///
+  /// In zh, this message translates to:
+  /// **'已断开设备热点'**
+  String get wifiSheetNetworkLeftHotspot;
+
+  /// No description provided for @wifiSheetNetworkAttention.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台 Mac 仍连接着设备热点'**
+  String get wifiSheetNetworkAttention;
+
+  /// No description provided for @wifiSheetRetryLeave.
+  ///
+  /// In zh, this message translates to:
+  /// **'再试一次'**
+  String get wifiSheetRetryLeave;
+
+  /// No description provided for @wifiSheetRetryAutoJoin.
+  ///
+  /// In zh, this message translates to:
+  /// **'重试自动连接'**
+  String get wifiSheetRetryAutoJoin;
+
+  /// No description provided for @wifiProgressAutoJoinAdminRequired.
+  ///
+  /// In zh, this message translates to:
+  /// **'系统要求管理员授权，无法自动加入设备热点，请手动加入并打开 Wi‑Fi 设置。'**
+  String get wifiProgressAutoJoinAdminRequired;
+
+  /// No description provided for @wifiProgressAutoJoinWifiOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'Wi‑Fi 未打开，请先打开 Wi‑Fi 再手动加入设备热点。'**
+  String get wifiProgressAutoJoinWifiOff;
 
   /// No description provided for @wifiErrorDecryptUnavailable.
   ///

@@ -16,7 +16,7 @@ class MainFlutterWindow: NSWindow {
   /// Retains the in-app alert channel; the messenger only keeps the handler.
   private let notificationChannel = SystemNotificationChannel()
   /// Retains the Wi-Fi capability channel for the same reason.
-  private let wifiChannel = WifiNetworkChannel()
+  private let wifiChannel = WifiNetworkChannel(wifi: CoreWLANWiFiManager())
   /// Retains the BLE channel; the central manager itself is created lazily on
   /// the first legal BLE call or notification subscription.
   private let bleChannel = BleChannel()

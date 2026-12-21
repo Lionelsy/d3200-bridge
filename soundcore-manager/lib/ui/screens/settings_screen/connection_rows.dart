@@ -1,14 +1,15 @@
 part of '../settings_screen.dart';
 
-/// 「导出时自动连接设备热点」：only rendered when this Mac can auto-join.
+/// 「加入设备热点的方式」：always rendered, with a capability-driven subtitle.
 ///
 /// The capability probe runs when the settings page becomes visible for the
 /// first time (and again after it was hidden and shown again). A page that
 /// sits offstage inside the shell's `IndexedStack` must not query Wi-Fi.
 class _AutoJoinSoftApRow extends StatefulWidget {
-  const _AutoJoinSoftApRow({this.canAutoJoinProbe});
+  const _AutoJoinSoftApRow({this.canAutoJoinProbe, this.wifiCapabilityProbe});
 
   final Future<bool> Function()? canAutoJoinProbe;
+  final Future<WifiNetworkStatus> Function()? wifiCapabilityProbe;
 
   @override
   State<_AutoJoinSoftApRow> createState() => _AutoJoinSoftApRowState();
@@ -17,8 +18,8 @@ class _AutoJoinSoftApRow extends StatefulWidget {
 class _AutoJoinSoftApRowState extends State<_AutoJoinSoftApRow> {
   bool _wasVisible = false;
   int _revision = 0;
-  bool _available = false;
-  bool? _value;
+  WifiJoinMode _mode = WifiJoinMode.auto;
+  WifiNetworkStatus _status = const WifiNetworkStatus.unknown();
   bool _saving = false;
 
   @override
@@ -27,61 +28,69 @@ class _AutoJoinSoftApRowState extends State<_AutoJoinSoftApRow> {
     final visible = Visibility.of(context);
     if (visible && !_wasVisible) {
       _wasVisible = true;
-      unawaited(_probe());
+      unawaited(_load());
     } else if (!visible) {
       _wasVisible = false;
       _revision++;
     }
   }
 
-  Future<void> _probe() async {
+  Future<WifiNetworkStatus> _probe() async {
+    final probe = widget.wifiCapabilityProbe;
+    if (probe != null) return probe();
+    final legacy = widget.canAutoJoinProbe;
+    if (legacy != null) {
+      final available = await legacy();
+      return available
+          ? const WifiNetworkStatus(
+              supported: true,
+              poweredOn: true,
+              ssidState: WifiSsidState.known,
+              ssid: 'Home',
+              canDisassociate: true,
+            )
+          : const WifiNetworkStatus.unknown();
+    }
+    return WifiNetworkService.instance.readStatus();
+  }
+
+  Future<void> _load() async {
     final revision = ++_revision;
-    bool available = false;
-    try {
-      final probe =
-          widget.canAutoJoinProbe ??
-          () => WifiNetworkService.instance.canAutoJoin;
-      available = await probe();
-    } catch (_) {
-      available = false;
-    }
-    if (!mounted || revision != _revision) return;
-    if (!available) {
-      setState(() {
-        _available = false;
-        _value = null;
-      });
-      return;
-    }
     AppSettings settings;
     try {
       settings = await AppSettingsStore.load();
     } catch (_) {
       settings = const AppSettings();
     }
+    WifiNetworkStatus status;
+    try {
+      status = await _probe();
+    } catch (_) {
+      status = const WifiNetworkStatus.unknown();
+    }
     if (!mounted || revision != _revision) return;
     setState(() {
-      _available = true;
-      _value = settings.autoJoinSoftAp;
+      _mode = settings.wifiJoinMode;
+      _status = status;
     });
   }
 
-  Future<void> _toggle(bool next) async {
-    final previous = _value;
-    if (previous == null || _saving) return;
+  Future<void> _select(WifiJoinMode next) async {
+    if (_saving || next == _mode) return;
+    final previous = _mode;
     setState(() {
-      _value = next;
+      _mode = next;
       _saving = true;
     });
     try {
       await AppSettingsStore.update(
-        (current) => current.copyWith(autoJoinSoftAp: next),
+        (current) => current.copyWith(wifiJoinMode: next),
         strict: true,
       );
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _value = previous;
+        _mode = previous;
         _saving = false;
       });
       _showSettingsToast(context, context.l10n.settingsSaveWriteFailed);
@@ -91,21 +100,59 @@ class _AutoJoinSoftApRowState extends State<_AutoJoinSoftApRow> {
     setState(() => _saving = false);
   }
 
+  String _capabilityText(AppLocalizations l, WifiNetworkStatus status) {
+    if (!status.supported || status.ssidState == WifiSsidState.unknown) {
+      return l.settingsWifiCapabilityUnknown;
+    }
+    if (!status.poweredOn) return l.settingsWifiCapabilityOff;
+    return switch (status.ssidState) {
+      WifiSsidState.known => l.settingsWifiCapabilityNamed,
+      WifiSsidState.unnamed => l.settingsWifiCapabilityUnnamed,
+      WifiSsidState.notAssociated => l.settingsWifiCapabilityNotAssociated,
+      WifiSsidState.unknown => l.settingsWifiCapabilityUnknown,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
-    final value = _value;
-    if (!_available || value == null) return const SizedBox.shrink();
     final l = context.l10n;
     return Column(
+      key: const ValueKey('settings-auto-join-softap'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Divider(height: AppSpacing.xxl),
-        _SettingsSwitch(
-          key: const ValueKey('settings-auto-join-softap'),
-          title: l.settingsAutoJoinSoftApTitle,
-          subtitle: l.settingsAutoJoinSoftApSubtitle,
-          value: value,
-          onChanged: _saving ? null : _toggle,
+        Text(l.settingsWifiJoinModeTitle, style: AppType.rowTitle),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          _capabilityText(l, _status),
+          style: const TextStyle(
+            color: AppColors.textSecondary,
+            fontSize: 12,
+            height: 1.3,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        AdaptiveSegmented<WifiJoinMode>(
+          controlKey: const ValueKey('settings-wifi-join-mode'),
+          segments: [
+            ButtonSegment(
+              value: WifiJoinMode.auto,
+              label: Text(l.settingsWifiJoinModeAuto),
+            ),
+            ButtonSegment(
+              value: WifiJoinMode.manual,
+              label: Text(l.settingsWifiJoinModeManual),
+            ),
+          ],
+          selected: {_mode},
+          showSelectedIcon: false,
+          onSelectionChanged: _saving
+              ? null
+              : (selection) {
+                  if (selection.isNotEmpty) {
+                    unawaited(_select(selection.first));
+                  }
+                },
         ),
       ],
     );

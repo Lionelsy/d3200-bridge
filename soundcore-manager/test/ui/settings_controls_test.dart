@@ -200,7 +200,7 @@ void main() {
     notifyInputGuardPaused: false,
     alertSoundEnabled: false,
     autoRestoreDefaultInput: true,
-    autoJoinSoftAp: true,
+    wifiJoinMode: WifiJoinMode.manual,
     listPaneWidth: 400,
   ).toJson();
 
@@ -483,7 +483,7 @@ void main() {
         'notifyInputGuardPaused',
         'alertSoundEnabled',
         'autoRestoreDefaultInput',
-        'autoJoinSoftAp',
+        'wifiJoinMode',
         'listPaneWidth',
       ]),
     );
@@ -791,7 +791,7 @@ void main() {
       'silentStart': true,
       'monitorSleepWhenIdle': false,
       'autoRestoreDefaultInput': true,
-      'autoJoinSoftAp': true,
+      'wifiJoinMode': 'manual',
       'listPaneWidth': 360,
       'notifyLowBattery': false,
       'notifyBridgeUnhealthy': false,

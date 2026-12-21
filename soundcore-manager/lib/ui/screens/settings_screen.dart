@@ -63,6 +63,7 @@ class SettingsScreen extends StatelessWidget {
     this.bridgeLogFile,
     this.bridgeHealth,
     this.canAutoJoinProbe,
+    this.wifiCapabilityProbe,
     this.pickDiagnosticsDirectory,
     this.exportDiagnosticsBundle,
     this.quarantineDirectory,
@@ -94,6 +95,12 @@ class SettingsScreen extends StatelessWidget {
   /// Production leaves this null and asks [WifiNetworkService.instance].
   @visibleForTesting
   final Future<bool> Function()? canAutoJoinProbe;
+
+  /// Test seam: full Wi-Fi capability snapshot for the join-mode row.
+  ///
+  /// Production leaves this null and asks [WifiNetworkService.instance].
+  @visibleForTesting
+  final Future<WifiNetworkStatus> Function()? wifiCapabilityProbe;
 
   /// Test seam for the diagnostics bundle's destination picker.
   @visibleForTesting
@@ -161,7 +168,10 @@ class SettingsScreen extends StatelessWidget {
                   value: c.autoRealtime,
                   onChanged: c.setAutoRealtime,
                 ),
-                _AutoJoinSoftApRow(canAutoJoinProbe: canAutoJoinProbe),
+                _AutoJoinSoftApRow(
+                  canAutoJoinProbe: canAutoJoinProbe,
+                  wifiCapabilityProbe: wifiCapabilityProbe,
+                ),
               ],
             ),
           ),

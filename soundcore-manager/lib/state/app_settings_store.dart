@@ -6,6 +6,16 @@ import 'package:flutter/foundation.dart';
 import '../l10n/app_l10n.dart';
 import '../platform/app_paths.dart';
 
+/// How the export joins the device hotspot. Default is [auto] and is never
+/// persisted; only an explicit [manual] choice is written.
+enum WifiJoinMode {
+  auto,
+  manual;
+
+  static WifiJoinMode parse(Object? raw) =>
+      raw == 'manual' ? WifiJoinMode.manual : WifiJoinMode.auto;
+}
+
 /// Lightweight JSON settings for recording preferences.
 ///
 /// Transcription settings were removed. Legacy keys (including plaintext API
@@ -45,7 +55,7 @@ class AppSettingsStore {
     'alertSoundEnabled',
     'autoRestoreDefaultInput',
     'monitorSleepWhenIdle',
-    'autoJoinSoftAp',
+    'wifiJoinMode',
     'listPaneWidth',
     // UI language preference (`system` / `zh` / `en`).
     'appLocale',
@@ -77,6 +87,7 @@ class AppSettingsStore {
   static const _failClosed = AppSettings(
     autoDeleteDeviceRecordings: false,
     autoDeleteNoticeSeen: false,
+    wifiJoinMode: WifiJoinMode.manual,
   );
 
   /// Loads the persisted settings.
@@ -378,7 +389,7 @@ abstract class _PreferenceSettings {
     this.alertSoundEnabled = true,
     this.autoRestoreDefaultInput = false,
     this.monitorSleepWhenIdle = true,
-    this.autoJoinSoftAp = false,
+    this.wifiJoinMode = WifiJoinMode.auto,
     this.listPaneWidth,
     this.appLocale = AppLocale.system,
   });
@@ -433,8 +444,8 @@ abstract class _PreferenceSettings {
   /// time the helper starts.
   final bool monitorSleepWhenIdle;
 
-  /// Join the device hotspot automatically during a Wi-Fi export. Opt-in.
-  final bool autoJoinSoftAp;
+  /// How the export joins the device hotspot. Default auto (not persisted).
+  final WifiJoinMode wifiJoinMode;
 
   /// Width of the library pane in points; `null` means "use the default".
   /// Only a finite positive number is ever persisted.
@@ -467,7 +478,7 @@ class AppSettings extends _PreferenceSettings {
     super.alertSoundEnabled,
     super.autoRestoreDefaultInput,
     super.monitorSleepWhenIdle,
-    super.autoJoinSoftAp,
+    super.wifiJoinMode,
     super.listPaneWidth,
     super.appLocale,
   });
@@ -512,7 +523,7 @@ class AppSettings extends _PreferenceSettings {
     bool? alertSoundEnabled,
     bool? autoRestoreDefaultInput,
     bool? monitorSleepWhenIdle,
-    bool? autoJoinSoftAp,
+    WifiJoinMode? wifiJoinMode,
     Object? listPaneWidth = _listPaneWidthUnset,
     AppLocale? appLocale,
   }) {
@@ -541,7 +552,7 @@ class AppSettings extends _PreferenceSettings {
       autoRestoreDefaultInput:
           autoRestoreDefaultInput ?? this.autoRestoreDefaultInput,
       monitorSleepWhenIdle: monitorSleepWhenIdle ?? this.monitorSleepWhenIdle,
-      autoJoinSoftAp: autoJoinSoftAp ?? this.autoJoinSoftAp,
+      wifiJoinMode: wifiJoinMode ?? this.wifiJoinMode,
       listPaneWidth: identical(listPaneWidth, _listPaneWidthUnset)
           ? this.listPaneWidth
           : _positiveDouble(listPaneWidth),
@@ -575,7 +586,8 @@ class AppSettings extends _PreferenceSettings {
     if (!alertSoundEnabled) 'alertSoundEnabled': false,
     // Opt-in switches are only written when turned on.
     if (autoRestoreDefaultInput) 'autoRestoreDefaultInput': true,
-    if (autoJoinSoftAp) 'autoJoinSoftAp': true,
+    // Auto is the default and stays omitted; only manual is persisted.
+    if (wifiJoinMode == WifiJoinMode.manual) 'wifiJoinMode': 'manual',
     // Readback sleep defaults on, so only an explicit opt-out is written.
     if (!monitorSleepWhenIdle) 'monitorSleepWhenIdle': false,
     // A hostile number is never persisted, even if it reached a field through
@@ -630,7 +642,7 @@ class AppSettings extends _PreferenceSettings {
       // Readback sleep defaults on: only a real JSON `false` turns it off, so
       // missing or damaged values keep the safer microphone-indicator behavior.
       monitorSleepWhenIdle: map['monitorSleepWhenIdle'] != false,
-      autoJoinSoftAp: map['autoJoinSoftAp'] == true,
+      wifiJoinMode: WifiJoinMode.parse(map['wifiJoinMode']),
       listPaneWidth: _positiveDouble(map['listPaneWidth']),
       appLocale: AppLocale.parse(map['appLocale']),
     );

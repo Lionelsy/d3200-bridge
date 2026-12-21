@@ -121,8 +121,10 @@ void main() {
       zh.menuSetDefaultInput,
       zh.connectionAutoRestoreGuardTitle,
       zh.connectionAutoRestoreGuardSubtitle('soundcore Work'),
-      zh.settingsAutoJoinSoftApTitle,
-      zh.settingsAutoJoinSoftApSubtitle,
+      zh.settingsWifiJoinModeTitle,
+      zh.settingsWifiJoinModeAuto,
+      zh.settingsWifiJoinModeManual,
+      zh.settingsWifiCapabilityNamed,
     ]) {
       expect(find.text(text), findsOneWidget, reason: text);
     }
@@ -153,8 +155,10 @@ void main() {
       en.menuSetDefaultInput,
       en.connectionAutoRestoreGuardTitle,
       en.connectionAutoRestoreGuardSubtitle('soundcore Work'),
-      en.settingsAutoJoinSoftApTitle,
-      en.settingsAutoJoinSoftApSubtitle,
+      en.settingsWifiJoinModeTitle,
+      en.settingsWifiJoinModeAuto,
+      en.settingsWifiJoinModeManual,
+      en.settingsWifiCapabilityNamed,
     ]) {
       expect(find.text(text), findsOneWidget, reason: text);
     }

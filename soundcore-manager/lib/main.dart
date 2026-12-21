@@ -80,6 +80,7 @@ Future<void> main() async {
       // device-delete ids and persists settings, which must not happen here.
       setAutoDeleteEnabled: (enabled) =>
           controller.autoDeleteDeviceRecordings = enabled,
+      leaveDeviceHotspot: controller.leaveDeviceHotspot,
       log: debugPrint,
     ),
     stopBridge: () async {

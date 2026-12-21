@@ -128,6 +128,9 @@ const Map<String, String> _slotFor = <String, String>{
   'snapshotStatusRecordedElapsed': _slotPopoverHeaderDetail,
   'snapshotStatusPausedKept': _slotPopoverHeaderDetail,
   'wifiSheetTitleTransferring': _slotPopoverHeaderDetail,
+  'wifiSheetSwitchToManual': _slotPopoverRowTitle,
+  'wifiSheetRetryLeave': _slotPopoverRowTitle,
+  'wifiSheetRetryAutoJoin': _slotPopoverRowTitle,
   'snapshotBusyDownloading': _slotPopoverHeaderDetail,
   'snapshotBusyDeleting': _slotPopoverHeaderDetail,
   'snapshotBusySyncing': _slotPopoverHeaderDetail,
@@ -163,6 +166,8 @@ const Map<String, String> _slotFor = <String, String>{
   'asrConfigProtocolInference': _slotSegmented2,
   'detailOriginalLabel': _slotSegmented2,
   'detailTranslationLabel': _slotSegmented2,
+  'settingsWifiJoinModeAuto': _slotSegmented2,
+  'settingsWifiJoinModeManual': _slotSegmented2,
 
   // Settings row titles (26 runes) and subtitles (110 runes). Rows can wrap;
   // these ceilings keep a single row from growing into a paragraph.
@@ -171,6 +176,7 @@ const Map<String, String> _slotFor = <String, String>{
   'settingsAutoDeleteTitle': _slotSettingsRowTitle,
   'settingsAutoWavTitle': _slotSettingsRowTitle,
   'settingsAutoJoinSoftApTitle': _slotSettingsRowTitle,
+  'settingsWifiJoinModeTitle': _slotSettingsRowTitle,
   'connectionAutoRestoreGuardTitle': _slotSettingsRowTitle,
   'notifyMasterTitle': _slotSettingsRowTitle,
   'notifyRecordingInterruptedTitle': _slotSettingsRowTitle,
@@ -191,6 +197,11 @@ const Map<String, String> _slotFor = <String, String>{
   'settingsAutoDeleteSubtitle': _slotSettingsRowSubtitle,
   'settingsAutoWavSubtitle': _slotSettingsRowSubtitle,
   'settingsAutoJoinSoftApSubtitle': _slotSettingsRowSubtitle,
+  'settingsWifiCapabilityNamed': _slotSettingsRowSubtitle,
+  'settingsWifiCapabilityUnnamed': _slotSettingsRowSubtitle,
+  'settingsWifiCapabilityNotAssociated': _slotSettingsRowSubtitle,
+  'settingsWifiCapabilityOff': _slotSettingsRowSubtitle,
+  'settingsWifiCapabilityUnknown': _slotSettingsRowSubtitle,
   'connectionAutoRestoreGuardSubtitle': _slotSettingsRowSubtitle,
   'notifyMasterSubtitle': _slotSettingsRowSubtitle,
   'notifyRecordingInterruptedSubtitle': _slotSettingsRowSubtitle,
@@ -221,6 +232,14 @@ const Map<String, String> _slotFor = <String, String>{
   'inputGuardPausedTitle': _slotAlertTitle,
   'inputGuardPausedBody': _slotAlertBody,
   'asrLocalTranscriptionDoneBody': _slotAlertBody,
+  'wifiSheetJoiningHotspot': _slotAlertBody,
+  'wifiSheetOneClickNotice': _slotAlertBody,
+  'wifiSheetLeavingHotspot': _slotAlertBody,
+  'wifiSheetNetworkRestored': _slotAlertBody,
+  'wifiSheetNetworkLeftHotspot': _slotAlertBody,
+  'wifiSheetNetworkAttention': _slotAlertBody,
+  'wifiProgressAutoJoinAdminRequired': _slotAlertBody,
+  'wifiProgressAutoJoinWifiOff': _slotAlertBody,
 
   // Transcription Hub rows, badges, editor labels and privacy copy.
   'settingsAsrHubTitle': _slotSettingsRowTitle,
@@ -403,6 +422,9 @@ const Map<String, int> _overrideCaps = <String, int>{
   // semantics the settings tests and product copy rely on.
   'settingsAutoDeleteTitle': 34,
   'settingsAutoJoinSoftApTitle': 27,
+  'settingsWifiJoinModeTitle': 30,
+  'settingsWifiJoinModeAuto': 23,
+  'wifiSheetRetryAutoJoin': 26,
   'notifyTranscriptionDoneTitle': 29,
   'settingsAsrOptionFileModeAuto': 30,
 
@@ -411,6 +433,7 @@ const Map<String, int> _overrideCaps = <String, int>{
   'settingsAutoDeleteSubtitle': 301,
   'settingsAutoWavSubtitle': 290,
   'settingsAutoJoinSoftApSubtitle': 235,
+  'settingsWifiCapabilityUnnamed': 126,
   'connectionAutoRestoreGuardSubtitle': 380,
   'bridgeMonitorIdleSleepSubtitle': 211,
   'startupSilentStartSubtitle': 126,

@@ -79,7 +79,44 @@ class _FakeWifiPlatform implements WifiNetworkPlatform {
     if (error != null) throw error;
     final gate = associateGate;
     if (gate != null) return gate.future;
+    if (associateResult) {
+      status = WifiNetworkStatus(
+        supported: true,
+        poweredOn: true,
+        ssidState: WifiSsidState.known,
+        ssid: ssid,
+        canDisassociate: true,
+      );
+    }
     return Future<bool>.value(associateResult);
+  }
+
+  bool disassociateResult = true;
+  bool disassociateStillAssociated = false;
+  Object? disassociateError;
+  Completer<WifiDisassociateResult>? disassociateGate;
+  int disassociateCalls = 0;
+
+  @override
+  Future<WifiDisassociateResult> disassociate() {
+    disassociateCalls++;
+    final error = disassociateError;
+    if (error != null) throw error;
+    final gate = disassociateGate;
+    if (gate != null) return gate.future;
+    final result = WifiDisassociateResult(
+      ok: disassociateResult,
+      stillAssociated: disassociateStillAssociated,
+    );
+    if (disassociateResult && !disassociateStillAssociated) {
+      status = WifiNetworkStatus(
+        supported: true,
+        poweredOn: true,
+        ssidState: WifiSsidState.notAssociated,
+        canDisassociate: true,
+      );
+    }
+    return Future<WifiDisassociateResult>.value(result);
   }
 }
 
@@ -93,6 +130,14 @@ WifiNetworkService _service(
   capabilityTimeout: capabilityTimeout,
   joinTimeout: joinTimeout,
   restoreTimeout: restoreTimeout,
+  confirmTimeout: const Duration(milliseconds: 20),
+  confirmInterval: const Duration(milliseconds: 4),
+  leaveConfirmTimeout: const Duration(milliseconds: 20),
+  leavePollInterval: const Duration(milliseconds: 4),
+  leaveRetryDelay: const Duration(milliseconds: 4),
+  leaveAttempts: 4,
+  restoreWait: Duration.zero,
+  restorePollInterval: const Duration(milliseconds: 4),
 );
 
 /// Lets queued microtasks and zero-delay callbacks run without real waits.
@@ -328,7 +373,8 @@ void main() {
       expect(service.previousSsid, 'Work');
     });
 
-    test('notAssociated is fail-closed', () async {
+    test('notAssociated is admitted as S3 when disassociation is available',
+        () async {
       final platform = _FakeWifiPlatform(
         _status(state: WifiSsidState.notAssociated, ssid: null),
       );
@@ -336,11 +382,24 @@ void main() {
 
       expect(
         await service.joinHidden(ssid: 'Work', password: 'pw'),
-        WifiJoinResult.failed,
-        reason: 'joining without a network to restore would strand the Mac',
+        WifiJoinResult.joined,
       );
-      expect(platform.joins, isEmpty);
-      expect(service.previousSsid, isNull);
+      expect(platform.joins, hasLength(1));
+      expect(service.previousNetwork?.kind, WifiPreviousKind.none);
+    });
+
+    test('unnamed (withheld SSID) is admitted as S2', () async {
+      final platform = _FakeWifiPlatform(
+        _status(state: WifiSsidState.unnamed, ssid: null),
+      );
+      final service = _service(platform);
+
+      expect(
+        await service.joinHidden(ssid: 'Work', password: 'pw'),
+        WifiJoinResult.joined,
+      );
+      expect(platform.joins, hasLength(1));
+      expect(service.previousNetwork?.kind, WifiPreviousKind.unnamed);
     });
 
     test('an unknown current network is fail-closed', () async {
@@ -355,7 +414,8 @@ void main() {
       expect(platform.joins, isEmpty);
     });
 
-    test('an unsupported or powered-off adapter is not capable', () async {
+    test('an unsupported adapter is not capable and Wi-Fi off reports wifiOff',
+        () async {
       final unsupported = _FakeWifiPlatform(_status(supported: false));
       expect(
         await _service(unsupported).joinHidden(ssid: 'Work', password: 'pw'),
@@ -366,7 +426,7 @@ void main() {
       final off = _FakeWifiPlatform(_status(poweredOn: false));
       expect(
         await _service(off).joinHidden(ssid: 'Work', password: 'pw'),
-        WifiJoinResult.notCapable,
+        WifiJoinResult.wifiOff,
       );
       expect(off.joins, isEmpty);
     });
@@ -606,14 +666,14 @@ void main() {
       expect(platform.associates, isEmpty);
     });
 
-    test('an unassociated network reports notOnDeviceHotspot and clears', () async {
+    test('S1 unassociated waits then restores through associateSaved', () async {
       final platform = _FakeWifiPlatform(_status(ssid: 'Home'));
       final service = _service(platform);
       expect(await service.joinHidden(ssid: 'Work', password: 'pw'), WifiJoinResult.joined);
 
       platform.status = _status(state: WifiSsidState.notAssociated, ssid: null);
-      expect(await service.restorePrevious(), WifiRestoreResult.notOnDeviceHotspot);
-      expect(platform.associates, isEmpty);
+      expect(await service.restorePrevious(), WifiRestoreResult.restored);
+      expect(platform.associates, ['Home']);
       expect(service.previousSsid, isNull);
     });
 
@@ -1071,7 +1131,7 @@ void main() {
         await service.joinHidden(ssid: 'Cafe', password: 'pw'),
         WifiJoinResult.joined,
       );
-      expect(service.previousSsid, 'Work');
+      expect(service.previousSsid, 'Home');
     });
   });
 
@@ -1092,16 +1152,21 @@ void main() {
       expect(WifiJoinResult.values.map((value) => value.name), const [
         'joined',
         'notCapable',
+        'wifiOff',
         'permissionDenied',
+        'adminRequired',
+        'notFound',
         'failed',
       ]);
       expect(WifiSsidState.values.map((value) => value.name), const [
         'known',
+        'unnamed',
         'notAssociated',
         'unknown',
       ]);
       expect(WifiRestoreResult.values.map((value) => value.name), const [
         'restored',
+        'left',
         'noPreviousNetwork',
         'notOnDeviceHotspot',
         'ssidUnknown',
@@ -1113,6 +1178,10 @@ void main() {
       expect(
         MethodChannelWifiNetworkPlatform.associateSavedMethod,
         'associateSaved',
+      );
+      expect(
+        MethodChannelWifiNetworkPlatform.disassociateMethod,
+        'disassociate',
       );
     });
 

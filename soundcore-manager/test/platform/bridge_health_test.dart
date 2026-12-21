@@ -1292,6 +1292,13 @@ void main() {
       size: const Size(520, 1600),
       textScale: 2,
     );
+    // The always-rendered join-mode row makes the diagnostics section a
+    // little taller at 2x; scroll it into view and assert it wraps cleanly.
+    final list = find.byType(ListView).first;
+    for (var i = 0; i < 12 && _reasonText().evaluate().isEmpty; i++) {
+      await tester.drag(list, const Offset(0, -200));
+      await tester.pump();
+    }
 
     expect(_reasonText(), findsOneWidget);
     expect(_nextStepText(), findsOneWidget);

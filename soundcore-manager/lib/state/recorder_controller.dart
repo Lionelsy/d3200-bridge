@@ -37,7 +37,6 @@ import '../platform/bridge_health.dart';
 import '../platform/bridge_service.dart';
 import '../platform/login_item_service.dart';
 import '../platform/system_notification.dart';
-import '../platform/wifi_network_service.dart';
 import '../platform/window_preferences_service.dart';
 import '../protocol/commands.dart';
 import '../protocol/firmware_compat.dart';
@@ -563,6 +562,8 @@ class RecorderController extends ChangeNotifier {
           bleWrite: _writeStreaming,
           crypto: _crypto,
           autoJoiner: const _PlatformWifiAutoJoiner(),
+          reconnectBleForClose: _reconnectBleForHotspotClose,
+          onHotspotAttentionChanged: _handleHotspotAttentionChanged,
         );
     _realtime = RealtimeBleStream(
       packets: _ble.packets,
@@ -635,7 +636,7 @@ class RecorderController extends ChangeNotifier {
     _hideOnClose = s.hideOnClose;
     _appLocale = s.appLocale;
     _audioInputService.seedAutoRestoreDefaultInput(s.autoRestoreDefaultInput);
-    _wifi.autoJoinHotspot = s.autoJoinSoftAp;
+    _wifi.autoJoinHotspot = s.wifiJoinMode == WifiJoinMode.auto;
     // 实时转写开关在自己的文件里（R1b 冻结 AppSettings 字段）；持久化为
     // 开时先探测已配置的 ASR 服务，未配置/不可达即回落关闭（fail-closed：
     // 服务问题绝不影响录音主流程）。
@@ -659,6 +660,7 @@ class RecorderController extends ChangeNotifier {
     unawaited(_applyWindowPreferences(initial: true));
     if (connected) unawaited(_flushPendingDeviceDeletes());
     unawaited(_refreshPendingWifiExport());
+    unawaited(_recoverWifiHotspotSession());
   }
 
   Future<void> _persistSettings({bool strict = false}) async {
@@ -8054,6 +8056,73 @@ class RecorderController extends ChangeNotifier {
   List<OfflineFileEntry> _pendingExportTargets = [];
 
   bool _hasPendingWifiExport = false;
+  bool _wifiHotspotAttention = false;
+
+  /// True when the hotspot session needs attention (still connected or the
+  /// previous network could not be confirmed).
+  bool get wifiHotspotNeedsAttention => _wifiHotspotAttention;
+
+  void _handleHotspotAttentionChanged(bool attention) {
+    if (_disposed) return;
+    if (_wifiHotspotAttention == attention) return;
+    _wifiHotspotAttention = attention;
+    notifyListeners();
+  }
+
+  /// Whether the current export mode uses automatic hotspot joining.
+  bool get wifiAutoJoinHotspot => _wifi.autoJoinHotspot;
+
+  Future<void> retryWifiAutoJoin() async {
+    try {
+      await _wifi.retryAutoJoin();
+    } catch (e) {
+      logAppError('Wi-Fi auto-join retry', e);
+    }
+  }
+
+  /// Fast shutdown hook: disconnect from the device hotspot if still on it.
+  Future<void> leaveDeviceHotspot() async {
+    try {
+      await _wifi.leaveForShutdown();
+    } catch (e) {
+      logAppError('Wi-Fi hotspot shutdown', e);
+    }
+  }
+
+  /// Retries L + R from the attention state (startup recovery or a finished
+  /// export whose network could not be confirmed).
+  Future<void> retryWifiHotspotCleanup() async {
+    if (_disposed) return;
+    try {
+      if (exportProgress.endpoint != null) {
+        await _wifi.retryHotspotCleanup();
+        if (!_disposed) {
+          final leave = _wifi.lastLeaveOutcome;
+          final restore = _wifi.lastRestoreOutcome;
+          final done =
+              leave == WifiLeaveResult.left &&
+              (restore == WifiRestoreResult.restored ||
+                  restore == WifiRestoreResult.left ||
+                  restore == WifiRestoreResult.notOnDeviceHotspot ||
+                  restore == WifiRestoreResult.noPreviousNetwork);
+          if (done && _wifiHotspotAttention) {
+            _wifiHotspotAttention = false;
+            notifyListeners();
+          }
+        }
+      } else {
+        final result = await _wifi.retryStartupHotspotRecovery();
+        if (result == WifiRestoreResult.restored ||
+            result == WifiRestoreResult.left ||
+            result == WifiRestoreResult.notOnDeviceHotspot) {
+          _wifiHotspotAttention = false;
+          notifyListeners();
+        }
+      }
+    } catch (e) {
+      logAppError('Wi-Fi hotspot cleanup retry', e);
+    }
+  }
 
   /// Whether a resumable batch export journal currently has remaining work.
   ///
@@ -8193,7 +8262,8 @@ class RecorderController extends ChangeNotifier {
       notifyListeners();
 
       try {
-        _wifi.autoJoinHotspot = (await AppSettingsStore.load()).autoJoinSoftAp;
+        _wifi.autoJoinHotspot =
+            (await AppSettingsStore.load()).wifiJoinMode == WifiJoinMode.auto;
       } catch (_) {
         _wifi.autoJoinHotspot = false;
       }
@@ -8905,9 +8975,26 @@ class _PlatformWifiAutoJoiner implements WifiAutoJoiner {
   }
 
   @override
+  Future<WifiPrepareResult> prepareSession({
+    required String targetSsid,
+    required String deviceIp,
+  }) async {
+    try {
+      return await WifiNetworkService.instance.prepareSession(
+        targetSsid: targetSsid,
+        deviceIp: deviceIp,
+      );
+    } catch (error) {
+      debugPrint('[Wifi] prepare adapter failed: ${error.runtimeType}');
+      return const WifiPrepareResult.unknown();
+    }
+  }
+
+  @override
   Future<WifiAutoJoinStatus> joinHidden({
     required String ssid,
     required String password,
+    Future<bool> Function()? confirmOnHotspot,
   }) async {
     try {
       final source = _joinHiddenSource;
@@ -8915,6 +9002,7 @@ class _PlatformWifiAutoJoiner implements WifiAutoJoiner {
           ? await WifiNetworkService.instance.joinHidden(
               ssid: ssid,
               password: password,
+              confirmOnHotspot: confirmOnHotspot,
             )
           : await source(ssid: ssid, password: password);
       switch (result) {
@@ -8922,8 +9010,14 @@ class _PlatformWifiAutoJoiner implements WifiAutoJoiner {
           return WifiAutoJoinStatus.joined;
         case WifiJoinResult.notCapable:
           return WifiAutoJoinStatus.notCapable;
+        case WifiJoinResult.wifiOff:
+          return WifiAutoJoinStatus.wifiOff;
         case WifiJoinResult.permissionDenied:
           return WifiAutoJoinStatus.permissionDenied;
+        case WifiJoinResult.adminRequired:
+          return WifiAutoJoinStatus.adminRequired;
+        case WifiJoinResult.notFound:
+          return WifiAutoJoinStatus.notFound;
         case WifiJoinResult.failed:
           return WifiAutoJoinStatus.failed;
       }
@@ -8934,18 +9028,71 @@ class _PlatformWifiAutoJoiner implements WifiAutoJoiner {
   }
 
   @override
-  Future<void> restorePrevious() async {
+  Future<WifiLeaveResult> leave({
+    Future<bool> Function()? isOnHotspot,
+  }) async {
+    try {
+      return await WifiNetworkService.instance.leave(
+        isOnHotspot: isOnHotspot,
+      );
+    } catch (error) {
+      debugPrint('[Wifi] leave adapter failed: ${error.runtimeType}');
+      return WifiLeaveResult.failed;
+    }
+  }
+
+  @override
+  Future<WifiRestoreResult> restorePrevious({
+    Future<bool> Function()? isOnHotspot,
+  }) async {
     try {
       final source = _restorePreviousSource;
       final result = source == null
-          ? await WifiNetworkService.instance.restorePrevious()
+          ? await WifiNetworkService.instance.restorePrevious(
+              isOnHotspot: isOnHotspot,
+            )
           : await source();
       if (result != WifiRestoreResult.restored &&
-          result != WifiRestoreResult.noPreviousNetwork) {
+          result != WifiRestoreResult.noPreviousNetwork &&
+          result != WifiRestoreResult.left) {
         debugPrint('[Wifi] restore result: ${result.name}');
       }
+      return result;
     } catch (error) {
       debugPrint('[Wifi] restore adapter failed: ${error.runtimeType}');
+      return WifiRestoreResult.failed;
+    }
+  }
+
+  @override
+  Future<void> clearSession() async {
+    try {
+      await WifiNetworkService.instance.clearHotspotSession();
+    } catch (error) {
+      debugPrint('[Wifi] clear session adapter failed: ${error.runtimeType}');
+    }
+  }
+
+  @override
+  Future<void> leaveForShutdown() async {
+    try {
+      await WifiNetworkService.instance.disassociateForShutdown();
+    } catch (error) {
+      debugPrint('[Wifi] shutdown adapter failed: ${error.runtimeType}');
+    }
+  }
+
+  @override
+  Future<WifiRecoveryResult> recoverInterruptedSession({
+    Future<bool> Function()? isOnHotspot,
+  }) async {
+    try {
+      return await WifiNetworkService.instance.recoverInterruptedSession(
+        isOnHotspot: isOnHotspot,
+      );
+    } catch (error) {
+      debugPrint('[Wifi] recovery adapter failed: ${error.runtimeType}');
+      return const WifiRecoveryResult(WifiRecoveryOutcome.attention);
     }
   }
 }

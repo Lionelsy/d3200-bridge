@@ -339,7 +339,7 @@ void main() {
   test('corrupt settings force auto-join off even when the service flag was '
       'stale true', () async {
     await _root.settingsFile.parent.create(recursive: true);
-    await _root.settingsFile.writeAsString('{"autoJoinSoftAp":true,', flush: true);
+    await _root.settingsFile.writeAsString('{"wifiJoinMode":', flush: true);
     final c = controller();
     final id = 1783921081;
     final path = await writeFile(id, 160);

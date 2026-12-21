@@ -30,7 +30,7 @@ const AppSettings _seededPreferences = AppSettings(
   alertSoundEnabled: false,
   autoRestoreDefaultInput: true,
   monitorSleepWhenIdle: true,
-  autoJoinSoftAp: true,
+  wifiJoinMode: WifiJoinMode.manual,
   listPaneWidth: 333.25,
   silentStart: false,
 );
@@ -45,7 +45,7 @@ void _expectElevenKeys(AppSettings loaded) {
   expect(loaded.alertSoundEnabled, isFalse);
   expect(loaded.autoRestoreDefaultInput, isTrue);
   expect(loaded.monitorSleepWhenIdle, isTrue);
-  expect(loaded.autoJoinSoftAp, isTrue);
+  expect(loaded.wifiJoinMode, WifiJoinMode.manual);
   expect(loaded.listPaneWidth, 333.25);
 }
 
@@ -197,7 +197,7 @@ void main() {
     final loaded = await AppSettingsStore.load();
     expect(loaded.autoRestoreDefaultInput, isFalse);
     expect(loaded.monitorSleepWhenIdle, isTrue);
-    expect(loaded.autoJoinSoftAp, isTrue);
+    expect(loaded.wifiJoinMode, WifiJoinMode.manual);
     expect(loaded.listPaneWidth, 333.25);
   });
 

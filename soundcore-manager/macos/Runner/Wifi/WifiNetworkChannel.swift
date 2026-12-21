@@ -1,19 +1,23 @@
+import CoreWLAN
 import FlutterMacOS
 import Foundation
 
 /// What the current association read can prove.
 enum WifiSsidState: String {
   case known
+  case unnamed
   case notAssociated
   case unknown
 }
 
-/// Outcome of one `networksetup -setairportnetwork` attempt, as the channel
-/// reports it to Dart.
+/// Outcome of one join attempt, as the channel reports it to Dart.
 enum WifiJoinOutcome: String {
   case joined
   case notCapable
+  case wifiOff
   case permissionDenied
+  case adminRequired
+  case notFound
   case failed
 }
 
@@ -21,20 +25,223 @@ enum WifiJoinOutcome: String {
 struct WifiNetworkSnapshot {
   let supported: Bool
   let poweredOn: Bool
+  let interfaceName: String
+  let associated: Bool
   let ssidState: WifiSsidState
   let ssid: String?
+  let adminRequiredForAssociation: Bool
+  let canDisassociate: Bool
+  let backend: String
 
   /// The wire payload: `ssid` is only present when the association is proven.
   var dictionary: [String: Any] {
     var payload: [String: Any] = [
       "supported": supported,
       "poweredOn": poweredOn,
+      "interfaceName": interfaceName,
+      "associated": associated,
       "ssidState": ssidState.rawValue,
+      "adminRequiredForAssociation": adminRequiredForAssociation,
+      "canDisassociate": canDisassociate,
+      "backend": backend,
     ]
     if ssidState == .known, let ssid, !ssid.isEmpty {
       payload["ssid"] = ssid
     }
     return payload
+  }
+}
+
+// MARK: - CoreWLAN seam
+
+/// Opaque handle to one scanned network. Production holds a `CWNetwork`;
+/// RunnerTests use a private fake so no test touches CoreWLAN.
+protocol WiFiNetworkRef: AnyObject {}
+
+final class CoreWLANNetworkRef: WiFiNetworkRef {
+  let network: CWNetwork
+
+  init(_ network: CWNetwork) {
+    self.network = network
+  }
+}
+
+/// Why a CoreWLAN operation failed, already collapsed to the values the Dart
+/// side understands.
+enum WifiCoreFailure {
+  case permissionDenied
+  case adminRequired
+  case notFound
+  case failed
+}
+
+enum WifiScanOutcome {
+  case networks([WiFiNetworkRef])
+  case failure(WifiCoreFailure)
+  case timedOut
+}
+
+enum WifiAssociateOutcome {
+  case success
+  case failure(WifiCoreFailure)
+  case timedOut
+}
+
+/// One CoreWLAN capability read. `backend` is `"corewlan"`, `"networksetup"`
+/// or `"none"`; `interfaceName` is nil when no interface exists.
+struct WifiCoreSnapshot {
+  let supported: Bool
+  let poweredOn: Bool
+  let interfaceName: String?
+  let associated: Bool
+  let ssid: String?
+  let ssidState: WifiSsidState
+  let adminRequiredForAssociation: Bool
+  let canDisassociate: Bool
+  let backend: String
+}
+
+/// Injectable Wi-Fi backend. Production uses `CoreWLANWiFiManager`; every test
+/// injects a fake, so RunnerTests never instantiate or call CoreWLAN.
+protocol WiFiManaging: AnyObject {
+  var powerOn: Bool { get }
+  func snapshot() -> WifiCoreSnapshot
+  func scan(ssid: String) -> WifiScanOutcome
+  func associate(network: WiFiNetworkRef, password: String) -> WifiAssociateOutcome
+  func disassociate() -> Bool
+}
+
+/// Production CoreWLAN wrapper. All interface access goes through
+/// `CWWiFiClient.shared().interface()`; direct `CWInterface` constructors use
+/// a system socket the App Sandbox denies.
+final class CoreWLANWiFiManager: WiFiManaging {
+  /// `kCWOperationNotPermittedErr` (-3930): the calling process may not
+  /// perform the operation.
+  private static let operationNotPermittedErrorCode = -3930
+
+  private var interface: CWInterface? {
+    CWWiFiClient.shared().interface()
+  }
+
+  var powerOn: Bool {
+    interface?.powerOn() ?? false
+  }
+
+  func snapshot() -> WifiCoreSnapshot {
+    guard let interface else {
+      return WifiCoreSnapshot(
+        supported: false,
+        poweredOn: false,
+        interfaceName: nil,
+        associated: false,
+        ssid: nil,
+        ssidState: .unknown,
+        adminRequiredForAssociation: false,
+        canDisassociate: false,
+        backend: "none"
+      )
+    }
+    let poweredOn = interface.powerOn()
+    let adminRequired =
+      interface.configuration()?.requireAdministratorForAssociation ?? false
+    if !poweredOn {
+      return WifiCoreSnapshot(
+        supported: true,
+        poweredOn: false,
+        interfaceName: interface.interfaceName,
+        associated: false,
+        ssid: nil,
+        ssidState: .notAssociated,
+        adminRequiredForAssociation: adminRequired,
+        canDisassociate: true,
+        backend: "corewlan"
+      )
+    }
+    let associated = interface.interfaceMode() != .none
+    if associated {
+      let rawSsid = interface.ssid()
+      if let rawSsid, !rawSsid.isEmpty {
+        return WifiCoreSnapshot(
+          supported: true,
+          poweredOn: true,
+          interfaceName: interface.interfaceName,
+          associated: true,
+          ssid: rawSsid,
+          ssidState: .known,
+          adminRequiredForAssociation: adminRequired,
+          canDisassociate: true,
+          backend: "corewlan"
+        )
+      }
+      return WifiCoreSnapshot(
+        supported: true,
+        poweredOn: true,
+        interfaceName: interface.interfaceName,
+        associated: true,
+        ssid: nil,
+        ssidState: .unnamed,
+        adminRequiredForAssociation: adminRequired,
+        canDisassociate: true,
+        backend: "corewlan"
+      )
+    }
+    return WifiCoreSnapshot(
+      supported: true,
+      poweredOn: true,
+      interfaceName: interface.interfaceName,
+      associated: false,
+      ssid: nil,
+      ssidState: .notAssociated,
+      adminRequiredForAssociation: adminRequired,
+      canDisassociate: true,
+      backend: "corewlan"
+    )
+  }
+
+  func scan(ssid: String) -> WifiScanOutcome {
+    guard let interface else { return .failure(.failed) }
+    do {
+      let result = try interface.scanForNetworks(
+        withSSID: Data(ssid.utf8),
+        includeHidden: true
+      )
+      let refs: [WiFiNetworkRef] = result.map { network in
+        CoreWLANNetworkRef(network) as WiFiNetworkRef
+      }
+      return .networks(refs)
+    } catch {
+      return .failure(Self.mapError(error))
+    }
+  }
+
+  func associate(
+    network: WiFiNetworkRef,
+    password: String
+  ) -> WifiAssociateOutcome {
+    guard let interface, let ref = network as? CoreWLANNetworkRef else {
+      return .failure(.failed)
+    }
+    do {
+      try interface.associate(to: ref.network, password: password)
+      return .success
+    } catch {
+      return .failure(Self.mapError(error))
+    }
+  }
+
+  func disassociate() -> Bool {
+    guard let interface else { return false }
+    interface.disassociate()
+    return true
+  }
+
+  private static func mapError(_ error: Error) -> WifiCoreFailure {
+    let nsError = error as NSError
+    if nsError.domain == CWErrorDomain,
+       nsError.code == operationNotPermittedErrorCode {
+      return .permissionDenied
+    }
+    return .failed
   }
 }
 
@@ -134,9 +341,14 @@ enum WifiCLI {
       lowered.contains("operation not permitted") {
       return .permissionDenied
     }
-    if lowered.contains("could not find") ||
-      lowered.contains("failed") ||
-      lowered.contains("error") {
+    if lowered.contains("requires administrator") ||
+      lowered.contains("administrator") {
+      return .adminRequired
+    }
+    if lowered.contains("could not find") {
+      return .notFound
+    }
+    if lowered.contains("failed") || lowered.contains("error") {
       return .failed
     }
     return status == 0 ? .joined : .failed
@@ -261,6 +473,7 @@ struct WifiCommandRunner: WifiCommandRunning {
 /// One parsed channel request.
 enum WifiChannelCommand {
   case capability
+  case disassociate
   case joinHidden(ssid: String, password: String)
   case associateSaved(ssid: String)
 }
@@ -281,10 +494,10 @@ enum WifiChannelOutcome {
 
 /// `soundcore/wifi` channel.
 ///
-/// The method call only parses; every `networksetup` invocation runs on a
-/// private serial queue so the Flutter main thread never waits on a process.
-/// The channel instance is retained because the messenger only keeps the
-/// handler.
+/// The method call only parses; every CoreWLAN call and `networksetup`
+/// invocation runs on a private serial queue so the Flutter main thread never
+/// waits on blocking Wi-Fi work or a process. The channel instance is retained
+/// because the messenger only keeps the handler.
 final class WifiNetworkChannel {
   static let channelName = "soundcore/wifi"
 
@@ -294,17 +507,32 @@ final class WifiNetworkChannel {
   /// An association may need longer; the platform gives it twenty seconds.
   static let mutationTimeout: TimeInterval = 20
 
+  /// CoreWLAN targeted scan budget.
+  static let defaultScanTimeout: TimeInterval = 4
+
+  /// CoreWLAN association budget.
+  static let defaultAssociateTimeout: TimeInterval = 12
+
   private var channel: FlutterMethodChannel?
   private let runner: WifiCommandRunning
+  private let wifi: WiFiManaging
+  private let scanTimeout: TimeInterval
+  private let associateTimeout: TimeInterval
   private let workQueue: DispatchQueue
   private let callbackQueue: DispatchQueue
 
   init(
     runner: WifiCommandRunning = WifiCommandRunner(),
+    wifi: WiFiManaging,
+    scanTimeout: TimeInterval = WifiNetworkChannel.defaultScanTimeout,
+    associateTimeout: TimeInterval = WifiNetworkChannel.defaultAssociateTimeout,
     workQueue: DispatchQueue = DispatchQueue(label: "soundcore.wifi"),
     callbackQueue: DispatchQueue = .main
   ) {
     self.runner = runner
+    self.wifi = wifi
+    self.scanTimeout = scanTimeout
+    self.associateTimeout = associateTimeout
     self.workQueue = workQueue
     self.callbackQueue = callbackQueue
   }
@@ -341,11 +569,21 @@ final class WifiNetworkChannel {
   }
 
   /// Pure request parsing. Runs on the calling thread and never touches the
-  /// runner or the real Wi-Fi state.
+  /// runner, the Wi-Fi backend or the real Wi-Fi state.
   static func parse(method: String, arguments: Any?) -> WifiChannelParse {
     switch method {
     case "capability":
       return .command(.capability)
+    case "disassociate":
+      if let arguments {
+        guard
+          let dictionary = arguments as? [String: Any],
+          dictionary.isEmpty
+        else {
+          return .badArguments
+        }
+      }
+      return .command(.disassociate)
     case "joinHidden":
       guard
         let dictionary = arguments as? [String: Any],
@@ -373,27 +611,85 @@ final class WifiNetworkChannel {
 
   /// Runs one command. Never throws; failures become the conservative enum
   /// value or a non-capable snapshot.
+  ///
+  /// `wifi` has no default so a caller can never accidentally fall through to
+  /// CoreWLAN; production passes `CoreWLANWiFiManager()` explicitly and every
+  /// test passes a fake.
   static func execute(
     _ command: WifiChannelCommand,
-    runner: WifiCommandRunning
+    runner: WifiCommandRunning,
+    wifi: WiFiManaging,
+    scanTimeout: TimeInterval = WifiNetworkChannel.defaultScanTimeout,
+    associateTimeout: TimeInterval = WifiNetworkChannel.defaultAssociateTimeout
   ) -> WifiChannelOutcome {
     switch command {
     case .capability:
-      return .success(capabilitySnapshot(runner: runner).dictionary)
+      let core = wifi.snapshot()
+      let snapshot = core.supported
+        ? wireSnapshot(from: core)
+        : cliCapabilitySnapshot(runner: runner)
+      return .success(snapshot.dictionary)
+    case .disassociate:
+      let called = wifi.disassociate()
+      let fresh = wifi.snapshot()
+      if fresh.supported {
+        return .success([
+          "ok": called,
+          "stillAssociated": fresh.associated,
+        ])
+      }
+      let cli = cliCapabilitySnapshot(runner: runner)
+      let stillAssociated = cli.supported && cli.ssidState == .known
+      return .success([
+        "ok": false,
+        "stillAssociated": stillAssociated,
+      ])
     case let .joinHidden(ssid, password):
-      guard let interface = capableInterface(runner: runner) else {
-        return .success(WifiJoinOutcome.notCapable.rawValue)
-      }
-      var arguments = ["-setairportnetwork", interface, ssid]
-      if !password.isEmpty {
-        arguments.append(password)
-      }
-      let result = runner.run(arguments, timeout: mutationTimeout)
-      if result.launchFailed {
-        return .success(WifiJoinOutcome.failed.rawValue)
+      let snapshot = wifi.snapshot()
+      if snapshot.supported {
+        guard snapshot.poweredOn else {
+          return .success(WifiJoinOutcome.wifiOff.rawValue)
+        }
+        if snapshot.adminRequiredForAssociation {
+          return .success(WifiJoinOutcome.adminRequired.rawValue)
+        }
+        let scan = runWithTimeout(
+          timeout: scanTimeout,
+          timedOut: WifiScanOutcome.timedOut
+        ) {
+          wifi.scan(ssid: ssid)
+        }
+        if case let .networks(networks) = scan, let network = networks.first {
+          let associated = runWithTimeout(
+            timeout: associateTimeout,
+            timedOut: WifiAssociateOutcome.timedOut
+          ) {
+            wifi.associate(network: network, password: password)
+          }
+          switch associated {
+          case .success:
+            return .success(WifiJoinOutcome.joined.rawValue)
+          case .failure(.adminRequired):
+            return .success(WifiJoinOutcome.adminRequired.rawValue)
+          case .failure, .timedOut:
+            break
+          }
+        }
+        return .success(
+          fallbackCLIJoin(
+            snapshot: snapshot,
+            ssid: ssid,
+            password: password,
+            runner: runner
+          ).rawValue
+        )
       }
       return .success(
-        WifiCLI.outcome(status: result.status, output: result.output).rawValue
+        joinViaCLI(
+          ssid: ssid,
+          password: password,
+          runner: runner
+        ).rawValue
       )
     case let .associateSaved(ssid):
       let list = runner.run(["-listallhardwareports"], timeout: queryTimeout)
@@ -432,7 +728,13 @@ final class WifiNetworkChannel {
       completion(.badArguments)
     case let .command(command):
       workQueue.async {
-        let outcome = Self.execute(command, runner: self.runner)
+        let outcome = Self.execute(
+          command,
+          runner: self.runner,
+          wifi: self.wifi,
+          scanTimeout: self.scanTimeout,
+          associateTimeout: self.associateTimeout
+        )
         self.callbackQueue.async {
           completion(outcome)
         }
@@ -440,42 +742,40 @@ final class WifiNetworkChannel {
     }
   }
 
-  /// The interface when the adapter can associate right now: a Wi-Fi port
-  /// exists and is powered on. Any launch failure or unreadable output makes
-  /// the adapter non-capable.
-  private static func capableInterface(
-    runner: WifiCommandRunning
-  ) -> String? {
-    let list = runner.run(["-listallhardwareports"], timeout: queryTimeout)
-    guard
-      !list.launchFailed,
-      let interface = WifiCLI.wifiInterface(
-        fromListAllHardwarePorts: list.output
-      )
-    else {
-      return nil
-    }
-    let power = runner.run(
-      ["-getairportpower", interface],
-      timeout: queryTimeout
+  /// Converts a supported CoreWLAN snapshot into the wire shape. Only a
+  /// proven, non-empty name survives on `known`; every other state drops it.
+  private static func wireSnapshot(
+    from core: WifiCoreSnapshot
+  ) -> WifiNetworkSnapshot {
+    WifiNetworkSnapshot(
+      supported: true,
+      poweredOn: core.poweredOn,
+      interfaceName: core.interfaceName ?? "",
+      associated: core.associated,
+      ssidState: core.ssidState,
+      ssid: core.ssidState == .known ? core.ssid : nil,
+      adminRequiredForAssociation: core.adminRequiredForAssociation,
+      canDisassociate: core.canDisassociate,
+      backend: core.backend
     )
-    guard
-      !power.launchFailed,
-      WifiCLI.isPoweredOn(fromGetAirportPower: power.output)
-    else {
-      return nil
-    }
-    return interface
   }
 
-  private static func capabilitySnapshot(
+  /// The `networksetup` capability snapshot used when CoreWLAN has no
+  /// interface. Conservative parsing is unchanged: unreadable power or
+  /// association output stays unsupported/unknown, never powered off.
+  private static func cliCapabilitySnapshot(
     runner: WifiCommandRunning
   ) -> WifiNetworkSnapshot {
     let unsupported = WifiNetworkSnapshot(
       supported: false,
       poweredOn: false,
+      interfaceName: "",
+      associated: false,
       ssidState: .unknown,
-      ssid: nil
+      ssid: nil,
+      adminRequiredForAssociation: false,
+      canDisassociate: false,
+      backend: "none"
     )
 
     let list = runner.run(["-listallhardwareports"], timeout: queryTimeout)
@@ -508,8 +808,13 @@ final class WifiNetworkChannel {
       return WifiNetworkSnapshot(
         supported: true,
         poweredOn: false,
+        interfaceName: interface,
+        associated: false,
         ssidState: .notAssociated,
-        ssid: nil
+        ssid: nil,
+        adminRequiredForAssociation: false,
+        canDisassociate: false,
+        backend: "networksetup"
       )
     }
     let network = runner.run(
@@ -524,8 +829,142 @@ final class WifiNetworkChannel {
     return WifiNetworkSnapshot(
       supported: true,
       poweredOn: true,
+      interfaceName: interface,
+      associated: state.state == .known,
       ssidState: state.state,
-      ssid: state.ssid
+      ssid: state.state == .known ? state.ssid : nil,
+      adminRequiredForAssociation: false,
+      canDisassociate: false,
+      backend: "networksetup"
     )
   }
+
+  private static func discoverInterface(
+    runner: WifiCommandRunning
+  ) -> String? {
+    let list = runner.run(["-listallhardwareports"], timeout: queryTimeout)
+    guard !list.launchFailed else { return nil }
+    return WifiCLI.wifiInterface(fromListAllHardwarePorts: list.output)
+  }
+
+  /// The `networksetup` join path when CoreWLAN is unavailable: a Wi-Fi port
+  /// must exist and be provably powered on. A port that is explicitly off is
+  /// `wifiOff`; an absent port or unreadable output is `notCapable`.
+  private static func joinViaCLI(
+    ssid: String,
+    password: String,
+    runner: WifiCommandRunning
+  ) -> WifiJoinOutcome {
+    let list = runner.run(["-listallhardwareports"], timeout: queryTimeout)
+    guard
+      !list.launchFailed,
+      let interface = WifiCLI.wifiInterface(
+        fromListAllHardwarePorts: list.output
+      )
+    else {
+      return .notCapable
+    }
+    let power = runner.run(
+      ["-getairportpower", interface],
+      timeout: queryTimeout
+    )
+    guard
+      !power.launchFailed,
+      power.status == 0,
+      let poweredOn = WifiCLI.powerState(fromGetAirportPower: power.output)
+    else {
+      return .notCapable
+    }
+    guard poweredOn else { return .wifiOff }
+    return runCLIJoin(
+      interface: interface,
+      ssid: ssid,
+      password: password,
+      runner: runner
+    )
+  }
+
+  /// Fallback after a CoreWLAN scan/association failure. The interface comes
+  /// from a supported snapshot; if the snapshot had no name, discover it
+  /// through `networksetup`. An unavailable interface or port is `notCapable`.
+  private static func fallbackCLIJoin(
+    snapshot: WifiCoreSnapshot,
+    ssid: String,
+    password: String,
+    runner: WifiCommandRunning
+  ) -> WifiJoinOutcome {
+    guard snapshot.poweredOn else { return .wifiOff }
+    let interface: String
+    if let name = snapshot.interfaceName, !name.isEmpty {
+      interface = name
+    } else if let discovered = discoverInterface(runner: runner) {
+      interface = discovered
+    } else {
+      return .notCapable
+    }
+    return runCLIJoin(
+      interface: interface,
+      ssid: ssid,
+      password: password,
+      runner: runner
+    )
+  }
+
+  private static func runCLIJoin(
+    interface: String,
+    ssid: String,
+    password: String,
+    runner: WifiCommandRunning
+  ) -> WifiJoinOutcome {
+    var arguments = ["-setairportnetwork", interface, ssid]
+    if !password.isEmpty {
+      arguments.append(password)
+    }
+    let result = runner.run(arguments, timeout: mutationTimeout)
+    if result.launchFailed {
+      return .failed
+    }
+    return WifiCLI.outcome(status: result.status, output: result.output)
+  }
+}
+
+/// Box used to hand a blocking result back across the timeout semaphore.
+private final class WifiTimeoutBox<T> {
+  private let lock = NSLock()
+  private var value: T?
+
+  func store(_ value: T) {
+    lock.lock()
+    self.value = value
+    lock.unlock()
+  }
+
+  func load() -> T? {
+    lock.lock()
+    defer { lock.unlock() }
+    return value
+  }
+}
+
+/// Runs a blocking CoreWLAN call on a global queue and stops waiting at the
+/// budget. A call that finishes after the deadline is ignored: the semaphore
+/// wait has already returned the timeout value and the abandoned closure's
+/// result is never read.
+private func runWithTimeout<T>(
+  timeout: TimeInterval,
+  timedOut: T,
+  _ work: @escaping () -> T
+) -> T {
+  let semaphore = DispatchSemaphore(value: 0)
+  let box = WifiTimeoutBox<T>()
+  DispatchQueue.global(qos: .userInitiated).async {
+    box.store(work())
+    semaphore.signal()
+  }
+  let milliseconds = max(1, Int(timeout * 1000))
+  let waitResult = semaphore.wait(
+    timeout: .now() + .milliseconds(milliseconds)
+  )
+  if waitResult == .timedOut { return timedOut }
+  return box.load() ?? timedOut
 }

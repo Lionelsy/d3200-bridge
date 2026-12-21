@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:anker_recorder/ble/ble_service.dart';
-import 'package:anker_recorder/platform/wifi_network_service.dart';
 import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/app_settings_store.dart';
@@ -140,7 +139,7 @@ void main() {
     wifi.rawPaths = [path];
     wifi.emitAwaitJoin = true;
     wifi.waitResult = true;
-    wifi.autoJoinHotspot = true; // entry must refresh from settings (false)
+    wifi.autoJoinHotspot = false; // entry must refresh from settings (auto)
     String? waitingStatus;
     wifi.onWait = () {
       waitingStatus = c.statusMessage;
@@ -150,7 +149,7 @@ void main() {
 
     expect(waitingStatus, '请连接 Wi-Fi「WiFi-test」，等待网络就绪…');
     expect(wifi.openCalls, 1);
-    expect(wifi.openAutoJoinHotspot, isFalse);
+    expect(wifi.openAutoJoinHotspot, isTrue);
     expect(wifi.waitEndpoints, [wifi.endpoint]);
     expect(wifi.continuePendingBatchCalls, 1);
     expect(wifi.continuePendingBatchToCalls, 0);
@@ -346,13 +345,13 @@ void main() {
   });
 
   test('settings load and export entry synchronize autoJoinHotspot', () async {
-    await AppSettingsStore.save(const AppSettings(autoJoinSoftAp: true));
+    await AppSettingsStore.save(const AppSettings(wifiJoinMode: WifiJoinMode.auto));
     final c = controller(load: true);
     await _until(() => c.settingsReady, reason: 'settings load');
     await _until(() => wifi.autoJoinHotspot, reason: 'auto-join sync on load');
 
     await AppSettingsStore.update(
-      (current) => current.copyWith(autoJoinSoftAp: false),
+      (current) => current.copyWith(wifiJoinMode: WifiJoinMode.manual),
       strict: true,
     );
     final id = 1783919701;
@@ -364,7 +363,7 @@ void main() {
         reason: 'beginWifiExport reads the current setting');
   });
 
-  test('the platform auto-join adapter maps all four results and falls back '
+  test('the platform auto-join adapter maps all join results and falls back '
       'to failed on errors without logging credentials', () async {
     final logs = <String>[];
     final originalDebugPrint = debugPrint;
@@ -378,7 +377,10 @@ void main() {
     const expected = <WifiJoinResult, WifiAutoJoinStatus>{
       WifiJoinResult.joined: WifiAutoJoinStatus.joined,
       WifiJoinResult.notCapable: WifiAutoJoinStatus.notCapable,
+      WifiJoinResult.wifiOff: WifiAutoJoinStatus.wifiOff,
       WifiJoinResult.permissionDenied: WifiAutoJoinStatus.permissionDenied,
+      WifiJoinResult.adminRequired: WifiAutoJoinStatus.adminRequired,
+      WifiJoinResult.notFound: WifiAutoJoinStatus.notFound,
       WifiJoinResult.failed: WifiAutoJoinStatus.failed,
     };
     expect(expected.keys.toSet(), WifiJoinResult.values.toSet());
@@ -428,6 +430,60 @@ void main() {
     expect(start, greaterThanOrEqualTo(0));
     expect(source.substring(start), contains('WifiNetworkService.instance'));
   });
+  test('startup hotspot recovery surfaces attention and retry clears it',
+      () async {
+    wifi.recoveryResult =
+        const WifiRecoveryResult(WifiRecoveryOutcome.attention);
+    final c = controller(load: true);
+    await _until(
+      () => wifi.recoverCalls == 1,
+      reason: 'startup journal recovery',
+    );
+    await _until(
+      () => c.wifiHotspotNeedsAttention,
+      reason: 'attention from startup recovery',
+    );
+
+    wifi.retryResult = WifiRestoreResult.restored;
+    await c.retryWifiHotspotCleanup();
+    await pumpEventQueue();
+    expect(wifi.retryStartupCalls, 1);
+    expect(c.wifiHotspotNeedsAttention, isFalse);
+  });
+
+  test('progress attention edges drive wifiHotspotNeedsAttention', () async {
+    final c = controller();
+    expect(c.wifiHotspotNeedsAttention, isFalse);
+    wifi.emit(
+      const ExportProgress(
+        phase: ExportPhase.done,
+        autoJoinStage: WifiAutoJoinStage.attention,
+      ),
+    );
+    await pumpEventQueue();
+    expect(c.wifiHotspotNeedsAttention, isTrue);
+
+    wifi.emit(
+      const ExportProgress(
+        phase: ExportPhase.done,
+        autoJoinStage: WifiAutoJoinStage.restored,
+      ),
+    );
+    await pumpEventQueue();
+    expect(c.wifiHotspotNeedsAttention, isFalse);
+  });
+
+  test('retryWifiAutoJoin is forwarded to the export service', () async {
+    final c = controller();
+    wifi.emitAwaitJoin = false;
+    c.exportProgress = ExportProgress(
+      phase: ExportPhase.awaitJoin,
+      endpoint: wifi.endpoint,
+    );
+    await c.retryWifiAutoJoin();
+    expect(wifi.joinRetryCalls, 1);
+  });
+
 }
 
 /// Reads the controller library: the parent file plus every part in
@@ -539,7 +595,13 @@ class _FakeWifi extends WifiExportService {
   int continuePendingBatchToCalls = 0;
   int discardCalls = 0;
   int cancelCalls = 0;
+  int recoverCalls = 0;
+  int retryStartupCalls = 0;
+  int joinRetryCalls = 0;
   final List<WifiEndpoint> waitEndpoints = [];
+  WifiRecoveryResult recoveryResult =
+      const WifiRecoveryResult(WifiRecoveryOutcome.none);
+  WifiRestoreResult retryResult = WifiRestoreResult.restored;
 
   @override
   Stream<ExportProgress> get progress => _progress.stream;
@@ -637,4 +699,25 @@ class _FakeWifi extends WifiExportService {
     events.add('cancel');
     _progress.add(ExportProgress(phase: ExportPhase.idle, message: '已取消导出'));
   }
+
+  @override
+  Future<WifiRecoveryResult> recoverHotspotSession() async {
+    recoverCalls++;
+    events.add('recoverHotspotSession');
+    return recoveryResult;
+  }
+
+  @override
+  Future<WifiRestoreResult> retryStartupHotspotRecovery() async {
+    retryStartupCalls++;
+    events.add('retryStartupHotspotRecovery');
+    return retryResult;
+  }
+
+  @override
+  Future<void> retryAutoJoin() async {
+    joinRetryCalls++;
+  }
+
+  void emit(ExportProgress progress) => _progress.add(progress);
 }

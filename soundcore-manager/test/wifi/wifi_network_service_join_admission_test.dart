@@ -65,6 +65,17 @@ class _FakeWifiPlatform implements WifiNetworkPlatform {
     associates.add(ssid);
     return true;
   }
+
+  @override
+  Future<WifiDisassociateResult> disassociate() async {
+    status = WifiNetworkStatus(
+      supported: true,
+      poweredOn: true,
+      ssidState: WifiSsidState.notAssociated,
+      canDisassociate: true,
+    );
+    return const WifiDisassociateResult(ok: true, stillAssociated: false);
+  }
 }
 
 /// Lets pending microtasks and zero-duration timers run.

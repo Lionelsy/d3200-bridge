@@ -694,7 +694,7 @@ void main() {
       alertSoundEnabled: false,
       autoRestoreDefaultInput: true,
       monitorSleepWhenIdle: true,
-      autoJoinSoftAp: true,
+      wifiJoinMode: WifiJoinMode.manual,
       listPaneWidth: 321.5,
       silentStart: false,
     );
@@ -709,7 +709,7 @@ void main() {
       expect(loaded.alertSoundEnabled, isFalse);
       expect(loaded.autoRestoreDefaultInput, isTrue);
       expect(loaded.monitorSleepWhenIdle, isTrue);
-      expect(loaded.autoJoinSoftAp, isTrue);
+      expect(loaded.wifiJoinMode, WifiJoinMode.manual);
       expect(loaded.listPaneWidth, 321.5);
     }
 

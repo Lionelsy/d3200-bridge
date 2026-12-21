@@ -42,6 +42,7 @@ class AppPaths {
   static const String _transcriptionModelsDirName = 'transcription-models';
   static const String _transcriptionModelManifestName = 'manifest.json';
   static const String _transcriptionModelManifestTempName = 'manifest.json.tmp';
+  static const String _hotspotSessionJournalName = 'wifi_hotspot_session.json';
   static final RegExp _profileIdPattern = RegExp(r'^p_[a-z0-9_]{1,32}$');
   static final RegExp _transcriptionModelSegmentPattern = RegExp(
     r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$',
@@ -109,6 +110,13 @@ class AppPaths {
     await _ensureDirectory(dir);
     return File(p.join(dir.path, fileName));
   }
+
+  /// `<support>/AnkerRecorder/wifi_hotspot_session.json`, created directory.
+  ///
+  /// Journal of an interrupted one-click hotspot export. Never contains a
+  /// password; a corrupt file is treated as an interrupted session.
+  static Future<File> hotspotSessionJournalFile() =>
+      supportFile(_hotspotSessionJournalName);
 
   /// A diagnostic log path under `<base>/Library/Logs`.
   ///

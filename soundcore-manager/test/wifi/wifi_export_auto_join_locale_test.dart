@@ -65,6 +65,7 @@ class _FakeJoiner implements WifiAutoJoiner {
   Future<WifiAutoJoinStatus> joinHidden({
     required String ssid,
     required String password,
+    Future<bool> Function()? confirmOnHotspot,
   }) {
     joinCalls++;
     final handler = joinHandler;
@@ -73,7 +74,31 @@ class _FakeJoiner implements WifiAutoJoiner {
   }
 
   @override
-  Future<void> restorePrevious() => Future<void>.value();
+  Future<WifiRestoreResult> restorePrevious({
+    Future<bool> Function()? isOnHotspot,
+  }) async => WifiRestoreResult.restored;
+
+  @override
+  Future<WifiPrepareResult> prepareSession({
+    required String targetSsid,
+    required String deviceIp,
+  }) async => const WifiPrepareResult.unknown();
+
+  @override
+  Future<WifiLeaveResult> leave({
+    Future<bool> Function()? isOnHotspot,
+  }) async => WifiLeaveResult.left;
+
+  @override
+  Future<void> clearSession() async {}
+
+  @override
+  Future<void> leaveForShutdown() async {}
+
+  @override
+  Future<WifiRecoveryResult> recoverInterruptedSession({
+    Future<bool> Function()? isOnHotspot,
+  }) async => const WifiRecoveryResult(WifiRecoveryOutcome.none);
 }
 
 class _FakeBlePackets {

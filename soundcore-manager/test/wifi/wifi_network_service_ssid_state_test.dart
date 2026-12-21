@@ -34,6 +34,10 @@ class _StubPlatform implements WifiNetworkPlatform {
   @override
   Future<bool> associateSaved({required String ssid}) =>
       Future<bool>.value(true);
+
+  @override
+  Future<WifiDisassociateResult> disassociate() async =>
+      const WifiDisassociateResult(ok: true, stillAssociated: false);
 }
 
 void main() {

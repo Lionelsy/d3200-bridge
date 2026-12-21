@@ -162,6 +162,27 @@ class _ExportBanner extends StatelessWidget {
               ),
             ),
           ],
+          if (p.phase == ExportPhase.done &&
+              p.autoJoinStage != null &&
+              (p.autoJoinStage == WifiAutoJoinStage.restored ||
+                  p.autoJoinStage == WifiAutoJoinStage.left ||
+                  p.autoJoinStage == WifiAutoJoinStage.attention)) ...[
+            const SizedBox(height: 6),
+            Text(
+              p.autoJoinStage == WifiAutoJoinStage.attention
+                  ? l.wifiSheetNetworkAttention
+                  : p.autoJoinStage == WifiAutoJoinStage.restored
+                  ? l.wifiSheetNetworkRestored
+                  : l.wifiSheetNetworkLeftHotspot,
+              key: const ValueKey('files-export-network-status'),
+              style: TextStyle(
+                color: p.autoJoinStage == WifiAutoJoinStage.attention
+                    ? AppColors.amber
+                    : AppColors.mint,
+                fontSize: 12,
+              ),
+            ),
+          ],
           if (savedPaths.isNotEmpty) ...[
             const SizedBox(height: 8),
             Tooltip(
@@ -192,6 +213,83 @@ class _ExportBanner extends StatelessWidget {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Home/Files banner for an unfinished hotspot cleanup (still on the device
+/// hotspot or the previous network could not be confirmed).
+class _HotspotAttentionBanner extends StatelessWidget {
+  const _HotspotAttentionBanner({required this.controller});
+
+  final RecorderController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final l = context.l10n;
+    if (!c.wifiHotspotNeedsAttention) return const SizedBox.shrink();
+    return SurfaceCard(
+      key: const ValueKey('files-hotspot-attention-banner'),
+      borderColor: AppColors.amber.withValues(alpha: 0.55),
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(
+                Icons.warning_amber_rounded,
+                color: AppColors.amber,
+                size: 18,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  l.wifiSheetNetworkAttention,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: AccentButton(
+                  key: const ValueKey('files-hotspot-attention-retry'),
+                  label: l.wifiSheetRetryLeave,
+                  icon: Icons.refresh_rounded,
+                  filled: false,
+                  wrapLabel: true,
+                  onPressed: () {
+                    unawaited(c.retryWifiHotspotCleanup());
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: AccentButton(
+                  key: const ValueKey('files-hotspot-attention-settings'),
+                  label: l.wifiSheetOpenWifiSettings,
+                  icon: Icons.settings_rounded,
+                  filled: false,
+                  wrapLabel: true,
+                  onPressed: () {
+                    unawaited(_openWifiSettingsFrom(context));
+                  },
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );

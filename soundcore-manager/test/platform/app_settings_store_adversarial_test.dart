@@ -51,7 +51,7 @@ void main() {
         throwsStateError,
       );
       final third = AppSettingsStore.update(
-        (current) => current.copyWith(autoJoinSoftAp: true),
+        (current) => current.copyWith(wifiJoinMode: WifiJoinMode.manual),
         strict: true,
       );
 
@@ -63,8 +63,8 @@ void main() {
       final json = await readJson();
       expect(json['monitorSleepWhenIdle'], isFalse);
       expect(
-        json['autoJoinSoftAp'],
-        isTrue,
+        json['wifiJoinMode'],
+        'manual',
         reason: 'the queued writes after the throwing one still run',
       );
       expect(json['autoRealtime'], isFalse);
@@ -106,14 +106,14 @@ void main() {
         jsonEncode(const {'autoRealtime': false, 'audioProfile': 'far'}),
       );
       await AppSettingsStore.update(
-        (current) => current.copyWith(autoJoinSoftAp: true),
+        (current) => current.copyWith(wifiJoinMode: WifiJoinMode.manual),
         strict: true,
       );
 
       final json = await readJson();
       expect(json['autoRealtime'], isFalse);
       expect(json['audioProfile'], 'far');
-      expect(json['autoJoinSoftAp'], isTrue);
+      expect(json['wifiJoinMode'], 'manual');
     });
   });
 
@@ -167,7 +167,7 @@ void main() {
         strict: true,
       );
       final second = AppSettingsStore.update(
-        (current) => current.copyWith(autoJoinSoftAp: true),
+        (current) => current.copyWith(wifiJoinMode: WifiJoinMode.manual),
         strict: true,
       );
       await Future.wait(<Future<void>>[load.then((_) {}), first, second]);
@@ -175,7 +175,7 @@ void main() {
 
       final json = await readJson();
       expect(json['monitorSleepWhenIdle'], isFalse);
-      expect(json['autoJoinSoftAp'], isTrue);
+      expect(json['wifiJoinMode'], 'manual');
       expect(json['autoRealtime'], isFalse);
       expect(json.containsKey('speechProvider'), isFalse);
       expect(json.containsKey('sonioxApiKey'), isFalse);
@@ -317,7 +317,7 @@ void main() {
         'alertSoundEnabled': false,
         'autoRestoreDefaultInput': true,
         'monitorSleepWhenIdle': false,
-        'autoJoinSoftAp': true,
+        'wifiJoinMode': 'manual',
         'listPaneWidth': 360.5,
       };
       await file.writeAsString(jsonEncode(seeded));
@@ -346,7 +346,7 @@ void main() {
         'alertSoundEnabled': false,
         'autoRestoreDefaultInput': true,
         'monitorSleepWhenIdle': false,
-        'autoJoinSoftAp': true,
+        'wifiJoinMode': 'manual',
       };
       for (final entry in unchanged.entries) {
         expect(

@@ -24,11 +24,14 @@ class _FakeTarget implements ShutdownTarget {
   Completer<void>? stopGate;
   Completer<void>? waitGate;
   Completer<void>? disconnectGate;
+  Completer<void>? hotspotGate;
+  Object? hotspotError;
 
   final List<String> calls = [];
   int stopCalls = 0;
   int waitCalls = 0;
   int disconnectCalls = 0;
+  int hotspotCalls = 0;
   Duration? lastWaitTimeout;
 
   @override
@@ -63,6 +66,15 @@ class _FakeTarget implements ShutdownTarget {
     final error = disconnectError;
     if (error != null) return Future<void>.error(error);
     final gate = disconnectGate;
+    return gate?.future ?? Future<void>.value();
+  }
+
+  @override
+  Future<void> leaveDeviceHotspot() {
+    hotspotCalls++;
+    final error = hotspotError;
+    if (error != null) return Future<void>.error(error);
+    final gate = hotspotGate;
     return gate?.future ?? Future<void>.value();
   }
 }
@@ -197,6 +209,54 @@ void main() {
         expect(outcome.ok, isTrue);
       },
     );
+
+    test('hotspot shutdown hook runs after disconnect and before bridge',
+        () async {
+      final target = _FakeTarget()
+        ..disconnectGate = Completer<void>()
+        ..hotspotGate = Completer<void>();
+      var bridgeCalls = 0;
+      final coordinator = AppShutdownCoordinator(
+        target: target,
+        stopBridge: () async {
+          bridgeCalls++;
+        },
+      );
+
+      final running = coordinator.run();
+      await pumpEventQueue();
+      expect(target.disconnectCalls, 1);
+      expect(target.hotspotCalls, 0);
+      expect(bridgeCalls, 0);
+
+      target.disconnectGate!.complete();
+      await pumpEventQueue();
+      expect(target.hotspotCalls, 1);
+      expect(bridgeCalls, 0);
+
+      target.hotspotGate!.complete();
+      final outcome = await running;
+      expect(bridgeCalls, 1);
+      expect(outcome.ok, isTrue);
+    });
+
+    test('hotspot hook failure is recorded and the bridge still stops', () async {
+      final target = _FakeTarget()
+        ..hotspotError = StateError('wi-fi hook failed');
+      var bridgeCalls = 0;
+      final coordinator = AppShutdownCoordinator(
+        target: target,
+        stopBridge: () async {
+          bridgeCalls++;
+        },
+      );
+
+      final outcome = await coordinator.run();
+      expect(target.hotspotCalls, 1);
+      expect(bridgeCalls, 1);
+      expect(outcome.errors, anyElement(contains('hotspot')));
+      expect(outcome.ok, isFalse);
+    });
 
     test('stop failure is recorded and later steps still run', () async {
       final target = _FakeTarget(recording: true)

@@ -248,6 +248,10 @@ class _FilesBodyState extends State<FilesBody>
                       // A1's bridge cause is part of this bounded header, not
                       // a second stack above the library.
                       if (widget.headerNotice != null) widget.headerNotice!,
+                      if (c.wifiHotspotNeedsAttention) ...[
+                        _HotspotAttentionBanner(controller: c),
+                        const SizedBox(height: AppSpacing.sm),
+                      ],
                       // The error card goes before the auto-delete disclosure:
                       // the latter can be ~200 pt tall and would push a real
                       // failure below the fold of the header budget.

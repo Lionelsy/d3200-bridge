@@ -67,6 +67,7 @@ class _StageJoiner implements WifiAutoJoiner {
   Future<WifiAutoJoinStatus> joinHidden({
     required String ssid,
     required String password,
+    Future<bool> Function()? confirmOnHotspot,
   }) {
     joinCalls++;
     final handler = joinHandler;
@@ -75,10 +76,34 @@ class _StageJoiner implements WifiAutoJoiner {
   }
 
   @override
-  Future<void> restorePrevious() {
+  Future<WifiRestoreResult> restorePrevious({
+    Future<bool> Function()? isOnHotspot,
+  }) async {
     restoreCalls++;
-    return Future<void>.value();
+    return WifiRestoreResult.restored;
   }
+
+  @override
+  Future<WifiPrepareResult> prepareSession({
+    required String targetSsid,
+    required String deviceIp,
+  }) async => const WifiPrepareResult.unknown();
+
+  @override
+  Future<WifiLeaveResult> leave({
+    Future<bool> Function()? isOnHotspot,
+  }) async => WifiLeaveResult.left;
+
+  @override
+  Future<void> clearSession() async {}
+
+  @override
+  Future<void> leaveForShutdown() async {}
+
+  @override
+  Future<WifiRecoveryResult> recoverInterruptedSession({
+    Future<bool> Function()? isOnHotspot,
+  }) async => const WifiRecoveryResult(WifiRecoveryOutcome.none);
 }
 
 class _StageBlePackets {
@@ -375,7 +400,16 @@ void main() {
   test('WifiAutoJoinStage has stable semantic values', () {
     expect(
       WifiAutoJoinStage.values.map((stage) => stage.name).toList(),
-      const ['starting', 'joining', 'connected'],
+      const [
+        'starting',
+        'joining',
+        'connected',
+        'leaving',
+        'restoring',
+        'restored',
+        'left',
+        'attention',
+      ],
     );
   });
 
@@ -770,12 +804,15 @@ void main() {
     await _pumpEvents();
     expect(saved, [_root.exportPath(1713100001)]);
     expect(service.current.phase, ExportPhase.done);
-    expect(service.current.autoJoinStage, isNull);
+    expect(service.current.autoJoinStage, WifiAutoJoinStage.restored);
     expect(service.current.verifyingIntegrity, isFalse);
 
     final afterConnected = events.sublist(connectedIndex + 1);
     final connecting = afterConnected
         .where((e) => e.phase == ExportPhase.connectingWs)
+        .toList();
+    final leaving = afterConnected
+        .where((e) => e.phase == ExportPhase.leaving)
         .toList();
     final done = afterConnected.where((e) => e.phase == ExportPhase.done).toList();
     expect(connecting, isNotEmpty);
@@ -785,10 +822,28 @@ void main() {
       ),
       isTrue,
     );
+    expect(leaving, isNotEmpty);
+    expect(
+      leaving.first.autoJoinStage,
+      WifiAutoJoinStage.leaving,
+    );
+    expect(
+      leaving.any((e) => e.autoJoinStage == WifiAutoJoinStage.restoring),
+      isTrue,
+    );
     expect(done, isNotEmpty);
     expect(
-      done.every((e) => e.autoJoinStage == null && !e.verifyingIntegrity),
+      done.every((e) => !e.verifyingIntegrity),
       isTrue,
+    );
+    expect(
+      done.last.autoJoinStage,
+      WifiAutoJoinStage.restored,
+      reason: 'the final done snapshot carries the network outcome after L + R',
+    );
+    expect(
+      events.indexOf(leaving.last),
+      lessThan(events.indexOf(done.last)),
     );
 
     final failureBle = _StageBlePackets();

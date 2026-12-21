@@ -281,13 +281,40 @@ func snapshotDict(_ outcome: WifiChannelOutcome) -> [String: Any]? {
   return nil
 }
 
+/// Exercises the networksetup fallback path without touching CoreWLAN: the
+/// snapshot reports unsupported, so the channel falls back to the CLI runner
+/// whose timeout branch this harness is testing.
+final class CLIOnlyWifi: WiFiManaging {
+  var powerOn: Bool { false }
+  func snapshot() -> WifiCoreSnapshot {
+    WifiCoreSnapshot(
+      supported: false,
+      poweredOn: false,
+      interfaceName: nil,
+      associated: false,
+      ssid: nil,
+      ssidState: .unknown,
+      adminRequiredForAssociation: false,
+      canDisassociate: false,
+      backend: "none"
+    )
+  }
+  func scan(ssid: String) -> WifiScanOutcome { .failure(.notFound) }
+  func associate(
+    network: WiFiNetworkRef,
+    password: String
+  ) -> WifiAssociateOutcome { .failure(.notFound) }
+  func disassociate() -> Bool { false }
+}
+
 func scenarioChannel() {
   let lock = NSLock()
   var outcomes: [WifiChannelOutcome] = []
   let cb = DispatchQueue(label: "wifi.command.timeout.callback")
   // Production defaults: real WifiCommandRunner and the private serial work
-  // queue created by WifiNetworkChannel.init.
-  let channel = WifiNetworkChannel(callbackQueue: cb)
+  // queue created by WifiNetworkChannel.init; the injected fake only reports
+  // no CoreWLAN interface so the CLI fallback is tested deterministically.
+  let channel = WifiNetworkChannel(wifi: CLIOnlyWifi(), callbackQueue: cb)
   let both = DispatchGroup()
   let started = Date()
 

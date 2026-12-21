@@ -1,5 +1,44 @@
 part of '../files_screen.dart';
 
+/// Opens the system Wi-Fi settings pane (macOS) or the iOS Wi-Fi app-prefs
+/// fallback. Shared by the join sheet and the home attention banner.
+Future<void> _openWifiSettingsFrom(BuildContext context) async {
+  if (Platform.isMacOS) {
+    try {
+      // Opens System Settings → Wi‑Fi on modern macOS.
+      await Process.run('open', [
+        'x-apple.systempreferences:com.apple.wifi-settings-extension',
+      ]);
+    } catch (_) {
+      try {
+        await Process.run('open', [
+          '/System/Library/PreferencePanes/Network.prefPane',
+        ]);
+      } catch (_) {}
+    }
+    return;
+  }
+  if (Platform.isIOS) {
+    // App-Prefs:root=WIFI is a private, undocumented scheme (not usable
+    // for App Store review) but works for sideloaded/dev-signed installs
+    // like this one and jumps straight to the Wi-Fi pane. If it's ever
+    // blocked by the OS, fall back to this app's own Settings page.
+    final opened = await launchUrl(
+      Uri.parse('App-Prefs:root=WIFI'),
+      mode: LaunchMode.externalApplication,
+    ).catchError((_) => false);
+    if (opened) return;
+    await openAppSettings();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(context.l10n.wifiSheetIosOpenSettingsHint),
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+}
+
 /// Kick SoftAP export + join sheet (shared by Home / Files body).
 Future<void> startWifiExport(BuildContext context, RecorderController c) async {
   final ep = await c.beginWifiExport();
@@ -41,6 +80,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
   /// The sheet stays open and its primary action becomes 「关闭」 so a failed
   /// all-rejected transfer can never look like the old "导出完成" path.
   bool _attemptFailed = false;
+  bool _manualExpanded = false;
+  bool _completedStage = false;
   int _waitGeneration = 0;
 
   @override
@@ -82,6 +123,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
     setState(() {
       _running = true;
       _attemptFailed = false;
+      _completedStage = false;
       _probing = false;
     });
     final c = widget.controller;
@@ -100,6 +142,19 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
     // phase with zero verified paths (every file rejected, or a transfer
     // failure) must keep the sheet open with its error visible.
     final saved = c.wifiExportSavedPaths;
+    final stage = c.exportProgress.autoJoinStage;
+    final hasStage =
+        stage == WifiAutoJoinStage.attention ||
+        stage == WifiAutoJoinStage.restored ||
+        stage == WifiAutoJoinStage.left;
+    if (c.wifiExportVerified && saved.isNotEmpty && hasStage) {
+      setState(() {
+        _running = false;
+        _completedStage = true;
+        _attemptFailed = false;
+      });
+      return;
+    }
     if (c.wifiExportVerified && saved.isNotEmpty) {
       Navigator.of(context).pop();
       final savedText = c.connected
@@ -137,42 +192,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
     }
   }
 
-  Future<void> _openWifiSettings() async {
-    if (Platform.isMacOS) {
-      try {
-        // Opens System Settings → Wi‑Fi on modern macOS.
-        await Process.run('open', [
-          'x-apple.systempreferences:com.apple.wifi-settings-extension',
-        ]);
-      } catch (_) {
-        try {
-          await Process.run('open', [
-            '/System/Library/PreferencePanes/Network.prefPane',
-          ]);
-        } catch (_) {}
-      }
-      return;
-    }
-    if (Platform.isIOS) {
-      // App-Prefs:root=WIFI is a private, undocumented scheme (not usable
-      // for App Store review) but works for sideloaded/dev-signed installs
-      // like this one and jumps straight to the Wi‑Fi pane. If it's ever
-      // blocked by the OS, fall back to this app's own Settings page.
-      final opened = await launchUrl(
-        Uri.parse('App-Prefs:root=WIFI'),
-        mode: LaunchMode.externalApplication,
-      ).catchError((_) => false);
-      if (opened) return;
-      await openAppSettings();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.l10n.wifiSheetIosOpenSettingsHint),
-          duration: const Duration(seconds: 4),
-        ),
-      );
-    }
-  }
+  Future<void> _openWifiSettings() => _openWifiSettingsFrom(context);
 
   Future<void> _copyJoinHint(String ssid, String password) async {
     final l = context.l10n;
@@ -210,6 +230,14 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
     final ssid = p.ssid ?? '—';
     final password = p.password ?? '—';
     final ep = p.endpoint;
+    final stage = p.autoJoinStage;
+    final leaving = p.phase == ExportPhase.leaving;
+    final joining =
+        p.phase == ExportPhase.awaitJoin &&
+        (stage == WifiAutoJoinStage.starting ||
+            stage == WifiAutoJoinStage.joining);
+    final attention =
+        stage == WifiAutoJoinStage.attention || _completedStage;
     final transferring =
         _running ||
         p.phase == ExportPhase.connectingWs ||
@@ -220,6 +248,13 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
     // Only a verified, non-empty save set is success. Everything else that
     // came back from an attempt keeps this sheet open with a close action.
     final failure = _attemptFailed && !transferring;
+    final showManual =
+        !transferring &&
+        !leaving &&
+        !attention &&
+        !_completedStage &&
+        (!joining || _manualExpanded);
+    final showNetworkLine = _completedStage || leaving;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final transferValue = p.phase == ExportPhase.transferring
         ? p.batchFraction
@@ -240,7 +275,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
             // No drag handle: the sheet cannot be dragged or tapped away, so a
             // 40×4 grabber would advertise an interaction that does not exist.
             Text(
-              transferring
+              (transferring || leaving)
                   ? l.wifiSheetTitleTransferring
                   : l.wifiSheetTitle,
               style: Theme.of(context).textTheme.headlineMedium,
@@ -294,6 +329,41 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
               ),
               const SizedBox(height: 8),
             ],
+            if (joining) ...[
+              const SizedBox(height: 8),
+              SurfaceCard(
+                key: const ValueKey('wifi-join-oneclick-notice'),
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  l.wifiSheetOneClickNotice,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                    height: 1.45,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                l.wifiSheetJoiningHotspot,
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (!_manualExpanded) ...[
+                const SizedBox(height: 8),
+                AccentButton(
+                  key: const ValueKey('wifi-join-switch-manual'),
+                  label: l.wifiSheetSwitchToManual,
+                  filled: false,
+                  wrapLabel: true,
+                  onPressed: () => setState(() => _manualExpanded = true),
+                ),
+              ],
+            ],
+            if (showManual) ...[
             SurfaceCard(
               borderColor: AppColors.amber.withValues(alpha: 0.45),
               padding: const EdgeInsets.all(12),
@@ -422,6 +492,62 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                 ],
               ),
             ],
+            ],
+            if (leaving) ...[
+              const SizedBox(height: 12),
+              Text(
+                l.wifiSheetLeavingHotspot,
+                key: const ValueKey('wifi-join-leaving'),
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12,
+                  height: 1.4,
+                ),
+              ),
+            ],
+            if (_completedStage) ...[
+              const SizedBox(height: 12),
+              Row(
+                key: const ValueKey('wifi-join-network-status'),
+                children: [
+                  Icon(
+                    stage == WifiAutoJoinStage.attention
+                        ? Icons.warning_amber_rounded
+                        : Icons.check_circle_rounded,
+                    color: stage == WifiAutoJoinStage.attention
+                        ? AppColors.amber
+                        : AppColors.mint,
+                    size: 16,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      stage == WifiAutoJoinStage.attention
+                          ? l.wifiSheetNetworkAttention
+                          : stage == WifiAutoJoinStage.restored
+                          ? l.wifiSheetNetworkRestored
+                          : l.wifiSheetNetworkLeftHotspot,
+                      style: TextStyle(
+                        color: stage == WifiAutoJoinStage.attention
+                            ? AppColors.amber
+                            : AppColors.mint,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (showNetworkLine && leaving && p.autoJoinStage == WifiAutoJoinStage.restoring) ...[
+              const SizedBox(height: 6),
+              Text(
+                l.wifiSheetLeavingHotspot,
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 11,
+                ),
+              ),
+            ],
             if (transferring) ...[
               const SizedBox(height: 12),
               if (!reduceMotion || transferValue != null)
@@ -484,7 +610,48 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
               ),
             ],
             const SizedBox(height: 16),
-            if (failure)
+            if (leaving)
+              AccentButton(
+                key: const ValueKey('wifi-export-close'),
+                label: l.commonClose,
+                icon: Icons.close_rounded,
+                color: AppColors.textMuted,
+                wrapLabel: true,
+                onPressed: () => Navigator.of(context).pop(),
+              )
+            else if (_completedStage) ...[
+              if (stage == WifiAutoJoinStage.attention) ...[
+                AccentButton(
+                  key: const ValueKey('wifi-join-retry-leave'),
+                  label: l.wifiSheetRetryLeave,
+                  icon: Icons.refresh_rounded,
+                  wrapLabel: true,
+                  onPressed: () async {
+                    await c.retryWifiHotspotCleanup();
+                    if (!mounted) return;
+                    setState(() {});
+                  },
+                ),
+                const SizedBox(height: 8),
+                AccentButton(
+                  label: l.wifiSheetOpenWifiSettings,
+                  icon: Icons.settings_rounded,
+                  filled: false,
+                  wrapLabel: true,
+                  onPressed: _openWifiSettings,
+                ),
+                const SizedBox(height: 8),
+              ],
+              AccentButton(
+                key: const ValueKey('wifi-export-close'),
+                label: l.commonClose,
+                icon: Icons.close_rounded,
+                filled: false,
+                color: AppColors.textMuted,
+                wrapLabel: true,
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ] else if (failure)
               AccentButton(
                 key: const ValueKey('wifi-export-close'),
                 label: l.commonClose,
@@ -500,19 +667,39 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                 },
               )
             else ...[
-              AccentButton(
-                key: const ValueKey('wifi-export-primary'),
-                label: transferring
-                    ? l.wifiSheetExportingButton
-                    : _reachable
-                    ? l.wifiSheetStartExport
-                    : l.wifiSheetJoinedWifiContinue,
-                icon: Icons.download_done_rounded,
-                color: AppColors.mint,
-                wrapLabel: true,
-                onPressed: transferring ? null : _continueExport,
-              ),
-              const SizedBox(height: 10),
+              if (!joining &&
+                  !transferring &&
+                  !_reachable &&
+                  p.phase == ExportPhase.awaitJoin &&
+                  c.wifiAutoJoinHotspot) ...[
+                AccentButton(
+                  key: const ValueKey('wifi-join-retry-auto'),
+                  label: l.wifiSheetRetryAutoJoin,
+                  icon: Icons.wifi_rounded,
+                  filled: false,
+                  wrapLabel: true,
+                  onPressed: () async {
+                    await c.retryWifiAutoJoin();
+                    if (mounted) await _awaitNetwork();
+                  },
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (!joining) ...[
+                AccentButton(
+                  key: const ValueKey('wifi-export-primary'),
+                  label: transferring
+                      ? l.wifiSheetExportingButton
+                      : _reachable
+                      ? l.wifiSheetStartExport
+                      : l.wifiSheetJoinedWifiContinue,
+                  icon: Icons.download_done_rounded,
+                  color: AppColors.mint,
+                  wrapLabel: true,
+                  onPressed: transferring ? null : _continueExport,
+                ),
+                const SizedBox(height: 10),
+              ],
               AccentButton(
                 label: l.wifiSheetCancelExport,
                 filled: false,

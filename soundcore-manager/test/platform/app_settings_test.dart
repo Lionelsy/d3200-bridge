@@ -744,7 +744,6 @@ void main() {
   ];
   const optInKeys = <String>[
     'autoRestoreDefaultInput',
-    'autoJoinSoftAp',
   ];
   const newKeys = <String>[...defaultOnKeys, ...optInKeys, 'listPaneWidth'];
   final flagReaders = <String, bool Function(AppSettings)>{
@@ -757,7 +756,6 @@ void main() {
     'alertSoundEnabled': (s) => s.alertSoundEnabled,
     'autoRestoreDefaultInput': (s) => s.autoRestoreDefaultInput,
     'monitorSleepWhenIdle': (s) => s.monitorSleepWhenIdle,
-    'autoJoinSoftAp': (s) => s.autoJoinSoftAp,
   };
 
   group('notification and guard preferences', () {
@@ -923,7 +921,7 @@ void main() {
         alertSoundEnabled: false,
         autoRestoreDefaultInput: true,
         monitorSleepWhenIdle: false,
-        autoJoinSoftAp: true,
+        wifiJoinMode: WifiJoinMode.manual,
         listPaneWidth: 320.0,
       );
 
@@ -931,6 +929,7 @@ void main() {
 
       expect(updated.audioProfile, 'far');
       expect(updated.listPaneWidth, 320.0);
+      expect(updated.wifiJoinMode, WifiJoinMode.manual);
       for (final entry in flagReaders.entries) {
         expect(entry.value(updated), entry.value(original), reason: entry.key);
       }
@@ -958,7 +957,7 @@ void main() {
           '{\n'
           '  "autoRealtime": false,\n'
           '  "monitorSleepWhenIdle": false,\n'
-          '  "autoJoinSoftAp": true,\n'
+          '  "wifiJoinMode": "manual",\n'
           '  "listPaneWidth": 320.0,\n'
           '  "notifyLowBattery": false\n'
           '}';
@@ -967,7 +966,7 @@ void main() {
       final loaded = await AppSettingsStore.load();
 
       expect(loaded.monitorSleepWhenIdle, isFalse);
-      expect(loaded.autoJoinSoftAp, isTrue);
+      expect(loaded.wifiJoinMode, WifiJoinMode.manual);
       expect(loaded.listPaneWidth, 320.0);
       expect(loaded.notifyLowBattery, isFalse);
       expect(await file.readAsString(), raw);
@@ -984,7 +983,7 @@ void main() {
           'speechProvider': 'soniox',
           'sonioxApiKey': 'sk-legacy-secret',
           'monitorSleepWhenIdle': false,
-          'autoJoinSoftAp': true,
+          'wifiJoinMode': 'manual',
           'listPaneWidth': 360.5,
           'alertSoundEnabled': false,
         }),
@@ -993,14 +992,14 @@ void main() {
       final loaded = await AppSettingsStore.load();
 
       expect(loaded.monitorSleepWhenIdle, isFalse);
-      expect(loaded.autoJoinSoftAp, isTrue);
+      expect(loaded.wifiJoinMode, WifiJoinMode.manual);
       expect(loaded.listPaneWidth, 360.5);
       expect(loaded.alertSoundEnabled, isFalse);
 
       final rewritten =
           jsonDecode(await file.readAsString()) as Map<String, dynamic>;
       expect(rewritten['monitorSleepWhenIdle'], isFalse);
-      expect(rewritten['autoJoinSoftAp'], isTrue);
+      expect(rewritten['wifiJoinMode'], 'manual');
       expect(rewritten['listPaneWidth'], 360.5);
       expect(rewritten['alertSoundEnabled'], isFalse);
       expect(rewritten.keys.toSet(), {
@@ -1009,7 +1008,7 @@ void main() {
         'autoDeleteDeviceRecordings',
         'alertSoundEnabled',
         'monitorSleepWhenIdle',
-        'autoJoinSoftAp',
+        'wifiJoinMode',
         'listPaneWidth',
       });
       expect(await file.readAsString(), isNot(contains('sk-legacy-secret')));
@@ -1132,13 +1131,13 @@ void main() {
       await file.writeAsString(raw);
 
       await AppSettingsStore.update(
-        (current) => current.copyWith(autoJoinSoftAp: true),
+        (current) => current.copyWith(wifiJoinMode: WifiJoinMode.manual),
         strict: true,
       );
 
       final json =
           jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-      expect(json['autoJoinSoftAp'], isTrue);
+      expect(json['wifiJoinMode'], 'manual');
       expect(json['autoRealtime'], isFalse);
       expect(json.containsKey('speechProvider'), isFalse);
       expect(json.containsKey('sonioxApiKey'), isFalse);
@@ -1202,7 +1201,7 @@ void main() {
         strict: true,
       );
       final second = AppSettingsStore.update(
-        (current) => current.copyWith(autoJoinSoftAp: true),
+        (current) => current.copyWith(wifiJoinMode: WifiJoinMode.manual),
         strict: true,
       );
       await Future.wait(<Future<void>>[first, second]);
@@ -1212,8 +1211,8 @@ void main() {
           jsonDecode(await file.readAsString()) as Map<String, dynamic>;
       expect(json['monitorSleepWhenIdle'], isFalse);
       expect(
-        json['autoJoinSoftAp'],
-        isTrue,
+        json['wifiJoinMode'],
+        'manual',
         reason: 'the second write must not lose the first mutation',
       );
     });

@@ -4,7 +4,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/diagnostics_export.dart';
+import 'package:anker_recorder/platform/wifi_network_service.dart';
 import 'package:anker_recorder/state/app_settings_store.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
@@ -85,6 +87,7 @@ void main() {
     double scale = 1,
     bool passAutoJoinProbe = true,
     Future<bool> Function()? canAutoJoinProbe,
+    Future<WifiNetworkStatus> Function()? wifiCapabilityProbe,
     Future<String?> Function()? pickDiagnosticsDirectory,
     Future<DiagnosticsExportResult> Function(String destinationPath)?
     exportDiagnosticsBundle,
@@ -112,6 +115,7 @@ void main() {
             canAutoJoinProbe: passAutoJoinProbe
                 ? (canAutoJoinProbe ?? () async => false)
                 : null,
+            wifiCapabilityProbe: wifiCapabilityProbe,
             pickDiagnosticsDirectory: pickDiagnosticsDirectory,
             exportDiagnosticsBundle: exportDiagnosticsBundle,
             quarantineDirectory: quarantineDirectory,
@@ -157,16 +161,6 @@ void main() {
     );
   }
 
-  Finder switchOf(String key) =>
-      find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(Switch));
-
-  String rowText(WidgetTester tester, Key key) => tester
-      .widgetList<Text>(
-        find.descendant(of: find.byKey(key), matching: find.byType(Text)),
-      )
-      .map((text) => text.data ?? text.textSpan?.toPlainText() ?? '')
-      .join('\n');
-
   List<String> snackTexts(WidgetTester tester) => tester
       .widgetList<Text>(
         find.descendant(of: find.byType(SnackBar), matching: find.byType(Text)),
@@ -190,13 +184,38 @@ void main() {
 
   // ── 自动连接设备热点 ───────────────────────────────────────────────
 
+  WifiNetworkStatus namedStatus({String ssid = 'Home'}) =>
+      WifiNetworkStatus(
+        supported: true,
+        poweredOn: true,
+        ssidState: WifiSsidState.known,
+        ssid: ssid,
+        canDisassociate: true,
+      );
+
+  Finder joinModeControl() =>
+      find.byKey(const ValueKey('settings-wifi-join-mode'));
+
+  Set<WifiJoinMode> selectedJoinModes(WidgetTester tester) {
+    final widget = tester.widget(joinModeControl());
+    if (widget is SegmentedButton<WifiJoinMode>) return widget.selected;
+    if (widget is PopupMenuButton<WifiJoinMode>) {
+      return switch (widget.initialValue) {
+        WifiJoinMode.auto => {WifiJoinMode.auto},
+        WifiJoinMode.manual => {WifiJoinMode.manual},
+        null => <WifiJoinMode>{},
+      };
+    }
+    fail('unexpected join mode control: ${widget.runtimeType}');
+  }
+
   testWidgets('自动连接热点：隐藏页签不探测，可见时探测一次，再次可见重新探测', (
     tester,
   ) async {
     var probes = 0;
-    Future<bool> probe() async {
+    Future<WifiNetworkStatus> probe() async {
       probes++;
-      return true;
+      return namedStatus();
     }
 
     final c = newController();
@@ -221,7 +240,7 @@ void main() {
                 SettingsScreen(
                   key: const ValueKey('settings-tab-page'),
                   bridgeLogFile: _bridgeLogFile,
-                  canAutoJoinProbe: probe,
+                  wifiCapabilityProbe: probe,
                 ),
               ],
             ),
@@ -241,13 +260,13 @@ void main() {
     await tester.pump();
     await settle(
       tester,
-      () => find
-          .byKey(const ValueKey('settings-auto-join-softap'))
-          .evaluate()
-          .isNotEmpty,
-      reason: '可见后探测并渲染自动连接热点开关',
+      () =>
+          probes >= 1 &&
+          find.byKey(const ValueKey('settings-auto-join-softap')).evaluate().isNotEmpty,
+      reason: '可见后探测并渲染加入设备热点的方式',
     );
     expect(probes, 1);
+    expect(find.text(AppL10n.current.settingsWifiCapabilityNamed), findsOneWidget);
 
     tab.value = 0;
     await tester.pump();
@@ -265,141 +284,149 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('自动连接热点：能力为 false / 抛异常 / 默认未注入时不渲染开关也不留进度', (
+  testWidgets('自动连接热点：能力未知 / 抛异常 / 默认未注入时仍渲染行且无动画', (
     tester,
   ) async {
-    final falseController = newController();
-    await pumpSettings(
-      tester,
-      falseController,
-      canAutoJoinProbe: () async => false,
-    );
-    await settleControls(tester);
-    expect(
-      find.byKey(const ValueKey('settings-auto-join-softap')),
-      findsNothing,
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(_transferGroup),
-        matching: find.byType(Divider),
-      ),
-      findsNothing,
-      reason: '能力不可用时连分隔线也不渲染',
-    );
-    expect(tester.takeException(), isNull);
+    Future<void> expectRow(String label, Future<WifiNetworkStatus> Function()? probe, {bool passLegacy = true}) async {
+      final c = newController();
+      await pumpSettings(
+        tester,
+        c,
+        canAutoJoinProbe: () async => false,
+        wifiCapabilityProbe: probe,
+        passAutoJoinProbe: passLegacy,
+      );
+      await settleControls(tester);
+      final l = AppL10n.current;
+      await settle(
+        tester,
+        () =>
+            find.byKey(const ValueKey('settings-auto-join-softap')).evaluate().isNotEmpty &&
+            find.text(l.settingsWifiCapabilityUnknown).evaluate().isNotEmpty,
+        reason: '$label：能力未知仍渲染设置行',
+      );
+      expect(find.text(l.settingsWifiJoinModeTitle), findsOneWidget, reason: label);
+      expect(joinModeControl(), findsOneWidget, reason: label);
+      expect(
+        indicatorTypesIn(tester, find.byKey(_transferGroup)),
+        isEmpty,
+        reason: '$label：不得出现循环动画指示器',
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    }
 
-    final throwingController = newController();
-    await pumpSettings(
-      tester,
-      throwingController,
-      canAutoJoinProbe: () async => throw StateError('wifi probe failed'),
+    await expectRow(
+      'unsupported/unknown',
+      () async => const WifiNetworkStatus.unknown(),
     );
-    await settleControls(tester);
-    expect(
-      find.byKey(const ValueKey('settings-auto-join-softap')),
-      findsNothing,
+    await expectRow(
+      'throwing',
+      () async => throw StateError('wifi probe failed'),
     );
-    expect(tester.takeException(), isNull);
-
-    // 默认走 WifiNetworkService.instance.canAutoJoin；表面隔离的 mock
-    // 立即回答 unsupported。
-    final prodController = newController();
-    await pumpSettings(tester, prodController, passAutoJoinProbe: false);
-    await settleControls(tester);
-    expect(
-      find.byKey(const ValueKey('settings-auto-join-softap')),
-      findsNothing,
-    );
-    expect(tester.takeException(), isNull);
+    await expectRow('default mock', null, passLegacy: false);
   });
 
-  testWidgets('自动连接热点：探测挂起时只渲染静态占位，无动画/Timer', (tester) async {
-    final gate = Completer<bool>();
+  testWidgets('自动连接热点：探测挂起时静态渲染，完成后更新副标题且无 Timer 残留', (
+    tester,
+  ) async {
+    final gate = Completer<WifiNetworkStatus>();
     final c = newController();
     await pumpSettings(
       tester,
       c,
-      canAutoJoinProbe: () => gate.future,
+      wifiCapabilityProbe: () => gate.future,
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    final transfer = find.byKey(_transferGroup);
-    expect(transfer, findsOneWidget);
+    final l = AppL10n.current;
+    expect(find.byKey(const ValueKey('settings-auto-join-softap')), findsOneWidget);
+    expect(joinModeControl(), findsOneWidget);
+    expect(find.text(l.settingsWifiCapabilityUnknown), findsOneWidget);
     expect(
-      find.byKey(const ValueKey('settings-auto-join-softap')),
-      findsNothing,
+      indicatorTypesIn(tester, find.byKey(_transferGroup)),
+      isEmpty,
+      reason: '探测中不得出现循环动画指示器',
     );
-    final transferIndicators = tester
-        .widgetList(
-          find.descendant(
-            of: transfer,
-            matching: find.byWidgetPredicate(
-              (w) =>
-                  w is CircularProgressIndicator ||
-                  w is LinearProgressIndicator,
-            ),
-          ),
-        )
-        .length;
-    expect(transferIndicators, 0, reason: '探测中不得出现循环动画指示器');
-    // 没有定时器/动画时 pumpAndSettle 必须正常结束。
     await tester.pumpAndSettle();
-    gate.complete(false);
-    await tester.pump();
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('自动连接热点：渲染默认关、说明含回退手动与打开 Wi-Fi 设置引导', (
-    tester,
-  ) async {
-    final c = newController();
-    await pumpSettings(
-      tester,
-      c,
-      canAutoJoinProbe: () async => true,
-    );
-    await settleControls(tester);
+    gate.complete(namedStatus());
     await settle(
       tester,
-      () => find
-          .byKey(const ValueKey('settings-auto-join-softap'))
-          .evaluate()
-          .isNotEmpty,
-      reason: '自动连接热点开关渲染',
+      () => find.text(l.settingsWifiCapabilityNamed).evaluate().isNotEmpty,
+      reason: '探测完成后副标题更新',
     );
-
-    final row = find.byKey(const ValueKey('settings-auto-join-softap'));
-    expect(
-      find.descendant(of: find.byKey(_transferGroup), matching: row),
-      findsOneWidget,
-      reason: '开关属于传输组',
-    );
-    final title = rowText(tester, const ValueKey('settings-auto-join-softap'));
-    expect(title, contains('导出时自动连接设备热点'));
-    expect(title, contains('默认关闭'));
-    expect(title, contains('手动'));
-    expect(title, contains('打开 Wi-Fi 设置'));
-    expect(title, contains('下次导出'));
-    expect(title, isNot(contains('一定')));
-    final sw = tester.widget<Switch>(
-      switchOf('settings-auto-join-softap'),
-    );
-    expect(sw.value, isFalse);
-    expect(sw.onChanged, isNotNull);
-
-    final divider = tester.widget<Divider>(
-      find.descendant(
-        of: find.byKey(_transferGroup),
-        matching: find.byType(Divider),
-      ),
-    );
-    expect(divider.height, AppSpacing.xxl);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('自动连接热点：写入只改 autoJoinSoftAp，预置其它键保持不变', (
+  testWidgets('自动连接热点：默认自动、分段控件可操作，副标题按能力快照五态显示', (
+    tester,
+  ) async {
+    final l = AppL10n.current;
+    final cases = <(WifiNetworkStatus, String)>[
+      (namedStatus(), l.settingsWifiCapabilityNamed),
+      (
+        const WifiNetworkStatus(
+          supported: true,
+          poweredOn: true,
+          ssidState: WifiSsidState.unnamed,
+          canDisassociate: true,
+        ),
+        l.settingsWifiCapabilityUnnamed,
+      ),
+      (
+        const WifiNetworkStatus(
+          supported: true,
+          poweredOn: true,
+          ssidState: WifiSsidState.notAssociated,
+          canDisassociate: true,
+        ),
+        l.settingsWifiCapabilityNotAssociated,
+      ),
+      (
+        const WifiNetworkStatus(
+          supported: true,
+          poweredOn: false,
+          ssidState: WifiSsidState.notAssociated,
+          canDisassociate: true,
+        ),
+        l.settingsWifiCapabilityOff,
+      ),
+      (const WifiNetworkStatus.unknown(), l.settingsWifiCapabilityUnknown),
+    ];
+    for (final (status, expected) in cases) {
+      final c = newController();
+      await pumpSettings(
+        tester,
+        c,
+        wifiCapabilityProbe: () async => status,
+      );
+      await settleControls(tester);
+      await settle(
+        tester,
+        () => find.text(expected).evaluate().isNotEmpty,
+        reason: '能力副标题 $expected',
+      );
+      expect(find.text(l.settingsWifiJoinModeTitle), findsOneWidget);
+      expect(find.text(l.settingsWifiJoinModeAuto), findsWidgets);
+      expect(find.text(l.settingsWifiJoinModeManual), findsWidgets);
+      expect(joinModeControl(), findsOneWidget);
+      expect(selectedJoinModes(tester), {WifiJoinMode.auto});
+      final divider = tester.widget<Divider>(
+        find.descendant(
+          of: find.byKey(_transferGroup),
+          matching: find.byType(Divider),
+        ),
+      );
+      expect(divider.height, AppSpacing.xxl);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    }
+  });
+
+  testWidgets('自动连接热点：写入只改 wifiJoinMode，预置其它键保持不变', (
     tester,
   ) async {
     const preset = <String, Object?>{
@@ -418,61 +445,75 @@ void main() {
     await pumpSettings(
       tester,
       c,
-      canAutoJoinProbe: () async => true,
+      wifiCapabilityProbe: () async => namedStatus(),
     );
     await settleControls(tester);
+    final l = AppL10n.current;
     await settle(
       tester,
-      () => find
-          .byKey(const ValueKey('settings-auto-join-softap'))
-          .evaluate()
-          .isNotEmpty,
-      reason: '自动连接热点开关渲染',
+      () =>
+          find.byKey(const ValueKey('settings-auto-join-softap')).evaluate().isNotEmpty &&
+          find.text(l.settingsWifiCapabilityNamed).evaluate().isNotEmpty,
+      reason: '加入设备热点的方式渲染',
     );
+    expect(selectedJoinModes(tester), {WifiJoinMode.auto});
 
     try {
-      await tester.tap(switchOf('settings-auto-join-softap'));
+      await tester.tap(
+        find.descendant(
+          of: joinModeControl(),
+          matching: find.text(l.settingsWifiJoinModeManual),
+        ),
+      );
       await tester.pump();
       await settleSettingsWrites(tester);
       await tester.pump();
 
       final saved = await readSettingsJson(tester);
-      expect(saved['autoJoinSoftAp'], isTrue);
-      final rest = Map<String, dynamic>.of(saved)..remove('autoJoinSoftAp');
+      expect(saved['wifiJoinMode'], 'manual');
+      final rest = Map<String, dynamic>.of(saved)..remove('wifiJoinMode');
       expect(rest, preset);
-      expect(
-        tester.widget<Switch>(switchOf('settings-auto-join-softap')).value,
-        isTrue,
+      expect(selectedJoinModes(tester), {WifiJoinMode.manual});
+
+      await tester.tap(
+        find.descendant(
+          of: joinModeControl(),
+          matching: find.text(l.settingsWifiJoinModeAuto),
+        ),
       );
+      await tester.pump();
+      await settleSettingsWrites(tester);
+      await tester.pump();
+      final savedAuto = await readSettingsJson(tester);
+      expect(savedAuto.containsKey('wifiJoinMode'), isFalse,
+          reason: '默认 auto 不落盘');
+      expect(savedAuto, preset);
+      expect(selectedJoinModes(tester), {WifiJoinMode.auto});
     } finally {
       await settleAndReanchorSettingsWrites(tester);
     }
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('自动连接热点：预置 true 显示开；保存失败回滚并提示', (tester) async {
-    await writeSettingsJson(tester, {'autoJoinSoftAp': true});
+  testWidgets('自动连接热点：预置 manual 显示手动；保存失败回滚并提示', (tester) async {
+    await writeSettingsJson(tester, {'wifiJoinMode': 'manual'});
     final c = newController();
     await pumpSettings(
       tester,
       c,
-      canAutoJoinProbe: () async => true,
+      wifiCapabilityProbe: () async => namedStatus(),
     );
     await settleControls(tester);
+    final l = AppL10n.current;
     await settle(
       tester,
-      () => find
-          .byKey(const ValueKey('settings-auto-join-softap'))
-          .evaluate()
-          .isNotEmpty,
-      reason: '自动连接热点开关渲染',
+      () =>
+          find.byKey(const ValueKey('settings-auto-join-softap')).evaluate().isNotEmpty &&
+          find.text(l.settingsWifiCapabilityNamed).evaluate().isNotEmpty,
+      reason: '加入设备热点的方式渲染',
     );
-    expect(
-      tester.widget<Switch>(switchOf('settings-auto-join-softap')).value,
-      isTrue,
-    );
+    expect(selectedJoinModes(tester), {WifiJoinMode.manual});
 
-    // 严格写入失败：先让新页面正常加载默认 false，再把存储路径指向缺失目录。
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
     await tester.runAsync(() async {
@@ -482,36 +523,37 @@ void main() {
     await pumpSettings(
       tester,
       failed,
-      canAutoJoinProbe: () async => true,
+      wifiCapabilityProbe: () async => namedStatus(),
     );
     await settleControls(tester);
     await settle(
       tester,
-      () => find
-          .byKey(const ValueKey('settings-auto-join-softap'))
-          .evaluate()
-          .isNotEmpty,
-      reason: '失败用例的自动连接热点开关渲染',
+      () =>
+          find.byKey(const ValueKey('settings-auto-join-softap')).evaluate().isNotEmpty &&
+          find.text(l.settingsWifiCapabilityNamed).evaluate().isNotEmpty,
+      reason: '失败用例的加入设备热点方式渲染',
     );
-    expect(
-      tester.widget<Switch>(switchOf('settings-auto-join-softap')).value,
-      isFalse,
-    );
+    expect(selectedJoinModes(tester), {WifiJoinMode.auto});
     AppSettingsStore.debugFileOverride = File(
       '${_root.root.path}/missing-dir/app_settings.json',
     );
     try {
-      await tester.tap(switchOf('settings-auto-join-softap'));
+      await tester.tap(
+        find.descendant(
+          of: joinModeControl(),
+          matching: find.text(l.settingsWifiJoinModeManual),
+        ),
+      );
       await tester.pump();
       await settle(
         tester,
         () => snackTexts(tester).isNotEmpty,
-        reason: '自动连接热点保存失败提示',
+        reason: '加入设备热点方式保存失败提示',
       );
       expect(snackTexts(tester).join('\n'), contains('保存失败'));
       expect(
-        tester.widget<Switch>(switchOf('settings-auto-join-softap')).value,
-        isFalse,
+        selectedJoinModes(tester),
+        {WifiJoinMode.auto},
         reason: 'strict 写入失败必须回滚',
       );
     } finally {

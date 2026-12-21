@@ -46,7 +46,13 @@ class WifiExportService {
     this.autoJoinHotspot = false,
     this.autoJoinTimeout = const Duration(seconds: 25),
     this.autoJoinCapabilityTimeout = const Duration(seconds: 3),
-    this.autoJoinRestoreTimeout = const Duration(seconds: 5),
+    this.autoJoinRestoreTimeout = const Duration(seconds: 45),
+    this.autoJoinLeaveTimeout = const Duration(seconds: 30),
+    this.bleReconnectBudget = const Duration(seconds: 8),
+    this.bleCloseRetryInterval = const Duration(seconds: 5),
+    this.bleCloseRetryWindow = const Duration(seconds: 60),
+    this.reconnectBleForClose,
+    this.onHotspotAttentionChanged,
   }) : crypto = crypto ?? DeviceCrypto(),
        journal = journal ?? WifiExportJournalStore();
 
@@ -71,6 +77,25 @@ class WifiExportService {
 
   /// Upper bound for waiting on [WifiAutoJoiner.restorePrevious].
   final Duration autoJoinRestoreTimeout;
+
+  /// Upper bound for waiting on [WifiAutoJoiner.leave].
+  final Duration autoJoinLeaveTimeout;
+
+  /// Budget for reconnecting BLE before sending `closeWifiMode` (L step 2).
+  final Duration bleReconnectBudget;
+
+  /// Background BLE hotspot-close retry interval / window after attention.
+  final Duration bleCloseRetryInterval;
+  final Duration bleCloseRetryWindow;
+
+  /// Optional controller callback that tries to bring BLE back before L step
+  /// 2. When null the service writes with the existing [bleWrite] seam.
+  final Future<bool> Function()? reconnectBleForClose;
+
+  /// Optional narrow signal reporting whether the network cleanup left the Mac
+  /// in the attention state. Lets the controller surface the home/menu-bar
+  /// alarm even when the progress phase is not `done` (cancel/error/startup).
+  final void Function(bool attention)? onHotspotAttentionChanged;
 
   /// How long to wait for the device's 1A/0A after a file's byte count is
   /// complete. The device can send it late; if the next file's request goes
@@ -276,6 +301,19 @@ class WifiExportService {
   int? _discardedEpoch;
   bool _autoJoinActive = false;
   int _autoJoinAttempt = 0;
+
+  /// True once [WifiAutoJoiner.prepareSession] snapped the previous network
+  /// and wrote the hotspot session journal for the current export.
+  bool _hotspotSessionPrepared = false;
+  bool _preparedAdminRequired = false;
+  int? _hotspotCleanupToken;
+  Future<void>? _hotspotCleanupFuture;
+  int? _hotspotCleanupFutureToken;
+  Timer? _bleCloseRetryTimer;
+  int _bleCloseRetryGeneration = 0;
+  WifiLeaveResult? _lastLeaveOutcome;
+  WifiRestoreResult? _lastRestoreOutcome;
+  bool _disposed = false;
   String? _activeFileId;
   int? _requestedFileId;
   int? _mismatchedHeadId;
@@ -350,8 +388,14 @@ class WifiExportService {
   Object? _fatalError;
 
   void _emit(ExportProgress p) {
+    if (_disposed) return;
     _progress = p;
     if (!_progressController.isClosed) _progressController.add(p);
+  }
+
+  void _reportAttention(bool attention) {
+    if (_disposed) return;
+    onHotspotAttentionChanged?.call(attention);
   }
 
   /// Publishes progress only while [token] still owns the latest session.
@@ -388,6 +432,7 @@ class WifiExportService {
     return phase == ExportPhase.connectingWs ||
         phase == ExportPhase.transferring ||
         phase == ExportPhase.closing ||
+        phase == ExportPhase.leaving ||
         phase == ExportPhase.done ||
         phase == ExportPhase.error;
   }
@@ -540,6 +585,14 @@ class WifiExportService {
           Future<void>.delayed(startupDelay),
           signal.future,
         ]);
+        _throwIfSessionEnded(runEpoch, token);
+        await _prepareHotspotSession(
+          ssid: s,
+          deviceIp: ep.ip,
+          runEpoch: runEpoch,
+          sessionToken: token,
+          signal: signal,
+        );
         _throwIfSessionEnded(runEpoch, token);
         if (!_autoJoinActive && (autoJoiner == null || !autoJoinHotspot)) {
           _emitForSession(
@@ -867,12 +920,12 @@ class WifiExportService {
       );
       rethrow;
     } finally {
-      final teardown = _teardownLink(
-        closeDeviceWifi: true,
+      await _cleanupHotspotForSession(
         sessionToken: sessionToken,
+        endpoint: endpoint,
+        runEpoch: runEpoch,
+        reason: 'teardown',
       );
-      await _restoreAutoJoin(sessionToken: sessionToken);
-      await teardown;
     }
   }
 
@@ -1034,6 +1087,7 @@ class WifiExportService {
 
   Future<void> cancel() async {
     final token = _activeSessionToken;
+    _cancelBleCloseRetry();
     _cancelled = true;
     // Monotonic and never reset by openSoftAp: an in-flight transfer that is
     // still unwinding must see this cancel and must not publish its `.part`,
@@ -1061,15 +1115,17 @@ class WifiExportService {
       );
     }
     // UI cancellation must not wait for a pending TLS handshake, WebSocket
-    // close frame, or BLE write after the Wi-Fi handoff dropped GATT.
+    // close frame, BLE reconnect or Wi-Fi disassociation.
     unawaited(
-      _teardownLink(closeDeviceWifi: true, sessionToken: token).catchError(
-        (Object e) {
-          _log('cancel cleanup: $e');
-        },
-      ),
+      _cleanupHotspotForSession(
+        sessionToken: token,
+        endpoint: _progress.endpoint,
+        runEpoch: _cancelEpoch,
+        reason: 'cancel',
+      ).catchError((Object e) {
+        _log('cancel cleanup: $e');
+      }),
     );
-    unawaited(_restoreAutoJoin(sessionToken: token));
   }
 
   Future<void> closeSoftApOnly() async {
@@ -1077,6 +1133,167 @@ class WifiExportService {
       await bleWrite(DeviceCommands.closeWifiMode());
     } catch (e) {
       _log('closeWifiMode failed: $e');
+    }
+  }
+
+  /// Outcome of the last L / R cleanup, for UI attention state and tests.
+  WifiLeaveResult? get lastLeaveOutcome => _lastLeaveOutcome;
+  WifiRestoreResult? get lastRestoreOutcome => _lastRestoreOutcome;
+
+  /// Retries L + R from the attention state (UI "Try again").
+  Future<void> retryHotspotCleanup() {
+    final token = _activeSessionToken;
+    return _cleanupHotspotForSession(
+      sessionToken: token,
+      endpoint: _progress.endpoint,
+      runEpoch: _cancelEpoch,
+      reason: 'retry',
+      forceRetry: true,
+    );
+  }
+
+  /// Retries automatic joining for the current SoftAP endpoint (UI action).
+  Future<void> retryAutoJoin() async {
+    final token = _activeSessionToken;
+    final runEpoch = _cancelEpoch;
+    final ep = _progress.endpoint;
+    if (ep == null || _sessionEnded(runEpoch, token)) return;
+    if (autoJoiner == null || !autoJoinHotspot) return;
+    // A previous failed/timeout attempt leaves `_autoJoinActive` set so any
+    // cleanup restores defensively. A retry is a fresh join attempt, not a
+    // leave/restore round: release the flag without running L/R. The session
+    // journal/record stays untouched so teardown still cleans up if this
+    // attempt (or an older in-flight call) lands.
+    _autoJoinActive = false;
+    _autoJoinOwnerToken = null;
+    try {
+      final result = await _autoJoinSoftAp(
+        ep.ssid,
+        ep.password,
+        runEpoch,
+        token,
+      );
+      if (_sessionEnded(runEpoch, token)) return;
+      _emitForSession(
+        token,
+        _progress.copyWith(
+          phase: ExportPhase.awaitJoin,
+          message: result.message,
+          autoJoinStage: result.autoJoinStage,
+          clearAutoJoinStage: result.autoJoinStage == null,
+          verifyingIntegrity: false,
+        ),
+      );
+    } catch (e) {
+      if (_sessionEnded(runEpoch, token)) return;
+      _log('Wi-Fi auto-join retry failed: ${e.runtimeType}');
+      _emitForSession(
+        token,
+        _progress.copyWith(
+          phase: ExportPhase.awaitJoin,
+          message: AppL10n.current.wifiProgressAutoJoinFailed(ep.ssid),
+          clearAutoJoinStage: true,
+          verifyingIntegrity: false,
+        ),
+      );
+    }
+  }
+
+  /// Fast shutdown hook: ask the platform to disassociate now, keep journal.
+  Future<void> leaveForShutdown() async {
+    final joiner = autoJoiner;
+    if (joiner == null) return;
+    try {
+      await joiner.leaveForShutdown();
+    } catch (e) {
+      _log('leaveForShutdown failed: ${e.runtimeType}');
+    }
+  }
+
+  /// Startup recovery of a hotspot session journal left by a crash.
+  Future<WifiRecoveryResult> recoverHotspotSession() async {
+    final joiner = autoJoiner;
+    if (joiner == null) {
+      return const WifiRecoveryResult(WifiRecoveryOutcome.none);
+    }
+    try {
+      final result = await joiner.recoverInterruptedSession();
+      _lastLeaveOutcome = result.leaveResult;
+      _lastRestoreOutcome = result.restoreResult;
+      switch (result.outcome) {
+        case WifiRecoveryOutcome.attention:
+          _reportAttention(true);
+          _startBleCloseRetry();
+        case WifiRecoveryOutcome.unknown:
+          break;
+        case WifiRecoveryOutcome.restored ||
+            WifiRecoveryOutcome.left ||
+            WifiRecoveryOutcome.notOnHotspot ||
+            WifiRecoveryOutcome.corruptDisconnected ||
+            WifiRecoveryOutcome.none:
+          _reportAttention(false);
+          _cancelBleCloseRetry();
+      }
+      return result;
+    } catch (e) {
+      _log('hotspot recovery failed: ${e.runtimeType}');
+      _reportAttention(true);
+      _startBleCloseRetry();
+      return const WifiRecoveryResult(WifiRecoveryOutcome.attention);
+    }
+  }
+
+  /// Retries only L + R without an active export session (startup recovery
+  /// attention state).
+  Future<WifiRestoreResult> retryStartupHotspotRecovery() async {
+    final joiner = autoJoiner;
+    if (joiner == null) return WifiRestoreResult.noPreviousNetwork;
+    try {
+      // L step 2: close the device hotspot over BLE first, with the same
+      // reconnect budget as an export teardown.
+      await _closeDeviceWifiWithReconnect();
+      final leave = await joiner.leave().timeout(autoJoinLeaveTimeout);
+      _lastLeaveOutcome = leave;
+      if (leave != WifiLeaveResult.left) {
+        _reportAttention(true);
+        _startBleCloseRetry();
+        return WifiRestoreResult.failed;
+      }
+      final restore = await joiner
+          .restorePrevious()
+          .timeout(autoJoinRestoreTimeout);
+      _lastRestoreOutcome = restore;
+      if (restore == WifiRestoreResult.restored ||
+          restore == WifiRestoreResult.left ||
+          restore == WifiRestoreResult.notOnDeviceHotspot) {
+        _reportAttention(false);
+        _cancelBleCloseRetry();
+      } else {
+        _reportAttention(true);
+        _startBleCloseRetry();
+      }
+      return restore;
+    } catch (e) {
+      _log('startup hotspot retry failed: ${e.runtimeType}');
+      _reportAttention(true);
+      _startBleCloseRetry();
+      return WifiRestoreResult.failed;
+    }
+  }
+
+  /// Clears a prepared session/journal after a user explicitly chooses manual
+  /// mode without ever joining the hotspot.
+  Future<void> clearPreparedHotspotSession() async {
+    final joiner = autoJoiner;
+    if (joiner == null) return;
+    _autoJoinActive = false;
+    _autoJoinOwnerToken = null;
+    _hotspotSessionPrepared = false;
+    _cancelBleCloseRetry();
+    try {
+      await joiner.clearSession();
+    } catch (e) {
+      _log('clear hotspot session failed: ${e.runtimeType}');
     }
   }
 
@@ -1160,6 +1377,8 @@ class WifiExportService {
   }
 
   Future<void> dispose() async {
+    _disposed = true;
+    _cancelBleCloseRetry();
     await cancel();
     await _progressController.close();
   }

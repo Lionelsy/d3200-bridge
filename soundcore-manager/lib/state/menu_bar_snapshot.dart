@@ -252,11 +252,13 @@ class MenuBarSnapshot {
       status: status,
       error:
           controller.errorMessage ??
-          _bridgeHint(
-            controller.bridgeHealth,
-            connected: controller.connected,
-            l: l,
-          ),
+          (controller.wifiHotspotNeedsAttention
+              ? l.wifiSheetNetworkAttention
+              : _bridgeHint(
+                  controller.bridgeHealth,
+                  connected: controller.connected,
+                  l: l,
+                )),
       devices: _candidates(controller),
       takeStateUnknown: takeStateUnknown,
       startQueued: startQueued,

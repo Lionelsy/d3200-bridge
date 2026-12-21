@@ -10,9 +10,7 @@ import 'dart:io';
 import 'package:anker_recorder/state/app_settings_store.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
-import 'package:anker_recorder/theme/app_tokens.dart';
 import 'package:anker_recorder/ui/screens/settings_screen.dart';
-import 'package:anker_recorder/ui/widgets/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -27,7 +25,7 @@ late File _bridgeLogFile;
 
 const _settingsJson = <String, Object?>{
   'monitorSleepWhenIdle': false,
-  'autoJoinSoftAp': false,
+  'wifiJoinMode': 'auto',
   'alertSoundEnabled': false,
 };
 
@@ -149,21 +147,22 @@ void main() {
       reason: '自动连接热点开关渲染',
     );
     final autoJoin = find.byKey(const ValueKey('settings-auto-join-softap'));
-    expect(
-      tester.widget<Switch>(switchOf('settings-auto-join-softap')).value,
-      isFalse,
-    );
-    final slot = find.descendant(of: autoJoin, matching: find.byType(AppSwitch));
-    expect(slot, findsOneWidget);
-    expect(
-      tester.getSize(slot),
-      const Size(AppLayout.switchSlotWidth, AppLayout.switchSlotHeight),
-    );
+    expect(autoJoin, findsOneWidget);
+    final joinMode = find.byKey(const ValueKey('settings-wifi-join-mode'));
+    expect(joinMode, findsOneWidget);
+    final joinWidget = tester.widget(joinMode);
+    if (joinWidget is SegmentedButton<WifiJoinMode>) {
+      expect(joinWidget.selected, {WifiJoinMode.auto});
+    } else if (joinWidget is PopupMenuButton<WifiJoinMode>) {
+      expect(joinWidget.initialValue, WifiJoinMode.auto);
+    } else {
+      fail('unexpected join mode control: ${joinWidget.runtimeType}');
+    }
     final transfer = find.byKey(const ValueKey('settings-transfer-group'));
     expect(
-      tester.getRect(slot).right,
-      closeTo(tester.getRect(transfer).right, 0.5),
-      reason: 'switch slot sits on the content column right edge',
+      tester.getRect(joinMode).right,
+      lessThanOrEqualTo(tester.getRect(transfer).right + 0.5),
+      reason: 'join mode control stays inside the content column',
     );
     expect(tester.takeException(), isNull);
 

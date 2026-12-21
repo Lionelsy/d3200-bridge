@@ -2118,6 +2118,30 @@ class AppLocalizationsZh extends AppLocalizations {
       '默认关闭：批量导出时尝试自动连接设备热点。自动连接失败或无权限时会回退到手动加入，并在导出弹窗提供「打开 Wi-Fi 设置」引导；下次导出时生效。';
 
   @override
+  String get settingsWifiJoinModeTitle => '加入设备热点的方式';
+
+  @override
+  String get settingsWifiJoinModeAuto => '自动（推荐）';
+
+  @override
+  String get settingsWifiJoinModeManual => '手动';
+
+  @override
+  String get settingsWifiCapabilityNamed => '当前网络名可读，导出后会切回该网络。';
+
+  @override
+  String get settingsWifiCapabilityUnnamed => '读不到当前网络名：导出后会断开热点并由系统自动回连。';
+
+  @override
+  String get settingsWifiCapabilityNotAssociated => '当前未连接 Wi‑Fi：导出后会断开热点。';
+
+  @override
+  String get settingsWifiCapabilityOff => 'Wi‑Fi 未打开，自动连接前需要先打开。';
+
+  @override
+  String get settingsWifiCapabilityUnknown => '无法检测当前 Wi‑Fi 状态，导出前会先尝试自动连接。';
+
+  @override
   String get connectionAutoRestoreGuardTitle => '防止蓝牙耳机抢走麦克风';
 
   @override
@@ -4337,6 +4361,41 @@ class AppLocalizationsZh extends AppLocalizations {
   String wifiProgressAutoJoined(String ssid) {
     return '已连接设备热点「$ssid」';
   }
+
+  @override
+  String get wifiSheetJoiningHotspot => '正在连接设备热点…';
+
+  @override
+  String get wifiSheetOneClickNotice =>
+      '导出期间这台 Mac 会临时连接设备热点，期间无法上网；结束后会自动断开并恢复原来的网络。';
+
+  @override
+  String get wifiSheetSwitchToManual => '改为手动加入';
+
+  @override
+  String get wifiSheetLeavingHotspot => '导出完成，正在断开设备热点并恢复网络…';
+
+  @override
+  String get wifiSheetNetworkRestored => '已恢复原来的网络';
+
+  @override
+  String get wifiSheetNetworkLeftHotspot => '已断开设备热点';
+
+  @override
+  String get wifiSheetNetworkAttention => '这台 Mac 仍连接着设备热点';
+
+  @override
+  String get wifiSheetRetryLeave => '再试一次';
+
+  @override
+  String get wifiSheetRetryAutoJoin => '重试自动连接';
+
+  @override
+  String get wifiProgressAutoJoinAdminRequired =>
+      '系统要求管理员授权，无法自动加入设备热点，请手动加入并打开 Wi‑Fi 设置。';
+
+  @override
+  String get wifiProgressAutoJoinWifiOff => 'Wi‑Fi 未打开，请先打开 Wi‑Fi 再手动加入设备热点。';
 
   @override
   String wifiErrorDecryptUnavailable(int fileId) {

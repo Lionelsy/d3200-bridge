@@ -21,6 +21,10 @@ abstract interface class ShutdownTarget {
   /// Leave BLE without letting the reconnect path scan again.
   Future<void> disconnect();
 
+  /// Fast hotspot shutdown hook: disconnect immediately if still on the
+  /// device hotspot. The journal is kept for the next launch.
+  Future<void> leaveDeviceHotspot();
+
   /// Wait until [isRecordingOrPaused] clears.
   ///
   /// Returns `true` when the cleared state was observed before [timeout],
@@ -49,7 +53,7 @@ class ShutdownOutcome {
   final bool stopConfirmed;
 
   /// Names of steps that hit their time cap (`stop`, `wait`, `disconnect`,
-  /// `bridge`); a step reported as not cleared by the target is also listed.
+  /// `hotspot`, `bridge`, `asr`); a step reported as not cleared is also listed.
   final List<String> timedOut;
 
   /// `name: error` entries for steps that threw.
@@ -79,8 +83,9 @@ class AppShutdownCoordinator {
     this.totalBudget = const Duration(milliseconds: 2600),
     this.maxStopWait = const Duration(seconds: 2),
     this.stopCap = const Duration(milliseconds: 500),
-    this.disconnectCap = const Duration(milliseconds: 500),
-    this.bridgeCap = const Duration(milliseconds: 400),
+    this.disconnectCap = const Duration(milliseconds: 300),
+    this.hotspotCap = const Duration(milliseconds: 300),
+    this.bridgeCap = const Duration(milliseconds: 350),
     this.reserve = const Duration(milliseconds: 1300),
     this.stopAsr,
   });
@@ -104,13 +109,15 @@ class AppShutdownCoordinator {
 
   final Duration stopCap;
   final Duration disconnectCap;
+  final Duration hotspotCap;
   final Duration bridgeCap;
 
-  /// Time kept back for disconnect + bridge + ASR when sizing the stop wait.
+  /// Time kept back for disconnect + hotspot + bridge + ASR when sizing the
+  /// stop wait.
   ///
-  /// Must cover `disconnectCap + bridgeCap` and the ASR step, which is capped
-  /// with `bridgeCap` too: each of those steps still has to run after the wait
-  /// and must not be squeezed out of the total budget.
+  /// Must cover `disconnectCap + hotspotCap + bridgeCap` and the ASR step,
+  /// which is capped with `bridgeCap` too: each of those steps still has to
+  /// run after the wait and must not be squeezed out of the total budget.
   final Duration reserve;
 
   Future<ShutdownOutcome>? _finished;
@@ -207,6 +214,17 @@ class AppShutdownCoordinator {
       capped(disconnectCap),
       () async {
         await target.disconnect();
+        return true;
+      },
+      timedOut: timedOut,
+      errors: errors,
+    );
+
+    await _step(
+      'hotspot',
+      capped(hotspotCap),
+      () async {
+        await target.leaveDeviceHotspot();
         return true;
       },
       timedOut: timedOut,
@@ -319,6 +337,7 @@ class RecorderShutdownTarget implements ShutdownTarget {
     required Listenable changes,
     required bool Function() autoDeleteEnabled,
     required void Function(bool enabled) setAutoDeleteEnabled,
+    Future<void> Function()? leaveDeviceHotspot,
     void Function(String message)? log,
   }) : _isRecordingOrPaused = isRecordingOrPaused,
        _stopRecord = stopRecord,
@@ -329,6 +348,7 @@ class RecorderShutdownTarget implements ShutdownTarget {
        _changes = changes,
        _autoDeleteEnabled = autoDeleteEnabled,
        _setAutoDeleteEnabled = setAutoDeleteEnabled,
+       _leaveDeviceHotspot = leaveDeviceHotspot,
        _log = log;
 
   final bool Function() _isRecordingOrPaused;
@@ -340,6 +360,7 @@ class RecorderShutdownTarget implements ShutdownTarget {
   final Listenable _changes;
   final bool Function() _autoDeleteEnabled;
   final void Function(bool enabled) _setAutoDeleteEnabled;
+  final Future<void> Function()? _leaveDeviceHotspot;
   final void Function(String message)? _log;
 
   bool _deletesSuppressed = false;
@@ -360,6 +381,13 @@ class RecorderShutdownTarget implements ShutdownTarget {
   Future<void> disconnect() {
     _suppressDeviceDeletes();
     return _disconnectAndQuiesce();
+  }
+
+  @override
+  Future<void> leaveDeviceHotspot() async {
+    final hook = _leaveDeviceHotspot;
+    if (hook == null) return;
+    await hook();
   }
 
   /// Memory-only suppression window. The field is assigned directly (the
