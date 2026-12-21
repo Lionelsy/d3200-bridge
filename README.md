@@ -4,13 +4,13 @@
 
 [English](README.en.md) · [安装说明](INSTALL.md) · [文档索引](docs/README.md) · [架构与术语](docs/architecture.md) · [GitHub](https://github.com/lionelsy/d3200-bridge)
 
-[![Release v1.2.1](https://img.shields.io/badge/release-v1.2.1-1A6E76)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.2.1) [![macOS 12+ universal](https://img.shields.io/badge/macOS-12%2B%20universal-1A6E76)](INSTALL.md) [![pkg unsigned | ad-hoc app/driver](https://img.shields.io/badge/pkg-unsigned%20%7C%20ad--hoc%20app%2Fdriver-C43C3F)](INSTALL.md) [![License: MIT + GPL-3.0-only · see notices](https://img.shields.io/badge/license-MIT%20%2B%20GPL--3.0--only%20%c2%B7%20see%20notices-555555)](README.md#许可与第三方内容)
+[![Release v1.3.0](https://img.shields.io/badge/release-v1.3.0-1A6E76)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) [![macOS 12+ universal](https://img.shields.io/badge/macOS-12%2B%20universal-1A6E76)](INSTALL.md) [![pkg unsigned | ad-hoc app/driver](https://img.shields.io/badge/pkg-unsigned%20%7C%20ad--hoc%20app%2Fdriver-C43C3F)](INSTALL.md) [![License: MIT + GPL-3.0-only · see notices](https://img.shields.io/badge/license-MIT%20%2B%20GPL--3.0--only%20%c2%B7%20see%20notices-555555)](README.md#许可与第三方内容)
 
-> **重要说明**：本项目为**第三方非官方**工具（与 Anker / soundcore / 飞书无关）。当前已发布的 **`v1.2.1`**（`1.2.1+13`）提供由 GitHub Actions 构建的未签名 macOS universal 安装包（App 与驱动为 ad-hoc 签名，pkg 未签名、未公证；首个公开版 `1.1.5` 为仅源码发布），该历史构建按其发布时的许可说明（见对应 Release 与 `CHANGELOG.md`）。当前**源码树**（`v1.2.1` 之后、下一版本尚未发布）中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件。
+> **重要说明**：本项目为**第三方非官方**工具（与 Anker / soundcore / 飞书无关）。当前版本 **`v1.3.0`**（`1.3.0+14`）提供由 GitHub Actions 从冻结 tag/SHA 构建的未签名 macOS universal 安装包（App 与驱动为 ad-hoc 签名，pkg 未签名、未公证；首个公开版 `1.1.5` 为仅源码发布），并支持简体中文 / English 双语界面与菜单栏；`1.2.1` 及更早的历史构建按其发布时的许可说明（见对应 Release 与 `CHANGELOG.md`）。`v1.3.0` 及当前源码树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件。
 
 ## 快速开始
 
-1. **下载安装包**：打开 [v1.2.1 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.2.1) 下载 **`D3200Bridge-Installer.pkg`**。建议同时下载 `SHA256SUMS.txt` 在终端校验（校验单文件：`shasum -a 256 -c --ignore-missing SHA256SUMS.txt`；下载全部 14 个资产完整校验：`shasum -a 256 -c SHA256SUMS.txt`），任意 `FAIL` 请勿安装。
+1. **下载安装包**：打开 [v1.3.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) 下载 **`D3200Bridge-Installer.pkg`**。建议同时下载 `SHA256SUMS.txt` 在终端校验（校验单文件：`shasum -a 256 -c --ignore-missing SHA256SUMS.txt`；下载全部 14 个资产完整校验：`shasum -a 256 -c SHA256SUMS.txt`），任意 `FAIL` 请勿安装。
 2. **退出旧版并安装**：升级前先退出菜单栏里正在运行的旧版 `D3200 Bridge`；双击 `D3200Bridge-Installer.pkg`（或运行 `sudo installer -pkg "D3200Bridge-Installer.pkg" -target /`）并输入管理员密码。因 pkg 未签名、未公证，如被 Gatekeeper 拦截请按 [INSTALL.md](INSTALL.md) 仅本次放行（不要关闭 SIP 或 Gatekeeper）。
 3. **选麦克风并开录**：打开 `D3200 Bridge`，允许蓝牙与麦克风权限（macOS 15+ 首次 Wi-Fi 导出需允许「本地网络」）；在系统「声音 → 输入」选择 `soundcore Work`，在 Typeless 选 `Auto-detect (soundcore Work)` 或 `soundcore Work`（其他应用直接选 `soundcore Work`）；唤醒录音豆并连接后，点录音或按设备按键即可开始。
 

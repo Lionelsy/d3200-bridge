@@ -4,7 +4,7 @@
 
 > **非官方声明**：本项目是第三方、非官方项目，与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系。
 >
-> **未签名 / 未公证**：当前版本 `1.2.1+13`（发布为 tag `v1.2.1`）的 Release 二进制资产由 GitHub Actions 从冻结 tag/SHA 构建，先上传 Draft 再由维护者人工发布；App 与驱动为 ad-hoc 签名，安装包（pkg）未签名、未公证，没有 Apple Developer ID。首次打开可能被 Gatekeeper 拦截；不要关闭 SIP 或 Gatekeeper。首个公开版本 `1.1.5` 为仅源码发布。
+> **未签名 / 未公证**：当前版本 `1.3.0+14`（发布为 tag `v1.3.0`）的 Release 二进制资产由 GitHub Actions 从冻结 tag/SHA 构建，先上传 Draft 再由维护者人工发布；App 与驱动为 ad-hoc 签名，安装包（pkg）未签名、未公证，没有 Apple Developer ID。首次打开可能被 Gatekeeper 拦截；不要关闭 SIP 或 Gatekeeper。首个公开版本 `1.1.5` 为仅源码发布。
 
 本文面向准备安装、升级或卸载的普通用户：目标机器只需 macOS 与管理员密码，不需要 Xcode、Flutter 等开发环境。构建、测试或开发见 [从源码构建](docs/install-from-source.md)，旧版本升级与迁移细节见 [升级与迁移全文](docs/migrate-from-preview.md)。
 
@@ -15,7 +15,7 @@
 | 驱动 `CFBundleName` | `D3200 Mic`（bundle 内部值，不是虚拟麦克风的显示名） |
 | 蓝牙设备与虚拟麦克风显示名 | 都叫 `soundcore Work`（两个同名但不同的对象，见下文） |
 | 安装包 | 一键包 `D3200Bridge-Installer.pkg`；独立驱动包 `D3200Mic-Driver.pkg` |
-| 版本 / 版权 | `1.2.1+13`（tag `v1.2.1`）；`Copyright (c) 2026 Lionelsy` |
+| 版本 / 版权 | `1.3.0+14`（tag `v1.3.0`）；`Copyright (c) 2026 Lionelsy` |
 
 ---
 
@@ -25,19 +25,19 @@
 - **先退出旧 App**：点菜单栏图标 → 退出，或执行 `osascript -e 'quit app "D3200 Bridge"'`，避免旧进程占用桥接或仍指向旧设备名。
 - **会短暂中断音频**：安装或卸载驱动会重新加载 CoreAudio，系统音频短暂中断是正常现象；覆盖安装后首次启动桥接可能要等几十秒才就绪，稍等或重启 App 即可。
 - **不要手工操作 HAL**：不要手动把驱动复制到 `/Library/Audio/Plug-Ins/HAL/`，不要移除 ad-hoc 签名，不要创建聚合设备（Aggregate Device）；用安装包安装、用 `uninstall.sh` 卸载。
-- **两个安装包**：`D3200Bridge-Installer.pkg` 一键安装 App 与驱动；`D3200Mic-Driver.pkg` 只安装或修复虚拟麦克风驱动。请只从 [GitHub Releases](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.2.1) 下载，或按 [从源码构建](docs/install-from-source.md) 自行构建。
+- **两个安装包**：`D3200Bridge-Installer.pkg` 一键安装 App 与驱动；`D3200Mic-Driver.pkg` 只安装或修复虚拟麦克风驱动。请只从 [GitHub Releases](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) 下载，或按 [从源码构建](docs/install-from-source.md) 自行构建。
 - **适用范围**：本文只覆盖已构建好的 pkg；构建机要求（macOS 13.5+、Xcode 15+、Flutter 3.50.0 stable（3.47–3.49 未验证）、CocoaPods）与构建步骤见 [从源码构建](docs/install-from-source.md)。
 
 ---
 
 ## 安装
 
-**从 GitHub Release 安装（推荐）。** 打开 [v1.2.1 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.2.1)，把该 Release 的**全部 14 个资产**下载到同一个目录（例如「下载」文件夹；不要只挑 pkg 和校验文件）：
+**从 GitHub Release 安装（推荐）。** 打开 [v1.3.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0)，把该 Release 的**全部 14 个资产**下载到同一个目录（例如「下载」文件夹；不要只挑 pkg 和校验文件）：
 
 ```text
 D3200Bridge-Installer.pkg  D3200Mic-Driver.pkg  INSTALL-NOTES.txt
 uninstall.sh  build-manifest.txt  LICENSE  NOTICE  THIRD-PARTY.md
-LICENSES.tar.gz  D3200Bridge-1.2.1-source.tar.gz  SOURCE-SHA.txt
+LICENSES.tar.gz  D3200Bridge-1.3.0-source.tar.gz  SOURCE-SHA.txt
 RELEASE-INFO.txt  RELEASE-NOTES.md  SHA256SUMS.txt
 ```
 
@@ -205,7 +205,7 @@ sudo pkgutil --forget io.github.lionelsy.d3200mic.driver
 - **`blackhole-src/` 可构建驱动的代码与构建文件（GPL-3.0-only）**：`BlackHole/` 下的 C 源码与 plist、Xcode 工程及其 workspace/scheme、测试、安装/卸载脚本按 GPL-3.0-only 授权，并带 GPLv3 §5(a) 修改声明；全文见 [blackhole-src/LICENSE](blackhole-src/LICENSE)，修改声明见 [blackhole-src/NOTICE](blackhole-src/NOTICE)。该目录中的上游文档与品牌素材不由本项目重新许可。
 - **[blackhole-src/README.md](blackhole-src/README.md)（MIT）**：这是本项目重写的驱动说明，不是上游 README，作为仓库文档按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。
 - **图片与品牌素材不在许可授予范围内**：App 图标、App 内产品图、驱动图标、BlackHole 与 Apple 图片不在本项目的 MIT 或 GPL-3.0-only 授予范围内，权利归各自权利人；原有 26 个图片文件全部保留（详见 [NOTICE](NOTICE) 与 [THIRD-PARTY.md](THIRD-PARTY.md)）。
-- **驱动二进制的对应源码（GPLv3 §6）**：分发驱动二进制（`D3200Mic-Driver.pkg` 或 `D3200Bridge-Installer.pkg` 内的驱动）时，必须随包提供对应源码或 GPLv3 §6 允许的书面 offer。本仓库 Release 在同一 Release 随附固定 tag 的源码归档 `D3200Bridge-<version>-source.tar.gz`（`v1.2.1` 为 `D3200Bridge-1.2.1-source.tar.gz`）、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`。
+- **驱动二进制的对应源码（GPLv3 §6）**：分发驱动二进制（`D3200Mic-Driver.pkg` 或 `D3200Bridge-Installer.pkg` 内的驱动）时，必须随包提供对应源码或 GPLv3 §6 允许的书面 offer。本仓库 Release 在同一 Release 随附固定 tag 的源码归档 `D3200Bridge-<version>-source.tar.gz`（`v1.3.0` 为 `D3200Bridge-1.3.0-source.tar.gz`）、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`。
 - **全部软件依赖均采用 OSI 认可的开源许可**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。
 - 其余依赖的完整声明见 [THIRD-PARTY.md](THIRD-PARTY.md) 与 [LICENSES/](LICENSES/)。以上为事实与许可范围说明，不构成法律意见。
 

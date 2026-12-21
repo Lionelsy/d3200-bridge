@@ -4,7 +4,7 @@
 目标机器不需要 Xcode、Flutter、Swift 或任何开发环境；所有东西在打包时编译好，安装包只
 携带二进制。GitHub Releases 的未签名、未公证二进制资产由
 `.github/workflows/release-build.yml` 从冻结 tag/SHA 构建（`v1.2.0` 起的已发布 tag，
-当前 `v1.2.1`），经 `.github/workflows/release-upload.yml` 只上传到 Draft 后人工发布，
+当前 `v1.3.0`），经 `.github/workflows/release-upload.yml` 只上传到 Draft 后人工发布，
 流程见 [../docs/RELEASING.md](../docs/RELEASING.md)。需要从源码构建或 Release 资产
 不可用时，按 [../docs/install-from-source.md](../docs/install-from-source.md) 安装 Xcode 15+、Flutter 3.50.0 stable 与 CocoaPods 后构建。
 

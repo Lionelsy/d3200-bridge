@@ -63,8 +63,8 @@ helper 稳定运行 ≥10 s 后才归零（`_stableRun` + `_helperUptime`），�
    `--app <bundle>`）确认内嵌 helper 是否与当前桥接源码一致。
 
 `packaging/build-driver.sh` 与 `packaging/build-installer.sh` 的版本默认从
-`soundcore-manager/pubspec.yaml` 的 `version` 解析（当前源码 `1.2.1+13`，构建脚本得到短版本
-`1.2.1` 与构建号 `13`，注入驱动 `Info.plist` 与 pkg 组件）；格式非法或缺 `+BUILD` 后缀时
+`soundcore-manager/pubspec.yaml` 的 `version` 解析（当前源码 `1.3.0+14`，构建脚本得到短版本
+`1.3.0` 与构建号 `14`，注入驱动 `Info.plist` 与 pkg 组件）；格式非法或缺 `+BUILD` 后缀时
 直接失败，不会编造版本号。`VERSION`（仅短版本）与 `BUILD_NUMBER`（纯数字）可显式覆盖。
 pkg receipt、安装包与 App 版本必须一致，否则 `installer`/`pkgutil` 无法区分构建。
 

@@ -4,7 +4,7 @@
 
 > **Unofficial notice:** This is a third-party, unofficial project. It is not affiliated with, sponsored by, authorized by, or endorsed by Anker Innovations, soundcore, or ByteDance / Feishu (Lark).
 >
-> **Unsigned / not notarized:** The Release binary assets of the current version `1.2.1+13` (published as tag `v1.2.1`) are built by GitHub Actions from a frozen tag/SHA, uploaded to a Draft first and then published manually by the maintainer; the app and driver are ad-hoc signed, and the installer packages (pkg) are unsigned and not notarized, with no Apple Developer ID. The first launch may be blocked by Gatekeeper; do not disable SIP or Gatekeeper. The first public version `1.1.5` was a source-only release.
+> **Unsigned / not notarized:** The Release binary assets of the current version `1.3.0+14` (published as tag `v1.3.0`) are built by GitHub Actions from a frozen tag/SHA, uploaded to a Draft first and then published manually by the maintainer; the app and driver are ad-hoc signed, and the installer packages (pkg) are unsigned and not notarized, with no Apple Developer ID. The first launch may be blocked by Gatekeeper; do not disable SIP or Gatekeeper. The first public version `1.1.5` was a source-only release.
 
 This guide is for regular users who are about to install, upgrade, or uninstall D3200 Bridge: the target machine only needs macOS and an administrator password, not a developer environment such as Xcode or Flutter. For building, testing, or development see [Build from source](docs/install-from-source.en.md); for old-version upgrade and migration details see the [full upgrade and migration guide](docs/migrate-from-preview.en.md).
 
@@ -15,7 +15,7 @@ This guide is for regular users who are about to install, upgrade, or uninstall 
 | Driver `CFBundleName` | `D3200 Mic` (internal bundle value, not the virtual microphone display name) |
 | Bluetooth device and virtual microphone display name | both `soundcore Work` (two different objects with the same name, see below) |
 | Packages | one-click `D3200Bridge-Installer.pkg`; driver-only `D3200Mic-Driver.pkg` |
-| Version / copyright | `1.2.1+13` (tag `v1.2.1`); `Copyright (c) 2026 Lionelsy` |
+| Version / copyright | `1.3.0+14` (tag `v1.3.0`); `Copyright (c) 2026 Lionelsy` |
 
 ---
 
@@ -25,19 +25,19 @@ This guide is for regular users who are about to install, upgrade, or uninstall 
 - **Quit the old app first**: click the menu-bar icon → Quit (退出), or run `osascript -e 'quit app "D3200 Bridge"'`, so an old process does not hold the bridge or still target the old device name.
 - **Brief audio interruption**: installing or uninstalling the driver reloads CoreAudio, so a brief system audio interruption is normal; after an overwrite install, the first bridge start may wait tens of seconds before it is ready — wait a moment or restart the app.
 - **Do not operate on HAL by hand**: do not manually copy the driver into `/Library/Audio/Plug-Ins/HAL/`, do not remove the ad-hoc signature, and do not create an Aggregate Device; install with the installer package and uninstall with `uninstall.sh`.
-- **Two packages**: `D3200Bridge-Installer.pkg` installs the app and driver in one step; `D3200Mic-Driver.pkg` only installs or repairs the virtual microphone driver. Download only from [GitHub Releases](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.2.1), or build it yourself following [Build from source](docs/install-from-source.en.md).
+- **Two packages**: `D3200Bridge-Installer.pkg` installs the app and driver in one step; `D3200Mic-Driver.pkg` only installs or repairs the virtual microphone driver. Download only from [GitHub Releases](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0), or build it yourself following [Build from source](docs/install-from-source.en.md).
 - **Scope**: this guide only covers an already-built pkg; build-machine requirements (macOS 13.5+, Xcode 15+, Flutter 3.50.0 stable (3.47–3.49 untested), CocoaPods) and build steps are in [Build from source](docs/install-from-source.en.md).
 
 ---
 
 ## Install
 
-**Install from GitHub Release (recommended).** Open the [v1.2.1 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.2.1) and download **all 14 assets** of that Release into one directory (for example your Downloads folder; do not pick only the pkg and the checksum file):
+**Install from GitHub Release (recommended).** Open the [v1.3.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) and download **all 14 assets** of that Release into one directory (for example your Downloads folder; do not pick only the pkg and the checksum file):
 
 ```text
 D3200Bridge-Installer.pkg  D3200Mic-Driver.pkg  INSTALL-NOTES.txt
 uninstall.sh  build-manifest.txt  LICENSE  NOTICE  THIRD-PARTY.md
-LICENSES.tar.gz  D3200Bridge-1.2.1-source.tar.gz  SOURCE-SHA.txt
+LICENSES.tar.gz  D3200Bridge-1.3.0-source.tar.gz  SOURCE-SHA.txt
 RELEASE-INFO.txt  RELEASE-NOTES.md  SHA256SUMS.txt
 ```
 
@@ -205,7 +205,7 @@ Firmware boundary: binding-key authentication for firmware 03.56+ is not impleme
 - **Buildable driver code and build files in `blackhole-src/` (GPL-3.0-only)**: the C sources and plist under `BlackHole/`, the Xcode project with its workspace/scheme, the tests, and the install/uninstall scripts are licensed GPL-3.0-only with a GPLv3 §5(a) modification notice; the full license is in [blackhole-src/LICENSE](blackhole-src/LICENSE) and the modification notice in [blackhole-src/NOTICE](blackhole-src/NOTICE). Upstream documentation and brand assets in that directory are not relicensed by this project.
 - **[blackhole-src/README.md](blackhole-src/README.md) (MIT)**: this is a driver description rewritten by this project, not the upstream README; it is licensed MIT as repository documentation and is not part of “upstream documentation and brand assets that are not relicensed”.
 - **Images and brand assets are outside the license grant**: the App icon, in-app product images, driver icon, and BlackHole and Apple images are not covered by this project's MIT or GPL-3.0-only grant and remain with their respective owners; all 26 existing image files are retained (see [NOTICE](NOTICE) (Chinese) and [THIRD-PARTY.md](THIRD-PARTY.md) (Chinese)).
-- **Corresponding Source for the driver binaries (GPLv3 §6)**: when distributing the driver binary (`D3200Mic-Driver.pkg` or the driver inside `D3200Bridge-Installer.pkg`), you must provide the Corresponding Source with the binary or a written offer permitted by GPLv3 §6. This repository's Release includes in the same Release the frozen-tag source archive `D3200Bridge-<version>-source.tar.gz` (`D3200Bridge-1.2.1-source.tar.gz` for `v1.2.1`), `LICENSE`, `NOTICE`, `THIRD-PARTY.md`, and `LICENSES.tar.gz`.
+- **Corresponding Source for the driver binaries (GPLv3 §6)**: when distributing the driver binary (`D3200Mic-Driver.pkg` or the driver inside `D3200Bridge-Installer.pkg`), you must provide the Corresponding Source with the binary or a written offer permitted by GPLv3 §6. This repository's Release includes in the same Release the frozen-tag source archive `D3200Bridge-<version>-source.tar.gz` (`D3200Bridge-1.3.0-source.tar.gz` for `v1.3.0`), `LICENSE`, `NOTICE`, `THIRD-PARTY.md`, and `LICENSES.tar.gz`.
 - **Every software dependency is under an OSI-approved open-source license**: Every software dependency in the current dependency tree is under an OSI-approved open-source license; the tree contains no component under a custom, non-commercial or source-available license. This statement covers the software dependency tree only (`soundcore-manager/pubspec.lock`, `LICENSES/pub-dependencies.tsv`, and native components); BLE is implemented by the app's native Swift layer directly using the system CoreBluetooth framework, with no third-party BLE component; Material Icons (CC BY 4.0 font asset), images and brand assets, and the upstream documentation and assets retained under `blackhole-src/` are outside its scope.
 - Complete notices for other dependencies are in [THIRD-PARTY.md](THIRD-PARTY.md) (Chinese) and [LICENSES/](LICENSES/). The above describes facts and license scope and is not legal advice.
 

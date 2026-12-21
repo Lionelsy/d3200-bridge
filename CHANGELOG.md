@@ -12,17 +12,35 @@
 
 - 首个公开版本是 **1.1.5**，源码版本 `1.1.5+7`（`soundcore-manager/pubspec.yaml` 的
   `version`）。
-- 当前源码版本是 `1.2.1+13`（同一 `version` 字段），已发布为 tag `v1.2.1` 的未签名
-  二进制 Release（GitHub Actions 从冻结 tag/SHA 构建；见下）。
+- 当前源码版本是 `1.3.0+14`（同一 `version` 字段），对应发布 tag `v1.3.0` 的未签名
+  二进制 Release（GitHub Actions 从冻结 tag/SHA 构建，上传 Draft 后由维护者人工复核并
+  手动发布；见下）。
 - 公开历史从全新的单一根提交开始；此前只在本地出现过的版本与构建记录不在公开历史中，
   所以不列旧版本条目或提交号。
 - 本文件只记录代码与构建层面的变化。涉及 BLE 配对/电量、设备按键录音、自动删除、驱动重载
   等硬件行为的变化，在真机验收前不会写成“已验证”。
 
-## [Unreleased]
+## [1.3.0+14] — 2026-12-21
+
+对应发布 tag `v1.3.0`（未签名二进制 Release，由 GitHub Actions 从冻结 tag/SHA 构建，上传
+Draft 后由维护者人工复核并手动发布）。本轮包含可选 ASR 原生 `/inference` 协议与示例、
+原生 CoreBluetooth 与全 OSI 依赖、简体中文 / English 双语与 macOS 界面本地化；以下只记录
+代码、测试与构建层面的变化。离线检查与单元测试通过不等于真机硬件验证，涉及真实录音豆、
+BLE 配对/连接、设备按键录音、自动删除、Wi‑Fi 导出/热点、驱动重载与 CoreAudio 实际输出、
+界面语言切换与系统资源语言等仍须在部署机实测，不在此标记为已验证。
 
 ### Added
 
+- 可选实时转写新增原生 `/inference` 协议（如 whisper.cpp server）：设置页可选「OpenAI 兼容 /
+  原生 /inference」，原生协议只以 `GET /health` 探测、固定走批量 `POST /inference`
+  （multipart 字段为 `file`、`response_format=json`、可选 `language`，不发送 `model`），
+  API Key 留空时匿名发送、选择原生协议时传输模式锁定为批量；`asr_settings.json` 缺省或未知
+  协议按 `openai` 读取以兼容旧配置。快速预设增加到四条（OpenAI / Groq / 本地服务
+  `http://127.0.0.1:8390` / whisper.cpp `http://127.0.0.1:8080`），「发送测试音频」按当前
+  协议上传；已保存录音的「转写 / 重新转写」保持可用。
+- 新增可选示例 `examples/asr-shims/`：whisper.cpp server 直连原生 `/inference` 的说明，以及
+  仅使用 Python 3 标准库、为 mlx-whisper 提供 OpenAI 兼容端点的 `mlx_whisper_shim.py`；示例
+  不随安装包打包，仓库仍不内置生产 ASR 服务、模型、权重或运行时。
 - App 界面新增简体中文与 English 双语，并在 设置 → 语言 提供「跟随系统 / 简体中文 /
   English」三档选择（`app_settings.json` 的 `appLocale` 键，默认跟随系统，选择后即时切换并
   持久化）。「跟随系统」按 macOS 首选语言列表顺序解析：简体中文（`zh` 且不是 `Hant`、国家码
@@ -44,6 +62,8 @@
 
 ### Changed
 
+- 拆分核心 Dart 控制器、页面与服务以及 Swift 桥接源码为按职责拆分的模块，并将 381 个测试按
+  领域目录整理；无行为、版本或分发变化。
 - BLE 改由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth
   （`soundcore-manager/macos/Runner/Ble/`），不引入第三方 BLE 组件；Dart 侧通过
   `BleTransport` 端口访问原生层。当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，
@@ -61,6 +81,9 @@
 - 原生 RunnerTests 新增菜单栏本地化与 bundle 本地化资源用例（需要 GUI 会话，不进 CI）；
   英文布局矩阵、文案长度预算与生成代码检查在离线测试中覆盖。真机界面语言切换、主菜单与
   权限弹窗语言尚未在真机上验收，不在此标记为已验证。
+- **版本号升为 `1.3.0+14`**：`soundcore-manager/pubspec.yaml` 的 `version` 由
+  `1.2.1+13` 升为 `1.3.0+14`；公开文档当前源码版本、Release tag、驱动源码头部版本说明与
+  构建脚本注释示例同步（构建脚本取短版本 `1.3.0` 与构建号 `14`）。
 
 ### Removed
 
