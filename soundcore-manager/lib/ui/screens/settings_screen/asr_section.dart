@@ -316,6 +316,15 @@ class _AsrSectionState extends State<_AsrSection> {
       AsrProviderIds.doubaoStream => l.settingsAsrProviderDoubao,
       AsrProviderIds.xfyunIat => l.settingsAsrProviderXfyunIat,
       AsrProviderIds.xfyunLfasr => l.settingsAsrProviderXfyunLfasr,
+      AsrProviderIds.xfyunRtasr => l.settingsAsrProviderXfyunRtasr,
+      AsrProviderIds.dashscopeParaformer =>
+        l.settingsAsrProviderDashscopeParaformer,
+      AsrProviderIds.dashscopeQwenAsr =>
+        l.settingsAsrProviderDashscopeQwenAsr,
+      AsrProviderIds.deepgramNova => l.settingsAsrProviderDeepgram,
+      AsrProviderIds.elevenLabsScribe => l.settingsAsrProviderElevenLabs,
+      AsrProviderIds.togetherRealtime =>
+        l.settingsAsrProviderTogetherRealtime,
       _ => providerId,
     };
   }
@@ -332,6 +341,12 @@ class _AsrSectionState extends State<_AsrSection> {
       'doubao' => l.settingsAsrProviderDoubao,
       'xfyunIat' => l.settingsAsrProviderXfyunIat,
       'xfyunLfasr' => l.settingsAsrProviderXfyunLfasr,
+      'xfyunRtasr' => l.settingsAsrProviderXfyunRtasr,
+      'dashscopeParaformer' => l.settingsAsrProviderDashscopeParaformer,
+      'dashscopeQwenAsr' => l.settingsAsrProviderDashscopeQwenAsr,
+      'deepgramNova' => l.settingsAsrProviderDeepgram,
+      'elevenLabsScribe' => l.settingsAsrProviderElevenLabs,
+      'togetherRealtime' => l.settingsAsrProviderTogetherRealtime,
       _ => entry.label,
     };
   }
@@ -386,6 +401,12 @@ class _AsrSectionState extends State<_AsrSection> {
       AsrProviderIds.doubaoStream => 'openspeech.bytedance.com',
       AsrProviderIds.xfyunIat => 'iat-api.xfyun.cn',
       AsrProviderIds.xfyunLfasr => 'raasr.xfyun.cn',
+      AsrProviderIds.xfyunRtasr => 'rtasr.xfyun.cn',
+      AsrProviderIds.dashscopeParaformer => 'dashscope.aliyuncs.com',
+      AsrProviderIds.dashscopeQwenAsr => 'dashscope.aliyuncs.com',
+      AsrProviderIds.deepgramNova => 'api.deepgram.com',
+      AsrProviderIds.elevenLabsScribe => 'api.elevenlabs.io',
+      AsrProviderIds.togetherRealtime => 'api.together.ai',
       AsrProviderIds.inference => '127.0.0.1',
       _ => providerId,
     };
@@ -416,7 +437,15 @@ class _AsrSectionState extends State<_AsrSection> {
         providerId == AsrProviderIds.xfyunIat) {
       _protocol = AsrApiProtocol.openAi;
       _mode = AsrMode.stream;
-    } else if (providerId == AsrProviderIds.xfyunLfasr) {
+    } else if (providerId == AsrProviderIds.xfyunRtasr ||
+        providerId == AsrProviderIds.dashscopeParaformer ||
+        providerId == AsrProviderIds.deepgramNova ||
+        providerId == AsrProviderIds.togetherRealtime) {
+      _protocol = AsrApiProtocol.openAi;
+      _mode = AsrMode.stream;
+    } else if (providerId == AsrProviderIds.xfyunLfasr ||
+        providerId == AsrProviderIds.dashscopeQwenAsr ||
+        providerId == AsrProviderIds.elevenLabsScribe) {
       _protocol = AsrApiProtocol.openAi;
       _mode = AsrMode.batch;
     } else {

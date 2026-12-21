@@ -44,6 +44,22 @@ String xfyunLfasrSigna({
   return base64.encode(signature);
 }
 
+/// Canonical RTASR handshake signature:
+/// `Base64(HMAC-SHA1(MD5hex(appid + ts), apiKey))`.
+///
+/// The HMAC input is the lowercase hex string of the MD5 digest, matching the
+/// iFlytek WebAPI signing convention. The golden vector lives in tests.
+String xfyunRtasrSigna({
+  required String appId,
+  required String apiKey,
+  required int timestampSeconds,
+}) {
+  final digestHex = xfyunMd5Hex('$appId$timestampSeconds');
+  final mac = HMac(SHA1Digest(), 64);
+  final signature = _hmac(utf8.encode(apiKey), utf8.encode(digestHex), mac);
+  return base64.encode(signature);
+}
+
 /// Signature parameter for the IAT handshake URL.
 String xfyunIatSignature({
   required String host,

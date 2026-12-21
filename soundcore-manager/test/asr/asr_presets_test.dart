@@ -215,7 +215,7 @@ void main() {
       expect(byId['custom']!.protocol, AsrApiProtocol.openAi);
       expect(byId['custom']!.options['fieldProfile'], 'openai');
 
-      expect(transcriptionProviderCatalog, hasLength(11));
+      expect(transcriptionProviderCatalog, hasLength(17));
       final catalog = {
         for (final entry in transcriptionProviderCatalog) entry.id: entry,
       };
@@ -233,6 +233,12 @@ void main() {
           'doubao',
           'xfyunIat',
           'xfyunLfasr',
+          'xfyunRtasr',
+          'dashscopeParaformer',
+          'dashscopeQwenAsr',
+          'deepgramNova',
+          'elevenLabsScribe',
+          'togetherRealtime',
         },
       );
       for (final entry in transcriptionProviderCatalog) {
@@ -242,13 +248,19 @@ void main() {
         expect(entry.note.trim(), isNotEmpty);
         expect(
           entry.providerId,
-          anyOf(
+          isIn(<String>[
             'openAi',
             'inference',
             'doubaoStream',
             'xfyunIat',
             'xfyunLfasr',
-          ),
+            'xfyunRtasr',
+            'dashscopeParaformer',
+            'dashscopeQwenAsr',
+            'deepgramNova',
+            'elevenLabsScribe',
+            'togetherRealtime',
+          ]),
         );
       }
       for (final entry in catalog.values) {

@@ -48,6 +48,12 @@ class TranscriptMetadata {
     AsrProviderIds.doubaoStream,
     AsrProviderIds.xfyunIat,
     AsrProviderIds.xfyunLfasr,
+    AsrProviderIds.xfyunRtasr,
+    AsrProviderIds.dashscopeParaformer,
+    AsrProviderIds.dashscopeQwenAsr,
+    AsrProviderIds.deepgramNova,
+    AsrProviderIds.elevenLabsScribe,
+    AsrProviderIds.togetherRealtime,
   };
 
   factory TranscriptMetadata.fromJson(Map json) {

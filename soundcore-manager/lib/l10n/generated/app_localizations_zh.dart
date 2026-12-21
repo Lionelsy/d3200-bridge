@@ -4537,6 +4537,24 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAsrProviderCustom => '自定义';
 
   @override
+  String get settingsAsrProviderXfyunRtasr => '科大讯飞·实时语音转写';
+
+  @override
+  String get settingsAsrProviderDashscopeParaformer => '阿里云百炼·实时转写';
+
+  @override
+  String get settingsAsrProviderDashscopeQwenAsr => '阿里云百炼·批量转写';
+
+  @override
+  String get settingsAsrProviderDeepgram => 'Deepgram';
+
+  @override
+  String get settingsAsrProviderElevenLabs => 'ElevenLabs';
+
+  @override
+  String get settingsAsrProviderTogetherRealtime => 'Together 实时转写';
+
+  @override
   String get settingsAsrProfileEditTooltip => '编辑';
 
   @override

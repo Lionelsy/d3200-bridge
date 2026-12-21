@@ -38,7 +38,7 @@
 
 ## 示例
 
-实时转写是可选功能，支持 OpenAI 兼容与原生 `/inference` 两种协议，设置页提供 OpenAI / Groq / 本地服务 / whisper.cpp 四条快速预设；仓库不内置生产 ASR 服务、模型、权重或运行时。以下示例仅供自行搭建本地 ASR 服务时参考，不随安装包打包。
+实时转写是可选功能，提供多服务配置中心，支持 OpenAI 兼容、原生 `/inference` 与多家云端服务商适配器（内置 17 条预设）；仓库不内置生产 ASR 服务、模型、权重或运行时。以下示例仅供自行搭建本地 ASR 服务时参考，不随安装包打包。
 
 | 路径 | 受众 | 语言 | 用途 |
 |---|---|---|---|
@@ -77,7 +77,7 @@
 | [packaging/install-notes.txt](../packaging/install-notes.txt) | 最终用户（随 Release 提供） | 中文 | 精简安装说明：校验和、Gatekeeper 放行、安装、升级与卸载。 |
 | [packaging/driver/DEPRECATED.md](../packaging/driver/DEPRECATED.md) | 维护者 / 迁移用户 | English | 两代历史遗留驱动 bundle 的文件名与 bundle ID 对照（只按文件名 + bundle ID 判断）。 |
 | [bridge/README.md](../bridge/README.md) | 贡献者 / 调试者 | 中文 | `pcm2blackhole` 桥接原理、构建、调试、自测与故障排查。 |
-| [soundcore-manager/README.md](../soundcore-manager/README.md) | 贡献者 / 调试者 | 中文 | Flutter App 的结构、构建、运行、测试与可选实时转写说明（OpenAI 兼容与原生 `/inference` 两种协议）。 |
+| [soundcore-manager/README.md](../soundcore-manager/README.md) | 贡献者 / 调试者 | 中文 | Flutter App 的结构、构建、运行、测试与可选实时转写说明（多服务配置中心、本地与云端适配器）。 |
 | [docs/ui/design-technical-spec.md](ui/design-technical-spec.md) | 贡献者 / 设计维护者 | 中文 | 菜单栏 NSPopover、多选整理与分阶段实施的交互与技术设计规格。 |
 | [docs/ui/design-visual-spec.md](ui/design-visual-spec.md) | 贡献者 / 设计维护者 | 中文 | 音频工作台的视觉设计规格与落地更新记录。 |
 | [docs/images/README.md](images/README.md) | 截图贡献者 / 维护者 | 中文 | 截图与占位图规范；当前唯一占位图 `docs/images/workbench-placeholder.svg` 为本项目原创示意图、按 MIT 授权，不属于 `NOTICE` 的 26 个第三方/品牌图片。 |

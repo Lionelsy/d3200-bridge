@@ -7889,6 +7889,42 @@ abstract class AppLocalizations {
   /// **'自定义'**
   String get settingsAsrProviderCustom;
 
+  /// No description provided for @settingsAsrProviderXfyunRtasr.
+  ///
+  /// In zh, this message translates to:
+  /// **'科大讯飞·实时语音转写'**
+  String get settingsAsrProviderXfyunRtasr;
+
+  /// No description provided for @settingsAsrProviderDashscopeParaformer.
+  ///
+  /// In zh, this message translates to:
+  /// **'阿里云百炼·实时转写'**
+  String get settingsAsrProviderDashscopeParaformer;
+
+  /// No description provided for @settingsAsrProviderDashscopeQwenAsr.
+  ///
+  /// In zh, this message translates to:
+  /// **'阿里云百炼·批量转写'**
+  String get settingsAsrProviderDashscopeQwenAsr;
+
+  /// No description provided for @settingsAsrProviderDeepgram.
+  ///
+  /// In zh, this message translates to:
+  /// **'Deepgram'**
+  String get settingsAsrProviderDeepgram;
+
+  /// No description provided for @settingsAsrProviderElevenLabs.
+  ///
+  /// In zh, this message translates to:
+  /// **'ElevenLabs'**
+  String get settingsAsrProviderElevenLabs;
+
+  /// No description provided for @settingsAsrProviderTogetherRealtime.
+  ///
+  /// In zh, this message translates to:
+  /// **'Together 实时转写'**
+  String get settingsAsrProviderTogetherRealtime;
+
   /// No description provided for @settingsAsrProfileEditTooltip.
   ///
   /// In zh, this message translates to:

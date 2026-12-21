@@ -157,9 +157,10 @@ class _ProfileTakeSession implements _TakeSessionHandle {
           _startLfasrBatch();
           return;
         }
-      } else if (adapter is AsrOpenAiAdapter &&
+      } else if (adapter.capabilities.supportsBatch &&
           (profile.mode == AsrMode.batch ||
-              service._transport == _Transport.batch)) {
+              service._transport == _Transport.batch ||
+              !adapter.capabilities.supportsStream)) {
         _startBatch();
         return;
       } else {

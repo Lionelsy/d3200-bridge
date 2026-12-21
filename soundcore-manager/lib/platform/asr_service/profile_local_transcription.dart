@@ -191,6 +191,84 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
           return result.text;
 
         default:
+          if (adapter.capabilities.supportsStream &&
+              adapter.capabilities.fileViaStream) {
+            await verify();
+            final completer = Completer<String>();
+            var settled = false;
+            void succeed(String text) {
+              if (settled || completer.isCompleted) return;
+              settled = true;
+              completer.complete(text);
+            }
+
+            void fail(AsrProviderError error) {
+              if (settled || completer.isCompleted) return;
+              settled = true;
+              completer.completeError(AsrProviderException(error));
+            }
+
+            AsrStreamSession? session;
+            StreamSubscription<AsrStreamEvent>? sub;
+            try {
+              callbacks.onProgress(0);
+              session = adapter.openStream(
+                profile,
+                bundle,
+                AsrStreamOutput(
+                  onFinal: succeed,
+                  onError: fail,
+                ),
+              );
+              sub = session.events.listen(
+                (event) {
+                  if (event.type == AsrStreamEventType.finalText) {
+                    succeed(event.text ?? '');
+                  } else if (event.type == AsrStreamEventType.error &&
+                      event.error != null) {
+                    fail(event.error!);
+                  }
+                },
+              );
+              unawaited(completer.future.then((_) {}, onError: (_) {}));
+              const chunk = 3200;
+              for (var offset = 0; offset < pcm16k.length; offset += chunk) {
+                await verify();
+                final end = offset + chunk < pcm16k.length
+                    ? offset + chunk
+                    : pcm16k.length;
+                session.sendPcm16(Uint8List.sublistView(pcm16k, offset, end));
+                callbacks.onProgress(progress(end, pcm16k.length));
+                await Future<void>.delayed(Duration.zero);
+              }
+              await verify();
+              await session.close();
+              final text = await Future.any<String>(<Future<String>>[
+                completer.future,
+                abort.whenAborted.then<String>((_) {
+                  throw const AsrRequestCancelledException();
+                }),
+              ]).timeout(timeout);
+              await verify();
+              return text;
+            } on AsrRequestCancelledException {
+              rethrow;
+            } on AsrProviderException catch (error) {
+              failWithKey(error.error.userMessageKey);
+            } on AsrTransportException catch (error) {
+              failWithMessage(error.message);
+            } finally {
+              await sub?.cancel();
+              final active = session;
+              if (active != null) {
+                try {
+                  await active.close().timeout(const Duration(seconds: 1));
+                } catch (_) {
+                  // Best effort: the session may already be closed or failed.
+                }
+              }
+            }
+          }
           if (adapter.capabilities.supportsBatch) {
             await verify();
             final chunkBytes =

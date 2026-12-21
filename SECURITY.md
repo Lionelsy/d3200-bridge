@@ -81,10 +81,24 @@ PCM 内容，但仍可能包含设备标识与路径。
 
 ## 可选的 ASR 功能
 
-App 保留可选的 ASR（语音转写）功能代码，支持 OpenAI 兼容与原生 `/inference` 两种协议；
-**本仓库不内置生产 ASR 服务、模型、权重或运行时**，也不随 App 或驱动安装包分发，属于可选
-功能。它不参与 `PcmTap → pcm2blackhole → soundcore Work` 麦克风链路。启用时请注意：
+App 保留可选的 ASR（语音转写）功能代码，支持本地 OpenAI 兼容 / 原生 `/inference` 服务与
+多家云端服务商适配器（火山引擎豆包流式、科大讯飞语音听写 / 录音文件 / 实时语音转写、
+阿里云百炼实时 / 批量、Deepgram、ElevenLabs、Together 实时转写）；**本仓库不内置生产 ASR
+服务、模型、权重或运行时**，也不随 App 或驱动安装包分发，属于可选功能。实时转写默认关闭，
+它不参与 `PcmTap → pcm2blackhole → soundcore Work` 麦克风链路。启用时请注意：
 
+- 多服务配置保存在 `asr_profiles.json`（schema 2），只存服务地址、模型、语言、选项与
+  `secretRef` 引用，不写入明文凭据；旧版 `asr_settings.json` 只在首次加载时只读迁移一次，
+  不删除或改写，迁移结果写入失败时当次只读展示并在下次启动重试。
+- 每个服务的凭据按 profile 隔离保存在系统 Keychain（service
+  `io.github.lionelsy.d3200bridge.asr`，account `profile.<profileId>`）；Keychain 不可用时
+  回退到 App 容器内 0600 文件 `Library/Application Support/AnkerRecorder/asr_secrets/<profileId>.json`
+  或内存。不要跨 profile 复制凭据，也不要把旧版只读迁移引用当作新服务凭据使用。
+- **按需联网、无后台出站**：关闭实时转写且不点击测试或转写时，App 不会向任何 ASR 服务
+  发起请求，没有后台轮询或自动上传。只有用户主动发送测试音频、对已保存录音发起转写、
+  开启实时转写（触发一次探测）、在实时转写已开启时切换启用服务，或录音且实时转写开启时，
+  音频才会发送到当前启用的 profile 所指向的服务；使用云端服务时音频会离开本机并受服务商
+  条款与隐私政策约束，请先核对服务地址与对应隐私政策。
 - 仓库与安装包不含生产 ASR 服务端、模型权重或运行时；`examples/asr-shims/` 只提供不随
   安装包打包的可选示例（按项目 MIT 许可），其中 `mlx_whisper_shim.py` 仅使用 Python 3
   标准库并在转写时惰性调用你自行安装的第三方运行时，不内置模型、权重或运行时。如需启用，
@@ -92,8 +106,11 @@ App 保留可选的 ASR（语音转写）功能代码，支持 OpenAI 兼容与�
 - 服务由使用者自行配置监听地址、鉴权与 TLS；**不要**把未加鉴权的明文服务暴露到公网或
   不可信局域网。`examples/asr-shims/mlx_whisper_shim.py` 默认无鉴权且只绑定
   `127.0.0.1:8390`。
-- ASR 的 API Key 不要写进命令行参数（会出现在同机其他用户的 `ps` 输出里）或提交到仓库；
-  用环境变量或本机凭据存储。
+- ASR 的 API Key / Access Token / APISecret 等凭据不要写进命令行参数（会出现在同机其他
+  用户的 `ps` 输出里）或提交到仓库；用 App 内的 profile 凭据存储或环境变量。日志与错误
+  信息会对常见凭据形式脱敏，但脱敏不能替代人工检查，公开前请再次核对。
+- 云端适配器只通过本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端
+  验证；服务商接口、模型可用性、配额与计费以官方为准。
 
 ## 构建与供应链
 
@@ -109,6 +126,12 @@ App 保留可选的 ASR（语音转写）功能代码，支持 OpenAI 兼容与�
   证书。
 - 安装驱动会写 `/Library/Audio/Plug-Ins/HAL/` 并让 `coreaudiod` 重新加载；这是用户在自己
   机器上的显式操作，贡献者与 CI 都不应自动执行。
+
+5. **ASR 配置与凭据存储。** 多服务配置保存在 `asr_profiles.json`，每个 profile 的敏感
+   凭据按 profile 隔离保存在 Keychain 或容器内 0600 文件 / 内存；旧版 `asr_settings.json`
+   与旧凭据只读迁移、不删除，迁移写入失败时只读展示并在下次启动重试。凭据不会写入配置
+   JSON；删除 profile 只删除该 profile 自己的凭据，不会删除旧版只读引用或其它 profile
+   的数据。日志与错误信息会脱敏，但不要将真实密钥写入命令行、仓库或公开 issue。
 
 ## 不在范围内
 

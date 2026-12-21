@@ -5005,6 +5005,25 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsAsrProviderCustom => 'Custom';
 
   @override
+  String get settingsAsrProviderXfyunRtasr => 'iFlytek Realtime';
+
+  @override
+  String get settingsAsrProviderDashscopeParaformer =>
+      'Alibaba DashScope Realtime';
+
+  @override
+  String get settingsAsrProviderDashscopeQwenAsr => 'Alibaba DashScope Batch';
+
+  @override
+  String get settingsAsrProviderDeepgram => 'Deepgram';
+
+  @override
+  String get settingsAsrProviderElevenLabs => 'ElevenLabs';
+
+  @override
+  String get settingsAsrProviderTogetherRealtime => 'Together Realtime';
+
+  @override
   String get settingsAsrProfileEditTooltip => 'Edit';
 
   @override

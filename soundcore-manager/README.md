@@ -140,18 +140,23 @@ flutter test
 ## 可选实时转写
 
 App 是纯客户端，只连接用户自行配置或自建的 ASR 服务（本地或云端；默认关闭，服务不可用
-不影响录音和虚拟麦克风），支持 OpenAI 兼容与原生 `/inference` 两种协议。**本仓库不内置
-生产 ASR 服务、模型、权重或运行时**；本仓库只保留 App 侧客户端功能代码，它是可选功能，
-不属于麦克风链路。
+不影响录音和虚拟麦克风），提供多服务配置中心（`asr_profiles.json`，可添加 / 编辑 / 删除
+多个服务并切换启用项或关闭），支持 OpenAI 兼容、原生 `/inference` 与多家云端服务商适配器。
+**本仓库不内置生产 ASR 服务、模型、权重或运行时**；本仓库只保留 App 侧客户端功能代码，
+它是可选功能，不属于麦克风链路。
 
-设置页提供 OpenAI / Groq / 本地服务（OpenAI 兼容，默认 `http://127.0.0.1:8390`）/
-whisper.cpp（原生 `/inference`，默认 `http://127.0.0.1:8080`，批量、免 Key）四条快速预设，
-地址一律不带 `/v1`，选中后自动填入地址、模型、协议与推荐传输模式；选择原生 `/inference`
-时传输模式固定为批量。可用 1.5 秒代码合成音「发送测试音频」按当前协议发一次真实上传；
-实测只证明服务接受上传并返回响应，不证明录音链路或流式模式。自行搭建本地 ASR 服务可参考
-[examples/asr-shims/README.md](../examples/asr-shims/README.md)：whisper.cpp server 可直连
-原生 `/inference`，`mlx_whisper_shim.py` 为 mlx-whisper 提供 OpenAI 兼容端点；示例不随
-安装包打包，也不内置模型、权重或运行时。
+设置页内置 17 条预设（本地 / 自定义 / 云端），包括 OpenAI、Groq、SiliconFlow、Together、
+Mistral、自定义 OpenAI 兼容服务、本地免 Key 服务（`http://127.0.0.1:8390`）、whisper.cpp
+（原生 `/inference`，默认 `http://127.0.0.1:8080`，批量、免 Key）以及火山引擎豆包、科大讯飞
+（语音听写 / 录音文件 / 实时语音转写）、阿里云百炼（实时 / 批量）、Deepgram、ElevenLabs、
+Together 实时转写等云端适配器；选中后自动填入地址、模型、传输模式等字段，仍可手动修改。
+旧版 `asr_settings.json` 只在首次加载时只读迁移一次，不删除或改写；迁移结果无法落盘时
+当次只读展示并在下次启动重试。每个服务的凭据按 profile 隔离保存在 Keychain 或容器内 0600
+文件 / 内存，不写入配置文件。可用 1.5 秒代码合成音「发送测试音频」按当前服务配置发一次
+真实上传；实测只证明服务接受上传并返回响应，不证明录音链路或流式模式。自行搭建本地 ASR
+服务可参考 [examples/asr-shims/README.md](../examples/asr-shims/README.md)：whisper.cpp
+server 可直连原生 `/inference`，`mlx_whisper_shim.py` 为 mlx-whisper 提供 OpenAI 兼容端点；
+示例不随安装包打包，也不内置模型、权重或运行时。
 
 已保存的本地录音也可以在详情页「更多操作」或列表右键选择「转写 / 重新转写」，使用同一套
 ASR 配置；未配置服务时不显示该入口，直接从 `.opus` 解码，实时开关关闭时同样可用。

@@ -4,7 +4,13 @@ bool _usesProfileAdapterProvider(String provider) =>
     provider == AsrProviderIds.openAi ||
     provider == AsrProviderIds.doubaoStream ||
     provider == AsrProviderIds.xfyunIat ||
-    provider == AsrProviderIds.xfyunLfasr;
+    provider == AsrProviderIds.xfyunLfasr ||
+    provider == AsrProviderIds.xfyunRtasr ||
+    provider == AsrProviderIds.dashscopeParaformer ||
+    provider == AsrProviderIds.dashscopeQwenAsr ||
+    provider == AsrProviderIds.deepgramNova ||
+    provider == AsrProviderIds.elevenLabsScribe ||
+    provider == AsrProviderIds.togetherRealtime;
 
 /// One parsed ASR event.
 ///

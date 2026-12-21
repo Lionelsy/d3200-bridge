@@ -176,7 +176,7 @@ void main() {
               .map((match) => match.group(1)!),
         );
       }
-      expect(urls, hasLength(14), reason: '两份文件的非空预设 baseUrl 都必须能被扫描到');
+      expect(urls, hasLength(16), reason: '两份文件的非空预设 baseUrl 都必须能被扫描到');
       expect(
         urls,
         containsAll(const [

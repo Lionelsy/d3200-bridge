@@ -61,7 +61,31 @@ void main() {
         AsrProviderRegistry.byId(AsrProviderIds.xfyunLfasr),
         isA<AsrXfyunLfasrAdapter>(),
       );
-      expect(AsrProviderRegistry.all, hasLength(5));
+      expect(
+        AsrProviderRegistry.byId(AsrProviderIds.xfyunRtasr)?.id,
+        AsrProviderIds.xfyunRtasr,
+      );
+      expect(
+        AsrProviderRegistry.byId(AsrProviderIds.dashscopeParaformer)?.id,
+        AsrProviderIds.dashscopeParaformer,
+      );
+      expect(
+        AsrProviderRegistry.byId(AsrProviderIds.dashscopeQwenAsr)?.id,
+        AsrProviderIds.dashscopeQwenAsr,
+      );
+      expect(
+        AsrProviderRegistry.byId(AsrProviderIds.deepgramNova)?.id,
+        AsrProviderIds.deepgramNova,
+      );
+      expect(
+        AsrProviderRegistry.byId(AsrProviderIds.elevenLabsScribe)?.id,
+        AsrProviderIds.elevenLabsScribe,
+      );
+      expect(
+        AsrProviderRegistry.byId(AsrProviderIds.togetherRealtime)?.id,
+        AsrProviderIds.togetherRealtime,
+      );
+      expect(AsrProviderRegistry.all, hasLength(11));
       expect(
         const AsrOpenAiAdapter().plan(profile()),
         AsrPreparationPlan.healthAndModels,
@@ -111,6 +135,24 @@ void main() {
         ),
         profile(provider: AsrProviderIds.xfyunIat, baseUrl: server.baseUrl),
         profile(provider: AsrProviderIds.xfyunLfasr, baseUrl: server.baseUrl),
+        profile(provider: AsrProviderIds.xfyunRtasr, baseUrl: server.baseUrl),
+        profile(
+          provider: AsrProviderIds.dashscopeParaformer,
+          baseUrl: server.baseUrl,
+        ),
+        profile(
+          provider: AsrProviderIds.dashscopeQwenAsr,
+          baseUrl: server.baseUrl,
+        ),
+        profile(provider: AsrProviderIds.deepgramNova, baseUrl: server.baseUrl),
+        profile(
+          provider: AsrProviderIds.elevenLabsScribe,
+          baseUrl: server.baseUrl,
+        ),
+        profile(
+          provider: AsrProviderIds.togetherRealtime,
+          baseUrl: server.baseUrl,
+        ),
       ];
       for (final item in profiles) {
         final adapter = AsrProviderRegistry.requireAdapter(item.provider);

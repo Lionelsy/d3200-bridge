@@ -28,7 +28,7 @@ Typeless 等输入应用
 - **PcmTap（`lib/audio/pcm_tap.dart`）**：只绑定 IPv4 回环 `127.0.0.1:17890`；App 启动即监听（与是否连接设备无关），只有设备处于录音状态时才广播 PCM。它是多客户端广播：内置桥接与启用的 ASR 客户端各自建立独立回环 TCP 连接读取自己的副本；连续 10 次 1 Hz 采样都高于 128 KiB 发送高水位且完全不消费的慢客户端会被断开（`SO_NWRITE` 读取失败时 fail-open）。
 - **pcm2blackhole（`bridge/`）**：App 内置在 `Contents/Resources/pcm2blackhole` 的 universal Swift helper，由 App 启动并监督（退出按退避重试）。支持 `--tcp host:port` 或 stdin 输入；输出设备只在 HAL 插件 `io.github.lionelsy.d3200mic.driver` 的设备列表内按名称查找，默认 `soundcore Work`，插件未装或无该设备时打印 `device not found` 并以 1 退出，不回退到插件外同名设备；命令行与 soak 说明见 [bridge/README.md](../bridge/README.md)。
 - **D3200Mic.driver（`blackhole-src/`）**：基于 BlackHole 0.7.1 修改并改名编译的 macOS HAL 虚拟声卡，universal，ad-hoc 签名，安装到 `/Library/Audio/Plug-Ins/HAL/`；在系统「声音 → 输入」与 Typeless 麦克风列表中显示为 `soundcore Work`。它同时包含 GPL-3.0-only 的可构建代码与构建文件（见「许可边界」）；驱动说明见 [blackhole-src/README.md](../blackhole-src/README.md)，输入/输出控制解耦见 [audio-input-independence.md](audio-input-independence.md)。
-- **可选 ASR 客户端**：App 作为独立 TCP 客户端读取 PcmTap 的 48 kHz PCM 副本并转发到用户自行配置的 ASR 服务（OpenAI 兼容或原生 `/inference`）；仓库不内置生产 ASR 服务、模型或权重，可选示例见 [examples/asr-shims/README.md](../examples/asr-shims/README.md)，移除它不影响麦克风链路。
+- **可选 ASR 客户端**：App 以多服务配置中心（`asr_profiles.json`，schema 2）管理本地与云端转写服务配置；作为独立 TCP 客户端读取 PcmTap 的 48 kHz PCM 副本，经当前启用 profile 对应的 provider adapter 转发到用户配置的服务（OpenAI 兼容、原生 `/inference` 与多家云端服务商适配器）；仓库不内置生产 ASR 服务、模型或权重，可选示例见 [examples/asr-shims/README.md](../examples/asr-shims/README.md)，移除它不影响麦克风链路。
 - **不使用的方案**：绝不引入聚合设备（Aggregate Device）；把只含虚拟声卡的聚合设备设为默认输入会让环回静音。蓝牙设备与虚拟麦克风同名但不是同一个对象，排查时按上下文区分。
 - **运行与构建前提**：运行需 macOS 12 及以上、Apple Silicon 与 Intel（App、驱动、桥接均 universal），用 pkg 安装不需要开发环境但需要管理员密码；构建机需 macOS 13.5+、Xcode 15+、Flutter 3.50.0 stable（`pubspec.lock` 下界为 Dart ≥3.13 / Flutter ≥3.47，Flutter 3.47–3.49 未验证）与 CocoaPods（`flutter build macos` 会触发 `pod install`）。
 - **版本锁步**：App（AOT 中的 parent-pid 绑定）、helper（`--parent-pid`）、Release entitlements、顶层驱动包与一键包里的驱动二进制必须来自同一次构建；`packaging/build-installer.sh --build-app` 负责重编 App、编译 universal helper、嵌入并重签，末尾运行 `verify-r4.sh --require-deployable`，而单独 `flutter build` 不会重嵌 helper。打包脚本细节见 [packaging/README.md](../packaging/README.md)。
@@ -169,7 +169,8 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 | 设置 → 诊断 →「空闲时暂停回读监听」 | `monitorSleepWhenIdle` | 开 | 下一次 helper 启动时生效（需已重编/重嵌 helper）；为 true 追加 `--monitor-idle-sleep`；设置文件损坏/不可读时按默认 true 处理，仅设置加载器抛异常时回退常开 |
 | 设置 → 传输 →「导出时自动连接设备热点」 | `autoJoinSoftAp` | 关 | 下次开始或继续 Wi-Fi 导出时读取；仅系统支持自动加入时显示；结束后恢复原网络，失败回退手动连接 |
 | 设置 → 传输 →「自动传输」 | `autoRealtime` | 开 | 控制自动下载/补齐设备端已完成但未导出的历史录音（关闭时仍会为待删除校验拉取确切的 finalize 尾文件）；当前录音始终实时流式传输，不受此开关控制；它不是实时转写开关 |
-| 设置 → 实时转写（独立文件 `asr_settings.json`） | `enabled` | 关 | 只是可选 ASR 客户端开关；服务未配置/不可达时 fail-closed 关闭，不影响麦克风链路 |
+| 设置 → 实时转写（主配置 `asr_profiles.json`，schema 2） | `profiles` / `activeProfileId` | 无 profile / `activeProfileId=null`（关闭） | 多服务配置中心；每个 profile 含 `label`、`provider`、`baseUrl`、`model`、`language`、`mode`、`chunkSeconds`、`timeoutMs`、`options`、`secretRef`、`verifiedAt`；`baseUrl` 为空表示使用该服务商的默认端点（按已配置处理）；切换启用项写入 `activeProfileId`，实时转写已开启时会探测并重启；旧版 `asr_settings.json` 仅在 `asr_profiles.json` 不存在时只读迁移一次，不删除/改写旧文件；写入失败时当次只读展示并在下次启动重试 |
+| 旧版 `asr_settings.json`（只读兼容输入） | 旧版 `enabled` 等键 | 不写入 | 只在一次性迁移时读取；损坏或不完整的旧文件不会迁移为空配置；迁移后的 profile 通过只读 legacy 引用读取旧凭据 |
 | 设置 → 录音保留 →「用完删除设备录音」 | `autoDeleteDeviceRecordings` | 开 | 启动时从设置文件载入到内存；界面切换即时生效并取消已排队但未发送的删除；每次删除候选判定使用当前内存开关值（运行中外部修改设置文件不会被热读取，需重启 App 重新载入）；设置文件损坏/不可读/非普通文件时启动加载走 fail-closed（本项为关）；合法 JSON 中该键存在但不是 `true` 也视为关 |
 | 一次性提示标记（无独立设置项） | `autoDeleteNoticeSeen` | 关 | 只有真实 JSON `true` 才视为已读；缺省或损坏值保持提示可显示，与删除开关相反方向 fail-closed |
 | 三栏工作台 8 pt 把手 | `listPaneWidth` | 未设置（默认 320） | 启动时异步恢复，非法值忽略并夹紧到 300–440；拖动松手（仅宽度变化）或键盘/语义步进按单键写入；窄窗夹紧（900 pt 窗最大 348、1120 pt 窗最大 432）不覆盖偏好 |
@@ -196,7 +197,7 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 - **WAV 清理**：历史 WAV 副本通过「清理 WAV 副本」删除；清理只把有对应 `.opus` 且首尾指纹匹配的 WAV 作为候选，缺少可靠对应副本或部分文件不会进入候选，标记与证明存于 `exports/.wav-cleanup/`，避免误删唯一录音。
 - **本地试音自检**：设置 → 诊断的「试音自检」录 3 s 测量窗，按 RMS/峰值阈值给出太轻、削波等判定，显示实测 RMS/峰值（dBFS）与参考推荐声场并可一键切换；电平取设备原始输入，不含声场处理，也不改变虚拟麦克风输出。
 - **诊断动作**：设置 → 诊断提供「导出诊断包…」（对日志尾部与路径自动脱敏）、「打开隔离目录」（`exports/.quarantine`）与「重新校验并删除设备副本」（仅对已保留或状态未知的录音，重新校验通过后才请求删除）。
-- **持久文件布局**：实时文件密钥与 take 记录位于容器 `Library/Application Support/AnkerRecorder/`（`realtime_file_keys.json`、`take_identity.json`），`app_settings.json`、`asr_settings.json` 与 `wifi_export_journal.json` 位于 `Documents/AnkerRecorder/`；`AnkerRecorder` 目录名为兼容保留。
+- **持久文件布局**：实时文件密钥与 take 记录位于容器 `Library/Application Support/AnkerRecorder/`（`realtime_file_keys.json`、`take_identity.json`）；`app_settings.json`、`asr_profiles.json`、只读兼容的旧版 `asr_settings.json` 与 `wifi_export_journal.json` 位于 `Documents/AnkerRecorder/`；ASR 凭据写入标记 `asr_secret_save.json` 与 Keychain 不可用时的逐 profile 凭据文件 `asr_secrets/<profileId>.json` 位于 `Library/Application Support/AnkerRecorder/`；`AnkerRecorder` 目录名为兼容保留。
 
 ### Wi-Fi 导出与断点续传
 
@@ -206,12 +207,17 @@ App 与 helper 共用同一个串行异步日志写入器，文件为 `~/Library
 
 ### 可选实时转写
 
-- **纯客户端**：实时转写默认关闭（`asr_settings.json` 的 `enabled` 默认 `false`），未配置服务不影响麦克风链路。App 作为纯客户端另开一条 PcmTap `127.0.0.1:17890` 回环连接，读取自己的 PCM 副本并转成 WAV 发给用户自行配置或自建的 ASR 服务（本地或云端）；服务从不直接连接 17890。支持两种协议：
-  - `openAi`（OpenAI 兼容，默认）：探测 `/health` 与 `/v1/models`（`/health` 不可用时回退 `/v1/models`），`auto` 可尝试 WebSocket 流式 `/v1/stream` 并在 take 边界降级为批量 `POST /v1/audio/transcriptions`；请求可带 `model`、`language` 与可选 Bearer。
-  - `inference`（原生 `/inference`）：只以 `GET /health` 探测（2xx 视为可用），不访问 `/v1/models`、不尝试 WebSocket，固定走批量 `POST /inference`；multipart 字段顺序为 `file` → `response_format=json` → `language`（为空省略），不发送 `model`；无 API Key 时匿名发送（不发 `Authorization`），有 Key 时仍发 `Authorization: Bearer <key>`。401/403 归鉴权失败且不重试，429/5xx 归 HTTP 错误。
-  - `asr_settings.json` 的 `protocol` 保存 `openai` 或 `inference`；缺省或未知值按 `openai` 读取（旧配置向后兼容）。App 不安装模型、不启动本地 ASR 运行时、不下载权重，仓库不内置生产 ASR 服务或权重；`examples/asr-shims/` 提供不随安装包打包的可选示例（whisper.cpp server 直连说明与 mlx-whisper 的 OpenAI 兼容 shim）。
-- **设置与转写入口**：设置页提供四条快速预设（OpenAI / Groq / 本地服务 / whisper.cpp；地址一律不带 `/v1`，客户端自己拼接端点路径）：OpenAI、Groq 与本地服务为 OpenAI 兼容，本地服务默认 `http://127.0.0.1:8390`；whisper.cpp 为原生 `/inference`，默认 `http://127.0.0.1:8080`、批量、免 Key。选中预设会填入地址、模型、协议与推荐传输模式；协议选择为原生 `/inference` 时强制并锁定为批量模式。「发送测试音频」用 1.5 秒代码合成音（440 Hz + 660 Hz，16 kHz PCM16 单声道）按当前协议做一次真实上传，只证明服务接受上传并返回响应。已保存录音可在详情页「更多操作」或列表右键「转写 / 重新转写」，直接从 `.opus` 解码，不依赖 WAV；未配置服务时没有该入口。
-- **密钥存储**：API Key 默认隐藏并只以 `apiKeyRef` 引用，不写入 `asr_settings.json`；优先存 Keychain，新 service 为 `io.github.lionelsy.d3200bridge.asr`；Keychain 不可用时回退到容器内 0600 文件 `asr_api_key`（先设权限再写明文），再回退内存；未填写 Key 的匿名配置（例如本地免 Key 服务）不发 `Authorization`。旧版遗留 Keychain service 只读一次并迁移到新 service，旧条目名称与迁移顺序见 [migrate-from-preview.md](migrate-from-preview.md)，公开文档其余位置不写旧 service 名。
+- **纯客户端与出站边界**：实时转写默认关闭，未配置服务不影响麦克风链路。App 只作为客户端工作，不安装模型、不启动本地 ASR 运行时、不下载权重；仓库不内置生产 ASR 服务、模型或权重，`examples/asr-shims/` 提供不随安装包打包的可选示例（whisper.cpp server 直连说明与 mlx-whisper 的 OpenAI 兼容 shim）。没有后台轮询或自动上传：关闭实时转写且不执行测试或转写时不会向任何 ASR 服务发出请求；只有用户主动发送测试音频、对已保存录音发起转写、开启实时转写（触发一次探测）、在实时转写已开启时切换启用服务，或录音且实时转写开启时，App 才会连接配置的服务（服务从不直接连接 `17890`，实时录音由 App 另开一条 PcmTap 回环客户端读取自己的 PCM 副本）。
+- **多服务配置中心（`asr_profiles.json`，schema 2）**：文档结构为 `{schema, activeProfileId, profiles[]}`；`activeProfileId == null` 表示「关闭」，否则必须是已有 profile id。每个 profile 字段为 `id`（持久化 `p_...`）、`label`、`provider`、`baseUrl`、`model`、`language`、`mode`、`chunkSeconds`、`timeoutMs`、`options`（非敏感适配器选项）、`secretRef`、`verifiedAt`。`provider` 与 `secretRef` 的线值属于持久数据，不得改名；`baseUrl` 为空表示使用该服务商默认端点，按已配置处理。未知 `options` 键原样保留；文件损坏、schema 不受支持、行字段非法或 `secretRef` 指向其他 profile 时 fail-closed。设置页「实时转写」可添加 / 编辑 / 删除 / 选择服务或选「关闭」，也可从 17 条预设（本地与 OpenAI 兼容、原生 `/inference` 与各云端服务）一键填入后手动修改。
+- **旧版迁移与只读降级**：仅当 `asr_profiles.json` 不存在且旧版 `asr_settings.json` 是普通文件时执行一次性迁移：旧协议 `inference` 映射为 `inference`，否则映射为 `openAi`；旧 Key 引用映射为只读 legacy 引用；旧 `enabled` 为真时选中迁移出的 profile。旧文件损坏或存在未完成的旧版保存标记时不迁移为空配置；迁移写入失败时，迁移结果仅在内存中只读展示，旧文件与旧凭据保持可读，下次启动重试，不丢失原配置。迁移从不删除或改写 `asr_settings.json` 与旧凭据；删除已迁移 profile 也不会删除 legacy 引用。旧版 Keychain 条目的一次性迁移规则见 [migrate-from-preview.md](migrate-from-preview.md)（公开文档其余位置不写旧 service 名）。
+- **事务与恢复**：profile 保存、清除凭据、删除 profile 走固定顺序的日志事务（标记 → 写配置 → 写/清凭据 → 清标记），写入 `asr_profiles.json.corrupt` 备份与临时文件原子替换；任一步未确认时保留 `asr_secret_save.json` 标记，后续准备 / 测试 / 保存 / 启动保持 fail-closed 阻塞，直到用户重试或丢弃并按记录中的 `targetRef` 恢复，避免崩溃或密钥写入失败后永久锁死。
+- **凭据存储与隔离**：每个 profile 的敏感字段保存在 `AsrSecretBundle`（字段由 provider 的 secret schema 决定，例如 API Key，或 App ID + APISecret / Access Token）；`secretRef` 只允许指向该 profile 自己的作用域引用（`keychain:<profileId>` / `file0600:<profileId>` / `memory:<profileId>`）或两条只读 legacy 引用，不能跨 profile 读取。Keychain 主路径使用 service `io.github.lionelsy.d3200bridge.asr`、account `profile.<profileId>`；Keychain 不可用时回退到 0600 文件 `asr_secrets/<profileId>.json`（先设权限再写），再回退内存。敏感值不写入 `asr_profiles.json`，日志与错误信息脱敏，服务端原始响应体不回显。
+- **Provider 适配器**：内置 11 个 provider adapter（`openAi`、`inference`、`doubaoStream`、`xfyunIat`、`xfyunLfasr`、`xfyunRtasr`、`dashscopeParaformer`、`dashscopeQwenAsr`、`deepgramNova`、`elevenLabsScribe`、`togetherRealtime`），由注册表统一暴露能力（批量 / 流式 / 文件经流式）与准备计划（`healthAndModels` / `health` / `none`）：
+  - **本地与通用协议**：`openAi` 批量走 `POST /v1/audio/transcriptions`，可选流式 `/v1/stream`；按 `options.fieldProfile` 处理服务商差异（如 `languages[]` 字段、`minimal` 仅发送文件与模型、`together` 显式 `auto`、`mistral` 省略 `response_format`）；本地免 Key 服务常驻 `options.authMode='none'`，不发送 `Authorization`。`inference` 原生 `/inference` 只以 `GET /health` 探测、固定批量 `POST /inference`，multipart 字段顺序固定，可选匿名访问。`openAi` / `inference` 的 `options` 随 legacy 表单与快速预设一起保留。
+  - **常用云端服务**：`doubaoStream` 走二进制 WebSocket（默认 `resourceId=volc.seedasr.sauc.duration`），快速推送按静音切段并支持取消与进度；`xfyunIat` 走 WebSocket 语音听写，60 s 会话轮换，`wpgs` 结果按闭区间 `rg` 与 `sn` 合并；`xfyunLfasr` 走上传 + 轮询，`fileMode=auto` 在 ≤55 s 时优先 IAT，10105/11200 等场景按适配器规则回退并给出用户提示。
+  - **扩展云端服务**：`xfyunRtasr` 为 URL 签名的原始 16 kHz PCM WebSocket（`appid`/`ts`/`signa`，关闭发送 `{"end":true}`，解析 `type=0/1` JSON 字符串结果）；`dashscopeParaformer` 为双向 WebSocket（要求填写工作区 Base URL，客户端 `header.action` 发 `run-task` / `finish-task`，按 100 ms 帧发送 PCM 并解析 `result-generated`）；`dashscopeQwenAsr` 为 OpenAI 兼容 `chat/completions` + base64 音频，单块不超过 5 分钟；`deepgramNova` 为 `Authorization: Token` 的 WebSocket 原始 PCM，带 KeepAlive 与 CloseStream 并等待最终结果；`elevenLabsScribe` 为 multipart `POST /v1/speech-to-text`（`xi-api-key`，必填 `model_id`）；`togetherRealtime` 为 OpenAI Realtime 兼容事件（`session.update` / `input_audio_buffer.append` / `commit`，解析 delta 与 completed）。
+- **测试与转写入口**：设置 → 实时转写 的每个已保存服务可单独测试，编辑页显示对应服务商的隐私政策链接（若提供）；「发送测试音频」用 1.5 秒代码合成音（440 Hz + 660 Hz，16 kHz PCM16 单声道）按当前 profile 的模式与适配器能力选择流式或批量上传（支持批量且模式不为 `stream` 时优先批量，纯流式适配器走流式；LFASR 强制走文件转写），只证明服务接受请求并返回响应。已保存录音可在详情页「更多操作」或列表右键「转写 / 重新转写」，直接从 `.opus` 解码一次为 16 kHz PCM：Doubao 静音切段快速推送并保留已完成前缀，IAT 按 ≤55 s 分段（优先静音），LFASR 走 `fileMode=auto` 上传轮询，其他支持 `fileViaStream` 的适配器经流式会话发送，批量适配器按 `chunkSeconds` 分块上传并汇报进度、支持取消；未配置服务时（`asrConfigured` 为假：无 active profile 且 legacy 无地址）没有该入口。
+- **验证边界**：云端适配器均通过本地假 HTTP / WebSocket 服务完成离线契约测试，未使用真实服务账号或真实网络做端到端验证；服务商接口、模型可用性与配额以官方为准，首次使用请先发送测试音频核对。
 
 ## 菜单栏、窗口与提醒
 
@@ -287,7 +293,7 @@ App 界面、原生菜单栏与系统资源支持简体中文与 English，默�
 | 三轴健康 | 桥接健康的三条独立证据：engine（`pcm2blackhole ready:`）、TCP（`[Bridge] connected to`）、readback（`[Bridge] monitor listening on`）；全 up 为「正常」，回读有意休眠为「正常（空闲）」。 |
 | 回读监听空闲休眠 | 可选行为（App 配置 `monitorSleepWhenIdle` 默认开，独立 helper 默认关闭）：空闲 20 s 后释放回读监听引擎，来音频时重建唤醒。 |
 | 声场模式 | 桥接在虚拟麦克风输出前应用的软件 DSP 四档：`far` 远端、`shirt` 衣领、`close` 贴嘴、`off` 原声；只影响虚拟麦克风输出。 |
-| ASR | 可选的实时/本地录音转写客户端功能：App 连接用户配置的 OpenAI 兼容或原生 `/inference` 服务；仓库不内置生产 ASR 服务、模型与权重，可选示例见 `examples/asr-shims/`。 |
+| ASR | 可选的实时 / 本地录音转写客户端功能：多服务配置中心（`asr_profiles.json`）连接用户配置的本地或云端服务（OpenAI 兼容、原生 `/inference` 与云端 provider 适配器）；仓库不内置生产 ASR 服务、模型与权重，可选示例见 `examples/asr-shims/`。 |
 | SoftAP | 录音豆自己开的 Wi-Fi 热点，用于 Wi-Fi 批量导出；凭证由 App 用本地毫秒时间戳生成（`WiFi-{ms}` / `{ms}`），不是设备派生。 |
 | take | 设备端的一次录音文件及其归属/身份/完整性元数据；同一 `fileId` 可对应多次 take，自动删除与导出追加都按 take 身份判定。 |
 | 旧驱动 / legacy | 历史遗留的旧 HAL 驱动 bundle，仅按 bundle 文件名 + `CFBundleIdentifier` 两对判定（不按显示名、`CFBundleName` 或 UID）；清理见迁移文档。 |
@@ -323,8 +329,16 @@ App 界面、原生菜单栏与系统资源支持简体中文与 English，默�
 | [soundcore-manager/lib/state/recorder_controller.dart](../soundcore-manager/lib/state/recorder_controller.dart) | 录音状态机、实时解码与 PcmTap 镜像、take 身份、自动删除编排与新体验层状态 |
 | [soundcore-manager/lib/wifi/wifi_export_service.dart](../soundcore-manager/lib/wifi/wifi_export_service.dart) | SoftAP `1A05` 凭证生成、WebSocket 传输、`.part` 原子提交与自动加入 |
 | [soundcore-manager/lib/platform/asr_secret_store.dart](../soundcore-manager/lib/platform/asr_secret_store.dart) | ASR Keychain 新 service、0600 文件 fallback 与密钥后端选择 |
-| [soundcore-manager/lib/platform/asr_config.dart](../soundcore-manager/lib/platform/asr_config.dart) | ASR 协议（`openai` / `inference`）、模式、端点推导与设置 JSON 模型 |
+| [soundcore-manager/lib/platform/asr_secret_bundle_store.dart](../soundcore-manager/lib/platform/asr_secret_bundle_store.dart) | 逐 profile 凭据 bundle 的 Keychain / 0600 文件存储与 `exists` 查询 |
+| [soundcore-manager/lib/platform/asr_profile.dart](../soundcore-manager/lib/platform/asr_profile.dart) | 多服务 profile 模型、provider id、schema 2 文档与 `secretRef` 作用域校验 |
+| [soundcore-manager/lib/state/asr_profile_store.dart](../soundcore-manager/lib/state/asr_profile_store.dart) | `asr_profiles.json` 原子存取、损坏/unsupported fail-closed 与只读 legacy 迁移 |
+| [soundcore-manager/lib/state/asr_profile_transaction.dart](../soundcore-manager/lib/state/asr_profile_transaction.dart) | profile 保存 / 清凭据 / 删除的日志事务与崩溃恢复 |
+| [soundcore-manager/lib/platform/asr_provider_adapter.dart](../soundcore-manager/lib/platform/asr_provider_adapter.dart) | provider 适配器协议、能力、错误分类与错误键 |
+| [soundcore-manager/lib/platform/asr_provider_registry.dart](../soundcore-manager/lib/platform/asr_provider_registry.dart) | 内置 provider 适配器注册表 |
+| [soundcore-manager/lib/platform/transcription_provider_catalog.dart](../soundcore-manager/lib/platform/transcription_provider_catalog.dart) | 17 条服务预设（本地 / 自定义 / 云端）与隐私政策链接 |
+| [soundcore-manager/lib/platform/asr_config.dart](../soundcore-manager/lib/platform/asr_config.dart) | 旧版 ASR 协议（`openai` / `inference`）、模式、端点推导与 legacy 设置 JSON 模型 |
 | [soundcore-manager/lib/platform/asr_transport.dart](../soundcore-manager/lib/platform/asr_transport.dart) | ASR HTTP/WS 客户端：批量上传、原生 `/inference`、超时/取消/鉴权分类 |
+| [soundcore-manager/lib/platform/asr_service/adapters/](../soundcore-manager/lib/platform/asr_service/adapters/) | 内置 provider adapter 实现（OpenAI 兼容、原生 `/inference` 与云端流式/批量协议） |
 | [examples/asr-shims/mlx_whisper_shim.py](../examples/asr-shims/mlx_whisper_shim.py) | 可选示例：mlx-whisper 的 OpenAI 兼容本地 shim（不随安装包打包） |
 | [blackhole-src/BlackHole/BlackHole.c](../blackhole-src/BlackHole/BlackHole.c) | 驱动名/插件 ID、Float32 双声道 ring、输入输出控制解耦、默认输出 scope 关闭 |
 | [packaging/product.env](../packaging/product.env) | App/驱动/安装包/旧驱动身份变量 |
