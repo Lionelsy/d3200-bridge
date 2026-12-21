@@ -120,14 +120,14 @@ App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三�
 | flutter_test | 0.0.0（SDK） | BSD-3-Clause（Flutter SDK） |
 | intl | 0.20.3 | BSD-3-Clause |
 | just_audio | 0.10.6 | MIT（Android 端另含 Apache-2.0 ExoPlayer，不随 macOS 分发） |
-| material_ui | 1.11.0 | BSD-3-Clause |
+| material_ui | 1.14.0 | BSD-3-Clause |
 | path | 1.9.1 | BSD-3-Clause |
 | path_provider | 2.1.6 | BSD-3-Clause |
-| permission_handler | 12.0.3 | MIT |
+| permission_handler | 13.1.1 | MIT |
 | pointycastle | 4.0.0 | MIT（包级全文见 `LICENSES/pointycastle-4.0.0-LICENSE.txt`；scrypt 子组件另含 Apache-2.0） |
-| provider | 6.1.5+1 | MIT |
-| share_plus | 13.2.0 | BSD-3-Clause |
-| url_launcher | 6.3.2 | BSD-3-Clause |
+| provider | 6.1.6 | MIT |
+| share_plus | 13.3.1 | BSD-3-Clause |
+| url_launcher | 6.3.3 | BSD-3-Clause |
 | web_socket_channel | 3.0.3 | BSD-3-Clause |
 
 ### 5.2 传递依赖与许可族
@@ -193,7 +193,7 @@ BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引�
 | flutter_opus | 1.0.4 | MIT + BSD-3-Clause（libopus） | `$PUB_CACHE/.../flutter_opus-1.0.4/` | CocoaPods；链接 `macos/lib/libopus.a` |
 | just_audio | 0.10.6 | MIT | `$PUB_CACHE/.../just_audio-0.10.6/` | macOS Swift/AVFoundation |
 | audio_session | 0.2.4 | MIT | `$PUB_CACHE/.../audio_session-0.2.4/` | macOS 原生插件 |
-| share_plus | 13.2.0 | BSD-3-Clause | `$PUB_CACHE/.../share_plus-13.2.0/` | macOS 原生插件 |
+| share_plus | 13.3.1 | BSD-3-Clause | `$PUB_CACHE/.../share_plus-13.3.1/` | macOS 原生插件 |
 | url_launcher_macos | 3.2.5 | BSD-3-Clause | `$PUB_CACHE/.../url_launcher_macos-3.2.5/` | macOS 原生插件 |
 | file_selector_macos | 0.9.5 | BSD-3-Clause | `$PUB_CACHE/.../file_selector_macos-0.9.5/` | macOS 原生插件 |
 | path_provider_foundation | 2.6.0 | BSD-3-Clause | `$PUB_CACHE/.../path_provider_foundation-2.6.0/` | Dart FFI，经 objective_c |

@@ -48,7 +48,7 @@ listen	1.0.1	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文�
 logging	1.3.0	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 matcher	0.12.20	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	仅 dev/test 依赖，不进入发布产物
 material_color_utilities	0.13.0	transitive	Apache-2.0	pub.dev	随附 Apache-2.0 副本、保留 NOTICE（如有）、标注修改	纯 Dart，AOT 编入 App.framework
-material_ui	1.11.0	direct	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework；Flutter 3.47 起从 SDK 拆出的 Material 库；含 shader ink_sparkle.frag
+material_ui	1.14.0	direct	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework；Flutter 3.47 起从 SDK 拆出的 Material 库；含 shader ink_sparkle.frag
 meta	1.19.0	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 mime	2.0.0	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 nested	1.0.0	transitive	MIT	pub.dev	保留版权声明与许可全文	纯 Dart，AOT 编入 App.framework
@@ -61,21 +61,21 @@ path_provider_foundation	2.6.0	transitive	BSD-3-Clause	pub.dev	保留版权声�
 path_provider_linux	2.2.2	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	Linux 专用实现，不随 macOS 版分发
 path_provider_platform_interface	2.1.3	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 path_provider_windows	2.3.0	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	Windows 专用实现，不随 macOS 版分发
-permission_handler	12.0.3	direct	MIT	pub.dev	保留版权声明与许可全文	无 macOS 实现（仅 Android/iOS/Web/Windows），macOS 版未链接原生代码；pubspec plugin 平台不含 macos；macOS 调用会 MissingPluginException
-permission_handler_android	13.0.1	transitive	MIT	pub.dev	保留版权声明与许可全文	Android 专用实现，不随 macOS 版分发
-permission_handler_apple	9.4.10	transitive	MIT	pub.dev	保留版权声明与许可全文	iOS 专用实现（podspec 仅 ios），不随 macOS 版分发
-permission_handler_html	0.1.3+5	transitive	MIT	pub.dev	保留版权声明与许可全文	Web 专用实现，不随 macOS 版分发
-permission_handler_platform_interface	4.3.0	transitive	MIT	pub.dev	保留版权声明与许可全文	纯 Dart，AOT 编入 App.framework
-permission_handler_windows	0.2.1	transitive	MIT	pub.dev	保留版权声明与许可全文	Windows 专用实现，不随 macOS 版分发
+permission_handler	13.1.1	direct	MIT	pub.dev	保留版权声明与许可全文	无 macOS 实现（仅 Android/iOS/Web/Windows），macOS 版未链接原生代码；pubspec plugin 平台不含 macos；macOS 调用会 MissingPluginException
+permission_handler_android	14.2.1	transitive	MIT	pub.dev	保留版权声明与许可全文	Android 专用实现，不随 macOS 版分发
+permission_handler_apple	9.7.0	transitive	MIT	pub.dev	保留版权声明与许可全文	iOS 专用实现（podspec 仅 ios），不随 macOS 版分发
+permission_handler_html	0.1.5	transitive	MIT	pub.dev	保留版权声明与许可全文	Web 专用实现，不随 macOS 版分发
+permission_handler_platform_interface	4.5.0	transitive	MIT	pub.dev	保留版权声明与许可全文	纯 Dart，AOT 编入 App.framework
+permission_handler_windows	0.2.8	transitive	MIT	pub.dev	保留版权声明与许可全文	Windows 专用实现，不随 macOS 版分发
 platform	3.1.6	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 plugin_platform_interface	2.1.8	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 pointycastle	4.0.0	direct	MIT (package) + Apache-2.0 (scrypt subcomponent)	pub.dev	保留 pointycastle 包级 MIT 版权与许可全文（LICENSES/pointycastle-4.0.0-LICENSE.txt）；另保留 Will Glozer scrypt 的 Apache-2.0 文本与署名（LICENSES/pointycastle-4.0.0-LICENSE-scrypt.txt、LICENSES/pointycastle-4.0.0-ATTRIBUTION.txt）	纯 Dart，AOT 编入 App.framework；scrypt 源码头注明基于 https://github.com/wg/scrypt
-provider	6.1.5+1	direct	MIT	pub.dev	保留版权声明与许可全文	纯 Dart，AOT 编入 App.framework
+provider	6.1.6	direct	MIT	pub.dev	保留版权声明与许可全文	纯 Dart，AOT 编入 App.framework
 pub_semver	2.2.0	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 record_use	0.6.0	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 rxdart	0.28.0	transitive	Apache-2.0	pub.dev	随附 Apache-2.0 副本、保留 NOTICE（如有）、标注修改	纯 Dart，AOT 编入 App.framework
-share_plus	13.2.0	direct	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	macOS 原生插件（Swift，SPM 静态链入）
-share_plus_platform_interface	7.1.0	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
+share_plus	13.3.1	direct	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	macOS 原生插件（Swift，SPM 静态链入）
+share_plus_platform_interface	7.2.0	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 sky_engine	0.0.0	transitive	聚合许可（Apache-2.0/BSD/MIT 等，引擎第三方声明）	Flutter/Dart SDK（引擎缓存）	随附该聚合许可全文（已随 NOTICES 分发），保留各组件版权与许可声明	Dart SDK API 定义包；其 LICENSE 为 31257 行聚合文本（373 处 Apache-2.0、127 处 BSD、7 处 MIT 等），构建 NOTICES 按组件名展开，覆盖引擎第三方组件
 source_span	1.10.2	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 stack_trace	1.12.2	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	仅 dev/test 依赖，不进入发布产物
@@ -85,7 +85,7 @@ synchronized	3.4.1	transitive	MIT	pub.dev	保留版权声明与许可全文	纯 
 term_glyph	1.2.2	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 test_api	0.7.14	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	仅 dev/test 依赖，不进入发布产物
 typed_data	1.4.0	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
-url_launcher	6.3.2	direct	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
+url_launcher	6.3.3	direct	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	纯 Dart，AOT 编入 App.framework
 url_launcher_android	6.3.32	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	Android 专用实现，不随 macOS 版分发
 url_launcher_ios	6.4.1	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	iOS 专用实现，不随 macOS 版分发
 url_launcher_linux	3.2.2	transitive	BSD-3-Clause	pub.dev	保留版权声明、许可全文与免责声明；不得以作者/机构名背书	Linux 专用实现，不随 macOS 版分发
