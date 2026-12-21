@@ -452,6 +452,27 @@ void main() {
     expect(c.wifiHotspotRecoveryNotice, WifiHotspotRecoveryNotice.restored);
   });
 
+  test('startup retry treats noPreviousNetwork as resolved and clears attention',
+      () async {
+    wifi.recoveryResult =
+        const WifiRecoveryResult(WifiRecoveryOutcome.attention);
+    final c = controller(load: true);
+    await _until(
+      () => c.wifiHotspotNeedsAttention,
+      reason: 'attention from startup recovery',
+    );
+
+    wifi.retryResult = WifiRestoreResult.noPreviousNetwork;
+    await c.retryWifiHotspotCleanup();
+    await pumpEventQueue();
+    expect(c.wifiHotspotNeedsAttention, isFalse);
+    expect(
+      c.wifiHotspotRecoveryNotice,
+      isNull,
+      reason: 'no network left to restore must not claim success',
+    );
+  });
+
   test('startup hotspot recovery restored surfaces a dismissible notice',
       () async {
     wifi.recoveryResult =

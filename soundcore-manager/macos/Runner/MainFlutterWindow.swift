@@ -15,14 +15,41 @@ class MainFlutterWindow: NSWindow {
   private let audioInputChannel = AudioInputChannel()
   /// Retains the in-app alert channel; the messenger only keeps the handler.
   private let notificationChannel = SystemNotificationChannel()
-  /// Retains the Wi-Fi capability channel for the same reason.
-  private let wifiChannel = WifiNetworkChannel(wifi: CoreWLANWiFiManager())
+  /// Retains the Wi-Fi capability channel for the same reason. App-hosted
+  /// RunnerTests receive no-op Wi-Fi/command backends so a test process can
+  /// never touch the developer's real CoreWLAN state or run networksetup.
+  private let wifiChannel = MainFlutterWindow.makeDefaultWifiChannel()
   /// Retains the BLE channel; the central manager itself is created lazily on
   /// the first legal BLE call or notification subscription.
   private let bleChannel = BleChannel()
   /// Retains the model-transfer channel; Dart reads volume capacity and system
   /// proxy settings and holds sleep-prevention tokens for the local engine.
   private let modelTransferChannel = ModelTransferChannel()
+
+  /// True only while running inside the app-hosted RunnerTests process.
+  static var isRunningUnderXCTest: Bool {
+#if DEBUG
+    NSClassFromString("XCTestCase") != nil
+      || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+#else
+    false
+#endif
+  }
+
+  static func defaultWifiManager() -> WiFiManaging {
+    isRunningUnderXCTest ? DisabledWiFiManager() : CoreWLANWiFiManager()
+  }
+
+  static func defaultWifiCommandRunner() -> WifiCommandRunning {
+    isRunningUnderXCTest ? DisabledWifiCommandRunner() : WifiCommandRunner()
+  }
+
+  static func makeDefaultWifiChannel() -> WifiNetworkChannel {
+    WifiNetworkChannel(
+      runner: defaultWifiCommandRunner(),
+      wifi: defaultWifiManager()
+    )
+  }
 
   /// Test seams. RunnerTests replace the store so they never read/write the
   /// developer's defaults, and set `terminateHandler` so exercising the

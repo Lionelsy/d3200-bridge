@@ -175,7 +175,6 @@ const Map<String, String> _slotFor = <String, String>{
   'settingsAutoTransferTitle': _slotSettingsRowTitle,
   'settingsAutoDeleteTitle': _slotSettingsRowTitle,
   'settingsAutoWavTitle': _slotSettingsRowTitle,
-  'settingsAutoJoinSoftApTitle': _slotSettingsRowTitle,
   'settingsWifiJoinModeTitle': _slotSettingsRowTitle,
   'connectionAutoRestoreGuardTitle': _slotSettingsRowTitle,
   'notifyMasterTitle': _slotSettingsRowTitle,
@@ -196,7 +195,6 @@ const Map<String, String> _slotFor = <String, String>{
   'settingsAutoTransferSubtitleIdle': _slotSettingsRowSubtitle,
   'settingsAutoDeleteSubtitle': _slotSettingsRowSubtitle,
   'settingsAutoWavSubtitle': _slotSettingsRowSubtitle,
-  'settingsAutoJoinSoftApSubtitle': _slotSettingsRowSubtitle,
   'settingsWifiCapabilityNamed': _slotSettingsRowSubtitle,
   'settingsWifiCapabilityUnnamed': _slotSettingsRowSubtitle,
   'settingsWifiCapabilityNotAssociated': _slotSettingsRowSubtitle,
@@ -238,6 +236,7 @@ const Map<String, String> _slotFor = <String, String>{
   'wifiSheetNetworkRestored': _slotAlertBody,
   'wifiSheetNetworkLeftHotspot': _slotAlertBody,
   'wifiSheetNetworkAttention': _slotAlertBody,
+  'wifiSheetNetworkAttentionRestore': _slotAlertBody,
   'wifiStartupRecoveryRestoredNotice': _slotAlertBody,
   'wifiStartupRecoveryLeftNotice': _slotAlertBody,
   'wifiProgressAutoJoinAdminRequired': _slotAlertBody,
@@ -423,7 +422,6 @@ const Map<String, int> _overrideCaps = <String, int>{
   // Settings row titles wider than 26 runes: the copy states the switch
   // semantics the settings tests and product copy rely on.
   'settingsAutoDeleteTitle': 34,
-  'settingsAutoJoinSoftApTitle': 27,
   'settingsWifiJoinModeTitle': 30,
   'settingsWifiJoinModeAuto': 23,
   'wifiSheetRetryAutoJoin': 26,
@@ -434,7 +432,6 @@ const Map<String, int> _overrideCaps = <String, int>{
   // privacy behavior in full sentences and are expected to wrap.
   'settingsAutoDeleteSubtitle': 301,
   'settingsAutoWavSubtitle': 290,
-  'settingsAutoJoinSoftApSubtitle': 235,
   'settingsWifiCapabilityUnnamed': 126,
   'connectionAutoRestoreGuardSubtitle': 380,
   'bridgeMonitorIdleSleepSubtitle': 211,

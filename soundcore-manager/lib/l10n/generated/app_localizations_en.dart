@@ -2300,13 +2300,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsSaveWriteFailed => 'Save failed: couldn’t write settings';
 
   @override
-  String get settingsAutoJoinSoftApTitle => 'Auto-join hotspot on export';
-
-  @override
-  String get settingsAutoJoinSoftApSubtitle =>
-      'Off by default: batch exports try to connect to the device hotspot automatically. If auto-join fails or is not permitted, it falls back to manual join and the export dialog offers “Open Wi-Fi Settings”; takes effect on the next export.';
-
-  @override
   String get settingsWifiJoinModeTitle => 'How to join the device hotspot';
 
   @override
@@ -2333,7 +2326,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsWifiCapabilityUnknown =>
-      'Current Wi-Fi status is unavailable; the export tries automatic joining first.';
+      'Current Wi-Fi status is unavailable; the export does not join automatically and asks you to join manually.';
 
   @override
   String get connectionAutoRestoreGuardTitle => 'Stop headset mic takeover';
@@ -4852,6 +4845,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get wifiSheetNetworkAttention =>
       'This Mac is still connected to the device hotspot';
+
+  @override
+  String get wifiSheetNetworkAttentionRestore =>
+      'Disconnected from the device hotspot, but your previous network could not be confirmed as restored';
 
   @override
   String get wifiStartupRecoveryRestoredNotice =>

@@ -26,7 +26,7 @@
 与按需模型管理，并新增 Wi-Fi 一键自动连接、离开与恢复；以下只记录代码、测试与构建层面的
 变化。离线检查与单元测试通过不等于真机验收：真实 App 内的模型下载、沙箱内 helper 启动、
 真实语音转写质量 / 速度 / 内存、长音频与 30 分钟 soak、自定义镜像、Intel 原生与 macOS 12 / 13
-等仍须在部署机实测；Wi-Fi 一键流程的真机与跨 macOS 版本矩阵（D1–D11，覆盖 macOS 12 / 13 /
+等仍须在部署机实测；Wi-Fi 一键流程的真机与跨 macOS 版本矩阵（覆盖 macOS 12 / 13 /
 14 / 15 / 26 / 27 上的 CoreWLAN 与 `networksetup` 行为、无定位权限关联、热点记住与防回连、
 BLE 重连关闭热点、强制退出恢复与管理员授权）同样尚未执行，均不在此标记为已验证。
 本地引擎与模型管理属于当前 `main` / 下一版本未发布内容，`v1.3.0` 发布二进制不含 `pcm2text` helper 或模型权重。
@@ -69,20 +69,27 @@ BLE 重连关闭热点、强制退出恢复与管理员授权）同样尚未执�
 - **Wi-Fi 一键自动连接、离开与恢复**：原生 `soundcore/wifi` 能力快照升级为 v2（`associated`、
   `ssidState` 含 `unnamed`、`canDisassociate`、`backend`），新增 `disassociate`，加入结果扩展
   `wifiOff` / `adminRequired` / `notFound`；原生层通过 `CWWiFiClient.shared().interface()` 使用
-  CoreWLAN（定向扫描最长 4 s、关联最长 12 s），失败回退 `/usr/sbin/networksetup -setairportnetwork`，
-  不申请定位权限、不修改 Wi-Fi 电源，也不新增后台看护进程或独立二进制；凭据不写入日志。
+  CoreWLAN（定向扫描最长 4 s、关联最长 12 s；单次 `joinHidden` 共享约 20 s 总预算，关联超时后
+  不再并行发起 CLI 回退），扫描或关联失败才回退 `/usr/sbin/networksetup -setairportnetwork`，
+  不申请定位权限、不修改 Wi-Fi 电源，也不新增后台看护进程或独立二进制；会话 journal 不含密码，
+  导出服务日志只记录 SSID，BLE 调试日志缓冲会记录含 `1A05` 凭据的原始帧十六进制（Release 构建
+  下 Dart `debugPrint` 为空操作，凭据又为每次导出唯一的毫秒时间戳，实际暴露有限）。
   Dart 侧按 S1（已关联且 SSID 可读）/ S2（已关联但 SSID 被隐藏）/ S3（未关联）建模，准入要求
-  `supported && poweredOn && canDisassociate && ssidState != unknown`；离开过程 L 固定为停流 →
-  BLE 在 8 s 预算内重连并发送 `closeWifiMode`（`1A/02`）→ `disassociate()` → 每 0.5 s 子网探测
-  最长 6 s → 仍连接时重试最多 3 次并在后台每 5 s 重试 BLE 关热点最长 60 s → 进入 `attention`；
-  恢复过程 R 非阻塞（S3 确认未关联为 `left`，S2 等待回到非热点网络，S1 先等自动回连再
-  `associateSaved(previous)` 并复核子网与 SSID，失败进入 `attention`）。会话 journal
-  `wifi_hotspot_session.json` 在 prepare 时原子写入（只含目标 SSID、设备 IP、原网络记录、阶段
-  与开始时间，不含密码），L+R 完成后删除，损坏按执行一次 L 处理；`AppShutdownCoordinator`
-  退出时在 1300 ms 预算内快速 `disassociate()`，下次启动按 journal 恢复。弹窗新增
-  正在断开/已恢复/已断开/需要处理状态，首页横幅与菜单栏在 attention 时提供「再试一次」与
-  「打开 Wi-Fi 设置」；后台持续重试 BLE 关闭设备热点并在 `dispose` 时停止。离线测试覆盖
-  原生 `WiFiManaging` 假对象、状态机/journal/编排/UI 与设置校验，未触碰真实 Wi-Fi/BLE。
+  `supported && poweredOn && canDisassociate && ssidState != unknown`；关联态读取失败保持
+  `unknown`，未命名关联加子网探针明确为假时视为已离开且不调用 `disassociate()`；离开过程 L
+  固定为停流 → BLE 在 8 s 预算内重连并发送 `closeWifiMode`（`1A/02`）→ `disassociate()` →
+  每 0.5 s 子网探测最长 6 s → 仍连接时重试最多 3 次并在后台每 5 s 重试 BLE 关热点最长 60 s →
+  进入 `attention`；恢复过程 R 非阻塞（S3 确认未关联为 `left`，S2 等待回到非热点网络，S1 先等
+  自动回连再 `associateSaved(previous)` 并复核子网与 SSID，失败进入 `attention`），读取状态
+  未知时保留记录与 journal 不做清空。会话 journal `wifi_hotspot_session.json` 在 prepare 时原子
+  写入（只含目标 SSID、设备 IP、原网络记录、阶段与开始时间，不含密码），L+R 完成后删除；损坏
+  journal 启动时先做子网探测，探针明确为假仅清理不调用平台，探针为真或无法判定才执行一次
+  fail-safe `disassociate()`。退出钩子在 `AppShutdownCoordinator` 总预算内 best-effort 尝试快速
+  `disassociate()`（能力读取 400 ms 超时或队列忙时可能不发送），下次启动按 journal 恢复。
+  弹窗新增正在断开/已恢复/已断开/需要处理状态；首页与录音库横幅在 attention 时提供「再试一次」
+  与「打开 Wi-Fi 设置」，菜单栏只显示错误文本；后台持续重试 BLE 关闭设备热点并在 `dispose`
+  时停止。离线测试覆盖原生 `WiFiManaging` 假对象、状态机/journal/编排/UI 与设置校验，未触碰
+  真实 Wi-Fi/BLE。
 
 ### Changed
 

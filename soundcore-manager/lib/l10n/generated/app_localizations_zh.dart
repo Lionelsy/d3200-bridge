@@ -2111,13 +2111,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsSaveWriteFailed => '保存失败：无法写入设置';
 
   @override
-  String get settingsAutoJoinSoftApTitle => '导出时自动连接设备热点';
-
-  @override
-  String get settingsAutoJoinSoftApSubtitle =>
-      '默认关闭：批量导出时尝试自动连接设备热点。自动连接失败或无权限时会回退到手动加入，并在导出弹窗提供「打开 Wi-Fi 设置」引导；下次导出时生效。';
-
-  @override
   String get settingsWifiJoinModeTitle => '加入设备热点的方式';
 
   @override
@@ -2139,7 +2132,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsWifiCapabilityOff => 'Wi‑Fi 未打开，自动连接前需要先打开。';
 
   @override
-  String get settingsWifiCapabilityUnknown => '无法检测当前 Wi‑Fi 状态，导出前会先尝试自动连接。';
+  String get settingsWifiCapabilityUnknown =>
+      '无法检测当前 Wi‑Fi 状态；导出时不会自动连接，请手动加入设备热点。';
 
   @override
   String get connectionAutoRestoreGuardTitle => '防止蓝牙耳机抢走麦克风';
@@ -4383,6 +4377,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get wifiSheetNetworkAttention => '这台 Mac 仍连接着设备热点';
+
+  @override
+  String get wifiSheetNetworkAttentionRestore => '已断开设备热点，但未能确认原网络已恢复';
 
   @override
   String get wifiStartupRecoveryRestoredNotice =>

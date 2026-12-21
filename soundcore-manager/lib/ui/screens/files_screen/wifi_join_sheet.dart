@@ -40,9 +40,13 @@ Future<void> _openWifiSettingsFrom(BuildContext context) async {
 }
 
 /// Kick SoftAP export + join sheet (shared by Home / Files body).
+///
+/// The sheet opens immediately and starts [RecorderController.beginWifiExport]
+/// itself so the one-click notice, manual-switch and cancel controls are
+/// available during the very first automatic join (which can take tens of
+/// seconds).
 Future<void> startWifiExport(BuildContext context, RecorderController c) async {
-  final ep = await c.beginWifiExport();
-  if (ep == null || !context.mounted) return;
+  if (!context.mounted) return;
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -71,6 +75,7 @@ class _WifiJoinSheet extends StatefulWidget {
 }
 
 class _WifiJoinSheetState extends State<_WifiJoinSheet> {
+  bool _beginning = true;
   bool _running = false;
   bool _reachable = false;
   bool _probing = true;
@@ -87,7 +92,27 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _awaitNetwork());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _startSession());
+  }
+
+  Future<void> _startSession() async {
+    final c = widget.controller;
+    WifiEndpoint? ep;
+    try {
+      ep = await c.beginWifiExport();
+    } catch (_) {
+      ep = null;
+    }
+    if (!mounted) return;
+    setState(() => _beginning = false);
+    if (ep == null) {
+      // Preparation refused or failed before an endpoint existed; the error
+      // is already published on the controller, so close the sheet and let
+      // the Files error card/banner carry it.
+      Navigator.of(context).maybePop();
+      return;
+    }
+    await _awaitNetwork();
   }
 
   @override
@@ -233,9 +258,10 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
     final stage = p.autoJoinStage;
     final leaving = p.phase == ExportPhase.leaving;
     final joining =
-        p.phase == ExportPhase.awaitJoin &&
-        (stage == WifiAutoJoinStage.starting ||
-            stage == WifiAutoJoinStage.joining);
+        _beginning ||
+        (p.phase == ExportPhase.awaitJoin &&
+            (stage == WifiAutoJoinStage.starting ||
+                stage == WifiAutoJoinStage.joining));
     final attention =
         stage == WifiAutoJoinStage.attention || _completedStage;
     final transferring =
@@ -254,7 +280,6 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
         !attention &&
         !_completedStage &&
         (!joining || _manualExpanded);
-    final showNetworkLine = _completedStage || leaving;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final transferValue = p.phase == ExportPhase.transferring
         ? p.batchFraction
@@ -311,7 +336,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
               last: true,
             ),
             const SizedBox(height: 12),
-            if (!transferring && p.message.isNotEmpty) ...[
+            if (!transferring && !leaving && p.message.isNotEmpty) ...[
               Column(
                 key: const ValueKey('wifi-join-status'),
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -523,7 +548,9 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                   Expanded(
                     child: Text(
                       stage == WifiAutoJoinStage.attention
-                          ? l.wifiSheetNetworkAttention
+                          ? (c.wifiHotspotRestoreUnconfirmed
+                                ? l.wifiSheetNetworkAttentionRestore
+                                : l.wifiSheetNetworkAttention)
                           : stage == WifiAutoJoinStage.restored
                           ? l.wifiSheetNetworkRestored
                           : l.wifiSheetNetworkLeftHotspot,
@@ -536,16 +563,6 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                     ),
                   ),
                 ],
-              ),
-            ],
-            if (showNetworkLine && leaving && p.autoJoinStage == WifiAutoJoinStage.restoring) ...[
-              const SizedBox(height: 6),
-              Text(
-                l.wifiSheetLeavingHotspot,
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 11,
-                ),
               ),
             ],
             if (transferring) ...[
@@ -701,6 +718,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                 const SizedBox(height: 10),
               ],
               AccentButton(
+                key: const ValueKey('wifi-export-cancel'),
                 label: l.wifiSheetCancelExport,
                 filled: false,
                 color: AppColors.textMuted,

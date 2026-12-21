@@ -122,7 +122,14 @@ stage "flutter build macos --debug"
 
 stage "native RunnerTests"
 RESULT_BUNDLE="$WORK/RunnerTests.xcresult"
-(cd "$APP" && xcodebuild test -quiet \
+# The app-hosted test bundle launches the real D3200 Bridge.app. Point its HOME
+# (and CoreFoundation's fixed home) at a throwaway directory so no test can
+# read or write the developer's real container journal/settings; the native
+# MainFlutterWindow XCTest guard additionally injects a no-op Wi-Fi backend.
+RUNNER_HOME="$WORK/runner-home"
+mkdir -p "$RUNNER_HOME"
+(cd "$APP" && env HOME="$RUNNER_HOME" CFFIXED_USER_HOME="$RUNNER_HOME" \
+  xcodebuild test -quiet \
   -workspace macos/Runner.xcworkspace \
   -scheme Runner \
   -configuration Debug \

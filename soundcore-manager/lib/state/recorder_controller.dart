@@ -8068,6 +8068,17 @@ class RecorderController extends ChangeNotifier {
   WifiHotspotRecoveryNotice? get wifiHotspotRecoveryNotice =>
       _wifiHotspotRecoveryNotice;
 
+  /// True when attention came from a failed/unconfirmed restore after the
+  /// leave step succeeded (the Mac is off the hotspot, but its previous
+  /// network was not confirmed). False covers leave-unconfirmed cases.
+  bool get wifiHotspotRestoreUnconfirmed {
+    final leave = _wifi.lastLeaveOutcome;
+    final restore = _wifi.lastRestoreOutcome;
+    return leave == WifiLeaveResult.left &&
+        (restore == WifiRestoreResult.failed ||
+            restore == WifiRestoreResult.ssidUnknown);
+  }
+
   /// Dismisses the startup recovery notice.
   void dismissWifiHotspotRecoveryNotice() {
     if (_wifiHotspotRecoveryNotice == null) return;
@@ -8128,7 +8139,8 @@ class RecorderController extends ChangeNotifier {
         final result = await _wifi.retryStartupHotspotRecovery();
         if (result == WifiRestoreResult.restored ||
             result == WifiRestoreResult.left ||
-            result == WifiRestoreResult.notOnDeviceHotspot) {
+            result == WifiRestoreResult.notOnDeviceHotspot ||
+            result == WifiRestoreResult.noPreviousNetwork) {
           _wifiHotspotAttention = false;
           if (result == WifiRestoreResult.restored) {
             _wifiHotspotRecoveryNotice = WifiHotspotRecoveryNotice.restored;

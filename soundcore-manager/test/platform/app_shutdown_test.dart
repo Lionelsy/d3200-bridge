@@ -368,7 +368,7 @@ void main() {
       },
     );
 
-    test('默认预留覆盖 disconnect + bridge + asr，wait 预算只吃剩余额度', () async {
+    test('默认预留覆盖 disconnect + hotspot + bridge + asr，wait 预算只吃剩余额度', () async {
       final target = _FakeTarget(recording: true);
       final coordinator = AppShutdownCoordinator(
         target: target,
@@ -380,12 +380,13 @@ void main() {
         coordinator.reserve,
         greaterThanOrEqualTo(
           coordinator.disconnectCap +
+              coordinator.hotspotCap +
               coordinator.bridgeCap +
               coordinator.bridgeCap,
         ),
         reason:
-            '停止等待必须为 disconnect、bridge、asr 三步各留出上限时间，'
-            '否则退出时 disconnect 与 asr 会被总预算挤掉',
+            '停止等待必须为 disconnect、hotspot、bridge、asr 四步各留出上限时间，'
+            '否则退出时 disconnect、hotspot 与 asr 会被总预算挤掉',
       );
 
       final outcome = await coordinator.run();
@@ -409,6 +410,33 @@ void main() {
       expect(outcome.timedOut, isEmpty);
       expect(outcome.errors, isEmpty);
     });
+
+    test(
+      'hotspot hook that never returns is capped and the bridge still stops',
+      () async {
+        final target = _FakeTarget()..hotspotGate = Completer<void>();
+        var bridgeCalls = 0;
+        final coordinator = AppShutdownCoordinator(
+          target: target,
+          stopBridge: () async {
+            bridgeCalls++;
+          },
+          totalBudget: const Duration(milliseconds: 180),
+          disconnectCap: const Duration(milliseconds: 20),
+          hotspotCap: const Duration(milliseconds: 40),
+          bridgeCap: const Duration(milliseconds: 30),
+        );
+
+        final outcome = await coordinator.run();
+        expect(target.hotspotCalls, 1);
+        expect(outcome.timedOut, contains('hotspot'));
+        expect(bridgeCalls, 1);
+        expect(
+          outcome.elapsed,
+          lessThanOrEqualTo(const Duration(milliseconds: 260)),
+        );
+      },
+    );
 
     test(
       'disconnect that never returns stays inside the total budget',

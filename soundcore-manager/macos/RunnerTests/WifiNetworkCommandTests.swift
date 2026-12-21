@@ -58,6 +58,7 @@ private final class ScriptedRunner: WifiCommandRunning {
 
   private let handler: Handler
   private(set) var calls: [[String]] = []
+  private(set) var timeouts: [TimeInterval] = []
 
   init(_ handler: @escaping Handler) {
     self.handler = handler
@@ -65,6 +66,7 @@ private final class ScriptedRunner: WifiCommandRunning {
 
   func run(_ arguments: [String], timeout: TimeInterval) -> WifiCommandResult {
     calls.append(arguments)
+    timeouts.append(timeout)
     return handler(arguments, timeout)
   }
 }
@@ -85,6 +87,7 @@ private final class FakeWiFiManager: WiFiManaging {
   private var _scanHandler: ((String) -> WifiScanOutcome)?
   private var _associateHandler: ((WiFiNetworkRef, String) -> WifiAssociateOutcome)?
   private var _snapshotDelay: TimeInterval = 0
+  private var _disassociateDelay: TimeInterval = 0
   private var _snapshotCalls = 0
   private var _scanCalls: [String] = []
   private var _associateCalls: [(network: WiFiNetworkRef, password: String)] = []
@@ -145,6 +148,11 @@ private final class FakeWiFiManager: WiFiManaging {
   var snapshotDelay: TimeInterval {
     get { withLock { _snapshotDelay } }
     set { withLock { _snapshotDelay = newValue } }
+  }
+
+  var disassociateDelay: TimeInterval {
+    get { withLock { _disassociateDelay } }
+    set { withLock { _disassociateDelay = newValue } }
   }
 
   var snapshotCalls: Int { withLock { _snapshotCalls } }
@@ -213,10 +221,14 @@ private final class FakeWiFiManager: WiFiManaging {
   }
 
   func disassociate() -> Bool {
-    withLock {
+    let (delay, result) = withLock { () -> (TimeInterval, Bool) in
       _disassociateCalls += 1
-      return _disassociateResult
+      return (_disassociateDelay, _disassociateResult)
     }
+    if delay > 0 {
+      Thread.sleep(forTimeInterval: delay)
+    }
+    return result
   }
 }
 
@@ -720,6 +732,59 @@ final class WifiNetworkCommandTests: XCTestCase {
     XCTAssertEqual(status?["backend"] as? String, "corewlan")
   }
 
+  func testCapabilitySnapshotTimeoutReturnsUnsupportedUnknown() {
+    let runner = ScriptedRunner { _, _ in
+      wifiResult(1, "must not run")
+    }
+    let wifi = FakeWiFiManager(snapshot: coreSnapshot(ssid: "Work"))
+    wifi.snapshotDelay = 0.25
+
+    let started = Date()
+    let outcome = WifiNetworkChannel.execute(
+      .capability,
+      runner: runner,
+      wifi: wifi,
+      queryTimeout: 0.05
+    )
+    let elapsed = Date().timeIntervalSince(started)
+
+    let status = snapshot(outcome)
+    XCTAssertEqual(status?["supported"] as? Bool, false)
+    XCTAssertEqual(status?["poweredOn"] as? Bool, false)
+    XCTAssertEqual(status?["ssidState"] as? String, "unknown")
+    XCTAssertEqual(status?["canDisassociate"] as? Bool, false)
+    XCTAssertTrue(runner.calls.isEmpty)
+    XCTAssertLessThan(elapsed, 0.35)
+  }
+
+  func testCapabilityPreservesCoreWLANReadFailureAsUnknown() {
+    let runner = ScriptedRunner { _, _ in
+      wifiResult(1, "must not run")
+    }
+    let failure = CoreWLANWiFiManager.readFailureSnapshot(
+      interfaceName: "en0",
+      adminRequiredForAssociation: true
+    )
+    XCTAssertTrue(failure.supported)
+    XCTAssertFalse(failure.poweredOn)
+    XCTAssertFalse(failure.associated)
+    XCTAssertEqual(failure.ssidState, .unknown)
+    XCTAssertTrue(failure.canDisassociate)
+    XCTAssertEqual(failure.backend, "corewlan")
+
+    let wifi = FakeWiFiManager(snapshot: failure)
+    let status = snapshot(
+      WifiNetworkChannel.execute(.capability, runner: runner, wifi: wifi)
+    )
+    XCTAssertEqual(status?["supported"] as? Bool, true)
+    XCTAssertEqual(status?["ssidState"] as? String, "unknown")
+    XCTAssertEqual(status?["associated"] as? Bool, false)
+    XCTAssertEqual(status?["canDisassociate"] as? Bool, true)
+    XCTAssertEqual(status?["adminRequiredForAssociation"] as? Bool, true)
+    XCTAssertNil(status?["ssid"])
+    XCTAssertTrue(runner.calls.isEmpty)
+  }
+
   // MARK: - Capability command: networksetup fallback
 
   func testCapabilityFallsBackToNetworksetupWhenCoreWLANIsUnavailable() {
@@ -954,6 +1019,83 @@ final class WifiNetworkCommandTests: XCTestCase {
     XCTAssertTrue(runner.calls.isEmpty)
   }
 
+  func testDisassociateTimeoutFailsClosed() {
+    let runner = ScriptedRunner { _, _ in
+      wifiResult(1, "must not run")
+    }
+    let wifi = FakeWiFiManager(
+      snapshot: coreSnapshot(associated: false, ssid: nil, ssidState: .notAssociated)
+    )
+    wifi.disassociateDelay = 0.25
+
+    let started = Date()
+    let outcome = disassociateOutcome(
+      WifiNetworkChannel.execute(
+        .disassociate,
+        runner: runner,
+        wifi: wifi,
+        queryTimeout: 0.05
+      )
+    )
+    let elapsed = Date().timeIntervalSince(started)
+
+    XCTAssertEqual(outcome?.ok, false)
+    XCTAssertEqual(outcome?.stillAssociated, true)
+    XCTAssertEqual(wifi.disassociateCalls, 1)
+    XCTAssertEqual(wifi.snapshotCalls, 0)
+    XCTAssertTrue(runner.calls.isEmpty)
+    XCTAssertLessThan(elapsed, 0.35)
+  }
+
+  func testDisassociateSnapshotTimeoutFailsClosed() {
+    let runner = ScriptedRunner { _, _ in
+      wifiResult(1, "must not run")
+    }
+    let wifi = FakeWiFiManager(
+      snapshot: coreSnapshot(associated: false, ssid: nil, ssidState: .notAssociated)
+    )
+    wifi.snapshotDelay = 0.25
+
+    let started = Date()
+    let outcome = disassociateOutcome(
+      WifiNetworkChannel.execute(
+        .disassociate,
+        runner: runner,
+        wifi: wifi,
+        queryTimeout: 0.05
+      )
+    )
+    let elapsed = Date().timeIntervalSince(started)
+
+    XCTAssertEqual(outcome?.ok, true)
+    XCTAssertEqual(outcome?.stillAssociated, true)
+    XCTAssertEqual(wifi.disassociateCalls, 1)
+    XCTAssertTrue(runner.calls.isEmpty)
+    XCTAssertLessThan(elapsed, 0.35)
+  }
+
+  func testDisassociateUnknownFreshSnapshotStaysConservative() {
+    let runner = ScriptedRunner { _, _ in
+      wifiResult(1, "must not run")
+    }
+    let wifi = FakeWiFiManager(
+      snapshot: coreSnapshot(
+        associated: false,
+        ssid: nil,
+        ssidState: .unknown
+      )
+    )
+    let outcome = disassociateOutcome(
+      WifiNetworkChannel.execute(.disassociate, runner: runner, wifi: wifi)
+    )
+    XCTAssertEqual(outcome?.ok, true)
+    XCTAssertEqual(
+      outcome?.stillAssociated,
+      true,
+      "unknown read state must not prove the hotspot was left"
+    )
+  }
+
   func testDisassociateFallsBackToNetworksetupWhenCoreWLANUnavailable() {
     let runner = wifiRunner(network: "Current Wi-Fi Network: Work\n")
     let wifi = FakeWiFiManager(snapshot: unsupportedSnapshot())
@@ -992,6 +1134,16 @@ final class WifiNetworkCommandTests: XCTestCase {
     )
     XCTAssertEqual(notAssociated?.ok, false)
     XCTAssertEqual(notAssociated?.stillAssociated, false)
+  }
+
+  func testDisassociateCLIRedactedStaysConservative() {
+    let runner = wifiRunner(network: "<redacted>\n")
+    let wifi = FakeWiFiManager(snapshot: unsupportedSnapshot())
+    let outcome = disassociateOutcome(
+      WifiNetworkChannel.execute(.disassociate, runner: runner, wifi: wifi)
+    )
+    XCTAssertEqual(outcome?.ok, false)
+    XCTAssertEqual(outcome?.stillAssociated, true)
   }
 
   // MARK: - joinHidden command: CoreWLAN path
@@ -1202,6 +1354,26 @@ final class WifiNetworkCommandTests: XCTestCase {
     XCTAssertTrue(runner.calls.isEmpty)
   }
 
+  func testJoinHiddenFailsOnUnknownReadFailureInsteadOfWifiOff() {
+    let runner = ScriptedRunner { _, _ in
+      wifiResult(1, "must not run")
+    }
+    let failure = CoreWLANWiFiManager.readFailureSnapshot(
+      interfaceName: "en0",
+      adminRequiredForAssociation: false
+    )
+    let wifi = FakeWiFiManager(snapshot: failure)
+    let outcome = WifiNetworkChannel.execute(
+      .joinHidden(ssid: "Work", password: "pw"),
+      runner: runner,
+      wifi: wifi
+    )
+    XCTAssertEqual(stringOutcome(outcome), "failed")
+    XCTAssertTrue(wifi.scanCalls.isEmpty)
+    XCTAssertTrue(wifi.associateCalls.isEmpty)
+    XCTAssertTrue(runner.calls.isEmpty)
+  }
+
   func testJoinHiddenReturnsAdminRequiredWhenSnapshotRequiresAdministrator() {
     let runner = ScriptedRunner { _, _ in
       wifiResult(1, "must not run")
@@ -1268,7 +1440,7 @@ final class WifiNetworkCommandTests: XCTestCase {
     XCTAssertEqual(wifi.scanCalls, ["Work"])
   }
 
-  func testJoinHiddenAssociateTimeoutFallsBackWithinBudget() {
+  func testJoinHiddenAssociateTimeoutFailsWithoutConcurrentFallback() {
     let runner = wifiRunner(setResult: wifiResult(0, ""))
     let network = FakeNetworkRef()
     let wifi = FakeWiFiManager(
@@ -1291,14 +1463,79 @@ final class WifiNetworkCommandTests: XCTestCase {
     )
     let elapsed = Date().timeIntervalSince(started)
 
-    XCTAssertEqual(stringOutcome(outcome), "joined")
-    XCTAssertEqual(runner.calls.last, ["-setairportnetwork", "en0", "Work", "pw"])
+    XCTAssertEqual(stringOutcome(outcome), "failed")
+    XCTAssertTrue(
+      runner.calls.isEmpty,
+      "an abandoned CoreWLAN associate must never race a CLI fallback"
+    )
     XCTAssertLessThan(
       elapsed,
       0.35,
       "the associate timeout must not await the call"
     )
     XCTAssertEqual(wifi.associateCalls.count, 1)
+  }
+
+  func testJoinHiddenShareDeadlineAcrossScanFallbackAndCommands() {
+    let runner = wifiRunner(setResult: wifiResult(0, ""))
+    let wifi = FakeWiFiManager(
+      snapshot: coreSnapshot(interfaceName: "en0"),
+      scanOutcome: .networks([])
+    )
+    wifi.setScanHandler { _ in
+      Thread.sleep(forTimeInterval: 0.25)
+      return .networks([])
+    }
+
+    let started = Date()
+    let outcome = WifiNetworkChannel.execute(
+      .joinHidden(ssid: "Work", password: "pw"),
+      runner: runner,
+      wifi: wifi,
+      joinTimeout: 0.05,
+      scanTimeout: 1,
+      associateTimeout: 1
+    )
+    let elapsed = Date().timeIntervalSince(started)
+
+    XCTAssertEqual(stringOutcome(outcome), "failed")
+    XCTAssertTrue(
+      runner.calls.isEmpty,
+      "budget exhaustion after the scan must not start CLI commands"
+    )
+    XCTAssertLessThan(elapsed, 0.35)
+  }
+
+  func testJoinHiddenFallbackReceivesOnlyTheRemainingBudget() {
+    let runner = ScriptedRunner { arguments, timeout in
+      if arguments.first == "-setairportnetwork" {
+        XCTAssertLessThanOrEqual(timeout, 0.4)
+        return wifiResult(0, "")
+      }
+      return wifiResult(1, "unexpected command")
+    }
+    let wifi = FakeWiFiManager(
+      snapshot: coreSnapshot(interfaceName: "en0"),
+      scanOutcome: .networks([])
+    )
+    wifi.setScanHandler { _ in
+      Thread.sleep(forTimeInterval: 0.1)
+      return .networks([])
+    }
+
+    let outcome = WifiNetworkChannel.execute(
+      .joinHidden(ssid: "Work", password: "pw"),
+      runner: runner,
+      wifi: wifi,
+      joinTimeout: 0.4,
+      scanTimeout: 1,
+      associateTimeout: 1
+    )
+
+    XCTAssertEqual(stringOutcome(outcome), "joined")
+    XCTAssertEqual(runner.calls, [["-setairportnetwork", "en0", "Work", "pw"]])
+    XCTAssertEqual(runner.timeouts.count, 1)
+    XCTAssertLessThanOrEqual(runner.timeouts[0], 0.4)
   }
 
   // MARK: - joinHidden command: networksetup path
@@ -1552,6 +1789,31 @@ final class WifiNetworkCommandTests: XCTestCase {
       ),
       false
     )
+  }
+
+  // MARK: - App-hosted RunnerTests isolation
+
+  func testAppHostedRunnerTestsUseDisabledWifiAndCommandRunner() {
+    XCTAssertTrue(
+      MainFlutterWindow.isRunningUnderXCTest,
+      "RunnerTests run inside the app host and must trip the guard"
+    )
+    let manager = MainFlutterWindow.defaultWifiManager()
+    XCTAssertTrue(manager is DisabledWiFiManager)
+    XCTAssertFalse(manager.snapshot().supported)
+    if case .failure(.failed) = manager.scan(ssid: "Work") {
+      // expected fail-closed scan
+    } else {
+      XCTFail("the disabled manager must fail scans")
+    }
+    XCTAssertFalse(manager.disassociate())
+
+    let runner = MainFlutterWindow.defaultWifiCommandRunner()
+    XCTAssertTrue(runner is DisabledWifiCommandRunner)
+    let result = runner.run(["-listallhardwareports"], timeout: 1)
+    XCTAssertTrue(result.launchFailed)
+    XCTAssertEqual(result.status, -1)
+    XCTAssertEqual(result.output, "")
   }
 
   // MARK: - Asynchronous dispatch

@@ -330,6 +330,96 @@ void main() {
       expect(await second, WifiLeaveResult.left);
       expect(platform.disassociateCalls, 1);
     });
+
+    test('unnamed association with a false probe is left untouched', () async {
+      final platform = _FakePlatform(_unnamed());
+      final svc = service(platform);
+      await svc.prepareSession(
+        targetSsid: 'WiFi-target',
+        deviceIp: '192.168.4.1',
+      );
+      await svc.joinHidden(ssid: 'WiFi-target', password: 'pw');
+      platform.status = _unnamed();
+
+      expect(
+        await svc.leave(isOnHotspot: () async => false),
+        WifiLeaveResult.left,
+      );
+      expect(platform.disassociateCalls, 0);
+      expect(platform.events, ['join']);
+    });
+
+    test('unnamed association with a true probe disassociates once', () async {
+      final platform = _FakePlatform(_unnamed());
+      final svc = service(platform);
+      await svc.prepareSession(
+        targetSsid: 'WiFi-target',
+        deviceIp: '192.168.4.1',
+      );
+      await svc.joinHidden(ssid: 'WiFi-target', password: 'pw');
+      platform.status = _unnamed();
+      var onHotspot = true;
+      platform.onDisassociate = () async {
+        onHotspot = false;
+        platform.status = _notAssociated();
+        return const WifiDisassociateResult(ok: true, stillAssociated: false);
+      };
+
+      expect(
+        await svc.leave(isOnHotspot: () async => onHotspot),
+        WifiLeaveResult.left,
+      );
+      expect(platform.disassociateCalls, 1);
+    });
+
+    test('a throwing probe is null/unknown and fails safe for unnamed', () async {
+      final platform = _FakePlatform(_unnamed());
+      final svc = service(platform);
+      await svc.prepareSession(
+        targetSsid: 'WiFi-target',
+        deviceIp: '192.168.4.1',
+      );
+      await svc.joinHidden(ssid: 'WiFi-target', password: 'pw');
+      platform.status = _unnamed();
+
+      expect(
+        await svc.leave(
+          isOnHotspot: () async => throw StateError('probe failed'),
+        ),
+        WifiLeaveResult.left,
+      );
+      expect(platform.disassociateCalls, 1);
+    });
+
+    test('unknown state fail-safe disassociates even when associated is false',
+        () async {
+      final platform = _FakePlatform(_named('Home'));
+      final svc = service(platform);
+      await svc.prepareSession(
+        targetSsid: 'WiFi-target',
+        deviceIp: '192.168.4.1',
+      );
+      await svc.joinHidden(ssid: 'WiFi-target', password: 'pw');
+      platform.status = const WifiNetworkStatus(
+        supported: true,
+        poweredOn: true,
+        ssidState: WifiSsidState.unknown,
+        associated: false,
+        canDisassociate: true,
+      );
+      platform.onDisassociate = () async {
+        platform.status = _notAssociated();
+        return const WifiDisassociateResult(ok: true, stillAssociated: false);
+      };
+
+      expect(
+        await svc.leave(
+          isOnHotspot: () async => throw StateError('probe failed'),
+        ),
+        WifiLeaveResult.left,
+      );
+      expect(platform.disassociateCalls, 1);
+    });
   });
 
   group('restore (R)', () {
@@ -475,6 +565,25 @@ void main() {
       expect(platform.associates, isEmpty);
       expect(svc.previousSsid, isNull);
     });
+
+    test('unknown read state never clears the record or journal', () async {
+      final platform = _FakePlatform(_named('Home'));
+      final svc = await prepareAndJoin(platform: platform);
+      platform.status = const WifiNetworkStatus(
+        supported: true,
+        poweredOn: false,
+        ssidState: WifiSsidState.unknown,
+        associated: false,
+        canDisassociate: true,
+      );
+
+      expect(
+        await svc.restorePrevious(isOnHotspot: () async => false),
+        WifiRestoreResult.ssidUnknown,
+      );
+      expect(svc.previousSsid, 'Home');
+      expect(await journalFile.exists(), isTrue);
+    });
   });
 
   group('startup recovery', () {
@@ -498,6 +607,51 @@ void main() {
       );
       expect(result.outcome, WifiRecoveryOutcome.corruptDisconnected);
       expect(platform.disassociateCalls, 1);
+      expect(await journalFile.exists(), isFalse);
+    });
+
+    test('corrupt journal with subnet false clears without disassociating',
+        () async {
+      await journalFile.writeAsString('{broken');
+      final platform = _FakePlatform(_named('Work'));
+      final svc = service(platform);
+      final result = await svc.recoverInterruptedSession(
+        isOnHotspot: () async => false,
+      );
+      expect(result.outcome, WifiRecoveryOutcome.notOnHotspot);
+      expect(platform.disassociateCalls, 0);
+      expect(platform.events, isEmpty);
+      expect(await journalFile.exists(), isFalse);
+    });
+
+    test('corrupt journal with an unavailable probe fails safe once',
+        () async {
+      await journalFile.writeAsString('{broken');
+      final platform = _FakePlatform(_named('Work'));
+      final svc = service(platform);
+      final result = await svc.recoverInterruptedSession();
+      expect(result.outcome, WifiRecoveryOutcome.corruptDisconnected);
+      expect(platform.disassociateCalls, 1);
+      expect(await journalFile.exists(), isFalse);
+    });
+
+    test('restore landing on a third network maps recovery to left',
+        () async {
+      await journal.write(record(target: 'WiFi-target'));
+      final platform = _FakePlatform(_named('WiFi-target'));
+      var probe = true;
+      platform.onDisassociate = () async {
+        platform.status = _named('Cafe');
+        probe = false;
+        return const WifiDisassociateResult(ok: true, stillAssociated: false);
+      };
+      final svc = service(platform);
+      final result = await svc.recoverInterruptedSession(
+        isOnHotspot: () async => probe,
+      );
+      expect(result.outcome, WifiRecoveryOutcome.left);
+      expect(result.restoreResult, WifiRestoreResult.notOnDeviceHotspot);
+      expect(platform.associateCalls, 0);
       expect(await journalFile.exists(), isFalse);
     });
 
@@ -634,6 +788,33 @@ void main() {
       await svc.disassociateForShutdown();
 
       expect(platform.disassociateCalls, 1);
+    });
+
+    test('unnamed shutdown consults the subnet probe and only disconnects when true',
+        () async {
+      for (final probe in const <bool?>[false, null, true]) {
+        await journal.clear();
+        final platform = _FakePlatform(_unnamed());
+        final svc = service(platform);
+        await svc.prepareSession(
+          targetSsid: 'WiFi-target',
+          deviceIp: '192.168.4.1',
+        );
+        await svc.joinHidden(ssid: 'WiFi-target', password: 'pw');
+        platform.status = _unnamed();
+
+        await svc.disassociateForShutdown(
+          isOnHotspot: probe == null
+              ? () async => throw StateError('probe failed')
+              : () async => probe,
+        );
+
+        expect(
+          platform.disassociateCalls,
+          probe == true ? 1 : 0,
+          reason: 'probe=$probe',
+        );
+      }
     });
   });
 }

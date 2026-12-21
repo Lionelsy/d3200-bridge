@@ -8,6 +8,8 @@ import 'package:anker_recorder/state/menu_bar_snapshot.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/ui/screens/files_screen.dart';
 import 'package:anker_recorder/wifi/wifi_export_service.dart';
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,6 +37,11 @@ class _SheetController extends RecorderController {
   int continueCalls = 0;
   int retryAutoCalls = 0;
   int retryCleanupCalls = 0;
+  int cancelCalls = 0;
+  bool restoreUnconfirmed = false;
+
+  @override
+  bool get wifiHotspotRestoreUnconfirmed => restoreUnconfirmed;
 
   @override
   bool get wifiAutoJoinHotspot => autoJoin;
@@ -91,7 +98,16 @@ class _SheetController extends RecorderController {
   }
 
   @override
-  Future<void> cancelWifiExport() async {}
+  Future<void> cancelWifiExport() async {
+    cancelCalls++;
+  }
+}
+
+class _HangingBeginController extends _SheetController {
+  final Completer<WifiEndpoint?> gate = Completer<WifiEndpoint?>();
+
+  @override
+  Future<WifiEndpoint?> beginWifiExport() => gate.future;
 }
 
 class _RecoveryController extends RecorderController {
@@ -119,10 +135,14 @@ class _AttentionController extends RecorderController {
   }
 
   bool attention = true;
+  bool restoreUnconfirmed = false;
   int retryCalls = 0;
 
   @override
   bool get wifiHotspotNeedsAttention => attention;
+
+  @override
+  bool get wifiHotspotRestoreUnconfirmed => restoreUnconfirmed;
 
   @override
   Future<void> retryWifiHotspotCleanup() async {
@@ -179,9 +199,78 @@ void main() {
         ..openStage = WifiAutoJoinStage.leaving;
       addTearDown(leaving.dispose);
       await _openSheet(tester, leaving, locale: locale);
-      expect(find.byKey(const ValueKey('wifi-join-leaving')), findsOneWidget);
-      expect(find.text(l.wifiSheetLeavingHotspot), findsWidgets);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('wifi-join-leaving')))
+            .data,
+        l.wifiSheetLeavingHotspot,
+      );
+      expect(find.byKey(const ValueKey('wifi-join-status')), findsNothing);
       expect(find.byKey(const ValueKey('wifi-export-close')), findsOneWidget);
+    }
+  });
+
+  testWidgets(
+    'the sheet exposes notice, manual switch and cancel before the first join resolves',
+    (tester) async {
+      for (final locale in const [AppLocale.zh, AppLocale.en]) {
+        final l = lookupAppLocalizations(
+          Locale(locale == AppLocale.zh ? 'zh' : 'en'),
+        );
+        final c = _HangingBeginController();
+        addTearDown(c.dispose);
+        await _openSheet(tester, c, locale: locale);
+
+        expect(find.byType(BottomSheet), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('wifi-join-oneclick-notice')),
+          findsOneWidget,
+        );
+        expect(find.text(l.wifiSheetOneClickNotice), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('wifi-join-switch-manual')),
+          findsOneWidget,
+        );
+        final cancel = find.byKey(const ValueKey('wifi-export-cancel'));
+        expect(cancel, findsOneWidget);
+        expect(find.text(l.wifiSheetCancelExport), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('wifi-join-switch-manual')));
+        await tester.pump();
+        expect(find.byKey(const ValueKey('wifi-join-switch-manual')), findsNothing);
+        expect(find.text(l.wifiSheetCopyCredentials), findsOneWidget);
+
+        await tester.tap(cancel);
+        await tester.pumpAndSettle();
+        expect(c.cancelCalls, 1);
+        expect(find.byType(BottomSheet), findsNothing);
+
+        c.gate.complete(c.endpoint);
+        await tester.pumpAndSettle();
+      }
+    },
+  );
+
+  testWidgets('attention distinguishes unconfirmed restore from generic attention',
+      (tester) async {
+    for (final locale in const [AppLocale.zh, AppLocale.en]) {
+      final l = lookupAppLocalizations(
+        Locale(locale == AppLocale.zh ? 'zh' : 'en'),
+      );
+      final c = _SheetController()
+        ..awaitResult = true
+        ..doneStage = WifiAutoJoinStage.attention
+        ..restoreUnconfirmed = true;
+      addTearDown(c.dispose);
+      await _openSheet(tester, c, locale: locale);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('wifi-join-network-status')),
+          matching: find.text(l.wifiSheetNetworkAttentionRestore),
+        ),
+        findsOneWidget,
+      );
     }
   });
 
@@ -327,6 +416,30 @@ void main() {
     }
   });
 
+  testWidgets('restore-unconfirmed attention uses the restore-specific copy', (
+    tester,
+  ) async {
+    for (final locale in const [AppLocale.zh, AppLocale.en]) {
+      final l = lookupAppLocalizations(
+        Locale(locale == AppLocale.zh ? 'zh' : 'en'),
+      );
+      final c = _AttentionController()..restoreUnconfirmed = true;
+      addTearDown(c.dispose);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await pumpLocalized(
+        tester,
+        const Scaffold(body: FilesBody()),
+        locale: locale,
+        size: const Size(800, 1100),
+        controller: c,
+      );
+      await tester.pump();
+      expect(find.text(l.wifiSheetNetworkAttentionRestore), findsOneWidget);
+      expect(find.text(l.wifiSheetNetworkAttention), findsNothing);
+    }
+  });
+
   test('menu bar error surfaces attention without adding a JSON key', () {
     final c = _AttentionController();
     addTearDown(c.dispose);
@@ -339,6 +452,20 @@ void main() {
     expect(
       MenuBarSnapshot.fromController(c, l10n: zh).error,
       zh.wifiSheetNetworkAttention,
+    );
+
+    c.restoreUnconfirmed = true;
+    expect(
+      MenuBarSnapshot.fromController(c, l10n: en).error,
+      en.wifiSheetNetworkAttentionRestore,
+    );
+    expect(
+      MenuBarSnapshot.fromController(c, l10n: zh).error,
+      zh.wifiSheetNetworkAttentionRestore,
+    );
+    expect(
+      MenuBarSnapshot.fromController(c, l10n: en).toJson().keys,
+      hasLength(25),
     );
 
     c.errorMessage = '录音失败';

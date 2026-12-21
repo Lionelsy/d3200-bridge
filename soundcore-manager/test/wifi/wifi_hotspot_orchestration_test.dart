@@ -34,6 +34,7 @@ class _FakeJoiner implements WifiAutoJoiner {
   Future<WifiLeaveResult> Function()? leaveHandler;
   Future<WifiRestoreResult> Function()? restoreHandler;
   Future<WifiAutoJoinStatus> Function(String ssid)? joinHandler;
+  WifiPrepareResult? prepareResult;
   WifiRecoveryResult recoveryResult = const WifiRecoveryResult(
     WifiRecoveryOutcome.none,
   );
@@ -62,6 +63,8 @@ class _FakeJoiner implements WifiAutoJoiner {
   }) async {
     prepareCalls++;
     log.add('prepare');
+    final configured = prepareResult;
+    if (configured != null) return configured;
     return const WifiPrepareResult(
       admitted: true,
       status: WifiNetworkStatus(
@@ -184,6 +187,7 @@ WifiExportService _service({
   required _FakeJoiner joiner,
   Future<bool> Function()? reconnect,
   List<bool>? attention,
+  Duration autoJoinTimeout = const Duration(seconds: 2),
   Duration bleCloseRetryInterval = const Duration(seconds: 5),
   Duration bleCloseRetryWindow = const Duration(seconds: 60),
 }) => WifiExportService(
@@ -191,7 +195,7 @@ WifiExportService _service({
   bleWrite: ble.write,
   autoJoiner: joiner,
   autoJoinHotspot: true,
-  autoJoinTimeout: const Duration(seconds: 2),
+  autoJoinTimeout: autoJoinTimeout,
   autoJoinCapabilityTimeout: const Duration(seconds: 2),
   autoJoinRestoreTimeout: const Duration(seconds: 2),
   autoJoinLeaveTimeout: const Duration(seconds: 2),
@@ -389,5 +393,169 @@ void main() {
     );
     await pumpEventQueue();
     expect(attention.last, isFalse);
+  });
+
+  test('a slow join that lands after autoJoinTimeout runs one ordered cleanup',
+      () async {
+    final log = <String>[];
+    final ble = _FakeBle(log);
+    addTearDown(ble.dispose);
+    final gate = Completer<WifiAutoJoinStatus>();
+    final joiner = _FakeJoiner(log)..joinHandler = (ssid) => gate.future;
+    joiner.leaveHandler = () async {
+      log.add('disassociate');
+      return WifiLeaveResult.left;
+    };
+    var reconnects = 0;
+    final service = _service(
+      ble: ble,
+      joiner: joiner,
+      autoJoinTimeout: const Duration(milliseconds: 20),
+      bleCloseRetryInterval: const Duration(seconds: 30),
+      reconnect: () async {
+        reconnects++;
+        return true;
+      },
+    );
+    addTearDown(service.dispose);
+
+    await _open(service, ssid: 'WiFi-slow');
+    expect(joiner.joinCalls, 1);
+    expect(joiner.leaveCalls, 0);
+    expect(joiner.restoreCalls, 0);
+
+    gate.complete(WifiAutoJoinStatus.joined);
+    await _waitUntil(
+      () => joiner.restoreCalls >= 1,
+      reason: 'late join cleanup L then R',
+    );
+    await pumpEventQueue();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+
+    expect(joiner.leaveCalls, 1);
+    expect(joiner.restoreCalls, 1);
+    expect(reconnects, 1, reason: 'BLE reconnect runs before disassociate');
+    expect(log.where((e) => e == 'ble-close'), hasLength(1));
+    final closeIndex = log.indexOf('ble-close');
+    final disassociateIndex = log.indexOf('disassociate');
+    final restoreIndex = log.indexOf('restore');
+    expect(closeIndex, greaterThanOrEqualTo(0));
+    expect(disassociateIndex, greaterThan(closeIndex));
+    expect(restoreIndex, greaterThan(disassociateIndex));
+  });
+
+  test('prepared admin-required capability refuses auto-join without L/R',
+      () async {
+    final log = <String>[];
+    final ble = _FakeBle(log);
+    addTearDown(ble.dispose);
+    final joiner = _FakeJoiner(log)
+      ..prepareResult = const WifiPrepareResult(
+        admitted: true,
+        status: WifiNetworkStatus(
+          supported: true,
+          poweredOn: true,
+          ssidState: WifiSsidState.known,
+          ssid: 'Home',
+          canDisassociate: true,
+        ),
+        previous: WifiPreviousNetwork.named('Home'),
+        adminRequiredForAssociation: true,
+      );
+    final service = _service(ble: ble, joiner: joiner);
+    addTearDown(service.dispose);
+
+    await _open(service, ssid: 'WiFi-admin');
+
+    expect(joiner.joinCalls, 0);
+    expect(joiner.leaveCalls, 0);
+    expect(joiner.restoreCalls, 0);
+    expect(
+      service.current.message,
+      '系统要求管理员授权，无法自动加入设备热点，请手动加入并打开 Wi‑Fi 设置。',
+    );
+    expect(service.current.autoJoinStage, isNull);
+  });
+
+  test('startup retry treats noPreviousNetwork as resolved and clears attention',
+      () async {
+    final log = <String>[];
+    final ble = _FakeBle(log);
+    addTearDown(ble.dispose);
+    final joiner = _FakeJoiner(log)
+      ..recoveryResult = const WifiRecoveryResult(WifiRecoveryOutcome.attention)
+      ..restoreResults = <WifiRestoreResult>[
+        WifiRestoreResult.noPreviousNetwork,
+      ];
+    final attention = <bool>[];
+    final service = _service(
+      ble: ble,
+      joiner: joiner,
+      attention: attention,
+      bleCloseRetryInterval: const Duration(seconds: 30),
+    );
+    addTearDown(service.dispose);
+
+    final recovery = await service.recoverHotspotSession();
+    expect(recovery.outcome, WifiRecoveryOutcome.attention);
+    expect(attention, [true]);
+
+    expect(
+      await service.retryStartupHotspotRecovery(),
+      WifiRestoreResult.noPreviousNetwork,
+    );
+    expect(service.lastRestoreOutcome, WifiRestoreResult.noPreviousNetwork);
+    expect(attention, [true, false]);
+  });
+
+  test('BLE close retry defaults to a 5 s interval over a 60 s window and stops',
+      () async {
+    final defaultsLog = <String>[];
+    final defaultsBle = _FakeBle(defaultsLog);
+    addTearDown(defaultsBle.dispose);
+    final defaults = _service(
+      ble: defaultsBle,
+      joiner: _FakeJoiner(defaultsLog),
+    );
+    addTearDown(defaults.dispose);
+    expect(defaults.bleCloseRetryInterval, const Duration(seconds: 5));
+    expect(defaults.bleCloseRetryWindow, const Duration(seconds: 60));
+
+    final log = <String>[];
+    final ble = _FakeBle(log);
+    addTearDown(ble.dispose);
+    final joiner = _FakeJoiner(
+      log,
+      leaveHandler: () async => WifiLeaveResult.stillOnHotspot,
+      restoreHandler: () async => WifiRestoreResult.failed,
+    );
+    var reconnects = 0;
+    final service = _service(
+      ble: ble,
+      joiner: joiner,
+      bleCloseRetryInterval: const Duration(milliseconds: 10),
+      bleCloseRetryWindow: const Duration(milliseconds: 40),
+      reconnect: () async {
+        reconnects++;
+        return true;
+      },
+    );
+    addTearDown(service.dispose);
+
+    await _open(service);
+    await service.cancel();
+    await _waitUntil(
+      () => joiner.leaveCalls >= 1 && joiner.restoreCalls >= 1,
+      reason: 'cleanup reaches attention',
+    );
+    await _waitUntil(
+      () => reconnects >= 1,
+      reason: 'first bounded BLE close retry',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    final settled = reconnects;
+    expect(settled, lessThanOrEqualTo(8));
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(reconnects, settled, reason: 'retries stop after the window');
   });
 }

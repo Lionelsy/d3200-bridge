@@ -22,11 +22,15 @@ WifiNetworkStatus _status({
   bool poweredOn = true,
   WifiSsidState state = WifiSsidState.known,
   String? ssid = 'Home',
+  bool? canDisassociate,
+  bool adminRequiredForAssociation = false,
 }) => WifiNetworkStatus(
   supported: supported,
   poweredOn: poweredOn,
   ssidState: state,
   ssid: ssid,
+  canDisassociate: canDisassociate,
+  adminRequiredForAssociation: adminRequiredForAssociation,
 );
 
 /// Injected platform: mutable current status, recorded calls and one gate per
@@ -269,6 +273,257 @@ void main() {
         isFalse,
       );
     });
+
+    test('v2 channel table covers every state, explicit flag and malformed field', () {
+      final cases = <({
+        String name,
+        Map<String, Object?> raw,
+        bool supported,
+        bool poweredOn,
+        WifiSsidState state,
+        String? ssid,
+        bool associated,
+        bool canDisassociate,
+        String? interfaceName,
+        bool adminRequired,
+        String backend,
+      })>[
+        (
+          name: 'full known corewlan payload',
+          raw: const {
+            'supported': true,
+            'poweredOn': true,
+            'ssidState': 'known',
+            'ssid': ' Work ',
+            'associated': true,
+            'canDisassociate': true,
+            'interfaceName': ' en0 ',
+            'adminRequiredForAssociation': true,
+            'backend': 'corewlan',
+          },
+          supported: true,
+          poweredOn: true,
+          state: WifiSsidState.known,
+          ssid: 'Work',
+          associated: true,
+          canDisassociate: true,
+          interfaceName: 'en0',
+          adminRequired: true,
+          backend: 'corewlan',
+        ),
+        (
+          name: 'unnamed associated defaults associated=true and backend=none',
+          raw: const {
+            'supported': true,
+            'poweredOn': true,
+            'ssidState': 'unnamed',
+            'canDisassociate': true,
+            'backend': 'bogus',
+          },
+          supported: true,
+          poweredOn: true,
+          state: WifiSsidState.unnamed,
+          ssid: null,
+          associated: true,
+          canDisassociate: true,
+          interfaceName: null,
+          adminRequired: false,
+          backend: 'none',
+        ),
+        (
+          name: 'unnamed with explicit associated=false is unknown',
+          raw: const {
+            'supported': true,
+            'poweredOn': true,
+            'ssidState': 'unnamed',
+            'associated': false,
+            'canDisassociate': true,
+            'backend': 'networksetup',
+          },
+          supported: true,
+          poweredOn: true,
+          state: WifiSsidState.unknown,
+          ssid: null,
+          associated: false,
+          canDisassociate: true,
+          interfaceName: null,
+          adminRequired: false,
+          backend: 'networksetup',
+        ),
+        (
+          name: 'notAssociated explicit false stays notAssociated',
+          raw: const {
+            'supported': true,
+            'poweredOn': false,
+            'ssidState': 'notAssociated',
+            'associated': false,
+            'canDisassociate': false,
+            'interfaceName': '   ',
+            'adminRequiredForAssociation': false,
+            'backend': 'corewlan',
+          },
+          supported: true,
+          poweredOn: false,
+          state: WifiSsidState.notAssociated,
+          ssid: null,
+          associated: false,
+          canDisassociate: false,
+          interfaceName: null,
+          adminRequired: false,
+          backend: 'corewlan',
+        ),
+        (
+          name: 'notAssociated contradictory associated=true is unknown',
+          raw: const {
+            'supported': true,
+            'poweredOn': true,
+            'ssidState': 'notAssociated',
+            'associated': true,
+            'canDisassociate': true,
+          },
+          supported: true,
+          poweredOn: true,
+          state: WifiSsidState.unknown,
+          ssid: null,
+          associated: false,
+          canDisassociate: true,
+          interfaceName: null,
+          adminRequired: false,
+          backend: 'none',
+        ),
+        (
+          name: 'known malformed associated degrades to unknown',
+          raw: const {
+            'supported': true,
+            'poweredOn': true,
+            'ssidState': 'known',
+            'ssid': 'Work',
+            'associated': 'yes',
+            'canDisassociate': true,
+          },
+          supported: true,
+          poweredOn: true,
+          state: WifiSsidState.unknown,
+          ssid: null,
+          associated: false,
+          canDisassociate: true,
+          interfaceName: null,
+          adminRequired: false,
+          backend: 'none',
+        ),
+        (
+          name: 'unknown state drops leftover ssid and malformed flags',
+          raw: const {
+            'supported': true,
+            'poweredOn': true,
+            'ssidState': 'unknown',
+            'ssid': 'Work',
+            'associated': true,
+            'canDisassociate': 'yes',
+            'adminRequiredForAssociation': 1,
+          },
+          supported: true,
+          poweredOn: true,
+          state: WifiSsidState.unknown,
+          ssid: null,
+          associated: false,
+          canDisassociate: false,
+          interfaceName: null,
+          adminRequired: false,
+          backend: 'none',
+        ),
+        (
+          name: 'present but malformed ssidState degrades to unknown',
+          raw: const {
+            'supported': true,
+            'poweredOn': true,
+            'ssidState': 7,
+            'ssid': 'Work',
+            'canDisassociate': true,
+          },
+          supported: true,
+          poweredOn: true,
+          state: WifiSsidState.unknown,
+          ssid: null,
+          associated: false,
+          canDisassociate: true,
+          interfaceName: null,
+          adminRequired: false,
+          backend: 'none',
+        ),
+        (
+          name: 'legacy payload with trimmed ssid proves known',
+          raw: const {
+            'supported': true,
+            'poweredOn': true,
+            'ssid': ' Work ',
+            'canDisassociate': true,
+          },
+          supported: true,
+          poweredOn: true,
+          state: WifiSsidState.known,
+          ssid: 'Work',
+          associated: true,
+          canDisassociate: true,
+          interfaceName: null,
+          adminRequired: false,
+          backend: 'none',
+        ),
+        (
+          name: 'legacy payload with blank ssid is unknown',
+          raw: const {
+            'supported': true,
+            'poweredOn': true,
+            'ssid': '   ',
+            'canDisassociate': true,
+          },
+          supported: true,
+          poweredOn: true,
+          state: WifiSsidState.unknown,
+          ssid: null,
+          associated: false,
+          canDisassociate: true,
+          interfaceName: null,
+          adminRequired: false,
+          backend: 'none',
+        ),
+        (
+          name: 'missing canDisassociate defaults false',
+          raw: const {
+            'supported': true,
+            'poweredOn': true,
+            'ssidState': 'known',
+            'ssid': 'Work',
+          },
+          supported: true,
+          poweredOn: true,
+          state: WifiSsidState.known,
+          ssid: 'Work',
+          associated: true,
+          canDisassociate: false,
+          interfaceName: null,
+          adminRequired: false,
+          backend: 'none',
+        ),
+      ];
+
+      for (final c in cases) {
+        final s = WifiNetworkStatus.fromChannel(c.raw);
+        expect(s.supported, c.supported, reason: c.name);
+        expect(s.poweredOn, c.poweredOn, reason: c.name);
+        expect(s.ssidState, c.state, reason: c.name);
+        expect(s.ssid, c.ssid, reason: c.name);
+        expect(s.associated, c.associated, reason: c.name);
+        expect(s.canDisassociate, c.canDisassociate, reason: c.name);
+        expect(s.interfaceName, c.interfaceName, reason: c.name);
+        expect(
+          s.adminRequiredForAssociation,
+          c.adminRequired,
+          reason: c.name,
+        );
+        expect(s.backend, c.backend, reason: c.name);
+      }
+    });
   });
 
   group('capability gate', () {
@@ -297,6 +552,20 @@ void main() {
         await _service(_FakeWifiPlatform(_status(poweredOn: false))).canAutoJoin,
         isFalse,
       );
+    });
+
+    test('a missing disassociate primitive blocks auto-join', () async {
+      final platform = _FakeWifiPlatform(
+        _status(ssid: 'Home', canDisassociate: false),
+      );
+      final service = _service(platform);
+      expect(await service.canAutoJoin, isFalse);
+      expect(
+        await service.joinHidden(ssid: 'Work', password: 'pw'),
+        WifiJoinResult.notCapable,
+      );
+      expect(platform.joins, isEmpty);
+      expect(platform.capabilityCalls, 2);
     });
 
     test('every read asks the platform again', () async {
@@ -412,6 +681,22 @@ void main() {
         WifiJoinResult.failed,
       );
       expect(platform.joins, isEmpty);
+
+      final unknownPoweredOff = _FakeWifiPlatform(
+        _status(
+          state: WifiSsidState.unknown,
+          ssid: null,
+          poweredOn: false,
+        ),
+      );
+      expect(
+        await _service(
+          unknownPoweredOff,
+        ).joinHidden(ssid: 'Work', password: 'pw'),
+        WifiJoinResult.failed,
+        reason: 'unknown is checked before poweredOn: a read error is not off',
+      );
+      expect(unknownPoweredOff.joins, isEmpty);
     });
 
     test('an unsupported adapter is not capable and Wi-Fi off reports wifiOff',
@@ -429,6 +714,20 @@ void main() {
         WifiJoinResult.wifiOff,
       );
       expect(off.joins, isEmpty);
+    });
+
+    test('admin-required association is refused before the platform call', () async {
+      final platform = _FakeWifiPlatform(
+        _status(ssid: 'Home', adminRequiredForAssociation: true),
+      );
+      final service = _service(platform);
+
+      expect(
+        await service.joinHidden(ssid: 'Work', password: 'pw'),
+        WifiJoinResult.adminRequired,
+      );
+      expect(platform.joins, isEmpty);
+      expect(service.previousSsid, isNull);
     });
 
     test('invalid credentials fail without calling the platform', () async {
@@ -579,6 +878,24 @@ void main() {
         WifiJoinResult.failed,
       );
       expect(timedOut.joins, isEmpty);
+    });
+  });
+
+  group('prepareSession unknown state', () {
+    test('keeps previous unknown even when poweredOn defaulted false', () async {
+      final platform = _FakeWifiPlatform(
+        _status(
+          state: WifiSsidState.unknown,
+          ssid: null,
+          poweredOn: false,
+        ),
+      );
+      final result = await _service(platform).prepareSession(
+        targetSsid: 'Work',
+        deviceIp: '192.168.4.1',
+      );
+      expect(result.admitted, isFalse);
+      expect(result.previous.kind, WifiPreviousKind.unknown);
     });
   });
 
@@ -848,6 +1165,46 @@ void main() {
         <String>['Home'],
         reason: 'the automatic restore happens at most once',
       );
+    });
+
+    test('a timed-out join is never upgraded to joined by the subnet probe',
+        () async {
+      final platform = _FakeWifiPlatform(_status(ssid: 'Home'));
+      final gate = Completer<WifiJoinResult>();
+      platform.joinGate = gate;
+      final service = _service(
+        platform,
+        joinTimeout: const Duration(milliseconds: 20),
+      );
+      var probes = 0;
+
+      expect(
+        await service.joinHidden(
+          ssid: 'Work',
+          password: 'pw',
+          confirmOnHotspot: () async {
+            probes++;
+            return true;
+          },
+        ),
+        WifiJoinResult.failed,
+        reason: 'a Dart-side timeout must stay failed so one owner cleans up',
+      );
+      expect(probes, 0, reason: 'a timed-out wait never probes for confirmation');
+      expect(platform.associates, isEmpty);
+
+      platform.status = _status(ssid: 'Work');
+      gate.complete(WifiJoinResult.joined);
+      await _until(
+        () => platform.associates.isNotEmpty && service.previousSsid == null,
+        'the timed-out join to restore exactly once when it lands late',
+      );
+      expect(platform.associates, <String>['Home']);
+      expect(platform.disassociateCalls, 1);
+      expect(probes, 0);
+      await _settle();
+      expect(platform.associates, <String>['Home']);
+      expect(platform.disassociateCalls, 1);
     });
 
     test('a joined landing before the timeout does not restore automatically', () async {

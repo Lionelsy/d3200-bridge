@@ -253,7 +253,9 @@ class MenuBarSnapshot {
       error:
           controller.errorMessage ??
           (controller.wifiHotspotNeedsAttention
-              ? l.wifiSheetNetworkAttention
+              ? (controller.wifiHotspotRestoreUnconfirmed
+                    ? l.wifiSheetNetworkAttentionRestore
+                    : l.wifiSheetNetworkAttention)
               : _bridgeHint(
                   controller.bridgeHealth,
                   connected: controller.connected,

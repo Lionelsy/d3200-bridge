@@ -271,6 +271,16 @@ func scenarioRunner() {
   guard elapsed < 4.0 else {
     fail("timeout branch took \(elapsed) s for a 0.3 s budget")
   }
+  let pidText = (try? String(contentsOfFile: pidFile, encoding: .utf8)) ?? ""
+  let pids = pidText.split(whereSeparator: \.isNewline).compactMap {
+    Int32($0.trimmingCharacters(in: .whitespaces))
+  }
+  guard let childPid = pids.last else {
+    fail("the fake child did not record its pid")
+  }
+  if kill(childPid, 0) == 0 {
+    fail("timed-out child pid \(childPid) still exists after the runner returned; the timeout branch did not reap it")
+  }
   killFakeChildren()
   emit("CORRECT BEHAVIOR runner returned status=-1 in "
     + "\(String(format: "%.2f", elapsed)) s")

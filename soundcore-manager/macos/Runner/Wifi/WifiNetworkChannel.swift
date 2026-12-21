@@ -127,6 +127,27 @@ final class CoreWLANWiFiManager: WiFiManaging {
     interface?.powerOn() ?? false
   }
 
+  /// A CoreWLAN read failure is not proof that Wi-Fi is off or disconnected:
+  /// `powerOn()` and `interfaceMode()` fold errors into `NO` / `.none`. Keep
+  /// the adapter supported, but report `unknown` so callers never clear a
+  /// session journal or skip a fail-safe `disassociate()` on a transient error.
+  static func readFailureSnapshot(
+    interfaceName: String?,
+    adminRequiredForAssociation: Bool
+  ) -> WifiCoreSnapshot {
+    WifiCoreSnapshot(
+      supported: true,
+      poweredOn: false,
+      interfaceName: interfaceName,
+      associated: false,
+      ssid: nil,
+      ssidState: .unknown,
+      adminRequiredForAssociation: adminRequiredForAssociation,
+      canDisassociate: true,
+      backend: "corewlan"
+    )
+  }
+
   func snapshot() -> WifiCoreSnapshot {
     guard let interface else {
       return WifiCoreSnapshot(
@@ -141,14 +162,23 @@ final class CoreWLANWiFiManager: WiFiManaging {
         backend: "none"
       )
     }
-    let poweredOn = interface.powerOn()
     let adminRequired =
       interface.configuration()?.requireAdministratorForAssociation ?? false
+    guard let interfaceName = interface.interfaceName,
+          let hardwareAddress = interface.hardwareAddress(),
+          !hardwareAddress.isEmpty
+    else {
+      return Self.readFailureSnapshot(
+        interfaceName: interface.interfaceName,
+        adminRequiredForAssociation: adminRequired
+      )
+    }
+    let poweredOn = interface.powerOn()
     if !poweredOn {
       return WifiCoreSnapshot(
         supported: true,
         poweredOn: false,
-        interfaceName: interface.interfaceName,
+        interfaceName: interfaceName,
         associated: false,
         ssid: nil,
         ssidState: .notAssociated,
@@ -164,7 +194,7 @@ final class CoreWLANWiFiManager: WiFiManaging {
         return WifiCoreSnapshot(
           supported: true,
           poweredOn: true,
-          interfaceName: interface.interfaceName,
+          interfaceName: interfaceName,
           associated: true,
           ssid: rawSsid,
           ssidState: .known,
@@ -176,7 +206,7 @@ final class CoreWLANWiFiManager: WiFiManaging {
       return WifiCoreSnapshot(
         supported: true,
         poweredOn: true,
-        interfaceName: interface.interfaceName,
+        interfaceName: interfaceName,
         associated: true,
         ssid: nil,
         ssidState: .unnamed,
@@ -188,7 +218,7 @@ final class CoreWLANWiFiManager: WiFiManaging {
     return WifiCoreSnapshot(
       supported: true,
       poweredOn: true,
-      interfaceName: interface.interfaceName,
+      interfaceName: interfaceName,
       associated: false,
       ssid: nil,
       ssidState: .notAssociated,
@@ -242,6 +272,43 @@ final class CoreWLANWiFiManager: WiFiManaging {
       return .permissionDenied
     }
     return .failed
+  }
+}
+
+/// No-op backend injected by the app-hosted RunnerTests. Every call fails
+/// closed without touching CoreWLAN or spawning a real `networksetup`.
+final class DisabledWiFiManager: WiFiManaging {
+  var powerOn: Bool { false }
+
+  func snapshot() -> WifiCoreSnapshot {
+    WifiCoreSnapshot(
+      supported: false,
+      poweredOn: false,
+      interfaceName: nil,
+      associated: false,
+      ssid: nil,
+      ssidState: .unknown,
+      adminRequiredForAssociation: false,
+      canDisassociate: false,
+      backend: "none"
+    )
+  }
+
+  func scan(ssid: String) -> WifiScanOutcome { .failure(.failed) }
+
+  func associate(
+    network: WiFiNetworkRef,
+    password: String
+  ) -> WifiAssociateOutcome { .failure(.failed) }
+
+  func disassociate() -> Bool { false }
+}
+
+/// No-op command runner paired with `DisabledWiFiManager` under XCTest. It
+/// reports a spawn failure so the CLI fallback cannot launch a real process.
+final class DisabledWifiCommandRunner: WifiCommandRunning {
+  func run(_ arguments: [String], timeout: TimeInterval) -> WifiCommandResult {
+    WifiCommandResult(status: -1, output: "", launchFailed: true)
   }
 }
 
@@ -414,6 +481,9 @@ struct WifiCommandRunner: WifiCommandRunning {
       // A sandbox without process-spawn rights lands here.
       return WifiCommandResult(status: -1, output: "", launchFailed: true)
     }
+    // Close the parent's write descriptor so the reader sees EOF when the
+    // child exits; otherwise a spawned grandchild could keep the pipe open.
+    pipe.fileHandleForWriting.closeFile()
 
     // Drain the pipe on a background queue so a full buffer cannot block the
     // process while the wait loop polls its state.
@@ -444,14 +514,10 @@ struct WifiCommandRunner: WifiCommandRunning {
       }
       if process.isRunning {
         kill(process.processIdentifier, SIGKILL)
-        let killDeadline = Date().addingTimeInterval(0.5)
-        while process.isRunning && Date() < killDeadline {
-          Thread.sleep(forTimeInterval: 0.05)
-        }
       }
-      if !process.isRunning {
-        process.waitUntilExit()
-      }
+      // SIGKILL cannot be ignored: reap the child so a timed-out command can
+      // never leave a zombie or keep its pid alive after this call returns.
+      process.waitUntilExit()
       _ = readerDone.wait(timeout: .now() + 1)
       return WifiCommandResult(status: -1, output: "", launchFailed: false)
     }
@@ -507,6 +573,12 @@ final class WifiNetworkChannel {
   /// An association may need longer; the platform gives it twenty seconds.
   static let mutationTimeout: TimeInterval = 20
 
+  /// Total wall-clock deadline for one `joinHidden` request, including the
+  /// snapshot, targeted scan, CoreWLAN association and any `networksetup`
+  /// fallback. Kept equal to the backstop CLI mutation budget and below the
+  /// Dart join / auto-join wait so a late success never outlives the caller.
+  static let defaultJoinTimeout: TimeInterval = 20
+
   /// CoreWLAN targeted scan budget.
   static let defaultScanTimeout: TimeInterval = 4
 
@@ -516,6 +588,8 @@ final class WifiNetworkChannel {
   private var channel: FlutterMethodChannel?
   private let runner: WifiCommandRunning
   private let wifi: WiFiManaging
+  private let queryTimeoutValue: TimeInterval
+  private let joinTimeout: TimeInterval
   private let scanTimeout: TimeInterval
   private let associateTimeout: TimeInterval
   private let workQueue: DispatchQueue
@@ -524,6 +598,8 @@ final class WifiNetworkChannel {
   init(
     runner: WifiCommandRunning = WifiCommandRunner(),
     wifi: WiFiManaging,
+    queryTimeout: TimeInterval = WifiNetworkChannel.queryTimeout,
+    joinTimeout: TimeInterval = WifiNetworkChannel.defaultJoinTimeout,
     scanTimeout: TimeInterval = WifiNetworkChannel.defaultScanTimeout,
     associateTimeout: TimeInterval = WifiNetworkChannel.defaultAssociateTimeout,
     workQueue: DispatchQueue = DispatchQueue(label: "soundcore.wifi"),
@@ -531,6 +607,8 @@ final class WifiNetworkChannel {
   ) {
     self.runner = runner
     self.wifi = wifi
+    self.queryTimeoutValue = queryTimeout
+    self.joinTimeout = joinTimeout
     self.scanTimeout = scanTimeout
     self.associateTimeout = associateTimeout
     self.workQueue = workQueue
@@ -619,49 +697,113 @@ final class WifiNetworkChannel {
     _ command: WifiChannelCommand,
     runner: WifiCommandRunning,
     wifi: WiFiManaging,
+    queryTimeout: TimeInterval = WifiNetworkChannel.queryTimeout,
+    joinTimeout: TimeInterval = WifiNetworkChannel.defaultJoinTimeout,
     scanTimeout: TimeInterval = WifiNetworkChannel.defaultScanTimeout,
     associateTimeout: TimeInterval = WifiNetworkChannel.defaultAssociateTimeout
   ) -> WifiChannelOutcome {
     switch command {
     case .capability:
-      let core = wifi.snapshot()
+      let core = runWithTimeout(
+        timeout: queryTimeout,
+        timedOut: nil as WifiCoreSnapshot?
+      ) {
+        wifi.snapshot()
+      }
+      guard let core else {
+        // A hung CoreWLAN read must not block the serial work queue or fall
+        // through to a second blocking backend. Report unsupported/unknown.
+        return .success(unsupportedSnapshot().dictionary)
+      }
       let snapshot = core.supported
         ? wireSnapshot(from: core)
-        : cliCapabilitySnapshot(runner: runner)
+        : cliCapabilitySnapshot(runner: runner, timeout: queryTimeout)
       return .success(snapshot.dictionary)
     case .disassociate:
-      let called = wifi.disassociate()
-      let fresh = wifi.snapshot()
+      let called = runWithTimeout(
+        timeout: queryTimeout,
+        timedOut: nil as Bool?
+      ) {
+        wifi.disassociate()
+      }
+      guard let called else {
+        // Disassociate hung: fail closed and keep retrying later.
+        return .success(["ok": false, "stillAssociated": true])
+      }
+      let fresh = runWithTimeout(
+        timeout: queryTimeout,
+        timedOut: nil as WifiCoreSnapshot?
+      ) {
+        wifi.snapshot()
+      }
+      guard let fresh else {
+        return .success(["ok": called, "stillAssociated": true])
+      }
       if fresh.supported {
+        let stillAssociated =
+          fresh.ssidState == .unknown || fresh.associated
         return .success([
           "ok": called,
-          "stillAssociated": fresh.associated,
+          "stillAssociated": stillAssociated,
         ])
       }
-      let cli = cliCapabilitySnapshot(runner: runner)
-      let stillAssociated = cli.supported && cli.ssidState == .known
+      let cli = cliCapabilitySnapshot(runner: runner, timeout: queryTimeout)
+      let stillAssociated =
+        cli.supported && cli.ssidState != .notAssociated
       return .success([
         "ok": false,
         "stillAssociated": stillAssociated,
       ])
     case let .joinHidden(ssid, password):
-      let snapshot = wifi.snapshot()
+      let deadline = Date().addingTimeInterval(max(joinTimeout, 0))
+      guard let snapshotBudget = boundedTimeout(
+        queryTimeout,
+        deadline: deadline
+      ) else {
+        return .success(WifiJoinOutcome.failed.rawValue)
+      }
+      let maybeSnapshot = runWithTimeout(
+        timeout: snapshotBudget,
+        timedOut: nil as WifiCoreSnapshot?
+      ) {
+        wifi.snapshot()
+      }
+      guard let snapshot = maybeSnapshot else {
+        return .success(WifiJoinOutcome.failed.rawValue)
+      }
       if snapshot.supported {
+        if snapshot.ssidState == .unknown {
+          // A read failure is not proof that Wi-Fi is off; never turn it into
+          // a deterministic wifiOff admission answer.
+          return .success(WifiJoinOutcome.failed.rawValue)
+        }
         guard snapshot.poweredOn else {
           return .success(WifiJoinOutcome.wifiOff.rawValue)
         }
         if snapshot.adminRequiredForAssociation {
           return .success(WifiJoinOutcome.adminRequired.rawValue)
         }
+        guard let scanBudget = boundedTimeout(
+          scanTimeout,
+          deadline: deadline
+        ) else {
+          return .success(WifiJoinOutcome.failed.rawValue)
+        }
         let scan = runWithTimeout(
-          timeout: scanTimeout,
+          timeout: scanBudget,
           timedOut: WifiScanOutcome.timedOut
         ) {
           wifi.scan(ssid: ssid)
         }
         if case let .networks(networks) = scan, let network = networks.first {
+          guard let associateBudget = boundedTimeout(
+            associateTimeout,
+            deadline: deadline
+          ) else {
+            return .success(WifiJoinOutcome.failed.rawValue)
+          }
           let associated = runWithTimeout(
-            timeout: associateTimeout,
+            timeout: associateBudget,
             timedOut: WifiAssociateOutcome.timedOut
           ) {
             wifi.associate(network: network, password: password)
@@ -671,16 +813,27 @@ final class WifiNetworkChannel {
             return .success(WifiJoinOutcome.joined.rawValue)
           case .failure(.adminRequired):
             return .success(WifiJoinOutcome.adminRequired.rawValue)
-          case .failure, .timedOut:
+          case .timedOut:
+            // The abandoned CoreWLAN association may still land. Starting a
+            // concurrent `networksetup` join here could race it and run two
+            // associations at once, so a timed-out associate is final.
+            return .success(WifiJoinOutcome.failed.rawValue)
+          case .failure:
             break
           }
+        }
+        guard boundedTimeout(mutationTimeout, deadline: deadline) != nil
+        else {
+          return .success(WifiJoinOutcome.failed.rawValue)
         }
         return .success(
           fallbackCLIJoin(
             snapshot: snapshot,
             ssid: ssid,
             password: password,
-            runner: runner
+            runner: runner,
+            deadline: deadline,
+            queryTimeout: queryTimeout
           ).rawValue
         )
       }
@@ -688,7 +841,9 @@ final class WifiNetworkChannel {
         joinViaCLI(
           ssid: ssid,
           password: password,
-          runner: runner
+          runner: runner,
+          deadline: deadline,
+          queryTimeout: queryTimeout
         ).rawValue
       )
     case let .associateSaved(ssid):
@@ -713,6 +868,31 @@ final class WifiNetworkChannel {
     }
   }
 
+  /// Remaining budget for one blocking step inside a join deadline, or nil
+  /// when the overall join budget is exhausted.
+  private static func boundedTimeout(
+    _ cap: TimeInterval,
+    deadline: Date
+  ) -> TimeInterval? {
+    let remaining = deadline.timeIntervalSinceNow
+    guard remaining > 0 else { return nil }
+    return min(max(cap, 0), remaining)
+  }
+
+  private static func unsupportedSnapshot() -> WifiNetworkSnapshot {
+    WifiNetworkSnapshot(
+      supported: false,
+      poweredOn: false,
+      interfaceName: "",
+      associated: false,
+      ssidState: .unknown,
+      ssid: nil,
+      adminRequiredForAssociation: false,
+      canDisassociate: false,
+      backend: "none"
+    )
+  }
+
   /// Parses synchronously; an executable command continues on the work queue
   /// and completes exactly once on the callback queue. An invalid request
   /// completes before `dispatch` returns.
@@ -732,6 +912,8 @@ final class WifiNetworkChannel {
           command,
           runner: self.runner,
           wifi: self.wifi,
+          queryTimeout: self.queryTimeoutValue,
+          joinTimeout: self.joinTimeout,
           scanTimeout: self.scanTimeout,
           associateTimeout: self.associateTimeout
         )
@@ -764,7 +946,8 @@ final class WifiNetworkChannel {
   /// interface. Conservative parsing is unchanged: unreadable power or
   /// association output stays unsupported/unknown, never powered off.
   private static func cliCapabilitySnapshot(
-    runner: WifiCommandRunning
+    runner: WifiCommandRunning,
+    timeout: TimeInterval = WifiNetworkChannel.queryTimeout
   ) -> WifiNetworkSnapshot {
     let unsupported = WifiNetworkSnapshot(
       supported: false,
@@ -778,7 +961,7 @@ final class WifiNetworkChannel {
       backend: "none"
     )
 
-    let list = runner.run(["-listallhardwareports"], timeout: queryTimeout)
+    let list = runner.run(["-listallhardwareports"], timeout: timeout)
     guard
       !list.launchFailed,
       let interface = WifiCLI.wifiInterface(
@@ -789,7 +972,7 @@ final class WifiNetworkChannel {
     }
     let power = runner.run(
       ["-getairportpower", interface],
-      timeout: queryTimeout
+      timeout: timeout
     )
     // An unreadable power state (non-zero exit, empty output, timeout shape,
     // unexpected text) must not be reported as "powered off": the restore path
@@ -819,7 +1002,7 @@ final class WifiNetworkChannel {
     }
     let network = runner.run(
       ["-getairportnetwork", interface],
-      timeout: queryTimeout
+      timeout: timeout
     )
     guard !network.launchFailed else { return unsupported }
     let state = WifiCLI.ssidState(
@@ -840,22 +1023,33 @@ final class WifiNetworkChannel {
   }
 
   private static func discoverInterface(
-    runner: WifiCommandRunning
+    runner: WifiCommandRunning,
+    deadline: Date,
+    queryTimeout: TimeInterval
   ) -> String? {
-    let list = runner.run(["-listallhardwareports"], timeout: queryTimeout)
+    guard let timeout = boundedTimeout(queryTimeout, deadline: deadline)
+    else { return nil }
+    let list = runner.run(["-listallhardwareports"], timeout: timeout)
     guard !list.launchFailed else { return nil }
     return WifiCLI.wifiInterface(fromListAllHardwarePorts: list.output)
   }
 
   /// The `networksetup` join path when CoreWLAN is unavailable: a Wi-Fi port
   /// must exist and be provably powered on. A port that is explicitly off is
-  /// `wifiOff`; an absent port or unreadable output is `notCapable`.
+  /// `wifiOff`; an absent port or unreadable output is `notCapable`. An
+  /// exhausted join deadline is `failed` without running another command.
   private static func joinViaCLI(
     ssid: String,
     password: String,
-    runner: WifiCommandRunning
+    runner: WifiCommandRunning,
+    deadline: Date,
+    queryTimeout: TimeInterval
   ) -> WifiJoinOutcome {
-    let list = runner.run(["-listallhardwareports"], timeout: queryTimeout)
+    guard let listTimeout = boundedTimeout(
+      queryTimeout,
+      deadline: deadline
+    ) else { return .failed }
+    let list = runner.run(["-listallhardwareports"], timeout: listTimeout)
     guard
       !list.launchFailed,
       let interface = WifiCLI.wifiInterface(
@@ -864,9 +1058,13 @@ final class WifiNetworkChannel {
     else {
       return .notCapable
     }
+    guard let powerTimeout = boundedTimeout(
+      queryTimeout,
+      deadline: deadline
+    ) else { return .failed }
     let power = runner.run(
       ["-getairportpower", interface],
-      timeout: queryTimeout
+      timeout: powerTimeout
     )
     guard
       !power.launchFailed,
@@ -876,11 +1074,16 @@ final class WifiNetworkChannel {
       return .notCapable
     }
     guard poweredOn else { return .wifiOff }
+    guard let joinTimeout = boundedTimeout(
+      mutationTimeout,
+      deadline: deadline
+    ) else { return .failed }
     return runCLIJoin(
       interface: interface,
       ssid: ssid,
       password: password,
-      runner: runner
+      runner: runner,
+      timeout: joinTimeout
     )
   }
 
@@ -891,22 +1094,33 @@ final class WifiNetworkChannel {
     snapshot: WifiCoreSnapshot,
     ssid: String,
     password: String,
-    runner: WifiCommandRunning
+    runner: WifiCommandRunning,
+    deadline: Date,
+    queryTimeout: TimeInterval
   ) -> WifiJoinOutcome {
     guard snapshot.poweredOn else { return .wifiOff }
     let interface: String
     if let name = snapshot.interfaceName, !name.isEmpty {
       interface = name
-    } else if let discovered = discoverInterface(runner: runner) {
+    } else if let discovered = discoverInterface(
+      runner: runner,
+      deadline: deadline,
+      queryTimeout: queryTimeout
+    ) {
       interface = discovered
     } else {
-      return .notCapable
+      return boundedTimeout(queryTimeout, deadline: deadline) == nil
+        ? .failed
+        : .notCapable
     }
+    guard let timeout = boundedTimeout(mutationTimeout, deadline: deadline)
+    else { return .failed }
     return runCLIJoin(
       interface: interface,
       ssid: ssid,
       password: password,
-      runner: runner
+      runner: runner,
+      timeout: timeout
     )
   }
 
@@ -914,13 +1128,14 @@ final class WifiNetworkChannel {
     interface: String,
     ssid: String,
     password: String,
-    runner: WifiCommandRunning
+    runner: WifiCommandRunning,
+    timeout: TimeInterval
   ) -> WifiJoinOutcome {
     var arguments = ["-setairportnetwork", interface, ssid]
     if !password.isEmpty {
       arguments.append(password)
     }
-    let result = runner.run(arguments, timeout: mutationTimeout)
+    let result = runner.run(arguments, timeout: timeout)
     if result.launchFailed {
       return .failed
     }

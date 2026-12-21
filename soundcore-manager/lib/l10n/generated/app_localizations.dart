@@ -3776,18 +3776,6 @@ abstract class AppLocalizations {
   /// **'保存失败：无法写入设置'**
   String get settingsSaveWriteFailed;
 
-  /// No description provided for @settingsAutoJoinSoftApTitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'导出时自动连接设备热点'**
-  String get settingsAutoJoinSoftApTitle;
-
-  /// No description provided for @settingsAutoJoinSoftApSubtitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'默认关闭：批量导出时尝试自动连接设备热点。自动连接失败或无权限时会回退到手动加入，并在导出弹窗提供「打开 Wi-Fi 设置」引导；下次导出时生效。'**
-  String get settingsAutoJoinSoftApSubtitle;
-
   /// No description provided for @settingsWifiJoinModeTitle.
   ///
   /// In zh, this message translates to:
@@ -3833,7 +3821,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsWifiCapabilityUnknown.
   ///
   /// In zh, this message translates to:
-  /// **'无法检测当前 Wi‑Fi 状态，导出前会先尝试自动连接。'**
+  /// **'无法检测当前 Wi‑Fi 状态；导出时不会自动连接，请手动加入设备热点。'**
   String get settingsWifiCapabilityUnknown;
 
   /// No description provided for @connectionAutoRestoreGuardTitle.
@@ -7660,6 +7648,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'这台 Mac 仍连接着设备热点'**
   String get wifiSheetNetworkAttention;
+
+  /// No description provided for @wifiSheetNetworkAttentionRestore.
+  ///
+  /// In zh, this message translates to:
+  /// **'已断开设备热点，但未能确认原网络已恢复'**
+  String get wifiSheetNetworkAttentionRestore;
 
   /// No description provided for @wifiStartupRecoveryRestoredNotice.
   ///

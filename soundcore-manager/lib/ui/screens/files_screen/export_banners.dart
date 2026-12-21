@@ -170,7 +170,9 @@ class _ExportBanner extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               p.autoJoinStage == WifiAutoJoinStage.attention
-                  ? l.wifiSheetNetworkAttention
+                  ? (c.wifiHotspotRestoreUnconfirmed
+                        ? l.wifiSheetNetworkAttentionRestore
+                        : l.wifiSheetNetworkAttention)
                   : p.autoJoinStage == WifiAutoJoinStage.restored
                   ? l.wifiSheetNetworkRestored
                   : l.wifiSheetNetworkLeftHotspot,
@@ -301,7 +303,9 @@ class _HotspotAttentionBanner extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  l.wifiSheetNetworkAttention,
+                  c.wifiHotspotRestoreUnconfirmed
+                      ? l.wifiSheetNetworkAttentionRestore
+                      : l.wifiSheetNetworkAttention,
                   style: const TextStyle(
                     color: AppColors.textPrimary,
                     fontWeight: FontWeight.w600,

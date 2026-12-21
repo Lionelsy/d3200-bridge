@@ -338,11 +338,13 @@ enum WifiRecoveryOutcome {
   /// No journal exists.
   none,
 
-  /// The journal was corrupt; one fail-safe disassociate was issued.
+  /// The journal was corrupt and the subnet probe did not prove the Mac is off
+  /// the device hotspot: one fail-safe disassociate was issued, then cleared.
   corruptDisconnected,
 
-  /// The journal existed but the subnet probe proved the Mac is not on the
-  /// device hotspot; no platform call was made and the journal was cleared.
+  /// The journal existed (or was corrupt) and the subnet probe proved the Mac
+  /// is not on the device hotspot; no platform call was made and the journal
+  /// was cleared.
   notOnHotspot,
 
   /// The probe could not determine the subnet; the journal was kept.
@@ -510,6 +512,8 @@ class WifiNetworkService {
   WifiNetworkService({
     WifiNetworkPlatform? platform,
     Duration capabilityTimeout = const Duration(seconds: 20),
+    // Must stay above the native joinHidden total deadline (20 s) so a join
+    // that lands late is observed by the platform layer before Dart gives up.
     Duration joinTimeout = const Duration(seconds: 25),
     Duration restoreTimeout = const Duration(seconds: 25),
     Duration confirmTimeout = const Duration(seconds: 8),
@@ -668,10 +672,12 @@ class WifiNetworkService {
     }
 
     final WifiPreviousNetwork previous;
-    if (!status.supported || !status.poweredOn) {
-      previous = status.supported
-          ? const WifiPreviousNetwork.none()
-          : const WifiPreviousNetwork.unknown();
+    if (!status.supported || status.ssidState == WifiSsidState.unknown) {
+      // An unreadable state is never "no previous network", even if the
+      // powered flag also defaulted to false on a read error.
+      previous = const WifiPreviousNetwork.unknown();
+    } else if (!status.poweredOn) {
+      previous = const WifiPreviousNetwork.none();
     } else {
       switch (status.ssidState) {
         case WifiSsidState.known:
@@ -764,13 +770,15 @@ class WifiNetworkService {
         _logJoin(WifiJoinResult.notCapable);
         return WifiJoinResult.notCapable;
       }
+      if (status.ssidState == WifiSsidState.unknown) {
+        // Checked before `!poweredOn`: a read error (or `<redacted>` CLI
+        // output) can report poweredOn=false while still being associated.
+        _logJoin(WifiJoinResult.failed);
+        return WifiJoinResult.failed;
+      }
       if (!status.poweredOn) {
         _logJoin(WifiJoinResult.wifiOff);
         return WifiJoinResult.wifiOff;
-      }
-      if (status.ssidState == WifiSsidState.unknown) {
-        _logJoin(WifiJoinResult.failed);
-        return WifiJoinResult.failed;
       }
       if (!status.canDisassociate) {
         _logJoin(WifiJoinResult.notCapable);
@@ -855,14 +863,19 @@ class WifiNetworkService {
         result = WifiJoinResult.failed;
       }
 
-      // If the native association reported failure/timeout but the subnet
-      // already proves the hotspot, treat it as joined.
-      if ((result == WifiJoinResult.failed ||
+      // If the native association reported failure but the subnet already
+      // proves the hotspot, treat it as joined. A Dart-side timeout is never
+      // upgraded to `joined`: the abandoned platform call may still land, and
+      // its late completion owns the single automatic cleanup below; returning
+      // `joined` here would make the export orchestration run a second one.
+      if (!timedOut &&
+          (result == WifiJoinResult.failed ||
               result == WifiJoinResult.notFound) &&
           confirmOnHotspot != null &&
           await _confirmHotspot(confirmOnHotspot)) {
         result = WifiJoinResult.joined;
-      } else if (result == WifiJoinResult.joined &&
+      } else if (!timedOut &&
+          result == WifiJoinResult.joined &&
           confirmOnHotspot != null) {
         final confirmed = await _confirmHotspot(confirmOnHotspot);
         if (!confirmed) {
@@ -879,10 +892,11 @@ class WifiNetworkService {
   }
 
   WifiPreviousNetwork _classifyPrevious(WifiNetworkStatus status) {
-    if (!status.supported || !status.poweredOn) {
-      return status.supported
-          ? const WifiPreviousNetwork.none()
-          : const WifiPreviousNetwork.unknown();
+    if (!status.supported || status.ssidState == WifiSsidState.unknown) {
+      return const WifiPreviousNetwork.unknown();
+    }
+    if (!status.poweredOn) {
+      return const WifiPreviousNetwork.none();
     }
     switch (status.ssidState) {
       case WifiSsidState.known:
@@ -974,9 +988,9 @@ class WifiNetworkService {
           if (!status.supported) {
             return WifiLeaveResult.notCapable;
           }
-          if (!status.poweredOn) {
-            return WifiLeaveResult.left;
-          }
+          // Do not treat `!poweredOn` as proof of leaving: a read error and a
+          // genuinely powered-off adapter are indistinguishable without an
+          // explicit `notAssociated` state, which `_needsDisconnect` checks.
         }
 
         final needDisconnect = _needsDisconnect(
@@ -1031,8 +1045,8 @@ class WifiNetworkService {
             finalProbe == false ||
             (finalStatus != null &&
                 finalStatus.supported &&
-                (!finalStatus.poweredOn ||
-                    !finalStatus.associated ||
+                finalStatus.ssidState != WifiSsidState.unknown &&
+                (finalStatus.ssidState == WifiSsidState.notAssociated ||
                     (target != null &&
                         finalStatus.hasKnownSsid &&
                         finalStatus.ssid != target)));
@@ -1059,7 +1073,16 @@ class WifiNetworkService {
       // unavailable, the native disassociate is idempotent, so try once.
       return true;
     }
-    if (!status.associated) return false;
+    if (status.ssidState == WifiSsidState.unknown) {
+      // Fail-safe BEFORE `!associated`: read errors and `<redacted>` CLI
+      // output may report associated=false while the Mac is still on the
+      // hotspot. Disassociate is idempotent when the platform allows it.
+      return true;
+    }
+    if (status.ssidState == WifiSsidState.notAssociated ||
+        !status.associated) {
+      return false;
+    }
     if (status.hasKnownSsid) {
       final target = _joinTargetSsid;
       if (target != null && status.ssid != target) {
@@ -1068,9 +1091,11 @@ class WifiNetworkService {
       }
       return true;
     }
-    if (status.ssidState == WifiSsidState.unnamed) return true;
-    // associated with unknown SSID state: fail-safe disassociate when possible.
-    return true;
+    // Unnamed + associated: without location permission every association is
+    // unnamed, so the subnet probe is the only way to tell the user's own
+    // network from the device hotspot. A false probe is proof we are not on
+    // the hotspot; an unknown probe fails safe toward the idempotent call.
+    return onProbe != false;
   }
 
   Future<bool> _confirmLeft(
@@ -1088,15 +1113,25 @@ class WifiNetworkService {
         status = null;
       }
       if (status != null && status.supported) {
-        if (!status.poweredOn) return true;
-        if (!status.associated) return true;
-        if (status.hasKnownSsid) {
+        if (status.ssidState == WifiSsidState.unknown) {
+          // Unreadable state is not proof of leaving; keep polling for an
+          // explicit state or a false subnet probe.
+        } else if (status.ssidState == WifiSsidState.notAssociated) {
+          return true;
+        } else if (status.hasKnownSsid) {
           final target = _joinTargetSsid;
           if (target != null && status.ssid != target) return true;
+        } else if (!status.associated) {
+          // Unnamed/unassociated is not a provable state; fall through.
         }
       }
-      if (status == null && onProbe != true && trustDisconnected) {
-        // Native readback said disconnected and the subnet does not prove
+      if ((status == null ||
+              (status.supported &&
+                  status.ssidState != WifiSsidState.unknown)) &&
+          onProbe != true &&
+          trustDisconnected) {
+        // Native readback said disconnected and the capability read does not
+        // contradict it (or is unavailable), and the subnet does not prove
         // otherwise.
         return true;
       }
@@ -1153,14 +1188,16 @@ class WifiNetworkService {
         return WifiRestoreResult.ssidUnknown;
       }
       if (!status.supported) return WifiRestoreResult.ssidUnknown;
+      if (status.ssidState == WifiSsidState.unknown) {
+        // A read error must never clear the record/journal; keep them for a
+        // retry with an explicit state.
+        return WifiRestoreResult.ssidUnknown;
+      }
       if (!status.poweredOn) {
         if (previous.kind == WifiPreviousKind.none) {
           return await _finishRestore(WifiRestoreResult.left);
         }
         return await _finishRestore(WifiRestoreResult.notOnDeviceHotspot);
-      }
-      if (status.ssidState == WifiSsidState.unknown) {
-        return WifiRestoreResult.ssidUnknown;
       }
 
       if (previous.kind == WifiPreviousKind.none) {
@@ -1189,11 +1226,11 @@ class WifiNetworkService {
       var current = status;
       while (true) {
         if (!current.supported) return WifiRestoreResult.ssidUnknown;
-        if (!current.poweredOn) {
-          return await _finishRestore(WifiRestoreResult.notOnDeviceHotspot);
-        }
         if (current.ssidState == WifiSsidState.unknown) {
           return WifiRestoreResult.ssidUnknown;
+        }
+        if (!current.poweredOn) {
+          return await _finishRestore(WifiRestoreResult.notOnDeviceHotspot);
         }
         final onProbe = await _probeOrNull(isOnHotspot, deviceIp);
         if (previous.kind == WifiPreviousKind.unnamed) {
@@ -1309,35 +1346,42 @@ class WifiNetworkService {
   ///
   /// Keeps the journal so the next launch can recover. Bounded well inside the
   /// shutdown reserve budget; never throws.
-  Future<void> disassociateForShutdown() async {
+  Future<void> disassociateForShutdown({
+    Future<bool> Function()? isOnHotspot,
+  }) async {
     if (!_hasJoinRecord && !_sessionPrepared) return;
     if (!_hasJoinRecord) return;
+    Future<void> disconnect() async {
+      await _platform.disassociate().timeout(
+        const Duration(milliseconds: 500),
+      );
+    }
+
     try {
       final status = await _platform.capability().timeout(
         const Duration(milliseconds: 400),
       );
-      if (!status.supported ||
-          !status.poweredOn ||
-          !status.canDisassociate ||
-          !status.associated) {
-        return;
-      }
+      if (!status.supported || !status.canDisassociate) return;
+      if (status.ssidState == WifiSsidState.notAssociated) return;
       final target = _joinTargetSsid;
-      if (status.hasKnownSsid && target != null && status.ssid != target) {
+      if (status.hasKnownSsid) {
+        if (target != null && status.ssid != target) return;
+        await disconnect();
         return;
       }
-      if (!status.hasKnownSsid ||
-          (target != null && status.ssid == target)) {
-        await _platform.disassociate().timeout(
-          const Duration(milliseconds: 500),
-        );
+      if (status.ssidState == WifiSsidState.unknown) {
+        // Fail-safe: an unreadable state may still be the device hotspot.
+        await disconnect();
         return;
       }
-      final onProbe = await _probeOrNull(null, _deviceIp);
-      if (onProbe == true) {
-        await _platform.disassociate().timeout(
-          const Duration(milliseconds: 500),
-        );
+      if (status.ssidState == WifiSsidState.unnamed) {
+        if (!status.associated) return;
+        // Without a readable SSID only the subnet probe can prove the Mac is
+        // on the device hotspot; never disassociate the user's own network.
+        final onProbe = await _probeOrNull(isOnHotspot, _deviceIp);
+        if (onProbe != true) return;
+        await disconnect();
+        return;
       }
     } catch (_) {
       // Shutdown must proceed even if the Wi-Fi hook fails.
@@ -1347,7 +1391,9 @@ class WifiNetworkService {
   /// Startup recovery for an interrupted hotspot session journal.
   ///
   /// - Missing journal: no platform call.
-  /// - Corrupt journal: one fail-safe `disassociate()`, then clear.
+  /// - Corrupt journal + subnet probe false: no platform call, clear.
+  /// - Corrupt journal + probe true/unavailable: one fail-safe
+  ///   `disassociate()`, then clear.
   /// - Valid journal + subnet probe false: no platform call, clear.
   /// - Valid journal + subnet probe true: L then R, then clear (R clears).
   /// - Probe unavailable: keep the journal and do nothing.
@@ -1359,6 +1405,18 @@ class WifiNetworkService {
       case WifiHotspotJournalState.missing:
         return const WifiRecoveryResult(WifiRecoveryOutcome.none);
       case WifiHotspotJournalState.corrupt:
+        final onProbe = await _probeOrNull(isOnHotspot, null);
+        if (onProbe == false) {
+          // The corrupt file has no device IP, but an injected/known subnet
+          // probe can still prove the Mac is not on the hotspot. Delete it
+          // without touching the user's network or claiming a disconnect.
+          await _hotspotJournal.clear();
+          await _hotspotJournal.clearTempSibling();
+          debugPrint('[Wifi] recovery: notOnHotspot');
+          return const WifiRecoveryResult(
+            WifiRecoveryOutcome.notOnHotspot,
+          );
+        }
         try {
           await _platform.disassociate().timeout(_restoreTimeout);
         } catch (_) {
@@ -1414,8 +1472,11 @@ class WifiNetworkService {
         );
         final outcome = switch (restoreResult) {
           WifiRestoreResult.restored => WifiRecoveryOutcome.restored,
-          WifiRestoreResult.left => WifiRecoveryOutcome.left,
-          _ => WifiRecoveryOutcome.attention,
+          WifiRestoreResult.left ||
+          WifiRestoreResult.notOnDeviceHotspot ||
+          WifiRestoreResult.noPreviousNetwork => WifiRecoveryOutcome.left,
+          WifiRestoreResult.failed ||
+          WifiRestoreResult.ssidUnknown => WifiRecoveryOutcome.attention,
         };
         debugPrint('[Wifi] recovery: ${outcome.name}');
         return WifiRecoveryResult(

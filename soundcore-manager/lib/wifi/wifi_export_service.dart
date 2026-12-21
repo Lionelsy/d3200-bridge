@@ -44,6 +44,8 @@ class WifiExportService {
     WifiExportJournalStore? journal,
     this.autoJoiner,
     this.autoJoinHotspot = false,
+    // Above the native joinHidden total deadline (20 s); a native call that
+    // returns around its deadline is still observed by the orchestrator.
     this.autoJoinTimeout = const Duration(seconds: 25),
     this.autoJoinCapabilityTimeout = const Duration(seconds: 3),
     this.autoJoinRestoreTimeout = const Duration(seconds: 45),
@@ -115,20 +117,18 @@ class WifiExportService {
   /// The Soundcore SDK checks the joined Wi-Fi network before connecting; a raw
   /// TCP probe can occupy port 443 while the device waits for a TLS handshake.
   static Future<bool> isOnSoftApNetwork(WifiEndpoint ep) async {
-    try {
-      final interfaces = await NetworkInterface.list(
-        type: InternetAddressType.IPv4,
-        includeLoopback: false,
-      );
-      return sharesIpv4Subnet(
-        ep.ip,
-        interfaces.expand(
-          (interface) => interface.addresses.map((a) => a.address),
-        ),
-      );
-    } catch (_) {
-      return false;
-    }
+    // Let failures propagate so callers using `_probeOrNull` see `null`
+    // (unknown) instead of a false "not on hotspot" proof.
+    final interfaces = await NetworkInterface.list(
+      type: InternetAddressType.IPv4,
+      includeLoopback: false,
+    );
+    return sharesIpv4Subnet(
+      ep.ip,
+      interfaces.expand(
+        (interface) => interface.addresses.map((a) => a.address),
+      ),
+    );
   }
 
   @visibleForTesting
@@ -1265,7 +1265,8 @@ class WifiExportService {
       _lastRestoreOutcome = restore;
       if (restore == WifiRestoreResult.restored ||
           restore == WifiRestoreResult.left ||
-          restore == WifiRestoreResult.notOnDeviceHotspot) {
+          restore == WifiRestoreResult.notOnDeviceHotspot ||
+          restore == WifiRestoreResult.noPreviousNetwork) {
         _reportAttention(false);
         _cancelBleCloseRetry();
       } else {

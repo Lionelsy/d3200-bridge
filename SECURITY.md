@@ -62,11 +62,14 @@ PCM 内容，但仍可能包含设备标识与路径。
 2. **导出用 SoftAP 凭据可预测。** SSID 为 `WiFi-{毫秒时间戳}`、密码为同一时间戳，
    由 App 用本地毫秒时间戳生成（`soundcore-manager/lib/wifi/wifi_export_service.dart` 的
    `WiFi-$ms` 生成处），不是设备派生。它只用于近场导出，不是通用 Wi-Fi 安全边界；
-   一键导出结束会自动通过 BLE 关闭设备热点并断开 Wi-Fi；若仍显示连接着设备热点，首页横幅
-   与菜单栏会提示「再试一次」。密码只在内存中使用，不写入日志与会话 journal
-   （`wifi_hotspot_session.json` 只保存目标 SSID、设备 IP、原网络类型/名称、阶段与开始
-   时间）；回退路径会把凭据作为参数传给系统 `/usr/sbin/networksetup -setairportnetwork`，
-   同用户进程可能短暂看到该子进程参数，威胁模型仍按单用户 Mac。
+   一键导出结束会自动通过 BLE 关闭设备热点并断开 Wi-Fi；若仍显示连接着设备热点，首页与
+   录音库横幅会提供「再试一次」与「打开 Wi-Fi 设置」，菜单栏只显示错误文本。密码不写入
+   会话 journal（`wifi_hotspot_session.json` 只保存目标 SSID、设备 IP、原网络类型/名称、阶段
+   与开始时间）；导出服务日志只记录 SSID（不含密码），但 BLE 调试日志缓冲会记录含 `1A05`
+   凭据的原始帧十六进制（Release 构建的 Dart `debugPrint` 为空操作，凭据又为每次导出唯一的
+   毫秒时间戳，实际暴露有限）。回退路径会把凭据作为参数传给系统
+   `/usr/sbin/networksetup -setairportnetwork`，同用户进程可能短暂看到该子进程参数，威胁模型
+   仍按单用户 Mac。
 3. **Wi-Fi 导出接受任意 TLS 证书。** 客户端对设备的自签名证书不做校验
    （`soundcore-manager/lib/wifi/wifi_export_service.dart` 中
    `badCertificateCallback` 恒返回 true）。请只在设备自建的 SoftAP 上使用导出功能，不要在
@@ -89,15 +92,21 @@ PCM 内容，但仍可能包含设备标识与路径。
    App 进程内存与本次 helper 进程内存 / stdin 管道中，不写入配置文件、不写入日志；同一
    用户进程仍可能读取该 helper 的 stdin 或内存，威胁模型同样假设 **单用户 Mac**，不要在
    多用户或不可信本机进程环境下依赖该 token 作为隔离边界。
-6. **Wi-Fi 一键导出不申请定位权限，也不修改 Wi-Fi 电源或系统「已知网络」。** 原生层以
-   CoreWLAN（`CWWiFiClient.shared().interface()`）为主读取能力、关联态并尝试加入设备
-   热点，失败回退 `/usr/sbin/networksetup -setairportnetwork`；不使用 NEHotspotConfiguration，
-   不开启或关闭 Wi-Fi 电源，也不执行移除首选网络等需要管理员授权的操作。读不到 SSID 时
-   以关联态与设备子网探测判断是否仍在热点上；无法判定关联态时按 fail-safe 仍会尝试
-   `disassociate()`。一次性会话 journal 只有目标 SSID、设备 IP、原网络记录、阶段与开始
-   时间，不含密码；热点 SSID、密码与扫描结果不写入日志。离开或恢复失败时保留 journal
-   并进入 attention 状态，由用户「再试一次」或手动处理；正常退出只做一次快速断开，异常
-   退出后下次启动按 journal 恢复。该流程不新增后台看护进程或独立二进制。
+6. **Wi-Fi 一键导出不申请定位权限，也不修改 Wi-Fi 电源；不主动移除或编辑系统「已知网络」。**
+   原生层以 CoreWLAN（`CWWiFiClient.shared().interface()`）为主读取能力、关联态并尝试加入
+   设备热点，失败回退 `/usr/sbin/networksetup -setairportnetwork`；不使用
+   NEHotspotConfiguration，不开启或关闭 Wi-Fi 电源，也不执行移除/编辑首选网络等需要管理员
+   授权的操作（回退命令 `-setairportnetwork` 在真实 macOS 上是否改变系统已知网络记录尚未
+   在真机验收，不能保证绝无副作用）。读不到 SSID 且关联态为未命名时，以设备子网探测区分：
+   探针明确为假视为已离开且不调用 `disassociate()`，探针为真或无法判定才调用幂等
+   `disassociate()`；关联态未知或读取失败按 fail-safe 尝试 `disassociate()`，恢复遇到未知
+   或读取失败保留 journal 与记录、不做清空。一次性会话 journal 只有目标 SSID、设备 IP、原
+   网络记录、阶段与开始时间，不含密码；热点扫描结果不写入日志，导出服务日志记录 SSID，BLE
+   调试日志缓冲会记录含 `1A05` 凭据的原始帧十六进制（Release 下 Dart `debugPrint` 为空
+   操作）。离开或恢复失败时保留 journal 并进入 attention 状态，由首页/录音库横幅的「再试
+   一次」或手动处理；正常退出钩子在总预算内 best-effort 尝试一次快速断开（能力读取 400 ms
+   超时或队列忙时可能不发送），异常退出后下次启动按 journal 恢复。该流程不新增后台看护进程
+   或独立二进制。
 
 ## 可选的 ASR 功能
 
