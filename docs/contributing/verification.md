@@ -63,6 +63,10 @@ cd soundcore-manager && flutter pub get --enforce-lockfile
 cd soundcore-manager && flutter analyze
 cd soundcore-manager && flutter test          # TMPDIR 指向 runner.temp 下的独立临时目录，并断言未写共享 temp 根
 cd soundcore-manager && flutter build macos --debug
+# pcm2text helper（本地转写，固定预编译通道；随后检查 universal 架构、生命周期 / 协议标记、
+# 无 stub 标记并运行 --help）
+bash packaging/build-engine.sh --precompiled
+bash packaging/ci/check-helper-arch.sh dist/r4/pcm2text
 cd bridge && swiftc -O -swift-version 5 -target arm64-apple-macos12.0 \
   -o "$RUNNER_TEMP/pcm2blackhole-arm64" \
   main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
@@ -88,7 +92,8 @@ strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- '--monitor-idle-sleep'
 本地化源码卫生门禁与英文布局矩阵）、debug App 能编译、桥接能编出同时含 `arm64` 与
 `x86_64` 的 universal helper 且保留 `--parent-pid`、`engine restart succeeded` 与
 `--monitor-idle-sleep` 三个标记（标记契约见 `packaging/verify-offline.sh:156-169`），
-并通过离线 `--self-test`。
+并通过离线 `--self-test`；同时证明 `pcm2text` 可从固定预编译通道构建为 universal、含
+必需协议 / 生命周期标记且不携带离线 stub。
 
 它**不**证明：原生 RunnerTests（含菜单栏本地化与 bundle 资源本地化用例）、Release
 App/安装包/驱动、真实音频设备、BLE、自动删除、Typeless 转写。
@@ -103,6 +108,7 @@ bash packaging/verify-license.sh || status=1
 bash packaging/verify-r4.sh || status=1                  # 静态模式；新 checkout 无 dist/，产物检查按 SKIP 处理
 bash packaging/ci/check-deps-license.sh || status=1
 bash packaging/ci/run-packaging-tests.sh || status=1     # packaging/tests/*.sh + packaging/ci/tests/run-*.sh
+bash engine/tests/run.sh || status=1                     # pcm2text 离线 stub / VAD / 契约测试
 for t in bridge/tests/run-*.sh; do
   echo "==> $t"
   bash "$t" || status=1
@@ -123,9 +129,12 @@ exit "$status"                                           # 汇总所有步骤后
   对 TSV 第 4 列去掉括号注释后按 `+` 拆分，每一段必须属于允许的开源许可族（MIT、
   BSD-2-Clause、BSD-3-Clause、Apache-2.0、ISC、MPL-2.0、GPL-3.0-only、GPL-3.0-or-later、
   LGPL-2.1-only、LGPL-3.0-only），或整体为“聚合许可”，否则失败并输出
-  `license family not allowlisted: <name>: <license>`。`LICENSES/` 下的独立许可文本只检查
-  脚本已映射的三个分组（Flutter SDK 的 flutter/flutter_test、flutter_opus + libopus、
-  pointycastle，共 6 个文件），并不要求每个直接依赖都有独立许可文本。
+  `license family not allowlisted: <name>: <license>`。脚本同时校验 `THIRD-PARTY.md` §6.1
+  原生组件表与 `LICENSES/native-dependencies.tsv` 的全部行（组件、版本、许可一致；必含
+  transcribe.cpp / ggml / miniz / silero_vad 四个 MIT 组件，7 列格式与许可白名单同 pub
+  清单）。`LICENSES/` 下的独立许可文本检查脚本已映射的分组（Flutter SDK 的
+  flutter/flutter_test、flutter_opus + libopus、pointycastle，共 6 个文件），并不要求每个
+  依赖都有独立许可文本；原生组件许可文本由 `verify-license.sh` 单独校验。
 - 桥接离线运行器（`bridge/tests/run-*.sh`）与驱动宿主侧测试都只用临时目录与用户态
   编译器/ASan，不安装任何东西、不碰 `/Library/Audio/Plug-Ins/HAL`、不访问真实设备或网络。
 - shellcheck 策略：`packaging/ci/run-shellcheck.sh` 在本机缺 shellcheck 时打印显式
@@ -159,11 +168,12 @@ job 构建的安装包是 ad-hoc 签名的验证产物，不会上传为 Release
   仅 `workflow_dispatch`，输入 `source_sha` 与 `release_tag`；`permissions: contents: read`。
   它要求 dispatch 提交、`HEAD`、`source_sha` 与已存在 tag 指向同一个冻结提交，tag 等于
   `vMAJOR.MINOR.PATCH` 且匹配 `soundcore-manager/pubspec.yaml`；随后在 `macos-15` 上运行
-  `offline-checks` 等效门禁（含 `run-packaging-tests.sh`、bridge/driver 测试、shellcheck）、
-  `verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer`、
-  `build-driver.sh`、`build-installer.sh --build-app`、`verify-r4.sh --require-deployable`、
-  `release-assets.sh stage/verify`，只上传 `release-candidate` artifact。它不持有 secret，
-  不签名、不公证、不写 Release。
+  `offline-checks` 等效门禁（含 `engine/tests/run.sh`、`run-packaging-tests.sh`、bridge/driver
+  测试、shellcheck）、`verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer`、
+  `build-driver.sh`、`build-engine.sh --precompiled`（冻结的预编译通道）、
+  `build-installer.sh --build-app`、`verify-r4.sh --require-deployable`（校验 `backend-mode`、
+  `pcm2text_sha256` 与 sidecar）、`release-assets.sh stage/verify`，只上传
+  `release-candidate` artifact。它不持有 secret，不签名、不公证、不写 Release。
 - `.github/workflows/release-upload.yml`：**Release upload (draft only)**。仅
   `workflow_dispatch`，输入 `release_tag`、`source_sha`、`build_run_id`；最小权限
   `actions: read` + `contents: write`。它校验成功 build run 的 workflow 名称/提交/结论、
@@ -202,14 +212,16 @@ Actions 已实跑**；首次真实运行必须记录 run URL/结果。完整维�
 | `./packaging/verify-publish-snapshot.sh --head-only --strict-hygiene` | 发布签收：HEAD 树 + 卫生 allowlist | 最终签收用；见 §5 |
 | `./packaging/verify-license.sh` | 许可文件、声明与公开身份讲的是同一个故事 | `packaging/verify-offline.sh` 的第一阶段 |
 | `bash packaging/ci/run-packaging-tests.sh` | 同一批运行打包脚本测试与 CI 辅助脚本自测（`packaging/tests/*.sh` 与 `packaging/ci/tests/run-*.sh`），任一失败仍跑完其余项并汇总为失败 | 只读源码 + 临时目录，不构建安装包、不安装；内嵌 helper 用例只在已有 debug 构建产物时检查它（没有则 SKIP） |
-| `bash packaging/ci/check-deps-license.sh` | `THIRD-PARTY.md` §5.1 的直接依赖集合/版本一致；`LICENSES/pub-dependencies.tsv` 全部行对照 `pubspec.lock` 全部 packages（direct + transitive）逐行校验 name/version/kind/license/obligations；许可族白名单校验（TSV 第 4 列去掉括号注释后按 `+` 拆分，须全部属于允许的开源许可族或整体为“聚合许可”）；`LICENSES/` 独立许可文本只覆盖三个已映射分组（Flutter SDK、flutter_opus + libopus、pointycastle，共 6 个文件） | 与 CI 相同；不调用 Flutter、不联网 |
+| `bash packaging/ci/check-deps-license.sh` | `THIRD-PARTY.md` §5.1 的直接依赖集合/版本一致；`LICENSES/pub-dependencies.tsv` 全部行对照 `pubspec.lock` 全部 packages（direct + transitive）逐行校验 name/version/kind/license/obligations；`THIRD-PARTY.md` §6.1 与 `LICENSES/native-dependencies.tsv` 全部行逐项校验组件/版本/许可（必含 transcribe.cpp / ggml / miniz / silero_vad）；两组 TSV 的许可族白名单校验（第 4 列去掉括号注释后按 `+` 拆分，须全部属于允许的开源许可族或整体为“聚合许可”）；`LICENSES/` 独立许可文本检查已映射分组（Flutter SDK、flutter_opus + libopus、pointycastle，共 6 个文件） | 与 CI 相同；不调用 Flutter、不联网 |
 | `bash packaging/ci/check-helper-arch.sh <helper>` | 断言 helper 的 `lipo -archs` 精确包含 `arm64` 与 `x86_64`（`arm64e`/`x86_64h` 不算） | 与 CI 相同 |
 | `bash packaging/ci/run-shellcheck.sh [--require]` | 对 CI 辅助脚本显式清单做 `shellcheck --shell=bash --severity=warning` | 本机缺 shellcheck 时默认打印显式 `SKIP` 并 exit 0；`--require` 缺工具 exit 2 |
 | `bash packaging/ci/run-bench.sh [--list] [--out-dir DIR]` | 离线性能基准：3 组 15 条（Dart 热路径、桥接四档声场与热路径分配、日志队列吞吐），按带名称的回归阈值判定（关键基准为参考中位数的 5× 余量，日志队列吞吐按本机直写基线校准并设绝对下限） | 需 `flutter`/`swiftc`/`clang`/`python3`；不触碰音频设备、网络或安装器，私有临时目录退出即删；默认只打印摘要，`--out-dir` 才写出 `results.jsonl`/`results.json`；不接入 GitHub CI；自测 `packaging/ci/tests/run-bench-tests.sh` 由 `run-packaging-tests.sh` 通配执行（不要求 Flutter/swiftc/clang） |
 | `bash blackhole-src/BlackHoleTests/run-host-tests.sh` | 驱动宿主侧断言（含 AddressSanitizer） | 只用临时目录与用户态 clang；不安装驱动、不提权 |
 | `./packaging/build-driver.sh` | 从 `blackhole-src/` 构建并 ad-hoc 签 `D3200Mic.driver` | 只构建，不安装；构建步骤见 [docs/install-from-source.md 的「构建步骤」](../install-from-source.md#构建步骤) |
-| `./packaging/build-installer.sh --build-app` | 构建 App、嵌入桥接、重签、打安装包 | 只构建，不安装；构建步骤见 [docs/install-from-source.md 的「构建步骤」](../install-from-source.md#构建步骤) |
-| `bash packaging/ci/release-assets.sh verify <dir> <sha> <tag>` | 校验已下载/已 staging 的 Release 候选：精确文件集、源 SHA/tag/版本、`SHA256SUMS.txt`、源码归档与许可披露 | 只读；不构建、不联网、不改 `dist/`；首次 GitHub Actions 实跑仍需记录 run URL |
+| `./packaging/build-installer.sh --build-app` | 构建 App、运行 `build-engine.sh` 构建并校验 `pcm2text`、嵌入桥接与 helper、重签、打安装包 | 只构建，不安装；每次都会重建/校验 `pcm2text` 并写入 `dist/r4/backend-mode`；构建步骤见 [docs/install-from-source.md 的「构建步骤」](../install-from-source.md#构建步骤) |
+| `bash packaging/build-engine.sh [--from-source\|--precompiled]` | 构建 universal `pcm2text` 与 `backend-mode`（auto 在 CMake ≥3.19 不可用时回退固定预编译通道） | 只构建，不安装、不下载模型权重；预编译通道需要首次联网获取固定 SHA-256 资产 |
+| `bash engine/tests/run.sh` | pcm2text 离线 stub / VAD / 共享契约测试（全部绑定 `127.0.0.1:0`） | 需 `clang++`、Python 3；不联网、不下载库或权重 |
+| `bash packaging/ci/release-assets.sh verify <dir> <sha> <tag>` | 校验已下载/已 staging 的 Release 候选：精确文件集、源 SHA/tag/版本、`SHA256SUMS.txt`、manifest 的 `pcm2text_sha256`、源码归档与发布说明披露（含 `pcm2text`、模型权重与真机边界） | 只读；不构建、不联网、不改 `dist/`；首次 GitHub Actions 实跑仍需记录 run URL |
 
 定向测试（改到哪个子系统就加跑对应文件；不要用它替代全量门禁）：
 

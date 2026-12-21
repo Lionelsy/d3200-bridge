@@ -21,7 +21,8 @@
 | Xcode | **15 或更新**，含 Command Line Tools（提供 `xcodebuild`、`swiftc`、`pkgbuild`、`productbuild`、`codesign` 等） |
 | Flutter | **3.50.0 stable**；`soundcore-manager/pubspec.lock` 下界为 Dart ≥3.13.0 / Flutter ≥3.47.0，**Flutter 3.47–3.49 未在本项目验证**；用 `flutter --version` 核对，安装说明见 <https://docs.flutter.dev/get-started/install/macos> |
 | CocoaPods | 需已安装；`flutter build macos` 会触发 `pod install`，缺失会构建失败 |
-| 网络 | 首次构建需要联网访问 pub.dev 与 CocoaPods 源 |
+| CMake / git / Python 3 | `pcm2text` helper：CMake **≥ 3.19** 与 git 用于 `--from-source` 静态构建；默认 `--auto` 在 CMake 不足/不可用时回退 `--precompiled`，需要 `curl`、`tar`、`shasum`、`lipo`、`codesign` 与 Python 3 |
+| 网络 | 首次构建需要联网访问 pub.dev、CocoaPods 源，以及 `build-engine.sh` 所需的固定版本 transcribe.cpp 源码或按 SHA-256 固定的预编译库（不下载模型权重） |
 | 可选 ffmpeg | 仅用于桥接自测生成 48 kHz 测试音，不参与正式构建 |
 | 运行目标 | 产物部署目标为 **macOS 12.0 及以上**；驱动、桥接与 `pcm2text` helper 均为 universal（arm64 + x86_64），Apple Silicon 与 Intel 均可运行 |
 | 签名 | 不需要 Apple Developer 账号、证书或 Team ID；App 与驱动为 ad-hoc 签名，pkg 未签名、未公证 |
@@ -50,7 +51,7 @@
 ```
 
 - `build-driver.sh`：用 `xcodebuild` 构建 arm64 + x86_64 的 universal 驱动，改名 bundle 与可执行文件、写入 `Info.plist`、ad-hoc 重签并校验，产出 `dist/r4/D3200Mic.driver` 与 `dist/r4/D3200Mic-Driver.pkg`；输入与工具链未变时复用缓存，任一不一致时全量重建。
-- `build-installer.sh --build-app`：先运行 `flutter build macos --release`，再分别用 `swiftc` 编译 arm64 与 x86_64 桥接并 `lipo` 成 universal helper，嵌入 `D3200 Bridge.app`；同时要求 `dist/r4/pcm2text`（本地转写 helper），缺失时先运行 `packaging/build-engine.sh`（使用固定版本 transcribe.cpp v0.6.0 源码或按 SHA-256 固定的预编译库），把 `pcm2text`（以及预编译模式下的 `pcm2text-libs/`）嵌入 `Contents/Resources/` 并 ad-hoc 重签，随后用显式 `Release.entitlements` 重签 App，最后生成一键安装包（驱动 + App）并写入顶层 `dist/D3200Mic-Driver.pkg`。
+- `build-installer.sh --build-app`：先运行 `flutter build macos --release`，再分别用 `swiftc` 编译 arm64 与 x86_64 桥接并 `lipo` 成 universal helper，嵌入 `D3200 Bridge.app`；每次都会先运行 `packaging/build-engine.sh`（默认 `--auto`：CMake ≥3.19 可用时静态链接固定版本 transcribe.cpp v0.6.0 源码，否则回退到按 SHA-256 固定的预编译 dlopen 库）并把显式后端标记写入 `dist/r4/backend-mode`（`static` / `prebuilt-dlopen`），按标记把 `pcm2text`（预编译模式还须 `pcm2text-libs/` 5 个 sidecar，静态模式不得带）嵌入 `Contents/Resources/` 并 ad-hoc 重签，随后用显式 `Release.entitlements` 重签 App，最后生成一键安装包（驱动 + App）并写入顶层 `dist/D3200Mic-Driver.pkg`。
 - 不要在 `soundcore-manager/` 等子目录里执行这两条命令，也不要在它们之前手动运行 `cd soundcore-manager && flutter build macos --release`。
 - 版本号默认从 `soundcore-manager/pubspec.yaml` 的 `version` 解析（当前 `1.3.0+14` 得到短版本 `1.3.0` 与构建号 `14`），不需要手动改版本号；`VERSION` 与 `BUILD_NUMBER` 仅供一次性覆盖，格式非法时脚本直接失败。
 - 构建前 `build-driver.sh` 会把 `dist/` 里不匹配当前产品名的旧 App 或安装包移到 `dist/archive/<时间戳>/`，归档目录里的包不要双击。
@@ -81,7 +82,8 @@ dist/SHA256SUMS                  # 本机构建 dist 的校验清单
 dist/r4/D3200Mic.driver          # universal 驱动 bundle
 dist/r4/D3200Mic-Driver.pkg      # 驱动包（与顶层同名包内容等价）
 dist/r4/pcm2text                 # universal 本地转写 helper（build-engine.sh 产物，不入库）
-dist/r4/pcm2text-libs/           # 可选：预编译 dlopen 模式的固定版本转写库（不入库）
+dist/r4/backend-mode             # 显式后端标记：prebuilt-dlopen 或 static（不入库）
+dist/r4/pcm2text-libs/           # 仅预编译 dlopen 模式：固定版本转写库 sidecar（不入库）
 ```
 
 - `dist/archive/<YYYYmmdd-HHMMSS>/` 是构建前隔离的旧产物，不要双击。
@@ -108,7 +110,7 @@ App 启动 `Contents/Resources/pcm2blackhole` 时使用固定顺序的 8 项参�
 
 ### 本地转写 helper（`pcm2text`）
 
-App 只在本地引擎 profile 启用且模型就绪时启动 `Contents/Resources/pcm2text`，参数由 `TranscriptionEngineService` 固定构造（`--parent-pid`、`--host 127.0.0.1`、`--port 0`、`--token`、`--model`、`--language`、`--idle-timeout`、`--threads`）。默认不启动、不下载模型权重；模型由用户在设置页按需下载到 App 容器并校验固定字节数、SHA-256 与 GGUF 魔数。`--token` 每次启动随机生成、只存在内存并经参数传给同机 helper（不落盘、不写入日志）；所有请求（含 `/health`）需携带 `X-D3200-Token`。不要手动启动第二个实例或复用旧 token。接口、生命周期标记与离线测试见 [engine/README.md](../engine/README.md)。
+App 只在本地引擎 profile 启用且模型就绪时启动 `Contents/Resources/pcm2text`，参数由 `TranscriptionEngineService` 固定构造（`--parent-pid`、`--host 127.0.0.1`、`--port 0`、`--token-stdin`、`--model`、`--language`、`--idle-timeout`、`--threads`）。默认不启动、不下载模型权重；模型由用户在设置页按需下载到 App 容器并校验固定字节数、SHA-256 与 GGUF 魔数。每次启动随机生成的 token 只存在内存，经 stdin 管道写入 helper 的 `--token-stdin`（不出现在进程参数中，不落盘、不写入日志）；`--token <token>` 仍保留为兼容选项，所有请求（含 `/health`）需携带 `X-D3200-Token`。不要手动启动第二个实例或复用旧 token。接口、生命周期标记与离线测试见 [engine/README.md](../engine/README.md)。
 
 ## 可选：实时转写配置
 
@@ -116,7 +118,7 @@ App 只在本地引擎 profile 启用且模型就绪时启动 `Contents/Resource
 
 - 在 App 设置页「实时转写」选择协议（OpenAI 兼容或原生 `/inference`）并填写服务地址（根地址，不要带 `/v1`；原生协议可填如 `http://127.0.0.1:8080`）、API Key、模型、语言与传输模式（自动 / 流式 / 批量），保存后开关才可用；选择原生 `/inference` 时传输模式固定为批量，本地免 Key 服务可将 API Key 留空（匿名发送，不发 `Authorization`）。
 - 「快速预设」提供 OpenAI / Groq / 本地服务 / whisper.cpp 四项，选中后自动填入服务地址、模型、协议与推荐传输模式，其余字段仍可手动修改；其中 whisper.cpp 为原生 `/inference`（`http://127.0.0.1:8080`、批量、免 Key），本地服务为 OpenAI 兼容（`http://127.0.0.1:8390`）。
-- 内置本地引擎（设置 → 实时转写 → 本地引擎）：可从 4 档 OSI 开源模型（Whisper base Q8_0、Qwen3-ASR-0.6B Q4_K_M（推荐）、Qwen3-ASR-1.7B Q4_K_M、Whisper large-v3-turbo Q5_K_M；Apache-2.0 / MIT）一键下载到 App 容器 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/<fileName>`；下载前检查可用空间 ≥1.2×，完成后校验固定字节数、SHA-256 与 GGUF 魔数并写入 `manifest.json`，支持 `.part` 续传与删除，自定义镜像仍按固定 SHA-256 校验。helper 只监听回环 `127.0.0.1` 动态端口（`--port 0`），每次启动随机 token 鉴权（所有请求含 `/health` 需 `X-D3200-Token`，缺失或错误返回 401），无出站网络，空闲 120 秒自动退出（可配置 30–1800 秒，也可「立即释放」），父进程退出时自停；本地转写音频只在本机回环传输。真实 App 内模型下载、沙箱内 helper 启动与真实语音转写质量 / 长时稳定性仍待真机确认。
+- 内置本地引擎（设置 → 实时转写 → 本地引擎；当前 `main` / 下一版本未发布，`v1.3.0` 发布包不含）：可从 4 档 OSI 开源模型（Whisper base Q8_0、Qwen3-ASR-0.6B Q4_K_M（推荐）、Qwen3-ASR-1.7B Q4_K_M、Whisper large-v3-turbo Q5_K_M；Apache-2.0 / MIT）一键下载到 App 容器 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/<fileName>`；下载前检查可用空间 ≥1.2×，完成后校验固定字节数、SHA-256 与 GGUF 魔数并写入 `manifest.json`，支持 `.part` 续传与删除，自定义镜像仍按固定 SHA-256 校验。helper 只监听回环 `127.0.0.1` 动态端口（`--port 0`），每次启动随机 token 鉴权（所有请求含 `/health` 需 `X-D3200-Token`，缺失或错误返回 401），无出站网络，空闲 120 秒自动退出（可配置 30–1800 秒，也可「立即释放」），父进程退出时自停；本地转写音频只在本机回环传输。真实 App 内模型下载、沙箱内 helper 启动与真实语音转写质量 / 长时稳定性仍待真机确认。
 - 「发送测试音频」用 1.5 秒代码合成音按当前表单协议向当前地址发一次真实上传，只证明服务接受上传并返回响应，不会开启开关，也不证明录音链路或流式模式。
 - API Key 默认隐藏并可切换显示；macOS Keychain 不可用时回退到 App 容器内的 0600 文件，仍不可用则只保存在进程内存、重启 App 后需要重新填写。
 - 已保存的本地录音也可在详情页「更多操作」或列表右键选择「转写 / 重新转写」，使用同一套 ASR 配置（包括本地引擎 profile；模型未下载时会提示先下载）；未配置服务时没有该入口。

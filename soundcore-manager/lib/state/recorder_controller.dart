@@ -1319,6 +1319,7 @@ class RecorderController extends ChangeNotifier {
     final l = AppL10n.current;
     return switch (key) {
       'settingsAsrFallbackIatNotice' => l.settingsAsrFallbackIatNotice,
+      'settingsAsrLocalPartialNotice' => l.settingsAsrLocalPartialNotice,
       _ => null,
     };
   }
@@ -1584,6 +1585,90 @@ class RecorderController extends ChangeNotifier {
           activeAsrProfileId == null) {
         asrEnabled = false;
         _clearLivePartial(immediate: true);
+      }
+      notifyListeners();
+      return result;
+    });
+  }
+
+  /// Saves a profile and makes it active atomically inside one ASR queue
+  /// operation. Unlike [saveAsrProfile] alone (which preserves the legacy
+  /// single-config rule of turning the master switch off when no profile is
+  /// active), this entry keeps [asrEnabled] on and arms/starts the newly
+  /// active profile so the first local-engine selection cannot silently
+  /// disable live transcription.
+  Future<AsrProfileSaveResult> saveAsrProfileAndActivate({
+    required AsrProfile profile,
+    AsrSecretBundle? secretFields,
+    bool clearSecret = false,
+  }) {
+    return _enqueueAsrOp(() async {
+      AsrProfileSaveResult result;
+      try {
+        result = await _asr.saveProfile(
+          profile: profile,
+          secretFields: secretFields,
+          clearSecret: clearSecret,
+        );
+      } catch (error) {
+        result = AsrProfileSaveResult.error(
+          failure: AsrProfileSaveFailure.configFailed,
+          message: redactAsrSecretText('$error'),
+          document: asrProfilesDocument,
+          profile: profile,
+        );
+      }
+      _adoptAsrProfilesDocument(result.document);
+      await _refreshAsrProfileCredentials();
+      if (!result.ok) {
+        notifyListeners();
+        return result;
+      }
+      bool activated;
+      try {
+        activated = await _asr.setActiveProfile(profile.id);
+      } catch (_) {
+        activated = false;
+      }
+      if (!activated) {
+        notifyListeners();
+        return AsrProfileSaveResult.error(
+          failure: AsrProfileSaveFailure.configFailed,
+          message: AppL10n.current.settingsAsrProfileNotFound,
+          document: asrProfilesDocument,
+          profile: result.profile,
+        );
+      }
+      _adoptAsrProfilesDocument(_asr.profilesDocument);
+      await _refreshAsrProfileCredentials();
+      if (asrEnabled) {
+        final switched = _asr.activeProfile;
+        if (switched != null && AsrLocalEngineProfile.matches(switched)) {
+          _asr.startLocalEngineOnDemand();
+        } else {
+          try {
+            final availability = await _asr.probe();
+            if (availability.available) {
+              _asr.start();
+            } else {
+              asrEnabled = false;
+              _clearLivePartial(immediate: true);
+              try {
+                await _asr.stop();
+              } catch (_) {}
+            }
+          } catch (error) {
+            asrEnabled = false;
+            _clearLivePartial(immediate: true);
+            try {
+              await _asr.stop();
+            } catch (_) {}
+            stderr.writeln(
+              '[Asr] profile save/activate restart failed: '
+              '${redactAsrSecretText('$error')}',
+            );
+          }
+        }
       }
       notifyListeners();
       return result;

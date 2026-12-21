@@ -205,6 +205,97 @@ extension _AsrServiceLocalEngine on AsrService {
     }
   }
 
+  void _retainLocalEngineKeepReady() {
+    _localEngineKeepReadyCount++;
+    if (_localEngineKeepReadyCount == 1) {
+      try {
+        _localEngineService.setKeepReadyDuringRecording(true);
+      } catch (_) {}
+    }
+  }
+
+  void _releaseLocalEngineKeepReady() {
+    if (_localEngineKeepReadyCount <= 0) return;
+    _localEngineKeepReadyCount--;
+    if (_localEngineKeepReadyCount == 0) {
+      try {
+        _localEngineService.setKeepReadyDuringRecording(false);
+      } catch (_) {}
+    }
+  }
+
+  bool _localEngineLaunchParamsDiffer(AsrProfile a, AsrProfile b) =>
+      AsrLocalEngineProfile.modelIdOf(a) !=
+          AsrLocalEngineProfile.modelIdOf(b) ||
+      AsrLocalEngineProfile.idleTimeoutSecondsOf(a) !=
+          AsrLocalEngineProfile.idleTimeoutSecondsOf(b) ||
+      a.language != b.language;
+
+  void _bindLocalEngineHealthHooks() {
+    if (_localEngineHealthListener != null || _localEngineModelListener != null) {
+      return;
+    }
+    final engine = _localEngineService;
+    final store = _localModelStore;
+    _boundLocalEngineService = engine;
+    _boundLocalModelStore = store;
+    void onEngineHealth() {
+      if (engine.health.value.state == TranscriptionEngineState.stopped) {
+        _resetLocalEngineHealthAfterRecovery();
+      }
+    }
+
+    void onModelStates() {
+      final active = _runtimeActiveProfile;
+      if (active == null || !AsrLocalEngineProfile.matches(active)) return;
+      final model = TranscriptionModelCatalog.byId(
+        AsrLocalEngineProfile.modelIdOf(active),
+      );
+      if (model == null) return;
+      if (store.stateFor(model.id).status == TranscriptionModelStatus.ready) {
+        _resetLocalEngineHealthAfterRecovery();
+      }
+    }
+
+    _localEngineHealthListener = onEngineHealth;
+    _localEngineModelListener = onModelStates;
+    engine.health.addListener(onEngineHealth);
+    store.addListener(onModelStates);
+  }
+
+  void _unbindLocalEngineHealthHooks() {
+    final engine = _boundLocalEngineService;
+    final store = _boundLocalModelStore;
+    final healthListener = _localEngineHealthListener;
+    final modelListener = _localEngineModelListener;
+    if (engine != null && healthListener != null) {
+      engine.health.removeListener(healthListener);
+    }
+    if (store != null && modelListener != null) {
+      store.removeListener(modelListener);
+    }
+    _boundLocalEngineService = null;
+    _boundLocalModelStore = null;
+    _localEngineHealthListener = null;
+    _localEngineModelListener = null;
+  }
+
+  void _resetLocalEngineHealthAfterRecovery() {
+    if (_events.isClosed) return;
+    final active = _runtimeActiveProfile;
+    if (active == null || !AsrLocalEngineProfile.matches(active)) return;
+    final health = _health.value;
+    if (health != AsrServiceHealth.failed &&
+        health != AsrServiceHealth.unavailable) {
+      return;
+    }
+    _setHealth(AsrServiceHealth.stopped);
+    _setDetail(
+      AppL10n.current.asrHealthAvailable(AppL10n.current.asrConfigModeBatch),
+    );
+    _log('[ASR] local engine health reset to stopped after recovery');
+  }
+
   AsrProfile _stripLocalEngineRuntimeOptions(AsrProfile profile) {
     if (!AsrLocalEngineProfile.matches(profile)) return profile;
     final hasToken = profile.options.containsKey(

@@ -46,6 +46,9 @@ need codesign
 stage "license and notice files"
 bash "$ROOT/packaging/verify-license.sh"
 
+stage "pcm2text engine offline tests"
+bash "$ROOT/engine/tests/run.sh"
+
 stage "flutter gen-l10n freshness"
 # The ARB files are the single source of truth; lib/l10n/generated is checked
 # in and must match what gen-l10n produces. flutter test does not regenerate

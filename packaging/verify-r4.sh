@@ -978,6 +978,18 @@ PCM2TEXT_SIDECAR_DUALS=(libtranscribe.dylib libggml.dylib libggml-base.dylib lib
 PCM2TEXT_SIDECAR_METAL=libggml-metal.dylib
 PCM2TEXT_SIDECAR_ALL=(libtranscribe.dylib libggml.dylib libggml-base.dylib libggml-cpu.dylib libggml-metal.dylib)
 
+pcm2text_dist_backend_mode() { # prints prebuilt-dlopen or static from dist/r4/backend-mode
+  local marker raw
+  marker="$OUT/backend-mode"
+  [ -f "$marker" ] && [ ! -L "$marker" ] || return 1
+  raw="$(cat "$marker" 2>/dev/null || true)"
+  case "$raw" in
+    *$'\n'*|*$'\r'*) return 1 ;;
+    prebuilt-dlopen|static) printf '%s\n' "$raw"; return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 pcm2text_minos_pairs() { # <binary>; prints "<arch> <minos>" per slice ("default" for single-arch)
   vtool -show-build "$1" 2>/dev/null | awk '
     /\(architecture [^)]+\):/ {
@@ -1173,7 +1185,7 @@ check_pcm2text_binary() { # <path> <label> [dist|payload]
 }
 
 check_pcm2text_sidecars() { # <directory> <label> [dist|payload]
-  local dir="$1" label="$2" severity="${3:-dist}" hint lib archs norm problems="" entry base
+  local dir="$1" label="$2" severity="${3:-dist}" hint lib archs norm problems="" entry base sig
   if [ "$severity" = "payload" ]; then
     hint="rebuild with ./packaging/build-installer.sh --build-app"
   else
@@ -1198,6 +1210,12 @@ check_pcm2text_sidecars() { # <directory> <label> [dist|payload]
     fi
     if ! codesign --verify --strict "$dir/$lib" >/dev/null 2>&1; then
       problems="$problems unsigned:$lib"
+    else
+      sig="$(codesign -dv --verbose=2 "$dir/$lib" 2>&1 || true)"
+      case "$sig" in
+        *Signature=adhoc*) ;;
+        *) problems="$problems non-adhoc:$lib" ;;
+      esac
     fi
     archs="$(lipo -archs "$dir/$lib" 2>/dev/null || true)"
     norm="$(printf '%s' "$archs" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
@@ -1238,11 +1256,19 @@ check_pcm2text_sidecars() { # <directory> <label> [dist|payload]
 }
 
 check_pcm2text_in_app() { # <app> <label> [dist|payload]
-  local app="$1" label="$2" severity="${3:-payload}" helper libs
+  local app="$1" label="$2" severity="${3:-payload}" helper libs mode
   helper="$app/Contents/Resources/pcm2text"
   check_pcm2text_binary "$helper" "$label transcription helper" "$severity"
   libs="$app/Contents/Resources/pcm2text-libs"
-  if [ -d "$OUT/pcm2text-libs" ]; then
+  mode="$(pcm2text_dist_backend_mode)" || {
+    pcm2text_report_failure "$label" "$severity" "transcription helper backend-mode marker is missing or invalid" "run ./packaging/build-engine.sh"
+    return 0
+  }
+  if [ "$mode" = "prebuilt-dlopen" ]; then
+    if [ ! -d "$OUT/pcm2text-libs" ]; then
+      pcm2text_report_failure "$label" "$severity" "source transcription sidecar directory is missing for prebuilt-dlopen helper" "run ./packaging/build-engine.sh"
+      return 0
+    fi
     check_pcm2text_sidecars "$libs" "$label transcription sidecars" "$severity"
   elif [ -d "$libs" ]; then
     pcm2text_report_failure "$label" "$severity" "carries unexpected transcription sidecars for a static helper" "rebuild with ./packaging/build-installer.sh --build-app"
@@ -1260,10 +1286,27 @@ if [ ! -f "$PCM2TEXT_BIN" ]; then
 else
   check_pcm2text_binary "$PCM2TEXT_BIN" "pcm2text" dist
 fi
-if [ -d "$OUT/pcm2text-libs" ]; then
-  check_pcm2text_sidecars "$OUT/pcm2text-libs" "dist/r4/pcm2text-libs" dist
+PCM2TEXT_MODE=""
+if [ -f "$OUT/backend-mode" ] || [ -L "$OUT/backend-mode" ]; then
+  if PCM2TEXT_MODE="$(pcm2text_dist_backend_mode)"; then
+    ok "dist/r4/backend-mode = $PCM2TEXT_MODE"
+  else
+    bad "dist/r4/backend-mode is invalid (need prebuilt-dlopen or static)" "run ./packaging/build-engine.sh"
+    PCM2TEXT_MODE=""
+  fi
 elif [ -f "$PCM2TEXT_BIN" ]; then
-  ok "dist/r4/pcm2text-libs absent (statically linked helper; no dlopen sidecars)"
+  bad "dist/r4/backend-mode is missing (cannot determine helper backend mode)" "run ./packaging/build-engine.sh"
+else
+  artifact_missing "$OUT/backend-mode" "run ./packaging/build-engine.sh"
+fi
+if [ "$PCM2TEXT_MODE" = "prebuilt-dlopen" ]; then
+  check_pcm2text_sidecars "$OUT/pcm2text-libs" "dist/r4/pcm2text-libs" dist
+elif [ "$PCM2TEXT_MODE" = "static" ]; then
+  if [ -d "$OUT/pcm2text-libs" ]; then
+    bad "dist/r4/pcm2text-libs present for a static helper" "run ./packaging/build-engine.sh"
+  else
+    ok "dist/r4/pcm2text-libs absent (statically linked helper; no dlopen sidecars)"
+  fi
 fi
 
 # ----------------------------------------------------------- 13. driver pkg

@@ -2,7 +2,9 @@
 
 #include <cerrno>
 #include <climits>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 
 namespace pcm2text {
@@ -33,12 +35,16 @@ bool valid_language(const std::string& lang) {
     return true;
 }
 
-bool valid_token(const std::string& token) {
-    if (token.empty() || token.size() > 4096) return false;
+bool valid_token_chars(const std::string& token, size_t min_length) {
+    if (token.size() < min_length || token.size() > 4096) return false;
     for (unsigned char c : token) {
         if (c < 0x21 || c > 0x7e) return false;
     }
     return true;
+}
+
+bool valid_token(const std::string& token) {
+    return valid_token_chars(token, 32);
 }
 
 bool is_option_name(const std::string& name) {
@@ -118,7 +124,21 @@ ParseResult parse_args(int argc, char** argv, Options& out, std::string& error) 
             parsed.port = (int)n;
         } else if (name == "--token") {
             if (!take_value(value)) return ParseResult::Error;
+            if (parsed.token_stdin) {
+                error = "--token and --token-stdin are mutually exclusive";
+                return ParseResult::Error;
+            }
             parsed.token = value;
+        } else if (name == "--token-stdin") {
+            if (has_inline) {
+                error = "--token-stdin does not take a value";
+                return ParseResult::Error;
+            }
+            if (!parsed.token.empty()) {
+                error = "--token and --token-stdin are mutually exclusive";
+                return ParseResult::Error;
+            }
+            parsed.token_stdin = true;
         } else if (name == "--model") {
             if (!take_value(value)) return ParseResult::Error;
             parsed.model = value;
@@ -154,8 +174,13 @@ ParseResult parse_args(int argc, char** argv, Options& out, std::string& error) 
         error = "invalid --host (only 127.0.0.1 is allowed)";
         return ParseResult::Error;
     }
-    if (!valid_token(parsed.token)) {
-        error = "--token is required (printable ASCII, no whitespace)";
+    if (parsed.token_stdin) {
+        if (!parsed.token.empty()) {
+            error = "--token and --token-stdin are mutually exclusive";
+            return ParseResult::Error;
+        }
+    } else if (!valid_token(parsed.token)) {
+        error = "--token is required (at least 32 printable ASCII bytes, no whitespace)";
         return ParseResult::Error;
     }
     if (parsed.model.empty()) {
@@ -180,18 +205,47 @@ ParseResult parse_args(int argc, char** argv, Options& out, std::string& error) 
     return ParseResult::Ok;
 }
 
+bool read_token_line(FILE* in, std::string& token, std::string& error) {
+    token.clear();
+    if (in == nullptr) {
+        error = "invalid --token-stdin input";
+        return false;
+    }
+    char buffer[4098];
+    if (std::fgets(buffer, static_cast<int>(sizeof(buffer)), in) == nullptr) {
+        error = "--token-stdin is empty";
+        return false;
+    }
+    size_t length = std::strlen(buffer);
+    if (length == sizeof(buffer) - 1 && buffer[length - 1] != '\n') {
+        error = "--token-stdin token too long";
+        return false;
+    }
+    while (length > 0 && (buffer[length - 1] == '\n' || buffer[length - 1] == '\r')) {
+        buffer[--length] = '\0';
+    }
+    token.assign(buffer, length);
+    if (!valid_token_chars(token, 32)) {
+        error = "--token-stdin requires at least 32 printable ASCII bytes, no whitespace";
+        token.clear();
+        return false;
+    }
+    return true;
+}
+
 std::string usage_text() {
     return
         "pcm2text - local transcription helper (loopback only)\n"
         "\n"
         "Usage:\n"
-        "  pcm2text --token <token> --model <path> [options]\n"
+        "  pcm2text (--token-stdin | --token <token>) --model <path> [options]\n"
         "\n"
         "Options:\n"
         "  --parent-pid <pid>          exit when the parent process disappears\n"
         "  --host <addr>               bind address; only 127.0.0.1 is accepted (default 127.0.0.1)\n"
         "  --port <n|0>                TCP port; 0 picks a free port (default 0)\n"
-        "  --token <token>             required X-D3200-Token value for every request\n"
+        "  --token-stdin               read the required X-D3200-Token value as one line from stdin\n"
+        "  --token <token>             required X-D3200-Token value (compatibility; prefer --token-stdin)\n"
         "  --model <path>              required model file path\n"
         "  --language <auto|zh|en|..>  default transcription language (default auto)\n"
         "  --idle-timeout <seconds>    exit after this much idle time; 0 disables (default 120)\n"

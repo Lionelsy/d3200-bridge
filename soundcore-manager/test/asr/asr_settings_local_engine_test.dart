@@ -411,10 +411,9 @@ void main() {
               of: card,
               matching: find.text(l.settingsAsrLocalCurrentBadge),
             ),
-            model.id == TranscriptionModelCatalog.defaultModelId
-                ? findsOneWidget
-                : findsNothing,
-            reason: model.id,
+            findsNothing,
+            reason:
+                '${model.id}: no profile is active, so no model is current',
           );
           expect(
             find.byKey(ValueKey('settings-asr-local-download-${model.id}')),
@@ -660,6 +659,23 @@ void main() {
               )
               .data,
           l.settingsAsrLocalErrorGeneric,
+        );
+
+        store.setModelState(
+          id,
+          TranscriptionModelStatus.failed,
+          downloaded: 2048,
+          error: TranscriptionModelErrors.networkFailed,
+        );
+        await tester.pump();
+        expect(
+          find.byKey(ValueKey('settings-asr-local-resume-$id')),
+          findsOneWidget,
+          reason: 'a failed download with a .part prefix offers resume',
+        );
+        expect(
+          find.byKey(ValueKey('settings-asr-local-download-$id')),
+          findsNothing,
         );
 
         store.setModelState(
@@ -965,6 +981,24 @@ void main() {
         await _enter(
           tester,
           const ValueKey('settings-asr-local-mirror-url'),
+          'https://user:secret@mirror.example/file',
+        );
+        await _tap(
+          tester,
+          find.byKey(ValueKey('settings-asr-local-download-$id')),
+        );
+        expect(
+          store.downloadIds,
+          isEmpty,
+          reason: 'mirror URLs with userinfo must be rejected before download',
+        );
+        expect(
+          find.text(l.settingsAsrLocalErrorInvalidMirrorUrl),
+          findsWidgets,
+        );
+        await _enter(
+          tester,
+          const ValueKey('settings-asr-local-mirror-url'),
           mirror,
         );
         await _tap(
@@ -1067,6 +1101,11 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
         expect(store.deletedIds, <String>[id]);
         expect(
+          engine.releaseCalls,
+          0,
+          reason: 'deleting a non-current model must not release the helper',
+        );
+        expect(
           find.text(l.settingsAsrLocalDeleted(model.displayName)),
           findsOneWidget,
         );
@@ -1117,6 +1156,11 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         expect(store.deletedIds, contains(currentId));
+        expect(
+          engine.releaseCalls,
+          1,
+          reason: 'deleting the in-use model actively releases the helper',
+        );
         expect(find.text(l.settingsAsrLocalErrorDelete), findsWidgets);
         expect(tester.takeException(), isNull);
       },
@@ -1176,6 +1220,51 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'saved local model without an active local profile has no current badge',
+    (tester) async {
+      final l = lookupAppLocalizations(const Locale('zh'));
+      final controller = _controllerWith(
+        locale: AppLocale.zh,
+        activeProfileId: null,
+        localOptions: const <String, Object?>{
+          AsrLocalEngineOptions.optionEngine:
+              AsrLocalEngineOptions.enginePcm2text,
+          AsrLocalEngineOptions.optionModelId: 'whisper-base-q8_0',
+        },
+      );
+      final store = _FakeModelStore();
+      final engine = _FakeEngineService();
+      await _pumpLocalEngine(
+        tester,
+        locale: AppLocale.zh,
+        controller: controller,
+        store: store,
+        engine: engine,
+      );
+
+      for (final model in TranscriptionModelCatalog.models) {
+        expect(
+          find.byKey(ValueKey('settings-asr-local-current-${model.id}')),
+          findsNothing,
+          reason: '${model.id}: local engine is not the active profile',
+        );
+      }
+      final savedCurrent = find.byKey(
+        const ValueKey('settings-asr-local-select-whisper-base-q8_0'),
+      );
+      expect(tester.widget<TextButton>(savedCurrent).onPressed, isNotNull);
+      expect(
+        find.descendant(
+          of: savedCurrent,
+          matching: find.text(l.settingsAsrLocalActionSetActive),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('existing local profile options prefill the engine group', (
     tester,

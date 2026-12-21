@@ -48,18 +48,29 @@ def base_env(extra=None):
 
 
 class ServerProc:
-    def __init__(self, extra_args=None, env_extra=None, token=TOKEN, model=MODEL):
-        args = ["--token", token, "--model", model, "--port", "0"]
+    def __init__(self, extra_args=None, env_extra=None, token=TOKEN, model=MODEL,
+                 token_stdin=False):
+        if token_stdin:
+            args = ["--token-stdin", "--model", model, "--port", "0"]
+        else:
+            args = ["--token", token, "--model", model, "--port", "0"]
         if extra_args:
             args = args + list(extra_args)
         self.lines = []
         self._lock = threading.Lock()
         self.proc = subprocess.Popen(
             [BINARY] + args,
+            stdin=subprocess.PIPE if token_stdin else subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             env=base_env(env_extra),
         )
+        if token_stdin:
+            try:
+                self.proc.stdin.write((token + "\n").encode("ascii"))
+                self.proc.stdin.close()
+            except OSError:
+                pass
         self._reader = threading.Thread(target=self._read_stderr, daemon=True)
         self._reader.start()
 
@@ -321,15 +332,19 @@ def find_line(lines, prefix):
     return None
 
 
-def run_expecting_exit(args, timeout=5.0, env_extra=None):
+def run_expecting_exit(args, timeout=5.0, env_extra=None, stdin_text=None):
     proc = subprocess.Popen(
         [BINARY] + list(args),
+        stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=base_env(env_extra),
     )
     try:
-        out, err = proc.communicate(timeout=timeout)
+        out, err = proc.communicate(
+            input=None if stdin_text is None else stdin_text.encode("ascii"),
+            timeout=timeout,
+        )
     except subprocess.TimeoutExpired:
         proc.kill()
         out, err = proc.communicate()
@@ -417,6 +432,38 @@ def test_cli_validation():
         ["--token", "supersecrettoken", "--model", MODEL, "--host", "0.0.0.0"]
     )
     assert rc != 0 and "supersecrettoken" not in err
+    # --token-stdin validation and --token/--token-stdin exclusivity.
+    stdin_cases = [
+        ("stdin_empty", ["--token-stdin", "--model", MODEL], ""),
+        ("stdin_short", ["--token-stdin", "--model", MODEL], "a" * 31 + "\n"),
+        ("stdin_whitespace", ["--token-stdin", "--model", MODEL], "a" * 30 + " b\n"),
+        ("stdin_too_long", ["--token-stdin", "--model", MODEL], "a" * 4097 + "\n"),
+        ("both_tokens", ["--token", TOKEN, "--token-stdin", "--model", MODEL], TOKEN + "\n"),
+        ("stdin_inline", ["--token-stdin=" + TOKEN, "--model", MODEL], ""),
+    ]
+    for label, args, stdin_text in stdin_cases:
+        rc, _out, err = run_expecting_exit(args, stdin_text=stdin_text)
+        assert rc != 0, "%s unexpectedly succeeded" % label
+        assert "pcm2text ready" not in err, label
+        assert failed_reason(err), label
+
+
+def test_token_stdin_startup():
+    with ServerProc(token=TOKEN, token_stdin=True) as server:
+        port = server.wait_ready()
+        status, _headers, body = http_call(
+            port, "GET", "/health", headers=auth_headers()
+        )
+        assert status == 200 and body == b'{"status":"ok"}', (status, body)
+        text = inference_text(post_inference(port))
+        assert text.startswith("stub["), text
+        lines = server.snapshot()
+        assert token_leak_absent(TOKEN, lines)
+        assert_all_log_lines_prefixed(lines)
+
+
+def token_leak_absent(token, lines):
+    return token not in "\n".join(lines)
 
 
 def test_startup_health_and_auth():
@@ -1087,7 +1134,7 @@ def test_slow_drip_and_idle():
         elapsed = time.monotonic() - started
         status, _headers, body = parse_response(data)
         assert status == 408, (status, body)
-        assert 4.5 <= elapsed <= 7.5, "header timeout took %.2fs" % elapsed
+        assert 0.5 <= elapsed <= 2.5, "header timeout took %.2fs" % elapsed
         status, _headers, body = http_call(
             port, "GET", "/health", headers=auth_headers()
         )
@@ -1272,6 +1319,25 @@ def test_no_leak_and_single_line_markers():
         assert token.encode() not in body
 
 
+def test_partial_result_annotations():
+    for partial, notice in (("truncated", "output-truncated"),
+                            ("repetition", "output-repetition")):
+        with launch(extra_args=["--idle-timeout", "30"],
+                    env_extra={"PCM2TEXT_STUB_PARTIAL": partial}) as server:
+            port = server.wait_ready()
+            status, _headers, body = post_inference(port)
+            assert status == 200, (status, body)
+            payload = parse_json_body(body)
+            assert payload["text"].startswith("stub["), payload
+            assert payload.get("truncated") is True, payload
+            assert payload.get("notice") == notice, payload
+            line = find_line(server.snapshot(), "pcm2text inference ")
+            assert line is not None, server.snapshot()
+            logged = json.loads(line[len("pcm2text inference "):])
+            assert logged.get("truncated") is True, logged
+            assert logged.get("notice") == notice, logged
+
+
 def test_verify_artifact_helper():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     tool = os.path.join(root, "engine", "tools", "verify_artifact.py")
@@ -1381,6 +1447,7 @@ def test_verify_artifact_helper():
 TESTS = [
     test_help,
     test_cli_validation,
+    test_token_stdin_startup,
     test_startup_health_and_auth,
     test_inference_and_language,
     test_chunked_and_expect_continue,
@@ -1394,6 +1461,7 @@ TESTS = [
     test_slow_drip_and_idle,
     test_model_max_audio_clamp,
     test_vad_long_audio,
+    test_partial_result_annotations,
     test_no_leak_and_single_line_markers,
     test_verify_artifact_helper,
 ]

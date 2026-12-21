@@ -75,6 +75,7 @@ class ContractBackend : public Backend {
                     const std::string& language, std::string& text,
                     std::string& error) override {
         (void)pcm;
+        notice_.clear();
         if (count == 0) {
             error = "empty input";
             return false;
@@ -82,6 +83,15 @@ class ContractBackend : public Backend {
         if (env_flag("PCM2TEXT_TEST_TRANSCRIBE_FAIL")) {
             error = "requested transcribe failure";
             return false;
+        }
+        const char* partial = std::getenv("PCM2TEXT_TEST_TRANSCRIBE_PARTIAL");
+        if (partial != nullptr && *partial != '\0') {
+            const char* custom = std::getenv("PCM2TEXT_TEST_TRANSCRIPT_TEXT");
+            text = custom != nullptr ? custom : "partial-before-stop";
+            notice_ = std::string(partial) == "repetition"
+                          ? "output-repetition"
+                          : "output-truncated";
+            return true;
         }
         const char* custom = std::getenv("PCM2TEXT_TEST_TRANSCRIPT_TEXT");
         if (custom != nullptr) {
@@ -96,11 +106,14 @@ class ContractBackend : public Backend {
         return true;
     }
 
+    std::string last_transcription_notice() const override { return notice_; }
+
     BackendInfo info() const override { return info_; }
 
  private:
     std::string model_path_;
     BackendInfo info_;
+    std::string notice_;
     std::atomic<long long> calls_{0};
 };
 

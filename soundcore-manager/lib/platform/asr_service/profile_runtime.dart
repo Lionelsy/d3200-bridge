@@ -905,6 +905,8 @@ extension AsrServiceProfiles on AsrService {
         l.settingsAsrErrorLocalEngineUnavailable,
       AsrErrorKeys.localEngineStartFailed =>
         l.settingsAsrErrorLocalEngineStartFailed,
+      AsrErrorKeys.localTranscriptionIncomplete =>
+        l.settingsAsrErrorLocalTranscriptionIncomplete,
       _ => l.settingsAsrErrorUnknown,
     };
   }
@@ -930,6 +932,7 @@ extension AsrServiceProfiles on AsrService {
     if (profileId != null && _profilesDocument.profileById(profileId) == null) {
       return false;
     }
+    final previousActive = _runtimeActiveProfile;
     final next = _profilesDocument.copyWith(
       activeProfileId: profileId,
       clearActiveProfileId: profileId == null,
@@ -937,6 +940,11 @@ extension AsrServiceProfiles on AsrService {
     final saved = await _effectiveProfileStore.save(next);
     if (!saved) return false;
     _profilesDocument = next;
+    if (previousActive != null &&
+        AsrLocalEngineProfile.matches(previousActive) &&
+        profileId != previousActive.id) {
+      await _stopLocalEngineRuntime();
+    }
     // An explicit Hub selection (including Off) settles the one-time legacy
     // fallback: the persisted activeProfileId is now authoritative.
     _profileMigrationFallback = false;
@@ -1338,6 +1346,14 @@ extension AsrServiceProfiles on AsrService {
         ? store?.backend
         : null;
     final wasRuntimeActive = _runtimeActiveProfile?.id == updated.id;
+    final wasActiveLocal =
+        wasRuntimeActive &&
+        existing != null &&
+        AsrLocalEngineProfile.matches(existing);
+    final localLaunchChanged =
+        wasActiveLocal &&
+        (!AsrLocalEngineProfile.matches(updated) ||
+            _localEngineLaunchParamsDiffer(existing, updated));
     final tx = await _effectiveProfileTransaction.saveProfile(
       document: _profilesDocument,
       updated: updated,
@@ -1363,6 +1379,9 @@ extension AsrServiceProfiles on AsrService {
         _resetTransportState();
         _credentialsEpoch++;
         _preparing = null;
+        if (localLaunchChanged) {
+          await _stopLocalEngineRuntime();
+        }
         await _syncLegacySettingsFromProfiles(publishHealth: false);
         if (tx == AsrProfileTxResult.committed) {
           _profileBlocked = false;
@@ -2445,6 +2464,7 @@ extension AsrServiceProfiles on AsrService {
         return true;
       }
     }
+    final previousActive = _runtimeActiveProfile;
     final next = _profilesDocument.copyWith(
       activeProfileId: target,
       clearActiveProfileId: target == null,
@@ -2476,6 +2496,11 @@ extension AsrServiceProfiles on AsrService {
       return true;
     }
     _profilesDocument = next;
+    if (previousActive != null &&
+        AsrLocalEngineProfile.matches(previousActive) &&
+        target != previousActive.id) {
+      await _stopLocalEngineRuntime();
+    }
     if (target != null) _lastProfileId = target;
     _lastEnabledSaveFailed = false;
     final profile = _runtimeActiveProfile;

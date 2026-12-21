@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <csignal>
+#include <deque>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -216,6 +218,7 @@ void process_inference(const Request& request, const Options& options,
     }
 
     std::string joined;
+    std::string partial_notice;
     for (const AudioChunk& chunk : vad.chunks) {
         if (shutdown_flag().load(std::memory_order_relaxed)) {
             aborted = true;
@@ -241,6 +244,10 @@ void process_inference(const Request& request, const Options& options,
             out_body = json_error_body(reason);
             return;
         }
+        const std::string notice = backend.last_transcription_notice();
+        if (!notice.empty() && partial_notice.empty()) {
+            partial_notice = notice;
+        }
         const std::string trimmed = trim_ws(piece);
         if (!trimmed.empty()) {
             if (!joined.empty()) joined.push_back(' ');
@@ -252,13 +259,24 @@ void process_inference(const Request& request, const Options& options,
         return;
     }
     const long long ms = elapsed_ms();
+    if (!partial_notice.empty()) {
+        log_line("pcm2text inference {\"ms\":" + std::to_string(ms) +
+                 ",\"truncated\":true,\"notice\":\"" +
+                 json_escape(partial_notice) + "\"}");
+        out_status = 200;
+        out_body = "{\"text\":\"" + json_escape(joined) +
+                   "\",\"truncated\":true,\"notice\":\"" +
+                   json_escape(partial_notice) + "\"}";
+        return;
+    }
     log_line("pcm2text inference {\"ms\":" + std::to_string(ms) + "}");
     out_status = 200;
     out_body = "{\"text\":\"" + json_escape(joined) + "\"}";
 }
 
 void handle_connection(Connection& connection, const Options& options,
-                       Backend& backend, const RuntimeState& runtime) {
+                       Backend& backend, const RuntimeState& runtime,
+                       std::mutex& inference_mutex) {
     if (shutdown_flag().load(std::memory_order_relaxed)) return;
     Request request;
     const HeadReadResult head = connection.read_head(request);
@@ -283,8 +301,10 @@ void handle_connection(Connection& connection, const Options& options,
     // token before anything else is decoded or read.
     const std::string token = request.header("x-d3200-token");
     if (token.empty() || !constant_time_equals(token, options.token)) {
+        // Never drain an unauthenticated request body: a slow unauthenticated
+        // client must not pin the single-threaded server for up to a second.
         connection.send_response(401, "{\"error\":\"unauthorized\"}");
-        connection.drain_bounded(request);
+        connection.discard_available();
         return;
     }
     connection.mark_authenticated();
@@ -334,8 +354,14 @@ void handle_connection(Connection& connection, const Options& options,
         int status = 500;
         std::string response_body;
         bool aborted = false;
-        process_inference(request, options, backend, runtime, status,
-                          response_body, aborted);
+        {
+            // Network I/O stays concurrent across connections, while the
+            // backend inference itself is serialized because it is not
+            // guaranteed to be thread-safe.
+            std::lock_guard<std::mutex> lock(inference_mutex);
+            process_inference(request, options, backend, runtime, status,
+                              response_body, aborted);
+        }
         if (aborted) return;
         connection.send_response(status, response_body);
         return;
@@ -455,7 +481,88 @@ int run_server(const Options& options, std::unique_ptr<Backend> backend) {
 
     int exit_code = 0;
     bool ready_active = false;
+    bool idle_enabled = false;
+    std::mutex idle_mutex;
     std::chrono::steady_clock::time_point idle_deadline;
+    std::mutex inference_mutex;
+
+    // A bounded worker pool keeps unauthenticated or stalled sockets from
+    // monopolizing the single accept loop. The backend itself is serialized
+    // by inference_mutex above.
+    constexpr size_t kWorkerThreads = 16;
+    constexpr size_t kMaxQueuedConnections = 64;
+    struct ConnectionQueue {
+        std::mutex mutex;
+        std::condition_variable cv;
+        std::deque<int> fds;
+        bool stopping = false;
+    } queue;
+    std::vector<std::thread> workers;
+    workers.reserve(kWorkerThreads);
+    for (size_t i = 0; i < kWorkerThreads; ++i) {
+        workers.emplace_back([&]() {
+            for (;;) {
+                int client_fd = -1;
+                {
+                    std::unique_lock<std::mutex> lock(queue.mutex);
+                    queue.cv.wait(lock, [&]() {
+                        return queue.stopping || !queue.fds.empty();
+                    });
+                    if (queue.fds.empty()) {
+                        if (queue.stopping) return;
+                        continue;
+                    }
+                    client_fd = queue.fds.front();
+                    queue.fds.pop_front();
+                }
+                bool idle_armed = false;
+                std::chrono::steady_clock::time_point connection_idle;
+                {
+                    std::lock_guard<std::mutex> lock(idle_mutex);
+                    idle_armed = idle_enabled;
+                    connection_idle = idle_deadline;
+                }
+                Connection connection(client_fd, &shutdown_flag(), idle_armed,
+                                      connection_idle);
+                bool count_as_activity = false;
+                try {
+                    handle_connection(connection, options, *backend, runtime,
+                                      inference_mutex);
+                    count_as_activity = connection.authenticated() &&
+                                        !connection.cancelled() &&
+                                        !connection.timed_out();
+                } catch (const std::exception&) {
+                    // Allocation failure or similar: close this connection;
+                    // the process stays alive for the next request.
+                }
+                // Only a completed authenticated request resets the idle
+                // timer. Unauthorized attempts, timeouts, stalled/drip
+                // connections and cancelled reads must not extend it.
+                if (idle_armed && count_as_activity) {
+                    std::lock_guard<std::mutex> lock(idle_mutex);
+                    if (idle_enabled) {
+                        idle_deadline =
+                            std::chrono::steady_clock::now() +
+                            std::chrono::seconds(options.idle_timeout_s);
+                    }
+                }
+            }
+        });
+    }
+    auto stop_workers = [&]() {
+        {
+            std::lock_guard<std::mutex> lock(queue.mutex);
+            queue.stopping = true;
+            for (int fd : queue.fds) ::close(fd);
+            queue.fds.clear();
+        }
+        queue.cv.notify_all();
+        for (std::thread& worker : workers) {
+            if (worker.joinable()) worker.join();
+        }
+        workers.clear();
+    };
+
     // Joins the loader once it finished and arms the idle deadline from the
     // real completion time. Returns non-zero when loading failed.
     auto promote_ready = [&]() -> int {
@@ -472,20 +579,28 @@ int run_server(const Options& options, std::unique_ptr<Backend> backend) {
         if (step == RuntimeState::Step::Failed) return 1;
         ready_active = true;
         if (options.idle_timeout_s > 0) {
+            std::lock_guard<std::mutex> lock(idle_mutex);
+            idle_enabled = true;
             idle_deadline =
                 ready_time + std::chrono::seconds(options.idle_timeout_s);
         }
         return 0;
     };
+    auto current_idle_deadline = [&]() {
+        std::lock_guard<std::mutex> lock(idle_mutex);
+        return idle_deadline;
+    };
     while (true) {
         if (promote_ready() != 0) {
             exit_code = 1;
+            shutdown_flag().store(true, std::memory_order_relaxed);
             break;
         }
         if (g_parent_gone.load(std::memory_order_relaxed)) {
             log_line("pcm2text parent-exit");
             if (loader.joinable()) std::_Exit(0);
             exit_code = 0;
+            shutdown_flag().store(true, std::memory_order_relaxed);
             break;
         }
         if (g_signal_number.load(std::memory_order_relaxed) != 0) {
@@ -494,22 +609,25 @@ int run_server(const Options& options, std::unique_ptr<Backend> backend) {
                      std::to_string(signal_number) + "}");
             if (loader.joinable()) std::_Exit(0);
             exit_code = 0;
+            shutdown_flag().store(true, std::memory_order_relaxed);
             break;
         }
         if (ready_active && options.idle_timeout_s > 0 &&
-            std::chrono::steady_clock::now() >= idle_deadline) {
+            std::chrono::steady_clock::now() >= current_idle_deadline()) {
             log_line("pcm2text idle-exit");
             exit_code = 0;
+            shutdown_flag().store(true, std::memory_order_relaxed);
             break;
         }
 
         int timeout_ms = 100;
         if (ready_active && options.idle_timeout_s > 0) {
             const auto now = std::chrono::steady_clock::now();
-            if (now >= idle_deadline) continue;
+            const auto idle = current_idle_deadline();
+            if (now >= idle) continue;
             const auto remaining =
                 std::chrono::duration_cast<std::chrono::milliseconds>(
-                    idle_deadline - now)
+                    idle - now)
                     .count();
             if (remaining < timeout_ms) {
                 timeout_ms = static_cast<int>(remaining);
@@ -532,6 +650,7 @@ int run_server(const Options& options, std::unique_ptr<Backend> backend) {
         // connects immediately after ready still gets the armed idle deadline.
         if (promote_ready() != 0) {
             exit_code = 1;
+            shutdown_flag().store(true, std::memory_order_relaxed);
             break;
         }
         sockaddr_in peer;
@@ -541,31 +660,23 @@ int run_server(const Options& options, std::unique_ptr<Backend> backend) {
         if (client_fd < 0) {
             continue;
         }
+        bool queued = false;
         {
-            const bool idle_armed =
-                ready_active && options.idle_timeout_s > 0;
-            Connection connection(client_fd, &shutdown_flag(), idle_armed,
-                                  idle_deadline);
-            bool count_as_activity = false;
-            try {
-                handle_connection(connection, options, *backend, runtime);
-                count_as_activity = connection.authenticated() &&
-                                    !connection.cancelled() &&
-                                    !connection.timed_out();
-            } catch (const std::exception&) {
-                // Allocation failure or similar: close this connection; the
-                // process stays alive for the next request.
-            }
-            // Only a completed authenticated request resets the idle timer.
-            // Unauthorized attempts, timeouts, stalled/drip connections and
-            // cancelled reads must not extend the helper's lifetime.
-            if (idle_armed && count_as_activity) {
-                idle_deadline = std::chrono::steady_clock::now() +
-                                std::chrono::seconds(options.idle_timeout_s);
+            std::lock_guard<std::mutex> lock(queue.mutex);
+            if (!queue.stopping &&
+                queue.fds.size() < kMaxQueuedConnections) {
+                queue.fds.push_back(client_fd);
+                queued = true;
             }
         }
+        if (!queued) {
+            ::close(client_fd);
+            continue;
+        }
+        queue.cv.notify_one();
     }
 
+    stop_workers();
     if (loader.joinable()) loader.join();
     watchdog_stop.store(true, std::memory_order_relaxed);
     if (watchdog.joinable()) watchdog.join();

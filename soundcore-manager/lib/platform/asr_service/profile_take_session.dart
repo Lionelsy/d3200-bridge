@@ -73,6 +73,8 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   Future<void> _batchChain = Future<void>.value();
   AsrRequestAbort? _batchAbort;
   String _batchText = '';
+  AsrProfile? _localEngineSourceProfile;
+  bool _batchIncomplete = false;
   static const int _maxBatchPendingChunks = 8;
 
   // Audio (PcmTap loopback).
@@ -120,9 +122,13 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       await abort();
       return;
     }
+    if (AsrLocalEngineProfile.matches(profile)) {
+      _localEngineSourceProfile = profile;
+      service._retainLocalEngineKeepReady();
+    }
     unawaited(_connectAudio());
     try {
-      final originalProfile = profile;
+      final originalProfile = _localEngineSourceProfile ?? profile;
       if (AsrLocalEngineProfile.matches(profile)) {
         final resolution = await service._resolveLocalEngineProfile(profile);
         if (_finished || _stopping || _aborted) return;
@@ -282,89 +288,150 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     await completer.future;
   }
 
+  bool _isRetryableLocalProviderError(AsrProviderError error) {
+    switch (error.kind) {
+      case AsrProviderErrorKind.auth:
+      case AsrProviderErrorKind.notEnabled:
+      case AsrProviderErrorKind.quota:
+      case AsrProviderErrorKind.invalidRequest:
+      case AsrProviderErrorKind.emptyAudio:
+        return false;
+      case AsrProviderErrorKind.network:
+      case AsrProviderErrorKind.timeout:
+      case AsrProviderErrorKind.server:
+      case AsrProviderErrorKind.unknown:
+        return error.retryable ||
+            error.kind == AsrProviderErrorKind.network ||
+            error.kind == AsrProviderErrorKind.timeout ||
+            error.kind == AsrProviderErrorKind.server ||
+            error.kind == AsrProviderErrorKind.unknown;
+    }
+  }
+
+  Future<bool> _retryLocalEngineChunk() async {
+    final source = _localEngineSourceProfile;
+    if (source == null) return false;
+    _log('[ASR] 本地引擎分块失败，重新解析端点后重试当前分块');
+    final resolution = await service._resolveLocalEngineProfile(source);
+    if (_finished || _aborted || _finalEmitted) return false;
+    if (!resolution.ok) {
+      _log('[ASR] 本地引擎重新解析失败：${resolution.failureKey}');
+      return false;
+    }
+    profile = resolution.profile!;
+    service._adoptLocalEngineRuntime(source, profile);
+    return true;
+  }
+
   Future<void> _postBatchChunk(Uint8List pcm16) async {
     if (_finished || _aborted || _finalEmitted) return;
     final secret = _secret;
     if (secret == null) return;
     final wav = buildWav16k(pcm16);
-    final requestAbort = AsrRequestAbort();
-    _batchAbort = requestAbort;
-    bool stopped() =>
-        _aborted || _finished || _finalEmitted || requestAbort.isAborted;
-    try {
-      final request = adapter.buildBatch(profile, secret, wav16k: wav);
-      final response = await service._httpClient.sendWithRetry(
-        request,
-        policy: service._retryPolicy,
-        timeout: Duration(milliseconds: profile.timeoutMs),
-        abort: requestAbort,
-        shouldStop: stopped,
-        onRetry: (error, nextAttempt, delay) {
-          _log(
-            '[ASR] 批量分块第 $nextAttempt 次尝试（${error.kind.name}'
-            '${error.statusCode == null ? '' : ' ${error.statusCode}'}，'
-            '等待 ${delay.inMilliseconds}ms）',
-          );
-        },
-        sleep: (delay) => _sleepUnlessAborted(delay, requestAbort),
-      );
-      final text = adapter.parseBatchResponse(
-        response.statusCode,
-        response.headers,
-        response.text,
-      );
-      if (stopped()) return;
-      if (text.isNotEmpty) {
-        _batchText = joinAsrText(_batchText, text);
-        service._emitPartial(this, _batchText);
-      }
-      service._sessionReady(this);
-    } on AsrRequestCancelledException {
-      return;
-    } on AsrProviderException catch (error) {
-      if (stopped()) return;
-      final l = AppL10n.current;
-      final message = service._renderAsrErrorKey(error.error.userMessageKey);
-      final safe = message.isEmpty ? l.settingsAsrErrorUnknown : message;
-      _log(
-        '[ASR] 批量分块失败 kind=${error.error.kind.name} '
-        'code=${sanitizeAsrProviderCode(error.error.providerCode) ?? "-"} '
-        'message=$safe',
-      );
-      if (error.error.kind == AsrProviderErrorKind.auth) {
-        service._sessionAuthFailed(this, safe);
-        unawaited(abort());
-      } else if (error.error.kind == AsrProviderErrorKind.notEnabled ||
-          error.error.kind == AsrProviderErrorKind.quota ||
-          error.error.kind == AsrProviderErrorKind.invalidRequest ||
-          error.error.kind == AsrProviderErrorKind.emptyAudio) {
-        // Terminal provider rejection: stop uploading further chunks.
-        service._sessionBatchFailed(this, safe);
-        service._emitError(this, error.error.userMessageKey);
-        unawaited(abort());
-      } else {
-        service._sessionBatchFailed(this, safe);
-        service._emitError(this, error.error.userMessageKey);
-      }
-    } on AsrTransportException catch (error) {
-      if (stopped()) return;
-      final safe = service._redactSensitive(error.message);
-      _log('[ASR] 批量分块失败：$safe');
-      if (error.isAuth) {
-        service._sessionAuthFailed(this, safe);
-        unawaited(abort());
-      } else {
+    var retriedLocal = false;
+    while (true) {
+      if (_finished || _aborted || _finalEmitted) return;
+      final requestAbort = AsrRequestAbort();
+      _batchAbort = requestAbort;
+      bool stopped() =>
+          _aborted || _finished || _finalEmitted || requestAbort.isAborted;
+      try {
+        final request = adapter.buildBatch(profile, secret, wav16k: wav);
+        final response = await service._httpClient.sendWithRetry(
+          request,
+          policy: service._retryPolicy,
+          timeout: Duration(milliseconds: profile.timeoutMs),
+          abort: requestAbort,
+          shouldStop: stopped,
+          onRetry: (error, nextAttempt, delay) {
+            _log(
+              '[ASR] 批量分块第 $nextAttempt 次尝试（${error.kind.name}'
+              '${error.statusCode == null ? '' : ' ${error.statusCode}'}，'
+              '等待 ${delay.inMilliseconds}ms）',
+            );
+          },
+          sleep: (delay) => _sleepUnlessAborted(delay, requestAbort),
+        );
+        final text = adapter.parseBatchResponse(
+          response.statusCode,
+          response.headers,
+          response.text,
+        );
+        if (stopped()) return;
+        if (text.isNotEmpty) {
+          _batchText = joinAsrText(_batchText, text);
+          service._emitPartial(this, _batchText);
+        }
+        service._sessionReady(this);
+        return;
+      } on AsrRequestCancelledException {
+        return;
+      } on AsrProviderException catch (error) {
+        if (stopped()) return;
+        final l = AppL10n.current;
+        final message = service._renderAsrErrorKey(error.error.userMessageKey);
+        final safe = message.isEmpty ? l.settingsAsrErrorUnknown : message;
+        _log(
+          '[ASR] 批量分块失败 kind=${error.error.kind.name} '
+          'code=${sanitizeAsrProviderCode(error.error.providerCode) ?? "-"} '
+          'message=$safe',
+        );
+        if (_localEngineSourceProfile != null &&
+            !retriedLocal &&
+            _isRetryableLocalProviderError(error.error)) {
+          retriedLocal = true;
+          if (await _retryLocalEngineChunk()) continue;
+          if (stopped()) return;
+        }
+        _batchIncomplete = true;
+        if (error.error.kind == AsrProviderErrorKind.auth) {
+          service._sessionAuthFailed(this, safe);
+          unawaited(abort());
+        } else if (error.error.kind == AsrProviderErrorKind.notEnabled ||
+            error.error.kind == AsrProviderErrorKind.quota ||
+            error.error.kind == AsrProviderErrorKind.invalidRequest ||
+            error.error.kind == AsrProviderErrorKind.emptyAudio) {
+          // Terminal provider rejection: stop uploading further chunks.
+          service._sessionBatchFailed(this, safe);
+          service._emitError(this, error.error.userMessageKey);
+          unawaited(abort());
+        } else {
+          service._sessionBatchFailed(this, safe);
+          service._emitError(this, error.error.userMessageKey);
+        }
+        return;
+      } on AsrTransportException catch (error) {
+        if (stopped()) return;
+        final safe = service._redactSensitive(error.message);
+        _log('[ASR] 批量分块失败：$safe');
+        if (_localEngineSourceProfile != null &&
+            !retriedLocal &&
+            !error.isAuth &&
+            error.isRetryable) {
+          retriedLocal = true;
+          if (await _retryLocalEngineChunk()) continue;
+          if (stopped()) return;
+        }
+        _batchIncomplete = true;
+        if (error.isAuth) {
+          service._sessionAuthFailed(this, safe);
+          unawaited(abort());
+        } else {
+          service._sessionBatchFailed(this, safe);
+          service._emitError(this, 'batch_failed');
+        }
+        return;
+      } catch (error) {
+        if (stopped()) return;
+        final safe = service._redactSensitive('$error');
+        _log('[ASR] 批量分块异常：$safe');
+        _batchIncomplete = true;
         service._sessionBatchFailed(this, safe);
         service._emitError(this, 'batch_failed');
+        return;
+      } finally {
+        if (identical(_batchAbort, requestAbort)) _batchAbort = null;
       }
-    } catch (error) {
-      if (stopped()) return;
-      final safe = service._redactSensitive('$error');
-      _log('[ASR] 批量分块异常：$safe');
-      service._sessionBatchFailed(this, safe);
-      service._emitError(this, 'batch_failed');
-    } finally {
-      if (identical(_batchAbort, requestAbort)) _batchAbort = null;
     }
   }
 
@@ -808,9 +875,19 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       try {
         await _batchChain.timeout(finalTimeout);
       } on TimeoutException {
-        _log('[ASR] 尾块转写超时，使用已累积文本兜底');
+        _log('[ASR] 尾块转写超时，标记转写不完整');
+        if (_localEngineSourceProfile != null) _batchIncomplete = true;
       } catch (_) {}
       if (_aborted) return;
+    }
+    if (_localEngineSourceProfile != null && _batchIncomplete) {
+      final l = AppL10n.current;
+      service._sessionBatchFailed(
+        this,
+        l.settingsAsrErrorLocalTranscriptionIncomplete,
+      );
+      service._emitError(this, AsrErrorKeys.localTranscriptionIncomplete);
+      return;
     }
     _emitFinalOnce(_batchText);
   }
@@ -999,6 +1076,9 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   void _reportDone() {
     if (_doneReported) return;
     _doneReported = true;
+    if (_localEngineSourceProfile != null) {
+      service._releaseLocalEngineKeepReady();
+    }
     service._onSessionDone(token);
   }
 }

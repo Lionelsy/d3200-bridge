@@ -22,7 +22,7 @@ constexpr size_t kMaxHeaderLine = 8192;
 // Total wall-clock budgets per phase. Socket waits still poll in short slices
 // so shutdown, parent loss, idle expiry and EINTR are handled promptly.
 constexpr int kPollSliceMs = 100;
-constexpr int kHeadTotalTimeoutMs = 5000;
+constexpr int kHeadTotalTimeoutMs = 1000;
 constexpr int kBodyTotalTimeoutMs = 10000;
 constexpr int kSendTotalTimeoutMs = 10000;
 constexpr int kDrainTotalTimeoutMs = 1000;
@@ -105,6 +105,10 @@ Connection::Connection(int fd, const std::atomic<bool>* shutdown,
       idle_deadline_(idle_deadline) {
     const int flags = ::fcntl(fd_, F_GETFD, 0);
     if (flags >= 0) ::fcntl(fd_, F_SETFD, flags | FD_CLOEXEC);
+    const int status_flags = ::fcntl(fd_, F_GETFL, 0);
+    if (status_flags >= 0) {
+        ::fcntl(fd_, F_SETFL, status_flags | O_NONBLOCK);
+    }
 #ifdef SO_NOSIGPIPE
     const int one = 1;
     ::setsockopt(fd_, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
@@ -512,7 +516,7 @@ bool Connection::send_all(const std::string& data) {
     const Clock::time_point deadline = after_ms(kSendTotalTimeoutMs);
     size_t offset = 0;
     while (offset < data.size()) {
-        const WaitStatus wait = wait_ready(POLLOUT, deadline, false);
+        const WaitStatus wait = wait_ready(POLLOUT, deadline, true);
         if (wait != WaitStatus::Ready) return false;
         const ssize_t n =
             ::send(fd_, data.data() + offset, data.size() - offset,
@@ -546,6 +550,17 @@ bool Connection::send_response(int status_code, const std::string& body,
     if (!send_all(head)) return false;
     if (!body.empty() && !send_all(body)) return false;
     return true;
+}
+
+void Connection::discard_available() {
+    buffer_.clear();
+    char tmp[8192];
+    for (;;) {
+        const ssize_t n = ::recv(fd_, tmp, sizeof(tmp), MSG_DONTWAIT);
+        if (n > 0) continue;
+        if (n < 0 && errno == EINTR) continue;
+        break;
+    }
 }
 
 void Connection::drain_bounded(const Request& request) {

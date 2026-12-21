@@ -33,6 +33,7 @@ import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/ble/realtime_stream.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
 import 'package:anker_recorder/platform/asr_profile.dart';
+import 'package:anker_recorder/platform/asr_provider_adapter.dart';
 import 'package:anker_recorder/platform/asr_secret_bundle.dart';
 import 'package:anker_recorder/platform/asr_secret_bundle_store.dart';
 import 'package:anker_recorder/platform/asr_secret_store.dart';
@@ -841,6 +842,45 @@ void main() {
     await _stopFlow(c, ble);
     c.dispose();
   });
+
+  test(
+      '旧版单配置开启态下保存并激活本地 profile 不会关闭 ASR 总开关',
+      () async {
+    final server = await FakeAsrServer.start();
+    addTearDown(server.close);
+    final harness = await _profileHarness(server, activeId: null);
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final c = _controller(ble, store, harness.service);
+    c.asrEnabled = true;
+    expect(c.activeAsrProfileId, isNull);
+
+    final local = AsrProfile(
+      id: AsrLocalEngineOptions.profileId,
+      label: 'Built-in local engine',
+      provider: AsrProviderIds.inference,
+      mode: AsrMode.batch,
+      options: const <String, Object?>{
+        AsrLocalEngineOptions.optionEngine:
+            AsrLocalEngineOptions.enginePcm2text,
+        AsrLocalEngineOptions.optionModelId: 'qwen3-asr-0.6b-q4km',
+      },
+    );
+    final result = await c.saveAsrProfileAndActivate(profile: local);
+
+    expect(result.ok, isTrue, reason: '${result.failure} ${result.message}');
+    expect(
+      c.asrEnabled,
+      isTrue,
+      reason: 'atomic entry preserves ASR enable intent',
+    );
+    expect(c.activeAsrProfileId, AsrLocalEngineOptions.profileId);
+    expect(c.asrProfiles.any((p) => p.id == AsrLocalEngineOptions.profileId),
+        isTrue);
+    expect(harness.service.activeProfile?.id, AsrLocalEngineOptions.profileId);
+    expect(harness.service.health.value, AsrServiceHealth.stopped);
+  });
 }
 
 // ── 测试脚手架 ──────────────────────────────────────────────────────────
@@ -1188,7 +1228,6 @@ class _FakeAsr extends AsrService {
   final bindFileCalls = <({int token, int fileId})>[];
   final stopTakeTokens = <int>[];
   final setEnabledCalls = <bool>[];
-
   /// 启动时 `_loadAsrEnabled()` 读到的持久化配置。
   @override
   AsrSettings settings = const AsrSettings();

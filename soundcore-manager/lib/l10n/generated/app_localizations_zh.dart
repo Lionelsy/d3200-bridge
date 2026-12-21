@@ -4831,6 +4831,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAsrLocalErrorGeneric => '下载失败，请重试';
 
   @override
+  String get settingsAsrLocalPartialFailedSegment => '[转写失败]';
+
+  @override
+  String get settingsAsrLocalPartialNotice => '部分片段转写失败，结果不完整';
+
+  @override
   String get settingsAsrLocalMirrorLabel => '自定义镜像 URL';
 
   @override
@@ -4939,6 +4945,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsAsrErrorLocalEngineStartFailed => '本地转写引擎启动失败';
+
+  @override
+  String get settingsAsrErrorLocalTranscriptionIncomplete => '本地转写不完整，部分音频未转写';
 
   @override
   String get settingsAsrFallbackIatNotice => '录音文件转写未开通或配额不足，已改用语音听写分段转写';

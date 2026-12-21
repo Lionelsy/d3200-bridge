@@ -174,6 +174,34 @@ class SettingsControlsController extends RecorderController {
     );
   }
 
+  @override
+  Future<AsrProfileSaveResult> saveAsrProfileAndActivate({
+    required AsrProfile profile,
+    AsrSecretBundle? secretFields,
+    bool clearSecret = false,
+  }) async {
+    final result = await saveAsrProfile(
+      profile: profile,
+      secretFields: secretFields,
+      clearSecret: clearSecret,
+    );
+    if (!result.ok) return result;
+    final activated = await setActiveAsrProfile(profile.id);
+    if (!activated) {
+      return AsrProfileSaveResult.error(
+        failure: AsrProfileSaveFailure.configFailed,
+        message: 'not found',
+        document: profilesDocument,
+        profile: result.profile,
+      );
+    }
+    return AsrProfileSaveResult.ok(
+      message: result.message,
+      document: profilesDocument,
+      profile: result.profile,
+    );
+  }
+
   int retryPendingCalls = 0;
   int discardPendingCalls = 0;
 

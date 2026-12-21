@@ -234,7 +234,7 @@ verify_release_dir() { # <assets-dir> <source-sha> <release-tag>
   local dir="$1" source_sha="$2" release_tag="$3"
   local expected_names actual_names sums_names name line required expected_info actual_info
   local source_archive="D3200Bridge-${VERSION}-source.tar.gz"
-  local manifest="$dir/build-manifest.txt" built_at driver_sha
+  local manifest="$dir/build-manifest.txt" built_at driver_sha pcm2text_sha
 
   [ -d "$dir" ] || fail "assets directory not found: $dir"
 
@@ -285,6 +285,9 @@ verify_release_dir() { # <assets-dir> <source-sha> <release-tag>
   driver_sha="$(sed -n 's/^driver_sha256=//p' "$manifest" | head -1)"
   grep -Eq '^[0-9a-f]{64}$' <<< "$driver_sha" \
     || fail "build-manifest.txt has an invalid or missing driver_sha256"
+  pcm2text_sha="$(sed -n 's/^pcm2text_sha256=//p' "$manifest" | head -1)"
+  grep -Eq '^[0-9a-f]{64}$' <<< "$pcm2text_sha" \
+    || fail "build-manifest.txt has an invalid or missing pcm2text_sha256"
   for required in \
     "driver_source=dist/r4/$DRIVER_NAME" \
     "app_aot_marker=helper args parent-pid" \
@@ -300,6 +303,9 @@ verify_release_dir() { # <assets-dir> <source-sha> <release-tag>
     "SOURCE-SHA.txt" \
     "GPL-3.0-only" \
     "全部软件依赖均采用 OSI 认可的开源许可" \
+    "pcm2text" \
+    "模型权重" \
+    "真机" \
     "$source_archive" \
     "$release_tag" \
     "$source_sha" \

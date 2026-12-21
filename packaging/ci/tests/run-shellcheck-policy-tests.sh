@@ -54,6 +54,7 @@ expected_files() {
     packaging/ci/release-assets.sh \
     packaging/ci/run-packaging-tests.sh \
     packaging/ci/run-shellcheck.sh \
+    packaging/tests/engine-helper-test.sh \
     packaging/tests/verify-license-coverage-test.sh
   local t
   for t in "$ROOT"/packaging/ci/tests/run-*.sh; do

@@ -5313,6 +5313,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsAsrLocalErrorGeneric => 'Download failed. Retry.';
 
   @override
+  String get settingsAsrLocalPartialFailedSegment => '[transcription failed]';
+
+  @override
+  String get settingsAsrLocalPartialNotice =>
+      'Some segments failed to transcribe; the result is incomplete.';
+
+  @override
   String get settingsAsrLocalMirrorLabel => 'Mirror URL';
 
   @override
@@ -5441,6 +5448,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsAsrErrorLocalEngineStartFailed =>
       'The local transcription engine failed to start.';
+
+  @override
+  String get settingsAsrErrorLocalTranscriptionIncomplete =>
+      'Local transcription is incomplete; some audio was not transcribed.';
 
   @override
   String get settingsAsrFallbackIatNotice =>

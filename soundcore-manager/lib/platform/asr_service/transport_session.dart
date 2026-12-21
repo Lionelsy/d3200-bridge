@@ -60,11 +60,21 @@ extension _AsrServiceTransportSession on AsrService {
     }
     _transportPrepared = false;
     _transport = _Transport.none;
-    _localRuntimeProfile = null;
     final l = AppL10n.current;
     final active = profilesEnabled && _profilesLoaded
         ? _runtimeActiveProfile
         : null;
+    final wasLocalActive =
+        _localRuntimeProfile != null ||
+        (active != null && AsrLocalEngineProfile.matches(active));
+    _localRuntimeProfile = null;
+    if (wasLocalActive) {
+      try {
+        await _localEngineService.stop().timeout(grace);
+      } catch (_) {
+        // Stopping the helper must never block service shutdown.
+      }
+    }
     final activeAdapter = active == null
         ? null
         : AsrProviderRegistry.byId(active.provider);
@@ -159,6 +169,12 @@ extension _AsrServiceTransportSession on AsrService {
             AsrLocalEngineProfile.matches(activeProfile))) {
       final adapter = AsrProviderRegistry.byId(activeProfile.provider);
       if (adapter != null) {
+        final localEngine = AsrLocalEngineProfile.matches(activeProfile);
+        final preludeBytes =
+            localEngine &&
+                _maxStreamBufferBytes < AsrService.localEnginePreludeBufferBytes
+            ? AsrService.localEnginePreludeBufferBytes
+            : _maxStreamBufferBytes;
         final profileSession = _ProfileTakeSession(
           service: this,
           token: takeToken,
@@ -169,7 +185,7 @@ extension _AsrServiceTransportSession on AsrService {
           tailDrain: _tailDrain,
           finalTimeout: _finalTimeout,
           connectTimeout: _connectTimeout,
-          maxStreamBufferBytes: _maxStreamBufferBytes,
+          maxStreamBufferBytes: preludeBytes,
           log: (message) => _log(redactAsrSecretText(message)),
         );
         _sessions[takeToken] = profileSession;

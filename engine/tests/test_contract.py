@@ -52,9 +52,10 @@ def base_env(extra=None, home_dir=None):
     return env
 
 
-def run_cli(args, timeout=5.0, env_extra=None):
+def run_cli(args, timeout=5.0, env_extra=None, stdin_text=""):
     proc = subprocess.run(
         [BINARY] + list(args),
+        input=stdin_text.encode("ascii"),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=base_env(env_extra),
@@ -65,14 +66,22 @@ def run_cli(args, timeout=5.0, env_extra=None):
 
 class ServerProc:
     def __init__(self, extra_args=None, env_extra=None, token=TOKEN,
-                 model=MODEL, cwd=None):
+                 model=MODEL, cwd=None, token_stdin=False):
         self.token = token
-        args = [
-            "--token", token,
-            "--model", model,
-            "--port", "0",
-            "--idle-timeout", "0",
-        ]
+        if token_stdin:
+            args = [
+                "--token-stdin",
+                "--model", model,
+                "--port", "0",
+                "--idle-timeout", "0",
+            ]
+        else:
+            args = [
+                "--token", token,
+                "--model", model,
+                "--port", "0",
+                "--idle-timeout", "0",
+            ]
         if extra_args:
             args.extend(list(extra_args))
         self._stderr_lines = []
@@ -81,11 +90,18 @@ class ServerProc:
         env = base_env(env_extra, cwd)
         self.proc = subprocess.Popen(
             [BINARY] + args,
+            stdin=subprocess.PIPE if token_stdin else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=env,
             cwd=cwd,
         )
+        if token_stdin:
+            try:
+                self.proc.stdin.write((token + "\n").encode("ascii"))
+                self.proc.stdin.close()
+            except OSError:
+                pass
         self._stderr_reader = threading.Thread(
             target=self._pump, args=(self.proc.stderr, True), daemon=True
         )
@@ -409,6 +425,7 @@ def test_cli_help_and_rejections():
         ("missing_token", ["--model", MODEL]),
         ("missing_model", ["--token", secret]),
         ("empty_token", ["--token", "", "--model", MODEL]),
+        ("short_token", ["--token", "a" * 31, "--model", MODEL]),
         ("token_space", ["--token", "two words", "--model", MODEL]),
         ("token_tab", ["--token", "a\tb", "--model", MODEL]),
         ("token_missing_value", ["--model", MODEL, "--token"]),
@@ -467,6 +484,23 @@ def test_cli_help_and_rejections():
         assert "two words" not in text, label
         assert_clean_stderr(text.splitlines(), forbidden=[secret])
 
+    stdin_cases = [
+        ("stdin_empty", ["--token-stdin", "--model", MODEL], ""),
+        ("stdin_short", ["--token-stdin", "--model", MODEL], "a" * 31 + "\n"),
+        ("stdin_space", ["--token-stdin", "--model", MODEL], "a" * 30 + " b\n"),
+        ("stdin_too_long", ["--token-stdin", "--model", MODEL], "a" * 4097 + "\n"),
+        ("token_both", ["--token", TOKEN, "--token-stdin", "--model", MODEL], TOKEN + "\n"),
+        ("token_stdin_inline", ["--token-stdin=" + TOKEN, "--model", MODEL], ""),
+    ]
+    for label, args, stdin_text in stdin_cases:
+        rc, out, err = run_cli(args, stdin_text=stdin_text)
+        assert rc != 0, "%s unexpectedly succeeded" % label
+        text = err.decode("utf-8", "replace")
+        assert "pcm2text failed " in text, (label, text)
+        assert "pcm2text starting" not in text, label
+        assert "pcm2text ready" not in text, label
+        assert failed_reason(text), label
+
 
 def test_valid_cli_and_loopback_listener():
     parent = subprocess.Popen(["/bin/sleep", "60"])
@@ -508,6 +542,20 @@ def test_valid_cli_and_loopback_listener():
             assert_loopback_listener(port)
             assert server.stdout_bytes() == b""
             assert server.proc.poll() is None
+
+        with ServerProc(token=TOKEN, token_stdin=True) as stdin_server:
+            stdin_port = stdin_server.wait_ready()
+            status, _headers, body = http_request(
+                stdin_port, "GET", "/health", headers=auth()
+            )
+            assert status == 200, (status, body)
+            assert parse_segments(inference_text(
+                post_inference(stdin_port, short_wav(0.5))
+            )) == [(1, 8000, "auto")]
+            assert_clean_stderr(
+                stdin_server.snapshot(), forbidden=[TOKEN]
+            )
+            assert stdin_server.stdout_bytes() == b""
     finally:
         if parent.poll() is None:
             parent.kill()
@@ -1034,6 +1082,131 @@ def test_malformed_multipart_wav_and_http_4xx():
         assert server.stdout_bytes() == b""
 
 
+def test_partial_results_are_returned_and_annotated():
+    for partial, notice in (("truncated", "output-truncated"),
+                            ("repetition", "output-repetition")):
+        with ServerProc(
+            env_extra={
+                "PCM2TEXT_TEST_TRANSCRIBE_PARTIAL": partial,
+                "PCM2TEXT_TEST_TRANSCRIPT_TEXT": "partial prefix",
+            }
+        ) as server:
+            port = server.wait_ready()
+            status, _headers, body = post_inference(port, short_wav(0.5))
+            assert status == 200, (status, body)
+            payload = parse_json(body)
+            assert payload.get("text") == "partial prefix", payload
+            assert payload.get("truncated") is True, payload
+            assert payload.get("notice") == notice, payload
+            lines = server.snapshot()
+            inf = [line for line in lines if line.startswith("pcm2text inference ")]
+            assert inf, lines
+            logged = parse_json(inf[-1][len("pcm2text inference "):].encode())
+            assert logged.get("truncated") is True, logged
+            assert logged.get("notice") == notice, logged
+            assert_clean_stderr(lines, forbidden=[TOKEN, "partial prefix"])
+            assert server.stdout_bytes() == b""
+
+
+def test_queue_starvation_and_large_response():
+    with ServerProc() as server:
+        port = server.wait_ready()
+        slow_sockets = []
+        try:
+            for _ in range(12):
+                slow_sockets.append(
+                    socket.create_connection(("127.0.0.1", port), timeout=5)
+                )
+            # An unauthenticated request with a declared body that never
+            # arrives must get 401 immediately and not block other clients.
+            raw = socket.create_connection(("127.0.0.1", port), timeout=5)
+            slow_sockets.append(raw)
+            raw.sendall(
+                (
+                    "POST /inference HTTP/1.1\r\n"
+                    "Host: 127.0.0.1\r\n"
+                    "X-D3200-Token: wrong\r\n"
+                    "Content-Type: multipart/form-data; boundary=x\r\n"
+                    "Content-Length: 2000000\r\n\r\n"
+                ).encode("latin-1")
+            )
+            started = time.monotonic()
+            status, _headers, _body = parse_http(raw.recv(65536))
+            elapsed_401 = time.monotonic() - started
+            assert status == 401, status
+            assert elapsed_401 < 1.0, "401 blocked %.2fs" % elapsed_401
+
+            started = time.monotonic()
+            status, _headers, body = http_request(
+                port, "GET", "/health", headers=auth(), timeout=3.0
+            )
+            elapsed_health = time.monotonic() - started
+            assert status == 200 and parse_json(body).get("status") == "ok", (status, body)
+            assert elapsed_health < 1.5, "legitimate request starved %.2fs" % elapsed_health
+        finally:
+            for sock in slow_sockets:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+    # A large response to a client that never reads must not block idle exit
+    # or SIGTERM handling.
+    huge = "a" * 600000
+    with ServerProc(
+        extra_args=["--idle-timeout", "1"],
+        env_extra={"PCM2TEXT_TEST_TRANSCRIPT_TEXT": huge},
+    ) as server:
+        port = server.wait_ready()
+        sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        try:
+            body, content_type = build_multipart(short_wav(0.5))
+            head = (
+                "POST /inference HTTP/1.1\r\n"
+                "Host: 127.0.0.1\r\n"
+                "X-D3200-Token: %s\r\n"
+                "Content-Type: %s\r\n"
+                "Content-Length: %d\r\n\r\n"
+                % (TOKEN, content_type, len(body))
+            ).encode("latin-1")
+            sock.sendall(head + body)
+            time.sleep(0.3)
+            started = time.monotonic()
+            rc = server.wait_exit(timeout=4.0)
+            elapsed = time.monotonic() - started
+            assert rc == 0, rc
+            assert elapsed < 3.5, "large unread response delayed idle exit %.2fs" % elapsed
+            assert "pcm2text idle-exit" in server.snapshot(), server.snapshot()
+        finally:
+            sock.close()
+
+    with ServerProc(
+        env_extra={"PCM2TEXT_TEST_TRANSCRIPT_TEXT": huge},
+    ) as server:
+        port = server.wait_ready()
+        sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        try:
+            body, content_type = build_multipart(short_wav(0.5))
+            head = (
+                "POST /inference HTTP/1.1\r\n"
+                "Host: 127.0.0.1\r\n"
+                "X-D3200-Token: %s\r\n"
+                "Content-Type: %s\r\n"
+                "Content-Length: %d\r\n\r\n"
+                % (TOKEN, content_type, len(body))
+            ).encode("latin-1")
+            sock.sendall(head + body)
+            time.sleep(0.3)
+            started = time.monotonic()
+            server.proc.send_signal(signal.SIGTERM)
+            rc = server.wait_exit(timeout=3.0)
+            elapsed = time.monotonic() - started
+            assert rc == 0, rc
+            assert elapsed < 2.0, "SIGTERM blocked %.2fs" % elapsed
+        finally:
+            sock.close()
+
+
 def test_backend_failure_returns_500_and_survives():
     with ServerProc(
         env_extra={"PCM2TEXT_TEST_TRANSCRIBE_FAIL": "1"}
@@ -1222,7 +1395,7 @@ def test_vad_long_audio_end_to_end():
 
 
 def test_no_leak_of_token_audio_and_transcript():
-    nonce = os.urandom(6).hex()
+    nonce = os.urandom(12).hex()
     token = "TOKEN_SENTINEL_" + nonce
     transcript = "TRANSCRIPT_SENTINEL_" + nonce + "_END"
     audio_marker = ("AUDIO_SENTINEL_" + nonce).encode("ascii")
@@ -1419,6 +1592,8 @@ TESTS = [
     test_loading_state_503,
     test_inference_multipart_and_language,
     test_malformed_multipart_wav_and_http_4xx,
+    test_partial_results_are_returned_and_annotated,
+    test_queue_starvation_and_large_response,
     test_backend_failure_returns_500_and_survives,
     test_parent_pid_exits_when_parent_dies,
     test_idle_timeout_exit_and_reset_and_disable,

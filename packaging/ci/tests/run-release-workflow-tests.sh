@@ -146,7 +146,7 @@ b_runs = b_steps.map { |s| s["run"].to_s }.join("\n")
   "run-shellcheck.sh --require",
   "verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer",
   "flutter pub get --enforce-lockfile",
-  "build-engine.sh",
+  "build-engine.sh --precompiled",
   "build-driver.sh",
   "build-installer.sh --build-app",
   "git checkout HEAD -- soundcore-manager/macos/Podfile.lock",
@@ -176,12 +176,12 @@ check(failures, b_gates_run.include?("bash engine/tests/run.sh"),
 b_build = b_steps.find { |s| s["name"] == "Build unsigned release app, driver and installer" }
 b_build_run = b_build ? b_build["run"].to_s : ""
 check(failures,
-      b_build_run.include?("./packaging/build-engine.sh") &&
+      b_build_run.include?("./packaging/build-engine.sh --precompiled") &&
         b_build_run.include?("./packaging/build-driver.sh") &&
         b_build_run.include?("./packaging/build-installer.sh --build-app") &&
-        b_build_run.index("./packaging/build-engine.sh") < b_build_run.index("./packaging/build-driver.sh") &&
+        b_build_run.index("./packaging/build-engine.sh --precompiled") < b_build_run.index("./packaging/build-driver.sh") &&
         b_build_run.index("./packaging/build-driver.sh") < b_build_run.index("./packaging/build-installer.sh --build-app"),
-      "build step builds pcm2text, then the driver, then the installer")
+      "build step builds pinned-precompiled pcm2text, then the driver, then the installer")
 b_upload = b_steps.find { |s| s["uses"].to_s.start_with?("actions/upload-artifact@") }
 check(failures,
       !b_upload.nil? &&
@@ -427,6 +427,7 @@ cat > "$FIX/dist/build-manifest.txt" <<EOF
 built_at=2026-12-17T00:00:00Z
 driver_sha256=0000000000000000000000000000000000000000000000000000000000000000
 driver_source=dist/r4/$DRIVER_NAME
+pcm2text_sha256=1111111111111111111111111111111111111111111111111111111111111111
 app_aot_marker=helper args parent-pid
 app_name=$APP_NAME
 EOF
@@ -471,6 +472,9 @@ if [ -n "$SHA" ] && OUT_TEXT="$(bash "$FIX/packaging/ci/release-assets.sh" stage
     && grep -qF 'SHA256SUMS.txt' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF 'GPL-3.0-only' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF '全部软件依赖均采用 OSI 认可的开源许可' "$OUT_DIR/RELEASE-NOTES.md" \
+    && grep -qF 'pcm2text' "$OUT_DIR/RELEASE-NOTES.md" \
+    && grep -qF '模型权重' "$OUT_DIR/RELEASE-NOTES.md" \
+    && grep -qF '真机' "$OUT_DIR/RELEASE-NOTES.md" \
     && ! grep -qF '{{' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -Fxq 'D3200Bridge-1.2.3/soundcore-manager/pubspec.yaml' \
       < <(tar -tzf "$OUT_DIR/D3200Bridge-1.2.3-source.tar.gz") \
@@ -652,6 +656,17 @@ if [ -n "$SHA" ]; then
     case_ok "verify rejects an invalid build-manifest timestamp"
   else
     case_bad "verify accepted an invalid build-manifest timestamp"
+  fi
+
+  cp -R "$OUT_DIR" "$WORK/assets-bad-pcm2text-sha"
+  "$RUBY" -e 's=File.read(ARGV[0]); s=s.sub(/^pcm2text_sha256=.*$/, "pcm2text_sha256=short"); File.write(ARGV[0], s)' \
+    "$WORK/assets-bad-pcm2text-sha/build-manifest.txt"
+  refresh_sums "$WORK/assets-bad-pcm2text-sha"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$WORK/assets-bad-pcm2text-sha" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects an invalid build-manifest pcm2text_sha256"
+  else
+    case_bad "verify accepted an invalid build-manifest pcm2text_sha256"
   fi
 
   cp -R "$OUT_DIR" "$WORK/assets-bad-licenses"

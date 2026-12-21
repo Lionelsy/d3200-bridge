@@ -11,6 +11,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <sys/stat.h>
 #include <thread>
 
@@ -71,20 +72,30 @@ class StubBackend : public Backend {
                     const std::string& language, std::string& text,
                     std::string& error) override {
         (void)pcm;
+        notice_.clear();
         if (count == 0) {
             error = "empty input";
             return false;
         }
         const std::string lang = language.empty() ? "auto" : language;
         text = "stub[" + std::to_string(count) + "|" + lang + "]";
+        const char* partial = std::getenv("PCM2TEXT_STUB_PARTIAL");
+        if (partial != nullptr && std::strcmp(partial, "truncated") == 0) {
+            notice_ = "output-truncated";
+        } else if (partial != nullptr && std::strcmp(partial, "repetition") == 0) {
+            notice_ = "output-repetition";
+        }
         return true;
     }
+
+    std::string last_transcription_notice() const override { return notice_; }
 
     BackendInfo info() const override { return info_; }
 
  private:
     BackendConfig config_;
     BackendInfo info_;
+    std::string notice_;
 };
 
 }  // namespace

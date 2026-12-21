@@ -8417,6 +8417,18 @@ abstract class AppLocalizations {
   /// **'下载失败，请重试'**
   String get settingsAsrLocalErrorGeneric;
 
+  /// No description provided for @settingsAsrLocalPartialFailedSegment.
+  ///
+  /// In zh, this message translates to:
+  /// **'[转写失败]'**
+  String get settingsAsrLocalPartialFailedSegment;
+
+  /// No description provided for @settingsAsrLocalPartialNotice.
+  ///
+  /// In zh, this message translates to:
+  /// **'部分片段转写失败，结果不完整'**
+  String get settingsAsrLocalPartialNotice;
+
   /// No description provided for @settingsAsrLocalMirrorLabel.
   ///
   /// In zh, this message translates to:
@@ -8612,6 +8624,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'本地转写引擎启动失败'**
   String get settingsAsrErrorLocalEngineStartFailed;
+
+  /// No description provided for @settingsAsrErrorLocalTranscriptionIncomplete.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地转写不完整，部分音频未转写'**
+  String get settingsAsrErrorLocalTranscriptionIncomplete;
 
   /// No description provided for @settingsAsrFallbackIatNotice.
   ///

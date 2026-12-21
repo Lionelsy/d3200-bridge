@@ -20,9 +20,10 @@
 # Reusing an existing app is only safe when its App.framework carries the
 # helper parent-pid binding; stale apps are refused before anything is packed.
 # The driver bundle comes from dist/r4/D3200Mic.driver (build-driver.sh).
-# The local transcription helper comes from dist/r4/pcm2text
-# (packaging/build-engine.sh); when it is absent this script runs
-# build-engine.sh before touching previous deployment state.
+# The local transcription helper comes from dist/r4/pcm2text plus its
+# dist/r4/backend-mode marker (prebuilt-dlopen | static). This script always
+# runs packaging/build-engine.sh before touching previous deployment state so
+# a stale helper can never be packaged.
 set -euo pipefail
 # Every file this script creates must stay world-readable: the HAL driver is
 # loaded by coreaudiod, which does not run as the building user. A restrictive
@@ -295,9 +296,10 @@ preflight_driver_identity() {
 }
 
 # Local transcription helper: dist/r4/pcm2text (built by packaging/build-engine.sh;
-# universal arm64 + x86_64, ad-hoc signed). When the precompiled dlopen engine
-# was used, dist/r4/pcm2text-libs/ carries the five sidecar dylibs and they are
-# embedded next to the helper as Contents/Resources/pcm2text-libs.
+# universal arm64 + x86_64, ad-hoc signed) plus dist/r4/backend-mode. The marker
+# is required and fail-closed: prebuilt-dlopen requires the five sidecar dylibs
+# in dist/r4/pcm2text-libs/ (embedded as Contents/Resources/pcm2text-libs),
+# static forbids a sidecar directory.
 PCM2TEXT="$ROOT/dist/r4/pcm2text"
 PCM2TEXT_SOURCE="dist/r4/pcm2text"
 PCM2TEXT_SIDECARS=(
@@ -308,7 +310,20 @@ PCM2TEXT_SIDECARS=(
   libggml-metal.dylib
 )
 
+pcm2text_backend_mode() { # prints prebuilt-dlopen or static; fails closed otherwise
+  local marker raw
+  marker="$(dirname "$PCM2TEXT")/backend-mode"
+  [ -f "$marker" ] && [ ! -L "$marker" ] || return 1
+  raw="$(cat "$marker" 2>/dev/null || true)"
+  case "$raw" in
+    *$'\n'*|*$'\r'*) return 1 ;;
+    prebuilt-dlopen|static) printf '%s\n' "$raw"; return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 preflight_pcm2text_helper() {
+  local mode libs_src lib
   if [ ! -f "$PCM2TEXT" ]; then
     echo "transcription helper not found: $PCM2TEXT" >&2
     echo "build it first with: ./packaging/build-engine.sh" >&2
@@ -316,6 +331,30 @@ preflight_pcm2text_helper() {
   fi
   if [ ! -x "$PCM2TEXT" ]; then
     echo "transcription helper is not executable: $PCM2TEXT" >&2
+    echo "rebuild it with: ./packaging/build-engine.sh" >&2
+    exit 1
+  fi
+  mode="$(pcm2text_backend_mode)" || {
+    echo "transcription helper backend-mode marker is missing or invalid: $(dirname "$PCM2TEXT")/backend-mode" >&2
+    echo "rebuild it with: ./packaging/build-engine.sh" >&2
+    exit 1
+  }
+  libs_src="$(dirname "$PCM2TEXT")/pcm2text-libs"
+  if [ "$mode" = "prebuilt-dlopen" ]; then
+    if [ ! -d "$libs_src" ]; then
+      echo "prebuilt-dlopen transcription helper is missing sidecars: $libs_src" >&2
+      echo "rebuild it with: ./packaging/build-engine.sh" >&2
+      exit 1
+    fi
+    for lib in "${PCM2TEXT_SIDECARS[@]}"; do
+      if [ ! -f "$libs_src/$lib" ] || [ -L "$libs_src/$lib" ]; then
+        echo "prebuilt-dlopen transcription helper is missing sidecar: $libs_src/$lib" >&2
+        echo "rebuild it with: ./packaging/build-engine.sh" >&2
+        exit 1
+      fi
+    done
+  elif [ -e "$libs_src" ]; then
+    echo "static transcription helper has unexpected sidecars: $libs_src" >&2
     echo "rebuild it with: ./packaging/build-engine.sh" >&2
     exit 1
   fi
@@ -349,12 +388,16 @@ ensure_adhoc_signed() { # <path>
 # byte-for-byte with its source before signing; stale sidecars from an earlier
 # build are removed. Fail closed: an app must never ship without the helper.
 embed_pcm2text_helper() { # <app>
-  local app="$1" helper libs_src libs_dst lib extra base
+  local app="$1" helper libs_src libs_dst lib extra base mode
   helper="$app/Contents/Resources/pcm2text"
   if [ ! -f "$PCM2TEXT" ]; then
     echo "transcription helper not found: $PCM2TEXT" >&2
     return 1
   fi
+  mode="$(pcm2text_backend_mode)" || {
+    echo "transcription helper backend-mode marker is missing or invalid" >&2
+    return 1
+  }
   if ! cp "$PCM2TEXT" "$helper"; then
     echo "cannot copy the transcription helper into $helper" >&2
     return 1
@@ -368,36 +411,45 @@ embed_pcm2text_helper() { # <app>
   libs_src="$(dirname "$PCM2TEXT")/pcm2text-libs"
   libs_dst="$app/Contents/Resources/pcm2text-libs"
   rm -rf "$libs_dst"
-  if [ -d "$libs_src" ]; then
-    mkdir -p "$libs_dst" || return 1
-    while IFS= read -r extra; do
-      [ -n "$extra" ] || continue
-      base="$(basename "$extra")"
-      case " ${PCM2TEXT_SIDECARS[*]} " in
-        *" $base "*) ;;
-        *)
-          echo "unexpected entry in $libs_src: $base" >&2
-          return 1
-          ;;
-      esac
-    done < <(find "$libs_src" -mindepth 1 -maxdepth 1 -print)
-    for lib in "${PCM2TEXT_SIDECARS[@]}"; do
-      if [ ! -f "$libs_src/$lib" ] || [ -L "$libs_src/$lib" ]; then
-        echo "missing transcription helper sidecar: $libs_src/$lib" >&2
-        return 1
-      fi
-      if ! cp "$libs_src/$lib" "$libs_dst/$lib"; then
-        echo "cannot copy transcription helper sidecar $lib" >&2
-        return 1
-      fi
-      chmod 0755 "$libs_dst/$lib" || return 1
-      if ! cmp -s "$libs_src/$lib" "$libs_dst/$lib"; then
-        echo "embedded transcription helper sidecar differs: $lib" >&2
-        return 1
-      fi
-      ensure_adhoc_signed "$libs_dst/$lib" || return 1
-    done
+  if [ "$mode" = "static" ]; then
+    if [ -e "$libs_src" ]; then
+      echo "static transcription helper has unexpected sidecars: $libs_src" >&2
+      return 1
+    fi
+    return 0
   fi
+  if [ ! -d "$libs_src" ]; then
+    echo "prebuilt-dlopen transcription helper is missing sidecars: $libs_src" >&2
+    return 1
+  fi
+  mkdir -p "$libs_dst" || return 1
+  while IFS= read -r extra; do
+    [ -n "$extra" ] || continue
+    base="$(basename "$extra")"
+    case " ${PCM2TEXT_SIDECARS[*]} " in
+      *" $base "*) ;;
+      *)
+        echo "unexpected entry in $libs_src: $base" >&2
+        return 1
+        ;;
+    esac
+  done < <(find "$libs_src" -mindepth 1 -maxdepth 1 -print)
+  for lib in "${PCM2TEXT_SIDECARS[@]}"; do
+    if [ ! -f "$libs_src/$lib" ] || [ -L "$libs_src/$lib" ]; then
+      echo "missing transcription helper sidecar: $libs_src/$lib" >&2
+      return 1
+    fi
+    if ! cp "$libs_src/$lib" "$libs_dst/$lib"; then
+      echo "cannot copy transcription helper sidecar $lib" >&2
+      return 1
+    fi
+    chmod 0755 "$libs_dst/$lib" || return 1
+    if ! cmp -s "$libs_src/$lib" "$libs_dst/$lib"; then
+      echo "embedded transcription helper sidecar differs: $lib" >&2
+      return 1
+    fi
+    ensure_adhoc_signed "$libs_dst/$lib" || return 1
+  done
   return 0
 }
 
@@ -444,21 +496,33 @@ require_pcm2text_helper() { # <app> [label]
 }
 
 require_pcm2text_sidecars() { # <app> [label]
-  local app="$1" where="${2:-$1}" libs_src libs_dst lib sig
+  local app="$1" where="${2:-$1}" libs_src libs_dst lib sig mode
+  mode="$(pcm2text_backend_mode)" || {
+    echo "$where: transcription helper backend-mode marker is missing or invalid" >&2
+    return 1
+  }
   libs_src="$(dirname "$PCM2TEXT")/pcm2text-libs"
   libs_dst="$app/Contents/Resources/pcm2text-libs"
-  if [ ! -d "$libs_src" ]; then
+  if [ "$mode" = "static" ]; then
     if [ -d "$libs_dst" ]; then
       echo "$where: embedded transcription sidecars present for a static helper: $libs_dst" >&2
       return 1
     fi
     return 0
   fi
+  if [ ! -d "$libs_src" ]; then
+    echo "$where: transcription helper sidecar directory missing for prebuilt-dlopen helper: $libs_src" >&2
+    return 1
+  fi
   if [ ! -d "$libs_dst" ]; then
     echo "$where: embedded transcription sidecars not found: $libs_dst" >&2
     return 1
   fi
   for lib in "${PCM2TEXT_SIDECARS[@]}"; do
+    if [ ! -f "$libs_src/$lib" ] || [ -L "$libs_src/$lib" ]; then
+      echo "$where: transcription helper source sidecar not found: $libs_src/$lib" >&2
+      return 1
+    fi
     if [ ! -f "$libs_dst/$lib" ]; then
       echo "$where: embedded transcription sidecar not found: $libs_dst/$lib" >&2
       return 1
@@ -499,8 +563,9 @@ Usage: ./packaging/build-installer.sh [--build-app]
 
 驱动来自 dist/r4/D3200Mic.driver，先运行 ./packaging/build-driver.sh；
 可用 DRIVER_SRC=/path/to/D3200Mic.driver 覆盖。
-本地转写 helper 来自 dist/r4/pcm2text：缺失时本脚本先运行
-./packaging/build-engine.sh 构建；仍缺失则拒绝打包。
+本地转写 helper 来自 dist/r4/pcm2text 与 dist/r4/backend-mode：
+每次打包前都会运行 ./packaging/build-engine.sh（命中缓存时很快），
+模式与 sidecar 不一致时拒绝打包。
 App 会用 soundcore-manager/macos/Runner/Release.entitlements 重签，
 并断言安装包里没有 get-task-allow。
 本脚本只构建，不安装、不需要 sudo。
@@ -533,19 +598,21 @@ fi
 # wrong DRIVER_SRC can never look like a missing-app problem.
 preflight_driver_identity
 
-# The local transcription helper is mandatory: embed a fresh build-engine
-# output, or reuse dist/r4/pcm2text. Build it before any state change so a
-# failed engine build leaves the previous manifest/checksums untouched; if it
-# is still missing after build-engine.sh, refuse to package.
-if [ ! -f "$PCM2TEXT" ]; then
-  echo "==> pcm2text helper not found at $PCM2TEXT_SOURCE; running packaging/build-engine.sh"
-  if ! bash "$ROOT/packaging/build-engine.sh"; then
-    echo "failed to build the local transcription helper with packaging/build-engine.sh" >&2
-    echo "run ./packaging/build-engine.sh and rerun ./packaging/build-installer.sh" >&2
-    exit 1
-  fi
+# The local transcription helper is mandatory. Always invoke build-engine.sh
+# (its input fingerprint makes cache hits fast) before any state change so a
+# stale dist/r4/pcm2text or mismatched sidecars can never be packaged; a failed
+# build leaves the previous manifest/checksums untouched.
+echo "==> building local transcription helper (cached when inputs are unchanged)"
+if ! bash "$ROOT/packaging/build-engine.sh"; then
+  echo "failed to build the local transcription helper with packaging/build-engine.sh" >&2
+  echo "run ./packaging/build-engine.sh and rerun ./packaging/build-installer.sh" >&2
+  exit 1
 fi
 preflight_pcm2text_helper
+PCM2TEXT_BACKEND_MODE="$(pcm2text_backend_mode)" || {
+  echo "transcription helper backend-mode marker is missing or invalid" >&2
+  exit 1
+}
 
 # Any rebuild invalidates the previous deployment fingerprint and checksum
 # list. If this run does not reach (and pass) the deployable self-check, neither
@@ -983,7 +1050,7 @@ if ! grep -qF "$APP_NAME/Contents/Resources/pcm2text" "$WORK/payload-app.txt"; t
   echo "app.pkg payload is missing $APP_NAME/Contents/Resources/pcm2text" >&2
   exit 1
 fi
-if [ -d "$(dirname "$PCM2TEXT")/pcm2text-libs" ] \
+if [ "$PCM2TEXT_BACKEND_MODE" = "prebuilt-dlopen" ] \
    && ! grep -qF "$APP_NAME/Contents/Resources/pcm2text-libs/libtranscribe.dylib" "$WORK/payload-app.txt"; then
   echo "app.pkg payload is missing $APP_NAME/Contents/Resources/pcm2text-libs" >&2
   exit 1
@@ -1096,7 +1163,7 @@ printf '%s\n' "$APP_FILES" | grep -F "$APP_NAME/Contents/Resources/pcm2blackhole
   || note_fail "app component does not install the embedded bridge"
 printf '%s\n' "$APP_FILES" | grep -F "$APP_NAME/Contents/Resources/pcm2text" >/dev/null \
   || note_fail "app component does not install the embedded transcription helper"
-if [ -d "$(dirname "$PCM2TEXT")/pcm2text-libs" ]; then
+if [ "$PCM2TEXT_BACKEND_MODE" = "prebuilt-dlopen" ]; then
   printf '%s\n' "$APP_FILES" | grep -F "$APP_NAME/Contents/Resources/pcm2text-libs/libtranscribe.dylib" >/dev/null \
     || note_fail "app component does not install the transcription helper sidecars"
 fi
@@ -1135,7 +1202,7 @@ elif ! cmp -s "$PCM2TEXT_HELPER" "$PAYLOAD_PCM2TEXT"; then
 else
   echo "    ok: one-click installer transcription helper matches the staged app helper"
 fi
-if [ -d "$APP/Contents/Resources/pcm2text-libs" ]; then
+if [ "$PCM2TEXT_BACKEND_MODE" = "prebuilt-dlopen" ]; then
   for lib in "${PCM2TEXT_SIDECARS[@]}"; do
     PAYLOAD_LIB="$WORK/product-expand/app.pkg/Payload/$APP_NAME/Contents/Resources/pcm2text-libs/$lib"
     if [ ! -f "$PAYLOAD_LIB" ]; then
@@ -1186,6 +1253,7 @@ driver_sha256=$DRIVER_SHA256
 driver_source=$DRIVER_SOURCE
 pcm2text_sha256=$PCM2TEXT_SHA256
 pcm2text_source=$PCM2TEXT_SOURCE
+pcm2text_backend_mode=$PCM2TEXT_BACKEND_MODE
 app_aot_marker=helper args parent-pid
 app_name=$APP_NAME
 EOF

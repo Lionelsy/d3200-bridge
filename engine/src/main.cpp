@@ -52,6 +52,17 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+    if (options.token_stdin) {
+        std::string token_error;
+        if (!pcm2text::read_token_line(stdin, options.token, token_error)) {
+            pcm2text::log_line("pcm2text failed {\"reason\":\"" +
+                               pcm2text::json_escape(token_error) + "\"}");
+            return 2;
+        }
+        std::fclose(stdin);
+        options.token_stdin = false;
+    }
+
     pcm2text::install_signal_handlers();
     pcm2text::log_line("pcm2text starting");
 

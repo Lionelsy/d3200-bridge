@@ -218,6 +218,8 @@ class AsrService {
     TranscriptionEngineService? transcriptionEngineService,
     TranscriptionModelStore? transcriptionModelStore,
     Duration localEngineReadyTimeout = defaultLocalEngineReadyTimeout,
+    int localEngineWholeFileMaxBytes = defaultLocalEngineWholeFileMaxBytes,
+    bool bindLocalEngineHooks = false,
   }) : assert(maxBatchPendingChunks > 0),
        assert(maxStreamBufferBytes > 0),
        _settingsLoader = settingsLoader,
@@ -244,7 +246,11 @@ class AsrService {
        _logSink = logSink,
        _transcriptionEngineServiceOverride = transcriptionEngineService,
        _transcriptionModelStoreOverride = transcriptionModelStore,
-       _localEngineReadyTimeout = localEngineReadyTimeout;
+       _localEngineReadyTimeout = localEngineReadyTimeout,
+       _localEngineWholeFileMaxBytes = localEngineWholeFileMaxBytes,
+       _bindLocalEngineHooks = bindLocalEngineHooks {
+    if (_bindLocalEngineHooks) _bindLocalEngineHealthHooks();
+  }
 
   /// Upper bound on batch chunks that are queued but not uploading yet.
   ///
@@ -260,6 +266,11 @@ class AsrService {
   /// Cold-start ceiling for waiting on the local transcription engine's
   /// `ready` marker. The supervisor enforces the same 60 s upper bound.
   static const Duration defaultLocalEngineReadyTimeout = Duration(seconds: 60);
+
+  /// Local file transcription uploads the whole WAV (and lets the helper's
+  /// VAD split long audio) up to this size; larger recordings are chunked at
+  /// >= 30 s so each request stays within the helper's 256 MiB body limit.
+  static const int defaultLocalEngineWholeFileMaxBytes = 256 * 1024 * 1024;
 
   /// Production singleton over the real settings file and Keychain channel.
   static final AsrService instance = AsrService._(
@@ -286,6 +297,7 @@ class AsrService {
     profileTransaction: null,
     profileSecretStore: null,
     logSink: null,
+    bindLocalEngineHooks: true,
   );
 
   /// Test seam: no process, no real settings file, no Keychain. Fake
@@ -324,6 +336,7 @@ class AsrService {
     TranscriptionEngineService? transcriptionEngineService,
     TranscriptionModelStore? transcriptionModelStore,
     Duration localEngineReadyTimeout = defaultLocalEngineReadyTimeout,
+    int localEngineWholeFileMaxBytes = defaultLocalEngineWholeFileMaxBytes,
   }) : this._(
          settingsLoader: settingsLoader ?? _defaultTestSettingsLoader,
          settingsSaver: settingsSaver ?? _noopSettingsSaver,
@@ -349,9 +362,19 @@ class AsrService {
          transcriptionEngineService: transcriptionEngineService,
          transcriptionModelStore: transcriptionModelStore,
          localEngineReadyTimeout: localEngineReadyTimeout,
+         localEngineWholeFileMaxBytes: localEngineWholeFileMaxBytes,
+         bindLocalEngineHooks:
+             transcriptionEngineService != null ||
+             transcriptionModelStore != null,
        );
 
   static const int defaultMaxStreamBufferBytes = 1024 * 1024;
+
+  /// Pre-roll audio buffered while a cold local engine starts (or while a
+  /// paused local-engine take keeps the helper ready). The supervisor's ready
+  /// budget is 60 s, so 2 MiB covers 65.5 s of 16 kHz mono PCM16 instead of
+  /// silently dropping the start of the recording at ~32.8 s.
+  static const int localEnginePreludeBufferBytes = 2 * 1024 * 1024;
 
   static Future<AsrSettings> _defaultTestSettingsLoader() async =>
       const AsrSettings();
@@ -391,6 +414,8 @@ class AsrService {
   final TranscriptionEngineService? _transcriptionEngineServiceOverride;
   final TranscriptionModelStore? _transcriptionModelStoreOverride;
   final Duration _localEngineReadyTimeout;
+  final int _localEngineWholeFileMaxBytes;
+  final bool _bindLocalEngineHooks;
 
   final ValueNotifier<AsrServiceHealth> _health =
       ValueNotifier<AsrServiceHealth>(AsrServiceHealth.unknown);
@@ -450,6 +475,11 @@ class AsrService {
   /// engine's loopback base URL and the per-spawn token. Never persisted and
   /// never exposed through [activeProfile] or [profilesDocument].
   AsrProfile? _localRuntimeProfile;
+  int _localEngineKeepReadyCount = 0;
+  VoidCallback? _localEngineHealthListener;
+  VoidCallback? _localEngineModelListener;
+  TranscriptionEngineService? _boundLocalEngineService;
+  TranscriptionModelStore? _boundLocalModelStore;
   final Map<String, MemoryAsrSecretBundleStore> _profileMemoryStores =
       <String, MemoryAsrSecretBundleStore>{};
 
@@ -1417,6 +1447,7 @@ class AsrService {
           _transportNote = null;
           _setHealth(_started ? AsrServiceHealth.ready : AsrServiceHealth.stopped);
           _setDetail(l.asrHealthAvailable(_transportLabel()));
+          _flushPendingTakes();
           return const AsrAvailability.ok();
         }
       }
@@ -1454,6 +1485,7 @@ class AsrService {
           AppL10n.current.asrHealthAvailable(_transportLabel()),
         ),
       );
+      _flushPendingTakes();
       return const AsrAvailability.ok();
     } catch (error) {
       final safe = redactAsrSecretText('$error', secret: _apiKey);
@@ -1520,6 +1552,7 @@ class AsrService {
   /// the singleton for the app lifetime.
   @visibleForTesting
   Future<void> dispose() async {
+    _unbindLocalEngineHealthHooks();
     await stop();
     if (_ownsHttpClient) _httpClient.close();
     await _events.close();
@@ -1568,11 +1601,14 @@ class AsrService {
         _transportPrepared = true;
         _setHealth(AsrServiceHealth.ready);
         _setDetail(AppL10n.current.asrHealthStreamInterruptedBatch);
-      } else if (health == AsrServiceHealth.stopped &&
-          _runtimeActiveProfile != null &&
-          AsrLocalEngineProfile.matches(_runtimeActiveProfile!)) {
-        // On-demand local engine: an armed (idle) profile opens a take and
-        // lets its session resolve/start the helper lazily.
+      } else if (_runtimeActiveProfile != null &&
+          AsrLocalEngineProfile.matches(_runtimeActiveProfile!) &&
+          (health == AsrServiceHealth.stopped ||
+              health == AsrServiceHealth.failed)) {
+        // On-demand local engine: an armed (idle) or previously failed profile
+        // opens a take and lets its session resolve/start the helper lazily.
+        // Resolution stays fail-closed and reports its own error; a single
+        // missing model or crashed helper must not wedge every later take.
       } else {
         return;
       }

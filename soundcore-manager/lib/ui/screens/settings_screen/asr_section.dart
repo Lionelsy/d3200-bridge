@@ -1366,6 +1366,9 @@ class _AsrSectionState extends State<_AsrSection> {
     if (scheme != 'http' && scheme != 'https') {
       return l.settingsAsrLocalErrorInvalidMirrorUrl;
     }
+    if (uri.userInfo.isNotEmpty) {
+      return l.settingsAsrLocalErrorInvalidMirrorUrl;
+    }
     return null;
   }
 
@@ -1409,7 +1412,9 @@ class _AsrSectionState extends State<_AsrSection> {
       model: '',
       language: existing?.language ?? '',
       mode: AsrMode.batch,
-      chunkSeconds: existing?.chunkSeconds ?? AsrSettings.defaultChunkSeconds,
+      chunkSeconds: existing == null
+          ? 30
+          : (existing.chunkSeconds < 30 ? 30 : existing.chunkSeconds),
       timeoutMs: existing?.timeoutMs ?? AsrSettings.defaultTimeoutMs,
       options: options,
       secretRef: null,
@@ -1418,7 +1423,9 @@ class _AsrSectionState extends State<_AsrSection> {
     setState(() => _saving = true);
     late final AsrProfileSaveResult result;
     try {
-      result = await controller.saveAsrProfile(profile: profile);
+      result = activate
+          ? await controller.saveAsrProfileAndActivate(profile: profile)
+          : await controller.saveAsrProfile(profile: profile);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -1438,26 +1445,6 @@ class _AsrSectionState extends State<_AsrSection> {
       _showSnack(result.message);
       return false;
     }
-    if (activate) {
-      final activated = await controller.setActiveAsrProfile(
-        AsrLocalEngineOptions.profileId,
-      );
-      if (!mounted) return false;
-      final profiles = controller.asrProfiles;
-      setState(() {
-        if (profiles.isNotEmpty) {
-          _profiles = List<AsrProfile>.from(profiles);
-        }
-        if (activated) {
-          _activeProfileId = AsrLocalEngineOptions.profileId;
-        }
-        _profilesBlocked = controller.asrProfilesBlocked;
-      });
-      if (!activated) {
-        _showSnack(l.settingsAsrProfileNotFound);
-        return false;
-      }
-    }
     final model = TranscriptionModelCatalog.byId(chosenModelId);
     _showSnack(
       activate
@@ -1472,7 +1459,19 @@ class _AsrSectionState extends State<_AsrSection> {
   }
 
   Future<void> _downloadModel(TranscriptionModel model) async {
+    final l = context.l10n;
     final mirror = _localMirrorUrl.text.trim();
+    final mirrorError = _validateLocalMirrorUrl(l);
+    if (mirrorError != null) {
+      if (mounted) {
+        setState(() {
+          _localMirrorError = mirrorError;
+          _localIdleError = null;
+        });
+        _showSnack(mirrorError);
+      }
+      return;
+    }
     try {
       await _modelStore.download(
         model,
@@ -1480,7 +1479,7 @@ class _AsrSectionState extends State<_AsrSection> {
       );
     } catch (_) {
       if (mounted) {
-        _showSnack(context.l10n.settingsAsrLocalErrorGeneric);
+        _showSnack(l.settingsAsrLocalErrorGeneric);
       }
     }
   }
@@ -1558,6 +1557,13 @@ class _AsrSectionState extends State<_AsrSection> {
       return;
     }
     setState(() => _localDeleteBusy.add(model.id));
+    if (inUse) {
+      try {
+        await _engineService.releaseNow();
+      } catch (_) {
+        // Stopping the helper is best effort; deletion proceeds fail-closed.
+      }
+    }
     try {
       await _modelStore.deleteModel(model.id);
     } catch (_) {
@@ -1676,10 +1682,7 @@ class _AsrSectionState extends State<_AsrSection> {
         !deleting &&
         (status == TranscriptionModelStatus.notDownloaded ||
             status == TranscriptionModelStatus.failed);
-    final canResume =
-        canDownload &&
-        status == TranscriptionModelStatus.notDownloaded &&
-        state.downloadedBytes > 0;
+    final canResume = canDownload && state.downloadedBytes > 0;
     final showDownload = canDownload && !canResume;
     final mirror = savedMirror.trim();
     return Container(
@@ -1710,7 +1713,7 @@ class _AsrSectionState extends State<_AsrSection> {
                   color: AppColors.accent,
                   fill: AppColors.accentSoft,
                 ),
-              if (isCurrent)
+              if (isActiveCurrent)
                 _localBadge(
                   l.settingsAsrLocalCurrentBadge,
                   key: ValueKey('settings-asr-local-current-${model.id}'),

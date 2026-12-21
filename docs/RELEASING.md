@@ -40,7 +40,7 @@ macOS universal 安装包。CI 不会代替人工审查或真机验收，也不�
 | `D3200Mic-Driver.pkg` | 独立驱动包，只安装/修复驱动 |
 | `INSTALL-NOTES.txt` | 随包安装说明，与 `packaging/install-notes.txt` 一致 |
 | `uninstall.sh` | 卸载脚本；强制要求 root（未提权会直接退出），用 `sudo bash uninstall.sh` 或 `chmod +x uninstall.sh && sudo ./uninstall.sh` 执行（仓库内为 `sudo ./packaging/uninstall.sh`） |
-| `build-manifest.txt` | 驱动 SHA-256、构建指纹与 App 标记 |
+| `build-manifest.txt` | 驱动 SHA-256、`pcm2text_sha256`、`pcm2text_backend_mode`、构建指纹与 App 标记 |
 | `LICENSE`、`NOTICE`、`THIRD-PARTY.md` | 根目录许可、归因与第三方声明 |
 | `LICENSES.tar.gz` | `LICENSES/` 目录的归档 |
 | `D3200Bridge-<version>-source.tar.gz` | `git archive` 从冻结提交生成的完整源码归档（GPL Corresponding Source） |
@@ -67,12 +67,13 @@ shasum -a 256 -c SHA256SUMS.txt
   commit id 等于 `source_sha`，归档内 `pubspec.yaml` 版本与 tag 一致，且不含 `dist/`、
   个人/内部目录或构建产物；`LICENSES.tar.gz` 只含 `LICENSES/` 且包含
   `LICENSES/SHA256SUMS` 与 `LICENSES/GPL-3.0.txt`；
-- `build-manifest.txt` 具有合法的 `built_at` 时间戳、64 位小写 `driver_sha256`，以及精确
-  的 `driver_source=dist/r4/D3200Mic.driver`、`app_aot_marker=helper args parent-pid` 与
-  `app_name=D3200 Bridge.app` 行；
+- `build-manifest.txt` 具有合法的 `built_at` 时间戳、64 位小写 `driver_sha256` 与
+  `pcm2text_sha256`（与 App 内嵌 helper 一致），以及精确的
+  `driver_source=dist/r4/D3200Mic.driver`、`app_aot_marker=helper args parent-pid`、
+  `app_name=D3200 Bridge.app` 与合法 `pcm2text_backend_mode`（`prebuilt-dlopen` / `static`）行；
 - `RELEASE-NOTES.md` 含“未签名”“未公证”、`SHA256SUMS.txt`、`SOURCE-SHA.txt`、
-  `GPL-3.0-only`、`全部软件依赖均采用 OSI 认可的开源许可`、源码归档名、release tag、source SHA 与
-  `VERSION+BUILD_NUMBER` 等必备披露，且没有未替换占位符；GPLv3 §6 对应源码说明由
+  `GPL-3.0-only`、`全部软件依赖均采用 OSI 认可的开源许可`、`pcm2text`、`模型权重`、`真机`、
+  源码归档名、release tag、source SHA 与 `VERSION+BUILD_NUMBER` 等必备披露，且没有未替换占位符；GPLv3 §6 对应源码说明由
   `release-notes-template.md` 模板渲染保留（校验器只检查上述必备披露字符串）；
 - 目录中没有任何多余文件、缺失文件、目录或符号链接。
 
@@ -122,15 +123,17 @@ secret。
    - `release_tag`: `$tag`
    - `source_sha`: 完整 40 位小写 SHA（上面的 `$sha`）
 4. 等待运行成功。该 job 依次执行：
-   - `verify-license.sh`、静态 `verify-r4.sh`、`check-deps-license.sh`、
+   - `verify-license.sh`、静态 `verify-r4.sh`、`check-deps-license.sh`、`engine/tests/run.sh`、
      `run-packaging-tests.sh`（含发布工作流与 `release-assets.sh` 测试）、
      `bridge/tests/run-*.sh`、驱动宿主测试与 shellcheck；
    - `verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer`（干净
      快照上的发布卫生、pub get、analyze、全量 `flutter test`、debug 构建、桥接编译与
      驱动构建）；
    - 在 `soundcore-manager/` 下执行 `flutter pub get --enforce-lockfile`；
-   - `build-driver.sh`、`build-installer.sh --build-app`、恢复被 `pod install` 改写的
-     `soundcore-manager/macos/Podfile.lock`（`git checkout HEAD -- soundcore-manager/macos/Podfile.lock`）、`verify-r4.sh --require-deployable`；
+   - `build-driver.sh`、`build-engine.sh --precompiled`（冻结预编译通道；`build-installer.sh`
+     也会调用 `build-engine.sh --auto` 并校验 `backend-mode` 与 `pcm2text-libs/` sidecar）、
+     `build-installer.sh --build-app`、恢复被 `pod install` 改写的
+     `soundcore-manager/macos/Podfile.lock`（`git checkout HEAD -- soundcore-manager/macos/Podfile.lock`）、`verify-r4.sh --require-deployable`（含 `pcm2text_sha256` / sidecar / 架构校验）；
    - `release-assets.sh stage` 与 `verify`（在干净工作树、`HEAD == source_sha` 下 staging），并打印 `SHA256SUMS.txt`；
    - 上传唯一 Actions artifact `release-candidate`（保留 30 天）。
 5. 如果构建失败，记录失败步骤并按 §5 处理；不要拿失败的或本机的 `dist/` 去上传。
@@ -172,7 +175,7 @@ secret。
       指向仓库 [INSTALL.md](../INSTALL.md) / [INSTALL.en.md](../INSTALL.en.md) 与
       [docs/migrate-from-preview.md](migrate-from-preview.md) /
       [docs/migrate-from-preview.en.md](migrate-from-preview.en.md)。
-- [ ] 正文包含许可边界：自有代码 MIT、上游 `soundcore-manager/` MIT、`blackhole-src/`
+- [ ] 正文包含许可边界：自有代码 MIT（含 `engine/`）、上游 `soundcore-manager/` MIT、`blackhole-src/`
       可构建驱动代码与构建文件 GPL-3.0-only（上游文档与品牌素材不由本项目重新许可，
       `blackhole-src/README.md` 为本项目重写、按 MIT）、图片与品牌素材不在本项目 MIT 或
       GPL-3.0-only 授予范围内；当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件。

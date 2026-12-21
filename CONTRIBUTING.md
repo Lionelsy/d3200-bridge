@@ -29,6 +29,7 @@
 | Xcode + Command Line Tools | 提供 `xcodebuild`、`swiftc`、`codesign` 等 | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 Xcode / Command Line Tools 条 |
 | Flutter | 3.50.0 stable（本仓库开发使用；3.47–3.49 未验证） | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 Flutter 条；`soundcore-manager/pubspec.yaml` 要求 Dart `^3.13.0`；`soundcore-manager/pubspec.lock` 要求 `flutter >=3.47.0` |
 | CocoaPods | `flutter build macos` 会触发 `pod install`，首次需要联网 | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 CocoaPods 条；`soundcore-manager/macos/Podfile`（`Podfile.lock` 已入库） |
+| CMake / git / Python 3 | `pcm2text` 本地转写 helper：CMake **≥ 3.19** 与 git 用于 `--from-source`；`--precompiled` / `--auto` 回退路径需要 `curl`、`tar`、`shasum`、`lipo`、`codesign` 与 Python 3，且首次需要联网下载按 SHA-256 固定的预编译库；`engine/tests/run.sh` 需要 `clang++` 与 Python 3（均不下载模型权重） | `packaging/build-engine.sh`、`engine/tests/run.sh` 与 [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」 |
 | ffmpeg | 可选，仅用于桥接自测 | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的可选 ffmpeg 条；`bridge/README.md` 的自测命令 |
 
 表中「前提」均指 [docs/install-from-source.md](docs/install-from-source.md#前提) 的「前提」一节（该节列出构建机
@@ -80,7 +81,8 @@ Release，不会自动发布。流程、候选资产校验与发布前人工检�
 | `soundcore-manager/macos/Runner/Ble/` | BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；包含 `BleChannel`、`BleCentralService`、`CoreBluetoothRadio` 等文件 |
 | `blackhole-src/` | 虚拟声卡源码（BlackHole 0.7.1 修改版；构建为 `D3200Mic.driver`，显示名 `soundcore Work`） |
 | `bridge/` | Swift 桥接 `pcm2blackhole`，可独立编译调试 |
-| `packaging/` | 驱动与安装包的构建、卸载与验证脚本 |
+| `engine/` | 本地转写 helper `pcm2text`（C++17 源码、离线测试、工具与构建输入；MIT；当前 `main` / 下一版本未发布） |
+| `packaging/` | 驱动、`pcm2text` helper 与安装包的构建、卸载与验证脚本 |
 | `docs/` | 公开文档索引（[docs/README.md](docs/README.md)）、设计规格与验证门禁 |
 
 音频链路固定为 **48 kHz / PCM16 / 单声道**：设备 --BLE--> App --PCM--> `127.0.0.1:17890`
@@ -165,6 +167,8 @@ bash packaging/ci/check-deps-license.sh      # 依赖与许可清单一致
 bash packaging/ci/run-packaging-tests.sh     # packaging/tests/*.sh 与 packaging/ci/tests/run-*.sh
 bash packaging/ci/run-shellcheck.sh          # 本机有 shellcheck 时检查 CI 脚本，否则显式 SKIP
 bash packaging/ci/run-bench.sh               # 离线性能基准（Dart 热路径、桥接 DSP/分配与日志队列）
+bash engine/tests/run.sh                     # pcm2text 离线 stub / VAD / 契约测试（需 clang++、Python 3）
+bash packaging/build-engine.sh               # 仅构建 pcm2text（auto：CMake >=3.19 源码或联网预编译库；不下载模型权重）
 ```
 
 `packaging/ci/run-shellcheck.sh --require` 把缺失 shellcheck 视为失败（CI 使用该模式）。
@@ -186,7 +190,7 @@ bash packaging/ci/run-bench.sh               # 离线性能基准（Dart 热路�
 ./packaging/verify-offline.sh
 ```
 
-它依次运行许可检查、`flutter analyze`、全量 `flutter test`（含全新 `TMPDIR` 与 `HOME` 隔离
+它依次运行许可检查、`engine/tests/run.sh`、`flutter analyze`、全量 `flutter test`（含全新 `TMPDIR` 与 `HOME` 隔离
 断言）、`flutter build macos --debug`、原生 RunnerTests、桥接独立编译与 helper 嵌入断言；
 脚本声明它从不安装任何东西、不用 `sudo`、不触碰 HAL 目录、也不启动 helper 或 ffmpeg。
 桥接离线测试可单独运行 `for t in bridge/tests/run-*.sh; do bash "$t"; done`，驱动宿主测试为
@@ -325,7 +329,7 @@ Wi-Fi 导出与断点续传、热点自动加入及等待超时后平台迟到�
 > 全文见 `LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES/`。
 
 - 根 `LICENSE` 是 MIT 全文加适用范围说明（Copyright (c) 2026 Lionelsy；另含
-  Portions Copyright (c) 2026 Rocky Shi）：覆盖 `bridge/`、`packaging/`、`examples/`、
+  Portions Copyright (c) 2026 Rocky Shi）：覆盖 `bridge/`、`packaging/`、`engine/`、`examples/`、
   仓库文档，以及 `soundcore-manager/` 中的本地修改与新增。
 - `soundcore-manager/` 上游代码保持 MIT（Copyright (c) 2026 Rocky Shi，
   `soundcore-manager/LICENSE:1-3` 原样保留）；本地修改与新增有

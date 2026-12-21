@@ -61,6 +61,7 @@ struct TranscribeApi {
     transcribe_status (*run)(transcribe_session*, const float*, int,
                              const transcribe_run_params*) = nullptr;
     const char* (*full_text)(const transcribe_session*) = nullptr;
+    bool (*was_truncated)(const transcribe_session*) = nullptr;
     void (*set_abort_callback)(transcribe_session*, transcribe_abort_callback,
                                void*) = nullptr;
 };
@@ -170,6 +171,7 @@ class TranscribeBackend : public Backend {
     bool transcribe(const float* pcm, size_t count,
                     const std::string& language, std::string& text,
                     std::string& error) override {
+        last_notice_.clear();
         if (session_ == nullptr) {
             error = "backend not loaded";
             return false;
@@ -187,6 +189,18 @@ class TranscribeBackend : public Backend {
         params.language = language.empty() ? nullptr : language.c_str();
         const transcribe_status status =
             api_.run(session_, pcm, static_cast<int>(count), &params);
+        if (status == TRANSCRIBE_ERR_OUTPUT_TRUNCATED ||
+            status == TRANSCRIBE_ERR_OUTPUT_REPETITION) {
+            // These two statuses are result-bearing: the library documents
+            // that partial text is readable through full_text(). Keep it so
+            // the caller can return it and mark the response as incomplete.
+            const char* result = api_.full_text(session_);
+            text = result != nullptr ? result : "";
+            last_notice_ = status == TRANSCRIBE_ERR_OUTPUT_TRUNCATED
+                               ? "output-truncated"
+                               : "output-repetition";
+            return true;
+        }
         if (status != TRANSCRIBE_OK) {
             if (status == TRANSCRIBE_ERR_ABORTED &&
                 config_.shutdown != nullptr && config_.shutdown->load()) {
@@ -200,6 +214,10 @@ class TranscribeBackend : public Backend {
         const char* result = api_.full_text(session_);
         text = result != nullptr ? result : "";
         return true;
+    }
+
+    std::string last_transcription_notice() const override {
+        return last_notice_;
     }
 
     BackendInfo info() const override { return info_; }
@@ -235,6 +253,7 @@ class TranscribeBackend : public Backend {
         ok = ok && resolve_symbol(handle_, "transcribe_run_params_init", api_.run_params_init, error);
         ok = ok && resolve_symbol(handle_, "transcribe_run", api_.run, error);
         ok = ok && resolve_symbol(handle_, "transcribe_full_text", api_.full_text, error);
+        ok = ok && resolve_symbol(handle_, "transcribe_was_truncated", api_.was_truncated, error);
         ok = ok && resolve_symbol(handle_, "transcribe_set_abort_callback", api_.set_abort_callback, error);
         if (!ok) {
             close_library();
@@ -260,6 +279,7 @@ class TranscribeBackend : public Backend {
         api_.run_params_init = &transcribe_run_params_init;
         api_.run = &transcribe_run;
         api_.full_text = &transcribe_full_text;
+        api_.was_truncated = &transcribe_was_truncated;
         api_.set_abort_callback = &transcribe_set_abort_callback;
         return true;
 #endif
@@ -318,6 +338,7 @@ class TranscribeBackend : public Backend {
     BackendConfig config_;
     BackendInfo info_;
     TranscribeApi api_;
+    std::string last_notice_;
     transcribe_model* model_ = nullptr;
     transcribe_session* session_ = nullptr;
 #if defined(PCM2TEXT_TRANSCRIBE_DLOPEN)

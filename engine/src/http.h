@@ -71,6 +71,11 @@ class Connection {
     // the client reads the response instead of hitting a TCP reset.
     void drain_bounded(const Request& request);
 
+    // Discard only bytes already buffered/available without waiting. Used
+    // after 401 so a fast client that already sent its body can still read
+    // the response while a slow unauthenticated client cannot block us.
+    void discard_available();
+
     // The server marks the connection once X-D3200-Token was accepted.
     void mark_authenticated();
     bool authenticated() const { return authenticated_; }

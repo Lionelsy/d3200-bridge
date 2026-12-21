@@ -154,6 +154,17 @@ T="$WORK/tree"
 make_tree "$T"
 expect_pass "baseline fixture without .git passes" "$T"
 
+# 1a. engine/ must be explicitly listed in the LICENSE and NOTICE scope.
+make_tree "$T"
+grep -v '^- engine/ ' "$T/LICENSE" > "$WORK/license.tmp"
+mv "$WORK/license.tmp" "$T/LICENSE"
+expect_fail "LICENSE missing engine/ scope bullet is rejected" "$T" "LICENSE scopes engine/ under the MIT grant"
+
+make_tree "$T"
+grep -v '^- \*\*engine/\*\*' "$T/NOTICE" > "$WORK/notice.tmp"
+mv "$WORK/notice.tmp" "$T/NOTICE"
+expect_fail "NOTICE missing engine/ attribution bullet is rejected" "$T" "NOTICE lists engine/ ownership and license scope"
+
 # 1b. stale FlutterBluePlus wording in NOTICE fails.
 make_tree "$T"
 printf '\nFlutterBluePlus\n' >> "$T/NOTICE"

@@ -74,6 +74,8 @@ class AsrErrorKeys {
       'settingsAsrErrorLocalEngineUnavailable';
   static const String localEngineStartFailed =
       'settingsAsrErrorLocalEngineStartFailed';
+  static const String localTranscriptionIncomplete =
+      'settingsAsrErrorLocalTranscriptionIncomplete';
 }
 
 /// Structured adapter error. User-visible text comes from ARB via

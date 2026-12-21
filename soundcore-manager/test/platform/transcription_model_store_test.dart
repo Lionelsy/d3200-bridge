@@ -347,6 +347,7 @@ void main() {
     HttpClient Function()? httpClientFactory,
     DateTime Function()? now,
     Duration bodyIdleTimeout = const Duration(seconds: 30),
+    Duration responseHeaderTimeout = const Duration(seconds: 30),
   }) {
     final store = TranscriptionModelStore(
       platform: platform ?? _FakePlatform(),
@@ -354,6 +355,7 @@ void main() {
       httpClientFactory: httpClientFactory,
       now: now,
       bodyIdleTimeout: bodyIdleTimeout,
+      responseHeaderTimeout: responseHeaderTimeout,
     );
     stores.add(store);
     return store;
@@ -725,8 +727,10 @@ void main() {
       final state = store.stateFor(model.id);
       expect(state.status, TranscriptionModelStatus.failed);
       expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
+      expect(state.downloadedBytes, prefixLength);
       expect(server.requests.single.range, 'bytes=$prefixLength-');
-      expect(await _partPath(root, model).exists(), isFalse);
+      expect(await _partPath(root, model).exists(), isTrue);
+      expect(await _partPath(root, model).length(), prefixLength);
       expect(await _finalPath(root, model).exists(), isFalse);
     });
 
@@ -756,8 +760,10 @@ void main() {
       final state = store.stateFor(model.id);
       expect(state.status, TranscriptionModelStatus.failed);
       expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
+      expect(state.downloadedBytes, prefixLength);
       expect(server.requests.single.range, 'bytes=$prefixLength-');
-      expect(await _partPath(root, model).exists(), isFalse);
+      expect(await _partPath(root, model).exists(), isTrue);
+      expect(await _partPath(root, model).length(), prefixLength);
       expect(await _finalPath(root, model).exists(), isFalse);
     });
 
@@ -781,11 +787,13 @@ void main() {
       final state = store.stateFor(model.id);
       expect(state.status, TranscriptionModelStatus.failed);
       expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
-      expect(await _partPath(root, model).exists(), isFalse);
+      expect(state.downloadedBytes, prefixLength);
+      expect(await _partPath(root, model).exists(), isTrue);
+      expect(await _partPath(root, model).length(), prefixLength);
       expect(await _finalPath(root, model).exists(), isFalse);
     });
 
-    test('non-success HTTP status fails and removes .part', () async {
+    test('non-success HTTP status keeps pre-existing .part for resume', () async {
       final payload = _ggufPayload(2048);
       final server = await startServer((request, server) async {
         await _respond(request, utf8.encode('missing'), status: 404);
@@ -803,7 +811,9 @@ void main() {
       final state = store.stateFor(model.id);
       expect(state.status, TranscriptionModelStatus.failed);
       expect(state.error, '${TranscriptionModelErrors.httpStatusPrefix}404');
-      expect(await _partPath(root, model).exists(), isFalse);
+      expect(state.downloadedBytes, 256);
+      expect(await _partPath(root, model).exists(), isTrue);
+      expect(await _partPath(root, model).length(), 256);
       expect(await _finalPath(root, model).exists(), isFalse);
     });
 
@@ -935,7 +945,7 @@ void main() {
     });
 
     test(
-      'network failure deletes a pre-existing .part and never throws',
+      'network failure keeps a pre-existing .part and never throws',
       () async {
         final payload = _ggufPayload(2048);
         final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
@@ -956,13 +966,15 @@ void main() {
         final state = store.stateFor(model.id);
         expect(state.status, TranscriptionModelStatus.failed);
         expect(state.error, TranscriptionModelErrors.networkFailed);
-        expect(await _partPath(root, model).exists(), isFalse);
+        expect(state.downloadedBytes, 500);
+        expect(await _partPath(root, model).exists(), isTrue);
+        expect(await _partPath(root, model).length(), 500);
         expect(await _finalPath(root, model).exists(), isFalse);
       },
     );
 
     test(
-      'disk preflight rejects below ceil(bytes * 1.2) without requesting',
+      'disk preflight rejects below ceil(remaining bytes * 1.2) without requesting',
       () async {
         final payload = _ggufPayload(4096);
         final server = await startServer((request, server) async {
@@ -974,9 +986,10 @@ void main() {
             TranscriptionModelSource.custom(url: server.url('/model.gguf')),
           ],
         );
+        final remaining = payload.length - 300;
         final platform = _FakePlatform()
           ..diskBytes =
-              TranscriptionModelStore.requiredDiskBytesFor(payload.length) - 1;
+              TranscriptionModelStore.requiredDiskBytesFor(remaining) - 1;
         await _writePart(root, model, payload.sublist(0, 300));
         final store = newStore(platform: platform);
         await store.download(model);
@@ -984,13 +997,39 @@ void main() {
         final state = store.stateFor(model.id);
         expect(state.status, TranscriptionModelStatus.failed);
         expect(state.error, TranscriptionModelErrors.insufficientDiskSpace);
+        expect(state.downloadedBytes, 300);
         expect(server.requests, isEmpty);
         expect(platform.diskCalls, 1);
         expect(platform.lastDiskPath, p.join(root.path, model.id));
-        expect(await _partPath(root, model).exists(), isFalse);
+        expect(await _partPath(root, model).exists(), isTrue);
+        expect(await _partPath(root, model).length(), 300);
         expect(await _finalPath(root, model).exists(), isFalse);
       },
     );
+
+    test('disk preflight accepts exactly ceil(remaining bytes * 1.2)', () async {
+      final payload = _ggufPayload(4096);
+      final server = await startServer((request, server) async {
+        await _servePayload(request, payload);
+      });
+      final model = _modelFor(
+        payload,
+        sources: <TranscriptionModelSource>[
+          TranscriptionModelSource.custom(url: server.url('/model.gguf')),
+        ],
+      );
+      const prefixLength = 300;
+      final platform = _FakePlatform()
+        ..diskBytes = TranscriptionModelStore.requiredDiskBytesFor(
+          payload.length - prefixLength,
+        );
+      await _writePart(root, model, payload.sublist(0, prefixLength));
+      final store = newStore(platform: platform);
+      await store.download(model);
+
+      expect(store.stateFor(model.id).status, TranscriptionModelStatus.ready);
+      expect(server.requests.single.range, 'bytes=$prefixLength-');
+    });
 
     test('disk preflight accepts exactly ceil(bytes * 1.2)', () async {
       final payload = _ggufPayload(1000);
@@ -1399,7 +1438,7 @@ void main() {
     );
 
     test(
-      'stalled response body times out as a network failure and removes .part',
+      'stalled response body times out as a network failure and keeps .part',
       () async {
         final payload = _ggufPayload(4096);
         final firstChunk = 512;
@@ -1432,10 +1471,50 @@ void main() {
         final state = store.stateFor(model.id);
         expect(state.status, TranscriptionModelStatus.failed);
         expect(state.error, TranscriptionModelErrors.networkFailed);
-        expect(state.downloadedBytes, 0);
-        expect(await _partPath(root, model).exists(), isFalse);
+        expect(state.downloadedBytes, firstChunk);
+        expect(await _partPath(root, model).exists(), isTrue);
+        expect(await _partPath(root, model).length(), firstChunk);
         expect(await _finalPath(root, model).exists(), isFalse);
         if (!gate.isCompleted) gate.complete();
+      },
+    );
+
+    test(
+      'stalled response headers time out as a network failure and keep .part',
+      () async {
+        final payload = _ggufPayload(4096);
+        final gate = Completer<void>();
+        final requestSeen = Completer<void>();
+        final server = await startServer((request, server) async {
+          if (!requestSeen.isCompleted) requestSeen.complete();
+          await gate.future;
+          try {
+            await _servePayload(request, payload);
+          } catch (_) {}
+        });
+        final model = _modelFor(
+          payload,
+          sources: <TranscriptionModelSource>[
+            TranscriptionModelSource.custom(url: server.url('/model.gguf')),
+          ],
+        );
+        await _writePart(root, model, payload.sublist(0, 700));
+        final store = newStore(
+          responseHeaderTimeout: const Duration(milliseconds: 80),
+        );
+        final sw = Stopwatch()..start();
+        await store.download(model).timeout(const Duration(seconds: 5));
+        sw.stop();
+        if (!gate.isCompleted) gate.complete();
+
+        final state = store.stateFor(model.id);
+        expect(sw.elapsed, lessThan(const Duration(seconds: 2)));
+        expect(state.status, TranscriptionModelStatus.failed);
+        expect(state.error, TranscriptionModelErrors.networkFailed);
+        expect(state.downloadedBytes, 700);
+        expect(await _partPath(root, model).exists(), isTrue);
+        expect(await _partPath(root, model).length(), 700);
+        expect(await _finalPath(root, model).exists(), isFalse);
       },
     );
 
@@ -1534,6 +1613,8 @@ void main() {
         '/relative/model.gguf',
         'https://',
         'http://invalid host/model.gguf',
+        'https://user:pass@example.com/model.gguf',
+        'https://token@example.com/model.gguf',
       ]) {
         await _writePart(root, model, payload.sublist(0, 100));
         await store.download(model, mirrorUrl: bad);
@@ -1544,7 +1625,9 @@ void main() {
           TranscriptionModelErrors.invalidMirrorUrl,
           reason: bad,
         );
-        expect(await _partPath(root, model).exists(), isFalse, reason: bad);
+        expect(state.downloadedBytes, 100, reason: bad);
+        expect(await _partPath(root, model).exists(), isTrue, reason: bad);
+        expect(await _partPath(root, model).length(), 100, reason: bad);
         expect(server.requests, isEmpty, reason: bad);
       }
     });

@@ -15,7 +15,9 @@ import 'package:flutter_test/flutter_test.dart';
 // ── Fakes ──────────────────────────────────────────────────────────────
 
 class _FakeProcess implements Process {
-  _FakeProcess({this.exitOnSigterm = true, this.exitOnSigkill = true});
+  _FakeProcess({this.exitOnSigterm = true, this.exitOnSigkill = true}) {
+    _stdin.stream.listen(stdinBytes.addAll, onDone: _stdinDone);
+  }
 
   final bool exitOnSigterm;
   final bool exitOnSigkill;
@@ -25,9 +27,17 @@ class _FakeProcess implements Process {
 
   final StreamController<List<int>> _stdout = StreamController<List<int>>();
   final StreamController<List<int>> _stderr = StreamController<List<int>>();
+  final StreamController<List<int>> _stdin = StreamController<List<int>>();
   final Completer<int> _exitCode = Completer<int>();
   final List<ProcessSignal> kills = <ProcessSignal>[];
-  IOSink? _stdin;
+  final List<int> stdinBytes = <int>[];
+  bool stdinClosed = false;
+  late final IOSink _stdinSink = IOSink(_stdin.sink);
+  void _stdinDone() {
+    stdinClosed = true;
+  }
+
+  String get stdinText => utf8.decode(stdinBytes, allowMalformed: true);
 
   @override
   Stream<List<int>> get stdout => _stdout.stream;
@@ -36,7 +46,7 @@ class _FakeProcess implements Process {
   Stream<List<int>> get stderr => _stderr.stream;
 
   @override
-  IOSink get stdin => _stdin ??= IOSink(StreamController<List<int>>().sink);
+  IOSink get stdin => _stdinSink;
 
   @override
   Future<int> get exitCode => _exitCode.future;
@@ -215,6 +225,14 @@ Future<_FakeProcess> _waitForProcess(
   return processes[index];
 }
 
+Future<String> _waitForStdinToken(_FakeProcess process) async {
+  await _waitUntil(
+    () => process.stdinClosed && process.stdinText.endsWith('\n'),
+    description: 'token written to stdin and closed',
+  );
+  return process.stdinText.trim();
+}
+
 Matcher _isEngineException({
   required String reason,
   String? key,
@@ -250,8 +268,10 @@ void main() {
       final process = await _waitForProcess(rig.processes, 0);
       expect(rig.launches, hasLength(1));
       final args = rig.launches.single;
-      final token = _argValue(args, '--token');
+      final token = await _waitForStdinToken(process);
       expect(token, matches(RegExp(r'^[0-9a-f]{64}$')));
+      expect(process.stdinText, '$token\n');
+      expect(process.stdinClosed, isTrue);
       expect(args, <String>[
         '--parent-pid',
         '$pid',
@@ -259,8 +279,7 @@ void main() {
         '127.0.0.1',
         '--port',
         '0',
-        '--token',
-        token,
+        '--token-stdin',
         '--model',
         '/tmp/models/qwen.gguf',
         '--language',
@@ -270,6 +289,8 @@ void main() {
         '--threads',
         '4',
       ]);
+      expect(args, isNot(contains('--token')));
+      expect(args.any((arg) => arg.contains(token)), isFalse);
       expect(
         rig.service.health.value,
         const TranscriptionEngineHealth(
@@ -366,7 +387,9 @@ void main() {
           modelPath: '/tmp/a.gguf',
         );
         final process = await _waitForProcess(rig.processes, i);
-        tokens.add(_argValue(rig.launches[i], '--token'));
+        tokens.add(await _waitForStdinToken(process));
+        expect(rig.launches[i], contains('--token-stdin'));
+        expect(rig.launches[i], isNot(contains('--token')));
         _emitReady(process, 44000 + i);
         await future;
         await rig.service.stop();
@@ -624,6 +647,76 @@ void main() {
     );
 
     test(
+      'a backoff restart arms a fresh ready timer and fails when the restarted helper hangs',
+      () async {
+        final rig = _Rig(
+          readyTimeout: const Duration(milliseconds: 40),
+          retryBase: const Duration(milliseconds: 5),
+          maxRestartAttempts: 1,
+        );
+        final firstFuture = rig.service.ensureReady(
+          modelId: 'm1',
+          modelPath: '/tmp/a.gguf',
+        );
+        final p1 = await _waitForProcess(rig.processes, 0);
+        _emitReady(p1, 48001);
+        final endpoint = await firstFuture;
+        expect(endpoint.baseUrl.port, 48001);
+        await _waitUntil(
+          () => rig.platform.begunIds.isNotEmpty,
+          description: 'first activity begin',
+        );
+
+        p1.finish(1);
+        final p2 = await _waitForProcess(rig.processes, 1);
+        await _waitUntil(
+          () =>
+              rig.service.health.value.state ==
+                  TranscriptionEngineState.failed &&
+              rig.service.health.value.reason ==
+                  TranscriptionEngineReasons.readyTimeout,
+          description: 'restarted helper ready timeout enters failed',
+        );
+        expect(rig.launches, hasLength(2));
+        expect(rig.service.health.value.nextStep,
+            TranscriptionEngineNextSteps.retryLater);
+        expect(p2.kills, contains(ProcessSignal.sigterm));
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(rig.launches, hasLength(2));
+
+        final recovery = rig.service.ensureReady(
+          modelId: 'm1',
+          modelPath: '/tmp/a.gguf',
+        );
+        final p3 = await _waitForProcess(rig.processes, 2);
+        _emitReady(p3, 48003);
+        final recovered = await recovery;
+        expect(recovered.baseUrl.port, 48003);
+        await rig.service.stop();
+      },
+    );
+
+    test('a ready run cancels its per-run ready timer', () async {
+      final rig = _Rig(readyTimeout: const Duration(milliseconds: 30));
+      final future = rig.service.ensureReady(
+        modelId: 'm1',
+        modelPath: '/tmp/a.gguf',
+      );
+      final p1 = await _waitForProcess(rig.processes, 0);
+      _emitReady(p1, 48011);
+      final endpoint = await future;
+      expect(endpoint.baseUrl.port, 48011);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(
+        rig.service.health.value.state,
+        TranscriptionEngineState.ready,
+      );
+      expect(rig.launches, hasLength(1));
+      expect(p1.kills, isEmpty);
+      await rig.service.stop();
+    });
+
+    test(
       'failed marker reason propagates and restarts are capped at five',
       () async {
         final rig = _Rig(
@@ -639,8 +732,10 @@ void main() {
           modelId: 'm1',
           modelPath: '/tmp/a.gguf',
         );
+        final tokens = <String>[];
         for (var i = 0; i < 6; i++) {
           final process = await _waitForProcess(rig.processes, i);
+          tokens.add(await _waitForStdinToken(process));
           process.emit('pcm2text starting');
           process.emit(
             'pcm2text failed {"reason":"model load failed: file not found"}',
@@ -682,10 +777,8 @@ void main() {
           isTrue,
         );
         expect(rig.platform.begunIds, isEmpty);
-        final tokens = rig.launches
-            .map((args) => _argValue(args, '--token'))
-            .toSet();
-        expect(tokens, hasLength(6));
+        expect(tokens.toSet(), hasLength(6));
+        expect(rig.launches.every((args) => !args.contains('--token')), isTrue);
         await Future<void>.delayed(const Duration(milliseconds: 20));
         expect(rig.launches, hasLength(6));
         await rig.service.stop();
@@ -763,7 +856,9 @@ void main() {
         modelPath: '/tmp/a.gguf',
       );
       final process = await _waitForProcess(rig.processes, 0);
-      final token = _argValue(rig.launches.single, '--token');
+      final token = await _waitForStdinToken(process);
+      expect(rig.launches.single, isNot(contains('--token')));
+      expect(rig.launches.single, contains('--token-stdin'));
       process.emit('pcm2text starting');
       process.emit('pcm2text ready {"port":51111}');
       final endpoint = await future;
@@ -1218,10 +1313,16 @@ void main() {
       final tokens = <String>[];
       final rig = _Rig(
         retryBase: const Duration(milliseconds: 2),
-        customLauncher: (args) async {
-          final token = _argValue(args, '--token');
+        tokenFactory: () {
+          final token =
+              'token-${tokens.length}-${'a' * 32}';
           tokens.add(token);
-          throw StateError('boom $token');
+          return token;
+        },
+        customLauncher: (args) async {
+          expect(args, contains('--token-stdin'));
+          expect(args, isNot(contains('--token')));
+          throw StateError('boom');
         },
       );
       await expectLater(

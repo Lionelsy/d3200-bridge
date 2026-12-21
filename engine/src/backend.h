@@ -41,6 +41,11 @@ class Backend {
                             const std::string& language, std::string& text,
                             std::string& error) = 0;
 
+    // Optional annotation for the most recent successful/partial transcribe
+    // call (for example "output-truncated" or "output-repetition"). Empty
+    // means the result is complete.
+    virtual std::string last_transcription_notice() const { return std::string(); }
+
     virtual BackendInfo info() const = 0;
 };
 

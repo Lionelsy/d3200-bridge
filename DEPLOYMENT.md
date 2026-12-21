@@ -93,6 +93,7 @@ helper 日志里引擎重启的结果行保留原前缀并追加 `elapsed=<n>ms`
 - Flutter stable **3.50.0**（`pubspec.lock` 下界为 Dart ≥3.13 / Flutter ≥3.47；
   Flutter 3.47–3.49 未在本项目验证）；
 - CocoaPods（`flutter build macos` 会触发 `pod install`）；
+- CMake **≥ 3.19** 与 git（`build-engine.sh --from-source` 需要）；默认 `--auto` 在 CMake 不可用时回退到 `--precompiled`，需要 `curl`、`tar`、`shasum`、`lipo`、`codesign`、Python 3 与首次联网下载固定 SHA-256 的预编译库；`engine/tests/run.sh` 需要 `clang++` 与 Python 3（不下载模型权重）；
 - 可选：ffmpeg（soak 需要 `-readrate` 与 `-readrate_initial_burst` 支持）。
 
 ### 1.1 驱动
@@ -128,7 +129,11 @@ payload 可读；驱动由 `xcodebuild` 以 `ARCHS="arm64 x86_64"` 构建，上�
 bundle id 由 `packaging/product.env` 定义；修改该文件后必须重新构建，不要手工重命名产物。
 `--build-app` 是实际部署的必需项，不是加速开关：不带它时脚本复用已有的 Release App，
 并先验证该 App 的 App.framework 含 `helper args parent-pid`；不含就失败并提示
-`--build-app`。这是为了防止「新 helper + 旧 App」混装。
+`--build-app`。这是为了防止「新 helper + 旧 App」混装。`build-installer.sh` 每次都会先运行
+`packaging/build-engine.sh`（默认 `--auto`；CMake ≥3.19 走源码静态链接，否则回退预编译
+dlopen）避免复用旧 `pcm2text`；helper 后端模式写入 `dist/r4/backend-mode`
+（`prebuilt-dlopen` 或 `static`），`build-installer.sh` 与 `verify-r4.sh` 按该标记
+fail-closed 校验 `pcm2text-libs/` sidecars（预编译模式必须有、静态模式不得有）。
 
 重签 App 必须显式使用 `soundcore-manager/macos/Runner/Release.entitlements`，**不能**用
 `--preserve-metadata=entitlements`。签名后脚本会断言 App entitlements 不含
@@ -537,7 +542,7 @@ sudo ./packaging/uninstall.sh --legacy   # 另删两代历史遗留驱动
 对外分发时，安装包同时包含 App 与 GPL-3.0-only 的修改版驱动；两者不链接，App 通过
 CoreAudio 写入虚拟设备，是否构成单一作品或聚合需律师确认。许可边界：
 
-- **自有代码与文档（MIT）**：`bridge/`、`packaging/`、`examples/`、文档，以及
+- **自有代码与文档（MIT）**：`bridge/`、`packaging/`、`engine/`、`examples/`、文档，以及
   `soundcore-manager/` 的本地修改与新增，Copyright (c) 2026 Lionelsy，按根
   [LICENSE](LICENSE) 的 MIT 条款授权；本地修改声明见 `soundcore-manager/LICENSE.local`。
 - **上游 `soundcore-manager/`（MIT）**：来自 `tacshi/Soundcore`，Copyright (c) 2026

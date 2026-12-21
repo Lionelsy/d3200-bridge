@@ -5,7 +5,7 @@
 // reports its dynamically assigned loopback port over a stable single-line
 // stderr marker (`pcm2text ready {"port":N}`), and the supervisor injects the
 // runtime endpoint plus a per-spawn 256-bit token. The token exists only in
-// memory; it is passed on argv, never written to disk and never logged.
+// memory; it is written to the helper's stdin (never argv), never written to disk and never logged.
 //
 // The supervisor performs no network I/O and has no cloud fallback: a crashed
 // or failed engine backs off with a bounded restart budget and finally reports
@@ -80,8 +80,8 @@ class TranscriptionEngineHealth {
 
 /// Runtime endpoint for one ready helper process.
 ///
-/// [token] is the per-spawn secret passed to the helper via `--token`; it is
-/// kept in memory only and [toString] deliberately omits it.
+/// [token] is the per-spawn secret passed to the helper via `--token-stdin`
+/// (stdin pipe); it is kept in memory only and [toString] deliberately omits it.
 @immutable
 class TranscriptionEngineEndpoint {
   const TranscriptionEngineEndpoint({
@@ -164,15 +164,19 @@ abstract final class TranscriptionEngineNextSteps {
 /// The helper argv contract, in the exact order the engine documents.
 ///
 /// `Process.start` does not go through a shell, so [modelPath] is passed
-/// verbatim even when it contains spaces. [token] must never be logged.
+/// verbatim even when it contains spaces. The per-spawn token is never placed
+/// in argv: it is written to the helper's stdin and the stream is closed
+/// (`--token-stdin`). [token] is retained as an unused compatibility parameter
+/// so existing callers/tests keep compiling without ever exposing the secret
+/// through `ps`.
 @visibleForTesting
 List<String> buildTranscriptionEngineArgs({
   required int parentPid,
-  required String token,
   required String modelPath,
   required String language,
   required int idleTimeoutSeconds,
   required int threads,
+  String? token,
   String host = '127.0.0.1',
   int port = 0,
 }) => <String>[
@@ -182,8 +186,7 @@ List<String> buildTranscriptionEngineArgs({
   host,
   '--port',
   '$port',
-  '--token',
-  token,
+  '--token-stdin',
   '--model',
   modelPath,
   '--language',
@@ -227,8 +230,8 @@ class TranscriptionEngineService {
   /// Test seam with injectable process launcher, platform, clock and timers.
   ///
   /// [launcher] receives the exact helper argv (including `--parent-pid`,
-  /// `--port 0` and the random `--token`) and returns the process to
-  /// supervise; [helperPath] replaces the bundled path when [launcher] is
+  /// `--port 0` and `--token-stdin`, never the token itself) and returns the
+  /// process to supervise; [helperPath] replaces the bundled path when [launcher] is
   /// null; [modelRootOverride] resolves a relative `modelPath`; [platform]
   /// replaces [ModelTransferPlatform.instance] for the anti-sleep activity.
   @visibleForTesting
@@ -506,7 +509,10 @@ class TranscriptionEngineService {
     _retryTimer = null;
     _endpoint = null;
     _resetFailureHistory();
-    if (oldRun != null) oldRun.cancelled = true;
+    if (oldRun != null) {
+      oldRun.cancelled = true;
+      _cancelRunReadyTimer(oldRun);
+    }
     if (previousPending != null && !previousPending.isCompleted) {
       previousPending.completeError(
         const TranscriptionEngineException(
@@ -609,12 +615,12 @@ class TranscriptionEngineService {
         : config.idleTimeoutSeconds;
     final run = _EngineRun(config: config, token: token);
     _currentRun = run;
+    _armRunReadyTimer(run);
     _setHealth(
       const TranscriptionEngineHealth(state: TranscriptionEngineState.starting),
     );
     final args = buildTranscriptionEngineArgs(
       parentPid: pid,
-      token: token,
       modelPath: config.modelPath,
       language: config.language,
       idleTimeoutSeconds: effectiveIdleTimeout,
@@ -667,12 +673,52 @@ class TranscriptionEngineService {
           },
         ),
       );
+      try {
+        process.stdin.write('$token\n');
+        await process.stdin.close().timeout(const Duration(seconds: 2));
+      } catch (error) {
+        _log('[Engine] token stdin write failed: ${error.runtimeType}');
+        try {
+          process.kill(ProcessSignal.sigterm);
+        } catch (_) {}
+        if (!_disposed && !run.cancelled && identical(_currentRun, run)) {
+          _handleRunFailure(run, TranscriptionEngineReasons.spawnFailed);
+        }
+        return;
+      }
     } catch (error) {
       run.spawnFuture = null;
       if (_disposed || run.cancelled || !identical(_currentRun, run)) return;
       _log('[Engine] spawn failed: ${error.runtimeType}');
       _handleRunFailure(run, TranscriptionEngineReasons.spawnFailed);
     }
+  }
+
+  void _armRunReadyTimer(_EngineRun run) {
+    run.readyTimer?.cancel();
+    run.readyTimer = Timer(_readyTimeout, () {
+      run.readyTimer = null;
+      if (!identical(_currentRun, run) ||
+          run.cancelled ||
+          run.ready ||
+          run.idleExit ||
+          run.failedReason != null) {
+        return;
+      }
+      _log(
+        '[Engine] run ready timeout after ${_readyTimeout.inMilliseconds}ms',
+      );
+      final process = run.process;
+      if (process != null) {
+        unawaited(_terminateFailedHelper(process));
+      }
+      _handleRunFailure(run, TranscriptionEngineReasons.readyTimeout);
+    });
+  }
+
+  void _cancelRunReadyTimer(_EngineRun run) {
+    run.readyTimer?.cancel();
+    run.readyTimer = null;
   }
 
   void _drainStdout(Process process) {
@@ -723,6 +769,7 @@ class TranscriptionEngineService {
     }
     run.ready = true;
     run.readyAt = _now();
+    _cancelRunReadyTimer(run);
     final endpoint = TranscriptionEngineEndpoint(
       baseUrl: Uri.parse('http://127.0.0.1:$port'),
       token: run.token,
@@ -746,6 +793,7 @@ class TranscriptionEngineService {
 
   void _handleFailedLine(_EngineRun run, String line) {
     if (run.failedReason != null) return;
+    _cancelRunReadyTimer(run);
     final reason = _parseFailedReason(line);
     run.failedReason = reason;
     _endpoint = null;
@@ -787,6 +835,7 @@ class TranscriptionEngineService {
 
   void _handleIdleExit(_EngineRun run) {
     if (run.idleExit) return;
+    _cancelRunReadyTimer(run);
     run.idleExit = true;
     _endpoint = null;
     _activeConfig = null;
@@ -849,6 +898,7 @@ class TranscriptionEngineService {
   // ── Exit / failure / restart budget ─────────────────────────────────
 
   void _handleExit(_EngineRun run, int code) {
+    _cancelRunReadyTimer(run);
     final wasCurrent = identical(_currentRun, run);
     if (wasCurrent) _currentRun = null;
     if (run.cancelled || !wasCurrent) return;
@@ -868,6 +918,7 @@ class TranscriptionEngineService {
   }
 
   void _handleRunFailure(_EngineRun run, String reason) {
+    _cancelRunReadyTimer(run);
     if (identical(_currentRun, run)) _currentRun = null;
     if (run.cancelled || _disposed) return;
     final config = run.config;
@@ -1012,6 +1063,7 @@ class TranscriptionEngineService {
     );
     final run = _currentRun;
     if (run != null) {
+      _cancelRunReadyTimer(run);
       await _stopRun(run, grace: grace);
       if (identical(_currentRun, run)) _currentRun = null;
     }
@@ -1027,6 +1079,7 @@ class TranscriptionEngineService {
     Duration grace = const Duration(milliseconds: 300),
   }) {
     run.cancelled = true;
+    _cancelRunReadyTimer(run);
     return run.stopFuture ??= _performStopRun(run, grace);
   }
 
@@ -1265,4 +1318,5 @@ class _EngineRun {
   bool idleExit = false;
   String? failedReason;
   DateTime? readyAt;
+  Timer? readyTimer;
 }

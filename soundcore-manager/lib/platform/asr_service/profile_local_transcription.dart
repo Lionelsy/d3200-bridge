@@ -196,6 +196,119 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
           return result.text;
 
         default:
+          if (AsrLocalEngineProfile.matches(profile) &&
+              adapter.capabilities.supportsBatch) {
+            await verify();
+            final maxWholeFileBytes = _localEngineWholeFileMaxBytes;
+            const minLocalChunkSeconds = 30;
+            const maxLocalChunkSeconds = 60;
+            const partialNoticeKey = 'settingsAsrLocalPartialNotice';
+            Duration requestTimeout(int pcmBytes) {
+              final base = Duration(milliseconds: profile.timeoutMs);
+              final audioSeconds = (pcmBytes ~/ 2) ~/ 16000;
+              return base +
+                  Duration(seconds: audioSeconds < 30 ? 30 : audioSeconds);
+            }
+
+            Future<String> uploadChunk(Uint8List chunk) async {
+              final request = adapter.buildBatch(
+                profile,
+                bundle,
+                wav16k: buildWav16k(chunk),
+              );
+              final response = await _httpClient.sendWithRetry(
+                request,
+                policy: _retryPolicy,
+                timeout: requestTimeout(chunk.length),
+                abort: abort,
+                shouldStop: () => callbacks.isCancelled(),
+                onRetry: (error, nextAttempt, delay) {
+                  _log(
+                    '[ASR] 本地引擎批量第 $nextAttempt 次尝试'
+                    '（${error.kind.name}'
+                    '${error.statusCode == null ? '' : ' ${error.statusCode}'}，'
+                    '等待 ${delay.inMilliseconds}ms）',
+                  );
+                },
+              );
+              return adapter.parseBatchResponse(
+                response.statusCode,
+                response.headers,
+                response.text,
+              );
+            }
+
+            final l = AppL10n.current;
+            final failedMarker = l.settingsAsrLocalPartialFailedSegment;
+            final wholeFileBytes = 44 + pcm16k.length;
+            callbacks.onProgress(0);
+            if (wholeFileBytes <= maxWholeFileBytes) {
+              try {
+                final text = await uploadChunk(pcm16k);
+                callbacks.onProgress(1);
+                await verify();
+                return text;
+              } on AsrRequestCancelledException {
+                rethrow;
+              } on AsrProviderException catch (error) {
+                _log(
+                  '[ASR] 本地引擎整文件转写失败 kind=${error.error.kind.name} '
+                  'code=${sanitizeAsrProviderCode(error.error.providerCode) ?? "-"}',
+                );
+              } on AsrTransportException catch (error) {
+                _log(
+                  '[ASR] 本地引擎整文件转写失败：'
+                  '${redactAsrSecretText(error.message, secrets: redactionSecrets)}',
+                );
+              }
+              callbacks.onProgress(1);
+              callbacks.onNotice(partialNoticeKey);
+              await verify();
+              return failedMarker;
+            }
+            final chunkSeconds = profile.chunkSeconds < minLocalChunkSeconds
+                ? minLocalChunkSeconds
+                : profile.chunkSeconds > maxLocalChunkSeconds
+                ? maxLocalChunkSeconds
+                : profile.chunkSeconds;
+            final chunkBytes = chunkSeconds * 32000;
+            var text = '';
+            var failedSegments = 0;
+            var completed = 0;
+            for (var offset = 0; offset < pcm16k.length; offset += chunkBytes) {
+              final end = offset + chunkBytes < pcm16k.length
+                  ? offset + chunkBytes
+                  : pcm16k.length;
+              final chunk = Uint8List.sublistView(pcm16k, offset, end);
+              await verify();
+              try {
+                final part = await uploadChunk(chunk);
+                text = joinAsrText(text, part);
+              } on AsrRequestCancelledException {
+                rethrow;
+              } on AsrProviderException catch (error) {
+                failedSegments++;
+                text = joinAsrText(text, failedMarker);
+                _log(
+                  '[ASR] 本地引擎分块转写失败，已标记并继续 '
+                  'kind=${error.error.kind.name} '
+                  'code=${sanitizeAsrProviderCode(error.error.providerCode) ?? "-"}',
+                );
+              } on AsrTransportException catch (error) {
+                failedSegments++;
+                text = joinAsrText(text, failedMarker);
+                _log(
+                  '[ASR] 本地引擎分块转写失败，已标记并继续：'
+                  '${redactAsrSecretText(error.message, secrets: redactionSecrets)}',
+                );
+              }
+              completed += chunk.length;
+              callbacks.onProgress(progress(completed, pcm16k.length));
+            }
+            await verify();
+            if (failedSegments > 0) callbacks.onNotice(partialNoticeKey);
+            return text;
+          }
           if (adapter.capabilities.supportsStream &&
               adapter.capabilities.fileViaStream) {
             await verify();

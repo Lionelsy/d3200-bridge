@@ -104,10 +104,11 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          # pcm2text: CMake source build when cmake >= 3.16 is on PATH,
-          # otherwise the pinned precompiled libraries (build-engine.sh
-          # verifies the pinned hashes, arch/minos/otool markers and signature).
-          ./packaging/build-engine.sh
+          # pcm2text: always build the pinned precompiled dlopen lane until
+          # the CMake >= 3.19 source path has real-machine acceptance.
+          # build-engine.sh verifies pinned hashes, arch/minos/otool markers,
+          # ad-hoc signatures and writes dist/r4/backend-mode.
+          ./packaging/build-engine.sh --precompiled
           ./packaging/build-driver.sh
           ./packaging/build-installer.sh --build-app
           # flutter build runs pod install; CocoaPods derives the local

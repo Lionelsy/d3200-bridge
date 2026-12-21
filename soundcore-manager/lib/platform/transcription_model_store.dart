@@ -10,7 +10,9 @@
 // State machine: notDownloaded -> downloading -> verifying -> ready | failed.
 // Every download is pinned to the catalog's exact byte size and SHA-256; a
 // custom mirror URL is only a transport override and never weakens those
-// checks. Cancellation keeps the `.part` file for resume; failures delete it.
+// checks. Cancellation and recoverable/validation failures keep the `.part`
+// file for resume; only a corrupt partial (size/checksum/GGUF-magic mismatch)
+// is deleted.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -189,11 +191,13 @@ class TranscriptionModelStore extends ChangeNotifier {
     Directory? rootOverride,
     DateTime Function()? now,
     Duration bodyIdleTimeout = const Duration(seconds: 30),
+    Duration responseHeaderTimeout = const Duration(seconds: 30),
   }) : _platform = platform,
        _httpClientFactory = httpClientFactory,
        _rootOverride = rootOverride,
        _now = now,
-       _bodyIdleTimeout = bodyIdleTimeout;
+       _bodyIdleTimeout = bodyIdleTimeout,
+       _responseHeaderTimeout = responseHeaderTimeout;
 
   /// Process-wide store used by the app.
   static TranscriptionModelStore get instance =>
@@ -217,6 +221,7 @@ class TranscriptionModelStore extends ChangeNotifier {
   final Directory? _rootOverride;
   final DateTime Function()? _now;
   final Duration _bodyIdleTimeout;
+  final Duration _responseHeaderTimeout;
 
   final Map<String, TranscriptionModelState> _states =
       <String, TranscriptionModelState>{};
@@ -591,7 +596,8 @@ class TranscriptionModelStore extends ChangeNotifier {
       await _finishCancelled(task, model, partFile);
       return;
     }
-    if (available < requiredDiskBytesFor(model.bytes)) {
+    final remainingBytes = model.bytes - partLength;
+    if (available < requiredDiskBytesFor(remainingBytes)) {
       await _fail(
         task,
         model,
@@ -777,7 +783,6 @@ class TranscriptionModelStore extends ChangeNotifier {
       final Uri? uri = _parseHttpUri(source.url);
       if (uri == null) {
         lastFailure = TranscriptionModelErrors.invalidSource;
-        await _deletePartIfExists(partFile);
         continue;
       }
       final existing = await _partBytesForAttempt(partFile, model.bytes);
@@ -792,7 +797,9 @@ class TranscriptionModelStore extends ChangeNotifier {
       if (direct.kind == _OutcomeKind.cancelled) return direct;
       if (direct.kind == _OutcomeKind.success) return direct;
       lastFailure = direct.failure ?? lastFailure;
-      await _deletePartIfExists(partFile);
+      if (_shouldDiscardPartial(lastFailure)) {
+        await _deletePartIfExists(partFile);
+      }
 
       if (!direct.fatal &&
           source.kind == TranscriptionModelSourceKind.huggingFace) {
@@ -803,19 +810,25 @@ class TranscriptionModelStore extends ChangeNotifier {
         if (proxy.unsupported) {
           lastFailure = TranscriptionModelErrors.proxyUnsupported;
         } else if (proxy.directive != null) {
+          final retryExisting = await _partBytesForAttempt(
+            partFile,
+            model.bytes,
+          );
           final retried = await _attemptTransfer(
             task,
             model,
             source,
             uri,
             partFile,
-            existingBytes: 0,
+            existingBytes: retryExisting,
             proxyDirective: proxy.directive,
           );
           if (retried.kind == _OutcomeKind.cancelled) return retried;
           if (retried.kind == _OutcomeKind.success) return retried;
           lastFailure = retried.failure ?? lastFailure;
-          await _deletePartIfExists(partFile);
+          if (_shouldDiscardPartial(lastFailure)) {
+            await _deletePartIfExists(partFile);
+          }
         }
       }
     }
@@ -845,7 +858,7 @@ class TranscriptionModelStore extends ChangeNotifier {
       if (existingBytes > 0) {
         request.headers.set(HttpHeaders.rangeHeader, 'bytes=$existingBytes-');
       }
-      final response = await request.close();
+      final response = await request.close().timeout(_responseHeaderTimeout);
       if (task.cancelRequested) {
         return const _DownloadOutcome(kind: _OutcomeKind.cancelled);
       }
@@ -1159,6 +1172,11 @@ class TranscriptionModelStore extends ChangeNotifier {
     );
   }
 
+  bool _shouldDiscardPartial(String error) =>
+      error == TranscriptionModelErrors.sizeMismatch ||
+      error == TranscriptionModelErrors.checksumMismatch ||
+      error == TranscriptionModelErrors.invalidGguf;
+
   Future<void> _fail(
     _ActiveDownload task,
     TranscriptionModel model,
@@ -1167,14 +1185,26 @@ class TranscriptionModelStore extends ChangeNotifier {
   }) async {
     await _closeTaskHandle(task);
     final file = partFile ?? task.partFile;
-    if (file != null) {
+    final discardPartial = _shouldDiscardPartial(error);
+    if (file != null && discardPartial) {
       await _deletePartIfExists(file);
+    }
+    var retained = 0;
+    if (file != null && !discardPartial) {
+      try {
+        if (await file.exists()) {
+          final length = await file.length();
+          if (length > 0 && length <= model.bytes) retained = length;
+        }
+      } catch (_) {
+        retained = 0;
+      }
     }
     _setState(
       TranscriptionModelState(
         modelId: model.id,
         status: TranscriptionModelStatus.failed,
-        downloadedBytes: 0,
+        downloadedBytes: retained,
         totalBytes: model.bytes,
         error: error,
       ),
@@ -1365,6 +1395,7 @@ class TranscriptionModelStore extends ChangeNotifier {
     final uri = _parseHttpUri(trimmed);
     if (uri == null) return null;
     if (!uri.hasAuthority || uri.host.isEmpty) return null;
+    if (uri.userInfo.isNotEmpty) return null;
     return trimmed;
   }
 

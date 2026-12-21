@@ -5,6 +5,7 @@
 # ignored):
 #   dist/r4/pcm2text                    universal arm64 + x86_64 executable
 #   dist/r4/pcm2text-libs/*.dylib       sidecars for the precompiled dlopen mode
+#   dist/r4/backend-mode                explicit marker: prebuilt-dlopen | static
 #
 # Two build paths are supported:
 #   --from-source (--cmake)  build transcribe.cpp v0.6.0 from the pinned tag
@@ -63,7 +64,7 @@ usage() {
   cat <<'EOF'
 Usage: packaging/build-engine.sh [--auto | --from-source | --precompiled] [--rebuild]
 
-  --auto         use --from-source when cmake >= 3.16 is available, else
+  --auto         use --from-source when cmake >= 3.19 is available, else
                  --precompiled (default)
   --from-source  build transcribe.cpp v0.6.0 from the pinned tag/commit with
                  CMake and statically link pcm2text (needs cmake + git)
@@ -152,7 +153,7 @@ cmake_usable() {
   if [ "$major" -gt 3 ]; then
     return 0
   fi
-  if [ "$major" -eq 3 ] && [ "$minor" -ge 16 ]; then
+  if [ "$major" -eq 3 ] && [ "$minor" -ge 19 ]; then
     return 0
   fi
   return 1
@@ -174,11 +175,11 @@ case "$MODE" in
       echo "auto: using source build with $("$CMAKE_BIN" --version | head -n 1)"
     else
       MODE=precompiled
-      echo "auto: cmake not available; using pinned precompiled libraries (dlopen backend)"
+      echo "auto: cmake >= 3.19 not available; using pinned precompiled libraries (dlopen backend)"
     fi
     ;;
   source)
-    cmake_usable || fail "--from-source/--cmake requires cmake >= 3.16 on PATH"
+    cmake_usable || fail "--from-source/--cmake requires cmake >= 3.19 on PATH"
     ;;
   precompiled)
     ;;
@@ -193,6 +194,14 @@ CACHE_OUT="$CACHE/out"
 CACHE_BIN="$CACHE_OUT/pcm2text"
 CACHE_LIBS="$CACHE_OUT/pcm2text-libs"
 CACHE_MODE_FILE="$CACHE_OUT/backend-mode"
+
+backend_mode_marker() {
+  if [ "$MODE" = "precompiled" ]; then
+    printf 'prebuilt-dlopen\n'
+  else
+    printf 'static\n'
+  fi
+}
 CACHE_FINGERPRINT="$CACHE/engine-inputs.sha256"
 
 mkdir -p "$CACHE" "$OUT"
@@ -269,7 +278,7 @@ engine_cache_valid() {
   [ "$stored" = "$actual" ] || return 1
   [ -f "$CACHE_MODE_FILE" ] || return 1
   stored_mode="$(tr -d '[:space:]' < "$CACHE_MODE_FILE" 2>/dev/null || true)"
-  [ "$stored_mode" = "$MODE" ] || return 1
+  [ "$stored_mode" = "$(backend_mode_marker)" ] || return 1
   [ -f "$CACHE_BIN" ] || return 1
   verify_binary "$CACHE_BIN" >/dev/null 2>&1 || return 1
   if [ "$MODE" = "precompiled" ]; then
@@ -294,6 +303,9 @@ install_outputs() {
   else
     rm -rf "$OUT/pcm2text-libs"
   fi
+  tmp="$OUT/.backend-mode.tmp.$$"
+  backend_mode_marker > "$tmp"
+  mv -f "$tmp" "$OUT/backend-mode"
 }
 
 fetch_pinned() { # <url> <dest> <sha256> [expected_bytes]
@@ -315,7 +327,7 @@ fetch_pinned() { # <url> <dest> <sha256> [expected_bytes]
   mkdir -p "$(dirname "$dest")"
   tmp="$dest.part.$$"
   rm -f "$tmp"
-  if ! "$CURL" --noproxy '*' -fsSL --retry 2 --connect-timeout 20 -o "$tmp" "$url"; then
+  if ! "$CURL" --noproxy '*' --proto '=https' -fsSL --retry 2 --connect-timeout 20 --max-time 900 -o "$tmp" "$url"; then
     rm -f "$tmp"
     echo "download failed: $url" >&2
     return 1
@@ -443,7 +455,7 @@ build_precompiled() {
   mkdir -p "$CACHE_OUT"
   cp "$work/pcm2text" "$CACHE_BIN"
   cp -R "$universal_dir" "$CACHE_LIBS"
-  printf 'precompiled\n' > "$CACHE_MODE_FILE"
+  printf 'prebuilt-dlopen\n' > "$CACHE_MODE_FILE"
 }
 
 build_transcribe_lib() { # <arch> <src-dir> <sdk-path>
@@ -607,7 +619,7 @@ EOF
   rm -rf "$CACHE_OUT"
   mkdir -p "$CACHE_OUT"
   cp "$work/pcm2text" "$CACHE_BIN"
-  printf 'source\n' > "$CACHE_MODE_FILE"
+  printf 'static\n' > "$CACHE_MODE_FILE"
 }
 
 step "pcm2text engine build (mode=$MODE, cache=${CACHE#"$ROOT"/})"
@@ -637,6 +649,8 @@ verify_binary "$OUT/pcm2text" || fail "installed binary verification failed"
 if [ "$MODE" = "precompiled" ]; then
   verify_sidecars "$OUT/pcm2text-libs" || fail "installed sidecar verification failed"
 fi
+[ -f "$OUT/backend-mode" ] || fail "installed backend-mode marker is missing"
+[ "$(tr -d '[:space:]' < "$OUT/backend-mode")" = "$(backend_mode_marker)" ] || fail "installed backend-mode marker mismatch"
 
 echo
 echo "Done (nothing was installed system-wide):"
@@ -645,4 +659,5 @@ if [ "$MODE" = "precompiled" ]; then
   ls -lh "$OUT/pcm2text-libs"
 fi
 echo "mode: $MODE"
+echo "backend-mode: $(backend_mode_marker)"
 echo "cache fingerprint: $(cat "$CACHE_FINGERPRINT")"

@@ -63,7 +63,7 @@ extract_array() { # <script> <array-name>; handles one-line and multi-line array
 # ---- lift the real functions and constants -----------------------------------
 BI_FUNCS="$WORK/bi-funcs.sh"
 : > "$BI_FUNCS"
-for fn in load_strings_once ensure_adhoc_signed embed_pcm2text_helper \
+for fn in pcm2text_backend_mode load_strings_once ensure_adhoc_signed embed_pcm2text_helper \
           require_pcm2text_helper require_pcm2text_sidecars; do
   body="$(extract_func "$BUILD_INSTALLER" "$fn")"
   [ -n "$body" ] || { echo "cannot extract $fn from build-installer.sh" >&2; exit 2; }
@@ -88,7 +88,7 @@ awk '
   }
   /^PCM2TEXT_SIDECAR_(DUALS|METAL|ALL)=/ { print; print "" }
 ' "$VERIFY_R4" >> "$R4_FUNCS"
-for fn in pcm2text_minos_pairs pcm2text_minos_le_12 pcm2text_check_minos \
+for fn in pcm2text_dist_backend_mode pcm2text_minos_pairs pcm2text_minos_le_12 pcm2text_check_minos \
           pcm2text_otool_deps pcm2text_check_otool pcm2text_check_strings \
           pcm2text_report_failure check_pcm2text_binary check_pcm2text_sidecars \
           check_pcm2text_in_app; do
@@ -217,6 +217,7 @@ R4_OUT="$WORK/r4.out"
 R4_RC=0
 R4_TEST_OUT="$WORK/empty-out"
 mkdir -p "$R4_TEST_OUT"
+printf 'static\n' > "$R4_TEST_OUT/backend-mode"
 run_r4() { # <function> [args...]
   : > "$R4_OUT"
   (
@@ -356,6 +357,7 @@ cp "$GOOD_LIBS"/*.dylib "$APP/Contents/Resources/pcm2text-libs/"
 R4_TEST_OUT="$WORK/out-with-libs"
 rm -rf "$R4_TEST_OUT"
 mkdir -p "$R4_TEST_OUT/pcm2text-libs"
+printf 'prebuilt-dlopen\n' > "$R4_TEST_OUT/backend-mode"
 cp "$GOOD_LIBS"/*.dylib "$R4_TEST_OUT/pcm2text-libs/"
 run_r4 check_pcm2text_in_app "$APP" "fixture app" payload
 expect_r4_pass "app with a valid helper and sidecars passes"
@@ -381,6 +383,16 @@ APP="$WORK/app-empty"
 make_test_app "$APP"
 run_r4 check_pcm2text_in_app "$APP" "fixture app" payload
 expect_r4_fail "app without the helper reports gate2" "transcription helper is missing" gate2
+
+APP="$WORK/app-bad-mode"
+make_test_app "$APP"
+cp "$GOOD_STUB" "$APP/Contents/Resources/pcm2text"
+mkdir -p "$WORK/out-bad-mode"
+printf 'bogus\n' > "$WORK/out-bad-mode/backend-mode"
+R4_TEST_OUT="$WORK/out-bad-mode"
+run_r4 check_pcm2text_in_app "$APP" "fixture app" payload
+expect_r4_fail "invalid dist backend-mode marker is rejected" "backend-mode marker is missing or invalid" gate2
+R4_TEST_OUT="$WORK/empty-out"
 
 # ---- build-installer.sh functions -------------------------------------------
 echo "==> build-installer require_pcm2text_helper"
@@ -473,9 +485,11 @@ STATIC_SRC="$WORK/static-src"
 rm -rf "$STATIC_SRC"
 mkdir -p "$STATIC_SRC"
 cp "$GOOD_STUB" "$STATIC_SRC/pcm2text"
+printf 'static\n' > "$STATIC_SRC/backend-mode"
 DLOPEN_SRC="$WORK/dlopen-src"
 rm -rf "$DLOPEN_SRC"
 mkdir -p "$DLOPEN_SRC/pcm2text-libs"
+printf 'prebuilt-dlopen\n' > "$DLOPEN_SRC/backend-mode"
 cp "$GOOD_STUB" "$DLOPEN_SRC/pcm2text"
 cp "$GOOD_LIBS"/*.dylib "$DLOPEN_SRC/pcm2text-libs/"
 
@@ -535,6 +549,7 @@ fi
 UNSIGNED_SRC="$WORK/unsigned-src"
 rm -rf "$UNSIGNED_SRC"
 mkdir -p "$UNSIGNED_SRC"
+printf 'static\n' > "$UNSIGNED_SRC/backend-mode"
 cp "$UNSIGNED" "$UNSIGNED_SRC/pcm2text"
 APP="$WORK/embed-unsigned"
 make_test_app "$APP"
@@ -555,6 +570,7 @@ fi
 UNSIGNED_LIBS_SRC="$WORK/unsigned-libs-src"
 rm -rf "$UNSIGNED_LIBS_SRC"
 mkdir -p "$UNSIGNED_LIBS_SRC/pcm2text-libs"
+printf 'prebuilt-dlopen\n' > "$UNSIGNED_LIBS_SRC/backend-mode"
 cp "$GOOD_STUB" "$UNSIGNED_LIBS_SRC/pcm2text"
 cp "$GOOD_LIBS"/*.dylib "$UNSIGNED_LIBS_SRC/pcm2text-libs/"
 for lib in "${PCM2TEXT_SIDECARS[@]}"; do
@@ -587,6 +603,7 @@ expect_bi_ok "require_pcm2text_sidecars accepts sidecars the embed step ad-hoc s
 MISSING_SIDECAR_SRC="$WORK/missing-sidecar-src"
 rm -rf "$MISSING_SIDECAR_SRC"
 mkdir -p "$MISSING_SIDECAR_SRC/pcm2text-libs"
+printf 'prebuilt-dlopen\n' > "$MISSING_SIDECAR_SRC/backend-mode"
 cp "$GOOD_STUB" "$MISSING_SIDECAR_SRC/pcm2text"
 cp "$GOOD_LIBS"/*.dylib "$MISSING_SIDECAR_SRC/pcm2text-libs/"
 rm -f "$MISSING_SIDECAR_SRC/pcm2text-libs/libggml-metal.dylib"
@@ -600,6 +617,7 @@ expect_bi_fail "embed_pcm2text_helper rejects a missing sidecar" "missing transc
 EXTRA_SIDECAR_SRC="$WORK/extra-sidecar-src"
 rm -rf "$EXTRA_SIDECAR_SRC"
 mkdir -p "$EXTRA_SIDECAR_SRC/pcm2text-libs"
+printf 'prebuilt-dlopen\n' > "$EXTRA_SIDECAR_SRC/backend-mode"
 cp "$GOOD_STUB" "$EXTRA_SIDECAR_SRC/pcm2text"
 cp "$GOOD_LIBS"/*.dylib "$EXTRA_SIDECAR_SRC/pcm2text-libs/"
 printf 'unexpected\n' > "$EXTRA_SIDECAR_SRC/pcm2text-libs/extra.txt"
@@ -615,6 +633,14 @@ make_test_app "$APP"
 BI_PCM2TEXT="$WORK/no-such-pcm2text"
 run_bi embed_pcm2text_helper "$APP"
 expect_bi_fail "embed_pcm2text_helper rejects a missing source helper" "transcription helper not found"
+
+APP="$WORK/embed-no-mode"
+make_test_app "$APP"
+BI_PCM2TEXT="$STATIC_SRC/pcm2text"
+rm -f "$STATIC_SRC/backend-mode"
+run_bi embed_pcm2text_helper "$APP"
+expect_bi_fail "embed_pcm2text_helper rejects a missing backend-mode marker" "backend-mode marker is missing or invalid"
+printf 'static\n' > "$STATIC_SRC/backend-mode"
 
 echo "==> build-installer require_pcm2text_sidecars"
 APP="$WORK/sidecar-good"
@@ -642,6 +668,17 @@ BI_PCM2TEXT="$DLOPEN_SRC/pcm2text"
 run_bi require_pcm2text_sidecars "$APP" "staged app"
 expect_bi_fail "require_pcm2text_sidecars rejects missing embedded sidecars" "sidecars not found"
 
+MISSING_LIBS_SRC="$WORK/missing-libs-src"
+rm -rf "$MISSING_LIBS_SRC"
+mkdir -p "$MISSING_LIBS_SRC"
+printf 'prebuilt-dlopen\n' > "$MISSING_LIBS_SRC/backend-mode"
+cp "$GOOD_STUB" "$MISSING_LIBS_SRC/pcm2text"
+APP="$WORK/sidecar-no-source-libs"
+make_test_app "$APP"
+BI_PCM2TEXT="$MISSING_LIBS_SRC/pcm2text"
+run_bi require_pcm2text_sidecars "$APP" "staged app"
+expect_bi_fail "require_pcm2text_sidecars fails closed when prebuilt-dlopen source sidecars are missing" "sidecar directory missing for prebuilt-dlopen helper"
+
 APP="$WORK/sidecar-diff"
 make_test_app "$APP"
 mkdir -p "$APP/Contents/Resources/pcm2text-libs"
@@ -659,6 +696,8 @@ for marker in "${PCM2TEXT_MARKERS[@]}" "${PCM2TEXT_FORBIDDEN_MARKERS[@]}"; do
 done
 grep -qF 'bash "$ROOT/packaging/build-engine.sh"' "$BUILD_INSTALLER" || missing_wiring="$missing_wiring build-engine-invocation"
 grep -qF 'pcm2text_sha256=' "$BUILD_INSTALLER" || missing_wiring="$missing_wiring manifest-sha"
+grep -qF 'prebuilt-dlopen' "$BUILD_INSTALLER" || missing_wiring="$missing_wiring backend-mode-failclosed"
+grep -qF 'backend-mode' "$VERIFY_R4" || missing_wiring="$missing_wiring verify-backend-mode"
 grep -qF 'Contents/Resources/pcm2text' "$BUILD_INSTALLER" || missing_wiring="$missing_wiring payload-path"
 grep -qF 'check_pcm2text_in_app "$DIST_APP" "dist/$APP_NAME" payload' "$VERIFY_R4" || missing_wiring="$missing_wiring verify-dist-app"
 grep -qF 'check_pcm2text_in_app "$PAYLOAD_APP" "installer app payload" payload' "$VERIFY_R4" || missing_wiring="$missing_wiring verify-payload"

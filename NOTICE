@@ -32,6 +32,10 @@ D3200 Bridge 是 macOS App，把飞书版安克录音豆（蓝牙设备名 `soun
   `io.github.lionelsy.d3200mic.driver`，可执行文件 `D3200Mic`，图标
   `D3200Mic.icns`；驱动 bundle 内含 GPL 全文 `LICENSE` 与本修改声明 `NOTICE`。
   GPL 对应源码的获取方式见 `THIRD-PARTY.md` 第 4 节与 `packaging/install-notes.txt`。
+- **engine/**：本项目自有的本地转写 helper（`pcm2text`）C++17 源码、测试与工具，
+  Copyright (c) 2026 Lionelsy，按根 `LICENSE` 的 MIT 授权；其中使用的
+  transcribe.cpp、ggml、miniz、silero_vad 等第三方组件按 `THIRD-PARTY.md` 与
+  `LICENSES/` 中的各自许可授权，模型权重不进入仓库。
 - **其他第三方组件**：flutter_opus（MIT）、libopus 1.4（BSD-3-Clause）、Flutter / Dart
   SDK（BSD-3-Clause）、pointycastle（包级 MIT 全文见
   `LICENSES/pointycastle-4.0.0-LICENSE.txt`；scrypt 子组件为 Apache-2.0，Copyright
@@ -75,7 +79,8 @@ D3200 Bridge 是 macOS App，把飞书版安克录音豆（蓝牙设备名 `soun
 
 - **根许可**：`LICENSE` 是 MIT 全文（Copyright (c) 2026 Lionelsy，另含
   Portions Copyright (c) 2026 Rocky Shi）加一段适用范围说明；它覆盖 `bridge/`、
-  `packaging/`、`examples/`、仓库文档，以及 `soundcore-manager/` 中的本地修改与新增。
+  `packaging/`、`engine/`、`examples/`、仓库文档，以及 `soundcore-manager/` 中的
+  本地修改与新增。
 - **soundcore-manager/**：上游 MIT（Copyright (c) 2026 Rocky Shi，
   `soundcore-manager/LICENSE` 原样保留）；本地修改与新增的 MIT 声明见
   `soundcore-manager/LICENSE.local`，与根许可一致，不替换上游声明。

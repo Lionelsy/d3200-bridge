@@ -78,11 +78,13 @@ PCM 内容，但仍可能包含设备标识与路径。
    资产集或 Release 完整。也可按 [docs/install-from-source.md](docs/install-from-source.md)
    从源码自行构建；文档入口见 [docs/README.md](docs/README.md)。
    校验和只证明文件与清单一致，不能替代来源验证；不要关闭 SIP 或 Gatekeeper。
-5. **本地转写 helper 的随机 token 经命令行参数传递。** `pcm2text` 每次启动由 App 生成新的
-   随机 token 并通过 `--token` 参数传给 helper（同用户进程可能从 `ps` 看到进程参数），
-   所有请求（含 `/health`）需携带 `X-D3200-Token`，缺失或错误返回 401。token 只保存在
-   App 进程内存与本次 helper 进程参数中，不写入配置文件、不写入日志；威胁模型同样假设
-   **单用户 Mac**，不要在多用户或不可信本机进程环境下依赖该 token 作为隔离边界。
+5. **本地转写 helper 的随机 token 经 stdin 管道传递。** `pcm2text` 每次启动由 App 生成新的
+   随机 token，通过 `--token-stdin` 选项从 stdin 读取一行（随后关闭 stdin）传给 helper，
+   不出现在进程参数中（`--token` 仅保留为兼容选项）；token 至少 32 个可打印 ASCII 字节。
+   所有请求（含 `/health`）需携带 `X-D3200-Token`，缺失或错误返回 401。token 只存在于
+   App 进程内存与本次 helper 进程内存 / stdin 管道中，不写入配置文件、不写入日志；同一
+   用户进程仍可能读取该 helper 的 stdin 或内存，威胁模型同样假设 **单用户 Mac**，不要在
+   多用户或不可信本机进程环境下依赖该 token 作为隔离边界。
 
 ## 可选的 ASR 功能
 
@@ -116,17 +118,21 @@ App 保留可选的 ASR（语音转写）功能代码，支持**内置本地引�
   不离开本机。
 - **内置本地引擎边界**：`pcm2text` 只绑定 IPv4 回环 `127.0.0.1` 的动态端口（`--port 0`），
   拒绝非回环 `--host`，进程没有任何出站网络连接；每次启动生成 256-bit 随机 token（仅内存
-  保存，经命令行参数传给同机 helper），所有请求包括 `/health` 都要求 `X-D3200-Token`，
-  缺失或错误在路由与读取请求体之前返回 401；`--parent-pid` 父进程消失时自停，空闲 120 秒
-  （可配置 30–1800 秒）自动退出，也可在设置页「立即释放」；停止时先 SIGTERM，等待 300 ms
-  后仍未退出才 SIGKILL。helper 不记录 token、音频或转写文本；请求体上限 256 MiB、单连接
-  串行处理并带请求头 / 请求体 / 响应写超时。安全边界仍按**单用户 Mac**：同用户进程可能从
-  进程参数读取 token，本地转写也不提供对同用户恶意进程的隔离。
+  保存，经 stdin 管道以 `--token-stdin` 传给同机 helper，不出现在进程参数中），所有请求
+  包括 `/health` 都要求 `X-D3200-Token`，缺失或错误在路由与读取请求体之前返回 401（不等待
+  或读取未鉴权的请求体）；`--parent-pid` 父进程消失时自停，空闲 120 秒（可配置 30–1800 秒）
+  自动退出，也可在设置页「立即释放」；停止时先 SIGTERM，等待 300 ms 后仍未退出才 SIGKILL。
+  helper 不记录 token、音频或转写文本；请求体上限 256 MiB，连接 socket 为非阻塞并带请求头
+  （未鉴权连接 1 秒）、请求体与响应写超时；HTTP 服务使用有界工作线程池（16 线程、队列 64，
+  超载时拒绝新连接），推理后端由互斥量串行处理，因此慢连接 / 未鉴权请求不会无限占用或饿死
+  正常请求，未读取的大响应也不会阻塞空闲退出或 SIGTERM。安全边界仍按**单用户 Mac**：同
+  用户进程仍可能读取同一 helper 的 stdin 或内存，本地转写也不提供对同用户恶意进程的隔离。
 - **模型下载与校验**：模型目录是纯数据（4 档 OSI 开源模型，每条固定字节数、SHA-256、
   文件名与许可）；下载前检查可用空间不少于模型体积的 1.2 倍，先写 `.part`（支持续传），
   完成后校验固定字节数、SHA-256 与 GGUF 魔数，通过后才原子改名并写入 `manifest.json`；
-  取消保留 `.part` 供续传，失败会清理本次 `.part`。自定义镜像仍按目录中固定的 SHA-256
-  校验，不因镜像来源放宽校验；模型写入 App 沙箱容器
+  取消及校验 / 磁盘 / 瞬时网络失败都保留 `.part` 供续传，仅在固定字节数、SHA-256 或 GGUF
+  魔数不符时清理本次 `.part`；响应头有 30 秒总超时，续传前按剩余字节 × 1.2 检查磁盘空间；
+  自定义镜像拒绝包含 userinfo 的 URL，仍按目录中固定的 SHA-256 校验，不因镜像来源放宽校验；模型写入 App 沙箱容器
   `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/<fileName>`。
   模型权重来自公开源，本项目未对权重做独立法律核验，也不对权重再许可；模型文件只按固定
   校验和与格式校验，不承诺对恶意构造模型的内容安全审计，请只从你信任的目录来源 / 镜像下载。
@@ -140,7 +146,7 @@ App 保留可选的 ASR（语音转写）功能代码，支持**内置本地引�
 - ASR 的 API Key / Access Token / APISecret 等凭据不要写进命令行参数（会出现在同机其他
   用户的 `ps` 输出里）或提交到仓库；用 App 内的 profile 凭据存储或环境变量。日志与错误
   信息会对常见凭据形式脱敏，但脱敏不能替代人工检查，公开前请再次核对。本地引擎的随机
-  token 由 App 生成并经命令行参数传给同机 helper，不能当作跨用户隔离凭据。
+  token 由 App 生成并经 stdin 管道以 `--token-stdin` 传给同机 helper，不出现在进程参数中，但不能当作跨用户隔离凭据。
 - 云端适配器只通过本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端
   验证；服务商接口、模型可用性、配额与计费以官方为准。本地引擎的离线测试覆盖回环鉴权、
   父进程 / 空闲退出、模型校验与错误路径，但真实 App 内的模型下载、沙箱内 helper 启动、
@@ -152,11 +158,13 @@ App 保留可选的 ASR（语音转写）功能代码，支持**内置本地引�
 - 驱动从 `blackhole-src/` 源码构建（`packaging/build-driver.sh`，产物
   `dist/r4/D3200Mic.driver`），App 从 `soundcore-manager/` 构建；桥接从 `bridge/` 源码
   构建，不下载预编译 helper。本地转写 helper 从 `engine/` 源码构建
-  （`packaging/build-engine.sh`，产物 `dist/r4/pcm2text` 及可选的 `pcm2text-libs/`）：
-  `--from-source` 使用固定 tag/commit 的 `transcribe.cpp` v0.6.0 源码静态链接，
-  `--precompiled` 使用固定版本并按 SHA-256 校验的官方预编译库，两种路径都不下载模型权重。
-  该脚本不安装任何东西、不调用 `sudo`，产物由 `packaging/build-installer.sh` 嵌入
-  `Contents/Resources/pcm2text` 并 ad-hoc 重签。
+  （`packaging/build-engine.sh`，产物 `dist/r4/pcm2text`、`dist/r4/backend-mode` 及预编译模式下
+  的 `pcm2text-libs/`）：`--from-source` 使用固定 tag/commit 的 `transcribe.cpp` v0.6.0 源码
+  静态链接（CMake ≥ 3.19），`--precompiled` 使用固定版本并按 SHA-256 校验的官方预编译库
+  （dlopen sidecar），`--auto` 在 CMake 不足时回退 `--precompiled`；两种路径都不下载模型
+  权重。该脚本不安装任何东西、不调用 `sudo`；`build-installer.sh` 每次调用它并按
+  `backend-mode` fail-closed 校验 sidecar，嵌入 `Contents/Resources/pcm2text` 并 ad-hoc
+  重签。
 - BLE 由 App 内原生 Swift 层（`soundcore-manager/macos/Runner/Ble/`）直接使用系统框架
   CoreBluetooth，不再经过第三方 BLE 插件。
 - `flutter build` 会通过 CocoaPods 拉取 pod 源码，版本由已入库的

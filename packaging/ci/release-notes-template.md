@@ -18,7 +18,9 @@ shasum -a 256 -c SHA256SUMS.txt
 
 **安装与使用要点：** 一键安装包支持 macOS 12 及以上、Apple Silicon 与 Intel（universal）；用 pkg 安装不需要开发环境，但需要管理员密码。安装后，在系统「声音 → 输入」与 Typeless 麦克风中选择 **`soundcore Work`**（Typeless 选 `Auto-detect (soundcore Work)` 或 `soundcore Work`）；不要选 `BlackHole2ch`，也不要创建聚合设备。
 
-**从源码构建：** 若 Release 资产不可用，可在 macOS 13.5+、Xcode 15+、Flutter 3.50.0 stable（Flutter 3.47–3.49 未在本项目验证）与 CocoaPods（`flutter build macos` 会触发 `pod install`）环境按 [docs/install-from-source.md]({{REPO_URL}}/blob/{{TAG}}/docs/install-from-source.md) 构建。
+**本地转写 helper 与模型权重：** App 内置本地转写 helper `pcm2text`（`Contents/Resources/pcm2text`，使用预编译 dlopen 后端时随附 `Contents/Resources/pcm2text-libs/` 五个 sidecar），用于本地 ASR；本 Release **不包含任何模型权重**，用户需在设置页自行下载约 0.5–1.3 GB 的 GGUF 模型并核对 SHA-256。本地转写链路尚未完成真机/真实权重验收，模型下载、硬件转写质量与性能以实际部署机为准。
+
+**从源码构建：** 若 Release 资产不可用，可在 macOS 13.5+、Xcode 15+、Flutter 3.50.0 stable（Flutter 3.47–3.49 未在本项目验证）与 CocoaPods（`flutter build macos` 会触发 `pod install`）环境按 [docs/install-from-source.md]({{REPO_URL}}/blob/{{TAG}}/docs/install-from-source.md) 构建；本地转写 helper 需要 `packaging/build-engine.sh`（无 CMake >= 3.19 时使用预编译 dlopen 路径，需联网校验固定 tag 的哈希）。
 
 **两个同名的 `soundcore Work`：** 蓝牙设备（录音豆广播名，App 靠它发现硬件）与虚拟麦克风（`{{DRIVER_BUNDLE}}` 提供的 HAL 设备）显示名相同，但属于两个不同对象；排查时先确认你操作的是系统输入里的音频设备，还是蓝牙列表里的硬件。
 
@@ -65,7 +67,9 @@ shasum -a 256 -c SHA256SUMS.txt
 
 **Installation and usage highlights:** the one-click installer supports macOS 12 or later on Apple Silicon and Intel (universal); installing from the pkg needs no development environment, only an administrator password. After installation, select **`soundcore Work`** in System Settings (System Preferences on macOS 12) → Sound → Input and as the Typeless microphone (choose `Auto-detect (soundcore Work)` or `soundcore Work` in Typeless); do not select `BlackHole2ch` and do not create an Aggregate Device.
 
-**Building from source:** if the Release assets are unavailable, build from source with [docs/install-from-source.en.md]({{REPO_URL}}/blob/{{TAG}}/docs/install-from-source.en.md) on macOS 13.5+, Xcode 15+, Flutter 3.50.0 stable (Flutter 3.47–3.49 is not tested by this project) and CocoaPods (`flutter build macos` runs `pod install`).
+**Local transcription helper and model weights:** the app bundles the local transcription helper `pcm2text` (`Contents/Resources/pcm2text`, plus the five `Contents/Resources/pcm2text-libs/` sidecars when built with the precompiled dlopen backend) for local ASR; this Release **does not include any model weights**. Users download the approximately 0.5–1.3 GB GGUF model themselves in Settings with SHA-256 verification. The local transcription path has not yet completed real-device / real-weight acceptance; model download, transcription quality and performance depend on the actual deployment machine.
+
+**Building from source:** if the Release assets are unavailable, build from source with [docs/install-from-source.en.md]({{REPO_URL}}/blob/{{TAG}}/docs/install-from-source.en.md) on macOS 13.5+, Xcode 15+, Flutter 3.50.0 stable (Flutter 3.47–3.49 is not tested by this project) and CocoaPods (`flutter build macos` runs `pod install`); the local transcription helper needs `packaging/build-engine.sh` (without CMake >= 3.19 it uses the pinned precompiled dlopen path, which needs network access to verify fixed-tag hashes).
 
 **Two different objects named `soundcore Work`:** the Bluetooth device (the recorder's advertised name, which the app uses to discover the hardware) and the virtual microphone (the HAL device provided by `{{DRIVER_BUNDLE}}`) share the same display name but are two different objects; when troubleshooting, first confirm whether you are looking at an audio device under system input or hardware in the Bluetooth list.
 

@@ -52,7 +52,11 @@
   `D3200 Mic`）、ad-hoc 重签、校验，再 `pkgbuild` 出 `D3200Mic-Driver.pkg`。
 - `build-installer.sh`：默认复用已有 Release App；`--build-app` 才会先在
   `soundcore-manager/` 里执行一次 `flutter build macos --release`，然后编译 universal
-  桥接、嵌入、重签并打包。
+  桥接、嵌入、重签并打包。脚本**每次都会**运行 `packaging/build-engine.sh` 构建或校验
+  `pcm2text`（`--auto`：CMake ≥3.19 可用时静态源码构建，否则使用固定 SHA-256 的预编译
+  dlopen 库），避免复用旧 helper；后端模式写入 `dist/r4/backend-mode`
+  （`prebuilt-dlopen` / `static`），`prebuilt-dlopen` 必须带 `pcm2text-libs/` 全部 5 个
+  sidecar，`static` 不得带 sidecar，缺失或矛盾一律 fail-closed。
 
 **打包顺序固定**：先 `build-driver.sh`，再 `build-installer.sh`；`build-installer.sh`
 末尾会自动跑 `verify-r4.sh --require-deployable`。不要反过来，也不要在构建前先跑
@@ -123,9 +127,10 @@ Release App 的默认路径是
 | `D3200Mic-Driver.pkg` | 只安装/修复虚拟声卡驱动 |
 | `INSTALL-NOTES.txt` | 给最终用户的说明（源自 `packaging/install-notes.txt`） |
 | `uninstall.sh` | 卸载脚本（逐字节复制 `packaging/uninstall.sh`） |
-| `build-manifest.txt` | 构建指纹：`built_at`、`driver_sha256`、`driver_source`、`app_aot_marker`、`app_name`。只有构建自检与 `--require-deployable` 都通过后才保留 |
+| `build-manifest.txt` | 构建指纹：`built_at`、`driver_sha256`、`driver_source`、`app_aot_marker`、`app_name`、`pcm2text_sha256`、`pcm2text_backend_mode`。只有构建自检与 `--require-deployable` 都通过后才保留 |
 | `SHA256SUMS` | `checksums.sh write` 生成：覆盖 installer、驱动 pkg、安装说明、`uninstall.sh` 与存在的 `build-manifest.txt`；不包含自身或目录 |
 | `r4/D3200Mic.driver` | 驱动 bundle（universal），含 `Contents/Resources/LICENSE` 与 `NOTICE` |
+| `r4/pcm2text` | 本地转写 helper（universal）；另有 `r4/backend-mode` 标记与预编译模式的 `r4/pcm2text-libs/` |
 | `r4/D3200Mic-Driver.pkg` | 驱动包（与顶层同名包内容等价） |
 | `LICENSE` / `NOTICE` / `THIRD-PARTY.md` / `LICENSES/` | 构建时随 App 与 dist 一起分发（在签名前写入） |
 
@@ -139,11 +144,14 @@ Release App 的默认路径是
    校验架构与名称，最后 `pkgbuild` 出驱动包。
 2. `build-installer.sh`：预检驱动身份（bundle ID / `CFBundleName` / 可执行文件名）；
    按需构建 App（仅 `--build-app`），并检查 AOT 镜像是否含 `helper args parent-pid` 与
-   `--parent-pid` 标记；旧 App 会被拒绝。
+   `--parent-pid` 标记；旧 App 会被拒绝。随后每次运行 `packaging/build-engine.sh`
+   并校验 `backend-mode` 与 `pcm2text-libs/` sidecar 契约（fail-closed）。
 3. 用 `swiftc` 分别编译 arm64 / x86_64 的 `pcm2blackhole`，`lipo` 合成 universal。
-4. 把桥接放进 `App/Contents/Resources/pcm2blackhole`，用显式 `Release.entitlements`
+4. 把桥接放进 `App/Contents/Resources/pcm2blackhole`，把 `pcm2text`（及预编译模式的
+   `pcm2text-libs/`）放进 `App/Contents/Resources/`，用显式 `Release.entitlements`
    重签 App，并断言无 `get-task-allow`、helper 含 `--parent-pid`、驱动相关字符串为
-   `soundcore Work` / `io.github.lionelsy.d3200mic.driver`。
+   `soundcore Work` / `io.github.lionelsy.d3200mic.driver`、`pcm2text` 与 sidecar 为
+   ad-hoc 签名且 `pcm2text_sha256` 写入 manifest。
 5. 把驱动打成一键包里的驱动组件：`preinstall` 按文件名 + bundle ID 清理两个历史遗留
    驱动（ID 不符、symlink、不可读一律失败退出，绝不误删），`postinstall` 用
    `/usr/bin/killall coreaudiod` 重载 CoreAudio（macOS 没有 `/bin/killall`）；再用
@@ -195,11 +203,12 @@ SHA256SUMS 并以非零退出。
 ./packaging/tests/checksum-manifest-test.sh    # SHA256SUMS 与归档逻辑
 ./packaging/tests/embedded-helper-test.sh      # 内嵌 helper 标记（没有 Debug App 时 SKIP）
 ./packaging/tests/driver-identity-test.sh      # preinstall 的驱动身份/误删防护
+./packaging/tests/engine-helper-test.sh        # pcm2text backend-mode、sidecar 与 verify-r4 fail-closed 契约
 ```
 
 另外 `packaging/verify-offline.sh` 是不依赖硬件/驱动的离线门禁：第一个阶段就是
-`verify-license.sh`，随后是静态分析、全量 Flutter 测试、临时 `TMPDIR`/`HOME` 隔离、
-debug 构建与 native RunnerTests。它不安装任何东西。
+`verify-license.sh`，随后是 `engine/tests/run.sh`、静态分析、全量 Flutter 测试、临时
+`TMPDIR`/`HOME` 隔离、debug 构建与 native RunnerTests。它不安装任何东西。
 
 `packaging/verify-input-mute.sh` 是驱动输入不受输出静音影响的验证脚本：默认需要真实
 设备；`--source-only` 只做静态检查，可在没有录音豆时运行。
@@ -263,7 +272,7 @@ App 首次打开都可能被 Gatekeeper 拦截：右键 pkg/App → 打开，或
 ## 许可
 
 根 `LICENSE` 已定稿：MIT（Copyright (c) 2026 Lionelsy，另含 Portions Copyright
-(c) 2026 Rocky Shi），覆盖 `bridge/`、`packaging/`、`examples/`、仓库文档，以及
+(c) 2026 Rocky Shi），覆盖 `bridge/`、`packaging/`、`engine/`、`examples/`、仓库文档，以及
 `soundcore-manager/` 中的本地修改与新增。
 
 - **soundcore-manager/**：上游代码保持 MIT（Copyright (c) 2026 Rocky Shi，

@@ -26,13 +26,14 @@
 与按需模型管理；以下只记录代码、测试与构建层面的变化。离线检查与单元测试通过不等于真机
 验收：真实 App 内的模型下载、沙箱内 helper 启动、真实语音转写质量 / 速度 / 内存、长音频与
 30 分钟 soak、自定义镜像、Intel 原生与 macOS 12 / 13 等仍须在部署机实测，不在此标记为已验证。
+本地引擎与模型管理属于当前 `main` / 下一版本未发布内容，`v1.3.0` 发布二进制不含 `pcm2text` helper 或模型权重。
 
 ### Added
 
 - **内置本地转写引擎 `pcm2text`**：`engine/` 提供 C++17 本地转写 helper（transcribe.cpp
   v0.6.0），随 App 分发到 `Contents/Resources/pcm2text`；只绑定回环 `127.0.0.1` 的动态
-  端口（`--port 0`），无出站网络，每次启动生成 256-bit 随机 token（仅内存保存、经命令行
-  参数传给同机 helper），所有请求（含 `/health`）要求 `X-D3200-Token`，内置长音频 VAD
+  端口（`--port 0`），无出站网络，每次启动生成 256-bit 随机 token（仅内存保存、经 stdin 管道
+  以 `--token-stdin` 传给同机 helper，不出现在进程参数中），所有请求（含 `/health`）要求 `X-D3200-Token`，内置长音频 VAD
   切分、空闲超时退出与 `--parent-pid` 自停；`engine/tests/run.sh` 覆盖离线 stub、VAD 与
   鉴权 / 生命周期测试，`packaging/build-engine.sh` 产出 universal 二进制并校验 `minos` 与
   动态库依赖。
@@ -41,7 +42,7 @@
   large-v3-turbo Q5_K_M；Apache-2.0 / MIT），每条固定字节数、SHA-256、文件名与许可；默认
   不下载权重、未启用不启动 helper，仅在用户点击下载 / 续传时连接模型来源或自定义镜像。下载
   前检查可用空间 ≥1.2×，先写 `.part`（支持续传），完成后校验固定字节数、SHA-256 与 GGUF
-  魔数并原子写入 `manifest.json`；取消保留 `.part`，失败清理 `.part`，支持删除模型并释放
+  魔数并原子写入 `manifest.json`；取消及校验 / 磁盘 / 瞬时网络失败保留 `.part` 供续传，仅在大小、SHA-256 或 GGUF 魔数不符时清理本次 `.part`；支持删除模型并释放
   空间，自定义镜像仍按固定 SHA-256 校验。
 - **本地引擎监督器与原生通道**：`TranscriptionEngineService` 按需启动 `pcm2text`、解析
   `ready` 动态端口、120 秒可配空闲退出与「立即释放」、退避重启、防休眠 activity 与
