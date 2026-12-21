@@ -475,6 +475,10 @@ class FakeAsrServer {
   /// Delays the batch response (does not affect the WAV that was uploaded).
   Duration transcriptionDelay = Duration.zero;
 
+  /// Optional async gate awaited before any batch response (after the upload
+  /// is recorded and before [transcriptionDelay]).
+  Future<void> Function(FakeBatchUpload upload)? transcriptionGate;
+
   /// When [transcriptionStatus] (or the per-upload override) is 3xx, this
   /// `Location` is sent so a test can prove the client does not follow it.
   String? transcriptionLocation;
@@ -681,6 +685,8 @@ class FakeAsrServer {
       return;
     }
 
+    final gate = transcriptionGate;
+    if (gate != null) await gate(upload);
     if (transcriptionDelay > Duration.zero) {
       await Future<void>.delayed(transcriptionDelay);
     }

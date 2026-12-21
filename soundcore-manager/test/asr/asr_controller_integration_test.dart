@@ -625,6 +625,51 @@ void main() {
     await _stopFlow(c, ble);
   });
 
+  test('本地转写 incomplete error 后不落库前缀（内存与 transcripts.json 皆无）', () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    final fileId = _newFileId();
+
+    await c.setAsrEnabled(true);
+    final token = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+    final ref = await _currentRef(c, fileId);
+    final path = await _exportPath(c, fileId);
+
+    asr.emit(
+      AsrEvent(type: 'partial', takeToken: token, fileId: fileId, text: '半截前缀'),
+    );
+    await _until(() => c.recordingView(ref).text == '半截前缀');
+
+    asr.emit(
+      AsrEvent(
+        type: 'error',
+        takeToken: token,
+        fileId: fileId,
+        code: AsrErrorKeys.localTranscriptionIncomplete,
+      ),
+    );
+    asr.setHealth(AsrServiceHealth.failed);
+    await _until(() => c.recordingView(ref).text == '');
+    await _stopFlow(c, ble);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(c.transcriptsByFileId[fileId], isNull);
+    expect(c.transcriptsByPath[path], isNull);
+    await TranscriptStore.debugDrainPendingWrites();
+    final persisted = await TranscriptStore.load();
+    expect(persisted.byFileId.containsKey(fileId), isFalse);
+    expect(persisted.byPath.containsKey(path), isFalse);
+    final transcriptsFile = await appTestTranscriptsFile();
+    final raw = await transcriptsFile.exists()
+        ? await transcriptsFile.readAsString()
+        : '';
+    expect(raw, isNot(contains('半截前缀')));
+    expect(raw, isNot(contains('$fileId')));
+  });
+
   test('takeSuperseded 边沿：给被顶掉的 token 发 {op:stop}、partial 立即清', () async {
     final store = _newStore();
     await store.load();

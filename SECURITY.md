@@ -162,9 +162,10 @@ App 保留可选的 ASR（语音转写）功能代码，支持**内置本地引�
   的 `pcm2text-libs/`）：`--from-source` 使用固定 tag/commit 的 `transcribe.cpp` v0.6.0 源码
   静态链接（CMake ≥ 3.19），`--precompiled` 使用固定版本并按 SHA-256 校验的官方预编译库
   （dlopen sidecar），`--auto` 在 CMake 不足时回退 `--precompiled`；两种路径都不下载模型
-  权重。该脚本不安装任何东西、不调用 `sudo`；`build-installer.sh` 每次调用它并按
-  `backend-mode` fail-closed 校验 sidecar，嵌入 `Contents/Resources/pcm2text` 并 ad-hoc
-  重签。
+  权重。CI 与 Release 流程固定 `PCM2TEXT_ENGINE_MODE=--precompiled`，静态 `--from-source`
+  路径尚未在 CI 或 Release 构建中验收（本机也缺少部分构建工具链时未构建）。该脚本不安装
+  任何东西、不调用 `sudo`；`build-installer.sh` 每次调用它并按 `backend-mode` fail-closed
+  校验 sidecar，嵌入 `Contents/Resources/pcm2text` 并 ad-hoc 重签。
 - BLE 由 App 内原生 Swift 层（`soundcore-manager/macos/Runner/Ble/`）直接使用系统框架
   CoreBluetooth，不再经过第三方 BLE 插件。
 - `flutter build` 会通过 CocoaPods 拉取 pod 源码，版本由已入库的

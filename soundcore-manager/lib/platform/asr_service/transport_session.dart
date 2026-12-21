@@ -27,6 +27,7 @@ extension _AsrServiceTransportSession on AsrService {
           _setHealth(AsrServiceHealth.unavailable);
           _setDetail(prepared.reason);
         }
+        _failPendingTakes('start_failed');
         return;
       }
       _setHealth(AsrServiceHealth.ready);
@@ -42,6 +43,7 @@ extension _AsrServiceTransportSession on AsrService {
       _log('[ASR] start failed: $safe');
       _setFailedHealth(AppL10n.current.asrErrorConnectFailed(safe));
       _emitServiceError('start_failed');
+      _failPendingTakes('start_failed');
     }
   }
 

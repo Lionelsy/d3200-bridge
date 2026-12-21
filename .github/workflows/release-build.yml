@@ -107,10 +107,12 @@ jobs:
           # pcm2text: always build the pinned precompiled dlopen lane until
           # the CMake >= 3.19 source path has real-machine acceptance.
           # build-engine.sh verifies pinned hashes, arch/minos/otool markers,
-          # ad-hoc signatures and writes dist/r4/backend-mode.
+          # ad-hoc signatures and writes dist/r4/backend-mode. The installer
+          # inherits PCM2TEXT_ENGINE_MODE so its own build-engine.sh call
+          # cannot fall back to --auto/--from-source.
           ./packaging/build-engine.sh --precompiled
           ./packaging/build-driver.sh
-          ./packaging/build-installer.sh --build-app
+          PCM2TEXT_ENGINE_MODE=--precompiled ./packaging/build-installer.sh --build-app
           # flutter build runs pod install; CocoaPods derives the local
           # flutter_opus SPEC CHECKSUM from the machine-specific pub cache
           # path, so Podfile.lock changes even with dependencies locked.

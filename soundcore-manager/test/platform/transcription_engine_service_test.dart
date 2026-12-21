@@ -418,6 +418,80 @@ void main() {
     });
 
     test(
+      'keep-ready restarts an already-ready idle-mode helper with idle=0',
+      () async {
+        final rig = _Rig();
+        final firstFuture = rig.service.ensureReady(
+          modelId: 'm1',
+          modelPath: '/tmp/a.gguf',
+          idleTimeoutSeconds: 120,
+        );
+        final p1 = await _waitForProcess(rig.processes, 0);
+        expect(_argValue(rig.launches.single, '--idle-timeout'), '120');
+        _emitReady(p1, 46101);
+        final first = await firstFuture;
+
+        rig.service.setKeepReadyDuringRecording(true);
+        final secondFuture = rig.service.ensureReady(
+          modelId: 'm1',
+          modelPath: '/tmp/a.gguf',
+          idleTimeoutSeconds: 120,
+        );
+        final p2 = await _waitForProcess(rig.processes, 1);
+        expect(p1.kills, contains(ProcessSignal.sigterm));
+        expect(rig.launches, hasLength(2));
+        expect(_argValue(rig.launches[1], '--idle-timeout'), '0');
+        _emitReady(p2, 46102);
+        final second = await secondFuture;
+        expect(second.baseUrl.port, 46102);
+        expect(second.token, isNot(first.token));
+        expect(
+          rig.service.health.value,
+          const TranscriptionEngineHealth(
+            state: TranscriptionEngineState.ready,
+            port: 46102,
+          ),
+        );
+        await rig.service.stop();
+      },
+    );
+
+    test(
+      'releasing keep-ready reclaims an idle=0 helper after the configured timeout',
+      () async {
+        final rig = _Rig();
+        rig.service.setKeepReadyDuringRecording(true);
+        final future = rig.service.ensureReady(
+          modelId: 'm1',
+          modelPath: '/tmp/a.gguf',
+          idleTimeoutSeconds: 1,
+        );
+        final process = await _waitForProcess(rig.processes, 0);
+        expect(rig.launches, hasLength(1));
+        expect(_argValue(rig.launches.single, '--idle-timeout'), '0');
+        _emitReady(process, 46110);
+        await future;
+
+        rig.service.setKeepReadyDuringRecording(false);
+        await _settle();
+        expect(
+          rig.service.health.value.state,
+          TranscriptionEngineState.ready,
+          reason: 'the warm helper stays available until the idle timeout',
+        );
+        expect(rig.launches, hasLength(1));
+        await _waitUntil(
+          () =>
+              rig.service.health.value.state ==
+              TranscriptionEngineState.stopped,
+          description: 'idle reclaim stopped the helper',
+          timeout: const Duration(seconds: 3),
+        );
+        expect(process.kills, contains(ProcessSignal.sigterm));
+      },
+    );
+
+    test(
       'setKeepReadyDuringRecording uses idle-timeout 0 for new spawns',
       () async {
         final rig = _Rig();

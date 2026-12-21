@@ -1477,6 +1477,7 @@ class AsrService {
         );
         _setDetail(prepared.reason);
         if (failed) _emitServiceError('probe_failed');
+        _failPendingTakes('probe_failed');
         return AsrAvailability.unavailable(prepared.reason);
       }
       _setHealth(_started ? AsrServiceHealth.ready : AsrServiceHealth.stopped);
@@ -1496,6 +1497,7 @@ class AsrService {
       _setHealth(AsrServiceHealth.failed);
       _setDetail(reason);
       _emitServiceError('probe_failed');
+      _failPendingTakes('probe_failed');
       return AsrAvailability.unavailable(reason);
     }
   }

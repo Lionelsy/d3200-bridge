@@ -125,6 +125,26 @@ extension _AsrServiceEventsHealth on AsrService {
     _emit(AsrEvent(type: 'error', takeToken: 0, code: code));
   }
 
+  /// Fails takes queued while health was `starting` and clears them so a
+  /// later ready transition cannot start them late (and leak a PcmTap client
+  /// plus a keep-ready reference).
+  void _failPendingTakes(String code) {
+    if (_pending.isEmpty) return;
+    final queued = _pending.toList(growable: false);
+    _pending.clear();
+    for (final item in queued) {
+      _emit(
+        AsrEvent(
+          type: 'error',
+          takeToken: item.token,
+          fileId: item.fileId,
+          code: code,
+        ),
+      );
+      _fileIds.remove(item.token);
+    }
+  }
+
   void _emit(AsrEvent event) {
     if (_events.isClosed) return;
     _events.add(event);

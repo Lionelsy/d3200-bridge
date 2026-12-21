@@ -690,10 +690,16 @@ def test_health_and_auth():
             "Content-Length: 2000000\r\n\r\n" % wrong_sentinel
         ).encode("latin-1")
         started = time.monotonic()
-        status, _headers, _body = parse_http(raw_exchange(port, head, timeout=3.0))
+        status, headers, _body = parse_http(
+            raw_exchange(port, head, timeout=3.0, half_close=False)
+        )
         elapsed = time.monotonic() - started
         assert status == 401, status
-        assert elapsed < 2.0, "401 waited for request body (%.2fs)" % elapsed
+        assert headers.get("connection") == "close", headers
+        # The write side stayed open and no body byte was sent: a fast 401
+        # proves the server answered without waiting for/reading the declared
+        # 2 MB request body.
+        assert elapsed < 0.5, "401 waited for request body (%.2fs)" % elapsed
 
         text = inference_text(post_inference(port, short_wav(0.5)))
         segs = parse_segments(text)
@@ -1131,10 +1137,16 @@ def test_queue_starvation_and_large_response():
                 ).encode("latin-1")
             )
             started = time.monotonic()
-            status, _headers, _body = parse_http(raw.recv(65536))
+            status, headers_401, _body = parse_http(raw.recv(65536))
             elapsed_401 = time.monotonic() - started
             assert status == 401, status
-            assert elapsed_401 < 1.0, "401 blocked %.2fs" % elapsed_401
+            assert headers_401.get("connection") == "close", headers_401
+            # Zero request-body bytes were sent and the socket was never
+            # half-closed: responding in well under the 1 s drain deadline
+            # proves the server did not read/wait for the declared 2 MB body.
+            assert elapsed_401 < 0.5, "401 blocked %.2fs" % elapsed_401
+            raw.settimeout(1.0)
+            assert raw.recv(1) == b"", "server kept the unauthorized connection open"
 
             started = time.monotonic()
             status, _headers, body = http_request(

@@ -17,11 +17,12 @@ C++17 executable that serves a loopback-only HTTP API and calls the
 ## Command line
 
 ```
-pcm2text --token <token> --model <path> [options]
+pcm2text --token-stdin --model <path> [options]
   --parent-pid <pid>          exit when the parent process disappears
   --host <addr>               bind address; only 127.0.0.1 is accepted (default 127.0.0.1)
   --port <n|0>                TCP port; 0 asks the kernel for a free port (default 0)
-  --token <token>             required X-D3200-Token value for every request
+  --token-stdin               read the X-D3200-Token value from one stdin line, then close stdin (recommended)
+  --token <token>             compatibility only: pass the token in argv (prefer --token-stdin)
   --model <path>              required model file path
   --language <auto|zh|en|..>  default transcription language (default auto)
   --idle-timeout <seconds>    exit after this long with no requests; 0 disables (default 120)
@@ -30,8 +31,12 @@ pcm2text --token <token> --model <path> [options]
   -h, --help                  show usage and exit 0
 ```
 
-`--token` must be non-empty printable ASCII without whitespace. Invalid
-arguments print `pcm2text failed {"reason":"..."}` on stderr and exit non-zero.
+The token must be at least 32 printable ASCII bytes without whitespace. With
+`--token-stdin` the helper reads one line from stdin (stripping CR/LF) and
+then closes stdin; the token never appears in process arguments. `--token`
+and `--token-stdin` are mutually exclusive. Invalid arguments print
+`pcm2text failed {"reason":"..."}` on stderr and exit non-zero without ever
+echoing the token.
 
 ## Endpoints
 
@@ -43,9 +48,17 @@ All responses are `application/json` with `Connection: close`.
 | `POST` | `/inference` | multipart/form-data with `file` (16 kHz mono PCM16 WAV) and optional `language` / `response_format=json` -> `200 {"text":"..."}` |
 | `POST` | `/v1/audio/transcriptions` | same semantics as `/inference` |
 
+When the backend reports `TRANSCRIBE_ERR_OUTPUT_TRUNCATED` or
+`TRANSCRIBE_ERR_OUTPUT_REPETITION`, the response keeps the partial text and
+adds `"truncated":true` plus a short `"notice"` string so callers can mark
+the transcript as incomplete; the `pcm2text inference` log line carries the
+same `truncated`/`notice` fields.
+
 Auth (`X-D3200-Token`) is checked before routing or reading the request body:
 
-- missing or wrong token -> `401 {"error":"unauthorized"}` (on every path)
+- missing or wrong token -> `401 {"error":"unauthorized"}` (on every path);
+  the server discards only already-buffered bytes without waiting for a
+  declared body, so an unauthenticated slow client cannot pin a worker
 - unknown path -> `404 {"error":"not found"}`
 - wrong method on a known path -> `405 {"error":"method not allowed"}`
 - `POST /inference` while the model is still loading -> `503 {"error":"loading model"}`
@@ -59,14 +72,19 @@ supported. Bodies are capped at 256 MiB; processing holds the request body
 plus the decoded float PCM in memory (`int16` -> `float` is roughly 2x the
 WAV data size), so peak memory for a maximum-size request can exceed the cap.
 
-The server processes one connection at a time. While the model loads on a
-background thread, `/health` is answered with `503` and `POST /inference`
+The HTTP server accepts connections on the loopback listener and hands them
+to a bounded worker pool (16 worker threads, queue of 64; when the queue is
+full new connections are closed instead of stalling the accept loop).
+Inference calls are serialized by a mutex so one model processes requests in
+order while `/health` and auth checks can proceed. While the model loads on
+a background thread, `/health` is answered with `503` and `POST /inference`
 answers `503`.
 
 All socket waits use short poll slices and are bounded by total phase
-deadlines: request headers 5 s, request body 10 s, early-error drain 1 s and
-response writes 10 s. A trickling or stalled client cannot pin the server
-indefinitely; a head or body timeout returns `408 Request Timeout`. Waits also
+deadlines: request headers 1 s, request body 10 s, bounded early-error drain
+1 s and response writes 10 s. Accepted sockets are non-blocking (`O_NONBLOCK`)
+so sends cannot bypass the deadline. A trickling or stalled client cannot pin
+the server indefinitely; a head or body timeout returns `408 Request Timeout`. Waits also
 check the shutdown flag every slice so SIGTERM/SIGINT, `--parent-pid` loss and
 `--idle-timeout` interrupt in-progress reads promptly. Only a completed
 authenticated request resets the idle timer: unauthorized, timed-out or
@@ -197,13 +215,18 @@ At startup the real backend verifies `transcribe_version()` equals the
 header version and that the ABI struct sizes match, then installs an abort
 callback so shutdown requests stop an in-flight decode.
 
-`packaging/build-engine.sh` downloads the pinned v0.6.0 assets (verified by
-SHA-256), builds the universal binary for arm64 (Metal) and x86_64
-(CPU-only, `TRANSCRIBE_X86_CONSERVATIVE=ON` in the source path), runs
-`lipo`, verifies `minos <= 12.0`, `otool -L` system-only dependencies,
-ad-hoc signature and marker strings, and writes `dist/r4/pcm2text` (plus
-`dist/r4/pcm2text-libs/` for the precompiled dlopen mode). Neither output
-is committed.
+`packaging/build-engine.sh` supports `--precompiled` (pinned v0.6.0
+precompiled universal libraries, verified by SHA-256 and loaded through
+`dlopen`), `--from-source` (`transcribe.cpp` v0.6.0 source built and linked
+statically with CMake >= 3.19 and git) and `--auto` (source when a usable
+CMake is found, otherwise precompiled). It runs `lipo`, verifies
+`minos <= 12.0`, system-only dependencies in precompiled mode, ad-hoc
+signatures and marker strings, writes the explicit `dist/r4/backend-mode`
+marker (`prebuilt-dlopen` or `static`), and emits `dist/r4/pcm2text` (plus
+`dist/r4/pcm2text-libs/` in precompiled mode). Neither output is committed.
+The release workflow and `build-installer.sh` pin `PCM2TEXT_ENGINE_MODE` to
+`--precompiled`; the static `--from-source` path has not been accepted in CI
+or a Release build yet.
 
 ## Layout
 

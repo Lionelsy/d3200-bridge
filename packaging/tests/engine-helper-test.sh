@@ -695,6 +695,7 @@ for marker in "${PCM2TEXT_MARKERS[@]}" "${PCM2TEXT_FORBIDDEN_MARKERS[@]}"; do
   grep -qF -- "$marker" "$BUILD_INSTALLER" || missing_wiring="$missing_wiring marker:$marker"
 done
 grep -qF 'bash "$ROOT/packaging/build-engine.sh"' "$BUILD_INSTALLER" || missing_wiring="$missing_wiring build-engine-invocation"
+grep -qF 'PCM2TEXT_ENGINE_MODE' "$BUILD_INSTALLER" || missing_wiring="$missing_wiring pcm2text-engine-mode"
 grep -qF 'pcm2text_sha256=' "$BUILD_INSTALLER" || missing_wiring="$missing_wiring manifest-sha"
 grep -qF 'prebuilt-dlopen' "$BUILD_INSTALLER" || missing_wiring="$missing_wiring backend-mode-failclosed"
 grep -qF 'backend-mode' "$VERIFY_R4" || missing_wiring="$missing_wiring verify-backend-mode"

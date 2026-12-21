@@ -35,8 +35,8 @@ soundcore Work --BLE--> 本 App --PCM 48 kHz/16-bit/mono--> 127.0.0.1:17890
 - `lib/platform/bridge_health.dart`：把 helper 日志归并为 engine / TCP / readback 三轴
   健康状态（回读轴含空闲休眠态 `idle`，空闲时显示「正常（空闲）」且仍视为端到端就绪）。
 - `lib/platform/transcription_engine_service.dart`：按需启动并监督
-  `Contents/Resources/pcm2text`（`--parent-pid`、`--port 0`、每次启动随机 `--token`），
-  解析 stderr 生命周期标记并只暴露回环端点；`lib/platform/transcription_model_catalog.dart`
+  `Contents/Resources/pcm2text`（`--parent-pid`、`--port 0`、每次启动生成随机 token 经 stdin
+  以 `--token-stdin` 传入，不出现在进程参数），解析 stderr 生命周期标记并只暴露回环端点；`lib/platform/transcription_model_catalog.dart`
   是 4 档 OSI 模型的纯数据目录，`lib/platform/transcription_model_store.dart` 负责按需
   下载、`.part` 续传、固定字节数 / SHA-256 / GGUF 魔数校验与 `manifest.json`；
   `lib/platform/model_transfer.dart` 是原生 `soundcore/modelTransfer` 通道封装
@@ -170,8 +170,9 @@ Whisper large-v3-turbo Q5_K_M；Apache-2.0 或 MIT）中一键下载到 App 容�
 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/<fileName>`；
 下载前要求可用空间 ≥1.2×，完成后校验固定字节数、SHA-256 与 GGUF 魔数并写入 `manifest.json`，
 支持 `.part` 续传与删除，自定义镜像仍按固定 SHA-256 校验。helper 只监听回环 `127.0.0.1`
-的动态端口（`--port 0`），每次启动生成随机 token（仅内存保存、不落盘、不写入日志，经命令行
-参数传给同机 helper），所有请求含 `/health` 都要求 `X-D3200-Token`，缺失或错误返回 401；
+的动态端口（`--port 0`），每次启动生成随机 token（仅内存保存、不落盘、不写入日志，经 stdin
+管道以 `--token-stdin` 传给同机 helper，不出现在进程参数中），所有请求含 `/health` 都要求
+`X-D3200-Token`，缺失或错误返回 401；
 无出站网络连接；空闲 120 秒（可配置 30–1800 秒）自动退出，可在设置页「立即释放」，父进程
 退出时也会自停。本地转写时音频只在本机回环传输，不上传到外网。真实 App 内的模型下载、
 沙箱内 helper 启动与真实语音转写质量 / 长时稳定性仍待真机确认。

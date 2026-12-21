@@ -148,7 +148,7 @@ b_runs = b_steps.map { |s| s["run"].to_s }.join("\n")
   "flutter pub get --enforce-lockfile",
   "build-engine.sh --precompiled",
   "build-driver.sh",
-  "build-installer.sh --build-app",
+  "PCM2TEXT_ENGINE_MODE=--precompiled ./packaging/build-installer.sh --build-app",
   "git checkout HEAD -- soundcore-manager/macos/Podfile.lock",
   "verify-r4.sh --require-deployable",
   "release-assets.sh stage",
@@ -175,13 +175,16 @@ check(failures, b_gates_run.include?("bash engine/tests/run.sh"),
       "offline gates run the pcm2text engine offline tests")
 b_build = b_steps.find { |s| s["name"] == "Build unsigned release app, driver and installer" }
 b_build_run = b_build ? b_build["run"].to_s : ""
+b_build_lines = b_build_run.lines.map(&:strip)
+pinned_installer = "PCM2TEXT_ENGINE_MODE=--precompiled ./packaging/build-installer.sh --build-app"
 check(failures,
       b_build_run.include?("./packaging/build-engine.sh --precompiled") &&
         b_build_run.include?("./packaging/build-driver.sh") &&
-        b_build_run.include?("./packaging/build-installer.sh --build-app") &&
+        b_build_lines.include?(pinned_installer) &&
+        !b_build_lines.include?("./packaging/build-installer.sh --build-app") &&
         b_build_run.index("./packaging/build-engine.sh --precompiled") < b_build_run.index("./packaging/build-driver.sh") &&
-        b_build_run.index("./packaging/build-driver.sh") < b_build_run.index("./packaging/build-installer.sh --build-app"),
-      "build step builds pinned-precompiled pcm2text, then the driver, then the installer")
+        b_build_run.index("./packaging/build-driver.sh") < b_build_run.index(pinned_installer),
+      "build step builds pinned-precompiled pcm2text, then the driver, then the installer with PCM2TEXT_ENGINE_MODE=--precompiled")
 b_upload = b_steps.find { |s| s["uses"].to_s.start_with?("actions/upload-artifact@") }
 check(failures,
       !b_upload.nil? &&

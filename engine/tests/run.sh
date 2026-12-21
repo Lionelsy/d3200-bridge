@@ -58,6 +58,14 @@ if LC_ALL=C grep -rn '[^ -~	]' \
   fail "non-ASCII byte found in engine files"
 fi
 
+# 4. Documentation hygiene: the helper README must document --token-stdin and
+#    must not advertise the argv token form as the usage line.
+grep -q -- '--token-stdin' engine/README.md \
+  || fail "engine/README.md must document --token-stdin"
+if grep -nE 'pcm2text[[:space:]]+--token[[:space:]]+<token>|--token[[:space:]]+<token>[[:space:]]+required' engine/README.md; then
+  fail "engine/README.md still documents argv --token as the usage"
+fi
+
 BUILD_DIR="$ROOT/build-packaging/engine-tests"
 mkdir -p "$BUILD_DIR"
 

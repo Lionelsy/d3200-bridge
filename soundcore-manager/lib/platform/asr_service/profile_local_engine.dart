@@ -294,6 +294,13 @@ extension _AsrServiceLocalEngine on AsrService {
       AppL10n.current.asrHealthAvailable(AppL10n.current.asrConfigModeBatch),
     );
     _log('[ASR] local engine health reset to stopped after recovery');
+    if (_pending.isNotEmpty) {
+      final queued = _pending.toList(growable: false);
+      _pending.clear();
+      for (final item in queued) {
+        _beginTake(item.token);
+      }
+    }
   }
 
   AsrProfile _stripLocalEngineRuntimeOptions(AsrProfile profile) {

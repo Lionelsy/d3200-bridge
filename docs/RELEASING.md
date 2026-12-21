@@ -28,6 +28,9 @@ macOS universal 安装包。CI 不会代替人工审查或真机验收，也不�
   步骤。Release notes 必须明确说明，不能描述为“已签名”或“已公证”。
 - **不修改本机构建产物**：`dist/` 仍是本机构建产物目录，不随仓库跟踪；发布资产只能由
   release workflow 生成，不把本机 `dist/` 手工上传为 Release。
+- **引擎构建通道固定**：Release 只走按 SHA-256 固定的预编译 dlopen 通道
+  （`PCM2TEXT_ENGINE_MODE=--precompiled`，写入 `dist/r4/backend-mode=prebuilt-dlopen`）；
+  `--from-source` 的静态源码路径尚未在 CI 或 Release 构建中验收，不用于发布。
 
 ## 2. Release 资产
 
@@ -130,9 +133,10 @@ secret。
      快照上的发布卫生、pub get、analyze、全量 `flutter test`、debug 构建、桥接编译与
      驱动构建）；
    - 在 `soundcore-manager/` 下执行 `flutter pub get --enforce-lockfile`；
-   - `build-driver.sh`、`build-engine.sh --precompiled`（冻结预编译通道；`build-installer.sh`
-     也会调用 `build-engine.sh --auto` 并校验 `backend-mode` 与 `pcm2text-libs/` sidecar）、
-     `build-installer.sh --build-app`、恢复被 `pod install` 改写的
+   - `build-driver.sh`、`build-engine.sh --precompiled`（冻结预编译通道）、
+     `PCM2TEXT_ENGINE_MODE=--precompiled ./packaging/build-installer.sh --build-app`
+     （installer 把 `PCM2TEXT_ENGINE_MODE` 透传给内部 `build-engine.sh`，不会回退到
+     `--auto`/`--from-source`，并校验 `backend-mode` 与 `pcm2text-libs/` sidecar）、恢复被 `pod install` 改写的
      `soundcore-manager/macos/Podfile.lock`（`git checkout HEAD -- soundcore-manager/macos/Podfile.lock`）、`verify-r4.sh --require-deployable`（含 `pcm2text_sha256` / sidecar / 架构校验）；
    - `release-assets.sh stage` 与 `verify`（在干净工作树、`HEAD == source_sha` 下 staging），并打印 `SHA256SUMS.txt`；
    - 上传唯一 Actions artifact `release-candidate`（保留 30 天）。

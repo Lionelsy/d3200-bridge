@@ -602,8 +602,25 @@ preflight_driver_identity
 # (its input fingerprint makes cache hits fast) before any state change so a
 # stale dist/r4/pcm2text or mismatched sidecars can never be packaged; a failed
 # build leaves the previous manifest/checksums untouched.
+# Optional pass-through: PCM2TEXT_ENGINE_MODE pins the build-engine.sh mode
+# (for example --precompiled in the release workflow) instead of the default
+# --auto fallback.
+PCM2TEXT_ENGINE_MODE="${PCM2TEXT_ENGINE_MODE:-}"
+case "$PCM2TEXT_ENGINE_MODE" in
+  ""|--auto|--from-source|--cmake|--precompiled|--prebuilt) ;;
+  *)
+    echo "invalid PCM2TEXT_ENGINE_MODE: $PCM2TEXT_ENGINE_MODE" >&2
+    echo "expected one of: --auto, --from-source, --cmake, --precompiled, --prebuilt" >&2
+    exit 2
+    ;;
+esac
 echo "==> building local transcription helper (cached when inputs are unchanged)"
-if ! bash "$ROOT/packaging/build-engine.sh"; then
+if [ -n "$PCM2TEXT_ENGINE_MODE" ]; then
+  build_engine_cmd=(bash "$ROOT/packaging/build-engine.sh" "$PCM2TEXT_ENGINE_MODE")
+else
+  build_engine_cmd=(bash "$ROOT/packaging/build-engine.sh")
+fi
+if ! "${build_engine_cmd[@]}"; then
   echo "failed to build the local transcription helper with packaging/build-engine.sh" >&2
   echo "run ./packaging/build-engine.sh and rerun ./packaging/build-installer.sh" >&2
   exit 1

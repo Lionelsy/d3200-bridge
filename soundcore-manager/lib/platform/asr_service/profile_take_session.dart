@@ -236,6 +236,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     if (raw.isEmpty) return;
     if (_batchQueue.length >= _maxBatchPendingChunks) {
       final dropped = _batchQueue.removeFirst();
+      if (_localEngineSourceProfile != null) _batchIncomplete = true;
       _log(
         '[ASR] 批量待发队列已满（上限 $_maxBatchPendingChunks 块），'
         '丢弃最旧未发分块（${dropped.length} 字节）',
@@ -308,12 +309,38 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     }
   }
 
+  bool _localEngineRetryAllowed() {
+    final source = _localEngineSourceProfile;
+    if (source == null || _finished || _aborted || _finalEmitted) {
+      return false;
+    }
+    // Service shutdown (not a take stop: the stop-phase flush still needs its
+    // one retry) must never resurrect the helper. A profile switch or delete
+    // changes the active profile before/while stopping the runtime.
+    if (!service._started ||
+        service._shuttingDown ||
+        service._stopping != null) {
+      return false;
+    }
+    final active = service._runtimeActiveProfile;
+    if (active == null ||
+        active.id != source.id ||
+        !AsrLocalEngineProfile.matches(active)) {
+      return false;
+    }
+    return AsrLocalEngineProfile.modelIdOf(active) ==
+            AsrLocalEngineProfile.modelIdOf(source) &&
+        AsrLocalEngineProfile.idleTimeoutSecondsOf(active) ==
+            AsrLocalEngineProfile.idleTimeoutSecondsOf(source) &&
+        active.language == source.language;
+  }
+
   Future<bool> _retryLocalEngineChunk() async {
     final source = _localEngineSourceProfile;
-    if (source == null) return false;
+    if (source == null || !_localEngineRetryAllowed()) return false;
     _log('[ASR] 本地引擎分块失败，重新解析端点后重试当前分块');
     final resolution = await service._resolveLocalEngineProfile(source);
-    if (_finished || _aborted || _finalEmitted) return false;
+    if (!_localEngineRetryAllowed()) return false;
     if (!resolution.ok) {
       _log('[ASR] 本地引擎重新解析失败：${resolution.failureKey}');
       return false;
@@ -339,7 +366,9 @@ class _ProfileTakeSession implements _TakeSessionHandle {
         final request = adapter.buildBatch(profile, secret, wav16k: wav);
         final response = await service._httpClient.sendWithRetry(
           request,
-          policy: service._retryPolicy,
+          policy: retriedLocal
+              ? const AsrRetryPolicy(maxAttempts: 1)
+              : service._retryPolicy,
           timeout: Duration(milliseconds: profile.timeoutMs),
           abort: requestAbort,
           shouldStop: stopped,
@@ -867,6 +896,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       await _batchChain.timeout(finalTimeout);
     } on TimeoutException {
       _log('[ASR] 等待批量分块超时，继续发送尾块');
+      if (_localEngineSourceProfile != null) _batchIncomplete = true;
     } catch (_) {}
     if (_aborted) return;
     final tail = _batchBuffer.takeBytes();
@@ -881,6 +911,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       if (_aborted) return;
     }
     if (_localEngineSourceProfile != null && _batchIncomplete) {
+      _batchAbort?.abort();
       final l = AppL10n.current;
       service._sessionBatchFailed(
         this,

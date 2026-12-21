@@ -299,6 +299,7 @@ class TranscriptionEngineService {
   TranscriptionEngineEndpoint? _endpoint;
 
   Timer? _retryTimer;
+  Timer? _idleReclaimTimer;
   Future<void>? _stopFuture;
   Future<void>? _disposeFuture;
   Future<void> _transition = Future<void>.value();
@@ -318,9 +319,87 @@ class TranscriptionEngineService {
 
   /// Keeps the helper loaded while a recording is in progress (off by
   /// default). When enabled, newly spawned helpers receive `--idle-timeout 0`
-  /// so the engine does not idle-exit mid-recording.
+  /// so the engine does not idle-exit mid-recording; an already-ready helper
+  /// spawned with a nonzero idle timeout is restarted once with `idle=0`.
+  /// When released, a helper spawned with `idle=0` gets a supervisor-side
+  /// reclaim timer matching the configured idle timeout so the model does not
+  /// stay resident forever after one take.
   void setKeepReadyDuringRecording(bool keep) {
+    if (_keepReadyDuringRecording == keep) return;
     _keepReadyDuringRecording = keep;
+    if (keep) {
+      _cancelIdleReclaim();
+      _switchReadyRunToKeepAlive();
+    } else {
+      _scheduleIdleReclaimForCurrentRun();
+    }
+  }
+
+  void _cancelIdleReclaim() {
+    _idleReclaimTimer?.cancel();
+    _idleReclaimTimer = null;
+  }
+
+  void _switchReadyRunToKeepAlive() {
+    if (_disposed) return;
+    final run = _currentRun;
+    final config = _activeConfig;
+    if (run == null || config == null) return;
+    if (run.cancelled || run.idleExit || run.failedReason != null) return;
+    if (config.idleTimeoutSeconds <= 0 || run.idleTimeoutSeconds == 0) return;
+    _log(
+      '[Engine] keep-ready enabled; restarting helper with idle=0s '
+      '(was ${run.idleTimeoutSeconds}s)',
+    );
+    run.cancelled = true;
+    _cancelRunReadyTimer(run);
+    _endpoint = null;
+    var pending = _pendingStart;
+    if (pending == null || pending.isCompleted || pending.config != config) {
+      pending = _PendingStart(config);
+      _pendingStart = pending;
+    }
+    final targetPending = pending;
+    targetPending.armTimeout(
+      _readyTimeout,
+      () => _onPendingTimeout(targetPending),
+    );
+    _setHealth(
+      const TranscriptionEngineHealth(state: TranscriptionEngineState.starting),
+    );
+    _enqueueTransition(() async {
+      await _stopRun(run);
+      if (identical(_currentRun, run)) _currentRun = null;
+      if (_disposed ||
+          !identical(_pendingStart, targetPending) ||
+          _activeConfig != config) {
+        return;
+      }
+      _dispatchLaunch(config);
+    });
+  }
+
+  void _scheduleIdleReclaimForCurrentRun() {
+    _cancelIdleReclaim();
+    if (_disposed || _keepReadyDuringRecording) return;
+    final run = _currentRun;
+    final config = _activeConfig;
+    if (run == null || config == null) return;
+    if (!run.ready ||
+        run.cancelled ||
+        run.idleExit ||
+        run.failedReason != null) {
+      return;
+    }
+    if (run.idleTimeoutSeconds != 0 || config.idleTimeoutSeconds <= 0) return;
+    final seconds = config.idleTimeoutSeconds;
+    _idleReclaimTimer = Timer(Duration(seconds: seconds), () {
+      _idleReclaimTimer = null;
+      if (_disposed || _keepReadyDuringRecording) return;
+      if (!identical(_currentRun, run) || run.cancelled || !run.ready) return;
+      _log('[Engine] idle reclaim after ${seconds}s; stopping helper');
+      unawaited(stop());
+    });
   }
 
   /// Current keep-ready preference.
@@ -409,6 +488,7 @@ class TranscriptionEngineService {
 
   Future<void> _doDispose() async {
     _disposed = true;
+    _cancelIdleReclaim();
     await stop();
   }
 
@@ -505,6 +585,7 @@ class TranscriptionEngineService {
     final pending = _PendingStart(config);
     _pendingStart = pending;
     _activeConfig = config;
+    _cancelIdleReclaim();
     _retryTimer?.cancel();
     _retryTimer = null;
     _endpoint = null;
@@ -613,7 +694,12 @@ class TranscriptionEngineService {
     final effectiveIdleTimeout = _keepReadyDuringRecording
         ? 0
         : config.idleTimeoutSeconds;
-    final run = _EngineRun(config: config, token: token);
+    _cancelIdleReclaim();
+    final run = _EngineRun(
+      config: config,
+      token: token,
+      idleTimeoutSeconds: effectiveIdleTimeout,
+    );
     _currentRun = run;
     _armRunReadyTimer(run);
     _setHealth(
@@ -789,6 +875,11 @@ class TranscriptionEngineService {
       pending.complete(endpoint);
     }
     unawaited(_beginActivity(run));
+    if (run.idleTimeoutSeconds == 0 &&
+        !_keepReadyDuringRecording &&
+        run.config.idleTimeoutSeconds > 0) {
+      _scheduleIdleReclaimForCurrentRun();
+    }
   }
 
   void _handleFailedLine(_EngineRun run, String line) {
@@ -836,6 +927,7 @@ class TranscriptionEngineService {
   void _handleIdleExit(_EngineRun run) {
     if (run.idleExit) return;
     _cancelRunReadyTimer(run);
+    _cancelIdleReclaim();
     run.idleExit = true;
     _endpoint = null;
     _activeConfig = null;
@@ -900,7 +992,10 @@ class TranscriptionEngineService {
   void _handleExit(_EngineRun run, int code) {
     _cancelRunReadyTimer(run);
     final wasCurrent = identical(_currentRun, run);
-    if (wasCurrent) _currentRun = null;
+    if (wasCurrent) {
+      _currentRun = null;
+      _cancelIdleReclaim();
+    }
     if (run.cancelled || !wasCurrent) return;
     if (run.idleExit) {
       unawaited(_endActivity());
@@ -974,6 +1069,7 @@ class TranscriptionEngineService {
   }
 
   void _enterFailed(String reason, {required String nextStep}) {
+    _cancelIdleReclaim();
     _retryTimer?.cancel();
     _retryTimer = null;
     _activeConfig = null;
@@ -1011,6 +1107,7 @@ class TranscriptionEngineService {
     if (!identical(_pendingStart, pending) || pending.isCompleted) return;
     _pendingStart = null;
     _activeConfig = null;
+    _cancelIdleReclaim();
     _retryTimer?.cancel();
     _retryTimer = null;
     final run = _currentRun;
@@ -1043,6 +1140,7 @@ class TranscriptionEngineService {
   // ── Stop / termination ──────────────────────────────────────────────
 
   Future<void> _performStop(Duration grace) async {
+    _cancelIdleReclaim();
     _retryTimer?.cancel();
     _retryTimer = null;
     final pending = _pendingStart;
@@ -1305,10 +1403,17 @@ class _PendingStart {
 }
 
 class _EngineRun {
-  _EngineRun({required this.config, required this.token});
+  _EngineRun({
+    required this.config,
+    required this.token,
+    required this.idleTimeoutSeconds,
+  });
 
   final _EngineConfig config;
   final String token;
+
+  /// The `--idle-timeout` value this process was actually spawned with.
+  final int idleTimeoutSeconds;
 
   Process? process;
   Future<Process>? spawnFuture;

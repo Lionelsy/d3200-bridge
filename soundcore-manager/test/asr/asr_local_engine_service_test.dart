@@ -356,6 +356,7 @@ Future<_ServiceEnv> _boot({
   int localEngineWholeFileMaxBytes =
       AsrService.defaultLocalEngineWholeFileMaxBytes,
   Duration engineRetryBase = const Duration(milliseconds: 1),
+  AsrHttpClient? httpClient,
 }) async {
   final tempDir = await Directory.systemTemp.createTemp(
     'anker_asr_local_engine_',
@@ -429,6 +430,7 @@ Future<_ServiceEnv> _boot({
     transcriptionModelStore: modelStore,
     localEngineReadyTimeout: localEngineReadyTimeout,
     localEngineWholeFileMaxBytes: localEngineWholeFileMaxBytes,
+    httpClient: httpClient,
   );
   return _ServiceEnv(
     tempDir: tempDir,
@@ -444,6 +446,51 @@ Future<_ServiceEnv> _boot({
     modelRoot: modelRoot,
     tap: tap,
   );
+}
+
+class _ThrowingSendHttpClient extends AsrHttpClient {
+  _ThrowingSendHttpClient();
+
+  int sendCalls = 0;
+
+  @override
+  Future<AsrHttpResult> send(
+    AsrBatchRequest request, {
+    Duration timeout = const Duration(seconds: 15),
+    Duration? inactivityTimeout,
+    AsrRequestAbort? abort,
+  }) async {
+    sendCalls++;
+    throw StateError('unexpected non-transport failure');
+  }
+}
+
+class _AbortAwareHttpClient extends AsrHttpClient {
+  _AbortAwareHttpClient();
+
+  final List<AsrRequestAbort> aborts = <AsrRequestAbort>[];
+  final Completer<void> aborted = Completer<void>();
+  int sendCalls = 0;
+
+  @override
+  Future<AsrHttpResult> send(
+    AsrBatchRequest request, {
+    Duration timeout = const Duration(seconds: 15),
+    Duration? inactivityTimeout,
+    AsrRequestAbort? abort,
+  }) async {
+    sendCalls++;
+    final active = abort ?? AsrRequestAbort();
+    aborts.add(active);
+    final done = Completer<AsrHttpResult>();
+    active.whenAborted.then((_) {
+      if (!aborted.isCompleted) aborted.complete();
+      if (!done.isCompleted) {
+        done.completeError(const AsrRequestCancelledException());
+      }
+    });
+    return done.future;
+  }
 }
 
 String _argValue(List<String> args, String flag) {
@@ -1126,9 +1173,12 @@ void main() {
         expect(upload.wav!.bitsPerSample, 16);
         expect(
           env.rig!.launches,
-          hasLength(1),
-          reason: 'live take reuses the already-ready engine',
+          hasLength(2),
+          reason:
+              'live take switches an idle-mode helper to keep-ready idle=0',
         );
+        expect(_argValue(env.rig!.launches[0], '--idle-timeout'), '120');
+        expect(_argValue(env.rig!.launches[1], '--idle-timeout'), '0');
         expect(env.logs.join('\n'), isNot(contains(_testToken)));
         expect(
           env.service.activeProfile!.options.containsKey(
@@ -1796,6 +1846,621 @@ void main() {
         expect(notices, <String>['settingsAsrLocalPartialNotice']);
         expect(progress, <double>[0, 1]);
         expect(env.server.inferenceRequests, 1);
+      },
+    );
+  });
+
+  group('local engine round-2 regressions', () {
+    test(
+      'failed health from an incomplete take admits the next take without a reset hook',
+      () async {
+        final tap = await FakePcmTap.start();
+        final env = await _boot(
+          tap: tap,
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+        );
+        addTearDown(env.dispose);
+        env.server.transcriptionStatus = 500;
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+        final events = <AsrEvent>[];
+        final sub = env.service.events.listen(events.add);
+        addTearDown(sub.cancel);
+
+        env.service.startTake(701, fileId: 1);
+        await tap.waitForClients(1);
+        await waitUntil(
+          () => env.service.health.value == AsrServiceHealth.ready,
+          reason: 'first take ready',
+        );
+        await tap.write(pcm16(200));
+        await tap.drainAndWaitForReconnect();
+        env.service.stopTake(701);
+        await waitUntil(
+          () => events.any(
+            (event) =>
+                event.takeToken == 701 &&
+                event.isError &&
+                event.code == AsrErrorKeys.localTranscriptionIncomplete,
+          ),
+          reason: 'incomplete take surfaced',
+        );
+        await waitUntil(
+          () => !env.engine.keepReadyDuringRecording,
+          reason: 'keep-ready released after incomplete take',
+        );
+        await waitUntil(
+          () => tap.clientCount == 0,
+          reason: 'first take closed its PcmTap client',
+        );
+        expect(env.service.health.value, AsrServiceHealth.failed);
+        // The helper and model stayed ready and no reset hook fired; the
+        // failed state itself must admit the next take (E-P1-2).
+        expect(env.engine.health.value.state, TranscriptionEngineState.ready);
+        expect(env.fakeModel!.readyPath, isNotNull);
+
+        env.server.transcriptionStatus = 200;
+        env.server.transcriptionText = (_) => '失败后继续';
+        final secondFinal = env.service.events
+            .firstWhere((event) => event.isFinal && event.takeToken == 702)
+            .timeout(const Duration(seconds: 5));
+        env.service.startTake(702, fileId: 2);
+        await tap.waitForClients(1);
+        await waitUntil(
+          () => env.service.health.value == AsrServiceHealth.ready,
+          reason: 'second take ready from failed state',
+        );
+        await tap.write(pcm16(200));
+        await tap.drainAndWaitForReconnect();
+        env.service.stopTake(702);
+        final finalEvent = await secondFinal;
+
+        expect(finalEvent.text, '失败后继续');
+        expect(env.rig!.launches, hasLength(1));
+        expect(
+          events.where((event) => event.takeToken == 701 && event.isFinal),
+          isEmpty,
+        );
+        expect(
+          events
+              .where(
+                (event) =>
+                    event.takeToken == 701 &&
+                    event.code == AsrErrorKeys.localTranscriptionIncomplete,
+              )
+              .length,
+          1,
+        );
+        await waitUntil(() => !env.engine.keepReadyDuringRecording);
+      },
+    );
+
+    test(
+      'chunk queue overflow marks a local take incomplete instead of emitting a final with a hole',
+      () async {
+        final tap = await FakePcmTap.start();
+        final env = await _boot(
+          tap: tap,
+          profile: _localProfile(chunkSeconds: 1),
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+        );
+        addTearDown(env.dispose);
+        final gate = Completer<void>();
+        addTearDown(() {
+          if (!gate.isCompleted) gate.complete();
+        });
+        env.server.transcriptionGate = (upload) async {
+          if (upload.index == 0) await gate.future;
+        };
+        var served = 0;
+        env.server.transcriptionText = (_) => '段${served++}';
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+        final events = <AsrEvent>[];
+        final sub = env.service.events.listen(events.add);
+        addTearDown(sub.cancel);
+
+        env.service.startTake(711, fileId: 1);
+        await tap.waitForClients(1);
+        await waitUntil(
+          () => env.service.health.value == AsrServiceHealth.ready,
+          reason: 'take ready',
+        );
+        // Drive one chunk per 1 s tick: the first upload stays blocked so
+        // consecutive chunks fill the bounded pending queue until the oldest
+        // is dropped.
+        for (var i = 0; i < 12; i++) {
+          if (env.logs.any((line) => line.contains('批量待发队列已满'))) break;
+          await tap.write(pcm16(20));
+          await Future<void>.delayed(const Duration(milliseconds: 1100));
+        }
+        await waitUntil(
+          () => env.logs.any((line) => line.contains('批量待发队列已满')),
+          timeout: const Duration(seconds: 3),
+          reason: 'pending chunk queue overflowed',
+        );
+        gate.complete();
+        // 10 chunks were produced; one was dropped, so 9 uploads reach the
+        // server (the in-flight one plus the 8 still queued).
+        await waitUntil(
+          () => env.server.inferenceRequests == 9,
+          timeout: const Duration(seconds: 5),
+          reason: 'queued chunks drained after overflow',
+        );
+        final incompleteFuture = env.service.events
+            .firstWhere(
+              (event) =>
+                  event.takeToken == 711 &&
+                  event.isError &&
+                  event.code == AsrErrorKeys.localTranscriptionIncomplete,
+            )
+            .timeout(const Duration(seconds: 5));
+        env.service.stopTake(711);
+        await incompleteFuture;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(
+          events.where((event) => event.takeToken == 711 && event.isFinal),
+          isEmpty,
+          reason: 'a dropped chunk must not produce a normal final',
+        );
+        expect(env.service.health.value, AsrServiceHealth.failed);
+      },
+    );
+
+    test(
+      'stop timeout with an empty tail buffer marks a local take incomplete',
+      () async {
+        final tap = await FakePcmTap.start();
+        final env = await _boot(
+          tap: tap,
+          profile: _localProfile(chunkSeconds: 1),
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(milliseconds: 150),
+          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+        );
+        addTearDown(env.dispose);
+        env.server.transcriptionDelay = const Duration(seconds: 1);
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+        final events = <AsrEvent>[];
+        final sub = env.service.events.listen(events.add);
+        addTearDown(sub.cancel);
+
+        env.service.startTake(712, fileId: 1);
+        await tap.waitForClients(1);
+        await waitUntil(
+          () => env.service.health.value == AsrServiceHealth.ready,
+          reason: 'take ready',
+        );
+        await tap.write(pcm16(20));
+        await waitUntil(
+          () => env.server.inferenceRequests == 1,
+          timeout: const Duration(seconds: 4),
+          reason: 'chunk timer dispatched the first upload',
+        );
+        // No tail audio is buffered: stop must wait on the in-flight chunk
+        // chain alone and mark the local take incomplete when it times out.
+        env.service.stopTake(712);
+        await waitUntil(
+          () => events.any(
+            (event) =>
+                event.takeToken == 712 &&
+                event.isError &&
+                event.code == AsrErrorKeys.localTranscriptionIncomplete,
+          ),
+          timeout: const Duration(seconds: 3),
+          reason: 'first stopBatch timeout marked incomplete',
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(
+          events.where((event) => event.takeToken == 712 && event.isFinal),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'tail chunk timeout marks a local take incomplete',
+      () async {
+        final tap = await FakePcmTap.start();
+        final env = await _boot(
+          tap: tap,
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(milliseconds: 150),
+          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+        );
+        addTearDown(env.dispose);
+        env.server.transcriptionDelay = const Duration(seconds: 1);
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+        final events = <AsrEvent>[];
+        final sub = env.service.events.listen(events.add);
+        addTearDown(sub.cancel);
+
+        env.service.startTake(713, fileId: 1);
+        await tap.waitForClients(1);
+        await waitUntil(
+          () => env.service.health.value == AsrServiceHealth.ready,
+          reason: 'take ready',
+        );
+        await tap.write(pcm16(200));
+        await tap.drainAndWaitForReconnect();
+        env.service.stopTake(713);
+        await waitUntil(
+          () => events.any(
+            (event) =>
+                event.takeToken == 713 &&
+                event.isError &&
+                event.code == AsrErrorKeys.localTranscriptionIncomplete,
+          ),
+          timeout: const Duration(seconds: 3),
+          reason: 'tail timeout marked incomplete',
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(
+          events.where((event) => event.takeToken == 713 && event.isFinal),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'transport failure on a local chunk marks the take incomplete',
+      () async {
+        final tap = await FakePcmTap.start();
+        final env = await _boot(
+          tap: tap,
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+        );
+        addTearDown(env.dispose);
+        env.server.transcriptionDropConnection = (_) => true;
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+        final events = <AsrEvent>[];
+        final sub = env.service.events.listen(events.add);
+        addTearDown(sub.cancel);
+
+        env.service.startTake(714, fileId: 1);
+        await tap.waitForClients(1);
+        await waitUntil(
+          () => env.service.health.value == AsrServiceHealth.ready,
+          reason: 'take ready',
+        );
+        await tap.write(pcm16(200));
+        await tap.drainAndWaitForReconnect();
+        env.service.stopTake(714);
+        await waitUntil(
+          () => events.any(
+            (event) =>
+                event.takeToken == 714 &&
+                event.isError &&
+                event.code == AsrErrorKeys.localTranscriptionIncomplete,
+          ),
+          timeout: const Duration(seconds: 5),
+          reason: 'transport failure marked incomplete',
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(
+          events.where((event) => event.takeToken == 714 && event.isFinal),
+          isEmpty,
+        );
+        // Initial attempt plus the single re-resolve retry (the helper was
+        // still ready, so both attempts hit the same endpoint).
+        expect(env.server.inferenceRequests, 2);
+      },
+    );
+
+    test(
+      'unexpected chunk exception marks the take incomplete and aborts nothing it should not',
+      () async {
+        final tap = await FakePcmTap.start();
+        final client = _ThrowingSendHttpClient();
+        final env = await _boot(
+          tap: tap,
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+          httpClient: client,
+        );
+        addTearDown(env.dispose);
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+        final events = <AsrEvent>[];
+        final sub = env.service.events.listen(events.add);
+        addTearDown(sub.cancel);
+
+        env.service.startTake(715, fileId: 1);
+        await tap.waitForClients(1);
+        await waitUntil(
+          () => env.service.health.value == AsrServiceHealth.ready,
+          reason: 'take ready',
+        );
+        await tap.write(pcm16(200));
+        await tap.drainAndWaitForReconnect();
+        env.service.stopTake(715);
+        await waitUntil(
+          () => events.any(
+            (event) =>
+                event.takeToken == 715 &&
+                event.isError &&
+                event.code == AsrErrorKeys.localTranscriptionIncomplete,
+          ),
+          timeout: const Duration(seconds: 3),
+          reason: 'generic exception marked incomplete',
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(client.sendCalls, 1);
+        expect(
+          events.where((event) => event.takeToken == 715 && event.isFinal),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'incomplete stop aborts the in-flight chunk request',
+      () async {
+        final tap = await FakePcmTap.start();
+        final client = _AbortAwareHttpClient();
+        final env = await _boot(
+          tap: tap,
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(milliseconds: 150),
+          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+          httpClient: client,
+        );
+        addTearDown(env.dispose);
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+        final events = <AsrEvent>[];
+        final sub = env.service.events.listen(events.add);
+        addTearDown(sub.cancel);
+
+        env.service.startTake(716, fileId: 1);
+        await tap.waitForClients(1);
+        await waitUntil(
+          () => env.service.health.value == AsrServiceHealth.ready,
+          reason: 'take ready',
+        );
+        await tap.write(pcm16(200));
+        await tap.drainAndWaitForReconnect();
+        env.service.stopTake(716);
+        await waitUntil(
+          () => events.any(
+            (event) =>
+                event.takeToken == 716 &&
+                event.isError &&
+                event.code == AsrErrorKeys.localTranscriptionIncomplete,
+          ),
+          timeout: const Duration(seconds: 3),
+          reason: 'incomplete stop reported',
+        );
+        await client.aborted.future.timeout(const Duration(seconds: 2));
+        expect(client.sendCalls, 1);
+        expect(client.aborts.single.isAborted, isTrue);
+        expect(
+          events.where((event) => event.takeToken == 716 && event.isFinal),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      're-resolve retry makes one attempt under the default retry policy',
+      () async {
+        final tap = await FakePcmTap.start();
+        final oldServer = await FakeAsrServer.start();
+        addTearDown(oldServer.close);
+        final newServer = await FakeAsrServer.start();
+        addTearDown(newServer.close);
+        const token1 = 'local-engine-token-one-0123456789abcdef';
+        const token2 = 'local-engine-token-two-0123456789abcdef';
+        final env = await _boot(
+          tap: tap,
+          server: newServer,
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+          enginePorts: <int>[oldServer.port, newServer.port],
+          engineTokens: const <String>[token1, token2],
+          engineRetryBase: const Duration(milliseconds: 2),
+          retryPolicy: const AsrRetryPolicy(
+            maxAttempts: 3,
+            baseDelay: Duration(milliseconds: 5),
+            maxDelay: Duration(milliseconds: 10),
+          ),
+        );
+        addTearDown(env.dispose);
+        oldServer.transcriptionDropConnection = (_) => true;
+        var newServerSeen = 0;
+        newServer.transcriptionDropConnection =
+            (_) => newServerSeen++ == 0;
+        newServer.transcriptionText = (_) => '不应成功';
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+        final events = <AsrEvent>[];
+        final sub = env.service.events.listen(events.add);
+        addTearDown(sub.cancel);
+
+        env.service.startTake(717, fileId: 1);
+        await tap.waitForClients(1);
+        await waitUntil(
+          () =>
+              env.rig!.launches.length == 1 &&
+              env.engine.health.value.state == TranscriptionEngineState.ready,
+          reason: 'initial helper ready',
+        );
+        await tap.write(pcm16(200));
+        await tap.drainAndWaitForReconnect();
+
+        env.rig!.processes.single.finish(1);
+        await waitUntil(
+          () =>
+              env.rig!.launches.length == 2 &&
+              env.rig!.processes.length == 2 &&
+              env.engine.health.value.state == TranscriptionEngineState.ready,
+          reason: 'backoff restart reached ready on the new port',
+        );
+
+        env.service.stopTake(717);
+        await waitUntil(
+          () => events.any(
+            (event) =>
+                event.takeToken == 717 &&
+                event.isError &&
+                event.code == AsrErrorKeys.localTranscriptionIncomplete,
+          ),
+          timeout: const Duration(seconds: 5),
+          reason: 'single retry failure marked incomplete',
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(
+          oldServer.inferenceRequests,
+          3,
+          reason: 'default retry policy applies before re-resolve',
+        );
+        expect(
+          newServer.inferenceRequests,
+          1,
+          reason: 'after re-resolve the chunk is attempted exactly once',
+        );
+        expect(
+          events.where((event) => event.takeToken == 717 && event.isFinal),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'probe failure drops takes queued while starting without opening PcmTap',
+      () async {
+        final tap = await FakePcmTap.start();
+        final env = await _boot(
+          tap: tap,
+          engineReadyDelay: const Duration(milliseconds: 100),
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+        );
+        addTearDown(env.dispose);
+        env.server.healthStatus = 500;
+        env.server.modelsStatus = 500;
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+        final events = <AsrEvent>[];
+        final sub = env.service.events.listen(events.add);
+        addTearDown(sub.cancel);
+
+        final probeFuture = env.service.probe();
+        await waitUntil(
+          () => env.service.health.value == AsrServiceHealth.starting,
+          reason: 'probe entered starting',
+        );
+        env.service.startTake(721, fileId: 1);
+        expect(tap.clientCount, 0, reason: 'take queued while starting');
+
+        final availability = await probeFuture;
+        expect(availability.available, isFalse);
+        await waitUntil(
+          () => events.any(
+            (event) =>
+                event.takeToken == 721 &&
+                event.isError &&
+                event.code == 'probe_failed',
+          ),
+          reason: 'queued take notified of probe failure',
+        );
+        await waitUntil(
+          () => env.engine.health.value.state == TranscriptionEngineState.ready,
+          reason: 'helper still ready',
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(
+          tap.clientCount,
+          0,
+          reason: 'dropped queued take never opens PcmTap',
+        );
+
+        env.server.healthStatus = 200;
+        env.server.modelsStatus = 200;
+        env.server.transcriptionText = (_) => '恢复后转写';
+        final secondFinal = env.service.events
+            .firstWhere((event) => event.isFinal && event.takeToken == 722)
+            .timeout(const Duration(seconds: 5));
+        env.service.startTake(722, fileId: 2);
+        await tap.waitForClients(1);
+        expect(
+          tap.clientCount,
+          1,
+          reason: 'only the new take owns a PcmTap client',
+        );
+        await waitUntil(
+          () => env.service.health.value == AsrServiceHealth.ready,
+          reason: 'second take ready',
+        );
+        await tap.write(pcm16(200));
+        await tap.drainAndWaitForReconnect();
+        env.service.stopTake(722);
+        final finalEvent = await secondFinal;
+
+        expect(finalEvent.text, '恢复后转写');
+        expect(
+          events.where((event) => event.takeToken == 721 && event.isFinal),
+          isEmpty,
+        );
+        await waitUntil(() => !env.engine.keepReadyDuringRecording);
+      },
+    );
+
+    test(
+      'keep-ready release keeps the warm helper reusable without respawning',
+      () async {
+        final tap = await FakePcmTap.start();
+        final env = await _boot(
+          tap: tap,
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+        );
+        addTearDown(env.dispose);
+        env.server.transcriptionText = (_) => '复用热引擎';
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+
+        for (final token in <int>[731, 732]) {
+          final finalFuture = env.service.events
+              .firstWhere(
+                (event) => event.isFinal && event.takeToken == token,
+              )
+              .timeout(const Duration(seconds: 5));
+          env.service.startTake(token, fileId: token);
+          await tap.waitForClients(1);
+          await waitUntil(
+            () => env.service.health.value == AsrServiceHealth.ready,
+            reason: 'take $token ready',
+          );
+          await tap.write(pcm16(200));
+          await tap.drainAndWaitForReconnect();
+          env.service.stopTake(token);
+          await finalFuture;
+          await waitUntil(
+            () => !env.engine.keepReadyDuringRecording,
+            reason: 'keep-ready released after take $token',
+          );
+          await waitUntil(
+            () => tap.clientCount == 0,
+            reason: 'take $token closed its PcmTap client',
+          );
+        }
+        expect(
+          env.rig!.launches,
+          hasLength(1),
+          reason: 'released idle=0 helper stays warm for the next take',
+        );
+        expect(env.engine.health.value.state, TranscriptionEngineState.ready);
       },
     );
   });
