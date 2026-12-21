@@ -20,6 +20,9 @@ class MainFlutterWindow: NSWindow {
   /// Retains the BLE channel; the central manager itself is created lazily on
   /// the first legal BLE call or notification subscription.
   private let bleChannel = BleChannel()
+  /// Retains the model-transfer channel; Dart reads volume capacity and system
+  /// proxy settings and holds sleep-prevention tokens for the local engine.
+  private let modelTransferChannel = ModelTransferChannel()
 
   /// Test seams. RunnerTests replace the store so they never read/write the
   /// developer's defaults, and set `terminateHandler` so exercising the
@@ -167,6 +170,12 @@ class MainFlutterWindow: NSWindow {
     // Native BLE channels. Registration only: the CoreBluetooth central is
     // created lazily on first use, so launch never prompts for Bluetooth.
     bleChannel.install(messenger: messenger)
+
+    // Local model transfer support: read-only volume capacity and system
+    // proxy settings plus the sleep-prevention activity token used while the
+    // local transcription engine runs. Same rule again: install before
+    // `flutterEngine.run` so an early Dart call cannot miss the handler.
+    modelTransferChannel.install(messenger: messenger)
 
     super.awakeFromNib()
 

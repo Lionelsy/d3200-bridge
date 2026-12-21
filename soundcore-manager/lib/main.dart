@@ -17,6 +17,7 @@ import 'platform/bridge_health_wiring.dart';
 import 'platform/bridge_service.dart';
 import 'platform/menu_bar_presenter.dart';
 import 'platform/startup_timeline.dart';
+import 'platform/transcription_engine_service.dart';
 import 'state/app_settings_store.dart';
 import 'state/menu_bar_snapshot.dart';
 import 'state/recorder_controller.dart';
@@ -85,7 +86,12 @@ Future<void> main() async {
       bridgeHealthRelease.dispose();
       await BridgeService.instance.stop();
     },
-    stopAsr: () => AsrService.instance.stop(),
+    stopAsr: () async {
+      await Future.wait<void>(<Future<void>>[
+        AsrService.instance.stop(),
+        TranscriptionEngineService.instance.stop(),
+      ]);
+    },
     log: debugPrint,
   );
   _registerMenuBarChannel(controller, shutdown);

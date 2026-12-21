@@ -102,12 +102,11 @@ extension AsrServiceProfiles on AsrService {
     _saveJournalRecord = record;
     if (record.isV2 && record.profileId != null) {
       final recovered = await _effectiveProfileTransaction.recoverPending(
-        secretStoreResolver: (profileId, targetRef) =>
-            _bundleStoreForRefNow(
-              targetRef,
-              profileId: profileId,
-              forWrite: true,
-            ),
+        secretStoreResolver: (profileId, targetRef) => _bundleStoreForRefNow(
+          targetRef,
+          profileId: profileId,
+          forWrite: true,
+        ),
       );
       if (recovered == AsrProfileTxResult.committed) {
         _profileBlocked = false;
@@ -190,7 +189,9 @@ extension AsrServiceProfiles on AsrService {
     final changed = derived != _settings;
     _settings = derived;
     _settingsLoaded = true;
-    _endpoint = AsrEndpoint.tryParse(derived.baseUrl);
+    _endpoint = AsrLocalEngineProfile.matches(profile)
+        ? _runtimeLocalEngineEndpointFor(profile)
+        : AsrEndpoint.tryParse(derived.baseUrl);
     if (changed) {
       _invalidateProfileCredentials();
       _resetTransportState();
@@ -223,7 +224,13 @@ extension AsrServiceProfiles on AsrService {
     required bool enabled,
   }) {
     final isInference = profile.provider == AsrProviderIds.inference;
-    final baseUrl = profile.baseUrl.trim().isNotEmpty
+    final isLocalEngine = AsrLocalEngineProfile.matches(profile);
+    // The local engine profile has no persisted base URL: its endpoint is
+    // resolved on demand into an in-memory runtime copy. Never fall back to
+    // the plain inference default (which would point at :8080).
+    final baseUrl = isLocalEngine
+        ? ''
+        : profile.baseUrl.trim().isNotEmpty
         ? profile.baseUrl
         : isInference
         ? AsrInferenceAdapter.defaultBaseUrl
@@ -265,6 +272,7 @@ extension AsrServiceProfiles on AsrService {
     _apiKeyLoaded = false;
     _apiKeyError = null;
     _transportPrepared = false;
+    _localRuntimeProfile = null;
   }
 
   void _resetTransportState() {
@@ -272,6 +280,7 @@ extension AsrServiceProfiles on AsrService {
     _transport = _Transport.none;
     _autoDowngradeToBatch = false;
     _transportNote = null;
+    _localRuntimeProfile = null;
   }
 
   /// Resolves the store for one profile's scoped or legacy secret reference.
@@ -279,11 +288,8 @@ extension AsrServiceProfiles on AsrService {
     String? ref, {
     required String profileId,
     required bool forWrite,
-  }) async => _bundleStoreForRefNow(
-    ref,
-    profileId: profileId,
-    forWrite: forWrite,
-  );
+  }) async =>
+      _bundleStoreForRefNow(ref, profileId: profileId, forWrite: forWrite);
 
   AsrSecretBundleStore? _bundleStoreForRefNow(
     String? ref, {
@@ -542,6 +548,27 @@ extension AsrServiceProfiles on AsrService {
           message: l.settingsAsrProfileBaseUrlRequired,
         );
       }
+      var effectiveProfile = profile;
+      if (AsrLocalEngineProfile.matches(profile)) {
+        final resolution = await _resolveLocalEngineProfile(profile);
+        if (_credentialsBlocked(epoch) != null ||
+            _profileBlocked ||
+            _secretSavePending) {
+          return AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.stale,
+            message: l.asrSecretKeyStateUnconfirmed,
+          );
+        }
+        if (!resolution.ok) {
+          final key = resolution.failureKey!;
+          final rendered = _renderAsrErrorKey(key);
+          return AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.network,
+            message: rendered.isEmpty ? l.settingsAsrErrorUnknown : rendered,
+          );
+        }
+        effectiveProfile = resolution.profile!;
+      }
       var resolved = await _readBundleForProfile(profile);
       if (_credentialsBlocked(epoch) != null ||
           _profileBlocked ||
@@ -587,7 +614,7 @@ extension AsrServiceProfiles on AsrService {
           message: l.settingsAsrProfileCredentialMissing,
         );
       }
-      final timeoutMs = profile.timeoutMs.clamp(
+      final timeoutMs = effectiveProfile.timeoutMs.clamp(
         AsrSettings.minTimeoutMs,
         AsrSettings.maxTimeoutMs,
       );
@@ -617,14 +644,15 @@ extension AsrServiceProfiles on AsrService {
         // remote OpenAI-compatible providers never implement `/v1/stream`,
         // and legacy migrated auto profiles must keep using the batch POST.
         final preferBatch =
-            adapter.capabilities.supportsBatch && profile.mode != AsrMode.stream;
+            adapter.capabilities.supportsBatch &&
+            effectiveProfile.mode != AsrMode.stream;
         if (!preferBatch && adapter.capabilities.supportsStream) {
           final pcm16 = buildAsrTestPcm16k();
-          final streamPcm = profile.provider == AsrProviderIds.openAi
+          final streamPcm = effectiveProfile.provider == AsrProviderIds.openAi
               ? _upsampleTestPcm16To48k(pcm16)
               : Uint8List.fromList(pcm16);
           text = await _runStreamTest(
-            profile,
+            effectiveProfile,
             adapter,
             resolvedBundle,
             streamPcm,
@@ -632,7 +660,7 @@ extension AsrServiceProfiles on AsrService {
           );
         } else if (adapter.capabilities.supportsBatch) {
           final request = adapter.buildBatch(
-            profile,
+            effectiveProfile,
             resolvedBundle,
             wav16k: wav,
           );
@@ -872,6 +900,11 @@ extension AsrServiceProfiles on AsrService {
       AsrErrorKeys.chunkTooLarge => l.settingsAsrErrorChunkTooLarge,
       AsrErrorKeys.providerNotConfigured => l.settingsAsrErrorNotConfigured,
       AsrErrorKeys.localFileNotSupported => l.settingsAsrErrorFileNotSupported,
+      AsrErrorKeys.localModelMissing => l.settingsAsrErrorLocalModelMissing,
+      AsrErrorKeys.localEngineUnavailable =>
+        l.settingsAsrErrorLocalEngineUnavailable,
+      AsrErrorKeys.localEngineStartFailed =>
+        l.settingsAsrErrorLocalEngineStartFailed,
       _ => l.settingsAsrErrorUnknown,
     };
   }
@@ -955,6 +988,7 @@ extension AsrServiceProfiles on AsrService {
         document: _profilesDocument,
       );
     }
+    profile = _stripLocalEngineRuntimeOptions(profile);
     final l = AppL10n.current;
     if (!AsrSecretRefs.isValidProfileId(profile.id)) {
       return AsrProfileSaveResult.error(
@@ -998,12 +1032,11 @@ extension AsrServiceProfiles on AsrService {
         // and deletes any orphaned old credential before a backend switch.
         final oldTargetRef = pending.targetRef;
         final recovered = await _effectiveProfileTransaction.recoverPending(
-          secretStoreResolver: (profileId, targetRef) =>
-              _bundleStoreForRefNow(
-                targetRef,
-                profileId: profileId,
-                forWrite: true,
-              ),
+          secretStoreResolver: (profileId, targetRef) => _bundleStoreForRefNow(
+            targetRef,
+            profileId: profileId,
+            forWrite: true,
+          ),
         );
         if (recovered != AsrProfileTxResult.committed) {
           _profileBlocked = true;
@@ -1104,7 +1137,10 @@ extension AsrServiceProfiles on AsrService {
       }
       bundle = current.bundle.filteredTo(allowed);
       writeBundle = bundle.isNotEmpty;
-    } else if (writeBundle && !clearSecret && keepExistingSecret && existing != null) {
+    } else if (writeBundle &&
+        !clearSecret &&
+        keepExistingSecret &&
+        existing != null) {
       final current = await _readBundleForProfile(existing);
       if (current.error == null) {
         bundle = AsrSecretBundle(
@@ -1622,12 +1658,11 @@ extension AsrServiceProfiles on AsrService {
       // transaction (no credential write is attempted for v1 markers).
       _saveJournalRecord = record;
       final discarded = await _effectiveProfileTransaction.discardPending(
-        secretStoreResolver: (profileId, targetRef) =>
-            _bundleStoreForRefNow(
-              targetRef,
-              profileId: profileId,
-              forWrite: true,
-            ),
+        secretStoreResolver: (profileId, targetRef) => _bundleStoreForRefNow(
+          targetRef,
+          profileId: profileId,
+          forWrite: true,
+        ),
       );
       if (discarded == AsrProfileTxResult.committed) {
         await _reloadProfilesAfterResolution();
@@ -1712,8 +1747,9 @@ extension AsrServiceProfiles on AsrService {
       AsrProfileSaveFailure.markFailed ||
       AsrProfileSaveFailure.journalClearFailed =>
         l.settingsAsrProfileJournalFailed,
-      AsrProfileSaveFailure.configFailed =>
-        l.asrErrorSaveFailed(l.settingsAsrProfileSaved),
+      AsrProfileSaveFailure.configFailed => l.asrErrorSaveFailed(
+        l.settingsAsrProfileSaved,
+      ),
       AsrProfileSaveFailure.secretUnconfirmed =>
         l.settingsAsrProfileSecretUnconfirmed,
       _ => l.settingsAsrProfileBlocked,
@@ -1844,9 +1880,7 @@ extension AsrServiceProfiles on AsrService {
       if (pending != null) _saveJournalRecord = pending;
       // Deleting the profile that owns the pending v2 marker is a valid
       // recovery path; other profiles' markers must not be overwritten.
-      if (pending == null ||
-          !pending.isV2 ||
-          pending.profileId != profileId) {
+      if (pending == null || !pending.isV2 || pending.profileId != profileId) {
         return AsrProfileSaveResult.error(
           failure: AsrProfileSaveFailure.blocked,
           message: l.settingsAsrProfileBlocked,
@@ -1904,6 +1938,9 @@ extension AsrServiceProfiles on AsrService {
         _resetTransportState();
         _credentialsEpoch++;
         _preparing = null;
+        if (AsrLocalEngineProfile.matches(existing)) {
+          await _stopLocalEngineRuntime();
+        }
         if (_started && wasRuntimeActive) {
           await stop();
         }
@@ -1985,84 +2022,169 @@ extension AsrServiceProfiles on AsrService {
     return _settings;
   }
 
-  /// Returns null when the legacy transport path should continue, otherwise a
-  /// terminal preparation outcome for the active profile.
-  Future<_Preparation?> _prepareProfileRuntime(int epoch) async {
-    if (!profilesEnabled) return null;
+  /// Returns null outcome when the legacy transport path should continue,
+  /// otherwise a terminal preparation outcome for the active profile. When a
+  /// local engine profile was resolved, [localEndpoint] carries the runtime
+  /// loopback endpoint so `_doPrepare` never depends on `_endpoint` surviving
+  /// a concurrent profile sync.
+  Future<({_Preparation? outcome, AsrEndpoint? localEndpoint})>
+  _prepareProfileRuntime(int epoch) async {
+    if (!profilesEnabled) return (outcome: null, localEndpoint: null);
     if (!_profilesLoaded) await loadProfiles(publishHealth: false);
     final l = AppL10n.current;
     if (_profileUnsupportedSchema) {
-      return _Preparation.fail(
-        l.settingsAsrProfileUnsupportedSchema,
-        configError: true,
+      return (
+        outcome: _Preparation.fail(
+          l.settingsAsrProfileUnsupportedSchema,
+          configError: true,
+        ),
+        localEndpoint: null,
       );
     }
     if (_profileCorrupt) {
-      return _Preparation.fail(l.settingsAsrProfileCorrupt, configError: true);
+      return (
+        outcome: _Preparation.fail(
+          l.settingsAsrProfileCorrupt,
+          configError: true,
+        ),
+        localEndpoint: null,
+      );
     }
     if (_profileBlocked) {
-      return _Preparation.fail(l.settingsAsrProfileBlocked, configError: true);
+      return (
+        outcome: _Preparation.fail(
+          l.settingsAsrProfileBlocked,
+          configError: true,
+        ),
+        localEndpoint: null,
+      );
     }
     if (_secretSavePending) {
-      return _Preparation.fail(
-        l.asrSecretKeyStateUnconfirmed,
-        configError: true,
+      return (
+        outcome: _Preparation.fail(
+          l.asrSecretKeyStateUnconfirmed,
+          configError: true,
+        ),
+        localEndpoint: null,
       );
     }
     final profile = _runtimeActiveProfile;
     if (profile == null) {
-      return _Preparation.fail(
-        l.settingsAsrErrorNotConfigured,
-        configError: true,
+      return (
+        outcome: _Preparation.fail(
+          l.settingsAsrErrorNotConfigured,
+          configError: true,
+        ),
+        localEndpoint: null,
       );
     }
     final profileId = profile.id;
     final adapter = AsrProviderRegistry.byId(profile.provider);
     if (adapter == null) {
-      return _Preparation.fail(
-        l.settingsAsrErrorNotConfigured,
-        configError: true,
+      return (
+        outcome: _Preparation.fail(
+          l.settingsAsrErrorNotConfigured,
+          configError: true,
+        ),
+        localEndpoint: null,
       );
     }
     if (adapter.capabilities.requiresBaseUrl &&
         profile.baseUrl.trim().isEmpty) {
-      return _Preparation.fail(
-        l.settingsAsrErrorNotConfigured,
-        configError: true,
+      return (
+        outcome: _Preparation.fail(
+          l.settingsAsrErrorNotConfigured,
+          configError: true,
+        ),
+        localEndpoint: null,
       );
     }
     final secret = await _readBundleForProfile(profile, useCache: true);
     if (_runtimeActiveProfile?.id != profileId ||
         _credentialsBlocked(epoch) != null) {
-      return _Preparation.fail(
-        l.asrSecretKeyStateUnconfirmed,
-        configError: true,
+      return (
+        outcome: _Preparation.fail(
+          l.asrSecretKeyStateUnconfirmed,
+          configError: true,
+        ),
+        localEndpoint: null,
       );
     }
     if (secret.error != null) {
-      return _Preparation.fail(secret.error!, configError: true);
+      return (
+        outcome: _Preparation.fail(secret.error!, configError: true),
+        localEndpoint: null,
+      );
     }
     if (!adapter.secretSchema.isComplete(profile, secret.bundle)) {
-      return _Preparation.fail(
-        l.settingsAsrProfileCredentialMissing,
-        configError: true,
+      return (
+        outcome: _Preparation.fail(
+          l.settingsAsrProfileCredentialMissing,
+          configError: true,
+        ),
+        localEndpoint: null,
       );
+    }
+    AsrEndpoint? localEndpoint;
+    if (AsrLocalEngineProfile.matches(profile)) {
+      final resolution = await _resolveLocalEngineProfile(profile);
+      if (_runtimeActiveProfile?.id != profileId ||
+          _credentialsBlocked(epoch) != null) {
+        return (
+          outcome: _Preparation.fail(
+            l.asrSecretKeyStateUnconfirmed,
+            configError: true,
+          ),
+          localEndpoint: null,
+        );
+      }
+      if (!resolution.ok) {
+        _localRuntimeProfile = null;
+        _endpoint = null;
+        final key = resolution.failureKey!;
+        final rendered = _renderAsrErrorKey(key);
+        return (
+          outcome: _Preparation.fail(
+            rendered.isEmpty ? l.settingsAsrErrorUnknown : rendered,
+            configError: key == AsrErrorKeys.localModelMissing,
+          ),
+          localEndpoint: null,
+        );
+      }
+      final runtimeProfile = resolution.profile!;
+      localEndpoint = AsrEndpoint.tryParse(runtimeProfile.baseUrl);
+      if (localEndpoint == null) {
+        _localRuntimeProfile = null;
+        _endpoint = null;
+        return (
+          outcome: _Preparation.fail(
+            _renderAsrErrorKey(AsrErrorKeys.localEngineStartFailed),
+            configError: false,
+          ),
+          localEndpoint: null,
+        );
+      }
+      _localRuntimeProfile = runtimeProfile;
+      _endpoint = localEndpoint;
     }
     if (adapter.plan(profile) == AsrPreparationPlan.none) {
       if (_credentialsBlocked(epoch) != null) {
-        return _credentialsBlocked(epoch)!;
+        return (
+          outcome: _credentialsBlocked(epoch)!,
+          localEndpoint: localEndpoint,
+        );
       }
       _transport = _profileTransportFor(profile, adapter);
       _transportPrepared = true;
       _transportNote = null;
-      return const _Preparation.ok();
+      return (outcome: const _Preparation.ok(), localEndpoint: localEndpoint);
     }
     // Health/models plans continue through the legacy HTTP probe. Cache the
     // bundle so _ensureKey uses the profile's scoped credentials.
     _profileSecretCache = secret.bundle;
     _profileSecretCacheKey = '${profile.id}|${profile.secretRef ?? ''}';
     _profileSecretCacheError = null;
-    return null;
+    return (outcome: null, localEndpoint: localEndpoint);
   }
 
   _Transport _profileTransportFor(
@@ -2162,8 +2284,7 @@ extension AsrServiceProfiles on AsrService {
       final provider = settings.protocol == AsrApiProtocol.inference
           ? AsrProviderIds.inference
           : AsrProviderIds.openAi;
-      final noKey = settings.apiKeyRef == null ||
-          settings.apiKeyRef!.isEmpty;
+      final noKey = settings.apiKeyRef == null || settings.apiKeyRef!.isEmpty;
       final legacyOptions = <String, Object?>{};
       if (provider == AsrProviderIds.openAi) {
         _copyLegacyPresetOptions(legacyOptions, profileOptions);
@@ -2215,8 +2336,7 @@ extension AsrServiceProfiles on AsrService {
     if (profile.provider == AsrProviderIds.openAi) {
       _copyLegacyPresetOptions(options, profileOptions);
       if (noKey) {
-        options[AsrSecretSchema.authModeOption] =
-            AsrSecretSchema.authModeNone;
+        options[AsrSecretSchema.authModeOption] = AsrSecretSchema.authModeNone;
       } else if (options[AsrSecretSchema.authModeOption] ==
           AsrSecretSchema.authModeNone) {
         options.remove(AsrSecretSchema.authModeOption);
@@ -2335,7 +2455,9 @@ extension AsrServiceProfiles on AsrService {
       if (same != null) {
         _settings = _settingsFromProfile(same, enabled: target != null);
         _settingsLoaded = true;
-        _endpoint = AsrEndpoint.tryParse(_settings.baseUrl);
+        _endpoint = AsrLocalEngineProfile.matches(same)
+            ? _runtimeLocalEngineEndpointFor(same)
+            : AsrEndpoint.tryParse(_settings.baseUrl);
       }
       return true;
     }
@@ -2360,7 +2482,9 @@ extension AsrServiceProfiles on AsrService {
     if (profile != null) {
       _settings = _settingsFromProfile(profile, enabled: target != null);
       _settingsLoaded = true;
-      _endpoint = AsrEndpoint.tryParse(_settings.baseUrl);
+      _endpoint = AsrLocalEngineProfile.matches(profile)
+          ? _runtimeLocalEngineEndpointFor(profile)
+          : AsrEndpoint.tryParse(_settings.baseUrl);
     } else {
       _settings = const AsrSettings();
       _settingsLoaded = true;

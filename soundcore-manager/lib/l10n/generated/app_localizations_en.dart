@@ -5119,10 +5119,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsAsrNoProfiles => 'No services added yet';
 
   @override
-  String get settingsAsrLocalReserved =>
-      'Local engines arrive in a later release; use a cloud service or enter a local address for now.';
-
-  @override
   String get settingsAsrPrivacyTitle => 'Privacy';
 
   @override
@@ -5153,6 +5149,219 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsAsrLocalPrivacyNote =>
       'Local transcription keeps audio on this device; source, license, size, and checksum are shown before downloading a model.';
+
+  @override
+  String get settingsAsrLocalProfileLabel => 'Built-in local engine';
+
+  @override
+  String get settingsAsrLocalSettingsTitle => 'Local engine settings';
+
+  @override
+  String settingsAsrLocalEngineStatus(String state) {
+    return 'Engine status: $state';
+  }
+
+  @override
+  String get settingsAsrLocalEngineStateStopped => 'Stopped';
+
+  @override
+  String get settingsAsrLocalEngineStateStarting => 'Starting';
+
+  @override
+  String get settingsAsrLocalEngineStateReady => 'Ready';
+
+  @override
+  String get settingsAsrLocalEngineStateFailed => 'Failed';
+
+  @override
+  String get settingsAsrLocalReleaseNow => 'Release now';
+
+  @override
+  String get settingsAsrLocalReleaseDone => 'Local engine memory released.';
+
+  @override
+  String get settingsAsrLocalRecommendedBadge => 'Recommended';
+
+  @override
+  String get settingsAsrLocalCurrentBadge => 'Current model';
+
+  @override
+  String get settingsAsrLocalEmptyHint =>
+      'No local model downloaded yet. Download a model to use local transcription.';
+
+  @override
+  String settingsAsrLocalQuantSizeLine(String quant, String size) {
+    return '$quant · $size';
+  }
+
+  @override
+  String settingsAsrLocalLicenseLine(String license) {
+    return 'License: $license';
+  }
+
+  @override
+  String settingsAsrLocalMemoryLine(int mb) {
+    return 'About $mb MiB RAM';
+  }
+
+  @override
+  String settingsAsrLocalChecksumLine(String prefix) {
+    return 'SHA-256 checksum $prefix';
+  }
+
+  @override
+  String settingsAsrLocalSourceLine(String source) {
+    return 'Source: $source';
+  }
+
+  @override
+  String settingsAsrLocalMirrorLine(String url) {
+    return 'Custom mirror: $url';
+  }
+
+  @override
+  String settingsAsrLocalStatusDownloading(int percent) {
+    return 'Downloading $percent%';
+  }
+
+  @override
+  String get settingsAsrLocalStatusVerifying => 'Verifying';
+
+  @override
+  String get settingsAsrLocalStatusReady => 'Ready';
+
+  @override
+  String get settingsAsrLocalStatusFailed => 'Download failed';
+
+  @override
+  String get settingsAsrLocalActionDownload => 'Download';
+
+  @override
+  String get settingsAsrLocalActionResume => 'Resume';
+
+  @override
+  String get settingsAsrLocalActionDelete => 'Delete';
+
+  @override
+  String get settingsAsrLocalActionSetActive => 'Set active';
+
+  @override
+  String get settingsAsrLocalErrorInvalidModel =>
+      'Invalid model information. Choose the model again.';
+
+  @override
+  String get settingsAsrLocalErrorInvalidSource => 'Invalid download source.';
+
+  @override
+  String get settingsAsrLocalErrorInvalidMirrorUrl =>
+      'Invalid mirror URL. Enter a complete http or https URL.';
+
+  @override
+  String get settingsAsrLocalErrorNoSource =>
+      'No download source is available.';
+
+  @override
+  String get settingsAsrLocalErrorDiskCheckFailed =>
+      'Could not check free disk space.';
+
+  @override
+  String get settingsAsrLocalErrorInsufficientDiskSpace =>
+      'Not enough free disk space. At least 1.2 times the model size is required.';
+
+  @override
+  String get settingsAsrLocalErrorNetwork =>
+      'Network request failed. Check the network or proxy settings.';
+
+  @override
+  String get settingsAsrLocalErrorIo =>
+      'Could not read or write the model file. Retry.';
+
+  @override
+  String settingsAsrLocalErrorHttpStatus(int code) {
+    return 'Download failed (HTTP $code).';
+  }
+
+  @override
+  String get settingsAsrLocalErrorContentLength =>
+      'The server returned a file size that does not match the catalog.';
+
+  @override
+  String get settingsAsrLocalErrorSizeMismatch =>
+      'The downloaded file size does not match the catalog.';
+
+  @override
+  String get settingsAsrLocalErrorChecksum =>
+      'File checksum mismatch. Download again.';
+
+  @override
+  String get settingsAsrLocalErrorInvalidFile =>
+      'The downloaded file format is not valid.';
+
+  @override
+  String get settingsAsrLocalErrorManifest =>
+      'Could not write the model manifest.';
+
+  @override
+  String get settingsAsrLocalErrorProxy =>
+      'The system proxy uses a PAC script, so automatic retry is unavailable. Use a custom mirror instead.';
+
+  @override
+  String get settingsAsrLocalErrorDelete =>
+      'Could not delete the model. Retry.';
+
+  @override
+  String get settingsAsrLocalErrorGeneric => 'Download failed. Retry.';
+
+  @override
+  String get settingsAsrLocalMirrorLabel => 'Mirror URL';
+
+  @override
+  String get settingsAsrLocalMirrorHint => 'https://example.com/file';
+
+  @override
+  String get settingsAsrLocalMirrorHelp =>
+      'Optional. Leave blank for the official source. A custom mirror is still checked against the pinned checksum.';
+
+  @override
+  String get settingsAsrLocalIdleLabel => 'Idle timeout (s)';
+
+  @override
+  String settingsAsrLocalIdleRangeError(
+    int minSeconds,
+    int maxSeconds,
+    int defaultSeconds,
+  ) {
+    return 'Idle timeout must be an integer from $minSeconds-$maxSeconds s (default $defaultSeconds)';
+  }
+
+  @override
+  String get settingsAsrLocalSaveSettings => 'Save settings';
+
+  @override
+  String get settingsAsrLocalSettingsSaved => 'Local engine settings saved.';
+
+  @override
+  String settingsAsrLocalModelSelected(String name) {
+    return 'Local model set to $name.';
+  }
+
+  @override
+  String get settingsAsrLocalDeleteTitle => 'Delete this model?';
+
+  @override
+  String settingsAsrLocalDeleteBody(String name, String size) {
+    return 'This removes $name ($size) and frees disk space. You will need to download it again later.';
+  }
+
+  @override
+  String settingsAsrLocalDeleteInUseWarning(String name) {
+    return 'The local engine uses $name. Switch models before transcribing again after deleting it.';
+  }
+
+  @override
+  String settingsAsrLocalDeleted(String name) {
+    return 'Deleted model $name.';
+  }
 
   @override
   String get settingsAsrErrorAuth =>
@@ -5220,6 +5429,18 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsAsrErrorNotConfigured =>
       'Select or configure a transcription service first.';
+
+  @override
+  String get settingsAsrErrorLocalModelMissing =>
+      'Download the selected local model first.';
+
+  @override
+  String get settingsAsrErrorLocalEngineUnavailable =>
+      'Local transcription engine is unavailable. Retry.';
+
+  @override
+  String get settingsAsrErrorLocalEngineStartFailed =>
+      'The local transcription engine failed to start.';
 
   @override
   String get settingsAsrFallbackIatNotice =>

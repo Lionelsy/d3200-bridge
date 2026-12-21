@@ -60,6 +60,7 @@ extension _AsrServiceTransportSession on AsrService {
     }
     _transportPrepared = false;
     _transport = _Transport.none;
+    _localRuntimeProfile = null;
     final l = AppL10n.current;
     final active = profilesEnabled && _profilesLoaded
         ? _runtimeActiveProfile
@@ -96,17 +97,35 @@ extension _AsrServiceTransportSession on AsrService {
     } catch (_) {}
     _transportPrepared = false;
     _transport = _Transport.none;
+    _localRuntimeProfile = null;
     final active = profilesEnabled && _profilesLoaded
         ? _runtimeActiveProfile
         : null;
     final activeAdapter = active == null
         ? null
         : AsrProviderRegistry.byId(active.provider);
-    final planNone = active != null &&
-        activeAdapter?.plan(active) == AsrPreparationPlan.none;
-    if (!_settings.enabled || (_endpoint == null && !planNone)) {
+    final localEngineActive =
+        active != null && AsrLocalEngineProfile.matches(active);
+    final planNone =
+        active != null && activeAdapter?.plan(active) == AsrPreparationPlan.none;
+    if (!_settings.enabled ||
+        (_endpoint == null && !planNone && !localEngineActive)) {
       _started = false;
       _applyConfiguredHealth();
+      return;
+    }
+    if (localEngineActive) {
+      // On-demand local engine: re-arm instead of preparing/spawning here.
+      _localRuntimeProfile = null;
+      _endpoint = null;
+      _transport = _Transport.batch;
+      _transportPrepared = true;
+      _transportNote = null;
+      _started = true;
+      _setHealth(AsrServiceHealth.stopped);
+      _setDetail(
+        AppL10n.current.asrHealthAvailable(AppL10n.current.asrConfigModeBatch),
+      );
       return;
     }
     _started = true;
@@ -136,7 +155,8 @@ extension _AsrServiceTransportSession on AsrService {
         ? _runtimeActiveProfile
         : null;
     if (activeProfile != null &&
-        _usesProfileAdapterProvider(activeProfile.provider)) {
+        (_usesProfileAdapterProvider(activeProfile.provider) ||
+            AsrLocalEngineProfile.matches(activeProfile))) {
       final adapter = AsrProviderRegistry.byId(activeProfile.provider);
       if (adapter != null) {
         final profileSession = _ProfileTakeSession(
@@ -265,6 +285,17 @@ extension _AsrServiceTransportSession on AsrService {
           );
           return;
         }
+      }
+      if (profile != null && AsrLocalEngineProfile.matches(profile)) {
+        // The local engine profile has no persisted base URL. Without a live
+        // runtime endpoint it is configured but idle (it starts on demand);
+        // never fall through to baseUrl-based health or the plain :8080
+        // inference default.
+        final runtimeEndpoint = _runtimeLocalEngineEndpointFor(profile);
+        _endpoint = runtimeEndpoint;
+        _setHealth(AsrServiceHealth.stopped);
+        _setDetail(l.asrHealthAvailable(l.asrConfigModeBatch));
+        return;
       }
       if (profile != null &&
           _endpoint == null &&

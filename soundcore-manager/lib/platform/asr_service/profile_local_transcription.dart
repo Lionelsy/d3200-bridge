@@ -18,7 +18,12 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
     AsrLocalPcmCallbacks callbacks,
   ) async {
     final l = AppL10n.current;
-    _rememberSecrets(bundle.values);
+    final localEngineToken = AsrLocalEngineProfile.tokenOf(profile);
+    final redactionSecrets = <String>[
+      ...bundle.values,
+      ?localEngineToken,
+    ];
+    _rememberSecrets(redactionSecrets);
     final timeout = Duration(milliseconds: profile.timeoutMs);
     final abort = AsrRequestAbort();
     final cancelPoll = Timer.periodic(const Duration(milliseconds: 100), (_) {
@@ -51,7 +56,7 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
     }
 
     Never failWithMessage(String message, {String? extra}) {
-      final safe = redactAsrSecretText(message, secrets: bundle.values);
+      final safe = redactAsrSecretText(message, secrets: redactionSecrets);
       throw AsrLocalProfileException(
         extra == null || extra.isEmpty ? safe : '$safe\n$extra',
       );

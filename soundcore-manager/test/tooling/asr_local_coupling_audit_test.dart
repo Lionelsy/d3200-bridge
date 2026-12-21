@@ -208,10 +208,36 @@ void main() {
       });
       expect(
         owners,
-        ['lib/platform/bridge_service.dart'],
+        [
+          'lib/platform/bridge_service.dart',
+          'lib/platform/transcription_engine_service.dart',
+        ],
         reason:
-            '--parent-pid 是 pcm2blackhole 的父进程看门狗参数；ASR 是纯网络'
-            '客户端，不得再出现本地子进程的生命周期参数',
+            '--parent-pid 是 pcm2blackhole 的父进程看门狗参数；本地转写引擎'
+            '监督器是唯一新增的属主；ASR 客户端代码不得携带本地子进程参数',
+      );
+    });
+
+    test('lib/platform 只有桥接与本地引擎监督器启动子进程', () {
+      final owners = <String>[];
+      final platformFiles = dartFiles.where(
+        (file) => inDir(file, 'lib/platform'),
+      );
+      readAll(platformFiles).forEach((path, source) {
+        if (RegExp(
+          r'\bProcess\.(start|run|startSync|runSync)\b',
+        ).hasMatch(source)) {
+          owners.add(path);
+        }
+      });
+      expect(
+        owners,
+        [
+          'lib/platform/bridge_service.dart',
+          'lib/platform/transcription_engine_service.dart',
+        ],
+        reason:
+            '本地转写引擎监督器是唯一新增的子进程属主；asr_service/** 仍是纯客户端',
       );
     });
 

@@ -25,6 +25,26 @@ enum AsrProviderErrorKind {
   unknown,
 }
 
+/// Option keys, wire values and defaults for the built-in local engine
+/// profile (`p_local_engine`, provider `inference`, `options.engine=pcm2text`).
+abstract final class AsrLocalEngineOptions {
+  static const String profileId = 'p_local_engine';
+  static const String optionEngine = 'engine';
+  static const String enginePcm2text = 'pcm2text';
+  static const String optionModelId = 'modelId';
+  static const String optionIdleTimeoutSeconds = 'idleTimeoutSeconds';
+  static const String optionMirrorUrl = 'mirrorUrl';
+
+  /// In-memory-only runtime key carrying the per-spawn engine token. It is
+  /// attached to a runtime profile copy and must never be persisted or logged.
+  static const String optionLocalEngineToken = 'localEngineToken';
+  static const String tokenHeader = 'X-D3200-Token';
+
+  static const int defaultIdleTimeoutSeconds = 120;
+  static const int minIdleTimeoutSeconds = 30;
+  static const int maxIdleTimeoutSeconds = 1800;
+}
+
 /// ARB keys used by [AsrProviderError.userMessageKey].
 ///
 /// Adapters never embed user-visible copy or raw server response bodies.
@@ -49,6 +69,11 @@ class AsrErrorKeys {
   static const String chunkTooLarge = 'settingsAsrErrorChunkTooLarge';
   static const String providerNotConfigured = 'settingsAsrErrorNotConfigured';
   static const String localFileNotSupported = 'settingsAsrErrorFileNotSupported';
+  static const String localModelMissing = 'settingsAsrErrorLocalModelMissing';
+  static const String localEngineUnavailable =
+      'settingsAsrErrorLocalEngineUnavailable';
+  static const String localEngineStartFailed =
+      'settingsAsrErrorLocalEngineStartFailed';
 }
 
 /// Structured adapter error. User-visible text comes from ARB via

@@ -1,14 +1,85 @@
 part of '../settings_screen.dart';
 
+const TextStyle _localModelMetaStyle = TextStyle(
+  color: AppColors.textSecondary,
+  fontSize: 11,
+  height: 1.3,
+);
+
+const ButtonStyle _localModelActionStyle = ButtonStyle(
+  minimumSize: WidgetStatePropertyAll(Size(0, AppLayout.controlMd)),
+  padding: WidgetStatePropertyAll(
+    EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+  ),
+  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+);
+
+String _formatTranscriptionModelSize(int bytes) {
+  const int mib = 1024 * 1024;
+  const int gib = 1024 * mib;
+  if (bytes >= gib) {
+    return '${(bytes / gib).toStringAsFixed(2)} GiB';
+  }
+  return '${(bytes / mib).round()} MiB';
+}
+
+String _localModelErrorText(String? error, AppLocalizations l) {
+  final info = describeTranscriptionModelError(error);
+  if (info.kind == TranscriptionModelErrorKind.httpStatus &&
+      info.httpStatus != null) {
+    return l.settingsAsrLocalErrorHttpStatus(info.httpStatus!);
+  }
+  return switch (info.kind) {
+    TranscriptionModelErrorKind.invalidModel =>
+      l.settingsAsrLocalErrorInvalidModel,
+    TranscriptionModelErrorKind.invalidSource =>
+      l.settingsAsrLocalErrorInvalidSource,
+    TranscriptionModelErrorKind.invalidMirrorUrl =>
+      l.settingsAsrLocalErrorInvalidMirrorUrl,
+    TranscriptionModelErrorKind.noSource => l.settingsAsrLocalErrorNoSource,
+    TranscriptionModelErrorKind.diskCheckFailed =>
+      l.settingsAsrLocalErrorDiskCheckFailed,
+    TranscriptionModelErrorKind.insufficientDiskSpace =>
+      l.settingsAsrLocalErrorInsufficientDiskSpace,
+    TranscriptionModelErrorKind.networkFailed => l.settingsAsrLocalErrorNetwork,
+    TranscriptionModelErrorKind.ioFailed => l.settingsAsrLocalErrorIo,
+    TranscriptionModelErrorKind.contentLengthMismatch =>
+      l.settingsAsrLocalErrorContentLength,
+    TranscriptionModelErrorKind.sizeMismatch =>
+      l.settingsAsrLocalErrorSizeMismatch,
+    TranscriptionModelErrorKind.checksumMismatch =>
+      l.settingsAsrLocalErrorChecksum,
+    TranscriptionModelErrorKind.invalidFile =>
+      l.settingsAsrLocalErrorInvalidFile,
+    TranscriptionModelErrorKind.manifestWriteFailed =>
+      l.settingsAsrLocalErrorManifest,
+    TranscriptionModelErrorKind.proxyUnsupported =>
+      l.settingsAsrLocalErrorProxy,
+    TranscriptionModelErrorKind.deleteFailed => l.settingsAsrLocalErrorDelete,
+    TranscriptionModelErrorKind.httpStatus ||
+    TranscriptionModelErrorKind.generic => l.settingsAsrLocalErrorGeneric,
+  };
+}
+
+String _primaryTranscriptionSourceLabel(TranscriptionModel model) {
+  if (model.sources.isEmpty) return model.fileName;
+  final source = model.sources.first;
+  if (source.repo.isNotEmpty) return source.repo;
+  return source.url;
+}
+
 /// 「实时转写」：用户自建 ASR 服务（URL + API Key + 模型 + 语言）。
 ///
-/// The App is a pure client: it never probes a local runtime and never spawns
-/// a child process. An empty/invalid URL or unreachable service greys the
-/// switch out (fail-closed) but never affects recording, the virtual microphone
-/// or Typeless. Partial text stays on the recording view; it never enters
-/// `statusMessage` or the 25-key menu-bar snapshot.
+/// The Hub also manages the built-in local engine group: the four curated
+/// models from [TranscriptionModelCatalog], download/verify/cancel/resume/
+/// delete actions backed by [TranscriptionModelStore], and the fixed
+/// `p_local_engine` profile saved through the existing controller profile
+/// APIs. Model names, licenses and checksums come from the catalog only.
 class _AsrSection extends StatefulWidget {
-  const _AsrSection();
+  const _AsrSection({this.modelStore, this.engineService});
+
+  final TranscriptionModelStore? modelStore;
+  final TranscriptionEngineService? engineService;
 
   @override
   State<_AsrSection> createState() => _AsrSectionState();
@@ -34,6 +105,20 @@ class _AsrSectionState extends State<_AsrSection> {
   final TextEditingController _resourceId = TextEditingController();
   final TextEditingController _extraOptionName = TextEditingController();
   final TextEditingController _extraOptionValue = TextEditingController();
+  final TextEditingController _localMirrorUrl = TextEditingController();
+  final TextEditingController _localIdleSeconds = TextEditingController();
+
+  String? _localMirrorError;
+  String? _localIdleError;
+  final Set<String> _localDeleteBusy = <String>{};
+  final Set<String> _localCancelBusy = <String>{};
+  bool _releasingLocalEngine = false;
+
+  TranscriptionModelStore get _modelStore =>
+      widget.modelStore ?? TranscriptionModelStore.instance;
+
+  TranscriptionEngineService get _engineService =>
+      widget.engineService ?? TranscriptionEngineService.instance;
 
   AsrMode _mode = AsrMode.auto;
   AsrApiProtocol _protocol = AsrApiProtocol.openAi;
@@ -123,6 +208,15 @@ class _AsrSectionState extends State<_AsrSection> {
     // Local-only config load. No probe, no process: the switch availability is
     // derived from whether a valid service URL is configured.
     unawaited(_load());
+    unawaited(_refreshModelStates());
+  }
+
+  Future<void> _refreshModelStates() async {
+    try {
+      await _modelStore.refresh();
+    } catch (_) {
+      // Cards keep their notDownloaded state until a later refresh succeeds.
+    }
   }
 
   @override
@@ -140,6 +234,8 @@ class _AsrSectionState extends State<_AsrSection> {
     _resourceId.dispose();
     _extraOptionName.dispose();
     _extraOptionValue.dispose();
+    _localMirrorUrl.dispose();
+    _localIdleSeconds.dispose();
     super.dispose();
   }
 
@@ -211,6 +307,15 @@ class _AsrSectionState extends State<_AsrSection> {
     final protocol = provider == AsrProviderIds.inference
         ? AsrApiProtocol.inference
         : AsrApiProtocol.openAi;
+    final localEngine = doc.profileById(AsrLocalEngineOptions.profileId);
+    _localIdleSeconds.text = localEngine == null
+        ? '${AsrLocalEngineOptions.defaultIdleTimeoutSeconds}'
+        : '${AsrLocalEngineProfile.idleTimeoutSecondsOf(localEngine)}';
+    _localMirrorUrl.text =
+        localEngine
+            ?.optionString(AsrLocalEngineOptions.optionMirrorUrl)
+            ?.trim() ??
+        '';
     setState(() {
       _settings = settings;
       _profiles = List<AsrProfile>.from(doc.profiles);
@@ -262,6 +367,8 @@ class _AsrSectionState extends State<_AsrSection> {
       _apiKeyError = null;
       _chunkError = null;
       _timeoutError = null;
+      _localMirrorError = null;
+      _localIdleError = null;
       _clearKey = false;
       _testResult = null;
       _loaded = true;
@@ -1211,13 +1318,769 @@ class _AsrSectionState extends State<_AsrSection> {
     );
   }
 
+  // ── Local engine group helpers ─────────────────────────────────────
+
+  AsrProfile? get _localEngineProfile {
+    for (final profile in _profiles) {
+      if (profile.id == AsrLocalEngineOptions.profileId) return profile;
+    }
+    return null;
+  }
+
+  String get _localModelId {
+    final profile = _localEngineProfile;
+    if (profile == null) return TranscriptionModelCatalog.defaultModelId;
+    // Keep unknown catalog ids verbatim so the UI never marks a different
+    // model as current; runtime resolution fails closed for unknown ids.
+    return AsrLocalEngineProfile.modelIdOf(profile);
+  }
+
+  bool get _localEngineActive =>
+      _activeProfileId == AsrLocalEngineOptions.profileId;
+
+  String? _validateLocalIdleTimeout(AppLocalizations l) {
+    final value = int.tryParse(_localIdleSeconds.text.trim());
+    if (value == null ||
+        value < AsrLocalEngineOptions.minIdleTimeoutSeconds ||
+        value > AsrLocalEngineOptions.maxIdleTimeoutSeconds) {
+      return l.settingsAsrLocalIdleRangeError(
+        AsrLocalEngineOptions.minIdleTimeoutSeconds,
+        AsrLocalEngineOptions.maxIdleTimeoutSeconds,
+        AsrLocalEngineOptions.defaultIdleTimeoutSeconds,
+      );
+    }
+    return null;
+  }
+
+  String? _validateLocalMirrorUrl(AppLocalizations l) {
+    final raw = _localMirrorUrl.text.trim();
+    if (raw.isEmpty) return null;
+    if (RegExp(r'\s').hasMatch(raw)) {
+      return l.settingsAsrLocalErrorInvalidMirrorUrl;
+    }
+    final uri = Uri.tryParse(raw);
+    if (uri == null || !uri.hasAuthority || uri.host.isEmpty) {
+      return l.settingsAsrLocalErrorInvalidMirrorUrl;
+    }
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'http' && scheme != 'https') {
+      return l.settingsAsrLocalErrorInvalidMirrorUrl;
+    }
+    return null;
+  }
+
+  Future<bool> _persistLocalEngineProfile({
+    String? modelId,
+    required bool activate,
+  }) async {
+    if (_saving || _probing || _testing) return false;
+    final l = context.l10n;
+    final idleError = _validateLocalIdleTimeout(l);
+    final mirrorError = _validateLocalMirrorUrl(l);
+    if (idleError != null || mirrorError != null) {
+      setState(() {
+        _localIdleError = idleError;
+        _localMirrorError = mirrorError;
+      });
+      _showSnack(l.asrSettingsUnsavedSnack(idleError ?? mirrorError!));
+      return false;
+    }
+    final controller = context.read<RecorderController>();
+    final existing = _localEngineProfile;
+    final chosenModelId = modelId ?? _localModelId;
+    final idleSeconds = int.parse(_localIdleSeconds.text.trim());
+    final mirror = _localMirrorUrl.text.trim();
+    final options = <String, Object?>{...?existing?.options};
+    options.remove(AsrLocalEngineOptions.optionLocalEngineToken);
+    options[AsrLocalEngineOptions.optionEngine] =
+        AsrLocalEngineOptions.enginePcm2text;
+    options[AsrLocalEngineOptions.optionModelId] = chosenModelId;
+    options[AsrLocalEngineOptions.optionIdleTimeoutSeconds] = idleSeconds;
+    if (mirror.isEmpty) {
+      options.remove(AsrLocalEngineOptions.optionMirrorUrl);
+    } else {
+      options[AsrLocalEngineOptions.optionMirrorUrl] = mirror;
+    }
+    final profile = AsrProfile(
+      id: AsrLocalEngineOptions.profileId,
+      label: l.settingsAsrLocalProfileLabel,
+      provider: AsrProviderIds.inference,
+      baseUrl: '',
+      model: '',
+      language: existing?.language ?? '',
+      mode: AsrMode.batch,
+      chunkSeconds: existing?.chunkSeconds ?? AsrSettings.defaultChunkSeconds,
+      timeoutMs: existing?.timeoutMs ?? AsrSettings.defaultTimeoutMs,
+      options: options,
+      secretRef: null,
+      verifiedAt: existing?.verifiedAt,
+    );
+    setState(() => _saving = true);
+    late final AsrProfileSaveResult result;
+    try {
+      result = await controller.saveAsrProfile(profile: profile);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+    if (!mounted) return false;
+    setState(() {
+      _profiles = List<AsrProfile>.from(result.document.profiles);
+      _activeProfileId = result.document.activeProfileId;
+      _profilesBlocked = controller.asrProfilesBlocked;
+      _profilesUnsupported = result.document.unsupportedSchema;
+      _profilesCorrupt = result.document.corrupt;
+      _localIdleSeconds.text = '$idleSeconds';
+      _localMirrorUrl.text = mirror;
+      _localIdleError = null;
+      _localMirrorError = null;
+    });
+    if (!result.ok) {
+      _showSnack(result.message);
+      return false;
+    }
+    if (activate) {
+      final activated = await controller.setActiveAsrProfile(
+        AsrLocalEngineOptions.profileId,
+      );
+      if (!mounted) return false;
+      final profiles = controller.asrProfiles;
+      setState(() {
+        if (profiles.isNotEmpty) {
+          _profiles = List<AsrProfile>.from(profiles);
+        }
+        if (activated) {
+          _activeProfileId = AsrLocalEngineOptions.profileId;
+        }
+        _profilesBlocked = controller.asrProfilesBlocked;
+      });
+      if (!activated) {
+        _showSnack(l.settingsAsrProfileNotFound);
+        return false;
+      }
+    }
+    final model = TranscriptionModelCatalog.byId(chosenModelId);
+    _showSnack(
+      activate
+          ? l.settingsAsrLocalModelSelected(model?.displayName ?? chosenModelId)
+          : l.settingsAsrLocalSettingsSaved,
+    );
+    return true;
+  }
+
+  Future<void> _saveLocalEngineSettings() async {
+    await _persistLocalEngineProfile(activate: false);
+  }
+
+  Future<void> _downloadModel(TranscriptionModel model) async {
+    final mirror = _localMirrorUrl.text.trim();
+    try {
+      await _modelStore.download(
+        model,
+        mirrorUrl: mirror.isEmpty ? null : mirror,
+      );
+    } catch (_) {
+      if (mounted) {
+        _showSnack(context.l10n.settingsAsrLocalErrorGeneric);
+      }
+    }
+  }
+
+  Future<void> _cancelModel(TranscriptionModel model) async {
+    if (_localCancelBusy.contains(model.id)) return;
+    setState(() => _localCancelBusy.add(model.id));
+    try {
+      await _modelStore.cancel(model.id);
+    } catch (_) {
+      if (mounted) {
+        _showSnack(context.l10n.settingsAsrLocalErrorGeneric);
+      }
+    } finally {
+      if (mounted) setState(() => _localCancelBusy.remove(model.id));
+    }
+  }
+
+  Future<void> _confirmDeleteModel(
+    TranscriptionModel model,
+    AppLocalizations l,
+  ) async {
+    if (_localDeleteBusy.contains(model.id)) return;
+    final inUse = _localModelId == model.id;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const ValueKey('settings-asr-local-delete-dialog'),
+        title: Text(l.settingsAsrLocalDeleteTitle),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              l.settingsAsrLocalDeleteBody(
+                model.displayName,
+                _formatTranscriptionModelSize(model.bytes),
+              ),
+            ),
+            if (inUse) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                l.settingsAsrLocalDeleteInUseWarning(model.displayName),
+                key: const ValueKey(
+                  'settings-asr-local-delete-in-use-warning',
+                ),
+                style: const TextStyle(
+                  color: AppColors.warning,
+                  fontSize: 12,
+                  height: 1.3,
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            key: const ValueKey('settings-asr-local-delete-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l.commonCancel),
+          ),
+          FilledButton(
+            key: const ValueKey('settings-asr-local-delete-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l.settingsAsrDeleteConfirmAction),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    final snapshot = _modelStore.stateFor(model.id);
+    if (snapshot.status == TranscriptionModelStatus.downloading ||
+        snapshot.status == TranscriptionModelStatus.verifying) {
+      _showSnack(l.settingsAsrLocalErrorDelete);
+      return;
+    }
+    setState(() => _localDeleteBusy.add(model.id));
+    try {
+      await _modelStore.deleteModel(model.id);
+    } catch (_) {
+      if (mounted) _showSnack(l.settingsAsrLocalErrorDelete);
+      return;
+    } finally {
+      if (mounted) setState(() => _localDeleteBusy.remove(model.id));
+    }
+    if (!mounted) return;
+    final after = _modelStore.stateFor(model.id);
+    if (after.status == TranscriptionModelStatus.failed &&
+        after.error == TranscriptionModelErrors.deleteFailed) {
+      _showSnack(l.settingsAsrLocalErrorDelete);
+      return;
+    }
+    _showSnack(l.settingsAsrLocalDeleted(model.displayName));
+  }
+
+  Future<void> _releaseLocalEngine(AppLocalizations l) async {
+    if (_releasingLocalEngine) return;
+    setState(() => _releasingLocalEngine = true);
+    try {
+      await _engineService.releaseNow();
+    } catch (_) {
+      // Releasing is best effort; the health row still shows the state.
+    } finally {
+      if (mounted) setState(() => _releasingLocalEngine = false);
+    }
+    if (!mounted) return;
+    _showSnack(l.settingsAsrLocalReleaseDone);
+  }
+
+  int _localModelPercent(
+    TranscriptionModel model,
+    TranscriptionModelState state,
+  ) {
+    final total = state.totalBytes > 0 ? state.totalBytes : model.bytes;
+    if (total <= 0) return 0;
+    final downloaded = state.downloadedBytes.clamp(0, total);
+    return (downloaded * 100) ~/ total;
+  }
+
+  String _localStatusLabel(
+    TranscriptionModel model,
+    TranscriptionModelState state,
+    AppLocalizations l,
+  ) {
+    switch (state.status) {
+      case TranscriptionModelStatus.notDownloaded:
+        return l.settingsAsrStatusNotDownloaded;
+      case TranscriptionModelStatus.downloading:
+        return l.settingsAsrLocalStatusDownloading(
+          _localModelPercent(model, state),
+        );
+      case TranscriptionModelStatus.verifying:
+        return l.settingsAsrLocalStatusVerifying;
+      case TranscriptionModelStatus.ready:
+        return l.settingsAsrLocalStatusReady;
+      case TranscriptionModelStatus.failed:
+        return l.settingsAsrLocalStatusFailed;
+    }
+  }
+
+  Widget _localBadge(
+    String label, {
+    Key? key,
+    Color? color,
+    Color? fill,
+  }) {
+    return Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.xs,
+        vertical: AppSpacing.xxs,
+      ),
+      decoration: BoxDecoration(
+        color: fill ?? AppColors.surfaceAlt,
+        borderRadius: AppRadius.chipBorder,
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color ?? AppColors.textSecondary,
+          fontSize: 11,
+          height: 1.3,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLocalModelCard(
+    TranscriptionModel model,
+    TranscriptionModelState state,
+    AppLocalizations l, {
+    required bool profileBusy,
+    required String savedMirror,
+  }) {
+    final isCurrent = _localModelId == model.id;
+    final isActiveCurrent = isCurrent && _localEngineActive;
+    final status = state.status;
+    final activeTransfer =
+        status == TranscriptionModelStatus.downloading ||
+        status == TranscriptionModelStatus.verifying;
+    final deleting = _localDeleteBusy.contains(model.id);
+    final cancelling = _localCancelBusy.contains(model.id);
+    final percent = _localModelPercent(model, state);
+    final statusLabel = _localStatusLabel(model, state, l);
+    final statusColor = switch (status) {
+      TranscriptionModelStatus.ready => AppColors.success,
+      TranscriptionModelStatus.failed => AppColors.danger,
+      TranscriptionModelStatus.verifying => AppColors.warning,
+      _ => AppColors.textSecondary,
+    };
+    final canDownload =
+        !deleting &&
+        (status == TranscriptionModelStatus.notDownloaded ||
+            status == TranscriptionModelStatus.failed);
+    final canResume =
+        canDownload &&
+        status == TranscriptionModelStatus.notDownloaded &&
+        state.downloadedBytes > 0;
+    final showDownload = canDownload && !canResume;
+    final mirror = savedMirror.trim();
+    return Container(
+      key: ValueKey('settings-asr-local-model-${model.id}'),
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: AppColors.border)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xxs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                model.displayName,
+                key: ValueKey('settings-asr-local-name-${model.id}'),
+                style: AppType.rowTitle,
+              ),
+              if (model.recommended)
+                _localBadge(
+                  l.settingsAsrLocalRecommendedBadge,
+                  key: ValueKey(
+                    'settings-asr-local-recommended-${model.id}',
+                  ),
+                  color: AppColors.accent,
+                  fill: AppColors.accentSoft,
+                ),
+              if (isCurrent)
+                _localBadge(
+                  l.settingsAsrLocalCurrentBadge,
+                  key: ValueKey('settings-asr-local-current-${model.id}'),
+                  color: AppColors.accent,
+                  fill: AppColors.accentSoft,
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.xxs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                l.settingsAsrLocalQuantSizeLine(
+                  model.quant,
+                  _formatTranscriptionModelSize(model.bytes),
+                ),
+                key: ValueKey('settings-asr-local-size-${model.id}'),
+                style: _localModelMetaStyle,
+              ),
+              Text(
+                l.settingsAsrLocalLicenseLine(model.license),
+                key: ValueKey('settings-asr-local-license-${model.id}'),
+                style: _localModelMetaStyle,
+              ),
+              Text(
+                l.settingsAsrLocalMemoryLine(model.minRamMb),
+                key: ValueKey('settings-asr-local-memory-${model.id}'),
+                style: _localModelMetaStyle,
+              ),
+              Tooltip(
+                message: model.sha256,
+                child: Text(
+                  l.settingsAsrLocalChecksumLine(
+                    model.sha256.substring(0, 12),
+                  ),
+                  key: ValueKey('settings-asr-local-checksum-${model.id}'),
+                  style: _localModelMetaStyle,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.xxs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Tooltip(
+                message: model.sourceUrls.join('\n'),
+                child: Text(
+                  l.settingsAsrLocalSourceLine(
+                    _primaryTranscriptionSourceLabel(model),
+                  ),
+                  key: ValueKey('settings-asr-local-source-${model.id}'),
+                  style: _localModelMetaStyle,
+                ),
+              ),
+              if (mirror.isNotEmpty)
+                Tooltip(
+                  message: mirror,
+                  child: Text(
+                    l.settingsAsrLocalMirrorLine(mirror),
+                    key: ValueKey('settings-asr-local-mirror-${model.id}'),
+                    style: _localModelMetaStyle,
+                  ),
+                ),
+              Text(
+                model.fileName,
+                key: ValueKey('settings-asr-local-file-${model.id}'),
+                style: _localModelMetaStyle,
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            statusLabel,
+            key: ValueKey('settings-asr-local-status-${model.id}'),
+            style: TextStyle(
+              color: statusColor,
+              fontSize: 12,
+              height: 1.3,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (status == TranscriptionModelStatus.downloading) ...[
+            const SizedBox(height: AppSpacing.xxs),
+            Semantics(
+              label: l.settingsAsrLocalStatusDownloading(percent),
+              child: LinearProgressIndicator(
+                key: ValueKey('settings-asr-local-progress-${model.id}'),
+                value: state.totalBytes > 0
+                    ? (state.downloadedBytes / state.totalBytes)
+                          .clamp(0.0, 1.0)
+                          .toDouble()
+                    : null,
+                minHeight: 4,
+              ),
+            ),
+          ],
+          if (status == TranscriptionModelStatus.failed) ...[
+            const SizedBox(height: AppSpacing.xxs),
+            Text(
+              _localModelErrorText(state.error, l),
+              key: ValueKey('settings-asr-local-error-${model.id}'),
+              style: const TextStyle(
+                color: AppColors.danger,
+                fontSize: 12,
+                height: 1.3,
+              ),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.xs),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xxs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (showDownload)
+                OutlinedButton(
+                  key: ValueKey('settings-asr-local-download-${model.id}'),
+                  style: _localModelActionStyle,
+                  onPressed: deleting ? null : () => _downloadModel(model),
+                  child: Text(l.settingsAsrLocalActionDownload),
+                ),
+              if (canResume)
+                OutlinedButton(
+                  key: ValueKey('settings-asr-local-resume-${model.id}'),
+                  style: _localModelActionStyle,
+                  onPressed: deleting ? null : () => _downloadModel(model),
+                  child: Text(l.settingsAsrLocalActionResume),
+                ),
+              if (activeTransfer)
+                TextButton(
+                  key: ValueKey('settings-asr-local-cancel-${model.id}'),
+                  style: _localModelActionStyle,
+                  onPressed: cancelling ? null : () => _cancelModel(model),
+                  child: Text(l.commonCancel),
+                ),
+              if (!activeTransfer && !deleting)
+                TextButton(
+                  key: ValueKey('settings-asr-local-delete-${model.id}'),
+                  style: _localModelActionStyle,
+                  onPressed: () => _confirmDeleteModel(model, l),
+                  child: Text(l.settingsAsrLocalActionDelete),
+                ),
+              TextButton(
+                key: ValueKey('settings-asr-local-select-${model.id}'),
+                style: _localModelActionStyle,
+                onPressed: (profileBusy || deleting || isActiveCurrent)
+                    ? null
+                    : () => _persistLocalEngineProfile(
+                        modelId: model.id,
+                        activate: true,
+                      ),
+                child: Text(
+                  isActiveCurrent
+                      ? l.settingsAsrLocalCurrentBadge
+                      : l.settingsAsrLocalActionSetActive,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLocalEngineSettings(
+    AppLocalizations l, {
+    required bool profileBusy,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.xs),
+      child: Column(
+        key: const ValueKey('settings-asr-local-settings'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(l.settingsAsrLocalSettingsTitle, style: AppType.rowTitle),
+          const SizedBox(height: AppSpacing.xs),
+          _AsrField(
+            key: const ValueKey('settings-asr-local-mirror-url'),
+            controller: _localMirrorUrl,
+            label: l.settingsAsrLocalMirrorLabel,
+            hint: l.settingsAsrLocalMirrorHint,
+            errorText: _localMirrorError,
+            onChanged: (_) {
+              if (_localMirrorError != null) {
+                setState(() => _localMirrorError = null);
+              } else {
+                setState(() {});
+              }
+            },
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            l.settingsAsrLocalMirrorHelp,
+            style: const TextStyle(
+              color: AppColors.textMuted,
+              fontSize: 11,
+              height: 1.3,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          _AsrField(
+            key: const ValueKey('settings-asr-local-idle-seconds'),
+            controller: _localIdleSeconds,
+            label: l.settingsAsrLocalIdleLabel,
+            hint: l.asrSettingsDefaultHint(
+              AsrLocalEngineOptions.defaultIdleTimeoutSeconds,
+            ),
+            keyboardType: TextInputType.number,
+            errorText: _localIdleError,
+            onChanged: (_) {
+              if (_localIdleError != null) {
+                setState(() => _localIdleError = null);
+              } else {
+                setState(() {});
+              }
+            },
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Align(
+            alignment: Alignment.centerRight,
+            child: OutlinedButton(
+              key: const ValueKey('settings-asr-local-save-settings'),
+              style: const ButtonStyle(
+                minimumSize: WidgetStatePropertyAll(
+                  Size(0, AppLayout.controlMd),
+                ),
+              ),
+              onPressed: (profileBusy || _saving)
+                  ? null
+                  : _saveLocalEngineSettings,
+              child: Text(l.settingsAsrLocalSaveSettings),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLocalEngineGroup(
+    AppLocalizations l, {
+    required bool profileBusy,
+  }) {
+    final savedMirror =
+        _localEngineProfile
+            ?.optionString(AsrLocalEngineOptions.optionMirrorUrl)
+            ?.trim() ??
+        '';
+    return Column(
+      key: const ValueKey('settings-asr-local-group'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.xs),
+          child: Text(
+            l.settingsAsrLocalPrivacyNote,
+            key: const ValueKey('settings-asr-local-privacy-note'),
+            style: const TextStyle(
+              color: AppColors.textMuted,
+              fontSize: 11,
+              height: 1.3,
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        ValueListenableBuilder<TranscriptionEngineHealth>(
+          valueListenable: _engineService.health,
+          builder: (context, health, _) {
+            final stateLabel = switch (health.state) {
+              TranscriptionEngineState.stopped =>
+                l.settingsAsrLocalEngineStateStopped,
+              TranscriptionEngineState.starting =>
+                l.settingsAsrLocalEngineStateStarting,
+              TranscriptionEngineState.ready =>
+                l.settingsAsrLocalEngineStateReady,
+              TranscriptionEngineState.failed =>
+                l.settingsAsrLocalEngineStateFailed,
+            };
+            return Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  l.settingsAsrLocalEngineStatus(stateLabel),
+                  key: const ValueKey('settings-asr-local-engine-status'),
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                    height: 1.3,
+                  ),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('settings-asr-local-release'),
+                  style: _localModelActionStyle,
+                  onPressed:
+                      (_releasingLocalEngine ||
+                          health.state == TranscriptionEngineState.stopped)
+                      ? null
+                      : () => _releaseLocalEngine(l),
+                  child: Text(l.settingsAsrLocalReleaseNow),
+                ),
+              ],
+            );
+          },
+        ),
+        ListenableBuilder(
+          listenable: _modelStore,
+          builder: (context, _) {
+            final states = <String, TranscriptionModelState>{
+              for (final model in TranscriptionModelCatalog.models)
+                model.id: _modelStore.stateOf(model),
+            };
+            final anyReady = states.values.any(
+              (state) => state.status == TranscriptionModelStatus.ready,
+            );
+            final anyActive = states.values.any(
+              (state) =>
+                  state.status == TranscriptionModelStatus.downloading ||
+                  state.status == TranscriptionModelStatus.verifying,
+            );
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!anyReady && !anyActive)
+                  Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.xs),
+                    child: Text(
+                      l.settingsAsrLocalEmptyHint,
+                      key: const ValueKey('settings-asr-local-empty'),
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 12,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                for (final model in TranscriptionModelCatalog.models)
+                  _buildLocalModelCard(
+                    model,
+                    states[model.id]!,
+                    l,
+                    profileBusy: profileBusy,
+                    savedMirror: savedMirror,
+                  ),
+                _buildLocalEngineSettings(l, profileBusy: profileBusy),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+
   Widget _buildHub(AppLocalizations l, RecorderController c) {
     final cloud = _profiles.where((p) => !_isLocalProfile(p)).toList();
-    final local = _profiles.where(_isLocalProfile).toList();
-    final reserved = transcriptionProviderCatalog.lastWhere(
-      (entry) => entry.providerId == AsrProviderIds.inference,
-      orElse: () => transcriptionProviderCatalog.last,
-    );
+    // The built-in local engine profile is managed by the local engine group
+    // instead of a generic row; user-created local profiles stay editable.
+    final local = _profiles
+        .where(
+          (p) =>
+              _isLocalProfile(p) &&
+              p.id != AsrLocalEngineOptions.profileId,
+        )
+        .toList();
     return Column(
       key: const ValueKey('settings-asr-hub'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1382,6 +2245,7 @@ class _AsrSectionState extends State<_AsrSection> {
                 padding: const EdgeInsets.only(top: AppSpacing.xs, bottom: 2),
                 child: Text(
                   l.settingsAsrGroupLocal,
+                  key: const ValueKey('settings-asr-group-local'),
                   style: const TextStyle(
                     color: AppColors.textMuted,
                     fontSize: 11,
@@ -1391,37 +2255,9 @@ class _AsrSectionState extends State<_AsrSection> {
                 ),
               ),
               for (final profile in local) _profileRow(profile, l, c),
-              Padding(
-                key: const ValueKey('settings-asr-local-reserved'),
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SizedBox(width: AppSpacing.md),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            reserved.label,
-                            style: AppType.secondary,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(
-                            l.settingsAsrStatusNotDownloaded,
-                            style: const TextStyle(
-                              color: AppColors.textMuted,
-                              fontSize: 11,
-                              height: 1.3,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                  ],
-                ),
+              _buildLocalEngineGroup(
+                l,
+                profileBusy: _saving || _probing || _testing,
               ),
             ],
           ),
@@ -1446,40 +2282,11 @@ class _AsrSectionState extends State<_AsrSection> {
                 label: Text(l.settingsAsrAddProfile),
               ),
             ),
-            const SizedBox(height: AppSpacing.xxs),
-            Text(
-              _isLocalProfile(_profileFromFormPreview())
-                  ? l.settingsAsrLocalPrivacyNote
-                  : l.settingsAsrLocalReserved,
-              style: const TextStyle(
-                color: AppColors.textMuted,
-                fontSize: 11,
-                height: 1.3,
-              ),
-            ),
           ],
         ),
       ],
     );
   }
-
-  AsrProfile _profileFromFormPreview() => AsrProfile(
-    id: _editingProfileId ?? _draftProfileId ?? 'p_preview0',
-    label: _label.text,
-    provider: _provider,
-    options: _provider == AsrProviderIds.doubaoStream
-        ? <String, Object?>{
-            'authMode': _authMode,
-            'resourceId': _resourceId.text,
-          }
-        : _provider == AsrProviderIds.xfyunLfasr
-        ? <String, Object?>{'fileMode': _fileMode}
-        : _provider == AsrProviderIds.openAi && _isAuthNone(_authMode)
-        ? const <String, Object?>{
-            AsrSecretSchema.authModeOption: AsrSecretSchema.authModeNone,
-          }
-        : const <String, Object?>{},
-  );
 
   AsrProviderCatalogEntry? _catalogEntryForPrivacy(String providerId) {
     final rawUrl = normalizedAsrBaseUrl(_baseUrl.text.trim());

@@ -38,6 +38,8 @@
 		A1B2C3D4E5F60718293A4B22 /* AudioInputGuardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B21 /* AudioInputGuardTests.swift */; };
 		A1B2C3D4E5F60718293A4B24 /* AudioInputChannelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B23 /* AudioInputChannelTests.swift */; };
 		A1B2C3D4E5F60718293A4F02 /* AsrKeychainChannelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4F01 /* AsrKeychainChannelTests.swift */; };
+		A1B2C3D4E5F60718293A5002 /* ModelTransferChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A5001 /* ModelTransferChannel.swift */; };
+		A1B2C3D4E5F60718293A5004 /* ModelTransferChannelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A5003 /* ModelTransferChannelTests.swift */; };
 		A1B2C3D4E5F60718293A4C02 /* MenuBarMenuAnchorGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C01 /* MenuBarMenuAnchorGeometryTests.swift */; };
 		A1B2C3D4E5F60718293A4C04 /* WindowFrameRecoveryBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C03 /* WindowFrameRecoveryBoundaryTests.swift */; };
 		A1B2C3D4E5F60718293A4C06 /* AudioInputGuardBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C05 /* AudioInputGuardBoundaryTests.swift */; };
@@ -108,6 +110,8 @@
 		A1B2C3D4E5F60718293A4B21 /* AudioInputGuardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioInputGuardTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B23 /* AudioInputChannelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioInputChannelTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4F01 /* AsrKeychainChannelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AsrKeychainChannelTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A5001 /* ModelTransferChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelTransferChannel.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A5003 /* ModelTransferChannelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelTransferChannelTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B17 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B19 /* WifiNetworkChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WifiNetworkChannel.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B1D /* SystemNotificationChannelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemNotificationChannelTests.swift; sourceTree = "<group>"; };
@@ -238,6 +242,7 @@
 				A1B2C3D4E5F60718293A4B21 /* AudioInputGuardTests.swift */,
 				A1B2C3D4E5F60718293A4B23 /* AudioInputChannelTests.swift */,
 				A1B2C3D4E5F60718293A4F01 /* AsrKeychainChannelTests.swift */,
+				A1B2C3D4E5F60718293A5003 /* ModelTransferChannelTests.swift */,
 				A1B2C3D4E5F60718293A4C01 /* MenuBarMenuAnchorGeometryTests.swift */,
 				A1B2C3D4E5F60718293A4C03 /* WindowFrameRecoveryBoundaryTests.swift */,
 				A1B2C3D4E5F60718293A4C05 /* AudioInputGuardBoundaryTests.swift */,
@@ -312,6 +317,7 @@
 			children = (
 				33CC10F02044A3C60003C045 /* AppDelegate.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
+				A1B2C3D4E5F60718293A5001 /* ModelTransferChannel.swift */,
 				A1B2C3D4E5F60718293A4B0A /* WindowPreferences.swift */,
 				A1B2C3D4E5F60718293A4B0C /* LoginItemService.swift */,
 				A1B2C3D4E5F60718293A4B01 /* MenuBar */,
@@ -589,6 +595,7 @@
 				A1B2C3D4E5F60718293A4B22 /* AudioInputGuardTests.swift in Sources */,
 				A1B2C3D4E5F60718293A4B24 /* AudioInputChannelTests.swift in Sources */,
 				A1B2C3D4E5F60718293A4F02 /* AsrKeychainChannelTests.swift in Sources */,
+				A1B2C3D4E5F60718293A5004 /* ModelTransferChannelTests.swift in Sources */,
 				A1B2C3D4E5F60718293A4C02 /* MenuBarMenuAnchorGeometryTests.swift in Sources */,
 				A1B2C3D4E5F60718293A4C04 /* WindowFrameRecoveryBoundaryTests.swift in Sources */,
 				A1B2C3D4E5F60718293A4C06 /* AudioInputGuardBoundaryTests.swift in Sources */,
@@ -615,6 +622,7 @@
 				A1B2C3D4E5F60718293A4D08 /* BleCentralTypes.swift in Sources */,
 				A1B2C3D4E5F60718293A4D0A /* CoreBluetoothRadio.swift in Sources */,
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
+				A1B2C3D4E5F60718293A5002 /* ModelTransferChannel.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				A1B2C3D4E5F60718293A4B0B /* WindowPreferences.swift in Sources */,
 				A1B2C3D4E5F60718293A4B0D /* LoginItemService.swift in Sources */,

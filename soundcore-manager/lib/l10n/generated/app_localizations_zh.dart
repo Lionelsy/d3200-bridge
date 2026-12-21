@@ -4650,9 +4650,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAsrNoProfiles => '还没有添加服务';
 
   @override
-  String get settingsAsrLocalReserved => '本地引擎将在后续版本提供；当前可使用云端服务或填写本地地址。';
-
-  @override
   String get settingsAsrPrivacyTitle => '隐私说明';
 
   @override
@@ -4682,6 +4679,205 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsAsrLocalPrivacyNote => '本地转写不上传音频；模型下载前会展示来源、许可、体积与校验和。';
+
+  @override
+  String get settingsAsrLocalProfileLabel => '内置本地引擎';
+
+  @override
+  String get settingsAsrLocalSettingsTitle => '本地引擎设置';
+
+  @override
+  String settingsAsrLocalEngineStatus(String state) {
+    return '引擎状态：$state';
+  }
+
+  @override
+  String get settingsAsrLocalEngineStateStopped => '未运行';
+
+  @override
+  String get settingsAsrLocalEngineStateStarting => '启动中';
+
+  @override
+  String get settingsAsrLocalEngineStateReady => '就绪';
+
+  @override
+  String get settingsAsrLocalEngineStateFailed => '失败';
+
+  @override
+  String get settingsAsrLocalReleaseNow => '立即释放';
+
+  @override
+  String get settingsAsrLocalReleaseDone => '已释放本地引擎占用的内存';
+
+  @override
+  String get settingsAsrLocalRecommendedBadge => '推荐';
+
+  @override
+  String get settingsAsrLocalCurrentBadge => '当前模型';
+
+  @override
+  String get settingsAsrLocalEmptyHint => '尚未下载本地模型；下载后才能本地转写。';
+
+  @override
+  String settingsAsrLocalQuantSizeLine(String quant, String size) {
+    return '$quant · $size';
+  }
+
+  @override
+  String settingsAsrLocalLicenseLine(String license) {
+    return '许可：$license';
+  }
+
+  @override
+  String settingsAsrLocalMemoryLine(int mb) {
+    return '内存约 $mb MiB';
+  }
+
+  @override
+  String settingsAsrLocalChecksumLine(String prefix) {
+    return 'SHA-256 校验和 $prefix';
+  }
+
+  @override
+  String settingsAsrLocalSourceLine(String source) {
+    return '来源：$source';
+  }
+
+  @override
+  String settingsAsrLocalMirrorLine(String url) {
+    return '自定义镜像：$url';
+  }
+
+  @override
+  String settingsAsrLocalStatusDownloading(int percent) {
+    return '下载中 $percent%';
+  }
+
+  @override
+  String get settingsAsrLocalStatusVerifying => '校验中';
+
+  @override
+  String get settingsAsrLocalStatusReady => '已就绪';
+
+  @override
+  String get settingsAsrLocalStatusFailed => '下载失败';
+
+  @override
+  String get settingsAsrLocalActionDownload => '下载';
+
+  @override
+  String get settingsAsrLocalActionResume => '续传';
+
+  @override
+  String get settingsAsrLocalActionDelete => '删除';
+
+  @override
+  String get settingsAsrLocalActionSetActive => '设为当前';
+
+  @override
+  String get settingsAsrLocalErrorInvalidModel => '模型信息无效，请重新选择模型';
+
+  @override
+  String get settingsAsrLocalErrorInvalidSource => '下载源无效';
+
+  @override
+  String get settingsAsrLocalErrorInvalidMirrorUrl =>
+      '镜像地址无效，请输入完整的 http 或 https 地址';
+
+  @override
+  String get settingsAsrLocalErrorNoSource => '没有可用的下载源';
+
+  @override
+  String get settingsAsrLocalErrorDiskCheckFailed => '无法检查磁盘可用空间';
+
+  @override
+  String get settingsAsrLocalErrorInsufficientDiskSpace =>
+      '磁盘空间不足，至少需要模型体积的 1.2 倍';
+
+  @override
+  String get settingsAsrLocalErrorNetwork => '网络请求失败，请检查网络或代理设置';
+
+  @override
+  String get settingsAsrLocalErrorIo => '读写模型文件失败，请重试';
+
+  @override
+  String settingsAsrLocalErrorHttpStatus(int code) {
+    return '下载失败（HTTP $code）';
+  }
+
+  @override
+  String get settingsAsrLocalErrorContentLength => '服务器返回的文件大小与目录不一致';
+
+  @override
+  String get settingsAsrLocalErrorSizeMismatch => '下载的文件大小与目录不一致';
+
+  @override
+  String get settingsAsrLocalErrorChecksum => '文件校验和不匹配，请重新下载';
+
+  @override
+  String get settingsAsrLocalErrorInvalidFile => '下载的文件格式无效';
+
+  @override
+  String get settingsAsrLocalErrorManifest => '写入模型清单失败';
+
+  @override
+  String get settingsAsrLocalErrorProxy => '系统代理使用 PAC 脚本，无法自动重试；请改用自定义镜像';
+
+  @override
+  String get settingsAsrLocalErrorDelete => '删除模型失败，请重试';
+
+  @override
+  String get settingsAsrLocalErrorGeneric => '下载失败，请重试';
+
+  @override
+  String get settingsAsrLocalMirrorLabel => '自定义镜像 URL';
+
+  @override
+  String get settingsAsrLocalMirrorHint => 'https://example.com/file';
+
+  @override
+  String get settingsAsrLocalMirrorHelp => '可选：留空则使用官方下载源；自定义镜像仍按固定校验和校验';
+
+  @override
+  String get settingsAsrLocalIdleLabel => '空闲释放（秒）';
+
+  @override
+  String settingsAsrLocalIdleRangeError(
+    int minSeconds,
+    int maxSeconds,
+    int defaultSeconds,
+  ) {
+    return '空闲时长需为 $minSeconds–$maxSeconds 秒的整数（默认 $defaultSeconds）';
+  }
+
+  @override
+  String get settingsAsrLocalSaveSettings => '保存引擎设置';
+
+  @override
+  String get settingsAsrLocalSettingsSaved => '本地引擎设置已保存';
+
+  @override
+  String settingsAsrLocalModelSelected(String name) {
+    return '已切换到本地模型：$name';
+  }
+
+  @override
+  String get settingsAsrLocalDeleteTitle => '删除这个模型？';
+
+  @override
+  String settingsAsrLocalDeleteBody(String name, String size) {
+    return '将删除 $name（$size）并释放磁盘空间；之后需要时要重新下载。';
+  }
+
+  @override
+  String settingsAsrLocalDeleteInUseWarning(String name) {
+    return '本地引擎正在使用 $name；删除后需切换模型才能再次转写。';
+  }
+
+  @override
+  String settingsAsrLocalDeleted(String name) {
+    return '已删除模型 $name';
+  }
 
   @override
   String get settingsAsrErrorAuth => '鉴权失败，请检查凭据是否正确';
@@ -4733,6 +4929,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsAsrErrorNotConfigured => '请先选择或配置转写服务';
+
+  @override
+  String get settingsAsrErrorLocalModelMissing => '请先下载所选本地模型';
+
+  @override
+  String get settingsAsrErrorLocalEngineUnavailable => '本地转写引擎不可用，请重试';
+
+  @override
+  String get settingsAsrErrorLocalEngineStartFailed => '本地转写引擎启动失败';
 
   @override
   String get settingsAsrFallbackIatNotice => '录音文件转写未开通或配额不足，已改用语音听写分段转写';

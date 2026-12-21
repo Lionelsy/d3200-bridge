@@ -338,6 +338,9 @@ void main() {
       tester,
       loginItem: login,
       windowPreferences: window,
+      // The local-engine cards lengthen the ASR group; keep the trailing
+      // startup rows laid out for the whole flow.
+      size: const Size(720, 5600),
     );
 
     try {
@@ -1448,6 +1451,9 @@ void main() {
       windowPreferences: window,
       controller: c,
       bridgeLogFile: bridgeLog,
+      // Include the trailing local-engine ASR section and 启动与窗口 rows in
+      // the keyboard traversal surface.
+      size: const Size(720, 5600),
     );
     await _settle(
       tester,

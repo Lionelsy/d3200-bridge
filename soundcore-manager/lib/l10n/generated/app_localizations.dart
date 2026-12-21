@@ -8111,12 +8111,6 @@ abstract class AppLocalizations {
   /// **'还没有添加服务'**
   String get settingsAsrNoProfiles;
 
-  /// No description provided for @settingsAsrLocalReserved.
-  ///
-  /// In zh, this message translates to:
-  /// **'本地引擎将在后续版本提供；当前可使用云端服务或填写本地地址。'**
-  String get settingsAsrLocalReserved;
-
   /// No description provided for @settingsAsrPrivacyTitle.
   ///
   /// In zh, this message translates to:
@@ -8164,6 +8158,340 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'本地转写不上传音频；模型下载前会展示来源、许可、体积与校验和。'**
   String get settingsAsrLocalPrivacyNote;
+
+  /// No description provided for @settingsAsrLocalProfileLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'内置本地引擎'**
+  String get settingsAsrLocalProfileLabel;
+
+  /// No description provided for @settingsAsrLocalSettingsTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地引擎设置'**
+  String get settingsAsrLocalSettingsTitle;
+
+  /// No description provided for @settingsAsrLocalEngineStatus.
+  ///
+  /// In zh, this message translates to:
+  /// **'引擎状态：{state}'**
+  String settingsAsrLocalEngineStatus(String state);
+
+  /// No description provided for @settingsAsrLocalEngineStateStopped.
+  ///
+  /// In zh, this message translates to:
+  /// **'未运行'**
+  String get settingsAsrLocalEngineStateStopped;
+
+  /// No description provided for @settingsAsrLocalEngineStateStarting.
+  ///
+  /// In zh, this message translates to:
+  /// **'启动中'**
+  String get settingsAsrLocalEngineStateStarting;
+
+  /// No description provided for @settingsAsrLocalEngineStateReady.
+  ///
+  /// In zh, this message translates to:
+  /// **'就绪'**
+  String get settingsAsrLocalEngineStateReady;
+
+  /// No description provided for @settingsAsrLocalEngineStateFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'失败'**
+  String get settingsAsrLocalEngineStateFailed;
+
+  /// No description provided for @settingsAsrLocalReleaseNow.
+  ///
+  /// In zh, this message translates to:
+  /// **'立即释放'**
+  String get settingsAsrLocalReleaseNow;
+
+  /// No description provided for @settingsAsrLocalReleaseDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已释放本地引擎占用的内存'**
+  String get settingsAsrLocalReleaseDone;
+
+  /// No description provided for @settingsAsrLocalRecommendedBadge.
+  ///
+  /// In zh, this message translates to:
+  /// **'推荐'**
+  String get settingsAsrLocalRecommendedBadge;
+
+  /// No description provided for @settingsAsrLocalCurrentBadge.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前模型'**
+  String get settingsAsrLocalCurrentBadge;
+
+  /// No description provided for @settingsAsrLocalEmptyHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚未下载本地模型；下载后才能本地转写。'**
+  String get settingsAsrLocalEmptyHint;
+
+  /// No description provided for @settingsAsrLocalQuantSizeLine.
+  ///
+  /// In zh, this message translates to:
+  /// **'{quant} · {size}'**
+  String settingsAsrLocalQuantSizeLine(String quant, String size);
+
+  /// No description provided for @settingsAsrLocalLicenseLine.
+  ///
+  /// In zh, this message translates to:
+  /// **'许可：{license}'**
+  String settingsAsrLocalLicenseLine(String license);
+
+  /// No description provided for @settingsAsrLocalMemoryLine.
+  ///
+  /// In zh, this message translates to:
+  /// **'内存约 {mb} MiB'**
+  String settingsAsrLocalMemoryLine(int mb);
+
+  /// No description provided for @settingsAsrLocalChecksumLine.
+  ///
+  /// In zh, this message translates to:
+  /// **'SHA-256 校验和 {prefix}'**
+  String settingsAsrLocalChecksumLine(String prefix);
+
+  /// No description provided for @settingsAsrLocalSourceLine.
+  ///
+  /// In zh, this message translates to:
+  /// **'来源：{source}'**
+  String settingsAsrLocalSourceLine(String source);
+
+  /// No description provided for @settingsAsrLocalMirrorLine.
+  ///
+  /// In zh, this message translates to:
+  /// **'自定义镜像：{url}'**
+  String settingsAsrLocalMirrorLine(String url);
+
+  /// No description provided for @settingsAsrLocalStatusDownloading.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载中 {percent}%'**
+  String settingsAsrLocalStatusDownloading(int percent);
+
+  /// No description provided for @settingsAsrLocalStatusVerifying.
+  ///
+  /// In zh, this message translates to:
+  /// **'校验中'**
+  String get settingsAsrLocalStatusVerifying;
+
+  /// No description provided for @settingsAsrLocalStatusReady.
+  ///
+  /// In zh, this message translates to:
+  /// **'已就绪'**
+  String get settingsAsrLocalStatusReady;
+
+  /// No description provided for @settingsAsrLocalStatusFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载失败'**
+  String get settingsAsrLocalStatusFailed;
+
+  /// No description provided for @settingsAsrLocalActionDownload.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载'**
+  String get settingsAsrLocalActionDownload;
+
+  /// No description provided for @settingsAsrLocalActionResume.
+  ///
+  /// In zh, this message translates to:
+  /// **'续传'**
+  String get settingsAsrLocalActionResume;
+
+  /// No description provided for @settingsAsrLocalActionDelete.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除'**
+  String get settingsAsrLocalActionDelete;
+
+  /// No description provided for @settingsAsrLocalActionSetActive.
+  ///
+  /// In zh, this message translates to:
+  /// **'设为当前'**
+  String get settingsAsrLocalActionSetActive;
+
+  /// No description provided for @settingsAsrLocalErrorInvalidModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'模型信息无效，请重新选择模型'**
+  String get settingsAsrLocalErrorInvalidModel;
+
+  /// No description provided for @settingsAsrLocalErrorInvalidSource.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载源无效'**
+  String get settingsAsrLocalErrorInvalidSource;
+
+  /// No description provided for @settingsAsrLocalErrorInvalidMirrorUrl.
+  ///
+  /// In zh, this message translates to:
+  /// **'镜像地址无效，请输入完整的 http 或 https 地址'**
+  String get settingsAsrLocalErrorInvalidMirrorUrl;
+
+  /// No description provided for @settingsAsrLocalErrorNoSource.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有可用的下载源'**
+  String get settingsAsrLocalErrorNoSource;
+
+  /// No description provided for @settingsAsrLocalErrorDiskCheckFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法检查磁盘可用空间'**
+  String get settingsAsrLocalErrorDiskCheckFailed;
+
+  /// No description provided for @settingsAsrLocalErrorInsufficientDiskSpace.
+  ///
+  /// In zh, this message translates to:
+  /// **'磁盘空间不足，至少需要模型体积的 1.2 倍'**
+  String get settingsAsrLocalErrorInsufficientDiskSpace;
+
+  /// No description provided for @settingsAsrLocalErrorNetwork.
+  ///
+  /// In zh, this message translates to:
+  /// **'网络请求失败，请检查网络或代理设置'**
+  String get settingsAsrLocalErrorNetwork;
+
+  /// No description provided for @settingsAsrLocalErrorIo.
+  ///
+  /// In zh, this message translates to:
+  /// **'读写模型文件失败，请重试'**
+  String get settingsAsrLocalErrorIo;
+
+  /// No description provided for @settingsAsrLocalErrorHttpStatus.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载失败（HTTP {code}）'**
+  String settingsAsrLocalErrorHttpStatus(int code);
+
+  /// No description provided for @settingsAsrLocalErrorContentLength.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务器返回的文件大小与目录不一致'**
+  String get settingsAsrLocalErrorContentLength;
+
+  /// No description provided for @settingsAsrLocalErrorSizeMismatch.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载的文件大小与目录不一致'**
+  String get settingsAsrLocalErrorSizeMismatch;
+
+  /// No description provided for @settingsAsrLocalErrorChecksum.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件校验和不匹配，请重新下载'**
+  String get settingsAsrLocalErrorChecksum;
+
+  /// No description provided for @settingsAsrLocalErrorInvalidFile.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载的文件格式无效'**
+  String get settingsAsrLocalErrorInvalidFile;
+
+  /// No description provided for @settingsAsrLocalErrorManifest.
+  ///
+  /// In zh, this message translates to:
+  /// **'写入模型清单失败'**
+  String get settingsAsrLocalErrorManifest;
+
+  /// No description provided for @settingsAsrLocalErrorProxy.
+  ///
+  /// In zh, this message translates to:
+  /// **'系统代理使用 PAC 脚本，无法自动重试；请改用自定义镜像'**
+  String get settingsAsrLocalErrorProxy;
+
+  /// No description provided for @settingsAsrLocalErrorDelete.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除模型失败，请重试'**
+  String get settingsAsrLocalErrorDelete;
+
+  /// No description provided for @settingsAsrLocalErrorGeneric.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载失败，请重试'**
+  String get settingsAsrLocalErrorGeneric;
+
+  /// No description provided for @settingsAsrLocalMirrorLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'自定义镜像 URL'**
+  String get settingsAsrLocalMirrorLabel;
+
+  /// No description provided for @settingsAsrLocalMirrorHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'https://example.com/file'**
+  String get settingsAsrLocalMirrorHint;
+
+  /// No description provided for @settingsAsrLocalMirrorHelp.
+  ///
+  /// In zh, this message translates to:
+  /// **'可选：留空则使用官方下载源；自定义镜像仍按固定校验和校验'**
+  String get settingsAsrLocalMirrorHelp;
+
+  /// No description provided for @settingsAsrLocalIdleLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'空闲释放（秒）'**
+  String get settingsAsrLocalIdleLabel;
+
+  /// No description provided for @settingsAsrLocalIdleRangeError.
+  ///
+  /// In zh, this message translates to:
+  /// **'空闲时长需为 {minSeconds}–{maxSeconds} 秒的整数（默认 {defaultSeconds}）'**
+  String settingsAsrLocalIdleRangeError(
+    int minSeconds,
+    int maxSeconds,
+    int defaultSeconds,
+  );
+
+  /// No description provided for @settingsAsrLocalSaveSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存引擎设置'**
+  String get settingsAsrLocalSaveSettings;
+
+  /// No description provided for @settingsAsrLocalSettingsSaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地引擎设置已保存'**
+  String get settingsAsrLocalSettingsSaved;
+
+  /// No description provided for @settingsAsrLocalModelSelected.
+  ///
+  /// In zh, this message translates to:
+  /// **'已切换到本地模型：{name}'**
+  String settingsAsrLocalModelSelected(String name);
+
+  /// No description provided for @settingsAsrLocalDeleteTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除这个模型？'**
+  String get settingsAsrLocalDeleteTitle;
+
+  /// No description provided for @settingsAsrLocalDeleteBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'将删除 {name}（{size}）并释放磁盘空间；之后需要时要重新下载。'**
+  String settingsAsrLocalDeleteBody(String name, String size);
+
+  /// No description provided for @settingsAsrLocalDeleteInUseWarning.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地引擎正在使用 {name}；删除后需切换模型才能再次转写。'**
+  String settingsAsrLocalDeleteInUseWarning(String name);
+
+  /// No description provided for @settingsAsrLocalDeleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已删除模型 {name}'**
+  String settingsAsrLocalDeleted(String name);
 
   /// No description provided for @settingsAsrErrorAuth.
   ///
@@ -8266,6 +8594,24 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'请先选择或配置转写服务'**
   String get settingsAsrErrorNotConfigured;
+
+  /// No description provided for @settingsAsrErrorLocalModelMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'请先下载所选本地模型'**
+  String get settingsAsrErrorLocalModelMissing;
+
+  /// No description provided for @settingsAsrErrorLocalEngineUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地转写引擎不可用，请重试'**
+  String get settingsAsrErrorLocalEngineUnavailable;
+
+  /// No description provided for @settingsAsrErrorLocalEngineStartFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地转写引擎启动失败'**
+  String get settingsAsrErrorLocalEngineStartFailed;
 
   /// No description provided for @settingsAsrFallbackIatNotice.
   ///

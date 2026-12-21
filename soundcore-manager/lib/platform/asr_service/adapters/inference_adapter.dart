@@ -61,6 +61,12 @@ class AsrInferenceAdapter implements AsrProviderAdapter {
     if (secret.apiKey.isNotEmpty) {
       headers['Authorization'] = 'Bearer ${secret.apiKey}';
     }
+    final localEngineToken = profile
+        .optionString(AsrLocalEngineOptions.optionLocalEngineToken)
+        ?.trim();
+    if (localEngineToken != null && localEngineToken.isNotEmpty) {
+      headers[AsrLocalEngineOptions.tokenHeader] = localEngineToken;
+    }
     return AsrBatchRequest(
       method: 'POST',
       uri: endpoint.inferenceUri,

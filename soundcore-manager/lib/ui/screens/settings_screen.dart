@@ -27,6 +27,9 @@ import '../../platform/bridge_service.dart';
 import '../../platform/diagnostics_export.dart';
 import '../../platform/login_item_service.dart';
 import '../../platform/system_notification.dart';
+import '../../platform/transcription_engine_service.dart';
+import '../../platform/transcription_model_catalog.dart';
+import '../../platform/transcription_model_store.dart';
 import '../../platform/transcription_presets.dart';
 import '../../platform/transcription_provider_catalog.dart';
 import '../../platform/wifi_network_service.dart';
@@ -64,6 +67,8 @@ class SettingsScreen extends StatelessWidget {
     this.exportDiagnosticsBundle,
     this.quarantineDirectory,
     this.openDirectoryPath,
+    this.transcriptionModelStore,
+    this.transcriptionEngineService,
   });
 
   static const double _maxContentWidth = 680;
@@ -106,6 +111,16 @@ class SettingsScreen extends StatelessWidget {
   /// Test seam for opening a directory in the system file manager.
   @visibleForTesting
   final Future<bool> Function(String path)? openDirectoryPath;
+
+  /// Test seam: the model store read and mutated by the local engine group.
+  /// Production uses [TranscriptionModelStore.instance].
+  @visibleForTesting
+  final TranscriptionModelStore? transcriptionModelStore;
+
+  /// Test seam: the engine supervisor behind「立即释放」and the engine status.
+  /// Production uses [TranscriptionEngineService.instance].
+  @visibleForTesting
+  final TranscriptionEngineService? transcriptionEngineService;
 
   @override
   Widget build(BuildContext context) {
@@ -216,9 +231,12 @@ class SettingsScreen extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.lg),
           SectionLabel(l.settingsSectionAsr),
-          const SectionGroup(
-            key: ValueKey('settings-asr-group'),
-            child: _AsrSection(),
+          SectionGroup(
+            key: const ValueKey('settings-asr-group'),
+            child: _AsrSection(
+              modelStore: transcriptionModelStore,
+              engineService: transcriptionEngineService,
+            ),
           ),
           const SizedBox(height: AppSpacing.lg),
           SectionLabel(l.settingsSectionAudioPipeline),

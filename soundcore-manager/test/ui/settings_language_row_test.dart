@@ -215,7 +215,12 @@ void main() {
   });
 
   testWidgets('选择 English 立即切换界面并持久化 appLocale', (tester) async {
-    final c = await _pumpBoundSettings(tester);
+    // The local-engine cards lengthen the ASR group, so use a tall viewport
+    // to keep the trailing 「启动与窗口」 switches laid out in English too.
+    final c = await _pumpBoundSettings(
+      tester,
+      size: const Size(720, 5600),
+    );
     try {
       expect(AppL10n.locale, const Locale('zh'));
       expect(find.text(_zhSubtitle), findsOneWidget);

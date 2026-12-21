@@ -39,7 +39,13 @@ class AppPaths {
   static const String _exportsDirName = 'exports';
   static const String _shareDirName = 'share';
   static const String _asrSecretsDirName = 'asr_secrets';
+  static const String _transcriptionModelsDirName = 'transcription-models';
+  static const String _transcriptionModelManifestName = 'manifest.json';
+  static const String _transcriptionModelManifestTempName = 'manifest.json.tmp';
   static final RegExp _profileIdPattern = RegExp(r'^p_[a-z0-9_]{1,32}$');
+  static final RegExp _transcriptionModelSegmentPattern = RegExp(
+    r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$',
+  );
 
   /// Explicit per-test root. Set by `installAppTestRoot()` from
   /// `test/support/app_test_root.dart`. Null in production.
@@ -144,6 +150,58 @@ class AppPaths {
     return File(p.join(dir.path, '$profileId.json'));
   }
 
+  // ── Local transcription models ────────────────────────────────────
+
+  /// `<support>/AnkerRecorder/transcription-models`, never created.
+  ///
+  /// Each model owns a subdirectory holding the downloaded file, its
+  /// `<fileName>.part` partial download and `manifest.json`.
+  static Future<Directory> transcriptionModelsDirectory() async => Directory(
+    p.join((await appSupportDirectory()).path, _transcriptionModelsDirName),
+  );
+
+  /// `<support>/AnkerRecorder/transcription-models/<modelId>`, never created.
+  ///
+  /// [modelId] is restricted to a safe single path segment so it can never
+  /// escape the models directory.
+  static Future<Directory> transcriptionModelDirectory(String modelId) async {
+    _validateTranscriptionModelId(modelId);
+    final models = await transcriptionModelsDirectory();
+    return Directory(p.join(models.path, modelId));
+  }
+
+  /// `<support>/AnkerRecorder/transcription-models/<modelId>/<fileName>`,
+  /// never created.
+  ///
+  /// Both segments are validated as single safe path segments.
+  static Future<File> transcriptionModelFile(
+    String modelId,
+    String fileName,
+  ) async {
+    _validateTranscriptionModelId(modelId);
+    _validateTranscriptionModelFileName(fileName);
+    final dir = await transcriptionModelDirectory(modelId);
+    return File(p.join(dir.path, fileName));
+  }
+
+  /// `<support>/AnkerRecorder/transcription-models/<modelId>/<fileName>.part`,
+  /// never created.
+  static Future<File> transcriptionModelPartFile(
+    String modelId,
+    String fileName,
+  ) async {
+    final file = await transcriptionModelFile(modelId, fileName);
+    return File('${file.path}.part');
+  }
+
+  /// `<support>/AnkerRecorder/transcription-models/<modelId>/manifest.json`,
+  /// never created.
+  static Future<File> transcriptionModelManifestFile(String modelId) async {
+    _validateTranscriptionModelId(modelId);
+    final dir = await transcriptionModelDirectory(modelId);
+    return File(p.join(dir.path, _transcriptionModelManifestName));
+  }
+
   // ── Exports ─────────────────────────────────────────────────────────
 
   /// `<documents>/AnkerRecorder/exports`, never created.
@@ -176,6 +234,22 @@ class AppPaths {
   }
 
   // ── Internals ───────────────────────────────────────────────────────
+
+  static void _validateTranscriptionModelId(String modelId) {
+    if (!_transcriptionModelSegmentPattern.hasMatch(modelId) ||
+        modelId == _transcriptionModelManifestName ||
+        modelId == _transcriptionModelManifestTempName) {
+      throw ArgumentError.value(modelId, 'modelId', 'invalid model id');
+    }
+  }
+
+  static void _validateTranscriptionModelFileName(String fileName) {
+    if (!_transcriptionModelSegmentPattern.hasMatch(fileName) ||
+        fileName == _transcriptionModelManifestName ||
+        fileName == _transcriptionModelManifestTempName) {
+      throw ArgumentError.value(fileName, 'fileName', 'invalid file name');
+    }
+  }
 
   static Future<Directory> _baseDirectory(_Base base) async {
     final override = debugRootOverride;

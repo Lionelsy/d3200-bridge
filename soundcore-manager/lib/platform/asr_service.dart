@@ -30,6 +30,9 @@ import 'asr_secret_bundle.dart';
 import 'asr_secret_bundle_store.dart';
 import 'asr_secret_store.dart';
 import 'asr_transport.dart';
+import 'transcription_engine_service.dart';
+import 'transcription_model_catalog.dart';
+import 'transcription_model_store.dart';
 import 'transcription_presets.dart';
 
 part 'asr_service/models.dart';
@@ -40,6 +43,7 @@ part 'asr_service/events_health.dart';
 part 'asr_service/profile_runtime.dart';
 part 'asr_service/profile_take_session.dart';
 part 'asr_service/profile_local_transcription.dart';
+part 'asr_service/profile_local_engine.dart';
 
 /// Profile-backed whole-file transcription primitive.
 ///
@@ -208,6 +212,9 @@ class AsrService {
     AsrProfileTransaction? profileTransaction,
     AsrSecretBundleStore? profileSecretStore,
     required void Function(String message)? logSink,
+    TranscriptionEngineService? transcriptionEngineService,
+    TranscriptionModelStore? transcriptionModelStore,
+    Duration localEngineReadyTimeout = defaultLocalEngineReadyTimeout,
   }) : assert(maxBatchPendingChunks > 0),
        assert(maxStreamBufferBytes > 0),
        _settingsLoader = settingsLoader,
@@ -231,7 +238,10 @@ class AsrService {
        _profileStore = profileStore,
        _profileTransaction = profileTransaction,
        _profileSecretStoreOverride = profileSecretStore,
-       _logSink = logSink;
+       _logSink = logSink,
+       _transcriptionEngineServiceOverride = transcriptionEngineService,
+       _transcriptionModelStoreOverride = transcriptionModelStore,
+       _localEngineReadyTimeout = localEngineReadyTimeout;
 
   /// Upper bound on batch chunks that are queued but not uploading yet.
   ///
@@ -243,6 +253,10 @@ class AsrService {
   /// the oldest queued chunk is dropped and logged, keeping the newest audio
   /// (including the stop-time tail) in place.
   static const int defaultMaxBatchPendingChunks = 8;
+
+  /// Cold-start ceiling for waiting on the local transcription engine's
+  /// `ready` marker. The supervisor enforces the same 60 s upper bound.
+  static const Duration defaultLocalEngineReadyTimeout = Duration(seconds: 60);
 
   /// Production singleton over the real settings file and Keychain channel.
   static final AsrService instance = AsrService._(
@@ -304,6 +318,9 @@ class AsrService {
     AsrProfileTransaction? profileTransaction,
     AsrSecretBundleStore? profileSecretStore,
     void Function(String message)? logSink,
+    TranscriptionEngineService? transcriptionEngineService,
+    TranscriptionModelStore? transcriptionModelStore,
+    Duration localEngineReadyTimeout = defaultLocalEngineReadyTimeout,
   }) : this._(
          settingsLoader: settingsLoader ?? _defaultTestSettingsLoader,
          settingsSaver: settingsSaver ?? _noopSettingsSaver,
@@ -326,6 +343,9 @@ class AsrService {
          profileTransaction: profileTransaction,
          profileSecretStore: profileSecretStore,
          logSink: logSink ?? _noopLog,
+         transcriptionEngineService: transcriptionEngineService,
+         transcriptionModelStore: transcriptionModelStore,
+         localEngineReadyTimeout: localEngineReadyTimeout,
        );
 
   static const int defaultMaxStreamBufferBytes = 1024 * 1024;
@@ -365,6 +385,9 @@ class AsrService {
   final AsrSecretBundleStore? _profileSecretStoreOverride;
   final MemoryAsrSecretStore _memoryStore = MemoryAsrSecretStore();
   final void Function(String message)? _logSink;
+  final TranscriptionEngineService? _transcriptionEngineServiceOverride;
+  final TranscriptionModelStore? _transcriptionModelStoreOverride;
+  final Duration _localEngineReadyTimeout;
 
   final ValueNotifier<AsrServiceHealth> _health =
       ValueNotifier<AsrServiceHealth>(AsrServiceHealth.unknown);
@@ -419,6 +442,11 @@ class AsrService {
   String? _profileSecretCacheKey;
   AsrSecretBundle? _profileSecretCache;
   String? _profileSecretCacheError;
+
+  /// In-memory runtime copy of an active local engine profile: it carries the
+  /// engine's loopback base URL and the per-spawn token. Never persisted and
+  /// never exposed through [activeProfile] or [profilesDocument].
+  AsrProfile? _localRuntimeProfile;
   final Map<String, MemoryAsrSecretBundleStore> _profileMemoryStores =
       <String, MemoryAsrSecretBundleStore>{};
 
@@ -600,7 +628,8 @@ class AsrService {
           _renderAsrErrorKey(AsrErrorKeys.localFileNotSupported),
         );
       }
-      if (_usesProfileAdapterProvider(profile.provider)) {
+      final isLocalEngine = AsrLocalEngineProfile.matches(profile);
+      if (_usesProfileAdapterProvider(profile.provider) || isLocalEngine) {
         final profileId = profile.id;
         final secret = await _readBundleForProfile(profile, useCache: true);
         final blocked = _credentialsBlocked(epoch);
@@ -619,16 +648,42 @@ class AsrService {
           return AsrLocalOpen.unavailable(l.settingsAsrProfileCredentialMissing);
         }
         final bundle = secret.bundle;
+        var effectiveProfile = profile;
+        var secretValues = bundle.values.toList(growable: false);
+        if (isLocalEngine) {
+          final resolution = await _resolveLocalEngineProfile(profile);
+          final blockedAfter = _credentialsBlocked(epoch);
+          if (blockedAfter != null ||
+              _profileBlocked ||
+              _secretSavePending ||
+              _runtimeActiveProfile?.id != profileId) {
+            return AsrLocalOpen.unavailable(
+              blockedAfter?.reason ?? l.asrSecretKeyStateUnconfirmed,
+            );
+          }
+          if (!resolution.ok) {
+            final rendered = _renderAsrErrorKey(resolution.failureKey!);
+            return AsrLocalOpen.unavailable(
+              rendered.isEmpty ? l.settingsAsrErrorUnknown : rendered,
+            );
+          }
+          effectiveProfile = resolution.profile!;
+          _adoptLocalEngineRuntime(profile, effectiveProfile);
+          final token = resolution.token;
+          if (token != null && token.isNotEmpty) {
+            secretValues = <String>[...secretValues, token];
+          }
+        }
         return AsrLocalOpen.ready(
           AsrLocalClient._(
             endpoint: null,
             bearer: bundle.apiKey.isEmpty ? null : bundle.apiKey,
             settings: _settings,
             http: _httpClient,
-            secretValues: bundle.values.toList(growable: false),
+            secretValues: secretValues,
             profileRunner: (pcm16k, callbacks) =>
                 _runProfileLocalTranscription(
-                  profile,
+                  effectiveProfile,
                   adapter,
                   bundle,
                   pcm16k,
@@ -1362,8 +1417,14 @@ class AsrService {
           return const AsrAvailability.ok();
         }
       }
+      final activeProfile = profilesEnabled && _profilesLoaded
+          ? _runtimeActiveProfile
+          : null;
+      final localEngineActive =
+          activeProfile != null &&
+          AsrLocalEngineProfile.matches(activeProfile);
       final endpoint = _endpoint;
-      if (endpoint == null) {
+      if (endpoint == null && !localEngineActive) {
         final l = AppL10n.current;
         final reason = _settings.baseUrl.trim().isEmpty
             ? l.asrHealthNotConfigured
@@ -1413,6 +1474,33 @@ class AsrService {
     _setHealth(AsrServiceHealth.starting);
     _setDetail(AppL10n.current.asrHealthConnecting);
     unawaited(_startInternal());
+  }
+
+  /// Arms an active local engine profile for on-demand starts without
+  /// spawning the helper or probing it.
+  ///
+  /// Used by the startup restore path: a persisted local engine profile must
+  /// stay cold until a live take, test or file transcription actually asks
+  /// for it. The service is marked started so takes can be opened, while the
+  /// health stays `stopped` (configured, idle) so the settings page can still
+  /// probe explicitly. Concurrent live takes resolve the engine inside their
+  /// own session.
+  void startLocalEngineOnDemand() {
+    if (_shuttingDown || _started) return;
+    final profile = profilesEnabled && _profilesLoaded
+        ? _runtimeActiveProfile
+        : null;
+    if (profile == null || !AsrLocalEngineProfile.matches(profile)) return;
+    _localRuntimeProfile = null;
+    _endpoint = null;
+    _transport = _Transport.batch;
+    _transportPrepared = true;
+    _transportNote = null;
+    _started = true;
+    _setHealth(AsrServiceHealth.stopped);
+    _setDetail(
+      AppL10n.current.asrHealthAvailable(AppL10n.current.asrConfigModeBatch),
+    );
   }
 
   /// Stops the client and aborts every take session. Idempotent and awaitable;
@@ -1477,6 +1565,11 @@ class AsrService {
         _transportPrepared = true;
         _setHealth(AsrServiceHealth.ready);
         _setDetail(AppL10n.current.asrHealthStreamInterruptedBatch);
+      } else if (health == AsrServiceHealth.stopped &&
+          _runtimeActiveProfile != null &&
+          AsrLocalEngineProfile.matches(_runtimeActiveProfile!)) {
+        // On-demand local engine: an armed (idle) profile opens a take and
+        // lets its session resolve/start the helper lazily.
       } else {
         return;
       }
@@ -1572,9 +1665,11 @@ class AsrService {
   }
 
   Future<_Preparation> _doPrepare(int epoch) async {
+    AsrEndpoint? localEndpoint;
     if (profilesEnabled) {
-      final profileOutcome = await _prepareProfileRuntime(epoch);
-      if (profileOutcome != null) return profileOutcome;
+      final prepared = await _prepareProfileRuntime(epoch);
+      if (prepared.outcome != null) return prepared.outcome!;
+      localEndpoint = prepared.localEndpoint;
     }
     // A direct `start()`/`probe()` can run without a preceding `loadSettings`.
     // The in-memory flag alone would miss a marker left by an earlier process,
@@ -1601,7 +1696,7 @@ class AsrService {
     }
     var blocked = _credentialsBlocked(epoch);
     if (blocked != null) return blocked;
-    final endpoint = _endpoint;
+    final endpoint = localEndpoint ?? _endpoint;
     if (endpoint == null) {
       return _Preparation.fail(
         AppL10n.current.asrHealthNotConfigured,
@@ -1629,6 +1724,12 @@ class AsrService {
     }
     final timeout = _settings.timeout;
     _transportNote = null;
+    final localEngineToken = _activeLocalEngineToken();
+    if (localEndpoint != null && localEngineToken == null) {
+      return _Preparation.fail(
+        _renderAsrErrorKey(AsrErrorKeys.localEngineUnavailable),
+      );
+    }
 
     if (_settings.protocol == AsrApiProtocol.inference) {
       // Native protocol: `/health` is the only probe. A 2xx answer is enough
@@ -1639,15 +1740,32 @@ class AsrService {
       AsrHttpResult? nativeHealth;
       String? nativeHealthFailure;
       try {
-        nativeHealth = await _httpClient.get(
-          endpoint.healthUri,
-          bearer: bearer,
-          timeout: timeout,
-        );
+        if (localEngineToken != null) {
+          nativeHealth = await _httpClient.send(
+            AsrBatchRequest(
+              method: 'GET',
+              uri: endpoint.healthUri,
+              headers: <String, String>{
+                AsrLocalEngineOptions.tokenHeader: localEngineToken,
+              },
+              bodyBytes: Uint8List(0),
+            ),
+            timeout: timeout,
+          );
+        } else {
+          nativeHealth = await _httpClient.get(
+            endpoint.healthUri,
+            bearer: bearer,
+            timeout: timeout,
+          );
+        }
       } on AsrTransportException catch (error) {
         nativeHealthFailure = redactAsrSecretText(
           error.message,
           secret: bearer,
+          secrets: localEngineToken == null
+              ? const <String>[]
+              : <String>[localEngineToken],
         );
       }
       _Transport selected;

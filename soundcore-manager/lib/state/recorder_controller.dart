@@ -1521,27 +1521,34 @@ class RecorderController extends ChangeNotifier {
           await _asr.stop();
         } catch (_) {}
       } else if (profileId != null && asrEnabled) {
-        try {
-          final availability = await _asr.probe();
-          if (availability.available) {
-            _asr.start();
-          } else {
+        final switched = _asr.activeProfile;
+        if (switched != null && AsrLocalEngineProfile.matches(switched)) {
+          // Switching to the on-demand local engine while enabled must not
+          // probe/spawn it; arm it idle and let takes resolve it lazily.
+          _asr.startLocalEngineOnDemand();
+        } else {
+          try {
+            final availability = await _asr.probe();
+            if (availability.available) {
+              _asr.start();
+            } else {
+              asrEnabled = false;
+              _clearLivePartial(immediate: true);
+              try {
+                await _asr.stop();
+              } catch (_) {}
+            }
+          } catch (error) {
             asrEnabled = false;
             _clearLivePartial(immediate: true);
             try {
               await _asr.stop();
             } catch (_) {}
+            stderr.writeln(
+              '[Asr] profile switch restart failed: '
+              '${redactAsrSecretText('$error')}',
+            );
           }
-        } catch (error) {
-          asrEnabled = false;
-          _clearLivePartial(immediate: true);
-          try {
-            await _asr.stop();
-          } catch (_) {}
-          stderr.writeln(
-            '[Asr] profile switch restart failed: '
-            '${redactAsrSecretText('$error')}',
-          );
         }
       }
       notifyListeners();
@@ -2536,8 +2543,11 @@ class RecorderController extends ChangeNotifier {
   /// 不用 [asrEnabled]/`AsrSettings.enabled`（实时开关），否则「实时录音时
   /// 忘了开 ASR」的用户永远看不到本地转写入口。
   bool get asrConfigured {
-    if (_asr.settings.hasBaseUrl) return true;
     final profile = _asr.activeProfile;
+    if (profile != null && AsrLocalEngineProfile.matches(profile)) {
+      return AsrLocalEngineProfile.hasCatalogModel(profile);
+    }
+    if (_asr.settings.hasBaseUrl) return true;
     if (profile == null) return false;
     final raw = profile.baseUrl.trim();
     // Hand-edited legacy rows with an invalid URL or the empty migrated

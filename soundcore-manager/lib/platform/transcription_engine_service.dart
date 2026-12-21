@@ -1,0 +1,1268 @@
+// On-demand supervisor for the bundled local transcription engine helper
+// (`Contents/Resources/pcm2text`).
+//
+// Mirrors BridgeService's supervision pattern: the helper is spawned lazily,
+// reports its dynamically assigned loopback port over a stable single-line
+// stderr marker (`pcm2text ready {"port":N}`), and the supervisor injects the
+// runtime endpoint plus a per-spawn 256-bit token. The token exists only in
+// memory; it is passed on argv, never written to disk and never logged.
+//
+// The supervisor performs no network I/O and has no cloud fallback: a crashed
+// or failed engine backs off with a bounded restart budget and finally reports
+// `failed` with a reason and next step.
+//
+// Public named parameters stay readable while the fields stay private, so
+// initializing formals (`this._field`) cannot be used for the test constructor.
+// ignore_for_file: prefer_initializing_formals
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+
+import 'model_transfer.dart';
+
+/// Lifecycle state of the local transcription engine helper.
+enum TranscriptionEngineState { stopped, starting, ready, failed }
+
+/// Immutable health snapshot exposed through
+/// [TranscriptionEngineService.health].
+@immutable
+class TranscriptionEngineHealth {
+  const TranscriptionEngineHealth({
+    required this.state,
+    this.reason,
+    this.nextStep,
+    this.port,
+    this.retrying = false,
+  });
+
+  final TranscriptionEngineState state;
+
+  /// Stable ASCII failure code, or the sanitized reason reported by the
+  /// helper (`pcm2text failed {"reason":"…"}`).
+  final String? reason;
+
+  /// Stable ASCII next-step code while the supervisor is explaining a
+  /// failure; null when healthy/idle.
+  final String? nextStep;
+
+  /// The dynamically assigned loopback port while [state] is ready.
+  final int? port;
+
+  /// True while an automatic backoff restart is scheduled or starting.
+  final bool retrying;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TranscriptionEngineHealth &&
+          state == other.state &&
+          reason == other.reason &&
+          nextStep == other.nextStep &&
+          port == other.port &&
+          retrying == other.retrying;
+
+  @override
+  int get hashCode => Object.hash(state, reason, nextStep, port, retrying);
+
+  @override
+  String toString() =>
+      'TranscriptionEngineHealth(${state.name}'
+      '${port == null ? '' : ', port: $port'}'
+      '${reason == null ? '' : ', reason: $reason'}'
+      '${nextStep == null ? '' : ', nextStep: $nextStep'}'
+      '${retrying ? ', retrying: true' : ''})';
+}
+
+/// Runtime endpoint for one ready helper process.
+///
+/// [token] is the per-spawn secret passed to the helper via `--token`; it is
+/// kept in memory only and [toString] deliberately omits it.
+@immutable
+class TranscriptionEngineEndpoint {
+  const TranscriptionEngineEndpoint({
+    required this.baseUrl,
+    required this.token,
+  });
+
+  final Uri baseUrl;
+  final String token;
+
+  /// Request header carrying the per-spawn token.
+  Map<String, String> get headers => <String, String>{'X-D3200-Token': token};
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TranscriptionEngineEndpoint &&
+          baseUrl == other.baseUrl &&
+          token == other.token;
+
+  @override
+  int get hashCode => Object.hash(baseUrl, token);
+
+  @override
+  String toString() => 'TranscriptionEngineEndpoint($baseUrl)';
+}
+
+/// Failure raised by [TranscriptionEngineService.ensureReady].
+///
+/// [reason] is a stable ASCII code or the sanitized helper failure reason;
+/// [key] is an ARB key the caller can map to localized copy.
+class TranscriptionEngineException implements Exception {
+  const TranscriptionEngineException(this.reason, {this.key, this.nextStep});
+
+  final String reason;
+
+  /// ARB key (`settingsAsrErrorLocalEngine*`), or null.
+  final String? key;
+
+  /// Stable ASCII next-step code, or null.
+  final String? nextStep;
+
+  @override
+  String toString() =>
+      'TranscriptionEngineException($reason, key: $key, nextStep: $nextStep)';
+}
+
+/// ARB keys the supervisor can attach to a failure.
+abstract final class TranscriptionEngineErrorKeys {
+  static const String unavailable = 'settingsAsrErrorLocalEngineUnavailable';
+  static const String startFailed = 'settingsAsrErrorLocalEngineStartFailed';
+  static const String modelMissing = 'settingsAsrErrorLocalModelMissing';
+}
+
+/// Stable ASCII failure codes used in health snapshots and exceptions.
+abstract final class TranscriptionEngineReasons {
+  static const String notBundled = 'engine-not-bundled';
+  static const String spawnFailed = 'engine-spawn-failed';
+  static const String exited = 'engine-exited';
+  static const String failed = 'engine-failed';
+  static const String readyTimeout = 'ready-timeout';
+  static const String stopped = 'engine-stopped';
+  static const String superseded = 'engine-superseded';
+  static const String disposed = 'engine-disposed';
+  static const String invalidModelId = 'invalid-model-id';
+  static const String invalidModelPath = 'invalid-model-path';
+  static const String invalidLanguage = 'invalid-language';
+  static const String invalidIdleTimeout = 'invalid-idle-timeout';
+  static const String invalidThreads = 'invalid-threads';
+  static const String tokenGenerationFailed = 'token-generation-failed';
+}
+
+/// Stable ASCII next-step codes carried by health snapshots and exceptions.
+abstract final class TranscriptionEngineNextSteps {
+  static const String retrying = 'retrying';
+  static const String retryLater = 'retry-later';
+  static const String reinstallApp = 'reinstall-app';
+}
+
+/// The helper argv contract, in the exact order the engine documents.
+///
+/// `Process.start` does not go through a shell, so [modelPath] is passed
+/// verbatim even when it contains spaces. [token] must never be logged.
+@visibleForTesting
+List<String> buildTranscriptionEngineArgs({
+  required int parentPid,
+  required String token,
+  required String modelPath,
+  required String language,
+  required int idleTimeoutSeconds,
+  required int threads,
+  String host = '127.0.0.1',
+  int port = 0,
+}) => <String>[
+  '--parent-pid',
+  '$parentPid',
+  '--host',
+  host,
+  '--port',
+  '$port',
+  '--token',
+  token,
+  '--model',
+  modelPath,
+  '--language',
+  language,
+  '--idle-timeout',
+  '$idleTimeoutSeconds',
+  '--threads',
+  '$threads',
+];
+
+/// Starts, supervises and stops the bundled local transcription helper.
+///
+/// Lifecycle:
+///  * [ensureReady] starts the helper on demand for one model/parameter set,
+///    waits up to 60 s for `pcm2text ready {"port":N}`, and returns a loopback
+///    endpoint plus the per-spawn token.
+///  * An `idle-exit` marker is a normal stop: state returns to `stopped` and
+///    no restart is attempted.
+///  * An unexpected exit or start failure retries with exponential backoff
+///    (`retryBase * 2^min(failures, 5)`), at most five restarts inside a
+///    rolling ten-minute window; beyond that the state becomes `failed` with
+///    a reason and next step. There is no cloud fallback.
+///  * [stop], [releaseNow] and [dispose] send SIGTERM, wait for the grace
+///    period (300 ms by default), then SIGKILL; they end the anti-sleep
+///    activity and are idempotent.
+class TranscriptionEngineService {
+  TranscriptionEngineService._()
+    : _testLauncher = null,
+      _helperPathOverride = null,
+      _modelRootOverride = null,
+      _platformOverride = null,
+      _retryBase = const Duration(seconds: 1),
+      _readyTimeout = const Duration(seconds: 60),
+      _stableRun = const Duration(seconds: 10),
+      _restartWindow = const Duration(minutes: 10),
+      _maxRestartAttempts = 5,
+      _logSink = null,
+      _now = DateTime.now,
+      _tokenFactory = null;
+
+  /// Test seam with injectable process launcher, platform, clock and timers.
+  ///
+  /// [launcher] receives the exact helper argv (including `--parent-pid`,
+  /// `--port 0` and the random `--token`) and returns the process to
+  /// supervise; [helperPath] replaces the bundled path when [launcher] is
+  /// null; [modelRootOverride] resolves a relative `modelPath`; [platform]
+  /// replaces [ModelTransferPlatform.instance] for the anti-sleep activity.
+  @visibleForTesting
+  TranscriptionEngineService.forTesting({
+    Future<Process> Function(List<String> args)? launcher,
+    String? helperPath,
+    String? modelRootOverride,
+    ModelTransferPlatform? platform,
+    Duration retryBase = const Duration(seconds: 1),
+    Duration readyTimeout = const Duration(seconds: 60),
+    Duration stableRun = const Duration(seconds: 10),
+    Duration restartWindow = const Duration(minutes: 10),
+    int maxRestartAttempts = 5,
+    void Function(String message)? logSink,
+    DateTime Function()? now,
+    String Function()? tokenFactory,
+  }) : _testLauncher = launcher,
+       _helperPathOverride = helperPath,
+       _modelRootOverride = modelRootOverride,
+       _platformOverride = platform,
+       _retryBase = retryBase,
+       _readyTimeout = readyTimeout,
+       _stableRun = stableRun,
+       _restartWindow = restartWindow,
+       _maxRestartAttempts = maxRestartAttempts,
+       _logSink = logSink,
+       _now = now ?? DateTime.now,
+       _tokenFactory = tokenFactory;
+
+  /// Process-wide instance used by the app.
+  static final TranscriptionEngineService instance =
+      TranscriptionEngineService._();
+
+  static const String _activityReason = 'Local transcription';
+  static final RegExp _languagePattern = RegExp(r'^[A-Za-z0-9_-]{1,32}$');
+  static final RegExp _controlPattern = RegExp(r'[\u0000-\u001F\u007F]');
+
+  final ValueNotifier<TranscriptionEngineHealth> _health =
+      ValueNotifier<TranscriptionEngineHealth>(
+        const TranscriptionEngineHealth(
+          state: TranscriptionEngineState.stopped,
+        ),
+      );
+
+  /// Observable health of the supervised helper.
+  ValueListenable<TranscriptionEngineHealth> get health => _health;
+
+  final Future<Process> Function(List<String> args)? _testLauncher;
+  final String? _helperPathOverride;
+  final String? _modelRootOverride;
+  final ModelTransferPlatform? _platformOverride;
+  final Duration _retryBase;
+  final Duration _readyTimeout;
+  final Duration _stableRun;
+  final Duration _restartWindow;
+  final int _maxRestartAttempts;
+  final void Function(String message)? _logSink;
+  final DateTime Function() _now;
+  final String Function()? _tokenFactory;
+
+  _EngineConfig? _activeConfig;
+  _EngineConfig? _failureConfig;
+  _PendingStart? _pendingStart;
+  _EngineRun? _currentRun;
+  TranscriptionEngineEndpoint? _endpoint;
+
+  Timer? _retryTimer;
+  Future<void>? _stopFuture;
+  Future<void>? _disposeFuture;
+  Future<void> _transition = Future<void>.value();
+
+  final List<DateTime> _failureTimes = <DateTime>[];
+  int _consecutiveFailures = 0;
+
+  bool _disposed = false;
+  bool _keepReadyDuringRecording = false;
+
+  int _activityEpoch = 0;
+  int? _activityId;
+
+  /// Every token generated in this session, used to redact helper output
+  /// before it reaches any log sink.
+  final Set<String> _knownTokens = <String>{};
+
+  /// Keeps the helper loaded while a recording is in progress (off by
+  /// default). When enabled, newly spawned helpers receive `--idle-timeout 0`
+  /// so the engine does not idle-exit mid-recording.
+  void setKeepReadyDuringRecording(bool keep) {
+    _keepReadyDuringRecording = keep;
+  }
+
+  /// Current keep-ready preference.
+  bool get keepReadyDuringRecording => _keepReadyDuringRecording;
+
+  /// Ensures a helper is running for [modelId] at [modelPath].
+  ///
+  /// A ready helper with identical parameters is reused; concurrent calls for
+  /// the same parameters share one start future. Changing the model or any
+  /// parameter stops the old helper before starting the new one. Waiting for
+  /// `ready` is bounded by the ready timeout (60 s in production); a timeout
+  /// fails with [TranscriptionEngineException] and a `ready-timeout` reason.
+  Future<TranscriptionEngineEndpoint> ensureReady({
+    required String modelId,
+    required String modelPath,
+    String language = 'auto',
+    int idleTimeoutSeconds = 120,
+    int threads = 0,
+  }) async {
+    if (_disposed) {
+      throw const TranscriptionEngineException(
+        TranscriptionEngineReasons.disposed,
+        key: TranscriptionEngineErrorKeys.unavailable,
+      );
+    }
+    final config = _validateRequest(
+      modelId: modelId,
+      modelPath: modelPath,
+      language: language,
+      idleTimeoutSeconds: idleTimeoutSeconds,
+      threads: threads,
+    );
+    final stopping = _stopFuture;
+    if (stopping != null) {
+      try {
+        await stopping;
+      } catch (_) {
+        // Stop never throws; a completed stop still lets the request proceed.
+      }
+      if (_disposed) {
+        throw const TranscriptionEngineException(
+          TranscriptionEngineReasons.disposed,
+          key: TranscriptionEngineErrorKeys.unavailable,
+        );
+      }
+    }
+    return _requestStart(config);
+  }
+
+  /// Immediately stops the helper and ends the anti-sleep activity.
+  ///
+  /// Health returns to `stopped`; a subsequent [ensureReady] starts fresh.
+  Future<void> releaseNow() async {
+    if (_disposed) return;
+    _log('[Engine] releaseNow requested');
+    await stop();
+  }
+
+  /// Stops the helper: SIGTERM, wait [grace], then SIGKILL; idempotent.
+  ///
+  /// Pending [ensureReady] waiters fail with an `engine-stopped` exception
+  /// and the anti-sleep activity is always released.
+  Future<void> stop({Duration grace = const Duration(milliseconds: 300)}) {
+    final existing = _stopFuture;
+    if (existing != null) return existing;
+    final future = _performStop(grace);
+    _stopFuture = future;
+    unawaited(
+      future.then<void>((_) {}, onError: (Object _) {}).whenComplete(() {
+        if (identical(_stopFuture, future)) _stopFuture = null;
+      }),
+    );
+    return future;
+  }
+
+  /// Permanently stops supervising and disposes this service.
+  ///
+  /// Idempotent; later [ensureReady] calls fail with `engine-disposed`.
+  Future<void> dispose() {
+    final existing = _disposeFuture;
+    if (existing != null) return existing;
+    final future = _doDispose();
+    _disposeFuture = future;
+    return future;
+  }
+
+  Future<void> _doDispose() async {
+    _disposed = true;
+    await stop();
+  }
+
+  // ── Request handling ────────────────────────────────────────────────
+
+  _EngineConfig _validateRequest({
+    required String modelId,
+    required String modelPath,
+    required String language,
+    required int idleTimeoutSeconds,
+    required int threads,
+  }) {
+    final trimmedId = modelId.trim();
+    if (trimmedId.isEmpty || _controlPattern.hasMatch(trimmedId)) {
+      throw const TranscriptionEngineException(
+        TranscriptionEngineReasons.invalidModelId,
+        key: TranscriptionEngineErrorKeys.startFailed,
+      );
+    }
+    if (modelPath.trim().isEmpty || modelPath.contains('\u0000')) {
+      throw const TranscriptionEngineException(
+        TranscriptionEngineReasons.invalidModelPath,
+        key: TranscriptionEngineErrorKeys.startFailed,
+      );
+    }
+    final trimmedLanguage = language.trim();
+    final normalizedLanguage = trimmedLanguage.isEmpty
+        ? 'auto'
+        : trimmedLanguage;
+    if (!_languagePattern.hasMatch(normalizedLanguage)) {
+      throw const TranscriptionEngineException(
+        TranscriptionEngineReasons.invalidLanguage,
+        key: TranscriptionEngineErrorKeys.startFailed,
+      );
+    }
+    if (idleTimeoutSeconds < 0 || idleTimeoutSeconds > 86400) {
+      throw const TranscriptionEngineException(
+        TranscriptionEngineReasons.invalidIdleTimeout,
+        key: TranscriptionEngineErrorKeys.startFailed,
+      );
+    }
+    if (threads < 0 || threads > 1024) {
+      throw const TranscriptionEngineException(
+        TranscriptionEngineReasons.invalidThreads,
+        key: TranscriptionEngineErrorKeys.startFailed,
+      );
+    }
+    return _EngineConfig(
+      modelId: trimmedId,
+      modelPath: _resolveModelPath(modelPath),
+      language: normalizedLanguage,
+      idleTimeoutSeconds: idleTimeoutSeconds,
+      threads: threads,
+    );
+  }
+
+  String _resolveModelPath(String modelPath) {
+    final root = _modelRootOverride;
+    if (root == null || p.isAbsolute(modelPath)) return modelPath;
+    return p.join(root, modelPath);
+  }
+
+  Future<TranscriptionEngineEndpoint> _requestStart(_EngineConfig config) {
+    final readyRun = _currentRun;
+    if (readyRun != null &&
+        readyRun.ready &&
+        !readyRun.cancelled &&
+        readyRun.config == config &&
+        _endpoint != null &&
+        _health.value.state == TranscriptionEngineState.ready) {
+      return Future<TranscriptionEngineEndpoint>.value(_endpoint);
+    }
+
+    final existingPending = _pendingStart;
+    if (existingPending != null &&
+        existingPending.config == config &&
+        !existingPending.isCompleted) {
+      return existingPending.future;
+    }
+
+    // Same supervision cycle already starting or backing off: attach a waiter
+    // instead of spawning a second helper.
+    if (_activeConfig == config && existingPending == null) {
+      final pending = _PendingStart(config);
+      _pendingStart = pending;
+      pending.armTimeout(_readyTimeout, () => _onPendingTimeout(pending));
+      return pending.future;
+    }
+
+    // New explicit request (config change, or fresh cycle after stop/fatal):
+    // stop the old run, reset the failure budget and spawn a new helper.
+    final previousPending = existingPending;
+    final oldRun = _currentRun;
+    final pending = _PendingStart(config);
+    _pendingStart = pending;
+    _activeConfig = config;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _endpoint = null;
+    _resetFailureHistory();
+    if (oldRun != null) oldRun.cancelled = true;
+    if (previousPending != null && !previousPending.isCompleted) {
+      previousPending.completeError(
+        const TranscriptionEngineException(
+          TranscriptionEngineReasons.superseded,
+          key: TranscriptionEngineErrorKeys.unavailable,
+        ),
+      );
+    }
+    pending.armTimeout(_readyTimeout, () => _onPendingTimeout(pending));
+    _setHealth(
+      const TranscriptionEngineHealth(state: TranscriptionEngineState.starting),
+    );
+    _enqueueTransition(() async {
+      if (oldRun != null) {
+        await _stopRun(oldRun);
+        if (identical(_currentRun, oldRun)) _currentRun = null;
+      }
+      if (_disposed ||
+          !identical(_pendingStart, pending) ||
+          _activeConfig != config) {
+        return;
+      }
+      _dispatchLaunch(config);
+    });
+    return pending.future;
+  }
+
+  void _dispatchLaunch(_EngineConfig config) {
+    if (_disposed || _activeConfig != config) return;
+    unawaited(
+      _launchRunFor(config).catchError((Object error) {
+        _log('[Engine] launch failed: ${error.runtimeType}');
+      }),
+    );
+  }
+
+  void _enqueueTransition(Future<void> Function() action) {
+    final next = _transition.then((_) async {
+      try {
+        await action();
+      } catch (error) {
+        _log('[Engine] transition failed: ${error.runtimeType}');
+      }
+    });
+    _transition = next;
+  }
+
+  // ── Spawn and supervision ───────────────────────────────────────────
+
+  String? _resolveHelperPath() {
+    final override = _helperPathOverride;
+    // .../Contents/MacOS/D3200 Bridge -> .../Contents/Resources/pcm2text
+    final contents = File(Platform.resolvedExecutable).parent.parent.path;
+    final path = override ?? '$contents/Resources/pcm2text';
+    return File(path).existsSync() ? path : null;
+  }
+
+  String _newToken() {
+    final factory = _tokenFactory;
+    if (factory != null) return factory();
+    final random = Random.secure();
+    final buffer = StringBuffer();
+    for (var i = 0; i < 32; i++) {
+      buffer.write(random.nextInt(256).toRadixString(16).padLeft(2, '0'));
+    }
+    return buffer.toString();
+  }
+
+  Future<void> _launchRunFor(_EngineConfig config) async {
+    if (_disposed || _activeConfig != config) return;
+    final launcher = _testLauncher;
+    String? helperPath;
+    if (launcher == null) {
+      helperPath = _resolveHelperPath();
+      if (helperPath == null) {
+        _log('[Engine] helper not bundled; auto-start skipped');
+        _failRunFatal(
+          TranscriptionEngineReasons.notBundled,
+          nextStep: TranscriptionEngineNextSteps.reinstallApp,
+          config: config,
+        );
+        return;
+      }
+    }
+    final String token;
+    try {
+      token = _newToken();
+    } catch (error) {
+      _log('[Engine] token generation failed: ${error.runtimeType}');
+      _failRunFatal(
+        TranscriptionEngineReasons.tokenGenerationFailed,
+        nextStep: TranscriptionEngineNextSteps.retryLater,
+        config: config,
+      );
+      return;
+    }
+    _knownTokens.add(token);
+    final effectiveIdleTimeout = _keepReadyDuringRecording
+        ? 0
+        : config.idleTimeoutSeconds;
+    final run = _EngineRun(config: config, token: token);
+    _currentRun = run;
+    _setHealth(
+      const TranscriptionEngineHealth(state: TranscriptionEngineState.starting),
+    );
+    final args = buildTranscriptionEngineArgs(
+      parentPid: pid,
+      token: token,
+      modelPath: config.modelPath,
+      language: config.language,
+      idleTimeoutSeconds: effectiveIdleTimeout,
+      threads: config.threads,
+    );
+    _log(
+      '[Engine] spawn model=${config.modelId} language=${config.language} '
+      'idle=${effectiveIdleTimeout}s threads=${config.threads} '
+      'parent-pid=$pid port=0',
+    );
+    try {
+      final future = launcher != null
+          ? launcher(args)
+          : Process.start(helperPath!, args);
+      run.spawnFuture = future;
+      final process = await future;
+      run.spawnFuture = null;
+      if (_disposed || run.cancelled || !identical(_currentRun, run)) {
+        _log('[Engine] helper started after cancellation; terminating');
+        unawaited(_terminateLateProcess(process));
+        return;
+      }
+      run.process = process;
+      _drainStdout(process);
+      final stderrDone = Completer<void>();
+      _decodeStderr(process.stderr).listen(
+        (line) => _onStderrLine(run, line),
+        onError: (Object error, StackTrace _) {
+          _log('[Engine] stderr decode error: ${error.runtimeType}');
+        },
+        onDone: () {
+          if (!stderrDone.isCompleted) stderrDone.complete();
+        },
+      );
+      unawaited(
+        process.exitCode.then(
+          (code) async {
+            // The final stderr line (`failed` / `idle-exit`) can arrive after
+            // the exit future completes; drain briefly before classifying.
+            try {
+              await stderrDone.future.timeout(const Duration(milliseconds: 50));
+            } catch (_) {
+              // A stream that never closes must not block exit handling.
+            }
+            _handleExit(run, code);
+          },
+          onError: (Object error) {
+            _log('[Engine] exit code error: ${error.runtimeType}');
+            _handleExit(run, -1);
+          },
+        ),
+      );
+    } catch (error) {
+      run.spawnFuture = null;
+      if (_disposed || run.cancelled || !identical(_currentRun, run)) return;
+      _log('[Engine] spawn failed: ${error.runtimeType}');
+      _handleRunFailure(run, TranscriptionEngineReasons.spawnFailed);
+    }
+  }
+
+  void _drainStdout(Process process) {
+    try {
+      process.stdout.listen((_) {}, onError: (Object _, StackTrace _) {});
+    } catch (_) {
+      // The launcher seam may hand back a process whose streams are closed.
+    }
+  }
+
+  Stream<String> _decodeStderr(Stream<List<int>> bytes) => bytes
+      .transform(const Utf8Decoder(allowMalformed: true))
+      .transform(const LineSplitter());
+
+  void _onStderrLine(_EngineRun run, String line) {
+    if (!identical(_currentRun, run) || run.cancelled) return;
+    _log(line);
+    if (run.idleExit) return;
+    if (_isMarker(line, 'pcm2text starting') ||
+        _isMarker(line, 'pcm2text model-loading') ||
+        _isMarker(line, 'pcm2text inference')) {
+      return;
+    }
+    if (_isMarker(line, 'pcm2text ready')) {
+      _handleReadyLine(run, line);
+      return;
+    }
+    if (_isMarker(line, 'pcm2text idle-exit')) {
+      _handleIdleExit(run);
+      return;
+    }
+    if (_isMarker(line, 'pcm2text failed')) {
+      _handleFailedLine(run, line);
+    }
+  }
+
+  bool _isMarker(String line, String marker) =>
+      line == marker ||
+      line.startsWith('$marker ') ||
+      line.startsWith('$marker{');
+
+  void _handleReadyLine(_EngineRun run, String line) {
+    if (run.ready) return;
+    final port = _parseReadyPort(line);
+    if (port == null) {
+      _log('[Engine] ignored malformed ready line');
+      return;
+    }
+    run.ready = true;
+    run.readyAt = _now();
+    final endpoint = TranscriptionEngineEndpoint(
+      baseUrl: Uri.parse('http://127.0.0.1:$port'),
+      token: run.token,
+    );
+    _endpoint = endpoint;
+    _setHealth(
+      TranscriptionEngineHealth(
+        state: TranscriptionEngineState.ready,
+        port: port,
+      ),
+    );
+    final pending = _pendingStart;
+    if (pending != null &&
+        pending.config == run.config &&
+        !pending.isCompleted) {
+      _pendingStart = null;
+      pending.complete(endpoint);
+    }
+    unawaited(_beginActivity(run));
+  }
+
+  void _handleFailedLine(_EngineRun run, String line) {
+    if (run.failedReason != null) return;
+    final reason = _parseFailedReason(line);
+    run.failedReason = reason;
+    _endpoint = null;
+    unawaited(_endActivity());
+    _setHealth(
+      TranscriptionEngineHealth(
+        state: TranscriptionEngineState.failed,
+        reason: reason,
+      ),
+    );
+    _log('[Engine] helper reported failure: $reason');
+    // A helper that reports `failed` and stays alive would otherwise leave
+    // ensureReady waiting for the full ready timeout. Terminate it promptly so
+    // the exit path can classify the failure and enter backoff/failed instead.
+    final process = run.process;
+    if (process != null) {
+      unawaited(_terminateFailedHelper(process));
+    }
+  }
+
+  Future<void> _terminateFailedHelper(Process process) async {
+    try {
+      process.kill(ProcessSignal.sigterm);
+    } catch (_) {
+      return;
+    }
+    try {
+      await process.exitCode.timeout(const Duration(milliseconds: 300));
+    } on TimeoutException {
+      try {
+        process.kill(ProcessSignal.sigkill);
+      } catch (_) {
+        // Already gone.
+      }
+    } catch (_) {
+      // Exit observation is best effort; the exit handler owns classification.
+    }
+  }
+
+  void _handleIdleExit(_EngineRun run) {
+    if (run.idleExit) return;
+    run.idleExit = true;
+    _endpoint = null;
+    _activeConfig = null;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    final pending = _pendingStart;
+    _pendingStart = null;
+    if (pending != null && !pending.isCompleted) {
+      pending.completeError(
+        const TranscriptionEngineException(
+          TranscriptionEngineReasons.stopped,
+          key: TranscriptionEngineErrorKeys.unavailable,
+        ),
+      );
+    }
+    unawaited(_endActivity());
+    _setHealth(
+      const TranscriptionEngineHealth(state: TranscriptionEngineState.stopped),
+    );
+    _log('[Engine] idle-exit; stopping supervisor');
+  }
+
+  int? _parseReadyPort(String line) {
+    final json = _parseJsonObject(line);
+    final value = json?['port'];
+    if (value is int && value > 0 && value <= 65535) return value;
+    return null;
+  }
+
+  String _parseFailedReason(String line) {
+    final json = _parseJsonObject(line);
+    final raw = json?['reason'];
+    final text = raw is String && raw.trim().isNotEmpty
+        ? raw.trim()
+        : TranscriptionEngineReasons.failed;
+    return _capReason(_sanitize(text));
+  }
+
+  Map<String, Object?>? _parseJsonObject(String text) {
+    final start = text.indexOf('{');
+    final end = text.lastIndexOf('}');
+    if (start < 0 || end <= start) return null;
+    try {
+      final decoded = jsonDecode(text.substring(start, end + 1));
+      if (decoded is! Map) return null;
+      return <String, Object?>{
+        for (final entry in decoded.entries)
+          if (entry.key is String) entry.key as String: entry.value,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _capReason(String text) {
+    const maxLength = 1024;
+    return text.length <= maxLength ? text : '${text.substring(0, maxLength)}…';
+  }
+
+  // ── Exit / failure / restart budget ─────────────────────────────────
+
+  void _handleExit(_EngineRun run, int code) {
+    final wasCurrent = identical(_currentRun, run);
+    if (wasCurrent) _currentRun = null;
+    if (run.cancelled || !wasCurrent) return;
+    if (run.idleExit) {
+      unawaited(_endActivity());
+      return;
+    }
+    final reason = run.failedReason ?? TranscriptionEngineReasons.exited;
+    if (run.failedReason == null) {
+      _log('[Engine] helper exited unexpectedly (code $code)');
+    } else {
+      _log('[Engine] helper exited after failure (code $code); reason=$reason');
+    }
+    _endpoint = null;
+    unawaited(_endActivity());
+    _handleRunFailure(run, reason);
+  }
+
+  void _handleRunFailure(_EngineRun run, String reason) {
+    if (identical(_currentRun, run)) _currentRun = null;
+    if (run.cancelled || _disposed) return;
+    final config = run.config;
+    if (_activeConfig != config) return;
+    final now = _now();
+    final readyAt = run.readyAt;
+    if (run.ready && readyAt != null && now.difference(readyAt) >= _stableRun) {
+      _resetFailureHistory();
+    }
+    if (_failureConfig != config) {
+      _failureConfig = config;
+      _failureTimes.clear();
+      _consecutiveFailures = 0;
+    }
+    _pruneFailureTimes(now);
+    if (_failureTimes.isEmpty) _consecutiveFailures = 0;
+    if (_failureTimes.length >= _maxRestartAttempts) {
+      _log(
+        '[Engine] restart limit reached (${_failureTimes.length} in '
+        '${_restartWindow.inMinutes} min); entering failed',
+      );
+      _enterFailed(reason, nextStep: TranscriptionEngineNextSteps.retryLater);
+      return;
+    }
+    final shift = _consecutiveFailures > 5 ? 5 : _consecutiveFailures;
+    _consecutiveFailures++;
+    _failureTimes.add(now);
+    final delay = _retryBase * (1 << shift);
+    _setHealth(
+      TranscriptionEngineHealth(
+        state: TranscriptionEngineState.failed,
+        reason: reason,
+        nextStep: TranscriptionEngineNextSteps.retrying,
+        retrying: true,
+      ),
+    );
+    _retryTimer?.cancel();
+    _retryTimer = Timer(delay, () {
+      _retryTimer = null;
+      if (_disposed || _activeConfig != config) return;
+      _enqueueTransition(() async {
+        if (_disposed || _activeConfig != config) return;
+        _dispatchLaunch(config);
+      });
+    });
+  }
+
+  void _pruneFailureTimes(DateTime now) {
+    while (_failureTimes.isNotEmpty &&
+        now.difference(_failureTimes.first) > _restartWindow) {
+      _failureTimes.removeAt(0);
+    }
+  }
+
+  void _enterFailed(String reason, {required String nextStep}) {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _activeConfig = null;
+    _endpoint = null;
+    final pending = _pendingStart;
+    _pendingStart = null;
+    if (pending != null && !pending.isCompleted) {
+      pending.completeError(
+        TranscriptionEngineException(
+          reason,
+          key: TranscriptionEngineErrorKeys.startFailed,
+          nextStep: nextStep,
+        ),
+      );
+    }
+    _setHealth(
+      TranscriptionEngineHealth(
+        state: TranscriptionEngineState.failed,
+        reason: reason,
+        nextStep: nextStep,
+      ),
+    );
+  }
+
+  void _failRunFatal(
+    String reason, {
+    required String nextStep,
+    required _EngineConfig config,
+  }) {
+    if (_activeConfig != config) return;
+    _enterFailed(reason, nextStep: nextStep);
+  }
+
+  void _onPendingTimeout(_PendingStart pending) {
+    if (!identical(_pendingStart, pending) || pending.isCompleted) return;
+    _pendingStart = null;
+    _activeConfig = null;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    final run = _currentRun;
+    if (run != null) {
+      run.cancelled = true;
+      _enqueueTransition(() async {
+        await _stopRun(run);
+        if (identical(_currentRun, run)) _currentRun = null;
+      });
+    }
+    _endpoint = null;
+    unawaited(_endActivity());
+    pending.completeError(
+      const TranscriptionEngineException(
+        TranscriptionEngineReasons.readyTimeout,
+        key: TranscriptionEngineErrorKeys.startFailed,
+        nextStep: TranscriptionEngineNextSteps.retryLater,
+      ),
+    );
+    _setHealth(
+      const TranscriptionEngineHealth(
+        state: TranscriptionEngineState.failed,
+        reason: TranscriptionEngineReasons.readyTimeout,
+        nextStep: TranscriptionEngineNextSteps.retryLater,
+      ),
+    );
+    _log('[Engine] ready timeout after ${_readyTimeout.inMilliseconds}ms');
+  }
+
+  // ── Stop / termination ──────────────────────────────────────────────
+
+  Future<void> _performStop(Duration grace) async {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    final pending = _pendingStart;
+    _pendingStart = null;
+    if (pending != null && !pending.isCompleted) {
+      pending.completeError(
+        const TranscriptionEngineException(
+          TranscriptionEngineReasons.stopped,
+          key: TranscriptionEngineErrorKeys.unavailable,
+        ),
+      );
+    }
+    _activeConfig = null;
+    _endpoint = null;
+    _resetFailureHistory();
+    _setHealth(
+      const TranscriptionEngineHealth(state: TranscriptionEngineState.stopped),
+    );
+    final run = _currentRun;
+    if (run != null) {
+      await _stopRun(run, grace: grace);
+      if (identical(_currentRun, run)) _currentRun = null;
+    }
+    await _endActivity();
+    _setHealth(
+      const TranscriptionEngineHealth(state: TranscriptionEngineState.stopped),
+    );
+    _log('[Engine] stop: ${run == null ? 'idle' : 'helper stopped'}');
+  }
+
+  Future<void> _stopRun(
+    _EngineRun run, {
+    Duration grace = const Duration(milliseconds: 300),
+  }) {
+    run.cancelled = true;
+    return run.stopFuture ??= _performStopRun(run, grace);
+  }
+
+  Future<void> _performStopRun(_EngineRun run, Duration grace) async {
+    final clock = Stopwatch()..start();
+    Duration left() {
+      final remaining = grace - clock.elapsed;
+      return remaining.isNegative ? Duration.zero : remaining;
+    }
+
+    final spawning = run.spawnFuture;
+    if (spawning != null) {
+      try {
+        await spawning.timeout(left());
+      } on TimeoutException {
+        // A late spawn notices cancellation and terminates itself.
+      } catch (_) {
+        // Spawn failures are handled by the launcher path.
+      }
+    }
+
+    final process = run.process;
+    final activityEnded = _endActivity();
+    if (process == null) {
+      await activityEnded;
+      return;
+    }
+    try {
+      process.kill(ProcessSignal.sigterm);
+    } catch (error) {
+      _log('[Engine] stop: SIGTERM failed: ${error.runtimeType}');
+    }
+    try {
+      await process.exitCode.timeout(left());
+      _log('[Engine] stop: helper exited');
+    } on TimeoutException {
+      _log('[Engine] stop: SIGKILL after ${grace.inMilliseconds}ms');
+      try {
+        process.kill(ProcessSignal.sigkill);
+      } catch (_) {
+        // Already gone.
+      }
+      try {
+        await process.exitCode.timeout(grace);
+      } on TimeoutException {
+        // The kernel owns the process now; never block shutdown on it.
+      } catch (error) {
+        _log('[Engine] stop: exit wait failed: ${error.runtimeType}');
+      }
+    } catch (error) {
+      _log('[Engine] stop failed: ${error.runtimeType}');
+    }
+    await activityEnded;
+  }
+
+  Future<void> _terminateLateProcess(Process process) async {
+    try {
+      process.stdout.listen((_) {}, onError: (Object _, StackTrace _) {});
+    } catch (_) {}
+    try {
+      process.stderr.listen((_) {}, onError: (Object _, StackTrace _) {});
+    } catch (_) {}
+    try {
+      process.kill(ProcessSignal.sigterm);
+    } catch (_) {}
+    try {
+      await process.exitCode.timeout(const Duration(milliseconds: 300));
+    } on TimeoutException {
+      try {
+        process.kill(ProcessSignal.sigkill);
+      } catch (_) {}
+      try {
+        await process.exitCode.timeout(const Duration(milliseconds: 300));
+      } catch (_) {}
+    } catch (_) {}
+  }
+
+  // ── Anti-sleep activity ─────────────────────────────────────────────
+
+  ModelTransferPlatform get _platform =>
+      _platformOverride ?? ModelTransferPlatform.instance;
+
+  Future<void> _beginActivity(_EngineRun run) async {
+    if (_activityId != null) return;
+    final epoch = ++_activityEpoch;
+    try {
+      final id = await _platform.beginActivity(_activityReason);
+      if (_disposed ||
+          epoch != _activityEpoch ||
+          !identical(_currentRun, run) ||
+          run.cancelled ||
+          _health.value.state != TranscriptionEngineState.ready) {
+        try {
+          await _platform.endActivity(id);
+        } catch (error) {
+          _log('[Engine] activity end failed: ${error.runtimeType}');
+        }
+      } else {
+        _activityId = id;
+      }
+    } catch (error) {
+      _log('[Engine] activity begin failed: ${error.runtimeType}');
+    }
+  }
+
+  Future<void> _endActivity() async {
+    _activityEpoch++;
+    final id = _activityId;
+    _activityId = null;
+    if (id == null) return;
+    try {
+      await _platform.endActivity(id);
+    } catch (error) {
+      _log('[Engine] activity end failed: ${error.runtimeType}');
+    }
+  }
+
+  // ── Logging and health ──────────────────────────────────────────────
+
+  /// Removes every known token and token-shaped argument/value from [message].
+  String _sanitize(String message) {
+    var out = message;
+    for (final token in _knownTokens) {
+      if (token.isNotEmpty && out.contains(token)) {
+        out = out.replaceAll(token, '[redacted]');
+      }
+    }
+    out = out.replaceAll(RegExp(r'(--token\s+)\S+'), r'$1[redacted]');
+    out = out.replaceAll(
+      RegExp(r'(X-D3200-Token\s*:\s*)\S+', caseSensitive: false),
+      r'$1[redacted]',
+    );
+    return out;
+  }
+
+  void _log(String message) {
+    final line = _sanitize(message);
+    final sink = _logSink;
+    if (sink != null) {
+      try {
+        sink(line);
+      } catch (_) {
+        // Logging must never take supervision down.
+      }
+      return;
+    }
+    debugPrint(line);
+  }
+
+  void _setHealth(TranscriptionEngineHealth next) {
+    if (_health.value == next) return;
+    _health.value = next;
+  }
+
+  void _resetFailureHistory() {
+    _failureTimes.clear();
+    _failureConfig = null;
+    _consecutiveFailures = 0;
+  }
+}
+
+@immutable
+class _EngineConfig {
+  const _EngineConfig({
+    required this.modelId,
+    required this.modelPath,
+    required this.language,
+    required this.idleTimeoutSeconds,
+    required this.threads,
+  });
+
+  final String modelId;
+  final String modelPath;
+  final String language;
+  final int idleTimeoutSeconds;
+  final int threads;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _EngineConfig &&
+          modelId == other.modelId &&
+          modelPath == other.modelPath &&
+          language == other.language &&
+          idleTimeoutSeconds == other.idleTimeoutSeconds &&
+          threads == other.threads;
+
+  @override
+  int get hashCode =>
+      Object.hash(modelId, modelPath, language, idleTimeoutSeconds, threads);
+}
+
+class _PendingStart {
+  _PendingStart(this.config) {
+    _completer.future.ignore();
+  }
+
+  final _EngineConfig config;
+  final Completer<TranscriptionEngineEndpoint> _completer =
+      Completer<TranscriptionEngineEndpoint>();
+  Timer? _timeout;
+
+  Future<TranscriptionEngineEndpoint> get future => _completer.future;
+
+  bool get isCompleted => _completer.isCompleted;
+
+  void armTimeout(Duration duration, void Function() onTimeout) {
+    _timeout?.cancel();
+    _timeout = Timer(duration, onTimeout);
+  }
+
+  void complete(TranscriptionEngineEndpoint endpoint) {
+    _timeout?.cancel();
+    _timeout = null;
+    if (!_completer.isCompleted) _completer.complete(endpoint);
+  }
+
+  void completeError(Object error) {
+    _timeout?.cancel();
+    _timeout = null;
+    if (!_completer.isCompleted) _completer.completeError(error);
+  }
+}
+
+class _EngineRun {
+  _EngineRun({required this.config, required this.token});
+
+  final _EngineConfig config;
+  final String token;
+
+  Process? process;
+  Future<Process>? spawnFuture;
+  Future<void>? stopFuture;
+  bool cancelled = false;
+  bool ready = false;
+  bool idleExit = false;
+  String? failedReason;
+  DateTime? readyAt;
+}

@@ -3590,7 +3590,6 @@
   },
   "settingsAsrDeleteConfirmAction": "删除",
   "settingsAsrNoProfiles": "还没有添加服务",
-  "settingsAsrLocalReserved": "本地引擎将在后续版本提供；当前可使用云端服务或填写本地地址。",
   "settingsAsrPrivacyTitle": "隐私说明",
   "settingsAsrPrivacyBody": "转写期间音频会发送到 {host}；关闭转写后不会自动建立连接，手动点击「重新检查服务」会发起一次连通性检查。",
   "@settingsAsrPrivacyBody": {
@@ -3613,6 +3612,171 @@
   },
   "settingsAsrPrivacyPolicyLink": "查看隐私政策",
   "settingsAsrLocalPrivacyNote": "本地转写不上传音频；模型下载前会展示来源、许可、体积与校验和。",
+  "settingsAsrLocalProfileLabel": "内置本地引擎",
+  "settingsAsrLocalSettingsTitle": "本地引擎设置",
+  "settingsAsrLocalEngineStatus": "引擎状态：{state}",
+  "@settingsAsrLocalEngineStatus": {
+    "placeholders": {
+      "state": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalEngineStateStopped": "未运行",
+  "settingsAsrLocalEngineStateStarting": "启动中",
+  "settingsAsrLocalEngineStateReady": "就绪",
+  "settingsAsrLocalEngineStateFailed": "失败",
+  "settingsAsrLocalReleaseNow": "立即释放",
+  "settingsAsrLocalReleaseDone": "已释放本地引擎占用的内存",
+  "settingsAsrLocalRecommendedBadge": "推荐",
+  "settingsAsrLocalCurrentBadge": "当前模型",
+  "settingsAsrLocalEmptyHint": "尚未下载本地模型；下载后才能本地转写。",
+  "settingsAsrLocalQuantSizeLine": "{quant} · {size}",
+  "@settingsAsrLocalQuantSizeLine": {
+    "placeholders": {
+      "quant": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalLicenseLine": "许可：{license}",
+  "@settingsAsrLocalLicenseLine": {
+    "placeholders": {
+      "license": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalMemoryLine": "内存约 {mb} MiB",
+  "@settingsAsrLocalMemoryLine": {
+    "placeholders": {
+      "mb": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsAsrLocalChecksumLine": "SHA-256 校验和 {prefix}",
+  "@settingsAsrLocalChecksumLine": {
+    "placeholders": {
+      "prefix": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalSourceLine": "来源：{source}",
+  "@settingsAsrLocalSourceLine": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalMirrorLine": "自定义镜像：{url}",
+  "@settingsAsrLocalMirrorLine": {
+    "placeholders": {
+      "url": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalStatusDownloading": "下载中 {percent}%",
+  "@settingsAsrLocalStatusDownloading": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsAsrLocalStatusVerifying": "校验中",
+  "settingsAsrLocalStatusReady": "已就绪",
+  "settingsAsrLocalStatusFailed": "下载失败",
+  "settingsAsrLocalActionDownload": "下载",
+  "settingsAsrLocalActionResume": "续传",
+  "settingsAsrLocalActionDelete": "删除",
+  "settingsAsrLocalActionSetActive": "设为当前",
+  "settingsAsrLocalErrorInvalidModel": "模型信息无效，请重新选择模型",
+  "settingsAsrLocalErrorInvalidSource": "下载源无效",
+  "settingsAsrLocalErrorInvalidMirrorUrl": "镜像地址无效，请输入完整的 http 或 https 地址",
+  "settingsAsrLocalErrorNoSource": "没有可用的下载源",
+  "settingsAsrLocalErrorDiskCheckFailed": "无法检查磁盘可用空间",
+  "settingsAsrLocalErrorInsufficientDiskSpace": "磁盘空间不足，至少需要模型体积的 1.2 倍",
+  "settingsAsrLocalErrorNetwork": "网络请求失败，请检查网络或代理设置",
+  "settingsAsrLocalErrorIo": "读写模型文件失败，请重试",
+  "settingsAsrLocalErrorHttpStatus": "下载失败（HTTP {code}）",
+  "@settingsAsrLocalErrorHttpStatus": {
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsAsrLocalErrorContentLength": "服务器返回的文件大小与目录不一致",
+  "settingsAsrLocalErrorSizeMismatch": "下载的文件大小与目录不一致",
+  "settingsAsrLocalErrorChecksum": "文件校验和不匹配，请重新下载",
+  "settingsAsrLocalErrorInvalidFile": "下载的文件格式无效",
+  "settingsAsrLocalErrorManifest": "写入模型清单失败",
+  "settingsAsrLocalErrorProxy": "系统代理使用 PAC 脚本，无法自动重试；请改用自定义镜像",
+  "settingsAsrLocalErrorDelete": "删除模型失败，请重试",
+  "settingsAsrLocalErrorGeneric": "下载失败，请重试",
+  "settingsAsrLocalMirrorLabel": "自定义镜像 URL",
+  "settingsAsrLocalMirrorHint": "https://example.com/file",
+  "settingsAsrLocalMirrorHelp": "可选：留空则使用官方下载源；自定义镜像仍按固定校验和校验",
+  "settingsAsrLocalIdleLabel": "空闲释放（秒）",
+  "settingsAsrLocalIdleRangeError": "空闲时长需为 {minSeconds}–{maxSeconds} 秒的整数（默认 {defaultSeconds}）",
+  "@settingsAsrLocalIdleRangeError": {
+    "placeholders": {
+      "minSeconds": {
+        "type": "int"
+      },
+      "maxSeconds": {
+        "type": "int"
+      },
+      "defaultSeconds": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsAsrLocalSaveSettings": "保存引擎设置",
+  "settingsAsrLocalSettingsSaved": "本地引擎设置已保存",
+  "settingsAsrLocalModelSelected": "已切换到本地模型：{name}",
+  "@settingsAsrLocalModelSelected": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalDeleteTitle": "删除这个模型？",
+  "settingsAsrLocalDeleteBody": "将删除 {name}（{size}）并释放磁盘空间；之后需要时要重新下载。",
+  "@settingsAsrLocalDeleteBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalDeleteInUseWarning": "本地引擎正在使用 {name}；删除后需切换模型才能再次转写。",
+  "@settingsAsrLocalDeleteInUseWarning": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalDeleted": "已删除模型 {name}",
+  "@settingsAsrLocalDeleted": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "settingsAsrErrorAuth": "鉴权失败，请检查凭据是否正确",
   "settingsAsrErrorNotEnabled": "该应用未开通此服务，请在服务商控制台开通后重试",
   "settingsAsrErrorQuota": "配额不足或请求被限流，请稍后重试",
@@ -3630,6 +3794,9 @@
   "settingsAsrErrorIdleTimeout": "会话空闲超时，请重试",
   "settingsAsrErrorChunkTooLarge": "音频分块过大，请调小分块后重试",
   "settingsAsrErrorNotConfigured": "请先选择或配置转写服务",
+  "settingsAsrErrorLocalModelMissing": "请先下载所选本地模型",
+  "settingsAsrErrorLocalEngineUnavailable": "本地转写引擎不可用，请重试",
+  "settingsAsrErrorLocalEngineStartFailed": "本地转写引擎启动失败",
   "settingsAsrFallbackIatNotice": "录音文件转写未开通或配额不足，已改用语音听写分段转写",
   "settingsAsrProfileSaved": "已保存服务配置。",
   "settingsAsrProfileCredentialMissing": "请填写必填凭据后再保存",

@@ -189,9 +189,20 @@ void main() {
           l.settingsAsrStatusUnverified,
         );
         expect(
-          find.byKey(const ValueKey('settings-asr-local-reserved')),
+          find.byKey(const ValueKey('settings-asr-local-group')),
           findsOneWidget,
         );
+        expect(
+          find.byKey(const ValueKey('settings-asr-local-reserved')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(
+            const ValueKey('settings-asr-local-model-qwen3-asr-0.6b-q4km'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text(l.settingsAsrLocalPrivacyNote), findsOneWidget);
 
         // Radio selection only writes the active profile id: zero probes.
         await tester.ensureVisible(

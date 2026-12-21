@@ -31,7 +31,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   final int token;
   @override
   int? fileId;
-  final AsrProfile profile;
+  AsrProfile profile;
   final AsrProviderAdapter adapter;
   final int pcmPort;
   final Duration tailDrain;
@@ -122,6 +122,23 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     }
     unawaited(_connectAudio());
     try {
+      final originalProfile = profile;
+      if (AsrLocalEngineProfile.matches(profile)) {
+        final resolution = await service._resolveLocalEngineProfile(profile);
+        if (_finished || _stopping || _aborted) return;
+        if (!resolution.ok) {
+          final key = resolution.failureKey!;
+          final l = AppL10n.current;
+          final rendered = service._renderAsrErrorKey(key);
+          final safe = rendered.isEmpty ? l.settingsAsrErrorUnknown : rendered;
+          service._sessionBatchFailed(this, safe);
+          service._emitError(this, key);
+          await abort();
+          return;
+        }
+        profile = resolution.profile!;
+        service._adoptLocalEngineRuntime(originalProfile, profile);
+      }
       final resolved = await service._readBundleForProfile(
         profile,
         useCache: true,

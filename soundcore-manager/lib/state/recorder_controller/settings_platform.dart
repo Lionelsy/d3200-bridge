@@ -16,6 +16,18 @@ extension _RecorderControllerSettingsPlatform on RecorderController {
           notifyListeners();
           return;
         }
+        final activeProfile = _asr.activeProfile;
+        if (activeProfile != null &&
+            AsrLocalEngineProfile.matches(activeProfile)) {
+          // On-demand local engine: restoring the persisted switch must not
+          // probe or spawn the helper. Arm the service idle so the first take
+          // resolves the engine lazily (tests/file transcription resolve it
+          // directly).
+          asrEnabled = true;
+          _asr.startLocalEngineOnDemand();
+          notifyListeners();
+          return;
+        }
         final availability = await _asr.probe();
         if (!availability.available) {
           asrEnabled = false;
