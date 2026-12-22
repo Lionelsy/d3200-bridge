@@ -490,16 +490,33 @@ class _OversizedWeightsHttpClient implements HttpClient {
 }
 
 class _GatedReadyDirectoryStore extends TranscriptionModelStore {
-  _GatedReadyDirectoryStore({required super.rootOverride});
+  _GatedReadyDirectoryStore({
+    required super.rootOverride,
+    required this.gateModelId,
+  });
 
+  final String gateModelId;
   final Completer<void> readyStarted = Completer<void>();
   final Completer<void> gate = Completer<void>();
+  int _gateModelReadyCalls = 0;
+  bool _gated = false;
 
   @override
   Future<Directory?> readyDirectory(TranscriptionModel model) async {
+    if (model.id == gateModelId) _gateModelReadyCalls++;
     final result = await super.readyDirectory(model);
-    if (!readyStarted.isCompleted) readyStarted.complete();
-    await gate.future;
+    // refresh() calls readyDirectory once for this model inside
+    // _migrateAndCleanup and again from its state-scan loop. Gate the second
+    // (loop) call so deleting the model while paused changes state and bumps
+    // the generation counter; a refresh without generation guards would
+    // overwrite that newer state with the non-null pre-delete result below.
+    if (model.id == gateModelId &&
+        _gateModelReadyCalls == 2 &&
+        !_gated) {
+      _gated = true;
+      if (!readyStarted.isCompleted) readyStarted.complete();
+      await gate.future;
+    }
     return result;
   }
 }
@@ -575,6 +592,22 @@ Future<void> _writeStagedFile(
   final file = _stagingStagedFile(root, model, runId, relativePath);
   await file.parent.create(recursive: true);
   await file.writeAsBytes(bytes, flush: true);
+}
+
+Future<int> _stagedBytesOnDisk(
+  Directory root,
+  TranscriptionModel model,
+) async {
+  var total = 0;
+  for (final entry in model.files) {
+    for (final file in <File>[
+      _stagingStagedFile(root, model, '', entry.path),
+      _stagingPartFile(root, model, '', entry.path),
+    ]) {
+      if (await file.exists()) total += await file.length();
+    }
+  }
+  return total;
 }
 
 Future<void> _seedExistingModel(
@@ -1682,7 +1715,7 @@ void main() {
     });
 
     test(
-      'sizeMismatch discards the oversized partial and reports failure',
+      'sizeMismatch removes the oversized partial and preserves verified staged files',
       () async {
         final files = _qwenFiles();
         final model = _modelFor(
@@ -1691,6 +1724,13 @@ void main() {
           sources: <TranscriptionModelSource>[
             TranscriptionModelSource.custom(url: 'http://127.0.0.1:1'),
           ],
+        );
+        await _writeStagedFile(
+          root,
+          model,
+          '',
+          'config.json',
+          files['config.json']!,
         );
         final store = newStore(
           httpClientFactory: () => _OversizedWeightsHttpClient(files),
@@ -1701,8 +1741,20 @@ void main() {
         final state = store.stateFor(model.id);
         expect(state.status, TranscriptionModelStatus.failed);
         expect(state.error, TranscriptionModelErrors.sizeMismatch);
-        expect(state.downloadedBytes, 0);
-        expect(await _stagingRoot(root, model).exists(), isFalse);
+        expect(state.downloadedBytes, await _stagedBytesOnDisk(root, model));
+        expect(
+          state.downloadedBytes,
+          greaterThanOrEqualTo(files['config.json']!.length),
+        );
+        expect(
+          await _stagingStagedFile(root, model, '', 'config.json').exists(),
+          isTrue,
+        );
+        expect(
+          await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
+          isFalse,
+        );
+        expect(await _stagingRoot(root, model).exists(), isTrue);
         expect(await _readyDir(root, model).exists(), isFalse);
         expect(await _manifestPath(root, model).exists(), isFalse);
       },
@@ -1761,7 +1813,7 @@ void main() {
     );
 
     test(
-      '206 Content-Length must equal remaining bytes and cleans staging',
+      '206 Content-Length must equal remaining bytes and preserve verified staged files',
       () async {
         final weights = _payload(4096, seed: 2);
         final files = _qwenFiles(weights: weights);
@@ -1785,6 +1837,13 @@ void main() {
           files: files,
           sources: <TranscriptionModelSource>[_customSource(server)],
         );
+        await _writeStagedFile(
+          root,
+          model,
+          '',
+          'config.json',
+          files['config.json']!,
+        );
         await _writeStagedPart(
           root,
           model,
@@ -1799,21 +1858,33 @@ void main() {
         final state = store.stateFor(model.id);
         expect(state.status, TranscriptionModelStatus.failed);
         expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
-        expect(state.downloadedBytes, 0);
+        expect(state.downloadedBytes, await _stagedBytesOnDisk(root, model));
+        expect(
+          state.downloadedBytes,
+          greaterThanOrEqualTo(files['config.json']!.length),
+        );
         expect(
           server.requests
               .singleWhere((r) => r.path == '/model.safetensors')
               .range,
           'bytes=$prefixLength-',
         );
-        expect(await _stagingRoot(root, model).exists(), isFalse);
+        expect(
+          await _stagingStagedFile(root, model, '', 'config.json').exists(),
+          isTrue,
+        );
+        expect(
+          await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
+          isFalse,
+        );
+        expect(await _stagingRoot(root, model).exists(), isTrue);
         expect(await _readyDir(root, model).exists(), isFalse);
         expect(await _manifestPath(root, model).exists(), isFalse);
       },
     );
 
     test(
-      '206 Content-Range start mismatch fails closed and cleans staging',
+      '206 Content-Range start mismatch fails closed and preserves verified staged files',
       () async {
         final weights = _payload(4096, seed: 2);
         final files = _qwenFiles(weights: weights);
@@ -1836,6 +1907,13 @@ void main() {
           files: files,
           sources: <TranscriptionModelSource>[_customSource(server)],
         );
+        await _writeStagedFile(
+          root,
+          model,
+          '',
+          'config.json',
+          files['config.json']!,
+        );
         await _writeStagedPart(
           root,
           model,
@@ -1850,48 +1928,76 @@ void main() {
         final state = store.stateFor(model.id);
         expect(state.status, TranscriptionModelStatus.failed);
         expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
-        expect(await _stagingRoot(root, model).exists(), isFalse);
+        expect(state.downloadedBytes, await _stagedBytesOnDisk(root, model));
+        expect(
+          await _stagingStagedFile(root, model, '', 'config.json').exists(),
+          isTrue,
+        );
+        expect(
+          await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
+          isFalse,
+        );
+        expect(await _stagingRoot(root, model).exists(), isTrue);
         expect(await _readyDir(root, model).exists(), isFalse);
       },
     );
 
-    test('206 without Content-Range fails closed and cleans staging', () async {
-      final weights = _payload(4096, seed: 2);
-      final files = _qwenFiles(weights: weights);
-      const prefixLength = 500;
-      const runId = 'run-206-no-range';
-      final server = await startServer((request, _) async {
-        if (request.uri.path == '/model.safetensors') {
-          final remaining = weights.sublist(prefixLength);
-          await _respond(request, remaining, status: 206);
-          return;
-        }
-        await _serveDirectory(request, files);
-      });
-      final model = _modelFor(
-        files: files,
-        sources: <TranscriptionModelSource>[_customSource(server)],
-      );
-      await _writeStagedPart(
-        root,
-        model,
-        runId,
-        'model.safetensors',
-        weights.sublist(0, prefixLength),
-      );
-      final store = newStore();
+    test(
+      '206 without Content-Range fails closed and preserves verified staged files',
+      () async {
+        final weights = _payload(4096, seed: 2);
+        final files = _qwenFiles(weights: weights);
+        const prefixLength = 500;
+        const runId = 'run-206-no-range';
+        final server = await startServer((request, _) async {
+          if (request.uri.path == '/model.safetensors') {
+            final remaining = weights.sublist(prefixLength);
+            await _respond(request, remaining, status: 206);
+            return;
+          }
+          await _serveDirectory(request, files);
+        });
+        final model = _modelFor(
+          files: files,
+          sources: <TranscriptionModelSource>[_customSource(server)],
+        );
+        await _writeStagedFile(
+          root,
+          model,
+          '',
+          'config.json',
+          files['config.json']!,
+        );
+        await _writeStagedPart(
+          root,
+          model,
+          runId,
+          'model.safetensors',
+          weights.sublist(0, prefixLength),
+        );
+        final store = newStore();
 
-      await store.download(model);
+        await store.download(model);
 
-      final state = store.stateFor(model.id);
-      expect(state.status, TranscriptionModelStatus.failed);
-      expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
-      expect(await _stagingRoot(root, model).exists(), isFalse);
-      expect(await _readyDir(root, model).exists(), isFalse);
-    });
+        final state = store.stateFor(model.id);
+        expect(state.status, TranscriptionModelStatus.failed);
+        expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
+        expect(state.downloadedBytes, await _stagedBytesOnDisk(root, model));
+        expect(
+          await _stagingStagedFile(root, model, '', 'config.json').exists(),
+          isTrue,
+        );
+        expect(
+          await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
+          isFalse,
+        );
+        expect(await _stagingRoot(root, model).exists(), isTrue);
+        expect(await _readyDir(root, model).exists(), isFalse);
+      },
+    );
 
     test(
-      'unsolicited 206 without Range fails closed and cleans staging',
+      'unsolicited 206 without Range fails closed and preserves verified staged files',
       () async {
         final files = _qwenFiles();
         final server = await startServer((request, _) async {
@@ -1907,6 +2013,13 @@ void main() {
           files: files,
           sources: <TranscriptionModelSource>[_customSource(server)],
         );
+        await _writeStagedFile(
+          root,
+          model,
+          '',
+          'config.json',
+          files['config.json']!,
+        );
         final store = newStore();
 
         await store.download(model);
@@ -1914,28 +2027,45 @@ void main() {
         final state = store.stateFor(model.id);
         expect(state.status, TranscriptionModelStatus.failed);
         expect(state.error, 'http-status-206');
-        expect(await _stagingRoot(root, model).exists(), isFalse);
+        expect(state.downloadedBytes, await _stagedBytesOnDisk(root, model));
+        expect(
+          await _stagingStagedFile(root, model, '', 'config.json').exists(),
+          isTrue,
+        );
+        expect(await _stagingRoot(root, model).exists(), isTrue);
         expect(await _readyDir(root, model).exists(), isFalse);
       },
     );
 
     test(
-      '200 Content-Length mismatch fails and removes staged .part',
+      '200 Content-Length mismatch removes the affected .part and preserves verified staged files',
       () async {
         final weights = _payload(4096, seed: 2);
         final files = _qwenFiles(weights: weights);
         final server = await startServer((request, _) async {
-          final relative = _relativeToPrefix(request.uri.path, '');
-          final payload = relative == null ? null : files[relative];
-          if (payload == null) {
-            await _respond(request, utf8.encode('missing'), status: 404);
+          if (request.uri.path == '/model.safetensors') {
+            await _respond(request, weights.sublist(0, weights.length - 1));
             return;
           }
-          await _respond(request, payload.sublist(0, payload.length - 1));
+          await _serveDirectory(request, files);
         });
         final model = _modelFor(
           files: files,
           sources: <TranscriptionModelSource>[_customSource(server)],
+        );
+        await _writeStagedFile(
+          root,
+          model,
+          '',
+          'config.json',
+          files['config.json']!,
+        );
+        await _writeStagedPart(
+          root,
+          model,
+          '',
+          'model.safetensors',
+          weights.sublist(0, 32),
         );
         final store = newStore();
 
@@ -1944,41 +2074,78 @@ void main() {
         final state = store.stateFor(model.id);
         expect(state.status, TranscriptionModelStatus.failed);
         expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
+        expect(state.downloadedBytes, await _stagedBytesOnDisk(root, model));
         expect(server.requests, isNotEmpty);
         for (final request in server.requests) {
           expect(request.acceptEncoding, 'identity');
         }
-        expect(await _stagingRoot(root, model).exists(), isFalse);
+        expect(
+          await _stagingStagedFile(root, model, '', 'config.json').exists(),
+          isTrue,
+        );
+        expect(
+          await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
+          isFalse,
+        );
+        expect(await _stagingRoot(root, model).exists(), isTrue);
         expect(await _readyDir(root, model).exists(), isFalse);
         expect(await _manifestPath(root, model).exists(), isFalse);
       },
     );
 
-    test('missing Content-Length (chunked) fails closed', () async {
-      final files = _qwenFiles();
-      final server = await startServer((request, _) async {
-        final relative = _relativeToPrefix(request.uri.path, '');
-        final payload = relative == null ? null : files[relative];
-        if (payload == null) {
-          await _respond(request, utf8.encode('missing'), status: 404);
-          return;
-        }
-        await _respond(request, payload, chunked: true);
-      });
-      final model = _modelFor(
-        files: files,
-        sources: <TranscriptionModelSource>[_customSource(server)],
-      );
-      final store = newStore();
+    test(
+      'missing Content-Length (chunked) removes the affected .part and preserves verified staged files',
+      () async {
+        final files = _qwenFiles();
+        final server = await startServer((request, _) async {
+          if (request.uri.path == '/model.safetensors') {
+            await _respond(
+              request,
+              files['model.safetensors']!,
+              chunked: true,
+            );
+            return;
+          }
+          await _serveDirectory(request, files);
+        });
+        final model = _modelFor(
+          files: files,
+          sources: <TranscriptionModelSource>[_customSource(server)],
+        );
+        await _writeStagedFile(
+          root,
+          model,
+          '',
+          'config.json',
+          files['config.json']!,
+        );
+        await _writeStagedPart(
+          root,
+          model,
+          '',
+          'model.safetensors',
+          files['model.safetensors']!.sublist(0, 32),
+        );
+        final store = newStore();
 
-      await store.download(model);
+        await store.download(model);
 
-      final state = store.stateFor(model.id);
-      expect(state.status, TranscriptionModelStatus.failed);
-      expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
-      expect(await _stagingRoot(root, model).exists(), isFalse);
-      expect(await _readyDir(root, model).exists(), isFalse);
-    });
+        final state = store.stateFor(model.id);
+        expect(state.status, TranscriptionModelStatus.failed);
+        expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
+        expect(state.downloadedBytes, await _stagedBytesOnDisk(root, model));
+        expect(
+          await _stagingStagedFile(root, model, '', 'config.json').exists(),
+          isTrue,
+        );
+        expect(
+          await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
+          isFalse,
+        );
+        expect(await _stagingRoot(root, model).exists(), isTrue);
+        expect(await _readyDir(root, model).exists(), isFalse);
+      },
+    );
 
     test('Range 200 rewrites the .part file from offset zero', () async {
       final weights = _payload(5000, seed: 2);
@@ -2337,7 +2504,7 @@ void main() {
 
   group('integrity, disk preflight and failure cleanup', () {
     test(
-      'checksum mismatch fails, deletes staged files and writes no manifest',
+      'checksum mismatch removes the corrupt .part and preserves verified staged files',
       () async {
         final weights = _payload(4096, seed: 1);
         final served = _payload(4096, seed: 2);
@@ -2350,6 +2517,13 @@ void main() {
           files: files,
           sources: <TranscriptionModelSource>[_customSource(server)],
         );
+        await _writeStagedFile(
+          root,
+          model,
+          '',
+          'config.json',
+          files['config.json']!,
+        );
         final store = newStore();
 
         await store.download(model);
@@ -2357,15 +2531,36 @@ void main() {
         final state = store.stateFor(model.id);
         expect(state.status, TranscriptionModelStatus.failed);
         expect(state.error, TranscriptionModelErrors.checksumMismatch);
-        expect(state.downloadedBytes, 0);
-        expect(await _stagingRoot(root, model).exists(), isFalse);
+        expect(state.downloadedBytes, await _stagedBytesOnDisk(root, model));
+        expect(
+          state.downloadedBytes,
+          greaterThanOrEqualTo(files['config.json']!.length),
+        );
+        expect(
+          await _stagingStagedFile(root, model, '', 'config.json').exists(),
+          isTrue,
+        );
+        expect(
+          await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
+          isFalse,
+        );
+        expect(
+          await _stagingStagedFile(
+            root,
+            model,
+            '',
+            'model.safetensors',
+          ).exists(),
+          isFalse,
+        );
+        expect(await _stagingRoot(root, model).exists(), isTrue);
         expect(await _readyDir(root, model).exists(), isFalse);
         expect(await _manifestPath(root, model).exists(), isFalse);
       },
     );
 
     test(
-      'checksum mismatch with a resumed .part discards the partial',
+      'checksum mismatch with a resumed .part discards the partial and preserves verified staged files',
       () async {
         final weights = _payload(4096, seed: 1);
         final served = _payload(4096, seed: 2);
@@ -2379,6 +2574,13 @@ void main() {
         final model = _modelFor(
           files: files,
           sources: <TranscriptionModelSource>[_customSource(server)],
+        );
+        await _writeStagedFile(
+          root,
+          model,
+          '',
+          'config.json',
+          files['config.json']!,
         );
         await _writeStagedPart(
           root,
@@ -2394,13 +2596,22 @@ void main() {
         final state = store.stateFor(model.id);
         expect(state.status, TranscriptionModelStatus.failed);
         expect(state.error, TranscriptionModelErrors.checksumMismatch);
+        expect(state.downloadedBytes, await _stagedBytesOnDisk(root, model));
         expect(
           server.requests
               .singleWhere((r) => r.path == '/model.safetensors')
               .range,
           'bytes=$prefixLength-',
         );
-        expect(await _stagingRoot(root, model).exists(), isFalse);
+        expect(
+          await _stagingStagedFile(root, model, '', 'config.json').exists(),
+          isTrue,
+        );
+        expect(
+          await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
+          isFalse,
+        );
+        expect(await _stagingRoot(root, model).exists(), isTrue);
         expect(await _readyDir(root, model).exists(), isFalse);
       },
     );
@@ -2782,15 +2993,25 @@ void main() {
         sources: <TranscriptionModelSource>[_customSource(server)],
       );
       await _seedExistingModel(root, model, marker: 'preserved-old');
+      await _writeStagedFile(
+        root,
+        model,
+        '',
+        'config.json',
+        files['config.json']!,
+      );
       final oldManifest = await _manifestPath(root, model).readAsString();
       final store = newStore();
 
       await store.download(model);
 
-      expect(store.stateFor(model.id).status, TranscriptionModelStatus.failed);
+      final state = store.stateFor(model.id);
+      expect(state.status, TranscriptionModelStatus.failed);
+      expect(state.error, TranscriptionModelErrors.checksumMismatch);
+      expect(state.downloadedBytes, await _stagedBytesOnDisk(root, model));
       expect(
-        store.stateFor(model.id).error,
-        TranscriptionModelErrors.checksumMismatch,
+        state.downloadedBytes,
+        greaterThanOrEqualTo(files['config.json']!.length),
       );
       expect(await _readyDir(root, model).exists(), isTrue);
       expect(
@@ -2799,7 +3020,15 @@ void main() {
         'preserved-old',
       );
       expect(await _manifestPath(root, model).readAsString(), oldManifest);
-      expect(await _stagingRoot(root, model).exists(), isFalse);
+      expect(
+        await _stagingStagedFile(root, model, '', 'config.json').exists(),
+        isTrue,
+      );
+      expect(
+        await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
+        isFalse,
+      );
+      expect(await _stagingRoot(root, model).exists(), isTrue);
       expect(await _trashRoot(root, model).exists(), isFalse);
     });
 
@@ -3145,6 +3374,13 @@ void main() {
         files: files,
         sources: <TranscriptionModelSource>[_hfSource(direct)],
       );
+      await _writeStagedFile(
+        root,
+        model,
+        '',
+        'config.json',
+        files['config.json']!,
+      );
       final store = newStore();
 
       await store.download(model, mirrorUrl: badMirror.url('/mirror'));
@@ -3152,10 +3388,22 @@ void main() {
       final state = store.stateFor(model.id);
       expect(state.status, TranscriptionModelStatus.failed);
       expect(state.error, TranscriptionModelErrors.checksumMismatch);
-      expect(state.downloadedBytes, 0);
+      expect(state.downloadedBytes, await _stagedBytesOnDisk(root, model));
+      expect(
+        state.downloadedBytes,
+        greaterThanOrEqualTo(files['config.json']!.length),
+      );
       expect(direct.requests, isEmpty);
       expect(badMirror.requests, isNotEmpty);
-      expect(await _stagingRoot(root, model).exists(), isFalse);
+      expect(
+        await _stagingStagedFile(root, model, '', 'config.json').exists(),
+        isTrue,
+      );
+      expect(
+        await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
+        isFalse,
+      );
+      expect(await _stagingRoot(root, model).exists(), isTrue);
       expect(await _readyDir(root, model).exists(), isFalse);
       expect(await _manifestPath(root, model).exists(), isFalse);
 
@@ -3169,7 +3417,18 @@ void main() {
       final shortState = store.stateFor(model.id);
       expect(shortState.status, TranscriptionModelStatus.failed);
       expect(shortState.error, TranscriptionModelErrors.contentLengthMismatch);
-      expect(await _stagingRoot(root, model).exists(), isFalse);
+      expect(
+        shortState.downloadedBytes,
+        await _stagedBytesOnDisk(root, model),
+      );
+      expect(
+        await _stagingStagedFile(root, model, '', 'config.json').exists(),
+        isTrue,
+      );
+      expect(
+        await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
+        isFalse,
+      );
       expect(await _readyDir(root, model).exists(), isFalse);
     });
 
@@ -3895,7 +4154,10 @@ void main() {
           TranscriptionModelStatus.ready,
         );
 
-        final restarted = _GatedReadyDirectoryStore(rootOverride: root);
+        final restarted = _GatedReadyDirectoryStore(
+          rootOverride: root,
+          gateModelId: model.id,
+        );
         stores.add(restarted);
         restarted.stateOf(model);
         final refreshFuture = restarted.refresh();

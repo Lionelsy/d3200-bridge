@@ -67,11 +67,41 @@ extension TranscriptionBackend {
     func warmup() throws {}
 }
 
+/// Decoding cap for a single native chunk of each model family. Cohere runs
+/// one request over the whole audio, while GLM, Whisper, and Qwen split long
+/// audio into native chunks and sum `generationTokens` across them.
+func familySingleChunkSeconds(_ family: ModelFamily) -> Double {
+    switch family {
+    case .cohereTranscribe2:
+        return .infinity
+    case .glmASR:
+        return 28
+    case .whisper:
+        return 30
+    case .qwen3ASR:
+        return 1200
+    }
+}
+
+/// Whether the audio fits in one native model chunk. A summed generation-token
+/// count is only comparable to the single-chunk cap for one-chunk audio.
+func isSingleChunkTranscription(
+    family: ModelFamily,
+    audioDurationSeconds: Double
+) -> Bool {
+    return audioDurationSeconds <= familySingleChunkSeconds(family)
+}
+
 /// Map a backend generation count to the partial-response notice used by the
 /// server. Backends cap decoding at `maxTokens`; hitting that cap means the
-/// output may have been cut off.
-func truncationNotice(generationTokens: Int, maxTokens: Int) -> String? {
-    guard maxTokens > 0, generationTokens >= maxTokens else {
+/// output may have been cut off. Multi-chunk audio sums tokens across chunks,
+/// so only report truncation when the request stayed within one native chunk.
+func truncationNotice(
+    generationTokens: Int,
+    maxTokens: Int,
+    singleChunk: Bool
+) -> String? {
+    guard singleChunk, maxTokens > 0, generationTokens >= maxTokens else {
         return nil
     }
     return "output-truncated"

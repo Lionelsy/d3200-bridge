@@ -181,7 +181,7 @@ flutter test
 `glm-asr-nano-2512-4bit`（粤语/方言，5 文件，约 1.29 GB，MIT）与
 `whisper-large-v3-turbo-asr-8bit`（多语言，12 文件，约 868 MB，MIT）；单档体积约 0.57–2.47 GB，
 每档固定完整修订与逐文件字节数 / SHA-256。下载前要求可用空间 ≥1.2×，先写入固定
-`.staging/<相对路径>.part`（取消或瞬时失败保留并可续传，逐文件最多 3 次重试；仅字节数 / SHA-256 /
+`.staging/<相对路径>.part`（取消或瞬时失败保留并可续传，逐文件最多 3 次尝试；仅字节数 / SHA-256 /
 Content-Length / 非法 206 范围不符时丢弃分片），逐文件校验通过后整体原子提交为 `model/` 并写入
 `manifest.json`（schema 2 / `catalogVersion=2`），支持删除、`.trash` 崩溃恢复与旧单文件清单迁移清理，
 自定义镜像仍按固定逐文件 SHA-256 校验。helper（Swift MLX，arm64 / macOS 14.0+，随包 arm64-only

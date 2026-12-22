@@ -130,6 +130,21 @@ final class MLXBackend: TranscriptionBackend {
             throw BackendError.transcriptionFailed("model not loaded")
         }
         let audio = MLXArray(samples)
+        let family: ModelFamily
+        switch model {
+        case .qwen:
+            family = .qwen3ASR
+        case .glm:
+            family = .glmASR
+        case .cohere:
+            family = .cohereTranscribe2
+        case .whisper:
+            family = .whisper
+        }
+        let singleChunk = isSingleChunkTranscription(
+            family: family,
+            audioDurationSeconds: Double(samples.count) / 16000.0
+        )
         do {
             let (output, effectiveMaxTokens) = try generate(
                 model: model,
@@ -139,7 +154,8 @@ final class MLXBackend: TranscriptionBackend {
             )
             let notice = truncationNotice(
                 generationTokens: output.generationTokens,
-                maxTokens: effectiveMaxTokens
+                maxTokens: effectiveMaxTokens,
+                singleChunk: singleChunk
             )
             return BackendTranscription(text: output.text, notice: notice)
         } catch let error as BackendError {

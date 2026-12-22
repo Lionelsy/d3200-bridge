@@ -15,7 +15,7 @@ CMake，也不需要 Metal Toolchain）后构建。
 
 **构建机器与目标平台**：构建机需要 macOS 15+（Xcode 26.3 的系统要求）、Xcode ≥ 26.3
 （Swift ≥ 6.3）、Flutter 3.50.0 stable、CocoaPods 以及 `git`/`curl`/`tar`/`unzip`/`shasum`/`lipo`/
-`codesign`；首次构建需联网获取固定版本输入。当前工作树（下一版本）的产物只面向 **Apple Silicon（arm64）与
+`codesign`/`strip`；首次构建需联网获取固定版本输入。当前工作树（下一版本）的产物只面向 **Apple Silicon（arm64）与
 macOS 14.0 及以上**：App、驱动、桥接与 `pcm2text` 均为 arm64-only（minos 14.0），安装包
 Distribution 限定 `hostArchitectures="arm64"` 与 `<os-version min="14.0"/>`，不产出
 x86_64 slice，也不支持 Intel Mac；既有 `v1.3.0` tag 的发布资产为 universal、macOS 12.0+。

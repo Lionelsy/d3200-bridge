@@ -1659,6 +1659,37 @@ else
   sed 's/^/      /' "$HELPER_SUB"
 fi
 
+THIN_SPAN="$WORK/thin-span/libswiftCompatibilitySpan.dylib"
+THIN_SPAN_BEFORE="$(lipo -archs "$SPAN_UNIVERSAL" 2>&1 | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
+run_helper_fn thin_span_dylib "$SPAN_UNIVERSAL" "$THIN_SPAN" > "$HELPER_SUB" 2>&1
+HELPER_RC=$?
+THIN_SPAN_ARCHS="$(lipo -archs "$THIN_SPAN" 2>&1 | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
+THIN_SPAN_DUAL=0
+case " $THIN_SPAN_BEFORE " in
+  *" arm64 "*)
+    case " $THIN_SPAN_BEFORE " in
+      *" x86_64 "*) THIN_SPAN_DUAL=1 ;;
+    esac
+    ;;
+esac
+CASES=$((CASES + 1))
+if [ "$HELPER_RC" -eq 0 ] && [ "$THIN_SPAN_DUAL" -eq 1 ] && [ "$THIN_SPAN_ARCHS" = "arm64" ]; then
+  ok "build-helper thin_span_dylib thins a dual-arch dylib to arm64-only"
+else
+  bad "build-helper thin_span_dylib thins a dual-arch dylib to arm64-only (rc=$HELPER_RC, before='$THIN_SPAN_BEFORE', after='$THIN_SPAN_ARCHS')"
+  sed 's/^/      /' "$HELPER_SUB"
+fi
+THIN_SPAN_X86="$WORK/thin-span-x86.dylib"
+run_helper_fn thin_span_dylib "$SPAN_X86" "$THIN_SPAN_X86" > "$HELPER_SUB" 2>&1
+HELPER_RC=$?
+CASES=$((CASES + 1))
+if [ "$HELPER_RC" -ne 0 ] && grep -qF "has no arm64 slice" "$HELPER_SUB" && [ ! -e "$THIN_SPAN_X86" ]; then
+  ok "build-helper thin_span_dylib rejects an x86_64-only dylib"
+else
+  bad "build-helper thin_span_dylib rejects an x86_64-only dylib (rc=$HELPER_RC)"
+  sed 's/^/      /' "$HELPER_SUB"
+fi
+
 STAGE_MARKER="$WORK/stage-missing-marker"
 cp -R "$GOOD_STAGE" "$STAGE_MARKER"
 cp "$MISSING_MARKER" "$STAGE_MARKER/pcm2text"

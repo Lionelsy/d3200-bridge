@@ -1377,15 +1377,15 @@ class TranscriptionModelStore extends ChangeNotifier {
       error == TranscriptionModelErrors.contentLengthMismatch ||
       error == '${TranscriptionModelErrors.httpStatusPrefix}206';
 
+  // A single-file integrity mismatch deletes only that file's `.part` in
+  // `_downloadFileCandidates` / `_downloadSingleFile`; verified sibling staged
+  // files stay on disk so the next download can resume. Structural failures
+  // invalidate the whole staged directory.
   bool _shouldDiscardStagingOnFailure(String error) =>
       error == TranscriptionModelErrors.invalidModel ||
       error == TranscriptionModelErrors.invalidModelDir ||
       error == TranscriptionModelErrors.missingFile ||
-      error == TranscriptionModelErrors.manifestWriteFailed ||
-      error == TranscriptionModelErrors.sizeMismatch ||
-      error == TranscriptionModelErrors.checksumMismatch ||
-      error == TranscriptionModelErrors.contentLengthMismatch ||
-      error == '${TranscriptionModelErrors.httpStatusPrefix}206';
+      error == TranscriptionModelErrors.manifestWriteFailed;
 
   Future<void> _fail(
     _ActiveDownload task,

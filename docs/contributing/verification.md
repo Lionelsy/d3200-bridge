@@ -182,9 +182,10 @@ if [ "${BUILD_INSTALLER:-false}" != "true" ]; then args+=(--skip-installer); fi
 
 `build_installer=true` 时才把 `--skip-installer` 去掉；`--skip-installer` 只跳过安装包，
 `--skip-heavy` 未加，所以 driver 构建（`packaging/build-driver.sh`）仍会执行。安装包阶段
-先用默认 Xcode 跑 Flutter release 构建，再仅对 Swift MLX helper 构建传入
-`PCM2TEXT_HELPER_TOOLCHAIN=/Applications/Xcode_26.3.app/Contents/Developer` 并校验
-Swift ≥ 6.3。这个 job 构建的安装包是 ad-hoc 签名的验证产物，不会上传为 Release 附件。
+先用默认 Xcode 跑 Flutter release 构建；之后再校验工具链的 Swift ≥ 6.3，并在
+`DEVELOPER_DIR` 指向 `PCM2TEXT_HELPER_TOOLCHAIN=/Applications/Xcode_26.3.app/Contents/Developer`
+的环境下运行整个 `packaging/build-installer.sh`（复用上一步的 Release App，包含 Swift MLX
+helper 构建与嵌入）。这个 job 构建的安装包是 ad-hoc 签名的验证产物，不会上传为 Release 附件。
 
 ### 手工 Release 工作流（不进入自动 CI）
 

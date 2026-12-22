@@ -248,6 +248,15 @@ check(failures,
         s["run"].to_s.lines.any? { |l| l.strip.start_with?("flutter ") } }
         .all? { |s| !(s["env"] || {}).key?("DEVELOPER_DIR") },
       "all Flutter steps keep the default Xcode (no DEVELOPER_DIR)")
+helper_steps = ["pcm2text engine offline tests", "Build Swift MLX helper, driver and installer"]
+check(failures,
+      b_steps.reject { |s| helper_steps.include?(s["name"].to_s) }
+        .all? { |s| !(s["env"] || {}).key?("DEVELOPER_DIR") },
+      "every non-helper release step keeps the default Xcode (no DEVELOPER_DIR)")
+b_static = b_steps.find { |s| s["name"] == "Offline static checks" }
+check(failures,
+      !b_static.nil? && !(b_static["env"] || {}).key?("DEVELOPER_DIR"),
+      "Offline static checks keeps the default Xcode (no DEVELOPER_DIR)")
 check(failures,
       !b_build_run.include?("PCM2TEXT_ENGINE_MODE") &&
         !b_build_run.include?("--precompiled") &&

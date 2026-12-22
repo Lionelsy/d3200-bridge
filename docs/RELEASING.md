@@ -264,7 +264,7 @@ bash packaging/ci/run-shellcheck.sh --require   # 本机需要 shellcheck
   源码/tag/披露、越界 `LICENSES.tar.gz`、无匹配 commit id 的源码归档、脏工作树、非空输出
   目录与 `HEAD != source_sha`；支持从任意工作目录传入相对输出路径。
 
-工作流的 action pin 批准表硬编码在两个测试脚本里，不存在独立的 actions allowlist 文件：`packaging/ci/tests/run-ci-workflow-tests.sh:389` 与 `packaging/ci/tests/run-release-workflow-tests.sh:405` 的 `ci_pins` / `release_pins` 表。升级 action 或合并 Dependabot 的 actions PR 时，必须同步更新对应批准表（commit SHA 与版本注释）并使 `run-packaging-tests.sh` 通过，否则 CI 与 release workflow 的固定 SHA 校验会失败。
+工作流的 action pin 批准表硬编码在两个测试脚本里，不存在独立的 actions allowlist 文件：`packaging/ci/tests/run-ci-workflow-tests.sh:425` 与 `packaging/ci/tests/run-release-workflow-tests.sh:442` 的 `ci_pins` / `release_pins` 表。升级 action 或合并 Dependabot 的 actions PR 时，必须同步更新对应批准表（commit SHA 与版本注释）并使 `run-packaging-tests.sh` 通过，否则 CI 与 release workflow 的固定 SHA 校验会失败。
 
 本地还可以对已下载的候选目录执行：
 

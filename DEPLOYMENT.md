@@ -98,7 +98,7 @@ helper 日志里引擎重启的结果行保留原前缀并追加 `elapsed=<n>ms`
 - CocoaPods（`flutter build macos` 会触发 `pod install`）；
 - 本地转写 helper 构建工具：`engine/build-helper.sh` 需要 `swift`（≥ 6.3）、`git`、`curl`、
   `shasum`、`unzip`、`lipo`、`vtool`、`otool`、`nm`、`codesign`、`install_name_tool`、
-  `strings`、`xcrun`；首次构建需联网检出固定提交的 `mlx-swift` 0.33.1 /
+  `strings`、`strip`、`xcrun`；首次构建需联网检出固定提交的 `mlx-swift` 0.33.1 /
   `mlx-audio-swift` v0.2.2、用 `curl --noproxy '*'` 下载并校验官方预编译
   `Cmlx.xcframework`（SHA-256 固定）到 `engine/.build/` 本地缓存，并按 `Package.resolved`
   获取固定的 SwiftPM 依赖；不调用 Metal 工具链、不需要 CMake 或 Python 3；`engine/tests/run.sh`

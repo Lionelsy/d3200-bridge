@@ -1088,10 +1088,42 @@ func testModelConfig() {
     CHECK_EQUAL(backendLoadReason(BackendError.loadFailed("x")), "x", "backendLoadReason passthrough")
     CHECK_EQUAL(backendTranscriptionReason(BackendError.transcriptionFailed("y")), "y", "backendTranscriptionReason passthrough")
     CHECK_EQUAL(BackendError.unsupportedModelType.errorDescription, "unsupported-model-type", "backend error description")
-    CHECK_EQUAL(truncationNotice(generationTokens: 512, maxTokens: 512), "output-truncated", "truncation at max tokens")
-    CHECK_EQUAL(truncationNotice(generationTokens: 600, maxTokens: 512), "output-truncated", "truncation above max tokens")
-    CHECK_EQUAL(truncationNotice(generationTokens: 511, maxTokens: 512), nil, "no truncation below max tokens")
-    CHECK_EQUAL(truncationNotice(generationTokens: 0, maxTokens: 0), nil, "zero max tokens disables truncation notice")
+    CHECK_EQUAL(
+        truncationNotice(generationTokens: 512, maxTokens: 512, singleChunk: true),
+        "output-truncated",
+        "single-chunk truncation at max tokens"
+    )
+    CHECK_EQUAL(
+        truncationNotice(generationTokens: 600, maxTokens: 512, singleChunk: true),
+        "output-truncated",
+        "single-chunk truncation above max tokens"
+    )
+    CHECK_EQUAL(
+        truncationNotice(generationTokens: 511, maxTokens: 512, singleChunk: true),
+        nil,
+        "no truncation below max tokens"
+    )
+    CHECK_EQUAL(
+        truncationNotice(generationTokens: 0, maxTokens: 0, singleChunk: true),
+        nil,
+        "zero max tokens disables truncation notice"
+    )
+    CHECK_EQUAL(
+        truncationNotice(generationTokens: 1024, maxTokens: 512, singleChunk: false),
+        nil,
+        "multi-chunk summed tokens crossing the per-chunk cap are not truncation"
+    )
+    CHECK_EQUAL(familySingleChunkSeconds(.cohereTranscribe2), .infinity, "cohere always runs one chunk")
+    CHECK_EQUAL(familySingleChunkSeconds(.glmASR), 28, "glm single-chunk seconds")
+    CHECK_EQUAL(familySingleChunkSeconds(.whisper), 30, "whisper single-chunk seconds")
+    CHECK_EQUAL(familySingleChunkSeconds(.qwen3ASR), 1200, "qwen single-chunk seconds")
+    CHECK(isSingleChunkTranscription(family: .cohereTranscribe2, audioDurationSeconds: 100000), "cohere is always single chunk")
+    CHECK(isSingleChunkTranscription(family: .glmASR, audioDurationSeconds: 28), "glm at single-chunk boundary")
+    CHECK(!isSingleChunkTranscription(family: .glmASR, audioDurationSeconds: 28.001), "glm multi-chunk after boundary")
+    CHECK(isSingleChunkTranscription(family: .whisper, audioDurationSeconds: 30), "whisper at single-chunk boundary")
+    CHECK(!isSingleChunkTranscription(family: .whisper, audioDurationSeconds: 30.001), "whisper multi-chunk after boundary")
+    CHECK(isSingleChunkTranscription(family: .qwen3ASR, audioDurationSeconds: 1200), "qwen at single-chunk boundary")
+    CHECK(!isSingleChunkTranscription(family: .qwen3ASR, audioDurationSeconds: 1200.001), "qwen multi-chunk after boundary")
 }
 
 func testLanguageMapper() {
@@ -1706,6 +1738,8 @@ func testSourceOfflineContract() {
         CHECK_CONTAINS(mlxSource, "LanguageMapper.cohereModelLanguage(language)", "cohere language guard")
         CHECK_CONTAINS(mlxSource, "throw BackendError.transcriptionFailed(error.message)", "cohere guard throws")
         CHECK_CONTAINS(mlxSource, "truncationNotice(", "mlx backend computes truncation notice")
+        CHECK_CONTAINS(mlxSource, "singleChunk: singleChunk", "mlx backend passes single-chunk scope")
+        CHECK_CONTAINS(mlxSource, "isSingleChunkTranscription(", "mlx backend derives single-chunk scope from duration")
         CHECK_CONTAINS(mlxSource, "output.generationTokens", "mlx backend reads generation token count")
         CHECK_CONTAINS(mlxSource, "MLXArray([Float](repeating: 0, count: 16000))", "warmup uses one second of silence")
         CHECK_CONTAINS(mlxSource, "BackendError.warmupFailed", "warmup failure error")
