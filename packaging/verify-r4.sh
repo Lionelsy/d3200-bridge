@@ -21,9 +21,9 @@
 # Only --require-deployable proves that dist/ is an installable set: it needs
 # dist/build-manifest.txt, an app with the helper parent-pid binding and no
 # get-task-allow, dist/uninstall.sh, one driver binary shared by the
-# top-level and one-click packages, a universal ad-hoc signed pcm2text helper
-# (and its dlopen sidecars when present) embedded in the app payload, and a
-# complete dist/SHA256SUMS.
+# top-level and one-click packages, an arm64 ad-hoc signed pcm2text helper
+# (with its Cmlx.framework and libswiftCompatibilitySpan.dylib sidecars)
+# embedded in the app payload, and a complete dist/SHA256SUMS.
 #
 # Never installs, never escalates privileges, never touches
 # /Library/Audio/Plug-Ins/HAL and never reloads coreaudiod: it only reads
@@ -955,42 +955,52 @@ check_pkg_appledouble() { # <pkg> <label>
 
 # ---------------------------------------------------- pcm2text helper checks
 # The local transcription helper (engine/ -> packaging/build-engine.sh) ships
-# as Contents/Resources/pcm2text: a universal arm64 + x86_64 Mach-O, ad-hoc
-# signed, built for macOS 12.0 (minos <= 12.0) and linking system libraries
-# only (otool -L). It must carry the stable lifecycle/auth markers and must
-# never be the offline test stub backend.
+# as Contents/Resources/pcm2text: an arm64-only Mach-O executable, ad-hoc
+# signed, built for macOS 14.0 (minos == 14.0), linking only system libraries
+# plus @rpath/Cmlx.framework/Versions/A/Cmlx and
+# @rpath/libswiftCompatibilitySpan.dylib through the single
+# @executable_path/pcm2text-libs rpath. Its sidecars ship in
+# Contents/Resources/pcm2text-libs/{Cmlx.framework,libswiftCompatibilitySpan.dylib}.
+# It must carry the stable lifecycle/auth markers and must never carry the
+# offline test stub markers or XKCP/Keccak/Kangaroo/FIPS202 symbols.
 PCM2TEXT_MARKERS=(
+  'pcm2text - local transcription helper (loopback only)'
+  '--token-stdin'
+  '--max-seconds'
   'X-D3200-Token'
-  'pcm2text starting'
-  'pcm2text listening {"port":'
-  'pcm2text model-loading'
-  'pcm2text ready {"port":'
-  'pcm2text inference {"ms":'
-  'pcm2text idle-exit'
-  'pcm2text failed {"reason":'
   '/health'
   '/inference'
+  '/v1/audio/transcriptions'
   '127.0.0.1'
-  'loading model'
+  '{"status":"loading model"}'
+  'unsupported-model-type'
+  'invalid language'
+  'expected 16 kHz WAV'
+  'normalize_punctuation'
+  'model load failed'
+  'family'
+  'quant'
+  'source'
+  'context'
 )
-PCM2TEXT_FORBIDDEN_MARKERS=('PCM2TEXT_STUB_' 'stub[')
-PCM2TEXT_SIDECAR_DUALS=(libtranscribe.dylib libggml.dylib libggml-base.dylib libggml-cpu.dylib)
-PCM2TEXT_SIDECAR_METAL=libggml-metal.dylib
-PCM2TEXT_SIDECAR_ALL=(libtranscribe.dylib libggml.dylib libggml-base.dylib libggml-cpu.dylib libggml-metal.dylib)
+PCM2TEXT_FORBIDDEN_MARKERS=(
+  'PCM2TEXT_STUB_'
+  'stub['
+  'transcribe.cpp'
+  'transcribe_abi'
+  'libtranscribe.dylib'
+  'libggml'
+  'silero_vad'
+  'prebuilt-dlopen'
+)
+PCM2TEXT_SIDECAR_ALL=(Cmlx.framework libswiftCompatibilitySpan.dylib)
+PCM2TEXT_CMLX_FRAMEWORK=Cmlx.framework
+PCM2TEXT_SPAN_DYLIB=libswiftCompatibilitySpan.dylib
+PCM2TEXT_CMLX_INSTALL_NAME='@rpath/Cmlx.framework/Versions/A/Cmlx'
+PCM2TEXT_HELPER_RPATH='@executable_path/pcm2text-libs'
+PCM2TEXT_SYMBOL_PATTERN='XKCP|Keccak|Kangaroo|FIPS202'
 
-pcm2text_dist_backend_mode() { # prints prebuilt-dlopen or static from dist/r4/backend-mode
-  local marker raw
-  marker="$OUT/backend-mode"
-  [ -f "$marker" ] && [ ! -L "$marker" ] || return 1
-  raw="$(cat "$marker" 2>/dev/null || true)"
-  case "$raw" in
-    *$'\n'*|*$'\r'*) return 1 ;;
-    prebuilt-dlopen|static) printf '%s\n' "$raw"; return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-pcm2text_minos_pairs() { # <binary>; prints "<arch> <minos>" per slice ("default" for single-arch)
+pcm2text_minos_pairs() { # <binary>; prints "<arch> <minos>" per macOS slice ("default" for single-arch)
   vtool -show-build "$1" 2>/dev/null | awk '
     /\(architecture [^)]+\):/ {
       line = $0
@@ -999,53 +1009,170 @@ pcm2text_minos_pairs() { # <binary>; prints "<arch> <minos>" per slice ("default
       arch = line
       next
     }
-    arch == "" && $1 == "minos" { print "default", $2; next }
-    arch != "" && $1 == "minos" { print arch, $2; arch = "" }
+    /platform[[:space:]]+MACOS/ && /minos[[:space:]]+/ {
+      line = $0
+      sub(/.*minos[[:space:]]+/, "", line)
+      sub(/[;[:space:]].*/, "", line)
+      if (line != "") {
+        print (arch == "" ? "default" : arch), line
+        arch = ""
+      }
+      in_macos = 0
+      next
+    }
+    $1 == "platform" {
+      in_macos = ($2 == "MACOS")
+      next
+    }
+    $1 == "minos" && in_macos {
+      print (arch == "" ? "default" : arch), $2
+      in_macos = 0
+    }
   '
 }
 
-pcm2text_minos_le_12() { # <version>
-  awk -v v="$1" 'BEGIN {
-    n = split(v, p, ".")
-    if (n < 1 || n > 3) exit 1
-    for (i = 1; i <= n; i++) if (p[i] !~ /^[0-9]+$/) exit 1
-    major = p[1] + 0
-    minor = (n >= 2) ? p[2] + 0 : 0
-    patch = (n >= 3) ? p[3] + 0 : 0
-    if (major < 12) exit 0
-    if (major == 12 && minor == 0 && patch == 0) exit 0
-    exit 1
+pcm2text_arch_minos() { # <binary> <arch>
+  local bin="$1" arch="$2" pairs value
+  pairs="$(pcm2text_minos_pairs "$bin")"
+  value="$(printf '%s\n' "$pairs" | awk -v a="$arch" '$1 == a { print $2; exit }')"
+  if [ -z "$value" ]; then
+    value="$(printf '%s\n' "$pairs" | awk '$1 == "default" { print $2; exit }')"
+  fi
+  [ -n "$value" ] || return 1
+  printf '%s\n' "$value"
+  return 0
+}
+
+pcm2text_version_le() { # <version> <max-version>
+  awk -v a="$1" -v b="$2" 'BEGIN {
+    if (a == "" || b == "") exit 1
+    n = split(a, x, ".")
+    m = split(b, y, ".")
+    for (i = 1; i <= 3; i++) {
+      xv = (i <= n) ? x[i] + 0 : 0
+      yv = (i <= m) ? y[i] + 0 : 0
+      if (xv < yv) exit 0
+      if (xv > yv) exit 1
+    }
+    exit 0
   }'
 }
 
-pcm2text_check_minos() { # <binary> <arch>...
-  local bin="$1" arch pairs version default_version missing="" exceeded=""
+pcm2text_check_minos() { # <binary> <arch>...; every listed slice must be minos 14.0
+  local bin="$1" arch pairs version missing="" wrong=""
   shift
   pairs="$(pcm2text_minos_pairs "$bin")"
   if [ -z "$pairs" ]; then
     printf 'vtool -show-build reported no minos\n'
     return 1
   fi
-  default_version="$(printf '%s\n' "$pairs" | awk '$1 == "default" { print $2; exit }')"
   for arch in "$@"; do
     version="$(printf '%s\n' "$pairs" | awk -v a="$arch" '$1 == a { print $2; exit }')"
     if [ -z "$version" ]; then
-      version="$default_version"
+      version="$(printf '%s\n' "$pairs" | awk '$1 == "default" { print $2; exit }')"
     fi
     if [ -z "$version" ]; then
       missing="$missing $arch"
       continue
     fi
-    if ! pcm2text_minos_le_12 "$version"; then
-      exceeded="$exceeded $arch=$version"
+    if [ "$version" != "14.0" ]; then
+      wrong="$wrong $arch=$version"
     fi
   done
   if [ -n "$missing" ]; then
     printf 'missing minos for slice(s):%s\n' "$missing"
     return 1
   fi
-  if [ -n "$exceeded" ]; then
-    printf 'minos exceeds 12.0:%s\n' "$exceeded"
+  if [ -n "$wrong" ]; then
+    printf 'minos is not 14.0:%s\n' "$wrong"
+    return 1
+  fi
+  return 0
+}
+
+pcm2text_check_span_minos() { # <binary>; arm64 slice must not require macOS > 14.0
+  local bin="$1" version
+  version="$(pcm2text_arch_minos "$bin" arm64)" || {
+    printf 'missing minos for slice: arm64\n'
+    return 1
+  }
+  if ! pcm2text_version_le "$version" 14.0; then
+    printf 'minos exceeds 14.0: arm64=%s\n' "$version"
+    return 1
+  fi
+  return 0
+}
+
+pcm2text_normalize_archs() {
+  printf '%s' "$1" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'
+}
+
+pcm2text_check_arm64_only() { # <binary>
+  local bin="$1" raw norm
+  if ! raw="$(lipo -archs "$bin" 2>&1)"; then
+    printf 'lipo -archs failed: %s\n' "$raw"
+    return 1
+  fi
+  norm="$(pcm2text_normalize_archs "$raw")"
+  case " $norm " in
+    *" x86_64 "*) printf 'x86_64 slice present (must be arm64-only): %s\n' "${norm:-<empty>}"; return 1 ;;
+  esac
+  if [ "$norm" != "arm64" ]; then
+    printf 'expected only arm64 slice (lipo -archs: %s)\n' "${norm:-<empty>}"
+    return 1
+  fi
+  return 0
+}
+
+pcm2text_check_has_arm64() { # <binary>
+  local bin="$1" raw norm
+  if ! raw="$(lipo -archs "$bin" 2>&1)"; then
+    printf 'lipo -archs failed: %s\n' "$raw"
+    return 1
+  fi
+  norm="$(pcm2text_normalize_archs "$raw")"
+  case " $norm " in
+    *" arm64 "*) return 0 ;;
+  esac
+  printf 'arm64 slice missing (lipo -archs: %s)\n' "${norm:-<empty>}"
+  return 1
+}
+
+pcm2text_rpaths() { # <binary>; prints one LC_RPATH path per line
+  otool -l "$1" 2>/dev/null | awk '/LC_RPATH/{f=1;next} f&&/ path /{print $2;f=0}'
+}
+
+pcm2text_check_rpaths() { # <binary> <main|sidecar>
+  local bin="$1" mode="$2" rpaths p bad="" count=0
+  rpaths="$(pcm2text_rpaths "$bin")"
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    count=$((count + 1))
+    if [ "$mode" = "main" ]; then
+      if [ "$p" != "$PCM2TEXT_HELPER_RPATH" ]; then
+        bad="$bad $p"
+      fi
+    else
+      case "$p" in
+        /*) bad="$bad $p" ;;
+      esac
+    fi
+  done <<< "$rpaths"
+  if [ "$mode" = "main" ]; then
+    if [ "$count" -eq 0 ]; then
+      printf 'missing rpath %s\n' "$PCM2TEXT_HELPER_RPATH"
+      return 1
+    fi
+    if [ -n "$bad" ]; then
+      printf 'unexpected rpath(s):%s\n' "$bad"
+      return 1
+    fi
+    if [ "$count" -ne 1 ]; then
+      printf 'duplicate rpath %s\n' "$PCM2TEXT_HELPER_RPATH"
+      return 1
+    fi
+  elif [ -n "$bad" ]; then
+    printf 'build-machine rpath(s):%s\n' "$bad"
     return 1
   fi
   return 0
@@ -1063,31 +1190,33 @@ pcm2text_otool_deps() { # <binary>; prints one dependency path per line
   '
 }
 
-pcm2text_check_otool() { # <binary> <main|sidecar> <self-name>
-  local bin="$1" mode="$2" self="$3" deps dep bad="" count=0 sibling sidecars
+pcm2text_check_otool() { # <binary> <main|cmlx|dylib>
+  local bin="$1" mode="$2" deps dep bad="" count=0 seen_cmlx=0 seen_span=0 missing=""
   deps="$(pcm2text_otool_deps "$bin")"
   if [ -z "$deps" ]; then
     printf 'otool -L listed no dependencies\n'
     return 1
   fi
-  sidecars=" ${PCM2TEXT_SIDECAR_ALL[*]} "
   while IFS= read -r dep; do
     [ -n "$dep" ] || continue
     count=$((count + 1))
     case "$dep" in
       /usr/lib/*|/System/Library/Frameworks/*|/System/Library/PrivateFrameworks/*) continue ;;
     esac
-    if [ "$mode" = "sidecar" ]; then
-      if [ "$dep" = "@rpath/$self" ]; then
-        continue
-      fi
+    if [ "$mode" = "main" ]; then
       case "$dep" in
-        @loader_path/*)
-          sibling="${dep#@loader_path/}"
-          case "$sidecars" in
-            *" $sibling "*) continue ;;
-          esac
+        @rpath/Cmlx.framework/Versions/A/Cmlx|@executable_path/pcm2text-libs/Cmlx.framework/Versions/A/Cmlx)
+          seen_cmlx=1
+          continue
           ;;
+        @rpath/libswiftCompatibilitySpan.dylib|@executable_path/pcm2text-libs/libswiftCompatibilitySpan.dylib)
+          seen_span=1
+          continue
+          ;;
+      esac
+    else
+      case "$mode:$dep" in
+        "cmlx:$PCM2TEXT_CMLX_INSTALL_NAME"|"dylib:@rpath/$PCM2TEXT_SPAN_DYLIB") continue ;;
       esac
     fi
     bad="$bad $dep"
@@ -1098,6 +1227,43 @@ pcm2text_check_otool() { # <binary> <main|sidecar> <self-name>
   fi
   if [ -n "$bad" ]; then
     printf 'non-system dependencies:%s\n' "$bad"
+    return 1
+  fi
+  if [ "$mode" = "main" ]; then
+    [ "$seen_cmlx" -eq 1 ] || missing="$missing Cmlx.framework/Versions/A/Cmlx"
+    [ "$seen_span" -eq 1 ] || missing="$missing libswiftCompatibilitySpan.dylib"
+    if [ -n "$missing" ]; then
+      printf 'missing required dependency:%s\n' "$missing"
+      return 1
+    fi
+  fi
+  return 0
+}
+
+pcm2text_check_install_name() { # <binary> <expected>
+  local id
+  id="$(otool -D "$1" 2>/dev/null | sed -n '2p')"
+  if [ "$id" != "$2" ]; then
+    printf 'install name %s != %s\n' "${id:-<empty>}" "$2"
+    return 1
+  fi
+  return 0
+}
+
+pcm2text_check_symbols() { # <binary>
+  local bin="$1" all hits
+  if ! all="$(nm -a "$bin" 2>&1)"; then
+    case "$all" in
+      *"no symbols"*) all="" ;;
+      *)
+        printf 'nm failed: %s\n' "$all"
+        return 1
+        ;;
+    esac
+  fi
+  hits="$(printf '%s\n' "$all" | grep -Ei "$PCM2TEXT_SYMBOL_PATTERN" | head -n 3 || true)"
+  if [ -n "$hits" ]; then
+    printf 'forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s): %s\n' "$(printf '%s' "$hits" | tr '\n' ' ')"
     return 1
   fi
   return 0
@@ -1114,11 +1280,71 @@ pcm2text_check_strings() { # <binary>
   done
   for marker in "${PCM2TEXT_FORBIDDEN_MARKERS[@]}"; do
     if printf '%s' "$all" | grep -F -- "$marker" >/dev/null; then
-      printf "contains forbidden test-stub marker '%s'\n" "$marker"
+      printf "contains forbidden marker '%s'\n" "$marker"
       return 1
     fi
   done
   return 0
+}
+
+pcm2text_framework_binary() { # <framework-dir>
+  local fw="$1"
+  if [ -f "$fw/Versions/A/Cmlx" ]; then
+    printf '%s\n' "$fw/Versions/A/Cmlx"
+    return 0
+  fi
+  if [ -f "$fw/Cmlx" ]; then
+    printf '%s\n' "$fw/Cmlx"
+    return 0
+  fi
+  return 1
+}
+
+pcm2text_framework_metallib() { # <framework-dir>
+  local fw="$1"
+  if [ -s "$fw/Versions/A/Resources/default.metallib" ]; then
+    printf '%s\n' "$fw/Versions/A/Resources/default.metallib"
+    return 0
+  fi
+  if [ -s "$fw/Resources/default.metallib" ]; then
+    printf '%s\n' "$fw/Resources/default.metallib"
+    return 0
+  fi
+  return 1
+}
+
+pcm2text_check_framework_layout() { # <framework-dir>
+  local fw="$1" p problems=""
+  [ -d "$fw" ] || { printf 'framework directory missing\n'; return 1; }
+  if [ ! -f "$fw/Info.plist" ] && [ ! -f "$fw/Versions/A/Resources/Info.plist" ]; then
+    problems="$problems missing:Info.plist"
+  fi
+  if ! pcm2text_framework_metallib "$fw" >/dev/null; then
+    problems="$problems missing:Resources/default.metallib"
+  fi
+  for p in Headers Modules PrivateHeaders; do
+    if [ -e "$fw/$p" ] || [ -e "$fw/Versions/A/$p" ]; then
+      problems="$problems present:$p"
+    fi
+  done
+  if [ -n "$problems" ]; then
+    printf 'framework layout problems:%s\n' "$problems"
+    return 1
+  fi
+  return 0
+}
+
+pcm2text_libs_entry_matches() { # <path-a> <path-b>
+  local a="$1" b="$2"
+  if [ -f "$a" ] && [ -f "$b" ] && [ ! -d "$a" ] && [ ! -d "$b" ]; then
+    cmp -s "$a" "$b"
+    return $?
+  fi
+  if [ -d "$a" ] && [ -d "$b" ]; then
+    diff -rq "$a" "$b" >/dev/null 2>&1
+    return $?
+  fi
+  return 1
 }
 
 pcm2text_report_failure() { # <label> <severity> <message> <hint>
@@ -1131,7 +1357,7 @@ pcm2text_report_failure() { # <label> <severity> <message> <hint>
 }
 
 check_pcm2text_binary() { # <path> <label> [dist|payload]
-  local bin="$1" label="$2" severity="${3:-dist}" hint archs out problem
+  local bin="$1" label="$2" severity="${3:-dist}" hint out problem
   if [ "$severity" = "payload" ]; then
     hint="rebuild with ./packaging/build-installer.sh --build-app"
   else
@@ -1146,15 +1372,11 @@ check_pcm2text_binary() { # <path> <label> [dist|payload]
   else
     pcm2text_report_failure "$label" "$severity" "is not executable" "$hint"
   fi
-  archs="$(lipo -archs "$bin" 2>/dev/null || true)"
-  case " $(printf '%s' "$archs" | tr -s '[:space:]' ' ') " in
-    *" arm64 "*) ok "$label has an arm64 slice" ;;
-    *) pcm2text_report_failure "$label" "$severity" "has no arm64 slice (lipo -archs: ${archs:-<empty>})" "$hint" ;;
-  esac
-  case " $(printf '%s' "$archs" | tr -s '[:space:]' ' ') " in
-    *" x86_64 "*) ok "$label has an x86_64 slice" ;;
-    *) pcm2text_report_failure "$label" "$severity" "has no x86_64 slice (lipo -archs: ${archs:-<empty>})" "$hint" ;;
-  esac
+  if problem="$(pcm2text_check_arm64_only "$bin")"; then
+    ok "$label is arm64-only"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the arm64-only architecture check ($problem)" "$hint"
+  fi
   if out="$(codesign --verify --strict "$bin" 2>&1)"; then
     ok "$label codesign --verify --strict"
   else
@@ -1166,15 +1388,25 @@ check_pcm2text_binary() { # <path> <label> [dist|payload]
   else
     pcm2text_report_failure "$label" "$severity" "is not ad-hoc signed" "$hint"
   fi
-  if problem="$(pcm2text_check_minos "$bin" arm64 x86_64)"; then
-    ok "$label minos <= 12.0 (arm64, x86_64)"
+  if problem="$(pcm2text_check_minos "$bin" arm64)"; then
+    ok "$label minos == 14.0 (arm64)"
   else
-    pcm2text_report_failure "$label" "$severity" "failed the minos <= 12.0 check ($problem)" "$hint"
+    pcm2text_report_failure "$label" "$severity" "failed the minos == 14.0 check ($problem)" "$hint"
   fi
-  if problem="$(pcm2text_check_otool "$bin" main "$(basename "$bin")")"; then
-    ok "$label links only system libraries (otool -L)"
+  if problem="$(pcm2text_check_rpaths "$bin" main)"; then
+    ok "$label has only rpath $PCM2TEXT_HELPER_RPATH"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the rpath check ($problem)" "$hint"
+  fi
+  if problem="$(pcm2text_check_otool "$bin" main)"; then
+    ok "$label links only system libraries and @rpath sidecars (otool -L)"
   else
     pcm2text_report_failure "$label" "$severity" "failed the otool -L check ($problem)" "$hint"
+  fi
+  if problem="$(pcm2text_check_symbols "$bin")"; then
+    ok "$label has no XKCP/Keccak/Kangaroo/FIPS202 symbols (nm)"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the symbol check ($problem)" "$hint"
   fi
   if problem="$(pcm2text_check_strings "$bin")"; then
     ok "$label carries the required pcm2text markers (no stub markers)"
@@ -1184,15 +1416,129 @@ check_pcm2text_binary() { # <path> <label> [dist|payload]
   return 0
 }
 
-check_pcm2text_sidecars() { # <directory> <label> [dist|payload]
-  local dir="$1" label="$2" severity="${3:-dist}" hint lib archs norm problems="" entry base sig
+check_pcm2text_framework() { # <framework-dir> <label> [dist|payload]
+  local fw="$1" label="$2" severity="${3:-dist}" hint bin out problem
   if [ "$severity" = "payload" ]; then
     hint="rebuild with ./packaging/build-installer.sh --build-app"
   else
     hint="run ./packaging/build-engine.sh"
   fi
-  if [ ! -d "$dir" ]; then
-    pcm2text_report_failure "$label" "$severity" "sidecar directory is missing" "$hint"
+  if [ ! -d "$fw" ] || [ -L "$fw" ]; then
+    pcm2text_report_failure "$label" "$severity" "is missing" "$hint"
+    return 0
+  fi
+  if problem="$(pcm2text_check_framework_layout "$fw")"; then
+    ok "$label keeps Info.plist and Resources/default.metallib; Headers/Modules removed"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the framework layout check ($problem)" "$hint"
+  fi
+  bin="$(pcm2text_framework_binary "$fw")" || {
+    pcm2text_report_failure "$label" "$severity" "has no Cmlx binary" "$hint"
+    return 0
+  }
+  if out="$(codesign --verify --strict "$fw" 2>&1)"; then
+    ok "$label codesign --verify --strict"
+  else
+    pcm2text_report_failure "$label" "$severity" "fails codesign --verify --strict" "$out"
+  fi
+  out="$(codesign -dv --verbose=2 "$fw" 2>&1 || true)"
+  if printf '%s' "$out" | grep -qF 'Signature=adhoc'; then
+    ok "$label is ad-hoc signed"
+  else
+    pcm2text_report_failure "$label" "$severity" "is not ad-hoc signed" "$hint"
+  fi
+  if problem="$(pcm2text_check_arm64_only "$bin")"; then
+    ok "$label binary is arm64-only"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the arm64-only architecture check ($problem)" "$hint"
+  fi
+  if problem="$(pcm2text_check_minos "$bin" arm64)"; then
+    ok "$label minos == 14.0 (arm64)"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the minos == 14.0 check ($problem)" "$hint"
+  fi
+  if problem="$(pcm2text_check_install_name "$bin" "$PCM2TEXT_CMLX_INSTALL_NAME")"; then
+    ok "$label install name is $PCM2TEXT_CMLX_INSTALL_NAME"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the install name check ($problem)" "$hint"
+  fi
+  if problem="$(pcm2text_check_rpaths "$bin" sidecar)"; then
+    ok "$label has no build-machine absolute rpath"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the rpath check ($problem)" "$hint"
+  fi
+  if problem="$(pcm2text_check_otool "$bin" cmlx)"; then
+    ok "$label links only system libraries (otool -L)"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the otool -L check ($problem)" "$hint"
+  fi
+  if problem="$(pcm2text_check_symbols "$bin")"; then
+    ok "$label has no XKCP/Keccak/Kangaroo/FIPS202 symbols (nm)"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the symbol check ($problem)" "$hint"
+  fi
+  return 0
+}
+
+check_pcm2text_span_dylib() { # <dylib> <label> [dist|payload]
+  local dylib="$1" label="$2" severity="${3:-dist}" hint out problem
+  if [ "$severity" = "payload" ]; then
+    hint="rebuild with ./packaging/build-installer.sh --build-app"
+  else
+    hint="run ./packaging/build-engine.sh"
+  fi
+  if [ ! -f "$dylib" ] || [ -L "$dylib" ]; then
+    pcm2text_report_failure "$label" "$severity" "is missing" "$hint"
+    return 0
+  fi
+  if out="$(codesign --verify --strict "$dylib" 2>&1)"; then
+    ok "$label codesign --verify --strict"
+  else
+    pcm2text_report_failure "$label" "$severity" "fails codesign --verify --strict" "$out"
+  fi
+  out="$(codesign -dv --verbose=2 "$dylib" 2>&1 || true)"
+  if printf '%s' "$out" | grep -qF 'Signature=adhoc'; then
+    ok "$label is ad-hoc signed"
+  else
+    pcm2text_report_failure "$label" "$severity" "is not ad-hoc signed" "$hint"
+  fi
+  if problem="$(pcm2text_check_has_arm64 "$dylib")"; then
+    ok "$label has an arm64 slice"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the arm64 slice check ($problem)" "$hint"
+  fi
+  if problem="$(pcm2text_check_span_minos "$dylib")"; then
+    ok "$label minos <= 14.0 (arm64)"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the minos <= 14.0 check ($problem)" "$hint"
+  fi
+  if problem="$(pcm2text_check_rpaths "$dylib" sidecar)"; then
+    ok "$label has no build-machine absolute rpath"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the rpath check ($problem)" "$hint"
+  fi
+  if problem="$(pcm2text_check_otool "$dylib" dylib)"; then
+    ok "$label links only system libraries (otool -L)"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the otool -L check ($problem)" "$hint"
+  fi
+  if problem="$(pcm2text_check_symbols "$dylib")"; then
+    ok "$label has no XKCP/Keccak/Kangaroo/FIPS202 symbols (nm)"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the symbol check ($problem)" "$hint"
+  fi
+  return 0
+}
+
+check_pcm2text_libs() { # <directory> <label> [dist|payload]
+  local dir="$1" label="$2" severity="${3:-dist}" hint entry base problems=""
+  if [ "$severity" = "payload" ]; then
+    hint="rebuild with ./packaging/build-installer.sh --build-app"
+  else
+    hint="run ./packaging/build-engine.sh"
+  fi
+  if [ ! -d "$dir" ] || [ -L "$dir" ]; then
+    pcm2text_report_failure "$label" "$severity" "directory is missing" "$hint"
     return 0
   fi
   while IFS= read -r entry; do
@@ -1203,78 +1549,20 @@ check_pcm2text_sidecars() { # <directory> <label> [dist|payload]
       *) problems="$problems unexpected-entry:$base" ;;
     esac
   done < <(find "$dir" -mindepth 1 -maxdepth 1 -print 2>/dev/null)
-  for lib in "${PCM2TEXT_SIDECAR_ALL[@]}"; do
-    if [ ! -f "$dir/$lib" ] || [ -L "$dir/$lib" ]; then
-      problems="$problems missing:$lib"
-      continue
-    fi
-    if ! codesign --verify --strict "$dir/$lib" >/dev/null 2>&1; then
-      problems="$problems unsigned:$lib"
-    else
-      sig="$(codesign -dv --verbose=2 "$dir/$lib" 2>&1 || true)"
-      case "$sig" in
-        *Signature=adhoc*) ;;
-        *) problems="$problems non-adhoc:$lib" ;;
-      esac
-    fi
-    archs="$(lipo -archs "$dir/$lib" 2>/dev/null || true)"
-    norm="$(printf '%s' "$archs" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
-    if [ "$lib" = "$PCM2TEXT_SIDECAR_METAL" ]; then
-      if [ "$norm" != "arm64" ]; then
-        problems="$problems arch:$lib=${norm:-empty}"
-      fi
-      if ! pcm2text_check_minos "$dir/$lib" arm64 >/dev/null 2>&1; then
-        problems="$problems minos:$lib"
-      fi
-    else
-      case " ${PCM2TEXT_SIDECAR_DUALS[*]} " in
-        *" $lib "*) ;;
-        *) problems="$problems unexpected-dual:$lib" ;;
-      esac
-      case " $norm " in
-        *" arm64 "*) ;;
-        *) problems="$problems arch:$lib=${norm:-empty}" ;;
-      esac
-      case " $norm " in
-        *" x86_64 "*) ;;
-        *) problems="$problems arch:$lib=${norm:-empty}" ;;
-      esac
-      if ! pcm2text_check_minos "$dir/$lib" arm64 x86_64 >/dev/null 2>&1; then
-        problems="$problems minos:$lib"
-      fi
-    fi
-    if ! pcm2text_check_otool "$dir/$lib" sidecar "$lib" >/dev/null 2>&1; then
-      problems="$problems otool:$lib"
-    fi
-  done
   if [ -n "$problems" ]; then
-    pcm2text_report_failure "$label" "$severity" "failed sidecar checks:$problems" "$hint"
+    pcm2text_report_failure "$label" "$severity" "has unexpected entries:$problems" "$hint"
   else
-    ok "$label has five signed universal sidecars (minos <= 12.0, system-only otool -L)"
+    ok "$label sidecar set is Cmlx.framework + libswiftCompatibilitySpan.dylib"
   fi
+  check_pcm2text_framework "$dir/$PCM2TEXT_CMLX_FRAMEWORK" "$label Cmlx.framework" "$severity"
+  check_pcm2text_span_dylib "$dir/$PCM2TEXT_SPAN_DYLIB" "$label libswiftCompatibilitySpan.dylib" "$severity"
   return 0
 }
 
 check_pcm2text_in_app() { # <app> <label> [dist|payload]
-  local app="$1" label="$2" severity="${3:-payload}" helper libs mode
-  helper="$app/Contents/Resources/pcm2text"
-  check_pcm2text_binary "$helper" "$label transcription helper" "$severity"
-  libs="$app/Contents/Resources/pcm2text-libs"
-  mode="$(pcm2text_dist_backend_mode)" || {
-    pcm2text_report_failure "$label" "$severity" "transcription helper backend-mode marker is missing or invalid" "run ./packaging/build-engine.sh"
-    return 0
-  }
-  if [ "$mode" = "prebuilt-dlopen" ]; then
-    if [ ! -d "$OUT/pcm2text-libs" ]; then
-      pcm2text_report_failure "$label" "$severity" "source transcription sidecar directory is missing for prebuilt-dlopen helper" "run ./packaging/build-engine.sh"
-      return 0
-    fi
-    check_pcm2text_sidecars "$libs" "$label transcription sidecars" "$severity"
-  elif [ -d "$libs" ]; then
-    pcm2text_report_failure "$label" "$severity" "carries unexpected transcription sidecars for a static helper" "rebuild with ./packaging/build-installer.sh --build-app"
-  else
-    ok "$label needs no transcription sidecars (static pcm2text helper)"
-  fi
+  local app="$1" label="$2" severity="${3:-payload}"
+  check_pcm2text_binary "$app/Contents/Resources/pcm2text" "$label transcription helper" "$severity"
+  check_pcm2text_libs "$app/Contents/Resources/pcm2text-libs" "$label transcription sidecars" "$severity"
   return 0
 }
 
@@ -1286,27 +1574,15 @@ if [ ! -f "$PCM2TEXT_BIN" ]; then
 else
   check_pcm2text_binary "$PCM2TEXT_BIN" "pcm2text" dist
 fi
-PCM2TEXT_MODE=""
-if [ -f "$OUT/backend-mode" ] || [ -L "$OUT/backend-mode" ]; then
-  if PCM2TEXT_MODE="$(pcm2text_dist_backend_mode)"; then
-    ok "dist/r4/backend-mode = $PCM2TEXT_MODE"
-  else
-    bad "dist/r4/backend-mode is invalid (need prebuilt-dlopen or static)" "run ./packaging/build-engine.sh"
-    PCM2TEXT_MODE=""
-  fi
+if [ -d "$OUT/pcm2text-libs" ]; then
+  check_pcm2text_libs "$OUT/pcm2text-libs" "dist/r4/pcm2text-libs" dist
 elif [ -f "$PCM2TEXT_BIN" ]; then
-  bad "dist/r4/backend-mode is missing (cannot determine helper backend mode)" "run ./packaging/build-engine.sh"
+  bad "dist/r4/pcm2text-libs is missing (helper requires Cmlx.framework and libswiftCompatibilitySpan.dylib)" "run ./packaging/build-engine.sh"
 else
-  artifact_missing "$OUT/backend-mode" "run ./packaging/build-engine.sh"
+  artifact_missing "$OUT/pcm2text-libs" "run ./packaging/build-engine.sh"
 fi
-if [ "$PCM2TEXT_MODE" = "prebuilt-dlopen" ]; then
-  check_pcm2text_sidecars "$OUT/pcm2text-libs" "dist/r4/pcm2text-libs" dist
-elif [ "$PCM2TEXT_MODE" = "static" ]; then
-  if [ -d "$OUT/pcm2text-libs" ]; then
-    bad "dist/r4/pcm2text-libs present for a static helper" "run ./packaging/build-engine.sh"
-  else
-    ok "dist/r4/pcm2text-libs absent (statically linked helper; no dlopen sidecars)"
-  fi
+if [ -e "$OUT/backend-mode" ] || [ -L "$OUT/backend-mode" ]; then
+  bad "dist/r4/backend-mode is a stale marker from the previous engine" "run ./packaging/build-engine.sh"
 fi
 
 # ----------------------------------------------------------- 13. driver pkg
@@ -1747,8 +2023,7 @@ else
       PKG_PCM_LIBS="$PAYLOAD_APP/Contents/Resources/pcm2text-libs"
       if [ -d "$DIST_PCM_LIBS" ] || [ -d "$PKG_PCM_LIBS" ]; then
         for lib in "${PCM2TEXT_SIDECAR_ALL[@]}"; do
-          if [ -f "$DIST_PCM_LIBS/$lib" ] && [ -f "$PKG_PCM_LIBS/$lib" ] \
-             && cmp -s "$DIST_PCM_LIBS/$lib" "$PKG_PCM_LIBS/$lib"; then
+          if pcm2text_libs_entry_matches "$DIST_PCM_LIBS/$lib" "$PKG_PCM_LIBS/$lib"; then
             ok "installer transcription sidecar $lib matches dist/$APP_NAME"
           else
             gate 2 "installer transcription sidecar $lib differs from dist/$APP_NAME" "rebuild with ./packaging/build-installer.sh --build-app"

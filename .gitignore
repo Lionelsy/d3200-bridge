@@ -8,6 +8,7 @@
 # Build products and packaging output
 /build-packaging/
 /build-packaging-*/
+/engine/.build/
 # Release artifacts (pkg/app/manifest/checksums/notes) belong to Release assets,
 # not to the source tree.
 /dist/

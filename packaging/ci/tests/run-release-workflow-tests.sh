@@ -85,6 +85,36 @@ rescue StandardError => e
   raise "cannot parse #{File.basename(path)}: #{e.message}"
 end
 
+def check_toolchain_guard(failures, job, label)
+  steps = job["steps"] || []
+  step = steps.find { |s| s["name"].to_s.start_with?("Verify Xcode and Swift toolchain") }
+  check(failures, !step.nil?, "#{label} has the Xcode/Swift toolchain guard step")
+  return nil if step.nil?
+  run = step["run"].to_s
+  check(failures, step["uses"].nil?, "#{label} toolchain guard is a run step")
+  check(failures, run.include?("set -euo pipefail"), "#{label} toolchain guard fails closed")
+  check(failures, run.include?("xcodebuild -version"), "#{label} toolchain guard reads the Xcode version")
+  check(failures, run.include?("swift --version"), "#{label} toolchain guard reads the Swift version")
+  check(failures, run.include?("sed -n -E"), "#{label} toolchain guard parses version output fail-closed")
+  check(failures, run.include?("unable to parse Xcode version"),
+        "#{label} toolchain guard fails on unparseable Xcode output")
+  check(failures, run.include?("unable to parse Swift version"),
+        "#{label} toolchain guard fails on unparseable Swift output")
+  check(failures,
+        run.include?("Xcode >= 26.3 is required") &&
+          run.include?('[ "$xcode_major" -lt 26 ]') &&
+          run.include?('[ "$xcode_minor" -lt 3 ]'),
+        "#{label} toolchain guard enforces Xcode >= 26.3")
+  check(failures,
+        run.include?("Swift >= 6.3 is required") &&
+          run.include?('[ "$swift_major" -lt 6 ]') &&
+          run.include?('[ "$swift_minor" -lt 3 ]'),
+        "#{label} toolchain guard enforces Swift >= 6.3")
+  check(failures, !run.include?("xcode-select"),
+        "#{label} toolchain guard never switches the active Xcode")
+  step
+end
+
 begin
   build = load_yaml(build_path)
   upload = load_yaml(upload_path)
@@ -114,10 +144,11 @@ check(failures, b_conc["cancel-in-progress"] == false,
 b_jobs = build["jobs"] || {}
 check(failures, b_jobs.keys == ["build"], "build workflow has only the build job")
 b_job = b_jobs["build"] || {}
-check(failures, b_job["runs-on"] == "macos-15", "build job runs on macos-15")
+check(failures, b_job["runs-on"] == "macos-26", "build job runs on the numbered macos-26 runner")
 check(failures, b_job["timeout-minutes"] == 120, "build job timeout is 120 minutes")
 b_steps = b_job["steps"] || []
 check(failures, b_steps.all? { |s| s.is_a?(Hash) }, "build steps are mappings")
+b_guard = check_toolchain_guard(failures, b_job, "build job")
 b_checkout = b_steps.find { |s| s["uses"].to_s.start_with?("actions/checkout@") }
 check(failures,
       !b_checkout.nil? &&
@@ -146,9 +177,9 @@ b_runs = b_steps.map { |s| s["run"].to_s }.join("\n")
   "run-shellcheck.sh --require",
   "verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer",
   "flutter pub get --enforce-lockfile",
-  "build-engine.sh --precompiled",
+  "bash packaging/build-engine.sh",
   "build-driver.sh",
-  "PCM2TEXT_ENGINE_MODE=--precompiled ./packaging/build-installer.sh --build-app",
+  "./packaging/build-installer.sh --build-app",
   "git checkout HEAD -- soundcore-manager/macos/Podfile.lock",
   "verify-r4.sh --require-deployable",
   "release-assets.sh stage",
@@ -159,6 +190,7 @@ end
 b_names = b_steps.map { |s| s["name"].to_s }
 b_order = [
   "Verify frozen source and release tag",
+  "Verify Xcode and Swift toolchain (Xcode >= 26.3, Swift >= 6.3)",
   "Offline gates",
   "verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer",
   "flutter pub get (release checkout)",
@@ -168,7 +200,11 @@ b_order = [
 b_idx = b_order.map { |n| b_names.index(n) }
 check(failures,
       b_idx.none?(&:nil?) && b_idx.each_cons(2).all? { |a, b| a < b },
-      "build steps run identity -> gates -> snapshot -> build/stage -> upload in order")
+      "build steps run identity -> toolchain guard -> gates -> snapshot -> build/stage -> upload in order")
+if b_guard
+  check(failures, b_steps.first(3).include?(b_guard),
+        "build toolchain guard runs before Flutter, offline gates and the helper build")
+end
 b_gates = b_steps.find { |s| s["name"] == "Offline gates" }
 b_gates_run = b_gates ? b_gates["run"].to_s : ""
 check(failures, b_gates_run.include?("bash engine/tests/run.sh"),
@@ -176,15 +212,28 @@ check(failures, b_gates_run.include?("bash engine/tests/run.sh"),
 b_build = b_steps.find { |s| s["name"] == "Build unsigned release app, driver and installer" }
 b_build_run = b_build ? b_build["run"].to_s : ""
 b_build_lines = b_build_run.lines.map(&:strip)
-pinned_installer = "PCM2TEXT_ENGINE_MODE=--precompiled ./packaging/build-installer.sh --build-app"
+plain_installer = "./packaging/build-installer.sh --build-app"
 check(failures,
-      b_build_run.include?("./packaging/build-engine.sh --precompiled") &&
+      b_build_run.include?("bash packaging/build-engine.sh") &&
         b_build_run.include?("./packaging/build-driver.sh") &&
-        b_build_lines.include?(pinned_installer) &&
-        !b_build_lines.include?("./packaging/build-installer.sh --build-app") &&
-        b_build_run.index("./packaging/build-engine.sh --precompiled") < b_build_run.index("./packaging/build-driver.sh") &&
-        b_build_run.index("./packaging/build-driver.sh") < b_build_run.index(pinned_installer),
-      "build step builds pinned-precompiled pcm2text, then the driver, then the installer with PCM2TEXT_ENGINE_MODE=--precompiled")
+        b_build_lines.include?(plain_installer) &&
+        b_build_run.index("bash packaging/build-engine.sh") < b_build_run.index("./packaging/build-driver.sh") &&
+        b_build_run.index("./packaging/build-driver.sh") < b_build_run.index(plain_installer),
+      "build step builds the Swift MLX helper, then the driver, then the installer")
+check(failures,
+      !b_build_run.include?("PCM2TEXT_ENGINE_MODE") &&
+        !b_build_run.include?("--precompiled") &&
+        !b_build_run.include?("--from-source") &&
+        !b_build_run.include?("build-engine.sh --"),
+      "build step has no legacy precompiled/engine-mode build flags")
+check(failures,
+      b_build_lines.include?("git checkout HEAD -- soundcore-manager/macos/Podfile.lock"),
+      "build step still restores Podfile.lock before the frozen-tree check")
+check(failures,
+      b_build_run.include?("bash packaging/verify-r4.sh --require-deployable") &&
+        b_build_run.include?("release-assets.sh stage") &&
+        b_build_run.include?("release-assets.sh verify"),
+      "build step verifies the deployable artifact and stages/verifies release assets")
 b_upload = b_steps.find { |s| s["uses"].to_s.start_with?("actions/upload-artifact@") }
 check(failures,
       !b_upload.nil? &&
@@ -194,7 +243,19 @@ check(failures,
         b_upload.dig("with", "overwrite") == true,
       "build uploads the release-candidate artifact strictly with overwrite")
 b_raw = File.read(build_path)
-["secrets.", "gh release", "contents: write", "pull_request_target", "sudo", "killall"].each do |tok|
+[
+  "secrets.",
+  "gh release",
+  "contents: write",
+  "pull_request_target",
+  "sudo",
+  "killall",
+  "macos-latest",
+  "macos-15",
+  "xcode-select",
+  "PCM2TEXT_ENGINE_MODE",
+  "--precompiled",
+].each do |tok|
   check(failures, !b_raw.include?(tok), "build workflow does not contain: #{tok}")
 end
 
@@ -306,6 +367,9 @@ all_uses = (b_steps + u_steps).map { |s| s["uses"] }.compact
 check(failures,
       !all_uses.empty? && all_uses.all? { |u| u.match?(/@[0-9a-f]{40}\z/) },
       "all release workflow actions are pinned to full commit SHAs")
+check(failures,
+      all_uses.none? { |u| u.match?(/@(v\d|main|master|latest|HEAD)\z/) },
+      "no release workflow action uses a mutable ref")
 u_raw = File.read(upload_path)
 [
   "gh release create",

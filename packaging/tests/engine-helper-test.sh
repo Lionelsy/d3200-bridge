@@ -1,22 +1,18 @@
 #!/bin/bash
-# Offline tests for the pcm2text transcription-helper packaging contract.
+# Offline tests for the Swift MLX pcm2text helper packaging contract.
 #
-# Exercises the real functions lifted from packaging/build-installer.sh and
-# packaging/verify-r4.sh against freshly compiled Mach-O fixtures in a mktemp
-# directory (universal / single-slice, minos 12.0 / 13.0, ad-hoc signed /
-# unsigned, system-only / non-system otool -L, full / missing / stub markers,
-# sidecar dylibs). The repository is only read; nothing is installed, no
+# Exercises the real check functions and constants lifted from
+# packaging/verify-r4.sh plus engine/build-helper.sh --verify-only against
+# freshly compiled Mach-O fixtures in a mktemp directory: arm64-only vs
+# universal/x86_64/arm64e slices, minos 14.0 vs 13.0/15.0, ad-hoc signed vs
+# unsigned, rpath variants, system-only vs foreign dependencies,
+# Cmlx.framework layout/install name/metallib, libswiftCompatibilitySpan.dylib,
+# required and forbidden markers, XKCP/Keccak/Kangaroo/FIPS202 symbols,
+# sidecar directory membership, payload gate 2 severity, app layout, and static
+# agreement between verify-r4.sh, engine/build-helper.sh,
+# packaging/build-engine.sh, packaging/ci/check-helper-arch.sh and the CI /
+# release workflows. The repository is only read; nothing is installed, no
 # binary in dist/ is modified and no network is used.
-#
-# Covered:
-#   * build-installer.sh: embed_pcm2text_helper (copy, byte compare,
-#     ad-hoc signing, sidecar embedding/removal, failure cases),
-#     require_pcm2text_helper (markers, stub rejection, signature),
-#     require_pcm2text_sidecars
-#   * verify-r4.sh: check_pcm2text_binary, check_pcm2text_sidecars,
-#     check_pcm2text_in_app (arch, signature, minos, otool -L, markers,
-#     stub markers, payload severity)
-#   * static wiring between both scripts and engine/tools/verify_artifact.py
 #
 # Final line: ENGINE HELPER TESTS: ALL PASS | FAILURES PRESENT
 
@@ -24,13 +20,37 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-BUILD_INSTALLER="$ROOT/packaging/build-installer.sh"
 VERIFY_R4="$ROOT/packaging/verify-r4.sh"
-VERIFY_ARTIFACT="$ROOT/engine/tools/verify_artifact.py"
-for f in "$BUILD_INSTALLER" "$VERIFY_R4" "$VERIFY_ARTIFACT"; do
+BUILD_HELPER="$ROOT/engine/build-helper.sh"
+BUILD_ENGINE="$ROOT/packaging/build-engine.sh"
+CHECK_ARCH="$ROOT/packaging/ci/check-helper-arch.sh"
+VERIFY_OFFLINE="$ROOT/packaging/verify-offline.sh"
+RUN_SHELLCHECK="$ROOT/packaging/ci/run-shellcheck.sh"
+CI_YML="$ROOT/.github/workflows/ci.yml"
+RELEASE_YML="$ROOT/.github/workflows/release-build.yml"
+
+for f in "$VERIFY_R4" "$BUILD_HELPER" "$BUILD_ENGINE" "$CHECK_ARCH" \
+         "$VERIFY_OFFLINE" "$RUN_SHELLCHECK" "$CI_YML" "$RELEASE_YML"; do
   [ -f "$f" ] || { echo "missing required file: $f" >&2; exit 2; }
 done
-for tool in clang lipo codesign strings otool vtool shasum; do
+
+if [ -x /usr/bin/clang ]; then
+  CC=/usr/bin/clang
+elif command -v clang >/dev/null 2>&1; then
+  CC="$(command -v clang)"
+else
+  echo "missing required command: clang" >&2
+  exit 2
+fi
+if [ -x /usr/bin/lipo ]; then
+  REAL_LIPO=/usr/bin/lipo
+elif command -v lipo >/dev/null 2>&1; then
+  REAL_LIPO="$(command -v lipo)"
+else
+  echo "missing required command: lipo" >&2
+  exit 2
+fi
+for tool in clang lipo codesign strings otool vtool nm install_name_tool diff cmp; do
   command -v "$tool" >/dev/null 2>&1 || { echo "missing required command: $tool" >&2; exit 2; }
 done
 
@@ -60,38 +80,52 @@ extract_array() { # <script> <array-name>; handles one-line and multi-line array
   ' "$1"
 }
 
-# ---- lift the real functions and constants -----------------------------------
-BI_FUNCS="$WORK/bi-funcs.sh"
-: > "$BI_FUNCS"
-for fn in pcm2text_backend_mode load_strings_once ensure_adhoc_signed embed_pcm2text_helper \
-          require_pcm2text_helper require_pcm2text_sidecars; do
-  body="$(extract_func "$BUILD_INSTALLER" "$fn")"
-  [ -n "$body" ] || { echo "cannot extract $fn from build-installer.sh" >&2; exit 2; }
-  printf '%s\n\n' "$body" >> "$BI_FUNCS"
-done
-extract_array "$BUILD_INSTALLER" PCM2TEXT_SIDECARS >> "$BI_FUNCS"
-printf '\n' >> "$BI_FUNCS"
-
+# ---- lift verify-r4.sh constants and check functions -------------------------
+R4_CONSTS="$WORK/r4-consts.sh"
 R4_FUNCS="$WORK/r4-funcs.sh"
-: > "$R4_FUNCS"
-awk '
-  /^PCM2TEXT_(MARKERS|FORBIDDEN_MARKERS)=\(/ {
-    print
-    if ($0 ~ /\)[[:space:]]*$/) { print ""; next }
-    flag = 1
-    next
-  }
-  flag {
-    print
-    if ($0 ~ /^\)[[:space:]]*$/) { flag = 0; print "" }
-    next
-  }
-  /^PCM2TEXT_SIDECAR_(DUALS|METAL|ALL)=/ { print; print "" }
-' "$VERIFY_R4" >> "$R4_FUNCS"
-for fn in pcm2text_dist_backend_mode pcm2text_minos_pairs pcm2text_minos_le_12 pcm2text_check_minos \
-          pcm2text_otool_deps pcm2text_check_otool pcm2text_check_strings \
-          pcm2text_report_failure check_pcm2text_binary check_pcm2text_sidecars \
-          check_pcm2text_in_app; do
+: > "$R4_CONSTS"
+for array_name in PCM2TEXT_MARKERS PCM2TEXT_FORBIDDEN_MARKERS PCM2TEXT_SIDECAR_ALL; do
+  body="$(extract_array "$VERIFY_R4" "$array_name")"
+  [ -n "$body" ] || { echo "cannot extract $array_name from verify-r4.sh" >&2; exit 2; }
+  printf '%s\n\n' "$body" >> "$R4_CONSTS"
+done
+for variable_name in PCM2TEXT_CMLX_FRAMEWORK PCM2TEXT_SPAN_DYLIB PCM2TEXT_CMLX_INSTALL_NAME \
+                     PCM2TEXT_HELPER_RPATH PCM2TEXT_SYMBOL_PATTERN; do
+  line="$(grep -m 1 -E "^${variable_name}=" "$VERIFY_R4" || true)"
+  [ -n "$line" ] || { echo "cannot extract $variable_name from verify-r4.sh" >&2; exit 2; }
+  printf '%s\n' "$line" >> "$R4_CONSTS"
+done
+printf '\n' >> "$R4_CONSTS"
+
+R4_FUNCTION_NAMES="
+pcm2text_minos_pairs
+pcm2text_arch_minos
+pcm2text_version_le
+pcm2text_check_minos
+pcm2text_check_span_minos
+pcm2text_normalize_archs
+pcm2text_check_arm64_only
+pcm2text_check_has_arm64
+pcm2text_rpaths
+pcm2text_check_rpaths
+pcm2text_otool_deps
+pcm2text_check_otool
+pcm2text_check_install_name
+pcm2text_check_symbols
+pcm2text_check_strings
+pcm2text_framework_binary
+pcm2text_framework_metallib
+pcm2text_check_framework_layout
+pcm2text_libs_entry_matches
+pcm2text_report_failure
+check_pcm2text_binary
+check_pcm2text_framework
+check_pcm2text_span_dylib
+check_pcm2text_libs
+check_pcm2text_in_app
+"
+cat "$R4_CONSTS" > "$R4_FUNCS"
+for fn in $R4_FUNCTION_NAMES; do
   body="$(extract_func "$VERIFY_R4" "$fn")"
   [ -n "$body" ] || { echo "cannot extract $fn from verify-r4.sh" >&2; exit 2; }
   printf '%s\n\n' "$body" >> "$R4_FUNCS"
@@ -100,138 +134,30 @@ done
 # shellcheck disable=SC1090
 . "$R4_FUNCS"
 [ "${#PCM2TEXT_MARKERS[@]}" -gt 0 ] || { echo "PCM2TEXT_MARKERS not extracted" >&2; exit 2; }
-[ "${#PCM2TEXT_SIDECAR_ALL[@]}" -eq 5 ] || { echo "PCM2TEXT_SIDECAR_ALL not extracted" >&2; exit 2; }
+[ "${#PCM2TEXT_FORBIDDEN_MARKERS[@]}" -gt 0 ] || { echo "PCM2TEXT_FORBIDDEN_MARKERS not extracted" >&2; exit 2; }
+[ "${#PCM2TEXT_SIDECAR_ALL[@]}" -gt 0 ] || { echo "PCM2TEXT_SIDECAR_ALL not extracted" >&2; exit 2; }
 
-# The build-installer sidecar list is also needed by the test assertions, not
-# only by the lifted functions.
-BI_SIDECAR_LIST="$WORK/bi-sidecars.sh"
-extract_array "$BUILD_INSTALLER" PCM2TEXT_SIDECARS > "$BI_SIDECAR_LIST"
-# shellcheck disable=SC1090
-. "$BI_SIDECAR_LIST"
-[ "${#PCM2TEXT_SIDECARS[@]}" -eq 5 ] || { echo "PCM2TEXT_SIDECARS not extracted" >&2; exit 2; }
+SPAN_INSTALL='@rpath/libswiftCompatibilitySpan.dylib'
+LEGACY_RPATH='/opt/build-toolchain/lib'
 
-# ---- fixture builders --------------------------------------------------------
-MARKERS_SRC="$WORK/markers.c"
-write_stub_source() { # <out.c> <marker>...
-  local out="$1"; shift
-  local m esc
-  {
-    echo '#include <stdio.h>'
-    echo 'int main(void) {'
-    for m in "$@"; do
-      esc="$(printf '%s' "$m" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-      printf '  puts("%s");\n' "$esc"
-    done
-    echo '  return 0;'
-    echo '}'
-  } > "$out"
-}
-
-build_universal_stub() { # <out> <minos> <source>
-  local out="$1" minos="$2" src="$3"
-  clang -target "arm64-apple-macos$minos" -x c -o "$out.arm64" "$src" >/dev/null 2>&1 || return 1
-  clang -target "x86_64-apple-macos$minos" -x c -o "$out.x86_64" "$src" >/dev/null 2>&1 || return 1
-  lipo -create "$out.arm64" "$out.x86_64" -output "$out" >/dev/null 2>&1 || return 1
-  rm -f "$out.arm64" "$out.x86_64"
-  codesign --force -s - "$out" >/dev/null 2>&1 || return 1
-}
-
-build_arm64_stub() { # <out> <minos> <source>
-  local out="$1" minos="$2" src="$3"
-  clang -target "arm64-apple-macos$minos" -x c -o "$out" "$src" >/dev/null 2>&1 || return 1
-  codesign --force -s - "$out" >/dev/null 2>&1 || return 1
-}
-
-build_sidecar() { # <out> <dual|arm64> <minos>
-  local out="$1" mode="$2" minos="$3" base src
-  base="$(basename "$out")"
-  src="$WORK/dylib.c"
-  [ -f "$src" ] || printf 'int pcm2text_fixture_symbol(void) { return 0; }\n' > "$src"
-  if [ "$mode" = "dual" ]; then
-    clang -dynamiclib -target "arm64-apple-macos$minos" -install_name "@rpath/$base" \
-      -o "$out.arm64" "$src" >/dev/null 2>&1 || return 1
-    clang -dynamiclib -target "x86_64-apple-macos$minos" -install_name "@rpath/$base" \
-      -o "$out.x86_64" "$src" >/dev/null 2>&1 || return 1
-    lipo -create "$out.arm64" "$out.x86_64" -output "$out" >/dev/null 2>&1 || return 1
-    rm -f "$out.arm64" "$out.x86_64"
-  else
-    clang -dynamiclib -target "arm64-apple-macos$minos" -install_name "@rpath/$base" \
-      -o "$out" "$src" >/dev/null 2>&1 || return 1
-  fi
-  codesign --force -s - "$out" >/dev/null 2>&1 || return 1
-}
-
-echo "==> building fixture binaries"
-write_stub_source "$MARKERS_SRC" "${PCM2TEXT_MARKERS[@]}"
-GOOD_STUB="$WORK/pcm2text-good"
-if ! build_universal_stub "$GOOD_STUB" 12.0 "$MARKERS_SRC"; then
-  echo "cannot build the universal fixture stub" >&2
-  exit 2
-fi
-codesign --verify --strict "$GOOD_STUB" >/dev/null 2>&1 || { echo "fixture stub signature broken" >&2; exit 2; }
-
-MISSING_MARKER_SRC="$WORK/missing-marker.c"
-write_stub_source "$MISSING_MARKER_SRC" "${PCM2TEXT_MARKERS[@]:1}"
-MISSING_MARKER_STUB="$WORK/pcm2text-missing-marker"
-build_universal_stub "$MISSING_MARKER_STUB" 12.0 "$MISSING_MARKER_SRC" || { echo "fixture compile failed" >&2; exit 2; }
-
-STUB_MARKER_SRC="$WORK/stub-marker.c"
-write_stub_source "$STUB_MARKER_SRC" "${PCM2TEXT_MARKERS[@]}" 'PCM2TEXT_STUB_LOAD_FAIL=1'
-STUB_MARKER_BIN="$WORK/pcm2text-stub-marker"
-build_universal_stub "$STUB_MARKER_BIN" 12.0 "$STUB_MARKER_SRC" || { echo "fixture compile failed" >&2; exit 2; }
-
-SINGLE_ARCH="$WORK/pcm2text-arm64-only"
-build_arm64_stub "$SINGLE_ARCH" 12.0 "$MARKERS_SRC" || { echo "fixture compile failed" >&2; exit 2; }
-
-MINOS13="$WORK/pcm2text-minos13"
-build_universal_stub "$MINOS13" 13.0 "$MARKERS_SRC" || { echo "fixture compile failed" >&2; exit 2; }
-
-UNSIGNED="$WORK/pcm2text-unsigned"
-cp "$GOOD_STUB" "$UNSIGNED"
-codesign --remove-signature "$UNSIGNED" >/dev/null 2>&1 || { echo "cannot strip fixture signature" >&2; exit 2; }
-
-# A stub linked against a non-system dylib (otool -L must reject it).
-printf 'int fake_dep(void) { return 0; }\n' > "$WORK/dep.c"
-printf 'extern int fake_dep(void);\nint main(void) { return fake_dep(); }\n' > "$WORK/dep_stub.c"
-clang -dynamiclib -target arm64-apple-macos12.0 -install_name @rpath/libfake.dylib \
-  -o "$WORK/libfake.arm64.dylib" "$WORK/dep.c" >/dev/null 2>&1 || { echo "fixture dylib failed" >&2; exit 2; }
-clang -dynamiclib -target x86_64-apple-macos12.0 -install_name @rpath/libfake.dylib \
-  -o "$WORK/libfake.x86_64.dylib" "$WORK/dep.c" >/dev/null 2>&1 || { echo "fixture dylib failed" >&2; exit 2; }
-lipo -create "$WORK/libfake.arm64.dylib" "$WORK/libfake.x86_64.dylib" \
-  -output "$WORK/libfake.dylib" >/dev/null 2>&1 || { echo "fixture lipo failed" >&2; exit 2; }
-clang -target arm64-apple-macos12.0 -L"$WORK" -lfake -o "$WORK/depstub.arm64" "$WORK/dep_stub.c" >/dev/null 2>&1 || { echo "fixture link failed" >&2; exit 2; }
-clang -target x86_64-apple-macos12.0 -L"$WORK" -lfake -o "$WORK/depstub.x86_64" "$WORK/dep_stub.c" >/dev/null 2>&1 || { echo "fixture link failed" >&2; exit 2; }
-FOREIGN_DEP="$WORK/pcm2text-foreign-dep"
-lipo -create "$WORK/depstub.arm64" "$WORK/depstub.x86_64" -output "$FOREIGN_DEP" >/dev/null 2>&1 || { echo "fixture lipo failed" >&2; exit 2; }
-codesign --force -s - "$FOREIGN_DEP" >/dev/null 2>&1 || { echo "fixture sign failed" >&2; exit 2; }
-
-GOOD_LIBS="$WORK/good-libs"
-mkdir -p "$GOOD_LIBS"
-for lib in libtranscribe.dylib libggml.dylib libggml-base.dylib libggml-cpu.dylib; do
-  build_sidecar "$GOOD_LIBS/$lib" dual 12.0 || { echo "sidecar fixture $lib failed" >&2; exit 2; }
-done
-build_sidecar "$GOOD_LIBS/libggml-metal.dylib" arm64 12.0 || { echo "sidecar fixture metal failed" >&2; exit 2; }
-
-# ---- verify-r4 checks: run_r4 ------------------------------------------------
+# ---- run_r4 harness ----------------------------------------------------------
 R4_OUT="$WORK/r4.out"
+R4_SUB="$WORK/r4-sub.out"
 R4_RC=0
-R4_TEST_OUT="$WORK/empty-out"
-mkdir -p "$R4_TEST_OUT"
-printf 'static\n' > "$R4_TEST_OUT/backend-mode"
+R4_STDOUT=""
 run_r4() { # <function> [args...]
   : > "$R4_OUT"
   (
     set -uo pipefail
     # shellcheck disable=SC1090
     . "$R4_FUNCS"
-    # shellcheck disable=SC2034
-    OUT="${R4_TEST_OUT:-$WORK/empty-out}"
     ok()   { printf 'ok    %s\n' "$*" >> "$R4_OUT"; }
     bad()  { printf 'BAD   %s\n' "$*" >> "$R4_OUT"; }
     gate() { printf 'gate%s %s | %s\n' "$1" "$2" "${3:-}" >> "$R4_OUT"; }
     "$@"
-  ) > "$WORK/r4-sub.out" 2>&1
+  ) > "$R4_SUB" 2>&1
   R4_RC=$?
+  R4_STDOUT="$(cat "$R4_SUB")"
 }
 
 expect_r4_pass() { # <desc>
@@ -241,516 +167,1112 @@ expect_r4_pass() { # <desc>
   else
     bad "$1 (rc=$R4_RC)"
     sed 's/^/      /' "$R4_OUT"
-    sed 's/^/      /' "$WORK/r4-sub.out"
+    sed 's/^/      /' "$R4_SUB"
   fi
 }
 
-expect_r4_fail() { # <desc> <needle> [kind: BAD|gate2]
+expect_r4_fail() { # <desc> <needle> [kind: BAD|gate2] [extra-needle]
   CASES=$((CASES + 1))
-  local desc="$1" needle="$2" kind="${3:-BAD}" pattern
+  local desc="$1" needle="$2" kind="${3:-BAD}" extra="${4:-}" pattern
   if [ "$kind" = "gate2" ]; then pattern='^gate2 '; else pattern='^BAD   '; fi
-  if [ "$R4_RC" -eq 0 ] && grep -qE "$pattern" "$R4_OUT" && grep -qF -- "$needle" "$R4_OUT"; then
+  if [ "$R4_RC" -eq 0 ] && grep -qE "$pattern" "$R4_OUT" && grep -qF -- "$needle" "$R4_OUT" \
+     && { [ -z "$extra" ] || grep -qF -- "$extra" "$R4_OUT"; }; then
     ok "$desc"
   else
-    bad "$desc (rc=$R4_RC, need '$needle')"
+    bad "$desc (rc=$R4_RC, need '$needle'${extra:+, '$extra'} in $kind)"
     sed 's/^/      /' "$R4_OUT"
-    sed 's/^/      /' "$WORK/r4-sub.out"
+    sed 's/^/      /' "$R4_SUB"
   fi
 }
 
-echo "==> verify-r4 check_pcm2text_binary"
-run_r4 check_pcm2text_binary "$GOOD_STUB" "fixture helper" dist
-expect_r4_pass "universal ad-hoc signed minos-12 system-only helper passes"
+expect_check_pass() { # <desc>
+  CASES=$((CASES + 1))
+  if [ "$R4_RC" -eq 0 ]; then
+    ok "$1"
+  else
+    bad "$1 (rc=$R4_RC)"
+    sed 's/^/      /' "$R4_SUB"
+  fi
+}
 
-run_r4 check_pcm2text_binary "$SINGLE_ARCH" "fixture helper" dist
-expect_r4_fail "single-arch helper is rejected" "has no x86_64 slice"
+expect_check_fail() { # <desc> <needle>
+  CASES=$((CASES + 1))
+  if [ "$R4_RC" -ne 0 ] && { [ -z "$2" ] || grep -qF -- "$2" "$R4_SUB"; }; then
+    ok "$1"
+  else
+    bad "$1 (rc=$R4_RC, need '$2')"
+    sed 's/^/      /' "$R4_SUB"
+  fi
+}
 
-run_r4 check_pcm2text_binary "$MINOS13" "fixture helper" dist
-expect_r4_fail "minos 13.0 helper is rejected" "minos exceeds 12.0"
+expect_equal() { # <desc> <actual> <expected>
+  CASES=$((CASES + 1))
+  if [ "$2" = "$3" ]; then
+    ok "$1"
+  else
+    bad "$1 (got '$2', expected '$3')"
+  fi
+}
 
-run_r4 check_pcm2text_binary "$MISSING_MARKER_STUB" "fixture helper" dist
-expect_r4_fail "helper missing X-D3200-Token is rejected" "missing marker 'X-D3200-Token'"
+# ---- fixture builders --------------------------------------------------------
+INFO_PLIST="$WORK/Info.plist"
+cat > "$INFO_PLIST" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>io.github.lionelsy.d3200bridge.cmlx.fixture</string>
+<key>CFBundleName</key><string>Cmlx</string>
+<key>CFBundleExecutable</key><string>Cmlx</string>
+<key>CFBundlePackageType</key><string>FMWK</string>
+<key>CFBundleVersion</key><string>0.33.1</string>
+</dict></plist>
+PLIST
 
-run_r4 check_pcm2text_binary "$STUB_MARKER_BIN" "fixture helper" dist
-expect_r4_fail "helper carrying stub markers is rejected" "forbidden test-stub marker"
+sign_path() { # <path>
+  codesign --force --sign - "$1" >/dev/null 2>&1
+}
 
-run_r4 check_pcm2text_binary "$UNSIGNED" "fixture helper" dist
-expect_r4_fail "unsigned helper is rejected" "fails codesign --verify --strict"
+write_marker_source() { # <out.c> <omit-index|-1> <both|cmlx|span|foreign> [extra strings...]
+  local out="$1" omit="$2" mode="$3"; shift 3
+  local i=0 m esc
+  {
+    echo '#include <stdio.h>'
+    case "$mode" in
+      both|foreign|cmlx) echo 'extern int cmlx_fixture(void);' ;;
+    esac
+    case "$mode" in
+      both|foreign|span) echo 'extern int span_fixture(void);' ;;
+    esac
+    if [ "$mode" = "foreign" ]; then
+      echo 'extern int fake_fixture(void);'
+    fi
+    echo 'int main(void) {'
+    for m in "${PCM2TEXT_MARKERS[@]}"; do
+      if [ "$i" -ne "$omit" ]; then
+        esc="$(printf '%s' "$m" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+        printf '  puts("%s");\n' "$esc"
+      fi
+      i=$((i + 1))
+    done
+    for m in "$@"; do
+      esc="$(printf '%s' "$m" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+      printf '  puts("%s");\n' "$esc"
+    done
+    case "$mode" in
+      both) echo '  return (cmlx_fixture() + span_fixture()) == 10 ? 0 : 1;' ;;
+      cmlx) echo '  return cmlx_fixture() == 7 ? 0 : 1;' ;;
+      span) echo '  return span_fixture() == 3 ? 0 : 1;' ;;
+      foreign) echo '  return (cmlx_fixture() + span_fixture() + fake_fixture()) == 21 ? 0 : 1;' ;;
+    esac
+    echo '}'
+  } > "$out"
+}
 
-run_r4 check_pcm2text_binary "$FOREIGN_DEP" "fixture helper" dist
-expect_r4_fail "helper linked to a non-system dylib is rejected" "non-system dependencies"
+finish_framework_files() { # <framework-dir>
+  local fw="$1"
+  mkdir -p "$fw/Versions/A/Resources" || return 1
+  cp "$INFO_PLIST" "$fw/Versions/A/Resources/Info.plist" || return 1
+  printf 'MTLB fixture\n' > "$fw/Versions/A/Resources/default.metallib" || return 1
+  ln -sfn A "$fw/Versions/Current" || return 1
+  ln -sfn Versions/Current/Cmlx "$fw/Cmlx" || return 1
+  ln -sfn Versions/Current/Resources "$fw/Resources" || return 1
+  return 0
+}
 
-chmod +x "$GOOD_STUB" 2>/dev/null || true
+build_framework() { # <fw-dir> <minos> <install-name> <source> [extra clang args...]
+  local fw="$1" minos="$2" id="$3" src="$4"
+  shift 4
+  mkdir -p "$fw/Versions/A" || return 1
+  "$CC" -dynamiclib -target "arm64-apple-macos$minos" -install_name "$id" \
+    -o "$fw/Versions/A/Cmlx" "$src" "$@" >/dev/null 2>&1 || return 1
+  finish_framework_files "$fw" || return 1
+  sign_path "$fw"
+}
+
+build_span_source() { # <out> <source> <minos> [extra clang args...]
+  local out="$1" src="$2" minos="$3"
+  shift 3
+  "$CC" -dynamiclib -target "arm64-apple-macos$minos" -install_name "$SPAN_INSTALL" \
+    -o "$out" "$src" "$@" >/dev/null 2>&1 || return 1
+  sign_path "$out"
+}
+
+build_helper() { # <out> <source> <minos> <both|cmlx|span|foreign> [extra clang args...]
+  local out="$1" src="$2" minos="$3" mode="$4"
+  shift 4
+  local link_args=()
+  case "$mode" in
+    both)
+      link_args=(-F "$LIBS" -framework Cmlx -L "$LIBS" -lswiftCompatibilitySpan)
+      ;;
+    cmlx)
+      link_args=(-F "$LIBS" -framework Cmlx)
+      ;;
+    span)
+      link_args=(-L "$LIBS" -lswiftCompatibilitySpan)
+      ;;
+    foreign)
+      link_args=(-F "$LIBS" -framework Cmlx -L "$LIBS" -lswiftCompatibilitySpan
+        -L "$FAKE_LIBS" -lfake)
+      ;;
+    *)
+      echo "unknown helper link mode: $mode" >&2
+      return 1
+      ;;
+  esac
+  "$CC" -target "arm64-apple-macos$minos" -o "$out" "$src" \
+    "${link_args[@]}" "$@" >/dev/null 2>&1 || return 1
+  sign_path "$out"
+}
+
+echo "==> building fixtures"
+LIBS="$WORK/good-libs"
+FW="$LIBS/Cmlx.framework"
+SPAN="$LIBS/libswiftCompatibilitySpan.dylib"
+FAKE_LIBS="$WORK/fake-libs"
+mkdir -p "$LIBS" "$FAKE_LIBS"
+
+cat > "$WORK/cmlx.c" <<'C'
+int cmlx_fixture(void) { return 7; }
+C
+cat > "$WORK/span.c" <<'C'
+int span_fixture(void) { return 3; }
+C
+cat > "$WORK/fake.c" <<'C'
+int fake_fixture(void) { return 11; }
+C
+cat > "$WORK/cmlx-foreign.c" <<'C'
+extern int fake_fixture(void);
+int cmlx_fixture(void) { return fake_fixture() == 11 ? 7 : 0; }
+C
+cat > "$WORK/cmlx-xkcp.c" <<'C'
+int cmlx_fixture(void) { return 7; }
+__attribute__((used)) int KeccakP1600_fixture(void) { return 0; }
+C
+cat > "$WORK/span-foreign.c" <<'C'
+extern int fake_fixture(void);
+int span_fixture(void) { return fake_fixture() == 11 ? 3 : 0; }
+C
+cat > "$WORK/span-xkcp.c" <<'C'
+int span_fixture(void) { return 3; }
+__attribute__((used)) int FIPS202_fixture(void) { return 0; }
+C
+cat > "$WORK/sym-xkcp.c" <<'C'
+__attribute__((used)) int XKCP_fixture(void) { return 0; }
+C
+cat > "$WORK/sym-kangaroo.c" <<'C'
+__attribute__((used)) int KangarooTwelve_fixture(void) { return 0; }
+C
+cat > "$WORK/sym-lower.c" <<'C'
+__attribute__((used)) int xkcp_lower_fixture(void) { return 0; }
+C
+printf 'int main(void) { return 0; }\n' > "$WORK/stub.c"
+printf 'not a mach-o binary\n' > "$WORK/text"
+
+"$CC" -dynamiclib -target arm64-apple-macos14.0 -install_name '@rpath/libfake.dylib' \
+  -o "$FAKE_LIBS/libfake.dylib" "$WORK/fake.c" >/dev/null 2>&1 \
+  || { echo "fake dylib fixture failed" >&2; exit 2; }
+build_framework "$FW" 14.0 "$PCM2TEXT_CMLX_INSTALL_NAME" "$WORK/cmlx.c" \
+  || { echo "good framework fixture failed" >&2; exit 2; }
+build_span_source "$SPAN" "$WORK/span.c" 11.0 \
+  || { echo "good span fixture failed" >&2; exit 2; }
+codesign --verify --strict "$FW" >/dev/null 2>&1 || { echo "framework fixture signature broken" >&2; exit 2; }
+codesign --verify --strict "$SPAN" >/dev/null 2>&1 || { echo "span fixture signature broken" >&2; exit 2; }
+
+MISSING_INDEX=0
+found_missing_marker=0
+marker_index=0
+for marker in "${PCM2TEXT_MARKERS[@]}"; do
+  if [ "$marker" = '{"status":"loading model"}' ]; then
+    MISSING_INDEX=$marker_index
+    found_missing_marker=1
+  fi
+  marker_index=$((marker_index + 1))
+done
+[ "$found_missing_marker" -eq 1 ] || { echo "loading-model marker missing from PCM2TEXT_MARKERS" >&2; exit 2; }
+
+write_marker_source "$WORK/main-good.c" -1 both
+write_marker_source "$WORK/main-missing-marker.c" "$MISSING_INDEX" both
+write_marker_source "$WORK/main-forbidden-stub.c" -1 both 'PCM2TEXT_STUB_LOAD_FAIL=1'
+write_marker_source "$WORK/main-forbidden-prebuilt.c" -1 both 'prebuilt-dlopen'
+write_marker_source "$WORK/main-foreign.c" -1 foreign
+write_marker_source "$WORK/main-cmlx.c" -1 cmlx
+write_marker_source "$WORK/main-span.c" -1 span
+
+GOOD="$WORK/pcm2text-good"
+build_helper "$GOOD" "$WORK/main-good.c" 14.0 both \
+  -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" \
+  || { echo "good helper fixture failed" >&2; exit 2; }
+codesign --verify --strict "$GOOD" >/dev/null 2>&1 \
+  || { echo "helper fixture signature broken" >&2; exit 2; }
+
+MINOS13="$WORK/pcm2text-minos13"
+build_helper "$MINOS13" "$WORK/main-good.c" 13.0 both \
+  -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" \
+  || { echo "minos13 helper fixture failed" >&2; exit 2; }
+MINOS15="$WORK/pcm2text-minos15"
+build_helper "$MINOS15" "$WORK/main-good.c" 15.0 both \
+  -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" \
+  || { echo "minos15 helper fixture failed" >&2; exit 2; }
+NO_RPATH="$WORK/pcm2text-no-rpath"
+build_helper "$NO_RPATH" "$WORK/main-good.c" 14.0 both \
+  || { echo "no-rpath fixture failed" >&2; exit 2; }
+BAD_RPATH="$WORK/pcm2text-bad-rpath"
+build_helper "$BAD_RPATH" "$WORK/main-good.c" 14.0 both \
+  -Wl,-rpath,"$LEGACY_RPATH" \
+  || { echo "bad-rpath fixture failed" >&2; exit 2; }
+EXTRA_RPATH="$WORK/pcm2text-extra-rpath"
+build_helper "$EXTRA_RPATH" "$WORK/main-good.c" 14.0 both \
+  -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" -Wl,-rpath,@loader_path \
+  || { echo "extra-rpath fixture failed" >&2; exit 2; }
+FOREIGN_DEP="$WORK/pcm2text-foreign-dep"
+build_helper "$FOREIGN_DEP" "$WORK/main-foreign.c" 14.0 foreign \
+  -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" \
+  || { echo "foreign-dep fixture failed" >&2; exit 2; }
+NO_CMLX="$WORK/pcm2text-no-cmlx"
+build_helper "$NO_CMLX" "$WORK/main-span.c" 14.0 span \
+  -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" \
+  || { echo "no-cmlx fixture failed" >&2; exit 2; }
+NO_SPAN="$WORK/pcm2text-no-span"
+build_helper "$NO_SPAN" "$WORK/main-cmlx.c" 14.0 cmlx \
+  -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" \
+  || { echo "no-span fixture failed" >&2; exit 2; }
+XKCP_HELPER="$WORK/pcm2text-xkcp"
+build_helper "$XKCP_HELPER" "$WORK/main-good.c" 14.0 both \
+  -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" "$WORK/sym-xkcp.c" \
+  || { echo "xkcp helper fixture failed" >&2; exit 2; }
+KANGAROO_HELPER="$WORK/pcm2text-kangaroo"
+build_helper "$KANGAROO_HELPER" "$WORK/main-good.c" 14.0 both \
+  -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" "$WORK/sym-kangaroo.c" \
+  || { echo "kangaroo helper fixture failed" >&2; exit 2; }
+LOWER_XKCP_HELPER="$WORK/pcm2text-lower-xkcp"
+build_helper "$LOWER_XKCP_HELPER" "$WORK/main-good.c" 14.0 both \
+  -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" "$WORK/sym-lower.c" \
+  || { echo "lower-xkcp helper fixture failed" >&2; exit 2; }
+MISSING_MARKER="$WORK/pcm2text-missing-marker"
+build_helper "$MISSING_MARKER" "$WORK/main-missing-marker.c" 14.0 both \
+  -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" \
+  || { echo "missing-marker fixture failed" >&2; exit 2; }
+FORBIDDEN_STUB="$WORK/pcm2text-forbidden-stub"
+build_helper "$FORBIDDEN_STUB" "$WORK/main-forbidden-stub.c" 14.0 both \
+  -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" \
+  || { echo "forbidden-stub fixture failed" >&2; exit 2; }
+FORBIDDEN_PREBUILT="$WORK/pcm2text-forbidden-prebuilt"
+build_helper "$FORBIDDEN_PREBUILT" "$WORK/main-forbidden-prebuilt.c" 14.0 both \
+  -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" \
+  || { echo "forbidden-prebuilt fixture failed" >&2; exit 2; }
+
+UNSIGNED="$WORK/pcm2text-unsigned"
+cp "$GOOD" "$UNSIGNED"
+codesign --remove-signature "$UNSIGNED" >/dev/null 2>&1 \
+  || { echo "cannot strip helper fixture signature" >&2; exit 2; }
 NOEXEC="$WORK/pcm2text-noexec"
-cp "$GOOD_STUB" "$NOEXEC"
+cp "$GOOD" "$NOEXEC"
 chmod -x "$NOEXEC"
+EXEC_DEPS="$WORK/pcm2text-exec-path-deps"
+cp "$GOOD" "$EXEC_DEPS"
+install_name_tool -change '@rpath/Cmlx.framework/Versions/A/Cmlx' \
+  '@executable_path/pcm2text-libs/Cmlx.framework/Versions/A/Cmlx' "$EXEC_DEPS" >/dev/null 2>&1 \
+  || { echo "install_name_tool Cmlx change failed" >&2; exit 2; }
+install_name_tool -change '@rpath/libswiftCompatibilitySpan.dylib' \
+  '@executable_path/pcm2text-libs/libswiftCompatibilitySpan.dylib' "$EXEC_DEPS" >/dev/null 2>&1 \
+  || { echo "install_name_tool span change failed" >&2; exit 2; }
+sign_path "$EXEC_DEPS" || { echo "exec-path-deps re-sign failed" >&2; exit 2; }
+
+X86_ONLY="$WORK/pcm2text-x86-only"
+"$CC" -target x86_64-apple-macos14.0 -o "$X86_ONLY" "$WORK/stub.c" >/dev/null 2>&1 \
+  || { echo "x86_64 stub failed" >&2; exit 2; }
+sign_path "$X86_ONLY"
+X86_STUB13="$WORK/stub-x86_13"
+"$CC" -target x86_64-apple-macos13.0 -o "$X86_STUB13" "$WORK/stub.c" >/dev/null 2>&1 \
+  || { echo "x86_64 minos13 stub failed" >&2; exit 2; }
+ARM64E="$WORK/pcm2text-arm64e"
+"$CC" -target arm64e-apple-macos14.0 -o "$ARM64E" "$WORK/stub.c" >/dev/null 2>&1 \
+  || { echo "arm64e stub failed" >&2; exit 2; }
+sign_path "$ARM64E"
+UNIVERSAL="$WORK/pcm2text-universal"
+"$REAL_LIPO" -create "$GOOD" "$X86_ONLY" -output "$UNIVERSAL" >/dev/null 2>&1 \
+  || { echo "universal helper fixture failed" >&2; exit 2; }
+sign_path "$UNIVERSAL"
+UNIVERSAL_MIXED="$WORK/pcm2text-universal-mixed"
+"$REAL_LIPO" -create "$GOOD" "$X86_STUB13" -output "$UNIVERSAL_MIXED" >/dev/null 2>&1 \
+  || { echo "mixed-minos universal fixture failed" >&2; exit 2; }
+sign_path "$UNIVERSAL_MIXED"
+
+# Framework variants.
+FW_FLAT="$WORK/fw-flat.framework"
+mkdir -p "$FW_FLAT/Resources"
+cp "$INFO_PLIST" "$FW_FLAT/Info.plist"
+"$CC" -dynamiclib -target arm64-apple-macos14.0 -install_name "$PCM2TEXT_CMLX_INSTALL_NAME" \
+  -o "$FW_FLAT/Cmlx" "$WORK/cmlx.c" >/dev/null 2>&1 \
+  || { echo "flat framework binary failed" >&2; exit 2; }
+printf 'MTLB fixture\n' > "$FW_FLAT/Resources/default.metallib"
+sign_path "$FW_FLAT"
+
+FW_MISSING_BIN="$WORK/fw-missing-bin.framework"
+mkdir -p "$FW_MISSING_BIN/Versions/A/Resources"
+cp "$INFO_PLIST" "$FW_MISSING_BIN/Versions/A/Resources/Info.plist"
+printf 'MTLB fixture\n' > "$FW_MISSING_BIN/Versions/A/Resources/default.metallib"
+ln -sfn A "$FW_MISSING_BIN/Versions/Current"
+ln -sfn Versions/Current/Cmlx "$FW_MISSING_BIN/Cmlx"
+ln -sfn Versions/Current/Resources "$FW_MISSING_BIN/Resources"
+
+FW_MISSING_INFO="$WORK/fw-missing-info.framework"
+cp -R "$FW" "$FW_MISSING_INFO"
+rm -f "$FW_MISSING_INFO/Versions/A/Resources/Info.plist"
+FW_MISSING_METALLIB="$WORK/fw-missing-metallib.framework"
+cp -R "$FW" "$FW_MISSING_METALLIB"
+rm -f "$FW_MISSING_METALLIB/Versions/A/Resources/default.metallib"
+FW_EMPTY_METALLIB="$WORK/fw-empty-metallib.framework"
+cp -R "$FW" "$FW_EMPTY_METALLIB"
+: > "$FW_EMPTY_METALLIB/Versions/A/Resources/default.metallib"
+FW_HEADERS="$WORK/fw-headers.framework"
+cp -R "$FW" "$FW_HEADERS"
+mkdir -p "$FW_HEADERS/Versions/A/Headers"
+printf '/* header */\n' > "$FW_HEADERS/Versions/A/Headers/fixture.h"
+FW_MODULES="$WORK/fw-modules.framework"
+cp -R "$FW" "$FW_MODULES"
+mkdir -p "$FW_MODULES/Versions/A/Modules"
+FW_PRIVATE_HEADERS="$WORK/fw-private-headers.framework"
+cp -R "$FW" "$FW_PRIVATE_HEADERS"
+mkdir -p "$FW_PRIVATE_HEADERS/Versions/A/PrivateHeaders"
+
+FW_WRONG_INSTALL="$WORK/fw-wrong-install.framework"
+build_framework "$FW_WRONG_INSTALL" 14.0 '@rpath/libwrong.dylib' "$WORK/cmlx.c" \
+  || { echo "wrong-install framework failed" >&2; exit 2; }
+FW_MINOS13="$WORK/fw-minos13.framework"
+build_framework "$FW_MINOS13" 13.0 "$PCM2TEXT_CMLX_INSTALL_NAME" "$WORK/cmlx.c" \
+  || { echo "minos13 framework failed" >&2; exit 2; }
+FW_ABS_RPATH="$WORK/fw-abs-rpath.framework"
+build_framework "$FW_ABS_RPATH" 14.0 "$PCM2TEXT_CMLX_INSTALL_NAME" "$WORK/cmlx.c" \
+  -Wl,-rpath,"$LEGACY_RPATH" \
+  || { echo "abs-rpath framework failed" >&2; exit 2; }
+FW_FOREIGN="$WORK/fw-foreign.framework"
+build_framework "$FW_FOREIGN" 14.0 "$PCM2TEXT_CMLX_INSTALL_NAME" "$WORK/cmlx-foreign.c" \
+  -L "$FAKE_LIBS" -lfake \
+  || { echo "foreign framework failed" >&2; exit 2; }
+FW_XKCP="$WORK/fw-xkcp.framework"
+build_framework "$FW_XKCP" 14.0 "$PCM2TEXT_CMLX_INSTALL_NAME" "$WORK/cmlx-xkcp.c" \
+  || { echo "xkcp framework failed" >&2; exit 2; }
+FW_UNIVERSAL="$WORK/fw-universal.framework"
+mkdir -p "$FW_UNIVERSAL/Versions/A"
+"$CC" -dynamiclib -target arm64-apple-macos14.0 -install_name "$PCM2TEXT_CMLX_INSTALL_NAME" \
+  -o "$WORK/cmlx-arm64" "$WORK/cmlx.c" >/dev/null 2>&1 \
+  || { echo "framework arm64 slice failed" >&2; exit 2; }
+"$CC" -dynamiclib -target x86_64-apple-macos14.0 -install_name "$PCM2TEXT_CMLX_INSTALL_NAME" \
+  -o "$WORK/cmlx-x86_64" "$WORK/cmlx.c" >/dev/null 2>&1 \
+  || { echo "framework x86_64 slice failed" >&2; exit 2; }
+"$REAL_LIPO" -create "$WORK/cmlx-arm64" "$WORK/cmlx-x86_64" \
+  -output "$FW_UNIVERSAL/Versions/A/Cmlx" >/dev/null 2>&1 \
+  || { echo "universal framework lipo failed" >&2; exit 2; }
+finish_framework_files "$FW_UNIVERSAL" || { echo "universal framework layout failed" >&2; exit 2; }
+sign_path "$FW_UNIVERSAL"
+FW_UNSIGNED="$WORK/fw-unsigned.framework"
+cp -R "$FW" "$FW_UNSIGNED"
+codesign --remove-signature "$FW_UNSIGNED" >/dev/null 2>&1 \
+  || { echo "cannot strip framework fixture signature" >&2; exit 2; }
+FW_SYMLINK="$WORK/fw-symlink.framework"
+ln -s "$FW" "$FW_SYMLINK"
+
+# Span dylib variants.
+SPAN_14="$WORK/span-14"
+build_span_source "$SPAN_14" "$WORK/span.c" 14.0 \
+  || { echo "span 14 fixture failed" >&2; exit 2; }
+SPAN_141="$WORK/span-141"
+build_span_source "$SPAN_141" "$WORK/span.c" 14.1 \
+  || { echo "span 14.1 fixture failed" >&2; exit 2; }
+SPAN_15="$WORK/span-15"
+build_span_source "$SPAN_15" "$WORK/span.c" 15.0 \
+  || { echo "span 15 fixture failed" >&2; exit 2; }
+SPAN_X86="$WORK/span-x86"
+"$CC" -dynamiclib -target x86_64-apple-macos14.0 -install_name "$SPAN_INSTALL" \
+  -o "$SPAN_X86" "$WORK/span.c" >/dev/null 2>&1 \
+  || { echo "span x86_64 fixture failed" >&2; exit 2; }
+sign_path "$SPAN_X86"
+SPAN_UNIVERSAL="$WORK/span-universal"
+"$REAL_LIPO" -create "$SPAN" "$SPAN_X86" -output "$SPAN_UNIVERSAL" >/dev/null 2>&1 \
+  || { echo "universal span fixture failed" >&2; exit 2; }
+sign_path "$SPAN_UNIVERSAL"
+SPAN_ABS_RPATH="$WORK/span-abs-rpath"
+build_span_source "$SPAN_ABS_RPATH" "$WORK/span.c" 14.0 -Wl,-rpath,"$LEGACY_RPATH" \
+  || { echo "span abs-rpath fixture failed" >&2; exit 2; }
+SPAN_REL_RPATH="$WORK/span-rel-rpath"
+cp "$SPAN" "$SPAN_REL_RPATH"
+install_name_tool -add_rpath '@loader_path' "$SPAN_REL_RPATH" >/dev/null 2>&1 \
+  || { echo "span relative-rpath add failed" >&2; exit 2; }
+sign_path "$SPAN_REL_RPATH"
+SPAN_FOREIGN="$WORK/span-foreign"
+build_span_source "$SPAN_FOREIGN" "$WORK/span-foreign.c" 14.0 -L "$FAKE_LIBS" -lfake \
+  || { echo "span foreign-dep fixture failed" >&2; exit 2; }
+SPAN_XKCP="$WORK/span-xkcp"
+build_span_source "$SPAN_XKCP" "$WORK/span-xkcp.c" 14.0 \
+  || { echo "span xkcp fixture failed" >&2; exit 2; }
+SPAN_UNSIGNED="$WORK/span-unsigned"
+cp "$SPAN" "$SPAN_UNSIGNED"
+codesign --remove-signature "$SPAN_UNSIGNED" >/dev/null 2>&1 \
+  || { echo "cannot strip span fixture signature" >&2; exit 2; }
+SPAN_SYMLINK="$WORK/span-symlink"
+ln -s "$SPAN" "$SPAN_SYMLINK"
+
+# Sidecar directory variants.
+LIBS_EXTRA="$WORK/libs-extra"
+cp -R "$LIBS" "$LIBS_EXTRA"
+printf 'extra\n' > "$LIBS_EXTRA/readme.txt"
+LIBS_OLD="$WORK/libs-old-sidecars"
+cp -R "$LIBS" "$LIBS_OLD"
+printf 'legacy\n' > "$LIBS_OLD/libtranscribe.dylib"
+printf 'legacy\n' > "$LIBS_OLD/libggml.dylib"
+LIBS_OLD_GGML="$WORK/libs-old-libggml"
+cp -R "$LIBS" "$LIBS_OLD_GGML"
+printf 'legacy\n' > "$LIBS_OLD_GGML/libggml.dylib"
+LIBS_NO_FRAMEWORK="$WORK/libs-no-framework"
+mkdir -p "$LIBS_NO_FRAMEWORK"
+cp "$SPAN" "$LIBS_NO_FRAMEWORK/libswiftCompatibilitySpan.dylib"
+LIBS_NO_SPAN="$WORK/libs-no-span"
+mkdir -p "$LIBS_NO_SPAN"
+cp -R "$FW" "$LIBS_NO_SPAN/Cmlx.framework"
+LIBS_BAD_FRAMEWORK="$WORK/libs-bad-framework"
+mkdir -p "$LIBS_BAD_FRAMEWORK"
+cp -R "$FW_MISSING_METALLIB" "$LIBS_BAD_FRAMEWORK/Cmlx.framework"
+cp "$SPAN" "$LIBS_BAD_FRAMEWORK/libswiftCompatibilitySpan.dylib"
+LIBS_SYMLINK="$WORK/libs-symlink"
+ln -s "$LIBS" "$LIBS_SYMLINK"
+
+# App variants.
+make_app() { # <app> <helper> <libs>
+  local app="$1" helper="$2" libs="$3"
+  mkdir -p "$app/Contents/Resources"
+  cp "$helper" "$app/Contents/Resources/pcm2text"
+  chmod 0755 "$app/Contents/Resources/pcm2text"
+  cp -R "$libs" "$app/Contents/Resources/pcm2text-libs"
+}
+APP_GOOD="$WORK/app-good"
+make_app "$APP_GOOD" "$GOOD" "$LIBS"
+APP_EMPTY="$WORK/app-empty"
+mkdir -p "$APP_EMPTY"
+APP_BAD_HELPER="$WORK/app-bad-helper"
+make_app "$APP_BAD_HELPER" "$MINOS13" "$LIBS"
+APP_BAD_LIBS="$WORK/app-bad-libs"
+make_app "$APP_BAD_LIBS" "$GOOD" "$LIBS"
+printf 'legacy\n' > "$APP_BAD_LIBS/Contents/Resources/pcm2text-libs/libtranscribe.dylib"
+APP_BAD_FRAMEWORK="$WORK/app-bad-framework"
+make_app "$APP_BAD_FRAMEWORK" "$GOOD" "$LIBS"
+rm -rf "$APP_BAD_FRAMEWORK/Contents/Resources/pcm2text-libs/Cmlx.framework"
+cp -R "$FW_MISSING_METALLIB" "$APP_BAD_FRAMEWORK/Contents/Resources/pcm2text-libs/Cmlx.framework"
+
+# Build-helper --verify-only staging directory.
+GOOD_STAGE="$WORK/stage-good"
+mkdir -p "$GOOD_STAGE/pcm2text-libs"
+cp "$GOOD" "$GOOD_STAGE/pcm2text"
+chmod 0755 "$GOOD_STAGE/pcm2text"
+cp -R "$FW" "$GOOD_STAGE/pcm2text-libs/Cmlx.framework"
+cp "$SPAN" "$GOOD_STAGE/pcm2text-libs/libswiftCompatibilitySpan.dylib"
+
+# ---- low-level verify-r4 checks ---------------------------------------------
+echo "==> verify-r4 low-level checks"
+
+run_r4 pcm2text_normalize_archs "  arm64   x86_64 "
+CASES=$((CASES + 1))
+if [ "$R4_RC" -eq 0 ] && [ "$R4_STDOUT" = "arm64 x86_64" ]; then
+  ok "pcm2text_normalize_archs collapses and trims arch lists"
+else
+  bad "pcm2text_normalize_archs collapses and trims arch lists (got '$R4_STDOUT')"
+fi
+run_r4 pcm2text_normalize_archs "arm64"
+CASES=$((CASES + 1))
+if [ "$R4_RC" -eq 0 ] && [ "$R4_STDOUT" = "arm64" ]; then
+  ok "pcm2text_normalize_archs keeps a single arch"
+else
+  bad "pcm2text_normalize_archs keeps a single arch (got '$R4_STDOUT')"
+fi
+
+run_r4 pcm2text_version_le 14.0 14.0; expect_check_pass "version_le 14.0 <= 14.0"
+run_r4 pcm2text_version_le 13.5 14.0; expect_check_pass "version_le 13.5 <= 14.0"
+run_r4 pcm2text_version_le 14 14.0; expect_check_pass "version_le 14 <= 14.0"
+run_r4 pcm2text_version_le 14.1 14.0; expect_check_fail "version_le rejects 14.1 > 14.0" ""
+run_r4 pcm2text_version_le 15.0 14.0; expect_check_fail "version_le rejects 15.0 > 14.0" ""
+run_r4 pcm2text_version_le "" 14.0; expect_check_fail "version_le rejects empty version" ""
+run_r4 pcm2text_version_le 14.0 ""; expect_check_fail "version_le rejects empty max" ""
+
+run_r4 pcm2text_minos_pairs "$GOOD"; expect_check_pass "minos_pairs reads single-arch helper"
+CASES=$((CASES + 1))
+if grep -qE '(default|arm64) 14\.0' "$R4_SUB"; then
+  ok "minos_pairs reports minos 14.0 for arm64 helper"
+else
+  bad "minos_pairs reports minos 14.0 for arm64 helper (got '$R4_STDOUT')"
+fi
+run_r4 pcm2text_arch_minos "$GOOD" arm64
+CASES=$((CASES + 1))
+if [ "$R4_RC" -eq 0 ] && [ "$R4_STDOUT" = "14.0" ]; then
+  ok "arch_minos returns 14.0 for arm64 helper"
+else
+  bad "arch_minos returns 14.0 for arm64 helper (rc=$R4_RC, got '$R4_STDOUT')"
+fi
+run_r4 pcm2text_arch_minos "$WORK/text" arm64; expect_check_fail "arch_minos fails when no minos are reported" ""
+
+run_r4 pcm2text_check_minos "$GOOD" arm64; expect_check_pass "check_minos arm64 14.0 passes"
+run_r4 pcm2text_check_minos "$MINOS13" arm64; expect_check_fail "check_minos rejects minos 13.0" "minos is not 14.0: arm64=13.0"
+run_r4 pcm2text_check_minos "$MINOS15" arm64; expect_check_fail "check_minos rejects minos 15.0" "minos is not 14.0: arm64=15.0"
+run_r4 pcm2text_check_minos "$UNIVERSAL" arm64 x86_64; expect_check_pass "check_minos acceptance both universal slices at 14.0"
+run_r4 pcm2text_check_minos "$UNIVERSAL_MIXED" arm64 x86_64; expect_check_fail "check_minos rejects mixed universal minos" "x86_64=13.0"
+run_r4 pcm2text_check_minos "$UNIVERSAL" i386; expect_check_fail "check_minos reports missing slice" "missing minos for slice(s): i386"
+run_r4 pcm2text_check_minos "$WORK/text" arm64; expect_check_fail "check_minos rejects non-Mach-O text" "vtool -show-build reported no minos"
+
+run_r4 pcm2text_check_span_minos "$SPAN"; expect_check_pass "check_span_minos accepts minos 11.0"
+run_r4 pcm2text_check_span_minos "$SPAN_14"; expect_check_pass "check_span_minos accepts minos 14.0"
+run_r4 pcm2text_check_span_minos "$SPAN_141"; expect_check_fail "check_span_minos rejects minos 14.1" "minos exceeds 14.0: arm64=14.1"
+run_r4 pcm2text_check_span_minos "$SPAN_15"; expect_check_fail "check_span_minos rejects minos 15.0" "minos exceeds 14.0: arm64=15.0"
+
+run_r4 pcm2text_check_arm64_only "$GOOD"; expect_check_pass "check_arm64_only accepts arm64 helper"
+run_r4 pcm2text_check_arm64_only "$UNIVERSAL"; expect_check_fail "check_arm64_only rejects universal helper" "x86_64 slice present (must be arm64-only)"
+run_r4 pcm2text_check_arm64_only "$X86_ONLY"; expect_check_fail "check_arm64_only rejects x86_64-only helper" "x86_64 slice present (must be arm64-only)"
+run_r4 pcm2text_check_arm64_only "$ARM64E"; expect_check_fail "check_arm64_only rejects arm64e-only helper" "expected only arm64 slice (lipo -archs: arm64e)"
+run_r4 pcm2text_check_arm64_only "$WORK/text"; expect_check_fail "check_arm64_only reports lipo failure on text" "lipo -archs failed"
+
+run_r4 pcm2text_check_has_arm64 "$GOOD"; expect_check_pass "check_has_arm64 accepts arm64 helper"
+run_r4 pcm2text_check_has_arm64 "$UNIVERSAL"; expect_check_pass "check_has_arm64 accepts universal arm64+x86_64"
+run_r4 pcm2text_check_has_arm64 "$X86_ONLY"; expect_check_fail "check_has_arm64 rejects x86_64-only" "arm64 slice missing"
+run_r4 pcm2text_check_has_arm64 "$ARM64E"; expect_check_fail "check_has_arm64 rejects arm64e-only" "arm64 slice missing"
+
+run_r4 pcm2text_rpaths "$GOOD"
+CASES=$((CASES + 1))
+if [ "$R4_RC" -eq 0 ] && [ "$R4_STDOUT" = "$PCM2TEXT_HELPER_RPATH" ]; then
+  ok "rpaths prints the single helper rpath"
+else
+  bad "rpaths prints the single helper rpath (got '$R4_STDOUT')"
+fi
+run_r4 pcm2text_check_rpaths "$GOOD" main; expect_check_pass "check_rpaths main accepts helper rpath"
+run_r4 pcm2text_check_rpaths "$NO_RPATH" main; expect_check_fail "check_rpaths main rejects missing rpath" "missing rpath @executable_path/pcm2text-libs"
+run_r4 pcm2text_check_rpaths "$BAD_RPATH" main; expect_check_fail "check_rpaths main rejects absolute rpath" "unexpected rpath(s): /opt/build-toolchain/lib"
+run_r4 pcm2text_check_rpaths "$EXTRA_RPATH" main; expect_check_fail "check_rpaths main rejects extra rpath" "unexpected rpath(s): @loader_path"
+run_r4 pcm2text_check_rpaths "$FW/Versions/A/Cmlx" sidecar; expect_check_pass "check_rpaths sidecar accepts framework binary without rpath"
+run_r4 pcm2text_check_rpaths "$SPAN" sidecar; expect_check_pass "check_rpaths sidecar accepts span without rpath"
+run_r4 pcm2text_check_rpaths "$SPAN_REL_RPATH" sidecar; expect_check_pass "check_rpaths sidecar accepts relative @loader_path rpath"
+run_r4 pcm2text_check_rpaths "$SPAN_ABS_RPATH" sidecar; expect_check_fail "check_rpaths sidecar rejects absolute rpath" "build-machine rpath(s): /opt/build-toolchain/lib"
+run_r4 pcm2text_check_rpaths "$FW_ABS_RPATH/Versions/A/Cmlx" sidecar; expect_check_fail "check_rpaths sidecar rejects framework absolute rpath" "build-machine rpath(s): /opt/build-toolchain/lib"
+
+run_r4 pcm2text_otool_deps "$GOOD"; expect_check_pass "otool_deps lists helper dependencies"
+CASES=$((CASES + 1))
+if grep -qF '@rpath/Cmlx.framework/Versions/A/Cmlx' "$R4_SUB" && grep -qF '@rpath/libswiftCompatibilitySpan.dylib' "$R4_SUB"; then
+  ok "otool_deps includes both @rpath sidecars"
+else
+  bad "otool_deps includes both @rpath sidecars (got '$R4_STDOUT')"
+fi
+run_r4 pcm2text_check_otool "$GOOD" main; expect_check_pass "check_otool main accepts system + Cmlx + span"
+run_r4 pcm2text_check_otool "$EXEC_DEPS" main; expect_check_pass "check_otool main accepts @executable_path sidecar dependency form"
+run_r4 pcm2text_check_otool "$FOREIGN_DEP" main; expect_check_fail "check_otool main rejects foreign dependency" "non-system dependencies: @rpath/libfake.dylib"
+run_r4 pcm2text_check_otool "$NO_CMLX" main; expect_check_fail "check_otool main reports missing Cmlx" "missing required dependency: Cmlx.framework/Versions/A/Cmlx"
+run_r4 pcm2text_check_otool "$NO_SPAN" main; expect_check_fail "check_otool main reports missing span" "missing required dependency: libswiftCompatibilitySpan.dylib"
+run_r4 pcm2text_check_otool "$FW/Versions/A/Cmlx" cmlx; expect_check_pass "check_otool cmlx accepts framework binary"
+run_r4 pcm2text_check_otool "$FW_FOREIGN/Versions/A/Cmlx" cmlx; expect_check_fail "check_otool cmlx rejects foreign dependency" "non-system dependencies: @rpath/libfake.dylib"
+run_r4 pcm2text_check_otool "$SPAN" dylib; expect_check_pass "check_otool dylib accepts span"
+run_r4 pcm2text_check_otool "$SPAN_FOREIGN" dylib; expect_check_fail "check_otool dylib rejects foreign dependency" "non-system dependencies: @rpath/libfake.dylib"
+run_r4 pcm2text_check_otool "$WORK/text" main; expect_check_fail "check_otool rejects non-Mach-O text" "otool -L listed no dependencies"
+
+run_r4 pcm2text_check_install_name "$FW/Versions/A/Cmlx" "$PCM2TEXT_CMLX_INSTALL_NAME"; expect_check_pass "check_install_name accepts Cmlx framework id"
+run_r4 pcm2text_check_install_name "$FW_WRONG_INSTALL/Versions/A/Cmlx" "$PCM2TEXT_CMLX_INSTALL_NAME"; expect_check_fail "check_install_name rejects wrong id" "install name @rpath/libwrong.dylib != @rpath/Cmlx.framework/Versions/A/Cmlx"
+run_r4 pcm2text_check_install_name "$SPAN" "$SPAN_INSTALL"; expect_check_pass "check_install_name accepts span id"
+
+run_r4 pcm2text_check_symbols "$GOOD"; expect_check_pass "check_symbols accepts helper without XKCP symbols"
+run_r4 pcm2text_check_symbols "$XKCP_HELPER"; expect_check_fail "check_symbols rejects XKCP symbol" "forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s)"
+run_r4 pcm2text_check_symbols "$KANGAROO_HELPER"; expect_check_fail "check_symbols rejects Kangaroo symbol" "forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s)"
+run_r4 pcm2text_check_symbols "$LOWER_XKCP_HELPER"; expect_check_fail "check_symbols matches lowercase xkcp" "forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s)"
+run_r4 pcm2text_check_symbols "$FW_XKCP/Versions/A/Cmlx"; expect_check_fail "check_symbols rejects framework Keccak symbol" "forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s)"
+run_r4 pcm2text_check_symbols "$SPAN_XKCP"; expect_check_fail "check_symbols rejects span FIPS202 symbol" "forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s)"
+run_r4 pcm2text_check_symbols "$WORK/does-not-exist"; expect_check_fail "check_symbols reports nm failure" "nm failed"
+
+run_r4 pcm2text_check_strings "$GOOD"; expect_check_pass "check_strings accepts all required markers"
+run_r4 pcm2text_check_strings "$MISSING_MARKER"; expect_check_fail "check_strings reports missing marker" "missing marker '{\"status\":\"loading model\"}'"
+run_r4 pcm2text_check_strings "$FORBIDDEN_STUB"; expect_check_fail "check_strings rejects PCM2TEXT_STUB_ marker" "contains forbidden marker 'PCM2TEXT_STUB_'"
+run_r4 pcm2text_check_strings "$FORBIDDEN_PREBUILT"; expect_check_fail "check_strings rejects prebuilt-dlopen marker" "contains forbidden marker 'prebuilt-dlopen'"
+run_r4 pcm2text_check_strings "$WORK/text"; expect_check_fail "check_strings reports missing markers on text" "missing marker 'pcm2text - local transcription helper (loopback only)'"
+
+run_r4 pcm2text_framework_binary "$FW"
+CASES=$((CASES + 1))
+if [ "$R4_RC" -eq 0 ] && [ "$R4_STDOUT" = "$FW/Versions/A/Cmlx" ]; then
+  ok "framework_binary finds Versions/A/Cmlx"
+else
+  bad "framework_binary finds Versions/A/Cmlx (got '$R4_STDOUT')"
+fi
+run_r4 pcm2text_framework_binary "$FW_FLAT"
+CASES=$((CASES + 1))
+if [ "$R4_RC" -eq 0 ] && [ "$R4_STDOUT" = "$FW_FLAT/Cmlx" ]; then
+  ok "framework_binary finds flat Cmlx"
+else
+  bad "framework_binary finds flat Cmlx (got '$R4_STDOUT')"
+fi
+run_r4 pcm2text_framework_binary "$FW_MISSING_BIN"; expect_check_fail "framework_binary fails when binary is absent" ""
+
+run_r4 pcm2text_framework_metallib "$FW"
+CASES=$((CASES + 1))
+if [ "$R4_RC" -eq 0 ] && [ "$R4_STDOUT" = "$FW/Versions/A/Resources/default.metallib" ]; then
+  ok "framework_metallib finds Versions/A/Resources/default.metallib"
+else
+  bad "framework_metallib finds Versions/A/Resources/default.metallib (got '$R4_STDOUT')"
+fi
+run_r4 pcm2text_framework_metallib "$FW_FLAT"
+CASES=$((CASES + 1))
+if [ "$R4_RC" -eq 0 ] && [ "$R4_STDOUT" = "$FW_FLAT/Resources/default.metallib" ]; then
+  ok "framework_metallib finds flat Resources/default.metallib"
+else
+  bad "framework_metallib finds flat Resources/default.metallib (got '$R4_STDOUT')"
+fi
+run_r4 pcm2text_framework_metallib "$FW_MISSING_METALLIB"; expect_check_fail "framework_metallib fails when missing" ""
+run_r4 pcm2text_framework_metallib "$FW_EMPTY_METALLIB"; expect_check_fail "framework_metallib fails when empty" ""
+
+run_r4 pcm2text_check_framework_layout "$FW"; expect_check_pass "framework layout accepts standard framework"
+run_r4 pcm2text_check_framework_layout "$FW_FLAT"; expect_check_pass "framework layout accepts flat framework"
+run_r4 pcm2text_check_framework_layout "$FW_MISSING_INFO"; expect_check_fail "framework layout reports missing Info.plist" "missing:Info.plist"
+run_r4 pcm2text_check_framework_layout "$FW_MISSING_METALLIB"; expect_check_fail "framework layout reports missing metallib" "missing:Resources/default.metallib"
+run_r4 pcm2text_check_framework_layout "$FW_EMPTY_METALLIB"; expect_check_fail "framework layout reports empty metallib" "missing:Resources/default.metallib"
+run_r4 pcm2text_check_framework_layout "$FW_HEADERS"; expect_check_fail "framework layout rejects Headers" "present:Headers"
+run_r4 pcm2text_check_framework_layout "$FW_MODULES"; expect_check_fail "framework layout rejects Modules" "present:Modules"
+run_r4 pcm2text_check_framework_layout "$FW_PRIVATE_HEADERS"; expect_check_fail "framework layout rejects PrivateHeaders" "present:PrivateHeaders"
+run_r4 pcm2text_check_framework_layout "$WORK/does-not-exist"; expect_check_fail "framework layout reports missing directory" "framework directory missing"
+
+run_r4 pcm2text_libs_entry_matches "$GOOD" "$GOOD"; expect_check_pass "libs_entry_matches identical files"
+cp "$GOOD" "$WORK/good-copy"
+run_r4 pcm2text_libs_entry_matches "$GOOD" "$WORK/good-copy"; expect_check_pass "libs_entry_matches copied files"
+printf 'different\n' > "$WORK/good-different"
+run_r4 pcm2text_libs_entry_matches "$GOOD" "$WORK/good-different"; expect_check_fail "libs_entry_matches rejects differing files" ""
+run_r4 pcm2text_libs_entry_matches "$FW" "$FW"; expect_check_pass "libs_entry_matches identical directories"
+run_r4 pcm2text_libs_entry_matches "$FW" "$FW_MISSING_INFO"; expect_check_fail "libs_entry_matches rejects differing directories" ""
+run_r4 pcm2text_libs_entry_matches "$GOOD" "$FW"; expect_check_fail "libs_entry_matches rejects file vs directory" ""
+
+run_r4 pcm2text_report_failure "fixture label" dist "failure message" "fixture hint"
+expect_r4_fail "report_failure dist emits BAD with hint" "BAD   fixture label failure message fixture hint"
+run_r4 pcm2text_report_failure "fixture label" payload "failure message" "fixture hint"
+expect_r4_fail "report_failure payload emits gate2 with hint" "gate2 fixture label failure message | fixture hint" gate2
+
+# ---- high-level verify-r4 checks --------------------------------------------
+echo "==> verify-r4 check_pcm2text_binary"
+run_r4 check_pcm2text_binary "$GOOD" "fixture helper" dist
+expect_r4_pass "arm64 minos-14 signed helper with sidecars passes"
+run_r4 check_pcm2text_binary "$UNIVERSAL" "fixture helper" dist
+expect_r4_fail "universal helper is rejected" "failed the arm64-only architecture check" BAD "x86_64 slice present"
+run_r4 check_pcm2text_binary "$X86_ONLY" "fixture helper" dist
+expect_r4_fail "x86_64-only helper is rejected" "failed the arm64-only architecture check" BAD "x86_64 slice present"
+run_r4 check_pcm2text_binary "$ARM64E" "fixture helper" dist
+expect_r4_fail "arm64e-only helper is rejected" "failed the arm64-only architecture check" BAD "expected only arm64 slice"
+run_r4 check_pcm2text_binary "$MINOS13" "fixture helper" dist
+expect_r4_fail "minos 13.0 helper is rejected" "failed the minos == 14.0 check" BAD "minos is not 14.0: arm64=13.0"
+run_r4 check_pcm2text_binary "$MINOS15" "fixture helper" dist
+expect_r4_fail "minos 15.0 helper is rejected" "failed the minos == 14.0 check" BAD "minos is not 14.0: arm64=15.0"
+run_r4 check_pcm2text_binary "$NO_RPATH" "fixture helper" dist
+expect_r4_fail "helper without rpath is rejected" "failed the rpath check" BAD "missing rpath @executable_path/pcm2text-libs"
+run_r4 check_pcm2text_binary "$BAD_RPATH" "fixture helper" dist
+expect_r4_fail "helper with build-machine rpath is rejected" "failed the rpath check" BAD "unexpected rpath(s): /opt/build-toolchain/lib"
+run_r4 check_pcm2text_binary "$EXTRA_RPATH" "fixture helper" dist
+expect_r4_fail "helper with extra rpath is rejected" "failed the rpath check" BAD "unexpected rpath(s): @loader_path"
+run_r4 check_pcm2text_binary "$FOREIGN_DEP" "fixture helper" dist
+expect_r4_fail "helper with foreign dependency is rejected" "failed the otool -L check" BAD "non-system dependencies"
+run_r4 check_pcm2text_binary "$NO_CMLX" "fixture helper" dist
+expect_r4_fail "helper missing Cmlx is rejected" "failed the otool -L check" BAD "missing required dependency: Cmlx.framework/Versions/A/Cmlx"
+run_r4 check_pcm2text_binary "$NO_SPAN" "fixture helper" dist
+expect_r4_fail "helper missing span dylib is rejected" "failed the otool -L check" BAD "missing required dependency: libswiftCompatibilitySpan.dylib"
+run_r4 check_pcm2text_binary "$XKCP_HELPER" "fixture helper" dist
+expect_r4_fail "helper with XKCP symbol is rejected" "failed the symbol check" BAD "forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s)"
+run_r4 check_pcm2text_binary "$MISSING_MARKER" "fixture helper" dist
+expect_r4_fail "helper missing required marker is rejected" "failed the marker check" BAD "missing marker '{\"status\":\"loading model\"}'"
+run_r4 check_pcm2text_binary "$FORBIDDEN_STUB" "fixture helper" dist
+expect_r4_fail "helper carrying stub marker is rejected" "failed the marker check" BAD "contains forbidden marker 'PCM2TEXT_STUB_'"
+run_r4 check_pcm2text_binary "$UNSIGNED" "fixture helper" dist
+expect_r4_fail "unsigned helper is rejected" "fails codesign --verify --strict" BAD "run ./packaging/build-engine.sh"
 run_r4 check_pcm2text_binary "$NOEXEC" "fixture helper" dist
-expect_r4_fail "non-executable helper is rejected" "is not executable"
-
+expect_r4_fail "non-executable helper is rejected" "is not executable" BAD "run ./packaging/build-engine.sh"
 run_r4 check_pcm2text_binary "$WORK/does-not-exist" "fixture helper" dist
-expect_r4_fail "missing helper is rejected" "is missing"
-
-# payload severity maps every failure to gate2 and missing to gate2 too.
+expect_r4_fail "missing helper is rejected" "is missing" BAD "run ./packaging/build-engine.sh"
+run_r4 check_pcm2text_binary "$EXEC_DEPS" "fixture helper" dist
+expect_r4_pass "helper using @executable_path dependency form passes"
 run_r4 check_pcm2text_binary "$WORK/does-not-exist" "payload helper" payload
-expect_r4_fail "payload severity reports a missing helper through gate 2" "payload helper is missing" gate2
-
+expect_r4_fail "payload severity reports missing helper through gate 2" "payload helper is missing" gate2 "rebuild with ./packaging/build-installer.sh --build-app"
 run_r4 check_pcm2text_binary "$MINOS13" "payload helper" payload
-expect_r4_fail "payload severity reports minos through gate 2" "minos exceeds 12.0" gate2
+expect_r4_fail "payload severity reports minos through gate 2" "payload helper failed the minos == 14.0 check" gate2 "rebuild with ./packaging/build-installer.sh --build-app"
+run_r4 check_pcm2text_binary "$FORBIDDEN_STUB" "payload helper" payload
+expect_r4_fail "payload severity reports markers through gate 2" "payload helper failed the marker check" gate2 "rebuild with ./packaging/build-installer.sh --build-app"
 
-echo "==> verify-r4 check_pcm2text_sidecars"
-run_r4 check_pcm2text_sidecars "$GOOD_LIBS" "fixture sidecars" dist
-expect_r4_pass "five signed sidecars pass"
+echo "==> verify-r4 check_pcm2text_framework"
+run_r4 check_pcm2text_framework "$FW" "fixture framework" dist
+expect_r4_pass "standard signed arm64 minos-14 framework passes"
+run_r4 check_pcm2text_framework "$WORK/does-not-exist" "fixture framework" dist
+expect_r4_fail "missing framework is rejected" "fixture framework is missing"
+run_r4 check_pcm2text_framework "$FW_SYMLINK" "fixture framework" dist
+expect_r4_fail "symlink framework directory is rejected" "fixture framework is missing"
+run_r4 check_pcm2text_framework "$FW_MISSING_INFO" "fixture framework" dist
+expect_r4_fail "framework missing Info.plist is rejected" "failed the framework layout check" BAD "missing:Info.plist"
+run_r4 check_pcm2text_framework "$FW_MISSING_METALLIB" "fixture framework" dist
+expect_r4_fail "framework missing metallib is rejected" "failed the framework layout check" BAD "missing:Resources/default.metallib"
+run_r4 check_pcm2text_framework "$FW_HEADERS" "fixture framework" dist
+expect_r4_fail "framework with Headers is rejected" "failed the framework layout check" BAD "present:Headers"
+run_r4 check_pcm2text_framework "$FW_MODULES" "fixture framework" dist
+expect_r4_fail "framework with Modules is rejected" "failed the framework layout check" BAD "present:Modules"
+run_r4 check_pcm2text_framework "$FW_MISSING_BIN" "fixture framework" dist
+expect_r4_fail "framework without Cmlx binary is rejected" "has no Cmlx binary"
+run_r4 check_pcm2text_framework "$FW_UNSIGNED" "fixture framework" dist
+expect_r4_fail "unsigned framework is rejected" "fails codesign --verify --strict"
+run_r4 check_pcm2text_framework "$FW_UNIVERSAL" "fixture framework" dist
+expect_r4_fail "universal framework is rejected" "failed the arm64-only architecture check" BAD "x86_64 slice present"
+run_r4 check_pcm2text_framework "$FW_MINOS13" "fixture framework" dist
+expect_r4_fail "minos 13.0 framework is rejected" "failed the minos == 14.0 check" BAD "minos is not 14.0: arm64=13.0"
+run_r4 check_pcm2text_framework "$FW_WRONG_INSTALL" "fixture framework" dist
+expect_r4_fail "framework with wrong install name is rejected" "failed the install name check" BAD "install name @rpath/libwrong.dylib"
+run_r4 check_pcm2text_framework "$FW_ABS_RPATH" "fixture framework" dist
+expect_r4_fail "framework with absolute rpath is rejected" "failed the rpath check" BAD "build-machine rpath(s): /opt/build-toolchain/lib"
+run_r4 check_pcm2text_framework "$FW_FOREIGN" "fixture framework" dist
+expect_r4_fail "framework with foreign dependency is rejected" "failed the otool -L check" BAD "non-system dependencies: @rpath/libfake.dylib"
+run_r4 check_pcm2text_framework "$FW_XKCP" "fixture framework" dist
+expect_r4_fail "framework with Keccak symbol is rejected" "failed the symbol check" BAD "forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s)"
+run_r4 check_pcm2text_framework "$FW_MINOS13" "payload framework" payload
+expect_r4_fail "payload severity reports framework minos through gate 2" "payload framework failed the minos == 14.0 check" gate2 "rebuild with ./packaging/build-installer.sh --build-app"
 
-mkdir -p "$WORK/libs-missing-metal"
-cp "$GOOD_LIBS"/*.dylib "$WORK/libs-missing-metal/"
-rm -f "$WORK/libs-missing-metal/libggml-metal.dylib"
-run_r4 check_pcm2text_sidecars "$WORK/libs-missing-metal" "fixture sidecars" dist
-expect_r4_fail "missing sidecar is rejected" "missing:libggml-metal.dylib"
+echo "==> verify-r4 check_pcm2text_span_dylib"
+run_r4 check_pcm2text_span_dylib "$SPAN" "fixture span" dist
+expect_r4_pass "signed arm64 minos-11 span dylib passes"
+run_r4 check_pcm2text_span_dylib "$SPAN_14" "fixture span" dist
+expect_r4_pass "arm64 minos-14 span dylib passes"
+run_r4 check_pcm2text_span_dylib "$SPAN_UNIVERSAL" "fixture span" dist
+expect_r4_pass "universal arm64+x86_64 span dylib passes"
+run_r4 check_pcm2text_span_dylib "$SPAN_REL_RPATH" "fixture span" dist
+expect_r4_pass "span with relative @loader_path rpath passes"
+run_r4 check_pcm2text_span_dylib "$WORK/does-not-exist" "fixture span" dist
+expect_r4_fail "missing span is rejected" "fixture span is missing"
+run_r4 check_pcm2text_span_dylib "$SPAN_SYMLINK" "fixture span" dist
+expect_r4_fail "symlink span dylib is rejected" "fixture span is missing"
+run_r4 check_pcm2text_span_dylib "$SPAN_UNSIGNED" "fixture span" dist
+expect_r4_fail "unsigned span is rejected" "fails codesign --verify --strict"
+run_r4 check_pcm2text_span_dylib "$SPAN_X86" "fixture span" dist
+expect_r4_fail "x86_64-only span is rejected" "failed the arm64 slice check" BAD "arm64 slice missing"
+run_r4 check_pcm2text_span_dylib "$SPAN_141" "fixture span" dist
+expect_r4_fail "span minos 14.1 is rejected" "failed the minos <= 14.0 check" BAD "minos exceeds 14.0: arm64=14.1"
+run_r4 check_pcm2text_span_dylib "$SPAN_15" "fixture span" dist
+expect_r4_fail "span minos 15.0 is rejected" "failed the minos <= 14.0 check" BAD "minos exceeds 14.0: arm64=15.0"
+run_r4 check_pcm2text_span_dylib "$SPAN_ABS_RPATH" "fixture span" dist
+expect_r4_fail "span with absolute rpath is rejected" "failed the rpath check" BAD "build-machine rpath(s): /opt/build-toolchain/lib"
+run_r4 check_pcm2text_span_dylib "$SPAN_FOREIGN" "fixture span" dist
+expect_r4_fail "span with foreign dependency is rejected" "failed the otool -L check" BAD "non-system dependencies: @rpath/libfake.dylib"
+run_r4 check_pcm2text_span_dylib "$SPAN_XKCP" "fixture span" dist
+expect_r4_fail "span with FIPS202 symbol is rejected" "failed the symbol check" BAD "forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s)"
+run_r4 check_pcm2text_span_dylib "$SPAN_15" "payload span" payload
+expect_r4_fail "payload severity reports span minos through gate 2" "payload span failed the minos <= 14.0 check" gate2 "rebuild with ./packaging/build-installer.sh --build-app"
 
-mkdir -p "$WORK/libs-extra"
-cp "$GOOD_LIBS"/*.dylib "$WORK/libs-extra/"
-printf 'extra\n' > "$WORK/libs-extra/extra.txt"
-run_r4 check_pcm2text_sidecars "$WORK/libs-extra" "fixture sidecars" dist
-expect_r4_fail "unexpected sidecar entry is rejected" "unexpected-entry:extra.txt"
-
-mkdir -p "$WORK/libs-metal-universal"
-cp "$GOOD_LIBS"/*.dylib "$WORK/libs-metal-universal/"
-build_sidecar "$WORK/libs-metal-universal/libggml-metal.dylib" dual 12.0 \
-  || { echo "fixture metal dual failed" >&2; exit 2; }
-run_r4 check_pcm2text_sidecars "$WORK/libs-metal-universal" "fixture sidecars" dist
-expect_r4_fail "universal libggml-metal.dylib is rejected (must be arm64-only)" "arch:libggml-metal.dylib"
-
-mkdir -p "$WORK/libs-unsigned"
-cp "$GOOD_LIBS"/*.dylib "$WORK/libs-unsigned/"
-codesign --remove-signature "$WORK/libs-unsigned/libggml.dylib" >/dev/null 2>&1 || true
-run_r4 check_pcm2text_sidecars "$WORK/libs-unsigned" "fixture sidecars" dist
-expect_r4_fail "unsigned sidecar is rejected" "unsigned:libggml.dylib"
-
-mkdir -p "$WORK/libs-minos13"
-cp "$GOOD_LIBS"/*.dylib "$WORK/libs-minos13/"
-build_sidecar "$WORK/libs-minos13/libggml-metal.dylib" arm64 13.0 \
-  || { echo "fixture metal minos13 failed" >&2; exit 2; }
-run_r4 check_pcm2text_sidecars "$WORK/libs-minos13" "fixture sidecars" dist
-expect_r4_fail "sidecar with minos 13.0 is rejected" "minos:libggml-metal.dylib"
-
-run_r4 check_pcm2text_sidecars "$WORK/no-such-dir" "fixture sidecars" payload
-expect_r4_fail "missing sidecar directory reports gate2 for payload severity" "sidecar directory is missing" gate2
+echo "==> verify-r4 check_pcm2text_libs"
+run_r4 check_pcm2text_libs "$LIBS" "fixture sidecars" dist
+expect_r4_pass "Cmlx.framework plus span sidecar directory passes"
+run_r4 check_pcm2text_libs "$LIBS_EXTRA" "fixture sidecars" dist
+expect_r4_fail "unexpected extra entry is rejected" "unexpected-entry:readme.txt"
+run_r4 check_pcm2text_libs "$LIBS_OLD" "fixture sidecars" dist
+expect_r4_fail "legacy sidecars are rejected" "unexpected-entry:libtranscribe.dylib" BAD "unexpected-entry:libggml.dylib"
+run_r4 check_pcm2text_libs "$WORK/does-not-exist" "fixture sidecars" dist
+expect_r4_fail "missing sidecar directory is rejected" "directory is missing" BAD "run ./packaging/build-engine.sh"
+run_r4 check_pcm2text_libs "$LIBS_SYMLINK" "fixture sidecars" dist
+expect_r4_fail "symlink sidecar directory is rejected" "directory is missing"
+run_r4 check_pcm2text_libs "$LIBS_NO_FRAMEWORK" "fixture sidecars" dist
+expect_r4_fail "missing Cmlx.framework is rejected" "Cmlx.framework is missing"
+run_r4 check_pcm2text_libs "$LIBS_NO_SPAN" "fixture sidecars" dist
+expect_r4_fail "missing span dylib is rejected" "libswiftCompatibilitySpan.dylib is missing"
+run_r4 check_pcm2text_libs "$LIBS_BAD_FRAMEWORK" "fixture sidecars" dist
+expect_r4_fail "bad framework inside libs is rejected" "Cmlx.framework failed the framework layout check" BAD "missing:Resources/default.metallib"
+run_r4 check_pcm2text_libs "$WORK/does-not-exist" "payload sidecars" payload
+expect_r4_fail "payload severity reports missing libs directory through gate 2" "payload sidecars directory is missing" gate2 "rebuild with ./packaging/build-installer.sh --build-app"
+run_r4 check_pcm2text_libs "$LIBS_OLD_GGML" "payload sidecars" payload
+expect_r4_fail "payload severity reports legacy libggml through gate 2" "payload sidecars has unexpected entries" gate2 "unexpected-entry:libggml.dylib"
 
 echo "==> verify-r4 check_pcm2text_in_app"
-make_test_app() { # <app>
-  rm -rf "$1"
-  mkdir -p "$1/Contents/Resources"
+run_r4 check_pcm2text_in_app "$APP_GOOD" "fixture app"
+expect_r4_pass "app with valid helper and sidecars passes payload severity"
+run_r4 check_pcm2text_in_app "$APP_GOOD" "fixture app" dist
+expect_r4_pass "app with valid helper and sidecars passes dist severity"
+run_r4 check_pcm2text_in_app "$APP_EMPTY" "fixture app"
+expect_r4_fail "empty app reports missing helper through gate 2" "fixture app transcription helper is missing" gate2 "fixture app transcription sidecars directory is missing"
+run_r4 check_pcm2text_in_app "$APP_BAD_HELPER" "fixture app"
+expect_r4_fail "app with bad helper reports gate 2" "fixture app transcription helper failed the minos == 14.0 check" gate2 "rebuild with ./packaging/build-installer.sh --build-app"
+run_r4 check_pcm2text_in_app "$APP_BAD_LIBS" "fixture app"
+expect_r4_fail "app with legacy sidecar reports gate 2" "fixture app transcription sidecars has unexpected entries" gate2 "unexpected-entry:libtranscribe.dylib"
+run_r4 check_pcm2text_in_app "$APP_BAD_FRAMEWORK" "fixture app"
+expect_r4_fail "app with bad framework reports gate 2" "fixture app transcription sidecars Cmlx.framework failed the framework layout check" gate2 "rebuild with ./packaging/build-installer.sh --build-app"
+
+# ---- engine/build-helper.sh --verify-only ------------------------------------
+echo "==> engine/build-helper.sh --verify-only"
+VERIFY_OUT=""
+VERIFY_RC=0
+run_verify_only() { # <dir>
+  VERIFY_OUT="$(bash "$BUILD_HELPER" --verify-only "$1" 2>&1)"
+  VERIFY_RC=$?
 }
-
-APP="$WORK/app-good-static"
-make_test_app "$APP"
-cp "$GOOD_STUB" "$APP/Contents/Resources/pcm2text"
-R4_TEST_OUT="$WORK/empty-out"
-run_r4 check_pcm2text_in_app "$APP" "fixture app" payload
-expect_r4_pass "app with a valid static helper passes"
-
-APP="$WORK/app-good-dlopen"
-make_test_app "$APP"
-cp "$GOOD_STUB" "$APP/Contents/Resources/pcm2text"
-mkdir -p "$APP/Contents/Resources/pcm2text-libs"
-cp "$GOOD_LIBS"/*.dylib "$APP/Contents/Resources/pcm2text-libs/"
-R4_TEST_OUT="$WORK/out-with-libs"
-rm -rf "$R4_TEST_OUT"
-mkdir -p "$R4_TEST_OUT/pcm2text-libs"
-printf 'prebuilt-dlopen\n' > "$R4_TEST_OUT/backend-mode"
-cp "$GOOD_LIBS"/*.dylib "$R4_TEST_OUT/pcm2text-libs/"
-run_r4 check_pcm2text_in_app "$APP" "fixture app" payload
-expect_r4_pass "app with a valid helper and sidecars passes"
-
-R4_TEST_OUT="$WORK/out-with-libs"
-APP="$WORK/app-no-sidecars"
-make_test_app "$APP"
-cp "$GOOD_STUB" "$APP/Contents/Resources/pcm2text"
-run_r4 check_pcm2text_in_app "$APP" "fixture app" payload
-expect_r4_fail "app missing sidecars required by the dist lane is rejected" "sidecar directory is missing" gate2
-
-R4_TEST_OUT="$WORK/empty-out"
-APP="$WORK/app-stale-sidecars"
-make_test_app "$APP"
-cp "$GOOD_STUB" "$APP/Contents/Resources/pcm2text"
-mkdir -p "$APP/Contents/Resources/pcm2text-libs"
-cp "$GOOD_LIBS"/*.dylib "$APP/Contents/Resources/pcm2text-libs/"
-run_r4 check_pcm2text_in_app "$APP" "fixture app" payload
-expect_r4_fail "app with sidecars for a static helper is rejected" "unexpected transcription sidecars" gate2
-
-R4_TEST_OUT="$WORK/empty-out"
-APP="$WORK/app-empty"
-make_test_app "$APP"
-run_r4 check_pcm2text_in_app "$APP" "fixture app" payload
-expect_r4_fail "app without the helper reports gate2" "transcription helper is missing" gate2
-
-APP="$WORK/app-bad-mode"
-make_test_app "$APP"
-cp "$GOOD_STUB" "$APP/Contents/Resources/pcm2text"
-mkdir -p "$WORK/out-bad-mode"
-printf 'bogus\n' > "$WORK/out-bad-mode/backend-mode"
-R4_TEST_OUT="$WORK/out-bad-mode"
-run_r4 check_pcm2text_in_app "$APP" "fixture app" payload
-expect_r4_fail "invalid dist backend-mode marker is rejected" "backend-mode marker is missing or invalid" gate2
-R4_TEST_OUT="$WORK/empty-out"
-
-# ---- build-installer.sh functions -------------------------------------------
-echo "==> build-installer require_pcm2text_helper"
-BI_PCM2TEXT=""
-run_bi() { # <function> [args...]
-  (
-    set -uo pipefail
-    # shellcheck disable=SC1090
-    . "$BI_FUNCS"
-    # shellcheck disable=SC2034
-    PCM2TEXT="$BI_PCM2TEXT"
-    # shellcheck disable=SC2034
-    LOADED_STRINGS_KEY=""
-    # shellcheck disable=SC2034
-    LOADED_STRINGS=""
-    "$@"
-  ) > "$WORK/bi.out" 2>&1
-  BI_RC=$?
-}
-
-make_test_app() { # <app>
-  rm -rf "$1"
-  mkdir -p "$1/Contents/Resources"
-}
-
-expect_bi_ok() { # <desc>
+expect_verify_ok() { # <desc> <dir>
   CASES=$((CASES + 1))
-  if [ "$BI_RC" -eq 0 ] && [ ! -s "$WORK/bi.out" ]; then
+  run_verify_only "$2"
+  if [ "$VERIFY_RC" -eq 0 ] && grep -qF 'ok: helper outputs verified:' <<< "$VERIFY_OUT"; then
     ok "$1"
   else
-    bad "$1 (rc=$BI_RC)"
-    sed 's/^/      /' "$WORK/bi.out"
+    bad "$1 (rc=$VERIFY_RC)"
+    printf '%s\n' "$VERIFY_OUT" | sed 's/^/      /'
   fi
 }
-
-expect_bi_fail() { # <desc> <needle> [needle2]
+expect_verify_fail() { # <desc> <dir> <needle>
   CASES=$((CASES + 1))
-  if [ "$BI_RC" -ne 0 ] && grep -qF -- "$2" "$WORK/bi.out" \
-     && { [ -z "${3:-}" ] || grep -qF -- "$3" "$WORK/bi.out"; }; then
+  run_verify_only "$2"
+  if [ "$VERIFY_RC" -ne 0 ] && grep -qF -- "$3" <<< "$VERIFY_OUT"; then
     ok "$1"
   else
-    if [ -n "${3:-}" ]; then
-      bad "$1 (rc=$BI_RC, need '$2' and '$3')"
-    else
-      bad "$1 (rc=$BI_RC, need '$2')"
-    fi
-    sed 's/^/      /' "$WORK/bi.out"
+    bad "$1 (rc=$VERIFY_RC, need '$3')"
+    printf '%s\n' "$VERIFY_OUT" | sed 's/^/      /'
   fi
 }
 
-APP="$WORK/bi-good"
-make_test_app "$APP"
-cp "$GOOD_STUB" "$APP/Contents/Resources/pcm2text"
-BI_PCM2TEXT="$GOOD_STUB"
-run_bi require_pcm2text_helper "$APP" "staged app"
-expect_bi_ok "require_pcm2text_helper accepts a complete signed helper"
+expect_verify_ok "verify-only accepts good helper output directory" "$GOOD_STAGE"
 
-APP="$WORK/bi-missing-marker"
-make_test_app "$APP"
-cp "$MISSING_MARKER_STUB" "$APP/Contents/Resources/pcm2text"
-run_bi require_pcm2text_helper "$APP" "staged app"
-expect_bi_fail "require_pcm2text_helper rejects a helper missing X-D3200-Token" "is missing 'X-D3200-Token'"
+STAGE_LEGACY="$WORK/stage-legacy"
+cp -R "$GOOD_STAGE" "$STAGE_LEGACY"
+printf 'static\n' > "$STAGE_LEGACY/backend-mode"
+expect_verify_fail "verify-only rejects stale backend-mode marker" "$STAGE_LEGACY" "legacy backend-mode marker present"
 
-APP="$WORK/bi-stub-marker"
-make_test_app "$APP"
-cp "$STUB_MARKER_BIN" "$APP/Contents/Resources/pcm2text"
-run_bi require_pcm2text_helper "$APP" "staged app"
-expect_bi_fail "require_pcm2text_helper rejects a helper carrying stub markers" "contains test-stub markers"
+STAGE_EXTRA="$WORK/stage-extra"
+cp -R "$GOOD_STAGE" "$STAGE_EXTRA"
+printf 'extra\n' > "$STAGE_EXTRA/pcm2text-libs/readme.txt"
+expect_verify_fail "verify-only rejects unexpected sidecar entry" "$STAGE_EXTRA" "unexpected helper sidecar entry: readme.txt"
 
-APP="$WORK/bi-unsigned"
-make_test_app "$APP"
-cp "$UNSIGNED" "$APP/Contents/Resources/pcm2text"
-run_bi require_pcm2text_helper "$APP" "staged app"
-expect_bi_fail "require_pcm2text_helper rejects an unsigned helper" "signature does not verify"
+STAGE_OLD="$WORK/stage-old-sidecar"
+cp -R "$GOOD_STAGE" "$STAGE_OLD"
+printf 'legacy\n' > "$STAGE_OLD/pcm2text-libs/libggml.dylib"
+expect_verify_fail "verify-only rejects legacy libggml sidecar" "$STAGE_OLD" "unexpected helper sidecar entry: libggml.dylib"
 
-APP="$WORK/bi-noexec"
-make_test_app "$APP"
-cp "$GOOD_STUB" "$APP/Contents/Resources/pcm2text"
-chmod -x "$APP/Contents/Resources/pcm2text"
-run_bi require_pcm2text_helper "$APP" "staged app"
-expect_bi_fail "require_pcm2text_helper rejects a non-executable helper" "not executable"
+STAGE_NO_SPAN="$WORK/stage-no-span"
+cp -R "$GOOD_STAGE" "$STAGE_NO_SPAN"
+rm -f "$STAGE_NO_SPAN/pcm2text-libs/libswiftCompatibilitySpan.dylib"
+expect_verify_fail "verify-only rejects missing span dylib" "$STAGE_NO_SPAN" "libswiftCompatibilitySpan.dylib missing:"
 
-APP="$WORK/bi-nohelper"
-make_test_app "$APP"
-run_bi require_pcm2text_helper "$APP" "staged app"
-expect_bi_fail "require_pcm2text_helper rejects a missing helper" "embedded transcription helper not found"
+STAGE_NO_HELPER="$WORK/stage-no-helper"
+cp -R "$GOOD_STAGE" "$STAGE_NO_HELPER"
+rm -f "$STAGE_NO_HELPER/pcm2text"
+expect_verify_fail "verify-only rejects missing helper binary" "$STAGE_NO_HELPER" "helper missing:"
 
-echo "==> build-installer embed_pcm2text_helper"
-STATIC_SRC="$WORK/static-src"
-rm -rf "$STATIC_SRC"
-mkdir -p "$STATIC_SRC"
-cp "$GOOD_STUB" "$STATIC_SRC/pcm2text"
-printf 'static\n' > "$STATIC_SRC/backend-mode"
-DLOPEN_SRC="$WORK/dlopen-src"
-rm -rf "$DLOPEN_SRC"
-mkdir -p "$DLOPEN_SRC/pcm2text-libs"
-printf 'prebuilt-dlopen\n' > "$DLOPEN_SRC/backend-mode"
-cp "$GOOD_STUB" "$DLOPEN_SRC/pcm2text"
-cp "$GOOD_LIBS"/*.dylib "$DLOPEN_SRC/pcm2text-libs/"
+STAGE_BAD_FW="$WORK/stage-bad-framework"
+cp -R "$GOOD_STAGE" "$STAGE_BAD_FW"
+rm -rf "$STAGE_BAD_FW/pcm2text-libs/Cmlx.framework"
+cp -R "$FW_MISSING_METALLIB" "$STAGE_BAD_FW/pcm2text-libs/Cmlx.framework"
+expect_verify_fail "verify-only rejects framework missing metallib" "$STAGE_BAD_FW" "framework layout problems: missing:Resources/default.metallib"
 
-# 1. static helper: copy, verify bytes, sign; no sidecar directory created.
-APP="$WORK/embed-static"
-make_test_app "$APP"
-BI_PCM2TEXT="$STATIC_SRC/pcm2text"
-run_bi embed_pcm2text_helper "$APP"
-CASES=$((CASES + 1))
-if [ "$BI_RC" -eq 0 ] \
-   && [ -x "$APP/Contents/Resources/pcm2text" ] \
-   && cmp -s "$STATIC_SRC/pcm2text" "$APP/Contents/Resources/pcm2text" \
-   && codesign --verify --strict "$APP/Contents/Resources/pcm2text" >/dev/null 2>&1 \
-   && [ ! -d "$APP/Contents/Resources/pcm2text-libs" ]; then
-  ok "embed_pcm2text_helper embeds a signed byte-identical static helper without sidecars"
-else
-  bad "embed_pcm2text_helper static embed failed (rc=$BI_RC)"
-  sed 's/^/      /' "$WORK/bi.out"
-fi
+STAGE_MINOS="$WORK/stage-minos13"
+cp -R "$GOOD_STAGE" "$STAGE_MINOS"
+cp "$MINOS13" "$STAGE_MINOS/pcm2text"
+expect_verify_fail "verify-only rejects helper minos 13.0" "$STAGE_MINOS" "helper minos is 13.0, expected 14.0"
 
-# 2. stale sidecars are removed when the source has none.
-mkdir -p "$APP/Contents/Resources/pcm2text-libs"
-printf 'stale\n' > "$APP/Contents/Resources/pcm2text-libs/old.dylib"
-run_bi embed_pcm2text_helper "$APP"
-CASES=$((CASES + 1))
-if [ "$BI_RC" -eq 0 ] && [ ! -d "$APP/Contents/Resources/pcm2text-libs" ]; then
-  ok "embed_pcm2text_helper removes stale sidecars for a static helper"
-else
-  bad "embed_pcm2text_helper left stale sidecars (rc=$BI_RC)"
-  sed 's/^/      /' "$WORK/bi.out"
-fi
+STAGE_MARKER="$WORK/stage-missing-marker"
+cp -R "$GOOD_STAGE" "$STAGE_MARKER"
+cp "$MISSING_MARKER" "$STAGE_MARKER/pcm2text"
+expect_verify_fail "verify-only rejects helper missing marker" "$STAGE_MARKER" "missing marker '{\"status\":\"loading model\"}'"
 
-# 3. dlopen helper: helper + five sidecars copied byte-identical and signed.
-APP="$WORK/embed-dlopen"
-make_test_app "$APP"
-BI_PCM2TEXT="$DLOPEN_SRC/pcm2text"
-run_bi embed_pcm2text_helper "$APP"
-sidecar_state="ok"
-for lib in "${PCM2TEXT_SIDECARS[@]}"; do
-  if [ ! -f "$APP/Contents/Resources/pcm2text-libs/$lib" ] \
-     || ! cmp -s "$DLOPEN_SRC/pcm2text-libs/$lib" "$APP/Contents/Resources/pcm2text-libs/$lib" \
-     || ! codesign --verify --strict "$APP/Contents/Resources/pcm2text-libs/$lib" >/dev/null 2>&1; then
-    sidecar_state="broken:$lib"
+# ---- static wiring and contract agreement ------------------------------------
+echo "==> static wiring and contract agreement"
+
+expect_equal "verify-r4 PCM2TEXT_CMLX_FRAMEWORK value" "$PCM2TEXT_CMLX_FRAMEWORK" "Cmlx.framework"
+expect_equal "verify-r4 PCM2TEXT_SPAN_DYLIB value" "$PCM2TEXT_SPAN_DYLIB" "libswiftCompatibilitySpan.dylib"
+expect_equal "verify-r4 PCM2TEXT_CMLX_INSTALL_NAME value" "$PCM2TEXT_CMLX_INSTALL_NAME" '@rpath/Cmlx.framework/Versions/A/Cmlx'
+expect_equal "verify-r4 PCM2TEXT_HELPER_RPATH value" "$PCM2TEXT_HELPER_RPATH" '@executable_path/pcm2text-libs'
+expect_equal "verify-r4 PCM2TEXT_SYMBOL_PATTERN value" "$PCM2TEXT_SYMBOL_PATTERN" 'XKCP|Keccak|Kangaroo|FIPS202'
+expect_equal "verify-r4 requires exactly two sidecars" "${#PCM2TEXT_SIDECAR_ALL[@]}" "2"
+expect_equal "verify-r4 sidecar list first entry" "${PCM2TEXT_SIDECAR_ALL[0]}" "Cmlx.framework"
+expect_equal "verify-r4 sidecar list second entry" "${PCM2TEXT_SIDECAR_ALL[1]}" "libswiftCompatibilitySpan.dylib"
+expect_equal "verify-r4 marker count" "${#PCM2TEXT_MARKERS[@]}" "18"
+expect_equal "verify-r4 forbidden marker count" "${#PCM2TEXT_FORBIDDEN_MARKERS[@]}" "8"
+
+dump_array() { # <script> <array-name>
+  local file="$1" name="$2" body tmp
+  body="$(extract_array "$file" "$name")"
+  [ -n "$body" ] || return 1
+  tmp="$WORK/array-dump.sh"
+  printf '%s\n' "$body" > "$tmp"
+  # shellcheck disable=SC2016
+  printf 'printf "%%s\\n" "${%s[@]}"\n' "$name" >> "$tmp"
+  bash "$tmp"
+}
+
+expect_arrays_equal() { # <desc> <fileA> <nameA> <fileB> <nameB>
+  CASES=$((CASES + 1))
+  local a b
+  a="$(dump_array "$2" "$3")"
+  b="$(dump_array "$4" "$5")"
+  if [ -n "$a" ] && [ "$a" = "$b" ]; then
+    ok "$1"
+  else
+    bad "$1 (arrays differ)"
+  fi
+}
+
+expect_arrays_equal "verify-r4 markers match build-helper markers" \
+  "$VERIFY_R4" PCM2TEXT_MARKERS "$BUILD_HELPER" HELPER_REQUIRED_MARKERS
+expect_arrays_equal "verify-r4 forbidden markers match build-helper forbidden markers" \
+  "$VERIFY_R4" PCM2TEXT_FORBIDDEN_MARKERS "$BUILD_HELPER" HELPER_FORBIDDEN_MARKERS
+
+dump_array "$VERIFY_R4" PCM2TEXT_FORBIDDEN_MARKERS > "$WORK/verify-forbidden.txt"
+for forbidden in PCM2TEXT_STUB_ 'stub[' transcribe.cpp transcribe_abi libtranscribe.dylib libggml silero_vad prebuilt-dlopen; do
+  CASES=$((CASES + 1))
+  if grep -qxF -- "$forbidden" "$WORK/verify-forbidden.txt"; then
+    ok "verify-r4 forbidden marker pinned: $forbidden"
+  else
+    bad "verify-r4 forbidden marker missing: $forbidden"
   fi
 done
-CASES=$((CASES + 1))
-if [ "$BI_RC" -eq 0 ] && [ "$sidecar_state" = "ok" ] \
-   && cmp -s "$DLOPEN_SRC/pcm2text" "$APP/Contents/Resources/pcm2text" \
-   && codesign --verify --strict "$APP/Contents/Resources/pcm2text" >/dev/null 2>&1; then
-  ok "embed_pcm2text_helper embeds the helper and all five signed sidecars"
-else
-  bad "embed_pcm2text_helper dlopen embed failed (rc=$BI_RC, $sidecar_state)"
-  sed 's/^/      /' "$WORK/bi.out"
-fi
-
-# 4. an unsigned source helper is ad-hoc signed by the embed step.
-UNSIGNED_SRC="$WORK/unsigned-src"
-rm -rf "$UNSIGNED_SRC"
-mkdir -p "$UNSIGNED_SRC"
-printf 'static\n' > "$UNSIGNED_SRC/backend-mode"
-cp "$UNSIGNED" "$UNSIGNED_SRC/pcm2text"
-APP="$WORK/embed-unsigned"
-make_test_app "$APP"
-BI_PCM2TEXT="$UNSIGNED_SRC/pcm2text"
-run_bi embed_pcm2text_helper "$APP"
-CASES=$((CASES + 1))
-if [ "$BI_RC" -eq 0 ] \
-   && ! codesign --verify --strict "$UNSIGNED_SRC/pcm2text" >/dev/null 2>&1 \
-   && codesign --verify --strict "$APP/Contents/Resources/pcm2text" >/dev/null 2>&1; then
-  ok "embed_pcm2text_helper ad-hoc signs an unsigned source helper"
-else
-  bad "embed_pcm2text_helper did not sign the unsigned source helper (rc=$BI_RC)"
-  sed 's/^/      /' "$WORK/bi.out"
-fi
-
-# 4b. unsigned source sidecars are ad-hoc signed by the embed step and the
-# verify function accepts the signed copies.
-UNSIGNED_LIBS_SRC="$WORK/unsigned-libs-src"
-rm -rf "$UNSIGNED_LIBS_SRC"
-mkdir -p "$UNSIGNED_LIBS_SRC/pcm2text-libs"
-printf 'prebuilt-dlopen\n' > "$UNSIGNED_LIBS_SRC/backend-mode"
-cp "$GOOD_STUB" "$UNSIGNED_LIBS_SRC/pcm2text"
-cp "$GOOD_LIBS"/*.dylib "$UNSIGNED_LIBS_SRC/pcm2text-libs/"
-for lib in "${PCM2TEXT_SIDECARS[@]}"; do
-  codesign --remove-signature "$UNSIGNED_LIBS_SRC/pcm2text-libs/$lib" >/dev/null 2>&1 || true
-done
-APP="$WORK/embed-unsigned-libs"
-make_test_app "$APP"
-BI_PCM2TEXT="$UNSIGNED_LIBS_SRC/pcm2text"
-run_bi embed_pcm2text_helper "$APP"
-unsigned_libs_state="ok"
-for lib in "${PCM2TEXT_SIDECARS[@]}"; do
-  if codesign --verify --strict "$UNSIGNED_LIBS_SRC/pcm2text-libs/$lib" >/dev/null 2>&1; then
-    unsigned_libs_state="source-still-signed:$lib"
-  fi
-  if ! codesign --verify --strict "$APP/Contents/Resources/pcm2text-libs/$lib" >/dev/null 2>&1; then
-    unsigned_libs_state="embedded-unsigned:$lib"
+dump_array "$VERIFY_R4" PCM2TEXT_MARKERS > "$WORK/verify-markers.txt"
+for required in '--token-stdin' '--max-seconds' 'X-D3200-Token' 'unsupported-model-type' \
+                'invalid language' 'expected 16 kHz WAV' 'normalize_punctuation' \
+                'model load failed' 'family' 'quant' 'source' 'context'; do
+  CASES=$((CASES + 1))
+  if grep -qxF -- "$required" "$WORK/verify-markers.txt"; then
+    ok "verify-r4 required marker pinned: $required"
+  else
+    bad "verify-r4 required marker missing: $required"
   fi
 done
-CASES=$((CASES + 1))
-if [ "$BI_RC" -eq 0 ] && [ "$unsigned_libs_state" = "ok" ]; then
-  ok "embed_pcm2text_helper ad-hoc signs unsigned source sidecars"
-else
-  bad "embed_pcm2text_helper did not sign unsigned source sidecars (rc=$BI_RC, $unsigned_libs_state)"
-  sed 's/^/      /' "$WORK/bi.out"
-fi
-run_bi require_pcm2text_sidecars "$APP" "staged app"
-expect_bi_ok "require_pcm2text_sidecars accepts sidecars the embed step ad-hoc signed"
 
-# 5. dlopen source with a missing sidecar fails closed.
-MISSING_SIDECAR_SRC="$WORK/missing-sidecar-src"
-rm -rf "$MISSING_SIDECAR_SRC"
-mkdir -p "$MISSING_SIDECAR_SRC/pcm2text-libs"
-printf 'prebuilt-dlopen\n' > "$MISSING_SIDECAR_SRC/backend-mode"
-cp "$GOOD_STUB" "$MISSING_SIDECAR_SRC/pcm2text"
-cp "$GOOD_LIBS"/*.dylib "$MISSING_SIDECAR_SRC/pcm2text-libs/"
-rm -f "$MISSING_SIDECAR_SRC/pcm2text-libs/libggml-metal.dylib"
-APP="$WORK/embed-missing-sidecar"
-make_test_app "$APP"
-BI_PCM2TEXT="$MISSING_SIDECAR_SRC/pcm2text"
-run_bi embed_pcm2text_helper "$APP"
-expect_bi_fail "embed_pcm2text_helper rejects a missing sidecar" "missing transcription helper sidecar:" "libggml-metal.dylib"
+scalar_value() { # <file> <name>
+  local file="$1" name="$2" line
+  line="$(grep -m 1 -E "^${name}=" "$file" || true)"
+  [ -n "$line" ] || return 1
+  line="${line#*=}"
+  case "$line" in
+    \'*\') line="${line#\'}"; line="${line%\'}" ;;
+    \"*\") line="${line#\"}"; line="${line%\"}" ;;
+  esac
+  printf '%s' "$line"
+}
 
-# 6. unexpected sidecar entries fail closed.
-EXTRA_SIDECAR_SRC="$WORK/extra-sidecar-src"
-rm -rf "$EXTRA_SIDECAR_SRC"
-mkdir -p "$EXTRA_SIDECAR_SRC/pcm2text-libs"
-printf 'prebuilt-dlopen\n' > "$EXTRA_SIDECAR_SRC/backend-mode"
-cp "$GOOD_STUB" "$EXTRA_SIDECAR_SRC/pcm2text"
-cp "$GOOD_LIBS"/*.dylib "$EXTRA_SIDECAR_SRC/pcm2text-libs/"
-printf 'unexpected\n' > "$EXTRA_SIDECAR_SRC/pcm2text-libs/extra.txt"
-APP="$WORK/embed-extra-sidecar"
-make_test_app "$APP"
-BI_PCM2TEXT="$EXTRA_SIDECAR_SRC/pcm2text"
-run_bi embed_pcm2text_helper "$APP"
-expect_bi_fail "embed_pcm2text_helper rejects unexpected sidecar entries" "unexpected entry in"
+expect_equal "build-helper CMLX_FRAMEWORK_NAME matches verify-r4" \
+  "$(scalar_value "$BUILD_HELPER" CMLX_FRAMEWORK_NAME)" "$PCM2TEXT_CMLX_FRAMEWORK"
+expect_equal "build-helper SPAN_DYLIB_NAME matches verify-r4" \
+  "$(scalar_value "$BUILD_HELPER" SPAN_DYLIB_NAME)" "$PCM2TEXT_SPAN_DYLIB"
+expect_equal "build-helper CMLX_INSTALL_NAME matches verify-r4" \
+  "$(scalar_value "$BUILD_HELPER" CMLX_INSTALL_NAME)" "$PCM2TEXT_CMLX_INSTALL_NAME"
+expect_equal "build-helper HELPER_RPATH matches verify-r4" \
+  "$(scalar_value "$BUILD_HELPER" HELPER_RPATH)" "$PCM2TEXT_HELPER_RPATH"
+expect_equal "build-helper XKCP symbol pattern matches verify-r4" \
+  "$(scalar_value "$BUILD_HELPER" HELPER_XKCP_SYMBOL_PATTERN)" "$PCM2TEXT_SYMBOL_PATTERN"
+expect_equal "build-helper minimum macOS is 14.0" \
+  "$(scalar_value "$BUILD_HELPER" HELPER_MIN_MACOS)" "14.0"
+expect_equal "build-helper sidecar directory name" \
+  "$(scalar_value "$BUILD_HELPER" HELPER_SIDECAR_DIR)" "pcm2text-libs"
+expect_equal "build-helper helper identifier" \
+  "$(scalar_value "$BUILD_HELPER" HELPER_IDENTIFIER)" "io.github.lionelsy.d3200bridge.pcm2text"
+expect_equal "build-helper Cmlx SHA-256 pin" \
+  "$(scalar_value "$BUILD_HELPER" CMLX_SHA256)" "096f91a34e760cf1b255a9c9bcad4131f9a6b856bb2ea0b460ce353d4610531d"
+expect_equal "build-helper mlx-swift commit pin" \
+  "$(scalar_value "$BUILD_HELPER" MLX_SWIFT_COMMIT)" "4838dd67987ffb10bfa75005cdf5f8766171d3e8"
+expect_equal "build-helper mlx-audio-swift commit pin" \
+  "$(scalar_value "$BUILD_HELPER" MLX_AUDIO_COMMIT)" "ea001a1087a813abd1d73d7267fb9f807bddb319"
 
-# 7. missing source helper fails closed.
-APP="$WORK/embed-no-source"
-make_test_app "$APP"
-BI_PCM2TEXT="$WORK/no-such-pcm2text"
-run_bi embed_pcm2text_helper "$APP"
-expect_bi_fail "embed_pcm2text_helper rejects a missing source helper" "transcription helper not found"
+expect_file_contains() { # <desc> <file> <needle>
+  CASES=$((CASES + 1))
+  if grep -qF -- "$3" "$2"; then
+    ok "$1"
+  else
+    bad "$1 (missing '$3' in ${2#"$ROOT"/})"
+  fi
+}
 
-APP="$WORK/embed-no-mode"
-make_test_app "$APP"
-BI_PCM2TEXT="$STATIC_SRC/pcm2text"
-rm -f "$STATIC_SRC/backend-mode"
-run_bi embed_pcm2text_helper "$APP"
-expect_bi_fail "embed_pcm2text_helper rejects a missing backend-mode marker" "backend-mode marker is missing or invalid"
-printf 'static\n' > "$STATIC_SRC/backend-mode"
+expect_file_absent() { # <desc> <file> <needle>
+  CASES=$((CASES + 1))
+  if grep -qF -- "$3" "$2"; then
+    bad "$1 (unexpected '$3' in ${2#"$ROOT"/})"
+  else
+    ok "$1"
+  fi
+}
 
-echo "==> build-installer require_pcm2text_sidecars"
-APP="$WORK/sidecar-good"
-make_test_app "$APP"
-cp "$GOOD_STUB" "$APP/Contents/Resources/pcm2text"
-mkdir -p "$APP/Contents/Resources/pcm2text-libs"
-cp "$GOOD_LIBS"/*.dylib "$APP/Contents/Resources/pcm2text-libs/"
-BI_PCM2TEXT="$DLOPEN_SRC/pcm2text"
-run_bi require_pcm2text_sidecars "$APP" "staged app"
-expect_bi_ok "require_pcm2text_sidecars accepts matching signed sidecars"
-
-BI_PCM2TEXT="$STATIC_SRC/pcm2text"
-run_bi require_pcm2text_sidecars "$APP" "staged app"
-expect_bi_fail "require_pcm2text_sidecars rejects sidecars for a static helper" "sidecars present for a static helper"
-
-APP="$WORK/sidecar-static-good"
-make_test_app "$APP"
-BI_PCM2TEXT="$STATIC_SRC/pcm2text"
-run_bi require_pcm2text_sidecars "$APP" "staged app"
-expect_bi_ok "require_pcm2text_sidecars accepts a static helper without sidecars"
-
-APP="$WORK/sidecar-missing"
-make_test_app "$APP"
-BI_PCM2TEXT="$DLOPEN_SRC/pcm2text"
-run_bi require_pcm2text_sidecars "$APP" "staged app"
-expect_bi_fail "require_pcm2text_sidecars rejects missing embedded sidecars" "sidecars not found"
-
-MISSING_LIBS_SRC="$WORK/missing-libs-src"
-rm -rf "$MISSING_LIBS_SRC"
-mkdir -p "$MISSING_LIBS_SRC"
-printf 'prebuilt-dlopen\n' > "$MISSING_LIBS_SRC/backend-mode"
-cp "$GOOD_STUB" "$MISSING_LIBS_SRC/pcm2text"
-APP="$WORK/sidecar-no-source-libs"
-make_test_app "$APP"
-BI_PCM2TEXT="$MISSING_LIBS_SRC/pcm2text"
-run_bi require_pcm2text_sidecars "$APP" "staged app"
-expect_bi_fail "require_pcm2text_sidecars fails closed when prebuilt-dlopen source sidecars are missing" "sidecar directory missing for prebuilt-dlopen helper"
-
-APP="$WORK/sidecar-diff"
-make_test_app "$APP"
-mkdir -p "$APP/Contents/Resources/pcm2text-libs"
-cp "$GOOD_LIBS"/*.dylib "$APP/Contents/Resources/pcm2text-libs/"
-printf 'tampered\n' > "$APP/Contents/Resources/pcm2text-libs/libggml.dylib"
-BI_PCM2TEXT="$DLOPEN_SRC/pcm2text"
-run_bi require_pcm2text_sidecars "$APP" "staged app"
-expect_bi_fail "require_pcm2text_sidecars rejects a differing sidecar" "sidecar differs"
-
-echo "==> static contract wiring"
-CASES=$((CASES + 1))
-missing_wiring=""
-for marker in "${PCM2TEXT_MARKERS[@]}" "${PCM2TEXT_FORBIDDEN_MARKERS[@]}"; do
-  grep -qF -- "$marker" "$BUILD_INSTALLER" || missing_wiring="$missing_wiring marker:$marker"
+expect_file_contains "verify-r4 checks the framework layout" "$VERIFY_R4" "check_pcm2text_framework"
+expect_file_contains "verify-r4 checks the span dylib" "$VERIFY_R4" "check_pcm2text_span_dylib"
+expect_file_contains "verify-r4 checks the sidecar directory" "$VERIFY_R4" "check_pcm2text_libs"
+expect_file_contains "verify-r4 checks the app helper and libs" "$VERIFY_R4" "check_pcm2text_in_app"
+expect_file_contains "verify-r4 section checks dist/r4/pcm2text" "$VERIFY_R4" 'check_pcm2text_binary "$PCM2TEXT_BIN" "pcm2text" dist'
+expect_file_contains "verify-r4 section checks dist/r4/pcm2text-libs" "$VERIFY_R4" 'check_pcm2text_libs "$OUT/pcm2text-libs"'
+expect_file_contains "verify-r4 rejects stale backend-mode" "$VERIFY_R4" "dist/r4/backend-mode is a stale marker"
+for legacy in check_pcm2text_sidecars pcm2text_dist_backend_mode pcm2text_minos_le_12 \
+              PCM2TEXT_SIDECAR_DUALS PCM2TEXT_SIDECAR_METAL; do
+  expect_file_absent "verify-r4 no longer defines $legacy" "$VERIFY_R4" "$legacy"
 done
-grep -qF 'bash "$ROOT/packaging/build-engine.sh"' "$BUILD_INSTALLER" || missing_wiring="$missing_wiring build-engine-invocation"
-grep -qF 'PCM2TEXT_ENGINE_MODE' "$BUILD_INSTALLER" || missing_wiring="$missing_wiring pcm2text-engine-mode"
-grep -qF 'pcm2text_sha256=' "$BUILD_INSTALLER" || missing_wiring="$missing_wiring manifest-sha"
-grep -qF 'prebuilt-dlopen' "$BUILD_INSTALLER" || missing_wiring="$missing_wiring backend-mode-failclosed"
-grep -qF 'backend-mode' "$VERIFY_R4" || missing_wiring="$missing_wiring verify-backend-mode"
-grep -qF 'Contents/Resources/pcm2text' "$BUILD_INSTALLER" || missing_wiring="$missing_wiring payload-path"
-grep -qF 'check_pcm2text_in_app "$DIST_APP" "dist/$APP_NAME" payload' "$VERIFY_R4" || missing_wiring="$missing_wiring verify-dist-app"
-grep -qF 'check_pcm2text_in_app "$PAYLOAD_APP" "installer app payload" payload' "$VERIFY_R4" || missing_wiring="$missing_wiring verify-payload"
-grep -qF 'manifest_field pcm2text_sha256' "$VERIFY_R4" || missing_wiring="$missing_wiring verify-manifest"
-if [ -z "$missing_wiring" ]; then
-  ok "build-installer and verify-r4 wire the pcm2text markers, build-engine, manifest and payload checks"
-else
-  bad "pcm2text packaging wiring is missing:$missing_wiring"
-fi
+expect_file_absent "verify-r4 no longer calls verify_artifact.py" "$VERIFY_R4" "verify_artifact.py"
 
+scan_legacy() { # <file> <array-start-literal>
+  awk -v start="$2" '
+    index($0, start) == 1 { skip = 1 }
+    skip {
+      if ($0 ~ /^\)[[:space:]]*$/) { skip = 0 }
+      next
+    }
+    /libtranscribe\.dylib|libggml|silero_vad|prebuilt-dlopen|transcribe\.cpp|transcribe_abi/ {
+      print FILENAME ":" NR ":" $0
+    }
+  ' "$1"
+}
+
+for pair in \
+  "$VERIFY_R4|PCM2TEXT_FORBIDDEN_MARKERS=(" \
+  "$BUILD_HELPER|HELPER_FORBIDDEN_MARKERS=("; do
+  scan_file="${pair%%|*}"
+  scan_start="${pair#*|}"
+  CASES=$((CASES + 1))
+  scan_hits="$(scan_legacy "$scan_file" "$scan_start")"
+  if [ -z "$scan_hits" ]; then
+    ok "legacy C++/ggml names only appear in forbidden-marker list: ${scan_file#"$ROOT"/}"
+  else
+    bad "legacy C++/ggml names outside forbidden-marker list: $scan_hits"
+  fi
+done
+
+expect_file_contains "build-helper downloads Cmlx without proxies" "$BUILD_HELPER" "curl --noproxy '*'"
+expect_file_contains "build-helper uses the resolved lockfile" "$BUILD_HELPER" "--force-resolved-versions"
+expect_file_contains "build-helper thins Cmlx to arm64" "$BUILD_HELPER" "-thin arm64"
+expect_file_contains "build-helper deletes build-machine rpaths" "$BUILD_HELPER" "install_name_tool -delete_rpath"
+expect_file_contains "build-helper signs ad-hoc" "$BUILD_HELPER" "codesign --force --sign -"
+expect_file_contains "build-helper verifies outputs" "$BUILD_HELPER" "verify_outputs"
+for legacy in PCM2TEXT_SIDECARS check_pcm2text_sidecars; do
+  expect_file_absent "build-helper has no legacy variable/function $legacy" "$BUILD_HELPER" "$legacy"
+done
 CASES=$((CASES + 1))
-req_body="$(extract_func "$BUILD_INSTALLER" require_pcm2text_helper)"
-if [ "$(printf '%s\n' "$req_body" | grep -cF 'strings -a')" -eq 0 ] \
-   && printf '%s\n' "$req_body" | grep -qF 'load_strings_once "$helper"'; then
-  ok "require_pcm2text_helper reads markers through load_strings_once"
+if grep -qE 'xcrun[[:space:]]+metal|downloadComponent[[:space:]]+MetalToolchain|xcrun[[:space:]]+metal' \
+   "$BUILD_HELPER" "$BUILD_ENGINE" "$VERIFY_R4" "$CI_YML" "$RELEASE_YML"; then
+  bad "build/verify scripts or workflows must not invoke Metal shader compilation"
 else
-  bad "require_pcm2text_helper bypasses load_strings_once"
+  ok "build/verify scripts and workflows never invoke Metal shader compilation"
 fi
 
-CASES=$((CASES + 1))
-python_sidecars="$(sed -n '/^SIDECAR_DUALS = /,/^SIDECAR_METAL = /p' "$VERIFY_ARTIFACT" \
-  | grep -oE 'lib[a-z0-9_-]+\.dylib' | LC_ALL=C sort -u)"
-bi_sidecars="$(extract_array "$BUILD_INSTALLER" PCM2TEXT_SIDECARS | grep -oE 'lib[a-z0-9_-]+\.dylib' | LC_ALL=C sort -u)"
-r4_sidecar_all="$(extract_array "$VERIFY_R4" PCM2TEXT_SIDECAR_ALL | grep -oE 'lib[a-z0-9_-]+\.dylib' | LC_ALL=C sort -u)"
-if [ -n "$python_sidecars" ] && [ "$python_sidecars" = "$bi_sidecars" ] && [ "$python_sidecars" = "$r4_sidecar_all" ]; then
-  ok "sidecar lists in build-installer, verify-r4 and verify_artifact.py agree ($(printf '%s' "$python_sidecars" | tr '\n' ' '))"
-else
-  bad "sidecar lists disagree (verify_artifact.py vs build-installer vs verify-r4)"
-  printf '  python: %s\n  bi:     %s\n  r4:     %s\n' \
-    "$(printf '%s' "$python_sidecars" | tr '\n' ' ')" \
-    "$(printf '%s' "$bi_sidecars" | tr '\n' ' ')" \
-    "$(printf '%s' "$r4_sidecar_all" | tr '\n' ' ')"
-fi
+expect_file_contains "build-engine delegates to engine/build-helper.sh" "$BUILD_ENGINE" 'HELPER="$ENGINE_DIR/build-helper.sh"'
+expect_file_contains "build-engine verifies cached outputs" "$BUILD_ENGINE" '--verify-only "$CACHE_OUT"'
+expect_file_contains "build-engine verifies installed outputs" "$BUILD_ENGINE" '--verify-only "$OUT"'
+expect_file_contains "build-engine builds into cache output" "$BUILD_ENGINE" '--out "$CACHE_OUT"'
+expect_file_contains "build-engine removes stale backend-mode marker" "$BUILD_ENGINE" 'rm -f "$OUT/backend-mode"'
+expect_file_contains "build-engine pins mlx-swift in fingerprint" "$BUILD_ENGINE" 'mlx_swift=0.33.1@4838dd67987ffb10bfa75005cdf5f8766171d3e8'
+expect_file_contains "build-engine pins mlx-audio-swift in fingerprint" "$BUILD_ENGINE" 'mlx_audio_swift=v0.2.2@ea001a1087a813abd1d73d7267fb9f807bddb319'
+expect_file_contains "build-engine pins Cmlx SHA-256 in fingerprint" "$BUILD_ENGINE" 'cmlx_sha256=096f91a34e760cf1b255a9c9bcad4131f9a6b856bb2ea0b460ce353d4610531d'
+for legacy in libtranscribe libggml silero_vad PCM2TEXT_SIDECARS verify_artifact.py; do
+  expect_file_absent "build-engine has no legacy reference to $legacy" "$BUILD_ENGINE" "$legacy"
+done
 
-# Acceptance: the checked-in build output in dist/r4 (ignored, not committed)
-# must pass the same checks when it is present on this machine.
-if [ -f "$ROOT/dist/r4/pcm2text" ]; then
-  run_r4 check_pcm2text_binary "$ROOT/dist/r4/pcm2text" "pcm2text" dist
-  expect_r4_pass "current dist/r4/pcm2text passes the verify-r4 checker"
-else
-  echo "SKIP  dist/r4/pcm2text not built (run ./packaging/build-engine.sh to exercise the acceptance case)"
-fi
-if [ -d "$ROOT/dist/r4/pcm2text-libs" ]; then
-  run_r4 check_pcm2text_sidecars "$ROOT/dist/r4/pcm2text-libs" "dist/r4/pcm2text-libs" dist
-  expect_r4_pass "current dist/r4/pcm2text-libs passes the verify-r4 sidecar checker"
-else
-  echo "SKIP  dist/r4/pcm2text-libs not present (static build or engine not built)"
-fi
+expect_file_contains "check-helper-arch enforces minos 14.0" "$CHECK_ARCH" 'helper must target macOS 14.0'
+expect_file_contains "check-helper-arch enforces helper rpath" "$CHECK_ARCH" '@executable_path/pcm2text-libs'
+expect_file_contains "check-helper-arch accepts Cmlx framework path" "$CHECK_ARCH" '@rpath/Cmlx.framework/Versions/A/Cmlx'
+expect_file_contains "check-helper-arch accepts span dylib path" "$CHECK_ARCH" 'libswiftCompatibilitySpan.dylib'
+expect_file_contains "check-helper-arch rejects XKCP symbols" "$CHECK_ARCH" 'XKCP|Keccak|Kangaroo|FIPS202'
+expect_file_absent "check-helper-arch has no legacy sidecars" "$CHECK_ARCH" "libtranscribe"
+expect_file_absent "check-helper-arch has no legacy ggml dependency" "$CHECK_ARCH" "libggml"
+expect_file_absent "check-helper-arch has no legacy silero dependency" "$CHECK_ARCH" "silero_vad"
 
-if [ "$FAIL" -eq 0 ]; then
-  echo "ENGINE HELPER TESTS: ALL PASS ($CASES checks, lifted functions, temp Mach-O fixtures)"
-else
-  echo "ENGINE HELPER TESTS: FAILURES PRESENT" >&2
+expect_file_contains "offline gate runs engine/tests/run.sh" "$VERIFY_OFFLINE" 'engine/tests/run.sh'
+expect_file_contains "shellcheck gate covers engine-helper-test.sh" "$RUN_SHELLCHECK" 'packaging/tests/engine-helper-test.sh'
+expect_file_contains "CI uses the macos-26 runner" "$CI_YML" "runs-on: macos-26"
+expect_file_contains "CI builds the Swift MLX helper" "$CI_YML" "bash packaging/build-engine.sh"
+expect_file_contains "CI runs the helper arch check" "$CI_YML" "bash packaging/ci/check-helper-arch.sh dist/r4/pcm2text"
+expect_file_contains "CI runs engine offline tests" "$CI_YML" "bash engine/tests/run.sh"
+expect_file_contains "CI smoke-tests unsupported model type" "$CI_YML" "unsupported-model-type"
+expect_file_contains "CI scanning rejects PCM2TEXT_STUB_ marker" "$CI_YML" "PCM2TEXT_STUB_"
+expect_file_contains "release build uses macos-26" "$RELEASE_YML" "runs-on: macos-26"
+expect_file_contains "release build builds the Swift MLX helper" "$RELEASE_YML" "bash packaging/build-engine.sh"
+expect_file_contains "release offline gates run engine tests" "$RELEASE_YML" "bash engine/tests/run.sh"
+
+# ---- summary -----------------------------------------------------------------
+echo
+if [ "$FAIL" -ne 0 ]; then
+  echo "ENGINE HELPER TESTS: FAILURES PRESENT"
   exit 1
 fi
+echo "ENGINE HELPER TESTS: ALL PASS ($CASES cases)"
+exit 0

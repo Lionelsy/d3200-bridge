@@ -1,0 +1,90 @@
+--- a/Package.swift
++++ b/Package.swift
+@@ -272,81 +272,13 @@
+     ]
+ #endif
+ 
+-let cmlx = Target.target(
++// Use the official prebuilt Cmlx.xcframework (bundled default.metallib)
++// from the local cache directory. The build helper verifies the official
++// archive checksum: "096f91a34e760cf1b255a9c9bcad4131f9a6b856bb2ea0b460ce353d4610531d"
++// before extracting it next to the patched mlx-swift checkout as ../Cmlx.xcframework.
++let cmlx = Target.binaryTarget(
+     name: "Cmlx",
+-    path: "Source/Cmlx",
+-    exclude: platformExcludes + [
+-        // vendor docs
+-        "vendor-README.md",
+-
+-        // example code
+-        "mlx-c/examples",
+-
+-        // vendored library, include header only
+-        "json",
+-
+-        // vendored library
+-        "fmt/test",
+-        "fmt/doc",
+-        "fmt/support",
+-        "fmt/src/os.cc",
+-        "fmt/src/fmt.cc",
+-
+-        // these are selected conditionally
+-        "mlx/mlx/backend/no_cpu/compiled.cpp",
+-
+-        // mlx files that are not part of the build
+-        "mlx/ACKNOWLEDGMENTS.md",
+-        "mlx/CMakeLists.txt",
+-        "mlx/CODE_OF_CONDUCT.md",
+-        "mlx/CONTRIBUTING.md",
+-        "mlx/LICENSE",
+-        "mlx/MANIFEST.in",
+-        "mlx/README.md",
+-        "mlx/benchmarks",
+-        "mlx/cmake",
+-        "mlx/docs",
+-        "mlx/examples",
+-        "mlx/mlx.pc.in",
+-        "mlx/pyproject.toml",
+-        "mlx/python",
+-        "mlx/setup.py",
+-        "mlx/tests",
+-        "mlx/build",
+-
+-        // build variants (we are opting _out_ of these)
+-        "mlx/mlx/io/no_safetensors.cpp",
+-        "mlx/mlx/io/gguf.cpp",
+-        "mlx/mlx/io/gguf_quants.cpp",
+-
+-        // see PrepareMetalShaders -- don't build the kernels in place
+-        "mlx/mlx/backend/metal/kernels",
+-        "mlx/mlx/backend/metal/nojit_kernels.cpp",
+-
+-        // distributed backends: enable ring, disable MPI + NCCL.  JACCL is
+-        // built through mlx-conditional on macOS when the JACCL trait is
+-        // enabled, so its sources are excluded here.
+-        "mlx/mlx/distributed/mpi/mpi.cpp",
+-        "mlx/mlx/distributed/ring/no_ring.cpp",
+-        "mlx/mlx/distributed/nccl/nccl.cpp",
+-        "mlx/mlx/distributed/jaccl/jaccl.cpp",
+-        "mlx/mlx/distributed/jaccl/lib",
+-    ],
+-    cSettings: [
+-        .headerSearchPath("mlx"),
+-        .headerSearchPath("mlx-c"),
+-        .headerSearchPath("mlx-generated/cuda"),
+-    ],
+-    cxxSettings: cxxSettings + [
+-        .headerSearchPath("mlx"),
+-        .headerSearchPath("mlx-c"),
+-        .headerSearchPath("json/single_include/nlohmann"),
+-        .headerSearchPath("fmt/include"),
+-        .define("MLX_VERSION", to: "\"0.32.0\""),
+-        .disableWarning("shorten-64-to-32"),
+-    ],
+-    linkerSettings: linkerSettings,
+-    plugins: cudaBuildPlugins,
++    path: "../Cmlx.xcframework"
+ )
+ 
+ let package = Package(

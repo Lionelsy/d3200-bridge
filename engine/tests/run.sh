@@ -1,7 +1,30 @@
 #!/bin/bash
-# Offline test driver for pcm2text (no libraries, no weights, no external network).
-# Builds the shipped stub backend plus independent test harnesses with the
-# system clang++ and runs all offline suites. Every server binds 127.0.0.1:0.
+# Offline test driver for the Swift MLX pcm2text helper.
+#
+# No model weights, no MLX runtime libraries, and no external network are used.
+# The pure Swift core sources are compiled with the system swiftc together with
+# the weight-free FakeBackend test seam in engine/tests. Every spawned helper
+# listens only on 127.0.0.1:0.
+#
+# Coverage mapping from the removed C++/Python suites:
+#   engine/tests/test_vad.cpp -> PureCoreTests.swift (testVAD) and
+#       LifecycleTests.swift (testVADEndToEnd)
+#   engine/tests/test_backend.cpp -> TestSupport.swift (FakeBackend)
+#   engine/tests/test_engine.py -> PureCoreTests.swift (argument parsing,
+#       token stdin, WAV, VAD, multipart, model config, language, punctuation,
+#       IdleState + ActiveRequestGuard, protocol helpers, source contract),
+#       ProtocolTests.swift (CLI, token stdin, model load failures, startup
+#       markers, loading/warmup 503, health/auth/routing, language/context,
+#       Cohere language guard, normalize_punctuation, malformed multipart/WAV,
+#       raw HTTP/256 MiB limits, backend 500, partial notices, concurrency,
+#       max-seconds, no-leak/no-files), LifecycleTests.swift (parent PID,
+#       signals, idle timeout, body timeout 408, slow drips, stalled
+#       connections, VAD end to end, runtime network isolation)
+#   engine/tests/test_contract.py -> the same Swift suites, plus source
+#       contract checks for the Swift MLX package and build script
+#   the old verify_artifact helper test is replaced by the packaging helper
+#       checks in packaging/tests/engine-helper-test.sh and
+#       packaging/ci/tests/run-check-helper-arch-tests.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -9,39 +32,29 @@ cd "$ROOT"
 
 fail() { echo "ENGINE TESTS: FAIL: $*" >&2; exit 1; }
 
-PYTHON="${PYTHON:-}"
-if [ -z "$PYTHON" ]; then
-  if command -v python3 >/dev/null 2>&1; then
-    PYTHON="$(command -v python3)"
-  elif [ -x /usr/bin/python3 ]; then
-    PYTHON=/usr/bin/python3
+SWIFTC="${SWIFTC:-}"
+if [ -z "$SWIFTC" ]; then
+  if command -v swiftc >/dev/null 2>&1; then
+    SWIFTC="$(command -v swiftc)"
+  elif [ -x /usr/bin/swiftc ]; then
+    SWIFTC=/usr/bin/swiftc
   else
-    fail "python3 not found (required for engine tests)"
+    fail "swiftc not found (required for engine tests)"
   fi
 fi
 
-CXX="${CXX:-}"
-if [ -z "$CXX" ]; then
-  if [ -x /usr/bin/clang++ ]; then
-    CXX=/usr/bin/clang++
-  elif command -v clang++ >/dev/null 2>&1; then
-    CXX="$(command -v clang++)"
-  else
-    fail "clang++ not found (required for engine tests)"
-  fi
+# 1. The helper never dials out: reject outbound network primitives.
+if grep -rnE '\b(connect|getaddrinfo|gethostbyname|gethostbyaddr|sendto|recvfrom|inet_addr)\s*\(' \
+    engine/Sources/pcm2text; then
+  fail "engine/Sources/pcm2text contains an outbound network primitive"
 fi
 
-# 1. The helper never dials out: reject outbound network primitives in sources.
-if grep -rnE '\b(connect|getaddrinfo|gethostbyname|gethostbyaddr|sendto|recvfrom|inet_addr)\s*\(' engine/src; then
-  fail "engine/src contains an outbound network primitive"
-fi
-
-# 2. Naming hygiene: keep the reserved tokens out of engine sources and build script.
+# 2. Naming hygiene: keep reserved tokens out of engine sources, tests, build
+#    scripts, and documentation.
 RESERVED_PATTERN='speech_|stt|moss|soniox|applespeech|ApiKey|package:http/'
 hits="$(grep -rnE "$RESERVED_PATTERN" \
-  engine/src engine/CMakeLists.txt engine/README.md \
-  engine/tests/run.sh engine/tests/test_engine.py engine/tools/verify_artifact.py \
-  engine/tests/test_contract.py engine/tests/test_backend.cpp engine/tests/test_vad.cpp \
+  engine/Sources engine/Package.swift engine/Package.resolved engine/README.md \
+  engine/build-helper.sh engine/patches engine/tests \
   packaging/build-engine.sh \
   | grep -v '^engine/tests/run.sh:.*RESERVED_PATTERN=' || true)"
 if [ -n "$hits" ]; then
@@ -49,72 +62,74 @@ if [ -n "$hits" ]; then
   fail "reserved token found in engine files"
 fi
 
-# 3. All source files stay ASCII (public tree hygiene).
+# 3. All engine source and test files stay ASCII (public tree hygiene).
 if LC_ALL=C grep -rn '[^ -~	]' \
-  engine/src engine/CMakeLists.txt engine/README.md \
-  engine/tests/run.sh engine/tests/test_engine.py engine/tools/verify_artifact.py \
-  engine/tests/test_contract.py engine/tests/test_backend.cpp engine/tests/test_vad.cpp \
-  packaging/build-engine.sh; then
+    engine/Sources engine/Package.swift engine/Package.resolved engine/README.md \
+    engine/build-helper.sh engine/patches engine/tests \
+    packaging/build-engine.sh; then
   fail "non-ASCII byte found in engine files"
 fi
 
-# 4. Documentation hygiene: the helper README must document --token-stdin and
-#    must not advertise the argv token form as the usage line.
+# 4. Documentation hygiene: the README must document the stdin token and the
+#    new helper contract without advertising argv token usage or stale flags.
 grep -q -- '--token-stdin' engine/README.md \
   || fail "engine/README.md must document --token-stdin"
+grep -q -- '--max-seconds' engine/README.md \
+  || fail "engine/README.md must document --max-seconds"
+grep -q -- 'model-loaded' engine/README.md \
+  || fail "engine/README.md must document model-loaded"
+grep -q -- 'X-D3200-Token' engine/README.md \
+  || fail "engine/README.md must document X-D3200-Token"
 if grep -nE 'pcm2text[[:space:]]+--token[[:space:]]+<token>|--token[[:space:]]+<token>[[:space:]]+required' engine/README.md; then
   fail "engine/README.md still documents argv --token as the usage"
+fi
+if LC_ALL=C grep -nE 'libtranscribe|libggml|silero_vad|transcribe\.cpp|prebuilt-dlopen' engine/README.md; then
+  fail "engine/README.md still references removed C++ backend components"
 fi
 
 BUILD_DIR="$ROOT/build-packaging/engine-tests"
 mkdir -p "$BUILD_DIR"
 
-COMMON_SOURCES=(
-  "$ROOT/engine/src/args.cpp"
-  "$ROOT/engine/src/log.cpp"
-  "$ROOT/engine/src/wav.cpp"
-  "$ROOT/engine/src/vad.cpp"
-  "$ROOT/engine/src/multipart.cpp"
-  "$ROOT/engine/src/http.cpp"
-  "$ROOT/engine/src/server.cpp"
-  "$ROOT/engine/src/main.cpp"
+PURE_SOURCES=(
+  "$ROOT/engine/Sources/pcm2text/Log.swift"
+  "$ROOT/engine/Sources/pcm2text/Args.swift"
+  "$ROOT/engine/Sources/pcm2text/WAV.swift"
+  "$ROOT/engine/Sources/pcm2text/VAD.swift"
+  "$ROOT/engine/Sources/pcm2text/Multipart.swift"
+  "$ROOT/engine/Sources/pcm2text/Language.swift"
+  "$ROOT/engine/Sources/pcm2text/Punctuation.swift"
+  "$ROOT/engine/Sources/pcm2text/Backend.swift"
+  "$ROOT/engine/Sources/pcm2text/ModelConfig.swift"
+  "$ROOT/engine/Sources/pcm2text/ProcessState.swift"
+  "$ROOT/engine/Sources/pcm2text/IdleState.swift"
+  "$ROOT/engine/Sources/pcm2text/HTTP.swift"
+  "$ROOT/engine/Sources/pcm2text/Server.swift"
+  "$ROOT/engine/Sources/pcm2text/CLI.swift"
 )
 
-build_binary() {
-  local name="$1"
-  shift
-  local out="$BUILD_DIR/$name"
-  local log="$BUILD_DIR/$name.build.log"
-  echo "Building $name with $CXX"
-  "$CXX" -std=c++17 -O2 -Wall -Wextra -Wpedantic \
-    -I "$ROOT/engine/src" "$@" -o "$out" >"$log" 2>&1 || {
-      cat "$log" >&2
-      fail "$name compile failed"
-    }
-  if [ -s "$log" ]; then
-    cat "$log" >&2
-    fail "$name compile produced warnings"
-  fi
-  echo "Built ${out#"$ROOT"/}"
-}
+TEST_SOURCES=(
+  "$ROOT/engine/tests/TestSupport.swift"
+  "$ROOT/engine/tests/PureCoreTests.swift"
+  "$ROOT/engine/tests/ProtocolTests.swift"
+  "$ROOT/engine/tests/LifecycleTests.swift"
+  "$ROOT/engine/tests/TestMain.swift"
+)
 
-build_binary pcm2text-stub \
-  -DPCM2TEXT_BACKEND_STUB=1 \
-  "${COMMON_SOURCES[@]}" "$ROOT/engine/src/backend_stub.cpp"
+OUT="$BUILD_DIR/pcm2text-tests"
+LOG="$BUILD_DIR/pcm2text-tests.build.log"
+echo "Building pcm2text Swift test harness with $SWIFTC"
+"$SWIFTC" -swift-version 6 -O -warnings-as-errors \
+  "${PURE_SOURCES[@]}" "${TEST_SOURCES[@]}" -o "$OUT" >"$LOG" 2>&1 || {
+    cat "$LOG" >&2
+    fail "pcm2text test harness compile failed"
+  }
+if [ -s "$LOG" ]; then
+  cat "$LOG" >&2
+  fail "pcm2text test harness compile produced warnings"
+fi
+echo "Built ${OUT#"$ROOT"/}"
 
-build_binary pcm2text-harness \
-  "${COMMON_SOURCES[@]}" "$ROOT/engine/tests/test_backend.cpp"
-
-build_binary vad-unit-tests \
-  "$ROOT/engine/src/vad.cpp" "$ROOT/engine/tests/test_vad.cpp"
-
-echo "Running shipped stub backend suite"
-"$PYTHON" -I "$ROOT/engine/tests/test_engine.py" "$BUILD_DIR/pcm2text-stub"
-
-echo "Running VAD unit tests"
-"$BUILD_DIR/vad-unit-tests"
-
-echo "Running independent contract suite"
-"$PYTHON" -I "$ROOT/engine/tests/test_contract.py" "$BUILD_DIR/pcm2text-harness"
+echo "Running Swift offline suites"
+PCM2TEXT_ENGINE_ROOT="$ROOT/engine" "$OUT" "$@"
 
 echo "All engine offline tests passed"

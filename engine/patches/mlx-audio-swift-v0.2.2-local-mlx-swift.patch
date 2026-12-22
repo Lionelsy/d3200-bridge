@@ -1,0 +1,11 @@
+--- a/Package.swift
++++ b/Package.swift
+@@ -66,7 +66,7 @@
+ 
+     ],
+     dependencies: [
+-        .package(url: "https://github.com/ml-explore/mlx-swift.git", .upToNextMajor(from: "0.33.0")),
++        .package(path: "../mlx-swift"),
+         .package(url: "https://github.com/huggingface/swift-transformers.git", .upToNextMajor(from: "1.4.0")),
+         .package(url: "https://github.com/huggingface/swift-huggingface.git", .upToNextMajor(from: "1.0.1")),
+         .package(url: "https://github.com/facebook/zstd.git", from: "1.5.7")
