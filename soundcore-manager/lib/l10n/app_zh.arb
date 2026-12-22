@@ -3650,7 +3650,21 @@
   "settingsAsrLocalReleaseDone": "已释放本地引擎占用的内存",
   "settingsAsrLocalRecommendedBadge": "推荐",
   "settingsAsrLocalCurrentBadge": "当前模型",
+  "settingsAsrLocalTierLightweight": "轻量 / 快速",
+  "settingsAsrLocalTierDefault": "默认（中文 / 中英）",
+  "settingsAsrLocalTierFlagship": "旗舰（中文 / 中英）",
+  "settingsAsrLocalTierDialect": "粤语 / 方言",
+  "settingsAsrLocalTierMultilingual": "多语言",
+  "settingsAsrLocalModelUpgraded": "本地引擎模型已升级，需要重新下载",
   "settingsAsrLocalEmptyHint": "尚未下载本地模型；下载后才能本地转写。",
+  "settingsAsrLocalFilesLine": "共 {count} 个文件",
+  "@settingsAsrLocalFilesLine": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "settingsAsrLocalQuantSizeLine": "{quant} · {size}",
   "@settingsAsrLocalQuantSizeLine": {
     "placeholders": {
@@ -3761,6 +3775,9 @@
       }
     }
   },
+  "settingsAsrLocalContextLabel": "热词 / 上下文（可选）",
+  "settingsAsrLocalContextHint": "例如：专有名词、人名或领域词",
+  "settingsAsrLocalContextHelp": "仅 Qwen3-ASR 模型使用热词与上下文，其他模型会忽略。",
   "settingsAsrLocalSaveSettings": "保存引擎设置",
   "settingsAsrLocalSettingsSaved": "本地引擎设置已保存",
   "settingsAsrLocalModelSelected": "已切换到本地模型：{name}",

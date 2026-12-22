@@ -35,6 +35,11 @@ abstract final class AsrLocalEngineOptions {
   static const String optionIdleTimeoutSeconds = 'idleTimeoutSeconds';
   static const String optionMirrorUrl = 'mirrorUrl';
 
+  /// Optional hotword/context hint for Qwen3-ASR models
+  /// (`--context <text>`). Other model families ignore it; the settings UI
+  /// hides the input when the selected model's `supportsContext` is false.
+  static const String optionContext = 'context';
+
   /// In-memory-only runtime key carrying the per-spawn engine token. It is
   /// attached to a runtime profile copy and must never be persisted or logged.
   static const String optionLocalEngineToken = 'localEngineToken';

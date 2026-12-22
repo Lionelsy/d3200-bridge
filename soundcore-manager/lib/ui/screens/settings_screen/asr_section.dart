@@ -62,16 +62,44 @@ String _localModelErrorText(String? error, AppLocalizations l) {
 }
 
 String _primaryTranscriptionSourceLabel(TranscriptionModel model) {
-  if (model.sources.isEmpty) return model.fileName;
-  final source = model.sources.first;
-  if (source.repo.isNotEmpty) return source.repo;
-  return source.url;
+  final repo = model.repo.trim();
+  return repo.isEmpty ? model.id : repo;
+}
+
+String _localModelSourceTooltip(TranscriptionModel model) {
+  final repo = model.repo.trim();
+  if (repo.isEmpty) return model.id;
+  final revision = model.revision.trim();
+  if (revision.isEmpty) return repo;
+  final short = revision.length > 12 ? revision.substring(0, 12) : revision;
+  return '$repo@$short';
+}
+
+String? _localModelTierLabel(String tier, AppLocalizations l) {
+  return switch (tier.trim().toLowerCase()) {
+    'lightweight' => l.settingsAsrLocalTierLightweight,
+    'default' => l.settingsAsrLocalTierDefault,
+    'flagship' => l.settingsAsrLocalTierFlagship,
+    'dialect' || 'cantonese' => l.settingsAsrLocalTierDialect,
+    'multilingual' => l.settingsAsrLocalTierMultilingual,
+    _ => null,
+  };
+}
+
+({String? path, String? sha256}) _localModelPrimaryFile(
+  TranscriptionModel model,
+) {
+  final files = model.files;
+  if (files.isEmpty) return (path: null, sha256: null);
+  // Catalog entries list the primary weight file first.
+  final primary = files.first;
+  return (path: primary.path, sha256: primary.sha256);
 }
 
 /// 「实时转写」：用户自建 ASR 服务（URL + API Key + 模型 + 语言）。
 ///
-/// The Hub also manages the built-in local engine group: the four curated
-/// models from [TranscriptionModelCatalog], download/verify/cancel/resume/
+/// The Hub also manages the built-in local engine group: the curated models
+/// from [TranscriptionModelCatalog], download/verify/cancel/resume/
 /// delete actions backed by [TranscriptionModelStore], and the fixed
 /// `p_local_engine` profile saved through the existing controller profile
 /// APIs. Model names, licenses and checksums come from the catalog only.
@@ -107,6 +135,7 @@ class _AsrSectionState extends State<_AsrSection> {
   final TextEditingController _extraOptionValue = TextEditingController();
   final TextEditingController _localMirrorUrl = TextEditingController();
   final TextEditingController _localIdleSeconds = TextEditingController();
+  final TextEditingController _localContext = TextEditingController();
 
   String? _localMirrorError;
   String? _localIdleError;
@@ -236,6 +265,7 @@ class _AsrSectionState extends State<_AsrSection> {
     _extraOptionValue.dispose();
     _localMirrorUrl.dispose();
     _localIdleSeconds.dispose();
+    _localContext.dispose();
     super.dispose();
   }
 
@@ -314,6 +344,11 @@ class _AsrSectionState extends State<_AsrSection> {
     _localMirrorUrl.text =
         localEngine
             ?.optionString(AsrLocalEngineOptions.optionMirrorUrl)
+            ?.trim() ??
+        '';
+    _localContext.text =
+        localEngine
+            ?.optionString(AsrLocalEngineOptions.optionContext)
             ?.trim() ??
         '';
     setState(() {
@@ -1338,6 +1373,19 @@ class _AsrSectionState extends State<_AsrSection> {
   bool get _localEngineActive =>
       _activeProfileId == AsrLocalEngineOptions.profileId;
 
+  /// True when the saved local profile names a model that is not part of the
+  /// current catalog (for example a legacy single-file model id removed by
+  /// the directory-model upgrade). The user must download a current model
+  /// again.
+  bool get _localModelNeedsUpgrade {
+    final profile = _localEngineProfile;
+    if (profile == null) return false;
+    return TranscriptionModelCatalog.byId(
+          AsrLocalEngineProfile.modelIdOf(profile),
+        ) ==
+        null;
+  }
+
   String? _validateLocalIdleTimeout(AppLocalizations l) {
     final value = int.tryParse(_localIdleSeconds.text.trim());
     if (value == null ||
@@ -1393,6 +1441,7 @@ class _AsrSectionState extends State<_AsrSection> {
     final chosenModelId = modelId ?? _localModelId;
     final idleSeconds = int.parse(_localIdleSeconds.text.trim());
     final mirror = _localMirrorUrl.text.trim();
+    final contextText = _localContext.text.trim();
     final options = <String, Object?>{...?existing?.options};
     options.remove(AsrLocalEngineOptions.optionLocalEngineToken);
     options[AsrLocalEngineOptions.optionEngine] =
@@ -1403,6 +1452,11 @@ class _AsrSectionState extends State<_AsrSection> {
       options.remove(AsrLocalEngineOptions.optionMirrorUrl);
     } else {
       options[AsrLocalEngineOptions.optionMirrorUrl] = mirror;
+    }
+    if (contextText.isEmpty) {
+      options.remove(AsrLocalEngineOptions.optionContext);
+    } else {
+      options[AsrLocalEngineOptions.optionContext] = contextText;
     }
     final profile = AsrProfile(
       id: AsrLocalEngineOptions.profileId,
@@ -1438,6 +1492,7 @@ class _AsrSectionState extends State<_AsrSection> {
       _profilesCorrupt = result.document.corrupt;
       _localIdleSeconds.text = '$idleSeconds';
       _localMirrorUrl.text = mirror;
+      _localContext.text = contextText;
       _localIdleError = null;
       _localMirrorError = null;
     });
@@ -1685,6 +1740,12 @@ class _AsrSectionState extends State<_AsrSection> {
     final canResume = canDownload && state.downloadedBytes > 0;
     final showDownload = canDownload && !canResume;
     final mirror = savedMirror.trim();
+    final tierLabel = _localModelTierLabel(model.tier, l);
+    final primaryFile = _localModelPrimaryFile(model);
+    final checksumPrefix = primaryFile.sha256;
+    final checksumTooltip = model.files
+        .map((file) => '${file.path}  ${file.sha256}')
+        .join('\n');
     return Container(
       key: ValueKey('settings-asr-local-model-${model.id}'),
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
@@ -1704,6 +1765,11 @@ class _AsrSectionState extends State<_AsrSection> {
                 key: ValueKey('settings-asr-local-name-${model.id}'),
                 style: AppType.rowTitle,
               ),
+              if (tierLabel != null)
+                _localBadge(
+                  tierLabel,
+                  key: ValueKey('settings-asr-local-tier-${model.id}'),
+                ),
               if (model.recommended)
                 _localBadge(
                   l.settingsAsrLocalRecommendedBadge,
@@ -1746,15 +1812,23 @@ class _AsrSectionState extends State<_AsrSection> {
                 key: ValueKey('settings-asr-local-memory-${model.id}'),
                 style: _localModelMetaStyle,
               ),
-              Tooltip(
-                message: model.sha256,
-                child: Text(
-                  l.settingsAsrLocalChecksumLine(
-                    model.sha256.substring(0, 12),
+              if (primaryFile.sha256 != null && checksumPrefix!.isNotEmpty)
+                Tooltip(
+                  message: checksumTooltip,
+                  child: Text(
+                    l.settingsAsrLocalChecksumLine(
+                      checksumPrefix.length > 12
+                          ? checksumPrefix.substring(0, 12)
+                          : checksumPrefix,
+                    ),
+                    key: ValueKey('settings-asr-local-checksum-${model.id}'),
+                    style: _localModelMetaStyle,
                   ),
-                  key: ValueKey('settings-asr-local-checksum-${model.id}'),
-                  style: _localModelMetaStyle,
                 ),
+              Text(
+                l.settingsAsrLocalFilesLine(model.files.length),
+                key: ValueKey('settings-asr-local-files-${model.id}'),
+                style: _localModelMetaStyle,
               ),
             ],
           ),
@@ -1765,7 +1839,7 @@ class _AsrSectionState extends State<_AsrSection> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Tooltip(
-                message: model.sourceUrls.join('\n'),
+                message: _localModelSourceTooltip(model),
                 child: Text(
                   l.settingsAsrLocalSourceLine(
                     _primaryTranscriptionSourceLabel(model),
@@ -1783,11 +1857,12 @@ class _AsrSectionState extends State<_AsrSection> {
                     style: _localModelMetaStyle,
                   ),
                 ),
-              Text(
-                model.fileName,
-                key: ValueKey('settings-asr-local-file-${model.id}'),
-                style: _localModelMetaStyle,
-              ),
+              if (primaryFile.path != null)
+                Text(
+                  primaryFile.path!,
+                  key: ValueKey('settings-asr-local-file-${model.id}'),
+                  style: _localModelMetaStyle,
+                ),
             ],
           ),
           const SizedBox(height: AppSpacing.xs),
@@ -1888,6 +1963,8 @@ class _AsrSectionState extends State<_AsrSection> {
     AppLocalizations l, {
     required bool profileBusy,
   }) {
+    final selectedModel = TranscriptionModelCatalog.byId(_localModelId);
+    final supportsContext = selectedModel?.supportsContext ?? false;
     return Padding(
       padding: const EdgeInsets.only(top: AppSpacing.xs),
       child: Column(
@@ -1937,6 +2014,26 @@ class _AsrSectionState extends State<_AsrSection> {
               }
             },
           ),
+          if (supportsContext) ...[
+            const SizedBox(height: AppSpacing.sm),
+            _AsrField(
+              key: const ValueKey('settings-asr-local-context'),
+              controller: _localContext,
+              label: l.settingsAsrLocalContextLabel,
+              hint: l.settingsAsrLocalContextHint,
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: AppSpacing.xxs),
+            Text(
+              l.settingsAsrLocalContextHelp,
+              key: const ValueKey('settings-asr-local-context-help'),
+              style: const TextStyle(
+                color: AppColors.textMuted,
+                fontSize: 11,
+                height: 1.3,
+              ),
+            ),
+          ],
           const SizedBox(height: AppSpacing.xs),
           Align(
             alignment: Alignment.centerRight,
@@ -2043,6 +2140,19 @@ class _AsrSectionState extends State<_AsrSection> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (_localModelNeedsUpgrade)
+                  Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.xs),
+                    child: Text(
+                      l.settingsAsrLocalModelUpgraded,
+                      key: const ValueKey('settings-asr-local-model-upgraded'),
+                      style: const TextStyle(
+                        color: AppColors.warning,
+                        fontSize: 12,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
                 if (!anyReady && !anyActive)
                   Padding(
                     padding: const EdgeInsets.only(top: AppSpacing.xs),

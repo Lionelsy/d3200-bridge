@@ -443,7 +443,7 @@ void main() {
           'File(',
           'Process.',
           'models/',
-          'GGUF',
+          'safetensors',
           'checkpoint',
           'asr/env',
           'python',

@@ -42,10 +42,19 @@ class AppPaths {
   static const String _transcriptionModelsDirName = 'transcription-models';
   static const String _transcriptionModelManifestName = 'manifest.json';
   static const String _transcriptionModelManifestTempName = 'manifest.json.tmp';
+  static const String _transcriptionModelContentDirName = 'model';
+  static const String _transcriptionModelStagingDirName = '.staging';
+  static const String _transcriptionModelTrashDirName = '.trash';
   static const String _hotspotSessionJournalName = 'wifi_hotspot_session.json';
   static final RegExp _profileIdPattern = RegExp(r'^p_[a-z0-9_]{1,32}$');
   static final RegExp _transcriptionModelSegmentPattern = RegExp(
     r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$',
+  );
+  static final RegExp _transcriptionModelTrashEntryPattern = RegExp(
+    r'^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$',
+  );
+  static final RegExp _transcriptionModelControlCharPattern = RegExp(
+    r'[\x00-\x1f\x7f-\x9f]',
   );
 
   /// Explicit per-test root. Set by `installAppTestRoot()` from
@@ -162,8 +171,9 @@ class AppPaths {
 
   /// `<support>/AnkerRecorder/transcription-models`, never created.
   ///
-  /// Each model owns a subdirectory holding the downloaded file, its
-  /// `<fileName>.part` partial download and `manifest.json`.
+  /// Each model owns a subdirectory holding `model/` (the committed,
+  /// read-only model directory), `manifest.json`, `.staging/<runId>/` for
+  /// in-flight downloads and `.trash/` for atomic swap rollback.
   static Future<Directory> transcriptionModelsDirectory() async => Directory(
     p.join((await appSupportDirectory()).path, _transcriptionModelsDirName),
   );
@@ -178,10 +188,42 @@ class AppPaths {
     return Directory(p.join(models.path, modelId));
   }
 
+  /// `<support>/AnkerRecorder/transcription-models/<modelId>/model`,
+  /// never created.
+  ///
+  /// This is the atomically committed model directory passed to the local
+  /// engine helper; relative file paths mirror the upstream repository.
+  static Future<Directory> transcriptionModelReadyDirectory(
+    String modelId,
+  ) async {
+    _validateTranscriptionModelId(modelId);
+    final dir = await transcriptionModelDirectory(modelId);
+    return Directory(p.join(dir.path, _transcriptionModelContentDirName));
+  }
+
+  /// `<support>/AnkerRecorder/transcription-models/<modelId>/model/<path>`,
+  /// never created.
+  ///
+  /// [relativePath] must be a safe `/`-separated relative path (no `..`,
+  /// absolute path, empty segment, backslash or control character).
+  static Future<File> transcriptionModelContentFile(
+    String modelId,
+    String relativePath,
+  ) async {
+    _validateTranscriptionModelId(modelId);
+    validateTranscriptionModelRelativePath(relativePath);
+    final dir = await transcriptionModelReadyDirectory(modelId);
+    return File(
+      p.joinAll(<String>[dir.path, ...relativePath.split('/')]),
+    );
+  }
+
   /// `<support>/AnkerRecorder/transcription-models/<modelId>/<fileName>`,
   /// never created.
   ///
-  /// Both segments are validated as single safe path segments.
+  /// Legacy single-file layout helper kept for path validation and cleanup;
+  /// multi-file model downloads never write here. Both segments are validated
+  /// as single safe path segments.
   static Future<File> transcriptionModelFile(
     String modelId,
     String fileName,
@@ -194,6 +236,8 @@ class AppPaths {
 
   /// `<support>/AnkerRecorder/transcription-models/<modelId>/<fileName>.part`,
   /// never created.
+  ///
+  /// Legacy single-file partial download helper; kept for validation tests.
   static Future<File> transcriptionModelPartFile(
     String modelId,
     String fileName,
@@ -208,6 +252,138 @@ class AppPaths {
     _validateTranscriptionModelId(modelId);
     final dir = await transcriptionModelDirectory(modelId);
     return File(p.join(dir.path, _transcriptionModelManifestName));
+  }
+
+  /// `<support>/AnkerRecorder/transcription-models/<modelId>/.staging`,
+  /// never created.
+  static Future<Directory> transcriptionModelStagingRootDirectory(
+    String modelId,
+  ) async {
+    _validateTranscriptionModelId(modelId);
+    final dir = await transcriptionModelDirectory(modelId);
+    return Directory(p.join(dir.path, _transcriptionModelStagingDirName));
+  }
+
+  /// `<support>/AnkerRecorder/transcription-models/<modelId>/.staging/<runId>`,
+  /// never created.
+  static Future<Directory> transcriptionModelStagingDirectory(
+    String modelId,
+    String runId,
+  ) async {
+    _validateTranscriptionModelId(modelId);
+    _validateTranscriptionModelRunId(runId);
+    final root = await transcriptionModelStagingRootDirectory(modelId);
+    return Directory(p.join(root.path, runId));
+  }
+
+  /// `<modelId>/.staging/<runId>/<relativePath>`, never created.
+  static Future<File> transcriptionModelStagingFile(
+    String modelId,
+    String runId,
+    String relativePath,
+  ) async {
+    final dir = await transcriptionModelStagingDirectory(modelId, runId);
+    validateTranscriptionModelRelativePath(relativePath);
+    return File(
+      p.joinAll(<String>[dir.path, ...relativePath.split('/')]),
+    );
+  }
+
+  /// `<modelId>/.staging/<runId>/<relativePath>.part`, never created.
+  static Future<File> transcriptionModelStagingPartFile(
+    String modelId,
+    String runId,
+    String relativePath,
+  ) async {
+    final file = await transcriptionModelStagingFile(
+      modelId,
+      runId,
+      relativePath,
+    );
+    return File('${file.path}.part');
+  }
+
+  /// `<support>/AnkerRecorder/transcription-models/<modelId>/.trash`,
+  /// never created. Holds the previous `model/` during an atomic commit.
+  static Future<Directory> transcriptionModelTrashRootDirectory(
+    String modelId,
+  ) async {
+    _validateTranscriptionModelId(modelId);
+    final dir = await transcriptionModelDirectory(modelId);
+    return Directory(p.join(dir.path, _transcriptionModelTrashDirName));
+  }
+
+  /// `<support>/AnkerRecorder/transcription-models/<modelId>/.trash/<stamp>`,
+  /// never created.
+  static Future<Directory> transcriptionModelTrashDirectory(
+    String modelId,
+    String stamp,
+  ) async {
+    _validateTranscriptionModelId(modelId);
+    _validateTranscriptionModelRunId(stamp);
+    final root = await transcriptionModelTrashRootDirectory(modelId);
+    return Directory(p.join(root.path, stamp));
+  }
+
+  /// `<support>/AnkerRecorder/transcription-models/.trash`, never created.
+  ///
+  /// Root-level trash for migrating or removing whole legacy model
+  /// directories; cleaned on refresh and delete.
+  static Future<Directory> transcriptionModelsTrashDirectory() async =>
+      Directory(
+        p.join(
+          (await transcriptionModelsDirectory()).path,
+          _transcriptionModelTrashDirName,
+        ),
+      );
+
+  /// `<support>/AnkerRecorder/transcription-models/.trash/<entryName>`,
+  /// never created.
+  static Future<Directory> transcriptionModelsTrashEntryDirectory(
+    String entryName,
+  ) async {
+    if (!_transcriptionModelTrashEntryPattern.hasMatch(entryName) ||
+        entryName == _transcriptionModelManifestName ||
+        entryName == _transcriptionModelManifestTempName) {
+      throw ArgumentError.value(entryName, 'entryName', 'invalid trash name');
+    }
+    final root = await transcriptionModelsTrashDirectory();
+    return Directory(p.join(root.path, entryName));
+  }
+
+  /// Whether [relativePath] is a safe `/`-separated relative model path.
+  ///
+  /// Rejects empty paths and empty segments, `.` and `..` segments, leading
+  /// or trailing separators, absolute paths, backslashes, control characters
+  /// and segment characters outside `[A-Za-z0-9._-]`.
+  static bool isSafeTranscriptionModelRelativePath(String relativePath) {
+    if (relativePath.isEmpty || relativePath.length > 1024) return false;
+    if (relativePath.startsWith('/') || relativePath.endsWith('/')) {
+      return false;
+    }
+    if (relativePath.contains(r'\')) return false;
+    if (_transcriptionModelControlCharPattern.hasMatch(relativePath)) {
+      return false;
+    }
+    if (p.isAbsolute(relativePath)) return false;
+    final segments = relativePath.split('/');
+    if (segments.isEmpty) return false;
+    for (final segment in segments) {
+      if (segment.isEmpty || segment == '.' || segment == '..') return false;
+      if (!_transcriptionModelSegmentPattern.hasMatch(segment)) return false;
+    }
+    return true;
+  }
+
+  /// Throws [ArgumentError] when [relativePath] is not a safe relative path.
+  static void validateTranscriptionModelRelativePath(String relativePath) {
+    if (!isSafeTranscriptionModelRelativePath(relativePath)) {
+      throw ArgumentError.value(
+        relativePath,
+        'relativePath',
+        'invalid model relative path',
+      );
+    }
   }
 
   // ── Exports ─────────────────────────────────────────────────────────
@@ -256,6 +432,14 @@ class AppPaths {
         fileName == _transcriptionModelManifestName ||
         fileName == _transcriptionModelManifestTempName) {
       throw ArgumentError.value(fileName, 'fileName', 'invalid file name');
+    }
+  }
+
+  static void _validateTranscriptionModelRunId(String runId) {
+    if (!_transcriptionModelSegmentPattern.hasMatch(runId) ||
+        runId == _transcriptionModelManifestName ||
+        runId == _transcriptionModelManifestTempName) {
+      throw ArgumentError.value(runId, 'runId', 'invalid run id');
     }
   }
 

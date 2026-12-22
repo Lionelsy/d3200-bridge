@@ -72,6 +72,7 @@ const List<String> _preservedIdentifiers = <String>[
   'Auto-detect',
   'Finder',
   'OpenAI',
+  'Qwen3-ASR',
   'WAV',
   'Opus',
   'Ogg',
@@ -183,6 +184,11 @@ void main() {
       reason: 'positive control for the identifier scanner',
     );
     expect(en['menuQuitApp'], contains('D3200 Bridge'));
+  });
+
+  test('model family name stays verbatim in the local engine context help', () {
+    expect(zh['settingsAsrLocalContextHelp'], contains('Qwen3-ASR'));
+    expect(en['settingsAsrLocalContextHelp'], contains('Qwen3-ASR'));
   });
 }
 

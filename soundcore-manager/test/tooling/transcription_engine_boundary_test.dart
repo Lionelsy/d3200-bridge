@@ -74,8 +74,8 @@ const String _tokenHeader =
     'X-D3200-'
     'Token';
 const String _weightFormatToken =
-    'GG'
-    'UF';
+    'safe'
+    'tensors';
 const String _engineResourcePath =
     'Contents/Resources/'
     'pcm'
@@ -85,13 +85,25 @@ const List<String> _engineMarkers = <String>[
   'pcm'
       '2text starting',
   'pcm'
+      '2text listening',
+  'pcm'
       '2text model-loading',
+  'pcm'
+      '2text model-loaded',
   'pcm'
       '2text ready',
   'pcm'
       '2text inference',
   'pcm'
+      '2text inference-error',
+  'pcm'
+      '2text vad',
+  'pcm'
       '2text idle-exit',
+  'pcm'
+      '2text parent-exit',
+  'pcm'
+      '2text signal-exit',
   'pcm'
       '2text failed',
 ];
@@ -101,8 +113,8 @@ const List<String> _catalogHostTokens = <String>[
       'face.co',
   'model'
       'scope.cn',
-  'handy-'
-      'computer/',
+  'mlx-'
+      'community/',
 ];
 
 // Excluded model families must never enter the curated catalog.
@@ -273,8 +285,8 @@ void main() {
           'models/',
           'check'
               'point',
-          'GG'
-              'UF',
+          'safe'
+              'tensors',
           'whis'
               'per',
           'fun'
@@ -306,8 +318,10 @@ void main() {
       final modelNeedles = <String>[
         for (final model in catalog) ...<String>[
           model.id,
-          model.fileName,
-          model.sha256,
+          for (final file in model.files) ...<String>[
+            file.path,
+            file.sha256,
+          ],
         ],
       ];
       for (final file in serviceFiles) {
@@ -323,8 +337,8 @@ void main() {
           'models/',
           'check'
               'point',
-          'gg'
-              'uf',
+          'safe'
+              'tensors',
           'whis'
               'per',
           'fun'
@@ -490,8 +504,8 @@ void main() {
       final dataNeedles = <String>[
         for (final model in catalog) ...<String>[
           model.id,
-          model.fileName,
-          model.sha256,
+          model.repo,
+          for (final file in model.files) file.sha256,
         ],
       ];
       expect(dataNeedles, isNotEmpty);
@@ -564,9 +578,15 @@ void main() {
         isFalse,
         reason: 'transcription_model_catalog.dart 不得引入 dart:io',
       );
+      expect(
+        RegExp(
+          r'(?<![A-Za-z0-9_])file\s*\(',
+          caseSensitive: false,
+        ).hasMatch(source),
+        isFalse,
+        reason: '模型目录必须保持纯数据（命中 File( 构造）',
+      );
       for (final forbidden in const [
-        'Fi'
-            'le(',
         'Proc'
             'ess.',
         'Direc'
@@ -591,19 +611,23 @@ void main() {
         );
       }
       final models = TranscriptionModelCatalog.models;
-      expect(models, hasLength(4));
+      expect(models, hasLength(5));
+      expect(TranscriptionModelCatalog.catalogVersion, '2');
+      expect(
+        TranscriptionModelCatalog.defaultModelId,
+        'qwen3-asr-0.6b-8bit',
+      );
       expect(
         models.map((model) => model.id).toSet(),
         hasLength(models.length),
         reason: '目录 id 必须唯一',
       );
       final sha256Pattern = RegExp(r'^[0-9a-f]{64}$');
+      final revisionPattern = RegExp(r'^[0-9a-f]{40}$');
+      final relativePathPattern = RegExp(
+        r'^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$',
+      );
       for (final model in models) {
-        expect(
-          sha256Pattern.hasMatch(model.sha256),
-          isTrue,
-          reason: '${model.id} 缺少 64 位小写 SHA-256：${model.sha256}',
-        );
         expect(
           model.license.trim(),
           isNotEmpty,
@@ -611,16 +635,56 @@ void main() {
         );
         expect(model.bytes, greaterThan(0), reason: '${model.id} 缺少固定字节数');
         expect(
-          model.fileName.endsWith('.gguf'),
+          model.repo,
+          startsWith('mlx-community/'),
+          reason: '${model.id} 必须固定到 mlx-community 仓库：${model.repo}',
+        );
+        expect(
+          revisionPattern.hasMatch(model.revision),
           isTrue,
-          reason: '${model.id} 权重文件名不是权重格式：${model.fileName}',
+          reason: '${model.id} 缺少 40 位提交 revision：${model.revision}',
+        );
+        expect(model.files, isNotEmpty, reason: '${model.id} 缺少模型文件列表');
+        var totalBytes = 0;
+        for (final file in model.files) {
+          expect(
+            relativePathPattern.hasMatch(file.path),
+            isTrue,
+            reason: '${model.id} 模型文件路径不安全：${file.path}',
+          );
+          expect(
+            sha256Pattern.hasMatch(file.sha256),
+            isTrue,
+            reason: '${model.id}/${file.path} 缺少 64 位小写 SHA-256：${file.sha256}',
+          );
+          expect(
+            file.bytes,
+            greaterThan(0),
+            reason: '${model.id}/${file.path} 缺少固定字节数',
+          );
+          expect(
+            file.required,
+            isTrue,
+            reason: '${model.id}/${file.path} 必须为必需文件',
+          );
+          totalBytes += file.bytes;
+        }
+        expect(
+          model.bytes,
+          totalBytes,
+          reason: '${model.id} 总字节数必须等于逐文件之和',
+        );
+        expect(
+          model.files.any((file) => file.path.endsWith('.safetensors')),
+          isTrue,
+          reason: '${model.id} 必须包含 safetensors 权重文件',
         );
         expect(model.sources, isNotEmpty, reason: '${model.id} 缺少下载源');
         final searchable = <String>[
           model.id,
           model.displayName,
           model.family,
-          model.fileName,
+          model.repo,
         ].join(' ').toLowerCase();
         for (final excluded in _excludedModelTokens) {
           expect(
@@ -659,8 +723,8 @@ void main() {
           'Proc'
               'ess.',
           'models/',
-          'GG'
-              'UF',
+          'safe'
+              'tensors',
           'check'
               'point',
           'asr/'

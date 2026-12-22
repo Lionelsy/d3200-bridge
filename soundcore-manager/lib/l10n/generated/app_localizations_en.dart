@@ -5259,8 +5259,32 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsAsrLocalCurrentBadge => 'Current model';
 
   @override
+  String get settingsAsrLocalTierLightweight => 'Lightweight / fast';
+
+  @override
+  String get settingsAsrLocalTierDefault => 'Default (Chinese / mixed)';
+
+  @override
+  String get settingsAsrLocalTierFlagship => 'Flagship (Chinese / mixed)';
+
+  @override
+  String get settingsAsrLocalTierDialect => 'Cantonese / dialects';
+
+  @override
+  String get settingsAsrLocalTierMultilingual => 'Multilingual';
+
+  @override
+  String get settingsAsrLocalModelUpgraded =>
+      'Local engine models were upgraded. Download them again.';
+
+  @override
   String get settingsAsrLocalEmptyHint =>
       'No local model downloaded yet. Download a model to use local transcription.';
+
+  @override
+  String settingsAsrLocalFilesLine(int count) {
+    return '$count files';
+  }
 
   @override
   String settingsAsrLocalQuantSizeLine(String quant, String size) {
@@ -5413,6 +5437,17 @@ class AppLocalizationsEn extends AppLocalizations {
   ) {
     return 'Idle timeout must be an integer from $minSeconds-$maxSeconds s (default $defaultSeconds)';
   }
+
+  @override
+  String get settingsAsrLocalContextLabel => 'Hotwords / context (optional)';
+
+  @override
+  String get settingsAsrLocalContextHint =>
+      'For example: names, products, or domain terms';
+
+  @override
+  String get settingsAsrLocalContextHelp =>
+      'Used by Qwen3-ASR models only; other models ignore it.';
 
   @override
   String get settingsAsrLocalSaveSettings => 'Save settings';

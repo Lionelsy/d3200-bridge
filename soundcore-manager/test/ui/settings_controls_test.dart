@@ -859,7 +859,9 @@ void main() {
     await pumpSettings(
       tester,
       c,
-      size: const Size(520, 8000),
+      // Tall enough to build the notification group below the local ASR
+      // model list at 2.0× text while still leaving scrollable extent.
+      size: const Size(520, 9000),
       scale: 2,
     );
     await settleControls(tester);
@@ -1332,7 +1334,9 @@ void main() {
     await pumpSettings(
       tester,
       c,
-      size: const Size(520, 8000),
+      // Tall enough to build the notification group below the local ASR
+      // model list at 2.0× text while still leaving scrollable extent.
+      size: const Size(520, 9000),
       scale: 2,
     );
     await settleControls(tester);

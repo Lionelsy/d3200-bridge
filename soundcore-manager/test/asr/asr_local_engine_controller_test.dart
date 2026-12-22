@@ -41,9 +41,9 @@ class _FakeModelStore extends TranscriptionModelStore {
   final String? readyPath;
 
   @override
-  Future<File?> readyFile(TranscriptionModel model) async {
+  Future<Directory?> readyDirectory(TranscriptionModel model) async {
     final path = readyPath;
-    return path == null ? null : File(path);
+    return path == null ? null : Directory(path);
   }
 }
 
@@ -55,15 +55,21 @@ class _RecordingEngineService extends TranscriptionEngineService {
   int ensureCalls = 0;
   int stopCalls = 0;
 
+  final List<String> modelPaths = <String>[];
+  final List<String?> contexts = <String?>[];
+
   @override
   Future<TranscriptionEngineEndpoint> ensureReady({
     required String modelId,
     required String modelPath,
     String language = 'auto',
     int idleTimeoutSeconds = 120,
-    int threads = 0,
+    String? context,
+    int? maxSeconds,
   }) async {
     ensureCalls++;
+    modelPaths.add(modelPath);
+    contexts.add(context);
     return endpoint;
   }
 
@@ -143,7 +149,7 @@ AsrProfile _localProfile({
 
 Future<_ControllerEnv> _bootController({
   required AsrProfile profile,
-  String? readyModelPath = '/tmp/d3200-fake-model-path',
+  String? readyModelPath = '/tmp/d3200-fake-model/model',
   bool loadPersistedState = false,
 }) async {
   final tempDir = await Directory.systemTemp.createTemp(
@@ -290,6 +296,34 @@ void main() {
     expect(raw, isNot(contains(_testToken)));
     expect(raw, isNot(contains('localEngineToken')));
   });
+
+  test(
+    'enabling a local profile passes readyDirectory path and Qwen context to ensureReady',
+    () async {
+      final profile = AsrProfile(
+        id: AsrLocalEngineOptions.profileId,
+        label: 'Local engine',
+        provider: AsrProviderIds.inference,
+        mode: AsrMode.batch,
+        options: const <String, Object?>{
+          AsrLocalEngineOptions.optionEngine:
+              AsrLocalEngineOptions.enginePcm2text,
+          AsrLocalEngineOptions.optionModelId: 'qwen3-asr-0.6b-8bit',
+          AsrLocalEngineOptions.optionContext: '  热词提示  ',
+        },
+      );
+      final env = await _bootController(profile: profile);
+      addTearDown(env.dispose);
+      await env.controller.loadAsrProfiles();
+      await env.controller.setAsrEnabled(true);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'local profile ready after enabling',
+      );
+      expect(env.engine.modelPaths, ['/tmp/d3200-fake-model/model']);
+      expect(env.engine.contexts, ['热词提示']);
+    },
+  );
 
   test(
     'main stopAsr stops AsrService and TranscriptionEngineService together',

@@ -7,6 +7,7 @@ import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
 import 'package:anker_recorder/platform/asr_profile.dart';
 import 'package:anker_recorder/platform/asr_service.dart';
+import 'package:anker_recorder/platform/transcription_model_catalog.dart';
 import 'package:anker_recorder/platform/transcription_provider_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -196,11 +197,31 @@ void main() {
           find.byKey(const ValueKey('settings-asr-local-reserved')),
           findsNothing,
         );
+        expect(TranscriptionModelCatalog.models, hasLength(5));
+        expect(
+          TranscriptionModelCatalog.defaultModelId,
+          'qwen3-asr-0.6b-8bit',
+        );
+        for (final model in TranscriptionModelCatalog.models) {
+          final card = find.byKey(
+            ValueKey('settings-asr-local-model-${model.id}'),
+          );
+          expect(card, findsOneWidget, reason: model.id);
+          expect(
+            find.descendant(
+              of: card,
+              matching: find.text(l.settingsAsrLocalRecommendedBadge),
+            ),
+            model.recommended ? findsOneWidget : findsNothing,
+            reason: model.id,
+          );
+        }
         expect(
           find.byKey(
             const ValueKey('settings-asr-local-model-qwen3-asr-0.6b-q4km'),
           ),
-          findsOneWidget,
+          findsNothing,
+          reason: 'the removed GGUF catalog id is no longer rendered',
         );
         expect(find.text(l.settingsAsrLocalPrivacyNote), findsOneWidget);
 

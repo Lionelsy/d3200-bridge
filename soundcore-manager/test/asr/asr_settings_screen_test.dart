@@ -374,6 +374,50 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('语言选择：修改后保存落盘，重新进入时原样回填', (tester) async {
+    await tester.runAsync(
+      () => _writeSettings(
+        const AsrSettings(
+          enabled: false,
+          baseUrl: 'http://127.0.0.1:8390',
+          language: 'zh',
+          mode: AsrMode.batch,
+        ),
+      ),
+    );
+    await _pumpSettings(tester);
+    const languageKey = ValueKey('settings-asr-language');
+    expect(
+      tester.widget<TextField>(_textField(languageKey)).controller!.text,
+      'zh',
+      reason: '已保存的语言回填到输入框',
+    );
+    await _enterAsr(tester, languageKey, 'en');
+    final save = find.byKey(_saveButton);
+    await tester.ensureVisible(save);
+    await tester.pump();
+    await tester.tap(save);
+    await tester.pump();
+    await _settleAsync(
+      tester,
+      () => find.text('已保存。').evaluate().isNotEmpty,
+      reason: '保存语言后的 SnackBar',
+    );
+    await tester.pump();
+    final saved = await tester.runAsync(() => _settingsFile.readAsString());
+    expect(saved, isNotNull);
+    final json = jsonDecode(saved!) as Map<String, dynamic>;
+    expect(json['language'], 'en', reason: '保存后的语言写入 asr_settings.json');
+    await _pumpSettings(tester);
+    expect(
+      tester.widget<TextField>(_textField(languageKey)).controller!.text,
+      'en',
+      reason: '重新进入设置页回填已保存的语言',
+    );
+    await _settleAndReanchorSaves(tester);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('打开开关：探测成功才开；关闭开关：立即停服务且刷新状态', (tester) async {
     final server = (await tester.runAsync(FakeAsrServer.start))!;
     addTearDown(server.close);
@@ -1893,7 +1937,7 @@ void main() {
         ),
       ),
     );
-    await _pumpSettings(tester);
+    await _pumpSettings(tester, size: const Size(720, 4000));
 
     // 预设按钮组换行时上下不粘连。
     final preset = find.byKey(const ValueKey('settings-asr-preset-groq'));

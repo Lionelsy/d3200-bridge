@@ -8345,11 +8345,53 @@ abstract class AppLocalizations {
   /// **'当前模型'**
   String get settingsAsrLocalCurrentBadge;
 
+  /// No description provided for @settingsAsrLocalTierLightweight.
+  ///
+  /// In zh, this message translates to:
+  /// **'轻量 / 快速'**
+  String get settingsAsrLocalTierLightweight;
+
+  /// No description provided for @settingsAsrLocalTierDefault.
+  ///
+  /// In zh, this message translates to:
+  /// **'默认（中文 / 中英）'**
+  String get settingsAsrLocalTierDefault;
+
+  /// No description provided for @settingsAsrLocalTierFlagship.
+  ///
+  /// In zh, this message translates to:
+  /// **'旗舰（中文 / 中英）'**
+  String get settingsAsrLocalTierFlagship;
+
+  /// No description provided for @settingsAsrLocalTierDialect.
+  ///
+  /// In zh, this message translates to:
+  /// **'粤语 / 方言'**
+  String get settingsAsrLocalTierDialect;
+
+  /// No description provided for @settingsAsrLocalTierMultilingual.
+  ///
+  /// In zh, this message translates to:
+  /// **'多语言'**
+  String get settingsAsrLocalTierMultilingual;
+
+  /// No description provided for @settingsAsrLocalModelUpgraded.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地引擎模型已升级，需要重新下载'**
+  String get settingsAsrLocalModelUpgraded;
+
   /// No description provided for @settingsAsrLocalEmptyHint.
   ///
   /// In zh, this message translates to:
   /// **'尚未下载本地模型；下载后才能本地转写。'**
   String get settingsAsrLocalEmptyHint;
+
+  /// No description provided for @settingsAsrLocalFilesLine.
+  ///
+  /// In zh, this message translates to:
+  /// **'共 {count} 个文件'**
+  String settingsAsrLocalFilesLine(int count);
 
   /// No description provided for @settingsAsrLocalQuantSizeLine.
   ///
@@ -8582,6 +8624,24 @@ abstract class AppLocalizations {
     int maxSeconds,
     int defaultSeconds,
   );
+
+  /// No description provided for @settingsAsrLocalContextLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'热词 / 上下文（可选）'**
+  String get settingsAsrLocalContextLabel;
+
+  /// No description provided for @settingsAsrLocalContextHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'例如：专有名词、人名或领域词'**
+  String get settingsAsrLocalContextHint;
+
+  /// No description provided for @settingsAsrLocalContextHelp.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅 Qwen3-ASR 模型使用热词与上下文，其他模型会忽略。'**
+  String get settingsAsrLocalContextHelp;
 
   /// No description provided for @settingsAsrLocalSaveSettings.
   ///

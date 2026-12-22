@@ -3,8 +3,8 @@ part of '../asr_service.dart';
 /// Helpers for the built-in local transcription engine profile.
 ///
 /// The persisted profile stores only `options` (`engine`, `modelId`,
-/// `idleTimeoutSeconds`, optional `mirrorUrl`); the runtime base URL and the
-/// per-spawn token live on an in-memory copy produced by
+/// `idleTimeoutSeconds`, optional `mirrorUrl`, optional `context`); the runtime
+/// base URL and the per-spawn token live on an in-memory copy produced by
 /// [_resolveLocalEngineProfile] and are never written back to disk.
 abstract final class AsrLocalEngineProfile {
   static const String profileId = AsrLocalEngineOptions.profileId;
@@ -54,6 +54,33 @@ abstract final class AsrLocalEngineProfile {
     if (value == null || value.isEmpty) return null;
     return value;
   }
+
+  /// Whether the profile's catalog model accepts request/CLI context
+  /// (Qwen3-ASR only). Unknown ids fail closed to false.
+  static bool supportsContext(AsrProfile profile) {
+    final model = TranscriptionModelCatalog.byId(modelIdOf(profile));
+    return model?.supportsContext ?? false;
+  }
+
+  /// Effective `--context` value for this profile: trimmed profile option,
+  /// empty unless the selected model supports context.
+  static String contextOf(AsrProfile profile) {
+    final raw = profile
+        .optionString(AsrLocalEngineOptions.optionContext)
+        ?.trim();
+    if (raw == null || raw.isEmpty) return '';
+    if (!supportsContext(profile)) return '';
+    return raw;
+  }
+
+  /// All launch-time parameters that require a helper restart when changed.
+  /// Switching model is always a restart; context only counts for models
+  /// that support it (other families ignore it).
+  static bool sameLaunchParams(AsrProfile a, AsrProfile b) =>
+      modelIdOf(a) == modelIdOf(b) &&
+      idleTimeoutSecondsOf(a) == idleTimeoutSecondsOf(b) &&
+      a.language == b.language &&
+      contextOf(a) == contextOf(b);
 }
 
 class _LocalEngineResolution {
@@ -89,27 +116,29 @@ extension _AsrServiceLocalEngine on AsrService {
         AsrErrorKeys.localModelMissing,
       );
     }
-    File? modelFile;
+    Directory? modelDirectory;
     try {
-      modelFile = await _localModelStore.readyFile(model);
+      modelDirectory = await _localModelStore.readyDirectory(model);
     } catch (_) {
-      modelFile = null;
+      modelDirectory = null;
     }
-    if (modelFile == null) {
+    if (modelDirectory == null) {
       _log('[ASR] local engine model is not ready');
       return const _LocalEngineResolution.failure(
         AsrErrorKeys.localModelMissing,
       );
     }
     try {
+      final context = AsrLocalEngineProfile.contextOf(profile);
       final endpoint = await _localEngineService
           .ensureReady(
             modelId: model.id,
-            modelPath: modelFile.path,
+            modelPath: modelDirectory.path,
             language: profile.language,
             idleTimeoutSeconds: AsrLocalEngineProfile.idleTimeoutSecondsOf(
               profile,
             ),
+            context: context.isEmpty ? null : context,
           )
           .timeout(_localEngineReadyTimeout);
       final token = endpoint.token;
@@ -154,15 +183,7 @@ extension _AsrServiceLocalEngine on AsrService {
     if (!AsrLocalEngineProfile.matches(original)) return;
     final active = _runtimeActiveProfile;
     if (active == null || active.id != original.id) return;
-    if (AsrLocalEngineProfile.modelIdOf(active) !=
-        AsrLocalEngineProfile.modelIdOf(original)) {
-      return;
-    }
-    if (AsrLocalEngineProfile.idleTimeoutSecondsOf(active) !=
-            AsrLocalEngineProfile.idleTimeoutSecondsOf(original) ||
-        active.language != original.language) {
-      return;
-    }
+    if (!AsrLocalEngineProfile.sameLaunchParams(active, original)) return;
     _localRuntimeProfile = runtime;
     _endpoint = AsrEndpoint.tryParse(runtime.baseUrl);
   }
@@ -172,11 +193,7 @@ extension _AsrServiceLocalEngine on AsrService {
     if (active == null || !AsrLocalEngineProfile.matches(active)) return null;
     final runtime = _localRuntimeProfile;
     if (runtime == null || runtime.id != active.id) return null;
-    if (AsrLocalEngineProfile.modelIdOf(runtime) !=
-            AsrLocalEngineProfile.modelIdOf(active) ||
-        AsrLocalEngineProfile.idleTimeoutSecondsOf(runtime) !=
-            AsrLocalEngineProfile.idleTimeoutSecondsOf(active) ||
-        runtime.language != active.language) {
+    if (!AsrLocalEngineProfile.sameLaunchParams(runtime, active)) {
       return null;
     }
     return AsrLocalEngineProfile.tokenOf(runtime);
@@ -186,11 +203,7 @@ extension _AsrServiceLocalEngine on AsrService {
     final runtime = _localRuntimeProfile;
     if (runtime == null || runtime.id != profile.id) return null;
     if (!AsrLocalEngineProfile.matches(runtime) ||
-        AsrLocalEngineProfile.modelIdOf(runtime) !=
-            AsrLocalEngineProfile.modelIdOf(profile) ||
-        AsrLocalEngineProfile.idleTimeoutSecondsOf(runtime) !=
-            AsrLocalEngineProfile.idleTimeoutSecondsOf(profile) ||
-        runtime.language != profile.language) {
+        !AsrLocalEngineProfile.sameLaunchParams(runtime, profile)) {
       return null;
     }
     return AsrEndpoint.tryParse(runtime.baseUrl);
@@ -225,11 +238,7 @@ extension _AsrServiceLocalEngine on AsrService {
   }
 
   bool _localEngineLaunchParamsDiffer(AsrProfile a, AsrProfile b) =>
-      AsrLocalEngineProfile.modelIdOf(a) !=
-          AsrLocalEngineProfile.modelIdOf(b) ||
-      AsrLocalEngineProfile.idleTimeoutSecondsOf(a) !=
-          AsrLocalEngineProfile.idleTimeoutSecondsOf(b) ||
-      a.language != b.language;
+      !AsrLocalEngineProfile.sameLaunchParams(a, b);
 
   void _bindLocalEngineHealthHooks() {
     if (_localEngineHealthListener != null || _localEngineModelListener != null) {

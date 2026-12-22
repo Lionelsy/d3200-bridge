@@ -909,7 +909,7 @@ void main() {
       options: const <String, Object?>{
         AsrLocalEngineOptions.optionEngine:
             AsrLocalEngineOptions.enginePcm2text,
-        AsrLocalEngineOptions.optionModelId: 'qwen3-asr-0.6b-q4km',
+        AsrLocalEngineOptions.optionModelId: 'qwen3-asr-0.6b-8bit',
       },
     );
     final result = await c.saveAsrProfileAndActivate(profile: local);

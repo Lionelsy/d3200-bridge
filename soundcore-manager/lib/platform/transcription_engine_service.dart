@@ -28,6 +28,67 @@ import 'model_transfer.dart';
 /// Lifecycle state of the local transcription engine helper.
 enum TranscriptionEngineState { stopped, starting, ready, failed }
 
+/// Metadata reported by the helper through
+/// `pcm2text model-loaded {"load_ms":M,"family":"…","quant":"…","source":"mlx","context":true|false}`.
+///
+/// The parser also tolerates the legacy payload keys (`ms`, `backend`,
+/// `caps_ok`) so an older helper build still yields usable metadata without
+/// changing the supervisor contract.
+@immutable
+class TranscriptionEngineModelInfo {
+  const TranscriptionEngineModelInfo({
+    this.loadMs = 0,
+    this.family = '',
+    this.quant = '',
+    this.source = 'mlx',
+    bool? contextSupported,
+    bool? context,
+  }) : contextSupported = contextSupported ?? context ?? false;
+
+  /// Model load duration in milliseconds (`load_ms`, legacy `ms`).
+  final int loadMs;
+
+  /// Model family reported by `config.json` `model_type`, legacy `backend`.
+  final String family;
+
+  /// Quantization label reported by the helper, e.g. `8bit` or `4bit`.
+  final String quant;
+
+  /// Backend source; the MLX helper reports `mlx`.
+  final String source;
+
+  /// Whether the loaded model accepts request/CLI context (Qwen3-ASR only).
+  final bool contextSupported;
+
+  /// Alias matching the catalog capability name.
+  bool get supportsContext => contextSupported;
+
+  /// Alias matching the `model-loaded` payload key.
+  bool get context => contextSupported;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TranscriptionEngineModelInfo &&
+          loadMs == other.loadMs &&
+          family == other.family &&
+          quant == other.quant &&
+          source == other.source &&
+          contextSupported == other.contextSupported;
+
+  @override
+  int get hashCode =>
+      Object.hash(loadMs, family, quant, source, contextSupported);
+
+  @override
+  String toString() =>
+      'TranscriptionEngineModelInfo(family: $family, quant: $quant, '
+      'source: $source, context: $contextSupported, loadMs: $loadMs)';
+}
+
+/// Legacy-friendly alias for [TranscriptionEngineModelInfo].
+typedef TranscriptionEngineModel = TranscriptionEngineModelInfo;
+
 /// Immutable health snapshot exposed through
 /// [TranscriptionEngineService.health].
 @immutable
@@ -38,6 +99,7 @@ class TranscriptionEngineHealth {
     this.nextStep,
     this.port,
     this.retrying = false,
+    this.model,
   });
 
   final TranscriptionEngineState state;
@@ -56,6 +118,16 @@ class TranscriptionEngineHealth {
   /// True while an automatic backoff restart is scheduled or starting.
   final bool retrying;
 
+  /// Model metadata parsed from `pcm2text model-loaded` for the current run.
+  final TranscriptionEngineModelInfo? model;
+
+  /// Convenience projections of [model] (null while no metadata was parsed).
+  String? get modelFamily => model?.family;
+  String? get modelQuant => model?.quant;
+  String? get modelSource => model?.source;
+  int? get modelLoadMs => model?.loadMs;
+  bool? get modelSupportsContext => model?.contextSupported;
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -64,10 +136,12 @@ class TranscriptionEngineHealth {
           reason == other.reason &&
           nextStep == other.nextStep &&
           port == other.port &&
-          retrying == other.retrying;
+          retrying == other.retrying &&
+          model == other.model;
 
   @override
-  int get hashCode => Object.hash(state, reason, nextStep, port, retrying);
+  int get hashCode =>
+      Object.hash(state, reason, nextStep, port, retrying, model);
 
   @override
   String toString() =>
@@ -75,7 +149,8 @@ class TranscriptionEngineHealth {
       '${port == null ? '' : ', port: $port'}'
       '${reason == null ? '' : ', reason: $reason'}'
       '${nextStep == null ? '' : ', nextStep: $nextStep'}'
-      '${retrying ? ', retrying: true' : ''})';
+      '${retrying ? ', retrying: true' : ''}'
+      '${model == null ? '' : ', model: $model'})';
 }
 
 /// Runtime endpoint for one ready helper process.
@@ -150,8 +225,16 @@ abstract final class TranscriptionEngineReasons {
   static const String invalidModelPath = 'invalid-model-path';
   static const String invalidLanguage = 'invalid-language';
   static const String invalidIdleTimeout = 'invalid-idle-timeout';
-  static const String invalidThreads = 'invalid-threads';
+  static const String invalidContext = 'invalid-context';
+  static const String invalidMaxSeconds = 'invalid-max-seconds';
   static const String tokenGenerationFailed = 'token-generation-failed';
+
+  /// Helper-reported failure reason when `config.json` `model_type` is not
+  /// one the MLX helper implements.
+  static const String unsupportedModelType = 'unsupported-model-type';
+
+  /// Helper-reported failure reason when the post-load warmup inference fails.
+  static const String warmupFailed = 'warmup-failed';
 }
 
 /// Stable ASCII next-step codes carried by health snapshots and exceptions.
@@ -163,39 +246,48 @@ abstract final class TranscriptionEngineNextSteps {
 
 /// The helper argv contract, in the exact order the engine documents.
 ///
-/// `Process.start` does not go through a shell, so [modelPath] is passed
-/// verbatim even when it contains spaces. The per-spawn token is never placed
-/// in argv: it is written to the helper's stdin and the stream is closed
-/// (`--token-stdin`). [token] is retained as an unused compatibility parameter
-/// so existing callers/tests keep compiling without ever exposing the secret
-/// through `ps`.
+/// `Process.start` does not go through a shell, so [modelPath] (a verified
+/// model directory) is passed verbatim even when it contains spaces. The
+/// per-spawn token is never placed in argv: it is written to the helper's
+/// stdin and the stream is closed (`--token-stdin`). [token] is retained as an
+/// unused compatibility parameter so existing callers/tests keep compiling
+/// without ever exposing the secret through `ps`.
+///
+/// `--threads` and `--lib-dir` are no longer part of the helper contract.
+/// `--context` (Qwen3-ASR default context) and `--max-seconds` (per-request
+/// audio limit) are appended only when supplied. The helper accepts the
+/// flags in any order; the pinned order below keeps argv assertions stable.
 @visibleForTesting
 List<String> buildTranscriptionEngineArgs({
   required int parentPid,
   required String modelPath,
   required String language,
   required int idleTimeoutSeconds,
-  required int threads,
+  String? context,
+  int? maxSeconds,
   String? token,
   String host = '127.0.0.1',
   int port = 0,
-}) => <String>[
-  '--parent-pid',
-  '$parentPid',
-  '--host',
-  host,
-  '--port',
-  '$port',
-  '--token-stdin',
-  '--model',
-  modelPath,
-  '--language',
-  language,
-  '--idle-timeout',
-  '$idleTimeoutSeconds',
-  '--threads',
-  '$threads',
-];
+}) {
+  final trimmedContext = context?.trim() ?? '';
+  return <String>[
+    '--parent-pid',
+    '$parentPid',
+    '--host',
+    host,
+    '--port',
+    '$port',
+    '--token-stdin',
+    '--model',
+    modelPath,
+    '--language',
+    language,
+    '--idle-timeout',
+    '$idleTimeoutSeconds',
+    if (trimmedContext.isNotEmpty) ...<String>['--context', trimmedContext],
+    if (maxSeconds != null) ...<String>['--max-seconds', '$maxSeconds'],
+  ];
+}
 
 /// Starts, supervises and stops the bundled local transcription helper.
 ///
@@ -475,17 +567,26 @@ class TranscriptionEngineService {
 
   /// Ensures a helper is running for [modelId] at [modelPath].
   ///
+  /// [modelPath] is a verified model directory (passed to `--model`).
   /// A ready helper with identical parameters is reused; concurrent calls for
   /// the same parameters share one start future. Changing the model or any
-  /// parameter stops the old helper before starting the new one. Waiting for
-  /// `ready` is bounded by the ready timeout (60 s in production); a timeout
-  /// fails with [TranscriptionEngineException] and a `ready-timeout` reason.
+  /// parameter (language, idle timeout, context, max-seconds) stops the old
+  /// helper before starting the new one, so switching models is a helper
+  /// restart. Waiting for `ready` is bounded by the ready timeout (60 s in
+  /// production); a timeout fails with [TranscriptionEngineException] and a
+  /// `ready-timeout` reason.
+  ///
+  /// [context] is the optional Qwen3-ASR hotword/context default (passed to
+  /// `--context` only when non-empty). [maxSeconds] is the optional
+  /// per-request audio limit (`--max-seconds`, `0` disables); both are omitted
+  /// from argv when not supplied.
   Future<TranscriptionEngineEndpoint> ensureReady({
     required String modelId,
     required String modelPath,
     String language = 'auto',
     int idleTimeoutSeconds = 120,
-    int threads = 0,
+    String? context,
+    int? maxSeconds,
   }) async {
     if (_disposed) {
       throw const TranscriptionEngineException(
@@ -498,7 +599,8 @@ class TranscriptionEngineService {
       modelPath: modelPath,
       language: language,
       idleTimeoutSeconds: idleTimeoutSeconds,
-      threads: threads,
+      context: context,
+      maxSeconds: maxSeconds,
     );
     final stopping = _stopFuture;
     if (stopping != null) {
@@ -567,7 +669,8 @@ class TranscriptionEngineService {
     required String modelPath,
     required String language,
     required int idleTimeoutSeconds,
-    required int threads,
+    required String? context,
+    required int? maxSeconds,
   }) {
     final trimmedId = modelId.trim();
     if (trimmedId.isEmpty || _controlPattern.hasMatch(trimmedId)) {
@@ -598,9 +701,16 @@ class TranscriptionEngineService {
         key: TranscriptionEngineErrorKeys.startFailed,
       );
     }
-    if (threads < 0 || threads > 1024) {
+    final trimmedContext = context?.trim() ?? '';
+    if (trimmedContext.isNotEmpty && _controlPattern.hasMatch(trimmedContext)) {
       throw const TranscriptionEngineException(
-        TranscriptionEngineReasons.invalidThreads,
+        TranscriptionEngineReasons.invalidContext,
+        key: TranscriptionEngineErrorKeys.startFailed,
+      );
+    }
+    if (maxSeconds != null && (maxSeconds < 0 || maxSeconds > 86400)) {
+      throw const TranscriptionEngineException(
+        TranscriptionEngineReasons.invalidMaxSeconds,
         key: TranscriptionEngineErrorKeys.startFailed,
       );
     }
@@ -609,7 +719,8 @@ class TranscriptionEngineService {
       modelPath: _resolveModelPath(modelPath),
       language: normalizedLanguage,
       idleTimeoutSeconds: idleTimeoutSeconds,
-      threads: threads,
+      context: trimmedContext.isEmpty ? null : trimmedContext,
+      maxSeconds: maxSeconds,
     );
   }
 
@@ -782,11 +893,14 @@ class TranscriptionEngineService {
       modelPath: config.modelPath,
       language: config.language,
       idleTimeoutSeconds: effectiveIdleTimeout,
-      threads: config.threads,
+      context: config.context,
+      maxSeconds: config.maxSeconds,
     );
     _log(
       '[Engine] spawn model=${config.modelId} language=${config.language} '
-      'idle=${effectiveIdleTimeout}s threads=${config.threads} '
+      'idle=${effectiveIdleTimeout}s '
+      'context=${config.context == null ? 'none' : 'set'} '
+      'max-seconds=${config.maxSeconds ?? 'helper-default'} '
       'parent-pid=$pid port=0',
     );
     try {
@@ -891,32 +1005,131 @@ class TranscriptionEngineService {
       .transform(const Utf8Decoder(allowMalformed: true))
       .transform(const LineSplitter());
 
+  // ── stderr markers ──────────────────────────────────────────────────
+  //
+  // The helper protocol is documented in engine/README.md. Every stderr line
+  // is prefixed with `pcm2text `. The supervisor consumes `model-loaded`,
+  // `ready`, `idle-exit` and `failed`; the remaining markers are stable log
+  // lines that must never alter health or restart state:
+  //
+  //   starting | listening | model-loading | model-loaded {...} | ready {...}
+  //   inference {...} | inference-error {...} | vad {...} | idle-exit
+  //   parent-exit | signal-exit {...} | failed {...}
+
+  static const String _markerStarting = 'pcm2text starting';
+  static const String _markerListening = 'pcm2text listening';
+  static const String _markerModelLoading = 'pcm2text model-loading';
+  static const String _markerModelLoaded = 'pcm2text model-loaded';
+  static const String _markerReady = 'pcm2text ready';
+  static const String _markerInference = 'pcm2text inference';
+  static const String _markerInferenceError = 'pcm2text inference-error';
+  static const String _markerVad = 'pcm2text vad';
+  static const String _markerIdleExit = 'pcm2text idle-exit';
+  static const String _markerParentExit = 'pcm2text parent-exit';
+  static const String _markerSignalExit = 'pcm2text signal-exit';
+  static const String _markerFailed = 'pcm2text failed';
+
   void _onStderrLine(_EngineRun run, String line) {
     if (!identical(_currentRun, run) || run.cancelled) return;
     _log(line);
     if (run.idleExit) return;
-    if (_isMarker(line, 'pcm2text starting') ||
-        _isMarker(line, 'pcm2text model-loading') ||
-        _isMarker(line, 'pcm2text inference')) {
+    if (_isMarker(line, _markerModelLoaded)) {
+      _handleModelLoadedLine(run, line);
       return;
     }
-    if (_isMarker(line, 'pcm2text ready')) {
+    if (_isMarker(line, _markerReady)) {
       _handleReadyLine(run, line);
       return;
     }
-    if (_isMarker(line, 'pcm2text idle-exit')) {
+    if (_isMarker(line, _markerIdleExit)) {
       _handleIdleExit(run);
       return;
     }
-    if (_isMarker(line, 'pcm2text failed')) {
+    if (_isMarker(line, _markerFailed)) {
       _handleFailedLine(run, line);
+      return;
     }
+    if (_isReadOnlyMarker(line)) return;
   }
+
+  bool _isReadOnlyMarker(String line) =>
+      _isMarker(line, _markerStarting) ||
+      _isMarker(line, _markerListening) ||
+      _isMarker(line, _markerModelLoading) ||
+      _isMarker(line, _markerInference) ||
+      _isMarker(line, _markerInferenceError) ||
+      _isMarker(line, _markerVad) ||
+      _isMarker(line, _markerParentExit) ||
+      _isMarker(line, _markerSignalExit);
 
   bool _isMarker(String line, String marker) =>
       line == marker ||
       line.startsWith('$marker ') ||
       line.startsWith('$marker{');
+
+  void _handleModelLoadedLine(_EngineRun run, String line) {
+    final info = _parseModelLoadedInfo(line);
+    if (info == null) {
+      _log('[Engine] ignored malformed model-loaded line');
+      return;
+    }
+    run.modelInfo = info;
+    final current = _health.value;
+    if (!identical(_currentRun, run) || run.cancelled) return;
+    if (current.state == TranscriptionEngineState.starting ||
+        current.state == TranscriptionEngineState.ready) {
+      _setHealth(
+        TranscriptionEngineHealth(
+          state: current.state,
+          reason: current.reason,
+          nextStep: current.nextStep,
+          port: current.port,
+          retrying: current.retrying,
+          model: info,
+        ),
+      );
+    }
+  }
+
+  TranscriptionEngineModelInfo? _parseModelLoadedInfo(String line) {
+    final json = _parseJsonObject(line);
+    if (json == null) return null;
+    final loadMs =
+        _parseIntField(json['load_ms']) ?? _parseIntField(json['ms']) ?? 0;
+    // New payloads report `family`; legacy payloads reported `backend`. Both
+    // map onto the same field.
+    final family =
+        _parseStringField(json['family']) ??
+        _parseStringField(json['backend']) ??
+        '';
+    final quant = _parseStringField(json['quant']) ?? '';
+    final source = _parseStringField(json['source']) ?? 'mlx';
+    final rawContext = json['context'];
+    final rawCapsOk = json['caps_ok'];
+    final contextSupported = rawContext is bool
+        ? rawContext
+        : (rawCapsOk is bool ? rawCapsOk : false);
+    return TranscriptionEngineModelInfo(
+      loadMs: loadMs < 0 ? 0 : loadMs,
+      family: family,
+      quant: quant,
+      source: source,
+      contextSupported: contextSupported,
+    );
+  }
+
+  int? _parseIntField(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.isFinite ? value.round() : null;
+    if (value is String) return int.tryParse(value.trim());
+    return null;
+  }
+
+  String? _parseStringField(Object? value) {
+    if (value is! String) return null;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
 
   void _handleReadyLine(_EngineRun run, String line) {
     if (run.ready) return;
@@ -937,6 +1150,7 @@ class TranscriptionEngineService {
       TranscriptionEngineHealth(
         state: TranscriptionEngineState.ready,
         port: port,
+        model: run.modelInfo,
       ),
     );
     final pending = _pendingStart;
@@ -965,6 +1179,7 @@ class TranscriptionEngineService {
       TranscriptionEngineHealth(
         state: TranscriptionEngineState.failed,
         reason: reason,
+        model: run.modelInfo,
       ),
     );
     _log('[Engine] helper reported failure: $reason');
@@ -1121,6 +1336,7 @@ class TranscriptionEngineService {
         reason: reason,
         nextStep: TranscriptionEngineNextSteps.retrying,
         retrying: true,
+        model: run.modelInfo,
       ),
     );
     _retryTimer?.cancel();
@@ -1202,10 +1418,11 @@ class TranscriptionEngineService {
       ),
     );
     _setHealth(
-      const TranscriptionEngineHealth(
+      TranscriptionEngineHealth(
         state: TranscriptionEngineState.failed,
         reason: TranscriptionEngineReasons.readyTimeout,
         nextStep: TranscriptionEngineNextSteps.retryLater,
+        model: run?.modelInfo,
       ),
     );
     _log('[Engine] ready timeout after ${_readyTimeout.inMilliseconds}ms');
@@ -1421,14 +1638,16 @@ class _EngineConfig {
     required this.modelPath,
     required this.language,
     required this.idleTimeoutSeconds,
-    required this.threads,
+    required this.context,
+    required this.maxSeconds,
   });
 
   final String modelId;
   final String modelPath;
   final String language;
   final int idleTimeoutSeconds;
-  final int threads;
+  final String? context;
+  final int? maxSeconds;
 
   @override
   bool operator ==(Object other) =>
@@ -1438,11 +1657,18 @@ class _EngineConfig {
           modelPath == other.modelPath &&
           language == other.language &&
           idleTimeoutSeconds == other.idleTimeoutSeconds &&
-          threads == other.threads;
+          context == other.context &&
+          maxSeconds == other.maxSeconds;
 
   @override
-  int get hashCode =>
-      Object.hash(modelId, modelPath, language, idleTimeoutSeconds, threads);
+  int get hashCode => Object.hash(
+    modelId,
+    modelPath,
+    language,
+    idleTimeoutSeconds,
+    context,
+    maxSeconds,
+  );
 }
 
 class _PendingStart {
@@ -1497,6 +1723,7 @@ class _EngineRun {
   bool ready = false;
   bool idleExit = false;
   String? failedReason;
+  TranscriptionEngineModelInfo? modelInfo;
   DateTime? readyAt;
   Timer? readyTimer;
 }

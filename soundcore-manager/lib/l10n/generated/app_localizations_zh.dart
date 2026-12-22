@@ -4779,7 +4779,30 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAsrLocalCurrentBadge => '当前模型';
 
   @override
+  String get settingsAsrLocalTierLightweight => '轻量 / 快速';
+
+  @override
+  String get settingsAsrLocalTierDefault => '默认（中文 / 中英）';
+
+  @override
+  String get settingsAsrLocalTierFlagship => '旗舰（中文 / 中英）';
+
+  @override
+  String get settingsAsrLocalTierDialect => '粤语 / 方言';
+
+  @override
+  String get settingsAsrLocalTierMultilingual => '多语言';
+
+  @override
+  String get settingsAsrLocalModelUpgraded => '本地引擎模型已升级，需要重新下载';
+
+  @override
   String get settingsAsrLocalEmptyHint => '尚未下载本地模型；下载后才能本地转写。';
+
+  @override
+  String settingsAsrLocalFilesLine(int count) {
+    return '共 $count 个文件';
+  }
 
   @override
   String settingsAsrLocalQuantSizeLine(String quant, String size) {
@@ -4919,6 +4942,15 @@ class AppLocalizationsZh extends AppLocalizations {
   ) {
     return '空闲时长需为 $minSeconds–$maxSeconds 秒的整数（默认 $defaultSeconds）';
   }
+
+  @override
+  String get settingsAsrLocalContextLabel => '热词 / 上下文（可选）';
+
+  @override
+  String get settingsAsrLocalContextHint => '例如：专有名词、人名或领域词';
+
+  @override
+  String get settingsAsrLocalContextHelp => '仅 Qwen3-ASR 模型使用热词与上下文，其他模型会忽略。';
 
   @override
   String get settingsAsrLocalSaveSettings => '保存引擎设置';

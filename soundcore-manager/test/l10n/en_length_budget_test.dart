@@ -314,7 +314,14 @@ const Map<String, String> _slotFor = <String, String>{
   'settingsAsrLocalReleaseDone': _slotAlertBody,
   'settingsAsrLocalRecommendedBadge': _slotAsrBadge,
   'settingsAsrLocalCurrentBadge': _slotAsrBadge,
+  'settingsAsrLocalTierLightweight': _slotAsrBadge,
+  'settingsAsrLocalTierDefault': _slotAsrBadge,
+  'settingsAsrLocalTierFlagship': _slotAsrBadge,
+  'settingsAsrLocalTierDialect': _slotAsrBadge,
+  'settingsAsrLocalTierMultilingual': _slotAsrBadge,
+  'settingsAsrLocalModelUpgraded': _slotAlertBody,
   'settingsAsrLocalEmptyHint': _slotAlertBody,
+  'settingsAsrLocalFilesLine': _slotLocalModelMeta,
   'settingsAsrLocalQuantSizeLine': _slotLocalModelMeta,
   'settingsAsrLocalLicenseLine': _slotLocalModelMeta,
   'settingsAsrLocalMemoryLine': _slotLocalModelMeta,
@@ -353,6 +360,9 @@ const Map<String, String> _slotFor = <String, String>{
   'settingsAsrLocalMirrorHelp': _slotAlertBody,
   'settingsAsrLocalIdleLabel': _slotSettingsRowTitle,
   'settingsAsrLocalIdleRangeError': _slotAlertBody,
+  'settingsAsrLocalContextLabel': _slotSettingsRowTitle,
+  'settingsAsrLocalContextHint': _slotSettingsRowSubtitle,
+  'settingsAsrLocalContextHelp': _slotAlertBody,
   'settingsAsrLocalSaveSettings': _slotLocalActionButton,
   'settingsAsrLocalSettingsSaved': _slotAlertBody,
   'settingsAsrLocalModelSelected': _slotAlertBody,
@@ -427,6 +437,13 @@ const Map<String, int> _overrideCaps = <String, int>{
   'wifiSheetRetryAutoJoin': 26,
   'notifyTranscriptionDoneTitle': 29,
   'settingsAsrOptionFileModeAuto': 30,
+  // The model-card tier badges state the tier and its target languages in
+  // two parts; both Chinese/mixed tiers are wider than the 24-rune badge cap.
+  'settingsAsrLocalTierDefault': 25,
+  'settingsAsrLocalTierFlagship': 26,
+  // The optional hotword field label names both concepts in one ellipsized
+  // TextField label and is 29 runes wide.
+  'settingsAsrLocalContextLabel': 29,
 
   // Settings row subtitles wider than 110 runes: these explain safety and
   // privacy behavior in full sentences and are expected to wrap.
@@ -538,6 +555,7 @@ const List<String> _preservedIdentifiers = <String>[
   'Auto-detect',
   'Finder',
   'OpenAI',
+  'Qwen3-ASR',
   'WAV',
   'Opus',
   'Ogg',
@@ -669,6 +687,13 @@ void main() {
     expect(_slotOf('detailTranslationLabel'), _slotSegmented2);
     expect(_slotOf('settingsAutoDeleteTitle'), _slotSettingsRowTitle);
     expect(_slotOf('settingsAutoDeleteSubtitle'), _slotSettingsRowSubtitle);
+    expect(_slotOf('settingsAsrLocalTierLightweight'), _slotAsrBadge);
+    expect(_slotOf('settingsAsrLocalTierMultilingual'), _slotAsrBadge);
+    expect(_slotOf('settingsAsrLocalModelUpgraded'), _slotAlertBody);
+    expect(_slotOf('settingsAsrLocalFilesLine'), _slotLocalModelMeta);
+    expect(_slotOf('settingsAsrLocalContextLabel'), _slotSettingsRowTitle);
+    expect(_slotOf('settingsAsrLocalContextHint'), _slotSettingsRowSubtitle);
+    expect(_slotOf('settingsAsrLocalContextHelp'), _slotAlertBody);
     expect(_slotOf('noticeLowBatteryTitle'), _slotAlertTitle);
     expect(_slotOf('noticeLowBatteryBody'), _slotAlertBody);
     expect(_slotOf('wavCleanupDeleteDialogBody'), _slotProse);

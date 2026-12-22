@@ -8,6 +8,8 @@
 
 import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
+import 'package:anker_recorder/platform/asr_profile.dart';
+import 'package:anker_recorder/platform/asr_provider_adapter.dart';
 import 'package:anker_recorder/platform/asr_transport.dart';
 import 'package:anker_recorder/platform/transcription_presets.dart';
 import 'package:anker_recorder/state/app_settings_store.dart';
@@ -53,8 +55,11 @@ Future<void> _pump(
   WidgetTester tester,
   AppLocale locale, {
   AsrSettings asrSettings = const AsrSettings(),
+  AsrProfilesDocument? profilesDocument,
+  String readyKey = 'settings-asr-base-url',
 }) async {
   final c = _AsrLocaleController(asrSettings);
+  if (profilesDocument != null) c.profilesDocument = profilesDocument;
   addTearDown(c.dispose);
   await pumpLocalized(
     tester,
@@ -70,10 +75,7 @@ Future<void> _pump(
             .byKey(const ValueKey('settings-notify-master'))
             .evaluate()
             .isNotEmpty &&
-        find
-            .byKey(const ValueKey('settings-asr-base-url'))
-            .evaluate()
-            .isNotEmpty,
+        find.byKey(ValueKey(readyKey)).evaluate().isNotEmpty,
     reason: 'ASR form rendered',
   );
 }
@@ -443,4 +445,135 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  for (final entry in <(String, AppLocale, Locale)>[
+    ('zh', AppLocale.zh, const Locale('zh')),
+    ('en', AppLocale.en, const Locale('en')),
+  ]) {
+    final (localeName, locale, flutterLocale) = entry;
+    final other = lookupAppLocalizations(
+      locale == AppLocale.zh ? const Locale('en') : const Locale('zh'),
+    );
+
+    testWidgets(
+      '$localeName: local engine tier, files and context copy uses generated ARB',
+      (tester) async {
+        final l = lookupAppLocalizations(flutterLocale);
+        await _pump(tester, locale);
+        await _settle(
+          tester,
+          () =>
+              find
+                  .byKey(const ValueKey('settings-asr-local-group'))
+                  .evaluate()
+                  .isNotEmpty &&
+              find
+                  .byKey(const ValueKey('settings-asr-local-context'))
+                  .evaluate()
+                  .isNotEmpty,
+          reason: 'local engine group rendered',
+        );
+
+        for (final expected in <String>[
+          l.settingsAsrLocalTierLightweight,
+          l.settingsAsrLocalTierDefault,
+          l.settingsAsrLocalTierFlagship,
+          l.settingsAsrLocalTierDialect,
+          l.settingsAsrLocalTierMultilingual,
+        ]) {
+          expect(find.text(expected), findsOneWidget, reason: expected);
+        }
+        final defaultCard = find.byKey(
+          const ValueKey('settings-asr-local-model-qwen3-asr-0.6b-8bit'),
+        );
+        expect(defaultCard, findsOneWidget);
+        expect(
+          find.descendant(
+            of: defaultCard,
+            matching: find.text(l.settingsAsrLocalTierDefault),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: defaultCard,
+            matching: find.text(l.settingsAsrLocalFilesLine(9)),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text(l.settingsAsrLocalContextLabel), findsOneWidget);
+        expect(find.text(l.settingsAsrLocalContextHelp), findsOneWidget);
+        expect(
+          _hintOf(tester, 'settings-asr-local-context'),
+          l.settingsAsrLocalContextHint,
+        );
+        for (final forbidden in <String>{
+          other.settingsAsrLocalTierLightweight,
+          other.settingsAsrLocalTierDefault,
+          other.settingsAsrLocalTierFlagship,
+          other.settingsAsrLocalTierDialect,
+          other.settingsAsrLocalTierMultilingual,
+          other.settingsAsrLocalFilesLine(9),
+          other.settingsAsrLocalContextLabel,
+          other.settingsAsrLocalContextHint,
+          other.settingsAsrLocalContextHelp,
+        }) {
+          expect(
+            find.text(forbidden),
+            findsNothing,
+            reason: 'other locale copy leaked: $forbidden',
+          );
+        }
+        expect(
+          find.byKey(const ValueKey('settings-asr-local-model-upgraded')),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      '$localeName: legacy local profile shows the localized upgrade hint',
+      (tester) async {
+        final l = lookupAppLocalizations(flutterLocale);
+        await _pump(
+          tester,
+          locale,
+          readyKey: 'settings-asr-local-model-upgraded',
+          profilesDocument: AsrProfilesDocument(
+            activeProfileId: AsrLocalEngineOptions.profileId,
+            profiles: <AsrProfile>[
+              AsrProfile(
+                id: AsrLocalEngineOptions.profileId,
+                label: 'Local',
+                provider: AsrProviderIds.inference,
+                mode: AsrMode.batch,
+                options: const <String, Object?>{
+                  AsrLocalEngineOptions.optionEngine:
+                      AsrLocalEngineOptions.enginePcm2text,
+                  AsrLocalEngineOptions.optionModelId: 'qwen3-asr-0.6b-q4km',
+                },
+              ),
+            ],
+          ),
+        );
+        await _settle(
+          tester,
+          () =>
+              find
+                  .byKey(const ValueKey('settings-asr-local-model-upgraded'))
+                  .evaluate()
+                  .isNotEmpty,
+          reason: 'upgrade hint rendered',
+        );
+        final hint = find.byKey(
+          const ValueKey('settings-asr-local-model-upgraded'),
+        );
+        expect(hint, findsOneWidget);
+        expect(tester.widget<Text>(hint).data, l.settingsAsrLocalModelUpgraded);
+        expect(find.text(other.settingsAsrLocalModelUpgraded), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

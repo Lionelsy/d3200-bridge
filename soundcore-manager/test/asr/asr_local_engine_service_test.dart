@@ -37,7 +37,7 @@ import 'package:path/path.dart' as p;
 import '../support/asr_fakes.dart';
 
 const String _testToken = 'local-engine-test-token-0123456789abcdef';
-const String _fakeModelPath = '/tmp/d3200-fake-model-path';
+const String _fakeModelDirectory = '/tmp/d3200-fake-model/model';
 const String _localProfileId = AsrLocalEngineOptions.profileId;
 
 final _zh = lookupAppLocalizations(const Locale('zh'));
@@ -183,26 +183,26 @@ class _EngineRig {
 }
 
 class _FakeModelStore extends TranscriptionModelStore {
-  _FakeModelStore({this.readyPath}) {
-    if (readyPath != null) {
+  _FakeModelStore({this.readyDirectoryPath}) {
+    if (readyDirectoryPath != null) {
       readyIds.add(TranscriptionModelCatalog.defaultModelId);
     }
   }
 
-  String? readyPath;
+  String? readyDirectoryPath;
   final Set<String> readyIds = <String>{};
   final List<String> requestedIds = <String>[];
 
   void markReady(String modelId, {String? path}) {
     readyIds.add(modelId);
-    readyPath = path ?? _fakeModelPath;
+    readyDirectoryPath = path ?? _fakeModelDirectory;
     notifyListeners();
   }
 
   @override
   TranscriptionModelState stateFor(String modelId) {
     final model = TranscriptionModelCatalog.byId(modelId);
-    final ready = readyPath != null && readyIds.contains(modelId);
+    final ready = readyDirectoryPath != null && readyIds.contains(modelId);
     return TranscriptionModelState(
       modelId: modelId,
       status: ready
@@ -221,10 +221,10 @@ class _FakeModelStore extends TranscriptionModelStore {
   bool isReady(String modelId) => stateFor(modelId).isReady;
 
   @override
-  Future<File?> readyFile(TranscriptionModel model) async {
+  Future<Directory?> readyDirectory(TranscriptionModel model) async {
     requestedIds.add(model.id);
-    final path = readyPath;
-    return path == null ? null : File(path);
+    final path = readyDirectoryPath;
+    return path == null ? null : Directory(path);
   }
 }
 
@@ -240,7 +240,8 @@ class _ThrowingEngineService extends TranscriptionEngineService {
     required String modelPath,
     String language = 'auto',
     int idleTimeoutSeconds = 120,
-    int threads = 0,
+    String? context,
+    int? maxSeconds,
   }) async {
     ensureCalls++;
     throw error;
@@ -382,7 +383,9 @@ Future<_ServiceEnv> _boot({
   final modelRoot = Directory(p.join(tempDir.path, 'models'));
   final fakeModel = useRealModelStore
       ? null
-      : _FakeModelStore(readyPath: modelReady ? _fakeModelPath : null);
+      : _FakeModelStore(
+        readyDirectoryPath: modelReady ? _fakeModelDirectory : null,
+      );
   final modelStore = useRealModelStore
       ? TranscriptionModelStore(rootOverride: modelRoot)
       : fakeModel!;
@@ -500,6 +503,32 @@ String _argValue(List<String> args, String flag) {
   return args[index + 1];
 }
 
+Map<String, Object?> _modelManifest(TranscriptionModel model) =>
+    <String, Object?>{
+      'schema': 2,
+      'modelId': model.id,
+      'catalogVersion': TranscriptionModelCatalog.catalogVersion,
+      'repo': model.repo,
+      'revision': model.revision,
+      'license': model.license,
+      'source': 'huggingface',
+      'downloadedAt': '2026-12-22T00:00:00Z',
+      'fileCount': model.files.length,
+      'bytes': model.bytes,
+      'files': <Map<String, Object?>>[
+        for (final file in model.files)
+          <String, Object?>{
+            'path': file.path,
+            'bytes': file.bytes,
+            'sha256': file.sha256,
+          },
+      ],
+      'entry': <String, Object?>{
+        'family': model.family,
+        'config': 'config.json',
+      },
+    };
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = null;
@@ -579,6 +608,53 @@ void main() {
         );
       },
     );
+
+    test('exposes context capability, effective context and launch-param identity', () {
+      final qwen = _localProfile(
+        extraOptions: const <String, Object?>{
+          AsrLocalEngineOptions.optionContext: '  热词A 术语B  ',
+        },
+      );
+      expect(AsrLocalEngineProfile.supportsContext(qwen), isTrue);
+      expect(AsrLocalEngineProfile.contextOf(qwen), '热词A 术语B');
+      expect(
+        AsrLocalEngineProfile.sameLaunchParams(
+          qwen,
+          _localProfile(
+            extraOptions: const <String, Object?>{
+              AsrLocalEngineOptions.optionContext: '热词A 术语B',
+            },
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        AsrLocalEngineProfile.sameLaunchParams(qwen, _localProfile()),
+        isFalse,
+      );
+
+      final cohere = _localProfile(
+        modelId: 'cohere-transcribe-2.0-nano-8bit',
+        extraOptions: const <String, Object?>{
+          AsrLocalEngineOptions.optionContext: 'ignored',
+        },
+      );
+      expect(AsrLocalEngineProfile.supportsContext(cohere), isFalse);
+      expect(AsrLocalEngineProfile.contextOf(cohere), '');
+      expect(
+        AsrLocalEngineProfile.sameLaunchParams(
+          cohere,
+          _localProfile(modelId: 'cohere-transcribe-2.0-nano-8bit'),
+        ),
+        isTrue,
+      );
+      expect(
+        AsrLocalEngineProfile.supportsContext(
+          _localProfile(modelId: 'not-a-catalog-model'),
+        ),
+        isFalse,
+      );
+    });
   });
 
   group('probe and cold start', () {
@@ -596,7 +672,7 @@ void main() {
       expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(30));
       expect(env.rig!.launches, hasLength(1));
       final args = env.rig!.launches.single;
-      expect(_argValue(args, '--model'), _fakeModelPath);
+      expect(_argValue(args, '--model'), _fakeModelDirectory);
       expect(_argValue(args, '--language'), 'auto');
       expect(_argValue(args, '--idle-timeout'), '120');
       expect(args, contains('--token-stdin'));
@@ -741,20 +817,16 @@ void main() {
           TranscriptionModelCatalog.defaultModelId,
         )!;
         final dir = Directory(p.join(env.modelRoot.path, model.id));
-        await dir.create(recursive: true);
-        await File(p.join(dir.path, model.fileName))
-            .writeAsBytes(<int>[1, 2, 3, 4], flush: true);
-        await File(p.join(dir.path, 'manifest.json')).writeAsString(
-          jsonEncode(<String, Object?>{
-            'modelId': model.id,
-            'sha256': model.sha256,
-            'bytes': model.bytes,
-            'source': 'https://example.invalid/model',
-            'license': model.license,
-            'downloadedAt': '2026-12-22T00:00:00Z',
-            'catalogVersion': TranscriptionModelCatalog.catalogVersion,
-          }),
+        final modelDir = Directory(p.join(dir.path, 'model'));
+        await modelDir.create(recursive: true);
+        final first = model.files.first;
+        final content = File(
+          p.joinAll(<String>[modelDir.path, ...first.path.split('/')]),
         );
+        await content.parent.create(recursive: true);
+        await content.writeAsBytes(<int>[1, 2, 3, 4], flush: true);
+        await File(p.join(dir.path, 'manifest.json'))
+            .writeAsString(jsonEncode(_modelManifest(model)));
 
         final availability = await env.service.probe();
         expect(availability.available, isFalse);
@@ -777,6 +849,284 @@ void main() {
       expect(env.fakeModel!.requestedIds, isEmpty);
       expect(env.server.requests, isEmpty);
     });
+  });
+
+  group('model directory, context and Cohere language semantics', () {
+    test('profile resolution uses readyDirectory and passes the directory as --model', () async {
+      final env = await _boot();
+      addTearDown(env.dispose);
+
+      final availability = await env.service.probe();
+      expect(availability.available, isTrue);
+      expect(env.fakeModel!.requestedIds, [
+        TranscriptionModelCatalog.defaultModelId,
+      ]);
+      final args = env.rig!.launches.single;
+      expect(_argValue(args, '--model'), _fakeModelDirectory);
+      expect(args, isNot(contains('--threads')));
+      expect(args, isNot(contains('--lib-dir')));
+      expect(args, isNot(contains('--context')));
+      expect(args, isNot(contains('--max-seconds')));
+    });
+
+    test('Qwen3 context option is trimmed and passed through as --context', () async {
+      final env = await _boot(
+        profile: _localProfile(
+          extraOptions: const <String, Object?>{
+            AsrLocalEngineOptions.optionContext: '  项目X 术语表  ',
+          },
+        ),
+      );
+      addTearDown(env.dispose);
+
+      expect((await env.service.probe()).available, isTrue);
+      final args = env.rig!.launches.single;
+      expect(_argValue(args, '--model'), _fakeModelDirectory);
+      expect(_argValue(args, '--context'), '项目X 术语表');
+      expect(args, isNot(contains('--threads')));
+      expect(args, isNot(contains('--lib-dir')));
+      expect(args, isNot(contains('--max-seconds')));
+    });
+
+    test('context changes restart the Qwen helper; other models ignore context', () async {
+      final env = await _boot(
+        profile: _localProfile(
+          extraOptions: const <String, Object?>{
+            AsrLocalEngineOptions.optionContext: '旧热词',
+          },
+        ),
+      );
+      addTearDown(env.dispose);
+      expect((await env.service.probe()).available, isTrue);
+      final first = env.rig!.processes.single;
+      expect(_argValue(env.rig!.launches.single, '--context'), '旧热词');
+
+      final same = await env.service.saveProfile(
+        profile: _localProfile(
+          extraOptions: const <String, Object?>{
+            AsrLocalEngineOptions.optionContext: ' 旧热词 ',
+          },
+        ),
+      );
+      expect(same.ok, isTrue);
+      expect(env.engine.health.value.state, TranscriptionEngineState.ready);
+      expect(first.kills, isEmpty);
+
+      final changed = await env.service.saveProfile(
+        profile: _localProfile(
+          extraOptions: const <String, Object?>{
+            AsrLocalEngineOptions.optionContext: '新热词',
+          },
+        ),
+      );
+      expect(changed.ok, isTrue);
+      expect(env.engine.health.value.state, TranscriptionEngineState.stopped);
+      expect(first.kills, contains(ProcessSignal.sigterm));
+
+      final cohere = TranscriptionModelCatalog.byId(
+        'cohere-transcribe-2.0-nano-8bit',
+      )!;
+      final cohereEnv = await _boot(
+        profile: _localProfile(
+          modelId: cohere.id,
+          language: 'zh',
+          extraOptions: const <String, Object?>{
+            AsrLocalEngineOptions.optionContext: 'ignored',
+          },
+        ),
+      );
+      addTearDown(cohereEnv.dispose);
+      cohereEnv.fakeModel!.markReady(cohere.id);
+      expect((await cohereEnv.service.probe()).available, isTrue);
+      final cohereArgs = cohereEnv.rig!.launches.single;
+      expect(_argValue(cohereArgs, '--model'), _fakeModelDirectory);
+      expect(_argValue(cohereArgs, '--language'), 'zh');
+      expect(cohereArgs, isNot(contains('--context')));
+      final cohereSame = await cohereEnv.service.saveProfile(
+        profile: _localProfile(
+          modelId: cohere.id,
+          language: 'zh',
+          extraOptions: const <String, Object?>{
+            AsrLocalEngineOptions.optionContext: 'different ignored',
+          },
+        ),
+      );
+      expect(cohereSame.ok, isTrue);
+      expect(
+        cohereEnv.engine.health.value.state,
+        TranscriptionEngineState.ready,
+      );
+      expect(cohereEnv.rig!.launches, hasLength(1));
+      expect(cohereEnv.rig!.processes.single.kills, isEmpty);
+    });
+
+    test('invalid Cohere language token fails closed before spawning', () async {
+      final cohere = TranscriptionModelCatalog.byId(
+        'cohere-transcribe-2.0-nano-8bit',
+      )!;
+      final env = await _boot(
+        profile: _localProfile(modelId: cohere.id, language: 'zh;rm'),
+      );
+      addTearDown(env.dispose);
+      env.fakeModel!.markReady(cohere.id);
+
+      final availability = await env.service.probe();
+      expect(availability.available, isFalse);
+      expect(availability.reason, _zh.settingsAsrErrorLocalEngineStartFailed);
+      expect(env.rig!.launches, isEmpty);
+      expect(env.server.requests, isEmpty);
+      expect(env.logs.join('\n'), isNot(contains(_testToken)));
+    });
+
+    test(
+      'Cohere HTTP 400 language rejection is a terminal invalid-request result and keeps the helper ready',
+      () async {
+        final cohere = TranscriptionModelCatalog.byId(
+          'cohere-transcribe-2.0-nano-8bit',
+        )!;
+        final profile = _localProfile(modelId: cohere.id, language: 'zh');
+        final env = await _boot(profile: profile);
+        addTearDown(env.dispose);
+        env.fakeModel!.markReady(cohere.id);
+        env.server.transcriptionStatus = 400;
+        await env.service.loadSettings();
+
+        final result = await env.service.testProfile(profile);
+        expect(result.kind, AsrTranscriptionTestKind.httpFailure);
+        expect(result.statusCode, 400);
+        expect(result.message, _zh.asrTestHttp400);
+        expect(env.server.inferenceRequests, 1);
+        expect(env.rig!.launches, hasLength(1));
+        final args = env.rig!.launches.single;
+        expect(_argValue(args, '--language'), 'zh');
+        expect(_argValue(args, '--model'), _fakeModelDirectory);
+        expect(args, isNot(contains('--context')));
+        expect(
+          env.engine.health.value.state,
+          TranscriptionEngineState.ready,
+        );
+        expect(env.rig!.processes.single.kills, isEmpty);
+        expect(env.logs.join('\n'), isNot(contains(_testToken)));
+        final upload = env.server.inferenceBatches.single;
+        expect(upload.headers['x-d3200-token'], [_testToken]);
+      },
+    );
+
+    test(
+      'Cohere HTTP 400 language rejection during a live take is terminal without retry or crash',
+      () async {
+        final tap = await FakePcmTap.start();
+        final cohere = TranscriptionModelCatalog.byId(
+          'cohere-transcribe-2.0-nano-8bit',
+        )!;
+        final profile = _localProfile(modelId: cohere.id, language: 'zh');
+        final env = await _boot(
+          profile: profile,
+          tap: tap,
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+          retryPolicy: const AsrRetryPolicy(maxAttempts: 3),
+        );
+        addTearDown(env.dispose);
+        env.fakeModel!.markReady(cohere.id);
+        env.server.transcriptionStatus = 400;
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+        final events = <AsrEvent>[];
+        final sub = env.service.events.listen(events.add);
+        addTearDown(sub.cancel);
+        final errorFuture = env.service.events
+            .firstWhere(
+              (event) =>
+                  event.takeToken == 311 &&
+                  event.isError &&
+                  event.code == AsrErrorKeys.invalidRequest,
+            )
+            .timeout(const Duration(seconds: 5));
+
+        env.service.startTake(311, fileId: 311);
+        await tap.waitForClients(1);
+        await waitUntil(
+          () => env.service.health.value == AsrServiceHealth.ready,
+          reason: 'take session ready',
+        );
+        await tap.write(pcm16(200));
+        await tap.drainAndWaitForReconnect();
+        env.service.stopTake(311);
+
+        final error = await errorFuture;
+        expect(error.code, AsrErrorKeys.invalidRequest);
+        await waitUntil(
+          () => !env.engine.keepReadyDuringRecording,
+          reason: 'take finished and released keep-ready',
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(
+          events.where((event) => event.takeToken == 311 && event.isFinal),
+          isEmpty,
+          reason: 'a rejected local take must never emit a normal final',
+        );
+        expect(
+          env.server.inferenceRequests,
+          1,
+          reason: 'invalidRequest is terminal and must not be retried',
+        );
+        expect(env.server.sawStreamRequest, isFalse);
+        expect(env.rig!.launches, hasLength(1));
+        expect(env.engine.health.value.state, TranscriptionEngineState.ready);
+        expect(env.rig!.processes.single.kills, isEmpty);
+        expect(env.service.health.value, AsrServiceHealth.failed);
+        expect(
+          env.service.healthDetail.value,
+          contains(_zh.settingsAsrErrorInvalidRequest),
+        );
+        expect(env.logs.join('\n'), isNot(contains(_testToken)));
+        final args = env.rig!.launches.single;
+        expect(_argValue(args, '--language'), 'zh');
+        expect(_argValue(args, '--model'), _fakeModelDirectory);
+      },
+    );
+
+    test(
+      'switching to another ready catalog model stops the old helper and restarts with the new directory',
+      () async {
+        final env = await _boot();
+        addTearDown(env.dispose);
+        expect((await env.service.probe()).available, isTrue);
+        final other = TranscriptionModelCatalog.byId(
+          'cohere-transcribe-2.0-nano-8bit',
+        )!;
+        env.fakeModel!.markReady(
+          other.id,
+          path: '/tmp/d3200-fake-model/cohere-model',
+        );
+        final saved = await env.service.saveProfile(
+          profile: _localProfile(modelId: other.id, language: 'zh'),
+        );
+        expect(saved.ok, isTrue);
+        expect(
+          env.engine.health.value.state,
+          TranscriptionEngineState.stopped,
+        );
+        expect(
+          env.rig!.processes.single.kills,
+          contains(ProcessSignal.sigterm),
+        );
+        expect(env.rig!.launches, hasLength(1));
+
+        final availability = await env.service.probe();
+        expect(availability.available, isTrue);
+        expect(env.rig!.launches, hasLength(2));
+        final nextArgs = env.rig!.launches[1];
+        expect(
+          _argValue(nextArgs, '--model'),
+          '/tmp/d3200-fake-model/cohere-model',
+        );
+        expect(_argValue(nextArgs, '--language'), 'zh');
+        expect(nextArgs, isNot(contains('--threads')));
+        expect(nextArgs, isNot(contains('--lib-dir')));
+      },
+    );
   });
 
   group('runtime token handling', () {
@@ -1899,7 +2249,7 @@ void main() {
         // The helper and model stayed ready and no reset hook fired; the
         // failed state itself must admit the next take (E-P1-2).
         expect(env.engine.health.value.state, TranscriptionEngineState.ready);
-        expect(env.fakeModel!.readyPath, isNotNull);
+        expect(env.fakeModel!.readyDirectoryPath, isNotNull);
 
         env.server.transcriptionStatus = 200;
         env.server.transcriptionText = (_) => '失败后继续';

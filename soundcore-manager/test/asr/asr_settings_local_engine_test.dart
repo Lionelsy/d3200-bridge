@@ -1,10 +1,12 @@
 // Settings Hub 「本地引擎」 group: model cards, download state badges,
-// mirror URL / idle timeout persistence, engine release, and delete flow.
+// mirror URL / idle timeout / hotword context persistence, engine release,
+// upgrade hint and delete flow.
 //
 // Every test runs offline: the fake model store never touches the network or
 // the app container, the fake engine supervisor never spawns a helper, and the
 // one real-store integration case talks only to a loopback port 0 server with
-// `persistentConnection = false` whose short body fails the pinned size check.
+// `persistentConnection = false` whose short body fails the pinned
+// content-length check.
 import 'dart:io';
 
 import 'package:anker_recorder/l10n/app_l10n.dart';
@@ -109,7 +111,7 @@ class _FakeModelStore extends TranscriptionModelStore {
   bool isReady(String modelId) => stateFor(modelId).isReady;
 
   @override
-  Future<File?> readyFile(TranscriptionModel model) async => null;
+  Future<Directory?> readyDirectory(TranscriptionModel model) async => null;
 
   @override
   Future<void> download(TranscriptionModel model, {String? mirrorUrl}) async {
@@ -217,6 +219,7 @@ SettingsControlsController _controllerWith({
   required AppLocale locale,
   Map<String, Object?>? localOptions,
   String? activeProfileId,
+  String localLanguage = '',
   List<AsrProfile> extraProfiles = const <AsrProfile>[],
 }) {
   final controller = _LocalEngineController(locale);
@@ -227,6 +230,7 @@ SettingsControlsController _controllerWith({
         id: AsrLocalEngineOptions.profileId,
         label: 'Built-in local engine',
         provider: AsrProviderIds.inference,
+        language: localLanguage,
         mode: AsrMode.batch,
         options: localOptions,
       ),
@@ -267,6 +271,27 @@ String _expectedSize(int bytes) {
   const int gib = 1024 * mib;
   if (bytes >= gib) return '${(bytes / gib).toStringAsFixed(2)} GiB';
   return '${(bytes / mib).round()} MiB';
+}
+
+String? _expectedTierLabel(String tier, AppLocalizations l) {
+  return switch (tier.trim().toLowerCase()) {
+    'lightweight' => l.settingsAsrLocalTierLightweight,
+    'default' => l.settingsAsrLocalTierDefault,
+    'flagship' => l.settingsAsrLocalTierFlagship,
+    'dialect' || 'cantonese' => l.settingsAsrLocalTierDialect,
+    'multilingual' => l.settingsAsrLocalTierMultilingual,
+    _ => null,
+  };
+}
+
+String _expectedChecksumTooltip(TranscriptionModel model) =>
+    model.files.map((file) => '${file.path}  ${file.sha256}').join('\n');
+
+String _expectedSourceTooltip(TranscriptionModel model) {
+  final revision = model.revision.length > 12
+      ? model.revision.substring(0, 12)
+      : model.revision;
+  return '${model.repo}@$revision';
 }
 
 void main() {
@@ -363,12 +388,13 @@ void main() {
             findsOneWidget,
             reason: model.id,
           );
+          final primaryFile = model.files.first;
           expect(
             find.descendant(
               of: card,
               matching: find.text(
                 l.settingsAsrLocalChecksumLine(
-                  model.sha256.substring(0, 12),
+                  primaryFile.sha256.substring(0, 12),
                 ),
               ),
             ),
@@ -378,16 +404,47 @@ void main() {
           expect(
             find.descendant(
               of: card,
-              matching: find.text(
-                l.settingsAsrLocalSourceLine(model.sources.first.repo),
-              ),
+              matching: find.text(l.settingsAsrLocalSourceLine(model.repo)),
             ),
             findsOneWidget,
             reason: model.id,
           );
           expect(
-            find.descendant(of: card, matching: find.text(model.fileName)),
+            find.byTooltip(_expectedChecksumTooltip(model)),
             findsOneWidget,
+            reason: '${model.id}: full per-file checksum tooltip',
+          );
+          expect(
+            find.byTooltip(_expectedSourceTooltip(model)),
+            findsOneWidget,
+            reason: '${model.id}: repo@revision tooltip',
+          );
+          expect(
+            find.descendant(of: card, matching: find.text(primaryFile.path)),
+            findsOneWidget,
+            reason: model.id,
+          );
+          expect(
+            find.descendant(
+              of: card,
+              matching: find.text(
+                l.settingsAsrLocalFilesLine(model.files.length),
+              ),
+            ),
+            findsOneWidget,
+            reason: model.id,
+          );
+          final tierLabel = _expectedTierLabel(model.tier, l);
+          if (tierLabel != null) {
+            expect(
+              find.descendant(of: card, matching: find.text(tierLabel)),
+              findsOneWidget,
+              reason: '${model.id}: tier badge',
+            );
+          }
+          expect(
+            find.byKey(ValueKey('settings-asr-local-tier-${model.id}')),
+            tierLabel == null ? findsNothing : findsOneWidget,
             reason: model.id,
           );
           expect(
@@ -428,7 +485,9 @@ void main() {
         }
 
         expect(
-          find.byTooltip(TranscriptionModelCatalog.models.first.sha256),
+          find.byTooltip(
+            _expectedChecksumTooltip(TranscriptionModelCatalog.models.first),
+          ),
           findsOneWidget,
         );
         expect(
@@ -470,10 +529,11 @@ void main() {
         final model = TranscriptionModelCatalog.models.first;
         final id = model.id;
 
+        final quarterBytes = (model.bytes * 25 + 99) ~/ 100;
         store.setModelState(
           id,
           TranscriptionModelStatus.downloading,
-          downloaded: model.bytes ~/ 4,
+          downloaded: quarterBytes,
           total: model.bytes,
         );
         await tester.pump();
@@ -513,10 +573,11 @@ void main() {
         );
         semantics.dispose();
 
+        final halfBytes = (model.bytes * 50 + 99) ~/ 100;
         store.setModelState(
           id,
           TranscriptionModelStatus.downloading,
-          downloaded: model.bytes ~/ 2,
+          downloaded: halfBytes,
           total: model.bytes,
         );
         await tester.pump();
@@ -608,7 +669,11 @@ void main() {
             l.settingsAsrLocalErrorChecksum,
           ),
           (
-            TranscriptionModelErrors.invalidGguf,
+            TranscriptionModelErrors.invalidModelDir,
+            l.settingsAsrLocalErrorInvalidFile,
+          ),
+          (
+            TranscriptionModelErrors.missingFile,
             l.settingsAsrLocalErrorInvalidFile,
           ),
           (
@@ -727,7 +792,7 @@ void main() {
         );
 
         final target = TranscriptionModelCatalog.byId(
-          'qwen3-asr-1.7b-q4km',
+          'qwen3-asr-1.7b-8bit',
         )!;
         final select = find.byKey(
           ValueKey('settings-asr-local-select-${target.id}'),
@@ -1219,19 +1284,506 @@ void main() {
       expect(tester.widget<OutlinedButton>(release).onPressed, isNotNull);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      '$localeName: hotword context input follows supportsContext and saves',
+      (tester) async {
+        final l = lookupAppLocalizations(flutterLocale);
+        final other = lookupAppLocalizations(
+          locale == AppLocale.zh ? const Locale('en') : const Locale('zh'),
+        );
+        final controller = _controllerWith(locale: locale);
+        final store = _FakeModelStore();
+        final engine = _FakeEngineService();
+        await _pumpLocalEngine(
+          tester,
+          locale: locale,
+          controller: controller,
+          store: store,
+          engine: engine,
+        );
+        const contextKey = ValueKey('settings-asr-local-context');
+        const contextHelpKey = ValueKey('settings-asr-local-context-help');
+        // The default model is Qwen3-ASR-0.6B, which supports context.
+        expect(find.byKey(contextKey), findsOneWidget);
+        expect(find.byKey(contextHelpKey), findsOneWidget);
+        expect(find.text(l.settingsAsrLocalContextLabel), findsOneWidget);
+        expect(find.text(l.settingsAsrLocalContextHelp), findsOneWidget);
+        expect(find.text(other.settingsAsrLocalContextLabel), findsNothing);
+        expect(find.text(other.settingsAsrLocalContextHelp), findsNothing);
+        expect(
+          tester
+              .widget<TextField>(_textField(contextKey))
+              .decoration
+              ?.hintText,
+          l.settingsAsrLocalContextHint,
+        );
+
+        await _enter(tester, contextKey, '  Apple, Vision Pro  ');
+        await _tap(
+          tester,
+          find.byKey(const ValueKey('settings-asr-local-save-settings')),
+        );
+        expect(controller.savedProfiles, hasLength(1));
+        var saved = controller.savedProfiles.last;
+        expect(
+          saved.options[AsrLocalEngineOptions.optionModelId],
+          TranscriptionModelCatalog.defaultModelId,
+        );
+        expect(
+          saved.options[AsrLocalEngineOptions.optionContext],
+          'Apple, Vision Pro',
+        );
+        expect(find.text(l.settingsAsrLocalSettingsSaved), findsOneWidget);
+        await tester.pump();
+        expect(
+          tester.widget<TextField>(_textField(contextKey)).controller!.text,
+          'Apple, Vision Pro',
+        );
+
+        // Selecting a model without context support hides the input.
+        final glm = TranscriptionModelCatalog.byId('glm-asr-nano-2512-4bit')!;
+        await _tap(
+          tester,
+          find.byKey(ValueKey('settings-asr-local-select-${glm.id}')),
+        );
+        expect(find.byKey(contextKey), findsNothing);
+        expect(find.byKey(contextHelpKey), findsNothing);
+        expect(find.text(l.settingsAsrLocalContextLabel), findsNothing);
+        expect(
+          find.byKey(ValueKey('settings-asr-local-current-${glm.id}')),
+          findsOneWidget,
+        );
+        saved = controller.savedProfiles.last;
+        expect(saved.options[AsrLocalEngineOptions.optionModelId], glm.id);
+        expect(
+          find.text(l.settingsAsrLocalModelSelected(glm.displayName)),
+          findsOneWidget,
+        );
+        await tester.pump();
+
+        // Selecting a context-capable Qwen3 model shows it again; clearing the
+        // field removes the saved option.
+        final flagship = TranscriptionModelCatalog.byId(
+          'qwen3-asr-1.7b-8bit',
+        )!;
+        await _tap(
+          tester,
+          find.byKey(ValueKey('settings-asr-local-select-${flagship.id}')),
+        );
+        expect(find.byKey(contextKey), findsOneWidget);
+        expect(find.byKey(contextHelpKey), findsOneWidget);
+        await _enter(tester, contextKey, '   ');
+        await _tap(
+          tester,
+          find.byKey(const ValueKey('settings-asr-local-save-settings')),
+        );
+        saved = controller.savedProfiles.last;
+        expect(
+          saved.options[AsrLocalEngineOptions.optionModelId],
+          flagship.id,
+        );
+        expect(
+          saved.options.containsKey(AsrLocalEngineOptions.optionContext),
+          isFalse,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      '$localeName: legacy local model shows re-download hint until a new model is selected',
+      (tester) async {
+        final l = lookupAppLocalizations(flutterLocale);
+        final other = lookupAppLocalizations(
+          locale == AppLocale.zh ? const Locale('en') : const Locale('zh'),
+        );
+        final controller = _controllerWith(
+          locale: locale,
+          activeProfileId: AsrLocalEngineOptions.profileId,
+          localOptions: const <String, Object?>{
+            AsrLocalEngineOptions.optionEngine:
+                AsrLocalEngineOptions.enginePcm2text,
+            AsrLocalEngineOptions.optionModelId: 'qwen3-asr-0.6b-q4km',
+          },
+        );
+        final store = _FakeModelStore();
+        final engine = _FakeEngineService();
+        await _pumpLocalEngine(
+          tester,
+          locale: locale,
+          controller: controller,
+          store: store,
+          engine: engine,
+        );
+        final hint = find.byKey(
+          const ValueKey('settings-asr-local-model-upgraded'),
+        );
+        expect(hint, findsOneWidget);
+        expect(tester.widget<Text>(hint).data, l.settingsAsrLocalModelUpgraded);
+        expect(find.text(l.settingsAsrLocalModelUpgraded), findsOneWidget);
+        expect(find.text(other.settingsAsrLocalModelUpgraded), findsNothing);
+        expect(
+          find.byKey(const ValueKey('settings-asr-local-empty')),
+          findsOneWidget,
+        );
+        for (final model in TranscriptionModelCatalog.models) {
+          expect(
+            find.byKey(ValueKey('settings-asr-local-current-${model.id}')),
+            findsNothing,
+            reason: '${model.id}: legacy id must not mark a model current',
+          );
+        }
+
+        final target = TranscriptionModelCatalog.byId(
+          TranscriptionModelCatalog.defaultModelId,
+        )!;
+        await _tap(
+          tester,
+          find.byKey(ValueKey('settings-asr-local-select-${target.id}')),
+        );
+        expect(controller.savedProfiles, hasLength(1));
+        final saved = controller.savedProfiles.single;
+        expect(
+          saved.options[AsrLocalEngineOptions.optionModelId],
+          target.id,
+        );
+        expect(
+          find.byKey(ValueKey('settings-asr-local-current-${target.id}')),
+          findsOneWidget,
+        );
+        expect(hint, findsNothing);
+        expect(
+          find.byKey(const ValueKey('settings-asr-local-context')),
+          findsOneWidget,
+        );
+        expect(
+          find.text(l.settingsAsrLocalModelSelected(target.displayName)),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
+
+  test('catalog lists the five MLX directory models with Qwen3-ASR default', () {
+    expect(TranscriptionModelCatalog.catalogVersion, '2');
+    expect(TranscriptionModelCatalog.defaultModelId, 'qwen3-asr-0.6b-8bit');
+    expect(
+      TranscriptionModelCatalog.models.map((model) => model.id).toList(),
+      const <String>[
+        'cohere-transcribe-2.0-nano-8bit',
+        'qwen3-asr-0.6b-8bit',
+        'qwen3-asr-1.7b-8bit',
+        'glm-asr-nano-2512-4bit',
+        'whisper-large-v3-turbo-asr-8bit',
+      ],
+    );
+    final defaultModel = TranscriptionModelCatalog.byId(
+      TranscriptionModelCatalog.defaultModelId,
+    )!;
+    expect(defaultModel.recommended, isTrue);
+    expect(defaultModel.displayName, 'Qwen3-ASR-0.6B');
+    expect(
+      TranscriptionModelCatalog.models
+          .where((model) => model.recommended)
+          .map((model) => model.id)
+          .toList(),
+      <String>[TranscriptionModelCatalog.defaultModelId],
+    );
+
+    final sha256 = RegExp(r'^[0-9a-f]{64}$');
+    final revision = RegExp(r'^[0-9a-f]{40}$');
+    for (final model in TranscriptionModelCatalog.models) {
+      expect(model.displayName.trim(), isNotEmpty, reason: model.id);
+      expect(model.family.trim(), isNotEmpty, reason: model.id);
+      expect(model.quant.trim(), isNotEmpty, reason: model.id);
+      expect(model.license.trim(), isNotEmpty, reason: model.id);
+      expect(model.languages, isNotEmpty, reason: model.id);
+      expect(model.minRamMb, greaterThan(0), reason: model.id);
+      expect(model.tier.trim(), isNotEmpty, reason: model.id);
+      expect(model.repo, startsWith('mlx-community/'), reason: model.id);
+      expect(revision.hasMatch(model.revision), isTrue, reason: model.id);
+      expect(model.files, isNotEmpty, reason: model.id);
+      expect(model.fileCount, model.files.length, reason: model.id);
+      expect(
+        model.files.map((file) => file.path).toSet().length,
+        model.files.length,
+        reason: '${model.id}: unique relative paths',
+      );
+      var total = 0;
+      for (final file in model.files) {
+        expect(file.path.trim(), isNotEmpty, reason: model.id);
+        expect(file.path.contains('..'), isFalse, reason: model.id);
+        expect(file.bytes, greaterThan(0), reason: '${model.id}/${file.path}');
+        expect(
+          sha256.hasMatch(file.sha256),
+          isTrue,
+          reason: '${model.id}/${file.path}',
+        );
+        expect(file.required, isTrue, reason: '${model.id}/${file.path}');
+        total += file.bytes;
+      }
+      expect(model.bytes, total, reason: model.id);
+      final source = model.sources.single;
+      expect(source.kind, TranscriptionModelSourceKind.huggingFace);
+      expect(source.repo, model.repo);
+      expect(source.revision, model.revision);
+      expect(model.sourceUrls.length, model.files.length);
+      expect(
+        model.sourceUrls,
+        <String>[
+          for (final file in model.files)
+            'https://huggingface.co/${model.repo}/resolve/${model.revision}/${file.path}',
+        ],
+        reason: model.id,
+      );
+      expect(TranscriptionModelCatalog.byId(model.id), same(model));
+    }
+  });
+
+  test('catalog language capabilities match each model family', () {
+    final cohere = TranscriptionModelCatalog.byId(
+      'cohere-transcribe-2.0-nano-8bit',
+    )!;
+    expect(cohere.family, 'cohere_asr_v2');
+    expect(cohere.quant, '8bit');
+    expect(cohere.license, 'Apache-2.0');
+    expect(cohere.tier, 'lightweight');
+    expect(cohere.minRamMb, 1024);
+    expect(cohere.languages, const <String>[
+      'ar',
+      'de',
+      'el',
+      'en',
+      'es',
+      'fr',
+      'it',
+      'ja',
+      'ko',
+      'nl',
+      'pl',
+      'pt',
+      'vi',
+      'zh',
+    ]);
+    expect(cohere.isoLanguageCodes, isTrue);
+    expect(cohere.needsPunctuationFix, isTrue);
+    expect(cohere.supportsContext, isFalse);
+    expect(cohere.files, hasLength(11));
+
+    for (final (id, tier, minRamMb) in const <(String, String, int)>[
+      ('qwen3-asr-0.6b-8bit', 'default', 2048),
+      ('qwen3-asr-1.7b-8bit', 'flagship', 4096),
+    ]) {
+      final model = TranscriptionModelCatalog.byId(id)!;
+      expect(model.family, 'qwen3_asr');
+      expect(model.quant, '8bit');
+      expect(model.license, 'Apache-2.0');
+      expect(model.tier, tier);
+      expect(model.minRamMb, minRamMb);
+      expect(model.languages, const <String>[
+        '30 languages',
+        '22 Chinese dialects',
+      ]);
+      expect(model.isoLanguageCodes, isFalse);
+      expect(model.needsPunctuationFix, isFalse);
+      expect(model.supportsContext, isTrue);
+      expect(model.files, hasLength(9));
+    }
+
+    final glm = TranscriptionModelCatalog.byId('glm-asr-nano-2512-4bit')!;
+    expect(glm.family, 'glmasr');
+    expect(glm.quant, '4bit');
+    expect(glm.license, 'MIT');
+    expect(glm.tier, 'dialect');
+    expect(glm.minRamMb, 2048);
+    expect(glm.languages, const <String>['zh', 'en', 'yue']);
+    expect(glm.isoLanguageCodes, isFalse);
+    expect(glm.needsPunctuationFix, isFalse);
+    expect(glm.supportsContext, isFalse);
+    expect(glm.files, hasLength(5));
+
+    final whisper = TranscriptionModelCatalog.byId(
+      'whisper-large-v3-turbo-asr-8bit',
+    )!;
+    expect(whisper.family, 'whisper');
+    expect(whisper.quant, '8bit');
+    expect(whisper.license, 'MIT');
+    expect(whisper.tier, 'multilingual');
+    expect(whisper.minRamMb, 2048);
+    expect(whisper.languages, const <String>['99 languages']);
+    expect(whisper.isoLanguageCodes, isFalse);
+    expect(whisper.needsPunctuationFix, isTrue);
+    expect(whisper.supportsContext, isFalse);
+    expect(whisper.files, hasLength(12));
+
+    expect(
+      TranscriptionModelCatalog.models
+          .where((model) => model.supportsContext)
+          .map((model) => model.id)
+          .toList(),
+      const <String>['qwen3-asr-0.6b-8bit', 'qwen3-asr-1.7b-8bit'],
+    );
+  });
+
+  test(
+    'AsrLocalEngineProfile gates context on supportsContext and tracks language',
+    () {
+      AsrProfile local({
+        required String modelId,
+        String language = '',
+        Map<String, Object?> options = const <String, Object?>{},
+      }) => AsrProfile(
+        id: AsrLocalEngineOptions.profileId,
+        label: 'Local',
+        provider: AsrProviderIds.inference,
+        language: language,
+        mode: AsrMode.batch,
+        options: <String, Object?>{
+          AsrLocalEngineOptions.optionEngine:
+              AsrLocalEngineOptions.enginePcm2text,
+          AsrLocalEngineOptions.optionModelId: modelId,
+          ...options,
+        },
+      );
+
+      final qwen = local(
+        modelId: 'qwen3-asr-0.6b-8bit',
+        language: 'zh',
+        options: const <String, Object?>{
+          AsrLocalEngineOptions.optionContext: '  Apple, Vision Pro  ',
+        },
+      );
+      expect(AsrLocalEngineProfile.supportsContext(qwen), isTrue);
+      expect(AsrLocalEngineProfile.contextOf(qwen), 'Apple, Vision Pro');
+
+      final glm = local(
+        modelId: 'glm-asr-nano-2512-4bit',
+        options: const <String, Object?>{
+          AsrLocalEngineOptions.optionContext: 'ignored terms',
+        },
+      );
+      expect(AsrLocalEngineProfile.supportsContext(glm), isFalse);
+      expect(AsrLocalEngineProfile.contextOf(glm), isEmpty);
+
+      final unknown = local(modelId: 'not-a-catalog-model');
+      expect(AsrLocalEngineProfile.supportsContext(unknown), isFalse);
+      expect(AsrLocalEngineProfile.contextOf(unknown), isEmpty);
+
+      final qwenNoContext = local(modelId: 'qwen3-asr-0.6b-8bit');
+      expect(AsrLocalEngineProfile.contextOf(qwenNoContext), isEmpty);
+      expect(AsrLocalEngineProfile.sameLaunchParams(qwen, qwen), isTrue);
+      expect(
+        AsrLocalEngineProfile.sameLaunchParams(
+          qwenNoContext,
+          qwenNoContext.copyWith(language: 'en'),
+        ),
+        isFalse,
+        reason: 'changing language restarts the helper',
+      );
+      expect(
+        AsrLocalEngineProfile.sameLaunchParams(
+          qwen,
+          qwen.copyWith(
+            options: <String, Object?>{
+              ...qwen.options,
+              AsrLocalEngineOptions.optionContext: 'different',
+            },
+          ),
+        ),
+        isFalse,
+        reason: 'context changes restart a context-capable helper',
+      );
+      expect(
+        AsrLocalEngineProfile.sameLaunchParams(
+          glm,
+          local(
+            modelId: 'glm-asr-nano-2512-4bit',
+            options: const <String, Object?>{
+              AsrLocalEngineOptions.optionContext: 'different',
+            },
+          ),
+        ),
+        isTrue,
+        reason: 'models without context ignore the context option',
+      );
+    },
+  );
+
+  testWidgets(
+    'local engine profile language selection survives option and model saves',
+    (tester) async {
+      final controller = _controllerWith(
+        locale: AppLocale.zh,
+        activeProfileId: AsrLocalEngineOptions.profileId,
+        localLanguage: 'zh',
+        localOptions: const <String, Object?>{
+          AsrLocalEngineOptions.optionEngine:
+              AsrLocalEngineOptions.enginePcm2text,
+          AsrLocalEngineOptions.optionModelId: 'qwen3-asr-0.6b-8bit',
+          AsrLocalEngineOptions.optionIdleTimeoutSeconds: 300,
+        },
+      );
+      final store = _FakeModelStore();
+      final engine = _FakeEngineService();
+      await _pumpLocalEngine(
+        tester,
+        locale: AppLocale.zh,
+        controller: controller,
+        store: store,
+        engine: engine,
+      );
+      await _enter(
+        tester,
+        const ValueKey('settings-asr-local-idle-seconds'),
+        '240',
+      );
+      await _enter(
+        tester,
+        const ValueKey('settings-asr-local-context'),
+        'Apple, Vision Pro',
+      );
+      await _tap(
+        tester,
+        find.byKey(const ValueKey('settings-asr-local-save-settings')),
+      );
+      expect(controller.savedProfiles, hasLength(1));
+      expect(controller.savedProfiles.last.language, 'zh');
+
+      await _tap(
+        tester,
+        find.byKey(
+          const ValueKey('settings-asr-local-select-qwen3-asr-1.7b-8bit'),
+        ),
+      );
+      expect(controller.savedProfiles, hasLength(2));
+      final selected = controller.savedProfiles.last;
+      expect(selected.language, 'zh');
+      expect(
+        selected.options[AsrLocalEngineOptions.optionModelId],
+        'qwen3-asr-1.7b-8bit',
+      );
+      expect(
+        selected.options[AsrLocalEngineOptions.optionContext],
+        'Apple, Vision Pro',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'saved local model without an active local profile has no current badge',
     (tester) async {
       final l = lookupAppLocalizations(const Locale('zh'));
+      const savedModelId = 'qwen3-asr-1.7b-8bit';
       final controller = _controllerWith(
         locale: AppLocale.zh,
         activeProfileId: null,
         localOptions: const <String, Object?>{
           AsrLocalEngineOptions.optionEngine:
               AsrLocalEngineOptions.enginePcm2text,
-          AsrLocalEngineOptions.optionModelId: 'whisper-base-q8_0',
+          AsrLocalEngineOptions.optionModelId: savedModelId,
         },
       );
       final store = _FakeModelStore();
@@ -1251,8 +1803,13 @@ void main() {
           reason: '${model.id}: local engine is not the active profile',
         );
       }
+      expect(
+        find.byKey(const ValueKey('settings-asr-local-model-upgraded')),
+        findsNothing,
+        reason: 'a current catalog model requires no upgrade hint',
+      );
       final savedCurrent = find.byKey(
-        const ValueKey('settings-asr-local-select-whisper-base-q8_0'),
+        const ValueKey('settings-asr-local-select-$savedModelId'),
       );
       expect(tester.widget<TextButton>(savedCurrent).onPressed, isNotNull);
       expect(
@@ -1270,13 +1827,14 @@ void main() {
     tester,
   ) async {
     final l = lookupAppLocalizations(const Locale('zh'));
+    const savedModelId = 'qwen3-asr-1.7b-8bit';
     final controller = _controllerWith(
       locale: AppLocale.zh,
       activeProfileId: AsrLocalEngineOptions.profileId,
       localOptions: const <String, Object?>{
         AsrLocalEngineOptions.optionEngine:
             AsrLocalEngineOptions.enginePcm2text,
-        AsrLocalEngineOptions.optionModelId: 'whisper-base-q8_0',
+        AsrLocalEngineOptions.optionModelId: savedModelId,
         AsrLocalEngineOptions.optionIdleTimeoutSeconds: 300,
         AsrLocalEngineOptions.optionMirrorUrl: 'https://mirror.example/file',
       },
@@ -1309,8 +1867,12 @@ void main() {
       'https://mirror.example/file',
     );
     expect(
-      find.byKey(const ValueKey('settings-asr-local-current-whisper-base-q8_0')),
+      find.byKey(const ValueKey('settings-asr-local-current-$savedModelId')),
       findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('settings-asr-local-model-upgraded')),
+      findsNothing,
     );
     expect(
       find.byKey(
@@ -1330,7 +1892,7 @@ void main() {
       tester
           .widget<TextButton>(
             find.byKey(
-              const ValueKey('settings-asr-local-select-whisper-base-q8_0'),
+              const ValueKey('settings-asr-local-select-$savedModelId'),
             ),
           )
           .onPressed,
@@ -1362,6 +1924,7 @@ void main() {
   testWidgets('unknown local model ids are not shown as the current model', (
     tester,
   ) async {
+    final l = lookupAppLocalizations(const Locale('zh'));
     final controller = _controllerWith(
       locale: AppLocale.zh,
       activeProfileId: AsrLocalEngineOptions.profileId,
@@ -1380,6 +1943,11 @@ void main() {
       store: store,
       engine: engine,
     );
+    expect(
+      find.byKey(const ValueKey('settings-asr-local-model-upgraded')),
+      findsOneWidget,
+    );
+    expect(find.text(l.settingsAsrLocalModelUpgraded), findsOneWidget);
     for (final model in TranscriptionModelCatalog.models) {
       expect(
         find.byKey(ValueKey('settings-asr-local-current-${model.id}')),
@@ -1434,12 +2002,12 @@ void main() {
       final controller = _LocalEngineController(AppLocale.en);
       final store = _FakeModelStore();
       store.setModelState(
-        'whisper-base-q8_0',
+        'cohere-transcribe-2.0-nano-8bit',
         TranscriptionModelStatus.downloading,
         downloaded: 123456,
       );
       store.setModelState(
-        'qwen3-asr-1.7b-q4km',
+        'qwen3-asr-1.7b-8bit',
         TranscriptionModelStatus.failed,
         error: TranscriptionModelErrors.insufficientDiskSpace,
       );
@@ -1505,7 +2073,7 @@ void main() {
         request.response.persistentConnection = false;
         request.response.statusCode = HttpStatus.ok;
         request.response.headers.contentLength = 4;
-        request.response.add(const <int>[0x47, 0x47, 0x55, 0x46]);
+        request.response.add(const <int>[0x01, 0x02, 0x03, 0x04]);
         request.response.close();
       });
       addTearDown(() async {
@@ -1532,7 +2100,10 @@ void main() {
       );
       final model = TranscriptionModelCatalog.models.first;
       final id = model.id;
-      final mirrorUrl = 'http://127.0.0.1:${server.port}/model.bin';
+      final mirrorUrl = 'http://127.0.0.1:${server.port}/mirror';
+      final allowedPaths = <String>{
+        for (final file in model.files.take(3)) '/mirror/${file.path}',
+      };
       await _enter(
         tester,
         const ValueKey('settings-asr-local-mirror-url'),
@@ -1550,7 +2121,16 @@ void main() {
         await tester.pump(const Duration(milliseconds: 10));
       }
       await tester.pump();
-      expect(requests, <String>['/model.bin']);
+      expect(requests, isNotEmpty);
+      expect(requests.length, lessThanOrEqualTo(3));
+      expect(requests.toSet().length, requests.length);
+      expect(
+        requests.every(allowedPaths.contains),
+        isTrue,
+        reason:
+            'mirror root URL must be joined with each relative file path: '
+            '$requests',
+      );
       final state = store.stateFor(id);
       expect(state.status, TranscriptionModelStatus.failed);
       expect(state.error, TranscriptionModelErrors.contentLengthMismatch);

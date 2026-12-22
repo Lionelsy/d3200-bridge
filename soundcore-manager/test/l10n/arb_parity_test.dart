@@ -438,6 +438,87 @@ void main() {
       }
     }
   });
+
+  test('local engine upgrade keys stay in parity across ARB and generated code', () {
+    const expectedZh = <String, String>{
+      'settingsAsrLocalTierLightweight': '轻量 / 快速',
+      'settingsAsrLocalTierDefault': '默认（中文 / 中英）',
+      'settingsAsrLocalTierFlagship': '旗舰（中文 / 中英）',
+      'settingsAsrLocalTierDialect': '粤语 / 方言',
+      'settingsAsrLocalTierMultilingual': '多语言',
+      'settingsAsrLocalModelUpgraded': '本地引擎模型已升级，需要重新下载',
+      'settingsAsrLocalFilesLine': '共 {count} 个文件',
+      'settingsAsrLocalContextLabel': '热词 / 上下文（可选）',
+      'settingsAsrLocalContextHint': '例如：专有名词、人名或领域词',
+      'settingsAsrLocalContextHelp': '仅 Qwen3-ASR 模型使用热词与上下文，其他模型会忽略。',
+    };
+    const expectedEn = <String, String>{
+      'settingsAsrLocalTierLightweight': 'Lightweight / fast',
+      'settingsAsrLocalTierDefault': 'Default (Chinese / mixed)',
+      'settingsAsrLocalTierFlagship': 'Flagship (Chinese / mixed)',
+      'settingsAsrLocalTierDialect': 'Cantonese / dialects',
+      'settingsAsrLocalTierMultilingual': 'Multilingual',
+      'settingsAsrLocalModelUpgraded':
+          'Local engine models were upgraded. Download them again.',
+      'settingsAsrLocalFilesLine': '{count} files',
+      'settingsAsrLocalContextLabel': 'Hotwords / context (optional)',
+      'settingsAsrLocalContextHint':
+          'For example: names, products, or domain terms',
+      'settingsAsrLocalContextHelp':
+          'Used by Qwen3-ASR models only; other models ignore it.',
+    };
+    expect(expectedZh.keys.toSet(), expectedEn.keys.toSet());
+    final zhGenerated = _parseGeneratedStrings(
+      File('lib/l10n/generated/app_localizations_zh.dart').readAsStringSync(),
+    );
+    final enGenerated = _parseGeneratedStrings(
+      File('lib/l10n/generated/app_localizations_en.dart').readAsStringSync(),
+    );
+    for (final key in expectedZh.keys) {
+      final zhValue = expectedZh[key]!;
+      final enValue = expectedEn[key]!;
+      expect(zh[key], zhValue, reason: 'zh:$key');
+      expect(en[key], enValue, reason: 'en:$key');
+      final placeholders = _placeholdersIn(zhValue);
+      expect(
+        _placeholdersIn(enValue),
+        placeholders,
+        reason: 'placeholder parity for $key',
+      );
+      expect(
+        _toArbTemplate(zhGenerated[key]!, placeholders),
+        zhValue,
+        reason: 'generated zh:$key must match app_zh.arb',
+      );
+      expect(
+        _toArbTemplate(enGenerated[key]!, placeholders),
+        enValue,
+        reason: 'generated en:$key must match app_en.arb',
+      );
+      expect(_cjk.hasMatch(enValue), isFalse, reason: 'en:$key CJK');
+      expect(enValue.contains("'"), isFalse, reason: 'en:$key straight quote');
+      expect(
+        _cjkPunctuation.hasMatch(enValue),
+        isFalse,
+        reason: 'en:$key full-width punctuation',
+      );
+    }
+    final meta = zhRaw['@settingsAsrLocalFilesLine'];
+    expect(meta, isA<Map<String, dynamic>>());
+    final declared = (((meta as Map)['placeholders']) as Map);
+    expect(declared.keys.toSet(), <String>{'count'});
+    expect((declared['count'] as Map)['type'], 'int');
+    expect(
+      zhGenerated['settingsAsrLocalFilesLine'],
+      '共 \$count 个文件',
+      reason: 'generated accessor interpolates the count placeholder',
+    );
+    expect(
+      enGenerated['settingsAsrLocalFilesLine'],
+      '\$count files',
+      reason: 'generated accessor interpolates the count placeholder',
+    );
+  });
 }
 
 final RegExp _icuPluralStart = RegExp(r'\{[A-Za-z][A-Za-z0-9]*,\s*plural,');
