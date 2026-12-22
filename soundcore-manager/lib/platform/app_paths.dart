@@ -172,8 +172,9 @@ class AppPaths {
   /// `<support>/AnkerRecorder/transcription-models`, never created.
   ///
   /// Each model owns a subdirectory holding `model/` (the committed,
-  /// read-only model directory), `manifest.json`, `.staging/<runId>/` for
-  /// in-flight downloads and `.trash/` for atomic swap rollback.
+  /// read-only model directory), `manifest.json`, a deterministic
+  /// `.staging/<relativePath>.part` tree for in-flight downloads and `.trash/`
+  /// for atomic swap rollback (legacy runId staging helpers remain below).
   static Future<Directory> transcriptionModelsDirectory() async => Directory(
     p.join((await appSupportDirectory()).path, _transcriptionModelsDirName),
   );

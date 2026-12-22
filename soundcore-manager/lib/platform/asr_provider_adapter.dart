@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import 'asr_profile.dart';
 import 'asr_secret_bundle.dart';
+import 'transcription_model_catalog.dart';
 
 /// What the outer service should do before declaring a profile ready.
 ///
@@ -35,10 +36,15 @@ abstract final class AsrLocalEngineOptions {
   static const String optionIdleTimeoutSeconds = 'idleTimeoutSeconds';
   static const String optionMirrorUrl = 'mirrorUrl';
 
-  /// Optional hotword/context hint for Qwen3-ASR models
-  /// (`--context <text>`). Other model families ignore it; the settings UI
-  /// hides the input when the selected model's `supportsContext` is false.
+  /// Optional hotword/context hint for Qwen3-ASR models, sent as the
+  /// multipart `context` field per request. Other model families ignore it;
+  /// the settings UI hides the input when the selected model's
+  /// `supportsContext` is false.
   static const String optionContext = 'context';
+
+  /// Maximum accepted context size in UTF-8 bytes (matches the helper's
+  /// ServerLimits.maxContextBytes).
+  static const int maxContextBytes = 2048;
 
   /// In-memory-only runtime key carrying the per-spawn engine token. It is
   /// attached to a runtime profile copy and must never be persisted or logged.
@@ -48,6 +54,45 @@ abstract final class AsrLocalEngineOptions {
   static const int defaultIdleTimeoutSeconds = 120;
   static const int minIdleTimeoutSeconds = 30;
   static const int maxIdleTimeoutSeconds = 1800;
+
+  static String modelIdOf(AsrProfile profile) {
+    final raw = profile.optionString(optionModelId)?.trim();
+    if (raw == null || raw.isEmpty) {
+      return TranscriptionModelCatalog.defaultModelId;
+    }
+    return raw;
+  }
+
+  static bool supportsContext(AsrProfile profile) {
+    final model = TranscriptionModelCatalog.byId(modelIdOf(profile));
+    return model?.supportsContext ?? false;
+  }
+
+  /// Truncate [value] to at most [maxContextBytes] UTF-8 bytes without
+  /// splitting a code point.
+  static String truncateContextToCap(String value) {
+    if (utf8.encode(value).length <= maxContextBytes) return value;
+    final buffer = StringBuffer();
+    var bytes = 0;
+    for (final rune in value.runes) {
+      final char = String.fromCharCode(rune);
+      final length = utf8.encode(char).length;
+      if (bytes + length > maxContextBytes) break;
+      buffer.write(char);
+      bytes += length;
+    }
+    return buffer.toString();
+  }
+
+  /// Effective per-request context for this profile: trimmed profile option,
+  /// empty unless the selected model supports context, capped to the wire
+  /// limit.
+  static String contextOf(AsrProfile profile) {
+    final raw = profile.optionString(optionContext)?.trim();
+    if (raw == null || raw.isEmpty) return '';
+    if (!supportsContext(profile)) return '';
+    return truncateContextToCap(raw);
+  }
 }
 
 /// ARB keys used by [AsrProviderError.userMessageKey].
@@ -73,7 +118,8 @@ class AsrErrorKeys {
   static const String idleTimeout = 'settingsAsrErrorIdleTimeout';
   static const String chunkTooLarge = 'settingsAsrErrorChunkTooLarge';
   static const String providerNotConfigured = 'settingsAsrErrorNotConfigured';
-  static const String localFileNotSupported = 'settingsAsrErrorFileNotSupported';
+  static const String localFileNotSupported =
+      'settingsAsrErrorFileNotSupported';
   static const String localModelMissing = 'settingsAsrErrorLocalModelMissing';
   static const String localEngineUnavailable =
       'settingsAsrErrorLocalEngineUnavailable';
@@ -239,7 +285,8 @@ abstract interface class AsrStreamSession {
 /// Optional immediate-cancellation capability for adapters whose graceful
 /// [AsrStreamSession.close] waits for a server final frame. [cancel] tears the
 /// connection down without waiting and without emitting a final transcript.
-abstract interface class AsrCancellableStreamSession implements AsrStreamSession {
+abstract interface class AsrCancellableStreamSession
+    implements AsrStreamSession {
   Future<void> cancel();
 }
 
@@ -303,9 +350,7 @@ AsrMultipartPayload buildAsrMultipart({
   final builder = BytesBuilder(copy: false);
   void text(String value) => builder.add(utf8.encode(value));
   text('--$actualBoundary\r\n');
-  text(
-    'Content-Disposition: form-data; name="file"; filename="chunk.wav"\r\n',
-  );
+  text('Content-Disposition: form-data; name="file"; filename="chunk.wav"\r\n');
   text('Content-Type: audio/wav\r\n\r\n');
   builder.add(wavBytes);
   text('\r\n');

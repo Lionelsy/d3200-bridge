@@ -168,4 +168,21 @@ enum LanguageMapper {
         }
         return cohereAliases[trimmed]
     }
+
+    /// Resolve the language passed directly to Cohere generation.
+    ///
+    /// `nil`/empty means automatic detection (`"auto"`). Anything else must be
+    /// one of the exact ISO codes the model accepts; variants such as `zh-CN`
+    /// or unsupported languages fail closed instead of reaching a model-level
+    /// precondition failure.
+    static func cohereModelLanguage(_ raw: String?) -> Result<String, LanguageMappingError> {
+        guard let raw, !raw.isEmpty else {
+            return .success("auto")
+        }
+        let lowered = raw.lowercased()
+        guard cohereLanguages.contains(lowered) else {
+            return .failure(.invalidLanguage)
+        }
+        return .success(lowered)
+    }
 }

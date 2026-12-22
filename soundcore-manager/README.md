@@ -38,12 +38,13 @@ soundcore Work --BLE--> 本 App --PCM 48 kHz/16-bit/mono--> 127.0.0.1:17890
   `Contents/Resources/pcm2text`（arm64 / macOS 14.0+ 的 Swift MLX helper，随包
   `Contents/Resources/pcm2text-libs/{Cmlx.framework,libswiftCompatibilitySpan.dylib}`；
   `--parent-pid`、`--host 127.0.0.1`、`--port 0`、`--token-stdin`、`--model <模型目录>`、
-  `--language`、`--idle-timeout`，可选 `--context` / `--max-seconds`；每次启动生成随机 token
+  `--language`、`--idle-timeout`，可选 `--max-seconds`；热词 / 上下文仅对 Qwen3-ASR 在每次请求以
+  multipart `context` 发送（UTF-8 上限 2048 字节），不进入启动参数，修改热词不重启 helper；每次启动生成随机 token
   经 stdin 以 `--token-stdin` 传入，不出现在进程参数），解析 stderr 生命周期标记并只暴露
   回环端点；`lib/platform/transcription_model_catalog.dart` 是 5 档 OSI 许可
   `mlx-community` MLX safetensors 模型目录的纯数据目录（约 0.57–2.47 GB），
   `lib/platform/transcription_model_store.dart` 负责按需下载多文件模型到
-  `transcription-models/<modelId>/model/`、`.staging/<runId>` 下的 `.part` 续传、逐文件
+  `transcription-models/<modelId>/model/`、固定 `.staging/<相对路径>.part` 续传（取消 / 瞬时失败保留，`refresh()` 上报已暂存字节）、逐文件
   字节数 / SHA-256 校验、整体原子提交与 `manifest.json`（schema 2 /
   `catalogVersion=2`）；`lib/platform/model_transfer.dart` 是原生 `soundcore/modelTransfer`
   通道封装（可用空间、系统代理与防休眠活动）。
@@ -179,15 +180,17 @@ flutter test
 `qwen3-asr-1.7b-8bit`（旗舰，9 文件，约 2.47 GB，Apache-2.0）、
 `glm-asr-nano-2512-4bit`（粤语/方言，5 文件，约 1.29 GB，MIT）与
 `whisper-large-v3-turbo-asr-8bit`（多语言，12 文件，约 868 MB，MIT）；单档体积约 0.57–2.47 GB，
-每档固定完整修订与逐文件字节数 / SHA-256。下载前要求可用空间 ≥1.2×，先写入
-`.staging/<runId>/` 下的 `.part`（支持续传），逐文件校验通过后整体原子提交为 `model/` 并写入
-`manifest.json`（schema 2 / `catalogVersion=2`），支持删除与旧单文件清单迁移清理，自定义镜像仍按
-固定逐文件 SHA-256 校验。helper（Swift MLX，arm64 / macOS 14.0+，随包 `Cmlx.framework` 与
-`libswiftCompatibilitySpan.dylib`）只监听回环 `127.0.0.1` 的动态端口（`--port 0`），每次启动生成
+每档固定完整修订与逐文件字节数 / SHA-256。下载前要求可用空间 ≥1.2×，先写入固定
+`.staging/<相对路径>.part`（取消或瞬时失败保留并可续传，逐文件最多 3 次重试；仅字节数 / SHA-256 /
+Content-Length / 非法 206 范围不符时丢弃分片），逐文件校验通过后整体原子提交为 `model/` 并写入
+`manifest.json`（schema 2 / `catalogVersion=2`），支持删除、`.trash` 崩溃恢复与旧单文件清单迁移清理，
+自定义镜像仍按固定逐文件 SHA-256 校验。helper（Swift MLX，arm64 / macOS 14.0+，随包 arm64-only
+`Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib`）只监听回环 `127.0.0.1` 的动态端口（`--port 0`），每次启动生成
 随机 token（仅内存保存、不落盘、不写入日志，经 stdin 管道以 `--token-stdin` 传给同机 helper，
 不出现在进程参数中），所有请求含 `/health` 都要求 `X-D3200-Token`，缺失或错误返回 401；
 模型加载后先做 1 秒静音预热才进入 `ready`，加载与预热期间 `/health` 返回 503；无出站网络连接；
-`--context` / 热词仅对 Qwen3-ASR 生效，Cohere 只接受 ISO 语言码（非法值返回 HTTP 400）；
+热词 / 上下文通过每次请求的 multipart `context` 仅对 Qwen3-ASR 生效（上限 2048 UTF-8 字节），
+Cohere 只接受 ISO 语言码（非法值返回 HTTP 400）；
 空闲 120 秒（可配置 30–1800 秒）自动退出，可在设置页「立即释放」，父进程退出时也会自停。
 本地转写时音频只在本机回环传输，不上传到外网。真实 App 内的模型下载、沙箱内 helper 启动、
 真实 D3200 音频转写质量 / 长时稳定性以及 macOS 14 / 15 实机运行仍待真机确认。

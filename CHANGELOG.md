@@ -48,11 +48,16 @@ helper 或模型权重。
   `engine/.build/` 本地缓存，不调用 `xcrun metal` / Metal Toolchain、不编译 Metal 着色器；
   `packaging/build-engine.sh` 调用它产出 arm64、minos 14.0 的 `dist/r4/pcm2text` 与
   `dist/r4/pcm2text-libs/{Cmlx.framework, libswiftCompatibilitySpan.dylib}` 两个 sidecar，清理
-  构建机绝对 rpath、ad-hoc 签名并校验架构 / minos / 动态库依赖 / rpath / 标记 / 符号表（含
-  XKCP / Keccak / Kangaroo / FIPS202 符号数为 0），随 App 嵌入 `Contents/Resources/pcm2text`
+  构建机绝对 rpath、对 `pcm2text` 执行 `strip -x` 移除构建机 STAB 路径、将 Span sidecar 以
+  `lipo -thin arm64` 瘦身、ad-hoc 签名并校验架构 / minos / 动态库依赖 / rpath / 标记 / 符号表
+  （含无构建机绝对符号路径与 XKCP / Keccak / Kangaroo / FIPS202 符号数为 0；`nm` 失败或
+  no-symbols 时 fail-closed；缓存检出与已解压 `Cmlx.xcframework` 命中时复验；`--verify-only`
+  覆盖 x86_64 / foreign rpath / XKCP 拒绝用例），随 App 嵌入 `Contents/Resources/pcm2text`
   与 `Contents/Resources/pcm2text-libs/`。helper 只绑定回环 `127.0.0.1` 的动态端口
   （`--port 0`）、无出站网络；命令行改为 `--token-stdin --model <dir>`（`--model` 为已校验的
-  模型目录），新增 `--context` 与 `--max-seconds`，移除 `--threads` 与 `--lib-dir`；每次启动
+  模型目录），helper 保留可选 `--context` 与 `--max-seconds`，App 不再把热词放进启动参数而是每次
+  请求以 multipart `context` 发送（UTF-8 上限 2048 字节，Qwen3-ASR 生效，修改热词不重启 helper）；
+  移除 `--threads` 与 `--lib-dir`；每次启动
   生成 256-bit 随机 token（仅内存保存、经 stdin 管道以 `--token-stdin` 传入，命令行 token 选项
   被拒绝），所有请求（含 `/health`）要求 `X-D3200-Token`；支持 `qwen3_asr` / `glmasr` /
   `cohere_asr_v2` / `whisper` 四个模型家族，加载后输出 `model-loaded`（`load_ms` / `family` /
@@ -68,29 +73,30 @@ helper 或模型权重。
   1.01 GB，默认 / 推荐，支持热词与上下文）、Qwen3-ASR-1.7B 8-bit（Apache-2.0，约 2.47 GB，
   旗舰）、GLM-ASR-Nano-2512 4-bit（MIT，约 1.29 GB，粤语 / 方言）、Whisper large-v3-turbo
   8-bit（MIT，约 0.87 GB，多语言）；默认模型 `qwen3-asr-0.6b-8bit`，`catalogVersion` 升为
-  `2`。默认不下载权重、未启用不启动 helper；下载前检查可用空间 ≥1.2×，逐文件（最多 3 个并发）
-  写入 `<modelId>/.staging/<runId>/<相对路径>.part`（支持续传），完成后校验固定字节数与逐文件
-  SHA-256，再做目录结构校验（`config.json` 的 `model_type`、`model.safetensors` 或分片索引及
+  `2`。默认不下载权重、未启用不启动 helper；下载前检查可用空间 ≥1.2×，逐文件（最多 3 个并发，逐文件最多 3 次重试并退避）
+  写入固定 `<modelId>/.staging/<相对路径>.part`（取消 / 瞬时失败保留分片并上报已暂存字节，支持续传），
+  完成后校验固定字节数与逐文件 SHA-256，再做目录结构校验（`config.json` 的 `model_type`、`model.safetensors` 或分片索引及
   分片、各家族必需文件、Cohere 的 `alignment_tokenizer/`），全部通过后把 staging 目录原子
-  `rename` 为 `model/` 并写入 schema 2 / catalogVersion 2 的 `manifest.json`；取消或失败只清理
-  本次 staging 并保留旧的已提交 `model/` 目录，仅在字节数 / SHA-256 / 结构校验不符时清理本次
-  `.part`（新增错误码 `invalid-model-dir`、`missing-file`）；旧版单文件模型目录在启动刷新时迁移
+  `rename` 为 `model/` 并写入 schema 2 / catalogVersion 2 的 `manifest.json`；取消或瞬时失败保留
+  已提交的 `model/` 与已校验暂存分片，仅在字节数 / Content-Length / SHA-256 / 非法 206 范围 / 结构校验
+  不符时丢弃对应 `.part` 或暂存目录；`model/` 缺失时先从 `.trash/` 恢复再清理，ASR 启动时触发一次
+  `refresh()`（新增错误码 `invalid-model-dir`、`missing-file`）；旧版单文件模型目录在启动刷新时迁移
   清理并在设置页提示「本地引擎模型已升级，需要重新下载」；支持删除模型并释放空间；自定义镜像
   为根 URL（拒绝包含 userinfo 的地址），仍按固定 SHA-256 校验。
 - **本地引擎监督器与原生通道**：`TranscriptionEngineService` 按需启动
   `pcm2text --token-stdin --model <dir> ...`、解析 `ready {"port":N}` 动态端口（60 秒就绪
   预算）、解析 `model-loaded` 的 `family` / `quant` / `source:"mlx"` / `context`、120 秒可配
   空闲退出（30–1800 秒）与「立即释放」、退避重启、keep-ready 与在途请求保护、防休眠 activity
-  与 SIGTERM→300 ms→SIGKILL 停止；切换模型或启动参数变化时先 SIGTERM 旧 helper 再以新的
-  `--model` 重启，`--context` 仅对支持上下文的模型（Qwen3-ASR）传入并驱动设置页热词 / 上下文
-  输入显隐；`soundcore/modelTransfer` 原生只读通道提供可用磁盘空间、系统代理设置（仅报告显式
+  与 SIGTERM→300 ms→SIGKILL 停止；切换模型、语言或空闲时长时先 SIGTERM 旧 helper 再以新的
+  `--model` 重启；热词 / 上下文仅对支持上下文的模型（Qwen3-ASR）在每次请求以 multipart `context`
+  发送（不在启动参数中）并驱动设置页热词 / 上下文输入显隐；`soundcore/modelTransfer` 原生只读通道提供可用磁盘空间、系统代理设置（仅报告显式
   HTTP / HTTPS / SOCKS 与 PAC-only 标记，不解析 PAC 脚本）与防休眠 token，在 `flutterEngine.run`
   前安装；`AsrService` 经仅内存的 runtime profile 接入本地引擎端点与 token（不落盘、不入日志），
   未下载模型 fail-closed。设置页新增本地引擎分组（5 档模型卡片、下载 / 取消 / 续传 / 切换 /
   删除、自定义镜像 URL、空闲时长、立即释放、热词 / 上下文）与双语 ARB 文案。
 - **平台目标与打包许可**：App（`ARCHS = arm64`、`MACOSX_DEPLOYMENT_TARGET = 14.0`、`Podfile`
   `platform :osx, '14.0'`）、驱动（`ARCHS="arm64"`、`MACOSX_DEPLOYMENT_TARGET=14.0`）、桥接
-  （`swiftc -target arm64-apple-macos14.0`）与 `pcm2text` helper 全部为 arm64-only、minos 14.0；
+  （`swiftc -target arm64-apple-macos14.0`）与 `pcm2text` helper 及其两个 sidecar（`Cmlx.framework` 与瘦身后的 `libswiftCompatibilitySpan.dylib`）全部为 arm64-only、minos 14.0；
   安装包 Distribution 声明 `hostArchitectures="arm64"` 与 `<os-version min="14.0"/>`；
   `packaging/build-installer.sh` 嵌入 `pcm2text` 与两个 sidecar 并写入 manifest 字段
   `pcm2text_sha256` / `pcm2text_source` / `pcm2text_mlx`，`packaging/verify-r4.sh` 断言

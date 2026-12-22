@@ -124,47 +124,56 @@ void main() {
       );
     });
 
-
-    test('plan=none adapters make zero network requests during planning', () async {
-      final server = await FakeAsrServer.start();
-      addTearDown(server.close);
-      final profiles = <AsrProfile>[
-        profile(
-          provider: AsrProviderIds.doubaoStream,
-          baseUrl: server.baseUrl,
-        ),
-        profile(provider: AsrProviderIds.xfyunIat, baseUrl: server.baseUrl),
-        profile(provider: AsrProviderIds.xfyunLfasr, baseUrl: server.baseUrl),
-        profile(provider: AsrProviderIds.xfyunRtasr, baseUrl: server.baseUrl),
-        profile(
-          provider: AsrProviderIds.dashscopeParaformer,
-          baseUrl: server.baseUrl,
-        ),
-        profile(
-          provider: AsrProviderIds.dashscopeQwenAsr,
-          baseUrl: server.baseUrl,
-        ),
-        profile(provider: AsrProviderIds.deepgramNova, baseUrl: server.baseUrl),
-        profile(
-          provider: AsrProviderIds.elevenLabsScribe,
-          baseUrl: server.baseUrl,
-        ),
-        profile(
-          provider: AsrProviderIds.togetherRealtime,
-          baseUrl: server.baseUrl,
-        ),
-      ];
-      for (final item in profiles) {
-        final adapter = AsrProviderRegistry.requireAdapter(item.provider);
-        expect(adapter.plan(item), AsrPreparationPlan.none, reason: item.provider);
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(
-        server.requests,
-        isEmpty,
-        reason: 'plan=none must not issue health/models/auth requests',
-      );
-    });
+    test(
+      'plan=none adapters make zero network requests during planning',
+      () async {
+        final server = await FakeAsrServer.start();
+        addTearDown(server.close);
+        final profiles = <AsrProfile>[
+          profile(
+            provider: AsrProviderIds.doubaoStream,
+            baseUrl: server.baseUrl,
+          ),
+          profile(provider: AsrProviderIds.xfyunIat, baseUrl: server.baseUrl),
+          profile(provider: AsrProviderIds.xfyunLfasr, baseUrl: server.baseUrl),
+          profile(provider: AsrProviderIds.xfyunRtasr, baseUrl: server.baseUrl),
+          profile(
+            provider: AsrProviderIds.dashscopeParaformer,
+            baseUrl: server.baseUrl,
+          ),
+          profile(
+            provider: AsrProviderIds.dashscopeQwenAsr,
+            baseUrl: server.baseUrl,
+          ),
+          profile(
+            provider: AsrProviderIds.deepgramNova,
+            baseUrl: server.baseUrl,
+          ),
+          profile(
+            provider: AsrProviderIds.elevenLabsScribe,
+            baseUrl: server.baseUrl,
+          ),
+          profile(
+            provider: AsrProviderIds.togetherRealtime,
+            baseUrl: server.baseUrl,
+          ),
+        ];
+        for (final item in profiles) {
+          final adapter = AsrProviderRegistry.requireAdapter(item.provider);
+          expect(
+            adapter.plan(item),
+            AsrPreparationPlan.none,
+            reason: item.provider,
+          );
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(
+          server.requests,
+          isEmpty,
+          reason: 'plan=none must not issue health/models/auth requests',
+        );
+      },
+    );
 
     test('secret schemas declare required credential fields', () {
       final openAi = const AsrOpenAiAdapter().secretSchema;
@@ -172,9 +181,10 @@ void main() {
       expect(openAi.requiredFields(profile()), {AsrSecretFields.apiKey});
 
       final inference = const AsrInferenceAdapter().secretSchema;
-      expect(inference.requiredFields(
-        profile(provider: AsrProviderIds.inference),
-      ), isEmpty);
+      expect(
+        inference.requiredFields(profile(provider: AsrProviderIds.inference)),
+        isEmpty,
+      );
       expect(
         inference.allowedFields(profile(provider: AsrProviderIds.inference)),
         {AsrSecretFields.apiKey},
@@ -187,16 +197,10 @@ void main() {
         isTrue,
       );
       expect(
-        openAi.isComplete(
-          profile(),
-          const AsrSecretBundle(apiKey: 'sk-1'),
-        ),
+        openAi.isComplete(profile(), const AsrSecretBundle(apiKey: 'sk-1')),
         isTrue,
       );
-      expect(
-        openAi.isComplete(profile(), AsrSecretBundle.empty),
-        isFalse,
-      );
+      expect(openAi.isComplete(profile(), AsrSecretBundle.empty), isFalse);
       expect(
         openAi.isComplete(
           profile(),
@@ -208,75 +212,82 @@ void main() {
   });
 
   group('OpenAI adapter wire shape', () {
-    test('default fields and Authorization match legacy wire byte shape', () async {
-      final adapter = const AsrOpenAiAdapter();
-      final wav = Uint8List.fromList(<int>[1, 2, 3, 4]);
-      final request = adapter.buildBatch(
-        profile(
-          baseUrl: 'https://api.example.test/',
-          model: 'model-a',
-          language: 'zh',
-        ),
-        const AsrSecretBundle(apiKey: 'sk-test'),
-        wav16k: wav,
-      );
-      expect(request.method, 'POST');
-      expect(request.uri.toString(),
-          'https://api.example.test/v1/audio/transcriptions');
-      expect(request.headers['Authorization'], 'Bearer sk-test');
-      expect(request.contentType, startsWith('multipart/form-data; boundary='));
-      expect(request.contentLength, request.bodyBytes.length);
-      final body = latin1.decode(request.bodyBytes);
-      expect(body, contains('name="file"; filename="chunk.wav"'));
-      expect(body, contains('name="response_format"\r\n\r\njson\r\n'));
-      expect(body, contains('name="model"\r\n\r\nmodel-a\r\n'));
-      expect(body, contains('name="language"\r\n\r\nzh\r\n'));
-      final fmt = body.indexOf('name="response_format"');
-      final model = body.indexOf('name="model"');
-      final language = body.indexOf('name="language"');
-      expect(fmt, lessThan(model));
-      expect(model, lessThan(language));
+    test(
+      'default fields and Authorization match legacy wire byte shape',
+      () async {
+        final adapter = const AsrOpenAiAdapter();
+        final wav = Uint8List.fromList(<int>[1, 2, 3, 4]);
+        final request = adapter.buildBatch(
+          profile(
+            baseUrl: 'https://api.example.test/',
+            model: 'model-a',
+            language: 'zh',
+          ),
+          const AsrSecretBundle(apiKey: 'sk-test'),
+          wav16k: wav,
+        );
+        expect(request.method, 'POST');
+        expect(
+          request.uri.toString(),
+          'https://api.example.test/v1/audio/transcriptions',
+        );
+        expect(request.headers['Authorization'], 'Bearer sk-test');
+        expect(
+          request.contentType,
+          startsWith('multipart/form-data; boundary='),
+        );
+        expect(request.contentLength, request.bodyBytes.length);
+        final body = latin1.decode(request.bodyBytes);
+        expect(body, contains('name="file"; filename="chunk.wav"'));
+        expect(body, contains('name="response_format"\r\n\r\njson\r\n'));
+        expect(body, contains('name="model"\r\n\r\nmodel-a\r\n'));
+        expect(body, contains('name="language"\r\n\r\nzh\r\n'));
+        final fmt = body.indexOf('name="response_format"');
+        final model = body.indexOf('name="model"');
+        final language = body.indexOf('name="language"');
+        expect(fmt, lessThan(model));
+        expect(model, lessThan(language));
 
-      final server = await FakeAsrServer.start();
-      addTearDown(server.close);
-      final client = AsrHttpClient();
-      addTearDown(client.close);
-      final endpoint = AsrEndpoint.tryParse(server.baseUrl)!;
-      final adapted = adapter.buildBatch(
-        profile(
-          baseUrl: server.baseUrl,
-          model: 'model-a',
-          language: 'zh',
-        ),
-        const AsrSecretBundle(apiKey: 'sk-test'),
-        wav16k: wav,
-      );
-      final result = await client.send(adapted);
-      expect(result.statusCode, 200);
-      final upload = server.batches.single;
-      expect(upload.uri.path, '/v1/audio/transcriptions');
-      expect(upload.authorization, 'Bearer sk-test');
-      expect(upload.parts.map((part) => part.name).toList(), [
-        'file',
-        'response_format',
-        'model',
-        'language',
-      ]);
-      expect(upload.wavBytes, wav);
-      expect(upload.headers['content-length'], ['${adapted.contentLength}']);
+        final server = await FakeAsrServer.start();
+        addTearDown(server.close);
+        final client = AsrHttpClient();
+        addTearDown(client.close);
+        final endpoint = AsrEndpoint.tryParse(server.baseUrl)!;
+        final adapted = adapter.buildBatch(
+          profile(baseUrl: server.baseUrl, model: 'model-a', language: 'zh'),
+          const AsrSecretBundle(apiKey: 'sk-test'),
+          wav16k: wav,
+        );
+        final result = await client.send(adapted);
+        expect(result.statusCode, 200);
+        final upload = server.batches.single;
+        expect(upload.uri.path, '/v1/audio/transcriptions');
+        expect(upload.authorization, 'Bearer sk-test');
+        expect(upload.parts.map((part) => part.name).toList(), [
+          'file',
+          'response_format',
+          'model',
+          'language',
+        ]);
+        expect(upload.wavBytes, wav);
+        expect(upload.headers['content-length'], ['${adapted.contentLength}']);
 
-      await client.send(
-        AsrBatchRequest(
-          method: 'POST',
-          uri: endpoint.transcriptionsUri,
-          headers: const <String, String>{},
-          contentType: adapted.contentType,
-          bodyBytes: adapted.bodyBytes,
-        ),
-      );
-      expect(server.batches, hasLength(2));
-      expect(server.batches.last.headers.containsKey('authorization'), isFalse);
-    });
+        await client.send(
+          AsrBatchRequest(
+            method: 'POST',
+            uri: endpoint.transcriptionsUri,
+            headers: const <String, String>{},
+            contentType: adapted.contentType,
+            bodyBytes: adapted.bodyBytes,
+          ),
+        );
+        expect(server.batches, hasLength(2));
+        expect(
+          server.batches.last.headers.containsKey('authorization'),
+          isFalse,
+        );
+      },
+    );
 
     test('empty model/language omitted; no key omits Authorization', () {
       final request = const AsrOpenAiAdapter().buildBatch(
@@ -332,8 +343,10 @@ void main() {
         const AsrSecretBundle(apiKey: 'sk-test'),
         wav16k: Uint8List(0),
       );
-      expect(latin1.decode(together.bodyBytes),
-          contains('name="language"\r\n\r\nauto\r\n'));
+      expect(
+        latin1.decode(together.bodyBytes),
+        contains('name="language"\r\n\r\nauto\r\n'),
+      );
 
       final mistral = const AsrOpenAiAdapter().buildBatch(
         profile(
@@ -393,13 +406,16 @@ void main() {
         'hello',
       );
       expect(adapter.parseBatchResponse(200, const {}, ' plain\n'), 'plain');
-      expect(adapter.parseBatchResponse(200, const {}, '{"ok":true}'),
-          '{"ok":true}');
+      expect(
+        adapter.parseBatchResponse(200, const {}, '{"ok":true}'),
+        '{"ok":true}',
+      );
     });
 
     test('parseBatchResponse maps HTTP statuses without leaking body', () {
       const adapter = AsrOpenAiAdapter();
-      const secretEcho = '{"error":{"code":"bad_key","message":"echo sk-secret"}}';
+      const secretEcho =
+          '{"error":{"code":"bad_key","message":"echo sk-secret"}}';
       for (final entry in <int, (AsrProviderErrorKind, bool)>{
         401: (AsrProviderErrorKind.auth, false),
         403: (AsrProviderErrorKind.auth, false),
@@ -425,65 +441,150 @@ void main() {
   });
 
   group('Inference adapter wire shape', () {
-    test('fields are file -> response_format -> optional language; no model', () async {
-      final adapter = const AsrInferenceAdapter();
-      final wav = Uint8List.fromList(<int>[9, 8, 7]);
-      final request = adapter.buildBatch(
-        profile(
-          provider: AsrProviderIds.inference,
-          baseUrl: 'http://127.0.0.1:8080',
-          model: 'ignored-model',
-          language: 'zh',
-        ),
-        const AsrSecretBundle(apiKey: 'sk-local'),
-        wav16k: wav,
-      );
-      expect(request.uri.toString(), 'http://127.0.0.1:8080/inference');
-      expect(request.headers['Authorization'], 'Bearer sk-local');
-      final body = latin1.decode(request.bodyBytes);
-      expect(body, contains('name="response_format"\r\n\r\njson\r\n'));
-      expect(body, contains('name="language"\r\n\r\nzh\r\n'));
-      expect(body, isNot(contains('name="model"')));
-      expect(
-        body.indexOf('name="file"'),
-        lessThan(body.indexOf('name="response_format"')),
-      );
-      expect(
-        body.indexOf('name="response_format"'),
-        lessThan(body.indexOf('name="language"')),
-      );
+    test(
+      'fields are file -> response_format -> optional language; no model',
+      () async {
+        final adapter = const AsrInferenceAdapter();
+        final wav = Uint8List.fromList(<int>[9, 8, 7]);
+        final request = adapter.buildBatch(
+          profile(
+            provider: AsrProviderIds.inference,
+            baseUrl: 'http://127.0.0.1:8080',
+            model: 'ignored-model',
+            language: 'zh',
+          ),
+          const AsrSecretBundle(apiKey: 'sk-local'),
+          wav16k: wav,
+        );
+        expect(request.uri.toString(), 'http://127.0.0.1:8080/inference');
+        expect(request.headers['Authorization'], 'Bearer sk-local');
+        final body = latin1.decode(request.bodyBytes);
+        expect(body, contains('name="response_format"\r\n\r\njson\r\n'));
+        expect(body, contains('name="language"\r\n\r\nzh\r\n'));
+        expect(body, isNot(contains('name="model"')));
+        expect(
+          body.indexOf('name="file"'),
+          lessThan(body.indexOf('name="response_format"')),
+        );
+        expect(
+          body.indexOf('name="response_format"'),
+          lessThan(body.indexOf('name="language"')),
+        );
 
-      final server = await FakeAsrServer.start();
-      addTearDown(server.close);
-      final client = AsrHttpClient();
-      addTearDown(client.close);
-      final adapted = adapter.buildBatch(
-        profile(
-          provider: AsrProviderIds.inference,
-          baseUrl: server.baseUrl,
-          model: 'ignored-model',
-          language: 'zh',
-        ),
-        const AsrSecretBundle(apiKey: 'sk-local'),
-        wav16k: wav,
-      );
-      final result = await client.send(adapted);
-      expect(result.statusCode, 200);
-      expect(result.headers.containsKey('content-type'), isTrue);
-      final upload = server.batches.single;
-      expect(upload.uri.path, '/inference');
-      expect(upload.parts.map((part) => part.name).toList(), [
-        'file',
-        'response_format',
-        'language',
-      ]);
-      expect(upload.authorization, 'Bearer sk-local');
-      expect(adapter.parseBatchResponse(
-        200,
-        const {},
-        jsonEncode(const {'text': 'ok'}),
-      ), 'ok');
-    });
+        final server = await FakeAsrServer.start();
+        addTearDown(server.close);
+        final client = AsrHttpClient();
+        addTearDown(client.close);
+        final adapted = adapter.buildBatch(
+          profile(
+            provider: AsrProviderIds.inference,
+            baseUrl: server.baseUrl,
+            model: 'ignored-model',
+            language: 'zh',
+          ),
+          const AsrSecretBundle(apiKey: 'sk-local'),
+          wav16k: wav,
+        );
+        final result = await client.send(adapted);
+        expect(result.statusCode, 200);
+        expect(result.headers.containsKey('content-type'), isTrue);
+        final upload = server.batches.single;
+        expect(upload.uri.path, '/inference');
+        expect(upload.parts.map((part) => part.name).toList(), [
+          'file',
+          'response_format',
+          'language',
+        ]);
+        expect(upload.authorization, 'Bearer sk-local');
+        expect(
+          adapter.parseBatchResponse(
+            200,
+            const {},
+            jsonEncode(const {'text': 'ok'}),
+          ),
+          'ok',
+        );
+      },
+    );
+
+    test(
+      'context is sent as a capped multipart field for context models only',
+      () async {
+        final adapter = const AsrInferenceAdapter();
+        final wav = Uint8List.fromList(<int>[1, 2, 3]);
+        final request = adapter.buildBatch(
+          profile(
+            provider: AsrProviderIds.inference,
+            baseUrl: 'http://127.0.0.1:8080',
+            language: 'zh',
+            options: const <String, Object?>{
+              AsrLocalEngineOptions.optionEngine:
+                  AsrLocalEngineOptions.enginePcm2text,
+              AsrLocalEngineOptions.optionContext: '  术语A\r\n术语B  ',
+            },
+          ),
+          AsrSecretBundle.empty,
+          wav16k: wav,
+        );
+        final body = utf8.decode(request.bodyBytes);
+        expect(body, contains('name="context"\r\n\r\n术语A  术语B\r\n'));
+        expect(body, isNot(contains('--context')));
+
+        final cappedText = List.filled(683, '汉').join();
+        final expectedCapped = List.filled(682, '汉').join();
+        final capped = adapter.buildBatch(
+          profile(
+            provider: AsrProviderIds.inference,
+            baseUrl: 'http://127.0.0.1:8080',
+            options: <String, Object?>{
+              AsrLocalEngineOptions.optionEngine:
+                  AsrLocalEngineOptions.enginePcm2text,
+              AsrLocalEngineOptions.optionContext: cappedText,
+            },
+          ),
+          AsrSecretBundle.empty,
+          wav16k: wav,
+        );
+        final cappedBody = utf8.decode(capped.bodyBytes);
+        expect(
+          cappedBody,
+          contains('name="context"\r\n\r\n$expectedCapped\r\n'),
+        );
+        expect(cappedBody, isNot(contains(cappedText)));
+
+        final cohere = adapter.buildBatch(
+          profile(
+            provider: AsrProviderIds.inference,
+            baseUrl: 'http://127.0.0.1:8080',
+            options: const <String, Object?>{
+              AsrLocalEngineOptions.optionEngine:
+                  AsrLocalEngineOptions.enginePcm2text,
+              AsrLocalEngineOptions.optionModelId:
+                  'cohere-transcribe-2.0-nano-8bit',
+              AsrLocalEngineOptions.optionContext: 'ignored',
+            },
+          ),
+          AsrSecretBundle.empty,
+          wav16k: wav,
+        );
+        final cohereBody = utf8.decode(cohere.bodyBytes);
+        expect(cohereBody, isNot(contains('name="context"')));
+
+        final plain = adapter.buildBatch(
+          profile(
+            provider: AsrProviderIds.inference,
+            baseUrl: 'http://127.0.0.1:8080',
+            options: const <String, Object?>{
+              AsrLocalEngineOptions.optionContext: 'no engine option',
+            },
+          ),
+          AsrSecretBundle.empty,
+          wav16k: wav,
+        );
+        final plainBody = utf8.decode(plain.bodyBytes);
+        expect(plainBody, isNot(contains('name="context"')));
+      },
+    );
 
     test('empty language and no key omit fields/header', () {
       final request = const AsrInferenceAdapter().buildBatch(

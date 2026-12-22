@@ -341,6 +341,13 @@ final class FakeBackend: TranscriptionBackend, @unchecked Sendable {
                 notice: notice
             )
         }
+        if let generation = testEnvInt("PCM2TEXT_TEST_TRANSCRIBE_GENERATION_TOKENS") {
+            let maxTokens = testEnvInt("PCM2TEXT_TEST_TRANSCRIBE_MAX_TOKENS") ?? 512
+            return BackendTranscription(
+                text: text,
+                notice: truncationNotice(generationTokens: generation, maxTokens: maxTokens)
+            )
+        }
         return BackendTranscription(text: text)
     }
 }

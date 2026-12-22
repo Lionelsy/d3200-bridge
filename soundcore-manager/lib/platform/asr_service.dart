@@ -165,7 +165,11 @@ enum _TransportNoteKind {
   streamDowngradedRaw,
 }
 
-typedef _TransportNote = ({_TransportNoteKind kind, int statusCode, String detail});
+typedef _TransportNote = ({
+  _TransportNoteKind kind,
+  int statusCode,
+  String detail,
+});
 
 const _TransportNote _batchTransportNote = (
   kind: _TransportNoteKind.batch,
@@ -249,7 +253,20 @@ class AsrService {
        _localEngineReadyTimeout = localEngineReadyTimeout,
        _localEngineWholeFileMaxBytes = localEngineWholeFileMaxBytes,
        _bindLocalEngineHooks = bindLocalEngineHooks {
-    if (_bindLocalEngineHooks) _bindLocalEngineHealthHooks();
+    if (_bindLocalEngineHooks) {
+      _bindLocalEngineHealthHooks();
+      _scheduleInitialLocalModelRefresh();
+    }
+  }
+
+  void _scheduleInitialLocalModelRefresh() {
+    unawaited(() async {
+      try {
+        await _localModelStore.refresh();
+      } catch (_) {
+        // Startup disk scanning is best effort and must never block ASR init.
+      }
+    }());
   }
 
   /// Upper bound on batch chunks that are queued but not uploading yet.
@@ -678,7 +695,9 @@ class AsrService {
           return AsrLocalOpen.unavailable(secret.error!);
         }
         if (!adapter.secretSchema.isComplete(profile, secret.bundle)) {
-          return AsrLocalOpen.unavailable(l.settingsAsrProfileCredentialMissing);
+          return AsrLocalOpen.unavailable(
+            l.settingsAsrProfileCredentialMissing,
+          );
         }
         final bundle = secret.bundle;
         var effectiveProfile = profile;
@@ -714,14 +733,13 @@ class AsrService {
             settings: _settings,
             http: _httpClient,
             secretValues: secretValues,
-            profileRunner: (pcm16k, callbacks) =>
-                _runProfileLocalTranscription(
-                  effectiveProfile,
-                  adapter,
-                  bundle,
-                  pcm16k,
-                  callbacks,
-                ),
+            profileRunner: (pcm16k, callbacks) => _runProfileLocalTranscription(
+              effectiveProfile,
+              adapter,
+              bundle,
+              pcm16k,
+              callbacks,
+            ),
           ),
         );
       }
@@ -1324,10 +1342,7 @@ class AsrService {
     }
 
     if (profilesEnabled) {
-      await _syncCompatProfileFromLegacy(
-        next,
-        profileOptions: profileOptions,
-      );
+      await _syncCompatProfileFromLegacy(next, profileOptions: profileOptions);
       _invalidateProfileCredentials();
       _credentialsEpoch++;
       _preparing = null;
@@ -1353,9 +1368,7 @@ class AsrService {
         keyStore?.backend.label ?? l.asrSecretBackendFallback,
       );
     } else {
-      message = next.hasBaseUrl
-          ? l.asrServiceSaved
-          : l.asrServiceSavedNeedsUrl;
+      message = next.hasBaseUrl ? l.asrServiceSaved : l.asrServiceSavedNeedsUrl;
     }
     return AsrSettingsApplyResult(
       ok: true,
@@ -1385,8 +1398,8 @@ class AsrService {
           final reason = _profileUnsupportedSchema
               ? l.settingsAsrProfileUnsupportedSchema
               : _profileCorrupt
-                  ? l.settingsAsrProfileCorrupt
-                  : l.settingsAsrProfileBlocked;
+              ? l.settingsAsrProfileCorrupt
+              : l.settingsAsrProfileBlocked;
           _setHealth(AsrServiceHealth.unavailable);
           _setDetail(reason);
           return AsrAvailability.unavailable(reason);
@@ -1445,7 +1458,9 @@ class AsrService {
           _transport = _profileTransportFor(profile, adapter);
           _transportPrepared = true;
           _transportNote = null;
-          _setHealth(_started ? AsrServiceHealth.ready : AsrServiceHealth.stopped);
+          _setHealth(
+            _started ? AsrServiceHealth.ready : AsrServiceHealth.stopped,
+          );
           _setDetail(l.asrHealthAvailable(_transportLabel()));
           _flushPendingTakes();
           return const AsrAvailability.ok();
@@ -1455,8 +1470,7 @@ class AsrService {
           ? _runtimeActiveProfile
           : null;
       final localEngineActive =
-          activeProfile != null &&
-          AsrLocalEngineProfile.matches(activeProfile);
+          activeProfile != null && AsrLocalEngineProfile.matches(activeProfile);
       final endpoint = _endpoint;
       if (endpoint == null && !localEngineActive) {
         final l = AppL10n.current;
@@ -1751,17 +1765,12 @@ class AsrService {
     blocked = _credentialsBlocked(epoch);
     if (blocked != null) return blocked;
     final bearer = _apiKey;
-    if (bearer != null &&
-        bearer.isNotEmpty &&
-        !isAsrKeyHeaderSafe(bearer)) {
+    if (bearer != null && bearer.isNotEmpty && !isAsrKeyHeaderSafe(bearer)) {
       _apiKey = null;
       final l = AppL10n.current;
       _apiKeyError = l.asrSecretInvalidStoredKey;
       _log('[ASR] stored API Key rejected: invalid header characters');
-      return _Preparation.fail(
-        l.asrSecretInvalidStoredKey,
-        configError: true,
-      );
+      return _Preparation.fail(l.asrSecretInvalidStoredKey, configError: true);
     }
     final timeout = _settings.timeout;
     _transportNote = null;
@@ -1823,9 +1832,7 @@ class AsrService {
         final reason = nativeHealthFailure != null
             ? '/health: $nativeHealthFailure'
             : '/health: HTTP ${nativeHealth?.statusCode ?? l.asrHealthNoResponse}';
-        return _Preparation.fail(
-          l.asrHealthUnavailableWithReason(reason),
-        );
+        return _Preparation.fail(l.asrHealthUnavailableWithReason(reason));
       }
       if (selected == _Transport.batch) {
         _transportNote ??= _batchTransportNote;
@@ -2004,9 +2011,7 @@ class AsrService {
     }
     if (_apiKeyLoaded) {
       final cached = _apiKey;
-      if (cached != null &&
-          cached.isNotEmpty &&
-          !isAsrKeyHeaderSafe(cached)) {
+      if (cached != null && cached.isNotEmpty && !isAsrKeyHeaderSafe(cached)) {
         _apiKey = null;
         _apiKeyError = AppL10n.current.asrSecretInvalidStoredKey;
         _log('[ASR] stored API Key rejected: invalid header characters');

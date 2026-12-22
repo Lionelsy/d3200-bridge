@@ -324,8 +324,8 @@ expect_fail "otool failure propagates" "$GOOD" "otool -l failed" 1 "$STUB_BIN"
 rm -f "$STUB_BIN/otool"
 make_tool_stub nm 'echo "stub nm failure" >&2; exit 1'
 expect_fail "nm failure propagates" "$GOOD" "nm failed" 1 "$STUB_BIN"
-make_tool_stub nm 'echo "no symbols" >&2; exit 1'
-expect_ok "stripped binary with no nm symbols passes" "$GOOD" "$STUB_BIN"
+make_tool_stub nm 'echo "no symbols" >&2; exit 0'
+expect_fail "nm reporting no symbols fails closed" "$GOOD" "nm reported no symbols" 1 "$STUB_BIN"
 rm -f "$STUB_BIN/nm"
 
 echo

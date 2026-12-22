@@ -1692,8 +1692,8 @@ void main() {
             },
           ),
         ),
-        isFalse,
-        reason: 'context changes restart a context-capable helper',
+        isTrue,
+        reason: 'context is request-scoped and does not restart the helper',
       );
       expect(
         AsrLocalEngineProfile.sameLaunchParams(

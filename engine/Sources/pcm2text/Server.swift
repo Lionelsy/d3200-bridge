@@ -234,14 +234,18 @@ func processInference(
         return .badRequest(error.message)
     }
 
+    if options.context.utf8.count > ServerLimits.maxContextBytes {
+        return .badRequest("context too long")
+    }
+    let multipartContext = haveContextField ? trimFieldWS(contextText) : ""
+    if multipartContext.utf8.count > ServerLimits.maxContextBytes {
+        return .badRequest("context too long")
+    }
     var effectiveContext = ""
     if info.contextSupported {
         effectiveContext = options.context
-        if haveContextField {
-            let candidate = trimFieldWS(contextText)
-            if !candidate.isEmpty {
-                effectiveContext = candidate
-            }
+        if haveContextField, !multipartContext.isEmpty {
+            effectiveContext = multipartContext
         }
     }
 

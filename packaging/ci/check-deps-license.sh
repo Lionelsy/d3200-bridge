@@ -1275,6 +1275,10 @@ inspect_binary_xkcp() { # <relative path> <absolute path>
     bad "XKCP symbol check: nm failed on $rel (cannot prove zero symbols)"
     return 1
   fi
+  if [ -z "$nm_out" ] || printf '%s\n' "$nm_out" | grep -q 'no symbols'; then
+    bad "XKCP symbol check: nm reported no symbols for $rel (cannot prove zero symbols)"
+    return 1
+  fi
   hits="$(printf '%s\n' "$nm_out" | grep -Ei "$XKCP_PATTERN" | head -n 3 || true)"
   if [ -n "$hits" ]; then
     bad "XKCP symbol check: forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s) in $rel: $(printf '%s' "$hits" | tr '\n' ' ')"

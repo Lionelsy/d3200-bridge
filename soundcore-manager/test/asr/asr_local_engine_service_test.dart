@@ -153,7 +153,9 @@ class _EngineRig {
         if (readyThisRun) {
           final launchPort = ports == null
               ? port
-              : ports[launchIndex < ports.length ? launchIndex : ports.length - 1];
+              : ports[launchIndex < ports.length
+                    ? launchIndex
+                    : ports.length - 1];
           process.emit('pcm2text starting');
           process.emit('pcm2text model-loading');
           process.emit('pcm2text ready {"port":$launchPort}');
@@ -168,7 +170,9 @@ class _EngineRig {
       logSink: logs.add,
       tokenFactory: () {
         if (tokens == null) return token;
-        final index = tokenIndex < tokens.length ? tokenIndex : tokens.length - 1;
+        final index = tokenIndex < tokens.length
+            ? tokenIndex
+            : tokens.length - 1;
         tokenIndex++;
         return tokens[index];
       },
@@ -192,6 +196,12 @@ class _FakeModelStore extends TranscriptionModelStore {
   String? readyDirectoryPath;
   final Set<String> readyIds = <String>{};
   final List<String> requestedIds = <String>[];
+  int refreshCount = 0;
+
+  @override
+  Future<void> refresh() async {
+    refreshCount++;
+  }
 
   void markReady(String modelId, {String? path}) {
     readyIds.add(modelId);
@@ -384,8 +394,8 @@ Future<_ServiceEnv> _boot({
   final fakeModel = useRealModelStore
       ? null
       : _FakeModelStore(
-        readyDirectoryPath: modelReady ? _fakeModelDirectory : null,
-      );
+          readyDirectoryPath: modelReady ? _fakeModelDirectory : null,
+        );
   final modelStore = useRealModelStore
       ? TranscriptionModelStore(rootOverride: modelRoot)
       : fakeModel!;
@@ -503,31 +513,29 @@ String _argValue(List<String> args, String flag) {
   return args[index + 1];
 }
 
-Map<String, Object?> _modelManifest(TranscriptionModel model) =>
-    <String, Object?>{
-      'schema': 2,
-      'modelId': model.id,
-      'catalogVersion': TranscriptionModelCatalog.catalogVersion,
-      'repo': model.repo,
-      'revision': model.revision,
-      'license': model.license,
-      'source': 'huggingface',
-      'downloadedAt': '2026-12-22T00:00:00Z',
-      'fileCount': model.files.length,
-      'bytes': model.bytes,
-      'files': <Map<String, Object?>>[
-        for (final file in model.files)
-          <String, Object?>{
-            'path': file.path,
-            'bytes': file.bytes,
-            'sha256': file.sha256,
-          },
-      ],
-      'entry': <String, Object?>{
-        'family': model.family,
-        'config': 'config.json',
+Map<String, Object?> _modelManifest(
+  TranscriptionModel model,
+) => <String, Object?>{
+  'schema': 2,
+  'modelId': model.id,
+  'catalogVersion': TranscriptionModelCatalog.catalogVersion,
+  'repo': model.repo,
+  'revision': model.revision,
+  'license': model.license,
+  'source': 'huggingface',
+  'downloadedAt': '2026-12-22T00:00:00Z',
+  'fileCount': model.files.length,
+  'bytes': model.bytes,
+  'files': <Map<String, Object?>>[
+    for (final file in model.files)
+      <String, Object?>{
+        'path': file.path,
+        'bytes': file.bytes,
+        'sha256': file.sha256,
       },
-    };
+  ],
+  'entry': <String, Object?>{'family': model.family, 'config': 'config.json'},
+};
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -609,55 +617,80 @@ void main() {
       },
     );
 
-    test('exposes context capability, effective context and launch-param identity', () {
-      final qwen = _localProfile(
-        extraOptions: const <String, Object?>{
-          AsrLocalEngineOptions.optionContext: '  热词A 术语B  ',
-        },
-      );
-      expect(AsrLocalEngineProfile.supportsContext(qwen), isTrue);
-      expect(AsrLocalEngineProfile.contextOf(qwen), '热词A 术语B');
-      expect(
-        AsrLocalEngineProfile.sameLaunchParams(
-          qwen,
-          _localProfile(
-            extraOptions: const <String, Object?>{
-              AsrLocalEngineOptions.optionContext: '热词A 术语B',
-            },
+    test(
+      'exposes context capability, effective context and launch-param identity',
+      () {
+        final qwen = _localProfile(
+          extraOptions: const <String, Object?>{
+            AsrLocalEngineOptions.optionContext: '  热词A 术语B  ',
+          },
+        );
+        expect(AsrLocalEngineProfile.supportsContext(qwen), isTrue);
+        expect(AsrLocalEngineProfile.contextOf(qwen), '热词A 术语B');
+        expect(
+          AsrLocalEngineProfile.sameLaunchParams(
+            qwen,
+            _localProfile(
+              extraOptions: const <String, Object?>{
+                AsrLocalEngineOptions.optionContext: '热词A 术语B',
+              },
+            ),
           ),
-        ),
-        isTrue,
-      );
-      expect(
-        AsrLocalEngineProfile.sameLaunchParams(qwen, _localProfile()),
-        isFalse,
-      );
+          isTrue,
+        );
+        expect(
+          AsrLocalEngineProfile.sameLaunchParams(qwen, _localProfile()),
+          isTrue,
+          reason: 'context is request-scoped and not a launch parameter',
+        );
+        expect(
+          AsrLocalEngineProfile.sameLaunchParams(
+            qwen,
+            _localProfile(language: 'en'),
+          ),
+          isFalse,
+        );
+        expect(
+          AsrLocalEngineProfile.sameLaunchParams(
+            qwen,
+            _localProfile(modelId: 'cohere-transcribe-2.0-nano-8bit'),
+          ),
+          isFalse,
+        );
 
-      final cohere = _localProfile(
-        modelId: 'cohere-transcribe-2.0-nano-8bit',
-        extraOptions: const <String, Object?>{
-          AsrLocalEngineOptions.optionContext: 'ignored',
-        },
-      );
-      expect(AsrLocalEngineProfile.supportsContext(cohere), isFalse);
-      expect(AsrLocalEngineProfile.contextOf(cohere), '');
-      expect(
-        AsrLocalEngineProfile.sameLaunchParams(
-          cohere,
-          _localProfile(modelId: 'cohere-transcribe-2.0-nano-8bit'),
-        ),
-        isTrue,
-      );
-      expect(
-        AsrLocalEngineProfile.supportsContext(
-          _localProfile(modelId: 'not-a-catalog-model'),
-        ),
-        isFalse,
-      );
-    });
+        final cohere = _localProfile(
+          modelId: 'cohere-transcribe-2.0-nano-8bit',
+          extraOptions: const <String, Object?>{
+            AsrLocalEngineOptions.optionContext: 'ignored',
+          },
+        );
+        expect(AsrLocalEngineProfile.supportsContext(cohere), isFalse);
+        expect(AsrLocalEngineProfile.contextOf(cohere), '');
+        expect(
+          AsrLocalEngineProfile.sameLaunchParams(
+            cohere,
+            _localProfile(modelId: 'cohere-transcribe-2.0-nano-8bit'),
+          ),
+          isTrue,
+        );
+        expect(
+          AsrLocalEngineProfile.supportsContext(
+            _localProfile(modelId: 'not-a-catalog-model'),
+          ),
+          isFalse,
+        );
+      },
+    );
   });
 
   group('probe and cold start', () {
+    test('AsrService initialization triggers a model store refresh', () async {
+      final env = await _boot();
+      addTearDown(env.dispose);
+
+      expect(env.fakeModel!.refreshCount, 1);
+    });
+
     test('probe cold-starts the engine, waits for ready, and probes /health with X-D3200-Token', () async {
       final env = await _boot(
         engineReadyDelay: const Duration(milliseconds: 50),
@@ -869,7 +902,7 @@ void main() {
       expect(args, isNot(contains('--max-seconds')));
     });
 
-    test('Qwen3 context option is trimmed and passed through as --context', () async {
+    test('Qwen3 context option stays out of helper argv', () async {
       final env = await _boot(
         profile: _localProfile(
           extraOptions: const <String, Object?>{
@@ -882,251 +915,245 @@ void main() {
       expect((await env.service.probe()).available, isTrue);
       final args = env.rig!.launches.single;
       expect(_argValue(args, '--model'), _fakeModelDirectory);
-      expect(_argValue(args, '--context'), '项目X 术语表');
+      expect(args, isNot(contains('--context')));
+      expect(args, isNot(contains('项目X 术语表')));
       expect(args, isNot(contains('--threads')));
       expect(args, isNot(contains('--lib-dir')));
       expect(args, isNot(contains('--max-seconds')));
     });
 
-    test('context changes restart the Qwen helper; other models ignore context', () async {
-      final env = await _boot(
-        profile: _localProfile(
-          extraOptions: const <String, Object?>{
-            AsrLocalEngineOptions.optionContext: '旧热词',
-          },
-        ),
-      );
-      addTearDown(env.dispose);
-      expect((await env.service.probe()).available, isTrue);
-      final first = env.rig!.processes.single;
-      expect(_argValue(env.rig!.launches.single, '--context'), '旧热词');
+    test(
+      'context changes reuse the Qwen helper; other models ignore context',
+      () async {
+        final env = await _boot(
+          profile: _localProfile(
+            extraOptions: const <String, Object?>{
+              AsrLocalEngineOptions.optionContext: '旧热词',
+            },
+          ),
+        );
+        addTearDown(env.dispose);
+        expect((await env.service.probe()).available, isTrue);
+        final first = env.rig!.processes.single;
+        final firstLaunch = env.rig!.launches.single;
+        expect(firstLaunch, isNot(contains('--context')));
+        expect(firstLaunch, isNot(contains('旧热词')));
 
-      final same = await env.service.saveProfile(
-        profile: _localProfile(
-          extraOptions: const <String, Object?>{
-            AsrLocalEngineOptions.optionContext: ' 旧热词 ',
-          },
-        ),
-      );
-      expect(same.ok, isTrue);
-      expect(env.engine.health.value.state, TranscriptionEngineState.ready);
-      expect(first.kills, isEmpty);
+        final same = await env.service.saveProfile(
+          profile: _localProfile(
+            extraOptions: const <String, Object?>{
+              AsrLocalEngineOptions.optionContext: ' 旧热词 ',
+            },
+          ),
+        );
+        expect(same.ok, isTrue);
+        expect(env.engine.health.value.state, TranscriptionEngineState.ready);
+        expect(first.kills, isEmpty);
 
-      final changed = await env.service.saveProfile(
-        profile: _localProfile(
-          extraOptions: const <String, Object?>{
-            AsrLocalEngineOptions.optionContext: '新热词',
-          },
-        ),
-      );
-      expect(changed.ok, isTrue);
-      expect(env.engine.health.value.state, TranscriptionEngineState.stopped);
-      expect(first.kills, contains(ProcessSignal.sigterm));
+        final changed = await env.service.saveProfile(
+          profile: _localProfile(
+            extraOptions: const <String, Object?>{
+              AsrLocalEngineOptions.optionContext: '新热词',
+            },
+          ),
+        );
+        expect(changed.ok, isTrue);
+        expect(env.engine.health.value.state, TranscriptionEngineState.ready);
+        expect(first.kills, isEmpty);
+        expect(env.rig!.launches, hasLength(1));
+        expect(env.rig!.processes.single, isA<_FakeProcess>());
+        expect(identical(env.rig!.processes.single, first), isTrue);
 
+        final cohere = TranscriptionModelCatalog.byId(
+          'cohere-transcribe-2.0-nano-8bit',
+        )!;
+        final cohereEnv = await _boot(
+          profile: _localProfile(
+            modelId: cohere.id,
+            language: 'zh',
+            extraOptions: const <String, Object?>{
+              AsrLocalEngineOptions.optionContext: 'ignored',
+            },
+          ),
+        );
+        addTearDown(cohereEnv.dispose);
+        cohereEnv.fakeModel!.markReady(cohere.id);
+        expect((await cohereEnv.service.probe()).available, isTrue);
+        final cohereArgs = cohereEnv.rig!.launches.single;
+        expect(_argValue(cohereArgs, '--model'), _fakeModelDirectory);
+        expect(_argValue(cohereArgs, '--language'), 'zh');
+        expect(cohereArgs, isNot(contains('--context')));
+        final cohereSame = await cohereEnv.service.saveProfile(
+          profile: _localProfile(
+            modelId: cohere.id,
+            language: 'zh',
+            extraOptions: const <String, Object?>{
+              AsrLocalEngineOptions.optionContext: 'different ignored',
+            },
+          ),
+        );
+        expect(cohereSame.ok, isTrue);
+        expect(
+          cohereEnv.engine.health.value.state,
+          TranscriptionEngineState.ready,
+        );
+        expect(cohereEnv.rig!.launches, hasLength(1));
+        expect(cohereEnv.rig!.processes.single.kills, isEmpty);
+      },
+    );
+
+    test(
+      'invalid Cohere language token fails closed before spawning',
+      () async {
+        final cohere = TranscriptionModelCatalog.byId(
+          'cohere-transcribe-2.0-nano-8bit',
+        )!;
+        final env = await _boot(
+          profile: _localProfile(modelId: cohere.id, language: 'zh;rm'),
+        );
+        addTearDown(env.dispose);
+        env.fakeModel!.markReady(cohere.id);
+
+        final availability = await env.service.probe();
+        expect(availability.available, isFalse);
+        expect(availability.reason, _zh.settingsAsrErrorLocalEngineStartFailed);
+        expect(env.rig!.launches, isEmpty);
+        expect(env.server.requests, isEmpty);
+        expect(env.logs.join('\n'), isNot(contains(_testToken)));
+      },
+    );
+
+    test('Cohere HTTP 400 language rejection is a terminal invalid-request result and keeps the helper ready', () async {
       final cohere = TranscriptionModelCatalog.byId(
         'cohere-transcribe-2.0-nano-8bit',
       )!;
-      final cohereEnv = await _boot(
-        profile: _localProfile(
-          modelId: cohere.id,
-          language: 'zh',
-          extraOptions: const <String, Object?>{
-            AsrLocalEngineOptions.optionContext: 'ignored',
-          },
-        ),
-      );
-      addTearDown(cohereEnv.dispose);
-      cohereEnv.fakeModel!.markReady(cohere.id);
-      expect((await cohereEnv.service.probe()).available, isTrue);
-      final cohereArgs = cohereEnv.rig!.launches.single;
-      expect(_argValue(cohereArgs, '--model'), _fakeModelDirectory);
-      expect(_argValue(cohereArgs, '--language'), 'zh');
-      expect(cohereArgs, isNot(contains('--context')));
-      final cohereSame = await cohereEnv.service.saveProfile(
-        profile: _localProfile(
-          modelId: cohere.id,
-          language: 'zh',
-          extraOptions: const <String, Object?>{
-            AsrLocalEngineOptions.optionContext: 'different ignored',
-          },
-        ),
-      );
-      expect(cohereSame.ok, isTrue);
-      expect(
-        cohereEnv.engine.health.value.state,
-        TranscriptionEngineState.ready,
-      );
-      expect(cohereEnv.rig!.launches, hasLength(1));
-      expect(cohereEnv.rig!.processes.single.kills, isEmpty);
+      final profile = _localProfile(modelId: cohere.id, language: 'zh');
+      final env = await _boot(profile: profile);
+      addTearDown(env.dispose);
+      env.fakeModel!.markReady(cohere.id);
+      env.server.transcriptionStatus = 400;
+      await env.service.loadSettings();
+
+      final result = await env.service.testProfile(profile);
+      expect(result.kind, AsrTranscriptionTestKind.httpFailure);
+      expect(result.statusCode, 400);
+      expect(result.message, _zh.asrTestHttp400);
+      expect(env.server.inferenceRequests, 1);
+      expect(env.rig!.launches, hasLength(1));
+      final args = env.rig!.launches.single;
+      expect(_argValue(args, '--language'), 'zh');
+      expect(_argValue(args, '--model'), _fakeModelDirectory);
+      expect(args, isNot(contains('--context')));
+      expect(env.engine.health.value.state, TranscriptionEngineState.ready);
+      expect(env.rig!.processes.single.kills, isEmpty);
+      expect(env.logs.join('\n'), isNot(contains(_testToken)));
+      final upload = env.server.inferenceBatches.single;
+      expect(upload.headers['x-d3200-token'], [_testToken]);
     });
 
-    test('invalid Cohere language token fails closed before spawning', () async {
+    test('Cohere HTTP 400 language rejection during a live take is terminal without retry or crash', () async {
+      final tap = await FakePcmTap.start();
       final cohere = TranscriptionModelCatalog.byId(
         'cohere-transcribe-2.0-nano-8bit',
       )!;
+      final profile = _localProfile(modelId: cohere.id, language: 'zh');
       final env = await _boot(
-        profile: _localProfile(modelId: cohere.id, language: 'zh;rm'),
+        profile: profile,
+        tap: tap,
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 3),
       );
       addTearDown(env.dispose);
       env.fakeModel!.markReady(cohere.id);
+      env.server.transcriptionStatus = 400;
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final events = <AsrEvent>[];
+      final sub = env.service.events.listen(events.add);
+      addTearDown(sub.cancel);
+      final errorFuture = env.service.events
+          .firstWhere(
+            (event) =>
+                event.takeToken == 311 &&
+                event.isError &&
+                event.code == AsrErrorKeys.invalidRequest,
+          )
+          .timeout(const Duration(seconds: 5));
 
-      final availability = await env.service.probe();
-      expect(availability.available, isFalse);
-      expect(availability.reason, _zh.settingsAsrErrorLocalEngineStartFailed);
-      expect(env.rig!.launches, isEmpty);
-      expect(env.server.requests, isEmpty);
+      env.service.startTake(311, fileId: 311);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'take session ready',
+      );
+      await tap.write(pcm16(200));
+      await tap.drainAndWaitForReconnect();
+      env.service.stopTake(311);
+
+      final error = await errorFuture;
+      expect(error.code, AsrErrorKeys.invalidRequest);
+      await waitUntil(
+        () => !env.engine.keepReadyDuringRecording,
+        reason: 'take finished and released keep-ready',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        events.where((event) => event.takeToken == 311 && event.isFinal),
+        isEmpty,
+        reason: 'a rejected local take must never emit a normal final',
+      );
+      expect(
+        env.server.inferenceRequests,
+        1,
+        reason: 'invalidRequest is terminal and must not be retried',
+      );
+      expect(env.server.sawStreamRequest, isFalse);
+      expect(env.rig!.launches, hasLength(1));
+      expect(env.engine.health.value.state, TranscriptionEngineState.ready);
+      expect(env.rig!.processes.single.kills, isEmpty);
+      expect(env.service.health.value, AsrServiceHealth.failed);
+      expect(
+        env.service.healthDetail.value,
+        contains(_zh.settingsAsrErrorInvalidRequest),
+      );
       expect(env.logs.join('\n'), isNot(contains(_testToken)));
+      final args = env.rig!.launches.single;
+      expect(_argValue(args, '--language'), 'zh');
+      expect(_argValue(args, '--model'), _fakeModelDirectory);
     });
 
-    test(
-      'Cohere HTTP 400 language rejection is a terminal invalid-request result and keeps the helper ready',
-      () async {
-        final cohere = TranscriptionModelCatalog.byId(
-          'cohere-transcribe-2.0-nano-8bit',
-        )!;
-        final profile = _localProfile(modelId: cohere.id, language: 'zh');
-        final env = await _boot(profile: profile);
-        addTearDown(env.dispose);
-        env.fakeModel!.markReady(cohere.id);
-        env.server.transcriptionStatus = 400;
-        await env.service.loadSettings();
+    test('switching to another ready catalog model stops the old helper and restarts with the new directory', () async {
+      final env = await _boot();
+      addTearDown(env.dispose);
+      expect((await env.service.probe()).available, isTrue);
+      final other = TranscriptionModelCatalog.byId(
+        'cohere-transcribe-2.0-nano-8bit',
+      )!;
+      env.fakeModel!.markReady(
+        other.id,
+        path: '/tmp/d3200-fake-model/cohere-model',
+      );
+      final saved = await env.service.saveProfile(
+        profile: _localProfile(modelId: other.id, language: 'zh'),
+      );
+      expect(saved.ok, isTrue);
+      expect(env.engine.health.value.state, TranscriptionEngineState.stopped);
+      expect(env.rig!.processes.single.kills, contains(ProcessSignal.sigterm));
+      expect(env.rig!.launches, hasLength(1));
 
-        final result = await env.service.testProfile(profile);
-        expect(result.kind, AsrTranscriptionTestKind.httpFailure);
-        expect(result.statusCode, 400);
-        expect(result.message, _zh.asrTestHttp400);
-        expect(env.server.inferenceRequests, 1);
-        expect(env.rig!.launches, hasLength(1));
-        final args = env.rig!.launches.single;
-        expect(_argValue(args, '--language'), 'zh');
-        expect(_argValue(args, '--model'), _fakeModelDirectory);
-        expect(args, isNot(contains('--context')));
-        expect(
-          env.engine.health.value.state,
-          TranscriptionEngineState.ready,
-        );
-        expect(env.rig!.processes.single.kills, isEmpty);
-        expect(env.logs.join('\n'), isNot(contains(_testToken)));
-        final upload = env.server.inferenceBatches.single;
-        expect(upload.headers['x-d3200-token'], [_testToken]);
-      },
-    );
-
-    test(
-      'Cohere HTTP 400 language rejection during a live take is terminal without retry or crash',
-      () async {
-        final tap = await FakePcmTap.start();
-        final cohere = TranscriptionModelCatalog.byId(
-          'cohere-transcribe-2.0-nano-8bit',
-        )!;
-        final profile = _localProfile(modelId: cohere.id, language: 'zh');
-        final env = await _boot(
-          profile: profile,
-          tap: tap,
-          tailDrain: Duration.zero,
-          finalTimeout: const Duration(seconds: 5),
-          retryPolicy: const AsrRetryPolicy(maxAttempts: 3),
-        );
-        addTearDown(env.dispose);
-        env.fakeModel!.markReady(cohere.id);
-        env.server.transcriptionStatus = 400;
-        await env.service.loadSettings();
-        env.service.startLocalEngineOnDemand();
-        final events = <AsrEvent>[];
-        final sub = env.service.events.listen(events.add);
-        addTearDown(sub.cancel);
-        final errorFuture = env.service.events
-            .firstWhere(
-              (event) =>
-                  event.takeToken == 311 &&
-                  event.isError &&
-                  event.code == AsrErrorKeys.invalidRequest,
-            )
-            .timeout(const Duration(seconds: 5));
-
-        env.service.startTake(311, fileId: 311);
-        await tap.waitForClients(1);
-        await waitUntil(
-          () => env.service.health.value == AsrServiceHealth.ready,
-          reason: 'take session ready',
-        );
-        await tap.write(pcm16(200));
-        await tap.drainAndWaitForReconnect();
-        env.service.stopTake(311);
-
-        final error = await errorFuture;
-        expect(error.code, AsrErrorKeys.invalidRequest);
-        await waitUntil(
-          () => !env.engine.keepReadyDuringRecording,
-          reason: 'take finished and released keep-ready',
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        expect(
-          events.where((event) => event.takeToken == 311 && event.isFinal),
-          isEmpty,
-          reason: 'a rejected local take must never emit a normal final',
-        );
-        expect(
-          env.server.inferenceRequests,
-          1,
-          reason: 'invalidRequest is terminal and must not be retried',
-        );
-        expect(env.server.sawStreamRequest, isFalse);
-        expect(env.rig!.launches, hasLength(1));
-        expect(env.engine.health.value.state, TranscriptionEngineState.ready);
-        expect(env.rig!.processes.single.kills, isEmpty);
-        expect(env.service.health.value, AsrServiceHealth.failed);
-        expect(
-          env.service.healthDetail.value,
-          contains(_zh.settingsAsrErrorInvalidRequest),
-        );
-        expect(env.logs.join('\n'), isNot(contains(_testToken)));
-        final args = env.rig!.launches.single;
-        expect(_argValue(args, '--language'), 'zh');
-        expect(_argValue(args, '--model'), _fakeModelDirectory);
-      },
-    );
-
-    test(
-      'switching to another ready catalog model stops the old helper and restarts with the new directory',
-      () async {
-        final env = await _boot();
-        addTearDown(env.dispose);
-        expect((await env.service.probe()).available, isTrue);
-        final other = TranscriptionModelCatalog.byId(
-          'cohere-transcribe-2.0-nano-8bit',
-        )!;
-        env.fakeModel!.markReady(
-          other.id,
-          path: '/tmp/d3200-fake-model/cohere-model',
-        );
-        final saved = await env.service.saveProfile(
-          profile: _localProfile(modelId: other.id, language: 'zh'),
-        );
-        expect(saved.ok, isTrue);
-        expect(
-          env.engine.health.value.state,
-          TranscriptionEngineState.stopped,
-        );
-        expect(
-          env.rig!.processes.single.kills,
-          contains(ProcessSignal.sigterm),
-        );
-        expect(env.rig!.launches, hasLength(1));
-
-        final availability = await env.service.probe();
-        expect(availability.available, isTrue);
-        expect(env.rig!.launches, hasLength(2));
-        final nextArgs = env.rig!.launches[1];
-        expect(
-          _argValue(nextArgs, '--model'),
-          '/tmp/d3200-fake-model/cohere-model',
-        );
-        expect(_argValue(nextArgs, '--language'), 'zh');
-        expect(nextArgs, isNot(contains('--threads')));
-        expect(nextArgs, isNot(contains('--lib-dir')));
-      },
-    );
+      final availability = await env.service.probe();
+      expect(availability.available, isTrue);
+      expect(env.rig!.launches, hasLength(2));
+      final nextArgs = env.rig!.launches[1];
+      expect(
+        _argValue(nextArgs, '--model'),
+        '/tmp/d3200-fake-model/cohere-model',
+      );
+      expect(_argValue(nextArgs, '--language'), 'zh');
+      expect(nextArgs, isNot(contains('--threads')));
+      expect(nextArgs, isNot(contains('--lib-dir')));
+    });
   });
 
   group('runtime token handling', () {
@@ -1276,89 +1303,83 @@ void main() {
   });
 
   group('runtime endpoint routing', () {
-    test(
-      'local profile legacy settings keep baseUrl empty and never fall back to :8080',
-      () async {
-        final env = await _boot(
-          engineReadyDelay: const Duration(milliseconds: 50),
-        );
-        addTearDown(env.dispose);
+    test('local profile legacy settings keep baseUrl empty and never fall back to :8080', () async {
+      final env = await _boot(
+        engineReadyDelay: const Duration(milliseconds: 50),
+      );
+      addTearDown(env.dispose);
 
-        final settings = await env.service.loadSettings();
-        expect(settings.enabled, isTrue);
-        expect(settings.baseUrl, isEmpty);
-        expect(settings.hasBaseUrl, isFalse);
-        expect(env.rig!.launches, isEmpty);
+      final settings = await env.service.loadSettings();
+      expect(settings.enabled, isTrue);
+      expect(settings.baseUrl, isEmpty);
+      expect(settings.hasBaseUrl, isFalse);
+      expect(env.rig!.launches, isEmpty);
 
-        final probeFuture = env.service.probe();
-        await waitUntil(
-          () => env.rig!.launches.isNotEmpty,
-          reason: 'engine launched for explicit probe',
-        );
-        // A settings-page profile reload racing the prepare must not replace
-        // the runtime endpoint with the legacy inference default.
-        await env.service.loadProfiles();
+      final probeFuture = env.service.probe();
+      await waitUntil(
+        () => env.rig!.launches.isNotEmpty,
+        reason: 'engine launched for explicit probe',
+      );
+      // A settings-page profile reload racing the prepare must not replace
+      // the runtime endpoint with the legacy inference default.
+      await env.service.loadProfiles();
 
-        final availability = await probeFuture;
-        expect(availability.available, isTrue);
-        expect(env.server.getPaths, ['/health']);
-        expect(env.server.requestHeaders.single['x-d3200-token'], [_testToken]);
-        expect(env.server.requestHeaders.single['authorization'], isNull);
-      },
-    );
+      final availability = await probeFuture;
+      expect(availability.available, isTrue);
+      expect(env.server.getPaths, ['/health']);
+      expect(env.server.requestHeaders.single['x-d3200-token'], [_testToken]);
+      expect(env.server.requestHeaders.single['authorization'], isNull);
+    });
 
-    test(
-      'startLocalEngineOnDemand arms idle and the first live take starts the engine',
-      () async {
-        final tap = await FakePcmTap.start();
-        final env = await _boot(
-          tap: tap,
-          tailDrain: Duration.zero,
-          finalTimeout: const Duration(seconds: 5),
-        );
-        addTearDown(env.dispose);
-        env.server.transcriptionText = (_) => '按需本地';
+    test('startLocalEngineOnDemand arms idle and the first live take starts the engine', () async {
+      final tap = await FakePcmTap.start();
+      final env = await _boot(
+        tap: tap,
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+      );
+      addTearDown(env.dispose);
+      env.server.transcriptionText = (_) => '按需本地';
 
-        final settings = await env.service.loadSettings();
-        expect(settings.enabled, isTrue);
-        expect(env.rig!.launches, isEmpty);
+      final settings = await env.service.loadSettings();
+      expect(settings.enabled, isTrue);
+      expect(env.rig!.launches, isEmpty);
 
-        env.service.startLocalEngineOnDemand();
-        expect(env.service.health.value, AsrServiceHealth.stopped);
-        expect(env.rig!.launches, isEmpty);
-        expect(env.fakeModel!.requestedIds, isEmpty);
-        expect(env.server.requests, isEmpty);
+      env.service.startLocalEngineOnDemand();
+      expect(env.service.health.value, AsrServiceHealth.stopped);
+      expect(env.rig!.launches, isEmpty);
+      expect(env.fakeModel!.requestedIds, isEmpty);
+      expect(env.server.requests, isEmpty);
 
-        final finalFuture = env.service.events
-            .firstWhere((event) => event.isFinal && event.takeToken == 88)
-            .timeout(const Duration(seconds: 5));
-        env.service.startTake(88, fileId: 12);
-        await tap.waitForClients(1);
-        await waitUntil(
-          () => env.service.health.value == AsrServiceHealth.ready,
-          reason: 'lazy live take session ready',
-        );
-        expect(env.rig!.launches, hasLength(1));
-        expect(env.fakeModel!.requestedIds, [
-          TranscriptionModelCatalog.defaultModelId,
-        ]);
-        await tap.write(pcm16(200));
-        await tap.drainAndWaitForReconnect();
-        env.service.stopTake(88);
-        final finalEvent = await finalFuture;
+      final finalFuture = env.service.events
+          .firstWhere((event) => event.isFinal && event.takeToken == 88)
+          .timeout(const Duration(seconds: 5));
+      env.service.startTake(88, fileId: 12);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'lazy live take session ready',
+      );
+      expect(env.rig!.launches, hasLength(1));
+      expect(env.fakeModel!.requestedIds, [
+        TranscriptionModelCatalog.defaultModelId,
+      ]);
+      await tap.write(pcm16(200));
+      await tap.drainAndWaitForReconnect();
+      env.service.stopTake(88);
+      final finalEvent = await finalFuture;
 
-        expect(finalEvent.text, '按需本地');
-        expect(env.rig!.launches, hasLength(1));
-        expect(env.server.getPaths, isEmpty, reason: 'take skips /health probe');
-        expect(env.server.sawStreamRequest, isFalse);
-        expect(env.server.inferenceRequests, 1);
-        final upload = env.server.inferenceBatches.single;
-        expect(upload.uri.path, '/inference');
-        expect(upload.headers['x-d3200-token'], [_testToken]);
-        expect(upload.authorization, isNull);
-        expect(env.logs.join('\n'), isNot(contains(_testToken)));
-      },
-    );
+      expect(finalEvent.text, '按需本地');
+      expect(env.rig!.launches, hasLength(1));
+      expect(env.server.getPaths, isEmpty, reason: 'take skips /health probe');
+      expect(env.server.sawStreamRequest, isFalse);
+      expect(env.server.inferenceRequests, 1);
+      final upload = env.server.inferenceBatches.single;
+      expect(upload.uri.path, '/inference');
+      expect(upload.headers['x-d3200-token'], [_testToken]);
+      expect(upload.authorization, isNull);
+      expect(env.logs.join('\n'), isNot(contains(_testToken)));
+    });
 
     test('testProfile uses the runtime endpoint and token, and persists verification only', () async {
       final env = await _boot();
@@ -1481,6 +1502,11 @@ void main() {
         final tap = await FakePcmTap.start();
         final env = await _boot(
           tap: tap,
+          profile: _localProfile(
+            extraOptions: const <String, Object?>{
+              AsrLocalEngineOptions.optionContext: '  本地热词 术语表  ',
+            },
+          ),
           tailDrain: Duration.zero,
           finalTimeout: const Duration(seconds: 5),
         );
@@ -1517,6 +1543,7 @@ void main() {
         expect(upload.authorization, isNull);
         expect(upload.fields.containsKey('model'), isFalse);
         expect(upload.fields['response_format'], 'json');
+        expect(upload.fields['context'], '本地热词 术语表');
         expect(upload.wav, isNotNull);
         expect(upload.wav!.sampleRate, 16000);
         expect(upload.wav!.channels, 1);
@@ -1524,11 +1551,13 @@ void main() {
         expect(
           env.rig!.launches,
           hasLength(2),
-          reason:
-              'live take switches an idle-mode helper to keep-ready idle=0',
+          reason: 'live take switches an idle-mode helper to keep-ready idle=0',
         );
         expect(_argValue(env.rig!.launches[0], '--idle-timeout'), '120');
         expect(_argValue(env.rig!.launches[1], '--idle-timeout'), '0');
+        expect(env.rig!.launches[0], isNot(contains('--context')));
+        expect(env.rig!.launches[1], isNot(contains('--context')));
+        expect(env.rig!.launches[1], isNot(contains('本地热词')));
         expect(env.logs.join('\n'), isNot(contains(_testToken)));
         expect(
           env.service.activeProfile!.options.containsKey(
@@ -1613,304 +1642,290 @@ void main() {
   });
 
   group('local engine recovery regressions', () {
-    test(
-      'idle-exit mid-take re-resolves a fresh port and token and retries the chunk',
-      () async {
-        final tap = await FakePcmTap.start();
-        final oldServer = await FakeAsrServer.start();
-        addTearDown(oldServer.close);
-        final newServer = await FakeAsrServer.start();
-        const token1 = 'local-engine-token-one-0123456789abcdef';
-        const token2 = 'local-engine-token-two-0123456789abcdef';
-        final env = await _boot(
-          tap: tap,
-          server: newServer,
-          tailDrain: Duration.zero,
-          finalTimeout: const Duration(seconds: 5),
-          enginePorts: <int>[oldServer.port, newServer.port],
-          engineTokens: const <String>[token1, token2],
-          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
-        );
-        addTearDown(env.dispose);
-        oldServer.transcriptionDropConnection = (_) => true;
-        newServer.transcriptionText = (_) => '新端点继续';
-        await env.service.loadSettings();
-        env.service.startLocalEngineOnDemand();
-        final events = <AsrEvent>[];
-        final sub = env.service.events.listen(events.add);
-        addTearDown(sub.cancel);
-        final finalFuture = env.service.events
-            .firstWhere((event) => event.isFinal && event.takeToken == 301)
-            .timeout(const Duration(seconds: 5));
+    test('idle-exit mid-take re-resolves a fresh port and token and retries the chunk', () async {
+      final tap = await FakePcmTap.start();
+      final oldServer = await FakeAsrServer.start();
+      addTearDown(oldServer.close);
+      final newServer = await FakeAsrServer.start();
+      const token1 = 'local-engine-token-one-0123456789abcdef';
+      const token2 = 'local-engine-token-two-0123456789abcdef';
+      final env = await _boot(
+        tap: tap,
+        server: newServer,
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+        enginePorts: <int>[oldServer.port, newServer.port],
+        engineTokens: const <String>[token1, token2],
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+      );
+      addTearDown(env.dispose);
+      oldServer.transcriptionDropConnection = (_) => true;
+      newServer.transcriptionText = (_) => '新端点继续';
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final events = <AsrEvent>[];
+      final sub = env.service.events.listen(events.add);
+      addTearDown(sub.cancel);
+      final finalFuture = env.service.events
+          .firstWhere((event) => event.isFinal && event.takeToken == 301)
+          .timeout(const Duration(seconds: 5));
 
-        env.service.startTake(301, fileId: 1);
-        await tap.waitForClients(1);
-        await waitUntil(
-          () =>
-              env.rig!.launches.length == 1 &&
-              env.engine.health.value.state == TranscriptionEngineState.ready,
-          reason: 'initial helper ready',
-        );
-        expect(env.engine.keepReadyDuringRecording, isTrue);
-        expect(_argValue(env.rig!.launches.single, '--idle-timeout'), '0');
-        await tap.write(pcm16(200));
-        await tap.drainAndWaitForReconnect();
+      env.service.startTake(301, fileId: 1);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () =>
+            env.rig!.launches.length == 1 &&
+            env.engine.health.value.state == TranscriptionEngineState.ready,
+        reason: 'initial helper ready',
+      );
+      expect(env.engine.keepReadyDuringRecording, isTrue);
+      expect(_argValue(env.rig!.launches.single, '--idle-timeout'), '0');
+      await tap.write(pcm16(200));
+      await tap.drainAndWaitForReconnect();
 
-        final first = env.rig!.processes.single;
-        first.emit('pcm2text idle-exit');
-        first.finish(0);
-        await waitUntil(
-          () =>
-              env.engine.health.value.state ==
-              TranscriptionEngineState.stopped,
-          reason: 'helper idle-exited before the tail chunk',
-        );
+      final first = env.rig!.processes.single;
+      first.emit('pcm2text idle-exit');
+      first.finish(0);
+      await waitUntil(
+        () => env.engine.health.value.state == TranscriptionEngineState.stopped,
+        reason: 'helper idle-exited before the tail chunk',
+      );
 
-        env.service.stopTake(301);
-        final finalEvent = await finalFuture;
+      env.service.stopTake(301);
+      final finalEvent = await finalFuture;
 
-        expect(finalEvent.text, '新端点继续');
-        expect(env.rig!.launches, hasLength(2));
-        expect(oldServer.inferenceRequests, 1);
-        expect(newServer.inferenceRequests, 1);
-        expect(
-          newServer.inferenceBatches.single.headers['x-d3200-token'],
-          <String>[token2],
-        );
-        await waitUntil(
-          () =>
-              env.rig!.processes.length == 2 &&
-              env.rig!.processes[1].stdinClosed &&
-              env.rig!.processes[1].stdinText == '$token2\n',
-          reason: 'new helper received the fresh token on stdin',
-        );
-        expect(
-          _argValue(env.rig!.launches[1], '--idle-timeout'),
-          '0',
-          reason: 'keep-ready stays armed for the active take',
-        );
-        await waitUntil(
-          () => !env.engine.keepReadyDuringRecording,
-          reason: 'keep-ready released after take end',
-        );
+      expect(finalEvent.text, '新端点继续');
+      expect(env.rig!.launches, hasLength(2));
+      expect(oldServer.inferenceRequests, 1);
+      expect(newServer.inferenceRequests, 1);
+      expect(
+        newServer.inferenceBatches.single.headers['x-d3200-token'],
+        <String>[token2],
+      );
+      await waitUntil(
+        () =>
+            env.rig!.processes.length == 2 &&
+            env.rig!.processes[1].stdinClosed &&
+            env.rig!.processes[1].stdinText == '$token2\n',
+        reason: 'new helper received the fresh token on stdin',
+      );
+      expect(
+        _argValue(env.rig!.launches[1], '--idle-timeout'),
+        '0',
+        reason: 'keep-ready stays armed for the active take',
+      );
+      await waitUntil(
+        () => !env.engine.keepReadyDuringRecording,
+        reason: 'keep-ready released after take end',
+      );
 
-        await env.engine.releaseNow();
-        expect(env.engine.health.value.state, TranscriptionEngineState.stopped);
-        final availability = await env.service.probe();
-        expect(availability.available, isTrue);
-        expect(env.rig!.launches, hasLength(3));
-        expect(
-          _argValue(env.rig!.launches[2], '--idle-timeout'),
-          '120',
-          reason: 'after the take, new spawns use the configured idle timeout',
-        );
-        expect(
-          events.where((event) => event.takeToken == 301 && event.isError),
-          isEmpty,
-        );
-      },
-    );
+      await env.engine.releaseNow();
+      expect(env.engine.health.value.state, TranscriptionEngineState.stopped);
+      final availability = await env.service.probe();
+      expect(availability.available, isTrue);
+      expect(env.rig!.launches, hasLength(3));
+      expect(
+        _argValue(env.rig!.launches[2], '--idle-timeout'),
+        '120',
+        reason: 'after the take, new spawns use the configured idle timeout',
+      );
+      expect(
+        events.where((event) => event.takeToken == 301 && event.isError),
+        isEmpty,
+      );
+    });
 
-    test(
-      'crash and backoff restart switches the live take to the new port and token',
-      () async {
-        final tap = await FakePcmTap.start();
-        final oldServer = await FakeAsrServer.start();
-        addTearDown(oldServer.close);
-        final newServer = await FakeAsrServer.start();
-        const token1 = 'local-engine-token-one-0123456789abcdef';
-        const token2 = 'local-engine-token-two-0123456789abcdef';
-        final env = await _boot(
-          tap: tap,
-          server: newServer,
-          tailDrain: Duration.zero,
-          finalTimeout: const Duration(seconds: 5),
-          enginePorts: <int>[oldServer.port, newServer.port],
-          engineTokens: const <String>[token1, token2],
-          engineRetryBase: const Duration(milliseconds: 2),
-          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
-        );
-        addTearDown(env.dispose);
-        oldServer.transcriptionDropConnection = (_) => true;
-        newServer.transcriptionText = (_) => '重启后继续';
-        await env.service.loadSettings();
-        env.service.startLocalEngineOnDemand();
-        final finalFuture = env.service.events
-            .firstWhere((event) => event.isFinal && event.takeToken == 302)
-            .timeout(const Duration(seconds: 5));
+    test('crash and backoff restart switches the live take to the new port and token', () async {
+      final tap = await FakePcmTap.start();
+      final oldServer = await FakeAsrServer.start();
+      addTearDown(oldServer.close);
+      final newServer = await FakeAsrServer.start();
+      const token1 = 'local-engine-token-one-0123456789abcdef';
+      const token2 = 'local-engine-token-two-0123456789abcdef';
+      final env = await _boot(
+        tap: tap,
+        server: newServer,
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+        enginePorts: <int>[oldServer.port, newServer.port],
+        engineTokens: const <String>[token1, token2],
+        engineRetryBase: const Duration(milliseconds: 2),
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+      );
+      addTearDown(env.dispose);
+      oldServer.transcriptionDropConnection = (_) => true;
+      newServer.transcriptionText = (_) => '重启后继续';
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final finalFuture = env.service.events
+          .firstWhere((event) => event.isFinal && event.takeToken == 302)
+          .timeout(const Duration(seconds: 5));
 
-        env.service.startTake(302, fileId: 2);
-        await tap.waitForClients(1);
-        await waitUntil(
-          () =>
-              env.rig!.launches.length == 1 &&
-              env.engine.health.value.state == TranscriptionEngineState.ready,
-          reason: 'initial helper ready',
-        );
-        await tap.write(pcm16(200));
-        await tap.drainAndWaitForReconnect();
+      env.service.startTake(302, fileId: 2);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () =>
+            env.rig!.launches.length == 1 &&
+            env.engine.health.value.state == TranscriptionEngineState.ready,
+        reason: 'initial helper ready',
+      );
+      await tap.write(pcm16(200));
+      await tap.drainAndWaitForReconnect();
 
-        env.rig!.processes.single.finish(1);
-        await waitUntil(
-          () =>
-              env.rig!.launches.length == 2 &&
-              env.rig!.processes.length == 2 &&
-              env.engine.health.value.state == TranscriptionEngineState.ready,
-          reason: 'backoff restart reached ready on the new port',
-        );
-        expect(
-          _argValue(env.rig!.launches[1], '--idle-timeout'),
-          '0',
-          reason: 'keep-ready applies to the restarted helper too',
-        );
+      env.rig!.processes.single.finish(1);
+      await waitUntil(
+        () =>
+            env.rig!.launches.length == 2 &&
+            env.rig!.processes.length == 2 &&
+            env.engine.health.value.state == TranscriptionEngineState.ready,
+        reason: 'backoff restart reached ready on the new port',
+      );
+      expect(
+        _argValue(env.rig!.launches[1], '--idle-timeout'),
+        '0',
+        reason: 'keep-ready applies to the restarted helper too',
+      );
 
-        env.service.stopTake(302);
-        final finalEvent = await finalFuture;
+      env.service.stopTake(302);
+      final finalEvent = await finalFuture;
 
-        expect(finalEvent.text, '重启后继续');
-        expect(oldServer.inferenceRequests, 1);
-        expect(newServer.inferenceRequests, 1);
-        expect(
-          newServer.inferenceBatches.single.headers['x-d3200-token'],
-          <String>[token2],
-        );
-        await waitUntil(
-          () =>
-              env.rig!.processes[1].stdinClosed &&
-              env.rig!.processes[1].stdinText == '$token2\n',
-          reason: 'restarted helper received the fresh token on stdin',
-        );
-        await waitUntil(() => !env.engine.keepReadyDuringRecording);
-      },
-    );
+      expect(finalEvent.text, '重启后继续');
+      expect(oldServer.inferenceRequests, 1);
+      expect(newServer.inferenceRequests, 1);
+      expect(
+        newServer.inferenceBatches.single.headers['x-d3200-token'],
+        <String>[token2],
+      );
+      await waitUntil(
+        () =>
+            env.rig!.processes[1].stdinClosed &&
+            env.rig!.processes[1].stdinText == '$token2\n',
+        reason: 'restarted helper received the fresh token on stdin',
+      );
+      await waitUntil(() => !env.engine.keepReadyDuringRecording);
+    });
 
-    test(
-      'a final chunk failure reports transcription incomplete instead of emitting a normal final',
-      () async {
-        final tap = await FakePcmTap.start();
-        final env = await _boot(
-          tap: tap,
-          tailDrain: Duration.zero,
-          finalTimeout: const Duration(seconds: 5),
-          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
-        );
-        addTearDown(env.dispose);
-        env.server.transcriptionStatus = 500;
-        await env.service.loadSettings();
-        env.service.startLocalEngineOnDemand();
-        final events = <AsrEvent>[];
-        final sub = env.service.events.listen(events.add);
-        addTearDown(sub.cancel);
-        final incompleteFuture = env.service.events
-            .firstWhere(
+    test('a final chunk failure reports transcription incomplete instead of emitting a normal final', () async {
+      final tap = await FakePcmTap.start();
+      final env = await _boot(
+        tap: tap,
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+      );
+      addTearDown(env.dispose);
+      env.server.transcriptionStatus = 500;
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final events = <AsrEvent>[];
+      final sub = env.service.events.listen(events.add);
+      addTearDown(sub.cancel);
+      final incompleteFuture = env.service.events
+          .firstWhere(
+            (event) =>
+                event.takeToken == 303 &&
+                event.isError &&
+                event.code == AsrErrorKeys.localTranscriptionIncomplete,
+          )
+          .timeout(const Duration(seconds: 5));
+
+      env.service.startTake(303, fileId: 3);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'take session ready',
+      );
+      await tap.write(pcm16(200));
+      await tap.drainAndWaitForReconnect();
+      env.service.stopTake(303);
+
+      final incomplete = await incompleteFuture;
+      expect(incomplete.code, AsrErrorKeys.localTranscriptionIncomplete);
+      await waitUntil(
+        () => !env.engine.keepReadyDuringRecording,
+        reason: 'take finished and released keep-ready',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        events.where((event) => event.takeToken == 303 && event.isFinal),
+        isEmpty,
+        reason: 'an incomplete local take must never emit a normal final',
+      );
+      expect(
+        events
+            .where(
               (event) =>
                   event.takeToken == 303 &&
-                  event.isError &&
                   event.code == AsrErrorKeys.localTranscriptionIncomplete,
             )
-            .timeout(const Duration(seconds: 5));
+            .length,
+        1,
+      );
+      expect(env.service.health.value, AsrServiceHealth.failed);
+      expect(
+        env.service.healthDetail.value,
+        contains(_zh.settingsAsrErrorLocalTranscriptionIncomplete),
+      );
+      expect(env.rig!.launches, hasLength(1));
+      expect(env.server.inferenceRequests, 2);
+    });
 
-        env.service.startTake(303, fileId: 3);
-        await tap.waitForClients(1);
-        await waitUntil(
-          () => env.service.health.value == AsrServiceHealth.ready,
-          reason: 'take session ready',
-        );
-        await tap.write(pcm16(200));
-        await tap.drainAndWaitForReconnect();
-        env.service.stopTake(303);
+    test('missing model failure recovers when the model becomes ready and the next take transcribes', () async {
+      final tap = await FakePcmTap.start();
+      final env = await _boot(
+        tap: tap,
+        modelReady: false,
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+      );
+      addTearDown(env.dispose);
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final firstError = env.service.events
+          .firstWhere((event) => event.takeToken == 401 && event.isError)
+          .timeout(const Duration(seconds: 5));
 
-        final incomplete = await incompleteFuture;
-        expect(incomplete.code, AsrErrorKeys.localTranscriptionIncomplete);
-        await waitUntil(
-          () => !env.engine.keepReadyDuringRecording,
-          reason: 'take finished and released keep-ready',
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        expect(
-          events.where((event) => event.takeToken == 303 && event.isFinal),
-          isEmpty,
-          reason: 'an incomplete local take must never emit a normal final',
-        );
-        expect(
-          events
-              .where(
-                (event) =>
-                    event.takeToken == 303 &&
-                    event.code == AsrErrorKeys.localTranscriptionIncomplete,
-              )
-              .length,
-          1,
-        );
-        expect(env.service.health.value, AsrServiceHealth.failed);
-        expect(
-          env.service.healthDetail.value,
-          contains(_zh.settingsAsrErrorLocalTranscriptionIncomplete),
-        );
-        expect(env.rig!.launches, hasLength(1));
-        expect(env.server.inferenceRequests, 2);
-      },
-    );
+      env.service.startTake(401, fileId: 1);
+      final error = await firstError;
+      expect(error.code, AsrErrorKeys.localModelMissing);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.failed,
+        reason: 'missing-model take failed',
+      );
+      await waitUntil(
+        () => tap.clientCount == 0,
+        reason: 'aborted session closed its PcmTap client',
+      );
+      expect(env.rig!.launches, isEmpty);
+      expect(env.server.requests, isEmpty);
 
-    test(
-      'missing model failure recovers when the model becomes ready and the next take transcribes',
-      () async {
-        final tap = await FakePcmTap.start();
-        final env = await _boot(
-          tap: tap,
-          modelReady: false,
-          tailDrain: Duration.zero,
-          finalTimeout: const Duration(seconds: 5),
-        );
-        addTearDown(env.dispose);
-        await env.service.loadSettings();
-        env.service.startLocalEngineOnDemand();
-        final firstError = env.service.events
-            .firstWhere((event) => event.takeToken == 401 && event.isError)
-            .timeout(const Duration(seconds: 5));
+      env.fakeModel!.markReady(TranscriptionModelCatalog.defaultModelId);
+      expect(env.service.health.value, AsrServiceHealth.stopped);
 
-        env.service.startTake(401, fileId: 1);
-        final error = await firstError;
-        expect(error.code, AsrErrorKeys.localModelMissing);
-        await waitUntil(
-          () => env.service.health.value == AsrServiceHealth.failed,
-          reason: 'missing-model take failed',
-        );
-        await waitUntil(
-          () => tap.clientCount == 0,
-          reason: 'aborted session closed its PcmTap client',
-        );
-        expect(env.rig!.launches, isEmpty);
-        expect(env.server.requests, isEmpty);
+      env.server.transcriptionText = (_) => '模型就绪后转写';
+      final finalFuture = env.service.events
+          .firstWhere((event) => event.isFinal && event.takeToken == 402)
+          .timeout(const Duration(seconds: 5));
+      env.service.startTake(402, fileId: 2);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'second take session ready',
+      );
+      await tap.write(pcm16(200));
+      await tap.drainAndWaitForReconnect();
+      env.service.stopTake(402);
+      final finalEvent = await finalFuture;
 
-        env.fakeModel!.markReady(TranscriptionModelCatalog.defaultModelId);
-        expect(env.service.health.value, AsrServiceHealth.stopped);
-
-        env.server.transcriptionText = (_) => '模型就绪后转写';
-        final finalFuture = env.service.events
-            .firstWhere((event) => event.isFinal && event.takeToken == 402)
-            .timeout(const Duration(seconds: 5));
-        env.service.startTake(402, fileId: 2);
-        await tap.waitForClients(1);
-        await waitUntil(
-          () => env.service.health.value == AsrServiceHealth.ready,
-          reason: 'second take session ready',
-        );
-        await tap.write(pcm16(200));
-        await tap.drainAndWaitForReconnect();
-        env.service.stopTake(402);
-        final finalEvent = await finalFuture;
-
-        expect(finalEvent.text, '模型就绪后转写');
-        expect(env.rig!.launches, hasLength(1));
-        expect(env.server.inferenceRequests, 1);
-        expect(
-          env.server.inferenceBatches.single.headers['x-d3200-token'],
-          <String>[_testToken],
-        );
-        await waitUntil(() => !env.engine.keepReadyDuringRecording);
-      },
-    );
+      expect(finalEvent.text, '模型就绪后转写');
+      expect(env.rig!.launches, hasLength(1));
+      expect(env.server.inferenceRequests, 1);
+      expect(
+        env.server.inferenceBatches.single.headers['x-d3200-token'],
+        <String>[_testToken],
+      );
+      await waitUntil(() => !env.engine.keepReadyDuringRecording);
+    });
 
     test(
       'releaseNow resets a failed local-engine health back to stopped',
@@ -1921,16 +1936,10 @@ void main() {
         final availability = await env.service.probe();
         expect(availability.available, isFalse);
         expect(env.service.health.value, AsrServiceHealth.failed);
-        expect(
-          env.engine.health.value.state,
-          TranscriptionEngineState.ready,
-        );
+        expect(env.engine.health.value.state, TranscriptionEngineState.ready);
 
         await env.engine.releaseNow();
-        expect(
-          env.engine.health.value.state,
-          TranscriptionEngineState.stopped,
-        );
+        expect(env.engine.health.value.state, TranscriptionEngineState.stopped);
         expect(env.service.health.value, AsrServiceHealth.stopped);
       },
     );
@@ -1944,10 +1953,7 @@ void main() {
         final availability = await env.service.probe();
         expect(availability.available, isFalse);
         expect(env.service.health.value, AsrServiceHealth.unavailable);
-        expect(
-          env.engine.health.value.state,
-          TranscriptionEngineState.ready,
-        );
+        expect(env.engine.health.value.state, TranscriptionEngineState.ready);
 
         final process = env.rig!.processes.single;
         process.emit('pcm2text idle-exit');
@@ -1961,55 +1967,52 @@ void main() {
   });
 
   group('local engine buffering and upload regressions', () {
-    test(
-      'cold-start prelude keeps more than 1 MiB of 16 kHz audio while the engine starts',
-      () async {
-        expect(AsrService.localEnginePreludeBufferBytes, 2 * 1024 * 1024);
-        final tap = await FakePcmTap.start();
-        final gate = Completer<void>();
-        addTearDown(() {
-          if (!gate.isCompleted) gate.complete();
-        });
-        final env = await _boot(
-          tap: tap,
-          engineReadyGate: gate.future,
-          tailDrain: Duration.zero,
-          finalTimeout: const Duration(seconds: 10),
-          maxStreamBufferBytes: 1024,
-          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
-        );
-        addTearDown(env.dispose);
-        env.server.transcriptionText = (_) => '冷启动完整';
-        await env.service.loadSettings();
-        env.service.startLocalEngineOnDemand();
-        final finalFuture = env.service.events
-            .firstWhere((event) => event.isFinal && event.takeToken == 501)
-            .timeout(const Duration(seconds: 15));
+    test('cold-start prelude keeps more than 1 MiB of 16 kHz audio while the engine starts', () async {
+      expect(AsrService.localEnginePreludeBufferBytes, 2 * 1024 * 1024);
+      final tap = await FakePcmTap.start();
+      final gate = Completer<void>();
+      addTearDown(() {
+        if (!gate.isCompleted) gate.complete();
+      });
+      final env = await _boot(
+        tap: tap,
+        engineReadyGate: gate.future,
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 10),
+        maxStreamBufferBytes: 1024,
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+      );
+      addTearDown(env.dispose);
+      env.server.transcriptionText = (_) => '冷启动完整';
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final finalFuture = env.service.events
+          .firstWhere((event) => event.isFinal && event.takeToken == 501)
+          .timeout(const Duration(seconds: 15));
 
-        env.service.startTake(501, fileId: 1);
-        await tap.waitForClients(1);
-        await tap.write(pcm16(45000));
-        await tap.drainAndWaitForReconnect();
-        expect(env.service.health.value, isNot(AsrServiceHealth.ready));
-        gate.complete();
-        await waitUntil(
-          () => env.service.health.value == AsrServiceHealth.ready,
-          reason: 'engine ready after buffered prelude',
-        );
-        env.service.stopTake(501);
-        final finalEvent = await finalFuture;
+      env.service.startTake(501, fileId: 1);
+      await tap.waitForClients(1);
+      await tap.write(pcm16(45000));
+      await tap.drainAndWaitForReconnect();
+      expect(env.service.health.value, isNot(AsrServiceHealth.ready));
+      gate.complete();
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'engine ready after buffered prelude',
+      );
+      env.service.stopTake(501);
+      final finalEvent = await finalFuture;
 
-        expect(finalEvent.text, '冷启动完整');
-        final upload = env.server.inferenceBatches.single;
-        expect(upload.wav, isNotNull);
-        expect(
-          upload.wav!.dataLength,
-          greaterThan(1350 * 1024),
-          reason: '2 MiB prelude must retain >1 MiB of 16 kHz pre-roll audio',
-        );
-        expect(env.logs.join('\n'), isNot(contains('流式缓冲超过')));
-      },
-    );
+      expect(finalEvent.text, '冷启动完整');
+      final upload = env.server.inferenceBatches.single;
+      expect(upload.wav, isNotNull);
+      expect(
+        upload.wav!.dataLength,
+        greaterThan(1350 * 1024),
+        reason: '2 MiB prelude must retain >1 MiB of 16 kHz pre-roll audio',
+      );
+      expect(env.logs.join('\n'), isNot(contains('流式缓冲超过')));
+    });
 
     test(
       'probe success flushes a take queued while probe was starting',
@@ -2164,202 +2167,201 @@ void main() {
         expect(progress.first, 0);
         expect(progress.last, 1);
         expect(env.server.inferenceRequests, 3);
-        expect(env.server.inferenceBatches[0].wav!.duration >= const Duration(seconds: 29), isTrue);
-        expect(env.server.inferenceBatches[1].wav!.duration >= const Duration(seconds: 29), isTrue);
+        expect(
+          env.server.inferenceBatches[0].wav!.duration >=
+              const Duration(seconds: 29),
+          isTrue,
+        );
+        expect(
+          env.server.inferenceBatches[1].wav!.duration >=
+              const Duration(seconds: 29),
+          isTrue,
+        );
       },
     );
 
-    test(
-      'whole-file local transcription failure returns an explicit marker and notice',
-      () async {
-        final env = await _boot(
-          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
-        );
-        addTearDown(env.dispose);
-        env.server.transcriptionStatus = 500;
-        await env.service.loadSettings();
-        final open = await env.service.openLocalTranscription();
-        expect(open.isReady, isTrue);
-        final notices = <String>[];
-        final progress = <double>[];
-        final text = await open.client!.transcribePcm16k(
-          pcm16(5000, sampleRate: 16000),
-          AsrLocalPcmCallbacks(
-            onProgress: progress.add,
-            isCancelled: () => false,
-            verifyUnchanged: () async {},
-            onNotice: notices.add,
-          ),
-        );
+    test('whole-file local transcription failure returns an explicit marker and notice', () async {
+      final env = await _boot(
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+      );
+      addTearDown(env.dispose);
+      env.server.transcriptionStatus = 500;
+      await env.service.loadSettings();
+      final open = await env.service.openLocalTranscription();
+      expect(open.isReady, isTrue);
+      final notices = <String>[];
+      final progress = <double>[];
+      final text = await open.client!.transcribePcm16k(
+        pcm16(5000, sampleRate: 16000),
+        AsrLocalPcmCallbacks(
+          onProgress: progress.add,
+          isCancelled: () => false,
+          verifyUnchanged: () async {},
+          onNotice: notices.add,
+        ),
+      );
 
-        expect(text, _zh.settingsAsrLocalPartialFailedSegment);
-        expect(notices, <String>['settingsAsrLocalPartialNotice']);
-        expect(progress, <double>[0, 1]);
-        expect(env.server.inferenceRequests, 1);
-      },
-    );
+      expect(text, _zh.settingsAsrLocalPartialFailedSegment);
+      expect(notices, <String>['settingsAsrLocalPartialNotice']);
+      expect(progress, <double>[0, 1]);
+      expect(env.server.inferenceRequests, 1);
+    });
   });
 
   group('local engine round-2 regressions', () {
-    test(
-      'failed health from an incomplete take admits the next take without a reset hook',
-      () async {
-        final tap = await FakePcmTap.start();
-        final env = await _boot(
-          tap: tap,
-          tailDrain: Duration.zero,
-          finalTimeout: const Duration(seconds: 5),
-          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
-        );
-        addTearDown(env.dispose);
-        env.server.transcriptionStatus = 500;
-        await env.service.loadSettings();
-        env.service.startLocalEngineOnDemand();
-        final events = <AsrEvent>[];
-        final sub = env.service.events.listen(events.add);
-        addTearDown(sub.cancel);
+    test('failed health from an incomplete take admits the next take without a reset hook', () async {
+      final tap = await FakePcmTap.start();
+      final env = await _boot(
+        tap: tap,
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+      );
+      addTearDown(env.dispose);
+      env.server.transcriptionStatus = 500;
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final events = <AsrEvent>[];
+      final sub = env.service.events.listen(events.add);
+      addTearDown(sub.cancel);
 
-        env.service.startTake(701, fileId: 1);
-        await tap.waitForClients(1);
-        await waitUntil(
-          () => env.service.health.value == AsrServiceHealth.ready,
-          reason: 'first take ready',
-        );
-        await tap.write(pcm16(200));
-        await tap.drainAndWaitForReconnect();
-        env.service.stopTake(701);
-        await waitUntil(
-          () => events.any(
-            (event) =>
-                event.takeToken == 701 &&
-                event.isError &&
-                event.code == AsrErrorKeys.localTranscriptionIncomplete,
-          ),
-          reason: 'incomplete take surfaced',
-        );
-        await waitUntil(
-          () => !env.engine.keepReadyDuringRecording,
-          reason: 'keep-ready released after incomplete take',
-        );
-        await waitUntil(
-          () => tap.clientCount == 0,
-          reason: 'first take closed its PcmTap client',
-        );
-        expect(env.service.health.value, AsrServiceHealth.failed);
-        // The helper and model stayed ready and no reset hook fired; the
-        // failed state itself must admit the next take (E-P1-2).
-        expect(env.engine.health.value.state, TranscriptionEngineState.ready);
-        expect(env.fakeModel!.readyDirectoryPath, isNotNull);
+      env.service.startTake(701, fileId: 1);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'first take ready',
+      );
+      await tap.write(pcm16(200));
+      await tap.drainAndWaitForReconnect();
+      env.service.stopTake(701);
+      await waitUntil(
+        () => events.any(
+          (event) =>
+              event.takeToken == 701 &&
+              event.isError &&
+              event.code == AsrErrorKeys.localTranscriptionIncomplete,
+        ),
+        reason: 'incomplete take surfaced',
+      );
+      await waitUntil(
+        () => !env.engine.keepReadyDuringRecording,
+        reason: 'keep-ready released after incomplete take',
+      );
+      await waitUntil(
+        () => tap.clientCount == 0,
+        reason: 'first take closed its PcmTap client',
+      );
+      expect(env.service.health.value, AsrServiceHealth.failed);
+      // The helper and model stayed ready and no reset hook fired; the
+      // failed state itself must admit the next take (E-P1-2).
+      expect(env.engine.health.value.state, TranscriptionEngineState.ready);
+      expect(env.fakeModel!.readyDirectoryPath, isNotNull);
 
-        env.server.transcriptionStatus = 200;
-        env.server.transcriptionText = (_) => '失败后继续';
-        final secondFinal = env.service.events
-            .firstWhere((event) => event.isFinal && event.takeToken == 702)
-            .timeout(const Duration(seconds: 5));
-        env.service.startTake(702, fileId: 2);
-        await tap.waitForClients(1);
-        await waitUntil(
-          () => env.service.health.value == AsrServiceHealth.ready,
-          reason: 'second take ready from failed state',
-        );
-        await tap.write(pcm16(200));
-        await tap.drainAndWaitForReconnect();
-        env.service.stopTake(702);
-        final finalEvent = await secondFinal;
+      env.server.transcriptionStatus = 200;
+      env.server.transcriptionText = (_) => '失败后继续';
+      final secondFinal = env.service.events
+          .firstWhere((event) => event.isFinal && event.takeToken == 702)
+          .timeout(const Duration(seconds: 5));
+      env.service.startTake(702, fileId: 2);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'second take ready from failed state',
+      );
+      await tap.write(pcm16(200));
+      await tap.drainAndWaitForReconnect();
+      env.service.stopTake(702);
+      final finalEvent = await secondFinal;
 
-        expect(finalEvent.text, '失败后继续');
-        expect(env.rig!.launches, hasLength(1));
-        expect(
-          events.where((event) => event.takeToken == 701 && event.isFinal),
-          isEmpty,
-        );
-        expect(
-          events
-              .where(
-                (event) =>
-                    event.takeToken == 701 &&
-                    event.code == AsrErrorKeys.localTranscriptionIncomplete,
-              )
-              .length,
-          1,
-        );
-        await waitUntil(() => !env.engine.keepReadyDuringRecording);
-      },
-    );
-
-    test(
-      'chunk queue overflow marks a local take incomplete instead of emitting a final with a hole',
-      () async {
-        final tap = await FakePcmTap.start();
-        final env = await _boot(
-          tap: tap,
-          profile: _localProfile(chunkSeconds: 1),
-          tailDrain: Duration.zero,
-          finalTimeout: const Duration(seconds: 5),
-          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
-        );
-        addTearDown(env.dispose);
-        final gate = Completer<void>();
-        addTearDown(() {
-          if (!gate.isCompleted) gate.complete();
-        });
-        env.server.transcriptionGate = (upload) async {
-          if (upload.index == 0) await gate.future;
-        };
-        var served = 0;
-        env.server.transcriptionText = (_) => '段${served++}';
-        await env.service.loadSettings();
-        env.service.startLocalEngineOnDemand();
-        final events = <AsrEvent>[];
-        final sub = env.service.events.listen(events.add);
-        addTearDown(sub.cancel);
-
-        env.service.startTake(711, fileId: 1);
-        await tap.waitForClients(1);
-        await waitUntil(
-          () => env.service.health.value == AsrServiceHealth.ready,
-          reason: 'take ready',
-        );
-        // Drive one chunk per 1 s tick: the first upload stays blocked so
-        // consecutive chunks fill the bounded pending queue until the oldest
-        // is dropped.
-        for (var i = 0; i < 12; i++) {
-          if (env.logs.any((line) => line.contains('批量待发队列已满'))) break;
-          await tap.write(pcm16(20));
-          await Future<void>.delayed(const Duration(milliseconds: 1100));
-        }
-        await waitUntil(
-          () => env.logs.any((line) => line.contains('批量待发队列已满')),
-          timeout: const Duration(seconds: 3),
-          reason: 'pending chunk queue overflowed',
-        );
-        gate.complete();
-        // 10 chunks were produced; one was dropped, so 9 uploads reach the
-        // server (the in-flight one plus the 8 still queued).
-        await waitUntil(
-          () => env.server.inferenceRequests == 9,
-          timeout: const Duration(seconds: 5),
-          reason: 'queued chunks drained after overflow',
-        );
-        final incompleteFuture = env.service.events
-            .firstWhere(
+      expect(finalEvent.text, '失败后继续');
+      expect(env.rig!.launches, hasLength(1));
+      expect(
+        events.where((event) => event.takeToken == 701 && event.isFinal),
+        isEmpty,
+      );
+      expect(
+        events
+            .where(
               (event) =>
-                  event.takeToken == 711 &&
-                  event.isError &&
+                  event.takeToken == 701 &&
                   event.code == AsrErrorKeys.localTranscriptionIncomplete,
             )
-            .timeout(const Duration(seconds: 5));
-        env.service.stopTake(711);
-        await incompleteFuture;
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        expect(
-          events.where((event) => event.takeToken == 711 && event.isFinal),
-          isEmpty,
-          reason: 'a dropped chunk must not produce a normal final',
-        );
-        expect(env.service.health.value, AsrServiceHealth.failed);
-      },
-    );
+            .length,
+        1,
+      );
+      await waitUntil(() => !env.engine.keepReadyDuringRecording);
+    });
+
+    test('chunk queue overflow marks a local take incomplete instead of emitting a final with a hole', () async {
+      final tap = await FakePcmTap.start();
+      final env = await _boot(
+        tap: tap,
+        profile: _localProfile(chunkSeconds: 1),
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+      );
+      addTearDown(env.dispose);
+      final gate = Completer<void>();
+      addTearDown(() {
+        if (!gate.isCompleted) gate.complete();
+      });
+      env.server.transcriptionGate = (upload) async {
+        if (upload.index == 0) await gate.future;
+      };
+      var served = 0;
+      env.server.transcriptionText = (_) => '段${served++}';
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final events = <AsrEvent>[];
+      final sub = env.service.events.listen(events.add);
+      addTearDown(sub.cancel);
+
+      env.service.startTake(711, fileId: 1);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'take ready',
+      );
+      // Drive one chunk per 1 s tick: the first upload stays blocked so
+      // consecutive chunks fill the bounded pending queue until the oldest
+      // is dropped.
+      for (var i = 0; i < 12; i++) {
+        if (env.logs.any((line) => line.contains('批量待发队列已满'))) break;
+        await tap.write(pcm16(20));
+        await Future<void>.delayed(const Duration(milliseconds: 1100));
+      }
+      await waitUntil(
+        () => env.logs.any((line) => line.contains('批量待发队列已满')),
+        timeout: const Duration(seconds: 3),
+        reason: 'pending chunk queue overflowed',
+      );
+      gate.complete();
+      // 10 chunks were produced; one was dropped, so 9 uploads reach the
+      // server (the in-flight one plus the 8 still queued).
+      await waitUntil(
+        () => env.server.inferenceRequests == 9,
+        timeout: const Duration(seconds: 5),
+        reason: 'queued chunks drained after overflow',
+      );
+      final incompleteFuture = env.service.events
+          .firstWhere(
+            (event) =>
+                event.takeToken == 711 &&
+                event.isError &&
+                event.code == AsrErrorKeys.localTranscriptionIncomplete,
+          )
+          .timeout(const Duration(seconds: 5));
+      env.service.stopTake(711);
+      await incompleteFuture;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        events.where((event) => event.takeToken == 711 && event.isFinal),
+        isEmpty,
+        reason: 'a dropped chunk must not produce a normal final',
+      );
+      expect(env.service.health.value, AsrServiceHealth.failed);
+    });
 
     test(
       'stop timeout with an empty tail buffer marks a local take incomplete',
@@ -2413,50 +2415,47 @@ void main() {
       },
     );
 
-    test(
-      'tail chunk timeout marks a local take incomplete',
-      () async {
-        final tap = await FakePcmTap.start();
-        final env = await _boot(
-          tap: tap,
-          tailDrain: Duration.zero,
-          finalTimeout: const Duration(milliseconds: 150),
-          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
-        );
-        addTearDown(env.dispose);
-        env.server.transcriptionDelay = const Duration(seconds: 1);
-        await env.service.loadSettings();
-        env.service.startLocalEngineOnDemand();
-        final events = <AsrEvent>[];
-        final sub = env.service.events.listen(events.add);
-        addTearDown(sub.cancel);
+    test('tail chunk timeout marks a local take incomplete', () async {
+      final tap = await FakePcmTap.start();
+      final env = await _boot(
+        tap: tap,
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(milliseconds: 150),
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+      );
+      addTearDown(env.dispose);
+      env.server.transcriptionDelay = const Duration(seconds: 1);
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final events = <AsrEvent>[];
+      final sub = env.service.events.listen(events.add);
+      addTearDown(sub.cancel);
 
-        env.service.startTake(713, fileId: 1);
-        await tap.waitForClients(1);
-        await waitUntil(
-          () => env.service.health.value == AsrServiceHealth.ready,
-          reason: 'take ready',
-        );
-        await tap.write(pcm16(200));
-        await tap.drainAndWaitForReconnect();
-        env.service.stopTake(713);
-        await waitUntil(
-          () => events.any(
-            (event) =>
-                event.takeToken == 713 &&
-                event.isError &&
-                event.code == AsrErrorKeys.localTranscriptionIncomplete,
-          ),
-          timeout: const Duration(seconds: 3),
-          reason: 'tail timeout marked incomplete',
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        expect(
-          events.where((event) => event.takeToken == 713 && event.isFinal),
-          isEmpty,
-        );
-      },
-    );
+      env.service.startTake(713, fileId: 1);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'take ready',
+      );
+      await tap.write(pcm16(200));
+      await tap.drainAndWaitForReconnect();
+      env.service.stopTake(713);
+      await waitUntil(
+        () => events.any(
+          (event) =>
+              event.takeToken == 713 &&
+              event.isError &&
+              event.code == AsrErrorKeys.localTranscriptionIncomplete,
+        ),
+        timeout: const Duration(seconds: 3),
+        reason: 'tail timeout marked incomplete',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        events.where((event) => event.takeToken == 713 && event.isFinal),
+        isEmpty,
+      );
+    });
 
     test(
       'transport failure on a local chunk marks the take incomplete',
@@ -2506,100 +2505,94 @@ void main() {
       },
     );
 
-    test(
-      'unexpected chunk exception marks the take incomplete and aborts nothing it should not',
-      () async {
-        final tap = await FakePcmTap.start();
-        final client = _ThrowingSendHttpClient();
-        final env = await _boot(
-          tap: tap,
-          tailDrain: Duration.zero,
-          finalTimeout: const Duration(seconds: 5),
-          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
-          httpClient: client,
-        );
-        addTearDown(env.dispose);
-        await env.service.loadSettings();
-        env.service.startLocalEngineOnDemand();
-        final events = <AsrEvent>[];
-        final sub = env.service.events.listen(events.add);
-        addTearDown(sub.cancel);
+    test('unexpected chunk exception marks the take incomplete and aborts nothing it should not', () async {
+      final tap = await FakePcmTap.start();
+      final client = _ThrowingSendHttpClient();
+      final env = await _boot(
+        tap: tap,
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+        httpClient: client,
+      );
+      addTearDown(env.dispose);
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final events = <AsrEvent>[];
+      final sub = env.service.events.listen(events.add);
+      addTearDown(sub.cancel);
 
-        env.service.startTake(715, fileId: 1);
-        await tap.waitForClients(1);
-        await waitUntil(
-          () => env.service.health.value == AsrServiceHealth.ready,
-          reason: 'take ready',
-        );
-        await tap.write(pcm16(200));
-        await tap.drainAndWaitForReconnect();
-        env.service.stopTake(715);
-        await waitUntil(
-          () => events.any(
-            (event) =>
-                event.takeToken == 715 &&
-                event.isError &&
-                event.code == AsrErrorKeys.localTranscriptionIncomplete,
-          ),
-          timeout: const Duration(seconds: 3),
-          reason: 'generic exception marked incomplete',
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        expect(client.sendCalls, 1);
-        expect(
-          events.where((event) => event.takeToken == 715 && event.isFinal),
-          isEmpty,
-        );
-      },
-    );
+      env.service.startTake(715, fileId: 1);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'take ready',
+      );
+      await tap.write(pcm16(200));
+      await tap.drainAndWaitForReconnect();
+      env.service.stopTake(715);
+      await waitUntil(
+        () => events.any(
+          (event) =>
+              event.takeToken == 715 &&
+              event.isError &&
+              event.code == AsrErrorKeys.localTranscriptionIncomplete,
+        ),
+        timeout: const Duration(seconds: 3),
+        reason: 'generic exception marked incomplete',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(client.sendCalls, 1);
+      expect(
+        events.where((event) => event.takeToken == 715 && event.isFinal),
+        isEmpty,
+      );
+    });
 
-    test(
-      'incomplete stop aborts the in-flight chunk request',
-      () async {
-        final tap = await FakePcmTap.start();
-        final client = _AbortAwareHttpClient();
-        final env = await _boot(
-          tap: tap,
-          tailDrain: Duration.zero,
-          finalTimeout: const Duration(milliseconds: 150),
-          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
-          httpClient: client,
-        );
-        addTearDown(env.dispose);
-        await env.service.loadSettings();
-        env.service.startLocalEngineOnDemand();
-        final events = <AsrEvent>[];
-        final sub = env.service.events.listen(events.add);
-        addTearDown(sub.cancel);
+    test('incomplete stop aborts the in-flight chunk request', () async {
+      final tap = await FakePcmTap.start();
+      final client = _AbortAwareHttpClient();
+      final env = await _boot(
+        tap: tap,
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(milliseconds: 150),
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+        httpClient: client,
+      );
+      addTearDown(env.dispose);
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final events = <AsrEvent>[];
+      final sub = env.service.events.listen(events.add);
+      addTearDown(sub.cancel);
 
-        env.service.startTake(716, fileId: 1);
-        await tap.waitForClients(1);
-        await waitUntil(
-          () => env.service.health.value == AsrServiceHealth.ready,
-          reason: 'take ready',
-        );
-        await tap.write(pcm16(200));
-        await tap.drainAndWaitForReconnect();
-        env.service.stopTake(716);
-        await waitUntil(
-          () => events.any(
-            (event) =>
-                event.takeToken == 716 &&
-                event.isError &&
-                event.code == AsrErrorKeys.localTranscriptionIncomplete,
-          ),
-          timeout: const Duration(seconds: 3),
-          reason: 'incomplete stop reported',
-        );
-        await client.aborted.future.timeout(const Duration(seconds: 2));
-        expect(client.sendCalls, 1);
-        expect(client.aborts.single.isAborted, isTrue);
-        expect(
-          events.where((event) => event.takeToken == 716 && event.isFinal),
-          isEmpty,
-        );
-      },
-    );
+      env.service.startTake(716, fileId: 1);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'take ready',
+      );
+      await tap.write(pcm16(200));
+      await tap.drainAndWaitForReconnect();
+      env.service.stopTake(716);
+      await waitUntil(
+        () => events.any(
+          (event) =>
+              event.takeToken == 716 &&
+              event.isError &&
+              event.code == AsrErrorKeys.localTranscriptionIncomplete,
+        ),
+        timeout: const Duration(seconds: 3),
+        reason: 'incomplete stop reported',
+      );
+      await client.aborted.future.timeout(const Duration(seconds: 2));
+      expect(client.sendCalls, 1);
+      expect(client.aborts.single.isAborted, isTrue);
+      expect(
+        events.where((event) => event.takeToken == 716 && event.isFinal),
+        isEmpty,
+      );
+    });
 
     test(
       're-resolve retry makes one attempt under the default retry policy',
@@ -2628,8 +2621,7 @@ void main() {
         addTearDown(env.dispose);
         oldServer.transcriptionDropConnection = (_) => true;
         var newServerSeen = 0;
-        newServer.transcriptionDropConnection =
-            (_) => newServerSeen++ == 0;
+        newServer.transcriptionDropConnection = (_) => newServerSeen++ == 0;
         newServer.transcriptionText = (_) => '不应成功';
         await env.service.loadSettings();
         env.service.startLocalEngineOnDemand();
@@ -2782,9 +2774,7 @@ void main() {
 
         for (final token in <int>[731, 732]) {
           final finalFuture = env.service.events
-              .firstWhere(
-                (event) => event.isFinal && event.takeToken == token,
-              )
+              .firstWhere((event) => event.isFinal && event.takeToken == token)
               .timeout(const Duration(seconds: 5));
           env.service.startTake(token, fileId: token);
           await tap.waitForClients(1);
@@ -2822,10 +2812,7 @@ void main() {
         final env = await _boot();
         addTearDown(env.dispose);
         expect((await env.service.probe()).available, isTrue);
-        expect(
-          env.engine.health.value.state,
-          TranscriptionEngineState.ready,
-        );
+        expect(env.engine.health.value.state, TranscriptionEngineState.ready);
         final plain = _plainInferenceProfile(
           'http://127.0.0.1:${env.server.port}',
         );
@@ -2834,16 +2821,14 @@ void main() {
         expect(
           env.engine.health.value.state,
           TranscriptionEngineState.ready,
-          reason: 'saving another profile must not stop the active local helper',
+          reason:
+              'saving another profile must not stop the active local helper',
         );
 
         final switched = await env.service.setActiveProfile(plain.id);
         expect(switched, isTrue);
         expect(env.service.activeProfile!.id, plain.id);
-        expect(
-          env.engine.health.value.state,
-          TranscriptionEngineState.stopped,
-        );
+        expect(env.engine.health.value.state, TranscriptionEngineState.stopped);
         expect(
           env.rig!.processes.single.kills,
           contains(ProcessSignal.sigterm),
@@ -2855,10 +2840,7 @@ void main() {
       final env = await _boot();
       addTearDown(env.dispose);
       expect((await env.service.probe()).available, isTrue);
-      expect(
-        env.engine.health.value.state,
-        TranscriptionEngineState.ready,
-      );
+      expect(env.engine.health.value.state, TranscriptionEngineState.ready);
       await env.service.setEnabled(false);
       expect(env.service.activeProfile, isNull);
       expect(env.engine.health.value.state, TranscriptionEngineState.stopped);
@@ -2871,10 +2853,7 @@ void main() {
         final env = await _boot();
         addTearDown(env.dispose);
         expect((await env.service.probe()).available, isTrue);
-        expect(
-          env.engine.health.value.state,
-          TranscriptionEngineState.ready,
-        );
+        expect(env.engine.health.value.state, TranscriptionEngineState.ready);
         final other = TranscriptionModelCatalog.models.firstWhere(
           (model) => model.id != TranscriptionModelCatalog.defaultModelId,
         );
@@ -2882,10 +2861,7 @@ void main() {
           profile: _localProfile(modelId: other.id),
         );
         expect(result.ok, isTrue);
-        expect(
-          env.engine.health.value.state,
-          TranscriptionEngineState.stopped,
-        );
+        expect(env.engine.health.value.state, TranscriptionEngineState.stopped);
         expect(
           env.rig!.processes.single.kills,
           contains(ProcessSignal.sigterm),
@@ -2897,14 +2873,10 @@ void main() {
       final env = await _boot();
       addTearDown(env.dispose);
       expect((await env.service.probe()).available, isTrue);
-      expect(
-        env.engine.health.value.state,
-        TranscriptionEngineState.ready,
-      );
+      expect(env.engine.health.value.state, TranscriptionEngineState.ready);
       await env.service.stop();
       expect(env.engine.health.value.state, TranscriptionEngineState.stopped);
       expect(env.rig!.processes.single.kills, contains(ProcessSignal.sigterm));
     });
   });
-
 }

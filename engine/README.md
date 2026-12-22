@@ -176,10 +176,12 @@ GLM-ASR-Nano notes:
   passes the resolved value to the backend, but the GLM model ignores it.
 - The upstream high-level `generate(audio:generationParameters:)` path splits
   GLM audio longer than the 30-second chunk limit (`maxWhisperLength = 1500`
-  frames at 16 kHz) into chunks and applies the default per-chunk `maxTokens`
-  budget of 128 from `defaultGenerationParameters`. The helper calls that
-  chunking overload and must not call the unchunked low-level
-  `generate(audio:maxTokens:...)` overload.
+  frames at 16 kHz) into chunks. The helper raises the per-chunk `maxTokens`
+  budget from the library default of 128 to at least 512 and calls that
+  chunking overload; it must not call the unchunked low-level
+  `generate(audio:maxTokens:...)` overload. When generated tokens reach the
+  effective cap, the result carries `notice: "output-truncated"` so the server
+  reports `truncated: true`.
 
 ### Warmup
 
@@ -226,7 +228,9 @@ Multipart fields:
   - Unknown/fake families (test seam only) pass the trimmed value through.
 - `context`: optional, Qwen3-ASR only (when the backend reports context
   support). Trimmed non-empty value overrides `--context`; otherwise the CLI
-  default is used. Ignored for models with `"context":false`.
+  default is used. Ignored for models with `"context":false`. Both the CLI
+  flag and the multipart field are capped at 2048 UTF-8 bytes; a larger value
+  returns HTTP 400 `context too long` (the CLI rejects it at startup).
 - `response_format`: optional; empty or `json` accepted; anything else returns
   HTTP 400 `unsupported response_format`.
 - `normalize_punctuation`: optional post-processing control:
@@ -236,12 +240,16 @@ Multipart fields:
   - `none`, `off`, `false`, `0`, `no`: disable;
   - `default`, `auto`: use the family default;
   - other values: HTTP 400 `invalid normalize_punctuation`.
-  When enabled, half-width punctuation inside Chinese sentences is converted:
+  When enabled, half-width punctuation inside Chinese sentences is converted
+  only when its surrounding non-whitespace context is CJK or full-width:
   `,` -> U+FF0C, `.` -> U+3002, `?` -> U+FF1F, `!` -> U+FF01,
   `:` -> U+FF1A, `;` -> U+FF1B. ASCII numeric/ITN punctuation such as
-  `2.5%`, `1,000`, `10:30`, and punctuation inside ASCII tokens (for example
-  `e.g.` or URLs) is left unchanged. Lines/sentences without CJK characters
-  are unchanged.
+  `2.5%`, `1,000`, `10:30`; punctuation inside ASCII tokens (for example
+  `e.g.` or URLs); abbreviations such as `Dr. Smith`, `Fig. 3`, and
+  `Mr. Jones`; scope operators such as `std::vector`; spaced operators such
+  as `a ? b : c`; leading decimal points such as `.5`; and trailing URL
+  query marks such as `https://a.b/path?` are left unchanged. Lines or
+  sentences without CJK characters are unchanged.
 
 Responses:
 

@@ -487,9 +487,6 @@ void main() {
         'AppPaths.transcriptionModelContentFile',
         'AppPaths.transcriptionModelManifestFile',
         'AppPaths.transcriptionModelStagingRootDirectory',
-        'AppPaths.transcriptionModelStagingDirectory',
-        'AppPaths.transcriptionModelStagingFile',
-        'AppPaths.transcriptionModelStagingPartFile',
         'AppPaths.transcriptionModelTrashRootDirectory',
         'AppPaths.transcriptionModelTrashDirectory',
         'AppPaths.transcriptionModelsDirectory',
@@ -500,6 +497,13 @@ void main() {
       ]) {
         expect(store, contains(getter), reason: getter);
       }
+      // Deterministic per-model staging no longer uses legacy per-run
+      // staging directory helpers.
+      expect(
+        store,
+        isNot(contains('transcriptionModelStagingDirectory(')),
+        reason: 'staging is deterministic per model and has no runId',
+      );
       expect(store, isNot(contains('package:path_provider')));
       expect(store, isNot(contains('getApplicationSupportDirectory')));
       expect(store, isNot(contains('Directory.systemTemp')));

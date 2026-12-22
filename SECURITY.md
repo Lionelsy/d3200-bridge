@@ -118,7 +118,7 @@ App 保留可选的 ASR（语音转写）功能代码，支持**内置本地引�
 `*.bin`、`*.onnx` 等权重文件不入库、不随源码归档或安装包分发），本地引擎的 helper 是
 `engine/` 下的 Swift MLX SwiftPM 包，构建后随 App 分发到 `Contents/Resources/pcm2text` 与
 `Contents/Resources/pcm2text-libs/{Cmlx.framework, libswiftCompatibilitySpan.dylib}` 两个
-sidecar，模型权重只在用户明确操作时按清单逐文件下载并校验到 App 沙箱容器。
+arm64-only sidecar，模型权重只在用户明确操作时按清单逐文件下载并校验到 App 沙箱容器。
 实时转写默认关闭，它不参与 `PcmTap → pcm2blackhole → soundcore Work` 麦克风链路。启用时
 请注意：
 
@@ -155,7 +155,7 @@ sidecar，模型权重只在用户明确操作时按清单逐文件下载并校�
   `model-loaded`（`family` / `quant` / `source:"mlx"` / `context`）并用 1 秒静音做一次预热，
   预热失败以 `failed {"reason":"warmup-failed"}` 退出；Cohere Transcribe 2 仅接受 ISO 语言码
   （`ar de el en es fr it ja ko nl pl pt vi zh` 与 `auto`），非法值在 helper 内先返回 HTTP 400、
-  绝不送入模型层；热词 / 上下文（`--context` / multipart `context`）仅 Qwen3-ASR 生效；
+  绝不送入模型层；热词 / 上下文由 App 每次请求以 multipart `context` 随请求发送（UTF-8 上限 2048 字节，不进入启动参数或 `ps`，修改热词不重启 helper），仅 Qwen3-ASR 生效；
   Cohere / Whisper 的中文半角标点后处理可在请求中关闭。helper 不记录 token、音频或转写文本；
   请求体上限 256 MiB，连接 socket 为非阻塞并带请求头（未鉴权连接 1 秒）、请求体与响应写超时；
   HTTP 服务使用有界工作线程池（16 线程、队列 64，超载时拒绝新连接），推理由互斥量串行处理，
@@ -168,13 +168,14 @@ sidecar，模型权重只在用户明确操作时按清单逐文件下载并校�
   目录：Cohere Transcribe 2.0 Nano 8-bit、Qwen3-ASR-0.6B 8-bit（默认）、Qwen3-ASR-1.7B
   8-bit、GLM-ASR-Nano-2512 4-bit、Whisper large-v3-turbo 8-bit；Apache-2.0 / MIT，体积约
   0.57–2.47 GB；每条固定到上游 commit 修订并逐文件固定相对路径、字节数与 SHA-256）；下载前
-  检查可用空间不少于模型体积的 1.2 倍，逐文件先写到
-  `<modelId>/.staging/<runId>/<相对路径>.part`（支持续传），完成后核对固定字节数与 SHA-256，
+  检查可用空间不少于模型体积的 1.2 倍，逐文件先写到固定
+  `<modelId>/.staging/<相对路径>.part`（逐文件最多重试 3 次；取消或瞬时失败保留暂存分片并上报已暂存字节，支持续传），完成后核对固定字节数与 SHA-256，
   再做目录结构校验（`config.json` 可解析且 `model_type` 在允许集合内并与目录家族一致、
   `model.safetensors` 或其分片索引中的每个分片存在、家族必需文件齐全、Cohere 的
   `alignment_tokenizer/` 存在），全部通过后原子 `rename` 为 `model/` 目录并写入 schema 2 /
-  catalogVersion 2 的 `manifest.json`；取消或失败只清理本次 staging 并保留旧的已提交
-  `model/` 目录，仅在固定字节数、SHA-256 或结构校验不符时清理本次 `.part`；响应头超时 30 秒、
+  catalogVersion 2 的 `manifest.json`；取消、磁盘或瞬时网络失败保留已提交的
+  `model/` 与已校验暂存分片，仅在字节数、Content-Length、SHA-256、非法 206 范围或结构校验不符时
+  丢弃对应 `.part` 或暂存目录；`model/` 缺失时先从 `.trash/` 恢复再清理；响应头超时 30 秒、
   响应体空闲超时 30 秒，续传前按剩余字节 × 1.2 检查磁盘空间；下载相对路径按段校验并拒绝
   `..`、绝对路径、空段与反斜杠；自定义镜像为根 URL、拒绝包含 userinfo 的 URL，仍按目录中
   固定的逐文件 SHA-256 校验，不因镜像来源放宽校验；模型写入 App 沙箱容器
@@ -217,9 +218,11 @@ sidecar，模型权重只在用户明确操作时按清单逐文件下载并校�
   `engine/.build/` 本地缓存，再以 `swift build --force-resolved-versions` 按入库的
   `Package.resolved`（10 个远程 SwiftPM 包）构建；**不调用 `xcrun metal` / Metal Toolchain，
   不编译 Metal 着色器，也不需要 CMake**。产物为 `dist/r4/pcm2text`（arm64、minos 14.0）与
-  `dist/r4/pcm2text-libs/{Cmlx.framework, libswiftCompatibilitySpan.dylib}`，清理指向构建机的
-  绝对 rpath、ad-hoc 签名并校验架构 / minos / 动态库依赖 / rpath / 标记 / 符号表（含
-  XKCP / Keccak / Kangaroo / FIPS202 符号数为 0）；不下载模型权重，不安装任何东西、不调用
+  `dist/r4/pcm2text-libs/{Cmlx.framework, libswiftCompatibilitySpan.dylib}`（两个 sidecar 均为
+  arm64-only，Span 由工具链通用 dylib 以 `lipo -thin arm64` 瘦身），对 `pcm2text` 执行
+  `strip -x` 移除构建机 STAB 路径，清理指向构建机的绝对 rpath、ad-hoc 签名并校验架构 / minos /
+  动态库依赖 / rpath / 标记 / 符号表（含无构建机绝对符号路径与 XKCP / Keccak / Kangaroo /
+  FIPS202 符号数为 0）；不下载模型权重，不安装任何东西、不调用
   `sudo`。首次构建需要联网获取这些固定输入（固定提交的检出、预编译 `Cmlx` 与按
   `Package.resolved` 解析的 SwiftPM 依赖），`build-installer.sh` 每次调用它、嵌入
   `Contents/Resources/pcm2text` 与 `Contents/Resources/pcm2text-libs/` 两个 sidecar 并

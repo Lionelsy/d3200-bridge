@@ -793,6 +793,29 @@ func testInferenceLanguageAndContext() throws {
             try postInference(
                 port: port,
                 wav: shortWAV(seconds: 0.5),
+                fields: [("context", String(repeating: "a", count: 2049))],
+                token: token
+            ),
+            status: 400,
+            message: "context too long",
+            "oversized multipart context"
+        )
+        expectJSONError(
+            try postInference(
+                port: port,
+                wav: shortWAV(seconds: 0.5),
+                fields: [("context", String(repeating: "\u{4E2D}", count: 683))],
+                token: token
+            ),
+            status: 400,
+            message: "context too long",
+            "oversized multibyte multipart context"
+        )
+
+        expectJSONError(
+            try postInference(
+                port: port,
+                wav: shortWAV(seconds: 0.5),
                 fields: [("response_format", "text")],
                 token: token
             ),
@@ -1612,6 +1635,50 @@ func testBackendFailureAndPartial() throws {
         CHECK_EQUAL(payload["notice"] as? String, "output-truncated", "partial default text notice")
         checkCleanStderr(server.snapshotLines(), forbidden: [token, "seg1_"])
         CHECK(server.stdoutData().isEmpty, "partial default text stdout empty")
+    }
+
+    // Real-backend seam: generation token count at the effective cap must
+    // surface as truncated/notice through the server response and log line.
+    try withServer(
+        model: model,
+        token: token,
+        arguments: ["--idle-timeout", "30"],
+        environment: [
+            "PCM2TEXT_TEST_TRANSCRIBE_GENERATION_TOKENS": "512",
+            "PCM2TEXT_TEST_TRANSCRIBE_MAX_TOKENS": "512",
+        ]
+    ) { server in
+        let port = try server.waitReady()
+        let response = try postInference(port: port, wav: shortWAV(seconds: 0.5), token: token)
+        CHECK_EQUAL(response.status, 200, "generation cap status")
+        let payload = try jsonObject(response.body)
+        CHECK_EQUAL(payload["truncated"] as? Bool, true, "generation cap truncated")
+        CHECK_EQUAL(payload["notice"] as? String, "output-truncated", "generation cap notice")
+        let lines = server.snapshotLines()
+        let inferenceLine = lines.last(where: { $0.hasPrefix("pcm2text inference ") })
+        CHECK(inferenceLine != nil, "generation cap inference marker")
+        if let inferenceLine = inferenceLine {
+            let logged = try jsonObject(String(inferenceLine.dropFirst("pcm2text inference ".count)))
+            CHECK_EQUAL(logged["truncated"] as? Bool, true, "generation cap logged truncated")
+            CHECK_EQUAL(logged["notice"] as? String, "output-truncated", "generation cap logged notice")
+        }
+        checkCleanStderr(lines, forbidden: [token])
+    }
+    try withServer(
+        model: model,
+        token: token,
+        arguments: ["--idle-timeout", "30"],
+        environment: [
+            "PCM2TEXT_TEST_TRANSCRIBE_GENERATION_TOKENS": "511",
+            "PCM2TEXT_TEST_TRANSCRIBE_MAX_TOKENS": "512",
+        ]
+    ) { server in
+        let port = try server.waitReady()
+        let response = try postInference(port: port, wav: shortWAV(seconds: 0.5), token: token)
+        CHECK_EQUAL(response.status, 200, "generation below cap status")
+        let payload = try jsonObject(response.body)
+        CHECK_EQUAL(payload["notice"] as? String, nil, "generation below cap has no notice")
+        CHECK_EQUAL(payload["truncated"] as? Bool, nil, "generation below cap not truncated")
     }
 }
 

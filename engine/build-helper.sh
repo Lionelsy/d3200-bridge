@@ -5,7 +5,7 @@
 # Outputs (under --out, default dist/r4):
 #   pcm2text                                    arm64 Mach-O executable
 #   pcm2text-libs/Cmlx.framework                arm64 framework (prebuilt lib)
-#   pcm2text-libs/libswiftCompatibilitySpan.dylib  Swift runtime shim
+#   pcm2text-libs/libswiftCompatibilitySpan.dylib  arm64 Swift runtime shim
 #
 # The build uses pinned upstream checkouts and the official prebuilt
 # Cmlx.xcframework archive. Shader compilation is never performed. The archive
@@ -132,6 +132,20 @@ swift_version_ok() {
   helper_version_ge "$version" 6 3
 }
 
+checkout_status_matches_patch() { # <dir> <patch>
+  local dir="$1" patch="$2" expected actual status
+  expected="$(git -C "$dir" apply --numstat "$patch" 2>/dev/null | awk '{print $3}' | LC_ALL=C sort -u)" || return 1
+  [ -n "$expected" ] || return 1
+  status="$(git -C "$dir" status --porcelain --untracked-files=all 2>/dev/null)" || return 1
+  if printf '%s\n' "$status" | awk 'NF && substr($0, 1, 2) != " M" { exit 1 }'; then
+    :
+  else
+    return 1
+  fi
+  actual="$(printf '%s\n' "$status" | awk 'NF { print substr($0, 4) }' | LC_ALL=C sort -u)"
+  [ "$actual" = "$expected" ]
+}
+
 ensure_pinned_checkout() { # <dir> <url> <tag> <commit> <patch> <applied-marker>
   local dir="$1" url="$2" tag="$3" commit="$4" patch="$5" marker="$6" head
   [ -f "$patch" ] || { echo "missing patch file: $patch" >&2; return 1; }
@@ -139,9 +153,11 @@ ensure_pinned_checkout() { # <dir> <url> <tag> <commit> <patch> <applied-marker>
     head="$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)"
     if [ "$head" = "$commit" ]; then
       if grep -qF -- "$marker" "$dir/Package.swift" 2>/dev/null \
-         && git -C "$dir" apply --reverse --check "$patch" >/dev/null 2>&1; then
+         && git -C "$dir" apply --reverse --check "$patch" >/dev/null 2>&1 \
+         && checkout_status_matches_patch "$dir" "$patch"; then
         return 0
       fi
+      echo "cached checkout $dir failed patch/status validation; re-cloning" >&2
       if git -C "$dir" apply --check "$patch" >/dev/null 2>&1; then
         if ! ( cd "$dir" && git apply "$patch" ); then
           echo "failed to apply patch: $patch" >&2
@@ -213,12 +229,22 @@ fetch_cmlx_archive() { # <url> <dest> <sha256>
   return 0
 }
 
+cmlx_tree_hash() { # <extracted-dir>
+  local dir="$1" file rel
+  [ -d "$dir" ] || return 1
+  find "$dir" \( -type f -o -type l \) -print 2>/dev/null | LC_ALL=C sort | while IFS= read -r file; do
+    rel="${file#"$dir"/}"
+    if [ -L "$file" ]; then
+      printf 'L %s %s\n' "$rel" "$(readlink "$file")"
+    elif [ -f "$file" ]; then
+      printf 'F %s %s\n' "$rel" "$(shasum -a 256 "$file" | awk '{print $1}')"
+    fi
+  done | shasum -a 256 | awk '{print $1}'
+}
+
 extract_cmlx_xcframework() { # <zip> <dest-dir>
   local zip="$1" dest="$2" tmp found
   [ -f "$zip" ] || { echo "missing Cmlx archive: $zip" >&2; return 1; }
-  if [ -d "$dest" ] && [ -f "$dest/Info.plist" ]; then
-    return 0
-  fi
   tmp="${dest}.extract.$$"
   rm -rf "$tmp"
   mkdir -p "$tmp" || return 1
@@ -240,24 +266,39 @@ extract_cmlx_xcframework() { # <zip> <dest-dir>
 }
 
 prepare_cmlx_xcframework() { # <work-dir> <url> <sha256>
-  local work="$1" url="$2" sha="$3" zip dest marker stored
+  local work="$1" url="$2" sha="$3" zip dest marker tree_marker stored stored_tree actual_tree
   zip="$work/Cmlx.xcframework.zip"
   dest="$work/Cmlx.xcframework"
   marker="$work/Cmlx.xcframework.sha256"
+  tree_marker="$work/Cmlx.xcframework.tree.sha256"
   fetch_cmlx_archive "$url" "$zip" "$sha" || return 1
   stored=""
   if [ -f "$marker" ]; then
     stored="$(tr -d '[:space:]' < "$marker" 2>/dev/null || true)"
   fi
-  if [ "$stored" != "$sha" ] && [ -d "$dest" ]; then
-    rm -rf "$dest"
+  stored_tree=""
+  if [ -f "$tree_marker" ]; then
+    stored_tree="$(tr -d '[:space:]' < "$tree_marker" 2>/dev/null || true)"
   fi
+  if [ "$stored" = "$sha" ] && [ -n "$stored_tree" ] && [ -d "$dest" ] && [ -f "$dest/Info.plist" ]; then
+    actual_tree="$(cmlx_tree_hash "$dest" 2>/dev/null || true)"
+    if [ -n "$actual_tree" ] && [ "$actual_tree" = "$stored_tree" ]; then
+      return 0
+    fi
+  fi
+  rm -rf "$dest"
   extract_cmlx_xcframework "$zip" "$dest" || return 1
   if [ -z "$(find "$dest" -type f -path '*/Cmlx.framework/Versions/A/Cmlx' -print -quit 2>/dev/null)" ]; then
     echo "extracted Cmlx.xcframework has no macOS Cmlx.framework binary" >&2
     return 1
   fi
+  actual_tree="$(cmlx_tree_hash "$dest")" || {
+    echo "failed to hash extracted Cmlx.xcframework" >&2
+    return 1
+  }
+  [ -n "$actual_tree" ] || { echo "empty Cmlx.xcframework tree hash" >&2; return 1; }
   printf '%s\n' "$sha" > "$marker"
+  printf '%s\n' "$actual_tree" > "$tree_marker"
   return 0
 }
 
@@ -348,6 +389,42 @@ thin_cmlx_framework() { # <built-framework> <staged-framework>
   fi
   if ! cmlx_framework_metallib "$dst" >/dev/null; then
     echo "Cmlx.framework is missing Resources/default.metallib" >&2
+    return 1
+  fi
+  return 0
+}
+
+thin_span_dylib() { # <toolchain-dylib> <staged-dylib>
+  local src="$1" dst="$2" tmp archs norm
+  if [ ! -f "$src" ] || [ -L "$src" ]; then
+    echo "missing $SPAN_DYLIB_NAME in the active Swift toolchain: $src" >&2
+    return 1
+  fi
+  archs="$(lipo -archs "$src" 2>&1)" || { echo "lipo -archs failed for $SPAN_DYLIB_NAME: $archs" >&2; return 1; }
+  norm="$(normalize_arch_list "$archs")"
+  case " $norm " in
+    *" arm64 "*) ;;
+    *)
+      echo "$SPAN_DYLIB_NAME has no arm64 slice: ${norm:-<empty>}" >&2
+      return 1
+      ;;
+  esac
+  mkdir -p "$(dirname "$dst")" || return 1
+  tmp="$dst.arm64.$$"
+  rm -f "$tmp"
+  if [ "$norm" = "arm64" ]; then
+    cp "$src" "$tmp" || { rm -f "$tmp"; return 1; }
+  else
+    if ! lipo "$src" -thin arm64 -output "$tmp"; then
+      echo "failed to thin $SPAN_DYLIB_NAME to arm64" >&2
+      rm -f "$tmp"
+      return 1
+    fi
+  fi
+  chmod 0755 "$tmp" || { rm -f "$tmp"; return 1; }
+  mv -f "$tmp" "$dst" || { rm -f "$tmp"; return 1; }
+  if ! check_arch_arm64_only "$dst"; then
+    echo "$SPAN_DYLIB_NAME is not arm64-only after thinning" >&2
     return 1
   fi
   return 0
@@ -617,17 +694,34 @@ check_install_name() { # <binary> <expected>
 check_symbols_xkcp() { # <binary>
   local bin="$1" all hits
   if ! all="$(nm -a "$bin" 2>&1)"; then
-    case "$all" in
-      *"no symbols"*) all="" ;;
-      *)
-        printf 'nm failed: %s\n' "$all"
-        return 1
-        ;;
-    esac
+    printf 'nm failed: %s\n' "$(printf '%s' "$all" | head -n 1)"
+    return 1
+  fi
+  if [ -z "$all" ] || printf '%s\n' "$all" | grep -q 'no symbols'; then
+    printf 'nm reported no symbols\n'
+    return 1
   fi
   hits="$(printf '%s\n' "$all" | grep -Ei "$HELPER_XKCP_SYMBOL_PATTERN" | head -n 3 || true)"
   if [ -n "$hits" ]; then
     printf 'forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s): %s\n' "$(printf '%s' "$hits" | tr '\n' ' ')"
+    return 1
+  fi
+  return 0
+}
+
+check_no_build_paths() { # <binary>
+  local bin="$1" all hits
+  if ! all="$(nm -a "$bin" 2>&1)"; then
+    printf 'nm failed: %s\n' "$(printf '%s' "$all" | head -n 1)"
+    return 1
+  fi
+  hits="$(printf '%s\n' "$all" | awk -v home="${HOME:-}" -v pwd="${PWD:-}" '
+    (home != "" && index($0, home "/") > 0) ||
+    (pwd != "" && index($0, pwd "/") > 0) ||
+    $0 ~ / (SO|OSO) \// { print }
+  ' | head -n 3)"
+  if [ -n "$hits" ]; then
+    printf 'build-host absolute path(s) in symbols: %s\n' "$(printf '%s' "$hits" | tr '\n' ' ')"
     return 1
   fi
   return 0
@@ -688,6 +782,7 @@ verify_helper_binary() { # <binary>
   check_rpaths_contract "$bin" main || return 1
   check_deps_contract "$bin" main || return 1
   check_symbols_xkcp "$bin" || return 1
+  check_no_build_paths "$bin" || return 1
   check_strings_markers "$bin" || return 1
   if ! codesign --verify --strict "$bin" >/dev/null 2>&1; then
     echo "helper signature verification failed" >&2
@@ -740,7 +835,7 @@ verify_span_dylib() { # <dylib>
     echo "libswiftCompatibilitySpan.dylib missing: $dylib" >&2
     return 1
   fi
-  check_has_arm64_slice "$dylib" || return 1
+  check_arch_arm64_only "$dylib" || return 1
   if ! minos="$(binary_arch_minos "$dylib" arm64)"; then
     echo "libswiftCompatibilitySpan.dylib minos missing for arm64" >&2
     return 1
@@ -865,7 +960,7 @@ main() {
   mlx_patch="$patches_dir/$MLX_SWIFT_PATCH_NAME"
   audio_patch="$patches_dir/$MLX_AUDIO_PATCH_NAME"
 
-  for tool in swift git curl shasum unzip lipo vtool otool nm codesign install_name_tool strings xcrun; do
+  for tool in swift git curl shasum unzip lipo vtool otool nm codesign install_name_tool strings strip xcrun; do
     command -v "$tool" >/dev/null 2>&1 || fail "required tool not found: $tool"
   done
   [ -f "$engine/Package.swift" ] || fail "missing $engine/Package.swift"
@@ -918,10 +1013,8 @@ main() {
     || fail "failed to assemble $CMLX_FRAMEWORK_NAME"
   span="$(locate_swift_compat_span)" \
     || fail "could not locate $SPAN_DYLIB_NAME in the active Swift toolchain"
-  cp "$span" "$STAGE_DIR/$HELPER_SIDECAR_DIR/$SPAN_DYLIB_NAME" \
-    || fail "cannot copy $SPAN_DYLIB_NAME"
-  chmod 0755 "$STAGE_DIR/$HELPER_SIDECAR_DIR/$SPAN_DYLIB_NAME" \
-    || fail "cannot chmod $SPAN_DYLIB_NAME"
+  thin_span_dylib "$span" "$STAGE_DIR/$HELPER_SIDECAR_DIR/$SPAN_DYLIB_NAME" \
+    || fail "failed to thin $SPAN_DYLIB_NAME to arm64"
   fw_bin="$(cmlx_framework_binary "$STAGE_DIR/$HELPER_SIDECAR_DIR/$CMLX_FRAMEWORK_NAME")" \
     || fail "staged $CMLX_FRAMEWORK_NAME has no binary"
   strip_absolute_rpaths "$fw_bin" || fail "failed to clean $CMLX_FRAMEWORK_NAME rpaths"
@@ -929,6 +1022,7 @@ main() {
     || fail "failed to clean $SPAN_DYLIB_NAME rpaths"
   normalize_helper_rpaths "$STAGE_DIR/pcm2text" "$HELPER_RPATH" \
     || fail "failed to normalize helper rpaths"
+  strip -x "$STAGE_DIR/pcm2text" || fail "failed to strip helper debug symbols"
   sign_ad_hoc "$STAGE_DIR/pcm2text" "$HELPER_IDENTIFIER" || fail "failed to sign helper"
   sign_ad_hoc "$STAGE_DIR/$HELPER_SIDECAR_DIR/$CMLX_FRAMEWORK_NAME" \
     || fail "failed to sign $CMLX_FRAMEWORK_NAME"

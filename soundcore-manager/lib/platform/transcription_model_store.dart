@@ -5,14 +5,17 @@
 // Layout (owned by AppPaths):
 //   <support>/AnkerRecorder/transcription-models/<modelId>/model/<relPath>
 //   <support>/AnkerRecorder/transcription-models/<modelId>/manifest.json
-//   <support>/AnkerRecorder/transcription-models/<modelId>/.staging/<runId>/<relPath>.part
+//   <support>/AnkerRecorder/transcription-models/<modelId>/.staging/<relPath>.part
 //   <support>/AnkerRecorder/transcription-models/<modelId>/.trash/<stamp>
 //
 // State machine: notDownloaded -> downloading -> verifying -> ready | failed.
 // Every file is pinned to the catalog's exact byte size and SHA-256; a custom
 // mirror root URL is only a transport override and never weakens those checks.
-// Cancellation and terminal failures discard the staging directory and keep
-// any previously committed `model/` directory untouched.
+// Staging is deterministic per model: cancellation and transient network
+// failures keep valid `.part` and verified staged files so a later download or
+// app launch can resume across processes; only size / SHA-256 / invalid-range
+// mismatches discard the affected `.part`. Previously committed `model/`
+// directories stay untouched until an atomic commit.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -130,7 +133,9 @@ class TranscriptionModelErrorInfo {
 /// the settings UI.
 TranscriptionModelErrorInfo describeTranscriptionModelError(String? error) {
   if (error == null || error.isEmpty) {
-    return const TranscriptionModelErrorInfo(TranscriptionModelErrorKind.generic);
+    return const TranscriptionModelErrorInfo(
+      TranscriptionModelErrorKind.generic,
+    );
   }
   if (error.startsWith(TranscriptionModelErrors.httpStatusPrefix)) {
     final code = int.tryParse(
@@ -142,7 +147,9 @@ TranscriptionModelErrorInfo describeTranscriptionModelError(String? error) {
         httpStatus: code,
       );
     }
-    return const TranscriptionModelErrorInfo(TranscriptionModelErrorKind.generic);
+    return const TranscriptionModelErrorInfo(
+      TranscriptionModelErrorKind.generic,
+    );
   }
   final kind = switch (error) {
     TranscriptionModelErrors.invalidModel =>
@@ -166,7 +173,8 @@ TranscriptionModelErrorInfo describeTranscriptionModelError(String? error) {
     TranscriptionModelErrors.checksumMismatch =>
       TranscriptionModelErrorKind.checksumMismatch,
     TranscriptionModelErrors.invalidModelDir ||
-    TranscriptionModelErrors.missingFile => TranscriptionModelErrorKind.invalidFile,
+    TranscriptionModelErrors.missingFile =>
+      TranscriptionModelErrorKind.invalidFile,
     TranscriptionModelErrors.manifestWriteFailed =>
       TranscriptionModelErrorKind.manifestWriteFailed,
     TranscriptionModelErrors.proxyUnsupported =>
@@ -193,12 +201,14 @@ class TranscriptionModelStore extends ChangeNotifier {
     DateTime Function()? now,
     Duration bodyIdleTimeout = const Duration(seconds: 30),
     Duration responseHeaderTimeout = const Duration(seconds: 30),
+    Duration fileRetryBaseDelay = const Duration(milliseconds: 100),
   }) : _platform = platform,
        _httpClientFactory = httpClientFactory,
        _rootOverride = rootOverride,
        _now = now,
        _bodyIdleTimeout = bodyIdleTimeout,
-       _responseHeaderTimeout = responseHeaderTimeout;
+       _responseHeaderTimeout = responseHeaderTimeout,
+       _fileRetryBaseDelay = fileRetryBaseDelay;
 
   /// Process-wide store used by the app.
   static TranscriptionModelStore get instance =>
@@ -214,15 +224,11 @@ class TranscriptionModelStore extends ChangeNotifier {
     _debugInstance = value;
   }
 
-  /// Test-only staging run id override. When null, every download creates a
-  /// fresh `<runId>` directory under `<modelId>/.staging/`.
-  @visibleForTesting
-  static String? debugRunIdOverride;
-
   static final RegExp _sha256Pattern = RegExp(r'^[0-9a-f]{64}$');
   static const Duration _progressNotifyInterval = Duration(milliseconds: 100);
   static const int _manifestSchema = 2;
   static const int _maxConcurrentFileDownloads = 3;
+  static const int _maxFileAttempts = 3;
   static const String _manifestConfigPath = 'config.json';
   static const String _modelWeightsName = 'model.safetensors';
   static const String _modelIndexName = 'model.safetensors.index.json';
@@ -272,6 +278,7 @@ class TranscriptionModelStore extends ChangeNotifier {
   final DateTime Function()? _now;
   final Duration _bodyIdleTimeout;
   final Duration _responseHeaderTimeout;
+  final Duration _fileRetryBaseDelay;
 
   final Map<String, TranscriptionModelState> _states =
       <String, TranscriptionModelState>{};
@@ -282,7 +289,7 @@ class TranscriptionModelStore extends ChangeNotifier {
       };
 
   bool _disposed = false;
-  int _runSequence = 0;
+  int _generation = 0;
 
   ModelTransferPlatform get _platformOrInstance =>
       _platform ?? ModelTransferPlatform.instance;
@@ -364,12 +371,16 @@ class TranscriptionModelStore extends ChangeNotifier {
   /// Before scanning, legacy single-file manifests/directories and stale
   /// staging, partial and trash remnants are migrated and cleaned up.
   Future<void> refresh() async {
+    final generation = ++_generation;
     await _migrateAndCleanup();
+    if (_disposed || generation != _generation) return;
     var changed = false;
     for (final model in _knownModels.values.toList(growable: false)) {
       if (_active.containsKey(model.id)) continue;
       final TranscriptionModelState next;
       final ready = await readyDirectory(model);
+      if (_disposed || generation != _generation) return;
+      if (_active.containsKey(model.id)) continue;
       if (ready != null) {
         next = TranscriptionModelState(
           modelId: model.id,
@@ -378,10 +389,22 @@ class TranscriptionModelStore extends ChangeNotifier {
           totalBytes: model.bytes,
         );
       } else {
+        int stagedBytes = 0;
+        try {
+          final stagingDir = await _stagingRootFor(model.id);
+          if (_disposed || generation != _generation) return;
+          if (_active.containsKey(model.id)) continue;
+          stagedBytes = await _stagedBytesFor(model, stagingDir);
+        } catch (_) {
+          stagedBytes = 0;
+        }
+        if (_disposed || generation != _generation) return;
+        if (_active.containsKey(model.id)) continue;
+        if (stagedBytes > model.bytes) stagedBytes = model.bytes;
         next = TranscriptionModelState(
           modelId: model.id,
           status: TranscriptionModelStatus.notDownloaded,
-          downloadedBytes: 0,
+          downloadedBytes: stagedBytes,
           totalBytes: model.bytes,
         );
       }
@@ -404,6 +427,7 @@ class TranscriptionModelStore extends ChangeNotifier {
     final active = _active[model.id];
     if (active != null) return active.future;
     _knownModels[model.id] = model;
+    _generation++;
     final task = _ActiveDownload(model);
     final completer = Completer<void>();
     task.future = completer.future;
@@ -412,8 +436,8 @@ class TranscriptionModelStore extends ChangeNotifier {
     return completer.future;
   }
 
-  /// Cancels an active download or verification, discards its staging
-  /// directory and keeps any previously committed `model/` directory.
+  /// Cancels an active download or verification, keeps valid staged bytes for
+  /// a later resume and preserves any previously committed `model/` directory.
   ///
   /// Does nothing when the model is idle and never throws.
   Future<void> cancel(String modelId) async {
@@ -436,6 +460,7 @@ class TranscriptionModelStore extends ChangeNotifier {
     if (_active.containsKey(modelId)) {
       await cancel(modelId);
     }
+    _generation++;
     final model =
         _knownModels[modelId] ?? TranscriptionModelCatalog.byId(modelId);
     try {
@@ -466,6 +491,7 @@ class TranscriptionModelStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _generation++;
     for (final task in _active.values.toList(growable: false)) {
       task.cancelRequested = true;
       task.stopRequested = true;
@@ -616,15 +642,14 @@ class TranscriptionModelStore extends ChangeNotifier {
       return;
     }
 
-    final String runId;
     final Directory stagingDir;
     try {
-      runId = _nextRunId();
-      stagingDir = await _stagingDirectoryFor(model.id, runId);
+      stagingDir = await _stagingRootFor(model.id);
     } catch (_) {
       await _fail(task, model, TranscriptionModelErrors.ioFailed);
       return;
     }
+    task.stagingDir = stagingDir;
 
     final int available;
     try {
@@ -652,8 +677,6 @@ class TranscriptionModelStore extends ChangeNotifier {
       await _fail(task, model, TranscriptionModelErrors.ioFailed);
       return;
     }
-    task.runId = runId;
-    task.stagingDir = stagingDir;
     task.progress.clear();
     for (final file in model.files) {
       task.progress[file.path] = await _stagedFileBytesFor(stagingDir, file);
@@ -758,7 +781,8 @@ class TranscriptionModelStore extends ChangeNotifier {
           );
         }
         if (_taskStopped(task)) {
-          if (task.failureError == null && !task.cancelRequested &&
+          if (task.failureError == null &&
+              !task.cancelRequested &&
               outcome.kind == _OutcomeKind.failure) {
             task.failureError =
                 outcome.failure ?? TranscriptionModelErrors.ioFailed;
@@ -800,12 +824,11 @@ class TranscriptionModelStore extends ChangeNotifier {
     TranscriptionModelFile file,
     List<TranscriptionModelSource> candidates,
   ) async {
-    final String runId = task.runId!;
     final File partFile;
     final File stagedFile;
     try {
-      partFile = await _stagingPartFileFor(model.id, runId, file.path);
-      stagedFile = await _stagingFileFor(model.id, runId, file.path);
+      partFile = await _stagingPartFileFor(model.id, file.path);
+      stagedFile = await _stagingFileFor(model.id, file.path);
     } catch (_) {
       return const _DownloadOutcome(
         kind: _OutcomeKind.failure,
@@ -960,73 +983,105 @@ class TranscriptionModelStore extends ChangeNotifier {
     File partFile,
   ) async {
     var lastFailure = TranscriptionModelErrors.networkFailed;
-    for (final source in candidates) {
-      if (_taskStopped(task)) {
-        return const _DownloadOutcome(kind: _OutcomeKind.cancelled);
-      }
-      final Uri? uri = _parseHttpUri(source.urlFor(file.path));
-      if (uri == null) {
-        lastFailure = TranscriptionModelErrors.invalidSource;
-        continue;
-      }
-      final existing = await _partBytesForAttempt(partFile, file.bytes);
-      task.progress[file.path] = existing;
-      _pushProgress(task, model);
-      final direct = await _attemptTransfer(
-        task,
-        model,
-        file,
-        source,
-        uri,
-        partFile,
-        existingBytes: existing,
-      );
-      if (direct.kind == _OutcomeKind.cancelled) return direct;
-      if (direct.kind == _OutcomeKind.success) return direct;
-      lastFailure = direct.failure ?? lastFailure;
-      if (_shouldDiscardPartial(lastFailure)) {
-        await _deletePartIfExists(partFile);
-        task.progress[file.path] = 0;
-        _pushProgress(task, model);
-      }
-
-      if (!direct.fatal &&
-          source.kind == TranscriptionModelSourceKind.huggingFace) {
-        final proxy = await _resolveProxyFor(task, uri);
+    for (var attempt = 0; attempt < _maxFileAttempts; attempt++) {
+      if (attempt > 0) {
+        final delayMs =
+            _fileRetryBaseDelay.inMilliseconds * (1 << (attempt - 1));
+        if (delayMs > 0) {
+          await Future<void>.delayed(Duration(milliseconds: delayMs));
+        }
         if (_taskStopped(task)) {
           return const _DownloadOutcome(kind: _OutcomeKind.cancelled);
         }
-        if (proxy.unsupported) {
-          lastFailure = TranscriptionModelErrors.proxyUnsupported;
-        } else if (proxy.directive != null) {
-          final retryExisting = await _partBytesForAttempt(
-            partFile,
-            file.bytes,
-          );
-          task.progress[file.path] = retryExisting;
+      }
+      var retryable = false;
+      for (final source in candidates) {
+        if (_taskStopped(task)) {
+          return const _DownloadOutcome(kind: _OutcomeKind.cancelled);
+        }
+        final Uri? uri = _parseHttpUri(source.urlFor(file.path));
+        if (uri == null) {
+          lastFailure = TranscriptionModelErrors.invalidSource;
+          continue;
+        }
+        final existing = await _partBytesForAttempt(partFile, file.bytes);
+        task.progress[file.path] = existing;
+        _pushProgress(task, model);
+        final direct = await _attemptTransfer(
+          task,
+          model,
+          file,
+          source,
+          uri,
+          partFile,
+          existingBytes: existing,
+        );
+        if (direct.kind == _OutcomeKind.cancelled) return direct;
+        if (direct.kind == _OutcomeKind.success) return direct;
+        lastFailure = direct.failure ?? lastFailure;
+        if (_isTransientFailure(direct)) retryable = true;
+        if (_shouldDiscardPartial(lastFailure)) {
+          await _deletePartIfExists(partFile);
+          task.progress[file.path] = 0;
           _pushProgress(task, model);
-          final retried = await _attemptTransfer(
-            task,
-            model,
-            file,
-            source,
-            uri,
-            partFile,
-            existingBytes: retryExisting,
-            proxyDirective: proxy.directive,
-          );
-          if (retried.kind == _OutcomeKind.cancelled) return retried;
-          if (retried.kind == _OutcomeKind.success) return retried;
-          lastFailure = retried.failure ?? lastFailure;
-          if (_shouldDiscardPartial(lastFailure)) {
-            await _deletePartIfExists(partFile);
-            task.progress[file.path] = 0;
+        }
+
+        if (!direct.fatal &&
+            source.kind == TranscriptionModelSourceKind.huggingFace) {
+          final proxy = await _resolveProxyFor(task, uri);
+          if (_taskStopped(task)) {
+            return const _DownloadOutcome(kind: _OutcomeKind.cancelled);
+          }
+          if (proxy.unsupported) {
+            lastFailure = TranscriptionModelErrors.proxyUnsupported;
+            retryable = false;
+          } else if (proxy.directive != null) {
+            final retryExisting = await _partBytesForAttempt(
+              partFile,
+              file.bytes,
+            );
+            task.progress[file.path] = retryExisting;
             _pushProgress(task, model);
+            final retried = await _attemptTransfer(
+              task,
+              model,
+              file,
+              source,
+              uri,
+              partFile,
+              existingBytes: retryExisting,
+              proxyDirective: proxy.directive,
+            );
+            if (retried.kind == _OutcomeKind.cancelled) return retried;
+            if (retried.kind == _OutcomeKind.success) return retried;
+            lastFailure = retried.failure ?? lastFailure;
+            if (_isTransientFailure(retried)) retryable = true;
+            if (_shouldDiscardPartial(lastFailure)) {
+              await _deletePartIfExists(partFile);
+              task.progress[file.path] = 0;
+              _pushProgress(task, model);
+            }
           }
         }
       }
+      if (!retryable) break;
     }
     return _DownloadOutcome(kind: _OutcomeKind.failure, failure: lastFailure);
+  }
+
+  bool _isTransientFailure(_DownloadOutcome outcome) {
+    if (outcome.fatal) return false;
+    final failure = outcome.failure;
+    if (failure == TranscriptionModelErrors.networkFailed) return true;
+    if (failure == null) return false;
+    if (failure.startsWith(TranscriptionModelErrors.httpStatusPrefix)) {
+      final code = int.tryParse(
+        failure.substring(TranscriptionModelErrors.httpStatusPrefix.length),
+      );
+      if (code == null) return false;
+      return code == 408 || code == 429 || code >= 500;
+    }
+    return false;
   }
 
   Future<_DownloadOutcome> _attemptTransfer(
@@ -1220,9 +1275,8 @@ class TranscriptionModelStore extends ChangeNotifier {
 
   bool _contentRangeMatches(String? header, int offset, int totalBytes) {
     if (header == null) return false;
-    final match = RegExp(
-      r'^bytes (\d+)-(\d+)/(\d+|\*)$',
-    ).firstMatch(header.trim());
+    final match = RegExp(r'^bytes (\d+)-(\d+)/(\d+|\*)$')
+        .firstMatch(header.trim());
     if (match == null) return false;
     final start = int.tryParse(match.group(1)!);
     final end = int.tryParse(match.group(2)!);
@@ -1303,11 +1357,15 @@ class TranscriptionModelStore extends ChangeNotifier {
     TranscriptionModel model,
   ) async {
     await _cleanupTask(task);
+    final stagedBytes = await _stagedBytesFor(
+      model,
+      await _stagingRootFor(model.id),
+    );
     _setState(
       TranscriptionModelState(
         modelId: model.id,
         status: TranscriptionModelStatus.notDownloaded,
-        downloadedBytes: 0,
+        downloadedBytes: stagedBytes,
         totalBytes: model.bytes,
       ),
     );
@@ -1315,35 +1373,58 @@ class TranscriptionModelStore extends ChangeNotifier {
 
   bool _shouldDiscardPartial(String error) =>
       error == TranscriptionModelErrors.sizeMismatch ||
-      error == TranscriptionModelErrors.checksumMismatch;
+      error == TranscriptionModelErrors.checksumMismatch ||
+      error == TranscriptionModelErrors.contentLengthMismatch ||
+      error == '${TranscriptionModelErrors.httpStatusPrefix}206';
+
+  bool _shouldDiscardStagingOnFailure(String error) =>
+      error == TranscriptionModelErrors.invalidModel ||
+      error == TranscriptionModelErrors.invalidModelDir ||
+      error == TranscriptionModelErrors.missingFile ||
+      error == TranscriptionModelErrors.manifestWriteFailed ||
+      error == TranscriptionModelErrors.sizeMismatch ||
+      error == TranscriptionModelErrors.checksumMismatch ||
+      error == TranscriptionModelErrors.contentLengthMismatch ||
+      error == '${TranscriptionModelErrors.httpStatusPrefix}206';
 
   Future<void> _fail(
     _ActiveDownload task,
     TranscriptionModel model,
     String error,
   ) async {
-    await _cleanupTask(task);
+    final discardStaging = _shouldDiscardStagingOnFailure(error);
+    await _cleanupTask(task, discardStaging: discardStaging);
+    final stagedBytes = discardStaging
+        ? 0
+        : await _stagedBytesFor(model, await _stagingRootFor(model.id));
     _setState(
       TranscriptionModelState(
         modelId: model.id,
         status: TranscriptionModelStatus.failed,
-        downloadedBytes: 0,
+        downloadedBytes: stagedBytes,
         totalBytes: model.bytes,
         error: error,
       ),
     );
   }
 
-  Future<void> _cleanupTask(_ActiveDownload task) async {
+  Future<void> _cleanupTask(
+    _ActiveDownload task, {
+    bool discardStaging = false,
+  }) async {
     await _closeTaskHandles(task);
     final stagingDir = task.stagingDir;
-    task.stagingDir = null;
-    if (stagingDir != null) {
+    if (stagingDir == null) return;
+    if (discardStaging) {
+      task.stagingDir = null;
       try {
-        if (await stagingDir.exists()) await stagingDir.delete(recursive: true);
+        if (await stagingDir.exists()) {
+          await stagingDir.delete(recursive: true);
+        }
       } catch (_) {}
-      await _cleanupEmptyDirectory(stagingDir.parent);
+      return;
     }
+    await _cleanupEmptyDirectory(stagingDir);
   }
 
   Future<void> _closeTaskHandles(_ActiveDownload task) async {
@@ -1356,7 +1437,10 @@ class TranscriptionModelStore extends ChangeNotifier {
     }
   }
 
-  Future<void> _closeHandle(_ActiveDownload task, RandomAccessFile handle) async {
+  Future<void> _closeHandle(
+    _ActiveDownload task,
+    RandomAccessFile handle,
+  ) async {
     task.partHandles.remove(handle);
     try {
       await handle.close();
@@ -1409,9 +1493,18 @@ class TranscriptionModelStore extends ChangeNotifier {
 
   Future<int> _partBytesForAttempt(File partFile, int totalBytes) async {
     try {
-      if (!await partFile.exists()) return 0;
+      if (!await _isRegularFile(partFile.path)) {
+        if (await FileSystemEntity.type(partFile.path, followLinks: false) !=
+            FileSystemEntityType.notFound) {
+          await _deletePartIfExists(partFile);
+        }
+        return 0;
+      }
       final length = await partFile.length();
-      if (length <= 0) return 0;
+      if (length <= 0) {
+        await _deletePartIfExists(partFile);
+        return 0;
+      }
       if (length <= totalBytes) return length;
       await _deletePartIfExists(partFile);
       return 0;
@@ -1502,10 +1595,7 @@ class TranscriptionModelStore extends ChangeNotifier {
     Directory dir,
   ) async {
     try {
-      final dirType = await FileSystemEntity.type(
-        dir.path,
-        followLinks: false,
-      );
+      final dirType = await FileSystemEntity.type(dir.path, followLinks: false);
       if (dirType != FileSystemEntityType.directory) {
         return TranscriptionModelErrors.invalidModelDir;
       }
@@ -1821,10 +1911,7 @@ class TranscriptionModelStore extends ChangeNotifier {
     await _deleteDirectoryIfExists(rootTrash);
   }
 
-  Future<void> _cleanupModelDirectory(
-    String modelId,
-    Directory entity,
-  ) async {
+  Future<void> _cleanupModelDirectory(String modelId, Directory entity) async {
     final File manifestFile;
     final Directory modelDir;
     try {
@@ -1842,7 +1929,24 @@ class TranscriptionModelStore extends ChangeNotifier {
         await _trashLegacyModelDirectory(modelId, entity);
         return;
       }
-      await _cleanInternalResiduals(modelId, entity, manifestFile);
+      // A crash between moving the old model into `.trash/` and moving the
+      // new staging directory into `model/` leaves `model/` missing while the
+      // last good model still sits in `.trash/`. Recover it before cleanup
+      // deletes trash residuals.
+      await _recoverTrashIfModelMissing(modelId, modelDir);
+      final model =
+          _knownModels[modelId] ?? TranscriptionModelCatalog.byId(modelId);
+      var ready = false;
+      if (model != null && _manifestMatches(model, manifest)) {
+        ready = await readyDirectory(model) != null;
+      }
+      await _cleanInternalResiduals(
+        modelId,
+        entity,
+        manifestFile,
+        cleanStaging: ready,
+        cleanTrash: true,
+      );
       return;
     }
     final modelDirType = await FileSystemEntity.type(
@@ -1850,9 +1954,32 @@ class TranscriptionModelStore extends ChangeNotifier {
       followLinks: false,
     );
     if (modelDirType == FileSystemEntityType.notFound) {
+      final stagingRoot = await _stagingRootFor(modelId);
+      var stagingHasEntries = false;
+      try {
+        if (await stagingRoot.exists()) {
+          stagingHasEntries =
+              (await stagingRoot.list(followLinks: false).toList()).isNotEmpty;
+        }
+      } catch (_) {
+        stagingHasEntries = false;
+      }
+      if (stagingHasEntries) {
+        // A first download interrupted before a manifest was written keeps
+        // its deterministic staging directory for cross-run resume.
+        await _cleanInternalResiduals(
+          modelId,
+          entity,
+          manifestFile,
+          cleanStaging: false,
+          cleanTrash: true,
+        );
+        return;
+      }
       var hasEntries = false;
       try {
-        hasEntries = (await entity.list(followLinks: false).toList()).isNotEmpty;
+        hasEntries =
+            (await entity.list(followLinks: false).toList()).isNotEmpty;
       } catch (_) {
         hasEntries = false;
       }
@@ -1863,20 +1990,57 @@ class TranscriptionModelStore extends ChangeNotifier {
     }
     // A model directory without a readable manifest is left intact (it is
     // not ready and may be a tampered manifest); remove only transient junk.
-    await _cleanInternalResiduals(modelId, entity, manifestFile);
+    // Keep any deterministic staging tree so a failed attempt can resume.
+    await _cleanInternalResiduals(
+      modelId,
+      entity,
+      manifestFile,
+      cleanStaging: false,
+      cleanTrash: true,
+    );
+  }
+
+  Future<void> _recoverTrashIfModelMissing(
+    String modelId,
+    Directory modelDir,
+  ) async {
+    try {
+      final modelDirType = await FileSystemEntity.type(
+        modelDir.path,
+        followLinks: false,
+      );
+      if (modelDirType != FileSystemEntityType.notFound) return;
+      final trashRoot = await _trashRootFor(modelId);
+      final rootType = await FileSystemEntity.type(
+        trashRoot.path,
+        followLinks: false,
+      );
+      if (rootType != FileSystemEntityType.directory) return;
+      final entries = await trashRoot.list(followLinks: false).toList();
+      final directories = entries.whereType<Directory>().toList(growable: false)
+        ..sort((a, b) => a.path.compareTo(b.path));
+      if (directories.isEmpty) return;
+      await directories.last.rename(modelDir.path);
+    } catch (_) {}
   }
 
   Future<void> _cleanInternalResiduals(
     String modelId,
     Directory entity,
-    File manifestFile,
-  ) async {
-    try {
-      await _deleteDirectoryIfExists(await _stagingRootFor(modelId));
-    } catch (_) {}
-    try {
-      await _deleteDirectoryIfExists(await _trashRootFor(modelId));
-    } catch (_) {}
+    File manifestFile, {
+    required bool cleanStaging,
+    bool cleanTrash = true,
+  }) async {
+    if (cleanStaging) {
+      try {
+        await _deleteDirectoryIfExists(await _stagingRootFor(modelId));
+      } catch (_) {}
+    }
+    if (cleanTrash) {
+      try {
+        await _deleteDirectoryIfExists(await _trashRootFor(modelId));
+      } catch (_) {}
+    }
     try {
       final children = await entity.list(followLinks: false).toList();
       for (final child in children) {
@@ -2008,38 +2172,15 @@ class TranscriptionModelStore extends ChangeNotifier {
     return Directory(await _rebasePath(canonical.path));
   }
 
-  Future<Directory> _stagingDirectoryFor(String modelId, String runId) async {
-    final canonical = await AppPaths.transcriptionModelStagingDirectory(
-      modelId,
-      runId,
-    );
-    return Directory(await _rebasePath(canonical.path));
+  Future<File> _stagingFileFor(String modelId, String relativePath) async {
+    final root = await _stagingRootFor(modelId);
+    AppPaths.validateTranscriptionModelRelativePath(relativePath);
+    return File(p.joinAll(<String>[root.path, ...relativePath.split('/')]));
   }
 
-  Future<File> _stagingFileFor(
-    String modelId,
-    String runId,
-    String relativePath,
-  ) async {
-    final canonical = await AppPaths.transcriptionModelStagingFile(
-      modelId,
-      runId,
-      relativePath,
-    );
-    return File(await _rebasePath(canonical.path));
-  }
-
-  Future<File> _stagingPartFileFor(
-    String modelId,
-    String runId,
-    String relativePath,
-  ) async {
-    final canonical = await AppPaths.transcriptionModelStagingPartFile(
-      modelId,
-      runId,
-      relativePath,
-    );
-    return File(await _rebasePath(canonical.path));
+  Future<File> _stagingPartFileFor(String modelId, String relativePath) async {
+    final staged = await _stagingFileFor(modelId, relativePath);
+    return File('${staged.path}$_partSuffix');
   }
 
   Future<Directory> _trashRootFor(String modelId) async {
@@ -2166,13 +2307,6 @@ class TranscriptionModelStore extends ChangeNotifier {
     }
   }
 
-  String _nextRunId() {
-    final override = debugRunIdOverride;
-    if (override != null) return override;
-    final now = _now?.call() ?? DateTime.now();
-    return 'run-${now.toUtc().microsecondsSinceEpoch}-${_runSequence++}';
-  }
-
   String? _validateMirrorUrl(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return null;
@@ -2203,7 +2337,6 @@ final class _ActiveDownload {
   bool cancelRequested = false;
   bool stopRequested = false;
   String? failureError;
-  String? runId;
   Directory? stagingDir;
   final Set<HttpClient> clients = <HttpClient>{};
   final Set<HttpClientRequest> requests = <HttpClientRequest>{};

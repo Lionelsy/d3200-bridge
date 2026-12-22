@@ -112,6 +112,7 @@ pcm2text_otool_deps
 pcm2text_check_otool
 pcm2text_check_install_name
 pcm2text_check_symbols
+pcm2text_check_build_paths
 pcm2text_check_strings
 pcm2text_framework_binary
 pcm2text_framework_metallib
@@ -451,6 +452,10 @@ LOWER_XKCP_HELPER="$WORK/pcm2text-lower-xkcp"
 build_helper "$LOWER_XKCP_HELPER" "$WORK/main-good.c" 14.0 both \
   -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" "$WORK/sym-lower.c" \
   || { echo "lower-xkcp helper fixture failed" >&2; exit 2; }
+DEBUG_PATH_HELPER="$WORK/pcm2text-debug-path"
+build_helper "$DEBUG_PATH_HELPER" "$WORK/main-good.c" 14.0 both \
+  -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" -g \
+  || { echo "debug-path helper fixture failed" >&2; exit 2; }
 MISSING_MARKER="$WORK/pcm2text-missing-marker"
 build_helper "$MISSING_MARKER" "$WORK/main-missing-marker.c" 14.0 both \
   -Wl,-rpath,"$PCM2TEXT_HELPER_RPATH" \
@@ -782,6 +787,8 @@ run_r4 pcm2text_check_symbols "$LOWER_XKCP_HELPER"; expect_check_fail "check_sym
 run_r4 pcm2text_check_symbols "$FW_XKCP/Versions/A/Cmlx"; expect_check_fail "check_symbols rejects framework Keccak symbol" "forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s)"
 run_r4 pcm2text_check_symbols "$SPAN_XKCP"; expect_check_fail "check_symbols rejects span FIPS202 symbol" "forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s)"
 run_r4 pcm2text_check_symbols "$WORK/does-not-exist"; expect_check_fail "check_symbols reports nm failure" "nm failed"
+run_r4 pcm2text_check_build_paths "$GOOD"; expect_check_pass "check_build_paths accepts helper without STAB paths"
+run_r4 pcm2text_check_build_paths "$DEBUG_PATH_HELPER"; expect_check_fail "check_build_paths rejects debug STAB source paths" "build-host absolute path(s) in symbols"
 
 run_r4 pcm2text_check_strings "$GOOD"; expect_check_pass "check_strings accepts all required markers"
 run_r4 pcm2text_check_strings "$MISSING_MARKER"; expect_check_fail "check_strings reports missing marker" "missing marker '{\"status\":\"loading model\"}'"
@@ -874,6 +881,8 @@ run_r4 check_pcm2text_binary "$NO_SPAN" "fixture helper" dist
 expect_r4_fail "helper missing span dylib is rejected" "failed the otool -L check" BAD "missing required dependency: libswiftCompatibilitySpan.dylib"
 run_r4 check_pcm2text_binary "$XKCP_HELPER" "fixture helper" dist
 expect_r4_fail "helper with XKCP symbol is rejected" "failed the symbol check" BAD "forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s)"
+run_r4 check_pcm2text_binary "$DEBUG_PATH_HELPER" "fixture helper" dist
+expect_r4_fail "helper with build-host STAB paths is rejected" "failed the build-path check" BAD "build-host absolute path(s) in symbols"
 run_r4 check_pcm2text_binary "$MISSING_MARKER" "fixture helper" dist
 expect_r4_fail "helper missing required marker is rejected" "failed the marker check" BAD "missing marker '{\"status\":\"loading model\"}'"
 run_r4 check_pcm2text_binary "$FORBIDDEN_STUB" "fixture helper" dist
@@ -935,7 +944,7 @@ expect_r4_pass "signed arm64 minos-11 span dylib passes"
 run_r4 check_pcm2text_span_dylib "$SPAN_14" "fixture span" dist
 expect_r4_pass "arm64 minos-14 span dylib passes"
 run_r4 check_pcm2text_span_dylib "$SPAN_UNIVERSAL" "fixture span" dist
-expect_r4_pass "universal arm64+x86_64 span dylib passes"
+expect_r4_fail "universal arm64+x86_64 span dylib is rejected" "failed the arm64-only architecture check" BAD "x86_64 slice present"
 run_r4 check_pcm2text_span_dylib "$SPAN_REL_RPATH" "fixture span" dist
 expect_r4_pass "span with relative @loader_path rpath passes"
 run_r4 check_pcm2text_span_dylib "$WORK/does-not-exist" "fixture span" dist
@@ -945,7 +954,7 @@ expect_r4_fail "symlink span dylib is rejected" "fixture span is missing"
 run_r4 check_pcm2text_span_dylib "$SPAN_UNSIGNED" "fixture span" dist
 expect_r4_fail "unsigned span is rejected" "fails codesign --verify --strict"
 run_r4 check_pcm2text_span_dylib "$SPAN_X86" "fixture span" dist
-expect_r4_fail "x86_64-only span is rejected" "failed the arm64 slice check" BAD "arm64 slice missing"
+expect_r4_fail "x86_64-only span is rejected" "failed the arm64-only architecture check" BAD "x86_64 slice present"
 run_r4 check_pcm2text_span_dylib "$SPAN_141" "fixture span" dist
 expect_r4_fail "span minos 14.1 is rejected" "failed the minos <= 14.0 check" BAD "minos exceeds 14.0: arm64=14.1"
 run_r4 check_pcm2text_span_dylib "$SPAN_15" "fixture span" dist
@@ -1269,7 +1278,8 @@ make_stage "$BI_STAGE_UNI_SPAN" "$GOOD" "$BI_LIBS_UNI_SPAN"
 make_bi_app "$BI_APP" "$GOOD" "$BI_LIBS_UNI_SPAN"
 BI_PCM2TEXT="$BI_STAGE_UNI_SPAN/pcm2text"
 run_bi require_pcm2text_sidecars "$BI_APP" "fixture"
-expect_bi_pass "require_pcm2text_sidecars accepts a universal span dylib with an arm64 slice"
+expect_bi_fail "require_pcm2text_sidecars rejects a universal span dylib" \
+  "fixture: embedded libswiftCompatibilitySpan.dylib is not arm64-only (lipo -archs: x86_64 arm64)"
 
 BI_LIBS_X86_SPAN="$WORK/bi-libs-x86-span"
 mk_libs "$BI_LIBS_X86_SPAN" "$FW" "$SPAN_X86"
@@ -1279,7 +1289,7 @@ make_bi_app "$BI_APP" "$GOOD" "$BI_LIBS_X86_SPAN"
 BI_PCM2TEXT="$BI_STAGE_X86_SPAN/pcm2text"
 run_bi require_pcm2text_sidecars "$BI_APP" "fixture"
 expect_bi_fail "require_pcm2text_sidecars rejects an x86_64-only span dylib" \
-  "fixture: embedded libswiftCompatibilitySpan.dylib is missing the arm64 slice (lipo -archs: x86_64)"
+  "fixture: embedded libswiftCompatibilitySpan.dylib is not arm64-only (lipo -archs: x86_64)"
 
 BI_LIBS_UNSIGNED_SPAN="$WORK/bi-libs-unsigned-span"
 mk_libs "$BI_LIBS_UNSIGNED_SPAN" "$FW" "$SPAN_UNSIGNED"
@@ -1530,6 +1540,125 @@ cp -R "$GOOD_STAGE" "$STAGE_MINOS"
 cp "$MINOS13" "$STAGE_MINOS/pcm2text"
 expect_verify_fail "verify-only rejects helper minos 13.0" "$STAGE_MINOS" "helper minos is 13.0, expected 14.0"
 
+STAGE_X86_HELPER="$WORK/stage-x86-helper"
+cp -R "$GOOD_STAGE" "$STAGE_X86_HELPER"
+cp "$X86_ONLY" "$STAGE_X86_HELPER/pcm2text"
+chmod 0755 "$STAGE_X86_HELPER/pcm2text"
+expect_verify_fail "verify-only rejects x86_64 helper" "$STAGE_X86_HELPER" "x86_64 slice present (must be arm64-only)"
+
+STAGE_BAD_RPATH_HELPER="$WORK/stage-bad-rpath-helper"
+cp -R "$GOOD_STAGE" "$STAGE_BAD_RPATH_HELPER"
+cp "$BAD_RPATH" "$STAGE_BAD_RPATH_HELPER/pcm2text"
+chmod 0755 "$STAGE_BAD_RPATH_HELPER/pcm2text"
+expect_verify_fail "verify-only rejects helper build-machine rpath" "$STAGE_BAD_RPATH_HELPER" "unexpected rpath(s): /opt/build-toolchain/lib"
+
+STAGE_XKCP_HELPER="$WORK/stage-xkcp-helper"
+cp -R "$GOOD_STAGE" "$STAGE_XKCP_HELPER"
+cp "$XKCP_HELPER" "$STAGE_XKCP_HELPER/pcm2text"
+chmod 0755 "$STAGE_XKCP_HELPER/pcm2text"
+expect_verify_fail "verify-only rejects helper XKCP symbol" "$STAGE_XKCP_HELPER" "forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s)"
+
+STAGE_DEBUG_PATH_HELPER="$WORK/stage-debug-path-helper"
+cp -R "$GOOD_STAGE" "$STAGE_DEBUG_PATH_HELPER"
+cp "$DEBUG_PATH_HELPER" "$STAGE_DEBUG_PATH_HELPER/pcm2text"
+chmod 0755 "$STAGE_DEBUG_PATH_HELPER/pcm2text"
+expect_verify_fail "verify-only rejects helper with build-host STAB paths" "$STAGE_DEBUG_PATH_HELPER" "build-host absolute path(s) in symbols"
+
+STAGE_X86_FW="$WORK/stage-x86-framework"
+cp -R "$GOOD_STAGE" "$STAGE_X86_FW"
+rm -rf "$STAGE_X86_FW/pcm2text-libs/Cmlx.framework"
+cp -R "$FW_UNIVERSAL" "$STAGE_X86_FW/pcm2text-libs/Cmlx.framework"
+expect_verify_fail "verify-only rejects x86_64 Cmlx.framework" "$STAGE_X86_FW" "x86_64 slice present (must be arm64-only)"
+
+STAGE_ABS_RPATH_FW="$WORK/stage-abs-rpath-framework"
+cp -R "$GOOD_STAGE" "$STAGE_ABS_RPATH_FW"
+rm -rf "$STAGE_ABS_RPATH_FW/pcm2text-libs/Cmlx.framework"
+cp -R "$FW_ABS_RPATH" "$STAGE_ABS_RPATH_FW/pcm2text-libs/Cmlx.framework"
+expect_verify_fail "verify-only rejects Cmlx build-machine rpath" "$STAGE_ABS_RPATH_FW" "build-machine rpath(s): /opt/build-toolchain/lib"
+
+STAGE_XKCP_FW="$WORK/stage-xkcp-framework"
+cp -R "$GOOD_STAGE" "$STAGE_XKCP_FW"
+rm -rf "$STAGE_XKCP_FW/pcm2text-libs/Cmlx.framework"
+cp -R "$FW_XKCP" "$STAGE_XKCP_FW/pcm2text-libs/Cmlx.framework"
+expect_verify_fail "verify-only rejects Cmlx XKCP symbol" "$STAGE_XKCP_FW" "forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s)"
+
+STAGE_UNI_SPAN="$WORK/stage-universal-span"
+cp -R "$GOOD_STAGE" "$STAGE_UNI_SPAN"
+cp "$SPAN_UNIVERSAL" "$STAGE_UNI_SPAN/pcm2text-libs/libswiftCompatibilitySpan.dylib"
+expect_verify_fail "verify-only rejects universal span dylib" "$STAGE_UNI_SPAN" "x86_64 slice present (must be arm64-only)"
+
+STAGE_ABS_RPATH_SPAN="$WORK/stage-abs-rpath-span"
+cp -R "$GOOD_STAGE" "$STAGE_ABS_RPATH_SPAN"
+cp "$SPAN_ABS_RPATH" "$STAGE_ABS_RPATH_SPAN/pcm2text-libs/libswiftCompatibilitySpan.dylib"
+expect_verify_fail "verify-only rejects span build-machine rpath" "$STAGE_ABS_RPATH_SPAN" "build-machine rpath(s): /opt/build-toolchain/lib"
+
+STAGE_XKCP_SPAN="$WORK/stage-xkcp-span"
+cp -R "$GOOD_STAGE" "$STAGE_XKCP_SPAN"
+cp "$SPAN_XKCP" "$STAGE_XKCP_SPAN/pcm2text-libs/libswiftCompatibilitySpan.dylib"
+expect_verify_fail "verify-only rejects span XKCP symbol" "$STAGE_XKCP_SPAN" "forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s)"
+
+# build-helper's own check_symbols_xkcp must fail closed when nm errors or
+# reports no symbols (never treat missing symbol data as clean).
+run_helper_fn() { # <function> [args...]
+  (
+    set -uo pipefail
+    # shellcheck disable=SC1090
+    . "$BUILD_HELPER"
+    "$@"
+  )
+}
+HELPER_SUB="$WORK/helper-sub.out"
+NM_MOCK_DIR="$WORK/nm-mock"
+mkdir -p "$NM_MOCK_DIR"
+cat > "$NM_MOCK_DIR/nm" <<'MOCK'
+#!/bin/bash
+echo "mock nm: malformed object" >&2
+exit 1
+MOCK
+chmod +x "$NM_MOCK_DIR/nm"
+PATH="$NM_MOCK_DIR:$PATH" run_helper_fn check_symbols_xkcp "$GOOD" > "$HELPER_SUB" 2>&1
+HELPER_RC=$?
+CASES=$((CASES + 1))
+if [ "$HELPER_RC" -ne 0 ] && grep -qF "nm failed" "$HELPER_SUB"; then
+  ok "build-helper check_symbols_xkcp fails closed on nm error"
+else
+  bad "build-helper check_symbols_xkcp fails closed on nm error (rc=$HELPER_RC)"
+  sed 's/^/      /' "$HELPER_SUB"
+fi
+cat > "$NM_MOCK_DIR/nm" <<'MOCK'
+#!/bin/bash
+echo "no symbols" >&2
+exit 0
+MOCK
+chmod +x "$NM_MOCK_DIR/nm"
+PATH="$NM_MOCK_DIR:$PATH" run_helper_fn check_symbols_xkcp "$GOOD" > "$HELPER_SUB" 2>&1
+HELPER_RC=$?
+CASES=$((CASES + 1))
+if [ "$HELPER_RC" -ne 0 ] && grep -qF "nm" "$HELPER_SUB"; then
+  ok "build-helper check_symbols_xkcp fails closed on nm no-symbols"
+else
+  bad "build-helper check_symbols_xkcp fails closed on nm no-symbols (rc=$HELPER_RC)"
+  sed 's/^/      /' "$HELPER_SUB"
+fi
+run_helper_fn check_no_build_paths "$DEBUG_PATH_HELPER" > "$HELPER_SUB" 2>&1
+HELPER_RC=$?
+CASES=$((CASES + 1))
+if [ "$HELPER_RC" -ne 0 ] && grep -qF "build-host absolute path(s) in symbols" "$HELPER_SUB"; then
+  ok "build-helper check_no_build_paths rejects debug STAB paths"
+else
+  bad "build-helper check_no_build_paths rejects debug STAB paths (rc=$HELPER_RC)"
+  sed 's/^/      /' "$HELPER_SUB"
+fi
+run_helper_fn check_no_build_paths "$GOOD" > "$HELPER_SUB" 2>&1
+HELPER_RC=$?
+CASES=$((CASES + 1))
+if [ "$HELPER_RC" -eq 0 ]; then
+  ok "build-helper check_no_build_paths accepts helper without STAB paths"
+else
+  bad "build-helper check_no_build_paths accepts helper without STAB paths (rc=$HELPER_RC)"
+  sed 's/^/      /' "$HELPER_SUB"
+fi
+
 STAGE_MARKER="$WORK/stage-missing-marker"
 cp -R "$GOOD_STAGE" "$STAGE_MARKER"
 cp "$MISSING_MARKER" "$STAGE_MARKER/pcm2text"
@@ -1653,6 +1782,7 @@ expect_file_absent() { # <desc> <file> <needle>
 
 expect_file_contains "verify-r4 checks the framework layout" "$VERIFY_R4" "check_pcm2text_framework"
 expect_file_contains "verify-r4 checks the span dylib" "$VERIFY_R4" "check_pcm2text_span_dylib"
+expect_file_contains "verify-r4 checks span arm64-only" "$VERIFY_R4" 'pcm2text_check_arm64_only "$dylib"'
 expect_file_contains "verify-r4 checks the sidecar directory" "$VERIFY_R4" "check_pcm2text_libs"
 expect_file_contains "verify-r4 checks the app helper and libs" "$VERIFY_R4" "check_pcm2text_in_app"
 expect_file_contains "verify-r4 section checks dist/r4/pcm2text" "$VERIFY_R4" 'check_pcm2text_binary "$PCM2TEXT_BIN" "pcm2text" dist'
@@ -1694,6 +1824,11 @@ done
 expect_file_contains "build-helper downloads Cmlx without proxies" "$BUILD_HELPER" "curl --noproxy '*'"
 expect_file_contains "build-helper uses the resolved lockfile" "$BUILD_HELPER" "--force-resolved-versions"
 expect_file_contains "build-helper thins Cmlx to arm64" "$BUILD_HELPER" "-thin arm64"
+expect_file_contains "build-helper thins Span to arm64" "$BUILD_HELPER" "thin_span_dylib"
+expect_file_contains "build-helper strips helper debug symbols" "$BUILD_HELPER" 'strip -x "$STAGE_DIR/pcm2text"'
+expect_file_contains "build-helper verifies no build-host symbol paths" "$BUILD_HELPER" "check_no_build_paths"
+expect_file_contains "build-helper validates cached checkout status" "$BUILD_HELPER" "checkout_status_matches_patch"
+expect_file_contains "build-helper hashes extracted Cmlx tree" "$BUILD_HELPER" "Cmlx.xcframework.tree.sha256"
 expect_file_contains "build-helper deletes build-machine rpaths" "$BUILD_HELPER" "install_name_tool -delete_rpath"
 expect_file_contains "build-helper signs ad-hoc" "$BUILD_HELPER" "codesign --force --sign -"
 expect_file_contains "build-helper verifies outputs" "$BUILD_HELPER" "verify_outputs"
@@ -1803,6 +1938,7 @@ expect_file_contains "build-installer checks the driver is arm64-only" "$BUILD_I
 expect_file_contains "build-installer embeds the pcm2text helper" "$BUILD_INSTALLER" 'embed_pcm2text_helper "$APP"'
 expect_file_contains "build-installer checks Cmlx in the app payload" "$BUILD_INSTALLER" 'pcm2text-libs/Cmlx.framework/Versions/A/Cmlx'
 expect_file_contains "build-installer checks span in the app payload" "$BUILD_INSTALLER" 'pcm2text-libs/libswiftCompatibilitySpan.dylib'
+expect_file_contains "build-installer requires arm64-only span sidecar" "$BUILD_INSTALLER" 'require_arm64_only_binary "$libs_dst/$PCM2TEXT_SPAN_DYLIB"'
 expect_file_contains "build-installer Distribution restricts hostArchitectures" "$BUILD_INSTALLER" 'hostArchitectures="arm64"'
 expect_file_contains "build-installer Distribution requires macOS 14.0" "$BUILD_INSTALLER" '<os-version min="14.0"/>'
 for legacy in pcm2text_backend_mode PCM2TEXT_ENGINE_MODE backend-mode \

@@ -67,6 +67,16 @@ extension TranscriptionBackend {
     func warmup() throws {}
 }
 
+/// Map a backend generation count to the partial-response notice used by the
+/// server. Backends cap decoding at `maxTokens`; hitting that cap means the
+/// output may have been cut off.
+func truncationNotice(generationTokens: Int, maxTokens: Int) -> String? {
+    guard maxTokens > 0, generationTokens >= maxTokens else {
+        return nil
+    }
+    return "output-truncated"
+}
+
 func backendLoadReason(_ error: Error) -> String {
     if let backendError = error as? BackendError {
         return backendError.reason

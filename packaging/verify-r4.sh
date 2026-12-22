@@ -1330,17 +1330,34 @@ pcm2text_check_install_name() { # <binary> <expected>
 pcm2text_check_symbols() { # <binary>
   local bin="$1" all hits
   if ! all="$(nm -a "$bin" 2>&1)"; then
-    case "$all" in
-      *"no symbols"*) all="" ;;
-      *)
-        printf 'nm failed: %s\n' "$all"
-        return 1
-        ;;
-    esac
+    printf 'nm failed: %s\n' "$(printf '%s' "$all" | head -n 1)"
+    return 1
+  fi
+  if [ -z "$all" ] || printf '%s\n' "$all" | grep -q 'no symbols'; then
+    printf 'nm reported no symbols\n'
+    return 1
   fi
   hits="$(printf '%s\n' "$all" | grep -Ei "$PCM2TEXT_SYMBOL_PATTERN" | head -n 3 || true)"
   if [ -n "$hits" ]; then
     printf 'forbidden XKCP/Keccak/Kangaroo/FIPS202 symbol(s): %s\n' "$(printf '%s' "$hits" | tr '\n' ' ')"
+    return 1
+  fi
+  return 0
+}
+
+pcm2text_check_build_paths() { # <binary>
+  local bin="$1" all hits
+  if ! all="$(nm -a "$bin" 2>&1)"; then
+    printf 'nm failed: %s\n' "$(printf '%s' "$all" | head -n 1)"
+    return 1
+  fi
+  hits="$(printf '%s\n' "$all" | awk -v home="${HOME:-}" -v pwd="${PWD:-}" '
+    (home != "" && index($0, home "/") > 0) ||
+    (pwd != "" && index($0, pwd "/") > 0) ||
+    $0 ~ / (SO|OSO) \// { print }
+  ' | head -n 3)"
+  if [ -n "$hits" ]; then
+    printf 'build-host absolute path(s) in symbols: %s\n' "$(printf '%s' "$hits" | tr '\n' ' ')"
     return 1
   fi
   return 0
@@ -1485,6 +1502,11 @@ check_pcm2text_binary() { # <path> <label> [dist|payload]
   else
     pcm2text_report_failure "$label" "$severity" "failed the symbol check ($problem)" "$hint"
   fi
+  if problem="$(pcm2text_check_build_paths "$bin")"; then
+    ok "$label has no build-host absolute symbol paths (nm -a)"
+  else
+    pcm2text_report_failure "$label" "$severity" "failed the build-path check ($problem)" "$hint"
+  fi
   if problem="$(pcm2text_check_strings "$bin")"; then
     ok "$label carries the required pcm2text markers (no stub markers)"
   else
@@ -1579,10 +1601,10 @@ check_pcm2text_span_dylib() { # <dylib> <label> [dist|payload]
   else
     pcm2text_report_failure "$label" "$severity" "is not ad-hoc signed" "$hint"
   fi
-  if problem="$(pcm2text_check_has_arm64 "$dylib")"; then
-    ok "$label has an arm64 slice"
+  if problem="$(pcm2text_check_arm64_only "$dylib")"; then
+    ok "$label is arm64-only"
   else
-    pcm2text_report_failure "$label" "$severity" "failed the arm64 slice check ($problem)" "$hint"
+    pcm2text_report_failure "$label" "$severity" "failed the arm64-only architecture check ($problem)" "$hint"
   fi
   if problem="$(pcm2text_check_span_minos "$dylib")"; then
     ok "$label minos <= 14.0 (arm64)"

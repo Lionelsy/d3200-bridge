@@ -15,15 +15,8 @@ abstract final class AsrLocalEngineProfile {
       profile.optionString(AsrLocalEngineOptions.optionEngine) ==
           AsrLocalEngineOptions.enginePcm2text;
 
-  static String modelIdOf(AsrProfile profile) {
-    final raw = profile
-        .optionString(AsrLocalEngineOptions.optionModelId)
-        ?.trim();
-    if (raw == null || raw.isEmpty) {
-      return TranscriptionModelCatalog.defaultModelId;
-    }
-    return raw;
-  }
+  static String modelIdOf(AsrProfile profile) =>
+      AsrLocalEngineOptions.modelIdOf(profile);
 
   static bool hasCatalogModel(AsrProfile profile) =>
       TranscriptionModelCatalog.byId(modelIdOf(profile)) != null;
@@ -55,32 +48,23 @@ abstract final class AsrLocalEngineProfile {
     return value;
   }
 
-  /// Whether the profile's catalog model accepts request/CLI context
+  /// Whether the profile's catalog model accepts request context
   /// (Qwen3-ASR only). Unknown ids fail closed to false.
-  static bool supportsContext(AsrProfile profile) {
-    final model = TranscriptionModelCatalog.byId(modelIdOf(profile));
-    return model?.supportsContext ?? false;
-  }
+  static bool supportsContext(AsrProfile profile) =>
+      AsrLocalEngineOptions.supportsContext(profile);
 
-  /// Effective `--context` value for this profile: trimmed profile option,
-  /// empty unless the selected model supports context.
-  static String contextOf(AsrProfile profile) {
-    final raw = profile
-        .optionString(AsrLocalEngineOptions.optionContext)
-        ?.trim();
-    if (raw == null || raw.isEmpty) return '';
-    if (!supportsContext(profile)) return '';
-    return raw;
-  }
+  /// Effective per-request context value for this profile: trimmed profile
+  /// option, empty unless the selected model supports context, capped to the
+  /// helper's byte limit.
+  static String contextOf(AsrProfile profile) =>
+      AsrLocalEngineOptions.contextOf(profile);
 
   /// All launch-time parameters that require a helper restart when changed.
-  /// Switching model is always a restart; context only counts for models
-  /// that support it (other families ignore it).
+  /// Context/hotwords are request-scoped and never restart the helper.
   static bool sameLaunchParams(AsrProfile a, AsrProfile b) =>
       modelIdOf(a) == modelIdOf(b) &&
       idleTimeoutSecondsOf(a) == idleTimeoutSecondsOf(b) &&
-      a.language == b.language &&
-      contextOf(a) == contextOf(b);
+      a.language == b.language;
 }
 
 class _LocalEngineResolution {
@@ -129,7 +113,6 @@ extension _AsrServiceLocalEngine on AsrService {
       );
     }
     try {
-      final context = AsrLocalEngineProfile.contextOf(profile);
       final endpoint = await _localEngineService
           .ensureReady(
             modelId: model.id,
@@ -138,7 +121,6 @@ extension _AsrServiceLocalEngine on AsrService {
             idleTimeoutSeconds: AsrLocalEngineProfile.idleTimeoutSecondsOf(
               profile,
             ),
-            context: context.isEmpty ? null : context,
           )
           .timeout(_localEngineReadyTimeout);
       final token = endpoint.token;
@@ -241,7 +223,8 @@ extension _AsrServiceLocalEngine on AsrService {
       !AsrLocalEngineProfile.sameLaunchParams(a, b);
 
   void _bindLocalEngineHealthHooks() {
-    if (_localEngineHealthListener != null || _localEngineModelListener != null) {
+    if (_localEngineHealthListener != null ||
+        _localEngineModelListener != null) {
       return;
     }
     final engine = _localEngineService;

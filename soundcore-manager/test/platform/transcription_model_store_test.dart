@@ -385,6 +385,125 @@ class _RecordingHttpClient implements HttpClient {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _FakeHeaders implements HttpHeaders {
+  final Map<String, String> _values = <String, String>{};
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {
+    _values[name.toLowerCase()] = value.toString();
+  }
+
+  @override
+  String? value(String name) => _values[name.toLowerCase()];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeResponse extends Stream<List<int>> implements HttpClientResponse {
+  _FakeResponse(this.contentLength, this._chunks);
+
+  @override
+  final int contentLength;
+  final List<List<int>> _chunks;
+
+  @override
+  final HttpHeaders headers = _FakeHeaders();
+
+  @override
+  int get statusCode => HttpStatus.ok;
+
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int> event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => Stream<List<int>>.fromIterable(_chunks).listen(
+    onData,
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeRequest implements HttpClientRequest {
+  _FakeRequest(this._response);
+
+  final _FakeResponse _response;
+
+  @override
+  final HttpHeaders headers = _FakeHeaders();
+
+  @override
+  Future<HttpClientResponse> close() async => _response;
+
+  @override
+  void abort([Object? exception, StackTrace? stackTrace]) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Serves every pinned file from memory, but declares the weights file at its
+/// expected length while streaming one extra byte to exercise sizeMismatch.
+class _OversizedWeightsHttpClient implements HttpClient {
+  _OversizedWeightsHttpClient(this.files);
+
+  final Map<String, List<int>> files;
+
+  @override
+  set findProxy(String Function(Uri)? f) {}
+
+  @override
+  set autoUncompress(bool value) {}
+
+  @override
+  set connectionTimeout(Duration? value) {}
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async {
+    final path = url.pathSegments.join('/');
+    final bytes = files[path];
+    if (bytes == null) {
+      return _FakeRequest(_FakeResponse(0, <List<int>>[]));
+    }
+    if (path == 'model.safetensors') {
+      return _FakeRequest(
+        _FakeResponse(bytes.length, <List<int>>[
+          bytes,
+          <int>[0xAA],
+        ]),
+      );
+    }
+    return _FakeRequest(_FakeResponse(bytes.length, <List<int>>[bytes]));
+  }
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _GatedReadyDirectoryStore extends TranscriptionModelStore {
+  _GatedReadyDirectoryStore({required super.rootOverride});
+
+  final Completer<void> readyStarted = Completer<void>();
+  final Completer<void> gate = Completer<void>();
+
+  @override
+  Future<Directory?> readyDirectory(TranscriptionModel model) async {
+    final result = await super.readyDirectory(model);
+    if (!readyStarted.isCompleted) readyStarted.complete();
+    await gate.future;
+    return result;
+  }
+}
+
 Directory _modelRoot(Directory root, TranscriptionModel model) =>
     Directory(p.join(root.path, model.id));
 
@@ -418,7 +537,6 @@ File _stagingStagedFile(
     root.path,
     model.id,
     '.staging',
-    runId,
     ...relativePath.split('/'),
   ]),
 );
@@ -532,7 +650,6 @@ void main() {
 
   late Directory root;
   late Directory? savedAppRoot;
-  late String? savedRunId;
   late List<_TestServer> servers;
   late List<TranscriptionModelStore> stores;
   HttpOverrides? previousHttpOverrides;
@@ -541,17 +658,14 @@ void main() {
   setUp(() async {
     root = await Directory.systemTemp.createTemp('anker_model_store_');
     savedAppRoot = AppPaths.debugRootOverride;
-    savedRunId = TranscriptionModelStore.debugRunIdOverride;
     previousHttpOverrides = HttpOverrides.current;
     HttpOverrides.global = null;
-    TranscriptionModelStore.debugRunIdOverride = null;
     servers = <_TestServer>[];
     stores = <TranscriptionModelStore>[];
   });
 
   tearDown(() async {
     AppPaths.debugRootOverride = savedAppRoot;
-    TranscriptionModelStore.debugRunIdOverride = savedRunId;
     HttpOverrides.global = previousHttpOverrides;
     for (final store in stores) {
       try {
@@ -581,6 +695,7 @@ void main() {
     DateTime Function()? now,
     Duration bodyIdleTimeout = const Duration(seconds: 30),
     Duration responseHeaderTimeout = const Duration(seconds: 30),
+    Duration fileRetryBaseDelay = const Duration(milliseconds: 100),
   }) {
     final store = TranscriptionModelStore(
       platform: platform ?? _FakePlatform(),
@@ -589,6 +704,7 @@ void main() {
       now: now,
       bodyIdleTimeout: bodyIdleTimeout,
       responseHeaderTimeout: responseHeaderTimeout,
+      fileRetryBaseDelay: fileRetryBaseDelay,
     );
     stores.add(store);
     return store;
@@ -1368,7 +1484,6 @@ void main() {
         final files = _qwenFiles(weights: weights);
         final prefixLength = 1500;
         const runId = 'run-resume-1';
-        TranscriptionModelStore.debugRunIdOverride = runId;
         final server = await startServer((request, _) async {
           await _serveDirectory(request, files);
         });
@@ -1409,7 +1524,7 @@ void main() {
     );
 
     test(
-      'resumes a nested relative path .part under .staging/<runId>',
+      'resumes a nested relative path .part under deterministic .staging',
       () async {
         final weights = _payload(4096, seed: 3);
         final files = _cohereFiles(weights: weights);
@@ -1417,7 +1532,6 @@ void main() {
         final nestedBytes = files[relativePath]!;
         final prefixLength = nestedBytes.length - 1;
         const runId = 'run-nested-resume';
-        TranscriptionModelStore.debugRunIdOverride = runId;
         final server = await startServer((request, _) async {
           await _serveDirectory(request, files);
         });
@@ -1457,7 +1571,6 @@ void main() {
         final weights = _payload(3000, seed: 2);
         final files = _qwenFiles(weights: weights);
         const runId = 'run-full-part';
-        TranscriptionModelStore.debugRunIdOverride = runId;
         final server = await startServer((request, _) async {
           await _serveDirectory(request, files);
         });
@@ -1489,12 +1602,117 @@ void main() {
       },
     );
 
+    test('refresh reports deterministic staged bytes and keeps verified staged files', () async {
+      final weights = _payload(3000, seed: 7);
+      final files = _qwenFiles(weights: weights);
+      const prefixLength = 1200;
+      final server = await startServer((request, _) async {
+        await _serveDirectory(request, files);
+      });
+      final model = _modelFor(
+        id: 'refresh-staged-model',
+        files: files,
+        sources: <TranscriptionModelSource>[_customSource(server)],
+      );
+      await _writeStagedPart(
+        root,
+        model,
+        '',
+        'model.safetensors',
+        weights.sublist(0, prefixLength),
+      );
+      await _writeStagedFile(
+        root,
+        model,
+        '',
+        'config.json',
+        files['config.json']!,
+      );
+      final store = newStore();
+      store.stateOf(model);
+      await store.refresh();
+      final refreshed = store.stateFor(model.id);
+      expect(refreshed.status, TranscriptionModelStatus.notDownloaded);
+      expect(
+        refreshed.downloadedBytes,
+        prefixLength + files['config.json']!.length,
+      );
+      expect(await _stagingRoot(root, model).exists(), isTrue);
+
+      await store.download(model);
+
+      expect(store.stateFor(model.id).status, TranscriptionModelStatus.ready);
+      final weightsRequest = server.requests.singleWhere(
+        (r) => r.path == '/model.safetensors',
+      );
+      expect(weightsRequest.range, 'bytes=$prefixLength-');
+      expect(server.requests.where((r) => r.path == '/config.json'), isEmpty);
+    });
+
+    test('transient HTTP 503 retries per file with bounded attempts and then succeeds', () async {
+      final files = _qwenFiles();
+      var weightsAttempts = 0;
+      final server = await startServer((request, _) async {
+        if (request.uri.path == '/model.safetensors') {
+          weightsAttempts++;
+          if (weightsAttempts <= 2) {
+            await _respond(request, utf8.encode('temporary'), status: 503);
+            return;
+          }
+        }
+        await _serveDirectory(request, files);
+      });
+      final model = _modelFor(
+        id: 'retry-transient-model',
+        files: files,
+        sources: <TranscriptionModelSource>[_customSource(server)],
+      );
+      final store = newStore(
+        fileRetryBaseDelay: const Duration(milliseconds: 1),
+      );
+
+      await store.download(model);
+
+      expect(store.stateFor(model.id).status, TranscriptionModelStatus.ready);
+      expect(weightsAttempts, 3);
+      expect(
+        await _contentFile(root, model, 'model.safetensors').readAsBytes(),
+        files['model.safetensors'],
+      );
+    });
+
+    test(
+      'sizeMismatch discards the oversized partial and reports failure',
+      () async {
+        final files = _qwenFiles();
+        final model = _modelFor(
+          id: 'size-mismatch-model',
+          files: files,
+          sources: <TranscriptionModelSource>[
+            TranscriptionModelSource.custom(url: 'http://127.0.0.1:1'),
+          ],
+        );
+        final store = newStore(
+          httpClientFactory: () => _OversizedWeightsHttpClient(files),
+        );
+
+        await store.download(model);
+
+        final state = store.stateFor(model.id);
+        expect(state.status, TranscriptionModelStatus.failed);
+        expect(state.error, TranscriptionModelErrors.sizeMismatch);
+        expect(state.downloadedBytes, 0);
+        expect(await _stagingRoot(root, model).exists(), isFalse);
+        expect(await _readyDir(root, model).exists(), isFalse);
+        expect(await _manifestPath(root, model).exists(), isFalse);
+      },
+    );
+
     test(
       'valid staged files are reused and stale staged files are replaced',
       () async {
         final files = _qwenFiles();
         const runId = 'run-staged-files';
-        TranscriptionModelStore.debugRunIdOverride = runId;
         final server = await startServer((request, _) async {
           await _serveDirectory(request, files);
         });
@@ -1549,7 +1767,6 @@ void main() {
         final files = _qwenFiles(weights: weights);
         const prefixLength = 1000;
         const runId = 'run-206-length';
-        TranscriptionModelStore.debugRunIdOverride = runId;
         final server = await startServer((request, _) async {
           if (request.uri.path == '/model.safetensors') {
             final remaining = weights.sublist(prefixLength);
@@ -1602,7 +1819,6 @@ void main() {
         final files = _qwenFiles(weights: weights);
         const prefixLength = 1000;
         const runId = 'run-206-range';
-        TranscriptionModelStore.debugRunIdOverride = runId;
         final server = await startServer((request, _) async {
           if (request.uri.path == '/model.safetensors') {
             final remaining = weights.sublist(prefixLength);
@@ -1644,7 +1860,6 @@ void main() {
       final files = _qwenFiles(weights: weights);
       const prefixLength = 500;
       const runId = 'run-206-no-range';
-      TranscriptionModelStore.debugRunIdOverride = runId;
       final server = await startServer((request, _) async {
         if (request.uri.path == '/model.safetensors') {
           final remaining = weights.sublist(prefixLength);
@@ -1770,7 +1985,6 @@ void main() {
       final files = _qwenFiles(weights: weights);
       const prefixLength = 1500;
       const runId = 'run-rewrite';
-      TranscriptionModelStore.debugRunIdOverride = runId;
       final server = await startServer((request, _) async {
         await _serveDirectory(request, files, honourRange: false);
       });
@@ -1805,7 +2019,6 @@ void main() {
         final weights = _payload(2048, seed: 2);
         final files = _qwenFiles(weights: weights);
         const runId = 'run-oversized-part';
-        TranscriptionModelStore.debugRunIdOverride = runId;
         final server = await startServer((request, _) async {
           await _serveDirectory(request, files);
         });
@@ -1906,8 +2119,12 @@ void main() {
       final state = store.stateFor(model.id);
       expect(state.status, TranscriptionModelStatus.failed);
       expect(state.error, TranscriptionModelErrors.networkFailed);
-      expect(state.downloadedBytes, 0);
-      expect(await _stagingRoot(root, model).exists(), isFalse);
+      expect(state.downloadedBytes, greaterThan(0));
+      expect(await _stagingRoot(root, model).exists(), isTrue);
+      expect(
+        await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
+        isTrue,
+      );
       expect(await _readyDir(root, model).exists(), isFalse);
     });
 
@@ -2058,6 +2275,38 @@ void main() {
     });
 
     test(
+      'readyDirectory rejects a symlinked content file inside model/',
+      () async {
+        final files = _qwenFiles();
+        final server = await startServer((request, _) async {
+          await _serveDirectory(request, files);
+        });
+        final model = _modelFor(
+          id: 'symlink-content-model',
+          files: files,
+          sources: <TranscriptionModelSource>[_customSource(server)],
+        );
+        final store = newStore();
+        store.stateOf(model);
+        await store.download(model);
+        expect(await store.readyDirectory(model), isNotNull);
+
+        final content = _contentFile(root, model, 'vocab.json');
+        final outside = File(p.join(root.path, 'outside-vocab.json'));
+        await content.rename(outside.path);
+        await Link(content.path).create(outside.path);
+
+        expect(await store.readyDirectory(model), isNull);
+        await store.refresh();
+        expect(
+          store.stateFor(model.id).status,
+          TranscriptionModelStatus.notDownloaded,
+        );
+        expect(await _readyDir(root, model).exists(), isTrue);
+      },
+    );
+
+    test(
       'GGUF magic is not checked and valid safetensors bytes are accepted',
       () async {
         final weights = _payload(2048, seed: 6);
@@ -2124,7 +2373,6 @@ void main() {
         final servedFiles = _qwenFiles(weights: served);
         const prefixLength = 1000;
         const runId = 'run-bad-sha-resume';
-        TranscriptionModelStore.debugRunIdOverride = runId;
         final server = await startServer((request, _) async {
           await _serveDirectory(request, servedFiles);
         });
@@ -2162,7 +2410,6 @@ void main() {
       final files = _qwenFiles(weights: weights);
       const prefixLength = 300;
       const runId = 'run-disk-low';
-      TranscriptionModelStore.debugRunIdOverride = runId;
       final server = await startServer((request, _) async {
         await _serveDirectory(request, files);
       });
@@ -2188,7 +2435,7 @@ void main() {
       final state = store.stateFor(model.id);
       expect(state.status, TranscriptionModelStatus.failed);
       expect(state.error, TranscriptionModelErrors.insufficientDiskSpace);
-      expect(state.downloadedBytes, 0);
+      expect(state.downloadedBytes, prefixLength);
       expect(server.requests, isEmpty);
       expect(platform.diskCalls, 1);
       expect(platform.lastDiskPath, p.join(root.path, model.id));
@@ -2206,7 +2453,6 @@ void main() {
         final files = _qwenFiles(weights: weights);
         const prefixLength = 300;
         const runId = 'run-disk-exact';
-        TranscriptionModelStore.debugRunIdOverride = runId;
         final server = await startServer((request, _) async {
           await _serveDirectory(request, files);
         });
@@ -2589,62 +2835,93 @@ void main() {
   });
 
   group('cancel, concurrency and cleanup', () {
-    test(
-      'cancel mid-download cleans staging and allows a fresh download',
-      () async {
-        final files = _qwenFiles(weights: _payload(6000, seed: 2));
-        final gate = Completer<void>();
-        var gated = true;
-        final server = await startServer((request, _) async {
-          if (!gated) {
-            await _serveDirectory(request, files);
-            return;
-          }
-          await _serveGatedDirectory(request, files, gate, firstChunk: 256);
-        });
-        final model = _modelFor(
-          files: files,
-          sources: <TranscriptionModelSource>[_customSource(server)],
-        );
-        final store = newStore();
-
-        final downloadFuture = store.download(model);
-        await _waitForState(
-          store,
-          model.id,
-          (state) =>
-              state.status == TranscriptionModelStatus.downloading &&
-              state.downloadedBytes > 0,
-        );
-        await store.cancel(model.id).timeout(const Duration(seconds: 5));
-        await downloadFuture.timeout(const Duration(seconds: 5));
-        gated = false;
-        if (!gate.isCompleted) gate.complete();
-
-        final cancelled = store.stateFor(model.id);
-        expect(cancelled.status, TranscriptionModelStatus.notDownloaded);
-        expect(cancelled.downloadedBytes, 0);
-        expect(cancelled.totalBytes, model.bytes);
-        expect(cancelled.error, isNull);
-        expect(await _stagingRoot(root, model).exists(), isFalse);
-        expect(await _readyDir(root, model).exists(), isFalse);
-        expect(await _manifestPath(root, model).exists(), isFalse);
-
-        final requestsBefore = server.requests.length;
-        await store.download(model);
-        expect(store.stateFor(model.id).status, TranscriptionModelStatus.ready);
-        expect(server.requests.length, greaterThan(requestsBefore));
-        for (final request in server.requests.skip(requestsBefore)) {
-          expect(request.range, isNull);
+    test('cancel mid-download preserves deterministic staging for cross-run resume', () async {
+      final files = _qwenFiles(weights: _payload(6000, seed: 2));
+      final gate = Completer<void>();
+      var gated = true;
+      final server = await startServer((request, _) async {
+        if (!gated) {
+          await _serveDirectory(request, files);
+          return;
         }
-        for (final entry in files.entries) {
-          expect(
-            await _contentFile(root, model, entry.key).readAsBytes(),
-            entry.value,
-          );
+        await _serveGatedDirectory(request, files, gate, firstChunk: 256);
+      });
+      final model = _modelFor(
+        files: files,
+        sources: <TranscriptionModelSource>[_customSource(server)],
+      );
+      final store = newStore();
+
+      final downloadFuture = store.download(model);
+      await _waitForState(
+        store,
+        model.id,
+        (state) =>
+            state.status == TranscriptionModelStatus.downloading &&
+            state.downloadedBytes > 0,
+      );
+      final part = _stagingPartFile(root, model, '', 'model.safetensors');
+      final partDeadline = DateTime.now().add(const Duration(seconds: 5));
+      while (!(await part.exists() && await part.length() > 0)) {
+        if (DateTime.now().isAfter(partDeadline)) {
+          fail('timed out waiting for deterministic .part file');
         }
-      },
-    );
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await store.cancel(model.id).timeout(const Duration(seconds: 5));
+      await downloadFuture.timeout(const Duration(seconds: 5));
+      gated = false;
+      if (!gate.isCompleted) gate.complete();
+
+      final cancelled = store.stateFor(model.id);
+      expect(cancelled.status, TranscriptionModelStatus.notDownloaded);
+      expect(cancelled.downloadedBytes, greaterThan(0));
+      expect(cancelled.totalBytes, model.bytes);
+      expect(cancelled.error, isNull);
+      expect(await _stagingRoot(root, model).exists(), isTrue);
+      expect(await part.exists(), isTrue);
+      final partLength = await part.length();
+      expect(partLength, greaterThan(0));
+      expect(
+        await Directory(p.join(_stagingRoot(root, model).path, 'run-1'))
+            .exists(),
+        isFalse,
+      );
+      expect(await _readyDir(root, model).exists(), isFalse);
+      expect(await _manifestPath(root, model).exists(), isFalse);
+
+      // A fresh store (simulating an app relaunch) reports the staged bytes
+      // after refresh, and the next download resumes with Range requests.
+      final restarted = newStore();
+      restarted.stateOf(model);
+      await restarted.refresh();
+      expect(
+        restarted.stateFor(model.id).status,
+        TranscriptionModelStatus.notDownloaded,
+      );
+      expect(
+        restarted.stateFor(model.id).downloadedBytes,
+        cancelled.downloadedBytes,
+      );
+
+      final requestsBefore = server.requests.length;
+      await restarted.download(model);
+      expect(
+        restarted.stateFor(model.id).status,
+        TranscriptionModelStatus.ready,
+      );
+      expect(server.requests.length, greaterThan(requestsBefore));
+      final weightRequest = server.requests
+          .skip(requestsBefore)
+          .singleWhere((request) => request.path == '/model.safetensors');
+      expect(weightRequest.range, 'bytes=$partLength-');
+      for (final entry in files.entries) {
+        expect(
+          await _contentFile(root, model, entry.key).readAsBytes(),
+          entry.value,
+        );
+      }
+    });
 
     test(
       'cancel while waiting for response headers completes promptly',
@@ -2680,58 +2957,57 @@ void main() {
       },
     );
 
-    test(
-      'cancel during verification discards staging and preserves old model',
-      () async {
-        final files = _qwenFiles();
-        final server = await startServer((request, _) async {
-          await _serveDirectory(request, files);
-        });
-        final model = _modelFor(
-          files: files,
-          sources: <TranscriptionModelSource>[_customSource(server)],
-        );
-        await _seedExistingModel(root, model, marker: 'preserved-verify');
-        final oldManifest = await _manifestPath(root, model).readAsString();
-        final store = newStore();
-        Future<void>? cancelFuture;
-        var cancelRequested = false;
-        void listener() {
-          if (!cancelRequested &&
-              store.stateFor(model.id).status ==
-                  TranscriptionModelStatus.verifying) {
-            cancelRequested = true;
-            cancelFuture = store.cancel(model.id);
-          }
+    test('cancel during verification keeps verified staged files and preserves old model', () async {
+      final files = _qwenFiles();
+      final server = await startServer((request, _) async {
+        await _serveDirectory(request, files);
+      });
+      final model = _modelFor(
+        files: files,
+        sources: <TranscriptionModelSource>[_customSource(server)],
+      );
+      await _seedExistingModel(root, model, marker: 'preserved-verify');
+      final oldManifest = await _manifestPath(root, model).readAsString();
+      final store = newStore();
+      Future<void>? cancelFuture;
+      var cancelRequested = false;
+      void listener() {
+        if (!cancelRequested &&
+            store.stateFor(model.id).status ==
+                TranscriptionModelStatus.verifying) {
+          cancelRequested = true;
+          cancelFuture = store.cancel(model.id);
         }
+      }
 
-        store.addListener(listener);
-        await store.download(model).timeout(const Duration(seconds: 10));
-        store.removeListener(listener);
-        expect(cancelRequested, isTrue);
-        await cancelFuture?.timeout(const Duration(seconds: 5));
+      store.addListener(listener);
+      await store.download(model).timeout(const Duration(seconds: 10));
+      store.removeListener(listener);
+      expect(cancelRequested, isTrue);
+      await cancelFuture?.timeout(const Duration(seconds: 5));
 
-        final cancelled = store.stateFor(model.id);
-        expect(cancelled.status, TranscriptionModelStatus.notDownloaded);
-        expect(cancelled.downloadedBytes, 0);
-        expect(cancelled.error, isNull);
-        expect(await _stagingRoot(root, model).exists(), isFalse);
-        expect(
-          await File(p.join(_readyDir(root, model).path, 'old-marker.bin'))
-              .readAsString(),
-          'preserved-verify',
-        );
-        expect(await _manifestPath(root, model).readAsString(), oldManifest);
+      final cancelled = store.stateFor(model.id);
+      expect(cancelled.status, TranscriptionModelStatus.notDownloaded);
+      expect(cancelled.downloadedBytes, model.bytes);
+      expect(cancelled.error, isNull);
+      expect(await _stagingRoot(root, model).exists(), isTrue);
+      expect(
+        await File(p.join(_readyDir(root, model).path, 'old-marker.bin'))
+            .readAsString(),
+        'preserved-verify',
+      );
+      expect(await _manifestPath(root, model).readAsString(), oldManifest);
 
-        await store.download(model);
-        expect(store.stateFor(model.id).status, TranscriptionModelStatus.ready);
-        expect(
-          await File(p.join(_readyDir(root, model).path, 'old-marker.bin'))
-              .exists(),
-          isFalse,
-        );
-      },
-    );
+      final requestsBefore = server.requests.length;
+      await store.download(model);
+      expect(server.requests.length, requestsBefore);
+      expect(store.stateFor(model.id).status, TranscriptionModelStatus.ready);
+      expect(
+        await File(p.join(_readyDir(root, model).path, 'old-marker.bin'))
+            .exists(),
+        isFalse,
+      );
+    });
 
     test('cancel on an idle model is a no-op', () async {
       final store = newStore();
@@ -3025,7 +3301,8 @@ void main() {
       expect(state.status, TranscriptionModelStatus.failed);
       expect(state.error, '${TranscriptionModelErrors.httpStatusPrefix}503');
       expect(direct.requests, isNotEmpty);
-      expect(direct.requests.length, lessThanOrEqualTo(files.length));
+      expect(direct.requests.length, greaterThan(files.length));
+      expect(direct.requests.length, lessThanOrEqualTo(files.length * 3));
       for (final request in direct.requests) {
         expect(
           request.path,
@@ -3219,43 +3496,42 @@ void main() {
       },
     );
 
-    test(
-      'proxy retry happens at most once and surfaces the proxy status',
-      () async {
-        final files = _qwenFiles();
-        final direct = await startServer((request, _) async {
-          await _respond(request, utf8.encode('direct fail'), status: 503);
-        });
-        final proxy = await startServer((request, _) async {
-          await _respond(request, utf8.encode('proxy fail'), status: 502);
-        });
-        final model = _modelFor(
-          files: files,
-          sources: <TranscriptionModelSource>[_hfSource(direct)],
-        );
-        final platform = _FakePlatform()
-          ..proxySettings = <String, Object?>{
-            'httpProxy': '127.0.0.1',
-            'httpPort': proxy.port,
-          };
-        final store = newStore(platform: platform);
+    test('proxy retry happens once per attempt and bounded retries surface the proxy status', () async {
+      final files = _qwenFiles();
+      final direct = await startServer((request, _) async {
+        await _respond(request, utf8.encode('direct fail'), status: 503);
+      });
+      final proxy = await startServer((request, _) async {
+        await _respond(request, utf8.encode('proxy fail'), status: 502);
+      });
+      final model = _modelFor(
+        files: files,
+        sources: <TranscriptionModelSource>[_hfSource(direct)],
+      );
+      final platform = _FakePlatform()
+        ..proxySettings = <String, Object?>{
+          'httpProxy': '127.0.0.1',
+          'httpPort': proxy.port,
+        };
+      final store = newStore(platform: platform);
 
-        await store.download(model);
+      await store.download(model);
 
-        final state = store.stateFor(model.id);
-        expect(state.status, TranscriptionModelStatus.failed);
-        expect(state.error, '${TranscriptionModelErrors.httpStatusPrefix}502');
-        expect(direct.requests, isNotEmpty);
-        expect(direct.requests.length, lessThanOrEqualTo(files.length));
-        expect(proxy.requests, isNotEmpty);
-        expect(proxy.requests.length, lessThanOrEqualTo(files.length));
-        expect(platform.proxyCalls, greaterThanOrEqualTo(1));
-        expect(platform.proxyCalls, lessThanOrEqualTo(files.length));
-        expect(await _stagingRoot(root, model).exists(), isFalse);
-      },
-    );
+      final state = store.stateFor(model.id);
+      expect(state.status, TranscriptionModelStatus.failed);
+      expect(state.error, '${TranscriptionModelErrors.httpStatusPrefix}502');
+      expect(direct.requests, isNotEmpty);
+      expect(direct.requests.length, greaterThan(files.length));
+      expect(direct.requests.length, lessThanOrEqualTo(files.length * 3));
+      expect(proxy.requests, isNotEmpty);
+      expect(proxy.requests.length, greaterThan(files.length));
+      expect(proxy.requests.length, lessThanOrEqualTo(files.length * 3));
+      expect(platform.proxyCalls, greaterThanOrEqualTo(1));
+      expect(platform.proxyCalls, lessThanOrEqualTo(files.length * 3));
+      expect(await _stagingRoot(root, model).exists(), isFalse);
+    });
 
-    test('empty proxy settings do not retry', () async {
+    test('empty proxy settings add no proxy retry; transient file retries are bounded', () async {
       final files = _qwenFiles();
       final direct = await startServer((request, _) async {
         await _respond(request, utf8.encode('direct fail'), status: 503);
@@ -3273,9 +3549,10 @@ void main() {
       expect(state.status, TranscriptionModelStatus.failed);
       expect(state.error, '${TranscriptionModelErrors.httpStatusPrefix}503');
       expect(direct.requests, isNotEmpty);
-      expect(direct.requests.length, lessThanOrEqualTo(files.length));
+      expect(direct.requests.length, greaterThan(files.length));
+      expect(direct.requests.length, lessThanOrEqualTo(files.length * 3));
       expect(platform.proxyCalls, greaterThanOrEqualTo(1));
-      expect(platform.proxyCalls, lessThanOrEqualTo(files.length));
+      expect(platform.proxyCalls, lessThanOrEqualTo(files.length * 3));
     });
 
     test('socks-only and PAC-only settings report proxy-unsupported without retrying', () async {
@@ -3556,6 +3833,82 @@ void main() {
             entry.value,
           );
         }
+      },
+    );
+
+    test(
+      'refresh recovers a model stranded in .trash when model/ is missing',
+      () async {
+        final files = _qwenFiles();
+        final server = await startServer((request, _) async {
+          await _serveDirectory(request, files);
+        });
+        final model = _modelFor(
+          id: 'trash-recovery-model',
+          files: files,
+          sources: <TranscriptionModelSource>[_customSource(server)],
+        );
+        final store = newStore();
+        await store.download(model);
+        expect(store.stateFor(model.id).status, TranscriptionModelStatus.ready);
+
+        final trashDir = Directory(
+          p.join(_trashRoot(root, model).path, 'stranded-crash'),
+        );
+        await trashDir.parent.create(recursive: true);
+        await _readyDir(root, model).rename(trashDir.path);
+        expect(await _readyDir(root, model).exists(), isFalse);
+
+        final restarted = newStore();
+        restarted.stateOf(model);
+        await restarted.refresh();
+
+        expect(await _readyDir(root, model).exists(), isTrue);
+        expect(await _trashRoot(root, model).exists(), isFalse);
+        expect(
+          restarted.stateFor(model.id).status,
+          TranscriptionModelStatus.ready,
+        );
+        expect(
+          await _contentFile(root, model, 'model.safetensors').readAsBytes(),
+          files['model.safetensors'],
+        );
+      },
+    );
+
+    test(
+      'refresh does not overwrite newer state after an awaited scan',
+      () async {
+        final files = _qwenFiles();
+        final server = await startServer((request, _) async {
+          await _serveDirectory(request, files);
+        });
+        final model = _modelFor(
+          id: 'refresh-generation-model',
+          files: files,
+          sources: <TranscriptionModelSource>[_customSource(server)],
+        );
+        final seedStore = newStore();
+        await seedStore.download(model);
+        expect(
+          seedStore.stateFor(model.id).status,
+          TranscriptionModelStatus.ready,
+        );
+
+        final restarted = _GatedReadyDirectoryStore(rootOverride: root);
+        stores.add(restarted);
+        restarted.stateOf(model);
+        final refreshFuture = restarted.refresh();
+        await restarted.readyStarted.future.timeout(const Duration(seconds: 5));
+        await restarted.deleteModel(model.id);
+        restarted.gate.complete();
+        await refreshFuture.timeout(const Duration(seconds: 5));
+
+        expect(
+          restarted.stateFor(model.id).status,
+          TranscriptionModelStatus.notDownloaded,
+        );
+        expect(await _readyDir(root, model).exists(), isFalse);
       },
     );
 

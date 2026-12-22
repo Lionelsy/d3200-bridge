@@ -149,7 +149,7 @@ Release App 的默认路径是
 | `SHA256SUMS` | `checksums.sh write` 生成：覆盖 installer、驱动 pkg、安装说明、`uninstall.sh` 与存在的 `build-manifest.txt`；不包含自身或目录 |
 | `r4/D3200Mic.driver` | 驱动 bundle（arm64-only、macOS 14.0+），含 `Contents/Resources/LICENSE` 与 `NOTICE` |
 | `r4/pcm2text` | 本地转写 helper（Swift MLX，arm64-only、macOS 14.0+） |
-| `r4/pcm2text-libs/` | 固定两个 sidecar：`Cmlx.framework`（arm64 瘦身）与 `libswiftCompatibilitySpan.dylib` |
+| `r4/pcm2text-libs/` | 固定两个 arm64-only sidecar：`Cmlx.framework`（arm64 瘦身）与 `libswiftCompatibilitySpan.dylib`（`lipo -thin arm64`） |
 | `r4/D3200Mic-Driver.pkg` | 驱动包（与顶层同名包内容等价） |
 | `LICENSE` / `NOTICE` / `THIRD-PARTY.md` / `LICENSES/` | 构建时随 App 与 dist 一起分发（在签名前写入） |
 
@@ -172,7 +172,7 @@ Release App 的默认路径是
    `Release.entitlements` 重签 App，并断言无 `get-task-allow`、helper 含 `--parent-pid`、
    驱动相关字符串为 `soundcore Work` / `io.github.lionelsy.d3200mic.driver`、
    `pcm2text` 为 arm64-only / minos 14.0 / 单一 `@executable_path/pcm2text-libs` rpath /
-   依赖仅系统库与两个 sidecar / 无 XKCP 符号、`pcm2text_sha256` 与 `pcm2text_source` /
+   两个 sidecar 均 arm64-only / 依赖仅系统库与两个 sidecar / 无构建机 STAB 路径 / 无 XKCP 符号、`pcm2text_sha256` 与 `pcm2text_source` /
    `pcm2text_mlx` 写入 manifest。
 5. 把驱动打成一键包里的驱动组件：`preinstall` 按文件名 + bundle ID 清理两个历史遗留
    驱动（ID 不符、symlink、不可读一律失败退出，绝不误删），`postinstall` 用
@@ -213,8 +213,9 @@ Release App 的默认路径是
   `FlutterMacOS.framework` 必须包含 arm64 slice；App 的 AOT 必须含 `helper args parent-pid`、
   内嵌 helper 必须含 `--parent-pid`、entitlements 不得含 `get-task-allow`；bridge、驱动与
   `pcm2text` 必须 arm64-only（`lipo -archs` 恰为 `arm64`，拒绝 `x86_64`）且 minos 14.0；
-  `pcm2text` 的 `LC_RPATH` 只能是 `@executable_path/pcm2text-libs`、依赖只能是系统库与
-  `Cmlx.framework/Versions/A/Cmlx` / `libswiftCompatibilitySpan.dylib`、符号表不得含
+  `pcm2text` 与两个 sidecar 均须 arm64-only；`pcm2text` 的 `LC_RPATH` 只能是
+  `@executable_path/pcm2text-libs`、依赖只能是系统库与 `Cmlx.framework/Versions/A/Cmlx` /
+  `libswiftCompatibilitySpan.dylib`、符号表不得含构建机绝对路径或
   XKCP / Keccak / Kangaroo / FIPS202；App payload 必须含 `pcm2text-libs/` 两个 sidecar；
   安装包展开后的 Distribution 必须含 `hostArchitectures="arm64"` 且不含 `x86_64`、并声明
   `<os-version min="14.0"/>`；`dist/uninstall.sh` 必须存在且与源码逐字节一致；顶层驱动包

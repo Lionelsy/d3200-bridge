@@ -17,10 +17,8 @@ class AsrInferenceAdapter implements AsrProviderAdapter {
   String get id => AsrProviderIds.inference;
 
   @override
-  AsrProviderCapabilities get capabilities => const AsrProviderCapabilities(
-    supportsBatch: true,
-    hasHealthProbe: true,
-  );
+  AsrProviderCapabilities get capabilities =>
+      const AsrProviderCapabilities(supportsBatch: true, hasHealthProbe: true);
 
   @override
   AsrSecretSchema get secretSchema => const AsrSecretSchema(
@@ -52,9 +50,18 @@ class AsrInferenceAdapter implements AsrProviderAdapter {
       );
     }
     final language = sanitizeAsrMultipartField(profile.language);
+    final isLocalEngine =
+        profile.optionString(AsrLocalEngineOptions.optionEngine) ==
+        AsrLocalEngineOptions.enginePcm2text;
+    final context = isLocalEngine
+        ? AsrLocalEngineOptions.truncateContextToCap(
+            sanitizeAsrMultipartField(AsrLocalEngineOptions.contextOf(profile)),
+          )
+        : '';
     final fields = <String, String>{
       'response_format': 'json',
       if (language.isNotEmpty) 'language': language,
+      if (context.isNotEmpty) 'context': context,
     };
     final payload = buildAsrMultipart(wavBytes: wav16k, fields: fields);
     final headers = <String, String>{};

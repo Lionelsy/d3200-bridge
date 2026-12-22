@@ -112,6 +112,19 @@ func testArgumentParsing() {
     CHECK_EQUAL(ServerLimits.maxHeaders, 128, "max header count")
     CHECK_EQUAL(ServerLimits.maxMultipartParts, 64, "max multipart parts")
     CHECK_EQUAL(ServerLimits.maxMultipartHeaderBytes, 16384, "max multipart header bytes")
+    CHECK_EQUAL(ServerLimits.maxContextBytes, 2048, "max context bytes")
+
+    expectParseError(
+        ["pcm2text", "--token-stdin", "--model", "/tmp/model", "--context", String(repeating: "a", count: 2049)],
+        "oversized context",
+        contains: "context too long"
+    )
+    if let options = expectParseOK(
+        ["pcm2text", "--token-stdin", "--model", "/tmp/model", "--context", String(repeating: "a", count: 2048)],
+        "context at limit"
+    ) {
+        CHECK_EQUAL(options.context.utf8.count, 2048, "context at byte limit accepted")
+    }
 
     if let options = expectParseOK(
         ["pcm2text", "--token-stdin", "--model", "/tmp/model"],
@@ -979,6 +992,84 @@ func testModelConfig() {
         } else {
             CHECK(false, "fallback-8bit should parse")
         }
+        // Offline preflight is a pure, directly testable contract: remove any
+        // required Whisper tokenizer/config file and loading must fail closed
+        // before the upstream hub fallback can run.
+        let whisperDir = try workspace.directory("whisper-offline")
+        try Data("{\"model_type\":\"whisper\"}".utf8)
+            .write(to: whisperDir.appendingPathComponent("config.json"))
+        if case .success(let descriptor) = inspectModelDirectory(whisperDir.path) {
+            if case .failure(let error) = validateOfflineModelFiles(descriptor) {
+                CHECK_EQUAL(error, .missingRequiredFile("tokenizer.json"), "whisper missing tokenizer fails preflight")
+                CHECK_EQUAL(error.backendError.reason, "model load failed: missing tokenizer.json", "whisper missing tokenizer reason")
+            } else {
+                CHECK(false, "whisper without tokenizer should fail preflight")
+            }
+            for name in whisperOfflineRequiredFiles {
+                try Data("{}".utf8).write(to: whisperDir.appendingPathComponent(name))
+            }
+            if case .success = validateOfflineModelFiles(descriptor) {
+                CHECK(true, "whisper complete local files pass preflight")
+            } else {
+                CHECK(false, "whisper complete local files should pass preflight")
+            }
+            let tokenizerURL = whisperDir.appendingPathComponent("tokenizer.json")
+            try FileManager.default.removeItem(at: tokenizerURL)
+            switch validateOfflineModelFiles(descriptor) {
+            case .failure(let error):
+                CHECK_EQUAL(error, .missingRequiredFile("tokenizer.json"), "whisper missing tokenizer caught")
+            case .success:
+                CHECK(false, "whisper missing tokenizer must fail")
+            }
+            try Data("{}".utf8).write(to: tokenizerURL)
+            for required in whisperOfflineRequiredFiles where required != "tokenizer.json" {
+                let url = whisperDir.appendingPathComponent(required)
+                try FileManager.default.removeItem(at: url)
+                switch validateOfflineModelFiles(descriptor) {
+                case .failure(let error):
+                    CHECK_EQUAL(error, .missingRequiredFile(required), "whisper missing \(required) caught")
+                case .success:
+                    CHECK(false, "whisper missing \(required) must fail")
+                }
+                try Data("{}".utf8).write(to: url)
+            }
+        } else {
+            CHECK(false, "whisper descriptor should parse")
+        }
+        let qwenDir = try workspace.directory("qwen-offline")
+        try Data("{\"model_type\":\"qwen3_asr\"}".utf8)
+            .write(to: qwenDir.appendingPathComponent("config.json"))
+        if case .success(let descriptor) = inspectModelDirectory(qwenDir.path) {
+            if case .success = validateOfflineModelFiles(descriptor) {
+                CHECK(true, "non-whisper offline preflight is a no-op")
+            } else {
+                CHECK(false, "non-whisper offline preflight should pass")
+            }
+        } else {
+            CHECK(false, "qwen descriptor should parse")
+        }
+        let missingOffline = ModelDescriptor(
+            directoryPath: workspace.root.appendingPathComponent("missing-offline").path,
+            family: .whisper,
+            quant: "none",
+            modelType: "whisper"
+        )
+        if case .failure(let error) = validateOfflineModelFiles(missingOffline) {
+            CHECK_EQUAL(error, .notFound, "offline preflight missing directory")
+        } else {
+            CHECK(false, "offline preflight missing directory should fail")
+        }
+        let fileOffline = ModelDescriptor(
+            directoryPath: file.path,
+            family: .whisper,
+            quant: "none",
+            modelType: "whisper"
+        )
+        if case .failure(let error) = validateOfflineModelFiles(fileOffline) {
+            CHECK_EQUAL(error, .notDirectory, "offline preflight file path")
+        } else {
+            CHECK(false, "offline preflight file path should fail")
+        }
     } catch {
         CHECK(false, "testModelConfig setup failed: \(error)")
     }
@@ -997,6 +1088,10 @@ func testModelConfig() {
     CHECK_EQUAL(backendLoadReason(BackendError.loadFailed("x")), "x", "backendLoadReason passthrough")
     CHECK_EQUAL(backendTranscriptionReason(BackendError.transcriptionFailed("y")), "y", "backendTranscriptionReason passthrough")
     CHECK_EQUAL(BackendError.unsupportedModelType.errorDescription, "unsupported-model-type", "backend error description")
+    CHECK_EQUAL(truncationNotice(generationTokens: 512, maxTokens: 512), "output-truncated", "truncation at max tokens")
+    CHECK_EQUAL(truncationNotice(generationTokens: 600, maxTokens: 512), "output-truncated", "truncation above max tokens")
+    CHECK_EQUAL(truncationNotice(generationTokens: 511, maxTokens: 512), nil, "no truncation below max tokens")
+    CHECK_EQUAL(truncationNotice(generationTokens: 0, maxTokens: 0), nil, "zero max tokens disables truncation notice")
 }
 
 func testLanguageMapper() {
@@ -1164,6 +1259,32 @@ func testLanguageMapper() {
     CHECK_EQUAL(LanguageMapper.cohereISO("zh-CN"), nil, "cohereISO locale variant invalid")
     CHECK(LanguageMapper.isAuto(" Auto "), "isAuto trims and lowercases")
     CHECK(!LanguageMapper.isAuto("auto!"), "isAuto rejects prefix")
+
+    // Direct behavioral contract for the guard used by MLXBackend's Cohere
+    // path: invalid codes must fail closed instead of reaching the model.
+    if case .success(let value) = LanguageMapper.cohereModelLanguage(nil) {
+        CHECK_EQUAL(value, "auto", "cohere model language nil is auto")
+    } else {
+        CHECK(false, "cohere model language nil should succeed")
+    }
+    if case .success(let value) = LanguageMapper.cohereModelLanguage("") {
+        CHECK_EQUAL(value, "auto", "cohere model language empty is auto")
+    } else {
+        CHECK(false, "cohere model language empty should succeed")
+    }
+    if case .success(let value) = LanguageMapper.cohereModelLanguage("ZH") {
+        CHECK_EQUAL(value, "zh", "cohere model language lowercases ISO code")
+    } else {
+        CHECK(false, "cohere model language uppercase ISO should succeed")
+    }
+    for invalid in ["ru", "zh-CN", "auto", "Chinese", " zh "] {
+        if case .failure(let error) = LanguageMapper.cohereModelLanguage(invalid) {
+            CHECK_EQUAL(error, .invalidLanguage, "cohere model language rejects \(invalid)")
+            CHECK_EQUAL(error.message, "invalid language", "cohere model language message \(invalid)")
+        } else {
+            CHECK(false, "cohere model language should reject \(invalid)")
+        }
+    }
 }
 
 func testPunctuation() {
@@ -1275,6 +1396,34 @@ func testPunctuation() {
         "\u{4E2D}\u{6587}\(exclamation)\nHello.",
         "newline resets sentence inheritance"
     )
+
+    // Neighbour-aware conversion keeps English abbreviations, scope operators,
+    // spaced operators, leading decimals, and trailing URL query marks intact
+    // even when the surrounding segment contains CJK text.
+    expectNormalized("\u{4F60}\u{597D},world", "\u{4F60}\u{597D}\(comma)world", "comma with CJK neighbour converts")
+    expectNormalized("Dr. Smith", "Dr. Smith", "abbreviation period unchanged standalone")
+    expectNormalized("Fig. 3", "Fig. 3", "figure abbreviation period unchanged standalone")
+    expectNormalized("Mr. Jones", "Mr. Jones", "title abbreviation period unchanged standalone")
+    expectNormalized("std::vector", "std::vector", "scope operator colons unchanged standalone")
+    expectNormalized("a ? b : c", "a ? b : c", "spaced ternary operators unchanged standalone")
+    expectNormalized(".5 \u{5143}", ".5 \u{5143}", "leading decimal dot unchanged")
+    expectNormalized(
+        "\u{6253}\u{5F00} https://a.b/path?",
+        "\u{6253}\u{5F00} https://a.b/path?",
+        "trailing URL question mark unchanged"
+    )
+    expectNormalized("\u{4E2D}\u{6587} Dr. Smith", "\u{4E2D}\u{6587} Dr. Smith", "abbreviation period unchanged in Chinese context")
+    expectNormalized("\u{4E2D}\u{6587} Fig. 3", "\u{4E2D}\u{6587} Fig. 3", "figure abbreviation unchanged in Chinese context")
+    expectNormalized("\u{4E2D}\u{6587} Mr. Jones", "\u{4E2D}\u{6587} Mr. Jones", "title abbreviation unchanged in Chinese context")
+    expectNormalized("\u{4E2D}\u{6587} std::vector", "\u{4E2D}\u{6587} std::vector", "scope operator unchanged in Chinese context")
+    expectNormalized("\u{4E2D}\u{6587} a ? b : c", "\u{4E2D}\u{6587} a ? b : c", "spaced ternary unchanged in Chinese context")
+    expectNormalized("\u{4E2D}\u{6587} .5 \u{5143}", "\u{4E2D}\u{6587} .5 \u{5143}", "leading decimal unchanged in Chinese context")
+    expectNormalized(
+        "\u{6253}\u{5F00} https://a.b/path?\u{770B}\u{770B}",
+        "\u{6253}\u{5F00} https://a.b/path?\u{770B}\u{770B}",
+        "trailing URL question mark unchanged in Chinese context"
+    )
+    expectNormalized("\u{4E2D}\u{6587} hello, world", "\u{4E2D}\u{6587} hello, world", "ASCII word comma unchanged in Chinese context")
 }
 
 func testIdleStateAndGuard() {
@@ -1530,8 +1679,13 @@ func testSourceOfflineContract() {
                 "let parameters = glm.defaultGenerationParameters",
                 "glm uses default generation parameters"
             )
+            CHECK_CONTAINS(
+                glmBranch,
+                "max(parameters.maxTokens, 512)",
+                "glm raises per-chunk generation budget to 512"
+            )
             let glmChunkedCall = try containsRegex(
-                "glm\\.generate\\(\\s*audio:\\s*audio,\\s*generationParameters:\\s*parameters\\s*\\)",
+                "glm\\.generate\\(\\s*audio:\\s*audio,\\s*generationParameters:\\s*requestParameters\\s*\\)",
                 in: glmBranch
             )
             CHECK(glmChunkedCall, "glm uses chunking generate(audio:generationParameters:) overload")
@@ -1545,21 +1699,25 @@ func testSourceOfflineContract() {
         }
         CHECK_CONTAINS(mlxSource, "CohereTranscribe2Model.fromModelDirectory", "cohere local directory loader")
         CHECK_CONTAINS(mlxSource, "WhisperModel.fromDirectory", "whisper local directory loader")
-        CHECK_CONTAINS(mlxSource, "tokenizer.json", "whisper tokenizer fail-closed check")
-        CHECK_CONTAINS(mlxSource, "missingRequiredFile(\"tokenizer.json\")", "whisper missing tokenizer error")
-        CHECK_CONTAINS(mlxSource, "LanguageMapper.cohereLanguages.contains(lowered)", "cohere language guard")
-        CHECK_CONTAINS(mlxSource, "throw BackendError.transcriptionFailed(\"invalid language\")", "cohere guard throws")
+        CHECK_CONTAINS(mlxSource, "validateOfflineModelFiles(descriptor)", "whisper offline preflight call")
+        let modelConfigSource = try readSource("Sources/pcm2text/ModelConfig.swift")
+        CHECK_CONTAINS(modelConfigSource, "\"tokenizer.json\"", "whisper tokenizer fail-closed check")
+        CHECK_CONTAINS(modelConfigSource, "missingRequiredFile(name)", "whisper missing tokenizer error")
+        CHECK_CONTAINS(mlxSource, "LanguageMapper.cohereModelLanguage(language)", "cohere language guard")
+        CHECK_CONTAINS(mlxSource, "throw BackendError.transcriptionFailed(error.message)", "cohere guard throws")
+        CHECK_CONTAINS(mlxSource, "truncationNotice(", "mlx backend computes truncation notice")
+        CHECK_CONTAINS(mlxSource, "output.generationTokens", "mlx backend reads generation token count")
         CHECK_CONTAINS(mlxSource, "MLXArray([Float](repeating: 0, count: 16000))", "warmup uses one second of silence")
         CHECK_CONTAINS(mlxSource, "BackendError.warmupFailed", "warmup failure error")
-        if let whisperCheck = mlxSource.range(of: "if descriptor.family == .whisper"),
+        if let whisperCheck = mlxSource.range(of: "validateOfflineModelFiles(descriptor)"),
            let loader = mlxSource.range(of: "loaded = try runAsyncBlocking")
         {
             CHECK(whisperCheck.lowerBound < loader.lowerBound, "whisper check runs before model loading")
         } else {
             CHECK(false, "whisper fail-closed ordering")
         }
-        if let cohereGuard = mlxSource.range(of: "LanguageMapper.cohereLanguages.contains(lowered)"),
-           let cohereGenerate = mlxSource.range(of: "return try cohere.generate(")
+        if let cohereGuard = mlxSource.range(of: "LanguageMapper.cohereModelLanguage(language)"),
+           let cohereGenerate = mlxSource.range(of: "let output = try cohere.generate(")
         {
             CHECK(cohereGuard.lowerBound < cohereGenerate.lowerBound, "cohere guard runs before generate")
         } else {

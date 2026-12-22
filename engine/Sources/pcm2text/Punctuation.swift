@@ -141,10 +141,7 @@ enum PunctuationNormalizer {
             let scalar = scalars[i]
             let value = scalar.value
             if segmentHasCJK[i], let fullWidth = convertedScalar(value) {
-                let prev = i > 0 ? scalars[i - 1].value : nil
-                let next = i + 1 < scalars.count ? scalars[i + 1].value : nil
-                let prevPrev = i > 1 ? scalars[i - 2].value : nil
-                if !shouldProtect(value: value, prev: prev, next: next, prevPrev: prevPrev) {
+                if !shouldProtect(scalars: scalars, index: i) {
                     result.append(fullWidth)
                     continue
                 }
@@ -173,27 +170,122 @@ enum PunctuationNormalizer {
         }
     }
 
-    private static func shouldProtect(
-        value: UInt32,
-        prev: UInt32?,
-        next: UInt32?,
-        prevPrev: UInt32?
-    ) -> Bool {
+    private static func isWhitespace(_ value: UInt32?) -> Bool {
+        guard let value else { return true }
+        return value == 0x20 || value == 0x09 || value == 0x0A || value == 0x0D
+            || value == 0xA0 || value == 0x3000
+    }
+
+    private static func isCJKOrFullWidth(_ value: UInt32?) -> Bool {
+        guard let value else { return false }
+        if isCJK(value) { return true }
+        return (value >= 0x3000 && value <= 0x303F)
+            || (value >= 0xFF00 && value <= 0xFFEF)
+    }
+
+    private static func isURLChar(_ value: UInt32) -> Bool {
+        if isASCIITokenChar(value) { return true }
+        switch value {
+        case 0x2D, 0x2E, 0x5F, 0x7E, 0x3A, 0x2F, 0x3F, 0x23, 0x5B, 0x5D,
+             0x40, 0x21, 0x24, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C,
+             0x3B, 0x3D, 0x25:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isInsideURL(scalars: [UnicodeScalar], index: Int) -> Bool {
+        var start = index
+        while start > 0, !isWhitespace(scalars[start - 1].value),
+              !isCJKOrFullWidth(scalars[start - 1].value) {
+            start -= 1
+        }
+        var end = index + 1
+        while end < scalars.count, !isWhitespace(scalars[end].value),
+              !isCJKOrFullWidth(scalars[end].value) {
+            end += 1
+        }
+        guard end - start >= 3 else { return false }
+        var token = ""
+        token.reserveCapacity(end - start)
+        for i in start..<end {
+            token.unicodeScalars.append(scalars[i])
+        }
+        return token.contains("://")
+    }
+
+    private static func shouldProtect(scalars: [UnicodeScalar], index: Int) -> Bool {
+        let value = scalars[index].value
+        let prev: UInt32? = index > 0 ? scalars[index - 1].value : nil
+        let next: UInt32? = index + 1 < scalars.count ? scalars[index + 1].value : nil
+        let prevPrev: UInt32? = index > 1 ? scalars[index - 2].value : nil
+
+        // Punctuation strictly inside an ASCII token (`1,000`, `e.g.`, `std::`,
+        // `10:30`, emails, hosts) is never rewritten.
         if let prev, let next, isASCIITokenChar(prev), isASCIITokenChar(next) {
             return true
         }
-        if value == 0x2E {
+        if value == 0x3A, prev == 0x3A || next == 0x3A {
+            return true
+        }
+
+        // URL path/query punctuation in a scheme-qualified token stays ASCII.
+        if isInsideURL(scalars: scalars, index: index),
+           (prev.map(isURLChar) == true || next.map(isURLChar) == true) {
+            if value == 0x3F {
+                return true
+            }
+            if prev.map(isURLChar) == true, next.map(isURLChar) == true {
+                return true
+            }
+        }
+
+        // Find nearest non-whitespace neighbours for operator/abbreviation checks.
+        var prevNWIndex = index - 1
+        while prevNWIndex >= 0, isWhitespace(scalars[prevNWIndex].value) {
+            prevNWIndex -= 1
+        }
+        var nextNWIndex = index + 1
+        while nextNWIndex < scalars.count, isWhitespace(scalars[nextNWIndex].value) {
+            nextNWIndex += 1
+        }
+        let prevNW: UInt32? = prevNWIndex >= 0 ? scalars[prevNWIndex].value : nil
+        let nextNW: UInt32? = nextNWIndex < scalars.count ? scalars[nextNWIndex].value : nil
+
+        switch value {
+        case 0x2E:
             if prev == 0x2E || next == 0x2E {
                 return true
             }
             if let prev, let prevPrev, isASCIIAlpha(prev), prevPrev == 0x2E {
                 return true
             }
-        }
-        if value == 0x3A {
+            // Leading decimal `.5` keeps its dot.
+            if let next, isASCIIDigit(next),
+               !(prev.map { isASCIIDigit($0) } ?? false) {
+                return true
+            }
+            // Abbreviation or initialism followed by a word or number
+            // (`Dr. Smith`, `Fig. 3`, `Mr. Jones`) keeps its period.
+            if let prev, isASCIIAlpha(prev), isWhitespace(next),
+               let nextNW, isASCIITokenChar(nextNW) {
+                return true
+            }
+        case 0x3A:
             if prev == 0x2F || next == 0x2F {
                 return true
             }
+        default:
+            break
+        }
+        if [0x3F, 0x21, 0x3A, 0x3B, 0x2C].contains(value),
+           let prevNW, let nextNW,
+           isASCIIAlpha(prevNW), isASCIIAlpha(nextNW),
+           !isCJKOrFullWidth(prev), !isCJKOrFullWidth(next) {
+            // Space-separated ASCII operators and words (`a ? b : c`,
+            // `hello, world`) are left alone even inside a Chinese line.
+            return true
         }
         return false
     }

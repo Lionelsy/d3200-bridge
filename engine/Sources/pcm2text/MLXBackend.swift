@@ -58,15 +58,14 @@ final class MLXBackend: TranscriptionBackend {
             throw error.backendError
         }
 
-        // The Whisper loader falls back to a hub tokenizer download when
-        // tokenizer.json is absent. Fail closed before entering the model layer
-        // so this helper never performs outbound network requests.
-        if descriptor.family == .whisper {
-            let tokenizerPath = URL(fileURLWithPath: descriptor.directoryPath)
-                .appendingPathComponent("tokenizer.json").path
-            if !FileManager.default.fileExists(atPath: tokenizerPath) {
-                throw ModelConfigError.missingRequiredFile("tokenizer.json").backendError
-            }
+        // Fail closed before entering the model layer when a local directory
+        // lacks the files needed for offline loading (Whisper would otherwise
+        // fall back to downloading tokenizer assets from a hub).
+        switch validateOfflineModelFiles(descriptor) {
+        case .success:
+            break
+        case .failure(let error):
+            throw error.backendError
         }
 
         let modelURL = URL(fileURLWithPath: descriptor.directoryPath)
@@ -132,13 +131,17 @@ final class MLXBackend: TranscriptionBackend {
         }
         let audio = MLXArray(samples)
         do {
-            let output = try generate(
+            let (output, effectiveMaxTokens) = try generate(
                 model: model,
                 audio: audio,
                 language: language,
                 context: context
             )
-            return BackendTranscription(text: output.text, notice: nil)
+            let notice = truncationNotice(
+                generationTokens: output.generationTokens,
+                maxTokens: effectiveMaxTokens
+            )
+            return BackendTranscription(text: output.text, notice: notice)
         } catch let error as BackendError {
             throw error
         } catch {
@@ -155,11 +158,11 @@ final class MLXBackend: TranscriptionBackend {
         audio: MLXArray,
         language: String?,
         context: String
-    ) throws -> STTOutput {
+    ) throws -> (output: STTOutput, maxTokens: Int) {
         switch model {
         case .qwen(let qwen):
             let parameters = qwen.defaultGenerationParameters
-            return qwen.generate(
+            let output = qwen.generate(
                 audio: audio,
                 maxTokens: parameters.maxTokens,
                 temperature: parameters.temperature,
@@ -170,23 +173,39 @@ final class MLXBackend: TranscriptionBackend {
                 repetitionPenalty: parameters.repetitionPenalty,
                 repetitionContextSize: parameters.repetitionContextSize
             )
+            return (output, parameters.maxTokens)
         case .glm(let glm):
             let parameters = glm.defaultGenerationParameters
-            return glm.generate(
-                audio: audio,
-                generationParameters: parameters
+            let effectiveMaxTokens = max(parameters.maxTokens, 512)
+            let requestParameters = STTGenerateParameters(
+                maxTokens: effectiveMaxTokens,
+                temperature: parameters.temperature,
+                topP: parameters.topP,
+                topK: parameters.topK,
+                verbose: parameters.verbose,
+                language: parameters.language,
+                chunkDuration: parameters.chunkDuration,
+                minChunkDuration: parameters.minChunkDuration,
+                repetitionPenalty: parameters.repetitionPenalty,
+                repetitionContextSize: parameters.repetitionContextSize,
+                kvBits: parameters.kvBits,
+                kvGroupSize: parameters.kvGroupSize,
+                quantizedKVStart: parameters.quantizedKVStart,
+                task: parameters.task
             )
+            let output = glm.generate(
+                audio: audio,
+                generationParameters: requestParameters
+            )
+            return (output, effectiveMaxTokens)
         case .cohere(let cohere):
             let parameters = cohere.defaultGenerationParameters
             let cohereLanguage: String
-            if let language, !language.isEmpty {
-                let lowered = language.lowercased()
-                guard LanguageMapper.cohereLanguages.contains(lowered) else {
-                    throw BackendError.transcriptionFailed("invalid language")
-                }
-                cohereLanguage = lowered
-            } else {
-                cohereLanguage = "auto"
+            switch LanguageMapper.cohereModelLanguage(language) {
+            case .success(let value):
+                cohereLanguage = value
+            case .failure(let error):
+                throw BackendError.transcriptionFailed(error.message)
             }
             let requestParameters = STTGenerateParameters(
                 maxTokens: parameters.maxTokens,
@@ -204,11 +223,12 @@ final class MLXBackend: TranscriptionBackend {
                 quantizedKVStart: parameters.quantizedKVStart,
                 task: parameters.task
             )
-            return try cohere.generate(
+            let output = try cohere.generate(
                 audio: audio,
                 generationParameters: requestParameters,
                 options: CohereTranscribe2Options()
             )
+            return (output, requestParameters.maxTokens)
         case .whisper(let whisper):
             let parameters = whisper.defaultGenerationParameters
             let requestParameters = STTGenerateParameters(
@@ -227,7 +247,8 @@ final class MLXBackend: TranscriptionBackend {
                 quantizedKVStart: parameters.quantizedKVStart,
                 task: parameters.task
             )
-            return whisper.generate(audio: audio, generationParameters: requestParameters)
+            let output = whisper.generate(audio: audio, generationParameters: requestParameters)
+            return (output, requestParameters.maxTokens)
         }
     }
 }

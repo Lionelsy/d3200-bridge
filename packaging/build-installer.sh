@@ -595,8 +595,8 @@ require_pcm2text_sidecars() { # <app> [label]
       return 1
     fi
   done
-  # Sidecar architecture contract: Cmlx is arm64-only, the Swift runtime shim
-  # just has to carry an arm64 slice (the toolchain dylib is universal).
+  # Sidecar architecture contract: both Cmlx.framework and the thinned Swift
+  # runtime shim libswiftCompatibilitySpan.dylib are arm64-only.
   cmlx_bin="$libs_dst/$PCM2TEXT_CMLX_FRAMEWORK/Versions/A/Cmlx"
   if [ ! -f "$cmlx_bin" ]; then
     cmlx_bin="$libs_dst/$PCM2TEXT_CMLX_FRAMEWORK/Cmlx"
@@ -606,7 +606,7 @@ require_pcm2text_sidecars() { # <app> [label]
     return 1
   fi
   require_arm64_only_binary "$cmlx_bin" "$where: embedded $PCM2TEXT_CMLX_FRAMEWORK" || return 1
-  require_arm64_slice_binary "$libs_dst/$PCM2TEXT_SPAN_DYLIB" "$where: embedded $PCM2TEXT_SPAN_DYLIB" || return 1
+  require_arm64_only_binary "$libs_dst/$PCM2TEXT_SPAN_DYLIB" "$where: embedded $PCM2TEXT_SPAN_DYLIB" || return 1
   return 0
 }
 

@@ -41,6 +41,9 @@ class _FakeModelStore extends TranscriptionModelStore {
   final String? readyPath;
 
   @override
+  Future<void> refresh() async {}
+
+  @override
   Future<Directory?> readyDirectory(TranscriptionModel model) async {
     final path = readyPath;
     return path == null ? null : Directory(path);
@@ -245,26 +248,23 @@ void main() {
     },
   );
 
-  test(
-    'startup restore arms the local engine on demand without probing or spawning',
-    () async {
-      final env = await _bootController(
-        profile: _localProfile(),
-        loadPersistedState: true,
-      );
-      addTearDown(env.dispose);
-      await waitUntil(
-        () => env.controller.asrEnabled,
-        reason: 'persisted local profile restored as enabled',
-      );
-      // Give any accidental probe/start a chance to run.
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(env.engine.ensureCalls, 0);
-      expect(env.server.requests, isEmpty);
-      expect(env.service.health.value, AsrServiceHealth.stopped);
-      expect(env.controller.asrConfigured, isTrue);
-    },
-  );
+  test('startup restore arms the local engine on demand without probing or spawning', () async {
+    final env = await _bootController(
+      profile: _localProfile(),
+      loadPersistedState: true,
+    );
+    addTearDown(env.dispose);
+    await waitUntil(
+      () => env.controller.asrEnabled,
+      reason: 'persisted local profile restored as enabled',
+    );
+    // Give any accidental probe/start a chance to run.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(env.engine.ensureCalls, 0);
+    expect(env.server.requests, isEmpty);
+    expect(env.service.health.value, AsrServiceHealth.stopped);
+    expect(env.controller.asrConfigured, isTrue);
+  });
 
   test('deleting the active local profile stops the engine runtime and disables ASR', () async {
     final env = await _bootController(profile: _localProfile());
@@ -297,33 +297,30 @@ void main() {
     expect(raw, isNot(contains('localEngineToken')));
   });
 
-  test(
-    'enabling a local profile passes readyDirectory path and Qwen context to ensureReady',
-    () async {
-      final profile = AsrProfile(
-        id: AsrLocalEngineOptions.profileId,
-        label: 'Local engine',
-        provider: AsrProviderIds.inference,
-        mode: AsrMode.batch,
-        options: const <String, Object?>{
-          AsrLocalEngineOptions.optionEngine:
-              AsrLocalEngineOptions.enginePcm2text,
-          AsrLocalEngineOptions.optionModelId: 'qwen3-asr-0.6b-8bit',
-          AsrLocalEngineOptions.optionContext: '  热词提示  ',
-        },
-      );
-      final env = await _bootController(profile: profile);
-      addTearDown(env.dispose);
-      await env.controller.loadAsrProfiles();
-      await env.controller.setAsrEnabled(true);
-      await waitUntil(
-        () => env.service.health.value == AsrServiceHealth.ready,
-        reason: 'local profile ready after enabling',
-      );
-      expect(env.engine.modelPaths, ['/tmp/d3200-fake-model/model']);
-      expect(env.engine.contexts, ['热词提示']);
-    },
-  );
+  test('enabling a local profile passes readyDirectory path and keeps context request-scoped', () async {
+    final profile = AsrProfile(
+      id: AsrLocalEngineOptions.profileId,
+      label: 'Local engine',
+      provider: AsrProviderIds.inference,
+      mode: AsrMode.batch,
+      options: const <String, Object?>{
+        AsrLocalEngineOptions.optionEngine:
+            AsrLocalEngineOptions.enginePcm2text,
+        AsrLocalEngineOptions.optionModelId: 'qwen3-asr-0.6b-8bit',
+        AsrLocalEngineOptions.optionContext: '  热词提示  ',
+      },
+    );
+    final env = await _bootController(profile: profile);
+    addTearDown(env.dispose);
+    await env.controller.loadAsrProfiles();
+    await env.controller.setAsrEnabled(true);
+    await waitUntil(
+      () => env.service.health.value == AsrServiceHealth.ready,
+      reason: 'local profile ready after enabling',
+    );
+    expect(env.engine.modelPaths, ['/tmp/d3200-fake-model/model']);
+    expect(env.engine.contexts, [null]);
+  });
 
   test(
     'main stopAsr stops AsrService and TranscriptionEngineService together',

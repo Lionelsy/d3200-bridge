@@ -8,6 +8,7 @@ enum ServerLimits {
     static let maxHeaders = 128
     static let maxMultipartParts = 64
     static let maxMultipartHeaderBytes = 16 * 1024
+    static let maxContextBytes = 2048
     static let maxRequestSeconds = (maxRequestBodyBytes / 2) / 16_000
 }
 
@@ -210,6 +211,9 @@ func parseArguments(_ arguments: [String]) -> ArgumentParseResult {
             guard let value = takeValue() else {
                 return .error("missing value for \(name)")
             }
+            guard value.utf8.count <= ServerLimits.maxContextBytes else {
+                return .error("context too long")
+            }
             parsed.context = value
         case "--max-seconds":
             guard let value = takeValue() else {
@@ -330,7 +334,7 @@ func usageText() -> String {
       --port <n|0>                TCP port; 0 picks a free port (default 0)
       --language <auto|zh|en|..>  default transcription language (default auto)
       --idle-timeout <seconds>    exit after this much idle time; 0 disables (default 120)
-      --context <text>            default context/prompt for Qwen3-ASR only
+      --context <text>            default context/prompt for Qwen3-ASR only (max 2048 UTF-8 bytes)
       --max-seconds <n>           per-request audio limit; 0 disables (default \(ServerLimits.maxRequestSeconds))
       -h, --help                  show this help and exit
 

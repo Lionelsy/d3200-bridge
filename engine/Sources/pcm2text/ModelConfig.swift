@@ -78,6 +78,48 @@ private func quantFromDirectoryName(_ path: String) -> String? {
     return "\(bits)bit"
 }
 
+
+/// Files required for an offline Whisper load. The upstream loader falls back
+/// to a Hub tokenizer download when `tokenizer.json` is absent, so every local
+/// tokenizer asset must exist before entering the model layer.
+let whisperOfflineRequiredFiles: [String] = [
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "special_tokens_map.json",
+    "added_tokens.json",
+    "vocab.json",
+    "merges.txt",
+    "normalizer.json",
+    "generation_config.json",
+]
+
+/// Validate that a descriptor can load completely offline without falling
+/// back to any hub download.
+func validateOfflineModelFiles(_ descriptor: ModelDescriptor) -> Result<Void, ModelConfigError> {
+    let manager = FileManager.default
+    var isDirectory: ObjCBool = false
+    guard manager.fileExists(atPath: descriptor.directoryPath, isDirectory: &isDirectory) else {
+        return .failure(.notFound)
+    }
+    guard isDirectory.boolValue else {
+        return .failure(.notDirectory)
+    }
+    guard descriptor.family == .whisper else {
+        return .success(())
+    }
+    for name in whisperOfflineRequiredFiles {
+        let path = URL(fileURLWithPath: descriptor.directoryPath)
+            .appendingPathComponent(name).path
+        var fileIsDirectory: ObjCBool = false
+        guard manager.fileExists(atPath: path, isDirectory: &fileIsDirectory),
+              !fileIsDirectory.boolValue
+        else {
+            return .failure(.missingRequiredFile(name))
+        }
+    }
+    return .success(())
+}
+
 func inspectModelDirectory(_ path: String) -> Result<ModelDescriptor, ModelConfigError> {
     let manager = FileManager.default
     var isDirectory: ObjCBool = false

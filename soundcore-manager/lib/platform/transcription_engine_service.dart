@@ -23,6 +23,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'asr_provider_adapter.dart' show AsrLocalEngineOptions;
 import 'model_transfer.dart';
 
 /// Lifecycle state of the local transcription engine helper.
@@ -253,23 +254,23 @@ abstract final class TranscriptionEngineNextSteps {
 /// unused compatibility parameter so existing callers/tests keep compiling
 /// without ever exposing the secret through `ps`.
 ///
-/// `--threads` and `--lib-dir` are no longer part of the helper contract.
-/// `--context` (Qwen3-ASR default context) and `--max-seconds` (per-request
-/// audio limit) are appended only when supplied. The helper accepts the
-/// flags in any order; the pinned order below keeps argv assertions stable.
+/// `--threads`, `--lib-dir` and `--context` are no longer part of the helper
+/// launch contract: hotword context is sent per request in the multipart
+/// `context` field so editing hotwords never restarts the helper or exposes
+/// them in `ps`. `--max-seconds` (per-request audio limit) is appended only
+/// when supplied. The helper accepts the flags in any order; the pinned order
+/// below keeps argv assertions stable.
 @visibleForTesting
 List<String> buildTranscriptionEngineArgs({
   required int parentPid,
   required String modelPath,
   required String language,
   required int idleTimeoutSeconds,
-  String? context,
   int? maxSeconds,
   String? token,
   String host = '127.0.0.1',
   int port = 0,
 }) {
-  final trimmedContext = context?.trim() ?? '';
   return <String>[
     '--parent-pid',
     '$parentPid',
@@ -284,7 +285,6 @@ List<String> buildTranscriptionEngineArgs({
     language,
     '--idle-timeout',
     '$idleTimeoutSeconds',
-    if (trimmedContext.isNotEmpty) ...<String>['--context', trimmedContext],
     if (maxSeconds != null) ...<String>['--max-seconds', '$maxSeconds'],
   ];
 }
@@ -570,16 +570,17 @@ class TranscriptionEngineService {
   /// [modelPath] is a verified model directory (passed to `--model`).
   /// A ready helper with identical parameters is reused; concurrent calls for
   /// the same parameters share one start future. Changing the model or any
-  /// parameter (language, idle timeout, context, max-seconds) stops the old
+  /// launch parameter (language, idle timeout, max-seconds) stops the old
   /// helper before starting the new one, so switching models is a helper
   /// restart. Waiting for `ready` is bounded by the ready timeout (60 s in
   /// production); a timeout fails with [TranscriptionEngineException] and a
   /// `ready-timeout` reason.
   ///
-  /// [context] is the optional Qwen3-ASR hotword/context default (passed to
-  /// `--context` only when non-empty). [maxSeconds] is the optional
-  /// per-request audio limit (`--max-seconds`, `0` disables); both are omitted
-  /// from argv when not supplied.
+  /// [context] is accepted only for backward-compatible validation (control
+  /// characters and the 2048-byte cap): hotword context is request-scoped via
+  /// multipart `context` and is never placed in argv or launch identity.
+  /// [maxSeconds] is the optional per-request audio limit (`--max-seconds`,
+  /// `0` disables); it is omitted from argv when not supplied.
   Future<TranscriptionEngineEndpoint> ensureReady({
     required String modelId,
     required String modelPath,
@@ -702,7 +703,10 @@ class TranscriptionEngineService {
       );
     }
     final trimmedContext = context?.trim() ?? '';
-    if (trimmedContext.isNotEmpty && _controlPattern.hasMatch(trimmedContext)) {
+    if (trimmedContext.isNotEmpty &&
+        (_controlPattern.hasMatch(trimmedContext) ||
+            utf8.encode(trimmedContext).length >
+                AsrLocalEngineOptions.maxContextBytes)) {
       throw const TranscriptionEngineException(
         TranscriptionEngineReasons.invalidContext,
         key: TranscriptionEngineErrorKeys.startFailed,
@@ -719,7 +723,6 @@ class TranscriptionEngineService {
       modelPath: _resolveModelPath(modelPath),
       language: normalizedLanguage,
       idleTimeoutSeconds: idleTimeoutSeconds,
-      context: trimmedContext.isEmpty ? null : trimmedContext,
       maxSeconds: maxSeconds,
     );
   }
@@ -893,13 +896,11 @@ class TranscriptionEngineService {
       modelPath: config.modelPath,
       language: config.language,
       idleTimeoutSeconds: effectiveIdleTimeout,
-      context: config.context,
       maxSeconds: config.maxSeconds,
     );
     _log(
       '[Engine] spawn model=${config.modelId} language=${config.language} '
       'idle=${effectiveIdleTimeout}s '
-      'context=${config.context == null ? 'none' : 'set'} '
       'max-seconds=${config.maxSeconds ?? 'helper-default'} '
       'parent-pid=$pid port=0',
     );
@@ -1638,7 +1639,6 @@ class _EngineConfig {
     required this.modelPath,
     required this.language,
     required this.idleTimeoutSeconds,
-    required this.context,
     required this.maxSeconds,
   });
 
@@ -1646,7 +1646,6 @@ class _EngineConfig {
   final String modelPath;
   final String language;
   final int idleTimeoutSeconds;
-  final String? context;
   final int? maxSeconds;
 
   @override
@@ -1657,18 +1656,11 @@ class _EngineConfig {
           modelPath == other.modelPath &&
           language == other.language &&
           idleTimeoutSeconds == other.idleTimeoutSeconds &&
-          context == other.context &&
           maxSeconds == other.maxSeconds;
 
   @override
-  int get hashCode => Object.hash(
-    modelId,
-    modelPath,
-    language,
-    idleTimeoutSeconds,
-    context,
-    maxSeconds,
-  );
+  int get hashCode =>
+      Object.hash(modelId, modelPath, language, idleTimeoutSeconds, maxSeconds);
 }
 
 class _PendingStart {

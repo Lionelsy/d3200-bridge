@@ -1146,7 +1146,7 @@ run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
 expect_bi_pcm_fail "build-installer sidecar gate rejects a missing source sidecar directory" \
   "fixture app: transcription helper source: transcription helper sidecar directory missing: $BI_PCM_VAR/pcm2text-libs"
 
-# Sidecar architecture contract: Cmlx arm64-only, span needs an arm64 slice.
+# Sidecar architecture contract: both Cmlx and the span shim are arm64-only.
 make_bi_pcm_source "$BI_PCM_VAR" 'x86_64 arm64' arm64
 make_bi_app_from_source "$BI_APP" "$BI_PCM_VAR"
 BI_PCM_TEXT="$BI_PCM_VAR/pcm2text"
@@ -1170,12 +1170,13 @@ make_bi_pcm_source "$BI_PCM_VAR" arm64 x86_64
 make_bi_app_from_source "$BI_APP" "$BI_PCM_VAR"
 run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
 expect_bi_pcm_fail "build-installer sidecar gate rejects an x86_64-only span dylib" \
-  "fixture app: embedded libswiftCompatibilitySpan.dylib is missing the arm64 slice (lipo -archs: x86_64)"
+  "fixture app: embedded libswiftCompatibilitySpan.dylib is not arm64-only (lipo -archs: x86_64)"
 
 make_bi_pcm_source "$BI_PCM_VAR" arm64 'x86_64 arm64'
 make_bi_app_from_source "$BI_APP" "$BI_PCM_VAR"
 run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
-expect_bi_pcm_pass "build-installer sidecar gate accepts a universal span dylib with an arm64 slice"
+expect_bi_pcm_fail "build-installer sidecar gate rejects a universal span dylib" \
+  "fixture app: embedded libswiftCompatibilitySpan.dylib is not arm64-only (lipo -archs: x86_64 arm64)"
 
 make_bi_pcm_source "$BI_PCM_VAR" arm64 arm64 'UNSIGNED_FIXTURE'
 make_bi_app_from_source "$BI_APP" "$BI_PCM_VAR"

@@ -166,14 +166,10 @@ if [ -n "$missing_deps" ]; then
 fi
 
 if ! nm_out="$(nm -a "$BIN" 2>&1)"; then
-  case "$nm_out" in
-    *"no symbols"*)
-      nm_out=""
-      ;;
-    *)
-      fail "nm failed for $BIN: $nm_out"
-      ;;
-  esac
+  fail "nm failed for $BIN: $nm_out"
+fi
+if [ -z "$nm_out" ] || printf '%s\n' "$nm_out" | grep -q 'no symbols'; then
+  fail "nm reported no symbols for $BIN (cannot prove zero XKCP symbols)"
 fi
 xkcp_hits="$(printf '%s\n' "$nm_out" | grep -Ei 'XKCP|Keccak|Kangaroo|FIPS202' | head -n 3 || true)"
 if [ -n "$xkcp_hits" ]; then

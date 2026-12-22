@@ -412,7 +412,10 @@ void main() {
       final process = await _waitForProcess(rig.processes, 0);
       final args = rig.launches.single;
       expect(_argValue(args, '--language'), 'auto');
-      expect(_argValue(args, '--model'), '/tmp/model-root/models/qwen3-asr-0.6b-8bit/model');
+      expect(
+        _argValue(args, '--model'),
+        '/tmp/model-root/models/qwen3-asr-0.6b-8bit/model',
+      );
       _emitReady(process, 46000);
       final endpoint = await future;
       expect(endpoint.baseUrl.port, 46000);
@@ -458,40 +461,36 @@ void main() {
       },
     );
 
-    test(
-      'releasing keep-ready reclaims an idle=0 helper after the configured timeout',
-      () async {
-        final rig = _Rig();
-        rig.service.setKeepReadyDuringRecording(true);
-        final future = rig.service.ensureReady(
-          modelId: 'm1',
-          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
-          idleTimeoutSeconds: 1,
-        );
-        final process = await _waitForProcess(rig.processes, 0);
-        expect(rig.launches, hasLength(1));
-        expect(_argValue(rig.launches.single, '--idle-timeout'), '0');
-        _emitReady(process, 46110);
-        await future;
+    test('releasing keep-ready reclaims an idle=0 helper after the configured timeout', () async {
+      final rig = _Rig();
+      rig.service.setKeepReadyDuringRecording(true);
+      final future = rig.service.ensureReady(
+        modelId: 'm1',
+        modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+        idleTimeoutSeconds: 1,
+      );
+      final process = await _waitForProcess(rig.processes, 0);
+      expect(rig.launches, hasLength(1));
+      expect(_argValue(rig.launches.single, '--idle-timeout'), '0');
+      _emitReady(process, 46110);
+      await future;
 
-        rig.service.setKeepReadyDuringRecording(false);
-        await _settle();
-        expect(
-          rig.service.health.value.state,
-          TranscriptionEngineState.ready,
-          reason: 'the warm helper stays available until the idle timeout',
-        );
-        expect(rig.launches, hasLength(1));
-        await _waitUntil(
-          () =>
-              rig.service.health.value.state ==
-              TranscriptionEngineState.stopped,
-          description: 'idle reclaim stopped the helper',
-          timeout: const Duration(seconds: 3),
-        );
-        expect(process.kills, contains(ProcessSignal.sigterm));
-      },
-    );
+      rig.service.setKeepReadyDuringRecording(false);
+      await _settle();
+      expect(
+        rig.service.health.value.state,
+        TranscriptionEngineState.ready,
+        reason: 'the warm helper stays available until the idle timeout',
+      );
+      expect(rig.launches, hasLength(1));
+      await _waitUntil(
+        () =>
+            rig.service.health.value.state == TranscriptionEngineState.stopped,
+        description: 'idle reclaim stopped the helper',
+        timeout: const Duration(seconds: 3),
+      );
+      expect(process.kills, contains(ProcessSignal.sigterm));
+    });
 
     test(
       'hot reuse cancels and reschedules the keep-ready release timer',
@@ -512,10 +511,7 @@ void main() {
 
         rig.service.setKeepReadyDuringRecording(false);
         await Future<void>.delayed(const Duration(milliseconds: 300));
-        expect(
-          rig.service.health.value.state,
-          TranscriptionEngineState.ready,
-        );
+        expect(rig.service.health.value.state, TranscriptionEngineState.ready);
 
         final reused = await rig.service.ensureReady(
           modelId: 'm1',
@@ -528,10 +524,7 @@ void main() {
         // Past the original release deadline the helper must still be alive
         // because the hot reuse rescheduled the timer.
         await Future<void>.delayed(const Duration(milliseconds: 600));
-        expect(
-          rig.service.health.value.state,
-          TranscriptionEngineState.ready,
-        );
+        expect(rig.service.health.value.state, TranscriptionEngineState.ready);
         expect(p1.kills, isEmpty);
 
         await _waitUntil(
@@ -546,47 +539,41 @@ void main() {
       },
     );
 
-    test(
-      'enabling keep-ready does not SIGTERM a helper while a request is in flight',
-      () async {
-        final rig = _Rig();
-        final firstFuture = rig.service.ensureReady(
-          modelId: 'm1',
-          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
-          idleTimeoutSeconds: 120,
-        );
-        final p1 = await _waitForProcess(rig.processes, 0);
-        _emitReady(p1, 46301);
-        await firstFuture;
-        expect(rig.service.inFlightRequests, 0);
+    test('enabling keep-ready does not SIGTERM a helper while a request is in flight', () async {
+      final rig = _Rig();
+      final firstFuture = rig.service.ensureReady(
+        modelId: 'm1',
+        modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+        idleTimeoutSeconds: 120,
+      );
+      final p1 = await _waitForProcess(rig.processes, 0);
+      _emitReady(p1, 46301);
+      await firstFuture;
+      expect(rig.service.inFlightRequests, 0);
 
-        rig.service.beginRequest();
-        expect(rig.service.inFlightRequests, 1);
-        rig.service.setKeepReadyDuringRecording(true);
-        await _settle();
-        expect(p1.kills, isEmpty);
-        expect(rig.launches, hasLength(1));
-        expect(
-          rig.service.health.value.state,
-          TranscriptionEngineState.ready,
-        );
+      rig.service.beginRequest();
+      expect(rig.service.inFlightRequests, 1);
+      rig.service.setKeepReadyDuringRecording(true);
+      await _settle();
+      expect(p1.kills, isEmpty);
+      expect(rig.launches, hasLength(1));
+      expect(rig.service.health.value.state, TranscriptionEngineState.ready);
 
-        rig.service.endRequest();
-        expect(rig.service.inFlightRequests, 0);
-        final p2 = await _waitForProcess(rig.processes, 1);
-        expect(p1.kills, contains(ProcessSignal.sigterm));
-        expect(_argValue(rig.launches[1], '--idle-timeout'), '0');
-        _emitReady(p2, 46302);
-        final restarted = await rig.service.ensureReady(
-          modelId: 'm1',
-          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
-          idleTimeoutSeconds: 120,
-        );
-        expect(restarted.baseUrl.port, 46302);
-        expect(rig.launches, hasLength(2));
-        await rig.service.stop();
-      },
-    );
+      rig.service.endRequest();
+      expect(rig.service.inFlightRequests, 0);
+      final p2 = await _waitForProcess(rig.processes, 1);
+      expect(p1.kills, contains(ProcessSignal.sigterm));
+      expect(_argValue(rig.launches[1], '--idle-timeout'), '0');
+      _emitReady(p2, 46302);
+      final restarted = await rig.service.ensureReady(
+        modelId: 'm1',
+        modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+        idleTimeoutSeconds: 120,
+      );
+      expect(restarted.baseUrl.port, 46302);
+      expect(rig.launches, hasLength(2));
+      await rig.service.stop();
+    });
 
     test(
       'an in-flight request cancels idle reclaim until completion',
@@ -607,10 +594,7 @@ void main() {
         rig.service.setKeepReadyDuringRecording(false);
         rig.service.beginRequest();
         await Future<void>.delayed(const Duration(milliseconds: 400));
-        expect(
-          rig.service.health.value.state,
-          TranscriptionEngineState.ready,
-        );
+        expect(rig.service.health.value.state, TranscriptionEngineState.ready);
         expect(process.kills, isEmpty);
 
         rig.service.endRequest();
@@ -658,76 +642,76 @@ void main() {
   });
 
   group('mlx engine contract (directory model, context, markers)', () {
-    test('buildTranscriptionEngineArgs pins the MLX argv and drops removed flags', () {
-      final base = buildTranscriptionEngineArgs(
-        parentPid: 77,
-        modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
-        language: 'auto',
-        idleTimeoutSeconds: 120,
-        token: 'secret-token-value',
-      );
-      expect(base, <String>[
-        '--parent-pid',
-        '77',
-        '--host',
-        '127.0.0.1',
-        '--port',
-        '0',
-        '--token-stdin',
-        '--model',
-        '/tmp/models/qwen3-asr-0.6b-8bit/model',
-        '--language',
-        'auto',
-        '--idle-timeout',
-        '120',
-      ]);
-      expect(base, isNot(contains('--threads')));
-      expect(base, isNot(contains('--lib-dir')));
-      expect(base, isNot(contains('--context')));
-      expect(base, isNot(contains('--max-seconds')));
-      expect(base, isNot(contains('secret-token-value')));
-      expect(base, isNot(contains('--token')));
+    test(
+      'buildTranscriptionEngineArgs pins the MLX argv and drops removed flags',
+      () {
+        final base = buildTranscriptionEngineArgs(
+          parentPid: 77,
+          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+          language: 'auto',
+          idleTimeoutSeconds: 120,
+          token: 'secret-token-value',
+        );
+        expect(base, <String>[
+          '--parent-pid',
+          '77',
+          '--host',
+          '127.0.0.1',
+          '--port',
+          '0',
+          '--token-stdin',
+          '--model',
+          '/tmp/models/qwen3-asr-0.6b-8bit/model',
+          '--language',
+          'auto',
+          '--idle-timeout',
+          '120',
+        ]);
+        expect(base, isNot(contains('--threads')));
+        expect(base, isNot(contains('--lib-dir')));
+        expect(base, isNot(contains('--context')));
+        expect(base, isNot(contains('--max-seconds')));
+        expect(base, isNot(contains('secret-token-value')));
+        expect(base, isNot(contains('--token')));
 
-      final withOptions = buildTranscriptionEngineArgs(
-        parentPid: 77,
-        modelPath: '/tmp/models/Qwen3 ASR 0.6B/model',
-        language: 'Chinese',
-        idleTimeoutSeconds: 0,
-        context: '  术语A 术语B  ',
-        maxSeconds: 0,
-      );
-      expect(withOptions, <String>[
-        '--parent-pid',
-        '77',
-        '--host',
-        '127.0.0.1',
-        '--port',
-        '0',
-        '--token-stdin',
-        '--model',
-        '/tmp/models/Qwen3 ASR 0.6B/model',
-        '--language',
-        'Chinese',
-        '--idle-timeout',
-        '0',
-        '--context',
-        '术语A 术语B',
-        '--max-seconds',
-        '0',
-      ]);
-      expect(withOptions, isNot(contains('--threads')));
-      expect(withOptions, isNot(contains('--lib-dir')));
+        final withOptions = buildTranscriptionEngineArgs(
+          parentPid: 77,
+          modelPath: '/tmp/models/Qwen3 ASR 0.6B/model',
+          language: 'Chinese',
+          idleTimeoutSeconds: 0,
+          maxSeconds: 0,
+        );
+        expect(withOptions, <String>[
+          '--parent-pid',
+          '77',
+          '--host',
+          '127.0.0.1',
+          '--port',
+          '0',
+          '--token-stdin',
+          '--model',
+          '/tmp/models/Qwen3 ASR 0.6B/model',
+          '--language',
+          'Chinese',
+          '--idle-timeout',
+          '0',
+          '--max-seconds',
+          '0',
+        ]);
+        expect(withOptions, isNot(contains('--context')));
+        expect(withOptions, isNot(contains('--threads')));
+        expect(withOptions, isNot(contains('--lib-dir')));
 
-      final blankContext = buildTranscriptionEngineArgs(
-        parentPid: 7,
-        modelPath: '/tmp/models/m/model',
-        language: 'auto',
-        idleTimeoutSeconds: 30,
-        context: '   ',
-      );
-      expect(blankContext, isNot(contains('--context')));
-      expect(blankContext, isNot(contains('--max-seconds')));
-    });
+        final noMaxSeconds = buildTranscriptionEngineArgs(
+          parentPid: 7,
+          modelPath: '/tmp/models/m/model',
+          language: 'auto',
+          idleTimeoutSeconds: 30,
+        );
+        expect(noMaxSeconds, isNot(contains('--context')));
+        expect(noMaxSeconds, isNot(contains('--max-seconds')));
+      },
+    );
 
     test('--model receives the verified model directory verbatim', () async {
       final rig = _Rig();
@@ -749,131 +733,139 @@ void main() {
       await rig.service.stop();
     });
 
-    test('context and max-seconds are appended only when supplied', () async {
-      final rig = _Rig();
-      final future = rig.service.ensureReady(
-        modelId: 'qwen3-asr-0.6b-8bit',
-        modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
-        language: 'zh',
-        context: '  Project X 术语  ',
-        maxSeconds: 240,
-      );
-      final process = await _waitForProcess(rig.processes, 0);
-      final args = rig.launches.single;
-      expect(_argValue(args, '--context'), 'Project X 术语');
-      expect(_argValue(args, '--max-seconds'), '240');
-      expect(args.where((arg) => arg == '--context'), hasLength(1));
-      expect(args.where((arg) => arg == '--max-seconds'), hasLength(1));
-      expect(rig.logs.join('\n'), contains('context=set'));
-      expect(rig.logs.join('\n'), contains('max-seconds=240'));
-      _emitReady(process, 46601);
-      final endpoint = await future;
-      expect(endpoint.baseUrl.port, 46601);
+    test(
+      'max-seconds is appended when supplied; context never enters argv',
+      () async {
+        final rig = _Rig();
+        final future = rig.service.ensureReady(
+          modelId: 'qwen3-asr-0.6b-8bit',
+          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+          language: 'zh',
+          context: '  Project X 术语  ',
+          maxSeconds: 240,
+        );
+        final process = await _waitForProcess(rig.processes, 0);
+        final args = rig.launches.single;
+        expect(args, isNot(contains('--context')));
+        expect(args, isNot(contains('Project X 术语')));
+        expect(_argValue(args, '--max-seconds'), '240');
+        expect(args.where((arg) => arg == '--max-seconds'), hasLength(1));
+        expect(rig.logs.join('\n'), isNot(contains('context=')));
+        expect(rig.logs.join('\n'), isNot(contains('Project X 术语')));
+        expect(rig.logs.join('\n'), contains('max-seconds=240'));
+        _emitReady(process, 46601);
+        final endpoint = await future;
+        expect(endpoint.baseUrl.port, 46601);
 
-      // Same logical parameters (context trimmed) reuse the helper.
-      final reused = await rig.service.ensureReady(
-        modelId: 'qwen3-asr-0.6b-8bit',
-        modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
-        language: 'zh',
-        context: 'Project X 术语',
-        maxSeconds: 240,
-      );
-      expect(reused, endpoint);
-      expect(rig.launches, hasLength(1));
+        // Same launch parameters reuse the helper regardless of context edits.
+        final reused = await rig.service.ensureReady(
+          modelId: 'qwen3-asr-0.6b-8bit',
+          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+          language: 'zh',
+          context: 'Different hotwords',
+          maxSeconds: 240,
+        );
+        expect(reused, endpoint);
+        expect(rig.launches, hasLength(1));
 
-      // A blank context is omitted and max-seconds 0 is forwarded verbatim.
-      final next = rig.service.ensureReady(
-        modelId: 'qwen3-asr-0.6b-8bit',
-        modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
-        language: 'zh',
-        context: '   ',
-        maxSeconds: 0,
-      );
-      final p2 = await _waitForProcess(rig.processes, 1);
-      expect(process.kills, contains(ProcessSignal.sigterm));
-      expect(rig.launches, hasLength(2));
-      final args2 = rig.launches[1];
-      expect(args2, isNot(contains('--context')));
-      expect(_argValue(args2, '--max-seconds'), '0');
-      expect(rig.logs.join('\n'), contains('max-seconds=0'));
-      _emitReady(p2, 46602);
-      final endpoint2 = await next;
-      expect(endpoint2.baseUrl.port, 46602);
-      await rig.service.stop();
-    });
+        // max-seconds 0 is forwarded verbatim.
+        final next = rig.service.ensureReady(
+          modelId: 'qwen3-asr-0.6b-8bit',
+          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+          language: 'zh',
+          context: '   ',
+          maxSeconds: 0,
+        );
+        final p2 = await _waitForProcess(rig.processes, 1);
+        expect(process.kills, contains(ProcessSignal.sigterm));
+        expect(rig.launches, hasLength(2));
+        final args2 = rig.launches[1];
+        expect(args2, isNot(contains('--context')));
+        expect(_argValue(args2, '--max-seconds'), '0');
+        expect(rig.logs.join('\n'), contains('max-seconds=0'));
+        _emitReady(p2, 46602);
+        final endpoint2 = await next;
+        expect(endpoint2.baseUrl.port, 46602);
+        await rig.service.stop();
+      },
+    );
 
-    test('changing context or max-seconds restarts the helper', () async {
-      final rig = _Rig();
-      final first = rig.service.ensureReady(
-        modelId: 'qwen3-asr-0.6b-8bit',
-        modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
-        context: '旧热词',
-        maxSeconds: 60,
-      );
-      final p1 = await _waitForProcess(rig.processes, 0);
-      expect(_argValue(rig.launches.single, '--context'), '旧热词');
-      expect(_argValue(rig.launches.single, '--max-seconds'), '60');
-      _emitReady(p1, 43101);
-      await first;
+    test(
+      'changing context reuses the helper; changing max-seconds restarts',
+      () async {
+        final rig = _Rig();
+        final first = rig.service.ensureReady(
+          modelId: 'qwen3-asr-0.6b-8bit',
+          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+          context: '旧热词',
+          maxSeconds: 60,
+        );
+        final p1 = await _waitForProcess(rig.processes, 0);
+        expect(rig.launches.single, isNot(contains('--context')));
+        expect(_argValue(rig.launches.single, '--max-seconds'), '60');
+        _emitReady(p1, 43101);
+        final firstEndpoint = await first;
 
-      final second = rig.service.ensureReady(
-        modelId: 'qwen3-asr-0.6b-8bit',
-        modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
-        context: '新热词',
-        maxSeconds: 60,
-      );
-      final p2 = await _waitForProcess(rig.processes, 1);
-      expect(p1.kills, contains(ProcessSignal.sigterm));
-      expect(_argValue(rig.launches[1], '--context'), '新热词');
-      _emitReady(p2, 43102);
-      await second;
+        final second = await rig.service.ensureReady(
+          modelId: 'qwen3-asr-0.6b-8bit',
+          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+          context: '新热词',
+          maxSeconds: 60,
+        );
+        expect(second, firstEndpoint);
+        expect(rig.launches, hasLength(1));
+        expect(p1.kills, isEmpty);
 
-      final third = rig.service.ensureReady(
-        modelId: 'qwen3-asr-0.6b-8bit',
-        modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
-        context: '新热词',
-        maxSeconds: 120,
-      );
-      final p3 = await _waitForProcess(rig.processes, 2);
-      expect(p2.kills, contains(ProcessSignal.sigterm));
-      expect(_argValue(rig.launches[2], '--max-seconds'), '120');
-      _emitReady(p3, 43103);
-      await third;
-      expect(rig.launches, hasLength(3));
-      await rig.service.stop();
-    });
+        final third = rig.service.ensureReady(
+          modelId: 'qwen3-asr-0.6b-8bit',
+          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+          context: '新热词',
+          maxSeconds: 120,
+        );
+        final p2 = await _waitForProcess(rig.processes, 1);
+        expect(p1.kills, contains(ProcessSignal.sigterm));
+        expect(_argValue(rig.launches[1], '--max-seconds'), '120');
+        _emitReady(p2, 43102);
+        await third;
+        expect(rig.launches, hasLength(2));
+        await rig.service.stop();
+      },
+    );
 
-    test('switching the model directory restarts the helper with the new --model', () async {
-      final rig = _Rig();
-      final first = rig.service.ensureReady(
-        modelId: 'qwen3-asr-0.6b-8bit',
-        modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
-      );
-      final p1 = await _waitForProcess(rig.processes, 0);
-      _emitReady(p1, 42401);
-      final e1 = await first;
+    test(
+      'switching the model directory restarts the helper with the new --model',
+      () async {
+        final rig = _Rig();
+        final first = rig.service.ensureReady(
+          modelId: 'qwen3-asr-0.6b-8bit',
+          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+        );
+        final p1 = await _waitForProcess(rig.processes, 0);
+        _emitReady(p1, 42401);
+        final e1 = await first;
 
-      final second = rig.service.ensureReady(
-        modelId: 'cohere-transcribe-2.0-nano-8bit',
-        modelPath: '/tmp/models/cohere-transcribe-2.0-nano-8bit/model',
-      );
-      final p2 = await _waitForProcess(rig.processes, 1);
-      expect(p1.kills, <ProcessSignal>[ProcessSignal.sigterm]);
-      expect(p1.isFinished, isTrue);
-      expect(
-        _argValue(rig.launches[1], '--model'),
-        '/tmp/models/cohere-transcribe-2.0-nano-8bit/model',
-      );
-      expect(_argValue(rig.launches[1], '--language'), 'auto');
-      expect(rig.launches[1], isNot(contains('--context')));
-      expect(rig.launches[1], isNot(contains('--threads')));
-      _emitReady(p2, 42402);
-      final e2 = await second;
-      expect(e2.baseUrl.port, 42402);
-      expect(e2.token, isNot(e1.token));
-      expect(rig.launches, hasLength(2));
-      await rig.service.stop();
-    });
+        final second = rig.service.ensureReady(
+          modelId: 'cohere-transcribe-2.0-nano-8bit',
+          modelPath: '/tmp/models/cohere-transcribe-2.0-nano-8bit/model',
+        );
+        final p2 = await _waitForProcess(rig.processes, 1);
+        expect(p1.kills, <ProcessSignal>[ProcessSignal.sigterm]);
+        expect(p1.isFinished, isTrue);
+        expect(
+          _argValue(rig.launches[1], '--model'),
+          '/tmp/models/cohere-transcribe-2.0-nano-8bit/model',
+        );
+        expect(_argValue(rig.launches[1], '--language'), 'auto');
+        expect(rig.launches[1], isNot(contains('--context')));
+        expect(rig.launches[1], isNot(contains('--threads')));
+        _emitReady(p2, 42402);
+        final e2 = await second;
+        expect(e2.baseUrl.port, 42402);
+        expect(e2.token, isNot(e1.token));
+        expect(rig.launches, hasLength(2));
+        await rig.service.stop();
+      },
+    );
 
     test('model-loaded reports family, quant, mlx source and context support', () async {
       final rig = _Rig();
@@ -936,39 +928,42 @@ void main() {
       await rig.service.stop();
     });
 
-    test('model-loaded tolerates legacy payload keys and ignores malformed lines', () async {
-      final rig = _Rig();
-      final future = rig.service.ensureReady(
-        modelId: 'm1',
-        modelPath: '/tmp/models/m1/model',
-      );
-      final process = await _waitForProcess(rig.processes, 0);
-      process.emit('pcm2text starting');
-      process.emit('pcm2text model-loaded not-json');
-      await _settle();
-      expect(rig.service.health.value.model, isNull);
-      expect(rig.logs.join('\n'), contains('ignored malformed model-loaded'));
-      process.emit(
-        'pcm2text model-loaded {"ms":321,"backend":"whisper","caps_ok":true}',
-      );
-      await _settle();
-      expect(
-        rig.service.health.value.model,
-        const TranscriptionEngineModelInfo(
-          loadMs: 321,
-          family: 'whisper',
-          quant: '',
-          source: 'mlx',
-          contextSupported: true,
-        ),
-      );
-      process.emit('pcm2text ready {"port":51236}');
-      final endpoint = await future;
-      expect(endpoint.baseUrl.port, 51236);
-      expect(rig.service.health.value.modelFamily, 'whisper');
-      expect(rig.service.health.value.modelSupportsContext, isTrue);
-      await rig.service.stop();
-    });
+    test(
+      'model-loaded tolerates legacy payload keys and ignores malformed lines',
+      () async {
+        final rig = _Rig();
+        final future = rig.service.ensureReady(
+          modelId: 'm1',
+          modelPath: '/tmp/models/m1/model',
+        );
+        final process = await _waitForProcess(rig.processes, 0);
+        process.emit('pcm2text starting');
+        process.emit('pcm2text model-loaded not-json');
+        await _settle();
+        expect(rig.service.health.value.model, isNull);
+        expect(rig.logs.join('\n'), contains('ignored malformed model-loaded'));
+        process.emit(
+          'pcm2text model-loaded {"ms":321,"backend":"whisper","caps_ok":true}',
+        );
+        await _settle();
+        expect(
+          rig.service.health.value.model,
+          const TranscriptionEngineModelInfo(
+            loadMs: 321,
+            family: 'whisper',
+            quant: '',
+            source: 'mlx',
+            contextSupported: true,
+          ),
+        );
+        process.emit('pcm2text ready {"port":51236}');
+        final endpoint = await future;
+        expect(endpoint.baseUrl.port, 51236);
+        expect(rig.service.health.value.modelFamily, 'whisper');
+        expect(rig.service.health.value.modelSupportsContext, isTrue);
+        await rig.service.stop();
+      },
+    );
 
     test('read-only stderr markers are logged without changing health or restarting', () async {
       final rig = _Rig();
@@ -1012,55 +1007,56 @@ void main() {
       await rig.service.stop();
     });
 
-    test('unsupported-model-type failure exhausts the restart budget', () async {
-      final rig = _Rig(
-        retryBase: const Duration(milliseconds: 2),
-        maxRestartAttempts: 1,
-      );
-      final future = rig.service.ensureReady(
-        modelId: 'unsupported-model',
-        modelPath: '/tmp/models/unknown/model',
-      );
-      for (var i = 0; i < 2; i++) {
-        final process = await _waitForProcess(rig.processes, i);
-        await _waitForStdinToken(process);
-        process.emit('pcm2text starting');
-        process.emit('pcm2text model-loading');
-        process.emit(
-          'pcm2text failed {"reason":"unsupported-model-type"}',
+    test(
+      'unsupported-model-type failure exhausts the restart budget',
+      () async {
+        final rig = _Rig(
+          retryBase: const Duration(milliseconds: 2),
+          maxRestartAttempts: 1,
         );
-        process.finish(1);
-        await _settle();
-      }
-      await expectLater(
-        future,
-        _isEngineException(
-          reason: TranscriptionEngineReasons.unsupportedModelType,
-          key: TranscriptionEngineErrorKeys.startFailed,
-          nextStep: TranscriptionEngineNextSteps.retryLater,
-        ),
-      );
-      expect(
-        TranscriptionEngineReasons.unsupportedModelType,
-        'unsupported-model-type',
-      );
-      expect(rig.launches, hasLength(2));
-      expect(
-        rig.launches.every(
-          (args) =>
-              !args.contains('--threads') && !args.contains('--lib-dir'),
-        ),
-        isTrue,
-      );
-      expect(rig.service.health.value.state, TranscriptionEngineState.failed);
-      expect(rig.service.health.value.reason, 'unsupported-model-type');
-      expect(
-        rig.service.health.value.nextStep,
-        TranscriptionEngineNextSteps.retryLater,
-      );
-      expect(rig.platform.begunIds, isEmpty);
-      await rig.service.stop();
-    });
+        final future = rig.service.ensureReady(
+          modelId: 'unsupported-model',
+          modelPath: '/tmp/models/unknown/model',
+        );
+        for (var i = 0; i < 2; i++) {
+          final process = await _waitForProcess(rig.processes, i);
+          await _waitForStdinToken(process);
+          process.emit('pcm2text starting');
+          process.emit('pcm2text model-loading');
+          process.emit('pcm2text failed {"reason":"unsupported-model-type"}');
+          process.finish(1);
+          await _settle();
+        }
+        await expectLater(
+          future,
+          _isEngineException(
+            reason: TranscriptionEngineReasons.unsupportedModelType,
+            key: TranscriptionEngineErrorKeys.startFailed,
+            nextStep: TranscriptionEngineNextSteps.retryLater,
+          ),
+        );
+        expect(
+          TranscriptionEngineReasons.unsupportedModelType,
+          'unsupported-model-type',
+        );
+        expect(rig.launches, hasLength(2));
+        expect(
+          rig.launches.every(
+            (args) =>
+                !args.contains('--threads') && !args.contains('--lib-dir'),
+          ),
+          isTrue,
+        );
+        expect(rig.service.health.value.state, TranscriptionEngineState.failed);
+        expect(rig.service.health.value.reason, 'unsupported-model-type');
+        expect(
+          rig.service.health.value.nextStep,
+          TranscriptionEngineNextSteps.retryLater,
+        );
+        expect(rig.platform.begunIds, isEmpty);
+        await rig.service.stop();
+      },
+    );
 
     test('warmup-failed failure surfaces as a start failure', () async {
       final rig = _Rig(
@@ -1118,40 +1114,43 @@ void main() {
       await rig.service.stop();
     });
 
-    test('helper-reported invalid-language fails closed as a start failure', () async {
-      final rig = _Rig(
-        retryBase: const Duration(milliseconds: 2),
-        maxRestartAttempts: 1,
-      );
-      final future = rig.service.ensureReady(
-        modelId: 'cohere-transcribe-2.0-nano-8bit',
-        modelPath: '/tmp/models/cohere-transcribe-2.0-nano-8bit/model',
-        language: 'zh',
-      );
-      for (var i = 0; i < 2; i++) {
-        final process = await _waitForProcess(rig.processes, i);
-        process.emit('pcm2text starting');
-        process.emit('pcm2text failed {"reason":"invalid-language"}');
-        process.finish(1);
-        await _settle();
-      }
-      await expectLater(
-        future,
-        _isEngineException(
-          reason: TranscriptionEngineReasons.invalidLanguage,
-          key: TranscriptionEngineErrorKeys.startFailed,
-          nextStep: TranscriptionEngineNextSteps.retryLater,
-        ),
-      );
-      expect(rig.launches, hasLength(2));
-      expect(rig.service.health.value.state, TranscriptionEngineState.failed);
-      expect(
-        rig.service.health.value.reason,
-        TranscriptionEngineReasons.invalidLanguage,
-      );
-      expect(rig.platform.begunIds, isEmpty);
-      await rig.service.stop();
-    });
+    test(
+      'helper-reported invalid-language fails closed as a start failure',
+      () async {
+        final rig = _Rig(
+          retryBase: const Duration(milliseconds: 2),
+          maxRestartAttempts: 1,
+        );
+        final future = rig.service.ensureReady(
+          modelId: 'cohere-transcribe-2.0-nano-8bit',
+          modelPath: '/tmp/models/cohere-transcribe-2.0-nano-8bit/model',
+          language: 'zh',
+        );
+        for (var i = 0; i < 2; i++) {
+          final process = await _waitForProcess(rig.processes, i);
+          process.emit('pcm2text starting');
+          process.emit('pcm2text failed {"reason":"invalid-language"}');
+          process.finish(1);
+          await _settle();
+        }
+        await expectLater(
+          future,
+          _isEngineException(
+            reason: TranscriptionEngineReasons.invalidLanguage,
+            key: TranscriptionEngineErrorKeys.startFailed,
+            nextStep: TranscriptionEngineNextSteps.retryLater,
+          ),
+        );
+        expect(rig.launches, hasLength(2));
+        expect(rig.service.health.value.state, TranscriptionEngineState.failed);
+        expect(
+          rig.service.health.value.reason,
+          TranscriptionEngineReasons.invalidLanguage,
+        );
+        expect(rig.platform.begunIds, isEmpty);
+        await rig.service.stop();
+      },
+    );
   });
 
   group('switching and lifecycle', () {
@@ -1182,7 +1181,10 @@ void main() {
         expect(rig.launches, hasLength(2));
         expect(p1.kills, <ProcessSignal>[ProcessSignal.sigterm]);
         expect(p1.isFinished, isTrue);
-        expect(_argValue(rig.launches[1], '--model'), '/tmp/models/cohere-transcribe-2.0-nano-8bit/model');
+        expect(
+          _argValue(rig.launches[1], '--model'),
+          '/tmp/models/cohere-transcribe-2.0-nano-8bit/model',
+        );
         expect(_argValue(rig.launches[1], '--language'), 'en');
         expect(_argValue(rig.launches[1], '--max-seconds'), '120');
         expect(rig.launches[1], isNot(contains('--threads')));
@@ -1353,55 +1355,53 @@ void main() {
       },
     );
 
-    test(
-      'a backoff restart arms a fresh ready timer and fails when the restarted helper hangs',
-      () async {
-        final rig = _Rig(
-          readyTimeout: const Duration(milliseconds: 40),
-          retryBase: const Duration(milliseconds: 5),
-          maxRestartAttempts: 1,
-        );
-        final firstFuture = rig.service.ensureReady(
-          modelId: 'm1',
-          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
-        );
-        final p1 = await _waitForProcess(rig.processes, 0);
-        _emitReady(p1, 48001);
-        final endpoint = await firstFuture;
-        expect(endpoint.baseUrl.port, 48001);
-        await _waitUntil(
-          () => rig.platform.begunIds.isNotEmpty,
-          description: 'first activity begin',
-        );
+    test('a backoff restart arms a fresh ready timer and fails when the restarted helper hangs', () async {
+      final rig = _Rig(
+        readyTimeout: const Duration(milliseconds: 40),
+        retryBase: const Duration(milliseconds: 5),
+        maxRestartAttempts: 1,
+      );
+      final firstFuture = rig.service.ensureReady(
+        modelId: 'm1',
+        modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+      );
+      final p1 = await _waitForProcess(rig.processes, 0);
+      _emitReady(p1, 48001);
+      final endpoint = await firstFuture;
+      expect(endpoint.baseUrl.port, 48001);
+      await _waitUntil(
+        () => rig.platform.begunIds.isNotEmpty,
+        description: 'first activity begin',
+      );
 
-        p1.finish(1);
-        final p2 = await _waitForProcess(rig.processes, 1);
-        await _waitUntil(
-          () =>
-              rig.service.health.value.state ==
-                  TranscriptionEngineState.failed &&
-              rig.service.health.value.reason ==
-                  TranscriptionEngineReasons.readyTimeout,
-          description: 'restarted helper ready timeout enters failed',
-        );
-        expect(rig.launches, hasLength(2));
-        expect(rig.service.health.value.nextStep,
-            TranscriptionEngineNextSteps.retryLater);
-        expect(p2.kills, contains(ProcessSignal.sigterm));
-        await Future<void>.delayed(const Duration(milliseconds: 40));
-        expect(rig.launches, hasLength(2));
+      p1.finish(1);
+      final p2 = await _waitForProcess(rig.processes, 1);
+      await _waitUntil(
+        () =>
+            rig.service.health.value.state == TranscriptionEngineState.failed &&
+            rig.service.health.value.reason ==
+                TranscriptionEngineReasons.readyTimeout,
+        description: 'restarted helper ready timeout enters failed',
+      );
+      expect(rig.launches, hasLength(2));
+      expect(
+        rig.service.health.value.nextStep,
+        TranscriptionEngineNextSteps.retryLater,
+      );
+      expect(p2.kills, contains(ProcessSignal.sigterm));
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(rig.launches, hasLength(2));
 
-        final recovery = rig.service.ensureReady(
-          modelId: 'm1',
-          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
-        );
-        final p3 = await _waitForProcess(rig.processes, 2);
-        _emitReady(p3, 48003);
-        final recovered = await recovery;
-        expect(recovered.baseUrl.port, 48003);
-        await rig.service.stop();
-      },
-    );
+      final recovery = rig.service.ensureReady(
+        modelId: 'm1',
+        modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+      );
+      final p3 = await _waitForProcess(rig.processes, 2);
+      _emitReady(p3, 48003);
+      final recovered = await recovery;
+      expect(recovered.baseUrl.port, 48003);
+      await rig.service.stop();
+    });
 
     test('a ready run cancels its per-run ready timer', () async {
       final rig = _Rig(readyTimeout: const Duration(milliseconds: 30));
@@ -1414,10 +1414,7 @@ void main() {
       final endpoint = await future;
       expect(endpoint.baseUrl.port, 48011);
       await Future<void>.delayed(const Duration(milliseconds: 80));
-      expect(
-        rig.service.health.value.state,
-        TranscriptionEngineState.ready,
-      );
+      expect(rig.service.health.value.state, TranscriptionEngineState.ready);
       expect(rig.launches, hasLength(1));
       expect(p1.kills, isEmpty);
       await rig.service.stop();
@@ -1621,51 +1618,48 @@ void main() {
       );
     });
 
-    test(
-      'failed marker terminates a helper that does not exit instead of waiting for ready timeout',
-      () async {
-        final rig = _Rig(
-          readyTimeout: const Duration(seconds: 2),
-          retryBase: const Duration(milliseconds: 5),
+    test('failed marker terminates a helper that does not exit instead of waiting for ready timeout', () async {
+      final rig = _Rig(
+        readyTimeout: const Duration(seconds: 2),
+        retryBase: const Duration(milliseconds: 5),
+      );
+      final stopwatch = Stopwatch()..start();
+      final future = rig.service.ensureReady(
+        modelId: 'm1',
+        modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+      );
+      for (var i = 0; i < 6; i++) {
+        final process = await _waitForProcess(rig.processes, i);
+        process.emit('pcm2text starting');
+        process.emit('pcm2text failed {"reason":"model load failed"}');
+        await _waitUntil(
+          () => process.kills.contains(ProcessSignal.sigterm),
+          description: 'failed helper terminated #$i',
         );
-        final stopwatch = Stopwatch()..start();
-        final future = rig.service.ensureReady(
-          modelId: 'm1',
-          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
-        );
-        for (var i = 0; i < 6; i++) {
-          final process = await _waitForProcess(rig.processes, i);
-          process.emit('pcm2text starting');
-          process.emit('pcm2text failed {"reason":"model load failed"}');
-          await _waitUntil(
-            () => process.kills.contains(ProcessSignal.sigterm),
-            description: 'failed helper terminated #$i',
-          );
-        }
-        await expectLater(
-          future,
-          _isEngineException(
-            reason: 'model load failed',
-            key: TranscriptionEngineErrorKeys.startFailed,
-            nextStep: TranscriptionEngineNextSteps.retryLater,
-          ),
-        );
-        stopwatch.stop();
-        expect(rig.launches, hasLength(6));
-        expect(
-          stopwatch.elapsedMilliseconds,
-          lessThan(1500),
-          reason: 'must fail through the backoff budget, not the ready timeout',
-        );
-        expect(rig.service.health.value.state, TranscriptionEngineState.failed);
-        expect(rig.service.health.value.reason, 'model load failed');
-        expect(
-          rig.service.health.value.nextStep,
-          TranscriptionEngineNextSteps.retryLater,
-        );
-        await rig.service.stop();
-      },
-    );
+      }
+      await expectLater(
+        future,
+        _isEngineException(
+          reason: 'model load failed',
+          key: TranscriptionEngineErrorKeys.startFailed,
+          nextStep: TranscriptionEngineNextSteps.retryLater,
+        ),
+      );
+      stopwatch.stop();
+      expect(rig.launches, hasLength(6));
+      expect(
+        stopwatch.elapsedMilliseconds,
+        lessThan(1500),
+        reason: 'must fail through the backoff budget, not the ready timeout',
+      );
+      expect(rig.service.health.value.state, TranscriptionEngineState.failed);
+      expect(rig.service.health.value.reason, 'model load failed');
+      expect(
+        rig.service.health.value.nextStep,
+        TranscriptionEngineNextSteps.retryLater,
+      );
+      await rig.service.stop();
+    });
   });
 
   group('stop, SIGTERM/SIGKILL and start/stop races', () {
@@ -1941,7 +1935,10 @@ void main() {
           withLauncher: false,
         );
         await expectLater(
-          rig.service.ensureReady(modelId: 'm1', modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model'),
+          rig.service.ensureReady(
+            modelId: 'm1',
+            modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+          ),
           _isEngineException(
             reason: TranscriptionEngineReasons.notBundled,
             key: TranscriptionEngineErrorKeys.startFailed,
@@ -1965,7 +1962,10 @@ void main() {
     test('invalid requests fail closed without spawning', () async {
       final rig = _Rig();
       await expectLater(
-        rig.service.ensureReady(modelId: ' ', modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model'),
+        rig.service.ensureReady(
+          modelId: ' ',
+          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+        ),
         _isEngineException(
           reason: TranscriptionEngineReasons.invalidModelId,
           key: TranscriptionEngineErrorKeys.startFailed,
@@ -2016,6 +2016,28 @@ void main() {
           modelId: 'm1',
           modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
           context: 'line\nbreak',
+        ),
+        _isEngineException(
+          reason: TranscriptionEngineReasons.invalidContext,
+          key: TranscriptionEngineErrorKeys.startFailed,
+        ),
+      );
+      await expectLater(
+        rig.service.ensureReady(
+          modelId: 'm1',
+          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+          context: List.filled(2049, 'a').join(),
+        ),
+        _isEngineException(
+          reason: TranscriptionEngineReasons.invalidContext,
+          key: TranscriptionEngineErrorKeys.startFailed,
+        ),
+      );
+      await expectLater(
+        rig.service.ensureReady(
+          modelId: 'm1',
+          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+          context: List.filled(683, '中').join(),
         ),
         _isEngineException(
           reason: TranscriptionEngineReasons.invalidContext,
@@ -2086,8 +2108,7 @@ void main() {
       final rig = _Rig(
         retryBase: const Duration(milliseconds: 2),
         tokenFactory: () {
-          final token =
-              'token-${tokens.length}-${'a' * 32}';
+          final token = 'token-${tokens.length}-${'a' * 32}';
           tokens.add(token);
           return token;
         },
@@ -2098,7 +2119,10 @@ void main() {
         },
       );
       await expectLater(
-        rig.service.ensureReady(modelId: 'm1', modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model'),
+        rig.service.ensureReady(
+          modelId: 'm1',
+          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+        ),
         _isEngineException(
           reason: TranscriptionEngineReasons.spawnFailed,
           key: TranscriptionEngineErrorKeys.startFailed,
@@ -2127,7 +2151,10 @@ void main() {
       final rig = _Rig();
       await rig.service.dispose();
       await expectLater(
-        rig.service.ensureReady(modelId: 'm1', modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model'),
+        rig.service.ensureReady(
+          modelId: 'm1',
+          modelPath: '/tmp/models/qwen3-asr-0.6b-8bit/model',
+        ),
         _isEngineException(
           reason: TranscriptionEngineReasons.disposed,
           key: TranscriptionEngineErrorKeys.unavailable,
