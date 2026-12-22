@@ -17,7 +17,7 @@ body:
     id: macos-version
     attributes:
       label: macOS 版本 / macOS version
-      description: 「系统设置 → 通用 → 关于本机」中的版本号；运行要求 macOS 12 及以上。 / From System Settings → General → About; macOS 12 or later is required.
+      description: 「系统设置 → 通用 → 关于本机」中的版本号；既有 `v1.3.0` Release 支持 macOS 12 及以上（Apple Silicon 与 Intel），从当前 `main` 源码构建的下一版本要求 macOS 14 及以上（仅 Apple Silicon / arm64）。 / From System Settings → General → About; the existing `v1.3.0` Release supports macOS 12 or later (Apple Silicon and Intel), while a build from the current `main` source (next release) requires macOS 14 or later (Apple Silicon / arm64 only).
       placeholder: "例如 14.5 / e.g. 14.5"
     validations:
       required: true
@@ -26,9 +26,10 @@ body:
     id: chip
     attributes:
       label: Mac 芯片 / Mac chip
+      description: 既有 `v1.3.0` Release 支持 Apple Silicon 与 Intel；当前 `main` 源码构建（下一版本）仅支持 Apple Silicon（arm64）。 / The existing `v1.3.0` Release supports Apple Silicon and Intel; builds from the current `main` source (next release) support Apple Silicon (arm64) only.
       options:
         - Apple Silicon（M 系列） / Apple Silicon (M series)
-        - Intel
+        - Intel（仅 v1.3.0 Release） / Intel (v1.3.0 Release only)
         - 不确定 / not sure
     validations:
       required: true
@@ -50,8 +51,8 @@ body:
     id: toolchain
     attributes:
       label: Flutter / Xcode 版本 / Flutter / Xcode version
-      description: 仅从源码构建时填写（`flutter --version`、`xcodebuild -version`）；构建机需 macOS 13.5+、Xcode 15+、Flutter 3.50.0 stable 与 CocoaPods。 / Only for source builds; the build machine needs macOS 13.5+, Xcode 15+, Flutter 3.50.0 stable, and CocoaPods.
-      placeholder: "例如 Flutter 3.50.0 / Xcode 15.x"
+      description: 仅从源码构建时填写（`flutter --version`、`xcodebuild -version`、`swift --version`）；构建机需 macOS 15+、Xcode 26.3+（Swift 6.3+）、Flutter 3.50.0 stable 与 CocoaPods，不需要 CMake 或 Metal Toolchain。 / Only for source builds; the build machine needs macOS 15+, Xcode 26.3+ (Swift 6.3+), Flutter 3.50.0 stable, and CocoaPods; CMake and the Metal Toolchain are not required.
+      placeholder: "例如 Flutter 3.50.0 / Xcode 26.3"
     validations:
       required: false
 

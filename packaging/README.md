@@ -5,8 +5,20 @@
 携带二进制。GitHub Releases 的未签名、未公证二进制资产由
 `.github/workflows/release-build.yml` 从冻结 tag/SHA 构建（`v1.2.0` 起的已发布 tag，
 当前 `v1.3.0`），经 `.github/workflows/release-upload.yml` 只上传到 Draft 后人工发布，
-流程见 [../docs/RELEASING.md](../docs/RELEASING.md)。需要从源码构建或 Release 资产
-不可用时，按 [../docs/install-from-source.md](../docs/install-from-source.md) 安装 Xcode 15+、Flutter 3.50.0 stable 与 CocoaPods 后构建。
+流程见 [../docs/RELEASING.md](../docs/RELEASING.md)。既有 `v1.3.0` tag（提交 `f3fab08`）
+的发布二进制按其冻结源码构建，为 universal（arm64 + x86_64）、macOS 12.0+；当前工作树
+的构建脚本与下一版本目标只面向 Apple Silicon（arm64）与 macOS 14.0 及以上（见下段），
+需按 `RELEASING.md` 升高 `pubspec.yaml` 短版本并创建新 tag 后才会发布。需要从源码构建或 Release 资产
+不可用时，按 [../docs/install-from-source.md](../docs/install-from-source.md) 安装
+Xcode 26.3+（Swift 6.3+）、Flutter 3.50.0 stable、CocoaPods 与固定输入构建环境（不需要
+CMake，也不需要 Metal Toolchain）后构建。
+
+**构建机器与目标平台**：构建机需要 macOS 15+（Xcode 26.3 的系统要求）、Xcode ≥ 26.3
+（Swift ≥ 6.3）、Flutter 3.50.0 stable、CocoaPods 以及 `git`/`curl`/`tar`/`shasum`/`lipo`/
+`codesign`；首次构建需联网获取固定版本输入。当前工作树（下一版本）的产物只面向 **Apple Silicon（arm64）与
+macOS 14.0 及以上**：App、驱动、桥接与 `pcm2text` 均为 arm64-only（minos 14.0），安装包
+Distribution 限定 `hostArchitectures="arm64"` 与 `<os-version min="14.0"/>`，不产出
+x86_64 slice，也不支持 Intel Mac；既有 `v1.3.0` tag 的发布资产为 universal、macOS 12.0+。
 
 构建阶段全部在本地完成，**不需要 `sudo`**；只有安装/卸载驱动才需要提权。
 
@@ -47,16 +59,22 @@
 ./packaging/build-installer.sh --build-app
 ```
 
-- `build-driver.sh`：用 `xcodebuild` 构建 arm64 + x86_64 的 universal 驱动，把 bundle
-  与内部可执行文件改名为 `D3200Mic.driver` / `D3200Mic`，写 plist（`CFBundleName` 为
-  `D3200 Mic`）、ad-hoc 重签、校验，再 `pkgbuild` 出 `D3200Mic-Driver.pkg`。
+- `build-driver.sh`：用 `xcodebuild` 构建 arm64-only、macOS 14.0 的驱动（`ARCHS=arm64`、
+  `MACOSX_DEPLOYMENT_TARGET=14.0`），把 bundle 与内部可执行文件改名为 `D3200Mic.driver` /
+  `D3200Mic`，写 plist（`CFBundleName` 为 `D3200 Mic`）、ad-hoc 重签、校验架构与 minos，
+  再 `pkgbuild` 出 `D3200Mic-Driver.pkg`。
 - `build-installer.sh`：默认复用已有 Release App；`--build-app` 才会先在
-  `soundcore-manager/` 里执行一次 `flutter build macos --release`，然后编译 universal
-  桥接、嵌入、重签并打包。脚本**每次都会**运行 `packaging/build-engine.sh` 构建或校验
-  `pcm2text`（`--auto`：CMake ≥3.19 可用时静态源码构建，否则使用固定 SHA-256 的预编译
-  dlopen 库），避免复用旧 helper；后端模式写入 `dist/r4/backend-mode`
-  （`prebuilt-dlopen` / `static`），`prebuilt-dlopen` 必须带 `pcm2text-libs/` 全部 5 个
-  sidecar，`static` 不得带 sidecar，缺失或矛盾一律 fail-closed。
+  `soundcore-manager/` 里执行一次 `flutter build macos --release`，然后用
+  `swiftc -O -swift-version 5 -target arm64-apple-macos14.0` 编译 arm64 桥接并嵌入、
+  ad-hoc 重签并打包。脚本**每次都会**运行 `packaging/build-engine.sh` 构建或校验 Swift MLX
+  本地转写 helper `pcm2text`（arm64 / macOS 14.0）：由 `engine/build-helper.sh` 从固定版本
+  `mlx-swift` 0.33.1、`mlx-audio-swift` v0.2.2（`engine/Package.resolved` +
+  `--force-resolved-versions`）与官方预编译 `Cmlx.xcframework`（0.33.1，固定 SHA-256）构建，
+  不调用 `xcrun metal`、不需要 CMake；输出 `dist/r4/pcm2text` 与固定两个 sidecar
+  `dist/r4/pcm2text-libs/Cmlx.framework`（arm64 瘦身）与
+  `dist/r4/pcm2text-libs/libswiftCompatibilitySpan.dylib`。sidecar 集合是封闭的：缺任一、
+  多出其它条目或旧后端模式标记一律 fail-closed。**构建不会下载模型权重**；用户按需
+  下载的 5 档 `mlx-community` MLX safetensors 模型（约 0.57–2.47 GB）不随仓库或安装包分发。
 
 **打包顺序固定**：先 `build-driver.sh`，再 `build-installer.sh`；`build-installer.sh`
 末尾会自动跑 `verify-r4.sh --require-deployable`。不要反过来，也不要在构建前先跑
@@ -122,15 +140,16 @@ Release App 的默认路径是
 
 | 文件 | 说明 |
 |---|---|
-| `D3200 Bridge.app` | Release App（桥接已内置） |
-| `D3200Bridge-Installer.pkg` | **一键安装**：虚拟声卡驱动 + App |
-| `D3200Mic-Driver.pkg` | 只安装/修复虚拟声卡驱动 |
+| `D3200 Bridge.app` | Release App（arm64；内嵌 arm64 桥接 `pcm2blackhole`、`pcm2text` 与 `pcm2text-libs/` 两个 sidecar） |
+| `D3200Bridge-Installer.pkg` | **一键安装**：虚拟声卡驱动 + App（arm64-only、macOS 14.0+，未签名/未公证） |
+| `D3200Mic-Driver.pkg` | 只安装/修复虚拟声卡驱动（arm64-only、macOS 14.0+） |
 | `INSTALL-NOTES.txt` | 给最终用户的说明（源自 `packaging/install-notes.txt`） |
 | `uninstall.sh` | 卸载脚本（逐字节复制 `packaging/uninstall.sh`） |
-| `build-manifest.txt` | 构建指纹：`built_at`、`driver_sha256`、`driver_source`、`app_aot_marker`、`app_name`、`pcm2text_sha256`、`pcm2text_backend_mode`。只有构建自检与 `--require-deployable` 都通过后才保留 |
+| `build-manifest.txt` | 构建指纹：`built_at`、`driver_sha256`、`driver_source`、`app_aot_marker`、`app_name`、`pcm2text_sha256`、`pcm2text_source=mlx-swift`、`pcm2text_mlx=mlx-swift 0.33.1 / mlx-audio-swift v0.2.2`（不含已移除的 `pcm2text_backend_mode`）。只有构建自检与 `--require-deployable` 都通过后才保留 |
 | `SHA256SUMS` | `checksums.sh write` 生成：覆盖 installer、驱动 pkg、安装说明、`uninstall.sh` 与存在的 `build-manifest.txt`；不包含自身或目录 |
-| `r4/D3200Mic.driver` | 驱动 bundle（universal），含 `Contents/Resources/LICENSE` 与 `NOTICE` |
-| `r4/pcm2text` | 本地转写 helper（universal）；另有 `r4/backend-mode` 标记与预编译模式的 `r4/pcm2text-libs/` |
+| `r4/D3200Mic.driver` | 驱动 bundle（arm64-only、macOS 14.0+），含 `Contents/Resources/LICENSE` 与 `NOTICE` |
+| `r4/pcm2text` | 本地转写 helper（Swift MLX，arm64-only、macOS 14.0+） |
+| `r4/pcm2text-libs/` | 固定两个 sidecar：`Cmlx.framework`（arm64 瘦身）与 `libswiftCompatibilitySpan.dylib` |
 | `r4/D3200Mic-Driver.pkg` | 驱动包（与顶层同名包内容等价） |
 | `LICENSE` / `NOTICE` / `THIRD-PARTY.md` / `LICENSES/` | 构建时随 App 与 dist 一起分发（在签名前写入） |
 
@@ -139,19 +158,22 @@ Release App 的默认路径是
 ## 脚本做了什么
 
 1. `build-driver.sh`：先归档 `dist/` 里上一代产品名的驱动、App 与安装包（按文件名匹配，
-   不看显示名）；再从 `blackhole-src/` 用 `xcodebuild` 构建 universal 驱动，改名 bundle
-   与内部可执行文件、写 plist、复制 GPL `LICENSE` 和修改声明 `NOTICE`、ad-hoc 重签、
-   校验架构与名称，最后 `pkgbuild` 出驱动包。
+   不看显示名）；再从 `blackhole-src/` 用 `xcodebuild` 构建 arm64-only、macOS 14.0 的驱动，
+   改名 bundle 与内部可执行文件、写 plist、复制 GPL `LICENSE` 和修改声明 `NOTICE`、
+   ad-hoc 重签、校验架构（只有 `arm64`）、minos（14.0）与名称，最后 `pkgbuild` 出驱动包。
 2. `build-installer.sh`：预检驱动身份（bundle ID / `CFBundleName` / 可执行文件名）；
    按需构建 App（仅 `--build-app`），并检查 AOT 镜像是否含 `helper args parent-pid` 与
-   `--parent-pid` 标记；旧 App 会被拒绝。随后每次运行 `packaging/build-engine.sh`
-   并校验 `backend-mode` 与 `pcm2text-libs/` sidecar 契约（fail-closed）。
-3. 用 `swiftc` 分别编译 arm64 / x86_64 的 `pcm2blackhole`，`lipo` 合成 universal。
-4. 把桥接放进 `App/Contents/Resources/pcm2blackhole`，把 `pcm2text`（及预编译模式的
-   `pcm2text-libs/`）放进 `App/Contents/Resources/`，用显式 `Release.entitlements`
-   重签 App，并断言无 `get-task-allow`、helper 含 `--parent-pid`、驱动相关字符串为
-   `soundcore Work` / `io.github.lionelsy.d3200mic.driver`、`pcm2text` 与 sidecar 为
-   ad-hoc 签名且 `pcm2text_sha256` 写入 manifest。
+   `--parent-pid` 标记；旧 App 会被拒绝。随后每次运行 `packaging/build-engine.sh`，
+   并校验 `pcm2text` 与 `pcm2text-libs/` 固定两个 sidecar 契约（fail-closed）。
+3. 用 `swiftc -O -swift-version 5 -target arm64-apple-macos14.0` 编译 arm64 的 `pcm2blackhole`。
+4. 把桥接放进 `App/Contents/Resources/pcm2blackhole`，把 `pcm2text` 与
+   `pcm2text-libs/{Cmlx.framework,libswiftCompatibilitySpan.dylib}` 放进
+   `App/Contents/Resources/`，先对 helper 与每个 sidecar 做 ad-hoc 签名，再用显式
+   `Release.entitlements` 重签 App，并断言无 `get-task-allow`、helper 含 `--parent-pid`、
+   驱动相关字符串为 `soundcore Work` / `io.github.lionelsy.d3200mic.driver`、
+   `pcm2text` 为 arm64-only / minos 14.0 / 单一 `@executable_path/pcm2text-libs` rpath /
+   依赖仅系统库与两个 sidecar / 无 XKCP 符号、`pcm2text_sha256` 与 `pcm2text_source` /
+   `pcm2text_mlx` 写入 manifest。
 5. 把驱动打成一键包里的驱动组件：`preinstall` 按文件名 + bundle ID 清理两个历史遗留
    驱动（ID 不符、symlink、不可读一律失败退出，绝不误删），`postinstall` 用
    `/usr/bin/killall coreaudiod` 重载 CoreAudio（macOS 没有 `/bin/killall`）；再用
@@ -187,11 +209,19 @@ Release App 的默认路径是
 - **`--require-artifacts`**：在 static 之上要求 `dist/r4` 驱动 bundle 与 pkg 存在。
 - **`--check-present`**：不要求产物存在，但一旦存在，就必须通过
   `--require-deployable` 的对应检查。
-- **`--require-deployable`**：App 的 AOT 必须含 `helper args parent-pid`、内嵌 helper
-  必须含 `--parent-pid`、entitlements 不得含 `get-task-allow`；`dist/uninstall.sh` 必须
-  存在且与源码逐字节一致；顶层驱动包与一键包必须使用同一驱动二进制，并与
-  `dist/build-manifest.txt` 的 `driver_sha256` 一致；`dist/SHA256SUMS` 必须完整且
-  `shasum -a 256 -c` 全 OK。
+- **`--require-deployable`**：App 主可执行文件、`App.framework` AOT 与
+  `FlutterMacOS.framework` 必须包含 arm64 slice；App 的 AOT 必须含 `helper args parent-pid`、
+  内嵌 helper 必须含 `--parent-pid`、entitlements 不得含 `get-task-allow`；bridge、驱动与
+  `pcm2text` 必须 arm64-only（`lipo -archs` 恰为 `arm64`，拒绝 `x86_64`）且 minos 14.0；
+  `pcm2text` 的 `LC_RPATH` 只能是 `@executable_path/pcm2text-libs`、依赖只能是系统库与
+  `Cmlx.framework/Versions/A/Cmlx` / `libswiftCompatibilitySpan.dylib`、符号表不得含
+  XKCP / Keccak / Kangaroo / FIPS202；App payload 必须含 `pcm2text-libs/` 两个 sidecar；
+  安装包展开后的 Distribution 必须含 `hostArchitectures="arm64"` 且不含 `x86_64`、并声明
+  `<os-version min="14.0"/>`；`dist/uninstall.sh` 必须存在且与源码逐字节一致；顶层驱动包
+  与一键包必须使用同一驱动二进制，并与 `dist/build-manifest.txt` 的 `driver_sha256` 一致；
+  manifest 必须含 `pcm2text_sha256`、`pcm2text_source=mlx-swift`、
+  `pcm2text_mlx=mlx-swift 0.33.1 / mlx-audio-swift v0.2.2` 且不得有 `pcm2text_backend_mode`；
+  `dist/SHA256SUMS` 必须完整且 `shasum -a 256 -c` 全 OK。
 
 `build-installer.sh` 末尾会自动跑同一条 `--require-deployable`；失败时删除 manifest 与
 SHA256SUMS 并以非零退出。
@@ -203,7 +233,7 @@ SHA256SUMS 并以非零退出。
 ./packaging/tests/checksum-manifest-test.sh    # SHA256SUMS 与归档逻辑
 ./packaging/tests/embedded-helper-test.sh      # 内嵌 helper 标记（没有 Debug App 时 SKIP）
 ./packaging/tests/driver-identity-test.sh      # preinstall 的驱动身份/误删防护
-./packaging/tests/engine-helper-test.sh        # pcm2text backend-mode、sidecar 与 verify-r4 fail-closed 契约
+./packaging/tests/engine-helper-test.sh        # pcm2text Swift MLX helper、pcm2text-libs 两个 sidecar 与 verify-r4 fail-closed 契约
 ```
 
 另外 `packaging/verify-offline.sh` 是不依赖硬件/驱动的离线门禁：第一个阶段就是
@@ -242,7 +272,7 @@ sudo ./packaging/uninstall.sh --legacy   # 顺带删除两个历史驱动（按�
 
 ## 虚拟声卡要不要重新编译？
 
-**换机器不用。** `D3200Mic.driver` 是编译好的 universal（arm64 + x86_64）HAL 插件，用
+**换机器不用。** `D3200Mic.driver` 是编译好的 arm64-only（macOS 14.0+）HAL 插件，用
 `dist/D3200Mic-Driver.pkg` 安装即可。
 
 只有以下情况需要重新编译：
@@ -289,7 +319,11 @@ App 首次打开都可能被 Gatekeeper 拦截：右键 pkg/App → 打开，或
   并指向固定 tag；同一 Release 随附固定 tag 源码归档、`LICENSE`、`NOTICE`、
   `THIRD-PARTY.md` 与 `LICENSES.tar.gz`，详见 `../THIRD-PARTY.md` 第 4 节。
 - **第三方组件**：按 `../THIRD-PARTY.md` 与 `../LICENSES/` 中各自的许可授权。
-  当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
+  当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件
+  （包含 `engine/Package.resolved` 固定的 SwiftPM 依赖与官方预编译 `Cmlx.xcframework`
+  内组件；`swift-crypto` 内 vendored 的 XKCP 为 CC0 / 公有领域，未被链接进 helper）。
+  用户按需下载的 5 档 `mlx-community` MLX safetensors 模型权重（Apache-2.0 / MIT）不进入
+  仓库、不随安装包分发，也不计入依赖树。
 - **图片与品牌素材**：App 图标、App 内产品图、驱动图标与 `blackhole-src/Images` 中的
   图片呈现的是 Anker/soundcore 产品（或 BlackHole/Apple 素材），权利归各自权利人，
   不在本项目的 MIT 或 GPL-3.0-only 授权范围内。

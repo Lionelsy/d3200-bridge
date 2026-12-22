@@ -8,7 +8,7 @@
 
 迁移没有自动脚本：升级不会自动搬运旧容器、旧收据、TCC 授权或登录项；除旧版 ASR 密钥由新 App 首次读取时自动迁移外，本文其余步骤都需要手动确认。
 
-首个公开版本 `1.1.5` 为仅源码发布；当前版本 `1.3.0+14`（发布 tag `v1.3.0`）的 Release 资产由 GitHub Actions 从冻结 tag/SHA 构建，先上传 Draft 再由维护者人工发布；App 与驱动为 ad-hoc 签名，pkg 未签名、未公证，没有 Apple Developer ID。下载校验、Gatekeeper 放行与安装步骤以 [INSTALL.md](../INSTALL.md) 为准；不要为升级关闭 SIP 或 Gatekeeper。
+首个公开版本 `1.1.5` 为仅源码发布；当前版本 `1.3.0+14`（既有发布 tag `v1.3.0`，对应提交 `f3fab08`）的 Release 资产由 GitHub Actions 从该 tag 的冻结源码构建（该 tag 的二进制为 universal、macOS 12.0+；当前 `main` 的 arm64-only / macOS 14.0+ 目标尚未发布，需按 [RELEASING.md](RELEASING.md) 升高短版本并创建新 tag），先上传 Draft 再由维护者人工发布；App 与驱动为 ad-hoc 签名，pkg 未签名、未公证，没有 Apple Developer ID。下载校验、Gatekeeper 放行与安装步骤以 [INSTALL.md](../INSTALL.md) 为准；不要为升级关闭 SIP 或 Gatekeeper。
 
 ## 适用范围与判定规则
 
@@ -193,7 +193,7 @@ system_profiler SPAudioDataType | grep -A2 'soundcore Work'
 - 以上命令都是只读核对；不要手动删除 `/Library/Audio/Plug-Ins/HAL/` 中的其它厂商驱动，也不要复制驱动进 HAL。
 - 若仍无法确定某个遗留 bundle 是哪一代，可用同样的 `plutil` 命令读取其 `Contents/Info.plist` 中的 `CFBundleIdentifier`，再对照「适用范围与判定规则」的两对判定；不要按显示名或 `CFBundleName` 猜测。
 
-验证边界：本文描述文件位置、迁移规则与核对命令；离线门禁与单元测试不等于真机验收。BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、CoreAudio 实际输出与 30 分钟 soak 仍未在真机验证；固件 03.56+ 绑定密钥认证未实现，高于 04.92 基线未验证。
+验证边界：本文描述文件位置、迁移规则与核对命令；离线门禁与单元测试不等于真机验收。BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、CoreAudio 实际输出与 30 分钟 soak 仍未在真机验证；既有 `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+，当前 `main` / 下一版本源码为 Apple Silicon（arm64）与 macOS 14.0+ 构建，尚未在 macOS 14 / 15 实机运行验证（含本地转写 helper 与随包 `Cmlx.framework` / `libswiftCompatibilitySpan.dylib`），真实 D3200 音频与真实模型权重转写同样未验证；固件 03.56+ 绑定密钥认证未实现，高于 04.92 基线未验证。
 
 ## 相关文档
 

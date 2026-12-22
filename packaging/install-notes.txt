@@ -34,8 +34,11 @@ App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.
 修复/重装驱动时使用。
 
 一、系统要求
-  - macOS 12 或更高
-  - Intel / Apple Silicon 均可（安装包为 universal）
+  - macOS 14.0 或更高
+  - 仅支持 Apple Silicon（arm64；安装包、App、驱动、桥接与 pcm2text 均为 arm64-only），
+    不支持 Intel Mac
+  - 本说明对应从当前 main 构建的下一版本安装包；既有 v1.3.0 tag 的 Release 使用其 tag
+    内的旧版说明，为 universal、macOS 12.0+
   - 目标机器不需要 Xcode、Flutter 或任何开发环境
   - 安装和管理员操作需要管理员密码
 
@@ -112,8 +115,25 @@ App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.
        pcm2blackhole ready: soundcore Work ...
      没有 parent-pid 行 = 还在跑旧 App；没有 connected/ready =
      helper 或驱动没有就绪。
+     需要进一步排查时，打开 App 设置 → 诊断 →「导出诊断包…」（导出时自动脱敏日志
+     尾部与路径）；日志与诊断包仍可能含设备标识与本机路径，公开提交前请先按
+     SECURITY.md 脱敏。本地转写 helper pcm2text 的日志由 App 监督并写入容器日志，
+     模型加载与预热期间 /health 返回 503 属正常。
 
-  5. 从旧预览版迁移（仅当你以前装过别的 bundle ID）：
+  5. 本地转写 helper 与模型：
+     App 内嵌本地转写 helper pcm2text（Contents/Resources/pcm2text，Swift MLX 实现，
+     仅 arm64 / macOS 14.0+）及两个 sidecar：Contents/Resources/pcm2text-libs/Cmlx.framework
+     与 Contents/Resources/pcm2text-libs/libswiftCompatibilitySpan.dylib。安装包与
+     仓库不包含任何模型权重；在设置页启用本地引擎时按需下载 5 档 mlx-community
+     MLX safetensors 模型目录到 App 沙箱容器（逐文件校验字节数与 SHA-256）：
+       cohere-transcribe-2.0-nano-8bit       11 文件，约 568 MB，Apache-2.0
+       qwen3-asr-0.6b-8bit                    9 文件，约 1.01 GB，Apache-2.0
+       qwen3-asr-1.7b-8bit                    9 文件，约 2.47 GB，Apache-2.0
+       glm-asr-nano-2512-4bit                 5 文件，约 1.29 GB，MIT
+       whisper-large-v3-turbo-asr-8bit       12 文件，约 868 MB，MIT
+     单档体积约 0.57–2.47 GB。本地转写链路及 macOS 14 / 15 实机运行尚未完成真机验收。
+
+  6. 从旧预览版迁移（仅当你以前装过别的 bundle ID）：
      沙箱容器不会随 bundle ID 改名自动迁移。新版本使用
      ~/Library/Containers/io.github.lionelsy.d3200bridge；旧容器目录名
      等于旧 bundle ID，可在 ~/Library/Containers/ 里按修改时间找到。
@@ -165,15 +185,17 @@ App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.
        sudo ./uninstall.sh --legacy
 
   3. 卸载脚本只删除 HAL 里 ID 匹配的 D3200Mic.driver，不会删除
-     BlackHole2ch.driver，也不会删除 App。需要卸载 App 时，到 Finder
-     把「D3200 Bridge.app」拖进废纸篓；旧名 App 也一并拖进废纸篓。
-     不要用 rm -rf：它会永久删除，无法从废纸篓恢复。
+     BlackHole2ch.driver，也不会删除 App、App 容器或已下载的本地模型目录/模型权重。
+     需要卸载 App 时，到 Finder 把「D3200 Bridge.app」拖进废纸篓；旧名 App 也一并
+     拖进废纸篓。不要用 rm -rf：它会永久删除，无法从废纸篓恢复。
 
   4. 完全移除（可选）：
      - 到「系统设置 → 通用 → 登录项」移除 D3200 Bridge；
-     - 删除容器（内含本地录音、日志、设置与可能保存的 ASR 密钥）：
-         ~/Library/Containers/io.github.lionelsy.d3200bridge
-       删除前先确认没有要保留的录音；
+     - 删除容器（内含本地录音、日志、设置、已下载的本地转写模型目录与可能保存的
+       ASR 密钥）：~/Library/Containers/io.github.lionelsy.d3200bridge
+       模型权重位于容器内
+       ~/Library/Containers/io.github.lionelsy.d3200bridge/Data/Library/Application Support/AnkerRecorder/transcription-models/<modelId>/model/，
+       卸载脚本不会自动删除，需自行一并清理；删除前先确认没有要保留的录音；
      - 如需要，清理安装收据：
          sudo pkgutil --forget io.github.lionelsy.d3200mic.driver
          sudo pkgutil --forget io.github.lionelsy.d3200bridge
@@ -201,12 +223,18 @@ App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.
     没有 Apple Developer ID；首次打开可能被 Gatekeeper 拦截，不要关闭 SIP 或
     Gatekeeper。
   - 未验证项：BLE 配对与连接、设备按键录音、自动删除设备录音、Wi-Fi 导出与
-    热点、驱动安装与重载、CoreAudio 实际输出与 30 分钟 soak 仍需真机确认。
+    热点、驱动安装与重载、CoreAudio 实际输出与 30 分钟 soak 仍需真机确认；
+    macOS 14 / 15 实机运行（含本地转写 helper、随包 Cmlx.framework 与
+    libswiftCompatibilitySpan.dylib），以及真实 D3200 音频与真实模型权重转写
+    同样未验证。
     固件 03.56+ 的绑定密钥认证尚未实现；高于 04.92 基线的固件未验证。
   - 音频链路固定为 48 kHz / PCM16 / 单声道；不要创建聚合设备。
   - 许可：根 LICENSE 为 MIT（自有代码与文档）；soundcore-manager/ 上游
     保持 MIT（Copyright (c) 2026 Rocky Shi）；blackhole-src/ 中可构建驱动的
     代码与构建文件为 GPL-3.0-only 修改版，上游文档与品牌素材不重新许可。
-    当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
+    当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件
+    （含 engine/Package.resolved 固定的 SwiftPM 依赖与官方预编译 Cmlx.xcframework
+    内组件；swift-crypto 内 vendored 的 XKCP 为 CC0 且未被链接进 helper）；用户按需
+    下载的 5 档 mlx-community 模型权重（Apache-2.0 / MIT）不进入仓库、不随安装包分发。
     详见仓库根 LICENSE、NOTICE、THIRD-PARTY.md 与 LICENSES/。
   - 以上是事实与许可范围说明，不构成法律意见；对外分发前建议咨询律师。

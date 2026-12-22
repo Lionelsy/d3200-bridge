@@ -32,19 +32,33 @@ D3200 Bridge 是 macOS App，把飞书版安克录音豆（蓝牙设备名 `soun
   `io.github.lionelsy.d3200mic.driver`，可执行文件 `D3200Mic`，图标
   `D3200Mic.icns`；驱动 bundle 内含 GPL 全文 `LICENSE` 与本修改声明 `NOTICE`。
   GPL 对应源码的获取方式见 `THIRD-PARTY.md` 第 4 节与 `packaging/install-notes.txt`。
-- **engine/**：本项目自有的本地转写 helper（`pcm2text`）C++17 源码、测试与工具，
-  Copyright (c) 2026 Lionelsy，按根 `LICENSE` 的 MIT 授权；其中使用的
-  transcribe.cpp、ggml、miniz、silero_vad 等第三方组件按 `THIRD-PARTY.md` 与
-  `LICENSES/` 中的各自许可授权，模型权重不进入仓库。
+- **engine/**：本项目自有的本地转写 helper（`pcm2text`）Swift MLX 单引擎：
+  `engine/` 下的 Swift 源码、`Package.swift` / `Package.resolved`、上游补丁
+  （`engine/patches/`）、构建脚本与离线测试，Copyright (c) 2026 Lionelsy，按根
+  `LICENSE` 的 MIT 授权。helper 的第三方组件包括固定版本的 SwiftPM 依赖
+  （`mlx-swift`、`mlx-audio-swift`、`swift-transformers`、`swift-huggingface`、
+  `swift-jinja`、`swift-crypto`、`swift-asn1`、`swift-collections`、
+  `swift-numerics`、`EventSource`、`yyjson`、`zstd`，许可为 MIT / Apache-2.0 /
+  BSD-3-Clause）、官方预编译 `Cmlx.xcframework`（MIT 与 Apache-2.0 组件）以及
+  随包分发时附带的 Swift 工具链运行库兼容库
+  `libswiftCompatibilitySpan.dylib`；这些第三方组件按 `THIRD-PARTY.md` 与
+  `LICENSES/` 中各自的许可授权。模型权重（`*.safetensors`、`*.gguf` 等）不进入
+  仓库、不随仓库或安装包分发。`swift-crypto` 内 vendored 的 XKCP（CC0 / 公有领域，
+  不是 OSI 认可许可）未被链接进 helper 或 sidecar，构建会校验符号表中不含
+  XKCP / Keccak / Kangaroo / FIPS202 符号。
 - **其他第三方组件**：flutter_opus（MIT）、libopus 1.4（BSD-3-Clause）、Flutter / Dart
   SDK（BSD-3-Clause）、pointycastle（包级 MIT 全文见
   `LICENSES/pointycastle-4.0.0-LICENSE.txt`；scrypt 子组件为 Apache-2.0，Copyright
-  Will Glozer）、Material Icons（Google，CC BY 4.0）等。完整清单、版本、来源与许可
-  全文见 `THIRD-PARTY.md` 与 `LICENSES/`。
+  Will Glozer）、Material Icons（Google，CC BY 4.0），以及本地转写 helper 的 SwiftPM
+  依赖与官方预编译 `Cmlx.xcframework` 等。完整清单、版本、来源与许可全文见
+  `THIRD-PARTY.md` 与 `LICENSES/`。
   当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
-  该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
-  与原生组件）；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/`
-  中保留的上游文档与素材不在该句范围内。
+  该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`engine/Package.resolved`、
+  `LICENSES/pub-dependencies.tsv` 与 `LICENSES/native-dependencies.tsv`）；Material Icons
+  为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句
+  范围内。`swift-crypto` 内 vendored 的 XKCP（CC0 / 公有领域，不是 OSI 认可许可）未被链接，
+  不计入已链接的软件依赖；可选下载的 5 档 `mlx-community` 模型目录（Apache-2.0 / MIT）
+  不进入仓库、不随仓库捆绑，也不计入依赖树。
 
 ### Material Icons 署名（CC BY 4.0）
 
@@ -79,7 +93,8 @@ D3200 Bridge 是 macOS App，把飞书版安克录音豆（蓝牙设备名 `soun
 
 - **根许可**：`LICENSE` 是 MIT 全文（Copyright (c) 2026 Lionelsy，另含
   Portions Copyright (c) 2026 Rocky Shi）加一段适用范围说明；它覆盖 `bridge/`、
-  `packaging/`、`engine/`、`examples/`、仓库文档，以及 `soundcore-manager/` 中的
+  `packaging/`、`engine/`（本地转写 helper `pcm2text` 的 Swift MLX 源码、清单、上游
+  补丁、构建脚本与离线测试）、`examples/`、仓库文档，以及 `soundcore-manager/` 中的
   本地修改与新增。
 - **soundcore-manager/**：上游 MIT（Copyright (c) 2026 Rocky Shi，
   `soundcore-manager/LICENSE` 原样保留）；本地修改与新增的 MIT 声明见
@@ -91,11 +106,17 @@ D3200 Bridge 是 macOS App，把飞书版安克录音豆（蓝牙设备名 `soun
   等文档与品牌素材不由本项目重新许可，权利按 `blackhole-src/LICENSE`
   的保留声明处理。`blackhole-src/README.md` 是本项目重写的驱动说明，按 MIT 授权。
 - **第三方组件**：flutter_opus、libopus、Flutter / Dart SDK、pointycastle、scrypt、
-  Material Icons 等按 `THIRD-PARTY.md` 与 `LICENSES/` 中各自的许可授权。
+  Material Icons，以及本地转写 helper 的 SwiftPM 依赖（`mlx-swift`、`mlx-audio-swift`、
+  `swift-transformers`、`swift-huggingface`、`swift-jinja`、`swift-crypto`、`swift-asn1`、
+  `swift-collections`、`swift-numerics`、`EventSource`、`yyjson`、`zstd` 等）与官方预编译
+  `Cmlx.xcframework`、Swift 运行库兼容库 `libswiftCompatibilitySpan.dylib` 等按
+  `THIRD-PARTY.md` 与 `LICENSES/` 中各自的许可授权。
   当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
-  该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
-  与原生组件）；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/`
-  中保留的上游文档与素材不在该句范围内。
+  该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`engine/Package.resolved`、
+  `LICENSES/pub-dependencies.tsv` 与 `LICENSES/native-dependencies.tsv`）；Material Icons
+  为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句
+  范围内。`swift-crypto` 内 vendored 的 XKCP（CC0）未被链接；可选下载的 5 档
+  `mlx-community` 模型目录（Apache-2.0 / MIT）不进入仓库、不随仓库捆绑，也不计入依赖树。
 - **图片与品牌素材**：Anker / soundcore 产品图、App 图标、驱动图标、BlackHole 素材与
   Apple 截图不在根许可的授权范围内，权利归各自权利人，见上一节。
 - **历史遗留驱动**：公开树不包含旧驱动 bundle，只保留 `packaging/driver/DEPRECATED.md`

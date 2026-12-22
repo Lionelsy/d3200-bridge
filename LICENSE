@@ -31,8 +31,9 @@ applies to the project's own code and documentation:
 - bridge/ — the Swift PCM bridge (pcm2blackhole).
 - packaging/ — the driver and installer build, uninstall and verification
   scripts.
-- engine/ — the local transcription helper (pcm2text C++17 sources, tests,
-  tools and build inputs).
+- engine/ — the local transcription helper (pcm2text), a Swift MLX SwiftPM
+  package: Swift sources, Package.swift and Package.resolved, upstream
+  patches, the build script, and offline tests.
 - examples/ — optional ASR example shims and their documentation (see
   examples/asr-shims/README.md); they are not packaged in the installer.
 - Repository documentation and notices: README.md, README.en.md, INSTALL.md,
@@ -58,13 +59,24 @@ Other material in this repository is governed by the following terms:
   blackhole-src/BlackHole/BlackHole.c.
 - Third-party components remain under their own licenses, as listed in
   THIRD-PARTY.md and LICENSES/ (for example libopus under BSD-3-Clause and
-  Material Icons under CC BY 4.0).
+  Material Icons under CC BY 4.0). The helper's third-party components
+  include its pinned SwiftPM dependencies (mlx-swift, mlx-audio-swift,
+  swift-transformers, swift-huggingface, swift-jinja, swift-crypto,
+  swift-asn1, swift-collections, swift-numerics, EventSource, yyjson and
+  zstd, under MIT, Apache-2.0 or BSD-3-Clause), the official prebuilt
+  Cmlx.xcframework (MIT and Apache-2.0 components) and
+  libswiftCompatibilitySpan.dylib from the Swift toolchain; their notices
+  are recorded in THIRD-PARTY.md and LICENSES/.
 - Every software dependency in the current dependency tree is
   under an OSI-approved open-source license; the tree contains no component
   under a custom, non-commercial or source-available license. This statement
   covers software dependencies only; Material Icons (CC BY 4.0 font asset),
   the images and brand assets, and the upstream documentation and assets
-  retained under blackhole-src/ are outside its scope.
+  retained under blackhole-src/ are outside its scope. One vendored but
+  unlinked component is noted for completeness: swift-crypto vendors XKCP
+  (CC0 / public domain, which is not an OSI-approved license); it is not
+  linked into the distributed helper or its sidecars, and the helper build
+  rejects any XKCP, Keccak, Kangaroo or FIPS202 symbol.
 - Unmodified upstream documentation and brand assets retained under
   blackhole-src/ (CHANGELOG.md, VERSION, Images/, Installer/*.html,
   BlackHole.icns): this is Existential Audio material, it is not relicensed

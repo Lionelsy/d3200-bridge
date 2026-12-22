@@ -24,39 +24,48 @@
 
 | 组件 | 要求 | 依据 |
 |---|---|---|
-| macOS（构建机） | 13.5 或更新（Xcode 15 的最低宿主） | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 macOS 条；Xcode 15 的宿主要求 |
-| 运行目标 | macOS 12.0 及以上（App、驱动与桥接的部署目标，不是构建宿主要求） | `soundcore-manager/macos/Runner.xcodeproj/project.pbxproj` 的部署目标、`soundcore-manager/macos/Podfile` 的平台行 |
-| Xcode + Command Line Tools | 提供 `xcodebuild`、`swiftc`、`codesign` 等 | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 Xcode / Command Line Tools 条 |
+| macOS（构建机） | **macOS 15 及以上**（Xcode 26.3 的宿主要求，以 Apple 对所用 Xcode 的要求为准；macOS 14 实机/虚拟机能否作为构建机未验证）；Apple Silicon（arm64）；需安装 **Xcode ≥ 26.3 / Swift ≥ 6.3**；CI 使用 `macos-26` runner 并设有 Xcode ≥ 26.3 / Swift ≥ 6.3 版本门禁 | `.github/workflows/ci.yml` 的工具链门禁；`engine/Package.swift` 的 Swift tools 6.3 |
+| 运行目标 | macOS **14.0 及以上**，**仅 Apple Silicon（arm64）**（App、驱动、桥接与 `pcm2text` helper 的部署目标；不支持 Intel 与 macOS 12/13） | `soundcore-manager/macos/Runner.xcodeproj/project.pbxproj`（`MACOSX_DEPLOYMENT_TARGET = 14.0`、`ARCHS = arm64`）、`soundcore-manager/macos/Podfile`、`packaging/build-driver.sh` 与 `packaging/build-installer.sh` |
+| Xcode + Command Line Tools | **Xcode ≥ 26.3（Swift ≥ 6.3）**，含 Command Line Tools（提供 `xcodebuild`、`swiftc`、`codesign`、`vtool`、`lipo`、`otool`、`nm`、`install_name_tool` 等） | `engine/build-helper.sh` 的 Swift 版本门槛与工具检查；[docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 Xcode / Command Line Tools 条 |
 | Flutter | 3.50.0 stable（本仓库开发使用；3.47–3.49 未验证） | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 Flutter 条；`soundcore-manager/pubspec.yaml` 要求 Dart `^3.13.0`；`soundcore-manager/pubspec.lock` 要求 `flutter >=3.47.0` |
 | CocoaPods | `flutter build macos` 会触发 `pod install`，首次需要联网 | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 CocoaPods 条；`soundcore-manager/macos/Podfile`（`Podfile.lock` 已入库） |
-| CMake / git / Python 3 | `pcm2text` 本地转写 helper：CMake **≥ 3.19** 与 git 用于 `--from-source`；`--precompiled` / `--auto` 回退路径需要 `curl`、`tar`、`shasum`、`lipo`、`codesign` 与 Python 3，且首次需要联网下载按 SHA-256 固定的预编译库；`engine/tests/run.sh` 需要 `clang++` 与 Python 3（均不下载模型权重） | `packaging/build-engine.sh`、`engine/tests/run.sh` 与 [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」 |
+| 本地转写 helper 构建工具 | `engine/build-helper.sh` 需要 `swift`（≥ 6.3）、`git`、`curl`、`shasum`、`unzip`、`lipo`、`vtool`、`otool`、`nm`、`codesign`、`install_name_tool`、`strings`、`xcrun`；首次构建需联网检出固定提交的 `mlx-swift` 0.33.1 / `mlx-audio-swift` v0.2.2、用 `curl --noproxy '*'` 下载并校验官方预编译 `Cmlx.xcframework`（SHA-256 固定）到 `engine/.build/` 本地缓存，并按 `Package.resolved` 获取固定的 SwiftPM 依赖；**不调用 Metal 工具链、不编译 Metal 着色器，不需要 CMake 或 Python 3**；`engine/tests/run.sh` 只需 `swiftc`（离线 Swift 测试，不下载模型权重） | `engine/build-helper.sh`、`engine/Package.resolved`、`packaging/build-engine.sh`、`engine/tests/run.sh` 与 [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」 |
 | ffmpeg | 可选，仅用于桥接自测 | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的可选 ffmpeg 条；`bridge/README.md` 的自测命令 |
 
-表中「前提」均指 [docs/install-from-source.md](docs/install-from-source.md#前提) 的「前提」一节（该节列出构建机
-macOS 13.5 及以上、Xcode 与 Command Line Tools、Flutter 3.50.0 stable（3.47–3.49 未验证）、CocoaPods 与可选
-ffmpeg）。macOS 12.0 是运行/部署目标，不是构建机要求；Xcode 15 无法安装在 macOS 12 上。
+表中「前提」均指 [docs/install-from-source.md](docs/install-from-source.md#前提) 的「前提」一节（该节列出构建机需为
+macOS 15 及以上（Xcode 26.3 的宿主要求，以 Apple 为准）并安装 Xcode ≥ 26.3（Swift ≥ 6.3）与 Command Line Tools、
+Flutter 3.50.0 stable（3.47–3.49 未验证）、CocoaPods、可选的 ffmpeg，以及本地转写 helper 的固定 SwiftPM 依赖与官方
+预编译 `Cmlx.xcframework`；不需要 CMake 或 Metal Toolchain）。运行/部署目标是 macOS 14.0 且仅 arm64，不支持 Intel
+与 macOS 12/13；本仓库的开发与离线验证环境为 macOS 27.2（Apple Silicon）。
 
 不需要 Apple Developer 账号：App 与驱动都用 ad-hoc 签名（`packaging/README.md` 的签名说明；
 `packaging/build-driver.sh` 与 `packaging/build-installer.sh` 中的 `codesign ... -s -`），
 不需要 Team ID、证书或 notarization。
 
-CI（`.github/workflows/ci.yml`）有两条默认 job：
+CI（`.github/workflows/ci.yml`）有两条默认 job（运行在 `macos-26` runner 上，均以 Xcode ≥ 26.3 /
+Swift ≥ 6.3 版本门禁开头）：
 
-- **`macos`**（push / PR）：`flutter pub get`、`flutter analyze`、在新的临时 `TMPDIR` 下跑全量
-  `flutter test` 并确认测试没有写入共享临时根目录、`flutter build macos --debug`；桥接部分
-  分别编译 arm64 与 x86_64 再 `lipo` 成 universal、ad-hoc 签名，运行
-  `packaging/ci/check-helper-arch.sh` 与 helper marker 检查，最后执行
-  `pcm2blackhole --self-test`。
-- **`offline-checks`**（macos-15，不安装 Flutter、不构建驱动或安装包）：依次运行
+- **`macos`**（push / PR）：`flutter pub get --enforce-lockfile`、`flutter gen-l10n` 生成文件
+  新鲜度断言、`flutter analyze`、在新的临时 `TMPDIR` 下跑全量 `flutter test` 并确认测试没有写入
+  共享临时根目录、`flutter build macos --debug`；桥接以
+  `-target arm64-apple-macos14.0` 编译为 arm64-only，检查 `lipo -archs` 仅为 `arm64`、
+  `vtool` 的 `minos 14.0` 与 helper 标记，最后执行 `pcm2blackhole --self-test`；本地转写
+  helper 由 `packaging/build-engine.sh` 构建（Swift MLX、固定 `mlx-swift` 0.33.1 /
+  `mlx-audio-swift` v0.2.2 与官方预编译 `Cmlx.xcframework`，不使用 Metal 工具链），随后运行
+  `packaging/ci/check-helper-arch.sh`（要求仅 arm64）与 `--help`、`--parent-pid`、未知模型
+  类型等冒烟检查。
+- **`offline-checks`**（no Flutter、不构建驱动或安装包）：依次运行
   `packaging/verify-license.sh`、静态模式的 `packaging/verify-r4.sh`、
   `packaging/ci/check-deps-license.sh`、`packaging/ci/run-packaging-tests.sh`（`packaging/tests/*.sh`
-  与 `packaging/ci/tests/run-*.sh`）、`bridge/tests/run-*.sh` 离线测试、
+  与 `packaging/ci/tests/run-*.sh`）、`engine/tests/run.sh`（Swift 离线测试：协议、生命周期与
+  模型配置检查，不下载模型权重、不联网、不加载 MLX 运行时）、`bridge/tests/run-*.sh` 离线测试、
   `blackhole-src/BlackHoleTests/run-host-tests.sh`；最后在 shellcheck 缺失时尝试
   `brew install shellcheck`，再运行 `packaging/ci/run-shellcheck.sh --require`（工具安装或
   lint 失败都会让 job 失败）。
 
 原生 RunnerTests 需要 GUI 会话，不进入 CI，只在登录的 Mac 上手动运行。手动触发的
-`publish-snapshot` job（仅 `workflow_dispatch`）对已提交的 HEAD 树跑快照门禁
+`publish-snapshot` job（仅 `workflow_dispatch`，同样有 Xcode ≥ 26.3 / Swift ≥ 6.3 门禁）对
+已提交的 HEAD 树跑快照门禁
 （`--head-only --strict-hygiene`）；未传 `--skip-heavy` 时会调用 `packaging/build-driver.sh`
 构建驱动，默认还传 `--skip-installer`，所以只有 `build_installer` 为 true 才构建安装器。
 它同样不安装任何东西、不提权（`ci.yml` 顶部注释、`packaging/verify-publish-snapshot.sh`
@@ -67,7 +76,7 @@ shellcheck 时只验证脚本的缺席策略与 stub 自测）；CI 的预计耗
 [docs/contributing/verification.md](docs/contributing/verification.md)。
 
 未签名二进制 Release 另有两个**手工触发**的 workflow（不进入自动 CI，不持有签名
-secret）：`.github/workflows/release-build.yml` 在冻结 tag/SHA 上运行门禁并构建
+secret，运行在 `macos-26`）：`.github/workflows/release-build.yml` 在冻结 tag/SHA 上运行门禁并构建
 `release-candidate`，`.github/workflows/release-upload.yml` 校验后只写入已有 Draft
 Release，不会自动发布。流程、候选资产校验与发布前人工检查清单见
 [docs/RELEASING.md](docs/RELEASING.md)；相关测试在
@@ -80,9 +89,9 @@ Release，不会自动发布。流程、候选资产校验与发布前人工检�
 | `soundcore-manager/` | Flutter macOS App（PCM tap + 内置桥接；上游 `tacshi/Soundcore`，MIT） |
 | `soundcore-manager/macos/Runner/Ble/` | BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；包含 `BleChannel`、`BleCentralService`、`CoreBluetoothRadio` 等文件 |
 | `blackhole-src/` | 虚拟声卡源码（BlackHole 0.7.1 修改版；构建为 `D3200Mic.driver`，显示名 `soundcore Work`） |
-| `bridge/` | Swift 桥接 `pcm2blackhole`，可独立编译调试 |
-| `engine/` | 本地转写 helper `pcm2text`（C++17 源码、离线测试、工具与构建输入；MIT；当前 `main` / 下一版本未发布） |
-| `packaging/` | 驱动、`pcm2text` helper 与安装包的构建、卸载与验证脚本 |
+| `bridge/` | Swift 桥接 `pcm2blackhole`（arm64、macOS 14），可独立编译调试 |
+| `engine/` | 本地转写 helper `pcm2text`：单一 Swift MLX SwiftPM 包（`Package.swift`、`Package.resolved`、`Sources/pcm2text/`、`engine/patches/`、`engine/build-helper.sh`、Swift 离线测试；MIT；当前 `main` / 下一版本未发布） |
+| `packaging/` | 驱动、`pcm2text` helper（Swift MLX）与安装包的构建、卸载与验证脚本 |
 | `docs/` | 公开文档索引（[docs/README.md](docs/README.md)）、设计规格与验证门禁 |
 
 音频链路固定为 **48 kHz / PCM16 / 单声道**：设备 --BLE--> App --PCM--> `127.0.0.1:17890`
@@ -123,7 +132,7 @@ helper 在临时目录与嵌入后均以 ad-hoc 无 entitlements 签名，App �
 
 ```bash
 cd bridge
-swiftc -swift-version 5 -o pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
+swiftc -swift-version 5 -target arm64-apple-macos14.0 -o pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
   -framework AVFoundation -framework CoreAudio
 ```
 
@@ -167,11 +176,17 @@ bash packaging/ci/check-deps-license.sh      # 依赖与许可清单一致
 bash packaging/ci/run-packaging-tests.sh     # packaging/tests/*.sh 与 packaging/ci/tests/run-*.sh
 bash packaging/ci/run-shellcheck.sh          # 本机有 shellcheck 时检查 CI 脚本，否则显式 SKIP
 bash packaging/ci/run-bench.sh               # 离线性能基准（Dart 热路径、桥接 DSP/分配与日志队列）
-bash engine/tests/run.sh                     # pcm2text 离线 stub / VAD / 契约测试（需 clang++、Python 3）
-bash packaging/build-engine.sh               # 仅构建 pcm2text（auto：CMake >=3.19 源码或联网预编译库；不下载模型权重）
+bash engine/tests/run.sh                     # pcm2text 离线 Swift 测试（协议、生命周期、模型存储契约；需 swiftc，不下载模型权重）
+bash packaging/build-engine.sh               # 仅构建 Swift MLX pcm2text（arm64、macOS 14；首次联网准备固定输入；不下载模型权重）
 ```
 
 `packaging/ci/run-shellcheck.sh --require` 把缺失 shellcheck 视为失败（CI 使用该模式）。
+`packaging/build-engine.sh` 调用 `engine/build-helper.sh`，把固定提交的 `mlx-swift` 0.33.1 /
+`mlx-audio-swift` v0.2.2 检出、`engine/patches/` 补丁与官方预编译 `Cmlx.xcframework`（SHA-256
+固定）缓存在 `engine/.build/`，产出 `dist/r4/pcm2text` 与
+`dist/r4/pcm2text-libs/{Cmlx.framework, libswiftCompatibilitySpan.dylib}`；支持 `--rebuild`
+忽略输入指纹缓存强制重建。它不调用 Metal 工具链、不需要 CMake，不下载模型权重、不安装、
+不提权。
 `run-bench.sh` 需要 `flutter`、`swiftc`、`clang` 与 `python3`，支持 `--help`、`--list`
 （只列步骤与基准名）与 `--out-dir DIR`（另存 `results.jsonl` / `results.json`）；默认只在
 私有临时目录里生成中间结果、退出时清理并打印摘要，不写仓库文件。它离线运行、不触碰
@@ -247,14 +262,21 @@ bash packaging/build-engine.sh               # 仅构建 pcm2text（auto：CMake
     构建、先上传到 Draft 并人工复核发布，不新增 Apple Developer ID 签名 / 公证步骤，不得
     把 ad-hoc/未签名资产描述为已签名或已公证。依赖树保持全 OSI 许可：
     当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
-    该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
-    与原生组件 `LICENSES/native-dependencies.tsv`）；本地转写 helper 的第三方原生组件
-    （transcribe.cpp、ggml、miniz、silero_vad）均为 MIT；可选下载的模型权重不进入仓库、
-    不随仓库捆绑，也不计入依赖树；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及
-    `blackhole-src/` 中保留的上游文档与素材不在该句范围内。新增依赖必须通过
-    `packaging/ci/check-deps-license.sh` 的许可族白名单，并在 `THIRD-PARTY.md`
-    （pub 依赖见 §5.1/§5.2，原生组件见 §6.1）与对应的 `LICENSES/pub-dependencies.tsv` /
-    `LICENSES/native-dependencies.tsv` 登记；模型权重与示例不进入依赖树（见 §9）。
+    该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`engine/Package.resolved`、
+    `LICENSES/pub-dependencies.tsv` 与 `LICENSES/native-dependencies.tsv`）；本地转写 helper
+    是单一 Swift MLX 实现，其第三方 SwiftPM 依赖（`mlx-swift`、`mlx-audio-swift`、
+    `swift-transformers`、`swift-huggingface`、`swift-jinja`、`swift-crypto`、`swift-asn1`、
+    `swift-collections`、`swift-numerics`、`EventSource`、`yyjson`、`zstd`）为 MIT /
+    Apache-2.0 / BSD-3-Clause，官方预编译 `Cmlx.xcframework` 包含 MIT / Apache-2.0 组件，
+    随包的 `libswiftCompatibilitySpan.dylib` 来自 Swift 工具链；`swift-crypto` 内 vendored 的
+    XKCP（CC0 / 公有领域，不是 OSI 认可许可）未被链接，构建会校验 helper 与 sidecar 符号表中
+    不含 XKCP / Keccak / Kangaroo / FIPS202 符号；可选下载的 5 档 `mlx-community` 模型目录
+    （Apache-2.0 / MIT）不进入仓库、不随仓库捆绑，也不计入依赖树；Material Icons 为
+    CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句
+    范围内。新增或升级依赖必须通过 `packaging/ci/check-deps-license.sh` 的许可族白名单，
+    并在 `THIRD-PARTY.md`（pub 依赖见 §5.1/§5.2，原生 / SwiftPM 依赖见 §6.1）与对应的
+    `LICENSES/pub-dependencies.tsv` / `LICENSES/native-dependencies.tsv` 登记；模型权重与示例
+    不进入依赖树（见 §9）。
 15. 用户可见界面文案只进 ARB 单一来源：`soundcore-manager/lib/l10n/app_zh.arb`（模板）与
     `app_en.arb`，经 `flutter gen-l10n` 生成的 `soundcore-manager/lib/l10n/generated/`
     必须入库并随 ARB 同步更新，生成文件不得手改；widget 用 `context.l10n`、非 widget 层用
@@ -271,9 +293,12 @@ bash packaging/build-engine.sh               # 仅构建 pcm2text（auto：CMake
 不要提交：
 
 - 构建产物：`dist/` 下的 `.pkg`、`.app/`、`r4/`、`archive/`，`build-packaging*/`，
-  `soundcore-manager/build/`、`.dart_tool/`、`macos/Pods/`，`bridge/pcm2blackhole`
+  `soundcore-manager/build/`、`.dart_tool/`、`macos/Pods/`，`engine/.build/` 与
+  `build-packaging/engine-cache/`，`bridge/pcm2blackhole`
   与 `bridge/*.raw|wav|log`；性能基准 `--out-dir` 写出的 `results.jsonl` / `results.json`
   等临时结果（除非 PR 需要附作证据）。
+- 模型权重与缓存：`*.safetensors`、`*.gguf`、`*.bin`、`*.onnx` 等权重文件（本地引擎模型只在
+  App 容器内按需下载，不入库、不进源码归档或安装包）。
 - 本机绝对路径（含用户名的 home 目录路径）：脚本用
   `ROOT="$(cd "$(dirname "$0")/.." && pwd)"`，文档用相对路径。
 - 凭据与标识：API Key、Bearer token、Wi-Fi 密码、设备序列号/MAC、配对密钥、
@@ -288,8 +313,11 @@ bash packaging/build-engine.sh               # 仅构建 pcm2text（auto：CMake
 
 - `flutter analyze` 干净（0 issue）；
 - 与改动相关的 `flutter test` 通过：贴出命令与输出摘要（例如 `+12: All tests passed!`）；
-- 涉及 `bridge/` 时，`swiftc` 命令编译通过，并运行相关的 `bridge/tests/run-*.sh` 离线
-  运行器（涉及 helper 构建或架构时另跑 `bash packaging/ci/check-helper-arch.sh <helper>`）；
+- 涉及 `bridge/` 时，用 `swiftc -target arm64-apple-macos14.0` 编译通过，并运行相关的
+  `bridge/tests/run-*.sh` 离线运行器（涉及 helper 构建或架构时另跑
+  `bash packaging/ci/check-helper-arch.sh <helper>`，它要求 `pcm2text` 仅含 arm64 且拒绝
+  x86_64）；涉及 `engine/` 或本地模型目录 / 下载器时运行 `bash engine/tests/run.sh` 与
+  相关 `flutter test`；
 - 涉及原生菜单栏、窗口或退出流程时，RunnerTests 通过（本机有 GUI 会话时手动运行，不进 CI）；
 - 涉及打包/驱动脚本时，实际运行对应脚本并说明**没有安装**；涉及 CI 或打包辅助脚本时，
   至少运行相关的 `packaging/verify-license.sh`、`packaging/verify-r4.sh`、
@@ -308,7 +336,10 @@ bash packaging/build-engine.sh               # 仅构建 pcm2text（auto：CMake
 
 真机项（BLE 配对/电量、设备按键开始/停止、自动删除、驱动重载、Typeless 实际输入、
 Wi-Fi 导出与断点续传、热点自动加入及等待超时后平台迟到落地时的自动切回原网络、应用内
-提醒与主窗口横幅 / 原生主窗口可见性信号、回读监听空闲休眠唤醒）当前没有常驻硬件。
+提醒与主窗口横幅 / 原生主窗口可见性信号、回读监听空闲休眠唤醒、本地转写 5 档真实权重
+模型下载与沙盒内推理、真实 D3200 音频的转写质量 / 速度 / 内存、macOS 14 / 15 实机运行
+App 与 helper）当前没有常驻硬件。当前开发与离线验证环境为 macOS 27.2（Apple Silicon），
+**离线测试 / 门禁通过不等于 macOS 14/15 或真实 D3200 音频已验证**。
 **没有真机证据就不要勾选“已验证”**，在 PR 里写“未在真机
 验证”并说明原因——这比一个乐观的勾选有用得多。
 
@@ -329,8 +360,9 @@ Wi-Fi 导出与断点续传、热点自动加入及等待超时后平台迟到�
 > 全文见 `LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES/`。
 
 - 根 `LICENSE` 是 MIT 全文加适用范围说明（Copyright (c) 2026 Lionelsy；另含
-  Portions Copyright (c) 2026 Rocky Shi）：覆盖 `bridge/`、`packaging/`、`engine/`、`examples/`、
-  仓库文档，以及 `soundcore-manager/` 中的本地修改与新增。
+  Portions Copyright (c) 2026 Rocky Shi）：覆盖 `bridge/`、`packaging/`、`engine/`（本地
+  转写 helper `pcm2text` 的 Swift MLX 源码、清单、上游补丁、构建脚本与离线测试）、
+  `examples/`、仓库文档，以及 `soundcore-manager/` 中的本地修改与新增。
 - `soundcore-manager/` 上游代码保持 MIT（Copyright (c) 2026 Rocky Shi，
   `soundcore-manager/LICENSE:1-3` 原样保留）；本地修改与新增有
   `soundcore-manager/LICENSE.local` 的独立 MIT 声明（Copyright (c) 2026 Lionelsy）。
@@ -341,16 +373,22 @@ Wi-Fi 导出与断点续传、热点自动加入及等待超时后平台迟到�
   商标；上游文档与图片不由本项目重新许可，不在本项目授权范围内；`blackhole-src/README.md`
   是本项目重写的驱动说明，按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。
 - **依赖许可**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
-  该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
-  与原生组件 `LICENSES/native-dependencies.tsv`）；本地转写 helper 的第三方原生组件
-  （transcribe.cpp、ggml、miniz、silero_vad）均为 MIT；可选下载的模型权重不进入仓库、不随
-  仓库捆绑，也不计入依赖树；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及
-  `blackhole-src/` 中保留的上游文档与素材不在该句范围内。新增或升级依赖必须通过
-  `packaging/ci/check-deps-license.sh` 的许可族白名单校验，并在 `THIRD-PARTY.md`
-  （pub 依赖见 §5.1/§5.2，原生组件见 §6.1）与对应的 `LICENSES/pub-dependencies.tsv` /
-  `LICENSES/native-dependencies.tsv` 登记；许可族不在白名单内、使用自定义许可、
-  非商业许可或来源许可限制的组件不得加入依赖树。依赖的完整清单与许可见 `THIRD-PARTY.md` 与
-  `LICENSES/`。
+  该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`engine/Package.resolved`、
+  `LICENSES/pub-dependencies.tsv` 与 `LICENSES/native-dependencies.tsv`）；本地转写 helper
+  是单一 Swift MLX 实现，其第三方 SwiftPM 依赖（`mlx-swift`、`mlx-audio-swift`、
+  `swift-transformers`、`swift-huggingface`、`swift-jinja`、`swift-crypto`、`swift-asn1`、
+  `swift-collections`、`swift-numerics`、`EventSource`、`yyjson`、`zstd`）为 MIT /
+  Apache-2.0 / BSD-3-Clause，官方预编译 `Cmlx.xcframework` 包含 MIT / Apache-2.0 组件，
+  随包的 `libswiftCompatibilitySpan.dylib` 来自 Swift 工具链；`swift-crypto` 内 vendored 的
+  XKCP（CC0 / 公有领域，不是 OSI 认可许可）未被链接，构建会校验 helper 与 sidecar 符号表中
+  不含 XKCP / Keccak / Kangaroo / FIPS202 符号；可选下载的 5 档 `mlx-community` 模型目录
+  （Apache-2.0 / MIT）不进入仓库、不随仓库捆绑，也不计入依赖树；Material Icons 为
+  CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句
+  范围内。新增或升级依赖必须通过 `packaging/ci/check-deps-license.sh` 的许可族白名单校验，
+  并在 `THIRD-PARTY.md`（pub 依赖见 §5.1/§5.2，原生 / SwiftPM 依赖见 §6.1）与对应的
+  `LICENSES/pub-dependencies.tsv` / `LICENSES/native-dependencies.tsv` 登记；许可族不在
+  白名单内、使用自定义许可、非商业许可或来源许可限制的组件不得加入依赖树。依赖的完整清单
+  与许可见 `THIRD-PARTY.md` 与 `LICENSES/`。
 - 不要删除或改写上游声明，也不要在未确认许可的情况下引入或升级第三方组件；第三方组件
   的完整清单与许可见 `THIRD-PARTY.md` 与 `LICENSES/`。
 - 本项目**不要求签署 CLA**。提交 PR 即表示你同意：你的贡献按发布版本中该文件适用的许可

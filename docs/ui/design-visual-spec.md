@@ -6,7 +6,7 @@
 
 > 版本：v1.0（2026-11-19）
 > 状态：**设计规格，只读文档**。本文件不修改任何 `.dart` / `.swift` / `.yaml` / 测试代码。
-> 上游输入：内部审计记录（未随仓库发布）与源码调研；批量选择/重命名部分与本规格第 8 节直接相关。
+> 上游输入：既有设计调研与源码调研；批量选择/重命名部分与本规格第 8 节直接相关。
 > 方向：用户已选定「音频工作台」。本文件给出两套可落地子方案 **B1 原生分栏** 与 **B2 波形工作台**，并给出推荐。
 >
 > **2026-12-02 实现更新（录音库试点）**：B1 本地行由 90 pt / 2 行预览改为 **72 pt / 1 行预览**；`WorkbenchHeader` 由三行 126 pt 压到 **68 pt**（标题、设备名、扫描、录音同一行，状态点在下一行）；`⌘F` 已于 2026-12-07 移除（不再由 AppKit 菜单转接到搜索框），仅保留 `⌘W` 关窗，库搜索框仍可鼠标点击聚焦、文本过滤不变。下文早期 B1 设计段落中凡提及 90/2 行的数字是当时的设计基线，当前代码与测试以 72/1 为准。桥接提示已落在 `FilesBody.headerNotice`（与首页默认输入提示共用同一有界头部预算），`WorkbenchHeader` 的 `maxScaleFactor: 1.14` 文本缩放豁免覆盖固定 68 pt 头部 chrome、不作用于提示；这两项已由实现与测试固定。
@@ -62,28 +62,28 @@
 | # | 事实 | 证据 | 对设计的影响 |
 |---|---|---|---|
 | 1 | **设计时运行时窗口是 625×1000，最小 520×720**；2026-12 已落地为默认 1180×760、最小 720×560 | `soundcore-manager/macos/Runner/MainFlutterWindow.swift`；`WindowPreferences.swift` | 本表保留设计时基线；当前布局预算按 1180×760 / 720×560 计算，窄窗仍按单列处理。 |
-| 2 | `MainMenu.xib` 里的 800×600 只是 XIB 初始 `contentRect`，会被 `awakeFromNib` 覆盖 | `soundcore-manager/macos/Runner/Base.lproj/MainMenu.xib:335`；`MainFlutterWindow.swift:12` | 内部审计记录（未随仓库发布） 把 800×600 当作当前默认窗口，**已过时**；本规格不采用该数字。 |
+| 2 | `MainMenu.xib` 里的 800×600 只是 XIB 初始 `contentRect`，会被 `awakeFromNib` 覆盖 | `soundcore-manager/macos/Runner/Base.lproj/MainMenu.xib:335`；`MainFlutterWindow.swift:12` | 早期设计稿把 800×600 当作当前默认窗口，**已过时**；本规格不采用该数字。 |
 | 3 | 主题只有颜色 + 6 个文字样式，没有间距/圆角/阴影 token | `soundcore-manager/lib/theme/app_theme.dart:4-41,74-111` | 先补 token，再谈视觉；否则继续散落魔法数。 |
 | 4 | Shell 底部是 Column，可叠「活动条 + 紧凑播放器 + 导航」三层 | `soundcore-manager/lib/ui/shell.dart:136-166` | 改版必须收敛为**单一 dock**；这是比换色更重要的结构修复。 |
-| 5 | 详情页底部自己还有 `_LiveControls` 或 `InlinePlayer` | `soundcore-manager/lib/ui/screens/recording_detail_screen.dart:342-365` | 详情页接管 transport，Shell 不再叠加；否则最坏 284 pt 底栏（审计估算）。 |
+| 5 | 详情页底部自己还有 `_LiveControls` 或 `InlinePlayer` | `soundcore-manager/lib/ui/screens/recording_detail_screen.dart:342-365` | 详情页接管 transport，Shell 不再叠加；否则最坏 284 pt 底栏（既有估算）。 |
 | 6 | 没有深色主题，`AppTheme.dark => light` | `soundcore-manager/lib/theme/app_theme.dart:132-133` | 本轮明确 **light-only**，不要把它当已完成。 |
-| 7 | 没有波形峰值与录音计时 API；`RecordingViewData` 无 elapsed（主窗口 hero 的实时电平已有只读窄信号，见下一条） | 内部审计记录（未随仓库发布）；`lib/state/recording.dart:92-116`；`lib/audio/live_level_meter.dart` | 波形/大计时必须做成「有数据才画，没数据画基线」；不能伪造。 |
+| 7 | 没有波形峰值与录音计时 API；`RecordingViewData` 无 elapsed（主窗口 hero 的实时电平已有只读窄信号，见下一条） | `lib/state/recording.dart:92-116`；`lib/audio/live_level_meter.dart` | 波形/大计时必须做成「有数据才画，没数据画基线」；不能伪造。 |
 | 8 | `BridgeService` 暴露只读的 `ValueListenable<BridgeHealth>` health（engine / TCP / readback 三轴）；没有延迟/重启计数字段 | `soundcore-manager/lib/platform/bridge_service.dart:88-92` | 「音频链路」可以显示真实的三轴健康；延迟/重启计数仍不可得。 |
-| 9 | 菜单栏 snapshot 是 25 个**可序列化**顶层键 + 每设备 4 键，没有「最近录音」「计时」；`takeStateUnknown` 不序列化 | 内部审计记录（未随仓库发布）；`lib/state/menu_bar_snapshot.dart:115-141` | **v1 不显示最近录音/计时**，25 键冻结；若 v2 要做，必须新增附加通道方法，不改冻结的 25 键。 |
-| 10 | 设备端没有重命名协议，标题由 fileId 派生 | 内部审计记录（未随仓库发布） | 批量重命名**只做本地**；设备端显示禁用原因，不做伪重命名。 |
-| 11 | 测试把 key、精确文案、组件类型锁得很死；三处 `SurfaceCard findsNothing`、Settings 不得出现「设置」 | 内部审计记录（未随仓库发布）；`test/files_screen_test.dart:72`；`test/recorder_controller_test.dart:121,166,197` | 设计必须保留「设计 API」；宽窗改布局可以，但不能碰窄窗测试契约。 |
-| 12 | 测试视口只有 320/390/393/1024，没有 625×1000 / 520×720 | 内部审计记录（未随仓库发布） | 新增真实窗口尺寸测试是 Phase 0 的硬要求。 |
+| 9 | 菜单栏 snapshot 是 25 个**可序列化**顶层键 + 每设备 4 键，没有「最近录音」「计时」；`takeStateUnknown` 不序列化 | `lib/state/menu_bar_snapshot.dart:115-141` | **v1 不显示最近录音/计时**，25 键冻结；若 v2 要做，必须新增附加通道方法，不改冻结的 25 键。 |
+| 10 | 设备端没有重命名协议，标题由 fileId 派生 | `lib/protocol/commands.dart`、`lib/ble/`、`lib/wifi/` 中无 rename 帧 | 批量重命名**只做本地**；设备端显示禁用原因，不做伪重命名。 |
+| 11 | 测试把 key、精确文案、组件类型锁得很死；三处 `SurfaceCard findsNothing`、Settings 不得出现「设置」 | `test/files_screen_test.dart:72`；`test/recorder_controller_test.dart:121,166,197` | 设计必须保留「设计 API」；宽窗改布局可以，但不能碰窄窗测试契约。 |
+| 12 | 测试视口只有 320/390/393/1024，没有 625×1000 / 520×720 | `test/` 中的测试视口设置 | 新增真实窗口尺寸测试是 Phase 0 的硬要求。 |
 
 ### 2.2 本次实际执行的检查
 
 | 检查 | 命令/方式 | 结果 |
 |---|---|---|
-| 读取内部审计记录 | 内部审计记录（未随仓库发布） | 完成 |
+| 读取仓库源码与测试 | 见上表证据列 | 完成 |
 | 读取主题与窗口源码 | `Read soundcore-manager/lib/theme/app_theme.dart`、`macos/Runner/MainFlutterWindow.swift`、`lib/ui/shell.dart`、`lib/ui/widgets/widgets.dart`、`home_screen.dart`、`settings_screen.dart`、`recording_detail_screen.dart`、`inline_player.dart`、`recording_navigation.dart`；另读了 `lib/state/recording.dart:85-120`、`lib/platform/bridge_service.dart:30-80`、`lib/state/menu_bar_snapshot.dart:70-145`、`lib/ui/recording_presentation.dart:100-125` | 完成；窗口 625×1000 / 最小 520×720、`RecordingViewData` 无 elapsed、`BridgeService` 无公开状态、snapshot 25 键均已核对。 |
 | 核对测试契约 | `grep` + `Read` 了 `test/widget_test.dart:9-20`、`test/files_screen_test.dart:60-75`、`test/ui_shell_test.dart:397-443`、`test/recording_detail_test.dart:110-135,300-390`、`test/recorder_controller_test.dart:100-210` | 完成；确认 `bottom-navigation-bar` Container、`SurfaceCard findsNothing`、`Settings` 不得出现「设置」、live 自动打开详情等约束。 |
 | 对比度计算 | 本机 `python3` + WCAG 相对亮度公式（多次运行，结果见 §9.2） | 完成；两套 token 的正文/元信息/按钮/波形对比度均按计算结果写入本文件。 |
 | `flutter analyze` | 未运行 | 本次是设计任务，不修改代码；不声称通过。 |
-| `flutter test` | 未运行 | 内部审计记录（未随仓库发布）记录的基线是 3 个 UI 文件 55 个、相关 7 个文件 65 个通过；本规格未重新执行。 |
+| `flutter test` | 未运行 | 既有测试记录的基线是 3 个 UI 文件 55 个、相关 7 个文件 65 个通过；本规格未重新执行。 |
 | macOS App / 真机截图 / VoiceOver | 未运行 | 本文所有尺寸为设计值/源码常量推算，不是像素测量。 |
 
 > 结论口径：**本文件中的对比度数字是本次实际算过的**；布局高度、行数、窗口表现是设计预算，需在实现阶段用 1180×760 / 900×600 / 720×560 / 320×740 截图验收。
@@ -92,7 +92,7 @@
 
 ## 3. 两套方案共用的设计原则
 
-1. **录音是第一对象，列表是工作台。** 页面首屏必须同时回答：设备连没连、电量多少、现在有没有在录、主按钮在哪。当前 Home 只有「连接头 + 存储条 + Tab + 搜索 + 列表」，没有页面标题和主录音按钮（内部审计记录，未随仓库发布），两套方案都要修。
+1. **录音是第一对象，列表是工作台。** 页面首屏必须同时回答：设备连没连、电量多少、现在有没有在录、主按钮在哪。当前 Home 只有「连接头 + 存储条 + Tab + 搜索 + 列表」，没有页面标题和主录音按钮（既有源码调研），两套方案都要修。
 2. **一屏一条叙事：状态 → 主操作 → 内容。** 状态不超过两行，主操作只有一个视觉主色，内容（列表/文字稿）占剩余空间。
 3. **单一 dock / 单一 transport。** 不允许「活动条 + 紧凑播放器 + 导航」三层各自带白底和 1px 顶边框。窄窗把三者放进**一个** `Dock` 容器，共用一条顶边框；宽窗导航在侧栏，dock 只保留正在发生的事。详情页自己拥有 transport，Shell 不再叠加。
 4. **实色分层，不用卡片阴影。** 侧栏/列表/详情靠底色差 + 1px 分隔；阴影只给 popover、sheet、HUD。B2 也只允许 hero 本身是实色块，不给它加投影。
@@ -111,9 +111,9 @@
 - 结构：`侧边栏 200 | 列表 320 | 详情自适应`；宽窗三栏，中窗 rail 64 + 列表 + 详情，窄窗单列 + 底部导航。
 - 情绪：安静、可靠、像 macOS 自带的录音工具；主色只在「主操作 / 当前选中 / 播放头 / 焦点」出现。
 - 参考映射：
-  - Things 3：灰侧栏 + 白内容 + 1px 分隔 + 选中 pill（内部审计记录，未随仓库发布）。
-  - Voice Memos：波形 + 大计时 + 固定 transport（内部审计记录，未随仓库发布）。
-  - Linear：三栏骨架、选中行只加深 4–6%、无卡片阴影（内部审计记录，未随仓库发布）。
+  - Things 3：灰侧栏 + 白内容 + 1px 分隔 + 选中 pill（既有源码调研）。
+  - Voice Memos：波形 + 大计时 + 固定 transport（既有源码调研）。
+  - Linear：三栏骨架、选中行只加深 4–6%、无卡片阴影（既有源码调研）。
 
 ### 4.2 颜色 token（B1）
 
@@ -297,10 +297,10 @@
 - 结构：`rail 72 | 列表 300 | 详情自适应`；宽窗可选右侧 inspector 240（≥1440）；中窗 rail + 列表 + 详情；窄窗底部导航 + 单列全屏详情。
 - 情绪：像 Otter/Descript 的「录音 + 文字稿」工作台，但保留浅色 macOS 底，不照搬深色侧栏。
 - 参考映射：
-  - Otter：贴稿播放器、说话人徽章、正文优先（内部审计记录，未随仓库发布）。
-  - Descript：文字稿即正文、工具栏退到边缘、文稿最大宽 680–720（内部审计记录，未随仓库发布）。
-  - Voice Memos：大计时 + 波形 + 固定 transport（内部审计记录，未随仓库发布）。
-  - Raycast：popover 的分组 + 快捷键 + 底部动作条（内部审计记录，未随仓库发布）。
+  - Otter：贴稿播放器、说话人徽章、正文优先（既有源码调研）。
+  - Descript：文字稿即正文、工具栏退到边缘、文稿最大宽 680–720（既有源码调研）。
+  - Voice Memos：大计时 + 波形 + 固定 transport（既有源码调研）。
+  - Raycast：popover 的分组 + 快捷键 + 底部动作条（既有源码调研）。
 
 ### 5.2 颜色 token（B2）
 
@@ -735,7 +735,7 @@
 
 **规则**：
 - 选择条替换标题行，不从底部浮出；避免与 NowBar/底部导航抢空间。
-- 计数 `已选 N 项`、`全选` / `清空`、`保存所选` / `下载所选` / `删除所选` / `取消选择` 的文案与 tooltip 保留（内部审计记录（未随仓库发布）；测试依赖）。
+- 计数 `已选 N 项`、`全选` / `清空`、`保存所选` / `下载所选` / `删除所选` / `取消选择` 的文案与 tooltip 保留（既有源码调研；测试依赖）。
 - 隐藏选择提示：`selected ∖ filtered` 非空时，最小高 28 pt 的 warning 条（无纵向内边距、字号 11、行高 1.0，允许换行并带 `excludeFromSemantics: true` 的完整 Tooltip）`其中 H 项不在当前搜索结果中（已一并选中）`，颜色 `warning` 文字 + `warningFill` 底。
 - 锁定行：checkbox 禁用 40%，行仍显示，右侧 12 锁图标 + tooltip「录音保存后可选择」；不要把行移走。
 
@@ -776,7 +776,7 @@
 
 > **2026-12-15 更新（当前实现）**：popover 为「两行状态头（最小高 52 pt）+ 等高动作行（行高 34 pt，行距 2 pt）」，固定宽 300 pt，高度内容驱动并 clamp 到 120–360 pt（`MenuBarPopover.swift` 的 `MenuBarPopoverMetrics`）。自上而下：状态头 → 可选错误行 → 分隔线 → 最多 2 条 transport 行（按 `transportRowIDs` 优先级）→ **常驻**声场 4 芯片行（远端 / 衣领 / 贴嘴 / 原声）→ **常驻**默认输入三态行 → 可选「最近提醒」（标题 16 pt，每条 38 pt，最多 5 条）→ 分隔线 →「更多…」「打开工作台」。默认输入行是 native-local 的（`MenuBarDefaultInputState`，读 HAL 探针、不发通道动作、不进 25 键快照）：已默认显示「默认输入」/「已设为默认」，非默认显示「设为默认输入」/「非默认」（唯一可点击状态，触发原生 `.fixDefaultInput`），未知显示「默认输入」/「未知」；不存在「非虚拟麦克风」文案。当前高度：已连接空闲 266 pt、录音中 302 pt、录音中带两行错误 340 pt（`MenuBarLayoutTests.swift`）。录音状态显示「已录 mm:ss」（Mac 按下时刻），不显示设备 fileId。下文 §7.1 为当前实现口径，§7.2–§7.5 为 B1 历史规格，以 `MenuBarPopover.swift` 当前实现为准。
 
-> 依据：内部审计记录（未随仓库发布） 推荐 AppKit `NSPopover` + SwiftUI `NSHostingController`，左键 popover、右键原 `NSMenu`；数据仍走 `soundcore/menubar`，Swift 不碰 BLE/17890。macOS 12 是硬约束，不能用 `MenuBarExtra` / `@Observable` / `sizingOptions`。
+> 依据：AppKit `NSPopover` + SwiftUI `NSHostingController`，左键 popover、右键原 `NSMenu`；数据仍走 `soundcore/menubar`，Swift 不碰 BLE/17890。当前部署目标为 macOS 14.0+、arm64-only，`MenuBarExtra` / `@Observable` / `sizingOptions` 在该基线上均可用；早期低版本基线排除这些 API 的约束已作废，当前实现仍保留 `NSStatusItem` + `NSPopover` + `ObservableObject` 形态（右键菜单兜底与既有交互/测试不变）。
 
 ### 7.1 外壳与交互
 
@@ -790,7 +790,7 @@
 | 关闭 | 点外部、Esc、再点状态项；关闭后录音继续。 |
 | 锚定 | show 前检查 `button.window != nil`；`NSApp.activate(ignoringOtherApps: true)` 后 show；`performClose` 同步高亮复位。 |
 | v1 范围 | **只消费现有 25+4 键 snapshot**，另允许两项 native-local 展示（HAL 默认输入状态与最近提醒，均不新增快照键或通道方法）：两行状态头（状态 + 电量）、按 `transportRowIDs` 优先级的最多 2 条动作行、可选错误行、常驻声场 4 芯片行、常驻默认输入三态行（`MenuBarDefaultInputState`：已默认「默认输入」/「已设为默认」、非默认「设为默认输入」/「非默认」且可点击、未知「默认输入」/「未知」）、可选「最近提醒」（最多 5 条）、「更多…」「打开工作台」；录音时显示「已录 mm:ss」，不显示 fileId；不显示「非虚拟麦克风」文案；连接管理、绑定/解绑仍在「更多…」原生菜单。 |
-| 不做 | 不放完整录音库、Settings 表单、波形编辑器、二级 popover；不嵌 Flutter（独立引擎会双 BLE/端口冲突，见 内部审计记录（未随仓库发布））。 |
+| 不做 | 不放完整录音库、Settings 表单、波形编辑器、二级 popover；不嵌 Flutter（独立引擎会双 BLE/端口冲突，见既有源码调研）。 |
 
 ### 7.2 分区与 wireframe
 
@@ -820,7 +820,7 @@
 | 分区 | 高 | 内容 | 字体/颜色 |
 |---|---:|---|---|
 | Header | 44（B2 变体 40） | 左：波形图标 16 + `soundcore Work` 13/18 600；右：状态点 6 + 麦克风电量 `82%` 11 tabular | 主文字 `textPrimary`；电量 `textSecondary`；B2 变体用 `hero` 底 + `onHero` 文字 |
-| Device row | 32 | `已连接 · 麦克风 82% · 充电盒 64%`；盒电量未知时整段隐藏（保留现有非对称行为，内部审计记录（未随仓库发布）） | 11/14；连接状态用 `success` 点，未连接用 `textMuted` 点 |
+| Device row | 32 | `已连接 · 麦克风 82% · 充电盒 64%`；盒电量未知时整段隐藏（保留现有非对称行为） | 11/14；连接状态用 `success` 点，未连接用 `textMuted` 点 |
 | State | 40 | `stateLabel`（`录音中` / `已暂停` / `录音状态待确认` / `正在连接…` / `正在扫描…` / `已连接` / `未连接`）；第二行 `status`（最多 1 行，和 stateLabel 相同则隐藏） | 状态 `textSecondary`；录音中状态点 `record`；待确认 `warning` |
 | Transport | 48 | 主按钮 32 高文字按钮（开始/暂停/继续）；次按钮 28 ghost（结束/断开/连接） | 录音 `record` 填充 + 白图标；暂停/结束 `surface` 底 + 1px border；禁用 40% + tooltip |
 | Sound field | 32 | 三段式 `远端 / 衣领 / 贴嘴`，绑定现有 `audioProfile` 与 `setAudioProfile` | 选中 `accentSoft` 底 + `accent` 文字；未选 `textSecondary` |
@@ -850,10 +850,10 @@
 | 错误 | 顶部错误条 2 行 + `连接失败` | 按 `can*` | 按 `can*` | `—` | 按 `can*` |
 
 **电量/连接规则**：
-- 麦克风电量未知但已连接：显示 `读取中…`（保留 内部审计记录（未随仓库发布））。
+- 麦克风电量未知但已连接：显示 `读取中…`。
 - 充电盒电量未知：整段隐藏，不显示 `—`（保留现有行为）。
 - 连接状态不能只靠颜色：同时用文字 + 状态点形状（实心/空心）。
-- 录音中状态项：图标 `record.circle.fill` + 红色 tint；暂停 `pause.circle.fill`；待确认 `exclamationmark.triangle`；默认 `waveform`（保留 内部审计记录（未随仓库发布））。
+- 录音中状态项：图标 `record.circle.fill` + 红色 tint；暂停 `pause.circle.fill`；待确认 `exclamationmark.triangle`；默认 `waveform`。
 - 状态优先级必须与 Dart `_stateLabel` 一致：**recording > paused > connecting > scanning > takeStateUnknown > connected > 未连接**（`menu_bar_snapshot.dart:211-226`）。
 
 ### 7.5 B1 / B2 变体
@@ -889,7 +889,7 @@ Popover v1 **只消费现有 `soundcore/menubar` 的 25+4 键**，计时复用 `
 
 - Tab 顺序：Header（只读）→ Transport 主按钮 → 次按钮 → 声场分段 → 连接区 → Footer「打开工作台」→ 齿轮 → 全部命令。
 - `Space` 触发当前焦点按钮；`Esc` 关闭；`⌘O` 打开工作台；`⌘Q` 退出（需 spike 确认 popover 为 key 时仍走主菜单）。
-- 状态项 AX：label `soundcore Work`；value 扩展为 `录音中，麦克风 82%`；help 用 tooltip 全串（内部审计记录，未随仓库发布）。
+- 状态项 AX：label `soundcore Work`；value 扩展为 `录音中，麦克风 82%`；help 用 tooltip 全串（既有源码调研）。
 - Popover 内所有纯图标按钮必须有 `accessibilityLabel`；电量用文本 + 图形，不只图形。
 - 不用自绘波形/进度环/电平条；v1 没有这些数据。
 
@@ -897,7 +897,7 @@ Popover v1 **只消费现有 `soundcore/menubar` 的 25+4 键**，计时复用 `
 
 ## 8. 批量选择与批量重命名的视觉与反馈
 
-> 依据：内部审计记录（未随仓库发布）。核心结论：两端安全边界扎实，但入口不可发现、两套选择模型、切 Tab 本地丢选择、批量删除文案缺隐藏选择/副本统计、批量重命名本地可做但设备端不可做。
+> 依据：既有源码调研。核心结论：两端安全边界扎实，但入口不可发现、两套选择模型、切 Tab 本地丢选择、批量删除文案缺隐藏选择/副本统计、批量重命名本地可做但设备端不可做。
 
 ### 8.1 入口与状态机
 
@@ -921,7 +921,7 @@ selecting
   --(批量操作部分失败)--> selecting(仅失败项)      // 关键改进
 ```
 
-**切 Tab 策略（推荐）**：每个 Tab 各自保留选择，选择态进 controller（本地 `selectedLocalPaths`、设备 `selectedFileIds`）；工具栏计数只统计当前 Tab。现状「设备保留、本地丢失」最差（内部审计记录，未随仓库发布）。
+**切 Tab 策略（推荐）**：每个 Tab 各自保留选择，选择态进 controller（本地 `selectedLocalPaths`、设备 `selectedFileIds`）；工具栏计数只统计当前 Tab。现状「设备保留、本地丢失」最差（既有源码调研）。
 
 ### 8.2 选择条视觉
 
@@ -939,7 +939,7 @@ selecting
 
 **规则**：
 - 选择条替换标题行，不推挤搜索框；进入/退出用 120ms 交叉淡入，高度不变（避免列表跳动）。
-- 计数/全选/清空/保存/下载/删除/取消的文案与 tooltip 保留；测试依赖（内部审计记录，未随仓库发布）。
+- 计数/全选/清空/保存/下载/删除/取消的文案与 tooltip 保留；测试依赖（既有源码调研）。
 - **列表栏通常只有 320，选择条按 compact 处理**：保存/下载/删除/取消必须是 `IconButton`（48 命中区 + 原 tooltip），否则 `files_screen_test.dart:22-24`、`:673-674`、`:712-714` 和 `device_single_delete_test.dart:265-276` 的 `tester.widget<IconButton>` 会抛异常。内容宽 ≥480（例如选择条跨内容区）才用文字按钮。
 - **主操作与全选/清空分开判定 compact**：主操作按内容宽 <480 切图标；全选/清空沿用现状 `<340 || textScale(14)>18`。因此 393×1 是「文字全选/清空 + 图标主操作」，320×2 全部图标，现有测试断言不变；不要用同一个 `compact` 布尔同时控制两者。
 - `通过 Wi-Fi 下载全部` 仍是 `OutlinedButton`，保留现有类型断言（`files_screen_test.dart:117-119`）。
@@ -948,7 +948,7 @@ selecting
 ### 8.3 行与 checkbox
 
 - 行内 checkbox 16×16，距离左边缘 12；选中行底 `selected` + 3px（B1）/2px（B2）左竖条。
-- checkbox 必须使用 Material `Checkbox` 或带 `Semantics(checked: ...)` 的自定义控件；设备行不能只用 `check_circle` 图标（内部审计记录，未随仓库发布）。
+- checkbox 必须使用 Material `Checkbox` 或带 `Semantics(checked: ...)` 的自定义控件；设备行不能只用 `check_circle` 图标（既有源码调研）。
 - 锁定行：checkbox 禁用 40%，行仍显示，右侧 12 锁 + tooltip；不要隐藏。
 - hover 80ms；选中 120ms；不做弹簧。
 - 右键菜单：播放 / 重命名（仅本地）/ 在 Finder 中显示（仅本地）/ 分享 / 删除；设备行显示「下载」「删除」，重命名禁用并说明。
@@ -1002,11 +1002,11 @@ selecting
 | 结果 | 全部成功：关闭 + SnackBar `已重命名 3 段录音`；部分失败：对话框内结果列表，失败项保留选中 + 「重试失败项」 |
 | 失败原因 | `同名文件已存在` / `文件名不合法` / `录音正在使用` / `文件不存在`；不要统一成「无法重命名」 |
 
-**行为约束（来自审计与实现）**：
+**行为约束（来自既有调研与实现）**：
 - 文件名必须保留 `fileId_` 前缀（`export_catalog.dart:33-47`）；批量不能支持任意模板。
 - 大小写只改（`Meeting` → `meeting`）：先用 `FileSystemEntity.identical(source, target)` 判断目标是否就是源文件；只有同一 inode 才允许大小写变体 rename。大小写敏感卷上 `Meeting` 与 `meeting` 是两个文件，目标存在时一律按冲突处理，**绝不覆盖**。
 - 所有 rename 走 no-replace 语义（目标已存在必须失败），不能依赖 `exists()` 后再 `rename()` 的 TOCTOU 窗口；Dart `File.rename` 会先删除已存在的目标（SDK `file.dart:281-283`）。
-- 单项失败不影响其它项；不做跨文件事务/全量回滚（内部审计记录，未随仓库发布）。
+- 单项失败不影响其它项；不做跨文件事务/全量回滚（既有源码调研）。
 - 批量重命名前停播当前项；复用 `renameLocalExport` 的元数据迁移（文字稿/别名/时长/映射）。
 - 批量必须走“核心 rename + 统一持久化”：逐项调用不持久化/不裁剪选择的 core，全部结束后只 `_persistTranscripts()` 一次并统一 prune 失败项；不能每项都 `_replaceExportedPaths` + 持久化。
 - 暂停/直播中的文件禁止重命名，入口与 controller 双重 guard；controller 还必须拒绝 `isExporting` / `isWifiExportSession` / `autoTransferActive` / 正在 BLE 下载中的本地文件。
@@ -1029,7 +1029,7 @@ selecting
 - 本地：`将永久删除所选的 N 个本地录音，以及对应的文字稿/说话人姓名/翻译。此操作无法撤销。`
 - 设备：`将删除设备上的 N 个录音；其中 M 个尚未保存到本地，删除后无法恢复。本地已保存的 K 个不受影响。`
 - 若有隐藏选择：追加 `其中 H 项不在当前搜索结果中，已一并选中。`
-- 按钮顺序：`取消` 在左且为默认（Return = 取消），`删除` 在右且 destructive；保留现有安全语义（内部审计记录，未随仓库发布）。
+- 按钮顺序：`取消` 在左且为默认（Return = 取消），`删除` 在右且 destructive；保留现有安全语义（既有源码调研）。
 
 ---
 
@@ -1100,7 +1100,7 @@ selecting
 | `onHeroMuted #B9D6D4` / `hero` | 6.25 | 通过 |
 | `waveOnHeroLive #6FE0DA` / `hero` | 6.12 | 仅图形（≥3） |
 
-> 现有 `textMuted #8B93A7`（3.07）、`accent #3B7CFF` 白字（3.81）、`mint #12B886`（2.55）、`amber #E67700`（3.0）不达标（内部审计记录，未随仓库发布）；本规格全部替换。
+> 现有 `textMuted #8B93A7`（3.07）、`accent #3B7CFF` 白字（3.81）、`mint #12B886`（2.55）、`amber #E67700`（3.0）不达标（既有源码调研）；本规格全部替换。
 
 ### 9.3 大字号
 
@@ -1109,7 +1109,7 @@ selecting
 - 1.3×：侧栏 200 → rail 64；列表行 +8；详情 toolbar 的次要动作收进「⋯」。
 - 1.5×：底部导航标签换行 2 行；**仅当选择条内容宽 ≥480** 时计数与动作可分两行（或动作变图标 + tooltip）；列表栏 320 宽时保持单行 compact 图标模式。
 - 2.0×：底部导航只显示图标 + `Semantics(label)`；列表行标题 2 行、元信息 1 行；详情 hero 计时从 40 降到 32 并换行，不用 `FittedBox` 把字缩回去。320×2.0 的选择条必须保持**单行同 dy**（现有 `files_screen_test.dart:294-320` 断言保存/删除/取消中心 y 相同）。
-- `BatteryRing` 在 1.3× 以上改为横向 `BatteryGauge`（icon + 百分比 + 3px 条），不要让 `FittedBox` 抵消系统字号（内部审计记录，未随仓库发布）。
+- `BatteryRing` 在 1.3× 以上改为横向 `BatteryGauge`（icon + 百分比 + 3px 条），不要让 `FittedBox` 抵消系统字号（既有源码调研）。
 - 固定尺寸控件（52 播放按钮、72 电池环、48 图标按钮）在 2× 下要么变大，要么改成可换行布局；不能出现「字大了、控件没大」。
 
 ### 9.4 键盘与焦点
@@ -1135,7 +1135,7 @@ selecting
 - 行本身可聚焦；非选择态下本地行 `Space` 播放 / 暂停、`Enter` 重命名、`⌘↓` 打开详情，选择态下 `Space` / `Enter` 切换选择；设备行 `⌘↓` 打开详情，选择态下 `Space` / `Enter` 切换选择。
 - 本地 / 设备标签页切换时立即清除隐藏页的搜索焦点与列表、行焦点，并用 `ExcludeFocus` 包裹隐藏页，隐藏页的快捷键与按键不再响应；列表快捷键在输入框编辑态及保存 / 删除 / 重命名 / 忙碌守卫下让位。
 - 页面/列表/对话框焦点作用域内的局部按键不属于全局快捷键；App 不注册应用级或系统级键盘处理器（`HardwareKeyboard.instance.addHandler`、原生热键等）。
-- 菜单栏 App 的 Full Keyboard Access 开/关两种状态都要能操作主按钮（spike 验证，内部审计记录（未随仓库发布））。
+- 菜单栏 App 的 Full Keyboard Access 开/关两种状态都要能操作主按钮（spike 验证，既有源码调研）。
 
 ### 9.5 VoiceOver / 语义
 
@@ -1150,7 +1150,7 @@ selecting
 
 ### 9.6 Reduce Transparency / Increase Contrast
 
-- 侧栏、列表、文字稿使用**不透明实色**；不要做 vibrancy/glass（内部审计记录，未随仓库发布）。
+- 侧栏、列表、文字稿使用**不透明实色**；不要做 vibrancy/glass（既有源码调研）。
 - Popover 用系统 `.popover` material；Reduce Transparency 开启时系统会自动变实色，不要再叠半透明白。
 - Increase Contrast：`border` → `borderStrong`，`textMuted` → `textSecondary`，波形 idle 加深一档（B1 `#7E7A6E`，B2 `#5B7473`）。
 - 所有状态不能只靠颜色：连接/录音/错误同时有文字或形状。
@@ -1169,7 +1169,7 @@ selecting
 
 1. **先改值，后加 token，最后改布局。** Phase 1 只替换 `AppColors` 的值和 `ThemeData` 的组件主题，不动 key/文案/结构；这样能先拿到视觉基线，测试仍然绿。
 2. **保留符号名。** `AppColors.bg`、`accent`、`mint`、`coral` 等 100+ 引用点不重命名；新增 `AppColors.record`、`AppColors.success` 等语义别名，旧名做兼容映射。
-3. **保留「设计 API」。** 现有 key、精确文案、组件类型是测试契约，不是实现细节；改版先读内部审计记录（未随仓库发布）。
+3. **保留「设计 API」。** 现有 key、精确文案、组件类型是测试契约，不是实现细节；改版先读既有源码调研。
 4. **新增 token 文件，不把 `app_theme.dart` 变成 1000 行。** 建议：
    - `lib/theme/app_tokens.dart`：`AppSpacing`、`AppRadius`、`AppType`、`AppShadows`、`AppMotion`。
    - `lib/theme/app_theme.dart`：`AppColors` 兼容门面 + `AppTheme.light` 组件主题。
@@ -1223,7 +1223,7 @@ selecting
 
 ### 10.4 `ThemeData` 组件主题（必须补）
 
-当前只配置了 `appBarTheme`、`textTheme`、`dividerTheme`、`snackBarTheme`、`dropdownMenuTheme`（`app_theme.dart:60-129`），导致 Material 默认药丸按钮与自定义 `AccentButton` 混搭（内部审计记录，未随仓库发布）。新增：
+当前只配置了 `appBarTheme`、`textTheme`、`dividerTheme`、`snackBarTheme`、`dropdownMenuTheme`（`app_theme.dart:60-129`），导致 Material 默认药丸按钮与自定义 `AccentButton` 混搭（既有源码调研）。新增：
 
 - `cardTheme`：elevation 0，圆角 10/12，1px border，无阴影。
 - `inputDecorationTheme`：filled 白底，1px `borderInput`，圆角 6/8，contentPadding 8/12；聚焦 2px focus。
@@ -1245,7 +1245,7 @@ selecting
 | `nav-home` / `nav-device` / `nav-settings` | `shell.dart:439,446,453` | 窄窗与 rail 都保留同名 key；同一时刻只挂一个。 |
 | `recording-row-$path` / `device-recording-row-$fileId` | `files_screen.dart:980,1848` | 保留 key；内部布局可换。 |
 | `recording-preview-$path` 是 `Text` 且 `maxLines == 2` | `test/files_screen_test.dart:67-70` | B1/B2 都保留这个 Text；B2 行高用 minHeight，允许长到 80，不能删预览。 |
-| `recording-selection-toolbar`、`已选 N 项`、`保存所选/下载所选/删除所选/取消选择/全选/清空` | `files_screen.dart:531,554-589`；内部审计记录，未随仓库发布 | 新 `SelectionBar` 保留 key 与文案；tooltip 不变。 |
+| `recording-selection-toolbar`、`已选 N 项`、`保存所选/下载所选/删除所选/取消选择/全选/清空` | `files_screen.dart:531,554-589`；既有源码调研 | 新 `SelectionBar` 保留 key 与文案；tooltip 不变。 |
 | `local-recording-search/sort`、`device-recording-search/sort` | `files_screen.dart:385-386,787-788` | 保留 key；搜索框可换视觉。 |
 | `storage-overview`、`retry-pending-deletes` | `files_screen.dart:1970,1995` | 新 `StorageStrip` 保留 key；仍不包 `SurfaceCard`。 |
 | `files-error-banner`、`files-error-details`、`files-header-scroll` | `files_screen.dart:119,128,1096` | 保留。 |
@@ -1304,7 +1304,7 @@ selecting
 | `test/recording_detail_test.dart` | live 自动 push | 窄窗保留，不需要改；宽窗新增内联测试。 |
 | `test/files_screen_test.dart` | 行内部布局 | 保留 key/预览 maxLines；几何断言按新行高调整。 |
 | `test/ui_shell_test.dart` | 活动条视觉 | 保留 key、文案、堆叠几何；只改颜色/高度时通常不需要改。 |
-| `test/menu_bar_native_source_test.dart` | 拆文件/popover | 按 内部审计记录（未随仓库发布） 更新文件列表与失效项；先加 XCTest 再删旧断言。 |
+| `test/menu_bar_native_source_test.dart` | 拆文件/popover | 按既有源码调研更新文件列表与失效项；先加 XCTest 再删旧断言。 |
 
 ### 10.8 迁移顺序（与测试同步）
 
@@ -1346,7 +1346,7 @@ selecting
 **推荐 B1**，理由按权重排序：
 
 1. **与现有代码结构和测试契约最兼容。** B1 的窄窗就是当前单列 + 底部导航，320/390/393 测试不需要重写；宽窗新增侧栏/列表/详情，不影响窄窗契约。B2 的 rail 72 与 44 行会改变更多组件。
-2. **不依赖尚不存在的数据。** 波形峰值、电平、elapsed、Bridge 状态都没有 API（内部审计记录（未随仓库发布）；内部审计记录，未随仓库发布）。B1 没有波形也能成立（时间轴 + 刻度）；B2 的 hero 没有波形会显得空。
+2. **不依赖尚不存在的数据。** 波形峰值、电平、elapsed、Bridge 状态都没有 API（既有源码调研）。没有波形的方案也能成立（时间轴 + 刻度）；hero 变体没有波形会显得空。
 3. **窗口降级更自然。** 如果原生窗口仍是 625×1000，B1 直接以窄窗运行，功能完整；B2 的 hero 在 625 宽下仍可用，但 rail/列表并排不可达，卖点损失更大。
 4. **信息密度更适合「录音库」。** B1 的 72（本地）/56（设备）行 + 320 列表能在 760 高下显示约 6–7 条带一行预览的本地录音；B2 的 208 hero 会把详情首屏压缩到约 5–6 行文字稿。对「找一段旧录音」的任务，B1 更快。
 5. **原生 macOS 观感更稳。** 暖灰侧栏 + 白内容 + 1px 分隔是 Things/Linear 验证过的组合；B2 的深青大块在浅色系统里更抢眼，也更容易与菜单栏模板图标冲突。
@@ -1374,7 +1374,7 @@ selecting
 | 9 | 宽窗内联详情 vs 现有 Navigator 路由冲突 | B1/B2 | 中 | 高 | 只在宽/中窗用 `selectedReference` 内联；窄窗保留 `RecordingNavigation.open` push；`FilesBody` 独立测试仍走 fallback push。 |
 | 10 | 单 dock 改动破坏 `ui_shell_test` 几何 | B1/B2 | 中 | 中 | 保留 `active-recording-bar*` / `compact-player` / `bottom-navigation-bar` key；保留 320×2 堆叠阈值与顺序。 |
 | 11 | `SurfaceCard findsNothing` 被新面板破坏 | B1/B2 | 中 | 中 | 库/设备/Settings 用新 `Panel`/`SectionGroup` 类型；`SurfaceCard` 只用于 sheet/onboarding。 |
-| 12 | 菜单栏 popover 的 ESC/焦点/AX 在 macOS 12 不稳定 | 共用 | 中 | 高 | 按内部审计记录（未随仓库发布）先做菜单栏原型分阶段验证（外壳、焦点与辅助功能、数据、动作与退出）；失败回退「NSMenu + 自定义 header」；右键菜单始终保留。 |
+| 12 | 菜单栏 popover 的 ESC/焦点/AX 在 macOS 14 / 15 实机上尚未验证 | 共用 | 中 | 高 | 按菜单栏原型分阶段验证（外壳、焦点与辅助功能、数据、动作与退出）；失败回退「NSMenu + 自定义 header」；右键菜单始终保留；macOS 14 / 15 实机运行列为未验证缺口。 |
 | 13 | 最近录音需要新通道方法 | 共用 | 中 | 中 | **v1 不显示**；计时复用 `status`；`updateRecentRecordings`/`openRecording` 列为 v2，另立评审。 |
 | 14 | 批量重命名大小写/冲突/部分失败 | B1/B2 | 中 | 中 | 只改大小写用 same-inode 判定；所有 rename no-replace；失败项保留选择 + 重试；不做全量回滚。 |
 | 15 | 测试大面积重写掩盖真实回归 | 共用 | 高 | 中 | 先加 characterization/XCTest，再删旧断言；每个 Phase 单独 PR；保留 key/文案别名。 |
@@ -1415,7 +1415,7 @@ selecting
 - [ ] 1180×760：B1 三栏（200 侧栏 + 320 列表 + 660 详情）、无底部导航、默认选中最近一条、文字稿每行约 30 个汉字。
 - [ ] 900×600：B1 64 rail + 320 列表 + 516 详情；三栏常驻；无 overflow。
 - [ ] 720×560 与 625×1000：B1 窄窗底部导航；列表 + 详情 push；无 overflow；320×740 测试宽度仍不溢出。
-- [ ] 520×720（当前最小）：窄窗可用；活动条 + 导航单 dock；底部不超过 30% 高度（审计目标）。
+- [ ] 520×720（当前最小）：窄窗可用；活动条 + 导航单 dock；底部不超过 30% 高度（设计目标）。
 - [ ] 320×740 ×1 / ×2：现有 UI 测试全绿；活动条堆叠顺序不变；选择条单行同 dy。
 - [ ] 1240×800 / 880×600 / 760×560：B2 对应档位；hero 208/208/184；hero 内 38 transport。
 - [ ] 1.3/1.5/2.0：Settings/Device/Detail 无 overflow；BatteryRing 不抵消字号。

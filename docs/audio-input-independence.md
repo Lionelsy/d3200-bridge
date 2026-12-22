@@ -89,12 +89,13 @@ bash packaging/verify-input-mute.sh --self-test
 # 4) 构建驱动（只构建，不安装；需要完整 Xcode）
 ./packaging/build-driver.sh
 
-# 5) 驱动 universal / 名称断言（可执行文件名以 Info.plist 为准）
+# 5) 驱动 arm64-only / 名称断言（可执行文件名以 Info.plist 为准）
 DRIVER_EXEC="$(plutil -extract CFBundleExecutable raw -o - dist/r4/D3200Mic.driver/Contents/Info.plist)"
 lipo -archs "dist/r4/D3200Mic.driver/Contents/MacOS/$DRIVER_EXEC"
+vtool -show-build "dist/r4/D3200Mic.driver/Contents/MacOS/$DRIVER_EXEC" | grep -E 'minos[[:space:]]+14\.0'
 strings -a "dist/r4/D3200Mic.driver/Contents/MacOS/$DRIVER_EXEC" | grep -F 'soundcore Work'
-# 期望：lipo 含 arm64 与 x86_64；strings 含 "soundcore Work"，不含第二代驱动的
-# `Anker Mic` 设备名。
+# 期望：lipo -archs 恰为 arm64（不含 x86_64）、minos 为 14.0；strings 含 "soundcore Work"，
+# 不含第二代驱动的 `Anker Mic` 设备名。
 ```
 
 `--source-only` 的通过条件（全部满足）：`ReadInput` 块非空且花括号平衡；

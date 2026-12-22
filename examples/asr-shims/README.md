@@ -5,8 +5,10 @@
 MIT 许可（`Copyright (c) 2026 Lionelsy`，根 [LICENSE](../../LICENSE) 覆盖）。下文提到的
 whisper.cpp、mlx-whisper 是各自的第三方项目，需自行安装，遵循各自的许可。
 
-App 另有内置本地转写引擎（独立 helper `pcm2text` + 用户按需下载的 OSI 模型，默认不启动、
-不下载权重，见根 [README.md](../../README.md) 与 [engine/README.md](../../engine/README.md)）；
+App 另有内置本地转写引擎（独立 Swift MLX helper `pcm2text`，arm64 / macOS 14.0+，随包
+`Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib`；用户按需下载 5 档 `mlx-community`
+MLX safetensors 模型目录，约 0.57–2.47 GB，默认不启动、不下载权重，见根
+[README.md](../../README.md) 与 [engine/README.md](../../engine/README.md)）；
 本目录不是该实现的一部分，也不随安装包打包。
 
 除内置本地引擎外，App 的自建 / 外部服务支持两种 ASR 协议：
@@ -65,7 +67,8 @@ shim 每次转写只把上传的 WAV 写入临时文件，调用结束（无论�
 
 - 两个示例服务都只应绑定回环 `127.0.0.1`；shim 默认 `127.0.0.1:8390` 且**没有鉴权**。不要把
   端口暴露到局域网或公网，也不要用路由器端口转发或裸反向代理公开它，否则任何人都能向
-  你的机器上传音频并消耗模型资源。内置本地引擎 `pcm2text` 使用回环动态端口与每次启动的
+  你的机器上传音频并消耗模型资源。内置本地引擎 `pcm2text`（Swift MLX helper，随包
+  `Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib`）使用回环动态端口与每次启动的
   随机 token 鉴权，与这里无鉴权的示例 shim 不同，二者不要混用配置。
 - 如果确实需要跨机器访问，请自行放在带 TLS 与鉴权的反向代理后面，并确认网络边界。
 - 使用本地服务或 App 的内置本地引擎时音频不会离开本机（本地服务仍会发送到本机该端口上的

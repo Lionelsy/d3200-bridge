@@ -1,6 +1,18 @@
 MIT License
 
-Copyright (c) 2020-present Silero Team
+This file collects the MIT license text shared by the MIT-licensed
+components used by the Swift MLX engine. The copyright notices below are
+reproduced from each component's upstream LICENSE file; the MIT permission
+notice that follows applies to each of them.
+
+- mlx-swift: Copyright (c) 2023 ml-explore
+- mlx-audio-swift: Copyright (c) 2025 Prince Canuma
+- MLX: Copyright © 2023 Apple Inc.
+- mlx-c: Copyright (c) 2023 ml-explore
+- {fmt}: Copyright (c) 2012 - present, Victor Zverovich and {fmt} contributors
+- nlohmann/json: Copyright (c) 2013-2022 Niels Lohmann
+- EventSource: Copyright 2025 Mattt (https://mat.tt)
+- yyjson: Copyright (c) 2020 YaoYuan <ibireme@gmail.com>
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -19,3 +31,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Optional exception from the {fmt} license:
+
+As an exception, if, as a result of your compiling your source code, portions
+of this Software are embedded into a machine-executable object form of such
+source code, you may redistribute such embedded portions in such object form
+without including the above copyright and permission notices.

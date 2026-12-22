@@ -12,9 +12,11 @@
 
 - 首个公开版本是 **1.1.5**，源码版本 `1.1.5+7`（`soundcore-manager/pubspec.yaml` 的
   `version`）。
-- 当前源码版本是 `1.3.0+14`（同一 `version` 字段），对应发布 tag `v1.3.0` 的未签名
-  二进制 Release（GitHub Actions 从冻结 tag/SHA 构建，上传 Draft 后由维护者人工复核并
-  手动发布；见下）。
+- 当前源码版本是 `1.3.0+14`（同一 `version` 字段）；已发布 tag `v1.3.0`（提交 `f3fab08`）
+  指向更早的提交，其未签名二进制 Release 由 GitHub Actions 从该冻结 tag/SHA 构建（上传
+  Draft 后由维护者人工复核并手动发布；见下），为 universal、macOS 12.0+。当前 `main` 的
+  改动尚未发布、未打新 tag；按 `docs/RELEASING.md` 需先升高短版本号并创建新 tag 后才会
+  发布，不得移动既有 `v1.3.0` tag。
 - 公开历史从全新的单一根提交开始；此前只在本地出现过的版本与构建记录不在公开历史中，
   所以不列旧版本条目或提交号。
 - 本文件只记录代码与构建层面的变化。涉及 BLE 配对/电量、设备按键录音、自动删除、驱动重载
@@ -22,49 +24,87 @@
 
 ## [Unreleased] — 2026-12-22
 
-未发布、未打新 tag；`soundcore-manager/pubspec.yaml` 仍为 `1.3.0+14`。本轮新增本地转写引擎
-与按需模型管理，并新增 Wi-Fi 一键自动连接、离开与恢复；以下只记录代码、测试与构建层面的
-变化。离线检查与单元测试通过不等于真机验收：真实 App 内的模型下载、沙箱内 helper 启动、
-真实语音转写质量 / 速度 / 内存、长音频与 30 分钟 soak、自定义镜像、Intel 原生与 macOS 12 / 13
-等仍须在部署机实测；Wi-Fi 一键流程的真机与跨 macOS 版本矩阵（覆盖 macOS 12 / 13 /
-14 / 15 / 26 / 27 上的 CoreWLAN 与 `networksetup` 行为、无定位权限关联、热点记住与防回连、
-BLE 重连关闭热点、强制退出恢复与管理员授权）同样尚未执行，均不在此标记为已验证。
-本地引擎与模型管理属于当前 `main` / 下一版本未发布内容，`v1.3.0` 发布二进制不含 `pcm2text` helper 或模型权重。
+未发布、未打新 tag；`soundcore-manager/pubspec.yaml` 仍为 `1.3.0+14`。本轮将本地转写引擎改为
+单一 Swift MLX 实现并升级为 5 档 `mlx-community` 多文件模型目录，新增 Wi-Fi 一键自动连接、
+离开与恢复，并将 App、驱动、桥接、helper 与安装包的目标平台收紧为 Apple Silicon（arm64）与
+macOS 14.0+（既有 `v1.3.0` tag 不移动，其发布二进制仍为 universal、macOS 12.0+；本轮收紧
+只影响从当前 `main` 进行的新构建与下一版本）；以下只记录代码、测试与构建层面的变化。当前开发与离线验证环境为 macOS 27.2
+（Apple Silicon），离线检查与单元测试通过不等于真机验收：macOS 14 / 15 实机运行、真实 D3200
+音频的录音链路与真实权重转写、真实 App 内的模型下载与沙箱内 helper 启动、真实语音转写质量 /
+速度 / 内存、长音频与 30 分钟 soak、自定义镜像，以及 Wi-Fi 一键流程的真机与跨 macOS 版本矩阵
+（macOS 14 / 15 / 26 / 27 上的 CoreWLAN 与 `networksetup` 行为、无定位权限关联、热点记住与
+防回连、BLE 重连关闭热点、强制退出恢复与管理员授权）均尚未执行，均不在此标记为已验证。
+本地引擎与模型管理属于当前 `main` / 下一版本未发布内容，`v1.3.0` 发布二进制不含 `pcm2text`
+helper 或模型权重。
 
 ### Added
 
-- **内置本地转写引擎 `pcm2text`**：`engine/` 提供 C++17 本地转写 helper（transcribe.cpp
-  v0.6.0），随 App 分发到 `Contents/Resources/pcm2text`；只绑定回环 `127.0.0.1` 的动态
-  端口（`--port 0`），无出站网络，每次启动生成 256-bit 随机 token（仅内存保存、经 stdin 管道
-  以 `--token-stdin` 传给同机 helper，不出现在进程参数中），所有请求（含 `/health`）要求 `X-D3200-Token`，内置长音频 VAD
-  切分、空闲超时退出与 `--parent-pid` 自停；`engine/tests/run.sh` 覆盖离线 stub、VAD 与
-  鉴权 / 生命周期测试，`packaging/build-engine.sh` 产出 universal 二进制并校验 `minos` 与
-  动态库依赖。
-- **本地模型目录与下载管理**：设置 → 实时转写 → 本地引擎提供 4 档 OSI 开源模型（Whisper
-  base Q8_0、Qwen3-ASR-0.6B Q4_K_M（推荐）、Qwen3-ASR-1.7B Q4_K_M、Whisper
-  large-v3-turbo Q5_K_M；Apache-2.0 / MIT），每条固定字节数、SHA-256、文件名与许可；默认
-  不下载权重、未启用不启动 helper，仅在用户点击下载 / 续传时连接模型来源或自定义镜像。下载
-  前检查可用空间 ≥1.2×，先写 `.part`（支持续传），完成后校验固定字节数、SHA-256 与 GGUF
-  魔数并原子写入 `manifest.json`；取消及校验 / 磁盘 / 瞬时网络失败保留 `.part` 供续传，仅在大小、SHA-256 或 GGUF 魔数不符时清理本次 `.part`；支持删除模型并释放
-  空间，自定义镜像仍按固定 SHA-256 校验。
-- **本地引擎监督器与原生通道**：`TranscriptionEngineService` 按需启动 `pcm2text`、解析
-  `ready` 动态端口、120 秒可配空闲退出与「立即释放」、退避重启、防休眠 activity 与
-  SIGTERM→300 ms→SIGKILL 停止；`soundcore/modelTransfer` 原生只读通道提供可用磁盘空间、
-  系统代理设置（仅报告显式 HTTP / HTTPS / SOCKS 与 PAC-only 标记，不解析 PAC 脚本）与
-  防休眠 token，在 `flutterEngine.run` 前安装；`AsrService` 经仅内存的 runtime profile
-  接入本地引擎端点与 token（不落盘、不入日志），未下载模型 fail-closed。设置页新增本地
-  引擎分组（模型卡片、下载 / 取消 / 续传 / 切换 / 删除、自定义镜像 URL、空闲时长、立即
-  释放）与双语 ARB 文案。
-- **打包与许可**：`packaging/build-installer.sh` / `verify-r4.sh` 校验并嵌入 universal
-  `pcm2text` helper 与可选 sidecars，发布快照门禁新增禁止 `*.gguf` / `*.bin` /
-  `*.safetensors` / `*.onnx` 权重入库检查；`LICENSES/` 新增 transcribe.cpp / ggml /
-  miniz / silero_vad 许可文本与 `native-dependencies.tsv`，`THIRD-PARTY.md` 与
-  `check-deps-license.sh` / `verify-license.sh` 同步登记；CI 与 Release 构建工作流接入新
-  门禁。
-- **边界测试与公开文档**：耦合审计测试演进为 `transcription_engine_boundary_test.dart`
-  （严格进程 / 模型红线白名单），转写协议移除测试保留命名红线；公开文档同步内置本地
-  helper、默认不下载权重、回环专用与隐私边界，并统一口径为「除内置本地 helper `pcm2text`
-  外不内置云端 ASR 服务端或模型权重」。
+- **内置本地转写引擎 `pcm2text`（单一 Swift MLX 实现）**：`engine/` 改为 SwiftPM 包（Swift
+  tools 6.3、macOS 14 最低）：固定提交的 `mlx-swift` 0.33.1 与 `mlx-audio-swift` v0.2.2 经
+  `engine/patches/` 两处补丁（把 `Cmlx` 源码 target 换成官方预编译 binaryTarget、让
+  `mlx-audio-swift` 指向本地 `mlx-swift`）后以 `swift build --force-resolved-versions` 按入库的
+  `Package.resolved`（10 个远程 SwiftPM 包）构建；官方预编译 `Cmlx.xcframework` 0.33.1
+  （SHA-256 固定）由 `engine/build-helper.sh` 用 `curl --noproxy '*'` 下载并校验到
+  `engine/.build/` 本地缓存，不调用 `xcrun metal` / Metal Toolchain、不编译 Metal 着色器；
+  `packaging/build-engine.sh` 调用它产出 arm64、minos 14.0 的 `dist/r4/pcm2text` 与
+  `dist/r4/pcm2text-libs/{Cmlx.framework, libswiftCompatibilitySpan.dylib}` 两个 sidecar，清理
+  构建机绝对 rpath、ad-hoc 签名并校验架构 / minos / 动态库依赖 / rpath / 标记 / 符号表（含
+  XKCP / Keccak / Kangaroo / FIPS202 符号数为 0），随 App 嵌入 `Contents/Resources/pcm2text`
+  与 `Contents/Resources/pcm2text-libs/`。helper 只绑定回环 `127.0.0.1` 的动态端口
+  （`--port 0`）、无出站网络；命令行改为 `--token-stdin --model <dir>`（`--model` 为已校验的
+  模型目录），新增 `--context` 与 `--max-seconds`，移除 `--threads` 与 `--lib-dir`；每次启动
+  生成 256-bit 随机 token（仅内存保存、经 stdin 管道以 `--token-stdin` 传入，命令行 token 选项
+  被拒绝），所有请求（含 `/health`）要求 `X-D3200-Token`；支持 `qwen3_asr` / `glmasr` /
+  `cohere_asr_v2` / `whisper` 四个模型家族，加载后输出 `model-loaded`（`load_ms` / `family` /
+  `quant` / `source:"mlx"` / `context`）并用 1 秒静音预热后才进入 ready，Cohere 仅接受 ISO
+  语言码（非法值返回 HTTP 400）、中文半角标点可按请求后处理、`context` 仅 Qwen3-ASR 生效，长
+  音频 VAD 切分、256 MiB 请求体上限、401/404/405/503/400/500/408 语义、空闲超时退出与
+  `--parent-pid` 自停保持；`engine/tests/run.sh` 改为 Swift 离线测试（纯核心 + 无权重
+  FakeBackend、端口 0，覆盖协议、生命周期与模型配置检查，不需要模型权重、MLX 运行时或网络）。
+- **本地模型目录与下载管理（多文件 MLX 模型）**：设置 → 实时转写 → 本地引擎提供 5 档 OSI
+  开源 MLX 模型目录（`mlx-community/`，均为 safetensors 多文件目录、固定上游 commit 修订并逐
+  文件固定相对路径 / 字节数 / SHA-256，体积约 0.57–2.47 GB）：Cohere Transcribe 2.0 Nano
+  8-bit（Apache-2.0，约 0.57 GB，轻量 / 快速）、Qwen3-ASR-0.6B 8-bit（Apache-2.0，约
+  1.01 GB，默认 / 推荐，支持热词与上下文）、Qwen3-ASR-1.7B 8-bit（Apache-2.0，约 2.47 GB，
+  旗舰）、GLM-ASR-Nano-2512 4-bit（MIT，约 1.29 GB，粤语 / 方言）、Whisper large-v3-turbo
+  8-bit（MIT，约 0.87 GB，多语言）；默认模型 `qwen3-asr-0.6b-8bit`，`catalogVersion` 升为
+  `2`。默认不下载权重、未启用不启动 helper；下载前检查可用空间 ≥1.2×，逐文件（最多 3 个并发）
+  写入 `<modelId>/.staging/<runId>/<相对路径>.part`（支持续传），完成后校验固定字节数与逐文件
+  SHA-256，再做目录结构校验（`config.json` 的 `model_type`、`model.safetensors` 或分片索引及
+  分片、各家族必需文件、Cohere 的 `alignment_tokenizer/`），全部通过后把 staging 目录原子
+  `rename` 为 `model/` 并写入 schema 2 / catalogVersion 2 的 `manifest.json`；取消或失败只清理
+  本次 staging 并保留旧的已提交 `model/` 目录，仅在字节数 / SHA-256 / 结构校验不符时清理本次
+  `.part`（新增错误码 `invalid-model-dir`、`missing-file`）；旧版单文件模型目录在启动刷新时迁移
+  清理并在设置页提示「本地引擎模型已升级，需要重新下载」；支持删除模型并释放空间；自定义镜像
+  为根 URL（拒绝包含 userinfo 的地址），仍按固定 SHA-256 校验。
+- **本地引擎监督器与原生通道**：`TranscriptionEngineService` 按需启动
+  `pcm2text --token-stdin --model <dir> ...`、解析 `ready {"port":N}` 动态端口（60 秒就绪
+  预算）、解析 `model-loaded` 的 `family` / `quant` / `source:"mlx"` / `context`、120 秒可配
+  空闲退出（30–1800 秒）与「立即释放」、退避重启、keep-ready 与在途请求保护、防休眠 activity
+  与 SIGTERM→300 ms→SIGKILL 停止；切换模型或启动参数变化时先 SIGTERM 旧 helper 再以新的
+  `--model` 重启，`--context` 仅对支持上下文的模型（Qwen3-ASR）传入并驱动设置页热词 / 上下文
+  输入显隐；`soundcore/modelTransfer` 原生只读通道提供可用磁盘空间、系统代理设置（仅报告显式
+  HTTP / HTTPS / SOCKS 与 PAC-only 标记，不解析 PAC 脚本）与防休眠 token，在 `flutterEngine.run`
+  前安装；`AsrService` 经仅内存的 runtime profile 接入本地引擎端点与 token（不落盘、不入日志），
+  未下载模型 fail-closed。设置页新增本地引擎分组（5 档模型卡片、下载 / 取消 / 续传 / 切换 /
+  删除、自定义镜像 URL、空闲时长、立即释放、热词 / 上下文）与双语 ARB 文案。
+- **平台目标与打包许可**：App（`ARCHS = arm64`、`MACOSX_DEPLOYMENT_TARGET = 14.0`、`Podfile`
+  `platform :osx, '14.0'`）、驱动（`ARCHS="arm64"`、`MACOSX_DEPLOYMENT_TARGET=14.0`）、桥接
+  （`swiftc -target arm64-apple-macos14.0`）与 `pcm2text` helper 全部为 arm64-only、minos 14.0；
+  安装包 Distribution 声明 `hostArchitectures="arm64"` 与 `<os-version min="14.0"/>`；
+  `packaging/build-installer.sh` 嵌入 `pcm2text` 与两个 sidecar 并写入 manifest 字段
+  `pcm2text_sha256` / `pcm2text_source` / `pcm2text_mlx`，`packaging/verify-r4.sh` 断言
+  arm64-only、minos 14.0 与闭合 sidecar 集合；发布快照门禁禁止 `*.gguf` / `*.bin` /
+  `*.safetensors` / `*.onnx` 权重入库；`LICENSES/` 的本地转写 helper 依赖表按
+  `engine/Package.resolved` 更新为 SwiftPM 依赖（MIT / Apache-2.0 / BSD-3-Clause）并登记预编译
+  `Cmlx.xcframework` 与 `libswiftCompatibilitySpan.dylib`，`THIRD-PARTY.md`、
+  `check-deps-license.sh` 与 `verify-license.sh` 同步（含 XKCP 符号为 0 的校验）；CI 与 Release
+  构建工作流运行在 `macos-26` 并加 Xcode ≥ 26.3 / Swift ≥ 6.3 版本门禁，未签名 Release 流程
+  不变。
+- **边界测试与公开文档**：`transcription_engine_boundary_test.dart` 的模型红线改为
+  `safetensors` 与 `mlx-community/`，转写协议移除测试保留命名红线；公开文档同步单一 Swift MLX
+  helper、5 档 `mlx-community` 多文件模型目录、arm64 + macOS 14.0+ 要求、回环专用与零出站边界，
+  并显式披露 macOS 14/15 实机与真实 D3200 音频尚未验证。
 
 - **Wi-Fi 一键自动连接、离开与恢复**：原生 `soundcore/wifi` 能力快照升级为 v2（`associated`、
   `ssidState` 含 `unnamed`、`canDisassociate`、`backend`），新增 `disassociate`，加入结果扩展
@@ -98,8 +138,13 @@ BLE 重连关闭热点、强制退出恢复与管理员授权）同样尚未执�
   fail-closed 为 `manual`），不再读取旧键 `autoJoinSoftAp`；设置页同时显示当前 Wi-Fi 能力
   提示（已命名 / 未命名 / 未关联 / 未打开 / 未知）。「通过 Wi-Fi 下载全部」默认点击即走
   一键流程，并内嵌导出期间会临时占用 Wi-Fi 且结束后自动恢复的说明。
-- 实时转写设置页与文档更新本地引擎与模型管理入口；`stt_removal_adversarial_test.dart`
-  仅更新意图说明，保留全部命名红线断言。
+- **目标平台收紧为 Apple Silicon（arm64）与 macOS 14.0+**：不再支持 Intel Mac 与 macOS 12/13；
+  相关兼容分支、安装说明与界面原因码随之清理，安装包与产物为 arm64-only、部署目标 14.0。
+- **本地转写引擎替换为单一 Swift MLX 实现**：构建只需 SwiftPM 与官方预编译 `Cmlx.xcframework`，
+  模型由 4 档单文件目录改为 5 档 `mlx-community` safetensors 多文件目录，下载校验改为逐文件
+  SHA-256 与目录结构校验，旧版模型目录自动迁移清理。
+- 实时转写设置页与文档更新本地引擎与模型管理入口（5 档模型、热词 / 上下文、升级提示）；
+  `stt_removal_adversarial_test.dart` 仅更新意图说明，保留全部命名红线断言。
 
 ## [1.3.0+14] — 2026-12-21
 

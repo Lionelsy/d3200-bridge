@@ -44,8 +44,9 @@ helper 稳定运行 ≥10 s 后才归零（`_stableRun` + `_helperUptime`），�
 
 1. **任何本地 `flutter build macos` 之后都必须重编并重嵌 helper**。`flutter build` 不会更新
    `Contents/Resources/pcm2blackhole`，它保留的是上一次嵌入的二进制。Release 与部署路径是
-   `packaging/build-installer.sh`（“Building universal bridge”用 `swiftc` + `lipo` 并行编译
-   arm64/x86_64，随后复制进 App 并 `codesign --force`；顺序不能反）；`--build-app` 只是让它
+   `packaging/build-installer.sh`（“Building arm64 bridge”用
+   `swiftc -O -swift-version 5 -target arm64-apple-macos14.0` 编译 arm64-only 的桥接，
+   随后复制进 App 并 `codesign --force`；顺序不能反）；`--build-app` 只是让它
    先跑 `flutter build macos --release`。Debug 构建后可用 `packaging/embed-debug-helper.sh`
    重编、嵌入并重签 Debug 产物（`--check` 只校验不改 App；脚本拒绝修改 `dist/`、Release
    产物与 `/Applications` 下的 App），它只改宿主架构的 Debug helper，不能替代 Release 验收。
@@ -86,14 +87,22 @@ helper 日志里引擎重启的结果行保留原前缀并追加 `elapsed=<n>ms`
 通用前提、构建步骤与产物清单以 [docs/install-from-source.md](docs/install-from-source.md)
 为准；本节保留部署路径特有的版本锁步、helper 重嵌与验收说明。前提：
 
-- 构建机 macOS **13.5 及以上**（Xcode 15 的最低宿主；与
-  [docs/install-from-source.md 的「前提」](docs/install-from-source.md#前提) 一致）；App、
-  驱动与桥接的**部署目标**是 macOS 12.0，产物可在 macOS 12 及以上运行；
+- 构建机为 Apple Silicon（arm64）的 **macOS 15 及以上**（Xcode 26.3 的宿主要求，以 Apple 对所用
+  Xcode 的要求为准；macOS 14 实机/虚拟机能否作为构建机未验证；与
+  [docs/install-from-source.md 的「前提」](docs/install-from-source.md#前提) 一致），并安装
+  **Xcode ≥ 26.3（Swift ≥ 6.3）**；App、驱动、桥接与 `pcm2text` helper 的**部署目标**都是
+  macOS 14.0，从当前 `main` 构建的产物仅支持 macOS 14 及以上的 Apple Silicon（arm64），不支持 Intel 与 macOS 12/13（既有 `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+）；
 - 完整 Xcode + Command Line Tools；
 - Flutter stable **3.50.0**（`pubspec.lock` 下界为 Dart ≥3.13 / Flutter ≥3.47；
   Flutter 3.47–3.49 未在本项目验证）；
 - CocoaPods（`flutter build macos` 会触发 `pod install`）；
-- CMake **≥ 3.19** 与 git（`build-engine.sh --from-source` 需要）；默认 `--auto` 在 CMake 不可用时回退到 `--precompiled`，需要 `curl`、`tar`、`shasum`、`lipo`、`codesign`、Python 3 与首次联网下载固定 SHA-256 的预编译库；`engine/tests/run.sh` 需要 `clang++` 与 Python 3（不下载模型权重）；
+- 本地转写 helper 构建工具：`engine/build-helper.sh` 需要 `swift`（≥ 6.3）、`git`、`curl`、
+  `shasum`、`unzip`、`lipo`、`vtool`、`otool`、`nm`、`codesign`、`install_name_tool`、
+  `strings`、`xcrun`；首次构建需联网检出固定提交的 `mlx-swift` 0.33.1 /
+  `mlx-audio-swift` v0.2.2、用 `curl --noproxy '*'` 下载并校验官方预编译
+  `Cmlx.xcframework`（SHA-256 固定）到 `engine/.build/` 本地缓存，并按 `Package.resolved`
+  获取固定的 SwiftPM 依赖；不调用 Metal 工具链、不需要 CMake 或 Python 3；`engine/tests/run.sh`
+  只需要 `swiftc`（离线 Swift 测试，不下载模型权重）；
 - 可选：ffmpeg（soak 需要 `-readrate` 与 `-readrate_initial_burst` 支持）。
 
 ### 1.1 驱动
@@ -102,15 +111,16 @@ helper 日志里引擎重启的结果行保留原前缀并追加 `elapsed=<n>ms`
 ./packaging/build-driver.sh
 ```
 
-脚本从 `blackhole-src/` 的源码用 `xcodebuild` 构建 arm64 + x86_64 的 universal bundle，
+脚本从 `blackhole-src/` 的源码用 `xcodebuild` 构建 arm64-only、macOS 14.0 的 bundle，
 修正 `Info.plist`（`CFBundleName=D3200 Mic`，`CFBundleExecutable` 取
 `packaging/product.env` 的 `DRIVER_EXECUTABLE`，当前为 `D3200Mic`；短版本与构建号由
 `pubspec.yaml` 注入），`pkgbuild` 使用显式 component plist 声明
 `BundleIsRelocatable=false`，清理成对 AppleDouble 条目后 ad-hoc 签名，输出
 `dist/r4/D3200Mic.driver` 与 `dist/r4/D3200Mic-Driver.pkg`。构建固定 `umask 022` 并保证
-payload 可读；驱动由 `xcodebuild` 以 `ARCHS="arm64 x86_64"` 构建，上游输入指纹未变时
-复用缓存的驱动 bundle 与 pkg（任何不一致回退全量构建）。桥接的双架构 `swiftc` 并行编译与
-`lipo` 合并在 `build-installer.sh` 的 `build_universal_bridge` 中完成。它不安装任何东西。
+payload 可读；驱动由 `xcodebuild` 以 `ARCHS="arm64"`、
+`MACOSX_DEPLOYMENT_TARGET=14.0` 构建，上游输入指纹未变时复用缓存的驱动 bundle 与 pkg
+（任何不一致回退全量构建）。桥接的 arm64-only `swiftc` 编译在 `build-installer.sh` 的
+`build_bridge` 中完成。它不安装任何东西。
 
 > `D3200 Mic` 是驱动 bundle 的内部 `CFBundleName`，与 bundle 文件名 `D3200Mic.driver`、
 > 可执行文件 `D3200Mic` 不是同一字符串；它**不是**设备显示名，也不能用来判断旧驱动
@@ -130,20 +140,27 @@ bundle id 由 `packaging/product.env` 定义；修改该文件后必须重新构
 `--build-app` 是实际部署的必需项，不是加速开关：不带它时脚本复用已有的 Release App，
 并先验证该 App 的 App.framework 含 `helper args parent-pid`；不含就失败并提示
 `--build-app`。这是为了防止「新 helper + 旧 App」混装。`build-installer.sh` 每次都会先运行
-`packaging/build-engine.sh`（默认 `--auto`；CMake ≥3.19 走源码静态链接，否则回退预编译
-dlopen）避免复用旧 `pcm2text`；helper 后端模式写入 `dist/r4/backend-mode`
-（`prebuilt-dlopen` 或 `static`），`build-installer.sh` 与 `verify-r4.sh` 按该标记
-fail-closed 校验 `pcm2text-libs/` sidecars（预编译模式必须有、静态模式不得有）。
+`packaging/build-engine.sh`（调用 `engine/build-helper.sh`：固定提交的 `mlx-swift` 0.33.1 /
+`mlx-audio-swift` v0.2.2 检出 + 两处 `engine/patches/` 补丁 + 官方预编译
+`Cmlx.xcframework`，不调用 Metal 工具链、不需要 CMake）避免复用旧 `pcm2text`，产出
+`dist/r4/pcm2text`（arm64、minos 14.0）与 `dist/r4/pcm2text-libs/{Cmlx.framework,
+libswiftCompatibilitySpan.dylib}`，并把 helper 嵌入 `Contents/Resources/pcm2text`、把两个
+sidecar 嵌入 `Contents/Resources/pcm2text-libs/`，按闭合集合校验（仅这两个 sidecar）。
+构建清单写入 `pcm2text_sha256`、`pcm2text_source=mlx-swift` 与
+`pcm2text_mlx=mlx-swift 0.33.1 / mlx-audio-swift v0.2.2`；安装包 Distribution 声明
+`hostArchitectures="arm64"` 与 `<os-version min="14.0"/>`，`verify-r4.sh` 会断言展开后的
+Distribution 与产物均为 arm64-only、minos 14.0。
 
 重签 App 必须显式使用 `soundcore-manager/macos/Runner/Release.entitlements`，**不能**用
 `--preserve-metadata=entitlements`。签名后脚本会断言 App entitlements 不含
-`com.apple.security.get-task-allow`，嵌入的 helper 含 `--parent-pid` 且 arm64 + x86_64 两个
-slice 都在。任何一条不满足都算打包失败。
+`com.apple.security.get-task-allow`，嵌入的 helper 含 `--parent-pid` 且 Arm64-only 架构
+与 `minos 14.0` 均符合要求（`FlutterMacOS.framework` 是 Flutter 上游提供的预编译框架，
+只要求含 arm64 slice）。任何一条不满足都算打包失败。
 
 签名现状：App 与驱动是 ad-hoc 签名；安装包未签名、未公证（`pkgutil --check-signature`
 应为 `Status: no signature`，`codesign -dv` 的 App 应为 `Signature=adhoc`）。首次打开可能
 被 Gatekeeper 拦截：右键 pkg/App → 打开；较新 macOS 若右键没有「打开」，到
-**系统偏好设置（macOS 12）/ 系统设置（macOS 13+）→ 隐私与安全性** 点「仍要打开」。
+**系统设置 → 隐私与安全性** 点「仍要打开」。
 仓库不配置、不要求 Apple Developer ID、开发者证书或公证步骤，也不能把产物描述为
 “已签名”或“已公证”；不要关闭 SIP 或 Gatekeeper。GitHub Release 资产由 GitHub Actions
 从冻结 tag/SHA 构建，先上传 Draft 再由维护者人工发布，签名现状与放行方式相同。
@@ -152,7 +169,7 @@ slice 都在。任何一条不满足都算打包失败。
 
 ```bash
 cd bridge
-swiftc -swift-version 5 -o pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
+swiftc -swift-version 5 -target arm64-apple-macos14.0 -o pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
   -framework AVFoundation -framework CoreAudio
 ./pcm2blackhole --tcp 127.0.0.1:17890    # 或从 stdin 读 PCM
 ```
@@ -167,10 +184,18 @@ swiftc -swift-version 5 -o pcm2blackhole main.swift BridgePolicy.swift BridgeSel
 驱动来自 GPL-3.0-only 的 BlackHole 修改版（见 [blackhole-src/LICENSE](blackhole-src/LICENSE)
 与 [blackhole-src/NOTICE](blackhole-src/NOTICE)），App 使用第三方依赖：
 当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
-该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`
-与原生组件）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方
-BLE 组件；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中
-保留的上游文档与素材不在该句范围内。
+该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`engine/Package.resolved`、
+`LICENSES/pub-dependencies.tsv` 与 `LICENSES/native-dependencies.tsv`）；BLE 由 App 内原生
+Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；本地转写 helper 是单一
+Swift MLX 实现，其第三方 SwiftPM 依赖（`mlx-swift`、`mlx-audio-swift`、`swift-transformers`、
+`swift-huggingface`、`swift-jinja`、`swift-crypto`、`swift-asn1`、`swift-collections`、
+`swift-numerics`、`EventSource`、`yyjson`、`zstd`）为 MIT / Apache-2.0 / BSD-3-Clause，
+官方预编译 `Cmlx.xcframework` 包含 MIT / Apache-2.0 组件，随包的
+`libswiftCompatibilitySpan.dylib` 来自 Swift 工具链；`swift-crypto` 内 vendored 的 XKCP
+（CC0 / 公有领域，不是 OSI 认可许可）未被链接，构建会校验 helper 与 sidecar 符号表中不含
+XKCP / Keccak / Kangaroo / FIPS202 符号；可选下载的 5 档 `mlx-community` 模型目录
+（Apache-2.0 / MIT）不进入仓库、不随仓库捆绑，也不计入依赖树；Material Icons（CC BY 4.0
+字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。
 通过 GitHub Release 分发二进制时（发布流程见 [docs/RELEASING.md](docs/RELEASING.md)），
 必须在同一 Release 随附根 [LICENSE](LICENSE)、[NOTICE](NOTICE)、
 [THIRD-PARTY.md](THIRD-PARTY.md)、`LICENSES.tar.gz`，并按 GPLv3 §6 提供固定 tag 的
@@ -200,10 +225,10 @@ BLE 组件；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材�
    `BlackHole2ch.driver`），重载 CoreAudio，并把 App 装到 `/Applications`。文件名像旧
    驱动但 bundle ID 不匹配的 bundle 不会被当成历史遗留删除。
 
-3. **确认设备出现**：系统偏好设置（macOS 12）/ 系统设置（macOS 13+）→ 声音 → 输入里
-   应有 **`soundcore Work`**。没有就按顺序试：`sudo killall coreaudiod`、重装
-   `dist/D3200Mic-Driver.pkg`（`build-installer.sh` 会把它复制到 `dist/`；只跑
-   `build-driver.sh` 时在 `dist/r4/`）、注销并重新登录。不要建聚合设备——那会让环回静音。
+3. **确认设备出现**：**系统设置 → 声音 → 输入** 里应有 **`soundcore Work`**。没有就按顺序试：
+   `sudo killall coreaudiod`、重装 `dist/D3200Mic-Driver.pkg`（`build-installer.sh` 会把它
+   复制到 `dist/`；只跑 `build-driver.sh` 时在 `dist/r4/`）、注销并重新登录。不要建聚合设备——
+   那会让环回静音。从当前 `main` 构建的安装包只支持 macOS 14 及以上的 Apple Silicon（arm64）（既有 `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+）。
 
 4. **启动 App 并授权**：蓝牙 + 麦克风。Typeless 的麦克风必须选
    `Auto-detect (soundcore Work)` 或 `soundcore Work`。
@@ -340,8 +365,8 @@ helper 来源与新鲜度：默认 `./pcm2blackhole`（bridge 目录内）。脚
 `main.swift` / `BridgePolicy.swift` / `BridgeSelfTest.swift` / `AudioProcessor.swift` /
 `DriftResampler.swift` 的 mtime，源码更新而二进制
 过期时拒绝运行并打印重编命令。用 `--helper` 指向 App 内的打包产物时不做 mtime 检查——
-那是 `packaging/build-installer.sh` 用 `swiftc -O` 为 arm64 + x86_64 编出的 universal
-二进制再嵌入的，与仓库里手工编译的 `./pcm2blackhole` 不是同一个文件。
+那是 `packaging/build-installer.sh` 用 `swiftc -O -target arm64-apple-macos14.0` 为
+arm64、macOS 14 编出的二进制再嵌入的，与仓库里手工编译的 `./pcm2blackhole` 不是同一个文件。
 
 判定（自动执行，最后一行 `RESULT:` 是唯一结论）：
 
@@ -423,7 +448,7 @@ ffmpeg -f s16le -ar 48000 -ac 1 -i tone48k.raw -f s16le - | ./pcm2blackhole "sou
 
 ```bash
 cd bridge
-swiftc -swift-version 5 -o pcm2blackhole-wdtest main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
+swiftc -swift-version 5 -target arm64-apple-macos14.0 -o pcm2blackhole-wdtest main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
   -framework AVFoundation -framework CoreAudio
 
 sleep 5 &
@@ -507,12 +532,18 @@ sudo ./packaging/uninstall.sh --legacy   # 另删两代历史遗留驱动
 - `./bridge/soak-30m.sh --verify-log DIR` 对合成日志复现 `ACCEPTED` / `FAILED` 与漂移断言
   （不需要设备、ffmpeg 或 helper）；
 - 参数拼装单测、shutdown 语义、源码契约测试；
-- `flutter analyze` 与 `flutter test`。
+- `engine/tests/run.sh` 的 Swift 离线测试、`flutter analyze`、`flutter test` 与打包 / 许可离线门禁。
 
-**只能真机/部署机验收**：
+**只能真机/部署机验收**（当前开发与离线验证环境为 macOS 27.2（Apple Silicon）；以下离线
+测试与门禁通过不等于 macOS 14/15 或真实 D3200 音频已验证）：
 
+- **macOS 14 / 15 实机运行** App、桥接与 `pcm2text` helper（本机为 macOS 27.2，未在
+  macOS 14/15 实机或虚拟机上运行验证）；
 - 真实 BLE 配对、录音开始/暂停/结束、设备端录音自动删除、电量显示；
 - Typeless 的实际转写质量、端到端约 1–1.5 s 的固有延迟（设备固件/BLE 缓冲，桥接修不了）；
+- 本地转写的真实权重验收：真实 D3200 领夹麦音频（中文 / 中英混合 / 方言）的转写质量、
+  速度与内存；5 档 `mlx-community` 模型在真实 App 内的下载、逐文件 SHA-256 校验与目录提交；
+  沙盒内 helper 启动与预热；长音频与 30 分钟 soak；自定义镜像；
 - 应用内提醒与提示音、默认输入守卫的真实蓝牙耳机切换、Wi-Fi 后端断点续传与热点自动加入
   （含等待关联超时后平台迟到成功落地时的自动切回原网络与切回失败保留记录再重试）、
   桥接回读监听空闲休眠的唤醒时序（设置页已提供对应开关，但真实硬件效果仍需部署机逐项
@@ -542,7 +573,8 @@ sudo ./packaging/uninstall.sh --legacy   # 另删两代历史遗留驱动
 对外分发时，安装包同时包含 App 与 GPL-3.0-only 的修改版驱动；两者不链接，App 通过
 CoreAudio 写入虚拟设备，是否构成单一作品或聚合需律师确认。许可边界：
 
-- **自有代码与文档（MIT）**：`bridge/`、`packaging/`、`engine/`、`examples/`、文档，以及
+- **自有代码与文档（MIT）**：`bridge/`、`packaging/`、`engine/`（本地转写 helper `pcm2text`
+  的 Swift MLX 源码、清单、上游补丁、构建脚本与离线测试）、`examples/`、文档，以及
   `soundcore-manager/` 的本地修改与新增，Copyright (c) 2026 Lionelsy，按根
   [LICENSE](LICENSE) 的 MIT 条款授权；本地修改声明见 `soundcore-manager/LICENSE.local`。
 - **上游 `soundcore-manager/`（MIT）**：来自 `tacshi/Soundcore`，Copyright (c) 2026
@@ -555,10 +587,17 @@ CoreAudio 写入虚拟设备，是否构成单一作品或聚合需律师确认�
 - **图片与品牌素材不在许可授予范围内**：App 图标、App 内产品图、驱动图标、BlackHole 与
   Apple 图片不在本项目的 MIT 或 GPL-3.0-only 授予范围内，权利归各自权利人（见
   [NOTICE](NOTICE) 与 [THIRD-PARTY.md](THIRD-PARTY.md)）。
-- **全部软件依赖均采用 OSI 认可的开源许可**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生组件）；
-  BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；
-  Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的
-  上游文档与素材不在该句范围内。
+- **全部软件依赖均采用 OSI 认可的开源许可**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`engine/Package.resolved`、`LICENSES/pub-dependencies.tsv` 与 `LICENSES/native-dependencies.tsv`）；
+  BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；本地
+  转写 helper 是单一 Swift MLX 实现，其第三方 SwiftPM 依赖（`mlx-swift`、`mlx-audio-swift`、
+  `swift-transformers`、`swift-huggingface`、`swift-jinja`、`swift-crypto`、`swift-asn1`、
+  `swift-collections`、`swift-numerics`、`EventSource`、`yyjson`、`zstd`）为 MIT / Apache-2.0 /
+  BSD-3-Clause，官方预编译 `Cmlx.xcframework` 包含 MIT / Apache-2.0 组件，随包的
+  `libswiftCompatibilitySpan.dylib` 来自 Swift 工具链；`swift-crypto` 内 vendored 的 XKCP
+  （CC0 / 公有领域，不是 OSI 认可许可）未被链接，构建会校验 helper 与 sidecar 符号表中不含
+  XKCP / Keccak / Kangaroo / FIPS202 符号；可选下载的 5 档 `mlx-community` 模型目录
+  （Apache-2.0 / MIT）不进入仓库、不随仓库捆绑，也不计入依赖树；Material Icons（CC BY 4.0
+  字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。
 
 分发驱动二进制（`D3200Mic-Driver.pkg` 或 `D3200Bridge-Installer.pkg` 内的驱动）时，
 必须按 GPLv3 §6 随包提供对应源码或书面 offer；通过 GitHub Release 分发时，release

@@ -1,0 +1,30 @@
+Swift Runtime Library License
+=============================
+
+Applies to libswiftCompatibilitySpan.dylib copied from the active Xcode
+toolchain by engine/build-helper.sh and distributed in pcm2text-libs/.
+
+The toolchain examined for this inventory (Xcode 27.3, build 27C47,
+Swift 6.4.4) does not ship a standalone LICENSE.txt for
+libswiftCompatibilitySpan.dylib. The attribution and Runtime Library
+Exception below are copied from Xcode's Contents/Resources/Acknowledgments.pdf
+(Rev. 06-08-2026, SHA-256
+08d855918383e2b661381a593c0a7d1f4760a19b393b982d5ba11f930e1a81f1),
+which identifies the Swift project with the following notice:
+
+    Apple Inc. and the Swift project authors ( Swift )
+    Copyright © 2014-2015 Apple Inc. and the Swift project authors
+    Licensed under Apache License v2.0 with Runtime Library Exception.
+    See http://swift.org/LICENSE.txt for license information
+    See http://swift.org/CONTRIBUTORS.txt for the list of Swift project authors
+
+The full Apache License, Version 2.0 text is in
+LICENSES/Apache-2.0-LICENSE.txt. The Runtime Library Exception text is
+reproduced verbatim from the Acknowledgments.pdf:
+
+Runtime Library Exception to the Apache 2.0 License:
+
+As an exception, if you use this Software to compile your source code and
+portions of this Software are embedded into the binary product as a result,
+you may redistribute such product without providing attribution as would
+otherwise be required by Sections 4(a), 4(b) and 4(d) of the License.

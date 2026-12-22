@@ -34,16 +34,18 @@ system requirement.
 
 配置文件：`.github/workflows/ci.yml`。
 
-- runner `macos-15`；Flutter `3.50.0`（[docs/install-from-source.md 的「前提」](../install-from-source.md#前提)；
-  `pubspec.lock:895` 要求 Flutter ≥ 3.47.0，`pubspec.lock:894` 要求 Dart ≥ 3.13.0）。
+- runner `macos-26`；每个 macOS job 开头都有只读 toolchain guard：Xcode `>= 26.3` 且
+  Swift `>= 6.3`（`engine/Package.swift` 使用 `swift-tools-version: 6.3`）。Flutter `3.50.0`
+  （[docs/install-from-source.md 的「前提」](../install-from-source.md#前提)；
+  `pubspec.lock:806` 要求 Dart ≥ 3.13.0，`pubspec.lock:807` 要求 Flutter ≥ 3.47.0）。
 - `permissions: contents: read`；`concurrency` 取消同 ref 的旧运行；job 级
   `timeout-minutes`（`macos` 45、`offline-checks` 30，手工 `publish-snapshot` 120）。
 - 不配置签名身份、不读任何凭据；debug 构建只有 ad-hoc 签名
-  （`soundcore-manager/macos/Runner.xcodeproj/project.pbxproj:650,726,782` 的
+  （`soundcore-manager/macos/Runner.xcodeproj/project.pbxproj:745,822,878` 的
   `CODE_SIGN_IDENTITY = "-"`）。打包脚本同样只用 ad-hoc：
-  `packaging/build-driver.sh:401`（`CODE_SIGNING_ALLOWED=NO`）、
-  `packaging/build-driver.sh:479`（`codesign --force --deep -s -`）、
-  `packaging/build-installer.sh:600,611`（`codesign --force -s -`）。打包脚本还会继续
+  `packaging/build-driver.sh:404`（`CODE_SIGNING_ALLOWED=NO`）、
+  `packaging/build-driver.sh:482`（`codesign --force --deep -s -`）、
+  `packaging/build-installer.sh:454,952,972`（`codesign --force -s -`）。打包脚本还会继续
   改动，行号会移动；找不到时按括号里的标记检索。
 - 触发：`push` 到 `main`、所有 `pull_request`、`workflow_dispatch`（含 `build_installer`
   布尔输入）。
@@ -55,6 +57,8 @@ CI 有两个并行 job：
 `macos` job 依次执行（与 workflow 文件一致）：
 
 ```bash
+# workflow 开头先跑只读 toolchain guard：断言 xcodebuild -version 为 Xcode >= 26.3、
+# swift --version 为 Swift >= 6.3，不满足即失败（三个 macOS job 都有）
 flutter --version
 cd soundcore-manager && flutter pub get --enforce-lockfile
 (cd soundcore-manager && flutter gen-l10n)
@@ -63,37 +67,45 @@ cd soundcore-manager && flutter pub get --enforce-lockfile
 cd soundcore-manager && flutter analyze
 cd soundcore-manager && flutter test          # TMPDIR 指向 runner.temp 下的独立临时目录，并断言未写共享 temp 根
 cd soundcore-manager && flutter build macos --debug
-# pcm2text helper（本地转写，固定预编译通道；随后检查 universal 架构、生命周期 / 协议标记、
-# 无 stub 标记并运行 --help）
-bash packaging/build-engine.sh --precompiled
-bash packaging/ci/check-helper-arch.sh dist/r4/pcm2text
-cd bridge && swiftc -O -swift-version 5 -target arm64-apple-macos12.0 \
-  -o "$RUNNER_TEMP/pcm2blackhole-arm64" \
+cd bridge && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 \
+  -o "$RUNNER_TEMP/pcm2blackhole" \
   main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
   -framework AVFoundation -framework CoreAudio
-cd bridge && swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 \
-  -o "$RUNNER_TEMP/pcm2blackhole-x86_64" \
-  main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
-  -framework AVFoundation -framework CoreAudio
-lipo -create "$RUNNER_TEMP/pcm2blackhole-arm64" "$RUNNER_TEMP/pcm2blackhole-x86_64" \
-  -output "$RUNNER_TEMP/pcm2blackhole"
 codesign --force -s - "$RUNNER_TEMP/pcm2blackhole"
-bash packaging/ci/check-helper-arch.sh "$RUNNER_TEMP/pcm2blackhole"
+# 断言 lipo -archs 精确为 arm64（出现 x86_64 即失败）且 vtool -show-build minos 14.0
 strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- '--parent-pid'
 strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- 'engine restart succeeded'
 strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- '--monitor-idle-sleep'
 "$RUNNER_TEMP/pcm2blackhole" --self-test
+# pcm2text helper（Swift MLX，arm64 / macOS 14.0+；固定预编译 Cmlx；不调用 Metal toolchain）
+bash packaging/build-engine.sh
+bash packaging/ci/check-helper-arch.sh dist/r4/pcm2text
+# 架构、minos 14.0、rpath、依赖与无 XKCP 符号的检查见 check-helper-arch.sh 一节
+dist/r4/pcm2text --help      # 断言含 X-D3200-Token / --token-stdin / --model <dir> / --max-seconds /
+                             # /health / /inference / /v1/audio/transcriptions / 127.0.0.1；
+                             # 并断言不再出现 --threads / --lib-dir
+# 不支持 model_type 的冒烟：退出码 1，stderr 依次出现 pcm2text starting、
+# pcm2text listening {"port":N}、pcm2text model-loading、
+# pcm2text failed {"reason":"unsupported-model-type"}
+# 已退出父进程的 --parent-pid 冒烟：退出码 0，stderr 出现 pcm2text starting 与 pcm2text parent-exit
+# 源码生命周期标记（model-loaded / idle-exit / inference / inference-error / signal-exit / vad / ready）、
+# 二进制标记（X-D3200-Token / unsupported-model-type / pcm2text - local transcription helper）与
+# 禁止 token（PCM2TEXT_STUB_ / stub[ / transcribe.cpp / transcribe_abi / libtranscribe.dylib /
+# libggml / silero_vad / prebuilt-dlopen）
 ```
 
 这条 job 证明：生成的多语言代码与 `soundcore-manager/lib/l10n/*.arb` 同步
 （`flutter gen-l10n` 前后 `lib/l10n/generated/` 全文件的排序 SHA-256 清单一致，且该目录
 在 git status 中无未跟踪或未提交改动；`flutter test` 自身不会重新生成，生成文件必须入库）、Dart 代码通过 analyze 与全量单元/组件测试（含测试内 `git diff HEAD`
 用例，checkout 提供 `.git`；以及 ARB 一致性、生成代码不含漏译中文、英文长度预算、
-本地化源码卫生门禁与英文布局矩阵）、debug App 能编译、桥接能编出同时含 `arm64` 与
-`x86_64` 的 universal helper 且保留 `--parent-pid`、`engine restart succeeded` 与
-`--monitor-idle-sleep` 三个标记（标记契约见 `packaging/verify-offline.sh:156-169`），
-并通过离线 `--self-test`；同时证明 `pcm2text` 可从固定预编译通道构建为 universal、含
-必需协议 / 生命周期标记且不携带离线 stub。
+本地化源码卫生门禁与英文布局矩阵）、debug App 能编译、桥接能编出 arm64-only 且
+minos 14.0 的 helper 并保留 `--parent-pid`、`engine restart succeeded` 与
+`--monitor-idle-sleep` 三个标记（标记契约见 `packaging/verify-offline.sh` 的桥接标记阶段），
+并通过离线 `--self-test`；同时证明 `pcm2text` 可由 `packaging/build-engine.sh` 构建为
+arm64-only、macOS 14.0 的 Swift MLX helper（固定预编译 `Cmlx.framework`，无 Metal
+toolchain），满足 rpath / 依赖 / 无 XKCP 符号契约，含必需协议与生命周期标记，不携带
+离线 stub 或旧 transcribe.cpp / GGUF 实现痕迹，并对不支持模型类型与已退出父进程的
+冒烟行为正确。
 
 它**不**证明：原生 RunnerTests（含菜单栏本地化与 bundle 资源本地化用例）、Release
 App/安装包/驱动、真实音频设备、BLE、自动删除、Typeless 转写。
@@ -108,7 +120,7 @@ bash packaging/verify-license.sh || status=1
 bash packaging/verify-r4.sh || status=1                  # 静态模式；新 checkout 无 dist/，产物检查按 SKIP 处理
 bash packaging/ci/check-deps-license.sh || status=1
 bash packaging/ci/run-packaging-tests.sh || status=1     # packaging/tests/*.sh + packaging/ci/tests/run-*.sh
-bash engine/tests/run.sh || status=1                     # pcm2text 离线 stub / VAD / 契约测试
+bash engine/tests/run.sh || status=1                     # pcm2text 离线 Swift 测试（weight-free FakeBackend）
 for t in bridge/tests/run-*.sh; do
   echo "==> $t"
   bash "$t" || status=1
@@ -126,15 +138,18 @@ exit "$status"                                           # 汇总所有步骤后
   数据行对照 `pubspec.lock` 全部 packages（direct + transitive）逐行校验 name、version、
   kind（第 3 列 `direct`，值只能是 `direct`/`transitive`）、license 与 obligations（必填
   非空），缺失、重复、多余、版本漂移、分类错误或空字段都会失败；同时校验许可族白名单：
-  对 TSV 第 4 列去掉括号注释后按 `+` 拆分，每一段必须属于允许的开源许可族（MIT、
-  BSD-2-Clause、BSD-3-Clause、Apache-2.0、ISC、MPL-2.0、GPL-3.0-only、GPL-3.0-or-later、
-  LGPL-2.1-only、LGPL-3.0-only），或整体为“聚合许可”，否则失败并输出
-  `license family not allowlisted: <name>: <license>`。脚本同时校验 `THIRD-PARTY.md` §6.1
-  原生组件表与 `LICENSES/native-dependencies.tsv` 的全部行（组件、版本、许可一致；必含
-  transcribe.cpp / ggml / miniz / silero_vad 四个 MIT 组件，7 列格式与许可白名单同 pub
-  清单）。`LICENSES/` 下的独立许可文本检查脚本已映射的分组（Flutter SDK 的
-  flutter/flutter_test、flutter_opus + libopus、pointycastle，共 6 个文件），并不要求每个
-  依赖都有独立许可文本；原生组件许可文本由 `verify-license.sh` 单独校验。
+  对 TSV 第 4 列去掉括号注释后按 `+` 拆分，每一段必须属于允许的开源许可族，或整体为
+  “聚合许可”，否则失败并输出 `license family not allowlisted: <name>: <license>`。
+  原生依赖改为读 `engine/Package.resolved`（identity、version、revision、location）并用
+  「包 → SPDX」映射表逐项校验远程包与本地包（如 `mlx-swift` 0.33.1、
+  `mlx-audio-swift` v0.2.2 等），许可族白名单为 MIT、BSD-2-Clause、BSD-3-Clause、
+  Apache-2.0、ISC；`LICENSES/native-dependencies.tsv` 按新的 SwiftPM 依赖表逐行校验
+  （7 列格式同上）；脚本还断言最终 helper 符号表不含 XKCP（Keccak / Kangaroo / FIPS202）
+  作为许可边界守护（`swift-crypto` 内 vendored 的 XKCP 声明为 CC0 / 公有领域、不在 OSI
+  名单，且未被链接进 helper）。`LICENSES/` 下的独立许可文本检查脚本已映射的分组（Flutter
+  SDK 的 flutter/flutter_test、flutter_opus + libopus、pointycastle，共 6 个文件），并不
+  要求每个依赖都有独立许可文本；SwiftPM 与 `Cmlx.xcframework` 的许可文本由
+  `verify-license.sh` 单独校验。
 - 桥接离线运行器（`bridge/tests/run-*.sh`）与驱动宿主侧测试都只用临时目录与用户态
   编译器/ASan，不安装任何东西、不碰 `/Library/Audio/Plug-Ins/HAL`、不访问真实设备或网络。
 - shellcheck 策略：`packaging/ci/run-shellcheck.sh` 在本机缺 shellcheck 时打印显式
@@ -143,10 +158,11 @@ exit "$status"                                           # 汇总所有步骤后
   `packaging/ci/run-shellcheck.sh` 里的显式清单（含 `packaging/verify-license.sh` 与
   `packaging/tests/verify-license-coverage-test.sh`）加上 `packaging/ci/tests/run-*.sh`，参数为
   `--shell=bash --severity=warning`；不使用 `packaging/ci/*.sh` 通配。
-- 预计 CI 耗时增量（估计，非实测）：新 job 的本地等效命令约 2–2.5 分钟，GitHub runner
+- 预计 CI 耗时（估计，非实测）：`offline-checks` 的本地等效命令约 2–2.5 分钟，GitHub runner
   预计 3–6 分钟；它与 `macos` 并行，墙钟增量预计接近 0，计费分钟预计 +4–6 分钟。
-  `macos` job 桥接编译由单架构变双架构，预计增加约 10 秒。首次推送后需观察一次 CI 的实际
-  耗时与结果。
+  `macos` job 含 Swift MLX helper 构建（首次需联网获取固定 `Cmlx.xcframework` 与固定
+  SwiftPM 依赖，命中缓存后较快），具体耗时以首次实跑为准；首次推送后需观察一次 CI 的
+  实际耗时与结果。
 
 手工触发的 `publish-snapshot` job 只跑已提交的 HEAD 树，默认不构建安装包：
 
@@ -162,18 +178,33 @@ job 构建的安装包是 ad-hoc 签名的验证产物，不会上传为 Release
 
 ### 手工 Release 工作流（不进入自动 CI）
 
+以下工作流与 arm64 / macOS 14.0 的发布契约适用于按 [RELEASING.md](../RELEASING.md) 为新版本
+创建的新 tag；既有 `v1.3.0` tag 的发布二进制按其冻结源码为 universal、macOS 12.0+，不由当前
+`main` 重建。
+
 配置文件：
 
 - `.github/workflows/release-build.yml`：**Release build (unsigned macOS candidate)**。
   仅 `workflow_dispatch`，输入 `source_sha` 与 `release_tag`；`permissions: contents: read`。
-  它要求 dispatch 提交、`HEAD`、`source_sha` 与已存在 tag 指向同一个冻结提交，tag 等于
-  `vMAJOR.MINOR.PATCH` 且匹配 `soundcore-manager/pubspec.yaml`；随后在 `macos-15` 上运行
-  `offline-checks` 等效门禁（含 `engine/tests/run.sh`、`run-packaging-tests.sh`、bridge/driver
-  测试、shellcheck）、`verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer`、
-  `build-driver.sh`、`build-engine.sh --precompiled`（冻结的预编译通道）、
-  `build-installer.sh --build-app`、`verify-r4.sh --require-deployable`（校验 `backend-mode`、
-  `pcm2text_sha256` 与 sidecar）、`release-assets.sh stage/verify`，只上传
-  `release-candidate` artifact。它不持有 secret，不签名、不公证、不写 Release。
+  checkout 用 `ref: inputs.source_sha`，随后要求 `HEAD`、`source_sha` 与已存在 tag 指向
+  同一个冻结提交，tag 等于 `vMAJOR.MINOR.PATCH` 且匹配 `soundcore-manager/pubspec.yaml`；
+  运行在 `macos-26` 上并以只读 toolchain guard 要求 Xcode `>= 26.3` / Swift `>= 6.3`；
+  随后运行 `offline-checks` 等效门禁（含 `verify-license.sh`、`verify-r4.sh` 静态、
+  `check-deps-license.sh`、`run-packaging-tests.sh`、`engine/tests/run.sh`、
+  bridge/driver 测试与 shellcheck）、
+  `verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer`、
+  `flutter pub get --enforce-lockfile`、`bash packaging/build-engine.sh`（Swift MLX
+  helper，arm64 / macOS 14.0，固定预编译 `Cmlx`，无 Metal toolchain）、
+  `./packaging/build-driver.sh`、`./packaging/build-installer.sh --build-app`、
+  `git checkout HEAD -- soundcore-manager/macos/Podfile.lock`、
+  `verify-r4.sh --require-deployable`（校验 App 主可执行文件 / `App.framework` AOT /
+  `FlutterMacOS.framework` 的 arm64 slice、bridge 与 helper 的 arm64-only / minos 14.0、
+  helper rpath / 依赖 / 无 XKCP 符号、`pcm2text-libs/` 两个 sidecar、安装包 Distribution
+  `hostArchitectures="arm64"` 与 `os-version min="14.0"`、manifest 的 `pcm2text_sha256` /
+  `pcm2text_source=mlx-swift` / `pcm2text_mlx=mlx-swift 0.33.1 / mlx-audio-swift v0.2.2`
+  并拒绝旧 `pcm2text_backend_mode`）与 `release-assets.sh stage/verify`，只上传
+  `release-candidate` artifact（`overwrite: true`、保留 30 天）。它不持有 secret，不签名、
+  不公证、不写 Release。
 - `.github/workflows/release-upload.yml`：**Release upload (draft only)**。仅
   `workflow_dispatch`，输入 `release_tag`、`source_sha`、`build_run_id`；最小权限
   `actions: read` + `contents: write`。它校验成功 build run 的 workflow 名称/提交/结论、
@@ -186,12 +217,19 @@ job 构建的安装包是 ad-hoc 签名的验证产物，不会上传为 Release
 许可材料、`LICENSES.tar.gz`、`git archive` 源码归档、`SOURCE-SHA.txt`、`RELEASE-INFO.txt`、
 `RELEASE-NOTES.md`、`SHA256SUMS.txt`）；`verify` 模式可在 macOS 或 Linux 上只读校验已下载
 候选，并核对源码归档的 `git archive` commit id 与冻结提交一致、归档内 `pubspec.yaml`
-版本与 tag 一致、私有路径未进入归档，以及 App 主可执行文件 / `App.framework` /
-FlutterMacOS 的 universal 架构（由 `verify-r4.sh --require-deployable` 检查）。
+版本与 tag 一致、私有路径未进入归档、manifest 精确字段（含
+`pcm2text_source=mlx-swift`、`pcm2text_mlx=mlx-swift 0.33.1 / mlx-audio-swift v0.2.2`，
+且不得有 `pcm2text_backend_mode`），以及 `RELEASE-NOTES.md` 必须包含的披露与取值
+（`未签名`、`未公证`、`SHA256SUMS.txt`、`SOURCE-SHA.txt`、`GPL-3.0-only`、
+`Corresponding Source`、`全部软件依赖均采用 OSI 认可的开源许可`、`pcm2text`、`MLX`、
+`safetensors`、`0.57–2.47 GB`、`arm64`、`macOS 14`、`模型权重`、`真机`、源码归档名、
+tag、source SHA 与 `VERSION+BUILD_NUMBER`）；App 主可执行文件、`App.framework` AOT 与
+`FlutterMacOS.framework` 均需包含 arm64 slice（由 `verify-r4.sh --require-deployable`
+的 `check_release_app` 检查）。
 工作流 YAML 契约、action commit SHA 固定、Draft 写入前复检与 staging/verify 负例由
-`packaging/ci/tests/run-release-workflow-tests.sh` 覆盖，**但这些本地测试不等于 GitHub
-Actions 已实跑**；首次真实运行必须记录 run URL/结果。完整维护者步骤、Draft 复核、真机
-验收边界与许可/对应源码要求见 [docs/RELEASING.md](../RELEASING.md)。
+`packaging/ci/tests/run-release-workflow-tests.sh`（当前 24 cases）覆盖，**但这些本地测试
+不等于 GitHub Actions 已实跑**；首次真实运行必须记录 run URL/结果。完整维护者步骤、
+Draft 复核、真机验收边界与许可/对应源码要求见 [docs/RELEASING.md](../RELEASING.md)。
 
 ## 2. 手动确定性门禁 / Manual deterministic gates
 
@@ -203,7 +241,7 @@ Actions 已实跑**；首次真实运行必须记录 run URL/结果。完整维�
 | `cd soundcore-manager && flutter test` | 全量 Dart 测试 | 与 CI 相同；定向测试见下 |
 | 记录 `soundcore-manager/lib/l10n/generated` 全文件的排序 `shasum -a 256` 清单 → `(cd soundcore-manager && flutter gen-l10n)` → 再比对清单 | `lib/l10n/generated/` 与 `lib/l10n/*.arb` 同步（`flutter test` 不会重新生成）；CI 另断言该目录 `git status --porcelain --untracked-files=all` 为空 | 与 CI 相同；不一致时重跑 `flutter gen-l10n` 并提交生成结果，禁止手改生成文件 |
 | `cd soundcore-manager && flutter build macos --debug` | debug App 可编译，触发 `pod install` | 与 CI 相同 |
-| `cd bridge && swiftc -swift-version 5 -o /tmp/pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift -framework AVFoundation -framework CoreAudio`，再对二进制跑 `strings -a` 加 `grep -F` 检查三个标记（`--parent-pid`、`engine restart succeeded`、`--monitor-idle-sleep`），并运行 `/tmp/pcm2blackhole --self-test` | 桥接独立编译 + 标记 + 离线自测 | 与 CI 相同（CI 另外用 `arm64` 与 `x86_64` 两个 target 编译后 `lipo -create`，再过 `packaging/ci/check-helper-arch.sh`）；`--parent-pid` 缺失 = 父进程监督失效 |
+| `cd bridge && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -o /tmp/pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift -framework AVFoundation -framework CoreAudio`，再对二进制跑 `strings -a` 加 `grep -F` 检查三个标记（`--parent-pid`、`engine restart succeeded`、`--monitor-idle-sleep`），并运行 `/tmp/pcm2blackhole --self-test` | 桥接独立编译 + 标记 + 离线自测 | 与 CI 相同（CI 另 ad-hoc 签名并断言 `lipo -archs` 为 `arm64`、`vtool -show-build` minos 14.0）；`packaging/ci/check-helper-arch.sh` 只用于 `pcm2text`；`--parent-pid` 缺失 = 父进程监督失效 |
 | `./packaging/verify-r4.sh` | 驱动改名/部署静态检查；缺产物报 SKIP | `packaging/verify-r4.sh:4-18` |
 | `./packaging/verify-r4.sh --require-artifacts` | 缺 `dist/r4` 产物即 FAIL | 同上 |
 | `./packaging/verify-r4.sh --require-deployable` | `dist/` 是一套一致、可安装的产物 | 安装前必跑；构建与 `build-installer` 说明见 [docs/install-from-source.md](../install-from-source.md) |
@@ -212,16 +250,16 @@ Actions 已实跑**；首次真实运行必须记录 run URL/结果。完整维�
 | `./packaging/verify-publish-snapshot.sh --head-only --strict-hygiene` | 发布签收：HEAD 树 + 卫生 allowlist | 最终签收用；见 §5 |
 | `./packaging/verify-license.sh` | 许可文件、声明与公开身份讲的是同一个故事 | `packaging/verify-offline.sh` 的第一阶段 |
 | `bash packaging/ci/run-packaging-tests.sh` | 同一批运行打包脚本测试与 CI 辅助脚本自测（`packaging/tests/*.sh` 与 `packaging/ci/tests/run-*.sh`），任一失败仍跑完其余项并汇总为失败 | 只读源码 + 临时目录，不构建安装包、不安装；内嵌 helper 用例只在已有 debug 构建产物时检查它（没有则 SKIP） |
-| `bash packaging/ci/check-deps-license.sh` | `THIRD-PARTY.md` §5.1 的直接依赖集合/版本一致；`LICENSES/pub-dependencies.tsv` 全部行对照 `pubspec.lock` 全部 packages（direct + transitive）逐行校验 name/version/kind/license/obligations；`THIRD-PARTY.md` §6.1 与 `LICENSES/native-dependencies.tsv` 全部行逐项校验组件/版本/许可（必含 transcribe.cpp / ggml / miniz / silero_vad）；两组 TSV 的许可族白名单校验（第 4 列去掉括号注释后按 `+` 拆分，须全部属于允许的开源许可族或整体为“聚合许可”）；`LICENSES/` 独立许可文本检查已映射分组（Flutter SDK、flutter_opus + libopus、pointycastle，共 6 个文件） | 与 CI 相同；不调用 Flutter、不联网 |
-| `bash packaging/ci/check-helper-arch.sh <helper>` | 断言 helper 的 `lipo -archs` 精确包含 `arm64` 与 `x86_64`（`arm64e`/`x86_64h` 不算） | 与 CI 相同 |
+| `bash packaging/ci/check-deps-license.sh` | `THIRD-PARTY.md` §5.1 的直接依赖集合/版本一致；`LICENSES/pub-dependencies.tsv` 全部行对照 `pubspec.lock` 全部 packages（direct + transitive）逐行校验 name/version/kind/license/obligations；`engine/Package.resolved` 驱动原生依赖校验（identity/version/revision/location + 包→SPDX 映射，许可族白名单 MIT / BSD-2-Clause / BSD-3-Clause / Apache-2.0 / ISC），`LICENSES/native-dependencies.tsv` 逐行校验（7 列格式同 pub 清单）；pub 清单的许可族白名单校验（第 4 列去掉括号注释后按 `+` 拆分，须全部属于允许的开源许可族或整体为“聚合许可”）；断言 helper 符号表不含 XKCP / Keccak / Kangaroo / FIPS202；`LICENSES/` 独立许可文本检查已映射分组（Flutter SDK、flutter_opus + libopus、pointycastle，共 6 个文件） | 与 CI 相同；不调用 Flutter、不联网 |
+| `bash packaging/ci/check-helper-arch.sh <helper>` | 断言 `pcm2text` 的 `lipo -archs` 精确为 `arm64`（出现 `x86_64` 即失败）、`vtool -show-build` minos 14.0、`LC_RPATH` 恰为 `@executable_path/pcm2text-libs`、`otool -L` 只链接系统库与 `Cmlx.framework/Versions/A/Cmlx` / `libswiftCompatibilitySpan.dylib`，且 `nm` 无 XKCP / Keccak / Kangaroo / FIPS202 符号 | 与 CI 相同；只用于 `pcm2text`，桥接的架构/minos 由 CI 直接断言 |
 | `bash packaging/ci/run-shellcheck.sh [--require]` | 对 CI 辅助脚本显式清单做 `shellcheck --shell=bash --severity=warning` | 本机缺 shellcheck 时默认打印显式 `SKIP` 并 exit 0；`--require` 缺工具 exit 2 |
 | `bash packaging/ci/run-bench.sh [--list] [--out-dir DIR]` | 离线性能基准：3 组 15 条（Dart 热路径、桥接四档声场与热路径分配、日志队列吞吐），按带名称的回归阈值判定（关键基准为参考中位数的 5× 余量，日志队列吞吐按本机直写基线校准并设绝对下限） | 需 `flutter`/`swiftc`/`clang`/`python3`；不触碰音频设备、网络或安装器，私有临时目录退出即删；默认只打印摘要，`--out-dir` 才写出 `results.jsonl`/`results.json`；不接入 GitHub CI；自测 `packaging/ci/tests/run-bench-tests.sh` 由 `run-packaging-tests.sh` 通配执行（不要求 Flutter/swiftc/clang） |
 | `bash blackhole-src/BlackHoleTests/run-host-tests.sh` | 驱动宿主侧断言（含 AddressSanitizer） | 只用临时目录与用户态 clang；不安装驱动、不提权 |
-| `./packaging/build-driver.sh` | 从 `blackhole-src/` 构建并 ad-hoc 签 `D3200Mic.driver` | 只构建，不安装；构建步骤见 [docs/install-from-source.md 的「构建步骤」](../install-from-source.md#构建步骤) |
-| `./packaging/build-installer.sh --build-app` | 构建 App、运行 `build-engine.sh` 构建并校验 `pcm2text`、嵌入桥接与 helper、重签、打安装包 | 只构建，不安装；每次都会重建/校验 `pcm2text` 并写入 `dist/r4/backend-mode`；构建步骤见 [docs/install-from-source.md 的「构建步骤」](../install-from-source.md#构建步骤) |
-| `bash packaging/build-engine.sh [--from-source\|--precompiled]` | 构建 universal `pcm2text` 与 `backend-mode`（auto 在 CMake ≥3.19 不可用时回退固定预编译通道） | 只构建，不安装、不下载模型权重；预编译通道需要首次联网获取固定 SHA-256 资产 |
-| `bash engine/tests/run.sh` | pcm2text 离线 stub / VAD / 共享契约测试（全部绑定 `127.0.0.1:0`） | 需 `clang++`、Python 3；不联网、不下载库或权重 |
-| `bash packaging/ci/release-assets.sh verify <dir> <sha> <tag>` | 校验已下载/已 staging 的 Release 候选：精确文件集、源 SHA/tag/版本、`SHA256SUMS.txt`、manifest 的 `pcm2text_sha256`、源码归档与发布说明披露（含 `pcm2text`、模型权重与真机边界） | 只读；不构建、不联网、不改 `dist/`；首次 GitHub Actions 实跑仍需记录 run URL |
+| `./packaging/build-driver.sh` | 从 `blackhole-src/` 构建并 ad-hoc 签 arm64-only、macOS 14.0 的 `D3200Mic.driver`（校验 `lipo -archs` 只有 `arm64`、`vtool` minos 14.0） | 只构建，不安装；构建步骤见 [docs/install-from-source.md 的「构建步骤」](../install-from-source.md#构建步骤) |
+| `./packaging/build-installer.sh --build-app` | 构建 arm64 Release App、运行 `build-engine.sh` 构建并校验 Swift MLX `pcm2text`（arm64 / macOS 14.0）及 `dist/r4/pcm2text-libs/` 两个 sidecar、嵌入桥接与 helper、重签、打 arm64 / macOS 14.0+ 安装包 | 只构建，不安装；每次都会重建/校验 `pcm2text` 与 sidecars；构建步骤见 [docs/install-from-source.md 的「构建步骤」](../install-from-source.md#构建步骤) |
+| `bash packaging/build-engine.sh [--rebuild]` | 构建 Swift MLX `pcm2text`（arm64 / macOS 14.0）与 `pcm2text-libs/{Cmlx.framework,libswiftCompatibilitySpan.dylib}`（固定 `mlx-swift` 0.33.1 / `mlx-audio-swift` v0.2.2 与官方预编译 `Cmlx`；无 CMake、无 Metal toolchain） | 只构建，不安装、不下载模型权重；首次需联网获取固定输入，之后由 `build-packaging/engine-cache` 缓存 |
+| `bash engine/tests/run.sh` | `pcm2text` 离线 Swift 测试（weight-free `FakeBackend`；协议、VAD、生命周期、语言守卫与源码契约；所有子进程只绑定 `127.0.0.1:0`） | 需系统 `swiftc`（Swift ≥ 6.3）；不联网、不下载 MLX 运行库或模型权重 |
+| `bash packaging/ci/release-assets.sh verify <dir> <sha> <tag>` | 校验已下载/已 staging 的 Release 候选：精确文件集、源 SHA/tag/版本、`SHA256SUMS.txt`、manifest 的 `pcm2text_sha256` 与 `pcm2text_source`/`pcm2text_mlx` 字段、源码归档与发布说明披露（含 `pcm2text`、`MLX`、`safetensors`、`0.57–2.47 GB`、`arm64`、`macOS 14`、模型权重、真机与 OSI/GPL 披露） | 只读；不构建、不联网、不改 `dist/`；首次 GitHub Actions 实跑仍需记录 run URL |
 
 定向测试（改到哪个子系统就加跑对应文件；不要用它替代全量门禁）：
 
@@ -250,7 +288,7 @@ Flutter 的 macOS debug 构建不会重新编译或重新嵌入
 `Contents/Resources/pcm2blackhole`：改过 `bridge/` 之后重新构建 Debug App，内嵌的仍可能是
 上一次构建的二进制。`packaging/check-embedded-helper.sh` 是只校验门禁，
 `packaging/verify-offline.sh` 的 embedded debug helper stage 也只校验不重嵌
-（`packaging/verify-offline.sh:171-173`）。
+（`packaging/verify-offline.sh` 的 `embedded debug helper` 阶段）。
 
 `packaging/embed-debug-helper.sh` 负责重新编译并嵌入：
 
@@ -263,8 +301,10 @@ Flutter 的 macOS debug 构建不会重新编译或重新嵌入
 
 - 默认 app 路径：`soundcore-manager/build/macos/Build/Products/Debug/D3200 Bridge.app`
   （产品名取自 `packaging/product.env` 的 `APP_NAME`）。
-- 默认模式：拒绝 `CFBundleIdentifier` 不是 `io.github.lionelsy.d3200bridge` 的 bundle →
-  在临时目录用 host 架构现编桥接并 ad-hoc 签名 → 覆盖 `Contents/Resources/pcm2blackhole`
+- 默认模式：拒绝 `CFBundleIdentifier` 不是 `io.github.lionelsy.d3200bridge` 的 bundle，
+  且只接受 Debug 构建产物（拒绝 `dist/`、Release 产物与 `/Applications` 下的 App）→
+  在临时目录用 `swiftc -swift-version 5 -target arm64-apple-macos14.0` 现编 arm64 桥接并
+  ad-hoc 签名（无 entitlements） → 覆盖 `Contents/Resources/pcm2blackhole`
   并给 helper 做 ad-hoc 签名 → 用
   `soundcore-manager/macos/Runner/DebugProfile.entitlements` 给 app 做 ad-hoc 重签 →
   调用 `packaging/check-embedded-helper.sh` 校验，最后输出 `EMBED-DEBUG-HELPER: OK`。
@@ -280,7 +320,7 @@ Flutter 的 macOS debug 构建不会重新编译或重新嵌入
 
 原生 RunnerTests（先构建 debug App，让 `macos/Pods` 与 `Podfile.lock` 同步；
 否则 `xcodebuild test` 会在 `[CP] Check Pods Manifest.lock` 阶段中止，
-`packaging/verify-offline.sh:112-128`）：
+`packaging/verify-offline.sh` 的 RunnerTests 阶段）：
 
 ```bash
 cd soundcore-manager
@@ -293,11 +333,12 @@ xcodebuild test -quiet \
   -only-testing:RunnerTests
 ```
 
-`./packaging/verify-offline.sh` 覆盖同一条链的本地门禁：许可检查、gen-l10n 新鲜度、
-analyze、全量 `flutter test`、debug 构建、上面的 RunnerTests、桥接编译/标记、debug helper
-嵌入检查（脚本头 `packaging/verify-offline.sh:1-17`；gen-l10n 新鲜度在 `:49-67`；
-RunnerTests 在 `:120-141`，从 xcresult 统计并打印 `Executed N tests`，低于 400 或出现
-failed/skipped 即失败；桥接标记在 `:156-169`；embedded debug helper 检查在 `:171-173`，只校验不重嵌）。
+`./packaging/verify-offline.sh` 覆盖同一条链的本地门禁：许可检查、`engine/tests/run.sh`、
+gen-l10n 新鲜度、analyze、全量 `flutter test`（含临时 HOME 隔离检查）、debug 构建、
+上面的 RunnerTests、桥接 arm64 / macOS 14 编译与标记、debug helper 嵌入检查（脚本头见
+`packaging/verify-offline.sh` 顶部注释；RunnerTests 从 xcresult 统计并打印
+`Executed N tests`，低于 400 或出现 failed/skipped 即失败；embedded debug helper 检查只
+校验不重嵌）。
 它包含 GUI 步骤：没有 GUI 会话时，手动跑其余 stage 并把 RunnerTests 记为 BLOCKED，
 不要把整个脚本报成 PASS。
 
@@ -362,6 +403,12 @@ open "soundcore-manager/build/macos/Build/Products/Debug/D3200 Bridge.app"
    需要管理员权限；自动化门禁与 CI 不得执行。设备不出现时按 [INSTALL.md 的「常见问题」](../../INSTALL.md#常见问题)
    与 [bridge/README.md 的「故障排查」](../../bridge/README.md#故障排查) 处理，并结合 `packaging/install-notes.txt`
    记录（驱动装完通常需要 `killall coreaudiod`）。
+7. **本地转写 helper 与模型**：真实 App 内下载 5 档 `mlx-community` MLX safetensors 模型、
+   沙箱内 `pcm2text` 启动与预热、真实 D3200 音频（中文 / 中英混合）的转写质量 / 速度 /
+   内存、长音频与 30 分钟 soak、自定义镜像；以及 macOS 14 / 15 实机运行（含随包
+   `libswiftCompatibilitySpan.dylib` 的加载与 `Cmlx.framework` 在真实 App bundle 内的
+   签名/运行）。这些项全部未完成真机验收，无对应环境时记 BLOCKED，不得因为离线契约测试
+   或 CI helper 冒烟通过就记为已验证。
 
 ## 5. 发布快照门禁 / Publish snapshot gate
 
@@ -435,7 +482,7 @@ allowlist 只用于两类真实存在的误报（见上）。发布签收只接�
 | snapshot | `./packaging/verify-publish-snapshot.sh --head-only --strict-hygiene` | HEAD | | |
 | release build | `.github/workflows/release-build.yml` run URL | tag + source SHA | FAIL/BLOCKED if not run | run log / `release-candidate` |
 | release upload | `.github/workflows/release-upload.yml` run URL | tag + source SHA | FAIL/BLOCKED if not run | `release-upload-receipt` / Draft URL |
-| hardware | §4 checklist | device fw + macOS | BLOCKED if no device | |
+| hardware | §4 checklist | device fw + macOS（含 macOS 14 / 15 实机与真实权重项） | BLOCKED if no device | |
 
 一句话规则：**没跑的写 BLOCKED/NOT RUN，跑过的贴命令与输出，绝不把「应该没问题」写成 PASS。**
 One-line rule: write BLOCKED/NOT RUN for what you did not run, paste the

@@ -86,12 +86,12 @@ PCM 内容，但仍可能包含设备标识与路径。
    从源码自行构建；文档入口见 [docs/README.md](docs/README.md)。
    校验和只证明文件与清单一致，不能替代来源验证；不要关闭 SIP 或 Gatekeeper。
 5. **本地转写 helper 的随机 token 经 stdin 管道传递。** `pcm2text` 每次启动由 App 生成新的
-   随机 token，通过 `--token-stdin` 选项从 stdin 读取一行（随后关闭 stdin）传给 helper，
-   不出现在进程参数中（`--token` 仅保留为兼容选项）；token 至少 32 个可打印 ASCII 字节。
-   所有请求（含 `/health`）需携带 `X-D3200-Token`，缺失或错误返回 401。token 只存在于
-   App 进程内存与本次 helper 进程内存 / stdin 管道中，不写入配置文件、不写入日志；同一
-   用户进程仍可能读取该 helper 的 stdin 或内存，威胁模型同样假设 **单用户 Mac**，不要在
-   多用户或不可信本机进程环境下依赖该 token 作为隔离边界。
+   256-bit 随机 token，只通过 `--token-stdin` 从 stdin 读取一行（随后关闭 stdin）传给
+   helper，不出现在进程参数中；命令行 token 选项（如 `--token`）会被拒绝，token 至少
+   32 个可打印 ASCII 字节。所有请求（含 `/health`）需携带 `X-D3200-Token`，缺失或错误
+   返回 401。token 只存在于 App 进程内存与本次 helper 进程内存 / stdin 管道中，不写入
+   配置文件、不写入日志；同一用户进程仍可能读取该 helper 的 stdin 或内存，威胁模型同样
+   假设 **单用户 Mac**，不要在多用户或不可信本机进程环境下依赖该 token 作为隔离边界。
 6. **Wi-Fi 一键导出不申请定位权限，也不修改 Wi-Fi 电源；不主动移除或编辑系统「已知网络」。**
    原生层以 CoreWLAN（`CWWiFiClient.shared().interface()`）为主读取能力、关联态并尝试加入
    设备热点，失败回退 `/usr/sbin/networksetup -setairportnetwork`；不使用
@@ -110,21 +110,24 @@ PCM 内容，但仍可能包含设备标识与路径。
 
 ## 可选的 ASR 功能
 
-App 保留可选的 ASR（语音转写）功能代码，支持**内置本地引擎**（独立 helper `pcm2text`
-+ 用户按需下载的 OSI 开源模型）、本地 OpenAI 兼容 / 原生 `/inference` 服务与多家云端
-服务商适配器（火山引擎豆包流式、科大讯飞语音听写 / 录音文件 / 实时语音转写、阿里云百炼
-实时 / 批量、Deepgram、ElevenLabs、Together 实时转写）；**除内置本地 helper `pcm2text`
-外，本仓库与安装包不内置云端 ASR 服务端或模型权重**（`*.gguf` 不入库、不随源码归档或
-安装包分发），本地引擎的 helper
-二进制由 `engine/` 源码构建并随 App 分发，模型权重只在用户明确操作时下载到 App 沙箱容器。
+App 保留可选的 ASR（语音转写）功能代码，支持**内置本地引擎**（独立 Swift MLX helper
+`pcm2text` + 用户按需下载的 5 档 OSI 开源模型目录）、本地 OpenAI 兼容 / 原生 `/inference`
+服务与多家云端服务商适配器（火山引擎豆包流式、科大讯飞语音听写 / 录音文件 / 实时语音转写、
+阿里云百炼实时 / 批量、Deepgram、ElevenLabs、Together 实时转写）；**除内置本地 helper
+`pcm2text` 外，本仓库与安装包不内置云端 ASR 服务端或模型权重**（`*.safetensors`、`*.gguf`、
+`*.bin`、`*.onnx` 等权重文件不入库、不随源码归档或安装包分发），本地引擎的 helper 是
+`engine/` 下的 Swift MLX SwiftPM 包，构建后随 App 分发到 `Contents/Resources/pcm2text` 与
+`Contents/Resources/pcm2text-libs/{Cmlx.framework, libswiftCompatibilitySpan.dylib}` 两个
+sidecar，模型权重只在用户明确操作时按清单逐文件下载并校验到 App 沙箱容器。
 实时转写默认关闭，它不参与 `PcmTap → pcm2blackhole → soundcore Work` 麦克风链路。启用时
 请注意：
 
 - 多服务配置保存在 `asr_profiles.json`（schema 2），只存服务地址、模型、语言、选项与
   `secretRef` 引用，不写入明文凭据；旧版 `asr_settings.json` 只在首次加载时只读迁移一次，
   不删除或改写，迁移结果写入失败时当次只读展示并在下次启动重试。本地引擎 profile 的
-  `options` 只持久化 `engine=pcm2text`、`modelId`、`idleTimeoutSeconds` 与可选
-  `mirrorUrl`；运行时回环端点与随机 token 只存在内存副本，不写回配置、不写入日志。
+  `options` 只持久化 `engine=pcm2text`、`modelId`、`idleTimeoutSeconds`、可选
+  `mirrorUrl` 与可选 `context`（仅 Qwen3-ASR 生效）；运行时回环端点与随机 token 只存在
+  内存副本，不写回配置、不写入日志。
 - 每个服务的凭据按 profile 隔离保存在系统 Keychain（service
   `io.github.lionelsy.d3200bridge.asr`，account `profile.<profileId>`）；Keychain 不可用时
   回退到 App 容器内 0600 文件 `Library/Application Support/AnkerRecorder/asr_secrets/<profileId>.json`
@@ -138,26 +141,47 @@ App 保留可选的 ASR（语音转写）功能代码，支持**内置本地引�
   才会发送到当前启用的 profile 所指向的服务；使用云端服务时音频会离开本机并受服务商条款
   与隐私政策约束，请先核对服务地址与对应隐私政策；使用本地引擎时音频只在本机回环传输，
   不离开本机。
-- **内置本地引擎边界**：`pcm2text` 只绑定 IPv4 回环 `127.0.0.1` 的动态端口（`--port 0`），
-  拒绝非回环 `--host`，进程没有任何出站网络连接；每次启动生成 256-bit 随机 token（仅内存
-  保存，经 stdin 管道以 `--token-stdin` 传给同机 helper，不出现在进程参数中），所有请求
-  包括 `/health` 都要求 `X-D3200-Token`，缺失或错误在路由与读取请求体之前返回 401（不等待
-  或读取未鉴权的请求体）；`--parent-pid` 父进程消失时自停，空闲 120 秒（可配置 30–1800 秒）
-  自动退出，也可在设置页「立即释放」；停止时先 SIGTERM，等待 300 ms 后仍未退出才 SIGKILL。
-  helper 不记录 token、音频或转写文本；请求体上限 256 MiB，连接 socket 为非阻塞并带请求头
-  （未鉴权连接 1 秒）、请求体与响应写超时；HTTP 服务使用有界工作线程池（16 线程、队列 64，
-  超载时拒绝新连接），推理后端由互斥量串行处理，因此慢连接 / 未鉴权请求不会无限占用或饿死
-  正常请求，未读取的大响应也不会阻塞空闲退出或 SIGTERM。安全边界仍按**单用户 Mac**：同
-  用户进程仍可能读取同一 helper 的 stdin 或内存，本地转写也不提供对同用户恶意进程的隔离。
-- **模型下载与校验**：模型目录是纯数据（4 档 OSI 开源模型，每条固定字节数、SHA-256、
-  文件名与许可）；下载前检查可用空间不少于模型体积的 1.2 倍，先写 `.part`（支持续传），
-  完成后校验固定字节数、SHA-256 与 GGUF 魔数，通过后才原子改名并写入 `manifest.json`；
-  取消及校验 / 磁盘 / 瞬时网络失败都保留 `.part` 供续传，仅在固定字节数、SHA-256 或 GGUF
-  魔数不符时清理本次 `.part`；响应头有 30 秒总超时，续传前按剩余字节 × 1.2 检查磁盘空间；
-  自定义镜像拒绝包含 userinfo 的 URL，仍按目录中固定的 SHA-256 校验，不因镜像来源放宽校验；模型写入 App 沙箱容器
-  `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/<fileName>`。
-  模型权重来自公开源，本项目未对权重做独立法律核验，也不对权重再许可；模型文件只按固定
-  校验和与格式校验，不承诺对恶意构造模型的内容安全审计，请只从你信任的目录来源 / 镜像下载。
+- **内置本地引擎边界**：`pcm2text` 是单一 Swift MLX 引擎（固定版本 `mlx-swift` 0.33.1 /
+  `mlx-audio-swift` v0.2.2 与官方预编译 `Cmlx.xcframework`），只绑定 IPv4 回环
+  `127.0.0.1` 的动态端口（`--port 0`），拒绝非回环 `--host`，源码与进程没有任何出站网络
+  连接（离线引擎测试会扫描源码中的出站网络原语）；每次启动生成 256-bit 随机 token（仅内存
+  保存，经 stdin 管道以 `--token-stdin` 传给同机 helper，命令行 token 选项被拒绝，不出现在
+  进程参数中），所有请求包括 `/health` 都要求 `X-D3200-Token`，缺失或错误在路由与读取请求体
+  之前返回 401（不等待或读取未鉴权的请求体）；`--parent-pid` 父进程消失时自停，空闲 120 秒
+  （可配置 30–1800 秒）自动退出，也可在设置页「立即释放」；停止时先 SIGTERM，等待 300 ms 后
+  仍未退出才 SIGKILL。`--model` 必须是已校验的本地模型目录，helper 读取 `config.json` 的
+  `model_type` 选择实现（`qwen3_asr` / `glmasr` / `cohere_asr_v2` / `whisper`），未知类型以
+  `pcm2text failed {"reason":"unsupported-model-type"}` 退出；模型加载后记录
+  `model-loaded`（`family` / `quant` / `source:"mlx"` / `context`）并用 1 秒静音做一次预热，
+  预热失败以 `failed {"reason":"warmup-failed"}` 退出；Cohere Transcribe 2 仅接受 ISO 语言码
+  （`ar de el en es fr it ja ko nl pl pt vi zh` 与 `auto`），非法值在 helper 内先返回 HTTP 400、
+  绝不送入模型层；热词 / 上下文（`--context` / multipart `context`）仅 Qwen3-ASR 生效；
+  Cohere / Whisper 的中文半角标点后处理可在请求中关闭。helper 不记录 token、音频或转写文本；
+  请求体上限 256 MiB，连接 socket 为非阻塞并带请求头（未鉴权连接 1 秒）、请求体与响应写超时；
+  HTTP 服务使用有界工作线程池（16 线程、队列 64，超载时拒绝新连接），推理由互斥量串行处理，
+  因此慢连接 / 未鉴权请求不会无限占用或饿死正常请求，未读取的大响应也不会阻塞空闲退出或
+  SIGTERM。helper 作为 App 子进程运行在 App 沙盒内；沙盒内 MLX Metal 推理仅在当前开发机
+  （macOS 27.2）的离线探针与测试中验证，真实 App 内的模型下载、沙盒内 helper 启动与
+  macOS 14/15 实机运行尚未验收。安全边界仍按**单用户 Mac**：同用户进程仍可能读取同一 helper
+  的 stdin 或内存，本地转写也不提供对同用户恶意进程的隔离。
+- **模型下载与校验**：模型目录是纯数据（5 档 `mlx-community/` 的 MLX safetensors 多文件
+  目录：Cohere Transcribe 2.0 Nano 8-bit、Qwen3-ASR-0.6B 8-bit（默认）、Qwen3-ASR-1.7B
+  8-bit、GLM-ASR-Nano-2512 4-bit、Whisper large-v3-turbo 8-bit；Apache-2.0 / MIT，体积约
+  0.57–2.47 GB；每条固定到上游 commit 修订并逐文件固定相对路径、字节数与 SHA-256）；下载前
+  检查可用空间不少于模型体积的 1.2 倍，逐文件先写到
+  `<modelId>/.staging/<runId>/<相对路径>.part`（支持续传），完成后核对固定字节数与 SHA-256，
+  再做目录结构校验（`config.json` 可解析且 `model_type` 在允许集合内并与目录家族一致、
+  `model.safetensors` 或其分片索引中的每个分片存在、家族必需文件齐全、Cohere 的
+  `alignment_tokenizer/` 存在），全部通过后原子 `rename` 为 `model/` 目录并写入 schema 2 /
+  catalogVersion 2 的 `manifest.json`；取消或失败只清理本次 staging 并保留旧的已提交
+  `model/` 目录，仅在固定字节数、SHA-256 或结构校验不符时清理本次 `.part`；响应头超时 30 秒、
+  响应体空闲超时 30 秒，续传前按剩余字节 × 1.2 检查磁盘空间；下载相对路径按段校验并拒绝
+  `..`、绝对路径、空段与反斜杠；自定义镜像为根 URL、拒绝包含 userinfo 的 URL，仍按目录中
+  固定的逐文件 SHA-256 校验，不因镜像来源放宽校验；模型写入 App 沙箱容器
+  `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/model/<相对路径>`，
+  旧版单文件清单在启动刷新时迁移清理。模型权重来自公开源，本项目未对权重做独立法律核验，
+  也不对权重再许可；模型文件只按固定校验和与结构校验，不承诺对恶意构造模型的内容安全审计，
+  请只从你信任的目录来源 / 镜像下载。
 - 除内置本地 helper `pcm2text` 外，仓库与安装包不含云端 ASR 服务端或模型权重；`examples/asr-shims/` 只提供不随安装包打包的
   可选示例（按项目 MIT 许可），其中 `mlx_whisper_shim.py` 仅使用 Python 3 标准库并在转写时
   惰性调用你自行安装的第三方运行时，不内置模型、权重或运行时。如需启用，请自行部署服务，
@@ -170,24 +194,38 @@ App 保留可选的 ASR（语音转写）功能代码，支持**内置本地引�
   信息会对常见凭据形式脱敏，但脱敏不能替代人工检查，公开前请再次核对。本地引擎的随机
   token 由 App 生成并经 stdin 管道以 `--token-stdin` 传给同机 helper，不出现在进程参数中，但不能当作跨用户隔离凭据。
 - 云端适配器只通过本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端
-  验证；服务商接口、模型可用性、配额与计费以官方为准。本地引擎的离线测试覆盖回环鉴权、
-  父进程 / 空闲退出、模型校验与错误路径，但真实 App 内的模型下载、沙箱内 helper 启动、
-  真实语音转写质量 / 速度 / 内存、长音频与 30 分钟 soak、自定义镜像、Intel 原生与
-  macOS 12 / 13 尚未完成真机验收，离线测试不能替代真机确认。
+  验证；服务商接口、模型可用性、配额与计费以官方为准。本地引擎的 Swift 离线测试覆盖
+  回环鉴权、父进程 / 空闲退出、协议与生命周期及模型配置，模型存储测试覆盖逐文件校验与
+  错误路径，但当前开发与离线验证环境为 macOS 27.2（Apple Silicon），**离线测试通过不等于
+  macOS 14/15 实机运行或真实 D3200 音频已验证**：真实 App 内的 5 档模型下载与校验、沙盒内
+  helper 启动、真实语音转写质量 / 速度 / 内存、长音频与 30 分钟 soak、自定义镜像、真实
+  D3200 音频与 macOS 14 / 15 实机运行均尚未完成真机验收，离线测试不能替代真机确认。
 
 ## 构建与供应链
 
-- 驱动从 `blackhole-src/` 源码构建（`packaging/build-driver.sh`，产物
-  `dist/r4/D3200Mic.driver`），App 从 `soundcore-manager/` 构建；桥接从 `bridge/` 源码
-  构建，不下载预编译 helper。本地转写 helper 从 `engine/` 源码构建
-  （`packaging/build-engine.sh`，产物 `dist/r4/pcm2text`、`dist/r4/backend-mode` 及预编译模式下
-  的 `pcm2text-libs/`）：`--from-source` 使用固定 tag/commit 的 `transcribe.cpp` v0.6.0 源码
-  静态链接（CMake ≥ 3.19），`--precompiled` 使用固定版本并按 SHA-256 校验的官方预编译库
-  （dlopen sidecar），`--auto` 在 CMake 不足时回退 `--precompiled`；两种路径都不下载模型
-  权重。CI 与 Release 流程固定 `PCM2TEXT_ENGINE_MODE=--precompiled`，静态 `--from-source`
-  路径尚未在 CI 或 Release 构建中验收（本机也缺少部分构建工具链时未构建）。该脚本不安装
-  任何东西、不调用 `sudo`；`build-installer.sh` 每次调用它并按 `backend-mode` fail-closed
-  校验 sidecar，嵌入 `Contents/Resources/pcm2text` 并 ad-hoc 重签。
+- 驱动从 `blackhole-src/` 源码构建（`packaging/build-driver.sh`，产物 arm64-only、
+  macOS 14.0 的 `dist/r4/D3200Mic.driver`），App 从 `soundcore-manager/` 构建（arm64、
+  部署目标 macOS 14.0）；桥接从 `bridge/` 源码以 `-target arm64-apple-macos14.0` 构建，
+  不下载预编译 helper。本地转写 helper 是 `engine/` 下的 Swift MLX SwiftPM 包（Swift tools
+  6.3，macOS 14 最低），由 `packaging/build-engine.sh` 调用 `engine/build-helper.sh` 构建：
+  在 `engine/.build/` 准备固定提交的 `mlx-swift` 0.33.1
+  （`4838dd67987ffb10bfa75005cdf5f8766171d3e8`）与 `mlx-audio-swift` v0.2.2
+  （`ea001a1087a813abd1d73d7267fb9f807bddb319`）检出并应用 `engine/patches/` 的两处上游
+  清单补丁（把 `Cmlx` 源码 target 换成官方预编译 binaryTarget、让 `mlx-audio-swift` 指向本地
+  `mlx-swift`），用 `curl --noproxy '*'` 下载官方预编译 `Cmlx.xcframework.zip`（0.33.1，
+  SHA-256 `096f91a34e760cf1b255a9c9bcad4131f9a6b856bb2ea0b460ce353d4610531d`）并校验到
+  `engine/.build/` 本地缓存，再以 `swift build --force-resolved-versions` 按入库的
+  `Package.resolved`（10 个远程 SwiftPM 包）构建；**不调用 `xcrun metal` / Metal Toolchain，
+  不编译 Metal 着色器，也不需要 CMake**。产物为 `dist/r4/pcm2text`（arm64、minos 14.0）与
+  `dist/r4/pcm2text-libs/{Cmlx.framework, libswiftCompatibilitySpan.dylib}`，清理指向构建机的
+  绝对 rpath、ad-hoc 签名并校验架构 / minos / 动态库依赖 / rpath / 标记 / 符号表（含
+  XKCP / Keccak / Kangaroo / FIPS202 符号数为 0）；不下载模型权重，不安装任何东西、不调用
+  `sudo`。首次构建需要联网获取这些固定输入（固定提交的检出、预编译 `Cmlx` 与按
+  `Package.resolved` 解析的 SwiftPM 依赖），`build-installer.sh` 每次调用它、嵌入
+  `Contents/Resources/pcm2text` 与 `Contents/Resources/pcm2text-libs/` 两个 sidecar 并
+  ad-hoc 重签。CI 与未签名 Release 构建在 `macos-26` runner 上运行，前置 Xcode ≥ 26.3 /
+  Swift ≥ 6.3 版本门禁；`Package.resolved` 由维护者显式生成并入库，CI 不做
+  `swift package resolve`。
 - BLE 由 App 内原生 Swift 层（`soundcore-manager/macos/Runner/Ble/`）直接使用系统框架
   CoreBluetooth，不再经过第三方 BLE 插件。
 - `flutter build` 会通过 CocoaPods 拉取 pod 源码，版本由已入库的
@@ -205,8 +243,9 @@ Keychain（service `io.github.lionelsy.d3200bridge.asr`，account `profile.<prof
 容器内 0600 文件 / 内存；旧版 `asr_settings.json` 与旧凭据只读迁移、不删除，迁移写入
 失败时只读展示并在下次启动重试。凭据不会写入配置 JSON；删除 profile 只删除该 profile
 自己的凭据，不会删除旧版只读引用或其它 profile 的数据。本地引擎 profile 只持久化模型
-id、空闲时长与可选镜像地址，随机 token 与回环端点不写入配置 JSON、不写入日志。日志与
-错误信息会脱敏，但不要将真实密钥或本地引擎 token 写入命令行、仓库或公开 issue。
+id、空闲时长、可选镜像地址与可选上下文（仅 Qwen3-ASR），随机 token 与回环端点不写入
+配置 JSON、不写入日志。日志与错误信息会脱敏，但不要将真实密钥或本地引擎 token 写入
+命令行、仓库或公开 issue。
 
 ## 不在范围内
 

@@ -16,7 +16,7 @@ shasum -a 256 -c SHA256SUMS.txt
 
 **Gatekeeper 与文档入口：** 如果 Gatekeeper 拦截 pkg，在 Finder 中右键 pkg → **打开**；较新的 macOS 若没有「打开」，到 **系统设置 → 隐私与安全性** 点 **仍要打开**。App 被拦截时同样处理。不要关闭 SIP 或 Gatekeeper。完整安装、升级、迁移与卸载步骤见 [INSTALL.md]({{REPO_URL}}/blob/{{TAG}}/INSTALL.md)、[docs/migrate-from-preview.md]({{REPO_URL}}/blob/{{TAG}}/docs/migrate-from-preview.md) 与随附的 `{{NOTES}}`。
 
-**安装与使用要点：** 一键安装包支持 macOS 14 及以上、Apple Silicon（arm64）设备；不支持 Intel Mac 与 macOS 12/13。用 pkg 安装不需要开发环境，但需要管理员密码。安装后，在系统「声音 → 输入」与 Typeless 麦克风中选择 **`soundcore Work`**（Typeless 选 `Auto-detect (soundcore Work)` 或 `soundcore Work`）；不要选 `BlackHole2ch`，也不要创建聚合设备。
+**安装与使用要点：** 一键安装包仅支持 macOS 14 及以上、Apple Silicon（arm64）设备；不支持 Intel Mac。用 pkg 安装不需要开发环境，但需要管理员密码。安装后，在系统「声音 → 输入」与 Typeless 麦克风中选择 **`soundcore Work`**（Typeless 选 `Auto-detect (soundcore Work)` 或 `soundcore Work`）；不要选 `BlackHole2ch`，也不要创建聚合设备。
 
 **本地转写 helper 与模型权重：** App 内置本地转写 helper `pcm2text`（`Contents/Resources/pcm2text`，Swift MLX 引擎，随附 `Contents/Resources/pcm2text-libs/` 下的 `Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib` 两个 sidecar），用于本地 ASR；本 Release **不包含任何模型权重**，用户需在设置页自行下载 5 档 OSI 许可的 MLX safetensors 模型目录（体积约 0.57–2.47 GB），下载时按清单逐文件核对字节数与 SHA-256。本地转写链路尚未完成真机/真实权重验收，模型下载、硬件转写质量与性能以实际部署机为准。
 
@@ -65,7 +65,7 @@ shasum -a 256 -c SHA256SUMS.txt
 
 **Gatekeeper and documentation:** if Gatekeeper blocks the pkg, right-click it in Finder → **Open**; on newer macOS versions without **Open**, go to **System Settings → Privacy & Security** and click **Open Anyway**. Handle a blocked app the same way. Do not disable SIP or Gatekeeper. Full installation, upgrade, migration and uninstall steps are in [INSTALL.en.md]({{REPO_URL}}/blob/{{TAG}}/INSTALL.en.md), [docs/migrate-from-preview.en.md]({{REPO_URL}}/blob/{{TAG}}/docs/migrate-from-preview.en.md) and the included `{{NOTES}}`.
 
-**Installation and usage highlights:** the one-click installer supports macOS 14 or later on Apple Silicon (arm64) only; Intel Macs and macOS 12/13 are not supported. Installing from the pkg needs no development environment, only an administrator password. After installation, select **`soundcore Work`** in System Settings → Sound → Input and as the Typeless microphone (choose `Auto-detect (soundcore Work)` or `soundcore Work` in Typeless); do not select `BlackHole2ch` and do not create an Aggregate Device.
+**Installation and usage highlights:** the one-click installer supports Apple Silicon (arm64) on macOS 14 or later only; Intel Macs are not supported. Installing from the pkg needs no development environment, only an administrator password. After installation, select **`soundcore Work`** in System Settings → Sound → Input and as the Typeless microphone (choose `Auto-detect (soundcore Work)` or `soundcore Work` in Typeless); do not select `BlackHole2ch` and do not create an Aggregate Device.
 
 **Local transcription helper and model weights:** the app bundles the local transcription helper `pcm2text` (`Contents/Resources/pcm2text`, a Swift MLX engine with the two `Contents/Resources/pcm2text-libs/` sidecars `Cmlx.framework` and `libswiftCompatibilitySpan.dylib`) for local ASR; this Release **does not include any model weights**. Users download one of five OSI-licensed MLX safetensors model directories (approximately 0.57–2.47 GB) themselves in Settings, with per-file byte-size and SHA-256 verification. The local transcription path has not yet completed real-device / real-weight acceptance; model download, transcription quality and performance depend on the actual deployment machine.
 

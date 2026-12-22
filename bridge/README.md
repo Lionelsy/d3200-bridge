@@ -37,14 +37,15 @@ soundcore Work --BLE--> macOS App --PCM 48k/16bit/mono--> 127.0.0.1:17890
 
 ## 构建
 
-正常安装不需要手动编译：`../packaging/build-installer.sh --build-app` 会把 arm64 与
-x86_64 两个 slice 编译好，`lipo` 成 universal，放进 App 内部。
+正常安装不需要手动编译：`../packaging/build-installer.sh --build-app` 会用
+`swiftc -O -swift-version 5 -target arm64-apple-macos14.0` 编译 arm64-only 的桥接
+（目标 macOS 14.0+，仅 Apple Silicon），放进 App 内部。
 
 只在调试时手动编译：
 
 ```bash
 cd bridge
-swiftc -swift-version 5 -o pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
+swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -o pcm2blackhole main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
   -framework AVFoundation -framework CoreAudio
 ```
 

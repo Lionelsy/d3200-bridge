@@ -11,9 +11,10 @@
 #      THIRD-PARTY.md
 #   4. upstream notices — soundcore-manager (MIT) and blackhole-src
 #      (GPL-3.0-only modified build) kept intact
-#   5. LICENSES/ — vendored texts present (including the native engine
-#      components), LICENSES/native-dependencies.tsv well-formed, and
-#      SHA256SUMS verifies
+#   5. LICENSES/ — vendored texts present (including the SwiftPM engine
+#      license families, NOTICE/ACKNOWLEDGMENTS, Swift Runtime and XKCP
+#      explanation), LICENSES/native-dependencies.tsv well-formed, stale
+#      engine license texts absent, and SHA256SUMS verifies
 #   6. no draft / candidate / placeholder wording in license-facing docs
 #   7. packaging docs agree with packaging/product.env, and the public tree
 #      contains no preview bundle ID, private-doc reference or personal path
@@ -158,25 +159,70 @@ lacks NOTICE "禁止再许可" "NOTICE no longer prohibits sublicensing"
 # ---------------------------------------------------------------------------
 group "3 THIRD-PARTY.md (third-party inventory)"
 for comp in "flutter_opus" "libopus" "pointycastle" "Material Icons" \
-  "pcm2text" "transcribe.cpp" "ggml" "miniz" "silero_vad"; do
+  "pcm2text" "mlx-swift" "mlx-audio-swift" "swift-transformers" \
+  "swift-huggingface" "swift-jinja" "swift-crypto" "swift-asn1" \
+  "swift-collections" "swift-numerics" "EventSource" "yyjson" "zstd" \
+  "Cmlx.xcframework" "MLX" "mlx-c" "fmt" "nlohmann/json" "metal-cpp" \
+  "PocketFFT" "BoringSSL" "XKCP" "libswiftCompatibilitySpan"; do
   has THIRD-PARTY.md "$comp" "THIRD-PARTY.md lists $comp"
 done
 has THIRD-PARTY.md "全部软件依赖均采用 OSI 认可的开源许可" "THIRD-PARTY.md states all software dependencies use OSI-approved licenses"
 has THIRD-PARTY.md "native-dependencies.tsv" "THIRD-PARTY.md references native-dependencies.tsv"
-has THIRD-PARTY.md "LICENSES/transcribe.cpp-0.6.0-LICENSE.txt" "THIRD-PARTY.md references the transcribe.cpp license text"
-has THIRD-PARTY.md "LICENSES/ggml-LICENSE.txt" "THIRD-PARTY.md references the ggml license text"
-has THIRD-PARTY.md "LICENSES/miniz-LICENSE.txt" "THIRD-PARTY.md references the miniz license text"
-has THIRD-PARTY.md "LICENSES/silero_vad-LICENSE.txt" "THIRD-PARTY.md references the silero_vad license text"
+has THIRD-PARTY.md "engine/Package.resolved" "THIRD-PARTY.md references engine/Package.resolved"
+for f in \
+  MIT-LICENSE.txt \
+  Apache-2.0-LICENSE.txt \
+  BSD-3-Clause-LICENSE.txt \
+  Swift-Runtime-LICENSE.txt \
+  swift-crypto-NOTICE.txt \
+  swift-asn1-NOTICE.txt \
+  mlx-swift-ACKNOWLEDGMENTS.txt \
+  XKCP-NOTICE.txt; do
+  has THIRD-PARTY.md "LICENSES/$f" "THIRD-PARTY.md references LICENSES/$f"
+done
 has THIRD-PARTY.md "未使用任何第三方 HTTP 库" "THIRD-PARTY.md states pcm2text uses no third-party HTTP library"
 has THIRD-PARTY.md "模型权重不进入仓库，也不随仓库捆绑" "THIRD-PARTY.md states model weights are not bundled"
 has THIRD-PARTY.md "可选下载" "THIRD-PARTY.md marks model weights as optional downloads"
-has THIRD-PARTY.md "transcribe-native-0.6.0-macos-arm64-metal.tar.gz" "THIRD-PARTY.md records the pinned upstream release artifacts"
-has THIRD-PARTY.md "transcribe-native-0.6.0-macos-x86_64-cpu.tar.gz" "THIRD-PARTY.md records the pinned x86_64 upstream release artifact"
+has THIRD-PARTY.md "096f91a34e760cf1b255a9c9bcad4131f9a6b856bb2ea0b460ce353d4610531d" "THIRD-PARTY.md records the pinned Cmlx.xcframework SHA-256"
+has THIRD-PARTY.md "Swift Runtime Library Exception" "THIRD-PARTY.md records the Swift Runtime Library Exception"
+has THIRD-PARTY.md "Acknowledgments.pdf" "THIRD-PARTY.md records the Swift runtime license provenance"
+has THIRD-PARTY.md "CC0" "THIRD-PARTY.md documents XKCP CC0/non-OSI status"
+has THIRD-PARTY.md "未链接" "THIRD-PARTY.md records XKCP is not linked"
+has THIRD-PARTY.md "符号/字符串数为 0" "THIRD-PARTY.md records zero XKCP symbols/strings"
 lacks THIRD-PARTY.md "禁止二进制分发" "no false claim that binary distribution is forbidden"
 has THIRD-PARTY.md "BSD-3-Clause" "libopus/Flutter licenses inventoried"
 has THIRD-PARTY.md "CC BY 4.0" "Material Icons CC BY 4.0 stated"
 has THIRD-PARTY.md "GPLv3 §6" "GPL corresponding-source mechanism stated"
 has THIRD-PARTY.md "对应源码" "GPL corresponding source requirement stated"
+for mid in \
+  cohere-transcribe-2.0-nano-8bit \
+  qwen3-asr-0.6b-8bit \
+  qwen3-asr-1.7b-8bit \
+  glm-asr-nano-2512-4bit \
+  whisper-large-v3-turbo-asr-8bit; do
+  has THIRD-PARTY.md "$mid" "THIRD-PARTY.md lists model $mid"
+done
+has THIRD-PARTY.md "mlx-community" "THIRD-PARTY.md names the mlx-community model source"
+has THIRD-PARTY.md "safetensors" "THIRD-PARTY.md describes safetensors model weights"
+for size in "568,348,043 B" "1,010,771,234 B" "2,467,856,503 B" "1,288,403,898 B" "868,345,830 B"; do
+  has THIRD-PARTY.md "$size" "THIRD-PARTY.md records model size $size"
+done
+has THIRD-PARTY.md "a672c2ff33b580749bd81473b4526a1a0b021e9f" "THIRD-PARTY.md records Cohere model revision"
+has THIRD-PARTY.md "89e96d92ba34aca20b3e29fb10cc284097d1219f" "THIRD-PARTY.md records Qwen3-ASR-0.6B model revision"
+has THIRD-PARTY.md "a8379a2e2f9e313c9292cdf1af4055ab56d50d55" "THIRD-PARTY.md records Qwen3-ASR-1.7B model revision"
+has THIRD-PARTY.md "35553fa5bebfcc3ece3ce7d47b98827cb0ac9eef" "THIRD-PARTY.md records GLM-ASR model revision"
+has THIRD-PARTY.md "f0fca477e0a885ef4a61088d6cbbc8fc25e53268" "THIRD-PARTY.md records Whisper model revision"
+lacks THIRD-PARTY.md "transcribe.cpp" "THIRD-PARTY.md no longer lists transcribe.cpp"
+lacks THIRD-PARTY.md "ggml" "THIRD-PARTY.md no longer lists ggml"
+lacks THIRD-PARTY.md "miniz" "THIRD-PARTY.md no longer lists miniz"
+lacks THIRD-PARTY.md "silero_vad" "THIRD-PARTY.md no longer lists silero_vad"
+lacks THIRD-PARTY.md "GGUF" "THIRD-PARTY.md no longer describes GGUF models"
+lacks THIRD-PARTY.md ".gguf" "THIRD-PARTY.md no longer lists .gguf files"
+lacks THIRD-PARTY.md "handy-computer/" "THIRD-PARTY.md no longer lists handy-computer repositories"
+lacks THIRD-PARTY.md "transcribe-native-0.6.0" "THIRD-PARTY.md no longer records transcribe-native artifacts"
+for old_mid in whisper-base-q8_0 qwen3-asr-0.6b-q4km qwen3-asr-1.7b-q4km whisper-large-v3-turbo-q5km; do
+  lacks THIRD-PARTY.md "$old_mid" "THIRD-PARTY.md no longer lists old model $old_mid"
+done
 # Reverse assertions: stale FlutterBluePlus / non-commercial wording must be
 # gone. Never match bare "商业许可": the required OSI sentence contains
 # "非商业许可".
@@ -314,10 +360,14 @@ for f in \
   MaterialIcons-ATTRIBUTION.txt \
   pointycastle-4.0.0-LICENSE.txt \
   pointycastle-4.0.0-LICENSE-scrypt.txt \
-  transcribe.cpp-0.6.0-LICENSE.txt \
-  ggml-LICENSE.txt \
-  miniz-LICENSE.txt \
-  silero_vad-LICENSE.txt \
+  MIT-LICENSE.txt \
+  Apache-2.0-LICENSE.txt \
+  BSD-3-Clause-LICENSE.txt \
+  Swift-Runtime-LICENSE.txt \
+  swift-crypto-NOTICE.txt \
+  swift-asn1-NOTICE.txt \
+  mlx-swift-ACKNOWLEDGMENTS.txt \
+  XKCP-NOTICE.txt \
   pub-dependencies.tsv \
   native-dependencies.tsv; do
   if [ -s "LICENSES/$f" ]; then
@@ -326,27 +376,95 @@ for f in \
     fail "LICENSES/$f missing or empty"
   fi
 done
-# Native engine license texts: attribution lines and the MIT grant/disclaimer
-# must be intact (miniz uses the MIT-equivalent permission text without the
-# "MIT License" title, so check its copyright + grant + disclaimer instead).
-has LICENSES/transcribe.cpp-0.6.0-LICENSE.txt "MIT License" "transcribe.cpp license text is MIT"
-has LICENSES/transcribe.cpp-0.6.0-LICENSE.txt "Copyright (c) 2026 The transcribe.cpp authors" "transcribe.cpp license keeps upstream copyright"
-has LICENSES/transcribe.cpp-0.6.0-LICENSE.txt "Permission is hereby granted, free of charge" "transcribe.cpp license keeps MIT grant"
-has LICENSES/transcribe.cpp-0.6.0-LICENSE.txt "THE SOFTWARE IS PROVIDED" "transcribe.cpp license keeps MIT disclaimer"
-has LICENSES/ggml-LICENSE.txt "MIT License" "ggml license text is MIT"
-has LICENSES/ggml-LICENSE.txt "Copyright (c) 2023-2026 The ggml authors" "ggml license keeps upstream copyright"
-has LICENSES/ggml-LICENSE.txt "Permission is hereby granted, free of charge" "ggml license keeps MIT grant"
-has LICENSES/ggml-LICENSE.txt "THE SOFTWARE IS PROVIDED" "ggml license keeps MIT disclaimer"
-has LICENSES/miniz-LICENSE.txt "Copyright 2013-2014 RAD Game Tools and Valve Software" "miniz license keeps upstream copyright"
-has LICENSES/miniz-LICENSE.txt "Permission is hereby granted, free of charge" "miniz license keeps MIT grant"
-has LICENSES/miniz-LICENSE.txt "THE SOFTWARE IS PROVIDED" "miniz license keeps MIT disclaimer"
-has LICENSES/silero_vad-LICENSE.txt "MIT License" "silero_vad license text is MIT"
-has LICENSES/silero_vad-LICENSE.txt "Copyright (c) 2020-present Silero Team" "silero_vad license keeps upstream copyright"
-has LICENSES/silero_vad-LICENSE.txt "Permission is hereby granted, free of charge" "silero_vad license keeps MIT grant"
-has LICENSES/silero_vad-LICENSE.txt "THE SOFTWARE IS PROVIDED" "silero_vad license keeps MIT disclaimer"
+# The old four-component engine license texts must stay removed.
+for f in \
+  transcribe.cpp-0.6.0-LICENSE.txt \
+  ggml-LICENSE.txt \
+  miniz-LICENSE.txt \
+  silero_vad-LICENSE.txt; do
+  if [ -e "LICENSES/$f" ]; then
+    fail "obsolete engine license text still present: LICENSES/$f"
+  else
+    pass "obsolete engine license text removed: LICENSES/$f"
+  fi
+done
+# Deduplicated MIT family text and attributions.
+has LICENSES/MIT-LICENSE.txt "MIT License" "MIT license text carries the MIT title"
+has LICENSES/MIT-LICENSE.txt "- mlx-swift: Copyright (c) 2023 ml-explore" "MIT license keeps mlx-swift attribution"
+has LICENSES/MIT-LICENSE.txt "- mlx-audio-swift: Copyright (c) 2025 Prince Canuma" "MIT license keeps mlx-audio-swift attribution"
+has LICENSES/MIT-LICENSE.txt "- MLX: Copyright © 2023 Apple Inc." "MIT license keeps MLX attribution"
+has LICENSES/MIT-LICENSE.txt "- mlx-c: Copyright (c) 2023 ml-explore" "MIT license keeps mlx-c attribution"
+has LICENSES/MIT-LICENSE.txt "- {fmt}: Copyright (c) 2012 - present, Victor Zverovich and {fmt} contributors" "MIT license keeps {fmt} attribution"
+has LICENSES/MIT-LICENSE.txt "- nlohmann/json: Copyright (c) 2013-2022 Niels Lohmann" "MIT license keeps nlohmann/json attribution"
+has LICENSES/MIT-LICENSE.txt "- EventSource: Copyright 2025 Mattt (https://mat.tt)" "MIT license keeps EventSource attribution"
+has LICENSES/MIT-LICENSE.txt "- yyjson: Copyright (c) 2020 YaoYuan" "MIT license keeps yyjson attribution"
+has LICENSES/MIT-LICENSE.txt "Permission is hereby granted, free of charge" "MIT license keeps MIT grant"
+has LICENSES/MIT-LICENSE.txt "THE SOFTWARE IS PROVIDED" "MIT license keeps MIT disclaimer"
+has LICENSES/MIT-LICENSE.txt "Optional exception from the {fmt} license" "MIT license keeps the {fmt} optional exception"
+# Deduplicated Apache-2.0 text and component attributions.
+has LICENSES/Apache-2.0-LICENSE.txt "Apache License" "Apache license text is Apache-2.0"
+has LICENSES/Apache-2.0-LICENSE.txt "Version 2.0, January 2004" "Apache license text is Version 2.0"
+has LICENSES/Apache-2.0-LICENSE.txt "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION" "Apache license keeps its terms"
+has LICENSES/Apache-2.0-LICENSE.txt "http://www.apache.org/licenses/LICENSE-2.0" "Apache license keeps license URL"
+has LICENSES/Apache-2.0-LICENSE.txt "Component attributions covered by this file" "Apache license carries component attributions"
+has LICENSES/Apache-2.0-LICENSE.txt "Copyright 2022 Hugging Face SAS." "Apache license keeps Hugging Face 2022 copyright"
+has LICENSES/Apache-2.0-LICENSE.txt "Copyright 2025 Hugging Face SAS." "Apache license keeps Hugging Face 2025 copyright"
+has LICENSES/Apache-2.0-LICENSE.txt "Copyright 2019 Apple Inc. and the SwiftCrypto project" "Apache license keeps swift-crypto copyright"
+has LICENSES/Apache-2.0-LICENSE.txt "Copyright 2022 The SwiftASN1 Project" "Apache license keeps swift-asn1 copyright"
+has LICENSES/Apache-2.0-LICENSE.txt "Copyright (c) 2021-2026 Apple Inc." "Apache license keeps swift-collections copyright"
+has LICENSES/Apache-2.0-LICENSE.txt "Copyright (c) 2019-2025 Apple Inc." "Apache license keeps swift-numerics copyright"
+has LICENSES/Apache-2.0-LICENSE.txt "Copyright © 2023 Apple Inc." "Apache license keeps metal-cpp copyright"
+has LICENSES/Apache-2.0-LICENSE.txt "Copyright 1995-2016 The" "Apache license keeps BoringSSL copyright"
+has LICENSES/Apache-2.0-LICENSE.txt "OpenSSL Project Authors" "Apache license keeps OpenSSL attribution"
+# Zstandard BSD-3-Clause text.
+has LICENSES/BSD-3-Clause-LICENSE.txt "BSD License" "BSD license text carries the BSD title"
+has LICENSES/BSD-3-Clause-LICENSE.txt "For Zstandard software" "BSD license text is Zstandard's license"
+has LICENSES/BSD-3-Clause-LICENSE.txt "Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved." "BSD license keeps zstd copyright"
+has LICENSES/BSD-3-Clause-LICENSE.txt "Redistribution and use in source and binary forms" "BSD license keeps redistribution terms"
+has LICENSES/BSD-3-Clause-LICENSE.txt "Neither the name Facebook, nor Meta" "BSD license keeps non-endorsement clause"
+has LICENSES/BSD-3-Clause-LICENSE.txt "THIS SOFTWARE IS PROVIDED" "BSD license keeps warranty disclaimer"
+# Swift runtime license provenance and exception.
+has LICENSES/Swift-Runtime-LICENSE.txt "Swift Runtime Library License" "Swift runtime license title present"
+has LICENSES/Swift-Runtime-LICENSE.txt "libswiftCompatibilitySpan.dylib" "Swift runtime license names the shim dylib"
+has LICENSES/Swift-Runtime-LICENSE.txt "does not ship a standalone LICENSE.txt" "Swift runtime license records the missing standalone toolchain file"
+has LICENSES/Swift-Runtime-LICENSE.txt "Apple Inc. and the Swift project authors ( Swift )" "Swift runtime license keeps Apple attribution"
+has LICENSES/Swift-Runtime-LICENSE.txt "Copyright © 2014-2015 Apple Inc. and the Swift project authors" "Swift runtime license keeps copyright line"
+has LICENSES/Swift-Runtime-LICENSE.txt "Licensed under Apache License v2.0 with Runtime Library Exception." "Swift runtime license states Apache-2.0 with exception"
+has LICENSES/Swift-Runtime-LICENSE.txt "Runtime Library Exception to the Apache 2.0 License:" "Swift runtime license carries exception heading"
+has LICENSES/Swift-Runtime-LICENSE.txt "Sections 4(a), 4(b) and 4(d)" "Swift runtime license carries exception text"
+has LICENSES/Swift-Runtime-LICENSE.txt "Acknowledgments.pdf" "Swift runtime license records Xcode Acknowledgements.pdf provenance"
+has LICENSES/Swift-Runtime-LICENSE.txt "08d855918383e2b661381a593c0a7d1f4760a19b393b982d5ba11f930e1a81f1" "Swift runtime license records Acknowledgments.pdf SHA-256"
+# Upstream NOTICE files kept verbatim.
+has LICENSES/swift-crypto-NOTICE.txt "The SwiftCrypto Project" "swift-crypto NOTICE present"
+has LICENSES/swift-crypto-NOTICE.txt "Copyright 2019 The SwiftCrypto Project" "swift-crypto NOTICE keeps copyright"
+has LICENSES/swift-crypto-NOTICE.txt "wycheproof" "swift-crypto NOTICE keeps wycheproof attribution"
+has LICENSES/swift-crypto-NOTICE.txt "swift-nio" "swift-crypto NOTICE keeps swift-nio attribution"
+has LICENSES/swift-asn1-NOTICE.txt "The SwiftASN1 Project" "swift-asn1 NOTICE present"
+has LICENSES/swift-asn1-NOTICE.txt "Copyright 2022 The SwiftASN1 Project" "swift-asn1 NOTICE keeps copyright"
+has LICENSES/swift-asn1-NOTICE.txt "swift-nio" "swift-asn1 NOTICE keeps swift-nio attribution"
+has LICENSES/swift-asn1-NOTICE.txt "swift-openapi-generator" "swift-asn1 NOTICE keeps swift-openapi-generator attribution"
+# mlx-swift bundled acknowledgments (PocketFFT / metal-cpp / nlohmann json).
+has LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt "## PocketFFT" "mlx-swift acknowledgments keep PocketFFT"
+has LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt "Copyright (C) 2010-2018 Max-Planck-Society" "mlx-swift acknowledgments keep PocketFFT copyright"
+has LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt "## metal-cpp" "mlx-swift acknowledgments keep metal-cpp"
+has LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt "Apache License" "mlx-swift acknowledgments keep metal-cpp Apache text"
+has LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt "## nlohmann json" "mlx-swift acknowledgments keep nlohmann json"
+has LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt "Copyright (c) 2013-2022 Niels Lohmann" "mlx-swift acknowledgments keep nlohmann json copyright"
+# XKCP source-vendored CC0 explanation and non-linkage evidence.
+has LICENSES/XKCP-NOTICE.txt "XKCP (eXtended Keccak Code Package)" "XKCP notice present"
+has LICENSES/XKCP-NOTICE.txt "heads/master-0-g11297f5" "XKCP notice records the vendored revision"
+has LICENSES/XKCP-NOTICE.txt "http://creativecommons.org/publicdomain/zero/1.0/" "XKCP notice reproduces the CC0 waiver URL"
+has LICENSES/XKCP-NOTICE.txt "CC0 1.0" "XKCP notice documents CC0 1.0"
+has LICENSES/XKCP-NOTICE.txt "not an OSI-approved open-source" "XKCP notice states CC0 is not OSI-approved"
+has LICENSES/XKCP-NOTICE.txt "Brian Gladman" "XKCP notice keeps Brian Gladman license"
+has LICENSES/XKCP-NOTICE.txt "Non-linkage statement" "XKCP notice carries the non-linkage statement"
+has LICENSES/XKCP-NOTICE.txt "XKCP is NOT linked" "XKCP notice states XKCP is not linked"
+has LICENSES/XKCP-NOTICE.txt "XKCP|Keccak|Kangaroo|FIPS202" "XKCP notice records the symbol pattern"
+has LICENSES/XKCP-NOTICE.txt "zero such matches" "XKCP notice records zero symbol/string matches"
+has LICENSES/XKCP-NOTICE.txt "CryptoKit" "XKCP notice records the macOS CryptoKit path"
 
 # Native dependency TSV: 7 columns in the pub-TSV shape, explicit fields and
-# the four engine components must be present.
+# all 22 SwiftPM/artifact/vendored components must be present.
 if [ -s LICENSES/native-dependencies.tsv ]; then
   if awk -F'\t' '
     $1 == "name" && $2 == "version" && $3 == "direct" && $4 == "license" && $5 == "origin" && $6 == "obligations" && $7 == "notes" { found = 1 }
@@ -365,17 +483,54 @@ if [ -s LICENSES/native-dependencies.tsv ]; then
     }
     END { exit bad }
   ' LICENSES/native-dependencies.tsv 2>/dev/null || true)"
-  if [ -z "$native_tsv_errors" ] && [ "$(awk -F'\t' '/^#/ { next } $1 == "name" && $2 == "version" { next } NF == 7 { n++ } END { print n + 0 }' LICENSES/native-dependencies.tsv)" -gt 0 ]; then
-    pass "native-dependencies.tsv rows have 7 non-empty columns"
+  native_tsv_rows="$(awk -F'\t' '/^#/ { next } $1 == "name" && $2 == "version" { next } NF == 7 { n++ } END { print n + 0 }' LICENSES/native-dependencies.tsv)"
+  if [ -z "$native_tsv_errors" ] && [ "$native_tsv_rows" -eq 22 ]; then
+    pass "native-dependencies.tsv rows have 7 non-empty columns (22 components)"
+  elif [ -z "$native_tsv_errors" ] && [ "$native_tsv_rows" -gt 0 ]; then
+    fail "native-dependencies.tsv has $native_tsv_rows component rows, expected 22"
   else
     fail "native-dependencies.tsv has malformed or empty rows (${native_tsv_errors:-no data rows})"
   fi
-  for comp in transcribe.cpp ggml miniz silero_vad; do
+  for comp in \
+    mlx-swift mlx-audio-swift swift-transformers swift-huggingface swift-jinja \
+    swift-crypto swift-asn1 swift-collections swift-numerics EventSource yyjson \
+    zstd Cmlx.xcframework MLX mlx-c fmt nlohmann/json metal-cpp PocketFFT \
+    BoringSSL XKCP libswiftCompatibilitySpan; do
     lic="$(awk -F'\t' -v c="$comp" '$1 == c { print $4 }' LICENSES/native-dependencies.tsv)"
     if [ -n "$lic" ]; then
       pass "native-dependencies.tsv lists $comp"
     else
       fail "native-dependencies.tsv is missing required component $comp"
+    fi
+  done
+  xkcp_lic="$(awk -F'\t' '$1 == "XKCP" { print $4 }' LICENSES/native-dependencies.tsv)"
+  xkcp_notes="$(awk -F'\t' '$1 == "XKCP" { print $7 }' LICENSES/native-dependencies.tsv)"
+  if [ "$xkcp_lic" = "CC0-1.0" ]; then
+    pass "native-dependencies.tsv records XKCP as CC0-1.0"
+  else
+    fail "native-dependencies.tsv XKCP license is not CC0-1.0: ${xkcp_lic:-missing}"
+  fi
+  if printf '%s\n' "$xkcp_notes" | grep -F '未链接' >/dev/null 2>&1 \
+     && printf '%s\n' "$xkcp_notes" | grep -F '符号' >/dev/null 2>&1; then
+    pass "native-dependencies.tsv XKCP notes record non-linkage and zero symbols"
+  else
+    fail "native-dependencies.tsv XKCP notes lack non-linkage/zero-symbol evidence"
+  fi
+  for pair in \
+    "mlx-swift:MIT" "mlx-audio-swift:MIT" "swift-transformers:Apache-2.0" \
+    "swift-huggingface:Apache-2.0" "swift-jinja:Apache-2.0" "swift-crypto:Apache-2.0" \
+    "swift-asn1:Apache-2.0" "swift-collections:Apache-2.0" "swift-numerics:Apache-2.0" \
+    "EventSource:MIT" "yyjson:MIT" "zstd:BSD-3-Clause" \
+    "Cmlx.xcframework:MIT + Apache-2.0 + BSD-3-Clause" "MLX:MIT" "mlx-c:MIT" \
+    "fmt:MIT" "nlohmann/json:MIT" "metal-cpp:Apache-2.0" "PocketFFT:BSD-3-Clause" \
+    "BoringSSL:Apache-2.0" "XKCP:CC0-1.0" "libswiftCompatibilitySpan:Apache-2.0"; do
+    cname="${pair%%:*}"
+    clic="${pair#*:}"
+    got="$(awk -F'\t' -v c="$cname" '$1 == c { print $4 }' LICENSES/native-dependencies.tsv)"
+    if [ "$got" = "$clic" ]; then
+      pass "native-dependencies.tsv license for $cname is $clic"
+    else
+      fail "native-dependencies.tsv license for $cname is ${got:-missing}, expected $clic"
     fi
   done
 else
@@ -447,10 +602,14 @@ else
 fi
 rm -f "$license_listed" "$license_listed.sorted" "$license_actual"
 for f in \
-  LICENSES/transcribe.cpp-0.6.0-LICENSE.txt \
-  LICENSES/ggml-LICENSE.txt \
-  LICENSES/miniz-LICENSE.txt \
-  LICENSES/silero_vad-LICENSE.txt \
+  LICENSES/MIT-LICENSE.txt \
+  LICENSES/Apache-2.0-LICENSE.txt \
+  LICENSES/BSD-3-Clause-LICENSE.txt \
+  LICENSES/Swift-Runtime-LICENSE.txt \
+  LICENSES/swift-crypto-NOTICE.txt \
+  LICENSES/swift-asn1-NOTICE.txt \
+  LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt \
+  LICENSES/XKCP-NOTICE.txt \
   LICENSES/native-dependencies.tsv; do
   if [ -f LICENSES/SHA256SUMS ] \
      && awk -v p="$f" 'length($1) == 64 && $1 ~ /^[0-9a-f]+$/ && $2 == p { found = 1 } END { exit !found }' LICENSES/SHA256SUMS 2>/dev/null; then

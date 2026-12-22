@@ -35,12 +35,18 @@ soundcore Work --BLE--> 本 App --PCM 48 kHz/16-bit/mono--> 127.0.0.1:17890
 - `lib/platform/bridge_health.dart`：把 helper 日志归并为 engine / TCP / readback 三轴
   健康状态（回读轴含空闲休眠态 `idle`，空闲时显示「正常（空闲）」且仍视为端到端就绪）。
 - `lib/platform/transcription_engine_service.dart`：按需启动并监督
-  `Contents/Resources/pcm2text`（`--parent-pid`、`--port 0`、每次启动生成随机 token 经 stdin
-  以 `--token-stdin` 传入，不出现在进程参数），解析 stderr 生命周期标记并只暴露回环端点；`lib/platform/transcription_model_catalog.dart`
-  是 4 档 OSI 模型的纯数据目录，`lib/platform/transcription_model_store.dart` 负责按需
-  下载、`.part` 续传、固定字节数 / SHA-256 / GGUF 魔数校验与 `manifest.json`；
-  `lib/platform/model_transfer.dart` 是原生 `soundcore/modelTransfer` 通道封装
-  （可用空间、系统代理与防休眠活动）。
+  `Contents/Resources/pcm2text`（arm64 / macOS 14.0+ 的 Swift MLX helper，随包
+  `Contents/Resources/pcm2text-libs/{Cmlx.framework,libswiftCompatibilitySpan.dylib}`；
+  `--parent-pid`、`--host 127.0.0.1`、`--port 0`、`--token-stdin`、`--model <模型目录>`、
+  `--language`、`--idle-timeout`，可选 `--context` / `--max-seconds`；每次启动生成随机 token
+  经 stdin 以 `--token-stdin` 传入，不出现在进程参数），解析 stderr 生命周期标记并只暴露
+  回环端点；`lib/platform/transcription_model_catalog.dart` 是 5 档 OSI 许可
+  `mlx-community` MLX safetensors 模型目录的纯数据目录（约 0.57–2.47 GB），
+  `lib/platform/transcription_model_store.dart` 负责按需下载多文件模型到
+  `transcription-models/<modelId>/model/`、`.staging/<runId>` 下的 `.part` 续传、逐文件
+  字节数 / SHA-256 校验、整体原子提交与 `manifest.json`（schema 2 /
+  `catalogVersion=2`）；`lib/platform/model_transfer.dart` 是原生 `soundcore/modelTransfer`
+  通道封装（可用空间、系统代理与防休眠活动）。
 - `lib/platform/main_window_visibility.dart`：`soundcore/window` 的原生主窗口可见性窄信号
   （`mainWindowVisible` 查询与 `windowVisibilityChanged` 推送），供主窗口提醒横幅判断窗口
   是否真的可见；`lib/platform/system_notification.dart` 管理应用内提醒与只读事件流。
@@ -51,7 +57,7 @@ soundcore Work --BLE--> 本 App --PCM 48 kHz/16-bit/mono--> 127.0.0.1:17890
 
 ## 平台
 
-- **只维护 macOS**（部署目标 12.0，产品名 `D3200 Bridge`）。
+- **只维护 macOS**（部署目标 14.0、arm64-only，产品名 `D3200 Bridge`）。
 - 上游移动端工程不在本仓库中，也不在支持范围内。
 
 ## 目录
@@ -100,8 +106,8 @@ open "build/macos/Build/Products/Debug/D3200 Bridge.app"
 > 构建，避免与新 App 争用 17890 端口。
 
 > 单独 `flutter build` **不会**重编/重嵌 `Contents/Resources/pcm2blackhole` 与
-> `Contents/Resources/pcm2text`（以及可选的 `pcm2text-libs/`）；发布或验收必须从仓库根目录走
-> `packaging/build-installer.sh --build-app`，它会重编、重嵌并重签。
+> `Contents/Resources/pcm2text`（以及固定的 `Contents/Resources/pcm2text-libs/` 两个 sidecar）；
+> 发布或验收必须从仓库根目录走 `packaging/build-installer.sh --build-app`，它会重编、重嵌并重签。
 > 从源码构建与打包见 [docs/install-from-source.md](../docs/install-from-source.md)；安装与卸载见 [INSTALL.md](../INSTALL.md)；升级与迁移见 [docs/migrate-from-preview.md](../docs/migrate-from-preview.md)。
 
 ## 测试
@@ -130,8 +136,9 @@ flutter test
   （`monitorSleepWhenIdle`，设置 → 诊断「空闲时暂停回读监听」，默认开启）；
 - 实时电平与 3 秒试音自检（实测 RMS / 峰值、推荐声场与一键切换）；
 - 离线转写（本地 `.opus` 直解）与 ASR 快速预设、测试上传、API Key 显隐与未保存提示；
-- 内置本地转写引擎（独立 helper `pcm2text`）与本地模型管理：4 档 OSI 模型按需一键下载、
-  固定字节数 / SHA-256 / GGUF 魔数校验、`.part` 续传与删除；默认不启动、不下载权重；
+- 内置本地转写引擎（独立 Swift MLX helper `pcm2text`）与本地模型管理：5 档 OSI 许可的
+  `mlx-community` MLX safetensors 模型目录按需一键下载、逐文件字节数与 SHA-256 校验、
+  整体原子提交、`.part` 续传与删除；默认不启动、不下载权重；
 - 应用内提醒（提示音、状态栏未读红点、菜单栏「最近提醒」）、主窗口提醒横幅及其原生主窗口
   可见性信号（`soundcore/window`）；不使用系统通知中心；
 - 默认输入检测与引导切换（`autoRestoreDefaultInput` 默认输入守卫、设置页与首页 / 菜单栏
@@ -160,22 +167,30 @@ flutter test
 （独立 helper `pcm2text` + 用户按需下载的 OSI 模型）、OpenAI 兼容、原生 `/inference` 与
 多家云端服务商适配器。云端适配器仅通过本地假服务完成离线契约测试，未使用真实服务账号或
 真实网络做端到端验证；服务商接口、模型可用性、配额与计费以官方为准，启用前请用「发送测试
-音频」核对并阅读对应隐私政策。**除内置本地 helper `pcm2text` 外，本仓库与安装包不内置云端 ASR 服务端或模型权重**（`*.gguf`
-不入库、不随源码归档分发）；本地引擎 `pcm2text` 由 `engine/` 源码构建并随 App 分发，它是
+音频」核对并阅读对应隐私政策。**除内置本地 helper `pcm2text` 外，本仓库与安装包不内置云端 ASR 服务端或模型权重**（`*.safetensors`
+权重文件不入库、不随源码归档或安装包分发）；本地引擎 `pcm2text` 由 `engine/` 源码构建并随 App 分发，它是
 可选功能，不属于麦克风链路。
 
-内置本地引擎（默认不启动、不下载权重）：在「设置 → 实时转写 → 本地引擎」可从 4 档 OSI
-开源模型（Whisper base Q8_0、Qwen3-ASR-0.6B Q4_K_M（推荐）、Qwen3-ASR-1.7B Q4_K_M、
-Whisper large-v3-turbo Q5_K_M；Apache-2.0 或 MIT）中一键下载到 App 容器
-`Library/Application Support/AnkerRecorder/transcription-models/<modelId>/<fileName>`；
-下载前要求可用空间 ≥1.2×，完成后校验固定字节数、SHA-256 与 GGUF 魔数并写入 `manifest.json`，
-支持 `.part` 续传与删除，自定义镜像仍按固定 SHA-256 校验。helper 只监听回环 `127.0.0.1`
-的动态端口（`--port 0`），每次启动生成随机 token（仅内存保存、不落盘、不写入日志，经 stdin
-管道以 `--token-stdin` 传给同机 helper，不出现在进程参数中），所有请求含 `/health` 都要求
-`X-D3200-Token`，缺失或错误返回 401；
-无出站网络连接；空闲 120 秒（可配置 30–1800 秒）自动退出，可在设置页「立即释放」，父进程
-退出时也会自停。本地转写时音频只在本机回环传输，不上传到外网。真实 App 内的模型下载、
-沙箱内 helper 启动与真实语音转写质量 / 长时稳定性仍待真机确认。
+内置本地引擎（默认不启动、不下载权重；当前 `main` / 下一版本未发布，`v1.3.0` 发布包不含）：在
+「设置 → 实时转写 → 本地引擎」可从 5 档 OSI 许可的 `mlx-community` MLX safetensors 模型目录中
+一键下载到 App 容器 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/model/`：
+`cohere-transcribe-2.0-nano-8bit`（轻量/快速，11 文件，约 568 MB，Apache-2.0）、
+`qwen3-asr-0.6b-8bit`（默认推荐，9 文件，约 1.01 GB，Apache-2.0）、
+`qwen3-asr-1.7b-8bit`（旗舰，9 文件，约 2.47 GB，Apache-2.0）、
+`glm-asr-nano-2512-4bit`（粤语/方言，5 文件，约 1.29 GB，MIT）与
+`whisper-large-v3-turbo-asr-8bit`（多语言，12 文件，约 868 MB，MIT）；单档体积约 0.57–2.47 GB，
+每档固定完整修订与逐文件字节数 / SHA-256。下载前要求可用空间 ≥1.2×，先写入
+`.staging/<runId>/` 下的 `.part`（支持续传），逐文件校验通过后整体原子提交为 `model/` 并写入
+`manifest.json`（schema 2 / `catalogVersion=2`），支持删除与旧单文件清单迁移清理，自定义镜像仍按
+固定逐文件 SHA-256 校验。helper（Swift MLX，arm64 / macOS 14.0+，随包 `Cmlx.framework` 与
+`libswiftCompatibilitySpan.dylib`）只监听回环 `127.0.0.1` 的动态端口（`--port 0`），每次启动生成
+随机 token（仅内存保存、不落盘、不写入日志，经 stdin 管道以 `--token-stdin` 传给同机 helper，
+不出现在进程参数中），所有请求含 `/health` 都要求 `X-D3200-Token`，缺失或错误返回 401；
+模型加载后先做 1 秒静音预热才进入 `ready`，加载与预热期间 `/health` 返回 503；无出站网络连接；
+`--context` / 热词仅对 Qwen3-ASR 生效，Cohere 只接受 ISO 语言码（非法值返回 HTTP 400）；
+空闲 120 秒（可配置 30–1800 秒）自动退出，可在设置页「立即释放」，父进程退出时也会自停。
+本地转写时音频只在本机回环传输，不上传到外网。真实 App 内的模型下载、沙箱内 helper 启动、
+真实 D3200 音频转写质量 / 长时稳定性以及 macOS 14 / 15 实机运行仍待真机确认。
 
 设置页内置 17 条预设（本地 / 自定义 / 云端），包括 OpenAI、Groq、SiliconFlow、Together、
 Mistral、自定义 OpenAI 兼容服务、本地免 Key 服务（`http://127.0.0.1:8390`）、whisper.cpp
@@ -203,7 +218,7 @@ ASR 配置（包括本地引擎 profile；模型未下载时会提示先下载�
 - [docs/install-from-source.md](../docs/install-from-source.md)：从源码构建 App、驱动与安装包。
 - [docs/migrate-from-preview.md](../docs/migrate-from-preview.md)：从旧版升级与迁移。
 - [../bridge/README.md](../bridge/README.md)：桥接原理与调试。
-- [../engine/README.md](../engine/README.md)：本地转写 helper `pcm2text` 的接口、生命周期标记与构建测试说明。
+- [../engine/README.md](../engine/README.md)：本地转写 helper `pcm2text`（Swift MLX）的接口、模型家族、生命周期标记、分发与离线构建测试说明。
 - [../examples/asr-shims/README.md](../examples/asr-shims/README.md)：可选本地 ASR 示例（whisper.cpp 直连与 mlx-whisper shim）。
 - [../packaging/README.md](../packaging/README.md)：打包与安装包。
 - [../docs/contributing/verification.md](../docs/contributing/verification.md)：验证门禁。
@@ -219,6 +234,6 @@ ASR 配置（包括本地引擎 profile；模型未下载时会提示先下载�
 与品牌素材不重新许可，与本目录的 MIT 代码不冲突；`blackhole-src/README.md` 是本项目重写的
 驱动说明，按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。App 图标、App 内产品图
 与 BlackHole/Apple 图片不在本项目 MIT 或 GPL-3.0-only 授予范围内，权利归各自权利人。第三方
-依赖见根 [THIRD-PARTY.md](../THIRD-PARTY.md)：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
+依赖见根 [THIRD-PARTY.md](../THIRD-PARTY.md)：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件（含 `engine/Package.resolved` 固定的 SwiftPM 依赖与官方预编译 `Cmlx.xcframework` 内组件；`swift-crypto` 内 vendored 的 XKCP 为 CC0 且未被链接进 helper；用户按需下载的 5 档 `mlx-community` 模型权重 Apache-2.0 / MIT 不进入仓库、不随安装包分发，也不计入依赖树）。
 该句只陈述当前软件依赖树，BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件，Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。
 App 的 `PRODUCT_COPYRIGHT`（`macos/Runner/Configs/AppInfo.xcconfig`）应与上述署名保持一致。

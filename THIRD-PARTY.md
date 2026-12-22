@@ -5,12 +5,12 @@
 
 - 生成日期：2026-12-22
 - 适用基线：当前发布版本 `v1.3.0`（`1.3.0+14`，发布 tag `v1.3.0`）对应本文件所述的 102 包
-  全 OSI 依赖清单；当前 `main` / 下一版本未发布源码树另含 4 个原生转写引擎组件
-  （`engine/`，均为 MIT），`v1.3.0` 发布资产不包含 `engine/` 或这些组件。更早的 `v1.2.1` tag
-  （提交 `7488b42`）的安装包与源码归档仍按当时的依赖清单与许可说明（含历史旧依赖），
-  不适用本文件当前清单。公开历史为单一根提交；首个公开版本记为 `1.1.5`。公开仓库：
-  <https://github.com/lionelsy/d3200-bridge>（以实际发布 tag 为准）；
-  Flutter 3.50.0 / Dart 3.14.0
+  全 OSI 依赖清单；当前 `main` / 下一版本未发布源码树另含 Swift MLX 本地转写引擎
+  （`engine/`，其 SwiftPM 传递依赖与 vendored 组件见第 6.1 节），`v1.3.0` 发布资产不包含
+  `engine/` 或这些组件。更早的 `v1.2.1` tag（提交 `7488b42`）的安装包与源码归档仍按当时
+  的依赖清单与许可说明（含历史旧依赖），不适用本文件当前清单。公开历史为单一根提交；
+  首个公开版本记为 `1.1.5`。公开仓库：<https://github.com/lionelsy/d3200-bridge>（以实际
+  发布 tag 为准）；Flutter 3.50.0 / Dart 3.14.0；引擎构建工具链 Xcode >= 26.3 / Swift >= 6.3
 - 许可状态：已定稿。根 `LICENSE` 是 MIT 全文加适用范围说明，自有代码
   Copyright (c) 2026 Lionelsy；`soundcore-manager/` 上游代码为 MIT（Copyright (c)
   2026 Rocky Shi）；`blackhole-src/` 中可构建驱动的代码与构建文件为 GPL-3.0-only；
@@ -28,16 +28,18 @@
 | `FLUTTER_ROOT` | `flutter --version --machine` 的 `flutterRoot` 字段 | Flutter 3.50.0 / Dart 3.14.0 |
 | `PUB_CACHE` | `${PUB_CACHE:-$HOME/.pub-cache}` | pub.dev 包缓存根目录 |
 | `OPUS_COPYING` | libopus 1.4 的 `COPYING` 文本；本仓库副本见 `LICENSES/libopus-COPYING.txt` | 已收录为 `LICENSES/libopus-COPYING.txt` |
+| `ENGINE_BUILD` | `engine/.build`（`engine/build-helper.sh` 的本地缓存目录，不提交入库） | SwiftPM checkouts 与解压后的 `Cmlx.xcframework` |
+| `XCODE_DEV_DIR` | `xcode-select -p` | Xcode 27.3（本机）；`libswiftCompatibilitySpan.dylib` 来源 |
 
 依赖版本以 `soundcore-manager/pubspec.lock` 为准。完整 102 项依赖索引见
 `LICENSES/pub-dependencies.tsv`（17 个直接依赖 + 85 个传递依赖，102 个唯一包名；
 文件共 104 行 = 1 行注释 + 1 行表头 + 102 行数据）；该 TSV 逐项给出组件、版本、
 直接/传递、许可证、来源、义务与备注。
 
-原生转写引擎组件索引见 `LICENSES/native-dependencies.tsv`（4 个组件：`transcribe.cpp`、
-`ggml`、`miniz`、`silero_vad`；文件共 6 行 = 1 行注释 + 1 行表头 + 4 行数据），列格式与
-`pub-dependencies.tsv` 相同，逐项给出组件、版本或类型、直接/传递、许可证、来源、义务与
-备注；与第 6.1 节表格一致。
+原生引擎依赖索引见 `LICENSES/native-dependencies.tsv`（22 个组件：13 个 SwiftPM / 二进制
+artifact 组件与 9 个 vendored 组件；文件共 24 行 = 1 行注释 + 1 行表头 + 22 行数据），
+列格式与 `pub-dependencies.tsv` 相同，逐项给出组件、版本或类型、直接/传递、许可证、来源、
+义务与备注；与第 6.1 节两个表格一致。
 
 ## 2. 组件总表
 
@@ -50,8 +52,8 @@
 | Flutter SDK / Dart SDK | Flutter 3.50.0 / Dart 3.14.0 | BSD-3-Clause | `$FLUTTER_ROOT/LICENSE` | 否 | 见 `LICENSES/Flutter-SDK-LICENSE.txt`；`NOTICES.Z` 另有引擎聚合声明 |
 | Material Icons（Google） | Flutter SDK 3.50.0 内置字体 | CC BY 4.0 | `$FLUTTER_ROOT/bin/cache/artifacts/material_fonts/MaterialIcons_LICENSE.txt` | 否 | 见 `LICENSES/MaterialIcons-LICENSE.txt` 与 `LICENSES/MaterialIcons-ATTRIBUTION.txt`；署名与许可链接见 `NOTICE` |
 | Dart / Flutter pub 依赖（其余） | 按 `pubspec.lock` | BSD-3-Clause / MIT / Apache-2.0 等 | pub.dev（逐项见 TSV） | 否 | 102 项完整索引见 `LICENSES/pub-dependencies.tsv` |
-| pcm2text（本地转写 helper） | 1.0.0（仓库 `engine/` 源码） | MIT（根 `LICENSE`） | 本地 `engine/`；构建脚本 `packaging/build-engine.sh` | 是（本项目自有） | 本地转写引擎 helper；未使用第三方 HTTP 库（HTTP/1.1 解析与回环服务器为自写 `engine/src/http.cpp`）；第三方原生组件见下一行与第 6.1 节 |
-| transcribe.cpp / ggml / miniz / silero_vad | transcribe.cpp 0.6.0（其余随其内嵌，vendored） | MIT | GitHub `handy-computer/transcribe.cpp` v0.6.0 官方发布件 | 否 | 本地转写后端及其内嵌组件；逐项索引见 `LICENSES/native-dependencies.tsv` 与第 6.1 节；许可全文见 `LICENSES/` |
+| pcm2text（本地转写 helper） | Swift MLX 实现（仓库 `engine/` 源码；依赖锁定见 `engine/Package.resolved`） | MIT（根 `LICENSE`） | 本地 `engine/`；构建脚本 `engine/build-helper.sh` / `packaging/build-engine.sh` | 是（本项目自有） | 本地转写引擎 helper；自写 Swift HTTP/1.1 回环服务（`engine/Sources/pcm2text/HTTP.swift`），未使用第三方 HTTP 库；第三方依赖见下一行与第 6.1 节 |
+| Swift MLX 引擎依赖（SwiftPM + vendored） | 12 个 SwiftPM 包（10 远程 + 2 本地）+ 1 个二进制 artifact（`Cmlx.xcframework` 0.33.1）+ 9 个 vendored 组件 | MIT / Apache-2.0 / BSD-3-Clause；XKCP 源码为 CC0/公有领域（非 OSI，未链接，符号数 0） | GitHub、mlx-community / Hugging Face、Apple Xcode 工具链；逐项见第 6.1 节 | 否（依赖按上游原文使用；本项目仅对 mlx-swift 应用构建补丁） | 逐项索引见 `LICENSES/native-dependencies.tsv`；许可文本见 `LICENSES/MIT-LICENSE.txt`、`LICENSES/Apache-2.0-LICENSE.txt`、`LICENSES/BSD-3-Clause-LICENSE.txt`、`LICENSES/Swift-Runtime-LICENSE.txt` 与各 NOTICE；模型权重不在此表 |
 | Anker / soundcore 产品图、App 图标、驱动图标、BlackHole 素材与 Apple 截图 | — | 第三方版权/商标 | 上游导入 / 上游 BlackHole 素材 | 否 | 保留并注明权利；不在本项目的 MIT 或 GPL-3.0-only 授权范围内；见第 8 节 |
 
 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；实现位于
@@ -87,11 +89,12 @@ App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三�
   常量替换为 `D3200Mic.icns`、`D3200 Mic` 与 `D3200 Mic Box`。修改人与日期声明见
   `blackhole-src/BlackHole/BlackHole.c` 文件头（`Modified 2026-12`，Copyright (c)
   2026 Lionelsy）；目录级修改声明见 `blackhole-src/NOTICE`。
-- 构建与产物：`./packaging/build-driver.sh` 用 `xcodebuild`（Release，`arm64 x86_64`）
-  构建 `blackhole-src/BlackHole.xcodeproj` 的 `BlackHole` target，输出
-  `dist/r4/D3200Mic.driver` 与独立驱动包 `dist/r4/D3200Mic-Driver.pkg`，ad-hoc 签名
-  （`codesign --force --deep -s -`）。脚本只构建：不安装、不用 `sudo`、不写
-  `/Library/Audio/Plug-Ins/HAL/`、不重载 `coreaudiod`。
+- 构建与产物：`./packaging/build-driver.sh` 用 `xcodebuild`（Release，`ARCHS=arm64`、
+  `MACOSX_DEPLOYMENT_TARGET=14.0`，仅 arm64、minos 14.0）构建 `blackhole-src/BlackHole.xcodeproj`
+  的 `BlackHole` target，输出 `dist/r4/D3200Mic.driver` 与独立驱动包
+  `dist/r4/D3200Mic-Driver.pkg`，ad-hoc 签名（`codesign --force --deep -s -`）。
+  脚本只构建：不安装、不用 `sudo`、不写 `/Library/Audio/Plug-Ins/HAL/`、不重载
+  `coreaudiod`。
 - 驱动 bundle 内容：`Contents/MacOS/D3200Mic`、`Contents/Resources/D3200Mic.icns`、
   GPL 全文 `Contents/Resources/LICENSE` 与本修改声明 `Contents/Resources/NOTICE`；
   不含 `BlackHole.icns`、`README.md`、`CHANGELOG.md` 或 `VERSION`。对外分发驱动二进制
@@ -153,9 +156,10 @@ App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三�
 
 当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
 该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`、
-`LICENSES/native-dependencies.tsv` 与原生组件）；Material Icons 为 CC BY 4.0 字体素材，
-图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。依赖的许可族白名单由
-`packaging/ci/check-deps-license.sh` 校验。
+`LICENSES/native-dependencies.tsv` 与原生组件）；XKCP 是 swift-crypto 源码树内 vendored 的
+CC0/公有领域组件，不在 OSI 名单，未链接进分发的 helper（符号数 0），不作为分发产物的软件
+依赖；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/` 中保留的
+上游文档与素材不在该句范围内。依赖的许可族白名单由 `packaging/ci/check-deps-license.sh` 校验。
 
 - **无 unknown / 空 license 行**：102 行全部有明确许可证值。以下多许可或例外行单独
   说明：
@@ -212,37 +216,96 @@ BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引�
 `bridge/` 下的 Swift 代码与本项目原创的 `macos/Runner/Ble/` 原生 Swift BLE 层按根
 `LICENSE` 的 MIT 条款授权，不在本节第三方组件之列。
 
-### 6.1 本地转写引擎原生组件（pcm2text / transcribe.cpp）
+### 6.1 Swift MLX 本地转写引擎组件（SwiftPM 传递依赖与 vendored 组件）
 
-`engine/` 下的 `pcm2text`（本地转写 helper）是本项目自有代码，按根 `LICENSE` 的 MIT 条款
-授权，不属于第三方组件。其 HTTP/1.1 解析、回环监听与路由在 `engine/src/http.cpp` 与
-`engine/src/server.cpp` 中自写，**未使用任何第三方 HTTP 库**（没有 cpp-httplib 等第三方
-HTTP 组件），因此没有额外的 HTTP 许可条目。`pcm2text` 可执行文件仅链接系统库；预编译模式
-的转写库只依赖 macOS 系统框架（Accelerate、Metal、MetalKit、Foundation、CoreFoundation、
-libc++、libSystem），这些是系统组件，不是第三方组件。
+`engine/` 下的 `pcm2text` 本地转写 helper 是本项目自有 Swift 代码，按根 `LICENSE` 的 MIT
+条款授权，不属于第三方组件。其 HTTP/1.1 解析、回环监听与路由在
+`engine/Sources/pcm2text/HTTP.swift`、`Server.swift` 等自写，**未使用任何第三方 HTTP 库**
+（没有 cpp-httplib 等第三方 HTTP 组件），因此没有额外的 HTTP 许可条目。`pcm2text` 只监听
+`127.0.0.1`，每次启动使用随机 token；二进制仅由 `engine/build-helper.sh`（由
+`packaging/build-engine.sh` 调用）构建，不提交入库；不使用 CMake，也不调用 MetalToolchain。
 
-下表为 `pcm2text` 的第三方原生组件，是 `LICENSES/native-dependencies.tsv` 的对应清单：
+引擎的第三方组件由 `engine/Package.resolved`（10 个远程 SwiftPM 包）、`engine/Package.swift`
+的 2 个本地路径包与 `mlx-swift` 的 1 个二进制 artifact（`Cmlx.xcframework`，官方预编译）固定，
+并包含随这些包 vendored 的第三方代码。全部组件（13 个 SwiftPM / artifact 组件 + 9 个
+vendored 组件，共 22 项）的版本、提交/校验、来源、许可证、义务与备注见
+`LICENSES/native-dependencies.tsv`（7 列），并与本节两个表格精确同步。
+`packaging/ci/check-deps-license.sh` 解析 `engine/Package.resolved`、
+`engine/Package.swift` 与 `engine/build-helper.sh` 的固定版本、提交与 SHA-256，校验本表与
+TSV 的集合、版本、提交/位置与许可证一致；`--force-resolved-versions` 由
+`engine/build-helper.sh` 强制使用入库的锁文件，避免浮动范围解析到新版本。
 
-| 组件 | 版本 | 许可证 | 来源 | 说明 |
-|---|---|---|---|---|
-| transcribe.cpp | 0.6.0 | MIT | GitHub `handy-computer/transcribe.cpp` v0.6.0（tag `v0.6.0` / commit `fcdf11ce393741db1bf7a84c9d3b6d74c6684866`；官方 Release 预编译包与源码 tag） | `pcm2text` 转写后端（C ABI）；许可全文见 `LICENSES/transcribe.cpp-0.6.0-LICENSE.txt`；二进制仅由 `packaging/build-engine.sh` 构建，不提交入库 |
-| ggml | vendored | MIT | 随 `transcribe.cpp` 0.6.0 内嵌（官方发布件 `licenses/ggml/LICENSE`） | CPU/Metal 张量库组件（`libggml*.dylib` 来源）；许可全文见 `LICENSES/ggml-LICENSE.txt` |
-| miniz | vendored | MIT | 随 `transcribe.cpp` 0.6.0 内嵌（官方发布件 `licenses/src/third_party/miniz/LICENSE`） | 压缩库组件；许可全文见 `LICENSES/miniz-LICENSE.txt` |
-| silero_vad | vendored | MIT | 随 `transcribe.cpp` 0.6.0 内嵌（官方发布件 `licenses/src/third_party/silero_vad/LICENSE`） | VAD 组件；许可全文见 `LICENSES/silero_vad-LICENSE.txt` |
+#### 6.1.1 SwiftPM 依赖（远程 pin、本地路径包与二进制 artifact）
 
+| 组件 | 版本 | 提交 / 校验 | 仓库 / 来源 | 许可 | OSI |
+|---|---|---|---|---|---|
+| mlx-swift | 0.33.1 | 4838dd67987ffb10bfa75005cdf5f8766171d3e8 | https://github.com/ml-explore/mlx-swift.git（本地路径 `.build/mlx-swift`） | MIT | ✔ |
+| mlx-audio-swift | v0.2.2 | ea001a1087a813abd1d73d7267fb9f807bddb319 | https://github.com/Neywa-Labs/mlx-audio-swift.git（本地路径 `.build/mlx-audio-swift`） | MIT | ✔ |
+| swift-transformers | 1.4.0 | 402a8a1105f52038b0949d9596981fc9e32bed17 | https://github.com/huggingface/swift-transformers.git | Apache-2.0 | ✔ |
+| swift-huggingface | 1.0.2 | 4937896c2202083ddeb7af4396ab6be909c5b572 | https://github.com/huggingface/swift-huggingface.git | Apache-2.0 | ✔ |
+| swift-jinja | 3.4.0 | 6221a38fbf4719ef1b5cfe406eedf38d035edfde | https://github.com/huggingface/swift-jinja.git | Apache-2.0 | ✔ |
+| swift-crypto | 4.5.2 | da9d28d69ebe3894b18376c8f2395c2f37b8448f | https://github.com/apple/swift-crypto.git | Apache-2.0 | ✔ |
+| swift-asn1 | 1.8.1 | 298eca20ac3bff311aea140d21ee221f1cc04460 | https://github.com/apple/swift-asn1.git | Apache-2.0 | ✔ |
+| swift-collections | 1.7.8 | c423e344e9d88520855da70b8e51c38624895e8b | https://github.com/apple/swift-collections.git | Apache-2.0 | ✔ |
+| swift-numerics | 1.1.1 | 0c0290ff6b24942dadb83a929ffaaa1481df04a2 | https://github.com/apple/swift-numerics | Apache-2.0 | ✔ |
+| EventSource | 1.6.1 | c3c9534a38895f13a6fd929ea18619c97f889631 | https://github.com/mattt/EventSource.git | MIT | ✔ |
+| yyjson | 0.13.0 | 6447536015f3d600f3d65323b10976103b337ca7 | https://github.com/ibireme/yyjson.git | MIT | ✔ |
+| zstd | 1.6.0 | 916e8e70b33317d469a41ee837e47317807815c8 | https://github.com/facebook/zstd.git | BSD-3-Clause | ✔ |
+| Cmlx.xcframework | 0.33.1 | SHA-256 096f91a34e760cf1b255a9c9bcad4131f9a6b856bb2ea0b460ce353d4610531d | https://github.com/ml-explore/mlx-swift/releases/download/0.33.1/Cmlx.xcframework.zip（官方预编译 binaryTarget，本地缓存 `.build/Cmlx.xcframework`） | MIT + Apache-2.0 + BSD-3-Clause | ✔ |
+
+#### 6.1.2 vendored 组件（源码内嵌或随工具链分发）
+
+| 组件 | 版本 | 提交 / 校验 | 仓库 / 来源 | 许可 | OSI |
+|---|---|---|---|---|---|
+| MLX | 0.32.5 | v0.32.5 | https://github.com/ml-explore/mlx（编入 Cmlx.xcframework 0.33.1；Cmlx 头文件 `mlx-version.h` 记录 0.32.5） | MIT | ✔ |
+| mlx-c | 663004b70284a9b0dae055bd7e6391224446d7d9 | 663004b70284a9b0dae055bd7e6391224446d7d9 | https://github.com/ml-explore/mlx-c（随 mlx-swift 0.33.1 编入 Cmlx.xcframework） | MIT | ✔ |
+| fmt | 12.1.0 | tag 12.1.0 | 随 mlx-swift 0.33.1 vendored（Source/Cmlx/fmt，https://github.com/fmtlib/fmt） | MIT | ✔ |
+| nlohmann/json | 3.11.3 | v3.11.3 | 随 mlx-swift 0.33.1 vendored（Source/Cmlx/json，https://github.com/nlohmann/json） | MIT | ✔ |
+| metal-cpp | macOS15_iOS18-beta | metal-cpp_macOS15_iOS18-beta.zip | https://developer.apple.com/metal/cpp/（随 mlx-swift 0.33.1 vendored 于 Source/Cmlx/metal-cpp） | Apache-2.0 | ✔ |
+| PocketFFT | vendored | vendored（mlx-swift ACKNOWLEDGMENTS.md） | 随 MLX / mlx-swift 编入 Cmlx.xcframework（mlx-swift ACKNOWLEDGMENTS.md；Copyright (C) 2010-2018 Max-Planck-Society） | BSD-3-Clause | ✔ |
+| BoringSSL | 0226f30467f540a3f62ef48d453f93927da199b6 | 0226f30467f540a3f62ef48d453f93927da199b6 | https://boringssl.googlesource.com/boringssl（vendored 于 swift-crypto 4.5.2 Sources/CCryptoBoringSSL） | Apache-2.0 | ✔ |
+| XKCP | 11297f5 | 11297f5 | https://github.com/XKCP/XKCP（vendored 于 swift-crypto 4.5.2 Sources/CXKCP/FIPS202-opt64） | CC0-1.0 | ✘（CC0 非 OSI；未链接；符号数 = 0） |
+| libswiftCompatibilitySpan | Xcode toolchain | Swift 6.4.4（Xcode 27.3；构建时取活动工具链） | Xcode 工具链 usr/lib/swift-*/macosx/libswiftCompatibilitySpan.dylib（`engine/build-helper.sh` 复制并随包分发） | Apache-2.0 | ✔（含 Swift Runtime Library Exception） |
+
+- 许可文本与 NOTICE：MIT 文本见 `LICENSES/MIT-LICENSE.txt`（合并列出 mlx-swift、
+  mlx-audio-swift、MLX、mlx-c、{fmt}、nlohmann/json、EventSource、yyjson 的版权声明与标准
+  MIT 许可，并附 {fmt} 可选例外）；Apache-2.0 文本与组件归属见
+  `LICENSES/Apache-2.0-LICENSE.txt`；zstd 的 BSD-3-Clause 文本见
+  `LICENSES/BSD-3-Clause-LICENSE.txt`；`swift-crypto` 与 `swift-asn1` 的 NOTICE 分别为
+  `LICENSES/swift-crypto-NOTICE.txt`、`LICENSES/swift-asn1-NOTICE.txt`；mlx-swift 的第三方
+  声明全文见 `LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt`。
+- `PocketFFT` 实际编入 `Cmlx.xcframework`（符号可见 `pocketfft`），其 BSD-3-Clause 声明与
+  版权信息收录在 `LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt`，并登记为附加 vendored 组件；
+  `LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt` 同时保留 mlx-swift 上游 ACKNOWLEDGMENTS 的完整
+  内容（包括本构建未编入的可选上游声明），其中 `metal-cpp`（Apache-2.0）与 `nlohmann json`
+  （MIT）已在 vendored 表列出。
+- BoringSSL：`swift-crypto` 4.5.2 在 `Sources/CCryptoBoringSSL` 内 vendored BoringSSL commit
+  `0226f30467f540a3f62ef48d453f93927da199b6`；文件头为 Apache-2.0（Copyright 1995-2016
+  The OpenSSL Project Authors），上游 `LICENSE` 另含 support code 的 Go 许可（不随
+  libcrypto/libssl 编译）。在 Apple 平台 SwiftPM 构建中 `Crypto` 目标走 `CryptoKit` 路径，
+  `CCryptoBoringSSL`/`CXKCP` 目标仅在非 Apple 平台启用；本 helper 未编入 BoringSSL C
+  目标（swift-crypto 的 Crypto Swift 模块仍含源码级 `openSSLSafeCompare` 函数），不链接
+  libcrypto/libssl。
+- XKCP（`CXKCP`）：`swift-crypto` 4.5.2 在 `Sources/CXKCP/vendored-sources.txt` 内 vendored
+  XKCP commit `11297f5`；多数文件为 CC0/公有领域（Keccak 团队放弃版权），`brg_endian.h`
+  为 Brian Gladman 许可；CC0 不属于 OSI 批准名单（`opensource.org/api/license/cc0` → 404）。
+  XKCP **未链接**进分发 helper 或 sidecar：`dist/r4/pcm2text` 的 `nm`/`strings` 中
+  `XKCP|Keccak|Kangaroo|FIPS202` 符号/字符串数为 0；详见 `LICENSES/XKCP-NOTICE.txt` 与
+  `packaging/ci/check-deps-license.sh` 的 XKCP 符号门禁（有 helper 产物时直接检查二进制；
+  干净检出/CI 无产物时验证 `engine/build-helper.sh` 与 `packaging/verify-r4.sh` 的构建期
+  符号断言和 `engine/Sources/pcm2text` 源码，不做静默跳过）。
+- `libswiftCompatibilitySpan.dylib`：由 `engine/build-helper.sh` 从活动 Xcode 工具链
+  `usr/lib/swift-*/macosx/` 复制，随 `pcm2text-libs/` 分发并 ad-hoc 重签；本地工具链
+  （Xcode 27.3 / Swift 6.4.4）没有独立的 Swift LICENSE 文件，
+  `LICENSES/Swift-Runtime-LICENSE.txt` 的归属与 Runtime Library Exception 文本逐字取自
+  Xcode `Contents/Resources/Acknowledgments.pdf`（Rev. 06-08-2026，SHA-256
+  `08d855918383e2b661381a593c0a7d1f4760a19b393b982d5ba11f930e1a81f1`），Apache-2.0 全文
+  共用 `LICENSES/Apache-2.0-LICENSE.txt`；macOS 14/15 上运行期兼容性仍未真机验证。
 - 上表与 `LICENSES/native-dependencies.tsv` 一致；`packaging/ci/check-deps-license.sh` 校验
-  两者一致、7 列格式、许可族白名单与对应许可文本存在。
-- 许可文本逐字取自官方 Release 包 `transcribe-native-0.6.0-macos-arm64-metal.tar.gz`
-  （SHA-256 `fd0449374270bf29e38669dbb503d9ab646b0ee6f04a6fff208f2e76c41bde2a`）与
-  `transcribe-native-0.6.0-macos-x86_64-cpu.tar.gz`（SHA-256
-  `0b5382a82b973c6d2bed58a6fb309af0eb863fc3296a220d5f548dc2c7c3967f`）内的 `licenses/`
-  目录；两个发布包中的对应文件逐字节一致。官方发布件 `licenses/` 随附的许可文本共四份，
-  均已收录到 `LICENSES/`。
-- 本项目未修改 `transcribe.cpp`、`ggml`、`miniz`、`silero_vad` 的源码；`packaging/build-engine.sh`
-  的两种构建路径（`--precompiled` 使用官方预编译 dylib 并以 `dlopen` 加载、`--from-source`
-  从固定 tag/commit 源码静态链接）使用同一组 MIT 授权的 v0.6.0 组件。对外分发 `pcm2text`
-  二进制时须随附根 `LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES/`（发布流程的
-  `LICENSES.tar.gz` 已包含上述文本）。
+  两者一致、7 列格式、许可族白名单（MIT/BSD-2-Clause/BSD-3-Clause/Apache-2.0/ISC 等 OSI
+  认可族）、逐组件许可文本存在、每个 pin 的 identity/version/revision/location 与 Cmlx
+  artifact 校验和，以及 XKCP 符号门禁。当前实现同时校验 `engine/Package.resolved`、
+  `engine/Package.swift` 的本地路径包与 `engine/build-helper.sh` 的本地/二进制固定值。
 - 本节仅登记 `engine/` 引擎组件；第 6 节中通过 CocoaPods/SPM 引入的 macOS 原生插件均对应
   `soundcore-manager/pubspec.lock` 中的 pub 包，已逐项登记在 `LICENSES/pub-dependencies.tsv`。
 
@@ -261,29 +324,41 @@ App 保留可选的 ASR（语音转写）功能代码，支持内置本地引擎
 
 ### 7.1 本地转写引擎与可选下载的模型权重
 
-- **本地引擎**：`engine/` 的 `pcm2text` helper 源码按根 `LICENSE` 的 MIT 条款授权；其第三方
-  原生组件（`transcribe.cpp`、`ggml`、`miniz`、`silero_vad`）均为 MIT，逐项见第 6.1 节与
+- **本地引擎**：`engine/` 的 `pcm2text` helper 是 Swift MLX 代码，按根 `LICENSE` 的 MIT
+  条款授权；其 SwiftPM 传递依赖与 vendored 组件（`mlx-swift`、`mlx-audio-swift`、
+  `swift-transformers`、`swift-huggingface`、`swift-jinja`、`swift-crypto`、`swift-asn1`、
+  `swift-collections`、`swift-numerics`、`EventSource`、`yyjson`、`zstd`、
+  `Cmlx.xcframework`、MLX、mlx-c、fmt、nlohmann/json、metal-cpp、PocketFFT、BoringSSL、
+  XKCP（未链接）、`libswiftCompatibilitySpan`）逐项见第 6.1 节与
   `LICENSES/native-dependencies.tsv`。`pcm2text` 仅监听 `127.0.0.1`、每次启动使用随机
-  token、不含第三方 HTTP 库；预编译转写库由 `packaging/build-engine.sh` 从固定版本的官方
-  发布件获取，不提交进 git 仓库。
+  token、不含第三方 HTTP 库；`Cmlx.xcframework` 由 `engine/build-helper.sh` 按固定 SHA-256
+  下载校验（`096f91a34e760cf1b255a9c9bcad4131f9a6b856bb2ea0b460ce353d4610531d`），构建产物
+  不提交进 git 仓库。
 - **模型权重不进入仓库，也不随仓库捆绑**：git 仓库、源码归档与安装包均不包含模型权重文件
-  （仓库中没有任何 `*.gguf` 权重）。默认不下载权重，未启用本地引擎时不启动 helper；只有
-  用户明确选择后，才会从配置的来源下载开源模型到应用自己的沙箱容器，并按目录中固定的字节
-  数与 SHA-256 校验。
-- 以下模型为**可选下载**，不属于已捆绑依赖，不计入 `LICENSES/pub-dependencies.tsv` 或
-  `LICENSES/native-dependencies.tsv`：
+  （仓库中没有任何 `*.safetensors` 权重）。默认不下载权重，未启用本地引擎时不启动 helper；
+  只有用户明确选择后，才会从配置的来源（`mlx-community` 仓库）下载开源模型目录到应用自己
+  的沙箱容器，并按每个文件的固定字节数与 SHA-256 校验。
+- 以下 5 档模型为**可选下载**，不属于已捆绑依赖，不计入 `LICENSES/pub-dependencies.tsv`
+  或 `LICENSES/native-dependencies.tsv`；每档由 `TranscriptionModelCatalog`
+  （`soundcore-manager/lib/platform/transcription_model_catalog.dart`）提供固定 revision
+  与逐文件大小/SHA-256：
 
-| 模型（目录 id） | 权重文件 | 来源仓库 | 许可（目录记录） |
+| 档位 / 模型（目录 id） | 来源仓库（`mlx-community/`）与固定 revision | 运行文件数 / 总体积 | 许可（目录记录） |
 |---|---|---|---|
-| Whisper base Q8_0（`whisper-base-q8_0`） | `whisper-base-Q8_0.gguf` | `handy-computer/whisper-base-gguf` | Apache-2.0 |
-| Qwen3-ASR-0.6B Q4_K_M（`qwen3-asr-0.6b-q4km`） | `Qwen3-ASR-0.6B-Q4_K_M.gguf` | `handy-computer/Qwen3-ASR-0.6B-gguf` | Apache-2.0 |
-| Qwen3-ASR-1.7B Q4_K_M（`qwen3-asr-1.7b-q4km`） | `Qwen3-ASR-1.7B-Q4_K_M.gguf` | `handy-computer/Qwen3-ASR-1.7B-gguf` | Apache-2.0 |
-| Whisper large-v3-turbo Q5_K_M（`whisper-large-v3-turbo-q5km`） | `whisper-large-v3-turbo-Q5_K_M.gguf` | `handy-computer/whisper-large-v3-turbo-gguf` | MIT |
+| 轻量 / 快速：`cohere-transcribe-2.0-nano-8bit` | `cohere-transcribe-2.0-nano-8bit` · `a672c2ff33b580749bd81473b4526a1a0b021e9f` | 11 文件 / 568,348,043 B | Apache-2.0 |
+| 默认 zh / zh-en：`qwen3-asr-0.6b-8bit` | `Qwen3-ASR-0.6B-8bit` · `89e96d92ba34aca20b3e29fb10cc284097d1219f` | 9 文件 / 1,010,771,234 B | Apache-2.0 |
+| 旗舰 zh / zh-en：`qwen3-asr-1.7b-8bit` | `Qwen3-ASR-1.7B-8bit` · `a8379a2e2f9e313c9292cdf1af4055ab56d50d55` | 9 文件 / 2,467,856,503 B | Apache-2.0 |
+| 粤语 / 方言：`glm-asr-nano-2512-4bit` | `GLM-ASR-Nano-2512-4bit` · `35553fa5bebfcc3ece3ce7d47b98827cb0ac9eef` | 5 文件 / 1,288,403,898 B | MIT |
+| 多语言：`whisper-large-v3-turbo-asr-8bit` | `whisper-large-v3-turbo-asr-8bit` · `f0fca477e0a885ef4a61088d6cbbc8fc25e53268` | 12 文件 / 868,345,830 B | MIT（上游权重 MIT；mlx 卡片未写许可） |
 
+- 表格中“运行文件数 / 总体积”为仓库修订中运行所需文件（去掉 `.gitattributes`、`README.md`
+  与 GLM 的 4 个作者 Python 脚本）；各文件均为 `*.safetensors` 权重与 JSON/tokenizer 配置，
+  逐文件字节与 SHA-256 固定见应用模型目录。
 - 上表许可列来自应用模型目录（`TranscriptionModel.license` 的 SPDX 标识）记录的上游仓库
-  声明；本项目未对权重文件本身做独立的法律核验，也不对这些权重再许可。使用或再分发下载到
-  的权重时，仍以对应上游仓库的模型卡与许可文件为准；如需把权重与产物一起分发，应自行复核
-  对应仓库的许可条款。模型下载与权重的安全边界不改变第 5 节与第 10 节的依赖树口径。
+  声明；本项目未对权重文件本身做独立的法律核验，也不对这些权重再许可。Whisper 档的上游
+  权重为 MIT，但 `mlx-community` 模型卡未写许可，使用/再分发前仍应复核上游；如需把权重与
+  产物一起分发，应自行复核对应仓库的许可条款。模型下载与权重的安全边界不改变第 5 节与
+  第 10 节的依赖树口径。
 
 ## 8. 图片与品牌素材
 
@@ -309,7 +384,8 @@ GPL-3.0-only 授权范围内；权利归各自权利人，逐项说明见 `NOTIC
 shasum -a 256 -c LICENSES/SHA256SUMS
 ```
 
-逐字节来源校验：
+逐字节来源校验（公开文件校验用 `PUB_CACHE` / `FLUTTER_ROOT`；SwiftPM 依赖的许可证与
+NOTICE 在 `engine/build-helper.sh` 检出/解压后位于 `ENGINE_BUILD`）：
 
 ```bash
 # 根 LICENSE 是 MIT 全文 + 范围说明，不含 GPL 正文。
@@ -330,16 +406,16 @@ cmp "$PUB_CACHE/hosted/pub.dev/flutter_opus-1.0.4/LICENSE" \
 cmp "$FLUTTER_ROOT/bin/cache/artifacts/material_fonts/MaterialIcons_LICENSE.txt" \
     LICENSES/MaterialIcons-LICENSE.txt
 cmp "$FLUTTER_ROOT/LICENSE" LICENSES/Flutter-SDK-LICENSE.txt
-# 原生转写引擎许可文本逐字取自 transcribe.cpp v0.6.0 官方 Release 包的 licenses/ 目录；
-# 如需与上游逐字节比对，从对应发布包（arm64-metal 或 x86_64-cpu）解出后执行：
-cmp /path/to/transcribe-native-macos-arm64-metal/licenses/LICENSE \
-    LICENSES/transcribe.cpp-0.6.0-LICENSE.txt
-cmp /path/to/transcribe-native-macos-arm64-metal/licenses/ggml/LICENSE \
-    LICENSES/ggml-LICENSE.txt
-cmp /path/to/transcribe-native-macos-arm64-metal/licenses/src/third_party/miniz/LICENSE \
-    LICENSES/miniz-LICENSE.txt
-cmp /path/to/transcribe-native-macos-arm64-metal/licenses/src/third_party/silero_vad/LICENSE \
-    LICENSES/silero_vad-LICENSE.txt
+# SwiftPM 依赖（Zstandard 许可原文；swift-crypto / swift-asn1 的 NOTICE；mlx-swift 的合并声明）：
+cmp "$ENGINE_BUILD/spm/checkouts/zstd/LICENSE" LICENSES/BSD-3-Clause-LICENSE.txt
+cmp "$ENGINE_BUILD/spm/checkouts/swift-crypto/NOTICE.txt" LICENSES/swift-crypto-NOTICE.txt
+cmp "$ENGINE_BUILD/spm/checkouts/swift-asn1/NOTICE.txt" LICENSES/swift-asn1-NOTICE.txt
+cmp "$ENGINE_BUILD/mlx-swift/ACKNOWLEDGMENTS.md" LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt
+# LICENSES/Apache-2.0-LICENSE.txt 以 swift-crypto/LICENSE.txt 的 Apache-2.0 正文为底，
+# 末尾追加组件归属说明；LICENSES/MIT-LICENSE.txt 合并 MIT 组件版权声明与标准 MIT 文本
+# （并附 {fmt} 可选例外）；逐组件归属以 THIRD-PARTY.md §6.1 与 native-dependencies.tsv 为准。
+# libswiftCompatibilitySpan 无独立 LICENSE 文件：许可文本取自 Xcode
+# Contents/Resources/Acknowledgments.pdf 的 Swift 条目与 Runtime Library Exception。
 ```
 
 `LICENSES/pub-dependencies.tsv` 的完整性可用以下方式核对（需 Python 3）：
@@ -363,11 +439,18 @@ python3 -I - <<'PY'
 import csv, io
 lines = [l for l in open('LICENSES/native-dependencies.tsv', encoding='utf-8-sig').read().splitlines() if not l.startswith('#')]
 rows = list(csv.DictReader(io.StringIO('\n'.join(lines)), delimiter='\t'))
-assert len(rows) == 4, len(rows)
-assert {r['name'] for r in rows} == {'transcribe.cpp', 'ggml', 'miniz', 'silero_vad'}
-assert all(r['license'] == 'MIT' for r in rows)
-assert all(r['origin'].strip() and r['obligations'].strip() and r['notes'].strip() for r in rows)
-print('OK: 4 native engine components, all MIT')
+assert len(rows) == 22, len(rows)
+expected = {
+    'mlx-swift', 'mlx-audio-swift', 'swift-transformers', 'swift-huggingface',
+    'swift-jinja', 'swift-crypto', 'swift-asn1', 'swift-collections',
+    'swift-numerics', 'EventSource', 'yyjson', 'zstd', 'Cmlx.xcframework',
+    'MLX', 'mlx-c', 'fmt', 'nlohmann/json', 'metal-cpp', 'PocketFFT',
+    'BoringSSL', 'XKCP', 'libswiftCompatibilitySpan',
+}
+assert {r['name'] for r in rows} == expected
+assert all(r['version'].strip() and r['direct'].strip() and r['license'].strip() and r['origin'].strip() and r['obligations'].strip() and r['notes'].strip() for r in rows)
+assert {r['license'] for r in rows} <= {'MIT', 'Apache-2.0', 'BSD-3-Clause', 'MIT + Apache-2.0 + BSD-3-Clause', 'CC0-1.0'}
+print('OK: 22 native/SwiftPM dependencies')
 PY
 ```
 
@@ -382,14 +465,18 @@ PY
   品牌素材不由本项目重新许可，图片与品牌素材不在本项目授权范围内。
 - 当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
 该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv`、
-`LICENSES/native-dependencies.tsv` 与原生组件）；Material Icons 为 CC BY 4.0 字体素材，
-图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。许可族白名单由
+`LICENSES/native-dependencies.tsv` 与原生组件）；XKCP 是 swift-crypto 源码树内 vendored 的
+CC0/公有领域组件，不在 OSI 名单，未链接进分发的 helper（符号数 0），不作为分发产物的软件
+依赖；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/` 中保留的
+上游文档与素材不在该句范围内。许可族白名单由
 `packaging/ci/check-deps-license.sh` 校验（见 `CONTRIBUTING.md` §5 第 14 条）；依赖的
   具体许可与义务以本文件与 `LICENSES/` 为准；这不是本仓库可以代为判断的
   法律问题。
-- 本地转写引擎的原生第三方组件（`transcribe.cpp`、`ggml`、`miniz`、`silero_vad`）均为 MIT，
-  许可全文收录于 `LICENSES/` 并登记在 `LICENSES/native-dependencies.tsv`；`pcm2text` 的 HTTP
-  服务为自写代码，未使用任何第三方 HTTP 库或组件。可选下载的模型权重不进入仓库、不随仓库
+- 本地转写引擎（Swift MLX）的 SwiftPM 传递依赖与 vendored 组件按第 6.1 节登记；所有链接到
+  helper 的第三方软件依赖均为 OSI 认可许可，许可全文与 NOTICE 收录于 `LICENSES/` 并登记在
+  `LICENSES/native-dependencies.tsv`；XKCP 为 swift-crypto 源码树内 vendored 的 CC0/公有领域
+  组件（非 OSI），未链接进 helper（符号数 0），不是分发产物依赖。`pcm2text` 的 HTTP 服务为
+  自写 Swift 代码，未使用任何第三方 HTTP 库或组件。可选下载的模型权重不进入仓库、不随仓库
   捆绑，不改变上述依赖树口径（见第 7.1 节）。
 - 本仓库的 GitHub Release 流程（`docs/RELEASING.md`）可提供未签名、未公证的预编译
   安装包与驱动包，并在同一 Release 附上固定 tag 源码归档、许可与第三方声明；该流程不

@@ -6,7 +6,7 @@
 
 > 版本：v1.0（2026-11-19）
 > 状态：**设计规格**。本文只描述目标、契约、文件级改动与验收方式，**不包含也不要求任何生产代码修改**。
-> 输入：源码、现有测试与内部审计记录（未随仓库发布），以及本文 §0.2 列出的源码与检查。
+> 输入：源码、现有测试与既有源码调研，以及本文 §0.2 列出的源码与检查。
 > 行号口径：基于编写时的源码。实现时请用符号名复核；拆分文件后行号必然漂移。
 > 后续变更（2026-11-23）：popover 内解绑 sheet 与 4 个无发送方 action 已从生产代码删除；
 > §2.13 与 §2.14 中“popover 内解绑”仅作为历史设计保留，当前只有 legacy 右键菜单解绑路径。
@@ -27,7 +27,7 @@
 
 ---
 
-## 0. 依据、已执行检查、与审计的差异
+## 0. 依据、已执行检查、与既有调研的差异
 
 ### 0.1 本文依赖的关键源码事实
 
@@ -38,12 +38,12 @@
 | Dart 快照冻结为 25 个顶层键 + 每个设备 4 键 | `soundcore-manager/lib/state/menu_bar_snapshot.dart:115-141` |
 | `takeStateUnknown` 明确不序列化，原生靠 `stateLabel` 中文字面量反推 | `menu_bar_snapshot.dart:73-77`、`AppDelegate.swift:749-750` |
 | 12 个原生→Dart 动作（2026-12-07 移除 ⌘F 的 `focusLibrarySearch` 后）都经 `invoke(_:arguments:)` 或等价 `channel.invokeMethod` | `AppDelegate.swift:805-866`、`soundcore-manager/lib/main.dart:115-150` |
-| 退出握手三态机 + 3.0 s 原生超时；Dart 预算 2.6 s | `AppDelegate.swift:9-95`、`soundcore-manager/lib/platform/app_shutdown.dart:79`（审计引用） |
-| 部署目标 macOS 12.0 | `soundcore-manager/macos/Podfile:1`、`macos/Runner.xcodeproj/project.pbxproj:568,650,700` |
+| 退出握手三态机 + 3.0 s 原生超时；Dart 预算 2.6 s | `AppDelegate.swift:9-95`、`soundcore-manager/lib/platform/app_shutdown.dart:79`（源码引用） |
+| 部署目标 macOS 14.0、arm64-only | `soundcore-manager/macos/Podfile:1`（`platform :osx, '14.0'`）、`macos/Runner.xcodeproj/project.pbxproj:759,842,892`（`MACOSX_DEPLOYMENT_TARGET = 14.0`）与 `:722,799,855`（`ARCHS = arm64`） |
 | 主窗口 1180×760、最小 720×560、autosave 名 `soundcore.workbench.b1` | `soundcore-manager/macos/Runner/MainFlutterWindow.swift`、`WindowPreferences.swift` |
 | 本地选择态是 Widget 私有字段；设备选择态在 controller | `soundcore-manager/lib/ui/screens/files_screen.dart:226-230`、`soundcore-manager/lib/state/recorder_controller.dart:2040-2041` |
 | 本地在 build 期间 `removeWhere` 修改选择集合 | `files_screen.dart:335-337` |
-| 批量重命名只存在于本地；设备端无 rename 协议 | `recorder_controller.dart:4883-4920`；内部审计记录，未随仓库发布 |
+| 批量重命名只存在于本地；设备端无 rename 协议 | `recorder_controller.dart:4883-4920`；既有源码调研 |
 | 设备批量删除的逐项失败原因已能区分 locked/busy/notConfirmed/… | `soundcore-manager/lib/state/device_delete_outcome.dart:5-36`、`recorder_controller.dart:5579-5845` |
 | `hasLocalExportCopy` 把 `.opus.bin` 与“文件已丢”都判为无可用副本 | `recorder_controller.dart:6190-6203` |
 | 但 `unexportedFiles` / `selectedUnexportedFiles` 只看 `localPathFor == null` | `recorder_controller.dart:2216-2223` |
@@ -56,18 +56,18 @@
 | 菜单栏 + 库基线测试 | `cd soundcore-manager && flutter test test/menu_bar_native_source_test.dart test/menu_bar_handler_test.dart test/files_screen_test.dart test/files_screen_library_test.dart` | `00:02 +70: All tests passed!` |
 | 原生契约测试条数 | `grep -c "^    test(" test/menu_bar_native_source_test.dart` | `19` |
 | 通道处理器测试条数 | `grep -c "test(" test/menu_bar_handler_test.dart` | `9` |
-| SwiftUI API 在 macOS 12 的可用性 | 在本机 SDK `MacOSX.sdk/.../SwiftUI.swiftinterface` 中检索 | `onExitCommand` 属 macOS 10.15 扩展（`:17119-17130`）；`@FocusState` 标注 macOS 12.0（`:11222`）；`alert(_:isPresented:actions:)` 标注 macOS 12.0（`:13956-13968`）；`keyboardShortcut(_:modifiers:)` 标注 macOS 11.0（`:27497`）；`sizingOptions` 13.0、`MenuBarExtra` 13.0（内部审计记录（未随仓库发布） 已证） |
+| SwiftUI API 可用性（当前部署目标 macOS 14.0+） | 按当前部署目标核对 | `onExitCommand`、`@FocusState`、`alert(_:isPresented:actions:)`、`keyboardShortcut(_:modifiers:)`、`sizingOptions` 与 `MenuBarExtra` 在 macOS 14.0+ 部署目标下均可用；早期低版本基线对 `sizingOptions` 与 `MenuBarExtra` 的排除约束已作废 |
 | 对比度计算 | 本地 `python3 -I` 按 WCAG 相对亮度公式计算（非第三方工具） | 旧稿（已被 §4.1.1 B1 取代）：`#666D7B` on 白 5.20 / on `#F5F6F8` 4.81；`#7A8294` on 白 3.85 / on `#F5F6F8` 3.56；`#1F5FD6` on 白 5.73、白字 on `#1F5FD6` 5.73；`#0F6E52` 6.23；`#9A4D00` 6.11；`#C92A2A` 5.46 / on bg 5.05；原 `#8B93A7` 3.07 / 2.84；原 `#3B7CFF` 3.81；白字 on `#3B7CFF` 3.81。B1 值见 visual §9.2 / 本文 §4.1.1 |
-| 文件/目录盘点 | `wc -l`、`ls`、`grep` | `AppDelegate.swift` 929 行、`files_screen.dart` 2233 行、`recorder_controller.dart` 7020 行；`macos/RunnerTests/RunnerTests.swift` 只有一个空示例 |
+| 文件/目录盘点 | `wc -l`、`ls`、`grep` | `AppDelegate.swift` 929 行、`files_screen.dart` 2233 行、`recorder_controller.dart` 7020 行（历史盘点）；`macos/RunnerTests/` 当前已有多份测试文件（含 `RunnerTests.swift` 与 `MenuBarLocalizationTests.swift`） |
 
 **没有执行、因此不能声称通过**：`flutter analyze`、`flutter build macos`、`xcodebuild test`、任何 SwiftUI/AppKit 运行、VoiceOver、全键盘控制、真实窗口截图、BLE/桥接/删除硬件验收、真实分享面板、大小写敏感卷上的重命名。
 
-### 0.3 与三份审计的差异（实现以本文为准）
+### 0.3 与既有调研的差异（实现以本文为准）
 
-1. **设备行长按语义**：内部审计记录（未随仓库发布） §2/§3 写“已在选择态且已选时会取消”。实际代码是 `else if (!selected)`（`files_screen.dart:900-909`），**已选行长按是 no-op**，只有点击会取消。本规格统一为：**长按 = 切换选中**（两端一致），点击在选择态也切换。
-2. **窗口尺寸**：内部审计记录（未随仓库发布） 建议默认 1080×720、最小 900×600；本文**不再采用该口径**。B1 视觉规格（`design-visual-spec.md`）已定为默认 **1180×760**、最小 **720×560**、`setFrameAutosaveName("soundcore.workbench.b1")`。720 保分屏（1440 → 720 仍可单列），1180 才够 B1 的 200 侧栏 + 320 列表 + 详情。该取舍已落地（1180×760 / 720×560 / `soundcore.workbench.b1`）；首启判断与注册顺序见 §4.1 及其风险段。
-3. **Popover 宽度**：内部审计记录（未随仓库发布） 建议 340；内部审计记录，未随仓库发布 建议 360。本文取 **360 pt**：340 是 macOS 12 无 `sizingOptions` 时的保守值，360 仍远窄于主窗口，且给 16 pt 内边距后还有 328 pt 内容宽度。
-4. **弹窗形态**：内部审计记录（未随仓库发布） 建议把底部 sheet 改成 macOS sheet/popover。本文只对**重命名/删除确认/批量结果**做原生感处理；扫描与 Wi-Fi sheet 在阶段 2 改成居中 sheet，不改流程。
+1. **设备行长按语义**：既有源码调研 §2/§3 写“已在选择态且已选时会取消”。实际代码是 `else if (!selected)`（`files_screen.dart:900-909`），**已选行长按是 no-op**，只有点击会取消。本规格统一为：**长按 = 切换选中**（两端一致），点击在选择态也切换。
+2. **窗口尺寸**：既有源码调研建议默认 1080×720、最小 900×600；本文**不再采用该口径**。B1 视觉规格（`design-visual-spec.md`）已定为默认 **1180×760**、最小 **720×560**、`setFrameAutosaveName("soundcore.workbench.b1")`。720 保分屏（1440 → 720 仍可单列），1180 才够 B1 的 200 侧栏 + 320 列表 + 详情。该取舍已落地（1180×760 / 720×560 / `soundcore.workbench.b1`）；首启判断与注册顺序见 §4.1 及其风险段。
+3. **Popover 宽度**：本文历史设计取 **360 pt**（当前实现为 300 pt 固定宽，见 §3 / visual §7.1）：固定宽避免内容变化时抖动，360 仍远窄于主窗口，且给 16 pt 内边距后还有 328 pt 内容宽度。
+4. **弹窗形态**：既有源码调研建议把底部 sheet 改成 macOS sheet/popover。本文只对**重命名/删除确认/批量结果**做原生感处理；扫描与 Wi-Fi sheet 在阶段 2 改成居中 sheet，不改流程。
 
 ---
 
@@ -78,7 +78,7 @@
 | # | 决策 | 理由 |
 |---|---|---|
 | D1 | 菜单栏保留 `NSStatusItem`；左键 toggle `NSPopover`，右键仍弹现有 `NSMenu` | 右键菜单是零风险的兜底与回滚路径 |
-| D2 | Popover 内容用 **SwiftUI + `NSHostingController`**，状态用 `ObservableObject`/`@Published`；外壳、锚定、事件、退出仍由 AppKit 负责 | 数据是扁平 JSON + 能力布尔，声明式 UI 阻抗最低；macOS 12 可用（`NSHostingController` 10.15、`@FocusState`/`alert` 12.0） |
+| D2 | Popover 内容用 **SwiftUI + `NSHostingController`**，状态用 `ObservableObject`/`@Published`；外壳、锚定、事件、退出仍由 AppKit 负责 | 数据是扁平 JSON + 能力布尔，声明式 UI 阻抗最低；当前部署目标 macOS 14.0+ 下 `NSHostingController`、`@FocusState` 与 `alert` 均可用 |
 | D3 | **25+4 个快照键冻结**，v1 不改 Dart 快照、不加通道方法 | 现有 36+4+44+10 条 Dart 菜单栏测试可以完全不动 |
 | D4 | `takeStateUnknown` 与 `connecting` 的“中文文案耦合”收敛到 `MenuBarState` 的**唯一**两个计算属性，并用 XCTest 钉死 | 保留现状但不让字符串散落 |
 | D5 | Popover 固定宽 360，高 320–520 内容驱动；中段可滚动；**不显示独立计时区/电平/最近录音** | 计时复用现有 `status`（1 Hz 心跳）；电平/最近录音需要新键，属 v2 |
@@ -92,7 +92,7 @@
 | D13 | 批量重命名 = **逐项编辑 + 模板填充**（模板只填输入框，不直接写盘）；**必须保留 `<fileId>_` 前缀与原后缀**；冲突固定“跳过并报告”，不自动加 `(2)`；逐项原子，无全局回滚 | 与 `ExportCatalog.renamedFileName` 的硬约束一致；避免隐藏命名和跨文件事务 |
 | D14 | 设备批量操作在 `recording`、`paused`、`takeUnknown`、`busy`、`exporting`、`autoTransfer` 任一为真时全部禁用；单行删除保持现状 | 批量写入与实时流共享 BLE，风险未知；单行是既有行为 |
 | D15 | 批量删除确认必须带“本地副本统计 + 搜索隐藏数量”；失败结果按 `DeviceDeleteFailure` 分原因；失败项保留选择 | 现有逐项结果已经能区分原因，缺的是 UI |
-| D16 | `.opus.bin` 统一按 `hasLocalExportCopy` 判为“无可用本地副本”（影响“已下载”、批量下载目标、“下载全部”可见性） | 修掉审计 §7.3 指出的逻辑矛盾 |
+| D16 | `.opus.bin` 统一按 `hasLocalExportCopy` 判为“无可用本地副本”（影响“已下载”、批量下载目标、“下载全部”可见性） | 修掉既有调研指出的逻辑矛盾 |
 | D17 | 窗口默认 **1180×760**、最小 **720×560**、`setFrameAutosaveName("soundcore.workbench.b1")`；`<900` 底部导航 56，`900–1119` 64 rail，`≥1120` 200 侧栏；内容区最大 720（详情文字稿），列表 320 固定 | 与 B1 视觉规格同一口径；三栏在宽/中窗可达，760 保分屏 |
 | D18 | 实施顺序 **批次 1（阶段 1→2→3）**、**批次 2（阶段 4 多选，串行）** | 阶段 4 改 `local_tab/device_tab`，与阶段 2 的文件拆分冲突 |
 | D19 | 每阶段独立合并；菜单栏回滚 = 把 `MenuBarPresentationMode` 从 `.popover` 改回 `.menu`（一行）+ 保留右键菜单 | 出问题时不需要回滚整个原生重构 |
@@ -115,12 +115,12 @@
 
 1. 左键点状态项 → 360 pt 宽的“当前录音控制台” popover；右键 → 现有完整 NSMenu。
 2. Popover 只消费现有 `soundcore/menubar` 的 25-key snapshot，只发既有 12 个动作；**Swift 侧不 import CoreBluetooth、不碰 17890、不启动/监督桥接**。例外（native-local）：popover 额外读取 HAL 默认输入状态（`MenuBarDefaultInputState` 三态，常驻一行，仅 `notDefault` 可触发原生 `.fixDefaultInput`，失败回退打开系统声音输入设置，不走菜单栏通道）与应用内提醒最近记录（`recentAlerts`，最多展示 5 条），二者不新增 25 键快照键，也不新增 `soundcore/menubar` 通道方法。
-3. 在 macOS 12 上稳定获得：外点关闭、ESC、Tab/全键盘、VoiceOver、深浅色、主窗口显示/隐藏、退出握手。
+3. 在 macOS 14.0+ 上稳定获得：外点关闭、ESC、Tab/全键盘、VoiceOver、深浅色、主窗口显示/隐藏、退出握手。
 4. 保留现有状态项图标/电量/tooltip/AX 行为；保留解绑确认文案与“Return = 取消”。
 
 **非目标（v1 明确不做）**
 
-- 不在 popover 里嵌 Flutter（共享引擎需另写紧凑路由；独立引擎会二次 BLE/占 17890/二次桥接，属硬禁止，见 内部审计记录（未随仓库发布））。
+- 不在 popover 里嵌 Flutter（共享引擎需另写紧凑路由；独立引擎会二次 BLE/占 17890/二次桥接，属硬禁止，见既有源码调研）。
 - 不新增独立 elapsed 键或独立计时区：录音中「已录 mm:ss」复用现有 `status`，由 Presenter 1 Hz 心跳刷新；不显示电平、最近录音、波形（主窗口 live hero 的实时电平除外，它不在 popover 里）。加键仍会破坏冻结契约（`menu_bar_snapshot.dart:115-141`）。
 - 不新增通道方法（`openRecording`、`refreshSnapshot` 等都不加）。
 - 不改主窗口路由、不改 BLE/录音/删除策略。
@@ -133,16 +133,16 @@
 | 视觉上限 | 高（分区、分段控件、滚动列表） | 高但费时 | 受菜单行高/跟踪限制 | 取决于新路由 |
 | 键盘/ESC/外点 | 需自己做（本文给三层兜底） | 同 A | **免费继承** | 需自己做 + Flutter 语义树 |
 | 与 25-key 契约契合 | 高（值类型 + 声明式重绘） | 高 | 高 | 中 |
-| macOS 12 可用性 | ✅ `NSHostingController` 10.15；`@FocusState`/`alert` 12.0；`sizingOptions` 不可用 → 手动 `contentSize` | ✅ | ✅ | ✅ 但见下 |
+| macOS 14.0+ 可用性 | ✅ `NSHostingController`、`@FocusState`、`alert`、`sizingOptions` 与 `MenuBarExtra` 均可用；当前实现仍用显式 `contentSize` 与 `ObservableObject` | ✅ | ✅ | ✅ 但见下 |
 | 主要风险 | 焦点、AX、popover 尺寸 | 样式细节、动态高度 | 点击/AX 怪癖 | 双引擎致命 / 共享引擎需新 UI |
 | 结论 | **推荐** | 仅当焦点与辅助功能原型验证失败且不愿用 SwiftUI | **焦点与辅助功能验证失败时的回退** | **禁止** |
 
 **取舍说明**
 
 - 选 A 的决定性理由不是“写起来快”，而是：12 个动作都是无参/单参，按钮直接映射 `MenuBarAction`；25 个键都是标量/数组，`Equatable` 状态天然替代现有 `renderedKey`（`AppDelegate.swift:576-612`）。AppKit 只保留它擅长的状态项、锚定、事件循环。
-- **明确排除 `MenuBarExtra`**：它要求 macOS 13（内部审计记录，未随仓库发布），项目三处部署目标都是 12.0（`project.pbxproj:568,650,700`）。同理排除 `@Observable`（14.0+），用 `ObservableObject`/`Combine`（10.15+）。
-- **`NSHostingController.sizingOptions` 是 13.0+**：macOS 12 上不可用，所以 popover 高度必须显式 `contentSize`（§2.6），不能依赖 SwiftUI 自适应。
-- 不选 B：分段控件、滚动列表、错误横幅、动态高度都要手写；以本项目复杂度估计布局代码翻倍，收益只有一个“不引入 SwiftUI”。而 SwiftUI 是系统框架，不增加打包体积，macOS 12 基线也已验证所需 API 可用。
+- **`MenuBarExtra` 与 `@Observable` 在 macOS 14.0+ 已可用**：项目部署目标已统一为 macOS 14.0，`project.pbxproj` 为 `MACOSX_DEPLOYMENT_TARGET = 14.0`、`ARCHS = arm64`，早期低版本基线的排除约束已作废；当前实现仍保留 `NSStatusItem` + `NSPopover` + `NSHostingController` 与 `ObservableObject`/`Combine`，因为右键菜单兜底、25 键快照冻结与既有交互/测试都围绕这一形态，不因 API 可用而改写。
+- **`NSHostingController.sizingOptions` 在当前部署目标下可用**：popover 高度仍显式设置 `contentSize`（§2.6），不依赖 SwiftUI 自适应。
+- 不选 B：分段控件、滚动列表、错误横幅、动态高度都要手写；以本项目复杂度估计布局代码翻倍，收益只有一个“不引入 SwiftUI”。而 SwiftUI 是系统框架，不增加打包体积，当前 macOS 14.0+ 部署目标下所需 API 均可用。
 - 不选 F：它保留全部菜单行为，但**无法表达 transport 行 + 电量 + 错误横幅**的组合；只作为焦点与辅助功能原型验证失败时的降级（保留 Store/Router/Presenter，丢掉 Popover 视图）。
 - 不选 C：`FlutterViewController(engine:)` 共享引擎技术上可行，但主窗口默认 1180×760、最小 720×560（`MainFlutterWindow.swift`），塞进 360 pt 必须新写一条紧凑路由；独立引擎会再跑 `main()`，产生第二个 `RecorderController`、第二次绑定 `127.0.0.1:17890`（`lib/audio/pcm_tap.dart:14`）、第二个桥接监督进程，直接破坏链路。**代码评审红线：popover 路径不得出现 `FlutterViewController()` 无参构造。**
 
@@ -188,7 +188,7 @@ soundcore-manager/macos/Runner/
 | `MenuBarStatusItemPresenter` | `NSStatusItem`、`button.image/title/toolTip`、AX | 菜单/popover |
 | `LegacyMenuController` | 既有 NSMenu 的全部 item 与点击 | popover 布局 |
 
-**工程文件**：所有新 Swift 文件加入 Runner target 的 Sources；`RunnerTests` 加入新测试文件。`project.pbxproj` 是手改文件，合并冲突风险高，建议一次 PR 只加一组文件，并在 Xcode 打开验证 group 结构。`macos/RunnerTests/RunnerTests.swift` 目前只有空示例，可直接拆成多个文件。
+**工程文件**：所有新 Swift 文件加入 Runner target 的 Sources；`RunnerTests` 加入新测试文件。`project.pbxproj` 是手改文件，合并冲突风险高，建议一次 PR 只加一组文件，并在 Xcode 打开验证 group 结构。当前 `macos/RunnerTests/` 已有多份测试文件（含 `RunnerTests.swift` 与 `MenuBarLocalizationTests.swift`），新测试按同样方式加入 `RunnerTests` target。
 
 ### 2.4 数据契约：25 键不变，映射到 popover
 
@@ -212,7 +212,7 @@ soundcore-manager/macos/Runner/
 | `canStart`…`canStopScan` | 每个按钮的 `disabled` | 一律按 `false` |
 | `takeStateUnknown`（非 JSON） | 由 `stateLabel` 派生 | 见 §2.5 |
 
-**合并语义必须原样保留**（内部审计记录（未随仓库发布），代码 `AppDelegate.swift:402-509`）：
+**合并语义必须原样保留**（既有源码调研，代码 `AppDelegate.swift:402-509`）：
 
 - 整包非字典 → 忽略，保持旧状态；
 - 键缺失 → 保留旧值；
@@ -281,7 +281,7 @@ var canConnectBoundDevice: Bool { bound && !connected && !recording && !busy }
 
 | 项 | 值 | 说明 |
 |---|---|---|
-| 宽 | 360 pt 固定 | macOS 12 无 `sizingOptions`，固定宽避免内容变化时抖动 |
+| 宽 | 360 pt 固定（当前实现为 300 pt，见 §3 / visual §7.1） | 固定宽避免内容变化时抖动 |
 | 高 | 320–520 pt，内容驱动 | 先 `view.fittingSize`，再 clamp；超过 520 时中段 `ScrollView` |
 | 圆角/材质 | 系统 `NSPopover` 默认（不要设已废弃的 `appearance`） | `NSPopover.h:105` 已废弃 |
 | 更新时机 | 每次 `state` 变化后 `layoutSubtreeIfNeeded()` → 重算高 → `popover.contentSize = …`（`animates: false`） | 只在“分区显隐”变化时更新，避免每个 snapshot 重排 |
@@ -324,7 +324,7 @@ var canConnectBoundDevice: Bool { bound && !connected && !recording && !busy }
 
 **硬约束**
 
-- 不在 popover 里放完整录音库、设置表单、波形编辑器、二级 popover（HIG：内部审计记录（未随仓库发布））。
+- 不在 popover 里放完整录音库、设置表单、波形编辑器、二级 popover（HIG：既有源码调研）。
 - 不自绘波形/电平/进度环：没有数据，且增加 AX 负担。
 - 只给“录音/停止”用语义色；电量、声场用中性色。
 - 深浅色：全部用系统语义色 + SwiftUI 标准控件；`waveform` 继续 template image（`AppDelegate.swift:221`）。
@@ -407,14 +407,14 @@ popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
 **ESC**
 
 1. `PopoverHostingController: NSHostingController<MenuBarRootView>` 覆写 `cancelOperation(_:)` → `popover.performClose(nil)`（走 responder chain，`NSPopover.h:40` 的建议）。
-2. SwiftUI 根视图 `.onExitCommand { close() }`（macOS 10.15+，本机 SDK `SwiftUI.swiftinterface:17119-17130`）作为兜底。
+2. SwiftUI 根视图 `.onExitCommand { close() }`（macOS 10.15+）作为兜底。
 3. v1 没有文本输入框；若将来加入，ESC 先由输入法/字段消费，需单独设计。
 
 **键盘焦点**
 
 1. show 之前：`NSApp.activate(ignoringOtherApps: true)`。App 是 `.accessory`（`AppDelegate.swift:182`），不主动激活时 popover 窗口可能拿不到 key。
 2. show 之后：`popover.contentViewController?.view.window?.makeKey()`。
-3. SwiftUI：`@FocusState private var focus: FocusTarget?`，`.onAppear { DispatchQueue.main.async { focus = .primaryAction } }`（macOS 12.0+，本机 SDK `:11222`；`onAppear` 同步设焦点在 12 上可能太早，用 async 兜底）。
+3. SwiftUI：`@FocusState private var focus: FocusTarget?`，`.onAppear { DispatchQueue.main.async { focus = .primaryAction } }`（当前 macOS 14.0+ 部署目标下可用；`onAppear` 同步设焦点可能太早，用 async 兜底）。
 4. Tab 顺序依赖 `NSHostingController` 的默认 key loop：**不要**在根视图加自定义 `onKeyPress` 吞掉 Tab；行级自定义控件必须 `.focusable()`。
 5. “全键盘控制”开/关两种状态都要能 Tab 到所有按钮、Space/Return 激活。焦点与辅助功能原型验证必测。
 6. Cmd+Q：popover 为 key 时是否仍走 `MainMenu.xib` 的 Quit（`macos/Runner/Base.lproj/MainMenu.xib:61-63`）**未验证**；因此 `⋯ 全部命令` 里必须保留“退出”这一确定路径。
@@ -435,7 +435,7 @@ popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
 - **右键展示（首选）**：经典路径 `statusItem.menu = legacyMenu; button.performClick(nil); statusItem.menu = nil`。它继承 AppKit 的锚定/高亮/多显示器行为，不依赖手写坐标。
 - **右键展示（备选）**：`legacyMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: button)`。不要用 `y: button.bounds.height + 6` 作为唯一锚点；外壳原型验证必须在多显示器/刘海/菜单栏溢出下验证菜单不出屏。
 - **popover 的 `⋯ 全部命令`**：把 `legacyMenu` 锚定到 footer 的 `⋯` 按钮（`convert(button.bounds, to: view)`）弹出同一个菜单。菜单内容**冻结**：不把 popover 新功能加进去；它只是“完整命令 + 退出”的稳定出口。
-- 菜单与 popover 的双维护是已知成本：右键菜单只做兼容，不再加新功能（内部审计记录，未随仓库发布）。
+- 菜单与 popover 的双维护是已知成本：右键菜单只做兼容，不再加新功能（既有源码调研）。
 
 ### 2.10 辅助功能
 
@@ -474,7 +474,7 @@ popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
 3. 然后调用 `prepareForTermination`（`AppDelegate.swift:64`）。
 4. 重复 Cmd+Q 落在 `.waiting`，继续 `.terminateLater`，不提前 `.terminateNow`。
 5. `finishTermination` 只回复一次（`:79-87`）。
-6. Dart 2.6 s 预算不变（`app_shutdown.dart:79`，审计引用）；`handleMenuBarShutdownCall` 永远 resolve `true`。
+6. Dart 2.6 s 预算不变（`app_shutdown.dart:79`，源码引用）；`handleMenuBarShutdownCall` 永远 resolve `true`。
 
 **测试**：`app_termination_test.dart` 增加两条：
 - `.idle` 分支的 `terminationTimer` 创建/加入 runloop 出现在 `prepareUIForTermination` 之前；
@@ -508,7 +508,7 @@ DispatchQueue.main.async {
 
 - 文案四句、按钮顺序、`取消` 的 ESC keyEquivalent、`解绑` 的 `hasDestructiveAction` 全部保留（`AppDelegate.swift:889-902`）。
 - `unbindAlertVisible` 仍参与状态（禁用解绑行）；两个入口都要置位/复位。
-- 为什么不用 SwiftUI `.alert`：macOS 12 上它可用（SDK `:13956-13968`），但默认按钮与 Return 行为不一定能复刻“Return = 取消”；把破坏性操作的回车默认值改掉是不可接受的。`NSAlert` 的按钮语义是确定的。
+- 为什么不用 SwiftUI `.alert`：当前部署目标 macOS 14.0+ 上它可用，但默认按钮与 Return 行为不一定能复刻“Return = 取消”；把破坏性操作的回车默认值改掉是不可接受的。`NSAlert` 的按钮语义是确定的。
 - **禁止**在 popover 的事件回调里同步 `runModal`（会阻塞事件跟踪）。`UnbindConfirmation` 与 popover 路径不得出现 `runModal`；legacy 路径允许，source test 只对前者断言。
 - 若 sheet 在 popover 窗口上表现异常（动作与退出原型验证），回退为：先关 popover，再 `runModal`，不重新打开。这是**唯一**允许的降级，且必须记录为已知限制。
 
@@ -592,7 +592,7 @@ String get nativeAll => nativeFiles.values.join('\n');
 | 4 | 合并语义漂移 | 中 | 高 | 原样搬迁 + XCTest 真值表 |
 | 5 | 候选连接规则漂移 | 中 | 中 | `canConnect(candidate:)` + 真值表 |
 | 6 | 中文文案耦合 | 中 | 中 | 唯一属性 + “恰好 1 次”契约测试；长期扩第 26 键（§5） |
-| 7 | macOS 12 无 `sizingOptions` | 中 | 低 | 固定宽 + 手动 `contentSize`；焦点与辅助功能原型验证 |
+| 7 | 焦点、辅助功能与 popover 尺寸在 macOS 14 / 15 实机上的表现 | 中 | 低 | 固定宽 + 显式 `contentSize`；焦点与辅助功能在 GUI 会话中验证（macOS 14 / 15 实机尚未验证） |
 | 8 | popover 内嵌 Flutter 的诱惑 | 低 | **致命** | 评审红线；只允许 `engine:` 构造 |
 | 9 | 双 UI 维护 | 高 | 低 | 右键菜单冻结 |
 | 10 | 退出时动画未结束 | 低 | 中 | `animates=false` 同步关闭 |
@@ -609,7 +609,7 @@ String get nativeAll => nativeFiles.values.join('\n');
 | 数据原型 | 真实 `updateSnapshot` 驱动 | 5 种状态（未连接/已连接/录音/暂停/待确认）与菜单一致；电量三态一致；错误横幅出现 |
 | 动作与退出原型 | 3 个动作 + sheet + Cmd+Q | Dart 日志收到正确方法名；popover 开着退出不卡、不重复回复；Return=取消 |
 
-**决策门**：若焦点与辅助功能原型验证无法在 macOS 12 稳定拿到键盘焦点，或 AX 需要大量自绘 → 退回方案 F（保留 NSMenu + 自定义 `NSMenuItem.view` 头部），Store/Router/Presenter 全部复用，只丢 Popover 视图。回退成本约 1 天。
+**决策门**：若焦点与辅助功能原型验证无法在 macOS 14.0+ / 当前目标系统稳定拿到键盘焦点，或 AX 需要大量自绘 → 退回方案 F（保留 NSMenu + 自定义 `NSMenuItem.view` 头部），Store/Router/Presenter 全部复用，只丢 Popover 视图。回退成本约 1 天。
 
 **回滚点**：
 - 编译期常量 `MenuBarPresentationMode { case popover, menu }`，默认 `.popover`；改成 `.menu` 时 `statusItem.menu = legacyMenu`、`button.action = nil`，行为完全回到现状。
@@ -645,7 +645,7 @@ LibraryBody
 - macOS 工具栏把主操作放右侧；`选择` 是模式入口，不是视图选项。
 - 排序是“改变查看方式”的被动控件，放在选择左边更符合层级。
 - 两个 Tab 同一位置，形成肌肉记忆。
-- 与 内部审计记录（未随仓库发布） 的“排序图标左边”不同，这是有意的调整；实现时以本文为准。
+- 与既有源码调研的“排序图标左边”不同，这是有意的调整；实现时以本文为准。
 
 ### 3.2 选择入口与状态机
 
@@ -758,7 +758,7 @@ selecting
 2. 后缀保持原样（`.wav` / `.opus` / `.opus.bin`，`export_catalog.dart:23-29`）。
 3. 标签：trim 后非空、≤100 字符、不含 `\ / : * ? " < > |` 与控制字符（`export_catalog.dart:40-45`）。
 4. 目标已存在 → `同名文件已存在`（`recorder_controller.dart:4890-4892`）。
-5. 只改大小写：现有 `targetPath == path` 是大小写敏感比较，在大小写不敏感卷上会被 `exists()` 误判为冲突（审计实测 `CASE-INSENSITIVE`，内部审计记录（未随仓库发布））。
+5. 只改大小写：现有 `targetPath == path` 是大小写敏感比较，在大小写不敏感卷上会被 `exists()` 误判为冲突（实测 `CASE-INSENSITIVE`，既有源码调研）。
 6. 单文件 `rename` 是同目录原子操作；元数据迁移在 rename 之后（`recorder_controller.dart:4899-4915`）。**没有跨文件事务**。
 
 #### 3.5.2 交互：逐项编辑 + 模板填充
@@ -798,7 +798,7 @@ selecting
 - 新增 `ExportCatalog.validateLabel(String) -> String?`（返回错误文案或 null）；`renamedFileName` 内部调用它，保证 UI 预览与落盘规则**同一个来源**。
 - 错误文案沿用现有：`无法识别录音编号`、`不支持此文件格式`、`请输入文件名`、`文件名不能超过 100 个字符`、`文件名不能包含 \ / : * ? " < > |`。
 - 字符数口径：沿用 Dart `String.length`（UTF-16 code units），与现有 100 上限一致；文档注明 emoji 计 2。**不**在本次改成 rune 计数（会改变既有行为与测试）。
-- 长度预算：id ≤ 10 位 + `_` + 100 + `.opus.bin`（9）≈ 120 字符；macOS 默认 APFS `NAME_MAX=255`，审计实测 115 字符/315 字节中文名可创建（内部审计记录，未随仓库发布）。**注意**：exFAT/网络卷未验证，UI 在 `>100` 时已拒绝。
+- 长度预算：id ≤ 10 位 + `_` + 100 + `.opus.bin`（9）≈ 120 字符；macOS 默认 APFS `NAME_MAX=255`，实测 115 字符/315 字节中文名可创建（既有源码调研）。**注意**：exFAT/网络卷未验证，UI 在 `>100` 时已拒绝。
 
 **冲突**
 
@@ -842,7 +842,7 @@ class BatchRenameOutcome {
 
 #### 3.5.4 设备端：明确不可做
 
-- `lib/protocol/commands.dart`、`lib/ble/`、`lib/wifi/` 中没有任何 rename 帧（内部审计记录，未随仓库发布）。
+- `lib/protocol/commands.dart`、`lib/ble/`、`lib/wifi/` 中没有任何 rename 帧（既有源码调研）。
 - 设备列表标题由 `fileId` 时间戳派生（`protocol/models.dart:365-372`）。
 - 控制器没有设备端改名 API；唯一的 `renameLocalExport` 是本地文件。
 - 伪重命名（只存本地别名）**不做**：会与“设备端标题=时间”的认知冲突，删除确认、排序、导出都以 fileId 为准；别名表还要跨设备/跨重装维护。
@@ -986,7 +986,7 @@ class BatchRenameOutcome {
 
 - `flutter analyze` 0 error / 0 warning（现有 24 info 里 23 条 `material.dart` deprecated 属工具链噪音，不新增）。
 - `flutter test test/widget_test.dart test/ui_shell_test.dart test/layout_breakpoints_test.dart test/navigation_test.dart`。
-- 现有基线：审计记录的 55 + 65 条通过；本次只重跑了其中的 70 条（§0.2），阶段 1 不得引入新的失败。
+- 现有基线：既有测试记录的 55 + 65 条通过；本次只重跑了其中的 70 条（§0.2），阶段 1 不得引入新的失败。
 
 **风险**
 
@@ -1020,7 +1020,7 @@ class BatchRenameOutcome {
 **具体约束**
 
 1. **库页两个子 Tab 改用 `TabBar`（样式化为分段控件，高 `AppLayout.tabBarHeight` = 36）+ `IndexedStack`，移除 `TabBarView`**。理由：
-   - 消除 `PageView` 卸载导致本地选择/滚动丢失的结构性风险（内部审计记录（未随仓库发布） 的静态推断）；
+   - 消除 `PageView` 卸载导致本地选择/滚动丢失的结构性风险（既有源码调研的静态推断）；
    - macOS 不需要横向滑动手势；
    - 文案仍是 `本地 (n)` / `设备端 (n)`，`find.text` 兼容；
    - **必须保留 `TabBar` 类型**：`files_screen_test.dart:858,869` 两次断言 `find.byType(TabBar) findsOneWidget`。只换掉 `TabBarView`，不要连 `TabBar` 一起删。
@@ -1044,7 +1044,7 @@ class BatchRenameOutcome {
 - `flutter analyze`。
 - `flutter test test/ui_shell_test.dart test/files_screen_test.dart test/files_screen_library_test.dart test/device_screen_test.dart test/device_single_delete_test.dart test/recorder_controller_test.dart test/recording_detail_test.dart test/connect_onboarding_test.dart test/storage_summary_test.dart`。
 - 新增：`test/layout_breakpoints_test.dart` 覆盖 **1180×760、900×600、720×560、520×720**、720×560×2.0；Settings 首次加入 720×560×2.0。
-- 基线：审计记录的 55 + 65 通过（本次未重跑整套）；阶段 2 只允许“因设计变更同步更新”的失败，不允许行为回归。
+- 基线：既有测试记录的 55 + 65 通过（本次未重跑整套）；阶段 2 只允许“因设计变更同步更新”的失败，不允许行为回归。
 
 **风险**
 
@@ -1063,7 +1063,7 @@ class BatchRenameOutcome {
 
 | 文件 | 动作 |
 |---|---|
-| `macos/Runner.xcodeproj/project.pbxproj` | 新文件加入 Runner Sources / RunnerTests Sources |
+| `macos/Runner.xcodeproj/project.pbxproj` | 阶段 3 已落地：新文件已加入 Runner Sources / RunnerTests Sources；当前部署目标 macOS 14.0、`ARCHS = arm64` |
 | `macos/RunnerTests/*.swift` | 新增 5 个测试文件 |
 | `test/menu_bar_native_source_test.dart` | 多文件 source set + §2.14.1 的逐条改写 |
 | `test/app_termination_test.dart` | 增补 popover teardown |
@@ -1109,7 +1109,7 @@ class BatchRenameOutcome {
 
 | 步 | 内容 | 验收 |
 |---|---|---|
-| 安全修复 1 | 选择态归属、裁剪、空库存退出、只读视图 | 新 controller 测试；审计记录的 85 条相关测试不得回归 |
+| 安全修复 1 | 选择态归属、裁剪、空库存退出、只读视图 | 新 controller 测试；既有测试记录的 85 条相关测试不得回归 |
 | 安全修复 2 | UI 复用 `canDeleteDeviceFile`；`selectedLocked` 不再漏 `_hasUnboundPausedTake` | “确认后 0 删除”的空转用例消失 |
 | 安全修复 3 | 批量结果三分；失败项保留选择；本地失败也保留；`deleteSelectedDeviceFilesConfirmed` 只移除已删 id | `device_delete_confirmation_test` 更新；新增 UI 断言 |
 | 安全修复 4 | `.opus.bin` 统一 | 新增“仅 `.opus.bin` 时下载全部可用”测试 |
@@ -1119,7 +1119,7 @@ class BatchRenameOutcome {
 | 批量功能 2 | 本地批量重命名（`validateLabel` → `renameLocalExports` → 共享 dialog） | `batch_rename_test` |
 | 批量功能 3 | 设备 BLE 批量下载、结果横幅、打磨 | `files_screen_batch_download_test` |
 
-**测试**：见 §3.8。基线是审计执行的 85 条（内部审计记录（未随仓库发布），本次未重跑该组合）；本次实际跑的是 70 条（菜单栏 + 两个库测试文件）。
+**测试**：见 §3.8。基线是既有测试执行的 85 条（既有源码调研，本次未重跑该组合）；本次实际跑的是 70 条（菜单栏 + 两个库测试文件）。
 
 **风险**
 
