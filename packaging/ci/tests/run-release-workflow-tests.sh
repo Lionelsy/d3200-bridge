@@ -87,13 +87,9 @@ rescue StandardError => e
   raise "cannot parse #{File.basename(path)}: #{e.message}"
 end
 
-def check_toolchain_guard(failures, job, label)
-  steps = job["steps"] || []
-  step = steps.find { |s| s["name"].to_s.start_with?("Verify Xcode and Swift toolchain") }
-  check(failures, !step.nil?, "#{label} has the Xcode/Swift toolchain guard step")
-  return nil if step.nil?
-  run = step["run"].to_s
-  check(failures, step["uses"].nil?, "#{label} toolchain guard is a run step")
+HELPER_TOOLCHAIN = "/Applications/Xcode_26.3.app/Contents/Developer"
+
+def check_toolchain_guard_run(failures, run, label)
   check(failures, run.include?("set -euo pipefail"), "#{label} toolchain guard fails closed")
   check(failures, run.include?("xcodebuild -version"), "#{label} toolchain guard reads the Xcode version")
   check(failures, run.include?("swift --version"), "#{label} toolchain guard reads the Swift version")
@@ -114,7 +110,6 @@ def check_toolchain_guard(failures, job, label)
         "#{label} toolchain guard enforces Swift >= 6.3")
   check(failures, !run.include?("xcode-select"),
         "#{label} toolchain guard never switches the active Xcode")
-  step
 end
 
 begin
@@ -146,11 +141,15 @@ check(failures, b_conc["cancel-in-progress"] == false,
 b_jobs = build["jobs"] || {}
 check(failures, b_jobs.keys == ["build"], "build workflow has only the build job")
 b_job = b_jobs["build"] || {}
-check(failures, b_job["runs-on"] == "macos-26", "build job runs on the numbered macos-26 runner")
+check(failures, b_job["runs-on"] == "macos-15", "build job runs on the numbered macos-15 runner")
 check(failures, b_job["timeout-minutes"] == 120, "build job timeout is 120 minutes")
 b_steps = b_job["steps"] || []
 check(failures, b_steps.all? { |s| s.is_a?(Hash) }, "build steps are mappings")
-b_guard = check_toolchain_guard(failures, b_job, "build job")
+check(failures,
+      b_steps.none? { |s| s["name"].to_s.start_with?("Verify Xcode and Swift toolchain") },
+      "build job has no global toolchain guard step")
+check(failures, !(b_job["env"] || {}).key?("DEVELOPER_DIR"),
+      "build job does not set DEVELOPER_DIR globally")
 b_checkout = b_steps.find { |s| s["uses"].to_s.start_with?("actions/checkout@") }
 check(failures,
       !b_checkout.nil? &&
@@ -179,9 +178,12 @@ b_runs = b_steps.map { |s| s["run"].to_s }.join("\n")
   "run-shellcheck.sh --require",
   "verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer",
   "flutter pub get --enforce-lockfile",
+  "flutter build macos --release",
   "bash packaging/build-engine.sh",
+  "cmp engine/.build/spm/checkouts/swift-asn1/NOTICE.txt LICENSES/swift-asn1-NOTICE.txt",
+  "cmp engine/.build/mlx-swift/ACKNOWLEDGMENTS.md LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt",
   "build-driver.sh",
-  "./packaging/build-installer.sh --build-app",
+  "./packaging/build-installer.sh",
   "git checkout HEAD -- soundcore-manager/macos/Podfile.lock",
   "verify-r4.sh --require-deployable",
   "release-assets.sh stage",
@@ -192,29 +194,43 @@ end
 b_names = b_steps.map { |s| s["name"].to_s }
 b_order = [
   "Verify frozen source and release tag",
-  "Verify Xcode and Swift toolchain (Xcode >= 26.3, Swift >= 6.3)",
-  "Offline gates",
+  "Offline static checks",
+  "pcm2text engine offline tests",
   "verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer",
   "flutter pub get (release checkout)",
-  "Build unsigned release app, driver and installer",
+  "Build unsigned release app (Flutter default Xcode)",
+  "Build Swift MLX helper, driver and installer",
   "Upload release candidate artifact",
 ]
 b_idx = b_order.map { |n| b_names.index(n) }
 check(failures,
       b_idx.none?(&:nil?) && b_idx.each_cons(2).all? { |a, b| a < b },
-      "build steps run identity -> toolchain guard -> gates -> snapshot -> build/stage -> upload in order")
-if b_guard
-  check(failures, b_steps.first(3).include?(b_guard),
-        "build toolchain guard runs before Flutter, offline gates and the helper build")
-end
-b_gates = b_steps.find { |s| s["name"] == "Offline gates" }
-b_gates_run = b_gates ? b_gates["run"].to_s : ""
-check(failures, b_gates_run.include?("bash engine/tests/run.sh"),
-      "offline gates run the pcm2text engine offline tests")
-b_build = b_steps.find { |s| s["name"] == "Build unsigned release app, driver and installer" }
+      "build steps run identity -> gates -> snapshot -> Flutter app/helper/installer -> upload in order")
+b_engine_test = b_steps.find { |s| s["name"] == "pcm2text engine offline tests" }
+b_engine_run = b_engine_test ? b_engine_test["run"].to_s : ""
+check(failures, b_engine_test && (b_engine_test["env"] || {})["DEVELOPER_DIR"] == HELPER_TOOLCHAIN,
+      "engine offline test step selects Xcode 26.3 via DEVELOPER_DIR")
+check_toolchain_guard_run(failures, b_engine_run, "release engine tests")
+check(failures,
+      b_engine_run.include?("swift --version") && b_engine_run.include?("bash engine/tests/run.sh") &&
+        b_engine_run.index("swift --version") < b_engine_run.index("bash engine/tests/run.sh"),
+      "engine offline test step verifies Swift >= 6.3 before running")
+b_app = b_steps.find { |s| s["name"] == "Build unsigned release app (Flutter default Xcode)" }
+b_app_run = b_app ? b_app["run"].to_s : ""
+check(failures, b_app_run.include?("flutter build macos --release") &&
+  !(b_app["env"] || {}).key?("DEVELOPER_DIR"),
+      "release app build uses Flutter on the default Xcode (no DEVELOPER_DIR)")
+b_build = b_steps.find { |s| s["name"] == "Build Swift MLX helper, driver and installer" }
 b_build_run = b_build ? b_build["run"].to_s : ""
 b_build_lines = b_build_run.lines.map(&:strip)
-plain_installer = "./packaging/build-installer.sh --build-app"
+plain_installer = "./packaging/build-installer.sh"
+check(failures, b_build && (b_build["env"] || {})["DEVELOPER_DIR"] == HELPER_TOOLCHAIN,
+      "helper build step selects Xcode 26.3 via DEVELOPER_DIR")
+check_toolchain_guard_run(failures, b_build_run, "release helper build")
+check(failures,
+      b_build_run.include?("swift --version") && b_build_run.include?("bash packaging/build-engine.sh") &&
+        b_build_run.index("swift --version") < b_build_run.index("bash packaging/build-engine.sh"),
+      "helper build verifies Swift >= 6.3 before build-engine.sh")
 check(failures,
       b_build_run.include?("bash packaging/build-engine.sh") &&
         b_build_run.include?("./packaging/build-driver.sh") &&
@@ -222,6 +238,16 @@ check(failures,
         b_build_run.index("bash packaging/build-engine.sh") < b_build_run.index("./packaging/build-driver.sh") &&
         b_build_run.index("./packaging/build-driver.sh") < b_build_run.index(plain_installer),
       "build step builds the Swift MLX helper, then the driver, then the installer")
+check(failures,
+      !b_build_run.include?("--build-app") &&
+        b_build_run.include?("cmp engine/.build/spm/checkouts/swift-asn1/NOTICE.txt LICENSES/swift-asn1-NOTICE.txt") &&
+        b_build_run.include?("cmp engine/.build/mlx-swift/ACKNOWLEDGMENTS.md LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt"),
+      "release installer reuses the default-Xcode Flutter app and verifies vendored licenses byte-for-byte")
+check(failures,
+      b_steps.select { |s| s["name"].to_s.include?("Flutter") ||
+        s["run"].to_s.lines.any? { |l| l.strip.start_with?("flutter ") } }
+        .all? { |s| !(s["env"] || {}).key?("DEVELOPER_DIR") },
+      "all Flutter steps keep the default Xcode (no DEVELOPER_DIR)")
 check(failures,
       !b_build_run.include?("PCM2TEXT_ENGINE_MODE") &&
         !b_build_run.include?("--precompiled") &&
@@ -257,6 +283,8 @@ check(failures,
         b_upload.dig("with", "overwrite") == true,
       "build uploads the release-candidate artifact strictly with overwrite")
 b_raw = File.read(build_path)
+check(failures, b_raw.include?("runs-on: macos-15"),
+      "build workflow uses the numbered macos-15 runner label")
 [
   "secrets.",
   "gh release",
@@ -265,7 +293,7 @@ b_raw = File.read(build_path)
   "sudo",
   "killall",
   "macos-latest",
-  "macos-15",
+  "macos-26",
   "x86_64",
   "xcode-select",
   "xcrun metal",

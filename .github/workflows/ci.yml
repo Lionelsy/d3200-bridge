@@ -1,7 +1,9 @@
 # macOS CI: no signing identity, no stored credentials, no GUI-only tests.
 #
-# Every job runs on the numbered macos-26 runner (arm64, default Xcode 26.x)
-# and starts with a read-only toolchain guard that fails unless Xcode >= 26.3
+# Every job runs on the numbered macos-15 runner (arm64; Flutter uses the
+# image's default Xcode 16.4). Only the Swift MLX helper build and engine test
+# steps override DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+# and start with a read-only toolchain guard that fails unless Xcode >= 26.3
 # and Swift >= 6.3 are active (the Swift MLX package uses swift-tools 6.3).
 #
 # What this runs (see docs/contributing/verification.md):
@@ -57,42 +59,13 @@ concurrency:
 jobs:
   macos:
     name: analyze, test, debug build, bridge
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Verify Xcode and Swift toolchain (Xcode >= 26.3, Swift >= 6.3)
-        run: |
-          set -euo pipefail
-          xcode_version="$(xcodebuild -version)"
-          printf '%s\n' "$xcode_version"
-          xcode_nums="$(printf '%s\n' "$xcode_version" | sed -n -E 's/^Xcode ([0-9]+)\.([0-9]+).*/\1 \2/p' | head -n 1)"
-          if [ -z "$xcode_nums" ]; then
-            echo "unable to parse Xcode version (need Xcode >= 26.3)" >&2
-            exit 1
-          fi
-          read -r xcode_major xcode_minor <<< "$xcode_nums"
-          if [ "$xcode_major" -lt 26 ] || { [ "$xcode_major" -eq 26 ] && [ "$xcode_minor" -lt 3 ]; }; then
-            echo "Xcode >= 26.3 is required (found ${xcode_major}.${xcode_minor})" >&2
-            exit 1
-          fi
-          swift_version="$(swift --version 2>&1)"
-          printf '%s\n' "$swift_version"
-          swift_nums="$(printf '%s\n' "$swift_version" | sed -n -E 's/.*(Apple )?Swift version ([0-9]+)\.([0-9]+).*/\2 \3/p' | head -n 1)"
-          if [ -z "$swift_nums" ]; then
-            echo "unable to parse Swift version (need Swift >= 6.3)" >&2
-            exit 1
-          fi
-          read -r swift_major swift_minor <<< "$swift_nums"
-          if [ "$swift_major" -lt 6 ] || { [ "$swift_major" -eq 6 ] && [ "$swift_minor" -lt 3 ]; }; then
-            echo "Swift >= 6.3 is required (found ${swift_major}.${swift_minor})" >&2
-            exit 1
-          fi
-          echo "toolchain ok: Xcode ${xcode_major}.${xcode_minor}, Swift ${swift_major}.${swift_minor}"
 
       - name: Install Flutter 3.50.0
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
@@ -181,9 +154,38 @@ jobs:
         run: '"$RUNNER_TEMP/pcm2blackhole" --self-test'
 
       - name: pcm2text helper build (Swift MLX) + arch/marker check
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
           set -euo pipefail
+          xcode_version="$(xcodebuild -version)"
+          printf '%s\n' "$xcode_version"
+          xcode_nums="$(printf '%s\n' "$xcode_version" | sed -n -E 's/^Xcode ([0-9]+)\.([0-9]+).*/\1 \2/p' | head -n 1)"
+          if [ -z "$xcode_nums" ]; then
+            echo "unable to parse Xcode version (need Xcode >= 26.3)" >&2
+            exit 1
+          fi
+          read -r xcode_major xcode_minor <<< "$xcode_nums"
+          if [ "$xcode_major" -lt 26 ] || { [ "$xcode_major" -eq 26 ] && [ "$xcode_minor" -lt 3 ]; }; then
+            echo "Xcode >= 26.3 is required (found ${xcode_major}.${xcode_minor})" >&2
+            exit 1
+          fi
+          swift_version="$(swift --version 2>&1)"
+          printf '%s\n' "$swift_version"
+          swift_nums="$(printf '%s\n' "$swift_version" | sed -n -E 's/.*(Apple )?Swift version ([0-9]+)\.([0-9]+).*/\2 \3/p' | head -n 1)"
+          if [ -z "$swift_nums" ]; then
+            echo "unable to parse Swift version (need Swift >= 6.3)" >&2
+            exit 1
+          fi
+          read -r swift_major swift_minor <<< "$swift_nums"
+          if [ "$swift_major" -lt 6 ] || { [ "$swift_major" -eq 6 ] && [ "$swift_minor" -lt 3 ]; }; then
+            echo "Swift >= 6.3 is required (found ${swift_major}.${swift_minor})" >&2
+            exit 1
+          fi
+          echo "toolchain ok: Xcode ${xcode_major}.${xcode_minor}, Swift ${swift_major}.${swift_minor}"
           bash packaging/build-engine.sh
+          cmp engine/.build/spm/checkouts/swift-asn1/NOTICE.txt LICENSES/swift-asn1-NOTICE.txt
+          cmp engine/.build/mlx-swift/ACKNOWLEDGMENTS.md LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt
           bash packaging/ci/check-helper-arch.sh dist/r4/pcm2text
           helper="dist/r4/pcm2text"
           help_output="$("$helper" --help)"
@@ -281,7 +283,7 @@ jobs:
 
   offline-checks:
     name: offline static checks
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - name: Check out the repository
@@ -289,7 +291,21 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify Xcode and Swift toolchain (Xcode >= 26.3, Swift >= 6.3)
+      - name: verify-license.sh
+        run: bash packaging/verify-license.sh
+
+      - name: verify-r4.sh (static mode)
+        run: bash packaging/verify-r4.sh
+
+      - name: check-deps-license.sh
+        run: bash packaging/ci/check-deps-license.sh
+
+      - name: packaging tests and CI helper self-tests
+        run: bash packaging/ci/run-packaging-tests.sh
+
+      - name: pcm2text engine offline tests
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
           set -euo pipefail
           xcode_version="$(xcodebuild -version)"
@@ -317,21 +333,7 @@ jobs:
             exit 1
           fi
           echo "toolchain ok: Xcode ${xcode_major}.${xcode_minor}, Swift ${swift_major}.${swift_minor}"
-
-      - name: verify-license.sh
-        run: bash packaging/verify-license.sh
-
-      - name: verify-r4.sh (static mode)
-        run: bash packaging/verify-r4.sh
-
-      - name: check-deps-license.sh
-        run: bash packaging/ci/check-deps-license.sh
-
-      - name: packaging tests and CI helper self-tests
-        run: bash packaging/ci/run-packaging-tests.sh
-
-      - name: pcm2text engine offline tests
-        run: bash engine/tests/run.sh
+          bash engine/tests/run.sh
 
       - name: bridge offline test runners
         run: |
@@ -355,42 +357,13 @@ jobs:
   publish-snapshot:
     name: publish snapshot (HEAD only)
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 120
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Verify Xcode and Swift toolchain (Xcode >= 26.3, Swift >= 6.3)
-        run: |
-          set -euo pipefail
-          xcode_version="$(xcodebuild -version)"
-          printf '%s\n' "$xcode_version"
-          xcode_nums="$(printf '%s\n' "$xcode_version" | sed -n -E 's/^Xcode ([0-9]+)\.([0-9]+).*/\1 \2/p' | head -n 1)"
-          if [ -z "$xcode_nums" ]; then
-            echo "unable to parse Xcode version (need Xcode >= 26.3)" >&2
-            exit 1
-          fi
-          read -r xcode_major xcode_minor <<< "$xcode_nums"
-          if [ "$xcode_major" -lt 26 ] || { [ "$xcode_major" -eq 26 ] && [ "$xcode_minor" -lt 3 ]; }; then
-            echo "Xcode >= 26.3 is required (found ${xcode_major}.${xcode_minor})" >&2
-            exit 1
-          fi
-          swift_version="$(swift --version 2>&1)"
-          printf '%s\n' "$swift_version"
-          swift_nums="$(printf '%s\n' "$swift_version" | sed -n -E 's/.*(Apple )?Swift version ([0-9]+)\.([0-9]+).*/\2 \3/p' | head -n 1)"
-          if [ -z "$swift_nums" ]; then
-            echo "unable to parse Swift version (need Swift >= 6.3)" >&2
-            exit 1
-          fi
-          read -r swift_major swift_minor <<< "$swift_nums"
-          if [ "$swift_major" -lt 6 ] || { [ "$swift_major" -eq 6 ] && [ "$swift_minor" -lt 3 ]; }; then
-            echo "Swift >= 6.3 is required (found ${swift_major}.${swift_minor})" >&2
-            exit 1
-          fi
-          echo "toolchain ok: Xcode ${xcode_major}.${xcode_minor}, Swift ${swift_major}.${swift_minor}"
 
       - name: Install Flutter 3.50.0
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
@@ -402,6 +375,7 @@ jobs:
       - name: verify-publish-snapshot.sh --head-only
         env:
           BUILD_INSTALLER: ${{ inputs.build_installer }}
+          PCM2TEXT_HELPER_TOOLCHAIN: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
           args=(--head-only --strict-hygiene)
           if [ "${BUILD_INSTALLER:-false}" != "true" ]; then

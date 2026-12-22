@@ -17,3 +17,8 @@
 *.zip binary
 *.dylib binary
 *.a binary
+
+# Vendored upstream license/notice texts and upstream source patches must stay
+# byte-identical; do not flag their upstream whitespace in diff checks.
+LICENSES/*.txt -whitespace
+engine/patches/*.patch -whitespace

@@ -143,8 +143,12 @@ arm64-only sidecar，模型权重只在用户明确操作时按清单逐文件�
   不离开本机。
 - **内置本地引擎边界**：`pcm2text` 是单一 Swift MLX 引擎（固定版本 `mlx-swift` 0.33.1 /
   `mlx-audio-swift` v0.2.2 与官方预编译 `Cmlx.xcframework`），只绑定 IPv4 回环
-  `127.0.0.1` 的动态端口（`--port 0`），拒绝非回环 `--host`，源码与进程没有任何出站网络
-  连接（离线引擎测试会扫描源码中的出站网络原语）；每次启动生成 256-bit 随机 token（仅内存
+  `127.0.0.1` 的动态端口（`--port 0`），拒绝非回环 `--host`；helper 自身源码不含出站网络
+  调用（离线引擎测试会扫描源码中的出站网络原语），但传递 SwiftPM 依赖仍链接
+  `Network.framework` 与 Hub 客户端（`HubApi`），不能据此断言发布二进制在任意输入下绝不出站。
+  当前 5 档模型目录由静态审查与离线加载预检（含 Whisper 的本地 `tokenizer.json` 预检）限制为
+  仅通过本地目录加载、不访问 Hugging Face hub；断网环境下的真实权重加载与转写尚未实测。每次启动
+  生成 256-bit 随机 token（仅内存
   保存，经 stdin 管道以 `--token-stdin` 传给同机 helper，命令行 token 选项被拒绝，不出现在
   进程参数中），所有请求包括 `/health` 都要求 `X-D3200-Token`，缺失或错误在路由与读取请求体
   之前返回 401（不等待或读取未鉴权的请求体）；`--parent-pid` 父进程消失时自停，空闲 120 秒
@@ -226,8 +230,11 @@ arm64-only sidecar，模型权重只在用户明确操作时按清单逐文件�
   `sudo`。首次构建需要联网获取这些固定输入（固定提交的检出、预编译 `Cmlx` 与按
   `Package.resolved` 解析的 SwiftPM 依赖），`build-installer.sh` 每次调用它、嵌入
   `Contents/Resources/pcm2text` 与 `Contents/Resources/pcm2text-libs/` 两个 sidecar 并
-  ad-hoc 重签。CI 与未签名 Release 构建在 `macos-26` runner 上运行，前置 Xcode ≥ 26.3 /
-  Swift ≥ 6.3 版本门禁；`Package.resolved` 由维护者显式生成并入库，CI 不做
+  ad-hoc 重签。CI 与未签名 Release 构建在 `macos-15` runner 上运行（Flutter 使用镜像默认
+  Xcode 16.4）；仅 Swift MLX helper 的构建与离线测试步骤通过
+  `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer` 使用 Xcode 26.3，并在
+  步骤内以只读版本门禁校验 Xcode ≥ 26.3 / Swift ≥ 6.3。`Package.resolved` 由维护者显式生成
+  并入库，CI 不做
   `swift package resolve`。
 - BLE 由 App 内原生 Swift 层（`soundcore-manager/macos/Runner/Ble/`）直接使用系统框架
   CoreBluetooth，不再经过第三方 BLE 插件。

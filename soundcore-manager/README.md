@@ -188,7 +188,7 @@ Content-Length / 非法 206 范围不符时丢弃分片），逐文件校验通�
 `Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib`）只监听回环 `127.0.0.1` 的动态端口（`--port 0`），每次启动生成
 随机 token（仅内存保存、不落盘、不写入日志，经 stdin 管道以 `--token-stdin` 传给同机 helper，
 不出现在进程参数中），所有请求含 `/health` 都要求 `X-D3200-Token`，缺失或错误返回 401；
-模型加载后先做 1 秒静音预热才进入 `ready`，加载与预热期间 `/health` 返回 503；无出站网络连接；
+模型加载后先做 1 秒静音预热才进入 `ready`，加载与预热期间 `/health` 返回 503；helper 自身源码无出站网络调用（传递 SwiftPM 依赖仍链接 Hub 客户端，当前 5 档模型目录经静态审查与离线预检仅走本地目录加载，断网真实权重实测待做）；
 热词 / 上下文通过每次请求的 multipart `context` 仅对 Qwen3-ASR 生效（上限 2048 UTF-8 字节），
 Cohere 只接受 ISO 语言码（非法值返回 HTTP 400）；
 空闲 120 秒（可配置 30–1800 秒）自动退出，可在设置页「立即释放」，父进程退出时也会自停。

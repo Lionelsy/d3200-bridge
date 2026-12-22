@@ -6,7 +6,11 @@ standalone macOS command-line executable that:
 - reads a bearer token from stdin (`--token-stdin`);
 - loads one local model directory (`--model`) using MLX Swift;
 - serves a loopback-only HTTP API on `127.0.0.1`;
-- never performs outbound network requests;
+- its own source performs no outbound network calls; transitive SwiftPM
+  dependencies still link `Network.framework` / HubApi, and the five curated
+  model directories are restricted to local folder loaders by static
+  inspection and offline preflight (an offline network-isolated real-weight
+  test has not been run yet);
 - exits on idle timeout, parent exit, or signal.
 
 The helper is a SwiftPM package (Swift tools 6.3, macOS 14 minimum). It is a
@@ -159,8 +163,12 @@ Quantization is read from `config.json` keys `quantization_config.bits` or
 
 Offline loading rules:
 
-- Model loading uses family-specific local directory loaders; the helper never
-  calls a remote model factory.
+- Model loading uses family-specific local directory loaders; the helper's own
+  source never calls a remote model factory. Transitive SwiftPM dependencies
+  still link `Network.framework` / HubApi, so the zero-outbound claim is limited
+  to the helper source and the five curated local-folder loading paths
+  (static inspection and offline preflight; a network-isolated real-weight run
+  is still pending).
 - Whisper requires a local `tokenizer.json` in the model directory. If it is
   missing, the helper fails at load time instead of entering the loader's hub
   fallback.

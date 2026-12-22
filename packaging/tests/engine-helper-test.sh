@@ -1866,14 +1866,22 @@ expect_file_absent "check-helper-arch has no legacy silero dependency" "$CHECK_A
 
 expect_file_contains "offline gate runs engine/tests/run.sh" "$VERIFY_OFFLINE" 'engine/tests/run.sh'
 expect_file_contains "shellcheck gate covers engine-helper-test.sh" "$RUN_SHELLCHECK" 'packaging/tests/engine-helper-test.sh'
-expect_file_contains "CI uses the macos-26 runner" "$CI_YML" "runs-on: macos-26"
+expect_file_contains "CI uses the macos-15 runner" "$CI_YML" "runs-on: macos-15"
+expect_file_absent "CI does not use the macos-26 runner" "$CI_YML" "runs-on: macos-26"
+expect_file_contains "CI helper steps select Xcode 26.3" "$CI_YML" "DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer"
 expect_file_contains "CI builds the Swift MLX helper" "$CI_YML" "bash packaging/build-engine.sh"
+expect_file_contains "CI verifies vendored swift-asn1 NOTICE byte-for-byte" "$CI_YML" "cmp engine/.build/spm/checkouts/swift-asn1/NOTICE.txt LICENSES/swift-asn1-NOTICE.txt"
+expect_file_contains "CI verifies vendored mlx-swift ACKNOWLEDGMENTS byte-for-byte" "$CI_YML" "cmp engine/.build/mlx-swift/ACKNOWLEDGMENTS.md LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt"
 expect_file_contains "CI runs the helper arch check" "$CI_YML" "bash packaging/ci/check-helper-arch.sh dist/r4/pcm2text"
 expect_file_contains "CI runs engine offline tests" "$CI_YML" "bash engine/tests/run.sh"
 expect_file_contains "CI smoke-tests unsupported model type" "$CI_YML" "unsupported-model-type"
 expect_file_contains "CI scanning rejects PCM2TEXT_STUB_ marker" "$CI_YML" "PCM2TEXT_STUB_"
-expect_file_contains "release build uses macos-26" "$RELEASE_YML" "runs-on: macos-26"
+expect_file_contains "release build uses macos-15" "$RELEASE_YML" "runs-on: macos-15"
+expect_file_absent "release build does not use macos-26" "$RELEASE_YML" "runs-on: macos-26"
+expect_file_contains "release helper steps select Xcode 26.3" "$RELEASE_YML" "DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer"
 expect_file_contains "release build builds the Swift MLX helper" "$RELEASE_YML" "bash packaging/build-engine.sh"
+expect_file_contains "release build verifies vendored swift-asn1 NOTICE byte-for-byte" "$RELEASE_YML" "cmp engine/.build/spm/checkouts/swift-asn1/NOTICE.txt LICENSES/swift-asn1-NOTICE.txt"
+expect_file_contains "release build verifies vendored mlx-swift ACKNOWLEDGMENTS byte-for-byte" "$RELEASE_YML" "cmp engine/.build/mlx-swift/ACKNOWLEDGMENTS.md LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt"
 expect_file_contains "release offline gates run engine tests" "$RELEASE_YML" "bash engine/tests/run.sh"
 
 

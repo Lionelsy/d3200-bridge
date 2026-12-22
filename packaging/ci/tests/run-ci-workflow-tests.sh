@@ -4,9 +4,11 @@
 # Parses the workflow with the system Ruby YAML parser and asserts:
 #   * triggers, permissions, concurrency and the existing macos /
 #     publish-snapshot jobs keep their key properties;
-#   * every job uses the numbered macos-26 runner and starts with a read-only
-#     Xcode >= 26.3 / Swift >= 6.3 toolchain guard, whose threshold behavior is
-#     also exercised with fake xcodebuild/swift shims;
+#   * every job uses the numbered macos-15 runner so Flutter keeps the image's
+#     default Xcode 16.4; only the Swift MLX helper build/test steps set
+#     DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer and carry
+#     a read-only Xcode >= 26.3 / Swift >= 6.3 toolchain guard, whose threshold
+#     behavior is also exercised with fake xcodebuild/swift shims;
 #   * the macos bridge step is an arm64-only macOS 14 compile with arch,
 #     minos and marker checks plus a separate bridge self-test step;
 #   * the pcm2text helper step builds the Swift MLX helper via
@@ -55,13 +57,9 @@ def check(failures, condition, desc)
   end
 end
 
-def find_toolchain_guard(failures, job, label)
-  steps = job["steps"] || []
-  step = steps.find { |s| s["name"].to_s.start_with?("Verify Xcode and Swift toolchain") }
-  check(failures, !step.nil?, "#{label} has the Xcode/Swift toolchain guard step")
-  return nil if step.nil?
-  run = step["run"].to_s
-  check(failures, step["uses"].nil?, "#{label} toolchain guard is a run step")
+HELPER_TOOLCHAIN = "/Applications/Xcode_26.3.app/Contents/Developer"
+
+def check_toolchain_guard_run(failures, run, label)
   check(failures, run.include?("set -euo pipefail"), "#{label} toolchain guard fails closed")
   check(failures, run.include?("xcodebuild -version"), "#{label} toolchain guard reads the Xcode version")
   check(failures, run.include?("swift --version"), "#{label} toolchain guard reads the Swift version")
@@ -82,7 +80,15 @@ def find_toolchain_guard(failures, job, label)
         "#{label} toolchain guard enforces Swift >= 6.3")
   check(failures, !run.include?("xcode-select"),
         "#{label} toolchain guard never switches the active Xcode")
-  step
+end
+
+def guard_prefix(run, end_marker)
+  lines = []
+  run.each_line do |line|
+    break if line.strip == end_marker
+    lines << line
+  end
+  lines.join
 end
 
 begin
@@ -122,19 +128,23 @@ jobs = doc["jobs"] || {}
 check(failures, jobs.keys.sort == ["macos", "offline-checks", "publish-snapshot"],
       "jobs are exactly macos, offline-checks and publish-snapshot")
 check(failures,
-      jobs.values.all? { |j| j.is_a?(Hash) && j["runs-on"] == "macos-26" },
-      "every job uses the numbered macos-26 runner")
+      jobs.values.all? { |j| j.is_a?(Hash) && j["runs-on"] == "macos-15" },
+      "every job uses the numbered macos-15 runner")
 check(failures,
       jobs.values.all? { |j| j.is_a?(Hash) && j["runs-on"].is_a?(String) },
       "every runs-on is a literal runner label, not a dynamic expression")
 raw = File.read(path)
 check(failures, !raw.match?(/runs-on:\s*["']?macos-latest/), "workflow never uses macos-latest")
-check(failures, !raw.include?("macos-15"), "workflow no longer uses the macos-15 runner label")
+check(failures, !raw.include?("macos-26"), "workflow does not use the macos-26 runner label")
+check(failures, raw.include?("runs-on: macos-15"), "workflow uses the macos-15 runner label")
 check(failures, !raw.include?("xcode-select"), "workflow never changes the active Xcode")
+check(failures,
+      jobs.values.all? { |j| j.is_a?(Hash) && !(j["env"] || {}).key?("DEVELOPER_DIR") },
+      "no job sets DEVELOPER_DIR at job level")
 
 # --- macos job -------------------------------------------------------------
 macos = jobs["macos"] || {}
-check(failures, macos["runs-on"] == "macos-26", "macos job runs on macos-26")
+check(failures, macos["runs-on"] == "macos-15", "macos job runs on macos-15")
 check(failures, macos["timeout-minutes"] == 45, "macos job timeout stays 45 minutes")
 macos_steps = macos["steps"] || []
 check(failures, macos_steps.all? { |s| s.is_a?(Hash) },
@@ -150,11 +160,17 @@ macos_runs = macos_steps.map { |s| s["run"].to_s }.join("\n")
   check(failures, macos_runs.include?(cmd), "macos job still runs: #{cmd}")
 end
 
-macos_guard = find_toolchain_guard(failures, macos, "macos job")
-if macos_guard
-  check(failures, macos_steps.first(2).include?(macos_guard),
-        "macos toolchain guard runs before Flutter and build steps")
-end
+check(failures,
+      macos_steps.none? { |s| s["name"].to_s.start_with?("Verify Xcode and Swift toolchain") },
+      "macos job has no global toolchain guard step")
+check(failures,
+      macos_steps.none? { |s| (s["env"] || {}).key?("DEVELOPER_DIR") && !s["name"].to_s.include?("pcm2text") },
+      "macos job sets DEVELOPER_DIR only on the pcm2text helper build step")
+check(failures,
+      macos_steps.select { |s| s["uses"].to_s.include?("flutter") ||
+        s["run"].to_s.lines.any? { |l| l.strip.start_with?("flutter ") } }
+        .none? { |s| (s["env"] || {}).key?("DEVELOPER_DIR") },
+      "macos Flutter steps keep the default Xcode (no DEVELOPER_DIR)")
 
 gen_step = macos_steps.find { |s| s["name"].to_s == "flutter gen-l10n freshness" }
 check(failures, !gen_step.nil?, "macos job has the flutter gen-l10n freshness step")
@@ -220,6 +236,17 @@ pcm2text_step = macos_steps.find { |s| s["name"].to_s.include?("pcm2text helper 
 check(failures, !pcm2text_step.nil?, "macos job has the pcm2text helper build step")
 if pcm2text_step
   p_run = pcm2text_step["run"].to_s
+  check(failures, (pcm2text_step["env"] || {})["DEVELOPER_DIR"] == HELPER_TOOLCHAIN,
+        "pcm2text helper build step selects Xcode 26.3 via DEVELOPER_DIR")
+  check_toolchain_guard_run(failures, p_run, "pcm2text helper build")
+  check(failures,
+        p_run.include?("swift --version") && p_run.include?("bash packaging/build-engine.sh") &&
+          p_run.index("swift --version") < p_run.index("bash packaging/build-engine.sh"),
+        "pcm2text helper build verifies Swift >= 6.3 before building")
+  check(failures,
+        p_run.include?("cmp engine/.build/spm/checkouts/swift-asn1/NOTICE.txt LICENSES/swift-asn1-NOTICE.txt") &&
+          p_run.include?("cmp engine/.build/mlx-swift/ACKNOWLEDGMENTS.md LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt"),
+        "pcm2text helper build compares vendored NOTICE/ACKNOWLEDGMENTS byte-for-byte with pinned checkouts")
   check(failures, p_run.include?("bash packaging/build-engine.sh"),
         "pcm2text helper step builds the Swift MLX helper via packaging/build-engine.sh")
   check(failures,
@@ -269,20 +296,18 @@ if pcm2text_step
         "pcm2text helper step smoke-tests the helper --help output")
   check(failures, p_run.include?("strings -a"),
         "pcm2text helper step inspects the built binary markers")
-  if macos_guard
-    check(failures, macos_steps.index(macos_guard) < macos_steps.index(pcm2text_step),
-          "macos toolchain guard runs before the Swift MLX helper build")
-  end
 end
 
 # --- offline-checks job ----------------------------------------------------
 offline = jobs["offline-checks"] || {}
-check(failures, offline["runs-on"] == "macos-26", "offline-checks runs on macos-26")
+check(failures, offline["runs-on"] == "macos-15", "offline-checks runs on macos-15")
 check(failures, offline["timeout-minutes"] == 30, "offline-checks timeout is 30 minutes")
 check(failures, !offline.key?("needs"), "offline-checks has no needs dependency")
 offline_steps = offline["steps"] || []
 offline_runs = offline_steps.map { |s| s["run"].to_s }.join("\n")
-offline_guard = find_toolchain_guard(failures, offline, "offline-checks job")
+check(failures,
+      offline_steps.none? { |s| s["name"].to_s.start_with?("Verify Xcode and Swift toolchain") },
+      "offline-checks has no global toolchain guard step")
 checkout = offline_steps.find { |s| s["uses"].to_s.start_with?("actions/checkout@") }
 check(failures, !checkout.nil? && checkout.dig("with", "persist-credentials") == false,
       "offline-checks checks out with persist-credentials: false")
@@ -298,17 +323,26 @@ check(failures, !checkout.nil? && checkout.dig("with", "persist-credentials") ==
 ].each do |cmd|
   check(failures, offline_runs.include?(cmd), "offline-checks runs: #{cmd}")
 end
-engine_test_step = offline_steps.find { |s| s["run"].to_s == "bash engine/tests/run.sh" }
+engine_test_step = offline_steps.find { |s| s["name"].to_s == "pcm2text engine offline tests" }
 check(failures, !engine_test_step.nil?,
       "offline-checks has a dedicated pcm2text engine offline test step")
 check(failures, !offline_runs.include?("build-engine.sh"),
       "offline-checks stays offline and does not run the network build-engine step")
 check(failures, !offline_runs.include?("build-helper.sh"),
       "offline-checks stays offline and does not run engine/build-helper.sh")
-if offline_guard && engine_test_step
-  check(failures, offline_steps.index(offline_guard) < offline_steps.index(engine_test_step),
-        "offline-checks toolchain guard runs before the engine offline tests")
+if engine_test_step
+  check(failures, (engine_test_step["env"] || {})["DEVELOPER_DIR"] == HELPER_TOOLCHAIN,
+        "engine offline test step selects Xcode 26.3 via DEVELOPER_DIR")
+  engine_run = engine_test_step["run"].to_s
+  check_toolchain_guard_run(failures, engine_run, "offline-checks engine tests")
+  check(failures,
+        engine_run.include?("swift --version") && engine_run.include?("bash engine/tests/run.sh") &&
+          engine_run.index("swift --version") < engine_run.index("bash engine/tests/run.sh"),
+        "offline-checks engine tests verify Swift >= 6.3 before running")
 end
+check(failures,
+      offline_steps.none? { |s| (s["env"] || {}).key?("DEVELOPER_DIR") && s != engine_test_step },
+      "offline-checks sets DEVELOPER_DIR only on the engine offline test step")
 check(failures, offline_runs.include?("status=1") && offline_runs.include?('exit "$status"'),
       "bridge runner loop accumulates failures and exits with the status")
 check(failures, offline_runs.include?("brew install shellcheck"),
@@ -322,16 +356,20 @@ check(failures, offline_steps.none? { |s| s["uses"].to_s.include?("flutter") },
 pub = jobs["publish-snapshot"] || {}
 check(failures, pub["if"] == "github.event_name == 'workflow_dispatch'",
       "publish-snapshot stays manual workflow_dispatch only")
-check(failures, pub["runs-on"] == "macos-26", "publish-snapshot runs on macos-26")
+check(failures, pub["runs-on"] == "macos-15", "publish-snapshot runs on macos-15")
 check(failures, pub["timeout-minutes"] == 120, "publish-snapshot timeout stays 120 minutes")
 pub_steps = pub["steps"] || []
-pub_guard = find_toolchain_guard(failures, pub, "publish-snapshot job")
+check(failures,
+      pub_steps.none? { |s| s["name"].to_s.start_with?("Verify Xcode and Swift toolchain") },
+      "publish-snapshot has no global toolchain guard step")
+check(failures,
+      pub_steps.none? { |s| (s["env"] || {}).key?("DEVELOPER_DIR") },
+      "publish-snapshot sets no DEVELOPER_DIR (Flutter keeps the default Xcode)")
 check(failures, pub_steps.map { |s| s["name"] } == [
   "Check out the repository",
-  "Verify Xcode and Swift toolchain (Xcode >= 26.3, Swift >= 6.3)",
   "Install Flutter 3.50.0",
   "verify-publish-snapshot.sh --head-only",
-], "publish-snapshot steps are checkout, toolchain guard, Flutter and snapshot verification")
+], "publish-snapshot steps are checkout, Flutter and snapshot verification")
 pub_last = pub_steps.last || {}
 pub_checkout = pub_steps.find { |s| s["uses"].to_s.start_with?("actions/checkout@") }
 check(failures, !pub_checkout.nil? && pub_checkout.dig("with", "persist-credentials") == false,
@@ -343,10 +381,8 @@ check(failures,
       pub_run.include?("./packaging/verify-publish-snapshot.sh") &&
         pub_run.include?("--skip-installer"),
       "publish-snapshot still runs verify-publish-snapshot.sh with --skip-installer handling")
-if pub_guard
-  check(failures, pub_steps.index(pub_guard) < pub_steps.index(pub_last),
-        "publish-snapshot toolchain guard runs before verify-publish-snapshot.sh")
-end
+check(failures, pub_last.dig("env", "PCM2TEXT_HELPER_TOOLCHAIN") == HELPER_TOOLCHAIN,
+      "publish-snapshot passes the helper-only toolchain for optional installer builds")
 
 # --- safety invariants across every step ----------------------------------
 forbidden = [
@@ -356,7 +392,7 @@ forbidden = [
   "su" + "do",
   "kill" + "all",
   "macos-latest",
-  "macos-15",
+  "macos-26",
   "x86_64",
   "lipo -create",
   "xcode-select",
@@ -414,8 +450,8 @@ end
         "ci.yml no longer references a Node 20 action pin: #{old}")
 end
 
-if guard_out && macos_guard
-  File.write(guard_out, macos_guard["run"].to_s)
+if guard_out && pcm2text_step
+  File.write(guard_out, guard_prefix(pcm2text_step["run"].to_s, "bash packaging/build-engine.sh"))
 end
 
 if failures.empty?

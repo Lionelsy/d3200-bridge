@@ -34,8 +34,10 @@ system requirement.
 
 配置文件：`.github/workflows/ci.yml`。
 
-- runner `macos-26`；每个 macOS job 开头都有只读 toolchain guard：Xcode `>= 26.3` 且
-  Swift `>= 6.3`（`engine/Package.swift` 使用 `swift-tools-version: 6.3`）。Flutter `3.50.0`
+- runner `macos-15`（Flutter 使用镜像默认 Xcode 16.4）；只有 Swift MLX helper 的构建与离线
+  测试步骤设置 `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer`，并在步骤内以
+  只读 toolchain guard 要求 Xcode `>= 26.3` 且 Swift `>= 6.3`（`engine/Package.swift` 使用
+  `swift-tools-version: 6.3`）。Flutter `3.50.0`
   （[docs/install-from-source.md 的「前提」](../install-from-source.md#前提)；
   `pubspec.lock:806` 要求 Dart ≥ 3.13.0，`pubspec.lock:807` 要求 Flutter ≥ 3.47.0）。
 - `permissions: contents: read`；`concurrency` 取消同 ref 的旧运行；job 级
@@ -57,8 +59,10 @@ CI 有两个并行 job：
 `macos` job 依次执行（与 workflow 文件一致）：
 
 ```bash
-# workflow 开头先跑只读 toolchain guard：断言 xcodebuild -version 为 Xcode >= 26.3、
-# swift --version 为 Swift >= 6.3，不满足即失败（三个 macOS job 都有）
+# Flutter 步骤使用镜像默认 Xcode 16.4；pcm2text helper 构建/离线测试步骤设置
+# DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer 并在步骤开头运行只读
+# toolchain guard：断言 xcodebuild -version 为 Xcode >= 26.3、swift --version 为
+# Swift >= 6.3，不满足即失败
 flutter --version
 cd soundcore-manager && flutter pub get --enforce-lockfile
 (cd soundcore-manager && flutter gen-l10n)
@@ -78,7 +82,10 @@ strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- 'engine restart succeeded'
 strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- '--monitor-idle-sleep'
 "$RUNNER_TEMP/pcm2blackhole" --self-test
 # pcm2text helper（Swift MLX，arm64 / macOS 14.0+；固定预编译 Cmlx；不调用 Metal toolchain）
+# 该步骤 env.DEVELOPER_DIR 指向 Xcode 26.3，并在步骤开头运行 Xcode/Swift 版本 guard
 bash packaging/build-engine.sh
+cmp engine/.build/spm/checkouts/swift-asn1/NOTICE.txt LICENSES/swift-asn1-NOTICE.txt
+cmp engine/.build/mlx-swift/ACKNOWLEDGMENTS.md LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt
 bash packaging/ci/check-helper-arch.sh dist/r4/pcm2text
 # 架构、minos 14.0、rpath、依赖与无 XKCP 符号的检查见 check-helper-arch.sh 一节
 dist/r4/pcm2text --help      # 断言含 X-D3200-Token / --token-stdin / --model <dir> / --max-seconds /
@@ -120,6 +127,7 @@ bash packaging/verify-license.sh || status=1
 bash packaging/verify-r4.sh || status=1                  # 静态模式；新 checkout 无 dist/，产物检查按 SKIP 处理
 bash packaging/ci/check-deps-license.sh || status=1
 bash packaging/ci/run-packaging-tests.sh || status=1     # packaging/tests/*.sh + packaging/ci/tests/run-*.sh
+# CI 的 engine/tests/run.sh 步骤通过 DEVELOPER_DIR 指向 Xcode 26.3 并校验 Swift >= 6.3
 bash engine/tests/run.sh || status=1                     # pcm2text 离线 Swift 测试（weight-free FakeBackend）
 for t in bridge/tests/run-*.sh; do
   echo "==> $t"
@@ -173,8 +181,10 @@ if [ "${BUILD_INSTALLER:-false}" != "true" ]; then args+=(--skip-installer); fi
 ```
 
 `build_installer=true` 时才把 `--skip-installer` 去掉；`--skip-installer` 只跳过安装包，
-`--skip-heavy` 未加，所以 driver 构建（`packaging/build-driver.sh`）仍会执行。这个
-job 构建的安装包是 ad-hoc 签名的验证产物，不会上传为 Release 附件。
+`--skip-heavy` 未加，所以 driver 构建（`packaging/build-driver.sh`）仍会执行。安装包阶段
+先用默认 Xcode 跑 Flutter release 构建，再仅对 Swift MLX helper 构建传入
+`PCM2TEXT_HELPER_TOOLCHAIN=/Applications/Xcode_26.3.app/Contents/Developer` 并校验
+Swift ≥ 6.3。这个 job 构建的安装包是 ad-hoc 签名的验证产物，不会上传为 Release 附件。
 
 ### 手工 Release 工作流（不进入自动 CI）
 
@@ -188,14 +198,17 @@ job 构建的安装包是 ad-hoc 签名的验证产物，不会上传为 Release
   仅 `workflow_dispatch`，输入 `source_sha` 与 `release_tag`；`permissions: contents: read`。
   checkout 用 `ref: inputs.source_sha`，随后要求 `HEAD`、`source_sha` 与已存在 tag 指向
   同一个冻结提交，tag 等于 `vMAJOR.MINOR.PATCH` 且匹配 `soundcore-manager/pubspec.yaml`；
-  运行在 `macos-26` 上并以只读 toolchain guard 要求 Xcode `>= 26.3` / Swift `>= 6.3`；
+  运行在 `macos-15` 上（Flutter 使用镜像默认 Xcode 16.4）；只有 Swift MLX helper 的构建与
+  离线测试步骤设置 `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer` 并以只读
+  toolchain guard 要求 Xcode `>= 26.3` / Swift `>= 6.3`；
   随后运行 `offline-checks` 等效门禁（含 `verify-license.sh`、`verify-r4.sh` 静态、
   `check-deps-license.sh`、`run-packaging-tests.sh`、`engine/tests/run.sh`、
   bridge/driver 测试与 shellcheck）、
   `verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer`、
-  `flutter pub get --enforce-lockfile`、`bash packaging/build-engine.sh`（Swift MLX
-  helper，arm64 / macOS 14.0，固定预编译 `Cmlx`，无 Metal toolchain）、
-  `./packaging/build-driver.sh`、`./packaging/build-installer.sh --build-app`、
+  `flutter pub get --enforce-lockfile`、`flutter build macos --release`（默认 Xcode 16.4）、
+  `bash packaging/build-engine.sh`（Swift MLX helper，arm64 / macOS 14.0，固定预编译
+  `Cmlx`，无 Metal toolchain；随后两条 `cmp` 校验 vendored NOTICE/ACKNOWLEDGMENTS）、
+  `./packaging/build-driver.sh`、`./packaging/build-installer.sh`（复用上一步的 Release App）、
   `git checkout HEAD -- soundcore-manager/macos/Podfile.lock`、
   `verify-r4.sh --require-deployable`（校验 App 主可执行文件 / `App.framework` AOT /
   `FlutterMacOS.framework` 的 arm64 slice、bridge 与 helper 的 arm64-only / minos 14.0、

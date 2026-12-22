@@ -54,7 +54,8 @@ helper 或模型权重。
   no-symbols 时 fail-closed；缓存检出与已解压 `Cmlx.xcframework` 命中时复验；`--verify-only`
   覆盖 x86_64 / foreign rpath / XKCP 拒绝用例），随 App 嵌入 `Contents/Resources/pcm2text`
   与 `Contents/Resources/pcm2text-libs/`。helper 只绑定回环 `127.0.0.1` 的动态端口
-  （`--port 0`）、无出站网络；命令行改为 `--token-stdin --model <dir>`（`--model` 为已校验的
+  （`--port 0`）；其自身源码不含出站网络调用，但传递 SwiftPM 依赖仍链接 `Network.framework`
+  与 Hub 客户端（静态审查与离线预检将 5 档模型目录限制为仅本地目录加载，断网真实权重实测待做）；命令行改为 `--token-stdin --model <dir>`（`--model` 为已校验的
   模型目录），helper 保留可选 `--context` 与 `--max-seconds`，App 不再把热词放进启动参数而是每次
   请求以 multipart `context` 发送（UTF-8 上限 2048 字节，Qwen3-ASR 生效，修改热词不重启 helper）；
   移除 `--threads` 与 `--lib-dir`；每次启动
@@ -104,12 +105,15 @@ helper 或模型权重。
   `*.safetensors` / `*.onnx` 权重入库；`LICENSES/` 的本地转写 helper 依赖表按
   `engine/Package.resolved` 更新为 SwiftPM 依赖（MIT / Apache-2.0 / BSD-3-Clause）并登记预编译
   `Cmlx.xcframework` 与 `libswiftCompatibilitySpan.dylib`，`THIRD-PARTY.md`、
-  `check-deps-license.sh` 与 `verify-license.sh` 同步（含 XKCP 符号为 0 的校验）；CI 与 Release
-  构建工作流运行在 `macos-26` 并加 Xcode ≥ 26.3 / Swift ≥ 6.3 版本门禁，未签名 Release 流程
-  不变。
+  `check-deps-license.sh` 与 `verify-license.sh` 同步（含 XKCP 符号为 0 的校验）；`LICENSES/`
+  的 `swift-asn1-NOTICE.txt` 与 `mlx-swift-ACKNOWLEDGMENTS.txt` 逐字节保留上游原文，且 CI 与
+  Release 的 helper 构建步骤执行 `cmp`；CI 与 Release 构建工作流运行在 `macos-15`（Flutter
+  使用镜像默认 Xcode 16.4），仅 Swift MLX helper 的构建与离线测试步骤通过
+  `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer` 使用 Xcode 26.3 并以 Xcode ≥ 26.3 /
+  Swift ≥ 6.3 版本门禁校验，未签名 Release 流程不变。
 - **边界测试与公开文档**：`transcription_engine_boundary_test.dart` 的模型红线改为
   `safetensors` 与 `mlx-community/`，转写协议移除测试保留命名红线；公开文档同步单一 Swift MLX
-  helper、5 档 `mlx-community` 多文件模型目录、arm64 + macOS 14.0+ 要求、回环专用与零出站边界，
+  helper、5 档 `mlx-community` 多文件模型目录、arm64 + macOS 14.0+ 要求、回环专用与本地目录加载边界（并如实说明传递 SwiftPM 依赖仍链接 Hub 客户端），
   并显式披露 macOS 14/15 实机与真实 D3200 音频尚未验证。
 
 - **Wi-Fi 一键自动连接、离开与恢复**：原生 `soundcore/wifi` 能力快照升级为 v2（`associated`、
