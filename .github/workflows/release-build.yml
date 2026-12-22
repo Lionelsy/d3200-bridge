@@ -1,5 +1,8 @@
 # Cloud build for an unsigned macOS release candidate.
 #
+# Target contract: arm64 on macOS 14+, with the Swift MLX pcm2text helper
+# (prebuilt Cmlx framework; no Metal toolchain).
+#
 # Manual only. Read-only token. No secrets, no signing identity, no
 # notarization, no release write. Runs on the numbered macos-26 runner behind
 # a fail-closed Xcode >= 26.3 / Swift >= 6.3 toolchain guard. A successful run

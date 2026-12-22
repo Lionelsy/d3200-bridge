@@ -1,9 +1,9 @@
 #!/bin/bash
 # Builds everything a fresh Mac needs, with no developer tools on the target:
 #
-#   dist/D3200 Bridge.app                   release app (bridge and pcm2text embedded)
-#   dist/D3200Bridge-Installer.pkg          one-click installer (driver + app)
-#   dist/D3200Mic-Driver.pkg                virtual microphone driver only
+#   dist/D3200 Bridge.app                   release app (arm64, bridge and pcm2text embedded)
+#   dist/D3200Bridge-Installer.pkg          one-click installer (driver + app, arm64, macOS 14.0+)
+#   dist/D3200Mic-Driver.pkg                virtual microphone driver only (arm64, macOS 14.0+)
 #   dist/uninstall.sh                       uninstaller (copy of packaging/uninstall.sh)
 #   dist/INSTALL-NOTES.txt                       end-user notes
 #   dist/build-manifest.txt                 deployment fingerprint; kept only when
@@ -20,10 +20,11 @@
 # Reusing an existing app is only safe when its App.framework carries the
 # helper parent-pid binding; stale apps are refused before anything is packed.
 # The driver bundle comes from dist/r4/D3200Mic.driver (build-driver.sh).
-# The local transcription helper comes from dist/r4/pcm2text plus its
-# dist/r4/backend-mode marker (prebuilt-dlopen | static). This script always
-# runs packaging/build-engine.sh before touching previous deployment state so
-# a stale helper can never be packaged.
+# The local transcription helper comes from dist/r4/pcm2text plus its runtime
+# sidecars in dist/r4/pcm2text-libs/{Cmlx.framework,libswiftCompatibilitySpan.dylib}
+# (Swift MLX helper, arm64 macOS 14). This script always runs
+# packaging/build-engine.sh before touching previous deployment state so a
+# stale helper can never be packaged.
 set -euo pipefail
 # Every file this script creates must stay world-readable: the HAL driver is
 # loaded by coreaudiod, which does not run as the building user. A restrictive
@@ -172,6 +173,65 @@ load_strings_once() { # <path>
   return 0
 }
 
+# The product is arm64-only on macOS 14.0+: every executable we build
+# (bridge, pcm2text helper, driver, app main executable, App.framework AOT)
+# must carry exactly one arm64 slice. Prebuilt Flutter frameworks are only
+# required to carry an arm64 slice; their x86_64 slice is allowed because we
+# do not rebuild them.
+normalize_arch_list() {
+  printf '%s' "$1" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'
+}
+
+require_arm64_only_binary() { # <path> <label>
+  local bin="$1" label="$2" archs norm
+  if [ ! -f "$bin" ]; then
+    echo "$label not found: $bin" >&2
+    return 1
+  fi
+  archs="$(lipo -archs "$bin" 2>/dev/null || true)"
+  norm="$(normalize_arch_list "$archs")"
+  if [ "$norm" = "arm64" ]; then
+    return 0
+  fi
+  if printf '%s' "$norm" | grep -q 'x86_64'; then
+    echo "$label is not arm64-only (lipo -archs: ${norm:-empty})" >&2
+  else
+    echo "$label is missing the arm64 slice (lipo -archs: ${norm:-empty})" >&2
+  fi
+  return 1
+}
+
+require_arm64_slice_binary() { # <path> <label>
+  local bin="$1" label="$2" archs norm
+  if [ ! -f "$bin" ]; then
+    echo "$label not found: $bin" >&2
+    return 1
+  fi
+  archs="$(lipo -archs "$bin" 2>/dev/null || true)"
+  norm="$(normalize_arch_list "$archs")"
+  case " $norm " in
+    *" arm64 "*) return 0 ;;
+  esac
+  echo "$label is missing the arm64 slice (lipo -archs: ${norm:-empty})" >&2
+  return 1
+}
+
+# Compare a copied helper sidecar (Cmlx.framework directory or a dylib file)
+# with its source. diff -rq exits 0 for identical framework trees even though
+# it warns about the framework's Versions/Current symlink loop.
+pcm2text_libs_entry_matches() { # <path-a> <path-b>
+  local a="$1" b="$2"
+  if [ -f "$a" ] && [ -f "$b" ] && [ ! -d "$a" ] && [ ! -d "$b" ]; then
+    cmp -s "$a" "$b"
+    return $?
+  fi
+  if [ -d "$a" ] && [ -d "$b" ]; then
+    diff -rq "$a" "$b" >/dev/null 2>&1
+    return $?
+  fi
+  return 1
+}
+
 BUILD_APP=0
 
 # Any failure after this run invalidates the deployment fingerprint and the
@@ -296,34 +356,60 @@ preflight_driver_identity() {
 }
 
 # Local transcription helper: dist/r4/pcm2text (built by packaging/build-engine.sh;
-# universal arm64 + x86_64, ad-hoc signed) plus dist/r4/backend-mode. The marker
-# is required and fail-closed: prebuilt-dlopen requires the five sidecar dylibs
-# in dist/r4/pcm2text-libs/ (embedded as Contents/Resources/pcm2text-libs),
-# static forbids a sidecar directory.
+# arm64-only Mach-O for macOS 14.0, ad-hoc signed) plus its runtime sidecars
+# dist/r4/pcm2text-libs/{Cmlx.framework,libswiftCompatibilitySpan.dylib}, which
+# are embedded verbatim as Contents/Resources/pcm2text-libs/. The sidecar set
+# is closed: exactly these two entries, Cmlx.framework as a directory and the
+# CompatibilitySpan dylib as a regular file.
 PCM2TEXT="$ROOT/dist/r4/pcm2text"
-PCM2TEXT_SOURCE="dist/r4/pcm2text"
+PCM2TEXT_SOURCE="mlx-swift"
+PCM2TEXT_MLX="mlx-swift 0.33.1 / mlx-audio-swift v0.2.2"
+PCM2TEXT_CMLX_FRAMEWORK="Cmlx.framework"
+PCM2TEXT_SPAN_DYLIB="libswiftCompatibilitySpan.dylib"
 PCM2TEXT_SIDECARS=(
-  libtranscribe.dylib
-  libggml.dylib
-  libggml-base.dylib
-  libggml-cpu.dylib
-  libggml-metal.dylib
+  "$PCM2TEXT_CMLX_FRAMEWORK"
+  "$PCM2TEXT_SPAN_DYLIB"
 )
 
-pcm2text_backend_mode() { # prints prebuilt-dlopen or static; fails closed otherwise
-  local marker raw
-  marker="$(dirname "$PCM2TEXT")/backend-mode"
-  [ -f "$marker" ] && [ ! -L "$marker" ] || return 1
-  raw="$(cat "$marker" 2>/dev/null || true)"
-  case "$raw" in
-    *$'\n'*|*$'\r'*) return 1 ;;
-    prebuilt-dlopen|static) printf '%s\n' "$raw"; return 0 ;;
-    *) return 1 ;;
-  esac
+pcm2text_sidecar_is_dir() { # <name>
+  [ "$1" = "$PCM2TEXT_CMLX_FRAMEWORK" ]
+}
+
+pcm2text_validate_sidecar_dir() { # <libs-dir> <context>; prints nothing, returns 1 with message
+  local libs="$1" context="$2" entry base lib
+  if [ ! -d "$libs" ] || [ -L "$libs" ]; then
+    echo "$context: transcription helper sidecar directory missing: $libs" >&2
+    return 1
+  fi
+  while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    base="$(basename "$entry")"
+    case " ${PCM2TEXT_SIDECARS[*]} " in
+      *" $base "*) ;;
+      *)
+        echo "$context: unexpected entry in $libs: $base" >&2
+        return 1
+        ;;
+    esac
+  done < <(find "$libs" -mindepth 1 -maxdepth 1 -print)
+  for lib in "${PCM2TEXT_SIDECARS[@]}"; do
+    if pcm2text_sidecar_is_dir "$lib"; then
+      if [ ! -d "$libs/$lib" ] || [ -L "$libs/$lib" ]; then
+        echo "$context: missing transcription helper sidecar directory: $libs/$lib" >&2
+        return 1
+      fi
+    else
+      if [ ! -f "$libs/$lib" ] || [ -L "$libs/$lib" ]; then
+        echo "$context: missing transcription helper sidecar: $libs/$lib" >&2
+        return 1
+      fi
+    fi
+  done
+  return 0
 }
 
 preflight_pcm2text_helper() {
-  local mode libs_src lib
+  local libs_src
   if [ ! -f "$PCM2TEXT" ]; then
     echo "transcription helper not found: $PCM2TEXT" >&2
     echo "build it first with: ./packaging/build-engine.sh" >&2
@@ -334,27 +420,20 @@ preflight_pcm2text_helper() {
     echo "rebuild it with: ./packaging/build-engine.sh" >&2
     exit 1
   fi
-  mode="$(pcm2text_backend_mode)" || {
-    echo "transcription helper backend-mode marker is missing or invalid: $(dirname "$PCM2TEXT")/backend-mode" >&2
+  libs_src="$(dirname "$PCM2TEXT")/pcm2text-libs"
+  if ! pcm2text_validate_sidecar_dir "$libs_src" "transcription helper"; then
     echo "rebuild it with: ./packaging/build-engine.sh" >&2
     exit 1
-  }
-  libs_src="$(dirname "$PCM2TEXT")/pcm2text-libs"
-  if [ "$mode" = "prebuilt-dlopen" ]; then
-    if [ ! -d "$libs_src" ]; then
-      echo "prebuilt-dlopen transcription helper is missing sidecars: $libs_src" >&2
-      echo "rebuild it with: ./packaging/build-engine.sh" >&2
-      exit 1
-    fi
-    for lib in "${PCM2TEXT_SIDECARS[@]}"; do
-      if [ ! -f "$libs_src/$lib" ] || [ -L "$libs_src/$lib" ]; then
-        echo "prebuilt-dlopen transcription helper is missing sidecar: $libs_src/$lib" >&2
-        echo "rebuild it with: ./packaging/build-engine.sh" >&2
-        exit 1
-      fi
-    done
-  elif [ -e "$libs_src" ]; then
-    echo "static transcription helper has unexpected sidecars: $libs_src" >&2
+  fi
+  if [ ! -f "$libs_src/$PCM2TEXT_CMLX_FRAMEWORK/Versions/A/Cmlx" ] \
+     && [ ! -f "$libs_src/$PCM2TEXT_CMLX_FRAMEWORK/Cmlx" ]; then
+    echo "transcription helper $PCM2TEXT_CMLX_FRAMEWORK has no binary: $libs_src/$PCM2TEXT_CMLX_FRAMEWORK" >&2
+    echo "rebuild it with: ./packaging/build-engine.sh" >&2
+    exit 1
+  fi
+  if [ ! -s "$libs_src/$PCM2TEXT_CMLX_FRAMEWORK/Versions/A/Resources/default.metallib" ] \
+     && [ ! -s "$libs_src/$PCM2TEXT_CMLX_FRAMEWORK/Resources/default.metallib" ]; then
+    echo "transcription helper $PCM2TEXT_CMLX_FRAMEWORK is missing Resources/default.metallib" >&2
     echo "rebuild it with: ./packaging/build-engine.sh" >&2
     exit 1
   fi
@@ -383,21 +462,18 @@ ensure_adhoc_signed() { # <path>
   return 0
 }
 
-# Copy the local transcription helper (and, for the precompiled dlopen engine,
-# its five sidecar dylibs) into the staged app. Every copied file is compared
-# byte-for-byte with its source before signing; stale sidecars from an earlier
-# build are removed. Fail closed: an app must never ship without the helper.
+# Copy the local transcription helper and its runtime sidecars
+# (Cmlx.framework + libswiftCompatibilitySpan.dylib) into the staged app. Every
+# copied entry is compared with its source before signing; stale sidecars from
+# an earlier build are removed. Fail closed: an app must never ship without the
+# helper or its framework/runtime shim.
 embed_pcm2text_helper() { # <app>
-  local app="$1" helper libs_src libs_dst lib extra base mode
+  local app="$1" helper libs_src libs_dst lib
   helper="$app/Contents/Resources/pcm2text"
   if [ ! -f "$PCM2TEXT" ]; then
     echo "transcription helper not found: $PCM2TEXT" >&2
     return 1
   fi
-  mode="$(pcm2text_backend_mode)" || {
-    echo "transcription helper backend-mode marker is missing or invalid" >&2
-    return 1
-  }
   if ! cp "$PCM2TEXT" "$helper"; then
     echo "cannot copy the transcription helper into $helper" >&2
     return 1
@@ -411,40 +487,23 @@ embed_pcm2text_helper() { # <app>
   libs_src="$(dirname "$PCM2TEXT")/pcm2text-libs"
   libs_dst="$app/Contents/Resources/pcm2text-libs"
   rm -rf "$libs_dst"
-  if [ "$mode" = "static" ]; then
-    if [ -e "$libs_src" ]; then
-      echo "static transcription helper has unexpected sidecars: $libs_src" >&2
-      return 1
-    fi
-    return 0
-  fi
-  if [ ! -d "$libs_src" ]; then
-    echo "prebuilt-dlopen transcription helper is missing sidecars: $libs_src" >&2
-    return 1
-  fi
+  pcm2text_validate_sidecar_dir "$libs_src" "embedded transcription helper source" || return 1
   mkdir -p "$libs_dst" || return 1
-  while IFS= read -r extra; do
-    [ -n "$extra" ] || continue
-    base="$(basename "$extra")"
-    case " ${PCM2TEXT_SIDECARS[*]} " in
-      *" $base "*) ;;
-      *)
-        echo "unexpected entry in $libs_src: $base" >&2
-        return 1
-        ;;
-    esac
-  done < <(find "$libs_src" -mindepth 1 -maxdepth 1 -print)
   for lib in "${PCM2TEXT_SIDECARS[@]}"; do
-    if [ ! -f "$libs_src/$lib" ] || [ -L "$libs_src/$lib" ]; then
-      echo "missing transcription helper sidecar: $libs_src/$lib" >&2
-      return 1
+    if pcm2text_sidecar_is_dir "$lib"; then
+      if ! ditto "$libs_src/$lib" "$libs_dst/$lib"; then
+        echo "cannot copy transcription helper sidecar $lib" >&2
+        return 1
+      fi
+      chmod -R a+rX "$libs_dst/$lib" || return 1
+    else
+      if ! cp "$libs_src/$lib" "$libs_dst/$lib"; then
+        echo "cannot copy transcription helper sidecar $lib" >&2
+        return 1
+      fi
+      chmod 0755 "$libs_dst/$lib" || return 1
     fi
-    if ! cp "$libs_src/$lib" "$libs_dst/$lib"; then
-      echo "cannot copy transcription helper sidecar $lib" >&2
-      return 1
-    fi
-    chmod 0755 "$libs_dst/$lib" || return 1
-    if ! cmp -s "$libs_src/$lib" "$libs_dst/$lib"; then
+    if ! pcm2text_libs_entry_matches "$libs_src/$lib" "$libs_dst/$lib"; then
       echo "embedded transcription helper sidecar differs: $lib" >&2
       return 1
     fi
@@ -469,19 +528,31 @@ require_pcm2text_helper() { # <app> [label]
     return 1
   fi
   load_strings_once "$helper" || true
+  # Swift MLX helper surface (engine/build-helper.sh HELPER_REQUIRED_MARKERS):
+  # the clap-style usage banner, token stdin, the HTTP endpoints/auth, the
+  # model-loaded field names (family/quant/source/context), error reasons and
+  # the loopback-only bind. Short lifecycle marker names such as
+  # "model-loaded" are small-string immediates in the Swift binary and do not
+  # survive `strings -a`; build-helper/verify-r4 check the same stable table.
   for marker in \
+    'pcm2text - local transcription helper (loopback only)' \
+    '--token-stdin' \
+    '--max-seconds' \
     'X-D3200-Token' \
-    'pcm2text starting' \
-    'pcm2text listening {"port":' \
-    'pcm2text model-loading' \
-    'pcm2text ready {"port":' \
-    'pcm2text inference {"ms":' \
-    'pcm2text idle-exit' \
-    'pcm2text failed {"reason":' \
     '/health' \
     '/inference' \
+    '/v1/audio/transcriptions' \
     '127.0.0.1' \
-    'loading model'; do
+    '{"status":"loading model"}' \
+    'unsupported-model-type' \
+    'invalid language' \
+    'expected 16 kHz WAV' \
+    'normalize_punctuation' \
+    'model load failed' \
+    'family' \
+    'quant' \
+    'source' \
+    'context'; do
     if ! printf '%s' "$LOADED_STRINGS" | grep -F -- "$marker" >/dev/null; then
       echo "$where: embedded transcription helper is missing '$marker' (rebuild it with packaging/build-engine.sh)" >&2
       return 1
@@ -489,45 +560,24 @@ require_pcm2text_helper() { # <app> [label]
   done
   if printf '%s' "$LOADED_STRINGS" | grep -F -- 'PCM2TEXT_STUB_' >/dev/null \
      || printf '%s' "$LOADED_STRINGS" | grep -F -- 'stub[' >/dev/null; then
-    echo "$where: embedded transcription helper contains test-stub markers (never ship the stub backend)" >&2
+    echo "$where: embedded transcription helper contains test-stub markers (never ship the stub helper)" >&2
     return 1
   fi
   return 0
 }
 
 require_pcm2text_sidecars() { # <app> [label]
-  local app="$1" where="${2:-$1}" libs_src libs_dst lib sig mode
-  mode="$(pcm2text_backend_mode)" || {
-    echo "$where: transcription helper backend-mode marker is missing or invalid" >&2
-    return 1
-  }
+  local app="$1" where="${2:-$1}" libs_src libs_dst lib sig cmlx_bin
   libs_src="$(dirname "$PCM2TEXT")/pcm2text-libs"
   libs_dst="$app/Contents/Resources/pcm2text-libs"
-  if [ "$mode" = "static" ]; then
-    if [ -d "$libs_dst" ]; then
-      echo "$where: embedded transcription sidecars present for a static helper: $libs_dst" >&2
-      return 1
-    fi
-    return 0
-  fi
-  if [ ! -d "$libs_src" ]; then
-    echo "$where: transcription helper sidecar directory missing for prebuilt-dlopen helper: $libs_src" >&2
-    return 1
-  fi
-  if [ ! -d "$libs_dst" ]; then
+  pcm2text_validate_sidecar_dir "$libs_src" "$where: transcription helper source" || return 1
+  if [ ! -d "$libs_dst" ] || [ -L "$libs_dst" ]; then
     echo "$where: embedded transcription sidecars not found: $libs_dst" >&2
     return 1
   fi
+  pcm2text_validate_sidecar_dir "$libs_dst" "$where: embedded transcription sidecars" || return 1
   for lib in "${PCM2TEXT_SIDECARS[@]}"; do
-    if [ ! -f "$libs_src/$lib" ] || [ -L "$libs_src/$lib" ]; then
-      echo "$where: transcription helper source sidecar not found: $libs_src/$lib" >&2
-      return 1
-    fi
-    if [ ! -f "$libs_dst/$lib" ]; then
-      echo "$where: embedded transcription sidecar not found: $libs_dst/$lib" >&2
-      return 1
-    fi
-    if ! cmp -s "$libs_src/$lib" "$libs_dst/$lib"; then
+    if ! pcm2text_libs_entry_matches "$libs_src/$lib" "$libs_dst/$lib"; then
       # embed_pcm2text_helper ad-hoc signs an unsigned (or non-ad-hoc) source
       # copy, so only a source that already verifies as ad-hoc must stay
       # byte-identical.
@@ -545,6 +595,18 @@ require_pcm2text_sidecars() { # <app> [label]
       return 1
     fi
   done
+  # Sidecar architecture contract: Cmlx is arm64-only, the Swift runtime shim
+  # just has to carry an arm64 slice (the toolchain dylib is universal).
+  cmlx_bin="$libs_dst/$PCM2TEXT_CMLX_FRAMEWORK/Versions/A/Cmlx"
+  if [ ! -f "$cmlx_bin" ]; then
+    cmlx_bin="$libs_dst/$PCM2TEXT_CMLX_FRAMEWORK/Cmlx"
+  fi
+  if [ ! -f "$cmlx_bin" ]; then
+    echo "$where: embedded $PCM2TEXT_CMLX_FRAMEWORK has no Cmlx binary: $libs_dst/$PCM2TEXT_CMLX_FRAMEWORK" >&2
+    return 1
+  fi
+  require_arm64_only_binary "$cmlx_bin" "$where: embedded $PCM2TEXT_CMLX_FRAMEWORK" || return 1
+  require_arm64_slice_binary "$libs_dst/$PCM2TEXT_SPAN_DYLIB" "$where: embedded $PCM2TEXT_SPAN_DYLIB" || return 1
   return 0
 }
 
@@ -563,12 +625,13 @@ Usage: ./packaging/build-installer.sh [--build-app]
 
 驱动来自 dist/r4/D3200Mic.driver，先运行 ./packaging/build-driver.sh；
 可用 DRIVER_SRC=/path/to/D3200Mic.driver 覆盖。
-本地转写 helper 来自 dist/r4/pcm2text 与 dist/r4/backend-mode：
+本地转写 helper 来自 dist/r4/pcm2text 与
+dist/r4/pcm2text-libs/{Cmlx.framework,libswiftCompatibilitySpan.dylib}：
 每次打包前都会运行 ./packaging/build-engine.sh（命中缓存时很快），
-模式与 sidecar 不一致时拒绝打包。
+sidecar 集合不一致时拒绝打包。
 App 会用 soundcore-manager/macos/Runner/Release.entitlements 重签，
 并断言安装包里没有 get-task-allow。
-本脚本只构建，不安装、不需要 sudo。
+产物仅支持 arm64 与 macOS 14.0+；本脚本只构建，不安装、不需要 sudo。
 USAGE
 }
 
@@ -602,34 +665,13 @@ preflight_driver_identity
 # (its input fingerprint makes cache hits fast) before any state change so a
 # stale dist/r4/pcm2text or mismatched sidecars can never be packaged; a failed
 # build leaves the previous manifest/checksums untouched.
-# Optional pass-through: PCM2TEXT_ENGINE_MODE pins the build-engine.sh mode
-# (for example --precompiled in the release workflow) instead of the default
-# --auto fallback.
-PCM2TEXT_ENGINE_MODE="${PCM2TEXT_ENGINE_MODE:-}"
-case "$PCM2TEXT_ENGINE_MODE" in
-  ""|--auto|--from-source|--cmake|--precompiled|--prebuilt) ;;
-  *)
-    echo "invalid PCM2TEXT_ENGINE_MODE: $PCM2TEXT_ENGINE_MODE" >&2
-    echo "expected one of: --auto, --from-source, --cmake, --precompiled, --prebuilt" >&2
-    exit 2
-    ;;
-esac
 echo "==> building local transcription helper (cached when inputs are unchanged)"
-if [ -n "$PCM2TEXT_ENGINE_MODE" ]; then
-  build_engine_cmd=(bash "$ROOT/packaging/build-engine.sh" "$PCM2TEXT_ENGINE_MODE")
-else
-  build_engine_cmd=(bash "$ROOT/packaging/build-engine.sh")
-fi
-if ! "${build_engine_cmd[@]}"; then
+if ! bash "$ROOT/packaging/build-engine.sh"; then
   echo "failed to build the local transcription helper with packaging/build-engine.sh" >&2
   echo "run ./packaging/build-engine.sh and rerun ./packaging/build-installer.sh" >&2
   exit 1
 fi
 preflight_pcm2text_helper
-PCM2TEXT_BACKEND_MODE="$(pcm2text_backend_mode)" || {
-  echo "transcription helper backend-mode marker is missing or invalid" >&2
-  exit 1
-}
 
 # Any rebuild invalidates the previous deployment fingerprint and checksum
 # list. If this run does not reach (and pass) the deployable self-check, neither
@@ -824,35 +866,24 @@ if ! require_parent_pid_binding "$APP_SRC" "APP_SRC"; then
 fi
 echo "    App.framework carries 'helper args parent-pid' and '--parent-pid'"
 
-# Compile both bridge slices concurrently, writing each compiler's output to
-# its own log; both wait calls run so a failure is reported with both logs and
-# lipo is only invoked when both slices succeeded.
-build_universal_bridge() {
-  local arm_log="$WORK/swiftc-arm64.log" x86_log="$WORK/swiftc-x86_64.log"
-  local pid_arm pid_x86 rc_arm=0 rc_x86=0
-  swiftc -O -swift-version 5 -target arm64-apple-macos12.0 \
-    -o "$WORK/bridge-arm64" "$BRIDGE_SRC" "$POLICY_SRC" "$SELFTEST_SRC" "$DSP_SRC" "$RESAMPLER_SRC" \
-    -framework AVFoundation -framework CoreAudio >"$arm_log" 2>&1 &
-  pid_arm=$!
-  swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 \
-    -o "$WORK/bridge-x86_64" "$BRIDGE_SRC" "$POLICY_SRC" "$SELFTEST_SRC" "$DSP_SRC" "$RESAMPLER_SRC" \
-    -framework AVFoundation -framework CoreAudio >"$x86_log" 2>&1 &
-  pid_x86=$!
-  wait "$pid_arm" || rc_arm=$?
-  wait "$pid_x86" || rc_x86=$?
-  if [ "$rc_arm" -ne 0 ] || [ "$rc_x86" -ne 0 ]; then
-    echo "swiftc failed (arm64 rc=$rc_arm, x86_64 rc=$rc_x86)" >&2
-    echo "--- $arm_log ---" >&2
-    sed -n '1,80p' "$arm_log" 2>/dev/null || true
-    echo "--- $x86_log ---" >&2
-    sed -n '1,80p' "$x86_log" 2>/dev/null || true
+# Compile the bridge helper for arm64 macOS 14.0 only (no x86_64 slice, no
+# lipo step). The compiler output goes to its own log so a failure is reported
+# with the log tail.
+build_bridge() {
+  local log="$WORK/swiftc-arm64.log" rc=0
+  swiftc -O -swift-version 5 -target arm64-apple-macos14.0 \
+    -o "$WORK/pcm2blackhole" "$BRIDGE_SRC" "$POLICY_SRC" "$SELFTEST_SRC" "$DSP_SRC" "$RESAMPLER_SRC" \
+    -framework AVFoundation -framework CoreAudio >"$log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "swiftc failed (arm64 rc=$rc)" >&2
+    echo "--- $log ---" >&2
+    sed -n '1,80p' "$log" 2>/dev/null || true
     return 1
   fi
-  lipo -create "$WORK/bridge-arm64" "$WORK/bridge-x86_64" -output "$WORK/pcm2blackhole" || return 1
   return 0
 }
 
-echo "==> 2/5 Building universal bridge"
+echo "==> 2/5 Building arm64 bridge"
 BRIDGE_SRC="$ROOT/bridge/main.swift"
 POLICY_SRC="$ROOT/bridge/BridgePolicy.swift"
 SELFTEST_SRC="$ROOT/bridge/BridgeSelfTest.swift"
@@ -861,7 +892,7 @@ RESAMPLER_SRC="$ROOT/bridge/DriftResampler.swift"
 rm -rf "$WORK"
 mkdir -p "$WORK" "$DIST"
 rm -f "$MANIFEST"
-if ! build_universal_bridge; then
+if ! build_bridge; then
   exit 1
 fi
 
@@ -892,15 +923,36 @@ if ! require_parent_pid_binding "$APP" "staged app"; then
   echo "refusing to sign an app whose AOT image lost the parent-pid binding" >&2
   exit 1
 fi
+# Architecture contract: the app main executable and App.framework AOT must be
+# arm64-only; the prebuilt FlutterMacOS framework is universal and only needs
+# an arm64 slice.
+app_exe_name="$(plutil -extract CFBundleExecutable raw -o - "$app_plist" 2>/dev/null || true)"
+if [ -z "$app_exe_name" ]; then
+  echo "staged app has no readable CFBundleExecutable" >&2
+  exit 1
+fi
+require_arm64_only_binary "$APP/Contents/MacOS/$app_exe_name" "staged app main executable" || exit 1
+APP_AOT="$(aot_image "$APP")"
+if [ -z "$APP_AOT" ]; then
+  echo "staged app has no App.framework/AOT image" >&2
+  exit 1
+fi
+require_arm64_only_binary "$APP_AOT" "staged app App.framework AOT" || exit 1
+FLUTTER_FW="$APP/Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS"
+if [ ! -f "$FLUTTER_FW" ]; then
+  FLUTTER_FW="$APP/Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS"
+fi
+require_arm64_slice_binary "$FLUTTER_FW" "staged app FlutterMacOS framework" || exit 1
 cp "$WORK/pcm2blackhole" "$APP/Contents/Resources/pcm2blackhole"
 HELPER="$APP/Contents/Resources/pcm2blackhole"
 if ! cmp -s "$WORK/pcm2blackhole" "$HELPER"; then
-  echo "embedded bridge copy differs from the freshly built universal helper" >&2
+  echo "embedded bridge copy differs from the freshly built arm64 helper" >&2
   exit 1
 fi
 codesign --force -s - "$HELPER"
-# The local transcription helper (and its dlopen sidecars when present) must be
-# inside the bundle before the app is signed so the seal covers it.
+# The local transcription helper (and its Cmlx.framework /
+# libswiftCompatibilitySpan.dylib sidecars) must be inside the bundle before
+# the app is signed so the seal covers it.
 echo "    embedding the local transcription helper"
 if ! embed_pcm2text_helper "$APP"; then
   echo "refusing to sign an app without a valid pcm2text transcription helper: $APP" >&2
@@ -932,9 +984,7 @@ fi
 if ! require_helper_parent_pid "$APP" "staged app"; then
   exit 1
 fi
-helper_archs=$(lipo -archs "$HELPER" 2>/dev/null || true)
-case "$helper_archs" in *arm64*) ;; *) echo "embedded bridge has no arm64 slice ($helper_archs)" >&2; exit 1 ;; esac
-case "$helper_archs" in *x86_64*) ;; *) echo "embedded bridge has no x86_64 slice ($helper_archs)" >&2; exit 1 ;; esac
+require_arm64_only_binary "$HELPER" "embedded bridge" || exit 1
 if [ ! -x "$PCM2TEXT_HELPER" ]; then
   echo "embedded transcription helper is missing or not executable: $PCM2TEXT_HELPER" >&2
   exit 1
@@ -945,9 +995,7 @@ fi
 if ! require_pcm2text_sidecars "$APP" "staged app"; then
   exit 1
 fi
-pcm_helper_archs=$(lipo -archs "$PCM2TEXT_HELPER" 2>/dev/null || true)
-case "$pcm_helper_archs" in *arm64*) ;; *) echo "embedded transcription helper has no arm64 slice ($pcm_helper_archs)" >&2; exit 1 ;; esac
-case "$pcm_helper_archs" in *x86_64*) ;; *) echo "embedded transcription helper has no x86_64 slice ($pcm_helper_archs)" >&2; exit 1 ;; esac
+require_arm64_only_binary "$PCM2TEXT_HELPER" "embedded transcription helper" || exit 1
 
 echo "==> 4/5 Building driver pkg"
 # Existence and identity were already enforced by preflight_driver_identity();
@@ -989,9 +1037,7 @@ if [ "$d_macos_files" != "1" ] || [ "$d_macos_only" != "$d_exe" ]; then
   echo "driver Contents/MacOS holds $d_macos_files file(s) ($d_macos_only); expected only $d_exe" >&2
   exit 1
 fi
-d_archs=$(lipo -archs "$DRIVER_BIN" 2>/dev/null || true)
-case "$d_archs" in *arm64*) ;; *) echo "driver has no arm64 slice ($d_archs)" >&2; exit 1 ;; esac
-case "$d_archs" in *x86_64*) ;; *) echo "driver has no x86_64 slice ($d_archs)" >&2; exit 1 ;; esac
+require_arm64_only_binary "$DRIVER_BIN" "driver" || exit 1
 d_strings=$(strings -a "$DRIVER_BIN")
 if ! printf '%s' "$d_strings" | grep -F "$DEVICE_NAME" >/dev/null; then
   echo "driver binary does not contain \"$DEVICE_NAME\"" >&2
@@ -1011,6 +1057,7 @@ PCM2TEXT_SHA256="$(shasum -a 256 "$PCM2TEXT_HELPER" | awk '{print $1}')"
 echo "    driver_source: $DRIVER_SOURCE"
 echo "    driver_sha256: $DRIVER_SHA256"
 echo "    pcm2text_source: $PCM2TEXT_SOURCE"
+echo "    pcm2text_mlx: $PCM2TEXT_MLX"
 echo "    pcm2text_sha256: $PCM2TEXT_SHA256"
 rm -rf "$WORK/driver-root"
 mkdir -p "$WORK/driver-root/Library/Audio/Plug-Ins/HAL"
@@ -1067,9 +1114,12 @@ if ! grep -qF "$APP_NAME/Contents/Resources/pcm2text" "$WORK/payload-app.txt"; t
   echo "app.pkg payload is missing $APP_NAME/Contents/Resources/pcm2text" >&2
   exit 1
 fi
-if [ "$PCM2TEXT_BACKEND_MODE" = "prebuilt-dlopen" ] \
-   && ! grep -qF "$APP_NAME/Contents/Resources/pcm2text-libs/libtranscribe.dylib" "$WORK/payload-app.txt"; then
-  echo "app.pkg payload is missing $APP_NAME/Contents/Resources/pcm2text-libs" >&2
+if ! grep -qF "$APP_NAME/Contents/Resources/pcm2text-libs/Cmlx.framework/Versions/A/Cmlx" "$WORK/payload-app.txt"; then
+  echo "app.pkg payload is missing $APP_NAME/Contents/Resources/pcm2text-libs/Cmlx.framework" >&2
+  exit 1
+fi
+if ! grep -qF "$APP_NAME/Contents/Resources/pcm2text-libs/libswiftCompatibilitySpan.dylib" "$WORK/payload-app.txt"; then
+  echo "app.pkg payload is missing $APP_NAME/Contents/Resources/pcm2text-libs/libswiftCompatibilitySpan.dylib" >&2
   exit 1
 fi
 if ! grep -qF "$APP_NAME/Contents/MacOS/" "$WORK/payload-app.txt"; then
@@ -1091,9 +1141,9 @@ cat > "$WORK/distribution.xml" <<XML
 <installer-gui-script minSpecVersion="2">
   <title>$APP_DISPLAY_NAME</title>
   <organization>$APP_BUNDLE_ID</organization>
-  <options customize="never" require-scripts="true" hostArchitectures="arm64,x86_64"/>
+  <options customize="never" require-scripts="true" hostArchitectures="arm64"/>
   <allowed-os-versions>
-    <os-version min="12.0"/>
+    <os-version min="14.0"/>
   </allowed-os-versions>
   <choices-outline>
     <line choice="driver"/>
@@ -1157,6 +1207,14 @@ for id in "$DRIVER_ID" "$APP_BUNDLE_ID"; do
   grep -qF "pkg-ref id=\"$id\"" "$WORK/product-expand/Distribution" \
     || note_fail "installer Distribution does not reference $id"
 done
+if grep -qF 'hostArchitectures="arm64"' "$WORK/product-expand/Distribution" \
+   && ! grep -qF 'x86_64' "$WORK/product-expand/Distribution"; then
+  :
+else
+  note_fail "installer Distribution does not declare hostArchitectures=arm64 only"
+fi
+grep -qF '<os-version min="14.0"/>' "$WORK/product-expand/Distribution" \
+  || note_fail "installer Distribution does not require macOS 14.0"
 for c in driver app; do
   [ -d "$WORK/product-expand/$c.pkg" ] || note_fail "installer does not embed $c.pkg"
 done
@@ -1180,10 +1238,10 @@ printf '%s\n' "$APP_FILES" | grep -F "$APP_NAME/Contents/Resources/pcm2blackhole
   || note_fail "app component does not install the embedded bridge"
 printf '%s\n' "$APP_FILES" | grep -F "$APP_NAME/Contents/Resources/pcm2text" >/dev/null \
   || note_fail "app component does not install the embedded transcription helper"
-if [ "$PCM2TEXT_BACKEND_MODE" = "prebuilt-dlopen" ]; then
-  printf '%s\n' "$APP_FILES" | grep -F "$APP_NAME/Contents/Resources/pcm2text-libs/libtranscribe.dylib" >/dev/null \
-    || note_fail "app component does not install the transcription helper sidecars"
-fi
+printf '%s\n' "$APP_FILES" | grep -F "$APP_NAME/Contents/Resources/pcm2text-libs/Cmlx.framework/Versions/A/Cmlx" >/dev/null \
+  || note_fail "app component does not install the Cmlx.framework sidecar"
+printf '%s\n' "$APP_FILES" | grep -F "$APP_NAME/Contents/Resources/pcm2text-libs/libswiftCompatibilitySpan.dylib" >/dev/null \
+  || note_fail "app component does not install the libswiftCompatibilitySpan.dylib sidecar"
 printf '%s\n' "$APP_FILES" | grep -F "$APP_NAME/Contents/MacOS/" >/dev/null \
   || note_fail "app component does not install the app executable"
 for legacy in $LEGACY_DRIVER_IDS; do
@@ -1209,8 +1267,8 @@ check_driver_payload_binary() { # <expanded component pkg> <label>
   echo "    ok: $label driver binary matches $DRIVER_SOURCE"
 }
 check_driver_payload_binary "$WORK/product-expand/driver.pkg" "one-click installer"
-# The app component must carry the exact signed transcription helper (and
-# sidecars, when present) that this build embedded into the staged app.
+# The app component must carry the exact signed transcription helper and
+# sidecars that this build embedded into the staged app.
 PAYLOAD_PCM2TEXT="$WORK/product-expand/app.pkg/Payload/$APP_NAME/Contents/Resources/pcm2text"
 if [ ! -f "$PAYLOAD_PCM2TEXT" ]; then
   note_fail "one-click installer app payload has no embedded transcription helper"
@@ -1219,16 +1277,14 @@ elif ! cmp -s "$PCM2TEXT_HELPER" "$PAYLOAD_PCM2TEXT"; then
 else
   echo "    ok: one-click installer transcription helper matches the staged app helper"
 fi
-if [ "$PCM2TEXT_BACKEND_MODE" = "prebuilt-dlopen" ]; then
-  for lib in "${PCM2TEXT_SIDECARS[@]}"; do
-    PAYLOAD_LIB="$WORK/product-expand/app.pkg/Payload/$APP_NAME/Contents/Resources/pcm2text-libs/$lib"
-    if [ ! -f "$PAYLOAD_LIB" ]; then
-      note_fail "one-click installer app payload has no transcription sidecar: $lib"
-    elif ! cmp -s "$APP/Contents/Resources/pcm2text-libs/$lib" "$PAYLOAD_LIB"; then
-      note_fail "one-click installer transcription sidecar differs from the staged app: $lib"
-    fi
-  done
-fi
+for lib in "${PCM2TEXT_SIDECARS[@]}"; do
+  PAYLOAD_LIB="$WORK/product-expand/app.pkg/Payload/$APP_NAME/Contents/Resources/pcm2text-libs/$lib"
+  if [ ! -e "$PAYLOAD_LIB" ]; then
+    note_fail "one-click installer app payload has no transcription sidecar: $lib"
+  elif ! pcm2text_libs_entry_matches "$APP/Contents/Resources/pcm2text-libs/$lib" "$PAYLOAD_LIB"; then
+    note_fail "one-click installer transcription sidecar differs from the staged app: $lib"
+  fi
+done
 
 rm -rf "$WORK/top-driver-expand"
 if ! pkgutil --expand-full "$DIST/$DRIVER_PKG_NAME" "$WORK/top-driver-expand"; then
@@ -1248,7 +1304,9 @@ fi
 # Re-check the shipped app copies, not only the staging directory.
 if require_parent_pid_binding "$DIST/$APP_NAME" "dist/$APP_NAME" \
   && require_helper_parent_pid "$DIST/$APP_NAME" "dist/$APP_NAME" \
+  && require_arm64_only_binary "$DIST/$APP_NAME/Contents/Resources/pcm2blackhole" "dist/$APP_NAME embedded bridge" \
   && require_pcm2text_helper "$DIST/$APP_NAME" "dist/$APP_NAME" \
+  && require_arm64_only_binary "$DIST/$APP_NAME/Contents/Resources/pcm2text" "dist/$APP_NAME embedded transcription helper" \
   && require_pcm2text_sidecars "$DIST/$APP_NAME" "dist/$APP_NAME" \
   && require_app_entitlements "$DIST/$APP_NAME" "dist/$APP_NAME" \
   && codesign --verify --deep --strict "$DIST/$APP_NAME"; then
@@ -1270,7 +1328,7 @@ driver_sha256=$DRIVER_SHA256
 driver_source=$DRIVER_SOURCE
 pcm2text_sha256=$PCM2TEXT_SHA256
 pcm2text_source=$PCM2TEXT_SOURCE
-pcm2text_backend_mode=$PCM2TEXT_BACKEND_MODE
+pcm2text_mlx=$PCM2TEXT_MLX
 app_aot_marker=helper args parent-pid
 app_name=$APP_NAME
 EOF

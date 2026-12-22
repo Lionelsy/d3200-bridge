@@ -866,22 +866,11 @@ final class AudioInputChannelAsyncReplyTests: XCTestCase {
 
   // MARK: - Sound settings deep link
 
-  /// macOS 12 has no Sound-Settings extension pane, so the old URL opened
-  /// nothing at all there. The mapping is one pure function over the running
-  /// major version.
-  func testSoundSettingsLinkUsesTheLegacyPaneBeforeMacOS13() {
-    for major in [10, 11, 12] {
-      XCTAssertEqual(
-        AudioInputChannel.soundSettingsURL(macOSMajorVersion: major)?
-          .absoluteString,
-        "x-apple.systempreferences:com.apple.preference.sound?input",
-        "macOS \(major) has no Sound-Settings extension pane"
-      )
-    }
-  }
-
-  func testSoundSettingsLinkUsesTheExtensionFromMacOS13() {
-    for major in [13, 14, 15, 26] {
+  /// The macOS 14 deployment target always ships the Sound-Settings extension
+  /// pane. `soundSettingsURL` keeps its major-version parameter for existing
+  /// call sites, so every version maps to the same modern pane.
+  func testSoundSettingsLinkAlwaysUsesTheExtensionPane() {
+    for major in [10, 11, 12, 13, 14, 15, 26] {
       XCTAssertEqual(
         AudioInputChannel.soundSettingsURL(macOSMajorVersion: major)?
           .absoluteString,
@@ -891,14 +880,17 @@ final class AudioInputChannelAsyncReplyTests: XCTestCase {
     }
   }
 
-  func testSoundSettingsLinkSwitchesExactlyAtTheMajorVersionBoundary() {
-    let legacy = AudioInputChannel.soundSettingsURL(macOSMajorVersion: 12)?
-      .absoluteString
-    let modern = AudioInputChannel.soundSettingsURL(macOSMajorVersion: 13)?
-      .absoluteString
-
-    XCTAssertNotNil(legacy)
-    XCTAssertNotNil(modern)
-    XCTAssertNotEqual(legacy, modern)
+  func testSoundSettingsLinkHasNoLegacyPreferencePaneFallback() {
+    let urls = [10, 11, 12, 13, 14, 15, 26].map {
+      AudioInputChannel.soundSettingsURL(macOSMajorVersion: $0)?.absoluteString
+    }
+    XCTAssertFalse(urls.contains(where: { $0 == nil }))
+    XCTAssertEqual(Set(urls.compactMap { $0 }).count, 1)
+    for url in urls {
+      XCTAssertFalse(
+        url?.contains("com.apple.preference.sound") ?? true,
+        "the macOS 14 baseline never opens the removed preference pane"
+      )
+    }
   }
 }

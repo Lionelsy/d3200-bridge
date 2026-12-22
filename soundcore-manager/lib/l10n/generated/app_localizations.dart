@@ -495,12 +495,6 @@ abstract class AppLocalizations {
   /// **'已注册，等待系统允许。请在「系统设置 → 通用 → 登录项」中允许本 App。'**
   String get loginItemRequiresApproval;
 
-  /// No description provided for @loginItemMacos12.
-  ///
-  /// In zh, this message translates to:
-  /// **'当前 macOS 版本不支持自动设置登录项（需 macOS 13 或更新版本）。请在「系统偏好设置 → 用户与群组 → 登录项」中手动添加本 App。'**
-  String get loginItemMacos12;
-
   /// No description provided for @loginItemNotInApplications.
   ///
   /// In zh, this message translates to:

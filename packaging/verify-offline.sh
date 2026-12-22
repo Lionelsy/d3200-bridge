@@ -3,8 +3,8 @@
 #
 # Runs the checks that can decide code correctness without the D3200, a real
 # audio device, or any GUI: generated localization freshness, Dart
-# analyze/tests, a debug macOS build, native RunnerTests, a standalone bridge
-# compile + marker check, and an assertion that the debug app embeds that same
+# analyze/tests, a debug macOS build, native RunnerTests, a standalone arm64
+# bridge compile (macOS 14.0 target) + marker check, and an assertion that the debug app embeds that same
 # helper surface (the Flutter build step does not re-embed
 # Contents/Resources/pcm2blackhole).
 #
@@ -153,13 +153,11 @@ fi
 stage "standalone bridge compile"
 (
   cd "$BRIDGE"
-  swiftc -swift-version 5 -o "$WORK/pcm2blackhole" \
+  swiftc -swift-version 5 -target arm64-apple-macos14.0 -o "$WORK/pcm2blackhole" \
     main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
     -framework AVFoundation -framework CoreAudio
-  # The checker below asserts `codesign --verify --strict` on this helper. The
-  # linker ad-hoc signs arm64 output, but an x86_64 build made on an Intel Mac
-  # is not signed by default, so sign it explicitly instead of depending on
-  # the host architecture.
+  # The checker below asserts `codesign --verify --strict` on this helper; sign
+  # explicitly instead of depending on the linker's implicit ad-hoc signature.
   codesign --force -s - "$WORK/pcm2blackhole"
 )
 

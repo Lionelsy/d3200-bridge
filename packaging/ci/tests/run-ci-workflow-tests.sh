@@ -7,11 +7,12 @@
 #   * every job uses the numbered macos-26 runner and starts with a read-only
 #     Xcode >= 26.3 / Swift >= 6.3 toolchain guard, whose threshold behavior is
 #     also exercised with fake xcodebuild/swift shims;
-#   * the macos bridge step is a universal compile with arch + marker checks
-#     and a separate bridge self-test step;
+#   * the macos bridge step is an arm64-only macOS 14 compile with arch,
+#     minos and marker checks plus a separate bridge self-test step;
 #   * the pcm2text helper step builds the Swift MLX helper via
 #     packaging/build-engine.sh, runs check-helper-arch.sh on dist/r4/pcm2text,
-#     checks the Swift MLX markers and rejects legacy stub/transcribe tokens;
+#     checks the Swift MLX CLI/HTTP markers and rejects legacy stub/transcribe
+#     tokens without ever invoking Metal or a Metal Toolchain;
 #   * the offline-checks job runs every required offline gate without Flutter,
 #     GUI tests, credentials or privilege escalation;
 #   * no job step invokes the GUI-only native XCTest suite or embeds secrets;
@@ -177,21 +178,27 @@ if gen_step
         "gen-l10n freshness runs before flutter analyze")
 end
 
-bridge_step = macos_steps.find { |s| s["name"].to_s.include?("bridge universal compile") }
-check(failures, !bridge_step.nil?, "macos job has the universal bridge compile step")
+bridge_step = macos_steps.find { |s| s["name"].to_s.include?("bridge arm64 compile") }
+check(failures, !bridge_step.nil?, "macos job has the arm64-only bridge compile step")
 if bridge_step
   run = bridge_step["run"].to_s
   check(failures, bridge_step["working-directory"] == "bridge",
         "bridge compile step runs in bridge/")
-  check(failures, run.include?("-target arm64-apple-macos12.0"), "bridge compiles an arm64 slice")
-  check(failures, run.include?("-target x86_64-apple-macos12.0"), "bridge compiles an x86_64 slice")
-  check(failures, run.include?("lipo -create"), "bridge slices are combined with lipo -create")
-  check(failures, run.include?("codesign --force -s -"), "universal bridge is ad-hoc signed")
+  check(failures, run.include?("-target arm64-apple-macos14.0"),
+        "bridge compiles a single arm64 macOS 14 target")
   check(failures,
-        run.include?("lipo -archs") && run.include?("for arch in arm64 x86_64"),
-        "bridge compile step checks both slices directly with lipo -archs")
+        !run.include?("-target x86_64") && !run.include?("lipo -create") &&
+          !run.include?("lipo -thin"),
+        "bridge step has no x86_64 slice or lipo merge")
+  check(failures, run.include?("codesign --force -s -"), "arm64 bridge is ad-hoc signed")
+  check(failures,
+        run.include?("lipo -archs") && run.include?('if [ "$archs" != "arm64" ]'),
+        "bridge compile step enforces lipo -archs == arm64")
+  check(failures,
+        run.include?("vtool -show-build") && run.include?('minos[[:space:]]+14\.0'),
+        "bridge compile step enforces a macOS 14.0 minimum deployment target")
   check(failures, !run.include?("check-helper-arch.sh"),
-        "bridge step does not call the arm64-only pcm2text check-helper-arch.sh")
+        "bridge step does not call the pcm2text-specific check-helper-arch.sh")
   check(failures, run.include?("--parent-pid"), "bridge compile step checks the --parent-pid marker")
   check(failures, run.include?("engine restart succeeded"),
         "bridge compile step checks the engine restart marker")
@@ -240,6 +247,18 @@ if pcm2text_step
   check(failures, p_run.include?("--token-stdin") && p_run.include?("--max-seconds") &&
     p_run.include?("unsupported-model-type"),
         "pcm2text helper step runs the runtime startup marker smoke check")
+  check(failures,
+        p_run.include?("'--model <dir>'") && p_run.include?("'/health'") &&
+          p_run.include?("'/inference'") && p_run.include?("'/v1/audio/transcriptions'") &&
+          p_run.include?("'127.0.0.1'"),
+        "pcm2text helper step checks the Swift MLX CLI/HTTP surface markers")
+  check(failures,
+        p_run.include?("for old_opt in '--threads' '--lib-dir'") &&
+          p_run.include?("still advertises the removed option"),
+        "pcm2text helper step rejects the removed --threads/--lib-dir options")
+  check(failures, !p_run.include?("bash engine/build-helper.sh") &&
+    !p_run.include?("./engine/build-helper.sh"),
+        "pcm2text helper step builds only through packaging/build-engine.sh")
   check(failures, p_run.include?("PCM2TEXT_STUB_") && p_run.include?("contains forbidden stub/legacy token"),
         "pcm2text helper step rejects the legacy offline stub marker")
   check(failures,
@@ -338,7 +357,12 @@ forbidden = [
   "kill" + "all",
   "macos-latest",
   "macos-15",
+  "x86_64",
+  "lipo -create",
   "xcode-select",
+  "xcrun metal",
+  "MetalToolchain",
+  "xcodebuild -downloadComponent",
   "--precompiled",
   "PCM2TEXT_ENGINE_MODE",
 ]

@@ -89,10 +89,10 @@ for channels in 2 8 16 64 128 256; do
         <conclusion file='conclusion.html'/>
         <domains enable_anywhere='false' enable_currentUserHome='false' enable_localSystem='true'/>
         <pkg-ref id=\"$bundleID\"/>
-        <options customize='never' require-scripts='false' hostArchitectures='x86_64,arm64'/>
+        <options customize='never' require-scripts='false' hostArchitectures='arm64'/>
         <volume-check>
             <allowed-os-versions>
-                <os-version min='10.10'/>
+                <os-version min='14.0'/>
             </allowed-os-versions>
         </volume-check>
         <choices-outline>

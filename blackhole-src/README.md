@@ -96,7 +96,7 @@ are escalated):
 ```
 
 The script runs `xcodebuild` against `blackhole-src/BlackHole.xcodeproj`
-target `BlackHole` (Release, `arm64 x86_64`), writes
+target `BlackHole` (Release, arm64-only, macOS 14.0 deployment target), writes
 `dist/r4/D3200Mic.driver` and `dist/r4/D3200Mic-Driver.pkg`, and ad-hoc signs
 the bundle. Output is not installed; see `packaging/install-notes.txt` for the
 installation path.

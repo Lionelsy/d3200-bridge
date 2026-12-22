@@ -4,10 +4,13 @@
 # The Distribution XML is lifted verbatim from build-installer.sh (the heredoc
 # between `cat > "$WORK/distribution.xml" <<XML` and the closing XML line) and
 # rendered with the real product.env values, so this test fails if the block
-# moves, is renamed or loses the minimum-OS declaration. Rendering alone does
-# not prove the XML is legal: productbuild is then run against two throwaway
-# component packages (one driver, one app) and the resulting product archive is
-# expanded to confirm the installer keeps the OS-version gate.
+# moves, is renamed or loses the minimum-OS / architecture declaration. The
+# product is arm64-only on macOS 14.0+: hostArchitectures must be "arm64" with
+# no x86_64 anywhere and <os-version min="14.0"/> must gate the install.
+# Rendering alone does not prove the XML is legal: productbuild is then run
+# against two throwaway component packages (one driver, one app) and the
+# resulting product archive is expanded to confirm the installer keeps the
+# OS-version and architecture gates.
 #
 # Nothing is installed, no system path is touched and no privileges are needed.
 set -euo pipefail
@@ -75,9 +78,10 @@ else
 fi
 
 # ---- 3. structural contract --------------------------------------------------
-# The installer must refuse to run on a system older than the macOS 12 floor
-# the app/driver are built for; hostArchitectures and require-scripts are the
-# other two hardening options this script must keep.
+# The installer must refuse to run on a system older than the macOS 14 floor
+# the app, driver and transcription helper are built for, and must refuse
+# Intel Macs (hostArchitectures arm64 only). require-scripts is the other
+# hardening option this script must keep.
 check_xml() { # <description> <fixed-needle>
   CASES=$((CASES + 1))
   if [ -n "$DIST_XML" ] && grep -qF -- "$2" "$DIST_XML"; then
@@ -86,12 +90,22 @@ check_xml() { # <description> <fixed-needle>
     bad "$1 (missing \"$2\")"
   fi
 }
-check_xml "distribution declares the macOS 12 minimum" '<os-version min="12.0"/>'
+check_xml_absent() { # <description> <fixed-needle>
+  CASES=$((CASES + 1))
+  if [ -n "$DIST_XML" ] && ! grep -qF -- "$2" "$DIST_XML"; then
+    ok "$1"
+  else
+    bad "$1 (unexpected \"$2\")"
+  fi
+}
+check_xml "distribution declares the macOS 14.0 minimum" '<os-version min="14.0"/>'
 check_xml "the OS-version gate is inside allowed-os-versions" '<allowed-os-versions>'
-check_xml "distribution keeps hostArchitectures arm64,x86_64" 'hostArchitectures="arm64,x86_64"'
+check_xml "distribution keeps hostArchitectures arm64" 'hostArchitectures="arm64"'
 check_xml "distribution keeps require-scripts" 'require-scripts="true"'
 check_xml "distribution references the driver pkg" "pkg-ref id=\"$DRIVER_BUNDLE_ID\""
 check_xml "distribution references the app pkg" "pkg-ref id=\"$APP_BUNDLE_ID\""
+check_xml_absent "distribution has no x86_64 architecture" 'x86_64'
+check_xml_absent "distribution has no pre-14.0 OS floor" '<os-version min="12.0"/>'
 
 # The elements must nest in the order productbuild's schema expects:
 # <allowed-os-versions> before <choices-outline>. A misplaced copy is otherwise
@@ -100,12 +114,12 @@ CASES=$((CASES + 1))
 if [ -n "$DIST_XML" ]; then
   aov_line="$(grep -nF '<allowed-os-versions>' "$DIST_XML" | head -1 | cut -d: -f1 || true)"
   outline_line="$(grep -nF '<choices-outline>' "$DIST_XML" | head -1 | cut -d: -f1 || true)"
-  min_line="$(grep -nF '<os-version min="12.0"/>' "$DIST_XML" | head -1 | cut -d: -f1 || true)"
+  min_line="$(grep -nF '<os-version min="14.0"/>' "$DIST_XML" | head -1 | cut -d: -f1 || true)"
   aov_close="$(grep -nF '</allowed-os-versions>' "$DIST_XML" | head -1 | cut -d: -f1 || true)"
   if [ -n "$aov_line" ] && [ -n "$min_line" ] && [ -n "$aov_close" ] && [ -n "$outline_line" ] \
      && [ "$aov_line" -lt "$min_line" ] && [ "$min_line" -lt "$aov_close" ] \
      && [ "$aov_close" -lt "$outline_line" ]; then
-    ok "allowed-os-versions wraps exactly the min="12.0" element before choices-outline"
+    ok "allowed-os-versions wraps exactly the min=\"14.0\" element before choices-outline"
   else
     bad "allowed-os-versions is missing, empty or misplaced"
   fi
@@ -136,10 +150,13 @@ if pkgbuild --root "$WORK/pkgs/driver-root" \
     CASES=$((CASES + 1))
     if pkgutil --expand "$WORK/out.pkg" "$WORK/expanded" > /dev/null 2>&1 \
        && grep -qF '<allowed-os-versions>' "$WORK/expanded/Distribution" \
-       && grep -qF '<os-version min="12.0"/>' "$WORK/expanded/Distribution"; then
-      ok "product archive keeps allowed-os-versions after productbuild"
+       && grep -qF '<os-version min="14.0"/>' "$WORK/expanded/Distribution" \
+       && grep -qF 'hostArchitectures="arm64"' "$WORK/expanded/Distribution" \
+       && ! grep -qF 'x86_64' "$WORK/expanded/Distribution"; then
+      ok "product archive keeps allowed-os-versions 14.0 and hostArchitectures arm64"
     else
-      bad "product archive lost allowed-os-versions"
+      bad "product archive lost allowed-os-versions or arm64-only hostArchitectures"
+      sed 's/^/      /' "$WORK/expanded/Distribution" 2>/dev/null || true
     fi
     CASES=$((CASES + 1))
     if [ -f "$WORK/expanded/Distribution" ] \

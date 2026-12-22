@@ -288,10 +288,15 @@ verify_release_dir() { # <assets-dir> <source-sha> <release-tag>
   pcm2text_sha="$(sed -n 's/^pcm2text_sha256=//p' "$manifest" | head -1)"
   grep -Eq '^[0-9a-f]{64}$' <<< "$pcm2text_sha" \
     || fail "build-manifest.txt has an invalid or missing pcm2text_sha256"
+  if grep -Eq '^pcm2text_backend_mode=' "$manifest"; then
+    fail "build-manifest.txt still contains the removed pcm2text_backend_mode field"
+  fi
   for required in \
     "driver_source=dist/r4/$DRIVER_NAME" \
     "app_aot_marker=helper args parent-pid" \
-    "app_name=$APP_NAME"; do
+    "app_name=$APP_NAME" \
+    "pcm2text_source=mlx-swift" \
+    "pcm2text_mlx=mlx-swift 0.33.1 / mlx-audio-swift v0.2.2"; do
     grep -Fqx -- "$required" "$manifest" \
       || fail "build-manifest.txt is missing the exact line: $required"
   done
@@ -302,8 +307,14 @@ verify_release_dir() { # <assets-dir> <source-sha> <release-tag>
     "SHA256SUMS.txt" \
     "SOURCE-SHA.txt" \
     "GPL-3.0-only" \
+    "Corresponding Source" \
     "全部软件依赖均采用 OSI 认可的开源许可" \
     "pcm2text" \
+    "MLX" \
+    "safetensors" \
+    "0.57–2.47 GB" \
+    "arm64" \
+    "macOS 14" \
     "模型权重" \
     "真机" \
     "$source_archive" \

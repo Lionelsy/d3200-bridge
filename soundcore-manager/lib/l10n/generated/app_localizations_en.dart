@@ -241,10 +241,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Registered. Allow this app in System Settings → General → Login Items.';
 
   @override
-  String get loginItemMacos12 =>
-      'This version of macOS does not support automatic login item setup (macOS 13 or later is required). Add this app manually in System Preferences → Users & Groups → Login Items.';
-
-  @override
   String get loginItemNotInApplications =>
       'Move the app to the Applications folder before turning on Launch at login.';
 

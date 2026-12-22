@@ -250,8 +250,7 @@ final class SystemNotificationChannel {
       binaryMessenger: messenger
     )
     methodChannel.setMethodCallHandler { call, result in
-      // macOS 12 has no MainActor.assumeIsolated; a task hop is the portable
-      // way to reach the main actor from this callback.
+      // Hop to the main actor from this non-isolated callback.
       Task { @MainActor in
         let outcome = SystemNotificationChannel.dispatch(
           service: NotificationService.shared,

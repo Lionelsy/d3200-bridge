@@ -4,9 +4,13 @@
 #   - build-installer.sh's load_strings_once() runs `strings -a` once per
 #     binary/version and reuses the cached output for all marker checks; both
 #     require_parent_pid_binding() and require_helper_parent_pid() keep their
-#     exact failure messages and reject missing/legacy markers.
+#     exact failure messages and reject missing/legacy markers, and the Swift
+#     MLX require_pcm2text_helper() marker surface is read through the same
+#     single-pass cache.
 #   - verify-r4.sh's check_release_app() extracts strings once for the AOT image
-#     and once for the helper, keeping its ok/gate messages and hints.
+#     and once for the helper, keeping its ok/gate messages and hints; the
+#     release app must be arm64-only on macOS 14 (prebuilt FlutterMacOS only
+#     needs an arm64 slice).
 #   - check-embedded-helper.sh, verify-offline.sh, verify-publish-snapshot.sh
 #     each have exactly one `strings -a` call site (reused for every marker).
 set -euo pipefail
@@ -81,7 +85,25 @@ EOF
 cat > "$STUBBIN/lipo" <<'EOF'
 #!/bin/bash
 if [ "${1:-}" = "-archs" ]; then
-  echo "x86_64 arm64"
+  path="${2:-}"
+  base="$(basename "$path")"
+  case "$path" in
+    *FlutterMacOS.framework*)
+      if [ -f "$STUBSTATE/flutter_archs" ]; then
+        cat "$STUBSTATE/flutter_archs"
+      else
+        printf 'x86_64 arm64\n'
+      fi
+      exit 0
+      ;;
+  esac
+  if [ -f "$STUBSTATE/archs_$base" ]; then
+    cat "$STUBSTATE/archs_$base"
+  elif [ -f "$STUBSTATE/archs" ]; then
+    cat "$STUBSTATE/archs"
+  else
+    printf 'arm64\n'
+  fi
   exit 0
 fi
 exit 1
@@ -322,15 +344,19 @@ if [ "$R4_RC" -eq 0 ] \
    && [ "$(log_count_for "$AOT")" -eq 1 ] && [ "$(log_count_for "$HELPER")" -eq 1 ] \
    && ! grep -q '^gate' "$R4_OUT" \
    && grep -qF 'ok dist/D3200 Bridge.app codesign --verify --deep --strict' "$R4_OUT" \
+   && grep -qF 'ok dist/D3200 Bridge.app main executable is arm64-only (arm64)' "$R4_OUT" \
+   && grep -qF 'ok dist/D3200 Bridge.app FlutterMacOS framework carries an arm64 slice (x86_64 arm64)' "$R4_OUT" \
    && grep -qF 'ok dist/D3200 Bridge.app CFBundleShortVersionString = 1.2.0' "$R4_OUT" \
    && grep -qF 'ok dist/D3200 Bridge.app CFBundleVersion = 10' "$R4_OUT" \
    && grep -qF "ok dist/D3200 Bridge.app App.framework contains 'helper args parent-pid'" "$R4_OUT" \
    && grep -qF 'ok dist/D3200 Bridge.app App.framework passes --parent-pid' "$R4_OUT" \
+   && grep -qF 'ok dist/D3200 Bridge.app App.framework AOT is arm64-only (arm64)' "$R4_OUT" \
    && grep -qF 'ok dist/D3200 Bridge.app embedded helper contains --parent-pid' "$R4_OUT" \
    && grep -qF 'ok dist/D3200 Bridge.app embedded helper contains the plug-in ID io.github.lionelsy.d3200mic.driver' "$R4_OUT" \
    && grep -qF 'ok dist/D3200 Bridge.app embedded helper contains the device name "soundcore Work"' "$R4_OUT" \
    && grep -qF 'ok dist/D3200 Bridge.app embedded helper has no legacy "Anker Mic" string' "$R4_OUT" \
    && grep -qF 'ok dist/D3200 Bridge.app embedded helper accepts --monitor-idle-sleep' "$R4_OUT" \
+   && grep -qF 'ok dist/D3200 Bridge.app embedded helper is arm64-only (arm64)' "$R4_OUT" \
    && grep -qF 'ok dist/D3200 Bridge.app entitlements have no get-task-allow' "$R4_OUT" \
    && grep -qF 'ok dist/D3200 Bridge.app entitlements keep com.apple.security.device.audio-input' "$R4_OUT" \
    && grep -qF 'ok dist/D3200 Bridge.app entitlements keep com.apple.security.network.server' "$R4_OUT"; then
@@ -416,6 +442,164 @@ if [ "$(log_lines)" -eq 1 ] && [ "$(log_count_for "$HELPER")" -eq 1 ]; then
 else
   bad "missing AOT case made $(log_lines) strings calls"
 fi
+
+# ---- arm64-only app-binary gates ---------------------------------------------
+rm -f "$STUBSTATE/archs_"* "$STUBSTATE/archs" "$STUBSTATE/flutter_archs" 2>/dev/null || true
+
+new_app
+printf 'x86_64 arm64\n' > "$STUBSTATE/archs_D3200 Bridge"
+clear_log
+run_r4 "$APP" "dist/D3200 Bridge.app"
+expect_r4_gate "check_release_app gates a universal app main executable" \
+  "dist/D3200 Bridge.app main executable is not arm64-only (lipo -archs: 'x86_64 arm64')" \
+  "build the Release app with ARCHS=arm64 (no x86_64 slice)"
+rm -f "$STUBSTATE/archs_D3200 Bridge"
+
+new_app
+printf 'x86_64\n' > "$STUBSTATE/archs_D3200 Bridge"
+clear_log
+run_r4 "$APP" "dist/D3200 Bridge.app"
+expect_r4_gate "check_release_app gates an x86_64-only app main executable" \
+  "dist/D3200 Bridge.app main executable is not arm64-only (lipo -archs: 'x86_64')"
+rm -f "$STUBSTATE/archs_D3200 Bridge"
+
+new_app
+printf 'arm64e\n' > "$STUBSTATE/archs_D3200 Bridge"
+clear_log
+run_r4 "$APP" "dist/D3200 Bridge.app"
+expect_r4_gate "check_release_app gates a main executable without an arm64 slice" \
+  "dist/D3200 Bridge.app main executable is missing the arm64 slice (lipo -archs: 'arm64e')"
+rm -f "$STUBSTATE/archs_D3200 Bridge"
+
+new_app
+printf 'x86_64\n' > "$STUBSTATE/archs_App"
+clear_log
+run_r4 "$APP" "dist/D3200 Bridge.app"
+expect_r4_gate "check_release_app gates an x86_64-only App.framework AOT image" \
+  "dist/D3200 Bridge.app App.framework AOT is not arm64-only (lipo -archs: 'x86_64')"
+rm -f "$STUBSTATE/archs_App"
+
+new_app
+printf 'x86_64 arm64\n' > "$STUBSTATE/archs_pcm2blackhole"
+clear_log
+run_r4 "$APP" "dist/D3200 Bridge.app"
+expect_r4_gate "check_release_app gates a universal embedded bridge helper" \
+  "dist/D3200 Bridge.app embedded helper is not arm64-only (lipo -archs: 'x86_64 arm64')"
+rm -f "$STUBSTATE/archs_pcm2blackhole"
+
+new_app
+printf 'x86_64\n' > "$STUBSTATE/archs_pcm2blackhole"
+clear_log
+run_r4 "$APP" "dist/D3200 Bridge.app"
+expect_r4_gate "check_release_app gates an x86_64-only embedded bridge helper" \
+  "dist/D3200 Bridge.app embedded helper is not arm64-only (lipo -archs: 'x86_64')"
+rm -f "$STUBSTATE/archs_pcm2blackhole"
+
+new_app
+printf 'x86_64\n' > "$STUBSTATE/flutter_archs"
+clear_log
+run_r4 "$APP" "dist/D3200 Bridge.app"
+expect_r4_gate "check_release_app gates a FlutterMacOS framework without an arm64 slice" \
+  "dist/D3200 Bridge.app FlutterMacOS framework is missing the arm64 slice (lipo -archs: 'x86_64')"
+rm -f "$STUBSTATE/flutter_archs"
+
+# ---- build-installer.sh require_pcm2text_helper (Swift MLX marker surface) ---
+PCM_FUNCS="$WORK/bi-pcm2text-funcs.sh"
+mk_funcs "$BUILD_INSTALLER" "$PCM_FUNCS" load_strings_once require_pcm2text_helper
+PCM_APP="$WORK/pcm2text-app"
+PCM_HELPER="$PCM_APP/Contents/Resources/pcm2text"
+PCM_MARKERS=(
+  'pcm2text - local transcription helper (loopback only)'
+  '--token-stdin'
+  '--max-seconds'
+  'X-D3200-Token'
+  '/health'
+  '/inference'
+  '/v1/audio/transcriptions'
+  '127.0.0.1'
+  '{"status":"loading model"}'
+  'unsupported-model-type'
+  'invalid language'
+  'expected 16 kHz WAV'
+  'normalize_punctuation'
+  'model load failed'
+  'family'
+  'quant'
+  'source'
+  'context'
+)
+write_pcm_helper() { # <omit-marker-or-empty> [extra-lines...]
+  local omit="${1:-}" extra m
+  shift || true
+  rm -rf "$PCM_APP"
+  mkdir -p "$PCM_APP/Contents/Resources"
+  {
+    for m in "${PCM_MARKERS[@]}"; do
+      [ "$m" = "$omit" ] && continue
+      printf '%s\n' "$m"
+    done
+    for extra in "$@"; do
+      printf '%s\n' "$extra"
+    done
+  } > "$PCM_HELPER"
+  chmod +x "$PCM_HELPER"
+}
+run_bi_pcm() { # runs require_pcm2text_helper twice (cache must serve both)
+  set +e
+  (
+    set -uo pipefail
+    # shellcheck disable=SC1090
+    . "$PCM_FUNCS"
+    LOADED_STRINGS_KEY=""
+    LOADED_STRINGS=""
+    PATH="$STUBBIN:$PATH"
+    export PATH STRINGS_LOG
+    require_pcm2text_helper "$PCM_APP" "APP_SRC" || exit 1
+    require_pcm2text_helper "$PCM_APP" "APP_SRC" || exit 11
+  ) > "$WORK/bi-pcm.out" 2> "$WORK/bi-pcm.err"
+  PCM_RC=$?
+  set -e
+}
+
+write_pcm_helper ""
+clear_log
+run_bi_pcm
+CASES=$((CASES + 1))
+if [ "$PCM_RC" -eq 0 ] && [ "$(log_lines)" -eq 1 ] \
+   && [ "$(log_count_for "$PCM_HELPER")" -eq 1 ] \
+   && [ ! -s "$WORK/bi-pcm.err" ]; then
+  ok "require_pcm2text_helper checks all markers with one strings call across repeated calls"
+else
+  bad "require_pcm2text_helper strings call count wrong (rc=$PCM_RC lines=$(log_lines))"
+  sed 's/^/      /' "$WORK/bi-pcm.err" 2>/dev/null || true
+fi
+
+expect_bi_pcm_fail() { # <desc> <omit-or-empty> <needle> [extra-line]
+  local desc="$1" omit="$2" needle="$3" extra="${4:-}"
+  CASES=$((CASES + 1))
+  if [ -n "$extra" ]; then
+    write_pcm_helper "$omit" "$extra"
+  else
+    write_pcm_helper "$omit"
+  fi
+  clear_log
+  run_bi_pcm
+  if [ "$PCM_RC" -ne 0 ] && grep -qF -- "$needle" "$WORK/bi-pcm.err"; then
+    ok "$desc"
+  else
+    bad "$desc (rc=$PCM_RC)"
+    sed 's/^/      /' "$WORK/bi-pcm.err" 2>/dev/null || true
+  fi
+}
+
+expect_bi_pcm_fail "require_pcm2text_helper rejects a helper missing a Swift marker" \
+  'context' "embedded transcription helper is missing 'context' (rebuild it with packaging/build-engine.sh)"
+expect_bi_pcm_fail "require_pcm2text_helper rejects the PCM2TEXT_STUB_ marker" \
+  '' "embedded transcription helper contains test-stub markers (never ship the stub helper)" \
+  'PCM2TEXT_STUB_LOAD=1'
+expect_bi_pcm_fail "require_pcm2text_helper rejects the stub[ marker" \
+  '' "embedded transcription helper contains test-stub markers (never ship the stub helper)" \
+  'stub[fixture]'
 
 # ---- static single-call-site checks ------------------------------------------
 CASES=$((CASES + 1))

@@ -19,11 +19,15 @@
 # names, legacy lists), so a half-finished rename fails before anything else.
 # A static/strict PASS only means the sources and driver checks are sound.
 # Only --require-deployable proves that dist/ is an installable set: it needs
-# dist/build-manifest.txt, an app with the helper parent-pid binding and no
-# get-task-allow, dist/uninstall.sh, one driver binary shared by the
-# top-level and one-click packages, an arm64 ad-hoc signed pcm2text helper
-# (with its Cmlx.framework and libswiftCompatibilitySpan.dylib sidecars)
-# embedded in the app payload, and a complete dist/SHA256SUMS.
+# dist/build-manifest.txt (driver_sha256/driver_source, pcm2text_sha256,
+# pcm2text_source=mlx-swift, pcm2text_mlx, app_aot_marker, app_name), an
+# arm64-only app with the helper parent-pid binding and no get-task-allow,
+# dist/uninstall.sh, an arm64-only ad-hoc signed driver binary for macOS 14.0
+# shared by the top-level and one-click packages, an arm64-only ad-hoc signed
+# pcm2text helper for macOS 14.0 (with its Cmlx.framework and
+# libswiftCompatibilitySpan.dylib sidecars) embedded in the app payload, an
+# installer Distribution restricted to arm64 with <os-version min="14.0"/>,
+# and a complete dist/SHA256SUMS.
 #
 # Never installs, never escalates privileges, never touches
 # /Library/Audio/Plug-Ins/HAL and never reloads coreaudiod: it only reads
@@ -337,6 +341,15 @@ else
   grep -qF 'PRODUCT_NAME = "$(TARGET_NAME)"' "$PBX" \
     && ok 'PRODUCT_NAME stays $(TARGET_NAME) (bundle renamed at packaging time)' \
     || bad "PRODUCT_NAME changed; keep \$(TARGET_NAME) and rename to $DRIVER_NAME during packaging"
+  n=$(grep -cF 'MACOSX_DEPLOYMENT_TARGET = 14.0;' "$PBX")
+  [ "$n" -eq 9 ] \
+    && ok "pbxproj sets MACOSX_DEPLOYMENT_TARGET = 14.0 in all 9 configs" \
+    || bad "pbxproj sets MACOSX_DEPLOYMENT_TARGET = 14.0 in $n of 9 configs (project/tests/driver)" "replace every pre-14.0 MACOSX_DEPLOYMENT_TARGET in $PBX"
+  if grep -Eq 'MACOSX_DEPLOYMENT_TARGET = ([0-9]|1[0-3])(\.|;)' "$PBX"; then
+    bad "pbxproj still has a pre-14.0 MACOSX_DEPLOYMENT_TARGET" "set all configs to 14.0"
+  else
+    ok "pbxproj has no pre-14.0 MACOSX_DEPLOYMENT_TARGET"
+  fi
 fi
 
 # ------------------------------------------------------------- 5. bridge name
@@ -505,6 +518,38 @@ else
     bad "build-installer.sh still preserves entitlements" "sign with --entitlements $ROOT/soundcore-manager/macos/Runner/Release.entitlements"
   else
     ok "build-installer.sh does not preserve entitlements"
+  fi
+  grep -qF 'target arm64-apple-macos14.0' packaging/build-installer.sh \
+    && ok "build-installer.sh compiles the bridge for arm64-apple-macos14.0" \
+    || bad "build-installer.sh does not compile the bridge for arm64-apple-macos14.0" "use a single -target arm64-apple-macos14.0 swiftc build"
+  if grep -qE 'x86_64-apple-macos|lipo -create' packaging/build-installer.sh; then
+    bad "build-installer.sh still builds an x86_64 bridge slice or lipos slices" "compile only arm64-apple-macos14.0 and drop lipo"
+  else
+    ok "build-installer.sh has no x86_64 bridge compile or lipo -create"
+  fi
+  grep -qF 'hostArchitectures="arm64"' packaging/build-installer.sh \
+    && ok 'build-installer.sh Distribution sets hostArchitectures="arm64"' \
+    || bad "build-installer.sh Distribution is not restricted to arm64" 'use hostArchitectures="arm64"'
+  grep -qF '<os-version min="14.0"/>' packaging/build-installer.sh \
+    && ok 'build-installer.sh Distribution requires macOS 14.0' \
+    || bad 'build-installer.sh Distribution does not declare <os-version min="14.0"/>' "set the allowed-os-versions floor to 14.0"
+  if grep -qE 'pcm2text_backend_mode|hostArchitectures="arm64,x86_64"|<os-version min="12\.0"' packaging/build-installer.sh; then
+    bad "build-installer.sh still contains the pre-MLX backend/arch/OS contract" "remove pcm2text_backend_mode, use arm64 and min 14.0"
+  else
+    ok "build-installer.sh has no pcm2text_backend_mode or arm64,x86_64/12.0 contract"
+  fi
+fi
+if [ -f packaging/build-driver.sh ]; then
+  grep -qF 'ARCHS="arm64"' packaging/build-driver.sh \
+    && ok 'build-driver.sh builds ARCHS="arm64"' \
+    || bad 'build-driver.sh does not build ARCHS="arm64"' "set ARCHS=\"arm64\" in xcodebuild"
+  grep -qF 'MACOSX_DEPLOYMENT_TARGET=14.0' packaging/build-driver.sh \
+    && ok "build-driver.sh passes MACOSX_DEPLOYMENT_TARGET=14.0" \
+    || bad "build-driver.sh does not pass MACOSX_DEPLOYMENT_TARGET=14.0" "add MACOSX_DEPLOYMENT_TARGET=14.0 to xcodebuild"
+  if grep -qF 'ARCHS="arm64 x86_64"' packaging/build-driver.sh; then
+    bad "build-driver.sh still builds a universal driver" "build arm64-only"
+  else
+    ok "build-driver.sh has no universal ARCHS setting"
   fi
 fi
 
@@ -759,6 +804,17 @@ else
         && ok "installer Distribution references $id" \
         || bad "installer Distribution does not reference $id" "rebuild it with packaging/build-installer.sh"
     done
+    if grep -qF 'hostArchitectures="arm64"' "$PRODUCT_EXPAND/Distribution" \
+       && ! grep -qF 'x86_64' "$PRODUCT_EXPAND/Distribution"; then
+      ok 'installer Distribution restricts hostArchitectures to arm64 (no x86_64)'
+    else
+      gate 2 "installer Distribution does not declare hostArchitectures=arm64 only" "rebuild with ./packaging/build-installer.sh --build-app"
+    fi
+    if grep -qF '<os-version min="14.0"/>' "$PRODUCT_EXPAND/Distribution"; then
+      ok 'installer Distribution requires macOS 14.0 (<os-version min="14.0"/>)'
+    else
+      gate 2 'installer Distribution does not require macOS 14.0 (<os-version min="14.0"/>)' "rebuild with ./packaging/build-installer.sh --build-app"
+    fi
     app_bom=$(lsbom -f "$PRODUCT_EXPAND/app.pkg/Bom" 2>/dev/null || true)
     printf '%s\n' "$app_bom" | grep -qF "$APP_NAME/Contents/Resources/pcm2blackhole" \
       && ok "installer app component installs the embedded bridge" \
@@ -768,6 +824,13 @@ else
     else
       gate 2 "installer app component does not install Contents/Resources/pcm2text" "rebuild it with packaging/build-installer.sh"
     fi
+    for sidecar in Cmlx.framework libswiftCompatibilitySpan.dylib; do
+      if printf '%s\n' "$app_bom" | grep -qF "$APP_NAME/Contents/Resources/pcm2text-libs/$sidecar"; then
+        ok "installer app component installs $sidecar"
+      else
+        gate 2 "installer app component does not install pcm2text-libs/$sidecar" "rebuild it with packaging/build-installer.sh --build-app"
+      fi
+    done
     drv_bom=$(lsbom -f "$PRODUCT_EXPAND/driver.pkg/Bom" 2>/dev/null || true)
     printf '%s\n' "$drv_bom" | grep -qF "HAL/$DRIVER_NAME" \
       && ok "installer driver component installs HAL/$DRIVER_NAME" \
@@ -858,14 +921,28 @@ else
       && ok "$EXEC_NAME is executable" \
       || bad "$EXEC_NAME is missing or not executable" "rerun ./packaging/build-driver.sh"
     archs=$(lipo -archs "$EXEC" 2>/dev/null)
-    case "$archs" in
-      *arm64*)
-        case "$archs" in
-          *x86_64*) ok "lipo -archs: $archs" ;;
-          *) bad "x86_64 slice missing (lipo -archs: $archs)" "build with ARCHS=\"arm64 x86_64\" ONLY_ACTIVE_ARCH=NO" ;;
-        esac ;;
-      *) bad "arm64 slice missing (lipo -archs: $archs)" "build with ARCHS=\"arm64 x86_64\" ONLY_ACTIVE_ARCH=NO" ;;
-    esac
+    archs_norm="$(printf '%s' "$archs" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
+    if [ "$archs_norm" = "arm64" ]; then
+      ok "lipo -archs: $archs (arm64-only)"
+    elif printf '%s' "$archs_norm" | grep -q 'x86_64'; then
+      bad "driver is not arm64-only (lipo -archs: ${archs_norm:-empty})" "build with ARCHS=\"arm64\" ONLY_ACTIVE_ARCH=NO"
+    else
+      bad "arm64 slice missing (lipo -archs: ${archs_norm:-empty})" "build with ARCHS=\"arm64\" ONLY_ACTIVE_ARCH=NO"
+    fi
+    driver_minos="$(vtool -show-build "$EXEC" 2>/dev/null | awk '
+      $1 == "platform" { in_macos = ($2 == "MACOS"); next }
+      $1 == "minos" && in_macos { print $2; exit }
+    ')"
+    if [ "$driver_minos" = "14.0" ]; then
+      ok "driver minos == 14.0"
+    else
+      bad "driver minos is '${driver_minos:-unknown}', expected 14.0" "build with MACOSX_DEPLOYMENT_TARGET=14.0"
+    fi
+    if [ "$(plutil -extract LSMinimumSystemVersion raw -o - "$PLIST" 2>/dev/null || true)" = "14.0" ]; then
+      ok "driver LSMinimumSystemVersion = 14.0"
+    else
+      bad "driver LSMinimumSystemVersion is not 14.0" "rebuild with MACOSX_DEPLOYMENT_TARGET=14.0"
+    fi
     if out=$(codesign --verify --deep --strict "$DRIVER" 2>&1); then
       ok "codesign --verify --deep --strict"
     else
@@ -1658,20 +1735,69 @@ app_aot_image() { # <app>
   return 0
 }
 
-check_universal_app_binary() { # <path> <label>
-  local bin="$1" label="$2" archs missing=""
+# Historical function name kept for the existing test extraction anchors; the
+# contract is arm64-only for binaries we build (app main executable,
+# App.framework AOT, embedded bridge) and "carries an arm64 slice" for the
+# prebuilt universal FlutterMacOS.framework (mode has-arm64).
+check_universal_app_binary() { # <path> <label> [arm64-only|has-arm64]
+  local bin="$1" label="$2" mode="${3:-arm64-only}" archs norm
   if [ ! -f "$bin" ]; then
     gate 2 "$label is missing" "build the Release app with ./packaging/build-installer.sh --build-app"
     return 0
   fi
   archs="$(lipo -archs "$bin" 2>/dev/null || true)"
-  case "$archs" in *arm64*) ;; *) missing="$missing arm64" ;; esac
-  case "$archs" in *x86_64*) ;; *) missing="$missing x86_64" ;; esac
-  if [ -z "$missing" ]; then
-    ok "$label is universal ($archs)"
-  else
-    gate 2 "$label is missing$missing slice (lipo -archs: '$archs')" "build the Release app universal (ARCHS=\"arm64 x86_64\" ONLY_ACTIVE_ARCH=NO)"
+  norm="$(printf '%s' "$archs" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
+  if [ "$mode" = "has-arm64" ]; then
+    case " $norm " in
+      *" arm64 "*) ok "$label carries an arm64 slice ($archs)" ;;
+      *) gate 2 "$label is missing the arm64 slice (lipo -archs: '$archs')" "build the Release app with ARCHS=arm64" ;;
+    esac
+    return 0
   fi
+  if [ "$norm" = "arm64" ]; then
+    ok "$label is arm64-only ($archs)"
+  elif printf '%s' "$norm" | grep -q 'x86_64'; then
+    gate 2 "$label is not arm64-only (lipo -archs: '$archs')" "build the Release app with ARCHS=arm64 (no x86_64 slice)"
+  else
+    gate 2 "$label is missing the arm64 slice (lipo -archs: '$archs')" "build the Release app with ARCHS=arm64"
+  fi
+  return 0
+}
+
+check_app_binary_minos_14() { # <path> <label>
+  local bin="$1" label="$2" minos
+  if [ ! -f "$bin" ]; then
+    gate 2 "$label is missing" "build the Release app with ./packaging/build-installer.sh --build-app"
+    return 0
+  fi
+  minos="$(vtool -show-build "$bin" 2>/dev/null | awk '
+    $1 == "platform" { in_macos = ($2 == "MACOS"); next }
+    $1 == "minos" && in_macos { print $2; exit }
+  ')"
+  if [ "$minos" = "14.0" ]; then
+    ok "$label minos == 14.0"
+  else
+    gate 2 "$label minos is '${minos:-unknown}', expected 14.0" "build with MACOSX_DEPLOYMENT_TARGET=14.0"
+  fi
+  return 0
+}
+
+# The app main executable and embedded bridge are compiled with deployment
+# target 14.0. App.framework AOT keeps the Flutter toolchain minimum (12.0 in
+# Flutter 3.50), so only its arm64-only architecture is enforced.
+check_release_app_minos() { # <app> <label>
+  local app="$1" label="$2" exe helper
+  exe="$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist" 2>/dev/null || true)"
+  if [ -n "$exe" ]; then
+    check_app_binary_minos_14 "$app/Contents/MacOS/$exe" "$label main executable"
+  else
+    gate 2 "$label has no readable CFBundleExecutable" "rebuild with ./packaging/build-installer.sh --build-app"
+  fi
+  helper="$app/Contents/Resources/pcm2blackhole"
+  if [ -f "$helper" ]; then
+    check_app_binary_minos_14 "$helper" "$label embedded bridge"
+  fi
+  return 0
 }
 
 check_release_app() { # <app> <label>; assumes the bundle exists
@@ -1693,7 +1819,7 @@ check_release_app() { # <app> <label>; assumes the bundle exists
   if [ ! -f "$flutter_fw" ]; then
     flutter_fw="$app/Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS"
   fi
-  check_universal_app_binary "$flutter_fw" "$label FlutterMacOS framework"
+  check_universal_app_binary "$flutter_fw" "$label FlutterMacOS framework" has-arm64
   if [ -n "$EXPECTED_VERSION" ] && [ -n "$EXPECTED_BUILD_NUMBER" ]; then
     app_short="$(plutil -extract CFBundleShortVersionString raw -o - "$app_plist" 2>/dev/null || true)"
     if [ "$app_short" = "$EXPECTED_VERSION" ]; then
@@ -1757,6 +1883,7 @@ check_release_app() { # <app> <label>; assumes the bundle exists
     else
       gate 2 "$label embedded helper lacks --monitor-idle-sleep (old helper exits at startup)" "rebuild the bridge from bridge/main.swift and re-embed"
     fi
+    check_universal_app_binary "$helper" "$label embedded helper"
   fi
   ents="$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)"
   if [ -z "$ents" ]; then
@@ -1783,6 +1910,7 @@ if [ ! -d "$DIST_APP" ]; then
   optional_artifact "$DIST_APP" "build it with ./packaging/build-installer.sh --build-app"
 else
   check_release_app "$DIST_APP" "dist/$APP_NAME"
+  check_release_app_minos "$DIST_APP" "dist/$APP_NAME"
   check_pcm2text_in_app "$DIST_APP" "dist/$APP_NAME" payload
 fi
 
@@ -1915,6 +2043,9 @@ fi
 # (c) manifest-authoritative consistency (spec H.6 + R6 M2/M3).
 MANIFEST_SHA="$(manifest_field driver_sha256)"
 PCM2TEXT_MANIFEST_SHA="$(manifest_field pcm2text_sha256)"
+PCM2TEXT_SOURCE_MANIFEST="$(manifest_field pcm2text_source)"
+PCM2TEXT_MLX_MANIFEST="$(manifest_field pcm2text_mlx)"
+PCM2TEXT_BACKEND_MANIFEST="$(manifest_field pcm2text_backend_mode)"
 if [ ! -f "$MANIFEST" ]; then
   if [ "$DEPLOYABLE" -eq 1 ]; then
     bad "dist/build-manifest.txt is missing; this dist is not a verified deployable set" "run ./packaging/build-installer.sh --build-app"
@@ -1968,6 +2099,21 @@ else
       gate 1 "dist/$APP_NAME transcription helper does not match build-manifest pcm2text_sha256" "the dist mixes builds; rebuild everything"
     fi
   fi
+  if [ -n "$PCM2TEXT_BACKEND_MANIFEST" ] || grep -qE '^pcm2text_backend_mode=' "$MANIFEST"; then
+    gate 1 "dist/build-manifest.txt still contains the removed pcm2text_backend_mode field" "delete it and rebuild with ./packaging/build-installer.sh --build-app"
+  else
+    ok "build-manifest has no pcm2text_backend_mode field"
+  fi
+  if [ "$PCM2TEXT_SOURCE_MANIFEST" = "mlx-swift" ]; then
+    ok "build-manifest pcm2text_source = mlx-swift"
+  else
+    gate 1 "dist/build-manifest.txt pcm2text_source is '${PCM2TEXT_SOURCE_MANIFEST:-<missing>}', expected 'mlx-swift'" "delete it and rebuild with ./packaging/build-installer.sh --build-app"
+  fi
+  if [ "$PCM2TEXT_MLX_MANIFEST" = "mlx-swift 0.33.1 / mlx-audio-swift v0.2.2" ]; then
+    ok "build-manifest pcm2text_mlx = mlx-swift 0.33.1 / mlx-audio-swift v0.2.2"
+  else
+    gate 1 "dist/build-manifest.txt pcm2text_mlx is '${PCM2TEXT_MLX_MANIFEST:-<missing>}', expected 'mlx-swift 0.33.1 / mlx-audio-swift v0.2.2'" "delete it and rebuild with ./packaging/build-installer.sh --build-app"
+  fi
 fi
 
 # (d) manifests must declare the source they were built from.
@@ -1989,6 +2135,7 @@ else
     gate 2 "one-click app payload is missing $APP_NAME" "rebuild with ./packaging/build-installer.sh --build-app"
   else
     check_release_app "$PAYLOAD_APP" "installer app payload"
+    check_release_app_minos "$PAYLOAD_APP" "installer app payload"
     check_pcm2text_in_app "$PAYLOAD_APP" "installer app payload" payload
     PAYLOAD_PCM2TEXT="$PAYLOAD_APP/Contents/Resources/pcm2text"
     if [ -n "$PCM2TEXT_MANIFEST_SHA" ] && [ -f "$PAYLOAD_PCM2TEXT" ]; then

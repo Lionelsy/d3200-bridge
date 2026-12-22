@@ -18,7 +18,6 @@ enum LoginItemStatus: String, Equatable {
 /// `LoginItemReason` in `lib/platform/login_item_service.dart`.
 enum LoginItemReason: String, Equatable {
   case requiresApproval
-  case macos12
   case notInApplications
   case invalidSignature
   case operationFailed
@@ -79,9 +78,6 @@ struct LoginItemState: Equatable {
 enum LoginItemMessage {
   static let requiresApproval =
     "已注册，等待系统允许。请在「系统设置 → 通用 → 登录项」中允许本 App。"
-  static let macos12 =
-    "当前 macOS 版本不支持自动设置登录项（需 macOS 13 或更新版本）。"
-    + "请在「系统偏好设置 → 用户与群组 → 登录项」中手动添加本 App。"
   static let notInApplications =
     "请先把 App 移到「应用程序」文件夹，再开启登录时自动启动。"
   static let invalidSignature =
@@ -93,8 +89,7 @@ enum LoginItemMessage {
 ///
 /// The input is the raw `Int` value (0 notRegistered, 1 enabled,
 /// 2 requiresApproval, 3 notFound). Keeping it as `Int` makes the whole table
-/// testable on a macOS 12 deployment target without naming the macOS 13-only
-/// `SMAppService.Status` type outside the adapter.
+/// testable without depending on `SMAppService.Status` outside the adapter.
 enum LoginItemStateMapper {
   static func status(forRawValue raw: Int) -> LoginItemStatus {
     switch raw {
@@ -125,7 +120,7 @@ enum LoginItemStateMapper {
   }
 }
 
-/// Error codes from `SMErrors.h`. They are stable and available on macOS 12,
+/// Error codes from `SMErrors.h`. They are stable across macOS releases,
 /// unlike the `SMAppServiceErrorDomain` constant (macOS 15+), so the domain is
 /// compared as a string and the codes are mapped only inside it.
 enum LoginItemErrorMapper {
@@ -186,7 +181,6 @@ enum LoginItemErrorMapper {
   }
 
   static func unsupportedReason(for detail: String) -> LoginItemReason {
-    if detail == LoginItemMessage.macos12 { return .macos12 }
     if detail == LoginItemMessage.notInApplications { return .notInApplications }
     return .unavailable
   }
@@ -236,11 +230,11 @@ enum LoginItemOperationError: LocalizedError {
 
 /// The only place in the Runner that names `SMAppService`.
 ///
-/// Every reference sits inside `#available(macOS 13.0, *)`, so a macOS 12
-/// launch never loads the macOS 13-only class. The app bundle must also live
-/// in /Applications or ~/Applications: a Debug build under `build/` would
-/// register a path that is later deleted (and an ad-hoc signature may be
-/// rejected outright), so it reports an honest unsupported state instead.
+/// `SMAppService` is available on the macOS 14 deployment target and used
+/// directly. The app bundle must also live in /Applications or ~/Applications:
+/// a Debug build under `build/` would register a path that is later deleted
+/// (and an ad-hoc signature may be rejected outright), so it reports an honest
+/// unsupported state instead.
 final class SystemLoginItemService: LoginItemServicing {
   /// Injected deep-link opener. `nil` (production) asks ServiceManagement;
   /// RunnerTests inject it so opening the pane can be observed without
@@ -252,9 +246,6 @@ final class SystemLoginItemService: LoginItemServicing {
   }
 
   var availability: LoginItemAvailability {
-    guard #available(macOS 13.0, *) else {
-      return .unsupported(LoginItemMessage.macos12)
-    }
     guard Self.isInsideApplicationsFolder(Bundle.main.bundleURL) else {
       return .unsupported(LoginItemMessage.notInApplications)
     }
@@ -266,11 +257,6 @@ final class SystemLoginItemService: LoginItemServicing {
     case .unsupported(let reason):
       return LoginItemErrorMapper.unsupportedState(detail: reason)
     case .available:
-      guard #available(macOS 13.0, *) else {
-        return LoginItemErrorMapper.unsupportedState(
-          detail: LoginItemMessage.macos12
-        )
-      }
       return LoginItemStateMapper.state(
         forRawValue: SMAppService.mainApp.status.rawValue
       )
@@ -281,9 +267,6 @@ final class SystemLoginItemService: LoginItemServicing {
     if case .unsupported(let reason) = availability {
       throw LoginItemOperationError.unsupported(reason)
     }
-    guard #available(macOS 13.0, *) else {
-      throw LoginItemOperationError.unsupported(LoginItemMessage.macos12)
-    }
     try Self.refuseRealRegistrationUnderTests()
     try SMAppService.mainApp.register()
   }
@@ -291,9 +274,6 @@ final class SystemLoginItemService: LoginItemServicing {
   func unregister() throws {
     if case .unsupported(let reason) = availability {
       throw LoginItemOperationError.unsupported(reason)
-    }
-    guard #available(macOS 13.0, *) else {
-      throw LoginItemOperationError.unsupported(LoginItemMessage.macos12)
     }
     try Self.refuseRealRegistrationUnderTests()
     try SMAppService.mainApp.unregister()
@@ -307,7 +287,6 @@ final class SystemLoginItemService: LoginItemServicing {
     if let openSettingsHandler {
       return openSettingsHandler()
     }
-    guard #available(macOS 13.0, *) else { return false }
     SMAppService.openSystemSettingsLoginItems()
     return true
   }
@@ -408,9 +387,9 @@ final class LoginItemChannel {
   /// failed register can never be displayed as success.
   private func setEnabled(_ enabled: Bool) -> LoginItemState {
     if case .unsupported(let reason) = service.availability {
-      // Never call register/unregister on macOS 12, outside /Applications, or
-      // in a build without the adapter. Report the reason instead of reusing
-      // an unrelated cached status.
+      // Never call register/unregister outside /Applications or in a build
+      // without the adapter. Report the reason instead of reusing an unrelated
+      // cached status.
       return LoginItemErrorMapper.unsupportedState(detail: reason)
     }
 

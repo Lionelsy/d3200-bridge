@@ -65,7 +65,6 @@
   "menuUnbindBody4": "Only this Mac’s pairing record is removed; recordings on the device are kept.",
   "menuUnbind": "Unbind",
   "loginItemRequiresApproval": "Registered. Allow this app in System Settings → General → Login Items.",
-  "loginItemMacos12": "This version of macOS does not support automatic login item setup (macOS 13 or later is required). Add this app manually in System Preferences → Users & Groups → Login Items.",
   "loginItemNotInApplications": "Move the app to the Applications folder before turning on Launch at login.",
   "loginItemInvalidSignature": "This build is ad-hoc signed, so the system refused to register the login item. Add this app manually in System Settings → General → Login Items.",
   "loginItemOperationFailed": "Login item operation failed: {error}",

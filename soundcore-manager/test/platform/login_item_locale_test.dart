@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:anker_recorder/l10n/app_l10n.dart';
@@ -19,10 +20,9 @@ void main() {
   tearDown(() => AppL10n.apply(_zh));
 
   group('LoginItemReason', () {
-    test('parses exactly the six ASCII raw values', () {
+    test('parses exactly the five ASCII raw values', () {
       const codes = <String>[
         'requiresApproval',
-        'macos12',
         'notInApplications',
         'invalidSignature',
         'operationFailed',
@@ -43,6 +43,8 @@ void main() {
         'RequiresApproval',
         'REQUIRESAPPROVAL',
         'requires_approval',
+        // The macOS 12 reason code was removed with the macOS 14 baseline.
+        'macos12',
         'unknown',
         true,
       ]) {
@@ -70,6 +72,11 @@ void main() {
         LoginItemReason.values.map((value) => value.name).toList(),
         reason: 'the wire reason codes must stay byte-identical',
       );
+      expect(
+        swiftCases,
+        isNot(contains('macos12')),
+        reason: 'the macOS 12 baseline reason is gone from both sides',
+      );
     });
   });
 
@@ -85,14 +92,6 @@ void main() {
           LoginItemReason.requiresApproval,
           '已注册，等待系统允许。请在「系统设置 → 通用 → 登录项」中允许本 App。',
           'Registered. Allow this app in System Settings → General → Login Items.',
-        ),
-        (
-          LoginItemReason.macos12,
-          '当前 macOS 版本不支持自动设置登录项（需 macOS 13 或更新版本）。'
-              '请在「系统偏好设置 → 用户与群组 → 登录项」中手动添加本 App。',
-          'This version of macOS does not support automatic login item setup '
-              '(macOS 13 or later is required). Add this app manually in '
-              'System Preferences → Users & Groups → Login Items.',
         ),
         (
           LoginItemReason.notInApplications,
@@ -118,6 +117,11 @@ void main() {
           'Automatic login item setup is not available in this environment.',
         ),
       ];
+      expect(
+        cases.map((entry) => entry.$1).toSet(),
+        LoginItemReason.values.toSet(),
+        reason: 'every remaining reason code must have a localized case',
+      );
       for (final (reason, zh, en) in cases) {
         final state = LoginItemState(
           status: LoginItemStatus.unsupported,
@@ -159,6 +163,54 @@ void main() {
         );
       }
     });
+
+    test(
+      'login item ARB copy is in zh/en parity and English is ASCII clean',
+      () {
+        Map<String, dynamic> readArb(String path) =>
+            jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
+        final zhRaw = readArb('lib/l10n/app_zh.arb');
+        final enRaw = readArb('lib/l10n/app_en.arb');
+        final zhKeys = zhRaw.keys
+            .where((key) => key.startsWith('loginItem'))
+            .toSet();
+        final enKeys = enRaw.keys
+            .where((key) => key.startsWith('loginItem'))
+            .toSet();
+        expect(zhKeys, enKeys, reason: 'zh/en loginItem keys must match');
+        expect(zhKeys, isNot(contains('loginItemMacos12')));
+        expect(enKeys, isNot(contains('loginItemMacos12')));
+        expect(
+          zhKeys,
+          containsAll(<String>[
+            'loginItemRequiresApproval',
+            'loginItemNotInApplications',
+            'loginItemInvalidSignature',
+            'loginItemOperationFailed',
+            'loginItemUnavailable',
+          ]),
+        );
+
+        final cjk = RegExp(
+          r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff'
+          r'\u3000-\u303f\uff00-\uffef]',
+        );
+        for (final key in enKeys) {
+          final value = enRaw[key] as String;
+          expect(value, isNotEmpty, reason: 'en:$key');
+          expect(
+            cjk.hasMatch(value),
+            isFalse,
+            reason: 'en:$key contains CJK or full-width punctuation',
+          );
+          expect(
+            value.contains("'"),
+            isFalse,
+            reason: 'en:$key must use curly quotes, not a straight apostrophe',
+          );
+        }
+      },
+    );
 
     test(
       'operationFailed without errorText falls back to the legacy detail',
@@ -281,12 +333,6 @@ void main() {
             enL10n.loginItemRequiresApproval,
           ),
           (
-            'macos12',
-            LoginItemStatus.unsupported,
-            zhL10n.loginItemMacos12,
-            enL10n.loginItemMacos12,
-          ),
-          (
             'notInApplications',
             LoginItemStatus.unsupported,
             zhL10n.loginItemNotInApplications,
@@ -329,6 +375,7 @@ void main() {
       () async {
         for (final raw in <Object?>[
           'bogus',
+          'macos12',
           'RequiresApproval',
           42,
           true,

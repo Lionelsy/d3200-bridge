@@ -1,8 +1,12 @@
 #!/bin/bash
-# Negative/positive tests for packaging/check-embedded-helper.sh.
+# Negative/positive tests for packaging/check-embedded-helper.sh, the bridge
+# marker gates, and the Swift MLX pcm2text embedding/sidecar/manifest contract
+# in build-installer.sh and verify-r4.sh (arm64-only, macOS 14.0, Cmlx.framework
+# + libswiftCompatibilitySpan.dylib, legacy 5-sidecar set removed).
 #
-# The tests execute the real checker (no source-string assertions) against
-# temporary app bundles. No repo build product is touched, nothing is installed
+# The tests execute the real checker and lifted build-installer/verify-r4
+# functions (no source-string-only assertions) against temporary app bundles
+# and fixture trees. No repo build product is touched, nothing is installed
 # and no privileges are needed.
 set -uo pipefail
 
@@ -29,7 +33,7 @@ need() {
     exit 2
   }
 }
-for tool in clang swiftc codesign shasum; do
+for tool in clang swiftc codesign shasum lipo vtool; do
   need "$tool"
 done
 
@@ -85,22 +89,35 @@ expect_fail() { # <desc> <app> <fresh> <needle> [extra-needle...]
 }
 
 # A real bridge compile proves the happy path (not a marker-only stub).
-echo "==> compiling bridge sources for the happy path"
+# Production compiles the bridge for arm64-apple-macos14.0 only.
+echo "==> compiling bridge sources for the happy path (arm64, macOS 14.0)"
 GOOD="$WORK/pcm2blackhole"
-if ! ( cd "$ROOT/bridge" && swiftc -swift-version 5 -o "$GOOD" \
+if ! ( cd "$ROOT/bridge" && swiftc -swift-version 5 -target arm64-apple-macos14.0 -o "$GOOD" \
     main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
     -framework AVFoundation -framework CoreAudio ); then
   echo "bridge compile failed; cannot run the happy path" >&2
   exit 1
 fi
-# Sign explicitly: the linker ad-hoc signs arm64 output, but an x86_64 build on
-# an Intel Mac is unsigned, and the checker requires a verifiable signature.
+# Sign explicitly instead of depending on the linker's implicit ad-hoc signature.
 codesign --force -s - "$GOOD" >/dev/null 2>&1
 CASES=$((CASES + 1))
 if codesign --verify --strict "$GOOD" >/dev/null 2>&1; then
   ok "fresh bridge compile is explicitly ad-hoc signed"
 else
   bad "fresh bridge compile does not verify its signature"
+fi
+min_os_of() { # <binary>
+  vtool -show-build "$1" 2>/dev/null | awk '
+    $1 == "platform" { in_macos = ($2 == "MACOS"); next }
+    $1 == "minos" && in_macos { print $2; exit }
+  '
+}
+CASES=$((CASES + 1))
+if [ "$(lipo -archs "$GOOD" 2>/dev/null | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')" = "arm64" ] \
+   && [ "$(min_os_of "$GOOD")" = "14.0" ]; then
+  ok "fresh bridge compile is arm64-only with minos 14.0"
+else
+  bad "fresh bridge compile is not arm64-only / minos 14.0 (archs=$(lipo -archs "$GOOD" 2>/dev/null), minos=$(min_os_of "$GOOD"))"
 fi
 HOST_ARCH="$(uname -m)"
 
@@ -277,6 +294,15 @@ if [ -s "$COMPILE_STAGE" ] \
   else
     bad "verify-offline compile stage left an unsigned temporary helper (rc=$rc)"
     sed 's/^/      /' "$compile_out" | tail -20
+  fi
+  CASES=$((CASES + 1))
+  if [ -s "$COMPILE_STAGE" ] \
+     && grep -qF -- '-target arm64-apple-macos14.0' "$COMPILE_STAGE" \
+     && [ "$(lipo -archs "$SIGN_WORK/pcm2blackhole" 2>/dev/null | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')" = "arm64" ] \
+     && [ "$(min_os_of "$SIGN_WORK/pcm2blackhole")" = "14.0" ]; then
+    ok "verify-offline compile stage targets arm64-only macOS 14.0"
+  else
+    bad "verify-offline compile stage is not arm64-only / minos 14.0"
   fi
 else
   bad "verify-offline bridge-compile stage does not ad-hoc sign its temporary helper"
@@ -501,7 +527,17 @@ EOF
 cat > "$R4_BIN/lipo" <<'EOF'
 #!/bin/bash
 if [ "${1:-}" = "-archs" ]; then
-  echo "x86_64 arm64"
+  case "${2:-}" in
+    *FlutterMacOS.framework*)
+      echo "x86_64 arm64"
+      exit 0
+      ;;
+  esac
+  if [ -f "$R4_STUBSTATE/lipo_archs" ]; then
+    cat "$R4_STUBSTATE/lipo_archs"
+  else
+    echo "arm64"
+  fi
   exit 0
 fi
 exit 1
@@ -584,12 +620,31 @@ if [ -s "$R4_FUNCS" ] && grep -qF 'check_release_app()' "$R4_FUNCS"; then
   rc=$?
   if [ "$rc" -eq 0 ] \
      && grep -F 'ok test release app embedded helper' "$r4_out" >/dev/null \
+     && grep -F 'ok test release app main executable is arm64-only (arm64)' "$r4_out" >/dev/null \
+     && grep -F 'ok test release app FlutterMacOS framework carries an arm64 slice (x86_64 arm64)' "$r4_out" >/dev/null \
+     && grep -F 'ok test release app App.framework AOT is arm64-only (arm64)' "$r4_out" >/dev/null \
+     && grep -F 'ok test release app embedded helper is arm64-only (arm64)' "$r4_out" >/dev/null \
      && ! grep -q '^gate' "$r4_out"; then
-    ok "verify-r4 check_release_app accepts a helper with the current marker surface"
+    ok "verify-r4 check_release_app accepts arm64-only app binaries and the current helper"
   else
     bad "verify-r4 check_release_app rejected a current helper (rc=$rc)"
     sed 's/^/      /' "$r4_out" 2>/dev/null || true
     sed 's/^/      /' "$WORK/r4-sub.err" 2>/dev/null || true
+  fi
+  # A universal/x86_64 app binary must be gated on the arm64-only contract.
+  R4_APP_UNI="$WORK/r4-app-universal"
+  make_r4_app "$R4_APP_UNI" '--parent-pid' "$DRIVER_BUNDLE_ID" "$DEVICE_NAME" "$NINTH_ARG"
+  printf 'x86_64 arm64\n' > "$R4_STATE/lipo_archs"
+  r4_out="$WORK/r4-universal.out"
+  run_r4_check "$R4_APP_UNI" "$r4_out"
+  rc=$?
+  rm -f "$R4_STATE/lipo_archs"
+  if [ "$rc" -eq 0 ] \
+     && grep -F "gate2 test release app embedded helper is not arm64-only (lipo -archs: 'x86_64 arm64')" "$r4_out" >/dev/null; then
+    ok "verify-r4 check_release_app gates a non-arm64-only app binary"
+  else
+    bad "verify-r4 check_release_app accepted a universal app binary (rc=$rc)"
+    sed 's/^/      /' "$r4_out" 2>/dev/null || true
   fi
 else
   bad "cannot extract check_release_app from verify-r4.sh"
@@ -661,6 +716,17 @@ else
   bad "cannot extract stage_bridge from verify-publish-snapshot.sh"
 fi
 
+# 19b. check-embedded-helper.sh recovery command must match the arm64/macOS 14
+#      production build target (copy-paste recovery must not produce an
+#      x86_64/macOS 12 helper).
+CASES=$((CASES + 1))
+if grep -qF -- '-target arm64-apple-macos14.0' "$CHECKER" \
+   && ! grep -qE 'x86_64|macos12' "$CHECKER"; then
+  ok "check-embedded-helper recovery command targets arm64 macOS 14.0"
+else
+  bad "check-embedded-helper recovery command does not target arm64 macOS 14.0"
+fi
+
 # 20. the remaining build/publish/CI gates must carry the same string marker.
 #     The matcher ignores comment lines and only accepts a real pipeline/grep
 #     invocation, so a commented-out or echoed marker cannot satisfy the gate.
@@ -694,8 +760,8 @@ fi
 
 CI_BRIDGE_STEP="$WORK/ci-bridge-compile-step.yml"
 awk '
-  /- name: bridge universal compile/ { flag = 1 }
-  flag && /^[[:space:]]*- name:/ && !/bridge universal compile/ { exit }
+  /- name: bridge arm64 compile/ { flag = 1 }
+  flag && /^[[:space:]]*- name:/ && !/bridge arm64 compile/ { exit }
   flag { print }
 ' "$ROOT/.github/workflows/ci.yml" > "$CI_BRIDGE_STEP"
 CASES=$((CASES + 1))
@@ -705,6 +771,18 @@ if [ -s "$CI_BRIDGE_STEP" ] \
 else
   bad "CI bridge compile step does not run a strings|grep check for $NINTH_ARG"
 fi
+CASES=$((CASES + 1))
+if [ -s "$CI_BRIDGE_STEP" ] \
+   && grep -qF -- '-target arm64-apple-macos14.0' "$CI_BRIDGE_STEP" \
+   && grep -qF 'vtool -show-build' "$CI_BRIDGE_STEP" \
+   && grep -qF 'minos[[:space:]]+14\.0' "$CI_BRIDGE_STEP" \
+   && grep -qF 'lipo -archs' "$CI_BRIDGE_STEP" \
+   && ! grep -qE 'x86_64-apple-macos|lipo -create' "$CI_BRIDGE_STEP"; then
+  ok "CI bridge compile step builds and verifies arm64-only macOS 14.0"
+else
+  bad "CI bridge compile step lost the arm64-only macOS 14.0 contract"
+  sed 's/^/      /' "$CI_BRIDGE_STEP" 2>/dev/null || true
+fi
 for gate_file in packaging/verify-offline.sh packaging/verify-publish-snapshot.sh packaging/verify-r4.sh packaging/build-installer.sh; do
   CASES=$((CASES + 1))
   if [ -f "$ROOT/$gate_file" ] \
@@ -713,6 +791,551 @@ for gate_file in packaging/verify-offline.sh packaging/verify-publish-snapshot.s
   else
     bad "$gate_file marker gate does not check the $NINTH_ARG marker"
   fi
+done
+
+
+# ---------------------------------------------------------------------------
+# 21. Swift MLX pcm2text embedding / sidecar / manifest contract
+#     (build-installer.sh + verify-r4.sh, arm64-only, macOS 14.0)
+# ---------------------------------------------------------------------------
+BI_SRC="$ROOT/packaging/build-installer.sh"
+VERIFY_R4="$ROOT/packaging/verify-r4.sh"
+BI_PCM_FUNCS="$WORK/bi-pcm-funcs.sh"
+BI_PCM_CONSTS="$WORK/bi-pcm-consts.sh"
+: > "$BI_PCM_FUNCS"
+: > "$BI_PCM_CONSTS"
+for bi_fn in load_strings_once normalize_arch_list require_arm64_only_binary \
+             require_arm64_slice_binary pcm2text_sidecar_is_dir \
+             pcm2text_validate_sidecar_dir pcm2text_libs_entry_matches \
+             ensure_adhoc_signed require_pcm2text_helper \
+             require_pcm2text_sidecars embed_pcm2text_helper; do
+  awk -v fn="$bi_fn" '
+    $0 ~ "^" fn "\\(\\) \\{" { flag = 1 }
+    flag { print }
+    flag && /^\}$/ { exit }
+  ' "$BI_SRC" >> "$BI_PCM_FUNCS"
+  printf '\n' >> "$BI_PCM_FUNCS"
+done
+for bi_var in PCM2TEXT_SOURCE PCM2TEXT_MLX PCM2TEXT_CMLX_FRAMEWORK PCM2TEXT_SPAN_DYLIB; do
+  grep -m 1 -E "^${bi_var}=" "$BI_SRC" >> "$BI_PCM_CONSTS" || true
+done
+awk '/^PCM2TEXT_SIDECARS=\(/ { flag = 1 } flag { print } flag && /^\)[[:space:]]*$/ { exit }' \
+  "$BI_SRC" >> "$BI_PCM_CONSTS"
+printf '\n' >> "$BI_PCM_CONSTS"
+
+CASES=$((CASES + 1))
+if grep -qF 'require_pcm2text_helper()' "$BI_PCM_FUNCS" \
+   && grep -qF 'require_pcm2text_sidecars()' "$BI_PCM_FUNCS" \
+   && grep -qF 'embed_pcm2text_helper()' "$BI_PCM_FUNCS" \
+   && grep -qF 'PCM2TEXT_SIDECARS=(' "$BI_PCM_CONSTS"; then
+  ok "extracted the build-installer pcm2text embedding/sidecar functions and constants"
+else
+  bad "cannot extract the build-installer pcm2text embedding/sidecar contract"
+fi
+
+# Stubs for the lifted build-installer functions: codesign is deterministic
+# (UNSIGNED_FIXTURE in a sidecar/helper fails verification, otherwise ad-hoc)
+# and lipo reads an ARCHS: marker line from the fixture file.
+BI_STUB="$WORK/bi-pcm-bin"
+mkdir -p "$BI_STUB"
+cat > "$BI_STUB/codesign" <<'EOF'
+#!/bin/bash
+case "${1:-}" in
+  --verify)
+    target=""
+    for a in "$@"; do target="$a"; done
+    if [ -f "$target" ]; then
+      if grep -qF 'UNSIGNED_FIXTURE' "$target" 2>/dev/null; then
+        echo "code signature invalid" >&2
+        exit 1
+      fi
+    elif [ -d "$target" ]; then
+      if grep -rqF 'UNSIGNED_FIXTURE' "$target" 2>/dev/null; then
+        echo "code signature invalid" >&2
+        exit 1
+      fi
+    else
+      echo "no such file" >&2
+      exit 1
+    fi
+    exit 0
+    ;;
+  -dv)
+    printf 'Signature=adhoc\n'
+    exit 0
+    ;;
+  --force)
+    exit 0
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+EOF
+cat > "$BI_STUB/lipo" <<'EOF'
+#!/bin/bash
+if [ "${1:-}" = "-archs" ]; then
+  path="${2:-}"
+  if [ -f "$path" ]; then
+    line="$(grep -m 1 '^ARCHS:' "$path" 2>/dev/null || true)"
+    if [ -n "$line" ]; then
+      printf '%s\n' "${line#ARCHS:}"
+      exit 0
+    fi
+  fi
+  printf 'arm64\n'
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$BI_STUB/codesign" "$BI_STUB/lipo"
+
+BI_PCM_MARKERS=(
+  'pcm2text - local transcription helper (loopback only)'
+  '--token-stdin'
+  '--max-seconds'
+  'X-D3200-Token'
+  '/health'
+  '/inference'
+  '/v1/audio/transcriptions'
+  '127.0.0.1'
+  '{"status":"loading model"}'
+  'unsupported-model-type'
+  'invalid language'
+  'expected 16 kHz WAV'
+  'normalize_punctuation'
+  'model load failed'
+  'family'
+  'quant'
+  'source'
+  'context'
+)
+write_bi_pcm_helper() { # <out> [omit-marker] [extra-line] [extra-line-2]
+  local out="$1" omit="${2:-}" extra="${3:-}" extra2="${4:-}" m
+  mkdir -p "$(dirname "$out")"
+  {
+    for m in "${BI_PCM_MARKERS[@]}"; do
+      [ "$m" = "$omit" ] && continue
+      printf '%s\n' "$m"
+    done
+    if [ -n "$extra" ]; then printf '%s\n' "$extra"; fi
+    if [ -n "$extra2" ]; then printf '%s\n' "$extra2"; fi
+  } > "$out"
+  chmod 0755 "$out"
+}
+write_bi_pcm_libs() { # <libs> <cmlx-archs> <span-archs> [span-extra-line]
+  local libs="$1" cmlx_archs="$2" span_archs="$3" span_extra="${4:-}"
+  rm -rf "$libs"
+  mkdir -p "$libs/Cmlx.framework/Versions/A"
+  printf 'ARCHS:%s\n' "$cmlx_archs" > "$libs/Cmlx.framework/Versions/A/Cmlx"
+  printf 'fixture Cmlx framework plist\n' > "$libs/Cmlx.framework/Versions/A/Info.plist"
+  printf 'fixture metallib\n' > "$libs/Cmlx.framework/Versions/A/default.metallib"
+  printf 'ARCHS:%s\n' "$span_archs" > "$libs/libswiftCompatibilitySpan.dylib"
+  if [ -n "$span_extra" ]; then
+    printf '%s\n' "$span_extra" >> "$libs/libswiftCompatibilitySpan.dylib"
+  fi
+}
+make_bi_pcm_source() { # <dir> <cmlx-archs> <span-archs> [span-extra]
+  local dir="$1"
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  write_bi_pcm_helper "$dir/pcm2text"
+  write_bi_pcm_libs "$dir/pcm2text-libs" "$2" "$3" "${4:-}"
+}
+make_bi_app_from_source() { # <app> <source-dir>
+  local app="$1" src="$2"
+  rm -rf "$app"
+  mkdir -p "$app/Contents/Resources"
+  cp "$src/pcm2text" "$app/Contents/Resources/pcm2text"
+  cp -R "$src/pcm2text-libs" "$app/Contents/Resources/pcm2text-libs"
+}
+
+BI_PCM_SRC="$WORK/bi-pcm-src-good"
+make_bi_pcm_source "$BI_PCM_SRC" arm64 arm64
+BI_PCM_VAR="$WORK/bi-pcm-src-variant"
+BI_APP="$WORK/bi-pcm-app"
+
+BI_PCM_OUT="$WORK/bi-pcm.run.out"
+BI_PCM_RC=0
+BI_PCM_TEXT="$BI_PCM_SRC/pcm2text"
+run_bi_pcm() { # <function> [args...]
+  : > "$BI_PCM_OUT"
+  (
+    set -uo pipefail
+    # shellcheck disable=SC1090
+    . "$BI_PCM_CONSTS"
+    # shellcheck disable=SC1090
+    . "$BI_PCM_FUNCS"
+    PCM2TEXT="$BI_PCM_TEXT"
+    LOADED_STRINGS_KEY=""
+    LOADED_STRINGS=""
+    PATH="$BI_STUB:$PATH"
+    export PATH
+    "$@"
+  ) > "$BI_PCM_OUT" 2>&1
+  BI_PCM_RC=$?
+}
+expect_bi_pcm_pass() { # <desc>
+  CASES=$((CASES + 1))
+  if [ "$BI_PCM_RC" -eq 0 ] && [ ! -s "$BI_PCM_OUT" ]; then
+    ok "$1"
+  else
+    bad "$1 (rc=$BI_PCM_RC)"
+    sed 's/^/      /' "$BI_PCM_OUT" 2>/dev/null || true
+  fi
+}
+expect_bi_pcm_fail() { # <desc> <needle>
+  CASES=$((CASES + 1))
+  if [ "$BI_PCM_RC" -ne 0 ] && grep -qF -- "$2" "$BI_PCM_OUT"; then
+    ok "$1"
+  else
+    bad "$1 (rc=$BI_PCM_RC, need '$2')"
+    sed 's/^/      /' "$BI_PCM_OUT" 2>/dev/null || true
+  fi
+}
+
+# ---- 21a. require_pcm2text_helper marker surface -----------------------------
+BI_HAPP="$WORK/bi-pcm-helper-app"
+mk_bi_happ() { # [omit] [extra] [extra2]
+  rm -rf "$BI_HAPP"
+  mkdir -p "$BI_HAPP/Contents/Resources"
+  write_bi_pcm_helper "$BI_HAPP/Contents/Resources/pcm2text" "${1:-}" "${2:-}" "${3:-}"
+}
+mk_bi_happ
+run_bi_pcm require_pcm2text_helper "$BI_HAPP" "fixture app"
+expect_bi_pcm_pass "build-installer helper gate accepts the Swift MLX marker surface"
+mk_bi_happ 'context'
+run_bi_pcm require_pcm2text_helper "$BI_HAPP" "fixture app"
+expect_bi_pcm_fail "build-installer helper gate rejects a missing Swift marker" \
+  "fixture app: embedded transcription helper is missing 'context' (rebuild it with packaging/build-engine.sh)"
+mk_bi_happ '' 'PCM2TEXT_STUB_LOAD=1'
+run_bi_pcm require_pcm2text_helper "$BI_HAPP" "fixture app"
+expect_bi_pcm_fail "build-installer helper gate rejects PCM2TEXT_STUB_" \
+  "fixture app: embedded transcription helper contains test-stub markers (never ship the stub helper)"
+mk_bi_happ '' 'stub[fixture]'
+run_bi_pcm require_pcm2text_helper "$BI_HAPP" "fixture app"
+expect_bi_pcm_fail "build-installer helper gate rejects stub[" \
+  "fixture app: embedded transcription helper contains test-stub markers (never ship the stub helper)"
+mk_bi_happ '' 'UNSIGNED_FIXTURE'
+run_bi_pcm require_pcm2text_helper "$BI_HAPP" "fixture app"
+expect_bi_pcm_fail "build-installer helper gate rejects an unsigned helper" \
+  "fixture app: embedded transcription helper signature does not verify"
+mk_bi_happ
+chmod -x "$BI_HAPP/Contents/Resources/pcm2text"
+run_bi_pcm require_pcm2text_helper "$BI_HAPP" "fixture app"
+expect_bi_pcm_fail "build-installer helper gate rejects a non-executable helper" \
+  "fixture app: embedded transcription helper is not executable"
+rm -rf "$BI_HAPP"
+run_bi_pcm require_pcm2text_helper "$BI_HAPP" "fixture app"
+expect_bi_pcm_fail "build-installer helper gate rejects a missing helper" \
+  "fixture app: embedded transcription helper not found"
+
+# ---- 21b. arm64-only / arm64-slice binary gates ------------------------------
+BI_ARCH="$WORK/bi-arch-fixture"
+printf 'ARCHS:arm64\n' > "$BI_ARCH"
+run_bi_pcm require_arm64_only_binary "$BI_ARCH" "fixture binary"
+expect_bi_pcm_pass "require_arm64_only_binary accepts arm64"
+printf 'ARCHS:x86_64 arm64\n' > "$BI_ARCH"
+run_bi_pcm require_arm64_only_binary "$BI_ARCH" "fixture binary"
+expect_bi_pcm_fail "require_arm64_only_binary rejects a universal binary" \
+  "fixture binary is not arm64-only (lipo -archs: x86_64 arm64)"
+printf 'ARCHS:x86_64\n' > "$BI_ARCH"
+run_bi_pcm require_arm64_only_binary "$BI_ARCH" "fixture binary"
+expect_bi_pcm_fail "require_arm64_only_binary rejects an x86_64-only binary" \
+  "fixture binary is not arm64-only (lipo -archs: x86_64)"
+printf 'ARCHS:arm64e\n' > "$BI_ARCH"
+run_bi_pcm require_arm64_only_binary "$BI_ARCH" "fixture binary"
+expect_bi_pcm_fail "require_arm64_only_binary rejects an arm64e-only binary" \
+  "fixture binary is missing the arm64 slice (lipo -archs: arm64e)"
+run_bi_pcm require_arm64_only_binary "$WORK/no-such-bin" "fixture binary"
+expect_bi_pcm_fail "require_arm64_only_binary rejects a missing binary" \
+  "fixture binary not found: $WORK/no-such-bin"
+printf 'ARCHS:arm64\n' > "$BI_ARCH"
+run_bi_pcm require_arm64_slice_binary "$BI_ARCH" "fixture binary"
+expect_bi_pcm_pass "require_arm64_slice_binary accepts arm64"
+printf 'ARCHS:x86_64 arm64\n' > "$BI_ARCH"
+run_bi_pcm require_arm64_slice_binary "$BI_ARCH" "fixture binary"
+expect_bi_pcm_pass "require_arm64_slice_binary accepts universal (has arm64)"
+printf 'ARCHS:x86_64\n' > "$BI_ARCH"
+run_bi_pcm require_arm64_slice_binary "$BI_ARCH" "fixture binary"
+expect_bi_pcm_fail "require_arm64_slice_binary rejects x86_64-only" \
+  "fixture binary is missing the arm64 slice (lipo -archs: x86_64)"
+run_bi_pcm require_arm64_slice_binary "$WORK/no-such-bin" "fixture binary"
+expect_bi_pcm_fail "require_arm64_slice_binary rejects a missing binary" \
+  "fixture binary not found: $WORK/no-such-bin"
+
+# ---- 21c. require_pcm2text_sidecars (Cmlx.framework + span, closed set) ------
+BI_PCM_TEXT="$BI_PCM_SRC/pcm2text"
+make_bi_app_from_source "$BI_APP" "$BI_PCM_SRC"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_pass "build-installer sidecar gate accepts Cmlx.framework + libswiftCompatibilitySpan.dylib"
+
+for old_sidecar in libtranscribe.dylib libggml.dylib libggml-base.dylib libggml-cpu.dylib libggml-metal.dylib; do
+  make_bi_app_from_source "$BI_APP" "$BI_PCM_SRC"
+  printf 'legacy\n' > "$BI_APP/Contents/Resources/pcm2text-libs/$old_sidecar"
+  run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+  expect_bi_pcm_fail "build-installer sidecar gate rejects legacy sidecar $old_sidecar" \
+    "fixture app: embedded transcription sidecars: unexpected entry in $BI_APP/Contents/Resources/pcm2text-libs: $old_sidecar"
+done
+
+make_bi_app_from_source "$BI_APP" "$BI_PCM_SRC"
+rm -rf "$BI_APP/Contents/Resources/pcm2text-libs"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_fail "build-installer sidecar gate rejects a missing sidecar directory" \
+  "fixture app: embedded transcription sidecars not found: $BI_APP/Contents/Resources/pcm2text-libs"
+
+make_bi_app_from_source "$BI_APP" "$BI_PCM_SRC"
+rm -rf "$BI_APP/Contents/Resources/pcm2text-libs"
+ln -s "$BI_PCM_SRC/pcm2text-libs" "$BI_APP/Contents/Resources/pcm2text-libs"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_fail "build-installer sidecar gate rejects a symlinked sidecar directory" \
+  "fixture app: embedded transcription sidecars not found: $BI_APP/Contents/Resources/pcm2text-libs"
+
+make_bi_app_from_source "$BI_APP" "$BI_PCM_SRC"
+rm -rf "$BI_APP/Contents/Resources/pcm2text-libs/Cmlx.framework"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_fail "build-installer sidecar gate rejects a missing Cmlx.framework" \
+  "fixture app: embedded transcription sidecars: missing transcription helper sidecar directory: $BI_APP/Contents/Resources/pcm2text-libs/Cmlx.framework"
+
+make_bi_app_from_source "$BI_APP" "$BI_PCM_SRC"
+rm -f "$BI_APP/Contents/Resources/pcm2text-libs/libswiftCompatibilitySpan.dylib"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_fail "build-installer sidecar gate rejects a missing span dylib" \
+  "fixture app: embedded transcription sidecars: missing transcription helper sidecar: $BI_APP/Contents/Resources/pcm2text-libs/libswiftCompatibilitySpan.dylib"
+
+make_bi_app_from_source "$BI_APP" "$BI_PCM_SRC"
+rm -rf "$BI_APP/Contents/Resources/pcm2text-libs/Cmlx.framework"
+ln -s "$BI_PCM_SRC/pcm2text-libs/Cmlx.framework" "$BI_APP/Contents/Resources/pcm2text-libs/Cmlx.framework"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_fail "build-installer sidecar gate rejects a symlinked Cmlx.framework" \
+  "fixture app: embedded transcription sidecars: missing transcription helper sidecar directory: $BI_APP/Contents/Resources/pcm2text-libs/Cmlx.framework"
+
+make_bi_app_from_source "$BI_APP" "$BI_PCM_SRC"
+rm -f "$BI_APP/Contents/Resources/pcm2text-libs/libswiftCompatibilitySpan.dylib"
+ln -s "$BI_PCM_SRC/pcm2text-libs/libswiftCompatibilitySpan.dylib" "$BI_APP/Contents/Resources/pcm2text-libs/libswiftCompatibilitySpan.dylib"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_fail "build-installer sidecar gate rejects a symlinked span dylib" \
+  "fixture app: embedded transcription sidecars: missing transcription helper sidecar: $BI_APP/Contents/Resources/pcm2text-libs/libswiftCompatibilitySpan.dylib"
+
+make_bi_app_from_source "$BI_APP" "$BI_PCM_SRC"
+printf 'tampered\n' >> "$BI_APP/Contents/Resources/pcm2text-libs/libswiftCompatibilitySpan.dylib"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_fail "build-installer sidecar gate rejects a modified span dylib" \
+  "fixture app: embedded transcription sidecar differs from $BI_PCM_SRC/pcm2text-libs/libswiftCompatibilitySpan.dylib"
+
+make_bi_app_from_source "$BI_APP" "$BI_PCM_SRC"
+printf 'tampered\n' >> "$BI_APP/Contents/Resources/pcm2text-libs/Cmlx.framework/Versions/A/Cmlx"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_fail "build-installer sidecar gate rejects a modified Cmlx.framework" \
+  "fixture app: embedded transcription sidecar differs from $BI_PCM_SRC/pcm2text-libs/Cmlx.framework"
+
+# Source-side legacy sidecars and missing directories fail closed.
+make_bi_pcm_source "$BI_PCM_VAR" arm64 arm64
+printf 'legacy\n' > "$BI_PCM_VAR/pcm2text-libs/libggml.dylib"
+make_bi_app_from_source "$BI_APP" "$BI_PCM_VAR"
+BI_PCM_TEXT="$BI_PCM_VAR/pcm2text"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_fail "build-installer sidecar gate rejects legacy source sidecars" \
+  "fixture app: transcription helper source: unexpected entry in $BI_PCM_VAR/pcm2text-libs: libggml.dylib"
+
+make_bi_pcm_source "$BI_PCM_VAR" arm64 arm64
+rm -rf "$BI_PCM_VAR/pcm2text-libs"
+make_bi_app_from_source "$BI_APP" "$BI_PCM_SRC"
+BI_PCM_TEXT="$BI_PCM_VAR/pcm2text"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_fail "build-installer sidecar gate rejects a missing source sidecar directory" \
+  "fixture app: transcription helper source: transcription helper sidecar directory missing: $BI_PCM_VAR/pcm2text-libs"
+
+# Sidecar architecture contract: Cmlx arm64-only, span needs an arm64 slice.
+make_bi_pcm_source "$BI_PCM_VAR" 'x86_64 arm64' arm64
+make_bi_app_from_source "$BI_APP" "$BI_PCM_VAR"
+BI_PCM_TEXT="$BI_PCM_VAR/pcm2text"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_fail "build-installer sidecar gate rejects a universal Cmlx.framework" \
+  "fixture app: embedded Cmlx.framework is not arm64-only (lipo -archs: x86_64 arm64)"
+
+make_bi_pcm_source "$BI_PCM_VAR" x86_64 arm64
+make_bi_app_from_source "$BI_APP" "$BI_PCM_VAR"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_fail "build-installer sidecar gate rejects an x86_64-only Cmlx.framework" \
+  "fixture app: embedded Cmlx.framework is not arm64-only (lipo -archs: x86_64)"
+
+make_bi_pcm_source "$BI_PCM_VAR" arm64e arm64
+make_bi_app_from_source "$BI_APP" "$BI_PCM_VAR"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_fail "build-installer sidecar gate rejects an arm64e-only Cmlx.framework" \
+  "fixture app: embedded Cmlx.framework is missing the arm64 slice (lipo -archs: arm64e)"
+
+make_bi_pcm_source "$BI_PCM_VAR" arm64 x86_64
+make_bi_app_from_source "$BI_APP" "$BI_PCM_VAR"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_fail "build-installer sidecar gate rejects an x86_64-only span dylib" \
+  "fixture app: embedded libswiftCompatibilitySpan.dylib is missing the arm64 slice (lipo -archs: x86_64)"
+
+make_bi_pcm_source "$BI_PCM_VAR" arm64 'x86_64 arm64'
+make_bi_app_from_source "$BI_APP" "$BI_PCM_VAR"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_pass "build-installer sidecar gate accepts a universal span dylib with an arm64 slice"
+
+make_bi_pcm_source "$BI_PCM_VAR" arm64 arm64 'UNSIGNED_FIXTURE'
+make_bi_app_from_source "$BI_APP" "$BI_PCM_VAR"
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_fail "build-installer sidecar gate rejects an unsigned span dylib" \
+  "fixture app: embedded transcription sidecar signature does not verify: $BI_APP/Contents/Resources/pcm2text-libs/libswiftCompatibilitySpan.dylib"
+BI_PCM_TEXT="$BI_PCM_SRC/pcm2text"
+
+# ---- 21d. embed_pcm2text_helper copies the new sidecar set, drops legacy -----
+rm -rf "$BI_APP"
+mkdir -p "$BI_APP/Contents/Resources/pcm2text-libs"
+printf 'legacy\n' > "$BI_APP/Contents/Resources/pcm2text-libs/libtranscribe.dylib"
+printf 'legacy\n' > "$BI_APP/Contents/Resources/pcm2text-libs/libggml-metal.dylib"
+run_bi_pcm embed_pcm2text_helper "$BI_APP"
+CASES=$((CASES + 1))
+if [ "$BI_PCM_RC" -eq 0 ] \
+   && cmp -s "$BI_PCM_SRC/pcm2text" "$BI_APP/Contents/Resources/pcm2text" \
+   && diff -rq "$BI_PCM_SRC/pcm2text-libs/Cmlx.framework" "$BI_APP/Contents/Resources/pcm2text-libs/Cmlx.framework" >/dev/null 2>&1 \
+   && cmp -s "$BI_PCM_SRC/pcm2text-libs/libswiftCompatibilitySpan.dylib" "$BI_APP/Contents/Resources/pcm2text-libs/libswiftCompatibilitySpan.dylib" \
+   && [ ! -e "$BI_APP/Contents/Resources/pcm2text-libs/libtranscribe.dylib" ] \
+   && [ ! -e "$BI_APP/Contents/Resources/pcm2text-libs/libggml-metal.dylib" ] \
+   && [ "$(find "$BI_APP/Contents/Resources/pcm2text-libs" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort | tr '\n' ' ')" = "Cmlx.framework libswiftCompatibilitySpan.dylib " ]; then
+  ok "embed_pcm2text_helper installs Cmlx.framework + span and removes the legacy sidecars"
+else
+  bad "embed_pcm2text_helper output is wrong (rc=$BI_PCM_RC)"
+  sed 's/^/      /' "$BI_PCM_OUT" 2>/dev/null || true
+fi
+run_bi_pcm require_pcm2text_sidecars "$BI_APP" "fixture app"
+expect_bi_pcm_pass "embedded app sidecars pass the build-installer sidecar gate"
+
+rm -rf "$BI_APP"
+mkdir -p "$BI_APP/Contents/Resources/pcm2text-libs"
+printf 'legacy\n' > "$BI_APP/Contents/Resources/pcm2text-libs/libtranscribe.dylib"
+make_bi_pcm_source "$BI_PCM_VAR" arm64 arm64
+rm -rf "$BI_PCM_VAR/pcm2text-libs"
+BI_PCM_TEXT="$BI_PCM_VAR/pcm2text"
+run_bi_pcm embed_pcm2text_helper "$BI_APP"
+expect_bi_pcm_fail "embed_pcm2text_helper fails closed on a missing source sidecar directory" \
+  "embedded transcription helper source: transcription helper sidecar directory missing: $BI_PCM_VAR/pcm2text-libs"
+CASES=$((CASES + 1))
+if [ ! -e "$BI_APP/Contents/Resources/pcm2text-libs" ]; then
+  ok "failed embed removes stale legacy sidecars instead of shipping them"
+else
+  bad "failed embed left stale sidecars behind"
+fi
+
+BI_PCM_TEXT="$WORK/no-such-src/pcm2text"
+run_bi_pcm embed_pcm2text_helper "$BI_APP"
+expect_bi_pcm_fail "embed_pcm2text_helper fails closed on a missing source helper" \
+  "transcription helper not found: $WORK/no-such-src/pcm2text"
+
+BI_PCM_TEXT="$BI_PCM_SRC/pcm2text"
+make_bi_pcm_source "$BI_PCM_VAR" arm64 arm64
+printf 'legacy\n' > "$BI_PCM_VAR/pcm2text-libs/libtranscribe.dylib"
+BI_PCM_TEXT="$BI_PCM_VAR/pcm2text"
+run_bi_pcm embed_pcm2text_helper "$BI_APP"
+expect_bi_pcm_fail "embed_pcm2text_helper rejects legacy source sidecars" \
+  "embedded transcription helper source: unexpected entry in $BI_PCM_VAR/pcm2text-libs: libtranscribe.dylib"
+BI_PCM_TEXT="$BI_PCM_SRC/pcm2text"
+
+# ---- 21e. build manifest fields ----------------------------------------------
+MANIFEST_BLOCK="$WORK/bi-manifest-block.sh"
+: > "$MANIFEST_BLOCK"
+M_START="$(grep -nF 'cat > "$MANIFEST" <<EOF' "$BI_SRC" 2>/dev/null | head -1 | cut -d: -f1 || true)"
+if [ -n "$M_START" ]; then
+  M_END="$(awk -v s="$M_START" 'NR > s && $0 == "EOF" { print NR; exit }' "$BI_SRC" || true)"
+  if [ -n "$M_END" ]; then
+    sed -n "${M_START},${M_END}p" "$BI_SRC" > "$MANIFEST_BLOCK"
+  fi
+fi
+CASES=$((CASES + 1))
+if [ -s "$MANIFEST_BLOCK" ]; then
+  ok "extracted the build-manifest heredoc from build-installer.sh"
+else
+  bad "cannot extract the build-manifest heredoc from build-installer.sh"
+fi
+(
+  set -e
+  # shellcheck disable=SC1090
+  . "$BI_PCM_CONSTS"
+  MANIFEST="$WORK/bi-manifest.txt"
+  DRIVER_SHA256="1111111111111111111111111111111111111111111111111111111111111111"
+  DRIVER_SOURCE="dist/r4/$DRIVER_NAME"
+  PCM2TEXT_SHA256="2222222222222222222222222222222222222222222222222222222222222222"
+  APP_NAME="D3200 Bridge.app"
+  # shellcheck disable=SC1090
+  . "$MANIFEST_BLOCK"
+) > "$WORK/bi-manifest.render.out" 2>&1
+MANIFEST_FILE="$WORK/bi-manifest.txt"
+CASES=$((CASES + 1))
+if [ -f "$MANIFEST_FILE" ] \
+   && grep -qxF 'pcm2text_source=mlx-swift' "$MANIFEST_FILE" \
+   && grep -qxF 'pcm2text_mlx=mlx-swift 0.33.1 / mlx-audio-swift v0.2.2' "$MANIFEST_FILE" \
+   && grep -qxF 'pcm2text_sha256=2222222222222222222222222222222222222222222222222222222222222222' "$MANIFEST_FILE" \
+   && grep -qxF 'driver_source=dist/r4/D3200Mic.driver' "$MANIFEST_FILE" \
+   && grep -qxF 'driver_sha256=1111111111111111111111111111111111111111111111111111111111111111' "$MANIFEST_FILE" \
+   && grep -qxF 'app_aot_marker=helper args parent-pid' "$MANIFEST_FILE" \
+   && grep -qxF 'app_name=D3200 Bridge.app' "$MANIFEST_FILE" \
+   && grep -q '^built_at=[0-9-]*T[0-9:]*Z$' "$MANIFEST_FILE" \
+   && [ "$(wc -l < "$MANIFEST_FILE" | tr -d ' ')" -eq 8 ] \
+   && ! grep -qF 'pcm2text_backend_mode' "$MANIFEST_FILE"; then
+  ok "build-manifest renders the MLX fields exactly and has no pcm2text_backend_mode"
+else
+  bad "build-manifest fields are wrong"
+  sed 's/^/      /' "$WORK/bi-manifest.render.out" 2>/dev/null || true
+  sed 's/^/      /' "$MANIFEST_FILE" 2>/dev/null || true
+fi
+CASES=$((CASES + 1))
+if [ "$(sed -n 's/^PCM2TEXT_SOURCE=//p' "$BI_PCM_CONSTS" | tr -d '"')" = "mlx-swift" ] \
+   && [ "$(sed -n 's/^PCM2TEXT_MLX=//p' "$BI_PCM_CONSTS" | tr -d '"')" = "mlx-swift 0.33.1 / mlx-audio-swift v0.2.2" ] \
+   && [ "$(sed -n 's/^PCM2TEXT_CMLX_FRAMEWORK=//p' "$BI_PCM_CONSTS" | tr -d '"')" = "Cmlx.framework" ] \
+   && [ "$(sed -n 's/^PCM2TEXT_SPAN_DYLIB=//p' "$BI_PCM_CONSTS" | tr -d '"')" = "libswiftCompatibilitySpan.dylib" ]; then
+  ok "build-installer constants pin pcm2text_source, pcm2text_mlx and the two sidecar names"
+else
+  bad "build-installer pcm2text constants changed"
+fi
+
+# ---- 21f. static arm64/14 + sidecar removal contract -------------------------
+expect_file_has() { # <desc> <file> <needle>
+  CASES=$((CASES + 1))
+  if grep -qF -- "$3" "$2"; then
+    ok "$1"
+  else
+    bad "$1 (missing '$3' in ${2#"$ROOT"/})"
+  fi
+}
+expect_file_lacks() { # <desc> <file> <needle>
+  CASES=$((CASES + 1))
+  if grep -qF -- "$3" "$2"; then
+    bad "$1 (unexpected '$3' in ${2#"$ROOT"/})"
+  else
+    ok "$1"
+  fi
+}
+expect_file_has "build-installer manifest writes pcm2text_source" "$BI_SRC" 'pcm2text_source=$PCM2TEXT_SOURCE'
+expect_file_has "build-installer manifest writes pcm2text_mlx" "$BI_SRC" 'pcm2text_mlx=$PCM2TEXT_MLX'
+expect_file_has "build-installer Distribution restricts hostArchitectures" "$BI_SRC" 'hostArchitectures="arm64"'
+expect_file_has "build-installer Distribution requires macOS 14.0" "$BI_SRC" '<os-version min="14.0"/>'
+expect_file_has "build-installer compiles the bridge for arm64 macOS 14.0" "$BI_SRC" '-target arm64-apple-macos14.0'
+expect_file_has "build-installer payload checks Cmlx.framework" "$BI_SRC" 'pcm2text-libs/Cmlx.framework/Versions/A/Cmlx'
+expect_file_has "build-installer payload checks libswiftCompatibilitySpan.dylib" "$BI_SRC" 'pcm2text-libs/libswiftCompatibilitySpan.dylib'
+expect_file_has "build-installer checks the Distribution has no x86_64" "$BI_SRC" "! grep -qF 'x86_64' \"\$WORK/product-expand/Distribution\""
+for legacy in pcm2text_backend_mode PCM2TEXT_ENGINE_MODE backend-mode \
+              libtranscribe.dylib libggml.dylib libggml-base.dylib libggml-cpu.dylib libggml-metal.dylib \
+              silero_vad build_universal_bridge x86_64-apple-macos 'lipo -create' \
+              'hostArchitectures="arm64,x86_64"' '<os-version min="12.0"'; do
+  expect_file_lacks "build-installer has no legacy $legacy" "$BI_SRC" "$legacy"
+done
+expect_file_has "verify-r4 checks pcm2text_source = mlx-swift" "$VERIFY_R4" 'build-manifest pcm2text_source = mlx-swift'
+expect_file_has "verify-r4 checks pcm2text_mlx pin" "$VERIFY_R4" 'build-manifest pcm2text_mlx = mlx-swift 0.33.1 / mlx-audio-swift v0.2.2'
+expect_file_has "verify-r4 rejects pcm2text_backend_mode" "$VERIFY_R4" 'build-manifest has no pcm2text_backend_mode field'
+expect_file_has "verify-r4 checks app minos for dist app" "$VERIFY_R4" 'check_release_app_minos "$DIST_APP" "dist/$APP_NAME"'
+expect_file_has "verify-r4 checks app minos for installer payload" "$VERIFY_R4" 'check_release_app_minos "$PAYLOAD_APP" "installer app payload"'
+expect_file_has "verify-r4 rejects non-arm64-only driver" "$VERIFY_R4" 'driver is not arm64-only'
+expect_file_has "verify-r4 checks driver minos 14.0" "$VERIFY_R4" 'driver minos == 14.0'
+expect_file_has "verify-r4 Distribution arm64 gate" "$VERIFY_R4" 'hostArchitectures="arm64"'
+expect_file_has "verify-r4 Distribution os-version 14.0 gate" "$VERIFY_R4" '<os-version min="14.0"/>'
+expect_file_has "verify-r4 sidecar BOM loop" "$VERIFY_R4" 'for sidecar in Cmlx.framework libswiftCompatibilitySpan.dylib; do'
+for legacy in libggml-base.dylib libggml-cpu.dylib libggml-metal.dylib '<os-version min="12.0"'; do
+  expect_file_lacks "verify-r4 has no legacy $legacy" "$VERIFY_R4" "$legacy"
 done
 
 if [ "$FAIL" -eq 0 ]; then

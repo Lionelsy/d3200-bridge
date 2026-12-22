@@ -157,8 +157,7 @@ private final class StatusAlertBadgeView: NSView {
 /// the `@MainActor` in-app alert service.
 ///
 /// `MenuBarController` stays non-isolated because AppKit's lifecycle calls it
-/// from non-isolated contexts, and the macOS 12 baseline has no way to assume
-/// an actor from a synchronous scope. Every service read therefore hops with
+/// from non-isolated contexts. Every service read therefore hops with
 /// `Task { @MainActor in … }` and hands plain values back to the caches below.
 @MainActor private enum NotificationServiceAccess {
   /// Unread count plus the recent alerts, already formatted as plain values.
@@ -460,9 +459,7 @@ final class MenuBarController: NSObject {
 
   private func setupStatusItem() {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    if #available(macOS 11.0, *) {
-      item.button?.image = statusSymbolImage("waveform")
-    }
+    item.button?.image = statusSymbolImage("waveform")
     if item.button?.image == nil {
       item.button?.title = "SC"
     }
@@ -902,7 +899,6 @@ final class MenuBarController: NSObject {
   /// `render()` runs on every snapshot, so constructing a fresh `NSImage` per
   /// frame would churn the status item for no visual change. The unread dot is
   /// a separate subview and is never baked into these images.
-  @available(macOS 11.0, *)
   private func statusSymbolImage(_ name: String) -> NSImage? {
     if let cached = symbolImages[name] { return cached }
     guard
@@ -1160,17 +1156,15 @@ final class MenuBarController: NSObject {
       let toolTip = toolTipParts.joined(separator: " · ")
       button.toolTip = toolTip.isEmpty ? nil : toolTip
 
-      if #available(macOS 11.0, *) {
-        let symbolName = Self.statusSymbolName(
-          recording: recording,
-          paused: paused,
-          scanning: scanning,
-          connecting: MenuBarFrozenLabels.isConnecting(stateLabel, current: strings, previous: previousStrings),
-          takeStateUnknown: MenuBarFrozenLabels.isTakeStateUnknown(stateLabel, current: strings, previous: previousStrings)
-        )
-        if let image = statusSymbolImage(symbolName) {
-          button.image = image
-        }
+      let symbolName = Self.statusSymbolName(
+        recording: recording,
+        paused: paused,
+        scanning: scanning,
+        connecting: MenuBarFrozenLabels.isConnecting(stateLabel, current: strings, previous: previousStrings),
+        takeStateUnknown: MenuBarFrozenLabels.isTakeStateUnknown(stateLabel, current: strings, previous: previousStrings)
+      )
+      if let image = statusSymbolImage(symbolName) {
+        button.image = image
       }
 
       // Offline: the symbol must not read as an active device, but the button
@@ -1375,8 +1369,8 @@ final class MenuBarController: NSObject {
   }
 
   /// Deep link straight to the Sound settings pane. Used as the fallback when
-  /// the one-shot HAL write is not permitted; the pane identifier follows the
-  /// running macOS version because macOS 12 has no Sound-Settings extension.
+  /// the one-shot HAL write is not permitted. The macOS 14 deployment target
+  /// always ships the Sound-Settings extension pane.
   private func openSoundInputSettings() {
     let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
     guard let url = AudioInputChannel.soundSettingsURL(macOSMajorVersion: major)
@@ -1636,7 +1630,7 @@ final class MenuBarController: NSObject {
     alert.addButton(withTitle: strings.cancel)
     alert.addButton(withTitle: strings.unbind)
     alert.buttons.first?.keyEquivalent = "\u{1b}"
-    if #available(macOS 11.0, *), alert.buttons.count > 1 {
+    if alert.buttons.count > 1 {
       alert.buttons[1].hasDestructiveAction = true
     }
     return alert

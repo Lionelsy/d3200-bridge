@@ -237,10 +237,6 @@ class AppLocalizationsZh extends AppLocalizations {
       '已注册，等待系统允许。请在「系统设置 → 通用 → 登录项」中允许本 App。';
 
   @override
-  String get loginItemMacos12 =>
-      '当前 macOS 版本不支持自动设置登录项（需 macOS 13 或更新版本）。请在「系统偏好设置 → 用户与群组 → 登录项」中手动添加本 App。';
-
-  @override
   String get loginItemNotInApplications => '请先把 App 移到「应用程序」文件夹，再开启登录时自动启动。';
 
   @override

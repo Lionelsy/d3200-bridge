@@ -11,6 +11,9 @@
 #     codesign/resources/AppleDouble and the expanded pkg (identifier, version,
 #     relocatable, bundle attrs, payload binary byte-match, NOTICE) are all
 #     re-verified, and any mismatch falls back to a full build;
+#   - the driver is arm64-only for macOS 14.0: LSMinimumSystemVersion must be
+#     14.0 and lipo -archs must be exactly arm64 (universal / x86_64 / arm64e
+#     or a pre-14.0 floor invalidate the cache);
 #   - static wiring: the full-build branch removes old outputs before xcodebuild
 #     and only a successful fresh build writes the fingerprint.
 set -euo pipefail
@@ -77,7 +80,7 @@ if [ "${1:-}" = "-archs" ]; then
   if [ -f "$STUBSTATE/lipo_archs" ]; then
     cat "$STUBSTATE/lipo_archs"
   else
-    printf 'x86_64 arm64\n'
+    printf 'arm64\n'
   fi
   exit 0
 fi
@@ -117,6 +120,9 @@ cat > "$COMP_PLIST" <<EOF
 </plist>
 EOF
 
+CACHE_SCHEMA="$(sed -n 's/^DRIVER_CACHE_SCHEMA=//p' "$BUILD_DRIVER" | head -1)"
+[ -n "$CACHE_SCHEMA" ] || { echo "cannot read DRIVER_CACHE_SCHEMA from build-driver.sh" >&2; exit 2; }
+
 run_cache_fn() { # <hash|list|valid> [version] [build]
   local action="$1" ver="${2:-1.2.0}" bld="${3:-10}"
   (
@@ -128,7 +134,7 @@ run_cache_fn() { # <hash|list|valid> [version] [build]
     DERIV="$F/build-packaging-r4"
     VERSION="$ver"
     BUILD_NUMBER="$bld"
-    DRIVER_CACHE_SCHEMA=1
+    DRIVER_CACHE_SCHEMA="$CACHE_SCHEMA"
     DRIVER_CACHE_FINGERPRINT="$DERIV/driver-inputs.sha256"
     PATH="$STUBBIN:$PATH"
     STUBSTATE="$STUBSTATE"
@@ -165,6 +171,7 @@ make_pkgroot() { # <root> [binary-text]
   <key>CFBundleExecutable</key><string>$DRIVER_EXECUTABLE</string>
   <key>CFBundleShortVersionString</key><string>1.2.0</string>
   <key>CFBundleVersion</key><string>10</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict>
 </plist>
 EOF
@@ -217,6 +224,13 @@ if run_cache_fn valid >/dev/null 2>&1; then
   ok "matching fingerprint with valid bundle/pkg passes driver_cache_valid"
 else
   bad "baseline fixture was rejected by driver_cache_valid"
+fi
+
+CASES=$((CASES + 1))
+if [ "$CACHE_SCHEMA" = "2" ]; then
+  ok "driver cache schema is bumped to 2 (arm64/macOS 14 output contract)"
+else
+  bad "DRIVER_CACHE_SCHEMA is '$CACHE_SCHEMA', expected 2"
 fi
 
 # Every listed input changes the hash. Modify a copy of the whole input tree's
@@ -361,6 +375,12 @@ expect_invalid "wrong CFBundleShortVersionString invalidates cache" \
   '/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 9.9.9" "$F/$PLIST_REL" >/dev/null'
 expect_invalid "wrong CFBundleVersion invalidates cache" \
   '/usr/libexec/PlistBuddy -c "Set :CFBundleVersion 99" "$F/$PLIST_REL" >/dev/null'
+expect_invalid "missing LSMinimumSystemVersion invalidates cache" \
+  '/usr/libexec/PlistBuddy -c "Delete :LSMinimumSystemVersion" "$F/$PLIST_REL" >/dev/null'
+expect_invalid "LSMinimumSystemVersion 13.0 invalidates cache" \
+  '/usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion 13.0" "$F/$PLIST_REL" >/dev/null'
+expect_invalid "LSMinimumSystemVersion 14.1 invalidates cache" \
+  '/usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion 14.1" "$F/$PLIST_REL" >/dev/null'
 expect_invalid "non-executable driver binary invalidates cache" \
   'chmod 644 "$F/$EXEC_REL"'
 expect_invalid "missing Resources/NOTICE invalidates cache" \
@@ -379,16 +399,20 @@ expect_invalid "unexpandable driver pkg invalidates cache" \
 CASES=$((CASES + 1))
 make_fixture >/dev/null
 printf 'arm64\n' > "$STUBSTATE/lipo_archs"
-if ! run_cache_fn valid >/dev/null 2>&1; then
-  printf 'x86_64\n' > "$STUBSTATE/lipo_archs"
-  if ! run_cache_fn valid >/dev/null 2>&1; then
-    ok "missing either arm64 or x86_64 slice invalidates cache"
-  else
-    bad "x86_64-only binary was accepted"
-  fi
+if run_cache_fn valid >/dev/null 2>&1; then
+  ok "arm64-only driver binary passes the cache check"
 else
-  bad "arm64-only binary was accepted"
+  bad "arm64-only driver binary was rejected"
 fi
+for bad_archs in 'x86_64 arm64' 'x86_64' 'arm64e'; do
+  CASES=$((CASES + 1))
+  printf '%s\n' "$bad_archs" > "$STUBSTATE/lipo_archs"
+  if ! run_cache_fn valid >/dev/null 2>&1; then
+    ok "lipo -archs '$bad_archs' invalidates cache"
+  else
+    bad "lipo -archs '$bad_archs' was accepted (driver must be arm64-only)"
+  fi
+done
 rm -f "$STUBSTATE/lipo_archs"
 
 expect_invalid "codesign verification failure invalidates cache" \
@@ -428,6 +452,18 @@ if grep -qF 'if driver_cache_valid; then' "$BUILD_DRIVER" \
   ok "build-driver.sh checks the cache and removes old outputs in the full-build branch"
 else
   bad "full-build fallback wiring is missing"
+fi
+
+CASES=$((CASES + 1))
+if grep -qF 'ARCHS="arm64"' "$BUILD_DRIVER" \
+   && ! grep -qF 'ARCHS="arm64 x86_64"' "$BUILD_DRIVER" \
+   && grep -qF 'MACOSX_DEPLOYMENT_TARGET=14.0' "$BUILD_DRIVER" \
+   && grep -qF 'vtool -show-build' "$BUILD_DRIVER" \
+   && grep -qF 'driver must be arm64-only' "$BUILD_DRIVER" \
+   && grep -qF "driver minos is '\${MINOS_OUT:-unknown}', expected 14.0" "$BUILD_DRIVER"; then
+  ok "build-driver.sh builds arm64-only for macOS 14.0 and verifies the output contract"
+else
+  bad "build-driver.sh is missing the arm64-only/macOS 14.0 build or verification contract"
 fi
 
 # Order check: DRIVER_REUSED=0 -> rm -rf old outputs -> xcodebuild.

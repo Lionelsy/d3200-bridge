@@ -369,12 +369,12 @@ final class LoginItemStateTests: XCTestCase {
   }
 
   func testAvailabilityMessagesStayActionable() {
-    XCTAssertTrue(LoginItemMessage.macos12.contains("macOS 13"))
-    XCTAssertTrue(LoginItemMessage.macos12.contains("手动添加"))
     XCTAssertTrue(LoginItemMessage.notInApplications.contains("应用程序"))
     XCTAssertTrue(LoginItemMessage.invalidSignature.contains("ad-hoc"))
     XCTAssertTrue(LoginItemMessage.invalidSignature.contains("手动添加"))
     XCTAssertTrue(LoginItemMessage.requiresApproval.contains("登录项"))
+    XCTAssertFalse(LoginItemMessage.notInApplications.contains("macOS 13"))
+    XCTAssertFalse(LoginItemMessage.invalidSignature.contains("macOS 13"))
   }
 
   func testApplicationsFolderCheckComparesTheParentDirectory() {
@@ -592,7 +592,8 @@ final class LoginItemStateTests: XCTestCase {
 
   func testUnsupportedAvailabilityNeverCallsRegisterOrUnregister() {
     let service = FakeLoginItemService()
-    service.availability = .unsupported("macOS 12 不支持")
+    let unsupportedDetail = "自定义不支持原因"
+    service.availability = .unsupported(unsupportedDetail)
     let harness = LoginItemHarness(service)
 
     for enabled in [true, false] {
@@ -603,7 +604,7 @@ final class LoginItemStateTests: XCTestCase {
         )
       )
       XCTAssertEqual(payload?["status"] as? String, "unsupported")
-      XCTAssertEqual(payload?["detail"] as? String, "macOS 12 不支持")
+      XCTAssertEqual(payload?["detail"] as? String, unsupportedDetail)
     }
     XCTAssertEqual(service.registerCalls, 0)
     XCTAssertEqual(service.unregisterCalls, 0)
@@ -686,7 +687,6 @@ final class LoginItemStateTests: XCTestCase {
       LoginItemReason.requiresApproval.rawValue,
       "requiresApproval"
     )
-    XCTAssertEqual(LoginItemReason.macos12.rawValue, "macos12")
     XCTAssertEqual(
       LoginItemReason.notInApplications.rawValue,
       "notInApplications"
@@ -697,6 +697,10 @@ final class LoginItemStateTests: XCTestCase {
     )
     XCTAssertEqual(LoginItemReason.operationFailed.rawValue, "operationFailed")
     XCTAssertEqual(LoginItemReason.unavailable.rawValue, "unavailable")
+    XCTAssertNil(
+      LoginItemReason(rawValue: "macos12"),
+      "the macOS 12 reason code is gone on the macOS 14 baseline"
+    )
   }
 
   func testStateMapperAttachesReasonOnlyForRequiresApproval() {
@@ -807,9 +811,8 @@ final class LoginItemStateTests: XCTestCase {
 
   func testUnsupportedStatesDeriveReasonFromDetail() {
     let cases: [(String, LoginItemReason)] = [
-      (LoginItemMessage.macos12, .macos12),
       (LoginItemMessage.notInApplications, .notInApplications),
-      ("macOS 12 不支持", .unavailable),
+      ("自定义不支持原因", .unavailable),
       (LoginItemMessage.invalidSignature, .unavailable),
     ]
     for (detail, expected) in cases {
@@ -831,12 +834,12 @@ final class LoginItemStateTests: XCTestCase {
       )
     }
 
-    let macos12Error = LoginItemErrorMapper.state(
-      for: LoginItemOperationError.unsupported(LoginItemMessage.macos12)
+    let oldMacOS12DetailError = LoginItemErrorMapper.state(
+      for: LoginItemOperationError.unsupported("macOS 12 不支持")
     )
-    XCTAssertEqual(macos12Error.status, .unsupported)
-    XCTAssertEqual(macos12Error.reason, .macos12)
-    XCTAssertEqual(macos12Error.detail, LoginItemMessage.macos12)
+    XCTAssertEqual(oldMacOS12DetailError.status, .unsupported)
+    XCTAssertEqual(oldMacOS12DetailError.reason, .unavailable)
+    XCTAssertEqual(oldMacOS12DetailError.detail, "macOS 12 不支持")
 
     let notInAppsError = LoginItemErrorMapper.state(
       for: LoginItemOperationError.unsupported(
@@ -955,9 +958,8 @@ final class LoginItemStateTests: XCTestCase {
 
   func testChannelUnsupportedReasonFollowsTheAvailabilityDetail() {
     let cases: [(String, String)] = [
-      (LoginItemMessage.macos12, "macos12"),
       (LoginItemMessage.notInApplications, "notInApplications"),
-      ("macOS 12 不支持", "unavailable"),
+      ("自定义不支持原因", "unavailable"),
     ]
     for (detail, expectedReason) in cases {
       let service = FakeLoginItemService()

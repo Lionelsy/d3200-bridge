@@ -601,9 +601,8 @@ struct MenuBarPopoverContext: Equatable {
 }
 
 /// Holds the live AppKit view behind the SwiftUI footer button. A SwiftUI
-/// `Button` has no AppKit view of its own on the macOS 12 baseline, so the
-/// representable below publishes the backing `NSView`; `NSMenu.popUp` anchors
-/// to that view.
+/// `Button` has no AppKit view of its own, so the representable below
+/// publishes the backing `NSView`; `NSMenu.popUp` anchors to that view.
 final class MenuBarMenuAnchor {
   weak var view: NSView?
 }
@@ -638,7 +637,7 @@ struct MenuBarMenuAnchorView: NSViewRepresentable {
 
 /// Observable bridge so `update(context:)` can replace the SwiftUI state
 /// without rebuilding the hosting controller. `ObservableObject`/`@Published`
-/// work on the macOS 12 baseline; newer observation macros are not used.
+/// drive the model; newer observation macros are not used.
 final class MenuBarPopoverModel: ObservableObject {
   @Published var context: MenuBarPopoverContext
   /// The active copy table the view renders. A localization push republishes
@@ -771,8 +770,8 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
   }
 
   /// Technical spec §2.6: the popover height follows the hosting view's
-  /// fitting size, clamped to 120–360. macOS 12 has no content-sizing option
-  /// on NSHostingController, so the size is pushed explicitly.
+  /// fitting size, clamped to 120–360. The size is pushed explicitly rather
+  /// than relying on NSHostingController content sizing.
   func updateContentSize() {
     guard let view = popover.contentViewController?.view else { return }
 #if DEBUG
@@ -792,9 +791,8 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
 
   /// SwiftUI applies a model change during the next layout pass, so a
   /// same-turn `fittingSize` would measure the previous tree. Measuring one
-  /// run-loop turn later is the portable form on the macOS 12 baseline; a
-  /// same-turn measurement happens to work on some newer systems but is not
-  /// relied on here.
+  /// run-loop turn later avoids that; a same-turn measurement happens to work
+  /// in some cases but is not relied on here.
   private func updateContentSizeDeferred() {
     DispatchQueue.main.async { [weak self] in
       self?.updateContentSize()
@@ -1759,18 +1757,12 @@ struct MenuBarPopoverView: View {
       .accessibilityIdentifier("menubar.popover.profile")
   }
 
-  /// On macOS 13 and later the caption is attempted first and the chip-only
-  /// row is the fallback. Older systems keep the caption row; every label is
-  /// still capped at one line.
-  @ViewBuilder
+  /// The caption is attempted first and the chip-only row is the fallback;
+  /// every label is still capped at one line.
   private var profileRowLayout: some View {
-    if #available(macOS 13.0, *) {
-      ViewThatFits(in: .horizontal) {
-        profileRowContent(showLabel: true)
-        profileRowContent(showLabel: false)
-      }
-    } else {
+    ViewThatFits(in: .horizontal) {
       profileRowContent(showLabel: true)
+      profileRowContent(showLabel: false)
     }
   }
 

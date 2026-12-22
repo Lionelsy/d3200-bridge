@@ -76,7 +76,7 @@ OUT="$DIST/r4"
 DERIV="$ROOT/build-packaging-r4"
 VERSION=1.2.0
 BUILD_NUMBER=10
-DRIVER_CACHE_SCHEMA=1
+DRIVER_CACHE_SCHEMA=2
 DRIVER_CACHE_FINGERPRINT="$DERIV/driver-inputs.sha256"
 PATH="$STUBBIN:$PATH"
 export PATH
@@ -185,6 +185,7 @@ esac
   <key>CFBundleExecutable</key><string>$driverExecutable</string>
   <key>CFBundleShortVersionString</key><string>1.2.0</string>
   <key>CFBundleVersion</key><string>10</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict>
 </plist>
 ''');
@@ -245,7 +246,7 @@ _CacheFixture _fixture({bool withExtraScript = false}) {
   lipo.writeAsStringSync(
     '#!/bin/bash\n'
     '[ "\${1:-}" = "-archs" ] || exit 1\n'
-    'printf "x86_64 arm64\\n"\n',
+    'printf "arm64\\n"\n',
   );
   final codesign = File('${stubBin.path}/codesign');
   codesign.writeAsStringSync('#!/bin/bash\nexit 0\n');

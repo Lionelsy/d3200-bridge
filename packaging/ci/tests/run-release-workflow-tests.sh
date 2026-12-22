@@ -3,14 +3,16 @@
 #
 # Part 1 parses .github/workflows/release-build.yml and release-upload.yml with
 # the system Ruby YAML parser and asserts the frozen-source, read/write split,
-# Draft-only and no-signing/no-secrets properties. It also locks every action
-# step to an approved full-SHA release with a matching version comment and
-# rejects retired Node 20 pins.
+# Draft-only, arm64/macOS 14 Swift MLX helper contract and no-signing/no-secrets
+# properties. It also locks every action step to an approved full-SHA release
+# with a matching version comment and rejects retired Node 20 pins.
 #
 # Part 2 copies the real staging script and helper into a throwaway git fixture
-# and exercises stage/verify: success, exact checksum set, tamper/extra/missing
-# rejection, source/tag mismatch and non-empty output refusal. It never touches
-# the real repository's dist/, git refs or working tree.
+# and exercises stage/verify: success, exact checksum set, new MLX manifest
+# fields and arm64/macOS 14 disclosures, legacy manifest/disclosure rejection,
+# tamper/extra/missing rejection, source/tag mismatch and non-empty output
+# refusal. It never touches the real repository's dist/, git refs or working
+# tree.
 #
 # Final line: RELEASE WORKFLOW TESTS: ALL PASS | FAILURES PRESENT
 
@@ -224,8 +226,13 @@ check(failures,
       !b_build_run.include?("PCM2TEXT_ENGINE_MODE") &&
         !b_build_run.include?("--precompiled") &&
         !b_build_run.include?("--from-source") &&
-        !b_build_run.include?("build-engine.sh --"),
-      "build step has no legacy precompiled/engine-mode build flags")
+        !b_build_run.include?("build-engine.sh --") &&
+        !b_build_run.include?("bash engine/build-helper.sh") &&
+        !b_build_run.include?("./engine/build-helper.sh"),
+      "build step has no legacy precompiled/engine-mode build flags and uses packaging/build-engine.sh")
+check(failures,
+      !b_build_run.include?("x86_64") && !b_build_run.include?("lipo -create"),
+      "build step has no x86_64 or universal lipo build")
 check(failures,
       b_build_lines.include?("git checkout HEAD -- soundcore-manager/macos/Podfile.lock"),
       "build step still restores Podfile.lock before the frozen-tree check")
@@ -234,6 +241,13 @@ check(failures,
         b_build_run.include?("release-assets.sh stage") &&
         b_build_run.include?("release-assets.sh verify"),
       "build step verifies the deployable artifact and stages/verifies release assets")
+unless [plain_installer, "bash packaging/verify-r4.sh --require-deployable",
+        "release-assets.sh stage", "release-assets.sh verify"].any? { |s| b_build_run.index(s).nil? }
+  order = [plain_installer, "bash packaging/verify-r4.sh --require-deployable",
+           "release-assets.sh stage", "release-assets.sh verify"].map { |s| b_build_run.index(s) }
+  check(failures, order.each_cons(2).all? { |a, b| a < b },
+        "build step runs installer -> verify-r4 --require-deployable -> release-assets stage -> verify in order")
+end
 b_upload = b_steps.find { |s| s["uses"].to_s.start_with?("actions/upload-artifact@") }
 check(failures,
       !b_upload.nil? &&
@@ -252,7 +266,11 @@ b_raw = File.read(build_path)
   "killall",
   "macos-latest",
   "macos-15",
+  "x86_64",
   "xcode-select",
+  "xcrun metal",
+  "MetalToolchain",
+  "xcodebuild -downloadComponent",
   "PCM2TEXT_ENGINE_MODE",
   "--precompiled",
 ].each do |tok|
@@ -495,6 +513,8 @@ built_at=2026-12-17T00:00:00Z
 driver_sha256=0000000000000000000000000000000000000000000000000000000000000000
 driver_source=dist/r4/$DRIVER_NAME
 pcm2text_sha256=1111111111111111111111111111111111111111111111111111111111111111
+pcm2text_source=mlx-swift
+pcm2text_mlx=mlx-swift 0.33.1 / mlx-audio-swift v0.2.2
 app_aot_marker=helper args parent-pid
 app_name=$APP_NAME
 EOF
@@ -538,8 +558,14 @@ if [ -n "$SHA" ] && OUT_TEXT="$(bash "$FIX/packaging/ci/release-assets.sh" stage
     && grep -qF '未公证' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF 'SHA256SUMS.txt' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF 'GPL-3.0-only' "$OUT_DIR/RELEASE-NOTES.md" \
+    && grep -qF 'Corresponding Source' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF '全部软件依赖均采用 OSI 认可的开源许可' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF 'pcm2text' "$OUT_DIR/RELEASE-NOTES.md" \
+    && grep -qF 'MLX' "$OUT_DIR/RELEASE-NOTES.md" \
+    && grep -qF 'safetensors' "$OUT_DIR/RELEASE-NOTES.md" \
+    && grep -qF '0.57–2.47 GB' "$OUT_DIR/RELEASE-NOTES.md" \
+    && grep -qF 'arm64' "$OUT_DIR/RELEASE-NOTES.md" \
+    && grep -qF 'macOS 14' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF '模型权重' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF '真机' "$OUT_DIR/RELEASE-NOTES.md" \
     && ! grep -qF '{{' "$OUT_DIR/RELEASE-NOTES.md" \
@@ -704,6 +730,23 @@ if [ -n "$SHA" ]; then
     case_bad "verify accepted release notes missing a required disclosure"
   fi
 
+  disclosure_index=0
+  for disclosure in 'Corresponding Source' 'MLX' 'safetensors' '0.57–2.47 GB' 'arm64' 'macOS 14'; do
+    disclosure_index=$((disclosure_index + 1))
+    disclosure_dir="$WORK/assets-missing-disclosure-$disclosure_index"
+    cp -R "$OUT_DIR" "$disclosure_dir"
+    DISCLOSURE_TOKEN="$disclosure" "$RUBY" -e \
+      'token=ENV.fetch("DISCLOSURE_TOKEN"); s=File.read(ARGV[0]); s=s.gsub(token, "REDACTED"); File.write(ARGV[0], s)' \
+      "$disclosure_dir/RELEASE-NOTES.md"
+    refresh_sums "$disclosure_dir"
+    if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+      "$disclosure_dir" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+      case_ok "verify rejects release notes missing the required disclosure: $disclosure"
+    else
+      case_bad "verify accepted release notes missing the required disclosure: $disclosure"
+    fi
+  done
+
   cp -R "$OUT_DIR" "$WORK/assets-placeholder"
   printf '\n{{TAG}}\n' >> "$WORK/assets-placeholder/RELEASE-NOTES.md"
   refresh_sums "$WORK/assets-placeholder"
@@ -734,6 +777,50 @@ if [ -n "$SHA" ]; then
     case_ok "verify rejects an invalid build-manifest pcm2text_sha256"
   else
     case_bad "verify accepted an invalid build-manifest pcm2text_sha256"
+  fi
+
+  cp -R "$OUT_DIR" "$WORK/assets-legacy-backend-mode"
+  printf 'pcm2text_backend_mode=prebuilt-dlopen\n' \
+    >> "$WORK/assets-legacy-backend-mode/build-manifest.txt"
+  refresh_sums "$WORK/assets-legacy-backend-mode"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$WORK/assets-legacy-backend-mode" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects the removed pcm2text_backend_mode manifest field"
+  else
+    case_bad "verify accepted the removed pcm2text_backend_mode manifest field"
+  fi
+
+  cp -R "$OUT_DIR" "$WORK/assets-bad-pcm2text-source"
+  "$RUBY" -e 's=File.read(ARGV[0]); s=s.sub(/^pcm2text_source=.*$/, "pcm2text_source=transcribe.cpp"); File.write(ARGV[0], s)' \
+    "$WORK/assets-bad-pcm2text-source/build-manifest.txt"
+  refresh_sums "$WORK/assets-bad-pcm2text-source"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$WORK/assets-bad-pcm2text-source" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects a non-MLX pcm2text_source manifest field"
+  else
+    case_bad "verify accepted a non-MLX pcm2text_source manifest field"
+  fi
+
+  cp -R "$OUT_DIR" "$WORK/assets-missing-pcm2text-mlx"
+  "$RUBY" -e 'lines=File.readlines(ARGV[0]).reject { |l| l.start_with?("pcm2text_mlx=") }; File.write(ARGV[0], lines.join)' \
+    "$WORK/assets-missing-pcm2text-mlx/build-manifest.txt"
+  refresh_sums "$WORK/assets-missing-pcm2text-mlx"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$WORK/assets-missing-pcm2text-mlx" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects a missing pcm2text_mlx manifest field"
+  else
+    case_bad "verify accepted a missing pcm2text_mlx manifest field"
+  fi
+
+  cp -R "$OUT_DIR" "$WORK/assets-bad-pcm2text-mlx"
+  "$RUBY" -e 's=File.read(ARGV[0]); s=s.sub(/^pcm2text_mlx=.*$/, "pcm2text_mlx=mlx-swift 0.0.0 / mlx-audio-swift v0.0.0"); File.write(ARGV[0], s)' \
+    "$WORK/assets-bad-pcm2text-mlx/build-manifest.txt"
+  refresh_sums "$WORK/assets-bad-pcm2text-mlx"
+  if ! bash "$FIX/packaging/ci/release-assets.sh" verify \
+    "$WORK/assets-bad-pcm2text-mlx" "$SHA" "v1.2.3" >/dev/null 2>&1; then
+    case_ok "verify rejects a wrong pcm2text_mlx manifest field"
+  else
+    case_bad "verify accepted a wrong pcm2text_mlx manifest field"
   fi
 
   cp -R "$OUT_DIR" "$WORK/assets-bad-licenses"

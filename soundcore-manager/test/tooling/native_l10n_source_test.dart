@@ -202,8 +202,8 @@ void main() {
               (hit) => hit.line >= messageStart && hit.line <= messageEnd,
             )
             .length,
-        6,
-        reason: 'the four compatibility messages use six literal fragments',
+        4,
+        reason: 'the three compatibility messages use four literal fragments',
       );
       expect(
         hits
@@ -217,7 +217,7 @@ void main() {
         1,
         reason: 'XCTest registration guard message',
       );
-      expect(hits, hasLength(10));
+      expect(hits, hasLength(8));
     });
 
     test('MenuBarPopover.swift keeps only frozen labels and separators', () {

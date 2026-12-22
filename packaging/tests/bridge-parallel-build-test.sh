@@ -1,14 +1,15 @@
 #!/bin/bash
-# Parallel universal-bridge compile tests for packaging/build-installer.sh.
+# arm64-only bridge compile tests for packaging/build-installer.sh.
 #
-# build_universal_bridge() is lifted verbatim and run with PATH-stubbed
-# swiftc/lipo:
-#   - both architecture slices are actually launched concurrently (each stub
-#     only finishes after observing the other slice has started);
-#   - the two invocations use distinct PIDs and the expected -target / flags;
-#   - lipo is called once with both slice paths after both succeed;
-#   - when one or both swiftc calls fail, both wait calls still run, both logs
-#     are printed, the failure status is returned and lipo is not invoked.
+# build_bridge() is lifted verbatim and run with PATH-stubbed swiftc and a lipo
+# stub that records (and fails) any invocation. The product targets arm64 on
+# macOS 14.0 only, so the contract is:
+#   - exactly one swiftc invocation with -O -swift-version 5
+#     -target arm64-apple-macos14.0, the five bridge sources and the
+#     AVFoundation/CoreAudio frameworks, writing "$WORK/pcm2blackhole";
+#   - no x86_64 slice, no macOS 12 target and no lipo step;
+#   - a non-zero swiftc status is returned, the compiler log is printed, the
+#     partial output is not left in place and lipo is never called.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -25,11 +26,11 @@ ok()  { printf 'OK    %s\n' "$*"; }
 bad() { printf 'BAD   %s\n' "$*"; FAIL=1; }
 
 FN="$(awk '
-  /^build_universal_bridge\(\) \{/ { flag=1 }
+  /^build_bridge\(\) \{/ { flag=1 }
   flag { print }
   flag && /^\}$/ { exit }
 ' "$BUILD_INSTALLER")"
-[ -n "$FN" ] || { echo "cannot extract build_universal_bridge" >&2; exit 2; }
+[ -n "$FN" ] || { echo "cannot extract build_bridge" >&2; exit 2; }
 
 # ---- stubs -------------------------------------------------------------------
 STUBBIN="$WORK/stubbin"
@@ -49,44 +50,23 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
-arch="${target%%-*}"
-other="arm64"
-[ "$arch" = "arm64" ] && other="x86_64"
 printf 'start pid=%s target=%s args=%s\n' "$$" "$target" "$args" >> "$BRIDGE_TEST_DIR/swiftc.log"
-: > "$BRIDGE_TEST_DIR/started-$arch"
-i=0
-while [ ! -f "$BRIDGE_TEST_DIR/started-$other" ] && [ "$i" -lt 100 ]; do
-  /bin/sleep 0.02
-  i=$((i + 1))
-done
-if [ -f "$BRIDGE_TEST_DIR/started-$other" ]; then
-  printf 'overlap pid=%s target=%s\n' "$$" "$target" >> "$BRIDGE_TEST_DIR/swiftc.log"
-fi
-printf 'compile %s pid=%s\n' "$target" "$$"
-if [ -f "$BRIDGE_TEST_DIR/fail-$arch" ]; then
-  printf '%s simulated failure\n' "$arch" >&2
-  exit "$(cat "$BRIDGE_TEST_DIR/fail-$arch")"
+if [ -f "$BRIDGE_TEST_DIR/fail" ]; then
+  rc="$(cat "$BRIDGE_TEST_DIR/fail")"
+  printf '%s simulated failure\n' "$target" >&2
+  exit "$rc"
 fi
 if [ -n "$out" ]; then
   printf 'slice %s\n' "$target" > "$out"
 fi
+printf 'compile %s pid=%s\n' "$target" "$$"
 exit 0
 EOF
 cat > "$STUBBIN/lipo" <<'EOF'
 #!/bin/bash
 printf 'lipo %s\n' "$*" >> "$BRIDGE_TEST_DIR/lipo.log"
-out=""
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "-output" ]; then out="$a"; fi
-  prev="$a"
-done
-if [ -f "$BRIDGE_TEST_DIR/lipo-fail" ]; then
-  echo "simulated lipo failure" >&2
-  exit 1
-fi
-[ -n "$out" ] && printf 'universal fixture\n' > "$out"
-exit 0
+echo "lipo must not be invoked for the arm64-only bridge" >&2
+exit 99
 EOF
 chmod +x "$STUBBIN/swiftc" "$STUBBIN/lipo"
 
@@ -117,133 +97,105 @@ run_build() { # <case-name>; sets RC, combined output in $WORK/<case>.out
     printf '// resampler\n' > "$RESAMPLER_SRC"
     PATH="$STUBBIN:$PATH"
     export PATH BRIDGE_TEST_DIR
-    build_universal_bridge
+    build_bridge
   ) > "$WORK/$name.out" 2>&1
   RC=$?
   set -e
 }
 
-# ---- 1. success: concurrent slices and one lipo ------------------------------
+# ---- 1. success: one arm64 macOS 14 swiftc call, no lipo ---------------------
 reset_case_env
 run_build success
 CASES=$((CASES + 1))
 CW="$WORK/case-success"
 if [ "$RC" -eq 0 ] \
-   && [ -f "$CW/work/bridge-arm64" ] \
-   && [ -f "$CW/work/bridge-x86_64" ] \
    && [ -f "$CW/work/pcm2blackhole" ] \
-   && [ "$(grep -c '^start ' "$TESTDIR/swiftc.log")" -eq 2 ] \
-   && [ "$(grep -c '^overlap ' "$TESTDIR/swiftc.log")" -eq 2 ] \
-   && [ "$(awk '/^start /{print $2}' "$TESTDIR/swiftc.log" | sort -u | wc -l | tr -d ' ')" -eq 2 ] \
-   && grep -qF 'target=arm64-apple-macos12.0' "$TESTDIR/swiftc.log" \
-   && grep -qF 'target=x86_64-apple-macos12.0' "$TESTDIR/swiftc.log" \
+   && grep -qxF 'slice arm64-apple-macos14.0' "$CW/work/pcm2blackhole" \
+   && [ ! -e "$CW/work/bridge-arm64" ] \
+   && [ ! -e "$CW/work/bridge-x86_64" ] \
+   && [ "$(grep -c '^start ' "$TESTDIR/swiftc.log")" -eq 1 ] \
+   && [ "$(awk '/^start /{print $2}' "$TESTDIR/swiftc.log" | sort -u | wc -l | tr -d ' ')" -eq 1 ] \
+   && grep -qF 'target=arm64-apple-macos14.0' "$TESTDIR/swiftc.log" \
+   && [ ! -e "$TESTDIR/lipo.log" ] \
    && [ ! -s "$WORK/success.out" ]; then
-  ok "arm64 and x86_64 swiftc slices overlap concurrently with distinct PIDs"
+  ok "single arm64-apple-macos14.0 swiftc call produces pcm2blackhole without lipo"
 else
-  bad "parallel swiftc success case failed (rc=$RC)"
+  bad "arm64 build success case failed (rc=$RC)"
   printf '      --- swiftc.log ---\n'
   sed 's/^/      /' "$TESTDIR/swiftc.log" 2>/dev/null || true
   sed 's/^/      /' "$WORK/success.out" 2>/dev/null || true
 fi
 
 CASES=$((CASES + 1))
-if [ -f "$TESTDIR/lipo.log" ] \
-   && [ "$(wc -l < "$TESTDIR/lipo.log" | tr -d ' ')" -eq 1 ] \
-   && grep -qF -- "-create $CW/work/bridge-arm64 $CW/work/bridge-x86_64 -output $CW/work/pcm2blackhole" "$TESTDIR/lipo.log"; then
-  ok "lipo is invoked once with both slice paths and the final output path"
-else
-  bad "lipo invocation mismatch"
-  cat "$TESTDIR/lipo.log" 2>/dev/null | sed 's/^/      /' || true
-fi
-
-CASES=$((CASES + 1))
 if grep -qF 'args=-O -swift-version 5' "$TESTDIR/swiftc.log" \
-   && [ "$(grep -cF -- '-framework AVFoundation -framework CoreAudio' "$TESTDIR/swiftc.log")" -eq 2 ]; then
-  ok "both swiftc invocations keep the production flags and frameworks"
+   && [ "$(grep -cF -- '-framework AVFoundation -framework CoreAudio' "$TESTDIR/swiftc.log")" -eq 1 ]; then
+  ok "swiftc invocation keeps the production flags and frameworks"
 else
   bad "swiftc flags/frameworks changed"
   sed 's/^/      /' "$TESTDIR/swiftc.log" 2>/dev/null || true
 fi
 
 CASES=$((CASES + 1))
-if [ "$(grep -cF -- 'BridgePolicy.swift' "$TESTDIR/swiftc.log")" -eq 2 ] \
-   && [ "$(grep -cF -- 'BridgeSelfTest.swift' "$TESTDIR/swiftc.log")" -eq 2 ]; then
-  ok "both swiftc invocations compile BridgePolicy.swift and BridgeSelfTest.swift"
+missing_src=""
+for src in main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift; do
+  if [ "$(grep -cF -- "$src" "$TESTDIR/swiftc.log")" -ne 1 ]; then
+    missing_src="$missing_src $src"
+  fi
+done
+if [ -z "$missing_src" ]; then
+  ok "swiftc invocation compiles all five bridge sources once"
 else
-  bad "swiftc source list is missing BridgePolicy.swift or BridgeSelfTest.swift"
+  bad "swiftc source list is missing or repeats:$missing_src"
   sed 's/^/      /' "$TESTDIR/swiftc.log" 2>/dev/null || true
 fi
 
-# ---- 2. arm64 failure: report both logs, no lipo ------------------------------
+CASES=$((CASES + 1))
+if ! grep -qE 'x86_64|macos12' "$TESTDIR/swiftc.log" \
+   && ! printf '%s\n' "$FN" | grep -qE 'x86_64|lipo|macos12'; then
+  ok "build_bridge has no x86_64 slice, lipo step or macOS 12 target"
+else
+  bad "build_bridge still references x86_64, lipo or macOS 12"
+fi
+
+# ---- 2. failure: non-zero status, log tail printed, no output, no lipo -------
 reset_case_env
-printf '3\n' > "$TESTDIR/fail-arm64"
-run_build armfail
+printf '3\n' > "$TESTDIR/fail"
+run_build fail
 CASES=$((CASES + 1))
 if [ "$RC" -ne 0 ] \
-   && grep -qF 'swiftc failed (arm64 rc=3, x86_64 rc=0)' "$WORK/armfail.out" \
-   && grep -qF "swiftc-arm64.log" "$WORK/armfail.out" \
-   && grep -qF "swiftc-x86_64.log" "$WORK/armfail.out" \
-   && grep -qF 'arm64 simulated failure' "$WORK/armfail.out" \
-   && grep -qF 'x86_64-apple-macos12.0' "$WORK/armfail.out" \
+   && grep -qF 'swiftc failed (arm64 rc=3)' "$WORK/fail.out" \
+   && grep -qF "swiftc-arm64.log" "$WORK/fail.out" \
+   && grep -qF 'arm64-apple-macos14.0 simulated failure' "$WORK/fail.out" \
+   && [ ! -e "$WORK/case-fail/work/pcm2blackhole" ] \
    && [ ! -e "$TESTDIR/lipo.log" ] \
-   && [ "$(grep -c '^start ' "$TESTDIR/swiftc.log")" -eq 2 ]; then
-  ok "arm64 swiftc failure waits for x86_64, prints both logs and skips lipo"
+   && [ "$(grep -c '^start ' "$TESTDIR/swiftc.log")" -eq 1 ]; then
+  ok "swiftc failure propagates status, prints the compiler log and skips lipo"
 else
-  bad "arm64 failure handling failed (rc=$RC)"
-  sed 's/^/      /' "$WORK/armfail.out" 2>/dev/null || true
+  bad "failure handling failed (rc=$RC)"
+  sed 's/^/      /' "$WORK/fail.out" 2>/dev/null || true
 fi
 
-# ---- 3. x86_64 failure: report both logs, no lipo -----------------------------
-reset_case_env
-printf '4\n' > "$TESTDIR/fail-x86_64"
-run_build x86fail
+# ---- 3. static wiring in build-installer.sh ----------------------------------
 CASES=$((CASES + 1))
-if [ "$RC" -ne 0 ] \
-   && grep -qF 'swiftc failed (arm64 rc=0, x86_64 rc=4)' "$WORK/x86fail.out" \
-   && grep -qF "swiftc-arm64.log" "$WORK/x86fail.out" \
-   && grep -qF "swiftc-x86_64.log" "$WORK/x86fail.out" \
-   && grep -qF 'x86_64 simulated failure' "$WORK/x86fail.out" \
-   && grep -qF 'arm64-apple-macos12.0' "$WORK/x86fail.out" \
-   && [ ! -e "$TESTDIR/lipo.log" ] \
-   && [ "$(grep -c '^start ' "$TESTDIR/swiftc.log")" -eq 2 ]; then
-  ok "x86_64 swiftc failure waits for arm64, prints both logs and skips lipo"
+if grep -qF 'build_bridge()' "$BUILD_INSTALLER" \
+   && grep -qF 'if ! build_bridge; then' "$BUILD_INSTALLER" \
+   && grep -qF 'swiftc -O -swift-version 5 -target arm64-apple-macos14.0' "$BUILD_INSTALLER" \
+   && grep -qF 'echo "==> 2/5 Building arm64 bridge"' "$BUILD_INSTALLER"; then
+  ok "build-installer.sh wires the arm64 macOS 14 build_bridge step"
 else
-  bad "x86_64 failure handling failed (rc=$RC)"
-  sed 's/^/      /' "$WORK/x86fail.out" 2>/dev/null || true
+  bad "build-installer.sh does not call the arm64 macOS 14 build_bridge step"
 fi
 
-# ---- 4. both fail: both return codes reported, no lipo ------------------------
-reset_case_env
-printf '5\n' > "$TESTDIR/fail-arm64"
-printf '6\n' > "$TESTDIR/fail-x86_64"
-run_build bothfail
 CASES=$((CASES + 1))
-if [ "$RC" -ne 0 ] \
-   && grep -qF 'swiftc failed (arm64 rc=5, x86_64 rc=6)' "$WORK/bothfail.out" \
-   && grep -qF 'arm64 simulated failure' "$WORK/bothfail.out" \
-   && grep -qF 'x86_64 simulated failure' "$WORK/bothfail.out" \
-   && [ ! -e "$TESTDIR/lipo.log" ]; then
-  ok "both swiftc failures report both return codes and skip lipo"
+if grep -qF 'build_universal_bridge' "$BUILD_INSTALLER" \
+   || grep -qE 'x86_64-apple-macos|lipo -create' "$BUILD_INSTALLER"; then
+  bad "build-installer.sh still builds a universal bridge or lipos slices"
 else
-  bad "both-fail handling failed (rc=$RC)"
-  sed 's/^/      /' "$WORK/bothfail.out" 2>/dev/null || true
-fi
-
-# ---- 5. lipo failure propagates non-zero --------------------------------------
-reset_case_env
-touch "$TESTDIR/lipo-fail"
-run_build lipofail
-CASES=$((CASES + 1))
-if [ "$RC" -ne 0 ] && [ -f "$TESTDIR/lipo.log" ] \
-   && grep -qF 'simulated lipo failure' "$WORK/lipofail.out"; then
-  ok "lipo failure propagates a non-zero status"
-else
-  bad "lipo failure handling failed (rc=$RC)"
-  sed 's/^/      /' "$WORK/lipofail.out" 2>/dev/null || true
+  ok "build-installer.sh has no universal bridge compile or lipo -create"
 fi
 
 if [ "$FAIL" -eq 0 ]; then
-  echo "BRIDGE PARALLEL BUILD TESTS: ALL PASS ($CASES checks, lifted function, stub swiftc/lipo)"
+  echo "BRIDGE PARALLEL BUILD TESTS: ALL PASS ($CASES checks, lifted build_bridge, stub swiftc/lipo)"
 else
   echo "BRIDGE PARALLEL BUILD TESTS: FAILURES PRESENT" >&2
   exit 1

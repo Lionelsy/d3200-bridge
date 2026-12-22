@@ -15,7 +15,6 @@ import '../l10n/app_l10n.dart';
 /// never translated and unknown codes are ignored.
 enum LoginItemReason {
   requiresApproval,
-  macos12,
   notInApplications,
   invalidSignature,
   operationFailed,
@@ -47,7 +46,8 @@ enum LoginItemStatus {
   /// must not become permanently dead.
   notRegistered,
 
-  /// macOS 12, a non-macOS host, or a build without the native channel.
+  /// The app is outside /Applications, the host is not macOS, or the build
+  /// has no native channel.
   unsupported,
 
   /// The system answered with an error (for example an ad-hoc signature).
@@ -109,7 +109,6 @@ class LoginItemState {
   String? localizedDetail(AppLocalizations l) {
     return switch (reason) {
       LoginItemReason.requiresApproval => l.loginItemRequiresApproval,
-      LoginItemReason.macos12 => l.loginItemMacos12,
       LoginItemReason.notInApplications => l.loginItemNotInApplications,
       LoginItemReason.invalidSignature => l.loginItemInvalidSignature,
       LoginItemReason.operationFailed => _localizedOperationFailed(l),
@@ -150,8 +149,8 @@ abstract class LoginItemService {
 ///
 /// Native contract (implemented by the macOS Runner):
 /// - `status` → `{status: <enabled|requiresApproval|notRegistered|unsupported|
-///   error>, detail?: String, reason?: <requiresApproval|macos12|
-///   notInApplications|invalidSignature|operationFailed|unavailable>,
+///   error>, detail?: String, reason?: <requiresApproval|notInApplications|
+///   invalidSignature|operationFailed|unavailable>,
 ///   errorText?: String, errorCode?: String}`
 /// - `setEnabled` with `{enabled: bool}` → same shape
 /// - `openSettings` → bool

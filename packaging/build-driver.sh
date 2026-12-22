@@ -1,8 +1,9 @@
 #!/bin/bash
-# Builds the "soundcore Work" HAL virtual audio driver (universal, Release) and
-# a standalone driver pkg. Build only: this script never installs anything.
+# Builds the "soundcore Work" HAL virtual audio driver (arm64-only, macOS 14,
+# Release) and a standalone driver pkg. Build only: this script never installs
+# anything.
 #
-#   dist/r4/D3200Mic.driver                 universal BlackHole bundle, renamed
+#   dist/r4/D3200Mic.driver                 arm64 BlackHole bundle, renamed
 #   dist/r4/D3200Mic-Driver.pkg             pkgbuild output (payload under HAL)
 #
 # Never calls sudo, never writes /Library/Audio/Plug-Ins/HAL, never reloads
@@ -124,7 +125,7 @@ inject_driver_plist_versions() { # <plist> <short-version> <build-number>
 # The driver bundle and pkg are reused only when every build input, the version
 # pair, the Xcode toolchain and every output invariant match. Any mismatch
 # falls back to a full build after removing the old outputs.
-DRIVER_CACHE_SCHEMA=1
+DRIVER_CACHE_SCHEMA=2
 DRIVER_CACHE_FINGERPRINT="$DERIV/driver-inputs.sha256"
 
 list_driver_inputs() {
@@ -186,10 +187,11 @@ driver_cache_valid() {
   [ "$(plutil -extract CFBundleExecutable raw -o - "$plist" 2>/dev/null || true)" = "$DRIVER_EXECUTABLE" ] || return 1
   [ "$(plutil -extract CFBundleShortVersionString raw -o - "$plist" 2>/dev/null || true)" = "$VERSION" ] || return 1
   [ "$(plutil -extract CFBundleVersion raw -o - "$plist" 2>/dev/null || true)" = "$BUILD_NUMBER" ] || return 1
+  [ "$(plutil -extract LSMinimumSystemVersion raw -o - "$plist" 2>/dev/null || true)" = "14.0" ] || return 1
   [ -f "$exec_path" ] && [ -x "$exec_path" ] || return 1
   archs="$(lipo -archs "$exec_path" 2>/dev/null || true)"
-  case "$archs" in *arm64*) ;; *) return 1 ;; esac
-  case "$archs" in *x86_64*) ;; *) return 1 ;; esac
+  archs="$(printf '%s' "$archs" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
+  [ "$archs" = "arm64" ] || return 1
   codesign --verify --deep --strict "$bundle" >/dev/null 2>&1 || return 1
   for res_file in LICENSE NOTICE D3200Mic.icns; do
     [ -f "$bundle/Contents/Resources/$res_file" ] || return 1
@@ -385,7 +387,7 @@ if driver_cache_valid; then
   touch "$OUT/$DRIVER_PKG_NAME"
 else
   DRIVER_REUSED=0
-  step "2/9 Building BlackHole (Release, arm64 + x86_64)"
+  step "2/9 Building BlackHole (Release, arm64-only, macOS 14.0)"
   rm -rf "$DERIV" "$OUT/$DRIVER_NAME" "$OUT/$DRIVER_PKG_NAME"
   mkdir -p "$OUT"
   xcodebuild \
@@ -395,8 +397,9 @@ else
     SYMROOT="$DERIV" \
     OBJROOT="$DERIV/obj" \
     CONFIGURATION_BUILD_DIR="$DERIV/Release" \
-    ARCHS="arm64 x86_64" \
+    ARCHS="arm64" \
     ONLY_ACTIVE_ARCH=NO \
+    MACOSX_DEPLOYMENT_TARGET=14.0 \
     PRODUCT_BUNDLE_IDENTIFIER="$DRIVER_BUNDLE_ID" \
     CODE_SIGNING_ALLOWED=NO \
     CODE_SIGNING_REQUIRED=NO \
@@ -480,17 +483,23 @@ codesign --force --deep -s - "$OUT/$DRIVER_NAME"
 codesign --verify --deep --strict --verbose=2 "$OUT/$DRIVER_NAME"
 
 # ------------------------------------------------------------- 7. arch / name
-step "7/9 Verifying architectures and device name"
+step "7/9 Verifying architecture, minimum macOS and device name"
+command -v vtool >/dev/null 2>&1 || fail "required tool not found: vtool"
 ARCHS_OUT="$(lipo -archs "$EXEC")"
 echo "    lipo -archs: $ARCHS_OUT"
-case "$ARCHS_OUT" in
-  *arm64*) ;;
-  *) fail "arm64 slice missing" ;;
-esac
-case "$ARCHS_OUT" in
-  *x86_64*) ;;
-  *) fail "x86_64 slice missing" ;;
-esac
+NORM_ARCHS="$(printf '%s' "$ARCHS_OUT" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
+if printf '%s' "$NORM_ARCHS" | grep -q 'x86_64'; then
+  fail "driver must be arm64-only (lipo -archs: $ARCHS_OUT)"
+fi
+[ "$NORM_ARCHS" = "arm64" ] || fail "arm64 slice missing (lipo -archs: ${ARCHS_OUT:-empty})"
+MINOS_OUT="$(vtool -show-build "$EXEC" 2>/dev/null | awk '
+  $1 == "platform" { in_macos = ($2 == "MACOS"); next }
+  $1 == "minos" && in_macos { print $2; exit }
+')"
+if [ "$MINOS_OUT" != "14.0" ]; then
+  fail "driver minos is '${MINOS_OUT:-unknown}', expected 14.0 (MACOSX_DEPLOYMENT_TARGET=14.0)"
+fi
+echo "    architecture: arm64-only, minos: $MINOS_OUT"
 STRINGS="$(strings -a "$EXEC")"
 if ! printf '%s' "$STRINGS" | grep -F -- "$DEVICE_NAME" >/dev/null; then
   fail "binary does not contain \"$DEVICE_NAME\""

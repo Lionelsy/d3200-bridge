@@ -1066,7 +1066,7 @@ void main() {
     final channelSource =
         channelStart < 0 ? '' : windowSource.substring(channelStart);
 
-    test('keeps the macOS 13 pane and falls back below macOS 13', () {
+    test('uses the macOS 14 Sound-Settings pane with no legacy fallback', () {
       expect(channelStart, isNonNegative);
       expect(
         channelSource,
@@ -1076,26 +1076,51 @@ void main() {
       );
       expect(
         channelSource,
-        contains('x-apple.systempreferences:com.apple.preference.sound?input'),
-        reason: 'macOS 12 has no Sound-Settings extension pane',
+        isNot(
+          contains(
+            'x-apple.systempreferences:com.apple.preference.sound?input',
+          ),
+        ),
+        reason: 'the macOS 14 baseline has no legacy preference pane',
       );
-      final usesRuntimeVersion = channelSource.contains(
-        'ProcessInfo.processInfo.operatingSystemVersion.majorVersion',
-      );
-      final usesAvailability = channelSource.contains('#available(macOS 13');
       expect(
-        usesRuntimeVersion || usesAvailability,
-        isTrue,
-        reason: 'the pane must follow the running macOS version',
+        RegExp(r'[#@]available\(\s*macOS\s+1[0-3](?:\.|\s|,|\))')
+            .hasMatch(channelSource),
+        isFalse,
+        reason: 'no macOS 12/13 availability dead code on the 14 baseline',
       );
       expect(
         channelSource,
         contains('soundSettingsURL(macOSMajorVersion:'),
-        reason: 'the version-to-pane mapping stays one pure function',
+        reason: 'the deep link stays one pure function for existing call sites',
       );
     });
 
-    test('the popover fallback reuses the same version-aware link', () {
+    test('Runner sources carry no macOS 12/13 availability dead code', () {
+      final availabilityGuard = RegExp(
+        r'[#@]available\(\s*macOS\s+1[0-3](?:\.|\s|,|\))',
+      );
+      final offenders = <String>[];
+      for (final entity
+          in Directory('macos/Runner').listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.swift')) continue;
+        final source = entity.readAsStringSync();
+        if (availabilityGuard.hasMatch(source) ||
+            source.contains('com.apple.preference.sound') ||
+            source.contains('LoginItemMessage.macos12') ||
+            source.contains('case macos12')) {
+          offenders.add(entity.path);
+        }
+      }
+      expect(
+        offenders,
+        isEmpty,
+        reason: 'the macOS 14 deployment target uses SMAppService and the '
+            'Sound-Settings pane directly',
+      );
+    });
+
+    test('the popover fallback reuses the same baseline link', () {
       final fallback = slice(
         native,
         'private func openSoundInputSettings()',
@@ -1104,11 +1129,15 @@ void main() {
       expect(
         fallback,
         contains('soundSettingsURL('),
-        reason: 'macOS 12 must not open an unavailable pane',
+        reason: 'both call sites must share the one baseline link function',
       );
       expect(
         fallback,
         isNot(contains('com.apple.Sound-Settings.extension')),
+      );
+      expect(
+        fallback,
+        isNot(contains('com.apple.preference.sound')),
       );
     });
   });
@@ -1665,7 +1694,7 @@ void main() {
       expect(
         native,
         isNot(contains('MainActor.assumeIsolated')),
-        reason: 'macOS 12 has no assumeIsolated; the seam hops with Task',
+        reason: 'the seam hops with Task and never uses assumeIsolated',
       );
     });
 
@@ -1857,7 +1886,7 @@ void main() {
       expect(
         applyBody,
         isNot(contains('MainActor.assumeIsolated')),
-        reason: 'macOS 12 has no assumeIsolated; the formatter hop uses Task',
+        reason: 'the formatter hop uses Task and never uses assumeIsolated',
       );
 
       // The controller stores the active and previous tables and starts in zh.

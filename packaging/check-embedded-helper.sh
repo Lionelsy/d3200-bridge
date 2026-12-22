@@ -6,10 +6,10 @@
 #
 # <fresh-helper> is the binary just compiled from bridge/main.swift,
 # BridgePolicy.swift, BridgeSelfTest.swift, AudioProcessor.swift and
-# DriftResampler.swift (verify-offline.sh builds it in a temp dir). Both
-# binaries must be Mach-O, executable, carry the host architecture, verify
-# their own code signature, and contain the stable marker strings the app
-# depends on, in this order:
+# DriftResampler.swift (verify-offline.sh builds it in a temp dir). The bridge
+# targets arm64 / macOS 14.0, so both binaries must be Mach-O, executable,
+# carry the host architecture, verify their own code signature, and contain the
+# stable marker strings the app depends on, in this order:
 #   --parent-pid            (helper supervision)
 #   --tcp                   (the app's PCM input path)
 #   --monitor-idle-sleep    (the app's ninth helper argument; old helpers exit)
@@ -128,7 +128,7 @@ if [ "$FAIL" -ne 0 ]; then
 
 The embedded helper does not match the current bridge source surface.
 Recovery (Debug build product only; quit the Debug app first if it is running):
-  (cd "$ROOT/bridge" && swiftc -swift-version 5 -o /tmp/pcm2blackhole \\
+  (cd "$ROOT/bridge" && swiftc -swift-version 5 -target arm64-apple-macos14.0 -o /tmp/pcm2blackhole \\
     main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \\
     -framework AVFoundation -framework CoreAudio)
   cp /tmp/pcm2blackhole "$HELPER"

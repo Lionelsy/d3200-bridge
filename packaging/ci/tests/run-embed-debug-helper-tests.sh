@@ -3,8 +3,10 @@
 #
 # Builds minimal fake Debug app bundles in a throwaway directory (Info.plist
 # CFBundleIdentifier from packaging/product.env, a compiled dummy executable,
-# extra resources) and runs the real helper script against them. No real Debug
-# build product, dist/, /Applications, HAL driver or running app is touched.
+# extra resources) and runs the real helper script against them. The embedded
+# bridge is compiled for arm64 / macOS 14.0 and is checked with lipo/vtool.
+# No real Debug build product, dist/, /Applications, HAL driver or running app
+# is touched.
 #
 # Final line: EMBED-DEBUG-HELPER TESTS: ALL PASS | FAILURES PRESENT
 
@@ -25,7 +27,7 @@ need() {
     exit 2
   }
 }
-for tool in clang swiftc codesign plutil shasum stat; do
+for tool in clang swiftc codesign plutil shasum stat lipo vtool; do
   need "$tool"
 done
 
@@ -197,6 +199,22 @@ if [ "$embed_ok" -eq 1 ]; then
 else
   bad "default embed case (rc=$RC)"
   printf '%s\n' "$OUT" | sed 's/^/      /'
+fi
+
+CASES=$((CASES + 1))
+helper_archs=""
+helper_minos=""
+if [ -x "$HELPER" ]; then
+  helper_archs="$(lipo -archs "$HELPER" 2>/dev/null | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
+  helper_minos="$(vtool -show-build "$HELPER" 2>/dev/null | awk '
+    $1 == "platform" { in_macos = ($2 == "MACOS"); next }
+    $1 == "minos" && in_macos { print $2; exit }
+  ')"
+fi
+if [ "$helper_archs" = "arm64" ] && [ "$helper_minos" = "14.0" ]; then
+  ok "embedded bridge helper is arm64-only with minos 14.0"
+else
+  bad "embedded bridge helper target (archs='$helper_archs', minos='$helper_minos', expected arm64 / 14.0)"
 fi
 
 echo "==> --check passes and does not modify a freshly embedded helper"

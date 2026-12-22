@@ -676,9 +676,17 @@ void main() {
     expect(adapter, contains('XCTestConfigurationFilePath'));
     expect(
       adapter,
-      contains('guard #available(macOS 13.0, *)'),
-      reason: 'macOS 12 must never load the macOS 13-only class',
+      isNot(contains('#available(macOS')),
+      reason: 'the macOS 14 baseline calls SMAppService directly',
     );
+    expect(
+      adapter,
+      isNot(contains('macos12')),
+      reason: 'the removed macOS 12 reason code must not linger in the adapter',
+    );
+    expect(adapter, contains('SMAppService.mainApp.register()'));
+    expect(adapter, contains('SMAppService.mainApp.unregister()'));
+    expect(adapter, contains('SMAppService.openSystemSettingsLoginItems()'));
   });
 
   // ── preference-key persistence and the default-input seed ────────────

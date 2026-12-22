@@ -725,14 +725,11 @@ final class AsrKeychainChannel {
 final class AudioInputChannel {
   static let channelName = "soundcore/audioInput"
 
-  /// macOS 13 replaced the Sound preference pane with the System Settings
-  /// extension. Older systems only understand the legacy pane identifier;
-  /// macOS 12 and below would open nothing with the extension link.
-  static func soundSettingsURL(macOSMajorVersion: Int) -> URL? {
-    let raw = macOSMajorVersion >= 13
-      ? "x-apple.systempreferences:com.apple.Sound-Settings.extension"
-      : "x-apple.systempreferences:com.apple.preference.sound?input"
-    return URL(string: raw)
+  /// The macOS 14 deployment target always ships the System Settings
+  /// Sound-Settings extension pane, so there is no legacy preference-pane
+  /// fallback. The major-version parameter is kept for existing call sites.
+  static func soundSettingsURL(macOSMajorVersion _: Int) -> URL? {
+    URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension")
   }
 
   private let controller: MenuBarController

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Recompile the bridge helper for the host architecture, embed it into a
+# Recompile the bridge helper for the arm64 / macOS 14.0 target, embed it into a
 # Flutter macOS Debug app bundle, ad-hoc sign the helper (no entitlements),
 # and re-sign the app with soundcore-manager/macos/Runner/DebugProfile.entitlements.
 #
@@ -159,10 +159,10 @@ fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/embed-debug-helper.XXXXXX")"
 trap 'rm -rf "${WORK:?}"' EXIT
 
-echo "==> compiling bridge helper for the host architecture"
+echo "==> compiling bridge helper (arm64, macOS 14.0)"
 (
   cd "$ROOT/bridge" || exit 2
-  swiftc -swift-version 5 -o "$WORK/pcm2blackhole" \
+  swiftc -swift-version 5 -target arm64-apple-macos14.0 -o "$WORK/pcm2blackhole" \
     main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
     -framework AVFoundation -framework CoreAudio
 )

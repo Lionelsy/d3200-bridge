@@ -7,9 +7,9 @@
 # What this runs (see docs/contributing/verification.md):
 #   * the `macos` job: flutter gen-l10n freshness / flutter analyze /
 #     flutter test / flutter build macos --debug in soundcore-manager (debug
-#     only; ad-hoc signing is enough to compile), a universal bridge compile
-#     (arm64 + x86_64), the bridge marker strings, the bridge offline
-#     self-test, and the Swift MLX pcm2text transcription helper (arm64,
+#     only; ad-hoc signing is enough to compile), an arm64 bridge compile
+#     (macOS 14), the bridge marker strings, the bridge offline self-test,
+#     and the Swift MLX pcm2text transcription helper (arm64,
 #     macOS 14, prebuilt Cmlx framework; no Metal toolchain) built by
 #     packaging/build-engine.sh with arch/marker/smoke checks
 #   * the `offline-checks` job (no Flutter, no GUI, no driver or installer
@@ -151,36 +151,27 @@ jobs:
         working-directory: soundcore-manager
         run: flutter build macos --debug
 
-      - name: bridge universal compile + arch/marker check
+      - name: bridge arm64 compile + arch/marker check
         working-directory: bridge
         run: |
           set -euo pipefail
-          swiftc -O -swift-version 5 -target arm64-apple-macos12.0 \
-            -o "$RUNNER_TEMP/pcm2blackhole-arm64" \
+          swiftc -O -swift-version 5 -target arm64-apple-macos14.0 \
+            -o "$RUNNER_TEMP/pcm2blackhole" \
             main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
             -framework AVFoundation -framework CoreAudio
-          swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 \
-            -o "$RUNNER_TEMP/pcm2blackhole-x86_64" \
-            main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
-            -framework AVFoundation -framework CoreAudio
-          lipo -create \
-            "$RUNNER_TEMP/pcm2blackhole-arm64" \
-            "$RUNNER_TEMP/pcm2blackhole-x86_64" \
-            -output "$RUNNER_TEMP/pcm2blackhole"
           codesign --force -s - "$RUNNER_TEMP/pcm2blackhole"
-          # The bridge still builds a universal macOS 12 binary, while the
-          # shared helper arch checker now enforces the arm64-only macOS 14
-          # pcm2text contract, so check both bridge slices directly.
-          archs=" $(lipo -archs "$RUNNER_TEMP/pcm2blackhole" | tr -s '[:space:]' ' ') "
-          for arch in arm64 x86_64; do
-            case "$archs" in
-              *" $arch "*) ;;
-              *)
-                echo "bridge is missing the $arch slice (lipo -archs:$archs)" >&2
-                exit 1
-                ;;
-            esac
-          done
+          # The bridge is arm64-only on macOS 14. The shared helper arch
+          # checker enforces the pcm2text-specific rpath/dependency contract,
+          # so verify the bridge architecture and deployment target directly.
+          archs="$(lipo -archs "$RUNNER_TEMP/pcm2blackhole" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
+          if [ "$archs" != "arm64" ]; then
+            echo "bridge must be arm64-only (lipo -archs: $archs)" >&2
+            exit 1
+          fi
+          if ! vtool -show-build "$RUNNER_TEMP/pcm2blackhole" | grep -Eq 'minos[[:space:]]+14\.0'; then
+            echo "bridge must target macOS 14.0 (vtool -show-build)" >&2
+            exit 1
+          fi
           strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- '--parent-pid' >/dev/null
           strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- 'engine restart succeeded' >/dev/null
           strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- '--monitor-idle-sleep' >/dev/null
