@@ -896,7 +896,9 @@ else
     [ "$(plutil -extract CFBundleName raw -o - "$PLIST" 2>/dev/null)" = "$DRIVER_CFBUNDLE_NAME" ] \
       && ok "CFBundleName = $DRIVER_CFBUNDLE_NAME" \
       || bad "CFBundleName != $DRIVER_CFBUNDLE_NAME" "rerun ./packaging/build-driver.sh"
-    EXEC_NAME="$(plutil -extract CFBundleExecutable raw -o - "$PLIST" 2>/dev/null)"
+    # plutil may print an extraction error to STDOUT (macOS 14/15) and exit
+    # non-zero; only a zero exit yields a value.
+    EXEC_NAME="$(plutil -extract CFBundleExecutable raw -o - "$PLIST" 2>/dev/null)" || EXEC_NAME=""
     [ "$EXEC_NAME" = "$DRIVER_EXECUTABLE" ] \
       && ok "CFBundleExecutable = $DRIVER_EXECUTABLE" \
       || bad "CFBundleExecutable != $DRIVER_EXECUTABLE" "rerun ./packaging/build-driver.sh"
@@ -938,7 +940,8 @@ else
     else
       bad "driver minos is '${driver_minos:-unknown}', expected 14.0" "build with MACOSX_DEPLOYMENT_TARGET=14.0"
     fi
-    if [ "$(plutil -extract LSMinimumSystemVersion raw -o - "$PLIST" 2>/dev/null || true)" = "14.0" ]; then
+    driver_min_sys="$(plutil -extract LSMinimumSystemVersion raw -o - "$PLIST" 2>/dev/null)" || driver_min_sys=""
+    if [ "$driver_min_sys" = "14.0" ]; then
       ok "driver LSMinimumSystemVersion = 14.0"
     else
       bad "driver LSMinimumSystemVersion is not 14.0" "rebuild with MACOSX_DEPLOYMENT_TARGET=14.0"
@@ -1807,9 +1810,17 @@ check_app_binary_minos_14() { # <path> <label>
 # The app main executable and embedded bridge are compiled with deployment
 # target 14.0. App.framework AOT keeps the Flutter toolchain minimum (12.0 in
 # Flutter 3.50), so only its arm64-only architecture is enforced.
+#
+# Lifted verbatim by packaging/tests/engine-helper-test.sh (extract_func), so
+# it must stay self-contained: no helper function from this script.
 check_release_app_minos() { # <app> <label>
   local app="$1" label="$2" exe helper
-  exe="$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist" 2>/dev/null || true)"
+  # plutil reports a missing or unreadable key with a non-zero exit, but macOS
+  # 14/15 also print "Could not extract value, error: No value at that key
+  # path" to STDOUT. `|| true` would capture that text as the executable name
+  # (newer plutil print it to stderr, which hides the bug locally); only a zero
+  # exit proves a value was read.
+  exe="$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist" 2>/dev/null)" || exe=""
   if [ -n "$exe" ]; then
     check_app_binary_minos_14 "$app/Contents/MacOS/$exe" "$label main executable"
   else
@@ -1831,7 +1842,8 @@ check_release_app() { # <app> <label>; assumes the bundle exists
   else
     gate 2 "$label fails codesign --verify --deep --strict" "rebuild with ./packaging/build-installer.sh --build-app"
   fi
-  app_exe_name="$(plutil -extract CFBundleExecutable raw -o - "$app_plist" 2>/dev/null || true)"
+  # Same plutil contract as check_release_app_minos: only a zero exit yields a value.
+  app_exe_name="$(plutil -extract CFBundleExecutable raw -o - "$app_plist" 2>/dev/null)" || app_exe_name=""
   if [ -n "$app_exe_name" ]; then
     check_universal_app_binary "$app/Contents/MacOS/$app_exe_name" "$label main executable"
   else
@@ -1843,13 +1855,13 @@ check_release_app() { # <app> <label>; assumes the bundle exists
   fi
   check_universal_app_binary "$flutter_fw" "$label FlutterMacOS framework" has-arm64
   if [ -n "$EXPECTED_VERSION" ] && [ -n "$EXPECTED_BUILD_NUMBER" ]; then
-    app_short="$(plutil -extract CFBundleShortVersionString raw -o - "$app_plist" 2>/dev/null || true)"
+    app_short="$(plutil -extract CFBundleShortVersionString raw -o - "$app_plist" 2>/dev/null)" || app_short=""
     if [ "$app_short" = "$EXPECTED_VERSION" ]; then
       ok "$label CFBundleShortVersionString = $EXPECTED_VERSION"
     else
       gate 2 "$label CFBundleShortVersionString is '$app_short', expected '$EXPECTED_VERSION'" "rebuild with ./packaging/build-installer.sh --build-app"
     fi
-    app_build="$(plutil -extract CFBundleVersion raw -o - "$app_plist" 2>/dev/null || true)"
+    app_build="$(plutil -extract CFBundleVersion raw -o - "$app_plist" 2>/dev/null)" || app_build=""
     if [ "$app_build" = "$EXPECTED_BUILD_NUMBER" ]; then
       ok "$label CFBundleVersion = $EXPECTED_BUILD_NUMBER"
     else

@@ -141,7 +141,9 @@ if [ "$CHECK_ONLY" -eq 0 ]; then
     echo "app bundle has no Contents/Info.plist: $APP" >&2
     exit 1
   fi
-  plist_id="$(plutil -extract CFBundleIdentifier raw -o - "$PLIST" 2>/dev/null || true)"
+  # Only a zero plutil exit yields a value: macOS 14/15 print a missing-key
+  # error to STDOUT, which `|| true` would capture as the bundle ID.
+  plist_id="$(plutil -extract CFBundleIdentifier raw -o - "$PLIST" 2>/dev/null)" || plist_id=""
   if [ "$plist_id" != "$APP_BUNDLE_ID" ]; then
     echo "refusing to sign a bundle with CFBundleIdentifier '$plist_id', expected '$APP_BUNDLE_ID'" >&2
     exit 1

@@ -17,8 +17,8 @@
 
 | 项 | 要求 |
 |---|---|
-| macOS | **15 及以上**（Xcode 26.3 的宿主要求，以 Apple 对所用 Xcode 的要求为准；本项目 CI 使用 `macos-15` runner，Flutter 使用镜像默认 Xcode 16.4，仅 Swift MLX helper 构建与离线测试步骤通过 `DEVELOPER_DIR` 指向 Xcode 26.3）；macOS 14 实机/虚拟机能否作为构建机未验证 |
-| Xcode | **26.3 或更新**（对应 **Swift ≥ 6.3**；`engine/Package.swift` 与上游 SwiftPM 包使用 `swift-tools-version: 6.3`），含 Command Line Tools（提供 `xcodebuild`、`swiftc`、`pkgbuild`、`productbuild`、`codesign` 等）；CI 在 Swift MLX helper 构建与离线测试步骤内校验 Xcode ≥ 26.3 与 Swift ≥ 6.3（Flutter 步骤使用镜像默认 Xcode 16.4） |
+| macOS | **26.2 及以上**（Xcode 26.4 的宿主要求，以 Apple 对所用 Xcode 的要求为准），且为 Apple Silicon（arm64）；本项目的 GitHub Actions CI 与 Release Build 运行在编号 `macos-26` runner 上（镜像默认 Xcode 26.6） |
+| Xcode | **26.4 或更新**（对应 **Swift ≥ 6.3**：Swift 6.3 自 Xcode 26.4 起提供；`engine/Package.swift` 与上游 SwiftPM 包使用 `swift-tools-version: 6.3`），含 Command Line Tools（提供 `xcodebuild`、`swiftc`、`pkgbuild`、`productbuild`、`codesign` 等）；CI 与 Release Build 的所有步骤都使用 `macos-26` 镜像的默认 Xcode（不覆盖 `DEVELOPER_DIR`），其中 Swift MLX helper 构建与离线测试步骤在开头以只读门禁校验 Xcode ≥ 26.4 与 Swift ≥ 6.3 |
 | Flutter | **3.50.0 stable**；`soundcore-manager/pubspec.lock` 下界为 Dart ≥3.13.0 / Flutter ≥3.47.0，**Flutter 3.47–3.49 未在本项目验证**；用 `flutter --version` 核对，安装说明见 <https://docs.flutter.dev/get-started/install/macos> |
 | CocoaPods | 需已安装；`flutter build macos` 会触发 `pod install`，缺失会构建失败 |
 | Swift MLX helper 构建输入 | `engine/build-helper.sh`（由 `packaging/build-engine.sh` 调用）需要 git、curl、tar、unzip、shasum、lipo、codesign；检出固定 tag 的 `mlx-swift` 0.33.1（`4838dd67…`）与 `mlx-audio-swift` v0.2.2（`ea001a10…`）、应用 `engine/patches/` 两处补丁、下载并校验官方预编译 `Cmlx.xcframework`（SHA-256 `096f91a34e760cf1b255a9c9bcad4131f9a6b856bb2ea0b460ce353d4610531d`）到 `engine/.build/` 本地缓存，再用 `--force-resolved-versions` 按 `engine/Package.resolved` 构建。**不需要 CMake，也不调用 `xcrun metal` / 不依赖 Metal Toolchain** |
@@ -179,7 +179,7 @@ ffmpeg -re -f s16le -ar 48000 -ac 1 -i ./tone48k.raw -f s16le - | ./pcm2blackhol
 | `--build-app` 与显式 `APP_SRC` 同时出现被拒绝 | 两者互斥；去掉 `APP_SRC`，或去掉 `--build-app` 复用该 Release App。 |
 | `driver bundle not found`，或提示先运行 `build-driver.sh` | 尚未构建驱动；先执行 `./packaging/build-driver.sh`，再运行 `build-installer.sh --build-app`。 |
 | `verify-r4.sh --require-deployable` 失败 | 脚本已删除 `dist/build-manifest.txt` 与 `dist/SHA256SUMS`，这份 `dist/` 不可安装；按输出修复后从仓库根目录重跑两条构建命令。 |
-| Xcode / Swift 版本不足，或 `build-helper.sh` 报固定依赖/校验失败 | 构建 helper 需要 Xcode ≥ 26.3（Swift ≥ 6.3）；`Cmlx.xcframework` 必须匹配固定的 0.33.1 SHA-256，`mlx-swift` / `mlx-audio-swift` 必须位于固定 tag 的提交。检查 `xcodebuild -version`、`swift --version` 与网络（首次构建需要联网获取固定输入；不需要 CMake，也不需要 Metal Toolchain）。 |
+| Xcode / Swift 版本不足，或 `build-helper.sh` 报固定依赖/校验失败 | 构建 helper 需要 Xcode ≥ 26.4（Swift ≥ 6.3；Swift 6.3 自 Xcode 26.4 起提供，构建机需 macOS 26.2 及以上）；`Cmlx.xcframework` 必须匹配固定的 0.33.1 SHA-256，`mlx-swift` / `mlx-audio-swift` 必须位于固定 tag 的提交。检查 `xcodebuild -version`、`swift --version` 与网络（首次构建需要联网获取固定输入；不需要 CMake，也不需要 Metal Toolchain）。 |
 | `flutter build macos` 在 `pod install` 阶段失败 | 检查 CocoaPods 是否已安装、首次构建是否能联网，并用 `flutter --version` 确认是 3.50.0 stable。 |
 | Debug App 内嵌 helper 仍是旧行为（例如不认 `--monitor-idle-sleep`） | `flutter build` 不会重嵌 helper；在仓库根目录运行 `./packaging/embed-debug-helper.sh`，Release 走 `--build-app`。 |
 | 桥接日志出现 `device not found` | 驱动未安装或未按 INSTALL 完成安装；本文不安装驱动、不重载 CoreAudio，请按 [INSTALL.md](../INSTALL.md) 检查驱动与安装步骤。 |

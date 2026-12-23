@@ -84,7 +84,7 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；当前 `main` /
 | 权限 | 安装/卸载需要管理员密码；首次运行需要允许蓝牙、麦克风；macOS 15+ 上 Wi-Fi 导出还需要允许本地网络；Wi-Fi 一键导出不申请定位权限，也不会修改 Wi-Fi 电源开关 |
 | 开发环境 | 使用 pkg 安装不需要；只有从源码构建才需要构建工具 |
 
-从当前 `main` 源码构建需要 Apple Silicon Mac（arm64）上的 **macOS 15 及以上**（Xcode 26.3 的宿主要求，以 Apple 对所用 Xcode 的要求为准；macOS 14 实机/虚拟机能否作为构建机未验证）、**Xcode ≥ 26.3（Swift ≥ 6.3）**、Flutter **3.50.0 stable**（Flutter 3.47–3.49 未验证；`pubspec.lock` 下界为 Dart ≥3.13 / Flutter ≥3.47）、CocoaPods（构建时会触发 `pod install`）以及网络访问；本地转写 helper 由 `packaging/build-engine.sh`（调用 `engine/build-helper.sh`）构建，使用固定版本的 `mlx-swift` 0.33.1 / `mlx-audio-swift` v0.2.2 与官方预编译 `Cmlx.xcframework`（SHA-256 固定），首次需要联网拉取这些固定输入，**不需要 CMake 或 Metal Toolchain**。完整步骤和系统要求见 [docs/install-from-source.md](docs/install-from-source.md)。本项目只提供 macOS 实现，不支持 Windows 或 Linux。
+从当前 `main` 源码构建需要 Apple Silicon Mac（arm64）上的 **macOS 26.2 及以上**（Xcode 26.4 的宿主要求，以 Apple 对所用 Xcode 的要求为准）、**Xcode ≥ 26.4（Swift ≥ 6.3）**、Flutter **3.50.0 stable**（Flutter 3.47–3.49 未验证；`pubspec.lock` 下界为 Dart ≥3.13 / Flutter ≥3.47）、CocoaPods（构建时会触发 `pod install`）以及网络访问；本地转写 helper 由 `packaging/build-engine.sh`（调用 `engine/build-helper.sh`）构建，使用固定版本的 `mlx-swift` 0.33.1 / `mlx-audio-swift` v0.2.2 与官方预编译 `Cmlx.xcframework`（SHA-256 固定），首次需要联网拉取这些固定输入，**不需要 CMake 或 Metal Toolchain**。完整步骤和系统要求见 [docs/install-from-source.md](docs/install-from-source.md)。本项目只提供 macOS 实现，不支持 Windows 或 Linux。
 
 - 安装或卸载驱动时系统音频会短暂中断；覆盖安装后首次启动桥接可能要等系统重新加载驱动，通常数十秒内就绪，不要据此误判为驱动损坏。
 - 如果误拒了权限，可在 **系统偏好设置 → 安全性与隐私**（macOS 12）或 **系统设置 → 隐私与安全性**（macOS 13+）里重新勾选 `D3200 Bridge` 的蓝牙与麦克风权限；macOS 15+ 上还可在「系统设置 → 隐私与安全性 → 本地网络」中允许 `D3200 Bridge`。

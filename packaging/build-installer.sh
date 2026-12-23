@@ -342,9 +342,11 @@ preflight_driver_identity() {
     echo "  missing Contents/Info.plist" >&2
     exit 1
   fi
-  d_id=$(plutil -extract CFBundleIdentifier raw -o - "$DRIVER_PLIST" 2>/dev/null || true)
-  d_name=$(plutil -extract CFBundleName raw -o - "$DRIVER_PLIST" 2>/dev/null || true)
-  d_exe=$(plutil -extract CFBundleExecutable raw -o - "$DRIVER_PLIST" 2>/dev/null || true)
+  # plutil reports a missing key with a non-zero exit and, on macOS 14/15,
+  # prints the error to STDOUT; `|| true` would capture that text as the value.
+  d_id=$(plutil -extract CFBundleIdentifier raw -o - "$DRIVER_PLIST" 2>/dev/null) || d_id=""
+  d_name=$(plutil -extract CFBundleName raw -o - "$DRIVER_PLIST" 2>/dev/null) || d_name=""
+  d_exe=$(plutil -extract CFBundleExecutable raw -o - "$DRIVER_PLIST" 2>/dev/null) || d_exe=""
   if [ "$d_id" != "$DRIVER_BUNDLE_ID" ] || [ "$d_name" != "$DRIVER_CFBUNDLE_NAME" ] || [ "$d_exe" != "$DRIVER_EXECUTABLE" ]; then
     echo "ERROR: refusing driver bundle: $DRIVER" >&2
     echo "  CFBundleIdentifier=$d_id (want $DRIVER_BUNDLE_ID)" >&2
@@ -844,13 +846,15 @@ require_app_entitlements() { # <app> [label]
 # the installer/driver (both come from soundcore-manager/pubspec.yaml).
 check_staged_app_version() { # <app-info-plist>
   local app_plist="$1" plist_app_short plist_app_build
-  plist_app_short="$(plutil -extract CFBundleShortVersionString raw -o - "$app_plist" 2>/dev/null || true)"
+  # Only a zero plutil exit yields a value (macOS 14/15 print extraction
+  # errors to STDOUT, which `|| true` would capture as the version string).
+  plist_app_short="$(plutil -extract CFBundleShortVersionString raw -o - "$app_plist" 2>/dev/null)" || plist_app_short=""
   if [ "$plist_app_short" != "$VERSION" ]; then
     echo "staged app CFBundleShortVersionString is '$plist_app_short', expected '$VERSION' (release app version drift)" >&2
     stale_app_hint
     return 1
   fi
-  plist_app_build="$(plutil -extract CFBundleVersion raw -o - "$app_plist" 2>/dev/null || true)"
+  plist_app_build="$(plutil -extract CFBundleVersion raw -o - "$app_plist" 2>/dev/null)" || plist_app_build=""
   if [ "$plist_app_build" != "$BUILD_NUMBER" ]; then
     echo "staged app CFBundleVersion is '$plist_app_build', expected '$BUILD_NUMBER' (release app version drift)" >&2
     stale_app_hint
@@ -906,12 +910,12 @@ APP="$WORK/app-stage/$APP_NAME"
 # internal bundle id/name still point at the old product; it would install an
 # app whose container and URL identity disagree with the installer receipts.
 app_plist="$APP/Contents/Info.plist"
-plist_app_id="$(plutil -extract CFBundleIdentifier raw -o - "$app_plist" 2>/dev/null || true)"
+plist_app_id="$(plutil -extract CFBundleIdentifier raw -o - "$app_plist" 2>/dev/null)" || plist_app_id=""
 [ "$plist_app_id" = "$APP_BUNDLE_ID" ] || {
   echo "staged app CFBundleIdentifier is '$plist_app_id', expected '$APP_BUNDLE_ID' (rebuild with the updated AppInfo.xcconfig)" >&2
   exit 1
 }
-plist_app_name="$(plutil -extract CFBundleName raw -o - "$app_plist" 2>/dev/null || true)"
+plist_app_name="$(plutil -extract CFBundleName raw -o - "$app_plist" 2>/dev/null)" || plist_app_name=""
 [ "$plist_app_name" = "$APP_DISPLAY_NAME" ] || {
   echo "staged app CFBundleName is '$plist_app_name', expected '$APP_DISPLAY_NAME' (rebuild with the updated AppInfo.xcconfig)" >&2
   exit 1
@@ -926,7 +930,9 @@ fi
 # Architecture contract: the app main executable and App.framework AOT must be
 # arm64-only; the prebuilt FlutterMacOS framework is universal and only needs
 # an arm64 slice.
-app_exe_name="$(plutil -extract CFBundleExecutable raw -o - "$app_plist" 2>/dev/null || true)"
+# Only a zero plutil exit yields a value: macOS 14/15 print extraction errors
+# to STDOUT, so `|| true` would turn a missing key into a bogus executable name.
+app_exe_name="$(plutil -extract CFBundleExecutable raw -o - "$app_plist" 2>/dev/null)" || app_exe_name=""
 if [ -z "$app_exe_name" ]; then
   echo "staged app has no readable CFBundleExecutable" >&2
   exit 1

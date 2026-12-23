@@ -1347,8 +1347,12 @@ ffmpeg_has_avfoundation() {
   ffmpeg -hide_banner -devices 2>/dev/null | grep -Eq '^ *D +avfoundation'
 }
 
-bundle_field() { # <bundle> <plist-key>
-  plutil -extract "$2" raw -o - "$1/Contents/Info.plist" 2>/dev/null || true
+bundle_field() { # <bundle> <plist-key>; prints the raw value, nothing when unreadable
+  local value
+  # Exit status is the only proof a value was read: macOS 14/15 print a
+  # missing-key error to STDOUT, which `|| true` would pass off as the value.
+  value="$(plutil -extract "$2" raw -o - "$1/Contents/Info.plist" 2>/dev/null)" || return 0
+  printf '%s\n' "$value"
 }
 
 bundle_exec_path() { # <bundle>

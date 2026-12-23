@@ -113,12 +113,16 @@ EOF
 }
 
 inject_driver_plist_versions() { # <plist> <short-version> <build-number>
-  local plist="$1" short="$2" build="$3"
+  local plist="$1" short="$2" build="$3" readback
   [ -f "$plist" ] || { echo "Info.plist missing at $plist" >&2; return 1; }
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $short" "$plist" || return 1
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build" "$plist" || return 1
-  [ "$(plutil -extract CFBundleShortVersionString raw -o - "$plist" 2>/dev/null || true)" = "$short" ] || return 1
-  [ "$(plutil -extract CFBundleVersion raw -o - "$plist" 2>/dev/null || true)" = "$build" ] || return 1
+  # plutil exits non-zero for a missing key but macOS 14/15 also print the
+  # error to STDOUT; `|| true` would capture that text instead of a value.
+  readback="$(plutil -extract CFBundleShortVersionString raw -o - "$plist" 2>/dev/null)" || readback=""
+  [ "$readback" = "$short" ] || return 1
+  readback="$(plutil -extract CFBundleVersion raw -o - "$plist" 2>/dev/null)" || readback=""
+  [ "$readback" = "$build" ] || return 1
   return 0
 }
 
@@ -171,6 +175,7 @@ driver_inputs_hash() {
 
 driver_cache_valid() {
   local stored actual bundle exec_path plist archs tmp pkg_info payload_bin res_file ok=0
+  local plist_value
   [ -f "$DRIVER_CACHE_FINGERPRINT" ] || return 1
   stored="$(cat "$DRIVER_CACHE_FINGERPRINT" 2>/dev/null | tr -d '[:space:]')"
   actual="$(driver_inputs_hash 2>/dev/null || true)"
@@ -182,12 +187,21 @@ driver_cache_valid() {
   [ -d "$bundle" ] || return 1
   [ -f "$plist" ] || return 1
   [ -f "$OUT/$DRIVER_PKG_NAME" ] || return 1
-  [ "$(plutil -extract CFBundleIdentifier raw -o - "$plist" 2>/dev/null || true)" = "$DRIVER_BUNDLE_ID" ] || return 1
-  [ "$(plutil -extract CFBundleName raw -o - "$plist" 2>/dev/null || true)" = "$DRIVER_CFBUNDLE_NAME" ] || return 1
-  [ "$(plutil -extract CFBundleExecutable raw -o - "$plist" 2>/dev/null || true)" = "$DRIVER_EXECUTABLE" ] || return 1
-  [ "$(plutil -extract CFBundleShortVersionString raw -o - "$plist" 2>/dev/null || true)" = "$VERSION" ] || return 1
-  [ "$(plutil -extract CFBundleVersion raw -o - "$plist" 2>/dev/null || true)" = "$BUILD_NUMBER" ] || return 1
-  [ "$(plutil -extract LSMinimumSystemVersion raw -o - "$plist" 2>/dev/null || true)" = "14.0" ] || return 1
+  # Every plist field must be readable and match. plutil exits non-zero for a
+  # missing key, but macOS 14/15 also print the error to STDOUT, so `|| true`
+  # would compare error text; only a zero exit yields a value.
+  plist_value="$(plutil -extract CFBundleIdentifier raw -o - "$plist" 2>/dev/null)" || plist_value=""
+  [ "$plist_value" = "$DRIVER_BUNDLE_ID" ] || return 1
+  plist_value="$(plutil -extract CFBundleName raw -o - "$plist" 2>/dev/null)" || plist_value=""
+  [ "$plist_value" = "$DRIVER_CFBUNDLE_NAME" ] || return 1
+  plist_value="$(plutil -extract CFBundleExecutable raw -o - "$plist" 2>/dev/null)" || plist_value=""
+  [ "$plist_value" = "$DRIVER_EXECUTABLE" ] || return 1
+  plist_value="$(plutil -extract CFBundleShortVersionString raw -o - "$plist" 2>/dev/null)" || plist_value=""
+  [ "$plist_value" = "$VERSION" ] || return 1
+  plist_value="$(plutil -extract CFBundleVersion raw -o - "$plist" 2>/dev/null)" || plist_value=""
+  [ "$plist_value" = "$BUILD_NUMBER" ] || return 1
+  plist_value="$(plutil -extract LSMinimumSystemVersion raw -o - "$plist" 2>/dev/null)" || plist_value=""
+  [ "$plist_value" = "14.0" ] || return 1
   [ -f "$exec_path" ] && [ -x "$exec_path" ] || return 1
   archs="$(lipo -archs "$exec_path" 2>/dev/null || true)"
   archs="$(printf '%s' "$archs" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
@@ -421,7 +435,10 @@ ditto "$SRC_DRIVER" "$OUT/$DRIVER_NAME"
 # The Xcode target is still called BlackHole, so the built bundle carries a
 # Mach-O named BlackHole. Rename it here (before signing) so the shipped driver
 # never exposes the upstream binary name. The plist is fixed in step 5.
-BUILT_EXEC_NAME="$(plutil -extract CFBundleExecutable raw -o - "$OUT/$DRIVER_NAME/Contents/Info.plist" 2>/dev/null || true)"
+# Only a zero plutil exit yields a value: macOS 14/15 print a missing-key
+# error to STDOUT, which `|| true` would capture as the executable name.
+BUILT_EXEC_NAME="$(plutil -extract CFBundleExecutable raw -o - "$OUT/$DRIVER_NAME/Contents/Info.plist" 2>/dev/null)" \
+  || BUILT_EXEC_NAME=""
 [ -n "$BUILT_EXEC_NAME" ] || fail "driver Info.plist has no CFBundleExecutable: $OUT/$DRIVER_NAME"
 BUILT_EXEC="$OUT/$DRIVER_NAME/Contents/MacOS/$BUILT_EXEC_NAME"
 [ -f "$BUILT_EXEC" ] || fail "built driver executable not found: $BUILT_EXEC"

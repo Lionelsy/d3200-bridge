@@ -149,10 +149,16 @@ R4_OUT="$WORK/r4.out"
 R4_SUB="$WORK/r4-sub.out"
 R4_RC=0
 R4_STDOUT=""
+# Optional directory put in front of PATH inside the run_r4 subshell, so a
+# fake tool (see make_stdout_error_plutil) can shadow the real one.
+R4_PREPEND_PATH=""
 run_r4() { # <function> [args...]
   : > "$R4_OUT"
   (
     set -uo pipefail
+    if [ -n "$R4_PREPEND_PATH" ]; then
+      PATH="$R4_PREPEND_PATH:$PATH"
+    fi
     # shellcheck disable=SC1090
     . "$R4_FUNCS"
     ok()   { printf 'ok    %s\n' "$*" >> "$R4_OUT"; }
@@ -1075,18 +1081,96 @@ rm -f "$MINOS_APP/Contents/MacOS/D3200 Bridge"
 run_r4 check_release_app_minos "$MINOS_APP" "fixture app"
 expect_r4_fail "check_release_app_minos gates a missing app executable" \
   "fixture app main executable is missing" gate2
-rm -rf "$MINOS_APP"
-mkdir -p "$MINOS_APP/Contents/MacOS"
-cat > "$MINOS_APP/Contents/Info.plist" <<'PLIST'
+make_minos_app_without_exe() { # <app>; an Info.plist that lacks CFBundleExecutable
+  rm -rf "$1"
+  mkdir -p "$1/Contents/MacOS"
+  cat > "$1/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict><key>CFBundleIdentifier</key><string>io.github.lionelsy.d3200bridge</string></dict>
 </plist>
 PLIST
+}
+make_minos_app_without_exe "$MINOS_APP"
 run_r4 check_release_app_minos "$MINOS_APP" "fixture app"
 expect_r4_fail "check_release_app_minos gates a plist without CFBundleExecutable" \
   "fixture app has no readable CFBundleExecutable" gate2
+
+# macOS 14/15 plutil reports a missing key on STDOUT ("Could not extract
+# value, error: No value at that key path ...") together with exit status 1;
+# newer releases print the same error on stderr. With the text on stdout,
+# `$(plutil ... || true)` captured it as the value and a plist without
+# CFBundleExecutable was reported as a "missing main executable" by the CI
+# runner while every newer macOS passed, so the real tool can never reproduce
+# that failure locally. The shim restores the stdout behavior everywhere.
+make_stdout_error_plutil() { # <dir>
+  local dir="$1" real
+  real="$(command -v plutil)" || return 1
+  mkdir -p "$dir"
+  cat > "$dir/plutil" <<SH
+#!/bin/bash
+# Fake plutil with the macOS 14/15 quirk: -extract of a key the (XML) plist
+# does not contain prints the error to STDOUT and exits 1. Everything else is
+# delegated to the real tool.
+if [ "\$1" = "-extract" ] && ! grep -qF "<key>\$2</key>" "\${!#}"; then
+  printf '%s: Could not extract value, error: No value at that key path or invalid key path: %s\n' "\${!#}" "\$2"
+  exit 1
+fi
+exec "$real" "\$@"
+SH
+  chmod +x "$dir/plutil"
+}
+FAKE_PLUTIL_DIR="$WORK/fake-plutil"
+if ! make_stdout_error_plutil "$FAKE_PLUTIL_DIR"; then
+  bad "cannot create the stdout-error plutil shim"
+else
+  # The shim must really behave like macOS 14/15, or the cases below are vacuous.
+  shim_out="$(PATH="$FAKE_PLUTIL_DIR:$PATH" plutil -extract CFBundleExecutable raw -o - "$MINOS_APP/Contents/Info.plist" 2>/dev/null)"
+  expect_equal "plutil shim exits 1 for a missing key" "$?" "1"
+  CASES=$((CASES + 1))
+  if printf '%s' "$shim_out" | grep -qF 'Could not extract value, error: No value at that key path'; then
+    ok "plutil shim reports a missing key on stdout (macOS 14/15 behavior)"
+  else
+    bad "plutil shim did not print the missing-key error to stdout (got '$shim_out')"
+  fi
+
+  R4_PREPEND_PATH="$FAKE_PLUTIL_DIR"
+  run_r4 check_release_app_minos "$MINOS_APP" "fixture app"
+  R4_PREPEND_PATH=""
+  CASES=$((CASES + 1))
+  if [ "$R4_RC" -eq 0 ] \
+     && grep -qF 'gate2 fixture app has no readable CFBundleExecutable' "$R4_OUT" \
+     && ! grep -qF 'main executable' "$R4_OUT" \
+     && ! grep -qF 'Could not extract value' "$R4_OUT" \
+     && ! grep -qF 'Could not extract value' "$R4_SUB"; then
+    ok "check_release_app_minos reports an unreadable CFBundleExecutable under a stdout-error plutil"
+  else
+    bad "check_release_app_minos mistook plutil's stdout error text for CFBundleExecutable (rc=$R4_RC)"
+    sed 's/^/      /' "$R4_OUT"
+    sed 's/^/      /' "$R4_SUB"
+  fi
+
+  # Control: with the key present the shim delegates to the real tool.
+  make_minos_app "$MINOS_APP" "$GOOD" "$GOOD"
+  R4_PREPEND_PATH="$FAKE_PLUTIL_DIR"
+  run_r4 check_release_app_minos "$MINOS_APP" "fixture app"
+  R4_PREPEND_PATH=""
+  expect_r4_pass "check_release_app_minos still accepts a valid app under the plutil shim"
+fi
+R4_PREPEND_PATH=""
+
+# The same contract for every script that reads a plist: a failed extraction
+# is decided by the exit status, never by `|| true`, which would hand the
+# macOS 14/15 stdout error text on as the value.
+plutil_or_true_hits="$(cd "$ROOT" && grep -nE 'plutil -extract.*\|\| *true' \
+  packaging/*.sh packaging/driver-scripts/* packaging/ci/*.sh bridge/*.sh engine/*.sh 2>/dev/null || true)"
+CASES=$((CASES + 1))
+if [ -z "$plutil_or_true_hits" ]; then
+  ok "no packaging/bridge/engine script swallows a failed plutil -extract with '|| true'"
+else
+  bad "plutil -extract must branch on the exit status, not '|| true': $plutil_or_true_hits"
+fi
 
 # ---- build-installer.sh pcm2text embedding / sidecar contract ----------------
 echo "==> build-installer pcm2text embedding and sidecar contract"
@@ -1897,9 +1981,13 @@ expect_file_absent "check-helper-arch has no legacy silero dependency" "$CHECK_A
 
 expect_file_contains "offline gate runs engine/tests/run.sh" "$VERIFY_OFFLINE" 'engine/tests/run.sh'
 expect_file_contains "shellcheck gate covers engine-helper-test.sh" "$RUN_SHELLCHECK" 'packaging/tests/engine-helper-test.sh'
-expect_file_contains "CI uses the macos-15 runner" "$CI_YML" "runs-on: macos-15"
-expect_file_absent "CI does not use the macos-26 runner" "$CI_YML" "runs-on: macos-26"
-expect_file_contains "CI helper steps select Xcode 26.3" "$CI_YML" "DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer"
+expect_file_contains "CI uses the macos-26 runner" "$CI_YML" "runs-on: macos-26"
+expect_file_absent "CI does not use the older macos-15 runner" "$CI_YML" "macos-15"
+expect_file_absent "CI does not use macos-latest" "$CI_YML" "macos-latest"
+expect_file_absent "CI never selects the Xcode 26.3 toolchain" "$CI_YML" "Xcode_26.3"
+expect_file_absent "CI never overrides the active Xcode" "$CI_YML" "DEVELOPER_DIR"
+expect_file_contains "CI helper guard requires Xcode >= 26.4" "$CI_YML" "Xcode >= 26.4 is required"
+expect_file_contains "CI helper guard requires Swift >= 6.3" "$CI_YML" "Swift >= 6.3 is required"
 expect_file_contains "CI builds the Swift MLX helper" "$CI_YML" "bash packaging/build-engine.sh"
 expect_file_contains "CI verifies vendored swift-asn1 NOTICE byte-for-byte" "$CI_YML" "cmp engine/.build/spm/checkouts/swift-asn1/NOTICE.txt LICENSES/swift-asn1-NOTICE.txt"
 expect_file_contains "CI verifies vendored mlx-swift ACKNOWLEDGMENTS byte-for-byte" "$CI_YML" "cmp engine/.build/mlx-swift/ACKNOWLEDGMENTS.md LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt"
@@ -1907,9 +1995,13 @@ expect_file_contains "CI runs the helper arch check" "$CI_YML" "bash packaging/c
 expect_file_contains "CI runs engine offline tests" "$CI_YML" "bash engine/tests/run.sh"
 expect_file_contains "CI smoke-tests unsupported model type" "$CI_YML" "unsupported-model-type"
 expect_file_contains "CI scanning rejects PCM2TEXT_STUB_ marker" "$CI_YML" "PCM2TEXT_STUB_"
-expect_file_contains "release build uses macos-15" "$RELEASE_YML" "runs-on: macos-15"
-expect_file_absent "release build does not use macos-26" "$RELEASE_YML" "runs-on: macos-26"
-expect_file_contains "release helper steps select Xcode 26.3" "$RELEASE_YML" "DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer"
+expect_file_contains "release build uses macos-26" "$RELEASE_YML" "runs-on: macos-26"
+expect_file_absent "release build does not use the older macos-15 runner" "$RELEASE_YML" "macos-15"
+expect_file_absent "release build does not use macos-latest" "$RELEASE_YML" "macos-latest"
+expect_file_absent "release build never selects the Xcode 26.3 toolchain" "$RELEASE_YML" "Xcode_26.3"
+expect_file_absent "release build never overrides the active Xcode" "$RELEASE_YML" "DEVELOPER_DIR"
+expect_file_contains "release helper guard requires Xcode >= 26.4" "$RELEASE_YML" "Xcode >= 26.4 is required"
+expect_file_contains "release helper guard requires Swift >= 6.3" "$RELEASE_YML" "Swift >= 6.3 is required"
 expect_file_contains "release build builds the Swift MLX helper" "$RELEASE_YML" "bash packaging/build-engine.sh"
 expect_file_contains "release build verifies vendored swift-asn1 NOTICE byte-for-byte" "$RELEASE_YML" "cmp engine/.build/spm/checkouts/swift-asn1/NOTICE.txt LICENSES/swift-asn1-NOTICE.txt"
 expect_file_contains "release build verifies vendored mlx-swift ACKNOWLEDGMENTS byte-for-byte" "$RELEASE_YML" "cmp engine/.build/mlx-swift/ACKNOWLEDGMENTS.md LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt"

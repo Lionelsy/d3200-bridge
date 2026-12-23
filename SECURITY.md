@@ -230,10 +230,9 @@ arm64-only sidecar，模型权重只在用户明确操作时按清单逐文件�
   `sudo`。首次构建需要联网获取这些固定输入（固定提交的检出、预编译 `Cmlx` 与按
   `Package.resolved` 解析的 SwiftPM 依赖），`build-installer.sh` 每次调用它、嵌入
   `Contents/Resources/pcm2text` 与 `Contents/Resources/pcm2text-libs/` 两个 sidecar 并
-  ad-hoc 重签。CI 与未签名 Release 构建在 `macos-15` runner 上运行（Flutter 使用镜像默认
-  Xcode 16.4）；仅 Swift MLX helper 的构建与离线测试步骤通过
-  `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer` 使用 Xcode 26.3，并在
-  步骤内以只读版本门禁校验 Xcode ≥ 26.3 / Swift ≥ 6.3。`Package.resolved` 由维护者显式生成
+  ad-hoc 重签。CI 与未签名 Release 构建在编号 `macos-26` runner 上运行，所有步骤使用
+  镜像默认 Xcode 26.6（不覆盖 `DEVELOPER_DIR`）；仅 Swift MLX helper 的构建与引擎离线
+  测试步骤在开头以只读版本门禁校验 Xcode ≥ 26.4 / Swift ≥ 6.3。`Package.resolved` 由维护者显式生成
   并入库，CI 不做
   `swift package resolve`。
 - BLE 由 App 内原生 Swift 层（`soundcore-manager/macos/Runner/Ble/`）直接使用系统框架

@@ -10,11 +10,11 @@
 的构建脚本与下一版本目标只面向 Apple Silicon（arm64）与 macOS 14.0 及以上（见下段），
 需按 `RELEASING.md` 升高 `pubspec.yaml` 短版本并创建新 tag 后才会发布。需要从源码构建或 Release 资产
 不可用时，按 [../docs/install-from-source.md](../docs/install-from-source.md) 安装
-Xcode 26.3+（Swift 6.3+）、Flutter 3.50.0 stable、CocoaPods 与固定输入构建环境（不需要
+Xcode 26.4+（Swift 6.3+）、Flutter 3.50.0 stable、CocoaPods 与固定输入构建环境（不需要
 CMake，也不需要 Metal Toolchain）后构建。
 
-**构建机器与目标平台**：构建机需要 macOS 15+（Xcode 26.3 的系统要求）、Xcode ≥ 26.3
-（Swift ≥ 6.3）、Flutter 3.50.0 stable、CocoaPods 以及 `git`/`curl`/`tar`/`unzip`/`shasum`/`lipo`/
+**构建机器与目标平台**：构建机需要 Apple Silicon（arm64）上的 macOS 26.2+（Xcode 26.4 的
+系统要求）、Xcode ≥ 26.4（Swift ≥ 6.3）、Flutter 3.50.0 stable、CocoaPods 以及 `git`/`curl`/`tar`/`unzip`/`shasum`/`lipo`/
 `codesign`/`strip`；首次构建需联网获取固定版本输入。当前工作树（下一版本）的产物只面向 **Apple Silicon（arm64）与
 macOS 14.0 及以上**：App、驱动、桥接与 `pcm2text` 均为 arm64-only（minos 14.0），安装包
 Distribution 限定 `hostArchitectures="arm64"` 与 `<os-version min="14.0"/>`，不产出
@@ -226,6 +226,13 @@ Release App 的默认路径是
 
 `build-installer.sh` 末尾会自动跑同一条 `--require-deployable`；失败时删除 manifest 与
 SHA256SUMS 并以非零退出。
+
+脚本读取 `Info.plist`（`verify-r4.sh`、`build-installer.sh`、`build-driver.sh`、
+`embed-debug-helper.sh`、`uninstall.sh`、`verify-input-mute.sh`）时只以 `plutil -extract` 的
+**退出状态**判定取值是否可读：macOS 14 / 15 的 `plutil` 在键缺失时把错误文本写到
+**stdout**（较新系统写到 stderr），`$(plutil … || true)` 会把这段文本当成取值。读取失败一律
+按空串处理；`packaging/tests/engine-helper-test.sh` 用把错误打到 stdout 的假 `plutil` 覆盖
+这一行为，并禁止脚本里再出现 `plutil -extract … || true`。
 
 `packaging/tests/` 是不构建、不安装的脚本级测试：
 

@@ -4,8 +4,11 @@
 # Part 1 parses .github/workflows/release-build.yml and release-upload.yml with
 # the system Ruby YAML parser and asserts the frozen-source, read/write split,
 # Draft-only, arm64/macOS 14 Swift MLX helper contract and no-signing/no-secrets
-# properties. It also locks every action step to an approved full-SHA release
-# with a matching version comment and rejects retired Node 20 pins.
+# properties, plus the build job's numbered macos-26 runner and its read-only
+# Xcode >= 26.4 / Swift >= 6.3 toolchain guard (thresholds are exercised with
+# fake xcodebuild/swift shims). It also locks every action step to an approved
+# full-SHA release with a matching version comment and rejects retired Node 20
+# pins.
 #
 # Part 2 copies the real staging script and helper into a throwaway git fixture
 # and exercises stage/verify: success, exact checksum set, new MLX manifest
@@ -69,7 +72,7 @@ refresh_sums() { # <assets-dir>
 cat > "$WORK/check.rb" <<'RUBY'
 require "yaml"
 
-build_path, upload_path = ARGV
+build_path, upload_path, guard_dir = ARGV
 failures = []
 
 def check(failures, cond, desc)
@@ -87,7 +90,9 @@ rescue StandardError => e
   raise "cannot parse #{File.basename(path)}: #{e.message}"
 end
 
-HELPER_TOOLCHAIN = "/Applications/Xcode_26.3.app/Contents/Developer"
+# Last line every toolchain guard prints before it hands over to the real work.
+GUARD_END_LINE =
+  'echo "toolchain ok: Xcode ${xcode_major}.${xcode_minor}, Swift ${swift_major}.${swift_minor}"'
 
 def check_toolchain_guard_run(failures, run, label)
   check(failures, run.include?("set -euo pipefail"), "#{label} toolchain guard fails closed")
@@ -99,10 +104,10 @@ def check_toolchain_guard_run(failures, run, label)
   check(failures, run.include?("unable to parse Swift version"),
         "#{label} toolchain guard fails on unparseable Swift output")
   check(failures,
-        run.include?("Xcode >= 26.3 is required") &&
+        run.include?("Xcode >= 26.4 is required") &&
           run.include?('[ "$xcode_major" -lt 26 ]') &&
-          run.include?('[ "$xcode_minor" -lt 3 ]'),
-        "#{label} toolchain guard enforces Xcode >= 26.3")
+          run.include?('[ "$xcode_minor" -lt 4 ]'),
+        "#{label} toolchain guard enforces Xcode >= 26.4")
   check(failures,
         run.include?("Swift >= 6.3 is required") &&
           run.include?('[ "$swift_major" -lt 6 ]') &&
@@ -110,6 +115,26 @@ def check_toolchain_guard_run(failures, run, label)
         "#{label} toolchain guard enforces Swift >= 6.3")
   check(failures, !run.include?("xcode-select"),
         "#{label} toolchain guard never switches the active Xcode")
+end
+
+# Lines of a step's run block up to and including the guard's last line, or
+# nil when that line is missing (so a broken anchor can never hand the real
+# build commands to the fake-toolchain run below).
+def guard_prefix(run, end_marker)
+  lines = []
+  run.each_line do |line|
+    lines << line
+    return lines.join if line.strip == end_marker
+  end
+  nil
+end
+
+# Saves a lifted guard for the fake xcodebuild/swift threshold matrix.
+def save_guard(failures, guard_dir, name, run)
+  source = guard_prefix(run, GUARD_END_LINE)
+  check(failures, !source.nil?, "#{name} toolchain guard ends with the 'toolchain ok' line")
+  return unless source
+  File.write(File.join(guard_dir, "guard-#{name}.sh"), source)
 end
 
 begin
@@ -141,7 +166,7 @@ check(failures, b_conc["cancel-in-progress"] == false,
 b_jobs = build["jobs"] || {}
 check(failures, b_jobs.keys == ["build"], "build workflow has only the build job")
 b_job = b_jobs["build"] || {}
-check(failures, b_job["runs-on"] == "macos-15", "build job runs on the numbered macos-15 runner")
+check(failures, b_job["runs-on"] == "macos-26", "build job runs on the numbered macos-26 runner")
 check(failures, b_job["timeout-minutes"] == 120, "build job timeout is 120 minutes")
 b_steps = b_job["steps"] || []
 check(failures, b_steps.all? { |s| s.is_a?(Hash) }, "build steps are mappings")
@@ -208,8 +233,8 @@ check(failures,
       "build steps run identity -> gates -> snapshot -> Flutter app/helper/installer -> upload in order")
 b_engine_test = b_steps.find { |s| s["name"] == "pcm2text engine offline tests" }
 b_engine_run = b_engine_test ? b_engine_test["run"].to_s : ""
-check(failures, b_engine_test && (b_engine_test["env"] || {})["DEVELOPER_DIR"] == HELPER_TOOLCHAIN,
-      "engine offline test step selects Xcode 26.3 via DEVELOPER_DIR")
+check(failures, b_engine_test && !(b_engine_test["env"] || {}).key?("DEVELOPER_DIR"),
+      "engine offline test step keeps the image default Xcode (no DEVELOPER_DIR)")
 check_toolchain_guard_run(failures, b_engine_run, "release engine tests")
 check(failures,
       b_engine_run.include?("swift --version") && b_engine_run.include?("bash engine/tests/run.sh") &&
@@ -224,8 +249,8 @@ b_build = b_steps.find { |s| s["name"] == "Build Swift MLX helper, driver and in
 b_build_run = b_build ? b_build["run"].to_s : ""
 b_build_lines = b_build_run.lines.map(&:strip)
 plain_installer = "./packaging/build-installer.sh"
-check(failures, b_build && (b_build["env"] || {})["DEVELOPER_DIR"] == HELPER_TOOLCHAIN,
-      "helper build step selects Xcode 26.3 via DEVELOPER_DIR")
+check(failures, b_build && !(b_build["env"] || {}).key?("DEVELOPER_DIR"),
+      "helper build step keeps the image default Xcode (no DEVELOPER_DIR)")
 check_toolchain_guard_run(failures, b_build_run, "release helper build")
 check(failures,
       b_build_run.include?("swift --version") && b_build_run.include?("bash packaging/build-engine.sh") &&
@@ -248,11 +273,9 @@ check(failures,
         s["run"].to_s.lines.any? { |l| l.strip.start_with?("flutter ") } }
         .all? { |s| !(s["env"] || {}).key?("DEVELOPER_DIR") },
       "all Flutter steps keep the default Xcode (no DEVELOPER_DIR)")
-helper_steps = ["pcm2text engine offline tests", "Build Swift MLX helper, driver and installer"]
 check(failures,
-      b_steps.reject { |s| helper_steps.include?(s["name"].to_s) }
-        .all? { |s| !(s["env"] || {}).key?("DEVELOPER_DIR") },
-      "every non-helper release step keeps the default Xcode (no DEVELOPER_DIR)")
+      b_steps.none? { |s| (s["env"] || {}).key?("DEVELOPER_DIR") },
+      "every release step keeps the image default Xcode (no DEVELOPER_DIR)")
 b_static = b_steps.find { |s| s["name"] == "Offline static checks" }
 check(failures,
       !b_static.nil? && !(b_static["env"] || {}).key?("DEVELOPER_DIR"),
@@ -292,8 +315,8 @@ check(failures,
         b_upload.dig("with", "overwrite") == true,
       "build uploads the release-candidate artifact strictly with overwrite")
 b_raw = File.read(build_path)
-check(failures, b_raw.include?("runs-on: macos-15"),
-      "build workflow uses the numbered macos-15 runner label")
+check(failures, b_raw.include?("runs-on: macos-26"),
+      "build workflow uses the numbered macos-26 runner label")
 [
   "secrets.",
   "gh release",
@@ -302,7 +325,9 @@ check(failures, b_raw.include?("runs-on: macos-15"),
   "sudo",
   "killall",
   "macos-latest",
-  "macos-26",
+  "macos-15",
+  "Xcode_26.3",
+  "DEVELOPER_DIR",
   "x86_64",
   "xcode-select",
   "xcrun metal",
@@ -489,6 +514,14 @@ end
   end
 end
 
+Dir.mkdir(guard_dir) unless Dir.exist?(guard_dir)
+if b_engine_test
+  save_guard(failures, guard_dir, "release-engine-tests", b_engine_run)
+end
+if b_build
+  save_guard(failures, guard_dir, "release-helper-build", b_build_run)
+end
+
 if failures.empty?
   puts "OK    all release workflow assertions passed"
   exit 0
@@ -498,13 +531,72 @@ else
 end
 RUBY
 
-OUT="$( "$RUBY" "$WORK/check.rb" "$BUILD_WF" "$UPLOAD_WF" 2>&1 )"
+GUARD_DIR="$WORK/guards"
+OUT="$( "$RUBY" "$WORK/check.rb" "$BUILD_WF" "$UPLOAD_WF" "$GUARD_DIR" 2>&1 )"
 RC=$?
 printf '%s\n' "$OUT"
 if [ "$RC" -eq 0 ]; then
   case_ok "release workflow YAML contract"
 else
   case_bad "release workflow YAML contract (rc=$RC)"
+fi
+
+# --- Part 1b: build-job toolchain guard behavior ---------------------------
+# Every guard lifted out of release-build.yml runs against fake
+# xcodebuild/swift shims. Swift 6.3 first ships in Xcode 26.4: the previous
+# runner image stopped at Xcode 26.3 / Swift 6.2.4, which the old
+# "Xcode >= 26.3" guard let through before the helper build failed on
+# swift-tools-version 6.3. The guard must reject that pair up front and still
+# accept Xcode 26.4+ with Swift 6.3+.
+if ls "$GUARD_DIR"/guard-*.sh >/dev/null 2>&1; then
+  mkdir -p "$WORK/fake-bin"
+  cat > "$WORK/fake-bin/xcodebuild" <<'SHIM'
+#!/bin/bash
+printf 'Xcode %s\nBuild version FAKE\n' "${FAKE_XCODE:-26.6}"
+SHIM
+  cat > "$WORK/fake-bin/swift" <<'SHIM'
+#!/bin/bash
+printf 'swift-driver version: 1.0 Apple Swift version %s (swiftlang-fake clang-fake)\nTarget: arm64-apple-macosx26.0\n' "${FAKE_SWIFT:-6.4.4}"
+SHIM
+  chmod +x "$WORK/fake-bin/xcodebuild" "$WORK/fake-bin/swift"
+  for guard in "$GUARD_DIR"/guard-*.sh; do
+    label="$(basename "$guard" .sh)"
+    guard_fail=0
+    while read -r expect xcode swift desc; do
+      [ -n "$expect" ] || continue
+      rc=0
+      PATH="$WORK/fake-bin:$PATH" FAKE_XCODE="$xcode" FAKE_SWIFT="$swift" \
+        /bin/bash "$guard" </dev/null >/dev/null 2>&1 || rc=$?
+      if { [ "$expect" = accept ] && [ "$rc" -eq 0 ]; } || \
+         { [ "$expect" = reject ] && [ "$rc" -ne 0 ]; }; then
+        continue
+      fi
+      guard_fail=$((guard_fail + 1))
+      if [ "$expect" = accept ]; then
+        echo "      $label rejects $desc (rc=$rc)"
+      else
+        echo "      $label accepts $desc"
+      fi
+    done <<'MATRIX'
+accept 26.4 6.3 the minimum Xcode 26.4 / Swift 6.3
+accept 26.6 6.3 Xcode 26.6 / Swift 6.3
+accept 26.6 6.4.4 Xcode 26.6 / Swift 6.4.4
+accept 27.3 6.5 a newer Xcode 27.3 / Swift 6.5
+reject 26.3 6.3 Xcode 26.3 even with Swift 6.3 (Xcode too old)
+reject 26.3 6.2 Xcode 26.3 / Swift 6.2 (the previous runner image toolchain)
+reject 26.2 6.3 Xcode 26.2
+reject 25.4 6.4.4 Xcode 25.4
+reject 26.4 6.2 Swift 6.2 on Xcode 26.4
+reject 26.4 5.10 Swift 5.10 on Xcode 26.4
+reject unknown 6.3 unparseable Xcode output
+reject 26.4 unknown unparseable Swift output
+MATRIX
+    if [ "$guard_fail" -eq 0 ]; then
+      case_ok "$label enforces Xcode >= 26.4 / Swift >= 6.3 (12 version pairs)"
+    else
+      case_bad "$label toolchain guard threshold matrix ($guard_fail wrong decision(s))"
+    fi
+  done
 fi
 
 # --- Part 2: release-assets.sh stage/verify behavior -----------------------

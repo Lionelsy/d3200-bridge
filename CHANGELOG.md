@@ -22,7 +22,7 @@
 - 本文件只记录代码与构建层面的变化。涉及 BLE 配对/电量、设备按键录音、自动删除、驱动重载
   等硬件行为的变化，在真机验收前不会写成“已验证”。
 
-## [Unreleased] — 2026-12-22
+## [Unreleased] — 2026-12-23
 
 未发布、未打新 tag；`soundcore-manager/pubspec.yaml` 仍为 `1.3.0+14`。本轮将本地转写引擎改为
 单一 Swift MLX 实现并升级为 5 档 `mlx-community` 多文件模型目录，新增 Wi-Fi 一键自动连接、
@@ -107,10 +107,9 @@ helper 或模型权重。
   `Cmlx.xcframework` 与 `libswiftCompatibilitySpan.dylib`，`THIRD-PARTY.md`、
   `check-deps-license.sh` 与 `verify-license.sh` 同步（含 XKCP 符号为 0 的校验）；`LICENSES/`
   的 `swift-asn1-NOTICE.txt` 与 `mlx-swift-ACKNOWLEDGMENTS.txt` 逐字节保留上游原文，且 CI 与
-  Release 的 helper 构建步骤执行 `cmp`；CI 与 Release 构建工作流运行在 `macos-15`（Flutter
-  使用镜像默认 Xcode 16.4），仅 Swift MLX helper 的构建与离线测试步骤通过
-  `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer` 使用 Xcode 26.3 并以 Xcode ≥ 26.3 /
-  Swift ≥ 6.3 版本门禁校验，未签名 Release 流程不变。
+  Release 的 helper 构建步骤执行 `cmp`；CI 与 Release 构建工作流运行在编号 `macos-26` runner 上
+  （所有步骤使用镜像默认 Xcode 26.6），Swift MLX helper 的构建与离线测试步骤在开头以只读
+  版本门禁校验 Xcode ≥ 26.4 / Swift ≥ 6.3，未签名 Release 流程不变。
 - **边界测试与公开文档**：`transcription_engine_boundary_test.dart` 的模型红线改为
   `safetensors` 与 `mlx-community/`，转写协议移除测试保留命名红线；公开文档同步单一 Swift MLX
   helper、5 档 `mlx-community` 多文件模型目录、arm64 + macOS 14.0+ 要求、回环专用与本地目录加载边界（并如实说明传递 SwiftPM 依赖仍链接 Hub 客户端），
@@ -155,6 +154,34 @@ helper 或模型权重。
   SHA-256 与目录结构校验，旧版模型目录自动迁移清理。
 - 实时转写设置页与文档更新本地引擎与模型管理入口（5 档模型、热词 / 上下文、升级提示）；
   `stt_removal_adversarial_test.dart` 仅更新意图说明，保留全部命名红线断言。
+- **CI 与 Release 构建的构建机要求**：随 runner 切换到 `macos-26`（见下方 Fixed），从源码构建
+  的构建机要求变为 Apple Silicon（arm64）上的 macOS 26.2 及以上与 Xcode ≥ 26.4（Swift ≥ 6.3）；
+  运行要求（macOS 14.0 及以上，仅 Apple Silicon）不变。
+
+### Fixed
+
+- **CI 与 Release 构建的 macOS runner 与工具链门禁**：`macos-15` 镜像最高只有 Xcode 26.3
+  （Swift 6.2.4），无法构建 `swift-tools-version: 6.3` 的 Swift MLX 包，而旧的「Xcode ≥ 26.3」
+  门禁会放行它、随后在 helper 构建步骤失败。`.github/workflows/ci.yml`（`macos` /
+  `offline-checks` / `publish-snapshot`）与 `.github/workflows/release-build.yml` 的 macOS job
+  改为编号 `macos-26` runner（镜像默认 Xcode 26.6），移除
+  `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer` 与 `publish-snapshot` 的
+  `PCM2TEXT_HELPER_TOOLCHAIN` 覆盖（`packaging/verify-publish-snapshot.sh` 不再提供 helper
+  专用工具链开关，Flutter 与 helper 构建使用同一默认工具链），只读门禁改为要求 Xcode ≥ 26.4 且
+  Swift ≥ 6.3；工作流契约测试改为断言 `macos-26`、拒绝 `macos-latest` / `macos-15` /
+  `Xcode_26.3`，并用假 `xcodebuild` / `swift` 对每处门禁实跑阈值矩阵（拒绝 26.3 / 6.3 与
+  26.3 / 6.2，接受 26.4 / 6.3 与 26.6 / 6.3+）。切换后的工作流尚未在 GitHub Actions 实跑。
+- **`plutil -extract` 失败时不再把错误文本当成取值**：macOS 14 / 15 的 `plutil` 在键缺失时把
+  `Could not extract value, error: No value at that key path` 写到 **stdout** 并以非零退出
+  （较新系统写到 stderr），`packaging/verify-r4.sh` 的 `check_release_app_minos` 用
+  `$(plutil … || true)` 吞掉退出码后把错误文本当成了 `CFBundleExecutable`，把「plist 缺少
+  CFBundleExecutable」误报为「主可执行文件缺失」（CI 的 `engine-helper-test.sh` 因此失败，
+  而本地较新 macOS 上无法复现）。现在 `packaging/` 与 `bridge/soak-30m.sh` 中所有
+  `plutil -extract` 赋值都按退出状态判定（失败即空串）：`verify-r4.sh`、
+  `build-installer.sh`、`build-driver.sh`、`embed-debug-helper.sh`、`uninstall.sh` 与
+  `verify-input-mute.sh` 的 `bundle_field`；`packaging/tests/engine-helper-test.sh` 用把错误
+  打到 stdout 的假 `plutil` 覆盖 `check_release_app_minos`（`embedded-helper-test.sh` 覆盖
+  `check_release_app`），并静态禁止脚本里再出现 `plutil -extract … || true`。
 
 ## [1.3.0+14] — 2026-12-21
 

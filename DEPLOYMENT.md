@@ -87,10 +87,10 @@ helper 日志里引擎重启的结果行保留原前缀并追加 `elapsed=<n>ms`
 通用前提、构建步骤与产物清单以 [docs/install-from-source.md](docs/install-from-source.md)
 为准；本节保留部署路径特有的版本锁步、helper 重嵌与验收说明。前提：
 
-- 构建机为 Apple Silicon（arm64）的 **macOS 15 及以上**（Xcode 26.3 的宿主要求，以 Apple 对所用
-  Xcode 的要求为准；macOS 14 实机/虚拟机能否作为构建机未验证；与
+- 构建机为 Apple Silicon（arm64）的 **macOS 26.2 及以上**（Xcode 26.4 的宿主要求，以 Apple 对所用
+  Xcode 的要求为准；与
   [docs/install-from-source.md 的「前提」](docs/install-from-source.md#前提) 一致），并安装
-  **Xcode ≥ 26.3（Swift ≥ 6.3）**；App、驱动、桥接与 `pcm2text` helper 的**部署目标**都是
+  **Xcode ≥ 26.4（Swift ≥ 6.3）**；App、驱动、桥接与 `pcm2text` helper 的**部署目标**都是
   macOS 14.0，从当前 `main` 构建的产物仅支持 macOS 14 及以上的 Apple Silicon（arm64），不支持 Intel 与 macOS 12/13（既有 `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+）；
 - 完整 Xcode + Command Line Tools；
 - Flutter stable **3.50.0**（`pubspec.lock` 下界为 Dart ≥3.13 / Flutter ≥3.47；

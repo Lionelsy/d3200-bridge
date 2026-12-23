@@ -4,10 +4,10 @@
 # (prebuilt Cmlx framework; no Metal toolchain).
 #
 # Manual only. Read-only token. No secrets, no signing identity, no
-# notarization, no release write. Runs on the numbered macos-15 runner (arm64;
-# Flutter builds use the image's default Xcode 16.4). Only the Swift MLX helper
-# build and engine test steps set DEVELOPER_DIR to Xcode 26.3 and run a
-# fail-closed Xcode >= 26.3 / Swift >= 6.3 toolchain guard. A successful run
+# notarization, no release write. Runs on the numbered macos-26 runner (arm64);
+# every step uses the image's default Xcode 26.6 (Swift >= 6.3) and no step
+# overrides the active Xcode. The engine test and helper build steps run a
+# fail-closed Xcode >= 26.4 / Swift >= 6.3 toolchain guard. A successful run
 # uploads one Actions artifact named `release-candidate`; the separate
 # draft-upload workflow is the only job that can write to a GitHub Release,
 # and it only writes to an existing Draft.
@@ -43,7 +43,7 @@ concurrency:
 jobs:
   build:
     name: build unsigned macOS candidate
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 120
     steps:
       - name: Check out frozen source
@@ -97,20 +97,18 @@ jobs:
           exit "$status"
 
       - name: pcm2text engine offline tests
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
           set -euo pipefail
           xcode_version="$(xcodebuild -version)"
           printf '%s\n' "$xcode_version"
           xcode_nums="$(printf '%s\n' "$xcode_version" | sed -n -E 's/^Xcode ([0-9]+)\.([0-9]+).*/\1 \2/p' | head -n 1)"
           if [ -z "$xcode_nums" ]; then
-            echo "unable to parse Xcode version (need Xcode >= 26.3)" >&2
+            echo "unable to parse Xcode version (need Xcode >= 26.4)" >&2
             exit 1
           fi
           read -r xcode_major xcode_minor <<< "$xcode_nums"
-          if [ "$xcode_major" -lt 26 ] || { [ "$xcode_major" -eq 26 ] && [ "$xcode_minor" -lt 3 ]; }; then
-            echo "Xcode >= 26.3 is required (found ${xcode_major}.${xcode_minor})" >&2
+          if [ "$xcode_major" -lt 26 ] || { [ "$xcode_major" -eq 26 ] && [ "$xcode_minor" -lt 4 ]; }; then
+            echo "Xcode >= 26.4 is required (found ${xcode_major}.${xcode_minor})" >&2
             exit 1
           fi
           swift_version="$(swift --version 2>&1)"
@@ -141,7 +139,6 @@ jobs:
 
       - name: Build Swift MLX helper, driver and installer
         env:
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
           SOURCE_SHA: ${{ inputs.source_sha }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
@@ -150,12 +147,12 @@ jobs:
           printf '%s\n' "$xcode_version"
           xcode_nums="$(printf '%s\n' "$xcode_version" | sed -n -E 's/^Xcode ([0-9]+)\.([0-9]+).*/\1 \2/p' | head -n 1)"
           if [ -z "$xcode_nums" ]; then
-            echo "unable to parse Xcode version (need Xcode >= 26.3)" >&2
+            echo "unable to parse Xcode version (need Xcode >= 26.4)" >&2
             exit 1
           fi
           read -r xcode_major xcode_minor <<< "$xcode_nums"
-          if [ "$xcode_major" -lt 26 ] || { [ "$xcode_major" -eq 26 ] && [ "$xcode_minor" -lt 3 ]; }; then
-            echo "Xcode >= 26.3 is required (found ${xcode_major}.${xcode_minor})" >&2
+          if [ "$xcode_major" -lt 26 ] || { [ "$xcode_major" -eq 26 ] && [ "$xcode_minor" -lt 4 ]; }; then
+            echo "Xcode >= 26.4 is required (found ${xcode_major}.${xcode_minor})" >&2
             exit 1
           fi
           swift_version="$(swift --version 2>&1)"

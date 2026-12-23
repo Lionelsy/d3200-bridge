@@ -26,7 +26,7 @@
 - **会短暂中断音频**：安装或卸载驱动会重新加载 CoreAudio，系统音频短暂中断是正常现象；覆盖安装后首次启动桥接可能要等几十秒才就绪，稍等或重启 App 即可。
 - **不要手工操作 HAL**：不要手动把驱动复制到 `/Library/Audio/Plug-Ins/HAL/`，不要移除 ad-hoc 签名，不要创建聚合设备（Aggregate Device）；用安装包安装、用 `uninstall.sh` 卸载。
 - **两个安装包**：`D3200Bridge-Installer.pkg` 一键安装 App 与驱动；`D3200Mic-Driver.pkg` 只安装或修复虚拟麦克风驱动。请只从 [GitHub Releases](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) 下载，或按 [从源码构建](docs/install-from-source.md) 自行构建。
-- **适用范围**：本文只覆盖已构建好的 pkg；当前 `main` / 下一版本源码的构建机要求（Apple Silicon Mac 上的 macOS 15 及以上（Xcode 26.3 的宿主要求，以 Apple 为准）、Xcode ≥ 26.3（Swift ≥ 6.3）、Flutter 3.50.0 stable（3.47–3.49 未验证）、CocoaPods；本地转写 helper 的固定 SwiftPM 依赖与官方预编译 `Cmlx.xcframework` 首次需联网拉取，不需要 CMake 或 Metal Toolchain）与构建步骤见 [从源码构建](docs/install-from-source.md)。
+- **适用范围**：本文只覆盖已构建好的 pkg；当前 `main` / 下一版本源码的构建机要求（Apple Silicon Mac（arm64）上的 macOS 26.2 及以上（Xcode 26.4 的宿主要求，以 Apple 为准）、Xcode ≥ 26.4（Swift ≥ 6.3）、Flutter 3.50.0 stable（3.47–3.49 未验证）、CocoaPods；本地转写 helper 的固定 SwiftPM 依赖与官方预编译 `Cmlx.xcframework` 首次需联网拉取，不需要 CMake 或 Metal Toolchain）与构建步骤见 [从源码构建](docs/install-from-source.md)。
 
 ---
 

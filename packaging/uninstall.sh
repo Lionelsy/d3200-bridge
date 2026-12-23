@@ -94,7 +94,9 @@ for spec in "${TARGETS[@]}"; do
     echo "WARN: $b has no Contents/Info.plist; cannot verify $want; skipping" >&2
     continue
   fi
-  id="$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$b/Contents/Info.plist" 2>/dev/null || true)"
+  # Only a zero plutil exit yields an ID: macOS 14/15 print a missing-key
+  # error to STDOUT, which `|| true` would report as the bundle ID.
+  id="$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$b/Contents/Info.plist" 2>/dev/null)" || id=""
   if [ "$id" != "$want" ]; then
     echo "WARN: $b has CFBundleIdentifier='${id:-unknown}', expected $want; skipping" >&2
     continue

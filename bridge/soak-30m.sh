@@ -1067,7 +1067,10 @@ if [ "$DEVICE" = "soundcore Work" ]; then
     echo "  install D3200Mic-Driver.pkg (or ./packaging/build-installer.sh) and restart CoreAudio." >&2
     exit 1
   fi
-  installed_id="$(plutil -extract CFBundleIdentifier raw -o - "$DRIVER_BUNDLE/Contents/Info.plist" 2>/dev/null || true)"
+  # Only a zero plutil exit yields an ID: macOS 14/15 print a missing-key
+  # error to STDOUT, which `|| true` would report as the installed bundle ID.
+  installed_id="$(plutil -extract CFBundleIdentifier raw -o - "$DRIVER_BUNDLE/Contents/Info.plist" 2>/dev/null)" \
+    || installed_id=""
   if [ "$installed_id" != "$DRIVER_ID" ]; then
     echo "REFUSED: $DRIVER_BUNDLE has CFBundleIdentifier \"${installed_id:-<unreadable>}\", expected $DRIVER_ID." >&2
     echo "  reinstall the driver from this repository; do not rename or re-sign a legacy bundle." >&2

@@ -51,8 +51,8 @@ body:
     id: toolchain
     attributes:
       label: Flutter / Xcode 版本 / Flutter / Xcode version
-      description: 仅从源码构建时填写（`flutter --version`、`xcodebuild -version`、`swift --version`）；构建机需 macOS 15+、Xcode 26.3+（Swift 6.3+）、Flutter 3.50.0 stable 与 CocoaPods，不需要 CMake 或 Metal Toolchain。 / Only for source builds; the build machine needs macOS 15+, Xcode 26.3+ (Swift 6.3+), Flutter 3.50.0 stable, and CocoaPods; CMake and the Metal Toolchain are not required.
-      placeholder: "例如 Flutter 3.50.0 / Xcode 26.3"
+      description: 仅从源码构建时填写（`flutter --version`、`xcodebuild -version`、`swift --version`）；构建机需 Apple Silicon（arm64）上的 macOS 26.2+、Xcode 26.4+（Swift 6.3+）、Flutter 3.50.0 stable 与 CocoaPods，不需要 CMake 或 Metal Toolchain。 / Only for source builds; the build machine needs macOS 26.2+ on Apple Silicon (arm64), Xcode 26.4+ (Swift 6.3+), Flutter 3.50.0 stable, and CocoaPods; CMake and the Metal Toolchain are not required.
+      placeholder: "例如 Flutter 3.50.0 / Xcode 26.4"
     validations:
       required: false
 

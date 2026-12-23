@@ -10,7 +10,7 @@
   `engine/` 或这些组件。更早的 `v1.2.1` tag（提交 `7488b42`）的安装包与源码归档仍按当时
   的依赖清单与许可说明（含历史旧依赖），不适用本文件当前清单。公开历史为单一根提交；
   首个公开版本记为 `1.1.5`。公开仓库：<https://github.com/lionelsy/d3200-bridge>（以实际
-  发布 tag 为准）；Flutter 3.50.0 / Dart 3.14.0；引擎构建工具链 Xcode >= 26.3 / Swift >= 6.3
+  发布 tag 为准）；Flutter 3.50.0 / Dart 3.14.0；引擎构建工具链 Xcode >= 26.4 / Swift >= 6.3
 - 许可状态：已定稿。根 `LICENSE` 是 MIT 全文加适用范围说明，自有代码
   Copyright (c) 2026 Lionelsy；`soundcore-manager/` 上游代码为 MIT（Copyright (c)
   2026 Rocky Shi）；`blackhole-src/` 中可构建驱动的代码与构建文件为 GPL-3.0-only；

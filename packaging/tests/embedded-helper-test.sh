@@ -594,7 +594,8 @@ run_r4_check() { # <app> <outfile>
     DEVICE_NAME="$DEVICE_NAME"
     R4_STUBSTATE="$R4_STATE"
     export R4_STUBSTATE
-    PATH="$R4_BIN:$PATH"
+    # R4_PREPEND_PATH (optional) lets a case shadow one real tool, e.g. plutil.
+    PATH="${R4_PREPEND_PATH:+$R4_PREPEND_PATH:}$R4_BIN:$PATH"
     export PATH
     check_release_app "$app" "test release app"
   ) > "$WORK/r4-sub.out" 2> "$WORK/r4-sub.err"
@@ -645,6 +646,52 @@ if [ -s "$R4_FUNCS" ] && grep -qF 'check_release_app()' "$R4_FUNCS"; then
   else
     bad "verify-r4 check_release_app accepted a universal app binary (rc=$rc)"
     sed 's/^/      /' "$r4_out" 2>/dev/null || true
+  fi
+  # 18b. macOS 14/15 plutil prints a missing-key error to STDOUT (exit 1);
+  #      `plutil ... || true` used to capture that text as the executable
+  #      name, so the gate blamed a "missing" main executable instead of the
+  #      unreadable CFBundleExecutable. The real tool on a newer macOS prints
+  #      the error on stderr and can never show this, hence the shim.
+  R4_APP_NOEXE="$WORK/r4-app-noexe"
+  make_r4_app "$R4_APP_NOEXE" '--parent-pid' "$DRIVER_BUNDLE_ID" "$DEVICE_NAME" "$NINTH_ARG"
+  /usr/libexec/PlistBuddy -c 'Delete :CFBundleExecutable' "$R4_APP_NOEXE/Contents/Info.plist"
+  R4_PLUTIL="$WORK/r4-plutil"
+  real_plutil="$(command -v plutil)"
+  mkdir -p "$R4_PLUTIL"
+  cat > "$R4_PLUTIL/plutil" <<SH
+#!/bin/bash
+# Fake plutil with the macOS 14/15 quirk: -extract of a key the (XML) plist
+# does not contain prints the error to STDOUT and exits 1. Everything else is
+# delegated to the real tool.
+if [ "\$1" = "-extract" ] && ! grep -qF "<key>\$2</key>" "\${!#}"; then
+  printf '%s: Could not extract value, error: No value at that key path or invalid key path: %s\n' "\${!#}" "\$2"
+  exit 1
+fi
+exec "$real_plutil" "\$@"
+SH
+  chmod +x "$R4_PLUTIL/plutil"
+  shim_out="$(PATH="$R4_PLUTIL:$PATH" plutil -extract CFBundleExecutable raw -o - "$R4_APP_NOEXE/Contents/Info.plist" 2>/dev/null)"
+  shim_rc=$?
+  if [ "$shim_rc" -eq 1 ] \
+     && printf '%s' "$shim_out" | grep -qF 'Could not extract value, error: No value at that key path'; then
+    ok "plutil shim reports a missing key on stdout with exit 1 (macOS 14/15 behavior)"
+  else
+    bad "plutil shim is not active (rc=$shim_rc, stdout '$shim_out')"
+  fi
+  r4_out="$WORK/r4-noexe.out"
+  R4_PREPEND_PATH="$R4_PLUTIL"
+  run_r4_check "$R4_APP_NOEXE" "$r4_out"
+  rc=$?
+  R4_PREPEND_PATH=""
+  if [ "$rc" -eq 0 ] \
+     && grep -qF 'gate2 test release app has no readable CFBundleExecutable' "$r4_out" \
+     && ! grep -qF 'test release app main executable is missing' "$r4_out" \
+     && ! grep -qF 'Could not extract value' "$r4_out" "$WORK/r4-sub.out" "$WORK/r4-sub.err"; then
+    ok "verify-r4 check_release_app reports an unreadable CFBundleExecutable under a stdout-error plutil"
+  else
+    bad "verify-r4 check_release_app mistook plutil's stdout error text for CFBundleExecutable (rc=$rc)"
+    sed 's/^/      /' "$r4_out" 2>/dev/null || true
+    sed 's/^/      /' "$WORK/r4-sub.out" "$WORK/r4-sub.err" 2>/dev/null || true
   fi
 else
   bad "cannot extract check_release_app from verify-r4.sh"

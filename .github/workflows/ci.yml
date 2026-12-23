@@ -1,10 +1,13 @@
 # macOS CI: no signing identity, no stored credentials, no GUI-only tests.
 #
-# Every job runs on the numbered macos-15 runner (arm64; Flutter uses the
-# image's default Xcode 16.4). Only the Swift MLX helper build and engine test
-# steps override DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
-# and start with a read-only toolchain guard that fails unless Xcode >= 26.3
-# and Swift >= 6.3 are active (the Swift MLX package uses swift-tools 6.3).
+# Every job runs on the numbered macos-26 runner (arm64) and every step uses
+# the image's default Xcode 26.6 (Swift >= 6.3): no step overrides the active
+# Xcode, so Flutter, the bridge and the Swift MLX helper build with one
+# toolchain. The helper build and engine test steps start with a read-only
+# toolchain guard that fails unless Xcode >= 26.4 and Swift >= 6.3 are active
+# (the Swift MLX package uses swift-tools 6.3, first shipped in Xcode 26.4;
+# the previous numbered runner image stopped at Xcode 26.3 / Swift 6.2.4 and
+# could not build it).
 #
 # What this runs (see docs/contributing/verification.md):
 #   * the `macos` job: flutter gen-l10n freshness / flutter analyze /
@@ -59,7 +62,7 @@ concurrency:
 jobs:
   macos:
     name: analyze, test, debug build, bridge
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - name: Check out the repository
@@ -154,20 +157,18 @@ jobs:
         run: '"$RUNNER_TEMP/pcm2blackhole" --self-test'
 
       - name: pcm2text helper build (Swift MLX) + arch/marker check
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
           set -euo pipefail
           xcode_version="$(xcodebuild -version)"
           printf '%s\n' "$xcode_version"
           xcode_nums="$(printf '%s\n' "$xcode_version" | sed -n -E 's/^Xcode ([0-9]+)\.([0-9]+).*/\1 \2/p' | head -n 1)"
           if [ -z "$xcode_nums" ]; then
-            echo "unable to parse Xcode version (need Xcode >= 26.3)" >&2
+            echo "unable to parse Xcode version (need Xcode >= 26.4)" >&2
             exit 1
           fi
           read -r xcode_major xcode_minor <<< "$xcode_nums"
-          if [ "$xcode_major" -lt 26 ] || { [ "$xcode_major" -eq 26 ] && [ "$xcode_minor" -lt 3 ]; }; then
-            echo "Xcode >= 26.3 is required (found ${xcode_major}.${xcode_minor})" >&2
+          if [ "$xcode_major" -lt 26 ] || { [ "$xcode_major" -eq 26 ] && [ "$xcode_minor" -lt 4 ]; }; then
+            echo "Xcode >= 26.4 is required (found ${xcode_major}.${xcode_minor})" >&2
             exit 1
           fi
           swift_version="$(swift --version 2>&1)"
@@ -283,7 +284,7 @@ jobs:
 
   offline-checks:
     name: offline static checks
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - name: Check out the repository
@@ -304,20 +305,18 @@ jobs:
         run: bash packaging/ci/run-packaging-tests.sh
 
       - name: pcm2text engine offline tests
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
           set -euo pipefail
           xcode_version="$(xcodebuild -version)"
           printf '%s\n' "$xcode_version"
           xcode_nums="$(printf '%s\n' "$xcode_version" | sed -n -E 's/^Xcode ([0-9]+)\.([0-9]+).*/\1 \2/p' | head -n 1)"
           if [ -z "$xcode_nums" ]; then
-            echo "unable to parse Xcode version (need Xcode >= 26.3)" >&2
+            echo "unable to parse Xcode version (need Xcode >= 26.4)" >&2
             exit 1
           fi
           read -r xcode_major xcode_minor <<< "$xcode_nums"
-          if [ "$xcode_major" -lt 26 ] || { [ "$xcode_major" -eq 26 ] && [ "$xcode_minor" -lt 3 ]; }; then
-            echo "Xcode >= 26.3 is required (found ${xcode_major}.${xcode_minor})" >&2
+          if [ "$xcode_major" -lt 26 ] || { [ "$xcode_major" -eq 26 ] && [ "$xcode_minor" -lt 4 ]; }; then
+            echo "Xcode >= 26.4 is required (found ${xcode_major}.${xcode_minor})" >&2
             exit 1
           fi
           swift_version="$(swift --version 2>&1)"
@@ -357,7 +356,7 @@ jobs:
   publish-snapshot:
     name: publish snapshot (HEAD only)
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 120
     steps:
       - name: Check out the repository
@@ -375,7 +374,6 @@ jobs:
       - name: verify-publish-snapshot.sh --head-only
         env:
           BUILD_INSTALLER: ${{ inputs.build_installer }}
-          PCM2TEXT_HELPER_TOOLCHAIN: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
           args=(--head-only --strict-hygiene)
           if [ "${BUILD_INSTALLER:-false}" != "true" ]; then

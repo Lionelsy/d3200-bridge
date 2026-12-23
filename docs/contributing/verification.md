@@ -34,10 +34,11 @@ system requirement.
 
 配置文件：`.github/workflows/ci.yml`。
 
-- runner `macos-15`（Flutter 使用镜像默认 Xcode 16.4）；只有 Swift MLX helper 的构建与离线
-  测试步骤设置 `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer`，并在步骤内以
-  只读 toolchain guard 要求 Xcode `>= 26.3` 且 Swift `>= 6.3`（`engine/Package.swift` 使用
-  `swift-tools-version: 6.3`）。Flutter `3.50.0`
+- runner 为编号 `macos-26`（arm64；镜像默认 Xcode 26.6，Swift ≥ 6.3）；所有步骤（含 Flutter）
+  都使用该默认 Xcode，不设置 `DEVELOPER_DIR`、不调用 `xcode-select`。Swift MLX helper 的构建与
+  离线测试步骤在开头以只读 toolchain guard 要求 Xcode `>= 26.4` 且 Swift `>= 6.3`
+  （`engine/Package.swift` 使用 `swift-tools-version: 6.3`；Swift 6.3 自 Xcode 26.4 起提供，
+  较旧的 `macos-15` 镜像最高只有 Xcode 26.3 / Swift 6.2.4，无法构建 helper）。Flutter `3.50.0`
   （[docs/install-from-source.md 的「前提」](../install-from-source.md#前提)；
   `pubspec.lock:806` 要求 Dart ≥ 3.13.0，`pubspec.lock:807` 要求 Flutter ≥ 3.47.0）。
 - `permissions: contents: read`；`concurrency` 取消同 ref 的旧运行；job 级
@@ -45,9 +46,9 @@ system requirement.
 - 不配置签名身份、不读任何凭据；debug 构建只有 ad-hoc 签名
   （`soundcore-manager/macos/Runner.xcodeproj/project.pbxproj:745,822,878` 的
   `CODE_SIGN_IDENTITY = "-"`）。打包脚本同样只用 ad-hoc：
-  `packaging/build-driver.sh:404`（`CODE_SIGNING_ALLOWED=NO`）、
-  `packaging/build-driver.sh:482`（`codesign --force --deep -s -`）、
-  `packaging/build-installer.sh:454,952,972`（`codesign --force -s -`）。打包脚本还会继续
+  `packaging/build-driver.sh:418`（`CODE_SIGNING_ALLOWED=NO`）、
+  `packaging/build-driver.sh:499`（`codesign --force --deep -s -`）、
+  `packaging/build-installer.sh:456,958,978`（`codesign --force -s -`）。打包脚本还会继续
   改动，行号会移动；找不到时按括号里的标记检索。
 - 触发：`push` 到 `main`、所有 `pull_request`、`workflow_dispatch`（含 `build_installer`
   布尔输入）。
@@ -59,10 +60,9 @@ CI 有两个并行 job：
 `macos` job 依次执行（与 workflow 文件一致）：
 
 ```bash
-# Flutter 步骤使用镜像默认 Xcode 16.4；pcm2text helper 构建/离线测试步骤设置
-# DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer 并在步骤开头运行只读
-# toolchain guard：断言 xcodebuild -version 为 Xcode >= 26.3、swift --version 为
-# Swift >= 6.3，不满足即失败
+# 所有步骤（含 Flutter）使用 macos-26 镜像默认 Xcode 26.6；pcm2text helper 构建/离线测试步骤
+# 在步骤开头运行只读 toolchain guard：断言 xcodebuild -version 为 Xcode >= 26.4、
+# swift --version 为 Swift >= 6.3，不满足即失败
 flutter --version
 cd soundcore-manager && flutter pub get --enforce-lockfile
 (cd soundcore-manager && flutter gen-l10n)
@@ -82,7 +82,7 @@ strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- 'engine restart succeeded'
 strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- '--monitor-idle-sleep'
 "$RUNNER_TEMP/pcm2blackhole" --self-test
 # pcm2text helper（Swift MLX，arm64 / macOS 14.0+；固定预编译 Cmlx；不调用 Metal toolchain）
-# 该步骤 env.DEVELOPER_DIR 指向 Xcode 26.3，并在步骤开头运行 Xcode/Swift 版本 guard
+# 该步骤在开头运行只读 Xcode/Swift 版本 guard（Xcode >= 26.4 / Swift >= 6.3）
 bash packaging/build-engine.sh
 cmp engine/.build/spm/checkouts/swift-asn1/NOTICE.txt LICENSES/swift-asn1-NOTICE.txt
 cmp engine/.build/mlx-swift/ACKNOWLEDGMENTS.md LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt
@@ -127,7 +127,7 @@ bash packaging/verify-license.sh || status=1
 bash packaging/verify-r4.sh || status=1                  # 静态模式；新 checkout 无 dist/，产物检查按 SKIP 处理
 bash packaging/ci/check-deps-license.sh || status=1
 bash packaging/ci/run-packaging-tests.sh || status=1     # packaging/tests/*.sh + packaging/ci/tests/run-*.sh
-# CI 的 engine/tests/run.sh 步骤通过 DEVELOPER_DIR 指向 Xcode 26.3 并校验 Swift >= 6.3
+# CI 的 engine/tests/run.sh 步骤在开头以只读 guard 校验 Xcode >= 26.4 / Swift >= 6.3
 bash engine/tests/run.sh || status=1                     # pcm2text 离线 Swift 测试（weight-free FakeBackend）
 for t in bridge/tests/run-*.sh; do
   echo "==> $t"
@@ -181,11 +181,10 @@ if [ "${BUILD_INSTALLER:-false}" != "true" ]; then args+=(--skip-installer); fi
 ```
 
 `build_installer=true` 时才把 `--skip-installer` 去掉；`--skip-installer` 只跳过安装包，
-`--skip-heavy` 未加，所以 driver 构建（`packaging/build-driver.sh`）仍会执行。安装包阶段
-先用默认 Xcode 跑 Flutter release 构建；之后再校验工具链的 Swift ≥ 6.3，并在
-`DEVELOPER_DIR` 指向 `PCM2TEXT_HELPER_TOOLCHAIN=/Applications/Xcode_26.3.app/Contents/Developer`
-的环境下运行整个 `packaging/build-installer.sh`（复用上一步的 Release App，包含 Swift MLX
-helper 构建与嵌入）。这个 job 构建的安装包是 ad-hoc 签名的验证产物，不会上传为 Release 附件。
+`--skip-heavy` 未加，所以 driver 构建（`packaging/build-driver.sh`）仍会执行。安装包阶段用
+镜像默认 Xcode 跑 Flutter release 构建，然后在同一默认工具链下运行整个
+`packaging/build-installer.sh`（复用上一步的 Release App，包含 Swift MLX helper 构建与嵌入；
+`engine/build-helper.sh` 自身要求 Swift ≥ 6.3，不满足即失败）。这个 job 构建的安装包是 ad-hoc 签名的验证产物，不会上传为 Release 附件。
 
 ### 手工 Release 工作流（不进入自动 CI）
 
@@ -199,14 +198,14 @@ helper 构建与嵌入）。这个 job 构建的安装包是 ad-hoc 签名的验
   仅 `workflow_dispatch`，输入 `source_sha` 与 `release_tag`；`permissions: contents: read`。
   checkout 用 `ref: inputs.source_sha`，随后要求 `HEAD`、`source_sha` 与已存在 tag 指向
   同一个冻结提交，tag 等于 `vMAJOR.MINOR.PATCH` 且匹配 `soundcore-manager/pubspec.yaml`；
-  运行在 `macos-15` 上（Flutter 使用镜像默认 Xcode 16.4）；只有 Swift MLX helper 的构建与
-  离线测试步骤设置 `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer` 并以只读
-  toolchain guard 要求 Xcode `>= 26.3` / Swift `>= 6.3`；
+  运行在编号 `macos-26` 上（所有步骤使用镜像默认 Xcode 26.6，不设置 `DEVELOPER_DIR`）；
+  Swift MLX helper 的构建与离线测试步骤以只读 toolchain guard 要求 Xcode `>= 26.4` /
+  Swift `>= 6.3`；
   随后运行 `offline-checks` 等效门禁（含 `verify-license.sh`、`verify-r4.sh` 静态、
   `check-deps-license.sh`、`run-packaging-tests.sh`、`engine/tests/run.sh`、
   bridge/driver 测试与 shellcheck）、
   `verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer`、
-  `flutter pub get --enforce-lockfile`、`flutter build macos --release`（默认 Xcode 16.4）、
+  `flutter pub get --enforce-lockfile`、`flutter build macos --release`（镜像默认 Xcode 26.6）、
   `bash packaging/build-engine.sh`（Swift MLX helper，arm64 / macOS 14.0，固定预编译
   `Cmlx`，无 Metal toolchain；随后两条 `cmp` 校验 vendored NOTICE/ACKNOWLEDGMENTS）、
   `./packaging/build-driver.sh`、`./packaging/build-installer.sh`（复用上一步的 Release App）、
@@ -241,7 +240,7 @@ tag、source SHA 与 `VERSION+BUILD_NUMBER`）；App 主可执行文件、`App.f
 `FlutterMacOS.framework` 均需包含 arm64 slice（由 `verify-r4.sh --require-deployable`
 的 `check_release_app` 检查）。
 工作流 YAML 契约、action commit SHA 固定、Draft 写入前复检与 staging/verify 负例由
-`packaging/ci/tests/run-release-workflow-tests.sh`（当前 24 cases）覆盖，**但这些本地测试
+`packaging/ci/tests/run-release-workflow-tests.sh`（当前 38 cases）覆盖，**但这些本地测试
 不等于 GitHub Actions 已实跑**；首次真实运行必须记录 run URL/结果。完整维护者步骤、
 Draft 复核、真机验收边界与许可/对应源码要求见 [docs/RELEASING.md](../RELEASING.md)。
 

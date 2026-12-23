@@ -24,16 +24,16 @@
 
 | 组件 | 要求 | 依据 |
 |---|---|---|
-| macOS（构建机） | **macOS 15 及以上**（Xcode 26.3 的宿主要求，以 Apple 对所用 Xcode 的要求为准；macOS 14 实机/虚拟机能否作为构建机未验证）；Apple Silicon（arm64）；需安装 **Xcode ≥ 26.3 / Swift ≥ 6.3**；CI 使用 `macos-15` runner（Flutter 使用镜像默认 Xcode 16.4）；仅 Swift MLX helper 的构建与离线测试步骤通过 `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer` 使用 Xcode 26.3，并以只读 Xcode ≥ 26.3 / Swift ≥ 6.3 版本门禁校验 | `.github/workflows/ci.yml` 的 helper 步骤工具链门禁；`engine/Package.swift` 的 Swift tools 6.3 |
+| macOS（构建机） | **macOS 26.2 及以上**（Xcode 26.4 的宿主要求，以 Apple 对所用 Xcode 的要求为准）；Apple Silicon（arm64）；需安装 **Xcode ≥ 26.4 / Swift ≥ 6.3**（Swift 6.3 自 Xcode 26.4 起提供）；CI 与未签名 Release 构建运行在 GitHub Actions 的编号 `macos-26` runner 上（镜像默认 Xcode 26.6），所有步骤使用该默认 Xcode，仅 Swift MLX helper 的构建与引擎离线测试步骤在开头以只读 Xcode ≥ 26.4 / Swift ≥ 6.3 版本门禁校验 | `.github/workflows/ci.yml` 与 `.github/workflows/release-build.yml` 的 helper 步骤工具链门禁；`engine/Package.swift` 的 Swift tools 6.3 |
 | 运行目标 | macOS **14.0 及以上**，**仅 Apple Silicon（arm64）**（App、驱动、桥接与 `pcm2text` helper 的部署目标；不支持 Intel 与 macOS 12/13） | `soundcore-manager/macos/Runner.xcodeproj/project.pbxproj`（`MACOSX_DEPLOYMENT_TARGET = 14.0`、`ARCHS = arm64`）、`soundcore-manager/macos/Podfile`、`packaging/build-driver.sh` 与 `packaging/build-installer.sh` |
-| Xcode + Command Line Tools | **Xcode ≥ 26.3（Swift ≥ 6.3）**，含 Command Line Tools（提供 `xcodebuild`、`swiftc`、`codesign`、`vtool`、`lipo`、`otool`、`nm`、`install_name_tool` 等） | `engine/build-helper.sh` 的 Swift 版本门槛与工具检查；[docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 Xcode / Command Line Tools 条 |
+| Xcode + Command Line Tools | **Xcode ≥ 26.4（Swift ≥ 6.3）**，含 Command Line Tools（提供 `xcodebuild`、`swiftc`、`codesign`、`vtool`、`lipo`、`otool`、`nm`、`install_name_tool` 等） | `engine/build-helper.sh` 的 Swift 版本门槛与工具检查；[docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 Xcode / Command Line Tools 条 |
 | Flutter | 3.50.0 stable（本仓库开发使用；3.47–3.49 未验证） | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 Flutter 条；`soundcore-manager/pubspec.yaml` 要求 Dart `^3.13.0`；`soundcore-manager/pubspec.lock` 要求 `flutter >=3.47.0` |
 | CocoaPods | `flutter build macos` 会触发 `pod install`，首次需要联网 | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 CocoaPods 条；`soundcore-manager/macos/Podfile`（`Podfile.lock` 已入库） |
 | 本地转写 helper 构建工具 | `engine/build-helper.sh` 需要 `swift`（≥ 6.3）、`git`、`curl`、`shasum`、`unzip`、`lipo`、`vtool`、`otool`、`nm`、`codesign`、`install_name_tool`、`strings`、`strip`、`xcrun`；首次构建需联网检出固定提交的 `mlx-swift` 0.33.1 / `mlx-audio-swift` v0.2.2、用 `curl --noproxy '*'` 下载并校验官方预编译 `Cmlx.xcframework`（SHA-256 固定）到 `engine/.build/` 本地缓存，并按 `Package.resolved` 获取固定的 SwiftPM 依赖；**不调用 Metal 工具链、不编译 Metal 着色器，不需要 CMake 或 Python 3**；`engine/tests/run.sh` 只需 `swiftc`（离线 Swift 测试，不下载模型权重） | `engine/build-helper.sh`、`engine/Package.resolved`、`packaging/build-engine.sh`、`engine/tests/run.sh` 与 [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」 |
 | ffmpeg | 可选，仅用于桥接自测 | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的可选 ffmpeg 条；`bridge/README.md` 的自测命令 |
 
 表中「前提」均指 [docs/install-from-source.md](docs/install-from-source.md#前提) 的「前提」一节（该节列出构建机需为
-macOS 15 及以上（Xcode 26.3 的宿主要求，以 Apple 为准）并安装 Xcode ≥ 26.3（Swift ≥ 6.3）与 Command Line Tools、
+macOS 26.2 及以上的 Apple Silicon Mac（Xcode 26.4 的宿主要求，以 Apple 为准）并安装 Xcode ≥ 26.4（Swift ≥ 6.3）与 Command Line Tools、
 Flutter 3.50.0 stable（3.47–3.49 未验证）、CocoaPods、可选的 ffmpeg，以及本地转写 helper 的固定 SwiftPM 依赖与官方
 预编译 `Cmlx.xcframework`；不需要 CMake 或 Metal Toolchain）。运行/部署目标是 macOS 14.0 且仅 arm64，不支持 Intel
 与 macOS 12/13；本仓库的开发与离线验证环境为 macOS 27.2（Apple Silicon）。
@@ -42,9 +42,9 @@ Flutter 3.50.0 stable（3.47–3.49 未验证）、CocoaPods、可选的 ffmpeg�
 `packaging/build-driver.sh` 与 `packaging/build-installer.sh` 中的 `codesign ... -s -`），
 不需要 Team ID、证书或 notarization。
 
-CI（`.github/workflows/ci.yml`）有两条默认 job（均运行在 `macos-15` runner 上；Flutter 使用镜像默认
-Xcode 16.4，仅 Swift MLX helper 的构建与离线测试步骤通过 `DEVELOPER_DIR` 指向 Xcode 26.3，并在
-步骤开头以只读门禁校验 Xcode ≥ 26.3 / Swift ≥ 6.3）：
+CI（`.github/workflows/ci.yml`）有两条默认 job（均运行在编号 `macos-26` runner 上，所有步骤
+使用镜像默认 Xcode 26.6，不覆盖 `DEVELOPER_DIR`；仅 Swift MLX helper 的构建与引擎离线测试步骤
+在开头以只读门禁校验 Xcode ≥ 26.4 / Swift ≥ 6.3）：
 
 - **`macos`**（push / PR）：`flutter pub get --enforce-lockfile`、`flutter gen-l10n` 生成文件
   新鲜度断言、`flutter analyze`、在新的临时 `TMPDIR` 下跑全量 `flutter test` 并确认测试没有写入
@@ -65,7 +65,7 @@ Xcode 16.4，仅 Swift MLX helper 的构建与离线测试步骤通过 `DEVELOPE
   lint 失败都会让 job 失败）。
 
 原生 RunnerTests 需要 GUI 会话，不进入 CI，只在登录的 Mac 上手动运行。手动触发的
-`publish-snapshot` job（仅 `workflow_dispatch`；Flutter 使用镜像默认 Xcode 16.4，仅可选构建安装包时的 Swift MLX helper 通过 `DEVELOPER_DIR` 指向 Xcode 26.3 并校验 Swift ≥ 6.3）对
+`publish-snapshot` job（仅 `workflow_dispatch`；同样运行在 `macos-26` 并使用镜像默认 Xcode）对
 已提交的 HEAD 树跑快照门禁
 （`--head-only --strict-hygiene`）；未传 `--skip-heavy` 时会调用 `packaging/build-driver.sh`
 构建驱动，默认还传 `--skip-installer`，所以只有 `build_installer` 为 true 才构建安装器。
@@ -77,7 +77,7 @@ shellcheck 时只验证脚本的缺席策略与 stub 自测）；CI 的预计耗
 [docs/contributing/verification.md](docs/contributing/verification.md)。
 
 未签名二进制 Release 另有两个**手工触发**的 workflow（不进入自动 CI，不持有签名
-secret，运行在 `macos-15`；Flutter 使用默认 Xcode 16.4，仅 Swift MLX helper 构建与离线测试步骤使用 `DEVELOPER_DIR` 指向 Xcode 26.3 并设版本门禁）：`.github/workflows/release-build.yml` 在冻结 tag/SHA 上运行门禁并构建
+secret，运行在 `macos-26`；所有步骤使用镜像默认 Xcode 26.6，引擎离线测试与 Swift MLX helper 构建步骤以只读门禁校验 Xcode ≥ 26.4 / Swift ≥ 6.3）：`.github/workflows/release-build.yml` 在冻结 tag/SHA 上运行门禁并构建
 `release-candidate`，`.github/workflows/release-upload.yml` 校验后只写入已有 Draft
 Release，不会自动发布。流程、候选资产校验与发布前人工检查清单见
 [docs/RELEASING.md](docs/RELEASING.md)；相关测试在

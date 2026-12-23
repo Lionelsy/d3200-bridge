@@ -566,34 +566,16 @@ stage_driver() {
 }
 
 stage_installer() {
-  local name pkg helper_swift nums major minor
+  local name pkg
   name="$(read_installer_name "$SNAP/packaging/product.env")" || return 1
   pkg="$SNAP/dist/$name"
   read_version || return 1
-  # Flutter uses the active default toolchain. Only build-installer's Swift MLX
-  # helper build receives PCM2TEXT_HELPER_TOOLCHAIN when a caller sets it (CI
-  # dispatches from macos-15, whose default Xcode is older than Swift 6.3).
+  # Flutter and build-installer's Swift MLX helper build both use the active
+  # default toolchain. The build host must provide Xcode >= 26.4 / Swift >= 6.3
+  # (engine/build-helper.sh fails closed otherwise); there is no helper-only
+  # toolchain override.
   (cd "$SNAP/soundcore-manager" && flutter build macos --release) || return 1
-  if [ -n "${PCM2TEXT_HELPER_TOOLCHAIN:-}" ]; then
-    helper_swift="$(DEVELOPER_DIR="$PCM2TEXT_HELPER_TOOLCHAIN" swift --version 2>&1)" || {
-      echo "cannot run Swift with helper toolchain: $PCM2TEXT_HELPER_TOOLCHAIN" >&2
-      return 1
-    }
-    printf '%s\n' "$helper_swift"
-    nums="$(printf '%s\n' "$helper_swift" | sed -n -E 's/.*(Apple )?Swift version ([0-9]+)\.([0-9]+).*/\2 \3/p' | head -n 1)"
-    if [ -z "$nums" ]; then
-      echo "unable to parse helper Swift version (need Swift >= 6.3)" >&2
-      return 1
-    fi
-    read -r major minor <<< "$nums"
-    if [ "$major" -lt 6 ] || { [ "$major" -eq 6 ] && [ "$minor" -lt 3 ]; }; then
-      echo "Swift >= 6.3 is required for the Swift MLX helper (found ${major}.${minor})" >&2
-      return 1
-    fi
-    (cd "$SNAP" && VERSION="$VERSION" DEVELOPER_DIR="$PCM2TEXT_HELPER_TOOLCHAIN" ./packaging/build-installer.sh) || return 1
-  else
-    (cd "$SNAP" && VERSION="$VERSION" ./packaging/build-installer.sh) || return 1
-  fi
+  (cd "$SNAP" && VERSION="$VERSION" ./packaging/build-installer.sh) || return 1
   [ -f "$pkg" ] || {
     echo "installer missing: ${pkg#"$SNAP"/} (INSTALLER_NAME=$name from packaging/product.env)" >&2
     return 1
