@@ -12,6 +12,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:anker_recorder/platform/asr_config.dart';
+import 'package:anker_recorder/platform/asr_profile.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
 import 'package:anker_recorder/theme/app_tokens.dart';
@@ -106,7 +108,32 @@ double _detailWidth(WidgetTester tester) =>
     tester.getSize(find.byKey(_detailPaneKey)).width;
 
 class _AdversarialController extends RecorderController {
-  _AdversarialController() : super(loadPersistedState: false);
+  _AdversarialController()
+    : super(
+        loadPersistedState: false,
+        persistedDeviceLoader: () async =>
+            (bound: false, device: null, info: null),
+      );
+
+  // AppShell mounts SettingsScreen offstage in its IndexedStack, so the ASR
+  // section starts `loadAsrSettings`/`loadAsrProfiles` at pump time. The real
+  // loaders await disk IO and `loadAsrProfiles` then calls `notifyListeners()`;
+  // under slow IO that unrelated boot notification can land while this test is
+  // settling settings writes, breaking the exact notification counts below.
+  // Keep the mount-time load deterministic and silent.
+  @override
+  Future<AsrSettings> loadAsrSettings() async => const AsrSettings();
+
+  @override
+  Future<AsrProfilesDocument> loadAsrProfiles() async {
+    asrProfilesLoaded = true;
+    return AsrProfilesDocument.empty;
+  }
+
+  // The startup section also fires a mount-time platform read that notifies
+  // twice asynchronously; this test only counts the notifications it sends.
+  @override
+  Future<void> refreshLoginItemStatus() async {}
 
   final Map<String, RecordingViewData> views = {};
   RecordingReference? current;

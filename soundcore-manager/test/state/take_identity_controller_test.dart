@@ -214,13 +214,12 @@ class _FakeBle extends BleService {
       final gate = _startGates[fileId];
       if (gate != null) await gate.future;
       // A real device answers a 1A/07 start with a 1A/07 head. Emit the short
-      // (no-key) head so a conservative transport takeover can clear its head
-      // boundary just as it does on hardware; otherwise a background pull that
-      // races the new take leaves the fake's plaintext slices dropped forever.
-      Timer.run(() {
-        if (_closed) return;
-        emitShortHead(fileId);
-      });
+      // (no-key) head synchronously before this write future completes, so its
+      // stream delivery is queued before the live state is published. Deferring
+      // it with Timer.run lets an overdue polling timer observe `active` and
+      // emit the first slice before the head clears the boundary under CPU
+      // load, dropping that slice as pre-head stale tail.
+      if (!_closed) emitShortHead(fileId);
     }
   }
 
