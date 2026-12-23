@@ -12,12 +12,12 @@
 
 - 首个公开版本是 **1.1.5**，源码版本 `1.1.5+7`（`soundcore-manager/pubspec.yaml` 的
   `version`）。
-- 当前源码版本是 `1.4.0+15`（同一 `version` 字段），准备中的发布 tag 为 `v1.4.0`（尚未
-  创建、尚未发布；目标平台为 Apple Silicon（arm64）与 macOS 14.0+）。既有已发布 tag
-  `v1.3.0`（提交 `f3fab08`，对应源码 `1.3.0+14`）指向更早的提交，其未签名二进制 Release
-  由 GitHub Actions 从该冻结 tag/SHA 构建（上传 Draft 后由维护者人工复核并手动发布；见下），
-  为 universal、macOS 12.0+。按 `docs/RELEASING.md` 创建并推送 `v1.4.0` tag 后才会发布
-  新版本，不得移动既有 `v1.3.0` tag。
+- 当前源码版本是 `1.4.0+15`（同一 `version` 字段），已发布为 tag `v1.4.0`（提交 `a30abf7`，
+  2026-12-23 发布为 Latest；目标平台为 Apple Silicon（arm64）与 macOS 14.0+），其未签名
+  二进制 Release 由 GitHub Actions 从该冻结 tag/SHA 构建（上传 Draft 后由维护者人工复核并
+  手动发布；见下）。面向 Intel Mac 与 macOS 12/13 的 legacy 发布 tag `v1.3.0`（提交
+  `f3fab08`，对应源码 `1.3.0+14`）为 universal、macOS 12.0+，不含 `pcm2text`。两个 tag 均
+  已存在且不可移动；下一次发布需先升高短版本号并创建新 tag。
 - 公开历史从全新的单一根提交开始；此前只在本地出现过的版本与构建记录不在公开历史中，
   所以不列旧版本条目或提交号。
 - 本文件只记录代码与构建层面的变化。涉及 BLE 配对/电量、设备按键录音、自动删除、驱动重载
@@ -25,16 +25,19 @@
 
 ## [1.4.0+15] — 2026-12-23
 
-`1.4.0+15` 为本轮准备发布的版本：`soundcore-manager/pubspec.yaml` 已升为 `1.4.0+15`，准备中的
-发布 tag 为 `v1.4.0`（尚未创建、尚未发布，二进制 Release 尚未构建；目标平台为 Apple Silicon
-（arm64）与 macOS 14.0+）。本轮将本地转写引擎改为单一 Swift MLX 实现并升级为 5 档
+`1.4.0+15` 已发布为 tag `v1.4.0`（提交 `a30abf7`，2026-12-23 发布为 Latest）：
+`soundcore-manager/pubspec.yaml` 为 `1.4.0+15`，目标平台为 Apple Silicon（arm64）与
+macOS 14.0+。本轮将本地转写引擎改为单一 Swift MLX 实现并升级为 5 档
 `mlx-community` 多文件模型目录，新增 Wi-Fi 一键自动连接、离开与恢复，并将 App、驱动、桥接、
-helper 与安装包的目标平台收紧为 Apple Silicon（arm64）与 macOS 14.0+（既有 `v1.3.0` tag
-不移动，其发布二进制仍为 universal、macOS 12.0+）。以下只记录代码、测试与构建层面的变化。
-GitHub Actions 云端 CI（Run 51277807538，`macos-26` runner）中 `macos` job（`flutter analyze`、
-全量 `flutter test`、debug build、桥接自检与 Swift MLX `pcm2text` helper 构建及 arch/marker
-检查）全部通过；`offline-checks` job 除 ShellCheck 0.12 的 SC2337 一步外全部通过，SC2337
-已在本版本修复（修复后的工作流尚未重新实跑）；`release-build.yml` 的候选构建尚未执行。
+helper 与安装包的目标平台收紧为 Apple Silicon（arm64）与 macOS 14.0+（legacy `v1.3.0` tag
+不移动，其发布二进制仍为 universal、macOS 12.0+，不含 `pcm2text`）。以下只记录代码、测试
+与构建层面的变化。GitHub Actions 发布验证全部通过：`macOS CI` Run `51307652941`（`offline
+static checks` 10/10 含 ShellCheck 0.12.0，`analyze, test, debug build, bridge` 12/12 含
+Swift MLX `pcm2text`）、`Release build (unsigned macOS candidate)` Run `51323086459`（11/11
+步，54m 31s，`macos-26`）、`Release upload (draft only)` Run `51334611100`（12/12 步，
+14/14 资产校验并上传），随后维护者人工发布（Draft → Publish；14 个资产，
+`D3200Bridge-Installer.pkg` 23,695,352 字节）。更早的 Run `51277807538` 中 `macos` job
+已通过、`offline-checks` 仅因 ShellCheck 0.12 SC2337 失败，该问题已在本版本修复。
 当前开发与离线验证环境为 macOS 27.2（Apple Silicon），离线检查与单元测试通过不等于真机验收：
 macOS 14 / 15 实机运行、真实 D3200 音频的录音链路与真实权重转写、真实 App 内的模型下载与
 沙箱内 helper 启动、真实语音转写质量 / 速度 / 内存、长音频与 30 分钟 soak、自定义镜像，以及
@@ -163,11 +166,11 @@ Wi-Fi 一键流程的真机与跨 macOS 版本矩阵（macOS 14 / 15 / 26 / 27 �
 - **CI 与 Release 构建的构建机要求**：随 runner 切换到 `macos-26`（见下方 Fixed），从源码构建
   的构建机要求变为 Apple Silicon（arm64）上的 macOS 26.2 及以上与 Xcode ≥ 26.4（Swift ≥ 6.3）；
   运行要求（macOS 14.0 及以上，仅 Apple Silicon）不变。
-- **版本号升为 `1.4.0+15`**：`soundcore-manager/pubspec.yaml` 的 `version` 由
-  `1.3.0+14` 升为 `1.4.0+15`，准备中的发布 tag 为 `v1.4.0`（尚未创建、尚未发布；目标平台为
-  Apple Silicon（arm64）与 macOS 14.0+）；公开文档当前源码版本、驱动源码头部版本说明与构建
-  脚本注释示例同步（构建脚本取短版本 `1.4.0` 与构建号 `15`）。既有 `v1.3.0` tag 及其
-  universal、macOS 12.0+ 的发布二进制不变。
+- **版本号升为 `1.4.0+15` 并发布为 `v1.4.0`**：`soundcore-manager/pubspec.yaml` 的 `version` 由
+  `1.3.0+14` 升为 `1.4.0+15`，已发布为 tag `v1.4.0`（提交 `a30abf7`，2026-12-23 发布；
+  目标平台为 Apple Silicon（arm64）与 macOS 14.0+）；公开文档当前源码版本、驱动源码头部版本
+  说明与构建脚本注释示例同步（构建脚本取短版本 `1.4.0` 与构建号 `15`）。legacy `v1.3.0`
+  tag 及其 universal、macOS 12.0+ 的发布二进制不变。
 
 ### Fixed
 
@@ -181,11 +184,12 @@ Wi-Fi 一键流程的真机与跨 macOS 版本矩阵（macOS 14 / 15 / 26 / 27 �
   专用工具链开关，Flutter 与 helper 构建使用同一默认工具链），只读门禁改为要求 Xcode ≥ 26.4 且
   Swift ≥ 6.3；工作流契约测试改为断言 `macos-26`、拒绝 `macos-latest` / `macos-15` /
   `Xcode_26.3`，并用假 `xcodebuild` / `swift` 对每处门禁实跑阈值矩阵（拒绝 26.3 / 6.3 与
-  26.3 / 6.2，接受 26.4 / 6.3 与 26.6 / 6.3+）。切换后的工作流已在 GitHub Actions `macos-26`
-  实跑（Run 51277807538）：`macos` job（analyze、全量 `flutter test`、debug build、桥接自检
-  与 Swift MLX `pcm2text` helper 构建及 arch/marker 检查）全部通过；`offline-checks` job 除
-  ShellCheck 0.12 的 SC2337 一步外全部通过（SC2337 见下方修复条目；修复后的工作流尚未重新
-  实跑）。
+  26.3 / 6.2，接受 26.4 / 6.3 与 26.6 / 6.3+）。切换后的工作流已在 GitHub Actions
+  `macos-26` 实跑：首次 Run 51277807538 中 `macos` job（analyze、全量 `flutter test`、
+  debug build、桥接自检与 Swift MLX `pcm2text` helper 构建及 arch/marker 检查）全部通过，
+  `offline-checks` job 仅因 ShellCheck 0.12 的 SC2337 一步失败；修复后 Run `51307652941`
+  两个 job 全部通过（`offline-checks` 10/10 含 ShellCheck 0.12.0，`macos` 12/12 含 Swift
+  MLX `pcm2text` 构建与检查）。
 - **`plutil -extract` 失败时不再把错误文本当成取值**：macOS 14 / 15 的 `plutil` 在键缺失时把
   `Could not extract value, error: No value at that key path` 写到 **stdout** 并以非零退出
   （较新系统写到 stderr），`packaging/verify-r4.sh` 的 `check_release_app_minos` 用

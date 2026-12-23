@@ -91,7 +91,7 @@ helper 日志里引擎重启的结果行保留原前缀并追加 `elapsed=<n>ms`
   Xcode 的要求为准；与
   [docs/install-from-source.md 的「前提」](docs/install-from-source.md#前提) 一致），并安装
   **Xcode ≥ 26.4（Swift ≥ 6.3）**；App、驱动、桥接与 `pcm2text` helper 的**部署目标**都是
-  macOS 14.0，从当前 `main` 构建的产物仅支持 macOS 14 及以上的 Apple Silicon（arm64），不支持 Intel 与 macOS 12/13（既有 `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+）；
+  macOS 14.0，从当前 `main` 构建的产物仅支持 macOS 14 及以上的 Apple Silicon（arm64），不支持 Intel 与 macOS 12/13（`v1.4.0` Release 同样为 arm64-only、macOS 14.0+；legacy `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+）；
 - 完整 Xcode + Command Line Tools；
 - Flutter stable **3.50.0**（`pubspec.lock` 下界为 Dart ≥3.13 / Flutter ≥3.47；
   Flutter 3.47–3.49 未在本项目验证）；
@@ -228,7 +228,7 @@ XKCP / Keccak / Kangaroo / FIPS202 符号；可选下载的 5 档 `mlx-community
 3. **确认设备出现**：**系统设置 → 声音 → 输入** 里应有 **`soundcore Work`**。没有就按顺序试：
    `sudo killall coreaudiod`、重装 `dist/D3200Mic-Driver.pkg`（`build-installer.sh` 会把它
    复制到 `dist/`；只跑 `build-driver.sh` 时在 `dist/r4/`）、注销并重新登录。不要建聚合设备——
-   那会让环回静音。从当前 `main` 构建的安装包只支持 macOS 14 及以上的 Apple Silicon（arm64）（既有 `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+）。
+   那会让环回静音。从当前 `main` 构建的安装包只支持 macOS 14 及以上的 Apple Silicon（arm64）（`v1.4.0` Release 同样如此；legacy `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+）。
 
 4. **启动 App 并授权**：蓝牙 + 麦克风。Typeless 的麦克风必须选
    `Auto-detect (soundcore Work)` 或 `soundcore Work`。

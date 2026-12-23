@@ -2,13 +2,13 @@
 
 [English](migrate-from-preview.en.md) · [返回安装说明](../INSTALL.md) · [项目主页](../README.md) · [文档索引](README.md)
 
-本文说明如何从旧预览版（bundle ID `dev.d3200.bridge`）、最早一代 `安克录音豆`（`com.anker.ankerRecorder`）及两代旧驱动升级到当前 **D3200 Bridge**。当前 App 是 `D3200 Bridge`（bundle ID `io.github.lionelsy.d3200bridge`，版本 `1.4.0+15`，准备中的发布 tag `v1.4.0`，尚未创建），当前驱动是 `D3200Mic.driver`（bundle ID `io.github.lionelsy.d3200mic.driver`）。
+本文说明如何从旧预览版（bundle ID `dev.d3200.bridge`）、最早一代 `安克录音豆`（`com.anker.ankerRecorder`）及两代旧驱动升级到当前 **D3200 Bridge**。当前 App 是 `D3200 Bridge`（bundle ID `io.github.lionelsy.d3200bridge`，版本 `1.4.0+15`，已发布 tag `v1.4.0`，提交 `a30abf7`），当前驱动是 `D3200Mic.driver`（bundle ID `io.github.lionelsy.d3200mic.driver`）。
 
 建议顺序：先按 [INSTALL.md](../INSTALL.md) 完成下载校验并阅读 Gatekeeper 与卸载说明 → 退出旧 App，备份旧容器并按需备份旧驱动 → 安装当前 `D3200Bridge-Installer.pkg` → 打开一次新 App 创建容器 → 按「App 容器迁移」复制数据 → 重新授予权限并处理登录项与安装收据 → 按「升级后核对」检查。不迁移旧数据也是允许的选择。
 
 迁移没有自动脚本：升级不会自动搬运旧容器、旧收据、TCC 授权或登录项；除旧版 ASR 密钥由新 App 首次读取时自动迁移外，本文其余步骤都需要手动确认。
 
-首个公开版本 `1.1.5` 为仅源码发布；当前已发布版本 `1.3.0+14`（发布 tag `v1.3.0`，对应提交 `f3fab08`）的 Release 资产由 GitHub Actions 从该 tag 的冻结源码构建（该 tag 的二进制为 universal、macOS 12.0+），先上传 Draft 再由维护者人工发布；当前 `main` 源码版本为 `1.4.0+15`（准备中的发布 tag `v1.4.0`，尚未创建、尚未发布），其 arm64-only / macOS 14.0+ 目标需按 [RELEASING.md](RELEASING.md) 创建并推送新 tag 后才会发布。App 与驱动为 ad-hoc 签名，pkg 未签名、未公证，没有 Apple Developer ID。下载校验、Gatekeeper 放行与安装步骤以 [INSTALL.md](../INSTALL.md) 为准；不要为升级关闭 SIP 或 Gatekeeper。
+首个公开版本 `1.1.5` 为仅源码发布；当前已发布版本 `1.4.0+15`（发布 tag `v1.4.0`，对应提交 `a30abf7`）的 Release 资产由 GitHub Actions 从该 tag 的冻结源码构建（arm64-only、macOS 14.0+），先上传 Draft 再由维护者人工发布；面向 Intel Mac 与 macOS 12/13 的 legacy 版本为 `1.3.0+14`（发布 tag `v1.3.0`，对应提交 `f3fab08`，universal、macOS 12.0+）。App 与驱动为 ad-hoc 签名，pkg 未签名、未公证，没有 Apple Developer ID。下载校验、Gatekeeper 放行与安装步骤以 [INSTALL.md](../INSTALL.md) 为准；不要为升级关闭 SIP 或 Gatekeeper。
 
 ## 适用范围与判定规则
 
@@ -16,7 +16,7 @@
 
 | 项 | 当前值 |
 |---|---|
-| App | `D3200 Bridge` / `io.github.lionelsy.d3200bridge` / 版本 `1.4.0+15`（准备中的 tag `v1.4.0`，尚未创建） |
+| App | `D3200 Bridge` / `io.github.lionelsy.d3200bridge` / 版本 `1.4.0+15`（tag `v1.4.0`） |
 | 一键安装包 | `D3200Bridge-Installer.pkg` |
 | 独立驱动包 | `D3200Mic-Driver.pkg` |
 | 驱动 bundle / bundle ID | `D3200Mic.driver` / `io.github.lionelsy.d3200mic.driver` |
@@ -193,7 +193,7 @@ system_profiler SPAudioDataType | grep -A2 'soundcore Work'
 - 以上命令都是只读核对；不要手动删除 `/Library/Audio/Plug-Ins/HAL/` 中的其它厂商驱动，也不要复制驱动进 HAL。
 - 若仍无法确定某个遗留 bundle 是哪一代，可用同样的 `plutil` 命令读取其 `Contents/Info.plist` 中的 `CFBundleIdentifier`，再对照「适用范围与判定规则」的两对判定；不要按显示名或 `CFBundleName` 猜测。
 
-验证边界：本文描述文件位置、迁移规则与核对命令；离线门禁与单元测试不等于真机验收。BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、CoreAudio 实际输出与 30 分钟 soak 仍未在真机验证；既有 `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+，当前 `main` / 下一版本源码为 Apple Silicon（arm64）与 macOS 14.0+ 构建，尚未在 macOS 14 / 15 实机运行验证（含本地转写 helper 与随包 `Cmlx.framework` / `libswiftCompatibilitySpan.dylib`），真实 D3200 音频与真实模型权重转写同样未验证；固件 03.56+ 绑定密钥认证未实现，高于 04.92 基线未验证。
+验证边界：本文描述文件位置、迁移规则与核对命令；离线门禁与单元测试不等于真机验收。BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、CoreAudio 实际输出与 30 分钟 soak 仍未在真机验证；legacy `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+，当前 `v1.4.0` Release 与 `main` 源码为 Apple Silicon（arm64）与 macOS 14.0+ 构建，尚未在 macOS 14 / 15 实机运行验证（含本地转写 helper 与随包 `Cmlx.framework` / `libswiftCompatibilitySpan.dylib`），真实 D3200 音频与真实模型权重转写同样未验证；固件 03.56+ 绑定密钥认证未实现，高于 04.92 基线未验证。
 
 ## 相关文档
 

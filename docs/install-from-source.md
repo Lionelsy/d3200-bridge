@@ -6,7 +6,7 @@
 
 ## 适用范围
 
-- 已经使用或准备使用 `D3200Bridge-Installer.pkg` / `D3200Mic-Driver.pkg` 的读者请直接看 [INSTALL.md](../INSTALL.md)；目标机器不需要 Xcode、Flutter、CocoaPods 或任何开发环境：既有 `v1.3.0` Release 的 pkg 支持 macOS 12 及以上的 Apple Silicon 与 Intel Mac（universal），从当前 `main` 源码构建的 pkg 要求 macOS 14.0 及以上、仅 Apple Silicon（arm64），两者都需要管理员密码。
+- 已经使用或准备使用 `D3200Bridge-Installer.pkg` / `D3200Mic-Driver.pkg` 的读者请直接看 [INSTALL.md](../INSTALL.md)；目标机器不需要 Xcode、Flutter、CocoaPods 或任何开发环境：当前 `v1.4.0` Release 与从当前 `main` 源码构建的 pkg 要求 macOS 14.0 及以上、仅 Apple Silicon（arm64）；legacy `v1.3.0` Release 的 pkg 支持 macOS 12 及以上的 Apple Silicon 与 Intel Mac（universal）；两者都需要管理员密码。
 - 本文面向需要自行构建或本机调试的开发者：从干净检出构建驱动、App、helper 与安装包，不执行安装、不运行 `sudo`，也不修改 `/Applications` 或 HAL 目录。
 - 产品身份以打包配置为准：App 为 `D3200 Bridge`（bundle ID `io.github.lionelsy.d3200bridge`）；驱动为 `D3200Mic.driver`（bundle ID `io.github.lionelsy.d3200mic.driver`，可执行文件 `D3200Mic`，图标 `D3200Mic.icns`，内部 `CFBundleName` 为 `D3200 Mic`）；虚拟麦克风与蓝牙设备显示名都为 `soundcore Work`，两者同名但是两个不同对象。
 - 安装、首次配置、升级与迁移、Gatekeeper 放行与卸载均以 [INSTALL.md](../INSTALL.md) 为准；部署机验收、30 分钟 soak 与回滚见 [DEPLOYMENT.md](../DEPLOYMENT.md)。
@@ -24,7 +24,7 @@
 | Swift MLX helper 构建输入 | `engine/build-helper.sh`（由 `packaging/build-engine.sh` 调用）需要 git、curl、tar、unzip、shasum、lipo、codesign；检出固定 tag 的 `mlx-swift` 0.33.1（`4838dd67…`）与 `mlx-audio-swift` v0.2.2（`ea001a10…`）、应用 `engine/patches/` 两处补丁、下载并校验官方预编译 `Cmlx.xcframework`（SHA-256 `096f91a34e760cf1b255a9c9bcad4131f9a6b856bb2ea0b460ce353d4610531d`）到 `engine/.build/` 本地缓存，再用 `--force-resolved-versions` 按 `engine/Package.resolved` 构建。**不需要 CMake，也不调用 `xcrun metal` / 不依赖 Metal Toolchain** |
 | 网络 | 首次构建需要联网访问 pub.dev、CocoaPods 源、GitHub（SwiftPM 固定依赖与 `Cmlx.xcframework` 固定输入；不下载模型权重） |
 | 可选 ffmpeg | 仅用于桥接自测生成 48 kHz 测试音，不参与正式构建 |
-| 运行目标 | 从当前 `main` 构建的产物部署目标为 **macOS 14.0 及以上**，仅支持 **Apple Silicon（arm64）**；App、驱动、桥接与 `pcm2text` helper 均为 arm64-only（`vtool -show-build` minos 14.0），不生成 x86_64 切片、不支持 Intel Mac。既有 `v1.3.0` tag 的发布二进制按其冻结源码构建，为 universal、macOS 12.0+ |
+| 运行目标 | `v1.4.0` Release 与从当前 `main` 构建的产物部署目标为 **macOS 14.0 及以上**，仅支持 **Apple Silicon（arm64）**；App、驱动、桥接与 `pcm2text` helper 均为 arm64-only（`vtool -show-build` minos 14.0），不生成 x86_64 切片、不支持 Intel Mac。legacy `v1.3.0` tag 的发布二进制按其冻结源码构建，为 universal、macOS 12.0+ |
 | 签名 | 不需要 Apple Developer 账号、证书或 Team ID；App 与驱动为 ad-hoc 签名，pkg 未签名、未公证 |
 | 平台 | 仅支持 macOS；不支持 Windows 或 Linux（桥接依赖 AVFoundation / CoreAudio，驱动是 macOS HAL 插件） |
 
@@ -86,7 +86,7 @@ dist/r4/pcm2text-libs/           # 固定两个 sidecar：Cmlx.framework 与 lib
 ```
 
 - `dist/archive/<YYYYmmdd-HHMMSS>/` 是构建前隔离的旧产物，不要双击。
-- 本机构建不是发布资产：Release 资产由 GitHub Actions 从冻结 tag/SHA 构建，先上传 Draft，再由维护者人工发布；不要手工上传本机 `dist/`。当前 `pubspec.yaml` 版本为 `1.4.0+15`（准备中的发布 tag `v1.4.0`，尚未创建、尚未发布）；既有发布 tag `v1.3.0`（提交 `f3fab08`）的 Release 二进制为 universal、macOS 12.0+，当前 `main` 的 arm64 / macOS 14.0 构建尚未打新 tag（需按 [RELEASING.md](RELEASING.md) 创建并推送 `v1.4.0` tag 后才会发布），首个公开版本 `1.1.5` 为仅源码发布；发布流程与资产清单见 [RELEASING.md](RELEASING.md)。
+- 本机构建不是发布资产：Release 资产由 GitHub Actions 从冻结 tag/SHA 构建，先上传 Draft，再由维护者人工发布；不要手工上传本机 `dist/`。当前 `pubspec.yaml` 版本为 `1.4.0+15`（已发布 tag `v1.4.0`，对应提交 `a30abf7`；tag 已存在且不可移动，下一次发布需先升高短版本号）；legacy 发布 tag `v1.3.0`（提交 `f3fab08`）的 Release 二进制为 universal、macOS 12.0+，首个公开版本 `1.1.5` 为仅源码发布；发布流程与资产清单见 [RELEASING.md](RELEASING.md)。
 - `SHA256SUMS` 只用于本机构建的 `dist/`，覆盖一键包、驱动包、安装说明、`uninstall.sh` 与存在的 `build-manifest.txt`，不要与 Release 的 `SHA256SUMS.txt` 混用；`--require-deployable` 在安装前仍是整份 `dist/` 的最终门禁，脚本细节见 [packaging/README.md](../packaging/README.md)。
 - App 与 `dist/` 在构建时从仓库根复制 `LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES/`；缺少这些材料时打包脚本在签名前拒绝出包。
 
@@ -117,7 +117,7 @@ App 只在本地引擎 profile 启用且模型就绪时启动 `Contents/Resource
 
 - 在 App 设置页「实时转写」选择协议（OpenAI 兼容或原生 `/inference`）并填写服务地址（根地址，不要带 `/v1`；原生协议可填如 `http://127.0.0.1:8080`）、API Key、模型、语言与传输模式（自动 / 流式 / 批量），保存后开关才可用；选择原生 `/inference` 时传输模式固定为批量，本地免 Key 服务可将 API Key 留空（匿名发送，不发 `Authorization`）。
 - 「快速预设」提供 OpenAI / Groq / 本地服务 / whisper.cpp 四项，选中后自动填入服务地址、模型、协议与推荐传输模式，其余字段仍可手动修改；其中 whisper.cpp 为原生 `/inference`（`http://127.0.0.1:8080`、批量、免 Key），本地服务为 OpenAI 兼容（`http://127.0.0.1:8390`）。
-- 内置本地引擎（设置 → 实时转写 → 本地引擎；当前 `main` / 下一版本未发布，`v1.3.0` 发布包不含）：可从 5 档 OSI 许可的 `mlx-community` MLX safetensors 模型目录一键下载到 App 容器 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/model/`——`cohere-transcribe-2.0-nano-8bit`（轻量/快速，Apache-2.0，11 文件，约 568 MB）、`qwen3-asr-0.6b-8bit`（默认推荐，Apache-2.0，9 文件，约 1.01 GB）、`qwen3-asr-1.7b-8bit`（旗舰，Apache-2.0，9 文件，约 2.47 GB）、`glm-asr-nano-2512-4bit`（粤语/方言，MIT，5 文件，约 1.29 GB）与 `whisper-large-v3-turbo-asr-8bit`（多语言，MIT，12 文件，约 868 MB），单档体积约 0.57–2.47 GB；每档固定完整修订与逐文件字节数 / SHA-256。下载前检查可用空间 ≥1.2×，先写入固定 `.staging/<相对路径>.part`（取消或瞬时失败保留并可续传，`refresh()` 上报已暂存字节，逐文件最多 3 次重试；仅字节数 / SHA-256 / Content-Length / 非法 206 范围不符时丢弃分片），逐文件校验通过后整体原子提交为 `model/` 并写入 `manifest.json`（schema 2 / `catalogVersion=2`），支持删除、`.trash` 崩溃恢复与旧单文件清单迁移清理；自定义镜像仍按固定逐文件 SHA-256 校验。helper（Swift MLX，arm64 / macOS 14.0+，随包 arm64-only `Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib`）只监听回环 `127.0.0.1` 动态端口（`--port 0`），每次启动随机 token 鉴权（所有请求含 `/health` 需 `X-D3200-Token`，缺失或错误返回 401），自身源码无出站网络调用（传递 SwiftPM 依赖仍链接 Hub 客户端，当前 5 档模型目录经静态审查与离线预检仅走本地目录加载，断网真实权重实测待做），模型加载后先预热再就绪；热词 / 上下文通过每次请求的 multipart `context` 仅对 Qwen3-ASR 生效（上限 2048 UTF-8 字节），Cohere 只接受 ISO 语言码（非法值返回 HTTP 400）；空闲 120 秒自动退出（可配置 30–1800 秒，也可「立即释放」），父进程退出时自停；本地转写音频只在本机回环传输。真实 App 内模型下载、沙箱内 helper 启动、真实 D3200 音频转写质量 / 长时稳定性以及 macOS 14 / 15 实机运行仍待真机确认。
+- 内置本地引擎（设置 → 实时转写 → 本地引擎；`v1.4.0` 起内置，legacy `v1.3.0` 发布包不含）：可从 5 档 OSI 许可的 `mlx-community` MLX safetensors 模型目录一键下载到 App 容器 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/model/`——`cohere-transcribe-2.0-nano-8bit`（轻量/快速，Apache-2.0，11 文件，约 568 MB）、`qwen3-asr-0.6b-8bit`（默认推荐，Apache-2.0，9 文件，约 1.01 GB）、`qwen3-asr-1.7b-8bit`（旗舰，Apache-2.0，9 文件，约 2.47 GB）、`glm-asr-nano-2512-4bit`（粤语/方言，MIT，5 文件，约 1.29 GB）与 `whisper-large-v3-turbo-asr-8bit`（多语言，MIT，12 文件，约 868 MB），单档体积约 0.57–2.47 GB；每档固定完整修订与逐文件字节数 / SHA-256。下载前检查可用空间 ≥1.2×，先写入固定 `.staging/<相对路径>.part`（取消或瞬时失败保留并可续传，`refresh()` 上报已暂存字节，逐文件最多 3 次重试；仅字节数 / SHA-256 / Content-Length / 非法 206 范围不符时丢弃分片），逐文件校验通过后整体原子提交为 `model/` 并写入 `manifest.json`（schema 2 / `catalogVersion=2`），支持删除、`.trash` 崩溃恢复与旧单文件清单迁移清理；自定义镜像仍按固定逐文件 SHA-256 校验。helper（Swift MLX，arm64 / macOS 14.0+，随包 arm64-only `Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib`）只监听回环 `127.0.0.1` 动态端口（`--port 0`），每次启动随机 token 鉴权（所有请求含 `/health` 需 `X-D3200-Token`，缺失或错误返回 401），自身源码无出站网络调用（传递 SwiftPM 依赖仍链接 Hub 客户端，当前 5 档模型目录经静态审查与离线预检仅走本地目录加载，断网真实权重实测待做），模型加载后先预热再就绪；热词 / 上下文通过每次请求的 multipart `context` 仅对 Qwen3-ASR 生效（上限 2048 UTF-8 字节），Cohere 只接受 ISO 语言码（非法值返回 HTTP 400）；空闲 120 秒自动退出（可配置 30–1800 秒，也可「立即释放」），父进程退出时自停；本地转写音频只在本机回环传输。真实 App 内模型下载、沙箱内 helper 启动、真实 D3200 音频转写质量 / 长时稳定性以及 macOS 14 / 15 实机运行仍待真机确认。
 - 「发送测试音频」用 1.5 秒代码合成音按当前表单协议向当前地址发一次真实上传，只证明服务接受上传并返回响应，不会开启开关，也不证明录音链路或流式模式。
 - API Key 默认隐藏并可切换显示；macOS Keychain 不可用时回退到 App 容器内的 0600 文件，仍不可用则只保存在进程内存、重启 App 后需要重新填写。
 - 已保存的本地录音也可在详情页「更多操作」或列表右键选择「转写 / 重新转写」，使用同一套 ASR 配置（包括本地引擎 profile；模型未下载时会提示先下载）；未配置服务时没有该入口。
@@ -189,7 +189,7 @@ ffmpeg -re -f s16le -ar 48000 -ac 1 -i ./tone48k.raw -f s16le - | ./pcm2blackhol
 ## 构建安全与边界
 
 - 构建脚本只产出文件：不安装驱动或 App、不写入 `/Applications` 或 `/Library/Audio/Plug-Ins/HAL/`、不重载 CoreAudio、不需要 `sudo`。安装、升级、卸载与 Gatekeeper 放行只按 [INSTALL.md](../INSTALL.md) 或 [packaging/README.md](../packaging/README.md) 由你在自己的机器上执行。
-- 部署机的真机验收、30 分钟 soak 与回滚步骤见 [DEPLOYMENT.md](../DEPLOYMENT.md)；离线构建、静态检查与单元测试不等于真机验收，BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、CoreAudio 实际输出与 30 分钟 soak 均未在构建流程中验证。当前 `main` 源码为 arm64-only、macOS 14.0+ 构建（既有 `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+）；macOS 14 / 15 实机运行（App、驱动、桥接、`pcm2text` 与 `Cmlx.framework`/`libswiftCompatibilitySpan.dylib` 的分发形态）、真实 D3200 音频与真实权重转写同样未验证。
+- 部署机的真机验收、30 分钟 soak 与回滚步骤见 [DEPLOYMENT.md](../DEPLOYMENT.md)；离线构建、静态检查与单元测试不等于真机验收，BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、CoreAudio 实际输出与 30 分钟 soak 均未在构建流程中验证。当前 `v1.4.0` Release 与 `main` 源码为 arm64-only、macOS 14.0+ 构建（legacy `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+）；macOS 14 / 15 实机运行（App、驱动、桥接、`pcm2text` 与 `Cmlx.framework`/`libswiftCompatibilitySpan.dylib` 的分发形态）、真实 D3200 音频与真实权重转写同样未验证。
 - 固件边界：03.56+ 的绑定密钥认证未实现，高于 04.92 基线未验证；构建成功不代表设备协议在所有固件上可用。
 - 发布边界：发布资产由 GitHub Actions 从冻结 tag/SHA 构建，先上传 Draft，再由维护者人工发布；App 与驱动为 ad-hoc 签名，pkg 未签名、未公证，没有 Apple Developer ID。不要为了安装或调试关闭 SIP 或 Gatekeeper，也不要手工把本机 `dist/` 上传为 Release。
 - 许可边界：本项目自有代码与文档采用 MIT（`Copyright (c) 2026 Lionelsy`）；上游 `soundcore-manager/` 保持 MIT（保留 `Copyright (c) 2026 Rocky Shi`）；`blackhole-src/` 中可构建驱动的代码与构建文件按 GPL-3.0-only 授权，该目录中的上游文档与品牌素材不由本项目重新许可，而 `blackhole-src/README.md` 是本项目重写的驱动说明、按 MIT 授权、不属于“上游文档与品牌素材不重新许可”之列；App 图标、App 内产品图、驱动图标与 BlackHole/Apple 图片不在本项目 MIT 或 GPL-3.0-only 的授予范围内，权利归各自权利人。

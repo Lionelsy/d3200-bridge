@@ -4,22 +4,23 @@
 目标机器不需要 Xcode、Flutter、Swift 或任何开发环境；所有东西在打包时编译好，安装包只
 携带二进制。GitHub Releases 的未签名、未公证二进制资产由
 `.github/workflows/release-build.yml` 从冻结 tag/SHA 构建（`v1.2.0` 起的已发布 tag，
-当前已发布的是 `v1.3.0`），经 `.github/workflows/release-upload.yml` 只上传到 Draft 后人工发布，
-流程见 [../docs/RELEASING.md](../docs/RELEASING.md)。既有 `v1.3.0` tag（提交 `f3fab08`）
-的发布二进制按其冻结源码构建，为 universal（arm64 + x86_64）、macOS 12.0+；当前工作树
-（源码版本已升为 `1.4.0+15`，准备中的 tag `v1.4.0`，尚未创建、尚未发布）的构建脚本与
-下一版本目标只面向 Apple Silicon（arm64）与 macOS 14.0 及以上（见下段），
-需按 `RELEASING.md` 创建并推送 `v1.4.0` tag 后才会发布。需要从源码构建或 Release 资产
+当前已发布的是 `v1.4.0`，legacy 为 `v1.3.0`），经 `.github/workflows/release-upload.yml` 只上传到 Draft 后人工发布，
+流程见 [../docs/RELEASING.md](../docs/RELEASING.md)。当前已发布 `v1.4.0`（2026-12-23，
+tag 指向提交 `a30abf7`，arm64-only、macOS 14.0+，含 `pcm2text`）；legacy `v1.3.0` tag
+（提交 `f3fab08`）的发布二进制按其冻结源码构建，为 universal（arm64 + x86_64）、
+macOS 12.0+。当前工作树（源码版本 `1.4.0+15`）的构建脚本与产物只面向 Apple Silicon（arm64）
+与 macOS 14.0 及以上（见下段）；`v1.4.0` tag 已存在且不可移动，下一次发布需按
+`RELEASING.md` 先升高 `pubspec.yaml` 短版本号并创建新 tag。需要从源码构建或 Release 资产
 不可用时，按 [../docs/install-from-source.md](../docs/install-from-source.md) 安装
 Xcode 26.4+（Swift 6.3+）、Flutter 3.50.0 stable、CocoaPods 与固定输入构建环境（不需要
 CMake，也不需要 Metal Toolchain）后构建。
 
 **构建机器与目标平台**：构建机需要 Apple Silicon（arm64）上的 macOS 26.2+（Xcode 26.4 的
 系统要求）、Xcode ≥ 26.4（Swift ≥ 6.3）、Flutter 3.50.0 stable、CocoaPods 以及 `git`/`curl`/`tar`/`unzip`/`shasum`/`lipo`/
-`codesign`/`strip`；首次构建需联网获取固定版本输入。当前工作树（下一版本）的产物只面向 **Apple Silicon（arm64）与
+`codesign`/`strip`；首次构建需联网获取固定版本输入。当前工作树（`1.4.0+15` / `v1.4.0` 起）的产物只面向 **Apple Silicon（arm64）与
 macOS 14.0 及以上**：App、驱动、桥接与 `pcm2text` 均为 arm64-only（minos 14.0），安装包
 Distribution 限定 `hostArchitectures="arm64"` 与 `<os-version min="14.0"/>`，不产出
-x86_64 slice，也不支持 Intel Mac；既有 `v1.3.0` tag 的发布资产为 universal、macOS 12.0+。
+x86_64 slice，也不支持 Intel Mac；`v1.4.0` 及之后的发布资产为 arm64-only、macOS 14.0+，legacy `v1.3.0` tag 的发布资产为 universal、macOS 12.0+。
 
 构建阶段全部在本地完成，**不需要 `sudo`**；只有安装/卸载驱动才需要提权。
 

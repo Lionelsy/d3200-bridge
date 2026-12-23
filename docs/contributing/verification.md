@@ -190,8 +190,8 @@ if [ "${BUILD_INSTALLER:-false}" != "true" ]; then args+=(--skip-installer); fi
 ### 手工 Release 工作流（不进入自动 CI）
 
 以下工作流与 arm64 / macOS 14.0 的发布契约适用于按 [RELEASING.md](../RELEASING.md) 为新版本
-创建的新 tag；既有 `v1.3.0` tag 的发布二进制按其冻结源码为 universal、macOS 12.0+，不由当前
-`main` 重建。
+创建的新 tag（`v1.4.0` 为最新已发布版本）；legacy `v1.3.0` tag 的发布二进制按其冻结源码
+为 universal、macOS 12.0+，不由当前 `main` 重建。
 
 配置文件：
 

@@ -16,7 +16,7 @@
 
 ## 用户与安装
 
-新用户从 [README.md](../README.md) 开始，再按 [INSTALL.md](../INSTALL.md) 安装（常见问题见其「常见问题」，英文版为 FAQ）；从源码构建见 [install-from-source.md](install-from-source.md)，从旧预览版升级见 [migrate-from-preview.md](migrate-from-preview.md)。Release 二进制由 GitHub Actions 从冻结 tag/SHA 构建，App 与驱动为 ad-hoc 签名、pkg 未签名且未公证；首次打开可能被 Gatekeeper 拦截，按 INSTALL 的说明放行（不要关闭 SIP 或 Gatekeeper）。
+新用户从 [README.md](../README.md) 开始，再按 [INSTALL.md](../INSTALL.md) 安装（常见问题见其「常见问题」，英文版为 FAQ）；从源码构建见 [install-from-source.md](install-from-source.md)，从旧预览版升级见 [migrate-from-preview.md](migrate-from-preview.md)。Release 二进制由 GitHub Actions 从冻结 tag/SHA 构建，App 与驱动为 ad-hoc 签名、pkg 未签名且未公证；当前已发布 [`v1.4.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.4.0)（2026-12-23，arm64-only、macOS 14.0+，含 Swift MLX `pcm2text` 本地引擎），面向 Intel Mac 与 macOS 12/13 的 legacy 版本为 `v1.3.0`（universal、macOS 12.0+）。首次打开可能被 Gatekeeper 拦截，按 INSTALL 的说明放行（不要关闭 SIP 或 Gatekeeper）。
 
 下载 Release 资产后，把本 Release 的全部 14 个资产（13 个被校验文件 + `SHA256SUMS.txt` 本身）放在同一目录并执行 `shasum -a 256 -c SHA256SUMS.txt`，全部 OK 才继续，任何 FAIL（含缺失文件）都不要安装；只校验部分已下载文件时必须用 `shasum -a 256 -c --ignore-missing SHA256SUMS.txt`，它只证明已下载文件未损坏，不证明资产集或 Release 完整。
 
@@ -66,7 +66,7 @@
 
 ## 贡献、验证与发布
 
-离线门禁与单元测试不等于真机验收；BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、CoreAudio 实际输出与 30 分钟 soak 等真机项未在离线门禁中覆盖；本地转写 helper 在真实 App 内的模型下载、沙箱内启动、真实 D3200 音频（中文 / 中英混合）转写质量 / 速度 / 内存、长音频与 30 分钟 soak、自定义镜像仍未完成真机验收；本版本（当前 `main` / 下一版本源码构建）为 Apple Silicon（arm64）与 macOS 14.0+ 构建（既有 `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+），尚未在 macOS 14 / 15 实机上运行验证（含随包 `libswiftCompatibilitySpan.dylib` 在该系统上的加载与 `Cmlx.framework` 在真实 App bundle 内的签名/运行）。固件 03.56+ 的绑定密钥认证未实现，高于 04.92 基线未验证。
+离线门禁与单元测试不等于真机验收；BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、CoreAudio 实际输出与 30 分钟 soak 等真机项未在离线门禁中覆盖；本地转写 helper 在真实 App 内的模型下载、沙箱内启动、真实 D3200 音频（中文 / 中英混合）转写质量 / 速度 / 内存、长音频与 30 分钟 soak、自定义镜像仍未完成真机验收；当前 `v1.4.0` Release（与当前 `main` 源码构建）为 Apple Silicon（arm64）与 macOS 14.0+ 构建（legacy `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+），尚未在 macOS 14 / 15 实机上运行验证（含随包 `libswiftCompatibilitySpan.dylib` 在该系统上的加载与 `Cmlx.framework` 在真实 App bundle 内的签名/运行）。固件 03.56+ 的绑定密钥认证未实现，高于 04.92 基线未验证。
 
 | 路径 | 受众 | 语言 | 用途 |
 |---|---|---|---|

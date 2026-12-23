@@ -4,7 +4,7 @@
 
 > **非官方声明**：本项目是第三方、非官方项目，与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系。
 >
-> **未签名 / 未公证**：当前发布版本 `1.3.0+14`（既有 tag `v1.3.0` 对应提交 `f3fab08`）的 Release 二进制资产由 GitHub Actions 从该 tag 的冻结源码构建，先上传 Draft 再由维护者人工发布；App 与驱动为 ad-hoc 签名，安装包（pkg）未签名、未公证，没有 Apple Developer ID。首次打开可能被 Gatekeeper 拦截；不要关闭 SIP 或 Gatekeeper。首个公开版本 `1.1.5` 为仅源码发布。**平台区分**：既有 `v1.3.0` tag 的 Release 安装包为 universal（arm64 + x86_64）、支持 macOS 12.0+；当前 `main` / 下一版本源码（`pubspec.yaml` 已升为 `1.4.0+15`，准备中的 tag `v1.4.0`，尚未创建、尚未发布）已将 App、驱动、桥接与本地转写 helper 的目标平台收紧为仅 Apple Silicon（arm64）、macOS 14.0+（不支持 Intel Mac 与 macOS 12/13），需按 `docs/RELEASING.md` 创建并推送新 tag 后才会成为发布二进制（既有 `v1.3.0` tag 不移动）。当前 `main` / 下一版本源码新增的本地转写引擎 `pcm2text`（单一 Swift MLX 实现）与 5 档多文件模型管理尚未发布，`v1.3.0` 安装包不包含本地 helper 或模型权重；下文相关功能以从 `main` 构建或下一版本为准。
+> **未签名 / 未公证**：当前发布版本 `1.4.0+15`（tag `v1.4.0` 对应提交 `a30abf7`，2026-12-23 发布）的 Release 二进制资产由 GitHub Actions 从该 tag 的冻结源码构建，先上传 Draft 再由维护者人工发布；App 与驱动为 ad-hoc 签名，安装包（pkg）未签名、未公证，没有 Apple Developer ID。首次打开可能被 Gatekeeper 拦截；不要关闭 SIP 或 Gatekeeper。首个公开版本 `1.1.5` 为仅源码发布。**平台区分**：`v1.4.0` 安装包仅支持 Apple Silicon（arm64）与 macOS 14.0+（不支持 Intel Mac 与 macOS 12/13），并内置本地转写引擎 `pcm2text`（单一 Swift MLX 实现）与 5 档多文件模型管理、云端 ASR 多服务配置中心与 Wi-Fi 一键导出；面向 Intel Mac 与 macOS 12/13 用户的 legacy 版本为 [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0)（`1.3.0+14`，提交 `f3fab08`，universal、macOS 12.0+，不含本地 helper 或模型权重）。
 
 本文面向准备安装、升级或卸载的普通用户：目标机器只需 macOS 与管理员密码，不需要 Xcode、Flutter 等开发环境。构建、测试或开发见 [从源码构建](docs/install-from-source.md)，旧版本升级与迁移细节见 [升级与迁移全文](docs/migrate-from-preview.md)。
 
@@ -15,29 +15,29 @@
 | 驱动 `CFBundleName` | `D3200 Mic`（bundle 内部值，不是虚拟麦克风的显示名） |
 | 蓝牙设备与虚拟麦克风显示名 | 都叫 `soundcore Work`（两个同名但不同的对象，见下文） |
 | 安装包 | 一键包 `D3200Bridge-Installer.pkg`；独立驱动包 `D3200Mic-Driver.pkg` |
-| 版本 / 版权 | `1.4.0+15`（准备中的发布 tag `v1.4.0`，尚未创建、尚未发布；既有已发布 tag `v1.3.0` 对应提交 `f3fab08`，Release 为 universal、macOS 12.0+）；`Copyright (c) 2026 Lionelsy` |
+| 版本 / 版权 | `1.4.0+15`（已发布 tag `v1.4.0`，对应提交 `a30abf7`；legacy `v1.3.0` 对应提交 `f3fab08`，Release 为 universal、macOS 12.0+）；`Copyright (c) 2026 Lionelsy` |
 
 ---
 
 ## 安装前须知
 
-- **系统与硬件**：既有 `v1.3.0` Release 安装包支持 **macOS 12 或更高**，Apple Silicon 与 Intel Mac 均支持（universal）；当前 `main` / 下一版本源码构建的 pkg 要求 **macOS 14 或更高**、**仅 Apple Silicon（arm64）**（App、驱动、桥接与本地转写 helper 均为 arm64-only），不支持 Intel Mac 与 macOS 12/13。使用 pkg 安装不需要 Xcode、Flutter 等开发环境，但安装、卸载驱动需要管理员密码。
+- **系统与硬件**：当前 `v1.4.0` Release 安装包要求 **macOS 14 或更高**、**仅 Apple Silicon（arm64）**（App、驱动、桥接与本地转写 helper 均为 arm64-only），不支持 Intel Mac 与 macOS 12/13；Intel Mac 或 macOS 12/13 用户请使用 legacy `v1.3.0` Release 安装包（universal，支持 **macOS 12 或更高**）。使用 pkg 安装不需要 Xcode、Flutter 等开发环境，但安装、卸载驱动需要管理员密码。
 - **先退出旧 App**：点菜单栏图标 → 退出，或执行 `osascript -e 'quit app "D3200 Bridge"'`，避免旧进程占用桥接或仍指向旧设备名。
 - **会短暂中断音频**：安装或卸载驱动会重新加载 CoreAudio，系统音频短暂中断是正常现象；覆盖安装后首次启动桥接可能要等几十秒才就绪，稍等或重启 App 即可。
 - **不要手工操作 HAL**：不要手动把驱动复制到 `/Library/Audio/Plug-Ins/HAL/`，不要移除 ad-hoc 签名，不要创建聚合设备（Aggregate Device）；用安装包安装、用 `uninstall.sh` 卸载。
-- **两个安装包**：`D3200Bridge-Installer.pkg` 一键安装 App 与驱动；`D3200Mic-Driver.pkg` 只安装或修复虚拟麦克风驱动。请只从 [GitHub Releases](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) 下载，或按 [从源码构建](docs/install-from-source.md) 自行构建。
-- **适用范围**：本文只覆盖已构建好的 pkg；当前 `main` / 下一版本源码的构建机要求（Apple Silicon Mac（arm64）上的 macOS 26.2 及以上（Xcode 26.4 的宿主要求，以 Apple 为准）、Xcode ≥ 26.4（Swift ≥ 6.3）、Flutter 3.50.0 stable（3.47–3.49 未验证）、CocoaPods；本地转写 helper 的固定 SwiftPM 依赖与官方预编译 `Cmlx.xcframework` 首次需联网拉取，不需要 CMake 或 Metal Toolchain）与构建步骤见 [从源码构建](docs/install-from-source.md)。
+- **两个安装包**：`D3200Bridge-Installer.pkg` 一键安装 App 与驱动；`D3200Mic-Driver.pkg` 只安装或修复虚拟麦克风驱动。请只从 [GitHub Releases](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.4.0) 下载，或按 [从源码构建](docs/install-from-source.md) 自行构建。
+- **适用范围**：本文只覆盖已构建好的 pkg；当前 `main`（`1.4.0+15`）源码的构建机要求（Apple Silicon Mac（arm64）上的 macOS 26.2 及以上（Xcode 26.4 的宿主要求，以 Apple 为准）、Xcode ≥ 26.4（Swift ≥ 6.3）、Flutter 3.50.0 stable（3.47–3.49 未验证）、CocoaPods；本地转写 helper 的固定 SwiftPM 依赖与官方预编译 `Cmlx.xcframework` 首次需联网拉取，不需要 CMake 或 Metal Toolchain）与构建步骤见 [从源码构建](docs/install-from-source.md)。
 
 ---
 
 ## 安装
 
-**从 GitHub Release 安装（推荐）。** 打开 [v1.3.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0)，把该 Release 的**全部 14 个资产**下载到同一个目录（例如「下载」文件夹；不要只挑 pkg 和校验文件）：
+**从 GitHub Release 安装（推荐）。** 打开 [v1.4.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.4.0)，把该 Release 的**全部 14 个资产**下载到同一个目录（例如「下载」文件夹；不要只挑 pkg 和校验文件）：
 
 ```text
 D3200Bridge-Installer.pkg  D3200Mic-Driver.pkg  INSTALL-NOTES.txt
 uninstall.sh  build-manifest.txt  LICENSE  NOTICE  THIRD-PARTY.md
-LICENSES.tar.gz  D3200Bridge-1.3.0-source.tar.gz  SOURCE-SHA.txt
+LICENSES.tar.gz  D3200Bridge-1.4.0-source.tar.gz  SOURCE-SHA.txt
 RELEASE-INFO.txt  RELEASE-NOTES.md  SHA256SUMS.txt
 ```
 
@@ -111,7 +111,7 @@ codesign -dv "/Applications/D3200 Bridge.app"           # 安装后预期 Signat
 - **后台监听空闲休眠（默认开）**：设置 → 诊断 →「空闲时暂停回读监听」默认开启，暂停空闲时的回读监听以释放麦克风占用；音频到来时会自动唤醒，期间界面可能显示「正常（空闲）」，极端情况下录音开头可能延迟恢复；更改在下一次启动 App 生效，可在同一设置中关闭。唤醒时序仍待真机确认。
 - **录音保留**：设置 → 录音保留 → 「用完删除设备录音」默认开启：只删除 App 自己开始并正常结束、且本地副本完整的实时录音；设备按键开始/停止、暂停、断连的录音会保留。「同时保留 WAV 副本」默认关闭，默认只保留 `.opus`。
 - **声场模式与实时转写**：声场模式（设置或菜单栏可切换）：`远端` / `衣领` / `贴嘴` / `原声`；`原声` 关闭软件声场处理，直接输出设备解码后的音频。实时转写默认关闭，设置 → 实时转写 提供多服务配置中心：可添加、编辑、删除多个 ASR 服务，并在列表中选择当前启用项或「不使用」，支持内置本地引擎（独立 Swift MLX helper `pcm2text` + 按需下载的 5 档 OSI 模型目录）、OpenAI 兼容、原生 `/inference` 与火山引擎豆包、科大讯飞、阿里云百炼、Deepgram、ElevenLabs、Together 等云端适配器（共 17 条预设）；云端适配器仅通过本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端验证，服务商接口、模型可用性、配额与计费以官方为准；除内置本地 helper `pcm2text` 外，仓库与安装包不内置云端 ASR 服务端或模型权重，`examples/asr-shims/` 仅提供不随安装包打包的可选示例。
-- **内置本地引擎（默认不启动；当前 `main` / 下一版本未发布，`v1.3.0` 发布包不含）**：设置 → 实时转写 → 本地引擎 可从 5 档 OSI 开源 MLX 模型目录（`mlx-community/` 的 safetensors 多文件目录，逐文件固定字节数与 SHA-256，体积约 0.57–2.47 GB；Apache-2.0 / MIT）中按需一键下载到 App 容器 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/model/<相对路径>`：Cohere Transcribe 2.0 Nano 8-bit（约 0.57 GB，轻量/快速，中文标点需后处理）、Qwen3-ASR-0.6B 8-bit（约 1.01 GB，默认/推荐，支持热词与上下文）、Qwen3-ASR-1.7B 8-bit（约 2.47 GB，旗舰）、GLM-ASR-Nano-2512 4-bit（约 1.29 GB，粤语/方言）、Whisper large-v3-turbo 8-bit（约 0.87 GB，多语言）；默认模型为 Qwen3-ASR-0.6B 8-bit。下载前检查可用空间 ≥1.2×，逐文件先写 `.part`（支持续传），完成后核对固定字节数、逐文件 SHA-256 并做目录结构校验（`config.json` 的 `model_type`、`model.safetensors` 或分片索引、家族必需文件），全部通过后原子提交并写入 `manifest.json`，支持删除；取消或失败保留旧的已提交模型目录，字节数 / SHA-256 / 结构不符时清理本次 `.part`；旧版单文件模型目录会被迁移清理并在设置页提示重新下载。默认不下载权重、未启用不启动 helper；helper 为单一 Swift MLX 引擎（随附 `Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib`），只监听回环 `127.0.0.1` 动态端口，每次启动生成 256-bit 随机 token（仅从 stdin 管道经 `--token-stdin` 传入，命令行 token 选项被拒绝，不出现在进程参数中；所有请求含 `/health` 需 `X-D3200-Token`，缺失或错误返回 401），helper 自身源码无出站网络调用（传递 SwiftPM 依赖仍链接 Hub 客户端；当前 5 档模型目录经静态审查与离线预检仅走本地目录加载，断网真实权重实测待做）；加载模型后用 1 秒静音预热才进入 ready；空闲 120 秒自动退出（可配置 30–1800 秒，也可在设置页「立即释放」）；本地转写音频只在本机回环传输，不上传到外网。离线测试通过不等于真实 App 内模型下载与沙盒内 helper 启动、真实 D3200 音频与 macOS 14/15 实机已验证。
+- **内置本地引擎（默认不启动；`v1.4.0` 起内置，legacy `v1.3.0` 发布包不含）**：设置 → 实时转写 → 本地引擎 可从 5 档 OSI 开源 MLX 模型目录（`mlx-community/` 的 safetensors 多文件目录，逐文件固定字节数与 SHA-256，体积约 0.57–2.47 GB；Apache-2.0 / MIT）中按需一键下载到 App 容器 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/model/<相对路径>`：Cohere Transcribe 2.0 Nano 8-bit（约 0.57 GB，轻量/快速，中文标点需后处理）、Qwen3-ASR-0.6B 8-bit（约 1.01 GB，默认/推荐，支持热词与上下文）、Qwen3-ASR-1.7B 8-bit（约 2.47 GB，旗舰）、GLM-ASR-Nano-2512 4-bit（约 1.29 GB，粤语/方言）、Whisper large-v3-turbo 8-bit（约 0.87 GB，多语言）；默认模型为 Qwen3-ASR-0.6B 8-bit。下载前检查可用空间 ≥1.2×，逐文件先写 `.part`（支持续传），完成后核对固定字节数、逐文件 SHA-256 并做目录结构校验（`config.json` 的 `model_type`、`model.safetensors` 或分片索引、家族必需文件），全部通过后原子提交并写入 `manifest.json`，支持删除；取消或失败保留旧的已提交模型目录，字节数 / SHA-256 / 结构不符时清理本次 `.part`；旧版单文件模型目录会被迁移清理并在设置页提示重新下载。默认不下载权重、未启用不启动 helper；helper 为单一 Swift MLX 引擎（随附 `Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib`），只监听回环 `127.0.0.1` 动态端口，每次启动生成 256-bit 随机 token（仅从 stdin 管道经 `--token-stdin` 传入，命令行 token 选项被拒绝，不出现在进程参数中；所有请求含 `/health` 需 `X-D3200-Token`，缺失或错误返回 401），helper 自身源码无出站网络调用（传递 SwiftPM 依赖仍链接 Hub 客户端；当前 5 档模型目录经静态审查与离线预检仅走本地目录加载，断网真实权重实测待做）；加载模型后用 1 秒静音预热才进入 ready；空闲 120 秒自动退出（可配置 30–1800 秒，也可在设置页「立即释放」）；本地转写音频只在本机回环传输，不上传到外网。离线测试通过不等于真实 App 内模型下载与沙盒内 helper 启动、真实 D3200 音频与 macOS 14/15 实机已验证。
 - **试音自检**：设置 → 诊断 提供「试音自检」：录 3 秒给出音量太轻 / 削波判定、实测 RMS 与峰值，并可一键切换到推荐声场；录音时的实时电平显示设备原始输入，不含声场处理。
 - **应用内提醒**：应用内提醒默认开启，包含提示音、状态栏角标、菜单栏「最近提醒」与主窗口顶部横幅；可在 设置 → 提醒 调整总开关、分类与提示音。
 - **菜单栏模式**：App 以菜单栏模式运行：关窗只是隐藏，蓝牙连接、录音与桥接继续在后台；菜单栏图标提供显示主窗口、开始/暂停/继续/结束录音、切换声场与退出。
@@ -193,7 +193,7 @@ sudo pkgutil --forget io.github.lionelsy.d3200mic.driver
 
 ## 验证状态与已知限制
 
-既有 `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+；当前 `main` / 下一版本源码构建为 arm64-only、macOS 14.0+。当前开发与离线验证环境为 macOS 27.2（Apple Silicon）。离线自动化测试只覆盖不依赖硬件的软件逻辑，**通过不等于 macOS 14/15 实机运行或真实 D3200 音频已验证**，也不能替代真实录音豆与部署机上的硬件验证。以下项目仍需要逐项真机确认，不能视为已验证：macOS 14 / 15 实机运行 App 与 helper、录音豆 BLE 配对与连接、设备按键录音、设备端录音自动删除、Wi-Fi 导出与热点关联、驱动安装与重载、CoreAudio 实际输出、真实 D3200 音频的本地转写（真实权重模型下载与校验、沙箱内 helper 启动、转写质量 / 速度 / 内存、长音频）、以及 30 分钟长时间稳定性（soak）。
+当前 `v1.4.0` Release 为 arm64-only、macOS 14.0+；legacy `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+。当前开发与离线验证环境为 macOS 27.2（Apple Silicon）。离线自动化测试只覆盖不依赖硬件的软件逻辑，**通过不等于 macOS 14/15 实机运行或真实 D3200 音频已验证**，也不能替代真实录音豆与部署机上的硬件验证。以下项目仍需要逐项真机确认，不能视为已验证：macOS 14 / 15 实机运行 App 与 helper、录音豆 BLE 配对与连接、设备按键录音、设备端录音自动删除、Wi-Fi 导出与热点关联、驱动安装与重载、CoreAudio 实际输出、真实 D3200 音频的本地转写（真实权重模型下载与校验、沙箱内 helper 启动、转写质量 / 速度 / 内存、长音频）、以及 30 分钟长时间稳定性（soak）。
 
 固件边界：固件 03.56+ 的绑定密钥认证尚未实现；高于 04.92 基线未验证。未在真机上确认的行为不会被当作已验证或已修复。
 
@@ -206,7 +206,7 @@ sudo pkgutil --forget io.github.lionelsy.d3200mic.driver
 - **`blackhole-src/` 可构建驱动的代码与构建文件（GPL-3.0-only）**：`BlackHole/` 下的 C 源码与 plist、Xcode 工程及其 workspace/scheme、测试、安装/卸载脚本按 GPL-3.0-only 授权，并带 GPLv3 §5(a) 修改声明；全文见 [blackhole-src/LICENSE](blackhole-src/LICENSE)，修改声明见 [blackhole-src/NOTICE](blackhole-src/NOTICE)。该目录中的上游文档与品牌素材不由本项目重新许可。
 - **[blackhole-src/README.md](blackhole-src/README.md)（MIT）**：这是本项目重写的驱动说明，不是上游 README，作为仓库文档按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。
 - **图片与品牌素材不在许可授予范围内**：App 图标、App 内产品图、驱动图标、BlackHole 与 Apple 图片不在本项目的 MIT 或 GPL-3.0-only 授予范围内，权利归各自权利人；原有 26 个图片文件全部保留（详见 [NOTICE](NOTICE) 与 [THIRD-PARTY.md](THIRD-PARTY.md)）。
-- **驱动二进制的对应源码（GPLv3 §6）**：分发驱动二进制（`D3200Mic-Driver.pkg` 或 `D3200Bridge-Installer.pkg` 内的驱动）时，必须随包提供对应源码或 GPLv3 §6 允许的书面 offer。本仓库 Release 在同一 Release 随附固定 tag 的源码归档 `D3200Bridge-<version>-source.tar.gz`（`v1.3.0` 为 `D3200Bridge-1.3.0-source.tar.gz`）、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`。
+- **驱动二进制的对应源码（GPLv3 §6）**：分发驱动二进制（`D3200Mic-Driver.pkg` 或 `D3200Bridge-Installer.pkg` 内的驱动）时，必须随包提供对应源码或 GPLv3 §6 允许的书面 offer。本仓库 Release 在同一 Release 随附固定 tag 的源码归档 `D3200Bridge-<version>-source.tar.gz`（`v1.4.0` 为 `D3200Bridge-1.4.0-source.tar.gz`；legacy `v1.3.0` 为 `D3200Bridge-1.3.0-source.tar.gz`）、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`。
 - **全部软件依赖均采用 OSI 认可的开源许可**：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`engine/Package.resolved`、`LICENSES/pub-dependencies.tsv` 与 `LICENSES/native-dependencies.tsv`）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；本地转写 helper 为单一 Swift MLX 实现，其第三方 SwiftPM 依赖（`mlx-swift`、`mlx-audio-swift`、`swift-transformers`、`swift-huggingface`、`swift-jinja`、`swift-crypto`、`swift-asn1`、`swift-collections`、`swift-numerics`、`EventSource`、`yyjson`、`zstd`）为 MIT / Apache-2.0 / BSD-3-Clause，官方预编译 `Cmlx.xcframework` 包含 MIT / Apache-2.0 组件，随包的 `libswiftCompatibilitySpan.dylib` 来自 Swift 工具链；`swift-crypto` 内 vendored 的 XKCP（CC0 / 公有领域，不是 OSI 认可许可）未被链接，构建会校验 helper 与 sidecar 符号表中不含 XKCP / Keccak / Kangaroo / FIPS202 符号；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。可选下载的模型权重（5 档 `mlx-community` 目录，Apache-2.0 / MIT，见 [THIRD-PARTY.md](THIRD-PARTY.md)）不进入仓库、不随仓库捆绑，也不计入依赖树。
 - 其余依赖的完整声明见 [THIRD-PARTY.md](THIRD-PARTY.md) 与 [LICENSES/](LICENSES/)。以上为事实与许可范围说明，不构成法律意见。
 
