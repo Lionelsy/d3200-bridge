@@ -168,7 +168,7 @@ fi
 if ! nm_out="$(nm -a "$BIN" 2>&1)"; then
   fail "nm failed for $BIN: $nm_out"
 fi
-if [ -z "$nm_out" ] || printf '%s\n' "$nm_out" | grep -q 'no symbols'; then
+if [ -z "$nm_out" ] || grep -q 'no symbols' <<< "$nm_out"; then
   fail "nm reported no symbols for $BIN (cannot prove zero XKCP symbols)"
 fi
 xkcp_hits="$(printf '%s\n' "$nm_out" | grep -Ei 'XKCP|Keccak|Kangaroo|FIPS202' | head -n 3 || true)"

@@ -80,7 +80,7 @@ parse_pubspec_version() { # <pubspec.yaml> <short-var> <build-var>
     return 1
   fi
   raw="$(sed -n 's/^version:[[:space:]]*\(.*\)$/\1/p' "$pubspec" | head -1 | tr -d '[:space:]')"
-  if ! printf '%s\n' "$raw" | grep -Eq '^[0-9][0-9A-Za-z.-]*(\+[0-9]+)?$'; then
+  if ! grep -Eq '^[0-9][0-9A-Za-z.-]*(\+[0-9]+)?$' <<< "$raw"; then
     echo "version manifest has no parseable version (need MAJOR.MINOR.PATCH+BUILD): '${raw}'" >&2
     return 1
   fi
@@ -94,7 +94,7 @@ parse_pubspec_version() { # <pubspec.yaml> <short-var> <build-var>
       return 1
       ;;
   esac
-  if [ -z "$short" ] || ! printf '%s\n' "$build" | grep -Eq '^[0-9]+$'; then
+  if [ -z "$short" ] || ! grep -Eq '^[0-9]+$' <<< "$build"; then
     echo "version manifest version '$raw' has an empty version or build number" >&2
     return 1
   fi
@@ -112,7 +112,7 @@ apply_version_overrides() {
     *+*) echo "VERSION must be the short version without +build (got: $VERSION)" >&2; return 1 ;;
     '') echo "VERSION is empty" >&2; return 1 ;;
   esac
-  if ! printf '%s\n' "$BUILD_NUMBER" | grep -Eq '^[0-9]+$'; then
+  if ! grep -Eq '^[0-9]+$' <<< "$BUILD_NUMBER"; then
     echo "BUILD_NUMBER must be all digits (got: $BUILD_NUMBER)" >&2
     return 1
   fi
@@ -193,7 +193,7 @@ require_arm64_only_binary() { # <path> <label>
   if [ "$norm" = "arm64" ]; then
     return 0
   fi
-  if printf '%s' "$norm" | grep -q 'x86_64'; then
+  if grep -q 'x86_64' <<< "$norm"; then
     echo "$label is not arm64-only (lipo -archs: ${norm:-empty})" >&2
   else
     echo "$label is missing the arm64 slice (lipo -archs: ${norm:-empty})" >&2
@@ -449,7 +449,7 @@ ensure_adhoc_signed() { # <path>
   local path="$1" sig
   if codesign --verify --strict "$path" >/dev/null 2>&1; then
     sig="$(codesign -dv --verbose=2 "$path" 2>&1 || true)"
-    if printf '%s' "$sig" | grep -qF 'Signature=adhoc'; then
+    if grep -qF 'Signature=adhoc' <<< "$sig"; then
       return 0
     fi
   fi
@@ -587,7 +587,7 @@ require_pcm2text_sidecars() { # <app> [label]
       if codesign --verify --strict "$libs_src/$lib" >/dev/null 2>&1; then
         sig="$(codesign -dv --verbose=2 "$libs_src/$lib" 2>&1 || true)"
       fi
-      if printf '%s' "$sig" | grep -qF 'Signature=adhoc'; then
+      if grep -qF 'Signature=adhoc' <<< "$sig"; then
         echo "$where: embedded transcription sidecar differs from $libs_src/$lib" >&2
         return 1
       fi

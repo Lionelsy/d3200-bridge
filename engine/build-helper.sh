@@ -697,7 +697,7 @@ check_symbols_xkcp() { # <binary>
     printf 'nm failed: %s\n' "$(printf '%s' "$all" | head -n 1)"
     return 1
   fi
-  if [ -z "$all" ] || printf '%s\n' "$all" | grep -q 'no symbols'; then
+  if [ -z "$all" ] || grep -q 'no symbols' <<< "$all"; then
     printf 'nm reported no symbols\n'
     return 1
   fi
@@ -789,7 +789,7 @@ verify_helper_binary() { # <binary>
     return 1
   fi
   sig="$(codesign -dv --verbose=2 "$bin" 2>&1 || true)"
-  if ! printf '%s' "$sig" | grep -qF 'Signature=adhoc'; then
+  if ! grep -qF 'Signature=adhoc' <<< "$sig"; then
     echo "helper is not ad-hoc signed" >&2
     return 1
   fi
@@ -822,7 +822,7 @@ verify_cmlx_framework() { # <framework-dir>
     return 1
   fi
   sig="$(codesign -dv --verbose=2 "$fw" 2>&1 || true)"
-  if ! printf '%s' "$sig" | grep -qF 'Signature=adhoc'; then
+  if ! grep -qF 'Signature=adhoc' <<< "$sig"; then
     echo "Cmlx.framework is not ad-hoc signed" >&2
     return 1
   fi
@@ -852,7 +852,7 @@ verify_span_dylib() { # <dylib>
     return 1
   fi
   sig="$(codesign -dv --verbose=2 "$dylib" 2>&1 || true)"
-  if ! printf '%s' "$sig" | grep -qF 'Signature=adhoc'; then
+  if ! grep -qF 'Signature=adhoc' <<< "$sig"; then
     echo "libswiftCompatibilitySpan.dylib is not ad-hoc signed" >&2
     return 1
   fi

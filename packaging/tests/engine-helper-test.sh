@@ -1129,7 +1129,7 @@ else
   shim_out="$(PATH="$FAKE_PLUTIL_DIR:$PATH" plutil -extract CFBundleExecutable raw -o - "$MINOS_APP/Contents/Info.plist" 2>/dev/null)"
   expect_equal "plutil shim exits 1 for a missing key" "$?" "1"
   CASES=$((CASES + 1))
-  if printf '%s' "$shim_out" | grep -qF 'Could not extract value, error: No value at that key path'; then
+  if grep -qF 'Could not extract value, error: No value at that key path' <<< "$shim_out"; then
     ok "plutil shim reports a missing key on stdout (macOS 14/15 behavior)"
   else
     bad "plutil shim did not print the missing-key error to stdout (got '$shim_out')"
@@ -1170,6 +1170,29 @@ if [ -z "$plutil_or_true_hits" ]; then
   ok "no packaging/bridge/engine script swallows a failed plutil -extract with '|| true'"
 else
   bad "plutil -extract must branch on the exit status, not '|| true': $plutil_or_true_hits"
+fi
+
+# Under pipefail, piping into an early-exit grep can report "no match": grep
+# -q / -m / -L quit on the first hit and the producer then fails with SIGPIPE
+# (grep-pipefail-test.sh reproduces the real-world case). shellcheck flags
+# this only since 0.12 (SC2337) and the Homebrew shellcheck on the CI image
+# is newer than many local installs, so the pattern is rejected here whatever
+# the local shellcheck version: every lint target of run-shellcheck.sh (same
+# list) plus the product build/verify scripts, which that gate does not lint.
+early_exit_grep_re='(^|[^|&|])\|[[:space:]]*grep[[:space:]]+([^|]*[[:space:]])?(-[A-Za-z]*[qmL][A-Za-z]*|--quiet|--silent|--max-count|--files-without-match)([[:space:]]|=)'
+early_exit_grep_hits="$(cd "$ROOT" && grep -nE "$early_exit_grep_re" \
+  packaging/embed-debug-helper.sh packaging/verify-license.sh \
+  packaging/ci/check-deps-license.sh packaging/ci/check-helper-arch.sh \
+  packaging/ci/release-assets.sh packaging/ci/run-packaging-tests.sh \
+  packaging/ci/run-shellcheck.sh packaging/tests/engine-helper-test.sh \
+  packaging/tests/verify-license-coverage-test.sh packaging/ci/tests/run-*.sh \
+  packaging/verify-r4.sh packaging/build-installer.sh packaging/build-driver.sh \
+  packaging/build-engine.sh engine/build-helper.sh 2>/dev/null || true)"
+CASES=$((CASES + 1))
+if [ -z "$early_exit_grep_hits" ]; then
+  ok "no linted or product build/verify script pipes into an early-exit grep (shellcheck SC2337)"
+else
+  bad "grep -q/-m/-L must read from '<<<' or '< <(cmd)', never from a pipe under pipefail: $early_exit_grep_hits"
 fi
 
 # ---- build-installer.sh pcm2text embedding / sidecar contract ----------------

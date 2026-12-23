@@ -149,7 +149,7 @@ parse_pubspec_version() { # <pubspec.yaml> <short-var> <build-var>
   local pubspec="$1" short_var="$2" build_var="$3" raw short build
   [ -f "$pubspec" ] || return 1
   raw="$(sed -n 's/^version:[[:space:]]*\(.*\)$/\1/p' "$pubspec" | head -1 | tr -d '[:space:]')"
-  printf '%s\n' "$raw" | grep -Eq '^[0-9][0-9A-Za-z.-]*(\+[0-9]+)?$' || return 1
+  grep -Eq '^[0-9][0-9A-Za-z.-]*(\+[0-9]+)?$' <<< "$raw" || return 1
   case "$raw" in
     *+*)
       short="${raw%%+*}"
@@ -158,7 +158,7 @@ parse_pubspec_version() { # <pubspec.yaml> <short-var> <build-var>
     *) return 1 ;;
   esac
   [ -n "$short" ] || return 1
-  printf '%s\n' "$build" | grep -Eq '^[0-9]+$' || return 1
+  grep -Eq '^[0-9]+$' <<< "$build" || return 1
   printf -v "$short_var" '%s' "$short"
   printf -v "$build_var" '%s' "$build"
   return 0
@@ -188,7 +188,7 @@ if [ -n "${VERSION:-}" ]; then
       ;;
   esac
 fi
-if [ -n "${BUILD_NUMBER:-}" ] && ! printf '%s\n' "$EXPECTED_BUILD_NUMBER" | grep -Eq '^[0-9]+$'; then
+if [ -n "${BUILD_NUMBER:-}" ] && ! grep -Eq '^[0-9]+$' <<< "$EXPECTED_BUILD_NUMBER"; then
   bad "BUILD_NUMBER override must be all digits: $EXPECTED_BUILD_NUMBER" "pass a numeric BUILD_NUMBER"
   EXPECTED_BUILD_NUMBER="$PUB_BUILD_NUMBER"
 fi
@@ -698,7 +698,7 @@ for pb_script in packaging/build-driver.sh packaging/build-installer.sh; do
       [ -n "$pb_cmd" ] || continue
       pb_total=$((pb_total + 1))
       printf '%s\n' "$pb_cmd" | grep -F -- '--component-plist' >/dev/null || pb_missing_plist=$((pb_missing_plist + 1))
-      if printf '%s\n' "$pb_cmd" | grep -Eq -- '--component([[:space:]]|$)'; then
+      if grep -Eq -- '--component([[:space:]]|$)' <<< "$pb_cmd"; then
         pb_component_mode=$((pb_component_mode + 1))
       fi
     done <<< "$pb_cmds"
@@ -781,12 +781,12 @@ else
     PRODUCT_EXPAND=""
   else
     payload=$(pkgutil --payload-files "$ONE_CLICK" 2>/dev/null || true)
-    printf '%s\n' "$payload" | grep -qF "HAL/$DRIVER_NAME" \
+    grep -qF "HAL/$DRIVER_NAME" <<< "$payload" \
       && ok "installer's first component installs HAL/$DRIVER_NAME" \
       || bad "installer's first component has no HAL/$DRIVER_NAME" "rebuild: ./packaging/build-installer.sh --build-app"
     legacy_payload=0
     for legacy in $LEGACY_DRIVER_NAMES; do
-      if printf '%s\n' "$payload" | grep -qF "$legacy"; then
+      if grep -qF "$legacy" <<< "$payload"; then
         legacy_payload=1
       fi
     done
@@ -796,7 +796,7 @@ else
     else
       ok "installer's first component has no legacy driver bundle"
     fi
-    printf '%s\n' "$payload" | grep -qF 'BlackHole2ch' \
+    grep -qF 'BlackHole2ch' <<< "$payload" \
       && bad "installer installs BlackHole2ch" "rebuild without the upstream driver" \
       || ok "installer's first component has no BlackHole2ch"
     for id in "$BUNDLE_ID" "$APP_BUNDLE_ID"; do
@@ -816,23 +816,23 @@ else
       gate 2 'installer Distribution does not require macOS 14.0 (<os-version min="14.0"/>)' "rebuild with ./packaging/build-installer.sh --build-app"
     fi
     app_bom=$(lsbom -f "$PRODUCT_EXPAND/app.pkg/Bom" 2>/dev/null || true)
-    printf '%s\n' "$app_bom" | grep -qF "$APP_NAME/Contents/Resources/pcm2blackhole" \
+    grep -qF "$APP_NAME/Contents/Resources/pcm2blackhole" <<< "$app_bom" \
       && ok "installer app component installs the embedded bridge" \
       || bad "installer app component does not install Contents/Resources/pcm2blackhole" "rebuild it with packaging/build-installer.sh"
-    if printf '%s\n' "$app_bom" | grep -qF "$APP_NAME/Contents/Resources/pcm2text"; then
+    if grep -qF "$APP_NAME/Contents/Resources/pcm2text" <<< "$app_bom"; then
       ok "installer app component installs the embedded transcription helper"
     else
       gate 2 "installer app component does not install Contents/Resources/pcm2text" "rebuild it with packaging/build-installer.sh"
     fi
     for sidecar in Cmlx.framework libswiftCompatibilitySpan.dylib; do
-      if printf '%s\n' "$app_bom" | grep -qF "$APP_NAME/Contents/Resources/pcm2text-libs/$sidecar"; then
+      if grep -qF "$APP_NAME/Contents/Resources/pcm2text-libs/$sidecar" <<< "$app_bom"; then
         ok "installer app component installs $sidecar"
       else
         gate 2 "installer app component does not install pcm2text-libs/$sidecar" "rebuild it with packaging/build-installer.sh --build-app"
       fi
     done
     drv_bom=$(lsbom -f "$PRODUCT_EXPAND/driver.pkg/Bom" 2>/dev/null || true)
-    printf '%s\n' "$drv_bom" | grep -qF "HAL/$DRIVER_NAME" \
+    grep -qF "HAL/$DRIVER_NAME" <<< "$drv_bom" \
       && ok "installer driver component installs HAL/$DRIVER_NAME" \
       || bad "installer driver component has no HAL/$DRIVER_NAME" "rebuild it with packaging/build-installer.sh"
     legacy_id=0
@@ -926,7 +926,7 @@ else
     archs_norm="$(printf '%s' "$archs" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
     if [ "$archs_norm" = "arm64" ]; then
       ok "lipo -archs: $archs (arm64-only)"
-    elif printf '%s' "$archs_norm" | grep -q 'x86_64'; then
+    elif grep -q 'x86_64' <<< "$archs_norm"; then
       bad "driver is not arm64-only (lipo -archs: ${archs_norm:-empty})" "build with ARCHS=\"arm64\" ONLY_ACTIVE_ARCH=NO"
     else
       bad "arm64 slice missing (lipo -archs: ${archs_norm:-empty})" "build with ARCHS=\"arm64\" ONLY_ACTIVE_ARCH=NO"
@@ -970,7 +970,10 @@ else
     else
       ok 'binary has no legacy "Anker Mic" string'
     fi
-    if find "$DRIVER" -name '._*' | grep -q .; then
+    # Piping `find` into `grep -q` races under pipefail: grep exits on the
+    # first match, find then fails with SIGPIPE and the pipeline reports
+    # "no match". The process substitution leaves only the status of grep.
+    if grep -q . < <(find "$DRIVER" -name '._*'); then
       bad "AppleDouble (._*) files inside $DRIVER_NAME" "rerun ./packaging/build-driver.sh (strips detritus before signing)"
     else
       ok "no AppleDouble files in $DRIVER_NAME"
@@ -1336,7 +1339,7 @@ pcm2text_check_symbols() { # <binary>
     printf 'nm failed: %s\n' "$(printf '%s' "$all" | head -n 1)"
     return 1
   fi
-  if [ -z "$all" ] || printf '%s\n' "$all" | grep -q 'no symbols'; then
+  if [ -z "$all" ] || grep -q 'no symbols' <<< "$all"; then
     printf 'nm reported no symbols\n'
     return 1
   fi
@@ -1480,7 +1483,7 @@ check_pcm2text_binary() { # <path> <label> [dist|payload]
     pcm2text_report_failure "$label" "$severity" "fails codesign --verify --strict" "$out"
   fi
   out="$(codesign -dv --verbose=2 "$bin" 2>&1 || true)"
-  if printf '%s' "$out" | grep -qF 'Signature=adhoc'; then
+  if grep -qF 'Signature=adhoc' <<< "$out"; then
     ok "$label is ad-hoc signed"
   else
     pcm2text_report_failure "$label" "$severity" "is not ad-hoc signed" "$hint"
@@ -1544,7 +1547,7 @@ check_pcm2text_framework() { # <framework-dir> <label> [dist|payload]
     pcm2text_report_failure "$label" "$severity" "fails codesign --verify --strict" "$out"
   fi
   out="$(codesign -dv --verbose=2 "$fw" 2>&1 || true)"
-  if printf '%s' "$out" | grep -qF 'Signature=adhoc'; then
+  if grep -qF 'Signature=adhoc' <<< "$out"; then
     ok "$label is ad-hoc signed"
   else
     pcm2text_report_failure "$label" "$severity" "is not ad-hoc signed" "$hint"
@@ -1599,7 +1602,7 @@ check_pcm2text_span_dylib() { # <dylib> <label> [dist|payload]
     pcm2text_report_failure "$label" "$severity" "fails codesign --verify --strict" "$out"
   fi
   out="$(codesign -dv --verbose=2 "$dylib" 2>&1 || true)"
-  if printf '%s' "$out" | grep -qF 'Signature=adhoc'; then
+  if grep -qF 'Signature=adhoc' <<< "$out"; then
     ok "$label is ad-hoc signed"
   else
     pcm2text_report_failure "$label" "$severity" "is not ad-hoc signed" "$hint"
@@ -1697,15 +1700,15 @@ if [ ! -f "$DRIVER_PKG" ]; then
   fi
 else
   payload=$(pkgutil --payload-files "$DRIVER_PKG" 2>/dev/null || true)
-  printf '%s\n' "$payload" | grep -qF "HAL/$DRIVER_NAME" \
+  grep -qF "HAL/$DRIVER_NAME" <<< "$payload" \
     && ok "pkg payload contains HAL/$DRIVER_NAME" \
     || bad "pkg payload has no HAL/$DRIVER_NAME" "rerun ./packaging/build-driver.sh"
-  printf '%s\n' "$payload" | grep -qF "HAL/$DRIVER_NAME/Contents/Resources/NOTICE" \
+  grep -qF "HAL/$DRIVER_NAME/Contents/Resources/NOTICE" <<< "$payload" \
     && ok "pkg payload contains Contents/Resources/NOTICE" \
     || bad "pkg payload has no Contents/Resources/NOTICE" "rerun ./packaging/build-driver.sh"
   legacy_payload=0
   for legacy in $LEGACY_DRIVER_NAMES; do
-    if printf '%s\n' "$payload" | grep -qF "$legacy"; then
+    if grep -qF "$legacy" <<< "$payload"; then
       legacy_payload=1
     fi
   done
@@ -1714,7 +1717,7 @@ else
   else
     ok "pkg payload has no legacy driver bundle"
   fi
-  printf '%s\n' "$payload" | grep -qF 'BlackHole2ch' \
+  grep -qF 'BlackHole2ch' <<< "$payload" \
     && bad "pkg payload contains BlackHole2ch" "rerun ./packaging/build-driver.sh" \
     || ok "pkg payload has no BlackHole2ch"
   check_pkg_appledouble "$DRIVER_PKG" "pkg"
@@ -1781,7 +1784,7 @@ check_universal_app_binary() { # <path> <label> [arm64-only|has-arm64]
   fi
   if [ "$norm" = "arm64" ]; then
     ok "$label is arm64-only ($archs)"
-  elif printf '%s' "$norm" | grep -q 'x86_64'; then
+  elif grep -q 'x86_64' <<< "$norm"; then
     gate 2 "$label is not arm64-only (lipo -archs: '$archs')" "build the Release app with ARCHS=arm64 (no x86_64 slice)"
   else
     gate 2 "$label is missing the arm64 slice (lipo -archs: '$archs')" "build the Release app with ARCHS=arm64"
@@ -1923,13 +1926,13 @@ check_release_app() { # <app> <label>; assumes the bundle exists
   if [ -z "$ents" ]; then
     gate 2 "$label has no readable entitlements" "re-sign with packaging/build-installer.sh"
   else
-    if printf '%s' "$ents" | grep -qF 'com.apple.security.get-task-allow'; then
+    if grep -qF 'com.apple.security.get-task-allow' <<< "$ents"; then
       gate 2 "$label entitlements contain get-task-allow" "debug entitlement must never ship; rebuild with build-installer.sh"
     else
       ok "$label entitlements have no get-task-allow"
     fi
     for key in com.apple.security.device.audio-input com.apple.security.network.server; do
-      if printf '%s' "$ents" | grep -qF "$key"; then
+      if grep -qF "$key" <<< "$ents"; then
         ok "$label entitlements keep $key"
       else
         gate 2 "$label entitlements lack $key" "re-sign with macos/Runner/Release.entitlements"

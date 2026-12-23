@@ -36,7 +36,7 @@ parse_pubspec_version() { # <pubspec.yaml> <short-var> <build-var>
     return 1
   fi
   raw="$(sed -n 's/^version:[[:space:]]*\(.*\)$/\1/p' "$pubspec" | head -1 | tr -d '[:space:]')"
-  if ! printf '%s\n' "$raw" | grep -Eq '^[0-9][0-9A-Za-z.-]*(\+[0-9]+)?$'; then
+  if ! grep -Eq '^[0-9][0-9A-Za-z.-]*(\+[0-9]+)?$' <<< "$raw"; then
     echo "version manifest has no parseable version (need MAJOR.MINOR.PATCH+BUILD): '${raw}'" >&2
     return 1
   fi
@@ -50,7 +50,7 @@ parse_pubspec_version() { # <pubspec.yaml> <short-var> <build-var>
       return 1
       ;;
   esac
-  if [ -z "$short" ] || ! printf '%s\n' "$build" | grep -Eq '^[0-9]+$'; then
+  if [ -z "$short" ] || ! grep -Eq '^[0-9]+$' <<< "$build"; then
     echo "version manifest version '$raw' has an empty version or build number" >&2
     return 1
   fi
@@ -68,7 +68,7 @@ apply_version_overrides() {
     *+*) echo "VERSION must be the short version without +build (got: $VERSION)" >&2; return 1 ;;
     '') echo "VERSION is empty" >&2; return 1 ;;
   esac
-  if ! printf '%s\n' "$BUILD_NUMBER" | grep -Eq '^[0-9]+$'; then
+  if ! grep -Eq '^[0-9]+$' <<< "$BUILD_NUMBER"; then
     echo "BUILD_NUMBER must be all digits (got: $BUILD_NUMBER)" >&2
     return 1
   fi
@@ -505,7 +505,7 @@ command -v vtool >/dev/null 2>&1 || fail "required tool not found: vtool"
 ARCHS_OUT="$(lipo -archs "$EXEC")"
 echo "    lipo -archs: $ARCHS_OUT"
 NORM_ARCHS="$(printf '%s' "$ARCHS_OUT" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
-if printf '%s' "$NORM_ARCHS" | grep -q 'x86_64'; then
+if grep -q 'x86_64' <<< "$NORM_ARCHS"; then
   fail "driver must be arm64-only (lipo -archs: $ARCHS_OUT)"
 fi
 [ "$NORM_ARCHS" = "arm64" ] || fail "arm64 slice missing (lipo -archs: ${ARCHS_OUT:-empty})"

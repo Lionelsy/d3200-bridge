@@ -10,14 +10,17 @@
 #   - build-installer.sh AppleDouble guard refuses a staged tree with ._*
 #   - build-driver.sh one_click_is_stale detects a stale BOM entry early in a
 #     long lsbom listing, and still reports a clean package as current
+#   - verify-r4.sh's driver AppleDouble check reports residual ._* files in a
+#     bundle that carries thousands of them, and a clean bundle as clean
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 BUILD_DRIVER="$ROOT/packaging/build-driver.sh"
 BUILD_INSTALLER="$ROOT/packaging/build-installer.sh"
+VERIFY_R4="$ROOT/packaging/verify-r4.sh"
 PRODUCT_ENV="$ROOT/packaging/product.env"
-for f in "$BUILD_DRIVER" "$BUILD_INSTALLER" "$PRODUCT_ENV"; do
+for f in "$BUILD_DRIVER" "$BUILD_INSTALLER" "$VERIFY_R4" "$PRODUCT_ENV"; do
   [ -f "$f" ] || { echo "missing required file: $f" >&2; exit 2; }
 done
 for tool in mkbom lsbom mktemp; do
@@ -56,6 +59,8 @@ INSTALLER_GUARD="$(extract_if_around "$BUILD_INSTALLER" 'AppleDouble files still
   || { echo "cannot extract the AppleDouble guard from build-installer.sh" >&2; exit 2; }
 ONE_CLICK_FN="$(extract_func one_click_is_stale)"
 [ -n "$ONE_CLICK_FN" ] || { echo "cannot extract one_click_is_stale from build-driver.sh" >&2; exit 2; }
+R4_GUARD="$(extract_if_around "$VERIFY_R4" 'AppleDouble (._*) files inside $DRIVER_NAME')" \
+  || { echo "cannot extract the AppleDouble check from verify-r4.sh" >&2; exit 2; }
 
 # 3000 entries keeps the producer's output well above a pipe buffer, so a
 # grep -q that exits on the first match would otherwise SIGPIPE the producer.
@@ -253,6 +258,54 @@ if [ "$rc" -eq 0 ] && [ "$verdict" = "CURRENT" ]; then
 else
   bad "one_click_is_stale misclassified a current package (rc=$rc verdict=$verdict)"
   sed 's/^/      /' "$WORK/one-click-fresh.err"
+fi
+
+# ---- 4. verify-r4.sh driver AppleDouble check ----------------------------------
+# The check is a top-level `if` in the driver section (verify-r4.sh runs with
+# `set -uo pipefail`), so it is lifted as a block and evaluated the same way.
+R4_OUT="$WORK/verify-r4-out"
+make_appledouble_tree "$R4_OUT/D3200Mic.driver"
+CASES=$((CASES + 1))
+set +e
+(
+  set -uo pipefail
+  ok()  { echo "ok    $*"; }
+  bad() { echo "bad   $*"; return 1; }
+  DRIVER="$R4_OUT/D3200Mic.driver"
+  DRIVER_NAME="D3200Mic.driver"
+  export DRIVER DRIVER_NAME # consumed by the eval'd guard
+  eval "$R4_GUARD"
+) > "$WORK/verify-r4-guard.out" 2>&1
+rc=$?
+set -e
+if [ "$rc" -ne 0 ] && grep -qF 'AppleDouble (._*) files inside' "$WORK/verify-r4-guard.out"; then
+  ok "verify-r4.sh AppleDouble check reports $ENTRY_COUNT residual files"
+else
+  bad "verify-r4.sh AppleDouble check missed residual files (rc=$rc)"
+  sed 's/^/      /' "$WORK/verify-r4-guard.out"
+fi
+
+CASES=$((CASES + 1))
+rm -rf "$R4_OUT/D3200Mic.driver"
+mkdir -p "$R4_OUT/D3200Mic.driver/Contents"
+printf 'binary\n' > "$R4_OUT/D3200Mic.driver/Contents/D3200Mic"
+set +e
+(
+  set -uo pipefail
+  ok()  { echo "ok    $*"; }
+  bad() { echo "bad   $*"; return 1; }
+  DRIVER="$R4_OUT/D3200Mic.driver"
+  DRIVER_NAME="D3200Mic.driver"
+  export DRIVER DRIVER_NAME # consumed by the eval'd guard
+  eval "$R4_GUARD"
+) > "$WORK/verify-r4-guard-clean.out" 2>&1
+rc=$?
+set -e
+if [ "$rc" -eq 0 ] && grep -qF 'no AppleDouble files' "$WORK/verify-r4-guard-clean.out"; then
+  ok "verify-r4.sh AppleDouble check accepts a clean driver bundle"
+else
+  bad "verify-r4.sh AppleDouble check rejected a clean driver bundle (rc=$rc)"
+  sed 's/^/      /' "$WORK/verify-r4-guard-clean.out"
 fi
 
 if [ "$FAIL" -eq 0 ]; then

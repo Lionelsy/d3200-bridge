@@ -42,7 +42,8 @@ system requirement.
   （[docs/install-from-source.md 的「前提」](../install-from-source.md#前提)；
   `pubspec.lock:806` 要求 Dart ≥ 3.13.0，`pubspec.lock:807` 要求 Flutter ≥ 3.47.0）。
 - `permissions: contents: read`；`concurrency` 取消同 ref 的旧运行；job 级
-  `timeout-minutes`（`macos` 45、`offline-checks` 30，手工 `publish-snapshot` 120）。
+  `timeout-minutes`（`macos` 60——该 job 在 `macos-26` 镜像上实测约 41 分钟，其中 `flutter test`
+  约 32 分钟，原 45 分钟几乎没有余量；`offline-checks` 30，手工 `publish-snapshot` 120）。
 - 不配置签名身份、不读任何凭据；debug 构建只有 ad-hoc 签名
   （`soundcore-manager/macos/Runner.xcodeproj/project.pbxproj:745,822,878` 的
   `CODE_SIGN_IDENTITY = "-"`）。打包脚本同样只用 ad-hoc：
@@ -166,11 +167,11 @@ exit "$status"                                           # 汇总所有步骤后
   `packaging/ci/run-shellcheck.sh` 里的显式清单（含 `packaging/verify-license.sh` 与
   `packaging/tests/verify-license-coverage-test.sh`）加上 `packaging/ci/tests/run-*.sh`，参数为
   `--shell=bash --severity=warning`；不使用 `packaging/ci/*.sh` 通配。
-- 预计 CI 耗时（估计，非实测）：`offline-checks` 的本地等效命令约 2–2.5 分钟，GitHub runner
-  预计 3–6 分钟；它与 `macos` 并行，墙钟增量预计接近 0，计费分钟预计 +4–6 分钟。
-  `macos` job 含 Swift MLX helper 构建（首次需联网获取固定 `Cmlx.xcframework` 与固定
-  SwiftPM 依赖，命中缓存后较快），具体耗时以首次实跑为准；首次推送后需观察一次 CI 的
-  实际耗时与结果。
+- CI 耗时（GitHub Actions `macos-26` 实跑观测）：`macos` job 约 41 分钟（`flutter test` 约 32
+  分钟、`flutter build macos --debug` 约 1 分 49 秒、Swift MLX `pcm2text` helper 构建与
+  arch/marker 检查约 5 分 11 秒），因此该 job 的 `timeout-minutes` 为 60。`offline-checks` 与
+  `macos` 并行，墙钟增量预计接近 0；其本地等效命令约 2–2.5 分钟，GitHub runner 耗时以实跑
+  记录为准。
 
 手工触发的 `publish-snapshot` job 只跑已提交的 HEAD 树，默认不构建安装包：
 

@@ -182,6 +182,18 @@ helper 或模型权重。
   `verify-input-mute.sh` 的 `bundle_field`；`packaging/tests/engine-helper-test.sh` 用把错误
   打到 stdout 的假 `plutil` 覆盖 `check_release_app_minos`（`embedded-helper-test.sh` 覆盖
   `check_release_app`），并静态禁止脚本里再出现 `plutil -extract … || true`。
+- **ShellCheck 0.12 SC2337 全量修复与 `macos` CI job 超时提高**：`macos-26` 镜像的 Homebrew
+  ShellCheck 0.12 对 `set -o pipefail` 下的 `| grep -q/-m/-L` 报告 SC2337（本地 0.11 不报）。
+  `packaging/ci/check-deps-license.sh`、`packaging/ci/check-helper-arch.sh` 与
+  `packaging/tests/engine-helper-test.sh` 的 3 处写法，以及 lint 清单之外
+  `packaging/verify-r4.sh`、`packaging/build-installer.sh`、`packaging/build-driver.sh` 与
+  `engine/build-helper.sh` 的同类写法（共 41 处）全部改为 here-string / `< <(cmd)` 输入。
+  其中 `verify-r4.sh` 的驱动 AppleDouble 检查（`find ... | grep -q .`）在残留文件较多时会
+  因 SIGPIPE 漏报，现已由 `packaging/tests/grep-pipefail-test.sh` 回归覆盖；
+  `engine-helper-test.sh` 同时静态禁止这些脚本再出现管道接早退 `grep`。
+  `.github/workflows/ci.yml` 的 `macos` job `timeout-minutes` 由 45 提高到 60（该 job 在
+  `macos-26` 上实测约 41 分钟，原值几乎没有余量）；对应契约测试与
+  `docs/contributing/verification.md` 同步。
 
 ## [1.3.0+14] — 2026-12-21
 

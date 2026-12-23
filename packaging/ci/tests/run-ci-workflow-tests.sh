@@ -165,7 +165,7 @@ check(failures,
 # --- macos job -------------------------------------------------------------
 macos = jobs["macos"] || {}
 check(failures, macos["runs-on"] == "macos-26", "macos job runs on macos-26")
-check(failures, macos["timeout-minutes"] == 45, "macos job timeout stays 45 minutes")
+check(failures, macos["timeout-minutes"] == 60, "macos job timeout is 60 minutes")
 macos_steps = macos["steps"] || []
 check(failures, macos_steps.all? { |s| s.is_a?(Hash) },
       "macos job steps are mappings")

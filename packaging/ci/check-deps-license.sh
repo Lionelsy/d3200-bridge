@@ -1275,7 +1275,7 @@ inspect_binary_xkcp() { # <relative path> <absolute path>
     bad "XKCP symbol check: nm failed on $rel (cannot prove zero symbols)"
     return 1
   fi
-  if [ -z "$nm_out" ] || printf '%s\n' "$nm_out" | grep -q 'no symbols'; then
+  if [ -z "$nm_out" ] || grep -q 'no symbols' <<< "$nm_out"; then
     bad "XKCP symbol check: nm reported no symbols for $rel (cannot prove zero symbols)"
     return 1
   fi

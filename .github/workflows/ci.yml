@@ -63,7 +63,9 @@ jobs:
   macos:
     name: analyze, test, debug build, bridge
     runs-on: macos-26
-    timeout-minutes: 45
+    # The job needs about 41 minutes on the macos-26 image (flutter test alone
+    # about 32 minutes), so the previous 45-minute limit left almost no margin.
+    timeout-minutes: 60
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
