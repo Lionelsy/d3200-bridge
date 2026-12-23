@@ -142,6 +142,23 @@ fi
 run_gate --hygiene-only --strict-hygiene
 expect_pass "clean fixture passes default publish-as-is hygiene without weight findings"
 
+# ---- --hygiene-only needs no Flutter toolchain -------------------------------
+echo "==> strict head-only hygiene runs without Flutter on PATH"
+GATE_OUT="$WORK/gate-minpath.out"
+( cd "$FIX" && PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$GATE_TMP" \
+    /bin/bash packaging/verify-publish-snapshot.sh --head-only --hygiene-only --strict-hygiene ) \
+  > "$GATE_OUT" 2>&1
+GATE_RC=$?
+CASES=$((CASES + 1))
+if [ "$GATE_RC" -eq 0 ] \
+   && gate_has "RESULT: PUBLISH SNAPSHOT VERIFY PASSED" \
+   && gate_has "--hygiene-only: skipping pub get, analyze, test and build stages"; then
+  ok "--head-only --strict-hygiene --hygiene-only passes with no flutter on PATH"
+else
+  bad "--hygiene-only needs no Flutter toolchain (rc=$GATE_RC)"
+  sed 's/^/      /' "$GATE_OUT"
+fi
+
 # ---- committed weight files fail without --strict-hygiene -------------------
 echo "==> committed weight/binary files fail unconditionally"
 mkdir -p "$FIX/weights"

@@ -21,9 +21,10 @@ CI 不会代替人工审查或真机验收，也不会自动发布 Release。
   一致。
 - **构建与上传分离**：
   - `.github/workflows/release-build.yml` 只有 `contents: read` 权限，不持有任何
-    secret，不签名、不公证、不写入 Release；它运行离线门禁、发布快照门禁、构建和
-    `verify-r4.sh --require-deployable`，把一套候选资产上传为 Actions artifact
-    `release-candidate`。
+    secret，不签名、不公证、不写入 Release；`static-checks` 与 `build` 并行运行离线
+    门禁、快速卫生快照门禁（`--head-only --strict-hygiene --hygiene-only`）、构建和
+    `verify-r4.sh --require-deployable`，两者都成功后才由 `upload-candidate` 再校验并
+    把候选资产上传为 Actions artifact `release-candidate`。
   - `.github/workflows/release-upload.yml` 只有 `actions: read` 与 `contents: write`
     权限；它校验构建运行的提交与结论、tag、候选资产的精确文件集与全部 SHA-256、目标
     Release 必须是 Draft，然后才写入 Draft 的说明和资产。它不创建 Release，也不会把
@@ -146,23 +147,28 @@ secret。
 3. 输入：
    - `release_tag`: `$tag`
    - `source_sha`: 完整 40 位小写 SHA（上面的 `$sha`）
-4. 等待运行成功。该 job 运行在编号 `macos-26` runner 上，所有步骤（含 Flutter 构建）使用
-   镜像默认 Xcode 26.6（不覆盖 `DEVELOPER_DIR`、不调用 `xcode-select`）；Swift MLX helper
-   的构建与离线测试步骤在开头以只读 toolchain guard 校验 Xcode ≥ 26.4 与 Swift ≥ 6.3，
-   随后依次执行：
-   - 离线静态检查：`verify-license.sh`、静态 `verify-r4.sh`、`check-deps-license.sh`、
+4. 等待运行成功。该 workflow 的三个 job 共享同一冻结源码校验（checkout
+   `ref: inputs.source_sha`，要求 `HEAD`、`source_sha` 与已存在 tag 指向同一提交，tag
+   等于 `vMAJOR.MINOR.PATCH` 且匹配 `soundcore-manager/pubspec.yaml`）：
+   - `static-checks`（编号 `macos-26`，与 `build` 并行，不装 Flutter）：运行 `offline-checks`
+     等效门禁（`verify-license.sh`、静态 `verify-r4.sh`、`check-deps-license.sh`、
      `run-packaging-tests.sh`（含发布工作流与 `release-assets.sh` 测试）、
-     `bridge/tests/run-*.sh`、驱动宿主测试与 shellcheck；
-   - `pcm2text engine offline tests`：`engine/tests/run.sh`（使用镜像默认 Xcode 26.6 / Swift ≥ 6.3）；
-   - `verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer`（干净
-     快照上的发布卫生、pub get、analyze、全量 `flutter test`、debug 构建、桥接编译与
-     驱动构建）；
-   - 在 `soundcore-manager/` 下执行 `flutter pub get --enforce-lockfile`；
-   - `flutter build macos --release`（使用镜像默认 Xcode 26.6）；
-   - `bash packaging/build-engine.sh`（Swift MLX `pcm2text`，arm64 / macOS 14.0，固定
+     `bridge/tests/run-*.sh`、驱动宿主测试与 shellcheck）以及 `pcm2text engine offline
+     tests`（`engine/tests/run.sh`；只读 toolchain guard 校验 Xcode ≥ 26.4 与 Swift ≥ 6.3）；
+   - `build`（编号 `macos-26`，所有步骤含 Flutter 构建使用镜像默认 Xcode 26.6，不覆盖
+     `DEVELOPER_DIR`、不调用 `xcode-select`）：先运行快速 `verify-license.sh` / 静态
+     `verify-r4.sh` / `check-deps-license.sh`，再执行
+     `verify-publish-snapshot.sh --head-only --strict-hygiene --hygiene-only`（只用
+     `git archive HEAD` 物化冻结树并做 strict 卫生 / allowlist 与私有路径检查，不再重复
+     全量 `flutter test`、analyze、debug App 或驱动构建）；随后用固定 SHA 的
+     `actions/cache` 恢复 SwiftPM 仓库缓存与 `engine/.build/Cmlx.xcframework.zip`
+     （`build-helper.sh` 仍按固定 SHA-256 校验），在 `soundcore-manager/` 下执行
+     `flutter pub get --enforce-lockfile` 与 `flutter build macos --release`，然后执行
+     `bash packaging/build-engine.sh`（Swift MLX `pcm2text`，arm64 / macOS 14.0，固定
      `mlx-swift` 0.33.1 / `mlx-audio-swift` v0.2.2 与官方预编译 `Cmlx.xcframework`，无
-     CMake、无 Metal toolchain，产出 `pcm2text-libs/` 两个 sidecar；随后用 `cmp` 校验
-     `LICENSES/` 中 vendored NOTICE/ACKNOWLEDGMENTS 与固定检出逐字节一致）、
+     CMake、无 Metal toolchain，产出 `pcm2text-libs/` 两个 sidecar；toolchain guard 校验
+     Xcode ≥ 26.4 / Swift ≥ 6.3；随后用 `cmp` 校验 `LICENSES/` 中 vendored
+     NOTICE/ACKNOWLEDGMENTS 与固定检出逐字节一致）、
      `./packaging/build-driver.sh`、`./packaging/build-installer.sh`（复用上一步的 Release
      App，嵌入 arm64 桥接与 Swift MLX helper、重签并生成 arm64 / macOS 14.0+ 安装包）、
      恢复被 `pod install` 改写的
@@ -171,9 +177,13 @@ secret。
      `FlutterMacOS.framework` 的 arm64 slice、bridge 与 helper 的 arm64-only / minos 14.0、
      helper rpath / 依赖 / 无 XKCP 符号、`pcm2text-libs/` 两个 sidecar、安装包 Distribution
      `hostArchitectures="arm64"` 与 `os-version min="14.0"`、`pcm2text_sha256` 与
-     `pcm2text_source` / `pcm2text_mlx` manifest 字段校验）；
-   - `release-assets.sh stage` 与 `verify`（在干净工作树、`HEAD == source_sha` 下 staging），并打印 `SHA256SUMS.txt`；
-   - 上传唯一 Actions artifact `release-candidate`（`overwrite: true`，保留 30 天）。
+     `pcm2text_source` / `pcm2text_mlx` manifest 字段校验）与 `release-assets.sh stage` /
+     `verify`（在干净工作树、`HEAD == source_sha` 下 staging）并打印 `SHA256SUMS.txt`，
+     最后只上传中间 artifact `release-staging`（`overwrite: true`，保留 1 天）；
+   - `upload-candidate`（`ubuntu-24.04`，`needs: [static-checks, build]`）：只有前两个 job
+     都成功后运行，checkout 同一冻结源码、下载 `release-staging`、用 `release-assets.sh
+     verify` 再校验一次，然后上传唯一 `release-candidate` artifact（`overwrite: true`，
+     保留 30 天）。
 5. 如果构建失败，记录失败步骤并按 §5 处理；不要拿失败的或本机的 `dist/` 去上传。
 
 ### 3.3 上传到 Draft
@@ -258,11 +268,15 @@ bash packaging/ci/run-shellcheck.sh --require   # 本机需要 shellcheck
 其中 `run-release-workflow-tests.sh` 会断言：
 
 - `release-build.yml` 仅 `workflow_dispatch`、`permissions: contents: read`、冻结
-  `source_sha`/tag、编号 `macos-26`（所有步骤使用镜像默认 Xcode，不覆盖 `DEVELOPER_DIR`）与
-  helper 步骤的 Xcode ≥ 26.4 / Swift ≥ 6.3 guard（用假 `xcodebuild`/`swift` 实跑阈值矩阵：
-  拒绝 26.3 / 6.3 与 26.3 / 6.2，接受 26.4 / 6.3 与 26.6 / 6.3+）、运行全部离线与快照门禁、
-  经 `build-engine.sh` 构建 Swift MLX helper 并上传 `release-candidate`，且不含
-  `secrets.`、`gh release` 或 `contents: write`；
+  `source_sha`/tag、三个 job（`static-checks` 与 `build` 并行在编号 `macos-26`，不装 Flutter
+  的静态 job 保持离线；`upload-candidate` 在 `ubuntu-24.04` 且 `needs: [static-checks,
+  build]`，只有它上传 `release-candidate`）、所有步骤使用镜像默认 Xcode 且不覆盖
+  `DEVELOPER_DIR`、helper 步骤的 Xcode ≥ 26.4 / Swift ≥ 6.3 guard（用假
+  `xcodebuild`/`swift` 实跑阈值矩阵：拒绝 26.3 / 6.3 与 26.3 / 6.2，接受 26.4 / 6.3 与
+  26.6 / 6.3+）、`--head-only --strict-hygiene --hygiene-only` 快速快照门禁（不重复全量
+  `flutter test`/debug App/驱动构建）、固定 SHA 的 `actions/cache` 与
+  `actions/download-artifact`、经 `build-engine.sh` 构建 Swift MLX helper 并上传
+  `release-candidate`，且不含 `secrets.`、`gh release` 或 `contents: write`；
 - `release-upload.yml` 仅 `workflow_dispatch`、最小权限 `actions: read` +
   `contents: write`、校验 run/tag/资产/`isDraft`、写入前复检 Draft、只写 Draft、绝不创建或
   发布 Release；所有 release/CI actions 固定到完整 commit SHA，artifact 上传允许重跑覆盖；
@@ -271,7 +285,7 @@ bash packaging/ci/run-shellcheck.sh --require   # 本机需要 shellcheck
   源码/tag/披露、越界 `LICENSES.tar.gz`、无匹配 commit id 的源码归档、脏工作树、非空输出
   目录与 `HEAD != source_sha`；支持从任意工作目录传入相对输出路径。
 
-工作流的 action pin 批准表硬编码在两个测试脚本里，不存在独立的 actions allowlist 文件：`packaging/ci/tests/run-ci-workflow-tests.sh:448` 与 `packaging/ci/tests/run-release-workflow-tests.sh:467` 的 `ci_pins` / `release_pins` 表。升级 action 或合并 Dependabot 的 actions PR 时，必须同步更新对应批准表（commit SHA 与版本注释）并使 `run-packaging-tests.sh` 通过，否则 CI 与 release workflow 的固定 SHA 校验会失败。
+工作流的 action pin 批准表硬编码在两个测试脚本里，不存在独立的 actions allowlist 文件：`packaging/ci/tests/run-ci-workflow-tests.sh` 与 `packaging/ci/tests/run-release-workflow-tests.sh` 的 `ci_pins` / `release_pins` 表（包括 `actions/cache@v6.1.0` 与 `actions/download-artifact@v8.0.2`）。升级 action 或合并 Dependabot 的 actions PR 时，必须同步更新对应批准表（commit SHA 与版本注释）并使 `run-packaging-tests.sh` 通过，否则 CI 与 release workflow 的固定 SHA 校验会失败。`.github/dependabot.yml` 只为 `github-actions` 配置每月一次的 minor/patch 分组更新；定时 `pub` 更新已移除，因为 Dependabot 无法同步 `THIRD-PARTY.md` 与 `LICENSES/pub-dependencies.tsv`，每个 pub PR 都会无法通过 `packaging/ci/check-deps-license.sh`——pub 依赖需手动升级并同步许可清单（GitHub Dependabot 安全告警/安全更新由仓库安全设置决定，不受该文件影响）。
 
 本地还可以对已下载的候选目录执行：
 

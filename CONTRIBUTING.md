@@ -24,7 +24,7 @@
 
 | 组件 | 要求 | 依据 |
 |---|---|---|
-| macOS（构建机） | **macOS 26.2 及以上**（Xcode 26.4 的宿主要求，以 Apple 对所用 Xcode 的要求为准）；Apple Silicon（arm64）；需安装 **Xcode ≥ 26.4 / Swift ≥ 6.3**（Swift 6.3 自 Xcode 26.4 起提供）；CI 与未签名 Release 构建运行在 GitHub Actions 的编号 `macos-26` runner 上（镜像默认 Xcode 26.6），所有步骤使用该默认 Xcode，仅 Swift MLX helper 的构建与引擎离线测试步骤在开头以只读 Xcode ≥ 26.4 / Swift ≥ 6.3 版本门禁校验 | `.github/workflows/ci.yml` 与 `.github/workflows/release-build.yml` 的 helper 步骤工具链门禁；`engine/Package.swift` 的 Swift tools 6.3 |
+| macOS（构建机） | **macOS 26.2 及以上**（Xcode 26.4 的宿主要求，以 Apple 对所用 Xcode 的要求为准）；Apple Silicon（arm64）；需安装 **Xcode ≥ 26.4 / Swift ≥ 6.3**（Swift 6.3 自 Xcode 26.4 起提供）；CI 与未签名 Release 构建的 `static-checks` / `build` job 运行在 GitHub Actions 的编号 `macos-26` runner 上（镜像默认 Xcode 26.6；候选汇总 job `upload-candidate` 运行在 `ubuntu-24.04`），所有步骤使用该默认 Xcode，仅 Swift MLX helper 的构建与引擎离线测试步骤在开头以只读 Xcode ≥ 26.4 / Swift ≥ 6.3 版本门禁校验 | `.github/workflows/ci.yml` 与 `.github/workflows/release-build.yml` 的 helper 步骤工具链门禁；`engine/Package.swift` 的 Swift tools 6.3 |
 | 运行目标 | macOS **14.0 及以上**，**仅 Apple Silicon（arm64）**（App、驱动、桥接与 `pcm2text` helper 的部署目标；不支持 Intel 与 macOS 12/13） | `soundcore-manager/macos/Runner.xcodeproj/project.pbxproj`（`MACOSX_DEPLOYMENT_TARGET = 14.0`、`ARCHS = arm64`）、`soundcore-manager/macos/Podfile`、`packaging/build-driver.sh` 与 `packaging/build-installer.sh` |
 | Xcode + Command Line Tools | **Xcode ≥ 26.4（Swift ≥ 6.3）**，含 Command Line Tools（提供 `xcodebuild`、`swiftc`、`codesign`、`vtool`、`lipo`、`otool`、`nm`、`install_name_tool` 等） | `engine/build-helper.sh` 的 Swift 版本门槛与工具检查；[docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 Xcode / Command Line Tools 条 |
 | Flutter | 3.50.0 stable（本仓库开发使用；3.47–3.49 未验证） | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 Flutter 条；`soundcore-manager/pubspec.yaml` 要求 Dart `^3.13.0`；`soundcore-manager/pubspec.lock` 要求 `flutter >=3.47.0` |
@@ -47,11 +47,14 @@ CI（`.github/workflows/ci.yml`）有两条默认 job（均运行在编号 `maco
 在开头以只读门禁校验 Xcode ≥ 26.4 / Swift ≥ 6.3）：
 
 - **`macos`**（push / PR）：`flutter pub get --enforce-lockfile`、`flutter gen-l10n` 生成文件
-  新鲜度断言、`flutter analyze`、在新的临时 `TMPDIR` 下跑全量 `flutter test` 并确认测试没有写入
-  共享临时根目录、`flutter build macos --debug`；桥接以
+  新鲜度断言、`flutter analyze`、在新的临时 `TMPDIR` 下跑全量 `flutter test --concurrency=3`
+  （3 核 `macos-26` runner 上 package:test 默认并发为 `numberOfProcessors ~/ 2 = 1`）并确认测试
+  没有写入共享临时根目录、`flutter build macos --debug`；桥接以
   `-target arm64-apple-macos14.0` 编译为 arm64-only，检查 `lipo -archs` 仅为 `arm64`、
   `vtool` 的 `minos 14.0` 与 helper 标记，最后执行 `pcm2blackhole --self-test`；本地转写
-  helper 由 `packaging/build-engine.sh` 构建（Swift MLX、固定 `mlx-swift` 0.33.1 /
+  helper 步骤先用固定 SHA 的 `actions/cache` 恢复 `~/Library/Caches/org.swift.swiftpm` 与
+  `engine/.build/Cmlx.xcframework.zip`（`build-helper.sh` 仍按固定 SHA-256 校验），再由
+  `packaging/build-engine.sh` 构建（Swift MLX、固定 `mlx-swift` 0.33.1 /
   `mlx-audio-swift` v0.2.2 与官方预编译 `Cmlx.xcframework`，不使用 Metal 工具链），随后运行
   `packaging/ci/check-helper-arch.sh`（要求仅 arm64）与 `--help`、`--parent-pid`、未知模型
   类型等冒烟检查。
@@ -77,9 +80,14 @@ shellcheck 时只验证脚本的缺席策略与 stub 自测）；CI 的预计耗
 [docs/contributing/verification.md](docs/contributing/verification.md)。
 
 未签名二进制 Release 另有两个**手工触发**的 workflow（不进入自动 CI，不持有签名
-secret，运行在 `macos-26`；所有步骤使用镜像默认 Xcode 26.6，引擎离线测试与 Swift MLX helper 构建步骤以只读门禁校验 Xcode ≥ 26.4 / Swift ≥ 6.3）：`.github/workflows/release-build.yml` 在冻结 tag/SHA 上运行门禁并构建
-`release-candidate`，`.github/workflows/release-upload.yml` 校验后只写入已有 Draft
-Release，不会自动发布。流程、候选资产校验与发布前人工检查清单见
+secret；`release-build.yml` 的 `static-checks` 与 `build` job 运行在 `macos-26`，
+`upload-candidate` 运行在 `ubuntu-24.04`；macOS 步骤使用镜像默认 Xcode 26.6，引擎离线测试与
+Swift MLX helper 构建步骤以只读门禁校验 Xcode ≥ 26.4 / Swift ≥ 6.3）：
+`.github/workflows/release-build.yml` 在冻结 tag/SHA 上并行运行离线门禁与构建（`build` 用
+`verify-publish-snapshot.sh --head-only --strict-hygiene --hygiene-only` 做快速卫生检查，
+并只上传中间 `release-staging`），只有两个 job 都成功后 `upload-candidate` 再校验并上传
+唯一 `release-candidate` artifact；`.github/workflows/release-upload.yml` 校验后只写入已有
+Draft Release，不会自动发布。流程、候选资产校验与发布前人工检查清单见
 [docs/RELEASING.md](docs/RELEASING.md)；相关测试在
 `packaging/ci/tests/run-release-workflow-tests.sh`。
 

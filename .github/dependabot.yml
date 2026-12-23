@@ -1,24 +1,18 @@
-# Dependabot: weekly, minor/patch grouped, no secrets.
+# Dependabot: monthly GitHub Actions minor/patch grouped updates, no secrets
+#
+# Scheduled `pub` version updates are intentionally not configured: they cannot
+# update THIRD-PARTY.md / LICENSES/pub-dependencies.tsv, so every scheduled pub
+# PR would fail packaging/ci/check-deps-license.sh. Update pub dependencies
+# manually together with the license bookkeeping instead. GitHub Dependabot
+# alerts / security updates remain governed by repository security settings
+# and are unaffected by this file.
 
 version: 2
 updates:
-  - package-ecosystem: "pub"
-    directory: "/soundcore-manager"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
-    groups:
-      pub-minor-patch:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     open-pull-requests-limit: 5
     groups:
       actions-minor-patch:

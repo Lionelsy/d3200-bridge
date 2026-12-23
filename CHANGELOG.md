@@ -23,6 +23,32 @@
 - 本文件只记录代码与构建层面的变化。涉及 BLE 配对/电量、设备按键录音、自动删除、驱动重载
   等硬件行为的变化，在真机验收前不会写成“已验证”。
 
+## [Unreleased]
+
+### Changed
+
+- **CI 与发布流水线精简（离线验证）**：`.github/workflows/release-build.yml` 拆为并行的
+  `static-checks` 与 `build`（均为编号 `macos-26`）以及仅在两者成功后运行的
+  `upload-candidate`（`ubuntu-24.04`）三个 job：静态 job 不装 Flutter，运行离线门禁与
+  `engine/tests/run.sh`；构建 job 先跑快速 `verify-license.sh` / 静态 `verify-r4.sh` /
+  `check-deps-license.sh`，再用 `verify-publish-snapshot.sh --head-only --strict-hygiene
+  --hygiene-only` 只物化 `git archive HEAD` 并做 strict 卫生/allowlist 与私有路径检查（不再
+  重复 v1.4.0 实跑中耗时约 32 分钟的 `flutter test`/analyze/debug App/驱动快照路径），并用固定
+  SHA 的 `actions/cache` 恢复 SwiftPM 仓库缓存与 `engine/.build/Cmlx.xcframework.zip`；构建
+  job 只上传中间 `release-staging` artifact，`upload-candidate` 重新校验后上传唯一
+  `release-candidate` artifact，保留 `verify-r4.sh --require-deployable`、
+  `release-assets.sh stage/verify`、只读权限与冻结 tag/SHA 校验。
+  `.github/workflows/ci.yml` 的 `flutter test` 显式使用 `--concurrency=3`（3 核 `macos-26`
+  runner 上 package:test 默认并发为 `numberOfProcessors ~/ 2 = 1`），并在 helper 构建前用固定
+  SHA 的 `actions/cache` 恢复 `~/Library/Caches/org.swift.swiftpm` 与
+  `engine/.build/Cmlx.xcframework.zip`（`engine/build-helper.sh` 仍按固定 SHA-256 校验，缓存
+  缺失或被篡改时重新下载）；`.github/dependabot.yml` 移除无法同步许可清单的定时 `pub` 更新，
+  `github-actions` 改为每月一次分组 minor/patch 更新（GitHub Dependabot 安全告警/安全更新不受
+  影响）。工作流契约测试同步更新（含 `actions/cache@v6.1.0` 与
+  `actions/download-artifact@v8.0.2` pin、dependabot 配置、并发参数与无 Flutter 的 hygiene-only
+  用例）。按 v1.4.0 Run `51323086459` 分步耗时推算 `release-build.yml` 墙钟约 13–14 分钟；这些
+  CI 改动尚未在 GitHub Actions 重新实跑，`v1.4.0` 已发布 tag 与 Release 资产不变。
+
 ## [1.4.0+15] — 2026-12-23
 
 `1.4.0+15` 已发布为 tag `v1.4.0`（提交 `a30abf7`，2026-12-23 发布为 Latest）：

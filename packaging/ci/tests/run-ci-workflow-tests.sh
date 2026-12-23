@@ -11,6 +11,11 @@
 #   * the Swift MLX helper build/test steps carry a read-only
 #     Xcode >= 26.4 / Swift >= 6.3 toolchain guard, whose threshold behavior
 #     is also exercised with fake xcodebuild/swift shims;
+#   * flutter test passes --concurrency=3 (the 3-core runner defaults to 1)
+#     and the helper build restores a pinned actions/cache for the SwiftPM
+#     repository cache and the Cmlx archive;
+#   * .github/dependabot.yml schedules only monthly grouped github-actions
+#     updates (no scheduled pub updates);
 #   * the macos bridge step is an arm64-only macOS 14 compile with arch,
 #     minos and marker checks plus a separate bridge self-test step;
 #   * the pcm2text helper step builds the Swift MLX helper via
@@ -30,7 +35,9 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 WORKFLOW="$ROOT/.github/workflows/ci.yml"
+DEPENDABOT="$ROOT/.github/dependabot.yml"
 [ -f "$WORKFLOW" ] || { echo "missing workflow: $WORKFLOW" >&2; exit 2; }
+[ -f "$DEPENDABOT" ] || { echo "missing dependabot config: $DEPENDABOT" >&2; exit 2; }
 
 if [ -x /usr/bin/ruby ]; then
   RUBY=/usr/bin/ruby
@@ -47,7 +54,7 @@ trap 'rm -rf "${WORK:?}"' EXIT
 cat > "$WORK/check.rb" <<'RUBY'
 require "yaml"
 
-path, guard_dir = ARGV
+path, guard_dir, dependabot_path = ARGV
 failures = []
 
 def check(failures, condition, desc)
@@ -179,6 +186,15 @@ macos_runs = macos_steps.map { |s| s["run"].to_s }.join("\n")
 ].each do |cmd|
   check(failures, macos_runs.include?(cmd), "macos job still runs: #{cmd}")
 end
+check(failures, macos_runs.include?("flutter test --concurrency=3"),
+      "macos job runs flutter test with explicit --concurrency=3 (3-core runner default is 1)")
+check(failures, macos_runs.scan("flutter test --concurrency").length == 1,
+      "macos job runs flutter test with --concurrency exactly once")
+flutter_test_step = macos_steps.find { |s| s["name"].to_s == "flutter test (fresh TMPDIR, D13 assertion)" }
+check(failures,
+      !flutter_test_step.nil? &&
+        flutter_test_step["run"].to_s.include?('if [ -e "$TMPDIR/AnkerRecorder" ]'),
+      "flutter test step keeps the fresh-TMPDIR D13 assertion")
 
 check(failures,
       macos_steps.none? { |s| s["name"].to_s.start_with?("Verify Xcode and Swift toolchain") },
@@ -318,6 +334,27 @@ if pcm2text_step
         "pcm2text helper step inspects the built binary markers")
 end
 
+cache_step = macos_steps.find { |s| s["uses"].to_s.start_with?("actions/cache@") }
+check(failures, !cache_step.nil?, "macos job restores the SwiftPM/Cmlx cache")
+if cache_step
+  check(failures, cache_step["uses"] == "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+        "SwiftPM cache uses the pinned actions/cache release")
+  cache_paths = cache_step.dig("with", "path").to_s
+  check(failures,
+        cache_paths.include?("~/Library/Caches/org.swift.swiftpm") &&
+          cache_paths.include?("engine/.build/Cmlx.xcframework.zip"),
+        "cache covers the SwiftPM repository cache and the pinned Cmlx archive")
+  cache_key = cache_step.dig("with", "key").to_s
+  check(failures,
+        cache_key.include?("hashFiles('engine/Package.resolved', 'engine/build-helper.sh')"),
+        "cache key is derived from engine/Package.resolved and engine/build-helper.sh")
+  check(failures, cache_step.dig("with", "restore-keys").to_s.include?("swiftpm-"),
+        "cache has a SwiftPM restore-keys prefix")
+  pcm_idx = macos_steps.index(pcm2text_step)
+  check(failures, !pcm_idx.nil? && macos_steps.index(cache_step) < pcm_idx,
+        "cache step runs before the pcm2text helper build")
+end
+
 # --- offline-checks job ----------------------------------------------------
 offline = jobs["offline-checks"] || {}
 check(failures, offline["runs-on"] == "macos-26", "offline-checks runs on macos-26")
@@ -448,11 +485,13 @@ check(failures,
 ci_pins = {
   "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" => "v7.0.1",
   "subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc" => "v2.24.0",
+  "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" => "v6.1.0",
 }
 check(failures,
       all_uses.include?("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1") &&
-        all_uses.include?("subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc"),
-      "CI workflow pins checkout and flutter-action to their approved commits")
+        all_uses.include?("subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc") &&
+        all_uses.include?("actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"),
+      "CI workflow pins checkout, flutter-action and cache to their approved commits")
 all_uses.each do |u|
   check(failures, ci_pins.key?(u), "CI action uses an approved pinned version: #{u}")
 end
@@ -473,6 +512,36 @@ end
         "ci.yml no longer references a Node 20 action pin: #{old}")
 end
 
+dep_raw = File.read(dependabot_path)
+begin
+  dep_doc = YAML.safe_load(dep_raw, aliases: true)
+rescue StandardError => e
+  dep_doc = nil
+  puts "BAD   dependabot.yml parses as YAML (#{e.message})"
+  failures << "dependabot.yml parses as YAML"
+end
+check(failures, dep_doc.is_a?(Hash) && dep_doc["version"] == 2,
+      "dependabot.yml parses as version 2")
+dep_updates = dep_doc.is_a?(Hash) ? (dep_doc["updates"] || []) : []
+check(failures, dep_updates.is_a?(Array) && dep_updates.length == 1,
+      "dependabot schedules exactly one ecosystem")
+dep_update = dep_updates.is_a?(Array) ? (dep_updates[0] || {}) : {}
+check(failures, dep_update["package-ecosystem"] == "github-actions",
+      "dependabot schedules only github-actions (scheduled pub updates removed)")
+check(failures,
+      !dep_updates.is_a?(Array) || dep_updates.none? { |u| u.is_a?(Hash) && u["package-ecosystem"] == "pub" },
+      "dependabot has no scheduled pub ecosystem")
+check(failures, dep_update["directory"] == "/", "dependabot github-actions directory is /")
+check(failures, (dep_update["schedule"] || {})["interval"] == "monthly",
+      "dependabot github-actions schedule is monthly")
+check(failures, dep_update["open-pull-requests-limit"] == 5,
+      "dependabot github-actions open-pull-requests-limit stays 5")
+dep_group = (dep_update["groups"] || {})["actions-minor-patch"] || {}
+check(failures,
+      dep_group["patterns"] == ["*"] && dep_group["update-types"] == ["minor", "patch"],
+      "dependabot groups github-actions minor/patch updates")
+check(failures, !dep_raw.include?("secrets."), "dependabot config carries no secrets")
+
 Dir.mkdir(guard_dir) unless Dir.exist?(guard_dir)
 if pcm2text_step
   save_guard(failures, guard_dir, "ci-macos-helper-build", pcm2text_step["run"].to_s)
@@ -491,7 +560,7 @@ end
 RUBY
 
 GUARD_DIR="$WORK/guards"
-OUT="$("$RUBY" "$WORK/check.rb" "$WORKFLOW" "$GUARD_DIR" 2>&1)"
+OUT="$("$RUBY" "$WORK/check.rb" "$WORKFLOW" "$GUARD_DIR" "$DEPENDABOT" 2>&1)"
 RC=$?
 printf '%s\n' "$OUT"
 

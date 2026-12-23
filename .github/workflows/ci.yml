@@ -11,12 +11,17 @@
 #
 # What this runs (see docs/contributing/verification.md):
 #   * the `macos` job: flutter gen-l10n freshness / flutter analyze /
-#     flutter test / flutter build macos --debug in soundcore-manager (debug
-#     only; ad-hoc signing is enough to compile), an arm64 bridge compile
+#     flutter test --concurrency=3 (the 3-core macos-26 runner defaults to
+#     numberOfProcessors ~/ 2 = 1 concurrent test process) /
+#     flutter build macos --debug in soundcore-manager (debug only;
+#     ad-hoc signing is enough to compile), an arm64 bridge compile
 #     (macOS 14), the bridge marker strings, the bridge offline self-test,
 #     and the Swift MLX pcm2text transcription helper (arm64,
 #     macOS 14, prebuilt Cmlx framework; no Metal toolchain) built by
-#     packaging/build-engine.sh with arch/marker/smoke checks
+#     packaging/build-engine.sh with arch/marker/smoke checks. The helper
+#     step restores a pinned actions/cache for ~/Library/Caches/org.swift.swiftpm
+#     and engine/.build/Cmlx.xcframework.zip; build-helper.sh still verifies
+#     the pinned Cmlx SHA-256 fail-closed
 #   * the `offline-checks` job (no Flutter, no GUI, no driver or installer
 #     build): license/identity gates, dependency-license consistency, the
 #     packaging script and CI helper self-tests, the pcm2text engine offline
@@ -63,8 +68,10 @@ jobs:
   macos:
     name: analyze, test, debug build, bridge
     runs-on: macos-26
-    # The job needs about 41 minutes on the macos-26 image (flutter test alone
-    # about 32 minutes), so the previous 45-minute limit left almost no margin.
+    # Run 51307652941 (v1.4.0) observed about 41 minutes on the macos-26 image
+    # (flutter test alone about 32 minutes): the 3-core runner makes package:test
+    # default to numberOfProcessors ~/ 2 = 1 concurrent test process. The test
+    # step now passes --concurrency=3; the 60-minute limit keeps a wide margin.
     timeout-minutes: 60
     steps:
       - name: Check out the repository
@@ -118,7 +125,9 @@ jobs:
           TMPDIR: ${{ runner.temp }}/d13-tmp
         run: |
           mkdir -p "$TMPDIR"
-          flutter test
+          # package:test defaults to max(1, numberOfProcessors ~/ 2); on the
+          # 3-core macos-26 runner that is 1, which made the suite run serially.
+          flutter test --concurrency=3
           if [ -e "$TMPDIR/AnkerRecorder" ]; then
             echo "D13 gate failed: flutter test wrote to the shared temp root" >&2
             find "$TMPDIR/AnkerRecorder" -maxdepth 3 >&2 || true
@@ -157,6 +166,16 @@ jobs:
 
       - name: bridge self-test
         run: '"$RUNNER_TEMP/pcm2blackhole" --self-test'
+
+      - name: Cache SwiftPM repositories and Cmlx archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            engine/.build/Cmlx.xcframework.zip
+          key: ${{ runner.os }}-${{ runner.arch }}-swiftpm-${{ hashFiles('engine/Package.resolved', 'engine/build-helper.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-swiftpm-
 
       - name: pcm2text helper build (Swift MLX) + arch/marker check
         run: |

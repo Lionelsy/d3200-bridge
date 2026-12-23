@@ -4,11 +4,13 @@
 # Part 1 parses .github/workflows/release-build.yml and release-upload.yml with
 # the system Ruby YAML parser and asserts the frozen-source, read/write split,
 # Draft-only, arm64/macOS 14 Swift MLX helper contract and no-signing/no-secrets
-# properties, plus the build job's numbered macos-26 runner and its read-only
-# Xcode >= 26.4 / Swift >= 6.3 toolchain guard (thresholds are exercised with
-# fake xcodebuild/swift shims). It also locks every action step to an approved
-# full-SHA release with a matching version comment and rejects retired Node 20
-# pins.
+# properties, plus the parallel static-checks/build jobs, the needs-gated
+# upload-candidate job (only it uploads release-candidate), the strict
+# hygiene-only publish-snapshot check, numbered macos-26 runners and the
+# read-only Xcode >= 26.4 / Swift >= 6.3 toolchain guards (thresholds are
+# exercised with fake xcodebuild/swift shims). It also locks every action step
+# to an approved full-SHA release with a matching version comment and rejects
+# retired Node 20 pins.
 #
 # Part 2 copies the real staging script and helper into a throwaway git fixture
 # and exercises stage/verify: success, exact checksum set, new MLX manifest
@@ -164,30 +166,54 @@ b_conc = build["concurrency"] || {}
 check(failures, b_conc["cancel-in-progress"] == false,
       "build concurrency does not cancel an in-flight candidate")
 b_jobs = build["jobs"] || {}
-check(failures, b_jobs.keys == ["build"], "build workflow has only the build job")
-b_job = b_jobs["build"] || {}
-check(failures, b_job["runs-on"] == "macos-26", "build job runs on the numbered macos-26 runner")
-check(failures, b_job["timeout-minutes"] == 120, "build job timeout is 120 minutes")
-b_steps = b_job["steps"] || []
-check(failures, b_steps.all? { |s| s.is_a?(Hash) }, "build steps are mappings")
+check(failures, b_jobs.keys.sort == ["build", "static-checks", "upload-candidate"],
+      "build workflow has static-checks, build and upload-candidate jobs")
+static_job = b_jobs["static-checks"] || {}
+build_job = b_jobs["build"] || {}
+cand_job = b_jobs["upload-candidate"] || {}
+check(failures, static_job["runs-on"] == "macos-26", "static-checks job runs on the numbered macos-26 runner")
+check(failures, static_job["timeout-minutes"] == 60, "static-checks job timeout is 60 minutes")
+check(failures, build_job["runs-on"] == "macos-26", "build job runs on the numbered macos-26 runner")
+check(failures, build_job["timeout-minutes"] == 120, "build job timeout is 120 minutes")
+check(failures, cand_job["runs-on"] == "ubuntu-24.04", "upload-candidate job runs on ubuntu-24.04")
+check(failures, cand_job["timeout-minutes"] == 15, "upload-candidate job timeout is 15 minutes")
+check(failures, !static_job.key?("needs") && !build_job.key?("needs"),
+      "static-checks and build jobs run in parallel without needs")
+check(failures, cand_job["needs"] == ["static-checks", "build"],
+      "upload-candidate needs both static-checks and build to succeed")
+s_steps = static_job["steps"] || []
+b_steps = build_job["steps"] || []
+c_steps = cand_job["steps"] || []
+all_b_steps = s_steps + b_steps + c_steps
+check(failures, [s_steps, b_steps, c_steps].all? { |steps| steps.all? { |s| s.is_a?(Hash) } },
+      "build workflow steps are mappings")
 check(failures,
-      b_steps.none? { |s| s["name"].to_s.start_with?("Verify Xcode and Swift toolchain") },
-      "build job has no global toolchain guard step")
-check(failures, !(b_job["env"] || {}).key?("DEVELOPER_DIR"),
-      "build job does not set DEVELOPER_DIR globally")
+      [static_job, build_job, cand_job].all? { |j| !(j["env"] || {}).key?("DEVELOPER_DIR") },
+      "no release job sets DEVELOPER_DIR globally")
+check(failures,
+      all_b_steps.none? { |s| (s["env"] || {}).key?("DEVELOPER_DIR") },
+      "every release step keeps the image default Xcode (no DEVELOPER_DIR)")
+check(failures,
+      all_b_steps.none? { |s| s["name"].to_s.start_with?("Verify Xcode and Swift toolchain") },
+      "release jobs have no global toolchain guard step")
+
+b_checkouts = all_b_steps.select { |s| s["uses"].to_s.start_with?("actions/checkout@") }
+check(failures,
+      b_checkouts.length == 3 &&
+        b_checkouts.all? { |c| c.dig("with", "ref") == "${{ inputs.source_sha }}" &&
+          c.dig("with", "persist-credentials") == false &&
+          c.dig("with", "fetch-depth") == 0 &&
+          c.dig("with", "fetch-tags") == true },
+      "all three jobs pin source_sha with full tags and no persisted credentials")
 b_checkout = b_steps.find { |s| s["uses"].to_s.start_with?("actions/checkout@") }
 check(failures,
-      !b_checkout.nil? &&
-        b_checkout.dig("with", "ref") == "${{ inputs.source_sha }}" &&
-        b_checkout.dig("with", "persist-credentials") == false &&
-        b_checkout.dig("with", "fetch-depth") == 0 &&
-        b_checkout.dig("with", "fetch-tags") == true,
-      "build checkout pins source_sha with full tags and no persisted credentials")
-b_flutter = b_steps.find { |s| s["uses"].to_s.include?("subosito/flutter-action") }
-check(failures, !b_flutter.nil? && b_flutter.dig("with", "flutter-version") == "3.50.0",
-      "build uses Flutter 3.50.0")
-b_runs = b_steps.map { |s| s["run"].to_s }.join("\n")
-[
+      !b_checkout.nil? && b_checkout["uses"] == "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "build checkout uses the pinned actions/checkout release")
+
+verify_steps = all_b_steps.select { |s| s["name"] == "Verify frozen source and release tag" }
+check(failures, verify_steps.length == 3,
+      "all three release jobs verify the frozen source and release tag")
+verify_tokens = [
   "git rev-parse HEAD",
   "refs/tags/${RELEASE_TAG}^{commit}",
   'test "$SOURCE_SHA" = "$DISPATCH_SHA"',
@@ -195,43 +221,107 @@ b_runs = b_steps.map { |s| s["run"].to_s }.join("\n")
   'test "v${version}" = "$RELEASE_TAG"',
   "inputs must be single-line",
   "soundcore-manager/pubspec.yaml",
-  "verify-license.sh",
-  "verify-r4.sh",
-  "check-deps-license.sh",
-  "run-packaging-tests.sh",
-  "engine/tests/run.sh",
-  "run-shellcheck.sh --require",
-  "verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer",
-  "flutter pub get --enforce-lockfile",
-  "flutter build macos --release",
-  "bash packaging/build-engine.sh",
-  "cmp engine/.build/spm/checkouts/swift-asn1/NOTICE.txt LICENSES/swift-asn1-NOTICE.txt",
-  "cmp engine/.build/mlx-swift/ACKNOWLEDGMENTS.md LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt",
-  "build-driver.sh",
-  "./packaging/build-installer.sh",
-  "git checkout HEAD -- soundcore-manager/macos/Podfile.lock",
-  "verify-r4.sh --require-deployable",
-  "release-assets.sh stage",
-  "release-assets.sh verify",
-].each do |cmd|
-  check(failures, b_runs.include?(cmd), "build workflow runs: #{cmd}")
+]
+verify_steps.each do |step|
+  vrun = step["run"].to_s
+  verify_tokens.each do |cmd|
+    check(failures, vrun.include?(cmd), "frozen-source verification includes: #{cmd}")
+  end
+  check(failures,
+        step.dig("env", "SOURCE_SHA") == "${{ inputs.source_sha }}" &&
+          step.dig("env", "RELEASE_TAG") == "${{ inputs.release_tag }}" &&
+          step.dig("env", "DISPATCH_SHA") == "${{ github.sha }}",
+        "frozen-source verification receives the input and dispatch refs")
 end
+
+b_flutter_steps = all_b_steps.select { |s| s["uses"].to_s.include?("subosito/flutter-action") }
+check(failures,
+      b_flutter_steps.length == 1 && b_flutter_steps[0].dig("with", "flutter-version") == "3.50.0",
+      "build uses Flutter 3.50.0 exactly once")
+s_runs = s_steps.map { |s| s["run"].to_s }.join("\n")
+b_runs = b_steps.map { |s| s["run"].to_s }.join("\n")
+c_runs = c_steps.map { |s| s["run"].to_s }.join("\n")
+all_b_runs = all_b_steps.map { |s| s["run"].to_s }.join("\n")
+[
+  ["static-checks", s_runs, "verify-license.sh"],
+  ["static-checks", s_runs, "verify-r4.sh"],
+  ["static-checks", s_runs, "check-deps-license.sh"],
+  ["static-checks", s_runs, "run-packaging-tests.sh"],
+  ["static-checks", s_runs, "bridge/tests/run-*.sh"],
+  ["static-checks", s_runs, "blackhole-src/BlackHoleTests/run-host-tests.sh"],
+  ["static-checks", s_runs, "run-shellcheck.sh --require"],
+  ["static-checks", s_runs, "bash engine/tests/run.sh"],
+  ["build", b_runs, "verify-license.sh"],
+  ["build", b_runs, "verify-r4.sh"],
+  ["build", b_runs, "check-deps-license.sh"],
+  ["build", b_runs, "verify-publish-snapshot.sh --head-only --strict-hygiene --hygiene-only"],
+  ["build", b_runs, "flutter pub get --enforce-lockfile"],
+  ["build", b_runs, "flutter build macos --release"],
+  ["build", b_runs, "bash packaging/build-engine.sh"],
+  ["build", b_runs, "cmp engine/.build/spm/checkouts/swift-asn1/NOTICE.txt LICENSES/swift-asn1-NOTICE.txt"],
+  ["build", b_runs, "cmp engine/.build/mlx-swift/ACKNOWLEDGMENTS.md LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt"],
+  ["build", b_runs, "build-driver.sh"],
+  ["build", b_runs, "./packaging/build-installer.sh"],
+  ["build", b_runs, "git checkout HEAD -- soundcore-manager/macos/Podfile.lock"],
+  ["build", b_runs, "verify-r4.sh --require-deployable"],
+  ["build", b_runs, "release-assets.sh stage"],
+  ["build", b_runs, "release-assets.sh verify"],
+  ["upload-candidate", c_runs, 'release-assets.sh verify release-staging "$SOURCE_SHA" "$RELEASE_TAG"'],
+].each do |job_name, runs, cmd|
+  check(failures, runs.include?(cmd), "release #{job_name} job runs: #{cmd}")
+end
+check(failures, !all_b_runs.include?("flutter test") && !all_b_runs.include?("flutter build macos --debug"),
+      "release build does not rerun the heavy snapshot test/debug path")
+check(failures, !all_b_runs.include?("--skip-installer") && !all_b_runs.include?("--skip-heavy"),
+      "release build uses the strict hygiene-only snapshot check (no skip-heavy/skip-installer heavy path)")
+check(failures,
+      all_b_runs.scan("bash packaging/build-engine.sh").length == 1 &&
+        all_b_runs.scan("./packaging/build-driver.sh").length == 1 &&
+        all_b_runs.scan("flutter build macos --release").length == 1,
+      "release build compiles the Flutter Release app, Swift MLX helper and driver exactly once")
+snapshot_step = b_steps.find { |s| s["name"] == "verify-publish-snapshot.sh --head-only --strict-hygiene --hygiene-only" }
+check(failures,
+      !snapshot_step.nil? &&
+        snapshot_step["run"].to_s.strip == "./packaging/verify-publish-snapshot.sh --head-only --strict-hygiene --hygiene-only",
+      "build job runs only the strict hygiene-only snapshot check")
+check(failures, !s_steps.any? { |s| s["uses"].to_s.include?("flutter") || s["run"].to_s.include?("flutter ") },
+      "static-checks job does not install or run Flutter")
+
+s_names = s_steps.map { |s| s["name"].to_s }
+s_order = ["Verify frozen source and release tag", "Offline static checks", "pcm2text engine offline tests"]
+s_idx = s_order.map { |n| s_names.index(n) }
+check(failures,
+      s_idx.none?(&:nil?) && s_idx.each_cons(2).all? { |a, b| a < b },
+      "static-checks runs identity -> offline gates -> engine tests in order")
 b_names = b_steps.map { |s| s["name"].to_s }
 b_order = [
   "Verify frozen source and release tag",
-  "Offline static checks",
-  "pcm2text engine offline tests",
-  "verify-publish-snapshot.sh --head-only --strict-hygiene --skip-installer",
+  "Install Flutter 3.50.0",
+  "Static license and identity gates",
+  "verify-publish-snapshot.sh --head-only --strict-hygiene --hygiene-only",
+  "Cache SwiftPM repositories and Cmlx archive",
   "flutter pub get (release checkout)",
   "Build unsigned release app (Flutter default Xcode)",
   "Build Swift MLX helper, driver and installer",
-  "Upload release candidate artifact",
+  "Upload staged release assets",
 ]
 b_idx = b_order.map { |n| b_names.index(n) }
 check(failures,
       b_idx.none?(&:nil?) && b_idx.each_cons(2).all? { |a, b| a < b },
-      "build steps run identity -> gates -> snapshot -> Flutter app/helper/installer -> upload in order")
-b_engine_test = b_steps.find { |s| s["name"] == "pcm2text engine offline tests" }
+      "build runs identity -> gates -> hygiene-only snapshot -> cache -> Flutter app/helper/installer -> staged upload in order")
+c_names = c_steps.map { |s| s["name"].to_s }
+c_order = [
+  "Verify frozen source and release tag",
+  "Download staged release assets",
+  "Verify staged release assets",
+  "Upload release candidate artifact",
+]
+c_idx = c_order.map { |n| c_names.index(n) }
+check(failures,
+      c_idx.none?(&:nil?) && c_idx.each_cons(2).all? { |a, b| a < b },
+      "upload-candidate runs identity -> download -> verify -> release-candidate upload in order")
+
+b_engine_test = s_steps.find { |s| s["name"] == "pcm2text engine offline tests" }
 b_engine_run = b_engine_test ? b_engine_test["run"].to_s : ""
 check(failures, b_engine_test && !(b_engine_test["env"] || {}).key?("DEVELOPER_DIR"),
       "engine offline test step keeps the image default Xcode (no DEVELOPER_DIR)")
@@ -240,6 +330,31 @@ check(failures,
       b_engine_run.include?("swift --version") && b_engine_run.include?("bash engine/tests/run.sh") &&
         b_engine_run.index("swift --version") < b_engine_run.index("bash engine/tests/run.sh"),
       "engine offline test step verifies Swift >= 6.3 before running")
+b_license = b_steps.find { |s| s["name"] == "Static license and identity gates" }
+b_license_run = b_license ? b_license["run"].to_s : ""
+check(failures,
+      !b_license.nil? && b_license_run.include?("set -euo pipefail") &&
+        b_license_run.include?("verify-license.sh") &&
+        b_license_run.include?("verify-r4.sh") &&
+        b_license_run.include?("check-deps-license.sh"),
+      "build job runs the fast license/identity gates before building")
+cache_step = b_steps.find { |s| s["uses"].to_s.start_with?("actions/cache@") }
+check(failures, !cache_step.nil?, "build job restores the SwiftPM/Cmlx cache")
+if cache_step
+  check(failures, cache_step["uses"] == "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+        "build SwiftPM cache uses the pinned actions/cache release")
+  cache_paths = cache_step.dig("with", "path").to_s
+  check(failures,
+        cache_paths.include?("~/Library/Caches/org.swift.swiftpm") &&
+          cache_paths.include?("engine/.build/Cmlx.xcframework.zip"),
+        "build cache covers the SwiftPM repository cache and the pinned Cmlx archive")
+  cache_key = cache_step.dig("with", "key").to_s
+  check(failures,
+        cache_key.include?("hashFiles('engine/Package.resolved', 'engine/build-helper.sh')"),
+        "build cache key is derived from engine/Package.resolved and engine/build-helper.sh")
+  check(failures, cache_step.dig("with", "restore-keys").to_s.include?("swiftpm-"),
+        "build cache has a SwiftPM restore-keys prefix")
+end
 b_app = b_steps.find { |s| s["name"] == "Build unsigned release app (Flutter default Xcode)" }
 b_app_run = b_app ? b_app["run"].to_s : ""
 check(failures, b_app_run.include?("flutter build macos --release") &&
@@ -269,14 +384,14 @@ check(failures,
         b_build_run.include?("cmp engine/.build/mlx-swift/ACKNOWLEDGMENTS.md LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt"),
       "release installer reuses the default-Xcode Flutter app and verifies vendored licenses byte-for-byte")
 check(failures,
-      b_steps.select { |s| s["name"].to_s.include?("Flutter") ||
+      all_b_steps.select { |s| s["name"].to_s.include?("Flutter") ||
         s["run"].to_s.lines.any? { |l| l.strip.start_with?("flutter ") } }
         .all? { |s| !(s["env"] || {}).key?("DEVELOPER_DIR") },
       "all Flutter steps keep the default Xcode (no DEVELOPER_DIR)")
 check(failures,
-      b_steps.none? { |s| (s["env"] || {}).key?("DEVELOPER_DIR") },
+      all_b_steps.none? { |s| (s["env"] || {}).key?("DEVELOPER_DIR") },
       "every release step keeps the image default Xcode (no DEVELOPER_DIR)")
-b_static = b_steps.find { |s| s["name"] == "Offline static checks" }
+b_static = s_steps.find { |s| s["name"] == "Offline static checks" }
 check(failures,
       !b_static.nil? && !(b_static["env"] || {}).key?("DEVELOPER_DIR"),
       "Offline static checks keeps the default Xcode (no DEVELOPER_DIR)")
@@ -309,11 +424,37 @@ end
 b_upload = b_steps.find { |s| s["uses"].to_s.start_with?("actions/upload-artifact@") }
 check(failures,
       !b_upload.nil? &&
-        b_upload.dig("with", "name") == "release-candidate" &&
+        b_upload.dig("with", "name") == "release-staging" &&
         b_upload.dig("with", "path") == "release-staging/" &&
         b_upload.dig("with", "if-no-files-found") == "error" &&
-        b_upload.dig("with", "overwrite") == true,
-      "build uploads the release-candidate artifact strictly with overwrite")
+        b_upload.dig("with", "overwrite") == true &&
+        b_upload.dig("with", "retention-days") == 1,
+      "build uploads only the intermediate release-staging artifact strictly with overwrite")
+check(failures,
+      !b_steps.any? { |s| s["uses"].to_s.start_with?("actions/upload-artifact@") && s.dig("with", "name") == "release-candidate" },
+      "build job itself never uploads release-candidate before static-checks passes")
+c_download = c_steps.find { |s| s["uses"].to_s.start_with?("actions/download-artifact@") }
+check(failures,
+      !c_download.nil? &&
+        c_download.dig("with", "name") == "release-staging" &&
+        c_download.dig("with", "path") == "release-staging",
+      "upload-candidate downloads release-staging from the build job")
+c_verify = c_steps.find { |s| s["name"] == "Verify staged release assets" }
+check(failures,
+      !c_verify.nil? &&
+        c_verify.dig("env", "SOURCE_SHA") == "${{ inputs.source_sha }}" &&
+        c_verify.dig("env", "RELEASE_TAG") == "${{ inputs.release_tag }}" &&
+        c_verify["run"].to_s.include?('release-assets.sh verify release-staging "$SOURCE_SHA" "$RELEASE_TAG"'),
+      "upload-candidate re-verifies staged assets with release-assets.sh verify")
+c_upload = c_steps.find { |s| s["uses"].to_s.start_with?("actions/upload-artifact@") }
+check(failures,
+      !c_upload.nil? &&
+        c_upload.dig("with", "name") == "release-candidate" &&
+        c_upload.dig("with", "path") == "release-staging/" &&
+        c_upload.dig("with", "if-no-files-found") == "error" &&
+        c_upload.dig("with", "overwrite") == true &&
+        c_upload.dig("with", "retention-days") == 30,
+      "upload-candidate uploads the release-candidate artifact with overwrite and 30-day retention")
 b_raw = File.read(build_path)
 check(failures, b_raw.include?("runs-on: macos-26"),
       "build workflow uses the numbered macos-26 runner label")
@@ -443,7 +584,7 @@ end
 check(failures,
       !u_receipt.nil? && u_receipt.dig("with", "overwrite") == true,
       "upload writes a release-upload-receipt artifact with overwrite")
-all_uses = (b_steps + u_steps).map { |s| s["uses"] }.compact
+all_uses = (all_b_steps + u_steps).map { |s| s["uses"] }.compact
 check(failures,
       !all_uses.empty? && all_uses.all? { |u| u.match?(/@[0-9a-f]{40}\z/) },
       "all release workflow actions are pinned to full commit SHAs")
@@ -468,6 +609,8 @@ release_pins = {
   "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" => "v7.0.1",
   "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" => "v7.0.2",
   "subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc" => "v2.24.0",
+  "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" => "v6.1.0",
+  "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333" => "v8.0.2",
 }
 check(failures,
       !b_checkout.nil? &&
@@ -476,7 +619,19 @@ check(failures,
 check(failures,
       !b_upload.nil? &&
         b_upload["uses"] == "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-      "build upload uses the pinned actions/upload-artifact release")
+      "build staging upload uses the pinned actions/upload-artifact release")
+check(failures,
+      !c_upload.nil? &&
+        c_upload["uses"] == "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+      "candidate upload uses the pinned actions/upload-artifact release")
+check(failures,
+      !c_download.nil? &&
+        c_download["uses"] == "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+      "candidate download uses the pinned actions/download-artifact release")
+check(failures,
+      !cache_step.nil? &&
+        cache_step["uses"] == "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+      "build cache uses the pinned actions/cache release")
 check(failures,
       !u_checkout.nil? &&
         u_checkout["uses"] == "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
@@ -489,7 +644,7 @@ all_uses.each do |u|
   check(failures, release_pins.key?(u), "release action uses an approved pinned version: #{u}")
 end
 [
-  ["release-build.yml", b_raw, b_steps],
+  ["release-build.yml", b_raw, all_b_steps],
   ["release-upload.yml", u_raw, u_steps],
 ].each do |name, raw_text, steps|
   raw_uses = raw_text.lines.select { |l| l.match?(/^\s*-?\s*uses:\s*/) }
