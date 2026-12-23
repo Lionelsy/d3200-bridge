@@ -2,13 +2,13 @@
 
 [English](migrate-from-preview.en.md) · [返回安装说明](../INSTALL.md) · [项目主页](../README.md) · [文档索引](README.md)
 
-本文说明如何从旧预览版（bundle ID `dev.d3200.bridge`）、最早一代 `安克录音豆`（`com.anker.ankerRecorder`）及两代旧驱动升级到当前 **D3200 Bridge**。当前 App 是 `D3200 Bridge`（bundle ID `io.github.lionelsy.d3200bridge`，版本 `1.3.0+14`，发布 tag `v1.3.0`），当前驱动是 `D3200Mic.driver`（bundle ID `io.github.lionelsy.d3200mic.driver`）。
+本文说明如何从旧预览版（bundle ID `dev.d3200.bridge`）、最早一代 `安克录音豆`（`com.anker.ankerRecorder`）及两代旧驱动升级到当前 **D3200 Bridge**。当前 App 是 `D3200 Bridge`（bundle ID `io.github.lionelsy.d3200bridge`，版本 `1.4.0+15`，准备中的发布 tag `v1.4.0`，尚未创建），当前驱动是 `D3200Mic.driver`（bundle ID `io.github.lionelsy.d3200mic.driver`）。
 
 建议顺序：先按 [INSTALL.md](../INSTALL.md) 完成下载校验并阅读 Gatekeeper 与卸载说明 → 退出旧 App，备份旧容器并按需备份旧驱动 → 安装当前 `D3200Bridge-Installer.pkg` → 打开一次新 App 创建容器 → 按「App 容器迁移」复制数据 → 重新授予权限并处理登录项与安装收据 → 按「升级后核对」检查。不迁移旧数据也是允许的选择。
 
 迁移没有自动脚本：升级不会自动搬运旧容器、旧收据、TCC 授权或登录项；除旧版 ASR 密钥由新 App 首次读取时自动迁移外，本文其余步骤都需要手动确认。
 
-首个公开版本 `1.1.5` 为仅源码发布；当前版本 `1.3.0+14`（既有发布 tag `v1.3.0`，对应提交 `f3fab08`）的 Release 资产由 GitHub Actions 从该 tag 的冻结源码构建（该 tag 的二进制为 universal、macOS 12.0+；当前 `main` 的 arm64-only / macOS 14.0+ 目标尚未发布，需按 [RELEASING.md](RELEASING.md) 升高短版本并创建新 tag），先上传 Draft 再由维护者人工发布；App 与驱动为 ad-hoc 签名，pkg 未签名、未公证，没有 Apple Developer ID。下载校验、Gatekeeper 放行与安装步骤以 [INSTALL.md](../INSTALL.md) 为准；不要为升级关闭 SIP 或 Gatekeeper。
+首个公开版本 `1.1.5` 为仅源码发布；当前已发布版本 `1.3.0+14`（发布 tag `v1.3.0`，对应提交 `f3fab08`）的 Release 资产由 GitHub Actions 从该 tag 的冻结源码构建（该 tag 的二进制为 universal、macOS 12.0+），先上传 Draft 再由维护者人工发布；当前 `main` 源码版本为 `1.4.0+15`（准备中的发布 tag `v1.4.0`，尚未创建、尚未发布），其 arm64-only / macOS 14.0+ 目标需按 [RELEASING.md](RELEASING.md) 创建并推送新 tag 后才会发布。App 与驱动为 ad-hoc 签名，pkg 未签名、未公证，没有 Apple Developer ID。下载校验、Gatekeeper 放行与安装步骤以 [INSTALL.md](../INSTALL.md) 为准；不要为升级关闭 SIP 或 Gatekeeper。
 
 ## 适用范围与判定规则
 
@@ -16,7 +16,7 @@
 
 | 项 | 当前值 |
 |---|---|
-| App | `D3200 Bridge` / `io.github.lionelsy.d3200bridge` / 版本 `1.3.0+14`（tag `v1.3.0`） |
+| App | `D3200 Bridge` / `io.github.lionelsy.d3200bridge` / 版本 `1.4.0+15`（准备中的 tag `v1.4.0`，尚未创建） |
 | 一键安装包 | `D3200Bridge-Installer.pkg` |
 | 独立驱动包 | `D3200Mic-Driver.pkg` |
 | 驱动 bundle / bundle ID | `D3200Mic.driver` / `io.github.lionelsy.d3200mic.driver` |
@@ -89,7 +89,7 @@ App 的沙箱容器由 bundle ID 决定，路径是 `~/Library/Containers/<bundl
 |---|---|---|
 | 最早 | `com.anker.ankerRecorder` | 旧名 `安克录音豆`，旧 App 文件 `/Applications/安克录音豆.app` |
 | 旧预览版 | `dev.d3200.bridge` | 预览版 `D3200 Bridge`（历史身份，仅用于迁移说明） |
-| 当前 | `io.github.lionelsy.d3200bridge` | 当前 `D3200 Bridge`（`1.3.0+14`） |
+| 当前 | `io.github.lionelsy.d3200bridge` | 当前 `D3200 Bridge`（`1.4.0+15`） |
 
 1. **完全退出旧 App**：在旧 App 的菜单栏图标菜单点「退出」（最早一代 `安克录音豆` 也可运行 `osascript -e 'quit app "安克录音豆"'`），确认进程已结束；再备份旧容器里的以下三处路径到旧容器之外的安全位置（三处保存不同数据，缺一处会丢对应内容）。
 

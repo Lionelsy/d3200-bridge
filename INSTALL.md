@@ -4,7 +4,7 @@
 
 > **非官方声明**：本项目是第三方、非官方项目，与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系。
 >
-> **未签名 / 未公证**：当前发布版本 `1.3.0+14`（既有 tag `v1.3.0` 对应提交 `f3fab08`）的 Release 二进制资产由 GitHub Actions 从该 tag 的冻结源码构建，先上传 Draft 再由维护者人工发布；App 与驱动为 ad-hoc 签名，安装包（pkg）未签名、未公证，没有 Apple Developer ID。首次打开可能被 Gatekeeper 拦截；不要关闭 SIP 或 Gatekeeper。首个公开版本 `1.1.5` 为仅源码发布。**平台区分**：既有 `v1.3.0` tag 的 Release 安装包为 universal（arm64 + x86_64）、支持 macOS 12.0+；当前 `main` / 下一版本源码已将 App、驱动、桥接与本地转写 helper 的目标平台收紧为仅 Apple Silicon（arm64）、macOS 14.0+（不支持 Intel Mac 与 macOS 12/13），需按 `docs/RELEASING.md` 升高短版本并创建新 tag 后才会成为发布二进制（既有 `v1.3.0` tag 不移动）。当前 `main` / 下一版本源码新增的本地转写引擎 `pcm2text`（单一 Swift MLX 实现）与 5 档多文件模型管理尚未发布，`v1.3.0` 安装包不包含本地 helper 或模型权重；下文相关功能以从 `main` 构建或下一版本为准。
+> **未签名 / 未公证**：当前发布版本 `1.3.0+14`（既有 tag `v1.3.0` 对应提交 `f3fab08`）的 Release 二进制资产由 GitHub Actions 从该 tag 的冻结源码构建，先上传 Draft 再由维护者人工发布；App 与驱动为 ad-hoc 签名，安装包（pkg）未签名、未公证，没有 Apple Developer ID。首次打开可能被 Gatekeeper 拦截；不要关闭 SIP 或 Gatekeeper。首个公开版本 `1.1.5` 为仅源码发布。**平台区分**：既有 `v1.3.0` tag 的 Release 安装包为 universal（arm64 + x86_64）、支持 macOS 12.0+；当前 `main` / 下一版本源码（`pubspec.yaml` 已升为 `1.4.0+15`，准备中的 tag `v1.4.0`，尚未创建、尚未发布）已将 App、驱动、桥接与本地转写 helper 的目标平台收紧为仅 Apple Silicon（arm64）、macOS 14.0+（不支持 Intel Mac 与 macOS 12/13），需按 `docs/RELEASING.md` 创建并推送新 tag 后才会成为发布二进制（既有 `v1.3.0` tag 不移动）。当前 `main` / 下一版本源码新增的本地转写引擎 `pcm2text`（单一 Swift MLX 实现）与 5 档多文件模型管理尚未发布，`v1.3.0` 安装包不包含本地 helper 或模型权重；下文相关功能以从 `main` 构建或下一版本为准。
 
 本文面向准备安装、升级或卸载的普通用户：目标机器只需 macOS 与管理员密码，不需要 Xcode、Flutter 等开发环境。构建、测试或开发见 [从源码构建](docs/install-from-source.md)，旧版本升级与迁移细节见 [升级与迁移全文](docs/migrate-from-preview.md)。
 
@@ -15,7 +15,7 @@
 | 驱动 `CFBundleName` | `D3200 Mic`（bundle 内部值，不是虚拟麦克风的显示名） |
 | 蓝牙设备与虚拟麦克风显示名 | 都叫 `soundcore Work`（两个同名但不同的对象，见下文） |
 | 安装包 | 一键包 `D3200Bridge-Installer.pkg`；独立驱动包 `D3200Mic-Driver.pkg` |
-| 版本 / 版权 | `1.3.0+14`（既有发布 tag `v1.3.0`，对应提交 `f3fab08`，Release 为 universal、macOS 12.0+）；`Copyright (c) 2026 Lionelsy` |
+| 版本 / 版权 | `1.4.0+15`（准备中的发布 tag `v1.4.0`，尚未创建、尚未发布；既有已发布 tag `v1.3.0` 对应提交 `f3fab08`，Release 为 universal、macOS 12.0+）；`Copyright (c) 2026 Lionelsy` |
 
 ---
 

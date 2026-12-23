@@ -172,7 +172,7 @@ flutter test
 权重文件不入库、不随源码归档或安装包分发）；本地引擎 `pcm2text` 由 `engine/` 源码构建并随 App 分发，它是
 可选功能，不属于麦克风链路。
 
-内置本地引擎（默认不启动、不下载权重；当前 `main` / 下一版本未发布，`v1.3.0` 发布包不含）：在
+内置本地引擎（默认不启动、不下载权重；当前 `main` / 下一版本（`1.4.0+15`，准备中的 `v1.4.0`）尚未发布，`v1.3.0` 发布包不含）：在
 「设置 → 实时转写 → 本地引擎」可从 5 档 OSI 许可的 `mlx-community` MLX safetensors 模型目录中
 一键下载到 App 容器 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/model/`：
 `cohere-transcribe-2.0-nano-8bit`（轻量/快速，11 文件，约 568 MB，Apache-2.0）、

@@ -2,13 +2,13 @@
 
 [中文](migrate-from-preview.md) · [Back to install guide](../INSTALL.en.md) · [Project overview](../README.en.md) · [Documentation index](README.md) (Chinese)
 
-This guide explains how to upgrade from the old preview app (bundle ID `dev.d3200.bridge`), the earliest generation `安克录音豆` (`com.anker.ankerRecorder`), and two generations of legacy drivers to the current **D3200 Bridge**. The current app is `D3200 Bridge` (bundle ID `io.github.lionelsy.d3200bridge`, version `1.3.0+14`, release tag `v1.3.0`), and the current driver is `D3200Mic.driver` (bundle ID `io.github.lionelsy.d3200mic.driver`).
+This guide explains how to upgrade from the old preview app (bundle ID `dev.d3200.bridge`), the earliest generation `安克录音豆` (`com.anker.ankerRecorder`), and two generations of legacy drivers to the current **D3200 Bridge**. The current app is `D3200 Bridge` (bundle ID `io.github.lionelsy.d3200bridge`, version `1.4.0+15`, prepared release tag `v1.4.0` not created yet), and the current driver is `D3200Mic.driver` (bundle ID `io.github.lionelsy.d3200mic.driver`).
 
 Recommended order: first follow the install guide [INSTALL.en.md](../INSTALL.en.md) — Chinese edition: [INSTALL.md](../INSTALL.md) (Chinese) — to verify the download and read the Gatekeeper and uninstall notes → quit the old app, back up the old container, and back up the legacy driver if needed → install the current `D3200Bridge-Installer.pkg` → launch the new app once to create its container → copy data as described in "App container migration" → grant permissions again and handle login items and installer receipts → check as described in "Post-upgrade checks". Not migrating old data is also a valid choice.
 
 Migration has no automatic script: upgrading does not automatically move the old container, old receipts, TCC permissions, or login items; apart from the old ASR key, which the new app migrates automatically on its first read, the remaining steps in this guide require manual confirmation.
 
-The first public version `1.1.5` was source-only; Release assets for the current version `1.3.0+14` (existing release tag `v1.3.0` at commit `f3fab08`) are built by GitHub Actions from that tag's frozen source (that tag's binaries are universal, macOS 12.0+; the current `main` arm64-only / macOS 14.0+ target is not released yet and requires bumping the short version and creating a new tag per [RELEASING.md](RELEASING.md)), uploaded to a Draft first and then published manually by the maintainer; the app and driver are ad-hoc signed, the pkg is unsigned and not notarized, and there is no Apple Developer ID. Download verification, Gatekeeper handling, and installation steps follow [INSTALL.en.md](../INSTALL.en.md); do not disable SIP or Gatekeeper for the upgrade.
+The first public version `1.1.5` was source-only; Release assets for the current released version `1.3.0+14` (release tag `v1.3.0` at commit `f3fab08`) are built by GitHub Actions from that tag's frozen source (that tag's binaries are universal, macOS 12.0+), uploaded to a Draft first and then published manually by the maintainer; the current `main` source version is `1.4.0+15` (prepared release tag `v1.4.0`, not created or released yet), whose arm64-only / macOS 14.0+ target is released only after creating and pushing a new tag per [RELEASING.md](RELEASING.md). The app and driver are ad-hoc signed, the pkg is unsigned and not notarized, and there is no Apple Developer ID. Download verification, Gatekeeper handling, and installation steps follow [INSTALL.en.md](../INSTALL.en.md); do not disable SIP or Gatekeeper for the upgrade.
 
 ## Scope and identification
 
@@ -16,7 +16,7 @@ The current target identity is as follows; installer names are easy to confuse w
 
 | Item | Current value |
 |---|---|
-| App | `D3200 Bridge` / `io.github.lionelsy.d3200bridge` / version `1.3.0+14` (tag `v1.3.0`) |
+| App | `D3200 Bridge` / `io.github.lionelsy.d3200bridge` / version `1.4.0+15` (prepared tag `v1.4.0`, not created yet) |
 | One-click installer | `D3200Bridge-Installer.pkg` |
 | Driver-only package | `D3200Mic-Driver.pkg` |
 | Driver bundle / bundle ID | `D3200Mic.driver` / `io.github.lionelsy.d3200mic.driver` |
@@ -89,7 +89,7 @@ The app sandbox container is determined by bundle ID, at the path `~/Library/Con
 |---|---|---|
 | Earliest | `com.anker.ankerRecorder` | old name `安克录音豆`, old app file `/Applications/安克录音豆.app` |
 | Old preview | `dev.d3200.bridge` | preview `D3200 Bridge` (historical identity, migration notes only) |
-| Current | `io.github.lionelsy.d3200bridge` | current `D3200 Bridge` (`1.3.0+14`) |
+| Current | `io.github.lionelsy.d3200bridge` | current `D3200 Bridge` (`1.4.0+15`) |
 
 1. **Quit the old app completely**: click 「退出」 in the old app's menu-bar icon menu (for the earliest `安克录音豆` you can also run `osascript -e 'quit app "安克录音豆"'`), and confirm the process has exited; then back up the following three paths inside the old container to a safe location outside the old container (the three hold different data; missing one loses that content).
 

@@ -4,11 +4,12 @@
 目标机器不需要 Xcode、Flutter、Swift 或任何开发环境；所有东西在打包时编译好，安装包只
 携带二进制。GitHub Releases 的未签名、未公证二进制资产由
 `.github/workflows/release-build.yml` 从冻结 tag/SHA 构建（`v1.2.0` 起的已发布 tag，
-当前 `v1.3.0`），经 `.github/workflows/release-upload.yml` 只上传到 Draft 后人工发布，
+当前已发布的是 `v1.3.0`），经 `.github/workflows/release-upload.yml` 只上传到 Draft 后人工发布，
 流程见 [../docs/RELEASING.md](../docs/RELEASING.md)。既有 `v1.3.0` tag（提交 `f3fab08`）
 的发布二进制按其冻结源码构建，为 universal（arm64 + x86_64）、macOS 12.0+；当前工作树
-的构建脚本与下一版本目标只面向 Apple Silicon（arm64）与 macOS 14.0 及以上（见下段），
-需按 `RELEASING.md` 升高 `pubspec.yaml` 短版本并创建新 tag 后才会发布。需要从源码构建或 Release 资产
+（源码版本已升为 `1.4.0+15`，准备中的 tag `v1.4.0`，尚未创建、尚未发布）的构建脚本与
+下一版本目标只面向 Apple Silicon（arm64）与 macOS 14.0 及以上（见下段），
+需按 `RELEASING.md` 创建并推送 `v1.4.0` tag 后才会发布。需要从源码构建或 Release 资产
 不可用时，按 [../docs/install-from-source.md](../docs/install-from-source.md) 安装
 Xcode 26.4+（Swift 6.3+）、Flutter 3.50.0 stable、CocoaPods 与固定输入构建环境（不需要
 CMake，也不需要 Metal Toolchain）后构建。

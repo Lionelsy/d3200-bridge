@@ -46,7 +46,7 @@ D3200 Bridge（macOS App，Flutter）
 | 驱动 `CFBundleName` | `D3200 Mic`（内部值，不是虚拟麦克风的显示名） |
 | 虚拟麦克风显示名 | `soundcore Work`（`D3200Mic.driver` 提供的 HAL 设备） |
 | 蓝牙设备名 | `soundcore Work`（录音豆自己广播的 BLE 名称） |
-| 版本 / tag | `1.3.0+14` / `v1.3.0`（既有发布 tag，对应提交 `f3fab08`，其 Release 二进制为 universal、macOS 12.0+）；首个公开版本 `1.1.5` 为仅源码发布；当前 `main` 的 arm64-only / macOS 14.0+ 目标尚未发布 |
+| 版本 / tag | `1.4.0+15` / `v1.4.0`（准备中的发布 tag，尚未创建、尚未发布；目标平台 arm64-only / macOS 14.0+）；既有发布 tag `v1.3.0` 对应提交 `f3fab08`，其 Release 二进制为 universal、macOS 12.0+；首个公开版本 `1.1.5` 为仅源码发布 |
 | 版权 | `Copyright (c) 2026 Lionelsy` |
 
 - **两个同名不同对象**：蓝牙设备是录音豆硬件，虚拟麦克风是本机 `D3200Mic.driver` 提供的 HAL 音频设备；两者都叫 `soundcore Work`，不得改动任一显示名，App 连不上录音豆与虚拟麦克风是否存在无关。
@@ -257,7 +257,7 @@ App 界面、原生菜单栏与系统资源支持简体中文与 English，默�
 
 ## 发布资产与签名
 
-- **版本与流程**：当前版本 `1.3.0+14`，既有发布 tag 为 `v1.3.0`（指向提交 `f3fab08`，其 Release 二进制由该冻结提交构建，为 universal、macOS 12.0+）；首个公开版本 `1.1.5` 为仅源码发布。当前 `main` 的 arm64-only / macOS 14.0+ 目标尚未成为 Release——按 [RELEASING.md](RELEASING.md) 需先升高 `pubspec.yaml` 短版本号并创建新 tag（不得移动既有 `v1.3.0` tag）；下文关于 arm64 / macOS 14.0 的模板与校验规则适用于该新版本。二进制资产由 GitHub Actions 从冻结 tag/SHA 构建：`.github/workflows/release-build.yml` 只读（`contents: read`）、仅在 `workflow_dispatch` 且提交/tag/`source_sha` 一致时运行门禁并上传 `release-candidate` artifact；`.github/workflows/release-upload.yml` 校验构建运行、tag 与候选精确文件集/全部 SHA-256 后，只写入已存在的 Draft Release（`isDraft == true`，写入前复检），并用 `RELEASE-NOTES.md` 覆盖 Draft 正文。工作流不创建 Release、不调用 `gh release create`、不把 `isDraft` 改为 false；维护者人工复核后手动 Publish，检查与写入之间非原子，运行上传期间不要手动 Publish。步骤与测试见 [RELEASING.md](RELEASING.md)。
+- **版本与流程**：当前源码版本 `1.4.0+15`，准备中的发布 tag 为 `v1.4.0`（尚未创建、尚未发布；目标平台 arm64-only / macOS 14.0+）；既有已发布 tag `v1.3.0`（指向提交 `f3fab08`，其 Release 二进制由该冻结提交构建，为 universal、macOS 12.0+）；首个公开版本 `1.1.5` 为仅源码发布。当前 `main` 的 arm64-only / macOS 14.0+ 目标尚未成为 Release——按 [RELEASING.md](RELEASING.md) 需创建并推送 `v1.4.0` tag（不得移动既有 `v1.3.0` tag）；下文关于 arm64 / macOS 14.0 的模板与校验规则适用于该新版本。二进制资产由 GitHub Actions 从冻结 tag/SHA 构建：`.github/workflows/release-build.yml` 只读（`contents: read`）、仅在 `workflow_dispatch` 且提交/tag/`source_sha` 一致时运行门禁并上传 `release-candidate` artifact；`.github/workflows/release-upload.yml` 校验构建运行、tag 与候选精确文件集/全部 SHA-256 后，只写入已存在的 Draft Release（`isDraft == true`，写入前复检），并用 `RELEASE-NOTES.md` 覆盖 Draft 正文。工作流不创建 Release、不调用 `gh release create`、不把 `isDraft` 改为 false；维护者人工复核后手动 Publish，检查与写入之间非原子，运行上传期间不要手动 Publish。步骤与测试见 [RELEASING.md](RELEASING.md)。
 - **资产集**：每个 Release 精确包含 13 个被校验文件加 `SHA256SUMS.txt` 自身，共 14 个资产：`D3200Bridge-Installer.pkg`、`D3200Mic-Driver.pkg`、`INSTALL-NOTES.txt`、`uninstall.sh`、`build-manifest.txt`、`LICENSE`、`NOTICE`、`THIRD-PARTY.md`、`LICENSES.tar.gz`、`D3200Bridge-<version>-source.tar.gz`（`v1.3.0` 为 `D3200Bridge-1.3.0-source.tar.gz`）、`SOURCE-SHA.txt`、`RELEASE-INFO.txt`、`RELEASE-NOTES.md` 与 `SHA256SUMS.txt`。
 - **校验**：`SHA256SUMS.txt` 精确覆盖除自身外的 13 个资产。必须把本 Release 的全部 14 个资产（13 个被校验文件 + `SHA256SUMS.txt` 本身）下载到同一目录后执行 `shasum -a 256 -c SHA256SUMS.txt`，全部 `OK` 才继续；任何 FAIL（含缺失文件）都不要安装。只校验部分已下载文件必须用 `shasum -a 256 -c --ignore-missing SHA256SUMS.txt`，它只证明已下载文件未损坏，不证明资产集或 Release 完整。
 - **源码归档与许可材料**：`D3200Bridge-<version>-source.tar.gz` 由冻结提交的 `git archive` 生成，只含 `D3200Bridge-<version>/` 前缀下的公开文件（无 `dist/`、私有路径或构建产物），并与 `LICENSE`、`NOTICE`、`THIRD-PARTY.md`、`LICENSES.tar.gz` 同 Release 发布；`LICENSES.tar.gz` 只含 `LICENSES/`。`SOURCE-SHA.txt` / `RELEASE-INFO.txt` 记录冻结源提交与版本/构建号，`build-manifest.txt` 记录驱动 SHA-256 与 App 标记。

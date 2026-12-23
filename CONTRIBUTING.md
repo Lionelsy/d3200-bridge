@@ -91,7 +91,7 @@ Release，不会自动发布。流程、候选资产校验与发布前人工检�
 | `soundcore-manager/macos/Runner/Ble/` | BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；包含 `BleChannel`、`BleCentralService`、`CoreBluetoothRadio` 等文件 |
 | `blackhole-src/` | 虚拟声卡源码（BlackHole 0.7.1 修改版；构建为 `D3200Mic.driver`，显示名 `soundcore Work`） |
 | `bridge/` | Swift 桥接 `pcm2blackhole`（arm64、macOS 14），可独立编译调试 |
-| `engine/` | 本地转写 helper `pcm2text`：单一 Swift MLX SwiftPM 包（`Package.swift`、`Package.resolved`、`Sources/pcm2text/`、`engine/patches/`、`engine/build-helper.sh`、Swift 离线测试；MIT；当前 `main` / 下一版本未发布） |
+| `engine/` | 本地转写 helper `pcm2text`：单一 Swift MLX SwiftPM 包（`Package.swift`、`Package.resolved`、`Sources/pcm2text/`、`engine/patches/`、`engine/build-helper.sh`、Swift 离线测试；MIT；当前 `main` / 下一版本（`1.4.0+15`，准备中的 `v1.4.0`）尚未发布） |
 | `packaging/` | 驱动、`pcm2text` helper（Swift MLX）与安装包的构建、卸载与验证脚本 |
 | `docs/` | 公开文档索引（[docs/README.md](docs/README.md)）、设计规格与验证门禁 |
 
@@ -159,7 +159,7 @@ ffmpeg -re -f s16le -ar 48000 -ac 1 -i ./tone48k.raw -f s16le - | ./pcm2blackhol
 ```
 
 两个脚本的版本默认从 `soundcore-manager/pubspec.yaml` 的 `version` 解析出短版本与构建号
-（例如 `1.3.0+14`），要求带 `+BUILD` 后缀并校验格式；`VERSION`（短版本）与 `BUILD_NUMBER`
+（例如 `1.4.0+15`），要求带 `+BUILD` 后缀并校验格式；`VERSION`（短版本）与 `BUILD_NUMBER`
 可显式覆盖。驱动与安装包构建固定 `umask 022` 并对 payload 执行 `chmod -R a+rX`。
 
 构建是安全的；**安装不是**。安装会写 `/Library/Audio/Plug-Ins/HAL/`、通常需要管理员权限并让

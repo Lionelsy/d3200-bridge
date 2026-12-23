@@ -9,7 +9,7 @@
 
 | 版本 | 支持状态 |
 |---|---|
-| `1.3.x`（当前源码 `1.3.0+14`，`soundcore-manager/pubspec.yaml` 的 `version`） | 接收安全修复 |
+| `1.4.x`（当前源码 `1.4.0+15`，`soundcore-manager/pubspec.yaml` 的 `version`） | 接收安全修复 |
 | 更早的版本 | 不提供安全修复，请先升级 |
 
 本文件只描述当前状态，不构成对未来版本的承诺。
