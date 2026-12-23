@@ -654,15 +654,25 @@ extension _RecorderControllerRecordingLive on RecorderController {
                 _attemptBackgroundSink?.fileId == fileId))) {
       return;
     }
-    // An equal id already queued or in flight *for this take* is a no-op;
+    // An equal id already queued or in flight *for this attempt* is a no-op;
     // queueing it again would re-open (and possibly quarantine) the same sink.
     // A target from a previous take must not swallow this take's request: the
     // device can reuse a file id across takes.
+    //
+    // The in-flight attempt may have retired its unproven App token after the
+    // request was captured and now owns a background token (`_takeToken` is
+    // null). A page arriving in that window is still for the same attempt and
+    // must not queue a second start that would supersede and quarantine the
+    // sink this one is already opening.
+    final inFlightOwnedByAttempt =
+        _liveStartInFlightFileId == fileId &&
+        (_liveStartInFlightToken == _takeToken ||
+            (_takeToken == null &&
+                _attemptBackgroundSink?.fileId == fileId));
     if (_liveStartRunning != null &&
         ((_liveStartQueuedFileId == fileId &&
                 _liveStartQueuedToken == _takeToken) ||
-            (_liveStartInFlightFileId == fileId &&
-                _liveStartInFlightToken == _takeToken))) {
+            inFlightOwnedByAttempt)) {
       return;
     }
     if (guard != null &&

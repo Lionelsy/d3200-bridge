@@ -134,6 +134,7 @@ class _FakeBle extends BleService {
   int? listCurrentDuration;
 
   final Map<int, Completer<void>> _startGates = <int, Completer<void>>{};
+  final Map<int, Completer<void>> _startEntered = <int, Completer<void>>{};
   bool _closed = false;
 
   /// When true, the next 1B/0E page is built from the current staging and held
@@ -163,7 +164,11 @@ class _FakeBle extends BleService {
 
   void blockStartFor(int fileId) {
     _startGates[fileId] = Completer<void>();
+    _startEntered[fileId] = Completer<void>();
   }
+
+  bool startBlockedFor(int fileId) =>
+      _startEntered[fileId]?.isCompleted ?? false;
 
   void releaseStartFor(int fileId) {
     final gate = _startGates.remove(fileId);
@@ -212,7 +217,11 @@ class _FakeBle extends BleService {
     if (_isCmd(frame, RxCmd.transportType, RxCmd.fileHeadId)) {
       final fileId = _frameFileId(frame);
       final gate = _startGates[fileId];
-      if (gate != null) await gate.future;
+      if (gate != null) {
+        final entered = _startEntered[fileId];
+        if (entered != null && !entered.isCompleted) entered.complete();
+        await gate.future;
+      }
       // A real device answers a 1A/07 start with a 1A/07 head. Emit the short
       // (no-key) head synchronously before this write future completes, so its
       // stream delivery is queued before the live state is published. Deferring
@@ -237,6 +246,18 @@ class _FakeBle extends BleService {
   }
 
   int get startCount => writes.where(_isStartRecord).length;
+
+  int get listRequestCount => writes
+      .where((f) => _isCmd(f, RxCmd.transportTypeAlt, RxCmd.fileListId))
+      .length;
+
+  int liveStartWriteCount(int fileId) => writes
+      .where(
+        (f) =>
+            _isCmd(f, RxCmd.transportType, RxCmd.fileHeadId) &&
+            _frameFileId(f) == fileId,
+      )
+      .length;
 
   List<List<int>> get deleteFrames =>
       writes.where((f) => _isCmd(f, RxCmd.transportType, RxCmd.deleteId)).toList();
@@ -337,6 +358,32 @@ class _FakeBle extends BleService {
       );
 
   void emitListPage() => _emitListPageBytes(_listPageBytes());
+
+  /// An unsolicited `1A/0E` single page (no request generation).
+  ///
+  /// It uses 8 B entries (fileId + size) and the current-transport trailer,
+  /// unlike the requested `1B/0E` page whose entries also carry an end time.
+  void emitLegacyListPage() {
+    final entries = listEntries;
+    final data = ByteData(2 + entries.length * 8 + 8);
+    data.setUint16(0, entries.length, Endian.little);
+    var offset = 2;
+    for (final entry in entries.entries) {
+      data.setUint32(offset, entry.key, Endian.little);
+      offset += 4;
+      data.setUint32(offset, entry.value, Endian.little);
+      offset += 4;
+    }
+    data.setUint32(offset, listCurrentFileId ?? 0, Endian.little);
+    data.setUint32(offset + 4, listCurrentDuration ?? 0, Endian.little);
+    _emit(
+      _packet(
+        RxCmd.transportType,
+        RxCmd.fileListId,
+        payload: data.buffer.asUint8List(),
+      ),
+    );
+  }
 
   Future<void> _emitHeldListPage() async {
     final gate = _heldListGate;
@@ -474,6 +521,13 @@ Future<int> _beginAppTake(
     () => c.realtimeState.bytesReceived == sequences.length * 160,
     reason: 'bytes received for $fileId',
   );
+  if (sequences.isNotEmpty) {
+    await _expectFileLength(
+      _export(fileId),
+      sequences.length * 160,
+      reason: 'bytes written to disk for $fileId',
+    );
+  }
   final token = c.realtimeState.takeToken;
   expect(token, isNotNull, reason: 'the live session carries a take token');
   return token!;
@@ -551,13 +605,59 @@ Future<void> _until(
   bool Function() predicate, {
   Duration timeout = const Duration(seconds: 4),
   String? reason,
-}) async {  final deadline = DateTime.now().add(timeout);
+}) async {
+  final deadline = DateTime.now().add(timeout);
   while (!predicate()) {
     if (DateTime.now().isAfter(deadline)) {
       fail('timed out waiting for ${reason ?? 'condition'}');
     }
     await Future<void>.delayed(const Duration(milliseconds: 5));
   }
+}
+
+/// Emits a status frame and waits for the autoRealtime list request it arms.
+///
+/// A fixed sleep here lets the page response race the explicit refresh below
+/// when the machine is loaded; waiting for the request on the wire is
+/// deterministic.
+Future<void> _emitStatusAndAwaitAutoList(
+  _FakeBle ble,
+  int status, {
+  String? reason,
+}) async {
+  final before = ble.listRequestCount;
+  ble.emitStatus(status);
+  await _until(
+    () => ble.listRequestCount > before,
+    timeout: const Duration(seconds: 8),
+    reason: reason ?? 'status $status arms its autoRealtime list request',
+  );
+}
+
+/// Waits until [file] exists and holds exactly [expected] bytes, then asserts.
+///
+/// `IOSink.add` queues the slice asynchronously: the in-memory
+/// `bytesReceived` counter advances before the bytes reach the file, so a
+/// direct `length()` read after a counter wait races the file write under
+/// disk contention.
+Future<void> _expectFileLength(
+  File file,
+  int expected, {
+  String? reason,
+  Duration timeout = const Duration(seconds: 5),
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!(file.existsSync() && file.lengthSync() == expected)) {
+    if (DateTime.now().isAfter(deadline)) {
+      final actual = file.existsSync() ? '${file.lengthSync()} bytes' : 'missing';
+      fail(
+        '${reason ?? 'file length'}: expected $expected bytes in '
+        '${p.basename(file.path)}, got $actual',
+      );
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  expect(await file.length(), expected, reason: reason);
 }
 
 void main() {
@@ -646,8 +746,7 @@ void main() {
     // across the pause (40 → 41): this must append. Stage the inventory
     // *before* the status frame: it arms its own list generation.
     _stageList(ble, fileId: fileId, sizeBytes: 320, duration: 41);
-    ble.emitStatus(1);
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await _emitStatusAndAwaitAutoList(ble, 1);
     await _reportList(c, ble, fileId: fileId, sizeBytes: 320, duration: 41);
     await _until(
       () => c.realtimeState.active && c.realtimeState.fileId == fileId,
@@ -668,6 +767,11 @@ void main() {
     await _until(
       () => c.realtimeState.bytesReceived == 480,
       reason: 'the continued slice is appended',
+    );
+    await _expectFileLength(
+      path,
+      480,
+      reason: 'the continued slice reached disk',
     );
     final bytes = await path.readAsBytes();
     expect(bytes.length, 480);
@@ -729,8 +833,7 @@ void main() {
     // the counter moved backwards, so the append can no longer be proven.
     // Stage it before the status frame, which arms its own list request.
     _stageList(ble, fileId: fileId, sizeBytes: 320, duration: 39);
-    ble.emitStatus(1);
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await _emitStatusAndAwaitAutoList(ble, 1);
     await _reportList(c, ble, fileId: fileId, sizeBytes: 320, duration: 39);
     await _until(
       () => c.realtimeState.active && c.realtimeState.fileId == fileId,
@@ -756,9 +859,102 @@ void main() {
 
     ble.emitSlice(0, fill: 0x22);
     await _until(() => c.realtimeState.bytesReceived == 160);
-    expect(await path.length(), 160);
+    await _expectFileLength(path, 160);
     expect(await quarantined.single.length(), 320,
         reason: 'the fresh append never touches the quarantined bytes');
+
+    ble.emitFileDone();
+    await _until(() => !c.realtimeState.active);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(ble.deleteFrames, isEmpty);
+    expect(c.pendingDeviceDeleteCount, 0);
+  }, timeout: const Timeout(Duration(seconds: 40)));
+
+  test('① a second inventory page while the fresh start is in flight is a '
+      'no-op', () async {
+    // The unproven fresh start retires the App token after its request was
+    // queued. A second list response arriving in that window used to queue a
+    // duplicate start for the same file: the runner then superseded and
+    // quarantined the sink the first attempt had just opened.
+    final fileId = _newFileId();
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final c = _controller(ble, store);
+    final token = await _beginAppTake(
+      c,
+      ble,
+      fileId: fileId,
+      sequences: const [0, 1],
+    );
+    final path = _export(fileId);
+    await _expectFileLength(path, 320, reason: 'the first take wrote 320 bytes');
+
+    await _reportList(c, ble, fileId: fileId, sizeBytes: 320, duration: 40);
+    ble.emitStatus(2);
+    await _until(
+      () => c.recordingPaused,
+      timeout: const Duration(seconds: 8),
+      reason: 'the pause claim is confirmed',
+    );
+    await _until(
+      () => !c.realtimeState.active,
+      timeout: const Duration(seconds: 8),
+      reason: 'the long pause finalized the first sink',
+    );
+    expect(store.identityForToken(token)!.phase, TakePhase.paused);
+
+    final startsBefore = ble.liveStartWriteCount(fileId);
+    ble.blockStartFor(fileId);
+    _stageList(ble, fileId: fileId, sizeBytes: 320, duration: 39);
+    await _emitStatusAndAwaitAutoList(ble, 1);
+    await _until(
+      () => ble.startBlockedFor(fileId),
+      timeout: const Duration(seconds: 8),
+      reason: 'the fresh 1A/07 start is held on the wire',
+    );
+    expect(ble.liveStartWriteCount(fileId), startsBefore + 1);
+
+    // Another inventory page naming the same file arrives while the
+    // retired-token start is still in flight. It must not queue another start.
+    // The `1A/0E` page is delivered directly so it does not wait behind the
+    // held `1A/07` on the serial wire.
+    _stageList(ble, fileId: fileId, sizeBytes: 320, duration: 39);
+    ble.emitLegacyListPage();
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      c.liveStartRunnerIdleForTesting,
+      isFalse,
+      reason: 'the held start attempt still owns the runner',
+    );
+
+    ble.releaseStartFor(fileId);
+    await _until(
+      () => c.realtimeState.active && c.realtimeState.fileId == fileId,
+      timeout: const Duration(seconds: 8),
+      reason: 'the held fresh start goes live',
+    );
+    await _until(
+      () => c.liveStartRunnerIdleForTesting,
+      timeout: const Duration(seconds: 8),
+      reason: 'the live-start runner settled',
+    );
+    expect(
+      ble.liveStartWriteCount(fileId),
+      startsBefore + 1,
+      reason: 'the overlapping page must not queue a second 1A/07 start',
+    );
+    expect(c.realtimeState.resumedSession, isFalse);
+    expect(c.realtimeState.bytesReceived, 0);
+    expect(c.realtimeState.identityUnproven, isTrue);
+    expect(_quarantinedFiles(fileId), hasLength(1));
+    expect(await path.length(), 0, reason: 'the fresh session starts empty');
+    expect(store.identityForToken(token)!.phase, TakePhase.superseded);
+
+    ble.emitSlice(0, fill: 0x22);
+    await _until(() => c.realtimeState.bytesReceived == 160);
+    await _expectFileLength(path, 160);
+    expect(_quarantinedFiles(fileId).single.lengthSync(), 320);
 
     ble.emitFileDone();
     await _until(() => !c.realtimeState.active);
@@ -802,8 +998,7 @@ void main() {
     );
 
     _stageList(ble, fileId: fileId, sizeBytes: 160, duration: 0);
-    ble.emitStatus(1);
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await _emitStatusAndAwaitAutoList(ble, 1);
     await _reportList(c, ble, fileId: fileId, sizeBytes: 160, duration: 0);
     await _until(
       () => c.realtimeState.active && c.realtimeState.fileId == fileId,
@@ -817,7 +1012,7 @@ void main() {
 
     ble.emitSlice(1, fill: 0x44);
     await _until(() => c.realtimeState.bytesReceived == 320);
-    expect(await path.length(), 320);
+    await _expectFileLength(path, 320);
 
     await c.stopRecord();
     ble.emitStatus(0);
@@ -1023,7 +1218,7 @@ void main() {
 
     ble.emitSlice(0, fill: 0x55);
     await _until(() => c.realtimeState.bytesReceived == 160);
-    expect(await path.length(), 160);
+    await _expectFileLength(path, 160);
 
     // The App take exists but is not this background file's owner: the realtime
     // token is negative and a `done` can never justify a delete.
@@ -1036,7 +1231,7 @@ void main() {
     expect(ble.deleteFrames, isEmpty);
     expect(c.pendingDeviceDeleteCount, 0);
     expect(c.deviceDeleteStatusForFileId(fileId), isNull);
-    expect(await path.length(), 160);
+    await _expectFileLength(path, 160);
     expect(await quarantined.single.length(), 320);
   });
 
@@ -1111,7 +1306,7 @@ void main() {
 
     ble.emitSlice(0, fill: 0x66);
     await _until(() => c.realtimeState.bytesReceived == 160);
-    expect(await path.length(), 160);
+    await _expectFileLength(path, 160);
 
     // The stream token is a background token; the device `done` cannot delete.
     ble.emitStatus(0);
@@ -1233,7 +1428,7 @@ void main() {
       () => c.realtimeState.bytesReceived == 320,
       reason: 'the resumed slice is appended',
     );
-    expect(await _export(fileB).length(), 320);
+    await _expectFileLength(_export(fileB), 320);
 
     await c.stopRecord();
     ble.emitStatus(0);
@@ -1414,8 +1609,7 @@ void main() {
     // Device-key continue on the *same* file; the duration grew 40 -> 41, which
     // is the expected pause/resume shape and must append.
     _stageList(ble, fileId: fileB, sizeBytes: 160, duration: 41);
-    ble.emitStatus(1);
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await _emitStatusAndAwaitAutoList(ble, 1);
     await _reportList(c, ble, fileId: fileB, sizeBytes: 160, duration: 41);
     await _until(
       () => c.realtimeState.active && c.realtimeState.fileId == fileB,
@@ -1437,6 +1631,11 @@ void main() {
     await _until(
       () => c.realtimeState.bytesReceived == 320,
       reason: 'the continued slice is appended',
+    );
+    await _expectFileLength(
+      _export(fileB),
+      320,
+      reason: 'the continued slice reached disk',
     );
     final bytes = await _export(fileB).readAsBytes();
     expect(bytes.length, 320);
@@ -1574,7 +1773,7 @@ void main() {
       () => c.realtimeState.bytesReceived == 480,
       reason: 'the resumed slice is appended',
     );
-    expect(await _export(fileB).length(), 480);
+    await _expectFileLength(_export(fileB), 480);
 
     await c.stopRecord();
     ble.emitStatus(0);
@@ -1651,8 +1850,7 @@ void main() {
     // proved this take reached live, and the device still reports this exact
     // file with a growing duration (40 -> 41): append the old export.
     _stageList(ble, fileId: fileId, sizeBytes: 320, duration: 41);
-    ble.emitStatus(1);
-    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await _emitStatusAndAwaitAutoList(ble, 1);
     await _reportList(c, ble, fileId: fileId, sizeBytes: 320, duration: 41);
     await _until(
       () => c.realtimeState.active && c.realtimeState.fileId == fileId,
@@ -1678,6 +1876,11 @@ void main() {
     await _until(
       () => c.realtimeState.bytesReceived == 480,
       reason: 'the continued slice is appended',
+    );
+    await _expectFileLength(
+      _export(fileId),
+      480,
+      reason: 'the continued slice reached disk',
     );
     final bytes = await _export(fileId).readAsBytes();
     expect(bytes.length, 480);
@@ -1762,7 +1965,7 @@ void main() {
 
     ble.emitSlice(0, fill: 0x55);
     await _until(() => c.realtimeState.bytesReceived == 160);
-    expect(await _export(fileId).length(), 160);
+    await _expectFileLength(_export(fileId), 160);
     expect(await quarantined.single.length(), 320);
 
     await c.stopRecord();
@@ -1952,7 +2155,7 @@ void main() {
 
     ble.emitSlice(2, fill: 0x22);
     await _until(() => c.realtimeState.bytesReceived == 480);
-    expect(await _export(fileId).length(), 480);
+    await _expectFileLength(_export(fileId), 480);
 
     ble.emitFileDone();
     await _until(() => !c.realtimeState.active);
@@ -2039,7 +2242,7 @@ void main() {
     expect(await firstQuarantine.single.length(), 320);
     ble.emitSlice(0, fill: 0x22);
     await _until(() => c.realtimeState.bytesReceived == 160);
-    expect(await path.length(), 160);
+    await _expectFileLength(path, 160);
 
     // Deliver the old status0 page now. Its generation predates B's `01`, so
     // it may neither become B's identity nor supply A's 120.
@@ -2094,7 +2297,7 @@ void main() {
 
     ble.emitSlice(1, fill: 0x33);
     await _until(() => c.realtimeState.bytesReceived == 320);
-    expect(await path.length(), 320);
+    await _expectFileLength(path, 320);
     expect(await _quarantinedFiles(fileId).single.length(), 320);
 
     await c.stopRecord();
@@ -2163,7 +2366,7 @@ void main() {
 
     ble.emitSlice(0, fill: 0x55);
     await _until(() => c.realtimeState.bytesReceived == 160);
-    expect(await path.length(), 160);
+    await _expectFileLength(path, 160);
     expect(await quarantined.single.length(), 320);
 
     await c.stopRecord();
@@ -2240,7 +2443,7 @@ void main() {
 
     ble.emitSlice(0, fill: 0x55);
     await _until(() => c.realtimeState.bytesReceived == 160);
-    expect(await path.length(), 160);
+    await _expectFileLength(path, 160);
     expect(await quarantined.single.length(), 320);
 
     ble.emitStatus(0);
@@ -2347,7 +2550,7 @@ void main() {
 
     ble.emitSlice(2, fill: 0x33);
     await _until(() => c.realtimeState.bytesReceived == 480);
-    expect(await path.length(), 480);
+    await _expectFileLength(path, 480);
 
     await c.stopRecord();
     ble.emitStatus(0);
@@ -2486,7 +2689,7 @@ void main() {
 
     ble.emitSlice(0, fill: 0x22);
     await _until(() => c.realtimeState.bytesReceived == 160);
-    expect(await path.length(), 160);
+    await _expectFileLength(path, 160);
     final newBytes = await path.readAsBytes();
     expect(newBytes.first, 0xbc);
     expect(newBytes.skip(1).every((value) => value == 0x22), isTrue);
@@ -2582,7 +2785,7 @@ void main() {
 
     ble.emitSlice(0, fill: 0x33);
     await _until(() => c.realtimeState.bytesReceived == 160);
-    expect(await path.length(), 160);
+    await _expectFileLength(path, 160);
     expect(await quarantined.single.length(), 320);
 
     ble.emitFileDone();
@@ -2638,7 +2841,7 @@ void main() {
 
     ble.emitSlice(2, fill: 0x44);
     await _until(() => c.realtimeState.bytesReceived == 480);
-    expect(await path.length(), 480);
+    await _expectFileLength(path, 480);
 
     // Long pause: the settle closes the sink. An explicit App resume is the
     // App-take policy branch and must still append.
@@ -2672,7 +2875,7 @@ void main() {
 
     ble.emitSlice(3, fill: 0x55);
     await _until(() => c.realtimeState.bytesReceived == 640);
-    expect(await path.length(), 640);
+    await _expectFileLength(path, 640);
 
     // Real stop: the take is terminal. A new take on the same id must open
     // fresh (old bytes quarantined), never resume the finished take.
@@ -2706,7 +2909,7 @@ void main() {
 
     ble.emitSlice(0, fill: 0x66);
     await _until(() => c.realtimeState.bytesReceived == 160);
-    expect(await path.length(), 160);
+    await _expectFileLength(path, 160);
     expect(await quarantined.single.length(), 640);
 
     await c.stopRecord();
@@ -2790,7 +2993,7 @@ void main() {
 
     ble.emitSlice(2, fill: 0x77);
     await _until(() => c.realtimeState.bytesReceived == 480);
-    expect(await path.length(), 480);
+    await _expectFileLength(path, 480);
 
     ble.emitFileDone();
     await _until(() => !c.realtimeState.active);
@@ -2847,7 +3050,7 @@ void main() {
       reason: 'the arm/trailer path never mints an extra device take',
     );
     expect(c.realtimeState.takeToken, token);
-    expect(await _export(fileId).length(), 480);
+    await _expectFileLength(_export(fileId), 480);
 
     // A real device stop is terminal for this very token; auto-delete is off.
     ble.emitStatus(0);
@@ -3020,6 +3223,11 @@ void main() {
           'resumed 41 is not written as a live phase and never becomes A 120',
     );
     expect(resumed.phase, TakePhase.paused);
+    await _expectFileLength(
+      _export(fileId),
+      640,
+      reason: 'the resumed slice reached disk',
+    );
     final bytes = await _export(fileId).readAsBytes();
     expect(bytes.length, 640);
     expect(bytes[0], 0xbc);

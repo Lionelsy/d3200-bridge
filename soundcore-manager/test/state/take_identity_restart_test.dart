@@ -345,6 +345,13 @@ Future<void> _beginAppTake(
     () => c.realtimeState.bytesReceived == sequences.length * 160,
     reason: 'bytes received for $fileId',
   );
+  if (sequences.isNotEmpty) {
+    await _expectFileLength(
+      _export(fileId),
+      sequences.length * 160,
+      reason: 'bytes written to disk for $fileId',
+    );
+  }
 }
 
 /// App stop (`0x82 00`) → status 0 → 1A0A `done`.
@@ -397,6 +404,32 @@ Future<void> _untilAsync(
     }
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
+}
+
+/// Waits until [file] exists and holds exactly [expected] bytes, then asserts.
+///
+/// `IOSink.add` queues the slice asynchronously: the in-memory
+/// `bytesReceived` counter advances before the bytes reach the file, so a
+/// direct `length()` read after a counter wait races the file write under
+/// disk contention.
+Future<void> _expectFileLength(
+  File file,
+  int expected, {
+  String? reason,
+  Duration timeout = const Duration(seconds: 5),
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!(file.existsSync() && file.lengthSync() == expected)) {
+    if (DateTime.now().isAfter(deadline)) {
+      final actual = file.existsSync() ? '${file.lengthSync()} bytes' : 'missing';
+      fail(
+        '${reason ?? 'file length'}: expected $expected bytes in '
+        '${p.basename(file.path)}, got $actual',
+      );
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  expect(await file.length(), expected, reason: reason);
 }
 
 void main() {
@@ -530,6 +563,11 @@ void main() {
       () => c2.realtimeState.bytesReceived == 480,
       reason: 'the appended slice belongs to the same export',
     );
+    await _expectFileLength(
+      path,
+      480,
+      reason: 'the appended slice reached disk',
+    );
     final bytes = await path.readAsBytes();
     expect(bytes.length, 480);
     for (var frame = 0; frame < 3; frame++) {
@@ -609,7 +647,7 @@ void main() {
 
     ble2.emitSlice(0, fill: 0x22);
     await _until(() => c2.realtimeState.bytesReceived == 160);
-    expect(await path.length(), 160);
+    await _expectFileLength(path, 160);
   });
 
   test('③ a device-key take after a restart reuses the id as fresh', () async {
@@ -753,7 +791,7 @@ void main() {
 
     ble2.emitSlice(0, fill: 0x44);
     await _until(() => c2.realtimeState.bytesReceived == 160);
-    expect(await _export(fileId).length(), 160);
+    await _expectFileLength(_export(fileId), 160);
     expect(await quarantined.single.length(), 320);
 
     // The new device take is still never a delete candidate.
@@ -875,7 +913,7 @@ void main() {
     expect(ble2.deleteFrames, isEmpty);
     expect(c2.pendingDeviceDeleteCount, 0);
     expect(c2.deviceDeleteStatusForFileId(fileId), isNull);
-    expect(await _export(fileId).length(), 480);
+    await _expectFileLength(_export(fileId), 480);
   });
 
   test('⑥ a disposed fake link drops timers that were already queued',

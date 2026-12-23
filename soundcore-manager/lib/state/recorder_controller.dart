@@ -2971,6 +2971,10 @@ class RecorderController extends ChangeNotifier {
   /// replaces the queued one and the runner picks it up after the current
   /// attempt settles.
   Future<void>? _liveStartRunning;
+
+  /// Whether the live-start runner has no queued or in-flight attempt.
+  @visibleForTesting
+  bool get liveStartRunnerIdleForTesting => _liveStartRunning == null;
   int? _liveStartQueuedFileId;
 
   /// Take token that owns [_liveStartQueuedFileId].
@@ -5567,7 +5571,10 @@ class RecorderController extends ChangeNotifier {
     return _startRecordChecked();
   }
 
-  static const Duration _takeIdentityWriteBudget = Duration(milliseconds: 150);
+  // The atomic journal write fsyncs a temp file and copies/renames `.bak`;
+  // under concurrent CI disk load it can exceed 150 ms. Keep the start
+  // write-ahead flush bounded without giving up on a slow disk.
+  static const Duration _takeIdentityWriteBudget = Duration(seconds: 1);
 
   Future<void> pauseRecord() async {
     if (!recording) {

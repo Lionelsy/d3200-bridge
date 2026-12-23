@@ -1207,7 +1207,7 @@ void main() {
       await _pump(200);
       final fileA = _export(a);
       expect(await fileA.exists(), isTrue, reason: 'A.opus must survive');
-      expect(await fileA.length(), 160);
+      await _expectFileLength(fileA, 160);
     },
     timeout: const Timeout(Duration(seconds: 30)),
   );
@@ -1388,7 +1388,7 @@ void main() {
     await _pump(200);
     final fileB = _export(b);
     expect(await fileB.exists(), isTrue, reason: 'B.opus must exist');
-    expect(await fileB.length(), 320);
+    await _expectFileLength(fileB, 320);
   }, timeout: const Timeout(Duration(seconds: 40)));
 
   // ── 7a. ECDH gate (ordering) ─────────────────────────────────────────
@@ -2198,7 +2198,7 @@ void main() {
         reason: 'the same take is appended, never quarantined',
       );
       await _pump(100);
-      expect(await _export(fileId).length(), 480);
+      await _expectFileLength(_export(fileId), 480);
     },
     timeout: const Timeout(Duration(seconds: 30)),
   );
@@ -2277,7 +2277,7 @@ void main() {
         () => c.realtimeState.bytesReceived == 480,
         reason: 'the continued slice is appended',
       );
-      expect(await _export(fileId).length(), 480);
+      await _expectFileLength(_export(fileId), 480);
 
       await c.stopRecord();
       ble.emitStatus(0);
@@ -2373,7 +2373,7 @@ void main() {
         () => c.realtimeState.bytesReceived == 480,
         reason: 'the continued slice is appended',
       );
-      expect(await _export(fileId).length(), 480);
+      await _expectFileLength(_export(fileId), 480);
 
       await c.stopRecord();
       ble.emitStatus(0);
@@ -2501,7 +2501,7 @@ void main() {
         () => c.realtimeState.bytesReceived == 160,
         reason: 'the fresh take accepts its own slice',
       );
-      expect(await path.length(), 160);
+      await _expectFileLength(path, 160);
       expect(await quarantined.single.length(), 320);
 
       await c.stopRecord();
@@ -2580,7 +2580,7 @@ void main() {
         () => c.realtimeState.bytesReceived == 480,
         reason: 'the continued slice is appended',
       );
-      expect(await _export(fileId).length(), 480);
+      await _expectFileLength(_export(fileId), 480);
 
       // The pause settle must have been disarmed: the take stays live past the
       // original 2 s window.
@@ -2833,6 +2833,32 @@ Future<void> _until(
     }
     await Future<void>.delayed(const Duration(milliseconds: 5));
   }
+}
+
+/// Waits until [file] exists and holds exactly [expected] bytes, then asserts.
+///
+/// `IOSink.add` queues the slice asynchronously: the in-memory
+/// `bytesReceived` counter advances before the bytes reach the file, so a
+/// direct `length()` read after a counter wait races the file write under
+/// disk contention.
+Future<void> _expectFileLength(
+  File file,
+  int expected, {
+  String? reason,
+  Duration timeout = const Duration(seconds: 5),
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!(file.existsSync() && file.lengthSync() == expected)) {
+    if (DateTime.now().isAfter(deadline)) {
+      final actual = file.existsSync() ? '${file.lengthSync()} bytes' : 'missing';
+      fail(
+        '${reason ?? 'file length'}: expected $expected bytes in '
+        '${p.basename(file.path)}, got $actual',
+      );
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  expect(await file.length(), expected, reason: reason);
 }
 
 // ── frame helpers ────────────────────────────────────────────────────────
