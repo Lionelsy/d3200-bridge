@@ -6,7 +6,7 @@
 
 ## 适用范围
 
-- 已经使用或准备使用 `D3200Bridge-Installer.pkg` / `D3200Mic-Driver.pkg` 的读者请直接看 [INSTALL.md](../INSTALL.md)；目标机器不需要 Xcode、Flutter、CocoaPods 或任何开发环境：当前 `v1.4.0` Release 与从当前 `main` 源码构建的 pkg 要求 macOS 14.0 及以上、仅 Apple Silicon（arm64）；legacy `v1.3.0` Release 的 pkg 支持 macOS 12 及以上的 Apple Silicon 与 Intel Mac（universal）；两者都需要管理员密码。
+- 已经使用或准备使用 `D3200Bridge-Installer.pkg` / `D3200Mic-Driver.pkg` 的读者请直接看 [INSTALL.md](../INSTALL.md)；目标机器不需要 Xcode、Flutter、CocoaPods 或任何开发环境：当前 `v1.5.0` Release 与从当前 `main` 源码构建的 pkg 要求 macOS 14.0 及以上、仅 Apple Silicon（arm64）；legacy `v1.3.0` Release 的 pkg 支持 macOS 12 及以上的 Apple Silicon 与 Intel Mac（universal）；两者都需要管理员密码。
 - 本文面向需要自行构建或本机调试的开发者：从干净检出构建驱动、App、helper 与安装包，不执行安装、不运行 `sudo`，也不修改 `/Applications` 或 HAL 目录。
 - 产品身份以打包配置为准：App 为 `D3200 Bridge`（bundle ID `io.github.lionelsy.d3200bridge`）；驱动为 `D3200Mic.driver`（bundle ID `io.github.lionelsy.d3200mic.driver`，可执行文件 `D3200Mic`，图标 `D3200Mic.icns`，内部 `CFBundleName` 为 `D3200 Mic`）；虚拟麦克风与蓝牙设备显示名都为 `soundcore Work`，两者同名但是两个不同对象。
 - 安装、首次配置、升级与迁移、Gatekeeper 放行与卸载均以 [INSTALL.md](../INSTALL.md) 为准；部署机验收、30 分钟 soak 与回滚见 [packaging/README.md](../packaging/README.md#部署机验收soak-与回滚)。
@@ -24,7 +24,7 @@
 | Swift MLX helper 构建输入 | `engine/build-helper.sh`（由 `packaging/build-engine.sh` 调用）需要 git、curl、tar、unzip、shasum、lipo、codesign；检出固定 tag 的 `mlx-swift` 0.33.1（`4838dd67…`）与 `mlx-audio-swift` v0.2.2（`ea001a10…`）、应用 `engine/patches/` 两处补丁、下载并校验官方预编译 `Cmlx.xcframework`（SHA-256 `096f91a34e760cf1b255a9c9bcad4131f9a6b856bb2ea0b460ce353d4610531d`）到 `engine/.build/` 本地缓存，再用 `--force-resolved-versions` 按 `engine/Package.resolved` 构建。**不需要 CMake，也不调用 `xcrun metal` / 不依赖 Metal Toolchain** |
 | 网络 | 首次构建需要联网访问 pub.dev、CocoaPods 源、GitHub（SwiftPM 固定依赖与 `Cmlx.xcframework` 固定输入；不下载模型权重） |
 | 可选 ffmpeg | 仅用于桥接自测生成 48 kHz 测试音，不参与正式构建 |
-| 运行目标 | `v1.4.0` Release 与从当前 `main` 构建的产物部署目标为 **macOS 14.0 及以上**，仅支持 **Apple Silicon（arm64）**；App、驱动、桥接与 `pcm2text` helper 均为 arm64-only（`vtool -show-build` minos 14.0），不生成 x86_64 切片、不支持 Intel Mac。legacy `v1.3.0` tag 的发布二进制按其冻结源码构建，为 universal、macOS 12.0+ |
+| 运行目标 | `v1.5.0` Release 与从当前 `main` 构建的产物部署目标为 **macOS 14.0 及以上**，仅支持 **Apple Silicon（arm64）**；App、驱动、桥接与 `pcm2text` helper 均为 arm64-only（`vtool -show-build` minos 14.0），不生成 x86_64 切片、不支持 Intel Mac。legacy `v1.3.0` tag 的发布二进制按其冻结源码构建，为 universal、macOS 12.0+ |
 | 签名 | 不需要 Apple Developer 账号、证书或 Team ID；App 与驱动为 ad-hoc 签名，pkg 未签名、未公证 |
 | 平台 | 仅支持 macOS；不支持 Windows 或 Linux（桥接依赖 AVFoundation / CoreAudio，驱动是 macOS HAL 插件） |
 
@@ -55,7 +55,7 @@
 - 不要在 `soundcore-manager/` 等子目录里执行这两条命令，也不要在它们之前手动运行 `cd soundcore-manager && flutter build macos --release`。
 - 版本号默认从 `soundcore-manager/pubspec.yaml` 的 `version` 解析（当前 `1.5.0+16` 得到短版本 `1.5.0` 与构建号 `16`），不需要手动改版本号；`VERSION` 与 `BUILD_NUMBER` 仅供一次性覆盖，格式非法时脚本直接失败。
 - 构建前 `build-driver.sh` 会把 `dist/` 里不匹配当前产品名的旧 App 或安装包移到 `dist/archive/<时间戳>/`，归档目录里的包不要双击。
-- `build-installer.sh` 末尾会自动运行 `./packaging/verify-r4.sh --require-deployable`；失败时脚本删除 `dist/build-manifest.txt` 与 `dist/SHA256SUMS` 并返回非零，这份 `dist/` 不能用于安装或验收。
+- `build-installer.sh` 末尾会自动运行 `./packaging/verify.sh --deployable`；失败时脚本删除 `dist/build-manifest.txt` 与 `dist/SHA256SUMS` 并返回非零，这份 `dist/` 不能用于安装或验收。
 - 首次构建需要网络下载 Flutter、CocoaPods 依赖，以及 `build-engine.sh` / `engine/build-helper.sh` 所需的固定 SwiftPM 依赖与官方预编译 `Cmlx.xcframework`（不下载模型权重）；构建过程不需要启动 App、不需要连接录音豆、也不需要预先安装驱动。
 
 ## 为什么用 --build-app
@@ -77,7 +77,7 @@ dist/D3200Bridge-Installer.pkg   # 一键安装：驱动 + App（arm64-only，ma
 dist/D3200Mic-Driver.pkg         # 只含虚拟麦克风驱动（arm64-only，macOS 14.0+）
 dist/INSTALL-NOTES.txt           # 给最终用户的安装说明
 dist/uninstall.sh                # 卸载脚本（与 packaging/uninstall.sh 逐字节一致）
-dist/build-manifest.txt          # 构建指纹；仅自检与 --require-deployable 通过时保留
+dist/build-manifest.txt          # 构建指纹；仅自检与 --deployable 通过时保留
 dist/SHA256SUMS                  # 本机构建 dist 的校验清单
 dist/r4/D3200Mic.driver          # arm64 驱动 bundle（macOS 14.0+）
 dist/r4/D3200Mic-Driver.pkg      # 驱动包（与顶层同名包内容等价）
@@ -86,8 +86,8 @@ dist/r4/pcm2text-libs/           # 固定两个 sidecar：Cmlx.framework 与 lib
 ```
 
 - `dist/archive/<YYYYmmdd-HHMMSS>/` 是构建前隔离的旧产物，不要双击。
-- 本机构建不是发布资产：Release 资产由 GitHub Actions 从冻结 tag/SHA 构建，先上传 Draft，再由维护者人工发布；不要手工上传本机 `dist/`。当前 `pubspec.yaml` 版本为 `1.5.0+16`（准备中的发布 tag `v1.5.0`，尚未创建、尚未推送、尚未发布）；已发布 tag `v1.4.0`（`1.4.0+15`，提交 `a30abf7`）与 legacy 发布 tag `v1.3.0`（提交 `f3fab08`）均已存在且不可移动，其中 legacy 发布二进制为 universal、macOS 12.0+，首个公开版本 `1.1.5` 为仅源码发布；发布流程与资产清单见 [RELEASING.md](RELEASING.md)。
-- `SHA256SUMS` 只用于本机构建的 `dist/`，覆盖一键包、驱动包、安装说明、`uninstall.sh` 与存在的 `build-manifest.txt`，不要与 Release 的 `SHA256SUMS.txt` 混用；`--require-deployable` 在安装前仍是整份 `dist/` 的最终门禁，脚本细节见 [packaging/README.md](../packaging/README.md)。
+- 本机构建不是发布资产：Release 资产由 GitHub Actions 从冻结 tag/SHA 构建，先上传 Draft，再由维护者人工发布；不要手工上传本机 `dist/`。当前 `pubspec.yaml` 版本为 `1.5.0+16`（已发布 tag `v1.5.0`，提交 `dfade6b`，2026-12-24 发布为 Latest；`macOS CI` Run `51542066046`、候选构建 Run `51545978606`（13m26s）、Draft 上传 Run `51548520184` 均通过，14/14 资产）；已发布 tag `v1.4.0`（`1.4.0+15`，提交 `a30abf7`）与 legacy 发布 tag `v1.3.0`（提交 `f3fab08`）均已存在且不可移动，其中 legacy 发布二进制为 universal、macOS 12.0+，首个公开版本 `1.1.5` 为仅源码发布；发布流程与资产清单见 [RELEASING.md](RELEASING.md)。
+- `SHA256SUMS` 只用于本机构建的 `dist/`，覆盖一键包、驱动包、安装说明、`uninstall.sh` 与存在的 `build-manifest.txt`，不要与 Release 的 `SHA256SUMS.txt` 混用；`--deployable` 在安装前仍是整份 `dist/` 的最终门禁，脚本细节见 [packaging/README.md](../packaging/README.md)。
 - App 与 `dist/` 在构建时从仓库根复制 `LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES/`；缺少这些材料时打包脚本在签名前拒绝出包。
 
 ## 内置 helper 启动参数
@@ -178,7 +178,7 @@ ffmpeg -re -f s16le -ar 48000 -ac 1 -i ./tone48k.raw -f s16le - | ./pcm2blackhol
 | `release app not found`，或提示 AOT 缺 `helper args parent-pid` / `--parent-pid` | 尚未构建 Release App，或现有 App 是旧版 App 产物；改用 `./packaging/build-installer.sh --build-app`。 |
 | `--build-app` 与显式 `APP_SRC` 同时出现被拒绝 | 两者互斥；去掉 `APP_SRC`，或去掉 `--build-app` 复用该 Release App。 |
 | `driver bundle not found`，或提示先运行 `build-driver.sh` | 尚未构建驱动；先执行 `./packaging/build-driver.sh`，再运行 `build-installer.sh --build-app`。 |
-| `verify-r4.sh --require-deployable` 失败 | 脚本已删除 `dist/build-manifest.txt` 与 `dist/SHA256SUMS`，这份 `dist/` 不可安装；按输出修复后从仓库根目录重跑两条构建命令。 |
+| `verify.sh --deployable` 失败 | 脚本已删除 `dist/build-manifest.txt` 与 `dist/SHA256SUMS`，这份 `dist/` 不可安装；按输出修复后从仓库根目录重跑两条构建命令。 |
 | Xcode / Swift 版本不足，或 `build-helper.sh` 报固定依赖/校验失败 | 构建 helper 需要 Xcode ≥ 26.4（Swift ≥ 6.3；Swift 6.3 自 Xcode 26.4 起提供，构建机需 macOS 26.2 及以上）；`Cmlx.xcframework` 必须匹配固定的 0.33.1 SHA-256，`mlx-swift` / `mlx-audio-swift` 必须位于固定 tag 的提交。检查 `xcodebuild -version`、`swift --version` 与网络（首次构建需要联网获取固定输入；不需要 CMake，也不需要 Metal Toolchain）。 |
 | `flutter build macos` 在 `pod install` 阶段失败 | 检查 CocoaPods 是否已安装、首次构建是否能联网，并用 `flutter --version` 确认是 3.50.0 stable。 |
 | Debug App 内嵌 helper 仍是旧行为（例如不认 `--monitor-idle-sleep`） | `flutter build` 不会重嵌 helper；在仓库根目录运行 `./packaging/embed-debug-helper.sh`，Release 走 `--build-app`。 |
@@ -189,7 +189,7 @@ ffmpeg -re -f s16le -ar 48000 -ac 1 -i ./tone48k.raw -f s16le - | ./pcm2blackhol
 ## 构建安全与边界
 
 - 构建脚本只产出文件：不安装驱动或 App、不写入 `/Applications` 或 `/Library/Audio/Plug-Ins/HAL/`、不重载 CoreAudio、不需要 `sudo`。安装、升级、卸载与 Gatekeeper 放行只按 [INSTALL.md](../INSTALL.md) 或 [packaging/README.md](../packaging/README.md) 由你在自己的机器上执行。
-- 部署机的真机验收、30 分钟 soak 与回滚步骤见 [packaging/README.md](../packaging/README.md#部署机验收soak-与回滚)；离线构建、静态检查与单元测试不等于真机验收，BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、CoreAudio 实际输出与 30 分钟 soak 均未在构建流程中验证。当前 `v1.4.0` Release 与 `main` 源码为 arm64-only、macOS 14.0+ 构建（legacy `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+）；macOS 14 / 15 实机运行（App、驱动、桥接、`pcm2text` 与 `Cmlx.framework`/`libswiftCompatibilitySpan.dylib` 的分发形态）、真实 D3200 音频与真实权重转写同样未验证。
+- 部署机的真机验收、30 分钟 soak 与回滚步骤见 [packaging/README.md](../packaging/README.md#部署机验收soak-与回滚)；离线构建、静态检查与单元测试不等于真机验收，BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、CoreAudio 实际输出与 30 分钟 soak 均未在构建流程中验证。当前 `v1.5.0` Release 与 `main` 源码为 arm64-only、macOS 14.0+ 构建（legacy `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+）；macOS 14 / 15 实机运行（App、驱动、桥接、`pcm2text` 与 `Cmlx.framework`/`libswiftCompatibilitySpan.dylib` 的分发形态）、真实 D3200 音频与真实权重转写同样未验证。
 - 固件边界：03.56+ 的绑定密钥认证未实现，高于 04.92 基线未验证；构建成功不代表设备协议在所有固件上可用。
 - 发布边界：发布资产由 GitHub Actions 从冻结 tag/SHA 构建，先上传 Draft，再由维护者人工发布；App 与驱动为 ad-hoc 签名，pkg 未签名、未公证，没有 Apple Developer ID。不要为了安装或调试关闭 SIP 或 Gatekeeper，也不要手工把本机 `dist/` 上传为 Release。
 - 许可边界：本项目自有代码与文档采用 MIT（`Copyright (c) 2026 Lionelsy`）；上游 `soundcore-manager/` 保持 MIT（保留 `Copyright (c) 2026 Rocky Shi`）；`blackhole-src/` 中可构建驱动的代码与构建文件按 GPL-3.0-only 授权，该目录中的上游文档与品牌素材不由本项目重新许可，而 `blackhole-src/README.md` 是本项目重写的驱动说明、按 MIT 授权、不属于“上游文档与品牌素材不重新许可”之列；App 图标、App 内产品图、驱动图标与 BlackHole/Apple 图片不在本项目 MIT 或 GPL-3.0-only 的授予范围内，权利归各自权利人。

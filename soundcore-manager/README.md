@@ -122,7 +122,7 @@ flutter test
 自动删除判据与 take 身份、本地库与 ASR 客户端契约、本地转写 helper 监督 / 模型目录 / 模型
 商店边界、Wi-Fi 导出与续传竞态、实时电平与试音自检、应用内提醒与主窗口横幅的原生可见性、
 默认输入守卫、主题令牌、响应式布局与无障碍/键盘交互等。仓库另有离线门禁
-`packaging/verify-offline.sh`，会跑静态分析与全量测试；本目录的
+`packaging/verify.sh`（静态模式）与 `.github/workflows/ci.yml` 的 `flutter` job，会跑静态分析与全量测试；本目录的
 文档整理没有代替它执行。门禁口径见
 [../docs/contributing/verification.md](../docs/contributing/verification.md)。
 
@@ -179,7 +179,7 @@ SiliconFlow / Together / Mistral / 阿里云百炼等）、原生 `/inference` �
 可选功能，不属于麦克风链路。
 
 内置本地引擎（默认不启动、不下载权重；`v1.4.0` 起内置，legacy `v1.3.0` 发布包不含；当前
-`main` 源码版本为 `1.5.0+16`，准备中的 tag `v1.5.0` 尚未创建、尚未推送、尚未发布）：在
+`main` 源码版本为 `1.5.0+16`，已发布 tag `v1.5.0` 于 2026-12-24 发布为 Latest，14/14 资产）：在
 「设置 → 语音转文字 → 本地模型」可从 3 档 OSI 许可的 `mlx-community` MLX safetensors 模型目录中
 一键下载到 App 容器 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/model/`：
 `qwen3-asr-0.6b-8bit`（默认推荐，9 文件，约 1.01 GB，Apache-2.0）、

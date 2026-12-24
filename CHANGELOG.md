@@ -12,15 +12,20 @@
 
 - 首个公开版本是 **1.1.5**，源码版本 `1.1.5+7`（`soundcore-manager/pubspec.yaml` 的
   `version`）。
-- 当前源码版本是 `1.5.0+16`（同一 `version` 字段），准备中的发布 tag 为 `v1.5.0`
-  （尚未创建、尚未推送、尚未发布；目标平台为 Apple Silicon（arm64）与 macOS 14.0+），
-  发布前需按 `docs/RELEASING.md` 创建并推送该 tag；未发布前不得把它当作现有 Release。
+- 当前源码版本是 `1.5.0+16`（同一 `version` 字段）；已发布版本 `v1.5.0`（提交 `dfade6b`，
+  对应源码 `1.5.0+16`，2026-12-24 发布为 Latest；目标平台为 Apple Silicon（arm64）与
+  macOS 14.0+）的未签名二进制 Release 由 GitHub Actions 从该冻结 tag/SHA 构建（上传
+  Draft 后由维护者人工复核并手动发布；见下）。发布验证全绿：`macOS CI` Run
+  `51542066046`、候选构建 Run `51545978606`（13m26s）、Draft 上传 Run `51548520184`；
+  14/14 资产校验并上传，`D3200Bridge-Installer.pkg` 23,724,180 字节。
 - 已发布版本 `v1.4.0`（提交 `a30abf7`，对应源码 `1.4.0+15`，2026-12-23 发布为 Latest；
-  目标平台为 Apple Silicon（arm64）与 macOS 14.0+）的未签名二进制 Release 由 GitHub
-  Actions 从该冻结 tag/SHA 构建（上传 Draft 后由维护者人工复核并手动发布；见下）。
-  面向 Intel Mac 与 macOS 12/13 的 legacy 发布 tag `v1.3.0`（提交 `f3fab08`，对应源码
-  `1.3.0+14`）为 universal、macOS 12.0+，不含 `pcm2text`。`v1.4.0` 与 `v1.3.0` 两个 tag
-  均已存在且不可移动；准备中的 `v1.5.0` tag 尚未创建。
+  目标平台为 Apple Silicon（arm64）与 macOS 14.0+；`macOS CI` Run `51307652941`、
+  `Release build` Run `51323086459`、`Release upload` Run `51334611100` 均通过，14 个资产）
+  的未签名二进制 Release 由 GitHub Actions 从该冻结 tag/SHA 构建。面向 Intel Mac 与
+  macOS 12/13 的 legacy 发布 tag `v1.3.0`（提交 `f3fab08`，对应源码 `1.3.0+14`）为
+  universal、macOS 12.0+，不含 `pcm2text`。`v1.5.0`、`v1.4.0` 与 `v1.3.0` 三个 tag 均已
+  存在且不可移动；下一次发布需先升高 `pubspec.yaml` 的短版本号并按 `docs/RELEASING.md`
+  创建新 tag。
 - 公开历史从全新的单一根提交开始；此前只在本地出现过的版本与构建记录不在公开历史中，
   所以不列旧版本条目或提交号。
 - 本文件只记录代码与构建层面的变化。涉及 BLE 配对/电量、设备按键录音、自动删除、驱动重载
@@ -28,10 +33,43 @@
 
 ## [Unreleased]
 
+- **CI 与打包验证精简（离线验证）**：新增单一 `packaging/verify.sh`（静态模式：许可与
+  `pubspec.lock` / `LICENSES/pub-dependencies.tsv` 覆盖及 OSI 白名单、公开树卫生
+  `hygiene-allowlist.txt`、l10n 源码与 ARB 规则、`killall coreaudiod` 位置、产品身份/版本
+  同步、`shellcheck -S warning`；`--deployable`：App/驱动/帮助器架构与 minos、entitlements、
+  pcm2text sidecar 与 XKCP 检查、manifest/SHA256SUMS 与安装包 Distribution 身份）；删除
+  `verify-r4.sh`、`verify-license.sh`、`verify-offline.sh`、`verify-publish-snapshot.sh`、
+  `packaging/ci/{check-deps-license,run-packaging-tests,run-shellcheck}.sh` 与
+  `packaging/{tests,ci/tests}/`，同步保留脚本引用、`hygiene-allowlist.txt`、工具测试与公开
+  文档。`.github/workflows/ci.yml` 精简为 `hygiene`（`ubuntu-24.04`，确保 shellcheck 并运行
+  `bash packaging/verify.sh --require-shellcheck`）、`changes`（轻量 `git diff` 路径过滤）、
+  `flutter`（`macos-26`，`soundcore-manager/**` 或自身改动 / PR / `workflow_dispatch` 时跑
+  `flutter pub get --enforce-lockfile`、gen-l10n 新鲜度、analyze、全量
+  `flutter test --concurrency=3` 与独立 `TMPDIR` 断言）和 `native`（`macos-26`，仅
+  `bridge/**`、`engine/**`、`blackhole-src/**`、`packaging/build-*.sh`、
+  `packaging/ci/check-helper-arch.sh` 或自身改动 / `workflow_dispatch` 时跑桥接编译/
+  `--self-test`/`bridge/tests/run-*.sh`、`engine/tests/run.sh`、带 SwiftPM/Cmlx 缓存的
+  `build-engine.sh` + `check-helper-arch.sh` + 冒烟、驱动宿主测试），移除旧
+  `publish-snapshot` job。发布流程合并为单一 `.github/workflows/release.yml`（仅
+  `workflow_dispatch`、输入 `release_tag` / `source_sha`）：`build` job（`macos-26`，
+  `contents: read`）校验冻结 tag/SHA/版本后运行 `packaging/verify.sh`、构建并
+  `--deployable` 验收、`release-assets.sh stage/verify`，上传 `release-candidate`；
+  `upload-draft` job（`ubuntu-24.04`，`contents: write`）复核 `SHA256SUMS.txt` /
+  `SOURCE-SHA.txt` / `release-assets.sh verify`，没有 Draft 时以 `gh release create --draft`
+  自动创建，已有 Draft 则更新正文并 `--clobber` 上传 14 个资产，tag 已有已发布 Release 时
+  fail-closed，绝不自动 Publish。同步 `README`、`INSTALL`、`packaging/README.md`、
+  `docs/RELEASING.md`、`docs/contributing/verification.md`、`CONTRIBUTING.md`、架构/源码
+  构建文档与 `v1.5.0` 已发布（2026-12-24，Latest，14/14 资产）事实。本地验证
+  `bash packaging/verify.sh --require-shellcheck` 与 `bash packaging/verify.sh --deployable`
+  通过；新 CI/发布 workflow 尚未在 GitHub Actions 实际运行，版本号未升、已发布 tag 与资产
+  不变。
+
 ## [1.5.0+16] — 2026-12-24
 
-`1.5.0+16` 为准备中的 `v1.5.0` 发布版本（tag 尚未创建、尚未推送、尚未发布；发布前需按
-`docs/RELEASING.md` 创建并推送 tag）：`soundcore-manager/pubspec.yaml` 为 `1.5.0+16`，
+`1.5.0+16` 已发布为 tag `v1.5.0`（提交 `dfade6b`，2026-12-24 发布为 Latest；`macOS CI`
+Run `51542066046`、候选构建 Run `51545978606`（13m26s）、Draft 上传 Run `51548520184`
+均通过，14/14 资产，`D3200Bridge-Installer.pkg` 23,724,180 字节）：
+`soundcore-manager/pubspec.yaml` 为 `1.5.0+16`，
 目标平台为 Apple Silicon（arm64）与 macOS 14.0+。本轮围绕本地 MLX 实时 VAD 流式转写与
 优先级调度、语音转文字设置三层模式重构、精选模型与云端适配器收敛、设备物理按键录音的
 实时转写隔离，以及模型下载重定向修复、重复实时开始竞态修复与 CI/发布流水线精简。以下
@@ -76,7 +114,7 @@
   与 `whisper.cpp` 原生 `/inference`，合并重复预设表为 13 条预设；移除 DashScope
   Paraformer、DashScope Qwen ASR、Deepgram Nova、ElevenLabs Scribe、Together Realtime
   5 个长尾适配器。旧配置中已移除的服务商保持可见、标记为不再支持并失败关闭，可手动删除。
-- **CI 与发布流水线精简（离线验证）**：`.github/workflows/release-build.yml` 拆为并行的
+- **CI 与发布流水线精简**：`.github/workflows/release-build.yml` 拆为并行的
   `static-checks` 与 `build`（均为编号 `macos-26`）以及仅在两者成功后运行的
   `upload-candidate`（`ubuntu-24.04`）三个 job：静态 job 不装 Flutter，运行离线门禁与
   `engine/tests/run.sh`；构建 job 先跑快速 `verify-license.sh` / 静态 `verify-r4.sh` /
@@ -95,8 +133,9 @@
   `github-actions` 改为每月一次分组 minor/patch 更新（GitHub Dependabot 安全告警/安全更新不受
   影响）。工作流契约测试同步更新（含 `actions/cache@v6.1.0` 与
   `actions/download-artifact@v8.0.2` pin、dependabot 配置、并发参数与无 Flutter 的 hygiene-only
-  用例）。按 v1.4.0 Run `51323086459` 分步耗时推算 `release-build.yml` 墙钟约 13–14 分钟；这些
-  CI 改动尚未在 GitHub Actions 重新实跑，`v1.4.0` 已发布 tag 与 Release 资产不变。
+  用例）。按 v1.4.0 Run `51323086459` 分步耗时推算 `release-build.yml` 墙钟约 13–14 分钟；
+  这些 CI 改动已随 `v1.5.0` 发布验证通过（候选构建 Run `51545978606` 实际 13m26s），
+  `v1.4.0` 已发布 tag 与 Release 资产不变。
 - **文档、打包与测试精简**：公开文档压缩并移除已被替代的部署、预览迁移、UI 设计与音频
   独立性文档（要点并入 `INSTALL`、架构、发布、打包与桥接说明），同步更新链接、许可与
   文档门禁；打包脚本与桥接测试去除冗余 harness，Flutter 测试套件收敛重复用例与源码级
@@ -116,10 +155,11 @@
 
 真机与待验证边界：当前开发与离线验证环境为 macOS 27.2（Apple Silicon），已在真实硬件
 macOS 27.2（Apple Silicon）上确认新语音转文字设置界面、Qwen3-ASR-0.6B 下载与校验、
-沙箱内 `pcm2text` 加载以及设备按键录音的本地实时转写链路工作。云端 `macOS CI` 与
-`release-build.yml` 候选构建尚未重新运行（上述 CI 改动仅经本地契约测试与耗时估算验证），
-`release-upload.yml`、macOS 14/15 实机兼容性、30 分钟 soak、其他模型权重与真实云端 ASR
-账号端到端仍未验证；已发布 `v1.4.0` tag 与 Release 资产保持不变。
+沙箱内 `pcm2text` 加载以及设备按键录音的本地实时转写链路工作。`v1.5.0` 发布验证全绿
+（`macOS CI` Run `51542066046`、候选构建 Run `51545978606`、Draft 上传 Run `51548520184`，
+14/14 资产，`D3200Bridge-Installer.pkg` 23,724,180 字节），已发布 `v1.4.0` tag 与 Release
+资产保持不变；macOS 14/15 实机兼容性、30 分钟 soak、其他模型权重与真实云端 ASR 账号端到端
+仍未验证。
 
 ## [1.4.0+15] — 2026-12-23
 

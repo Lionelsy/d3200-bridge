@@ -24,7 +24,7 @@
 
 | 组件 | 要求 | 依据 |
 |---|---|---|
-| macOS（构建机） | **macOS 26.2 及以上**（Xcode 26.4 的宿主要求，以 Apple 对所用 Xcode 的要求为准）；Apple Silicon（arm64）；需安装 **Xcode ≥ 26.4 / Swift ≥ 6.3**（Swift 6.3 自 Xcode 26.4 起提供）；CI 与未签名 Release 构建的 `static-checks` / `build` job 运行在 GitHub Actions 的编号 `macos-26` runner 上（镜像默认 Xcode 26.6；候选汇总 job `upload-candidate` 运行在 `ubuntu-24.04`），所有步骤使用该默认 Xcode，仅 Swift MLX helper 的构建与引擎离线测试步骤在开头以只读 Xcode ≥ 26.4 / Swift ≥ 6.3 版本门禁校验 | `.github/workflows/ci.yml` 与 `.github/workflows/release-build.yml` 的 helper 步骤工具链门禁；`engine/Package.swift` 的 Swift tools 6.3 |
+| macOS（构建机） | **macOS 26.2 及以上**（Xcode 26.4 的宿主要求，以 Apple 对所用 Xcode 的要求为准）；Apple Silicon（arm64）；需安装 **Xcode ≥ 26.4 / Swift ≥ 6.3**（Swift 6.3 自 Xcode 26.4 起提供）；CI 的 `flutter` / `native` job 与未签名 Release 的 `build` job 运行在 GitHub Actions 的编号 `macos-26` runner 上（`hygiene` / `changes` 与 Release `upload-draft` 运行在 `ubuntu-24.04`；镜像默认 Xcode 26.6），所有步骤使用该默认 Xcode，仅 Swift MLX helper 的构建与引擎离线测试步骤在开头以只读 Xcode ≥ 26.4 / Swift ≥ 6.3 版本门禁校验 | `.github/workflows/ci.yml` 的 `native` job 与 `.github/workflows/release.yml` 的 `build` job 工具链门禁；`engine/Package.swift` 的 Swift tools 6.3 |
 | 运行目标 | macOS **14.0 及以上**，**仅 Apple Silicon（arm64）**（App、驱动、桥接与 `pcm2text` helper 的部署目标；不支持 Intel 与 macOS 12/13） | `soundcore-manager/macos/Runner.xcodeproj/project.pbxproj`（`MACOSX_DEPLOYMENT_TARGET = 14.0`、`ARCHS = arm64`）、`soundcore-manager/macos/Podfile`、`packaging/build-driver.sh` 与 `packaging/build-installer.sh` |
 | Xcode + Command Line Tools | **Xcode ≥ 26.4（Swift ≥ 6.3）**，含 Command Line Tools（提供 `xcodebuild`、`swiftc`、`codesign`、`vtool`、`lipo`、`otool`、`nm`、`install_name_tool` 等） | `engine/build-helper.sh` 的 Swift 版本门槛与工具检查；[docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 Xcode / Command Line Tools 条 |
 | Flutter | 3.50.0 stable（本仓库开发使用；3.47–3.49 未验证） | [docs/install-from-source.md](docs/install-from-source.md#前提)「前提」的 Flutter 条；`soundcore-manager/pubspec.yaml` 要求 Dart `^3.13.0`；`soundcore-manager/pubspec.lock` 要求 `flutter >=3.47.0` |
@@ -42,54 +42,16 @@ Flutter 3.50.0 stable（3.47–3.49 未验证）、CocoaPods、可选的 ffmpeg�
 `packaging/build-driver.sh` 与 `packaging/build-installer.sh` 中的 `codesign ... -s -`），
 不需要 Team ID、证书或 notarization。
 
-CI（`.github/workflows/ci.yml`）有两条默认 job（均运行在编号 `macos-26` runner 上，所有步骤
-使用镜像默认 Xcode 26.6，不覆盖 `DEVELOPER_DIR`；仅 Swift MLX helper 的构建与引擎离线测试步骤
-在开头以只读门禁校验 Xcode ≥ 26.4 / Swift ≥ 6.3）：
+CI（`.github/workflows/ci.yml`，`permissions: contents: read`，action 固定 commit SHA）有三个自动 job 与一个路径检测 job：
 
-- **`macos`**（push / PR）：`flutter pub get --enforce-lockfile`、`flutter gen-l10n` 生成文件
-  新鲜度断言、`flutter analyze`、在新的临时 `TMPDIR` 下跑全量 `flutter test --concurrency=3`
-  （3 核 `macos-26` runner 上 package:test 默认并发为 `numberOfProcessors ~/ 2 = 1`）并确认测试
-  没有写入共享临时根目录、`flutter build macos --debug`；桥接以
-  `-target arm64-apple-macos14.0` 编译为 arm64-only，检查 `lipo -archs` 仅为 `arm64`、
-  `vtool` 的 `minos 14.0` 与 helper 标记，最后执行 `pcm2blackhole --self-test`；本地转写
-  helper 步骤先用固定 SHA 的 `actions/cache` 恢复 `~/Library/Caches/org.swift.swiftpm` 与
-  `engine/.build/Cmlx.xcframework.zip`（`build-helper.sh` 仍按固定 SHA-256 校验），再由
-  `packaging/build-engine.sh` 构建（Swift MLX、固定 `mlx-swift` 0.33.1 /
-  `mlx-audio-swift` v0.2.2 与官方预编译 `Cmlx.xcframework`，不使用 Metal 工具链），随后运行
-  `packaging/ci/check-helper-arch.sh`（要求仅 arm64）与 `--help`、`--parent-pid`、未知模型
-  类型等冒烟检查。
-- **`offline-checks`**（no Flutter、不构建驱动或安装包）：依次运行
-  `packaging/verify-license.sh`、静态模式的 `packaging/verify-r4.sh`、
-  `packaging/ci/check-deps-license.sh`、`packaging/ci/run-packaging-tests.sh`（`packaging/tests/*.sh`
-  与 `packaging/ci/tests/run-*.sh`）、`engine/tests/run.sh`（Swift 离线测试：协议、生命周期与
-  模型配置检查，不下载模型权重、不联网、不加载 MLX 运行时）、`bridge/tests/run-*.sh` 离线测试、
-  `blackhole-src/BlackHoleTests/run-host-tests.sh`；最后在 shellcheck 缺失时尝试
-  `brew install shellcheck`，再运行 `packaging/ci/run-shellcheck.sh --require`（工具安装或
-  lint 失败都会让 job 失败）。
+- **`hygiene`**（`ubuntu-24.04`，约 15 s）：确保 shellcheck 已安装，然后运行 `bash packaging/verify.sh --require-shellcheck`（静态许可边界、`pubspec.lock` 依赖清单与 OSI 白名单、公开树卫生、l10n 源码卫生、产品身份/版本同步与 shellcheck）。
+- **`changes`**（`ubuntu-24.04`）：用 `git diff` 检测改动路径；`flutter` 在 `soundcore-manager/**` 或 `.github/workflows/ci.yml` 改动、任意 PR 或 `workflow_dispatch` 时运行；`native` 仅在 `bridge/**`、`engine/**`、`blackhole-src/**`、`packaging/build-*.sh`、`packaging/ci/check-helper-arch.sh` 或 `.github/workflows/ci.yml` 改动或 `workflow_dispatch` 时运行。
+- **`flutter`**（`macos-26`）：`flutter pub get --enforce-lockfile`、`flutter gen-l10n` 生成文件新鲜度断言、`flutter analyze`、在全新临时 `TMPDIR` 下运行 `flutter test --concurrency=3` 并确认未写共享临时根目录；日常 Dart 改动不再反复构建 debug App、桥接或 helper。
+- **`native`**（`macos-26`，所有步骤使用镜像默认 Xcode 26.6；开头以只读 guard 校验 Xcode ≥ 26.4 / Swift ≥ 6.3）：arm64 桥接编译（`-target arm64-apple-macos14.0`，检查 `lipo`/`vtool`/标记）与 `--self-test`、`bridge/tests/run-*.sh`、`engine/tests/run.sh`、固定 SHA 的 `actions/cache` 恢复 SwiftPM/Cmlx 后执行 `packaging/build-engine.sh` + `packaging/ci/check-helper-arch.sh dist/r4/pcm2text` + `--help`/`--parent-pid`/未知模型类型/标记冒烟，以及 `blackhole-src/BlackHoleTests/run-host-tests.sh`。
 
-原生 RunnerTests 需要 GUI 会话，不进入 CI，只在登录的 Mac 上手动运行。手动触发的
-`publish-snapshot` job（仅 `workflow_dispatch`；同样运行在 `macos-26` 并使用镜像默认 Xcode）对
-已提交的 HEAD 树跑快照门禁
-（`--head-only --strict-hygiene`）；未传 `--skip-heavy` 时会调用 `packaging/build-driver.sh`
-构建驱动，默认还传 `--skip-installer`，所以只有 `build_installer` 为 true 才构建安装器。
-它同样不安装任何东西、不提权（`ci.yml` 顶部注释、`packaging/verify-publish-snapshot.sh`
-的 `stage_driver`；该脚本自述 never installs / never uses sudo）。`packaging/ci/run-shellcheck.sh`
-不带 `--require` 时若本机没有 shellcheck 会明确打印 `SKIP` 并返回 0，适合本机开发。
-真实 shellcheck 与 GitHub runner 上的执行结果以首次推送后的 CI 记录为准（本机未安装
-shellcheck 时只验证脚本的缺席策略与 stub 自测）；CI 的预计耗时见
-[docs/contributing/verification.md](docs/contributing/verification.md)。
+原生 RunnerTests 需要 GUI 会话，不进入 CI；手动运行方式与 `HOME` 隔离见 [docs/contributing/verification.md](docs/contributing/verification.md)。`packaging/verify.sh` 静态模式在 macOS / Ubuntu 上运行，需要 `python3`（依赖清单与 l10n 扫描）与可选 `shellcheck`；`bash packaging/verify.sh --require-shellcheck` 把缺失 shellcheck 视为失败。CI 预计耗时与门禁口径见 [docs/contributing/verification.md](docs/contributing/verification.md)。
 
-未签名二进制 Release 另有两个**手工触发**的 workflow（不进入自动 CI，不持有签名
-secret；`release-build.yml` 的 `static-checks` 与 `build` job 运行在 `macos-26`，
-`upload-candidate` 运行在 `ubuntu-24.04`；macOS 步骤使用镜像默认 Xcode 26.6，引擎离线测试与
-Swift MLX helper 构建步骤以只读门禁校验 Xcode ≥ 26.4 / Swift ≥ 6.3）：
-`.github/workflows/release-build.yml` 在冻结 tag/SHA 上并行运行离线门禁与构建（`build` 用
-`verify-publish-snapshot.sh --head-only --strict-hygiene --hygiene-only` 做快速卫生检查，
-并只上传中间 `release-staging`），只有两个 job 都成功后 `upload-candidate` 再校验并上传
-唯一 `release-candidate` artifact；`.github/workflows/release-upload.yml` 校验后只写入已有
-Draft Release，不会自动发布。流程、候选资产校验与发布前人工检查清单见
-[docs/RELEASING.md](docs/RELEASING.md)；相关测试在
-`packaging/ci/tests/run-release-workflow-tests.sh`。
+未签名二进制 Release 使用单一**手工触发**的 `.github/workflows/release.yml`（仅 `workflow_dispatch`，输入 `release_tag` 与 `source_sha`；不进入自动 CI、不持有签名 secret）：`build` job（`macos-26`，`permissions: contents: read`）校验冻结 tag/SHA/版本，运行 `bash packaging/verify.sh`、`build-driver.sh`、`build-engine.sh`（缓存 SwiftPM/Cmlx）与 `build-installer.sh --build-app`，再跑 `bash packaging/verify.sh --deployable` 与 `release-assets.sh stage/verify`，上传 `release-candidate` artifact；`upload-draft` job（`ubuntu-24.04`，`needs: build`，`permissions: contents: write`）重新校验 `SHA256SUMS.txt`/`SOURCE-SHA.txt`/`release-assets.sh verify`，在该 tag 没有 Release 时用 `gh release create --draft` 创建 Draft，已有 Draft 时更新正文并 `--clobber` 上传 14 个资产，已有已发布 Release 时 fail-closed 拒绝；绝不自动发布，人工复核后才在 GitHub 手动 Publish。流程、候选资产校验与发布前人工检查清单见 [docs/RELEASING.md](docs/RELEASING.md)。
 
 ## 3. 仓库结构
 
@@ -176,19 +138,16 @@ ffmpeg -re -f s16le -ar 48000 -ac 1 -i ./tone48k.raw -f s16le - | ./pcm2blackhol
 
 ### 4.4 离线检查与全量门禁
 
-提交前可以在仓库根目录先跑不构建、不安装的静态检查：
+提交前在仓库根目录跑只读静态门禁（macOS / Ubuntu，需要 `python3`；本机有 shellcheck 时同时检查）：
 
 ```bash
-bash packaging/verify-license.sh             # 许可、声明与产品身份一致性
-bash packaging/verify-r4.sh                  # 静态模式；没有 dist/ 时跳过产物检查
-bash packaging/ci/check-deps-license.sh      # 依赖与许可清单一致
-bash packaging/ci/run-packaging-tests.sh     # packaging/tests/*.sh 与 packaging/ci/tests/run-*.sh
-bash packaging/ci/run-shellcheck.sh          # 本机有 shellcheck 时检查 CI 脚本，否则显式 SKIP
-bash engine/tests/run.sh                     # pcm2text 离线 Swift 测试（协议、生命周期、模型存储契约；需 swiftc，不下载模型权重）
-bash packaging/build-engine.sh               # 仅构建 Swift MLX pcm2text（arm64、macOS 14；首次联网准备固定输入；不下载模型权重）
+bash packaging/verify.sh                        # 许可/依赖清单/公开树卫生/l10n/身份/版本
+bash packaging/verify.sh --require-shellcheck   # 同时要求 shellcheck -S warning 通过
+bash packaging/verify.sh --deployable           # 有 dist/ 时做完整产物验收（macOS，安装前必跑）
+bash engine/tests/run.sh                        # pcm2text 离线 Swift 测试（需 swiftc，不下载模型权重）
+bash packaging/build-engine.sh                  # 仅构建 Swift MLX pcm2text（arm64、macOS 14；首次联网准备固定输入；不下载模型权重）
 ```
 
-`packaging/ci/run-shellcheck.sh --require` 把缺失 shellcheck 视为失败（CI 使用该模式）。
 `packaging/build-engine.sh` 调用 `engine/build-helper.sh`，把固定提交的 `mlx-swift` 0.33.1 /
 `mlx-audio-swift` v0.2.2 检出、`engine/patches/` 补丁与官方预编译 `Cmlx.xcframework`（SHA-256
 固定）缓存在 `engine/.build/`，产出 `dist/r4/pcm2text` 与
@@ -196,18 +155,16 @@ bash packaging/build-engine.sh               # 仅构建 Swift MLX pcm2text（ar
 忽略输入指纹缓存强制重建。它不调用 Metal 工具链、不需要 CMake，不下载模型权重、不安装、
 不提权。
 
-维护者合并前的全量离线门禁：
-
-```bash
-./packaging/verify-offline.sh
-```
-
-它依次运行许可检查、`engine/tests/run.sh`、`flutter analyze`、全量 `flutter test`（含全新 `TMPDIR` 与 `HOME` 隔离
-断言）、`flutter build macos --debug`、原生 RunnerTests、桥接独立编译与 helper 嵌入断言；
-脚本声明它从不安装任何东西、不用 `sudo`、不触碰 HAL 目录、也不启动 helper 或 ffmpeg。
-桥接离线测试可单独运行 `for t in bridge/tests/run-*.sh; do bash "$t"; done`，驱动宿主测试为
-`bash blackhole-src/BlackHoleTests/run-host-tests.sh`。每类改动该跑哪个门禁、什么才算绿、
-什么必须记为 blocked，见 [docs/contributing/verification.md](docs/contributing/verification.md)。
+维护者合并前的全量门禁：CI 的 `flutter` job（`flutter analyze` + 全新 `TMPDIR` 下全量
+`flutter test --concurrency=3`）、`native` job（桥接编译/`--self-test`/`bridge/tests/run-*.sh`、
+`engine/tests/run.sh`、`build-engine.sh` 与 `check-helper-arch.sh`、驱动宿主测试）、`hygiene`
+job（`packaging/verify.sh --require-shellcheck`）。这些只证明离线的软件逻辑与打包契约，不证明
+原生 RunnerTests、真机、真实音频或 macOS 14/15 兼容性。桥接离线测试可单独运行
+`for t in bridge/tests/run-*.sh; do bash "$t"; done`，驱动宿主测试为
+`bash blackhole-src/BlackHoleTests/run-host-tests.sh`；原生 RunnerTests 需登录的 GUI 会话，手动
+命令与 `HOME` 隔离见 [docs/contributing/verification.md](docs/contributing/verification.md)。每类
+改动该跑哪个门禁、什么才算绿、什么必须记为 blocked，见
+[docs/contributing/verification.md](docs/contributing/verification.md)。
 
 ## 5. 不要做的事（安全与契约边界）
 
@@ -249,7 +206,7 @@ bash packaging/build-engine.sh               # 仅构建 Swift MLX pcm2text（ar
     不要执行 `killall coreaudiod`。例外只限两处本项目自有脚本侧的重载：安装 postinstall
     （`packaging/driver-scripts/postinstall`）与卸载脚本（`packaging/uninstall.sh`）可以使用
     `/usr/bin/killall coreaudiod`；`blackhole-src/Uninstaller/`（含 `create_uninstaller.sh` 与
-    `Scripts/postinstall`）是原样保留的上游文件，不属于本项目脚本，`packaging/verify-r4.sh`
+    `Scripts/postinstall`）是原样保留的上游文件，不属于本项目脚本，`packaging/verify.sh`
     的扫描范围也不覆盖 `blackhole-src/`。文档里的手动命令可以写；除上述两处自有脚本与上游
     文件外，其余本项目脚本与文案不得出现该字面量。
 13. 不要把测试指向真实的 `127.0.0.1:17890`；测试里用 OS 分配的端口（`port 0`）。
@@ -270,7 +227,7 @@ bash packaging/build-engine.sh               # 仅构建 Swift MLX pcm2text（ar
     不含 XKCP / Keccak / Kangaroo / FIPS202 符号；可选下载的 3 档 `mlx-community` 模型目录
     （Apache-2.0 / MIT）不进入仓库、不随仓库捆绑，也不计入依赖树；Material Icons 为
     CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句
-    范围内。新增或升级依赖必须通过 `packaging/ci/check-deps-license.sh` 的许可族白名单，
+    范围内。新增或升级依赖必须通过 `packaging/verify.sh` 静态模式的许可族白名单，
     并在 `THIRD-PARTY.md`（pub 依赖见 §5.1/§5.2，原生 / SwiftPM 依赖见 §6.1）与对应的
     `LICENSES/pub-dependencies.tsv` / `LICENSES/native-dependencies.tsv` 登记；模型权重与示例
     不进入依赖树（见 §9）。
@@ -317,18 +274,14 @@ bash packaging/build-engine.sh               # 仅构建 Swift MLX pcm2text（ar
   相关 `flutter test`；
 - 涉及原生菜单栏、窗口或退出流程时，RunnerTests 通过（本机有 GUI 会话时手动运行，不进 CI）；
 - 涉及打包/驱动脚本时，实际运行对应脚本并说明**没有安装**；涉及 CI 或打包辅助脚本时，
-  至少运行相关的 `packaging/verify-license.sh`、`packaging/verify-r4.sh`、
-  `packaging/ci/check-deps-license.sh`、`packaging/ci/run-packaging-tests.sh` /
-  `packaging/ci/run-shellcheck.sh` 并贴出结果（shellcheck 缺失时按脚本提示记录）；涉及驱动
-  时另跑 `bash blackhole-src/BlackHoleTests/run-host-tests.sh`；
+  至少运行 `bash packaging/verify.sh --require-shellcheck`（构建产物另跑
+  `bash packaging/verify.sh --deployable`），涉及 Flutter 工具测试/源码卫生时跑
+  `cd soundcore-manager && flutter analyze && flutter test test/tooling/`，并贴出结果
+  （shellcheck 缺失时记录）；涉及驱动时另跑 `bash blackhole-src/BlackHoleTests/run-host-tests.sh`；
 - 涉及高频音频/状态路径的性能敏感改动时，在 PR 中说明相关测试、性能影响与真机验证缺口；
   离线热路径测试不替代真机看门狗、延迟与 30 分钟 soak 验收。
 
-新增测试应与主题对应，放在公开树的现有测试文件或新增的 `soundcore-manager/test/<category>/*_test.dart`（`<category>` 为现有分类目录之一）、
-`packaging/tests/*.sh` 或 `packaging/ci/tests/run-*.sh` 中，自包含、离线、不依赖真实设备、
-网络、真实时钟或共享临时目录；CI 辅助脚本自测统一用 `run-*.sh` 命名，由
-`packaging/ci/run-packaging-tests.sh` 与 `run-shellcheck.sh` 的通配自动纳入。发现生产
-缺陷时不要把失败用例留在会统一运行的测试目录里；先在 PR 中说明复现条件。
+新增测试应与主题对应，放在公开树的现有测试文件或新增的 `soundcore-manager/test/<category>/*_test.dart`（`<category>` 为现有分类目录之一）、`engine/tests/`、`bridge/tests/run-*.sh` 或 `blackhole-src/BlackHoleTests/` 中，自包含、离线、不依赖真实设备、网络、真实时钟或共享临时目录；Flutter 测试由 CI `flutter` job 的 `flutter test` 运行，桥接/引擎/驱动宿主测试由 `native` job 运行，公开树与许可规则由 `bash packaging/verify.sh --require-shellcheck` 检查。发现生产缺陷时不要把失败用例留在会统一运行的测试目录里；先在 PR 中说明复现条件。
 
 真机项（BLE 配对/电量、设备按键开始/停止、自动删除、驱动重载、Typeless 实际输入、
 Wi-Fi 导出与断点续传、热点自动加入及等待超时后平台迟到落地时的自动切回原网络、应用内
@@ -380,7 +333,7 @@ App 与 helper）当前没有常驻硬件。当前开发与离线验证环境为
   不含 XKCP / Keccak / Kangaroo / FIPS202 符号；可选下载的 3 档 `mlx-community` 模型目录
   （Apache-2.0 / MIT）不进入仓库、不随仓库捆绑，也不计入依赖树；Material Icons 为
   CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句
-  范围内。新增或升级依赖必须通过 `packaging/ci/check-deps-license.sh` 的许可族白名单校验，
+  范围内。新增或升级依赖必须通过 `packaging/verify.sh` 静态模式的许可族白名单校验，
   并在 `THIRD-PARTY.md`（pub 依赖见 §5.1/§5.2，原生 / SwiftPM 依赖见 §6.1）与对应的
   `LICENSES/pub-dependencies.tsv` / `LICENSES/native-dependencies.tsv` 登记；许可族不在
   白名单内、使用自定义许可、非商业许可或来源许可限制的组件不得加入依赖树。依赖的完整清单

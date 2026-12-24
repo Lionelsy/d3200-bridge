@@ -20,86 +20,96 @@ This file defines which gate covers which change, what counts as green, and what
 
 ## 1. 自动 CI / Automatic CI gates
 
-配置：`.github/workflows/ci.yml`。runner 为编号 `macos-26`（arm64，镜像默认 Xcode 26.6 / Swift ≥ 6.3），所有步骤使用该默认 Xcode；Swift MLX helper 构建与引擎离线测试步骤以只读门禁校验 Xcode ≥ 26.4 / Swift ≥ 6.3。Flutter 固定 3.50.0。CI 不配置签名身份、不读凭据；debug 构建与打包仅 ad-hoc 签名。
+配置：`.github/workflows/ci.yml`（`permissions: contents: read`，action 固定到完整 commit SHA，无签名身份、无 secrets、无 GUI-only 测试）。三个自动 job 与一个路径检测 job：
 
-### `macos` job
-
-依次运行：
+### `hygiene` job（`ubuntu-24.04`，约 15 s）
 
 ```bash
-flutter --version
+bash packaging/verify.sh --require-shellcheck
+```
+
+静态模式（macOS / Ubuntu 均可，<5 s）只读检查：许可与声明文件、`blackhole-src/` 的 GPL-3.0-only 边界、`LICENSES/SHA256SUMS` 完整性；`LICENSES/pub-dependencies.tsv` 覆盖 `soundcore-manager/pubspec.lock` 全部包且许可族属于 OSI 白名单；公开树卫生（私有路径、绝对主目录路径、真实邮箱/凭据、模型权重、>1 MiB 文件与 `packaging/hygiene-allowlist.txt`）；`lib/l10n/` 外无新增中文字面量与 `app_en.arb` 引号/CJK 规则；`killall coreaudiod` 仅允许位于 `build-installer.sh` postinstall、`uninstall.sh`、`driver-scripts/` 与文档；`packaging/product.env`、`pubspec.yaml`、`Info.plist`、`AppInfo.xcconfig` 与 `BlackHole.c` 的产品身份/版本同步；`shellcheck -S warning packaging/*.sh packaging/ci/*.sh`（`--require-shellcheck` 时缺失即失败）。`hygiene` job 会先确保 shellcheck 已安装。
+
+### `changes` job（`ubuntu-24.04`）
+
+用 `git diff` 检测改动路径并输出 `flutter` / `native` 布尔值；不依赖外部 paths-filter action：
+
+- `flutter`：push 改到 `soundcore-manager/**` 或 `.github/workflows/ci.yml`，或任意 `pull_request`，或 `workflow_dispatch`。
+- `native`：改到 `bridge/**`、`engine/**`、`blackhole-src/**`、`packaging/build-*.sh`、`packaging/ci/check-helper-arch.sh` 或 `.github/workflows/ci.yml`，或 `workflow_dispatch`。
+
+### `flutter` job（`macos-26`，按路径/PR/手动触发）
+
+Flutter 固定 3.50.0；运行：
+
+```bash
 cd soundcore-manager && flutter pub get --enforce-lockfile
 # flutter gen-l10n 前后比较 lib/l10n/generated 全文件 SHA-256，并断言该目录无未提交改动
 cd soundcore-manager && flutter analyze
 cd soundcore-manager && flutter test --concurrency=3   # TMPDIR 为独立目录，并断言未写共享 AnkerRecorder
-cd soundcore-manager && flutter build macos --debug
-cd bridge && swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -o "$RUNNER_TEMP/pcm2blackhole" \
-  main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
-  -framework AVFoundation -framework CoreAudio
-codesign --force -s - "$RUNNER_TEMP/pcm2blackhole"
-# 断言 lipo -archs 仅 arm64、vtool minos 14.0、三个 helper 标记与 --self-test
-bash packaging/build-engine.sh
-bash packaging/ci/check-helper-arch.sh dist/r4/pcm2text
-# dist/r4/pcm2text --help 与 --parent-pid/未知模型类型冒烟、二进制与源码 marker 断言
 ```
 
-它证明：l10n 生成物与 ARB 同步、Dart analyze 与全量测试（含源码卫生与英文布局）、debug App 可编译、桥接可编出 arm64-only/macOS 14.0 helper 并通过 `--self-test`、Swift MLX `pcm2text` 可构建且满足架构/rpath/依赖/无 XKCP 符号与生命周期标记契约。它不证明 native RunnerTests、Release 包/驱动、真实音频设备、BLE、自动删除或 Typeless 转写。
+它证明 l10n 生成物与 ARB 同步、Dart analyze 与全量测试（含源码卫生与英文布局）通过；不再在每次 Dart 改动时跑 `flutter build macos --debug`、桥接或 `pcm2text` 构建。
 
-### `offline-checks` job
+### `native` job（`macos-26`，按路径/手动触发）
 
-不安装 Flutter、不需要 GUI、不构建驱动或安装包。本地等效命令：
+所有步骤使用编号 `macos-26` 镜像默认 Xcode 26.6；开头以只读 guard 校验 Xcode ≥ 26.4 / Swift ≥ 6.3（Swift MLX 包要求 Swift tools 6.3）：
 
 ```bash
-status=0
-bash packaging/verify-license.sh || status=1
-bash packaging/verify-r4.sh || status=1                  # 静态模式；无 dist/ 时产物检查 SKIP
-bash packaging/ci/check-deps-license.sh || status=1
-bash packaging/ci/run-packaging-tests.sh || status=1
-bash engine/tests/run.sh || status=1
-for t in bridge/tests/run-*.sh; do bash "$t" || status=1; done
-bash blackhole-src/BlackHoleTests/run-host-tests.sh || status=1
-command -v shellcheck >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install shellcheck
-bash packaging/ci/run-shellcheck.sh --require || status=1
-exit "$status"
+# bridge: swiftc -O -swift-version 5 -target arm64-apple-macos14.0（arm64/minos 14.0/标记断言）
+"$RUNNER_TEMP/pcm2blackhole" --self-test
+for t in bridge/tests/run-*.sh; do bash "$t"; done
+bash engine/tests/run.sh
+bash packaging/build-engine.sh   # actions/cache 恢复 ~/Library/Caches/org.swift.swiftpm 与 engine/.build/Cmlx.xcframework.zip
+bash packaging/ci/check-helper-arch.sh dist/r4/pcm2text
+# dist/r4/pcm2text --help、--parent-pid、未知模型类型冒烟、二进制与源码 marker 断言
+bash blackhole-src/BlackHoleTests/run-host-tests.sh
 ```
 
-`check-deps-license.sh` 校验 `THIRD-PARTY.md`、`LICENSES/pub-dependencies.tsv`、`LICENSES/native-dependencies.tsv` 与 `pubspec.lock` / `engine/Package.resolved` 一致及许可族白名单；shellcheck 使用 `packaging/ci/run-shellcheck.sh` 内的显式列表加 `packaging/ci/tests/run-*.sh`（`--shell=bash --severity=warning`）。桥接与驱动宿主测试只使用临时目录与用户态编译器，不安装、不碰 HAL、不访问真实设备或网络。
+`build-engine.sh` 构建 Swift MLX `pcm2text`（arm64 / macOS 14.0，固定 `mlx-swift` 0.33.1 / `mlx-audio-swift` v0.2.2 与官方预编译 `Cmlx.xcframework`，无 CMake、无 Metal toolchain），`cmp` 核对 `LICENSES/` 中 vendored NOTICE/ACKNOWLEDGMENTS 与固定检出逐字节一致；helper 检查覆盖架构/minos/rpath/依赖/无 XKCP 符号与生命周期标记。
 
 ### 手工 Release 工作流（不进入自动 CI）
 
-- `.github/workflows/release-build.yml`（仅 `workflow_dispatch`，`permissions: contents: read`）：冻结 `source_sha` 与已存在 tag 必须指向同一提交且版本匹配 `pubspec.yaml`；`static-checks` 与 `build` 在 `macos-26` 并行，前者跑离线门禁与引擎测试，后者跑快速发布卫生快照、Flutter release、`build-engine.sh`、`build-driver.sh`、`build-installer.sh`、`verify-r4.sh --require-deployable` 与 `release-assets.sh stage/verify`，只上传中间 `release-staging`；`upload-candidate` 在 `ubuntu-24.04` 再校验并上传唯一 `release-candidate`。不持有 secret，不写 Release。
-- `.github/workflows/release-upload.yml`（仅 `workflow_dispatch`，最小权限 `actions: read` + `contents: write`）：校验构建 run、tag/提交、资产集合、checksum 与 `isDraft == true`，写入前再次检查 Draft，再用 `RELEASE-NOTES.md` 更新正文并 `gh release upload --clobber`，最后复读校验并写 `release-upload-receipt`。绝不创建或自动发布 Release。
+`.github/workflows/release.yml` 仅 `workflow_dispatch`，输入 `release_tag`（`vMAJOR.MINOR.PATCH`）与 `source_sha`（40 位小写十六进制）：
 
-流程与检查清单见 [docs/RELEASING.md](../RELEASING.md)；测试在 `packaging/ci/tests/run-release-workflow-tests.sh`。本地测试通过不等于 GitHub Actions 已实跑；未运行的 workflow 不能写成 PASS。
+- `build`（`macos-26`，`permissions: contents: read`）：校验冻结 tag / `HEAD` / dispatch 提交 / `source_sha` 一致且短版本匹配 `pubspec.yaml`；运行 `bash packaging/verify.sh` 静态门禁；缓存 SwiftPM/Cmlx 后运行 `build-driver.sh`、`build-engine.sh`、`build-installer.sh --build-app`（含 Flutter Release 重编与嵌入），恢复 `soundcore-manager/macos/Podfile.lock`；运行 `bash packaging/verify.sh --deployable` 与 `packaging/ci/release-assets.sh stage/verify`；上传 `release-candidate` artifact。
+- `upload-draft`（`ubuntu-24.04`，`needs: build`，`permissions: contents: write`）：重新校验 `SHA256SUMS.txt`、`SOURCE-SHA.txt` 与 `release-assets.sh verify`；若该 tag 没有 Release 则用 `gh release create --draft` 创建 Draft；若已有 Draft 则更新正文并 `--clobber` 上传 14 个资产；若 tag 已有非 Draft 的已发布 Release 则 fail-closed；上传后复读校验并写 `release-upload-receipt`。**绝不调用 Publish**，人工复核后在 GitHub 手动发布。
 
-手工 `publish-snapshot` job 对已提交 HEAD 运行 `./packaging/verify-publish-snapshot.sh --head-only --strict-hygiene [--skip-installer]`，不安装、不提权；`--strict-hygiene` 扫描绝对主目录路径、凭据形状、模型权重与 >1 MiB 文件。
+流程与检查清单见 [docs/RELEASING.md](../RELEASING.md)；本地测试通过不等于 GitHub Actions 已实跑。
 
 ## 2. 手动确定性门禁 / Manual deterministic gates
 
 ```bash
-./packaging/verify-offline.sh            # 全量离线门禁（见下）
-./packaging/embed-debug-helper.sh        # 重嵌 Debug helper 并校验
-./packaging/embed-debug-helper.sh --check
-bash packaging/verify-license.sh         # 许可、声明与产品身份一致
-bash packaging/verify-r4.sh              # 静态检查；产物存在时逐项校验
-bash packaging/verify-r4.sh --require-deployable   # 完整 dist 可部署（安装前必跑）
-bash packaging/ci/check-deps-license.sh
-bash packaging/ci/run-packaging-tests.sh
-bash packaging/ci/run-shellcheck.sh [--require]
+bash packaging/verify.sh                     # 静态模式（许可/卫生/身份/可选 shellcheck）
+bash packaging/verify.sh --require-shellcheck  # 本机或 CI 强制要求 shellcheck
+bash packaging/verify.sh --deployable        # 对已有 dist/ 做完整可部署验收（macOS；安装前必跑）
+bash packaging/embed-debug-helper.sh         # 重嵌 Debug helper 并校验
+bash packaging/embed-debug-helper.sh --check
 bash engine/tests/run.sh
 for t in bridge/tests/run-*.sh; do bash "$t"; done
 bash blackhole-src/BlackHoleTests/run-host-tests.sh
 ```
 
-`packaging/verify-offline.sh` 依次检查许可、engine 测试、gen-l10n 新鲜度、`flutter analyze`、全量 `flutter test`（独立 `TMPDIR` 与 D13 断言）、P3 `HOME` 隔离、`flutter build macos --debug`、native RunnerTests、独立桥接编译与标记、Debug App 内嵌 helper 一致性以及临时基准残留；它不安装、不用 `sudo`、不触碰 HAL、不启动 helper 或 ffmpeg。RunnerTests 断言至少 400 条执行且通过、0 失败/跳过。
+`packaging/verify.sh --deployable` 校验 `dist/D3200Bridge-Installer.pkg`、`dist/D3200Mic-Driver.pkg`、`dist/r4/` 驱动、Release App 的 bundle ID/版本/entitlements（含 `network.server` 与 `device.audio-input`、无 `get-task-allow`）、主可执行文件、`App.framework` AOT 与 `FlutterMacOS.framework` 的架构、内嵌桥接与 `pcm2text`（arm64-only / minos 14.0 / `check-helper-arch.sh` / 标记 / sidecar 集合与无 XKCP 字符串）、驱动身份与资源、manifest 字段、`SHA256SUMS`、`uninstall.sh` / `INSTALL-NOTES.txt` 一致性，以及安装包 Distribution 只写新身份（`io.github.lionelsy.d3200mic.driver` / `io.github.lionelsy.d3200bridge`）、仅 arm64 与 macOS 14.0。两种模式均只读：不安装、不用 `sudo`、不触碰 HAL、不启动 helper 或 App。
 
-调试构建本身不重嵌 helper；需与当前 `bridge/` 同步时运行 `embed-debug-helper.sh`，它只修改 Debug App（不碰 `dist/`、Release、`/Applications` 或运行中的 App），以 ad-hoc 无 entitlements 签名 helper，并用 `DebugProfile.entitlements` 重签 App。`check-embedded-helper.sh <app> <helper>` 校验嵌入结果。
-
-发布快照门禁 `packaging/verify-publish-snapshot.sh` 可用 `--head-only --strict-hygiene` 验收已提交树；默认模式本地会因私有文件与本机 `.git/info/exclude` 规则失败，属设计行为。`packaging/build-engine.sh` 负责把 Swift MLX `pcm2text` 构建到 `dist/r4/`，不下载模型权重、不安装、不提权。
+调试构建本身不重嵌 helper；需与当前 `bridge/` 同步时运行 `embed-debug-helper.sh`，它只修改 Debug App（不碰 `dist/`、Release、`/Applications` 或运行中的 App），以 ad-hoc 无 entitlements 签名 helper，并用 `DebugProfile.entitlements` 重签 App。`check-embedded-helper.sh <app> <helper>` 校验嵌入结果。`packaging/build-engine.sh` 负责把 Swift MLX `pcm2text` 构建到 `dist/r4/`，不下载模型权重、不安装、不提权。
 
 ## 3. GUI 门禁 / GUI gates
 
-- native RunnerTests（`xcodebuild test ... -only-testing:RunnerTests`）需要登录的 macOS GUI 会话；不进入 CI，只能在真机手动运行并记录结果。
+- native RunnerTests（`xcodebuild test ... -only-testing:RunnerTests`）需要登录的 macOS GUI 会话；不进入 CI，只能在真机手动运行并记录结果。先执行一次 `flutter build macos --debug`（`pod install`），再用隔离的 `HOME` 运行：
+
+```bash
+RUNNER_HOME="$(mktemp -d)"
+mkdir -p "$RUNNER_HOME"
+(cd soundcore-manager && env HOME="$RUNNER_HOME" CFFIXED_USER_HOME="$RUNNER_HOME" \
+  xcodebuild test -quiet \
+  -workspace macos/Runner.xcworkspace \
+  -scheme Runner \
+  -configuration Debug \
+  -destination 'platform=macOS' \
+  -only-testing:RunnerTests)
+```
+
+  app-hosted 测试包会启动真实 App，因此必须把 `HOME` / `CFFIXED_USER_HOME` 指向一次性目录，避免读写开发者真实容器；RunnerTests 应至少 400 条执行且全部通过、0 失败/跳过。
 - 应用内语言切换、原生主菜单、权限弹窗与菜单栏交互需要真实窗口会话；真机界面验收前不得记为已验证。
 
 ## 4. 硬件门禁 / Hardware gates
