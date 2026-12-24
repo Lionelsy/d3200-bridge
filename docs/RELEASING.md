@@ -7,8 +7,9 @@
 `51545978606`（13m26s 全绿）与 Draft 上传 Run `51548520184`（全绿）；14/14 资产校验并上传，
 `D3200Bridge-Installer.pkg` 23,724,180 字节。legacy `v1.3.0` tag（提交 `f3fab08`）仍按其
 冻结源码构建为 universal（arm64 + x86_64）、macOS 12.0+。`v1.5.0`、`v1.4.0` 与 `v1.3.0`
-tag 均已存在且不可移动；下一次发布需要先升高 `soundcore-manager/pubspec.yaml` 的短版本号
-并创建新 tag，不能移动已发布 tag。当前 `main` 已换用单一 `.github/workflows/release.yml`
+tag 均已存在且不可移动；当前 `soundcore-manager/pubspec.yaml` 已升为 `1.6.0+17`，准备中的
+发布 tag `v1.6.0` 尚未创建、尚未推送、尚未发布，下一次发布按 §3.1 创建并推送该 tag，不能
+移动已发布 tag。当前 `main` 已换用单一 `.github/workflows/release.yml`
 （自 `v1.5.0` 之后，下一次发布使用）；CI 不会代替人工审查或真机验收，也不会自动发布
 Release。
 
@@ -113,9 +114,10 @@ secret。
 ### 3.1 准备提交与 tag
 
 1. 确认工作树干净、版本号正确（`soundcore-manager/pubspec.yaml` 的 `version` 例如
-   `1.5.0+16`），并已在本地完成相关门禁。已发布的 `v1.5.0`、`v1.4.0` 与 `v1.3.0` tag
-   均已存在且不可移动，下一次发布必须先在 `pubspec.yaml` 升高短版本号（例如下一版本的
-   `MAJOR.MINOR.PATCH+BUILD`），按新版本创建 tag，不能复用或移动已发布 tag。
+   `1.6.0+17`），并已在本地完成相关门禁。当前 `pubspec.yaml` 为 `1.6.0+17`，准备中的
+   tag 为 `v1.6.0`（尚未创建、尚未推送、尚未发布）；已发布的 `v1.5.0`、`v1.4.0` 与
+   `v1.3.0` tag 均已存在且不可移动，下一次发布按第 2 步创建并推送 `v1.6.0` tag，不能复用
+   或移动已发布 tag。
 2. 确认要发布的提交已推送到 `main`；release tag 指向该提交：
 
    ```bash

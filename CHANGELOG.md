@@ -12,20 +12,21 @@
 
 - 首个公开版本是 **1.1.5**，源码版本 `1.1.5+7`（`soundcore-manager/pubspec.yaml` 的
   `version`）。
-- 当前源码版本是 `1.5.0+16`（同一 `version` 字段）；已发布版本 `v1.5.0`（提交 `dfade6b`，
-  对应源码 `1.5.0+16`，2026-12-24 发布为 Latest；目标平台为 Apple Silicon（arm64）与
-  macOS 14.0+）的未签名二进制 Release 由 GitHub Actions 从该冻结 tag/SHA 构建（上传
-  Draft 后由维护者人工复核并手动发布；见下）。发布验证全绿：`macOS CI` Run
-  `51542066046`、候选构建 Run `51545978606`（13m26s）、Draft 上传 Run `51548520184`；
-  14/14 资产校验并上传，`D3200Bridge-Installer.pkg` 23,724,180 字节。
+- 当前源码版本是 `1.6.0+17`（同一 `version` 字段），准备中的发布 tag 为 `v1.6.0`
+  （尚未创建、尚未推送、尚未发布；目标平台为 Apple Silicon（arm64）与 macOS 14.0+），
+  发布前需按 `docs/RELEASING.md` 创建并推送该 tag；未发布前不得把它当作现有 Release。
+- 已发布版本 `v1.5.0`（提交 `dfade6b`，对应源码 `1.5.0+16`，2026-12-24 发布为 Latest；目标
+  平台为 Apple Silicon（arm64）与 macOS 14.0+）的未签名二进制 Release 由 GitHub Actions
+  从该冻结 tag/SHA 构建（上传 Draft 后由维护者人工复核并手动发布；见下）。发布验证全绿：
+  `macOS CI` Run `51542066046`、候选构建 Run `51545978606`（13m26s）、Draft 上传 Run
+  `51548520184`；14/14 资产校验并上传，`D3200Bridge-Installer.pkg` 23,724,180 字节。
 - 已发布版本 `v1.4.0`（提交 `a30abf7`，对应源码 `1.4.0+15`，2026-12-23 发布为 Latest；
   目标平台为 Apple Silicon（arm64）与 macOS 14.0+；`macOS CI` Run `51307652941`、
   `Release build` Run `51323086459`、`Release upload` Run `51334611100` 均通过，14 个资产）
   的未签名二进制 Release 由 GitHub Actions 从该冻结 tag/SHA 构建。面向 Intel Mac 与
   macOS 12/13 的 legacy 发布 tag `v1.3.0`（提交 `f3fab08`，对应源码 `1.3.0+14`）为
   universal、macOS 12.0+，不含 `pcm2text`。`v1.5.0`、`v1.4.0` 与 `v1.3.0` 三个 tag 均已
-  存在且不可移动；下一次发布需先升高 `pubspec.yaml` 的短版本号并按 `docs/RELEASING.md`
-  创建新 tag。
+  存在且不可移动；准备中的 `v1.6.0` tag 尚未创建。
 - 公开历史从全新的单一根提交开始；此前只在本地出现过的版本与构建记录不在公开历史中，
   所以不列旧版本条目或提交号。
 - 本文件只记录代码与构建层面的变化。涉及 BLE 配对/电量、设备按键录音、自动删除、驱动重载
@@ -33,36 +34,83 @@
 
 ## [Unreleased]
 
-- **CI 与打包验证精简（离线验证）**：新增单一 `packaging/verify.sh`（静态模式：许可与
-  `pubspec.lock` / `LICENSES/pub-dependencies.tsv` 覆盖及 OSI 白名单、公开树卫生
-  `hygiene-allowlist.txt`、l10n 源码与 ARB 规则、`killall coreaudiod` 位置、产品身份/版本
-  同步、`shellcheck -S warning`；`--deployable`：App/驱动/帮助器架构与 minos、entitlements、
-  pcm2text sidecar 与 XKCP 检查、manifest/SHA256SUMS 与安装包 Distribution 身份）；删除
-  `verify-r4.sh`、`verify-license.sh`、`verify-offline.sh`、`verify-publish-snapshot.sh`、
-  `packaging/ci/{check-deps-license,run-packaging-tests,run-shellcheck}.sh` 与
-  `packaging/{tests,ci/tests}/`，同步保留脚本引用、`hygiene-allowlist.txt`、工具测试与公开
-  文档。`.github/workflows/ci.yml` 精简为 `hygiene`（`ubuntu-24.04`，确保 shellcheck 并运行
-  `bash packaging/verify.sh --require-shellcheck`）、`changes`（轻量 `git diff` 路径过滤）、
-  `flutter`（`macos-26`，`soundcore-manager/**` 或自身改动 / PR / `workflow_dispatch` 时跑
-  `flutter pub get --enforce-lockfile`、gen-l10n 新鲜度、analyze、全量
-  `flutter test --concurrency=3` 与独立 `TMPDIR` 断言）和 `native`（`macos-26`，仅
-  `bridge/**`、`engine/**`、`blackhole-src/**`、`packaging/build-*.sh`、
-  `packaging/ci/check-helper-arch.sh` 或自身改动 / `workflow_dispatch` 时跑桥接编译/
-  `--self-test`/`bridge/tests/run-*.sh`、`engine/tests/run.sh`、带 SwiftPM/Cmlx 缓存的
-  `build-engine.sh` + `check-helper-arch.sh` + 冒烟、驱动宿主测试），移除旧
-  `publish-snapshot` job。发布流程合并为单一 `.github/workflows/release.yml`（仅
-  `workflow_dispatch`、输入 `release_tag` / `source_sha`）：`build` job（`macos-26`，
-  `contents: read`）校验冻结 tag/SHA/版本后运行 `packaging/verify.sh`、构建并
-  `--deployable` 验收、`release-assets.sh stage/verify`，上传 `release-candidate`；
-  `upload-draft` job（`ubuntu-24.04`，`contents: write`）复核 `SHA256SUMS.txt` /
-  `SOURCE-SHA.txt` / `release-assets.sh verify`，没有 Draft 时以 `gh release create --draft`
-  自动创建，已有 Draft 则更新正文并 `--clobber` 上传 14 个资产，tag 已有已发布 Release 时
-  fail-closed，绝不自动 Publish。同步 `README`、`INSTALL`、`packaging/README.md`、
-  `docs/RELEASING.md`、`docs/contributing/verification.md`、`CONTRIBUTING.md`、架构/源码
-  构建文档与 `v1.5.0` 已发布（2026-12-24，Latest，14/14 资产）事实。本地验证
-  `bash packaging/verify.sh --require-shellcheck` 与 `bash packaging/verify.sh --deployable`
-  通过；新 CI/发布 workflow 尚未在 GitHub Actions 实际运行，版本号未升、已发布 tag 与资产
-  不变。
+## [1.6.0+17] — 2026-12-25
+
+`1.6.0+17` 为准备中的 `v1.6.0` 发布版本（tag 尚未创建、尚未推送、尚未发布；发布前需按
+`docs/RELEASING.md` 创建并推送 tag）：`soundcore-manager/pubspec.yaml` 为 `1.6.0+17`，
+目标平台为 Apple Silicon（arm64）与 macOS 14.0+。本轮汇总自 `dfade6b` 以来的 5 笔改动：
+转写时间戳与文字分段、自定义热词词典与 CSV 导入导出、Warm Editorial & Obsidian Studio
+语义主题与暗色模式、四分组设置页与界面细节打磨、多设备 BLE 绑定安全与详情页导航修复，
+以及 `packaging/` 与 GitHub Actions 的深度精简。以下只记录代码、测试与构建层面的变化；
+已验证范围与待验证边界见文末。
+
+### Added
+
+- **转写时间戳与文字分段**：实时流式转写与 `pcm2text` 离线转写新增停顿切分与带时间戳的
+  JSON 分段输出（离线请求 `timestamps=1`）；新增 `TranscriptSegment` 模型与兼容既有
+  `transcripts.json` 的可选分段存储（旧记录无分段时仍按普通文本段落展示，不丢文字）；
+  录音详情页新增按时间轴排版的分段视图、点击时间戳跳转播放、当前播放片段高亮与带时间戳
+  复制等模式。
+- **自定义热词词典与 CSV 导入/导出**：新增持久化 `hotwords.json` 与热词管理对话框（支持
+  添加、编辑、删除、启用开关、搜索、批量粘贴与 UTF-8 2048 字节预算条）；提供 UTF-8 BOM、
+  RFC-4180 兼容 CSV 导入、导出与“导出 CSV 模板”（写入 `HotwordCsv.sampleTemplate()`）；
+  启用热词无缝接入实时与离线 Qwen3-ASR 的 `context`。
+- **Warm Editorial & Obsidian Studio 暗色模式**：新增 `ThemeExtension<AppThemeColors>`
+  语义主题扩展与 `context.appColors`，保留全部浅色 Warm Editorial 值并新增暖灰无纯黑的
+  Warm Obsidian Studio 深色调色板；新增 `appThemeMode`（`system`/`light`/`dark`）偏好持久化
+  （默认 `system` 不落盘，未知或损坏值回退 `system`），由 `RecorderController.themeMode`
+  接入 `MaterialApp(theme/darkTheme/themeMode)`，设置页提供“跟随系统 / 浅色 / 深色”分段
+  选择器；全站界面、对话框、底部弹层、菜单与输入控件统一为语义色并满足暗色对比度要求，
+  新增主题持久化、回退、暗色渲染与 WCAG 对比度测试。
+
+### Changed
+
+- **设置页四分组重构**：设置页分为「通用与外观 / 音频与设备 / 语音转文字与热词 / 存储与
+  诊断」四类；宽窗（≥720 pt）使用约 180 pt 左侧分类栏，窄窗使用顶部分类胶囊条，右侧内容
+  列最大 660 pt 并独立滚动，分类切换采用 120 ms 过渡并遵循 `disableAnimations`；语音
+  自检移入音频分组、传输选项归入音频与设备、录音保留/本地存储/诊断归入存储与诊断；
+  短数字输入框收紧为紧凑宽度。
+- **默认窗口与界面细节打磨**：默认窗口尺寸扩为 `980×660`；录音库列表改为柔和的内嵌圆角
+  选中态、细微悬浮反馈与更柔和的选中/分隔线；实时录音 hero 改为主题化柔和底色与底部细边
+  框、克制的呼吸红点（遵循 reduced motion）、更干净的波形与操作按钮；文稿阅读列收敛至
+  680–720 pt、段落间距与时间戳胶囊更克制；侧栏、对话框、底部弹层、菜单、按钮与输入框
+  统一高度、圆角与暗色表面。
+- **`packaging/` 与 GitHub Actions 深度精简**：以单一 `packaging/verify.sh`（静态模式含
+  许可与 `pubspec.lock`/`LICENSES/pub-dependencies.tsv` 覆盖及 OSI 白名单、公开树卫生、
+  l10n 源码与 ARB 规则、`killall coreaudiod` 位置、产品身份/版本同步、`shellcheck`；
+  `--deployable` 校验 App/驱动/帮助器架构与 minos、entitlements、`pcm2text` sidecar 与 XKCP、
+  manifest/SHA256SUMS 与安装包 Distribution 身份）替代旧 `verify-*` 脚本与冗余测试；
+  `.github/workflows/ci.yml` 收敛为 `hygiene`、`changes` 路径分流、`flutter` 与 `native`
+  job；发布流程合并为单一 Draft-only `.github/workflows/release.yml`（`build` 只读构建候选
+  artifact，`upload-draft` 校验后自动创建或更新 Draft 并上传 14 个资产，绝不自动 Publish）。
+  `packaging/` 与 `.github/` 净减 9,315 行；同步保留脚本引用、`hygiene-allowlist.txt`、
+  工具测试与许可说明。
+- **公开文档与发布说明同步**：记录 `v1.5.0`（`1.5.0+16`，提交 `dfade6b`，2026-12-24
+  发布为 Latest）的发布状态、CI 运行与 14/14 资产；将安装、构建、架构、贡献、安全、第三方
+  许可与发布文档统一到精简后的打包/CI/release 流程与当前依赖清单；本次 `1.6.0+17` 版本
+  准备同步所有公开文档与脚本中的当前源码版本引用，README 下载链接与徽章在 `v1.6.0` 正式
+  发布前仍指向上一已发布版本 `v1.5.0`，不编造 `v1.6.0` 提交 SHA。
+
+### Fixed
+
+- **多设备 BLE 绑定安全加固**：本机没有已保存绑定设备时，App 不再静默认领周边广播
+  `isBoundAdvertised` 的设备（已保存设备仍按 ID 或非空 MAC 刷新与自动重连）；
+  `ScanDevicesSheet` 仅匹配本机已保存设备，按 MAC 尾号或 ID 尾号、RSSI 排序与 dBm 展示
+  状态标签（本机已绑定 / 未配对 / 他人已绑定），连接他人已绑定设备前要求显式二次确认；
+  重连时核验设备回报的序列号 SN，与本机保存的非空 SN 不一致时安全断开、记录日志、显示
+  本地化错误并恢复已保存身份与信息。
+- **详情页单栈防堆叠与导航收敛**：详情路由栈深恒定不超过 1 层，避免窄屏重复推入堆叠；
+  宽屏跨 Tab 开始或外部触发新录音时切回三栏主工作台并内嵌实时 take，不推详情路由；窄屏
+  自动打开的实时详情页在录音与转写均结束且无待完成 live final、无本地/实时转写或播放任务
+  后自动返回主界面，手动打开的详情页保持原位。
+
+验证边界：本地离线测试 3,177 项（另有 1 项既有 skipped）、引擎测试 37 项、
+`bash packaging/verify.sh --require-shellcheck` 60/60、版本号升级前同一代码的本地构建产物
+`bash packaging/verify.sh --deployable` 125/125 通过（提交后需按 1.6.0+17 重编 `dist/`
+再验收）。云端新版 `ci.yml`、`release.yml`（含 Draft 上传）尚未在 GitHub Actions 实际运行；
+真实硬件端到端（BLE 绑定/电量、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、
+30 分钟 soak、macOS 14/15 实机）仍未验证；已发布 `v1.5.0`、`v1.4.0` 与 `v1.3.0` tag 及
+Release 资产保持不变。
 
 ## [1.5.0+16] — 2026-12-24
 

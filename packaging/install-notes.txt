@@ -37,9 +37,11 @@ App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.
   - macOS 14.0 或更高
   - 仅支持 Apple Silicon（arm64；安装包、App、驱动、桥接与 pcm2text 均为 arm64-only），
     不支持 Intel Mac
-  - 本说明对应当前源码（1.5.0+16，已发布 tag v1.5.0，2026-12-24 发布为 Latest，14/14 资产）
-    构建的安装包；已发布 v1.4.0 tag 的 Release 使用其 tag 内的说明（arm64、macOS 14.0+），
-    legacy v1.3.0 tag 的 Release 使用其 tag 内的旧版说明（universal、macOS 12.0+）
+  - 本说明对应从当前 main 构建的下一版本（1.6.0+17，准备中的 v1.6.0 tag，尚未创建、
+    尚未推送、尚未发布）安装包；当前已发布 v1.5.0 tag（1.5.0+16，2026-12-24 发布为
+    Latest，14/14 资产）的 Release 使用其 tag 内的说明（arm64、macOS 14.0+）；已发布
+    v1.4.0 tag 的 Release 使用其 tag 内的说明（arm64、macOS 14.0+），legacy v1.3.0 tag
+    的 Release 使用其 tag 内的旧版说明（universal、macOS 12.0+）
   - 目标机器不需要 Xcode、Flutter 或任何开发环境
   - 安装和管理员操作需要管理员密码
 

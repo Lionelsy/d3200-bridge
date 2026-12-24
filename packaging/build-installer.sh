@@ -70,7 +70,7 @@ RELEASE_ENT="$ROOT/soundcore-manager/macos/Runner/Release.entitlements"
 MANIFEST="$DIST/build-manifest.txt"
 SUMS="$DIST/SHA256SUMS"
 DRIVER_ID="$DRIVER_BUNDLE_ID"
-# Parse the app manifest version ("1.5.0+16") into its short version and build
+# Parse the app manifest version ("1.6.0+17") into its short version and build
 # number. A missing, blank or malformed value must never fall back to a
 # made-up number that could disagree with the app bundle.
 parse_pubspec_version() { # <pubspec.yaml> <short-var> <build-var>
