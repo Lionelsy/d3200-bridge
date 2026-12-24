@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import 'wav_cleanup.dart';
@@ -112,8 +112,20 @@ class WavCleanupMarkerStore {
     }
   }
 
+  /// Test-only gate awaited in [remove] before it touches the file system.
+  ///
+  /// Tests hold a reused-file marker removal open to prove that a new take's
+  /// final cannot be erased while the old take's disk cleanup is pending. It
+  /// must stay `null` in production; `kDebugMode` makes it inert otherwise.
+  @visibleForTesting
+  static Future<void> Function()? debugRemoveGate;
+
   /// Best-effort removal for local delete / take reuse. Missing files are fine.
   Future<void> remove(int fileId) async {
+    if (kDebugMode) {
+      final gate = debugRemoveGate;
+      if (gate != null) await gate();
+    }
     final file = fileFor(fileId);
     final temporary = File('${file.path}.tmp');
     try {

@@ -259,9 +259,12 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     int fileId, {
     TakeIdentity? oldTake,
   }) async {
+    // The synchronous in-memory cleanup must finish before the first await:
+    // a new take's final can arrive while the marker/transcript disk writes
+    // below are pending, and clearing these maps afterwards would erase the
+    // new take's freshly stored transcript and token.
     // The id now names new bytes: a cleanup marker for the old Opus must never
     // suppress the new take's WAV conversion.
-    await (await _wavMarkerStore()).remove(fileId);
     _wavCleanupLabels.remove(fileId);
     // The transcript token describes the old take's bytes. It must be retired
     // with the id even when the strict path check below fails closed: keeping
@@ -276,6 +279,7 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       stderr.writeln(
         '[MicMode] keep sidecars for reused $fileId: no exact old path',
       );
+      await (await _wavMarkerStore()).remove(fileId);
       return;
     }
     final oldPaths = <String>{
@@ -326,6 +330,7 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     // landed is handled by the stream's fresh scan and by
     // [_invalidateReusedFilePresentation] (row) / the next conversion
     // (artifact).
+    await (await _wavMarkerStore()).remove(fileId);
     await _persistTranscripts();
   }
 

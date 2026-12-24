@@ -51,6 +51,7 @@ import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/state/take_identity.dart';
 import 'package:anker_recorder/state/take_identity_store.dart';
 import 'package:anker_recorder/state/transcript_store.dart';
+import 'package:anker_recorder/state/wav_cleanup_marker_store.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -1159,6 +1160,109 @@ void main() {
       reason: 'old negative device token must not overwrite the newer take',
     );
     expect(c.asrFinalTokenFor(fileId), appToken);
+    await _stopFlow(c, ble);
+  });
+
+  test('同一 fileId 复用：旧 sidecar 磁盘清理挂起时新 App final 不被抹掉',
+      () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    await c.setAsrEnabled(true);
+    final fileId = _newFileId();
+
+    ble.emitRecordStatus(fileId);
+    await _until(
+      () => c.realtimeState.active && c.realtimeState.fileId == fileId,
+      reason: 'old device take live',
+    );
+    final deviceToken = c.realtimeState.takeToken!;
+    expect(deviceToken, lessThan(0));
+    ble.emitSlice(0);
+    await _until(() => c.realtimeState.bytesReceived == 160);
+    asr.emit(
+      AsrEvent(
+        type: 'final',
+        takeToken: deviceToken,
+        fileId: fileId,
+        text: '旧设备稿',
+      ),
+    );
+    await _until(
+      () => c.transcriptsByFileId[fileId] == '旧设备稿',
+      reason: 'old device final stored',
+    );
+    ble.emitStatus(0, durationSec: 1);
+    await _until(() => !c.recording);
+    ble.emitFileDone();
+    await _until(() => !c.realtimeState.active);
+
+    final markerStore = WavCleanupMarkerStore(_testRoot.exportsDir);
+    final markerFile = markerStore.fileFor(fileId);
+    await markerFile.parent.create(recursive: true);
+    await markerFile.writeAsString('{}');
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    WavCleanupMarkerStore.debugRemoveGate = () {
+      if (!entered.isCompleted) entered.complete();
+      return release.future;
+    };
+    addTearDown(() {
+      WavCleanupMarkerStore.debugRemoveGate = null;
+      if (!release.isCompleted) release.complete();
+    });
+
+    final appToken = await _beginAppTake(
+      c,
+      ble,
+      fileId: fileId,
+      sequences: [0],
+    );
+    await entered.future.timeout(const Duration(seconds: 2));
+    expect(
+      release.isCompleted,
+      isFalse,
+      reason: 'old sidecar disk cleanup must still be pending',
+    );
+    expect(
+      c.transcriptsByFileId[fileId],
+      isNull,
+      reason: 'old sidecar memory cleanup must finish synchronously before '
+          'the disk await, not after it resumes',
+    );
+
+    asr.emit(
+      AsrEvent(
+        type: 'final',
+        takeToken: appToken,
+        fileId: fileId,
+        text: '新 App 稿',
+      ),
+    );
+    await _until(
+      () => c.transcriptsByFileId[fileId] == '新 App 稿',
+      reason: 'new app final stored while old sidecar disk cleanup is pending',
+    );
+    expect(c.asrFinalTokenFor(fileId), appToken);
+
+    release.complete();
+    await _until(
+      () => !markerFile.existsSync(),
+      reason: 'old sidecar marker removal completes after releasing the gate',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await TranscriptStore.debugDrainPendingWrites();
+    expect(
+      c.transcriptsByFileId[fileId],
+      '新 App 稿',
+      reason: 'old sidecar async cleanup must not erase the new take final',
+    );
+    expect(c.asrFinalTokenFor(fileId), appToken);
+    final persisted = await TranscriptStore.load();
+    expect(persisted.byFileId[fileId], '新 App 稿');
+
     await _stopFlow(c, ble);
   });
 
