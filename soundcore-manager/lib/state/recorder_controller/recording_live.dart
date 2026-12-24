@@ -71,7 +71,14 @@ extension _RecorderControllerRecordingLive on RecorderController {
       // 精修），并把该 token 的实时 partial 清掉（token 边沿立即通知）。
       final supersededToken = s.takeToken;
       if (asrEnabled && supersededToken != null && supersededToken != 0) {
-        _asr.stopTake(supersededToken);
+        _requestAsrStop(
+          supersededToken,
+          fileId: s.fileId,
+          path: s.path,
+          sessionId: _sessionForReference(
+            RecordingReference(fileId: s.fileId, path: s.path),
+          )?.id,
+        );
       }
       if (supersededToken != null && _livePartialTakeToken == supersededToken) {
         _clearLivePartial(immediate: true);
@@ -315,7 +322,14 @@ extension _RecorderControllerRecordingLive on RecorderController {
           endedToken != null &&
           endedToken != 0 &&
           s.finalizeReason != 'recording_paused') {
-        _asr.stopTake(endedToken);
+        _requestAsrStop(
+          endedToken,
+          fileId: s.fileId,
+          path: s.path,
+          sessionId: _sessionForReference(
+            RecordingReference(fileId: s.fileId, path: s.path),
+          )?.id,
+        );
       }
       _clearLivePartial();
       _scheduleQueuedStartFlush();

@@ -384,6 +384,34 @@ void main() {
     expect(persisted.byPath[path], '最终转写文本 v2');
   });
 
+  test('live stop keeps isTranscribingReference true until the ASR final', () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    final fileId = _newFileId();
+
+    await c.setAsrEnabled(true);
+    final token = await _beginAppTake(c, ble, fileId: fileId, sequences: [0]);
+    final ref = await _currentRef(c, fileId);
+
+    await _stopFlow(c, ble);
+    expect(asr.stopTakeTokens, contains(token));
+    final resolved = c.recordingView(ref).reference;
+    expect(
+      c.isTranscribingReference(resolved),
+      isTrue,
+      reason: 'a live ASR final still in flight counts as transcribing',
+    );
+
+    asr.emit(
+      AsrEvent(type: 'final', takeToken: token, fileId: fileId, text: '完成'),
+    );
+    await _until(() => !c.isTranscribingReference(resolved));
+    expect(c.isTranscribingReference(resolved), isFalse);
+  });
+
   test('新 take 不串旧 transcript：旧 token partial 不上屏、bogus token 全拒、迟到旧 final 只落自己的 file',
       () async {
     final store = _newStore();

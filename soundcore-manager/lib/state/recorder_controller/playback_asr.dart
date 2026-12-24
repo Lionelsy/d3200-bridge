@@ -107,6 +107,36 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     if (had) _notifyLivePartialUpdate(immediate: immediate);
   }
 
+  /// Ask the ASR service to stop [takeToken] and remember that its final is
+  /// still in flight, so the shell keeps an auto-opened live detail page until
+  /// the transcript lands (or the service fails/closes the take).
+  void _requestAsrStop(
+    int takeToken, {
+    int? fileId,
+    String? path,
+    String? sessionId,
+  }) {
+    if (!asrEnabled || takeToken == 0) return;
+    // Only expect a final when a take was started and the service is in a
+    // state that can actually own a session. A take still queued while the
+    // service is starting is dropped silently by stopTake, and unavailable or
+    // failed services never emit a final; waiting on those would strand the
+    // narrow auto-opened detail page.
+    final health = _asr.health.value;
+    final mayEmitFinal =
+        health == AsrServiceHealth.ready ||
+        health == AsrServiceHealth.stopped ||
+        health == AsrServiceHealth.unknown;
+    if (_asrNotifiedTakeTokens.contains(takeToken) && mayEmitFinal) {
+      _pendingAsrFinals[takeToken] = (
+        fileId: fileId,
+        path: path,
+        sessionId: sessionId,
+      );
+    }
+    _asr.stopTake(takeToken);
+  }
+
   void _handleAsrEvent(AsrEvent event) {
     if (_disposed || !asrEnabled) return;
     if (event.isError) {
@@ -114,6 +144,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       stderr.writeln(
         '[Asr] error token=${event.takeToken} code=${event.code ?? "unknown"}',
       );
+      if (_pendingAsrFinals.remove(event.takeToken) != null) notifyListeners();
       return;
     }
     // App 只消费当前 App take 的事件；旧 token（含 ASR 服务精修期间的慢
@@ -129,7 +160,11 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       _notifyLivePartialUpdate(immediate: tokenEdge);
       return;
     }
-    if (event.isFinal) _handleAsrFinal(event);
+    if (event.isFinal) {
+      final pendingRemoved = _pendingAsrFinals.remove(event.takeToken) != null;
+      _handleAsrFinal(event);
+      if (pendingRemoved) notifyListeners();
+    }
   }
 
   /// final 落库：只读门禁消费 take identity（不写 journal、不触删除
@@ -281,7 +316,10 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     if (_disposed || !asrEnabled) return;
     if (_asr.health.value == AsrServiceHealth.failed) {
       stderr.writeln('[Asr] session lost; live partial cleared');
+      final hadPending = _pendingAsrFinals.isNotEmpty;
+      _pendingAsrFinals.clear();
       _clearLivePartial(immediate: true);
+      if (hadPending) notifyListeners();
     }
   }
 

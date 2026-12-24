@@ -322,6 +322,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorDeviceNoResponse => 'Device isn’t responding. Reconnect.';
 
   @override
+  String get errorDeviceSerialMismatch =>
+      'Device serial number does not match the saved unit. Disconnected. Confirm this is your own recorder and try again.';
+
+  @override
   String transcriptDefaultSpeaker(String id) {
     return 'Speaker $id';
   }
@@ -2225,6 +2229,36 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get scanConnectingPill => 'Connecting';
+
+  @override
+  String scanDeviceMacTail(String tail) {
+    return 'MAC ...$tail';
+  }
+
+  @override
+  String scanDeviceIdTail(String tail) {
+    return 'ID ...$tail';
+  }
+
+  @override
+  String get scanStatusBound => 'Bound here';
+
+  @override
+  String get scanStatusUnpaired => 'Unpaired';
+
+  @override
+  String get scanStatusBoundElsewhere => 'Bound elsewhere';
+
+  @override
+  String get scanBoundElsewhereTitle => 'Device bound to another device';
+
+  @override
+  String scanBoundElsewhereBody(String name, String tail) {
+    return '“$name” ($tail) may belong to someone else and is already bound to another device. Continuing will try to bind it to this Mac.';
+  }
+
+  @override
+  String get scanBoundElsewhereConfirm => 'Connect anyway';
 
   @override
   String get scanUnknownDeviceName => 'Unknown BLE device';

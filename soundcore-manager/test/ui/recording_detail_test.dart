@@ -747,9 +747,7 @@ void main() {
     },
   );
 
-  testWidgets('an older detail keeps its own text across a newer session', (
-    tester,
-  ) async {
+  testWidgets('a newer session replaces the older detail route', (tester) async {
     final c = _RecordingController();
     addTearDown(c.dispose);
     await pump(tester, c, const AppShell());
@@ -759,10 +757,15 @@ void main() {
     c.start('second', 'Second recording');
     await tester.pumpAndSettle();
     expect(find.text('Second recording'), findsOneWidget);
+    expect(
+      find.byType(RecordingDetailScreen, skipOffstage: false),
+      findsOneWidget,
+      reason: 'at most one detail route may be stacked',
+    );
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('First recording'), findsOneWidget);
-    expect(find.text('Second recording'), findsNothing);
+    expect(find.byType(RecordingDetailScreen), findsNothing);
+    expect(find.text('First recording'), findsNothing);
     expect(find.byKey(const ValueKey('active-recording-bar')), findsOneWidget);
   });
 
@@ -5140,14 +5143,15 @@ class _RecordingController extends RecorderController {
     updateText(text);
   }
 
-  void updateText(String text) {
+  void updateText(String text, {bool paused = false}) {
     final reference = _current!;
     views[reference.key] = RecordingViewData(
       reference: reference,
       title: '当前录音',
       text: text,
       live: recording,
-      audioLocked: recording,
+      paused: paused,
+      audioLocked: recording || paused,
     );
     notifyListeners();
   }
@@ -5161,7 +5165,7 @@ class _RecordingController extends RecorderController {
   Future<void> pauseRecord() async {
     recording = false;
     final text = views[_current!.key]!.text;
-    updateText(text);
+    updateText(text, paused: true);
   }
 
   @override

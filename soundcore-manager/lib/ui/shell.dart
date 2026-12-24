@@ -33,6 +33,11 @@ class _AppShellSnapshot {
     required this.activeReference,
     required this.showPlayer,
     required this.playing,
+    required this.playingAudio,
+    required this.detailAutoOpened,
+    required this.detailReference,
+    required this.detailTakeActive,
+    required this.detailTranscribing,
   });
 
   final int liveSessionRevision;
@@ -43,6 +48,28 @@ class _AppShellSnapshot {
   final RecordingReference? activeReference;
   final bool showPlayer;
   final String? playing;
+
+  /// True while the user is actively playing audio; an auto-opened live detail
+  /// page must not return home under a running playback.
+  final bool playingAudio;
+
+  /// Top detail route was pushed automatically for a live take.
+  final bool detailAutoOpened;
+  final RecordingReference? detailReference;
+
+  /// The auto-opened detail still owns an active/finalizing take.
+  final bool detailTakeActive;
+
+  /// The auto-opened detail's recording is still being transcribed (local job
+  /// or an in-flight live ASR final).
+  final bool detailTranscribing;
+
+  bool get detailCanAutoReturn =>
+      detailAutoOpened &&
+      detailReference != null &&
+      !detailTakeActive &&
+      !detailTranscribing &&
+      !playingAudio;
 
   static bool _sameReference(
     RecordingReference? a,
@@ -65,7 +92,12 @@ class _AppShellSnapshot {
       other.showRecording == showRecording &&
       _sameReference(other.activeReference, activeReference) &&
       other.showPlayer == showPlayer &&
-      other.playing == playing;
+      other.playing == playing &&
+      other.playingAudio == playingAudio &&
+      other.detailAutoOpened == detailAutoOpened &&
+      _sameReference(other.detailReference, detailReference) &&
+      other.detailTakeActive == detailTakeActive &&
+      other.detailTranscribing == detailTranscribing;
 
   @override
   int get hashCode => Object.hash(
@@ -79,7 +111,24 @@ class _AppShellSnapshot {
     activeReference?.path,
     showPlayer,
     playing,
+    playingAudio,
+    detailAutoOpened,
+    detailReference?.key,
+    detailReference?.path,
+    detailTakeActive,
+    detailTranscribing,
   );
+}
+
+bool _sameRecordingReference(
+  RecordingReference? left,
+  RecordingReference? right,
+) {
+  if (identical(left, right)) return true;
+  if (left == null || right == null) return false;
+  return left.sessionId == right.sessionId &&
+      left.fileId == right.fileId &&
+      left.path == right.path;
 }
 
 /// Controller slice rendered by the activity bar.
@@ -159,8 +208,45 @@ class _AppShellState extends State<AppShell> {
   /// shortcuts; this only follows a start requested outside the workbench.
   int _handledExternalStartRevision = 0;
 
+  /// Presence edge watcher for the narrow local-transcription signal. The
+  /// controller only notifies on job start/finish; listening to the presence
+  /// edge keeps a fake or racing signal from stranding the auto-opened page.
+  RecorderController? _localJobController;
+  Listenable? _localJobListenable;
+  bool _hadLocalTranscriptionJob = false;
+
+  /// One post-frame auto-return at a time.
+  bool _autoReturnScheduled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final c = context.read<RecorderController>();
+    if (!identical(c, _localJobController)) {
+      _localJobListenable?.removeListener(_onLocalTranscriptionChanged);
+      _localJobController = c;
+      final listenable = c.localTranscription;
+      _localJobListenable = listenable;
+      _hadLocalTranscriptionJob = listenable.value != null;
+      listenable.addListener(_onLocalTranscriptionChanged);
+    }
+  }
+
+  void _onLocalTranscriptionChanged() {
+    if (!mounted) return;
+    final c = _localJobController;
+    if (c == null) return;
+    final has = c.localTranscription.value != null;
+    if (has == _hadLocalTranscriptionJob) return;
+    _hadLocalTranscriptionJob = has;
+    setState(() {});
+  }
+
   @override
   void dispose() {
+    _localJobListenable?.removeListener(_onLocalTranscriptionChanged);
+    _localJobListenable = null;
+    _localJobController = null;
     _focusAnchor.dispose();
     super.dispose();
   }
@@ -192,33 +278,50 @@ class _AppShellState extends State<AppShell> {
         leftData.path != null && leftData.path == rightData.path;
   }
 
-  void _openRecording(RecordingReference reference) {
+  /// Opens one recording detail route. Stack depth is capped at one detail
+  /// page: opening another recording first removes any older detail route so
+  /// consecutive takes can never stack up.
+  void _openRecording(
+    RecordingReference reference, {
+    bool autoOpened = false,
+  }) {
     final navigator = _navigator.currentState;
     if (navigator == null) return;
-    if (_sameRecording(_routes.visibleReference, reference)) return;
-    final existing = _routes.routes
-        .where(
-          (route) =>
-              route.settings.arguments is RecordingReference &&
-              _sameRecording(
-                route.settings.arguments as RecordingReference,
-                reference,
-              ),
-        )
-        .firstOrNull;
-    if (existing != null) {
-      navigator.popUntil((route) => route == existing);
+    if (_sameRecording(_routes.visibleReference, reference)) {
+      final top = _routes.routes.lastOrNull;
+      if (!autoOpened && top is _RecordingDetailRoute && top.autoOpened) {
+        top.autoOpened = false;
+        _routeChanged();
+      }
       return;
     }
-    navigator.push(
-      MaterialPageRoute<void>(
-        settings: RouteSettings(
-          name: 'recording/${reference.key}',
-          arguments: reference,
-        ),
-        builder: (_) => RecordingDetailScreen(reference: reference),
-      ),
+    final existing = _routes.routes
+        .where((route) {
+          if (route is _RecordingDetailRoute) {
+            return _sameRecording(route.reference, reference);
+          }
+          final args = route.settings.arguments;
+          return args is RecordingReference &&
+              _sameRecording(args, reference);
+        })
+        .firstOrNull;
+    if (existing != null) {
+      if (!autoOpened && existing is _RecordingDetailRoute) {
+        existing.autoOpened = false;
+      }
+      navigator.popUntil((route) => route == existing);
+      _routeChanged();
+      return;
+    }
+    final route = _RecordingDetailRoute(
+      reference: reference,
+      autoOpened: autoOpened,
     );
+    if (_routes.routes.length > 1) {
+      navigator.pushAndRemoveUntil(route, (r) => r.isFirst);
+    } else {
+      navigator.push(route);
+    }
   }
 
   void _selectTab(int index) {
@@ -275,6 +378,30 @@ class _AppShellState extends State<AppShell> {
         playing != null &&
         (visible == null || c.recordingView(visible).path != playing) &&
         !(workbenchHome && detailPath == playing);
+    // Narrow auto-opened live detail: track whether its take is still active
+    // or transcribing so the shell can return to the main page once saved.
+    final topRoute = detailVisible ? _routes.routes.lastOrNull : null;
+    final autoDetail = topRoute is _RecordingDetailRoute && topRoute.autoOpened
+        ? topRoute
+        : null;
+    RecordingReference? autoDetailReference;
+    var detailTakeActive = false;
+    var detailTranscribing = false;
+    if (autoDetail != null) {
+      final view = c.recordingView(autoDetail.reference);
+      final resolved = view.reference;
+      autoDetailReference = resolved;
+      final state = recordingTakeState(
+        view,
+        unknown: c.deviceTakeMayBeOpenFor(resolved),
+      );
+      final sameAsCurrent =
+          current != null && _sameRecordingReference(current, resolved);
+      detailTakeActive =
+          state != RecordingTakeState.none ||
+          (sameAsCurrent && (c.recording || c.recordingPaused));
+      detailTranscribing = c.isTranscribingReference(resolved);
+    }
     return _AppShellSnapshot(
       liveSessionRevision: c.liveSessionRevision,
       shortcutNavigationRevision: c.shortcutNavigationRevision,
@@ -284,7 +411,47 @@ class _AppShellState extends State<AppShell> {
       activeReference: activeReference,
       showPlayer: showPlayer,
       playing: playing,
+      playingAudio: c.isPlaying,
+      detailAutoOpened: autoDetail != null,
+      detailReference: autoDetailReference,
+      detailTakeActive: detailTakeActive,
+      detailTranscribing: detailTranscribing,
     );
+  }
+
+  /// Returns a narrow auto-opened live detail page to the main page once its
+  /// take ended, its transcription is saved (or was never enabled), and the
+  /// user is not playing audio. Manual detail pages never auto-return.
+  void _scheduleAutoReturn() {
+    if (_autoReturnScheduled) return;
+    _autoReturnScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _autoReturnScheduled = false;
+      if (!mounted) return;
+      final navigator = _navigator.currentState;
+      if (navigator == null || _routes.routes.length <= 1) return;
+      final top = _routes.routes.last;
+      if (top is! _RecordingDetailRoute || !top.autoOpened) return;
+      if (MediaQuery.sizeOf(context).width >= AppBreakpoints.medium) return;
+      final c = context.read<RecorderController>();
+      if (c.isPlaying) return;
+      final view = c.recordingView(top.reference);
+      final resolved = view.reference;
+      final state = recordingTakeState(
+        view,
+        unknown: c.deviceTakeMayBeOpenFor(resolved),
+      );
+      final current = c.currentRecordingReference;
+      final sameAsCurrent =
+          current != null && _sameRecordingReference(current, resolved);
+      if (state != RecordingTakeState.none ||
+          (sameAsCurrent && (c.recording || c.recordingPaused))) {
+        return;
+      }
+      if (c.isTranscribingReference(resolved)) return;
+      navigator.popUntil((route) => route.isFirst);
+      setState(() => _selectedReference = resolved);
+    });
   }
 
   @override
@@ -302,21 +469,31 @@ class _AppShellState extends State<AppShell> {
     final c = context.read<RecorderController>();
     final current = s.current;
     final newLive = s.liveSessionRevision != _handledLiveRevision;
+    final width = MediaQuery.sizeOf(context).width;
+    final wide = width >= AppBreakpoints.medium;
     // A start from the menu bar (or another external control) navigates the
     // workbench home even though it is no longer a keyboard shortcut.
     final externalStart =
         s.shortcutNavigationRevision != _handledExternalStartRevision;
-    // Wide/medium Home renders the active take in its detail pane. Only the
-    // narrow single-column layout (and the other tabs) keep the auto-push.
-    final inlineLive =
-        _index == 0 &&
-        MediaQuery.sizeOf(context).width >= AppBreakpoints.medium;
     if (newLive || externalStart) {
       _handledLiveRevision = s.liveSessionRevision;
       _handledExternalStartRevision = s.shortcutNavigationRevision;
-      if (current != null && (newLive || s.isLiveSession) && !inlineLive) {
+      if (wide) {
+        // Wide/medium workbench: any tab returns to Home and shows the take
+        // in the third pane; never push a full-screen detail route over it.
+        final target = current;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _openRecording(current);
+          if (!mounted) return;
+          _navigator.currentState?.popUntil((route) => route.isFirst);
+          setState(() {
+            _index = 0;
+            _selectedReference = target;
+          });
+          context.read<RecorderController>().refreshFilesOnTabEnter();
+        });
+      } else if (current != null && (newLive || s.isLiveSession)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openRecording(current, autoOpened: true);
         });
       } else if (externalStart) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -326,6 +503,7 @@ class _AppShellState extends State<AppShell> {
         });
       }
     }
+    if (!wide && s.detailCanAutoReturn) _scheduleAutoReturn();
     final detailVisible = _routes.routes.length > 1;
     final showRecording = s.showRecording;
     final activeReference = s.activeReference;
@@ -518,6 +696,22 @@ class _ShellPages extends StatelessWidget {
       ],
     );
   }
+}
+
+class _RecordingDetailRoute extends MaterialPageRoute<void> {
+  _RecordingDetailRoute({
+    required this.reference,
+    required this.autoOpened,
+  }) : super(
+         settings: RouteSettings(
+           name: 'recording/${reference.key}',
+           arguments: reference,
+         ),
+         builder: (_) => RecordingDetailScreen(reference: reference),
+       );
+
+  final RecordingReference reference;
+  bool autoOpened;
 }
 
 class _RecordingRouteObserver extends NavigatorObserver {

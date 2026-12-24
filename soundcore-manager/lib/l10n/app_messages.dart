@@ -150,6 +150,12 @@ abstract final class M {
     build: (l, _) => l.errorDeviceNoResponse,
   );
 
+  static final UserMessage deviceSerialMismatch = UserMessage(
+    key: 'errorDeviceSerialMismatch',
+    includesAction: true,
+    build: (l, _) => l.errorDeviceSerialMismatch,
+  );
+
   // Status messages without a [StatusKind].
 
   static final UserMessage saved = UserMessage(

@@ -627,6 +627,12 @@ abstract class AppLocalizations {
   /// **'设备无响应，请重新连接'**
   String get errorDeviceNoResponse;
 
+  /// No description provided for @errorDeviceSerialMismatch.
+  ///
+  /// In zh, this message translates to:
+  /// **'设备序列号与本机保存的记录不一致，已断开连接。请确认是本机录音豆后重试。'**
+  String get errorDeviceSerialMismatch;
+
   /// No description provided for @transcriptDefaultSpeaker.
   ///
   /// In zh, this message translates to:
@@ -3637,6 +3643,54 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'连接中'**
   String get scanConnectingPill;
+
+  /// No description provided for @scanDeviceMacTail.
+  ///
+  /// In zh, this message translates to:
+  /// **'MAC 尾号 {tail}'**
+  String scanDeviceMacTail(String tail);
+
+  /// No description provided for @scanDeviceIdTail.
+  ///
+  /// In zh, this message translates to:
+  /// **'ID 尾号 {tail}'**
+  String scanDeviceIdTail(String tail);
+
+  /// No description provided for @scanStatusBound.
+  ///
+  /// In zh, this message translates to:
+  /// **'本机已绑定'**
+  String get scanStatusBound;
+
+  /// No description provided for @scanStatusUnpaired.
+  ///
+  /// In zh, this message translates to:
+  /// **'未配对'**
+  String get scanStatusUnpaired;
+
+  /// No description provided for @scanStatusBoundElsewhere.
+  ///
+  /// In zh, this message translates to:
+  /// **'已被其他设备绑定'**
+  String get scanStatusBoundElsewhere;
+
+  /// No description provided for @scanBoundElsewhereTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'该设备已被其他设备绑定'**
+  String get scanBoundElsewhereTitle;
+
+  /// No description provided for @scanBoundElsewhereBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'「{name}」（{tail}）已被其他设备绑定，可能属于他人。继续连接会尝试将其绑定到本机。'**
+  String scanBoundElsewhereBody(String name, String tail);
+
+  /// No description provided for @scanBoundElsewhereConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续连接'**
+  String get scanBoundElsewhereConfirm;
 
   /// No description provided for @scanUnknownDeviceName.
   ///

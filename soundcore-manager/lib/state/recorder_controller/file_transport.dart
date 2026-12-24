@@ -1174,6 +1174,58 @@ extension _RecorderControllerFileTransport on RecorderController {
     return copy;
   }
 
+  /// A reconnect of the saved unit reported another serial number.
+  ///
+  /// Tear the link down without letting the peripheral overwrite the saved
+  /// device identity/info, restore the pre-connect saved snapshot and surface a
+  /// localized error. The explicit-disconnect flag stops the reconnect ladder
+  /// from retrying the mismatched peripheral in a loop.
+  void _handleReconnectSerialMismatch(
+    DeviceInfoModel parsed,
+    String expectedSerial,
+  ) {
+    debugPrint(
+      '[Device] serial mismatch on reconnect: expected=$expectedSerial '
+      'got=${parsed.serialNumber}',
+    );
+    logs = [
+      'SN MISMATCH expected=$expectedSerial got=${parsed.serialNumber}',
+      ...logs,
+    ].take(80).toList();
+    _acceptDeviceInfo = false;
+    _expectedReconnectSerial = null;
+    final savedDevice = _connectSavedDeviceBackup;
+    if (savedDevice != null) {
+      lastKnownDevice = savedDevice;
+      activeDevice = savedDevice;
+    }
+    lastKnownInfo = _connectSavedInfoBackup;
+    _lastKnownInfoDeviceId = _connectSavedInfoDeviceIdBackup;
+    final savedBound = _connectSavedBoundBackup;
+    if (savedBound != null) bound = savedBound;
+    _connectSavedDeviceBackup = null;
+    _connectSavedInfoBackup = null;
+    _connectSavedInfoDeviceIdBackup = null;
+    _connectSavedBoundBackup = null;
+    info = null;
+    _infoDeviceId = null;
+    _setError(M.deviceSerialMismatch);
+    _scheduleDevicePersist();
+    unawaited(_teardownMismatchedLink());
+    notifyListeners();
+  }
+
+  Future<void> _teardownMismatchedLink() async {
+    await forceDisconnect();
+    if (_disposed) return;
+    // The in-flight refreshInfo/_send command that delivered the mismatched
+    // device_info may complete during teardown and clear the error on its
+    // success path; re-assert the mismatch error once the link is down so it
+    // is the message the user sees.
+    _setError(M.deviceSerialMismatch);
+    notifyListeners();
+  }
+
   void _onPacket(DecodedPacket p) {
     // Set when this packet is a device_info that was received before the
     // current take began. The recording-bit sync lives at the end of this
@@ -1228,6 +1280,14 @@ extension _RecorderControllerFileTransport on RecorderController {
           // The frame describes the idle device from before this take. Keep the
           // live take's recording bit so the stale answer cannot stop it.
           parsed = parsed.copyWith(recording: recording);
+        }
+        final expectedSerial = _expectedReconnectSerial;
+        if (expectedSerial != null &&
+            parsed.serialNumber.trim().isNotEmpty &&
+            parsed.serialNumber.trim().toLowerCase() !=
+                expectedSerial.trim().toLowerCase()) {
+          _handleReconnectSerialMismatch(parsed, expectedSerial);
+          return;
         }
         info = parsed;
         _infoDeviceId = _currentDeviceId;

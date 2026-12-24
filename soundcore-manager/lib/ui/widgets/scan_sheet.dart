@@ -11,6 +11,48 @@ import '../../theme/app_tokens.dart';
 import 'connect_onboarding.dart';
 import 'widgets.dart';
 
+/// Only this Mac's saved binding counts as a local bound device. A device's
+/// own `isBoundAdvertised` flag says it is bound to *some* host, not this one.
+bool _isLocalBoundDevice(RecorderController c, ScannedDevice d) {
+  if (!c.bound) return false;
+  final saved = c.lastKnownDevice;
+  if (saved == null) return false;
+  if (d.id == saved.id) return true;
+  return saved.macAddress != null &&
+      saved.macAddress!.isNotEmpty &&
+      d.macAddress == saved.macAddress;
+}
+
+/// Last four MAC digits, falling back to the last four device-id characters.
+String _deviceTail(ScannedDevice d) {
+  final mac = d.macAddress;
+  if (mac != null && mac.isNotEmpty) {
+    final cleaned = mac.replaceAll(RegExp(r'[^0-9A-Fa-f]'), '').toUpperCase();
+    if (cleaned.isNotEmpty) {
+      return cleaned.length <= 4
+          ? cleaned
+          : cleaned.substring(cleaned.length - 4);
+    }
+  }
+  final id = d.id;
+  if (id.isEmpty) return '';
+  return id.length <= 4 ? id : id.substring(id.length - 4);
+}
+
+/// Saved device first, then strongest signal first.
+List<ScannedDevice> _sortDevicesForSheet(RecorderController c) {
+  final list = List<ScannedDevice>.from(c.devices);
+  list.sort((a, b) {
+    final aBound = _isLocalBoundDevice(c, a);
+    final bBound = _isLocalBoundDevice(c, b);
+    if (aBound != bBound) return aBound ? -1 : 1;
+    final byRssi = b.rssi.compareTo(a.rssi);
+    if (byRssi != 0) return byRssi;
+    return a.id.compareTo(b.id);
+  });
+  return list;
+}
+
 /// Feishu-style connect sheet: scan nearby D3200 devices and let the user pick
 /// one. Persisted bound devices may still reconnect through the controller.
 Future<void> showScanDevicesSheet(BuildContext context) {
@@ -75,13 +117,47 @@ class _ScanDevicesSheetState extends State<ScanDevicesSheet> {
     setState(() => _showOnboarding = true);
   }
 
-  bool _isBoundMatch(RecorderController c, ScannedDevice d) {
-    if (d.isBoundAdvertised) return true;
-    if (!c.bound) return false;
-    final saved = c.lastKnownDevice;
-    if (saved == null) return false;
-    if (d.id == saved.id) return true;
-    return saved.macAddress != null && d.macAddress == saved.macAddress;
+  bool _isBoundMatch(RecorderController c, ScannedDevice d) =>
+      _isLocalBoundDevice(c, d);
+
+  Future<bool> _confirmBoundElsewhere(ScannedDevice d) async {
+    final l = context.l10n;
+    final tail = _deviceTail(d);
+    final tailLabel = tail.isEmpty
+        ? ''
+        : d.macAddress != null && d.macAddress!.isNotEmpty
+        ? l.scanDeviceMacTail(tail)
+        : l.scanDeviceIdTail(tail);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const ValueKey('scan-bound-elsewhere-dialog'),
+        title: Text(l.scanBoundElsewhereTitle),
+        content: Text(l.scanBoundElsewhereBody(d.displayName, tailLabel)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l.commonCancel),
+          ),
+          TextButton(
+            key: const ValueKey('scan-bound-elsewhere-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l.scanBoundElsewhereConfirm),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  Future<void> _onTapDevice(ScannedDevice d) async {
+    if (!mounted) return;
+    final c = context.read<RecorderController>();
+    if (!_isBoundMatch(c, d) && d.isBoundAdvertised) {
+      final confirmed = await _confirmBoundElsewhere(d);
+      if (!mounted || !confirmed) return;
+    }
+    await _connectDevice(d);
   }
 
   Future<void> _connectDevice(ScannedDevice d, {bool auto = false}) async {
@@ -162,7 +238,8 @@ class _ScanDevicesSheetState extends State<ScanDevicesSheet> {
           )
         : showDeviceList
         ? _FoundDevicesPanel(
-            devices: c.devices,
+            devices: _sortDevicesForSheet(c),
+            isLocalBound: (d) => _isLocalBoundDevice(c, d),
             connecting: connecting,
             connectingId: _connectingId ?? c.activeDevice?.id,
             busy: connecting || c.phase == AppPhase.busy,
@@ -174,7 +251,7 @@ class _ScanDevicesSheetState extends State<ScanDevicesSheet> {
               c.resetScanBackoff();
               unawaited(c.startScan());
             },
-            onTapDevice: _connectDevice,
+            onTapDevice: _onTapDevice,
           )
         : _ConnectGuidePanel(
             scanning: scanning,
@@ -521,6 +598,7 @@ class _AdsSeenLineState extends State<_AdsSeenLine> {
 class _FoundDevicesPanel extends StatelessWidget {
   const _FoundDevicesPanel({
     required this.devices,
+    required this.isLocalBound,
     required this.connecting,
     required this.busy,
     required this.scanning,
@@ -532,6 +610,7 @@ class _FoundDevicesPanel extends StatelessWidget {
   });
 
   final List<ScannedDevice> devices;
+  final bool Function(ScannedDevice device) isLocalBound;
   final bool connecting;
   final bool busy;
   final bool scanning;
@@ -656,6 +735,7 @@ class _FoundDevicesPanel extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
                 child: _SheetDeviceTile(
                   device: devices[i],
+                  localBound: isLocalBound(devices[i]),
                   connecting: connecting && connectingId == devices[i].id,
                   busy: busy,
                   onTap: () => onTapDevice(devices[i]),
@@ -685,12 +765,14 @@ class _FoundDevicesPanel extends StatelessWidget {
 class _SheetDeviceTile extends StatelessWidget {
   const _SheetDeviceTile({
     required this.device,
+    required this.localBound,
     required this.onTap,
     required this.busy,
     this.connecting = false,
   });
 
   final ScannedDevice device;
+  final bool localBound;
   final VoidCallback onTap;
   final bool busy;
   final bool connecting;
@@ -711,8 +793,25 @@ class _SheetDeviceTile extends StatelessWidget {
     // At 2x text the RSSI pill alone is ~200 pt wide. Keeping it beside the
     // name would squeeze the name to zero (320 pt sheet); stack it under the
     // subtitle instead so both stay readable.
+    final boundElsewhere = device.isBoundAdvertised && !localBound;
+    final statusText = localBound
+        ? l.scanStatusBound
+        : boundElsewhere
+        ? l.scanStatusBoundElsewhere
+        : l.scanStatusUnpaired;
+    final statusColor = localBound
+        ? AppColors.accent
+        : boundElsewhere
+        ? AppColors.warning
+        : AppColors.textMuted;
     final stackStatus = MediaQuery.textScalerOf(context).scale(1) > 1.3;
-    final subtitleText = connecting ? l.menuStateConnecting : device.subtitle;
+    final subtitleText = connecting ? l.menuStateConnecting : device.identitySubtitle;
+    final tail = _deviceTail(device);
+    final tailText = tail.isEmpty
+        ? null
+        : device.macAddress != null && device.macAddress!.isNotEmpty
+        ? l.scanDeviceMacTail(tail)
+        : l.scanDeviceIdTail(tail);
     return SurfaceCard(
       onTap: busy ? null : onTap,
       borderColor: connecting
@@ -791,6 +890,37 @@ class _SheetDeviceTile extends StatelessWidget {
                           : AppColors.textMuted,
                     ),
                   ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: 2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (tailText != null)
+                      Text(
+                        tailText,
+                        key: ValueKey('scan-device-tail-${device.id}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    Text(
+                      statusText,
+                      key: ValueKey('scan-device-binding-${device.id}'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: statusColor,
+                      ),
+                    ),
+                  ],
                 ),
                 if (stackStatus) ...[
                   const SizedBox(height: AppSpacing.xs),

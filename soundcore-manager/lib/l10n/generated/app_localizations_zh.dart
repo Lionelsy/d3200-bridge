@@ -315,6 +315,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorDeviceNoResponse => '设备无响应，请重新连接';
 
   @override
+  String get errorDeviceSerialMismatch =>
+      '设备序列号与本机保存的记录不一致，已断开连接。请确认是本机录音豆后重试。';
+
+  @override
   String transcriptDefaultSpeaker(String id) {
     return '说话人 $id';
   }
@@ -2037,6 +2041,36 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get scanConnectingPill => '连接中';
+
+  @override
+  String scanDeviceMacTail(String tail) {
+    return 'MAC 尾号 $tail';
+  }
+
+  @override
+  String scanDeviceIdTail(String tail) {
+    return 'ID 尾号 $tail';
+  }
+
+  @override
+  String get scanStatusBound => '本机已绑定';
+
+  @override
+  String get scanStatusUnpaired => '未配对';
+
+  @override
+  String get scanStatusBoundElsewhere => '已被其他设备绑定';
+
+  @override
+  String get scanBoundElsewhereTitle => '该设备已被其他设备绑定';
+
+  @override
+  String scanBoundElsewhereBody(String name, String tail) {
+    return '「$name」（$tail）已被其他设备绑定，可能属于他人。继续连接会尝试将其绑定到本机。';
+  }
+
+  @override
+  String get scanBoundElsewhereConfirm => '继续连接';
 
   @override
   String get scanUnknownDeviceName => '未知 BLE 设备';

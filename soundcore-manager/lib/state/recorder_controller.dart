@@ -249,28 +249,22 @@ class RecorderController extends ChangeNotifier {
         // parsed batch is rebuilt and delivered over and over. Only a real
         // change in the results may notify: otherwise every batch rebuilds the
         // whole app UI and the menu bar snapshot. Auto-connect, the saved-unit
-        // promotion and the lastKnown/active refresh still run for every batch.
+        // saved-device refresh and the lastKnown/active sync still run for
+        // every batch.
         final sameResults = _sameScanResults(devices, list);
         devices = list;
-        // If we have no saved unit yet, promote a bound D3200 from ads.
-        if (lastKnownDevice == null) {
+        // Never auto-claim an advertising bound device when this Mac has no
+        // saved unit: a stranger's recorder also advertises the bound flag, and
+        // adopting it would silently bind/reconnect somebody else's device.
+        final saved = lastKnownDevice;
+        if (saved != null) {
+          // Refresh MAC/name from ads for the saved id only.
           for (final d in list) {
-            if (d.isD3200 || d.looksLikeSoundcore) {
-              if (d.isBoundAdvertised || bound) {
-                lastKnownDevice = d;
-                if (d.isBoundAdvertised) bound = true;
-                activeDevice ??= d;
-                _scheduleDevicePersist();
-                break;
-              }
-            }
-          }
-        } else {
-          // Refresh MAC/name from ads for the saved id.
-          for (final d in list) {
-            final saved = lastKnownDevice!;
             if (d.id == saved.id ||
-                (d.macAddress != null && d.macAddress == saved.macAddress)) {
+                (d.macAddress != null &&
+                    saved.macAddress != null &&
+                    saved.macAddress!.isNotEmpty &&
+                    d.macAddress == saved.macAddress)) {
               lastKnownDevice = d;
               if (d.isBoundAdvertised) bound = true;
               // A scan advertisement for the previous device must not steal the
@@ -299,6 +293,7 @@ class RecorderController extends ChangeNotifier {
           // A device_info from the old link must never be adopted by the next
           // one, even if its stream event is delivered late.
           _acceptDeviceInfo = false;
+          _expectedReconnectSerial = null;
           // A sync ACK belongs to the link that sent the request; after a drop
           // it is not actionable feedback. A reset is the one exception: the
           // device may reboot right after ACKing, so its pending action stays
@@ -1119,6 +1114,14 @@ class RecorderController extends ChangeNotifier {
   /// enable epoch (prevents repeated `startTake` calls on every live edge).
   final Set<int> _asrNotifiedTakeTokens = <int>{};
 
+  /// Take tokens whose live ASR session was asked to stop and whose final or
+  /// error event has not arrived yet, mapped to the recording identity they
+  /// belong to. Keeps a narrow auto-opened detail page visible until the
+  /// transcript is saved.
+  final Map<int, ({int? fileId, String? path, String? sessionId})>
+  _pendingAsrFinals =
+      <int, ({int? fileId, String? path, String? sessionId})>{};
+
   /// Read-only view of the App-take provenance map.
   ///
   /// Local transcription never writes here (no token to prove); tests use this
@@ -1400,6 +1403,7 @@ class RecorderController extends ChangeNotifier {
           }
           asrEnabled = false;
           _asrNotifiedTakeTokens.clear();
+          _pendingAsrFinals.clear();
           _clearLivePartial(immediate: true);
           await _asr.stop();
         }
@@ -2709,6 +2713,41 @@ class RecorderController extends ChangeNotifier {
     return job.matches(fileId: ExportCatalog.fileIdFromPath(path), path: path)
         ? job
         : null;
+  }
+
+  /// Whether [reference] is still being transcribed: a local-file job targets
+  /// it, or its ended live take is still waiting for the live ASR final.
+  bool isTranscribingReference(RecordingReference reference) {
+    final view = recordingView(reference);
+    final path = view.path ?? reference.path;
+    final fileId =
+        view.reference.fileId ??
+        reference.fileId ??
+        (path == null ? null : fileIdFromPath(path));
+    if (path != null && localTranscriptionFor(path) != null) return true;
+    if (fileId != null) {
+      final job = localTranscription.value;
+      if (job != null && job.fileId == fileId) return true;
+    }
+    if (_pendingAsrFinals.isEmpty) return false;
+    final sessionId =
+        reference.sessionId ??
+        view.reference.sessionId ??
+        _sessionForReference(view.reference)?.id;
+    for (final pending in _pendingAsrFinals.values) {
+      if (fileId != null && pending.fileId != null && pending.fileId == fileId) {
+        return true;
+      }
+      if (path != null && pending.path != null && pending.path == path) {
+        return true;
+      }
+      if (sessionId != null &&
+          pending.sessionId != null &&
+          pending.sessionId == sessionId) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// 被 [setAsrEnabled]/启动路径共享的探测缓存：availability 由
@@ -4632,6 +4671,19 @@ class RecorderController extends ChangeNotifier {
   DeviceInfoModel? lastKnownInfo;
   String? _lastKnownInfoDeviceId;
 
+  /// Serial number expected while reconnecting the saved unit. Populated from
+  /// the saved device_info when [connect] targets the saved identity; a
+  /// non-empty device_info SN that disagrees disconnects without overwriting
+  /// the saved unit.
+  String? _expectedReconnectSerial;
+
+  /// Saved identity captured before [connect] mutates the live device slots,
+  /// restored if the reconnect fails serial verification.
+  ScannedDevice? _connectSavedDeviceBackup;
+  DeviceInfoModel? _connectSavedInfoBackup;
+  String? _connectSavedInfoDeviceIdBackup;
+  bool? _connectSavedBoundBackup;
+
   /// Multi-select for batch export.
   bool selecting = false;
   final Set<int> selectedFileIds = {};
@@ -5174,6 +5226,29 @@ class RecorderController extends ChangeNotifier {
     final attemptEpoch = ++_connectAttemptEpoch;
     _activeConnectAttemptEpoch = attemptEpoch;
 
+    // Capture the saved unit before this attempt overwrites the live slots.
+    // Reconnecting that exact identity must match its saved serial number; a
+    // different/unknown peripheral has no saved SN to verify against.
+    final savedDeviceBeforeConnect = lastKnownDevice;
+    final savedInfoBeforeConnect = lastKnownInfo;
+    final savedInfoOwnerBeforeConnect = _lastKnownInfoDeviceId;
+    final savedBoundBeforeConnect = bound;
+    String? expectedSerial;
+    if (savedDeviceBeforeConnect != null &&
+        (d.id == savedDeviceBeforeConnect.id ||
+            (savedDeviceBeforeConnect.macAddress != null &&
+                savedDeviceBeforeConnect.macAddress!.isNotEmpty &&
+                d.macAddress == savedDeviceBeforeConnect.macAddress))) {
+      final savedSn =
+          infoForDevice(savedDeviceBeforeConnect.id)?.serialNumber.trim() ?? '';
+      if (savedSn.isNotEmpty) expectedSerial = savedSn;
+    }
+    _expectedReconnectSerial = expectedSerial;
+    _connectSavedDeviceBackup = savedDeviceBeforeConnect;
+    _connectSavedInfoBackup = savedInfoBeforeConnect;
+    _connectSavedInfoDeviceIdBackup = savedInfoOwnerBeforeConnect;
+    _connectSavedBoundBackup = savedBoundBeforeConnect;
+
     // A queued start belongs to the link that was finishing the previous take;
     // the old transport's final must never flush `0x18/82 01` on the new link.
     // Kept after the refusal gate above: a rejected connect keeps the press.
@@ -5462,6 +5537,7 @@ class RecorderController extends ChangeNotifier {
     // automatic path out while the disconnect stands.
     _scanEpoch++;
     _acceptDeviceInfo = false;
+    _expectedReconnectSerial = null;
     _connectionEpoch++;
     // Invalidate the in-flight connect chain and handshake: their continuations
     // must neither publish `connected = true` nor restore `ready` after this

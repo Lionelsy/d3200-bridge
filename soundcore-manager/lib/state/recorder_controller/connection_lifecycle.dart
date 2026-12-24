@@ -261,7 +261,7 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
       final sameId = candidate.id == saved.id;
       final sameMac =
           saved.macAddress != null &&
-          candidate.macAddress != null &&
+          saved.macAddress!.isNotEmpty &&
           candidate.macAddress == saved.macAddress;
       if (sameId || sameMac) {
         target = candidate;

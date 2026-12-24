@@ -472,7 +472,8 @@ class ScannedDevice {
   String get displayName =>
       name.isNotEmpty ? name : (advName?.isNotEmpty == true ? advName! : id);
 
-  String get subtitle {
+  /// Product code plus MAC/short id, without the binding suffix.
+  String get identitySubtitle {
     final parts = <String>[];
     if (productCode != null) parts.add(productCode!);
     if (macAddress != null && macAddress!.isNotEmpty) {
@@ -480,6 +481,13 @@ class ScannedDevice {
     } else if (id.isNotEmpty) {
       parts.add(_shortId(id));
     }
+    return parts.join(' · ');
+  }
+
+  String get subtitle {
+    final parts = <String>[];
+    final identity = identitySubtitle;
+    if (identity.isNotEmpty) parts.add(identity);
     if (isBoundAdvertised) parts.add(AppL10n.current.deviceBound);
     return parts.join(' · ');
   }

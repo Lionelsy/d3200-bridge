@@ -148,6 +148,9 @@ const Map<String, String> _slotFor = <String, String>{
   'deviceBound': _slotStatusPill,
   'deviceBoundOnDevice': _slotStatusPill,
   'scanConnectingPill': _slotStatusPill,
+  'scanStatusBound': _slotStatusPill,
+  'scanStatusUnpaired': _slotStatusPill,
+  'scanStatusBoundElsewhere': _slotStatusPill,
 
   // Device-page narrow grid buttons (12 runes; about 130 pt each in the
   // 2x2 grid). The shared recording buttons above are bounded by 22 runes.

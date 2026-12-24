@@ -216,6 +216,7 @@
   "errorExportWavFailed": "无法导出 WAV，请重试",
   "errorPreparePlaybackFailed": "无法准备播放，录音已保留，请重试",
   "errorDeviceNoResponse": "设备无响应，请重新连接",
+  "errorDeviceSerialMismatch": "设备序列号与本机保存的记录不一致，已断开连接。请确认是本机录音豆后重试。",
   "transcriptDefaultSpeaker": "说话人 {id}",
   "@transcriptDefaultSpeaker": {
     "placeholders": {
@@ -1555,6 +1556,38 @@
   "scanFoundDevices": "发现设备，点选连接",
   "scanScanningMore": "继续扫描中…",
   "scanConnectingPill": "连接中",
+  "scanDeviceMacTail": "MAC 尾号 {tail}",
+  "@scanDeviceMacTail": {
+    "placeholders": {
+      "tail": {
+        "type": "String"
+      }
+    }
+  },
+  "scanDeviceIdTail": "ID 尾号 {tail}",
+  "@scanDeviceIdTail": {
+    "placeholders": {
+      "tail": {
+        "type": "String"
+      }
+    }
+  },
+  "scanStatusBound": "本机已绑定",
+  "scanStatusUnpaired": "未配对",
+  "scanStatusBoundElsewhere": "已被其他设备绑定",
+  "scanBoundElsewhereTitle": "该设备已被其他设备绑定",
+  "scanBoundElsewhereBody": "「{name}」（{tail}）已被其他设备绑定，可能属于他人。继续连接会尝试将其绑定到本机。",
+  "@scanBoundElsewhereBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "tail": {
+        "type": "String"
+      }
+    }
+  },
+  "scanBoundElsewhereConfirm": "继续连接",
   "scanUnknownDeviceName": "未知 BLE 设备",
   "settingsPageTitle": "偏好设置",
   "settingsSectionGeneral": "通用",
