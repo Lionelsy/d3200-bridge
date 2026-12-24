@@ -9,7 +9,7 @@
 - 已经使用或准备使用 `D3200Bridge-Installer.pkg` / `D3200Mic-Driver.pkg` 的读者请直接看 [INSTALL.md](../INSTALL.md)；目标机器不需要 Xcode、Flutter、CocoaPods 或任何开发环境：当前 `v1.4.0` Release 与从当前 `main` 源码构建的 pkg 要求 macOS 14.0 及以上、仅 Apple Silicon（arm64）；legacy `v1.3.0` Release 的 pkg 支持 macOS 12 及以上的 Apple Silicon 与 Intel Mac（universal）；两者都需要管理员密码。
 - 本文面向需要自行构建或本机调试的开发者：从干净检出构建驱动、App、helper 与安装包，不执行安装、不运行 `sudo`，也不修改 `/Applications` 或 HAL 目录。
 - 产品身份以打包配置为准：App 为 `D3200 Bridge`（bundle ID `io.github.lionelsy.d3200bridge`）；驱动为 `D3200Mic.driver`（bundle ID `io.github.lionelsy.d3200mic.driver`，可执行文件 `D3200Mic`，图标 `D3200Mic.icns`，内部 `CFBundleName` 为 `D3200 Mic`）；虚拟麦克风与蓝牙设备显示名都为 `soundcore Work`，两者同名但是两个不同对象。
-- 安装、首次配置、升级与迁移、Gatekeeper 放行与卸载均以 [INSTALL.md](../INSTALL.md) 为准；部署机验收、30 分钟 soak 与回滚见 [DEPLOYMENT.md](../DEPLOYMENT.md)。
+- 安装、首次配置、升级与迁移、Gatekeeper 放行与卸载均以 [INSTALL.md](../INSTALL.md) 为准；部署机验收、30 分钟 soak 与回滚见 [packaging/README.md](../packaging/README.md#部署机验收soak-与回滚)。
 
 ## 前提
 
@@ -168,7 +168,7 @@ ffmpeg -re -f s16le -ar 48000 -ac 1 -i ./tone48k.raw -f s16le - | ./pcm2blackhol
 - `pcm2blackhole --tcp 127.0.0.1:17890` 是 TCP **客户端**：17890 的监听方是 App 的 PcmTap；App 运行时会自动拉起内置 helper 并写同一个 `soundcore Work`，所以不要在 App 内置 helper 活跃时再启动第二个 helper。
 - `--tcp` 只适用于有独立的 17890 数据源、且 App 内置 helper 不写同一设备的场景；否则用上面的 stdin 模式。只装驱动不会产生 17890 数据。
 - 不要手动运行 `bridge/start-bridge.sh`（早期基于 `nc` 的方案）：它会与 App 内置桥接争用 17890 与同一输出设备，只保留作兼容/调试参考。
-- 更多参数、日志与 readback watchdog 说明见 [bridge/README.md](../bridge/README.md)；部署验收、30 分钟 soak 与回滚见 [DEPLOYMENT.md](../DEPLOYMENT.md)。
+- 更多参数、日志与 readback watchdog 说明见 [bridge/README.md](../bridge/README.md)；部署验收、30 分钟 soak 与回滚见 [packaging/README.md](../packaging/README.md#部署机验收soak-与回滚)。
 
 ## 常见失败与排查
 
@@ -189,7 +189,7 @@ ffmpeg -re -f s16le -ar 48000 -ac 1 -i ./tone48k.raw -f s16le - | ./pcm2blackhol
 ## 构建安全与边界
 
 - 构建脚本只产出文件：不安装驱动或 App、不写入 `/Applications` 或 `/Library/Audio/Plug-Ins/HAL/`、不重载 CoreAudio、不需要 `sudo`。安装、升级、卸载与 Gatekeeper 放行只按 [INSTALL.md](../INSTALL.md) 或 [packaging/README.md](../packaging/README.md) 由你在自己的机器上执行。
-- 部署机的真机验收、30 分钟 soak 与回滚步骤见 [DEPLOYMENT.md](../DEPLOYMENT.md)；离线构建、静态检查与单元测试不等于真机验收，BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、CoreAudio 实际输出与 30 分钟 soak 均未在构建流程中验证。当前 `v1.4.0` Release 与 `main` 源码为 arm64-only、macOS 14.0+ 构建（legacy `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+）；macOS 14 / 15 实机运行（App、驱动、桥接、`pcm2text` 与 `Cmlx.framework`/`libswiftCompatibilitySpan.dylib` 的分发形态）、真实 D3200 音频与真实权重转写同样未验证。
+- 部署机的真机验收、30 分钟 soak 与回滚步骤见 [packaging/README.md](../packaging/README.md#部署机验收soak-与回滚)；离线构建、静态检查与单元测试不等于真机验收，BLE 配对/连接、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、CoreAudio 实际输出与 30 分钟 soak 均未在构建流程中验证。当前 `v1.4.0` Release 与 `main` 源码为 arm64-only、macOS 14.0+ 构建（legacy `v1.3.0` Release 按其冻结 tag 为 universal、macOS 12.0+）；macOS 14 / 15 实机运行（App、驱动、桥接、`pcm2text` 与 `Cmlx.framework`/`libswiftCompatibilitySpan.dylib` 的分发形态）、真实 D3200 音频与真实权重转写同样未验证。
 - 固件边界：03.56+ 的绑定密钥认证未实现，高于 04.92 基线未验证；构建成功不代表设备协议在所有固件上可用。
 - 发布边界：发布资产由 GitHub Actions 从冻结 tag/SHA 构建，先上传 Draft，再由维护者人工发布；App 与驱动为 ad-hoc 签名，pkg 未签名、未公证，没有 Apple Developer ID。不要为了安装或调试关闭 SIP 或 Gatekeeper，也不要手工把本机 `dist/` 上传为 Release。
 - 许可边界：本项目自有代码与文档采用 MIT（`Copyright (c) 2026 Lionelsy`）；上游 `soundcore-manager/` 保持 MIT（保留 `Copyright (c) 2026 Rocky Shi`）；`blackhole-src/` 中可构建驱动的代码与构建文件按 GPL-3.0-only 授权，该目录中的上游文档与品牌素材不由本项目重新许可，而 `blackhole-src/README.md` 是本项目重写的驱动说明、按 MIT 授权、不属于“上游文档与品牌素材不重新许可”之列；App 图标、App 内产品图、驱动图标与 BlackHole/Apple 图片不在本项目 MIT 或 GPL-3.0-only 的授予范围内，权利归各自权利人。
@@ -201,10 +201,10 @@ ffmpeg -re -f s16le -ar 48000 -ac 1 -i ./tone48k.raw -f s16le - | ./pcm2blackhol
 - [INSTALL.md](../INSTALL.md)：安装、首次配置、升级与迁移、Gatekeeper 放行与卸载。
 - [项目总览](../README.md) 与 [文档索引](README.md)：快速开始与全部公开文档目录。
 - [architecture.md](architecture.md)：音频链路、内置 helper、桥接健康与状态机细节。
-- [migrate-from-preview.md](migrate-from-preview.md)：从旧预览版迁移数据容器与密钥。
+- [INSTALL.md](../INSTALL.md)：安装、升级与旧预览版迁移提示。
 - [CONTRIBUTING.md](../CONTRIBUTING.md)：贡献流程、开发环境与硬性约定。
 - [contributing/verification.md](contributing/verification.md)：验证门禁、离线检查与真机检查口径。
-- [packaging/README.md](../packaging/README.md) 与 [DEPLOYMENT.md](../DEPLOYMENT.md)：打包脚本、产物结构、部署验收与回滚。
+- [packaging/README.md](../packaging/README.md) 与 [docs/RELEASING.md](RELEASING.md)：打包脚本、产物结构、部署验收、发布与回滚。
 - [bridge/README.md](../bridge/README.md)：桥接参数、自测、readback watchdog 与 30 分钟 soak。
 - [examples/asr-shims/README.md](../examples/asr-shims/README.md)：可选本地 ASR 示例（whisper.cpp 直连原生 `/inference` 与 mlx-whisper shim）；不随安装包打包。
 - [RELEASING.md](RELEASING.md)：未签名二进制 Release 的构建、Draft 上传与人工发布流程。

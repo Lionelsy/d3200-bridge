@@ -14,7 +14,7 @@ shasum -a 256 -c SHA256SUMS.txt
 
 `SHA256SUMS.txt` 精确覆盖除它自身以外的 13 个资产；必须每一行都是 `OK` 才继续安装，任何 `FAIL`（包括缺少文件）都不要安装。只下载了部分文件时，必须改用 `shasum -a 256 -c --ignore-missing SHA256SUMS.txt`，它只证明已下载文件未损坏，不证明资产集或本 Release 完整。校验和只能证明文件与清单一致，不能证明来源可信。
 
-**Gatekeeper 与文档入口：** 如果 Gatekeeper 拦截 pkg，在 Finder 中右键 pkg → **打开**；较新的 macOS 若没有「打开」，到 **系统设置 → 隐私与安全性** 点 **仍要打开**。App 被拦截时同样处理。不要关闭 SIP 或 Gatekeeper。完整安装、升级、迁移与卸载步骤见 [INSTALL.md]({{REPO_URL}}/blob/{{TAG}}/INSTALL.md)、[docs/migrate-from-preview.md]({{REPO_URL}}/blob/{{TAG}}/docs/migrate-from-preview.md) 与随附的 `{{NOTES}}`。
+**Gatekeeper 与文档入口：** 如果 Gatekeeper 拦截 pkg，在 Finder 中右键 pkg → **打开**；较新的 macOS 若没有「打开」，到 **系统设置 → 隐私与安全性** 点 **仍要打开**。App 被拦截时同样处理。不要关闭 SIP 或 Gatekeeper。完整安装、升级、迁移与卸载步骤见 [INSTALL.md]({{REPO_URL}}/blob/{{TAG}}/INSTALL.md) 与随附的 `{{NOTES}}`。
 
 **安装与使用要点：** 一键安装包仅支持 macOS 14 及以上、Apple Silicon（arm64）设备；不支持 Intel Mac。用 pkg 安装不需要开发环境，但需要管理员密码。安装后，在系统「声音 → 输入」与 Typeless 麦克风中选择 **`soundcore Work`**（Typeless 选 `Auto-detect (soundcore Work)` 或 `soundcore Work`）；不要选 `BlackHole2ch`，也不要创建聚合设备。
 
@@ -63,7 +63,7 @@ shasum -a 256 -c SHA256SUMS.txt
 
 `SHA256SUMS.txt` covers exactly the 13 assets other than itself; every line must be `OK` before you continue, and any `FAIL` (including a missing file) means do not install. If you downloaded only a subset, you must use `shasum -a 256 -c --ignore-missing SHA256SUMS.txt` instead; it only proves the downloaded files are intact, not that the asset set or this Release is complete. Checksums only prove that files match the manifest, not that the source is trustworthy.
 
-**Gatekeeper and documentation:** if Gatekeeper blocks the pkg, right-click it in Finder → **Open**; on newer macOS versions without **Open**, go to **System Settings → Privacy & Security** and click **Open Anyway**. Handle a blocked app the same way. Do not disable SIP or Gatekeeper. Full installation, upgrade, migration and uninstall steps are in [INSTALL.en.md]({{REPO_URL}}/blob/{{TAG}}/INSTALL.en.md), [docs/migrate-from-preview.en.md]({{REPO_URL}}/blob/{{TAG}}/docs/migrate-from-preview.en.md) and the included `{{NOTES}}`.
+**Gatekeeper and documentation:** if Gatekeeper blocks the pkg, right-click it in Finder → **Open**; on newer macOS versions without **Open**, go to **System Settings → Privacy & Security** and click **Open Anyway**. Handle a blocked app the same way. Do not disable SIP or Gatekeeper. Full installation, upgrade, migration and uninstall steps are in [INSTALL.en.md]({{REPO_URL}}/blob/{{TAG}}/INSTALL.en.md) and the included `{{NOTES}}`.
 
 **Installation and usage highlights:** the one-click installer supports Apple Silicon (arm64) on macOS 14 or later only; Intel Macs are not supported. Installing from the pkg needs no development environment, only an administrator password. After installation, select **`soundcore Work`** in System Settings → Sound → Input and as the Typeless microphone (choose `Auto-detect (soundcore Work)` or `soundcore Work` in Typeless); do not select `BlackHole2ch` and do not create an Aggregate Device.
 

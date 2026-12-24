@@ -253,7 +253,7 @@ for f in \
   CONTRIBUTING.md \
   README.md README.en.md \
   INSTALL.md INSTALL.en.md \
-  DEPLOYMENT.md SECURITY.md \
+  SECURITY.md \
   docs/README.md docs/RELEASING.md \
   docs/architecture.md docs/architecture.en.md \
   docs/install-from-source.md docs/install-from-source.en.md \

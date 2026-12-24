@@ -146,7 +146,7 @@
 # This script is not wired into `flutter test`; run it by hand on the deployment
 # machine only. Ctrl-C stops both processes. --tcp is deliberately not covered
 # (17890 belongs to the app); the parent-pid "parent dies -> helper exits" path is
-# verified separately (DEPLOYMENT.md section 4).
+# verified separately (packaging/README.md deployment section).
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -220,7 +220,7 @@ failures=""
 # under `set -u` aborts bash 3.2. No arrays are used at all.
 # Match the process *name* (argv[0] basename), not the whole command line:
 # pgrep -x only matches the exact name `pcm2blackhole`, so a renamed/copied
-# helper (e.g. the DEPLOYMENT.md `pcm2blackhole-wdtest`) was invisible and a
+# helper (e.g. the manual `pcm2blackhole-wdtest`) was invisible and a
 # second writer could still hold "soundcore Work". `comm` is the executable path,
 # so `--helper /path/pcm2blackhole` in this script's own argv cannot self-match.
 pgrep_pids() {

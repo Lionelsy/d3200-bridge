@@ -101,7 +101,7 @@ Draft Release，不会自动发布。流程、候选资产校验与发布前人�
 | `bridge/` | Swift 桥接 `pcm2blackhole`（arm64、macOS 14），可独立编译调试 |
 | `engine/` | 本地转写 helper `pcm2text`：单一 Swift MLX SwiftPM 包（`Package.swift`、`Package.resolved`、`Sources/pcm2text/`、`engine/patches/`、`engine/build-helper.sh`、Swift 离线测试；MIT；`v1.4.0` 起内置，legacy `v1.3.0` 发布包不含） |
 | `packaging/` | 驱动、`pcm2text` helper（Swift MLX）与安装包的构建、卸载与验证脚本 |
-| `docs/` | 公开文档索引（[docs/README.md](docs/README.md)）、设计规格与验证门禁 |
+| `docs/` | 公开文档索引（[docs/README.md](docs/README.md)）、架构与验证门禁 |
 
 音频链路固定为 **48 kHz / PCM16 / 单声道**：设备 --BLE--> App --PCM--> `127.0.0.1:17890`
 --> `pcm2blackhole` --> 虚拟声卡 `soundcore Work`。蓝牙设备（录音豆）与虚拟麦克风在系统里
@@ -184,7 +184,6 @@ bash packaging/verify-r4.sh                  # 静态模式；没有 dist/ 时�
 bash packaging/ci/check-deps-license.sh      # 依赖与许可清单一致
 bash packaging/ci/run-packaging-tests.sh     # packaging/tests/*.sh 与 packaging/ci/tests/run-*.sh
 bash packaging/ci/run-shellcheck.sh          # 本机有 shellcheck 时检查 CI 脚本，否则显式 SKIP
-bash packaging/ci/run-bench.sh               # 离线性能基准（Dart 热路径、桥接 DSP/分配与日志队列）
 bash engine/tests/run.sh                     # pcm2text 离线 Swift 测试（协议、生命周期、模型存储契约；需 swiftc，不下载模型权重）
 bash packaging/build-engine.sh               # 仅构建 Swift MLX pcm2text（arm64、macOS 14；首次联网准备固定输入；不下载模型权重）
 ```
@@ -196,17 +195,6 @@ bash packaging/build-engine.sh               # 仅构建 Swift MLX pcm2text（ar
 `dist/r4/pcm2text-libs/{Cmlx.framework, libswiftCompatibilitySpan.dylib}`；支持 `--rebuild`
 忽略输入指纹缓存强制重建。它不调用 Metal 工具链、不需要 CMake，不下载模型权重、不安装、
 不提权。
-`run-bench.sh` 需要 `flutter`、`swiftc`、`clang` 与 `python3`，支持 `--help`、`--list`
-（只列步骤与基准名）与 `--out-dir DIR`（另存 `results.jsonl` / `results.json`）；默认只在
-私有临时目录里生成中间结果、退出时清理并打印摘要，不写仓库文件。它离线运行、不触碰
-音频设备、网络、安装器或提权，跑 3 组共 15 条微基准（Dart 热路径、桥接四档声场与热路径
-分配、日志队列吞吐），每条按带名称的阈值判定（关键基准为参考中位数的 5× 余量，日志队列
-吞吐按本机直写基线校准并设绝对下限），通常十几秒到几十秒跑完；退出码 0 全部通过、
-1 基准或校验失败、2 用法错误或缺工具。它不接入 GitHub CI，由本机与工作流门禁按需执行；
-基准只覆盖离线热路径，不替代真机看门狗或 30 分钟 soak。其自测
-`packaging/ci/tests/run-bench-tests.sh` 不跑完整基准、不要求 Flutter / swiftc / clang，已被
-`run-packaging-tests.sh` 的 `packaging/ci/tests/run-*.sh` 通配自动执行，`run-shellcheck.sh`
-的同一通配也会检查它。
 
 维护者合并前的全量离线门禁：
 
@@ -333,9 +321,8 @@ bash packaging/build-engine.sh               # 仅构建 Swift MLX pcm2text（ar
   `packaging/ci/check-deps-license.sh`、`packaging/ci/run-packaging-tests.sh` /
   `packaging/ci/run-shellcheck.sh` 并贴出结果（shellcheck 缺失时按脚本提示记录）；涉及驱动
   时另跑 `bash blackhole-src/BlackHoleTests/run-host-tests.sh`；
-- 涉及高频音频/状态路径的性能敏感改动时，运行 `packaging/ci/run-bench.sh` 并附摘要
-  （可用 `--out-dir` 保存 JSON；该基准不接入 GitHub CI，5× 回归阈值由本机或工作流门禁确认，
-  真机音频时序与 soak 仍需部署机验收）。
+- 涉及高频音频/状态路径的性能敏感改动时，在 PR 中说明相关测试、性能影响与真机验证缺口；
+  离线热路径测试不替代真机看门狗、延迟与 30 分钟 soak 验收。
 
 新增测试应与主题对应，放在公开树的现有测试文件或新增的 `soundcore-manager/test/<category>/*_test.dart`（`<category>` 为现有分类目录之一）、
 `packaging/tests/*.sh` 或 `packaging/ci/tests/run-*.sh` 中，自包含、离线、不依赖真实设备、

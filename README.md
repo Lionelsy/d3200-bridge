@@ -30,7 +30,7 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；`v1.4.0` 起随
 
 - **D3200 Bridge**：显示名 `D3200 Bridge`，bundle ID `io.github.lionelsy.d3200bridge`；负责扫描和连接录音豆、控制录音、管理本地录音库，并把实时音频送到本机回环端口。
 - **虚拟声卡驱动**：bundle 为 `D3200Mic.driver`，bundle ID `io.github.lionelsy.d3200mic.driver`，可执行文件 `D3200Mic`，图标 `D3200Mic.icns`；安装后在系统里显示为虚拟麦克风 `soundcore Work`。
-- **内置桥接**：`pcm2blackhole` 把 `127.0.0.1:17890` 的 PCM 写入虚拟麦克风，由 App 启动并监督；技术规格与硬性约束见 [docs/architecture.md](docs/architecture.md)，界面与交互规格见 [docs/ui/design-technical-spec.md](docs/ui/design-technical-spec.md) 与 [docs/ui/design-visual-spec.md](docs/ui/design-visual-spec.md)。
+- **内置桥接**：`pcm2blackhole` 把 `127.0.0.1:17890` 的 PCM 写入虚拟麦克风，由 App 启动并监督；技术规格与硬性约束见 [docs/architecture.md](docs/architecture.md)。
 - **本地转写 helper（可选，默认不启动；`v1.4.0` 起内置）**：`v1.4.0` 安装包内置 `pcm2text`（单一 Swift MLX 引擎，随附 `Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib`），只在本机回环端口提供转写接口；helper 自身源码无出站网络调用（传递 SwiftPM 依赖仍链接 Hub 客户端，当前 3 档模型目录经静态审查与离线预检仅走本地目录加载，断网真实权重实测待做）；模型权重不随仓库或安装包分发，需在 App 内按需下载 3 档 `mlx-community` MLX safetensors 模型目录到沙箱容器。legacy `v1.3.0` 发布二进制不含本地 helper 与模型权重。
 - **安装包**：一键安装包 `D3200Bridge-Installer.pkg` 同时安装 App 与驱动；只需单独修复或重装驱动时使用 `D3200Mic-Driver.pkg`。
 
@@ -105,7 +105,7 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；`v1.4.0` 起随
 - **支持的云端服务**：火山引擎豆包流式、科大讯飞语音听写 / 录音文件转写 / 实时语音转写，以及通过 OpenAI 兼容适配器接入的 OpenAI、Groq、SiliconFlow、Together、Mistral、阿里云百炼等服务；不同服务按自身能力使用流式或批量，带默认端点的服务在地址留空时使用官方默认端点。
 - **测试与转写入口**：内置预设与自定义服务均可一键填入表单字段并继续手动修改；「发送测试音频」用 1.5 秒合成音按当前服务配置上传一次，只证明服务接受请求并返回响应；每个已保存服务可单独测试，编辑页会显示对应服务商的隐私政策链接（若提供）；已保存录音可在详情页「更多操作」或列表右键选择「转写 / 重新转写」，未配置服务时没有该入口。
 - **按需联网、无后台出站**：默认不下载模型权重，未启用本地引擎时不会启动 `pcm2text` helper；只有你在「设置 → 语音转文字 → 本地模型」主动下载 / 续传模型或启用本地模型后才会启动 helper，模型下载只在你主动点击下载 / 续传时连接模型来源（或自定义镜像）。未开启实时转写且不点击测试 / 转写 / 「重新检查服务」时不会向任何 ASR 服务发起请求，没有后台轮询或自动上传。只有当你主动发送测试音频、点击「重新检查服务」、对已保存录音发起转写、开启实时转写（触发一次探测）或在已开启时切换启用服务，以及在录音且实时转写开启时，音频才会发送到你配置的服务。使用云端服务时音频会离开本机并受服务商条款约束；使用本地引擎或本地服务时音频不会离开本机。
-- **凭据存储**：每个服务的凭据按 profile 隔离保存，优先存入系统 Keychain（service `io.github.lionelsy.d3200bridge.asr`，account `profile.<profileId>`），不可用时回退到 App 容器内 0600 文件或内存；删除服务只删除该服务自己的凭据，旧版只读迁移引用保持不动。旧版 Keychain 条目的一次性迁移规则见 [docs/migrate-from-preview.md](docs/migrate-from-preview.md)。
+- **凭据存储**：每个服务的凭据按 profile 隔离保存，优先存入系统 Keychain（service `io.github.lionelsy.d3200bridge.asr`，account `profile.<profileId>`），不可用时回退到 App 容器内 0600 文件或内存；删除服务只删除该服务自己的凭据，旧版只读迁移引用保持不动。旧版 Keychain 两个 legacy service 由新 App 首次读取时只读迁移（预览版优先，至多一个），旧条目不会被删除。
 - **不内置云端服务端与权重**：除内置本地 helper `pcm2text` 外，本仓库与安装包不内置云端 ASR 服务端，也不附带模型权重（`*.safetensors`、`*.gguf`、`*.bin`、`*.onnx` 均不入库、不随源码归档或安装包分发）；本地引擎按需从公开源下载 3 档 `mlx-community` 模型目录到 App 沙箱容器。`examples/asr-shims/` 仅提供不随安装包打包的可选示例（说明见 [examples/asr-shims/README.md](examples/asr-shims/README.md)）。
 
 ## 数据与隐私
@@ -136,7 +136,7 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；`v1.4.0` 起随
 - **App 扫描不到录音豆**：确认录音豆已开机或唤醒且没有被手机占用（关闭手机蓝牙或飞书），可放回充电盒再取出；必要时在手机 App 中解绑后重试。
 - **录音时系统输入没有电平**：先确认录音豆正处于录音状态（不录音时没有实时流），再确认系统输入选的是虚拟麦克风 `soundcore Work` 而不是蓝牙设备；仍无反应时按 [INSTALL.md](INSTALL.md) 查看日志与排查步骤。
 - **安装时提示 pkg 已损坏或无法打开**：先确认 14 个资产全部校验通过且每行 `OK`；若校验通过后仍被拦截，通常是未签名、未公证包的 Gatekeeper 提示，按 [INSTALL.md](INSTALL.md) 的 Gatekeeper 说明仅本次放行，不要关闭 SIP 或 Gatekeeper。
-- **升级后输入或麦克风选择失效**：从旧驱动或旧版 App 升级后，系统输入、输出与 Typeless 麦克风选择可能需要重新指定；App 数据容器不会自动迁移，详见 [INSTALL.md](INSTALL.md) 的「升级与迁移」与 [docs/migrate-from-preview.md](docs/migrate-from-preview.md)。
+- **升级后输入或麦克风选择失效**：从旧驱动或旧版 App 升级后，系统输入、输出与 Typeless 麦克风选择可能需要重新指定；App 数据容器不会自动迁移，详见 [INSTALL.md](INSTALL.md) 的「升级与迁移」。
 - **更多问题**：安装、卸载（需管理员权限）与排查问题见 [INSTALL.md](INSTALL.md) 的「常见问题」。
 
 ## 术语
@@ -150,9 +150,8 @@ D3200 Bridge 由 App、虚拟声卡驱动与内置桥接组成；`v1.4.0` 起随
 - [docs/install-from-source.md](docs/install-from-source.md)（[English](docs/install-from-source.en.md)）：从源码构建的前提、步骤与产物。
 - [examples/asr-shims/README.md](examples/asr-shims/README.md)：可选的本地 ASR 示例（whisper.cpp server 直连原生 `/inference` 与 mlx-whisper 的 OpenAI 兼容 shim）；不随安装包打包，示例本身不内置模型、权重或运行时。
 - [engine/README.md](engine/README.md)：本地转写 helper `pcm2text` 的接口、生命周期标记、模型后端与构建测试说明。
-- [docs/migrate-from-preview.md](docs/migrate-from-preview.md)（[English](docs/migrate-from-preview.en.md)）：从旧预览版迁移本地数据与密钥。
 - [docs/architecture.md](docs/architecture.md)（[English](docs/architecture.en.md)）：音频链路、技术规格、术语与硬性约束。
-- 维护、发布与许可：[DEPLOYMENT.md](DEPLOYMENT.md)、[docs/RELEASING.md](docs/RELEASING.md)、[CONTRIBUTING.md](CONTRIBUTING.md)、[SECURITY.md](SECURITY.md)、[THIRD-PARTY.md](THIRD-PARTY.md)。
+- 维护、发布与许可：[docs/RELEASING.md](docs/RELEASING.md)、[CONTRIBUTING.md](CONTRIBUTING.md)、[SECURITY.md](SECURITY.md)、[THIRD-PARTY.md](THIRD-PARTY.md)。
 - 开发与子目录说明：[bridge/README.md](bridge/README.md)、[packaging/README.md](packaging/README.md)、[soundcore-manager/README.md](soundcore-manager/README.md)。
 
 ## 贡献与安全

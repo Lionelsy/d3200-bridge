@@ -1,12 +1,12 @@
 # Install: D3200 Bridge — for soundcore Work (D3200)
 
-[中文](INSTALL.md) · [Documentation index](docs/README.md) (Chinese) · [Install](#install) · [Uninstall](#uninstall) · [Build from source](docs/install-from-source.en.md) · [Full upgrade and migration guide](docs/migrate-from-preview.en.md)
+[中文](INSTALL.md) · [Documentation index](docs/README.md) (Chinese) · [Install](#install) · [Uninstall](#uninstall) · [Build from source](docs/install-from-source.en.md) · [Upgrade and migration](#upgrade-and-migration)
 
 > **Unofficial notice:** This is a third-party, unofficial project. It is not affiliated with, sponsored by, authorized by, or endorsed by Anker Innovations, soundcore, or ByteDance / Feishu (Lark).
 >
 > **Unsigned / not notarized:** The Release binary assets of the current release `1.4.0+15` (tag `v1.4.0` points at commit `a30abf7`, published 2026-12-23) are built by GitHub Actions from that tag's frozen source, uploaded to a Draft first and then published manually by the maintainer; the app and driver are ad-hoc signed, and the installer packages (pkg) are unsigned and not notarized, with no Apple Developer ID. The first launch may be blocked by Gatekeeper; do not disable SIP or Gatekeeper. The first public version `1.1.5` was a source-only release. **Platform distinction:** the `v1.4.0` installers support Apple Silicon (arm64) only on macOS 14.0+ (Intel Macs and macOS 12/13 are not supported) and include the local transcription engine `pcm2text` (a single Swift MLX implementation) with 3-model multi-file model management, Speech-to-text settings with three modes (Off / Local model / Cloud / Custom), OpenAI-compatible and cloud adapters (13 presets in total), and one-click Wi-Fi export; the legacy release for Intel Macs and macOS 12/13 users is [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) (`1.3.0+14`, commit `f3fab08`, universal, macOS 12.0+, without the local helper or model weights).
 
-This guide is for regular users who are about to install, upgrade, or uninstall D3200 Bridge: the target machine only needs macOS and an administrator password, not a developer environment such as Xcode or Flutter. For building, testing, or development see [Build from source](docs/install-from-source.en.md); for old-version upgrade and migration details see the [full upgrade and migration guide](docs/migrate-from-preview.en.md).
+This guide is for regular users who are about to install, upgrade, or uninstall D3200 Bridge: the target machine only needs macOS and an administrator password, not a developer environment such as Xcode or Flutter. For building, testing, or development see [Build from source](docs/install-from-source.en.md); see [Upgrade and migration](#upgrade-and-migration) for older versions.
 
 | Item | Value |
 |---|---|
@@ -149,7 +149,7 @@ sudo pkgutil --forget io.github.lionelsy.d3200bridge
 sudo pkgutil --forget io.github.lionelsy.d3200mic.driver
 ```
 
-These steps only affect this Mac and do not touch recordings on the device. For cleanup of old containers, old apps, old drivers, old Keychain items, and legacy receipts, see the [full upgrade and migration guide](docs/migrate-from-preview.en.md).
+These steps only affect this Mac and do not touch recordings on the device. Old containers, old apps, old drivers, old Keychain items, and legacy receipts require manual checks or cleanup as described in "Upgrade and migration" below.
 
 ---
 
@@ -160,7 +160,9 @@ These steps only affect this Mac and do not touch recordings on the device. For 
 - **The app container does not migrate automatically**: the new container is `~/Library/Containers/io.github.lionelsy.d3200bridge`; do not rename the old container directly. If you need to keep old recordings, settings, and the in-container ASR secret fallback file (if present), copy them manually as described in the migration guide, or choose not to migrate and start with an empty library. The two old Keychain items (old ASR secret) are migrated automatically by the new app on its first read (the first legacy item wins, at most one), with no manual copy needed. Permissions (Bluetooth, Microphone; plus Local Network on macOS 15+) and login items are also keyed by bundle ID, so you need to re-authorize and re-enable them after switching to the current app.
 - **Legacy drivers are judged only by bundle filename + bundle ID**: do not judge by display name, `CFBundleName`, or UID — the earliest driver and the current driver both display `soundcore Work` and share the same UID. Both the installer and `uninstall.sh --legacy` only accept filename and bundle ID; if the HAL directory contains a same-named bundle with a different bundle ID or a same-named symlink, the install aborts to avoid deleting the wrong thing — confirm it by hand and move it away before retrying.
 
-The three-generation driver table, old-container copy list, installer-receipt cleanup, Keychain migration, and permission reset steps are in the [full upgrade and migration guide](docs/migrate-from-preview.en.md).
+- **Upgrading from the old preview build**: the old container does not migrate automatically and must not be renamed; to keep data, quit the old app and copy `Data/Documents/AnkerRecorder`, `Data/Library/Application Support/<old bundle ID>/AnkerRecorder`, and `Data/Library/Application Support/AnkerRecorder` from the old container into the same paths in the new container (or start from an empty library).
+- **Legacy ASR key**: legacy Keychain entries are migrated read-only on first read by the new app; old entries and the old `asr_settings.json` are never deleted or rewritten, so no manual key copy is needed.
+- **Old drivers and receipts**: identify old drivers only by bundle filename + bundle ID (see [packaging/driver/DEPRECATED.md](packaging/driver/DEPRECATED.md)); the installer removes the two legacy drivers. Move old apps in `/Applications` to the Trash, re-grant Bluetooth/Microphone/Local Network permissions and login item, and `pkgutil --forget` historical receipts only if `pkgutil --pkgs` lists them.
 
 ---
 
@@ -179,7 +181,7 @@ The three-generation driver table, old-container copy list, installer-receipt cl
 
 More troubleshooting entry points:
 
-- **Default input/output changed after upgrade, or the Typeless microphone is missing**: see [Upgrade and migration](#upgrade-and-migration) and the [full upgrade and migration guide](docs/migrate-from-preview.en.md).
+- **Default input/output changed after upgrade, or the Typeless microphone is missing**: see [Upgrade and migration](#upgrade-and-migration).
 - **A Bluetooth headset takes over the system input as soon as it connects**: Settings → audio pipeline → 「防止蓝牙耳机抢走麦克风」 (prevent Bluetooth headsets from taking over the microphone; off by default); for how it works see [docs/architecture.en.md](docs/architecture.en.md).
 - **Data flows but there is no sound**: confirm the device is still recording and that both the system input and Typeless use `soundcore Work` (the virtual microphone), check the app container log and the troubleshooting in [bridge/README.md](bridge/README.md) (Chinese); if it still fails, quit the app completely and open it again.
 - **No input level in the system input while recording**: confirm the recorder is actually recording (there is no live audio while it is not recording), and confirm the system input is the virtual microphone `soundcore Work` rather than the Bluetooth device; if there is still no response, check the log and the troubleshooting in [bridge/README.md](bridge/README.md) (Chinese).
@@ -216,10 +218,9 @@ Firmware boundary: binding-key authentication for firmware 03.56+ is not impleme
 
 - [docs/README.md](docs/README.md) (Chinese): public documentation index and language labels
 - [docs/install-from-source.en.md](docs/install-from-source.en.md): build from source (build-machine requirements, packaging, and debugging)
-- [docs/migrate-from-preview.en.md](docs/migrate-from-preview.en.md): full upgrade and migration guide (three driver generations, old containers, Keychain, receipts, and permissions)
 - [docs/architecture.en.md](docs/architecture.en.md): architecture, glossary, defaults, and technical details
 - [bridge/README.md](bridge/README.md) (Chinese): bridge behavior, self-tests, and troubleshooting
 - [engine/README.md](engine/README.md): interface, lifecycle markers, and build/test notes for the local transcription helper `pcm2text`
-- [DEPLOYMENT.md](DEPLOYMENT.md) (Chinese): source build, deployment, 30-minute soak, and rollback
+- [docs/RELEASING.md](docs/RELEASING.md) (Chinese) and [packaging/README.md](packaging/README.md) (Chinese): build, release, deployment acceptance, 30-minute soak, and rollback
 - [docs/RELEASING.md](docs/RELEASING.md) (Chinese): Release process and asset verification
 - [README.en.md](README.en.md) · [packaging/README.md](packaging/README.md) (Chinese) · [THIRD-PARTY.md](THIRD-PARTY.md) (Chinese)

@@ -109,7 +109,7 @@ open "build/macos/Build/Products/Debug/D3200 Bridge.app"
 > 单独 `flutter build` **不会**重编/重嵌 `Contents/Resources/pcm2blackhole` 与
 > `Contents/Resources/pcm2text`（以及固定的 `Contents/Resources/pcm2text-libs/` 两个 sidecar）；
 > 发布或验收必须从仓库根目录走 `packaging/build-installer.sh --build-app`，它会重编、重嵌并重签。
-> 从源码构建与打包见 [docs/install-from-source.md](../docs/install-from-source.md)；安装与卸载见 [INSTALL.md](../INSTALL.md)；升级与迁移见 [docs/migrate-from-preview.md](../docs/migrate-from-preview.md)。
+> 从源码构建与打包见 [docs/install-from-source.md](../docs/install-from-source.md)；安装与卸载见 [INSTALL.md](../INSTALL.md)；升级与迁移见 [INSTALL.md](../INSTALL.md#升级与迁移)。
 
 ## 测试
 
@@ -222,7 +222,7 @@ ASR 配置（包括本地引擎 profile；模型未下载时会提示先下载�
 - [docs/README.md](../docs/README.md)：公开文档索引与语言标注。
 - [docs/architecture.md](../docs/architecture.md)：架构、术语、配置键与默认值。
 - [docs/install-from-source.md](../docs/install-from-source.md)：从源码构建 App、驱动与安装包。
-- [docs/migrate-from-preview.md](../docs/migrate-from-preview.md)：从旧版升级与迁移。
+- [INSTALL.md](../INSTALL.md#升级与迁移)：从旧版升级与迁移。
 - [../bridge/README.md](../bridge/README.md)：桥接原理与调试。
 - [../engine/README.md](../engine/README.md)：本地转写 helper `pcm2text`（Swift MLX）的接口、模型家族、生命周期标记、分发与离线构建测试说明。
 - [../examples/asr-shims/README.md](../examples/asr-shims/README.md)：可选本地 ASR 示例（whisper.cpp 直连与 mlx-whisper shim）。

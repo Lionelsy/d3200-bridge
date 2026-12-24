@@ -223,8 +223,8 @@ secret。
       并写明本版本仅支持 Apple Silicon（arm64）与 macOS 14 及以上、不包含任何模型权重，
       以及尚未在 macOS 14 / 15 实机与真实 D3200 音频 / 真实权重上完成验收；
       指向仓库 [INSTALL.md](../INSTALL.md) / [INSTALL.en.md](../INSTALL.en.md) 与
-      [docs/migrate-from-preview.md](migrate-from-preview.md) /
-      [docs/migrate-from-preview.en.md](migrate-from-preview.en.md)。
+      [INSTALL.md](../INSTALL.md) 的「升级与迁移」与 [INSTALL.en.md](../INSTALL.en.md) 的
+      Upgrade and migration 章节。
 - [ ] 正文包含许可边界：自有代码 MIT（含 `engine/`）、上游 `soundcore-manager/` MIT、`blackhole-src/`
       可构建驱动代码与构建文件 GPL-3.0-only（上游文档与品牌素材不由本项目重新许可，
       `blackhole-src/README.md` 为本项目重写、按 MIT）、图片与品牌素材不在本项目 MIT 或
@@ -238,7 +238,7 @@ secret。
       任何第三方组件或图片已纳入 MIT/GPL）。
 - [ ] **真机验收已完成适用的检查**（BLE 配对/连接、设备按键录音、自动删除、驱动安装/
       重载、CoreAudio 实际输出、Wi-Fi 导出/热点、30 分钟 soak 等；见
-      [DEPLOYMENT.md](../DEPLOYMENT.md) 与
+      [packaging/README.md](../packaging/README.md#部署机验收soak-与回滚) 与
       [docs/contributing/verification.md](contributing/verification.md)）。发布前必须完成
       适用的真机验收并记录证据；没有真机或没有执行的项目必须记为 `BLOCKED` / 未验证，
       不能写成已验证，也不能把离线门禁写成硬件已验证。若真机验收未完成，保持 Draft，
@@ -285,7 +285,7 @@ bash packaging/ci/run-shellcheck.sh --require   # 本机需要 shellcheck
   源码/tag/披露、越界 `LICENSES.tar.gz`、无匹配 commit id 的源码归档、脏工作树、非空输出
   目录与 `HEAD != source_sha`；支持从任意工作目录传入相对输出路径。
 
-工作流的 action pin 批准表硬编码在两个测试脚本里，不存在独立的 actions allowlist 文件：`packaging/ci/tests/run-ci-workflow-tests.sh` 与 `packaging/ci/tests/run-release-workflow-tests.sh` 的 `ci_pins` / `release_pins` 表（包括 `actions/cache@v6.1.0` 与 `actions/download-artifact@v8.0.2`）。升级 action 或合并 Dependabot 的 actions PR 时，必须同步更新对应批准表（commit SHA 与版本注释）并使 `run-packaging-tests.sh` 通过，否则 CI 与 release workflow 的固定 SHA 校验会失败。`.github/dependabot.yml` 只为 `github-actions` 配置每月一次的 minor/patch 分组更新；定时 `pub` 更新已移除，因为 Dependabot 无法同步 `THIRD-PARTY.md` 与 `LICENSES/pub-dependencies.tsv`，每个 pub PR 都会无法通过 `packaging/ci/check-deps-license.sh`——pub 依赖需手动升级并同步许可清单（GitHub Dependabot 安全告警/安全更新由仓库安全设置决定，不受该文件影响）。
+工作流的 action pin 批准表硬编码在 `packaging/ci/tests/run-release-workflow-tests.sh` 的 `release_pins` 表（包括 `actions/cache@v6.1.0` 与 `actions/download-artifact@v8.0.2`）。升级 action 或合并 Dependabot 的 actions PR 时，必须同步更新批准表（commit SHA 与版本注释）并使 `run-packaging-tests.sh` 通过，否则 release workflow 的固定 SHA 校验会失败。`.github/dependabot.yml` 只为 `github-actions` 配置每月一次的 minor/patch 分组更新；定时 `pub` 更新已移除，因为 Dependabot 无法同步 `THIRD-PARTY.md` 与 `LICENSES/pub-dependencies.tsv`，每个 pub PR 都会无法通过 `packaging/ci/check-deps-license.sh`——pub 依赖需手动升级并同步许可清单（GitHub Dependabot 安全告警/安全更新由仓库安全设置决定，不受该文件影响）。
 
 本地还可以对已下载的候选目录执行：
 
@@ -321,11 +321,10 @@ bash packaging/ci/release-assets.sh verify <assets-dir> <source-sha> <release-ta
 - [docs/README.md](README.md)：公开文档索引与语言标注。
 - [docs/install-from-source.md](install-from-source.md) /
   [docs/install-from-source.en.md](install-from-source.en.md)：从源码构建前提与步骤。
-- [docs/migrate-from-preview.md](migrate-from-preview.md) /
-  [docs/migrate-from-preview.en.md](migrate-from-preview.en.md)：从旧版升级与迁移。
+- [INSTALL.md](../INSTALL.md) / [INSTALL.en.md](../INSTALL.en.md)：安装、升级与迁移提示。
 - [docs/architecture.md](architecture.md)：架构、默认值与术语。
 - [docs/contributing/verification.md](contributing/verification.md)：验证门禁与真机边界。
-- [DEPLOYMENT.md](../DEPLOYMENT.md)：部署、soak 与回滚。
+- [packaging/README.md](../packaging/README.md)：打包、部署机验收、soak 与回滚。
 - [INSTALL.md](../INSTALL.md)、[INSTALL.en.md](../INSTALL.en.md)、
   [THIRD-PARTY.md](../THIRD-PARTY.md)、[CONTRIBUTING.md](../CONTRIBUTING.md)：
   安装、许可与贡献约束。

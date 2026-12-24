@@ -53,7 +53,7 @@
 - 占位 SVG 只使用内联矢量与系统字体栈 `-apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif`；不引用外部图片、远程字体、脚本、`<foreignObject>`、`<image>` 或外链 href。
 - 占位 SVG 可直接用浏览器或预览工具独立打开，不依赖任何外部资源；更新后须通过 XML 合法性检查并保持 UTF-8 编码。
 - 根元素包含 `viewBox="0 0 1180 760"`、`role="img"`、`aria-labelledby="title desc"`，并提供 `<title>` 与 `<desc>`；文本不得溢出，中文与英文均清晰可读。
-- 配色与排版遵循 [`app_tokens.dart`](../../soundcore-manager/lib/theme/app_tokens.dart) 与 [视觉设计规格](../ui/design-visual-spec.md)：暖白背景、1 px 分隔、窗口内面板无卡片阴影；不使用第三方品牌图、产品照、官方 Logo 或商标图标。
+- 配色与排版遵循 [`app_tokens.dart`](../../soundcore-manager/lib/theme/app_tokens.dart)：暖白背景、1 px 分隔、窗口内面板无卡片阴影；不使用第三方品牌图、产品照、官方 Logo 或商标图标。
 - 电平只使用静态 5 格 `LiveLevelBars` 示意或水平基线与刻度；不画伪造波形峰值，不暗示存在未实现的波形时间轴控件。
 - SVG 建议 <100 KiB，任何图片文件必须 <1 MiB；始终为合法 XML 与 UTF-8 编码，正文与 SVG 中均不写绝对用户主目录路径字面量；图片与品牌权利声明见 [`NOTICE`](../../NOTICE) 与 [`THIRD-PARTY.md`](../../THIRD-PARTY.md)。
 

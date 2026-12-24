@@ -1,12 +1,12 @@
 # 安装：D3200 Bridge — for soundcore Work（D3200）
 
-[English](INSTALL.en.md) · [文档索引](docs/README.md) · [安装](#安装) · [卸载](#卸载) · [从源码构建](docs/install-from-source.md) · [升级与迁移全文](docs/migrate-from-preview.md)
+[English](INSTALL.en.md) · [文档索引](docs/README.md) · [安装](#安装) · [卸载](#卸载) · [从源码构建](docs/install-from-source.md) · [升级与迁移](#升级与迁移)
 
 > **非官方声明**：本项目是第三方、非官方项目，与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系。
 >
 > **未签名 / 未公证**：当前发布版本 `1.4.0+15`（tag `v1.4.0` 对应提交 `a30abf7`，2026-12-23 发布）的 Release 二进制资产由 GitHub Actions 从该 tag 的冻结源码构建，先上传 Draft 再由维护者人工发布；App 与驱动为 ad-hoc 签名，安装包（pkg）未签名、未公证，没有 Apple Developer ID。首次打开可能被 Gatekeeper 拦截；不要关闭 SIP 或 Gatekeeper。首个公开版本 `1.1.5` 为仅源码发布。**平台区分**：`v1.4.0` 安装包仅支持 Apple Silicon（arm64）与 macOS 14.0+（不支持 Intel Mac 与 macOS 12/13），并内置本地转写引擎 `pcm2text`（单一 Swift MLX 实现）与 3 档多文件模型管理、云端 ASR 多服务配置中心与 Wi-Fi 一键导出；面向 Intel Mac 与 macOS 12/13 用户的 legacy 版本为 [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0)（`1.3.0+14`，提交 `f3fab08`，universal、macOS 12.0+，不含本地 helper 或模型权重）。
 
-本文面向准备安装、升级或卸载的普通用户：目标机器只需 macOS 与管理员密码，不需要 Xcode、Flutter 等开发环境。构建、测试或开发见 [从源码构建](docs/install-from-source.md)，旧版本升级与迁移细节见 [升级与迁移全文](docs/migrate-from-preview.md)。
+本文面向准备安装、升级或卸载的普通用户：目标机器只需 macOS 与管理员密码，不需要 Xcode、Flutter 等开发环境。构建、测试或开发见 [从源码构建](docs/install-from-source.md)，旧版本升级与迁移见[升级与迁移](#升级与迁移)。
 
 | 项 | 值 |
 |---|---|
@@ -149,7 +149,7 @@ sudo pkgutil --forget io.github.lionelsy.d3200bridge
 sudo pkgutil --forget io.github.lionelsy.d3200mic.driver
 ```
 
-以上步骤只影响本机，不会动设备端录音。旧容器、旧 App、旧驱动、旧 Keychain 条目与历史收据的清理见 [升级与迁移全文](docs/migrate-from-preview.md)。
+以上步骤只影响本机，不会动设备端录音。旧容器、旧 App、旧驱动、旧 Keychain 条目与历史收据需按下方「升级与迁移」手动核对或清理。
 
 ---
 
@@ -160,7 +160,9 @@ sudo pkgutil --forget io.github.lionelsy.d3200mic.driver
 - **App 容器不会自动迁移**：新容器是 `~/Library/Containers/io.github.lionelsy.d3200bridge`，不要直接重命名旧容器；需要保留旧录音、设置与（若存在的）容器内 ASR 密钥回退文件时，按迁移文档手动复制，或选择不迁移、从空库开始。两个旧 Keychain 条目（旧版 ASR 密钥）由新 App 首次读取时自动迁移（首个旧条目优先，至多一个），无需手动复制。权限（蓝牙、麦克风；macOS 15+ 上还有本地网络）与登录项也按 bundle ID 记录，换到当前 App 后需要重新授权与重新开启。
 - **历史遗留驱动只按 bundle 文件名 + bundle ID 判定**：不要按显示名、`CFBundleName` 或 UID 判断——最早一代驱动与当前驱动显示名同为 `soundcore Work`，UID 也相同。安装器与 `uninstall.sh --legacy` 都只认文件名与 bundle ID；HAL 里若有同名但 bundle ID 不匹配的 bundle 或同名符号链接，安装会中止以免误删，先人工确认并移走后重试。
 
-三代驱动对照表、旧容器复制清单、安装收据清理、Keychain 迁移与权限重置的完整步骤见 [升级与迁移全文](docs/migrate-from-preview.md)。
+- **从旧预览版升级**：旧容器不会自动迁移，也不应直接重命名；需要保留数据时，先退出旧 App，再把旧容器的 `Data/Documents/AnkerRecorder`、`Data/Library/Application Support/<旧 bundle ID>/AnkerRecorder` 与 `Data/Library/Application Support/AnkerRecorder` 三处按原结构复制到新容器对应路径（不迁移则从空库开始）。
+- **旧版 ASR 密钥**：旧版 Keychain 条目与新 App 首次读取时只读自动迁移，旧条目和旧版 `asr_settings.json` 永不删除或改写，无需手动复制密钥。
+- **旧驱动与收据**：旧驱动只按 bundle 文件名 + bundle ID 判断（见 [packaging/driver/DEPRECATED.md](packaging/driver/DEPRECATED.md)），安装器会清理两代旧驱动；旧 `/Applications` 旧 App 移入废纸篓并重新授予蓝牙/麦克风/本地网络权限、重加登录项，历史收据可只在 `pkgutil --pkgs` 列出时逐个 `pkgutil --forget`。
 
 ---
 
@@ -179,7 +181,7 @@ sudo pkgutil --forget io.github.lionelsy.d3200mic.driver
 
 更多排查入口：
 
-- **升级后默认输入/输出变化，或 Typeless 里找不到麦克风**：见 [升级与迁移](#升级与迁移) 与 [升级与迁移全文](docs/migrate-from-preview.md)。
+- **升级后默认输入/输出变化，或 Typeless 里找不到麦克风**：见 [升级与迁移](#升级与迁移)。
 - **蓝牙耳机一连接就抢走系统输入**：设置 → 音频链路 → 「防止蓝牙耳机抢走麦克风」（默认关闭），机制说明见 [docs/architecture.md](docs/architecture.md)。
 - **有数据但没声音**：确认设备仍在录音、系统输入与 Typeless 都选了 `soundcore Work`（虚拟麦克风），查看 App 容器日志与 [bridge/README.md](bridge/README.md) 的故障排查；仍不行时完全退出再打开 App。
 - **录音时系统输入没有电平**：确认录音豆正处于录音状态（不录音时没有实时音频），并确认系统输入选的是虚拟麦克风 `soundcore Work` 而不是蓝牙设备；仍无反应时查看日志与 [bridge/README.md](bridge/README.md) 的故障排查。
@@ -216,10 +218,9 @@ sudo pkgutil --forget io.github.lionelsy.d3200mic.driver
 
 - [docs/README.md](docs/README.md)：公开文档索引与语言标注
 - [docs/install-from-source.md](docs/install-from-source.md)：从源码构建（构建机要求、打包与调试）
-- [docs/migrate-from-preview.md](docs/migrate-from-preview.md)：升级与迁移全文（三代驱动、旧容器、Keychain、收据与权限）
 - [docs/architecture.md](docs/architecture.md)：架构、术语、默认值与技术细节
 - [bridge/README.md](bridge/README.md)：桥接行为、自测与故障排查
 - [engine/README.md](engine/README.md)：本地转写 helper `pcm2text` 的接口、生命周期标记与构建测试说明
-- [DEPLOYMENT.md](DEPLOYMENT.md)：源码构建、部署、30 分钟 soak 与回滚
+- [docs/RELEASING.md](docs/RELEASING.md) 与 [packaging/README.md](packaging/README.md)：构建、发布、部署机验收、30 分钟 soak 与回滚
 - [docs/RELEASING.md](docs/RELEASING.md)：Release 流程与资产校验
 - [README.md](README.md) · [packaging/README.md](packaging/README.md) · [THIRD-PARTY.md](THIRD-PARTY.md)
