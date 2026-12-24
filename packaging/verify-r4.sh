@@ -457,10 +457,6 @@ for f in packaging/*.sh packaging/driver-scripts/preinstall packaging/driver-scr
   [ "$f" = "$SELF" ] && continue
   case "$f" in
     packaging/driver-scripts/postinstall|packaging/uninstall.sh) continue ;;
-    # Read-only audit scripts build the forbidden token from split strings to
-    # grep for it; they never execute it. The self-audit must not be mistaken
-    # for a deployable script that reloads CoreAudio.
-    packaging/verify-input-mute.sh) continue ;;
   esac
   kill_scan+=("$f")
 done
@@ -1814,7 +1810,7 @@ check_app_binary_minos_14() { # <path> <label>
 # target 14.0. App.framework AOT keeps the Flutter toolchain minimum (12.0 in
 # Flutter 3.50), so only its arm64-only architecture is enforced.
 #
-# Lifted verbatim by packaging/tests/engine-helper-test.sh (extract_func), so
+# Kept self-contained so source checks and packaging tests can extract it directly:
 # it must stay self-contained: no helper function from this script.
 check_release_app_minos() { # <app> <label>
   local app="$1" label="$2" exe helper

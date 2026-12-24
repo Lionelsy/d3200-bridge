@@ -22,8 +22,7 @@
 #       connections, VAD end to end, runtime network isolation)
 #   engine/tests/test_contract.py -> the same Swift suites, plus source
 #       contract checks for the Swift MLX package and build script
-#   the old verify_artifact helper test is replaced by the packaging helper
-#       checks in packaging/tests/engine-helper-test.sh and
+#   the old verify_artifact helper test is replaced by the helper checks in
 #       packaging/ci/tests/run-check-helper-arch-tests.sh
 set -euo pipefail
 
