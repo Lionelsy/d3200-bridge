@@ -1,6 +1,6 @@
 // Secondary guard for test temp isolation.
 //
-// The hard gate is runtime: `packaging/verify-offline.sh` runs the full suite
+// The hard gate is runtime: `.github/workflows/ci.yml` runs the full suite
 // under a fresh TMPDIR and asserts no `AnkerRecorder` directory was created
 // there. This source scan catches the common regression early — a new store or
 // service resolving path_provider on its own would reintroduce the shared

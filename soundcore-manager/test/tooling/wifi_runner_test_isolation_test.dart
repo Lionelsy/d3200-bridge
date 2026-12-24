@@ -14,8 +14,8 @@ void main() {
   final nativeTests = File(
     'macos/RunnerTests/WifiNetworkCommandTests.swift',
   ).readAsStringSync();
-  final verifyOffline = File(
-    '../packaging/verify-offline.sh',
+  final verificationDoc = File(
+    '../docs/contributing/verification.md',
   ).readAsStringSync();
 
   test('MainFlutterWindow injects no-op Wi-Fi backends under XCTest', () {
@@ -83,11 +83,12 @@ void main() {
     expect(int.parse(export!.group(1)!), greaterThanOrEqualTo(nativeSeconds));
   });
 
-  test('verify-offline isolates HOME for app-hosted RunnerTests', () {
-    final stage = verifyOffline.substring(
-      verifyOffline.indexOf('stage "native RunnerTests"'),
-      verifyOffline.indexOf('stage "standalone bridge compile"'),
-    );
+  test('verification guide isolates HOME for app-hosted RunnerTests', () {
+    final start = verificationDoc.indexOf('## 3. GUI 门禁');
+    final end = verificationDoc.indexOf('## 4. 硬件门禁');
+    expect(start, greaterThanOrEqualTo(0));
+    expect(end, greaterThan(start));
+    final stage = verificationDoc.substring(start, end);
     expect(stage, contains('RUNNER_HOME='));
     expect(stage, contains(r'HOME="$RUNNER_HOME"'));
     expect(stage, contains(r'CFFIXED_USER_HOME="$RUNNER_HOME"'));

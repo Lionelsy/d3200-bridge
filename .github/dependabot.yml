@@ -2,7 +2,7 @@
 #
 # Scheduled `pub` version updates are intentionally not configured: they cannot
 # update THIRD-PARTY.md / LICENSES/pub-dependencies.tsv, so every scheduled pub
-# PR would fail packaging/ci/check-deps-license.sh. Update pub dependencies
+# PR would fail packaging/verify.sh static license inventory. Update pub dependencies
 # manually together with the license bookkeeping instead. GitHub Dependabot
 # alerts / security updates remain governed by repository security settings
 # and are unaffected by this file.

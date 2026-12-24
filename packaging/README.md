@@ -1,8 +1,8 @@
 # 打包与安装包
 
-本目录负责构建、校验、安装与卸载 macOS 产物。使用已构建 pkg 的目标机器不需要 Xcode、Flutter 或 Swift；所有二进制在打包时生成。未签名、未公证的 Release 资产由 `.github/workflows/release-build.yml` 从冻结 tag/SHA 构建并由 `.github/workflows/release-upload.yml` 只写入 Draft 后人工发布，完整流程见 [../docs/RELEASING.md](../docs/RELEASING.md)。从源码构建见 [../docs/install-from-source.md](../docs/install-from-source.md)，安装与卸载见 [../INSTALL.md](../INSTALL.md)，公开文档索引见 [../docs/README.md](../docs/README.md)。
+本目录负责构建、校验、安装与卸载 macOS 产物。使用已构建 pkg 的目标机器不需要 Xcode、Flutter 或 Swift；所有二进制在打包时生成。未签名、未公证的 Release 资产由单一 `.github/workflows/release.yml` 从冻结 tag/SHA 构建并写入 Draft（没有 Draft 时自动创建，绝不自动发布），再由维护者人工复核发布，完整流程见 [../docs/RELEASING.md](../docs/RELEASING.md)。从源码构建见 [../docs/install-from-source.md](../docs/install-from-source.md)，安装与卸载见 [../INSTALL.md](../INSTALL.md)，公开文档索引见 [../docs/README.md](../docs/README.md)。
 
-**构建机器**：Apple Silicon（arm64）、macOS 26.2+、Xcode ≥ 26.4（Swift ≥ 6.3）、Flutter 3.50.0 stable、CocoaPods，以及 `git`/`curl`/`tar`/`unzip`/`shasum`/`lipo`/`codesign`/`strip`；首次构建需联网准备固定版本输入。当前工作树（`1.5.0+16`，准备中的 tag `v1.5.0` 尚未创建、尚未发布）产物只面向 **arm64 与 macOS 14.0+**：App、驱动、桥接与 `pcm2text` 均为 arm64-only（minos 14.0），安装包 Distribution 限定 `hostArchitectures="arm64"` 与 `<os-version min="14.0"/>`；既有 `v1.4.0` tag 的发布资产为 arm64-only、macOS 14.0+，legacy `v1.3.0` tag 的发布资产按其冻结源码为 universal、macOS 12.0+。构建不需要 `sudo`，只有安装/卸载驱动需要提权。
+**构建机器**：Apple Silicon（arm64）、macOS 26.2+、Xcode ≥ 26.4（Swift ≥ 6.3）、Flutter 3.50.0 stable、CocoaPods，以及 `git`/`curl`/`tar`/`unzip`/`shasum`/`lipo`/`codesign`/`strip`；首次构建需联网准备固定版本输入。当前 `main`（`1.5.0+16`）与已发布 `v1.5.0`（2026-12-24 发布为 Latest；`macOS CI` Run `51542066046`、`Release build` Run `51545978606` 13m26s、`Release upload` Run `51548520184` 全绿，14/14 资产，`D3200Bridge-Installer.pkg` 23,724,180 字节）的产物只面向 **arm64 与 macOS 14.0+**：App、驱动、桥接与 `pcm2text` 均为 arm64-only（minos 14.0），安装包 Distribution 限定 `hostArchitectures="arm64"` 与 `<os-version min="14.0"/>`；已发布 `v1.4.0` tag 的发布资产同样为 arm64-only、macOS 14.0+，legacy `v1.3.0` tag 的发布资产按其冻结源码为 universal、macOS 12.0+。构建不需要 `sudo`，只有安装/卸载驱动需要提权。
 
 ## 产品身份
 
@@ -30,7 +30,7 @@
 ```
 
 - `build-driver.sh`：归档 `dist/` 旧产物，以 `xcodebuild` 构建 arm64-only、macOS 14.0 驱动，改名并写 `D3200Mic` 身份、复制 GPL `LICENSE` 与 `NOTICE`、ad-hoc 重签、校验架构/minos/名称，再 `pkgbuild` 出驱动包。
-- `build-installer.sh`：预检驱动身份；`--build-app` 才执行一次 `flutter build macos --release`，否则复用已有 Release App（`APP_SRC` 可覆盖）。编译 arm64 桥接 `pcm2blackhole`，运行 `build-engine.sh` 并校验 `pcm2text` 与 `pcm2text-libs/{Cmlx.framework,libswiftCompatibilitySpan.dylib}` 的封闭 sidecar 契约（缺/多/旧标记一律 fail-closed），嵌入 helper 与 sidecar 并逐项 ad-hoc 签名，再用显式 `Release.entitlements` 重签 App，写入 manifest、安装说明、许可材料、`uninstall.sh` 与 `SHA256SUMS`，最后合成 pkg 并自检 payload，末尾自动跑 `verify-r4.sh --require-deployable`。任一步失败会移除 manifest/SHA256SUMS。
+- `build-installer.sh`：预检驱动身份；`--build-app` 才执行一次 `flutter build macos --release`，否则复用已有 Release App（`APP_SRC` 可覆盖）。编译 arm64 桥接 `pcm2blackhole`，运行 `build-engine.sh` 并校验 `pcm2text` 与 `pcm2text-libs/{Cmlx.framework,libswiftCompatibilitySpan.dylib}` 的封闭 sidecar 契约（缺/多/旧标记一律 fail-closed），嵌入 helper 与 sidecar 并逐项 ad-hoc 签名，再用显式 `Release.entitlements` 重签 App，写入 manifest、安装说明、许可材料、`uninstall.sh` 与 `SHA256SUMS`，最后合成 pkg 并自检 payload，末尾自动跑 `packaging/verify.sh --deployable`。任一步失败会移除 manifest/SHA256SUMS。
 - 构建不下载模型权重；3 档 `mlx-community` safetensors 模型由用户按需下载，不进入仓库或安装包。App 与 helper/驱动必须同一次构建（父子绑定、`--parent-pid`、entitlements、顶层与一键包驱动二进制一致）。
 
 ## 产物
@@ -50,21 +50,17 @@
 ## 校验与脚本
 
 ```bash
-./packaging/verify-license.sh                  # 许可、声明与公开身份
-./packaging/verify-r4.sh                       # 静态；缺产物 SKIP
-./packaging/verify-r4.sh --require-artifacts   # dist/r4 驱动产物必须存在
-./packaging/verify-r4.sh --check-present       # 存在的 dist 必须干净
-./packaging/verify-r4.sh --require-deployable  # 完整 dist 可部署（安装前必跑）
-./packaging/ci/check-deps-license.sh
-./packaging/ci/run-packaging-tests.sh
-./packaging/ci/run-shellcheck.sh [--require]
+bash packaging/verify.sh                        # 静态门禁（macOS/Ubuntu，<5s）
+bash packaging/verify.sh --require-shellcheck   # 同时要求 shellcheck -S warning 通过
+bash packaging/verify.sh --deployable           # 已构建 dist/ 的完整可部署验收（安装前必跑）
 ```
 
-`--require-deployable` 校验 arm64-only / minos 14.0、`pcm2text` rpath/依赖/无 XKCP 符号、两个 sidecar、App entitlements 无 `get-task-allow`、安装包 Distribution 仅 arm64 与 macOS 14、顶层与一键驱动二进制一致、manifest 字段、`uninstall.sh` 一致与 `SHA256SUMS` 全部通过。`verify-r4.sh` 与脚本只读，不安装、不 sudo、不跑 Flutter。读取 plist 时只用 `plutil -extract` 的退出状态判定可读性。
+`verify.sh` 是唯一验证入口，分两种只读模式（不安装、不用 `sudo`、不触碰 HAL、不启动 helper 或 App）：
 
-核心脚本：`build-driver.sh`、`build-engine.sh`、`build-installer.sh`、`embed-debug-helper.sh`、`check-embedded-helper.sh`、`uninstall.sh`、`checksums.sh`、`verify-license.sh`、`verify-r4.sh`、`verify-publish-snapshot.sh`、`verify-offline.sh`、`product.env`、`driver-scripts/*`、`ci/check-deps-license.sh`、`ci/check-helper-arch.sh`、`ci/release-assets.sh`、`ci/run-packaging-tests.sh`、`ci/run-shellcheck.sh`。核心契约测试在 `packaging/tests/`（驱动身份、安装包 Distribution、版本一致性、许可覆盖、发布快照卫生）与 `packaging/ci/tests/`（发布工作流、依赖许可、helper 架构）。
+- **静态（默认，macOS/Ubuntu）**：开源许可边界（`LICENSE`、`NOTICE`、`THIRD-PARTY.md`、`blackhole-src/LICENSE`、`LICENSES/pub-dependencies.tsv`、`LICENSES/swift-asn1-NOTICE.txt`、`LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt`、`LICENSES/SHA256SUMS`）、`pubspec.lock` 全部包与 `pub-dependencies.tsv` 一致且许可族属于 OSI 白名单；公开树卫生（私有路径/主目录路径/邮箱/凭据/模型权重/>1 MiB 文件经 `hygiene-allowlist.txt`，`lib/l10n/` 外无新增中文字面量、`app_en.arb` 无直引号与非白名单 CJK、`killall coreaudiod` 位置）；产品身份与版本同步（`product.env`、`pubspec.yaml`、`Info.plist`、`AppInfo.xcconfig`、`BlackHole.c`）；本机有 shellcheck 或传 `--require-shellcheck` 时运行 `shellcheck -S warning packaging/*.sh packaging/ci/*.sh`。
+- **`--deployable`（macOS，需要已有 `dist/`）**：安装包 `D3200Bridge-Installer.pkg`、`D3200Mic-Driver.pkg`、`dist/r4/D3200Mic.driver` 与 Release App；App bundle ID/版本/entitlements（含 `network.server` 与 `device.audio-input`、无 `get-task-allow`）；主可执行文件、`App.framework` AOT、`FlutterMacOS.framework` 的架构/minos 与标记；内嵌 `pcm2blackhole` 与 `pcm2text`（arm64-only、minos 14.0、`check-helper-arch.sh`、标记、`pcm2text-libs/` 闭合 sidecar 与无 XKCP 符号/字符串）；驱动身份/版本/资源；manifest 精确字段；`SHA256SUMS`、`uninstall.sh`、`INSTALL-NOTES.txt`；安装包与驱动包 PackageInfo/Distribution 只写最终身份、仅 arm64 与 macOS 14.0，payload 与 `dist/` 二进制一致。
 
-`verify-offline.sh` 是无硬件全量离线门禁：许可、engine 测试、gen-l10n 新鲜度、analyze、全量 Flutter 测试（独立 `TMPDIR`/`HOME`）、debug 构建、RunnerTests、桥接编译与嵌入校验；详见 [../docs/contributing/verification.md](../docs/contributing/verification.md)。
+核心脚本：`build-driver.sh`、`build-engine.sh`、`build-installer.sh`、`embed-debug-helper.sh`、`check-embedded-helper.sh`、`uninstall.sh`、`checksums.sh`、`verify.sh`、`product.env`、`hygiene-allowlist.txt`、`install-notes.txt`、`driver-scripts/*`、`driver/`、`ci/check-helper-arch.sh`、`ci/release-assets.sh`、`ci/release-notes-template.md`。日常 CI（`.github/workflows/ci.yml` 的 `hygiene` / `flutter` / `native` job）与本地 Flutter 测试（`soundcore-manager/test/`）、`engine/tests/run.sh`、`bridge/tests/run-*.sh`、驱动宿主测试见 [../docs/contributing/verification.md](../docs/contributing/verification.md)。
 
 ## 部署机验收、soak 与回滚
 

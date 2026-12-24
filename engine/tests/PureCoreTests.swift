@@ -1766,7 +1766,7 @@ func testSourceOfflineContract() {
         } else {
             CHECK(false, "whisper fail-closed ordering")
         }
-        // Every release marker required by packaging/verify-r4.sh must be a
+        // Every release marker required by packaging/verify.sh --deployable must be a
         // literal in the pure-core or MLX sources, and legacy markers must not.
         let requiredMarkers = [
             "pcm2text - local transcription helper (loopback only)",

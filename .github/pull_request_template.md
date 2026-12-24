@@ -33,7 +33,7 @@
 - [ ] 涉及原生菜单栏 / 窗口 / 退出流程：RunnerTests 通过（需已登录的 GUI 会话，不进 CI；无 GUI 时记为 BLOCKED） / native menu bar, window, or quit flow changed: RunnerTests passes (needs a logged-in GUI session; not run in CI; record BLOCKED without GUI)
 - [ ] 涉及打包或驱动脚本：实际运行对应脚本并附结果，且确认**没有安装**任何东西 / packaging or driver scripts run with results, and **nothing was installed**
 - [ ] 涉及驱动：`bash blackhole-src/BlackHoleTests/run-host-tests.sh` 通过 / driver changed: host tests pass
-- [ ] 涉及 CI 或打包辅助脚本：已运行相关静态检查（如 `packaging/verify-license.sh`、`packaging/verify-r4.sh`、`packaging/ci/run-packaging-tests.sh`）并附结果 / CI or packaging helper scripts changed: relevant static checks run and results attached
+- [ ] 涉及 CI 或打包辅助脚本：已运行相关静态检查（如 `bash packaging/verify.sh --require-shellcheck`，构建产物另跑 `bash packaging/verify.sh --deployable`）并附结果 / CI or packaging helper scripts changed: relevant static checks run and results attached
 - [ ] 涉及高频音频或状态路径：已说明相关测试、性能影响与真机验证缺口 / performance-sensitive audio or state paths: related tests, performance impact, and hardware verification gaps documented
 - [ ] 没有执行 `sudo`、没有安装驱动、没有写入 `/Library/Audio/Plug-Ins/HAL/`、没有 `killall coreaudiod` / no `sudo`, no driver install, no writes to `/Library/Audio/Plug-Ins/HAL/`, no `killall coreaudiod`
 

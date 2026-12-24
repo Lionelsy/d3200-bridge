@@ -1,0 +1,307 @@
+# Build an unsigned macOS release candidate and upload it to a Draft Release.
+#
+# Manual only (workflow_dispatch). Inputs are frozen: release_tag must be an
+# existing vMAJOR.MINOR.PATCH tag pointing at source_sha, the dispatched ref
+# commit must also be source_sha, and the tag must match pubspec.yaml.
+#
+# build (macos-26, contents: read):
+#   packaging/verify.sh -> cached SwiftPM/Cmlx build of the helper + driver +
+#   build-installer.sh --build-app -> packaging/verify.sh --deployable ->
+#   release-assets.sh stage/verify -> upload release-candidate artifact.
+#
+# upload-draft (ubuntu-24.04, needs: build, contents: write):
+#   re-verifies SHA256SUMS.txt, SOURCE-SHA.txt and release-assets.sh verify,
+#   then creates a Draft release if the tag has no release, or updates an
+#   existing Draft (notes + --clobber upload of all 14 assets). It is
+#   fail-closed if the tag already has a published (non-Draft) release and it
+#   NEVER publishes a release automatically: a human reviews and publishes the
+#   Draft on GitHub.
+#
+# Unsigned/notarization-free by policy: no signing secrets, no Developer ID,
+# no notarization, no privileged install steps.
+
+name: Release (unsigned macOS Draft)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag vMAJOR.MINOR.PATCH matching pubspec.yaml; must exist and point to source_sha"
+        required: true
+        type: string
+      source_sha:
+        description: "Frozen source commit: full lowercase 40-hex SHA"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.release_tag }}-${{ inputs.source_sha }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build unsigned macOS candidate
+    runs-on: macos-26
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Check out frozen source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Verify frozen source and release tag
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          DISPATCH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          case "$SOURCE_SHA$RELEASE_TAG" in *$'\n'*|*$'\r'*) echo "inputs must be single-line" >&2; exit 1 ;; esac
+          printf '%s' "$SOURCE_SHA" | grep -Eq '^[0-9a-f]{40}$'
+          printf '%s' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$SOURCE_SHA" = "$DISPATCH_SHA"
+          tag_commit="$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")"
+          test "$tag_commit" = "$SOURCE_SHA"
+          version="$(sed -n 's/^version:[[:space:]]*\([0-9][0-9A-Za-z.-]*\)+.*/\1/p' soundcore-manager/pubspec.yaml | head -1)"
+          test "v${version}" = "$RELEASE_TAG"
+          echo "frozen source: $SOURCE_SHA ($RELEASE_TAG, app version $version)"
+
+      - name: Static verification
+        run: bash packaging/verify.sh
+
+      - name: Verify Xcode >= 26.4 and Swift >= 6.3
+        run: |
+          set -euo pipefail
+          xcode_version="$(xcodebuild -version)"
+          printf '%s\n' "$xcode_version"
+          xcode_nums="$(printf '%s\n' "$xcode_version" | sed -n -E 's/^Xcode ([0-9]+)\.([0-9]+).*/\1 \2/p' | head -n 1)"
+          if [ -z "$xcode_nums" ]; then
+            echo "unable to parse Xcode version (need Xcode >= 26.4)" >&2
+            exit 1
+          fi
+          read -r xcode_major xcode_minor <<< "$xcode_nums"
+          if [ "$xcode_major" -lt 26 ] || { [ "$xcode_major" -eq 26 ] && [ "$xcode_minor" -lt 4 ]; }; then
+            echo "Xcode >= 26.4 is required (found ${xcode_major}.${xcode_minor})" >&2
+            exit 1
+          fi
+          swift_version="$(swift --version 2>&1)"
+          printf '%s\n' "$swift_version"
+          swift_nums="$(printf '%s\n' "$swift_version" | sed -n -E 's/.*(Apple )?Swift version ([0-9]+)\.([0-9]+).*/\2 \3/p' | head -n 1)"
+          if [ -z "$swift_nums" ]; then
+            echo "unable to parse Swift version (need Swift >= 6.3)" >&2
+            exit 1
+          fi
+          read -r swift_major swift_minor <<< "$swift_nums"
+          if [ "$swift_major" -lt 6 ] || { [ "$swift_major" -eq 6 ] && [ "$swift_minor" -lt 3 ]; }; then
+            echo "Swift >= 6.3 is required (found ${swift_major}.${swift_minor})" >&2
+            exit 1
+          fi
+          echo "toolchain ok: Xcode ${xcode_major}.${xcode_minor}, Swift ${swift_major}.${swift_minor}"
+
+      - name: Install Flutter 3.50.0
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: "3.50.0"
+          channel: stable
+          cache: true
+
+      - name: flutter pub get (release checkout)
+        working-directory: soundcore-manager
+        run: flutter pub get --enforce-lockfile
+
+      - name: Cache SwiftPM repositories and Cmlx archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            engine/.build/Cmlx.xcframework.zip
+          key: ${{ runner.os }}-${{ runner.arch }}-swiftpm-${{ hashFiles('engine/Package.resolved', 'engine/build-helper.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-swiftpm-
+
+      - name: Build driver, helper, Release app and installer
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          bash packaging/build-driver.sh
+          bash packaging/build-engine.sh
+          cmp engine/.build/spm/checkouts/swift-asn1/NOTICE.txt LICENSES/swift-asn1-NOTICE.txt
+          cmp engine/.build/mlx-swift/ACKNOWLEDGMENTS.md LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt
+          bash packaging/build-installer.sh --build-app
+          # flutter build runs pod install; CocoaPods derives the local
+          # flutter_opus SPEC CHECKSUM from the machine-specific pub cache
+          # path, so Podfile.lock changes even with dependencies locked.
+          # Restore the committed lockfile before release-assets stage's
+          # clean-tree check; the installed Pods are unaffected.
+          git checkout HEAD -- soundcore-manager/macos/Podfile.lock
+          bash packaging/verify.sh --deployable
+          bash packaging/ci/release-assets.sh stage dist release-candidate "$SOURCE_SHA" "$RELEASE_TAG"
+          bash packaging/ci/release-assets.sh verify release-candidate "$SOURCE_SHA" "$RELEASE_TAG"
+          cat release-candidate/SHA256SUMS.txt
+
+      - name: Upload release candidate artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-candidate
+          path: release-candidate/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  upload-draft:
+    name: upload candidate to Draft release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Validate inputs
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          case "$RELEASE_TAG$SOURCE_SHA" in *$'\n'*|*$'\r'*) echo "inputs must be single-line" >&2; exit 1 ;; esac
+          printf '%s' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+          printf '%s' "$SOURCE_SHA" | grep -Eq '^[0-9a-f]{40}$'
+
+      - name: Check out frozen source scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Verify frozen source and tag identity
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          tag_commit="$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")"
+          test "$tag_commit" = "$SOURCE_SHA"
+          echo "tag $RELEASE_TAG and checkout resolve to $SOURCE_SHA"
+
+      - name: Download release candidate artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-candidate
+          path: candidate
+
+      - name: Verify candidate checksums and metadata
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          test -f candidate/SHA256SUMS.txt
+          test -f candidate/SOURCE-SHA.txt
+          test "$(tr -d '\n' < candidate/SOURCE-SHA.txt)" = "$SOURCE_SHA"
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd candidate && sha256sum -c SHA256SUMS.txt)
+          else
+            (cd candidate && shasum -a 256 -c SHA256SUMS.txt)
+          fi
+          bash packaging/ci/release-assets.sh verify candidate "$SOURCE_SHA" "$RELEASE_TAG"
+          chmod +x candidate/uninstall.sh
+          cat candidate/SHA256SUMS.txt
+
+      - name: Create or validate Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          created=false
+          if release_json="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,tagName,assets 2> release.err)"; then
+            printf '%s' "$release_json" > release.json
+            test "$(jq -r '.tagName' release.json)" = "$RELEASE_TAG"
+            if [ "$(jq -r '.isDraft' release.json)" != "true" ]; then
+              echo "Refusing: release $RELEASE_TAG is already published (not a Draft)" >&2
+              exit 1
+            fi
+            expected_assets="$(cd candidate && find . -mindepth 1 -maxdepth 1 -type f -exec basename {} \; | LC_ALL=C sort)"
+            while IFS= read -r existing_asset; do
+              [ -z "$existing_asset" ] && continue
+              grep -Fqx -- "$existing_asset" <<< "$expected_assets" \
+                || { echo "unexpected existing asset in Draft $RELEASE_TAG: $existing_asset" >&2; exit 1; }
+            done < <(jq -r '.assets[].name' release.json)
+            echo "existing Draft $RELEASE_TAG verified"
+          elif grep -Eqi 'not found' release.err; then
+            tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)"
+            test "$tag_commit" = "$SOURCE_SHA"
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "D3200 Bridge $RELEASE_TAG" --notes-file candidate/RELEASE-NOTES.md
+            created=true
+            echo "created Draft $RELEASE_TAG"
+          else
+            cat release.err >&2
+            exit 1
+          fi
+          draft_json="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName)"
+          test "$(jq -r '.isDraft' <<< "$draft_json")" = "true"
+          test "$(jq -r '.tagName' <<< "$draft_json")" = "$RELEASE_TAG"
+          if [ "$created" != "true" ]; then
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --notes-file candidate/RELEASE-NOTES.md
+          fi
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --clobber candidate/*
+
+      - name: Verify uploaded Draft and write receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json tagName,isDraft,assets > release.json
+          test "$(jq -r '.isDraft' release.json)" = "true"
+          test "$(jq -r '.tagName' release.json)" = "$RELEASE_TAG"
+          test -z "$(jq -r '.assets[] | select(.state != "uploaded") | .name' release.json)"
+          expected="$(cd candidate && find . -mindepth 1 -maxdepth 1 -type f -exec basename {} \; | LC_ALL=C sort)"
+          actual="$(jq -r '.assets[].name' release.json | LC_ALL=C sort)"
+          test "$actual" = "$expected"
+          expected_sizes="$(cd candidate && find . -mindepth 1 -maxdepth 1 -type f -exec basename {} \; \
+            | while IFS= read -r file; do printf '%s %s\n' "$file" "$(wc -c < "$file" | tr -d ' ')"; done \
+            | LC_ALL=C sort)"
+          actual_sizes="$(jq -r '.assets[] | "\(.name) \(.size)"' release.json | LC_ALL=C sort)"
+          test "$actual_sizes" = "$expected_sizes"
+          mkdir -p receipt
+          url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
+          jq --arg tag "$RELEASE_TAG" --arg sha "$SOURCE_SHA" --arg run "$GITHUB_RUN_ID" \
+            --arg url "$url" \
+            '{tag: $tag, isDraft: .isDraft, sourceSha: $sha, buildRunId: $run, url: $url, assets: [.assets[] | {name, size, state}]}' \
+            release.json > receipt/release-upload.json
+          cat receipt/release-upload.json
+
+      - name: Upload release receipt artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-upload-receipt
+          path: receipt/release-upload.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+      - name: Remind that the Draft is not published
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: echo "Draft release $RELEASE_TAG was updated and remains unpublished; review and publish it manually on GitHub."

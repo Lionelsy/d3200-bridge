@@ -4,9 +4,9 @@
 版本、许可证、来源路径变量与修改状态，并说明 `NOTICES.Z` 的覆盖范围与已知例外。
 
 - 生成日期：2026-12-24
-- 适用基线：当前源码版本 `1.5.0+16`（准备中的发布 tag `v1.5.0`，尚未创建、尚未推送、尚未
-  发布）对应本文件所述的 102 包全 OSI 依赖清单与 Swift MLX 本地转写引擎 `engine/`（其
-  SwiftPM 传递依赖与 vendored 组件见第 6.1 节）；既有已发布版本 `v1.4.0`（`1.4.0+15`，
+- 适用基线：当前源码版本 `1.5.0+16`（已发布 tag `v1.5.0`，提交 `dfade6b`，2026-12-24 发布
+  为 Latest，14/14 资产）对应本文件所述的 102 包全 OSI 依赖清单与 Swift MLX 本地转写引擎
+  `engine/`（其 SwiftPM 传递依赖与 vendored 组件见第 6.1 节）；已发布版本 `v1.4.0`（`1.4.0+15`，
   提交 `a30abf7`）的发布资产同样包含 `engine/`；更早的 `v1.3.0` tag（提交 `f3fab08`）的
   发布资产不含 `engine/` 或这些组件，`v1.2.1` tag（提交 `7488b42`）的安装包与源码归档仍
   按当时的依赖清单与许可说明（含历史旧依赖），不适用本文件当前清单。公开历史为单一根提交；
@@ -160,7 +160,7 @@ App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三�
 `LICENSES/native-dependencies.tsv` 与原生组件）；XKCP 是 swift-crypto 源码树内 vendored 的
 CC0/公有领域组件，不在 OSI 名单，未链接进分发的 helper（符号数 0），不作为分发产物的软件
 依赖；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/` 中保留的
-上游文档与素材不在该句范围内。依赖的许可族白名单由 `packaging/ci/check-deps-license.sh` 校验。
+上游文档与素材不在该句范围内。依赖的许可族白名单由 `packaging/verify.sh` 静态模式校验（解析 `soundcore-manager/pubspec.lock` 与 `LICENSES/pub-dependencies.tsv`）。
 
 - **无 unknown / 空 license 行**：102 行全部有明确许可证值。以下多许可或例外行单独
   说明：
@@ -231,10 +231,10 @@ BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引�
 并包含随这些包 vendored 的第三方代码。全部组件（13 个 SwiftPM / artifact 组件 + 9 个
 vendored 组件，共 22 项）的版本、提交/校验、来源、许可证、义务与备注见
 `LICENSES/native-dependencies.tsv`（7 列），并与本节两个表格精确同步。
-`packaging/ci/check-deps-license.sh` 解析 `engine/Package.resolved`、
-`engine/Package.swift` 与 `engine/build-helper.sh` 的固定版本、提交与 SHA-256，校验本表与
-TSV 的集合、版本、提交/位置与许可证一致；`--force-resolved-versions` 由
-`engine/build-helper.sh` 强制使用入库的锁文件，避免浮动范围解析到新版本。
+`LICENSES/native-dependencies.tsv`（7 列）登记本表与全部原生组件的版本、提交/位置与
+许可证；`engine/build-helper.sh` 构建时按入库锁文件与固定 SHA-256 校验固定版本、提交与
+`Cmlx.xcframework` 校验和，`--force-resolved-versions` 强制使用入库的锁文件，避免浮动
+范围解析到新版本。
 
 #### 6.1.1 SwiftPM 依赖（远程 pin、本地路径包与二进制 artifact）
 
@@ -290,11 +290,10 @@ TSV 的集合、版本、提交/位置与许可证一致；`--force-resolved-ver
 - XKCP（`CXKCP`）：`swift-crypto` 4.5.2 在 `Sources/CXKCP/vendored-sources.txt` 内 vendored
   XKCP commit `11297f5`；多数文件为 CC0/公有领域（Keccak 团队放弃版权），`brg_endian.h`
   为 Brian Gladman 许可；CC0 不属于 OSI 批准名单（`opensource.org/api/license/cc0` → 404）。
-  XKCP **未链接**进分发 helper 或 sidecar：`dist/r4/pcm2text` 的 `nm`/`strings` 中
-  `XKCP|Keccak|Kangaroo|FIPS202` 符号/字符串数为 0；详见 `LICENSES/XKCP-NOTICE.txt` 与
-  `packaging/ci/check-deps-license.sh` 的 XKCP 符号门禁（有 helper 产物时直接检查二进制；
-  干净检出/CI 无产物时验证 `engine/build-helper.sh` 与 `packaging/verify-r4.sh` 的构建期
-  符号断言和 `engine/Sources/pcm2text` 源码，不做静默跳过）。
+  XKCP **未链接**进分发 helper 或 sidecar：`packaging/verify.sh --deployable` 检查
+  `pcm2text` 与两个 sidecar 的 `strings` 中无 `XKCP|Keccak|Kangaroo|FIPS202` 字符串，
+  `packaging/ci/check-helper-arch.sh` 检查 `pcm2text` 的 `nm` 符号表同样为零匹配；
+  `engine/build-helper.sh` 构建期也做相同断言；详见 `LICENSES/XKCP-NOTICE.txt`。
 - `libswiftCompatibilitySpan.dylib`：由 `engine/build-helper.sh` 从活动 Xcode 工具链
   `usr/lib/swift-*/macosx/` 复制，随 `pcm2text-libs/` 分发并 ad-hoc 重签；本地工具链
   （Xcode 27.3 / Swift 6.4.4）没有独立的 Swift LICENSE 文件，
@@ -302,11 +301,11 @@ TSV 的集合、版本、提交/位置与许可证一致；`--force-resolved-ver
   Xcode `Contents/Resources/Acknowledgments.pdf`（Rev. 06-08-2026，SHA-256
   `08d855918383e2b661381a593c0a7d1f4760a19b393b982d5ba11f930e1a81f1`），Apache-2.0 全文
   共用 `LICENSES/Apache-2.0-LICENSE.txt`；macOS 14/15 上运行期兼容性仍未真机验证。
-- 上表与 `LICENSES/native-dependencies.tsv` 一致；`packaging/ci/check-deps-license.sh` 校验
-  两者一致、7 列格式、许可族白名单（MIT/BSD-2-Clause/BSD-3-Clause/Apache-2.0/ISC 等 OSI
-  认可族）、逐组件许可文本存在、每个 pin 的 identity/version/revision/location 与 Cmlx
-  artifact 校验和，以及 XKCP 符号门禁。当前实现同时校验 `engine/Package.resolved`、
-  `engine/Package.swift` 的本地路径包与 `engine/build-helper.sh` 的本地/二进制固定值。
+- 上表与 `LICENSES/native-dependencies.tsv` 一致（7 列格式）；`packaging/verify.sh` 静态模式
+  校验 `LICENSES/pub-dependencies.tsv` 覆盖 `pubspec.lock` 全部包且许可族属于 OSI 白名单
+  （MIT/BSD-2-Clause/BSD-3-Clause/Apache-2.0/ISC 等），deployable 模式校验 `pcm2text` 与
+  sidecar 不含 XKCP 符号/字符串；`engine/build-helper.sh` 构建时校验 `engine/Package.resolved`
+  与 `engine/Package.swift` 的 pin、本地路径包、二进制固定值与 Cmlx artifact 校验和。
 - 本节仅登记 `engine/` 引擎组件；第 6 节中通过 CocoaPods/SPM 引入的 macOS 原生插件均对应
   `soundcore-manager/pubspec.lock` 中的 pub 包，已逐项登记在 `LICENSES/pub-dependencies.tsv`。
 
@@ -468,7 +467,7 @@ PY
 CC0/公有领域组件，不在 OSI 名单，未链接进分发的 helper（符号数 0），不作为分发产物的软件
 依赖；Material Icons 为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/` 中保留的
 上游文档与素材不在该句范围内。许可族白名单由
-`packaging/ci/check-deps-license.sh` 校验（见 `CONTRIBUTING.md` §5 第 14 条）；依赖的
+`packaging/verify.sh` 校验（见 `CONTRIBUTING.md` §5 第 14 条）；依赖的
   具体许可与义务以本文件与 `LICENSES/` 为准；这不是本仓库可以代为判断的
   法律问题。
 - 本地转写引擎（Swift MLX）的 SwiftPM 传递依赖与 vendored 组件按第 6.1 节登记；所有链接到

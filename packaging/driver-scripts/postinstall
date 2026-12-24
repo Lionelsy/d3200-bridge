@@ -5,7 +5,7 @@
 #
 # The absolute path matters: macOS ships killall in /usr/bin only, and a wrong
 # path here fails silently while the installer still reports success.
-# packaging/verify-r4.sh asserts this line before anything ships.
+# packaging/verify.sh --deployable asserts this line before anything ships.
 if [ ! -x /usr/bin/killall ]; then
   echo "postinstall: WARNING: /usr/bin/killall is missing; run 'killall coreaudiod' manually or reboot before using soundcore Work." >&2
 elif ! /usr/bin/killall coreaudiod 2>/dev/null; then

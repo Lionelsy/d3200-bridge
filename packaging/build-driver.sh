@@ -237,12 +237,11 @@ driver_cache_valid() {
 
 # ---------------------------------------------------------------- 0. quarantine
 # Old-named artifacts must not keep sitting in dist/ next to the new ones:
-# verify-r4.sh asserts dist/ holds no soundcoreWork driver, and a stale
+# verify.sh --deployable asserts dist/ holds no soundcoreWork driver, and a stale
 # one-click pkg is the exact thing that would install the old driver again.
 # This happens here (before the build) so a fresh verify run is green.
 step "0/9 Quarantining stale artifacts in dist/"
 ARCH=""
-QUARANTINED=0
 mv_to_archive() { # <path>
   local rel dest
   if [ -z "$ARCH" ]; then
@@ -275,7 +274,6 @@ for stale in \
   "$DIST/r4/SoundcoreWork-Driver.pkg"; do
   [ -e "$stale" ] || continue
   mv_to_archive "$stale"
-  QUARANTINED=1
 done
 
 ONE_CLICK="$DIST/$INSTALLER_NAME"
@@ -286,7 +284,6 @@ for pkg in "$DIST"/*-Installer.pkg; do
   [ -f "$pkg" ] || continue
   [ "$(basename "$pkg")" = "$INSTALLER_NAME" ] && continue
   mv_to_archive "$pkg"
-  QUARANTINED=1
 done
 
 # `pkgutil --payload-files` on a product archive only lists its first embedded
@@ -338,7 +335,6 @@ one_click_is_stale() { # <installer.pkg>; 0 = stale/unreadable, 1 = looks curren
 if [ -f "$ONE_CLICK" ]; then
   if one_click_is_stale "$ONE_CLICK"; then
     mv_to_archive "$ONE_CLICK"
-    QUARANTINED=1
   fi
 fi
 
@@ -354,7 +350,6 @@ for app in "$DIST"/*.app; do
   [ -d "$app" ] || continue
   [ "$(basename "$app")" = "$APP_NAME" ] && continue
   mv_to_archive "$app"
-  QUARANTINED=1
 done
 
 if [ -d "$DIST/$APP_NAME" ]; then
@@ -402,7 +397,7 @@ if driver_cache_valid; then
 else
   DRIVER_REUSED=0
   step "2/9 Building BlackHole (Release, arm64-only, macOS 14.0)"
-  rm -rf "$DERIV" "$OUT/$DRIVER_NAME" "$OUT/$DRIVER_PKG_NAME"
+  rm -rf "$DERIV" "${OUT:?}/$DRIVER_NAME" "${OUT:?}/$DRIVER_PKG_NAME"
   mkdir -p "$OUT"
   xcodebuild \
     -project "$ROOT/blackhole-src/BlackHole.xcodeproj" \
@@ -599,4 +594,4 @@ echo
 echo "Done (nothing was installed):"
 ls -lh "$OUT"
 echo
-echo "Verify locally:  ./packaging/verify-r4.sh --require-artifacts"
+echo "Verify locally:  ./packaging/verify.sh --deployable"

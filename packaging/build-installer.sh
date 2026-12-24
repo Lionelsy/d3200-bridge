@@ -7,8 +7,8 @@
 #   dist/uninstall.sh                       uninstaller (copy of packaging/uninstall.sh)
 #   dist/INSTALL-NOTES.txt                       end-user notes
 #   dist/build-manifest.txt                 deployment fingerprint; kept only when
-#                                           the self-check and verify-r4
-#                                           --require-deployable both pass
+#                                           the self-check and verify.sh
+#                                           --deployable both pass
 #   dist/SHA256SUMS                         SHA-256 of the deployable payload;
 #                                           written after the manifest and before
 #                                           the deployable verify
@@ -535,7 +535,7 @@ require_pcm2text_helper() { # <app> [label]
   # model-loaded field names (family/quant/source/context), error reasons and
   # the loopback-only bind. Short lifecycle marker names such as
   # "model-loaded" are small-string immediates in the Swift binary and do not
-  # survive `strings -a`; build-helper/verify-r4 check the same stable table.
+  # survive `strings -a`; build-helper/verify.sh check the same stable table.
   for marker in \
     'pcm2text - local transcription helper (loopback only)' \
     '--token-stdin' \
@@ -693,7 +693,7 @@ for f in \
   "$ROOT/packaging/install-notes.txt" \
   "$ROOT/packaging/uninstall.sh" \
   "$ROOT/packaging/checksums.sh" \
-  "$ROOT/packaging/verify-r4.sh" \
+  "$ROOT/packaging/verify.sh" \
   "$ROOT/LICENSE" \
   "$ROOT/NOTICE" \
   "$ROOT/THIRD-PARTY.md" \
@@ -1174,7 +1174,7 @@ productbuild --distribution "$WORK/distribution.xml" \
   "$DIST/$INSTALLER_NAME"
 
 cp "$WORK/driver.pkg" "$DIST/$DRIVER_PKG_NAME"
-rm -rf "$DIST/$APP_NAME"
+rm -rf "${DIST:?}/$APP_NAME"
 ditto "$APP" "$DIST/$APP_NAME"
 # Keep the release directory itself self-describing, next to the app copy.
 stage_license_payload "$DIST"
@@ -1347,8 +1347,8 @@ if ! bash "$ROOT/packaging/checksums.sh" write "$DIST"; then
 fi
 
 echo "==> Verifying deployable dist"
-if ! bash "$ROOT/packaging/verify-r4.sh" --require-deployable; then
-  fail_undeliverable "dist 未通过 --require-deployable：产物已留下但 manifest 与 SHA256SUMS 已删除，禁止安装"
+if ! bash "$ROOT/packaging/verify.sh" --deployable; then
+  fail_undeliverable "dist 未通过 --deployable：产物已留下但 manifest 与 SHA256SUMS 已删除，禁止安装"
   exit 1
 fi
 if [ "$DRIVER_FROM_R4" -ne 1 ]; then

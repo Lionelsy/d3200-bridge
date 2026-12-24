@@ -22,8 +22,8 @@
 #       connections, VAD end to end, runtime network isolation)
 #   engine/tests/test_contract.py -> the same Swift suites, plus source
 #       contract checks for the Swift MLX package and build script
-#   the old verify_artifact helper test is replaced by the helper checks in
-#       packaging/ci/tests/run-check-helper-arch-tests.sh
+#   the old verify_artifact helper test is replaced by packaging/ci/check-helper-arch.sh
+#       and the deployable checks in packaging/verify.sh --deployable
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

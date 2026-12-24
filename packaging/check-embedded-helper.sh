@@ -6,7 +6,7 @@
 #
 # <fresh-helper> is the binary just compiled from bridge/main.swift,
 # BridgePolicy.swift, BridgeSelfTest.swift, AudioProcessor.swift and
-# DriftResampler.swift (verify-offline.sh builds it in a temp dir). The bridge
+# DriftResampler.swift (CI and verify.sh build it in a temp dir). The bridge
 # targets arm64 / macOS 14.0, so both binaries must be Mach-O, executable,
 # carry the host architecture, verify their own code signature, and contain the
 # stable marker strings the app depends on, in this order:

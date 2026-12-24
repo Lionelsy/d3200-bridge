@@ -1,48 +1,21 @@
-# macOS CI: no signing identity, no stored credentials, no GUI-only tests.
+# Everyday CI: fast static gate, Flutter tests, and native checks.
 #
-# Every job runs on the numbered macos-26 runner (arm64) and every step uses
-# the image's default Xcode 26.6 (Swift >= 6.3): no step overrides the active
-# Xcode, so Flutter, the bridge and the Swift MLX helper build with one
-# toolchain. The helper build and engine test steps start with a read-only
-# toolchain guard that fails unless Xcode >= 26.4 and Swift >= 6.3 are active
-# (the Swift MLX package uses swift-tools 6.3, first shipped in Xcode 26.4;
-# the previous numbered runner image stopped at Xcode 26.3 / Swift 6.2.4 and
-# could not build it).
+# * hygiene (ubuntu-24.04): regenerates nothing; runs packaging/verify.sh
+#   static mode with shellcheck required (licenses, dependency inventory,
+#   public-tree hygiene, l10n source hygiene, identity/version sync).
+# * changes: lightweight git-diff path filter. Flutter runs for
+#   soundcore-manager/** or this workflow on pushes, on every PR, and on
+#   workflow_dispatch. Native runs only for bridge/**, engine/**,
+#   blackhole-src/**, packaging/build-*.sh, packaging/ci/check-helper-arch.sh
+#   or this workflow changes, plus workflow_dispatch.
+# * flutter (macos-26): pub get --enforce-lockfile, generated l10n freshness,
+#   analyze and flutter test --concurrency=3 in a fresh TMPDIR.
+# * native (macos-26): bridge compile/self-test/runners, engine offline tests,
+#   cached Swift MLX helper build + check-helper-arch.sh + smoke checks, and
+#   driver host tests. Native menu-bar XCTests need a GUI session and stay
+#   manual.
 #
-# What this runs (see docs/contributing/verification.md):
-#   * the `macos` job: flutter gen-l10n freshness / flutter analyze /
-#     flutter test --concurrency=3 (the 3-core macos-26 runner defaults to
-#     numberOfProcessors ~/ 2 = 1 concurrent test process) /
-#     flutter build macos --debug in soundcore-manager (debug only;
-#     ad-hoc signing is enough to compile), an arm64 bridge compile
-#     (macOS 14), the bridge marker strings, the bridge offline self-test,
-#     and the Swift MLX pcm2text transcription helper (arm64,
-#     macOS 14, prebuilt Cmlx framework; no Metal toolchain) built by
-#     packaging/build-engine.sh with arch/marker/smoke checks. The helper
-#     step restores a pinned actions/cache for ~/Library/Caches/org.swift.swiftpm
-#     and engine/.build/Cmlx.xcframework.zip; build-helper.sh still verifies
-#     the pinned Cmlx SHA-256 fail-closed
-#   * the `offline-checks` job (no Flutter, no GUI, no driver or installer
-#     build): license/identity gates, dependency-license consistency, the
-#     packaging script and CI helper self-tests, the pcm2text engine offline
-#     tests, the bridge offline test runners, the driver host-side tests and
-#     shellcheck over the CI scripts
-#
-# What the `macos` and `offline-checks` jobs deliberately do NOT run:
-#   * the native menu-bar XCTest suite in soundcore-manager/macos: it needs a
-#     GUI/WindowServer session. Without one the result is BLOCKED, never
-#     green; run it manually on a logged-in Mac. Never add a native test
-#     command to this workflow.
-#   * the driver build, the one-click installer or anything that needs
-#     privilege escalation, /Library/Audio/Plug-Ins/HAL or a real D3200.
-#     The manual `publish-snapshot` job below runs the full gate without
-#     --skip-heavy, so it does invoke packaging/build-driver.sh; it skips
-#     only the installer unless `build_installer` is true.
-#
-# The optional `publish-snapshot` job is manual-only (workflow_dispatch) and
-# verifies the committed HEAD tree with packaging/verify-publish-snapshot.sh.
-# It builds no installer unless the `build_installer` input is true (the
-# driver build still runs).
+# No signing identity, no secrets, no GUI-only tests, no privileged steps.
 
 name: macOS CI
 
@@ -51,11 +24,6 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-    inputs:
-      build_installer:
-        description: "Also build the one-click installer (slow; ad-hoc signed, not a release artifact)"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -65,14 +33,91 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  macos:
-    name: analyze, test, debug build, bridge
+  changes:
+    name: changed paths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      flutter: ${{ steps.filter.outputs.flutter }}
+      native: ${{ steps.filter.outputs.native }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.event.after }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          flutter=false
+          native=false
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            flutter=true
+            native=true
+          else
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              flutter=true
+              base="$PR_BASE_SHA"
+              head="$PR_HEAD_SHA"
+            else
+              base="$BEFORE_SHA"
+              head="$AFTER_SHA"
+            fi
+            if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ] \
+              && git cat-file -e "$base^{commit}" 2>/dev/null; then
+              changed="$(git diff --name-only "$base..$head")"
+            elif [ "$(git rev-list --count "$head" 2>/dev/null || echo 0)" -gt 1 ]; then
+              changed="$(git diff --name-only "$head~1..$head")"
+            else
+              changed="$(git ls-tree -r --name-only "$head")"
+            fi
+            if grep -Eq '^(bridge/|engine/|blackhole-src/|packaging/build-[^/]*\.sh$|packaging/ci/check-helper-arch\.sh$|\.github/workflows/ci\.yml$)' <<< "$changed"; then
+              native=true
+            fi
+            if [ "$EVENT_NAME" != "pull_request" ] \
+              && grep -Eq '^(soundcore-manager/|\.github/workflows/ci\.yml$)' <<< "$changed"; then
+              flutter=true
+            fi
+          fi
+          echo "flutter=$flutter" >> "$GITHUB_OUTPUT"
+          echo "native=$native" >> "$GITHUB_OUTPUT"
+
+  hygiene:
+    name: static hygiene and licenses
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Ensure shellcheck is installed
+        run: |
+          set -euo pipefail
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y shellcheck
+          fi
+          shellcheck --version
+
+      - name: packaging/verify.sh --require-shellcheck
+        run: bash packaging/verify.sh --require-shellcheck
+
+  flutter:
+    name: flutter analyze and test
+    needs: changes
+    if: needs.changes.outputs.flutter == 'true'
     runs-on: macos-26
-    # Run 51307652941 (v1.4.0) observed about 41 minutes on the macos-26 image
-    # (flutter test alone about 32 minutes): the 3-core runner makes package:test
-    # default to numberOfProcessors ~/ 2 = 1 concurrent test process. The test
-    # step now passes --concurrency=3; the 60-minute limit keeps a wide margin.
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -119,65 +164,32 @@ jobs:
         working-directory: soundcore-manager
         run: flutter analyze
 
-      - name: flutter test (fresh TMPDIR, D13 assertion)
+      - name: flutter test (fresh TMPDIR isolation)
         working-directory: soundcore-manager
         env:
           TMPDIR: ${{ runner.temp }}/d13-tmp
         run: |
           mkdir -p "$TMPDIR"
-          # package:test defaults to max(1, numberOfProcessors ~/ 2); on the
-          # 3-core macos-26 runner that is 1, which made the suite run serially.
           flutter test --concurrency=3
           if [ -e "$TMPDIR/AnkerRecorder" ]; then
-            echo "D13 gate failed: flutter test wrote to the shared temp root" >&2
+            echo "fresh TMPDIR gate failed: flutter test wrote to the shared temp root" >&2
             find "$TMPDIR/AnkerRecorder" -maxdepth 3 >&2 || true
             exit 1
           fi
 
-      - name: flutter build macos --debug (no signing identity)
-        working-directory: soundcore-manager
-        run: flutter build macos --debug
-
-      - name: bridge arm64 compile + arch/marker check
-        working-directory: bridge
-        run: |
-          set -euo pipefail
-          swiftc -O -swift-version 5 -target arm64-apple-macos14.0 \
-            -o "$RUNNER_TEMP/pcm2blackhole" \
-            main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
-            -framework AVFoundation -framework CoreAudio
-          codesign --force -s - "$RUNNER_TEMP/pcm2blackhole"
-          # The bridge is arm64-only on macOS 14. The shared helper arch
-          # checker enforces the pcm2text-specific rpath/dependency contract,
-          # so verify the bridge architecture and deployment target directly.
-          archs="$(lipo -archs "$RUNNER_TEMP/pcm2blackhole" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
-          if [ "$archs" != "arm64" ]; then
-            echo "bridge must be arm64-only (lipo -archs: $archs)" >&2
-            exit 1
-          fi
-          if ! vtool -show-build "$RUNNER_TEMP/pcm2blackhole" | grep -Eq 'minos[[:space:]]+14\.0'; then
-            echo "bridge must target macOS 14.0 (vtool -show-build)" >&2
-            exit 1
-          fi
-          strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- '--parent-pid' >/dev/null
-          strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- 'engine restart succeeded' >/dev/null
-          strings -a "$RUNNER_TEMP/pcm2blackhole" | grep -F -- '--monitor-idle-sleep' >/dev/null
-          echo "bridge markers present"
-
-      - name: bridge self-test
-        run: '"$RUNNER_TEMP/pcm2blackhole" --self-test'
-
-      - name: Cache SwiftPM repositories and Cmlx archive
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+  native:
+    name: bridge, engine and driver tests
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: |
-            ~/Library/Caches/org.swift.swiftpm
-            engine/.build/Cmlx.xcframework.zip
-          key: ${{ runner.os }}-${{ runner.arch }}-swiftpm-${{ hashFiles('engine/Package.resolved', 'engine/build-helper.sh') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-swiftpm-
+          persist-credentials: false
 
-      - name: pcm2text helper build (Swift MLX) + arch/marker check
+      - name: Verify Xcode >= 26.4 and Swift >= 6.3
         run: |
           set -euo pipefail
           xcode_version="$(xcodebuild -version)"
@@ -205,28 +217,71 @@ jobs:
             exit 1
           fi
           echo "toolchain ok: Xcode ${xcode_major}.${xcode_minor}, Swift ${swift_major}.${swift_minor}"
+
+      - name: Build and check bridge helper
+        working-directory: bridge
+        run: |
+          set -euo pipefail
+          swiftc -O -swift-version 5 -target arm64-apple-macos14.0 \
+            -o "$RUNNER_TEMP/pcm2blackhole" \
+            main.swift BridgePolicy.swift BridgeSelfTest.swift AudioProcessor.swift DriftResampler.swift \
+            -framework AVFoundation -framework CoreAudio
+          codesign --force -s - "$RUNNER_TEMP/pcm2blackhole"
+          archs="$(lipo -archs "$RUNNER_TEMP/pcm2blackhole" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')"
+          if [ "$archs" != "arm64" ]; then
+            echo "bridge must be arm64-only (lipo -archs: $archs)" >&2
+            exit 1
+          fi
+          vtool_out="$(vtool -show-build "$RUNNER_TEMP/pcm2blackhole")"
+          if ! grep -Eq 'minos[[:space:]]+14\.0' <<< "$vtool_out"; then
+            echo "bridge must target macOS 14.0 (vtool -show-build)" >&2
+            exit 1
+          fi
+          strings -a "$RUNNER_TEMP/pcm2blackhole" > "$RUNNER_TEMP/bridge.strings"
+          for marker in '--parent-pid' 'engine restart succeeded' '--monitor-idle-sleep'; do
+            grep -F -- "$marker" "$RUNNER_TEMP/bridge.strings" >/dev/null
+          done
+          echo "bridge markers present"
+
+      - name: Bridge self-test and offline runners
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/pcm2blackhole" --self-test
+          status=0
+          for t in bridge/tests/run-*.sh; do
+            echo "==> $t"
+            bash "$t" || status=1
+          done
+          exit "$status"
+
+      - name: Engine offline tests
+        run: bash engine/tests/run.sh
+
+      - name: Cache SwiftPM repositories and Cmlx archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            engine/.build/Cmlx.xcframework.zip
+          key: ${{ runner.os }}-${{ runner.arch }}-swiftpm-${{ hashFiles('engine/Package.resolved', 'engine/build-helper.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-swiftpm-
+
+      - name: Build pcm2text helper and run checks
+        run: |
+          set -euo pipefail
           bash packaging/build-engine.sh
           cmp engine/.build/spm/checkouts/swift-asn1/NOTICE.txt LICENSES/swift-asn1-NOTICE.txt
           cmp engine/.build/mlx-swift/ACKNOWLEDGMENTS.md LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt
           bash packaging/ci/check-helper-arch.sh dist/r4/pcm2text
           helper="dist/r4/pcm2text"
           help_output="$("$helper" --help)"
-          for marker in \
-            'X-D3200-Token' \
-            '--token-stdin' \
-            '--model <dir>' \
-            '--max-seconds' \
-            '/health' \
-            '/inference' \
-            '/v1/audio/transcriptions' \
-            '127.0.0.1'; do
-            if ! printf '%s' "$help_output" | grep -F -- "$marker" >/dev/null; then
-              echo "pcm2text --help is missing marker: $marker" >&2
-              exit 1
-            fi
+          for marker in 'X-D3200-Token' '--token-stdin' '--model <dir>' '--max-seconds' \
+            '/health' '/inference' '/v1/audio/transcriptions' '127.0.0.1'; do
+            grep -F -- "$marker" <<< "$help_output" >/dev/null
           done
           for old_opt in '--threads' '--lib-dir'; do
-            if printf '%s' "$help_output" | grep -F -- "$old_opt" >/dev/null; then
+            if grep -F -- "$old_opt" <<< "$help_output" >/dev/null; then
               echo "pcm2text --help still advertises the removed option: $old_opt" >&2
               exit 1
             fi
@@ -260,144 +315,21 @@ jobs:
           fi
           grep -Fx -- 'pcm2text starting' "$smoke_dir/parent.log" >/dev/null
           grep -Fx -- 'pcm2text parent-exit' "$smoke_dir/parent.log" >/dev/null
-          # Short Swift string literals are inlined by the optimizer, so the
-          # model-gated lifecycle marker names are checked in the Swift
-          # sources here and exercised through the offline engine tests;
-          # the startup markers above are checked at runtime.
-          for marker in \
-            'model-loaded' \
-            'idle-exit' \
-            'inference' \
-            'inference-error' \
-            'signal-exit' \
-            'vad' \
-            'ready'; do
-            if ! grep -RF -- "\"$marker\"" engine/Sources/pcm2text >/dev/null; then
-              echo "pcm2text sources no longer emit lifecycle marker: $marker" >&2
-              exit 1
-            fi
+          for marker in 'model-loaded' 'idle-exit' 'inference' 'inference-error' 'signal-exit' 'vad' 'ready'; do
+            grep -RF -- "\"$marker\"" engine/Sources/pcm2text >/dev/null
           done
-          all_strings="$(strings -a "$helper")"
-          for marker in \
-            'X-D3200-Token' \
-            'unsupported-model-type' \
-            'pcm2text - local transcription helper'; do
-            if ! printf '%s' "$all_strings" | grep -F -- "$marker" >/dev/null; then
-              echo "pcm2text helper is missing binary marker: $marker" >&2
-              exit 1
-            fi
+          strings -a "$helper" > "$RUNNER_TEMP/pcm2text.strings"
+          for marker in 'X-D3200-Token' 'unsupported-model-type' 'pcm2text - local transcription helper'; do
+            grep -F -- "$marker" "$RUNNER_TEMP/pcm2text.strings" >/dev/null
           done
-          for forbidden in \
-            'PCM2TEXT_STUB_' \
-            'stub[' \
-            'transcribe.cpp' \
-            'transcribe_abi' \
-            'libtranscribe.dylib' \
-            'libggml' \
-            'silero_vad' \
-            'prebuilt-dlopen'; do
-            if printf '%s' "$all_strings" | grep -F -- "$forbidden" >/dev/null; then
+          for forbidden in 'PCM2TEXT_STUB_' 'stub[' 'transcribe.cpp' 'transcribe_abi' \
+            'libtranscribe.dylib' 'libggml' 'silero_vad' 'prebuilt-dlopen'; do
+            if grep -F -- "$forbidden" "$RUNNER_TEMP/pcm2text.strings" >/dev/null; then
               echo "pcm2text helper contains forbidden stub/legacy token: $forbidden" >&2
               exit 1
             fi
           done
-          echo "pcm2text Swift MLX helper markers present"
+          echo "pcm2text Swift MLX helper checks passed"
 
-  offline-checks:
-    name: offline static checks
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: verify-license.sh
-        run: bash packaging/verify-license.sh
-
-      - name: verify-r4.sh (static mode)
-        run: bash packaging/verify-r4.sh
-
-      - name: check-deps-license.sh
-        run: bash packaging/ci/check-deps-license.sh
-
-      - name: packaging tests and CI helper self-tests
-        run: bash packaging/ci/run-packaging-tests.sh
-
-      - name: pcm2text engine offline tests
-        run: |
-          set -euo pipefail
-          xcode_version="$(xcodebuild -version)"
-          printf '%s\n' "$xcode_version"
-          xcode_nums="$(printf '%s\n' "$xcode_version" | sed -n -E 's/^Xcode ([0-9]+)\.([0-9]+).*/\1 \2/p' | head -n 1)"
-          if [ -z "$xcode_nums" ]; then
-            echo "unable to parse Xcode version (need Xcode >= 26.4)" >&2
-            exit 1
-          fi
-          read -r xcode_major xcode_minor <<< "$xcode_nums"
-          if [ "$xcode_major" -lt 26 ] || { [ "$xcode_major" -eq 26 ] && [ "$xcode_minor" -lt 4 ]; }; then
-            echo "Xcode >= 26.4 is required (found ${xcode_major}.${xcode_minor})" >&2
-            exit 1
-          fi
-          swift_version="$(swift --version 2>&1)"
-          printf '%s\n' "$swift_version"
-          swift_nums="$(printf '%s\n' "$swift_version" | sed -n -E 's/.*(Apple )?Swift version ([0-9]+)\.([0-9]+).*/\2 \3/p' | head -n 1)"
-          if [ -z "$swift_nums" ]; then
-            echo "unable to parse Swift version (need Swift >= 6.3)" >&2
-            exit 1
-          fi
-          read -r swift_major swift_minor <<< "$swift_nums"
-          if [ "$swift_major" -lt 6 ] || { [ "$swift_major" -eq 6 ] && [ "$swift_minor" -lt 3 ]; }; then
-            echo "Swift >= 6.3 is required (found ${swift_major}.${swift_minor})" >&2
-            exit 1
-          fi
-          echo "toolchain ok: Xcode ${xcode_major}.${xcode_minor}, Swift ${swift_major}.${swift_minor}"
-          bash engine/tests/run.sh
-
-      - name: bridge offline test runners
-        run: |
-          set -euo pipefail
-          status=0
-          for t in bridge/tests/run-*.sh; do
-            echo "==> $t"
-            bash "$t" || status=1
-          done
-          exit "$status"
-
-      - name: driver host-side tests
+      - name: Driver host-side tests
         run: bash blackhole-src/BlackHoleTests/run-host-tests.sh
-
-      - name: install shellcheck (if missing) and lint CI scripts
-        run: |
-          set -euo pipefail
-          command -v shellcheck >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install shellcheck
-          bash packaging/ci/run-shellcheck.sh --require
-
-  publish-snapshot:
-    name: publish snapshot (HEAD only)
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-26
-    timeout-minutes: 120
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Flutter 3.50.0
-        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
-        with:
-          flutter-version: "3.50.0"
-          channel: stable
-          cache: true
-
-      - name: verify-publish-snapshot.sh --head-only
-        env:
-          BUILD_INSTALLER: ${{ inputs.build_installer }}
-        run: |
-          args=(--head-only --strict-hygiene)
-          if [ "${BUILD_INSTALLER:-false}" != "true" ]; then
-            args+=(--skip-installer)
-          fi
-          ./packaging/verify-publish-snapshot.sh "${args[@]}"

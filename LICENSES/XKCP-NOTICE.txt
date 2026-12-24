@@ -71,15 +71,16 @@ header is reproduced verbatim below:
 */
 
 CC0 1.0 is a public-domain dedication, not an OSI-approved open-source
-license; it is not on the OSI license allowlist used by
-packaging/ci/check-deps-license.sh.
+license; it is not on the OSI license allowlist enforced by
+packaging/verify.sh.
 
 Non-linkage statement
 --------------------------
 XKCP is NOT linked into the distributed pcm2text helper or its sidecars.
-The license gate requires zero matches for the case-insensitive pattern
-XKCP|Keccak|Kangaroo|FIPS202 in nm/strings output for dist/r4/pcm2text and
-its sidecars when present. In the current local build the symbol table and
+The license gate in packaging/verify.sh --deployable requires zero
+case-insensitive matches for XKCP|Keccak|Kangaroo|FIPS202 in strings output
+for pcm2text and its sidecars, and packaging/ci/check-helper-arch.sh requires
+zero matches in pcm2text nm output. In the current local build the symbol table and
 strings contain zero such matches. On macOS SwiftPM does not enable the
 CCryptoBoringSSL/CXKCP targets (the Crypto target delegates to system
 CryptoKit), so the vendored sources are not compiled into the helper at all.
