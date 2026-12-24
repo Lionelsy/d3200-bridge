@@ -195,22 +195,21 @@ has THIRD-PARTY.md "CC BY 4.0" "Material Icons CC BY 4.0 stated"
 has THIRD-PARTY.md "GPLv3 §6" "GPL corresponding-source mechanism stated"
 has THIRD-PARTY.md "对应源码" "GPL corresponding source requirement stated"
 for mid in \
-  cohere-transcribe-2.0-nano-8bit \
   qwen3-asr-0.6b-8bit \
   qwen3-asr-1.7b-8bit \
-  glm-asr-nano-2512-4bit \
   whisper-large-v3-turbo-asr-8bit; do
   has THIRD-PARTY.md "$mid" "THIRD-PARTY.md lists model $mid"
 done
+for removed_mid in cohere-transcribe-2.0-nano-8bit glm-asr-nano-2512-4bit; do
+  lacks THIRD-PARTY.md "$removed_mid" "THIRD-PARTY.md no longer lists removed model $removed_mid"
+done
 has THIRD-PARTY.md "mlx-community" "THIRD-PARTY.md names the mlx-community model source"
 has THIRD-PARTY.md "safetensors" "THIRD-PARTY.md describes safetensors model weights"
-for size in "568,348,043 B" "1,010,771,234 B" "2,467,856,503 B" "1,288,403,898 B" "868,345,830 B"; do
+for size in "1,010,771,234 B" "2,467,856,503 B" "868,345,830 B"; do
   has THIRD-PARTY.md "$size" "THIRD-PARTY.md records model size $size"
 done
-has THIRD-PARTY.md "a672c2ff33b580749bd81473b4526a1a0b021e9f" "THIRD-PARTY.md records Cohere model revision"
 has THIRD-PARTY.md "89e96d92ba34aca20b3e29fb10cc284097d1219f" "THIRD-PARTY.md records Qwen3-ASR-0.6B model revision"
 has THIRD-PARTY.md "a8379a2e2f9e313c9292cdf1af4055ab56d50d55" "THIRD-PARTY.md records Qwen3-ASR-1.7B model revision"
-has THIRD-PARTY.md "35553fa5bebfcc3ece3ce7d47b98827cb0ac9eef" "THIRD-PARTY.md records GLM-ASR model revision"
 has THIRD-PARTY.md "f0fca477e0a885ef4a61088d6cbbc8fc25e53268" "THIRD-PARTY.md records Whisper model revision"
 lacks THIRD-PARTY.md "transcribe.cpp" "THIRD-PARTY.md no longer lists transcribe.cpp"
 lacks THIRD-PARTY.md "ggml" "THIRD-PARTY.md no longer lists ggml"
@@ -222,6 +221,12 @@ lacks THIRD-PARTY.md "handy-computer/" "THIRD-PARTY.md no longer lists handy-com
 lacks THIRD-PARTY.md "transcribe-native-0.6.0" "THIRD-PARTY.md no longer records transcribe-native artifacts"
 for old_mid in whisper-base-q8_0 qwen3-asr-0.6b-q4km qwen3-asr-1.7b-q4km whisper-large-v3-turbo-q5km; do
   lacks THIRD-PARTY.md "$old_mid" "THIRD-PARTY.md no longer lists old model $old_mid"
+done
+for removed_size in "568,348,043 B" "1,288,403,898 B"; do
+  lacks THIRD-PARTY.md "$removed_size" "THIRD-PARTY.md no longer records removed model size $removed_size"
+done
+for removed_rev in a672c2ff33b580749bd81473b4526a1a0b021e9f 35553fa5bebfcc3ece3ce7d47b98827cb0ac9eef; do
+  lacks THIRD-PARTY.md "$removed_rev" "THIRD-PARTY.md no longer records removed model revision $removed_rev"
 done
 # Reverse assertions: stale FlutterBluePlus / non-commercial wording must be
 # gone. Never match bare "商业许可": the required OSI sentence contains

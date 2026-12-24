@@ -2,8 +2,6 @@ import Foundation
 
 enum ModelFamily: String, Sendable, Equatable, CaseIterable {
     case qwen3ASR = "qwen3_asr"
-    case glmASR = "glmasr"
-    case cohereTranscribe2 = "cohere_asr_v2"
     case whisper = "whisper"
 
     var supportsContext: Bool {
@@ -11,7 +9,7 @@ enum ModelFamily: String, Sendable, Equatable, CaseIterable {
     }
 
     var defaultsChinesePunctuation: Bool {
-        return self == .cohereTranscribe2 || self == .whisper
+        return self == .whisper
     }
 }
 
@@ -158,10 +156,6 @@ func inspectModelDirectory(_ path: String) -> Result<ModelDescriptor, ModelConfi
     switch configuredType {
     case "qwen3_asr":
         family = .qwen3ASR
-    case "glmasr":
-        family = .glmASR
-    case "cohere_asr_v2":
-        family = .cohereTranscribe2
     case "whisper":
         family = .whisper
     default:

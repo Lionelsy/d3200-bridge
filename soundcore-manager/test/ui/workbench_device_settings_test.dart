@@ -329,7 +329,7 @@ void main() {
         for (final child in delegate.children)
           if (child is SectionLabel) child.text,
       ],
-      const ['通用', '传输', '录音声场', '录音保留', '实时转写', '音频链路', '诊断', '提醒', '启动与窗口'],
+      const ['通用', '传输', '录音声场', '录音保留', '语音转文字', '音频链路', '诊断', '提醒', '启动与窗口'],
       reason: 'the language group label leads; existing labels keep their order',
     );
 

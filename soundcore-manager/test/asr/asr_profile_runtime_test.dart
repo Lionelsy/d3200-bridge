@@ -720,16 +720,16 @@ void main() {
     expect(await journalFile.readAsString(), before);
   });
 
-  test('paraformer requires baseUrl for probe, save, and testProfile', () async {
+  test('removed provider profiles load fail-closed without crashing', () async {
     final store = newStore();
     final memory = MemoryAsrSecretBundleStore();
-    await memory.write(const AsrSecretBundle(apiKey: 'key-para'));
+    await memory.write(const AsrSecretBundle(apiKey: 'key-legacy'));
     final profile = AsrProfile(
-      id: 'p_para0001',
-      label: 'Paraformer',
-      provider: AsrProviderIds.dashscopeParaformer,
+      id: 'p_legacy01',
+      label: 'Legacy cloud',
+      provider: 'dashscopeParaformer',
       model: 'paraformer-realtime-v2',
-      secretRef: 'memory:p_para0001',
+      secretRef: 'memory:p_legacy01',
     );
     await store.save(
       AsrProfilesDocument(
@@ -740,35 +740,28 @@ void main() {
     final service = newService(store, memory);
     addTearDown(service.dispose);
     await service.loadSettings();
+    final l = lookupAppLocalizations(const Locale('zh'));
+    expect(service.profilesDocument.profileById(profile.id), isNotNull);
     final availability = await service.probe();
     expect(availability.available, isFalse);
-    expect(
-      availability.reason,
-      lookupAppLocalizations(const Locale('zh')).settingsAsrErrorNotConfigured,
-    );
+    expect(availability.reason, l.settingsAsrErrorNotConfigured);
     final local = await service.openLocalTranscription();
     expect(local.isReady, isFalse);
     final tested = await service.testProfile(profile);
     expect(tested.kind, AsrTranscriptionTestKind.invalidUrl);
-    expect(
-      tested.message,
-      lookupAppLocalizations(const Locale('zh')).settingsAsrProfileBaseUrlRequired,
-    );
+    expect(tested.message, l.settingsAsrErrorNotConfigured);
     final saved = await service.saveProfile(
       profile: AsrProfile(
-        id: 'p_para0002',
-        label: 'Paraformer 2',
-        provider: AsrProviderIds.dashscopeParaformer,
+        id: 'p_legacy02',
+        label: 'Legacy cloud 2',
+        provider: 'dashscopeParaformer',
         model: 'paraformer-realtime-v2',
       ),
-      secretFields: const AsrSecretBundle(apiKey: 'key-para2'),
+      secretFields: const AsrSecretBundle(apiKey: 'key-legacy2'),
     );
     expect(saved.ok, isFalse);
     expect(saved.failure, AsrProfileSaveFailure.invalidProfile);
-    expect(
-      saved.message,
-      lookupAppLocalizations(const Locale('zh')).settingsAsrProfileBaseUrlRequired,
-    );
+    expect(saved.message, l.settingsAsrErrorNotConfigured);
   });
 
   test('openLocalTranscription and testProfile recheck epoch after awaits', () async {

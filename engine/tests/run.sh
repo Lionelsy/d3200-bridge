@@ -15,7 +15,7 @@
 #       IdleState + ActiveRequestGuard, protocol helpers, source contract),
 #       ProtocolTests.swift (CLI, token stdin, model load failures, startup
 #       markers, loading/warmup 503, health/auth/routing, language/context,
-#       Cohere language guard, normalize_punctuation, malformed multipart/WAV,
+#       removed model-family rejection, normalize_punctuation, malformed multipart/WAV,
 #       raw HTTP/256 MiB limits, backend 500, partial notices, concurrency,
 #       max-seconds, no-leak/no-files), LifecycleTests.swift (parent PID,
 #       signals, idle timeout, body timeout 408, slow drips, stalled

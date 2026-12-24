@@ -212,20 +212,6 @@ void demo() {
         isNull,
       );
 
-      final presets = scanDartStringLiterals(
-        "const note = '本地服务';\nconst extra = '额外中文';\n",
-      );
-      expect(
-        allowanceReasonFor('lib/platform/transcription_presets.dart',
-            presets[0]),
-        isNotNull,
-      );
-      expect(
-        allowanceReasonFor('lib/platform/transcription_presets.dart',
-            presets[1]),
-        isNull,
-      );
-
       // A syntactic lookalike that is not the exact literal is rejected.
       final interpolated = scanDartStringLiterals(
         r"const a = '${value}录音';",
@@ -283,10 +269,6 @@ void demo() {
         isFalse,
       );
       expect(sources.containsKey('lib/ble/advertisement.dart'), isTrue);
-      expect(
-        sources.containsKey('lib/platform/transcription_presets.dart'),
-        isTrue,
-      );
       expect(
         cjkLiteralCount,
         greaterThan(0),
@@ -452,20 +434,6 @@ final Map<String, List<_LiteralAllowance>> _allowances =
           'Credential redaction regex label for the Chinese password word '
           '(written literally or as a regex unicode escape).',
           _isDiagnosticsPasswordRegex,
-        ),
-      ],
-
-      // Pure data table; the settings page maps preset ids to localized copy.
-      'lib/platform/transcription_presets.dart': <_LiteralAllowance>[
-        _LiteralAllowance.exact(
-          'Preset notes and local label held in the pure preset data table.',
-          const <String>{
-            '官方服务：地址不要带 /v1；该模型使用语言数组，语言请留空',
-            '地址自带 /openai，不要再加 /v1；语言保留你当前填写的内容',
-            '本地服务',
-            '本地 OpenAI 兼容服务的默认端口；模型留空用服务端默认；无需 API Key',
-            '原生 /inference 批量上传、免 Key；语言保留你当前填写的内容',
-          },
         ),
       ],
 

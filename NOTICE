@@ -57,7 +57,7 @@ D3200 Bridge 是 macOS App，把飞书版安克录音豆（蓝牙设备名 `soun
   `LICENSES/pub-dependencies.tsv` 与 `LICENSES/native-dependencies.tsv`）；Material Icons
   为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句
   范围内。`swift-crypto` 内 vendored 的 XKCP（CC0 / 公有领域，不是 OSI 认可许可）未被链接，
-  不计入已链接的软件依赖；可选下载的 5 档 `mlx-community` 模型目录（Apache-2.0 / MIT）
+  不计入已链接的软件依赖；可选下载的 3 档 `mlx-community` 模型目录（Apache-2.0 / MIT）
   不进入仓库、不随仓库捆绑，也不计入依赖树。
 
 ### Material Icons 署名（CC BY 4.0）
@@ -115,7 +115,7 @@ D3200 Bridge 是 macOS App，把飞书版安克录音豆（蓝牙设备名 `soun
   该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`engine/Package.resolved`、
   `LICENSES/pub-dependencies.tsv` 与 `LICENSES/native-dependencies.tsv`）；Material Icons
   为 CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句
-  范围内。`swift-crypto` 内 vendored 的 XKCP（CC0）未被链接；可选下载的 5 档
+  范围内。`swift-crypto` 内 vendored 的 XKCP（CC0）未被链接；可选下载的 3 档
   `mlx-community` 模型目录（Apache-2.0 / MIT）不进入仓库、不随仓库捆绑，也不计入依赖树。
 - **图片与品牌素材**：Anker / soundcore 产品图、App 图标、驱动图标、BlackHole 素材与
   Apple 截图不在根许可的授权范围内，权利归各自权利人，见上一节。

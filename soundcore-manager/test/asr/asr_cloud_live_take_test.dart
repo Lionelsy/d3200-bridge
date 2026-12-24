@@ -190,10 +190,30 @@ class _BatchReply {
 }
 
 class _CapturingHttpClient extends AsrHttpClient {
-  _CapturingHttpClient(this.reply);
+  _CapturingHttpClient(this.reply, {this.replyForRequest});
 
   final _BatchReply Function(int index) reply;
+  final _BatchReply Function(AsrBatchRequest request)? replyForRequest;
   final List<AsrBatchRequest> requests = <AsrBatchRequest>[];
+
+  @override
+  Future<AsrHttpResult> get(
+    Uri uri, {
+    String? bearer,
+    Duration timeout = const Duration(seconds: 15),
+  }) {
+    return send(
+      AsrBatchRequest(
+        method: 'GET',
+        uri: uri,
+        headers: bearer == null
+            ? const <String, String>{}
+            : <String, String>{'Authorization': 'Bearer $bearer'},
+        bodyBytes: Uint8List(0),
+      ),
+      timeout: timeout,
+    );
+  }
 
   @override
   Future<AsrHttpResult> send(
@@ -203,7 +223,7 @@ class _CapturingHttpClient extends AsrHttpClient {
     AsrRequestAbort? abort,
   }) async {
     requests.add(request);
-    final next = reply(requests.length - 1);
+    final next = replyForRequest?.call(request) ?? reply(requests.length - 1);
     return AsrHttpResult(
       statusCode: next.status,
       headers: const <String, String>{},
@@ -1378,22 +1398,22 @@ void main() {
     expect(h.errors, isEmpty);
   });
 
-  test('service stop cancels an in-flight D3 stream promptly', () async {
+  test('service stop cancels an in-flight streaming session promptly', () async {
     final ws = await FakeCloudWsServer.start((connection) {
       connection.incoming.listen((_) {});
     });
     addTearDown(ws.close);
     final h = await _boot(
       profile: AsrProfile(
-        id: 'p_live_together_abort',
-        label: 'together',
-        provider: AsrProviderIds.togetherRealtime,
-        baseUrl: '${ws.wsBase}/v1/realtime',
-        model: 'realtime-test-model',
+        id: 'p_live_rtasr_abort',
+        label: 'iFlytek',
+        provider: AsrProviderIds.xfyunRtasr,
+        baseUrl: '${ws.wsBase}/v1/ws',
+        model: '',
         timeoutMs: 5000,
-        secretRef: 'memory:p_live_together_abort',
+        secretRef: 'memory:p_live_rtasr_abort',
       ),
-      secret: const AsrSecretBundle(apiKey: 'key-together-abort'),
+      secret: const AsrSecretBundle(appId: 'app-abort', apiKey: 'key-abort'),
       finalTimeout: const Duration(seconds: 2),
     );
     h.service.startTake(94, fileId: 9);
@@ -1401,12 +1421,8 @@ void main() {
     await h.tap.waitForClients(1);
     await h.tap.write(pcm16(300, amplitude: 1000));
     await waitUntil(
-      () => ws.connections.single.messages.any((message) {
-        if (message is! String) return false;
-        final map = jsonDecode(message);
-        return map is Map && map['type'] == 'input_audio_buffer.append';
-      }),
-      reason: 'audio append reached the server',
+      () => ws.connections.single.messages.any((message) => message is! String),
+      reason: 'audio bytes reached the server',
     );
     final watch = Stopwatch()..start();
     await h.service.stop(grace: const Duration(seconds: 2));
@@ -1433,11 +1449,12 @@ void main() {
     final gated = _GatedSecretStore(memory);
     final profile = AsrProfile(
       id: 'p_batch_lead',
-      label: 'qwen',
-      provider: AsrProviderIds.dashscopeQwenAsr,
-      baseUrl: 'http://127.0.0.1:9/compatible-mode/v1',
+      label: 'openai-compatible',
+      provider: AsrProviderIds.openAi,
+      baseUrl: 'http://127.0.0.1:9',
       model: 'qwen3-asr-flash',
       mode: AsrMode.batch,
+      options: const <String, Object?>{'fieldProfile': 'openai'},
       chunkSeconds: 6,
       timeoutMs: 3000,
       secretRef: 'memory:p_batch_lead',
@@ -1449,13 +1466,26 @@ void main() {
       ),
     );
     final api = _CapturingHttpClient(
-      (_) => _BatchReply(200, jsonEncode(<String, Object?>{
-        'choices': <Object?>[
-          <String, Object?>{
-            'message': <String, Object?>{'content': '批量结果'},
-          },
-        ],
-      })),
+      (_) => _BatchReply(200, jsonEncode(<String, Object?>{'text': '批量结果'})),
+      replyForRequest: (request) {
+        if (request.method == 'GET') {
+          if (request.uri.path == '/v1/models') {
+            return _BatchReply(
+              200,
+              jsonEncode(<String, Object?>{
+                'data': <Object?>[
+                  <String, Object?>{'id': 'qwen3-asr-flash'},
+                ],
+              }),
+            );
+          }
+          return _BatchReply(200, '{}');
+        }
+        return _BatchReply(
+          200,
+          jsonEncode(<String, Object?>{'text': '批量结果'}),
+        );
+      },
     );
     final tap = await FakePcmTap.start();
     final service = AsrService.forTesting(
@@ -1505,15 +1535,21 @@ void main() {
     final finalEvent = await finalFuture;
 
     expect(finalEvent.text, '批量结果');
-    expect(api.requests, hasLength(1));
-    final body = jsonDecode(utf8.decode(api.requests.single.bodyBytes)) as Map;
-    final messages = body['messages'] as List;
-    final userContent = (messages[1] as Map)['content'] as List;
-    final inputAudio = (userContent.single as Map)['input_audio'] as Map;
-    final dataUri = inputAudio['data'] as String;
-    final wav = Uint8List.fromList(
-      base64Decode(dataUri.substring(dataUri.indexOf(',') + 1)),
-    );
+    final batchRequests = api.requests
+        .where((request) => request.method == 'POST')
+        .toList();
+    expect(batchRequests, hasLength(1));
+    final batch = batchRequests.single;
+    expect(batch.uri.path, '/v1/audio/transcriptions');
+    final latin = latin1.decode(batch.bodyBytes);
+    const wavHeader = 'Content-Type: audio/wav\r\n\r\n';
+    final headerIndex = latin.indexOf(wavHeader);
+    expect(headerIndex, greaterThanOrEqualTo(0));
+    final wavStart = headerIndex + wavHeader.length;
+    final boundary = batch.contentType!.split('boundary=').last;
+    final wavEnd = latin.indexOf('\r\n--$boundary', wavStart);
+    expect(wavEnd, greaterThan(wavStart));
+    final wav = batch.bodyBytes.sublist(wavStart, wavEnd);
     expect(wav.length, greaterThan(44 + 1000));
     final view = ByteData.sublistView(wav);
     var nonZero = false;
@@ -1529,14 +1565,34 @@ void main() {
   test('batch terminal invalidRequest aborts remaining chunks', () async {
     final api = _CapturingHttpClient(
       (_) => _BatchReply(400, '{"error":{"code":"InvalidParameter","message":"bad"}}'),
+      replyForRequest: (request) {
+        if (request.method == 'GET') {
+          if (request.uri.path == '/v1/models') {
+            return _BatchReply(
+              200,
+              jsonEncode(<String, Object?>{
+                'data': <Object?>[
+                  <String, Object?>{'id': 'qwen3-asr-flash'},
+                ],
+              }),
+            );
+          }
+          return _BatchReply(200, '{}');
+        }
+        return _BatchReply(
+          400,
+          '{"error":{"code":"InvalidParameter","message":"bad"}}',
+        );
+      },
     );
     final profile = AsrProfile(
       id: 'p_batch_abort',
-      label: 'qwen',
-      provider: AsrProviderIds.dashscopeQwenAsr,
-      baseUrl: 'http://127.0.0.1:9/compatible-mode/v1',
+      label: 'openai-compatible',
+      provider: AsrProviderIds.openAi,
+      baseUrl: 'http://127.0.0.1:9',
       model: 'qwen3-asr-flash',
       mode: AsrMode.batch,
+      options: const <String, Object?>{'fieldProfile': 'openai'},
       chunkSeconds: 1,
       timeoutMs: 3000,
       secretRef: 'memory:p_batch_abort',
@@ -1550,7 +1606,7 @@ void main() {
     await h.tap.waitForClients(1);
     await h.tap.write(pcm16(500, amplitude: 1000));
     await waitUntil(
-      () => api.requests.isNotEmpty,
+      () => api.requests.any((request) => request.method == 'POST'),
       timeout: const Duration(seconds: 4),
       reason: 'first chunk upload',
     );
@@ -1566,7 +1622,10 @@ void main() {
     );
     await h.tap.write(pcm16(1500, amplitude: 1000));
     await Future<void>.delayed(const Duration(milliseconds: 1200));
-    expect(api.requests, hasLength(1));
+    expect(
+      api.requests.where((request) => request.method == 'POST'),
+      hasLength(1),
+    );
     expect(h.finals, isEmpty);
     h.service.stopTake(96);
   });

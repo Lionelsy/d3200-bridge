@@ -41,8 +41,8 @@ soundcore Work --BLE--> 本 App --PCM 48 kHz/16-bit/mono--> 127.0.0.1:17890
   `--language`、`--idle-timeout`，可选 `--max-seconds`；热词 / 上下文仅对 Qwen3-ASR 在每次请求以
   multipart `context` 发送（UTF-8 上限 2048 字节），不进入启动参数，修改热词不重启 helper；每次启动生成随机 token
   经 stdin 以 `--token-stdin` 传入，不出现在进程参数），解析 stderr 生命周期标记并只暴露
-  回环端点；`lib/platform/transcription_model_catalog.dart` 是 5 档 OSI 许可
-  `mlx-community` MLX safetensors 模型目录的纯数据目录（约 0.57–2.47 GB），
+  回环端点；`lib/platform/transcription_model_catalog.dart` 是 3 档 OSI 许可
+  `mlx-community` MLX safetensors 模型目录的纯数据目录（约 0.87–2.47 GB），
   `lib/platform/transcription_model_store.dart` 负责按需下载多文件模型到
   `transcription-models/<modelId>/model/`、固定 `.staging/<相对路径>.part` 续传（取消 / 瞬时失败保留，`refresh()` 上报已暂存字节）、逐文件
   字节数 / SHA-256 校验、整体原子提交与 `manifest.json`（schema 2 /
@@ -136,8 +136,8 @@ flutter test
 - 实时 PCM 镜像（17890）与内置桥接监督/健康；可选的回读监听空闲休眠
   （`monitorSleepWhenIdle`，设置 → 诊断「空闲时暂停回读监听」，默认开启）；
 - 实时电平与 3 秒试音自检（实测 RMS / 峰值、推荐声场与一键切换）；
-- 离线转写（本地 `.opus` 直解）与 ASR 快速预设、测试上传、API Key 显隐与未保存提示；
-- 内置本地转写引擎（独立 Swift MLX helper `pcm2text`）与本地模型管理：5 档 OSI 许可的
+- 离线转写（本地 `.opus` 直解）与语音转文字设置（关闭 / 本地模型 / 云端自定义三档模式、已保存服务列表、弹窗编辑与 13 条预设、测试上传、API Key 显隐与未保存提示）；
+- 内置本地转写引擎（独立 Swift MLX helper `pcm2text`）与本地模型管理：3 档 OSI 许可的
   `mlx-community` MLX safetensors 模型目录按需一键下载、逐文件字节数与 SHA-256 校验、
   整体原子提交、`.part` 续传与删除；默认不启动、不下载权重；
 - 应用内提醒（提示音、状态栏未读红点、菜单栏「最近提醒」）、主窗口提醒横幅及其原生主窗口
@@ -163,23 +163,27 @@ flutter test
 
 ## 可选实时转写
 
-实时转写默认关闭，服务不可用不影响录音和虚拟麦克风，提供多服务配置中心（`asr_profiles.json`，
-可添加 / 编辑 / 删除多个服务，并在列表中选择当前启用项或「不使用」），支持内置本地引擎
-（独立 helper `pcm2text` + 用户按需下载的 OSI 模型）、OpenAI 兼容、原生 `/inference` 与
-多家云端服务商适配器。云端适配器仅通过本地假服务完成离线契约测试，未使用真实服务账号或
-真实网络做端到端验证；服务商接口、模型可用性、配额与计费以官方为准，启用前请用「发送测试
-音频」核对并阅读对应隐私政策。**除内置本地 helper `pcm2text` 外，本仓库与安装包不内置云端 ASR 服务端或模型权重**（`*.safetensors`
+实时转写默认关闭，服务不可用不影响录音和虚拟麦克风。设置页「语音转文字」第一层提供互斥的
+「关闭 / 本地模型 / 云端 / 自定义」三档模式（关闭会清空启用项并安全关闭自动转写），未关闭时
+第二层显示「录音时自动转写」开关（服务未就绪时禁用并说明原因）；本地模型栏显示推荐下载按钮
+或已就绪模型选择器、引擎状态与「管理模型（已下载 X/3）」弹窗；云端 / 自定义栏显示已保存服务
+列表（单选启用、状态、测试、编辑、删除）与「添加服务」弹窗。统一配置保存在 `asr_profiles.json`
+（schema 2），旧版 `asr_settings.json` 只在首次加载时只读迁移一次。支持内置本地引擎
+（独立 helper `pcm2text` + 用户按需下载的 3 档 OSI 模型）、OpenAI 兼容（含 OpenAI / Groq /
+SiliconFlow / Together / Mistral / 阿里云百炼等）、原生 `/inference` 与火山 / 讯飞云端适配器；
+旧配置中已移除的服务商 id 会在列表标为「不再支持的旧服务（可删除）」并失败关闭，不会导致加载
+崩溃。云端适配器仅通过本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端验证；
+服务商接口、模型可用性、配额与计费以官方为准，启用前请用「发送测试音频」核对并阅读对应隐私
+政策。**除内置本地 helper `pcm2text` 外，本仓库与安装包不内置云端 ASR 服务端或模型权重**（`*.safetensors`
 权重文件不入库、不随源码归档或安装包分发）；本地引擎 `pcm2text` 由 `engine/` 源码构建并随 App 分发，它是
 可选功能，不属于麦克风链路。
 
 内置本地引擎（默认不启动、不下载权重；`v1.4.0` 起内置，legacy `v1.3.0` 发布包不含）：在
-「设置 → 实时转写 → 本地引擎」可从 5 档 OSI 许可的 `mlx-community` MLX safetensors 模型目录中
+「设置 → 语音转文字 → 本地模型」可从 3 档 OSI 许可的 `mlx-community` MLX safetensors 模型目录中
 一键下载到 App 容器 `Library/Application Support/AnkerRecorder/transcription-models/<modelId>/model/`：
-`cohere-transcribe-2.0-nano-8bit`（轻量/快速，11 文件，约 568 MB，Apache-2.0）、
 `qwen3-asr-0.6b-8bit`（默认推荐，9 文件，约 1.01 GB，Apache-2.0）、
-`qwen3-asr-1.7b-8bit`（旗舰，9 文件，约 2.47 GB，Apache-2.0）、
-`glm-asr-nano-2512-4bit`（粤语/方言，5 文件，约 1.29 GB，MIT）与
-`whisper-large-v3-turbo-asr-8bit`（多语言，12 文件，约 868 MB，MIT）；单档体积约 0.57–2.47 GB，
+`qwen3-asr-1.7b-8bit`（旗舰，9 文件，约 2.47 GB，Apache-2.0）与
+`whisper-large-v3-turbo-asr-8bit`（多语言，12 文件，约 868 MB，MIT）；单档体积约 0.87–2.47 GB，
 每档固定完整修订与逐文件字节数 / SHA-256。下载前要求可用空间 ≥1.2×，先写入固定
 `.staging/<相对路径>.part`（取消或瞬时失败保留并可续传，逐文件最多 3 次尝试；仅字节数 / SHA-256 /
 Content-Length / 非法 206 范围不符时丢弃分片），逐文件校验通过后整体原子提交为 `model/` 并写入
@@ -188,18 +192,17 @@ Content-Length / 非法 206 范围不符时丢弃分片），逐文件校验通�
 `Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib`）只监听回环 `127.0.0.1` 的动态端口（`--port 0`），每次启动生成
 随机 token（仅内存保存、不落盘、不写入日志，经 stdin 管道以 `--token-stdin` 传给同机 helper，
 不出现在进程参数中），所有请求含 `/health` 都要求 `X-D3200-Token`，缺失或错误返回 401；
-模型加载后先做 1 秒静音预热才进入 `ready`，加载与预热期间 `/health` 返回 503；helper 自身源码无出站网络调用（传递 SwiftPM 依赖仍链接 Hub 客户端，当前 5 档模型目录经静态审查与离线预检仅走本地目录加载，断网真实权重实测待做）；
-热词 / 上下文通过每次请求的 multipart `context` 仅对 Qwen3-ASR 生效（上限 2048 UTF-8 字节），
-Cohere 只接受 ISO 语言码（非法值返回 HTTP 400）；
+模型加载后先做 1 秒静音预热才进入 `ready`，加载与预热期间 `/health` 返回 503；helper 自身源码无出站网络调用（传递 SwiftPM 依赖仍链接 Hub 客户端，当前 3 档模型目录经静态审查与离线预检仅走本地目录加载，断网真实权重实测待做）；
+热词 / 上下文通过每次请求的 multipart `context` 仅对 Qwen3-ASR 生效（上限 2048 UTF-8 字节）；
 空闲 120 秒（可配置 30–1800 秒）自动退出，可在设置页「立即释放」，父进程退出时也会自停。
 本地转写时音频只在本机回环传输，不上传到外网。真实 App 内的模型下载、沙箱内 helper 启动、
 真实 D3200 音频转写质量 / 长时稳定性以及 macOS 14 / 15 实机运行仍待真机确认。
 
-设置页内置 17 条预设（本地 / 自定义 / 云端），包括 OpenAI、Groq、SiliconFlow、Together、
+设置页内置 13 条预设（本地 / 自定义 / 云端），包括 OpenAI、Groq、SiliconFlow、Together、
 Mistral、自定义 OpenAI 兼容服务、本地免 Key 服务（`http://127.0.0.1:8390`）、whisper.cpp
-（原生 `/inference`，默认 `http://127.0.0.1:8080`，批量、免 Key）以及火山引擎豆包、科大讯飞
-（语音听写 / 录音文件 / 实时语音转写）、阿里云百炼（实时 / 批量）、Deepgram、ElevenLabs、
-Together 实时转写等云端适配器；选中后自动填入地址、模型、传输模式等字段，仍可手动修改。
+（原生 `/inference`，默认 `http://127.0.0.1:8080`，批量、免 Key）、阿里云百炼（OpenAI 兼容
+`https://dashscope.aliyuncs.com/compatible-mode`）以及火山引擎豆包、科大讯飞（语音听写 /
+录音文件 / 实时语音转写）；选中后自动填入地址、模型、传输模式等字段，仍可手动修改。
 旧版 `asr_settings.json` 只在首次加载时只读迁移一次，不删除或改写；迁移结果无法落盘时
 当次只读展示并在下次启动重试。每个服务的凭据按 profile 隔离保存在 Keychain 或容器内 0600
 文件 / 内存，不写入配置文件。可用 1.5 秒代码合成音「发送测试音频」按当前服务配置发一次
@@ -237,6 +240,6 @@ ASR 配置（包括本地引擎 profile；模型未下载时会提示先下载�
 与品牌素材不重新许可，与本目录的 MIT 代码不冲突；`blackhole-src/README.md` 是本项目重写的
 驱动说明，按 MIT 授权，不属于「上游文档与品牌素材不重新许可」之列。App 图标、App 内产品图
 与 BlackHole/Apple 图片不在本项目 MIT 或 GPL-3.0-only 授予范围内，权利归各自权利人。第三方
-依赖见根 [THIRD-PARTY.md](../THIRD-PARTY.md)：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件（含 `engine/Package.resolved` 固定的 SwiftPM 依赖与官方预编译 `Cmlx.xcframework` 内组件；`swift-crypto` 内 vendored 的 XKCP 为 CC0 且未被链接进 helper；用户按需下载的 5 档 `mlx-community` 模型权重 Apache-2.0 / MIT 不进入仓库、不随安装包分发，也不计入依赖树）。
+依赖见根 [THIRD-PARTY.md](../THIRD-PARTY.md)：当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件（含 `engine/Package.resolved` 固定的 SwiftPM 依赖与官方预编译 `Cmlx.xcframework` 内组件；`swift-crypto` 内 vendored 的 XKCP 为 CC0 且未被链接进 helper；用户按需下载的 3 档 `mlx-community` 模型权重 Apache-2.0 / MIT 不进入仓库、不随安装包分发，也不计入依赖树）。
 该句只陈述当前软件依赖树，BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件，Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。
 App 的 `PRODUCT_COPYRIGHT`（`macos/Runner/Configs/AppInfo.xcconfig`）应与上述署名保持一致。

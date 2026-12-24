@@ -279,7 +279,7 @@ bash packaging/build-engine.sh               # 仅构建 Swift MLX pcm2text（ar
     Apache-2.0 / BSD-3-Clause，官方预编译 `Cmlx.xcframework` 包含 MIT / Apache-2.0 组件，
     随包的 `libswiftCompatibilitySpan.dylib` 来自 Swift 工具链；`swift-crypto` 内 vendored 的
     XKCP（CC0 / 公有领域，不是 OSI 认可许可）未被链接，构建会校验 helper 与 sidecar 符号表中
-    不含 XKCP / Keccak / Kangaroo / FIPS202 符号；可选下载的 5 档 `mlx-community` 模型目录
+    不含 XKCP / Keccak / Kangaroo / FIPS202 符号；可选下载的 3 档 `mlx-community` 模型目录
     （Apache-2.0 / MIT）不进入仓库、不随仓库捆绑，也不计入依赖树；Material Icons 为
     CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句
     范围内。新增或升级依赖必须通过 `packaging/ci/check-deps-license.sh` 的许可族白名单，
@@ -345,7 +345,7 @@ bash packaging/build-engine.sh               # 仅构建 Swift MLX pcm2text（ar
 
 真机项（BLE 配对/电量、设备按键开始/停止、自动删除、驱动重载、Typeless 实际输入、
 Wi-Fi 导出与断点续传、热点自动加入及等待超时后平台迟到落地时的自动切回原网络、应用内
-提醒与主窗口横幅 / 原生主窗口可见性信号、回读监听空闲休眠唤醒、本地转写 5 档真实权重
+提醒与主窗口横幅 / 原生主窗口可见性信号、回读监听空闲休眠唤醒、本地转写 3 档真实权重
 模型下载与沙盒内推理、真实 D3200 音频的转写质量 / 速度 / 内存、macOS 14 / 15 实机运行
 App 与 helper）当前没有常驻硬件。当前开发与离线验证环境为 macOS 27.2（Apple Silicon），
 **离线测试 / 门禁通过不等于 macOS 14/15 或真实 D3200 音频已验证**。
@@ -390,7 +390,7 @@ App 与 helper）当前没有常驻硬件。当前开发与离线验证环境为
   Apache-2.0 / BSD-3-Clause，官方预编译 `Cmlx.xcframework` 包含 MIT / Apache-2.0 组件，
   随包的 `libswiftCompatibilitySpan.dylib` 来自 Swift 工具链；`swift-crypto` 内 vendored 的
   XKCP（CC0 / 公有领域，不是 OSI 认可许可）未被链接，构建会校验 helper 与 sidecar 符号表中
-  不含 XKCP / Keccak / Kangaroo / FIPS202 符号；可选下载的 5 档 `mlx-community` 模型目录
+  不含 XKCP / Keccak / Kangaroo / FIPS202 符号；可选下载的 3 档 `mlx-community` 模型目录
   （Apache-2.0 / MIT）不进入仓库、不随仓库捆绑，也不计入依赖树；Material Icons 为
   CC BY 4.0 字体素材，图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句
   范围内。新增或升级依赖必须通过 `packaging/ci/check-deps-license.sh` 的许可族白名单校验，

@@ -65,8 +65,7 @@ Future<void> openProfileEditor(WidgetTester tester, String profileId) async {
   await tester.ensureVisible(edit);
   await tester.pump();
   await tester.tap(edit);
-  await tester.pump();
-  await tester.pump(const Duration(milliseconds: 120));
+  await tester.pumpAndSettle();
   expect(
     find.byKey(const ValueKey('settings-asr-label')),
     findsOneWidget,
@@ -74,21 +73,29 @@ Future<void> openProfileEditor(WidgetTester tester, String profileId) async {
   );
 }
 
-/// Opens the Add service preset picker and selects [presetId].
+/// Opens the Add service dialog and selects the vendor preset [presetId].
 Future<void> addProfileFromPreset(WidgetTester tester, String presetId) async {
   final add = find.byKey(const ValueKey('settings-asr-add'));
   await tester.ensureVisible(add);
   await tester.pump();
   await tester.tap(add);
+  await tester.pumpAndSettle();
+  expect(
+    find.byKey(const ValueKey('settings-asr-profile-dialog')),
+    findsOneWidget,
+    reason: 'add service dialog opened',
+  );
+  final vendor = find.byKey(const ValueKey('settings-asr-vendor'));
+  await tester.ensureVisible(vendor);
   await tester.pump();
-  await tester.pump(const Duration(milliseconds: 120));
+  await tester.tap(vendor);
+  await tester.pumpAndSettle();
   final preset = find.byKey(ValueKey('settings-asr-preset-$presetId'));
-  expect(preset, findsOneWidget, reason: 'preset $presetId in picker');
+  expect(preset, findsOneWidget, reason: 'preset $presetId in vendor menu');
   await tester.ensureVisible(preset);
   await tester.pump();
   await tester.tap(preset);
-  await tester.pump();
-  await tester.pump(const Duration(milliseconds: 120));
+  await tester.pumpAndSettle();
   expect(
     find.byKey(const ValueKey('settings-asr-label')),
     findsOneWidget,

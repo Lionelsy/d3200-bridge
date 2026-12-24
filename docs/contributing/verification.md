@@ -253,7 +253,7 @@ if [ "${BUILD_INSTALLER:-false}" != "true" ]; then args+=(--skip-installer); fi
 且不得有 `pcm2text_backend_mode`），以及 `RELEASE-NOTES.md` 必须包含的披露与取值
 （`未签名`、`未公证`、`SHA256SUMS.txt`、`SOURCE-SHA.txt`、`GPL-3.0-only`、
 `Corresponding Source`、`全部软件依赖均采用 OSI 认可的开源许可`、`pcm2text`、`MLX`、
-`safetensors`、`0.57–2.47 GB`、`arm64`、`macOS 14`、`模型权重`、`真机`、源码归档名、
+`safetensors`、`0.87–2.47 GB`、`arm64`、`macOS 14`、`模型权重`、`真机`、源码归档名、
 tag、source SHA 与 `VERSION+BUILD_NUMBER`）；App 主可执行文件、`App.framework` AOT 与
 `FlutterMacOS.framework` 均需包含 arm64 slice（由 `verify-r4.sh --require-deployable`
 的 `check_release_app` 检查）。
@@ -290,7 +290,7 @@ Draft 复核、真机验收边界与许可/对应源码要求见 [docs/RELEASING
 | `./packaging/build-installer.sh --build-app` | 构建 arm64 Release App、运行 `build-engine.sh` 构建并校验 Swift MLX `pcm2text`（arm64 / macOS 14.0）及 `dist/r4/pcm2text-libs/` 两个 sidecar、嵌入桥接与 helper、重签、打 arm64 / macOS 14.0+ 安装包 | 只构建，不安装；每次都会重建/校验 `pcm2text` 与 sidecars；构建步骤见 [docs/install-from-source.md 的「构建步骤」](../install-from-source.md#构建步骤) |
 | `bash packaging/build-engine.sh [--rebuild]` | 构建 Swift MLX `pcm2text`（arm64 / macOS 14.0）与 `pcm2text-libs/{Cmlx.framework,libswiftCompatibilitySpan.dylib}`（固定 `mlx-swift` 0.33.1 / `mlx-audio-swift` v0.2.2 与官方预编译 `Cmlx`；无 CMake、无 Metal toolchain） | 只构建，不安装、不下载模型权重；首次需联网获取固定输入，之后由 `build-packaging/engine-cache` 缓存 |
 | `bash engine/tests/run.sh` | `pcm2text` 离线 Swift 测试（weight-free `FakeBackend`；协议、VAD、生命周期、语言守卫与源码契约；所有子进程只绑定 `127.0.0.1:0`） | 需系统 `swiftc`（Swift ≥ 6.3）；不联网、不下载 MLX 运行库或模型权重 |
-| `bash packaging/ci/release-assets.sh verify <dir> <sha> <tag>` | 校验已下载/已 staging 的 Release 候选：精确文件集、源 SHA/tag/版本、`SHA256SUMS.txt`、manifest 的 `pcm2text_sha256` 与 `pcm2text_source`/`pcm2text_mlx` 字段、源码归档与发布说明披露（含 `pcm2text`、`MLX`、`safetensors`、`0.57–2.47 GB`、`arm64`、`macOS 14`、模型权重、真机与 OSI/GPL 披露） | 只读；不构建、不联网、不改 `dist/`；首次 GitHub Actions 实跑仍需记录 run URL |
+| `bash packaging/ci/release-assets.sh verify <dir> <sha> <tag>` | 校验已下载/已 staging 的 Release 候选：精确文件集、源 SHA/tag/版本、`SHA256SUMS.txt`、manifest 的 `pcm2text_sha256` 与 `pcm2text_source`/`pcm2text_mlx` 字段、源码归档与发布说明披露（含 `pcm2text`、`MLX`、`safetensors`、`0.87–2.47 GB`、`arm64`、`macOS 14`、模型权重、真机与 OSI/GPL 披露） | 只读；不构建、不联网、不改 `dist/`；首次 GitHub Actions 实跑仍需记录 run URL |
 
 定向测试（改到哪个子系统就加跑对应文件；不要用它替代全量门禁）：
 
@@ -434,7 +434,7 @@ open "soundcore-manager/build/macos/Build/Products/Debug/D3200 Bridge.app"
    需要管理员权限；自动化门禁与 CI 不得执行。设备不出现时按 [INSTALL.md 的「常见问题」](../../INSTALL.md#常见问题)
    与 [bridge/README.md 的「故障排查」](../../bridge/README.md#故障排查) 处理，并结合 `packaging/install-notes.txt`
    记录（驱动装完通常需要 `killall coreaudiod`）。
-7. **本地转写 helper 与模型**：真实 App 内下载 5 档 `mlx-community` MLX safetensors 模型、
+7. **本地转写 helper 与模型**：真实 App 内下载 3 档 `mlx-community` MLX safetensors 模型、
    沙箱内 `pcm2text` 启动与预热、真实 D3200 音频（中文 / 中英混合）的转写质量 / 速度 /
    内存、长音频与 30 分钟 soak、自定义镜像；以及 macOS 14 / 15 实机运行（含随包
    `libswiftCompatibilitySpan.dylib` 的加载与 `Cmlx.framework` 在真实 App bundle 内的

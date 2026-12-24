@@ -44,25 +44,11 @@ Map<String, List<int>> _qwenFiles({List<int>? weights}) => <String, List<int>>{
   'model.safetensors': weights ?? _payload(2048, seed: 1),
 };
 
-Map<String, List<int>> _cohereFiles({List<int>? weights}) =>
+Map<String, List<int>> _nestedWhisperFiles({List<int>? weights}) =>
     <String, List<int>>{
-      'config.json': utf8.encode(
-        jsonEncode(<String, Object?>{'model_type': 'cohere_asr_v2'}),
-      ),
-      'processor_config.json': utf8.encode('{}'),
-      'tokenizer.json': utf8.encode('{}'),
-      'alignment_tokenizer/tokenizer.json': utf8.encode('{"a":1}'),
-      'alignment_tokenizer/tokenizer_config.json': utf8.encode('{}'),
-      'model.safetensors': weights ?? _payload(4096, seed: 3),
+      ..._whisperFiles(weights: weights),
+      'nested/tokenizer.json': utf8.encode('{"a":1}'),
     };
-
-Map<String, List<int>> _glmFiles({List<int>? weights}) => <String, List<int>>{
-  'config.json': utf8.encode(
-    jsonEncode(<String, Object?>{'model_type': 'glmasr'}),
-  ),
-  'tokenizer.json': utf8.encode('{}'),
-  'model.safetensors': weights ?? _payload(1024, seed: 4),
-};
 
 Map<String, List<int>> _whisperFiles({List<int>? weights}) =>
     <String, List<int>>{
@@ -1102,9 +1088,8 @@ void main() {
     test('accepts all supported model family directory layouts', () async {
       final cases = <(String, String, Map<String, List<int>>)>[
         ('qwen-ok', 'qwen3_asr', _qwenFiles()),
-        ('cohere-ok', 'cohere_asr_v2', _cohereFiles()),
-        ('glm-ok', 'glmasr', _glmFiles()),
         ('whisper-ok', 'whisper', _whisperFiles()),
+        ('whisper-nested-ok', 'whisper', _nestedWhisperFiles()),
       ];
       for (final (id, family, files) in cases) {
         final server = await startServer((request, _) async {
@@ -1629,9 +1614,9 @@ void main() {
     test(
       'resumes a nested relative path .part under deterministic .staging',
       () async {
-        final weights = _payload(4096, seed: 3);
-        final files = _cohereFiles(weights: weights);
-        const relativePath = 'alignment_tokenizer/tokenizer.json';
+        final weights = _payload(1536, seed: 5);
+        final files = _nestedWhisperFiles(weights: weights);
+        const relativePath = 'nested/tokenizer.json';
         final nestedBytes = files[relativePath]!;
         final prefixLength = nestedBytes.length - 1;
         const runId = 'run-nested-resume';
@@ -1639,8 +1624,8 @@ void main() {
           await _serveDirectory(request, files);
         });
         final model = _modelFor(
-          id: 'cohere-resume',
-          family: 'cohere_asr_v2',
+          id: 'nested-resume',
+          family: 'whisper',
           files: files,
           sources: <TranscriptionModelSource>[_customSource(server)],
         );
@@ -2410,6 +2395,12 @@ void main() {
           'unknown-model-type': utf8.encode(
             jsonEncode(<String, Object?>{'model_type': 'llama'}),
           ),
+          'removed-glm-type': utf8.encode(
+            jsonEncode(<String, Object?>{'model_type': 'glmasr'}),
+          ),
+          'removed-cohere-type': utf8.encode(
+            jsonEncode(<String, Object?>{'model_type': 'cohere_asr_v2'}),
+          ),
         };
         for (final entry in cases.entries) {
           final files = _qwenFiles();
@@ -2491,12 +2482,10 @@ void main() {
         expectedError: TranscriptionModelErrors.missingFile,
       );
 
-      final cohereNoAlignment = _cohereFiles();
-      cohereNoAlignment.remove('alignment_tokenizer/tokenizer.json');
-      cohereNoAlignment.remove('alignment_tokenizer/tokenizer_config.json');
+      final noTokenizerConfig = _qwenFiles()
+        ..remove('tokenizer_config.json');
       await expectStructuralFailure(
-        files: cohereNoAlignment,
-        family: 'cohere_asr_v2',
+        files: noTokenizerConfig,
         expectedError: TranscriptionModelErrors.missingFile,
       );
 
@@ -3932,7 +3921,7 @@ void main() {
     test(
       'custom mirror overrides catalog sources and joins each relative path',
       () async {
-        final files = _cohereFiles(weights: _payload(4096, seed: 3));
+        final files = _nestedWhisperFiles(weights: _payload(1536, seed: 5));
         final direct = await startServer((request, _) async {
           await _serveDirectory(request, files);
         });
@@ -3941,8 +3930,8 @@ void main() {
           await _serveDirectory(request, files, prefix: mirrorRoot);
         });
         final model = _modelFor(
-          id: 'mirror-cohere',
-          family: 'cohere_asr_v2',
+          id: 'mirror-nested',
+          family: 'whisper',
           files: files,
           sources: <TranscriptionModelSource>[_hfSource(direct)],
         );

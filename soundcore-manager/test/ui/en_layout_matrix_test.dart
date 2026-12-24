@@ -33,6 +33,13 @@ import 'package:anker_recorder/audio/audio_profile.dart';
 import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
 import 'package:anker_recorder/platform/asr_local_transcription.dart';
+import 'package:anker_recorder/platform/asr_profile.dart';
+import 'package:anker_recorder/platform/asr_provider_adapter.dart';
+import 'package:anker_recorder/platform/asr_service.dart';
+import 'package:anker_recorder/platform/model_transfer.dart';
+import 'package:anker_recorder/platform/transcription_engine_service.dart';
+import 'package:anker_recorder/platform/transcription_model_catalog.dart';
+import 'package:anker_recorder/platform/transcription_model_store.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/app_settings_store.dart';
 import 'package:anker_recorder/state/legacy_stt_provider.dart';
@@ -61,8 +68,53 @@ import '../support/settings_controls_fakes.dart';
 import '../support/settings_surface_isolation.dart';
 
 class _MatrixController extends SettingsControlsController {
-  _MatrixController({this.asrSettings = const AsrSettings()});
+  _MatrixController({bool asrConfigured = false})
+    : _asrConfigured = asrConfigured {
+    final local = AsrProfile(
+      id: AsrLocalEngineOptions.profileId,
+      label: 'Built-in local engine',
+      provider: AsrProviderIds.inference,
+      mode: AsrMode.batch,
+      options: const <String, Object?>{
+        AsrLocalEngineOptions.optionEngine:
+            AsrLocalEngineOptions.enginePcm2text,
+        AsrLocalEngineOptions.optionModelId:
+            TranscriptionModelCatalog.defaultModelId,
+      },
+    );
+    if (asrConfigured) {
+      profilesDocument = AsrProfilesDocument(
+        activeProfileId: cloudProfileId,
+        profiles: <AsrProfile>[
+          AsrProfile(
+            id: cloudProfileId,
+            label: 'OpenAI',
+            provider: AsrProviderIds.openAi,
+            baseUrl: 'https://api.example.com',
+            model: 'gpt-transcribe',
+            mode: AsrMode.auto,
+            options: const <String, Object?>{'fieldProfile': 'openai'},
+            secretRef: 'memory:$cloudProfileId',
+            verifiedAt: '2026-12-20T10:00:00Z',
+          ),
+          local,
+        ],
+      );
+      profileCredentials = <String, AsrProfileCredentialStatus>{
+        cloudProfileId: AsrProfileCredentialStatus.complete,
+        AsrLocalEngineOptions.profileId: AsrProfileCredentialStatus.complete,
+      };
+    } else {
+      profilesDocument = AsrProfilesDocument(
+        profiles: <AsrProfile>[local],
+      );
+      profileCredentials = <String, AsrProfileCredentialStatus>{
+        AsrLocalEngineOptions.profileId: AsrProfileCredentialStatus.complete,
+      };
+    }
+  }
 
+  static const String cloudProfileId = 'p_matrix_cloud';
   static const String wifiSsid = 'D3200-WiFi';
   static const String wifiPassword = 'password123';
   static final WifiEndpoint wifiEndpoint = WifiEndpoint(
@@ -72,7 +124,7 @@ class _MatrixController extends SettingsControlsController {
     port: 4433,
   );
 
-  AsrSettings asrSettings;
+  final bool _asrConfigured;
 
   final Map<String, RecordingViewData> _views = <String, RecordingViewData>{};
   final ValueNotifier<LocalTranscriptionProgress?> _transcription =
@@ -89,10 +141,7 @@ class _MatrixController extends SettingsControlsController {
   AppLocale get appLocale => AppLocale.en;
 
   @override
-  bool get asrConfigured => asrSettings.hasBaseUrl;
-
-  @override
-  Future<AsrSettings> loadAsrSettings() async => asrSettings;
+  bool get asrConfigured => _asrConfigured;
 
   @override
   ValueListenable<LocalTranscriptionProgress?> get localTranscription =>
@@ -505,11 +554,14 @@ Future<void> _verifyAdaptiveSegmented<T>(
   required String optionToSelect,
   required String selectedLabelAfter,
   String? controlKeyName,
+  Finder? adaptiveOverride,
+  bool? expectedSegmentedOverride,
   Future<void> Function()? verifyAfterSelect,
 }) async {
-  final expectedSegmented = _expectedSegmentedFor(scenario);
+  final expectedSegmented =
+      expectedSegmentedOverride ?? _expectedSegmentedFor(scenario);
   final reason = '$scenario $state';
-  final adaptive = find.byType(AdaptiveSegmented<T>);
+  final adaptive = adaptiveOverride ?? find.byType(AdaptiveSegmented<T>);
   expect(adaptive, findsOneWidget, reason: '$reason AdaptiveSegmented<$T>');
   final adaptiveWidget = tester.widget<AdaptiveSegmented<T>>(adaptive);
   final actualLabels = <String>[];
@@ -531,11 +583,11 @@ Future<void> _verifyAdaptiveSegmented<T>(
 
   final segmentedFinder = find.descendant(
     of: adaptive,
-    matching: find.byType(SegmentedButton<T>),
+    matching: find.byWidgetPredicate((widget) => widget is SegmentedButton<T>),
   );
   final popupFinder = find.descendant(
     of: adaptive,
-    matching: find.byType(PopupMenuButton<T>),
+    matching: find.byWidgetPredicate((widget) => widget is PopupMenuButton<T>),
   );
   final hasSegmented = segmentedFinder.evaluate().isNotEmpty;
   final hasPopup = popupFinder.evaluate().isNotEmpty;
@@ -613,7 +665,52 @@ Future<void> _verifyAdaptiveSegmented<T>(
         '$reason segment label "$label"',
       );
     }
-    _expectNoException(tester, '$reason segmented control');
+    final optionFinder = find.descendant(
+      of: adaptive,
+      matching: find.text(optionToSelect),
+    );
+    expect(
+      optionFinder,
+      findsOneWidget,
+      reason: '$reason segment option "$optionToSelect"',
+    );
+    await tester.ensureVisible(optionFinder);
+    await tester.pump();
+    await tester.tap(optionFinder);
+    await tester.pumpAndSettle();
+    _expectNoException(tester, '$reason segmented select');
+
+    final updatedAdaptive =
+        adaptiveOverride ?? find.byType(AdaptiveSegmented<T>);
+    expect(updatedAdaptive, findsOneWidget, reason: '$reason rebuilt adaptive');
+    final updatedWidget = tester.widget<AdaptiveSegmented<T>>(updatedAdaptive);
+    final afterValue = _segmentValueForLabel(
+      updatedWidget,
+      selectedLabelAfter,
+    );
+    expect(
+      updatedWidget.selected,
+      contains(afterValue),
+      reason: '$reason selection after choosing $selectedLabelAfter',
+    );
+    final afterLabel = find.descendant(
+      of: updatedAdaptive,
+      matching: find.text(selectedLabelAfter),
+    );
+    _expectKeyTextNotTruncated(
+      tester,
+      afterLabel,
+      reason: '$reason segmented label after selection "$selectedLabelAfter"',
+    );
+    await _expectInsideScreenAfterEnsureVisible(
+      tester,
+      updatedAdaptive,
+      screenSize: screenSize,
+      reason: '$reason AdaptiveSegmented after selection',
+    );
+    if (verifyAfterSelect != null) {
+      await verifyAfterSelect();
+    }
     return;
   }
 
@@ -634,7 +731,7 @@ Future<void> _verifyAdaptiveSegmented<T>(
   await tester.pumpAndSettle();
   _expectNoException(tester, '$reason popup open');
 
-  final items = find.byType(PopupMenuItem<T>);
+  final items = find.byWidgetPredicate((widget) => widget is PopupMenuItem<T>);
   expect(
     items,
     findsNWidgets(adaptiveWidget.segments.length),
@@ -678,12 +775,13 @@ Future<void> _verifyAdaptiveSegmented<T>(
   await tester.pumpAndSettle();
   _expectNoException(tester, '$reason popup select');
   expect(
-    find.byType(PopupMenuItem<T>),
+    find.byWidgetPredicate((widget) => widget is PopupMenuItem<T>),
     findsNothing,
     reason: '$reason popup closed after selection',
   );
 
-  final updatedAdaptive = find.byType(AdaptiveSegmented<T>);
+  final updatedAdaptive =
+      adaptiveOverride ?? find.byType(AdaptiveSegmented<T>);
   expect(updatedAdaptive, findsOneWidget, reason: '$reason rebuilt adaptive');
   final updatedWidget = tester.widget<AdaptiveSegmented<T>>(updatedAdaptive);
   final afterValue = _segmentValueForLabel(updatedWidget, selectedLabelAfter);
@@ -1288,6 +1386,337 @@ Future<void> _verifySelection(
   _expectNoException(tester, '$scenario selection done');
 }
 
+void _ignoreMatrixLog(String message) {}
+
+class _MatrixTransferPlatform implements ModelTransferPlatform {
+  @override
+  Future<int> availableDiskBytes(String path) async => 8 * 1024 * 1024 * 1024;
+
+  @override
+  Future<Map<String, Object?>> systemProxySettings() async =>
+      const <String, Object?>{};
+
+  @override
+  Future<int> beginActivity(String reason) async => 1;
+
+  @override
+  Future<void> endActivity(int id) async {}
+}
+
+class _MatrixModelStore extends TranscriptionModelStore {
+  _MatrixModelStore() : super(platform: _MatrixTransferPlatform());
+
+  @override
+  Future<void> refresh() async {}
+
+  @override
+  TranscriptionModelState stateFor(String modelId) {
+    final model = TranscriptionModelCatalog.byId(modelId);
+    return TranscriptionModelState(
+      modelId: modelId,
+      status: TranscriptionModelStatus.notDownloaded,
+      totalBytes: model?.bytes ?? 0,
+    );
+  }
+
+  @override
+  TranscriptionModelState stateOf(TranscriptionModel model) =>
+      stateFor(model.id);
+
+  @override
+  Future<void> download(TranscriptionModel model, {String? mirrorUrl}) async {}
+
+  @override
+  Future<void> cancel(String modelId) async {}
+
+  @override
+  Future<void> deleteModel(String modelId) async {}
+}
+
+class _MatrixEngineService extends TranscriptionEngineService {
+  _MatrixEngineService()
+    : _health = ValueNotifier<TranscriptionEngineHealth>(
+        const TranscriptionEngineHealth(
+          state: TranscriptionEngineState.stopped,
+        ),
+      ),
+      super.forTesting(logSink: _ignoreMatrixLog);
+
+  final ValueNotifier<TranscriptionEngineHealth> _health;
+
+  @override
+  ValueListenable<TranscriptionEngineHealth> get health => _health;
+
+  @override
+  Future<void> releaseNow() async {
+    _health.value = const TranscriptionEngineHealth(
+      state: TranscriptionEngineState.stopped,
+    );
+  }
+}
+
+String _expectedMatrixModelSize(int bytes) {
+  const int mib = 1024 * 1024;
+  const int gib = 1024 * mib;
+  if (bytes >= gib) {
+    return '${(bytes / gib).toStringAsFixed(2)} GiB';
+  }
+  return '${(bytes / mib).round()} MiB';
+}
+
+void _expectAutoSwitchCopy(
+  WidgetTester tester,
+  AppLocalizations en, {
+  required String scenario,
+  required String stateLabel,
+  required String reason,
+}) {
+  final auto = find.byKey(const ValueKey('settings-asr-auto-switch'));
+  expect(auto, findsOneWidget, reason: '$scenario $stateLabel auto switch');
+  _expectKeyTextNotTruncated(
+    tester,
+    find.descendant(of: auto, matching: find.text(en.asrSettingsSwitchTitle)),
+    reason: '$scenario $stateLabel auto title',
+  );
+  _expectKeyTextNotTruncated(
+    tester,
+    find.descendant(of: auto, matching: find.text(en.settingsAsrAutoSubtitle)),
+    reason: '$scenario $stateLabel auto subtitle',
+  );
+  final sw = tester.widget<Switch>(
+    find.descendant(of: auto, matching: find.byType(Switch)),
+  );
+  expect(sw.onChanged, isNull, reason: '$scenario $stateLabel auto disabled');
+  expect(sw.value, isFalse, reason: '$scenario $stateLabel auto value');
+  final reasonFinder = find.byKey(const ValueKey('settings-asr-auto-reason'));
+  expect(reasonFinder, findsOneWidget, reason: '$scenario $stateLabel auto reason');
+  expect(
+    tester.widget<Text>(reasonFinder).data,
+    reason,
+    reason: '$scenario $stateLabel auto reason text',
+  );
+  _expectKeyTextNotTruncated(
+    tester,
+    reasonFinder,
+    reason: '$scenario $stateLabel auto reason layout',
+  );
+}
+
+Future<void> _verifyProfileEditorDialog(
+  WidgetTester tester,
+  AppLocalizations en,
+  String scenario,
+  String stateLabel,
+  Size size,
+) async {
+  final edit = find.byKey(
+    const ValueKey(
+      'settings-asr-profile-edit-${_MatrixController.cloudProfileId}',
+    ),
+  );
+  expect(edit, findsOneWidget, reason: '$scenario $stateLabel edit action');
+  await tester.ensureVisible(edit);
+  await tester.pump();
+  await tester.tap(edit);
+  await tester.pumpAndSettle();
+  final dialog = find.byKey(const ValueKey('settings-asr-profile-dialog'));
+  expect(dialog, findsOneWidget, reason: '$scenario $stateLabel editor dialog');
+  _expectNoException(tester, '$scenario $stateLabel editor opened');
+  _expectKeyTextNotTruncated(
+    tester,
+    find.descendant(
+      of: dialog,
+      matching: find.text(en.settingsAsrEditProfileTitle),
+    ),
+    reason: '$scenario $stateLabel editor title',
+  );
+
+  final labelField = find.descendant(
+    of: dialog,
+    matching: find.byKey(const ValueKey('settings-asr-label')),
+  );
+  expect(labelField, findsOneWidget, reason: '$scenario $stateLabel name field');
+  _expectTooltipBackedEllipsis(
+    tester,
+    find.descendant(
+      of: labelField,
+      matching: find.text(en.settingsAsrProfileLabel),
+    ),
+    en.settingsAsrProfileLabel,
+    tooltipScope: labelField,
+    reason: '$scenario $stateLabel editor name label',
+  );
+  expect(
+    _textFieldText(tester, 'settings-asr-label'),
+    'OpenAI',
+    reason: '$scenario $stateLabel editor name value',
+  );
+
+  final apiKeyField = find.descendant(
+    of: dialog,
+    matching: find.byKey(const ValueKey('settings-asr-api-key')),
+  );
+  expect(apiKeyField, findsOneWidget, reason: '$scenario $stateLabel key field');
+  _expectTooltipBackedEllipsis(
+    tester,
+    find.descendant(of: apiKeyField, matching: find.text(en.settingsAsrSecretKey)),
+    en.settingsAsrSecretKey,
+    tooltipScope: apiKeyField,
+    reason: '$scenario $stateLabel editor key label',
+  );
+
+  final modelField = find.descendant(
+    of: dialog,
+    matching: find.byKey(const ValueKey('settings-asr-model')),
+  );
+  expect(modelField, findsOneWidget, reason: '$scenario $stateLabel model field');
+  _expectTooltipBackedEllipsis(
+    tester,
+    find.descendant(
+      of: modelField,
+      matching: find.text(en.asrSettingsModelLabel),
+    ),
+    en.asrSettingsModelLabel,
+    tooltipScope: modelField,
+    reason: '$scenario $stateLabel editor model label',
+  );
+
+  final privacy = find.byKey(const ValueKey('settings-asr-privacy'));
+  expect(privacy, findsOneWidget, reason: '$scenario $stateLabel privacy row');
+  _expectKeyTextNotTruncated(
+    tester,
+    find.descendant(
+      of: privacy,
+      matching: find.text(en.settingsAsrPrivacyShort('api.example.com')),
+    ),
+    reason: '$scenario $stateLabel editor privacy line',
+  );
+  expect(
+    find.byKey(const ValueKey('settings-asr-privacy-link')),
+    findsNothing,
+    reason: '$scenario $stateLabel custom endpoint hides privacy link',
+  );
+
+  final testButton = find.byKey(const ValueKey('settings-asr-test'));
+  final saveButton = find.byKey(const ValueKey('settings-asr-save'));
+  expect(testButton, findsOneWidget, reason: '$scenario $stateLabel test button');
+  expect(saveButton, findsOneWidget, reason: '$scenario $stateLabel save button');
+  _expectKeyTextNotTruncated(
+    tester,
+    find.descendant(
+      of: testButton,
+      matching: find.text(en.asrSettingsTestAction),
+    ),
+    reason: '$scenario $stateLabel test button label',
+  );
+  _expectKeyTextNotTruncated(
+    tester,
+    find.descendant(
+      of: saveButton,
+      matching: find.text(en.asrSettingsSaveAction),
+    ),
+    reason: '$scenario $stateLabel save button label',
+  );
+  await _expectInsideScreenAfterEnsureVisible(
+    tester,
+    testButton,
+    screenSize: size,
+    reason: '$scenario $stateLabel test button',
+  );
+  await _expectInsideScreenAfterEnsureVisible(
+    tester,
+    saveButton,
+    screenSize: size,
+    reason: '$scenario $stateLabel save button',
+  );
+
+  final advanced = find.byKey(const ValueKey('settings-asr-advanced-toggle'));
+  expect(advanced, findsOneWidget, reason: '$scenario $stateLabel advanced');
+  await tester.ensureVisible(advanced);
+  await tester.pump();
+  await tester.tap(advanced);
+  await tester.pumpAndSettle();
+  _expectNoException(tester, '$scenario $stateLabel advanced expanded');
+
+  for (final (keyName, label) in <(String, String)>[
+    ('settings-asr-base-url', en.asrSettingsBaseUrlLabel),
+    ('settings-asr-language', en.asrSettingsLanguageLabel),
+    ('settings-asr-chunk-seconds', en.asrSettingsChunkLabel),
+    ('settings-asr-timeout-ms', en.asrSettingsTimeoutLabel),
+  ]) {
+    final field = find.byKey(ValueKey(keyName));
+    expect(
+      field,
+      findsOneWidget,
+      reason: '$scenario $stateLabel editor field $keyName',
+    );
+    _expectTooltipBackedEllipsis(
+      tester,
+      find.descendant(of: field, matching: find.text(label)),
+      label,
+      tooltipScope: field,
+      reason: '$scenario $stateLabel editor label $keyName',
+    );
+  }
+  expect(
+    _textFieldText(tester, 'settings-asr-base-url'),
+    'https://api.example.com',
+    reason: '$scenario $stateLabel editor base URL value',
+  );
+  expect(
+    _textFieldText(tester, 'settings-asr-model'),
+    'gpt-transcribe',
+    reason: '$scenario $stateLabel editor model value',
+  );
+
+  await _verifyAdaptiveSegmented<AsrMode>(
+    tester,
+    scenario: scenario,
+    state: '$stateLabel ASR mode',
+    screenSize: size,
+    labels: <String>[
+      en.asrConfigModeAuto,
+      en.asrConfigModeStream,
+      en.asrConfigModeBatch,
+    ],
+    initialSelectedLabel: en.asrConfigModeAuto,
+    optionToSelect: en.asrConfigModeStream,
+    selectedLabelAfter: en.asrConfigModeStream,
+    controlKeyName: 'settings-asr-mode',
+  );
+  await _verifyAdaptiveSegmented<AsrApiProtocol>(
+    tester,
+    scenario: scenario,
+    state: '$stateLabel ASR protocol',
+    screenSize: size,
+    labels: <String>[en.asrConfigProtocolOpenAi, en.asrConfigProtocolInference],
+    initialSelectedLabel: en.asrConfigProtocolOpenAi,
+    optionToSelect: en.asrConfigProtocolInference,
+    selectedLabelAfter: en.asrConfigProtocolInference,
+    controlKeyName: 'settings-asr-protocol',
+    verifyAfterSelect: () async {
+      final hint = find.byKey(const ValueKey('settings-asr-protocol-hint'));
+      expect(hint, findsOneWidget, reason: '$scenario $stateLabel protocol hint');
+      expect(
+        tester.widget<Text>(hint).data,
+        en.asrSettingsProtocolHint,
+        reason: '$scenario $stateLabel protocol hint text',
+      );
+      _expectKeyTextNotTruncated(
+        tester,
+        hint,
+        reason: '$scenario $stateLabel protocol hint layout',
+      );
+    },
+  );
+  _expectNoException(tester, '$scenario $stateLabel editor advanced');
+
+  await tester.tap(find.byKey(const ValueKey('settings-asr-dialog-close')));
+  await tester.pumpAndSettle();
+  expect(dialog, findsNothing, reason: '$scenario $stateLabel editor closed');
+
+}
+
 Future<void> _verifySettings(
   WidgetTester tester,
   AppLocalizations en,
@@ -1297,21 +1726,21 @@ Future<void> _verifySettings(
   required bool configured,
   required File bridgeLogFile,
 }) async {
-  final c = _MatrixController(
-    asrSettings: configured
-        ? const AsrSettings(
-            baseUrl: 'http://127.0.0.1:8390',
-            model: 'test-model',
-          )
-        : const AsrSettings(),
-  );
+  final c = _MatrixController(asrConfigured: configured);
   addTearDown(c.dispose);
+  final store = _MatrixModelStore();
+  final engine = _MatrixEngineService();
   final stateLabel = configured
       ? 'settings configured'
       : 'settings unconfigured';
   await _pump(
     tester,
-    SettingsScreen(key: UniqueKey(), bridgeLogFile: bridgeLogFile),
+    SettingsScreen(
+      key: UniqueKey(),
+      bridgeLogFile: bridgeLogFile,
+      transcriptionModelStore: store,
+      transcriptionEngineService: engine,
+    ),
     c,
     size,
     scale,
@@ -1394,186 +1823,234 @@ Future<void> _verifySettings(
     find.byKey(const ValueKey('settings-asr-group')),
   );
   await tester.pumpAndSettle();
+  final hub = find.byKey(const ValueKey('settings-asr-hub'));
   await _pumpUntil(
     tester,
-    () => find
-        .byKey(const ValueKey('settings-asr-base-url'))
-        .evaluate()
-        .isNotEmpty,
-    reason: '$scenario $stateLabel ASR form',
+    () => hub.evaluate().isNotEmpty,
+    reason: '$scenario $stateLabel ASR hub',
   );
   _expectNoException(tester, '$scenario $stateLabel ASR loaded');
 
-  final subtitle = configured
-      ? en.asrSettingsLoadingConfig
-      : en.asrSettingsSubtitleUnconfigured;
-  _expectKeyTextNotTruncated(
-    tester,
-    find.text(subtitle),
-    reason: '$scenario $stateLabel ASR subtitle',
+  final modeControl = find.byKey(const ValueKey('settings-asr-mode-choice'));
+  expect(
+    modeControl,
+    findsOneWidget,
+    reason: '$scenario $stateLabel ASR mode control',
   );
-  if (configured) {
+  final defaultModel = TranscriptionModelCatalog.byId(
+    TranscriptionModelCatalog.defaultModelId,
+  )!;
+  final downloadLabel = en.settingsAsrLocalDownloadRecommended(
+    defaultModel.displayName,
+    _expectedMatrixModelSize(defaultModel.bytes),
+  );
+  final manageLabel = en.settingsAsrManageModels(
+    0,
+    TranscriptionModelCatalog.models.length,
+  );
+
+  Future<void> verifyLocalPanel() async {
     expect(
-      find.text(en.asrSettingsConfigureFirstHint),
-      findsNothing,
-      reason: '$scenario $stateLabel configured hides first hint',
+      find.byKey(const ValueKey('settings-asr-local-panel')),
+      findsOneWidget,
+      reason: '$scenario $stateLabel local panel',
     );
-  } else {
+    expect(
+      find.byKey(const ValueKey('settings-asr-cloud-panel')),
+      findsNothing,
+      reason: '$scenario $stateLabel cloud hidden in local mode',
+    );
+    final download = find.byKey(
+      const ValueKey('settings-asr-local-download-recommended'),
+    );
+    expect(download, findsOneWidget, reason: '$scenario $stateLabel download');
     _expectKeyTextNotTruncated(
       tester,
-      find.text(en.asrSettingsConfigureFirstHint),
-      reason: '$scenario $stateLabel ASR first hint',
+      find.descendant(of: download, matching: find.text(downloadLabel)),
+      reason: '$scenario $stateLabel download label',
     );
-  }
-  _expectKeyTextNotTruncated(
-    tester,
-    find.text(en.asrSettingsPresetHint),
-    reason: '$scenario $stateLabel ASR preset hint',
-  );
-  _expectKeyTextNotTruncated(
-    tester,
-    find.text(en.asrSettingsBodyNote),
-    reason: '$scenario $stateLabel ASR body note',
-  );
-  expect(
-    find.byKey(const ValueKey('settings-asr-protocol')),
-    findsOneWidget,
-    reason: '$scenario $stateLabel protocol key',
-  );
-  expect(
-    find.byKey(const ValueKey('settings-asr-mode')),
-    findsOneWidget,
-    reason: '$scenario $stateLabel mode key',
-  );
-
-  final asrFields = <(String, String)>[
-    ('settings-asr-base-url', en.asrSettingsBaseUrlLabel),
-    ('settings-asr-api-key', 'API Key'),
-    ('settings-asr-model', en.asrSettingsModelLabel),
-    ('settings-asr-language', en.asrSettingsLanguageLabel),
-    ('settings-asr-chunk-seconds', en.asrSettingsChunkLabel),
-    ('settings-asr-timeout-ms', en.asrSettingsTimeoutLabel),
-  ];
-  for (final (keyName, label) in asrFields) {
-    final field = find.byKey(ValueKey(keyName));
-    expect(
-      field,
-      findsOneWidget,
-      reason: '$scenario $stateLabel field $keyName',
-    );
-    _expectTooltipBackedEllipsis(
+    final manage = find.byKey(const ValueKey('settings-asr-manage-models'));
+    expect(manage, findsOneWidget, reason: '$scenario $stateLabel manage models');
+    _expectKeyTextNotTruncated(
       tester,
-      find.descendant(of: field, matching: find.text(label)),
-      label,
-      tooltipScope: field,
-      reason: '$scenario $stateLabel field label $keyName',
+      find.descendant(of: manage, matching: find.text(manageLabel)),
+      reason: '$scenario $stateLabel manage models label',
     );
+    final advanced = find.byKey(
+      const ValueKey('settings-asr-local-advanced-toggle'),
+    );
+    expect(advanced, findsOneWidget, reason: '$scenario $stateLabel local advanced');
+    _expectKeyTextNotTruncated(
+      tester,
+      find.descendant(
+        of: advanced,
+        matching: find.text(en.settingsAsrAdvancedOptions),
+      ),
+      reason: '$scenario $stateLabel local advanced label',
+    );
+    _expectAutoSwitchCopy(
+      tester,
+      en,
+      scenario: scenario,
+      stateLabel: '$stateLabel local',
+      reason: en.settingsAsrAutoNoLocalModel,
+    );
+    await _expectInsideScreenAfterEnsureVisible(
+      tester,
+      download,
+      screenSize: size,
+      reason: '$scenario $stateLabel download',
+    );
+    await _expectInsideScreenAfterEnsureVisible(
+      tester,
+      manage,
+      screenSize: size,
+      reason: '$scenario $stateLabel manage models',
+    );
+    _expectNoException(tester, '$scenario $stateLabel local panel');
   }
-  if (configured) {
+
+  Future<void> verifyCloudPanel() async {
     expect(
-      _textFieldText(tester, 'settings-asr-base-url'),
-      'http://127.0.0.1:8390',
-      reason: '$scenario $stateLabel base URL value',
+      find.byKey(const ValueKey('settings-asr-cloud-panel')),
+      findsOneWidget,
+      reason: '$scenario $stateLabel cloud panel',
     );
     expect(
-      _textFieldText(tester, 'settings-asr-model'),
-      'test-model',
-      reason: '$scenario $stateLabel model value',
+      find.byKey(const ValueKey('settings-asr-local-panel')),
+      findsNothing,
+      reason: '$scenario $stateLabel local hidden in cloud mode',
+    );
+    final row = find.byKey(
+      const ValueKey(
+        'settings-asr-profile-${_MatrixController.cloudProfileId}',
+      ),
+    );
+    expect(row, findsOneWidget, reason: '$scenario $stateLabel cloud profile');
+    final badge = find.byKey(
+      const ValueKey(
+        'settings-asr-profile-status-${_MatrixController.cloudProfileId}',
+      ),
+    );
+    expect(
+      tester.widget<Text>(badge).data,
+      en.settingsAsrStatusVerified,
+      reason: '$scenario $stateLabel cloud badge',
+    );
+    _expectKeyTextNotTruncated(
+      tester,
+      badge,
+      reason: '$scenario $stateLabel cloud badge layout',
+    );
+    final add = find.byKey(const ValueKey('settings-asr-add'));
+    expect(add, findsOneWidget, reason: '$scenario $stateLabel add profile');
+    _expectKeyTextNotTruncated(
+      tester,
+      find.descendant(of: add, matching: find.text(en.settingsAsrAddProfile)),
+      reason: '$scenario $stateLabel add profile label',
+    );
+    _expectAutoSwitchCopy(
+      tester,
+      en,
+      scenario: scenario,
+      stateLabel: '$stateLabel cloud',
+      reason: en.asrSettingsLoadingConfig,
+    );
+    await _expectInsideScreenAfterEnsureVisible(
+      tester,
+      add,
+      screenSize: size,
+      reason: '$scenario $stateLabel add profile',
+    );
+    _expectNoException(tester, '$scenario $stateLabel cloud panel');
+  }
+
+  if (configured) {
+    await verifyCloudPanel();
+  } else {
+    final offNote = find.byKey(const ValueKey('settings-asr-off-note'));
+    expect(offNote, findsOneWidget, reason: '$scenario $stateLabel off note');
+    expect(
+      tester.widget<Text>(offNote).data,
+      en.settingsAsrOffNote,
+      reason: '$scenario $stateLabel off note text',
+    );
+    _expectKeyTextNotTruncated(
+      tester,
+      offNote,
+      reason: '$scenario $stateLabel off note layout',
+    );
+    expect(
+      find.byKey(const ValueKey('settings-asr-local-panel')),
+      findsNothing,
+      reason: '$scenario $stateLabel local hidden in off mode',
+    );
+    expect(
+      find.byKey(const ValueKey('settings-asr-cloud-panel')),
+      findsNothing,
+      reason: '$scenario $stateLabel cloud hidden in off mode',
+    );
+    expect(
+      find.byKey(const ValueKey('settings-asr-auto-switch')),
+      findsNothing,
+      reason: '$scenario $stateLabel auto hidden in off mode',
     );
   }
 
-  await _verifyAdaptiveSegmented<AsrMode>(
+  await _verifyAdaptiveSegmented<dynamic>(
     tester,
     scenario: scenario,
     state: '$stateLabel ASR mode',
     screenSize: size,
     labels: <String>[
-      en.asrConfigModeAuto,
-      en.asrConfigModeStream,
-      en.asrConfigModeBatch,
+      en.settingsAsrModeOff,
+      en.settingsAsrModeLocal,
+      en.settingsAsrModeCloud,
     ],
-    initialSelectedLabel: en.asrConfigModeAuto,
-    optionToSelect: en.asrConfigModeStream,
-    selectedLabelAfter: en.asrConfigModeStream,
-    controlKeyName: 'settings-asr-mode',
-    verifyAfterSelect: () async {
-      expect(
-        find.byKey(const ValueKey('settings-asr-unsaved-hint')),
-        findsOneWidget,
-        reason: '$scenario $stateLabel unsaved hint',
-      );
-      _expectKeyTextNotTruncated(
-        tester,
-        find.text(en.asrSettingsUnsavedChanges),
-        reason: '$scenario $stateLabel unsaved hint text',
-      );
-    },
-  );
-
-  await _verifyAdaptiveSegmented<AsrApiProtocol>(
-    tester,
-    scenario: scenario,
-    state: '$stateLabel ASR protocol',
-    screenSize: size,
-    labels: <String>[en.asrConfigProtocolOpenAi, en.asrConfigProtocolInference],
-    initialSelectedLabel: en.asrConfigProtocolOpenAi,
-    optionToSelect: en.asrConfigProtocolInference,
-    selectedLabelAfter: en.asrConfigProtocolInference,
-    controlKeyName: 'settings-asr-protocol',
-    verifyAfterSelect: () async {
-      expect(
-        find.byKey(const ValueKey('settings-asr-protocol-hint')),
-        findsOneWidget,
-        reason: '$scenario $stateLabel protocol hint',
-      );
-      _expectKeyTextNotTruncated(
-        tester,
-        find.text(en.asrSettingsProtocolHint),
-        reason: '$scenario $stateLabel protocol hint text',
-      );
-    },
-  );
-
-  final testButton = find.byKey(const ValueKey('settings-asr-test'));
-  final saveButton = find.byKey(const ValueKey('settings-asr-save'));
-  expect(
-    testButton,
-    findsOneWidget,
-    reason: '$scenario $stateLabel test button',
-  );
-  expect(
-    saveButton,
-    findsOneWidget,
-    reason: '$scenario $stateLabel save button',
-  );
-  _expectKeyTextNotTruncated(
-    tester,
-    find.descendant(
-      of: testButton,
-      matching: find.text(en.asrSettingsTestAction),
+    initialSelectedLabel: configured
+        ? en.settingsAsrModeCloud
+        : en.settingsAsrModeOff,
+    optionToSelect: en.settingsAsrModeLocal,
+    selectedLabelAfter: en.settingsAsrModeLocal,
+    controlKeyName: 'settings-asr-mode-choice',
+    adaptiveOverride: find.ancestor(
+      of: find.byKey(const ValueKey('settings-asr-mode-choice')),
+      matching: find.byWidgetPredicate((widget) => widget is AdaptiveSegmented),
     ),
-    reason: '$scenario $stateLabel test button label',
+    expectedSegmentedOverride: true,
+    verifyAfterSelect: verifyLocalPanel,
   );
-  _expectKeyTextNotTruncated(
-    tester,
-    find.descendant(
-      of: saveButton,
-      matching: find.text(en.asrSettingsSaveAction),
-    ),
-    reason: '$scenario $stateLabel save button label',
-  );
-  await _expectInsideScreenAfterEnsureVisible(
-    tester,
-    testButton,
-    screenSize: size,
-    reason: '$scenario $stateLabel test button',
-  );
-  await _expectInsideScreenAfterEnsureVisible(
-    tester,
-    saveButton,
-    screenSize: size,
-    reason: '$scenario $stateLabel save button',
-  );
+  _expectNoException(tester, '$scenario $stateLabel ASR mode done');
+
+  if (configured) {
+    await _verifyAdaptiveSegmented<dynamic>(
+      tester,
+      scenario: scenario,
+      state: '$stateLabel ASR mode back to cloud',
+      screenSize: size,
+      labels: <String>[
+        en.settingsAsrModeOff,
+        en.settingsAsrModeLocal,
+        en.settingsAsrModeCloud,
+      ],
+      initialSelectedLabel: en.settingsAsrModeLocal,
+      optionToSelect: en.settingsAsrModeCloud,
+      selectedLabelAfter: en.settingsAsrModeCloud,
+      controlKeyName: 'settings-asr-mode-choice',
+      adaptiveOverride: find.ancestor(
+        of: find.byKey(const ValueKey('settings-asr-mode-choice')),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is AdaptiveSegmented,
+        ),
+      ),
+      expectedSegmentedOverride: true,
+      verifyAfterSelect: verifyCloudPanel,
+    );
+    _expectNoException(tester, '$scenario $stateLabel ASR cloud restored');
+
+    await _verifyProfileEditorDialog(tester, en, scenario, stateLabel, size);
+    _expectNoException(tester, '$scenario $stateLabel editor dialog done');
+  }
   _expectNoException(tester, '$scenario $stateLabel done');
 }
 

@@ -1,7 +1,7 @@
 // Pure-data provider catalog for profile presets.
 //
 // Deliberately NOT named `asr_*.dart`: model ids from third-party providers
-// live here (and in transcription_presets.dart) while the ASR source audit
+// live here while the ASR source audit
 // forbids model names inside `asr_*` / `lib/platform/asr_service/` files.
 // Keep this file data-only: no file/process I/O and no network access.
 import 'package:flutter/foundation.dart';
@@ -188,52 +188,15 @@ const List<AsrProviderCatalogEntry> transcriptionProviderCatalog =
         privacyUrl: 'https://www.xfyun.cn/doc/policy/privacy.html',
       ),
       AsrProviderCatalogEntry(
-        id: 'dashscopeParaformer',
-        providerId: 'dashscopeParaformer',
-        label: 'Alibaba DashScope Realtime',
-        baseUrl: '',
-        model: 'paraformer-realtime-v2',
-        note: 'Workspace-specific WebSocket URL is required; fill the workspace Base URL.',
-        mode: AsrMode.stream,
-        privacyUrl: 'https://www.aliyun.com/privacy',
-      ),
-      AsrProviderCatalogEntry(
-        id: 'dashscopeQwenAsr',
-        providerId: 'dashscopeQwenAsr',
-        label: 'Alibaba DashScope Batch',
-        baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        id: 'dashscope',
+        providerId: 'openAi',
+        label: 'Alibaba Bailian',
+        baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode',
         model: 'qwen3-asr-flash',
-        note: 'OpenAI-compatible chat completions with base64 audio; chunks stay under five minutes.',
+        note: 'Alibaba Bailian OpenAI-compatible endpoint; root omits /v1.',
         mode: AsrMode.batch,
+        options: <String, Object?>{'fieldProfile': 'openai'},
         privacyUrl: 'https://www.aliyun.com/privacy',
-      ),
-      AsrProviderCatalogEntry(
-        id: 'deepgramNova',
-        providerId: 'deepgramNova',
-        label: 'Deepgram',
-        model: 'nova-3',
-        language: 'zh-CN',
-        note: 'WebSocket streaming with raw PCM; no mainland China endpoint.',
-        mode: AsrMode.stream,
-        privacyUrl: 'https://deepgram.com/privacy',
-      ),
-      AsrProviderCatalogEntry(
-        id: 'elevenLabsScribe',
-        providerId: 'elevenLabsScribe',
-        label: 'ElevenLabs',
-        baseUrl: 'https://api.elevenlabs.io',
-        model: 'scribe_v3',
-        note: 'Multipart batch upload with required model id; large file support.',
-        mode: AsrMode.batch,
-        privacyUrl: 'https://elevenlabs.io/privacy-policy',
-      ),
-      AsrProviderCatalogEntry(
-        id: 'togetherRealtime',
-        providerId: 'togetherRealtime',
-        label: 'Together Realtime',
-        note: 'OpenAI Realtime-compatible events; fill the model available to your account.',
-        mode: AsrMode.stream,
-        privacyUrl: 'https://www.together.ai/privacy',
       ),
     ];
 

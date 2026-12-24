@@ -3713,7 +3713,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsSectionAsr.
   ///
   /// In zh, this message translates to:
-  /// **'实时转写'**
+  /// **'语音转文字'**
   String get settingsSectionAsr;
 
   /// No description provided for @settingsSectionAudioPipeline.
@@ -4494,83 +4494,17 @@ abstract class AppLocalizations {
   /// **'未实测：{error}'**
   String asrSettingsNotTestedSnack(String error);
 
-  /// No description provided for @asrSettingsKeyHintKeychain.
-  ///
-  /// In zh, this message translates to:
-  /// **'已保存到 Keychain；留空保持不变'**
-  String get asrSettingsKeyHintKeychain;
-
-  /// No description provided for @asrSettingsKeyHintFile.
-  ///
-  /// In zh, this message translates to:
-  /// **'Keychain 不可用：已保存到 App 容器内 0600 文件；留空保持不变'**
-  String get asrSettingsKeyHintFile;
-
-  /// No description provided for @asrSettingsKeyHintMemory.
-  ///
-  /// In zh, this message translates to:
-  /// **'Keychain 与容器文件均不可用：Key 仅保存在本次运行内存，重启后需重新填写'**
-  String get asrSettingsKeyHintMemory;
-
-  /// No description provided for @asrSettingsKeyHintNone.
-  ///
-  /// In zh, this message translates to:
-  /// **'未设置（服务端未启用鉴权时可留空）'**
-  String get asrSettingsKeyHintNone;
-
   /// No description provided for @asrSettingsSwitchTitle.
   ///
   /// In zh, this message translates to:
-  /// **'录音实时转文字'**
+  /// **'录音时自动转写'**
   String get asrSettingsSwitchTitle;
-
-  /// No description provided for @asrSettingsChecking.
-  ///
-  /// In zh, this message translates to:
-  /// **'正在检查…'**
-  String get asrSettingsChecking;
-
-  /// No description provided for @asrSettingsRecheckAction.
-  ///
-  /// In zh, this message translates to:
-  /// **'重新检查服务'**
-  String get asrSettingsRecheckAction;
-
-  /// No description provided for @asrSettingsRecheckHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'只验证连通性，不会自动开启转写，也不会启动服务。'**
-  String get asrSettingsRecheckHint;
-
-  /// No description provided for @asrSettingsConfigureFirstHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'先在下面填写 ASR 服务地址（例如 http://127.0.0.1:8390），保存后开关才会可用。未配置或服务不可达时录音完全不受影响。'**
-  String get asrSettingsConfigureFirstHint;
-
-  /// No description provided for @asrSettingsKeyStorageFileNote.
-  ///
-  /// In zh, this message translates to:
-  /// **'macOS Keychain 当前不可用（ad-hoc 签名沙箱常见），API Key 已保存在 App 容器内的 0600 文件（仅当前用户可读）；重启 App 后无需重新填写。'**
-  String get asrSettingsKeyStorageFileNote;
-
-  /// No description provided for @asrSettingsKeyStorageMemoryNote.
-  ///
-  /// In zh, this message translates to:
-  /// **'macOS Keychain 与 App 容器文件均不可用，API Key 只保存在本进程内存，不会写入磁盘；重启 App 后需要重新填写。'**
-  String get asrSettingsKeyStorageMemoryNote;
 
   /// No description provided for @asrSettingsLoadingConfig.
   ///
   /// In zh, this message translates to:
   /// **'正在读取服务配置…'**
   String get asrSettingsLoadingConfig;
-
-  /// No description provided for @asrSettingsPresetHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'快速预设只填服务地址、模型、协议与传输模式：地址不要带 /v1；OpenAI 预设会清空语言，其余预设保留你填写的语言；原生 /inference 固定为批量、免 Key。其余字段仍可手动修改。'**
-  String get asrSettingsPresetHint;
 
   /// No description provided for @asrSettingsBaseUrlLabel.
   ///
@@ -4650,12 +4584,6 @@ abstract class AppLocalizations {
   /// **'请求超时（毫秒）'**
   String get asrSettingsTimeoutLabel;
 
-  /// No description provided for @asrSettingsUnsavedChanges.
-  ///
-  /// In zh, this message translates to:
-  /// **'有未保存的更改'**
-  String get asrSettingsUnsavedChanges;
-
   /// No description provided for @asrSettingsTesting.
   ///
   /// In zh, this message translates to:
@@ -4671,14 +4599,8 @@ abstract class AppLocalizations {
   /// No description provided for @asrSettingsSaveAction.
   ///
   /// In zh, this message translates to:
-  /// **'保存服务配置'**
+  /// **'保存'**
   String get asrSettingsSaveAction;
-
-  /// No description provided for @asrSettingsBodyNote.
-  ///
-  /// In zh, this message translates to:
-  /// **'音频会发送到上面配置的 ASR 服务。转写失败、服务不可达或开关关闭时，录音、虚拟麦克风与 Typeless 链路完全不受影响。对本地录音点「转写 / 重新转写」也会把该录音上传到上面配置的服务（即使实时开关关闭）。「发送测试音频」会用 1.5 秒代码合成音向当前表单地址发一次真实上传；它不会开启开关，也不代表流式模式可用。'**
-  String get asrSettingsBodyNote;
 
   /// No description provided for @asrSettingsSubtitleUnconfigured.
   ///
@@ -7895,30 +7817,6 @@ abstract class AppLocalizations {
   /// **'不支持此文件格式'**
   String get exportUnsupportedFormat;
 
-  /// No description provided for @settingsAsrHubTitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'转写服务'**
-  String get settingsAsrHubTitle;
-
-  /// No description provided for @settingsAsrOptionOff.
-  ///
-  /// In zh, this message translates to:
-  /// **'不使用'**
-  String get settingsAsrOptionOff;
-
-  /// No description provided for @settingsAsrGroupCloud.
-  ///
-  /// In zh, this message translates to:
-  /// **'云端服务'**
-  String get settingsAsrGroupCloud;
-
-  /// No description provided for @settingsAsrGroupLocal.
-  ///
-  /// In zh, this message translates to:
-  /// **'本地引擎'**
-  String get settingsAsrGroupLocal;
-
   /// No description provided for @settingsAsrAddProfile.
   ///
   /// In zh, this message translates to:
@@ -8008,36 +7906,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'科大讯飞·实时语音转写'**
   String get settingsAsrProviderXfyunRtasr;
-
-  /// No description provided for @settingsAsrProviderDashscopeParaformer.
-  ///
-  /// In zh, this message translates to:
-  /// **'阿里云百炼·实时转写'**
-  String get settingsAsrProviderDashscopeParaformer;
-
-  /// No description provided for @settingsAsrProviderDashscopeQwenAsr.
-  ///
-  /// In zh, this message translates to:
-  /// **'阿里云百炼·批量转写'**
-  String get settingsAsrProviderDashscopeQwenAsr;
-
-  /// No description provided for @settingsAsrProviderDeepgram.
-  ///
-  /// In zh, this message translates to:
-  /// **'Deepgram'**
-  String get settingsAsrProviderDeepgram;
-
-  /// No description provided for @settingsAsrProviderElevenLabs.
-  ///
-  /// In zh, this message translates to:
-  /// **'ElevenLabs'**
-  String get settingsAsrProviderElevenLabs;
-
-  /// No description provided for @settingsAsrProviderTogetherRealtime.
-  ///
-  /// In zh, this message translates to:
-  /// **'Together 实时转写'**
-  String get settingsAsrProviderTogetherRealtime;
 
   /// No description provided for @settingsAsrProfileEditTooltip.
   ///
@@ -8222,49 +8090,13 @@ abstract class AppLocalizations {
   /// No description provided for @settingsAsrNoProfiles.
   ///
   /// In zh, this message translates to:
-  /// **'还没有添加服务'**
+  /// **'还没有保存的云端或自定义服务'**
   String get settingsAsrNoProfiles;
-
-  /// No description provided for @settingsAsrPrivacyTitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'隐私说明'**
-  String get settingsAsrPrivacyTitle;
-
-  /// No description provided for @settingsAsrPrivacyBody.
-  ///
-  /// In zh, this message translates to:
-  /// **'转写期间音频会发送到 {host}；关闭转写后不会自动建立连接，手动点击「重新检查服务」会发起一次连通性检查。'**
-  String settingsAsrPrivacyBody(String host);
-
-  /// No description provided for @settingsAsrPrivacyAudio.
-  ///
-  /// In zh, this message translates to:
-  /// **'发送内容：转写期间的 16 kHz 单声道音频（OpenAI 流式为 48 kHz），以及你主动测试时的 1.5 秒合成测试音（不含人声）。'**
-  String get settingsAsrPrivacyAudio;
-
-  /// No description provided for @settingsAsrPrivacyWhen.
-  ///
-  /// In zh, this message translates to:
-  /// **'发送时机：仅在录音进行中、在详情页点击转写、点击「发送测试音频」，或手动点击「重新检查服务」时；关闭转写后不会自动建立连接。'**
-  String get settingsAsrPrivacyWhen;
-
-  /// No description provided for @settingsAsrPrivacyCredentials.
-  ///
-  /// In zh, this message translates to:
-  /// **'凭据存放：钥匙串；不可用时依次回退到 App 容器内 0600 文件或仅内存（重启后需重新填写）；日志不含密钥与音频。'**
-  String get settingsAsrPrivacyCredentials;
-
-  /// No description provided for @settingsAsrPrivacyRetention.
-  ///
-  /// In zh, this message translates to:
-  /// **'留存：音频留存与服务商使用条款由 {provider} 决定。'**
-  String settingsAsrPrivacyRetention(String provider);
 
   /// No description provided for @settingsAsrPrivacyPolicyLink.
   ///
   /// In zh, this message translates to:
-  /// **'查看隐私政策'**
+  /// **'隐私政策'**
   String get settingsAsrPrivacyPolicyLink;
 
   /// No description provided for @settingsAsrLocalPrivacyNote.
@@ -8278,12 +8110,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'内置本地引擎'**
   String get settingsAsrLocalProfileLabel;
-
-  /// No description provided for @settingsAsrLocalSettingsTitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'本地引擎设置'**
-  String get settingsAsrLocalSettingsTitle;
 
   /// No description provided for @settingsAsrLocalEngineStatus.
   ///
@@ -8318,7 +8144,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsAsrLocalReleaseNow.
   ///
   /// In zh, this message translates to:
-  /// **'立即释放'**
+  /// **'释放内存'**
   String get settingsAsrLocalReleaseNow;
 
   /// No description provided for @settingsAsrLocalReleaseDone.
@@ -8339,12 +8165,6 @@ abstract class AppLocalizations {
   /// **'当前模型'**
   String get settingsAsrLocalCurrentBadge;
 
-  /// No description provided for @settingsAsrLocalTierLightweight.
-  ///
-  /// In zh, this message translates to:
-  /// **'轻量 / 快速'**
-  String get settingsAsrLocalTierLightweight;
-
   /// No description provided for @settingsAsrLocalTierDefault.
   ///
   /// In zh, this message translates to:
@@ -8357,12 +8177,6 @@ abstract class AppLocalizations {
   /// **'旗舰（中文 / 中英）'**
   String get settingsAsrLocalTierFlagship;
 
-  /// No description provided for @settingsAsrLocalTierDialect.
-  ///
-  /// In zh, this message translates to:
-  /// **'粤语 / 方言'**
-  String get settingsAsrLocalTierDialect;
-
   /// No description provided for @settingsAsrLocalTierMultilingual.
   ///
   /// In zh, this message translates to:
@@ -8372,14 +8186,8 @@ abstract class AppLocalizations {
   /// No description provided for @settingsAsrLocalModelUpgraded.
   ///
   /// In zh, this message translates to:
-  /// **'本地引擎模型已升级，需要重新下载'**
+  /// **'当前本地模型不再支持，请改选 Qwen3-ASR-0.6B 或下载受支持模型'**
   String get settingsAsrLocalModelUpgraded;
-
-  /// No description provided for @settingsAsrLocalEmptyHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'尚未下载本地模型；下载后才能本地转写。'**
-  String get settingsAsrLocalEmptyHint;
 
   /// No description provided for @settingsAsrLocalFilesLine.
   ///
@@ -8961,12 +8769,6 @@ abstract class AppLocalizations {
   /// **'已选中'**
   String get settingsAsrProfileSelectedTooltip;
 
-  /// No description provided for @settingsAsrOptionOffSelectTooltip.
-  ///
-  /// In zh, this message translates to:
-  /// **'关闭转写服务'**
-  String get settingsAsrOptionOffSelectTooltip;
-
   /// No description provided for @asrHealthFailedNextStep.
   ///
   /// In zh, this message translates to:
@@ -8978,6 +8780,114 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'{reason}；下一步：{nextStep}'**
   String asrHealthFailedWithNextStep(String reason, String nextStep);
+
+  /// No description provided for @settingsAsrModeOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭'**
+  String get settingsAsrModeOff;
+
+  /// No description provided for @settingsAsrModeLocal.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地模型'**
+  String get settingsAsrModeLocal;
+
+  /// No description provided for @settingsAsrModeCloud.
+  ///
+  /// In zh, this message translates to:
+  /// **'云端 / 自定义'**
+  String get settingsAsrModeCloud;
+
+  /// No description provided for @settingsAsrOffNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'语音转文字已关闭；可随时开启，或继续仅把录音豆当作虚拟麦克风使用。'**
+  String get settingsAsrOffNote;
+
+  /// No description provided for @settingsAsrLocalDownloadRecommended.
+  ///
+  /// In zh, this message translates to:
+  /// **'一键下载推荐模型（{model} · ~{size}）'**
+  String settingsAsrLocalDownloadRecommended(String model, String size);
+
+  /// No description provided for @settingsAsrLocalSwitchDefault.
+  ///
+  /// In zh, this message translates to:
+  /// **'改用推荐模型'**
+  String get settingsAsrLocalSwitchDefault;
+
+  /// No description provided for @settingsAsrManageModels.
+  ///
+  /// In zh, this message translates to:
+  /// **'管理模型（已下载 {downloaded}/{total}）'**
+  String settingsAsrManageModels(int downloaded, int total);
+
+  /// No description provided for @settingsAsrManageModelsTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'管理本地模型'**
+  String get settingsAsrManageModelsTitle;
+
+  /// No description provided for @settingsAsrAdvancedOptions.
+  ///
+  /// In zh, this message translates to:
+  /// **'高级选项'**
+  String get settingsAsrAdvancedOptions;
+
+  /// No description provided for @settingsAsrAdvancedSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'高级设置'**
+  String get settingsAsrAdvancedSettings;
+
+  /// No description provided for @settingsAsrLocalSelectModelHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择已下载模型'**
+  String get settingsAsrLocalSelectModelHint;
+
+  /// No description provided for @settingsAsrProviderBailian.
+  ///
+  /// In zh, this message translates to:
+  /// **'阿里云百炼'**
+  String get settingsAsrProviderBailian;
+
+  /// No description provided for @settingsAsrUnsupportedProfile.
+  ///
+  /// In zh, this message translates to:
+  /// **'不再支持的旧服务（可删除）'**
+  String get settingsAsrUnsupportedProfile;
+
+  /// No description provided for @settingsAsrEditProfileTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'编辑服务'**
+  String get settingsAsrEditProfileTitle;
+
+  /// No description provided for @settingsAsrPrivacyShort.
+  ///
+  /// In zh, this message translates to:
+  /// **'转写时音频会发送到 {host}；'**
+  String settingsAsrPrivacyShort(String host);
+
+  /// No description provided for @settingsAsrAutoSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启后录音时自动转写；关闭后仍可在录音库手动转写单条录音。日常主要用 Typeless 听写时建议关闭，以省电和节省配额。'**
+  String get settingsAsrAutoSubtitle;
+
+  /// No description provided for @settingsAsrAutoNoLocalModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'请先下载本地模型，再开启自动转写'**
+  String get settingsAsrAutoNoLocalModel;
+
+  /// No description provided for @settingsAsrAutoCredentialMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'请先补全当前服务的凭据，再开启自动转写'**
+  String get settingsAsrAutoCredentialMissing;
 }
 
 class _AppLocalizationsDelegate

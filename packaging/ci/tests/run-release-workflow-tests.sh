@@ -847,7 +847,7 @@ if [ -n "$SHA" ] && OUT_TEXT="$(bash "$FIX/packaging/ci/release-assets.sh" stage
     && grep -qF 'pcm2text' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF 'MLX' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF 'safetensors' "$OUT_DIR/RELEASE-NOTES.md" \
-    && grep -qF '0.57–2.47 GB' "$OUT_DIR/RELEASE-NOTES.md" \
+    && grep -qF '0.87–2.47 GB' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF 'arm64' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF 'macOS 14' "$OUT_DIR/RELEASE-NOTES.md" \
     && grep -qF '模型权重' "$OUT_DIR/RELEASE-NOTES.md" \
@@ -1015,7 +1015,7 @@ if [ -n "$SHA" ]; then
   fi
 
   disclosure_index=0
-  for disclosure in 'Corresponding Source' 'MLX' 'safetensors' '0.57–2.47 GB' 'arm64' 'macOS 14'; do
+  for disclosure in 'Corresponding Source' 'MLX' 'safetensors' '0.87–2.47 GB' 'arm64' 'macOS 14'; do
     disclosure_index=$((disclosure_index + 1))
     disclosure_dir="$WORK/assets-missing-disclosure-$disclosure_index"
     cp -R "$OUT_DIR" "$disclosure_dir"

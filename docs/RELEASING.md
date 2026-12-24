@@ -92,7 +92,7 @@ shasum -a 256 -c SHA256SUMS.txt
   `pcm2text_backend_mode` 字段；
 - `RELEASE-NOTES.md` 含“未签名”“未公证”、`SHA256SUMS.txt`、`SOURCE-SHA.txt`、
   `GPL-3.0-only`、`Corresponding Source`、`全部软件依赖均采用 OSI 认可的开源许可`、
-  `pcm2text`、`MLX`、`safetensors`、`0.57–2.47 GB`、`arm64`、`macOS 14`、`模型权重`、
+  `pcm2text`、`MLX`、`safetensors`、`0.87–2.47 GB`、`arm64`、`macOS 14`、`模型权重`、
   `真机`、源码归档名、release tag、source SHA 与 `VERSION+BUILD_NUMBER` 等必备披露，且
   没有未替换占位符；GPLv3 §6 对应源码说明由 `release-notes-template.md` 模板渲染保留
   （校验器只检查上述必备披露字符串）；

@@ -935,8 +935,6 @@ func testModelConfig() {
 
         let familyCases: [(String, ModelFamily, Bool, Bool)] = [
             ("qwen3_asr", .qwen3ASR, true, false),
-            ("glmasr", .glmASR, false, false),
-            ("cohere_asr_v2", .cohereTranscribe2, false, true),
             ("whisper", .whisper, false, true),
         ]
         for (type, family, contextSupported, punctuationDefault) in familyCases {
@@ -949,6 +947,17 @@ func testModelConfig() {
                 CHECK_EQUAL(descriptor.family.defaultsChinesePunctuation, punctuationDefault, "\(type) punctuation default")
             } else {
                 CHECK(false, "\(type) should parse")
+            }
+        }
+
+        for removedType in ["glmasr", "cohere_asr_v2"] {
+            let dir = try workspace.directory("removed-remote-\(removedType)")
+            try Data("{\"model_type\":\"\(removedType)\"}".utf8)
+                .write(to: dir.appendingPathComponent("config.json"))
+            if case .failure(let error) = inspectModelDirectory(dir.path) {
+                CHECK_EQUAL(error, .unsupportedModelType(removedType), "removed \(removedType) rejected")
+            } else {
+                CHECK(false, "removed family \(removedType) should be rejected")
             }
         }
 
@@ -1113,13 +1122,8 @@ func testModelConfig() {
         nil,
         "multi-chunk summed tokens crossing the per-chunk cap are not truncation"
     )
-    CHECK_EQUAL(familySingleChunkSeconds(.cohereTranscribe2), .infinity, "cohere always runs one chunk")
-    CHECK_EQUAL(familySingleChunkSeconds(.glmASR), 28, "glm single-chunk seconds")
     CHECK_EQUAL(familySingleChunkSeconds(.whisper), 30, "whisper single-chunk seconds")
     CHECK_EQUAL(familySingleChunkSeconds(.qwen3ASR), 1200, "qwen single-chunk seconds")
-    CHECK(isSingleChunkTranscription(family: .cohereTranscribe2, audioDurationSeconds: 100000), "cohere is always single chunk")
-    CHECK(isSingleChunkTranscription(family: .glmASR, audioDurationSeconds: 28), "glm at single-chunk boundary")
-    CHECK(!isSingleChunkTranscription(family: .glmASR, audioDurationSeconds: 28.001), "glm multi-chunk after boundary")
     CHECK(isSingleChunkTranscription(family: .whisper, audioDurationSeconds: 30), "whisper at single-chunk boundary")
     CHECK(!isSingleChunkTranscription(family: .whisper, audioDurationSeconds: 30.001), "whisper multi-chunk after boundary")
     CHECK(isSingleChunkTranscription(family: .qwen3ASR, audioDurationSeconds: 1200), "qwen at single-chunk boundary")
@@ -1147,14 +1151,14 @@ func testLanguageMapper() {
         }
     }
 
-    for family in ["qwen3_asr", "glmasr", "whisper", "unknown_family"] {
+    for family in ["qwen3_asr", "whisper", "unknown_family"] {
         expectSuccess("auto", family, nil, "\(family) auto")
         expectSuccess(" AUTO ", family, nil, "\(family) auto trimmed case")
         expectFailure("   ", family, "\(family) blank language")
         expectFailure("", family, "\(family) empty language")
         expectSuccess(" Klingon ", family, "Klingon", "\(family) unknown passes through trimmed")
     }
-    for family in ["qwen3_asr", "glmasr", "whisper"] {
+    for family in ["qwen3_asr", "whisper"] {
         let mappings: [(String, String)] = [
             ("zh", "Chinese"),
             ("ZH", "Chinese"),
@@ -1250,73 +1254,10 @@ func testLanguageMapper() {
         }
     }
 
-    let cohereCodes = ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"]
-    for code in cohereCodes {
-        CHECK(LanguageMapper.cohereLanguages.contains(code), "cohere language set contains \(code)")
-        expectSuccess(code, "cohere_asr_v2", code, "cohere ISO \(code)")
-        expectSuccess(code.uppercased(), "cohere_asr_v2", code, "cohere ISO case \(code)")
-    }
-    let cohereAliases: [(String, String)] = [
-        ("arabic", "ar"),
-        ("german", "de"),
-        ("deutsch", "de"),
-        ("greek", "el"),
-        ("english", "en"),
-        ("spanish", "es"),
-        ("espanol", "es"),
-        ("french", "fr"),
-        ("francais", "fr"),
-        ("italian", "it"),
-        ("japanese", "ja"),
-        ("korean", "ko"),
-        ("dutch", "nl"),
-        ("polish", "pl"),
-        ("portuguese", "pt"),
-        ("vietnamese", "vi"),
-        ("chinese", "zh"),
-        ("mandarin", "zh"),
-        (chineseAlias, "zh"),
-    ]
-    for (raw, expected) in cohereAliases {
-        expectSuccess(raw, "cohere_asr_v2", expected, "cohere alias \(raw)")
-    }
-    for rejected in ["zh-CN", "zh_CN", "en-US", "en_GB", "ru", "Russian", "klingon", "bad lang!"] {
-        expectFailure(rejected, "cohere_asr_v2", "cohere rejects \(rejected)")
-    }
-    CHECK_EQUAL(LanguageMapper.cohereISO("auto"), "auto", "cohereISO auto")
-    CHECK_EQUAL(LanguageMapper.cohereISO(" AUTO "), "auto", "cohereISO auto trimmed")
-    CHECK_EQUAL(LanguageMapper.cohereISO("zh"), "zh", "cohereISO code")
-    CHECK_EQUAL(LanguageMapper.cohereISO("Chinese"), "zh", "cohereISO alias")
-    CHECK_EQUAL(LanguageMapper.cohereISO("ru"), nil, "cohereISO invalid")
-    CHECK_EQUAL(LanguageMapper.cohereISO("zh-CN"), nil, "cohereISO locale variant invalid")
     CHECK(LanguageMapper.isAuto(" Auto "), "isAuto trims and lowercases")
     CHECK(!LanguageMapper.isAuto("auto!"), "isAuto rejects prefix")
 
-    // Direct behavioral contract for the guard used by MLXBackend's Cohere
-    // path: invalid codes must fail closed instead of reaching the model.
-    if case .success(let value) = LanguageMapper.cohereModelLanguage(nil) {
-        CHECK_EQUAL(value, "auto", "cohere model language nil is auto")
-    } else {
-        CHECK(false, "cohere model language nil should succeed")
-    }
-    if case .success(let value) = LanguageMapper.cohereModelLanguage("") {
-        CHECK_EQUAL(value, "auto", "cohere model language empty is auto")
-    } else {
-        CHECK(false, "cohere model language empty should succeed")
-    }
-    if case .success(let value) = LanguageMapper.cohereModelLanguage("ZH") {
-        CHECK_EQUAL(value, "zh", "cohere model language lowercases ISO code")
-    } else {
-        CHECK(false, "cohere model language uppercase ISO should succeed")
-    }
-    for invalid in ["ru", "zh-CN", "auto", "Chinese", " zh "] {
-        if case .failure(let error) = LanguageMapper.cohereModelLanguage(invalid) {
-            CHECK_EQUAL(error, .invalidLanguage, "cohere model language rejects \(invalid)")
-            CHECK_EQUAL(error.message, "invalid language", "cohere model language message \(invalid)")
-        } else {
-            CHECK(false, "cohere model language should reject \(invalid)")
-        }
-    }
+
 }
 
 func testPunctuation() {
@@ -1338,13 +1279,11 @@ func testPunctuation() {
         }
     }
 
-    CHECK(PunctuationNormalizer.defaultEnabled(family: "cohere_asr_v2"), "cohere default punctuation on")
     CHECK(PunctuationNormalizer.defaultEnabled(family: "whisper"), "whisper default punctuation on")
     CHECK(!PunctuationNormalizer.defaultEnabled(family: "qwen3_asr"), "qwen default punctuation off")
-    CHECK(!PunctuationNormalizer.defaultEnabled(family: "glmasr"), "glm default punctuation off")
     CHECK(!PunctuationNormalizer.defaultEnabled(family: "unknown"), "unknown default punctuation off")
 
-    for family in ["cohere_asr_v2", "whisper", "qwen3_asr", "glmasr"] {
+    for family in ["whisper", "qwen3_asr"] {
         let expectedDefault = PunctuationNormalizer.defaultEnabled(family: family)
         expectOption(nil, family, expectedDefault, "\(family) nil default")
         expectOption("", family, expectedDefault, "\(family) empty default")
@@ -1698,45 +1637,13 @@ func testSourceOfflineContract() {
         let mlxSource = try readSource("Sources/pcm2text/MLXBackend.swift")
         CHECK_CONTAINS(mlxSource, "source: \"mlx\"", "MLX backend reports source mlx")
         CHECK_CONTAINS(mlxSource, "Qwen3ASRModel.fromModelDirectory", "qwen local directory loader")
-        CHECK_CONTAINS(mlxSource, "GLMASRModel.fromModelDirectory", "glm local directory loader")
-        let glmGenerateCalls = mlxSource.components(separatedBy: "glm.generate(").count - 1
-        CHECK_EQUAL(glmGenerateCalls, 1, "glm has a single generate call site")
-        if let glmCase = mlxSource.range(of: "case .glm(let glm):"),
-           let cohereCase = mlxSource.range(of: "case .cohere(let cohere):"),
-           glmCase.lowerBound < cohereCase.lowerBound
-        {
-            let glmBranch = String(mlxSource[glmCase.lowerBound..<cohereCase.lowerBound])
-            CHECK_CONTAINS(
-                glmBranch,
-                "let parameters = glm.defaultGenerationParameters",
-                "glm uses default generation parameters"
-            )
-            CHECK_CONTAINS(
-                glmBranch,
-                "max(parameters.maxTokens, 512)",
-                "glm raises per-chunk generation budget to 512"
-            )
-            let glmChunkedCall = try containsRegex(
-                "glm\\.generate\\(\\s*audio:\\s*audio,\\s*generationParameters:\\s*requestParameters\\s*\\)",
-                in: glmBranch
-            )
-            CHECK(glmChunkedCall, "glm uses chunking generate(audio:generationParameters:) overload")
-            let glmUnchunkedCall = try containsRegex(
-                "glm\\.generate\\(\\s*audio:[^)]*\\b(maxTokens|temperature|topP|topK|verbose)\\s*:",
-                in: glmBranch
-            )
-            CHECK(!glmUnchunkedCall, "glm never calls the unchunked low-level generate overload")
-        } else {
-            CHECK(false, "glm branch present before cohere branch")
-        }
-        CHECK_CONTAINS(mlxSource, "CohereTranscribe2Model.fromModelDirectory", "cohere local directory loader")
+        CHECK_NOT_CONTAINS(mlxSource, "GLMASRModel", "removed GLM loader is gone")
+        CHECK_NOT_CONTAINS(mlxSource, "CohereTranscribe2Model", "removed Cohere loader is gone")
         CHECK_CONTAINS(mlxSource, "WhisperModel.fromDirectory", "whisper local directory loader")
         CHECK_CONTAINS(mlxSource, "validateOfflineModelFiles(descriptor)", "whisper offline preflight call")
         let modelConfigSource = try readSource("Sources/pcm2text/ModelConfig.swift")
         CHECK_CONTAINS(modelConfigSource, "\"tokenizer.json\"", "whisper tokenizer fail-closed check")
         CHECK_CONTAINS(modelConfigSource, "missingRequiredFile(name)", "whisper missing tokenizer error")
-        CHECK_CONTAINS(mlxSource, "LanguageMapper.cohereModelLanguage(language)", "cohere language guard")
-        CHECK_CONTAINS(mlxSource, "throw BackendError.transcriptionFailed(error.message)", "cohere guard throws")
         CHECK_CONTAINS(mlxSource, "truncationNotice(", "mlx backend computes truncation notice")
         CHECK_CONTAINS(mlxSource, "singleChunk: singleChunk", "mlx backend passes single-chunk scope")
         CHECK_CONTAINS(mlxSource, "isSingleChunkTranscription(", "mlx backend derives single-chunk scope from duration")
@@ -1750,14 +1657,6 @@ func testSourceOfflineContract() {
         } else {
             CHECK(false, "whisper fail-closed ordering")
         }
-        if let cohereGuard = mlxSource.range(of: "LanguageMapper.cohereModelLanguage(language)"),
-           let cohereGenerate = mlxSource.range(of: "let output = try cohere.generate(")
-        {
-            CHECK(cohereGuard.lowerBound < cohereGenerate.lowerBound, "cohere guard runs before generate")
-        } else {
-            CHECK(false, "cohere guard ordering")
-        }
-
         // Every release marker required by packaging/verify-r4.sh must be a
         // literal in the pure-core or MLX sources, and legacy markers must not.
         let requiredMarkers = [

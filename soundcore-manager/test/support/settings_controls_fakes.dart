@@ -131,6 +131,9 @@ class SettingsControlsController extends RecorderController {
       activeProfileId: profileId,
       clearActiveProfileId: profileId == null,
     );
+    if (profileId == null && asrEnabled) {
+      asrEnabled = false;
+    }
     notifyListeners();
     return true;
   }

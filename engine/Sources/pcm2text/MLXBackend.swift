@@ -4,8 +4,6 @@ import MLXAudioSTT
 
 private enum LoadedMLXModel {
     case qwen(Qwen3ASRModel)
-    case glm(GLMASRModel)
-    case cohere(CohereTranscribe2Model)
     case whisper(WhisperModel)
 }
 
@@ -77,12 +75,6 @@ final class MLXBackend: TranscriptionBackend {
                 case .qwen3ASR:
                     let loadedModel = try await Qwen3ASRModel.fromModelDirectory(modelURL)
                     value = .qwen(loadedModel)
-                case .glmASR:
-                    let loadedModel = try await GLMASRModel.fromModelDirectory(modelURL)
-                    value = .glm(loadedModel)
-                case .cohereTranscribe2:
-                    let loadedModel = try await CohereTranscribe2Model.fromModelDirectory(modelURL)
-                    value = .cohere(loadedModel)
                 case .whisper:
                     let loadedModel = try await WhisperModel.fromDirectory(modelURL)
                     value = .whisper(loadedModel)
@@ -134,10 +126,6 @@ final class MLXBackend: TranscriptionBackend {
         switch model {
         case .qwen:
             family = .qwen3ASR
-        case .glm:
-            family = .glmASR
-        case .cohere:
-            family = .cohereTranscribe2
         case .whisper:
             family = .whisper
         }
@@ -190,61 +178,6 @@ final class MLXBackend: TranscriptionBackend {
                 repetitionContextSize: parameters.repetitionContextSize
             )
             return (output, parameters.maxTokens)
-        case .glm(let glm):
-            let parameters = glm.defaultGenerationParameters
-            let effectiveMaxTokens = max(parameters.maxTokens, 512)
-            let requestParameters = STTGenerateParameters(
-                maxTokens: effectiveMaxTokens,
-                temperature: parameters.temperature,
-                topP: parameters.topP,
-                topK: parameters.topK,
-                verbose: parameters.verbose,
-                language: parameters.language,
-                chunkDuration: parameters.chunkDuration,
-                minChunkDuration: parameters.minChunkDuration,
-                repetitionPenalty: parameters.repetitionPenalty,
-                repetitionContextSize: parameters.repetitionContextSize,
-                kvBits: parameters.kvBits,
-                kvGroupSize: parameters.kvGroupSize,
-                quantizedKVStart: parameters.quantizedKVStart,
-                task: parameters.task
-            )
-            let output = glm.generate(
-                audio: audio,
-                generationParameters: requestParameters
-            )
-            return (output, effectiveMaxTokens)
-        case .cohere(let cohere):
-            let parameters = cohere.defaultGenerationParameters
-            let cohereLanguage: String
-            switch LanguageMapper.cohereModelLanguage(language) {
-            case .success(let value):
-                cohereLanguage = value
-            case .failure(let error):
-                throw BackendError.transcriptionFailed(error.message)
-            }
-            let requestParameters = STTGenerateParameters(
-                maxTokens: parameters.maxTokens,
-                temperature: parameters.temperature,
-                topP: parameters.topP,
-                topK: parameters.topK,
-                verbose: false,
-                language: cohereLanguage,
-                chunkDuration: parameters.chunkDuration,
-                minChunkDuration: parameters.minChunkDuration,
-                repetitionPenalty: parameters.repetitionPenalty,
-                repetitionContextSize: parameters.repetitionContextSize,
-                kvBits: parameters.kvBits,
-                kvGroupSize: parameters.kvGroupSize,
-                quantizedKVStart: parameters.quantizedKVStart,
-                task: parameters.task
-            )
-            let output = try cohere.generate(
-                audio: audio,
-                generationParameters: requestParameters,
-                options: CohereTranscribe2Options()
-            )
-            return (output, requestParameters.maxTokens)
         case .whisper(let whisper):
             let parameters = whisper.defaultGenerationParameters
             let requestParameters = STTGenerateParameters(

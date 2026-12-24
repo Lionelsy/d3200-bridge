@@ -2266,7 +2266,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Off by default: recordings keep only the original .opus; playback and sharing generate .ogg on demand, and transcription is handled by the ASR service. When on, new recordings also generate a 48 kHz WAV (about 5.76 MB/min). Existing WAV copies can still be deleted in “Clean up WAV copies”.';
 
   @override
-  String get settingsSectionAsr => 'Live transcription';
+  String get settingsSectionAsr => 'Speech to text';
 
   @override
   String get settingsSectionAudioPipeline => 'Audio pipeline';
@@ -2754,52 +2754,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get asrSettingsKeyHintKeychain =>
-      'Saved in Keychain; leave blank to keep it';
-
-  @override
-  String get asrSettingsKeyHintFile =>
-      'Keychain unavailable: saved to a 0600 file in the app container; leave blank to keep it';
-
-  @override
-  String get asrSettingsKeyHintMemory =>
-      'Keychain and container file both unavailable: the key is kept in memory only for this run and must be re-entered after restart';
-
-  @override
-  String get asrSettingsKeyHintNone =>
-      'Not set (leave blank if the server does not require auth)';
-
-  @override
-  String get asrSettingsSwitchTitle => 'Live transcription';
-
-  @override
-  String get asrSettingsChecking => 'Checking…';
-
-  @override
-  String get asrSettingsRecheckAction => 'Recheck service';
-
-  @override
-  String get asrSettingsRecheckHint =>
-      'Checks connectivity only; it does not turn on transcription or start the service.';
-
-  @override
-  String get asrSettingsConfigureFirstHint =>
-      'Enter the ASR service URL below first (for example http://127.0.0.1:8390); the switch becomes available after saving. Recording is unaffected when no service is configured or the service is unreachable.';
-
-  @override
-  String get asrSettingsKeyStorageFileNote =>
-      'macOS Keychain is currently unavailable (common in ad-hoc signed sandboxes); the API Key is saved to a 0600 file in the app container (readable only by the current user), so it does not need to be re-entered after restarting the app.';
-
-  @override
-  String get asrSettingsKeyStorageMemoryNote =>
-      'macOS Keychain and the app container file are both unavailable; the API Key is kept only in this process memory and is not written to disk, so it must be re-entered after restarting the app.';
+  String get asrSettingsSwitchTitle => 'Auto-transcribe recordings';
 
   @override
   String get asrSettingsLoadingConfig => 'Loading service configuration…';
-
-  @override
-  String get asrSettingsPresetHint =>
-      'Quick presets only fill the service URL, model, protocol, and transfer mode: the URL must not include /v1; the OpenAI preset clears the language field, and other presets keep what you entered; the native /inference protocol is fixed to batch and needs no key. All other fields remain editable.';
 
   @override
   String get asrSettingsBaseUrlLabel => 'Service URL';
@@ -2844,20 +2802,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get asrSettingsTimeoutLabel => 'Request timeout (ms)';
 
   @override
-  String get asrSettingsUnsavedChanges => 'Unsaved changes';
-
-  @override
   String get asrSettingsTesting => 'Testing…';
 
   @override
   String get asrSettingsTestAction => 'Send test audio';
 
   @override
-  String get asrSettingsSaveAction => 'Save service config';
-
-  @override
-  String get asrSettingsBodyNote =>
-      'Audio is sent to the ASR service configured above. If transcription fails, the service is unreachable, or the switch is off, recording, the virtual microphone, and the Typeless chain are unaffected. Choosing “Transcribe / Transcribe again” for a local recording also uploads it to the configured service (even when the live switch is off). “Send test audio” makes one real upload of a 1.5 s code-generated tone to the current form address; it does not turn on the switch and does not mean streaming mode works.';
+  String get asrSettingsSaveAction => 'Save';
 
   @override
   String get asrSettingsSubtitleUnconfigured =>
@@ -5020,18 +4971,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get exportUnsupportedFormat => 'Unsupported file format';
 
   @override
-  String get settingsAsrHubTitle => 'Transcription service';
-
-  @override
-  String get settingsAsrOptionOff => 'Off';
-
-  @override
-  String get settingsAsrGroupCloud => 'Cloud services';
-
-  @override
-  String get settingsAsrGroupLocal => 'Local engines';
-
-  @override
   String get settingsAsrAddProfile => 'Add service';
 
   @override
@@ -5075,22 +5014,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsAsrProviderXfyunRtasr => 'iFlytek Realtime';
-
-  @override
-  String get settingsAsrProviderDashscopeParaformer =>
-      'Alibaba DashScope Realtime';
-
-  @override
-  String get settingsAsrProviderDashscopeQwenAsr => 'Alibaba DashScope Batch';
-
-  @override
-  String get settingsAsrProviderDeepgram => 'Deepgram';
-
-  @override
-  String get settingsAsrProviderElevenLabs => 'ElevenLabs';
-
-  @override
-  String get settingsAsrProviderTogetherRealtime => 'Together Realtime';
 
   @override
   String get settingsAsrProfileEditTooltip => 'Edit';
@@ -5185,35 +5108,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsAsrDeleteConfirmAction => 'Delete';
 
   @override
-  String get settingsAsrNoProfiles => 'No services added yet';
+  String get settingsAsrNoProfiles => 'No cloud or custom services yet';
 
   @override
-  String get settingsAsrPrivacyTitle => 'Privacy';
-
-  @override
-  String settingsAsrPrivacyBody(String host) {
-    return 'Transcription sends audio to $host. Off means no automatic connection; Recheck service sends one connectivity check.';
-  }
-
-  @override
-  String get settingsAsrPrivacyAudio =>
-      'Sent: 16 kHz mono audio during transcription (48 kHz for OpenAI streaming), plus a 1.5 s synthetic test tone (no voice) when you run a test.';
-
-  @override
-  String get settingsAsrPrivacyWhen =>
-      'When: during a recording, transcription from the detail page, Send test audio, or Recheck service. Off means no automatic connection.';
-
-  @override
-  String get settingsAsrPrivacyCredentials =>
-      'Credentials: keychain, falling back to a 0600 file in the app container, then memory only (re-enter after restart); logs never include keys or audio.';
-
-  @override
-  String settingsAsrPrivacyRetention(String provider) {
-    return 'Retention: audio retention and terms are set by $provider.';
-  }
-
-  @override
-  String get settingsAsrPrivacyPolicyLink => 'View privacy policy';
+  String get settingsAsrPrivacyPolicyLink => 'Privacy policy';
 
   @override
   String get settingsAsrLocalPrivacyNote =>
@@ -5221,9 +5119,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsAsrLocalProfileLabel => 'Built-in local engine';
-
-  @override
-  String get settingsAsrLocalSettingsTitle => 'Local engine settings';
 
   @override
   String settingsAsrLocalEngineStatus(String state) {
@@ -5243,7 +5138,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsAsrLocalEngineStateFailed => 'Failed';
 
   @override
-  String get settingsAsrLocalReleaseNow => 'Release now';
+  String get settingsAsrLocalReleaseNow => 'Release memory';
 
   @override
   String get settingsAsrLocalReleaseDone => 'Local engine memory released.';
@@ -5255,27 +5150,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsAsrLocalCurrentBadge => 'Current model';
 
   @override
-  String get settingsAsrLocalTierLightweight => 'Lightweight / fast';
-
-  @override
   String get settingsAsrLocalTierDefault => 'Default (Chinese / mixed)';
 
   @override
   String get settingsAsrLocalTierFlagship => 'Flagship (Chinese / mixed)';
 
   @override
-  String get settingsAsrLocalTierDialect => 'Cantonese / dialects';
-
-  @override
   String get settingsAsrLocalTierMultilingual => 'Multilingual';
 
   @override
   String get settingsAsrLocalModelUpgraded =>
-      'Local engine models were upgraded. Download them again.';
-
-  @override
-  String get settingsAsrLocalEmptyHint =>
-      'No local model downloaded yet. Download a model to use local transcription.';
+      'The current local model is no longer supported. Choose Qwen3-ASR-0.6B or download a supported model.';
 
   @override
   String settingsAsrLocalFilesLine(int count) {
@@ -5654,10 +5539,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsAsrProfileSelectedTooltip => 'Selected';
 
   @override
-  String get settingsAsrOptionOffSelectTooltip =>
-      'Turn off transcription service';
-
-  @override
   String get asrHealthFailedNextStep =>
       'Check the configuration and use Recheck service, or send test audio to verify the service';
 
@@ -5665,4 +5546,69 @@ class AppLocalizationsEn extends AppLocalizations {
   String asrHealthFailedWithNextStep(String reason, String nextStep) {
     return '$reason. Next: $nextStep';
   }
+
+  @override
+  String get settingsAsrModeOff => 'Off';
+
+  @override
+  String get settingsAsrModeLocal => 'Local';
+
+  @override
+  String get settingsAsrModeCloud => 'Cloud';
+
+  @override
+  String get settingsAsrOffNote =>
+      'Transcription is off. Enable it anytime, or keep using the device as a microphone.';
+
+  @override
+  String settingsAsrLocalDownloadRecommended(String model, String size) {
+    return 'Download recommended model ($model, ~$size)';
+  }
+
+  @override
+  String get settingsAsrLocalSwitchDefault => 'Use recommended model';
+
+  @override
+  String settingsAsrManageModels(int downloaded, int total) {
+    return 'Manage models ($downloaded/$total downloaded)';
+  }
+
+  @override
+  String get settingsAsrManageModelsTitle => 'Manage local models';
+
+  @override
+  String get settingsAsrAdvancedOptions => 'Advanced options';
+
+  @override
+  String get settingsAsrAdvancedSettings => 'Advanced settings';
+
+  @override
+  String get settingsAsrLocalSelectModelHint => 'Choose a downloaded model';
+
+  @override
+  String get settingsAsrProviderBailian => 'Alibaba Bailian';
+
+  @override
+  String get settingsAsrUnsupportedProfile =>
+      'Unsupported legacy service (can be deleted)';
+
+  @override
+  String get settingsAsrEditProfileTitle => 'Edit service';
+
+  @override
+  String settingsAsrPrivacyShort(String host) {
+    return 'Audio is sent to $host during transcription;';
+  }
+
+  @override
+  String get settingsAsrAutoSubtitle =>
+      'Auto-transcribe when on; transcribe manually in Library when off. Keep off for Typeless to save power/quota.';
+
+  @override
+  String get settingsAsrAutoNoLocalModel =>
+      'Download a local model before enabling auto-transcription';
+
+  @override
+  String get settingsAsrAutoCredentialMissing =>
+      'Complete the service credentials before enabling auto-transcription';
 }

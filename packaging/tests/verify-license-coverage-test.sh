@@ -728,40 +728,28 @@ expect_fail_mentions "every THIRD-PARTY LICENSES file reference is enforced" "$T
 
 # 9l. Model catalog entries (ids, source, format, sizes, revisions).
 make_tree "$T"
-replace_fixed "$T/THIRD-PARTY.md" "cohere-transcribe-2.0-nano-8bit" "cohere-removed"
 replace_fixed "$T/THIRD-PARTY.md" "qwen3-asr-0.6b-8bit" "qwen06-removed"
 replace_fixed "$T/THIRD-PARTY.md" "qwen3-asr-1.7b-8bit" "qwen17-removed"
-replace_fixed "$T/THIRD-PARTY.md" "glm-asr-nano-2512-4bit" "glm-removed"
 replace_fixed "$T/THIRD-PARTY.md" "whisper-large-v3-turbo-asr-8bit" "whisper-removed"
 replace_fixed "$T/THIRD-PARTY.md" "mlx-community" "other-community"
 replace_fixed "$T/THIRD-PARTY.md" "safetensors" "weightsbin"
-replace_fixed "$T/THIRD-PARTY.md" "568,348,043 B" "0 B"
 replace_fixed "$T/THIRD-PARTY.md" "1,010,771,234 B" "0 B"
 replace_fixed "$T/THIRD-PARTY.md" "2,467,856,503 B" "0 B"
-replace_fixed "$T/THIRD-PARTY.md" "1,288,403,898 B" "0 B"
 replace_fixed "$T/THIRD-PARTY.md" "868,345,830 B" "0 B"
-replace_fixed "$T/THIRD-PARTY.md" "a672c2ff33b580749bd81473b4526a1a0b021e9f" "0000000000000000000000000000000000000000"
 replace_fixed "$T/THIRD-PARTY.md" "89e96d92ba34aca20b3e29fb10cc284097d1219f" "0000000000000000000000000000000000000000"
 replace_fixed "$T/THIRD-PARTY.md" "a8379a2e2f9e313c9292cdf1af4055ab56d50d55" "0000000000000000000000000000000000000000"
-replace_fixed "$T/THIRD-PARTY.md" "35553fa5bebfcc3ece3ce7d47b98827cb0ac9eef" "0000000000000000000000000000000000000000"
 replace_fixed "$T/THIRD-PARTY.md" "f0fca477e0a885ef4a61088d6cbbc8fc25e53268" "0000000000000000000000000000000000000000"
 expect_fail_mentions "THIRD-PARTY.md model catalog assertions are enforced" "$T" \
-  "THIRD-PARTY.md lists model cohere-transcribe-2.0-nano-8bit" \
   "THIRD-PARTY.md lists model qwen3-asr-0.6b-8bit" \
   "THIRD-PARTY.md lists model qwen3-asr-1.7b-8bit" \
-  "THIRD-PARTY.md lists model glm-asr-nano-2512-4bit" \
   "THIRD-PARTY.md lists model whisper-large-v3-turbo-asr-8bit" \
   "THIRD-PARTY.md names the mlx-community model source" \
   "THIRD-PARTY.md describes safetensors model weights" \
-  "THIRD-PARTY.md records model size 568,348,043 B" \
   "THIRD-PARTY.md records model size 1,010,771,234 B" \
   "THIRD-PARTY.md records model size 2,467,856,503 B" \
-  "THIRD-PARTY.md records model size 1,288,403,898 B" \
   "THIRD-PARTY.md records model size 868,345,830 B" \
-  "THIRD-PARTY.md records Cohere model revision" \
   "THIRD-PARTY.md records Qwen3-ASR-0.6B model revision" \
   "THIRD-PARTY.md records Qwen3-ASR-1.7B model revision" \
-  "THIRD-PARTY.md records GLM-ASR model revision" \
   "THIRD-PARTY.md records Whisper model revision"
 
 # 9m. Obsolete transcribe.cpp / ggml / miniz / silero_vad / GGUF / old-model
@@ -772,6 +760,9 @@ cat >> "$T/THIRD-PARTY.md" <<'STALE'
 stale transcribe.cpp ggml miniz silero_vad GGUF .gguf handy-computer/
 transcribe-native-0.6.0 whisper-base-q8_0 qwen3-asr-0.6b-q4km
 qwen3-asr-1.7b-q4km whisper-large-v3-turbo-q5km
+cohere-transcribe-2.0-nano-8bit glm-asr-nano-2512-4bit 568,348,043 B
+1,288,403,898 B a672c2ff33b580749bd81473b4526a1a0b021e9f
+35553fa5bebfcc3ece3ce7d47b98827cb0ac9eef
 STALE
 expect_fail_mentions "obsolete engine and model references are rejected" "$T" \
   "THIRD-PARTY.md no longer lists transcribe.cpp" \
@@ -785,7 +776,13 @@ expect_fail_mentions "obsolete engine and model references are rejected" "$T" \
   "THIRD-PARTY.md no longer lists old model whisper-base-q8_0" \
   "THIRD-PARTY.md no longer lists old model qwen3-asr-0.6b-q4km" \
   "THIRD-PARTY.md no longer lists old model qwen3-asr-1.7b-q4km" \
-  "THIRD-PARTY.md no longer lists old model whisper-large-v3-turbo-q5km"
+  "THIRD-PARTY.md no longer lists old model whisper-large-v3-turbo-q5km" \
+  "THIRD-PARTY.md no longer lists removed model cohere-transcribe-2.0-nano-8bit" \
+  "THIRD-PARTY.md no longer lists removed model glm-asr-nano-2512-4bit" \
+  "THIRD-PARTY.md no longer records removed model size 568,348,043 B" \
+  "THIRD-PARTY.md no longer records removed model size 1,288,403,898 B" \
+  "THIRD-PARTY.md no longer records removed model revision a672c2ff33b580749bd81473b4526a1a0b021e9f" \
+  "THIRD-PARTY.md no longer records removed model revision 35553fa5bebfcc3ece3ce7d47b98827cb0ac9eef"
 
 # 9n. Root LICENSE boundary: holder, upstream MIT attribution, scope, OSI and
 # image/brand-rights exclusion.

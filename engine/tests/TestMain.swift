@@ -49,7 +49,6 @@ struct TestMain {
             TestEntry(name: "loading and warmup 503", body: testLoadingAndWarmup503),
             TestEntry(name: "health auth and routing", body: testHealthAuthAndRouting),
             TestEntry(name: "inference language and context", body: testInferenceLanguageAndContext),
-            TestEntry(name: "cohere language validation", body: testCohereLanguageValidation),
             TestEntry(name: "punctuation integration", body: testPunctuationIntegration),
             TestEntry(name: "multipart and WAV integration", body: testMultipartAndWAVIntegration),
             TestEntry(name: "raw protocol and limits", body: testRawProtocolAndLimits),

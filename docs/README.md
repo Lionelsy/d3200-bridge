@@ -38,7 +38,7 @@
 
 ## 示例
 
-实时转写是可选功能，提供多服务配置中心，支持内置本地引擎（独立 helper `pcm2text`，Swift MLX 实现，仅 Apple Silicon arm64 / macOS 14.0+，随 App 分发 `Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib`；用户按需下载 5 档 OSI 许可的 `mlx-community` MLX safetensors 模型目录，约 0.57–2.47 GB）、OpenAI 兼容、原生 `/inference` 与多家云端服务商适配器（内置 17 条预设）；云端适配器仅通过本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端验证；除内置本地 helper `pcm2text` 外，仓库与安装包不内置云端 ASR 服务端或模型权重（`*.safetensors` 权重文件不入库），模型文件只在用户明确操作时按固定文件清单下载到 App 沙箱容器并逐文件校验字节数与 SHA-256，整体提交后写入 `manifest.json`。以下示例仅供自行搭建本地 ASR 服务时参考，不随安装包打包。
+语音转文字是可选功能，设置页提供「关闭 / 本地模型 / 云端 / 自定义」三档模式、服务列表与弹窗编辑，支持内置本地引擎（独立 helper `pcm2text`，Swift MLX 实现，仅 Apple Silicon arm64 / macOS 14.0+，随 App 分发 `Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib`；用户按需下载 3 档 OSI 许可的 `mlx-community` MLX safetensors 模型目录，约 0.87–2.47 GB）、OpenAI 兼容（含阿里云百炼）、原生 `/inference` 与火山 / 讯飞云端适配器（内置 13 条预设）；云端适配器仅通过本地假服务完成离线契约测试，未使用真实服务账号或真实网络做端到端验证；除内置本地 helper `pcm2text` 外，仓库与安装包不内置云端 ASR 服务端或模型权重（`*.safetensors` 权重文件不入库），模型文件只在用户明确操作时按固定文件清单下载到 App 沙箱容器并逐文件校验字节数与 SHA-256，整体提交后写入 `manifest.json`。以下示例仅供自行搭建本地 ASR 服务时参考，不随安装包打包。
 
 | 路径 | 受众 | 语言 | 用途 |
 |---|---|---|---|
@@ -62,7 +62,7 @@
 
 许可要点：自有代码与文档采用 MIT（Copyright (c) 2026 Lionelsy，含 `engine/` 的 `pcm2text` helper）；上游 `soundcore-manager/` 保持 MIT（Copyright (c) 2026 Rocky Shi），许可见 [soundcore-manager/LICENSE](../soundcore-manager/LICENSE)；`blackhole-src/` 中可构建驱动的代码与构建文件为 GPL-3.0-only，上游文档与品牌素材不由本项目重新许可（其中 `blackhole-src/README.md` 是本项目重写的驱动说明、按 MIT 授权，不属于“上游文档与品牌素材不重新许可”之列），许可见 [blackhole-src/LICENSE](../blackhole-src/LICENSE) 与 [blackhole-src/NOTICE](../blackhole-src/NOTICE)；图片与品牌素材不在本项目 MIT 或 GPL-3.0-only 授予范围内。分发驱动二进制须按 GPLv3 §6 随包提供对应源码或书面 offer，同一 Release 随附固定 tag 源码归档、`LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES.tar.gz`。
 
-当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生依赖 `LICENSES/native-dependencies.tsv`；后者对应 `engine/Package.resolved` 固定的 SwiftPM 传递依赖：`mlx-swift` 0.33.1、`mlx-audio-swift` v0.2.2、`swift-transformers`、`swift-huggingface`、`swift-jinja`、`swift-crypto`、`swift-asn1`、`swift-collections`、`swift-numerics`、`EventSource`、`yyjson` 与 `zstd`，许可为 MIT / Apache-2.0 / BSD-3-Clause；`Cmlx.xcframework` 内包含 MLX / mlx-c、{fmt}、nlohmann/json、PocketFFT（MIT / BSD-3-Clause）与 metal-cpp（Apache-2.0）；`swift-crypto` 内的 BoringSSL 源码声明为 Apache-2.0（部分文件 ISC），macOS 构建中 `Crypto` 目标委托系统 CryptoKit、helper 未链接 BoringSSL 符号）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；`swift-crypto` 内 vendored 的 XKCP 声明为 CC0（公有领域），未被链接进最终 helper（符号数为 0），不计入已链接依赖；随包分发的 `libswiftCompatibilitySpan.dylib` 是 Apple Swift 工具链的运行库兼容库（许可文本随 `LICENSES/` 收录）；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。可选下载的 5 档 MLX safetensors 模型目录权重（Apache-2.0 / MIT）不进入仓库、不随仓库捆绑，也不计入依赖树。完整第三方清单见 [THIRD-PARTY.md](../THIRD-PARTY.md)，许可全文见 [LICENSES/](../LICENSES/)。
+当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`LICENSES/pub-dependencies.tsv` 与原生依赖 `LICENSES/native-dependencies.tsv`；后者对应 `engine/Package.resolved` 固定的 SwiftPM 传递依赖：`mlx-swift` 0.33.1、`mlx-audio-swift` v0.2.2、`swift-transformers`、`swift-huggingface`、`swift-jinja`、`swift-crypto`、`swift-asn1`、`swift-collections`、`swift-numerics`、`EventSource`、`yyjson` 与 `zstd`，许可为 MIT / Apache-2.0 / BSD-3-Clause；`Cmlx.xcframework` 内包含 MLX / mlx-c、{fmt}、nlohmann/json、PocketFFT（MIT / BSD-3-Clause）与 metal-cpp（Apache-2.0）；`swift-crypto` 内的 BoringSSL 源码声明为 Apache-2.0（部分文件 ISC），macOS 构建中 `Crypto` 目标委托系统 CryptoKit、helper 未链接 BoringSSL 符号）；BLE 由 App 内原生 Swift 层直接使用系统框架 CoreBluetooth，不引入第三方 BLE 组件；`swift-crypto` 内 vendored 的 XKCP 声明为 CC0（公有领域），未被链接进最终 helper（符号数为 0），不计入已链接依赖；随包分发的 `libswiftCompatibilitySpan.dylib` 是 Apple Swift 工具链的运行库兼容库（许可文本随 `LICENSES/` 收录）；Material Icons（CC BY 4.0 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。可选下载的 3 档 MLX safetensors 模型目录权重（Apache-2.0 / MIT）不进入仓库、不随仓库捆绑，也不计入依赖树。完整第三方清单见 [THIRD-PARTY.md](../THIRD-PARTY.md)，许可全文见 [LICENSES/](../LICENSES/)。
 
 ## 贡献、验证与发布
 
@@ -78,7 +78,7 @@
 | [packaging/install-notes.txt](../packaging/install-notes.txt) | 最终用户（随 Release 提供） | 中文 | 精简安装说明：校验和、Gatekeeper 放行、安装、升级与卸载。 |
 | [packaging/driver/DEPRECATED.md](../packaging/driver/DEPRECATED.md) | 维护者 / 迁移用户 | English | 两代历史遗留驱动 bundle 的文件名与 bundle ID 对照（只按文件名 + bundle ID 判断）。 |
 | [bridge/README.md](../bridge/README.md) | 贡献者 / 调试者 | 中文 | `pcm2blackhole` 桥接原理、构建、调试、自测与故障排查。 |
-| [soundcore-manager/README.md](../soundcore-manager/README.md) | 贡献者 / 调试者 | 中文 | Flutter App 的结构、构建、运行、测试与可选实时转写说明（多服务配置中心、本地引擎与模型管理、本地与云端适配器）。 |
+| [soundcore-manager/README.md](../soundcore-manager/README.md) | 贡献者 / 调试者 | 中文 | Flutter App 的结构、构建、运行、测试与可选语音转文字说明（三档模式、本地引擎与模型管理、弹窗编辑与本地 / 云端适配器）。 |
 | [docs/ui/design-technical-spec.md](ui/design-technical-spec.md) | 贡献者 / 设计维护者 | 中文 | 菜单栏 NSPopover、多选整理与分阶段实施的交互与技术设计规格。 |
 | [docs/ui/design-visual-spec.md](ui/design-visual-spec.md) | 贡献者 / 设计维护者 | 中文 | 音频工作台的视觉设计规格与落地更新记录。 |
 | [docs/images/README.md](images/README.md) | 截图贡献者 / 维护者 | 中文 | 截图与占位图规范；当前唯一占位图 `docs/images/workbench-placeholder.svg` 为本项目原创示意图、按 MIT 授权，不属于 `NOTICE` 的 26 个第三方/品牌图片。 |

@@ -6,8 +6,8 @@ MIT 许可（`Copyright (c) 2026 Lionelsy`，根 [LICENSE](../../LICENSE) 覆盖
 whisper.cpp、mlx-whisper 是各自的第三方项目，需自行安装，遵循各自的许可。
 
 App 另有内置本地转写引擎（独立 Swift MLX helper `pcm2text`，arm64 / macOS 14.0+，随包
-`Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib`；用户按需下载 5 档 `mlx-community`
-MLX safetensors 模型目录，约 0.57–2.47 GB，默认不启动、不下载权重，见根
+`Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib`；用户按需下载 3 档 `mlx-community`
+MLX safetensors 模型目录，约 0.87–2.47 GB，默认不启动、不下载权重，见根
 [README.md](../../README.md) 与 [engine/README.md](../../engine/README.md)）；
 本目录不是该实现的一部分，也不随安装包打包。
 
@@ -26,9 +26,10 @@ whisper.cpp server 原生提供 `/inference`，App 可直接连接，不需要 s
 1. 按 whisper.cpp 的说明自行构建并启动 `whisper-server`，只绑定回环，例如监听
    `http://127.0.0.1:8080`（如 `--host 127.0.0.1 --port 8080` 加你的模型路径；具体参数以
    所用 whisper.cpp 版本为准）。
-2. 在 App「设置 → 实时转写」点 `whisper.cpp` 快速预设：自动填入服务地址
-   `http://127.0.0.1:8080`、协议「原生 /inference」、传输模式「批量」，API Key 留空。
-3. 保存后可点「发送测试音频」验证；确认可用后再开启实时转写开关。
+2. 在 App「设置 → 语音转文字」选择「云端 / 自定义」模式，点「添加服务」，服务商选
+   `whisper.cpp` 预设：自动填入服务地址 `http://127.0.0.1:8080`、协议「原生 /inference」、
+   传输模式「批量」，API Key 留空。
+3. 在弹窗底部点「发送测试音频」验证，再点「保存」；确认可用后开启「录音时自动转写」开关。
 
 App 不会请求 whisper.cpp server 的 `/v1/models`，也不使用 `model` 字段。如果服务地址填错
 端口或服务未启动，探测会失败并保持 fail-closed（不影响录音与虚拟麦克风）。
@@ -55,9 +56,9 @@ App 不会请求 whisper.cpp server 的 `/v1/models`，也不使用 `model` 字�
    导入 `mlx_whisper`，由它按所选模型从 Hugging Face 下载权重（需要联网、磁盘与首次等待
    时间），之后复用本地缓存。模型可通过表单的 `model` 字段或 `--model` 指定；本仓库与示例
    不包含任何权重或模型文件，shim 自身不内置运行时（`mlx-whisper` 由你自己安装）。
-3. 在 App「设置 → 实时转写」点「本地服务」快速预设：服务地址
-   `http://127.0.0.1:8390`、协议「OpenAI 兼容」、模型留空、API Key 留空；保存后可点
-   「发送测试音频」验证。
+3. 在 App「设置 → 语音转文字」选择「云端 / 自定义」模式，点「添加服务」，服务商选「本地
+   服务」预设：服务地址 `http://127.0.0.1:8390`、协议「OpenAI 兼容」、模型留空、API Key
+   留空；在弹窗底部点「发送测试音频」验证后保存。
 
 shim 每次转写只把上传的 WAV 写入临时文件，调用结束（无论成功或失败）立即删除；错误响应
 为干净的 JSON，不返回路径或堆栈。上传字段为 `file`、可选 `model`、`language`、

@@ -299,12 +299,12 @@ void main() {
         'model.gguf\n',
       ]) {
         await expectLater(
-          AppPaths.transcriptionModelFile('glm-asr-nano-2512-4bit', bad),
+          AppPaths.transcriptionModelFile('qwen3-asr-1.7b-8bit', bad),
           throwsArgumentError,
           reason: 'fileName=$bad',
         );
         await expectLater(
-          AppPaths.transcriptionModelPartFile('glm-asr-nano-2512-4bit', bad),
+          AppPaths.transcriptionModelPartFile('qwen3-asr-1.7b-8bit', bad),
           throwsArgumentError,
           reason: 'fileName=$bad',
         );
@@ -312,19 +312,19 @@ void main() {
 
       final modelsDir = await AppPaths.transcriptionModelsDirectory();
       final legacy = await AppPaths.transcriptionModelFile(
-        'glm-asr-nano-2512-4bit',
+        'qwen3-asr-1.7b-8bit',
         'Qwen3-ASR-0.6B-Q4_K_M.gguf',
       );
       expect(
         legacy.path,
         p.join(
           modelsDir.path,
-          'glm-asr-nano-2512-4bit',
+          'qwen3-asr-1.7b-8bit',
           'Qwen3-ASR-0.6B-Q4_K_M.gguf',
         ),
       );
       final part = await AppPaths.transcriptionModelPartFile(
-        'glm-asr-nano-2512-4bit',
+        'qwen3-asr-1.7b-8bit',
         'Qwen3-ASR-0.6B-Q4_K_M.gguf',
       );
       expect(part.path, '${legacy.path}.part');
@@ -332,7 +332,7 @@ void main() {
     });
 
     test('rejects unsafe multi-segment relative paths', () async {
-      const modelId = 'cohere-transcribe-2.0-nano-8bit';
+      const modelId = 'whisper-large-v3-turbo-asr-8bit';
       for (final bad in const <String>[
         '',
         '.',
@@ -438,7 +438,7 @@ void main() {
     test(
       'resolves nested content and staging paths under the right roots',
       () async {
-        const modelId = 'cohere-transcribe-2.0-nano-8bit';
+        const modelId = 'whisper-large-v3-turbo-asr-8bit';
         const relativePath = 'alignment_tokenizer/tokenizer.json';
         final ready = await AppPaths.transcriptionModelReadyDirectory(modelId);
         final content = await AppPaths.transcriptionModelContentFile(

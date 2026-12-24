@@ -223,20 +223,19 @@ void main() {
   test('generated local engine upgrade copy matches the ARB catalogs', () {
     final zh = AppLocalizationsZh();
     final en = AppLocalizationsEn();
-    expect(zh.settingsAsrLocalTierLightweight, '轻量 / 快速');
-    expect(en.settingsAsrLocalTierLightweight, 'Lightweight / fast');
     expect(zh.settingsAsrLocalTierDefault, '默认（中文 / 中英）');
     expect(en.settingsAsrLocalTierDefault, 'Default (Chinese / mixed)');
     expect(zh.settingsAsrLocalTierFlagship, '旗舰（中文 / 中英）');
     expect(en.settingsAsrLocalTierFlagship, 'Flagship (Chinese / mixed)');
-    expect(zh.settingsAsrLocalTierDialect, '粤语 / 方言');
-    expect(en.settingsAsrLocalTierDialect, 'Cantonese / dialects');
     expect(zh.settingsAsrLocalTierMultilingual, '多语言');
     expect(en.settingsAsrLocalTierMultilingual, 'Multilingual');
-    expect(zh.settingsAsrLocalModelUpgraded, '本地引擎模型已升级，需要重新下载');
+    expect(
+      zh.settingsAsrLocalModelUpgraded,
+      '当前本地模型不再支持，请改选 Qwen3-ASR-0.6B 或下载受支持模型',
+    );
     expect(
       en.settingsAsrLocalModelUpgraded,
-      'Local engine models were upgraded. Download them again.',
+      'The current local model is no longer supported. Choose Qwen3-ASR-0.6B or download a supported model.',
     );
     expect(zh.settingsAsrLocalFilesLine(9), '共 9 个文件');
     expect(en.settingsAsrLocalFilesLine(9), '9 files');
@@ -266,10 +265,8 @@ void main() {
       );
     }
     for (final key in <String>[
-      'settingsAsrLocalTierLightweight',
       'settingsAsrLocalTierDefault',
       'settingsAsrLocalTierFlagship',
-      'settingsAsrLocalTierDialect',
       'settingsAsrLocalTierMultilingual',
       'settingsAsrLocalModelUpgraded',
       'settingsAsrLocalFilesLine',

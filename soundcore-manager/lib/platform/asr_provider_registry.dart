@@ -1,13 +1,8 @@
 import 'asr_profile.dart';
 import 'asr_provider_adapter.dart';
-import 'asr_service/adapters/dashscope_paraformer_adapter.dart';
-import 'asr_service/adapters/dashscope_qwen_adapter.dart';
-import 'asr_service/adapters/deepgram_nova_adapter.dart';
 import 'asr_service/adapters/doubao_adapter.dart';
-import 'asr_service/adapters/elevenlabs_scribe_adapter.dart';
 import 'asr_service/adapters/inference_adapter.dart';
 import 'asr_service/adapters/openai_adapter.dart';
-import 'asr_service/adapters/together_realtime_adapter.dart';
 import 'asr_service/adapters/xfyun_iat_adapter.dart';
 import 'asr_service/adapters/xfyun_lfasr_adapter.dart';
 import 'asr_service/adapters/xfyun_rtasr_adapter.dart';
@@ -27,12 +22,6 @@ class AsrProviderRegistry {
         AsrProviderIds.xfyunIat: const AsrXfyunIatAdapter(),
         AsrProviderIds.xfyunLfasr: const AsrXfyunLfasrAdapter(),
         AsrProviderIds.xfyunRtasr: const AsrXfyunRtasrAdapter(),
-        AsrProviderIds.dashscopeParaformer:
-            const AsrDashscopeParaformerAdapter(),
-        AsrProviderIds.dashscopeQwenAsr: const AsrDashscopeQwenAsrAdapter(),
-        AsrProviderIds.deepgramNova: const AsrDeepgramNovaAdapter(),
-        AsrProviderIds.elevenLabsScribe: const AsrElevenLabsScribeAdapter(),
-        AsrProviderIds.togetherRealtime: const AsrTogetherRealtimeAdapter(),
       };
 
   static List<AsrProviderAdapter> get all =>
@@ -70,12 +59,6 @@ class AsrProviderRegistry {
       ..[AsrProviderIds.doubaoStream] = const AsrDoubaoAdapter()
       ..[AsrProviderIds.xfyunIat] = const AsrXfyunIatAdapter()
       ..[AsrProviderIds.xfyunLfasr] = const AsrXfyunLfasrAdapter()
-      ..[AsrProviderIds.xfyunRtasr] = const AsrXfyunRtasrAdapter()
-      ..[AsrProviderIds.dashscopeParaformer] =
-          const AsrDashscopeParaformerAdapter()
-      ..[AsrProviderIds.dashscopeQwenAsr] = const AsrDashscopeQwenAsrAdapter()
-      ..[AsrProviderIds.deepgramNova] = const AsrDeepgramNovaAdapter()
-      ..[AsrProviderIds.elevenLabsScribe] = const AsrElevenLabsScribeAdapter()
-      ..[AsrProviderIds.togetherRealtime] = const AsrTogetherRealtimeAdapter();
+      ..[AsrProviderIds.xfyunRtasr] = const AsrXfyunRtasrAdapter();
   }
 }

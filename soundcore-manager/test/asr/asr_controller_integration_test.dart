@@ -916,6 +916,11 @@ void main() {
 
     expect(result.ok, isTrue, reason: '${result.failure} ${result.message}');
     expect(
+      result.document.activeProfileId,
+      AsrLocalEngineOptions.profileId,
+      reason: 'returned document must reflect the activation',
+    );
+    expect(
       c.asrEnabled,
       isTrue,
       reason: 'atomic entry preserves ASR enable intent',

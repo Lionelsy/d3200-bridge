@@ -9,34 +9,7 @@ enum LanguageMappingError: Error, Equatable {
 }
 
 enum LanguageMapper {
-    static let cohereLanguages: Set<String> = [
-        "ar", "de", "el", "en", "es", "fr", "it", "ja",
-        "ko", "nl", "pl", "pt", "vi", "zh"
-    ]
-
     private static let chineseAlias = "\u{4E2D}\u{6587}"
-
-    private static let cohereAliases: [String: String] = [
-        "arabic": "ar",
-        "german": "de",
-        "deutsch": "de",
-        "greek": "el",
-        "english": "en",
-        "spanish": "es",
-        "espanol": "es",
-        "french": "fr",
-        "francais": "fr",
-        "italian": "it",
-        "japanese": "ja",
-        "korean": "ko",
-        "dutch": "nl",
-        "polish": "pl",
-        "portuguese": "pt",
-        "vietnamese": "vi",
-        "chinese": "zh",
-        "mandarin": "zh",
-        chineseAlias: "zh"
-    ]
 
     private static let fullNames: [String: String] = [
         "zh": "Chinese",
@@ -141,48 +114,11 @@ enum LanguageMapper {
         if lower == "auto" {
             return .success(nil)
         }
-        if family == "cohere_asr_v2" {
-            if cohereLanguages.contains(lower) {
-                return .success(lower)
-            }
-            if let iso = cohereAliases[lower] {
-                return .success(iso)
-            }
-            return .failure(.invalidLanguage)
-        }
-        if family == "qwen3_asr" || family == "glmasr" || family == "whisper" {
+        if family == "qwen3_asr" || family == "whisper" {
             if let name = fullNames[lower] {
                 return .success(name)
             }
         }
         return .success(trimmed)
-    }
-
-    static func cohereISO(_ raw: String) -> String? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if trimmed == "auto" {
-            return "auto"
-        }
-        if cohereLanguages.contains(trimmed) {
-            return trimmed
-        }
-        return cohereAliases[trimmed]
-    }
-
-    /// Resolve the language passed directly to Cohere generation.
-    ///
-    /// `nil`/empty means automatic detection (`"auto"`). Anything else must be
-    /// one of the exact ISO codes the model accepts; variants such as `zh-CN`
-    /// or unsupported languages fail closed instead of reaching a model-level
-    /// precondition failure.
-    static func cohereModelLanguage(_ raw: String?) -> Result<String, LanguageMappingError> {
-        guard let raw, !raw.isEmpty else {
-            return .success("auto")
-        }
-        let lowered = raw.lowercased()
-        guard cohereLanguages.contains(lowered) else {
-            return .failure(.invalidLanguage)
-        }
-        return .success(lowered)
     }
 }

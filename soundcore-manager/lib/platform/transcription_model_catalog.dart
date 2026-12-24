@@ -207,8 +207,7 @@ class TranscriptionModel {
   /// Product-facing model name (data, not localized copy).
   final String displayName;
 
-  /// Model family identifier:
-  /// `qwen3_asr`, `glmasr`, `cohere_asr_v2` or `whisper`.
+  /// Model family identifier: `qwen3_asr` or `whisper`.
   final String family;
 
   /// Quantization label, e.g. `8bit` or `4bit`.
@@ -283,7 +282,7 @@ class TranscriptionModel {
       'TranscriptionModel($id, $family, $quant, ${files.length} files)';
 }
 
-/// The five curated, OSI-licensed multi-file local transcription models.
+/// The three curated, OSI-licensed multi-file local transcription models.
 abstract final class TranscriptionModelCatalog {
   /// Version recorded in each `manifest.json` as `catalogVersion`.
   static const String catalogVersion = '2';
@@ -293,116 +292,6 @@ abstract final class TranscriptionModelCatalog {
 
   /// All catalog entries in display order.
   static const List<TranscriptionModel> models = <TranscriptionModel>[
-    TranscriptionModel(
-      id: 'cohere-transcribe-2.0-nano-8bit',
-      displayName: 'Cohere Transcribe 2.0 Nano',
-      family: 'cohere_asr_v2',
-      quant: '8bit',
-      license: 'Apache-2.0',
-      languages: <String>[
-        'ar',
-        'de',
-        'el',
-        'en',
-        'es',
-        'fr',
-        'it',
-        'ja',
-        'ko',
-        'nl',
-        'pl',
-        'pt',
-        'vi',
-        'zh',
-      ],
-      minRamMb: 1024,
-      tier: 'lightweight',
-      recommended: false,
-      supportsContext: false,
-      isoLanguageCodes: true,
-      needsPunctuationFix: true,
-      repo: 'mlx-community/cohere-transcribe-2.0-nano-8bit',
-      revision: 'a672c2ff33b580749bd81473b4526a1a0b021e9f',
-      files: <TranscriptionModelFile>[
-        TranscriptionModelFile(
-          path: 'model.safetensors',
-          bytes: 564756357,
-          sha256:
-              'f2f6c7d47702ff49b4b17d94f1876d92e136d6abfd74cc2364ddf0769764790f',
-          required: true,
-        ),
-        TranscriptionModelFile(
-          path: 'model.safetensors.index.json',
-          bytes: 121012,
-          sha256:
-              'dec1badb7abe7cf7402daba85a426daafcfda7ca8c437b697013c9235f35dc74',
-          required: true,
-        ),
-        TranscriptionModelFile(
-          path: 'config.json',
-          bytes: 2422,
-          sha256:
-              '1d19bb6e8606415cc7471971fc8dd9fb06793167c2205a926584f1e98a73bc59',
-          required: true,
-        ),
-        TranscriptionModelFile(
-          path: 'processor_config.json',
-          bytes: 1187,
-          sha256:
-              'c6b8badb39b4621af0348edf9c2fca088ff178d8b6e664933c5023ced493b773',
-          required: true,
-        ),
-        TranscriptionModelFile(
-          path: 'tokenizer.json',
-          bytes: 1816684,
-          sha256:
-              'e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5',
-          required: true,
-        ),
-        TranscriptionModelFile(
-          path: 'tokenizer_config.json',
-          bytes: 4238,
-          sha256:
-              '9acb489676f6933e83f121cb0974d1f055b283dca5b7bf7c99cc647c7942abc3',
-          required: true,
-        ),
-        TranscriptionModelFile(
-          path: 'special_tokens_map.json',
-          bytes: 4086,
-          sha256:
-              'd385b32b139031cd70ae6d5010b6ad47803e4e5e672418a8e2a10353eddb09bf',
-          required: true,
-        ),
-        TranscriptionModelFile(
-          path: 'alignment_tokenizer/tokenizer.json',
-          bytes: 1639617,
-          sha256:
-              'f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587',
-          required: true,
-        ),
-        TranscriptionModelFile(
-          path: 'alignment_tokenizer/tokenizer_config.json',
-          bytes: 269,
-          sha256:
-              '0c661b8af99274bf302673793b8e85ae90050d330a8be42cf121f61c64c75f68',
-          required: true,
-        ),
-        TranscriptionModelFile(
-          path: 'generation_config.json',
-          bytes: 250,
-          sha256:
-              '66f1c7bee7c16a0ec29b660a9c178693aa3aebc527b5b49491eae5485f947bf4',
-          required: true,
-        ),
-        TranscriptionModelFile(
-          path: 'chat_template.jinja',
-          bytes: 1921,
-          sha256:
-              '54a355aeca36937a3152140f93316847497717c68bdcbd534ec0db154812746c',
-          required: true,
-        ),
-      ],
-    ),
     TranscriptionModel(
       id: 'qwen3-asr-0.6b-8bit',
       displayName: 'Qwen3-ASR-0.6B',
@@ -561,59 +450,6 @@ abstract final class TranscriptionModelCatalog {
           bytes: 1161,
           sha256:
               '75a8cfca24f00de72d796fbfed6858fc9614ef3dabd8696684cc3bc03a9c58ff',
-          required: true,
-        ),
-      ],
-    ),
-    TranscriptionModel(
-      id: 'glm-asr-nano-2512-4bit',
-      displayName: 'GLM-ASR-Nano-2512',
-      family: 'glmasr',
-      quant: '4bit',
-      license: 'MIT',
-      languages: <String>['zh', 'en', 'yue'],
-      minRamMb: 2048,
-      tier: 'dialect',
-      recommended: false,
-      supportsContext: false,
-      isoLanguageCodes: false,
-      needsPunctuationFix: false,
-      repo: 'mlx-community/GLM-ASR-Nano-2512-4bit',
-      revision: '35553fa5bebfcc3ece3ce7d47b98827cb0ac9eef',
-      files: <TranscriptionModelFile>[
-        TranscriptionModelFile(
-          path: 'model.safetensors',
-          bytes: 1281444421,
-          sha256:
-              '88f3f3e72a7e8c486d599bf5c4a5c9ce9410739cfb55e45780e466bbd2a22c57',
-          required: true,
-        ),
-        TranscriptionModelFile(
-          path: 'model.safetensors.index.json',
-          bytes: 119993,
-          sha256:
-              '952c4a7ef1a29be8d1bc4298672f27a8c93f8c5d564885858be8cc4d4cfd37db',
-          required: true,
-        ),
-        TranscriptionModelFile(
-          path: 'config.json',
-          bytes: 710,
-          sha256:
-              '0e12b620f5be25e577cf6f073fcfb43f7e1c528aea94fd267058f0029708b5af',
-          required: true,
-        ),
-        TranscriptionModelFile(
-          path: 'tokenizer.json',
-          bytes: 6834995,
-          sha256:
-              '6a3ea16b7964ccb586b8ef90b3044470c79a4a7b41968546347de3c04ed3b6eb',
-          required: true,
-        ),
-        TranscriptionModelFile(
-          path: 'tokenizer_config.json',
-          bytes: 3779,
-          sha256:
-              'e7c52c3d75bddeffa45e54e7f3d44dba89e9eab36ffdef47ad448ae9284c81d3',
           required: true,
         ),
       ],

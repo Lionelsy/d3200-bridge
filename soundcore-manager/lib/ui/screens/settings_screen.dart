@@ -19,7 +19,6 @@ import '../../platform/asr_provider_registry.dart';
 import '../../platform/asr_secret_bundle.dart';
 import '../../platform/asr_service/adapters/openai_adapter.dart';
 import '../../platform/asr_service.dart';
-import '../../platform/asr_transport.dart';
 import '../../platform/audio_input_service.dart';
 import '../../platform/bridge_health.dart';
 import '../../platform/bridge_log.dart';
@@ -30,7 +29,6 @@ import '../../platform/system_notification.dart';
 import '../../platform/transcription_engine_service.dart';
 import '../../platform/transcription_model_catalog.dart';
 import '../../platform/transcription_model_store.dart';
-import '../../platform/transcription_presets.dart';
 import '../../platform/transcription_provider_catalog.dart';
 import '../../platform/wifi_network_service.dart';
 import '../../state/app_settings_store.dart';
@@ -49,6 +47,8 @@ part 'settings_screen/bridge_diagnostics.dart';
 part 'settings_screen/connection_rows.dart';
 part 'settings_screen/notifications_startup.dart';
 part 'settings_screen/asr_section.dart';
+part 'settings_screen/asr_local_models_dialog.dart';
+part 'settings_screen/asr_profile_editor_dialog.dart';
 part 'settings_screen/settings_common.dart';
 
 /// Recording settings apply to the next recording.

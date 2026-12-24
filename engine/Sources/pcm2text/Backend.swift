@@ -67,15 +67,11 @@ extension TranscriptionBackend {
     func warmup() throws {}
 }
 
-/// Decoding cap for a single native chunk of each model family. Cohere runs
-/// one request over the whole audio, while GLM, Whisper, and Qwen split long
-/// audio into native chunks and sum `generationTokens` across them.
+/// Decoding cap for a single native chunk of each model family. Whisper and
+/// Qwen split long audio into native chunks and sum `generationTokens` across
+/// them.
 func familySingleChunkSeconds(_ family: ModelFamily) -> Double {
     switch family {
-    case .cohereTranscribe2:
-        return .infinity
-    case .glmASR:
-        return 28
     case .whisper:
         return 30
     case .qwen3ASR:

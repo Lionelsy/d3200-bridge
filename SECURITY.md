@@ -111,9 +111,9 @@ PCM 内容，但仍可能包含设备标识与路径。
 ## 可选的 ASR 功能
 
 App 保留可选的 ASR（语音转写）功能代码，支持**内置本地引擎**（独立 Swift MLX helper
-`pcm2text` + 用户按需下载的 5 档 OSI 开源模型目录）、本地 OpenAI 兼容 / 原生 `/inference`
-服务与多家云端服务商适配器（火山引擎豆包流式、科大讯飞语音听写 / 录音文件 / 实时语音转写、
-阿里云百炼实时 / 批量、Deepgram、ElevenLabs、Together 实时转写）；**除内置本地 helper
+`pcm2text` + 用户按需下载的 3 档 OSI 开源模型目录）、OpenAI 兼容（含 OpenAI、Groq、
+SiliconFlow、Together、Mistral、阿里云百炼等）/ 原生 `/inference` 服务与云端适配器
+（火山引擎豆包流式、科大讯飞语音听写 / 录音文件 / 实时语音转写）；**除内置本地 helper
 `pcm2text` 外，本仓库与安装包不内置云端 ASR 服务端或模型权重**（`*.safetensors`、`*.gguf`、
 `*.bin`、`*.onnx` 等权重文件不入库、不随源码归档或安装包分发），本地引擎的 helper 是
 `engine/` 下的 Swift MLX SwiftPM 包，构建后随 App 分发到 `Contents/Resources/pcm2text` 与
@@ -133,7 +133,7 @@ arm64-only sidecar，模型权重只在用户明确操作时按清单逐文件�
   回退到 App 容器内 0600 文件 `Library/Application Support/AnkerRecorder/asr_secrets/<profileId>.json`
   或内存。不要跨 profile 复制凭据，也不要把旧版只读迁移引用当作新服务凭据使用。
 - **按需联网、无后台出站**：默认不下载模型权重，未启用本地引擎时不启动 `pcm2text`；只有
-  用户在「设置 → 实时转写 → 本地引擎」主动点击下载 / 续传模型或启用本地引擎后才启动
+  用户在「设置 → 语音转文字 → 本地模型」主动点击下载 / 续传模型或启用本地模型后才启动
   helper，模型下载只在你主动点击下载 / 续传时连接模型来源（或自定义镜像）。未开启实时转写
   且不点击测试、转写或「重新检查服务」时，App 不会向任何 ASR 服务发起请求，没有后台轮询或
   自动上传。只有用户主动发送测试音频、点击「重新检查服务」、对已保存录音发起转写、开启
@@ -146,7 +146,7 @@ arm64-only sidecar，模型权重只在用户明确操作时按清单逐文件�
   `127.0.0.1` 的动态端口（`--port 0`），拒绝非回环 `--host`；helper 自身源码不含出站网络
   调用（离线引擎测试会扫描源码中的出站网络原语），但传递 SwiftPM 依赖仍链接
   `Network.framework` 与 Hub 客户端（`HubApi`），不能据此断言发布二进制在任意输入下绝不出站。
-  当前 5 档模型目录由静态审查与离线加载预检（含 Whisper 的本地 `tokenizer.json` 预检）限制为
+  当前 3 档模型目录由静态审查与离线加载预检（含 Whisper 的本地 `tokenizer.json` 预检）限制为
   仅通过本地目录加载、不访问 Hugging Face hub；断网环境下的真实权重加载与转写尚未实测。每次启动
   生成 256-bit 随机 token（仅内存
   保存，经 stdin 管道以 `--token-stdin` 传给同机 helper，命令行 token 选项被拒绝，不出现在
@@ -154,13 +154,12 @@ arm64-only sidecar，模型权重只在用户明确操作时按清单逐文件�
   之前返回 401（不等待或读取未鉴权的请求体）；`--parent-pid` 父进程消失时自停，空闲 120 秒
   （可配置 30–1800 秒）自动退出，也可在设置页「立即释放」；停止时先 SIGTERM，等待 300 ms 后
   仍未退出才 SIGKILL。`--model` 必须是已校验的本地模型目录，helper 读取 `config.json` 的
-  `model_type` 选择实现（`qwen3_asr` / `glmasr` / `cohere_asr_v2` / `whisper`），未知类型以
+  `model_type` 选择实现（`qwen3_asr` / `whisper`），未知类型以
   `pcm2text failed {"reason":"unsupported-model-type"}` 退出；模型加载后记录
   `model-loaded`（`family` / `quant` / `source:"mlx"` / `context`）并用 1 秒静音做一次预热，
-  预热失败以 `failed {"reason":"warmup-failed"}` 退出；Cohere Transcribe 2 仅接受 ISO 语言码
-  （`ar de el en es fr it ja ko nl pl pt vi zh` 与 `auto`），非法值在 helper 内先返回 HTTP 400、
-  绝不送入模型层；热词 / 上下文由 App 每次请求以 multipart `context` 随请求发送（UTF-8 上限 2048 字节，不进入启动参数或 `ps`，修改热词不重启 helper），仅 Qwen3-ASR 生效；
-  Cohere / Whisper 的中文半角标点后处理可在请求中关闭。helper 不记录 token、音频或转写文本；
+  预热失败以 `failed {"reason":"warmup-failed"}` 退出；热词 / 上下文由 App 每次请求以
+  multipart `context` 随请求发送（UTF-8 上限 2048 字节，不进入启动参数或 `ps`，修改热词不重启
+  helper），仅 Qwen3-ASR 生效；Whisper 的中文半角标点后处理可在请求中关闭。helper 不记录 token、音频或转写文本；
   请求体上限 256 MiB，连接 socket 为非阻塞并带请求头（未鉴权连接 1 秒）、请求体与响应写超时；
   HTTP 服务使用有界工作线程池（16 线程、队列 64，超载时拒绝新连接），推理由互斥量串行处理，
   因此慢连接 / 未鉴权请求不会无限占用或饿死正常请求，未读取的大响应也不会阻塞空闲退出或
@@ -168,15 +167,15 @@ arm64-only sidecar，模型权重只在用户明确操作时按清单逐文件�
   （macOS 27.2）的离线探针与测试中验证，真实 App 内的模型下载、沙盒内 helper 启动与
   macOS 14/15 实机运行尚未验收。安全边界仍按**单用户 Mac**：同用户进程仍可能读取同一 helper
   的 stdin 或内存，本地转写也不提供对同用户恶意进程的隔离。
-- **模型下载与校验**：模型目录是纯数据（5 档 `mlx-community/` 的 MLX safetensors 多文件
-  目录：Cohere Transcribe 2.0 Nano 8-bit、Qwen3-ASR-0.6B 8-bit（默认）、Qwen3-ASR-1.7B
-  8-bit、GLM-ASR-Nano-2512 4-bit、Whisper large-v3-turbo 8-bit；Apache-2.0 / MIT，体积约
-  0.57–2.47 GB；每条固定到上游 commit 修订并逐文件固定相对路径、字节数与 SHA-256）；下载前
+- **模型下载与校验**：模型目录是纯数据（3 档 `mlx-community/` 的 MLX safetensors 多文件
+  目录：Qwen3-ASR-0.6B 8-bit（默认）、Qwen3-ASR-1.7B 8-bit、Whisper large-v3-turbo 8-bit；
+  Apache-2.0 / MIT，体积约 0.87–2.47 GB；每条固定到上游 commit 修订并逐文件固定相对路径、
+  字节数与 SHA-256）；下载前
   检查可用空间不少于模型体积的 1.2 倍，逐文件先写到固定
   `<modelId>/.staging/<相对路径>.part`（逐文件最多重试 3 次；取消或瞬时失败保留暂存分片并上报已暂存字节，支持续传），完成后核对固定字节数与 SHA-256，
   再做目录结构校验（`config.json` 可解析且 `model_type` 在允许集合内并与目录家族一致、
-  `model.safetensors` 或其分片索引中的每个分片存在、家族必需文件齐全、Cohere 的
-  `alignment_tokenizer/` 存在），全部通过后原子 `rename` 为 `model/` 目录并写入 schema 2 /
+  `model.safetensors` 或其分片索引中的每个分片存在、家族必需文件齐全），全部通过后原子
+  `rename` 为 `model/` 目录并写入 schema 2 /
   catalogVersion 2 的 `manifest.json`；取消、磁盘或瞬时网络失败保留已提交的
   `model/` 与已校验暂存分片，仅在字节数、Content-Length、SHA-256、非法 206 范围或结构校验不符时
   丢弃对应 `.part` 或暂存目录；`model/` 缺失时先从 `.trash/` 恢复再清理；响应头超时 30 秒、
@@ -202,7 +201,7 @@ arm64-only sidecar，模型权重只在用户明确操作时按清单逐文件�
   验证；服务商接口、模型可用性、配额与计费以官方为准。本地引擎的 Swift 离线测试覆盖
   回环鉴权、父进程 / 空闲退出、协议与生命周期及模型配置，模型存储测试覆盖逐文件校验与
   错误路径，但当前开发与离线验证环境为 macOS 27.2（Apple Silicon），**离线测试通过不等于
-  macOS 14/15 实机运行或真实 D3200 音频已验证**：真实 App 内的 5 档模型下载与校验、沙盒内
+  macOS 14/15 实机运行或真实 D3200 音频已验证**：真实 App 内的 3 档模型下载与校验、沙盒内
   helper 启动、真实语音转写质量 / 速度 / 内存、长音频与 30 分钟 soak、自定义镜像、真实
   D3200 音频与 macOS 14 / 15 实机运行均尚未完成真机验收，离线测试不能替代真机确认。
 

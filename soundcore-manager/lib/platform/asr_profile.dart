@@ -16,11 +16,6 @@ class AsrProviderIds {
   static const String xfyunIat = 'xfyunIat';
   static const String xfyunLfasr = 'xfyunLfasr';
   static const String xfyunRtasr = 'xfyunRtasr';
-  static const String dashscopeParaformer = 'dashscopeParaformer';
-  static const String dashscopeQwenAsr = 'dashscopeQwenAsr';
-  static const String deepgramNova = 'deepgramNova';
-  static const String elevenLabsScribe = 'elevenLabsScribe';
-  static const String togetherRealtime = 'togetherRealtime';
 }
 
 /// Secret reference schemes stored in `AsrProfile.secretRef`.

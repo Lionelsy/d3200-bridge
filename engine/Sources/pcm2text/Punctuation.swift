@@ -10,7 +10,7 @@ enum PunctuationOptionError: Error, Equatable {
 
 enum PunctuationNormalizer {
     static func defaultEnabled(family: String) -> Bool {
-        return family == "cohere_asr_v2" || family == "whisper"
+        return family == "whisper"
     }
 
     static func resolveOption(_ raw: String?, family: String) -> Result<Bool, PunctuationOptionError> {

@@ -62,7 +62,7 @@ Future<SettingsControlsController> _pump(
             .evaluate()
             .isNotEmpty &&
         find
-            .byKey(const ValueKey('settings-asr-base-url'))
+            .byKey(const ValueKey('settings-asr-hub'))
             .evaluate()
             .isNotEmpty &&
         find

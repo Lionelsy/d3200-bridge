@@ -94,6 +94,10 @@ void main() {
             .byKey(const ValueKey('settings-notify-master'))
             .evaluate()
             .isEmpty ||
+        find
+            .byKey(const ValueKey('settings-asr-hub'))
+            .evaluate()
+            .isEmpty ||
         find.text('正在读取服务配置…').evaluate().isNotEmpty) {
       if (DateTime.now().isAfter(deadline)) {
         fail('timed out waiting for settings controls');
@@ -174,8 +178,8 @@ void main() {
 
       // Every switch uses the compact 40 × 24 slot and ends at the column.
       final switches = find.byType(AppSwitch);
-      expect(switches, findsNWidgets(16));
-      for (var i = 0; i < 16; i++) {
+      expect(switches, findsNWidgets(15));
+      for (var i = 0; i < 15; i++) {
         final slot = tester.getRect(switches.at(i));
         expect(slot.size, const Size(40, 24), reason: '$width: switch $i slot');
         expect(
@@ -191,7 +195,6 @@ void main() {
         '自动传输',
         '用完删除设备录音',
         '同时保留 WAV 副本',
-        '录音实时转文字',
         '防止蓝牙耳机抢走麦克风',
         '空闲时暂停回读监听',
         '启用提醒',
@@ -269,7 +272,7 @@ void main() {
         ('传输', find.text('自动传输')),
         ('录音声场', find.byType(SegmentedButton<AudioProfile>)),
         ('录音保留', find.text('用完删除设备录音')),
-        ('实时转写', find.text('录音实时转文字')),
+        ('语音转文字', find.byKey(const ValueKey('settings-asr-mode-choice'))),
         (
           '音频链路',
           find.descendant(

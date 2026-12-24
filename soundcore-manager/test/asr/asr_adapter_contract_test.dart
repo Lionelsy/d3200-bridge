@@ -65,27 +65,16 @@ void main() {
         AsrProviderRegistry.byId(AsrProviderIds.xfyunRtasr)?.id,
         AsrProviderIds.xfyunRtasr,
       );
-      expect(
-        AsrProviderRegistry.byId(AsrProviderIds.dashscopeParaformer)?.id,
-        AsrProviderIds.dashscopeParaformer,
-      );
-      expect(
-        AsrProviderRegistry.byId(AsrProviderIds.dashscopeQwenAsr)?.id,
-        AsrProviderIds.dashscopeQwenAsr,
-      );
-      expect(
-        AsrProviderRegistry.byId(AsrProviderIds.deepgramNova)?.id,
-        AsrProviderIds.deepgramNova,
-      );
-      expect(
-        AsrProviderRegistry.byId(AsrProviderIds.elevenLabsScribe)?.id,
-        AsrProviderIds.elevenLabsScribe,
-      );
-      expect(
-        AsrProviderRegistry.byId(AsrProviderIds.togetherRealtime)?.id,
-        AsrProviderIds.togetherRealtime,
-      );
-      expect(AsrProviderRegistry.all, hasLength(11));
+      for (final removed in const <String>[
+        'dashscopeParaformer',
+        'dashscopeQwenAsr',
+        'deepgramNova',
+        'elevenLabsScribe',
+        'togetherRealtime',
+      ]) {
+        expect(AsrProviderRegistry.byId(removed), isNull, reason: removed);
+      }
+      expect(AsrProviderRegistry.all, hasLength(6));
       expect(
         const AsrOpenAiAdapter().plan(profile()),
         AsrPreparationPlan.healthAndModels,
@@ -137,26 +126,6 @@ void main() {
           profile(provider: AsrProviderIds.xfyunIat, baseUrl: server.baseUrl),
           profile(provider: AsrProviderIds.xfyunLfasr, baseUrl: server.baseUrl),
           profile(provider: AsrProviderIds.xfyunRtasr, baseUrl: server.baseUrl),
-          profile(
-            provider: AsrProviderIds.dashscopeParaformer,
-            baseUrl: server.baseUrl,
-          ),
-          profile(
-            provider: AsrProviderIds.dashscopeQwenAsr,
-            baseUrl: server.baseUrl,
-          ),
-          profile(
-            provider: AsrProviderIds.deepgramNova,
-            baseUrl: server.baseUrl,
-          ),
-          profile(
-            provider: AsrProviderIds.elevenLabsScribe,
-            baseUrl: server.baseUrl,
-          ),
-          profile(
-            provider: AsrProviderIds.togetherRealtime,
-            baseUrl: server.baseUrl,
-          ),
         ];
         for (final item in profiles) {
           final adapter = AsrProviderRegistry.requireAdapter(item.provider);
@@ -560,7 +529,7 @@ void main() {
               AsrLocalEngineOptions.optionEngine:
                   AsrLocalEngineOptions.enginePcm2text,
               AsrLocalEngineOptions.optionModelId:
-                  'cohere-transcribe-2.0-nano-8bit',
+                  'whisper-large-v3-turbo-asr-8bit',
               AsrLocalEngineOptions.optionContext: 'ignored',
             },
           ),

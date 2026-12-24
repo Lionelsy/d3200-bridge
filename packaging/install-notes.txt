@@ -124,14 +124,12 @@ App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.
      App 内嵌本地转写 helper pcm2text（Contents/Resources/pcm2text，Swift MLX 实现，
      仅 arm64 / macOS 14.0+）及两个 sidecar：Contents/Resources/pcm2text-libs/Cmlx.framework
      与 Contents/Resources/pcm2text-libs/libswiftCompatibilitySpan.dylib。安装包与
-     仓库不包含任何模型权重；在设置页启用本地引擎时按需下载 5 档 mlx-community
-     MLX safetensors 模型目录到 App 沙箱容器（逐文件校验字节数与 SHA-256）：
-       cohere-transcribe-2.0-nano-8bit       11 文件，约 568 MB，Apache-2.0
+     仓库不包含任何模型权重；在设置页「语音转文字 → 本地模型」启用本地模型时按需下载 3 档
+     mlx-community MLX safetensors 模型目录到 App 沙箱容器（逐文件校验字节数与 SHA-256）：
        qwen3-asr-0.6b-8bit                    9 文件，约 1.01 GB，Apache-2.0
        qwen3-asr-1.7b-8bit                    9 文件，约 2.47 GB，Apache-2.0
-       glm-asr-nano-2512-4bit                 5 文件，约 1.29 GB，MIT
        whisper-large-v3-turbo-asr-8bit       12 文件，约 868 MB，MIT
-     单档体积约 0.57–2.47 GB。本地转写链路及 macOS 14 / 15 实机运行尚未完成真机验收。
+     单档体积约 0.87–2.47 GB。本地转写链路及 macOS 14 / 15 实机运行尚未完成真机验收。
 
   6. 从旧预览版迁移（仅当你以前装过别的 bundle ID）：
      沙箱容器不会随 bundle ID 改名自动迁移。新版本使用
@@ -235,6 +233,6 @@ App 和虚拟声卡驱动都已经包含在一键安装包里；D3200Mic-Driver.
     当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件
     （含 engine/Package.resolved 固定的 SwiftPM 依赖与官方预编译 Cmlx.xcframework
     内组件；swift-crypto 内 vendored 的 XKCP 为 CC0 且未被链接进 helper）；用户按需
-    下载的 5 档 mlx-community 模型权重（Apache-2.0 / MIT）不进入仓库、不随安装包分发。
+    下载的 3 档 mlx-community 模型权重（Apache-2.0 / MIT）不进入仓库、不随安装包分发。
     详见仓库根 LICENSE、NOTICE、THIRD-PARTY.md 与 LICENSES/。
   - 以上是事实与许可范围说明，不构成法律意见；对外分发前建议咨询律师。

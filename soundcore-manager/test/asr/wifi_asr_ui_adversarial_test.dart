@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:anker_recorder/ble/ble_service.dart';
+import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/app_paths.dart';
 import 'package:anker_recorder/platform/audio_input_service.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
@@ -227,14 +228,45 @@ Future<void> _settleSaves(_DiskAsr disk) async {
 }
 
 class _AsrUiController extends RecorderController {
-  _AsrUiController({required this.savedSettings})
+  _AsrUiController({bool initialEnabled = false})
     : super(loadPersistedState: false) {
-    asrEnabled = savedSettings.enabled;
+    asrEnabled = initialEnabled;
+    profilesDocument = AsrProfilesDocument(
+      activeProfileId: _profileId,
+      profiles: <AsrProfile>[_savedProfile],
+    );
   }
 
-  final AsrSettings savedSettings;
-  final List<({AsrSettings settings, String? apiKey, bool clearKey})> saveCalls =
-      <({AsrSettings settings, String? apiKey, bool clearKey})>[];
+  static const String _profileId = 'p_ui00001';
+  static final AsrProfile _savedProfile = AsrProfile(
+    id: _profileId,
+    label: 'UI test',
+    provider: AsrProviderIds.openAi,
+    baseUrl: 'https://asr.example/v1',
+    model: 'test-model',
+    mode: AsrMode.batch,
+    options: const <String, Object?>{'fieldProfile': 'openai'},
+    secretRef: 'memory:$_profileId',
+  );
+
+  AsrProfilesDocument profilesDocument = AsrProfilesDocument.empty;
+  Completer<void>? saveGate;
+  final List<bool> toggleValues = <bool>[];
+  final List<
+    ({
+      AsrProfile profile,
+      AsrSecretBundle? secretFields,
+      bool clearSecret,
+    })
+  >
+  saveCalls =
+      <
+        ({
+          AsrProfile profile,
+          AsrSecretBundle? secretFields,
+          bool clearSecret,
+        })
+      >[];
   final List<
     ({
       String baseUrl,
@@ -256,24 +288,73 @@ class _AsrUiController extends RecorderController {
       >[];
 
   @override
-  Future<AsrSettings> loadAsrSettings() async => savedSettings;
+  List<AsrProfile> get asrProfiles => profilesDocument.profiles;
 
   @override
-  Future<AsrProfilesDocument> loadAsrProfiles() async =>
-      AsrProfilesDocument.empty;
+  String? get activeAsrProfileId => profilesDocument.activeProfileId;
 
   @override
-  Future<AsrSettingsApplyResult> saveAsrSettings(
-    AsrSettings settings, {
-    String? apiKey,
-    bool clearKey = false,
+  Future<AsrProfilesDocument> loadAsrProfiles() async => profilesDocument;
+
+  @override
+  AsrProfileCredentialStatus asrProfileCredentialStatusFor(String profileId) =>
+      AsrProfileCredentialStatus.complete;
+
+  @override
+  Future<AsrProfileSaveResult> saveAsrProfile({
+    required AsrProfile profile,
+    AsrSecretBundle? secretFields,
+    bool clearSecret = false,
   }) async {
-    saveCalls.add((settings: settings, apiKey: apiKey, clearKey: clearKey));
-    return AsrSettingsApplyResult(
-      ok: true,
-      message: '已保存。',
-      settings: settings.copyWith(apiKeyRef: AsrSettings.apiKeyRefMemory),
+    saveCalls.add((
+      profile: profile,
+      secretFields: secretFields,
+      clearSecret: clearSecret,
+    ));
+    final gate = saveGate;
+    if (gate != null) await gate.future;
+    final saved = profile.copyWith(
+      secretRef: (secretFields != null && secretFields.isNotEmpty)
+          ? 'memory:${profile.id}'
+          : (clearSecret ? null : profile.secretRef),
     );
+    profilesDocument = profilesDocument.copyWith(
+      profiles: <AsrProfile>[
+        for (final existing in profilesDocument.profiles)
+          if (existing.id == saved.id) saved else existing,
+        if (profilesDocument.profileById(saved.id) == null) saved,
+      ],
+    );
+    notifyListeners();
+    return AsrProfileSaveResult.ok(
+      message: '已保存。',
+      document: profilesDocument,
+      profile: saved,
+    );
+  }
+
+  @override
+  Future<AsrProfileSaveResult> saveAsrProfileAndActivate({
+    required AsrProfile profile,
+    AsrSecretBundle? secretFields,
+    bool clearSecret = false,
+  }) async {
+    final result = await saveAsrProfile(
+      profile: profile,
+      secretFields: secretFields,
+      clearSecret: clearSecret,
+    );
+    if (!result.ok) return result;
+    profilesDocument = profilesDocument.copyWith(activeProfileId: profile.id);
+    notifyListeners();
+    return result;
+  }
+
+  @override
+  Future<void> setAsrEnabled(bool value) async {
+    toggleValues.add(value);
+    asrEnabled = value;
+    notifyListeners();
   }
 
   @override
@@ -325,11 +406,6 @@ Finder _textFieldIn(Key key) => find.descendant(
   matching: find.byType(TextField),
 );
 
-String? _apiKeyFieldError(WidgetTester tester) {
-  final field = tester.widget<TextField>(_textFieldIn(_asrApiKeyKey));
-  return field.decoration?.errorText;
-}
-
 String _snackBarText(WidgetTester tester) {
   final finder = find.descendant(
     of: find.byType(SnackBar),
@@ -343,17 +419,9 @@ String _snackBarText(WidgetTester tester) {
 
 Future<_AsrUiController> _pumpAsrSettings(
   WidgetTester tester, {
-  AsrSettings? initial,
+  bool asrEnabled = false,
 }) async {
-  final controller = _AsrUiController(
-    savedSettings:
-        initial ??
-        const AsrSettings(
-          enabled: true,
-          baseUrl: 'https://asr.example/v1',
-          mode: AsrMode.batch,
-        ),
-  );
+  final controller = _AsrUiController(initialEnabled: asrEnabled);
   addTearDown(controller.dispose);
   tester.view.physicalSize = const Size(720, 3200);
   tester.view.devicePixelRatio = 1;
@@ -368,11 +436,30 @@ Future<_AsrUiController> _pumpAsrSettings(
       ),
     ),
   );
+  const editKey = ValueKey('settings-asr-profile-edit-p_ui00001');
+  for (var i = 0; i < 40 && find.byKey(editKey).evaluate().isEmpty; i++) {
+    await tester.pump(const Duration(milliseconds: 5));
+  }
+  expect(find.byKey(editKey), findsOneWidget);
+  await tester.ensureVisible(find.byKey(editKey));
   await tester.pump();
-  await tester.pump();
+  await tester.tap(find.byKey(editKey));
+  await tester.pumpAndSettle();
+  expect(
+    find.byKey(const ValueKey('settings-asr-profile-dialog')),
+    findsOneWidget,
+  );
   expect(find.byKey(_asrUrlKey), findsOneWidget);
   expect(find.byKey(_asrApiKeyKey), findsOneWidget);
   return controller;
+}
+
+Future<void> _expandEditorAdvanced(WidgetTester tester) async {
+  final toggle = find.byKey(const ValueKey('settings-asr-advanced-toggle'));
+  await tester.ensureVisible(toggle);
+  await tester.pump();
+  await tester.tap(toggle);
+  await tester.pumpAndSettle();
 }
 
 File _writeLocalWav(String name) {
@@ -1047,6 +1134,7 @@ void main() {
     testWidgets('settings page rejects unsafe API keys on save and test without calling backend', (
       tester,
     ) async {
+      final l = lookupAppLocalizations(const Locale('zh'));
       final controller = await _pumpAsrSettings(tester);
       const badKey = 'sk-非法KEY';
       await tester.enterText(_textFieldIn(_asrApiKeyKey), badKey);
@@ -1059,19 +1147,10 @@ void main() {
       expect(
         controller.saveCalls,
         isEmpty,
-        reason: 'invalid API key must be rejected before saveAsrSettings',
+        reason: 'invalid API key must be rejected before saveAsrProfile',
       );
-      final saveError = _apiKeyFieldError(tester);
-      expect(saveError, isNotNull);
-      expect(
-        saveError,
-        matches(RegExp(r'API Key|非法|格式|字符')),
-      );
-      expect(saveError, isNot(contains('非法KEY')));
-      expect(saveError, isNot(contains('Bearer')));
       final saveSnack = _snackBarText(tester);
-      expect(saveSnack, contains('未保存'));
-      expect(saveSnack, matches(RegExp(r'API Key|非法|格式|字符')));
+      expect(saveSnack, contains(l.settingsAsrProfileInvalidSecret));
       expect(saveSnack, isNot(contains('非法KEY')));
       expect(saveSnack, isNot(contains('Bearer')));
 
@@ -1082,13 +1161,16 @@ void main() {
       expect(
         controller.testCalls,
         isEmpty,
-        reason: 'invalid API key must be rejected before testAsrTranscription',
+        reason: 'invalid API key must be rejected before testAsrProfile',
       );
       final testSnack = _snackBarText(tester);
-      expect(testSnack, contains('未实测'));
-      expect(testSnack, matches(RegExp(r'API Key|非法|格式|字符')));
+      expect(testSnack, contains(l.settingsAsrProfileInvalidSecret));
       expect(testSnack, isNot(contains('非法KEY')));
-      expect(_apiKeyFieldError(tester), isNotNull);
+      expect(
+        find.byKey(const ValueKey('settings-asr-profile-dialog')),
+        findsOneWidget,
+        reason: 'validation failure keeps the editor open',
+      );
     });
 
     testWidgets('settings page clears the API key error after legal input and saves', (
@@ -1101,25 +1183,29 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(_asrSaveKey));
       await tester.pump();
-      expect(_apiKeyFieldError(tester), isNotNull);
       expect(controller.saveCalls, isEmpty);
 
       await tester.enterText(_textFieldIn(_asrApiKeyKey), _legalKey);
       await tester.pump();
-      expect(_apiKeyFieldError(tester), isNull);
       await tester.ensureVisible(find.byKey(_asrSaveKey));
       await tester.pump();
       await tester.tap(find.byKey(_asrSaveKey));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(controller.saveCalls, hasLength(1));
-      expect(controller.saveCalls.single.apiKey, _legalKey);
-      expect(_apiKeyFieldError(tester), isNull);
+      expect(controller.saveCalls.single.secretFields, isNotNull);
+      expect(controller.saveCalls.single.secretFields!.apiKey, _legalKey);
+      expect(controller.saveCalls.single.clearSecret, isFalse);
+      expect(
+        find.byKey(const ValueKey('settings-asr-profile-dialog')),
+        findsNothing,
+      );
     });
 
     testWidgets('settings page keeps chunk validation ahead of API key validation', (
       tester,
     ) async {
       final controller = await _pumpAsrSettings(tester);
+      await _expandEditorAdvanced(tester);
       await tester.enterText(_textFieldIn(_asrChunkKey), '999');
       await tester.enterText(_textFieldIn(_asrApiKeyKey), 'sk-非法KEY');
       await tester.pump();
@@ -1131,6 +1217,8 @@ void main() {
       final snack = _snackBarText(tester);
       expect(snack, contains('未保存'));
       expect(snack, contains('批量分块'));
+      final chunkField = tester.widget<TextField>(_textFieldIn(_asrChunkKey));
+      expect(chunkField.decoration?.errorText, contains('批量分块'));
     });
   });
 
@@ -2606,124 +2694,69 @@ void main() {
       expect(disk.maxActive, 1);
     });
 
-    testWidgets('settings page keeps save and toggle consistent when the switch is tapped during an in-flight save', (
+    testWidgets('settings page keeps save consistent while save is in flight and the auto switch interactive', (
       tester,
     ) async {
-      final disk = _DiskAsr(
-        const AsrSettings(
-          enabled: false,
-          baseUrl: 'https://old.example/v1',
-          apiKeyRef: AsrSettings.apiKeyRefMemory,
-          model: 'old-model',
-          mode: AsrMode.batch,
-        ),
-      );
+      final controller = await _pumpAsrSettings(tester, asrEnabled: true);
       final gate = Completer<void>();
-      disk.gates[1] = gate;
-      addTearDown(disk.releaseAll);
-      final service = AsrService.forTesting(
-        settingsLoader: disk.load,
-        settingsSaver: disk.save,
-        secretStore: MemoryAsrSecretStore(initial: 'sk-test-123456'),
-        httpClient: _okAsrHttpClient(),
-        saveJournal: const _InMemorySaveJournal(),
-        pcmPort: 0,
-        logSink: (_) {},
-      );
-      addTearDown(service.dispose);
-      await service.loadSettings();
-      final ble = _ProbeBle();
-      final wifi = _RaceWifi();
-      final controller = _TestWifiController(
-        ble: ble,
-        wifi: wifi,
-        asrService: service,
-      )..connected = true
-       ..bound = true
-       ..phase = AppPhase.ready
-       ..asrEnabled = true;
-      addTearDown(controller.dispose);
-      addTearDown(wifi.dispose);
-      addTearDown(ble.dispose);
-
-      tester.view.physicalSize = const Size(720, 3200);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpWidget(
-        ChangeNotifierProvider<RecorderController>.value(
-          value: controller,
-          child: MaterialApp(
-            theme: AppTheme.light,
-            home: SettingsScreen(key: UniqueKey()),
-          ),
-        ),
-      );
+      controller.saveGate = gate;
+      addTearDown(() {
+        if (!gate.isCompleted) gate.complete();
+      });
+      await tester.enterText(_textFieldIn(_asrApiKeyKey), _legalKey);
       await tester.pump();
+      final saveFinder = find.byKey(_asrSaveKey);
+      await tester.ensureVisible(saveFinder);
       await tester.pump();
-      expect(find.byKey(_asrUrlKey), findsOneWidget);
-
-      const groupKey = ValueKey('settings-asr-group');
-      const modelKey = ValueKey('settings-asr-model');
-      await tester.ensureVisible(_textFieldIn(_asrUrlKey));
+      await tester.tap(saveFinder);
       await tester.pump();
-      await tester.enterText(
-        _textFieldIn(_asrUrlKey),
-        'https://ui-new.example/v1',
-      );
-      await tester.enterText(_textFieldIn(modelKey), 'ui-new-model');
-      await tester.pump();
-      await tester.ensureVisible(find.byKey(_asrSaveKey));
-      await tester.pump();
-      await tester.tap(find.byKey(_asrSaveKey));
-      for (var i = 0; i < 20 && disk.started == 0; i++) {
-        await tester.pump();
-      }
+      expect(controller.saveCalls, hasLength(1));
       expect(
-        disk.started,
-        1,
-        reason: 'the settings save must enter the gated saver',
+        tester.widget<ButtonStyleButton>(saveFinder).onPressed,
+        isNull,
+        reason: 'save must be disabled while the profile save is in flight',
       );
-
-      final switchFinder = find.descendant(
-        of: find.byKey(groupKey),
-        matching: find.byType(Switch),
+      expect(
+        tester.widget<ButtonStyleButton>(find.byKey(_asrTestKey)).onPressed,
+        isNull,
+        reason: 'test must be disabled while the profile save is in flight',
       );
-      expect(switchFinder, findsOneWidget);
-      await tester.ensureVisible(switchFinder);
+      await tester.tap(saveFinder, warnIfMissed: false);
       await tester.pump();
       expect(
-        tester.widget<Switch>(switchFinder).onChanged,
-        isNotNull,
-        reason: 'the switch stays interactive while the save is in flight',
-      );
-      await tester.tap(switchFinder);
-      await tester.pump();
-      expect(
-        controller.asrEnabled,
-        isTrue,
-        reason: 'the queued disable must wait for the in-flight save before committing',
+        controller.saveCalls,
+        hasLength(1),
+        reason: 'repeated taps must not start a second profile save',
       );
 
       gate.complete();
-      for (var i = 0; i < 400; i++) {
-        await tester.pump(const Duration(milliseconds: 5));
-        if (disk.started >= 2 &&
-            disk.active == 0 &&
-            !controller.asrEnabled) {
-          break;
-        }
-      }
-      expect(disk.active, 0);
-      expect(disk.started, greaterThanOrEqualTo(2));
+      await tester.pumpAndSettle();
+      expect(controller.saveCalls, hasLength(1));
+      expect(controller.saveCalls.single.secretFields!.apiKey, _legalKey);
+      expect(
+        find.byKey(const ValueKey('settings-asr-profile-dialog')),
+        findsNothing,
+      );
+
+      final switchFinder = find.byKey(
+        const ValueKey('settings-asr-auto-switch'),
+      );
+      await tester.ensureVisible(switchFinder);
+      await tester.pump();
+      final switchWidget = tester.widget<Switch>(
+        find.descendant(of: switchFinder, matching: find.byType(Switch)),
+      );
+      expect(
+        switchWidget.onChanged,
+        isNotNull,
+        reason: 'an enabled auto switch can always be turned off',
+      );
+      await tester.tap(
+        find.descendant(of: switchFinder, matching: find.byType(Switch)),
+      );
+      await tester.pump();
+      expect(controller.toggleValues, <bool>[false]);
       expect(controller.asrEnabled, isFalse);
-      expect(service.settings.enabled, isFalse);
-      expect(service.settings.baseUrl, 'https://ui-new.example/v1');
-      expect(service.settings.model, 'ui-new-model');
-      expect(disk.disk.enabled, isFalse);
-      expect(disk.disk.baseUrl, 'https://ui-new.example/v1');
-      expect(disk.disk.model, 'ui-new-model');
-      expect(disk.maxActive, 1, reason: 'settings writes must not overlap');
       expect(tester.takeException(), isNull);
     });
   });
@@ -2816,24 +2849,6 @@ class _GatedJournalStore extends WifiExportJournalStore {
     events.add('clear');
     current = null;
   }
-}
-
-/// In-memory secret-save journal for widget tests: avoids real file I/O under
-/// FakeAsync while keeping the same all-clear semantics.
-class _InMemorySaveJournal extends AsrSecretSaveJournal {
-  const _InMemorySaveJournal();
-
-  @override
-  Future<AsrSecretSaveRecord?> read() async => null;
-
-  @override
-  Future<bool> exists() async => false;
-
-  @override
-  Future<bool> mark({required String op, String? targetRef}) async => true;
-
-  @override
-  Future<bool> clear() async => true;
 }
 
 class _ManualBle {

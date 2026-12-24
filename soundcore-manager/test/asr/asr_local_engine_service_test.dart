@@ -653,23 +653,23 @@ void main() {
         expect(
           AsrLocalEngineProfile.sameLaunchParams(
             qwen,
-            _localProfile(modelId: 'cohere-transcribe-2.0-nano-8bit'),
+            _localProfile(modelId: 'whisper-large-v3-turbo-asr-8bit'),
           ),
           isFalse,
         );
 
-        final cohere = _localProfile(
-          modelId: 'cohere-transcribe-2.0-nano-8bit',
+        final whisper = _localProfile(
+          modelId: 'whisper-large-v3-turbo-asr-8bit',
           extraOptions: const <String, Object?>{
             AsrLocalEngineOptions.optionContext: 'ignored',
           },
         );
-        expect(AsrLocalEngineProfile.supportsContext(cohere), isFalse);
-        expect(AsrLocalEngineProfile.contextOf(cohere), '');
+        expect(AsrLocalEngineProfile.supportsContext(whisper), isFalse);
+        expect(AsrLocalEngineProfile.contextOf(whisper), '');
         expect(
           AsrLocalEngineProfile.sameLaunchParams(
-            cohere,
-            _localProfile(modelId: 'cohere-transcribe-2.0-nano-8bit'),
+            whisper,
+            _localProfile(modelId: 'whisper-large-v3-turbo-asr-8bit'),
           ),
           isTrue,
         );
@@ -884,7 +884,7 @@ void main() {
     });
   });
 
-  group('model directory, context and Cohere language semantics', () {
+  group('model directory, context and language semantics', () {
     test('profile resolution uses readyDirectory and passes the directory as --model', () async {
       final env = await _boot();
       addTearDown(env.dispose);
@@ -923,7 +923,7 @@ void main() {
     });
 
     test(
-      'context changes reuse the Qwen helper; other models ignore context',
+      'context changes reuse the Qwen helper; Whisper ignores context',
       () async {
         final env = await _boot(
           profile: _localProfile(
@@ -964,55 +964,55 @@ void main() {
         expect(env.rig!.processes.single, isA<_FakeProcess>());
         expect(identical(env.rig!.processes.single, first), isTrue);
 
-        final cohere = TranscriptionModelCatalog.byId(
-          'cohere-transcribe-2.0-nano-8bit',
+        final whisper = TranscriptionModelCatalog.byId(
+          'whisper-large-v3-turbo-asr-8bit',
         )!;
-        final cohereEnv = await _boot(
+        final whisperEnv = await _boot(
           profile: _localProfile(
-            modelId: cohere.id,
+            modelId: whisper.id,
             language: 'zh',
             extraOptions: const <String, Object?>{
               AsrLocalEngineOptions.optionContext: 'ignored',
             },
           ),
         );
-        addTearDown(cohereEnv.dispose);
-        cohereEnv.fakeModel!.markReady(cohere.id);
-        expect((await cohereEnv.service.probe()).available, isTrue);
-        final cohereArgs = cohereEnv.rig!.launches.single;
-        expect(_argValue(cohereArgs, '--model'), _fakeModelDirectory);
-        expect(_argValue(cohereArgs, '--language'), 'zh');
-        expect(cohereArgs, isNot(contains('--context')));
-        final cohereSame = await cohereEnv.service.saveProfile(
+        addTearDown(whisperEnv.dispose);
+        whisperEnv.fakeModel!.markReady(whisper.id);
+        expect((await whisperEnv.service.probe()).available, isTrue);
+        final whisperArgs = whisperEnv.rig!.launches.single;
+        expect(_argValue(whisperArgs, '--model'), _fakeModelDirectory);
+        expect(_argValue(whisperArgs, '--language'), 'zh');
+        expect(whisperArgs, isNot(contains('--context')));
+        final whisperSame = await whisperEnv.service.saveProfile(
           profile: _localProfile(
-            modelId: cohere.id,
+            modelId: whisper.id,
             language: 'zh',
             extraOptions: const <String, Object?>{
               AsrLocalEngineOptions.optionContext: 'different ignored',
             },
           ),
         );
-        expect(cohereSame.ok, isTrue);
+        expect(whisperSame.ok, isTrue);
         expect(
-          cohereEnv.engine.health.value.state,
+          whisperEnv.engine.health.value.state,
           TranscriptionEngineState.ready,
         );
-        expect(cohereEnv.rig!.launches, hasLength(1));
-        expect(cohereEnv.rig!.processes.single.kills, isEmpty);
+        expect(whisperEnv.rig!.launches, hasLength(1));
+        expect(whisperEnv.rig!.processes.single.kills, isEmpty);
       },
     );
 
     test(
-      'invalid Cohere language token fails closed before spawning',
+      'invalid language token fails closed before spawning',
       () async {
-        final cohere = TranscriptionModelCatalog.byId(
-          'cohere-transcribe-2.0-nano-8bit',
+        final whisper = TranscriptionModelCatalog.byId(
+          'whisper-large-v3-turbo-asr-8bit',
         )!;
         final env = await _boot(
-          profile: _localProfile(modelId: cohere.id, language: 'zh;rm'),
+          profile: _localProfile(modelId: whisper.id, language: 'zh;rm'),
         );
         addTearDown(env.dispose);
-        env.fakeModel!.markReady(cohere.id);
+        env.fakeModel!.markReady(whisper.id);
 
         final availability = await env.service.probe();
         expect(availability.available, isFalse);
@@ -1023,14 +1023,14 @@ void main() {
       },
     );
 
-    test('Cohere HTTP 400 language rejection is a terminal invalid-request result and keeps the helper ready', () async {
-      final cohere = TranscriptionModelCatalog.byId(
-        'cohere-transcribe-2.0-nano-8bit',
+    test('HTTP 400 language rejection is a terminal invalid-request result and keeps the helper ready', () async {
+      final whisper = TranscriptionModelCatalog.byId(
+        'whisper-large-v3-turbo-asr-8bit',
       )!;
-      final profile = _localProfile(modelId: cohere.id, language: 'zh');
+      final profile = _localProfile(modelId: whisper.id, language: 'zh');
       final env = await _boot(profile: profile);
       addTearDown(env.dispose);
-      env.fakeModel!.markReady(cohere.id);
+      env.fakeModel!.markReady(whisper.id);
       env.server.transcriptionStatus = 400;
       await env.service.loadSettings();
 
@@ -1051,12 +1051,12 @@ void main() {
       expect(upload.headers['x-d3200-token'], [_testToken]);
     });
 
-    test('Cohere HTTP 400 language rejection during a live take is terminal without retry or crash', () async {
+    test('HTTP 400 language rejection during a live take is terminal without retry or crash', () async {
       final tap = await FakePcmTap.start();
-      final cohere = TranscriptionModelCatalog.byId(
-        'cohere-transcribe-2.0-nano-8bit',
+      final whisper = TranscriptionModelCatalog.byId(
+        'whisper-large-v3-turbo-asr-8bit',
       )!;
-      final profile = _localProfile(modelId: cohere.id, language: 'zh');
+      final profile = _localProfile(modelId: whisper.id, language: 'zh');
       final env = await _boot(
         profile: profile,
         tap: tap,
@@ -1065,7 +1065,7 @@ void main() {
         retryPolicy: const AsrRetryPolicy(maxAttempts: 3),
       );
       addTearDown(env.dispose);
-      env.fakeModel!.markReady(cohere.id);
+      env.fakeModel!.markReady(whisper.id);
       env.server.transcriptionStatus = 400;
       await env.service.loadSettings();
       env.service.startLocalEngineOnDemand();
@@ -1128,11 +1128,11 @@ void main() {
       addTearDown(env.dispose);
       expect((await env.service.probe()).available, isTrue);
       final other = TranscriptionModelCatalog.byId(
-        'cohere-transcribe-2.0-nano-8bit',
+        'whisper-large-v3-turbo-asr-8bit',
       )!;
       env.fakeModel!.markReady(
         other.id,
-        path: '/tmp/d3200-fake-model/cohere-model',
+        path: '/tmp/d3200-fake-model/whisper-model',
       );
       final saved = await env.service.saveProfile(
         profile: _localProfile(modelId: other.id, language: 'zh'),
@@ -1148,7 +1148,7 @@ void main() {
       final nextArgs = env.rig!.launches[1];
       expect(
         _argValue(nextArgs, '--model'),
-        '/tmp/d3200-fake-model/cohere-model',
+        '/tmp/d3200-fake-model/whisper-model',
       );
       expect(_argValue(nextArgs, '--language'), 'zh');
       expect(nextArgs, isNot(contains('--threads')));

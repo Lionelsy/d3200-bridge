@@ -76,7 +76,7 @@ x86_64 slice，也不支持 Intel Mac；`v1.4.0` 及之后的发布资产为 arm
   `dist/r4/pcm2text-libs/Cmlx.framework`（arm64 瘦身）与
   `dist/r4/pcm2text-libs/libswiftCompatibilitySpan.dylib`。sidecar 集合是封闭的：缺任一、
   多出其它条目或旧后端模式标记一律 fail-closed。**构建不会下载模型权重**；用户按需
-  下载的 5 档 `mlx-community` MLX safetensors 模型（约 0.57–2.47 GB）不随仓库或安装包分发。
+  下载的 3 档 `mlx-community` MLX safetensors 模型（约 0.87–2.47 GB）不随仓库或安装包分发。
 
 **打包顺序固定**：先 `build-driver.sh`，再 `build-installer.sh`；`build-installer.sh`
 末尾会自动跑 `verify-r4.sh --require-deployable`。不要反过来，也不要在构建前先跑
@@ -332,7 +332,7 @@ App 首次打开都可能被 Gatekeeper 拦截：右键 pkg/App → 打开，或
   当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件
   （包含 `engine/Package.resolved` 固定的 SwiftPM 依赖与官方预编译 `Cmlx.xcframework`
   内组件；`swift-crypto` 内 vendored 的 XKCP 为 CC0 / 公有领域，未被链接进 helper）。
-  用户按需下载的 5 档 `mlx-community` MLX safetensors 模型权重（Apache-2.0 / MIT）不进入
+  用户按需下载的 3 档 `mlx-community` MLX safetensors 模型权重（Apache-2.0 / MIT）不进入
   仓库、不随安装包分发，也不计入依赖树。
 - **图片与品牌素材**：App 图标、App 内产品图、驱动图标与 `blackhole-src/Images` 中的
   图片呈现的是 Anker/soundcore 产品（或 BlackHole/Apple 素材），权利归各自权利人，

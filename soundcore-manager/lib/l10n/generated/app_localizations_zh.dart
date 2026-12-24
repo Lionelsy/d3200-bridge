@@ -2077,7 +2077,7 @@ class AppLocalizationsZh extends AppLocalizations {
       '默认关闭：录音只保留原始 .opus；播放与分享按需生成 .ogg，转写由 ASR 服务处理。开启后新录音额外生成 48 kHz WAV（约 5.76 MB/分钟）。历史 WAV 仍可在「清理 WAV 副本」中删除。';
 
   @override
-  String get settingsSectionAsr => '实时转写';
+  String get settingsSectionAsr => '语音转文字';
 
   @override
   String get settingsSectionAudioPipeline => '音频链路';
@@ -2522,49 +2522,10 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get asrSettingsKeyHintKeychain => '已保存到 Keychain；留空保持不变';
-
-  @override
-  String get asrSettingsKeyHintFile =>
-      'Keychain 不可用：已保存到 App 容器内 0600 文件；留空保持不变';
-
-  @override
-  String get asrSettingsKeyHintMemory =>
-      'Keychain 与容器文件均不可用：Key 仅保存在本次运行内存，重启后需重新填写';
-
-  @override
-  String get asrSettingsKeyHintNone => '未设置（服务端未启用鉴权时可留空）';
-
-  @override
-  String get asrSettingsSwitchTitle => '录音实时转文字';
-
-  @override
-  String get asrSettingsChecking => '正在检查…';
-
-  @override
-  String get asrSettingsRecheckAction => '重新检查服务';
-
-  @override
-  String get asrSettingsRecheckHint => '只验证连通性，不会自动开启转写，也不会启动服务。';
-
-  @override
-  String get asrSettingsConfigureFirstHint =>
-      '先在下面填写 ASR 服务地址（例如 http://127.0.0.1:8390），保存后开关才会可用。未配置或服务不可达时录音完全不受影响。';
-
-  @override
-  String get asrSettingsKeyStorageFileNote =>
-      'macOS Keychain 当前不可用（ad-hoc 签名沙箱常见），API Key 已保存在 App 容器内的 0600 文件（仅当前用户可读）；重启 App 后无需重新填写。';
-
-  @override
-  String get asrSettingsKeyStorageMemoryNote =>
-      'macOS Keychain 与 App 容器文件均不可用，API Key 只保存在本进程内存，不会写入磁盘；重启 App 后需要重新填写。';
+  String get asrSettingsSwitchTitle => '录音时自动转写';
 
   @override
   String get asrSettingsLoadingConfig => '正在读取服务配置…';
-
-  @override
-  String get asrSettingsPresetHint =>
-      '快速预设只填服务地址、模型、协议与传输模式：地址不要带 /v1；OpenAI 预设会清空语言，其余预设保留你填写的语言；原生 /inference 固定为批量、免 Key。其余字段仍可手动修改。';
 
   @override
   String get asrSettingsBaseUrlLabel => '服务地址';
@@ -2609,20 +2570,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get asrSettingsTimeoutLabel => '请求超时（毫秒）';
 
   @override
-  String get asrSettingsUnsavedChanges => '有未保存的更改';
-
-  @override
   String get asrSettingsTesting => '正在实测…';
 
   @override
   String get asrSettingsTestAction => '发送测试音频';
 
   @override
-  String get asrSettingsSaveAction => '保存服务配置';
-
-  @override
-  String get asrSettingsBodyNote =>
-      '音频会发送到上面配置的 ASR 服务。转写失败、服务不可达或开关关闭时，录音、虚拟麦克风与 Typeless 链路完全不受影响。对本地录音点「转写 / 重新转写」也会把该录音上传到上面配置的服务（即使实时开关关闭）。「发送测试音频」会用 1.5 秒代码合成音向当前表单地址发一次真实上传；它不会开启开关，也不代表流式模式可用。';
+  String get asrSettingsSaveAction => '保存';
 
   @override
   String get asrSettingsSubtitleUnconfigured => '未配置 ASR 服务；填写地址后即可开启。';
@@ -4542,18 +4496,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get exportUnsupportedFormat => '不支持此文件格式';
 
   @override
-  String get settingsAsrHubTitle => '转写服务';
-
-  @override
-  String get settingsAsrOptionOff => '不使用';
-
-  @override
-  String get settingsAsrGroupCloud => '云端服务';
-
-  @override
-  String get settingsAsrGroupLocal => '本地引擎';
-
-  @override
   String get settingsAsrAddProfile => '添加服务';
 
   @override
@@ -4597,21 +4539,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsAsrProviderXfyunRtasr => '科大讯飞·实时语音转写';
-
-  @override
-  String get settingsAsrProviderDashscopeParaformer => '阿里云百炼·实时转写';
-
-  @override
-  String get settingsAsrProviderDashscopeQwenAsr => '阿里云百炼·批量转写';
-
-  @override
-  String get settingsAsrProviderDeepgram => 'Deepgram';
-
-  @override
-  String get settingsAsrProviderElevenLabs => 'ElevenLabs';
-
-  @override
-  String get settingsAsrProviderTogetherRealtime => 'Together 实时转写';
 
   @override
   String get settingsAsrProfileEditTooltip => '编辑';
@@ -4706,44 +4633,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAsrDeleteConfirmAction => '删除';
 
   @override
-  String get settingsAsrNoProfiles => '还没有添加服务';
+  String get settingsAsrNoProfiles => '还没有保存的云端或自定义服务';
 
   @override
-  String get settingsAsrPrivacyTitle => '隐私说明';
-
-  @override
-  String settingsAsrPrivacyBody(String host) {
-    return '转写期间音频会发送到 $host；关闭转写后不会自动建立连接，手动点击「重新检查服务」会发起一次连通性检查。';
-  }
-
-  @override
-  String get settingsAsrPrivacyAudio =>
-      '发送内容：转写期间的 16 kHz 单声道音频（OpenAI 流式为 48 kHz），以及你主动测试时的 1.5 秒合成测试音（不含人声）。';
-
-  @override
-  String get settingsAsrPrivacyWhen =>
-      '发送时机：仅在录音进行中、在详情页点击转写、点击「发送测试音频」，或手动点击「重新检查服务」时；关闭转写后不会自动建立连接。';
-
-  @override
-  String get settingsAsrPrivacyCredentials =>
-      '凭据存放：钥匙串；不可用时依次回退到 App 容器内 0600 文件或仅内存（重启后需重新填写）；日志不含密钥与音频。';
-
-  @override
-  String settingsAsrPrivacyRetention(String provider) {
-    return '留存：音频留存与服务商使用条款由 $provider 决定。';
-  }
-
-  @override
-  String get settingsAsrPrivacyPolicyLink => '查看隐私政策';
+  String get settingsAsrPrivacyPolicyLink => '隐私政策';
 
   @override
   String get settingsAsrLocalPrivacyNote => '本地转写不上传音频；模型下载前会展示来源、许可、体积与校验和。';
 
   @override
   String get settingsAsrLocalProfileLabel => '内置本地引擎';
-
-  @override
-  String get settingsAsrLocalSettingsTitle => '本地引擎设置';
 
   @override
   String settingsAsrLocalEngineStatus(String state) {
@@ -4763,7 +4662,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAsrLocalEngineStateFailed => '失败';
 
   @override
-  String get settingsAsrLocalReleaseNow => '立即释放';
+  String get settingsAsrLocalReleaseNow => '释放内存';
 
   @override
   String get settingsAsrLocalReleaseDone => '已释放本地引擎占用的内存';
@@ -4775,25 +4674,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAsrLocalCurrentBadge => '当前模型';
 
   @override
-  String get settingsAsrLocalTierLightweight => '轻量 / 快速';
-
-  @override
   String get settingsAsrLocalTierDefault => '默认（中文 / 中英）';
 
   @override
   String get settingsAsrLocalTierFlagship => '旗舰（中文 / 中英）';
 
   @override
-  String get settingsAsrLocalTierDialect => '粤语 / 方言';
-
-  @override
   String get settingsAsrLocalTierMultilingual => '多语言';
 
   @override
-  String get settingsAsrLocalModelUpgraded => '本地引擎模型已升级，需要重新下载';
-
-  @override
-  String get settingsAsrLocalEmptyHint => '尚未下载本地模型；下载后才能本地转写。';
+  String get settingsAsrLocalModelUpgraded =>
+      '当前本地模型不再支持，请改选 Qwen3-ASR-0.6B 或下载受支持模型';
 
   @override
   String settingsAsrLocalFilesLine(int count) {
@@ -5123,13 +5014,71 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAsrProfileSelectedTooltip => '已选中';
 
   @override
-  String get settingsAsrOptionOffSelectTooltip => '关闭转写服务';
-
-  @override
   String get asrHealthFailedNextStep => '请检查配置并点击「重新检查服务」，或点击「发送测试音频」验证服务';
 
   @override
   String asrHealthFailedWithNextStep(String reason, String nextStep) {
     return '$reason；下一步：$nextStep';
   }
+
+  @override
+  String get settingsAsrModeOff => '关闭';
+
+  @override
+  String get settingsAsrModeLocal => '本地模型';
+
+  @override
+  String get settingsAsrModeCloud => '云端 / 自定义';
+
+  @override
+  String get settingsAsrOffNote => '语音转文字已关闭；可随时开启，或继续仅把录音豆当作虚拟麦克风使用。';
+
+  @override
+  String settingsAsrLocalDownloadRecommended(String model, String size) {
+    return '一键下载推荐模型（$model · ~$size）';
+  }
+
+  @override
+  String get settingsAsrLocalSwitchDefault => '改用推荐模型';
+
+  @override
+  String settingsAsrManageModels(int downloaded, int total) {
+    return '管理模型（已下载 $downloaded/$total）';
+  }
+
+  @override
+  String get settingsAsrManageModelsTitle => '管理本地模型';
+
+  @override
+  String get settingsAsrAdvancedOptions => '高级选项';
+
+  @override
+  String get settingsAsrAdvancedSettings => '高级设置';
+
+  @override
+  String get settingsAsrLocalSelectModelHint => '选择已下载模型';
+
+  @override
+  String get settingsAsrProviderBailian => '阿里云百炼';
+
+  @override
+  String get settingsAsrUnsupportedProfile => '不再支持的旧服务（可删除）';
+
+  @override
+  String get settingsAsrEditProfileTitle => '编辑服务';
+
+  @override
+  String settingsAsrPrivacyShort(String host) {
+    return '转写时音频会发送到 $host；';
+  }
+
+  @override
+  String get settingsAsrAutoSubtitle =>
+      '开启后录音时自动转写；关闭后仍可在录音库手动转写单条录音。日常主要用 Typeless 听写时建议关闭，以省电和节省配额。';
+
+  @override
+  String get settingsAsrAutoNoLocalModel => '请先下载本地模型，再开启自动转写';
+
+  @override
+  String get settingsAsrAutoCredentialMissing => '请先补全当前服务的凭据，再开启自动转写';
 }

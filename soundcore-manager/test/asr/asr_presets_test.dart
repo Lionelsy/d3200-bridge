@@ -1,32 +1,37 @@
-// 设置页 ASR 快速预设 + 「发送测试音频」实测。
+// Provider catalog + 「语音转文字」 profile editor modal + 「发送测试音频」.
 //
 // 被测面分三层：
-//   * 纯数据：`lib/platform/transcription_presets.dart` 的预设表与合成测试音；
-//   * 设置页行为：预设按钮只填表单（不写盘/不联网/不动 Key），实测按钮把
-//     **表单现值**发一次批量上传并把结果画在结果面板；
-//   * AsrService 协议：请求形状（只 POST 一次、multipart 字段、1.5 s 16 kHz
-//     WAV）、结果映射、重入 busy、错误分类，以及「不触碰麦克风链路」。
+//   * 纯数据：`transcription_presets.dart` 只保留合成测试音，
+//     `transcription_provider_catalog.dart` 是 13 条统一服务目录；
+//   * 新建/编辑服务弹窗：选预设只填表单（不联网/不写盘/不探测/不填 Key），
+//     API Key 默认隐藏且可切换，语言策略，高级设置里的协议/模式，
+//     whisper.cpp 强制原生 /inference 批量，手改字段保存与密码不落盘；
+//   * 实测链路：真实 `AsrService.testProfile` + 假服务端验证 multipart/WAV
+//     形状、结果面板（成功/空文本/400/401/404）、进行中禁用与减弱动态效果，
+//     以及 `AsrService.testTranscription` 协议单测（确定测试音、busy、Key 规则、
+//     错误映射、不触碰麦克风链路）。
 //
 // 约束（CONTRIBUTING §5 第 13 条）：测试永不连真实 127.0.0.1:17890；
-// FakeAsrServer / FakePcmTap 都 bind port 0。设置页直接读生产单例
-// `AsrService.instance`，所以本文件自建独立 AppTestRoot，并在 setUp 里
-// stop() + 删除 asr_settings.json，保证用例之间不继承配置。
-//
-// 本文件的等待一律是「条件 + 截止时间」（`_settleAsync`），不 sleep 赌时序。
+// FakeAsrServer / FakePcmTap 都 bind port 0。每个用例使用独立 AppTestRoot
+// 下的空 asr_profiles.json / asr_settings.json，保存链路用隔离 profile store
+// 或 SettingsControlsController 替身。等待一律是条件轮询 `_settleAsync`，不 sleep。
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/app_paths.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
 import 'package:anker_recorder/platform/asr_profile.dart';
 import 'package:anker_recorder/platform/asr_secret_bundle.dart';
+import 'package:anker_recorder/platform/asr_secret_bundle_store.dart';
 import 'package:anker_recorder/platform/asr_service.dart';
 import 'package:anker_recorder/platform/asr_transport.dart';
 import 'package:anker_recorder/platform/transcription_presets.dart';
 import 'package:anker_recorder/platform/transcription_provider_catalog.dart';
-import 'package:anker_recorder/state/asr_settings_store.dart';
+import 'package:anker_recorder/state/asr_profile_store.dart';
+import 'package:anker_recorder/state/asr_secret_save_journal.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
 import 'package:anker_recorder/ui/screens/settings_screen.dart';
@@ -38,24 +43,33 @@ import 'package:provider/provider.dart';
 
 import '../support/app_test_root.dart';
 import '../support/asr_fakes.dart';
+import '../support/settings_controls_fakes.dart';
 import '../support/settings_surface_isolation.dart';
 
 late AppTestRoot _root;
-late File _settingsFile;
+late File _profilesFile;
+late File _legacySettingsFile;
+late File _saveJournalFile;
 
-const _asrGroup = ValueKey('settings-asr-group');
-const _urlField = ValueKey('settings-asr-base-url');
+const _dialogKey = ValueKey('settings-asr-profile-dialog');
+const _labelField = ValueKey('settings-asr-label');
+const _vendorField = ValueKey('settings-asr-vendor');
 const _apiKeyField = ValueKey('settings-asr-api-key');
+const _apiKeyVisibility = ValueKey('settings-asr-api-key-visibility');
+const _urlField = ValueKey('settings-asr-base-url');
 const _modelField = ValueKey('settings-asr-model');
 const _languageField = ValueKey('settings-asr-language');
-const _modeField = ValueKey('settings-asr-mode');
-const _protocolField = ValueKey('settings-asr-protocol');
 const _chunkField = ValueKey('settings-asr-chunk-seconds');
 const _timeoutField = ValueKey('settings-asr-timeout-ms');
+const _protocolField = ValueKey('settings-asr-protocol');
+const _modeField = ValueKey('settings-asr-mode');
+const _protocolHint = ValueKey('settings-asr-protocol-hint');
+const _advancedToggle = ValueKey('settings-asr-advanced-toggle');
 const _saveButton = ValueKey('settings-asr-save');
-const _recheckButton = ValueKey('settings-asr-recheck');
 const _testButton = ValueKey('settings-asr-test');
 const _testResult = ValueKey('settings-asr-test-result');
+const _closeButton = ValueKey('settings-asr-dialog-close');
+const _addButton = ValueKey('settings-asr-add');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -65,229 +79,171 @@ void main() {
 
   setUpAll(() async {
     _root = await installAppTestRoot('anker_asr_presets_');
-    _settingsFile = File(
-      p.join(_root.root.path, AppPaths.appDirName, 'asr_settings.json'),
-    );
+    final appDir = Directory(p.join(_root.root.path, AppPaths.appDirName));
+    _profilesFile = File(p.join(appDir.path, 'asr_profiles.json'));
+    _legacySettingsFile = File(p.join(appDir.path, 'asr_settings.json'));
+    _saveJournalFile = File(p.join(appDir.path, 'asr_secret_save.json'));
+    AsrSecretSaveJournal.debugFileOverride = _saveJournalFile;
   });
 
   tearDownAll(() async {
     await AsrService.instance.stop();
+    AsrSecretSaveJournal.debugFileOverride = null;
+    try {
+      await AsrProfileStore.debugDrainPendingWrites().timeout(
+        const Duration(seconds: 2),
+      );
+    } catch (_) {}
     await removeAppTestRoot(_root);
   });
 
   setUp(() async {
     installSettingsSurfaceIsolation();
-    // 单例是本文件内的共享状态：每个用例都从「未启动、无配置」开始。
     await AsrService.instance.stop();
-    // 上一个用例可能把一次保存留在已经结束的 FakeAsync zone 里（永不完成）。
     try {
-      await AsrSettingsStore.debugDrainPendingWrites().timeout(
+      await AsrProfileStore.debugDrainPendingWrites().timeout(
         const Duration(seconds: 2),
       );
     } catch (_) {}
-    if (await _settingsFile.exists()) await _settingsFile.delete();
-    // 保存失败用例可能在 `.tmp` 处留下目录；两种形态都清掉。
-    final temporary = File('${_settingsFile.path}.tmp');
-    if (await temporary.exists()) {
-      await temporary.delete();
-    } else {
-      final temporaryDir = Directory('${_settingsFile.path}.tmp');
-      if (await temporaryDir.exists()) {
-        await temporaryDir.delete(recursive: true);
+    final appDir = _profilesFile.parent;
+    for (final name in const <String>[
+      'asr_profiles.json',
+      'asr_profiles.json.tmp',
+      'asr_profiles.json.corrupt',
+      'asr_settings.json',
+      'asr_settings.json.tmp',
+      'asr_secret_save.json',
+      'asr_secret_save.json.tmp',
+    ]) {
+      final entity = File(p.join(appDir.path, name));
+      if (await entity.exists()) await entity.delete();
+      final dirEntity = Directory(p.join(appDir.path, name));
+      if (await dirEntity.exists()) {
+        await dirEntity.delete(recursive: true);
       }
+    }
+    final secretsDir = Directory(p.join(appDir.path, 'asr_secrets'));
+    if (await secretsDir.exists()) {
+      await secretsDir.delete(recursive: true);
     }
   });
 
   tearDown(clearSettingsSurfaceIsolation);
 
-  testWidgets('选择预设会标记未保存更改；API Key 默认隐藏且可切换显隐', (
-    tester,
-  ) async {
-    await _pumpSettings(tester);
-    const hint = ValueKey('settings-asr-unsaved-hint');
-    const visibility = ValueKey('settings-asr-api-key-visibility');
+  // ── 纯数据：统一服务目录 ─────────────────────────────────────────────
 
-    expect(find.byKey(hint), findsNothing, reason: '初始未修改不显示提示');
-    expect(
-      tester.widget<TextField>(_textField(_apiKeyField)).obscureText,
-      isTrue,
-      reason: 'API Key 默认遮挡',
-    );
-    expect(find.byKey(visibility), findsOneWidget);
-    await tester.ensureVisible(find.byKey(visibility));
-    await tester.pump();
-    await tester.tap(find.byKey(visibility));
-    await tester.pump();
-    expect(
-      tester.widget<TextField>(_textField(_apiKeyField)).obscureText,
-      isFalse,
-    );
-    expect(find.byKey(hint), findsNothing, reason: '显隐切换不是未保存修改');
-
-    await _tapPreset(tester, 'openai');
-    expect(
-      find.byKey(hint),
-      findsOneWidget,
-      reason: '选择预设改变表单值，应出现未保存提示',
-    );
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  group('预设表', () {
-    test('八条预设：地址不带 /v1、能被规范化，protocol/mode/model/note 齐全', () {
-      expect(asrPresets, hasLength(8));
-      final byId = {for (final preset in asrPresets) preset.id: preset};
-      expect(
-        byId.keys,
-        containsAll(const [
-          'openai',
-          'groq',
-          'local',
-          'whispercpp',
-          'siliconflow',
-          'together',
-          'mistral',
-          'custom',
-        ]),
-        reason: '预设 id 是 UI key settings-asr-preset-<id> 的稳定标识',
-      );
-      for (final preset in asrPresets) {
-        expect(preset.id.trim(), isNotEmpty);
-        expect(preset.label.trim(), isNotEmpty, reason: '预设按钮必须有可读标签');
-        expect(preset.note.trim(), isNotEmpty, reason: '预设必须写清限制（例如地址不要带 /v1）');
-        expect(
-          preset.baseUrl,
-          isNot(contains('/v1')),
-          reason: '客户端自己拼端点路径；地址带 /v1 会变成 /v1/v1/…',
-        );
-        if (preset.id == 'custom') {
-          expect(preset.baseUrl, isEmpty, reason: '自定义预设的地址由用户填写');
-          continue;
-        }
-        expect(
-          normalizedAsrBaseUrl(preset.baseUrl),
-          preset.baseUrl,
-          reason: '预设地址必须原样通过 normalizedAsrBaseUrl（无尾斜杠、无 userInfo/查询串）',
-        );
-        expect(
-          AsrEndpoint.tryParse(preset.baseUrl),
-          isNotNull,
-          reason: '预设地址必须能派生出探测/上传端点',
-        );
-      }
-      expect(byId['openai']!.baseUrl, 'https://api.openai.com');
-      expect(byId['openai']!.model, 'gpt-transcribe');
-      expect(byId['openai']!.mode, AsrMode.batch);
-      expect(byId['openai']!.protocol, AsrApiProtocol.openAi);
-      expect(byId['groq']!.baseUrl, 'https://api.groq.com/openai');
-      expect(byId['groq']!.model, 'whisper-large-v3-turbo');
-      expect(byId['groq']!.mode, AsrMode.batch);
-      expect(byId['groq']!.protocol, AsrApiProtocol.openAi);
-      expect(byId['local']!.baseUrl, 'http://127.0.0.1:8390');
-      expect(byId['local']!.model, '', reason: '本地服务模型留空用服务端默认');
-      expect(byId['local']!.mode, AsrMode.auto);
-      expect(byId['local']!.protocol, AsrApiProtocol.openAi);
-      expect(byId['whispercpp']!.label, 'whisper.cpp');
-      expect(byId['whispercpp']!.baseUrl, 'http://127.0.0.1:8080');
-      expect(byId['whispercpp']!.model, '', reason: '原生预设不填模型（也不发送 model）');
-      expect(byId['whispercpp']!.mode, AsrMode.batch);
-      expect(byId['whispercpp']!.protocol, AsrApiProtocol.inference);
-      expect(byId['whispercpp']!.language, isNull, reason: '保留用户输入的语言');
-      expect(byId['whispercpp']!.note, contains('/inference'));
-      expect(byId['whispercpp']!.note, contains('免 Key'));
-      expect(byId['siliconflow']!.baseUrl, 'https://api.siliconflow.cn');
-      expect(byId['siliconflow']!.model, 'FunAudioLLM/SenseVoiceSmall');
-      expect(byId['siliconflow']!.mode, AsrMode.batch);
-      expect(byId['siliconflow']!.protocol, AsrApiProtocol.openAi);
-      expect(byId['siliconflow']!.options['fieldProfile'], 'minimal');
-      expect(byId['together']!.baseUrl, 'https://api.together.ai');
-      expect(byId['together']!.model, 'openai/whisper-large-v3');
-      expect(byId['together']!.mode, AsrMode.batch);
-      expect(byId['together']!.protocol, AsrApiProtocol.openAi);
-      expect(byId['together']!.options['fieldProfile'], 'together');
-      expect(byId['mistral']!.baseUrl, 'https://api.mistral.ai');
-      expect(byId['mistral']!.model, 'voxtral-mini-transcribe-3-0');
-      expect(byId['mistral']!.mode, AsrMode.batch);
-      expect(byId['mistral']!.protocol, AsrApiProtocol.openAi);
-      expect(byId['mistral']!.options['fieldProfile'], 'mistral');
-      expect(byId['custom']!.baseUrl, '');
-      expect(byId['custom']!.model, '');
-      expect(byId['custom']!.mode, AsrMode.auto);
-      expect(byId['custom']!.protocol, AsrApiProtocol.openAi);
-      expect(byId['custom']!.options['fieldProfile'], 'openai');
-
-      expect(transcriptionProviderCatalog, hasLength(17));
-      final catalog = {
+  group('服务目录', () {
+    test('恰好 13 条：地址不带 /v1 且可规范化、可派生端点，已移除服务商不存在', () {
+      expect(transcriptionProviderCatalog, hasLength(13));
+      final byId = {
         for (final entry in transcriptionProviderCatalog) entry.id: entry,
       };
-      expect(
-        catalog.keys.toSet(),
-        <String>{
-          'openai',
-          'groq',
-          'siliconflow',
-          'together',
-          'mistral',
-          'custom',
-          'local',
-          'whispercpp',
-          'doubao',
-          'xfyunIat',
-          'xfyunLfasr',
-          'xfyunRtasr',
-          'dashscopeParaformer',
-          'dashscopeQwenAsr',
-          'deepgramNova',
-          'elevenLabsScribe',
-          'togetherRealtime',
-        },
-      );
+      expect(byId.keys.toSet(), <String>{
+        'openai',
+        'groq',
+        'siliconflow',
+        'together',
+        'mistral',
+        'dashscope',
+        'custom',
+        'local',
+        'whispercpp',
+        'doubao',
+        'xfyunIat',
+        'xfyunLfasr',
+        'xfyunRtasr',
+      }, reason: '目录 id 是 UI key settings-asr-preset-<id> 的稳定标识');
+      for (final removed in const <String>[
+        'deepgramNova',
+        'elevenLabsScribe',
+        'togetherRealtime',
+        'dashscopeParaformer',
+        'dashscopeQwenAsr',
+      ]) {
+        expect(
+          byId.containsKey(removed),
+          isFalse,
+          reason: '已移除的服务预设不得回到目录：$removed',
+        );
+        expect(findAsrProviderPreset(removed), isNull, reason: removed);
+      }
+
       for (final entry in transcriptionProviderCatalog) {
         expect(entry.id.trim(), isNotEmpty);
         expect(entry.providerId.trim(), isNotEmpty);
-        expect(entry.label.trim(), isNotEmpty);
-        expect(entry.note.trim(), isNotEmpty);
+        expect(entry.label.trim(), isNotEmpty, reason: '预设必须有可读标签');
+        expect(entry.note.trim(), isNotEmpty, reason: '预设必须写清限制');
         expect(
           entry.providerId,
-          isIn(<String>[
+          isIn(const <String>[
             'openAi',
             'inference',
             'doubaoStream',
             'xfyunIat',
             'xfyunLfasr',
             'xfyunRtasr',
-            'dashscopeParaformer',
-            'dashscopeQwenAsr',
-            'deepgramNova',
-            'elevenLabsScribe',
-            'togetherRealtime',
           ]),
+          reason: entry.id,
+        );
+        expect(
+          entry.baseUrl,
+          isNot(contains('/v1')),
+          reason: '客户端自己拼端点路径；地址带 /v1 会变成 /v1/v1/…',
+        );
+        final privacy = entry.privacyUrl;
+        if (privacy != null) {
+          expect(privacy, startsWith('https://'), reason: entry.id);
+          expect(Uri.tryParse(privacy), isNotNull, reason: entry.id);
+        }
+        if (entry.baseUrl.isEmpty) {
+          expect(
+            entry.id,
+            isIn(const <String>[
+              'custom',
+              'doubao',
+              'xfyunIat',
+              'xfyunLfasr',
+              'xfyunRtasr',
+            ]),
+            reason: '空地址只允许没有默认端点的服务',
+          );
+          continue;
+        }
+        expect(
+          normalizedAsrBaseUrl(entry.baseUrl),
+          entry.baseUrl,
+          reason: '预设地址必须原样通过 normalizedAsrBaseUrl（无尾斜杠、无 userInfo/查询串）',
+        );
+        expect(
+          AsrEndpoint.tryParse(entry.baseUrl),
+          isNotNull,
+          reason: '预设地址必须能派生出探测/上传端点',
         );
       }
-      for (final entry in catalog.values) {
-        final legacy = byId[entry.id];
-        if (legacy == null) continue;
-        expect(entry.baseUrl, legacy.baseUrl, reason: entry.id);
-        expect(entry.model, legacy.model, reason: entry.id);
-        expect(entry.mode, legacy.mode, reason: entry.id);
-        expect(entry.protocol, legacy.protocol, reason: entry.id);
-        expect(entry.language, legacy.language, reason: entry.id);
-        expect(entry.options, legacy.options, reason: entry.id);
-      }
-      expect(catalog['doubao']!.providerId, 'doubaoStream');
+
+      expect(byId['whispercpp']!.label, 'whisper.cpp');
+      expect(byId['whispercpp']!.note, contains('/inference'));
       expect(
-        catalog['doubao']!.options['resourceId'],
-        'volc.seedasr.sauc.duration',
+        byId['whispercpp']!.note.toLowerCase(),
+        contains('no key required'),
       );
-      expect(catalog['xfyunIat']!.providerId, 'xfyunIat');
-      expect(catalog['xfyunLfasr']!.providerId, 'xfyunLfasr');
-      expect(catalog['xfyunLfasr']!.options['fileMode'], 'auto');
+      expect(byId['local']!.label, 'Local service');
+      expect(byId['custom']!.label, 'Custom');
+      expect(byId['dashscope']!.label, 'Alibaba Bailian');
       expect(findAsrProviderPreset('doubao')?.providerId, 'doubaoStream');
+      expect(findAsrProviderPreset('dashscope')?.model, 'qwen3-asr-flash');
       expect(findAsrProviderPreset('missing'), isNull);
+      expect(
+        asrProviderPresets,
+        hasLength(transcriptionProviderCatalog.length),
+      );
+      expect(
+        asrProviderPresets.map((entry) => entry.id).toList(),
+        transcriptionProviderCatalog.map((entry) => entry.id).toList(),
+      );
     });
 
-    test('cloud preset catalog entries assert every field exactly', () {
+    test('目录每一项的全部字段精确匹配（含新增 dashscope 阿里云百炼）', () {
       final byId = {
         for (final entry in transcriptionProviderCatalog) entry.id: entry,
       };
@@ -374,6 +330,50 @@ void main() {
         privacyUrl: 'https://mistral.ai/terms#privacy-policy',
       );
       expectEntry(
+        'dashscope',
+        providerId: 'openAi',
+        baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode',
+        model: 'qwen3-asr-flash',
+        mode: AsrMode.batch,
+        protocol: AsrApiProtocol.openAi,
+        language: null,
+        options: const <String, Object?>{'fieldProfile': 'openai'},
+        privacyUrl: 'https://www.aliyun.com/privacy',
+      );
+      expectEntry(
+        'custom',
+        providerId: 'openAi',
+        baseUrl: '',
+        model: '',
+        mode: AsrMode.auto,
+        protocol: AsrApiProtocol.openAi,
+        language: null,
+        options: const <String, Object?>{'fieldProfile': 'openai'},
+        privacyUrl: null,
+      );
+      expectEntry(
+        'local',
+        providerId: 'openAi',
+        baseUrl: 'http://127.0.0.1:8390',
+        model: '',
+        mode: AsrMode.auto,
+        protocol: AsrApiProtocol.openAi,
+        language: null,
+        options: const <String, Object?>{'authMode': 'none'},
+        privacyUrl: null,
+      );
+      expectEntry(
+        'whispercpp',
+        providerId: 'inference',
+        baseUrl: 'http://127.0.0.1:8080',
+        model: '',
+        mode: AsrMode.batch,
+        protocol: AsrApiProtocol.inference,
+        language: null,
+        options: const <String, Object?>{},
+        privacyUrl: null,
+      );
+      expectEntry(
         'doubao',
         providerId: 'doubaoStream',
         baseUrl: '',
@@ -409,37 +409,63 @@ void main() {
         options: const <String, Object?>{'fileMode': 'auto'},
         privacyUrl: 'https://www.xfyun.cn/doc/policy/privacy.html',
       );
+      expectEntry(
+        'xfyunRtasr',
+        providerId: 'xfyunRtasr',
+        baseUrl: '',
+        model: '',
+        mode: AsrMode.stream,
+        protocol: AsrApiProtocol.openAi,
+        language: null,
+        options: const <String, Object?>{},
+        privacyUrl: 'https://www.xfyun.cn/doc/policy/privacy.html',
+      );
     });
 
-    test('语言策略：OpenAI 预设清空（空串），其余预设保留用户输入（null）', () {
-      final byId = {for (final preset in asrPresets) preset.id: preset};
+    test('语言策略：OpenAI 与 SiliconFlow 预设清空（空串），其余预设保留用户输入（null）', () {
+      final byId = {
+        for (final entry in transcriptionProviderCatalog) entry.id: entry,
+      };
       expect(
         byId['openai']!.language,
         '',
         reason: '该模型用 languages 数组，选 OpenAI 预设必须清空语言',
       );
-      expect(byId['groq']!.language, isNull, reason: 'null = 保留用户当前输入，不得静默覆盖');
-      expect(byId['local']!.language, isNull, reason: 'null = 保留用户当前输入，不得静默覆盖');
-      expect(byId['whispercpp']!.language, isNull, reason: 'null = 保留用户当前输入，不得静默覆盖');
       expect(
         byId['siliconflow']!.language,
         '',
         reason: 'SiliconFlow minimal 字段档不发 language，选预设清空语言',
       );
-      expect(byId['together']!.language, isNull);
-      expect(byId['mistral']!.language, isNull);
-      expect(byId['custom']!.language, isNull);
+      for (final id in const <String>[
+        'groq',
+        'together',
+        'mistral',
+        'dashscope',
+        'custom',
+        'local',
+        'whispercpp',
+        'doubao',
+        'xfyunIat',
+        'xfyunLfasr',
+        'xfyunRtasr',
+      ]) {
+        expect(byId[id]!.language, isNull, reason: '$id 预设不得静默覆盖用户输入的语言');
+      }
     });
 
-    test('预设表与目录是纯数据：无文件/进程 I/O、不引用本地模型目录', () {
-      for (final name in const [
+    test('transcription_presets.dart 只保留测试音纯数据；目录无 I/O 与本地模型 token', () {
+      for (final name in const <String>[
         'transcription_presets.dart',
         'transcription_provider_catalog.dart',
       ]) {
         final file = File(p.join('lib', 'platform', name));
-        expect(file.existsSync(), isTrue, reason: '预设文件必须存在于 lib/platform：$name');
+        expect(
+          file.existsSync(),
+          isTrue,
+          reason: '预设文件必须存在于 lib/platform：$name',
+        );
         final lower = file.readAsStringSync().toLowerCase();
-        for (final forbidden in const [
+        for (final forbidden in const <String>[
           'File(',
           'Process.',
           'models/',
@@ -455,18 +481,27 @@ void main() {
           );
         }
       }
-      // 地址只允许 http(s)：预设只描述 HTTP 服务；自定义预设由用户填写。
-      for (final preset in asrPresets) {
-        if (preset.baseUrl.isEmpty) {
-          expect(preset.id, 'custom');
-          continue;
-        }
+
+      final presetsSource = File(
+        p.join('lib', 'platform', 'transcription_presets.dart'),
+      ).readAsStringSync();
+      expect(presetsSource, contains('Uint8List buildAsrTestPcm16k()'));
+      for (final forbidden in const <String>[
+        'asrPresets',
+        'transcriptionProviderCatalog',
+        'AsrProviderCatalogEntry',
+        'transcription_provider_catalog',
+        'baseUrl',
+        'privacyUrl',
+      ]) {
         expect(
-          Uri.parse(preset.baseUrl).scheme,
-          anyOf('http', 'https'),
-          reason: '预设地址只允许 http(s)：${preset.baseUrl}',
+          presetsSource,
+          isNot(contains(forbidden)),
+          reason: 'transcription_presets.dart 只保留合成测试音（命中 $forbidden）',
         );
       }
+
+      // 地址只允许 http(s)：预设只描述 HTTP 服务；自定义/无默认端点由用户填写。
       for (final entry in transcriptionProviderCatalog) {
         if (entry.baseUrl.isEmpty) continue;
         expect(
@@ -478,116 +513,314 @@ void main() {
     });
   });
 
-  group('设置页：选预设只填表单', () {
-    testWidgets('点预设只填表单：不联网、不写盘、不探测、不填 Key', (tester) async {
+  // ── 新建/编辑服务弹窗 ─────────────────────────────────────────────────
+
+  group('服务弹窗：选预设只填表单', () {
+    testWidgets('无配置时点云端模式直接打开弹窗；选预设只填表单：不联网、不写盘、不探测、不填 Key', (tester) async {
+      final service = _isolatedService();
+      addTearDown(service.dispose);
+      final c = RecorderController(
+        loadPersistedState: false,
+        asrService: service,
+      );
+      await _pumpSettings(tester, c);
+      final l = lookupAppLocalizations(const Locale('zh'));
       final server = (await tester.runAsync(FakeAsrServer.start))!;
       addTearDown(server.close);
-      await _pumpSettings(tester);
-      final healthBefore = AsrService.instance.health.value;
+      final healthBefore = service.health.value;
 
-      await _tapPreset(tester, 'groq');
+      await _openDialogViaCloudMode(tester, l);
+      await _chooseVendor(tester, 'groq');
 
-      expect(_fieldText(tester, _urlField), 'https://api.groq.com/openai');
+      expect(_fieldText(tester, _labelField), l.settingsAsrProviderGroq);
       expect(_fieldText(tester, _modelField), 'whisper-large-v3-turbo');
-      expect(_protocolSelection(tester), {AsrApiProtocol.openAi});
-      expect(_modeSelection(tester), {AsrMode.batch});
       expect(
         _fieldText(tester, _apiKeyField),
         isEmpty,
         reason: '选预设不得替用户填 Key',
       );
       expect(
-        await tester.runAsync(() => _settingsFile.exists()),
-        isFalse,
-        reason: '选预设不得写 asr_settings.json',
+        find.byKey(_urlField),
+        findsNothing,
+        reason: 'OpenAI 兼容预设的可选地址在折叠的高级设置里',
       );
+      await _toggleAdvanced(tester);
+      expect(_fieldText(tester, _urlField), 'https://api.groq.com/openai');
+      expect(_fieldText(tester, _languageField), '');
+      expect(_protocolSelection(tester), {AsrApiProtocol.openAi});
+      expect(_modeSelection(tester), {AsrMode.batch});
+
       expect(server.requests, isEmpty, reason: '选预设不得联网');
+      expect(service.health.value, healthBefore, reason: '选预设不得探测或改变 health');
       expect(
-        AsrService.instance.health.value,
-        healthBefore,
-        reason: '选预设不得改变 health',
+        await tester.runAsync(() => _profilesFile.exists()),
+        isFalse,
+        reason: '选预设不得写 asr_profiles.json',
       );
       expect(
-        AsrService.instance.health.value,
-        AsrServiceHealth.unavailable,
-        reason: '未配置态选预设仍是 unavailable（没有探测）',
+        await tester.runAsync(() => _legacySettingsFile.exists()),
+        isFalse,
+        reason: '新流程不得写旧 asr_settings.json',
       );
+      expect(c.asrProfiles, isEmpty);
+      expect(c.activeAsrProfileId, isNull);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('点 OpenAI 预设清空语言；Groq/本地预设保留用户已输入的语言', (tester) async {
-      await _pumpSettings(tester);
+    testWidgets('API Key 默认隐藏且可切换显隐，切换不清空内容', (tester) async {
+      final c = _EditorController();
+      await _pumpSettings(tester, c);
+      final l = lookupAppLocalizations(const Locale('zh'));
+      await _openDialogViaCloudMode(tester, l);
 
-      await _enterField(tester, _languageField, 'zh');
-      await _tapPreset(tester, 'openai');
+      expect(find.byKey(_apiKeyField), findsOneWidget);
       expect(
-        _fieldText(tester, _languageField),
-        isEmpty,
-        reason: 'OpenAI 预设必须清空语言（该模型用 languages 数组）',
+        _fieldObscured(tester, _apiKeyField),
+        isTrue,
+        reason: 'API Key 默认遮挡',
       );
+      expect(find.byTooltip(l.asrSettingsShowKeyTooltip), findsOneWidget);
+      expect(find.byKey(_apiKeyVisibility), findsOneWidget);
+
+      await _tapAndSettle(tester, _apiKeyVisibility);
+      expect(_fieldObscured(tester, _apiKeyField), isFalse);
+      expect(find.byTooltip(l.asrSettingsHideKeyTooltip), findsOneWidget);
+
+      await _enterField(tester, _apiKeyField, 'sk-visibility-1');
+      expect(_fieldText(tester, _apiKeyField), 'sk-visibility-1');
+      await _tapAndSettle(tester, _apiKeyVisibility);
+      expect(_fieldObscured(tester, _apiKeyField), isTrue, reason: '再次隐藏后遮挡');
+      expect(
+        _fieldText(tester, _apiKeyField),
+        'sk-visibility-1',
+        reason: '显隐切换不得清空内容',
+      );
+      expect(find.byTooltip(l.asrSettingsShowKeyTooltip), findsOneWidget);
+
+      await _tapAndSettle(tester, _apiKeyVisibility);
+      expect(_fieldObscured(tester, _apiKeyField), isFalse);
+      expect(_fieldText(tester, _apiKeyField), 'sk-visibility-1');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('OpenAI 预设清空语言；Groq/本地预设保留用户已输入的语言', (tester) async {
+      final c = _EditorController();
+      await _pumpSettings(tester, c);
+      final l = lookupAppLocalizations(const Locale('zh'));
+      await _openDialogViaCloudMode(tester, l);
+      await _toggleAdvanced(tester);
 
       await _enterField(tester, _languageField, 'zh');
-      await _tapPreset(tester, 'groq');
+      await _chooseVendor(tester, 'groq');
       expect(
         _fieldText(tester, _languageField),
         'zh',
         reason: 'Groq 预设不得静默覆盖用户输入的语言',
       );
 
-      await _tapPreset(tester, 'local');
+      await _chooseVendor(tester, 'local');
       expect(
         _fieldText(tester, _languageField),
         'zh',
         reason: '本地预设不得静默覆盖用户输入的语言',
       );
+      expect(_fieldText(tester, _urlField), 'http://127.0.0.1:8390');
+      expect(
+        find.byKey(_apiKeyField),
+        findsNothing,
+        reason: '本地预设使用 no-auth，不显示 Key 字段',
+      );
+
+      await _chooseVendor(tester, 'openai');
+      expect(
+        _fieldText(tester, _languageField),
+        isEmpty,
+        reason: 'OpenAI 预设必须清空语言（该模型用 languages 数组）',
+      );
+      expect(_fieldText(tester, _modelField), 'gpt-transcribe');
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('点预设后仍可手改任意字段并保存：落盘的是手填值', (tester) async {
-      await _pumpSettings(tester);
-      await _tapPreset(tester, 'groq');
+    testWidgets('高级设置初始折叠；展开后可手改全部字段并保存手填值（不是预设值）', (tester) async {
+      final c = _seededController();
+      await _pumpSettings(tester, c);
+      await _openDialogViaAdd(tester);
 
-      // 预设只提供起点：地址/模型/语言/分块/超时全部手改回自定义值。
-      await _enterField(tester, _urlField, 'http://127.0.0.1:8391');
+      for (final key in const <Key>[
+        _urlField,
+        _languageField,
+        _chunkField,
+        _timeoutField,
+        _protocolField,
+        _modeField,
+      ]) {
+        expect(find.byKey(key), findsNothing, reason: '高级设置初始折叠：$key');
+      }
+
+      await _chooseVendor(tester, 'groq');
+      await _toggleAdvanced(tester);
+      expect(find.byKey(_urlField), findsOneWidget);
+      expect(find.byKey(_languageField), findsOneWidget);
+      expect(find.byKey(_chunkField), findsOneWidget);
+      expect(find.byKey(_timeoutField), findsOneWidget);
+      expect(find.byKey(_protocolField), findsOneWidget);
+      expect(find.byKey(_modeField), findsOneWidget);
+      expect(_fieldText(tester, _urlField), 'https://api.groq.com/openai');
+      expect(_fieldText(tester, _chunkField), '6');
+      expect(_fieldText(tester, _timeoutField), '15000');
+
+      await _enterField(tester, _labelField, 'My Groq');
       await _enterField(tester, _modelField, 'my-own-model');
+      await _enterField(tester, _apiKeyField, 'form-key-7');
+      await _enterField(tester, _urlField, 'http://127.0.0.1:8391');
       await _enterField(tester, _languageField, 'en');
       await _enterField(tester, _chunkField, '9');
       await _enterField(tester, _timeoutField, '20000');
-      await _tapButton(tester, _saveButton);
+      await _tapAndSettle(tester, _saveButton);
+
+      expect(c.saveCalls, hasLength(1));
+      final call = c.saveCalls.single;
+      expect(call.profile.label, 'My Groq');
+      expect(call.profile.provider, AsrProviderIds.openAi);
+      expect(call.profile.baseUrl, 'http://127.0.0.1:8391');
+      expect(call.profile.model, 'my-own-model');
+      expect(call.profile.language, 'en');
+      expect(call.profile.chunkSeconds, 9);
+      expect(call.profile.timeoutMs, 20000);
+      expect(call.profile.mode, AsrMode.batch);
+      expect(call.profile.options['fieldProfile'], 'openai');
+      expect(call.profile.options.containsKey('languageField'), isFalse);
+      expect(call.secretFields?.apiKey, 'form-key-7');
+      expect(call.clearSecret, isFalse);
+
+      expect(c.savedProfiles, hasLength(1));
+      final saved = c.savedProfiles.single;
+      expect(saved.label, 'My Groq');
+      expect(saved.model, 'my-own-model');
+      expect(saved.secretRef, 'memory:${saved.id}');
+      expect(
+        saved.toJson().toString(),
+        isNot(contains('form-key-7')),
+        reason: '配置不得保存明文 Key',
+      );
+      expect(c.activeAsrProfileId, saved.id);
+      expect(c.activeProfileSets, contains(saved.id));
+      expect(find.byKey(_dialogKey), findsNothing, reason: '保存成功后弹窗关闭');
+      expect(
+        find.byKey(ValueKey('settings-asr-profile-${saved.id}')),
+        findsOneWidget,
+      );
+      expect(
+        await tester.runAsync(() => _legacySettingsFile.exists()),
+        isFalse,
+        reason: '新流程不得写旧 asr_settings.json',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('真实控制器保存：写入隔离 asr_profiles.json，手填值精确落盘且无明文 Key', (
+      tester,
+    ) async {
+      final service = _isolatedService();
+      addTearDown(service.dispose);
+      final c = RecorderController(
+        loadPersistedState: false,
+        asrService: service,
+      );
+      await _pumpSettings(tester, c);
+      final l = lookupAppLocalizations(const Locale('zh'));
+      await _openDialogViaCloudMode(tester, l);
+      await _chooseVendor(tester, 'groq');
+      await _enterField(tester, _labelField, 'Persisted Groq');
+      await _enterField(tester, _modelField, 'persisted-model');
+      await _enterField(tester, _apiKeyField, 'sk-persist-281');
+      await _toggleAdvanced(tester);
+      await _enterField(tester, _urlField, 'http://127.0.0.1:8393');
+      await _enterField(tester, _languageField, 'en');
+      await _enterField(tester, _chunkField, '9');
+      await _enterField(tester, _timeoutField, '20000');
+      await _tap(tester, _saveButton);
       await _settleAsync(
         tester,
-        () => find.text('已保存。').evaluate().isNotEmpty,
-        reason: '手改后的配置保存完成',
+        () =>
+            c.asrProfiles.isNotEmpty &&
+            c.activeAsrProfileId == c.asrProfiles.single.id,
+        reason: '真实控制器保存完成',
       );
+      await tester.pumpAndSettle();
+      expect(find.byKey(_dialogKey), findsNothing, reason: '保存完成后弹窗关闭');
 
-      final raw = (await tester.runAsync(() => _settingsFile.readAsString()))!;
+      expect(c.asrProfiles, hasLength(1));
+      final saved = c.asrProfiles.single;
+      expect(saved.label, 'Persisted Groq');
+      expect(saved.provider, AsrProviderIds.openAi);
+      expect(saved.baseUrl, 'http://127.0.0.1:8393');
+      expect(saved.model, 'persisted-model');
+      expect(saved.language, 'en');
+      expect(saved.chunkSeconds, 9);
+      expect(saved.timeoutMs, 20000);
+      expect(saved.mode, AsrMode.batch);
+      expect(saved.options['fieldProfile'], 'openai');
+      expect(saved.secretRef, startsWith('memory:'));
+      expect(c.activeAsrProfileId, saved.id);
+
+      final raw = (await tester.runAsync(() => _profilesFile.readAsString()))!;
       final json = jsonDecode(raw) as Map<String, dynamic>;
-      expect(json['baseUrl'], 'http://127.0.0.1:8391', reason: '落盘必须是手填地址');
-      expect(json['model'], 'my-own-model', reason: '落盘必须是手填模型');
-      expect(json['language'], 'en');
-      expect(json['chunkSeconds'], 9);
-      expect(json['timeoutMs'], 20000);
-      expect(json['mode'], 'batch', reason: '预设选的传输模式在保存后保留');
-      expect(json['protocol'], 'openai', reason: 'OpenAI 兼容预设保存 protocol=openai');
+      expect(json['schema'], 2);
+      expect(json['activeProfileId'], saved.id);
+      final profiles = json['profiles'] as List<dynamic>;
+      expect(profiles, hasLength(1));
+      final savedJson = profiles.single as Map<String, dynamic>;
+      expect(savedJson['id'], saved.id);
+      expect(savedJson['label'], 'Persisted Groq');
+      expect(savedJson['provider'], 'openAi');
+      expect(savedJson['baseUrl'], 'http://127.0.0.1:8393');
+      expect(savedJson['model'], 'persisted-model');
+      expect(savedJson['language'], 'en');
+      expect(savedJson['mode'], 'batch');
+      expect(savedJson['chunkSeconds'], 9);
+      expect(savedJson['timeoutMs'], 20000);
+      expect(
+        (savedJson['options'] as Map<String, dynamic>)['fieldProfile'],
+        'openai',
+      );
       expect(
         raw,
-        isNot(contains('whisper-large-v3-turbo')),
-        reason: '不得把预设的模型名写回',
+        isNot(contains('sk-persist-281')),
+        reason: 'Profile JSON 不得含明文 Key',
       );
-      await _settleAndReanchorSaves(tester);
+      expect(
+        await tester.runAsync(() => _legacySettingsFile.exists()),
+        isFalse,
+        reason: '新流程不得写旧 asr_settings.json',
+      );
       expect(tester.takeException(), isNull);
     });
 
     testWidgets(
-      'whisper.cpp 预设填入原生 /inference 与批量：保留语言、禁用模式选择，落盘 protocol=inference',
+      'whisper.cpp 预设填入原生 /inference 与批量：保留语言、禁用模式选择，保存 provider=inference/mode=batch',
       (tester) async {
-        await _pumpSettings(tester);
-
+        final c = _seededController();
+        await _pumpSettings(tester, c);
+        final l = lookupAppLocalizations(const Locale('zh'));
+        await _openDialogViaAdd(tester);
+        await _toggleAdvanced(tester);
         await _enterField(tester, _languageField, 'zh');
-        await _tapPreset(tester, 'whispercpp');
+        await _chooseVendor(tester, 'whispercpp');
 
+        expect(_fieldText(tester, _labelField), 'whisper.cpp');
         expect(_fieldText(tester, _urlField), 'http://127.0.0.1:8080');
-        expect(_fieldText(tester, _modelField), '');
+        expect(
+          find.byKey(_modelField),
+          findsNothing,
+          reason: '原生预设不填模型（也不发送 model）',
+        );
+        expect(
+          find.byKey(_apiKeyField),
+          findsNothing,
+          reason: '原生 /inference 不需要 API Key',
+        );
+        expect(_fieldText(tester, _languageField), 'zh');
         expect(_protocolSelection(tester), {AsrApiProtocol.inference});
         expect(_modeSelection(tester), {AsrMode.batch});
         expect(
@@ -598,230 +831,313 @@ void main() {
           reason: '原生 /inference 强制批量并禁用模式选择',
         );
         expect(
-          find.byKey(const ValueKey('settings-asr-protocol-hint')),
-          findsOneWidget,
-        );
-        expect(
-          _fieldText(tester, _languageField),
-          'zh',
-          reason: 'whisper.cpp 预设保留用户输入的语言',
-        );
-        expect(_fieldText(tester, _apiKeyField), isEmpty, reason: '预设不替用户填 Key');
-        expect(
-          find.byKey(const ValueKey('settings-asr-unsaved-hint')),
-          findsOneWidget,
-        );
-
-        await _tapButton(tester, _saveButton);
-        await _settleAsync(
-          tester,
-          () =>
-              find.text('已保存。').evaluate().isNotEmpty &&
-              AsrService.instance.settings.protocol == AsrApiProtocol.inference,
-          reason: '原生预设保存完成',
-        );
-        final raw = (await tester.runAsync(() => _settingsFile.readAsString()))!;
-        final json = jsonDecode(raw) as Map<String, dynamic>;
-        expect(json['baseUrl'], 'http://127.0.0.1:8080');
-        expect(json['protocol'], 'inference');
-        expect(json['mode'], 'batch', reason: '即使原表单为自动，也强制落盘批量');
-        expect(json['language'], 'zh');
-        expect(json.containsKey('model'), isFalse, reason: '模型留空不落盘 model');
-        expect(
-          find.byKey(const ValueKey('settings-asr-unsaved-hint')),
-          findsNothing,
-          reason: '保存成功后未保存提示消失',
-        );
-        expect(
           tester
-              .widget<SegmentedButton<AsrMode>>(find.byKey(_modeField))
+              .widget<SegmentedButton<AsrApiProtocol>>(
+                find.byKey(_protocolField),
+              )
               .onSelectionChanged,
-          isNull,
-          reason: '保存后原生协议仍锁定批量',
+          isNotNull,
         );
-        await _settleAndReanchorSaves(tester);
-        expect(tester.takeException(), isNull);
-      },
-    );
-  });
-
-  group('设置页：发送测试音频', () {
-    testWidgets(
-      '实测按表单值只发一次 POST：multipart 含 file/model/language，WAV 为 1.5 s/16 kHz/mono',
-      (tester) async {
-        final server = (await tester.runAsync(FakeAsrServer.start))!;
-        addTearDown(server.close);
-        await _pumpSettings(tester);
-
-        // 新地址 + 手填 Key：实测必须按表单现值工作，不要求先保存。
-        await _enterField(tester, _urlField, server.baseUrl);
-        await _enterField(tester, _modelField, 'my-form-model');
-        await _enterField(tester, _languageField, 'zh');
-        await _enterField(tester, _apiKeyField, 'form-key-7');
-        await _tapButton(tester, _testButton);
-        await _settleAsync(
-          tester,
-          () => server.batches.isNotEmpty,
-          reason: '实测上传到达假服务',
-        );
-        await _settleAsync(
-          tester,
-          () => find.byKey(_testResult).evaluate().isNotEmpty,
-          reason: '结果面板出现',
-        );
-
-        expect(server.batches, hasLength(1), reason: '实测只发一次上传');
-        final upload = server.batches.single;
-        expect(server.getPaths, isEmpty, reason: '实测不探测 /health 或 /v1/models');
-        expect(server.sawStreamRequest, isFalse, reason: '实测只走批量端点，不握手流式');
-        expect(server.transcriptionRequests, 1);
-        expect(upload.method, 'POST');
-        expect(upload.uri.path, '/v1/audio/transcriptions');
-        expect(upload.fields['model'], 'my-form-model');
-        expect(upload.fields['language'], 'zh');
-        expect(upload.fields['response_format'], 'json');
-        expect(upload.authorization, 'Bearer form-key-7');
-
-        final wav = upload.wav;
-        expect(wav, isNotNull, reason: 'multipart 必须有 file 段');
-        expect(wav!.riff, 'RIFF');
-        expect(wav.wave, 'WAVE');
-        expect(wav.sampleRate, 16000);
-        expect(wav.channels, 1);
-        expect(wav.bitsPerSample, 16);
-        expect(wav.dataLength, 48000, reason: '1.5 s × 16 kHz × 2 B');
-        expect(wav.duration, const Duration(milliseconds: 1500));
-
+        expect(find.byKey(_protocolHint), findsOneWidget);
         expect(
-          await tester.runAsync(() => _settingsFile.exists()),
-          isFalse,
-          reason: '实测不得把表单值写盘',
+          tester.widget<Text>(find.byKey(_protocolHint)).data,
+          l.asrSettingsProtocolHint,
         );
+
+        // 折叠高级设置后地址仍在主表单（原生服务必须填写地址）。
+        await _toggleAdvanced(tester);
+        expect(
+          find.byKey(_urlField),
+          findsOneWidget,
+          reason: '原生 /inference 的地址在主表单',
+        );
+        expect(find.byKey(_languageField), findsNothing);
+
+        await _tapAndSettle(tester, _saveButton);
+        expect(c.saveCalls, hasLength(1));
+        final call = c.saveCalls.single;
+        expect(call.profile.provider, AsrProviderIds.inference);
+        expect(call.profile.mode, AsrMode.batch);
+        expect(call.profile.baseUrl, 'http://127.0.0.1:8080');
+        expect(call.profile.model, isEmpty);
+        expect(call.profile.language, 'zh');
+        expect(call.profile.options, isEmpty);
+        expect(call.secretFields, isNull);
+        expect(call.clearSecret, isFalse);
+        expect(c.savedProfiles, hasLength(1));
+        final saved = c.savedProfiles.single;
+        expect(saved.provider, AsrProviderIds.inference);
+        expect(saved.mode, AsrMode.batch);
+        expect(c.activeAsrProfileId, saved.id);
+        expect(find.byKey(_dialogKey), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
 
-    testWidgets(
-      '实测原生 /inference：切协议后只发一次 POST /inference，无 model、字段顺序固定',
-      (tester) async {
-        final server = (await tester.runAsync(FakeAsrServer.start))!;
-        addTearDown(server.close);
-        await _pumpSettings(tester);
+    testWidgets('高级设置里协议/模式选择器可交互：切原生协议强制批量并隐藏模型', (tester) async {
+      final c = _EditorController();
+      await _pumpSettings(tester, c);
+      final l = lookupAppLocalizations(const Locale('zh'));
+      await _openDialogViaCloudMode(tester, l);
+      await _chooseVendor(tester, 'custom');
+      expect(find.byKey(_urlField), findsOneWidget, reason: '自定义预设在主表单显示必填地址');
+      expect(find.byKey(_modelField), findsOneWidget);
+      await _toggleAdvanced(tester);
+      expect(_modeSelection(tester), {AsrMode.auto});
 
-        await _tapProtocol(tester, AsrApiProtocol.inference);
-        await _enterField(tester, _urlField, server.baseUrl);
-        await _enterField(tester, _modelField, 'my-form-model');
-        await _enterField(tester, _languageField, 'zh');
-        await _enterField(tester, _apiKeyField, 'form-native-7');
-        await _tapButton(tester, _testButton);
-        await _settleAsync(
-          tester,
-          () => server.inferenceRequests == 1,
-          reason: '原生实测上传到达假服务',
-        );
-        await _settleAsync(
-          tester,
-          () => find.byKey(_testResult).evaluate().isNotEmpty,
-          reason: '结果面板出现',
-        );
-
-        expect(server.openAiTranscriptionRequests, 0);
-        expect(server.inferenceRequests, 1);
-        expect(server.getPaths, isEmpty, reason: '实测不探测 /health 或 /v1/models');
-        expect(server.sawStreamRequest, isFalse, reason: '原生实测不握手流式');
-        final upload = server.batches.single;
-        expect(upload.method, 'POST');
-        expect(upload.uri.path, '/inference');
-        expect(
-          upload.parts.map((part) => part.name).toList(),
-          ['file', 'response_format', 'language'],
-          reason: '原生 multipart 顺序：file → response_format=json → language',
-        );
-        expect(
-          upload.fields.containsKey('model'),
-          isFalse,
-          reason: '原生 /inference 不发送 model（即使表单里填过）',
-        );
-        expect(upload.fields['response_format'], 'json');
-        expect(upload.fields['language'], 'zh');
-        expect(upload.authorization, 'Bearer form-native-7');
-        expect(upload.headers['transfer-encoding'], isNull);
-        expect(upload.headers['content-length']?.single, isNotEmpty);
-        final wav = upload.wav;
-        expect(wav, isNotNull);
-        expect(wav!.riff, 'RIFF');
-        expect(wav.sampleRate, 16000);
-        expect(wav.channels, 1);
-        expect(wav.bitsPerSample, 16);
-        expect(wav.dataLength, 48000, reason: '1.5 s × 16 kHz × 2 B');
-        expect(
-          await tester.runAsync(() => _settingsFile.exists()),
-          isFalse,
-          reason: '实测不得把表单值写盘',
-        );
-        expect(tester.takeException(), isNull);
-      },
-    );
-
-    testWidgets('实测把当前协议透传给 controller', (tester) async {
-      final gate = Completer<AsrTranscriptionTestResult>();
-      final c = _PendingTestController(gate);
-      await _pumpSettings(tester, controller: c);
-
-      await _tapProtocol(tester, AsrApiProtocol.inference);
-      await _tapButton(tester, _testButton);
-      expect(c.testCalls, 1);
-      expect(c.lastProtocol, AsrApiProtocol.inference);
-
-      gate.complete(
-        const AsrTranscriptionTestResult(
-          kind: AsrTranscriptionTestKind.success,
-          message: '测试音频转写成功',
-          text: '完成',
+      await _tapFinderAndSettle(
+        tester,
+        find.descendant(
+          of: find.byKey(_modeField),
+          matching: find.text(l.asrConfigModeBatch),
         ),
       );
-      await tester.pump();
-      await tester.pump();
+      expect(_modeSelection(tester), {AsrMode.batch});
+
+      await _tapFinderAndSettle(
+        tester,
+        find.descendant(
+          of: find.byKey(_protocolField),
+          matching: find.text(l.asrConfigProtocolInference),
+        ),
+      );
+      expect(_protocolSelection(tester), {AsrApiProtocol.inference});
+      expect(_modeSelection(tester), {AsrMode.batch});
+      expect(
+        tester
+            .widget<SegmentedButton<AsrMode>>(find.byKey(_modeField))
+            .onSelectionChanged,
+        isNull,
+      );
+      expect(find.byKey(_protocolHint), findsOneWidget);
+      expect(find.byKey(_modelField), findsNothing);
+      expect(find.byKey(_apiKeyField), findsNothing);
+      expect(find.byKey(_urlField), findsOneWidget, reason: '切到原生协议后地址仍在主表单');
       expect(tester.takeException(), isNull);
     });
+  });
 
-    testWidgets('实测成功：结果面板显示服务返回文本', (tester) async {
+  // ── 设置弹窗：发送测试音频 ────────────────────────────────────────────
+
+  group('服务弹窗：发送测试音频', () {
+    testWidgets('OpenAI 兼容自定义端点：只发一次 POST，multipart 与 WAV 形状固定，成功面板显示文本', (
+      tester,
+    ) async {
       final server = (await tester.runAsync(FakeAsrServer.start))!;
       addTearDown(server.close);
       server.transcriptionText = (_) => '合成音测试通过';
-      await _pumpSettings(tester);
+      final service = AsrService.forTesting();
+      addTearDown(service.dispose);
+      final c = _EditorController(service: service);
+      await _pumpSettings(tester, c);
+      final l = lookupAppLocalizations(const Locale('zh'));
+      await _openCustomEndpointDialog(
+        tester,
+        baseUrl: server.baseUrl,
+        apiKey: 'form-key-7',
+      );
 
-      await _enterField(tester, _urlField, server.baseUrl);
-      await _enterField(tester, _apiKeyField, 'k-ok');
-      await _tapButton(tester, _testButton);
+      await _tap(tester, _testButton);
+      await _settleAsync(
+        tester,
+        () => server.batches.isNotEmpty,
+        reason: '实测上传到达假服务',
+      );
       await _settleAsync(
         tester,
         () => find.byKey(_testResult).evaluate().isNotEmpty,
         reason: '结果面板出现',
       );
 
+      expect(c.testCalls, 1);
+      expect(c.testedSavedProfile.single, isFalse);
+      final tested = c.testedProfiles.single;
+      expect(tested.provider, AsrProviderIds.openAi);
+      expect(tested.baseUrl, server.baseUrl);
+      expect(tested.model, 'my-form-model');
+      expect(tested.language, 'zh');
+      expect(tested.mode, AsrMode.auto);
+      expect(tested.options['fieldProfile'], 'openai');
+      expect(c.testedSecrets.single?.apiKey, 'form-key-7');
+      expect(c.testResultHistory.single.kind, AsrTranscriptionTestKind.success);
+      expect(c.testResultHistory.single.text, '合成音测试通过');
+
+      expect(server.batches, hasLength(1), reason: '实测只发一次上传');
+      expect(server.getPaths, isEmpty, reason: '实测不探测 /health 或 /v1/models');
+      expect(server.sawStreamRequest, isFalse, reason: '实测只走批量端点，不握手流式');
+      expect(server.transcriptionRequests, 1);
+      final upload = server.batches.single;
+      expect(upload.method, 'POST');
+      expect(upload.uri.path, '/v1/audio/transcriptions');
+      expect(upload.parts.map((part) => part.name).toList(), [
+        'file',
+        'response_format',
+        'model',
+        'language',
+      ], reason: 'OpenAI 兼容 multipart 字段顺序固定');
+      expect(upload.parts.first.filename, 'chunk.wav');
+      expect(upload.parts.first.contentType, 'audio/wav');
+      expect(upload.fields['response_format'], 'json');
+      expect(upload.fields['model'], 'my-form-model');
+      expect(upload.fields['language'], 'zh');
+      expect(upload.fields.containsKey('languages[]'), isFalse);
+      expect(upload.authorization, 'Bearer form-key-7');
+      expect(upload.headers['transfer-encoding'], isNull);
+      expect(upload.headers['content-length']?.single, isNotEmpty);
+
+      final wav = upload.wav;
+      expect(wav, isNotNull, reason: 'multipart 必须有 file 段');
+      expect(wav!.riff, 'RIFF');
+      expect(wav.wave, 'WAVE');
+      expect(wav.sampleRate, 16000);
+      expect(wav.channels, 1);
+      expect(wav.bitsPerSample, 16);
+      expect(wav.dataLength, 48000, reason: '1.5 s × 16 kHz × 2 B');
+      expect(wav.duration, const Duration(milliseconds: 1500));
+
+      expect(c.saveCalls, isEmpty, reason: '实测不得保存配置');
+      expect(c.savedProfiles, isEmpty);
+      expect(c.activeProfileSets, isEmpty);
+      expect(find.byKey(_dialogKey), findsOneWidget, reason: '实测不关闭弹窗');
       expect(find.byKey(_testResult), findsOneWidget);
-      expect(_resultPanelText(tester), contains('合成音测试通过'));
+      final selectable = find.descendant(
+        of: find.byKey(_testResult),
+        matching: find.byType(SelectableText),
+      );
+      expect(selectable, findsOneWidget);
+      expect(tester.widget<SelectableText>(selectable).data, '合成音测试通过');
       expect(
         find.descendant(
           of: find.byKey(_testResult),
-          matching: find.byType(SelectableText),
+          matching: find.text(l.asrSettingsTestResultHint),
         ),
         findsOneWidget,
-        reason: '成功结果用只读可选择的文本展示',
+      );
+      expect(
+        await tester.runAsync(() => _profilesFile.exists()),
+        isFalse,
+        reason: '实测不得把表单值写盘',
+      );
+      expect(
+        await tester.runAsync(() => _legacySettingsFile.exists()),
+        isFalse,
       );
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('200 但 text 为空：显示「服务返回 200，但没有可识别的文本」，不当作成功', (tester) async {
+    testWidgets('原生 /inference：只发一次 POST，无 model、multipart 顺序固定，成功面板显示文本', (
+      tester,
+    ) async {
+      final server = (await tester.runAsync(FakeAsrServer.start))!;
+      addTearDown(server.close);
+      server.transcriptionText = (_) => '原生实测通过';
+      final service = AsrService.forTesting();
+      addTearDown(service.dispose);
+      final c = _EditorController(service: service);
+      await _pumpSettings(tester, c);
+      final l = lookupAppLocalizations(const Locale('zh'));
+      await _openDialogViaCloudMode(tester, l);
+      await _chooseVendor(tester, 'whispercpp');
+      await _enterField(tester, _urlField, server.baseUrl);
+      expect(find.byKey(_modelField), findsNothing);
+      expect(find.byKey(_apiKeyField), findsNothing);
+      await _toggleAdvanced(tester);
+      await _enterField(tester, _languageField, 'zh');
+
+      await _tap(tester, _testButton);
+      await _settleAsync(
+        tester,
+        () => server.inferenceRequests == 1,
+        reason: '原生实测上传到达假服务',
+      );
+      await _settleAsync(
+        tester,
+        () => find.byKey(_testResult).evaluate().isNotEmpty,
+        reason: '结果面板出现',
+      );
+
+      expect(c.testCalls, 1);
+      expect(c.testedSavedProfile.single, isFalse);
+      final tested = c.testedProfiles.single;
+      expect(tested.provider, AsrProviderIds.inference);
+      expect(tested.mode, AsrMode.batch);
+      expect(tested.baseUrl, server.baseUrl);
+      expect(tested.model, isEmpty);
+      expect(tested.language, 'zh');
+      expect(c.testedSecrets.single, isNull);
+      expect(c.testResultHistory.single.kind, AsrTranscriptionTestKind.success);
+      expect(c.testResultHistory.single.text, '原生实测通过');
+
+      expect(server.openAiTranscriptionRequests, 0);
+      expect(server.inferenceRequests, 1);
+      expect(server.getPaths, isEmpty, reason: '实测不探测 /health 或 /v1/models');
+      expect(server.sawStreamRequest, isFalse, reason: '原生实测不握手流式');
+      final upload = server.batches.single;
+      expect(upload.method, 'POST');
+      expect(upload.uri.path, '/inference');
+      expect(upload.parts.map((part) => part.name).toList(), [
+        'file',
+        'response_format',
+        'language',
+      ], reason: '原生 multipart 顺序：file → response_format=json → language');
+      expect(upload.parts.first.filename, 'chunk.wav');
+      expect(upload.parts.first.contentType, 'audio/wav');
+      expect(upload.fields['response_format'], 'json');
+      expect(upload.fields['language'], 'zh');
+      expect(
+        upload.fields.containsKey('model'),
+        isFalse,
+        reason: '原生 /inference 不发送 model',
+      );
+      expect(upload.authorization, isNull, reason: '原生表单没有 Key 字段，匿名发送');
+      expect(upload.headers['transfer-encoding'], isNull);
+      expect(upload.headers['content-length']?.single, isNotEmpty);
+
+      final wav = upload.wav;
+      expect(wav, isNotNull);
+      expect(wav!.riff, 'RIFF');
+      expect(wav.wave, 'WAVE');
+      expect(wav.sampleRate, 16000);
+      expect(wav.channels, 1);
+      expect(wav.bitsPerSample, 16);
+      expect(wav.dataLength, 48000);
+      expect(wav.duration, const Duration(milliseconds: 1500));
+
+      expect(c.saveCalls, isEmpty, reason: '实测不得保存配置');
+      expect(c.savedProfiles, isEmpty);
+      expect(find.byKey(_dialogKey), findsOneWidget);
+      expect(find.byKey(_testResult), findsOneWidget);
+      final selectable = find.descendant(
+        of: find.byKey(_testResult),
+        matching: find.byType(SelectableText),
+      );
+      expect(selectable, findsOneWidget);
+      expect(tester.widget<SelectableText>(selectable).data, '原生实测通过');
+      expect(await tester.runAsync(() => _profilesFile.exists()), isFalse);
+      expect(
+        await tester.runAsync(() => _legacySettingsFile.exists()),
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('200 但 text 为空：显示明确空文本结论，不当作成功', (tester) async {
       final server = (await tester.runAsync(FakeAsrServer.start))!;
       addTearDown(server.close);
       server.transcriptionText = (_) => '';
-      await _pumpSettings(tester);
+      final service = AsrService.forTesting();
+      addTearDown(service.dispose);
+      final c = _EditorController(service: service);
+      await _pumpSettings(tester, c);
+      final l = lookupAppLocalizations(const Locale('zh'));
+      await _openCustomEndpointDialog(
+        tester,
+        baseUrl: server.baseUrl,
+        apiKey: 'k-empty',
+        language: '',
+      );
 
-      await _enterField(tester, _urlField, server.baseUrl);
-      await _enterField(tester, _apiKeyField, 'k-empty');
-      await _tapButton(tester, _testButton);
+      await _tap(tester, _testButton);
       await _settleAsync(
         tester,
         () => find.byKey(_testResult).evaluate().isNotEmpty,
@@ -829,8 +1145,13 @@ void main() {
       );
 
       expect(
+        c.testResultHistory.single.kind,
+        AsrTranscriptionTestKind.emptyText,
+      );
+      expect(c.testResultHistory.single.text, isNull);
+      expect(
         _resultPanelText(tester),
-        contains('服务返回 200，但没有可识别的文本'),
+        contains(l.asrTestEmptyText),
         reason: '空文本必须给出与成功不同的明确结论',
       );
       expect(
@@ -841,19 +1162,28 @@ void main() {
         findsNothing,
         reason: '空文本不得渲染成成功结果',
       );
+      expect(server.transcriptionRequests, 1, reason: '失败不得自动重试');
       expect(tester.takeException(), isNull);
     });
 
-    for (final status in const [400, 401, 404]) {
-      testWidgets('实测失败 $status：给出可执行原因，且结果面板不回显响应体或 Key', (tester) async {
+    for (final status in const <int>[400, 401, 404]) {
+      testWidgets('实测失败 $status：给出可执行原因，结果面板不回显响应体或 Key', (tester) async {
         final server = (await tester.runAsync(FakeAsrServer.start))!;
         addTearDown(server.close);
         server.transcriptionStatus = status;
-        await _pumpSettings(tester);
+        final service = AsrService.forTesting();
+        addTearDown(service.dispose);
+        final c = _EditorController(service: service);
+        await _pumpSettings(tester, c);
+        final l = lookupAppLocalizations(const Locale('zh'));
+        await _openCustomEndpointDialog(
+          tester,
+          baseUrl: server.baseUrl,
+          apiKey: 'sk-preset-test-281',
+          language: '',
+        );
 
-        await _enterField(tester, _urlField, server.baseUrl);
-        await _enterField(tester, _apiKeyField, 'sk-preset-test-281');
-        await _tapButton(tester, _testButton);
+        await _tap(tester, _testButton);
         await _settleAsync(
           tester,
           () => find.byKey(_testResult).evaluate().isNotEmpty,
@@ -869,80 +1199,153 @@ void main() {
           isNot(contains('sk-preset-test-281')),
           reason: '不得回显 API Key',
         );
+        expect(
+          find.descendant(
+            of: find.byKey(_testResult),
+            matching: find.byType(SelectableText),
+          ),
+          findsNothing,
+          reason: '失败结果不得渲染成成功文本',
+        );
         switch (status) {
           case 400:
+            expect(panel, contains(l.asrTestHttp400));
             expect(panel, contains('模型'), reason: '400 要指向模型名/参数');
+            expect(
+              c.testResultHistory.single.kind,
+              AsrTranscriptionTestKind.httpFailure,
+            );
+            expect(c.testResultHistory.single.statusCode, 400);
           case 401:
+            expect(panel, contains(l.asrTestAuthFailed('401')));
             expect(panel, contains('鉴权失败'));
+            expect(
+              c.testResultHistory.single.kind,
+              AsrTranscriptionTestKind.authFailed,
+            );
+            expect(c.testResultHistory.single.statusCode, 401);
           case 404:
+            expect(panel, contains(l.asrTestHttp404));
             expect(panel, contains('/v1'), reason: '404 要提示地址不要带 /v1');
+            expect(
+              c.testResultHistory.single.kind,
+              AsrTranscriptionTestKind.httpFailure,
+            );
+            expect(c.testResultHistory.single.statusCode, 404);
         }
         expect(server.transcriptionRequests, 1, reason: '失败不得自动重试');
         expect(tester.takeException(), isNull);
       });
     }
 
-    testWidgets('实测进行中：保存/重检/实测三个按钮同时禁用，开关保持可点；结束后恢复', (tester) async {
-      final server = (await tester.runAsync(FakeAsrServer.start))!;
-      addTearDown(server.close);
-      server.transcriptionDelay = const Duration(milliseconds: 400);
-      // 已保存的配置让 health=stopped，「重新检查服务」按钮可见且可用。
-      await tester.runAsync(
-        () => _writeSettings(
-          AsrSettings(
-            enabled: false,
-            baseUrl: server.baseUrl,
-            mode: AsrMode.batch,
-          ),
-        ),
-      );
-      await _pumpSettings(tester);
-      expect(
-        find.byKey(_recheckButton),
-        findsOneWidget,
-        reason: 'stopped 且已配置时重检按钮必须可见（三按钮互斥的观察前提）',
-      );
-      expect(_onPressedOf(tester, _recheckButton), isNotNull);
+    testWidgets('实测进行中：保存/实测/关闭与下拉禁用；结束后恢复并显示结果', (tester) async {
+      final c = _EditorController();
+      final gate = Completer<AsrTranscriptionTestResult>();
+      c.testGate = gate;
+      await _pumpSettings(tester, c);
+      final l = lookupAppLocalizations(const Locale('zh'));
+      await _openDialogViaCloudMode(tester, l);
 
-      await _enterField(tester, _urlField, server.baseUrl);
-      await _tapButton(tester, _testButton);
-
+      await _tap(tester, _testButton);
+      await tester.pump();
+      expect(c.testCalls, 1);
       expect(_onPressedOf(tester, _saveButton), isNull, reason: '实测进行中不得保存配置');
-      expect(
-        _onPressedOf(tester, _recheckButton),
-        isNull,
-        reason: '实测进行中不得再探测',
-      );
       expect(_onPressedOf(tester, _testButton), isNull, reason: '实测进行中不得重入');
       expect(
-        tester.widget<Switch>(_asrSwitch()).onChanged,
-        isNotNull,
-        reason: '开关只切 asrEnabled 生命周期，不在实测互斥范围',
+        tester.widget<IconButton>(find.byKey(_closeButton)).onPressed,
+        isNull,
+        reason: '实测进行中不得关闭弹窗',
       );
+      expect(
+        tester
+            .widget<DropdownButton<String>>(find.byKey(_vendorField))
+            .onChanged,
+        isNull,
+        reason: '实测进行中不得切换服务商',
+      );
+      expect(find.byKey(_testResult), findsNothing);
 
+      gate.complete(
+        const AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.success,
+          message: '测试音频转写成功',
+          text: '完成',
+        ),
+      );
       await _settleAsync(
         tester,
         () => find.byKey(_testResult).evaluate().isNotEmpty,
-        reason: '实测结束',
+        reason: '实测结束并显示结果',
       );
-      await tester.pump();
       expect(_onPressedOf(tester, _saveButton), isNotNull);
-      expect(_onPressedOf(tester, _recheckButton), isNotNull);
       expect(_onPressedOf(tester, _testButton), isNotNull);
+      expect(
+        tester.widget<IconButton>(find.byKey(_closeButton)).onPressed,
+        isNotNull,
+      );
+      expect(
+        tester
+            .widget<DropdownButton<String>>(find.byKey(_vendorField))
+            .onChanged,
+        isNotNull,
+      );
+      expect(c.testCalls, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('保存进行中：保存/实测/关闭禁用；完成后弹窗关闭并保存', (tester) async {
+      final c = _seededController();
+      final gate = Completer<void>();
+      c.saveGate = gate;
+      await _pumpSettings(tester, c);
+      final l = lookupAppLocalizations(const Locale('zh'));
+      await _openDialogViaAdd(tester);
+      await _chooseVendor(tester, 'groq');
+      await _enterField(tester, _apiKeyField, 'form-key-save');
+
+      await _tap(tester, _saveButton);
+      await tester.pump();
+      expect(c.saveCalls, hasLength(1));
+      expect(c.savedProfiles, isEmpty, reason: '保存尚未完成');
+      expect(_onPressedOf(tester, _saveButton), isNull, reason: '保存进行中不得重入');
+      expect(_onPressedOf(tester, _testButton), isNull, reason: '保存进行中不得实测');
+      expect(
+        tester.widget<IconButton>(find.byKey(_closeButton)).onPressed,
+        isNull,
+        reason: '保存进行中不得关闭弹窗',
+      );
+      expect(find.byKey(_dialogKey), findsOneWidget);
+
+      gate.complete();
+      await _settleAsync(
+        tester,
+        () =>
+            c.savedProfiles.isNotEmpty &&
+            c.activeAsrProfileId == c.savedProfiles.single.id,
+        reason: '保存完成',
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(_dialogKey), findsNothing, reason: '保存完成后弹窗关闭');
+      expect(c.savedProfiles, hasLength(1));
+      expect(c.savedProfiles.single.label, l.settingsAsrProviderGroq);
+      expect(c.activeAsrProfileId, c.savedProfiles.single.id);
       expect(tester.takeException(), isNull);
     });
 
     testWidgets('实测中的指示器在减弱动态效果时不再排帧', (tester) async {
+      final c = _EditorController();
       final gate = Completer<AsrTranscriptionTestResult>();
-      final c = _PendingTestController(gate);
-      await _pumpSettings(tester, controller: c, disableAnimations: true);
+      c.testGate = gate;
+      await _pumpSettings(tester, c, disableAnimations: true);
+      final l = lookupAppLocalizations(const Locale('zh'));
+      await _openDialogViaCloudMode(tester, l);
 
-      await _tapButton(tester, _testButton);
+      await _tap(tester, _testButton);
       await tester.pump(const Duration(milliseconds: 900));
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(c.testCalls, 1);
-      expect(find.text('正在实测…'), findsOneWidget);
+      expect(find.text(l.asrSettingsTesting), findsOneWidget);
       final spinner = find.descendant(
         of: find.byKey(_testButton),
         matching: find.byType(CircularProgressIndicator),
@@ -968,16 +1371,19 @@ void main() {
     });
 
     testWidgets('实测中的指示器在正常动态效果下继续排帧', (tester) async {
+      final c = _EditorController();
       final gate = Completer<AsrTranscriptionTestResult>();
-      final c = _PendingTestController(gate);
-      await _pumpSettings(tester, controller: c);
+      c.testGate = gate;
+      await _pumpSettings(tester, c);
+      final l = lookupAppLocalizations(const Locale('zh'));
+      await _openDialogViaCloudMode(tester, l);
 
-      await _tapButton(tester, _testButton);
+      await _tap(tester, _testButton);
       await tester.pump(const Duration(milliseconds: 900));
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(c.testCalls, 1);
-      expect(find.text('正在实测…'), findsOneWidget);
+      expect(find.text(l.asrSettingsTesting), findsOneWidget);
       final spinner = find.descendant(
         of: find.byKey(_testButton),
         matching: find.byType(CircularProgressIndicator),
@@ -997,6 +1403,8 @@ void main() {
       expect(spinner, findsNothing);
     });
   });
+
+  // ── AsrService.testTranscription 协议单测 ─────────────────────────────
 
   group('AsrService.testTranscription', () {
     test('测试音确定性：1.5 s / 16 kHz / mono / 16-bit，两次生成字节完全相同', () {
@@ -1327,26 +1735,143 @@ void main() {
 
 // ── 脚手架 ──────────────────────────────────────────────────────────────
 
+class _EditorController extends SettingsControlsController {
+  _EditorController({this.service});
+
+  final AsrService? service;
+  Completer<AsrTranscriptionTestResult>? testGate;
+  Completer<void>? saveGate;
+  AsrTranscriptionTestResult? fixedTestResult;
+
+  int testCalls = 0;
+  final List<AsrProfile> testedProfiles = <AsrProfile>[];
+  final List<AsrSecretBundle?> testedSecrets = <AsrSecretBundle?>[];
+  final List<bool> testedSavedProfile = <bool>[];
+  final List<AsrTranscriptionTestResult> testResultHistory =
+      <AsrTranscriptionTestResult>[];
+  final List<
+    ({AsrProfile profile, AsrSecretBundle? secretFields, bool clearSecret})
+  >
+  saveCalls =
+      <
+        ({AsrProfile profile, AsrSecretBundle? secretFields, bool clearSecret})
+      >[];
+
+  @override
+  Future<AsrTranscriptionTestResult> testAsrProfile(
+    AsrProfile profile, {
+    AsrSecretBundle? secretFields,
+    bool savedProfile = true,
+  }) async {
+    testCalls++;
+    testedProfiles.add(profile);
+    testedSecrets.add(secretFields);
+    testedSavedProfile.add(savedProfile);
+    final gate = testGate;
+    final AsrTranscriptionTestResult result;
+    if (gate != null) {
+      result = await gate.future;
+    } else if (service != null) {
+      result = await service!.testProfile(
+        profile,
+        secretFields: secretFields,
+        persistVerification: false,
+      );
+    } else {
+      result =
+          fixedTestResult ??
+          const AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.success,
+            message: '测试音频转写成功',
+            text: '完成',
+          );
+    }
+    testResultHistory.add(result);
+    return result;
+  }
+
+  @override
+  Future<AsrProfileSaveResult> saveAsrProfile({
+    required AsrProfile profile,
+    AsrSecretBundle? secretFields,
+    bool clearSecret = false,
+  }) async {
+    saveCalls.add((
+      profile: profile,
+      secretFields: secretFields,
+      clearSecret: clearSecret,
+    ));
+    final gate = saveGate;
+    if (gate != null) await gate.future;
+    return super.saveAsrProfile(
+      profile: profile,
+      secretFields: secretFields,
+      clearSecret: clearSecret,
+    );
+  }
+}
+
+_EditorController _seededController() {
+  final c = _EditorController();
+  c.profilesDocument = AsrProfilesDocument(
+    activeProfileId: 'p_seed001',
+    profiles: <AsrProfile>[
+      AsrProfile(
+        id: 'p_seed001',
+        label: 'Seed',
+        provider: AsrProviderIds.openAi,
+        baseUrl: 'https://example.invalid',
+        model: 'seed-model',
+        mode: AsrMode.batch,
+        options: const <String, Object?>{'fieldProfile': 'openai'},
+        secretRef: 'memory:p_seed001',
+      ),
+    ],
+  );
+  c.profileCredentials = <String, AsrProfileCredentialStatus>{
+    'p_seed001': AsrProfileCredentialStatus.complete,
+  };
+  return c;
+}
+
+/// Isolated real profile service for the real-controller persistence tests:
+/// `asr_profiles.json` lives under the per-file AppTestRoot, secrets stay in
+/// process memory (never Keychain), and the journal points at the isolated
+/// file installed in `setUpAll`.
+AsrService _isolatedService() {
+  return AsrService.forTesting(
+    profileStore: AsrProfileStore(
+      fileResolver: () async => _profilesFile,
+      legacyFileResolver: () async => _legacySettingsFile,
+    ),
+    profileSecretStore: MemoryAsrSecretBundleStore(),
+    saveJournal: const AsrSecretSaveJournal(),
+  );
+}
+
 Future<RecorderController> _pumpSettings(
-  WidgetTester tester, {
-  RecorderController? controller,
+  WidgetTester tester,
+  RecorderController controller, {
   bool disableAnimations = false,
 }) async {
-  final c = controller ?? RecorderController(loadPersistedState: false);
-  addTearDown(c.dispose);
-  tester.view.physicalSize = const Size(720, 1800);
+  addTearDown(controller.dispose);
+  tester.view.physicalSize = const Size(720, 4000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+  AppL10n.apply(const Locale('zh'));
+  addTearDown(() => AppL10n.apply(const Locale('zh')));
   await tester.pumpWidget(
     ChangeNotifierProvider<RecorderController>.value(
-      value: c,
+      value: controller,
       child: MaterialApp(
         theme: AppTheme.light,
+        locale: const Locale('zh'),
+        supportedLocales: AppL10n.supportedLocales,
+        localizationsDelegates: AppL10n.delegates,
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            disableAnimations: disableAnimations,
-          ),
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: disableAnimations),
           child: child!,
         ),
         // 每次挂载都用新 key：同一用例内二次进入设置页必须重新 _load()。
@@ -1354,57 +1879,127 @@ Future<RecorderController> _pumpSettings(
       ),
     ),
   );
-  // _AsrSection._load() 是真实文件读取：FakeAsync 下要 runAsync + pump 才能推进。
   await _settleAsync(
     tester,
-    () => find.text('正在读取服务配置…').evaluate().isEmpty,
-    reason: '设置页读完 asr_settings.json',
+    () => find.byKey(const ValueKey('settings-asr-hub')).evaluate().isNotEmpty,
+    reason: '设置页读完 ASR 配置',
   );
   await tester.pump();
-  return c;
+  return controller;
 }
 
-/// 让「发送测试音频」一直挂起，用来观察实测中的按钮与指示器；不联网。
-class _PendingTestController extends RecorderController {
-  _PendingTestController(this.gate) : super(loadPersistedState: false);
+Future<void> _openDialogViaCloudMode(
+  WidgetTester tester,
+  AppLocalizations l,
+) async {
+  final cloud = find.text(l.settingsAsrModeCloud);
+  await tester.ensureVisible(cloud);
+  await tester.pump();
+  await tester.tap(cloud);
+  await tester.pumpAndSettle();
+  expect(find.byKey(_dialogKey), findsOneWidget, reason: '无服务配置时点云端模式直接打开新建弹窗');
+}
 
-  final Completer<AsrTranscriptionTestResult> gate;
-  int testCalls = 0;
-  AsrApiProtocol? lastProtocol;
+Future<void> _openDialogViaAdd(WidgetTester tester) async {
+  await _tapAndSettle(tester, _addButton);
+  expect(find.byKey(_dialogKey), findsOneWidget, reason: 'add 按钮打开新建弹窗');
+}
 
-  @override
-  Future<AsrSettings> loadAsrSettings() async => const AsrSettings();
+Future<void> _chooseVendor(WidgetTester tester, String presetId) async {
+  final vendor = find.byKey(_vendorField);
+  await tester.ensureVisible(vendor);
+  await tester.pump();
+  await tester.tap(vendor);
+  await tester.pumpAndSettle();
+  final preset = find.byKey(ValueKey('settings-asr-preset-$presetId'));
+  expect(preset, findsOneWidget, reason: 'vendor menu 里有预设 $presetId');
+  await tester.ensureVisible(preset);
+  await tester.pump();
+  await tester.tap(preset);
+  await tester.pumpAndSettle();
+}
 
-  @override
-  Future<AsrTranscriptionTestResult> testAsrProfile(
-    AsrProfile profile, {
-    AsrSecretBundle? secretFields,
-    bool savedProfile = true,
-  }) {
-    testCalls++;
-    lastProtocol = profile.provider == AsrProviderIds.inference
-        ? AsrApiProtocol.inference
-        : AsrApiProtocol.openAi;
-    return gate.future;
-  }
+Future<void> _toggleAdvanced(WidgetTester tester) async {
+  final l = lookupAppLocalizations(const Locale('zh'));
+  await _tapFinderAndSettle(
+    tester,
+    find.descendant(
+      of: find.byKey(_advancedToggle),
+      matching: find.text(l.settingsAsrAdvancedSettings),
+    ),
+  );
+}
 
-  @override
-  Future<AsrTranscriptionTestResult> testAsrTranscription({
-    required String baseUrl,
-    required String model,
-    required String language,
-    required int timeoutMs,
-    String? apiKey,
-    AsrApiProtocol protocol = AsrApiProtocol.openAi,
-  }) {
-    testCalls++;
-    lastProtocol = protocol;
-    return gate.future;
+Future<void> _openCustomEndpointDialog(
+  WidgetTester tester, {
+  required String baseUrl,
+  required String apiKey,
+  String model = 'my-form-model',
+  String language = 'zh',
+}) async {
+  final l = lookupAppLocalizations(const Locale('zh'));
+  await _openDialogViaCloudMode(tester, l);
+  await _chooseVendor(tester, 'custom');
+  expect(find.byKey(_urlField), findsOneWidget, reason: '自定义地址在主表单');
+  expect(find.byKey(_modelField), findsOneWidget, reason: '自定义模型在主表单');
+  await _enterField(tester, _urlField, baseUrl);
+  await _enterField(tester, _modelField, model);
+  if (apiKey.isNotEmpty) await _enterField(tester, _apiKeyField, apiKey);
+  if (language.isNotEmpty) {
+    await _toggleAdvanced(tester);
+    await _enterField(tester, _languageField, language);
   }
 }
 
-/// 条件等待 + 真实事件循环让步（widget 测试的 FakeAsync 需要 runAsync 才能
-/// 让真实文件/网络 I/O 完成）。没有固定 sleep：每轮只让出 2 ms。
+Future<void> _tap(WidgetTester tester, Key key) async {
+  final finder = find.byKey(key);
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.tap(finder);
+  await tester.pump();
+}
+
+Future<void> _tapAndSettle(WidgetTester tester, Key key) async {
+  await _tapFinderAndSettle(tester, find.byKey(key));
+}
+
+Future<void> _tapFinderAndSettle(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+Finder _textField(Key key) =>
+    find.descendant(of: find.byKey(key), matching: find.byType(TextField));
+
+String _fieldText(WidgetTester tester, Key key) =>
+    tester.widget<TextField>(_textField(key)).controller!.text;
+
+bool _fieldObscured(WidgetTester tester, Key key) =>
+    tester.widget<TextField>(_textField(key)).obscureText;
+
+Future<void> _enterField(WidgetTester tester, Key key, String text) async {
+  final field = _textField(key);
+  await tester.ensureVisible(field);
+  await tester.pump();
+  await tester.enterText(field, text);
+  await tester.pump();
+}
+
+Set<AsrMode> _modeSelection(WidgetTester tester) =>
+    tester.widget<SegmentedButton<AsrMode>>(find.byKey(_modeField)).selected;
+
+Set<AsrApiProtocol> _protocolSelection(WidgetTester tester) => tester
+    .widget<SegmentedButton<AsrApiProtocol>>(find.byKey(_protocolField))
+    .selected;
+
+VoidCallback? _onPressedOf(WidgetTester tester, Key key) =>
+    tester.widget<ButtonStyleButton>(find.byKey(key)).onPressed;
+
+/// Condition wait + real event-loop yielding (widget tests' FakeAsync needs
+/// runAsync to let real file/network I/O finish). No fixed sleep: each round
+/// yields only 2 ms.
 Future<void> _settleAsync(
   WidgetTester tester,
   bool Function() done, {
@@ -1422,100 +2017,6 @@ Future<void> _settleAsync(
     await tester.pump();
   }
 }
-
-/// Settles the process-global `AsrSettingsStore` save chain, then hands it back
-/// to the *root* zone so later widget tests can keep saving.
-///
-/// `_Future` schedules a listener added after completion in the zone where the
-/// future was created; a save started inside a widget test's FakeAsync zone
-/// would otherwise poison every later save in this file.
-Future<void> _settleAndReanchorSaves(WidgetTester tester) async {
-  final pending = AsrSettingsStore.debugDrainPendingWrites();
-  var settled = false;
-  unawaited(pending.whenComplete(() => settled = true));
-  await _settleAsync(
-    tester,
-    () => settled,
-    timeout: const Duration(seconds: 3),
-    reason: 'settings save chain settled',
-  );
-
-  late Future<void> anchored;
-  Zone.root.run(() {
-    anchored = AsrSettingsStore.saveSettings(const AsrSettings());
-  });
-  var anchoredSettled = false;
-  unawaited(anchored.whenComplete(() => anchoredSettled = true));
-  await _settleAsync(
-    tester,
-    () => anchoredSettled,
-    timeout: const Duration(seconds: 3),
-    reason: 'settings save chain re-anchored to the root zone',
-  );
-}
-
-Future<void> _writeSettings(AsrSettings settings) async {
-  await _settingsFile.parent.create(recursive: true);
-  await _settingsFile.writeAsString(jsonEncode(settings.toJson()));
-}
-
-Key _presetKey(String id) => ValueKey('settings-asr-preset-$id');
-
-Future<void> _tapPreset(WidgetTester tester, String id) async {
-  final button = find.byKey(_presetKey(id));
-  await tester.ensureVisible(button);
-  await tester.pump();
-  await tester.tap(button);
-  await tester.pump();
-}
-
-Future<void> _tapButton(WidgetTester tester, Key key) async {
-  final button = find.byKey(key);
-  await tester.ensureVisible(button);
-  await tester.pump();
-  await tester.tap(button);
-  await tester.pump();
-}
-
-Finder _textField(Key key) =>
-    find.descendant(of: find.byKey(key), matching: find.byType(TextField));
-
-String _fieldText(WidgetTester tester, Key key) =>
-    tester.widget<TextField>(_textField(key)).controller!.text;
-
-Future<void> _enterField(WidgetTester tester, Key key, String text) async {
-  final field = _textField(key);
-  await tester.ensureVisible(field);
-  await tester.pump();
-  await tester.enterText(field, text);
-  await tester.pump();
-}
-
-Set<AsrMode> _modeSelection(WidgetTester tester) =>
-    tester.widget<SegmentedButton<AsrMode>>(find.byKey(_modeField)).selected;
-
-Set<AsrApiProtocol> _protocolSelection(WidgetTester tester) => tester
-    .widget<SegmentedButton<AsrApiProtocol>>(find.byKey(_protocolField))
-    .selected;
-
-Future<void> _tapProtocol(
-  WidgetTester tester,
-  AsrApiProtocol protocol,
-) async {
-  final selector = find.byKey(_protocolField);
-  await tester.ensureVisible(selector);
-  await tester.pump();
-  await tester.tap(
-    find.descendant(of: selector, matching: find.text(protocol.label)),
-  );
-  await tester.pump();
-}
-
-VoidCallback? _onPressedOf(WidgetTester tester, Key key) =>
-    tester.widget<ButtonStyleButton>(find.byKey(key)).onPressed;
-
-Finder _asrSwitch() =>
-    find.descendant(of: find.byKey(_asrGroup), matching: find.byType(Switch));
 
 /// Every string the result panel actually renders, regardless of whether it is
 /// a plain [Text] or a [SelectableText].

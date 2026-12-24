@@ -338,21 +338,19 @@ App 保留可选的 ASR（语音转写）功能代码，支持内置本地引擎
   （仓库中没有任何 `*.safetensors` 权重）。默认不下载权重，未启用本地引擎时不启动 helper；
   只有用户明确选择后，才会从配置的来源（`mlx-community` 仓库）下载开源模型目录到应用自己
   的沙箱容器，并按每个文件的固定字节数与 SHA-256 校验。
-- 以下 5 档模型为**可选下载**，不属于已捆绑依赖，不计入 `LICENSES/pub-dependencies.tsv`
+- 以下 3 档模型为**可选下载**，不属于已捆绑依赖，不计入 `LICENSES/pub-dependencies.tsv`
   或 `LICENSES/native-dependencies.tsv`；每档由 `TranscriptionModelCatalog`
   （`soundcore-manager/lib/platform/transcription_model_catalog.dart`）提供固定 revision
   与逐文件大小/SHA-256：
 
 | 档位 / 模型（目录 id） | 来源仓库（`mlx-community/`）与固定 revision | 运行文件数 / 总体积 | 许可（目录记录） |
 |---|---|---|---|
-| 轻量 / 快速：`cohere-transcribe-2.0-nano-8bit` | `cohere-transcribe-2.0-nano-8bit` · `a672c2ff33b580749bd81473b4526a1a0b021e9f` | 11 文件 / 568,348,043 B | Apache-2.0 |
 | 默认 zh / zh-en：`qwen3-asr-0.6b-8bit` | `Qwen3-ASR-0.6B-8bit` · `89e96d92ba34aca20b3e29fb10cc284097d1219f` | 9 文件 / 1,010,771,234 B | Apache-2.0 |
 | 旗舰 zh / zh-en：`qwen3-asr-1.7b-8bit` | `Qwen3-ASR-1.7B-8bit` · `a8379a2e2f9e313c9292cdf1af4055ab56d50d55` | 9 文件 / 2,467,856,503 B | Apache-2.0 |
-| 粤语 / 方言：`glm-asr-nano-2512-4bit` | `GLM-ASR-Nano-2512-4bit` · `35553fa5bebfcc3ece3ce7d47b98827cb0ac9eef` | 5 文件 / 1,288,403,898 B | MIT |
 | 多语言：`whisper-large-v3-turbo-asr-8bit` | `whisper-large-v3-turbo-asr-8bit` · `f0fca477e0a885ef4a61088d6cbbc8fc25e53268` | 12 文件 / 868,345,830 B | MIT（上游权重 MIT；mlx 卡片未写许可） |
 
-- 表格中“运行文件数 / 总体积”为仓库修订中运行所需文件（去掉 `.gitattributes`、`README.md`
-  与 GLM 的 4 个作者 Python 脚本）；各文件均为 `*.safetensors` 权重与 JSON/tokenizer 配置，
+- 表格中“运行文件数 / 总体积”为仓库修订中运行所需文件（去掉 `.gitattributes` 与
+  `README.md`）；各文件均为 `*.safetensors` 权重与 JSON/tokenizer 配置，
   逐文件字节与 SHA-256 固定见应用模型目录。
 - 上表许可列来自应用模型目录（`TranscriptionModel.license` 的 SPDX 标识）记录的上游仓库
   声明；本项目未对权重文件本身做独立的法律核验，也不对这些权重再许可。Whisper 档的上游

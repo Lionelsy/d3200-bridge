@@ -441,25 +441,21 @@ void main() {
 
   test('local engine upgrade keys stay in parity across ARB and generated code', () {
     const expectedZh = <String, String>{
-      'settingsAsrLocalTierLightweight': '轻量 / 快速',
       'settingsAsrLocalTierDefault': '默认（中文 / 中英）',
       'settingsAsrLocalTierFlagship': '旗舰（中文 / 中英）',
-      'settingsAsrLocalTierDialect': '粤语 / 方言',
       'settingsAsrLocalTierMultilingual': '多语言',
-      'settingsAsrLocalModelUpgraded': '本地引擎模型已升级，需要重新下载',
+      'settingsAsrLocalModelUpgraded': '当前本地模型不再支持，请改选 Qwen3-ASR-0.6B 或下载受支持模型',
       'settingsAsrLocalFilesLine': '共 {count} 个文件',
       'settingsAsrLocalContextLabel': '热词 / 上下文（可选）',
       'settingsAsrLocalContextHint': '例如：专有名词、人名或领域词',
       'settingsAsrLocalContextHelp': '仅 Qwen3-ASR 模型使用热词与上下文，其他模型会忽略。',
     };
     const expectedEn = <String, String>{
-      'settingsAsrLocalTierLightweight': 'Lightweight / fast',
       'settingsAsrLocalTierDefault': 'Default (Chinese / mixed)',
       'settingsAsrLocalTierFlagship': 'Flagship (Chinese / mixed)',
-      'settingsAsrLocalTierDialect': 'Cantonese / dialects',
       'settingsAsrLocalTierMultilingual': 'Multilingual',
       'settingsAsrLocalModelUpgraded':
-          'Local engine models were upgraded. Download them again.',
+          'The current local model is no longer supported. Choose Qwen3-ASR-0.6B or download a supported model.',
       'settingsAsrLocalFilesLine': '{count} files',
       'settingsAsrLocalContextLabel': 'Hotwords / context (optional)',
       'settingsAsrLocalContextHint':

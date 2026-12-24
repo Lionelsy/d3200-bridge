@@ -233,13 +233,10 @@ class TranscriptionModelStore extends ChangeNotifier {
   static const String _manifestConfigPath = 'config.json';
   static const String _modelWeightsName = 'model.safetensors';
   static const String _modelIndexName = 'model.safetensors.index.json';
-  static const String _alignmentTokenizerDirName = 'alignment_tokenizer';
   static const String _partSuffix = '.part';
 
   static const Set<String> _allowedModelTypes = <String>{
     'qwen3_asr',
-    'glmasr',
-    'cohere_asr_v2',
     'whisper',
   };
   static const Set<String> _allowedSourceLabels = <String>{
@@ -255,12 +252,6 @@ class TranscriptionModelStore extends ChangeNotifier {
           'vocab.json',
           'merges.txt',
         ],
-        'cohere_asr_v2': <String>[
-          'config.json',
-          'processor_config.json',
-          'tokenizer.json',
-        ],
-        'glmasr': <String>['config.json', 'tokenizer.json'],
         'whisper': <String>[
           'config.json',
           'tokenizer.json',
@@ -1804,27 +1795,6 @@ class TranscriptionModelStore extends ChangeNotifier {
             return TranscriptionModelErrors.missingFile;
           }
         }
-      }
-      if (modelType == 'cohere_asr_v2') {
-        final alignmentDir = Directory(
-          _joinSafe(dir.path, _alignmentTokenizerDirName),
-        );
-        final alignmentType = await FileSystemEntity.type(
-          alignmentDir.path,
-          followLinks: false,
-        );
-        if (alignmentType != FileSystemEntityType.directory) {
-          return TranscriptionModelErrors.missingFile;
-        }
-        final entries = await alignmentDir.list(followLinks: false).toList();
-        var hasFile = false;
-        for (final entry in entries) {
-          if (await _isRegularFile(entry.path)) {
-            hasFile = true;
-            break;
-          }
-        }
-        if (!hasFile) return TranscriptionModelErrors.missingFile;
       }
       // Derived files (for example a loader-generated tokenizer.json) may
       // appear inside `model/` after commit; they are not part of the pin,

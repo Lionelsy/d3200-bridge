@@ -21,93 +21,6 @@ typedef _ExpectedModel = ({
 });
 
 const Map<String, _ExpectedModel> _expectedModels = <String, _ExpectedModel>{
-  'cohere-transcribe-2.0-nano-8bit': (
-    repo: 'mlx-community/cohere-transcribe-2.0-nano-8bit',
-    revision: 'a672c2ff33b580749bd81473b4526a1a0b021e9f',
-    family: 'cohere_asr_v2',
-    quant: '8bit',
-    license: 'Apache-2.0',
-    supportsContext: false,
-    isoLanguageCodes: true,
-    needsPunctuationFix: true,
-    minRamMb: 1024,
-    tier: 'lightweight',
-    recommended: false,
-    languages: <String>[
-      'ar',
-      'de',
-      'el',
-      'en',
-      'es',
-      'fr',
-      'it',
-      'ja',
-      'ko',
-      'nl',
-      'pl',
-      'pt',
-      'vi',
-      'zh',
-    ],
-    totalBytes: 568348043,
-    files: <(String, int, String)>[
-      (
-        'model.safetensors',
-        564756357,
-        'f2f6c7d47702ff49b4b17d94f1876d92e136d6abfd74cc2364ddf0769764790f',
-      ),
-      (
-        'model.safetensors.index.json',
-        121012,
-        'dec1badb7abe7cf7402daba85a426daafcfda7ca8c437b697013c9235f35dc74',
-      ),
-      (
-        'config.json',
-        2422,
-        '1d19bb6e8606415cc7471971fc8dd9fb06793167c2205a926584f1e98a73bc59',
-      ),
-      (
-        'processor_config.json',
-        1187,
-        'c6b8badb39b4621af0348edf9c2fca088ff178d8b6e664933c5023ced493b773',
-      ),
-      (
-        'tokenizer.json',
-        1816684,
-        'e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5',
-      ),
-      (
-        'tokenizer_config.json',
-        4238,
-        '9acb489676f6933e83f121cb0974d1f055b283dca5b7bf7c99cc647c7942abc3',
-      ),
-      (
-        'special_tokens_map.json',
-        4086,
-        'd385b32b139031cd70ae6d5010b6ad47803e4e5e672418a8e2a10353eddb09bf',
-      ),
-      (
-        'alignment_tokenizer/tokenizer.json',
-        1639617,
-        'f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587',
-      ),
-      (
-        'alignment_tokenizer/tokenizer_config.json',
-        269,
-        '0c661b8af99274bf302673793b8e85ae90050d330a8be42cf121f61c64c75f68',
-      ),
-      (
-        'generation_config.json',
-        250,
-        '66f1c7bee7c16a0ec29b660a9c178693aa3aebc527b5b49491eae5485f947bf4',
-      ),
-      (
-        'chat_template.jinja',
-        1921,
-        '54a355aeca36937a3152140f93316847497717c68bdcbd534ec0db154812746c',
-      ),
-    ],
-  ),
   'qwen3-asr-0.6b-8bit': (
     repo: 'mlx-community/Qwen3-ASR-0.6B-8bit',
     revision: '89e96d92ba34aca20b3e29fb10cc284097d1219f',
@@ -232,48 +145,6 @@ const Map<String, _ExpectedModel> _expectedModels = <String, _ExpectedModel>{
       ),
     ],
   ),
-  'glm-asr-nano-2512-4bit': (
-    repo: 'mlx-community/GLM-ASR-Nano-2512-4bit',
-    revision: '35553fa5bebfcc3ece3ce7d47b98827cb0ac9eef',
-    family: 'glmasr',
-    quant: '4bit',
-    license: 'MIT',
-    supportsContext: false,
-    isoLanguageCodes: false,
-    needsPunctuationFix: false,
-    minRamMb: 2048,
-    tier: 'dialect',
-    recommended: false,
-    languages: <String>['zh', 'en', 'yue'],
-    totalBytes: 1288403898,
-    files: <(String, int, String)>[
-      (
-        'model.safetensors',
-        1281444421,
-        '88f3f3e72a7e8c486d599bf5c4a5c9ce9410739cfb55e45780e466bbd2a22c57',
-      ),
-      (
-        'model.safetensors.index.json',
-        119993,
-        '952c4a7ef1a29be8d1bc4298672f27a8c93f8c5d564885858be8cc4d4cfd37db',
-      ),
-      (
-        'config.json',
-        710,
-        '0e12b620f5be25e577cf6f073fcfb43f7e1c528aea94fd267058f0029708b5af',
-      ),
-      (
-        'tokenizer.json',
-        6834995,
-        '6a3ea16b7964ccb586b8ef90b3044470c79a4a7b41968546347de3c04ed3b6eb',
-      ),
-      (
-        'tokenizer_config.json',
-        3779,
-        'e7c52c3d75bddeffa45e54e7f3d44dba89e9eab36ffdef47ad448ae9284c81d3',
-      ),
-    ],
-  ),
   'whisper-large-v3-turbo-asr-8bit': (
     repo: 'mlx-community/whisper-large-v3-turbo-asr-8bit',
     revision: 'f0fca477e0a885ef4a61088d6cbbc8fc25e53268',
@@ -354,16 +225,14 @@ const Map<String, _ExpectedModel> _expectedModels = <String, _ExpectedModel>{
 };
 
 const List<String> _expectedOrder = <String>[
-  'cohere-transcribe-2.0-nano-8bit',
   'qwen3-asr-0.6b-8bit',
   'qwen3-asr-1.7b-8bit',
-  'glm-asr-nano-2512-4bit',
   'whisper-large-v3-turbo-asr-8bit',
 ];
 
 void main() {
   group('catalog data', () {
-    test('lists exactly the five curated OSI models in order', () {
+    test('lists exactly the three curated OSI models in order', () {
       expect(
         TranscriptionModelCatalog.models.map((model) => model.id).toList(),
         _expectedOrder,
@@ -472,41 +341,6 @@ void main() {
         }
       },
     );
-
-    test('locks the Cohere ISO language list for strict helper validation', () {
-      final cohere = TranscriptionModelCatalog.byId(
-        'cohere-transcribe-2.0-nano-8bit',
-      )!;
-      expect(cohere.family, 'cohere_asr_v2');
-      expect(cohere.isoLanguageCodes, isTrue);
-      expect(cohere.supportsContext, isFalse);
-      expect(cohere.needsPunctuationFix, isTrue);
-      expect(cohere.languages, <String>[
-        'ar',
-        'de',
-        'el',
-        'en',
-        'es',
-        'fr',
-        'it',
-        'ja',
-        'ko',
-        'nl',
-        'pl',
-        'pt',
-        'vi',
-        'zh',
-      ]);
-      for (final id in _expectedOrder.where(
-        (id) => id != 'cohere-transcribe-2.0-nano-8bit',
-      )) {
-        expect(
-          TranscriptionModelCatalog.byId(id)!.isoLanguageCodes,
-          isFalse,
-          reason: id,
-        );
-      }
-    });
 
     test('every model pins its URLs to the exact commit revision', () {
       for (final model in TranscriptionModelCatalog.models) {

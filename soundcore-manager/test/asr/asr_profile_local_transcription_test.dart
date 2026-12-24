@@ -901,32 +901,33 @@ void main() {
     );
   });
 
-  test('paraformer without baseUrl is unconfigured in the controller', () async {
+  test('removed provider profile is unconfigured and cannot be saved', () async {
     final profile = _profile(
-      id: 'p_ctrl_para',
-      provider: AsrProviderIds.dashscopeParaformer,
+      id: 'p_ctrl_legacy',
+      provider: 'dashscopeParaformer',
       model: 'paraformer-realtime-v2',
     );
     final asr = await _serviceFor(
       profile: profile,
-      secret: const AsrSecretBundle(apiKey: 'key-para-ctrl'),
+      secret: const AsrSecretBundle(apiKey: 'key-legacy-ctrl'),
     );
     final c = _controller(asr);
     await c.loadAsrSettings();
     await c.loadAsrProfiles();
     expect(c.asrConfigured, isFalse);
+    expect(c.asrProfiles.map((p) => p.id), contains(profile.id));
     final saved = await c.saveAsrProfile(
       profile: AsrProfile(
-        id: 'p_ctrl_para2',
-        label: 'Paraformer 2',
-        provider: AsrProviderIds.dashscopeParaformer,
+        id: 'p_ctrl_legacy2',
+        label: 'Legacy 2',
+        provider: 'dashscopeParaformer',
         model: 'paraformer-realtime-v2',
       ),
-      secretFields: const AsrSecretBundle(apiKey: 'key-para-ctrl2'),
+      secretFields: const AsrSecretBundle(apiKey: 'key-legacy-ctrl2'),
     );
     expect(saved.ok, isFalse);
     expect(saved.failure, AsrProfileSaveFailure.invalidProfile);
-    expect(saved.message, _zh.settingsAsrProfileBaseUrlRequired);
+    expect(saved.message, _zh.settingsAsrErrorNotConfigured);
   });
 
   test('streaming-only cloud profiles fail closed for local file transcription', () async {
@@ -939,21 +940,6 @@ void main() {
         provider: AsrProviderIds.xfyunRtasr,
         baseUrl: '${ws.wsBase}/v1/ws',
         model: '',
-      ),
-      (
-        provider: AsrProviderIds.dashscopeParaformer,
-        baseUrl: '${ws.wsBase}/api-ws/v1/inference',
-        model: 'paraformer-realtime-v2',
-      ),
-      (
-        provider: AsrProviderIds.deepgramNova,
-        baseUrl: '${ws.wsBase}/v1/listen',
-        model: 'nova-3',
-      ),
-      (
-        provider: AsrProviderIds.togetherRealtime,
-        baseUrl: '${ws.wsBase}/v1/realtime',
-        model: 'realtime-test-model',
       ),
     ];
     var fileId = 3040;

@@ -189,6 +189,13 @@ func testModelLoadFailures() throws {
     let missingType = try workspace.directory("missing-type")
     try Data("{}".utf8).write(to: missingType.appendingPathComponent("config.json"))
 
+    let removedGLM = try workspace.directory("removed-glm")
+    try Data("{\"model_type\":\"glmasr\"}".utf8)
+        .write(to: removedGLM.appendingPathComponent("config.json"))
+    let removedCohere = try workspace.directory("removed-cohere")
+    try Data("{\"model_type\":\"cohere_asr_v2\"}".utf8)
+        .write(to: removedCohere.appendingPathComponent("config.json"))
+
     let cases: [(String, String, [String: String], String)] = [
         ("missing model", missing.path, [:], "model load failed: model directory not found"),
         ("file model", fileModel.path, [:], "model load failed: model path is not a directory"),
@@ -196,6 +203,8 @@ func testModelLoadFailures() throws {
         ("invalid config", invalidConfig.path, [:], "model load failed: invalid config.json"),
         ("unknown model_type", unknownType.path, [:], "unsupported-model-type"),
         ("missing model_type", missingType.path, [:], "unsupported-model-type"),
+        ("removed GLM model_type", removedGLM.path, [:], "unsupported-model-type"),
+        ("removed Cohere model_type", removedCohere.path, [:], "unsupported-model-type"),
         (
             "backend load failure",
             goodModel.path,
@@ -234,7 +243,8 @@ func testModelLoadFailures() throws {
         } catch {
             CHECK(false, "\(label) missing failed reason: \(error)")
         }
-        if label == "unknown model_type" || label == "missing model_type" {
+        if label == "unknown model_type" || label == "missing model_type"
+            || label == "removed GLM model_type" || label == "removed Cohere model_type" {
             CHECK_CONTAINS(
                 result.stderrText,
                 "pcm2text failed {\"reason\":\"unsupported-model-type\"}",
@@ -347,8 +357,7 @@ func testStartupMarkersAndModelLoaded() throws {
     }
 
     let families: [(String, String, Int?, String, Bool, String)] = [
-        ("glm", "glmasr", 4, "glmasr", false, "4bit"),
-        ("cohere", "cohere_asr_v2", nil, "cohere_asr_v2", false, "none"),
+        ("qwen", "qwen3_asr", 8, "qwen3_asr", true, "8bit"),
         ("whisper", "whisper", nil, "whisper", false, "none"),
     ]
     for (name, type, bits, expectedFamily, context, expectedQuant) in families {
@@ -862,117 +871,7 @@ func testInferenceLanguageAndContext() throws {
         CHECK(server.stdoutData().isEmpty, "language test stdout empty")
     }
 
-    // GLM does not support context: CLI and multipart context are ignored.
-    let glm = try workspace.model("glm-context", modelType: "glmasr", quantBits: 4)
-    try withServer(
-        model: glm,
-        token: token,
-        arguments: ["--context", "ignored", "--idle-timeout", "30"]
-    ) { server in
-        let port = try server.waitReady()
-        let loaded = server.snapshotLines().first(where: { $0.hasPrefix("pcm2text model-loaded ") })
-        if let loaded = loaded {
-            let payload = try parseModelLoaded(loaded)
-            CHECK_EQUAL(payload["context"] as? Bool, false, "glm model-loaded context false")
-        } else {
-            CHECK(false, "glm model-loaded marker")
-        }
-        let first = try inferenceText(
-            try postInference(port: port, wav: shortWAV(seconds: 0.25), token: token)
-        )
-        CHECK_EQUAL(first, "seg1_4000_auto", "glm ignores CLI context")
-        let second = try inferenceText(
-            try postInference(
-                port: port,
-                wav: shortWAV(seconds: 0.5),
-                fields: [("context", "also ignored")],
-                token: token
-            )
-        )
-        CHECK_EQUAL(second, "seg2_8000_auto", "glm ignores multipart context")
-    }
-}
 
-func testCohereLanguageValidation() throws {
-    let workspace = try TestWorkspace()
-    let cohere = try workspace.model("cohere-model", modelType: "cohere_asr_v2")
-    let token = defaultTestToken
-    try withServer(model: cohere, token: token, arguments: ["--idle-timeout", "30"]) { server in
-        let port = try server.waitReady()
-        let validCases: [(String, String)] = [
-            ("zh", "seg1_16000_zh"),
-            ("Chinese", "seg2_16000_zh"),
-            ("\u{4E2D}\u{6587}", "seg3_16000_zh"),
-            ("EN", "seg4_16000_en"),
-            ("Japanese", "seg5_16000_ja"),
-            ("auto", "seg6_16000_auto"),
-        ]
-        for (language, expected) in validCases {
-            let response = try postInference(
-                port: port,
-                fields: [("language", language)],
-                token: token
-            )
-            let text = try inferenceText(response, label: "cohere valid \(language)")
-            CHECK_EQUAL(text, expected, "cohere language \(language)")
-        }
-
-        let invalidCases = ["ru", "zh-CN", "en-US", "Russian", "klingon", "bad lang!"]
-        for invalid in invalidCases {
-            let response = try postInference(
-                port: port,
-                fields: [("language", invalid)],
-                token: token
-            )
-            expectJSONError(
-                response,
-                status: 400,
-                message: "invalid language",
-                "cohere invalid language \(invalid)"
-            )
-            let health = try httpRequest(
-                port: port,
-                method: "GET",
-                path: "/health",
-                headers: authHeaders(token)
-            )
-            CHECK_EQUAL(health.status, 200, "cohere alive after invalid language \(invalid)")
-        }
-        // Invalid languages never reached the backend, so call numbering is
-        // unbroken: the next valid request is call 7.
-        let afterInvalid = try inferenceText(
-            try postInference(
-                port: port,
-                fields: [("language", "fr")],
-                token: token
-            )
-        )
-        CHECK_EQUAL(afterInvalid, "seg7_16000_fr", "invalid languages did not invoke backend")
-        let lines = server.snapshotLines()
-        CHECK(
-            !lines.contains(where: { $0.hasPrefix("pcm2text inference-error") }),
-            "no inference-error for rejected languages"
-        )
-        checkCleanStderr(lines, forbidden: [token, "seg1_"])
-        CHECK(server.isRunning, "cohere server alive")
-        CHECK(server.stdoutData().isEmpty, "cohere stdout empty")
-    }
-
-    // CLI default language also goes through the Cohere guard.
-    try withServer(
-        model: cohere,
-        token: token,
-        arguments: ["--language", "ru", "--idle-timeout", "30"]
-    ) { server in
-        let port = try server.waitReady()
-        let rejected = try postInference(port: port, token: token)
-        expectJSONError(rejected, status: 400, message: "invalid language", "cohere CLI default ru")
-        let accepted = try inferenceText(
-            try postInference(port: port, fields: [("language", "en")], token: token)
-        )
-        CHECK_EQUAL(accepted, "seg1_16000_en", "cohere multipart language overrides bad CLI default")
-        CHECK(server.isRunning, "cohere server alive after bad default")
-    }
 }
 
 func testPunctuationIntegration() throws {
@@ -981,46 +880,6 @@ func testPunctuationIntegration() throws {
     let normalized = "\u{4F60}\u{597D}\u{FF0C} \u{4E16}\u{754C}\u{3002} \u{4EF7}\u{683C}2.5%\u{3002}"
     let env = ["PCM2TEXT_TEST_TRANSCRIPT_TEXT": raw]
     let token = defaultTestToken
-
-    let cohere = try workspace.model("cohere-punct", modelType: "cohere_asr_v2")
-    try withServer(
-        model: cohere,
-        token: token,
-        arguments: ["--idle-timeout", "30"],
-        environment: env
-    ) { server in
-        let port = try server.waitReady()
-        let defaults = try inferenceText(try postInference(port: port, token: token))
-        CHECK_EQUAL(defaults, normalized, "cohere default normalizes Chinese punctuation")
-        let none = try inferenceText(
-            try postInference(port: port, fields: [("normalize_punctuation", "none")], token: token)
-        )
-        CHECK_EQUAL(none, raw, "cohere none disables normalization")
-        let off = try inferenceText(
-            try postInference(port: port, fields: [("normalize_punctuation", "off")], token: token)
-        )
-        CHECK_EQUAL(off, raw, "cohere off disables normalization")
-        for enabled in ["zh", "on", "true", "1", "default", "auto"] {
-            let text = try inferenceText(
-                try postInference(
-                    port: port,
-                    fields: [("normalize_punctuation", enabled)],
-                    token: token
-                )
-            )
-            CHECK_EQUAL(text, normalized, "cohere normalize_punctuation=\(enabled)")
-        }
-        expectJSONError(
-            try postInference(
-                port: port,
-                fields: [("normalize_punctuation", "bogus")],
-                token: token
-            ),
-            status: 400,
-            message: "invalid normalize_punctuation",
-            "invalid normalize_punctuation"
-        )
-    }
 
     let qwen = try workspace.model("qwen-punct", modelType: "qwen3_asr", quantBits: 8)
     try withServer(

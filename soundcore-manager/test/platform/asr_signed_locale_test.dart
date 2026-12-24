@@ -97,15 +97,4 @@ void main() {
     expect(enDetail, isNot(zhDetail));
   });
 
-  test('ad-hoc signed storage note keeps identifiers in both locales', () {
-    for (final l in [zh, en]) {
-      final note = l.asrSettingsKeyStorageFileNote;
-      expect(note, contains('Keychain'));
-      expect(note, contains('API Key'));
-      expect(note, contains('0600'));
-      expect(note, contains('ad-hoc'));
-    }
-    expect(_hasCjk(zh.asrSettingsKeyStorageFileNote), isTrue);
-    expect(_hasCjk(en.asrSettingsKeyStorageFileNote), isFalse);
-  });
 }

@@ -193,7 +193,7 @@ Swift MLX 实现，其第三方 SwiftPM 依赖（`mlx-swift`、`mlx-audio-swift`
 官方预编译 `Cmlx.xcframework` 包含 MIT / Apache-2.0 组件，随包的
 `libswiftCompatibilitySpan.dylib` 来自 Swift 工具链；`swift-crypto` 内 vendored 的 XKCP
 （CC0 / 公有领域，不是 OSI 认可许可）未被链接，构建会校验 helper 与 sidecar 符号表中不含
-XKCP / Keccak / Kangaroo / FIPS202 符号；可选下载的 5 档 `mlx-community` 模型目录
+XKCP / Keccak / Kangaroo / FIPS202 符号；可选下载的 3 档 `mlx-community` 模型目录
 （Apache-2.0 / MIT）不进入仓库、不随仓库捆绑，也不计入依赖树；Material Icons（CC BY 4.0
 字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。
 通过 GitHub Release 分发二进制时（发布流程见 [docs/RELEASING.md](docs/RELEASING.md)），
@@ -542,7 +542,7 @@ sudo ./packaging/uninstall.sh --legacy   # 另删两代历史遗留驱动
 - 真实 BLE 配对、录音开始/暂停/结束、设备端录音自动删除、电量显示；
 - Typeless 的实际转写质量、端到端约 1–1.5 s 的固有延迟（设备固件/BLE 缓冲，桥接修不了）；
 - 本地转写的真实权重验收：真实 D3200 领夹麦音频（中文 / 中英混合 / 方言）的转写质量、
-  速度与内存；5 档 `mlx-community` 模型在真实 App 内的下载、逐文件 SHA-256 校验与目录提交；
+  速度与内存；3 档 `mlx-community` 模型在真实 App 内的下载、逐文件 SHA-256 校验与目录提交；
   沙盒内 helper 启动与预热；长音频与 30 分钟 soak；自定义镜像；
 - 应用内提醒与提示音、默认输入守卫的真实蓝牙耳机切换、Wi-Fi 后端断点续传与热点自动加入
   （含等待关联超时后平台迟到成功落地时的自动切回原网络与切回失败保留记录再重试）、
@@ -595,7 +595,7 @@ CoreAudio 写入虚拟设备，是否构成单一作品或聚合需律师确认�
   BSD-3-Clause，官方预编译 `Cmlx.xcframework` 包含 MIT / Apache-2.0 组件，随包的
   `libswiftCompatibilitySpan.dylib` 来自 Swift 工具链；`swift-crypto` 内 vendored 的 XKCP
   （CC0 / 公有领域，不是 OSI 认可许可）未被链接，构建会校验 helper 与 sidecar 符号表中不含
-  XKCP / Keccak / Kangaroo / FIPS202 符号；可选下载的 5 档 `mlx-community` 模型目录
+  XKCP / Keccak / Kangaroo / FIPS202 符号；可选下载的 3 档 `mlx-community` 模型目录
   （Apache-2.0 / MIT）不进入仓库、不随仓库捆绑，也不计入依赖树；Material Icons（CC BY 4.0
   字体素材）、图片与品牌素材以及 `blackhole-src/` 中保留的上游文档与素材不在该句范围内。
 

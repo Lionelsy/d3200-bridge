@@ -243,10 +243,6 @@ const Map<String, String> _slotFor = <String, String>{
   'wifiProgressAutoJoinWifiOff': _slotAlertBody,
 
   // Transcription Hub rows, badges, editor labels and privacy copy.
-  'settingsAsrHubTitle': _slotSettingsRowTitle,
-  'settingsAsrOptionOff': _slotSettingsRowTitle,
-  'settingsAsrGroupCloud': _slotSettingsRowTitle,
-  'settingsAsrGroupLocal': _slotSettingsRowTitle,
   'settingsAsrAddProfile': _slotSettingsRowTitle,
   'settingsAsrProfileLabel': _slotSettingsRowTitle,
   'settingsAsrProfileLabelHint': _slotSettingsRowSubtitle,
@@ -262,17 +258,29 @@ const Map<String, String> _slotFor = <String, String>{
   'settingsAsrProviderGroq': _slotSettingsRowTitle,
   'settingsAsrProviderCustom': _slotSettingsRowTitle,
   'settingsAsrProviderXfyunRtasr': _slotSettingsRowTitle,
-  'settingsAsrProviderDashscopeParaformer': _slotSettingsRowTitle,
-  'settingsAsrProviderDashscopeQwenAsr': _slotSettingsRowTitle,
-  'settingsAsrProviderDeepgram': _slotSettingsRowTitle,
-  'settingsAsrProviderElevenLabs': _slotSettingsRowTitle,
-  'settingsAsrProviderTogetherRealtime': _slotSettingsRowTitle,
+  'settingsAsrProviderBailian': _slotSettingsRowTitle,
+  'settingsAsrEditProfileTitle': _slotSettingsRowTitle,
+  'settingsAsrModeOff': _slotSegmented3,
+  'settingsAsrModeLocal': _slotSegmented3,
+  'settingsAsrModeCloud': _slotSegmented3,
+  'settingsAsrOffNote': _slotSettingsRowSubtitle,
+  'settingsAsrAutoSubtitle': _slotSettingsRowSubtitle,
+  'settingsAsrAutoNoLocalModel': _slotAlertBody,
+  'settingsAsrAutoCredentialMissing': _slotAlertBody,
+  'settingsAsrUnsupportedProfile': _slotSettingsRowSubtitle,
+  'settingsAsrManageModelsTitle': _slotSettingsRowTitle,
+  'settingsAsrAdvancedOptions': _slotSettingsRowTitle,
+  'settingsAsrAdvancedSettings': _slotSettingsRowTitle,
+  'settingsAsrLocalSelectModelHint': _slotSettingsRowSubtitle,
+  'settingsAsrLocalDownloadRecommended': _slotProse,
+  'settingsAsrLocalSwitchDefault': _slotProse,
+  'settingsAsrManageModels': _slotProse,
+  'settingsAsrPrivacyShort': _slotSettingsRowSubtitle,
   'settingsAsrProfileEditTooltip': _slotSettingsRowTitle,
   'settingsAsrProfileDeleteTooltip': _slotSettingsRowTitle,
   'settingsAsrProfileTestTooltip': _slotSettingsRowTitle,
   'settingsAsrProfileSelectTooltip': _slotSettingsRowTitle,
   'settingsAsrProfileSelectedTooltip': _slotSettingsRowTitle,
-  'settingsAsrOptionOffSelectTooltip': _slotAlertBody,
   'settingsAsrSecretKey': _slotSettingsRowTitle,
   'settingsAsrSecretAppId': _slotSettingsRowTitle,
   'settingsAsrSecretApiSecret': _slotSettingsRowTitle,
@@ -304,7 +312,6 @@ const Map<String, String> _slotFor = <String, String>{
   'settingsAsrNoProfiles': _slotSettingsRowSubtitle,
   // Local engine group: model card metadata lines and badges.
   'settingsAsrLocalProfileLabel': _slotSettingsRowTitle,
-  'settingsAsrLocalSettingsTitle': _slotSettingsRowTitle,
   'settingsAsrLocalEngineStatus': _slotSettingsRowSubtitle,
   'settingsAsrLocalEngineStateStopped': _slotAsrBadge,
   'settingsAsrLocalEngineStateStarting': _slotAsrBadge,
@@ -314,13 +321,10 @@ const Map<String, String> _slotFor = <String, String>{
   'settingsAsrLocalReleaseDone': _slotAlertBody,
   'settingsAsrLocalRecommendedBadge': _slotAsrBadge,
   'settingsAsrLocalCurrentBadge': _slotAsrBadge,
-  'settingsAsrLocalTierLightweight': _slotAsrBadge,
   'settingsAsrLocalTierDefault': _slotAsrBadge,
   'settingsAsrLocalTierFlagship': _slotAsrBadge,
-  'settingsAsrLocalTierDialect': _slotAsrBadge,
   'settingsAsrLocalTierMultilingual': _slotAsrBadge,
   'settingsAsrLocalModelUpgraded': _slotAlertBody,
-  'settingsAsrLocalEmptyHint': _slotAlertBody,
   'settingsAsrLocalFilesLine': _slotLocalModelMeta,
   'settingsAsrLocalQuantSizeLine': _slotLocalModelMeta,
   'settingsAsrLocalLicenseLine': _slotLocalModelMeta,
@@ -370,12 +374,6 @@ const Map<String, String> _slotFor = <String, String>{
   'settingsAsrLocalDeleteBody': _slotAlertBody,
   'settingsAsrLocalDeleteInUseWarning': _slotAlertBody,
   'settingsAsrLocalDeleted': _slotAlertBody,
-  'settingsAsrPrivacyTitle': _slotSettingsRowTitle,
-  'settingsAsrPrivacyBody': _slotAlertBody,
-  'settingsAsrPrivacyAudio': _slotAlertBody,
-  'settingsAsrPrivacyWhen': _slotAlertBody,
-  'settingsAsrPrivacyCredentials': _slotAlertBody,
-  'settingsAsrPrivacyRetention': _slotAlertBody,
   'settingsAsrPrivacyPolicyLink': _slotSettingsRowTitle,
   'settingsAsrLocalPrivacyNote': _slotAlertBody,
   'settingsAsrErrorAuth': _slotAlertBody,
@@ -687,8 +685,9 @@ void main() {
     expect(_slotOf('detailTranslationLabel'), _slotSegmented2);
     expect(_slotOf('settingsAutoDeleteTitle'), _slotSettingsRowTitle);
     expect(_slotOf('settingsAutoDeleteSubtitle'), _slotSettingsRowSubtitle);
-    expect(_slotOf('settingsAsrLocalTierLightweight'), _slotAsrBadge);
+    expect(_slotOf('settingsAsrModeOff'), _slotSegmented3);
     expect(_slotOf('settingsAsrLocalTierMultilingual'), _slotAsrBadge);
+    expect(_slotOf('settingsAsrAutoSubtitle'), _slotSettingsRowSubtitle);
     expect(_slotOf('settingsAsrLocalModelUpgraded'), _slotAlertBody);
     expect(_slotOf('settingsAsrLocalFilesLine'), _slotLocalModelMeta);
     expect(_slotOf('settingsAsrLocalContextLabel'), _slotSettingsRowTitle);

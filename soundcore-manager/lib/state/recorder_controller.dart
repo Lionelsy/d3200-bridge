@@ -1673,7 +1673,11 @@ class RecorderController extends ChangeNotifier {
         }
       }
       notifyListeners();
-      return result;
+      return AsrProfileSaveResult.ok(
+        message: result.message,
+        document: asrProfilesDocument,
+        profile: asrProfilesDocument.profileById(profile.id) ?? result.profile,
+      );
     });
   }
 
@@ -2633,6 +2637,11 @@ class RecorderController extends ChangeNotifier {
     final profile = _asr.activeProfile;
     if (profile != null && AsrLocalEngineProfile.matches(profile)) {
       return AsrLocalEngineProfile.hasCatalogModel(profile);
+    }
+    if (profile != null && AsrProviderRegistry.byId(profile.provider) == null) {
+      // Removed/unknown provider ids stay fail-closed even if an old base URL
+      // or legacy settings file still carries an address.
+      return false;
     }
     if (_asr.settings.hasBaseUrl) return true;
     if (profile == null) return false;

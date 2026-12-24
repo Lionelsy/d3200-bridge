@@ -22,7 +22,6 @@ import 'dart:io';
 import 'dart:ui' show Tristate;
 
 import 'package:anker_recorder/audio/audio_profile.dart';
-import 'package:anker_recorder/platform/asr_config.dart';
 import 'package:anker_recorder/platform/bridge_health.dart';
 import 'package:anker_recorder/platform/login_item_service.dart';
 import 'package:anker_recorder/platform/window_preferences_service.dart';
@@ -454,6 +453,11 @@ void main() {
       ),
     );
 
+    await _settle(
+      tester,
+      () => find.byKey(const ValueKey('settings-asr-hub')).evaluate().isNotEmpty,
+      reason: '语音转文字分组加载完成',
+    );
     expect(find.text('偏好设置'), findsOneWidget, reason: '页面标题只用「偏好设置」');
     final appBar = tester.widget<AppBar>(find.byType(AppBar));
     expect(appBar.titleTextStyle, AppType.pageTitle);
@@ -463,7 +467,7 @@ void main() {
       '传输',
       '录音声场',
       '录音保留',
-      '实时转写',
+      '语音转文字',
       '音频链路',
       '诊断',
       '提醒',
@@ -542,11 +546,24 @@ void main() {
       reason: '同时保留 WAV 副本默认关（只留 .opus）',
     );
     expect(c.autoGenerateWav, isFalse);
-    final asrSwitch = tester.widget<Switch>(
-      _switchInGroup('settings-asr-group'),
+    expect(
+      find.byKey(const ValueKey('settings-asr-off-note')),
+      findsOneWidget,
+      reason: '未选择转写方式时只显示关闭说明',
     );
-    expect(asrSwitch.value, isFalse, reason: '实时转写默认关');
-    expect(asrSwitch.onChanged, isNull, reason: '未配置 ASR 服务时开关置灰');
+    expect(
+      find.byKey(const ValueKey('settings-asr-auto-switch')),
+      findsNothing,
+      reason: '转写方式为关闭时不显示自动转写开关',
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('settings-asr-group')),
+        matching: find.byType(Switch),
+      ),
+      findsNothing,
+      reason: '关闭模式没有开关行',
+    );
 
     // 只读诊断行：音频链路的固定契约值。
     expect(find.text('48 kHz / PCM16 / 单声道'), findsOneWidget);
@@ -600,9 +617,6 @@ void main() {
       '自动传输': ('自动下载设备上的历史录音', true),
       '用完删除设备录音': ('作为麦克风录完后', true),
       '同时保留 WAV 副本': ('默认关闭', false),
-      // The ASR subtitle is the live healthDetail (it varies with the shared
-      // AsrService), so only require that a non-empty description is merged.
-      '录音实时转文字': (null, false),
       '防止蓝牙耳机抢走麦克风': ('soundcore Work', false),
       '空闲时暂停回读监听': ('下次桥接启动', true),
       '启用提醒': ('应用内提醒', true),
@@ -657,7 +671,7 @@ void main() {
     handle.dispose();
   });
 
-  testWidgets('十六个开关不覆盖配色：轨道/拇指跟随共享 switchTheme', (tester) async {
+  testWidgets('十五个开关不覆盖配色：轨道/拇指跟随共享 switchTheme', (tester) async {
     await _pumpSettings(
       tester,
       loginItem: _FakeLoginItemService(
@@ -670,7 +684,6 @@ void main() {
       _switchInGroup('settings-transfer-group'),
       _switch(_autoDelete),
       _switch(_autoWav),
-      _switchInGroup('settings-asr-group'),
       _switch(const ValueKey('settings-auto-restore-input')),
       _switch(const ValueKey('settings-monitor-idle-sleep')),
       for (final key in const [
@@ -687,7 +700,7 @@ void main() {
       _switch(_silentStart),
       _switch(_hideOnClose),
     ];
-    expect(switches, hasLength(16));
+    expect(switches, hasLength(15));
     for (final finder in switches) {
       final sw = tester.widget<Switch>(finder);
       expect(sw.activeThumbColor, isNull, reason: '不得本地覆盖选中拇指色');
@@ -812,7 +825,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('开关槽 40×24、右缘贴内容列，开关与标题首行同顶（十六个开关）', (tester) async {
+  testWidgets('开关槽 40×24、右缘贴内容列，开关与标题首行同顶（十五个开关）', (tester) async {
     await _pumpSettings(
       tester,
       size: const Size(720, 4200),
@@ -828,7 +841,6 @@ void main() {
       ('settings-transfer-group', '自动传输'),
       ('settings-auto-delete', '用完删除设备录音'),
       ('settings-auto-wav', '同时保留 WAV 副本'),
-      ('settings-asr-group', '录音实时转文字'),
       ('settings-auto-restore-input', '防止蓝牙耳机抢走麦克风'),
       ('settings-monitor-idle-sleep', '空闲时暂停回读监听'),
       ('settings-notify-master', '启用提醒'),
@@ -921,16 +933,22 @@ void main() {
     const labelPairs = <(String, String, double)>[
       ('传输', '自动传输', 16),
       ('录音保留', '用完删除设备录音', 16),
-      ('实时转写', '录音实时转文字', 16),
+      ('语音转文字', '语音转文字已关闭；可随时开启，或继续仅把录音豆当作虚拟麦克风使用。', 16),
       ('音频链路', '虚拟麦克风', 16),
       ('诊断', '桥接日志', 16),
       ('提醒', '启用提醒', 16),
       ('启动与窗口', '登录时自动启动', 16),
     ];
     for (final (label, firstRow, expected) in labelPairs) {
+      final firstTop = label == '语音转文字'
+          ? tester
+                .getTopLeft(
+                  find.byKey(const ValueKey('settings-asr-mode-choice')),
+                )
+                .dy
+          : tester.getTopLeft(find.text(firstRow)).dy;
       final gap =
-          tester.getTopLeft(find.text(firstRow)).dy -
-          tester.getBottomLeft(find.text(label)).dy;
+          firstTop - tester.getBottomLeft(find.text(label)).dy;
       expect(
         gap,
         closeTo(expected, 0.01),
@@ -947,7 +965,7 @@ void main() {
     const groupPairs = <(String, String)>[
       ('settings-transfer-group', '录音声场'),
       ('settings-audio-profile-group', '录音保留'),
-      ('settings-device-retention-group', '实时转写'),
+      ('settings-device-retention-group', '语音转文字'),
       ('settings-asr-group', '音频链路'),
       ('settings-audio-pipeline-group', '诊断'),
       ('settings-diagnostics-group', '提醒'),
@@ -1462,8 +1480,7 @@ void main() {
           c.loginItemState != null &&
           find.byKey(const ValueKey('settings-monitor-idle-sleep')).evaluate().isNotEmpty &&
           find.byKey(const ValueKey('settings-notify-master')).evaluate().isNotEmpty &&
-          find.byKey(const ValueKey('settings-asr-save')).evaluate().isNotEmpty &&
-          find.text('正在读取服务配置…').evaluate().isEmpty,
+          find.byKey(const ValueKey('settings-asr-hub')).evaluate().isNotEmpty,
       reason: '设置页全部控件加载完成',
     );
     await tester.pump();
@@ -1483,6 +1500,28 @@ void main() {
           )
           .onPressed,
       isNotNull,
+    );
+
+    // Turn the notification master switch off so dependent switches become
+    // disabled: the traversal below must include them in the page but never
+    // let them take focus.
+    final notifyMaster = _switch(const ValueKey('settings-notify-master'));
+    expect(tester.widget<Switch>(notifyMaster).onChanged, isNotNull);
+    tester.widget<Switch>(notifyMaster).onChanged!(false);
+    await tester.pump();
+    await _settle(
+      tester,
+      () =>
+          tester
+              .widget<Switch>(
+                _switch(
+                  const ValueKey('settings-notify-recording-disconnected'),
+                ),
+              )
+              .onChanged ==
+          null &&
+          tester.widget<Switch>(notifyMaster).onChanged != null,
+      reason: '关闭提醒总开关后子开关禁用',
     );
 
     int compareRects(Rect a, Rect b) {
@@ -1546,28 +1585,15 @@ void main() {
       reason: '原声直通/远端/衣领/贴嘴分段按钮必须全部纳入 Tab 覆盖',
     );
     expect(
-      countBase('settings-asr-protocol'),
-      AsrApiProtocol.values.length,
-      reason: 'OpenAI 兼容/原生 /inference 分段按钮必须全部纳入 Tab 覆盖',
+      countBase('settings-asr-mode-choice'),
+      3,
+      reason: '关闭/本地模型/云端或自定义三个分段按钮必须全部纳入 Tab 覆盖',
     );
-    expect(
-      countBase('settings-asr-mode'),
-      AsrMode.values.length,
-      reason: '自动/流式/批量分段按钮必须全部纳入 Tab 覆盖',
-    );
-    expect(countBase('settings-asr-preset-openai'), 1);
-    expect(countBase('settings-asr-preset-groq'), 1);
-    expect(countBase('settings-asr-preset-local'), 1);
-    expect(countBase('settings-asr-preset-whispercpp'), 1);
+    expect(countBase('settings-asr-protocol'), 0);
+    expect(countBase('settings-asr-mode'), 0);
+    expect(countBase('settings-asr-preset-openai'), 0);
     for (final label in const [
       'settings-app-locale',
-      'settings-asr-base-url',
-      'settings-asr-api-key',
-      'settings-asr-model',
-      'settings-asr-language',
-      'settings-asr-chunk-seconds',
-      'settings-asr-timeout-ms',
-      'settings-asr-api-key-visibility',
       'settings-fix-default-input',
       'settings-bridge-log-copy',
       'settings-bridge-log-open',
@@ -1580,8 +1606,6 @@ void main() {
       'settings-export-diagnostics',
       'settings-open-quarantine',
       'settings-device-recheck',
-      'settings-asr-test',
-      'settings-asr-save',
       'settings-login-item-refresh',
     ]) {
       expect(
@@ -1591,13 +1615,9 @@ void main() {
       );
     }
     expect(
-      disabledElements.keys.any(
-        (element) =>
-            element.widget is Switch &&
-            (element.widget as Switch).onChanged == null,
-      ),
-      isTrue,
-      reason: '未配置 ASR 时禁用的开关应存在于列表但不应纳入可用目标',
+      disabledElements,
+      isNotEmpty,
+      reason: '页面存在禁用控件，且不得纳入可用目标',
     );
 
     final expectedOrder = ([...targets]

@@ -253,8 +253,8 @@ void main() {
       expect(find.byType(SnackBar), findsNothing, reason: '成功不弹失败提示');
       expect(
         find.byType(AppSwitch),
-        findsNWidgets(16),
-        reason: '语言行不是开关，开关数量保持 16',
+        findsNWidgets(15),
+        reason: '语言行不是开关，离线默认关闭 ASR，开关数量为 15',
       );
 
       final json = await _readSettings(tester);

@@ -1,0 +1,487 @@
+part of '../settings_screen.dart';
+
+/// Modal dialog listing all curated local models with download, verify,
+/// cancel, delete and selection actions. Lives outside the settings page so
+/// the compact local panel stays only a few lines tall.
+class _AsrLocalModelsDialog extends StatefulWidget {
+  const _AsrLocalModelsDialog({
+    required this.modelStore,
+    required this.engineService,
+    required this.currentModelId,
+    required this.localEngineActive,
+    required this.savedMirror,
+    required this.profileBusy,
+    required this.onSelectModel,
+    required this.onDownload,
+    required this.onCancel,
+    required this.onDelete,
+  });
+
+  final TranscriptionModelStore modelStore;
+  final TranscriptionEngineService engineService;
+  final String currentModelId;
+  final bool localEngineActive;
+  final String savedMirror;
+  final bool Function() profileBusy;
+  final Future<bool> Function(TranscriptionModel model) onSelectModel;
+  final Future<void> Function(TranscriptionModel model) onDownload;
+  final Future<void> Function(TranscriptionModel model) onCancel;
+  final Future<void> Function(TranscriptionModel model) onDelete;
+
+  @override
+  State<_AsrLocalModelsDialog> createState() => _AsrLocalModelsDialogState();
+}
+
+class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
+  late String _selectedModelId = widget.currentModelId;
+  bool _selecting = false;
+  final Set<String> _startingDownload = <String>{};
+  final Set<String> _cancelling = <String>{};
+  final Set<String> _deleting = <String>{};
+
+  int _localModelPercent(
+    TranscriptionModel model,
+    TranscriptionModelState state,
+  ) {
+    final total = state.totalBytes > 0 ? state.totalBytes : model.bytes;
+    if (total <= 0) return 0;
+    final downloaded = state.downloadedBytes.clamp(0, total);
+    return (downloaded * 100) ~/ total;
+  }
+
+  String _localStatusLabel(
+    TranscriptionModel model,
+    TranscriptionModelState state,
+    AppLocalizations l,
+  ) {
+    switch (state.status) {
+      case TranscriptionModelStatus.notDownloaded:
+        return l.settingsAsrStatusNotDownloaded;
+      case TranscriptionModelStatus.downloading:
+        return l.settingsAsrLocalStatusDownloading(
+          _localModelPercent(model, state),
+        );
+      case TranscriptionModelStatus.verifying:
+        return l.settingsAsrLocalStatusVerifying;
+      case TranscriptionModelStatus.ready:
+        return l.settingsAsrLocalStatusReady;
+      case TranscriptionModelStatus.failed:
+        return l.settingsAsrLocalStatusFailed;
+    }
+  }
+
+  Widget _localBadge(String label, {Key? key, Color? color, Color? fill}) {
+    return Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.xs,
+        vertical: AppSpacing.xxs,
+      ),
+      decoration: BoxDecoration(
+        color: fill ?? AppColors.surfaceAlt,
+        borderRadius: AppRadius.chipBorder,
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color ?? AppColors.textSecondary,
+          fontSize: 11,
+          height: 1.3,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _selectModel(TranscriptionModel model) async {
+    if (_selecting || widget.profileBusy()) return;
+    setState(() => _selecting = true);
+    var ok = false;
+    try {
+      ok = await widget.onSelectModel(model);
+    } finally {
+      if (mounted) setState(() => _selecting = false);
+    }
+    if (!mounted || !ok) return;
+    setState(() => _selectedModelId = model.id);
+  }
+
+  Future<void> _startDownload(TranscriptionModel model) async {
+    if (_startingDownload.contains(model.id)) return;
+    setState(() => _startingDownload.add(model.id));
+    try {
+      await widget.onDownload(model);
+    } finally {
+      if (mounted) setState(() => _startingDownload.remove(model.id));
+    }
+  }
+
+  Future<void> _cancelDownload(TranscriptionModel model) async {
+    if (_cancelling.contains(model.id)) return;
+    setState(() => _cancelling.add(model.id));
+    try {
+      await widget.onCancel(model);
+    } finally {
+      if (mounted) setState(() => _cancelling.remove(model.id));
+    }
+  }
+
+  Future<void> _deleteModel(TranscriptionModel model) async {
+    if (_deleting.contains(model.id)) return;
+    setState(() => _deleting.add(model.id));
+    try {
+      await widget.onDelete(model);
+    } finally {
+      if (mounted) setState(() => _deleting.remove(model.id));
+    }
+  }
+
+  Widget _buildLocalModelCard(
+    TranscriptionModel model,
+    TranscriptionModelState state,
+    AppLocalizations l,
+  ) {
+    final isCurrent = _selectedModelId == model.id;
+    final isActiveCurrent = isCurrent && widget.localEngineActive;
+    final status = state.status;
+    final activeTransfer =
+        status == TranscriptionModelStatus.downloading ||
+        status == TranscriptionModelStatus.verifying;
+    final deleting = _deleting.contains(model.id);
+    final starting = _startingDownload.contains(model.id);
+    final cancelling = _cancelling.contains(model.id);
+    final percent = _localModelPercent(model, state);
+    final statusLabel = _localStatusLabel(model, state, l);
+    final statusColor = switch (status) {
+      TranscriptionModelStatus.ready => AppColors.success,
+      TranscriptionModelStatus.failed => AppColors.danger,
+      TranscriptionModelStatus.verifying => AppColors.warning,
+      _ => AppColors.textSecondary,
+    };
+    final canDownload =
+        !deleting &&
+        !starting &&
+        (status == TranscriptionModelStatus.notDownloaded ||
+            status == TranscriptionModelStatus.failed);
+    final canResume = canDownload && state.downloadedBytes > 0;
+    final showDownload = canDownload && !canResume;
+    final mirror = widget.savedMirror.trim();
+    final tierLabel = _localModelTierLabel(model.tier, l);
+    final primaryFile = _localModelPrimaryFile(model);
+    final checksumPrefix = primaryFile.sha256;
+    final checksumTooltip = model.files
+        .map((file) => '${file.path}  ${file.sha256}')
+        .join('\n');
+    final profileBusy = widget.profileBusy() || _selecting;
+    return Container(
+      key: ValueKey('settings-asr-local-model-${model.id}'),
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: AppColors.border)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xxs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                model.displayName,
+                key: ValueKey('settings-asr-local-name-${model.id}'),
+                style: AppType.rowTitle,
+              ),
+              if (tierLabel != null)
+                _localBadge(
+                  tierLabel,
+                  key: ValueKey('settings-asr-local-tier-${model.id}'),
+                ),
+              if (model.recommended)
+                _localBadge(
+                  l.settingsAsrLocalRecommendedBadge,
+                  key: ValueKey(
+                    'settings-asr-local-recommended-${model.id}',
+                  ),
+                  color: AppColors.accent,
+                  fill: AppColors.accentSoft,
+                ),
+              if (isActiveCurrent)
+                _localBadge(
+                  l.settingsAsrLocalCurrentBadge,
+                  key: ValueKey('settings-asr-local-current-${model.id}'),
+                  color: AppColors.accent,
+                  fill: AppColors.accentSoft,
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.xxs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                l.settingsAsrLocalQuantSizeLine(
+                  model.quant,
+                  _formatTranscriptionModelSize(model.bytes),
+                ),
+                key: ValueKey('settings-asr-local-size-${model.id}'),
+                style: _localModelMetaStyle,
+              ),
+              Text(
+                l.settingsAsrLocalLicenseLine(model.license),
+                key: ValueKey('settings-asr-local-license-${model.id}'),
+                style: _localModelMetaStyle,
+              ),
+              Text(
+                l.settingsAsrLocalMemoryLine(model.minRamMb),
+                key: ValueKey('settings-asr-local-memory-${model.id}'),
+                style: _localModelMetaStyle,
+              ),
+              if (primaryFile.sha256 != null && checksumPrefix!.isNotEmpty)
+                Tooltip(
+                  message: checksumTooltip,
+                  child: Text(
+                    l.settingsAsrLocalChecksumLine(
+                      checksumPrefix.length > 12
+                          ? checksumPrefix.substring(0, 12)
+                          : checksumPrefix,
+                    ),
+                    key: ValueKey('settings-asr-local-checksum-${model.id}'),
+                    style: _localModelMetaStyle,
+                  ),
+                ),
+              Text(
+                l.settingsAsrLocalFilesLine(model.files.length),
+                key: ValueKey('settings-asr-local-files-${model.id}'),
+                style: _localModelMetaStyle,
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.xxs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Tooltip(
+                message: _localModelSourceTooltip(model),
+                child: Text(
+                  l.settingsAsrLocalSourceLine(
+                    _primaryTranscriptionSourceLabel(model),
+                  ),
+                  key: ValueKey('settings-asr-local-source-${model.id}'),
+                  style: _localModelMetaStyle,
+                ),
+              ),
+              if (mirror.isNotEmpty)
+                Tooltip(
+                  message: mirror,
+                  child: Text(
+                    l.settingsAsrLocalMirrorLine(mirror),
+                    key: ValueKey('settings-asr-local-mirror-${model.id}'),
+                    style: _localModelMetaStyle,
+                  ),
+                ),
+              if (primaryFile.path != null)
+                Text(
+                  primaryFile.path!,
+                  key: ValueKey('settings-asr-local-file-${model.id}'),
+                  style: _localModelMetaStyle,
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            statusLabel,
+            key: ValueKey('settings-asr-local-status-${model.id}'),
+            style: TextStyle(
+              color: statusColor,
+              fontSize: 12,
+              height: 1.3,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (status == TranscriptionModelStatus.downloading) ...[
+            const SizedBox(height: AppSpacing.xxs),
+            Semantics(
+              label: l.settingsAsrLocalStatusDownloading(percent),
+              child: LinearProgressIndicator(
+                key: ValueKey('settings-asr-local-progress-${model.id}'),
+                value: state.totalBytes > 0
+                    ? (state.downloadedBytes / state.totalBytes)
+                          .clamp(0.0, 1.0)
+                          .toDouble()
+                    : null,
+                minHeight: 4,
+              ),
+            ),
+          ],
+          if (status == TranscriptionModelStatus.failed) ...[
+            const SizedBox(height: AppSpacing.xxs),
+            Text(
+              _localModelErrorText(state.error, l),
+              key: ValueKey('settings-asr-local-error-${model.id}'),
+              style: const TextStyle(
+                color: AppColors.danger,
+                fontSize: 12,
+                height: 1.3,
+              ),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.xs),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xxs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (showDownload)
+                OutlinedButton(
+                  key: ValueKey('settings-asr-local-download-${model.id}'),
+                  style: _localModelActionStyle,
+                  onPressed: deleting ? null : () => _startDownload(model),
+                  child: Text(l.settingsAsrLocalActionDownload),
+                ),
+              if (canResume)
+                OutlinedButton(
+                  key: ValueKey('settings-asr-local-resume-${model.id}'),
+                  style: _localModelActionStyle,
+                  onPressed: deleting ? null : () => _startDownload(model),
+                  child: Text(l.settingsAsrLocalActionResume),
+                ),
+              if (activeTransfer)
+                TextButton(
+                  key: ValueKey('settings-asr-local-cancel-${model.id}'),
+                  style: _localModelActionStyle,
+                  onPressed: cancelling ? null : () => _cancelDownload(model),
+                  child: Text(l.commonCancel),
+                ),
+              if (!activeTransfer && !deleting && !starting)
+                TextButton(
+                  key: ValueKey('settings-asr-local-delete-${model.id}'),
+                  style: _localModelActionStyle,
+                  onPressed: () => _deleteModel(model),
+                  child: Text(l.settingsAsrLocalActionDelete),
+                ),
+              TextButton(
+                key: ValueKey('settings-asr-local-select-${model.id}'),
+                style: _localModelActionStyle,
+                onPressed: (profileBusy || deleting || isActiveCurrent)
+                    ? null
+                    : () => _selectModel(model),
+                child: Text(
+                  isActiveCurrent
+                      ? l.settingsAsrLocalCurrentBadge
+                      : l.settingsAsrLocalActionSetActive,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    return Dialog(
+      key: const ValueKey('settings-asr-local-models-dialog'),
+      insetPadding: const EdgeInsets.all(AppSpacing.lg),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 640,
+          maxHeight: screenHeight * 0.84,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.sm,
+                AppSpacing.sm,
+                AppSpacing.sm,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      l.settingsAsrManageModelsTitle,
+                      style: AppType.sectionTitle,
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('settings-asr-local-models-close'),
+                    tooltip: l.commonClose,
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Flexible(
+              child: ListenableBuilder(
+                listenable: widget.modelStore,
+                builder: (context, _) {
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.lg,
+                      0,
+                      AppSpacing.lg,
+                      AppSpacing.md,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: AppSpacing.xs),
+                          child: Text(
+                            l.settingsAsrLocalPrivacyNote,
+                            key: const ValueKey(
+                              'settings-asr-local-privacy-note',
+                            ),
+                            style: const TextStyle(
+                              color: AppColors.textMuted,
+                              fontSize: 11,
+                              height: 1.3,
+                            ),
+                          ),
+                        ),
+                        for (final model in TranscriptionModelCatalog.models)
+                          _buildLocalModelCard(
+                            model,
+                            widget.modelStore.stateOf(model),
+                            l,
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.lg,
+                vertical: AppSpacing.sm,
+              ),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  key: const ValueKey('settings-asr-local-models-done'),
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text(l.commonClose),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

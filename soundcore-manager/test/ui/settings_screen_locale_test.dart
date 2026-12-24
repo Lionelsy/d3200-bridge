@@ -70,7 +70,7 @@ Future<SettingsControlsController> _pump(
             .evaluate()
             .isNotEmpty &&
         find
-            .byKey(const ValueKey('settings-asr-base-url'))
+            .byKey(const ValueKey('settings-asr-hub'))
             .evaluate()
             .isNotEmpty,
     reason: 'settings controls rendered',
@@ -142,7 +142,10 @@ void main() {
       zh.settingsAutoDeleteSubtitle,
       zh.settingsAutoWavTitle,
       zh.settingsAutoWavSubtitle,
-      zh.asrSettingsSwitchTitle,
+      zh.settingsAsrModeOff,
+      zh.settingsAsrModeLocal,
+      zh.settingsAsrModeCloud,
+      zh.settingsAsrOffNote,
       zh.settingsAudioPipelineMicLabel,
       zh.settingsAudioPipelineFormatLabel,
       zh.settingsAudioPipelineFormatValue,
@@ -204,6 +207,10 @@ void main() {
       en.settingsAutoDeleteSubtitle,
       en.settingsAutoWavTitle,
       en.settingsAutoWavSubtitle,
+      en.settingsAsrModeOff,
+      en.settingsAsrModeLocal,
+      en.settingsAsrModeCloud,
+      en.settingsAsrOffNote,
       en.settingsAudioPipelineMicLabel,
       en.settingsAudioPipelineFormatLabel,
       en.settingsAudioPipelineFormatValue,
@@ -230,8 +237,9 @@ void main() {
     ]) {
       expect(find.text(text), findsOneWidget, reason: text);
     }
-    // The section label and the switch title share the same English copy.
-    expect(find.text(en.asrSettingsSwitchTitle), findsWidgets);
+    // Off mode hides the auto-transcribe switch and shows only the short note.
+    expect(find.text(en.settingsAsrOffNote), findsOneWidget);
+    expect(find.text(en.asrSettingsSwitchTitle), findsNothing);
     expect(find.text('soundcore Work'), findsWidgets);
     expect(tester.takeException(), isNull);
   });

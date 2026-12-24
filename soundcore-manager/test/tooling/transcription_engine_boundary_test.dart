@@ -611,7 +611,7 @@ void main() {
         );
       }
       final models = TranscriptionModelCatalog.models;
-      expect(models, hasLength(5));
+      expect(models, hasLength(3));
       expect(TranscriptionModelCatalog.catalogVersion, '2');
       expect(
         TranscriptionModelCatalog.defaultModelId,
@@ -748,7 +748,7 @@ void main() {
               .map((match) => match.group(1)!),
         );
       }
-      expect(urls, hasLength(16), reason: '两份文件的非空预设 baseUrl 都必须能被扫描到');
+      expect(urls, hasLength(8), reason: '预设目录的非空 baseUrl 都必须能被扫描到');
       expect(
         urls,
         containsAll(const [
@@ -759,6 +759,7 @@ void main() {
           'https://api.siliconflow.cn',
           'https://api.together.ai',
           'https://api.mistral.ai',
+          'https://dashscope.aliyuncs.com/compatible-mode',
         ]),
         reason: '本地与各 OpenAI 兼容预设的地址都要可扫描',
       );

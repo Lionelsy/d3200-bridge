@@ -7,7 +7,7 @@ standalone macOS command-line executable that:
 - loads one local model directory (`--model`) using MLX Swift;
 - serves a loopback-only HTTP API on `127.0.0.1`;
 - its own source performs no outbound network calls; transitive SwiftPM
-  dependencies still link `Network.framework` / HubApi, and the five curated
+  dependencies still link `Network.framework` / HubApi, and the three curated
   model directories are restricted to local folder loaders by static
   inspection and offline preflight (an offline network-isolated real-weight
   test has not been run yet);
@@ -148,8 +148,6 @@ reads `model_type`:
 | `model_type` | `family` in logs | Context support | Default Chinese punctuation | Language handling |
 |---|---|---:|---:|---|
 | `qwen3_asr` | `qwen3_asr` | yes | off | full names (`Chinese`, `English`, ...); `auto` -> nil |
-| `glmasr` | `glmasr` | no | off | accepted/mapped as full names; upstream GLM generation ignores the value; `auto` -> nil |
-| `cohere_asr_v2` | `cohere_asr_v2` | no | on | ISO codes only + `auto` |
 | `whisper` | `whisper` | no | on | full names; `auto` -> nil |
 
 Unknown or missing `model_type` logs
@@ -166,7 +164,7 @@ Offline loading rules:
 - Model loading uses family-specific local directory loaders; the helper's own
   source never calls a remote model factory. Transitive SwiftPM dependencies
   still link `Network.framework` / HubApi, so the zero-outbound claim is limited
-  to the helper source and the five curated local-folder loading paths
+  to the helper source and the three curated local-folder loading paths
   (static inspection and offline preflight; a network-isolated real-weight run
   is still pending).
 - Whisper requires a local `tokenizer.json` in the model directory. If it is
@@ -174,22 +172,6 @@ Offline loading rules:
   fallback.
 - Qwen3-ASR may create a derived `tokenizer.json` inside the model directory;
   the directory must be writable.
-- Cohere Transcribe 2 language values are validated and mapped in the helper;
-  illegal values return HTTP 400 and are never passed to the model layer.
-
-GLM-ASR-Nano notes:
-
-- The pinned upstream GLM generation API does not consume a language value.
-  The helper validates language syntax, resolves full names for `glmasr`, and
-  passes the resolved value to the backend, but the GLM model ignores it.
-- The upstream high-level `generate(audio:generationParameters:)` path splits
-  GLM audio longer than the 30-second chunk limit (`maxWhisperLength = 1500`
-  frames at 16 kHz) into chunks. The helper raises the per-chunk `maxTokens`
-  budget from the library default of 128 to at least 512 and calls that
-  chunking overload; it must not call the unchunked low-level
-  `generate(audio:maxTokens:...)` overload. When generated tokens reach the
-  effective cap, the result carries `notice: "output-truncated"` so the server
-  reports `truncated: true`.
 
 ### Warmup
 
@@ -225,14 +207,9 @@ Multipart fields:
   `expected 16 kHz WAV`, `expected mono WAV`, `missing WAV data chunk`).
 - `language`: optional; trimmed non-empty value overrides `--language`.
   Valid token syntax is checked first (`invalid language`). Mapping:
-  - Qwen/GLM/Whisper: `zh`, `Chinese`, and the Chinese word for Chinese map to
+  - Qwen/Whisper: `zh`, `Chinese`, and the Chinese word for Chinese map to
     `Chinese`; common ISO codes/names map to full language names (`en` ->
     `English`, etc.); unknown names pass through; `auto` maps to nil.
-  - Cohere Transcribe 2: accepts `auto` and ISO codes
-    `ar de el en es fr it ja ko nl pl pt vi zh` (case-insensitive), plus
-    full-name aliases that map to those codes (for example `Chinese` -> `zh`).
-    Any other value returns HTTP 400 `{"error":"invalid language"}` before WAV
-    parsing/model invocation. Locale variants such as `zh-CN` are rejected.
   - Unknown/fake families (test seam only) pass the trimmed value through.
 - `context`: optional, Qwen3-ASR only (when the backend reports context
   support). Trimmed non-empty value overrides `--context`; otherwise the CLI
@@ -242,8 +219,8 @@ Multipart fields:
 - `response_format`: optional; empty or `json` accepted; anything else returns
   HTTP 400 `unsupported response_format`.
 - `normalize_punctuation`: optional post-processing control:
-  - absent or empty: enabled by default for `cohere_asr_v2` and `whisper`,
-    disabled for the other families;
+  - absent or empty: enabled by default for `whisper`, disabled for the other
+    families;
   - `zh` (also `on`, `true`, `1`): enable;
   - `none`, `off`, `false`, `0`, `no`: disable;
   - `default`, `auto`: use the family default;
@@ -414,8 +391,6 @@ Key seam types and entry points:
   end-to-end verification on macOS 14/15 remains unverified for this helper;
   verify on a target machine with real audio and models before claiming support.
 - Qwen3-ASR is the only family that uses `--context`/multipart `context`.
-- Cohere Transcribe 2 uses its throwing model API with strict language
-  validation; invalid languages never reach the model layer.
 - The helper is built for arm64 macOS 14+. Production use is as an App child
   process; it can be run from a terminal for debugging with a local model and
   an ephemeral loopback port.
