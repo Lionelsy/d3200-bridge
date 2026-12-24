@@ -229,6 +229,7 @@ class TranscriptionModelStore extends ChangeNotifier {
   static const int _manifestSchema = 2;
   static const int _maxConcurrentFileDownloads = 3;
   static const int _maxFileAttempts = 3;
+  static const int _maxRedirects = 5;
   static const String _manifestConfigPath = 'config.json';
   static const String _modelWeightsName = 'model.safetensors';
   static const String _modelIndexName = 'model.safetensors.index.json';
@@ -1102,13 +1103,61 @@ class TranscriptionModelStore extends ChangeNotifier {
     try {
       client = _createHttpClient(proxyDirective);
       task.clients.add(client);
-      request = await client.getUrl(uri);
-      task.requests.add(request);
-      request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-      if (existingBytes > 0) {
-        request.headers.set(HttpHeaders.rangeHeader, 'bytes=$existingBytes-');
+      HttpClientResponse? responseOrNull;
+      var currentUri = uri;
+      var redirectsFollowed = 0;
+      while (true) {
+        request = await client.getUrl(currentUri);
+        task.requests.add(request);
+        request.followRedirects = false;
+        // Dart's automatic redirect follower drops this header on the next
+        // hop; Hugging Face then serves gzip/chunked JSON instead of the
+        // pinned bytes. Re-apply identity and Range on every explicit hop.
+        request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+        if (existingBytes > 0) {
+          request.headers.set(HttpHeaders.rangeHeader, 'bytes=$existingBytes-');
+        }
+        final candidate = await request.close().timeout(
+          _responseHeaderTimeout,
+        );
+        if (_taskStopped(task)) {
+          return const _DownloadOutcome(kind: _OutcomeKind.cancelled);
+        }
+        if (!_isRedirectStatus(candidate.statusCode)) {
+          responseOrNull = candidate;
+          break;
+        }
+        final nextUri = _resolveRedirectUri(
+          currentUri,
+          candidate.headers.value(HttpHeaders.locationHeader),
+        );
+        if (nextUri == null || redirectsFollowed >= _maxRedirects) {
+          return const _DownloadOutcome(
+            kind: _OutcomeKind.failure,
+            failure: TranscriptionModelErrors.invalidSource,
+            fatal: true,
+          );
+        }
+        try {
+          await candidate.drain<void>().timeout(_bodyIdleTimeout);
+        } catch (_) {
+          if (_taskStopped(task)) {
+            return const _DownloadOutcome(kind: _OutcomeKind.cancelled);
+          }
+          return const _DownloadOutcome(
+            kind: _OutcomeKind.failure,
+            failure: TranscriptionModelErrors.networkFailed,
+          );
+        }
+        task.requests.remove(request);
+        request = null;
+        if (_taskStopped(task)) {
+          return const _DownloadOutcome(kind: _OutcomeKind.cancelled);
+        }
+        currentUri = nextUri;
+        redirectsFollowed++;
       }
-      final response = await request.close().timeout(_responseHeaderTimeout);
+      final response = responseOrNull;
       if (_taskStopped(task)) {
         return const _DownloadOutcome(kind: _OutcomeKind.cancelled);
       }
@@ -1138,21 +1187,63 @@ class TranscriptionModelStore extends ChangeNotifier {
         );
       }
 
-      final contentLength = response.contentLength;
-      if (contentLength < 0 || contentLength != expectedBodyLength) {
-        _closeClient(client);
-        return const _DownloadOutcome(
-          kind: _OutcomeKind.failure,
-          failure: TranscriptionModelErrors.contentLengthMismatch,
-          fatal: true,
-        );
-      }
-      if (append &&
-          !_contentRangeMatches(
-            response.headers.value(HttpHeaders.contentRangeHeader),
-            existingBytes,
-            file.bytes,
-          )) {
+      final contentEncoding =
+          response.headers
+              .value(HttpHeaders.contentEncodingHeader)
+              ?.trim()
+              .toLowerCase() ??
+          '';
+      final bool gzipEncoded;
+      if (append) {
+        // A partial response must be the exact remaining identity bytes.
+        if (contentEncoding.isNotEmpty && contentEncoding != 'identity') {
+          _closeClient(client);
+          return const _DownloadOutcome(
+            kind: _OutcomeKind.failure,
+            failure: TranscriptionModelErrors.contentLengthMismatch,
+            fatal: true,
+          );
+        }
+        final contentLength = response.contentLength;
+        if (contentLength < 0 || contentLength != expectedBodyLength) {
+          _closeClient(client);
+          return const _DownloadOutcome(
+            kind: _OutcomeKind.failure,
+            failure: TranscriptionModelErrors.contentLengthMismatch,
+            fatal: true,
+          );
+        }
+        if (!_contentRangeMatches(
+          response.headers.value(HttpHeaders.contentRangeHeader),
+          existingBytes,
+          file.bytes,
+        )) {
+          _closeClient(client);
+          return const _DownloadOutcome(
+            kind: _OutcomeKind.failure,
+            failure: TranscriptionModelErrors.contentLengthMismatch,
+            fatal: true,
+          );
+        }
+        gzipEncoded = false;
+      } else if (contentEncoding.isEmpty || contentEncoding == 'identity') {
+        final contentLength = response.contentLength;
+        if (contentLength >= 0 && contentLength != expectedBodyLength) {
+          _closeClient(client);
+          return const _DownloadOutcome(
+            kind: _OutcomeKind.failure,
+            failure: TranscriptionModelErrors.contentLengthMismatch,
+            fatal: true,
+          );
+        }
+        // A negative length is a chunked response; the byte bound and exact
+        // total below still enforce the pinned size.
+        gzipEncoded = false;
+      } else if (contentEncoding == 'gzip') {
+        // A compressed length describes the wire payload, not the pinned
+        // uncompressed size; decode with the exact uncompressed bound below.
+        gzipEncoded = true;
+      } else {
         _closeClient(client);
         return const _DownloadOutcome(
           kind: _OutcomeKind.failure,
@@ -1190,25 +1281,38 @@ class TranscriptionModelStore extends ChangeNotifier {
         _pushProgress(task, model, forceNotify: true);
       }
 
+      final Stream<List<int>> bodyStream = gzipEncoded
+          ? response.timeout(_bodyIdleTimeout).transform(gzip.decoder)
+          : response.timeout(_bodyIdleTimeout);
       var received = 0;
       var totalWritten = append ? existingBytes : 0;
-      await for (final chunk in response.timeout(_bodyIdleTimeout)) {
+      try {
+        await for (final chunk in bodyStream) {
+          if (_taskStopped(task)) {
+            return const _DownloadOutcome(kind: _OutcomeKind.cancelled);
+          }
+          if (chunk.isEmpty) continue;
+          if (received + chunk.length > expectedBodyLength) {
+            return const _DownloadOutcome(
+              kind: _OutcomeKind.failure,
+              failure: TranscriptionModelErrors.sizeMismatch,
+              fatal: true,
+            );
+          }
+          await opened.writeFrom(chunk);
+          received += chunk.length;
+          totalWritten += chunk.length;
+          task.progress[file.path] = totalWritten;
+          _pushProgress(task, model);
+        }
+      } on FormatException {
         if (_taskStopped(task)) {
           return const _DownloadOutcome(kind: _OutcomeKind.cancelled);
         }
-        if (chunk.isEmpty) continue;
-        if (received + chunk.length > expectedBodyLength) {
-          return const _DownloadOutcome(
-            kind: _OutcomeKind.failure,
-            failure: TranscriptionModelErrors.sizeMismatch,
-            fatal: true,
-          );
-        }
-        await opened.writeFrom(chunk);
-        received += chunk.length;
-        totalWritten += chunk.length;
-        task.progress[file.path] = totalWritten;
-        _pushProgress(task, model);
+        return const _DownloadOutcome(
+          kind: _OutcomeKind.failure,
+          failure: TranscriptionModelErrors.networkFailed,
+        );
       }
       await opened.flush();
       await _closeHandle(task, opened);
@@ -1271,6 +1375,38 @@ class TranscriptionModelStore extends ChangeNotifier {
       _closeClient(client);
       if (client != null) task.clients.remove(client);
     }
+  }
+
+  bool _isRedirectStatus(int statusCode) =>
+      statusCode == HttpStatus.movedPermanently ||
+      statusCode == HttpStatus.found ||
+      statusCode == HttpStatus.seeOther ||
+      statusCode == HttpStatus.temporaryRedirect ||
+      statusCode == HttpStatus.permanentRedirect;
+
+  Uri? _resolveRedirectUri(Uri current, String? rawLocation) {
+    if (rawLocation == null) return null;
+    final trimmed = rawLocation.trim();
+    if (trimmed.isEmpty) return null;
+    final Uri parsed;
+    try {
+      parsed = Uri.parse(trimmed);
+    } catch (_) {
+      return null;
+    }
+    final Uri resolved;
+    try {
+      resolved = current.resolveUri(parsed);
+    } catch (_) {
+      return null;
+    }
+    final currentScheme = current.scheme.toLowerCase();
+    final nextScheme = resolved.scheme.toLowerCase();
+    if (nextScheme != 'http' && nextScheme != 'https') return null;
+    if (!resolved.hasAuthority || resolved.host.isEmpty) return null;
+    if (resolved.userInfo.isNotEmpty) return null;
+    if (currentScheme == 'https' && nextScheme == 'http') return null;
+    return resolved;
   }
 
   bool _contentRangeMatches(String? header, int offset, int totalBytes) {

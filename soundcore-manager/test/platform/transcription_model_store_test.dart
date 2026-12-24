@@ -217,6 +217,7 @@ Future<void> _respond(
   int? contentLength,
   bool chunked = false,
   String? contentRange,
+  String? contentEncoding,
 }) async {
   final response = request.response;
   response.persistentConnection = false;
@@ -226,10 +227,29 @@ Future<void> _respond(
   if (contentRange != null) {
     response.headers.set(HttpHeaders.contentRangeHeader, contentRange);
   }
+  if (contentEncoding != null) {
+    response.headers.set(HttpHeaders.contentEncodingHeader, contentEncoding);
+  }
   if (!chunked) {
     response.contentLength = contentLength ?? body.length;
   }
   response.add(body);
+  await response.close();
+}
+
+Future<void> _respondRedirect(
+  HttpRequest request,
+  int status,
+  String location, {
+  List<int> body = const <int>[],
+}) async {
+  final response = request.response;
+  response.persistentConnection = false;
+  response.bufferOutput = false;
+  response.statusCode = status;
+  response.headers.set(HttpHeaders.locationHeader, location);
+  response.contentLength = body.length;
+  if (body.isNotEmpty) response.add(body);
   await response.close();
 }
 
@@ -401,17 +421,21 @@ class _FakeHeaders implements HttpHeaders {
 }
 
 class _FakeResponse extends Stream<List<int>> implements HttpClientResponse {
-  _FakeResponse(this.contentLength, this._chunks);
+  _FakeResponse(
+    this.contentLength,
+    this._chunks, {
+    this.statusCode = HttpStatus.ok,
+  });
 
   @override
   final int contentLength;
   final List<List<int>> _chunks;
 
   @override
-  final HttpHeaders headers = _FakeHeaders();
+  final _FakeHeaders headers = _FakeHeaders();
 
   @override
-  int get statusCode => HttpStatus.ok;
+  final int statusCode;
 
   @override
   StreamSubscription<List<int>> listen(
@@ -436,7 +460,10 @@ class _FakeRequest implements HttpClientRequest {
   final _FakeResponse _response;
 
   @override
-  final HttpHeaders headers = _FakeHeaders();
+  final _FakeHeaders headers = _FakeHeaders();
+
+  @override
+  bool followRedirects = true;
 
   @override
   Future<HttpClientResponse> close() async => _response;
@@ -480,6 +507,49 @@ class _OversizedWeightsHttpClient implements HttpClient {
       );
     }
     return _FakeRequest(_FakeResponse(bytes.length, <List<int>>[bytes]));
+  }
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+_FakeResponse _fakeRedirectResponse(int status, String? location) {
+  final response = _FakeResponse(
+    0,
+    const <List<int>>[],
+    statusCode: status,
+  );
+  if (location != null) {
+    response.headers.set(HttpHeaders.locationHeader, location);
+  }
+  return response;
+}
+
+class _ScriptedHttpClient implements HttpClient {
+  _ScriptedHttpClient(this._responses);
+
+  final List<_FakeResponse> _responses;
+  final List<Uri> requested = <Uri>[];
+
+  @override
+  set findProxy(String Function(Uri)? f) {}
+
+  @override
+  set autoUncompress(bool value) {}
+
+  @override
+  set connectionTimeout(Duration? value) {}
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async {
+    requested.add(url);
+    if (_responses.isEmpty) {
+      throw StateError('unexpected request to $url');
+    }
+    return _FakeRequest(_responses.removeAt(0));
   }
 
   @override
@@ -2094,7 +2164,7 @@ void main() {
     );
 
     test(
-      'missing Content-Length (chunked) removes the affected .part and preserves verified staged files',
+      'chunked 200 without Content-Length rewrites the .part and completes',
       () async {
         final files = _qwenFiles();
         final server = await startServer((request, _) async {
@@ -2131,19 +2201,17 @@ void main() {
         await store.download(model);
 
         final state = store.stateFor(model.id);
-        expect(state.status, TranscriptionModelStatus.failed);
-        expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
-        expect(state.downloadedBytes, await _stagedBytesOnDisk(root, model));
+        expect(state.status, TranscriptionModelStatus.ready);
+        expect(state.error, isNull);
         expect(
-          await _stagingStagedFile(root, model, '', 'config.json').exists(),
-          isTrue,
+          await _contentFile(root, model, 'model.safetensors').readAsBytes(),
+          files['model.safetensors'],
         );
         expect(
-          await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
-          isFalse,
+          await _contentFile(root, model, 'config.json').readAsBytes(),
+          files['config.json'],
         );
-        expect(await _stagingRoot(root, model).exists(), isTrue);
-        expect(await _readyDir(root, model).exists(), isFalse);
+        expect(await _readyDir(root, model).exists(), isTrue);
       },
     );
 
@@ -3312,6 +3380,552 @@ void main() {
         expect(await _readyDir(root, model).exists(), isFalse);
       },
     );
+  });
+
+  group('redirects, chunked and content-encoding', () {
+    test(
+      'Hugging Face 307 redirect preserves Accept-Encoding: identity on every hop',
+      () async {
+        final files = _qwenFiles();
+        late _TestServer server;
+        server = await startServer((request, _) async {
+          final path = request.uri.path;
+          final resolvePrefix = '/test/repo/resolve/$_testRevision/';
+          if (path.startsWith(resolvePrefix)) {
+            final relative = path.substring(resolvePrefix.length);
+            await _respondRedirect(
+              request,
+              HttpStatus.temporaryRedirect,
+              server.url('/api/resolve-cache/$relative'),
+              body: utf8.encode('redirect body'),
+            );
+            return;
+          }
+          const cachePrefix = '/api/resolve-cache/';
+          if (path.startsWith(cachePrefix)) {
+            final relative = path.substring(cachePrefix.length);
+            final body = files[relative];
+            if (body == null) {
+              await _respond(request, utf8.encode('missing'), status: 404);
+              return;
+            }
+            if (request.headers.value(HttpHeaders.acceptEncodingHeader) !=
+                'identity') {
+              await _respond(
+                request,
+                gzip.encode(body),
+                contentEncoding: 'gzip',
+                chunked: true,
+              );
+              return;
+            }
+            await _respond(request, body);
+            return;
+          }
+          await _respond(request, utf8.encode('missing'), status: 404);
+        });
+        final model = _modelFor(
+          id: 'hf-307-redirect-${modelCounter++}',
+          files: files,
+          sources: <TranscriptionModelSource>[_hfSource(server)],
+        );
+        final store = newStore();
+
+        await store.download(model);
+
+        expect(
+          store.stateFor(model.id).status,
+          TranscriptionModelStatus.ready,
+          reason: 'redirected HF files must download and verify',
+        );
+        expect(
+          server.requests.every((r) => r.acceptEncoding == 'identity'),
+          isTrue,
+          reason:
+              'every hop must carry identity: '
+              '${server.requests.map((r) => '${r.path}:${r.acceptEncoding}').toList()}',
+        );
+        final targetHops = server.requests
+            .where((r) => r.path.startsWith('/api/resolve-cache/'))
+            .toList();
+        expect(targetHops, hasLength(files.length));
+        for (final entry in files.entries) {
+          expect(
+            await _contentFile(root, model, entry.key).readAsBytes(),
+            entry.value,
+            reason: '${entry.key} bytes match',
+          );
+        }
+      },
+    );
+
+    test(
+      '302 redirect with resume preserves Range and accepts 206 Partial Content',
+      () async {
+        final weights = _payload(4096, seed: 6);
+        final files = _qwenFiles(weights: weights);
+        const prefixLength = 1000;
+        final server = await startServer((request, _) async {
+          if (request.uri.path ==
+              '/test/repo/resolve/$_testRevision/model.safetensors') {
+            await _respondRedirect(
+              request,
+              HttpStatus.found,
+              '/cdn/model.safetensors',
+            );
+            return;
+          }
+          if (request.uri.path == '/cdn/model.safetensors') {
+            if (request.headers.value(HttpHeaders.rangeHeader) !=
+                'bytes=$prefixLength-') {
+              await _respond(
+                request,
+                utf8.encode('missing range'),
+                status: HttpStatus.requestedRangeNotSatisfiable,
+              );
+              return;
+            }
+            await _servePayload(request, weights);
+            return;
+          }
+          await _serveDirectory(
+            request,
+            files,
+            prefix: '/test/repo/resolve/$_testRevision',
+          );
+        });
+        final model = _modelFor(
+          id: 'resume-redirect-${modelCounter++}',
+          files: files,
+          sources: <TranscriptionModelSource>[_hfSource(server)],
+        );
+        await _writeStagedPart(
+          root,
+          model,
+          '',
+          'model.safetensors',
+          weights.sublist(0, prefixLength),
+        );
+        final store = newStore();
+
+        await store.download(model);
+
+        expect(
+          store.stateFor(model.id).status,
+          TranscriptionModelStatus.ready,
+        );
+        final sourceHop = server.requests.singleWhere(
+          (r) =>
+              r.path ==
+              '/test/repo/resolve/$_testRevision/model.safetensors',
+        );
+        expect(sourceHop.range, 'bytes=$prefixLength-');
+        expect(sourceHop.acceptEncoding, 'identity');
+        final redirected = server.requests.singleWhere(
+          (r) => r.path == '/cdn/model.safetensors',
+        );
+        expect(redirected.range, 'bytes=$prefixLength-');
+        expect(redirected.acceptEncoding, 'identity');
+        expect(
+          await _contentFile(root, model, 'model.safetensors').readAsBytes(),
+          weights,
+        );
+      },
+    );
+
+    test('rejects redirects with missing or non-http Location', () async {
+      final files = <String, List<int>>{
+        'config.json': utf8.encode('{"model_type":"qwen3_asr"}'),
+      };
+      final cases = <(String, String?)>[
+        ('missing', null),
+        ('non-http', 'ftp://example.test/config.json'),
+      ];
+      for (final entry in cases) {
+        final server = await startServer((request, _) async {
+          if (entry.$2 == null) {
+            await _respond(request, const <int>[], status: HttpStatus.found);
+          } else {
+            await _respondRedirect(
+              request,
+              HttpStatus.found,
+              entry.$2!,
+            );
+          }
+        });
+        final model = _modelFor(
+          id: 'bad-redirect-${entry.$1}-${modelCounter++}',
+          files: files,
+          sources: <TranscriptionModelSource>[_customSource(server)],
+        );
+        final store = newStore(fileRetryBaseDelay: Duration.zero);
+
+        await store.download(model);
+
+        final state = store.stateFor(model.id);
+        expect(
+          state.status,
+          TranscriptionModelStatus.failed,
+          reason: entry.$1,
+        );
+        expect(
+          state.error,
+          TranscriptionModelErrors.invalidSource,
+          reason: entry.$1,
+        );
+        expect(server.requests, hasLength(1), reason: entry.$1);
+      }
+    });
+
+    test('rejects redirects containing userinfo', () async {
+      final files = <String, List<int>>{
+        'config.json': utf8.encode('{"model_type":"qwen3_asr"}'),
+      };
+      late _TestServer server;
+      server = await startServer((request, _) async {
+        await _respondRedirect(
+          request,
+          HttpStatus.found,
+          'http://user:secret@127.0.0.1:${server.port}/secret/config.json',
+        );
+      });
+      final model = _modelFor(
+        id: 'userinfo-redirect-${modelCounter++}',
+        files: files,
+        sources: <TranscriptionModelSource>[_customSource(server)],
+      );
+      final store = newStore(fileRetryBaseDelay: Duration.zero);
+
+      await store.download(model);
+
+      final state = store.stateFor(model.id);
+      expect(state.status, TranscriptionModelStatus.failed);
+      expect(state.error, TranscriptionModelErrors.invalidSource);
+      expect(server.requests, hasLength(1));
+      expect(server.requests.single.path, '/config.json');
+    });
+
+    test('rejects https to http redirect downgrade', () async {
+      final files = <String, List<int>>{
+        'config.json': utf8.encode('{"model_type":"qwen3_asr"}'),
+      };
+      final client = _ScriptedHttpClient(<_FakeResponse>[
+        _fakeRedirectResponse(
+          HttpStatus.found,
+          'http://127.0.0.1:1/config.json',
+        ),
+      ]);
+      final model = _modelFor(
+        id: 'downgrade-redirect-${modelCounter++}',
+        files: files,
+        sources: <TranscriptionModelSource>[
+          const TranscriptionModelSource.custom(
+            url: 'https://example.test',
+          ),
+        ],
+      );
+      final store = newStore(
+        httpClientFactory: () => client,
+        fileRetryBaseDelay: Duration.zero,
+      );
+
+      await store.download(model);
+
+      final state = store.stateFor(model.id);
+      expect(state.status, TranscriptionModelStatus.failed);
+      expect(state.error, TranscriptionModelErrors.invalidSource);
+      expect(client.requested, <Uri>[
+        Uri.parse('https://example.test/config.json'),
+      ]);
+    });
+
+    test('rejects redirect loops beyond five hops', () async {
+      final files = <String, List<int>>{
+        'config.json': utf8.encode('{"model_type":"qwen3_asr"}'),
+      };
+      final server = await startServer((request, _) async {
+        await _respondRedirect(request, HttpStatus.found, '/loop');
+      });
+      final model = _modelFor(
+        id: 'redirect-loop-${modelCounter++}',
+        files: files,
+        sources: <TranscriptionModelSource>[_customSource(server)],
+      );
+      final store = newStore(fileRetryBaseDelay: Duration.zero);
+
+      await store.download(model);
+
+      final state = store.stateFor(model.id);
+      expect(state.status, TranscriptionModelStatus.failed);
+      expect(state.error, TranscriptionModelErrors.invalidSource);
+      expect(server.requests, hasLength(6));
+      expect(server.requests.first.path, '/config.json');
+      expect(server.requests.skip(1).every((r) => r.path == '/loop'), isTrue);
+    });
+
+    test('truncated or oversized chunked 200 fails with sizeMismatch', () async {
+      final weights = _payload(2048, seed: 13);
+      final files = _qwenFiles(weights: weights);
+      final cases = <String, List<int>>{
+        'truncated': weights.sublist(0, weights.length - 1),
+        'oversized': <int>[...weights, 0xAA],
+      };
+      for (final entry in cases.entries) {
+        final server = await startServer((request, _) async {
+          if (request.uri.path == '/model.safetensors') {
+            await _respond(request, entry.value, chunked: true);
+            return;
+          }
+          await _serveDirectory(request, files);
+        });
+        final model = _modelFor(
+          id: 'chunked-${entry.key}-${modelCounter++}',
+          files: files,
+          sources: <TranscriptionModelSource>[_customSource(server)],
+        );
+        final store = newStore(fileRetryBaseDelay: Duration.zero);
+
+        await store.download(model);
+
+        final state = store.stateFor(model.id);
+        expect(
+          state.status,
+          TranscriptionModelStatus.failed,
+          reason: entry.key,
+        );
+        expect(
+          state.error,
+          TranscriptionModelErrors.sizeMismatch,
+          reason: entry.key,
+        );
+        expect(
+          await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
+          isFalse,
+          reason: entry.key,
+        );
+        expect(
+          await _readyDir(root, model).exists(),
+          isFalse,
+          reason: entry.key,
+        );
+        expect(
+          await _manifestPath(root, model).exists(),
+          isFalse,
+          reason: entry.key,
+        );
+      }
+    });
+
+    test('gzip 200 response decompresses exact pinned bytes', () async {
+      final weights = _payload(4096, seed: 14);
+      final files = _qwenFiles(weights: weights);
+      final server = await startServer((request, _) async {
+        if (request.uri.path == '/model.safetensors') {
+          await _respond(
+            request,
+            gzip.encode(weights),
+            contentEncoding: 'gzip',
+            chunked: true,
+          );
+          return;
+        }
+        await _serveDirectory(request, files);
+      });
+      final model = _modelFor(
+        id: 'gzip-200-${modelCounter++}',
+        files: files,
+        sources: <TranscriptionModelSource>[_customSource(server)],
+      );
+      final store = newStore();
+
+      await store.download(model);
+
+      final state = store.stateFor(model.id);
+      expect(state.status, TranscriptionModelStatus.ready);
+      expect(
+        await _contentFile(root, model, 'model.safetensors').readAsBytes(),
+        weights,
+      );
+      final weightRequest = server.requests.singleWhere(
+        (r) => r.path == '/model.safetensors',
+      );
+      expect(weightRequest.acceptEncoding, 'identity');
+    });
+
+    test('gzip 200 oversized zip-bomb fails with sizeMismatch', () async {
+      final weights = _payload(2048, seed: 15);
+      final files = _qwenFiles(weights: weights);
+      final bomb = <int>[...weights, ...List<int>.filled(256 * 1024, 0x41)];
+      final server = await startServer((request, _) async {
+        if (request.uri.path == '/model.safetensors') {
+          await _respond(
+            request,
+            gzip.encode(bomb),
+            contentEncoding: 'gzip',
+          );
+          return;
+        }
+        await _serveDirectory(request, files);
+      });
+      final model = _modelFor(
+        id: 'gzip-bomb-${modelCounter++}',
+        files: files,
+        sources: <TranscriptionModelSource>[_customSource(server)],
+      );
+      final store = newStore(fileRetryBaseDelay: Duration.zero);
+
+      await store.download(model);
+
+      final state = store.stateFor(model.id);
+      expect(state.status, TranscriptionModelStatus.failed);
+      expect(state.error, TranscriptionModelErrors.sizeMismatch);
+      expect(
+        await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
+        isFalse,
+      );
+      expect(await _readyDir(root, model).exists(), isFalse);
+    });
+
+    test('malformed gzip and unsupported Content-Encoding fail cleanly', () async {
+      final weights = _payload(2048, seed: 16);
+      final files = _qwenFiles(weights: weights);
+      final cases = <(String, List<int>, String, String)>[
+        (
+          'malformed-gzip',
+          utf8.encode('not gzip'),
+          'gzip',
+          TranscriptionModelErrors.networkFailed,
+        ),
+        (
+          'unsupported-br',
+          gzip.encode(weights),
+          'br',
+          TranscriptionModelErrors.contentLengthMismatch,
+        ),
+      ];
+      for (final entry in cases) {
+        final server = await startServer((request, _) async {
+          if (request.uri.path == '/model.safetensors') {
+            await _respond(
+              request,
+              entry.$2,
+              contentEncoding: entry.$3,
+              chunked: true,
+            );
+            return;
+          }
+          await _serveDirectory(request, files);
+        });
+        final model = _modelFor(
+          id: 'encoding-${entry.$1}-${modelCounter++}',
+          files: files,
+          sources: <TranscriptionModelSource>[_customSource(server)],
+        );
+        final store = newStore(fileRetryBaseDelay: Duration.zero);
+
+        await store.download(model);
+
+        final state = store.stateFor(model.id);
+        expect(
+          state.status,
+          TranscriptionModelStatus.failed,
+          reason: entry.$1,
+        );
+        expect(state.error, entry.$4, reason: entry.$1);
+        expect(await _readyDir(root, model).exists(), isFalse, reason: entry.$1);
+      }
+    });
+
+    test('206 resume rejects gzip Content-Encoding', () async {
+      final weights = _payload(4096, seed: 17);
+      final files = _qwenFiles(weights: weights);
+      const prefixLength = 1000;
+      final server = await startServer((request, _) async {
+        if (request.uri.path == '/model.safetensors') {
+          final remaining = weights.sublist(prefixLength);
+          await _respond(
+            request,
+            gzip.encode(remaining),
+            status: HttpStatus.partialContent,
+            contentRange:
+                'bytes $prefixLength-${weights.length - 1}/${weights.length}',
+            contentEncoding: 'gzip',
+            chunked: true,
+          );
+          return;
+        }
+        await _serveDirectory(request, files);
+      });
+      final model = _modelFor(
+        id: 'gzip-206-${modelCounter++}',
+        files: files,
+        sources: <TranscriptionModelSource>[_customSource(server)],
+      );
+      await _writeStagedPart(
+        root,
+        model,
+        '',
+        'model.safetensors',
+        weights.sublist(0, prefixLength),
+      );
+      final store = newStore(fileRetryBaseDelay: Duration.zero);
+
+      await store.download(model);
+
+      final state = store.stateFor(model.id);
+      expect(state.status, TranscriptionModelStatus.failed);
+      expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
+      expect(
+        await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
+        isFalse,
+      );
+      expect(await _readyDir(root, model).exists(), isFalse);
+    });
+
+    test('cancel while following a redirect aborts the next hop promptly', () async {
+      final files = <String, List<int>>{
+        'config.json': utf8.encode('{"model_type":"qwen3_asr"}'),
+      };
+      final gate = Completer<void>();
+      final slowSeen = Completer<void>();
+      final server = await startServer((request, _) async {
+        if (request.uri.path == '/config.json') {
+          await _respondRedirect(
+            request,
+            HttpStatus.found,
+            '/slow/config.json',
+          );
+          return;
+        }
+        if (request.uri.path == '/slow/config.json') {
+          if (!slowSeen.isCompleted) slowSeen.complete();
+          await gate.future;
+          try {
+            await _respond(request, files['config.json']!);
+          } catch (_) {}
+          return;
+        }
+        await _respond(request, utf8.encode('missing'), status: 404);
+      });
+      final model = _modelFor(
+        id: 'cancel-redirect-${modelCounter++}',
+        files: files,
+        sources: <TranscriptionModelSource>[_customSource(server)],
+      );
+      final store = newStore();
+      final downloadFuture = store.download(model);
+      await slowSeen.future.timeout(const Duration(seconds: 5));
+
+      await store.cancel(model.id).timeout(const Duration(seconds: 5));
+      await downloadFuture.timeout(const Duration(seconds: 5));
+      if (!gate.isCompleted) gate.complete();
+
+      final state = store.stateFor(model.id);
+      expect(state.status, TranscriptionModelStatus.notDownloaded);
+      expect(state.downloadedBytes, 0);
+      expect(state.error, isNull);
+      expect(server.requests, hasLength(2));
+    });
   });
 
   group('mirror validation, source kinds and fallback', () {
