@@ -4,7 +4,7 @@
 
 > **非官方声明**：本项目是第三方、非官方项目，与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有隶属、赞助、授权或背书关系。
 >
-> **未签名 / 未公证**：当前发布版本 `1.4.0+15`（tag `v1.4.0` 对应提交 `a30abf7`，2026-12-23 发布）的 Release 二进制资产由 GitHub Actions 从该 tag 的冻结源码构建，先上传 Draft 再由维护者人工发布；App 与驱动为 ad-hoc 签名，安装包（pkg）未签名、未公证，没有 Apple Developer ID。首次打开可能被 Gatekeeper 拦截；不要关闭 SIP 或 Gatekeeper。首个公开版本 `1.1.5` 为仅源码发布。**平台区分**：`v1.4.0` 安装包仅支持 Apple Silicon（arm64）与 macOS 14.0+（不支持 Intel Mac 与 macOS 12/13），并内置本地转写引擎 `pcm2text`（单一 Swift MLX 实现）与 3 档多文件模型管理、云端 ASR 多服务配置中心与 Wi-Fi 一键导出；面向 Intel Mac 与 macOS 12/13 用户的 legacy 版本为 [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0)（`1.3.0+14`，提交 `f3fab08`，universal、macOS 12.0+，不含本地 helper 或模型权重）。
+> **未签名 / 未公证**：当前发布版本 `1.4.0+15`（tag `v1.4.0` 对应提交 `a30abf7`，2026-12-23 发布）的 Release 二进制资产由 GitHub Actions 从该 tag 的冻结源码构建，先上传 Draft 再由维护者人工发布；App 与驱动为 ad-hoc 签名，安装包（pkg）未签名、未公证，没有 Apple Developer ID。首次打开可能被 Gatekeeper 拦截；不要关闭 SIP 或 Gatekeeper。首个公开版本 `1.1.5` 为仅源码发布。**平台区分**：`v1.4.0` 安装包仅支持 Apple Silicon（arm64）与 macOS 14.0+（不支持 Intel Mac 与 macOS 12/13），并内置本地转写引擎 `pcm2text`（单一 Swift MLX 实现）与 3 档多文件模型管理、云端 ASR 多服务配置中心与 Wi-Fi 一键导出；面向 Intel Mac 与 macOS 12/13 用户的 legacy 版本为 [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0)（`1.3.0+14`，提交 `f3fab08`，universal、macOS 12.0+，不含本地 helper 或模型权重）。当前 `main` 源码版本为 `1.5.0+16`，准备中的发布 tag `v1.5.0` 尚未创建、尚未推送、尚未发布；本页的 v1.4.0 下载链接仍指向当前已发布版本。
 
 本文面向准备安装、升级或卸载的普通用户：目标机器只需 macOS 与管理员密码，不需要 Xcode、Flutter 等开发环境。构建、测试或开发见 [从源码构建](docs/install-from-source.md)，旧版本升级与迁移见[升级与迁移](#升级与迁移)。
 
@@ -15,7 +15,7 @@
 | 驱动 `CFBundleName` | `D3200 Mic`（bundle 内部值，不是虚拟麦克风的显示名） |
 | 蓝牙设备与虚拟麦克风显示名 | 都叫 `soundcore Work`（两个同名但不同的对象，见下文） |
 | 安装包 | 一键包 `D3200Bridge-Installer.pkg`；独立驱动包 `D3200Mic-Driver.pkg` |
-| 版本 / 版权 | `1.4.0+15`（已发布 tag `v1.4.0`，对应提交 `a30abf7`；legacy `v1.3.0` 对应提交 `f3fab08`，Release 为 universal、macOS 12.0+）；`Copyright (c) 2026 Lionelsy` |
+| 版本 / 版权 | `1.5.0+16`（准备中的发布 tag `v1.5.0`，尚未创建、尚未推送、尚未发布；当前已发布 tag `v1.4.0` 对应源码 `1.4.0+15`、提交 `a30abf7`；legacy `v1.3.0` 对应提交 `f3fab08`，Release 为 universal、macOS 12.0+）；`Copyright (c) 2026 Lionelsy` |
 
 ---
 
@@ -26,7 +26,7 @@
 - **会短暂中断音频**：安装或卸载驱动会重新加载 CoreAudio，系统音频短暂中断是正常现象；覆盖安装后首次启动桥接可能要等几十秒才就绪，稍等或重启 App 即可。
 - **不要手工操作 HAL**：不要手动把驱动复制到 `/Library/Audio/Plug-Ins/HAL/`，不要移除 ad-hoc 签名，不要创建聚合设备（Aggregate Device）；用安装包安装、用 `uninstall.sh` 卸载。
 - **两个安装包**：`D3200Bridge-Installer.pkg` 一键安装 App 与驱动；`D3200Mic-Driver.pkg` 只安装或修复虚拟麦克风驱动。请只从 [GitHub Releases](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.4.0) 下载，或按 [从源码构建](docs/install-from-source.md) 自行构建。
-- **适用范围**：本文只覆盖已构建好的 pkg；当前 `main`（`1.4.0+15`）源码的构建机要求（Apple Silicon Mac（arm64）上的 macOS 26.2 及以上（Xcode 26.4 的宿主要求，以 Apple 为准）、Xcode ≥ 26.4（Swift ≥ 6.3）、Flutter 3.50.0 stable（3.47–3.49 未验证）、CocoaPods；本地转写 helper 的固定 SwiftPM 依赖与官方预编译 `Cmlx.xcframework` 首次需联网拉取，不需要 CMake 或 Metal Toolchain）与构建步骤见 [从源码构建](docs/install-from-source.md)。
+- **适用范围**：本文只覆盖已构建好的 pkg；当前 `main`（`1.5.0+16`）源码的构建机要求（Apple Silicon Mac（arm64）上的 macOS 26.2 及以上（Xcode 26.4 的宿主要求，以 Apple 为准）、Xcode ≥ 26.4（Swift ≥ 6.3）、Flutter 3.50.0 stable（3.47–3.49 未验证）、CocoaPods；本地转写 helper 的固定 SwiftPM 依赖与官方预编译 `Cmlx.xcframework` 首次需联网拉取，不需要 CMake 或 Metal Toolchain）与构建步骤见 [从源码构建](docs/install-from-source.md)。
 
 ---
 

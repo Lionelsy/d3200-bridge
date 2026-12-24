@@ -25,7 +25,7 @@ SCRIPTS="$ROOT/packaging/driver-scripts"
 fail() { echo "ERROR: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 
-# Parse the app manifest version ("1.4.0+15") into its short version and build
+# Parse the app manifest version ("1.5.0+16") into its short version and build
 # number. A missing, blank or malformed value must never fall back to a
 # made-up number: the driver plist and the installer package must agree with
 # the app bundle.

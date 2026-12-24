@@ -8,7 +8,8 @@ Swift MLX `pcm2text`）、`Release build (unsigned macOS candidate)` Run `513230
 （11/11 步，54m 31s，`macos-26`）、`Release upload (draft only)` Run `51334611100`
 （12/12 步，14/14 资产校验并上传）。legacy `v1.3.0` tag（提交 `f3fab08`）仍按其冻结源码
 构建为 universal（arm64 + x86_64）、macOS 12.0+。`v1.4.0` 与 `v1.3.0` tag 均已存在且不可
-移动；下一次发布须按 §3.1 先升高 `soundcore-manager/pubspec.yaml` 的短版本号并创建新 tag。
+移动；当前 `soundcore-manager/pubspec.yaml` 已升为 `1.5.0+16`，准备中的发布 tag `v1.5.0`
+尚未创建、尚未推送、尚未发布，发布前按 §3.1 创建并推送该 tag。
 CI 不会代替人工审查或真机验收，也不会自动发布 Release。
 
 ## 1. 原则
@@ -107,9 +108,10 @@ secret。
 ### 3.1 准备提交与 tag
 
 1. 确认工作树干净、版本号正确（`soundcore-manager/pubspec.yaml` 的 `version` 例如
-   `1.4.0+15`），并已在本地完成相关门禁。`v1.4.0` 与 `v1.3.0` tag 均已存在且不可移动；
-   当前 `pubspec.yaml` 仍为 `1.4.0+15`，下一次发布前必须先在 `pubspec.yaml` 升高短版本号
-   （见第 2 步），不能复用 `1.4.0+15` / `v1.4.0` 或 `1.3.0+14` / `v1.3.0`。
+   `1.5.0+16`），并已在本地完成相关门禁。`v1.4.0` 与 `v1.3.0` tag 均已存在且不可移动；
+   当前 `pubspec.yaml` 为 `1.5.0+16`，准备中的 tag 为 `v1.5.0`（尚未创建、尚未推送、
+   尚未发布），下一次发布按第 2 步创建并推送该 tag，不能复用 `1.4.0+15` / `v1.4.0` 或
+   `1.3.0+14` / `v1.3.0`。
 2. 确认要发布的提交已推送到 `main`；release tag 指向该提交：
 
    ```bash
@@ -121,11 +123,11 @@ secret。
    ```
 
    不要使用 `git push --tags` 或 `--mirror`；只推送明确要发布的 tag。发布后不要移动或
-   覆盖已存在的 tag。tag 使用公开版本 `vMAJOR.MINOR.PATCH`（例如 `1.4.0+15` 对应
-   `v1.4.0`）；如果该 tag 已经存在，不要移动到新提交，而是先在 `pubspec.yaml` 升高
-   短版本号并创建新 tag。当前 `pubspec.yaml` 为 `1.4.0+15`、`v1.4.0` tag 已存在且不可
-   移动，下一次发布须先升高短版本号（如下一短版本 `1.4.1+N` 对应 `v1.4.1`）；legacy
-   `v1.3.0` tag 的发布二进制保持 universal、macOS 12.0+。
+   覆盖已存在的 tag。tag 使用公开版本 `vMAJOR.MINOR.PATCH`（例如 `1.5.0+16` 对应
+   `v1.5.0`）；如果该 tag 已经存在，不要移动到新提交，而是先在 `pubspec.yaml` 升高
+   短版本号并创建新 tag。当前 `pubspec.yaml` 为 `1.5.0+16`、`v1.5.0` tag 尚未创建，
+   按上文命令创建并推送即可；已发布 `v1.4.0` 与 `v1.3.0` tag 均已存在且不可移动，
+   legacy `v1.3.0` tag 的发布二进制保持 universal、macOS 12.0+。
 3. 在 GitHub 仓库创建 **Draft Release**，tag 选择刚推送的 `$tag`，标题可用
    `D3200 Bridge $tag`。正文可以留空，上传工作流会用候选的 `RELEASE-NOTES.md` 覆盖
    Draft 正文。或者使用 `gh`：

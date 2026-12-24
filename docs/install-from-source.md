@@ -53,7 +53,7 @@
 - `build-driver.sh`：用 `xcodebuild` 构建 **arm64-only、macOS 14.0 部署目标**的驱动（`ARCHS=arm64`、`MACOSX_DEPLOYMENT_TARGET=14.0`），改名 bundle 与可执行文件、写入 `Info.plist`、ad-hoc 重签并校验（`lipo -archs` 必须只有 arm64，`vtool` minos 14.0），产出 `dist/r4/D3200Mic.driver` 与 `dist/r4/D3200Mic-Driver.pkg`；输入与工具链未变时复用缓存，任一不一致时全量重建。
 - `build-installer.sh --build-app`：先运行 `flutter build macos --release`，再用 `swiftc -O -swift-version 5 -target arm64-apple-macos14.0` 编译 arm64 桥接并嵌入 `D3200 Bridge.app`；每次都会先运行 `packaging/build-engine.sh`（调用 `engine/build-helper.sh`，用固定 `mlx-swift` 0.33.1 / `mlx-audio-swift` v0.2.2 与官方预编译 `Cmlx.xcframework` 构建 Swift MLX helper，不需要 CMake 或 Metal Toolchain），产出 `dist/r4/pcm2text` 与两个 arm64-only sidecar `dist/r4/pcm2text-libs/Cmlx.framework`、`dist/r4/pcm2text-libs/libswiftCompatibilitySpan.dylib`（由工具链通用 dylib 以 `lipo -thin arm64` 瘦身），对 `pcm2text` 做 `strip -x`（移除构建机 STAB 路径）、rpath 清理与 ad-hoc 签名；随后把 `pcm2text` 与 `pcm2text-libs/` 嵌入 `Contents/Resources/`，对 helper 与 sidecar 逐个 ad-hoc 签名，再以显式 `Release.entitlements` 重签 App，最后生成一键安装包（驱动 + App；Distribution 固定 `hostArchitectures="arm64"` 与 `<os-version min="14.0"/>`）并写入顶层 `dist/D3200Mic-Driver.pkg`。
 - 不要在 `soundcore-manager/` 等子目录里执行这两条命令，也不要在它们之前手动运行 `cd soundcore-manager && flutter build macos --release`。
-- 版本号默认从 `soundcore-manager/pubspec.yaml` 的 `version` 解析（当前 `1.4.0+15` 得到短版本 `1.4.0` 与构建号 `15`），不需要手动改版本号；`VERSION` 与 `BUILD_NUMBER` 仅供一次性覆盖，格式非法时脚本直接失败。
+- 版本号默认从 `soundcore-manager/pubspec.yaml` 的 `version` 解析（当前 `1.5.0+16` 得到短版本 `1.5.0` 与构建号 `16`），不需要手动改版本号；`VERSION` 与 `BUILD_NUMBER` 仅供一次性覆盖，格式非法时脚本直接失败。
 - 构建前 `build-driver.sh` 会把 `dist/` 里不匹配当前产品名的旧 App 或安装包移到 `dist/archive/<时间戳>/`，归档目录里的包不要双击。
 - `build-installer.sh` 末尾会自动运行 `./packaging/verify-r4.sh --require-deployable`；失败时脚本删除 `dist/build-manifest.txt` 与 `dist/SHA256SUMS` 并返回非零，这份 `dist/` 不能用于安装或验收。
 - 首次构建需要网络下载 Flutter、CocoaPods 依赖，以及 `build-engine.sh` / `engine/build-helper.sh` 所需的固定 SwiftPM 依赖与官方预编译 `Cmlx.xcframework`（不下载模型权重）；构建过程不需要启动 App、不需要连接录音豆、也不需要预先安装驱动。
@@ -86,7 +86,7 @@ dist/r4/pcm2text-libs/           # 固定两个 sidecar：Cmlx.framework 与 lib
 ```
 
 - `dist/archive/<YYYYmmdd-HHMMSS>/` 是构建前隔离的旧产物，不要双击。
-- 本机构建不是发布资产：Release 资产由 GitHub Actions 从冻结 tag/SHA 构建，先上传 Draft，再由维护者人工发布；不要手工上传本机 `dist/`。当前 `pubspec.yaml` 版本为 `1.4.0+15`（已发布 tag `v1.4.0`，对应提交 `a30abf7`；tag 已存在且不可移动，下一次发布需先升高短版本号）；legacy 发布 tag `v1.3.0`（提交 `f3fab08`）的 Release 二进制为 universal、macOS 12.0+，首个公开版本 `1.1.5` 为仅源码发布；发布流程与资产清单见 [RELEASING.md](RELEASING.md)。
+- 本机构建不是发布资产：Release 资产由 GitHub Actions 从冻结 tag/SHA 构建，先上传 Draft，再由维护者人工发布；不要手工上传本机 `dist/`。当前 `pubspec.yaml` 版本为 `1.5.0+16`（准备中的发布 tag `v1.5.0`，尚未创建、尚未推送、尚未发布）；已发布 tag `v1.4.0`（`1.4.0+15`，提交 `a30abf7`）与 legacy 发布 tag `v1.3.0`（提交 `f3fab08`）均已存在且不可移动，其中 legacy 发布二进制为 universal、macOS 12.0+，首个公开版本 `1.1.5` 为仅源码发布；发布流程与资产清单见 [RELEASING.md](RELEASING.md)。
 - `SHA256SUMS` 只用于本机构建的 `dist/`，覆盖一键包、驱动包、安装说明、`uninstall.sh` 与存在的 `build-manifest.txt`，不要与 Release 的 `SHA256SUMS.txt` 混用；`--require-deployable` 在安装前仍是整份 `dist/` 的最终门禁，脚本细节见 [packaging/README.md](../packaging/README.md)。
 - App 与 `dist/` 在构建时从仓库根复制 `LICENSE`、`NOTICE`、`THIRD-PARTY.md` 与 `LICENSES/`；缺少这些材料时打包脚本在签名前拒绝出包。
 

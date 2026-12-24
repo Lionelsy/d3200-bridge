@@ -167,7 +167,7 @@ ffmpeg -re -f s16le -ar 48000 -ac 1 -i ./tone48k.raw -f s16le - | ./pcm2blackhol
 ```
 
 两个脚本的版本默认从 `soundcore-manager/pubspec.yaml` 的 `version` 解析出短版本与构建号
-（例如 `1.4.0+15`），要求带 `+BUILD` 后缀并校验格式；`VERSION`（短版本）与 `BUILD_NUMBER`
+（例如 `1.5.0+16`），要求带 `+BUILD` 后缀并校验格式；`VERSION`（短版本）与 `BUILD_NUMBER`
 可显式覆盖。驱动与安装包构建固定 `umask 022` 并对 payload 执行 `chmod -R a+rX`。
 
 构建是安全的；**安装不是**。安装会写 `/Library/Audio/Plug-Ins/HAL/`、通常需要管理员权限并让

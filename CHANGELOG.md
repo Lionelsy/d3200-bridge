@@ -12,12 +12,15 @@
 
 - 首个公开版本是 **1.1.5**，源码版本 `1.1.5+7`（`soundcore-manager/pubspec.yaml` 的
   `version`）。
-- 当前源码版本是 `1.4.0+15`（同一 `version` 字段），已发布为 tag `v1.4.0`（提交 `a30abf7`，
-  2026-12-23 发布为 Latest；目标平台为 Apple Silicon（arm64）与 macOS 14.0+），其未签名
-  二进制 Release 由 GitHub Actions 从该冻结 tag/SHA 构建（上传 Draft 后由维护者人工复核并
-  手动发布；见下）。面向 Intel Mac 与 macOS 12/13 的 legacy 发布 tag `v1.3.0`（提交
-  `f3fab08`，对应源码 `1.3.0+14`）为 universal、macOS 12.0+，不含 `pcm2text`。两个 tag 均
-  已存在且不可移动；下一次发布需先升高短版本号并创建新 tag。
+- 当前源码版本是 `1.5.0+16`（同一 `version` 字段），准备中的发布 tag 为 `v1.5.0`
+  （尚未创建、尚未推送、尚未发布；目标平台为 Apple Silicon（arm64）与 macOS 14.0+），
+  发布前需按 `docs/RELEASING.md` 创建并推送该 tag；未发布前不得把它当作现有 Release。
+- 已发布版本 `v1.4.0`（提交 `a30abf7`，对应源码 `1.4.0+15`，2026-12-23 发布为 Latest；
+  目标平台为 Apple Silicon（arm64）与 macOS 14.0+）的未签名二进制 Release 由 GitHub
+  Actions 从该冻结 tag/SHA 构建（上传 Draft 后由维护者人工复核并手动发布；见下）。
+  面向 Intel Mac 与 macOS 12/13 的 legacy 发布 tag `v1.3.0`（提交 `f3fab08`，对应源码
+  `1.3.0+14`）为 universal、macOS 12.0+，不含 `pcm2text`。`v1.4.0` 与 `v1.3.0` 两个 tag
+  均已存在且不可移动；准备中的 `v1.5.0` tag 尚未创建。
 - 公开历史从全新的单一根提交开始；此前只在本地出现过的版本与构建记录不在公开历史中，
   所以不列旧版本条目或提交号。
 - 本文件只记录代码与构建层面的变化。涉及 BLE 配对/电量、设备按键录音、自动删除、驱动重载
@@ -25,8 +28,54 @@
 
 ## [Unreleased]
 
+## [1.5.0+16] — 2026-12-24
+
+`1.5.0+16` 为准备中的 `v1.5.0` 发布版本（tag 尚未创建、尚未推送、尚未发布；发布前需按
+`docs/RELEASING.md` 创建并推送 tag）：`soundcore-manager/pubspec.yaml` 为 `1.5.0+16`，
+目标平台为 Apple Silicon（arm64）与 macOS 14.0+。本轮围绕本地 MLX 实时 VAD 流式转写与
+优先级调度、语音转文字设置三层模式重构、精选模型与云端适配器收敛、设备物理按键录音的
+实时转写隔离，以及模型下载重定向修复、重复实时开始竞态修复与 CI/发布流水线精简。以下
+只记录代码、测试与构建层面的变化；已验证范围与待验证边界见文末。
+
+### Added
+
+- **本地 MLX VAD 流式转写**：App 侧纯 Dart 流式分段器对 16 kHz PCM16 做自适应噪声底
+  RMS VAD（默认 `rmsThreshold=0.0025`、`minSpeechMs=300`，非语音帧按 EMA 缓慢抬高噪声底，
+  阈值取静态阈值与 `noiseFloor * 2.2` 的较大值），配合自然停顿切段、软截断、停止时冲刷
+  尾段与单槽 latest-wins 渐进草稿，降低首字延迟；对本地引擎低音量输入做温和峰值归一化
+  （峰值在 `0.002`–`0.35` 之间时目标 `0.5`、最大增益 10×，静音与高音量不变，仅用于本地
+  MLX 实时与草稿 WAV）；Qwen3-ASR 分段间延续 `context` 上下文，并以 RTF EMA 做背压。
+- **`pcm2text` 三级优先级调度**：转写请求支持 `X-D3200-Priority`（`live` > `draft` >
+  `offline`），实时优先于草稿、草稿优先于离线任务，离线任务在分块间隙主动让出，草稿在
+  忙碌时快速拒绝以避免阻塞实时流；推理 worker 由 16 减为 4，并在空闲/卸载时释放 Metal
+  缓存。
+- **设备物理按键录音实时转写**：支持设备侧非零（负值）take token 的实时 ASR 会话，按
+  单调序号统一排序 App 与设备 take 的文件归属、草稿下限与 final 归属，跨 take 复用
+  同一 fileId/token 时保持隔离；设备按键开始/停止的 take 一律不进入自动删除判定
+  （`device_delete.dart` / `device_delete_policy.dart` 未改动）。录音中途开启实时转写会
+  立即绑定当前活动 take 的 token 与 fileId；详情页空记录提示新增中文 / 英文 ARB 文案
+  「正在监听并实时转写，停顿后显示文字…」「正在加载本地语音模型…」，并接入引擎健康状态
+  监听测试缝。
+- **高频通知隔离**：设置页、Shell、导航栏、工作台头部与侧栏快照改用精确订阅（`Selector`
+  与快照比较），避免非相关状态变化触发大范围重建，并新增通知隔离回归测试。
+
 ### Changed
 
+- **语音转文字设置重构**：设置 → 语音转文字改为「关闭 / 本地模型 / 云端与自定义」三个
+  顶层模式；本地模型栏显示推荐下载或已就绪模型、引擎状态与「管理模型（已下载 X/3）」弹窗；
+  云端/自定义栏显示已保存服务列表（单选启用、状态、测试、编辑、删除）与独立的「添加服务」
+  弹窗；「录音时自动转写」改为独立开关（服务未就绪时禁用并说明原因）；移除旧版裸表单
+  双界面。保留 `asr_profiles.json`（schema 2）与旧 `asr_settings.json` 首次只读迁移。
+- **内置 MLX 模型目录收敛为 3 档**：只保留 Qwen3-ASR-0.6B 8-bit（默认推荐，约 1.01 GB，
+  Apache-2.0）、Qwen3-ASR-1.7B 8-bit（旗舰，约 2.47 GB，Apache-2.0）与 Whisper
+  large-v3-turbo 8-bit（多语言，约 0.87 GB，MIT），固定 `mlx-community/` 多文件
+  safetensors 修订、逐文件字节数与 SHA-256；同步清理 `engine/` 中已不在目录内的 GLM-ASR /
+  Cohere Transcribe 模型分支与相关语言/参数死代码，保留 3 档模型的固定元数据。
+- **云端适配器收敛**：接入方式统一为内置 MLX、火山引擎豆包流式、科大讯飞（语音听写 /
+  录音文件 / 实时语音转写）、通用 OpenAI 兼容（含阿里云百炼兼容预设与本地免 Key 预设）
+  与 `whisper.cpp` 原生 `/inference`，合并重复预设表为 13 条预设；移除 DashScope
+  Paraformer、DashScope Qwen ASR、Deepgram Nova、ElevenLabs Scribe、Together Realtime
+  5 个长尾适配器。旧配置中已移除的服务商保持可见、标记为不再支持并失败关闭，可手动删除。
 - **CI 与发布流水线精简（离线验证）**：`.github/workflows/release-build.yml` 拆为并行的
   `static-checks` 与 `build`（均为编号 `macos-26`）以及仅在两者成功后运行的
   `upload-candidate`（`ubuntu-24.04`）三个 job：静态 job 不装 Flutter，运行离线门禁与
@@ -48,6 +97,29 @@
   `actions/download-artifact@v8.0.2` pin、dependabot 配置、并发参数与无 Flutter 的 hygiene-only
   用例）。按 v1.4.0 Run `51323086459` 分步耗时推算 `release-build.yml` 墙钟约 13–14 分钟；这些
   CI 改动尚未在 GitHub Actions 重新实跑，`v1.4.0` 已发布 tag 与 Release 资产不变。
+- **文档、打包与测试精简**：公开文档压缩并移除已被替代的部署、预览迁移、UI 设计与音频
+  独立性文档（要点并入 `INSTALL`、架构、发布、打包与桥接说明），同步更新链接、许可与
+  文档门禁；打包脚本与桥接测试去除冗余 harness，Flutter 测试套件收敛重复用例与源码级
+  契约测试，并同步更新相关文档、打包、workflow 与测试脚本。
+
+### Fixed
+
+- **Hugging Face 重定向下载误报 `content-length-mismatch`**：模型存储显式跟随重定向并
+  在跳转时保留 `Accept-Encoding: identity` 与 `Range`（续传/分片请求），为分块传输与
+  gzip 响应提供有界解码回退；仅在字节数确实不符时丢弃 `.part`，不再因重定向响应头差异
+  误报失败。
+- **并发重复实时开始竞态**：当在途实时开始尝试已退役未证实的 App token 并转由后台 sink
+  接管时，同一 attempt 同 fileId 的迟到页不再排队第二次开始，避免 supersede 并隔离当前
+  正在打开的 sink；take 身份 journal 写前预算由 150 ms 放宽至 1 s，避免并发磁盘负载下
+  无谓放弃。
+- **测试时序竞态**：修复工作台分栏与 take 身份测试在并发负载下的时序抖动，未放宽断言。
+
+真机与待验证边界：当前开发与离线验证环境为 macOS 27.2（Apple Silicon），已在真实硬件
+macOS 27.2（Apple Silicon）上确认新语音转文字设置界面、Qwen3-ASR-0.6B 下载与校验、
+沙箱内 `pcm2text` 加载以及设备按键录音的本地实时转写链路工作。云端 `macOS CI` 与
+`release-build.yml` 候选构建尚未重新运行（上述 CI 改动仅经本地契约测试与耗时估算验证），
+`release-upload.yml`、macOS 14/15 实机兼容性、30 分钟 soak、其他模型权重与真实云端 ASR
+账号端到端仍未验证；已发布 `v1.4.0` tag 与 Release 资产保持不变。
 
 ## [1.4.0+15] — 2026-12-23
 
