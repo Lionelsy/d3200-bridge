@@ -494,6 +494,14 @@ RecorderController _controller(
   controller.connected = true;
   controller.phase = AppPhase.ready;
   controller.activeDevice = _device(_deviceId);
+  // The fake link answers a background pull's `1A/07` head but never streams
+  // its slices/done. A complete inventory for an old take (whose staged list
+  // `sizeBytes` need not match the small local export) would arm the 200 ms
+  // auto-transfer pass; the resulting hung `BleFilePull` then races the next
+  // take's start under load. These tests exercise take identity, not
+  // background catch-up, so keep automatic transfer out of their harness.
+  // Live auto-list arming (`_maybeStartAutoRealtime`) does not read this flag.
+  controller.autoRealtime = false;
   addTearDown(controller.dispose);
   return controller;
 }
@@ -685,9 +693,14 @@ void main() {
   setUp(() async {
     // The production-default controllers below (`loadPersistedState: true`)
     // read this file. Auto-delete must stay off so a test take can never arm a
-    // device delete; the destructive flag defaults to true otherwise.
+    // device delete; the destructive flag defaults to true otherwise. Automatic
+    // transfer stays off here too so a persisted controller cannot re-enable
+    // the background pull this identity harness deliberately leaves dormant.
     await AppSettingsStore.save(
-      const AppSettings(autoDeleteDeviceRecordings: false),
+      const AppSettings(
+        autoRealtime: false,
+        autoDeleteDeviceRecordings: false,
+      ),
     );
     if (await _journalFile.exists()) await _journalFile.delete();
     final bak = File('${_journalFile.path}.bak');
@@ -1358,6 +1371,13 @@ void main() {
     // for the next take (the file id alone was cleared, the duration was not).
     _stageList(ble, fileId: fileA, sizeBytes: 320, duration: 120);
     await c.refreshDeviceFiles();
+
+    // Clear A's staged inventory before B starts: B's start arms an
+    // autoRealtime list request, and a stale "A is current" page must not
+    // kick A over the new take.
+    ble.listEntries = <int, int>{};
+    ble.listCurrentFileId = null;
+    ble.listCurrentDuration = null;
 
     // Take B starts through the App boundary.
     ble.deviceInfoRecording = false;
