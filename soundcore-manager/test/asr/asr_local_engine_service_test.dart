@@ -13,6 +13,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
@@ -43,6 +44,9 @@ const String _localProfileId = AsrLocalEngineOptions.profileId;
 final _zh = lookupAppLocalizations(const Locale('zh'));
 
 void _ignoreLog(String message) {}
+
+Uint8List _speechPcm({int milliseconds = 1000, int amplitude = 1000}) =>
+    pcm16(milliseconds, amplitude: amplitude);
 
 class _FakeProcess implements Process {
   _FakeProcess() {
@@ -503,6 +507,46 @@ class _AbortAwareHttpClient extends AsrHttpClient {
       }
     });
     return done.future;
+  }
+}
+
+class _PriorityTrackingHttpClient extends AsrHttpClient {
+  _PriorityTrackingHttpClient();
+
+  final List<AsrBatchRequest> requests = <AsrBatchRequest>[];
+  int activeDrafts = 0;
+  int maxActiveDrafts = 0;
+  int draftSends = 0;
+  int liveSends = 0;
+
+  @override
+  Future<AsrHttpResult> send(
+    AsrBatchRequest request, {
+    Duration timeout = const Duration(seconds: 15),
+    Duration? inactivityTimeout,
+    AsrRequestAbort? abort,
+  }) async {
+    requests.add(request);
+    final priority = request.headers[AsrPriorityHeader.name];
+    if (priority == AsrPriorityHeader.draft) {
+      draftSends++;
+      activeDrafts++;
+      if (activeDrafts > maxActiveDrafts) maxActiveDrafts = activeDrafts;
+    } else if (priority == AsrPriorityHeader.live) {
+      liveSends++;
+    }
+    try {
+      return await super.send(
+        request,
+        timeout: timeout,
+        inactivityTimeout: inactivityTimeout,
+        abort: abort,
+      );
+    } finally {
+      if (priority == AsrPriorityHeader.draft) {
+        activeDrafts--;
+      }
+    }
   }
 }
 
@@ -1087,7 +1131,7 @@ void main() {
         () => env.service.health.value == AsrServiceHealth.ready,
         reason: 'take session ready',
       );
-      await tap.write(pcm16(200));
+      await tap.write(_speechPcm());
       await tap.drainAndWaitForReconnect();
       env.service.stopTake(311);
 
@@ -1364,7 +1408,7 @@ void main() {
       expect(env.fakeModel!.requestedIds, [
         TranscriptionModelCatalog.defaultModelId,
       ]);
-      await tap.write(pcm16(200));
+      await tap.write(_speechPcm());
       await tap.drainAndWaitForReconnect();
       env.service.stopTake(88);
       final finalEvent = await finalFuture;
@@ -1527,7 +1571,7 @@ void main() {
             .timeout(const Duration(seconds: 5));
         env.service.startTake(77, fileId: 12);
         await tap.waitForClients(1);
-        await tap.write(pcm16(200));
+        await tap.write(_speechPcm());
         await tap.drainAndWaitForReconnect();
         env.service.stopTake(77);
         final finalEvent = await finalFuture;
@@ -1680,7 +1724,7 @@ void main() {
       );
       expect(env.engine.keepReadyDuringRecording, isTrue);
       expect(_argValue(env.rig!.launches.single, '--idle-timeout'), '0');
-      await tap.write(pcm16(200));
+      await tap.write(_speechPcm());
       await tap.drainAndWaitForReconnect();
 
       final first = env.rig!.processes.single;
@@ -1769,7 +1813,7 @@ void main() {
             env.engine.health.value.state == TranscriptionEngineState.ready,
         reason: 'initial helper ready',
       );
-      await tap.write(pcm16(200));
+      await tap.write(_speechPcm());
       await tap.drainAndWaitForReconnect();
 
       env.rig!.processes.single.finish(1);
@@ -1835,7 +1879,7 @@ void main() {
         () => env.service.health.value == AsrServiceHealth.ready,
         reason: 'take session ready',
       );
-      await tap.write(pcm16(200));
+      await tap.write(_speechPcm());
       await tap.drainAndWaitForReconnect();
       env.service.stopTake(303);
 
@@ -1912,7 +1956,7 @@ void main() {
         () => env.service.health.value == AsrServiceHealth.ready,
         reason: 'second take session ready',
       );
-      await tap.write(pcm16(200));
+      await tap.write(_speechPcm());
       await tap.drainAndWaitForReconnect();
       env.service.stopTake(402);
       final finalEvent = await finalFuture;
@@ -1992,7 +2036,7 @@ void main() {
 
       env.service.startTake(501, fileId: 1);
       await tap.waitForClients(1);
-      await tap.write(pcm16(45000));
+      await tap.write(_speechPcm(milliseconds: 45000));
       await tap.drainAndWaitForReconnect();
       expect(env.service.health.value, isNot(AsrServiceHealth.ready));
       gate.complete();
@@ -2003,11 +2047,17 @@ void main() {
       env.service.stopTake(501);
       final finalEvent = await finalFuture;
 
-      expect(finalEvent.text, '冷启动完整');
-      final upload = env.server.inferenceBatches.single;
-      expect(upload.wav, isNotNull);
+      expect(finalEvent.text, contains('冷启动完整'));
+      final uploads = env.server.inferenceBatches;
+      expect(uploads.length, greaterThan(1));
+      var uploadedAudioBytes = 0;
+      for (final upload in uploads) {
+        expect(upload.wav, isNotNull);
+        expect(upload.headers['x-d3200-priority'], <String>['live']);
+        uploadedAudioBytes += upload.wav!.dataLength;
+      }
       expect(
-        upload.wav!.dataLength,
+        uploadedAudioBytes,
         greaterThan(1350 * 1024),
         reason: '2 MiB prelude must retain >1 MiB of 16 kHz pre-roll audio',
       );
@@ -2046,7 +2096,7 @@ void main() {
           () => env.service.health.value == AsrServiceHealth.ready,
           reason: 'queued take started after probe success',
         );
-        await tap.write(pcm16(200));
+        await tap.write(_speechPcm());
         await tap.drainAndWaitForReconnect();
         env.service.stopTake(601);
         final finalEvent = await finalFuture;
@@ -2081,7 +2131,7 @@ void main() {
           () => env.service.health.value == AsrServiceHealth.ready,
           reason: 'queued take started after start success',
         );
-        await tap.write(pcm16(200));
+        await tap.write(_speechPcm());
         await tap.drainAndWaitForReconnect();
         env.service.stopTake(602);
         final finalEvent = await finalFuture;
@@ -2122,6 +2172,7 @@ void main() {
         expect(env.server.inferenceRequests, 1);
         final upload = env.server.inferenceBatches.single;
         expect(upload.wav, isNotNull);
+        expect(upload.headers['x-d3200-priority'], <String>['offline']);
         expect(upload.wav!.dataLength, pcm.length);
         expect(
           upload.wav!.duration,
@@ -2231,7 +2282,7 @@ void main() {
         () => env.service.health.value == AsrServiceHealth.ready,
         reason: 'first take ready',
       );
-      await tap.write(pcm16(200));
+      await tap.write(_speechPcm());
       await tap.drainAndWaitForReconnect();
       env.service.stopTake(701);
       await waitUntil(
@@ -2268,7 +2319,7 @@ void main() {
         () => env.service.health.value == AsrServiceHealth.ready,
         reason: 'second take ready from failed state',
       );
-      await tap.write(pcm16(200));
+      await tap.write(_speechPcm());
       await tap.drainAndWaitForReconnect();
       env.service.stopTake(702);
       final finalEvent = await secondFinal;
@@ -2292,7 +2343,7 @@ void main() {
       await waitUntil(() => !env.engine.keepReadyDuringRecording);
     });
 
-    test('chunk queue overflow marks a local take incomplete instead of emitting a final with a hole', () async {
+    test('queued local speech segments are not dropped behind a slow upload', () async {
       final tap = await FakePcmTap.start();
       final env = await _boot(
         tap: tap,
@@ -2310,12 +2361,17 @@ void main() {
         if (upload.index == 0) await gate.future;
       };
       var served = 0;
-      env.server.transcriptionText = (_) => '段${served++}';
+      env.server.transcriptionText = (_) => 'seg${served++}';
       await env.service.loadSettings();
       env.service.startLocalEngineOnDemand();
       final events = <AsrEvent>[];
       final sub = env.service.events.listen(events.add);
       addTearDown(sub.cancel);
+      final finalFuture = env.service.events
+          .firstWhere(
+            (event) => event.isFinal && event.takeToken == 711,
+          )
+          .timeout(const Duration(seconds: 5));
 
       env.service.startTake(711, fileId: 1);
       await tap.waitForClients(1);
@@ -2323,44 +2379,40 @@ void main() {
         () => env.service.health.value == AsrServiceHealth.ready,
         reason: 'take ready',
       );
-      // Drive one chunk per 1 s tick: the first upload stays blocked so
-      // consecutive chunks fill the bounded pending queue until the oldest
-      // is dropped.
-      for (var i = 0; i < 12; i++) {
-        if (env.logs.any((line) => line.contains('批量待发队列已满'))) break;
-        await tap.write(pcm16(20));
-        await Future<void>.delayed(const Duration(milliseconds: 1100));
+      final cycle = Uint8List.fromList(<int>[
+        ..._speechPcm(),
+        ...pcm16(760, amplitude: 0),
+      ]);
+      for (var index = 0; index < 3; index++) {
+        await tap.write(cycle);
       }
+      await tap.drainAndWaitForReconnect();
       await waitUntil(
-        () => env.logs.any((line) => line.contains('批量待发队列已满')),
+        () => env.server.inferenceRequests == 1,
         timeout: const Duration(seconds: 3),
-        reason: 'pending chunk queue overflowed',
+        reason: 'first committed segment reached the slow upload',
       );
       gate.complete();
-      // 10 chunks were produced; one was dropped, so 9 uploads reach the
-      // server (the in-flight one plus the 8 still queued).
       await waitUntil(
-        () => env.server.inferenceRequests == 9,
+        () => env.server.inferenceRequests == 3,
         timeout: const Duration(seconds: 5),
-        reason: 'queued chunks drained after overflow',
+        reason: 'all queued segments drained without drops',
       );
-      final incompleteFuture = env.service.events
-          .firstWhere(
-            (event) =>
-                event.takeToken == 711 &&
-                event.isError &&
-                event.code == AsrErrorKeys.localTranscriptionIncomplete,
-          )
-          .timeout(const Duration(seconds: 5));
+      for (final upload in env.server.inferenceBatches) {
+        expect(upload.headers['x-d3200-priority'], <String>['live']);
+      }
       env.service.stopTake(711);
-      await incompleteFuture;
+      final finalEvent = await finalFuture;
+      expect(finalEvent.text, 'seg0 seg1 seg2');
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(
-        events.where((event) => event.takeToken == 711 && event.isFinal),
+        events.where(
+          (event) =>
+              event.takeToken == 711 &&
+              event.code == AsrErrorKeys.localTranscriptionIncomplete,
+        ),
         isEmpty,
-        reason: 'a dropped chunk must not produce a normal final',
       );
-      expect(env.service.health.value, AsrServiceHealth.failed);
     });
 
     test(
@@ -2388,13 +2440,18 @@ void main() {
           () => env.service.health.value == AsrServiceHealth.ready,
           reason: 'take ready',
         );
-        await tap.write(pcm16(20));
+        await tap.write(
+          Uint8List.fromList(<int>[
+            ..._speechPcm(),
+            ...pcm16(760, amplitude: 0),
+          ]),
+        );
         await waitUntil(
           () => env.server.inferenceRequests == 1,
           timeout: const Duration(seconds: 4),
-          reason: 'chunk timer dispatched the first upload',
+          reason: 'natural pause dispatched the first segment upload',
         );
-        // No tail audio is buffered: stop must wait on the in-flight chunk
+        // No tail audio is buffered: stop must wait on the in-flight segment
         // chain alone and mark the local take incomplete when it times out.
         env.service.stopTake(712);
         await waitUntil(
@@ -2405,7 +2462,7 @@ void main() {
                 event.code == AsrErrorKeys.localTranscriptionIncomplete,
           ),
           timeout: const Duration(seconds: 3),
-          reason: 'first stopBatch timeout marked incomplete',
+          reason: 'first local stream stop timeout marked incomplete',
         );
         await Future<void>.delayed(const Duration(milliseconds: 20));
         expect(
@@ -2437,7 +2494,7 @@ void main() {
         () => env.service.health.value == AsrServiceHealth.ready,
         reason: 'take ready',
       );
-      await tap.write(pcm16(200));
+      await tap.write(_speechPcm());
       await tap.drainAndWaitForReconnect();
       env.service.stopTake(713);
       await waitUntil(
@@ -2481,7 +2538,7 @@ void main() {
           () => env.service.health.value == AsrServiceHealth.ready,
           reason: 'take ready',
         );
-        await tap.write(pcm16(200));
+        await tap.write(_speechPcm());
         await tap.drainAndWaitForReconnect();
         env.service.stopTake(714);
         await waitUntil(
@@ -2528,7 +2585,7 @@ void main() {
         () => env.service.health.value == AsrServiceHealth.ready,
         reason: 'take ready',
       );
-      await tap.write(pcm16(200));
+      await tap.write(_speechPcm());
       await tap.drainAndWaitForReconnect();
       env.service.stopTake(715);
       await waitUntil(
@@ -2572,7 +2629,7 @@ void main() {
         () => env.service.health.value == AsrServiceHealth.ready,
         reason: 'take ready',
       );
-      await tap.write(pcm16(200));
+      await tap.write(_speechPcm());
       await tap.drainAndWaitForReconnect();
       env.service.stopTake(716);
       await waitUntil(
@@ -2637,7 +2694,7 @@ void main() {
               env.engine.health.value.state == TranscriptionEngineState.ready,
           reason: 'initial helper ready',
         );
-        await tap.write(pcm16(200));
+        await tap.write(_speechPcm());
         await tap.drainAndWaitForReconnect();
 
         env.rig!.processes.single.finish(1);
@@ -2744,7 +2801,7 @@ void main() {
           () => env.service.health.value == AsrServiceHealth.ready,
           reason: 'second take ready',
         );
-        await tap.write(pcm16(200));
+        await tap.write(_speechPcm());
         await tap.drainAndWaitForReconnect();
         env.service.stopTake(722);
         final finalEvent = await secondFinal;
@@ -2782,7 +2839,7 @@ void main() {
             () => env.service.health.value == AsrServiceHealth.ready,
             reason: 'take $token ready',
           );
-          await tap.write(pcm16(200));
+          await tap.write(_speechPcm());
           await tap.drainAndWaitForReconnect();
           env.service.stopTake(token);
           await finalFuture;
@@ -2803,6 +2860,423 @@ void main() {
         expect(env.engine.health.value.state, TranscriptionEngineState.ready);
       },
     );
+  });
+
+  group('local MLX streaming segmentation', () {
+    test('skips silence and uploads pre-roll with a natural pause segment', () async {
+      final tap = await FakePcmTap.start();
+      final env = await _boot(
+        tap: tap,
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+      );
+      addTearDown(env.dispose);
+      env.server.transcriptionText = (_) => '自然停顿';
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final finalFuture = env.service.events
+          .firstWhere((event) => event.isFinal && event.takeToken == 801)
+          .timeout(const Duration(seconds: 5));
+
+      env.service.startTake(801, fileId: 1);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'take ready',
+      );
+
+      // Pure silence never calls the backend.
+      await tap.write(pcm16(2000));
+      await tap.drainAndWaitForReconnect();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(env.server.inferenceRequests, 0);
+
+      // 500 ms silence pre-roll + 1 s speech + 760 ms silence commits at the
+      // natural pause, before stop is called, and includes 200 ms pre-roll.
+      await tap.write(
+        Uint8List.fromList(<int>[
+          ...pcm16(500),
+          ..._speechPcm(),
+          ...pcm16(760, amplitude: 0),
+        ]),
+      );
+      await waitUntil(
+        () => env.server.inferenceRequests == 1,
+        timeout: const Duration(seconds: 4),
+        reason: 'natural pause submitted the segment immediately',
+      );
+      final upload = env.server.inferenceBatches.single;
+      expect(upload.headers['x-d3200-priority'], <String>['live']);
+      expect(upload.headers['x-d3200-token'], <String>[_testToken]);
+      expect(upload.wav, isNotNull);
+      expect(upload.wav!.duration.inMilliseconds, inInclusiveRange(1250, 1420));
+      env.service.stopTake(801);
+      final finalEvent = await finalFuture;
+      expect(finalEvent.text, '自然停顿');
+      expect(env.server.inferenceRequests, 1);
+    });
+
+    test('draft previews are single-slot latest-wins and replaced on commit without duplication', () async {
+      final tap = await FakePcmTap.start();
+      final client = _PriorityTrackingHttpClient();
+      final env = await _boot(
+        tap: tap,
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+        httpClient: client,
+      );
+      addTearDown(env.dispose);
+      final firstDraftGate = Completer<void>();
+      addTearDown(() {
+        if (!firstDraftGate.isCompleted) firstDraftGate.complete();
+      });
+      var draftCount = 0;
+      env.server.transcriptionGate = (upload) async {
+        if (upload.headers['x-d3200-priority']?.first !=
+            AsrPriorityHeader.draft) {
+          return;
+        }
+        draftCount++;
+        if (draftCount == 1) await firstDraftGate.future;
+      };
+      env.server.transcriptionText = (upload) {
+        final priority = upload.headers['x-d3200-priority']?.first;
+        if (priority == AsrPriorityHeader.draft) {
+          return upload.index == 0 ? 'draft-old' : 'draft-new';
+        }
+        return 'live-formatted';
+      };
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final events = <AsrEvent>[];
+      final sub = env.service.events.listen(events.add);
+      addTearDown(sub.cancel);
+      final finalFuture = env.service.events
+          .firstWhere((event) => event.isFinal && event.takeToken == 802)
+          .timeout(const Duration(seconds: 6));
+
+      env.service.startTake(802, fileId: 2);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'take ready',
+      );
+
+      await tap.write(_speechPcm(milliseconds: 4000));
+      await waitUntil(
+        () => env.server.inferenceRequests == 1,
+        timeout: const Duration(seconds: 4),
+        reason: '4 s speech requested the first draft',
+      );
+      expect(client.activeDrafts, 1);
+
+      // 3 s more speech triggers a newer draft while the first is still in
+      // flight: the old draft is aborted, latest wins, at most one draft runs.
+      await tap.write(_speechPcm(milliseconds: 3000));
+      await waitUntil(
+        () => env.server.inferenceRequests == 2,
+        timeout: const Duration(seconds: 4),
+        reason: 'latest draft request reached the server',
+      );
+      await waitUntil(
+        () => events.any(
+          (event) =>
+              event.takeToken == 802 &&
+              event.isPartial &&
+              event.text == 'draft-new',
+        ),
+        timeout: const Duration(seconds: 4),
+        reason: 'latest draft preview emitted',
+      );
+      expect(client.maxActiveDrafts, 1);
+      expect(client.draftSends, 2);
+      firstDraftGate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(
+        events.any(
+          (event) =>
+              event.takeToken == 802 &&
+              event.isPartial &&
+              event.text == 'draft-old',
+        ),
+        isFalse,
+        reason: 'stale draft response must be ignored',
+      );
+
+      // Natural pause commits the full segment: draft is replaced by committed
+      // text, never appended or duplicated.
+      await tap.write(pcm16(760, amplitude: 0));
+      await waitUntil(
+        () => events.any(
+          (event) =>
+              event.takeToken == 802 &&
+              event.isPartial &&
+              event.text == 'live-formatted',
+        ),
+        timeout: const Duration(seconds: 4),
+        reason: 'formal segment replaced the draft preview',
+      );
+      final partials = events
+          .where((event) => event.takeToken == 802 && event.isPartial)
+          .map((event) => event.text)
+          .toList();
+      expect(partials.where((text) => text == 'draft-new').length, 1);
+      expect(partials.where((text) => text == 'live-formatted').length, 1);
+      expect(
+        partials.any(
+          (text) => text!.contains('draft-new') && text.contains('live-formatted'),
+        ),
+        isFalse,
+        reason: 'draft text is never appended into committed text',
+      );
+      final liveUpload = env.server.inferenceBatches.firstWhere(
+        (upload) => upload.headers['x-d3200-priority']?.first == 'live',
+      );
+      expect(liveUpload.wav!.duration.inMilliseconds, greaterThan(6900));
+      expect(client.liveSends, 1);
+
+      env.service.stopTake(802);
+      final finalEvent = await finalFuture;
+      expect(finalEvent.text, 'live-formatted');
+    });
+
+    test('Qwen3 requests append previous committed tail to capped context', () async {
+      final tap = await FakePcmTap.start();
+      final env = await _boot(
+        tap: tap,
+        profile: _localProfile(
+          extraOptions: const <String, Object?>{
+            AsrLocalEngineOptions.optionContext: '  术语  热词  ',
+          },
+        ),
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+      );
+      addTearDown(env.dispose);
+      var calls = 0;
+      env.server.transcriptionText = (upload) {
+        calls++;
+        return calls == 1 ? '第一句结尾ABC' : '第二句';
+      };
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final finalFuture = env.service.events
+          .firstWhere((event) => event.isFinal && event.takeToken == 803)
+          .timeout(const Duration(seconds: 6));
+
+      env.service.startTake(803, fileId: 3);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'take ready',
+      );
+      final cycle = Uint8List.fromList(<int>[
+        ..._speechPcm(),
+        ...pcm16(760, amplitude: 0),
+      ]);
+      await tap.write(cycle);
+      await waitUntil(
+        () => env.server.inferenceRequests == 1,
+        timeout: const Duration(seconds: 4),
+      );
+      await tap.write(cycle);
+      await waitUntil(
+        () => env.server.inferenceRequests == 2,
+        timeout: const Duration(seconds: 4),
+      );
+      env.service.stopTake(803);
+      final finalEvent = await finalFuture;
+
+      final first = env.server.inferenceBatches[0];
+      final second = env.server.inferenceBatches[1];
+      expect(first.fields['context'], '术语  热词');
+      expect(second.fields['context'], contains('术语  热词'));
+      expect(second.fields['context'], endsWith('第一句结尾ABC'));
+      expect(first.headers['x-d3200-priority'], <String>['live']);
+      expect(second.headers['x-d3200-priority'], <String>['live']);
+      expect(finalEvent.text, '第一句结尾ABC第二句');
+    });
+
+    test('context stays within UTF-8 cap and non-context models omit it', () async {
+      final tap = await FakePcmTap.start();
+      final env = await _boot(
+        tap: tap,
+        profile: _localProfile(
+          extraOptions: <String, Object?>{
+            AsrLocalEngineOptions.optionContext: '热词' * 400,
+          },
+        ),
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+      );
+      addTearDown(env.dispose);
+      var calls = 0;
+      env.server.transcriptionText = (upload) {
+        calls++;
+        return calls == 1 ? '${'x' * 60}末尾' : '后续';
+      };
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final finalFuture = env.service.events
+          .firstWhere((event) => event.isFinal && event.takeToken == 804)
+          .timeout(const Duration(seconds: 6));
+      env.service.startTake(804, fileId: 4);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'take ready',
+      );
+      final cycle = Uint8List.fromList(<int>[
+        ..._speechPcm(),
+        ...pcm16(760, amplitude: 0),
+      ]);
+      await tap.write(cycle);
+      await waitUntil(
+        () => env.server.inferenceRequests == 1,
+        timeout: const Duration(seconds: 4),
+      );
+      await tap.write(cycle);
+      await waitUntil(
+        () => env.server.inferenceRequests == 2,
+        timeout: const Duration(seconds: 4),
+      );
+      env.service.stopTake(804);
+      await finalFuture;
+      for (final upload in env.server.inferenceBatches) {
+        final context = upload.fields['context'] ?? '';
+        expect(
+          utf8.encode(context).length,
+          lessThanOrEqualTo(AsrLocalEngineOptions.maxContextBytes),
+        );
+      }
+      final secondContext = env.server.inferenceBatches[1].fields['context']!;
+      expect(secondContext, endsWith('末尾'));
+      expect(utf8.decode(utf8.encode(secondContext)), secondContext);
+
+      final whisperTap = await FakePcmTap.start();
+      final whisper = TranscriptionModelCatalog.byId(
+        'whisper-large-v3-turbo-asr-8bit',
+      )!;
+      final whisperEnv = await _boot(
+        tap: whisperTap,
+        profile: _localProfile(
+          modelId: whisper.id,
+          extraOptions: const <String, Object?>{
+            AsrLocalEngineOptions.optionContext: 'ignored context',
+          },
+        ),
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+      );
+      addTearDown(whisperEnv.dispose);
+      whisperEnv.fakeModel!.markReady(whisper.id);
+      whisperEnv.server.transcriptionText = (_) => '无上下文';
+      await whisperEnv.service.loadSettings();
+      whisperEnv.service.startLocalEngineOnDemand();
+      final whisperFinal = whisperEnv.service.events
+          .firstWhere((event) => event.isFinal && event.takeToken == 805)
+          .timeout(const Duration(seconds: 6));
+      whisperEnv.service.startTake(805, fileId: 5);
+      await whisperTap.waitForClients(1);
+      await waitUntil(
+        () => whisperEnv.service.health.value == AsrServiceHealth.ready,
+        reason: 'whisper take ready',
+      );
+      await whisperTap.write(
+        Uint8List.fromList(<int>[
+          ..._speechPcm(),
+          ...pcm16(760, amplitude: 0),
+        ]),
+      );
+      await waitUntil(
+        () => whisperEnv.server.inferenceRequests == 1,
+        timeout: const Duration(seconds: 4),
+      );
+      whisperEnv.service.stopTake(805);
+      await whisperFinal;
+      final upload = whisperEnv.server.inferenceBatches.single;
+      expect(upload.fields.containsKey('context'), isFalse);
+      expect(upload.headers['x-d3200-priority'], <String>['live']);
+    });
+
+    test('RTF backpressure pauses drafts and relaxes pause cadence', () async {
+      final tap = await FakePcmTap.start();
+      final env = await _boot(
+        tap: tap,
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+      );
+      addTearDown(env.dispose);
+      env.server.transcriptionDelay = const Duration(milliseconds: 900);
+      var calls = 0;
+      env.server.transcriptionText = (_) => '段${calls++}';
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final events = <AsrEvent>[];
+      final sub = env.service.events.listen(events.add);
+      addTearDown(sub.cancel);
+      final finalFuture = env.service.events
+          .firstWhere((event) => event.isFinal && event.takeToken == 806)
+          .timeout(const Duration(seconds: 8));
+      env.service.startTake(806, fileId: 6);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'take ready',
+      );
+
+      await tap.write(
+        Uint8List.fromList(<int>[
+          ..._speechPcm(),
+          ...pcm16(760, amplitude: 0),
+        ]),
+      );
+      await waitUntil(
+        () => events.any(
+          (event) =>
+              event.takeToken == 806 &&
+              event.isPartial &&
+              event.text == '段0',
+        ),
+        timeout: const Duration(seconds: 4),
+        reason: 'first slow segment completed and raised RTF',
+      );
+      expect(env.server.inferenceRequests, 1);
+
+      // Long speech would normally emit drafts, but RTF >= 0.65 suppresses
+      // them; no draft reaches the backend.
+      await tap.write(_speechPcm(milliseconds: 4000));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(env.server.inferenceRequests, 1);
+      expect(
+        env.server.inferenceBatches
+            .where((upload) => upload.headers['x-d3200-priority']?.first == 'draft'),
+        isEmpty,
+      );
+
+      // 720 ms pause is below the relaxed 1000 ms commit cadence.
+      await tap.write(pcm16(720, amplitude: 0));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(env.server.inferenceRequests, 1);
+      // Reaching 1000 ms commits the formal segment.
+      await tap.write(pcm16(300, amplitude: 0));
+      await waitUntil(
+        () => env.server.inferenceRequests == 2,
+        timeout: const Duration(seconds: 4),
+        reason: 'relaxed pause committed the formal segment',
+      );
+      env.service.stopTake(806);
+      final finalEvent = await finalFuture;
+      expect(finalEvent.text, '段0段1');
+      expect(env.server.inferenceBatches.every(
+        (upload) => upload.headers['x-d3200-priority']?.first == 'live',
+      ), isTrue);
+    });
   });
 
   group('local engine lifecycle regressions', () {

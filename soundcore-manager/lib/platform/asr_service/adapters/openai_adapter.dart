@@ -48,6 +48,7 @@ class AsrOpenAiAdapter implements AsrProviderAdapter {
     AsrProfile profile,
     AsrSecretBundle secret, {
     required Uint8List wav16k,
+    AsrRequestPriority priority = AsrRequestPriority.offline,
   }) {
     final baseUrl = profile.baseUrl.trim().isEmpty
         ? defaultBaseUrl

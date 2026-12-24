@@ -26,43 +26,48 @@ class AppNavigationRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final controller = context.watch<RecorderController>();
     final l = context.l10n;
-    return Container(
-      key: const ValueKey('app-navigation-rail'),
-      width: AppLayout.railWidth,
-      color: AppColors.bgSidebar,
-      child: SafeArea(
-        child: Column(
-          children: [
-            const SizedBox(height: AppSpacing.sm),
-            _RailItem(
-              key: const ValueKey('nav-home'),
-              icon: Icons.home_rounded,
-              label: l.navHome,
-              selected: index == 0,
-              onTap: () => onSelect(0),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            _RailItem(
-              key: const ValueKey('nav-device'),
-              icon: Icons.devices_rounded,
-              label: l.navDevice,
-              selected: index == 1,
-              onTap: () => onSelect(1),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            _RailItem(
-              key: const ValueKey('nav-settings'),
-              icon: Icons.settings_rounded,
-              label: l.navSettings,
-              selected: index == 2,
-              onTap: () => onSelect(2),
-            ),
-            const Spacer(),
-            _RailRecordControl(controller: controller),
-            const SizedBox(height: AppSpacing.lg),
-          ],
+    return Selector<RecorderController, bool>(
+      selector: (_, controller) => controller.canStartRecording,
+      builder: (context, canStart, _) => Container(
+        key: const ValueKey('app-navigation-rail'),
+        width: AppLayout.railWidth,
+        color: AppColors.bgSidebar,
+        child: SafeArea(
+          child: Column(
+            children: [
+              const SizedBox(height: AppSpacing.sm),
+              _RailItem(
+                key: const ValueKey('nav-home'),
+                icon: Icons.home_rounded,
+                label: l.navHome,
+                selected: index == 0,
+                onTap: () => onSelect(0),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              _RailItem(
+                key: const ValueKey('nav-device'),
+                icon: Icons.devices_rounded,
+                label: l.navDevice,
+                selected: index == 1,
+                onTap: () => onSelect(1),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              _RailItem(
+                key: const ValueKey('nav-settings'),
+                icon: Icons.settings_rounded,
+                label: l.navSettings,
+                selected: index == 2,
+                onTap: () => onSelect(2),
+              ),
+              const Spacer(),
+              _RailRecordControl(
+                controller: context.read<RecorderController>(),
+                enabled: canStart,
+              ),
+              const SizedBox(height: AppSpacing.lg),
+            ],
+          ),
         ),
       ),
     );
@@ -71,13 +76,13 @@ class AppNavigationRail extends StatelessWidget {
 
 /// The rail's single record entry: a 36 pt circular button.
 class _RailRecordControl extends StatelessWidget {
-  const _RailRecordControl({required this.controller});
+  const _RailRecordControl({required this.controller, required this.enabled});
 
   final RecorderController controller;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
-    final enabled = controller.canStartRecording;
     final l = context.l10n;
     return IconButton(
       key: const ValueKey('rail-record-control'),

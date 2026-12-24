@@ -61,10 +61,12 @@ protocol TranscriptionBackend: AnyObject {
     func load(modelPath: String) throws
     func warmup() throws
     func transcribe(samples: [Float], language: String?, context: String) throws -> BackendTranscription
+    func releaseCaches()
 }
 
 extension TranscriptionBackend {
     func warmup() throws {}
+    func releaseCaches() {}
 }
 
 /// Decoding cap for a single native chunk of each model family. Whisper and

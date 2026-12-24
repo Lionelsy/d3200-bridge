@@ -26,6 +26,7 @@ import 'asr_service/adapters/inference_adapter.dart';
 import 'asr_service/adapters/openai_adapter.dart';
 import 'asr_service/adapters/xfyun_iat_adapter.dart';
 import 'asr_service/adapters/xfyun_lfasr_adapter.dart';
+import 'asr_service/local_stream_segmenter.dart';
 import 'asr_secret_bundle.dart';
 import 'asr_secret_bundle_store.dart';
 import 'asr_secret_store.dart';

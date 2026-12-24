@@ -77,6 +77,22 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   bool _batchIncomplete = false;
   static const int _maxBatchPendingChunks = 8;
 
+  // Local streaming mode (16 kHz PCM16 fed to a VAD segmenter).
+  bool _localStreamMode = false;
+  LocalStreamSegmenter? _localSegmenter;
+  bool _localStreamIncomplete = false;
+  String _localCommittedText = '';
+  String _localDraftText = '';
+  String _lastLocalPreview = '';
+  final ListQueue<Uint8List> _localSegmentQueue = ListQueue<Uint8List>();
+  bool _localSegmentLoopActive = false;
+  Future<void> _localSegmentChain = Future<void>.value();
+  AsrRequestAbort? _localLiveAbort;
+  AsrRequestAbort? _localDraftAbort;
+  int _localDraftGeneration = 0;
+  int _localDraftInFlightId = 0;
+  Uint8List? _pendingDraftPcm;
+
   // Audio (PcmTap loopback).
   Socket? _audio;
   Timer? _audioReconnect;
@@ -180,6 +196,9 @@ class _ProfileTakeSession implements _TakeSessionHandle {
           _startLfasrBatch();
           return;
         }
+      } else if (AsrLocalEngineProfile.matches(profile)) {
+        _startLocalStream();
+        return;
       } else if (adapter.capabilities.supportsBatch &&
           (profile.mode == AsrMode.batch ||
               service._transport == _Transport.batch ||
@@ -217,6 +236,350 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     if (pending.isNotEmpty) _batchBuffer.add(pending);
     _startChunkTimer();
     service._sessionReady(this);
+  }
+
+  void _startLocalStream() {
+    if (_finished || _stopping || _aborted) return;
+    // Keep _batchMode for transportLabel/health compatibility (batch helper
+    // surface), while local streaming bypasses the fixed chunk timer.
+    _batchMode = true;
+    _localStreamMode = true;
+    final pending = _stream.takeWithDangling();
+    final segmenter = LocalStreamSegmenter(
+      onSegment: _enqueueLocalSegment,
+      onDraft: _onLocalDraft,
+    );
+    _localSegmenter = segmenter;
+    if (pending.isNotEmpty) {
+      segmenter.addPcm16(pending);
+    }
+    service._sessionReady(this);
+  }
+
+  void _onLocalDraft(Uint8List pcm16) {
+    if (_finished ||
+        _aborted ||
+        _stopping ||
+        _paused ||
+        _localStreamIncomplete ||
+        pcm16.isEmpty) {
+      return;
+    }
+    if (!_canStartLocalDraft()) return;
+    if (_localDraftInFlightId != 0) {
+      _pendingDraftPcm = pcm16;
+      _localDraftGeneration++;
+      final abort = _localDraftAbort;
+      _localDraftAbort = null;
+      abort?.abort();
+      return;
+    }
+    unawaited(_startLocalDraft(pcm16));
+  }
+
+  bool _canStartLocalDraft() {
+    if (_finished || _aborted || _stopping || _paused) return false;
+    if (_localStreamIncomplete || _secret == null) return false;
+    if (_localSegmentLoopActive || _localSegmentQueue.isNotEmpty) {
+      return false;
+    }
+    if (_localSegmenter?.isBackpressured ?? false) return false;
+    return true;
+  }
+
+  Future<void> _startLocalDraft(Uint8List pcm16) async {
+    if (!_canStartLocalDraft()) return;
+    final secret = _secret!;
+    final generation = ++_localDraftGeneration;
+    _localDraftInFlightId = generation;
+    final abort = AsrRequestAbort();
+    _localDraftAbort = abort;
+    bool isCurrent() =>
+        generation == _localDraftGeneration &&
+        identical(_localDraftAbort, abort) &&
+        !abort.isAborted &&
+        !_finished &&
+        !_aborted &&
+        !_stopping;
+    try {
+      final wav = buildWav16k(pcm16);
+      final request = _buildLocalRequest(
+        secret,
+        wav,
+        priority: AsrRequestPriority.draft,
+      );
+      final stopwatch = Stopwatch()..start();
+      Future<AsrHttpResult> sendDraft() => service._httpClient.send(
+        request,
+        timeout: Duration(milliseconds: profile.timeoutMs),
+        abort: abort,
+      );
+      final response = await service._localEngineService.trackRequest(
+        sendDraft,
+      );
+      stopwatch.stop();
+      if (!isCurrent()) return;
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return;
+      }
+      final text = adapter.parseBatchResponse(
+        response.statusCode,
+        response.headers,
+        response.text,
+      );
+      if (!isCurrent()) return;
+      _observeLocalInference(stopwatch.elapsedMilliseconds, pcm16.length);
+      if (!isCurrent()) return;
+      if (_localSegmenter?.isBackpressured ?? false) {
+        if (_localDraftText.isNotEmpty) {
+          _localDraftText = '';
+          _emitLocalPreview();
+        }
+        return;
+      }
+      _localDraftText = text;
+      _emitLocalPreview();
+    } on AsrRequestCancelledException {
+      return;
+    } on AsrProviderException {
+      return;
+    } on AsrTransportException {
+      return;
+    } catch (_) {
+      return;
+    } finally {
+      // If a newer draft took over the slot, it owns the abort removed above.
+      if (identical(_localDraftAbort, abort)) {
+        _localDraftAbort = null;
+      }
+      if (_localDraftInFlightId == generation) {
+        _localDraftInFlightId = 0;
+        final pending = _pendingDraftPcm;
+        _pendingDraftPcm = null;
+        if (pending != null && _canStartLocalDraft()) {
+          unawaited(_startLocalDraft(pending));
+        }
+      }
+    }
+  }
+
+  void _dropLocalDraft({required bool emitCommitted}) {
+    _localDraftGeneration++;
+    _pendingDraftPcm = null;
+    final abort = _localDraftAbort;
+    _localDraftAbort = null;
+    abort?.abort();
+    final hadDraft = _localDraftText.isNotEmpty;
+    _localDraftText = '';
+    if (emitCommitted && hadDraft) _emitLocalPreview();
+  }
+
+  void _emitLocalPreview() {
+    if (_finished || _aborted || _finalEmitted) return;
+    final combined = joinAsrText(_localCommittedText, _localDraftText);
+    if (combined == _lastLocalPreview) return;
+    _lastLocalPreview = combined;
+    if (combined.isNotEmpty) service._emitPartial(this, combined);
+  }
+
+  String _localRequestContext() {
+    if (!AsrLocalEngineProfile.supportsContext(profile)) return '';
+    final hotwords = AsrLocalEngineProfile.contextOf(profile);
+    return buildLocalStreamContext(
+      hotwords: hotwords,
+      previousText: _localCommittedText,
+      maxBytes: AsrLocalEngineOptions.maxContextBytes,
+    );
+  }
+
+  AsrBatchRequest _buildLocalRequest(
+    AsrSecretBundle secret,
+    Uint8List wav16k, {
+    required AsrRequestPriority priority,
+  }) {
+    var effectiveProfile = profile;
+    if (AsrLocalEngineProfile.supportsContext(profile)) {
+      final context = _localRequestContext();
+      if (context != AsrLocalEngineProfile.contextOf(profile)) {
+        effectiveProfile = profile.copyWith(
+          options: <String, Object?>{
+            ...profile.options,
+            AsrLocalEngineOptions.optionContext: context,
+          },
+        );
+      }
+    }
+    return adapter.buildBatch(
+      effectiveProfile,
+      secret,
+      wav16k: wav16k,
+      priority: priority,
+    );
+  }
+
+  void _observeLocalInference(int inferenceMs, int pcmBytes) {
+    final audioMs = pcmBytes ~/ 32;
+    if (audioMs <= 0) return;
+    _localSegmenter?.observeInference(
+      inferenceMs: inferenceMs,
+      audioMs: audioMs,
+    );
+  }
+
+  void _enqueueLocalSegment(Uint8List pcm16) {
+    if (_finished ||
+        _aborted ||
+        _finalEmitted ||
+        _localStreamIncomplete ||
+        pcm16.isEmpty) {
+      return;
+    }
+    _dropLocalDraft(emitCommitted: true);
+    _localSegmentQueue.add(pcm16);
+    _pumpLocalSegmentQueue();
+  }
+
+  void _pumpLocalSegmentQueue() {
+    if (_localSegmentLoopActive) return;
+    _localSegmentLoopActive = true;
+    final next = _localSegmentChain.then((_) => _drainLocalSegmentQueue());
+    _localSegmentChain = next.catchError((Object _) {});
+  }
+
+  Future<void> _drainLocalSegmentQueue() async {
+    try {
+      while (_localSegmentQueue.isNotEmpty) {
+        if (_aborted || _finalEmitted) return;
+        final pcm16 = _localSegmentQueue.removeFirst();
+        try {
+          await _postLocalSegment(pcm16);
+        } catch (error) {
+          _log('[ASR] local segment interrupted: $error');
+        }
+      }
+    } finally {
+      _localSegmentLoopActive = false;
+    }
+  }
+
+  Future<void> _postLocalSegment(Uint8List pcm16) async {
+    if (_finished || _aborted || _finalEmitted) return;
+    final secret = _secret;
+    if (secret == null) return;
+    final wav = buildWav16k(pcm16);
+    var retriedLocal = false;
+    while (true) {
+      if (_finished || _aborted || _finalEmitted) return;
+      final requestAbort = AsrRequestAbort();
+      _localLiveAbort = requestAbort;
+      bool stopped() =>
+          _aborted || _finished || _finalEmitted || requestAbort.isAborted;
+      try {
+        final request = _buildLocalRequest(
+          secret,
+          wav,
+          priority: AsrRequestPriority.live,
+        );
+        final stopwatch = Stopwatch()..start();
+        Future<AsrHttpResult> sendChunk() =>
+            service._httpClient.sendWithRetry(
+              request,
+              policy: retriedLocal
+                  ? const AsrRetryPolicy(maxAttempts: 1)
+                  : service._retryPolicy,
+              timeout: Duration(milliseconds: profile.timeoutMs),
+              abort: requestAbort,
+              shouldStop: stopped,
+              onRetry: (error, nextAttempt, delay) {
+                _log(
+                  '[ASR] 本地流式分段第 $nextAttempt 次尝试（${error.kind.name}'
+                  '${error.statusCode == null ? '' : ' ${error.statusCode}'}，'
+                  '等待 ${delay.inMilliseconds}ms）',
+                );
+              },
+              sleep: (delay) => _sleepUnlessAborted(delay, requestAbort),
+            );
+        final response = await service._localEngineService.trackRequest(
+          sendChunk,
+        );
+        stopwatch.stop();
+        final text = adapter.parseBatchResponse(
+          response.statusCode,
+          response.headers,
+          response.text,
+        );
+        if (stopped()) return;
+        _observeLocalInference(stopwatch.elapsedMilliseconds, pcm16.length);
+        if (text.isNotEmpty) {
+          _localCommittedText = joinAsrText(_localCommittedText, text);
+        }
+        _localDraftText = '';
+        _emitLocalPreview();
+        service._sessionReady(this);
+        return;
+      } on AsrRequestCancelledException {
+        return;
+      } on AsrProviderException catch (error) {
+        if (stopped()) return;
+        final l = AppL10n.current;
+        final message = service._renderAsrErrorKey(error.error.userMessageKey);
+        final safe = message.isEmpty ? l.settingsAsrErrorUnknown : message;
+        _log(
+          '[ASR] 本地流式分段失败 kind=${error.error.kind.name} '
+          'code=${sanitizeAsrProviderCode(error.error.providerCode) ?? "-"} '
+          'message=$safe',
+        );
+        if (!retriedLocal && _isRetryableLocalProviderError(error.error)) {
+          retriedLocal = true;
+          if (await _retryLocalEngineChunk()) continue;
+          if (stopped()) return;
+        }
+        _localStreamIncomplete = true;
+        if (error.error.kind == AsrProviderErrorKind.auth) {
+          service._sessionAuthFailed(this, safe);
+          unawaited(abort());
+        } else if (error.error.kind == AsrProviderErrorKind.notEnabled ||
+            error.error.kind == AsrProviderErrorKind.quota ||
+            error.error.kind == AsrProviderErrorKind.invalidRequest ||
+            error.error.kind == AsrProviderErrorKind.emptyAudio) {
+          service._sessionBatchFailed(this, safe);
+          service._emitError(this, error.error.userMessageKey);
+          unawaited(abort());
+        } else {
+          service._sessionBatchFailed(this, safe);
+          service._emitError(this, error.error.userMessageKey);
+        }
+        return;
+      } on AsrTransportException catch (error) {
+        if (stopped()) return;
+        final safe = service._redactSensitive(error.message);
+        _log('[ASR] 本地流式分段失败：$safe');
+        if (!retriedLocal && !error.isAuth && error.isRetryable) {
+          retriedLocal = true;
+          if (await _retryLocalEngineChunk()) continue;
+          if (stopped()) return;
+        }
+        _localStreamIncomplete = true;
+        if (error.isAuth) {
+          service._sessionAuthFailed(this, safe);
+          unawaited(abort());
+        } else {
+          service._sessionBatchFailed(this, safe);
+          service._emitError(this, 'batch_failed');
+        }
+        return;
+      } catch (error) {
+        if (stopped()) return;
+        final safe = service._redactSensitive('$error');
+        _log('[ASR] 本地流式分段异常：$safe');
+        _localStreamIncomplete = true;
+        service._sessionBatchFailed(this, safe);
+        service._emitError(this, 'batch_failed');
+        return;
+      } finally {
+        if (identical(_localLiveAbort, requestAbort)) _localLiveAbort = null;
+      }
+    }
   }
 
   void _startChunkTimer() {
@@ -681,6 +1044,10 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     _paused = true;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    if (_localStreamMode) {
+      _dropLocalDraft(emitCommitted: true);
+      return;
+    }
     if (!_lfasrBatchMode && !_batchMode) {
       _cleanupSession();
     } else if (_batchMode) {
@@ -694,6 +1061,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   void resume() {
     if (_finished || _aborted || _stopping || !_paused) return;
     _paused = false;
+    if (_localStreamMode) return;
     if (_lfasrBatchMode) return;
     if (_batchMode) {
       _startChunkTimer();
@@ -756,6 +1124,14 @@ class _ProfileTakeSession implements _TakeSessionHandle {
 
   void _onAudioData(Uint8List data) {
     if (_finished || _aborted || data.isEmpty || _paused) return;
+    if (_localStreamMode) {
+      final segmenter = _localSegmenter;
+      if (segmenter == null) return;
+      final pcm16 = _downsampler.process(data);
+      if (pcm16.isEmpty) return;
+      segmenter.addPcm16(pcm16);
+      return;
+    }
     if (_lfasrBatchMode) {
       final pcm16 = _downsampler.process(data);
       if (pcm16.isEmpty) return;
@@ -842,6 +1218,8 @@ class _ProfileTakeSession implements _TakeSessionHandle {
 
     if (_lfasrBatchMode && _streamAdapter == null) {
       await _stopLfasrBatch();
+    } else if (_localStreamMode) {
+      await _stopLocalStream();
     } else if (_batchMode) {
       await _stopBatch();
     } else {
@@ -890,6 +1268,29 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     if (_aborted) return;
     final text = _finalText ?? _lastPartial;
     _emitFinalOnce(text);
+  }
+
+  Future<void> _stopLocalStream() async {
+    _dropLocalDraft(emitCommitted: false);
+    _localSegmenter?.flush();
+    try {
+      await _localSegmentChain.timeout(finalTimeout);
+    } on TimeoutException {
+      _log('[ASR] 等待本地流式分段超时，标记转写不完整');
+      _localStreamIncomplete = true;
+    } catch (_) {}
+    if (_aborted) return;
+    if (_localStreamIncomplete) {
+      _localLiveAbort?.abort();
+      final l = AppL10n.current;
+      service._sessionBatchFailed(
+        this,
+        l.settingsAsrErrorLocalTranscriptionIncomplete,
+      );
+      service._emitError(this, AsrErrorKeys.localTranscriptionIncomplete);
+      return;
+    }
+    _emitFinalOnce(_localCommittedText);
   }
 
   Future<void> _stopBatch() async {
@@ -1074,6 +1475,13 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     _audioReconnect = null;
     _batchAbort?.abort();
     _lfasrAbort?.abort();
+    _localLiveAbort?.abort();
+    _localDraftGeneration++;
+    _pendingDraftPcm = null;
+    _localDraftAbort?.abort();
+    _localDraftAbort = null;
+    _localSegmenter = null;
+    _localSegmentQueue.clear();
     final audio = _audio;
     _audio = null;
     try {
@@ -1104,6 +1512,11 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     if (_finalEmitted || _aborted) return;
     _finalEmitted = true;
     _batchAbort?.abort();
+    _localLiveAbort?.abort();
+    _localDraftGeneration++;
+    _pendingDraftPcm = null;
+    _localDraftAbort?.abort();
+    _localDraftAbort = null;
     service._emitFinal(this, text);
   }
 

@@ -242,6 +242,7 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
                 profile,
                 bundle,
                 wav16k: buildWav16k(chunk),
+                priority: AsrRequestPriority.offline,
               );
               final response = await _httpClient.sendWithRetry(
                 request,
@@ -461,6 +462,7 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
                   profile,
                   bundle,
                   wav16k: buildWav16k(chunk),
+                  priority: AsrRequestPriority.offline,
                 );
                 final response = await _httpClient.sendWithRetry(
                   request,

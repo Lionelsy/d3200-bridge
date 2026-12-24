@@ -36,6 +36,7 @@ class AsrInferenceAdapter implements AsrProviderAdapter {
     AsrProfile profile,
     AsrSecretBundle secret, {
     required Uint8List wav16k,
+    AsrRequestPriority priority = AsrRequestPriority.offline,
   }) {
     final baseUrl = profile.baseUrl.trim().isEmpty
         ? defaultBaseUrl
@@ -74,6 +75,7 @@ class AsrInferenceAdapter implements AsrProviderAdapter {
     if (localEngineToken != null && localEngineToken.isNotEmpty) {
       headers[AsrLocalEngineOptions.tokenHeader] = localEngineToken;
     }
+    headers[AsrPriorityHeader.name] = AsrPriorityHeader.valueOf(priority);
     return AsrBatchRequest(
       method: 'POST',
       uri: endpoint.inferenceUri,

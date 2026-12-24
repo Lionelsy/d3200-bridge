@@ -1895,6 +1895,164 @@ func testMaxSecondsLimit() throws {
     }
 }
 
+private func rawInferencePayload(
+    wav: [UInt8],
+    token: String,
+    priority: String?,
+    path: String = "/inference"
+) -> [UInt8] {
+    let pieces = buildMultipart(wav: wav)
+    var head = "POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+    head += "X-D3200-Token: \(token)\r\n"
+    head += "Content-Type: \(pieces.contentType)\r\n"
+    head += "Content-Length: \(pieces.body.count)\r\n"
+    if let priority {
+        head += "X-D3200-Priority: \(priority)\r\n"
+    }
+    head += "\r\n"
+    var payload = Array(head.utf8)
+    payload.append(contentsOf: pieces.body)
+    return payload
+}
+
+func testInferenceSchedulerIntegration() throws {
+    let workspace = try TestWorkspace()
+    let model = try workspace.model("priority-model", modelType: "qwen3_asr", quantBits: 8)
+    let token = defaultTestToken
+
+    try withServer(
+        model: model,
+        token: token,
+        arguments: ["--idle-timeout", "30"],
+        environment: [
+            "PCM2TEXT_TEST_MAX_AUDIO_MS": "30000",
+            "PCM2TEXT_TEST_TRANSCRIBE_DELAY_MS": "400",
+            "PCM2TEXT_TEST_TRACE_START": "1",
+            "PCM2TEXT_TEST_TRACE_RELEASE": "1",
+        ]
+    ) { server in
+        let port = try server.waitReady()
+        let longWAV = buildWAV(pcm: tonePCM(seconds: 60.0))
+        let shortWAVData = shortWAV(seconds: 0.5)
+
+        // Offline A holds inference ownership across several chunks.
+        let socketA = try RawSocket(port: port)
+        defer { socketA.close() }
+        try socketA.send(rawInferencePayload(wav: longWAV, token: token, priority: "offline"))
+        guard server.waitForLine(timeout: 5.0, matching: { $0 == "pcm2text backend-start 1" }) != nil else {
+            CHECK(false, "offline A did not start first chunk")
+            return
+        }
+
+        // Offline B queues first, then live C queues behind it.
+        let socketB = try RawSocket(port: port)
+        defer { socketB.close() }
+        try socketB.send(rawInferencePayload(wav: shortWAVData, token: token, priority: nil))
+        sleepMilliseconds(120)
+        let socketC = try RawSocket(port: port)
+        defer { socketC.close() }
+        try socketC.send(rawInferencePayload(wav: shortWAVData, token: token, priority: "live"))
+
+        let responseC = try parseHTTPResponse(try socketC.readToEOF(timeout: 10))
+        let textC = try inferenceText(responseC, label: "live C")
+        let segmentsC = parseSegments(textC) ?? []
+        CHECK_EQUAL(segmentsC.count, 1, "live C single segment")
+        CHECK_EQUAL(segmentsC.first?.index, 2, "live C runs in offline A chunk gap")
+
+        let responseA = try parseHTTPResponse(try socketA.readToEOF(timeout: 10))
+        let textA = try inferenceText(responseA, label: "offline A")
+        let segmentsA = parseSegments(textA) ?? []
+        CHECK(segmentsA.count >= 3, "offline A split into at least three chunks (\(segmentsA.count))")
+        CHECK_EQUAL(segmentsA.first?.index, 1, "offline A first chunk call")
+        if segmentsA.count >= 2 {
+            CHECK_EQUAL(segmentsA[1].index, 3, "offline A resumes after live C")
+        }
+
+        let responseB = try parseHTTPResponse(try socketB.readToEOF(timeout: 10))
+        let textB = try inferenceText(responseB, label: "offline B")
+        let segmentsB = parseSegments(textB) ?? []
+        CHECK_EQUAL(segmentsB.count, 1, "offline B single segment")
+        CHECK_EQUAL(
+            segmentsB.first?.index,
+            segmentsA.count + 2,
+            "queued offline B runs after live C and offline A"
+        )
+        CHECK(
+            waitForCondition(timeout: 3.0) {
+                server.snapshotLines().filter { $0 == "pcm2text backend-cache-release" }.count == 2
+            },
+            "offline A and B release backend cache"
+        )
+
+        // A draft request while offline inference owns the backend returns
+        // 503 busy quickly and never invokes the backend.
+        let beforeOwnerStarts = server.snapshotLines().filter {
+            $0.hasPrefix("pcm2text backend-start ")
+        }.count
+        let ownerSocket = try RawSocket(port: port)
+        defer { ownerSocket.close() }
+        try ownerSocket.send(rawInferencePayload(wav: shortWAVData, token: token, priority: "offline"))
+        guard server.waitForLine(
+            timeout: 5.0,
+            matching: { $0 == "pcm2text backend-start \(beforeOwnerStarts + 1)" }
+        ) != nil else {
+            CHECK(false, "draft owner did not start")
+            return
+        }
+        let draftStarted = Date()
+        let draftResponse = try postInference(
+            port: port,
+            wav: shortWAVData,
+            token: token,
+            timeout: 5,
+            extraHeaders: [("X-D3200-Priority", "draft")]
+        )
+        let draftElapsed = Date().timeIntervalSince(draftStarted)
+        CHECK_EQUAL(draftResponse.status, 503, "draft busy status")
+        let draftPayload = try jsonObject(draftResponse.body)
+        CHECK_EQUAL(draftPayload["error"] as? String, "busy", "draft busy error body")
+        CHECK(draftElapsed < 0.3, "draft busy returns fast (\(draftElapsed)s)")
+        let ownerResponse = try parseHTTPResponse(try ownerSocket.readToEOF(timeout: 10))
+        _ = try inferenceText(ownerResponse, label: "offline draft owner")
+        let afterBusyDraftStarts = server.snapshotLines().filter {
+            $0.hasPrefix("pcm2text backend-start ")
+        }.count
+        CHECK_EQUAL(
+            afterBusyDraftStarts,
+            beforeOwnerStarts + 1,
+            "busy draft did not enter backend"
+        )
+
+        // Draft works while idle and does not release offline caches.
+        let draftIdleResponse = try postInference(
+            port: port,
+            wav: shortWAV(seconds: 0.4),
+            token: token,
+            timeout: 5,
+            extraHeaders: [("X-D3200-Priority", "draft")]
+        )
+        let draftIdleText = try inferenceText(draftIdleResponse, label: "idle draft")
+        let draftIdleSegments = parseSegments(draftIdleText) ?? []
+        CHECK_EQUAL(draftIdleSegments.count, 1, "idle draft single segment")
+        CHECK_EQUAL(
+            draftIdleSegments.first?.index,
+            afterBusyDraftStarts + 1,
+            "idle draft backend call index"
+        )
+        CHECK(
+            waitForCondition(timeout: 3.0) {
+                server.snapshotLines().filter { $0 == "pcm2text backend-cache-release" }.count == 3
+            },
+            "only offline requests release backend cache"
+        )
+        let allStarts = server.snapshotLines().filter { $0.hasPrefix("pcm2text backend-start ") }
+        CHECK_EQUAL(allStarts.count, afterBusyDraftStarts + 1, "backend start trace count")
+        checkCleanStderr(server.snapshotLines(), forbidden: [token, "seg1_"])
+        CHECK(server.stdoutData().isEmpty, "scheduler integration stdout empty")
+        CHECK(server.isRunning, "scheduler integration server alive")
+    }
+}
+
 func testEscapingNoLeakNoFiles() throws {
     let workspace = try TestWorkspace()
     let model = try workspace.model("leak-model")

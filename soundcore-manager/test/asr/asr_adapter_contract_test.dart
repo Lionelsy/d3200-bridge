@@ -555,6 +555,37 @@ void main() {
       },
     );
 
+    test('priority header maps live/draft/offline and defaults offline', () {
+      final adapter = const AsrInferenceAdapter();
+      final local = profile(
+        provider: AsrProviderIds.inference,
+        baseUrl: 'http://127.0.0.1:8080',
+        options: const <String, Object?>{
+          AsrLocalEngineOptions.optionEngine:
+              AsrLocalEngineOptions.enginePcm2text,
+        },
+      );
+      for (final priority in AsrRequestPriority.values) {
+        final request = adapter.buildBatch(
+          local,
+          AsrSecretBundle.empty,
+          wav16k: Uint8List.fromList(<int>[1, 2]),
+          priority: priority,
+        );
+        expect(
+          request.headers[AsrPriorityHeader.name],
+          AsrPriorityHeader.valueOf(priority),
+        );
+      }
+      final defaulted = adapter.buildBatch(
+        local,
+        AsrSecretBundle.empty,
+        wav16k: Uint8List.fromList(<int>[1, 2]),
+      );
+      expect(defaulted.headers[AsrPriorityHeader.name], 'offline');
+      expect(AsrPriorityHeader.name, 'X-D3200-Priority');
+    });
+
     test('empty language and no key omit fields/header', () {
       final request = const AsrInferenceAdapter().buildBatch(
         profile(provider: AsrProviderIds.inference),

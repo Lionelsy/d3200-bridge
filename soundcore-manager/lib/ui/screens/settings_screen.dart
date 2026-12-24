@@ -131,9 +131,28 @@ class SettingsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.watch<RecorderController>();
     final l = context.l10n;
+    return Selector<RecorderController, _SettingsScreenSnapshot>(
+      selector: (_, c) => _SettingsScreenSnapshot(
+        appLocale: c.appLocale,
+        autoTransferActive: c.autoTransferActive,
+        autoRealtime: c.autoRealtime,
+        audioProfile: c.audioProfile,
+        autoDeleteDeviceRecordings: c.autoDeleteDeviceRecordings,
+        autoGenerateWav: c.autoGenerateWav,
+        settingsReady: c.settingsReady,
+        autoRestoreDefaultInput: c.autoRestoreDefaultInput,
+      ),
+      builder: (context, s, _) => _buildScreen(context, l, s),
+    );
+  }
 
+  Widget _buildScreen(
+    BuildContext context,
+    AppLocalizations l,
+    _SettingsScreenSnapshot s,
+  ) {
+    final c = context.read<RecorderController>();
     return AppPageScaffold(
       title: l.settingsPageTitle,
       maxContentWidth: _maxContentWidth,
@@ -149,7 +168,7 @@ class SettingsScreen extends StatelessWidget {
           SectionGroup(
             key: const ValueKey('settings-general-group'),
             child: _LanguageRow(
-              value: c.appLocale,
+              value: s.appLocale,
               onChanged: c.setAppLocale,
             ),
           ),
@@ -162,10 +181,10 @@ class SettingsScreen extends StatelessWidget {
               children: [
                 _SettingsSwitch(
                   title: l.settingsAutoTransferTitle,
-                  subtitle: c.autoTransferActive
+                  subtitle: s.autoTransferActive
                       ? l.settingsAutoTransferSubtitleActive
                       : l.settingsAutoTransferSubtitleIdle,
-                  value: c.autoRealtime,
+                  value: s.autoRealtime,
                   onChanged: c.setAutoRealtime,
                 ),
                 _AutoJoinSoftApRow(
@@ -187,7 +206,7 @@ class SettingsScreen extends StatelessWidget {
                     for (final profile in AudioProfile.values)
                       ButtonSegment(value: profile, label: Text(profile.label)),
                   ],
-                  selected: {c.audioProfile},
+                  selected: {s.audioProfile},
                   showSelectedIcon: false,
                   onSelectionChanged: (selection) {
                     if (selection.isNotEmpty) {
@@ -197,7 +216,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 Text(
-                  c.audioProfile.description,
+                  s.audioProfile.description,
                   style: const TextStyle(
                     color: AppColors.textSecondary,
                     fontSize: 13,
@@ -225,7 +244,7 @@ class SettingsScreen extends StatelessWidget {
                   key: const ValueKey('settings-auto-delete'),
                   title: l.settingsAutoDeleteTitle,
                   subtitle: l.settingsAutoDeleteSubtitle,
-                  value: c.autoDeleteDeviceRecordings,
+                  value: s.autoDeleteDeviceRecordings,
                   onChanged: c.setAutoDeleteDeviceRecordings,
                 ),
                 const Divider(height: AppSpacing.xxl),
@@ -233,8 +252,8 @@ class SettingsScreen extends StatelessWidget {
                   key: const ValueKey('settings-auto-wav'),
                   title: l.settingsAutoWavTitle,
                   subtitle: l.settingsAutoWavSubtitle,
-                  value: c.autoGenerateWav,
-                  onChanged: c.settingsReady ? c.setAutoGenerateWav : null,
+                  value: s.autoGenerateWav,
+                  onChanged: s.settingsReady ? c.setAutoGenerateWav : null,
                 ),
               ],
             ),
@@ -272,9 +291,9 @@ class SettingsScreen extends StatelessWidget {
                 // from "audio reaching soundcore Work", so this renders the
                 // helper's own verdict (missing driver / engine failure /
                 // readback degraded) instead of a hardcoded placeholder.
-                Consumer<RecorderController>(
-                  builder: (_, controller, _) =>
-                      _BridgeStatusRow(health: controller.bridgeHealth),
+                Selector<RecorderController, BridgeHealth>(
+                  selector: (_, controller) => controller.bridgeHealth,
+                  builder: (_, health, _) => _BridgeStatusRow(health: health),
                 ),
                 const Divider(),
                 InfoRow(
@@ -285,19 +304,35 @@ class SettingsScreen extends StatelessWidget {
                 // identities the user confuses — the Bluetooth device and the
                 // virtual microphone — plus the current system default input.
                 const Divider(),
-                Consumer<RecorderController>(
-                  builder: (_, controller, _) => _AudioInputRows(
+                Selector<
+                  RecorderController,
+                  ({
+                    bool connected,
+                    bool recording,
+                    bool bound,
+                    AudioInputStatus status,
+                  })
+                >(
+                  selector: (_, controller) => (
                     connected: controller.connected,
                     recording: controller.recording,
                     bound: controller.bound,
                     status: controller.audioInput,
-                    onFixDefaultInput: controller.fixDefaultInput,
+                  ),
+                  builder: (context, input, _) => _AudioInputRows(
+                    connected: input.connected,
+                    recording: input.recording,
+                    bound: input.bound,
+                    status: input.status,
+                    onFixDefaultInput: context
+                        .read<RecorderController>()
+                        .fixDefaultInput,
                   ),
                 ),
                 const Divider(height: AppSpacing.xxl),
                 _AutoRestoreGuardSwitch(
-                  value: c.autoRestoreDefaultInput,
-                  ready: c.settingsReady,
+                  value: s.autoRestoreDefaultInput,
+                  ready: s.settingsReady,
                   onSet: c.setAutoRestoreDefaultInput,
                 ),
               ],
@@ -345,4 +380,55 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The settings-page controller slice.
+///
+/// Recording progress and live transcript updates notify the controller every
+/// ~150 ms, but none of those fields belong here, so this page only rebuilds
+/// when a persisted preference it actually renders changes.
+class _SettingsScreenSnapshot {
+  const _SettingsScreenSnapshot({
+    required this.appLocale,
+    required this.autoTransferActive,
+    required this.autoRealtime,
+    required this.audioProfile,
+    required this.autoDeleteDeviceRecordings,
+    required this.autoGenerateWav,
+    required this.settingsReady,
+    required this.autoRestoreDefaultInput,
+  });
+
+  final AppLocale appLocale;
+  final bool autoTransferActive;
+  final bool autoRealtime;
+  final AudioProfile audioProfile;
+  final bool autoDeleteDeviceRecordings;
+  final bool autoGenerateWav;
+  final bool settingsReady;
+  final bool autoRestoreDefaultInput;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _SettingsScreenSnapshot &&
+      other.appLocale == appLocale &&
+      other.autoTransferActive == autoTransferActive &&
+      other.autoRealtime == autoRealtime &&
+      other.audioProfile == audioProfile &&
+      other.autoDeleteDeviceRecordings == autoDeleteDeviceRecordings &&
+      other.autoGenerateWav == autoGenerateWav &&
+      other.settingsReady == settingsReady &&
+      other.autoRestoreDefaultInput == autoRestoreDefaultInput;
+
+  @override
+  int get hashCode => Object.hash(
+    appLocale,
+    autoTransferActive,
+    autoRealtime,
+    audioProfile,
+    autoDeleteDeviceRecordings,
+    autoGenerateWav,
+    settingsReady,
+    autoRestoreDefaultInput,
+  );
 }

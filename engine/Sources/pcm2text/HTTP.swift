@@ -115,6 +115,7 @@ private func isTokenChar(_ byte: UInt8) -> Bool {
 private func isSingleValueHeader(_ name: String) -> Bool {
     return name == "content-length" || name == "transfer-encoding"
         || name == "content-type" || name == "x-d3200-token"
+        || name == "x-d3200-priority"
         || name == "expect" || name == "host"
 }
 

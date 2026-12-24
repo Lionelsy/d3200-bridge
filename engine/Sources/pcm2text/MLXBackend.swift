@@ -113,6 +113,10 @@ final class MLXBackend: TranscriptionBackend {
         }
     }
 
+    func releaseCaches() {
+        Memory.clearCache()
+    }
+
     func transcribe(
         samples: [Float],
         language: String?,

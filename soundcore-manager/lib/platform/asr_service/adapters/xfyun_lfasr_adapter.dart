@@ -78,6 +78,7 @@ class AsrXfyunLfasrAdapter implements AsrProviderAdapter {
     AsrProfile profile,
     AsrSecretBundle secret, {
     required Uint8List wav16k,
+    AsrRequestPriority priority = AsrRequestPriority.offline,
   }) => buildUploadRequest(profile, secret, wav16k: wav16k);
 
   AsrBatchRequest buildUploadRequest(

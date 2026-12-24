@@ -248,6 +248,38 @@ func testEnvFlag(_ key: String) -> Bool {
     return raw != "0"
 }
 
+func waitForCondition(timeout: Double = 5.0, _ predicate: () -> Bool) -> Bool {
+    let deadline = Date().timeIntervalSince1970 + timeout
+    while Date().timeIntervalSince1970 < deadline {
+        if predicate() {
+            return true
+        }
+        usleep(2_000)
+    }
+    return predicate()
+}
+
+final class LockedBox<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: Value
+
+    init(_ value: Value) {
+        storage = value
+    }
+
+    func get() -> Value {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    func set(_ value: Value) {
+        lock.lock()
+        storage = value
+        lock.unlock()
+    }
+}
+
 func sleepMilliseconds(_ milliseconds: Int) {
     guard milliseconds > 0 else { return }
     var request = timespec(tv_sec: milliseconds / 1000, tv_nsec: (milliseconds % 1000) * 1_000_000)
@@ -257,10 +289,18 @@ func sleepMilliseconds(_ milliseconds: Int) {
     }
 }
 
+private func emitTestTrace(_ text: String) {
+    let line = "pcm2text \(text)\n"
+    if let data = line.data(using: .utf8) {
+        FileHandle.standardError.write(data)
+    }
+}
+
 final class FakeBackend: TranscriptionBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var infoValue = BackendInfo()
     private var callCount = 0
+    private var startCount = 0
 
     var info: BackendInfo {
         lock.lock()
@@ -304,11 +344,24 @@ final class FakeBackend: TranscriptionBackend, @unchecked Sendable {
         }
     }
 
+    func releaseCaches() {
+        if testEnvFlag("PCM2TEXT_TEST_TRACE_RELEASE") {
+            emitTestTrace("backend-cache-release")
+        }
+    }
+
     func transcribe(
         samples: [Float],
         language: String?,
         context: String
     ) throws -> BackendTranscription {
+        if testEnvFlag("PCM2TEXT_TEST_TRACE_START") {
+            lock.lock()
+            startCount += 1
+            let start = startCount
+            lock.unlock()
+            emitTestTrace("backend-start \(start)")
+        }
         if let delay = testEnvInt("PCM2TEXT_TEST_TRANSCRIBE_DELAY_MS") {
             sleepMilliseconds(delay)
         }

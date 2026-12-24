@@ -10,6 +10,60 @@ import '../../theme/app_tokens.dart';
 import '../recording_presentation.dart';
 import '../widgets/widgets.dart';
 
+/// Controller slice rendered by [WorkbenchHeader].
+///
+/// Progress-only recording ticks and live transcript drafts do not change any
+/// of these values, so the header stays idle while the take is typing.
+class _WorkbenchHeaderSnapshot {
+  const _WorkbenchHeaderSnapshot({
+    required this.state,
+    required this.online,
+    required this.hasDevice,
+    required this.deviceName,
+    required this.battery,
+    required this.micBattery,
+    required this.charging,
+    required this.phase,
+    required this.canStartRecording,
+  });
+
+  final RecordingTakeState state;
+  final bool online;
+  final bool hasDevice;
+  final String deviceName;
+  final int? battery;
+  final bool micBattery;
+  final bool charging;
+  final AppPhase phase;
+  final bool canStartRecording;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _WorkbenchHeaderSnapshot &&
+      other.state == state &&
+      other.online == online &&
+      other.hasDevice == hasDevice &&
+      other.deviceName == deviceName &&
+      other.battery == battery &&
+      other.micBattery == micBattery &&
+      other.charging == charging &&
+      other.phase == phase &&
+      other.canStartRecording == canStartRecording;
+
+  @override
+  int get hashCode => Object.hash(
+    state,
+    online,
+    hasDevice,
+    deviceName,
+    battery,
+    micBattery,
+    charging,
+    phase,
+    canStartRecording,
+  );
+}
+
 /// Library (Home) header: page title, live take state, device identity and the
 /// one primary record action.
 ///
@@ -40,6 +94,34 @@ class WorkbenchHeader extends StatelessWidget {
 
   static String titleFor(AppLocalizations l) => l.homeWorkbenchTitle;
 
+  _WorkbenchHeaderSnapshot _snapshotOf(RecorderController c) {
+    final reference = c.currentRecordingReference;
+    final view = reference == null ? null : c.recordingView(reference);
+    final state = recordingTakeState(view, unknown: c.deviceTakeMayBeOpen);
+    final online = c.connected;
+    final info = online ? c.infoForDevice(c.displayDevice?.id) : null;
+    final battery =
+        info == null || (info.battery == null && info.boxBattery == null)
+        ? null
+        : info.displayBatteryPercent;
+    final charging =
+        info != null &&
+        (info.battery != null ? info.charging : info.boxCharging);
+    final micBattery = battery != null && info != null && info.battery != null;
+    final hasDevice = c.displayDevice != null;
+    return _WorkbenchHeaderSnapshot(
+      state: state,
+      online: online,
+      hasDevice: hasDevice,
+      deviceName: hasDevice ? c.displayDeviceName : '',
+      battery: battery,
+      micBattery: micBattery,
+      charging: charging,
+      phase: c.phase,
+      canStartRecording: c.canStartRecording,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // Capture the system scale before the fixed-height header clamps it. The
@@ -47,16 +129,25 @@ class WorkbenchHeader extends StatelessWidget {
     // text inside the 68 pt chrome is clamped.
     final systemTextScaler = MediaQuery.textScalerOf(context);
     final l = context.l10n;
-    final c = context.watch<RecorderController>();
-    final reference = c.currentRecordingReference;
-    final view = reference == null ? null : c.recordingView(reference);
-    final state = recordingTakeState(view, unknown: c.deviceTakeMayBeOpen);
-    final online = c.connected;
+    return Selector<RecorderController, _WorkbenchHeaderSnapshot>(
+      selector: (_, c) => _snapshotOf(c),
+      builder: (context, s, _) => _buildHeader(context, l, s,
+          systemTextScaler: systemTextScaler),
+    );
+  }
+
+  Widget _buildHeader(
+    BuildContext context,
+    AppLocalizations l,
+    _WorkbenchHeaderSnapshot s, {
+    required TextScaler systemTextScaler,
+  }) {
+    final c = context.read<RecorderController>();
+    final state = s.state;
+    final online = s.online;
     final name = online
-        ? c.displayDeviceName
-        : (c.displayDevice != null
-              ? c.displayDeviceName
-              : l.commonNoDeviceConnected);
+        ? s.deviceName
+        : (s.hasDevice ? s.deviceName : l.commonNoDeviceConnected);
     final pillLabel = switch (state) {
       RecordingTakeState.live => l.statusRecording,
       RecordingTakeState.paused => l.commonPaused,
@@ -96,25 +187,18 @@ class WorkbenchHeader extends StatelessWidget {
     // `infoForDevice` already falls back to the owner-scoped `lastKnownInfo`;
     // an extra `?? lastKnownInfo` here would reintroduce the cross-device leak.
     // `displayBatteryPercent` also covers the charge-case battery.
-    final info = online ? c.infoForDevice(c.displayDevice?.id) : null;
-    final battery =
-        info == null || (info.battery == null && info.boxBattery == null)
-        ? null
-        : info.displayBatteryPercent;
-    final charging =
-        info != null &&
-        (info.battery != null ? info.charging : info.boxCharging);
+    final battery = s.battery;
+    final charging = s.charging;
     // `displayBatteryPercent` falls back to the charge case; say which one the
     // number belongs to instead of showing a bare percentage.
-    final micBattery =
-        battery != null && info != null && info.battery != null;
+    final micBattery = s.micBattery;
     final statusLabel = _statusLabel(
       state,
       online: online,
-      phase: c.phase,
+      phase: s.phase,
       l: l,
     );
-    final dotColor = _statusDotColor(state, online: online, phase: c.phase);
+    final dotColor = _statusDotColor(state, online: online, phase: s.phase);
 
     return MediaQuery.withClampedTextScaling(
       // 22 pt pageTitle × 1.14 stays under the 32 pt control row; 12 pt

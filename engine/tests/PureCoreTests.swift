@@ -1511,6 +1511,109 @@ func testIdleStateAndGuard() {
     CHECK(deinitState.expireIfIdle(timeoutSeconds: 1), "deinit guard allows idle exit")
 }
 
+func testInferenceScheduler() {
+    CHECK_EQUAL(InferencePriority.parse("live"), .live, "priority live header")
+    CHECK_EQUAL(InferencePriority.parse("  Draft\t"), .draft, "priority draft header")
+    CHECK_EQUAL(InferencePriority.parse("offline"), .offline, "priority offline header")
+    CHECK_EQUAL(InferencePriority.parse(""), .offline, "priority missing defaults offline")
+    CHECK_EQUAL(InferencePriority.parse("unknown"), .offline, "priority unknown defaults offline")
+    CHECK(InferencePriority.live < InferencePriority.draft, "live outranks draft")
+    CHECK(InferencePriority.draft < InferencePriority.offline, "draft outranks offline")
+
+    let scheduler = InferenceScheduler()
+    switch scheduler.acquire(priority: .offline, cancellation: { true }) {
+    case .cancelled:
+        CHECK(true, "cancelled acquire returns cancelled")
+    case .busy, .acquired:
+        CHECK(false, "cancelled acquire must not acquire")
+    }
+
+    let owner: InferenceLease
+    switch scheduler.acquire(priority: .live) {
+    case .acquired(let lease):
+        owner = lease
+        CHECK_EQUAL(lease.priority, .live, "owner keeps requested priority")
+        CHECK_EQUAL(scheduler.waitingCounts().live, 0, "no waiters right after acquire")
+    case .busy, .cancelled:
+        CHECK(false, "idle scheduler acquires live")
+        return
+    }
+
+    switch scheduler.acquire(priority: .draft) {
+    case .busy:
+        CHECK(true, "draft fast-busy while owned")
+    case .acquired, .cancelled:
+        CHECK(false, "draft must be busy while owned")
+    }
+
+    let order = LockedBox<[String]>([])
+    let offlineDone = DispatchSemaphore(value: 0)
+    let liveDone = DispatchSemaphore(value: 0)
+    DispatchQueue.global(qos: .userInitiated).async {
+        let result = scheduler.acquire(priority: .offline)
+        if case .acquired(let lease) = result {
+            order.set(order.get() + ["offline"])
+            lease.release()
+        }
+        offlineDone.signal()
+    }
+    CHECK(
+        waitForCondition { scheduler.waitingCounts().offline == 1 },
+        "offline waiter queued"
+    )
+    DispatchQueue.global(qos: .userInitiated).async {
+        let result = scheduler.acquire(priority: .live)
+        if case .acquired(let lease) = result {
+            order.set(order.get() + ["live"])
+            lease.release()
+        }
+        liveDone.signal()
+    }
+    CHECK(
+        waitForCondition { scheduler.waitingCounts().live == 1 },
+        "live waiter queued"
+    )
+    switch scheduler.acquire(priority: .draft) {
+    case .busy:
+        CHECK(true, "draft fast-busy while live waits")
+    case .acquired, .cancelled:
+        CHECK(false, "draft must be busy while live waits")
+    }
+    switch scheduler.acquire(priority: .draft, cancellation: { true }) {
+    case .cancelled:
+        CHECK(true, "draft cancellation returns cancelled")
+    case .busy, .acquired:
+        CHECK(false, "cancelled draft must not acquire")
+    }
+
+    owner.release()
+    CHECK(liveDone.wait(timeout: .now() + 3) == .success, "live waiter acquired first")
+    CHECK(offlineDone.wait(timeout: .now() + 3) == .success, "offline waiter acquired after live")
+    CHECK_EQUAL(order.get(), ["live", "offline"], "live owned before waiting offline")
+
+    switch scheduler.acquire(priority: .draft) {
+    case .acquired(let draftLease):
+        CHECK_EQUAL(draftLease.priority, .draft, "draft acquires when idle")
+        switch scheduler.acquire(priority: .draft) {
+        case .busy:
+            CHECK(true, "second draft fast-busy while first draft owns")
+        case .acquired, .cancelled:
+            CHECK(false, "second draft must be busy")
+        }
+        draftLease.release()
+    case .busy, .cancelled:
+        CHECK(false, "draft should acquire when idle")
+        return
+    }
+    switch scheduler.acquire(priority: .offline) {
+    case .acquired(let finalLease):
+        CHECK_EQUAL(finalLease.priority, .offline, "offline acquires after release")
+        finalLease.release()
+    case .busy, .cancelled:
+        CHECK(false, "offline should acquire after all releases")
+    }
+}
+
 func testProtocolHelpers() {
     let token = "tok_" + String(repeating: "x", count: 64)
     CHECK(constantTimeEquals(token, token), "constant-time equal tokens")
@@ -1650,6 +1753,12 @@ func testSourceOfflineContract() {
         CHECK_CONTAINS(mlxSource, "output.generationTokens", "mlx backend reads generation token count")
         CHECK_CONTAINS(mlxSource, "MLXArray([Float](repeating: 0, count: 16000))", "warmup uses one second of silence")
         CHECK_CONTAINS(mlxSource, "BackendError.warmupFailed", "warmup failure error")
+        CHECK_CONTAINS(mlxSource, "Memory.clearCache()", "mlx backend clears cache pool")
+        let serverSource = try readSource("Sources/pcm2text/Server.swift")
+        CHECK_CONTAINS(serverSource, "final class InferenceScheduler", "server defines priority scheduler")
+        CHECK_CONTAINS(serverSource, "for _ in 0..<4 {", "server uses four workers")
+        CHECK_CONTAINS(serverSource, "x-d3200-priority", "server parses priority header")
+        CHECK_CONTAINS(serverSource, "scheduler.hasPendingLive()", "offline chunks yield to live")
         if let whisperCheck = mlxSource.range(of: "validateOfflineModelFiles(descriptor)"),
            let loader = mlxSource.range(of: "loaded = try runAsyncBlocking")
         {

@@ -2,11 +2,60 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../l10n/app_l10n.dart';
-import '../../protocol/models.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import '../widgets/widgets.dart';
+
+/// Controller slice rendered by [AppSidebar].
+///
+/// Live recording progress and transcript drafts notify the controller every
+/// ~150 ms; the sidebar only depends on link, battery and list counts.
+class _AppSidebarSnapshot {
+  const _AppSidebarSnapshot({
+    required this.connected,
+    required this.headerBattery,
+    required this.homeCount,
+    required this.deviceCount,
+    required this.hasDevice,
+    required this.deviceName,
+    required this.battery,
+    required this.boxBattery,
+  });
+
+  final bool connected;
+  final String? headerBattery;
+  final int homeCount;
+  final int deviceCount;
+  final bool hasDevice;
+  final String deviceName;
+  final int? battery;
+  final int? boxBattery;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _AppSidebarSnapshot &&
+      other.connected == connected &&
+      other.headerBattery == headerBattery &&
+      other.homeCount == homeCount &&
+      other.deviceCount == deviceCount &&
+      other.hasDevice == hasDevice &&
+      other.deviceName == deviceName &&
+      other.battery == battery &&
+      other.boxBattery == boxBattery;
+
+  @override
+  int get hashCode => Object.hash(
+    connected,
+    headerBattery,
+    homeCount,
+    deviceCount,
+    hasDevice,
+    deviceName,
+    battery,
+    boxBattery,
+  );
+}
 
 /// Wide-window navigation: a 200 pt sidebar with device status on top and a
 /// compact device card at the bottom.
@@ -19,66 +68,85 @@ class AppSidebar extends StatelessWidget {
   final int index;
   final ValueChanged<int> onSelect;
 
-  @override
-  Widget build(BuildContext context) {
-    final controller = context.watch<RecorderController>();
-    final l = context.l10n;
+  _AppSidebarSnapshot _snapshotOf(RecorderController controller) {
     final device = controller.activeDevice ?? controller.lastKnownDevice;
     // Owner-scoped: never fall back to `lastKnownInfo` without a device id or
     // another device's battery would be shown under the current name.
     final info = controller.infoForDevice(device?.id);
+    final hasDevice = controller.displayDevice != null;
+    return _AppSidebarSnapshot(
+      connected: controller.connected,
+      headerBattery: info == null ? null : '${info.displayBatteryPercent}%',
+      homeCount: controller.exportedPaths.length,
+      deviceCount: controller.files.length,
+      hasDevice: hasDevice,
+      deviceName: hasDevice ? controller.displayDeviceName : '',
+      battery: info?.battery,
+      boxBattery: info?.boxBattery,
+    );
+  }
 
-    return Container(
-      key: const ValueKey('app-sidebar'),
-      width: AppLayout.sidebarWidth,
-      color: AppColors.bgSidebar,
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _SidebarHeader(connected: controller.connected, info: info),
-            const SizedBox(height: AppSpacing.lg),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-                children: [
-                  _SidebarItem(
-                    key: const ValueKey('nav-home'),
-                    icon: Icons.home_rounded,
-                    label: l.navHome,
-                    selected: index == 0,
-                    onTap: () => onSelect(0),
-                    count: controller.exportedPaths.length,
-                    countKey: const ValueKey('sidebar-count-home'),
-                  ),
-                  _SidebarItem(
-                    key: const ValueKey('nav-device'),
-                    icon: Icons.devices_rounded,
-                    label: l.navDevice,
-                    selected: index == 1,
-                    onTap: () => onSelect(1),
-                    count: controller.files.length,
-                    countKey: const ValueKey('sidebar-count-device'),
-                  ),
-                  _SidebarItem(
-                    key: const ValueKey('nav-settings'),
-                    icon: Icons.settings_rounded,
-                    label: l.navSettings,
-                    selected: index == 2,
-                    onTap: () => onSelect(2),
-                  ),
-                ],
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    return Selector<RecorderController, _AppSidebarSnapshot>(
+      selector: (_, controller) => _snapshotOf(controller),
+      builder: (context, s, _) => Container(
+        key: const ValueKey('app-sidebar'),
+        width: AppLayout.sidebarWidth,
+        color: AppColors.bgSidebar,
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _SidebarHeader(
+                connected: s.connected,
+                battery: s.headerBattery,
               ),
-            ),
-            _SidebarDeviceCard(
-              connected: controller.connected,
-              hasDevice: controller.displayDevice != null,
-              name: controller.displayDevice == null
-                  ? l.commonNoDeviceConnected
-                  : controller.displayDeviceName,
-              info: info,
-            ),
-          ],
+              const SizedBox(height: AppSpacing.lg),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                  ),
+                  children: [
+                    _SidebarItem(
+                      key: const ValueKey('nav-home'),
+                      icon: Icons.home_rounded,
+                      label: l.navHome,
+                      selected: index == 0,
+                      onTap: () => onSelect(0),
+                      count: s.homeCount,
+                      countKey: const ValueKey('sidebar-count-home'),
+                    ),
+                    _SidebarItem(
+                      key: const ValueKey('nav-device'),
+                      icon: Icons.devices_rounded,
+                      label: l.navDevice,
+                      selected: index == 1,
+                      onTap: () => onSelect(1),
+                      count: s.deviceCount,
+                      countKey: const ValueKey('sidebar-count-device'),
+                    ),
+                    _SidebarItem(
+                      key: const ValueKey('nav-settings'),
+                      icon: Icons.settings_rounded,
+                      label: l.navSettings,
+                      selected: index == 2,
+                      onTap: () => onSelect(2),
+                    ),
+                  ],
+                ),
+              ),
+              _SidebarDeviceCard(
+                connected: s.connected,
+                hasDevice: s.hasDevice,
+                name: s.hasDevice ? s.deviceName : l.commonNoDeviceConnected,
+                battery: s.battery,
+                boxBattery: s.boxBattery,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -86,15 +154,15 @@ class AppSidebar extends StatelessWidget {
 }
 
 class _SidebarHeader extends StatelessWidget {
-  const _SidebarHeader({required this.connected, required this.info});
+  const _SidebarHeader({required this.connected, required this.battery});
 
   final bool connected;
-  final DeviceInfoModel? info;
+  final String? battery;
 
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    final battery = info == null ? null : '${info!.displayBatteryPercent}%';
+    final batteryText = battery;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.lg,
@@ -156,9 +224,9 @@ class _SidebarHeader extends StatelessWidget {
                   connected ? l.menuStateConnected : l.menuStateDisconnected,
                   style: AppType.meta.copyWith(color: AppColors.textSecondary),
                 ),
-                if (connected && battery != null)
+                if (connected && batteryText != null)
                   Text(
-                    battery,
+                    batteryText,
                     style: AppType.meta.copyWith(
                       color: AppColors.textSecondary,
                     ),
@@ -306,23 +374,25 @@ class _SidebarDeviceCard extends StatelessWidget {
     required this.connected,
     required this.hasDevice,
     required this.name,
-    required this.info,
+    required this.battery,
+    required this.boxBattery,
   });
 
   final bool connected;
   final bool hasDevice;
   final String name;
-  final DeviceInfoModel? info;
+  final int? battery;
+  final int? boxBattery;
 
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
     final parts = <String>[];
-    if (info?.battery != null) {
-      parts.add(l.menuMicBatteryShort('${info!.battery}%'));
+    if (battery != null) {
+      parts.add(l.menuMicBatteryShort('$battery%'));
     }
-    if (info?.boxBattery != null) {
-      parts.add(l.menuBoxBatteryShort('${info!.boxBattery}%'));
+    if (boxBattery != null) {
+      parts.add(l.menuBoxBatteryShort('$boxBattery%'));
     }
     final batteryLine = connected
         ? (parts.isEmpty ? l.menuBatteryReading : parts.join(' · '))

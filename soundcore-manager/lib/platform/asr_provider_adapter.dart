@@ -26,6 +26,32 @@ enum AsrProviderErrorKind {
   unknown,
 }
 
+/// Request scheduling priority for the local inference helper.
+///
+/// `live` carries realtime formal segments and stop flush, `draft` carries
+/// discardable live previews, and `offline` carries offline library
+/// transcription. Omitted headers are treated as `offline` by the helper.
+enum AsrRequestPriority { live, draft, offline }
+
+/// Wire contract for the local helper's scheduling priority header.
+abstract final class AsrPriorityHeader {
+  static const String name = 'X-D3200-Priority';
+  static const String live = 'live';
+  static const String draft = 'draft';
+  static const String offline = 'offline';
+
+  static String valueOf(AsrRequestPriority priority) {
+    switch (priority) {
+      case AsrRequestPriority.live:
+        return live;
+      case AsrRequestPriority.draft:
+        return draft;
+      case AsrRequestPriority.offline:
+        return offline;
+    }
+  }
+}
+
 /// Option keys, wire values and defaults for the built-in local engine
 /// profile (`p_local_engine`, provider `inference`, `options.engine=pcm2text`).
 abstract final class AsrLocalEngineOptions {
@@ -305,6 +331,7 @@ abstract interface class AsrProviderAdapter {
     AsrProfile profile,
     AsrSecretBundle secret, {
     required Uint8List wav16k,
+    AsrRequestPriority priority = AsrRequestPriority.offline,
   });
 
   String parseBatchResponse(

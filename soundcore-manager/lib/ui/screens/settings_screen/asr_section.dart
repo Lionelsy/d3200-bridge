@@ -130,6 +130,46 @@ TranscriptionModel _defaultTranscriptionModel() =>
     TranscriptionModelCatalog.byId(TranscriptionModelCatalog.defaultModelId) ??
     TranscriptionModelCatalog.models.first;
 
+/// Controller state observed by the ASR section.
+///
+/// Realtime recording ticks and live transcript drafts notify the controller
+/// every ~150 ms; this slice keeps the ASR hub off that hot path and rebuilds
+/// only when the auto-transcribe switch or a credential badge changes.
+class _AsrControllerSnapshot {
+  const _AsrControllerSnapshot({
+    required this.enabled,
+    required this.credentials,
+  });
+
+  final bool enabled;
+  final Map<String, AsrProfileCredentialStatus> credentials;
+
+  AsrProfileCredentialStatus statusFor(String profileId) =>
+      credentials[profileId] ?? AsrProfileCredentialStatus.missing;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _AsrControllerSnapshot ||
+        other.enabled != enabled ||
+        other.credentials.length != credentials.length) {
+      return false;
+    }
+    for (final entry in credentials.entries) {
+      if (other.credentials[entry.key] != entry.value) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    enabled,
+    Object.hashAllUnordered(
+      credentials.entries.map((entry) => Object.hash(entry.key, entry.value)),
+    ),
+  );
+}
+
 /// 「语音转文字」：one explicit mode (off / local model / cloud or custom),
 /// one compact panel per mode, and the auto-transcribe switch underneath.
 ///
@@ -865,7 +905,7 @@ class _AsrSectionState extends State<_AsrSection> {
   // ── Auto-transcribe availability ───────────────────────────────────
 
   ({bool available, String? reason}) _autoAvailability(
-    RecorderController c,
+    _AsrControllerSnapshot c,
     AppLocalizations l,
     AsrServiceHealth health,
     String? detail,
@@ -910,8 +950,7 @@ class _AsrSectionState extends State<_AsrSection> {
     if (_adapterFor(active.provider) == null) {
       return (available: false, reason: l.settingsAsrUnsupportedProfile);
     }
-    if (c.asrProfileCredentialStatusFor(active.id) !=
-        AsrProfileCredentialStatus.complete) {
+    if (c.statusFor(active.id) != AsrProfileCredentialStatus.complete) {
       return (
         available: false,
         reason: l.settingsAsrAutoCredentialMissing,
@@ -1109,7 +1148,6 @@ class _AsrSectionState extends State<_AsrSection> {
 
   Widget _buildLocalPanel(
     AppLocalizations l,
-    RecorderController c,
     TranscriptionModelState defaultState,
     List<TranscriptionModel> readyModels,
   ) {
@@ -1460,7 +1498,7 @@ class _AsrSectionState extends State<_AsrSection> {
   Widget _profileStatusBadge(
     AsrProfile profile,
     AppLocalizations l,
-    RecorderController c,
+    _AsrControllerSnapshot c,
   ) {
     final supported = _adapterFor(profile.provider) != null;
     final String label;
@@ -1469,7 +1507,7 @@ class _AsrSectionState extends State<_AsrSection> {
       label = l.settingsAsrUnsupportedProfile;
       color = AppColors.warning;
     } else {
-      final status = c.asrProfileCredentialStatusFor(profile.id);
+      final status = c.statusFor(profile.id);
       if (status != AsrProfileCredentialStatus.complete) {
         label = l.settingsAsrStatusCredentialMissing;
         color = AppColors.warning;
@@ -1491,11 +1529,11 @@ class _AsrSectionState extends State<_AsrSection> {
   Widget _profileRow(
     AsrProfile profile,
     AppLocalizations l,
-    RecorderController c,
+    _AsrControllerSnapshot c,
   ) {
     final supported = _adapterFor(profile.provider) != null;
     final selected = _activeProfileId == profile.id;
-    final status = c.asrProfileCredentialStatusFor(profile.id);
+    final status = c.statusFor(profile.id);
     final testing = _testingProfileId == profile.id;
     final deleting = _deletingProfileIds.contains(profile.id);
     final title = profile.label.trim().isEmpty
@@ -1605,7 +1643,7 @@ class _AsrSectionState extends State<_AsrSection> {
     );
   }
 
-  Widget _buildCloudPanel(AppLocalizations l, RecorderController c) {
+  Widget _buildCloudPanel(AppLocalizations l, _AsrControllerSnapshot c) {
     final cloud = _cloudProfiles;
     return Column(
       key: const ValueKey('settings-asr-cloud-panel'),
@@ -1659,7 +1697,8 @@ class _AsrSectionState extends State<_AsrSection> {
 
   Widget _buildAutoTranscribeRow(
     AppLocalizations l,
-    RecorderController c,
+    _AsrControllerSnapshot c,
+    ValueChanged<bool> onToggle,
     AsrServiceHealth health,
     String? detail,
   ) {
@@ -1674,10 +1713,8 @@ class _AsrSectionState extends State<_AsrSection> {
           title: l.asrSettingsSwitchTitle,
           subtitle: l.settingsAsrAutoSubtitle,
           subtitleColor: AppColors.textSecondary,
-          value: c.asrEnabled,
-          onChanged: (c.asrEnabled || availability.available)
-              ? (value) => c.setAsrEnabled(value)
-              : null,
+          value: c.enabled,
+          onChanged: (c.enabled || availability.available) ? onToggle : null,
         ),
         if (!availability.available && reason != null) ...[
           const SizedBox(height: AppSpacing.xs),
@@ -1695,95 +1732,119 @@ class _AsrSectionState extends State<_AsrSection> {
     );
   }
 
+  _AsrControllerSnapshot _snapshotOf(RecorderController controller) {
+    return _AsrControllerSnapshot(
+      enabled: controller.asrEnabled,
+      credentials: <String, AsrProfileCredentialStatus>{
+        for (final profile in _profiles)
+          profile.id: controller.asrProfileCredentialStatusFor(profile.id),
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final c = context.watch<RecorderController>();
     final l = context.l10n;
-    return ValueListenableBuilder<AsrServiceHealth>(
-      valueListenable: AsrService.instance.health,
-      builder: (context, health, _) {
-        return ValueListenableBuilder<String?>(
-          valueListenable: AsrService.instance.healthDetail,
-          builder: (context, detail, _) {
-            return ListenableBuilder(
-              listenable: _modelStore,
-              builder: (context, _) {
-                if (!_loaded) {
-                  return const SizedBox.shrink();
-                }
-                final mode = _mode;
-                final states = <String, TranscriptionModelState>{
-                  for (final model in TranscriptionModelCatalog.models)
-                    model.id: _modelStore.stateOf(model),
-                };
-                final readyModels = TranscriptionModelCatalog.models
-                    .where(
-                      (model) =>
-                          states[model.id]?.status ==
-                          TranscriptionModelStatus.ready,
-                    )
-                    .toList(growable: false);
-                final defaultModel = _defaultTranscriptionModel();
-                final defaultState =
-                    states[defaultModel.id] ?? _modelStore.stateOf(defaultModel);
-                return Column(
-                  key: const ValueKey('settings-asr-hub'),
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _buildStatusBanners(l),
-                    AdaptiveSegmented<_AsrModeChoice>(
-                      controlKey: const ValueKey('settings-asr-mode-choice'),
-                      segments: [
-                        ButtonSegment<_AsrModeChoice>(
-                          value: _AsrModeChoice.off,
-                          label: Text(l.settingsAsrModeOff),
-                        ),
-                        ButtonSegment<_AsrModeChoice>(
-                          value: _AsrModeChoice.local,
-                          label: Text(l.settingsAsrModeLocal),
-                        ),
-                        ButtonSegment<_AsrModeChoice>(
-                          value: _AsrModeChoice.cloud,
-                          label: Text(l.settingsAsrModeCloud),
-                        ),
-                      ],
-                      selected: {mode},
-                      showSelectedIcon: false,
-                      onSelectionChanged: _busy
-                          ? null
-                          : (selection) {
-                              if (selection.isNotEmpty) {
-                                unawaited(_selectMode(selection.first));
-                              }
-                            },
-                    ),
-                    const SizedBox(height: AppSpacing.sm),
-                    if (mode == _AsrModeChoice.off)
-                      Text(
-                        l.settingsAsrOffNote,
-                        key: const ValueKey('settings-asr-off-note'),
-                        style: const TextStyle(
-                          color: AppColors.textSecondary,
-                          fontSize: 12,
-                          height: 1.3,
-                        ),
-                      )
-                    else ...[
-                      if (mode == _AsrModeChoice.local)
-                        _buildLocalPanel(
-                          l,
-                          c,
-                          defaultState,
-                          readyModels,
+    return Selector<RecorderController, _AsrControllerSnapshot>(
+      selector: (_, controller) => _snapshotOf(controller),
+      builder: (context, c, _) {
+        return ValueListenableBuilder<AsrServiceHealth>(
+          valueListenable: AsrService.instance.health,
+          builder: (context, health, _) {
+            return ValueListenableBuilder<String?>(
+              valueListenable: AsrService.instance.healthDetail,
+              builder: (context, detail, _) {
+                return ListenableBuilder(
+                  listenable: _modelStore,
+                  builder: (context, _) {
+                    if (!_loaded) {
+                      return const SizedBox.shrink();
+                    }
+                    final mode = _mode;
+                    final states = <String, TranscriptionModelState>{
+                      for (final model in TranscriptionModelCatalog.models)
+                        model.id: _modelStore.stateOf(model),
+                    };
+                    final readyModels = TranscriptionModelCatalog.models
+                        .where(
+                          (model) =>
+                              states[model.id]?.status ==
+                              TranscriptionModelStatus.ready,
                         )
-                      else
-                        _buildCloudPanel(l, c),
-                      const SizedBox(height: AppSpacing.md),
-                      const Divider(height: 1),
-                      const SizedBox(height: AppSpacing.sm),
-                      _buildAutoTranscribeRow(l, c, health, detail),
-                    ],
-                  ],
+                        .toList(growable: false);
+                    final defaultModel = _defaultTranscriptionModel();
+                    final defaultState =
+                        states[defaultModel.id] ??
+                        _modelStore.stateOf(defaultModel);
+                    return Column(
+                      key: const ValueKey('settings-asr-hub'),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildStatusBanners(l),
+                        AdaptiveSegmented<_AsrModeChoice>(
+                          controlKey: const ValueKey(
+                            'settings-asr-mode-choice',
+                          ),
+                          segments: [
+                            ButtonSegment<_AsrModeChoice>(
+                              value: _AsrModeChoice.off,
+                              label: Text(l.settingsAsrModeOff),
+                            ),
+                            ButtonSegment<_AsrModeChoice>(
+                              value: _AsrModeChoice.local,
+                              label: Text(l.settingsAsrModeLocal),
+                            ),
+                            ButtonSegment<_AsrModeChoice>(
+                              value: _AsrModeChoice.cloud,
+                              label: Text(l.settingsAsrModeCloud),
+                            ),
+                          ],
+                          selected: {mode},
+                          showSelectedIcon: false,
+                          onSelectionChanged: _busy
+                              ? null
+                              : (selection) {
+                                  if (selection.isNotEmpty) {
+                                    unawaited(_selectMode(selection.first));
+                                  }
+                                },
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        if (mode == _AsrModeChoice.off)
+                          Text(
+                            l.settingsAsrOffNote,
+                            key: const ValueKey('settings-asr-off-note'),
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 12,
+                              height: 1.3,
+                            ),
+                          )
+                        else ...[
+                          if (mode == _AsrModeChoice.local)
+                            _buildLocalPanel(
+                              l,
+                              defaultState,
+                              readyModels,
+                            )
+                          else
+                            _buildCloudPanel(l, c),
+                          const SizedBox(height: AppSpacing.md),
+                          const Divider(height: 1),
+                          const SizedBox(height: AppSpacing.sm),
+                          _buildAutoTranscribeRow(
+                            l,
+                            c,
+                            (value) => context
+                                .read<RecorderController>()
+                                .setAsrEnabled(value),
+                            health,
+                            detail,
+                          ),
+                        ],
+                      ],
+                    );
+                  },
                 );
               },
             );

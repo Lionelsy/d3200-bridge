@@ -18,6 +18,117 @@ import 'screens/recording_detail_screen.dart';
 import 'screens/settings_screen.dart';
 import 'widgets/scan_sheet.dart';
 
+/// Controller slice rendered by the shell chrome.
+///
+/// Progress-only recording ticks and live transcript drafts notify the
+/// controller every ~150 ms; none of the shell's dock/route decisions depend
+/// on them, so the scaffold is not rebuilt on that hot path.
+class _AppShellSnapshot {
+  const _AppShellSnapshot({
+    required this.liveSessionRevision,
+    required this.shortcutNavigationRevision,
+    required this.current,
+    required this.isLiveSession,
+    required this.showRecording,
+    required this.activeReference,
+    required this.showPlayer,
+    required this.playing,
+  });
+
+  final int liveSessionRevision;
+  final int shortcutNavigationRevision;
+  final RecordingReference? current;
+  final bool isLiveSession;
+  final bool showRecording;
+  final RecordingReference? activeReference;
+  final bool showPlayer;
+  final String? playing;
+
+  static bool _sameReference(
+    RecordingReference? a,
+    RecordingReference? b,
+  ) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null) return false;
+    return a.sessionId == b.sessionId &&
+        a.fileId == b.fileId &&
+        a.path == b.path;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _AppShellSnapshot &&
+      other.liveSessionRevision == liveSessionRevision &&
+      other.shortcutNavigationRevision == shortcutNavigationRevision &&
+      _sameReference(other.current, current) &&
+      other.isLiveSession == isLiveSession &&
+      other.showRecording == showRecording &&
+      _sameReference(other.activeReference, activeReference) &&
+      other.showPlayer == showPlayer &&
+      other.playing == playing;
+
+  @override
+  int get hashCode => Object.hash(
+    liveSessionRevision,
+    shortcutNavigationRevision,
+    current?.key,
+    current?.path,
+    isLiveSession,
+    showRecording,
+    activeReference?.key,
+    activeReference?.path,
+    showPlayer,
+    playing,
+  );
+}
+
+/// Controller slice rendered by the activity bar.
+class _ActiveRecordingBarSnapshot {
+  const _ActiveRecordingBarSnapshot({
+    required this.state,
+    required this.online,
+    required this.recording,
+    required this.recordingPaused,
+    required this.canPause,
+    required this.canResume,
+    required this.canStop,
+    required this.hasElapsed,
+  });
+
+  final RecordingTakeState state;
+  final bool online;
+  final bool recording;
+  final bool recordingPaused;
+  final bool canPause;
+  final bool canResume;
+  final bool canStop;
+  final bool hasElapsed;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ActiveRecordingBarSnapshot &&
+      other.state == state &&
+      other.online == online &&
+      other.recording == recording &&
+      other.recordingPaused == recordingPaused &&
+      other.canPause == canPause &&
+      other.canResume == canResume &&
+      other.canStop == canStop &&
+      other.hasElapsed == hasElapsed;
+
+  @override
+  int get hashCode => Object.hash(
+    state,
+    online,
+    recording,
+    recordingPaused,
+    canPause,
+    canResume,
+    canStop,
+    hasElapsed,
+  );
+}
+
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
   @override
@@ -123,38 +234,10 @@ class _AppShellState extends State<AppShell> {
     if (index == 1) c.refreshInfoOnDeviceTabEnter();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    // The root Navigator's route hosting the shell. A root modal route
-    // (dialog, modal sheet) covering it makes `isCurrent` false.
-    final shellRoute = ModalRoute.of(context);
-    final c = context.watch<RecorderController>();
-    final current = c.currentRecordingReference;
-    final newLive = c.liveSessionRevision != _handledLiveRevision;
-    // A start from the menu bar (or another external control) navigates the
-    // workbench home even though it is no longer a keyboard shortcut.
-    final externalStart =
-        c.shortcutNavigationRevision != _handledExternalStartRevision;
-    // Wide/medium Home renders the active take in its detail pane. Only the
-    // narrow single-column layout (and the other tabs) keep the auto-push.
-    final inlineLive =
-        _index == 0 &&
-        MediaQuery.sizeOf(context).width >= AppBreakpoints.medium;
-    if (newLive || externalStart) {
-      _handledLiveRevision = c.liveSessionRevision;
-      _handledExternalStartRevision = c.shortcutNavigationRevision;
-      if (current != null && (newLive || c.isLiveSession) && !inlineLive) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _openRecording(current);
-        });
-      } else if (externalStart) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          _navigator.currentState?.popUntil((route) => route.isFirst);
-          setState(() => _index = 0);
-        });
-      }
-    }
+  _AppShellSnapshot _snapshotOf(
+    BuildContext context,
+    RecorderController c,
+  ) {
     final visible = _routes.visibleReference;
     final detailVisible = _routes.routes.length > 1;
     // W1-C: when wide/medium Home is showing, the third pane owns the active
@@ -171,6 +254,7 @@ class _AppShellState extends State<AppShell> {
     final detailPath = detailReference == null
         ? null
         : c.recordingView(detailReference).path;
+    final current = c.currentRecordingReference;
     // Show the bar for every take the shell can still act on — live, paused,
     // unknown (a dropped take the device may still hold) and finalizing — not
     // only while `isLiveSession` is true. Legacy views that only set `live`,
@@ -191,6 +275,62 @@ class _AppShellState extends State<AppShell> {
         playing != null &&
         (visible == null || c.recordingView(visible).path != playing) &&
         !(workbenchHome && detailPath == playing);
+    return _AppShellSnapshot(
+      liveSessionRevision: c.liveSessionRevision,
+      shortcutNavigationRevision: c.shortcutNavigationRevision,
+      current: current,
+      isLiveSession: c.isLiveSession,
+      showRecording: showRecording,
+      activeReference: activeReference,
+      showPlayer: showPlayer,
+      playing: playing,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Selector<RecorderController, _AppShellSnapshot>(
+      selector: (context, c) => _snapshotOf(context, c),
+      builder: (context, s, _) => _buildShell(context, s),
+    );
+  }
+
+  Widget _buildShell(BuildContext context, _AppShellSnapshot s) {
+    // The root Navigator's route hosting the shell. A root modal route
+    // (dialog, modal sheet) covering it makes `isCurrent` false.
+    final shellRoute = ModalRoute.of(context);
+    final c = context.read<RecorderController>();
+    final current = s.current;
+    final newLive = s.liveSessionRevision != _handledLiveRevision;
+    // A start from the menu bar (or another external control) navigates the
+    // workbench home even though it is no longer a keyboard shortcut.
+    final externalStart =
+        s.shortcutNavigationRevision != _handledExternalStartRevision;
+    // Wide/medium Home renders the active take in its detail pane. Only the
+    // narrow single-column layout (and the other tabs) keep the auto-push.
+    final inlineLive =
+        _index == 0 &&
+        MediaQuery.sizeOf(context).width >= AppBreakpoints.medium;
+    if (newLive || externalStart) {
+      _handledLiveRevision = s.liveSessionRevision;
+      _handledExternalStartRevision = s.shortcutNavigationRevision;
+      if (current != null && (newLive || s.isLiveSession) && !inlineLive) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openRecording(current);
+        });
+      } else if (externalStart) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _navigator.currentState?.popUntil((route) => route.isFirst);
+          setState(() => _index = 0);
+        });
+      }
+    }
+    final detailVisible = _routes.routes.length > 1;
+    final showRecording = s.showRecording;
+    final activeReference = s.activeReference;
+    final playing = s.playing;
+    final showPlayer = s.showPlayer;
 
     return RecordingNavigation(
       onOpen: _openRecording,
@@ -329,7 +469,7 @@ class _AppShellState extends State<AppShell> {
                                     onOpen: () =>
                                         _openRecording(activeReference),
                                   ),
-                                if (showPlayer)
+                                if (showPlayer && playing != null)
                                   _CompactPlayer(
                                     onOpen: () => _openRecording(
                                       RecordingReference(
@@ -455,14 +595,38 @@ class _ActiveRecordingBar extends StatelessWidget {
   const _ActiveRecordingBar({required this.onOpen});
   final VoidCallback onOpen;
 
-  @override
-  Widget build(BuildContext context) {
-    final c = context.watch<RecorderController>();
-    final l = context.l10n;
+  _ActiveRecordingBarSnapshot _snapshotOf(RecorderController c) {
     final reference = c.currentRecordingReference;
     final view = reference == null ? null : c.recordingView(reference);
     final state = recordingTakeState(view, unknown: c.deviceTakeMayBeOpen);
-    final online = c.connected;
+    return _ActiveRecordingBarSnapshot(
+      state: state,
+      online: c.connected,
+      recording: c.recording,
+      recordingPaused: c.recordingPaused,
+      canPause: c.canPauseRecording,
+      canResume: c.canResumeRecording,
+      canStop: c.canStopRecording,
+      hasElapsed: c.activeTakeElapsed != null,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Selector<RecorderController, _ActiveRecordingBarSnapshot>(
+      selector: (_, c) => _snapshotOf(c),
+      builder: (context, s, _) => _buildBar(context, s),
+    );
+  }
+
+  Widget _buildBar(
+    BuildContext context,
+    _ActiveRecordingBarSnapshot s,
+  ) {
+    final c = context.read<RecorderController>();
+    final l = context.l10n;
+    final state = s.state;
+    final online = s.online;
 
     // A dropped link cannot resume or stop the device-owned take, so the only
     // actionable entry for a paused/unknown take is reconnecting. A live take
@@ -471,7 +635,7 @@ class _ActiveRecordingBar extends StatelessWidget {
         !online &&
         (state == RecordingTakeState.paused ||
             state == RecordingTakeState.unknown);
-    final showPause = state == RecordingTakeState.live && c.recording;
+    final showPause = state == RecordingTakeState.live && s.recording;
     final showResume = online && state == RecordingTakeState.paused;
     // Stop is visible whenever the take needs an explicit end; the capability
     // getter decides whether it can be pressed (busy / finalizing / offline).
@@ -480,7 +644,7 @@ class _ActiveRecordingBar extends StatelessWidget {
         (state == RecordingTakeState.paused ||
             state == RecordingTakeState.unknown ||
             (state == RecordingTakeState.live &&
-                (c.recording || c.recordingPaused)));
+                (s.recording || s.recordingPaused)));
 
     final label = TextButton.icon(
       onPressed: onOpen,
@@ -514,13 +678,13 @@ class _ActiveRecordingBar extends StatelessWidget {
         IconButton(
           key: const ValueKey('active-recording-bar-pause'),
           tooltip: l.menuPauseRecording,
-          onPressed: c.canPauseRecording ? c.pauseRecord : null,
+          onPressed: s.canPause ? c.pauseRecord : null,
           icon: const Icon(Icons.pause_rounded),
         ),
       if (showResume)
         TextButton.icon(
           key: const ValueKey('active-recording-bar-resume'),
-          onPressed: c.canResumeRecording ? c.resumeRecord : null,
+          onPressed: s.canResume ? c.resumeRecord : null,
           icon: const Icon(Icons.play_arrow_rounded),
           label: Text(l.commonResume),
         ),
@@ -536,7 +700,7 @@ class _ActiveRecordingBar extends StatelessWidget {
             foregroundColor: AppColors.record,
             disabledForegroundColor: AppColors.textMuted,
           ),
-          onPressed: c.canStopRecording ? c.stopRecord : null,
+          onPressed: s.canStop ? c.stopRecord : null,
           icon: const Icon(Icons.stop_rounded),
         ),
     ];
@@ -591,18 +755,33 @@ class _ActiveRecordingBar extends StatelessWidget {
 class _CompactPlayer extends StatelessWidget {
   const _CompactPlayer({required this.onOpen});
   final VoidCallback onOpen;
-  @override
-  Widget build(BuildContext context) {
-    final c = context.watch<RecorderController>();
-    final l = context.l10n;
+
+  static ({String? path, String title, bool isPlaying}) _snapshotOf(
+    RecorderController c,
+  ) {
     final path = c.playingPath;
     final title = path == null
-        ? l.commonRecordingTitle
+        ? ''
         : c
               .recordingView(
                 RecordingReference(fileId: c.fileIdFromPath(path), path: path),
               )
               .title;
+    return (path: path, title: title, isPlaying: c.isPlaying);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    return Selector<
+      RecorderController,
+      ({String? path, String title, bool isPlaying})
+    >(
+      selector: (_, c) => _snapshotOf(c),
+      builder: (context, s, _) {
+        final c = context.read<RecorderController>();
+        final path = s.path;
+        final title = path == null ? l.commonRecordingTitle : s.title;
     return Row(
       key: const ValueKey('compact-player'),
       children: [
@@ -625,12 +804,12 @@ class _CompactPlayer extends StatelessWidget {
           ),
         ),
         IconButton(
-          tooltip: c.isPlaying
+          tooltip: s.isPlaying
               ? l.commonPausePlayback
               : l.commonResumePlayback,
           onPressed: c.togglePlayPause,
           icon: Icon(
-            c.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+            s.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
           ),
         ),
         IconButton(
@@ -639,6 +818,8 @@ class _CompactPlayer extends StatelessWidget {
           icon: const Icon(Icons.close_rounded),
         ),
       ],
+    );
+      },
     );
   }
 }

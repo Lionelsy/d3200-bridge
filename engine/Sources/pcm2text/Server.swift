@@ -40,6 +40,190 @@ private func lowerASCIIField(_ value: String) -> String {
     return out
 }
 
+enum InferencePriority: Int, Comparable, Sendable {
+    case live = 0
+    case draft = 1
+    case offline = 2
+
+    static func < (lhs: InferencePriority, rhs: InferencePriority) -> Bool {
+        return lhs.rawValue < rhs.rawValue
+    }
+
+    static func parse(_ raw: String) -> InferencePriority {
+        switch lowerASCIIField(trimFieldWS(raw)) {
+        case "live":
+            return .live
+        case "draft":
+            return .draft
+        default:
+            return .offline
+        }
+    }
+}
+
+final class InferenceLease: @unchecked Sendable {
+    private let scheduler: InferenceScheduler
+    let priority: InferencePriority
+    let sequence: UInt64
+    private let lock = NSLock()
+    private var released = false
+
+    init(scheduler: InferenceScheduler, priority: InferencePriority, sequence: UInt64) {
+        self.scheduler = scheduler
+        self.priority = priority
+        self.sequence = sequence
+    }
+
+    func release() {
+        lock.lock()
+        if released {
+            lock.unlock()
+            return
+        }
+        released = true
+        lock.unlock()
+        scheduler.releaseOwnership()
+    }
+
+    deinit {
+        release()
+    }
+}
+
+final class InferenceScheduler: @unchecked Sendable {
+    enum AcquireResult {
+        case acquired(InferenceLease)
+        case busy
+        case cancelled
+    }
+
+    private struct Waiter {
+        let id: UInt64
+        let priority: InferencePriority
+        let sequence: UInt64
+    }
+
+    private let condition = NSCondition()
+    private var owned = false
+    private var nextWaiterID: UInt64 = 0
+    private var nextSequence: UInt64 = 0
+    private var waiters: [Waiter] = []
+
+    private func allocateSequenceLocked() -> UInt64 {
+        nextSequence += 1
+        return nextSequence
+    }
+
+    private func hasPendingLiveLocked() -> Bool {
+        return waiters.contains { $0.priority == .live }
+    }
+
+    private func firstWaiterLocked() -> Waiter? {
+        var best: Waiter?
+        for waiter in waiters {
+            guard let current = best else {
+                best = waiter
+                continue
+            }
+            if waiter.priority < current.priority
+                || (waiter.priority == current.priority && waiter.sequence < current.sequence)
+            {
+                best = waiter
+            }
+        }
+        return best
+    }
+
+    func hasPendingLive() -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return hasPendingLiveLocked()
+    }
+
+    func waitingCounts() -> (live: Int, draft: Int, offline: Int) {
+        condition.lock()
+        defer { condition.unlock() }
+        var live = 0
+        var draft = 0
+        var offline = 0
+        for waiter in waiters {
+            switch waiter.priority {
+            case .live:
+                live += 1
+            case .draft:
+                draft += 1
+            case .offline:
+                offline += 1
+            }
+        }
+        return (live, draft, offline)
+    }
+
+    func acquire(
+        priority: InferencePriority,
+        sequenceHint: UInt64? = nil,
+        cancellation: () -> Bool = { false }
+    ) -> AcquireResult {
+        condition.lock()
+        defer { condition.unlock() }
+        if cancellation() {
+            return .cancelled
+        }
+        if priority == .draft {
+            if owned || hasPendingLiveLocked() {
+                return .busy
+            }
+            owned = true
+            let sequence = sequenceHint ?? allocateSequenceLocked()
+            return .acquired(InferenceLease(
+                scheduler: self,
+                priority: priority,
+                sequence: sequence
+            ))
+        }
+        if !owned && waiters.isEmpty {
+            owned = true
+            let sequence = sequenceHint ?? allocateSequenceLocked()
+            return .acquired(InferenceLease(
+                scheduler: self,
+                priority: priority,
+                sequence: sequence
+            ))
+        }
+        nextWaiterID += 1
+        let waiter = Waiter(
+            id: nextWaiterID,
+            priority: priority,
+            sequence: sequenceHint ?? allocateSequenceLocked()
+        )
+        waiters.append(waiter)
+        while true {
+            if cancellation() {
+                waiters.removeAll { $0.id == waiter.id }
+                condition.broadcast()
+                return .cancelled
+            }
+            if !owned, let first = firstWaiterLocked(), first.id == waiter.id {
+                waiters.removeAll { $0.id == waiter.id }
+                owned = true
+                return .acquired(InferenceLease(
+                    scheduler: self,
+                    priority: priority,
+                    sequence: waiter.sequence
+                ))
+            }
+            condition.wait(until: Date().addingTimeInterval(0.05))
+        }
+    }
+
+    func releaseOwnership() {
+        condition.lock()
+        owned = false
+        condition.broadcast()
+        condition.unlock()
+    }
+}
+
 final class RuntimeState: @unchecked Sendable {
     enum Step {
         case loading
@@ -122,6 +306,10 @@ struct InferenceResult {
     static func abortedResult() -> InferenceResult {
         return InferenceResult(status: 500, body: "", aborted: true)
     }
+
+    static func busyResult() -> InferenceResult {
+        return InferenceResult(status: 503, body: jsonErrorBody("busy"), aborted: false)
+    }
 }
 
 private func fieldString(_ body: [UInt8], _ part: MultipartPart) -> String {
@@ -136,9 +324,15 @@ func processInference(
     request: Request,
     options: Options,
     backend: any TranscriptionBackend,
-    runtime: RuntimeState
+    runtime: RuntimeState,
+    scheduler: InferenceScheduler? = nil,
+    lease: InferenceLease? = nil,
+    priority: InferencePriority = .offline,
+    cancellation: () -> Bool = { false }
 ) -> InferenceResult {
     let start = DispatchTime.now().uptimeNanoseconds
+    var activeLease = lease
+    defer { activeLease?.release() }
     func elapsedMs() -> Int {
         return Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
     }
@@ -292,6 +486,12 @@ func processInference(
     }
 
     let vad = splitAudio(samples, config: vadConfig)
+    let shouldReleaseCaches = priority == .offline || vad.chunks.count > 1
+    defer {
+        if shouldReleaseCaches {
+            backend.releaseCaches()
+        }
+    }
     if vad.applied {
         var line = "{\"chunks\":\(vad.chunks.count)"
         line += ",\"duration_ms\":\(vad.durationMs)"
@@ -311,8 +511,34 @@ func processInference(
     var joined = ""
     var partialNotice = ""
     for chunk in vad.chunks {
-        if isShutdownRequested() {
+        if isShutdownRequested() || cancellation() {
             return .abortedResult()
+        }
+        if priority == .offline, let scheduler, scheduler.hasPendingLive() {
+            let sequence = activeLease?.sequence
+            activeLease?.release()
+            activeLease = nil
+            if isShutdownRequested() || cancellation() {
+                return .abortedResult()
+            }
+            switch scheduler.acquire(
+                priority: .offline,
+                sequenceHint: sequence,
+                cancellation: cancellation
+            ) {
+            case .acquired(let newLease):
+                activeLease = newLease
+            case .busy:
+                return .busyResult()
+            case .cancelled:
+                return .abortedResult()
+            }
+            if isShutdownRequested() || cancellation() {
+                return .abortedResult()
+            }
+        }
+        if priority == .draft, let scheduler, scheduler.hasPendingLive() {
+            return .busyResult()
         }
         if chunk.count == 0 || chunk.start < 0 || chunk.start + chunk.count > samples.count {
             continue
@@ -378,7 +604,7 @@ func handleConnection(
     options: Options,
     backend: any TranscriptionBackend,
     runtime: RuntimeState,
-    inferenceLock: NSLock,
+    scheduler: InferenceScheduler,
     idle: IdleState
 ) {
     if isShutdownRequested() {
@@ -471,20 +697,39 @@ func handleConnection(
         if connection.cancelled || isShutdownRequested() {
             return
         }
-        inferenceLock.lock()
-        let result = processInference(
-            request: request,
-            options: options,
-            backend: backend,
-            runtime: runtime
-        )
-        inferenceLock.unlock()
-        if result.aborted {
+        let priority = InferencePriority.parse(request.header("x-d3200-priority"))
+        let cancellation: () -> Bool = {
+            return connection.cancelled || connection.timedOut || isShutdownRequested()
+        }
+        switch scheduler.acquire(priority: priority, cancellation: cancellation) {
+        case .cancelled:
+            return
+        case .busy:
+            if connection.cancelled || isShutdownRequested() {
+                return
+            }
+            connection.refreshIdleDeadline(timeoutSeconds: options.idleTimeoutSeconds)
+            _ = connection.sendResponse(status: 503, body: jsonErrorBody("busy"))
+            return
+        case .acquired(let lease):
+            defer { lease.release() }
+            let result = processInference(
+                request: request,
+                options: options,
+                backend: backend,
+                runtime: runtime,
+                scheduler: scheduler,
+                lease: lease,
+                priority: priority,
+                cancellation: cancellation
+            )
+            if result.aborted {
+                return
+            }
+            connection.refreshIdleDeadline(timeoutSeconds: options.idleTimeoutSeconds)
+            _ = connection.sendResponse(status: result.status, body: result.body)
             return
         }
-        connection.refreshIdleDeadline(timeoutSeconds: options.idleTimeoutSeconds)
-        _ = connection.sendResponse(status: result.status, body: result.body)
-        return
     }
 
     if path == "/health" {
@@ -507,7 +752,7 @@ final class ServerContext: @unchecked Sendable {
     let backend: any TranscriptionBackend
     let runtime: RuntimeState
     let idle: IdleState
-    let inferenceLock = NSLock()
+    let scheduler = InferenceScheduler()
 
     init(
         options: Options,
@@ -603,7 +848,7 @@ private func workerLoop(context: ServerContext, queue: ConnectionQueue) {
             options: context.options,
             backend: context.backend,
             runtime: context.runtime,
-            inferenceLock: context.inferenceLock,
+            scheduler: context.scheduler,
             idle: context.idle
         )
         connection.close()
@@ -696,7 +941,7 @@ func runServer(options: Options, token: String, backend: any TranscriptionBacken
     }
     loaderThread.start()
 
-    for _ in 0..<16 {
+    for _ in 0..<4 {
         workerGroup.enter()
         let thread = Thread {
             defer { workerGroup.leave() }
@@ -708,6 +953,12 @@ func runServer(options: Options, token: String, backend: any TranscriptionBacken
     var exitCode: Int32 = 0
     var readyActive = false
     var loaderPromoted = false
+    // Readiness gate for fresh connections: at most four worker threads are
+    // available, so idle sockets must not occupy them while waiting for their
+    // first byte. A pending connection is handed to a worker as soon as it is
+    // readable; completely idle connections time out here with 408.
+    var pendingConnections: [(fd: Int32, deadlineNs: UInt64)] = []
+    let maxPendingConnections = 64
 
     func promoteReady() -> Int32 {
         if loaderPromoted {
@@ -767,29 +1018,73 @@ func runServer(options: Options, token: String, backend: any TranscriptionBacken
                 fallbackMs: 100
             )
         }
-        var descriptor = pollfd(fd: listener.fd, events: Int16(POLLIN), revents: 0)
-        let pollResult = Darwin.poll(&descriptor, 1, timeoutMs)
-        if pollResult <= 0 {
-            continue
+        if !pendingConnections.isEmpty && timeoutMs > 20 {
+            timeoutMs = 20
         }
-        if (descriptor.revents & Int16(POLLIN)) == 0 {
-            continue
+        var descriptors: [pollfd] = []
+        descriptors.reserveCapacity(pendingConnections.count + 1)
+        descriptors.append(pollfd(fd: listener.fd, events: Int16(POLLIN), revents: 0))
+        for pending in pendingConnections {
+            descriptors.append(pollfd(fd: pending.fd, events: Int16(POLLIN), revents: 0))
         }
-        if promoteReady() != 0 {
-            exitCode = 1
-            requestShutdown()
-            break
+        let pollResult = descriptors.withUnsafeMutableBufferPointer { buffer in
+            Darwin.poll(buffer.baseAddress, nfds_t(buffer.count), timeoutMs)
         }
-        let clientFD = Darwin.accept(listener.fd, nil, nil)
-        if clientFD < 0 {
-            continue
+        if pollResult < 0 {
+            if errno == EINTR {
+                continue
+            }
         }
-        if !queue.enqueue(clientFD) {
-            _ = Darwin.close(clientFD)
-            continue
+        if pollResult > 0, (descriptors[0].revents & Int16(POLLIN)) != 0 {
+            if promoteReady() != 0 {
+                exitCode = 1
+                requestShutdown()
+                break
+            }
+            let clientFD = Darwin.accept(listener.fd, nil, nil)
+            if clientFD >= 0 {
+                if pendingConnections.count >= maxPendingConnections {
+                    _ = Darwin.close(clientFD)
+                } else {
+                    let deadline = DispatchTime.now().uptimeNanoseconds
+                        + UInt64(HTTPTimeouts.headTotalMs) * 1_000_000
+                    pendingConnections.append((fd: clientFD, deadlineNs: deadline))
+                }
+            }
+        }
+        let now = DispatchTime.now().uptimeNanoseconds
+        var readyFDs: [Int32] = []
+        var remainingPending: [(fd: Int32, deadlineNs: UInt64)] = []
+        remainingPending.reserveCapacity(pendingConnections.count)
+        for (index, pending) in pendingConnections.enumerated() {
+            let revents = index + 1 < descriptors.count ? descriptors[index + 1].revents : 0
+            if pollResult > 0 && revents != 0 {
+                readyFDs.append(pending.fd)
+                continue
+            }
+            if now >= pending.deadlineNs {
+                let expired = Connection(fd: pending.fd, shutdown: { isShutdownRequested() })
+                _ = expired.sendResponse(
+                    status: 408,
+                    body: jsonErrorBody("request timeout")
+                )
+                expired.close()
+                continue
+            }
+            remainingPending.append(pending)
+        }
+        pendingConnections = remainingPending
+        for fd in readyFDs {
+            if !queue.enqueue(fd) {
+                _ = Darwin.close(fd)
+            }
         }
     }
 
+    for pending in pendingConnections {
+        _ = Darwin.close(pending.fd)
+    }
+    pendingConnections.removeAll()
     queue.stop()
     workerGroup.wait()
     loaderGroup.wait()
