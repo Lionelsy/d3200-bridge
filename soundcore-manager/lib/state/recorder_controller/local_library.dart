@@ -30,6 +30,22 @@ extension _RecorderControllerLocalLibrary on RecorderController {
         if (_transcriptDeletedFileIds.contains(entry.key)) continue;
         transcriptsByFileId.putIfAbsent(entry.key, () => entry.value);
       }
+      for (final entry in saved.segmentsByPath.entries) {
+        final src = entry.key;
+        if (_transcriptDeletedPaths.contains(src)) continue;
+        final dest = renamePath(src);
+        if (_transcriptDeletedPaths.contains(dest)) continue;
+        if (dest != src) {
+          if (transcriptSegmentsByPath.containsKey(dest)) continue;
+          transcriptSegmentsByPath[dest] = entry.value;
+        } else {
+          transcriptSegmentsByPath.putIfAbsent(src, () => entry.value);
+        }
+      }
+      for (final entry in saved.segmentsByFileId.entries) {
+        if (_transcriptDeletedFileIds.contains(entry.key)) continue;
+        transcriptSegmentsByFileId.putIfAbsent(entry.key, () => entry.value);
+      }
       void mergeAliasPath(String src, Map<String, String> aliasMap) {
         if (_transcriptDeletedPaths.contains(src)) return;
         final dest = renamePath(src);
@@ -142,6 +158,8 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       aliasesByFileId: speakerAliasesByFileId,
       metadata: _transcriptMetadata,
       translations: _recordingTranslations,
+      segmentsByPath: transcriptSegmentsByPath,
+      segmentsByFileId: transcriptSegmentsByFileId,
       strict: strict,
     );
   }
@@ -311,9 +329,14 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     // [recordingView] would show the old take's text for the new take whenever
     // the fileId is reused.
     transcriptsByPath.remove(p.join(p.dirname(exactPath), '$fileId.opus'));
+    transcriptSegmentsByPath.removeWhere((path, _) => isOldSidecar(path));
+    transcriptSegmentsByPath.remove(
+      p.join(p.dirname(exactPath), '$fileId.opus'),
+    );
     speakerAliasesByPath.removeWhere((path, _) => isOldSidecar(path));
     _localDurations.removeWhere((path, _) => isOldSidecar(path));
     transcriptsByFileId.remove(fileId);
+    transcriptSegmentsByFileId.remove(fileId);
     speakerAliasesByFileId.remove(fileId);
     final key = 'file:$fileId';
     _transcriptMetadata.remove(key);

@@ -226,6 +226,8 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
           if (AsrLocalEngineProfile.matches(profile) &&
               adapter.capabilities.supportsBatch) {
             await verify();
+            await HotwordStore.ensureLoaded();
+            throwIfCancelled();
             final maxWholeFileBytes = _localEngineWholeFileMaxBytes;
             const minLocalChunkSeconds = 30;
             const maxLocalChunkSeconds = 60;
@@ -237,7 +239,8 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
                   Duration(seconds: audioSeconds < 30 ? 30 : audioSeconds);
             }
 
-            Future<String> uploadChunk(Uint8List chunk) async {
+            Future<({String text, List<TranscriptSegment> segments})>
+            uploadChunk(Uint8List chunk, {int offsetMs = 0}) async {
               final request = adapter.buildBatch(
                 profile,
                 bundle,
@@ -259,11 +262,28 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
                   );
                 },
               );
-              return adapter.parseBatchResponse(
+              final text = adapter.parseBatchResponse(
                 response.statusCode,
                 response.headers,
                 response.text,
               );
+              final rawSegments = adapter is AsrInferenceAdapter
+                  ? adapter.parseSegments(response.text)
+                  : const <TranscriptSegment>[];
+              final shifted = <TranscriptSegment>[];
+              for (final segment in rawSegments) {
+                final start = segment.startMs + offsetMs;
+                final end = segment.endMs + offsetMs;
+                if (start < 0 || end < start) continue;
+                shifted.add(
+                  TranscriptSegment(
+                    startMs: start,
+                    endMs: end,
+                    text: segment.text,
+                  ),
+                );
+              }
+              return (text: text, segments: shifted);
             }
 
             final l = AppL10n.current;
@@ -272,10 +292,13 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
             callbacks.onProgress(0);
             if (wholeFileBytes <= maxWholeFileBytes) {
               try {
-                final text = await uploadChunk(pcm16k);
+                final result = await uploadChunk(pcm16k);
+                if (result.segments.isNotEmpty) {
+                  callbacks.onSegments?.call(result.segments);
+                }
                 callbacks.onProgress(1);
                 await verify();
-                return text;
+                return result.text;
               } on AsrRequestCancelledException {
                 rethrow;
               } on AsrProviderException catch (error) {
@@ -303,6 +326,8 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
             var text = '';
             var failedSegments = 0;
             var completed = 0;
+            var segmentsComplete = true;
+            final collectedSegments = <TranscriptSegment>[];
             for (var offset = 0; offset < pcm16k.length; offset += chunkBytes) {
               final end = offset + chunkBytes < pcm16k.length
                   ? offset + chunkBytes
@@ -310,12 +335,21 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
               final chunk = Uint8List.sublistView(pcm16k, offset, end);
               await verify();
               try {
-                final part = await uploadChunk(chunk);
-                text = joinAsrText(text, part);
+                final result = await uploadChunk(
+                  chunk,
+                  offsetMs: (offset * 1000) ~/ 32000,
+                );
+                text = joinAsrText(text, result.text);
+                if (result.segments.isNotEmpty) {
+                  collectedSegments.addAll(result.segments);
+                } else if (result.text.trim().isNotEmpty) {
+                  segmentsComplete = false;
+                }
               } on AsrRequestCancelledException {
                 rethrow;
               } on AsrProviderException catch (error) {
                 failedSegments++;
+                segmentsComplete = false;
                 text = joinAsrText(text, failedMarker);
                 _log(
                   '[ASR] 本地引擎分块转写失败，已标记并继续 '
@@ -324,6 +358,7 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
                 );
               } on AsrTransportException catch (error) {
                 failedSegments++;
+                segmentsComplete = false;
                 text = joinAsrText(text, failedMarker);
                 _log(
                   '[ASR] 本地引擎分块转写失败，已标记并继续：'
@@ -335,6 +370,9 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
             }
             await verify();
             if (failedSegments > 0) callbacks.onNotice(partialNoticeKey);
+            if (segmentsComplete && collectedSegments.isNotEmpty) {
+              callbacks.onSegments?.call(collectedSegments);
+            }
             return text;
           }
           if (adapter.capabilities.supportsStream &&

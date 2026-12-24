@@ -5,6 +5,7 @@ import '../../asr_config.dart';
 import '../../asr_profile.dart';
 import '../../asr_provider_adapter.dart';
 import '../../asr_secret_bundle.dart';
+import '../../../state/recording.dart';
 import 'openai_adapter.dart' show mapOpenAiHttpError;
 
 /// Built-in native batch adapter for a local `/inference` server.
@@ -54,15 +55,30 @@ class AsrInferenceAdapter implements AsrProviderAdapter {
     final isLocalEngine =
         profile.optionString(AsrLocalEngineOptions.optionEngine) ==
         AsrLocalEngineOptions.enginePcm2text;
+    final rawContext = isLocalEngine
+        ? (profile.options.containsKey(
+                    AsrLocalEngineOptions.optionRuntimeRequestContext,
+                  )
+                ? (profile.optionString(
+                        AsrLocalEngineOptions.optionRuntimeRequestContext,
+                      ) ??
+                      '')
+                : AsrLocalEngineOptions.contextOf(profile))
+        : '';
     final context = isLocalEngine
         ? AsrLocalEngineOptions.truncateContextToCap(
-            sanitizeAsrMultipartField(AsrLocalEngineOptions.contextOf(profile)),
+            sanitizeAsrMultipartField(rawContext),
           )
         : '';
     final fields = <String, String>{
       'response_format': 'json',
       if (language.isNotEmpty) 'language': language,
       if (context.isNotEmpty) 'context': context,
+      // Offline local transcription asks the helper for pause-split segments
+      // with millisecond offsets. Live/draft requests and every other
+      // provider keep the unchanged plain-text contract.
+      if (isLocalEngine && priority == AsrRequestPriority.offline)
+        'timestamps': '1',
     };
     final payload = buildAsrMultipart(wavBytes: wav16k, fields: fields);
     final headers = <String, String>{};
@@ -83,6 +99,21 @@ class AsrInferenceAdapter implements AsrProviderAdapter {
       contentType: payload.contentType,
       bodyBytes: payload.bodyBytes,
     );
+  }
+
+  /// Parses the optional `segments` array returned by the local helper when
+  /// `timestamps=1` was requested. Missing or malformed payloads degrade to an
+  /// empty list so callers can fall back to plain text.
+  List<TranscriptSegment> parseSegments(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map && decoded['segments'] is List) {
+        return TranscriptSegment.decodeList(decoded['segments']);
+      }
+    } catch (_) {
+      // Plain text or malformed JSON: no segments.
+    }
+    return const <TranscriptSegment>[];
   }
 
   @override

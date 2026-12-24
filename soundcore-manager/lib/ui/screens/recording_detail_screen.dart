@@ -59,6 +59,7 @@ class RecordingDetailScreen extends StatefulWidget {
 
 class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
   bool _showTranslation = false;
+  bool _showTimestamps = true;
 
   /// In-flight guards for the asynchronous toolbar actions. Each operation
   /// opens a picker or a share sheet, so a second tap must not start another
@@ -353,6 +354,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.reference.key != widget.reference.key) {
       _showTranslation = false;
+      _showTimestamps = true;
       _hasSourceSelection = false;
       _hasTranslationSelection = false;
     }
@@ -598,6 +600,35 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     return _EmbeddedLiveHero(recording: recording);
   }
 
+  /// Jump playback to a segment's start. Loads (and starts) the recording
+  /// first when it is not the loaded track, and resumes a loaded paused track.
+  Future<void> _jumpToSegment(
+    RecordingViewData recording,
+    TranscriptSegment segment,
+  ) async {
+    final path = recording.path;
+    if (path == null) return;
+    final controller = context.read<RecorderController>();
+    final sameTrack =
+        controller.playingPath == path ||
+        (recording.reference.fileId != null &&
+            controller.playingFileId == recording.reference.fileId);
+    final target = Duration(milliseconds: segment.startMs);
+    if (!sameTrack) {
+      await controller.playExported(path, fileId: recording.reference.fileId);
+      if (!mounted) return;
+      final current = context.read<RecorderController>();
+      if (current.playingPath != path) return;
+      await current.seekTo(target);
+      return;
+    }
+    if (!controller.isPlaying) {
+      await controller.playExported(path, fileId: recording.reference.fileId);
+      if (!mounted) return;
+    }
+    await context.read<RecorderController>().seekTo(target);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
@@ -609,6 +640,8 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     // applyTranscriptSpeakerAliases in transcriptForPath/FileId. Running the
     // whole-string normalizer again here costs O(text) on every rebuild.
     final source = recording.text;
+    final sourceSegments = recording.segments ?? const <TranscriptSegment>[];
+    final hasSegments = sourceSegments.isNotEmpty;
     final text = _showTranslation && hasTranslation ? translated : source;
     // One derived state drives the header, the empty hint, the device download
     // and the bottom controls, so they cannot disagree about the same take.
@@ -709,6 +742,36 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                         style: const TextStyle(color: AppColors.textSecondary),
                       ),
                     ),
+                  if (!_showTranslation && hasSegments) ...[
+                    IconButton(
+                      key: const ValueKey('detail-timestamp-toggle'),
+                      tooltip: _showTimestamps
+                          ? l.detailHideTimestamps
+                          : l.detailShowTimestamps,
+                      onPressed: () =>
+                          setState(() => _showTimestamps = !_showTimestamps),
+                      icon: Icon(
+                        _showTimestamps
+                            ? Icons.schedule_rounded
+                            : Icons.schedule_outlined,
+                      ),
+                    ),
+                    IconButton(
+                      key: const ValueKey('detail-copy-timestamped'),
+                      tooltip: l.detailCopyTimestamped,
+                      onPressed: () async {
+                        final payload = formatSegmentsWithTimestamps(
+                          sourceSegments,
+                        );
+                        if (payload.isEmpty) return;
+                        await Clipboard.setData(
+                          ClipboardData(text: payload),
+                        );
+                        _notice(l.detailCopiedTimestamped);
+                      },
+                      icon: const Icon(Icons.copy_all_outlined),
+                    ),
+                  ],
                   IconButton(
                     tooltip: _showTranslation && hasTranslation
                         ? l.detailCopyTranslation
@@ -716,7 +779,25 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                     onPressed: text.isEmpty
                         ? null
                         : () async {
-                            await Clipboard.setData(ClipboardData(text: text));
+                            final String payload;
+                            if (_showTranslation && hasTranslation) {
+                              payload = translated;
+                            } else if (hasSegments) {
+                              final joined = joinSegmentsToPlainText(
+                                sourceSegments,
+                              );
+                              final draft =
+                                  recording.liveDraftText?.trim() ?? '';
+                              payload = draft.isEmpty
+                                  ? joined
+                                  : '$joined$draft';
+                            } else {
+                              payload = source;
+                            }
+                            if (payload.isEmpty) return;
+                            await Clipboard.setData(
+                              ClipboardData(text: payload),
+                            );
                             _notice(
                               _showTranslation && hasTranslation
                                   ? l.detailCopiedTranslation
@@ -752,6 +833,25 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                   ),
                   text: translation ? translated : source,
                   live: recording.live,
+                  segments: translation ? null : sourceSegments,
+                  liveDraftText: translation ? null : recording.liveDraftText,
+                  showTimestamps: _showTimestamps,
+                  playbackPosition:
+                      !translation &&
+                          ((recording.path != null &&
+                                  c.playingPath == recording.path) ||
+                              (recording.reference.fileId != null &&
+                                  c.playingFileId ==
+                                      recording.reference.fileId))
+                      ? c.playbackPosition
+                      : null,
+                  onSegmentTap:
+                      translation ||
+                          !fileReady ||
+                          takeState != RecordingTakeState.none ||
+                          encryptedRaw
+                      ? null
+                      : (segment) => _jumpToSegment(recording, segment),
                   visible: translation == (_showTranslation && hasTranslation),
                   onSelectionChanged: (hasSelection) =>
                       _setReaderSelection(translation, hasSelection),
@@ -1472,11 +1572,21 @@ class RecordingTextReader extends StatefulWidget {
     this.visible = true,
     this.header,
     this.onSelectionChanged,
+    this.segments,
+    this.liveDraftText,
+    this.showTimestamps = true,
+    this.onSegmentTap,
+    this.playbackPosition,
   });
   final String text;
   final bool live;
   final bool visible;
   final Widget? header;
+  final List<TranscriptSegment>? segments;
+  final String? liveDraftText;
+  final bool showTimestamps;
+  final ValueChanged<TranscriptSegment>? onSegmentTap;
+  final ValueListenable<Duration>? playbackPosition;
 
   /// Called when the selected text changes; true when the selection contains
   /// non-whitespace text. The detail page uses it to keep keyboard playback
@@ -1501,8 +1611,7 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
 
   static List<String> _split(String text) {
     final paragraphs = <String>[];
-    for (final line in text.split(RegExp(r'\n+'))) {
-      if (line.trim().isEmpty) continue;
+    for (final line in splitPlainTextForDisplay(text)) {
       // Some services emit an entire recording as one line. Bound paragraph
       // size too, so a long unpunctuated transcript still lays out lazily.
       var runes = line.runes.toList();
@@ -1527,6 +1636,9 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.text != widget.text) {
       _paragraphs = _split(widget.text);
+      _follow();
+    } else if (oldWidget.segments != widget.segments ||
+        oldWidget.liveDraftText != widget.liveDraftText) {
       _follow();
     } else if (!oldWidget.visible && widget.visible) {
       _follow();
@@ -1553,8 +1665,186 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
     super.dispose();
   }
 
+  Widget _buildSegment(
+    TranscriptSegment segment,
+    int index,
+    bool active,
+  ) {
+    final timestamp = formatSegmentTimestamp(segment.startMs);
+    final row = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (widget.showTimestamps) ...[
+          SizedBox(
+            width: 48,
+            child: TextButton(
+              key: ValueKey('transcript-segment-timestamp-$index'),
+              onPressed: widget.onSegmentTap == null
+                  ? null
+                  : () => widget.onSegmentTap!(segment),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                minimumSize: const Size(0, 0),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                alignment: Alignment.topLeft,
+                foregroundColor: AppColors.accent,
+                disabledForegroundColor: AppColors.textMuted,
+                textStyle: const TextStyle(
+                  fontFamily: 'Menlo',
+                  fontFamilyFallback: ['monospace'],
+                  fontSize: 13,
+                  height: 1.4,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              child: Text(timestamp),
+            ),
+          ),
+          const SizedBox(width: AppSpacing.md),
+        ],
+        Expanded(
+          child: Text(
+            segment.text,
+            style: const TextStyle(
+              fontSize: 18,
+              height: 1.65,
+              color: AppColors.textPrimary,
+            ),
+          ),
+        ),
+      ],
+    );
+    return Container(
+      key: ValueKey('transcript-segment-$index'),
+      decoration: active
+          ? const BoxDecoration(
+              color: AppColors.accentSoft,
+              borderRadius: AppRadius.rowBorder,
+            )
+          : null,
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+      child: row,
+    );
+  }
+
+  Widget _buildDraft(String draft) => Text(
+    draft,
+    key: const ValueKey('transcript-live-draft'),
+    style: const TextStyle(
+      fontSize: 18,
+      height: 1.65,
+      color: AppColors.textSecondary,
+      fontStyle: FontStyle.italic,
+    ),
+  );
+
+  Widget _buildList(
+    BuildContext context,
+    Duration? playbackPosition,
+    List<TranscriptSegment>? segments,
+    bool hasSegments,
+    String draft,
+    bool useSegments,
+  ) {
+    final header = widget.header;
+    final headerCount = header == null ? 0 : 1;
+    int? activeSegmentIndex;
+    if (hasSegments && playbackPosition != null) {
+      final ms = playbackPosition.inMilliseconds;
+      for (var index = 0; index < segments!.length; index++) {
+        final segment = segments[index];
+        if (ms >= segment.startMs && ms < segment.endMs) {
+          activeSegmentIndex = index;
+          break;
+        }
+      }
+    }
+    final contentCount = hasSegments
+        ? segments!.length + (draft.isEmpty ? 0 : 1)
+        : useSegments
+        ? 1
+        : _paragraphs.length;
+    final itemCount = headerCount + contentCount;
+    return ListView.builder(
+      key: ValueKey('recording-text-scroll-${widget.key}'),
+      controller: _scroll,
+      padding: EdgeInsets.fromLTRB(20, 12, 20, widget.live ? 80 : 20),
+      itemCount: itemCount,
+      itemBuilder: (context, index) {
+        final isHeader = headerCount == 1 && index == 0;
+        final contentIndex = index - headerCount;
+        final isLast = index == itemCount - 1;
+        Widget child;
+        if (isHeader) {
+          child = header!;
+        } else if (hasSegments) {
+          if (contentIndex < segments!.length) {
+            child = _buildSegment(
+              segments[contentIndex],
+              contentIndex,
+              activeSegmentIndex == contentIndex,
+            );
+          } else {
+            child = _buildDraft(draft);
+          }
+        } else if (useSegments) {
+          child = _buildDraft(draft);
+        } else {
+          child = Text(
+            _paragraphs[contentIndex],
+            style: const TextStyle(
+              fontSize: 18,
+              height: 1.65,
+              color: AppColors.textPrimary,
+            ),
+          );
+        }
+        return Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: SizedBox(
+              width: double.infinity,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  bottom: isHeader || isLast ? 0 : 16,
+                ),
+                child: child,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final segments = widget.segments;
+    final hasSegments = segments != null && segments.isNotEmpty;
+    final draft = widget.liveDraftText?.trim() ?? '';
+    final useSegments = hasSegments || draft.isNotEmpty;
+    final positionListenable = hasSegments ? widget.playbackPosition : null;
+    final list = positionListenable == null
+        ? _buildList(
+            context,
+            null,
+            segments,
+            hasSegments,
+            draft,
+            useSegments,
+          )
+        : ValueListenableBuilder<Duration>(
+            valueListenable: positionListenable,
+            builder: (context, position, _) => _buildList(
+              context,
+              position,
+              segments,
+              hasSegments,
+              draft,
+              useSegments,
+            ),
+          );
     return Stack(
       children: [
         NotificationListener<UserScrollNotification>(
@@ -1578,44 +1868,7 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
                   : (content) => widget.onSelectionChanged!(
                       (content?.plainText ?? '').trim().isNotEmpty,
                     ),
-              child: ListView.builder(
-                key: ValueKey('recording-text-scroll-${widget.key}'),
-                controller: _scroll,
-                padding: EdgeInsets.fromLTRB(20, 12, 20, widget.live ? 80 : 20),
-                itemCount: _paragraphs.length + (widget.header == null ? 0 : 1),
-                itemBuilder: (context, index) => Align(
-                  alignment: Alignment.topCenter,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 720),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: Padding(
-                        padding: EdgeInsets.only(
-                          bottom:
-                              (widget.header != null && index == 0) ||
-                                  index ==
-                                      _paragraphs.length +
-                                          (widget.header == null ? 0 : 1) -
-                                          1
-                              ? 0
-                              : 16,
-                        ),
-                        child: widget.header != null && index == 0
-                            ? widget.header!
-                            : Text(
-                                _paragraphs[index -
-                                    (widget.header == null ? 0 : 1)],
-                                style: const TextStyle(
-                                  fontSize: 18,
-                                  height: 1.65,
-                                  color: AppColors.textPrimary,
-                                ),
-                              ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              child: list,
             ),
           ),
         ),

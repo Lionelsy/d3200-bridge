@@ -59,11 +59,14 @@ class LocalStreamSegmenterConfig {
 }
 
 class _StoredFrame {
-  const _StoredFrame(this.bytes, this.rms, this.active);
+  const _StoredFrame(this.bytes, this.rms, this.active, this.startMs);
 
   final Uint8List bytes;
   final double rms;
   final bool active;
+
+  /// Stream-relative start time of this frame in milliseconds.
+  final int startMs;
 }
 
 /// Pure-Dart frame-RMS VAD and streaming segmenter for 16 kHz PCM16 mono.
@@ -77,8 +80,9 @@ class _StoredFrame {
 class LocalStreamSegmenter {
   LocalStreamSegmenter({
     this.config = const LocalStreamSegmenterConfig(),
-    required this.onSegment,
+    this.onSegment,
     this.onDraft,
+    this.onTimedSegment,
   }) {
     _frameBytes = config.frameBytes;
     _frameMs = config.frameMs;
@@ -106,8 +110,12 @@ class LocalStreamSegmenter {
   }
 
   final LocalStreamSegmenterConfig config;
-  final void Function(Uint8List pcm16) onSegment;
+  final void Function(Uint8List pcm16)? onSegment;
   final void Function(Uint8List pcm16)? onDraft;
+
+  /// Emitted with each committed segment together with its stream-relative
+  /// `(startMs, endMs)` range (16 kHz PCM16 frames, 20 ms each by default).
+  final void Function(Uint8List pcm16, int startMs, int endMs)? onTimedSegment;
 
   late final int _frameBytes;
   late final int _frameMs;
@@ -136,6 +144,7 @@ class LocalStreamSegmenter {
   int _trailingSilenceMs = 0;
   int _lastActiveIndex = -1;
   int _lastDraftAtMs = 0;
+  int _frameIndex = 0;
 
   double _rtfEma = 0;
   bool _hasRtfObservation = false;
@@ -172,7 +181,9 @@ class LocalStreamSegmenter {
         combined.sublist(offset, offset + _frameBytes),
       );
       offset += _frameBytes;
-      _processFrame(frame);
+      final startMs = _frameIndex * _frameMs;
+      _frameIndex++;
+      _processFrame(frame, startMs);
     }
     if (offset == combined.length) {
       _byteCarry = Uint8List(0);
@@ -206,7 +217,7 @@ class LocalStreamSegmenter {
     }
   }
 
-  void _processFrame(Uint8List bytes) {
+  void _processFrame(Uint8List bytes, int startMs) {
     final rms = _rms(bytes);
     final active = rms >= activeThreshold;
     if (!active && _noiseFloorEmaAlpha > 0) {
@@ -214,7 +225,7 @@ class LocalStreamSegmenter {
           _noiseFloor + _noiseFloorEmaAlpha * (rms - _noiseFloor);
       _noiseFloor = next.clamp(0.0, _noiseFloorMax).toDouble();
     }
-    final frame = _StoredFrame(bytes, rms, active);
+    final frame = _StoredFrame(bytes, rms, active, startMs);
 
     if (_frames.isEmpty) {
       if (!active) {
@@ -351,7 +362,11 @@ class LocalStreamSegmenter {
 
   void _emitCommittedRange(int start, int end) {
     if (end <= start) return;
-    onSegment(_concatFrames(start, end));
+    final pcm = _concatFrames(start, end);
+    final startMs = _frames[start].startMs;
+    final endMs = _frames[end - 1].startMs + _frameMs;
+    onSegment?.call(pcm);
+    onTimedSegment?.call(pcm, startMs, endMs);
   }
 
   Uint8List _concatFrames(int start, int end) {

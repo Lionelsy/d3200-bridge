@@ -2119,3 +2119,92 @@ func testEscapingNoLeakNoFiles() throws {
     let leftovers = try FileManager.default.contentsOfDirectory(atPath: workdir.path)
     CHECK(leftovers.isEmpty, "helper created no files in cwd: \(leftovers)")
 }
+
+func testTimedInferenceIntegration() throws {
+    let workspace = try TestWorkspace()
+    let model = try workspace.model("timed-model", modelType: "qwen3_asr", quantBits: 8)
+    let token = defaultTestToken
+    try withServer(model: model, token: token, arguments: ["--idle-timeout", "30"]) { server in
+        let port = try server.waitReady()
+        let wav = buildWAV(pcm: periodicPCM(seconds: 6.0))
+
+        let response = try postInference(
+            port: port,
+            wav: wav,
+            fields: [("timestamps", "1")],
+            token: token
+        )
+        CHECK_EQUAL(response.status, 200, "timed status")
+        let payload = try jsonObject(response.body)
+        let segments = payload["segments"] as? [[String: Any]] ?? []
+        CHECK_EQUAL(segments.count, 2, "timed segments count")
+        var parts: [String] = []
+        var previousEnd = 0
+        for (index, segment) in segments.enumerated() {
+            let start = jsonInt(segment["start_ms"]) ?? -1
+            let end = jsonInt(segment["end_ms"]) ?? -1
+            let text = jsonString(segment["text"]) ?? ""
+            CHECK(start >= previousEnd, "timed segment \(index) start ordered")
+            CHECK(end > start, "timed segment \(index) positive range")
+            CHECK(end <= 6000, "timed segment \(index) within duration")
+            CHECK(text.hasPrefix("seg\(index + 1)_"), "timed segment \(index) text: \(text)")
+            let fields = text.split(separator: "_")
+            if fields.count >= 2, let samples = Int(fields[1]) {
+                CHECK_EQUAL(end - start, samples * 1000 / 16000, "timed segment \(index) exact range")
+            } else {
+                CHECK(false, "timed segment \(index) sample count in text: \(text)")
+            }
+            parts.append(text)
+            previousEnd = end
+        }
+        CHECK_EQUAL(jsonString(payload["text"]), parts.joined(separator: " "), "timed text joins segments")
+        CHECK(payload["truncated"] == nil, "timed no truncated flag")
+
+        let plainResponse = try postInference(port: port, wav: wav, token: token)
+        let plainPayload = try jsonObject(plainResponse.body)
+        CHECK(plainPayload["segments"] == nil, "default response keeps no segments key")
+        CHECK_EQUAL(jsonString(plainPayload["text"]), "seg3_96000_auto", "default path stays single request")
+
+        let silentResponse = try postInference(
+            port: port,
+            wav: buildWAV(pcm: silencePCM(seconds: 1.0)),
+            fields: [("timestamps", "1")],
+            token: token
+        )
+        CHECK_EQUAL(silentResponse.status, 200, "timed silence status")
+        let silentPayload = try jsonObject(silentResponse.body)
+        let silentSegments = silentPayload["segments"] as? [[String: Any]] ?? []
+        CHECK_EQUAL(silentSegments.count, 0, "timed silence empty segments")
+        CHECK_EQUAL(jsonString(silentPayload["text"]), "", "timed silence empty text")
+    }
+}
+
+func testTimedInferenceModelMax() throws {
+    let workspace = try TestWorkspace()
+    let model = try workspace.model("timed-max-model", modelType: "qwen3_asr", quantBits: 8)
+    let token = defaultTestToken
+    try withServer(
+        model: model,
+        token: token,
+        arguments: ["--idle-timeout", "30"],
+        environment: ["PCM2TEXT_TEST_MAX_AUDIO_MS": "12000"]
+    ) { server in
+        let port = try server.waitReady()
+        let wav = buildWAV(pcm: tonePCM(seconds: 25.0))
+        let response = try postInference(
+            port: port,
+            wav: wav,
+            fields: [("timestamps", "1")],
+            token: token
+        )
+        CHECK_EQUAL(response.status, 200, "timed max status")
+        let payload = try jsonObject(response.body)
+        let segments = payload["segments"] as? [[String: Any]] ?? []
+        CHECK(segments.count >= 2, "timed max model splits long audio")
+        for (index, segment) in segments.enumerated() {
+            let start = jsonInt(segment["start_ms"]) ?? -1
+            let end = jsonInt(segment["end_ms"]) ?? -1
+            CHECK(end - start <= 12000, "timed max segment \(index) within model max: \(end - start)")
+        }
+    }
+}

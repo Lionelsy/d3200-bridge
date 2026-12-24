@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
+import '../state/hotword_store.dart';
 import 'asr_profile.dart';
 import 'asr_secret_bundle.dart';
 import 'transcription_model_catalog.dart';
@@ -75,6 +76,11 @@ abstract final class AsrLocalEngineOptions {
   /// In-memory-only runtime key carrying the per-spawn engine token. It is
   /// attached to a runtime profile copy and must never be persisted or logged.
   static const String optionLocalEngineToken = 'localEngineToken';
+
+  /// In-memory-only runtime option carrying the exact per-request context
+  /// composed by a live take (hotwords + manual context + previous tail). It
+  /// must never be persisted.
+  static const String optionRuntimeRequestContext = 'runtimeRequestContext';
   static const String tokenHeader = 'X-D3200-Token';
 
   static const int defaultIdleTimeoutSeconds = 120;
@@ -110,14 +116,19 @@ abstract final class AsrLocalEngineOptions {
     return buffer.toString();
   }
 
-  /// Effective per-request context for this profile: trimmed profile option,
-  /// empty unless the selected model supports context, capped to the wire
-  /// limit.
+  /// Effective per-request context for this profile: the enabled custom
+  /// hotword dictionary merged with the trimmed manual context option,
+  /// empty unless the selected model supports context, strictly capped to the
+  /// wire limit.
   static String contextOf(AsrProfile profile) {
-    final raw = profile.optionString(optionContext)?.trim();
-    if (raw == null || raw.isEmpty) return '';
     if (!supportsContext(profile)) return '';
-    return truncateContextToCap(raw);
+    final raw = profile.optionString(optionContext)?.trim() ?? '';
+    final budget = composeHotwordContext(
+      HotwordStore.currentEntries,
+      manualContext: raw,
+      maxBytes: maxContextBytes,
+    );
+    return truncateContextToCap(budget.context);
   }
 }
 

@@ -3921,5 +3921,86 @@
   },
   "settingsAsrAutoSubtitle": "开启后录音时自动转写；关闭后仍可在录音库手动转写单条录音。日常主要用 Typeless 听写时建议关闭，以省电和节省配额。",
   "settingsAsrAutoNoLocalModel": "请先下载本地模型，再开启自动转写",
-  "settingsAsrAutoCredentialMissing": "请先补全当前服务的凭据，再开启自动转写"
+  "settingsAsrAutoCredentialMissing": "请先补全当前服务的凭据，再开启自动转写",
+  "detailShowTimestamps": "显示时间戳",
+  "detailHideTimestamps": "隐藏时间戳",
+  "detailCopyTimestamped": "复制带时间戳文本",
+  "detailCopiedTimestamped": "已复制带时间戳文本",
+  "settingsAsrManageHotwords": "管理热词词典（已启用 {enabled} 条）",
+  "@settingsAsrManageHotwords": {
+    "placeholders": {
+      "enabled": {
+        "type": "int"
+      }
+    }
+  },
+  "hotwordsDialogTitle": "管理热词词典",
+  "hotwordsBudgetLabel": "已用 {used} / {max} 字节",
+  "@hotwordsBudgetLabel": {
+    "placeholders": {
+      "used": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "hotwordsOverLimitNotice": "已超出 2048 字节上限，{dropped} 条热词不会发送。",
+  "@hotwordsOverLimitNotice": {
+    "placeholders": {
+      "dropped": {
+        "type": "int"
+      }
+    }
+  },
+  "hotwordsModelNote": "仅 Qwen3-ASR 模型使用热词词典，其他模型会忽略。",
+  "hotwordsSearchHint": "搜索热词或备注",
+  "hotwordsAddTermLabel": "热词",
+  "hotwordsAddTermHint": "输入要提升识别率的名称或术语",
+  "hotwordsAddNoteLabel": "备注（可选）",
+  "hotwordsAddNoteHint": "用途或说明",
+  "hotwordsAddAction": "添加",
+  "hotwordsBulkLabel": "批量粘贴（每行一个热词）",
+  "hotwordsBulkHint": "每行一个热词",
+  "hotwordsBulkAction": "批量添加",
+  "hotwordsBulkAdded": "已添加 {count} 条热词",
+  "@hotwordsBulkAdded": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "hotwordsEditAction": "编辑",
+  "hotwordsDeleteAction": "删除",
+  "hotwordsSaveAction": "保存",
+  "hotwordsImportCsv": "导入 CSV",
+  "hotwordsExportCsv": "导出 CSV",
+  "hotwordsImported": "导入完成：新增 {added} 条，更新 {updated} 条，跳过 {skipped} 条，无效 {invalid} 条",
+  "@hotwordsImported": {
+    "placeholders": {
+      "added": {
+        "type": "int"
+      },
+      "updated": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      },
+      "invalid": {
+        "type": "int"
+      }
+    }
+  },
+  "hotwordsExported": "已导出 CSV 文件",
+  "hotwordsExportFailed": "导出 CSV 失败",
+  "hotwordsImportFailed": "读取 CSV 失败",
+  "hotwordsSaveFailed": "保存热词词典失败",
+  "hotwordsEmpty": "还没有热词，添加或导入 CSV 开始。",
+  "hotwordsNoResults": "没有匹配的热词",
+  "hotwordsTermRequired": "请输入热词",
+  "hotwordsDuplicate": "热词已存在",
+  "hotwordsBulkEmpty": "请输入至少一个热词"
 }

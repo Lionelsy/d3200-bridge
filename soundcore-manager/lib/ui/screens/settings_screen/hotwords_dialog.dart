@@ -1,0 +1,655 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../l10n/app_l10n.dart';
+import '../../../state/hotword_csv.dart';
+import '../../../state/hotword_store.dart';
+import '../../../theme/app_theme.dart';
+import '../../../theme/app_tokens.dart';
+
+/// Custom hotword dictionary manager: inline CRUD, search, bulk paste, byte
+/// budget feedback and CSV import/export.
+///
+/// Import/export pickers are injectable so widget tests never open a native
+/// file dialog. Production defaults use `file_selector`.
+class HotwordsDialog extends StatefulWidget {
+  const HotwordsDialog({
+    super.key,
+    this.manualContext = '',
+    this.pickImportFile,
+    this.pickExportFile,
+    this.readCsvForImport,
+    this.writeCsvForExport,
+    this.onChanged,
+    this.initialEntries,
+    this.persist = true,
+  });
+
+  /// Manual context option (persisted profile context) included in the
+  /// byte-budget preview.
+  final String manualContext;
+
+  /// Test seam: returns the path of the CSV file to import.
+  final Future<String?> Function()? pickImportFile;
+
+  /// Test seam: returns the destination path for the exported CSV.
+  final Future<String?> Function()? pickExportFile;
+
+  /// Test seam alternative: return CSV content directly.
+  final Future<String?> Function()? readCsvForImport;
+
+  /// Test seam alternative: receive exported CSV content directly; true when
+  /// written successfully.
+  final Future<bool> Function(String csv)? writeCsvForExport;
+
+  final VoidCallback? onChanged;
+
+  /// Test seam: seed entries instead of loading from disk.
+  final List<HotwordEntry>? initialEntries;
+
+  /// Production always persists through [HotwordStore.save]; tests may turn
+  /// this off when seeding [initialEntries].
+  final bool persist;
+
+  @override
+  State<HotwordsDialog> createState() => _HotwordsDialogState();
+}
+
+class _HotwordsDialogState extends State<HotwordsDialog> {
+  final TextEditingController _search = TextEditingController();
+  final TextEditingController _term = TextEditingController();
+  final TextEditingController _note = TextEditingController();
+  final TextEditingController _bulk = TextEditingController();
+  final TextEditingController _editTerm = TextEditingController();
+  final TextEditingController _editNote = TextEditingController();
+
+  List<HotwordEntry> _entries = <HotwordEntry>[];
+  bool _loading = true;
+  bool _busy = false;
+  String? _editingId;
+  String? _addError;
+  String? _message;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialEntries;
+    if (initial != null) {
+      _entries = List<HotwordEntry>.from(initial);
+      _loading = false;
+    } else {
+      unawaited(_load());
+    }
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _term.dispose();
+    _note.dispose();
+    _bulk.dispose();
+    _editTerm.dispose();
+    _editNote.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final loaded = await HotwordStore.load();
+    if (!mounted) return;
+    setState(() {
+      _entries = List<HotwordEntry>.from(loaded);
+      _loading = false;
+    });
+  }
+
+  Future<void> _commit(
+    List<HotwordEntry> next, {
+    String? message,
+    bool clearEditing = false,
+  }) async {
+    final copy = List<HotwordEntry>.unmodifiable(next);
+    setState(() {
+      _entries = copy;
+      _message = message;
+      if (clearEditing) _editingId = null;
+    });
+    widget.onChanged?.call();
+    if (!widget.persist) return;
+    try {
+      await HotwordStore.save(copy);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _message = context.l10n.hotwordsSaveFailed);
+    }
+  }
+
+  List<HotwordEntry> get _filtered {
+    final query = _search.text.trim().toLowerCase();
+    if (query.isEmpty) return _entries;
+    return <HotwordEntry>[
+      for (final entry in _entries)
+        if (entry.term.toLowerCase().contains(query) ||
+            entry.note.toLowerCase().contains(query))
+          entry,
+    ];
+  }
+
+  static String _keyOf(String term) => term.trim().toLowerCase();
+
+  void _add() {
+    final l = context.l10n;
+    final term = _term.text.trim();
+    if (term.isEmpty) {
+      setState(() => _addError = l.hotwordsTermRequired);
+      return;
+    }
+    if (_entries.any((entry) => _keyOf(entry.term) == _keyOf(term))) {
+      setState(() => _addError = l.hotwordsDuplicate);
+      return;
+    }
+    final entry = HotwordEntry(
+      id: newHotwordId(),
+      term: term,
+      note: _note.text.trim(),
+    );
+    _term.clear();
+    _note.clear();
+    setState(() => _addError = null);
+    unawaited(_commit(<HotwordEntry>[..._entries, entry]));
+  }
+
+  void _addBulk() {
+    final l = context.l10n;
+    final lines = _bulk.text.split(RegExp(r'\r?\n'));
+    final next = List<HotwordEntry>.from(_entries);
+    final keys = <String>{for (final entry in next) _keyOf(entry.term)};
+    var added = 0;
+    for (final line in lines) {
+      final term = line.trim();
+      if (term.isEmpty) continue;
+      if (!keys.add(_keyOf(term))) continue;
+      next.add(HotwordEntry(id: newHotwordId(), term: term));
+      added++;
+    }
+    if (added == 0) {
+      setState(() {
+        _message = lines.every((line) => line.trim().isEmpty)
+            ? l.hotwordsBulkEmpty
+            : l.hotwordsDuplicate;
+      });
+      return;
+    }
+    _bulk.clear();
+    unawaited(
+      _commit(next, message: l.hotwordsBulkAdded(added)),
+    );
+  }
+
+  void _startEdit(HotwordEntry entry) {
+    setState(() {
+      _editingId = entry.id;
+      _editTerm.text = entry.term;
+      _editNote.text = entry.note;
+      _message = null;
+    });
+  }
+
+  void _saveEdit(HotwordEntry entry) {
+    final l = context.l10n;
+    final term = _editTerm.text.trim();
+    if (term.isEmpty) {
+      setState(() => _message = l.hotwordsTermRequired);
+      return;
+    }
+    final duplicate = _entries.any(
+      (item) =>
+          item.id != entry.id && _keyOf(item.term) == _keyOf(term),
+    );
+    if (duplicate) {
+      setState(() => _message = l.hotwordsDuplicate);
+      return;
+    }
+    final next = <HotwordEntry>[
+      for (final item in _entries)
+        if (item.id == entry.id)
+          item.copyWith(term: term, note: _editNote.text.trim())
+        else
+          item,
+    ];
+    unawaited(_commit(next, clearEditing: true));
+  }
+
+  void _toggle(HotwordEntry entry, bool enabled) {
+    final next = <HotwordEntry>[
+      for (final item in _entries)
+        if (item.id == entry.id) item.copyWith(enabled: enabled) else item,
+    ];
+    unawaited(_commit(next));
+  }
+
+  void _delete(HotwordEntry entry) {
+    final next = <HotwordEntry>[
+      for (final item in _entries)
+        if (item.id != entry.id) item,
+    ];
+    unawaited(
+      _commit(next, clearEditing: _editingId == entry.id),
+    );
+  }
+
+  Future<String?> _defaultPickImportFile() async {
+    const group = XTypeGroup(label: 'CSV', extensions: <String>['csv']);
+    final file = await openFile(acceptedTypeGroups: const <XTypeGroup>[
+      group,
+    ]);
+    return file?.path;
+  }
+
+  Future<String?> _defaultPickExportFile() async {
+    const group = XTypeGroup(label: 'CSV', extensions: <String>['csv']);
+    final location = await getSaveLocation(
+      suggestedName: 'hotwords.csv',
+      acceptedTypeGroups: const <XTypeGroup>[group],
+    );
+    return location?.path;
+  }
+
+  Future<void> _importCsv() async {
+    if (_busy) return;
+    final l = context.l10n;
+    setState(() => _busy = true);
+    try {
+      String? csv;
+      final reader = widget.readCsvForImport;
+      if (reader != null) {
+        csv = await reader();
+      } else {
+        final path = await (widget.pickImportFile ?? _defaultPickImportFile)();
+        if (path == null || path.trim().isEmpty) return;
+        csv = await File(path).readAsString();
+      }
+      if (csv == null || !mounted) return;
+      final result = HotwordCsv.importCsv(csv, existing: _entries);
+      await _commit(
+        result.entries,
+        message: l.hotwordsImported(
+          result.added,
+          result.updated,
+          result.skipped,
+          result.invalid,
+        ),
+        clearEditing: true,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _message = l.hotwordsImportFailed);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _exportCsv() async {
+    if (_busy) return;
+    final l = context.l10n;
+    setState(() => _busy = true);
+    try {
+      final csv = HotwordCsv.exportCsv(_entries);
+      final writer = widget.writeCsvForExport;
+      if (writer != null) {
+        final ok = await writer(csv);
+        if (!mounted) return;
+        setState(
+          () => _message = ok ? l.hotwordsExported : l.hotwordsExportFailed,
+        );
+        return;
+      }
+      final path = await (widget.pickExportFile ?? _defaultPickExportFile)();
+      if (path == null || path.trim().isEmpty) return;
+      await File(path).writeAsString(csv, flush: true);
+      if (!mounted) return;
+      setState(() => _message = l.hotwordsExported);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _message = l.hotwordsExportFailed);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _budgetHeader(AppLocalizations l, HotwordContextBudget budget) {
+    final warning =
+        budget.droppedCount > 0 || budget.usageFraction > 0.85;
+    final barColor = warning ? AppColors.warning : AppColors.accent;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ClipRRect(
+          borderRadius: AppRadius.controlBorder,
+          child: LinearProgressIndicator(
+            key: const ValueKey('hotwords-budget-bar'),
+            value: budget.usageFraction,
+            minHeight: 6,
+            color: barColor,
+            backgroundColor: AppColors.border,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          l.hotwordsBudgetLabel(budget.usedBytes, budget.maxBytes),
+          key: const ValueKey('hotwords-budget-label'),
+          style: TextStyle(
+            fontSize: 12,
+            height: 1.3,
+            color: warning ? AppColors.warning : AppColors.textSecondary,
+            fontWeight: warning ? FontWeight.w600 : FontWeight.w400,
+          ),
+        ),
+        if (budget.droppedCount > 0) ...[
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            l.hotwordsOverLimitNotice(budget.droppedCount),
+            key: const ValueKey('hotwords-over-limit-notice'),
+            style: const TextStyle(
+              fontSize: 12,
+              height: 1.3,
+              color: AppColors.warning,
+            ),
+          ),
+        ],
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          l.hotwordsModelNote,
+          key: const ValueKey('hotwords-model-note'),
+          style: const TextStyle(
+            color: AppColors.textMuted,
+            fontSize: 11,
+            height: 1.3,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _entryRow(HotwordEntry entry, AppLocalizations l) {
+    final editing = _editingId == entry.id;
+    return Container(
+      key: ValueKey('hotwords-entry-${entry.id}'),
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppColors.border)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: editing
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        key: const ValueKey('hotwords-edit-term'),
+                        controller: _editTerm,
+                        decoration: InputDecoration(
+                          labelText: l.hotwordsAddTermLabel,
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      TextField(
+                        key: const ValueKey('hotwords-edit-note'),
+                        controller: _editNote,
+                        decoration: InputDecoration(
+                          labelText: l.hotwordsAddNoteLabel,
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton(
+                            key: const ValueKey('hotwords-edit-cancel'),
+                            onPressed: () =>
+                                setState(() => _editingId = null),
+                            child: Text(l.commonCancel),
+                          ),
+                          const SizedBox(width: AppSpacing.xs),
+                          FilledButton(
+                            key: const ValueKey('hotwords-edit-save'),
+                            onPressed: () => _saveEdit(entry),
+                            child: Text(l.hotwordsSaveAction),
+                          ),
+                        ],
+                      ),
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        entry.term,
+                        style: AppType.rowTitle,
+                      ),
+                      if (entry.note.isNotEmpty)
+                        Text(
+                          entry.note,
+                          style: AppType.secondary.copyWith(
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+          if (!editing) ...[
+            Switch(
+              key: ValueKey('hotwords-toggle-${entry.id}'),
+              value: entry.enabled,
+              onChanged: _busy ? null : (value) => _toggle(entry, value),
+            ),
+            IconButton(
+              key: ValueKey('hotwords-edit-${entry.id}'),
+              tooltip: l.hotwordsEditAction,
+              onPressed: _busy ? null : () => _startEdit(entry),
+              icon: const Icon(Icons.edit_outlined, size: 18),
+            ),
+            IconButton(
+              key: ValueKey('hotwords-delete-${entry.id}'),
+              tooltip: l.hotwordsDeleteAction,
+              onPressed: _busy ? null : () => _delete(entry),
+              icon: const Icon(Icons.delete_outline, size: 18),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final budget = composeHotwordContext(
+      _entries,
+      manualContext: widget.manualContext,
+    );
+    final filtered = _filtered;
+    return AlertDialog(
+      key: const ValueKey('hotwords-dialog'),
+      scrollable: true,
+      title: Text(l.hotwordsDialogTitle),
+      content: SizedBox(
+        width: 560,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _budgetHeader(l, budget),
+            const SizedBox(height: AppSpacing.md),
+            Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.xs,
+              children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('hotwords-import-csv'),
+                  onPressed: _busy ? null : _importCsv,
+                  icon: const Icon(Icons.file_upload_outlined, size: 16),
+                  label: Text(l.hotwordsImportCsv),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('hotwords-export-csv'),
+                  onPressed: _busy ? null : _exportCsv,
+                  icon: const Icon(Icons.file_download_outlined, size: 16),
+                  label: Text(l.hotwordsExportCsv),
+                ),
+              ],
+            ),
+            if (_message != null) ...[
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                _message!,
+                key: const ValueKey('hotwords-message'),
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12,
+                  height: 1.3,
+                ),
+              ),
+            ],
+            const SizedBox(height: AppSpacing.md),
+            TextField(
+              key: const ValueKey('hotwords-search-field'),
+              controller: _search,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                hintText: l.hotwordsSearchHint,
+                prefixIcon: const Icon(Icons.search, size: 18),
+                isDense: true,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: TextField(
+                    key: const ValueKey('hotwords-add-term'),
+                    controller: _term,
+                    onChanged: (_) {
+                      if (_addError != null) setState(() => _addError = null);
+                    },
+                    decoration: InputDecoration(
+                      labelText: l.hotwordsAddTermLabel,
+                      hintText: l.hotwordsAddTermHint,
+                      errorText: _addError,
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  flex: 2,
+                  child: TextField(
+                    key: const ValueKey('hotwords-add-note'),
+                    controller: _note,
+                    decoration: InputDecoration(
+                      labelText: l.hotwordsAddNoteLabel,
+                      hintText: l.hotwordsAddNoteHint,
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.xs),
+                  child: FilledButton(
+                    key: const ValueKey('hotwords-add-button'),
+                    onPressed: _busy ? null : _add,
+                    child: Text(l.hotwordsAddAction),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              l.hotwordsBulkLabel,
+              style: AppType.secondary.copyWith(
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('hotwords-bulk-input'),
+                    controller: _bulk,
+                    minLines: 2,
+                    maxLines: 4,
+                    decoration: InputDecoration(
+                      hintText: l.hotwordsBulkHint,
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.xs),
+                  child: OutlinedButton(
+                    key: const ValueKey('hotwords-bulk-button'),
+                    onPressed: _busy ? null : _addBulk,
+                    child: Text(l.hotwordsBulkAction),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.md),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_entries.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+                child: Text(
+                  l.hotwordsEmpty,
+                  key: const ValueKey('hotwords-empty'),
+                  style: AppType.secondary.copyWith(
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              )
+            else if (filtered.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+                child: Text(
+                  l.hotwordsNoResults,
+                  key: const ValueKey('hotwords-no-results'),
+                  style: AppType.secondary.copyWith(
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              )
+            else
+              for (final entry in filtered) _entryRow(entry, l),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('hotwords-dialog-close'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l.commonClose),
+        ),
+      ],
+    );
+  }
+}

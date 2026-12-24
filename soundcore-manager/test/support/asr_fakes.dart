@@ -465,6 +465,11 @@ class FakeAsrServer {
   int? Function(FakeBatchUpload upload)? transcriptionStatusFor;
   String Function(FakeBatchUpload upload)? transcriptionText;
 
+  /// Optional full JSON response body for a successful batch transcription.
+  /// When set it takes precedence over [transcriptionText], allowing tests to
+  /// return extra fields such as `segments`.
+  Map<String, Object?> Function(FakeBatchUpload upload)? transcriptionJson;
+
   /// Optional `Retry-After` header sent with a non-200 transcription response.
   String? transcriptionRetryAfter;
 
@@ -706,6 +711,11 @@ class FakeAsrServer {
     }
     if (status != 200) {
       await _respondJson(request, status, const {'error': 'failed'});
+      return;
+    }
+    final jsonBuilder = transcriptionJson;
+    if (jsonBuilder != null) {
+      await _respondJson(request, 200, jsonBuilder(upload));
       return;
     }
     final builder = transcriptionText;

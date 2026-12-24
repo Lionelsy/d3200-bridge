@@ -84,7 +84,11 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   String _localCommittedText = '';
   String _localDraftText = '';
   String _lastLocalPreview = '';
-  final ListQueue<Uint8List> _localSegmentQueue = ListQueue<Uint8List>();
+  List<TranscriptSegment> _localCommittedSegments = <TranscriptSegment>[];
+  int _lastLocalSegmentCount = 0;
+  final ListQueue<({Uint8List pcm16, int startMs, int endMs})>
+  _localSegmentQueue =
+      ListQueue<({Uint8List pcm16, int startMs, int endMs})>();
   bool _localSegmentLoopActive = false;
   Future<void> _localSegmentChain = Future<void>.value();
   AsrRequestAbort? _localLiveAbort;
@@ -197,6 +201,8 @@ class _ProfileTakeSession implements _TakeSessionHandle {
           return;
         }
       } else if (AsrLocalEngineProfile.matches(profile)) {
+        await HotwordStore.ensureLoaded();
+        if (_finished || _stopping || _aborted) return;
         _startLocalStream();
         return;
       } else if (adapter.capabilities.supportsBatch &&
@@ -246,7 +252,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     _localStreamMode = true;
     final pending = _stream.takeWithDangling();
     final segmenter = LocalStreamSegmenter(
-      onSegment: _enqueueLocalSegment,
+      onTimedSegment: _enqueueLocalSegment,
       onDraft: _onLocalDraft,
     );
     _localSegmenter = segmenter;
@@ -377,16 +383,29 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   void _emitLocalPreview() {
     if (_finished || _aborted || _finalEmitted) return;
     final combined = joinAsrText(_localCommittedText, _localDraftText);
-    if (combined == _lastLocalPreview) return;
+    if (combined == _lastLocalPreview &&
+        _localCommittedSegments.length == _lastLocalSegmentCount) {
+      return;
+    }
     _lastLocalPreview = combined;
-    if (combined.isNotEmpty) service._emitPartial(this, combined);
+    _lastLocalSegmentCount = _localCommittedSegments.length;
+    if (combined.isNotEmpty) {
+      service._emitPartial(
+        this,
+        combined,
+        segments: _localCommittedSegments.isEmpty
+            ? null
+            : List<TranscriptSegment>.unmodifiable(_localCommittedSegments),
+        draftText: _localDraftText.isEmpty ? null : _localDraftText,
+      );
+    }
   }
 
   String _localRequestContext() {
     if (!AsrLocalEngineProfile.supportsContext(profile)) return '';
-    final hotwords = AsrLocalEngineProfile.contextOf(profile);
+    final base = AsrLocalEngineProfile.contextOf(profile);
     return buildLocalStreamContext(
-      hotwords: hotwords,
+      hotwords: base,
       previousText: _localCommittedText,
       maxBytes: AsrLocalEngineOptions.maxContextBytes,
     );
@@ -400,14 +419,12 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     var effectiveProfile = profile;
     if (AsrLocalEngineProfile.supportsContext(profile)) {
       final context = _localRequestContext();
-      if (context != AsrLocalEngineProfile.contextOf(profile)) {
-        effectiveProfile = profile.copyWith(
-          options: <String, Object?>{
-            ...profile.options,
-            AsrLocalEngineOptions.optionContext: context,
-          },
-        );
-      }
+      effectiveProfile = profile.copyWith(
+        options: <String, Object?>{
+          ...profile.options,
+          AsrLocalEngineOptions.optionRuntimeRequestContext: context,
+        },
+      );
     }
     return adapter.buildBatch(
       effectiveProfile,
@@ -426,7 +443,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     );
   }
 
-  void _enqueueLocalSegment(Uint8List pcm16) {
+  void _enqueueLocalSegment(Uint8List pcm16, int startMs, int endMs) {
     if (_finished ||
         _aborted ||
         _finalEmitted ||
@@ -435,7 +452,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       return;
     }
     _dropLocalDraft(emitCommitted: true);
-    _localSegmentQueue.add(pcm16);
+    _localSegmentQueue.add((pcm16: pcm16, startMs: startMs, endMs: endMs));
     _pumpLocalSegmentQueue();
   }
 
@@ -450,9 +467,9 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     try {
       while (_localSegmentQueue.isNotEmpty) {
         if (_aborted || _finalEmitted) return;
-        final pcm16 = _localSegmentQueue.removeFirst();
+        final job = _localSegmentQueue.removeFirst();
         try {
-          await _postLocalSegment(pcm16);
+          await _postLocalSegment(job);
         } catch (error) {
           _log('[ASR] local segment interrupted: $error');
         }
@@ -462,10 +479,13 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     }
   }
 
-  Future<void> _postLocalSegment(Uint8List pcm16) async {
+  Future<void> _postLocalSegment(
+    ({Uint8List pcm16, int startMs, int endMs}) job,
+  ) async {
     if (_finished || _aborted || _finalEmitted) return;
     final secret = _secret;
     if (secret == null) return;
+    final pcm16 = job.pcm16;
     final wav = buildWav16k(normalizePcm16ForLocalEngine(pcm16));
     var retriedLocal = false;
     while (true) {
@@ -512,6 +532,14 @@ class _ProfileTakeSession implements _TakeSessionHandle {
         _observeLocalInference(stopwatch.elapsedMilliseconds, pcm16.length);
         if (text.isNotEmpty) {
           _localCommittedText = joinAsrText(_localCommittedText, text);
+          _localCommittedSegments = <TranscriptSegment>[
+            ..._localCommittedSegments,
+            TranscriptSegment(
+              startMs: job.startMs < 0 ? 0 : job.startMs,
+              endMs: job.endMs < job.startMs ? job.startMs : job.endMs,
+              text: text,
+            ),
+          ];
         }
         _localDraftText = '';
         _emitLocalPreview();
@@ -1290,7 +1318,12 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       service._emitError(this, AsrErrorKeys.localTranscriptionIncomplete);
       return;
     }
-    _emitFinalOnce(_localCommittedText);
+    _emitFinalOnce(
+      _localCommittedText,
+      segments: _localCommittedSegments.isEmpty
+          ? null
+          : List<TranscriptSegment>.unmodifiable(_localCommittedSegments),
+    );
   }
 
   Future<void> _stopBatch() async {
@@ -1482,6 +1515,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     _localDraftAbort = null;
     _localSegmenter = null;
     _localSegmentQueue.clear();
+    _localCommittedSegments = <TranscriptSegment>[];
     final audio = _audio;
     _audio = null;
     try {
@@ -1508,7 +1542,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     _reportDone();
   }
 
-  void _emitFinalOnce(String text) {
+  void _emitFinalOnce(String text, {List<TranscriptSegment>? segments}) {
     if (_finalEmitted || _aborted) return;
     _finalEmitted = true;
     _batchAbort?.abort();
@@ -1517,7 +1551,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     _pendingDraftPcm = null;
     _localDraftAbort?.abort();
     _localDraftAbort = null;
-    service._emitFinal(this, text);
+    service._emitFinal(this, text, segments: segments);
   }
 
   void _reportDone() {

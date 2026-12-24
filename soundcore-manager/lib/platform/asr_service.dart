@@ -12,10 +12,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../l10n/app_l10n.dart';
+import '../state/recording.dart';
 import '../state/asr_profile_store.dart';
 import '../state/asr_profile_transaction.dart';
 import '../state/asr_secret_save_journal.dart';
 import '../state/asr_settings_store.dart';
+import '../state/hotword_store.dart';
 import 'app_paths.dart';
 import 'asr_config.dart';
 import 'asr_profile.dart';

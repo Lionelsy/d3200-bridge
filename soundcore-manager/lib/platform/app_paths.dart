@@ -77,6 +77,11 @@ class AppPaths {
   static bool get isFlutterTest =>
       Platform.environment['FLUTTER_TEST'] == 'true';
 
+  /// Stable test-root identity used by in-memory caches to drop stale state
+  /// when a suite switches roots. Null outside test overrides.
+  static String? get testRootKey =>
+      (debugRootOverride ?? debugFallbackRoot)?.path;
+
   // ── Base directories ────────────────────────────────────────────────
 
   /// The platform Documents directory (no app folder appended).

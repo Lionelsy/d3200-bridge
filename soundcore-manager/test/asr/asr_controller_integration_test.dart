@@ -384,6 +384,87 @@ void main() {
     expect(persisted.byPath[path], '最终转写文本 v2');
   });
 
+  test('partial/final segments flow into recordingView and persist with transcripts', () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    final fileId = _newFileId();
+
+    await c.setAsrEnabled(true);
+    final token = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+    final ref = await _currentRef(c, fileId);
+    final path = await _exportPath(c, fileId);
+    final liveSegments = [
+      TranscriptSegment(startMs: 0, endMs: 900, text: '已完成句。'),
+    ];
+
+    asr.emit(
+      AsrEvent(
+        type: 'partial',
+        takeToken: token,
+        fileId: fileId,
+        text: '已完成句。草稿',
+        segments: liveSegments,
+        draftText: '草稿',
+      ),
+    );
+    await _until(() => c.recordingView(ref).text == '已完成句。草稿');
+    var view = c.recordingView(ref);
+    expect(view.segments, liveSegments);
+    expect(view.liveDraftText, '草稿');
+    expect(c.transcriptsByFileId[fileId], isNull);
+
+    await _stopFlow(c, ble);
+    expect(c.recordingView(ref).liveDraftText, isNull);
+
+    final finalSegments = [
+      TranscriptSegment(startMs: 0, endMs: 900, text: '已完成句。'),
+      TranscriptSegment(startMs: 3500, endMs: 4200, text: '第二句。'),
+    ];
+    asr.emit(
+      AsrEvent(
+        type: 'final',
+        takeToken: token,
+        fileId: fileId,
+        text: '已完成句。第二句。',
+        segments: finalSegments,
+      ),
+    );
+    await _until(() => c.transcriptsByFileId[fileId] == '已完成句。第二句。');
+    view = c.recordingView(ref);
+    expect(view.segments, finalSegments);
+    expect(view.liveDraftText, isNull);
+    expect(c.transcriptSegmentsByFileId[fileId], finalSegments);
+    expect(c.transcriptSegmentsByPath[path], finalSegments);
+
+    await TranscriptStore.debugDrainPendingWrites();
+    var persisted = await TranscriptStore.load();
+    expect(persisted.segmentsByFileId[fileId], finalSegments);
+    expect(persisted.segmentsByPath[path], finalSegments);
+
+    // A later plain-text final replaces (and clears) stale segments.
+    asr.emit(
+      AsrEvent(
+        type: 'final',
+        takeToken: token,
+        fileId: fileId,
+        text: '纯文本覆盖',
+      ),
+    );
+    await _until(() => c.transcriptsByFileId[fileId] == '纯文本覆盖');
+    view = c.recordingView(ref);
+    expect(view.segments, isNull);
+    expect(c.transcriptSegmentsByFileId[fileId], isNull);
+    expect(c.transcriptSegmentsByPath[path], isNull);
+
+    await TranscriptStore.debugDrainPendingWrites();
+    persisted = await TranscriptStore.load();
+    expect(persisted.segmentsByFileId[fileId], isNull);
+    expect(persisted.segmentsByPath[path], isNull);
+  });
+
   test('live stop keeps isTranscribingReference true until the ASR final', () async {
     final store = _newStore();
     await store.load();

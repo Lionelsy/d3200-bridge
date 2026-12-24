@@ -85,24 +85,36 @@ extension _AsrServiceEventsHealth on AsrService {
     _flushPendingTakes();
   }
 
-  void _emitPartial(_TakeSessionHandle session, String text) {
+  void _emitPartial(
+    _TakeSessionHandle session,
+    String text, {
+    List<TranscriptSegment>? segments,
+    String? draftText,
+  }) {
     _emit(
       AsrEvent(
         type: 'partial',
         takeToken: session.token,
         fileId: session.fileId,
         text: text,
+        segments: segments,
+        draftText: draftText,
       ),
     );
   }
 
-  void _emitFinal(_TakeSessionHandle session, String text) {
+  void _emitFinal(
+    _TakeSessionHandle session,
+    String text, {
+    List<TranscriptSegment>? segments,
+  }) {
     _emit(
       AsrEvent(
         type: 'final',
         takeToken: session.token,
         fileId: session.fileId,
         text: text,
+        segments: segments,
       ),
     );
   }

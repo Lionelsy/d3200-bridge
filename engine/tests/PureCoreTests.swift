@@ -1876,3 +1876,71 @@ func testSourceOfflineContract() {
         CHECK(false, "source contract scan failed: \(error)")
     }
 }
+
+func testTimedSegments() {
+    do {
+        let pcm = periodicAudio(6)
+        let chunks = splitTimedSegments(pcm)
+        CHECK_EQUAL(chunks.count, 2, "timed periodic splits on natural pause")
+        var previousEnd = 0
+        for (index, chunk) in chunks.enumerated() {
+            CHECK(chunk.start >= previousEnd, "timed periodic ordered \(index)")
+            CHECK(chunk.count > 0, "timed periodic non-empty \(index)")
+            CHECK(chunk.start + chunk.count <= pcm.count, "timed periodic in range \(index)")
+            previousEnd = chunk.start + chunk.count
+        }
+        if let first = chunks.first {
+            CHECK(first.start == 0, "timed periodic first starts at zero")
+            CHECK(first.count <= 32000 + 200 * 16 + 160 * 16, "timed periodic first keeps short hangover")
+        }
+        if chunks.count == 2 {
+            let second = chunks[1]
+            CHECK(second.start >= 32000, "timed periodic second after silence")
+            CHECK(second.start <= 56000, "timed periodic second keeps pre-roll near speech")
+        }
+    }
+    do {
+        let pcm = continuousAudio(65)
+        let chunks = splitTimedSegments(pcm)
+        CHECK(chunks.count >= 3, "timed continuous split by max segment")
+        let maxSamples = 30000 * kSampleRate / 1000
+        var covered = 0
+        for (index, chunk) in chunks.enumerated() {
+            CHECK(chunk.count <= maxSamples, "timed continuous max size \(index): \(chunk.count)")
+            if index > 0 {
+                let previous = chunks[index - 1]
+                CHECK_EQUAL(previous.start + previous.count, chunk.start, "timed continuous contiguous \(index)")
+            }
+            covered += chunk.count
+        }
+        CHECK_EQUAL(covered, pcm.count, "timed continuous keeps all samples")
+        if let last = chunks.last {
+            CHECK_EQUAL(last.start + last.count, pcm.count, "timed continuous covers tail")
+        }
+    }
+    do {
+        var custom = TimedVadConfig()
+        custom.maxSegmentMs = 10000
+        let chunks = splitTimedSegments(continuousAudio(25), config: custom)
+        CHECK(chunks.count >= 3, "timed custom max splits")
+        for (index, chunk) in chunks.enumerated() {
+            CHECK(chunk.count <= 10000 * kSampleRate / 1000, "timed custom max size \(index)")
+        }
+    }
+    do {
+        var blip = [Float](repeating: 0, count: kSampleRate)
+        let start = 1000
+        let length = kSampleRate * 200 / 1000
+        for index in start..<(start + length) {
+            blip[index] = kSpeechAmp
+        }
+        CHECK(splitTimedSegments(blip).isEmpty, "timed drops speech shorter than 300ms")
+    }
+    do {
+        CHECK(splitTimedSegments(silentAudio(5)).isEmpty, "timed silence produces no chunks")
+        CHECK(splitTimedSegments([]).isEmpty, "timed empty produces no chunks")
+        var broken = TimedVadConfig()
+        broken.sampleRate = 0
+        CHECK(splitTimedSegments([0.1, 0.2], config: broken).isEmpty, "timed zero sample rate")
+    }
+}

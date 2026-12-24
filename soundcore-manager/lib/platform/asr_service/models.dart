@@ -20,6 +20,8 @@ class AsrEvent {
     this.text,
     this.gaps,
     this.code,
+    this.segments,
+    this.draftText,
   });
 
   final String type; // partial | final | error
@@ -28,6 +30,12 @@ class AsrEvent {
   final String? text;
   final int? gaps;
   final String? code;
+
+  /// Timestamped completed segments for local live partials or finals.
+  final List<TranscriptSegment>? segments;
+
+  /// In-progress streaming draft for local live partials, when available.
+  final String? draftText;
 
   bool get isPartial => type == 'partial';
   bool get isFinal => type == 'final';
@@ -282,12 +290,16 @@ class AsrLocalPcmCallbacks {
     required this.isCancelled,
     required this.verifyUnchanged,
     required this.onNotice,
+    this.onSegments,
   });
 
   final void Function(double fraction) onProgress;
   final bool Function() isCancelled;
   final Future<void> Function() verifyUnchanged;
   final void Function(String noticeKey) onNotice;
+
+  /// Optional timestamped segments produced by a provider that supports them.
+  final void Function(List<TranscriptSegment> segments)? onSegments;
 }
 
 /// User-facing failure from a profile-backed local transcription run.

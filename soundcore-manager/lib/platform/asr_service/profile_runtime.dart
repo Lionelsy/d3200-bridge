@@ -659,6 +659,17 @@ extension AsrServiceProfiles on AsrService {
             Duration(milliseconds: timeoutMs),
           );
         } else if (adapter.capabilities.supportsBatch) {
+          if (AsrLocalEngineProfile.matches(effectiveProfile)) {
+            await HotwordStore.ensureLoaded();
+            if (_credentialsBlocked(epoch) != null ||
+                _profileBlocked ||
+                _secretSavePending) {
+              return AsrTranscriptionTestResult(
+                kind: AsrTranscriptionTestKind.stale,
+                message: l.asrSecretKeyStateUnconfirmed,
+              );
+            }
+          }
           final request = adapter.buildBatch(
             effectiveProfile,
             resolvedBundle,

@@ -35,6 +35,7 @@ struct TestMain {
             TestEntry(name: "token stdin validation", body: testTokenStdinValidation),
             TestEntry(name: "WAV parser", body: testWAVParser),
             TestEntry(name: "VAD unit", body: testVAD),
+            TestEntry(name: "timed segments unit", body: testTimedSegments),
             TestEntry(name: "multipart parser", body: testMultipart),
             TestEntry(name: "model config", body: testModelConfig),
             TestEntry(name: "language mapper", body: testLanguageMapper),
@@ -64,6 +65,8 @@ struct TestMain {
             TestEntry(name: "body timeout 408", body: testBodyTimeout408),
             TestEntry(name: "slow drip and stalled connections", body: testSlowDripAndStalledConnections),
             TestEntry(name: "VAD end to end", body: testVADEndToEnd),
+            TestEntry(name: "timed inference integration", body: testTimedInferenceIntegration),
+            TestEntry(name: "timed inference model max", body: testTimedInferenceModelMax),
             TestEntry(name: "runtime network isolation", body: testRuntimeNetworkIsolation),
         ]
 

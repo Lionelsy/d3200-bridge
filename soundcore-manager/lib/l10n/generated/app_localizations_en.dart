@@ -5653,4 +5653,117 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsAsrAutoCredentialMissing =>
       'Complete the service credentials before enabling auto-transcription';
+
+  @override
+  String get detailShowTimestamps => 'Show timestamps';
+
+  @override
+  String get detailHideTimestamps => 'Hide timestamps';
+
+  @override
+  String get detailCopyTimestamped => 'Copy with timestamps';
+
+  @override
+  String get detailCopiedTimestamped => 'Copied with timestamps';
+
+  @override
+  String settingsAsrManageHotwords(int enabled) {
+    return 'Manage hotword dictionary ($enabled enabled)';
+  }
+
+  @override
+  String get hotwordsDialogTitle => 'Manage hotword dictionary';
+
+  @override
+  String hotwordsBudgetLabel(int used, int max) {
+    return '$used / $max bytes used';
+  }
+
+  @override
+  String hotwordsOverLimitNotice(int dropped) {
+    return 'Over the 2048-byte limit: $dropped hotwords will not be sent.';
+  }
+
+  @override
+  String get hotwordsModelNote =>
+      'Only Qwen3-ASR models use the hotword dictionary; other models ignore it.';
+
+  @override
+  String get hotwordsSearchHint => 'Search hotwords or notes';
+
+  @override
+  String get hotwordsAddTermLabel => 'Hotword';
+
+  @override
+  String get hotwordsAddTermHint => 'Enter a name or term to boost recognition';
+
+  @override
+  String get hotwordsAddNoteLabel => 'Note (optional)';
+
+  @override
+  String get hotwordsAddNoteHint => 'Usage or description';
+
+  @override
+  String get hotwordsAddAction => 'Add';
+
+  @override
+  String get hotwordsBulkLabel => 'Bulk paste (one hotword per line)';
+
+  @override
+  String get hotwordsBulkHint => 'One hotword per line';
+
+  @override
+  String get hotwordsBulkAction => 'Add all';
+
+  @override
+  String hotwordsBulkAdded(int count) {
+    return 'Added $count hotwords';
+  }
+
+  @override
+  String get hotwordsEditAction => 'Edit';
+
+  @override
+  String get hotwordsDeleteAction => 'Delete';
+
+  @override
+  String get hotwordsSaveAction => 'Save';
+
+  @override
+  String get hotwordsImportCsv => 'Import CSV';
+
+  @override
+  String get hotwordsExportCsv => 'Export CSV';
+
+  @override
+  String hotwordsImported(int added, int updated, int skipped, int invalid) {
+    return 'Import complete: $added added, $updated updated, $skipped skipped, $invalid invalid';
+  }
+
+  @override
+  String get hotwordsExported => 'CSV file exported';
+
+  @override
+  String get hotwordsExportFailed => 'Failed to export CSV';
+
+  @override
+  String get hotwordsImportFailed => 'Failed to read CSV';
+
+  @override
+  String get hotwordsSaveFailed => 'Failed to save hotwords';
+
+  @override
+  String get hotwordsEmpty => 'No hotwords yet. Add one or import a CSV.';
+
+  @override
+  String get hotwordsNoResults => 'No matching hotwords';
+
+  @override
+  String get hotwordsTermRequired => 'Enter a hotword';
+
+  @override
+  String get hotwordsDuplicate => 'Hotword already exists';
+
+  @override
+  String get hotwordsBulkEmpty => 'Enter at least one hotword';
 }

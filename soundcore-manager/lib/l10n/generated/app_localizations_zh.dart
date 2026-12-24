@@ -5121,4 +5121,116 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsAsrAutoCredentialMissing => '请先补全当前服务的凭据，再开启自动转写';
+
+  @override
+  String get detailShowTimestamps => '显示时间戳';
+
+  @override
+  String get detailHideTimestamps => '隐藏时间戳';
+
+  @override
+  String get detailCopyTimestamped => '复制带时间戳文本';
+
+  @override
+  String get detailCopiedTimestamped => '已复制带时间戳文本';
+
+  @override
+  String settingsAsrManageHotwords(int enabled) {
+    return '管理热词词典（已启用 $enabled 条）';
+  }
+
+  @override
+  String get hotwordsDialogTitle => '管理热词词典';
+
+  @override
+  String hotwordsBudgetLabel(int used, int max) {
+    return '已用 $used / $max 字节';
+  }
+
+  @override
+  String hotwordsOverLimitNotice(int dropped) {
+    return '已超出 2048 字节上限，$dropped 条热词不会发送。';
+  }
+
+  @override
+  String get hotwordsModelNote => '仅 Qwen3-ASR 模型使用热词词典，其他模型会忽略。';
+
+  @override
+  String get hotwordsSearchHint => '搜索热词或备注';
+
+  @override
+  String get hotwordsAddTermLabel => '热词';
+
+  @override
+  String get hotwordsAddTermHint => '输入要提升识别率的名称或术语';
+
+  @override
+  String get hotwordsAddNoteLabel => '备注（可选）';
+
+  @override
+  String get hotwordsAddNoteHint => '用途或说明';
+
+  @override
+  String get hotwordsAddAction => '添加';
+
+  @override
+  String get hotwordsBulkLabel => '批量粘贴（每行一个热词）';
+
+  @override
+  String get hotwordsBulkHint => '每行一个热词';
+
+  @override
+  String get hotwordsBulkAction => '批量添加';
+
+  @override
+  String hotwordsBulkAdded(int count) {
+    return '已添加 $count 条热词';
+  }
+
+  @override
+  String get hotwordsEditAction => '编辑';
+
+  @override
+  String get hotwordsDeleteAction => '删除';
+
+  @override
+  String get hotwordsSaveAction => '保存';
+
+  @override
+  String get hotwordsImportCsv => '导入 CSV';
+
+  @override
+  String get hotwordsExportCsv => '导出 CSV';
+
+  @override
+  String hotwordsImported(int added, int updated, int skipped, int invalid) {
+    return '导入完成：新增 $added 条，更新 $updated 条，跳过 $skipped 条，无效 $invalid 条';
+  }
+
+  @override
+  String get hotwordsExported => '已导出 CSV 文件';
+
+  @override
+  String get hotwordsExportFailed => '导出 CSV 失败';
+
+  @override
+  String get hotwordsImportFailed => '读取 CSV 失败';
+
+  @override
+  String get hotwordsSaveFailed => '保存热词词典失败';
+
+  @override
+  String get hotwordsEmpty => '还没有热词，添加或导入 CSV 开始。';
+
+  @override
+  String get hotwordsNoResults => '没有匹配的热词';
+
+  @override
+  String get hotwordsTermRequired => '请输入热词';
+
+  @override
+  String get hotwordsDuplicate => '热词已存在';
+
+  @override
+  String get hotwordsBulkEmpty => '请输入至少一个热词';
 }

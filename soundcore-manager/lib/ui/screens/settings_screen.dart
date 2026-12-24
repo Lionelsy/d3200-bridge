@@ -34,6 +34,7 @@ import '../../platform/wifi_network_service.dart';
 import '../../state/app_settings_store.dart';
 import '../../state/device_delete_status.dart';
 import '../../state/export_catalog.dart';
+import '../../state/hotword_store.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
@@ -42,6 +43,7 @@ import '../widgets/app_page_scaffold.dart';
 import '../widgets/section_group.dart';
 import '../widgets/self_test_dialog.dart';
 import '../widgets/widgets.dart';
+import 'settings_screen/hotwords_dialog.dart';
 
 part 'settings_screen/bridge_diagnostics.dart';
 part 'settings_screen/connection_rows.dart';

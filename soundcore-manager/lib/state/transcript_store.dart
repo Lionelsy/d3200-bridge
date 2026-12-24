@@ -15,6 +15,8 @@ typedef TranscriptStoreData = ({
   Map<int, Map<String, String>> aliasesByFileId,
   Map<String, TranscriptMetadata> metadata,
   Map<String, RecordingTranslation> translations,
+  Map<String, List<TranscriptSegment>> segmentsByPath,
+  Map<int, List<TranscriptSegment>> segmentsByFileId,
 });
 
 /// Persists completed per-recording transcripts on the app device.
@@ -51,6 +53,8 @@ class TranscriptStore {
     aliasesByFileId: <int, Map<String, String>>{},
     metadata: <String, TranscriptMetadata>{},
     translations: <String, RecordingTranslation>{},
+    segmentsByPath: <String, List<TranscriptSegment>>{},
+    segmentsByFileId: <int, List<TranscriptSegment>>{},
   );
 
   static Future<TranscriptStoreData> load() async =>
@@ -161,6 +165,14 @@ class TranscriptStore {
       aliasesByFileId: aliasesByFileId,
       metadata: _decodeMetadata(json['metadata']),
       translations: _decodeTranslations(json['translations']),
+      segmentsByPath: _decodeSegments<String>(
+        json['segmentsByPath'],
+        (key) => '$key',
+      ),
+      segmentsByFileId: _decodeSegments<int>(
+        json['segmentsByFileId'],
+        (key) => int.tryParse('$key'),
+      ),
     );
   }
 
@@ -216,6 +228,8 @@ class TranscriptStore {
     required Map<int, Map<String, String>> aliasesByFileId,
     Map<String, TranscriptMetadata> metadata = const {},
     Map<String, RecordingTranslation> translations = const {},
+    Map<String, List<TranscriptSegment>> segmentsByPath = const {},
+    Map<int, List<TranscriptSegment>> segmentsByFileId = const {},
     bool strict = false,
   }) {
     final paths = Map<String, String>.from(byPath);
@@ -224,13 +238,30 @@ class TranscriptStore {
     final idAliases = _copyAliases(aliasesByFileId);
     final meta = Map<String, TranscriptMetadata>.from(metadata);
     final translated = Map<String, RecordingTranslation>.from(translations);
+    final pathSegments = _copySegments(segmentsByPath);
+    final idSegments = _copySegments(segmentsByFileId);
     final operation = _pendingSave.then(
-      (_) =>
-          _write(paths, ids, pathAliases, idAliases, meta, translated, strict),
+      (_) => _write(
+        paths,
+        ids,
+        pathAliases,
+        idAliases,
+        meta,
+        translated,
+        pathSegments,
+        idSegments,
+        strict,
+      ),
     );
     _pendingSave = operation.catchError((Object _) {});
     return operation;
   }
+
+  static Map<K, List<TranscriptSegment>> _copySegments<K>(
+    Map<K, List<TranscriptSegment>> source,
+  ) => source.map(
+    (key, segments) => MapEntry(key, List<TranscriptSegment>.from(segments)),
+  );
 
   static Map<K, Map<String, String>> _copyAliases<K>(
     Map<K, Map<String, String>> source,
@@ -246,6 +277,8 @@ class TranscriptStore {
     required Map<int, Map<String, String>> aliasesByFileId,
     Map<String, TranscriptMetadata> metadata = const {},
     Map<String, RecordingTranslation> translations = const {},
+    Map<String, List<TranscriptSegment>> segmentsByPath = const {},
+    Map<int, List<TranscriptSegment>> segmentsByFileId = const {},
   }) => <String, dynamic>{
     'version': 2,
     'byPath': byPath,
@@ -258,7 +291,36 @@ class TranscriptStore {
     'translations': translations.map(
       (key, value) => MapEntry(key, value.toJson()),
     ),
+    if (segmentsByPath.isNotEmpty)
+      'segmentsByPath': segmentsByPath.map(
+        (key, segments) => MapEntry(
+          key,
+          segments.map((segment) => segment.toJson()).toList(),
+        ),
+      ),
+    if (segmentsByFileId.isNotEmpty)
+      'segmentsByFileId': segmentsByFileId.map(
+        (id, segments) => MapEntry(
+          '$id',
+          segments.map((segment) => segment.toJson()).toList(),
+        ),
+      ),
   };
+
+  static Map<K, List<TranscriptSegment>> _decodeSegments<K>(
+    Object? json,
+    K? Function(Object? key) parseKey,
+  ) {
+    final decoded = <K, List<TranscriptSegment>>{};
+    if (json is! Map) return decoded;
+    for (final entry in json.entries) {
+      final key = parseKey(entry.key);
+      if (key == null) continue;
+      final segments = TranscriptSegment.decodeList(entry.value);
+      if (segments.isNotEmpty) decoded[key] = segments;
+    }
+    return decoded;
+  }
 
   static Future<void> _write(
     Map<String, String> byPath,
@@ -267,6 +329,8 @@ class TranscriptStore {
     Map<int, Map<String, String>> aliasesByFileId,
     Map<String, TranscriptMetadata> metadata,
     Map<String, RecordingTranslation> translations,
+    Map<String, List<TranscriptSegment>> segmentsByPath,
+    Map<int, List<TranscriptSegment>> segmentsByFileId,
     bool strict,
   ) async {
     try {
@@ -278,6 +342,8 @@ class TranscriptStore {
         aliasesByFileId: aliasesByFileId,
         metadata: metadata,
         translations: translations,
+        segmentsByPath: segmentsByPath,
+        segmentsByFileId: segmentsByFileId,
       );
       await compute(_writeEncodedOffThread, (path: file.path, json: json));
     } catch (e) {

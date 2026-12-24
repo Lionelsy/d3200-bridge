@@ -362,6 +362,7 @@ func processInference(
     var contextText = ""
     var haveNormalizeField = false
     var normalizeText = ""
+    var timestampsText = ""
     for part in parts {
         switch part.name {
         case "file":
@@ -379,6 +380,8 @@ func processInference(
         case "normalize_punctuation":
             haveNormalizeField = true
             normalizeText = fieldString(request.body, part)
+        case "timestamps":
+            timestampsText = fieldString(request.body, part)
         default:
             break
         }
@@ -485,32 +488,52 @@ func processInference(
         vadConfig.splitThresholdMs = min(kDefaultSplitThresholdMs, Int64(vadConfig.maxChunkMs))
     }
 
-    let vad = splitAudio(samples, config: vadConfig)
-    let shouldReleaseCaches = priority == .offline || vad.chunks.count > 1
+    let timestampsToken = lowerASCIIField(trimFieldWS(timestampsText))
+    let timestampsRequested = timestampsToken == "1" || timestampsToken == "true"
+    let chunks: [AudioChunk]
+    if timestampsRequested {
+        var timedConfig = TimedVadConfig()
+        let timedModelMaxMs = runtime.maxAudioMs()
+        if timedModelMaxMs > 0 {
+            var timedLimit = Int((timedModelMaxMs * 9) / 10)
+            if timedLimit < 1000 {
+                timedLimit = 1000
+            }
+            if timedLimit < timedConfig.maxSegmentMs {
+                timedConfig.maxSegmentMs = timedLimit
+            }
+        }
+        chunks = splitTimedSegments(samples, config: timedConfig)
+    } else {
+        let defaultVad = splitAudio(samples, config: vadConfig)
+        chunks = defaultVad.chunks
+        if defaultVad.applied {
+            var line = "{\"chunks\":\(defaultVad.chunks.count)"
+            line += ",\"duration_ms\":\(defaultVad.durationMs)"
+            line += ",\"threshold_ms\":\(vadConfig.splitThresholdMs)"
+            line += ",\"max_chunk_ms\":\(vadConfig.maxChunkMs)"
+            line += ",\"chunk_ms\":["
+            for (index, chunk) in defaultVad.chunks.enumerated() {
+                if index > 0 {
+                    line += ","
+                }
+                line += "\(chunk.count * 1000 / 16000)"
+            }
+            line += "]}"
+            logMarker("vad", line)
+        }
+    }
+    let shouldReleaseCaches = priority == .offline || chunks.count > 1
     defer {
         if shouldReleaseCaches {
             backend.releaseCaches()
         }
     }
-    if vad.applied {
-        var line = "{\"chunks\":\(vad.chunks.count)"
-        line += ",\"duration_ms\":\(vad.durationMs)"
-        line += ",\"threshold_ms\":\(vadConfig.splitThresholdMs)"
-        line += ",\"max_chunk_ms\":\(vadConfig.maxChunkMs)"
-        line += ",\"chunk_ms\":["
-        for (index, chunk) in vad.chunks.enumerated() {
-            if index > 0 {
-                line += ","
-            }
-            line += "\(chunk.count * 1000 / 16000)"
-        }
-        line += "]}"
-        logMarker("vad", line)
-    }
 
     var joined = ""
     var partialNotice = ""
-    for chunk in vad.chunks {
+    var timedSegments: [(start: Int, count: Int, text: String)] = []
+    for chunk in chunks {
         if isShutdownRequested() || cancellation() {
             return .abortedResult()
         }
@@ -571,7 +594,22 @@ func processInference(
             partialNotice = notice
         }
         let trimmed = trimFieldWS(result.text)
-        if !trimmed.isEmpty {
+        if timestampsRequested {
+            if !trimmed.isEmpty {
+                let normalized = normalizePunctuation
+                    ? PunctuationNormalizer.normalizeChinese(trimmed)
+                    : trimmed
+                if !normalized.isEmpty {
+                    if !joined.isEmpty {
+                        joined += " "
+                    }
+                    joined += normalized
+                    timedSegments.append(
+                        (start: chunk.start, count: chunk.count, text: normalized)
+                    )
+                }
+            }
+        } else if !trimmed.isEmpty {
             if !joined.isEmpty {
                 joined += " "
             }
@@ -581,19 +619,45 @@ func processInference(
     if isShutdownRequested() {
         return .abortedResult()
     }
-    if normalizePunctuation {
+    if !timestampsRequested && normalizePunctuation {
         joined = PunctuationNormalizer.normalizeChinese(joined)
     }
     let ms = elapsedMs()
+    func timedResponseBody(truncated: Bool, notice: String?) -> String {
+        var segmentsJSON = "["
+        for (index, segment) in timedSegments.enumerated() {
+            if index > 0 {
+                segmentsJSON += ","
+            }
+            let startMs = segment.start * 1000 / 16000
+            let endMs = (segment.start + segment.count) * 1000 / 16000
+            segmentsJSON += "{\"start_ms\":\(startMs),\"end_ms\":\(endMs),\"text\":\(jsonString(segment.text))}"
+        }
+        segmentsJSON += "]"
+        var body = "{\"text\":\(jsonString(joined)),\"segments\":\(segmentsJSON)"
+        if truncated {
+            body += ",\"truncated\":true,\"notice\":\(jsonString(notice ?? ""))"
+        }
+        body += "}"
+        return body
+    }
     if !partialNotice.isEmpty {
         logMarker(
             "inference",
             "{\"ms\":\(ms),\"truncated\":true,\"notice\":\(jsonString(partialNotice))}"
         )
+        if timestampsRequested {
+            let body = timedResponseBody(truncated: true, notice: partialNotice)
+            return InferenceResult(status: 200, body: body, aborted: false)
+        }
         let body = "{\"text\":\(jsonString(joined)),\"truncated\":true,\"notice\":\(jsonString(partialNotice))}"
         return InferenceResult(status: 200, body: body, aborted: false)
     }
     logMarker("inference", "{\"ms\":\(ms)}")
+    if timestampsRequested {
+        let body = timedResponseBody(truncated: false, notice: nil)
+        return InferenceResult(status: 200, body: body, aborted: false)
+    }
     let body = "{\"text\":\(jsonString(joined))}"
     return InferenceResult(status: 200, body: body, aborted: false)
 }

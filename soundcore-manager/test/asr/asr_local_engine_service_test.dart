@@ -29,6 +29,8 @@ import 'package:anker_recorder/platform/transcription_model_catalog.dart';
 import 'package:anker_recorder/platform/transcription_model_store.dart';
 import 'package:anker_recorder/platform/transcription_presets.dart';
 import 'package:anker_recorder/state/asr_profile_store.dart';
+import 'package:anker_recorder/state/hotword_store.dart';
+import 'package:anker_recorder/state/recording.dart';
 import 'package:anker_recorder/state/asr_profile_transaction.dart';
 import 'package:anker_recorder/state/asr_secret_save_journal.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -2239,6 +2241,209 @@ void main() {
               const Duration(seconds: 29),
           isTrue,
         );
+      },
+    );
+
+    test(
+      'local file transcription asks for timestamps and returns parsed segments with hotword context',
+      () async {
+        await HotwordStore.save([
+          const HotwordEntry(id: 'h1', term: 'Anker'),
+          const HotwordEntry(id: 'h2', term: 'soundcore'),
+          const HotwordEntry(id: 'h3', term: 'disabled', enabled: false),
+        ]);
+        addTearDown(() async {
+          await HotwordStore.save(const <HotwordEntry>[]);
+          await HotwordStore.debugDrainPendingWrites();
+          HotwordStore.debugResetForTesting();
+        });
+        final env = await _boot(
+          profile: _localProfile(
+            extraOptions: const <String, Object?>{
+              AsrLocalEngineOptions.optionContext: 'manual context',
+            },
+          ),
+          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+        );
+        addTearDown(env.dispose);
+        env.server.transcriptionJson = (_) => <String, Object?>{
+          'text': '第一句 第二句',
+          'segments': <Object?>[
+            <String, Object?>{
+              'start_ms': 500,
+              'end_ms': 1500,
+              'text': '第一句',
+            },
+            <String, Object?>{
+              'start_ms': 3000,
+              'end_ms': 4200,
+              'text': '第二句',
+            },
+          ],
+        };
+        await env.service.loadSettings();
+        final open = await env.service.openLocalTranscription();
+        expect(open.isReady, isTrue);
+        final pcm = pcm16(35000, sampleRate: 16000);
+        List<TranscriptSegment>? segments;
+        final text = await open.client!.transcribePcm16k(
+          pcm,
+          AsrLocalPcmCallbacks(
+            onProgress: (_) {},
+            isCancelled: () => false,
+            verifyUnchanged: () async {},
+            onNotice: (_) {},
+            onSegments: (value) => segments = value,
+          ),
+        );
+
+        expect(text, '第一句 第二句');
+        expect(env.server.inferenceBatches, hasLength(1));
+        final upload = env.server.inferenceBatches.single;
+        expect(upload.fields['timestamps'], '1');
+        expect(upload.fields['context'], 'Anker soundcore manual context');
+        expect(segments, [
+          TranscriptSegment(startMs: 500, endMs: 1500, text: '第一句'),
+          TranscriptSegment(startMs: 3000, endMs: 4200, text: '第二句'),
+        ]);
+      },
+    );
+
+    test(
+      'chunked local transcription shifts segment offsets per chunk',
+      () async {
+        final env = await _boot(
+          profile: _localProfile(chunkSeconds: 30),
+          localEngineWholeFileMaxBytes: 1000,
+          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+        );
+        addTearDown(env.dispose);
+        env.server.transcriptionJson = (upload) => <String, Object?>{
+          'text': '段${upload.index}',
+          'segments': <Object?>[
+            <String, Object?>{
+              'start_ms': 100,
+              'end_ms': 500,
+              'text': '段${upload.index}',
+            },
+            <String, Object?>{
+              'start_ms': 10000,
+              'end_ms': 12000,
+              'text': '尾${upload.index}',
+            },
+          ],
+        };
+        await env.service.loadSettings();
+        final open = await env.service.openLocalTranscription();
+        expect(open.isReady, isTrue);
+        final pcm = pcm16(65000, sampleRate: 16000);
+        List<TranscriptSegment>? segments;
+        final text = await open.client!.transcribePcm16k(
+          pcm,
+          AsrLocalPcmCallbacks(
+            onProgress: (_) {},
+            isCancelled: () => false,
+            verifyUnchanged: () async {},
+            onNotice: (_) {},
+            onSegments: (value) => segments = value,
+          ),
+        );
+
+        expect(text, '段0段1段2');
+        expect(env.server.inferenceBatches, hasLength(3));
+        for (final upload in env.server.inferenceBatches) {
+          expect(upload.fields['timestamps'], '1');
+        }
+        expect(segments!.map((segment) => segment.startMs), [
+          100,
+          10000,
+          30100,
+          40000,
+          60100,
+          70000,
+        ]);
+        expect(segments!.map((segment) => segment.endMs), [
+          500,
+          12000,
+          30500,
+          42000,
+          60500,
+          72000,
+        ]);
+      },
+    );
+
+    test(
+      'live local take emits timestamped segments and draft text events',
+      () async {
+        final tap = await FakePcmTap.start();
+        final env = await _boot(
+          tap: tap,
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+        );
+        addTearDown(env.dispose);
+        env.server.transcriptionText = (upload) {
+          final priority = upload.headers['x-d3200-priority']?.first;
+          return priority == 'draft' ? '草稿' : '第一段';
+        };
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+        final events = <AsrEvent>[];
+        final sub = env.service.events.listen(events.add);
+        addTearDown(sub.cancel);
+        final finalFuture = env.service.events
+            .firstWhere(
+              (event) => event.isFinal && event.takeToken == 713,
+            )
+            .timeout(const Duration(seconds: 6));
+
+        env.service.startTake(713, fileId: 71);
+        await tap.waitForClients(1);
+        await waitUntil(
+          () => env.service.health.value == AsrServiceHealth.ready,
+          reason: 'local live take ready',
+        );
+        await tap.write(pcm16(4500, amplitude: 12000));
+        await waitUntil(
+          () => env.server.inferenceBatches.isNotEmpty,
+          timeout: const Duration(seconds: 5),
+          reason: 'draft upload arrives',
+        );
+        await waitUntil(
+          () => events.any(
+            (event) =>
+                event.takeToken == 713 &&
+                event.isPartial &&
+                event.draftText == '草稿',
+          ),
+          timeout: const Duration(seconds: 5),
+          reason: 'draft partial event carries draftText',
+        );
+        await tap.write(pcm16(760, amplitude: 0));
+        await waitUntil(
+          () => env.server.inferenceBatches.length >= 2,
+          timeout: const Duration(seconds: 5),
+          reason: 'committed live upload arrives after pause',
+        );
+        env.service.stopTake(713);
+        final finalEvent = await finalFuture;
+
+        expect(finalEvent.text, '第一段');
+        expect(finalEvent.segments, hasLength(1));
+        final segment = finalEvent.segments!.single;
+        expect(segment.text, '第一段');
+        expect(segment.startMs, 0);
+        expect(segment.endMs, 4680);
+        final partialWithSegments = events.where(
+          (event) =>
+              event.takeToken == 713 &&
+              event.isPartial &&
+              (event.segments?.isNotEmpty ?? false),
+        );
+        expect(partialWithSegments, isNotEmpty);
+        expect(partialWithSegments.first.segments!.single.text, '第一段');
       },
     );
 

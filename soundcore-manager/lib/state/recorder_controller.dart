@@ -820,6 +820,19 @@ class RecorderController extends ChangeNotifier {
         : staleStored
         ? ''
         : stored ?? '';
+    List<TranscriptSegment>? storedSegments;
+    if (path != null) {
+      storedSegments = transcriptSegmentsByPath[path];
+    }
+    storedSegments ??= id == null ? null : transcriptSegmentsByFileId[id];
+    final segments = liveForCurrent
+        ? _livePartialSegments
+        : staleStored || text.isEmpty
+        ? null
+        : storedSegments;
+    final liveDraftText = liveForCurrent && _livePartialDraftText.isNotEmpty
+        ? _livePartialDraftText
+        : null;
     final savedTranslation = _recordingTranslations[key];
     final translated = savedTranslation?.sourceRevision == metadata?.revision
         ? savedTranslation
@@ -857,6 +870,8 @@ class RecorderController extends ChangeNotifier {
           _isRecordingAudioLocked(id, path),
       finalizing:
           (session?.finalizing ?? false) || _finalizingRecordings.contains(key),
+      segments: segments,
+      liveDraftText: liveDraftText,
     );
   }
 
@@ -1081,6 +1096,8 @@ class RecorderController extends ChangeNotifier {
   /// 当前正在展示的实时初稿所属的 App take token（null = 无草稿）。
   int? _livePartialTakeToken;
   String _livePartialText = '';
+  List<TranscriptSegment>? _livePartialSegments;
+  String _livePartialDraftText = '';
 
   /// fileId → 写入过 final 的 take token，用于同一 file 暂停续录时的
   /// 前后段拼接判定。只做展示/落库合并，不参与删除决策。
@@ -1225,6 +1242,7 @@ class RecorderController extends ChangeNotifier {
         if (key.isNotEmpty && !noticeKeys.contains(key)) noticeKeys.add(key);
       }
 
+      List<TranscriptSegment>? localSegments;
       final text = client.supportsWholeFilePcm
           ? await const LocalTranscriptionService().transcribeWholeFile(
               path: path,
@@ -1242,6 +1260,11 @@ class RecorderController extends ChangeNotifier {
                   onNotice: (key) {
                     recordNotice(key);
                     onNotice(key);
+                  },
+                  onSegments: (segments) {
+                    localSegments = List<TranscriptSegment>.unmodifiable(
+                      segments,
+                    );
                   },
                 ),
               ),
@@ -1293,6 +1316,7 @@ class RecorderController extends ChangeNotifier {
         fileId: fileId,
         path: path,
         text: trimmed,
+        segments: localSegments,
         notice: notice,
         noticeKey: noticeKey,
       );
@@ -3774,6 +3798,7 @@ class RecorderController extends ChangeNotifier {
       // stay until the unlink succeeds, so a failed persistence leaves the
       // currently displayed WAV row unchanged.
       final textBefore = <String, String?>{};
+      final segmentsBefore = <String, List<TranscriptSegment>?>{};
       final aliasesBefore = <String, Map<String, String>?>{};
       final durationBefore = <String, Duration?>{};
       final metadataBefore = <String, TranscriptMetadata?>{};
@@ -3786,6 +3811,14 @@ class RecorderController extends ChangeNotifier {
             () => transcriptsByPath[candidate.opusPath],
           );
           transcriptsByPath[candidate.opusPath] = text;
+        }
+        final segments = transcriptSegmentsByPath[candidate.wavPath];
+        if (segments != null) {
+          segmentsBefore.putIfAbsent(
+            candidate.opusPath,
+            () => transcriptSegmentsByPath[candidate.opusPath],
+          );
+          transcriptSegmentsByPath[candidate.opusPath] = segments;
         }
         final aliases = speakerAliasesByPath[candidate.wavPath];
         if (aliases != null) {
@@ -3842,6 +3875,14 @@ class RecorderController extends ChangeNotifier {
             transcriptsByPath.remove(entry.key);
           } else {
             transcriptsByPath[entry.key] = value;
+          }
+        }
+        for (final entry in segmentsBefore.entries) {
+          final value = entry.value;
+          if (value == null) {
+            transcriptSegmentsByPath.remove(entry.key);
+          } else {
+            transcriptSegmentsByPath[entry.key] = value;
           }
         }
         for (final entry in aliasesBefore.entries) {
@@ -3977,6 +4018,7 @@ class RecorderController extends ChangeNotifier {
         }
         _replaceExportedPaths(remaining);
         transcriptsByPath.remove(confirmed.wavPath);
+        transcriptSegmentsByPath.remove(confirmed.wavPath);
         speakerAliasesByPath.remove(confirmed.wavPath);
         _localDurations.remove(confirmed.wavPath);
         _localFileFacts.remove(confirmed.wavPath);
@@ -4824,6 +4866,12 @@ class RecorderController extends ChangeNotifier {
 
   /// fileId → STT text (device list + local).
   final Map<int, String> transcriptsByFileId = {};
+
+  /// Local recording path → timestamped transcript segments, when available.
+  final Map<String, List<TranscriptSegment>> transcriptSegmentsByPath = {};
+
+  /// Device file id → timestamped transcript segments, when available.
+  final Map<int, List<TranscriptSegment>> transcriptSegmentsByFileId = {};
 
   /// Local recording path → provider speaker id → custom display name.
   final Map<String, Map<String, String>> speakerAliasesByPath = {};
@@ -7017,6 +7065,7 @@ class RecorderController extends ChangeNotifier {
           for (final candidate in cleanedCandidates) {
             _tombstoneTranscriptPath(candidate);
             transcriptsByPath.remove(candidate);
+            transcriptSegmentsByPath.remove(candidate);
             speakerAliasesByPath.remove(candidate);
             _localDurations.remove(candidate);
             _localFileFacts.remove(candidate);
@@ -7024,6 +7073,7 @@ class RecorderController extends ChangeNotifier {
           if (id != null) {
             _tombstoneTranscriptFileId(id);
             transcriptsByFileId.remove(id);
+            transcriptSegmentsByFileId.remove(id);
             speakerAliasesByFileId.remove(id);
             // A deleted local export must not leave a marker that could later
             // suppress conversion for this id.
@@ -7270,6 +7320,8 @@ class RecorderController extends ChangeNotifier {
     _recordTranscriptRename(path, targetPath);
     final transcript = transcriptsByPath.remove(path);
     if (transcript != null) transcriptsByPath[targetPath] = transcript;
+    final segments = transcriptSegmentsByPath.remove(path);
+    if (segments != null) transcriptSegmentsByPath[targetPath] = segments;
     final aliases = speakerAliasesByPath.remove(path);
     if (aliases != null) speakerAliasesByPath[targetPath] = aliases;
     for (final session in _recordingSessions.values) {

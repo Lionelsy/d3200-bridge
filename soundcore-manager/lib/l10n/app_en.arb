@@ -1463,5 +1463,86 @@
   "settingsAsrPrivacyShort": "Audio is sent to {host} during transcription;",
   "settingsAsrAutoSubtitle": "Auto-transcribe when on; transcribe manually in Library when off. Keep off for Typeless to save power/quota.",
   "settingsAsrAutoNoLocalModel": "Download a local model before enabling auto-transcription",
-  "settingsAsrAutoCredentialMissing": "Complete the service credentials before enabling auto-transcription"
+  "settingsAsrAutoCredentialMissing": "Complete the service credentials before enabling auto-transcription",
+  "detailShowTimestamps": "Show timestamps",
+  "detailHideTimestamps": "Hide timestamps",
+  "detailCopyTimestamped": "Copy with timestamps",
+  "detailCopiedTimestamped": "Copied with timestamps",
+  "settingsAsrManageHotwords": "Manage hotword dictionary ({enabled} enabled)",
+  "@settingsAsrManageHotwords": {
+    "placeholders": {
+      "enabled": {
+        "type": "int"
+      }
+    }
+  },
+  "hotwordsDialogTitle": "Manage hotword dictionary",
+  "hotwordsBudgetLabel": "{used} / {max} bytes used",
+  "@hotwordsBudgetLabel": {
+    "placeholders": {
+      "used": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "hotwordsOverLimitNotice": "Over the 2048-byte limit: {dropped} hotwords will not be sent.",
+  "@hotwordsOverLimitNotice": {
+    "placeholders": {
+      "dropped": {
+        "type": "int"
+      }
+    }
+  },
+  "hotwordsModelNote": "Only Qwen3-ASR models use the hotword dictionary; other models ignore it.",
+  "hotwordsSearchHint": "Search hotwords or notes",
+  "hotwordsAddTermLabel": "Hotword",
+  "hotwordsAddTermHint": "Enter a name or term to boost recognition",
+  "hotwordsAddNoteLabel": "Note (optional)",
+  "hotwordsAddNoteHint": "Usage or description",
+  "hotwordsAddAction": "Add",
+  "hotwordsBulkLabel": "Bulk paste (one hotword per line)",
+  "hotwordsBulkHint": "One hotword per line",
+  "hotwordsBulkAction": "Add all",
+  "hotwordsBulkAdded": "Added {count} hotwords",
+  "@hotwordsBulkAdded": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "hotwordsEditAction": "Edit",
+  "hotwordsDeleteAction": "Delete",
+  "hotwordsSaveAction": "Save",
+  "hotwordsImportCsv": "Import CSV",
+  "hotwordsExportCsv": "Export CSV",
+  "hotwordsImported": "Import complete: {added} added, {updated} updated, {skipped} skipped, {invalid} invalid",
+  "@hotwordsImported": {
+    "placeholders": {
+      "added": {
+        "type": "int"
+      },
+      "updated": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      },
+      "invalid": {
+        "type": "int"
+      }
+    }
+  },
+  "hotwordsExported": "CSV file exported",
+  "hotwordsExportFailed": "Failed to export CSV",
+  "hotwordsImportFailed": "Failed to read CSV",
+  "hotwordsSaveFailed": "Failed to save hotwords",
+  "hotwordsEmpty": "No hotwords yet. Add one or import a CSV.",
+  "hotwordsNoResults": "No matching hotwords",
+  "hotwordsTermRequired": "Enter a hotword",
+  "hotwordsDuplicate": "Hotword already exists",
+  "hotwordsBulkEmpty": "Enter at least one hotword"
 }

@@ -101,9 +101,15 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
   /// 清空实时初稿。有草稿时按节流语义补一次通知；调用方多在状态边沿
   /// （自身已立即 notify），此时节流窗口只是补位，不会重复刷。
   void _clearLivePartial({bool immediate = false}) {
-    final had = _livePartialTakeToken != null || _livePartialText.isNotEmpty;
+    final had =
+        _livePartialTakeToken != null ||
+        _livePartialText.isNotEmpty ||
+        _livePartialSegments != null ||
+        _livePartialDraftText.isNotEmpty;
     _livePartialTakeToken = null;
     _livePartialText = '';
+    _livePartialSegments = null;
+    _livePartialDraftText = '';
     if (had) _notifyLivePartialUpdate(immediate: immediate);
   }
 
@@ -157,6 +163,12 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       final tokenEdge = _livePartialTakeToken != event.takeToken;
       _livePartialTakeToken = event.takeToken;
       _livePartialText = text;
+      final segments = event.segments;
+      _livePartialSegments =
+          segments == null || segments.isEmpty
+              ? null
+              : List<TranscriptSegment>.unmodifiable(segments);
+      _livePartialDraftText = event.draftText?.trim() ?? '';
       _notifyLivePartialUpdate(immediate: tokenEdge);
       return;
     }
@@ -250,6 +262,17 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     // 可能是另一个 take；同一 token 的重放/重连 final 也整体覆盖。
     transcriptsByFileId[fileId] = text;
     if (path != null) transcriptsByPath[path] = text;
+    final eventSegments = event.segments;
+    final segments = eventSegments == null || eventSegments.isEmpty
+        ? null
+        : List<TranscriptSegment>.unmodifiable(eventSegments);
+    if (segments != null) {
+      transcriptSegmentsByFileId[fileId] = segments;
+      if (path != null) transcriptSegmentsByPath[path] = segments;
+    } else {
+      transcriptSegmentsByFileId.remove(fileId);
+      if (path != null) transcriptSegmentsByPath.remove(path);
+    }
     _asrFinalTokenByFileId[fileId] = event.takeToken;
     while (_asrFinalTokenByFileId.length > RecorderController._asrFinalTokenMaxEntries) {
       _asrFinalTokenByFileId.remove(_asrFinalTokenByFileId.keys.first);
@@ -278,11 +301,20 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     required int fileId,
     required String path,
     required String text,
+    List<TranscriptSegment>? segments,
     String? notice,
     String? noticeKey,
   }) async {
     transcriptsByFileId[fileId] = text;
     transcriptsByPath[path] = text;
+    if (segments == null || segments.isEmpty) {
+      transcriptSegmentsByFileId.remove(fileId);
+      transcriptSegmentsByPath.remove(path);
+    } else {
+      final stored = List<TranscriptSegment>.unmodifiable(segments);
+      transcriptSegmentsByFileId[fileId] = stored;
+      transcriptSegmentsByPath[path] = stored;
+    }
     final key = _recordingKey(fileId: fileId, path: path);
     final metadata = _transcriptMetadata[key];
     _transcriptMetadata[key] = TranscriptMetadata(

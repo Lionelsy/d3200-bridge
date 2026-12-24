@@ -194,6 +194,7 @@ class _AsrSectionState extends State<_AsrSection> {
   String? _localIdleError;
   final Set<String> _localCancelBusy = <String>{};
   bool _releasingLocalEngine = false;
+  int _hotwordEnabledCount = 0;
 
   List<AsrProfile> _profiles = <AsrProfile>[];
   String? _activeProfileId;
@@ -264,10 +265,13 @@ class _AsrSectionState extends State<_AsrSection> {
         '';
     final contextText =
         local?.optionString(AsrLocalEngineOptions.optionContext)?.trim() ?? '';
+    final hotwords = await HotwordStore.ensureLoaded();
+    if (!mounted) return;
     _localIdleSeconds.text = '$idleSeconds';
     _localMirrorUrl.text = mirror;
     _localContext.text = contextText;
     setState(() {
+      _hotwordEnabledCount = hotwords.where((entry) => entry.enabled).length;
       _profiles = List<AsrProfile>.from(doc.profiles);
       _activeProfileId = doc.activeProfileId;
       _profilesUnsupported =
@@ -1485,6 +1489,34 @@ class _AsrSectionState extends State<_AsrSection> {
                   readyModels.length,
                   TranscriptionModelCatalog.models.length,
                 ),
+              ),
+            ),
+            OutlinedButton.icon(
+              key: const ValueKey('settings-asr-manage-hotwords'),
+              onPressed: _busy
+                  ? null
+                  : () {
+                      unawaited(
+                        showDialog<void>(
+                          context: context,
+                          builder: (_) => HotwordsDialog(
+                            manualContext: _localContext.text,
+                            onChanged: () {
+                              if (!mounted) return;
+                              setState(() {
+                                _hotwordEnabledCount = HotwordStore
+                                    .currentEntries
+                                    .where((entry) => entry.enabled)
+                                    .length;
+                              });
+                            },
+                          ),
+                        ),
+                      );
+                    },
+              icon: const Icon(Icons.bookmarks_outlined, size: 16),
+              label: Text(
+                l.settingsAsrManageHotwords(_hotwordEnabledCount),
               ),
             ),
           ],

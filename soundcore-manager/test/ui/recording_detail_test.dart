@@ -4832,6 +4832,207 @@ void main() {
     await tester.pump();
     expect(find.text('This recording has no transcript yet.'), findsOneWidget);
   });
+
+  testWidgets('详情页分段展示时间戳、可切换显示并复制纯文本与带时间戳文本', (
+    tester,
+  ) async {
+    const reference = RecordingReference(fileId: 201, path: '/tmp/201.opus');
+    final segments = [
+      TranscriptSegment(startMs: 0, endMs: 1000, text: '第一段。'),
+      TranscriptSegment(startMs: 4000, endMs: 5000, text: '第二段。'),
+    ];
+    final c = _RecordingController();
+    c.views[reference.key] = RecordingViewData(
+      reference: reference,
+      path: '/tmp/201.opus',
+      title: '带时间戳',
+      text: '第一段。\n\n第二段。',
+      segments: segments,
+    );
+    addTearDown(c.dispose);
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    await pump(tester, c, const RecordingDetailScreen(reference: reference));
+    Finder timestampText(int index, String text) => find.descendant(
+      of: find.byKey(ValueKey('transcript-segment-timestamp-$index')),
+      matching: find.text(text),
+    );
+    expect(timestampText(0, '00:00'), findsOneWidget);
+    expect(timestampText(1, '00:04'), findsOneWidget);
+    expect(find.text('第一段。'), findsOneWidget);
+    expect(find.text('第二段。'), findsOneWidget);
+    expect(find.byKey(const ValueKey('transcript-segment-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('transcript-segment-1')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('detail-copy-timestamped')));
+    await tester.pumpAndSettle();
+    expect(copied.last, '[00:00] 第一段。\n[00:04] 第二段。');
+    expect(find.text('已复制带时间戳文本'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('复制原文'));
+    await tester.pumpAndSettle();
+    expect(copied.last, '第一段。\n\n第二段。');
+
+    expect(find.byTooltip('隐藏时间戳'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('detail-timestamp-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('transcript-segment-timestamp-0')), findsNothing);
+    expect(find.byKey(const ValueKey('transcript-segment-0')), findsOneWidget);
+    expect(find.text('第一段。'), findsOneWidget);
+    expect(find.byTooltip('显示时间戳'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('detail-timestamp-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('transcript-segment-timestamp-0')), findsOneWidget);
+    expect(timestampText(0, '00:00'), findsOneWidget);
+  });
+
+  testWidgets('点击分段时加载并跳转到该分段起点，暂停时先恢复播放', (
+    tester,
+  ) async {
+    const path = '/tmp/202.opus';
+    const reference = RecordingReference(fileId: 202, path: path);
+    final segments = [
+      TranscriptSegment(startMs: 0, endMs: 1000, text: '甲'),
+      TranscriptSegment(startMs: 4000, endMs: 5000, text: '乙'),
+    ];
+    final c = _RecordingController();
+    c.views[reference.key] = RecordingViewData(
+      reference: reference,
+      path: path,
+      title: '跳转',
+      text: '甲乙',
+      segments: segments,
+    );
+    addTearDown(c.dispose);
+    await pump(tester, c, const RecordingDetailScreen(reference: reference));
+
+    await tester.tap(
+      find.byKey(const ValueKey('transcript-segment-timestamp-1')),
+    );
+    await tester.pumpAndSettle();
+    expect(c.playCalls, [path]);
+    expect(c.playFileIds, [202]);
+    expect(c.seeksTo, [const Duration(milliseconds: 4000)]);
+    expect(c.isPlaying, isTrue);
+
+    // Same track while playing: only seeks, no extra load.
+    c.position = const Duration(seconds: 1);
+    await tester.tap(
+      find.byKey(const ValueKey('transcript-segment-timestamp-1')),
+    );
+    await tester.pumpAndSettle();
+    expect(c.playCalls, [path]);
+    expect(c.seeksTo.last, const Duration(milliseconds: 4000));
+
+    // Same track paused: resumes playback before seeking.
+    c
+      ..isPlaying = false
+      ..notifyListeners();
+    await tester.pump();
+    await tester.tap(
+      find.byKey(const ValueKey('transcript-segment-timestamp-0')),
+    );
+    await tester.pumpAndSettle();
+    expect(c.playCalls, [path, path]);
+    expect(c.isPlaying, isTrue);
+    expect(c.seeksTo.last, Duration.zero);
+  });
+
+  testWidgets('播放进度高亮当前分段并只通过窄位置信号刷新', (tester) async {
+    const path = '/tmp/203.opus';
+    const reference = RecordingReference(fileId: 203, path: path);
+    final segments = [
+      TranscriptSegment(startMs: 0, endMs: 1000, text: '甲'),
+      TranscriptSegment(startMs: 4000, endMs: 5000, text: '乙'),
+    ];
+    final c = _RecordingController();
+    c.views[reference.key] = RecordingViewData(
+      reference: reference,
+      path: path,
+      title: '高亮',
+      text: '甲乙',
+      segments: segments,
+    );
+    addTearDown(c.dispose);
+    await pump(tester, c, const RecordingDetailScreen(reference: reference));
+    c
+      ..playingPath = path
+      ..isPlaying = true
+      ..position = const Duration(milliseconds: 4200)
+      ..notifyListeners();
+    await tester.pump();
+
+    BoxDecoration? decorationOf(int index) {
+      final box = tester.widget<Container>(
+        find.byKey(ValueKey('transcript-segment-$index')),
+      );
+      return box.decoration as BoxDecoration?;
+    }
+
+    expect(decorationOf(0), isNull);
+    expect(decorationOf(1)!.color, AppColors.accentSoft);
+
+    c.position = const Duration(milliseconds: 500);
+    await tester.pump();
+    expect(decorationOf(0)!.color, AppColors.accentSoft);
+    expect(decorationOf(1), isNull);
+
+    c.position = const Duration(milliseconds: 2500);
+    await tester.pump();
+    expect(decorationOf(0), isNull);
+    expect(decorationOf(1), isNull);
+  });
+
+  testWidgets('实时转写展示已完成分段与柔和草稿，实时分段不可点击跳转', (
+    tester,
+  ) async {
+    const reference = RecordingReference(sessionId: 'segments-live');
+    final c = _RecordingController();
+    c.views[reference.key] = RecordingViewData(
+      reference: reference,
+      title: '实时',
+      text: '已完成句。草稿片段',
+      live: true,
+      audioLocked: true,
+      segments: [
+        TranscriptSegment(startMs: 0, endMs: 1200, text: '已完成句。'),
+      ],
+      liveDraftText: '草稿片段',
+    );
+    addTearDown(c.dispose);
+    await pump(tester, c, const RecordingDetailScreen(reference: reference));
+
+    expect(find.text('已完成句。'), findsOneWidget);
+    expect(find.byKey(const ValueKey('transcript-live-draft')), findsOneWidget);
+    expect(find.text('草稿片段'), findsOneWidget);
+    expect(find.text('00:00'), findsOneWidget);
+    final timestamp = tester.widget<TextButton>(
+      find.byKey(const ValueKey('transcript-segment-timestamp-0')),
+    );
+    expect(timestamp.onPressed, isNull);
+    await tester.tap(
+      find.byKey(const ValueKey('transcript-segment-timestamp-0')),
+    );
+    await tester.pump();
+    expect(c.playCalls, isEmpty);
+    expect(c.seeksTo, isEmpty);
+  });
 }
 
 class _RecordingController extends RecorderController {

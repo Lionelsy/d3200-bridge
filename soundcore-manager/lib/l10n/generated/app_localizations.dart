@@ -8954,6 +8954,210 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'请先补全当前服务的凭据，再开启自动转写'**
   String get settingsAsrAutoCredentialMissing;
+
+  /// No description provided for @detailShowTimestamps.
+  ///
+  /// In zh, this message translates to:
+  /// **'显示时间戳'**
+  String get detailShowTimestamps;
+
+  /// No description provided for @detailHideTimestamps.
+  ///
+  /// In zh, this message translates to:
+  /// **'隐藏时间戳'**
+  String get detailHideTimestamps;
+
+  /// No description provided for @detailCopyTimestamped.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制带时间戳文本'**
+  String get detailCopyTimestamped;
+
+  /// No description provided for @detailCopiedTimestamped.
+  ///
+  /// In zh, this message translates to:
+  /// **'已复制带时间戳文本'**
+  String get detailCopiedTimestamped;
+
+  /// No description provided for @settingsAsrManageHotwords.
+  ///
+  /// In zh, this message translates to:
+  /// **'管理热词词典（已启用 {enabled} 条）'**
+  String settingsAsrManageHotwords(int enabled);
+
+  /// No description provided for @hotwordsDialogTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'管理热词词典'**
+  String get hotwordsDialogTitle;
+
+  /// No description provided for @hotwordsBudgetLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'已用 {used} / {max} 字节'**
+  String hotwordsBudgetLabel(int used, int max);
+
+  /// No description provided for @hotwordsOverLimitNotice.
+  ///
+  /// In zh, this message translates to:
+  /// **'已超出 2048 字节上限，{dropped} 条热词不会发送。'**
+  String hotwordsOverLimitNotice(int dropped);
+
+  /// No description provided for @hotwordsModelNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅 Qwen3-ASR 模型使用热词词典，其他模型会忽略。'**
+  String get hotwordsModelNote;
+
+  /// No description provided for @hotwordsSearchHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'搜索热词或备注'**
+  String get hotwordsSearchHint;
+
+  /// No description provided for @hotwordsAddTermLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'热词'**
+  String get hotwordsAddTermLabel;
+
+  /// No description provided for @hotwordsAddTermHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'输入要提升识别率的名称或术语'**
+  String get hotwordsAddTermHint;
+
+  /// No description provided for @hotwordsAddNoteLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'备注（可选）'**
+  String get hotwordsAddNoteLabel;
+
+  /// No description provided for @hotwordsAddNoteHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'用途或说明'**
+  String get hotwordsAddNoteHint;
+
+  /// No description provided for @hotwordsAddAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'添加'**
+  String get hotwordsAddAction;
+
+  /// No description provided for @hotwordsBulkLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'批量粘贴（每行一个热词）'**
+  String get hotwordsBulkLabel;
+
+  /// No description provided for @hotwordsBulkHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'每行一个热词'**
+  String get hotwordsBulkHint;
+
+  /// No description provided for @hotwordsBulkAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'批量添加'**
+  String get hotwordsBulkAction;
+
+  /// No description provided for @hotwordsBulkAdded.
+  ///
+  /// In zh, this message translates to:
+  /// **'已添加 {count} 条热词'**
+  String hotwordsBulkAdded(int count);
+
+  /// No description provided for @hotwordsEditAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'编辑'**
+  String get hotwordsEditAction;
+
+  /// No description provided for @hotwordsDeleteAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除'**
+  String get hotwordsDeleteAction;
+
+  /// No description provided for @hotwordsSaveAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存'**
+  String get hotwordsSaveAction;
+
+  /// No description provided for @hotwordsImportCsv.
+  ///
+  /// In zh, this message translates to:
+  /// **'导入 CSV'**
+  String get hotwordsImportCsv;
+
+  /// No description provided for @hotwordsExportCsv.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出 CSV'**
+  String get hotwordsExportCsv;
+
+  /// No description provided for @hotwordsImported.
+  ///
+  /// In zh, this message translates to:
+  /// **'导入完成：新增 {added} 条，更新 {updated} 条，跳过 {skipped} 条，无效 {invalid} 条'**
+  String hotwordsImported(int added, int updated, int skipped, int invalid);
+
+  /// No description provided for @hotwordsExported.
+  ///
+  /// In zh, this message translates to:
+  /// **'已导出 CSV 文件'**
+  String get hotwordsExported;
+
+  /// No description provided for @hotwordsExportFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出 CSV 失败'**
+  String get hotwordsExportFailed;
+
+  /// No description provided for @hotwordsImportFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'读取 CSV 失败'**
+  String get hotwordsImportFailed;
+
+  /// No description provided for @hotwordsSaveFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存热词词典失败'**
+  String get hotwordsSaveFailed;
+
+  /// No description provided for @hotwordsEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有热词，添加或导入 CSV 开始。'**
+  String get hotwordsEmpty;
+
+  /// No description provided for @hotwordsNoResults.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有匹配的热词'**
+  String get hotwordsNoResults;
+
+  /// No description provided for @hotwordsTermRequired.
+  ///
+  /// In zh, this message translates to:
+  /// **'请输入热词'**
+  String get hotwordsTermRequired;
+
+  /// No description provided for @hotwordsDuplicate.
+  ///
+  /// In zh, this message translates to:
+  /// **'热词已存在'**
+  String get hotwordsDuplicate;
+
+  /// No description provided for @hotwordsBulkEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'请输入至少一个热词'**
+  String get hotwordsBulkEmpty;
 }
 
 class _AppLocalizationsDelegate
