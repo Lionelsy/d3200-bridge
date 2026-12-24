@@ -3,13 +3,16 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/asr_local_transcription.dart';
+import 'package:anker_recorder/platform/transcription_engine_service.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/device_delete_status.dart';
 import 'package:anker_recorder/state/legacy_stt_provider.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
 import 'package:anker_recorder/theme/app_tokens.dart';
+import 'package:anker_recorder/ui/recording_presentation.dart';
 import 'package:anker_recorder/ui/screens/recording_detail_screen.dart';
 import 'package:anker_recorder/ui/shell.dart';
 import 'package:anker_recorder/ui/widgets/inline_player.dart';
@@ -4683,6 +4686,149 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  test('emptyRecordingHint live 实时转写/加载模型提示与中英文回退', () {
+    AppL10n.apply(const Locale('zh'));
+    addTearDown(() => AppL10n.apply(const Locale('zh')));
+    const live = RecordingViewData(
+      reference: RecordingReference(sessionId: 'hint-live'),
+      title: '录音',
+      text: '',
+      live: true,
+    );
+    const paused = RecordingViewData(
+      reference: RecordingReference(sessionId: 'hint-paused'),
+      title: '录音',
+      text: '',
+      paused: true,
+    );
+    const finished = RecordingViewData(
+      reference: RecordingReference(sessionId: 'hint-finished'),
+      title: '录音',
+      text: '',
+    );
+
+    expect(emptyRecordingHint(live), '本段录音还没有文字稿');
+    expect(
+      emptyRecordingHint(live, asrEnabled: true),
+      '正在监听并实时转写，停顿后显示文字…',
+    );
+    expect(
+      emptyRecordingHint(
+        live,
+        asrEnabled: true,
+        localAsrEngine: true,
+        localEngineStarting: true,
+      ),
+      '正在加载本地语音模型…',
+    );
+    expect(
+      emptyRecordingHint(
+        live,
+        asrEnabled: true,
+        localAsrEngine: true,
+        localEngineStarting: false,
+      ),
+      '正在监听并实时转写，停顿后显示文字…',
+    );
+    expect(
+      emptyRecordingHint(paused, asrEnabled: true, localAsrEngine: true),
+      '本段录音还没有文字稿',
+    );
+    expect(
+      emptyRecordingHint(
+        paused,
+        asrEnabled: true,
+        localAsrEngine: true,
+        localEngineStarting: true,
+      ),
+      '本段录音还没有文字稿',
+    );
+    expect(
+      emptyRecordingHint(
+        finished,
+        asrEnabled: true,
+        localAsrEngine: true,
+        localEngineStarting: true,
+        hasDeviceDownload: false,
+      ),
+      '这段录音没有文字稿',
+    );
+
+    AppL10n.apply(const Locale('en'));
+    expect(
+      emptyRecordingHint(live, asrEnabled: true),
+      'Listening and transcribing live. Text appears after a pause.',
+    );
+    expect(
+      emptyRecordingHint(
+        live,
+        asrEnabled: true,
+        localAsrEngine: true,
+        localEngineStarting: true,
+      ),
+      'Loading the local speech model…',
+    );
+    expect(emptyRecordingHint(live), 'This recording has no transcript yet.');
+  });
+
+  testWidgets('录音中实时转写提示随 asrEnabled、本地引擎加载状态与语言切换', (
+    tester,
+  ) async {
+    AppL10n.apply(const Locale('zh'));
+    addTearDown(() => AppL10n.apply(const Locale('zh')));
+    const reference = RecordingReference(sessionId: 'live-hint');
+    final c = _RecordingController();
+    c.start(reference.sessionId!, '');
+    final health = ValueNotifier<TranscriptionEngineHealth>(
+      const TranscriptionEngineHealth(state: TranscriptionEngineState.ready),
+    );
+    addTearDown(health.dispose);
+    addTearDown(c.dispose);
+    await pump(
+      tester,
+      c,
+      RecordingDetailScreen(
+        reference: c.currentRecordingReference!,
+        transcriptionEngineHealth: health,
+      ),
+    );
+
+    expect(find.text('本段录音还没有文字稿'), findsOneWidget);
+
+    c.asrEnabled = true;
+    c.notifyListeners();
+    await tester.pump();
+    expect(find.text('正在监听并实时转写，停顿后显示文字…'), findsOneWidget);
+    expect(find.text('本段录音还没有文字稿'), findsNothing);
+
+    c.localAsrEngineFlag = true;
+    health.value = const TranscriptionEngineHealth(
+      state: TranscriptionEngineState.starting,
+    );
+    await tester.pump();
+    expect(find.text('正在加载本地语音模型…'), findsOneWidget);
+
+    health.value = const TranscriptionEngineHealth(
+      state: TranscriptionEngineState.ready,
+    );
+    await tester.pump();
+    expect(find.text('正在监听并实时转写，停顿后显示文字…'), findsOneWidget);
+
+    AppL10n.apply(const Locale('en'));
+    health.value = const TranscriptionEngineHealth(
+      state: TranscriptionEngineState.starting,
+    );
+    c.notifyListeners();
+    await tester.pump();
+    expect(find.text('Loading the local speech model…'), findsOneWidget);
+    expect(find.text('正在加载本地语音模型…'), findsNothing);
+
+    c.asrEnabled = false;
+    c.notifyListeners();
+    await tester.pump();
+    expect(find.text('This recording has no transcript yet.'), findsOneWidget);
+  });
 }
 
 class _RecordingController extends RecorderController {
@@ -4799,6 +4945,11 @@ class _RecordingController extends RecorderController {
 
   @override
   bool get asrConfigured => asrConfiguredFlag;
+
+  bool localAsrEngineFlag = false;
+
+  @override
+  bool get activeAsrIsLocalEngine => localAsrEngineFlag;
 
   final transcribeCalls = <String>[];
   Completer<void>? transcribeGate;

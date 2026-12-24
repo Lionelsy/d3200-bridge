@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../l10n/app_l10n.dart';
 import '../../platform/asr_local_transcription.dart';
+import '../../platform/transcription_engine_service.dart';
 import '../../platform/main_window_visibility.dart';
 import '../../protocol/models.dart';
 import '../../state/device_delete_status.dart';
@@ -32,6 +34,7 @@ class RecordingDetailScreen extends StatefulWidget {
     required this.reference,
     this.embedded = false,
     this.revealInFinder,
+    this.transcriptionEngineHealth,
   });
 
   final RecordingReference reference;
@@ -45,6 +48,10 @@ class RecordingDetailScreen extends StatefulWidget {
   /// Production leaves this null and reveals through `open -R`; widget tests
   /// inject a recorder so they never launch Finder.
   final Future<void> Function(String path)? revealInFinder;
+
+  /// Optional test seam for the local engine health read by the live empty
+  /// transcript hint. Production leaves this null and uses the singleton.
+  final ValueListenable<TranscriptionEngineHealth>? transcriptionEngineHealth;
 
   @override
   State<RecordingDetailScreen> createState() => _RecordingDetailScreenState();
@@ -754,11 +761,24 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             if (source.isEmpty && translated.isEmpty)
-                              _EmptyRecording(
-                                key: const ValueKey('empty-recording'),
-                                recording: recording,
-                                unknown: unknown,
-                                hasDeviceDownload: deviceDownloadVisible,
+                              ValueListenableBuilder<TranscriptionEngineHealth>(
+                                valueListenable:
+                                    widget.transcriptionEngineHealth ??
+                                    TranscriptionEngineService.instance.health,
+                                builder: (context, engineHealth, _) =>
+                                    _EmptyRecording(
+                                      key: const ValueKey('empty-recording'),
+                                      recording: recording,
+                                      unknown: unknown,
+                                      hasDeviceDownload:
+                                          deviceDownloadVisible,
+                                      asrEnabled: c.asrEnabled,
+                                      localAsrEngine:
+                                          c.activeAsrIsLocalEngine,
+                                      localEngineStarting:
+                                          engineHealth.state ==
+                                          TranscriptionEngineState.starting,
+                                    ),
                               ),
                             if (deviceDownloadVisible)
                               _DeviceDownload(recording: recording),
@@ -1716,10 +1736,16 @@ class _EmptyRecording extends StatelessWidget {
     required this.recording,
     required this.unknown,
     required this.hasDeviceDownload,
+    this.asrEnabled = false,
+    this.localAsrEngine = false,
+    this.localEngineStarting = false,
   });
   final RecordingViewData recording;
   final bool unknown;
   final bool hasDeviceDownload;
+  final bool asrEnabled;
+  final bool localAsrEngine;
+  final bool localEngineStarting;
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
@@ -1730,6 +1756,9 @@ class _EmptyRecording extends StatelessWidget {
           recording,
           unknown: unknown,
           hasDeviceDownload: hasDeviceDownload,
+          asrEnabled: asrEnabled,
+          localAsrEngine: localAsrEngine,
+          localEngineStarting: localEngineStarting,
           l10n: l,
         ),
         textAlign: TextAlign.center,

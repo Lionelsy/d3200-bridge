@@ -6,7 +6,8 @@ extension _RecorderControllerRecordingLive on RecorderController {
     // Narrow-signal hooks must see every transport edge, including the early
     // returns below (take superseded / owner mismatch): the self-test and the
     // live level are not owned by a session projection.
-    _selfTest.onRealtimeState(s);    if (s.active) {
+    _selfTest.onRealtimeState(s);
+    if (s.active) {
       _liveLevelTakeToken = s.takeToken;
     } else if (previous.active) {
       // Only this take's transport end clears the level; another take's final
@@ -69,7 +70,7 @@ extension _RecorderControllerRecordingLive on RecorderController {
       // 被顶掉的 take 的音频流到此为止：先给 ASR 服务发 stop（先吐尾窗再整段
       // 精修），并把该 token 的实时 partial 清掉（token 边沿立即通知）。
       final supersededToken = s.takeToken;
-      if (asrEnabled && supersededToken != null && supersededToken > 0) {
+      if (asrEnabled && supersededToken != null && supersededToken != 0) {
         _asr.stopTake(supersededToken);
       }
       if (supersededToken != null && _livePartialTakeToken == supersededToken) {
@@ -187,6 +188,19 @@ extension _RecorderControllerRecordingLive on RecorderController {
         _sessionTokenOwners.remove(finalToken);
       }
     }
+    // Device-key takes (negative token) and restored takes are not started by
+    // an App `01` acknowledgement, so their live edge opens the ASR session.
+    // `_notifyAsrTakeStart` dedupes per token; the service is idempotent too.
+    final activeLiveToken = s.takeToken;
+    if (s.active &&
+        activeLiveToken != null &&
+        activeLiveToken != 0 &&
+        asrEnabled) {
+      _notifyAsrTakeStart(activeLiveToken);
+      if (s.fileId != null) {
+        _notifyAsrFileBound(activeLiveToken, s.fileId!);
+      }
+    }
     if (s.active && s.fileId != null) {
       // A live file that names a pending delete candidate during the pre-start
       // drain proves the device is using that file (or reused the id); the
@@ -230,7 +244,9 @@ extension _RecorderControllerRecordingLive on RecorderController {
           fileIdWasPreExisting: isAppTake ? take.fileIdWasPreExisting : false,
           identityUnproven: s.identityUnproven,
         );
-        if (takeOwner == TakeOwner.app && s.fileId != null) {
+        if ((takeOwner == TakeOwner.app ||
+                takeOwner == TakeOwner.device) &&
+            s.fileId != null) {
           _claimAsrFileOwner(s.fileId!, liveToken);
         }
       }
@@ -297,7 +313,7 @@ extension _RecorderControllerRecordingLive on RecorderController {
       final endedToken = s.takeToken;
       if (asrEnabled &&
           endedToken != null &&
-          endedToken > 0 &&
+          endedToken != 0 &&
           s.finalizeReason != 'recording_paused') {
         _asr.stopTake(endedToken);
       }

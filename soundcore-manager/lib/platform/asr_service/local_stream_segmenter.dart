@@ -12,9 +12,9 @@ class LocalStreamSegmenterConfig {
   const LocalStreamSegmenterConfig({
     this.sampleRate = 16000,
     this.frameMs = 20,
-    this.rmsThreshold = 0.01,
+    this.rmsThreshold = 0.0025,
     this.preRollMs = 200,
-    this.minSpeechMs = 800,
+    this.minSpeechMs = 300,
     this.pauseMs = 700,
     this.backpressurePauseMs = 1000,
     this.hangoverMs = 160,
@@ -25,6 +25,9 @@ class LocalStreamSegmenterConfig {
     this.rtfBackpressureThreshold = 0.65,
     this.rtfRecoveryThreshold = 0.55,
     this.rtfEmaAlpha = 0.3,
+    this.noiseFloorMax = 0.008,
+    this.noiseFloorMultiplier = 2.2,
+    this.noiseFloorEmaAlpha = 0.02,
   });
 
   final int sampleRate;
@@ -42,6 +45,15 @@ class LocalStreamSegmenterConfig {
   final double rtfBackpressureThreshold;
   final double rtfRecoveryThreshold;
   final double rtfEmaAlpha;
+
+  /// Upper bound of the adaptive background-noise floor (RMS, 0..1 FS).
+  final double noiseFloorMax;
+
+  /// Effective speech threshold is `max(rmsThreshold, noiseFloor * multiplier)`.
+  final double noiseFloorMultiplier;
+
+  /// Slow EMA factor applied to inactive frames only.
+  final double noiseFloorEmaAlpha;
 
   int get frameBytes => (sampleRate * frameMs ~/ 1000) * 2;
 }
@@ -86,6 +98,11 @@ class LocalStreamSegmenter {
     _rtfBackpressureThreshold = config.rtfBackpressureThreshold;
     _rtfRecoveryThreshold = config.rtfRecoveryThreshold;
     _rtfEmaAlpha = config.rtfEmaAlpha.clamp(0.0, 1.0).toDouble();
+    _noiseFloorMax = math.max(0.0, config.noiseFloorMax);
+    _noiseFloorMultiplier = math.max(0.0, config.noiseFloorMultiplier);
+    _noiseFloorEmaAlpha = config.noiseFloorEmaAlpha
+        .clamp(0.0, 1.0)
+        .toDouble();
   }
 
   final LocalStreamSegmenterConfig config;
@@ -107,6 +124,9 @@ class LocalStreamSegmenter {
   late final double _rtfBackpressureThreshold;
   late final double _rtfRecoveryThreshold;
   late final double _rtfEmaAlpha;
+  late final double _noiseFloorMax;
+  late final double _noiseFloorMultiplier;
+  late final double _noiseFloorEmaAlpha;
 
   Uint8List _byteCarry = Uint8List(0);
   final List<_StoredFrame> _preRoll = <_StoredFrame>[];
@@ -120,8 +140,16 @@ class LocalStreamSegmenter {
   double _rtfEma = 0;
   bool _hasRtfObservation = false;
   bool _backpressured = false;
+  double _noiseFloor = 0;
 
   double get rtfEma => _rtfEma;
+
+  /// Current adaptive background-noise floor estimate.
+  double get noiseFloor => _noiseFloor;
+
+  /// Current speech activity threshold in RMS FS.
+  double get activeThreshold =>
+      math.max(_rmsThreshold, _noiseFloor * _noiseFloorMultiplier);
 
   bool get isBackpressured => _backpressured;
 
@@ -180,7 +208,12 @@ class LocalStreamSegmenter {
 
   void _processFrame(Uint8List bytes) {
     final rms = _rms(bytes);
-    final active = rms >= _rmsThreshold;
+    final active = rms >= activeThreshold;
+    if (!active && _noiseFloorEmaAlpha > 0) {
+      final next =
+          _noiseFloor + _noiseFloorEmaAlpha * (rms - _noiseFloor);
+      _noiseFloor = next.clamp(0.0, _noiseFloorMax).toDouble();
+    }
     final frame = _StoredFrame(bytes, rms, active);
 
     if (_frames.isEmpty) {
@@ -345,6 +378,55 @@ class LocalStreamSegmenter {
     }
     return math.sqrt(sum / sampleCount);
   }
+}
+
+
+/// Peak-normalization bounds for local-engine (MLX) live and draft segments.
+///
+/// Real D3200 raw 16 kHz PCM is quiet (median RMS ≈ 0.0065 FS, p90 ≈ 0.012),
+/// so a segment with a valid but low peak is gently amplified toward 0.5 FS
+/// (at most 10x / +20 dB) before WAV construction. Silent segments (peak at or
+/// below [localNormalizeMinPeak]) are left untouched so VAD noise is never
+/// amplified, and already-loud segments (peak at or above
+/// [localNormalizeMaxPeak]) are passed through unchanged.
+const double localNormalizeTargetPeak = 0.5;
+const double localNormalizeMinPeak = 0.002;
+const double localNormalizeMaxPeak = 0.35;
+const double localNormalizeMaxGain = 10.0;
+
+/// Returns a gently peak-normalized copy of [pcm16] for local-engine WAVs.
+///
+/// Odd trailing bytes are preserved verbatim; when no scaling applies the
+/// input buffer is returned unchanged.
+Uint8List normalizePcm16ForLocalEngine(Uint8List pcm16) {
+  if (pcm16.length < 2) return pcm16;
+  final data = ByteData.sublistView(pcm16);
+  var peak = 0;
+  for (var offset = 0; offset + 1 < pcm16.length; offset += 2) {
+    final sample = data.getInt16(offset, Endian.little);
+    final magnitude = sample < 0 ? -sample : sample;
+    if (magnitude > peak) peak = magnitude;
+  }
+  final peakFs = peak / 32768.0;
+  if (peakFs <= localNormalizeMinPeak || peakFs >= localNormalizeMaxPeak) {
+    return pcm16;
+  }
+  var gain = localNormalizeTargetPeak / peakFs;
+  if (gain > localNormalizeMaxGain) gain = localNormalizeMaxGain;
+  if (gain <= 1.0) return pcm16;
+  final out = Uint8List.fromList(pcm16);
+  final outData = ByteData.sublistView(out);
+  for (var offset = 0; offset + 1 < out.length; offset += 2) {
+    final sample = data.getInt16(offset, Endian.little);
+    final scaled = (sample * gain).round();
+    final clamped = scaled > 32767
+        ? 32767
+        : scaled < -32768
+        ? -32768
+        : scaled;
+    outData.setInt16(offset, clamped, Endian.little);
+  }
+  return out;
 }
 
 /// Truncate [value] to at most [maxBytes] UTF-8 bytes without splitting a

@@ -211,11 +211,23 @@ String emptyRecordingHint(
   RecordingViewData view, {
   bool unknown = false,
   bool hasDeviceDownload = true,
+  bool asrEnabled = false,
+  bool localAsrEngine = false,
+  bool localEngineStarting = false,
   AppLocalizations? l10n,
 }) {
   final l = l10n ?? AppL10n.current;
   final state = recordingTakeState(view, unknown: unknown);
-  if (state == RecordingTakeState.live || state == RecordingTakeState.paused) {
+  if (state == RecordingTakeState.live) {
+    if (asrEnabled) {
+      if (localAsrEngine && localEngineStarting) {
+        return l.recordingEmptyHintLiveLoadingModel;
+      }
+      return l.recordingEmptyHintLiveTranscribing;
+    }
+    return l.recordingEmptyHintLive;
+  }
+  if (state == RecordingTakeState.paused) {
     return l.recordingEmptyHintLive;
   }
   if (state == RecordingTakeState.finalizing) {

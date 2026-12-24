@@ -48,6 +48,7 @@ import 'package:anker_recorder/state/app_settings_store.dart';
 import 'package:anker_recorder/state/device_store.dart';
 import 'package:anker_recorder/state/menu_bar_snapshot.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
+import 'package:anker_recorder/state/take_identity.dart';
 import 'package:anker_recorder/state/take_identity_store.dart';
 import 'package:anker_recorder/state/transcript_store.dart';
 import 'package:flutter/foundation.dart';
@@ -931,6 +932,313 @@ void main() {
     expect(harness.service.activeProfile?.id, AsrLocalEngineOptions.profileId);
     expect(harness.service.health.value, AsrServiceHealth.stopped);
   });
+
+  test('设备按键 take 实时转写：start/bind/partial/pause/resume/stop/final 且不进自动删除',
+      () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    await c.setAsrEnabled(true);
+    c.setAutoDeleteDeviceRecordings(true);
+    c.pauseClaimSettle = const Duration(milliseconds: 30);
+    final fileId = _newFileId();
+
+    ble.emitRecordStatus(fileId);
+    await _until(
+      () => c.realtimeState.active && c.realtimeState.fileId == fileId,
+      reason: 'device realtime live for $fileId',
+    );
+    final token = c.realtimeState.takeToken!;
+    expect(token, lessThan(0), reason: 'device-key take uses a negative token');
+    expect(c.recording, isTrue);
+    await _until(
+      () => asr.startTakeTokens.contains(token),
+      reason: 'device live edge starts the ASR session',
+    );
+    await _until(
+      () => asr.bindFileCalls.any(
+        (call) => call.token == token && call.fileId == fileId,
+      ),
+      reason: 'device live edge binds the file id',
+    );
+    expect(
+      asr.startTakeTokens.where((started) => started == token),
+      hasLength(1),
+      reason: 'repeated live edges must not open duplicate sessions',
+    );
+
+    ble.emitSlice(0);
+    await _until(
+      () => c.realtimeState.bytesReceived == 160,
+      reason: 'device slice received',
+    );
+    final ref = await _currentRef(c, fileId);
+    asr.emit(
+      AsrEvent(
+        type: 'partial',
+        takeToken: token,
+        fileId: fileId,
+        text: '设备实时草稿',
+      ),
+    );
+    await _until(
+      () => c.recordingView(ref).text == '设备实时草稿',
+      reason: 'device partial shown in recording view',
+    );
+
+    ble.emitStatus(2);
+    await _until(() => c.recordingPaused, reason: 'device pause confirmed');
+    expect(asr.pauseTakeTokens, contains(token));
+    ble.emitStatus(1);
+    await _until(
+      () => c.recording && !c.recordingPaused,
+      reason: 'device resume restores recording',
+    );
+    expect(asr.resumeTakeTokens, contains(token));
+
+    ble.emitStatus(0, durationSec: 3);
+    await _until(() => !c.recording, reason: 'device-key stop');
+    ble.emitFileDone();
+    await _until(() => !c.realtimeState.active, reason: 'device transport ended');
+    await _until(
+      () => asr.stopTakeTokens.contains(token),
+      reason: 'device transport end stops the ASR session',
+    );
+
+    asr.emit(
+      AsrEvent(
+        type: 'final',
+        takeToken: token,
+        fileId: fileId,
+        text: '设备按键转写结果',
+      ),
+    );
+    await _until(
+      () => c.transcriptsByFileId[fileId] == '设备按键转写结果',
+      reason: 'device final stored by file id',
+    );
+    final path = await _exportPath(c, fileId);
+    expect(c.transcriptsByPath[path], '设备按键转写结果');
+    expect(store.identityForToken(token)?.owner, TakeOwner.device);
+
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(c.pendingDeviceDeleteCount, 0,
+        reason: 'device-key take never enters the auto-delete queue');
+    expect(c.deviceDeleteStatusForFileId(fileId), isNull);
+    expect(c.transcriptsByFileId[fileId], '设备按键转写结果');
+  });
+
+  test('录音中途打开 asrEnabled 立刻挂接当前 take 与 fileId（device 与 App）',
+      () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    final fileId = _newFileId();
+
+    ble.emitRecordStatus(fileId);
+    await _until(
+      () => c.realtimeState.active && c.realtimeState.fileId == fileId,
+      reason: 'device take live before enabling ASR',
+    );
+    final deviceToken = c.realtimeState.takeToken!;
+    expect(deviceToken, lessThan(0));
+    expect(asr.startTakeTokens, isEmpty);
+    expect(asr.bindFileCalls, isEmpty);
+
+    await c.setAsrEnabled(true);
+    expect(c.asrEnabled, isTrue);
+    expect(asr.startTakeTokens, [deviceToken]);
+    expect(
+      asr.bindFileCalls,
+      contains((token: deviceToken, fileId: fileId)),
+      reason: 'enabling mid-take binds the already-known file id',
+    );
+    ble.emitStatus(0, durationSec: 1);
+    await _until(() => !c.recording);
+    ble.emitFileDone();
+    await _until(() => !c.realtimeState.active);
+
+    // App take with ASR disabled, then enabled while the service is starting:
+    // controller still issues startTake/bindFile so AsrService queues it.
+    final appFileId = _newFileId();
+    final ble2 = _FakeBle();
+    final asr2 = _FakeAsr();
+    final c2 = _controller(ble2, store, asr2);
+    final appToken = await _beginAppTake(
+      c2,
+      ble2,
+      fileId: appFileId,
+      sequences: [0],
+    );
+    expect(appToken, greaterThan(0));
+    expect(asr2.startTakeTokens, isEmpty);
+    asr2.setHealth(AsrServiceHealth.starting);
+    await c2.setAsrEnabled(true);
+    expect(c2.asrEnabled, isTrue);
+    expect(asr2.startTakeTokens, [appToken]);
+    expect(
+      asr2.bindFileCalls,
+      contains((token: appToken, fileId: appFileId)),
+    );
+    await _stopFlow(c2, ble2);
+  });
+
+  test('同一 fileId 复用：旧 device final 迟到不能覆盖新 App 转写', () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    await c.setAsrEnabled(true);
+    final fileId = _newFileId();
+
+    ble.emitRecordStatus(fileId);
+    await _until(
+      () => c.realtimeState.active && c.realtimeState.fileId == fileId,
+      reason: 'old device take live',
+    );
+    final deviceToken = c.realtimeState.takeToken!;
+    expect(deviceToken, lessThan(0));
+    ble.emitSlice(0);
+    await _until(() => c.realtimeState.bytesReceived == 160);
+    asr.emit(
+      AsrEvent(
+        type: 'final',
+        takeToken: deviceToken,
+        fileId: fileId,
+        text: '旧设备稿',
+      ),
+    );
+    await _until(
+      () => c.transcriptsByFileId[fileId] == '旧设备稿',
+      reason: 'old device final stored',
+    );
+    ble.emitStatus(0, durationSec: 1);
+    await _until(() => !c.recording);
+    ble.emitFileDone();
+    await _until(() => !c.realtimeState.active);
+
+    final appToken = await _beginAppTake(
+      c,
+      ble,
+      fileId: fileId,
+      sequences: [0],
+    );
+    expect(appToken, greaterThan(0));
+    expect(appToken, isNot(deviceToken));
+    asr.emit(
+      AsrEvent(
+        type: 'final',
+        takeToken: appToken,
+        fileId: fileId,
+        text: '新 App 稿',
+      ),
+    );
+    await _until(
+      () => c.transcriptsByFileId[fileId] == '新 App 稿',
+      reason: 'new app final stored',
+    );
+    expect(c.asrFinalTokenFor(fileId), appToken);
+
+    asr.emit(
+      AsrEvent(
+        type: 'final',
+        takeToken: deviceToken,
+        fileId: fileId,
+        text: '迟到旧设备稿',
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(
+      c.transcriptsByFileId[fileId],
+      '新 App 稿',
+      reason: 'old negative device token must not overwrite the newer take',
+    );
+    expect(c.asrFinalTokenFor(fileId), appToken);
+    await _stopFlow(c, ble);
+  });
+
+  test('同一 fileId 复用：旧 App final 迟到不能覆盖新 device 转写', () async {
+    final store = _newStore();
+    await store.load();
+    final ble = _FakeBle();
+    final asr = _FakeAsr();
+    final c = _controller(ble, store, asr);
+    await c.setAsrEnabled(true);
+    final fileId = _newFileId();
+
+    final appToken = await _beginAppTake(
+      c,
+      ble,
+      fileId: fileId,
+      sequences: [0],
+    );
+    expect(appToken, greaterThan(0));
+    asr.emit(
+      AsrEvent(
+        type: 'final',
+        takeToken: appToken,
+        fileId: fileId,
+        text: '旧 App 稿',
+      ),
+    );
+    await _until(
+      () => c.transcriptsByFileId[fileId] == '旧 App 稿',
+      reason: 'old app final stored',
+    );
+    await _stopFlow(c, ble);
+    await _until(() => !c.realtimeState.active);
+
+    ble.emitRecordStatus(fileId);
+    await _until(
+      () => c.realtimeState.active && c.realtimeState.fileId == fileId,
+      reason: 'new device take live on reused file',
+    );
+    final deviceToken = c.realtimeState.takeToken!;
+    expect(deviceToken, lessThan(0));
+    ble.emitSlice(0);
+    await _until(() => c.realtimeState.bytesReceived == 160);
+    asr.emit(
+      AsrEvent(
+        type: 'final',
+        takeToken: deviceToken,
+        fileId: fileId,
+        text: '新设备稿',
+      ),
+    );
+    await _until(
+      () => c.transcriptsByFileId[fileId] == '新设备稿',
+      reason: 'new device final stored',
+    );
+    expect(c.asrFinalTokenFor(fileId), deviceToken);
+
+    // Old positive App token compared numerically would look "newer" than the
+    // negative device token; monotonic order must reject it.
+    asr.emit(
+      AsrEvent(
+        type: 'final',
+        takeToken: appToken,
+        fileId: fileId,
+        text: '迟到旧 App 稿',
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(
+      c.transcriptsByFileId[fileId],
+      '新设备稿',
+      reason: 'old positive app token must not overwrite the newer device take',
+    );
+    expect(c.asrFinalTokenFor(fileId), deviceToken);
+
+    ble.emitStatus(0, durationSec: 1);
+    await _until(() => !c.recording);
+    ble.emitFileDone();
+    await _until(() => !c.realtimeState.active);
+  });
 }
 
 // ── 测试脚手架 ──────────────────────────────────────────────────────────
@@ -1277,6 +1585,8 @@ class _FakeAsr extends AsrService {
   final startTakeTokens = <int>[];
   final bindFileCalls = <({int token, int fileId})>[];
   final stopTakeTokens = <int>[];
+  final pauseTakeTokens = <int>[];
+  final resumeTakeTokens = <int>[];
   final setEnabledCalls = <bool>[];
   /// 启动时 `_loadAsrEnabled()` 读到的持久化配置。
   @override
@@ -1336,4 +1646,10 @@ class _FakeAsr extends AsrService {
 
   @override
   void stopTake(int takeToken) => stopTakeTokens.add(takeToken);
+
+  @override
+  void pauseTake(int takeToken) => pauseTakeTokens.add(takeToken);
+
+  @override
+  void resumeTake(int takeToken) => resumeTakeTokens.add(takeToken);
 }

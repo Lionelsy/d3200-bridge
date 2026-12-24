@@ -1579,11 +1579,11 @@ class AsrService {
 
   // ── Take protocol ────────────────────────────────────────────────────
 
-  /// Opens a session for one App take. If the service is still connecting the
-  /// request is queued until [AsrServiceHealth.ready]; a new take never
-  /// re-sends an old take's audio.
+  /// Opens a session for one take (positive App token or negative device
+  /// token). If the service is still connecting the request is queued until
+  /// [AsrServiceHealth.ready]; a new take never re-sends an old take's audio.
   void startTake(int takeToken, {int? fileId}) {
-    if (!_started || _shuttingDown || takeToken <= 0) return;
+    if (!_started || _shuttingDown || takeToken == 0) return;
     // A pending secret save means the persisted settings may name a backend
     // that was never written/cleared. Never open a take (and never reuse the
     // cached key) until a save with a key operation resolves the marker.

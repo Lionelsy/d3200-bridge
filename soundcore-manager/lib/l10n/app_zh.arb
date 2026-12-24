@@ -356,6 +356,8 @@
   "recordingDeviceDeleteKeptLocalConfirmed": "本地副本已确认 · 设备录音已保留",
   "recordingDeviceDeleteKept": "设备录音已保留",
   "recordingEmptyHintLive": "本段录音还没有文字稿",
+  "recordingEmptyHintLiveTranscribing": "正在监听并实时转写，停顿后显示文字…",
+  "recordingEmptyHintLiveLoadingModel": "正在加载本地语音模型…",
   "recordingEmptyHintFinalizing": "录音保存后即可播放",
   "recordingEmptyHintUnknown": "录音状态确认后即可播放",
   "recordingEmptyHintDownload": "下载录音后即可播放",

@@ -821,7 +821,7 @@ extension _RecorderControllerRecordingTake on RecorderController {
       _appTake?.paused = true;
       final pausedTake = _appTake;
       final pausedToken = pausedTake?.token ?? _takeToken;
-      if (pausedToken != null) {
+      if (pausedToken != null && pausedToken != 0) {
         final pausedOwner = pausedTake != null
             ? TakeOwner.app
             : _ownerForToken(pausedToken);
@@ -1061,7 +1061,9 @@ extension _RecorderControllerRecordingTake on RecorderController {
     recording = active;
     if (active && status == 1) {
       final resumeToken = _appTake?.token ?? _takeToken;
-      if (resumeToken != null) _asr.resumeTake(resumeToken);
+      if (resumeToken != null && resumeToken != 0) {
+        _asr.resumeTake(resumeToken);
+      }
     }
     _recordWireStatus = status;
     // A take that is already open — device key, another host, or our own start

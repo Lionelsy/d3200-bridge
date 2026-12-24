@@ -1183,6 +1183,18 @@ abstract class AppLocalizations {
   /// **'本段录音还没有文字稿'**
   String get recordingEmptyHintLive;
 
+  /// No description provided for @recordingEmptyHintLiveTranscribing.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在监听并实时转写，停顿后显示文字…'**
+  String get recordingEmptyHintLiveTranscribing;
+
+  /// No description provided for @recordingEmptyHintLiveLoadingModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在加载本地语音模型…'**
+  String get recordingEmptyHintLiveLoadingModel;
+
   /// No description provided for @recordingEmptyHintFinalizing.
   ///
   /// In zh, this message translates to:

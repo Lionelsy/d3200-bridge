@@ -179,6 +179,8 @@
   "recordingDeviceDeleteKeptLocalConfirmed": "Local copy confirmed · Device recording kept",
   "recordingDeviceDeleteKept": "Device recording kept",
   "recordingEmptyHintLive": "This recording has no transcript yet.",
+  "recordingEmptyHintLiveTranscribing": "Listening and transcribing live. Text appears after a pause.",
+  "recordingEmptyHintLiveLoadingModel": "Loading the local speech model…",
   "recordingEmptyHintFinalizing": "You can play it after it’s saved.",
   "recordingEmptyHintUnknown": "You can play it once the recording is confirmed.",
   "recordingEmptyHintDownload": "Download the recording to play it.",

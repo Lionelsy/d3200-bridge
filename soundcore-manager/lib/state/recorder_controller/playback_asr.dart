@@ -1,12 +1,35 @@
 part of '../recorder_controller.dart';
 
 extension _RecorderControllerPlaybackAsr on RecorderController {
+  /// Monotonic positive sequence for a nonzero take token, independent of
+  /// token sign (App tokens are positive, device tokens negative).
+  int _asrOrderOf(int token) {
+    if (token == 0) return 0;
+    final existing = _asrTokenOrder[token];
+    if (existing != null) return existing;
+    final order = ++_asrTokenOrderSeq;
+    _asrTokenOrder[token] = order;
+    while (_asrTokenOrder.length > RecorderController._asrTokenOrderMaxEntries) {
+      _asrTokenOrder.remove(_asrTokenOrder.keys.first);
+    }
+    return order;
+  }
+
+  void _noteAsrTokenOrder(int token) {
+    if (token == 0) return;
+    _asrOrderOf(token);
+  }
+
   void _claimAsrFileOwner(int fileId, int token) {
-    if (fileId <= 0 || token <= 0) return;
-    final floor = _asrFileReuseFloorByFileId[fileId];
-    if (floor != null && token <= floor) return;
+    if (fileId <= 0 || token == 0) return;
+    final order = _asrOrderOf(token);
+    final floor = _asrFileReuseFloorOrderByFileId[fileId];
+    if (floor != null && order <= floor) return;
     final existing = _asrFileOwnerTokenByFileId[fileId];
-    if (existing != null && token <= existing) return;
+    if (existing != null) {
+      if (existing == token) return;
+      if (_asrOrderOf(existing) >= order) return;
+    }
     _asrFileOwnerTokenByFileId[fileId] = token;
     while (_asrFileOwnerTokenByFileId.length > RecorderController._asrFinalTokenMaxEntries) {
       _asrFileOwnerTokenByFileId.remove(_asrFileOwnerTokenByFileId.keys.first);
@@ -15,33 +38,32 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
 
   /// Retires the per-file ASR ownership when [fileId] now names new bytes.
   ///
-  /// The old take's final (at or below the recorded floor) must be rejected,
-  /// while a new positive App token may claim the reused file again.
+  /// The old take's final (at or below the recorded floor order) must be
+  /// rejected, while a new App or device take may claim the reused file again.
   void _retireAsrOwnershipForReusedFile(
     int fileId, {
     int? oldToken,
     int? newToken,
   }) {
-    final retainedToken = (newToken != null && newToken > 0) ? newToken : null;
-    var prior = 0;
+    final retainedToken = (newToken != null && newToken != 0) ? newToken : null;
+    var priorOrder = 0;
     void consider(int? token) {
-      if (token != null &&
-          token > 0 &&
-          token != retainedToken &&
-          token > prior) {
-        prior = token;
-      }
+      if (token == null || token == 0 || token == retainedToken) return;
+      final order = _asrOrderOf(token);
+      if (order > priorOrder) priorOrder = order;
     }
 
     consider(oldToken);
     consider(_asrFileOwnerTokenByFileId[fileId]);
     consider(_asrFinalTokenByFileId[fileId]);
-    if (prior > 0) {
-      final existing = _asrFileReuseFloorByFileId[fileId] ?? 0;
-      if (prior > existing) _asrFileReuseFloorByFileId[fileId] = prior;
-      while (_asrFileReuseFloorByFileId.length > RecorderController._asrFinalTokenMaxEntries) {
-        _asrFileReuseFloorByFileId.remove(
-          _asrFileReuseFloorByFileId.keys.first,
+    if (priorOrder > 0) {
+      final existing = _asrFileReuseFloorOrderByFileId[fileId] ?? 0;
+      if (priorOrder > existing) {
+        _asrFileReuseFloorOrderByFileId[fileId] = priorOrder;
+      }
+      while (_asrFileReuseFloorOrderByFileId.length > RecorderController._asrFinalTokenMaxEntries) {
+        _asrFileReuseFloorOrderByFileId.remove(
+          _asrFileReuseFloorOrderByFileId.keys.first,
         );
       }
     }
@@ -113,13 +135,15 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
   /// final 落库：只读门禁消费 take identity（不写 journal、不触删除
   /// 策略），byPath+byFileId 双 key，经 [_persistTranscripts] 单入口写盘。
   void _handleAsrFinal(AsrEvent event) {
-    // 门禁：只有身份台账里登记过的 App take 才允许落库（含精修完成晚于
-    // 下一个 take 开始的旧 token——台账里仍有身份即放行；identityUnproven
-    // 的 take 同样过这道门，只是身份本身没有删除所有权）。
+    // 门禁：只有身份台账里登记过的 App / device take 才允许落库（含精修完成
+    // 晚于下一个 take 开始的旧 token——台账里仍有身份即放行；同时放行设备
+    // 按键 take，旧身份不提供删除所有权）。未知身份与 background take 丢弃。
     final identity = _takeIdentity.identityForToken(event.takeToken);
-    if (identity == null || identity.owner != TakeOwner.app) {
+    if (event.takeToken == 0 ||
+        identity == null ||
+        (identity.owner != TakeOwner.app && identity.owner != TakeOwner.device)) {
       stderr.writeln(
-        '[Asr] final token=${event.takeToken} dropped: no App take identity',
+        '[Asr] final token=${event.takeToken} dropped: no App/device take identity',
       );
       return;
     }
@@ -145,23 +169,31 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     // realtimeState/_currentRecording：新 take 尚未绑定文件时旧 take 的合法
     // final 必须落自己的文件；同一个 fileId 被新 take 复用后，旧 token 的
     // 迟到 final 不得覆盖新转写（跨 take 隔离）。
-    final reuseFloor = _asrFileReuseFloorByFileId[fileId];
-    if (reuseFloor != null && event.takeToken <= reuseFloor) {
+    final eventOrder = _asrOrderOf(event.takeToken);
+    final reuseFloor = _asrFileReuseFloorOrderByFileId[fileId];
+    if (reuseFloor != null && eventOrder <= reuseFloor) {
       stderr.writeln(
         '[Asr] final token=${event.takeToken} dropped: file $fileId was '
-        'reused (floor $reuseFloor)',
+        'reused (floor order $reuseFloor)',
       );
       return;
     }
+    var ownerOrder = 0;
     var ownerToken = 0;
     void considerOwner(int? token) {
-      if (token != null && token > ownerToken) ownerToken = token;
+      if (token == null || token == 0) return;
+      final order = _asrOrderOf(token);
+      if (order > ownerOrder) {
+        ownerOrder = order;
+        ownerToken = token;
+      }
     }
 
     considerOwner(_asrFileOwnerTokenByFileId[fileId]);
     considerOwner(_asrFinalTokenByFileId[fileId]);
     final stored = _takeIdentity.identityForFile(fileId);
-    if (stored != null && stored.owner == TakeOwner.app) {
+    if (stored != null &&
+        (stored.owner == TakeOwner.app || stored.owner == TakeOwner.device)) {
       considerOwner(stored.token);
     }
     final currentTake = _appTake;
@@ -170,7 +202,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
             currentTake.announcedFileId == fileId)) {
       considerOwner(currentTake.token);
     }
-    if (ownerToken > 0 && event.takeToken < ownerToken) {
+    if (ownerOrder > 0 && eventOrder < ownerOrder) {
       stderr.writeln(
         '[Asr] final token=${event.takeToken} dropped: file $fileId belongs '
         'to newer take $ownerToken',
@@ -272,13 +304,19 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
 
   /// App take 开始（`0x18/82 01` 成功）即开服务会话；发送失败只记日志。
   void _notifyAsrTakeStart(int takeToken) {
-    if (!asrEnabled) return;
+    if (!asrEnabled || takeToken == 0) return;
+    _noteAsrTokenOrder(takeToken);
+    if (!_asrNotifiedTakeTokens.add(takeToken)) return;
+    while (_asrNotifiedTakeTokens.length >
+        RecorderController._asrFinalTokenMaxEntries) {
+      _asrNotifiedTakeTokens.remove(_asrNotifiedTakeTokens.first);
+    }
     _asr.startTake(takeToken);
   }
 
-  /// App take 钉住设备文件后补发 fileId（本地映射；服务端无中途 bind 消息）。
+  /// Take 钉住设备文件后补发 fileId（本地映射；服务端无中途 bind 消息）。
   void _notifyAsrFileBound(int takeToken, int fileId) {
-    if (!asrEnabled) return;
+    if (!asrEnabled || takeToken == 0 || fileId <= 0) return;
     _asr.bindFile(takeToken, fileId);
   }
 

@@ -302,7 +302,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
         !_aborted &&
         !_stopping;
     try {
-      final wav = buildWav16k(pcm16);
+      final wav = buildWav16k(normalizePcm16ForLocalEngine(pcm16));
       final request = _buildLocalRequest(
         secret,
         wav,
@@ -466,7 +466,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     if (_finished || _aborted || _finalEmitted) return;
     final secret = _secret;
     if (secret == null) return;
-    final wav = buildWav16k(pcm16);
+    final wav = buildWav16k(normalizePcm16ForLocalEngine(pcm16));
     var retriedLocal = false;
     while (true) {
       if (_finished || _aborted || _finalEmitted) return;

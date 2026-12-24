@@ -612,6 +612,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get recordingEmptyHintLive => '本段录音还没有文字稿';
 
   @override
+  String get recordingEmptyHintLiveTranscribing => '正在监听并实时转写，停顿后显示文字…';
+
+  @override
+  String get recordingEmptyHintLiveLoadingModel => '正在加载本地语音模型…';
+
+  @override
   String get recordingEmptyHintFinalizing => '录音保存后即可播放';
 
   @override

@@ -1092,18 +1092,32 @@ class RecorderController extends ChangeNotifier {
   final Map<int, int> _asrFinalTokenByFileId = {};
   static const int _asrFinalTokenMaxEntries = 64;
 
-  /// fileId → newest positive App token proven to own its current bytes.
+  /// fileId → newest take proven to own its current bytes (positive App token
+  /// or negative device token; ordering lives in [_asrTokenOrder]).
   ///
   /// Supplements the journal: the stream/1A06 binding records the owner as
   /// soon as a take binds a file, so an earlier take's delayed final cannot
   /// overwrite a reused file even when the journal writes lag behind.
   final Map<int, int> _asrFileOwnerTokenByFileId = {};
 
-  /// fileId → highest token retired when the id was reused for a new take.
-  ///
-  /// Any final token at or below the floor belongs to the old bytes and is
-  /// rejected; a later App take has a strictly larger monotonic token.
-  final Map<int, int> _asrFileReuseFloorByFileId = {};
+  /// fileId → highest take *order* retired when the id was reused for a new
+  /// take. Orders are monotonic positive sequence numbers assigned at mint time
+  /// (see [_asrOrderOf]); any final whose order is at or below the floor
+  /// belongs to the old bytes and is rejected, and later takes have strictly
+  /// larger orders regardless of token sign.
+  final Map<int, int> _asrFileReuseFloorOrderByFileId = {};
+
+  /// Nonzero take token → monotonic positive order for ASR ownership/final
+  /// decisions. Device tokens are negative (`-1, -2, …`) so raw numeric
+  /// comparison cannot order App vs device takes; this sequence is independent
+  /// of token sign.
+  final Map<int, int> _asrTokenOrder = <int, int>{};
+  int _asrTokenOrderSeq = 0;
+  static const int _asrTokenOrderMaxEntries = 1024;
+
+  /// Tokens whose live ASR session has already been requested in the current
+  /// enable epoch (prevents repeated `startTake` calls on every live edge).
+  final Set<int> _asrNotifiedTakeTokens = <int>{};
 
   /// Read-only view of the App-take provenance map.
   ///
@@ -1357,6 +1371,27 @@ class RecorderController extends ChangeNotifier {
           }
           asrEnabled = true;
           _asr.start();
+          _asrNotifiedTakeTokens.clear();
+          final currentToken = _appTake?.token ?? _takeToken;
+          if ((recording || realtimeState.active) &&
+              !recordingPaused &&
+              currentToken != null &&
+              currentToken != 0) {
+            _notifyAsrTakeStart(currentToken);
+            int? fileId;
+            final appTake = _appTake;
+            if (appTake != null && appTake.token == currentToken) {
+              fileId = appTake.fileId ?? appTake.announcedFileId;
+            }
+            if (fileId == null && realtimeState.takeToken == currentToken) {
+              fileId = realtimeState.fileId;
+            }
+            fileId ??= _currentRecording?.fileId;
+            fileId ??= _takeIdentity.identityForToken(currentToken)?.fileId;
+            if (fileId != null && fileId > 0) {
+              _notifyAsrFileBound(currentToken, fileId);
+            }
+          }
         } else {
           await _asr.setEnabled(false);
           if (_asr.lastEnabledSaveFailed) {
@@ -1364,6 +1399,7 @@ class RecorderController extends ChangeNotifier {
             return;
           }
           asrEnabled = false;
+          _asrNotifiedTakeTokens.clear();
           _clearLivePartial(immediate: true);
           await _asr.stop();
         }
@@ -2627,6 +2663,12 @@ class RecorderController extends ChangeNotifier {
   /// 实时转写（本地 ASR）总开关。默认关；只在探测可用时被置为 true
   /// （[setAsrEnabled] / 启动回落），持久化见 `AsrSettingsStore`。
   bool asrEnabled = false;
+
+  /// Whether the active ASR profile is the bundled local transcription engine.
+  bool get activeAsrIsLocalEngine {
+    final profile = _asr.activeProfile;
+    return profile != null && AsrLocalEngineProfile.matches(profile);
+  }
 
   /// 是否已配置可用的 ASR 服务地址。
   ///

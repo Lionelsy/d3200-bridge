@@ -150,6 +150,52 @@ void main() {
       await finalEvent;
     });
 
+    test('负数 device take token 在 starting 期间排队，ready 后正常开会话', () async {
+      final gate = Completer<void>();
+      final client = RecordingHttpClient(
+        onGet: (uri, bearer) async {
+          await gate.future; // 卡住 probe，让 health 停在 starting
+          return _jsonOk(const {'status': 'ok'});
+        },
+      );
+      final h = await Harness.boot(
+        httpClient: client,
+        probe: false,
+        start: false,
+      );
+      addTearDown(h.dispose);
+
+      await h.service.loadSettings();
+      h.service.start();
+      await waitUntil(
+        () => h.service.health.value == AsrServiceHealth.starting,
+        reason: 'health=starting',
+      );
+
+      h.service.startTake(0, fileId: 99);
+      h.service.startTake(-1, fileId: 23);
+      expect(h.server.streams, isEmpty, reason: 'starting 期间不建会话，只排队');
+
+      gate.complete();
+      await h.waitHealth(AsrServiceHealth.ready);
+      await waitUntil(
+        () => h.server.streams.isNotEmpty,
+        reason: '负数 token 的排队 take 在 ready 后启动',
+      );
+      expect(h.server.streams, hasLength(1), reason: 'token 0 被拒绝，不建会话');
+      final session = h.server.streams.single;
+      await session.started.future.timeout(const Duration(seconds: 3));
+      expect(session.startToken, -1);
+      expect(session.startFileId, 23, reason: '排队时记录的 fileId 在启动时补发');
+
+      h.service.bindFile(-1, 41);
+      final finalEvent = h.nextFinal();
+      h.service.stopTake(-1);
+      final result = await finalEvent;
+      expect(result.takeToken, -1);
+      expect(result.fileId, 41, reason: '负 token 的 bindFile 同样生效');
+    });
+
     test('final 超时：用最近 partial 兜底，只发一次 final，录音路径无异常', () async {
       final h = await Harness.boot(
         finalTimeout: const Duration(milliseconds: 80),

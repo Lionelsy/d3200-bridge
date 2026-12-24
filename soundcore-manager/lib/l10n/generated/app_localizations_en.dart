@@ -642,6 +642,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get recordingEmptyHintLive => 'This recording has no transcript yet.';
 
   @override
+  String get recordingEmptyHintLiveTranscribing =>
+      'Listening and transcribing live. Text appears after a pause.';
+
+  @override
+  String get recordingEmptyHintLiveLoadingModel =>
+      'Loading the local speech model…';
+
+  @override
   String get recordingEmptyHintFinalizing =>
       'You can play it after it’s saved.';
 

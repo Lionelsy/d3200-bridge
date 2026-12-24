@@ -871,6 +871,7 @@ extension _RecorderControllerTakeIdentity on RecorderController {
     final lower = floor > _lastTakeToken ? floor : _lastTakeToken;
     _lastTakeToken = candidate > lower ? candidate : lower + 1;
     _takeIdentity.noteIssuedToken(_lastTakeToken);
+    _noteAsrTokenOrder(_lastTakeToken);
     return _lastTakeToken;
   }
 
@@ -903,6 +904,7 @@ extension _RecorderControllerTakeIdentity on RecorderController {
     final next = _takeIdentity.lastDeviceToken - 1;
     final token = next < 0 ? next : -1;
     _takeIdentity.noteDeviceToken(token);
+    _noteAsrTokenOrder(token);
     _sessionTokenOwners[token] = owner;
     while (_sessionTokenOwners.length > 16) {
       _sessionTokenOwners.remove(_sessionTokenOwners.keys.first);

@@ -48,6 +48,17 @@ void _ignoreLog(String message) {}
 Uint8List _speechPcm({int milliseconds = 1000, int amplitude = 1000}) =>
     pcm16(milliseconds, amplitude: amplitude);
 
+int _peakPcm16(Uint8List pcm) {
+  final data = ByteData.sublistView(pcm);
+  var peak = 0;
+  for (var offset = 0; offset + 1 < pcm.length; offset += 2) {
+    final sample = data.getInt16(offset, Endian.little);
+    final magnitude = sample < 0 ? -sample : sample;
+    if (magnitude > peak) peak = magnitude;
+  }
+  return peak;
+}
+
 class _FakeProcess implements Process {
   _FakeProcess() {
     _stdin.stream.listen(stdinBytes.addAll, onDone: _stdinDone);
@@ -3201,6 +3212,73 @@ void main() {
       final upload = whisperEnv.server.inferenceBatches.single;
       expect(upload.fields.containsKey('context'), isFalse);
       expect(upload.headers['x-d3200-priority'], <String>['live']);
+    });
+
+    test('本地 MLX live 与 draft WAV 对低音量 D3200 电平做温和峰值归一化', () async {
+      final tap = await FakePcmTap.start();
+      final env = await _boot(
+        tap: tap,
+        tailDrain: Duration.zero,
+        finalTimeout: const Duration(seconds: 5),
+        retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+      );
+      addTearDown(env.dispose);
+      env.server.transcriptionText = (_) => '低音量测试';
+      await env.service.loadSettings();
+      env.service.startLocalEngineOnDemand();
+      final finalFuture = env.service.events
+          .firstWhere((event) => event.isFinal && event.takeToken == 951)
+          .timeout(const Duration(seconds: 6));
+
+      env.service.startTake(951, fileId: 51);
+      await tap.waitForClients(1);
+      await waitUntil(
+        () => env.service.health.value == AsrServiceHealth.ready,
+        reason: 'take ready',
+      );
+      // Real D3200 low-level PCM: peak ≈ 368/32768 ≈ 0.011 FS,
+      // RMS ≈ 0.0065 FS. 4.5 s triggers the 4 s draft; 760 ms of silence then
+      // commits the live segment through the VAD. The segments are written in
+      // two steps because committing drops/aborts any in-flight draft.
+      await tap.write(pcm16(4500, amplitude: 23));
+      await waitUntil(
+        () => env.server.inferenceBatches.isNotEmpty,
+        timeout: const Duration(seconds: 5),
+        reason: 'draft local upload arrives',
+      );
+      await tap.write(pcm16(760, amplitude: 0));
+      await waitUntil(
+        () => env.server.inferenceBatches.length >= 2,
+        timeout: const Duration(seconds: 5),
+        reason: 'live local upload arrives after natural pause',
+      );
+      env.service.stopTake(951);
+      await finalFuture;
+
+      final uploads = env.server.inferenceBatches;
+      final priorities = uploads
+          .map((upload) => upload.headers['x-d3200-priority']?.first)
+          .toSet();
+      expect(
+        priorities,
+        containsAll(<String>['draft', 'live']),
+        reason: 'both draft and committed live segments are uploaded',
+      );
+      for (final upload in uploads) {
+        final wav = upload.wav;
+        expect(wav, isNotNull);
+        expect(wav!.sampleRate, 16000);
+        final payload = upload.wavBytes.sublist(44);
+        final peak = _peakPcm16(payload);
+        expect(
+          peak,
+          inInclusiveRange(2500, 5500),
+          reason:
+              'low 0.011 FS peak is amplified by the 10x cap '
+              '(priority=${upload.headers['x-d3200-priority']})',
+        );
+        expect(peak / 32768.0, lessThan(0.35));
+      }
     });
 
     test('RTF backpressure pauses drafts and relaxes pause cadence', () async {
