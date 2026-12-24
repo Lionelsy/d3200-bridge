@@ -630,6 +630,16 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('nav-settings')));
       await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('settings-nav-audioDevice')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('正在传输设备端未导出录音…'), findsOneWidget);
+      expect(find.text('录音声场'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('settings-nav-storageDiagnostics')),
+      );
+      await tester.pumpAndSettle();
       expect(find.text('录音保留'), findsOneWidget);
       expect(find.text('用完删除设备录音'), findsOneWidget);
       // The subtitle must describe the existing delete scope precisely.
@@ -646,8 +656,6 @@ void main() {
           reason: 'retention subtitle must contain "$phrase"',
         );
       }
-      expect(find.text('正在传输设备端未导出录音…'), findsOneWidget);
-      expect(find.text('录音声场'), findsOneWidget);
 
       // 「录音保留」组内现在有两行开关，必须按行 key 取「用完删除设备录音」。
       final retention = find.byKey(const ValueKey('settings-auto-delete'));

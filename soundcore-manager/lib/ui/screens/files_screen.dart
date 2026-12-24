@@ -21,7 +21,6 @@ import '../../state/transcript_text.dart';
 import '../home/auto_delete_notice.dart';
 import '../recording_navigation.dart';
 import '../recording_presentation.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import '../../wifi/wifi_export_service.dart';
 import '../widgets/batch_rename_dialog.dart';
@@ -265,7 +264,7 @@ class _FilesBodyState extends State<FilesBody>
                           key: const ValueKey('files-error-banner'),
                           message: error,
                           maxLines: 3,
-                          color: AppColors.danger,
+                          color: context.appColors.danger,
                           onDismiss: () => c.clearError(error),
                           onDetails: () =>
                               _showFilesErrorDetails(context, error),

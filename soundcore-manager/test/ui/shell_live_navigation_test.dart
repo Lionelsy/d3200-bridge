@@ -36,7 +36,18 @@ void main() {
     await tester.pumpWidget(
       ChangeNotifierProvider<RecorderController>.value(
         value: controller,
-        child: MaterialApp(theme: AppTheme.light, home: const AppShell()),
+        child: MaterialApp(
+          theme: AppTheme.light,
+          builder: (context, child) => MediaQuery(
+            // The live hero's breathing dot repeats forever; reduced motion
+            // keeps pumpAndSettle deterministic in layout tests.
+            data: MediaQuery.of(
+              context,
+            ).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: const AppShell(),
+        ),
       ),
     );
     await tester.pumpAndSettle();

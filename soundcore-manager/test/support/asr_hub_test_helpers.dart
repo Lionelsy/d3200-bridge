@@ -29,7 +29,10 @@ Future<SettingsControlsController> pumpAsrHub(
   addTearDown(c.dispose);
   await pumpLocalized(
     tester,
-    SettingsScreen(key: UniqueKey()),
+    SettingsScreen(
+      key: UniqueKey(),
+      initialCategory: SettingsCategory.speech,
+    ),
     locale: locale,
     size: size,
     textScale: textScale,

@@ -10,7 +10,6 @@ import 'package:provider/provider.dart';
 import '../../l10n/app_l10n.dart';
 import '../../state/export_catalog.dart';
 import '../../state/recorder_controller.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 
 /// Batch rename dialog for local exports.
@@ -632,29 +631,29 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
     return InputDecoration(
       isDense: true,
       filled: true,
-      fillColor: AppColors.bgList,
+      fillColor: context.appColors.bgList,
       hintText: hint,
-      hintStyle: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+      hintStyle: TextStyle(fontSize: 12, color: context.appColors.textMuted),
       contentPadding: const EdgeInsets.symmetric(
         horizontal: AppLayout.fieldPaddingH,
         vertical: AppLayout.fieldPaddingV,
       ),
-      border: border(error ? AppColors.danger : AppColors.border),
-      enabledBorder: border(error ? AppColors.danger : AppColors.borderInput),
-      focusedBorder: border(error ? AppColors.danger : AppColors.accent),
-      disabledBorder: border(AppColors.border),
+      border: border(error ? context.appColors.danger : context.appColors.border),
+      enabledBorder: border(error ? context.appColors.danger : context.appColors.borderInput),
+      focusedBorder: border(error ? context.appColors.danger : context.appColors.accent),
+      disabledBorder: border(context.appColors.border),
     );
   }
 
   TextStyle get _buttonTextStyle =>
-      AppType.button.copyWith(fontSize: 12, color: AppColors.textPrimary);
+      AppType.button.copyWith(fontSize: 12, color: context.appColors.textPrimary);
 
   ButtonStyle get _smallButtonStyle => TextButton.styleFrom(
     // Height comes from the global 32 pt control theme.
     padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     textStyle: _buttonTextStyle,
-    foregroundColor: AppColors.textSecondary,
+    foregroundColor: context.appColors.textSecondary,
   );
 
   Widget _header(AppLocalizations l) => Row(
@@ -662,7 +661,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
       Expanded(
         child: Text(
           l.batchRenameTitle(_rows.length),
-          style: AppType.sectionTitle,
+          style: AppType.sectionTitle.copyWith(color: context.appColors.textPrimary),
         ),
       ),
       _withActivationShortcuts(
@@ -672,10 +671,10 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
           tooltip: l.commonClose,
           visualDensity: VisualDensity.compact,
           onPressed: _submitting ? null : _cancel,
-          icon: const Icon(
+          icon: Icon(
             Icons.close_rounded,
             size: 18,
-            color: AppColors.textMuted,
+            color: context.appColors.textMuted,
           ),
         ),
       ),
@@ -698,10 +697,10 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
             shape: const RoundedRectangleBorder(
               borderRadius: AppRadius.pillBorder,
             ),
-            side: const BorderSide(color: AppColors.border),
-            backgroundColor: AppColors.surfaceAlt,
-            foregroundColor: AppColors.textSecondary,
-            textStyle: AppType.meta,
+            side: BorderSide(color: context.appColors.border),
+            backgroundColor: context.appColors.surfaceAlt,
+            foregroundColor: context.appColors.textSecondary,
+            textStyle: AppType.meta.copyWith(color: context.appColors.textMuted),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             visualDensity: VisualDensity.standard,
           ),
@@ -724,7 +723,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
         controller: _template,
         focusNode: _templateFocus,
         autofocus: true,
-        style: const TextStyle(fontSize: 13, color: AppColors.textPrimary),
+        style: TextStyle(fontSize: 13, color: context.appColors.textPrimary),
         decoration: _inputDecoration(hint: hint, error: false),
       ),
     );
@@ -774,7 +773,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ExcludeSemantics(
-                child: Text(l.batchRenameTemplateLabel, style: AppType.secondary),
+                child: Text(l.batchRenameTemplateLabel, style: AppType.secondary.copyWith(color: context.appColors.textSecondary)),
               ),
               const SizedBox(height: AppSpacing.xs),
               templateField,
@@ -798,7 +797,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
                 ExcludeSemantics(
                   child: Text(
                     l.batchRenameTemplateLabel,
-                    style: AppType.secondary,
+                    style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
                   ),
                 ),
                 const SizedBox(width: AppSpacing.sm),
@@ -844,9 +843,9 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
                     controller: row.text,
                     focusNode: row.focus,
                     readOnly: _isFinished(row) || _submitting,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13,
-                      color: AppColors.textPrimary,
+                      color: context.appColors.textPrimary,
                     ),
                     decoration: _inputDecoration(error: error != null),
                     onChanged: (_) => _onLabelChanged(),
@@ -855,7 +854,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
               ),
               const SizedBox(width: AppSpacing.sm),
               ExcludeSemantics(
-                child: Text(row.suffix, style: AppType.meta),
+                child: Text(row.suffix, style: AppType.meta.copyWith(color: context.appColors.textMuted)),
               ),
             ],
           ),
@@ -867,8 +866,8 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
               ),
               child: Text(
                 error,
-                style: const TextStyle(
-                  color: AppColors.danger,
+                style: TextStyle(
+                  color: context.appColors.danger,
                   fontSize: 11,
                   height: 14 / 11,
                 ),
@@ -887,7 +886,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
                   '→ $target',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppType.meta,
+                  style: AppType.meta.copyWith(color: context.appColors.textMuted),
                 ),
               ),
             ),
@@ -899,9 +898,9 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
   Widget _resultRow(AppLocalizations l, _RenameRow row, _ItemResult result) {
     final failed = result.status == _RowStatus.failed;
     final color = switch (result.status) {
-      _RowStatus.success => AppColors.success,
-      _RowStatus.failed => AppColors.danger,
-      _RowStatus.unchanged => AppColors.textMuted,
+      _RowStatus.success => context.appColors.success,
+      _RowStatus.failed => context.appColors.danger,
+      _RowStatus.unchanged => context.appColors.textMuted,
     };
     final icon = switch (result.status) {
       _RowStatus.success => Icons.check_circle_outline_rounded,
@@ -935,7 +934,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
               style: TextStyle(
                 fontSize: 11,
                 height: 14 / 11,
-                color: failed ? AppColors.danger : AppColors.textSecondary,
+                color: failed ? context.appColors.danger : context.appColors.textSecondary,
               ),
             ),
           ),
@@ -949,9 +948,9 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
     margin: const EdgeInsets.only(top: AppSpacing.xs),
     padding: const EdgeInsets.all(AppSpacing.sm),
     decoration: BoxDecoration(
-      color: AppColors.surfaceAlt,
+      color: context.appColors.surfaceAlt,
       borderRadius: AppRadius.controlBorder,
-      border: Border.all(color: AppColors.border),
+      border: Border.all(color: context.appColors.border),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -974,11 +973,11 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
           LinearProgressIndicator(
             value: indeterminate ? null : _done / _total,
             minHeight: 2,
-            color: AppColors.accent,
-            backgroundColor: AppColors.surfaceAlt,
+            color: context.appColors.accent,
+            backgroundColor: context.appColors.surfaceAlt,
           ),
         if (showBar) const SizedBox(height: AppSpacing.xs),
-        Text(l.batchRenameProgress(_done, _total), style: AppType.meta),
+        Text(l.batchRenameProgress(_done, _total), style: AppType.meta.copyWith(color: context.appColors.textMuted)),
       ],
     );
   }
@@ -988,11 +987,11 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
       // Height comes from the global 32 pt control theme.
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      backgroundColor: AppColors.accent,
-      foregroundColor: Colors.white,
-      disabledBackgroundColor: AppColors.surfaceAlt,
-      disabledForegroundColor: AppColors.textMuted,
-      textStyle: _buttonTextStyle.copyWith(color: Colors.white),
+      backgroundColor: context.appColors.accent,
+      foregroundColor: context.appColors.onAccent,
+      disabledBackgroundColor: context.appColors.surfaceAlt,
+      disabledForegroundColor: context.appColors.textMuted,
+      textStyle: _buttonTextStyle.copyWith(color: context.appColors.onAccent),
     );
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1067,7 +1066,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
         },
         child: Dialog(
           insetPadding: const EdgeInsets.all(AppSpacing.xl),
-          backgroundColor: AppColors.surface,
+          backgroundColor: context.appColors.surface,
           surfaceTintColor: Colors.transparent,
           shape: const RoundedRectangleBorder(
             borderRadius: AppRadius.panelBorder,
@@ -1088,7 +1087,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
                   children: [
                     _header(l),
                     const SizedBox(height: AppSpacing.xs),
-                    Text(l.batchRenameIntro, style: AppType.secondary),
+                    Text(l.batchRenameIntro, style: AppType.secondary.copyWith(color: context.appColors.textSecondary)),
                     const SizedBox(height: AppSpacing.lg),
                     Flexible(
                       child: SingleChildScrollView(
@@ -1104,7 +1103,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
                             const SizedBox(height: AppSpacing.lg),
                             Text(
                               l.batchRenamePreviewTitle,
-                              style: AppType.overline,
+                              style: AppType.overline.copyWith(color: context.appColors.textSecondary),
                             ),
                             const SizedBox(height: AppSpacing.xs),
                             for (final row in _rows)

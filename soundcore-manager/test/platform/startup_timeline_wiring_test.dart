@@ -360,7 +360,8 @@ void main() {
         final callback = main.indexOf('onLocaleApplied: (_) {', binding);
         expect(callback, greaterThan(binding));
         final blockStart = main.indexOf('{', callback);
-        final blockEnd = main.indexOf('\n      },', blockStart);
+        final blockEnd = blockStart +
+            RegExp(r'\n\s*},').firstMatch(main.substring(blockStart))!.start;
         expect(blockEnd, greaterThan(blockStart));
         final block = main.substring(blockStart, blockEnd);
         expect(

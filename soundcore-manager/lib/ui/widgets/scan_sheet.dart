@@ -6,7 +6,6 @@ import 'package:provider/provider.dart';
 import '../../l10n/app_l10n.dart';
 import '../../protocol/models.dart';
 import '../../state/recorder_controller.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import 'connect_onboarding.dart';
 import 'widgets.dart';
@@ -67,7 +66,7 @@ Future<void> showScanDevicesSheet(BuildContext context) {
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: AppColors.bgElevated,
+    backgroundColor: context.appColors.bgElevated,
     shape: const RoundedRectangleBorder(
       // Sheets use the shared 12 pt popover/sheet radius (visual spec §4.4).
       borderRadius: BorderRadius.vertical(
@@ -279,8 +278,8 @@ class _ScanDevicesSheetState extends State<ScanDevicesSheet> {
           child: Container(
             width: 40,
             height: 4,
-            decoration: const BoxDecoration(
-              color: AppColors.border,
+            decoration: BoxDecoration(
+              color: context.appColors.border,
               borderRadius: AppRadius.pillBorder,
             ),
           ),
@@ -318,7 +317,7 @@ class _ScanDevicesSheetState extends State<ScanDevicesSheet> {
       child: Row(
         children: [
           Expanded(
-            child: Text(l.libraryScanDevices, style: AppType.sectionTitle),
+            child: Text(l.libraryScanDevices, style: AppType.sectionTitle.copyWith(color: context.appColors.textPrimary)),
           ),
           IconButton(
             tooltip: l.commonClose,
@@ -416,7 +415,7 @@ class _ConnectGuidePanelState extends State<_ConnectGuidePanel>
                       height: 120 + 40 * t,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: AppColors.accent.withValues(
+                        color: context.appColors.accent.withValues(
                           alpha: 0.08 + 0.06 * t,
                         ),
                       ),
@@ -431,10 +430,10 @@ class _ConnectGuidePanelState extends State<_ConnectGuidePanel>
                     'assets/product/d3200_chargebox_white.webp',
                     height: 180,
                     fit: BoxFit.contain,
-                    errorBuilder: (_, _, _) => const Icon(
+                    errorBuilder: (_, _, _) => Icon(
                       Icons.headphones_battery_rounded,
                       size: 96,
-                      color: AppColors.textMuted,
+                      color: context.appColors.textMuted,
                     ),
                   ),
                 ),
@@ -451,11 +450,11 @@ class _ConnectGuidePanelState extends State<_ConnectGuidePanel>
                         height: 18 + 6 * t,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: AppColors.accent.withValues(
+                          color: context.appColors.accent.withValues(
                             alpha: 0.35 + 0.25 * t,
                           ),
                           border: Border.all(
-                            color: AppColors.accent.withValues(alpha: 0.6),
+                            color: context.appColors.accent.withValues(alpha: 0.6),
                             width: 2,
                           ),
                         ),
@@ -470,13 +469,13 @@ class _ConnectGuidePanelState extends State<_ConnectGuidePanel>
           Text(
             l.scanGuideTitle,
             textAlign: TextAlign.center,
-            style: AppType.sectionTitle,
+            style: AppType.sectionTitle.copyWith(color: context.appColors.textPrimary),
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(
             l.scanGuideBody,
             textAlign: TextAlign.center,
-            style: AppType.body.copyWith(color: AppColors.textSecondary),
+            style: AppType.body.copyWith(color: context.appColors.textSecondary),
           ),
           const SizedBox(height: AppSpacing.lg),
           if (widget.scanning || widget.connecting)
@@ -491,8 +490,8 @@ class _ConnectGuidePanelState extends State<_ConnectGuidePanel>
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
                       color: widget.connecting
-                          ? AppColors.mint
-                          : AppColors.accent,
+                          ? context.appColors.mint
+                          : context.appColors.accent,
                     ),
                   ),
                 ),
@@ -505,8 +504,8 @@ class _ConnectGuidePanelState extends State<_ConnectGuidePanel>
                     textAlign: TextAlign.center,
                     style: AppType.secondary.copyWith(
                       color: widget.connecting
-                          ? AppColors.mint
-                          : AppColors.textMuted,
+                          ? context.appColors.mint
+                          : context.appColors.textMuted,
                     ),
                   ),
                 ),
@@ -515,10 +514,10 @@ class _ConnectGuidePanelState extends State<_ConnectGuidePanel>
           else
             TextButton.icon(
               onPressed: widget.onRescan,
-              icon: const Icon(
+              icon: Icon(
                 Icons.radar_rounded,
                 size: 22,
-                color: AppColors.accent,
+                color: context.appColors.accent,
               ),
               label: Text(l.wavCleanupRescan),
             ),
@@ -589,7 +588,7 @@ class _AdsSeenLineState extends State<_AdsSeenLine> {
       padding: const EdgeInsets.only(top: AppSpacing.sm),
       child: Text(
         context.l10n.scanAdsSeen(adsSeen),
-        style: AppType.meta,
+        style: AppType.meta.copyWith(color: context.appColors.textMuted),
       ),
     );
   }
@@ -697,8 +696,8 @@ class _FoundDevicesPanel extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                       fontSize: 14,
                       color: connecting
-                          ? AppColors.accent
-                          : AppColors.textPrimary,
+                          ? context.appColors.accent
+                          : context.appColors.textPrimary,
                     ),
                   ),
                   if (scanning)
@@ -706,9 +705,9 @@ class _FoundDevicesPanel extends StatelessWidget {
                       padding: const EdgeInsets.only(top: AppSpacing.xs),
                       child: Text(
                         l.scanScanningMore,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: AppColors.textMuted,
+                          color: context.appColors.textMuted,
                         ),
                       ),
                     ),
@@ -786,10 +785,10 @@ class _SheetDeviceTile extends StatelessWidget {
     // subtitle.
     final match = device.isD3200;
     final status = connecting
-        ? StatusPill(label: l.scanConnectingPill, color: AppColors.accent)
+        ? StatusPill(label: l.scanConnectingPill, color: context.appColors.accent)
         // RSSI is the only signal-strength cue; the D3200 product code is
         // already in the subtitle, so every row can be compared by signal.
-        : StatusPill(label: '${device.rssi} dBm', color: AppColors.textMuted);
+        : StatusPill(label: '${device.rssi} dBm', color: context.appColors.textMuted);
     // At 2x text the RSSI pill alone is ~200 pt wide. Keeping it beside the
     // name would squeeze the name to zero (320 pt sheet); stack it under the
     // subtitle instead so both stay readable.
@@ -800,10 +799,10 @@ class _SheetDeviceTile extends StatelessWidget {
         ? l.scanStatusBoundElsewhere
         : l.scanStatusUnpaired;
     final statusColor = localBound
-        ? AppColors.accent
+        ? context.appColors.accent
         : boundElsewhere
-        ? AppColors.warning
-        : AppColors.textMuted;
+        ? context.appColors.warning
+        : context.appColors.textMuted;
     final stackStatus = MediaQuery.textScalerOf(context).scale(1) > 1.3;
     final subtitleText = connecting ? l.menuStateConnecting : device.identitySubtitle;
     final tail = _deviceTail(device);
@@ -815,9 +814,9 @@ class _SheetDeviceTile extends StatelessWidget {
     return SurfaceCard(
       onTap: busy ? null : onTap,
       borderColor: connecting
-          ? AppColors.accent.withValues(alpha: 0.7)
+          ? context.appColors.accent.withValues(alpha: 0.7)
           : match
-          ? AppColors.accent.withValues(alpha: 0.3)
+          ? context.appColors.accent.withValues(alpha: 0.3)
           : null,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Row(
@@ -827,8 +826,8 @@ class _SheetDeviceTile extends StatelessWidget {
             height: 44,
             decoration: BoxDecoration(
               color: match
-                  ? AppColors.accent.withValues(alpha: 0.12)
-                  : AppColors.bg,
+                  ? context.appColors.accent.withValues(alpha: 0.12)
+                  : context.appColors.bg,
               borderRadius: BorderRadius.circular(12),
             ),
             clipBehavior: Clip.antiAlias,
@@ -837,9 +836,9 @@ class _SheetDeviceTile extends StatelessWidget {
                     padding: const EdgeInsets.all(11),
                     child: TickerMode(
                       enabled: !MediaQuery.disableAnimationsOf(context),
-                      child: const CircularProgressIndicator(
+                      child: CircularProgressIndicator(
                         strokeWidth: 2.2,
-                        color: AppColors.accent,
+                        color: context.appColors.accent,
                       ),
                     ),
                   )
@@ -847,14 +846,14 @@ class _SheetDeviceTile extends StatelessWidget {
                 ? Image.asset(
                     'assets/product/d3200_device_white.webp',
                     fit: BoxFit.contain,
-                    errorBuilder: (_, _, _) => const Icon(
+                    errorBuilder: (_, _, _) => Icon(
                       Icons.mic_external_on_rounded,
-                      color: AppColors.accent,
+                      color: context.appColors.accent,
                     ),
                   )
-                : const Icon(
+                : Icon(
                     Icons.bluetooth_rounded,
-                    color: AppColors.textMuted,
+                    color: context.appColors.textMuted,
                   ),
           ),
           const SizedBox(width: 12),
@@ -886,8 +885,8 @@ class _SheetDeviceTile extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 11,
                       color: connecting
-                          ? AppColors.accent
-                          : AppColors.textMuted,
+                          ? context.appColors.accent
+                          : context.appColors.textMuted,
                     ),
                   ),
                 ),
@@ -903,10 +902,10 @@ class _SheetDeviceTile extends StatelessWidget {
                         key: ValueKey('scan-device-tail-${device.id}'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
-                          color: AppColors.textSecondary,
+                          color: context.appColors.textSecondary,
                         ),
                       ),
                     Text(

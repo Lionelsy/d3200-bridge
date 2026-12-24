@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 
 /// Thin page frame: visual-spec background, safe area and an optional title.
@@ -66,7 +65,7 @@ class AppPageScaffold extends StatelessWidget {
         }
 
         return Container(
-          color: AppColors.bg,
+          color: context.appColors.bg,
           child: Scaffold(
             backgroundColor: Colors.transparent,
             appBar:
@@ -88,7 +87,7 @@ class AppPageScaffold extends StatelessWidget {
                         ),
                         actions: actions,
                         actionsPadding: EdgeInsets.only(right: inset),
-                        titleTextStyle: AppType.pageTitle,
+                        titleTextStyle: AppType.pageTitle.copyWith(color: context.appColors.textPrimary),
                       )),
             body: SafeArea(top: !hasHeader, bottom: false, child: body),
             bottomNavigationBar: bottom,

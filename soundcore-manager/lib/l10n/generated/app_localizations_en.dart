@@ -2267,6 +2267,34 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsPageTitle => 'Preferences';
 
   @override
+  String get settingsCategoryGeneral => 'General';
+
+  @override
+  String get settingsCategoryAudioDevice => 'Audio & Device';
+
+  @override
+  String get settingsCategorySpeech => 'Speech';
+
+  @override
+  String get settingsCategoryStorageDiagnostics => 'Storage & Diagnostics';
+
+  @override
+  String get settingsThemeTitle => 'Appearance';
+
+  @override
+  String get settingsThemeSubtitle =>
+      'Follow System switches instantly with the macOS light or dark appearance.';
+
+  @override
+  String get settingsThemeSystem => 'Follow System';
+
+  @override
+  String get settingsThemeLight => 'Light';
+
+  @override
+  String get settingsThemeDark => 'Dark';
+
+  @override
   String get settingsSectionGeneral => 'General';
 
   @override
@@ -2309,6 +2337,27 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsSectionAsr => 'Speech to text';
+
+  @override
+  String get settingsSectionStorage => 'Local storage';
+
+  @override
+  String get settingsLocalStorageTitle => 'Local recordings';
+
+  @override
+  String get settingsLocalStorageSubtitle =>
+      'Exported recordings stay on this Mac; quarantined older files are also kept here before device recordings are deleted.';
+
+  @override
+  String get settingsOpenExportsAction => 'Open recordings folder';
+
+  @override
+  String get settingsExportsMissing =>
+      'The recordings folder does not exist yet';
+
+  @override
+  String get settingsExportsOpenFailed =>
+      'Could not open the recordings folder';
 
   @override
   String get settingsSectionAudioPipeline => 'Audio pipeline';
@@ -5734,6 +5783,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get hotwordsExportCsv => 'Export CSV';
+
+  @override
+  String get hotwordsExportTemplateCsv => 'Export CSV template';
+
+  @override
+  String get hotwordsTemplateExported => 'CSV template exported';
 
   @override
   String hotwordsImported(int added, int updated, int skipped, int invalid) {

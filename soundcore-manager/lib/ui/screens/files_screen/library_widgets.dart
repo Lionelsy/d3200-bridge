@@ -44,7 +44,7 @@ class _LoadingHint extends StatelessWidget {
             const _SkeletonRow(height: 64),
             const _SkeletonRow(height: 56),
             const SizedBox(height: AppSpacing.md),
-            Text(label, textAlign: TextAlign.center, style: AppType.secondary),
+            Text(label, textAlign: TextAlign.center, style: AppType.secondary.copyWith(color: context.appColors.textSecondary)),
           ]),
         ),
       ),
@@ -166,16 +166,16 @@ class _SkeletonBlock extends StatelessWidget {
       width: width,
       height: height,
       decoration: BoxDecoration(
-        color: animated ? null : AppColors.surfaceAlt,
+        color: animated ? null : context.appColors.surfaceAlt,
         borderRadius: radius,
         gradient: animated
             ? LinearGradient(
                 begin: Alignment(shift, 0),
                 end: Alignment(shift + 1.2, 0),
-                colors: const [
-                  AppColors.surfaceAlt,
-                  AppColors.surface,
-                  AppColors.surfaceAlt,
+                colors: [
+                  context.appColors.surfaceAlt,
+                  context.appColors.surface,
+                  context.appColors.surfaceAlt,
                 ],
               )
             : null,
@@ -215,21 +215,21 @@ class _Hint extends StatelessWidget {
                   height: 64,
                   fit: BoxFit.contain,
                   errorBuilder: (_, _, _) =>
-                      Icon(icon, size: 28, color: AppColors.iconMuted),
+                      Icon(icon, size: 28, color: context.appColors.iconMuted),
                 )
               else
-                Icon(icon, size: 28, color: AppColors.iconMuted),
+                Icon(icon, size: 28, color: context.appColors.iconMuted),
               const SizedBox(height: AppSpacing.md),
               Text(
                 title,
                 textAlign: TextAlign.center,
-                style: AppType.sectionTitle,
+                style: AppType.sectionTitle.copyWith(color: context.appColors.textPrimary),
               ),
               const SizedBox(height: AppSpacing.xs),
               Text(
                 body,
                 textAlign: TextAlign.center,
-                style: AppType.body.copyWith(color: AppColors.textSecondary),
+                style: AppType.body.copyWith(color: context.appColors.textSecondary),
               ),
               if (action != null) ...[
                 const SizedBox(height: AppSpacing.sm),

@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 import '../../l10n/app_l10n.dart';
 import '../../protocol/firmware_compat.dart';
 import '../../state/recorder_controller.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import 'widgets.dart';
 
@@ -104,12 +103,15 @@ class _ConnectOnboardingState extends State<ConnectOnboarding> {
 
 /// Accent fill for the finale CTA. Size, radius and type come from the global
 /// button theme (32 pt / [AppRadius.controlBorder] / [AppType.button]).
-ButtonStyle _filledActionStyle() => FilledButton.styleFrom(
-  backgroundColor: AppColors.accent,
-  foregroundColor: Colors.white,
-  shape: const RoundedRectangleBorder(borderRadius: AppRadius.controlBorder),
-  textStyle: AppType.button,
-);
+ButtonStyle _filledActionStyle(AppThemeColors colors) =>
+    FilledButton.styleFrom(
+      backgroundColor: colors.accent,
+      foregroundColor: colors.onAccent,
+      shape: const RoundedRectangleBorder(
+        borderRadius: AppRadius.controlBorder,
+      ),
+      textStyle: AppType.button,
+    );
 
 enum _TipHighlight { none, recordButton }
 
@@ -181,10 +183,10 @@ class _SuccessStep extends StatelessWidget {
             textAlign: TextAlign.center,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 22,
               fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
+              color: context.appColors.textPrimary,
             ),
           ),
           if (!connected) ...[
@@ -194,10 +196,10 @@ class _SuccessStep extends StatelessWidget {
               textAlign: TextAlign.center,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 height: 1.35,
-                color: AppColors.textSecondary,
+                color: context.appColors.textSecondary,
               ),
             ),
           ],
@@ -216,7 +218,7 @@ class _SuccessStep extends StatelessWidget {
               key: const ValueKey('onboarding-firmware-notice'),
               message: fwShort,
               maxLines: 2,
-              color: AppColors.amber,
+              color: context.appColors.amber,
               icon: Icons.info_outline_rounded,
               liveRegion: false,
             ),
@@ -270,9 +272,9 @@ class _SuccessStep extends StatelessWidget {
                             const SizedBox(height: 8),
                             Text(
                               l.deviceBatteryReading,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
-                                color: AppColors.textMuted,
+                                color: context.appColors.textMuted,
                               ),
                             ),
                           ],
@@ -379,7 +381,7 @@ class _BatteryProductCard extends StatelessWidget {
                   ? Icons.battery_charging_full_rounded
                   : Icons.mic_external_on_rounded,
               size: 72,
-              color: AppColors.textMuted,
+              color: context.appColors.textMuted,
             ),
           ),
         ),
@@ -395,7 +397,7 @@ class _BatteryProductCard extends StatelessWidget {
               if (charging) ...[
                 Icon(
                   Icons.bolt_rounded,
-                  color: AppColors.amber,
+                  color: context.appColors.amber,
                   size: 14,
                   semanticLabel: l.commonCharging,
                 ),
@@ -405,10 +407,10 @@ class _BatteryProductCard extends StatelessWidget {
                 value == null ? '—' : '${value.clamp(0, 100)}%',
                 // Percent copy stays primary; only the bar carries the
                 // threshold colour (spec: 电量文字不染警示色).
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
+                  color: context.appColors.textPrimary,
                 ),
               ),
             ],
@@ -420,9 +422,9 @@ class _BatteryProductCard extends StatelessWidget {
           child: LinearProgressIndicator(
             value: p,
             minHeight: 6,
-            backgroundColor: AppColors.border,
+            backgroundColor: context.appColors.border,
             // Same 50 / 20 thresholds as BatteryRing/BatteryGauge.
-            color: batteryColorFor(value),
+            color: batteryColorFor(value, context.appColors),
           ),
         ),
         const SizedBox(height: 6),
@@ -430,7 +432,7 @@ class _BatteryProductCard extends StatelessWidget {
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+          style: TextStyle(fontSize: 12, color: context.appColors.textMuted),
         ),
       ],
     );
@@ -502,10 +504,10 @@ class _TipStep extends StatelessWidget {
                                     errorBuilder: (_, _, _) => Image.asset(
                                       'assets/product/guide_connect_device.webp',
                                       height: 160,
-                                      errorBuilder: (_, _, _) => const Icon(
+                                      errorBuilder: (_, _, _) => Icon(
                                         Icons.headphones_rounded,
                                         size: 96,
-                                        color: AppColors.textMuted,
+                                        color: context.appColors.textMuted,
                                       ),
                                     ),
                                   ),
@@ -526,20 +528,20 @@ class _TipStep extends StatelessWidget {
                         Text(
                           page.title,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
+                            color: context.appColors.textPrimary,
                           ),
                         ),
                         const SizedBox(height: 12),
                         Text(
                           page.body,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 14,
                             height: 1.5,
-                            color: AppColors.textSecondary,
+                            color: context.appColors.textSecondary,
                           ),
                         ),
                       ],
@@ -559,7 +561,7 @@ class _TipStep extends StatelessWidget {
                 width: on ? 14 : 6,
                 height: 6,
                 decoration: BoxDecoration(
-                  color: on ? AppColors.accent : AppColors.border,
+                  color: on ? context.appColors.accent : context.appColors.border,
                   borderRadius: BorderRadius.circular(3),
                 ),
               );
@@ -571,7 +573,7 @@ class _TipStep extends StatelessWidget {
             child: primaryFilled
                 ? FilledButton(
                     onPressed: onPrimary,
-                    style: _filledActionStyle(),
+                    style: _filledActionStyle(context.appColors),
                     child: Text(primaryLabel),
                   )
                 : TextButton(onPressed: onPrimary, child: Text(primaryLabel)),
@@ -636,9 +638,9 @@ class _PulseDotState extends State<_PulseDot>
           height: s,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: AppColors.accent.withValues(alpha: 0.25 + 0.25 * t),
+            color: context.appColors.accent.withValues(alpha: 0.25 + 0.25 * t),
             border: Border.all(
-              color: AppColors.accent.withValues(alpha: 0.7),
+              color: context.appColors.accent.withValues(alpha: 0.7),
               width: 2.5,
             ),
           ),
@@ -646,9 +648,9 @@ class _PulseDotState extends State<_PulseDot>
             child: Container(
               width: _baseSize * 0.45,
               height: _baseSize * 0.45,
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: AppColors.accent,
+                color: context.appColors.accent,
               ),
             ),
           ),

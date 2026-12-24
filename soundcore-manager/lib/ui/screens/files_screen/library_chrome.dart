@@ -59,8 +59,8 @@ class _LibraryTabs extends StatelessWidget {
     }
 
     return DecoratedBox(
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.border)),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: context.appColors.border)),
       ),
       child: SizedBox(
         height: height,
@@ -68,18 +68,18 @@ class _LibraryTabs extends StatelessWidget {
           controller: controller,
           dividerColor: Colors.transparent,
           dividerHeight: 0,
-          indicator: const BoxDecoration(
-            color: AppColors.accentSoft,
+          indicator: BoxDecoration(
+            color: context.appColors.accentSoft,
             borderRadius: AppRadius.controlBorder,
           ),
           indicatorSize: TabBarIndicatorSize.tab,
           indicatorPadding: const EdgeInsets.only(bottom: AppSpacing.xs),
-          labelColor: AppColors.accent,
-          unselectedLabelColor: AppColors.textSecondary,
+          labelColor: context.appColors.accent,
+          unselectedLabelColor: context.appColors.textSecondary,
           labelStyle: AppType.button,
           unselectedLabelStyle: AppType.button.copyWith(
             fontWeight: FontWeight.w500,
-            color: AppColors.textSecondary,
+            color: context.appColors.textSecondary,
           ),
           labelPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
           tabs: [
@@ -126,8 +126,8 @@ class _TabSelectionIndicator extends StatelessWidget {
         height: 16,
         alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-        decoration: const BoxDecoration(
-          color: AppColors.accentSoft,
+        decoration: BoxDecoration(
+          color: context.appColors.accentSoft,
           borderRadius: AppRadius.pillBorder,
         ),
         child: Text(
@@ -136,11 +136,11 @@ class _TabSelectionIndicator extends StatelessWidget {
           // Keep the badge legible without letting a 2.0× system scale
           // overflow its pill; two-digit counts widen horizontally.
           textScaler: TextScaler.noScaling,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 10,
             height: 1,
             fontWeight: FontWeight.w600,
-            color: AppColors.accent,
+            color: context.appColors.accent,
           ),
         ),
       ),
@@ -236,13 +236,13 @@ class _SelectionToolbar extends StatelessWidget {
 
   final VoidCallback? onCancelBatch;
 
-  Widget _progress(bool reduceMotion) => SizedBox.square(
+  Widget _progress(bool reduceMotion, Color accent) => SizedBox.square(
     dimension: 20,
     child: reduceMotion
-        ? const Icon(
+        ? Icon(
             Icons.hourglass_top_rounded,
             size: 18,
-            color: AppColors.accent,
+            color: accent,
           )
         : const CircularProgressIndicator(strokeWidth: 2),
   );
@@ -261,7 +261,7 @@ class _SelectionToolbar extends StatelessWidget {
       // fall back to icons. The width threshold grows with the text scale.
       final selectAllWidth = math.max(
         44.0,
-        _singleLineTextWidth(context, l.librarySelectAll, AppType.secondary) +
+        _singleLineTextWidth(context, l.librarySelectAll, AppType.secondary.copyWith(color: context.appColors.textSecondary)) +
             12,
       );
       final clearWidth = math.max(
@@ -269,7 +269,7 @@ class _SelectionToolbar extends StatelessWidget {
         _singleLineTextWidth(
               context,
               l.libraryClearSelection,
-              AppType.secondary,
+              AppType.secondary.copyWith(color: context.appColors.textSecondary),
             ) +
             12,
       );
@@ -286,8 +286,8 @@ class _SelectionToolbar extends StatelessWidget {
         minimumSize: const Size(44, AppLayout.controlMd),
         padding: const EdgeInsets.symmetric(horizontal: 6),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        foregroundColor: AppColors.textSecondary,
-        textStyle: AppType.secondary,
+        foregroundColor: context.appColors.textSecondary,
+        textStyle: AppType.secondary.copyWith(color: context.appColors.textSecondary),
       );
       final iconButtonStyle = IconButton.styleFrom(
         minimumSize: const Size.square(AppLayout.selectionBarHeight),
@@ -309,9 +309,9 @@ class _SelectionToolbar extends StatelessWidget {
         constraints: const BoxConstraints(
           minHeight: AppLayout.selectionBarHeight,
         ),
-        color: AppColors.surfaceAlt,
-        foregroundDecoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: AppColors.border)),
+        color: context.appColors.surfaceAlt,
+        foregroundDecoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: context.appColors.border)),
         ),
         child: Row(
           children: [
@@ -331,7 +331,7 @@ class _SelectionToolbar extends StatelessWidget {
                               : l.librarySelectedCount(count),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: AppType.rowTitle,
+                          style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
                         ),
                       ),
                     ),
@@ -369,7 +369,7 @@ class _SelectionToolbar extends StatelessWidget {
               style: iconButtonStyle,
               onPressed: onSave,
               icon: saving
-                  ? _progress(reduceMotion)
+                  ? _progress(reduceMotion, context.appColors.accent)
                   : const Icon(Icons.save_alt_rounded),
             ),
             if (showDownloadMenu)
@@ -412,9 +412,9 @@ class _SelectionToolbar extends StatelessWidget {
                                   bleDownloadDisabledReason!,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 11,
-                                    color: AppColors.textMuted,
+                                    color: context.appColors.textMuted,
                                   ),
                                 ),
                               ),
@@ -423,11 +423,11 @@ class _SelectionToolbar extends StatelessWidget {
                       ),
                     ),
                   ],
-                  child: const Center(
+                  child: Center(
                     child: Icon(
                       Icons.expand_more_rounded,
                       size: 18,
-                      color: AppColors.textSecondary,
+                      color: context.appColors.textSecondary,
                     ),
                   ),
                 ),
@@ -444,9 +444,9 @@ class _SelectionToolbar extends StatelessWidget {
               tooltip: deleting ? l.libraryDeleting : l.libraryDeleteSelected,
               onPressed: onDelete,
               style: iconButtonStyle,
-              color: AppColors.coral,
+              color: context.appColors.coral,
               icon: deleting
-                  ? _progress(reduceMotion)
+                  ? _progress(reduceMotion, context.appColors.accent)
                   : const Icon(Icons.delete_outline_rounded),
             ),
             IconButton(
@@ -498,9 +498,9 @@ class _SelectionToolbar extends StatelessWidget {
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: AppColors.textSecondary,
+                          color: context.appColors.textSecondary,
                         ),
                       ),
                     ),
@@ -512,8 +512,8 @@ class _SelectionToolbar extends StatelessWidget {
                           child: LinearProgressIndicator(
                             minHeight: 2,
                             value: progressValue,
-                            backgroundColor: AppColors.border,
-                            color: AppColors.accent,
+                            backgroundColor: context.appColors.border,
+                            color: context.appColors.accent,
                           ),
                         ),
                     ],
@@ -570,8 +570,8 @@ class _HiddenSelectionHint extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 28),
       alignment: Alignment.centerLeft,
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-      decoration: const BoxDecoration(
-        color: AppColors.warningFill,
+      decoration: BoxDecoration(
+        color: context.appColors.warningFill,
         borderRadius: AppRadius.controlBorder,
       ),
       child: Tooltip(
@@ -579,10 +579,10 @@ class _HiddenSelectionHint extends StatelessWidget {
         excludeFromSemantics: true,
         child: Text(
           message,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 11,
             height: 1.25,
-            color: AppColors.warning,
+            color: context.appColors.warning,
           ),
         ),
       ),
@@ -641,8 +641,8 @@ class _LibraryStaleStrip extends StatelessWidget {
         right: AppSpacing.xs,
         bottom: AppSpacing.sm,
       ),
-      decoration: const BoxDecoration(
-        color: AppColors.warningFill,
+      decoration: BoxDecoration(
+        color: context.appColors.warningFill,
         borderRadius: AppRadius.controlBorder,
       ),
       child: Row(
@@ -652,7 +652,7 @@ class _LibraryStaleStrip extends StatelessWidget {
               text,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: AppType.meta.copyWith(color: AppColors.warning),
+              style: AppType.meta.copyWith(color: context.appColors.warning),
             ),
           ),
           if (!retrying)
@@ -667,7 +667,7 @@ class _LibraryStaleStrip extends StatelessWidget {
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 visualDensity: VisualDensity.standard,
                 textStyle: AppType.meta.copyWith(
-                  color: AppColors.warning,
+                  color: context.appColors.warning,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -701,7 +701,7 @@ class _StorageOverviewCard extends StatelessWidget {
   /// Lets the local tab prune an expanded selection after WAV cleanup.
   final VoidCallback? onWavCleanupFinished;
 
-  Widget _text(String value, {Color color = AppColors.textSecondary}) =>
+  Widget _text(String value, Color color) =>
       Text(value, style: AppType.meta.copyWith(color: color));
 
   Future<void> _openWavCleanup(BuildContext context) async {
@@ -772,7 +772,7 @@ class _StorageOverviewCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: AppType.meta.copyWith(
-                        color: AppColors.textSecondary,
+                        color: context.appColors.textSecondary,
                       ),
                     ),
                   ),
@@ -786,7 +786,7 @@ class _StorageOverviewCard extends StatelessWidget {
                       padding: EdgeInsets.zero,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       textStyle: AppType.secondary.copyWith(
-                        color: AppColors.accent,
+                        color: context.appColors.accent,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -807,7 +807,7 @@ class _StorageOverviewCard extends StatelessWidget {
                       padding: EdgeInsets.zero,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       textStyle: AppType.meta.copyWith(
-                        color: AppColors.accent,
+                        color: context.appColors.accent,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -837,10 +837,16 @@ class _StorageOverviewCard extends StatelessWidget {
           spacing: AppSpacing.md,
           runSpacing: AppSpacing.xxs,
           children: [
-            _text(l.libraryStorageDevice(summary.deviceLabel)),
-            _text(l.libraryStorageLocal(summary.localLabel)),
+            _text(
+              l.libraryStorageDevice(summary.deviceLabel),
+              context.appColors.textSecondary,
+            ),
+            _text(
+              l.libraryStorageLocal(summary.localLabel),
+              context.appColors.textSecondary,
+            ),
             if (summary.pendingDeletes > 0)
-              _text(summary.pendingLabel, color: AppColors.warning),
+              _text(summary.pendingLabel, context.appColors.warning),
           ],
         ),
         const SizedBox(height: AppSpacing.xxs),
@@ -848,7 +854,7 @@ class _StorageOverviewCard extends StatelessWidget {
         // right edge even when it has to wrap below the policy text.
         Text(
           autoDeleteText,
-          style: AppType.meta.copyWith(color: AppColors.textSecondary),
+          style: AppType.meta.copyWith(color: context.appColors.textSecondary),
         ),
         const SizedBox(height: AppSpacing.xxs),
         // The actions stay one group anchored to the row end; the nested wrap
@@ -871,7 +877,7 @@ class _StorageOverviewCard extends StatelessWidget {
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     visualDensity: VisualDensity.standard,
                     textStyle: AppType.secondary.copyWith(
-                      color: AppColors.accent,
+                      color: context.appColors.accent,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -888,7 +894,7 @@ class _StorageOverviewCard extends StatelessWidget {
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   visualDensity: VisualDensity.standard,
                   textStyle: AppType.meta.copyWith(
-                    color: AppColors.accent,
+                    color: context.appColors.accent,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -1029,7 +1035,7 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
     Widget fieldBody() => Row(
       children: [
         const SizedBox(width: AppSpacing.sm),
-        const Icon(Icons.search_rounded, size: 16, color: AppColors.iconMuted),
+        Icon(Icons.search_rounded, size: 16, color: context.appColors.iconMuted),
         const SizedBox(width: AppSpacing.xs),
         Expanded(
           child: TextField(
@@ -1040,7 +1046,7 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
             onSubmitted: widget.onQueryChanged,
             textInputAction: TextInputAction.search,
             textAlignVertical: TextAlignVertical.center,
-            style: AppType.body,
+            style: AppType.body.copyWith(color: context.appColors.textPrimary),
             decoration: InputDecoration(
               isDense: true,
               filled: false,
@@ -1048,7 +1054,7 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
               hintText: widget.hint,
-              hintStyle: AppType.body.copyWith(color: AppColors.textMuted),
+              hintStyle: AppType.body.copyWith(color: context.appColors.textMuted),
               contentPadding: const EdgeInsets.symmetric(
                 vertical: AppLayout.searchFieldVerticalPadding,
               ),
@@ -1066,7 +1072,7 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
         minHeight: AppLayout.searchFieldMinHeight,
       ),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: context.appColors.surface,
         borderRadius: AppRadius.controlBorder,
       ),
       // The 2 px focus ring lives in the foreground decoration so switching
@@ -1074,7 +1080,7 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
       foregroundDecoration: BoxDecoration(
         borderRadius: AppRadius.controlBorder,
         border: Border.all(
-          color: _focused ? AppColors.focus : AppColors.borderInput,
+          color: _focused ? context.appColors.focus : context.appColors.borderInput,
           width: _focused ? 2 : 1,
         ),
       ),
@@ -1148,10 +1154,10 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(
+                              Icon(
                                 Icons.sort_rounded,
                                 size: 18,
-                                color: AppColors.textSecondary,
+                                color: context.appColors.textSecondary,
                               ),
                               const SizedBox(width: AppSpacing.xs),
                               Flexible(
@@ -1162,18 +1168,18 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
                                     statusLabel,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: AppType.secondary,
+                                    style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
                                   ),
                                 ),
                               ),
                             ],
                           ),
                         )
-                      : const Center(
+                      : Center(
                           child: Icon(
                             Icons.sort_rounded,
                             size: 18,
-                            color: AppColors.textSecondary,
+                            color: context.appColors.textSecondary,
                           ),
                         ),
                 ),
@@ -1193,10 +1199,10 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
                     minimumSize: const Size(0, 40),
                     padding: const EdgeInsets.symmetric(horizontal: 6),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    textStyle: const TextStyle(
+                    textStyle: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: AppColors.textSecondary,
+                      color: context.appColors.textSecondary,
                     ),
                   ),
                   child: Text(
@@ -1226,7 +1232,7 @@ class _LibraryClearButton extends StatelessWidget {
       tooltip: context.l10n.libraryClearSearch,
       onPressed: onPressed,
       icon: const Icon(Icons.close_rounded, size: 14),
-      color: AppColors.textMuted,
+      color: context.appColors.textMuted,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
       style: IconButton.styleFrom(

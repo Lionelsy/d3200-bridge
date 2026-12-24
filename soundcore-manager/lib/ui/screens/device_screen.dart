@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 import '../../l10n/app_l10n.dart';
 import '../../protocol/firmware_compat.dart';
 import '../../state/recorder_controller.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import '../widgets/app_page_scaffold.dart';
 import '../widgets/scan_sheet.dart';
@@ -90,7 +89,7 @@ class DeviceScreen extends StatelessWidget {
           // a disabled link must fade here too instead of staying full red.
           icon: Icon(
             Icons.link_off_rounded,
-            color: canDisconnect ? AppColors.danger : AppColors.textMuted,
+            color: canDisconnect ? context.appColors.danger : context.appColors.textMuted,
           ),
         ),
       ],
@@ -112,7 +111,7 @@ class DeviceScreen extends StatelessWidget {
               ),
               child: InlineBanner(
                 message: actionMessage,
-                color: actionFailed ? AppColors.coral : AppColors.mint,
+                color: actionFailed ? context.appColors.coral : context.appColors.mint,
                 icon: actionFailed
                     ? Icons.error_outline_rounded
                     : Icons.check_circle_outline_rounded,
@@ -147,7 +146,7 @@ class DeviceScreen extends StatelessWidget {
                   InlineBanner(
                     key: const ValueKey('device-start-cancel-notice'),
                     message: l.homeAutoStartCancelled,
-                    color: AppColors.mint,
+                    color: context.appColors.mint,
                     icon: Icons.check_circle_outline_rounded,
                     onDismiss: c.clearStartCancelNotice,
                   ),
@@ -156,7 +155,7 @@ class DeviceScreen extends StatelessWidget {
                 if (takeUnknown) ...[
                   InlineBanner(
                     message: l.deviceTakeUnknownHint,
-                    color: AppColors.amber,
+                    color: context.appColors.amber,
                     icon: Icons.help_outline_rounded,
                   ),
                   const SizedBox(height: AppSpacing.md),
@@ -167,7 +166,7 @@ class DeviceScreen extends StatelessWidget {
                     message: firmwareNotice,
                     // This page scrolls, so keep the whole explanation readable.
                     maxLines: null,
-                    color: AppColors.amber,
+                    color: context.appColors.amber,
                     icon: Icons.info_outline_rounded,
                     liveRegion: false,
                   ),
@@ -195,8 +194,8 @@ class DeviceScreen extends StatelessWidget {
                           padding: const EdgeInsets.only(top: AppSpacing.sm),
                           child: Text(
                             l.deviceBatteryReading,
-                            style: const TextStyle(
-                              color: AppColors.textMuted,
+                            style: TextStyle(
+                              color: context.appColors.textMuted,
                               fontSize: 12,
                             ),
                           ),
@@ -246,7 +245,7 @@ class DeviceScreen extends StatelessWidget {
                               label: l.menuUnbind,
                               icon: Icons.link_off_rounded,
                               filled: false,
-                              color: AppColors.textSecondary,
+                              color: context.appColors.textSecondary,
                               height: AppLayout.controlMd,
                               tooltip: !c.bound
                                   ? l.deviceUnboundTooltip
@@ -257,7 +256,7 @@ class DeviceScreen extends StatelessWidget {
                                       final ok = await showDialog<bool>(
                                         context: context,
                                         builder: (ctx) => AlertDialog(
-                                          backgroundColor: AppColors.bgCard,
+                                          backgroundColor: context.appColors.bgCard,
                                           scrollable: true,
                                           title: Text(l.menuUnbindTitle),
                                           // The four sentences the menu bar
@@ -269,8 +268,8 @@ class DeviceScreen extends StatelessWidget {
                                             '${l.menuUnbindBody2}\n'
                                             '${l.menuUnbindBody3}\n'
                                             '${l.menuUnbindBody4}',
-                                            style: const TextStyle(
-                                              color: AppColors.textSecondary,
+                                            style: TextStyle(
+                                              color: context.appColors.textSecondary,
                                               height: 1.4,
                                             ),
                                           ),
@@ -285,8 +284,8 @@ class DeviceScreen extends StatelessWidget {
                                                   Navigator.pop(ctx, true),
                                               child: Text(
                                                 l.menuUnbind,
-                                                style: const TextStyle(
-                                                  color: AppColors.danger,
+                                                style: TextStyle(
+                                                  color: context.appColors.danger,
                                                 ),
                                               ),
                                             ),
@@ -366,17 +365,17 @@ class DeviceScreen extends StatelessWidget {
                   padding: const EdgeInsets.all(AppSpacing.md),
                   decoration: BoxDecoration(
                     borderRadius: AppRadius.panelBorder,
-                    border: Border.all(color: AppColors.danger),
+                    border: Border.all(color: context.appColors.danger),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(l.deviceFactoryResetWarning, style: AppType.body),
+                      Text(l.deviceFactoryResetWarning, style: AppType.body.copyWith(color: context.appColors.textPrimary)),
                       const SizedBox(height: AppSpacing.md),
                       AccentButton(
                         label: l.deviceFactoryReset,
                         icon: Icons.restart_alt_rounded,
-                        color: AppColors.danger,
+                        color: context.appColors.danger,
                         filled: false,
                         height: AppLayout.controlMd,
                         tooltip: resetBlockedReason,
@@ -385,7 +384,7 @@ class DeviceScreen extends StatelessWidget {
                                 final ok = await showDialog<bool>(
                                   context: context,
                                   builder: (ctx) => AlertDialog(
-                                    backgroundColor: AppColors.bgCard,
+                                    backgroundColor: context.appColors.bgCard,
                                     scrollable: true,
                                     title: Text(
                                       l.deviceFactoryResetConfirmTitle,
@@ -397,16 +396,16 @@ class DeviceScreen extends StatelessWidget {
                                       children: [
                                         Text(
                                           l.deviceFactoryResetConfirmBody1,
-                                          style: const TextStyle(
-                                            color: AppColors.textSecondary,
+                                          style: TextStyle(
+                                            color: context.appColors.textSecondary,
                                             height: 1.4,
                                           ),
                                         ),
                                         const SizedBox(height: AppSpacing.sm),
                                         Text(
                                           l.deviceFactoryResetConfirmBody2,
-                                          style: const TextStyle(
-                                            color: AppColors.textSecondary,
+                                          style: TextStyle(
+                                            color: context.appColors.textSecondary,
                                             height: 1.4,
                                           ),
                                         ),
@@ -423,8 +422,8 @@ class DeviceScreen extends StatelessWidget {
                                             Navigator.pop(ctx, true),
                                         child: Text(
                                           l.deviceFactoryResetConfirmAction,
-                                          style: const TextStyle(
-                                            color: AppColors.danger,
+                                          style: TextStyle(
+                                            color: context.appColors.danger,
                                           ),
                                         ),
                                       ),
@@ -475,7 +474,7 @@ class _RecordingControls extends StatelessWidget {
           ? l.deviceRecordingActive
           : (c.recordingPaused ? l.commonPaused : l.menuStartRecording),
       icon: Icons.mic_rounded,
-      color: AppColors.record,
+      color: context.appColors.record,
       // `canStartRecording` allows the unknown-take state: the controller
       // probes the device first and only starts on a fresh "idle" answer.
       onPressed: c.canStartRecording ? c.startRecord : null,
@@ -489,7 +488,7 @@ class _RecordingControls extends StatelessWidget {
       label: resuming ? l.commonResume : l.detailPause,
       icon: resuming ? Icons.play_arrow_rounded : Icons.pause_rounded,
       filled: resuming,
-      color: resuming ? AppColors.record : AppColors.amber,
+      color: resuming ? context.appColors.record : context.appColors.amber,
       onPressed: resuming
           ? (c.canResumeRecording ? c.resumeRecord : null)
           : (c.canPauseRecording ? c.pauseRecord : null),
@@ -501,7 +500,7 @@ class _RecordingControls extends StatelessWidget {
       label: c.startQueued ? l.menuCancelQueuedStart : l.menuStopRecording,
       icon: Icons.stop_rounded,
       filled: false,
-      color: AppColors.record,
+      color: context.appColors.record,
       height: AppLayout.controlMd,
       // Enabled for an unknown take: stopping closes it out.
       onPressed: c.canStopRecording ? c.stopRecord : null,
@@ -570,10 +569,10 @@ class _DeviceIdentity extends StatelessWidget {
             errorBuilder: (_, _, _) => Image.asset(
               'assets/product/hero_connected_white.png',
               fit: BoxFit.contain,
-              errorBuilder: (_, _, _) => const Icon(
+              errorBuilder: (_, _, _) => Icon(
                 Icons.headphones_rounded,
                 size: 32,
-                color: AppColors.textMuted,
+                color: context.appColors.textMuted,
               ),
             ),
           ),
@@ -599,7 +598,7 @@ class _DeviceIdentity extends StatelessWidget {
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: AppType.pageTitle,
+                        style: AppType.pageTitle.copyWith(color: context.appColors.textPrimary),
                       ),
                     ),
                   ),
@@ -608,7 +607,7 @@ class _DeviceIdentity extends StatelessWidget {
                     constraints: BoxConstraints(maxWidth: pillMaxWidth),
                     child: StatusPill(
                       label: context.l10n.menuStateConnected,
-                      color: AppColors.success,
+                      color: context.appColors.success,
                     ),
                   ),
                 ],
@@ -672,7 +671,7 @@ class _BatteryReadout extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
         mic,
-        Container(width: 1, height: 80, color: AppColors.border),
+        Container(width: 1, height: 80, color: context.appColors.border),
         box,
       ],
     );
@@ -707,8 +706,8 @@ class _BatteryColumn extends StatelessWidget {
         const SizedBox(height: AppSpacing.xs),
         Text(
           label,
-          style: const TextStyle(
-            color: AppColors.textSecondary,
+          style: TextStyle(
+            color: context.appColors.textSecondary,
             fontWeight: FontWeight.w600,
             fontSize: 12,
           ),
@@ -851,7 +850,7 @@ class _OfflineDeviceView extends StatelessWidget {
           if (actionMessage != null) ...[
             InlineBanner(
               message: actionMessage,
-              color: actionFailed ? AppColors.coral : AppColors.mint,
+              color: actionFailed ? context.appColors.coral : context.appColors.mint,
               icon: actionFailed
                   ? Icons.error_outline_rounded
                   : Icons.check_circle_outline_rounded,
@@ -865,7 +864,7 @@ class _OfflineDeviceView extends StatelessWidget {
               message: firmwareNotice,
               // The list scrolls, so keep the whole explanation readable.
               maxLines: null,
-              color: AppColors.amber,
+              color: context.appColors.amber,
               icon: Icons.info_outline_rounded,
               liveRegion: false,
             ),
@@ -885,7 +884,7 @@ class _OfflineDeviceView extends StatelessWidget {
                     textAlign: TextAlign.center,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: AppType.pageTitle,
+                    style: AppType.pageTitle.copyWith(color: context.appColors.textPrimary),
                   ),
                 ),
                 if (c.bound || d.isBoundAdvertised) ...[
@@ -895,7 +894,7 @@ class _OfflineDeviceView extends StatelessWidget {
                       // `boundAdvertised` is the device's own flag, not this
                       // Mac's binding, so it must not read as 「已绑定」 here.
                       label: c.bound ? l.deviceBound : l.deviceBoundOnDevice,
-                      color: AppColors.accent,
+                      color: context.appColors.accent,
                     ),
                   ),
                 ],
@@ -904,8 +903,8 @@ class _OfflineDeviceView extends StatelessWidget {
                   Text(
                     d.macAddress!,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: AppColors.textMuted,
+                    style: TextStyle(
+                      color: context.appColors.textMuted,
                       fontSize: 12,
                       fontFeatures: [FontFeature.tabularFigures()],
                     ),
@@ -915,8 +914,8 @@ class _OfflineDeviceView extends StatelessWidget {
                 Text(
                   statusText,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
+                  style: TextStyle(
+                    color: context.appColors.textSecondary,
                     fontSize: 13,
                     height: 1.35,
                   ),
@@ -939,23 +938,23 @@ class _OfflineDeviceView extends StatelessWidget {
             Column(
               children: [
                 const SizedBox(height: AppSpacing.xxl),
-                const Icon(
+                Icon(
                   Icons.devices_other_rounded,
                   size: 28,
-                  color: AppColors.iconMuted,
+                  color: context.appColors.iconMuted,
                 ),
                 const SizedBox(height: AppSpacing.md),
                 Text(
                   l.deviceNoDeviceTitle,
                   textAlign: TextAlign.center,
-                  style: AppType.sectionTitle,
+                  style: AppType.sectionTitle.copyWith(color: context.appColors.textPrimary),
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 Text(
                   connecting || scanning ? statusText : l.deviceScanHint,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: AppColors.textMuted,
+                  style: TextStyle(
+                    color: context.appColors.textMuted,
                     fontSize: 13,
                   ),
                 ),
@@ -1025,10 +1024,10 @@ class _OfflineProductImage extends StatelessWidget {
                   height: 132,
                   fit: BoxFit.contain,
                   excludeFromSemantics: true,
-                  errorBuilder: (_, _, _) => const Icon(
+                  errorBuilder: (_, _, _) => Icon(
                     Icons.headphones_rounded,
                     size: 64,
-                    color: AppColors.textMuted,
+                    color: context.appColors.textMuted,
                   ),
                 ),
               ),
@@ -1040,23 +1039,23 @@ class _OfflineProductImage extends StatelessWidget {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: AppColors.coral.withValues(alpha: 0.08),
+                  color: context.appColors.coral.withValues(alpha: 0.08),
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: AppColors.coral.withValues(alpha: 0.24),
+                    color: context.appColors.coral.withValues(alpha: 0.24),
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: AppColors.coral.withValues(alpha: 0.12),
+                      color: context.appColors.coral.withValues(alpha: 0.12),
                       blurRadius: 14,
                       offset: const Offset(0, 5),
                     ),
                   ],
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.bluetooth_disabled_rounded,
                   size: 24,
-                  color: AppColors.coral,
+                  color: context.appColors.coral,
                 ),
               ),
             ),

@@ -1,0 +1,604 @@
+// Theme mode persistence/fallback, Warm Obsidian Studio palette contract,
+// WCAG contrast of the themed surfaces, and a dark-theme render smoke test.
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:anker_recorder/platform/window_preferences_service.dart';
+import 'package:anker_recorder/state/app_settings_store.dart';
+import 'package:anker_recorder/state/recorder_controller.dart';
+import 'package:anker_recorder/theme/app_theme.dart';
+import 'package:anker_recorder/theme/app_tokens.dart';
+import 'package:anker_recorder/ui/screens/settings_screen.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../support/app_test_root.dart';
+import '../support/settings_controls_fakes.dart';
+import '../support/settings_surface_isolation.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late AppTestRoot root;
+  setUpAll(() async {
+    root = await installAppTestRoot('anker_theme_render_');
+  });
+  tearDownAll(() async {
+    AppSettingsStore.debugFileOverride = null;
+    await removeAppTestRoot(root);
+  });
+
+  group('AppThemeMode settings', () {
+    test('defaults to system and keeps the three-key default JSON', () {
+      const settings = AppSettings();
+      expect(settings.appThemeMode, AppThemeMode.system);
+      final json = settings.toJson();
+      expect(json.keys.toSet(), const <String>{
+        'autoRealtime',
+        'audioProfile',
+        'autoDeleteDeviceRecordings',
+      });
+      expect(json.containsKey('appThemeMode'), isFalse);
+      expect(settings.copyWith(audioProfile: 'far').appThemeMode, AppThemeMode.system);
+    });
+
+    test('explicit light and dark round-trip through JSON and copyWith', () {
+      for (final value in const <AppThemeMode>[
+        AppThemeMode.light,
+        AppThemeMode.dark,
+      ]) {
+        final settings = AppSettings(appThemeMode: value);
+        final json = settings.toJson();
+        expect(json['appThemeMode'], value.persistedName);
+        expect(AppSettings.fromJson(json).appThemeMode, value);
+        expect(settings.copyWith(audioProfile: 'far').appThemeMode, value);
+      }
+      const dark = AppSettings(appThemeMode: AppThemeMode.dark);
+      expect(
+        dark.copyWith(appThemeMode: AppThemeMode.system).toJson().containsKey(
+          'appThemeMode',
+        ),
+        isFalse,
+      );
+    });
+
+    test('unknown or wrong-typed values fall back to system', () {
+      for (final raw in <Object?>[
+        null,
+        '',
+        'system',
+        'Dark',
+        'LIGHT',
+        'auto',
+        0,
+        1,
+        2,
+        1.5,
+        true,
+        false,
+        <String, dynamic>{},
+        <Object?>['dark'],
+      ]) {
+        expect(
+          AppSettings.fromJson(<String, dynamic>{'appThemeMode': raw})
+              .appThemeMode,
+          AppThemeMode.system,
+          reason: 'raw appThemeMode "$raw" must fall back to system',
+        );
+        expect(AppThemeMode.parse(raw), AppThemeMode.system);
+      }
+    });
+
+    test('AppSettingsStore file writes, clears and falls back on bad values', () async {
+      final directory = await Directory.systemTemp.createTemp('anker_theme_');
+      addTearDown(() async {
+        AppSettingsStore.debugFileOverride = null;
+        await AppSettingsStore.debugDrainPendingWrites();
+        if (await directory.exists()) await directory.delete(recursive: true);
+      });
+      final file = File('${directory.path}/app_settings.json');
+      AppSettingsStore.debugFileOverride = file;
+
+      await AppSettingsStore.update(
+        (current) => current.copyWith(appThemeMode: AppThemeMode.dark),
+      );
+      var json = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(json['appThemeMode'], 'dark');
+      expect((await AppSettingsStore.load()).appThemeMode, AppThemeMode.dark);
+
+      await AppSettingsStore.update(
+        (current) => current.copyWith(appThemeMode: AppThemeMode.system),
+      );
+      json = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(json.containsKey('appThemeMode'), isFalse);
+      expect((await AppSettingsStore.load()).appThemeMode, AppThemeMode.system);
+
+      final invalid = '{"appThemeMode":"neon","autoRealtime":false}';
+      await file.writeAsString(invalid);
+      expect((await AppSettingsStore.load()).appThemeMode, AppThemeMode.system);
+      expect(await file.readAsString(), invalid);
+    });
+  });
+
+  group('RecorderController theme mode', () {
+    late Directory directory;
+    late File file;
+
+    setUp(() async {
+      directory = await Directory.systemTemp.createTemp('anker_theme_ctrl_');
+      file = File('${directory.path}/app_settings.json');
+      AppSettingsStore.debugFileOverride = file;
+    });
+
+    tearDown(() async {
+      AppSettingsStore.debugFileOverride = null;
+      await AppSettingsStore.debugDrainPendingWrites();
+      if (await directory.exists()) await directory.delete(recursive: true);
+    });
+
+    RecorderController newController({
+      bool loadPersistedState = false,
+      WindowPreferencesService? windowPreferences,
+    }) {
+      final c = RecorderController(
+        loadPersistedState: loadPersistedState,
+        audioProfileSink: (_) async {},
+        persistedDeviceLoader: loadPersistedState
+            ? () async => (bound: false, device: null, info: null)
+            : null,
+        loginItemService: SilentLoginItemService(),
+        windowPreferencesService:
+            windowPreferences ?? _FakeWindowPreferencesService(),
+        audioInputService: RecordingAudioInputService(),
+        deviceStartProbeTimeout: const Duration(milliseconds: 30),
+        fileListQuietWindow: const Duration(milliseconds: 10),
+        fileListPageTimeout: const Duration(milliseconds: 100),
+        fileListRunTimeout: const Duration(milliseconds: 200),
+      );
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    test('fresh controller defaults to system ThemeMode.system', () {
+      final c = newController();
+      expect(c.appThemeMode, AppThemeMode.system);
+      expect(c.themeMode, ThemeMode.system);
+    });
+
+    test('adopts a persisted dark theme when settings load', () async {
+      await file.writeAsString(
+        jsonEncode(const <String, Object?>{'appThemeMode': 'dark'}),
+      );
+      final c = newController(loadPersistedState: true);
+      await _until(() => c.settingsReady, reason: 'settings load completes');
+      expect(c.appThemeMode, AppThemeMode.dark);
+      expect(c.themeMode, ThemeMode.dark);
+    });
+
+    test('setThemeMode applies, persists, and maps to ThemeMode', () async {
+      final window = _FakeWindowPreferencesService();
+      final c = newController(windowPreferences: window);
+      var notifications = 0;
+      c.addListener(() => notifications++);
+
+      final dark = await c.setThemeMode(AppThemeMode.dark);
+      expect(dark.ok, isTrue);
+      expect(c.appThemeMode, AppThemeMode.dark);
+      expect(c.themeMode, ThemeMode.dark);
+      expect(notifications, 1);
+      var json = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(json['appThemeMode'], 'dark');
+
+      final repeat = await c.setThemeMode(AppThemeMode.dark);
+      expect(repeat.ok, isTrue);
+      expect(notifications, 1, reason: 'same value is a no-op');
+      json = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(json['appThemeMode'], 'dark');
+
+      final light = await c.setThemeMode(AppThemeMode.light);
+      expect(light.ok, isTrue);
+      expect(c.appThemeMode, AppThemeMode.light);
+      expect(c.themeMode, ThemeMode.light);
+      expect(notifications, 2);
+
+      final system = await c.setThemeMode(AppThemeMode.system);
+      expect(system.ok, isTrue);
+      expect(c.appThemeMode, AppThemeMode.system);
+      expect(c.themeMode, ThemeMode.system);
+      expect(notifications, 3);
+      json = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(json.containsKey('appThemeMode'), isFalse);
+      expect(window.calls, isEmpty);
+    });
+
+    test('setThemeMode rolls back and notifies when strict save fails', () async {
+      final c = newController();
+      final initial = await c.setThemeMode(AppThemeMode.dark);
+      expect(initial.ok, isTrue);
+      final saved =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(saved['appThemeMode'], 'dark');
+
+      var notifications = 0;
+      c.addListener(() => notifications++);
+      AppSettingsStore.debugFileOverride = File(
+        '${directory.path}/missing-dir/app_settings.json',
+      );
+
+      final result = await c.setThemeMode(AppThemeMode.light);
+      expect(result.ok, isFalse);
+      expect(result.message, isNotNull);
+      expect(c.appThemeMode, AppThemeMode.dark, reason: 'memory rolls back');
+      expect(c.themeMode, ThemeMode.dark);
+      expect(notifications, 2, reason: 'optimistic set and rollback notify');
+      AppSettingsStore.debugFileOverride = file;
+      final after =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(after['appThemeMode'], 'dark');
+    });
+  });
+
+  group('Warm Obsidian Studio palette', () {
+    test('dark values match the approved palette and contain no pure black', () {
+      const dark = AppThemeColors.dark;
+      expect(dark.bgWindow, const Color(0xFF171816));
+      expect(dark.bgSidebar, const Color(0xFF1E201D));
+      expect(dark.bgList, const Color(0xFF1B1D1A));
+      expect(dark.surface, const Color(0xFF252824));
+      expect(dark.surfaceAlt, const Color(0xFF2C302B));
+      expect(dark.hover, const Color(0xFF323630));
+      expect(dark.selected, const Color(0xFF1E3538));
+      expect(dark.border, const Color(0xFF333832));
+      expect(dark.borderStrong, const Color(0xFF474D45));
+      expect(dark.borderInput, const Color(0xFF60675E));
+      expect(dark.textPrimary, const Color(0xFFE8E6DF));
+      expect(dark.textSecondary, const Color(0xFFA8ACA2));
+      expect(dark.textMuted, const Color(0xFF8A8E85));
+      expect(dark.iconMuted, const Color(0xFF7E837A));
+      expect(dark.accent, const Color(0xFF38AEB4));
+      expect(dark.accentHover, const Color(0xFF4AC1C7));
+      expect(dark.accentSoft, const Color(0xFF1A3639));
+      expect(dark.focus, const Color(0xFF38AEB4));
+      expect(dark.onAccent, const Color(0xFF0B1F20));
+      expect(dark.record, const Color(0xFFE25B5E));
+      expect(dark.onRecord, const Color(0xFF1B0C0D));
+      expect(dark.recordFill, const Color(0xFF3B2022));
+      expect(dark.success, const Color(0xFF3DB88B));
+      expect(dark.successFill, const Color(0xFF1C352B));
+      expect(dark.warning, const Color(0xFFE5A946));
+      expect(dark.warningFill, const Color(0xFF3A2E1A));
+      expect(dark.danger, const Color(0xFFE56B6F));
+      expect(dark.dangerFill, const Color(0xFF3B2123));
+      expect(dark.live, const Color(0xFF2EC4C4));
+      expect(dark.waveIdle, const Color(0xFF6D736B));
+      expect(dark.wavePlayed, const Color(0xFF38AEB4));
+      expect(dark.grid, const Color(0xFF313630));
+      expect(dark.hero, const Color(0xFF1E2E30));
+      expect(dark.onHero, const Color(0xFFEDF4F3));
+      expect(dark.onHeroMuted, const Color(0xFFA6C6C4));
+      expect(dark.waveOnHero, const Color(0xFF6FD6D0));
+      expect(dark.liveHeroBg, const Color(0xFF1E2E30));
+      expect(dark.onLiveHero, const Color(0xFFEDF4F3));
+      expect(dark.onLiveHeroMuted, const Color(0xFFA6C6C4));
+      expect(dark.waveOnLiveHero, const Color(0xFF6FD6D0));
+
+      for (final color in _allColors(dark)) {
+        expect(
+          color,
+          isNot(const Color(0xFF000000)),
+          reason: 'Warm Obsidian Studio must never use pure black',
+        );
+      }
+    });
+
+    test('light extension preserves every frozen AppColors value', () {
+      const light = AppThemeColors.light;
+      expect(light.bgWindow, AppColors.bgWindow);
+      expect(light.bgSidebar, AppColors.bgSidebar);
+      expect(light.bgList, AppColors.bgList);
+      expect(light.surface, AppColors.surface);
+      expect(light.surfaceAlt, AppColors.surfaceAlt);
+      expect(light.hover, AppColors.hover);
+      expect(light.selected, AppColors.selected);
+      expect(light.border, AppColors.border);
+      expect(light.borderStrong, AppColors.borderStrong);
+      expect(light.borderInput, AppColors.borderInput);
+      expect(light.textPrimary, AppColors.textPrimary);
+      expect(light.textSecondary, AppColors.textSecondary);
+      expect(light.textMuted, AppColors.textMuted);
+      expect(light.iconMuted, AppColors.iconMuted);
+      expect(light.accent, AppColors.accent);
+      expect(light.accentHover, AppColors.accentHover);
+      expect(light.accentSoft, AppColors.accentSoft);
+      expect(light.focus, AppColors.focus);
+      expect(light.record, AppColors.record);
+      expect(light.recordFill, AppColors.recordFill);
+      expect(light.success, AppColors.success);
+      expect(light.successFill, AppColors.successFill);
+      expect(light.warning, AppColors.warning);
+      expect(light.warningFill, AppColors.warningFill);
+      expect(light.danger, AppColors.danger);
+      expect(light.dangerFill, AppColors.dangerFill);
+      expect(light.live, AppColors.live);
+      expect(light.waveIdle, AppColors.waveIdle);
+      expect(light.wavePlayed, AppColors.wavePlayed);
+      expect(light.grid, AppColors.grid);
+      expect(light.hero, AppColors.hero);
+      expect(light.onHero, AppColors.onHero);
+      expect(light.onHeroMuted, AppColors.onHeroMuted);
+      expect(light.waveOnHero, AppColors.waveOnHero);
+    });
+
+    test('copyWith and lerp stay theme-aware and finite', () {
+      final dark = AppThemeColors.dark;
+      final custom = dark.copyWith(textPrimary: const Color(0xFFABCDEF));
+      expect(custom.textPrimary, const Color(0xFFABCDEF));
+      expect(custom.surface, dark.surface);
+      final mid = dark.lerp(AppThemeColors.light, 0.5);
+      expect(mid.surface, Color.lerp(dark.surface, AppThemeColors.light.surface, 0.5));
+      expect(dark.lerp(null, 0.5), dark);
+    });
+
+    test('light and dark themes register their extension and component colors', () {
+      expect(AppTheme.light.brightness, Brightness.light);
+      expect(AppTheme.dark.brightness, Brightness.dark);
+      expect(AppTheme.light.extension<AppThemeColors>(), same(AppThemeColors.light));
+      expect(AppTheme.dark.extension<AppThemeColors>(), same(AppThemeColors.dark));
+      expect(AppTheme.light.scaffoldBackgroundColor, AppPalette.bgWindow);
+      expect(AppTheme.dark.scaffoldBackgroundColor, AppThemeColors.dark.bgWindow);
+      expect(
+        AppTheme.dark.scaffoldBackgroundColor,
+        isNot(AppTheme.light.scaffoldBackgroundColor),
+      );
+      expect(
+        AppTheme.dark.colorScheme.surface,
+        isNot(AppTheme.light.colorScheme.surface),
+      );
+
+      for (final (theme, colors) in <(ThemeData, AppThemeColors)>[
+        (AppTheme.light, AppThemeColors.light),
+        (AppTheme.dark, AppThemeColors.dark),
+      ]) {
+        expect(theme.dialogTheme.backgroundColor, colors.surface);
+        expect(theme.dialogTheme.titleTextStyle?.color, colors.textPrimary);
+        expect(theme.dialogTheme.contentTextStyle?.color, colors.textSecondary);
+        expect(theme.bottomSheetTheme.backgroundColor, colors.surface);
+        expect(theme.bottomSheetTheme.modalBackgroundColor, colors.surface);
+        expect(theme.popupMenuTheme.color, colors.surface);
+        expect(
+          theme.popupMenuTheme.labelTextStyle?.resolve(const <WidgetState>{}),
+          AppType.body.copyWith(color: colors.textPrimary),
+        );
+        expect(
+          theme.dropdownMenuTheme.textStyle,
+          AppType.body.copyWith(color: colors.textPrimary),
+        );
+        expect(
+          theme.dropdownMenuTheme.menuStyle?.backgroundColor?.resolve(
+            const <WidgetState>{},
+          ),
+          colors.surface,
+        );
+        expect(theme.inputDecorationTheme.fillColor, colors.surface);
+        expect(theme.appBarTheme.titleTextStyle?.color, colors.textPrimary);
+        expect(theme.colorScheme.primary, colors.accent);
+        expect(theme.colorScheme.onPrimary, colors.onAccent);
+      }
+    });
+
+    test('dark and light text/surface pairs meet WCAG AA 4.5:1', () {
+      final dark = AppThemeColors.dark;
+      final light = AppThemeColors.light;
+      final darkPairs = <(String, Color, Color)>[
+        ('textPrimary/bgWindow', dark.textPrimary, dark.bgWindow),
+        ('textPrimary/surface', dark.textPrimary, dark.surface),
+        ('textPrimary/surfaceAlt', dark.textPrimary, dark.surfaceAlt),
+        ('textSecondary/surface', dark.textSecondary, dark.surface),
+        ('textSecondary/bgWindow', dark.textSecondary, dark.bgWindow),
+        ('textSecondary/surfaceAlt', dark.textSecondary, dark.surfaceAlt),
+        ('textMuted/bgWindow', dark.textMuted, dark.bgWindow),
+        ('textMuted/bgList', dark.textMuted, dark.bgList),
+        ('accent/surface', dark.accent, dark.surface),
+        ('accent/accentSoft', dark.accent, dark.accentSoft),
+        ('onAccent/accent', dark.onAccent, dark.accent),
+        ('onRecord/record', dark.onRecord, dark.record),
+        ('success/surface', dark.success, dark.surface),
+        ('warning/surface', dark.warning, dark.surface),
+        ('danger/surface', dark.danger, dark.surface),
+        ('onLiveHero/liveHeroBg', dark.onLiveHero, dark.liveHeroBg),
+        ('onLiveHeroMuted/liveHeroBg', dark.onLiveHeroMuted, dark.liveHeroBg),
+        ('waveOnLiveHero/liveHeroBg', dark.waveOnLiveHero, dark.liveHeroBg),
+      ];
+      for (final (name, fg, bg) in darkPairs) {
+        expect(
+          _contrastRatio(fg, bg),
+          greaterThanOrEqualTo(4.5),
+          reason: 'dark pair $name must meet WCAG AA',
+        );
+      }
+      final lightPairs = <(String, Color, Color)>[
+        ('textPrimary/surface', light.textPrimary, light.surface),
+        ('textSecondary/surface', light.textSecondary, light.surface),
+        ('textMuted/surface', light.textMuted, light.surface),
+        ('textMuted/bgWindow', light.textMuted, light.bgWindow),
+        ('accent/surface', light.accent, light.surface),
+        ('accent/accentSoft', light.accent, light.accentSoft),
+        ('onAccent/accent', light.onAccent, light.accent),
+        ('onRecord/record', light.onRecord, light.record),
+        ('success/surface', light.success, light.surface),
+        ('warning/surface', light.warning, light.surface),
+        ('danger/surface', light.danger, light.surface),
+        ('onLiveHero/liveHeroBg', light.onLiveHero, light.liveHeroBg),
+        ('onLiveHeroMuted/liveHeroBg', light.onLiveHeroMuted, light.liveHeroBg),
+        ('waveOnLiveHero/liveHeroBg', light.waveOnLiveHero, light.liveHeroBg),
+      ];
+      for (final (name, fg, bg) in lightPairs) {
+        expect(
+          _contrastRatio(fg, bg),
+          greaterThanOrEqualTo(4.5),
+          reason: 'light pair $name must meet WCAG AA',
+        );
+      }
+    });
+  });
+
+  testWidgets('AppTheme.dark renders settings with dark surfaces and no errors', (
+    tester,
+  ) async {
+    AppSettingsStore.debugFileOverride = null;
+    installSettingsSurfaceIsolation();
+    addTearDown(clearSettingsSurfaceIsolation);
+
+    final c = SettingsControlsController();
+    addTearDown(c.dispose);
+
+    tester.view.physicalSize = const Size(900, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<RecorderController>.value(
+        value: c,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          darkTheme: AppTheme.dark,
+          themeMode: ThemeMode.dark,
+          home: SettingsScreen(
+            bridgeLogFile: File('${root.root.path}/bridge.log'),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(tester.takeException(), isNull);
+    final group = find.byKey(const ValueKey('settings-general-group'));
+    expect(group, findsOneWidget);
+    final context = tester.element(group);
+    expect(Theme.of(context).brightness, Brightness.dark);
+    expect(context.appColors, same(AppThemeColors.dark));
+    expect(
+      Theme.of(context).scaffoldBackgroundColor,
+      AppThemeColors.dark.bgWindow,
+    );
+    expect(
+      Theme.of(context).colorScheme.surface,
+      isNot(AppThemeColors.light.surface),
+    );
+    expect(
+      tester.widget<AppBar>(find.byType(AppBar)).titleTextStyle?.color,
+      AppThemeColors.dark.textPrimary,
+    );
+    final groups = tester.widgetList<DecoratedBox>(
+      find.descendant(of: group, matching: find.byType(DecoratedBox)),
+    );
+    expect(
+      groups.any((box) {
+        final decoration = box.decoration;
+        if (decoration is! BoxDecoration) return false;
+        final border = decoration.border;
+        return border is Border &&
+            border.bottom.color == AppThemeColors.dark.border;
+      }),
+      isTrue,
+      reason: 'section divider uses the dark theme border',
+    );
+  });
+}
+
+Future<void> _until(bool Function() done, {required String reason}) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 5));
+  while (!done()) {
+    if (DateTime.now().isAfter(deadline)) {
+      fail('timed out waiting for $reason');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+  }
+}
+
+Iterable<Color> _allColors(AppThemeColors c) sync* {
+  yield c.bgWindow;
+  yield c.bgSidebar;
+  yield c.bgList;
+  yield c.surface;
+  yield c.surfaceAlt;
+  yield c.hover;
+  yield c.selected;
+  yield c.gradientBottom;
+  yield c.border;
+  yield c.borderStrong;
+  yield c.borderInput;
+  yield c.textPrimary;
+  yield c.textSecondary;
+  yield c.textMuted;
+  yield c.iconMuted;
+  yield c.accent;
+  yield c.accentHover;
+  yield c.accentSoft;
+  yield c.focus;
+  yield c.onAccent;
+  yield c.record;
+  yield c.onRecord;
+  yield c.recordFill;
+  yield c.success;
+  yield c.successFill;
+  yield c.warning;
+  yield c.warningFill;
+  yield c.danger;
+  yield c.dangerFill;
+  yield c.live;
+  yield c.waveIdle;
+  yield c.wavePlayed;
+  yield c.grid;
+  yield c.hero;
+  yield c.onHero;
+  yield c.onHeroMuted;
+  yield c.waveOnHero;
+  yield c.liveHeroBg;
+  yield c.liveHeroBorder;
+  yield c.onLiveHero;
+  yield c.onLiveHeroMuted;
+  yield c.waveOnLiveHero;
+  yield c.waveIdleOnLiveHero;
+  yield c.liveHeroActionBg;
+  yield c.liveHeroActionFg;
+}
+
+double _relativeLuminance(Color color) {
+  double linear(double channel) => channel <= 0.04045
+      ? channel / 12.92
+      : math.pow((channel + 0.055) / 1.055, 2.4).toDouble();
+  return 0.2126 * linear(color.r) +
+      0.7152 * linear(color.g) +
+      0.0722 * linear(color.b);
+}
+
+double _contrastRatio(Color a, Color b) {
+  final la = _relativeLuminance(a);
+  final lb = _relativeLuminance(b);
+  final lighter = la > lb ? la : lb;
+  final darker = la > lb ? lb : la;
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+class _FakeWindowPreferencesService implements WindowPreferencesService {
+  final List<({bool silentStart, bool hideOnClose, bool initial})> calls = [];
+
+  @override
+  Future<void> apply({
+    required bool silentStart,
+    required bool hideOnClose,
+    required bool initial,
+  }) async {
+    calls.add((
+      silentStart: silentStart,
+      hideOnClose: hideOnClose,
+      initial: initial,
+    ));
+  }
+}

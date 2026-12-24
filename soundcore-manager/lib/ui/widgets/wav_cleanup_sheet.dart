@@ -6,7 +6,6 @@ import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
 import '../../state/storage_summary.dart';
 import '../../state/wav_cleanup.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 
 /// Locally detected cleanup failure, kept as a semantic value instead of a
@@ -27,7 +26,7 @@ Future<void> showWavCleanupSheet(
     // partial-failure result would then be lost (PopScope covers barrier and
     // system back, not drag-to-dismiss).
     enableDrag: false,
-    backgroundColor: AppColors.bgElevated,
+    backgroundColor: context.appColors.bgElevated,
     constraints: const BoxConstraints(maxWidth: AppLayout.contentMaxWidth),
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(
@@ -150,7 +149,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
               onPressed: () => Navigator.pop(dialogContext, true),
               child: Text(
                 l.wavCleanupConfirm,
-                style: const TextStyle(color: AppColors.coral),
+                style: TextStyle(color: context.appColors.coral),
               ),
             ),
           ],
@@ -264,7 +263,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
               onPressed: () => Navigator.pop(dialogContext, true),
               child: Text(
                 l.wavCleanupConfirm,
-                style: const TextStyle(color: AppColors.coral),
+                style: TextStyle(color: context.appColors.coral),
               ),
             ),
           ],
@@ -377,9 +376,9 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(l.wavCleanupTitle, style: AppType.sectionTitle),
+                    Text(l.wavCleanupTitle, style: AppType.sectionTitle.copyWith(color: context.appColors.textPrimary)),
                     const SizedBox(height: AppSpacing.sm),
-                    Text(l.wavCleanupIntro, style: AppType.secondary),
+                    Text(l.wavCleanupIntro, style: AppType.secondary.copyWith(color: context.appColors.textSecondary)),
                     const SizedBox(height: AppSpacing.sm),
                     // The safety note is the one line the user must not miss;
                     // give it the warning fill instead of the smallest type.
@@ -389,14 +388,14 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                         horizontal: AppSpacing.sm,
                         vertical: AppSpacing.xs,
                       ),
-                      decoration: const BoxDecoration(
-                        color: AppColors.warningFill,
+                      decoration: BoxDecoration(
+                        color: context.appColors.warningFill,
                         borderRadius: AppRadius.controlBorder,
                       ),
                       child: Text(
                         l.wavCleanupDeviceWarning,
                         style: AppType.secondary.copyWith(
-                          color: AppColors.warning,
+                          color: context.appColors.warning,
                         ),
                       ),
                     ),
@@ -419,11 +418,11 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text(l.wavCleanupLoadFailed, style: AppType.body),
+                          Text(l.wavCleanupLoadFailed, style: AppType.body.copyWith(color: context.appColors.textPrimary)),
                           const SizedBox(height: AppSpacing.xxs),
                           Text(
                             l.wavCleanupLoadErrorHint,
-                            style: AppType.meta,
+                            style: AppType.meta.copyWith(color: context.appColors.textMuted),
                           ),
                           const SizedBox(height: AppSpacing.sm),
                           Align(
@@ -445,8 +444,8 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                       Container(
                         key: const ValueKey('wav-cleanup-stats'),
                         padding: const EdgeInsets.all(AppSpacing.sm),
-                        decoration: const BoxDecoration(
-                          color: AppColors.surfaceAlt,
+                        decoration: BoxDecoration(
+                          color: context.appColors.surfaceAlt,
                           borderRadius: AppRadius.controlBorder,
                         ),
                         child: Column(
@@ -459,14 +458,14 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                                 plan.wavCount,
                                 StorageSummary.formatBytes(plan.wavBytes),
                               ),
-                              style: AppType.secondary,
+                              style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
                             ),
                             Text(
                               l.wavCleanupOpusStats(
                                 plan.opusCount,
                                 StorageSummary.formatBytes(plan.opusBytes),
                               ),
-                              style: AppType.secondary,
+                              style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
                             ),
                             Text(
                               plan.partialWavCount == 0
@@ -485,7 +484,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                                         plan.incompleteBytes,
                                       ),
                                     ),
-                              style: AppType.secondary,
+                              style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
                             ),
                             if (plan.partialWavCount > 0) ...[
                               Text(
@@ -495,13 +494,13 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                                     plan.partialWavBytes,
                                   ),
                                 ),
-                                style: AppType.secondary,
+                                style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
                               ),
                               Text(
                                 l.wavCleanupTotalStats(
                                   StorageSummary.formatBytes(plan.trackedBytes),
                                 ),
-                                style: AppType.secondary,
+                                style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
                               ),
                             ],
                             if (plan.rawOpusCount > 0)
@@ -510,7 +509,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                                   plan.rawOpusCount,
                                   StorageSummary.formatBytes(plan.rawOpusBytes),
                                 ),
-                                style: AppType.meta,
+                                style: AppType.meta.copyWith(color: context.appColors.textMuted),
                               ),
                           ],
                         ),
@@ -525,7 +524,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                               plan.blockedReason!,
                               key: const ValueKey('wav-cleanup-blocked'),
                               style: AppType.body.copyWith(
-                                color: AppColors.warning,
+                                color: context.appColors.warning,
                               ),
                             ),
                             const SizedBox(height: AppSpacing.xs),
@@ -557,19 +556,19 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                             StorageSummary.formatBytes(plan.reclaimableBytes),
                           ),
                           key: const ValueKey('wav-cleanup-summary'),
-                          style: AppType.rowTitle,
+                          style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
                         ),
                         const SizedBox(height: AppSpacing.sm),
                         Text(
                           l.wavCleanupScanNote,
                           key: const ValueKey('wav-cleanup-scan-note'),
-                          style: AppType.meta,
+                          style: AppType.meta.copyWith(color: context.appColors.textMuted),
                         ),
                         if (plan.candidates.isNotEmpty) ...[
                           const SizedBox(height: AppSpacing.sm),
                           Text(
                             l.wavCleanupSelectPrompt,
-                            style: AppType.secondary,
+                            style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
                           ),
                           const SizedBox(height: AppSpacing.sm),
                           Wrap(
@@ -608,7 +607,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                                 key: const ValueKey(
                                   'wav-cleanup-selected-total',
                                 ),
-                                style: AppType.meta,
+                                style: AppType.meta.copyWith(color: context.appColors.textMuted),
                               ),
                             ],
                           ),
@@ -642,7 +641,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                                     excludeFromSemantics: true,
                                     child: Text(
                                       _fileName(candidate),
-                                      style: AppType.secondary,
+                                      style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     ),
@@ -652,7 +651,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                                     excludeFromSemantics: true,
                                     child: Text(
                                       _candidateSubtitle(l, candidate),
-                                      style: AppType.meta,
+                                      style: AppType.meta.copyWith(color: context.appColors.textMuted),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     ),
@@ -667,7 +666,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                                 ? l.wavCleanupNoWav
                                 : l.wavCleanupNothingCleanable,
                             key: const ValueKey('wav-cleanup-empty'),
-                            style: AppType.meta,
+                            style: AppType.meta.copyWith(color: context.appColors.textMuted),
                           ),
                         ],
                         if (claimSkips > 0) ...[
@@ -675,14 +674,14 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                           Text(
                             l.wavCleanupClaimSkips(claimSkips),
                             key: const ValueKey('wav-cleanup-claims'),
-                            style: AppType.meta,
+                            style: AppType.meta.copyWith(color: context.appColors.textMuted),
                           ),
                         ],
                         if (otherSkips > 0) ...[
                           const SizedBox(height: AppSpacing.sm),
                           Text(
                             l.wavCleanupOtherSkips(otherSkips),
-                            style: AppType.meta,
+                            style: AppType.meta.copyWith(color: context.appColors.textMuted),
                           ),
                         ],
                       ],
@@ -694,13 +693,13 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                             StorageSummary.formatBytes(plan.stalePartialBytes),
                           ),
                           key: const ValueKey('wav-cleanup-partials-stats'),
-                          style: AppType.secondary,
+                          style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
                         ),
                         const SizedBox(height: AppSpacing.sm),
                         OutlinedButton(
                           key: const ValueKey('wav-cleanup-partials'),
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.coral,
+                            foregroundColor: context.appColors.coral,
                           ),
                           onPressed: canCleanPartials
                               ? () => _confirmAndRunPartials(plan)
@@ -719,7 +718,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                       Text(
                         _runHeadline(l, _lastOutcome!),
                         key: const ValueKey('wav-cleanup-run-result'),
-                        style: AppType.body,
+                        style: AppType.body.copyWith(color: context.appColors.textPrimary),
                       ),
                       if (_lastOutcome!.failed.isNotEmpty)
                         ConstrainedBox(
@@ -741,7 +740,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                                     _lastOutcome!.failed[i],
                                     key: ValueKey('wav-cleanup-run-failed-$i'),
                                     style: AppType.meta.copyWith(
-                                      color: AppColors.warning,
+                                      color: context.appColors.warning,
                                     ),
                                   ),
                               ],
@@ -757,7 +756,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                       Text(
                         _partialHeadline(l, _partialOutcome!),
                         key: const ValueKey('wav-cleanup-partial-result'),
-                        style: AppType.secondary,
+                        style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
                       ),
                       if (_partialOutcome!.failed.isNotEmpty)
                         Text(
@@ -765,7 +764,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                             _partialOutcome!.failed.length,
                           ),
                           key: const ValueKey('wav-cleanup-partial-failed'),
-                          style: AppType.meta,
+                          style: AppType.meta.copyWith(color: context.appColors.textMuted),
                         ),
                     ],
                   ],
@@ -779,7 +778,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                 child: const LinearProgressIndicator(),
               ),
               const SizedBox(height: AppSpacing.sm),
-              Text(l.wavCleanupRunning, style: AppType.secondary),
+              Text(l.wavCleanupRunning, style: AppType.secondary.copyWith(color: context.appColors.textSecondary)),
               const SizedBox(height: AppSpacing.sm),
             ],
             Row(

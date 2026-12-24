@@ -16,6 +16,25 @@ enum WifiJoinMode {
       raw == 'manual' ? WifiJoinMode.manual : WifiJoinMode.auto;
 }
 
+/// Persisted appearance preference. [persistedName] is the ASCII JSON value;
+/// the default [system] is never written and unknown values fall back to it.
+enum AppThemeMode {
+  system('system'),
+  light('light'),
+  dark('dark');
+
+  const AppThemeMode(this.persistedName);
+
+  final String persistedName;
+
+  static AppThemeMode parse(Object? raw) {
+    for (final value in values) {
+      if (value.persistedName == raw) return value;
+    }
+    return AppThemeMode.system;
+  }
+}
+
 /// Lightweight JSON settings for recording preferences.
 ///
 /// Transcription settings were removed. Legacy keys (including plaintext API
@@ -59,6 +78,8 @@ class AppSettingsStore {
     'listPaneWidth',
     // UI language preference (`system` / `zh` / `en`).
     'appLocale',
+    // Appearance preference (`system` / `light` / `dark`).
+    'appThemeMode',
   };
 
   static Future<void> _pendingSave = Future.value();
@@ -392,6 +413,7 @@ abstract class _PreferenceSettings {
     this.wifiJoinMode = WifiJoinMode.auto,
     this.listPaneWidth,
     this.appLocale = AppLocale.system,
+    this.appThemeMode = AppThemeMode.system,
   });
 
   /// Start with only the menu-bar icon instead of opening the main window.
@@ -453,6 +475,9 @@ abstract class _PreferenceSettings {
 
   /// UI language preference: `system` (follow macOS), `zh` or `en`.
   final AppLocale appLocale;
+
+  /// Appearance preference: `system` (follow macOS), `light` or `dark`.
+  final AppThemeMode appThemeMode;
 }
 
 /// Sentinel for [AppSettings.copyWith]: distinguishes "keep the current pane
@@ -481,6 +506,7 @@ class AppSettings extends _PreferenceSettings {
     super.wifiJoinMode,
     super.listPaneWidth,
     super.appLocale,
+    super.appThemeMode,
   });
 
   /// Automatically arm the live microphone session after connecting or when
@@ -526,6 +552,7 @@ class AppSettings extends _PreferenceSettings {
     WifiJoinMode? wifiJoinMode,
     Object? listPaneWidth = _listPaneWidthUnset,
     AppLocale? appLocale,
+    AppThemeMode? appThemeMode,
   }) {
     return AppSettings(
       autoRealtime: autoRealtime ?? this.autoRealtime,
@@ -557,6 +584,7 @@ class AppSettings extends _PreferenceSettings {
           ? this.listPaneWidth
           : _positiveDouble(listPaneWidth),
       appLocale: appLocale ?? this.appLocale,
+      appThemeMode: appThemeMode ?? this.appThemeMode,
     );
   }
 
@@ -600,6 +628,8 @@ class AppSettings extends _PreferenceSettings {
     // its original three-key shape and the legacy-key detector never sees a
     // new key on upgrade.
     if (appLocale != AppLocale.system) 'appLocale': appLocale.persistedName,
+    if (appThemeMode != AppThemeMode.system)
+      'appThemeMode': appThemeMode.persistedName,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> map) {
@@ -645,6 +675,7 @@ class AppSettings extends _PreferenceSettings {
       wifiJoinMode: WifiJoinMode.parse(map['wifiJoinMode']),
       listPaneWidth: _positiveDouble(map['listPaneWidth']),
       appLocale: AppLocale.parse(map['appLocale']),
+      appThemeMode: AppThemeMode.parse(map['appThemeMode']),
     );
   }
 

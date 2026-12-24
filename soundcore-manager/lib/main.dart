@@ -23,6 +23,7 @@ import 'state/menu_bar_snapshot.dart';
 import 'state/recorder_controller.dart';
 import 'state/transcript_store.dart';
 import 'theme/app_theme.dart';
+import 'theme/app_tokens.dart';
 import 'ui/shell.dart';
 
 /// Held at top level so listeners are not garbage collected. The native
@@ -47,13 +48,23 @@ Future<void> main() async {
   // Non-blocking: a missing handler leaves native.statusItem absent and must
   // never delay BLE setup or runApp.
   unawaited(queryNativeStartup(startup));
+  final startupDark =
+      WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+      Brightness.dark;
+  final startupColors = startupDark
+      ? AppThemeColors.dark
+      : AppThemeColors.light;
   SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
+    SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.dark,
-      statusBarBrightness: Brightness.light,
-      systemNavigationBarColor: AppColors.bg,
-      systemNavigationBarIconBrightness: Brightness.dark,
+      statusBarIconBrightness: startupDark
+          ? Brightness.light
+          : Brightness.dark,
+      statusBarBrightness: startupDark ? Brightness.dark : Brightness.light,
+      systemNavigationBarColor: startupColors.bgWindow,
+      systemNavigationBarIconBrightness: startupDark
+          ? Brightness.light
+          : Brightness.dark,
     ),
   );
   // Measure the unawaited transcript load without making it a startup
@@ -291,20 +302,25 @@ class _SoundcoreManagerAppState extends State<SoundcoreManagerApp> {
 
   @override
   Widget build(BuildContext context) {
-    final app = AppLocaleBinding(
-      onLocaleApplied: (_) {
-        if (defaultTargetPlatform == TargetPlatform.macOS) {
-          unawaited(pushMenuBarLocalization());
-        }
-      },
-      builder: (context, locale) => MaterialApp(
-        title: 'D3200 Bridge',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light,
-        locale: locale,
-        supportedLocales: AppL10n.supportedLocales,
-        localizationsDelegates: AppL10n.delegates,
-        home: const AppShell(),
+    final app = Selector<RecorderController, ThemeMode>(
+      selector: (_, controller) => controller.themeMode,
+      builder: (context, themeMode, _) => AppLocaleBinding(
+        onLocaleApplied: (_) {
+          if (defaultTargetPlatform == TargetPlatform.macOS) {
+            unawaited(pushMenuBarLocalization());
+          }
+        },
+        builder: (context, locale) => MaterialApp(
+          title: 'D3200 Bridge',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light,
+          darkTheme: AppTheme.dark,
+          themeMode: themeMode,
+          locale: locale,
+          supportedLocales: AppL10n.supportedLocales,
+          localizationsDelegates: AppL10n.delegates,
+          home: const AppShell(),
+        ),
       ),
     );
     final controller = widget.controller;

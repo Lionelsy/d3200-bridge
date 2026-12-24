@@ -84,7 +84,7 @@ void main() {
     await tester.tap(find.byKey(navSettings));
     await tester.pumpAndSettle();
     expect(find.byType(SettingsScreen), findsOneWidget);
-    expect(find.text('录音保留'), findsOneWidget);
+    expect(find.text('启动与窗口'), findsOneWidget);
 
     await tester.tap(find.byKey(navDevice));
     await tester.pumpAndSettle();

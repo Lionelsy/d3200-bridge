@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/app_l10n.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import '../widgets/widgets.dart';
 
@@ -34,9 +33,9 @@ class AppBottomNav extends StatelessWidget {
         AppSpacing.md,
         AppSpacing.xs,
       ),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(
-          top: BorderSide(color: AppColors.border, width: _topBorderWidth),
+          top: BorderSide(color: context.appColors.border, width: _topBorderWidth),
         ),
       ),
       child: Row(
@@ -92,7 +91,7 @@ class _BottomNavItemState extends State<_BottomNavItem> {
   @override
   Widget build(BuildContext context) {
     final selected = widget.selected;
-    final color = selected ? AppColors.accent : AppColors.textSecondary;
+    final color = selected ? context.appColors.accent : context.appColors.textSecondary;
     final duration = MediaQuery.of(context).disableAnimations
         ? Duration.zero
         : AppMotion.standard;
@@ -142,7 +141,7 @@ class _BottomNavItemState extends State<_BottomNavItem> {
                     curve: AppMotion.curve,
                     width: selected ? 22 : 0,
                     height: 2,
-                    color: selected ? AppColors.accent : Colors.transparent,
+                    color: selected ? context.appColors.accent : Colors.transparent,
                   ),
                 ],
               ),

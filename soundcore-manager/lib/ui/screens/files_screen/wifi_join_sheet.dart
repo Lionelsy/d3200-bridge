@@ -54,7 +54,7 @@ Future<void> startWifiExport(BuildContext context, RecorderController c) async {
     // No drag handle and no swipe-to-dismiss: the sheet owns the export
     // session, so the only exits are its own buttons.
     enableDrag: false,
-    backgroundColor: AppColors.bgElevated,
+    backgroundColor: context.appColors.bgElevated,
     constraints: const BoxConstraints(maxWidth: AppLayout.contentMaxWidth),
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(
@@ -210,7 +210,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
         ..showSnackBar(
           SnackBar(
             content: Text(message),
-            backgroundColor: AppColors.coral,
+            backgroundColor: context.appColors.coral,
             duration: const Duration(seconds: 4),
           ),
         );
@@ -344,8 +344,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                 children: [
                   Text(
                     p.message,
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
+                    style: TextStyle(
+                      color: context.appColors.textSecondary,
                       fontSize: 12,
                       height: 1.4,
                     ),
@@ -361,8 +361,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                 padding: const EdgeInsets.all(12),
                 child: Text(
                   l.wifiSheetOneClickNotice,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
+                  style: TextStyle(
+                    color: context.appColors.textSecondary,
                     fontSize: 12,
                     height: 1.45,
                   ),
@@ -371,8 +371,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
               const SizedBox(height: 8),
               Text(
                 l.wifiSheetJoiningHotspot,
-                style: const TextStyle(
-                  color: AppColors.textPrimary,
+                style: TextStyle(
+                  color: context.appColors.textPrimary,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
                 ),
@@ -390,22 +390,22 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
             ],
             if (showManual) ...[
             SurfaceCard(
-              borderColor: AppColors.amber.withValues(alpha: 0.45),
+              borderColor: context.appColors.amber.withValues(alpha: 0.45),
               padding: const EdgeInsets.all(12),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.visibility_off_outlined,
-                    color: AppColors.amber,
+                    color: context.appColors.amber,
                     size: 18,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       l.wifiSheetHotspotInfoCard(ssid),
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
+                      style: TextStyle(
+                        color: context.appColors.textSecondary,
                         fontSize: 12,
                         height: 1.45,
                       ),
@@ -424,7 +424,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                     value: ssid,
                     onCopy: () => _copyField(WifiCredentialKind.ssid, ssid),
                   ),
-                  const Divider(height: 18, color: AppColors.border),
+                  Divider(height: 18, color: context.appColors.border),
                   _CredRow(
                     kind: WifiCredentialKind.password,
                     value: password,
@@ -432,7 +432,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                         _copyField(WifiCredentialKind.password, password),
                   ),
                   if (ep != null) ...[
-                    const Divider(height: 18, color: AppColors.border),
+                    Divider(height: 18, color: context.appColors.border),
                     _CredRow(
                       kind: WifiCredentialKind.endpoint,
                       value: ep.displayEndpoint,
@@ -486,8 +486,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
             const SizedBox(height: 8),
             Text(
               l.wifiSheetAutoDetectNote,
-              style: const TextStyle(
-                color: AppColors.textSecondary,
+              style: TextStyle(
+                color: context.appColors.textSecondary,
                 fontSize: 11,
               ),
             ),
@@ -499,17 +499,17 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
               const SizedBox(height: 8),
               Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.check_circle_rounded,
-                    color: AppColors.mint,
+                    color: context.appColors.mint,
                     size: 16,
                   ),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       l.wifiSheetAutoStartNotice,
-                      style: const TextStyle(
-                        color: AppColors.mint,
+                      style: TextStyle(
+                        color: context.appColors.mint,
                         fontSize: 12,
                       ),
                     ),
@@ -523,8 +523,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
               Text(
                 l.wifiSheetLeavingHotspot,
                 key: const ValueKey('wifi-join-leaving'),
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
+                style: TextStyle(
+                  color: context.appColors.textSecondary,
                   fontSize: 12,
                   height: 1.4,
                 ),
@@ -540,8 +540,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                         ? Icons.warning_amber_rounded
                         : Icons.check_circle_rounded,
                     color: stage == WifiAutoJoinStage.attention
-                        ? AppColors.amber
-                        : AppColors.mint,
+                        ? context.appColors.amber
+                        : context.appColors.mint,
                     size: 16,
                   ),
                   const SizedBox(width: 6),
@@ -556,8 +556,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                           : l.wifiSheetNetworkLeftHotspot,
                       style: TextStyle(
                         color: stage == WifiAutoJoinStage.attention
-                            ? AppColors.amber
-                            : AppColors.mint,
+                            ? context.appColors.amber
+                            : context.appColors.mint,
                         fontSize: 12,
                       ),
                     ),
@@ -573,8 +573,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                   child: LinearProgressIndicator(
                     value: transferValue,
                     minHeight: 6,
-                    backgroundColor: AppColors.border,
-                    color: AppColors.mint,
+                    backgroundColor: context.appColors.border,
+                    color: context.appColors.mint,
                   ),
                 ),
               if (p.totalFiles > 0) ...[
@@ -590,8 +590,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                             ? 1
                             : 0),
                   ),
-                  style: const TextStyle(
-                    color: AppColors.textMuted,
+                  style: TextStyle(
+                    color: context.appColors.textMuted,
                     fontSize: 11,
                   ),
                 ),
@@ -619,8 +619,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                   rejected.join(l.wifiSheetRejectedListSeparator),
                 ),
                 key: const ValueKey('wifi-export-rejected'),
-                style: const TextStyle(
-                  color: AppColors.coral,
+                style: TextStyle(
+                  color: context.appColors.coral,
                   fontSize: 12,
                   height: 1.4,
                 ),
@@ -632,7 +632,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                 key: const ValueKey('wifi-export-close'),
                 label: l.commonClose,
                 icon: Icons.close_rounded,
-                color: AppColors.textMuted,
+                color: context.appColors.textMuted,
                 wrapLabel: true,
                 onPressed: () => Navigator.of(context).pop(),
               )
@@ -664,7 +664,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                 label: l.commonClose,
                 icon: Icons.close_rounded,
                 filled: false,
-                color: AppColors.textMuted,
+                color: context.appColors.textMuted,
                 wrapLabel: true,
                 onPressed: () => Navigator.of(context).pop(),
               ),
@@ -673,7 +673,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                 key: const ValueKey('wifi-export-close'),
                 label: l.commonClose,
                 icon: Icons.close_rounded,
-                color: AppColors.textMuted,
+                color: context.appColors.textMuted,
                 wrapLabel: true,
                 onPressed: () {
                   // Nothing verified was saved: drop the failed session state
@@ -711,7 +711,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                       ? l.wifiSheetStartExport
                       : l.wifiSheetJoinedWifiContinue,
                   icon: Icons.download_done_rounded,
-                  color: AppColors.mint,
+                  color: context.appColors.mint,
                   wrapLabel: true,
                   onPressed: transferring ? null : _continueExport,
                 ),
@@ -721,7 +721,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                 key: const ValueKey('wifi-export-cancel'),
                 label: l.wifiSheetCancelExport,
                 filled: false,
-                color: AppColors.textMuted,
+                color: context.appColors.textMuted,
                 wrapLabel: true,
                 onPressed: () async {
                   await c.cancelWifiExport();
@@ -759,10 +759,10 @@ class _ExportStep extends StatelessWidget {
       MediaQuery.textScalerOf(context).scale(11) + 10.0,
     );
     final color = done
-        ? AppColors.mint
+        ? context.appColors.mint
         : active
-        ? AppColors.accent
-        : AppColors.textMuted;
+        ? context.appColors.accent
+        : context.appColors.textMuted;
     return Padding(
       padding: EdgeInsets.only(bottom: last ? 0 : 8),
       child: Row(
@@ -773,18 +773,18 @@ class _ExportStep extends StatelessWidget {
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: done
-                  ? AppColors.mint.withValues(alpha: 0.15)
+                  ? context.appColors.mint.withValues(alpha: 0.15)
                   : active
-                  ? AppColors.accent.withValues(alpha: 0.12)
-                  : AppColors.bgElevated,
+                  ? context.appColors.accent.withValues(alpha: 0.12)
+                  : context.appColors.bgElevated,
               shape: BoxShape.circle,
               border: Border.all(color: color.withValues(alpha: 0.5)),
             ),
             child: done
-                ? const Icon(
+                ? Icon(
                     Icons.check_rounded,
                     size: 14,
-                    color: AppColors.mint,
+                    color: context.appColors.mint,
                   )
                 : Text(
                     '$index',
@@ -803,8 +803,8 @@ class _ExportStep extends StatelessWidget {
                 fontSize: 13,
                 fontWeight: active || done ? FontWeight.w600 : FontWeight.w500,
                 color: done || active
-                    ? AppColors.textPrimary
-                    : AppColors.textMuted,
+                    ? context.appColors.textPrimary
+                    : context.appColors.textMuted,
               ),
             ),
           ),
@@ -813,14 +813,14 @@ class _ExportStep extends StatelessWidget {
               width: 14,
               height: 14,
               child: reduceMotion
-                  ? const Icon(
+                  ? Icon(
                       Icons.hourglass_top_rounded,
                       size: 13,
-                      color: AppColors.accent,
+                      color: context.appColors.accent,
                     )
-                  : const CircularProgressIndicator(
+                  : CircularProgressIndicator(
                       strokeWidth: 1.8,
-                      color: AppColors.accent,
+                      color: context.appColors.accent,
                     ),
             ),
         ],
@@ -867,8 +867,8 @@ class _CredRow extends StatelessWidget {
           width: 72,
           child: Text(
             _label(kind, l),
-            style: const TextStyle(
-              color: AppColors.textSecondary,
+            style: TextStyle(
+              color: context.appColors.textSecondary,
               fontSize: 12,
             ),
           ),
@@ -876,8 +876,8 @@ class _CredRow extends StatelessWidget {
         Expanded(
           child: Text(
             value,
-            style: const TextStyle(
-              color: AppColors.textPrimary,
+            style: TextStyle(
+              color: context.appColors.textPrimary,
               fontWeight: FontWeight.w600,
               fontFeatures: [FontFeature.tabularFigures()],
               fontSize: 13,
@@ -888,7 +888,7 @@ class _CredRow extends StatelessWidget {
           tooltip: _copyTooltip(kind, l),
           onPressed: onCopy,
           icon: const Icon(Icons.copy_rounded, size: 18),
-          color: AppColors.accent,
+          color: context.appColors.accent,
         ),
       ],
     );

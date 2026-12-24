@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 
 import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 
 /// Play/pause a local exported file and report a *new* playback failure.
@@ -59,7 +58,7 @@ class InlinePlayer extends StatelessWidget {
     final total = loaded ? c.duration : c.localDurationForPath(path);
     final duration = c.duration;
 
-    Widget timeText(String value) => Text(value, style: AppType.meta);
+    Widget timeText(String value) => Text(value, style: AppType.meta.copyWith(color: context.appColors.textMuted));
 
     // Position ticks are a narrow signal: only this transport repaints for
     // them, while the library/shell trees that watch the controller do not.
@@ -94,10 +93,10 @@ class InlinePlayer extends StatelessWidget {
                       overlayShape: const RoundSliderOverlayShape(
                         overlayRadius: 10,
                       ),
-                      activeTrackColor: AppColors.accent,
-                      inactiveTrackColor: AppColors.border,
-                      thumbColor: AppColors.accent,
-                      overlayColor: AppColors.accent.withValues(alpha: 0.12),
+                      activeTrackColor: context.appColors.accent,
+                      inactiveTrackColor: context.appColors.border,
+                      thumbColor: context.appColors.accent,
+                      overlayColor: context.appColors.accent.withValues(alpha: 0.12),
                     ),
                     // Merge the slider with its gesture overlay so the progress
                     // node keeps the label, value, and slider flag together.
@@ -154,7 +153,7 @@ class InlinePlayer extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Material(
-                      color: AppColors.accent,
+                      color: context.appColors.accent,
                       shape: const CircleBorder(),
                       child: InkWell(
                         customBorder: const CircleBorder(),
@@ -175,7 +174,7 @@ class InlinePlayer extends StatelessWidget {
                               playing
                                   ? Icons.pause_rounded
                                   : Icons.play_arrow_rounded,
-                              color: Colors.white,
+                              color: context.appColors.onAccent,
                               size: 24,
                             ),
                           ),
@@ -218,22 +217,22 @@ class InlinePlayer extends StatelessWidget {
                       vertical: AppSpacing.xs,
                     ),
                     decoration: BoxDecoration(
-                      color: AppColors.bgElevated,
+                      color: context.appColors.bgElevated,
                       borderRadius: AppRadius.controlBorder,
-                      border: Border.all(color: AppColors.border),
+                      border: Border.all(color: context.appColors.border),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
                           _speedLabel(c.playbackSpeed),
-                          style: AppType.rowTitle,
+                          style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
                         ),
                         const SizedBox(width: AppSpacing.xxs),
-                        const Icon(
+                        Icon(
                           Icons.expand_more_rounded,
                           size: 18,
-                          color: AppColors.textSecondary,
+                          color: context.appColors.textSecondary,
                         ),
                       ],
                     ),
@@ -262,7 +261,7 @@ class _IconBtn extends StatelessWidget {
       child: IconButton(
         onPressed: onPressed,
         icon: Icon(icon, size: 20),
-        color: onPressed == null ? AppColors.textMuted : AppColors.textPrimary,
+        color: onPressed == null ? context.appColors.textMuted : context.appColors.textPrimary,
         style: IconButton.styleFrom(
           minimumSize: const Size.square(32),
           maximumSize: const Size.square(32),

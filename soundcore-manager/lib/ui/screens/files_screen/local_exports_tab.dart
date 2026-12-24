@@ -237,9 +237,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     } on LocalSharePreparationException catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l.libraryShareFailedCount(error.failed.length)),
-        ),
+        SnackBar(content: Text(l.libraryShareFailedCount(error.failed.length))),
       );
     } catch (error) {
       if (!context.mounted) return;
@@ -288,7 +286,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(
               l.libraryDelete,
-              style: const TextStyle(color: AppColors.coral),
+              style: TextStyle(color: context.appColors.coral),
             ),
           ),
         ],
@@ -345,7 +343,9 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
-        content: Text(failed ? l.libraryDeleteFailed : l.libraryDeletedCount(1)),
+        content: Text(
+          failed ? l.libraryDeleteFailed : l.libraryDeletedCount(1),
+        ),
       ),
     );
   }
@@ -379,9 +379,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     } on LocalSharePreparationException catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l.libraryShareFailedCount(error.failed.length)),
-        ),
+        SnackBar(content: Text(l.libraryShareFailedCount(error.failed.length))),
       );
     } catch (error) {
       if (!context.mounted) return;
@@ -849,149 +847,153 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                   notification.depth == 0 &&
                   notification.metrics.axis == Axis.vertical,
               child: widget.paths.isEmpty && c.localFilesLoading
-                ? _LoadingHint(
-                    key: const ValueKey('local-list-loading'),
-                    label: l.libraryLoadingLocal,
-                  )
-                : widget.paths.isEmpty && c.localLibraryLoadFailed
-                ? _ScrollableHint(
-                    hint: _Hint(
-                      icon: Icons.error_outline_rounded,
-                      title: l.libraryLocalLoadFailedTitle,
-                      body: l.libraryLocalLoadFailedBody,
-                      action: TextButton(
-                        key: const ValueKey('retry-local-list'),
-                        onPressed: c.refreshLocalFiles,
-                        child: Text(l.libraryRetry),
+                  ? _LoadingHint(
+                      key: const ValueKey('local-list-loading'),
+                      label: l.libraryLoadingLocal,
+                    )
+                  : widget.paths.isEmpty && c.localLibraryLoadFailed
+                  ? _ScrollableHint(
+                      hint: _Hint(
+                        icon: Icons.error_outline_rounded,
+                        title: l.libraryLocalLoadFailedTitle,
+                        body: l.libraryLocalLoadFailedBody,
+                        action: TextButton(
+                          key: const ValueKey('retry-local-list'),
+                          onPressed: c.refreshLocalFiles,
+                          child: Text(l.libraryRetry),
+                        ),
                       ),
-                    ),
-                  )
-                : widget.paths.isEmpty
-                ? _ScrollableHint(
-                    hint: _Hint(
-                      icon: Icons.folder_open_rounded,
-                      title: l.libraryLocalEmptyTitle,
-                      body: l.libraryLocalEmptyBody,
-                      action: Wrap(
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: AppSpacing.xs,
-                        runSpacing: AppSpacing.xxs,
-                        children: [
-                          FilledButton.icon(
-                            key: const ValueKey('empty-start-record'),
-                            onPressed: c.canStartRecording
-                                ? c.startRecord
-                                : null,
-                            icon: const Icon(
-                              Icons.fiber_manual_record_rounded,
-                              size: 14,
-                            ),
-                            label: Text(l.menuStartRecording),
-                            style: FilledButton.styleFrom(
-                              minimumSize: const Size(0, AppLayout.controlMd),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppSpacing.md,
+                    )
+                  : widget.paths.isEmpty
+                  ? _ScrollableHint(
+                      hint: _Hint(
+                        icon: Icons.folder_open_rounded,
+                        title: l.libraryLocalEmptyTitle,
+                        body: l.libraryLocalEmptyBody,
+                        action: Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: AppSpacing.xs,
+                          runSpacing: AppSpacing.xxs,
+                          children: [
+                            FilledButton.icon(
+                              key: const ValueKey('empty-start-record'),
+                              onPressed: c.canStartRecording
+                                  ? c.startRecord
+                                  : null,
+                              icon: const Icon(
+                                Icons.fiber_manual_record_rounded,
+                                size: 14,
                               ),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              backgroundColor: AppColors.record,
-                              foregroundColor: Colors.white,
-                              disabledBackgroundColor: AppColors.surfaceAlt,
-                              disabledForegroundColor: AppColors.textMuted,
-                              textStyle: AppType.button.copyWith(
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                          TextButton(
-                            key: const ValueKey('empty-show-device'),
-                            onPressed: widget.onShowDeviceTab,
-                            style: TextButton.styleFrom(
-                              minimumSize: const Size(0, AppLayout.controlMd),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppSpacing.sm,
-                              ),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              textStyle: AppType.secondary.copyWith(
-                                color: AppColors.accent,
-                                fontWeight: FontWeight.w600,
+                              label: Text(l.menuStartRecording),
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size(0, AppLayout.controlMd),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.md,
+                                ),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                backgroundColor: context.appColors.record,
+                                foregroundColor: context.appColors.onRecord,
+                                disabledBackgroundColor:
+                                    context.appColors.surfaceAlt,
+                                disabledForegroundColor:
+                                    context.appColors.textMuted,
+                                textStyle: AppType.button.copyWith(
+                                  color: context.appColors.onRecord,
+                                ),
                               ),
                             ),
-                            child: Text(l.libraryViewDeviceTab),
-                          ),
-                        ],
+                            TextButton(
+                              key: const ValueKey('empty-show-device'),
+                              onPressed: widget.onShowDeviceTab,
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(0, AppLayout.controlMd),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.sm,
+                                ),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                textStyle: AppType.secondary.copyWith(
+                                  color: context.appColors.accent,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              child: Text(l.libraryViewDeviceTab),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  )
-                : filtered.isEmpty
-                ? _ScrollableHint(
-                    hint: _Hint(
-                      icon: Icons.search_off_rounded,
-                      title: l.libraryNoMatchesTitle,
-                      body: l.libraryNoMatchesBody,
-                      action: TextButton(
-                        key: const ValueKey('clear-local-search'),
-                        onPressed: _clearSearch,
-                        child: Text(l.libraryClearSearch),
+                    )
+                  : filtered.isEmpty
+                  ? _ScrollableHint(
+                      hint: _Hint(
+                        icon: Icons.search_off_rounded,
+                        title: l.libraryNoMatchesTitle,
+                        body: l.libraryNoMatchesBody,
+                        action: TextButton(
+                          key: const ValueKey('clear-local-search'),
+                          onPressed: _clearSearch,
+                          child: Text(l.libraryClearSearch),
+                        ),
                       ),
+                    )
+                  : ListView.separated(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      key: const PageStorageKey('local-recordings-scroll'),
+                      padding: const EdgeInsets.only(bottom: 20),
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, _) => Divider(
+                        height: 1,
+                        color: context.appColors.border.withValues(alpha: 0.65),
+                      ),
+                      itemBuilder: (context, i) {
+                        final path = filtered[i];
+                        final transcribingHere =
+                            c.localTranscriptionFor(path) != null;
+                        return _LocalExportCard(
+                          path: path,
+                          selecting: _selecting,
+                          selected: effectiveSelected.contains(path),
+                          current: _isHighlighted(c, path),
+                          onSelect: widget.onSelect,
+                          onSelectRow: !selectable(path)
+                              ? null
+                              : () => _selectRow(path),
+                          // Rename/delete are blocked while this row's bytes are
+                          // being uploaded; share and playback stay available.
+                          onRename: (rowMenuBusy || transcribingHere)
+                              ? null
+                              : () => _renameOne(context, path),
+                          onTranscribe: rowMenuBusy
+                              ? null
+                              : () => _transcribeOne(context, path),
+                          onCancelTranscribe: () =>
+                              c.cancelLocalTranscription(),
+                          onShare: rowMenuBusy
+                              ? null
+                              : (origin) => _shareOne(context, path, origin),
+                          onDelete: (rowMenuBusy || transcribingHere)
+                              ? null
+                              : () => _deleteOne(context, path),
+                          onRevealInFinder: widget.revealInFinder,
+                          onSelected: _saving || _deleting || !selectable(path)
+                              ? null
+                              : () => setState(() {
+                                  if (!_selected.add(path)) {
+                                    _selected.remove(path);
+                                  }
+                                }),
+                          onLongPress: _saving || _deleting || !selectable(path)
+                              ? null
+                              : () {
+                                  HapticFeedback.selectionClick();
+                                  setState(() {
+                                    _selecting = true;
+                                    _selected.add(path);
+                                  });
+                                },
+                        );
+                      },
                     ),
-                  )
-                : ListView.separated(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    key: const PageStorageKey('local-recordings-scroll'),
-                    padding: const EdgeInsets.only(bottom: 20),
-                    itemCount: filtered.length,
-                    separatorBuilder: (_, _) =>
-                        const Divider(height: 1, color: AppColors.border),
-                    itemBuilder: (context, i) {
-                      final path = filtered[i];
-                      final transcribingHere =
-                          c.localTranscriptionFor(path) != null;
-                      return _LocalExportCard(
-                        path: path,
-                        selecting: _selecting,
-                        selected: effectiveSelected.contains(path),
-                        current: _isHighlighted(c, path),
-                        onSelect: widget.onSelect,
-                        onSelectRow: !selectable(path)
-                            ? null
-                            : () => _selectRow(path),
-                        // Rename/delete are blocked while this row's bytes are
-                        // being uploaded; share and playback stay available.
-                        onRename: (rowMenuBusy || transcribingHere)
-                            ? null
-                            : () => _renameOne(context, path),
-                        onTranscribe: rowMenuBusy
-                            ? null
-                            : () => _transcribeOne(context, path),
-                        onCancelTranscribe: () =>
-                            c.cancelLocalTranscription(),
-                        onShare: rowMenuBusy
-                            ? null
-                            : (origin) => _shareOne(context, path, origin),
-                        onDelete: (rowMenuBusy || transcribingHere)
-                            ? null
-                            : () => _deleteOne(context, path),
-                        onRevealInFinder: widget.revealInFinder,
-                        onSelected: _saving || _deleting || !selectable(path)
-                            ? null
-                            : () => setState(() {
-                                if (!_selected.add(path)) {
-                                  _selected.remove(path);
-                                }
-                              }),
-                        onLongPress: _saving || _deleting || !selectable(path)
-                            ? null
-                            : () {
-                                HapticFeedback.selectionClick();
-                                setState(() {
-                                  _selecting = true;
-                                  _selected.add(path);
-                                });
-                              },
-                      );
-                    },
-                  ),
             ),
           ),
         ),

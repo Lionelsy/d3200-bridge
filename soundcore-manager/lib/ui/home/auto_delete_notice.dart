@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 
 import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import '../widgets/widgets.dart';
 
@@ -59,7 +58,7 @@ class AutoDeleteNoticeBanner extends StatelessWidget {
             key: const ValueKey('auto-delete-notice'),
             title: titleFor(l),
             message: summaryFor(l),
-            color: AppColors.accent,
+            color: context.appColors.accent,
             icon: Icons.info_outline_rounded,
             // The header above the storage card is height-bounded, so the card
             // keeps a two-line summary and moves the three-paragraph
@@ -96,7 +95,7 @@ Future<void> _showNoticeDetails(BuildContext context) {
             child: SelectableText(
               AutoDeleteNoticeBanner.messageFor(l),
               key: const ValueKey('auto-delete-notice-details'),
-              style: AppType.body,
+              style: AppType.body.copyWith(color: context.appColors.textPrimary),
             ),
           ),
         ),

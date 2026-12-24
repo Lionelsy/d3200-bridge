@@ -1,3 +1,4 @@
+import 'package:anker_recorder/state/hotword_csv.dart';
 import 'package:anker_recorder/state/hotword_store.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
 import 'package:anker_recorder/ui/screens/settings_screen/hotwords_dialog.dart';
@@ -365,5 +366,65 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('hotwords-message')), findsNothing);
     expect(changes, 0);
+  });
+
+  testWidgets('CSV template button exports HotwordCsv.sampleTemplate()', (
+    tester,
+  ) async {
+    String? exported;
+    await _pumpDialog(
+      tester,
+      HotwordsDialog(
+        initialEntries: [_entry('Anker', id: 'a')],
+        persist: false,
+        writeCsvForExport: (csv) async {
+          exported = csv;
+          return true;
+        },
+      ),
+    );
+
+    final button = find.byKey(const ValueKey('hotwords-export-template-csv'));
+    expect(button, findsOneWidget);
+    expect(find.descendant(of: button, matching: find.byType(Text)), findsOneWidget);
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+
+    expect(exported, HotwordCsv.sampleTemplate());
+    expect(find.text('已导出 CSV 模板'), findsOneWidget);
+  });
+
+  testWidgets('CSV template failure is localized and cancel is a no-op', (
+    tester,
+  ) async {
+    await _pumpDialog(
+      tester,
+      HotwordsDialog(
+        initialEntries: const [],
+        persist: false,
+        writeCsvForExport: (csv) async => false,
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('hotwords-export-template-csv')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('导出 CSV 失败'), findsOneWidget);
+
+    await _pumpDialog(
+      tester,
+      HotwordsDialog(
+        key: UniqueKey(),
+        initialEntries: const [],
+        persist: false,
+        pickExportFile: () async => null,
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('hotwords-export-template-csv')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('hotwords-message')), findsNothing);
   });
 }

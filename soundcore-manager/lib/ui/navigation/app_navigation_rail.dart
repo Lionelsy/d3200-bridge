@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 
 import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import '../widgets/widgets.dart';
 
@@ -32,7 +31,7 @@ class AppNavigationRail extends StatelessWidget {
       builder: (context, canStart, _) => Container(
         key: const ValueKey('app-navigation-rail'),
         width: AppLayout.railWidth,
-        color: AppColors.bgSidebar,
+        color: context.appColors.bgSidebar,
         child: SafeArea(
           child: Column(
             children: [
@@ -94,10 +93,10 @@ class _RailRecordControl extends StatelessWidget {
         maximumSize: const Size.square(36),
         padding: EdgeInsets.zero,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        backgroundColor: AppColors.record,
-        foregroundColor: Colors.white,
-        disabledBackgroundColor: AppColors.surfaceAlt,
-        disabledForegroundColor: AppColors.textMuted,
+        backgroundColor: context.appColors.record,
+        foregroundColor: context.appColors.onRecord,
+        disabledBackgroundColor: context.appColors.surfaceAlt,
+        disabledForegroundColor: context.appColors.textMuted,
         shape: const CircleBorder(),
       ),
     );
@@ -128,7 +127,7 @@ class _RailItemState extends State<_RailItem> {
   @override
   Widget build(BuildContext context) {
     final selected = widget.selected;
-    final color = selected ? AppColors.accent : AppColors.textSecondary;
+    final color = selected ? context.appColors.accent : context.appColors.textSecondary;
     final duration = MediaQuery.of(context).disableAnimations
         ? Duration.zero
         : AppMotion.standard;
@@ -148,7 +147,7 @@ class _RailItemState extends State<_RailItem> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 56),
             child: Material(
-              color: selected ? AppColors.accentSoft : Colors.transparent,
+              color: selected ? context.appColors.accentSoft : Colors.transparent,
               animationDuration: duration,
               child: InkWell(
                 onTap: widget.onTap,
@@ -161,7 +160,7 @@ class _RailItemState extends State<_RailItem> {
                   decoration: BoxDecoration(
                     border: Border(
                       left: BorderSide(
-                        color: selected ? AppColors.accent : Colors.transparent,
+                        color: selected ? context.appColors.accent : Colors.transparent,
                         width: 3,
                       ),
                     ),

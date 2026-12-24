@@ -49,16 +49,16 @@ class _ExportBanner extends StatelessWidget {
     IconData icon;
     switch (p.phase) {
       case ExportPhase.error:
-        color = AppColors.coral;
+        color = context.appColors.coral;
         icon = Icons.error_outline_rounded;
       case ExportPhase.done:
-        color = AppColors.mint;
+        color = context.appColors.mint;
         icon = Icons.check_circle_outline_rounded;
       case ExportPhase.awaitJoin:
-        color = AppColors.amber;
+        color = context.appColors.amber;
         icon = Icons.wifi_rounded;
       default:
-        color = AppColors.accent;
+        color = context.appColors.accent;
         icon = Icons.cloud_download_rounded;
     }
 
@@ -108,8 +108,8 @@ class _ExportBanner extends StatelessWidget {
                       : p.phase.name,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.textPrimary,
+                  style: TextStyle(
+                    color: context.appColors.textPrimary,
                     fontWeight: FontWeight.w600,
                     fontSize: 13,
                   ),
@@ -120,7 +120,7 @@ class _ExportBanner extends StatelessWidget {
                   tooltip: l.commonClose,
                   onPressed: c.clearExportState,
                   icon: const Icon(Icons.close, size: 18),
-                  color: AppColors.textMuted,
+                  color: context.appColors.textMuted,
                 )
               else if (p.phase != ExportPhase.idle)
                 TextButton(
@@ -138,7 +138,7 @@ class _ExportBanner extends StatelessWidget {
                 child: LinearProgressIndicator(
                   value: progressValue,
                   minHeight: 6,
-                  backgroundColor: AppColors.border,
+                  backgroundColor: context.appColors.border,
                   color: color,
                 ),
               ),
@@ -156,8 +156,8 @@ class _ExportBanner extends StatelessWidget {
                               : 0),
                     )
                   : '',
-              style: const TextStyle(
-                color: AppColors.textSecondary,
+              style: TextStyle(
+                color: context.appColors.textSecondary,
                 fontSize: 11,
               ),
             ),
@@ -179,8 +179,8 @@ class _ExportBanner extends StatelessWidget {
               key: const ValueKey('files-export-network-status'),
               style: TextStyle(
                 color: p.autoJoinStage == WifiAutoJoinStage.attention
-                    ? AppColors.amber
-                    : AppColors.mint,
+                    ? context.appColors.amber
+                    : context.appColors.mint,
                 fontSize: 12,
               ),
             ),
@@ -195,8 +195,8 @@ class _ExportBanner extends StatelessWidget {
                 key: const ValueKey('files-export-saved-paths'),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
+                style: TextStyle(
+                  color: context.appColors.textSecondary,
                   fontSize: 11,
                 ),
               ),
@@ -211,7 +211,7 @@ class _ExportBanner extends StatelessWidget {
                 p.error!,
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: AppColors.coral, fontSize: 12),
+                style: TextStyle(color: context.appColors.coral, fontSize: 12),
               ),
             ),
           ],
@@ -238,14 +238,14 @@ class _HotspotRecoveryBanner extends StatelessWidget {
         : l.wifiStartupRecoveryLeftNotice;
     return SurfaceCard(
       key: const ValueKey('files-hotspot-recovery-banner'),
-      borderColor: AppColors.mint.withValues(alpha: 0.55),
+      borderColor: context.appColors.mint.withValues(alpha: 0.55),
       padding: const EdgeInsets.all(12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(
+          Icon(
             Icons.check_circle_outline_rounded,
-            color: AppColors.mint,
+            color: context.appColors.mint,
             size: 18,
           ),
           const SizedBox(width: 8),
@@ -253,8 +253,8 @@ class _HotspotRecoveryBanner extends StatelessWidget {
             child: Text(
               message,
               key: const ValueKey('files-hotspot-recovery-message'),
-              style: const TextStyle(
-                color: AppColors.textPrimary,
+              style: TextStyle(
+                color: context.appColors.textPrimary,
                 fontSize: 12,
                 height: 1.4,
               ),
@@ -265,7 +265,7 @@ class _HotspotRecoveryBanner extends StatelessWidget {
             tooltip: l.commonClose,
             onPressed: c.dismissWifiHotspotRecoveryNotice,
             icon: const Icon(Icons.close, size: 18),
-            color: AppColors.textMuted,
+            color: context.appColors.textMuted,
           ),
         ],
       ),
@@ -287,7 +287,7 @@ class _HotspotAttentionBanner extends StatelessWidget {
     if (!c.wifiHotspotNeedsAttention) return const SizedBox.shrink();
     return SurfaceCard(
       key: const ValueKey('files-hotspot-attention-banner'),
-      borderColor: AppColors.amber.withValues(alpha: 0.55),
+      borderColor: context.appColors.amber.withValues(alpha: 0.55),
       padding: const EdgeInsets.all(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -295,9 +295,9 @@ class _HotspotAttentionBanner extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(
+              Icon(
                 Icons.warning_amber_rounded,
-                color: AppColors.amber,
+                color: context.appColors.amber,
                 size: 18,
               ),
               const SizedBox(width: 8),
@@ -306,8 +306,8 @@ class _HotspotAttentionBanner extends StatelessWidget {
                   c.wifiHotspotRestoreUnconfirmed
                       ? l.wifiSheetNetworkAttentionRestore
                       : l.wifiSheetNetworkAttention,
-                  style: const TextStyle(
-                    color: AppColors.textPrimary,
+                  style: TextStyle(
+                    color: context.appColors.textPrimary,
                     fontWeight: FontWeight.w600,
                     fontSize: 12,
                     height: 1.4,
@@ -742,14 +742,14 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
       Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.sync_problem_rounded, color: AppColors.amber, size: 20),
+          Icon(Icons.sync_problem_rounded, color: context.appColors.amber, size: 20),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Text(
               l.libraryPendingExportTitle,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: AppType.rowTitle,
+              style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
             ),
           ),
         ],
@@ -757,8 +757,8 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
       const SizedBox(height: AppSpacing.xxs),
       Text(
         l.libraryPendingExportBody,
-        style: const TextStyle(
-          color: AppColors.textSecondary,
+        style: TextStyle(
+          color: context.appColors.textSecondary,
           fontSize: 12,
           height: 1.4,
         ),
@@ -773,7 +773,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
               ? l.libraryDiscardingPendingPlan
               : l.libraryCancellingExport,
           key: _pendingStatusKey,
-          style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+          style: TextStyle(color: context.appColors.textSecondary, fontSize: 12),
         ),
       );
     } else if (activeJobs) {
@@ -783,8 +783,8 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
           _pendingMessage(
             _pendingVerifyingKey,
             l.libraryVerifyingIntegrity,
-            style: const TextStyle(
-              color: AppColors.amber,
+            style: TextStyle(
+              color: context.appColors.amber,
               fontSize: 12,
               fontWeight: FontWeight.w600,
             ),
@@ -795,8 +795,8 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
           children.add(
             Text(
               p.message,
-              style: const TextStyle(
-                color: AppColors.textSecondary,
+              style: TextStyle(
+                color: context.appColors.textSecondary,
                 fontSize: 12,
               ),
             ),
@@ -806,15 +806,15 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
         children.add(
           Text(
             l.libraryPreparingResumeExport,
-            style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+            style: TextStyle(color: context.appColors.textSecondary, fontSize: 12),
           ),
         );
       } else {
         children.add(
           Text(
             p.message.isNotEmpty ? p.message : l.libraryContinuingExport,
-            style: const TextStyle(
-              color: AppColors.textPrimary,
+            style: TextStyle(
+              color: context.appColors.textPrimary,
               fontWeight: FontWeight.w600,
               fontSize: 12,
             ),
@@ -828,8 +828,8 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
               child: LinearProgressIndicator(
                 value: p.batchFraction,
                 minHeight: 6,
-                backgroundColor: AppColors.border,
-                color: AppColors.accent,
+                backgroundColor: context.appColors.border,
+                color: context.appColors.accent,
               ),
             ),
           );
@@ -844,8 +844,8 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
                       p.currentFileIndex.clamp(0, p.totalFiles) +
                       (p.currentFileIndex < p.totalFiles ? 1 : 0),
                 ),
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
+                style: TextStyle(
+                  color: context.appColors.textSecondary,
                   fontSize: 11,
                 ),
               ),
@@ -858,7 +858,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
             _pendingMessage(
               _pendingErrorKey,
               errorText,
-              style: const TextStyle(color: AppColors.coral, fontSize: 12),
+              style: TextStyle(color: context.appColors.coral, fontSize: 12),
             ),
           );
         }
@@ -870,8 +870,8 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
           _pendingMessage(
             _pendingStatusKey,
             p.message,
-            style: const TextStyle(
-              color: AppColors.textPrimary,
+            style: TextStyle(
+              color: context.appColors.textPrimary,
               fontWeight: FontWeight.w600,
               fontSize: 12,
             ),
@@ -890,16 +890,16 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
               if (ssid != null)
                 Text(
                   l.libraryPendingSsidValue(ssid),
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
+                  style: TextStyle(
+                    color: context.appColors.textSecondary,
                     fontSize: 12,
                   ),
                 ),
               if (password != null)
                 Text(
                   l.libraryPendingPasswordValue(password),
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
+                  style: TextStyle(
+                    color: context.appColors.textSecondary,
                     fontSize: 12,
                   ),
                 ),
@@ -913,7 +913,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
           _pendingMessage(
             _pendingErrorKey,
             errorText,
-            style: const TextStyle(color: AppColors.coral, fontSize: 12),
+            style: TextStyle(color: context.appColors.coral, fontSize: 12),
           ),
         );
       }
@@ -924,7 +924,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
           _pendingMessage(
             _pendingErrorKey,
             errorText,
-            style: const TextStyle(color: AppColors.coral, fontSize: 12),
+            style: TextStyle(color: context.appColors.coral, fontSize: 12),
           ),
         );
       }
@@ -934,8 +934,8 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
           _pendingMessage(
             _pendingBlockedKey,
             blockedReason,
-            style: const TextStyle(
-              color: AppColors.textSecondary,
+            style: TextStyle(
+              color: context.appColors.textSecondary,
               fontSize: 12,
             ),
           ),
@@ -966,7 +966,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
             height: AppLayout.controlMd,
             expand: false,
             filled: false,
-            color: AppColors.textMuted,
+            color: context.appColors.textMuted,
             onPressed: actionsLocked ? null : _discardPending,
           ),
           if (showCancel)
@@ -976,7 +976,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
               height: AppLayout.controlMd,
               expand: false,
               filled: false,
-              color: AppColors.textMuted,
+              color: context.appColors.textMuted,
               onPressed: actionsLocked ? null : _cancelBusy,
             ),
         ],
@@ -985,7 +985,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
 
     return SurfaceCard(
       key: _pendingBannerKey,
-      borderColor: AppColors.amber.withValues(alpha: 0.45),
+      borderColor: context.appColors.amber.withValues(alpha: 0.45),
       padding: const EdgeInsets.all(AppSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

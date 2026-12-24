@@ -4,8 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../audio/live_level_meter.dart';
 import '../../theme/app_tokens.dart';
 
-// The bars are always painted with the app palette (`AppColors.waveOnHero` on
-// the hero, `AppColors.live` in the self-test dialog); re-export the palette
+// The bars are always painted with the app palette (`context.appColors.waveOnHero` on
+// the hero, `context.appColors.live` in the self-test dialog); re-export the palette
 // so a caller that only builds bars does not need a second import.
 export '../../theme/app_theme.dart' show AppColors;
 
@@ -30,8 +30,8 @@ class LiveLevelBars extends StatelessWidget {
   /// Narrow level signal; the hero and the self-test dialog share it.
   final ValueListenable<LiveLevel> level;
 
-  /// Colour of a lit bar (hero: `AppColors.waveOnHero`; light dialogs:
-  /// `AppColors.live`).
+  /// Colour of a lit bar (hero: `context.appColors.waveOnHero`; light dialogs:
+  /// `context.appColors.live`).
   final Color activeColor;
 
   /// Colour of an unlit bar (35% white on the hero).

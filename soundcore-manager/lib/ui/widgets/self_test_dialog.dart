@@ -90,8 +90,8 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
                 Text(
                   l.selfTestExplainer,
                   key: const ValueKey('self-test-explainer'),
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
+                  style: TextStyle(
+                    color: context.appColors.textSecondary,
                     fontSize: 12,
                     height: 1.3,
                   ),
@@ -100,14 +100,14 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
                 Text(
                   _statusText(l, state),
                   key: const ValueKey('self-test-status'),
-                  style: AppType.rowTitle,
+                  style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 LiveLevelBars(
                   key: const ValueKey('self-test-level-bars'),
                   level: controller.liveInputLevel,
-                  activeColor: AppColors.live,
-                  idleColor: AppColors.waveIdle.withValues(
+                  activeColor: context.appColors.live,
+                  idleColor: context.appColors.waveIdle.withValues(
                     alpha: AppOpacity.idleWave,
                   ),
                 ),
@@ -120,7 +120,7 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
                       level.peakDb.toStringAsFixed(0),
                     ),
                     key: const ValueKey('self-test-level-readout'),
-                    style: AppType.meta,
+                    style: AppType.meta.copyWith(color: context.appColors.textMuted),
                   ),
                 ),
                 if (state.phase == SelfTestPhase.done &&
@@ -183,7 +183,7 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
             state.maxPeakDb.toStringAsFixed(1),
           ),
           key: const ValueKey('self-test-result-readout'),
-          style: AppType.meta,
+          style: AppType.meta.copyWith(color: context.appColors.textMuted),
         ),
         const SizedBox(height: AppSpacing.xs),
         Text(
@@ -194,8 +194,8 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
                   recommendation.description,
                 ),
           key: const ValueKey('self-test-recommendation'),
-          style: const TextStyle(
-            color: AppColors.textSecondary,
+          style: TextStyle(
+            color: context.appColors.textSecondary,
             fontSize: 12,
             height: 1.3,
           ),
@@ -204,8 +204,8 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
         Text(
           l.selfTestRecommendationNote,
           key: const ValueKey('self-test-recommendation-note'),
-          style: const TextStyle(
-            color: AppColors.textMuted,
+          style: TextStyle(
+            color: context.appColors.textMuted,
             fontSize: 11,
             height: 1.3,
           ),
@@ -226,8 +226,8 @@ class _SelfTestDialogState extends State<SelfTestDialog> {
           Text(
             l.selfTestAppliedProfile(_appliedProfile!.label),
             key: const ValueKey('self-test-applied'),
-            style: const TextStyle(
-              color: AppColors.success,
+            style: TextStyle(
+              color: context.appColors.success,
               fontSize: 12,
               height: 1.3,
             ),

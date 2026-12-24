@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:path/path.dart' as p;
 
 import '../audio/audio_duration.dart';
@@ -630,6 +631,7 @@ class RecorderController extends ChangeNotifier {
     _silentStart = s.silentStart;
     _hideOnClose = s.hideOnClose;
     _appLocale = s.appLocale;
+    _appThemeMode = s.appThemeMode;
     _audioInputService.seedAutoRestoreDefaultInput(s.autoRestoreDefaultInput);
     _wifi.autoJoinHotspot = s.wifiJoinMode == WifiJoinMode.auto;
     // 实时转写开关在自己的文件里（R1b 冻结 AppSettings 字段）；持久化为
@@ -673,6 +675,7 @@ class RecorderController extends ChangeNotifier {
     final silentStartValue = _silentStart;
     final hideOnCloseValue = _hideOnClose;
     final appLocaleValue = _appLocale;
+    final appThemeModeValue = _appThemeMode;
     final autoGenerateWavValue = autoGenerateWav;
     await AppSettingsStore.update(
       (current) => current.copyWith(
@@ -685,6 +688,7 @@ class RecorderController extends ChangeNotifier {
         hideOnClose: hideOnCloseValue,
         autoGenerateWav: autoGenerateWavValue,
         appLocale: appLocaleValue,
+        appThemeMode: appThemeModeValue,
       ),
       strict: strict,
     );
@@ -2378,6 +2382,36 @@ class RecorderController extends ChangeNotifier {
     return SettingsApplyResult.success(AppL10n.current.statusSaved);
   }
 
+  /// Appearance preference: applied in memory at once so the root theme
+  /// switches immediately, then strictly persisted with rollback on failure.
+  Future<SettingsApplyResult> setThemeMode(AppThemeMode value) async {
+    if (_appThemeMode == value) {
+      return SettingsApplyResult.success(AppL10n.current.statusSaved);
+    }
+    try {
+      await _settingsLoaded;
+    } catch (_) {
+      // See setSilentStart.
+    }
+    if (_disposed) {
+      return SettingsApplyResult.failure(AppL10n.current.statusAppExiting);
+    }
+
+    final previous = _appThemeMode;
+    _appThemeMode = value;
+    notifyListeners();
+    try {
+      await _persistSettings(strict: true);
+    } catch (error) {
+      _appThemeMode = previous;
+      notifyListeners();
+      return SettingsApplyResult.failure(
+        AppL10n.current.errorSaveFailed('$error'),
+      );
+    }
+    return SettingsApplyResult.success(AppL10n.current.statusSaved);
+  }
+
   /// Background stream finalization can outlive a recorder disconnect after a
   /// long take; it must not keep the live page open once the device is gone.
   bool get isLiveSession => connected && (recording || realtimeState.active);
@@ -2902,6 +2936,7 @@ class RecorderController extends ChangeNotifier {
   bool _silentStart = false;
   bool _hideOnClose = true;
   AppLocale _appLocale = AppLocale.system;
+  AppThemeMode _appThemeMode = AppThemeMode.system;
 
   /// Start with only the menu-bar icon instead of opening the main window.
   bool get silentStart => _silentStart;
@@ -2912,6 +2947,17 @@ class RecorderController extends ChangeNotifier {
 
   /// Persisted UI language preference (`system` / `zh` / `en`).
   AppLocale get appLocale => _appLocale;
+
+  /// Persisted appearance preference (`system` / `light` / `dark`).
+  AppThemeMode get appThemeMode => _appThemeMode;
+
+  /// The Material [ThemeMode] matching [appThemeMode], consumed by the root
+  /// `MaterialApp`.
+  ThemeMode get themeMode => switch (_appThemeMode) {
+    AppThemeMode.system => ThemeMode.system,
+    AppThemeMode.light => ThemeMode.light,
+    AppThemeMode.dark => ThemeMode.dark,
+  };
 
   /// Last system-reported login-item state. Null until the settings page asks
   /// for it; never derived from a persisted intent.

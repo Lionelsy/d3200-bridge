@@ -21,6 +21,68 @@ void _showSettingsToast(BuildContext context, String text) {
     ..showSnackBar(SnackBar(content: Text(text)));
 }
 
+class _ThemeRow extends StatelessWidget {
+  const _ThemeRow({required this.value, required this.onChanged});
+
+  final AppThemeMode value;
+  final Future<SettingsApplyResult> Function(AppThemeMode) onChanged;
+
+  static String _labelFor(BuildContext context, AppThemeMode mode) {
+    final l = context.l10n;
+    return switch (mode) {
+      AppThemeMode.system => l.settingsThemeSystem,
+      AppThemeMode.light => l.settingsThemeLight,
+      AppThemeMode.dark => l.settingsThemeDark,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          l.settingsThemeTitle,
+          style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          l.settingsThemeSubtitle,
+          style: TextStyle(
+            color: context.appColors.textSecondary,
+            fontSize: 12,
+            height: 1.3,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: AdaptiveSegmented<AppThemeMode>(
+            controlKey: const ValueKey('settings-app-theme'),
+            segments: [
+              for (final mode in AppThemeMode.values)
+                ButtonSegment(
+                  value: mode,
+                  label: Text(_labelFor(context, mode)),
+                ),
+            ],
+            selected: {value},
+            showSelectedIcon: false,
+            onSelectionChanged: (selection) async {
+              if (selection.isEmpty) return;
+              final next = selection.first;
+              final result = await onChanged(next);
+              if (!context.mounted || result.ok) return;
+              _showSettingsToast(context, result.message);
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _LanguageRow extends StatelessWidget {
   const _LanguageRow({required this.value, required this.onChanged});
 
@@ -46,12 +108,12 @@ class _LanguageRow extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(l.settingsLanguageTitle, style: AppType.rowTitle),
+              Text(l.settingsLanguageTitle, style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary)),
               const SizedBox(height: AppSpacing.xs),
               Text(
                 l.settingsLanguageSubtitle,
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
+                style: TextStyle(
+                  color: context.appColors.textSecondary,
                   fontSize: 12,
                   height: 1.3,
                 ),
@@ -85,12 +147,12 @@ class _LanguageRow extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(_labelFor(context, value), style: AppType.secondary),
+                  Text(_labelFor(context, value), style: AppType.secondary.copyWith(color: context.appColors.textSecondary)),
                   const SizedBox(width: AppSpacing.xs),
-                  const Icon(
+                  Icon(
                     Icons.arrow_drop_down,
                     size: 18,
-                    color: AppColors.textSecondary,
+                    color: context.appColors.textSecondary,
                   ),
                 ],
               ),
@@ -109,7 +171,7 @@ class _SettingsSwitch extends StatelessWidget {
     required this.subtitle,
     required this.value,
     required this.onChanged,
-    this.subtitleColor = AppColors.textSecondary,
+    this.subtitleColor,
   });
 
   final String title;
@@ -117,9 +179,9 @@ class _SettingsSwitch extends StatelessWidget {
   final bool value;
   final ValueChanged<bool>? onChanged;
 
-  /// Usually [AppColors.textSecondary]; a row whose subtitle carries a
-  /// degraded/failed reason passes [AppColors.warning] or [AppColors.danger].
-  final Color subtitleColor;
+  /// Usually the theme's secondary text; a row whose subtitle carries a
+  /// degraded/failed reason passes warning or danger.
+  final Color? subtitleColor;
 
   @override
   Widget build(BuildContext context) {
@@ -133,12 +195,12 @@ class _SettingsSwitch extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: AppType.rowTitle),
+                Text(title, style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary)),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   subtitle,
                   style: TextStyle(
-                    color: subtitleColor,
+                    color: subtitleColor ?? context.appColors.textSecondary,
                     fontSize: 12,
                     height: 1.3,
                   ),

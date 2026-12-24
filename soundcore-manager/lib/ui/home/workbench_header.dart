@@ -5,7 +5,6 @@ import 'package:provider/provider.dart';
 
 import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import '../recording_presentation.dart';
 import '../widgets/widgets.dart';
@@ -160,18 +159,18 @@ class WorkbenchHeader extends StatelessWidget {
       // hero; only this live pill's text borrows `danger` so it clears 4.5:1
       // on the opaque `recordFill` (record itself is 4.41:1 there). Outside
       // this pill, `danger` still owns the delete/error surfaces.
-      RecordingTakeState.live => AppColors.record,
-      RecordingTakeState.paused => AppColors.warning,
-      RecordingTakeState.finalizing => AppColors.accent,
-      _ => AppColors.textMuted,
+      RecordingTakeState.live => context.appColors.record,
+      RecordingTakeState.paused => context.appColors.warning,
+      RecordingTakeState.finalizing => context.appColors.accent,
+      _ => context.appColors.textMuted,
     };
     // Only the live pill changes: its 14% record tint over the window bg is
     // 3.86:1 for 12 pt text. The other states keep the shared tint.
     final pillTextColor = state == RecordingTakeState.live
-        ? AppColors.danger
+        ? context.appColors.danger
         : null;
     final pillFillColor = state == RecordingTakeState.live
-        ? AppColors.recordFill
+        ? context.appColors.recordFill
         : null;
     final pillIcon = switch (state) {
       RecordingTakeState.live => Icons.fiber_manual_record_rounded,
@@ -198,7 +197,12 @@ class WorkbenchHeader extends StatelessWidget {
       phase: s.phase,
       l: l,
     );
-    final dotColor = _statusDotColor(state, online: online, phase: s.phase);
+    final dotColor = _statusDotColor(
+      state,
+      online: online,
+      phase: s.phase,
+      colors: context.appColors,
+    );
 
     return MediaQuery.withClampedTextScaling(
       // 22 pt pageTitle × 1.14 stays under the 32 pt control row; 12 pt
@@ -247,7 +251,7 @@ class WorkbenchHeader extends StatelessWidget {
               _singleLineWidth(
                 context,
                 titleText,
-                style: AppType.pageTitle,
+                style: AppType.pageTitle.copyWith(color: context.appColors.textPrimary),
                 textScaler: clampedTextScaler,
               ),
             );
@@ -259,7 +263,7 @@ class WorkbenchHeader extends StatelessWidget {
                       _singleLineWidth(
                         context,
                         '100%',
-                        style: AppType.meta,
+                        style: AppType.meta.copyWith(color: context.appColors.textMuted),
                         textScaler: clampedTextScaler,
                       );
             final pillMaxWidth = math.max(
@@ -306,7 +310,7 @@ class WorkbenchHeader extends StatelessWidget {
                           titleText,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: AppType.pageTitle,
+                          style: AppType.pageTitle.copyWith(color: context.appColors.textPrimary),
                         ),
                       ),
                     ),
@@ -320,7 +324,7 @@ class WorkbenchHeader extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: AppType.secondary.copyWith(
                             fontWeight: FontWeight.w600,
-                            color: AppColors.textPrimary,
+                            color: context.appColors.textPrimary,
                           ),
                         ),
                       ),
@@ -408,14 +412,14 @@ class WorkbenchHeader extends StatelessWidget {
                                       connectionLine,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: AppType.secondary,
+                                      style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
                                     ),
                                   )
                                 : Text(
                                     connectionLine,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: AppType.secondary,
+                                    style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
                                   ),
                           ),
                         ],
@@ -441,7 +445,7 @@ bool _exceedsSingleLine(
 }) {
   if (text.isEmpty) return false;
   if (maxWidth <= 0) return true;
-  final style = DefaultTextStyle.of(context).style.merge(AppType.secondary);
+  final style = DefaultTextStyle.of(context).style.merge(AppType.secondary.copyWith(color: context.appColors.textSecondary));
   final painter = TextPainter(
     text: TextSpan(text: text, style: style),
     maxLines: 1,
@@ -495,7 +499,7 @@ double _fixedRowWidth(
       _singleLineWidth(
         context,
         title,
-        style: AppType.pageTitle,
+        style: AppType.pageTitle.copyWith(color: context.appColors.textPrimary),
         textScaler: textScaler,
       ) +
       AppSpacing.sm;
@@ -508,7 +512,7 @@ double _fixedRowWidth(
         _singleLineWidth(
           context,
           '100%',
-          style: AppType.meta,
+          style: AppType.meta.copyWith(color: context.appColors.textMuted),
           textScaler: textScaler,
         );
   }
@@ -585,10 +589,10 @@ class _RecordControl extends StatelessWidget {
           maximumSize: const Size.square(AppLayout.controlMd),
           padding: EdgeInsets.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          backgroundColor: AppColors.record,
-          foregroundColor: Colors.white,
-          disabledBackgroundColor: AppColors.surfaceAlt,
-          disabledForegroundColor: AppColors.textMuted,
+          backgroundColor: context.appColors.record,
+          foregroundColor: context.appColors.onRecord,
+          disabledBackgroundColor: context.appColors.surfaceAlt,
+          disabledForegroundColor: context.appColors.textMuted,
           shape: _shape,
         ),
       );
@@ -609,11 +613,13 @@ class _RecordControl extends StatelessWidget {
           minimumSize: const Size(0, AppLayout.controlMd),
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          backgroundColor: AppColors.record,
-          foregroundColor: Colors.white,
-          disabledBackgroundColor: AppColors.surfaceAlt,
-          disabledForegroundColor: AppColors.textMuted,
-          textStyle: AppType.button.copyWith(color: Colors.white),
+          backgroundColor: context.appColors.record,
+          foregroundColor: context.appColors.onRecord,
+          disabledBackgroundColor: context.appColors.surfaceAlt,
+          disabledForegroundColor: context.appColors.textMuted,
+          textStyle: AppType.button.copyWith(
+            color: context.appColors.onRecord,
+          ),
           shape: _shape,
         ),
       ),
@@ -683,19 +689,20 @@ Color _statusDotColor(
   RecordingTakeState state, {
   required bool online,
   required AppPhase phase,
+  required AppThemeColors colors,
 }) {
   return switch (state) {
-    RecordingTakeState.live => AppColors.record,
-    RecordingTakeState.paused => AppColors.warning,
-    RecordingTakeState.finalizing => AppColors.accent,
+    RecordingTakeState.live => colors.record,
+    RecordingTakeState.paused => colors.warning,
+    RecordingTakeState.finalizing => colors.accent,
     // An unresolved take is not a healthy state: never the success colour.
-    RecordingTakeState.unknown => AppColors.warning,
+    RecordingTakeState.unknown => colors.warning,
     RecordingTakeState.none =>
       online
-          ? AppColors.success
+          ? colors.success
           : phase == AppPhase.connecting || phase == AppPhase.scanning
-          ? AppColors.warning
-          : AppColors.iconMuted,
+          ? colors.warning
+          : colors.iconMuted,
   };
 }
 
@@ -720,7 +727,7 @@ class _BatteryLabel extends StatelessWidget {
     final l = context.l10n;
     final value = percent.clamp(0, 100);
     final valueText = '$value%';
-    final color = value > 20 ? AppColors.success : AppColors.warning;
+    final color = value > 20 ? context.appColors.success : context.appColors.warning;
     return Tooltip(
       message: mic
           ? l.menuMicBatteryTooltip(valueText)
@@ -731,12 +738,12 @@ class _BatteryLabel extends StatelessWidget {
           Icon(
             charging ? Icons.bolt_rounded : Icons.battery_5_bar_rounded,
             size: 14,
-            color: charging ? AppColors.accent : color,
+            color: charging ? context.appColors.accent : color,
           ),
           const SizedBox(width: AppSpacing.xxs),
           Text(
             valueText,
-            style: AppType.meta.copyWith(color: AppColors.textSecondary),
+            style: AppType.meta.copyWith(color: context.appColors.textSecondary),
           ),
         ],
       ),

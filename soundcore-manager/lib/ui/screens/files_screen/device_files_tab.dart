@@ -195,7 +195,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(
               l.libraryDelete,
-              style: const TextStyle(color: AppColors.coral),
+              style: TextStyle(color: context.appColors.coral),
             ),
           ),
         ],
@@ -458,7 +458,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(
               l.libraryDelete,
-              style: const TextStyle(color: AppColors.coral),
+              style: TextStyle(color: context.appColors.coral),
             ),
           ),
         ],
@@ -553,8 +553,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
               .length
         : 0;
     final selectedLocked =
-        selecting &&
-        c.selectedFileIds.any((id) => !c.canDeleteDeviceFile(id));
+        selecting && c.selectedFileIds.any((id) => !c.canDeleteDeviceFile(id));
     final deleting = c.deletingDeviceFileIds.isNotEmpty;
     // A "may still hold an App take" device cannot safely lose any row: the
     // controller does not know which file belongs to the unresolved take.
@@ -603,155 +602,155 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
         : null;
 
     final headerChildren = <Widget>[
-        if (unknownTake) ...[
-          InlineBanner(
-            key: const ValueKey('device-unknown-take-banner'),
-            message: l.libraryUnknownTakeBanner,
-            color: AppColors.amber,
-            icon: Icons.help_outline_rounded,
-            maxLines: null,
-          ),
-          const SizedBox(height: 8),
-        ],
-        // The button is hidden while selecting, but its box stays in
-        // the layout so the search row (and the whole list below it) never
-        // moves when selection mode is entered or left.
-        if (downloadableCount > 0) ...[
-          Visibility(
-            visible: !c.selecting,
-            maintainSize: true,
-            maintainAnimation: true,
-            maintainState: true,
-            child: ExcludeFocus(
-              excluding: c.selecting,
-              child: downloadAllBlockedReason == null
-                  ? OutlinedButton.icon(
-                      onPressed: () => startWifiExport(context, c),
+      if (unknownTake) ...[
+        InlineBanner(
+          key: const ValueKey('device-unknown-take-banner'),
+          message: l.libraryUnknownTakeBanner,
+          color: context.appColors.amber,
+          icon: Icons.help_outline_rounded,
+          maxLines: null,
+        ),
+        const SizedBox(height: 8),
+      ],
+      // The button is hidden while selecting, but its box stays in
+      // the layout so the search row (and the whole list below it) never
+      // moves when selection mode is entered or left.
+      if (downloadableCount > 0) ...[
+        Visibility(
+          visible: !c.selecting,
+          maintainSize: true,
+          maintainAnimation: true,
+          maintainState: true,
+          child: ExcludeFocus(
+            excluding: c.selecting,
+            child: downloadAllBlockedReason == null
+                ? OutlinedButton.icon(
+                    onPressed: () => startWifiExport(context, c),
+                    icon: const Icon(Icons.wifi_rounded),
+                    label: Text(l.libraryDownloadAllOverWifi),
+                  )
+                : Tooltip(
+                    message: downloadAllBlockedReason,
+                    child: OutlinedButton.icon(
+                      onPressed: null,
                       icon: const Icon(Icons.wifi_rounded),
                       label: Text(l.libraryDownloadAllOverWifi),
-                    )
-                  : Tooltip(
-                      message: downloadAllBlockedReason,
-                      child: OutlinedButton.icon(
-                        onPressed: null,
-                        icon: const Icon(Icons.wifi_rounded),
-                        label: Text(l.libraryDownloadAllOverWifi),
-                      ),
                     ),
-            ),
-          ),
-          // Two stacked actions need their own breathing room; the button
-          // must not sit flush against the search row below it.
-          const SizedBox(height: AppSpacing.sm),
-        ],
-        _RecordingSearchBar(
-          fieldKey: const ValueKey('device-recording-search'),
-          boxKey: const ValueKey('device-recording-search-box'),
-          sortKey: const ValueKey('device-recording-sort'),
-          selectKey: const ValueKey('device-select-toggle'),
-          hint: l.librarySearchDeviceHint,
-          controller: widget.searchController,
-          focusNode: widget.searchFocusNode,
-          sort: widget.sort,
-          selecting: c.selecting,
-          // §D9: the field must never leave selection mode unreachable. While
-          // a transfer owns the link, 「完成」still exits an existing
-          // selection; only *entering* selection is closed.
-          onToggleSelecting: (widget.busy && !c.selecting)
-              ? null
-              : c.toggleSelecting,
-          onQueryChanged: widget.onQueryChanged,
-          onSortChanged: widget.onSortChanged,
-          onClear: () {
-            widget.searchController.clear();
-            widget.onQueryChanged('');
-          },
-        ),
-        // §D9: the selection bar sits below the search field, so the field
-        // keeps its position when selection mode is entered or left.
-        if (c.selecting && c.files.isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.xs),
-          _SelectionToolbar(
-            count: c.selectedFileIds.length,
-            allSelected:
-                selectableIds.isNotEmpty &&
-                selectableIds.every(c.selectedFileIds.contains),
-            saveLabel: selectedDownloadableCount == 0
-                ? l.librarySelectedAlreadyDownloaded
-                : l.libraryDownloadSelected,
-            onSelectAll: widget.busy || selectableIds.isEmpty
-                ? null
-                : () => c.selectFiles(selectableIds),
-            onClear: widget.busy || c.selectedFileIds.isEmpty
-                ? null
-                : c.clearSelection,
-            onCancel: widget.busy ? null : c.toggleSelecting,
-            onSave:
-                batchExportBlocked ||
-                    selectedLocked ||
-                    selectedDownloadableCount == 0
-                ? null
-                : () => startWifiExport(context, c),
-            showDownloadMenu: true,
-            onBleDownload: bleDownloadBlockedReason == null
-                ? () => _downloadSelectedOverBle(context, c)
-                : null,
-            bleDownloadDisabledReason: bleDownloadBlockedReason,
-            batchProgress: c.batchProgress,
-            batchActive: c.bleBatchDownloadActive,
-            batchCancelRequested: c.bleBatchDownloadCancelRequested,
-            onCancelBatch: c.cancelBleBatchDownload,
-            onDelete:
-                batchExportBlocked ||
-                    selectedLocked ||
-                    c.selectedFileIds.isEmpty ||
-                    deleting
-                ? null
-                : () => _deleteSelected(
-                    context,
-                    c,
-                    hiddenCount: hiddenSelectedCount,
                   ),
           ),
-        ],
-        // A busy window disables the toolbar's own ✕; the strip names the exit
-        // that still works instead of leaving selection mode stranded.
-        if (c.selecting && widget.busy) ...[
-          const SizedBox(height: AppSpacing.xs),
-          Text(
-            l.libraryDeviceSelectionBusyHint,
-            key: const ValueKey('device-selection-busy-hint'),
-            style: AppType.meta.copyWith(color: AppColors.textSecondary),
-          ),
-        ],
-        if (c.selecting && hiddenSelectedCount > 0) ...[
-          const SizedBox(height: AppSpacing.xs),
-          _HiddenSelectionHint(
-            key: const ValueKey('device-hidden-selection'),
-            count: hiddenSelectedCount,
-          ),
-        ],
-        // The device list is cached across a failed refresh, so keep saying it
-        // may be stale until a reload succeeds. Only the connected, non-empty
-        // list gets the strip: the empty list has its own retryable failure
-        // hint, and a disconnected tab must not render cached rows at all.
-        if (c.connected &&
-            c.files.isNotEmpty &&
-            (c.deviceLibraryLoadFailed || _retryingDevice)) ...[
-          const SizedBox(height: AppSpacing.xs),
-          _LibraryStaleStrip(
-            stripKey: const ValueKey('device-list-stale'),
-            failureText: l.libraryDeviceListStale,
-            retryingText: l.libraryReloadingDeviceList,
-            retryKey: const ValueKey('retry-device-list-stale'),
-            retrying: _retryingDevice,
-            retryEnabled: !refreshSuppressed,
-            blockedText: l.libraryDeviceListRefreshBlocked,
-            onRetry: _refreshDeviceList,
-          ),
-        ],
-        if (c.selecting || downloadableCount > 0)
-          const SizedBox(height: AppSpacing.sm),
+        ),
+        // Two stacked actions need their own breathing room; the button
+        // must not sit flush against the search row below it.
+        const SizedBox(height: AppSpacing.sm),
+      ],
+      _RecordingSearchBar(
+        fieldKey: const ValueKey('device-recording-search'),
+        boxKey: const ValueKey('device-recording-search-box'),
+        sortKey: const ValueKey('device-recording-sort'),
+        selectKey: const ValueKey('device-select-toggle'),
+        hint: l.librarySearchDeviceHint,
+        controller: widget.searchController,
+        focusNode: widget.searchFocusNode,
+        sort: widget.sort,
+        selecting: c.selecting,
+        // §D9: the field must never leave selection mode unreachable. While
+        // a transfer owns the link, 「完成」still exits an existing
+        // selection; only *entering* selection is closed.
+        onToggleSelecting: (widget.busy && !c.selecting)
+            ? null
+            : c.toggleSelecting,
+        onQueryChanged: widget.onQueryChanged,
+        onSortChanged: widget.onSortChanged,
+        onClear: () {
+          widget.searchController.clear();
+          widget.onQueryChanged('');
+        },
+      ),
+      // §D9: the selection bar sits below the search field, so the field
+      // keeps its position when selection mode is entered or left.
+      if (c.selecting && c.files.isNotEmpty) ...[
+        const SizedBox(height: AppSpacing.xs),
+        _SelectionToolbar(
+          count: c.selectedFileIds.length,
+          allSelected:
+              selectableIds.isNotEmpty &&
+              selectableIds.every(c.selectedFileIds.contains),
+          saveLabel: selectedDownloadableCount == 0
+              ? l.librarySelectedAlreadyDownloaded
+              : l.libraryDownloadSelected,
+          onSelectAll: widget.busy || selectableIds.isEmpty
+              ? null
+              : () => c.selectFiles(selectableIds),
+          onClear: widget.busy || c.selectedFileIds.isEmpty
+              ? null
+              : c.clearSelection,
+          onCancel: widget.busy ? null : c.toggleSelecting,
+          onSave:
+              batchExportBlocked ||
+                  selectedLocked ||
+                  selectedDownloadableCount == 0
+              ? null
+              : () => startWifiExport(context, c),
+          showDownloadMenu: true,
+          onBleDownload: bleDownloadBlockedReason == null
+              ? () => _downloadSelectedOverBle(context, c)
+              : null,
+          bleDownloadDisabledReason: bleDownloadBlockedReason,
+          batchProgress: c.batchProgress,
+          batchActive: c.bleBatchDownloadActive,
+          batchCancelRequested: c.bleBatchDownloadCancelRequested,
+          onCancelBatch: c.cancelBleBatchDownload,
+          onDelete:
+              batchExportBlocked ||
+                  selectedLocked ||
+                  c.selectedFileIds.isEmpty ||
+                  deleting
+              ? null
+              : () => _deleteSelected(
+                  context,
+                  c,
+                  hiddenCount: hiddenSelectedCount,
+                ),
+        ),
+      ],
+      // A busy window disables the toolbar's own ✕; the strip names the exit
+      // that still works instead of leaving selection mode stranded.
+      if (c.selecting && widget.busy) ...[
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          l.libraryDeviceSelectionBusyHint,
+          key: const ValueKey('device-selection-busy-hint'),
+          style: AppType.meta.copyWith(color: context.appColors.textSecondary),
+        ),
+      ],
+      if (c.selecting && hiddenSelectedCount > 0) ...[
+        const SizedBox(height: AppSpacing.xs),
+        _HiddenSelectionHint(
+          key: const ValueKey('device-hidden-selection'),
+          count: hiddenSelectedCount,
+        ),
+      ],
+      // The device list is cached across a failed refresh, so keep saying it
+      // may be stale until a reload succeeds. Only the connected, non-empty
+      // list gets the strip: the empty list has its own retryable failure
+      // hint, and a disconnected tab must not render cached rows at all.
+      if (c.connected &&
+          c.files.isNotEmpty &&
+          (c.deviceLibraryLoadFailed || _retryingDevice)) ...[
+        const SizedBox(height: AppSpacing.xs),
+        _LibraryStaleStrip(
+          stripKey: const ValueKey('device-list-stale'),
+          failureText: l.libraryDeviceListStale,
+          retryingText: l.libraryReloadingDeviceList,
+          retryKey: const ValueKey('retry-device-list-stale'),
+          retrying: _retryingDevice,
+          retryEnabled: !refreshSuppressed,
+          blockedText: l.libraryDeviceListRefreshBlocked,
+          onRetry: _refreshDeviceList,
+        ),
+      ],
+      if (c.selecting || downloadableCount > 0)
+        const SizedBox(height: AppSpacing.sm),
     ];
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -769,7 +768,10 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
         final deviceHeaderMaxHeight = constraints.maxHeight.isFinite
             ? math.min(
                 constraints.maxHeight,
-                math.max(minHeaderViewport, constraints.maxHeight - rowsReserve),
+                math.max(
+                  minHeaderViewport,
+                  constraints.maxHeight - rowsReserve,
+                ),
               )
             : minHeaderViewport + rowsReserve;
         return Column(
@@ -802,173 +804,187 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                       notification.depth == 0 &&
                       notification.metrics.axis == Axis.vertical,
                   child: !c.connected
-                ? _ScrollableHint(
-                    hint: _Hint(
-                      icon: Icons.link_off_rounded,
-                      title: l.commonNoDeviceConnected,
-                      body: l.libraryDeviceDisconnectedBody,
-                      // Same contract as the device page: a scan is allowed
-                      // while already scanning (the sheet restarts the ladder),
-                      // but not while a connection is in flight.
-                      action: FilledButton.icon(
-                        key: const ValueKey('device-empty-scan'),
-                        onPressed: c.phase == AppPhase.connecting
-                            ? null
-                            : () => showScanDevicesSheet(context),
-                        icon: const Icon(Icons.radar_rounded, size: 14),
-                        label: Text(l.libraryScanDevices),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(0, AppLayout.controlMd),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.md,
-                          ),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          textStyle: AppType.button,
-                        ),
-                      ),
-                    ),
-                  )
-                : c.files.isEmpty && c.deviceFilesLoading
-                ? _LoadingHint(
-                    key: ValueKey('device-list-loading'),
-                    label: l.statusListingFiles,
-                  )
-                : c.files.isEmpty && c.deviceLibraryLoadFailed
-                ? _ScrollableHint(
-                    hint: _Hint(
-                      icon: Icons.error_outline_rounded,
-                      title: l.libraryDeviceLoadFailedTitle,
-                      body: l.libraryDeviceLoadFailedBody,
-                      action: TextButton(
-                        key: const ValueKey('retry-device-list'),
-                        onPressed: c.refreshDeviceFiles,
-                        child: Text(l.libraryRetry),
-                      ),
-                    ),
-                  )
-                : c.files.isEmpty
-                ? _ScrollableHint(
-                    hint: _Hint(
-                      icon: Icons.inbox_rounded,
-                      title: l.libraryDeviceEmptyTitle,
-                      body: l.libraryDeviceEmptyBody,
-                      productImage: 'assets/product/d3200_device_white.webp',
-                      action: TextButton(
-                        key: const ValueKey('refresh-device-list'),
-                        onPressed: c.refreshDeviceFiles,
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(0, AppLayout.controlMd),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.sm,
-                          ),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          textStyle: AppType.button.copyWith(
-                            color: AppColors.accent,
-                          ),
-                        ),
-                        child: Text(l.libraryRefresh),
-                      ),
-                    ),
-                  )
-                : filtered.isEmpty
-                ? _ScrollableHint(
-                    hint: _Hint(
-                      icon: Icons.search_off_rounded,
-                      title: l.libraryNoMatchesTitle,
-                      body: l.libraryNoMatchesBody,
-                      action: TextButton(
-                        key: const ValueKey('clear-device-search'),
-                        onPressed: () {
-                          widget.searchController.clear();
-                          widget.onQueryChanged('');
-                        },
-                        child: Text(l.libraryClearSearch),
-                      ),
-                    ),
-                  )
-                : ListView.separated(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    key: const PageStorageKey('device-recordings-scroll'),
-                    padding: const EdgeInsets.only(bottom: 20),
-                    itemCount: filtered.length,
-                    separatorBuilder: (_, _) =>
-                        const Divider(height: 1, color: AppColors.border),
-                    itemBuilder: (context, i) {
-                      final f = filtered[i];
-                      final selected = c.selectedFileIds.contains(f.fileId);
-                      // Build-local, first-wins per id; see hasLocalByFileId.
-                      final hasLocal = hasLocalByFileId[f.fileId] ?? false;
-                      final downloading = c.activeBleDownloadFileId == f.fileId;
-                      final deletingFile = c.isDeletingDeviceFile(f.fileId);
-                      final locked = c
-                          .recordingView(
-                            RecordingReference(
-                              fileId: f.fileId,
-                              path: c.localPathFor(f.fileId),
-                            ),
-                          )
-                          .audioLocked;
-                      return _DeviceFileTile(
-                        file: f,
-                        selecting: c.selecting,
-                        selected: selected,
-                        current:
-                            !c.selecting && widget.highlightFileId == f.fileId,
-                        locked: locked,
-                        hasLocal: hasLocal,
-                        downloading: downloading,
-                        deleting: deletingFile,
-                        onTap: c.selecting
-                            ? (widget.busy || locked
+                      ? _ScrollableHint(
+                          hint: _Hint(
+                            icon: Icons.link_off_rounded,
+                            title: l.commonNoDeviceConnected,
+                            body: l.libraryDeviceDisconnectedBody,
+                            // Same contract as the device page: a scan is allowed
+                            // while already scanning (the sheet restarts the ladder),
+                            // but not while a connection is in flight.
+                            action: FilledButton.icon(
+                              key: const ValueKey('device-empty-scan'),
+                              onPressed: c.phase == AppPhase.connecting
                                   ? null
-                                  : () => c.toggleFileSelected(f.fileId))
-                            : widget.onSelect == null
-                            ? () => RecordingNavigation.open(
-                                context,
-                                RecordingReference(
-                                  fileId: f.fileId,
-                                  path: c.localPathFor(f.fileId),
+                                  : () => showScanDevicesSheet(context),
+                              icon: const Icon(Icons.radar_rounded, size: 14),
+                              label: Text(l.libraryScanDevices),
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size(0, AppLayout.controlMd),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.md,
                                 ),
-                              )
-                            : () => widget.onSelect!(
-                                RecordingReference(
-                                  fileId: f.fileId,
-                                  path: c.localPathFor(f.fileId),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                textStyle: AppType.button,
+                              ),
+                            ),
+                          ),
+                        )
+                      : c.files.isEmpty && c.deviceFilesLoading
+                      ? _LoadingHint(
+                          key: ValueKey('device-list-loading'),
+                          label: l.statusListingFiles,
+                        )
+                      : c.files.isEmpty && c.deviceLibraryLoadFailed
+                      ? _ScrollableHint(
+                          hint: _Hint(
+                            icon: Icons.error_outline_rounded,
+                            title: l.libraryDeviceLoadFailedTitle,
+                            body: l.libraryDeviceLoadFailedBody,
+                            action: TextButton(
+                              key: const ValueKey('retry-device-list'),
+                              onPressed: c.refreshDeviceFiles,
+                              child: Text(l.libraryRetry),
+                            ),
+                          ),
+                        )
+                      : c.files.isEmpty
+                      ? _ScrollableHint(
+                          hint: _Hint(
+                            icon: Icons.inbox_rounded,
+                            title: l.libraryDeviceEmptyTitle,
+                            body: l.libraryDeviceEmptyBody,
+                            productImage:
+                                'assets/product/d3200_device_white.webp',
+                            action: TextButton(
+                              key: const ValueKey('refresh-device-list'),
+                              onPressed: c.refreshDeviceFiles,
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(0, AppLayout.controlMd),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.sm,
+                                ),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                textStyle: AppType.button.copyWith(
+                                  color: context.appColors.accent,
                                 ),
                               ),
-                        onLongPress: widget.busy || locked
-                            ? null
-                            : () {
-                                HapticFeedback.selectionClick();
-                                if (!c.selecting) {
-                                  c.selectOnly(f.fileId);
-                                } else if (!selected) {
-                                  c.toggleFileSelected(f.fileId);
-                                }
+                              child: Text(l.libraryRefresh),
+                            ),
+                          ),
+                        )
+                      : filtered.isEmpty
+                      ? _ScrollableHint(
+                          hint: _Hint(
+                            icon: Icons.search_off_rounded,
+                            title: l.libraryNoMatchesTitle,
+                            body: l.libraryNoMatchesBody,
+                            action: TextButton(
+                              key: const ValueKey('clear-device-search'),
+                              onPressed: () {
+                                widget.searchController.clear();
+                                widget.onQueryChanged('');
                               },
-                        onSelectRow: widget.busy || locked
-                            ? null
-                            : () => c.selectOnly(f.fileId),
-                        onToggleSelected: widget.busy || locked
-                            ? null
-                            : () => c.toggleFileSelected(f.fileId),
-                        onExport:
-                            !c.canDownloadOverBle ||
-                                downloading ||
-                                hasLocal ||
-                                locked
-                            ? null
-                            : () => c.downloadFileOverBle(f),
-                        onCancelDownload: downloading && c.canCancelBleDownload
-                            ? c.cancelBleDownload
-                            : null,
-                        onDelete:
-                            widget.busy || !c.canDeleteDeviceFile(f.fileId)
-                            ? null
-                            : () => _deleteOne(context, c, f),
-                      );
-                    },
-                  ),
+                              child: Text(l.libraryClearSearch),
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          key: const PageStorageKey('device-recordings-scroll'),
+                          padding: const EdgeInsets.only(bottom: 20),
+                          itemCount: filtered.length,
+                          separatorBuilder: (_, _) => Divider(
+                            height: 1,
+                            color: context.appColors.border.withValues(
+                              alpha: 0.65,
+                            ),
+                          ),
+                          itemBuilder: (context, i) {
+                            final f = filtered[i];
+                            final selected = c.selectedFileIds.contains(
+                              f.fileId,
+                            );
+                            // Build-local, first-wins per id; see hasLocalByFileId.
+                            final hasLocal =
+                                hasLocalByFileId[f.fileId] ?? false;
+                            final downloading =
+                                c.activeBleDownloadFileId == f.fileId;
+                            final deletingFile = c.isDeletingDeviceFile(
+                              f.fileId,
+                            );
+                            final locked = c
+                                .recordingView(
+                                  RecordingReference(
+                                    fileId: f.fileId,
+                                    path: c.localPathFor(f.fileId),
+                                  ),
+                                )
+                                .audioLocked;
+                            return _DeviceFileTile(
+                              file: f,
+                              selecting: c.selecting,
+                              selected: selected,
+                              current:
+                                  !c.selecting &&
+                                  widget.highlightFileId == f.fileId,
+                              locked: locked,
+                              hasLocal: hasLocal,
+                              downloading: downloading,
+                              deleting: deletingFile,
+                              onTap: c.selecting
+                                  ? (widget.busy || locked
+                                        ? null
+                                        : () => c.toggleFileSelected(f.fileId))
+                                  : widget.onSelect == null
+                                  ? () => RecordingNavigation.open(
+                                      context,
+                                      RecordingReference(
+                                        fileId: f.fileId,
+                                        path: c.localPathFor(f.fileId),
+                                      ),
+                                    )
+                                  : () => widget.onSelect!(
+                                      RecordingReference(
+                                        fileId: f.fileId,
+                                        path: c.localPathFor(f.fileId),
+                                      ),
+                                    ),
+                              onLongPress: widget.busy || locked
+                                  ? null
+                                  : () {
+                                      HapticFeedback.selectionClick();
+                                      if (!c.selecting) {
+                                        c.selectOnly(f.fileId);
+                                      } else if (!selected) {
+                                        c.toggleFileSelected(f.fileId);
+                                      }
+                                    },
+                              onSelectRow: widget.busy || locked
+                                  ? null
+                                  : () => c.selectOnly(f.fileId),
+                              onToggleSelected: widget.busy || locked
+                                  ? null
+                                  : () => c.toggleFileSelected(f.fileId),
+                              onExport:
+                                  !c.canDownloadOverBle ||
+                                      downloading ||
+                                      hasLocal ||
+                                      locked
+                                  ? null
+                                  : () => c.downloadFileOverBle(f),
+                              onCancelDownload:
+                                  downloading && c.canCancelBleDownload
+                                  ? c.cancelBleDownload
+                                  : null,
+                              onDelete:
+                                  widget.busy ||
+                                      !c.canDeleteDeviceFile(f.fileId)
+                                  ? null
+                                  : () => _deleteOne(context, c, f),
+                            );
+                          },
+                        ),
                 ),
               ),
             ),

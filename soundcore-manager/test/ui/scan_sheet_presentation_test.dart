@@ -416,7 +416,10 @@ void main() {
 
     final sheet = tester.getRect(find.byType(ScanDevicesSheet));
     final title = find.text('扫描设备');
-    expect(tester.widget<Text>(title).style, AppType.sectionTitle);
+    final titleStyle = tester.widget<Text>(title).style!;
+    expect(titleStyle.fontSize, AppType.sectionTitle.fontSize);
+    expect(titleStyle.fontWeight, AppType.sectionTitle.fontWeight);
+    expect(titleStyle.color, AppColors.textPrimary);
     expect(tester.getTopLeft(title).dx, AppSpacing.xl);
 
     final close = find.byTooltip('关闭');
@@ -449,10 +452,11 @@ void main() {
       tester.getSize(find.byType(ScanDevicesSheet)).height,
       closeTo(760 * 0.82, 0.1),
     );
-    expect(
-      tester.widget<Text>(find.text('将麦克风放入充电盒')).style,
-      AppType.sectionTitle,
-    );
+    final guideTitleStyle =
+        tester.widget<Text>(find.text('将麦克风放入充电盒')).style!;
+    expect(guideTitleStyle.fontSize, AppType.sectionTitle.fontSize);
+    expect(guideTitleStyle.fontWeight, AppType.sectionTitle.fontWeight);
+    expect(guideTitleStyle.color, AppColors.textPrimary);
     expect(
       tester.widget<Text>(find.text('短按充电盒下方按钮完成连接')).style,
       AppType.body.copyWith(color: AppColors.textSecondary),

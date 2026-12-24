@@ -64,11 +64,11 @@ class _BridgeLogRow extends StatelessWidget {
       builder: (context, _, _) {
         final l = context.l10n;
         final exists = _file.existsSync();
-        final title = Text(l.bridgeLogTitle, style: AppType.rowTitle);
+        final title = Text(l.bridgeLogTitle, style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary));
         final subtitle = Text(
           exists ? l.bridgeLogSubtitleExists : l.bridgeLogSubtitleMissing,
-          style: const TextStyle(
-            color: AppColors.textMuted,
+          style: TextStyle(
+            color: context.appColors.textMuted,
             fontSize: 12,
             height: 1.3,
           ),
@@ -211,21 +211,145 @@ class _MonitorSleepRowState extends State<_MonitorSleepRow> {
   }
 }
 
-/// 诊断 group's action row: self-test, diagnostics export, quarantine folder
-/// and the device-copy recheck dialog.
+/// 本地存储 group: local recordings folder and quarantine folder actions.
+class _StorageLocationsSection extends StatefulWidget {
+  const _StorageLocationsSection({
+    this.exportsDirectory,
+    this.quarantineDirectory,
+    this.openDirectoryPath,
+  });
+
+  final Future<Directory> Function()? exportsDirectory;
+  final Future<Directory> Function()? quarantineDirectory;
+  final Future<bool> Function(String path)? openDirectoryPath;
+
+  @override
+  State<_StorageLocationsSection> createState() =>
+      _StorageLocationsSectionState();
+}
+
+class _StorageLocationsSectionState extends State<_StorageLocationsSection> {
+  bool _busy = false;
+
+  Future<Directory> _defaultExportsDirectory() =>
+      AppPaths.exportsDirectory();
+
+  Future<Directory> _defaultQuarantineDirectory() async {
+    final exports = await AppPaths.exportsDirectory();
+    return Directory(p.join(exports.path, '.quarantine'));
+  }
+
+  Future<bool> _defaultOpenDirectory(String path) async {
+    final result = await Process.run('open', [path]);
+    return result.exitCode == 0;
+  }
+
+  Future<void> _openExports() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final resolve = widget.exportsDirectory ?? _defaultExportsDirectory;
+      final directory = await resolve();
+      if (!mounted) return;
+      if (!directory.existsSync()) {
+        _showSettingsToast(context, context.l10n.settingsExportsMissing);
+        return;
+      }
+      final open = widget.openDirectoryPath ?? _defaultOpenDirectory;
+      final opened = await open(directory.path);
+      if (!mounted) return;
+      if (!opened) {
+        _showSettingsToast(context, context.l10n.settingsExportsOpenFailed);
+      }
+    } catch (_) {
+      if (mounted) {
+        _showSettingsToast(context, context.l10n.settingsExportsOpenFailed);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openQuarantine() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final resolve = widget.quarantineDirectory ?? _defaultQuarantineDirectory;
+      final directory = await resolve();
+      if (!mounted) return;
+      if (!directory.existsSync()) {
+        _showSettingsToast(context, context.l10n.settingsQuarantineMissing);
+        return;
+      }
+      final open = widget.openDirectoryPath ?? _defaultOpenDirectory;
+      final opened = await open(directory.path);
+      if (!mounted) return;
+      if (!opened) {
+        _showSettingsToast(context, context.l10n.settingsQuarantineOpenFailed);
+      }
+    } catch (_) {
+      if (mounted) {
+        _showSettingsToast(context, context.l10n.settingsQuarantineOpenFailed);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          l.settingsLocalStorageTitle,
+          style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          l.settingsLocalStorageSubtitle,
+          style: AppType.secondary.copyWith(
+            color: context.appColors.textSecondary,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Wrap(
+          alignment: WrapAlignment.end,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.sm,
+          children: [
+            TextButton(
+              key: const ValueKey('settings-open-exports-directory'),
+              style: _rowActionStyle,
+              onPressed: _busy ? null : _openExports,
+              child: Text(l.settingsOpenExportsAction),
+            ),
+            TextButton(
+              key: const ValueKey('settings-open-quarantine'),
+              style: _rowActionStyle,
+              onPressed: _busy ? null : _openQuarantine,
+              child: Text(l.settingsOpenQuarantineAction),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// 诊断 group's action row: diagnostics export and the device-copy recheck
+/// dialog.
 class _DiagnosticsActions extends StatefulWidget {
   const _DiagnosticsActions({
     this.pickDiagnosticsDirectory,
     this.exportDiagnosticsBundle,
-    this.quarantineDirectory,
-    this.openDirectoryPath,
   });
 
   final Future<String?> Function()? pickDiagnosticsDirectory;
   final Future<DiagnosticsExportResult> Function(String destinationPath)?
   exportDiagnosticsBundle;
-  final Future<Directory> Function()? quarantineDirectory;
-  final Future<bool> Function(String path)? openDirectoryPath;
 
   @override
   State<_DiagnosticsActions> createState() => _DiagnosticsActionsState();
@@ -245,16 +369,6 @@ class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
     return DiagnosticsExporter.instance.exportBundle(
       destinationPath: destinationPath,
     );
-  }
-
-  Future<Directory> _defaultQuarantineDirectory() async {
-    final exports = await AppPaths.exportsDirectory();
-    return Directory(p.join(exports.path, '.quarantine'));
-  }
-
-  Future<bool> _defaultOpenDirectory(String path) async {
-    final result = await Process.run('open', [path]);
-    return result.exitCode == 0;
   }
 
   Future<void> _exportDiagnostics() async {
@@ -283,29 +397,6 @@ class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
       }
     } finally {
       if (mounted) setState(() => _exporting = false);
-    }
-  }
-
-  Future<void> _openQuarantine() async {
-    try {
-      final resolve =
-          widget.quarantineDirectory ?? _defaultQuarantineDirectory;
-      final directory = await resolve();
-      if (!mounted) return;
-      if (!directory.existsSync()) {
-        _showSettingsToast(context, context.l10n.settingsQuarantineMissing);
-        return;
-      }
-      final open = widget.openDirectoryPath ?? _defaultOpenDirectory;
-      final opened = await open(directory.path);
-      if (!mounted) return;
-      if (!opened) {
-        _showSettingsToast(context, context.l10n.settingsQuarantineOpenFailed);
-      }
-    } catch (_) {
-      if (mounted) {
-        _showSettingsToast(context, context.l10n.settingsQuarantineOpenFailed);
-      }
     }
   }
 
@@ -349,12 +440,6 @@ class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
         runSpacing: AppSpacing.sm,
         children: [
           TextButton(
-            key: const ValueKey('settings-self-test'),
-            style: _rowActionStyle,
-            onPressed: () => showSelfTestDialog(context),
-            child: Text(l.selfTestTitle),
-          ),
-          TextButton(
             key: const ValueKey('settings-export-diagnostics'),
             style: _rowActionStyle,
             onPressed: _exporting ? null : _exportDiagnostics,
@@ -363,12 +448,6 @@ class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
                   ? l.wifiSheetTitleTransferring
                   : l.settingsDiagnosticsExportAction,
             ),
-          ),
-          TextButton(
-            key: const ValueKey('settings-open-quarantine'),
-            style: _rowActionStyle,
-            onPressed: _openQuarantine,
-            child: Text(l.settingsOpenQuarantineAction),
           ),
           TextButton(
             key: const ValueKey('settings-device-recheck'),
@@ -544,7 +623,7 @@ class _DeviceRecheckDialogState extends State<_DeviceRecheckDialog> {
               onPressed: () => Navigator.pop(dialogContext, true),
               child: Text(
                 l.settingsDeviceRecheckConfirmDelete,
-                style: const TextStyle(color: AppColors.danger),
+                style: TextStyle(color: context.appColors.danger),
               ),
             ),
           ],
@@ -613,13 +692,13 @@ class _DeviceRecheckDialogState extends State<_DeviceRecheckDialog> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(entry.label, style: AppType.rowTitle),
+                  Text(entry.label, style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary)),
                   if (result == null) ...[
                     const SizedBox(height: AppSpacing.xxs),
                     Text(
                       _deviceRecheckStatusLabel(entry.status, l),
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
+                      style: TextStyle(
+                        color: context.appColors.textSecondary,
                         fontSize: 12,
                         height: 1.3,
                       ),
@@ -645,8 +724,8 @@ class _DeviceRecheckDialogState extends State<_DeviceRecheckDialog> {
             child: Text(
               _deviceRecheckResultText(result, l),
               key: ValueKey('device-recheck-result-${entry.fileId}'),
-              style: const TextStyle(
-                color: AppColors.textSecondary,
+              style: TextStyle(
+                color: context.appColors.textSecondary,
                 fontSize: 12,
                 height: 1.3,
               ),
@@ -679,7 +758,7 @@ class _BridgeStatusRow extends StatelessWidget {
     final explain = health.needsExplanation;
     final reason = health.reason;
     final nextStep = health.nextStep;
-    final color = failed ? AppColors.danger : AppColors.warning;
+    final color = failed ? context.appColors.danger : context.appColors.warning;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -694,8 +773,8 @@ class _BridgeStatusRow extends StatelessWidget {
             child: Text(
               health.axisSummary,
               key: const ValueKey('settings-bridge-axes'),
-              style: const TextStyle(
-                color: AppColors.textSecondary,
+              style: TextStyle(
+                color: context.appColors.textSecondary,
                 fontSize: 12,
                 height: 1.3,
               ),

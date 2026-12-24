@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 
 import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import '../widgets/widgets.dart';
 
@@ -94,7 +93,7 @@ class AppSidebar extends StatelessWidget {
       builder: (context, s, _) => Container(
         key: const ValueKey('app-sidebar'),
         width: AppLayout.sidebarWidth,
-        color: AppColors.bgSidebar,
+        color: context.appColors.bgSidebar,
         child: SafeArea(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -175,10 +174,10 @@ class _SidebarHeader extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.graphic_eq_rounded,
                 size: 18,
-                color: AppColors.accent,
+                color: context.appColors.accent,
               ),
               const SizedBox(width: AppSpacing.sm),
               Flexible(
@@ -188,7 +187,7 @@ class _SidebarHeader extends StatelessWidget {
                     l.navBrand,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppType.sectionTitle,
+                    style: AppType.sectionTitle.copyWith(color: context.appColors.textPrimary),
                   ),
                 ),
               ),
@@ -201,9 +200,9 @@ class _SidebarHeader extends StatelessWidget {
               vertical: AppSpacing.xs,
             ),
             decoration: BoxDecoration(
-              color: AppColors.surface,
+              color: context.appColors.surface,
               borderRadius: AppRadius.pillBorder,
-              border: Border.all(color: AppColors.border),
+              border: Border.all(color: context.appColors.border),
             ),
             // 2x text cannot fit status + battery on one 150 pt line, so the
             // pill wraps instead of overflowing its row.
@@ -217,18 +216,18 @@ class _SidebarHeader extends StatelessWidget {
                   height: 6,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: connected ? AppColors.success : AppColors.textMuted,
+                    color: connected ? context.appColors.success : context.appColors.textMuted,
                   ),
                 ),
                 Text(
                   connected ? l.menuStateConnected : l.menuStateDisconnected,
-                  style: AppType.meta.copyWith(color: AppColors.textSecondary),
+                  style: AppType.meta.copyWith(color: context.appColors.textSecondary),
                 ),
                 if (connected && batteryText != null)
                   Text(
                     batteryText,
                     style: AppType.meta.copyWith(
-                      color: AppColors.textSecondary,
+                      color: context.appColors.textSecondary,
                     ),
                   ),
               ],
@@ -272,7 +271,7 @@ class _SidebarItemState extends State<_SidebarItem> {
   @override
   Widget build(BuildContext context) {
     final selected = widget.selected;
-    final color = selected ? AppColors.accent : AppColors.textSecondary;
+    final color = selected ? context.appColors.accent : context.appColors.textSecondary;
     final duration = MediaQuery.of(context).disableAnimations
         ? Duration.zero
         : AppMotion.standard;
@@ -292,7 +291,7 @@ class _SidebarItemState extends State<_SidebarItem> {
             child: ClipRRect(
               borderRadius: AppRadius.controlBorder,
               child: Material(
-                color: selected ? AppColors.selected : Colors.transparent,
+                color: selected ? context.appColors.selected : Colors.transparent,
                 animationDuration: duration,
                 borderRadius: AppRadius.controlBorder,
                 child: InkWell(
@@ -311,7 +310,7 @@ class _SidebarItemState extends State<_SidebarItem> {
                         left: BorderSide(
                           width: 3,
                           color: selected
-                              ? AppColors.accent
+                              ? context.appColors.accent
                               : Colors.transparent,
                         ),
                       ),
@@ -350,7 +349,7 @@ class _SidebarItemState extends State<_SidebarItem> {
                               key: widget.countKey,
                               maxLines: 1,
                               style: AppType.meta.copyWith(
-                                color: AppColors.textMuted,
+                                color: context.appColors.textMuted,
                               ),
                             ),
                             const SizedBox(width: AppSpacing.sm),
@@ -404,8 +403,8 @@ class _SidebarDeviceCard extends StatelessWidget {
         horizontal: AppSpacing.md,
         vertical: AppSpacing.sm,
       ),
-      decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: AppColors.border)),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: context.appColors.border)),
       ),
       child: Row(
         children: [
@@ -413,14 +412,14 @@ class _SidebarDeviceCard extends StatelessWidget {
             width: 32,
             height: 32,
             decoration: BoxDecoration(
-              color: AppColors.surface,
+              color: context.appColors.surface,
               borderRadius: AppRadius.controlBorder,
-              border: Border.all(color: AppColors.border),
+              border: Border.all(color: context.appColors.border),
             ),
             child: Icon(
               hasDevice ? Icons.headphones_rounded : Icons.link_off_rounded,
               size: 18,
-              color: hasDevice ? AppColors.iconMuted : AppColors.textMuted,
+              color: hasDevice ? context.appColors.iconMuted : context.appColors.textMuted,
             ),
           ),
           const SizedBox(width: AppSpacing.sm),
@@ -436,7 +435,7 @@ class _SidebarDeviceCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppType.secondary.copyWith(
-                      color: AppColors.textPrimary,
+                      color: context.appColors.textPrimary,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -448,7 +447,7 @@ class _SidebarDeviceCard extends StatelessWidget {
                     batteryLine,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppType.meta,
+                    style: AppType.meta.copyWith(color: context.appColors.textMuted),
                   ),
                 ),
               ],

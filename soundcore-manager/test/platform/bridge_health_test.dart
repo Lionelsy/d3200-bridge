@@ -93,7 +93,9 @@ Future<void> _pumpSettings(
           ).copyWith(textScaler: TextScaler.linear(textScale)),
           child: child!,
         ),
-        home: const SettingsScreen(),
+        home: const SettingsScreen(
+          initialCategory: SettingsCategory.audioDevice,
+        ),
       ),
     ),
   );

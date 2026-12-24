@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../../l10n/app_l10n.dart';
 import '../../../state/hotword_csv.dart';
 import '../../../state/hotword_store.dart';
-import '../../../theme/app_theme.dart';
 import '../../../theme/app_tokens.dart';
 
 /// Custom hotword dictionary manager: inline CRUD, search, bulk paste, byte
@@ -183,9 +182,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
       return;
     }
     _bulk.clear();
-    unawaited(
-      _commit(next, message: l.hotwordsBulkAdded(added)),
-    );
+    unawaited(_commit(next, message: l.hotwordsBulkAdded(added)));
   }
 
   void _startEdit(HotwordEntry entry) {
@@ -205,8 +202,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
       return;
     }
     final duplicate = _entries.any(
-      (item) =>
-          item.id != entry.id && _keyOf(item.term) == _keyOf(term),
+      (item) => item.id != entry.id && _keyOf(item.term) == _keyOf(term),
     );
     if (duplicate) {
       setState(() => _message = l.hotwordsDuplicate);
@@ -235,16 +231,12 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
       for (final item in _entries)
         if (item.id != entry.id) item,
     ];
-    unawaited(
-      _commit(next, clearEditing: _editingId == entry.id),
-    );
+    unawaited(_commit(next, clearEditing: _editingId == entry.id));
   }
 
   Future<String?> _defaultPickImportFile() async {
     const group = XTypeGroup(label: 'CSV', extensions: <String>['csv']);
-    final file = await openFile(acceptedTypeGroups: const <XTypeGroup>[
-      group,
-    ]);
+    final file = await openFile(acceptedTypeGroups: const <XTypeGroup>[group]);
     return file?.path;
   }
 
@@ -252,6 +244,15 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
     const group = XTypeGroup(label: 'CSV', extensions: <String>['csv']);
     final location = await getSaveLocation(
       suggestedName: 'hotwords.csv',
+      acceptedTypeGroups: const <XTypeGroup>[group],
+    );
+    return location?.path;
+  }
+
+  Future<String?> _defaultPickTemplateFile() async {
+    const group = XTypeGroup(label: 'CSV', extensions: <String>['csv']);
+    final location = await getSaveLocation(
+      suggestedName: 'hotwords-template.csv',
       acceptedTypeGroups: const <XTypeGroup>[group],
     );
     return location?.path;
@@ -319,10 +320,41 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
     }
   }
 
+  Future<void> _exportTemplateCsv() async {
+    if (_busy) return;
+    final l = context.l10n;
+    setState(() => _busy = true);
+    try {
+      final csv = HotwordCsv.sampleTemplate();
+      final writer = widget.writeCsvForExport;
+      if (writer != null) {
+        final ok = await writer(csv);
+        if (!mounted) return;
+        setState(
+          () => _message = ok
+              ? l.hotwordsTemplateExported
+              : l.hotwordsExportFailed,
+        );
+        return;
+      }
+      final path = await (widget.pickExportFile ?? _defaultPickTemplateFile)();
+      if (path == null || path.trim().isEmpty) return;
+      await File(path).writeAsString(csv, flush: true);
+      if (!mounted) return;
+      setState(() => _message = l.hotwordsTemplateExported);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _message = l.hotwordsExportFailed);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Widget _budgetHeader(AppLocalizations l, HotwordContextBudget budget) {
-    final warning =
-        budget.droppedCount > 0 || budget.usageFraction > 0.85;
-    final barColor = warning ? AppColors.warning : AppColors.accent;
+    final warning = budget.droppedCount > 0 || budget.usageFraction > 0.85;
+    final barColor = warning
+        ? context.appColors.warning
+        : context.appColors.accent;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -333,7 +365,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
             value: budget.usageFraction,
             minHeight: 6,
             color: barColor,
-            backgroundColor: AppColors.border,
+            backgroundColor: context.appColors.border,
           ),
         ),
         const SizedBox(height: AppSpacing.xs),
@@ -343,7 +375,9 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
           style: TextStyle(
             fontSize: 12,
             height: 1.3,
-            color: warning ? AppColors.warning : AppColors.textSecondary,
+            color: warning
+                ? context.appColors.warning
+                : context.appColors.textSecondary,
             fontWeight: warning ? FontWeight.w600 : FontWeight.w400,
           ),
         ),
@@ -352,10 +386,10 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
           Text(
             l.hotwordsOverLimitNotice(budget.droppedCount),
             key: const ValueKey('hotwords-over-limit-notice'),
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
               height: 1.3,
-              color: AppColors.warning,
+              color: context.appColors.warning,
             ),
           ),
         ],
@@ -363,8 +397,8 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
         Text(
           l.hotwordsModelNote,
           key: const ValueKey('hotwords-model-note'),
-          style: const TextStyle(
-            color: AppColors.textMuted,
+          style: TextStyle(
+            color: context.appColors.textMuted,
             fontSize: 11,
             height: 1.3,
           ),
@@ -378,8 +412,8 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
     return Container(
       key: ValueKey('hotwords-entry-${entry.id}'),
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.border)),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: context.appColors.border)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -412,8 +446,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                         children: [
                           TextButton(
                             key: const ValueKey('hotwords-edit-cancel'),
-                            onPressed: () =>
-                                setState(() => _editingId = null),
+                            onPressed: () => setState(() => _editingId = null),
                             child: Text(l.commonCancel),
                           ),
                           const SizedBox(width: AppSpacing.xs),
@@ -431,13 +464,15 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                     children: [
                       Text(
                         entry.term,
-                        style: AppType.rowTitle,
+                        style: AppType.rowTitle.copyWith(
+                          color: context.appColors.textPrimary,
+                        ),
                       ),
                       if (entry.note.isNotEmpty)
                         Text(
                           entry.note,
                           style: AppType.secondary.copyWith(
-                            color: AppColors.textSecondary,
+                            color: context.appColors.textSecondary,
                           ),
                         ),
                     ],
@@ -503,6 +538,12 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                   icon: const Icon(Icons.file_download_outlined, size: 16),
                   label: Text(l.hotwordsExportCsv),
                 ),
+                OutlinedButton.icon(
+                  key: const ValueKey('hotwords-export-template-csv'),
+                  onPressed: _busy ? null : _exportTemplateCsv,
+                  icon: const Icon(Icons.description_outlined, size: 16),
+                  label: Text(l.hotwordsExportTemplateCsv),
+                ),
               ],
             ),
             if (_message != null) ...[
@@ -510,8 +551,8 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
               Text(
                 _message!,
                 key: const ValueKey('hotwords-message'),
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
+                style: TextStyle(
+                  color: context.appColors.textSecondary,
                   fontSize: 12,
                   height: 1.3,
                 ),
@@ -526,7 +567,6 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                 hintText: l.hotwordsSearchHint,
                 prefixIcon: const Icon(Icons.search, size: 18),
                 isDense: true,
-                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: AppSpacing.md),
@@ -546,7 +586,6 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                       hintText: l.hotwordsAddTermHint,
                       errorText: _addError,
                       isDense: true,
-                      border: const OutlineInputBorder(),
                     ),
                   ),
                 ),
@@ -560,7 +599,6 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                       labelText: l.hotwordsAddNoteLabel,
                       hintText: l.hotwordsAddNoteHint,
                       isDense: true,
-                      border: const OutlineInputBorder(),
                     ),
                   ),
                 ),
@@ -579,7 +617,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
             Text(
               l.hotwordsBulkLabel,
               style: AppType.secondary.copyWith(
-                color: AppColors.textSecondary,
+                color: context.appColors.textSecondary,
               ),
             ),
             const SizedBox(height: AppSpacing.xs),
@@ -595,7 +633,6 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                     decoration: InputDecoration(
                       hintText: l.hotwordsBulkHint,
                       isDense: true,
-                      border: const OutlineInputBorder(),
                     ),
                   ),
                 ),
@@ -623,7 +660,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                   l.hotwordsEmpty,
                   key: const ValueKey('hotwords-empty'),
                   style: AppType.secondary.copyWith(
-                    color: AppColors.textSecondary,
+                    color: context.appColors.textSecondary,
                   ),
                 ),
               )
@@ -634,7 +671,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                   l.hotwordsNoResults,
                   key: const ValueKey('hotwords-no-results'),
                   style: AppType.secondary.copyWith(
-                    color: AppColors.textSecondary,
+                    color: context.appColors.textSecondary,
                   ),
                 ),
               )

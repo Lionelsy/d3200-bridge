@@ -312,6 +312,7 @@ Future<_ScreenController> _pumpScreen(
         ),
         home: SettingsScreen(
           key: UniqueKey(),
+          initialCategory: SettingsCategory.speech,
           transcriptionModelStore: store,
           transcriptionEngineService: engine,
         ),

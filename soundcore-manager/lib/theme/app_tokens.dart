@@ -49,6 +49,400 @@ abstract final class AppPalette {
   static const grid = Color(0xFFD8D3C7);
 }
 
+/// Theme-aware palette exposed through [BuildContext.appColors].
+///
+/// [AppThemeColors.light] carries the exact Warm Editorial values of
+/// [AppPalette]; [AppThemeColors.dark] is the Warm Obsidian Studio palette
+/// (no pure black). Widgets should read colours from `context.appColors`
+/// rather than the legacy light-only [AppColors] snapshot.
+class AppThemeColors extends ThemeExtension<AppThemeColors> {
+  const AppThemeColors({
+    required this.bgWindow,
+    required this.bgSidebar,
+    required this.bgList,
+    required this.surface,
+    required this.surfaceAlt,
+    required this.hover,
+    required this.selected,
+    required this.border,
+    required this.borderStrong,
+    required this.borderInput,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.textMuted,
+    required this.iconMuted,
+    required this.accent,
+    required this.accentHover,
+    required this.accentSoft,
+    required this.focus,
+    required this.onAccent,
+    required this.record,
+    required this.onRecord,
+    required this.recordFill,
+    required this.success,
+    required this.successFill,
+    required this.warning,
+    required this.warningFill,
+    required this.danger,
+    required this.dangerFill,
+    required this.live,
+    required this.waveIdle,
+    required this.wavePlayed,
+    required this.grid,
+    required this.hero,
+    required this.onHero,
+    required this.onHeroMuted,
+    required this.waveOnHero,
+    required this.gradientBottom,
+    required this.liveHeroBg,
+    required this.liveHeroBorder,
+    required this.onLiveHero,
+    required this.onLiveHeroMuted,
+    required this.waveOnLiveHero,
+    required this.waveIdleOnLiveHero,
+    required this.liveHeroActionBg,
+    required this.liveHeroActionFg,
+  });
+
+  // Window / surfaces.
+  final Color bgWindow;
+  final Color bgSidebar;
+  final Color bgList;
+  final Color surface;
+  final Color surfaceAlt;
+  final Color hover;
+  final Color selected;
+  final Color gradientBottom;
+
+  // Lines.
+  final Color border;
+  final Color borderStrong;
+  final Color borderInput;
+
+  // Text and icons.
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color textMuted;
+  final Color iconMuted;
+
+  // Brand / interaction.
+  final Color accent;
+  final Color accentHover;
+  final Color accentSoft;
+  final Color focus;
+  final Color onAccent;
+
+  // Semantics.
+  final Color record;
+  final Color onRecord;
+  final Color recordFill;
+  final Color success;
+  final Color successFill;
+  final Color warning;
+  final Color warningFill;
+  final Color danger;
+  final Color dangerFill;
+
+  // Audio.
+  final Color live;
+  final Color waveIdle;
+  final Color wavePlayed;
+  final Color grid;
+
+  // Legacy hero (dark live band).
+  final Color hero;
+  final Color onHero;
+  final Color onHeroMuted;
+  final Color waveOnHero;
+
+  // Live-record hero material (theme-aware, softened in light mode).
+  final Color liveHeroBg;
+  final Color liveHeroBorder;
+  final Color onLiveHero;
+  final Color onLiveHeroMuted;
+  final Color waveOnLiveHero;
+  final Color waveIdleOnLiveHero;
+  final Color liveHeroActionBg;
+  final Color liveHeroActionFg;
+
+  // Legacy surface / semantic aliases kept for source compatibility.
+  Color get bg => bgWindow;
+  Color get bgElevated => surface;
+  Color get bgCard => surface;
+  Color get bgCardHover => hover;
+  Color get gradientTop => bgWindow;
+  Color get borderFocus => focus;
+  Color get mint => success;
+  Color get amber => warning;
+  Color get coral => danger;
+  Color get violet => accent;
+  Color get accentFill => accent;
+  Color get accentText => accent;
+  Color get mintText => success;
+  Color get amberText => warning;
+  Color get coralText => danger;
+  List<BoxShadow> get cardShadow => const <BoxShadow>[];
+
+  static const AppThemeColors light = AppThemeColors(
+    bgWindow: AppPalette.bgWindow,
+    bgSidebar: AppPalette.bgSidebar,
+    bgList: AppPalette.bgList,
+    surface: AppPalette.surface,
+    surfaceAlt: AppPalette.surfaceAlt,
+    hover: AppPalette.hover,
+    selected: AppPalette.selected,
+    border: AppPalette.border,
+    borderStrong: AppPalette.borderStrong,
+    borderInput: AppPalette.borderInput,
+    textPrimary: AppPalette.textPrimary,
+    textSecondary: AppPalette.textSecondary,
+    textMuted: AppPalette.textMuted,
+    iconMuted: AppPalette.iconMuted,
+    accent: AppPalette.accent,
+    accentHover: AppPalette.accentHover,
+    accentSoft: AppPalette.accentSoft,
+    focus: AppPalette.focus,
+    onAccent: Color(0xFFFFFFFF),
+    record: AppPalette.record,
+    onRecord: Color(0xFFFFFFFF),
+    recordFill: AppPalette.recordFill,
+    success: AppPalette.success,
+    successFill: AppPalette.successFill,
+    warning: AppPalette.warning,
+    warningFill: AppPalette.warningFill,
+    danger: AppPalette.danger,
+    dangerFill: AppPalette.dangerFill,
+    live: AppPalette.live,
+    waveIdle: AppPalette.waveIdle,
+    wavePlayed: AppPalette.wavePlayed,
+    grid: AppPalette.grid,
+    hero: AppPalette.hero,
+    onHero: AppPalette.onHero,
+    onHeroMuted: AppPalette.onHeroMuted,
+    waveOnHero: AppPalette.waveOnHero,
+    gradientBottom: Color(0xFFF2F0EA),
+    liveHeroBg: Color(0xFFEAF2F1),
+    liveHeroBorder: Color(0xFFD2E1DF),
+    onLiveHero: Color(0xFF163E42),
+    onLiveHeroMuted: Color(0xFF4A6A6D),
+    waveOnLiveHero: Color(0xFF1A6E76),
+    waveIdleOnLiveHero: Color(0xFFA6BFBD),
+    liveHeroActionBg: Color(0xFFD7E8E6),
+    liveHeroActionFg: Color(0xFF15565C),
+  );
+
+  /// Warm Obsidian Studio — dark warm-grey surfaces with a teal accent.
+  static const AppThemeColors dark = AppThemeColors(
+    bgWindow: Color(0xFF171816),
+    bgSidebar: Color(0xFF1E201D),
+    bgList: Color(0xFF1B1D1A),
+    surface: Color(0xFF252824),
+    surfaceAlt: Color(0xFF2C302B),
+    hover: Color(0xFF323630),
+    selected: Color(0xFF1E3538),
+    border: Color(0xFF333832),
+    borderStrong: Color(0xFF474D45),
+    borderInput: Color(0xFF60675E),
+    textPrimary: Color(0xFFE8E6DF),
+    textSecondary: Color(0xFFA8ACA2),
+    textMuted: Color(0xFF8A8E85),
+    iconMuted: Color(0xFF7E837A),
+    accent: Color(0xFF38AEB4),
+    accentHover: Color(0xFF4AC1C7),
+    accentSoft: Color(0xFF1A3639),
+    focus: Color(0xFF38AEB4),
+    onAccent: Color(0xFF0B1F20),
+    record: Color(0xFFE25B5E),
+    onRecord: Color(0xFF1B0C0D),
+    recordFill: Color(0xFF3B2022),
+    success: Color(0xFF3DB88B),
+    successFill: Color(0xFF1C352B),
+    warning: Color(0xFFE5A946),
+    warningFill: Color(0xFF3A2E1A),
+    danger: Color(0xFFE56B6F),
+    dangerFill: Color(0xFF3B2123),
+    live: Color(0xFF2EC4C4),
+    waveIdle: Color(0xFF6D736B),
+    wavePlayed: Color(0xFF38AEB4),
+    grid: Color(0xFF313630),
+    hero: Color(0xFF1E2E30),
+    onHero: Color(0xFFEDF4F3),
+    onHeroMuted: Color(0xFFA6C6C4),
+    waveOnHero: Color(0xFF6FD6D0),
+    gradientBottom: Color(0xFF191B18),
+    liveHeroBg: Color(0xFF1E2E30),
+    liveHeroBorder: Color(0xFF2B4345),
+    onLiveHero: Color(0xFFEDF4F3),
+    onLiveHeroMuted: Color(0xFFA6C6C4),
+    waveOnLiveHero: Color(0xFF6FD6D0),
+    waveIdleOnLiveHero: Color(0xFF6D736B),
+    liveHeroActionBg: Color(0xFF2A4244),
+    liveHeroActionFg: Color(0xFFEDF4F3),
+  );
+
+  @override
+  AppThemeColors copyWith({
+    Color? bgWindow,
+    Color? bgSidebar,
+    Color? bgList,
+    Color? surface,
+    Color? surfaceAlt,
+    Color? hover,
+    Color? selected,
+    Color? border,
+    Color? borderStrong,
+    Color? borderInput,
+    Color? textPrimary,
+    Color? textSecondary,
+    Color? textMuted,
+    Color? iconMuted,
+    Color? accent,
+    Color? accentHover,
+    Color? accentSoft,
+    Color? focus,
+    Color? onAccent,
+    Color? record,
+    Color? onRecord,
+    Color? recordFill,
+    Color? success,
+    Color? successFill,
+    Color? warning,
+    Color? warningFill,
+    Color? danger,
+    Color? dangerFill,
+    Color? live,
+    Color? waveIdle,
+    Color? wavePlayed,
+    Color? grid,
+    Color? hero,
+    Color? onHero,
+    Color? onHeroMuted,
+    Color? waveOnHero,
+    Color? gradientBottom,
+    Color? liveHeroBg,
+    Color? liveHeroBorder,
+    Color? onLiveHero,
+    Color? onLiveHeroMuted,
+    Color? waveOnLiveHero,
+    Color? waveIdleOnLiveHero,
+    Color? liveHeroActionBg,
+    Color? liveHeroActionFg,
+  }) {
+    return AppThemeColors(
+      bgWindow: bgWindow ?? this.bgWindow,
+      bgSidebar: bgSidebar ?? this.bgSidebar,
+      bgList: bgList ?? this.bgList,
+      surface: surface ?? this.surface,
+      surfaceAlt: surfaceAlt ?? this.surfaceAlt,
+      hover: hover ?? this.hover,
+      selected: selected ?? this.selected,
+      border: border ?? this.border,
+      borderStrong: borderStrong ?? this.borderStrong,
+      borderInput: borderInput ?? this.borderInput,
+      textPrimary: textPrimary ?? this.textPrimary,
+      textSecondary: textSecondary ?? this.textSecondary,
+      textMuted: textMuted ?? this.textMuted,
+      iconMuted: iconMuted ?? this.iconMuted,
+      accent: accent ?? this.accent,
+      accentHover: accentHover ?? this.accentHover,
+      accentSoft: accentSoft ?? this.accentSoft,
+      focus: focus ?? this.focus,
+      onAccent: onAccent ?? this.onAccent,
+      record: record ?? this.record,
+      onRecord: onRecord ?? this.onRecord,
+      recordFill: recordFill ?? this.recordFill,
+      success: success ?? this.success,
+      successFill: successFill ?? this.successFill,
+      warning: warning ?? this.warning,
+      warningFill: warningFill ?? this.warningFill,
+      danger: danger ?? this.danger,
+      dangerFill: dangerFill ?? this.dangerFill,
+      live: live ?? this.live,
+      waveIdle: waveIdle ?? this.waveIdle,
+      wavePlayed: wavePlayed ?? this.wavePlayed,
+      grid: grid ?? this.grid,
+      hero: hero ?? this.hero,
+      onHero: onHero ?? this.onHero,
+      onHeroMuted: onHeroMuted ?? this.onHeroMuted,
+      waveOnHero: waveOnHero ?? this.waveOnHero,
+      gradientBottom: gradientBottom ?? this.gradientBottom,
+      liveHeroBg: liveHeroBg ?? this.liveHeroBg,
+      liveHeroBorder: liveHeroBorder ?? this.liveHeroBorder,
+      onLiveHero: onLiveHero ?? this.onLiveHero,
+      onLiveHeroMuted: onLiveHeroMuted ?? this.onLiveHeroMuted,
+      waveOnLiveHero: waveOnLiveHero ?? this.waveOnLiveHero,
+      waveIdleOnLiveHero: waveIdleOnLiveHero ?? this.waveIdleOnLiveHero,
+      liveHeroActionBg: liveHeroActionBg ?? this.liveHeroActionBg,
+      liveHeroActionFg: liveHeroActionFg ?? this.liveHeroActionFg,
+    );
+  }
+
+  @override
+  AppThemeColors lerp(covariant ThemeExtension<AppThemeColors>? other, double t) {
+    if (other is! AppThemeColors || identical(this, other)) return this;
+    Color mix(Color a, Color b) => Color.lerp(a, b, t)!;
+    return AppThemeColors(
+      bgWindow: mix(bgWindow, other.bgWindow),
+      bgSidebar: mix(bgSidebar, other.bgSidebar),
+      bgList: mix(bgList, other.bgList),
+      surface: mix(surface, other.surface),
+      surfaceAlt: mix(surfaceAlt, other.surfaceAlt),
+      hover: mix(hover, other.hover),
+      selected: mix(selected, other.selected),
+      border: mix(border, other.border),
+      borderStrong: mix(borderStrong, other.borderStrong),
+      borderInput: mix(borderInput, other.borderInput),
+      textPrimary: mix(textPrimary, other.textPrimary),
+      textSecondary: mix(textSecondary, other.textSecondary),
+      textMuted: mix(textMuted, other.textMuted),
+      iconMuted: mix(iconMuted, other.iconMuted),
+      accent: mix(accent, other.accent),
+      accentHover: mix(accentHover, other.accentHover),
+      accentSoft: mix(accentSoft, other.accentSoft),
+      focus: mix(focus, other.focus),
+      onAccent: mix(onAccent, other.onAccent),
+      record: mix(record, other.record),
+      onRecord: mix(onRecord, other.onRecord),
+      recordFill: mix(recordFill, other.recordFill),
+      success: mix(success, other.success),
+      successFill: mix(successFill, other.successFill),
+      warning: mix(warning, other.warning),
+      warningFill: mix(warningFill, other.warningFill),
+      danger: mix(danger, other.danger),
+      dangerFill: mix(dangerFill, other.dangerFill),
+      live: mix(live, other.live),
+      waveIdle: mix(waveIdle, other.waveIdle),
+      wavePlayed: mix(wavePlayed, other.wavePlayed),
+      grid: mix(grid, other.grid),
+      hero: mix(hero, other.hero),
+      onHero: mix(onHero, other.onHero),
+      onHeroMuted: mix(onHeroMuted, other.onHeroMuted),
+      waveOnHero: mix(waveOnHero, other.waveOnHero),
+      gradientBottom: mix(gradientBottom, other.gradientBottom),
+      liveHeroBg: mix(liveHeroBg, other.liveHeroBg),
+      liveHeroBorder: mix(liveHeroBorder, other.liveHeroBorder),
+      onLiveHero: mix(onLiveHero, other.onLiveHero),
+      onLiveHeroMuted: mix(onLiveHeroMuted, other.onLiveHeroMuted),
+      waveOnLiveHero: mix(waveOnLiveHero, other.waveOnLiveHero),
+      waveIdleOnLiveHero: mix(waveIdleOnLiveHero, other.waveIdleOnLiveHero),
+      liveHeroActionBg: mix(liveHeroActionBg, other.liveHeroActionBg),
+      liveHeroActionFg: mix(liveHeroActionFg, other.liveHeroActionFg),
+    );
+  }
+}
+
+/// Reads the active [AppThemeColors] extension, falling back to the light
+/// palette for bare test MaterialApps that did not install [AppTheme.light].
+extension AppThemeColorsContext on BuildContext {
+  AppThemeColors get appColors {
+    final theme = Theme.of(this);
+    return theme.extension<AppThemeColors>() ??
+        (theme.brightness == Brightness.dark
+            ? AppThemeColors.dark
+            : AppThemeColors.light);
+  }
+}
+
 /// The only permitted spacing values: 2 / 4 / 8 / 12 / 16 / 24 / 32.
 ///
 /// Never introduce 5 / 6 / 10 / 14 / 18 / 20 / 28 as spacing (font sizes and
@@ -109,6 +503,10 @@ abstract final class AppRadius {
 }
 
 /// Visual-spec type ramp. Sizes are logical points; `height` is the ratio.
+///
+/// Text styles intentionally carry no `color`: they inherit the ambient
+/// [DefaultTextStyle] (which [AppTheme] colours from [AppThemeColors]), so the
+/// same [AppType] token renders correctly in both light and dark themes.
 abstract final class AppType {
   AppType._();
 
@@ -116,7 +514,6 @@ abstract final class AppType {
     fontSize: 22,
     height: 28 / 22,
     fontWeight: FontWeight.w600,
-    color: AppPalette.textPrimary,
     // The AppBar passes this style directly, so it does not inherit the
     // theme's font family. Keep a CJK fallback for hosts/headless renders
     // whose primary font lacks Chinese glyphs; macOS' default font already
@@ -128,35 +525,30 @@ abstract final class AppType {
     fontSize: 15,
     height: 20 / 15,
     fontWeight: FontWeight.w600,
-    color: AppPalette.textPrimary,
   );
 
   static const TextStyle rowTitle = TextStyle(
     fontSize: 13,
     height: 18 / 13,
     fontWeight: FontWeight.w600,
-    color: AppPalette.textPrimary,
   );
 
   static const TextStyle body = TextStyle(
     fontSize: 13,
     height: 19 / 13,
     fontWeight: FontWeight.w400,
-    color: AppPalette.textPrimary,
   );
 
   static const TextStyle secondary = TextStyle(
     fontSize: 12,
     height: 16 / 12,
     fontWeight: FontWeight.w400,
-    color: AppPalette.textSecondary,
   );
 
   static const TextStyle meta = TextStyle(
     fontSize: 11,
     height: 14 / 11,
     fontWeight: FontWeight.w500,
-    color: AppPalette.textMuted,
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
@@ -165,21 +557,18 @@ abstract final class AppType {
     height: 14 / 11,
     fontWeight: FontWeight.w600,
     letterSpacing: 0.4,
-    color: AppPalette.textSecondary,
   );
 
   static const TextStyle transcript = TextStyle(
     fontSize: 18,
     height: 29 / 18,
     fontWeight: FontWeight.w400,
-    color: AppPalette.textPrimary,
   );
 
   static const TextStyle timer = TextStyle(
     fontSize: 28,
     height: 32 / 28,
     fontWeight: FontWeight.w600,
-    color: AppPalette.textPrimary,
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
@@ -187,14 +576,12 @@ abstract final class AppType {
     fontSize: 26,
     height: 32 / 26,
     fontWeight: FontWeight.w600,
-    color: AppPalette.textPrimary,
   );
 
   static const TextStyle button = TextStyle(
     fontSize: 13,
     height: 18 / 13,
     fontWeight: FontWeight.w600,
-    color: AppPalette.textPrimary,
   );
 }
 

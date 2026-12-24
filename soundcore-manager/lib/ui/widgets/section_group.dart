@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 
 /// Flat grouping used by Device and Settings (visual spec §6.2 / §6.3).
@@ -19,7 +18,7 @@ class SectionGroup extends StatelessWidget {
       0,
       AppSpacing.lg,
     ),
-    this.borderColor = AppColors.border,
+    this.borderColor,
   });
 
   final Widget child;
@@ -27,14 +26,19 @@ class SectionGroup extends StatelessWidget {
   /// Inner padding; the default keeps the historical 12 / 16 rhythm.
   final EdgeInsetsGeometry padding;
 
-  /// Hairline colour. The danger group passes a translucent red.
-  final Color borderColor;
+  /// Hairline colour; null uses the theme border. The danger group passes a
+  /// translucent red.
+  final Color? borderColor;
 
   @override
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: borderColor)),
+        border: Border(
+          bottom: BorderSide(
+            color: borderColor ?? context.appColors.border,
+          ),
+        ),
       ),
       child: Padding(padding: padding, child: child),
     );

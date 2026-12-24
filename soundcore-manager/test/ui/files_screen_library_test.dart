@@ -561,12 +561,18 @@ void main() {
     final title = find.descendant(of: row, matching: find.text(label));
     final titleText = tester.widget<Text>(title.first);
     expect(titleText.maxLines, 1);
-    expect(titleText.style, AppType.rowTitle);
+    final titleStyle = titleText.style!;
+    expect(titleStyle.fontSize, AppType.rowTitle.fontSize);
+    expect(titleStyle.fontWeight, AppType.rowTitle.fontWeight);
+    expect(titleStyle.color, AppColors.textPrimary);
 
     final date = find.byKey(const ValueKey('recording-date-$path'));
     final dateText = tester.widget<Text>(date);
     expect(dateText.textAlign, TextAlign.end);
-    expect(dateText.style, AppType.meta);
+    final dateStyle = dateText.style!;
+    expect(dateStyle.fontSize, AppType.meta.fontSize);
+    expect(dateStyle.fontWeight, AppType.meta.fontWeight);
+    expect(dateStyle.color, AppColors.textMuted);
     final chevron = find.descendant(
       of: row,
       matching: find.byIcon(Icons.chevron_right_rounded),

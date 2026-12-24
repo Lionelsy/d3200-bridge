@@ -1,11 +1,5 @@
 part of '../settings_screen.dart';
 
-const TextStyle _localModelMetaStyle = TextStyle(
-  color: AppColors.textSecondary,
-  fontSize: 11,
-  height: 1.3,
-);
-
 const ButtonStyle _localModelActionStyle = ButtonStyle(
   minimumSize: WidgetStatePropertyAll(Size(0, AppLayout.controlMd)),
   padding: WidgetStatePropertyAll(
@@ -602,8 +596,8 @@ class _AsrSectionState extends State<_AsrSection> {
                 key: const ValueKey(
                   'settings-asr-local-delete-in-use-warning',
                 ),
-                style: const TextStyle(
-                  color: AppColors.warning,
+                style: TextStyle(
+                  color: context.appColors.warning,
                   fontSize: 12,
                   height: 1.3,
                 ),
@@ -989,8 +983,8 @@ class _AsrSectionState extends State<_AsrSection> {
             child: Text(
               l.settingsAsrProfileUnsupportedSchema,
               key: const ValueKey('settings-asr-profiles-unsupported'),
-              style: const TextStyle(
-                color: AppColors.warning,
+              style: TextStyle(
+                color: context.appColors.warning,
                 fontSize: 12,
                 height: 1.3,
               ),
@@ -1002,8 +996,8 @@ class _AsrSectionState extends State<_AsrSection> {
             child: Text(
               l.settingsAsrProfileCorrupt,
               key: const ValueKey('settings-asr-profiles-corrupt'),
-              style: const TextStyle(
-                color: AppColors.warning,
+              style: TextStyle(
+                color: context.appColors.warning,
                 fontSize: 12,
                 height: 1.3,
               ),
@@ -1018,8 +1012,8 @@ class _AsrSectionState extends State<_AsrSection> {
                 Text(
                   l.settingsAsrProfileBlocked,
                   key: const ValueKey('settings-asr-profiles-blocked'),
-                  style: const TextStyle(
-                    color: AppColors.warning,
+                  style: TextStyle(
+                    color: context.appColors.warning,
                     fontSize: 12,
                     height: 1.3,
                   ),
@@ -1061,8 +1055,8 @@ class _AsrSectionState extends State<_AsrSection> {
       maintainState: true,
       title: Text(
         l.settingsAsrAdvancedOptions,
-        style: const TextStyle(
-          color: AppColors.textSecondary,
+        style: TextStyle(
+          color: context.appColors.textSecondary,
           fontSize: 12,
           fontWeight: FontWeight.w600,
           height: 1.3,
@@ -1088,27 +1082,33 @@ class _AsrSectionState extends State<_AsrSection> {
             const SizedBox(height: AppSpacing.xxs),
             Text(
               l.settingsAsrLocalMirrorHelp,
-              style: const TextStyle(
-                color: AppColors.textMuted,
+              style: TextStyle(
+                color: context.appColors.textMuted,
                 fontSize: 11,
                 height: 1.3,
               ),
             ),
             const SizedBox(height: AppSpacing.sm),
-            _AsrField(
-              key: const ValueKey('settings-asr-local-idle-seconds'),
-              controller: _localIdleSeconds,
-              label: l.settingsAsrLocalIdleLabel,
-              hint: l.asrSettingsDefaultHint(
-                AsrLocalEngineOptions.defaultIdleTimeoutSeconds,
+            Align(
+              alignment: Alignment.centerLeft,
+              child: SizedBox(
+                width: 140,
+                child: _AsrField(
+                  key: const ValueKey('settings-asr-local-idle-seconds'),
+                  controller: _localIdleSeconds,
+                  label: l.settingsAsrLocalIdleLabel,
+                  hint: l.asrSettingsDefaultHint(
+                    AsrLocalEngineOptions.defaultIdleTimeoutSeconds,
+                  ),
+                  keyboardType: TextInputType.number,
+                  errorText: _localIdleError,
+                  onChanged: (_) {
+                    setState(() {
+                      if (_localIdleError != null) _localIdleError = null;
+                    });
+                  },
+                ),
               ),
-              keyboardType: TextInputType.number,
-              errorText: _localIdleError,
-              onChanged: (_) {
-                setState(() {
-                  if (_localIdleError != null) _localIdleError = null;
-                });
-              },
             ),
             if (supportsContext) ...[
               const SizedBox(height: AppSpacing.sm),
@@ -1123,8 +1123,8 @@ class _AsrSectionState extends State<_AsrSection> {
               Text(
                 l.settingsAsrLocalContextHelp,
                 key: const ValueKey('settings-asr-local-context-help'),
-                style: const TextStyle(
-                  color: AppColors.textMuted,
+                style: TextStyle(
+                  color: context.appColors.textMuted,
                   fontSize: 11,
                   height: 1.3,
                 ),
@@ -1177,8 +1177,8 @@ class _AsrSectionState extends State<_AsrSection> {
           Text(
             l.settingsAsrLocalModelUpgraded,
             key: const ValueKey('settings-asr-local-model-upgraded'),
-            style: const TextStyle(
-              color: AppColors.warning,
+            style: TextStyle(
+              color: context.appColors.warning,
               fontSize: 12,
               height: 1.3,
             ),
@@ -1243,8 +1243,8 @@ class _AsrSectionState extends State<_AsrSection> {
               Text(
                 l.settingsAsrLocalStatusReady,
                 key: const ValueKey('settings-asr-local-ready-status'),
-                style: const TextStyle(
-                  color: AppColors.success,
+                style: TextStyle(
+                  color: context.appColors.success,
                   fontSize: 12,
                   height: 1.3,
                   fontWeight: FontWeight.w600,
@@ -1315,8 +1315,8 @@ class _AsrSectionState extends State<_AsrSection> {
                       overflow: TextOverflow.ellipsis,
                       maxLines: 1,
                       textAlign: TextAlign.end,
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
+                      style: TextStyle(
+                        color: context.appColors.textSecondary,
                         fontSize: 12,
                         height: 1.3,
                       ),
@@ -1340,8 +1340,8 @@ class _AsrSectionState extends State<_AsrSection> {
             Text(
               _localStatusLabel(defaultModel, defaultState, l),
               key: ValueKey('settings-asr-local-status-${defaultModel.id}'),
-              style: const TextStyle(
-                color: AppColors.textSecondary,
+              style: TextStyle(
+                color: context.appColors.textSecondary,
                 fontSize: 12,
                 height: 1.3,
                 fontWeight: FontWeight.w600,
@@ -1392,8 +1392,8 @@ class _AsrSectionState extends State<_AsrSection> {
               Text(
                 _localModelErrorText(defaultState.error, l),
                 key: ValueKey('settings-asr-local-error-${defaultModel.id}'),
-                style: const TextStyle(
-                  color: AppColors.danger,
+                style: TextStyle(
+                  color: context.appColors.danger,
                   fontSize: 12,
                   height: 1.3,
                 ),
@@ -1423,8 +1423,8 @@ class _AsrSectionState extends State<_AsrSection> {
                 Text(
                   l.settingsAsrLocalEngineStatus(stateLabel),
                   key: const ValueKey('settings-asr-local-engine-status'),
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
+                  style: TextStyle(
+                    color: context.appColors.textSecondary,
                     fontSize: 12,
                     height: 1.3,
                   ),
@@ -1537,18 +1537,18 @@ class _AsrSectionState extends State<_AsrSection> {
     final Color color;
     if (!supported) {
       label = l.settingsAsrUnsupportedProfile;
-      color = AppColors.warning;
+      color = context.appColors.warning;
     } else {
       final status = c.statusFor(profile.id);
       if (status != AsrProfileCredentialStatus.complete) {
         label = l.settingsAsrStatusCredentialMissing;
-        color = AppColors.warning;
+        color = context.appColors.warning;
       } else if (profile.hasVerifiedAt) {
         label = l.settingsAsrStatusVerified;
-        color = AppColors.textSecondary;
+        color = context.appColors.textSecondary;
       } else {
         label = l.settingsAsrStatusUnverified;
-        color = AppColors.textSecondary;
+        color = context.appColors.textSecondary;
       }
     }
     return Text(
@@ -1588,7 +1588,7 @@ class _AsrSectionState extends State<_AsrSection> {
             icon: Icon(
               selected ? Icons.radio_button_checked : Icons.radio_button_off,
               size: 20,
-              color: selected ? AppColors.accent : AppColors.textMuted,
+              color: selected ? context.appColors.accent : context.appColors.textMuted,
             ),
             constraints: const BoxConstraints.tightFor(
               width: AppLayout.controlMd,
@@ -1603,7 +1603,7 @@ class _AsrSectionState extends State<_AsrSection> {
               children: [
                 Text(
                   title,
-                  style: AppType.rowTitle,
+                  style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -1687,7 +1687,7 @@ class _AsrSectionState extends State<_AsrSection> {
             child: Text(
               l.settingsAsrNoProfiles,
               key: const ValueKey('settings-asr-no-profiles'),
-              style: AppType.secondary,
+              style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
             ),
           )
         else
@@ -1695,7 +1695,7 @@ class _AsrSectionState extends State<_AsrSection> {
             key: const ValueKey('settings-asr-profile-list'),
             decoration: BoxDecoration(
               borderRadius: AppRadius.controlBorder,
-              border: Border.all(color: AppColors.border),
+              border: Border.all(color: context.appColors.border),
             ),
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
             child: Column(
@@ -1744,7 +1744,7 @@ class _AsrSectionState extends State<_AsrSection> {
           key: const ValueKey('settings-asr-auto-switch'),
           title: l.asrSettingsSwitchTitle,
           subtitle: l.settingsAsrAutoSubtitle,
-          subtitleColor: AppColors.textSecondary,
+          subtitleColor: context.appColors.textSecondary,
           value: c.enabled,
           onChanged: (c.enabled || availability.available) ? onToggle : null,
         ),
@@ -1753,8 +1753,8 @@ class _AsrSectionState extends State<_AsrSection> {
           Text(
             reason,
             key: const ValueKey('settings-asr-auto-reason'),
-            style: const TextStyle(
-              color: AppColors.textSecondary,
+            style: TextStyle(
+              color: context.appColors.textSecondary,
               fontSize: 12,
               height: 1.3,
             ),
@@ -1846,8 +1846,8 @@ class _AsrSectionState extends State<_AsrSection> {
                           Text(
                             l.settingsAsrOffNote,
                             key: const ValueKey('settings-asr-off-note'),
-                            style: const TextStyle(
-                              color: AppColors.textSecondary,
+                            style: TextStyle(
+                              color: context.appColors.textSecondary,
                               fontSize: 12,
                               height: 1.3,
                             ),
@@ -1939,8 +1939,8 @@ class _AsrTestResultPanel extends StatelessWidget {
             child: SingleChildScrollView(
               child: SelectableText(
                 text,
-                style: const TextStyle(
-                  color: AppColors.textPrimary,
+                style: TextStyle(
+                  color: context.appColors.textPrimary,
                   fontSize: 13,
                   height: 1.35,
                 ),
@@ -1951,7 +1951,7 @@ class _AsrTestResultPanel extends StatelessWidget {
           Text(
             result.message,
             style: TextStyle(
-              color: success ? AppColors.textSecondary : AppColors.warning,
+              color: success ? context.appColors.textSecondary : context.appColors.warning,
               fontSize: 12,
               height: 1.3,
             ),
@@ -1961,8 +1961,8 @@ class _AsrTestResultPanel extends StatelessWidget {
             padding: const EdgeInsets.only(top: AppSpacing.xxs),
             child: Text(
               context.l10n.asrSettingsTestResultHint,
-              style: const TextStyle(
-                color: AppColors.textMuted,
+              style: TextStyle(
+                color: context.appColors.textMuted,
                 fontSize: 12,
                 height: 1.3,
               ),

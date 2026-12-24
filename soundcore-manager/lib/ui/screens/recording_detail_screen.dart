@@ -251,7 +251,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                 onPressed: () => Navigator.pop(dialogContext, true),
                 child: Text(
                   dialogL.libraryDelete,
-                  style: const TextStyle(color: AppColors.coral),
+                  style: TextStyle(color: context.appColors.coral),
                 ),
               ),
             ],
@@ -570,7 +570,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                       recording.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppType.pageTitle,
+                      style: AppType.pageTitle.copyWith(color: context.appColors.textPrimary),
                     ),
                   ),
                   const SizedBox(height: AppSpacing.xs),
@@ -578,7 +578,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                     _detailMeta(recording, state, duration: duration),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppType.meta,
+                    style: AppType.meta.copyWith(color: context.appColors.textMuted),
                   ),
                 ],
               ),
@@ -695,7 +695,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                 _detailMeta(recording, takeState, duration: headerDuration),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: AppType.meta,
+                style: AppType.meta.copyWith(color: context.appColors.textMuted),
               ),
             ),
           ),
@@ -739,7 +739,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                         recordingDetailHeaderLabel(takeState, l10n: l),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: AppColors.textSecondary),
+                        style: TextStyle(color: context.appColors.textSecondary),
                       ),
                     ),
                   if (!_showTranslation && hasSegments) ...[
@@ -900,11 +900,11 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
             // 1 px separator (§5.4): the opaque Material below must not paint
             // over it, so the border lives on the outer Container and the
             // Material is inset by the border's top edge.
-            decoration: const BoxDecoration(
-              border: Border(top: BorderSide(color: AppColors.border)),
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: context.appColors.border)),
             ),
             child: Material(
-              color: AppColors.bgCard,
+              color: context.appColors.bgCard,
               child: SafeArea(
                 top: false,
                 child: _detailColumn(
@@ -932,7 +932,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
         onKeyEvent: _handleDetailKey,
         child: Container(
           key: ValueKey('recording-detail-${widget.reference.key}'),
-          color: AppColors.bg,
+          color: context.appColors.bg,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -964,7 +964,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
       onKeyEvent: _handleDetailKey,
       child: Scaffold(
         key: ValueKey('recording-detail-${widget.reference.key}'),
-        backgroundColor: AppColors.bg,
+        backgroundColor: context.appColors.bg,
         appBar: AppBar(
           // The implicit leading would keep its own 56 pt slot; both branches
           // below own the slot so the title lands on the content edge.
@@ -1088,6 +1088,87 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
   }
 }
 
+/// Restrained breathing record dot for the live hero.
+///
+/// The pulse only runs while a take is actually live and the platform has
+/// not asked for reduced motion; otherwise the dot renders static.
+class _BreathingDot extends StatefulWidget {
+  const _BreathingDot({
+    required this.active,
+    required this.color,
+    required this.diameter,
+  });
+
+  final bool active;
+  final Color color;
+  final double diameter;
+
+  @override
+  State<_BreathingDot> createState() => _BreathingDotState();
+}
+
+class _BreathingDotState extends State<_BreathingDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  );
+  late final Animation<double> _opacity = Tween<double>(
+    begin: 0.5,
+    end: 1.0,
+  ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
+  late final Animation<double> _scale = Tween<double>(
+    begin: 0.86,
+    end: 1.12,
+  ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
+
+  bool get _reduceMotion => MediaQuery.disableAnimationsOf(context);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant _BreathingDot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncAnimation();
+  }
+
+  void _syncAnimation() {
+    if (widget.active && !_reduceMotion) {
+      if (!_controller.isAnimating) {
+        _controller.repeat(reverse: true);
+      }
+    } else {
+      _controller.stop();
+      _controller.value = 1;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dot = Container(
+      key: const ValueKey('recording-detail-live-dot'),
+      width: widget.diameter,
+      height: widget.diameter,
+      decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle),
+    );
+    if (!widget.active || _reduceMotion) return dot;
+    return FadeTransition(
+      opacity: _opacity,
+      child: ScaleTransition(scale: _scale, child: dot),
+    );
+  }
+}
+
 /// Live hero shown while an embedded detail pane owns a live take.
 ///
 /// A leaf-only 1 Hz clock: the timer runs only while the controller reports a
@@ -1201,8 +1282,11 @@ class _EmbeddedLiveHeroState extends State<_EmbeddedLiveHero>
       maximumSize: const Size.square(AppLayout.controlMd),
       padding: EdgeInsets.zero,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      backgroundColor: Colors.white.withValues(alpha: 0.14),
-      foregroundColor: Colors.white,
+      backgroundColor: context.appColors.liveHeroActionBg,
+      foregroundColor: context.appColors.liveHeroActionFg,
+      disabledForegroundColor: context.appColors.liveHeroActionFg.withValues(
+        alpha: AppOpacity.disabled,
+      ),
       shape: const RoundedRectangleBorder(
         borderRadius: AppRadius.controlBorder,
       ),
@@ -1225,10 +1309,17 @@ class _EmbeddedLiveHeroState extends State<_EmbeddedLiveHero>
     final showStop = c.connected && (c.recording || c.recordingPaused);
     final showActions = showPause || showStop;
 
+    final colors = context.appColors;
+    final breathing = c.recording && !c.recordingPaused && visible;
     return Container(
       key: const ValueKey('recording-detail-live-hero'),
       constraints: const BoxConstraints(minHeight: AppLayout.liveHeroHeight),
-      color: AppColors.hero,
+      decoration: BoxDecoration(
+        color: colors.liveHeroBg,
+        border: Border(
+          bottom: BorderSide(color: colors.liveHeroBorder, width: 1),
+        ),
+      ),
       padding: const EdgeInsets.all(AppSpacing.md),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -1251,13 +1342,10 @@ class _EmbeddedLiveHeroState extends State<_EmbeddedLiveHero>
             children: [
               Row(
                 children: [
-                  Container(
-                    width: _liveDotDiameter,
-                    height: _liveDotDiameter,
-                    decoration: const BoxDecoration(
-                      color: AppColors.record,
-                      shape: BoxShape.circle,
-                    ),
+                  _BreathingDot(
+                    active: breathing,
+                    color: colors.record,
+                    diameter: _liveDotDiameter,
                   ),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
@@ -1271,8 +1359,8 @@ class _EmbeddedLiveHeroState extends State<_EmbeddedLiveHero>
                             recording.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
+                            style: TextStyle(
+                              color: colors.onLiveHero,
                               fontSize: 15,
                               height: 20 / 15,
                               fontWeight: FontWeight.w600,
@@ -1287,7 +1375,7 @@ class _EmbeddedLiveHeroState extends State<_EmbeddedLiveHero>
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppType.meta.copyWith(
-                            color: Colors.white.withValues(alpha: 0.72),
+                            color: colors.onLiveHeroMuted,
                           ),
                         ),
                       ],
@@ -1305,7 +1393,7 @@ class _EmbeddedLiveHeroState extends State<_EmbeddedLiveHero>
                           maxLines: 1,
                           softWrap: false,
                           style: AppType.timer.copyWith(
-                            color: AppColors.onHero,
+                            color: colors.onLiveHero,
                           ),
                         ),
                       ),
@@ -1337,10 +1425,8 @@ class _EmbeddedLiveHeroState extends State<_EmbeddedLiveHero>
                   alignment: Alignment.centerLeft,
                   child: LiveLevelBars(
                     level: c.liveInputLevel,
-                    activeColor: AppColors.waveOnHero,
-                    idleColor: Colors.white.withValues(
-                      alpha: AppOpacity.idleWave,
-                    ),
+                    activeColor: colors.waveOnLiveHero,
+                    idleColor: colors.waveIdleOnLiveHero,
                   ),
                 ),
               ),
@@ -1418,7 +1504,7 @@ class _DeviceDeleteStatusLine extends StatelessWidget {
     final unresolved =
         status.stage == DeviceDeleteStage.pending ||
         status.stage == DeviceDeleteStage.unknown;
-    final color = unresolved ? AppColors.warning : AppColors.textSecondary;
+    final color = unresolved ? context.appColors.warning : context.appColors.textSecondary;
     return _detailColumn(
       key: const ValueKey('device-delete-status'),
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
@@ -1504,7 +1590,7 @@ class _LocalTranscriptionStatus extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppType.meta.copyWith(
-                      color: AppColors.textSecondary,
+                      color: context.appColors.textSecondary,
                     ),
                   ),
                 ),
@@ -1538,7 +1624,7 @@ class _EncryptedRawNotice extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       key: const ValueKey('recording-detail-encrypted-raw'),
-      color: AppColors.bgCard,
+      color: context.appColors.bgCard,
       child: SafeArea(
         top: false,
         child: Padding(
@@ -1553,7 +1639,7 @@ class _EncryptedRawNotice extends StatelessWidget {
               child: Text(
                 context.l10n.detailEncryptedRawNotice,
                 textAlign: TextAlign.center,
-                style: AppType.meta.copyWith(color: AppColors.textSecondary),
+                style: AppType.meta.copyWith(color: context.appColors.textSecondary),
               ),
             ),
           ),
@@ -1564,6 +1650,112 @@ class _EncryptedRawNotice extends StatelessWidget {
 }
 
 /// Paragraphs are created lazily, with independent source/translation positions.
+/// One transcript segment row: timestamp pill, reading text, active and hover
+/// backgrounds. The hover highlight is local state only (no controller
+/// notification).
+class _TranscriptSegmentRow extends StatefulWidget {
+  const _TranscriptSegmentRow({
+    required this.segment,
+    required this.index,
+    required this.active,
+    required this.showTimestamps,
+    required this.onSegmentTap,
+  });
+
+  final TranscriptSegment segment;
+  final int index;
+  final bool active;
+  final bool showTimestamps;
+  final ValueChanged<TranscriptSegment>? onSegmentTap;
+
+  @override
+  State<_TranscriptSegmentRow> createState() => _TranscriptSegmentRowState();
+}
+
+class _TranscriptSegmentRowState extends State<_TranscriptSegmentRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final timestamp = formatSegmentTimestamp(widget.segment.startMs);
+    final row = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (widget.showTimestamps) ...[
+          SizedBox(
+            width: 48,
+            child: TextButton(
+              key: ValueKey('transcript-segment-timestamp-${widget.index}'),
+              onPressed: widget.onSegmentTap == null
+                  ? null
+                  : () => widget.onSegmentTap!(widget.segment),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.xs,
+                  vertical: 3,
+                ),
+                minimumSize: const Size(0, 0),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                alignment: Alignment.topLeft,
+                foregroundColor: widget.active
+                    ? colors.accent
+                    : colors.textSecondary,
+                backgroundColor: colors.surfaceAlt,
+                disabledForegroundColor: colors.textMuted,
+                disabledBackgroundColor: colors.surfaceAlt,
+                shape: const RoundedRectangleBorder(
+                  borderRadius: AppRadius.chipBorder,
+                ),
+                textStyle: const TextStyle(
+                  fontFamily: 'Menlo',
+                  fontFamilyFallback: ['monospace'],
+                  fontSize: 13,
+                  height: 1.4,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              child: Text(timestamp),
+            ),
+          ),
+          const SizedBox(width: AppSpacing.md),
+        ],
+        Expanded(
+          child: Text(
+            widget.segment.text,
+            style: TextStyle(
+              fontSize: 18,
+              height: 1.65,
+              color: colors.textPrimary,
+            ),
+          ),
+        ),
+      ],
+    );
+    final decoration = widget.active
+        ? BoxDecoration(
+            color: colors.accentSoft,
+            borderRadius: AppRadius.rowBorder,
+          )
+        : _hovered
+        ? BoxDecoration(
+            color: colors.hover,
+            borderRadius: AppRadius.rowBorder,
+          )
+        : null;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Container(
+        key: ValueKey('transcript-segment-${widget.index}'),
+        decoration: decoration,
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+        child: row,
+      ),
+    );
+  }
+}
+
 class RecordingTextReader extends StatefulWidget {
   const RecordingTextReader({
     super.key,
@@ -1670,70 +1862,22 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
     int index,
     bool active,
   ) {
-    final timestamp = formatSegmentTimestamp(segment.startMs);
-    final row = Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (widget.showTimestamps) ...[
-          SizedBox(
-            width: 48,
-            child: TextButton(
-              key: ValueKey('transcript-segment-timestamp-$index'),
-              onPressed: widget.onSegmentTap == null
-                  ? null
-                  : () => widget.onSegmentTap!(segment),
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                minimumSize: const Size(0, 0),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                alignment: Alignment.topLeft,
-                foregroundColor: AppColors.accent,
-                disabledForegroundColor: AppColors.textMuted,
-                textStyle: const TextStyle(
-                  fontFamily: 'Menlo',
-                  fontFamilyFallback: ['monospace'],
-                  fontSize: 13,
-                  height: 1.4,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              child: Text(timestamp),
-            ),
-          ),
-          const SizedBox(width: AppSpacing.md),
-        ],
-        Expanded(
-          child: Text(
-            segment.text,
-            style: const TextStyle(
-              fontSize: 18,
-              height: 1.65,
-              color: AppColors.textPrimary,
-            ),
-          ),
-        ),
-      ],
-    );
-    return Container(
-      key: ValueKey('transcript-segment-$index'),
-      decoration: active
-          ? const BoxDecoration(
-              color: AppColors.accentSoft,
-              borderRadius: AppRadius.rowBorder,
-            )
-          : null,
-      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-      child: row,
+    return _TranscriptSegmentRow(
+      segment: segment,
+      index: index,
+      active: active,
+      showTimestamps: widget.showTimestamps,
+      onSegmentTap: widget.onSegmentTap,
     );
   }
 
   Widget _buildDraft(String draft) => Text(
     draft,
     key: const ValueKey('transcript-live-draft'),
-    style: const TextStyle(
+    style: TextStyle(
       fontSize: 18,
       height: 1.65,
-      color: AppColors.textSecondary,
+      color: context.appColors.textSecondary,
       fontStyle: FontStyle.italic,
     ),
   );
@@ -1792,10 +1936,10 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
         } else {
           child = Text(
             _paragraphs[contentIndex],
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 18,
               height: 1.65,
-              color: AppColors.textPrimary,
+              color: context.appColors.textPrimary,
             ),
           );
         }
@@ -1923,11 +2067,11 @@ class _LiveControls extends StatelessWidget {
     return Container(
       // Same 1 px top separator as the file transport: the border is painted
       // by the Container so the opaque Material cannot cover it.
-      decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: AppColors.border)),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: context.appColors.border)),
       ),
       child: Material(
-        color: AppColors.bgCard,
+        color: context.appColors.bgCard,
         child: SafeArea(
           top: false,
           child: Padding(
@@ -1940,7 +2084,7 @@ class _LiveControls extends StatelessWidget {
               children: [
                 Text(
                   label,
-                  style: const TextStyle(color: AppColors.textSecondary),
+                  style: TextStyle(color: context.appColors.textSecondary),
                 ),
                 if (showConnect)
                   FilledButton.icon(
@@ -1968,7 +2112,7 @@ class _LiveControls extends StatelessWidget {
                     key: const ValueKey('stop-recording'),
                     style: OutlinedButton.styleFrom(
                       // Recording transport, not destructive delete.
-                      foregroundColor: AppColors.record,
+                      foregroundColor: context.appColors.record,
                     ),
                     onPressed: busy ? null : c.stopRecord,
                     icon: const Icon(Icons.stop_rounded, size: 18),
@@ -2015,10 +2159,10 @@ class _EmptyRecording extends StatelessWidget {
           l10n: l,
         ),
         textAlign: TextAlign.center,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 16,
           height: 1.5,
-          color: AppColors.textSecondary,
+          color: context.appColors.textSecondary,
         ),
       ),
     );
@@ -2101,7 +2245,7 @@ class _DeviceDownload extends StatelessWidget {
                     : l.detailReceivedUnknownSize(
                         StorageSummary.formatBytes(ownProgress.received),
                       ),
-                style: AppType.meta,
+                style: AppType.meta.copyWith(color: context.appColors.textMuted),
               ),
             ],
             if (c.canCancelBleDownload) ...[

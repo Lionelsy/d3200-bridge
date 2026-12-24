@@ -36,7 +36,6 @@ import '../../state/device_delete_status.dart';
 import '../../state/export_catalog.dart';
 import '../../state/hotword_store.dart';
 import '../../state/recorder_controller.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import '../widgets/adaptive_segmented.dart';
 import '../widgets/app_page_scaffold.dart';
@@ -53,15 +52,24 @@ part 'settings_screen/asr_local_models_dialog.dart';
 part 'settings_screen/asr_profile_editor_dialog.dart';
 part 'settings_screen/settings_common.dart';
 
+/// Visual groups on the settings page.
+///
+/// The page shows one category at a time: wide windows (>= 720 pt) use a
+/// lightweight left rail and narrow windows a top capsule bar. Each category
+/// owns an independent scroll position.
+enum SettingsCategory { general, audioDevice, speech, storageDiagnostics }
+
 /// Recording settings apply to the next recording.
 ///
-/// Visual-spec layout (§6.3): a flat 「偏好设置」 page, max content 680.
-/// Preference [SectionGroup]s plus a diagnostics group for the bridge log.
-/// The page must never render a standalone 「设置」 (the navigation label owns
-/// that word) and never uses [SurfaceCard].
-class SettingsScreen extends StatelessWidget {
+/// Visual-spec layout (§6.3): a flat 「偏好设置」 page with a left category
+/// rail on wide windows and a top category bar on narrow ones. Preference
+/// [SectionGroup]s live inside four categories; the page must never render a
+/// standalone 「设置」 (the navigation label owns that word) and never uses
+/// [SurfaceCard].
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
+    this.initialCategory = SettingsCategory.general,
     this.bridgeLogFile,
     this.bridgeHealth,
     this.canAutoJoinProbe,
@@ -69,12 +77,19 @@ class SettingsScreen extends StatelessWidget {
     this.pickDiagnosticsDirectory,
     this.exportDiagnosticsBundle,
     this.quarantineDirectory,
+    this.exportsDirectory,
     this.openDirectoryPath,
     this.transcriptionModelStore,
     this.transcriptionEngineService,
   });
 
-  static const double _maxContentWidth = 680;
+  /// Category shown on first mount. Tests use it to open a specific group
+  /// without driving the navigation; production keeps the default.
+  final SettingsCategory initialCategory;
+
+  static const double _wideBreakpoint = 720;
+  static const double _railWidth = 180;
+  static const double _maxContentWidth = 660;
 
   /// Test seam: the log file the 诊断 row reads.
   ///
@@ -117,6 +132,10 @@ class SettingsScreen extends StatelessWidget {
   @visibleForTesting
   final Future<Directory> Function()? quarantineDirectory;
 
+  /// Test seam for resolving the local exports root.
+  @visibleForTesting
+  final Future<Directory> Function()? exportsDirectory;
+
   /// Test seam for opening a directory in the system file manager.
   @visibleForTesting
   final Future<bool> Function(String path)? openDirectoryPath;
@@ -132,11 +151,24 @@ class SettingsScreen extends StatelessWidget {
   final TranscriptionEngineService? transcriptionEngineService;
 
   @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  late SettingsCategory _category = widget.initialCategory;
+
+  void _selectCategory(SettingsCategory category) {
+    if (category == _category) return;
+    setState(() => _category = category);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l = context.l10n;
     return Selector<RecorderController, _SettingsScreenSnapshot>(
       selector: (_, c) => _SettingsScreenSnapshot(
         appLocale: c.appLocale,
+        appThemeMode: c.appThemeMode,
         autoTransferActive: c.autoTransferActive,
         autoRealtime: c.autoRealtime,
         audioProfile: c.audioProfile,
@@ -154,49 +186,317 @@ class SettingsScreen extends StatelessWidget {
     AppLocalizations l,
     _SettingsScreenSnapshot s,
   ) {
-    final c = context.read<RecorderController>();
     return AppPageScaffold(
       title: l.settingsPageTitle,
-      maxContentWidth: _maxContentWidth,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.xl,
-          AppSpacing.sm,
-          AppSpacing.xl,
-          AppSpacing.xl,
-        ),
-        children: [
-          SectionLabel(l.settingsSectionGeneral),
-          SectionGroup(
-            key: const ValueKey('settings-general-group'),
-            child: _LanguageRow(
-              value: s.appLocale,
-              onChanged: c.setAppLocale,
-            ),
-          ),
-          const SizedBox(height: AppSpacing.lg),
-          SectionLabel(l.settingsSectionTransfer),
-          SectionGroup(
-            key: const ValueKey('settings-transfer-group'),
-            child: Column(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= SettingsScreen._wideBreakpoint;
+          final content = _CategoryContent(
+            key: ValueKey('settings-content-${_category.name}'),
+            category: _category,
+            snapshot: s,
+            bridgeLogFile: widget.bridgeLogFile,
+            bridgeHealth: widget.bridgeHealth,
+            canAutoJoinProbe: widget.canAutoJoinProbe,
+            wifiCapabilityProbe: widget.wifiCapabilityProbe,
+            pickDiagnosticsDirectory: widget.pickDiagnosticsDirectory,
+            exportDiagnosticsBundle: widget.exportDiagnosticsBundle,
+            quarantineDirectory: widget.quarantineDirectory,
+            exportsDirectory: widget.exportsDirectory,
+            openDirectoryPath: widget.openDirectoryPath,
+            transcriptionModelStore: widget.transcriptionModelStore,
+            transcriptionEngineService: widget.transcriptionEngineService,
+          );
+          final animated = _CategoryTransition(
+            category: _category,
+            child: content,
+          );
+          if (wide) {
+            return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _SettingsSwitch(
-                  title: l.settingsAutoTransferTitle,
-                  subtitle: s.autoTransferActive
-                      ? l.settingsAutoTransferSubtitleActive
-                      : l.settingsAutoTransferSubtitleIdle,
-                  value: s.autoRealtime,
-                  onChanged: c.setAutoRealtime,
+                SizedBox(
+                  key: const ValueKey('settings-category-rail'),
+                  width: SettingsScreen._railWidth,
+                  child: _CategoryRail(
+                    category: _category,
+                    onSelected: _selectCategory,
+                  ),
                 ),
-                _AutoJoinSoftApRow(
-                  canAutoJoinProbe: canAutoJoinProbe,
-                  wifiCapabilityProbe: wifiCapabilityProbe,
+                Container(width: 1, color: context.appColors.border),
+                Expanded(child: animated),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _CategoryBar(
+                key: const ValueKey('settings-category-bar'),
+                category: _category,
+                onSelected: _selectCategory,
+              ),
+              Container(height: 1, color: context.appColors.border),
+              Expanded(child: animated),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// 120 ms gentle cross-fade between categories, disabled when the platform
+/// asks for reduced motion.
+class _CategoryTransition extends StatelessWidget {
+  const _CategoryTransition({required this.category, required this.child});
+
+  final SettingsCategory category;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.of(context).disableAnimations;
+    final duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 120);
+    return AnimatedSwitcher(
+      duration: duration,
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) {
+        final fade = FadeTransition(opacity: animation, child: child);
+        if (reduceMotion) return fade;
+        final offset = Tween<Offset>(
+          begin: const Offset(0, 0.008),
+          end: Offset.zero,
+        ).animate(animation);
+        return SlideTransition(position: offset, child: fade);
+      },
+      child: child,
+    );
+  }
+}
+
+({String label, IconData icon}) _categoryMeta(
+  SettingsCategory category,
+  AppLocalizations l,
+) {
+  return switch (category) {
+    SettingsCategory.general => (
+      label: l.settingsCategoryGeneral,
+      icon: Icons.tune_rounded,
+    ),
+    SettingsCategory.audioDevice => (
+      label: l.settingsCategoryAudioDevice,
+      icon: Icons.graphic_eq_rounded,
+    ),
+    SettingsCategory.speech => (
+      label: l.settingsCategorySpeech,
+      icon: Icons.record_voice_over_outlined,
+    ),
+    SettingsCategory.storageDiagnostics => (
+      label: l.settingsCategoryStorageDiagnostics,
+      icon: Icons.storage_rounded,
+    ),
+  };
+}
+
+class _CategoryNavItem extends StatelessWidget {
+  const _CategoryNavItem({
+    required this.category,
+    required this.selected,
+    required this.onTap,
+    this.compact = false,
+  });
+
+  final SettingsCategory category;
+  final bool selected;
+  final VoidCallback onTap;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final colors = context.appColors;
+    final meta = _categoryMeta(category, l);
+    final foreground = selected ? colors.accent : colors.textSecondary;
+    return Material(
+      color: selected ? colors.selected : Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: AppRadius.pillBorder),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: ValueKey('settings-nav-${category.name}'),
+        onTap: onTap,
+        hoverColor: colors.hover,
+        borderRadius: AppRadius.pillBorder,
+        child: SizedBox(
+          height: AppLayout.navItemHeight,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? AppSpacing.md : AppSpacing.sm,
+            ),
+            child: Row(
+              mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
+              children: [
+                Icon(meta.icon, size: 16, color: foreground),
+                const SizedBox(width: AppSpacing.sm),
+                Flexible(
+                  child: Text(
+                    meta.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppType.body.copyWith(
+                      color: foreground,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CategoryRail extends StatelessWidget {
+  const _CategoryRail({required this.category, required this.onSelected});
+
+  final SettingsCategory category;
+  final ValueChanged<SettingsCategory> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.sm,
+        AppSpacing.md,
+        AppSpacing.xl,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final item in SettingsCategory.values) ...[
+            _CategoryNavItem(
+              category: item,
+              selected: item == category,
+              onTap: () => onSelected(item),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CategoryBar extends StatelessWidget {
+  const _CategoryBar({
+    super.key,
+    required this.category,
+    required this.onSelected,
+  });
+
+  final SettingsCategory category;
+  final ValueChanged<SettingsCategory> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.xs,
+        AppSpacing.lg,
+        AppSpacing.xs,
+      ),
+      child: Row(
+        children: [
+          for (final item in SettingsCategory.values) ...[
+            _CategoryNavItem(
+              category: item,
+              selected: item == category,
+              compact: true,
+              onTap: () => onSelected(item),
+            ),
+            if (item != SettingsCategory.values.last)
+              const SizedBox(width: AppSpacing.xs),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CategoryContent extends StatelessWidget {
+  const _CategoryContent({
+    super.key,
+    required this.category,
+    required this.snapshot,
+    required this.bridgeLogFile,
+    required this.bridgeHealth,
+    required this.canAutoJoinProbe,
+    required this.wifiCapabilityProbe,
+    required this.pickDiagnosticsDirectory,
+    required this.exportDiagnosticsBundle,
+    required this.quarantineDirectory,
+    required this.exportsDirectory,
+    required this.openDirectoryPath,
+    required this.transcriptionModelStore,
+    required this.transcriptionEngineService,
+  });
+
+  final SettingsCategory category;
+  final _SettingsScreenSnapshot snapshot;
+  final File? bridgeLogFile;
+  final ValueListenable<BridgeHealth>? bridgeHealth;
+  final Future<bool> Function()? canAutoJoinProbe;
+  final Future<WifiNetworkStatus> Function()? wifiCapabilityProbe;
+  final Future<String?> Function()? pickDiagnosticsDirectory;
+  final Future<DiagnosticsExportResult> Function(String destinationPath)?
+  exportDiagnosticsBundle;
+  final Future<Directory> Function()? quarantineDirectory;
+  final Future<Directory> Function()? exportsDirectory;
+  final Future<bool> Function(String path)? openDirectoryPath;
+  final TranscriptionModelStore? transcriptionModelStore;
+  final TranscriptionEngineService? transcriptionEngineService;
+
+  List<Widget> _children(BuildContext context, AppLocalizations l) {
+    final s = snapshot;
+    final c = context.read<RecorderController>();
+    switch (category) {
+      case SettingsCategory.general:
+        return [
+          SectionLabel(l.settingsSectionGeneral),
+          SectionGroup(
+            key: const ValueKey('settings-general-group'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _ThemeRow(value: s.appThemeMode, onChanged: c.setThemeMode),
+                const Divider(height: AppSpacing.xxl),
+                _LanguageRow(value: s.appLocale, onChanged: c.setAppLocale),
+              ],
+            ),
+          ),
           const SizedBox(height: AppSpacing.lg),
+          SectionLabel(l.settingsSectionStartup),
+          const SectionGroup(
+            key: ValueKey('settings-startup-group'),
+            child: _StartupSection(),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          SectionLabel(l.settingsSectionNotifications),
+          const SectionGroup(
+            key: ValueKey('settings-notifications-group'),
+            child: _NotificationsSection(),
+          ),
+        ];
+      case SettingsCategory.audioDevice:
+        return [
           SectionLabel(l.settingsSectionAudioProfile),
           SectionGroup(
             key: const ValueKey('settings-audio-profile-group'),
@@ -219,54 +519,41 @@ class SettingsScreen extends StatelessWidget {
                 const SizedBox(height: AppSpacing.sm),
                 Text(
                   s.audioProfile.description,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
+                  style: TextStyle(
+                    color: context.appColors.textSecondary,
                     fontSize: 13,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   l.settingsAudioProfileNote,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
+                  style: TextStyle(
+                    color: context.appColors.textSecondary,
                     fontSize: 12,
                   ),
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(height: AppSpacing.lg),
-          SectionLabel(l.settingsSectionRetention),
-          SectionGroup(
-            key: const ValueKey('settings-device-retention-group'),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _SettingsSwitch(
-                  key: const ValueKey('settings-auto-delete'),
-                  title: l.settingsAutoDeleteTitle,
-                  subtitle: l.settingsAutoDeleteSubtitle,
-                  value: s.autoDeleteDeviceRecordings,
-                  onChanged: c.setAutoDeleteDeviceRecordings,
-                ),
                 const Divider(height: AppSpacing.xxl),
-                _SettingsSwitch(
-                  key: const ValueKey('settings-auto-wav'),
-                  title: l.settingsAutoWavTitle,
-                  subtitle: l.settingsAutoWavSubtitle,
-                  value: s.autoGenerateWav,
-                  onChanged: s.settingsReady ? c.setAutoGenerateWav : null,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        l.selfTestExplainer,
+                        style: AppType.secondary.copyWith(
+                          color: context.appColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    TextButton(
+                      key: const ValueKey('settings-self-test'),
+                      style: _rowActionStyle,
+                      onPressed: () => showSelfTestDialog(context),
+                      child: Text(l.selfTestTitle),
+                    ),
+                  ],
                 ),
               ],
-            ),
-          ),
-          const SizedBox(height: AppSpacing.lg),
-          SectionLabel(l.settingsSectionAsr),
-          SectionGroup(
-            key: const ValueKey('settings-asr-group'),
-            child: _AsrSection(
-              modelStore: transcriptionModelStore,
-              engineService: transcriptionEngineService,
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
@@ -341,6 +628,76 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
+          SectionLabel(l.settingsSectionTransfer),
+          SectionGroup(
+            key: const ValueKey('settings-transfer-group'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _SettingsSwitch(
+                  title: l.settingsAutoTransferTitle,
+                  subtitle: s.autoTransferActive
+                      ? l.settingsAutoTransferSubtitleActive
+                      : l.settingsAutoTransferSubtitleIdle,
+                  value: s.autoRealtime,
+                  onChanged: c.setAutoRealtime,
+                ),
+                _AutoJoinSoftApRow(
+                  canAutoJoinProbe: canAutoJoinProbe,
+                  wifiCapabilityProbe: wifiCapabilityProbe,
+                ),
+              ],
+            ),
+          ),
+        ];
+      case SettingsCategory.speech:
+        return [
+          SectionLabel(l.settingsSectionAsr),
+          SectionGroup(
+            key: const ValueKey('settings-asr-group'),
+            child: _AsrSection(
+              modelStore: transcriptionModelStore,
+              engineService: transcriptionEngineService,
+            ),
+          ),
+        ];
+      case SettingsCategory.storageDiagnostics:
+        return [
+          SectionLabel(l.settingsSectionRetention),
+          SectionGroup(
+            key: const ValueKey('settings-device-retention-group'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _SettingsSwitch(
+                  key: const ValueKey('settings-auto-delete'),
+                  title: l.settingsAutoDeleteTitle,
+                  subtitle: l.settingsAutoDeleteSubtitle,
+                  value: s.autoDeleteDeviceRecordings,
+                  onChanged: c.setAutoDeleteDeviceRecordings,
+                ),
+                const Divider(height: AppSpacing.xxl),
+                _SettingsSwitch(
+                  key: const ValueKey('settings-auto-wav'),
+                  title: l.settingsAutoWavTitle,
+                  subtitle: l.settingsAutoWavSubtitle,
+                  value: s.autoGenerateWav,
+                  onChanged: s.settingsReady ? c.setAutoGenerateWav : null,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          SectionLabel(l.settingsSectionStorage),
+          SectionGroup(
+            key: const ValueKey('settings-storage-group'),
+            child: _StorageLocationsSection(
+              exportsDirectory: exportsDirectory,
+              quarantineDirectory: quarantineDirectory,
+              openDirectoryPath: openDirectoryPath,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
           SectionLabel(l.settingsSectionDiagnostics),
           SectionGroup(
             key: const ValueKey('settings-diagnostics-group'),
@@ -357,28 +714,35 @@ class SettingsScreen extends StatelessWidget {
                 _DiagnosticsActions(
                   pickDiagnosticsDirectory: pickDiagnosticsDirectory,
                   exportDiagnosticsBundle: exportDiagnosticsBundle,
-                  quarantineDirectory: quarantineDirectory,
-                  openDirectoryPath: openDirectoryPath,
                 ),
               ],
             ),
           ),
-          const SizedBox(height: AppSpacing.lg),
-          SectionLabel(l.settingsSectionNotifications),
-          const SectionGroup(
-            key: ValueKey('settings-notifications-group'),
-            child: _NotificationsSection(),
+        ];
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    return SingleChildScrollView(
+      key: PageStorageKey<String>('settings-scroll-${category.name}'),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.xl,
+        AppSpacing.sm,
+        AppSpacing.xl,
+        AppSpacing.xl,
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: SettingsScreen._maxContentWidth,
           ),
-          const SizedBox(height: AppSpacing.lg),
-          // Kept after the read-only diagnostics row: the existing settings
-          // groups must all stay above the fold at 720x1600 with 2x text, and
-          // this group is the only one that may scroll into view.
-          SectionLabel(l.settingsSectionStartup),
-          const SectionGroup(
-            key: ValueKey('settings-startup-group'),
-            child: _StartupSection(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: _children(context, l),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -392,6 +756,7 @@ class SettingsScreen extends StatelessWidget {
 class _SettingsScreenSnapshot {
   const _SettingsScreenSnapshot({
     required this.appLocale,
+    required this.appThemeMode,
     required this.autoTransferActive,
     required this.autoRealtime,
     required this.audioProfile,
@@ -402,6 +767,7 @@ class _SettingsScreenSnapshot {
   });
 
   final AppLocale appLocale;
+  final AppThemeMode appThemeMode;
   final bool autoTransferActive;
   final bool autoRealtime;
   final AudioProfile audioProfile;
@@ -414,6 +780,7 @@ class _SettingsScreenSnapshot {
   bool operator ==(Object other) =>
       other is _SettingsScreenSnapshot &&
       other.appLocale == appLocale &&
+      other.appThemeMode == appThemeMode &&
       other.autoTransferActive == autoTransferActive &&
       other.autoRealtime == autoRealtime &&
       other.audioProfile == audioProfile &&
@@ -425,6 +792,7 @@ class _SettingsScreenSnapshot {
   @override
   int get hashCode => Object.hash(
     appLocale,
+    appThemeMode,
     autoTransferActive,
     autoRealtime,
     audioProfile,

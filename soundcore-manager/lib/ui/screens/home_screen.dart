@@ -8,7 +8,6 @@ import '../../l10n/app_messages.dart';
 import '../../platform/bridge_health.dart';
 import '../../state/app_settings_store.dart';
 import '../../state/recorder_controller.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import '../home/workbench_header.dart';
 import '../home/workbench_split.dart';
@@ -216,6 +215,7 @@ class _HomeScreenState extends State<HomeScreen> {
     RecorderController c,
     double horizontalPadding,
     AppLocalizations l,
+    AppThemeColors colors,
   ) {
     final health = c.bridgeHealth;
     return Padding(
@@ -229,7 +229,7 @@ class _HomeScreenState extends State<HomeScreen> {
         key: const ValueKey('workbench-bridge-notice'),
         title: health.reason,
         message: health.nextStep ?? l.homeBridgeNoticeFallback,
-        color: health.isFailed ? AppColors.danger : AppColors.warning,
+        color: health.isFailed ? colors.danger : colors.warning,
         icon: Icons.info_outline_rounded,
       ),
     );
@@ -255,6 +255,7 @@ class _HomeScreenState extends State<HomeScreen> {
     RecorderController c,
     double horizontalPadding,
     AppLocalizations l,
+    AppThemeColors colors,
   ) {
     final name = c.audioInput.defaultInputName;
     final message = name == null
@@ -271,7 +272,7 @@ class _HomeScreenState extends State<HomeScreen> {
         key: const ValueKey('workbench-default-input-notice'),
         title: l.homeDefaultInputNoticeTitle,
         message: message,
-        color: AppColors.warning,
+        color: colors.warning,
         icon: Icons.info_outline_rounded,
         onDetails: () => unawaited(c.fixDefaultInput()),
         detailsLabel: l.menuSetDefaultInput,
@@ -285,12 +286,13 @@ class _HomeScreenState extends State<HomeScreen> {
     RecorderController c,
     double horizontalPadding,
     AppLocalizations l,
+    AppThemeColors colors,
   ) {
     if (_showBridgeNotice(c)) {
-      return _bridgeNotice(c, horizontalPadding, l);
+      return _bridgeNotice(c, horizontalPadding, l, colors);
     }
     if (_showInputNotice(c)) {
-      return _defaultInputNotice(c, horizontalPadding, l);
+      return _defaultInputNotice(c, horizontalPadding, l, colors);
     }
     return null;
   }
@@ -311,7 +313,7 @@ class _HomeScreenState extends State<HomeScreen> {
       child: FilesBody(
         key: _filesBodyKey,
         padding: padding,
-        headerNotice: _headerNotice(c, 0, context.l10n),
+        headerNotice: _headerNotice(c, 0, context.l10n, context.appColors),
         onSelect: onSelect,
         highlightReference: highlightReference,
       ),
@@ -356,7 +358,7 @@ class _HomeScreenState extends State<HomeScreen> {
       onWidthCommitted: (width) => unawaited(_persistListPaneWidth(width)),
       listPane: Container(
         key: const ValueKey('workbench-list-pane'),
-        color: AppColors.bgList,
+        color: context.appColors.bgList,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -385,7 +387,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       detailPane: Container(
         key: const ValueKey('workbench-detail-pane'),
-        color: AppColors.bg,
+        color: context.appColors.bg,
         child: detailReference == null
             ? const _WorkbenchDetailEmpty()
             : RecordingDetailScreen(
@@ -431,10 +433,10 @@ class _WorkbenchDetailEmpty extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(
+            Icon(
               Icons.article_outlined,
               size: 28,
-              color: AppColors.iconMuted,
+              color: context.appColors.iconMuted,
             ),
             const SizedBox(height: AppSpacing.sm),
             // No selection cannot be acted on from here, and the empty library
@@ -443,13 +445,13 @@ class _WorkbenchDetailEmpty extends StatelessWidget {
             Text(
               l.homeDetailEmptyTitle,
               textAlign: TextAlign.center,
-              style: AppType.sectionTitle,
+              style: AppType.sectionTitle.copyWith(color: context.appColors.textPrimary),
             ),
             const SizedBox(height: AppSpacing.xs),
             Text(
               l.homeDetailEmptyBody,
               textAlign: TextAlign.center,
-              style: AppType.secondary.copyWith(color: AppColors.textMuted),
+              style: AppType.secondary.copyWith(color: context.appColors.textMuted),
             ),
           ],
         ),

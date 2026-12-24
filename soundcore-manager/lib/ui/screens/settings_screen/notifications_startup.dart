@@ -312,10 +312,10 @@ class _StartupSectionState extends State<_StartupSection> {
         final showError = status == LoginItemStatus.error;
         final showUnsupported = status == LoginItemStatus.unsupported;
         final statusColor = switch (status) {
-          LoginItemStatus.requiresApproval => AppColors.warning,
-          LoginItemStatus.error => AppColors.danger,
-          LoginItemStatus.unsupported => AppColors.textMuted,
-          _ => AppColors.textSecondary,
+          LoginItemStatus.requiresApproval => context.appColors.warning,
+          LoginItemStatus.error => context.appColors.danger,
+          LoginItemStatus.unsupported => context.appColors.textMuted,
+          _ => context.appColors.textSecondary,
         };
         final statusText = busy
             ? l.startupLoginItemBusy
@@ -380,7 +380,7 @@ class _StartupSectionState extends State<_StartupSection> {
                   detail,
                   key: const ValueKey('settings-login-item-detail'),
                   style: TextStyle(
-                    color: showError ? AppColors.danger : AppColors.textMuted,
+                    color: showError ? context.appColors.danger : context.appColors.textMuted,
                     fontSize: 12,
                     height: 1.3,
                   ),
@@ -392,8 +392,8 @@ class _StartupSectionState extends State<_StartupSection> {
                 child: Text(
                   l.startupLoginItemApprovalHint,
                   key: const ValueKey('settings-login-item-approval'),
-                  style: const TextStyle(
-                    color: AppColors.warning,
+                  style: TextStyle(
+                    color: context.appColors.warning,
                     fontSize: 12,
                     height: 1.3,
                   ),

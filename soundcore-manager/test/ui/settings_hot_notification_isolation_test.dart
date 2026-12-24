@@ -26,7 +26,9 @@ void main() {
       addTearDown(c.dispose);
       await pumpLocalized(
         tester,
-        const SettingsScreen(),
+        const SettingsScreen(
+          initialCategory: SettingsCategory.storageDiagnostics,
+        ),
         locale: AppLocale.zh,
         size: const Size(720, 6000),
         controller: c,

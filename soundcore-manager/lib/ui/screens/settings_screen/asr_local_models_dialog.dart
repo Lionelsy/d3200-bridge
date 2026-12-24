@@ -33,6 +33,9 @@ class _AsrLocalModelsDialog extends StatefulWidget {
 }
 
 class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
+  TextStyle get _localModelMetaStyle =>
+      AppType.meta.copyWith(color: context.appColors.textSecondary);
+
   late String _selectedModelId = widget.currentModelId;
   bool _selecting = false;
   final Set<String> _startingDownload = <String>{};
@@ -78,13 +81,13 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
         vertical: AppSpacing.xxs,
       ),
       decoration: BoxDecoration(
-        color: fill ?? AppColors.surfaceAlt,
+        color: fill ?? context.appColors.surfaceAlt,
         borderRadius: AppRadius.chipBorder,
       ),
       child: Text(
         label,
         style: TextStyle(
-          color: color ?? AppColors.textSecondary,
+          color: color ?? context.appColors.textSecondary,
           fontSize: 11,
           height: 1.3,
           fontWeight: FontWeight.w600,
@@ -153,10 +156,10 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
     final percent = _localModelPercent(model, state);
     final statusLabel = _localStatusLabel(model, state, l);
     final statusColor = switch (status) {
-      TranscriptionModelStatus.ready => AppColors.success,
-      TranscriptionModelStatus.failed => AppColors.danger,
-      TranscriptionModelStatus.verifying => AppColors.warning,
-      _ => AppColors.textSecondary,
+      TranscriptionModelStatus.ready => context.appColors.success,
+      TranscriptionModelStatus.failed => context.appColors.danger,
+      TranscriptionModelStatus.verifying => context.appColors.warning,
+      _ => context.appColors.textSecondary,
     };
     final canDownload =
         !deleting &&
@@ -176,8 +179,8 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
     return Container(
       key: ValueKey('settings-asr-local-model-${model.id}'),
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-      decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: AppColors.border)),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: context.appColors.border)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -190,7 +193,7 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
               Text(
                 model.displayName,
                 key: ValueKey('settings-asr-local-name-${model.id}'),
-                style: AppType.rowTitle,
+                style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
               ),
               if (tierLabel != null)
                 _localBadge(
@@ -203,15 +206,15 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
                   key: ValueKey(
                     'settings-asr-local-recommended-${model.id}',
                   ),
-                  color: AppColors.accent,
-                  fill: AppColors.accentSoft,
+                  color: context.appColors.accent,
+                  fill: context.appColors.accentSoft,
                 ),
               if (isActiveCurrent)
                 _localBadge(
                   l.settingsAsrLocalCurrentBadge,
                   key: ValueKey('settings-asr-local-current-${model.id}'),
-                  color: AppColors.accent,
-                  fill: AppColors.accentSoft,
+                  color: context.appColors.accent,
+                  fill: context.appColors.accentSoft,
                 ),
             ],
           ),
@@ -323,8 +326,8 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
             Text(
               _localModelErrorText(state.error, l),
               key: ValueKey('settings-asr-local-error-${model.id}'),
-              style: const TextStyle(
-                color: AppColors.danger,
+              style: TextStyle(
+                color: context.appColors.danger,
                 fontSize: 12,
                 height: 1.3,
               ),
@@ -411,7 +414,7 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
                   Expanded(
                     child: Text(
                       l.settingsAsrManageModelsTitle,
-                      style: AppType.sectionTitle,
+                      style: AppType.sectionTitle.copyWith(color: context.appColors.textPrimary),
                     ),
                   ),
                   IconButton(
@@ -445,8 +448,8 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
                             key: const ValueKey(
                               'settings-asr-local-privacy-note',
                             ),
-                            style: const TextStyle(
-                              color: AppColors.textMuted,
+                            style: TextStyle(
+                              color: context.appColors.textMuted,
                               fontSize: 11,
                               height: 1.3,
                             ),

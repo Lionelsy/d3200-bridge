@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 
 import '../l10n/app_l10n.dart';
 import '../state/recorder_controller.dart';
-import '../theme/app_theme.dart';
 import '../theme/app_tokens.dart';
 import 'home/notification_banner.dart';
 import 'home/recording_elapsed.dart';
@@ -636,7 +635,7 @@ class _AppShellState extends State<AppShell> {
                     : FocusTraversalOrder(
                         order: const NumericFocusOrder(2),
                         child: Material(
-                          color: AppColors.bgCard,
+                          color: context.appColors.bgCard,
                           child: SafeArea(
                             top: false,
                             child: Column(
@@ -851,8 +850,8 @@ class _ActiveRecordingBar extends StatelessWidget {
       icon: Icon(
         Icons.mic_rounded,
         color: state == RecordingTakeState.live
-            ? AppColors.record
-            : AppColors.textMuted,
+            ? context.appColors.record
+            : context.appColors.textMuted,
       ),
       label: Align(
         alignment: Alignment.centerLeft,
@@ -891,8 +890,8 @@ class _ActiveRecordingBar extends StatelessWidget {
           // disabled state falls back to the muted foreground so an
           // unavailable stop does not still look active.
           style: IconButton.styleFrom(
-            foregroundColor: AppColors.record,
-            disabledForegroundColor: AppColors.textMuted,
+            foregroundColor: context.appColors.record,
+            disabledForegroundColor: context.appColors.textMuted,
           ),
           onPressed: s.canStop ? c.stopRecord : null,
           icon: const Icon(Icons.stop_rounded),

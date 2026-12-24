@@ -828,7 +828,7 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                 Expanded(
                   child: Text(
                     l.asrSettingsClearKeyPending,
-                    style: AppType.secondary,
+                    style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
                   ),
                 ),
                 TextButton(
@@ -889,8 +889,8 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
         children: [
           Text(
             l.settingsAsrPrivacyShort(host),
-            style: const TextStyle(
-              color: AppColors.textMuted,
+            style: TextStyle(
+              color: context.appColors.textMuted,
               fontSize: 11,
               height: 1.3,
             ),
@@ -906,8 +906,8 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
               ),
               child: Text(
                 l.settingsAsrPrivacyPolicyLink,
-                style: const TextStyle(
-                  color: AppColors.accent,
+                style: TextStyle(
+                  color: context.appColors.accent,
                   fontSize: 11,
                   height: 1.3,
                   decoration: TextDecoration.underline,
@@ -933,8 +933,8 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
       maintainState: true,
       title: Text(
         l.settingsAsrAdvancedSettings,
-        style: const TextStyle(
-          color: AppColors.textSecondary,
+        style: TextStyle(
+          color: context.appColors.textSecondary,
           fontSize: 12,
           fontWeight: FontWeight.w600,
           height: 1.3,
@@ -1014,8 +1014,8 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                 Text(
                   l.asrSettingsProtocolHint,
                   key: const ValueKey('settings-asr-protocol-hint'),
-                  style: const TextStyle(
-                    color: AppColors.textMuted,
+                  style: TextStyle(
+                    color: context.appColors.textMuted,
                     fontSize: 12,
                     height: 1.3,
                   ),
@@ -1157,7 +1157,7 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                       _isNew
                           ? l.settingsAsrAddProfile
                           : l.settingsAsrEditProfileTitle,
-                      style: AppType.sectionTitle,
+                      style: AppType.sectionTitle.copyWith(color: context.appColors.textPrimary),
                     ),
                   ),
                   IconButton(

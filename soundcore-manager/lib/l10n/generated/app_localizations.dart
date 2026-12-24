@@ -3704,6 +3704,60 @@ abstract class AppLocalizations {
   /// **'偏好设置'**
   String get settingsPageTitle;
 
+  /// No description provided for @settingsCategoryGeneral.
+  ///
+  /// In zh, this message translates to:
+  /// **'通用'**
+  String get settingsCategoryGeneral;
+
+  /// No description provided for @settingsCategoryAudioDevice.
+  ///
+  /// In zh, this message translates to:
+  /// **'音频与设备'**
+  String get settingsCategoryAudioDevice;
+
+  /// No description provided for @settingsCategorySpeech.
+  ///
+  /// In zh, this message translates to:
+  /// **'语音'**
+  String get settingsCategorySpeech;
+
+  /// No description provided for @settingsCategoryStorageDiagnostics.
+  ///
+  /// In zh, this message translates to:
+  /// **'存储与诊断'**
+  String get settingsCategoryStorageDiagnostics;
+
+  /// No description provided for @settingsThemeTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'外观主题'**
+  String get settingsThemeTitle;
+
+  /// No description provided for @settingsThemeSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'「跟随系统」会随 macOS 的浅色或深色外观即时切换。'**
+  String get settingsThemeSubtitle;
+
+  /// No description provided for @settingsThemeSystem.
+  ///
+  /// In zh, this message translates to:
+  /// **'跟随系统'**
+  String get settingsThemeSystem;
+
+  /// No description provided for @settingsThemeLight.
+  ///
+  /// In zh, this message translates to:
+  /// **'浅色'**
+  String get settingsThemeLight;
+
+  /// No description provided for @settingsThemeDark.
+  ///
+  /// In zh, this message translates to:
+  /// **'深色'**
+  String get settingsThemeDark;
+
   /// No description provided for @settingsSectionGeneral.
   ///
   /// In zh, this message translates to:
@@ -3781,6 +3835,42 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'语音转文字'**
   String get settingsSectionAsr;
+
+  /// No description provided for @settingsSectionStorage.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地存储'**
+  String get settingsSectionStorage;
+
+  /// No description provided for @settingsLocalStorageTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地录音文件'**
+  String get settingsLocalStorageTitle;
+
+  /// No description provided for @settingsLocalStorageSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'已导出的录音保存在本机；自动删除设备录音前，被隔离的旧文件也保留在这里。'**
+  String get settingsLocalStorageSubtitle;
+
+  /// No description provided for @settingsOpenExportsAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开本地录音目录'**
+  String get settingsOpenExportsAction;
+
+  /// No description provided for @settingsExportsMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地录音目录还不存在'**
+  String get settingsExportsMissing;
+
+  /// No description provided for @settingsExportsOpenFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法打开本地录音目录'**
+  String get settingsExportsOpenFailed;
 
   /// No description provided for @settingsSectionAudioPipeline.
   ///
@@ -9098,6 +9188,18 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'导出 CSV'**
   String get hotwordsExportCsv;
+
+  /// No description provided for @hotwordsExportTemplateCsv.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出 CSV 模板'**
+  String get hotwordsExportTemplateCsv;
+
+  /// No description provided for @hotwordsTemplateExported.
+  ///
+  /// In zh, this message translates to:
+  /// **'已导出 CSV 模板'**
+  String get hotwordsTemplateExported;
 
   /// No description provided for @hotwordsImported.
   ///

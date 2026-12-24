@@ -2079,6 +2079,33 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsPageTitle => '偏好设置';
 
   @override
+  String get settingsCategoryGeneral => '通用';
+
+  @override
+  String get settingsCategoryAudioDevice => '音频与设备';
+
+  @override
+  String get settingsCategorySpeech => '语音';
+
+  @override
+  String get settingsCategoryStorageDiagnostics => '存储与诊断';
+
+  @override
+  String get settingsThemeTitle => '外观主题';
+
+  @override
+  String get settingsThemeSubtitle => '「跟随系统」会随 macOS 的浅色或深色外观即时切换。';
+
+  @override
+  String get settingsThemeSystem => '跟随系统';
+
+  @override
+  String get settingsThemeLight => '浅色';
+
+  @override
+  String get settingsThemeDark => '深色';
+
+  @override
   String get settingsSectionGeneral => '通用';
 
   @override
@@ -2118,6 +2145,25 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsSectionAsr => '语音转文字';
+
+  @override
+  String get settingsSectionStorage => '本地存储';
+
+  @override
+  String get settingsLocalStorageTitle => '本地录音文件';
+
+  @override
+  String get settingsLocalStorageSubtitle =>
+      '已导出的录音保存在本机；自动删除设备录音前，被隔离的旧文件也保留在这里。';
+
+  @override
+  String get settingsOpenExportsAction => '打开本地录音目录';
+
+  @override
+  String get settingsExportsMissing => '本地录音目录还不存在';
+
+  @override
+  String get settingsExportsOpenFailed => '无法打开本地录音目录';
 
   @override
   String get settingsSectionAudioPipeline => '音频链路';
@@ -5201,6 +5247,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get hotwordsExportCsv => '导出 CSV';
+
+  @override
+  String get hotwordsExportTemplateCsv => '导出 CSV 模板';
+
+  @override
+  String get hotwordsTemplateExported => '已导出 CSV 模板';
 
   @override
   String hotwordsImported(int added, int updated, int skipped, int invalid) {

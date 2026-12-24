@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/app_l10n.dart';
 import '../../platform/main_window_visibility.dart';
 import '../../platform/system_notification.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 
 /// In-window alert banner overlay.
@@ -162,13 +161,14 @@ class _NotificationBannerHostState extends State<NotificationBannerHost>
     AppNotificationKind.inputGuardPaused => Icons.pause_circle_outline_rounded,
   };
 
-  static Color _colorFor(AppNotificationKind kind) => switch (kind) {
-    AppNotificationKind.recordingDisconnected => AppColors.record,
-    AppNotificationKind.lowBattery => AppColors.warning,
-    AppNotificationKind.bridgeUnhealthy => AppColors.warning,
-    AppNotificationKind.transcriptionDone => AppColors.accent,
-    AppNotificationKind.inputGuardPaused => AppColors.warning,
-  };
+  static Color _colorFor(AppNotificationKind kind, AppThemeColors colors) =>
+      switch (kind) {
+        AppNotificationKind.recordingDisconnected => colors.record,
+        AppNotificationKind.lowBattery => colors.warning,
+        AppNotificationKind.bridgeUnhealthy => colors.warning,
+        AppNotificationKind.transcriptionDone => colors.accent,
+        AppNotificationKind.inputGuardPaused => colors.warning,
+      };
 
   static String _formatTime(DateTime time) {
     final local = time.toLocal();
@@ -184,10 +184,10 @@ class _NotificationBannerHostState extends State<NotificationBannerHost>
     final time = _formatTime(event.time);
     return Material(
       key: const ValueKey('app-notification-banner'),
-      color: AppColors.bgCard,
+      color: context.appColors.bgCard,
       child: DecoratedBox(
-        decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: AppColors.border)),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: context.appColors.border)),
         ),
         child: SafeArea(
           bottom: false,
@@ -202,7 +202,7 @@ class _NotificationBannerHostState extends State<NotificationBannerHost>
                 Icon(
                   _iconFor(event.kind),
                   size: 18,
-                  color: _colorFor(event.kind),
+                  color: _colorFor(event.kind, context.appColors),
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
@@ -225,7 +225,7 @@ class _NotificationBannerHostState extends State<NotificationBannerHost>
                               event.title,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: AppType.rowTitle,
+                              style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
                             ),
                           ),
                           const SizedBox(height: AppSpacing.xxs),
@@ -235,14 +235,14 @@ class _NotificationBannerHostState extends State<NotificationBannerHost>
                               event.body,
                               maxLines: 3,
                               overflow: TextOverflow.ellipsis,
-                              style: AppType.body,
+                              style: AppType.body.copyWith(color: context.appColors.textPrimary),
                             ),
                           ),
                           const SizedBox(height: AppSpacing.xxs),
                           Text(
                             time,
                             key: const ValueKey('notification-banner-time'),
-                            style: AppType.meta,
+                            style: AppType.meta.copyWith(color: context.appColors.textMuted),
                           ),
                         ],
                       ),

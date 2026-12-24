@@ -101,7 +101,10 @@ void main() {
     Size size = const Size(390, 844),
     double scale = 1,
     EdgeInsets safeInsets = EdgeInsets.zero,
-    bool disableAnimations = false,
+    // The live hero breathes while recording; tests that exercise motion pass
+    // disableAnimations: false explicitly. Default to reduced motion so fixed
+    // pumpAndSettle helpers stay deterministic.
+    bool disableAnimations = true,
     bool settle = true,
   }) async {
     tester.view.physicalSize = size;
@@ -259,7 +262,10 @@ void main() {
     expect(headerTitleStyle.fontWeight, AppType.pageTitle.fontWeight);
     final headerMeta = find.textContaining('D3200');
     expect(headerMeta, findsOneWidget);
-    expect(tester.widget<Text>(headerMeta).style, AppType.meta);
+    final headerMetaStyle = tester.widget<Text>(headerMeta).style!;
+    expect(headerMetaStyle.fontSize, AppType.meta.fontSize);
+    expect(headerMetaStyle.fontWeight, AppType.meta.fontWeight);
+    expect(headerMetaStyle.color, AppColors.textMuted);
     // Preview only: embedding must not start playback.
     expect(c.playingPath, isNull);
     expect(find.byTooltip('播放录音（空格）'), findsOneWidget);
@@ -382,10 +388,13 @@ void main() {
         body: RecordingDetailScreen(reference: reference, embedded: true),
       ),
       size: const Size(700, 600),
+      disableAnimations: false,
+      settle: false,
     );
+    await tester.pump();
 
     final hero = find.byKey(const ValueKey('recording-detail-live-hero'));
-    final idle = Colors.white.withValues(alpha: AppOpacity.idleWave);
+    final idle = AppThemeColors.light.waveIdleOnLiveHero;
     for (var i = 0; i < 5; i++) {
       expect(
         _heroBarColor(tester, hero, i),
@@ -404,7 +413,7 @@ void main() {
     for (var i = 0; i < 4; i++) {
       expect(
         _heroBarColor(tester, hero, i),
-        AppColors.waveOnHero,
+        AppThemeColors.light.waveOnLiveHero,
         reason: 'bar $i must light up from the real 100 ms level window',
       );
     }
@@ -450,7 +459,7 @@ void main() {
     c.handleRealtimePcmForTesting(_constPcm(4800, 32767));
     await tester.pump();
 
-    final idle = Colors.white.withValues(alpha: AppOpacity.idleWave);
+    final idle = AppThemeColors.light.waveIdleOnLiveHero;
     for (var i = 0; i < 5; i++) {
       expect(
         _heroBarColor(tester, hero, i),
@@ -460,6 +469,135 @@ void main() {
             'PCM arrives (visual spec §9.1)',
       );
     }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('live hero dot breathes while live and stops when paused', (
+    tester,
+  ) async {
+    const reference = RecordingReference(sessionId: 'embedded-live-dot');
+    final c = _RecordingController()
+      ..connected = true
+      ..recording = true;
+    c.views[reference.key] = const RecordingViewData(
+      reference: reference,
+      title: '呼吸红点',
+      text: '实时文字',
+      live: true,
+    );
+    addTearDown(c.dispose);
+    await pump(
+      tester,
+      c,
+      const Scaffold(
+        body: RecordingDetailScreen(reference: reference, embedded: true),
+      ),
+      size: const Size(700, 600),
+      disableAnimations: false,
+      settle: false,
+    );
+    await tester.pump();
+
+    final dot = find.byKey(const ValueKey('recording-detail-live-dot'));
+    expect(dot, findsOneWidget);
+    final fadeFinder = find.byWidgetPredicate(
+      (widget) => widget is FadeTransition && widget.child is ScaleTransition,
+    );
+    final scaleFinder = find.byWidgetPredicate(
+      (widget) =>
+          widget is ScaleTransition &&
+          widget.child?.key == const ValueKey('recording-detail-live-dot'),
+    );
+    expect(fadeFinder, findsOneWidget);
+    expect(scaleFinder, findsOneWidget);
+    expect(
+      tester.widget<Container>(dot).decoration,
+      BoxDecoration(
+        color: AppThemeColors.light.record,
+        shape: BoxShape.circle,
+      ),
+    );
+    final firstOpacity = tester.widget<FadeTransition>(fadeFinder).opacity.value;
+    final firstScale = tester.widget<ScaleTransition>(scaleFinder).scale.value;
+    await tester.pump(const Duration(milliseconds: 350));
+    final nextOpacity = tester.widget<FadeTransition>(fadeFinder).opacity.value;
+    final nextScale = tester.widget<ScaleTransition>(scaleFinder).scale.value;
+    expect(nextOpacity, isNot(closeTo(firstOpacity, 1e-6)));
+    expect(nextScale, isNot(closeTo(firstScale, 1e-6)));
+
+    c.views[reference.key] = const RecordingViewData(
+      reference: reference,
+      title: '呼吸红点',
+      text: '实时文字',
+      paused: true,
+    );
+    c.recording = false;
+    c.notifyListeners();
+    await tester.pump();
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is FadeTransition && widget.child is ScaleTransition,
+      ),
+      findsNothing,
+      reason: 'a paused take must not breathe',
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is ScaleTransition &&
+            widget.child?.key == const ValueKey('recording-detail-live-dot'),
+      ),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('reduced motion renders a static live hero dot', (tester) async {
+    const reference = RecordingReference(sessionId: 'embedded-live-dot-static');
+    final c = _RecordingController()
+      ..connected = true
+      ..recording = true;
+    c.views[reference.key] = const RecordingViewData(
+      reference: reference,
+      title: '静态红点',
+      text: '实时文字',
+      live: true,
+    );
+    addTearDown(c.dispose);
+    await pump(
+      tester,
+      c,
+      const Scaffold(
+        body: RecordingDetailScreen(reference: reference, embedded: true),
+      ),
+      size: const Size(700, 600),
+      disableAnimations: true,
+    );
+
+    final dot = find.byKey(const ValueKey('recording-detail-live-dot'));
+    expect(dot, findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is FadeTransition && widget.child is ScaleTransition,
+      ),
+      findsNothing,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is ScaleTransition &&
+            widget.child?.key == const ValueKey('recording-detail-live-dot'),
+      ),
+      findsNothing,
+    );
+    expect(
+      tester.widget<Container>(dot).decoration,
+      BoxDecoration(
+        color: AppThemeColors.light.record,
+        shape: BoxShape.circle,
+      ),
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -709,7 +847,7 @@ void main() {
       );
       await tester.tap(find.byKey(const ValueKey('nav-settings')));
       await tester.pumpAndSettle();
-      expect(find.text('录音保留'), findsOneWidget);
+      expect(find.text('启动与窗口'), findsOneWidget);
       c.updateText('New words should not reopen detail');
       await tester.pumpAndSettle();
       expect(find.byType(RecordingDetailScreen), findsNothing);
@@ -728,7 +866,7 @@ void main() {
       expect(find.text('New words should not reopen detail'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.text('录音保留'), findsOneWidget);
+      expect(find.text('启动与窗口'), findsOneWidget);
     },
   );
 
@@ -743,7 +881,7 @@ void main() {
       c.shortcut();
       await tester.pumpAndSettle();
       expect(find.text('未连接设备'), findsOneWidget);
-      expect(find.text('录音保留'), findsNothing);
+      expect(find.text('启动与窗口'), findsNothing);
     },
   );
 
@@ -2390,7 +2528,10 @@ void main() {
 
     // Hierarchy: 11 pt meta above the 12 pt reader label above the 18 pt
     // transcript body.
-    expect(tester.widget<Text>(meta).style, AppType.meta);
+    final metaStyle = tester.widget<Text>(meta).style!;
+    expect(metaStyle.fontSize, AppType.meta.fontSize);
+    expect(metaStyle.fontWeight, AppType.meta.fontWeight);
+    expect(metaStyle.color, AppColors.textMuted);
     final labelStyle = tester.renderObject<RenderParagraph>(label).text.style!;
     expect(labelStyle.fontSize, AppType.secondary.fontSize);
     expect(labelStyle.color, AppColors.textSecondary);
@@ -2776,7 +2917,7 @@ void main() {
     final style = text.style!;
     expect(style.fontSize, AppType.timer.fontSize);
     expect(style.fontWeight, AppType.timer.fontWeight);
-    expect(style.color, AppColors.onHero);
+    expect(style.color, AppThemeColors.light.onLiveHero);
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('recording-detail-live-hero')),

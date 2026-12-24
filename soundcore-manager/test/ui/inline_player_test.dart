@@ -94,8 +94,12 @@ void main() {
     expect(tester.getCenter(find.text('00:00')).dy, closeTo(sliderCenter, 4));
     expect(tester.getCenter(find.text('00:05')).dy, closeTo(sliderCenter, 4));
     // Both times use the 11 pt meta token.
-    expect(tester.widget<Text>(find.text('00:00')).style, AppType.meta);
-    expect(tester.widget<Text>(find.text('00:05')).style, AppType.meta);
+    for (final label in const ['00:00', '00:05']) {
+      final style = tester.widget<Text>(find.text(label)).style!;
+      expect(style.fontSize, AppType.meta.fontSize);
+      expect(style.fontWeight, AppType.meta.fontWeight);
+      expect(style.color, AppColors.textMuted);
+    }
 
     final widget = tester.widget<Slider>(slider);
     expect(
@@ -339,7 +343,10 @@ void main() {
     expect(tester.getSize(find.byTooltip('播放速度')).height, 32);
     expect(find.text('1×'), findsOneWidget);
     // The rate label uses the 13 pt row-title token.
-    expect(tester.widget<Text>(find.text('1×')).style, AppType.rowTitle);
+    final rateStyle = tester.widget<Text>(find.text('1×')).style!;
+    expect(rateStyle.fontSize, AppType.rowTitle.fontSize);
+    expect(rateStyle.fontWeight, AppType.rowTitle.fontWeight);
+    expect(rateStyle.color, AppColors.textPrimary);
 
     await tester.tap(find.byTooltip('播放速度'));
     await tester.pumpAndSettle();

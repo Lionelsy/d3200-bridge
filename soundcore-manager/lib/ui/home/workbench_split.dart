@@ -6,7 +6,6 @@ import 'package:flutter/services.dart'
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/app_l10n.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 import '../widgets/widgets.dart';
 
@@ -269,7 +268,7 @@ class _PaneHandleState extends State<_PaneHandle> {
                       key: const ValueKey('workbench-pane-divider'),
                       width: 1,
                       height: double.infinity,
-                      child: const ColoredBox(color: AppColors.border),
+                      child: ColoredBox(color: context.appColors.border),
                     ),
                   ),
                 ),

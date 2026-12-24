@@ -107,6 +107,7 @@ void main() {
     SettingsControlsController controller, {
     Size size = const Size(720, 4000),
     double scale = 1,
+    SettingsCategory category = SettingsCategory.general,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -118,13 +119,13 @@ void main() {
         child: MaterialApp(
           theme: AppTheme.light,
           builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(
-              context,
-            ).copyWith(textScaler: TextScaler.linear(scale)),
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
             child: child!,
           ),
           home: SettingsScreen(
             key: UniqueKey(),
+            initialCategory: category,
             bridgeLogFile: _bridgeLogFile,
           ),
         ),
@@ -153,21 +154,44 @@ void main() {
   }
 
   Future<void> settleControls(WidgetTester tester) async {
-    await settle(
-      tester,
-      () =>
-          find.byKey(const ValueKey('settings-notify-master')).evaluate().isNotEmpty &&
-          find
-              .byKey(const ValueKey('settings-monitor-idle-sleep'))
+    await settle(tester, () {
+      if (find
+          .byKey(const ValueKey('settings-notify-master'))
+          .evaluate()
+          .isNotEmpty) {
+        return true;
+      }
+      if (find
+          .byKey(const ValueKey('settings-monitor-idle-sleep'))
+          .evaluate()
+          .isNotEmpty) {
+        return true;
+      }
+      if (find
+          .byKey(const ValueKey('settings-fix-default-input'))
+          .evaluate()
+          .isNotEmpty) {
+        return true;
+      }
+      return find
+              .byKey(const ValueKey('settings-asr-hub'))
               .evaluate()
               .isNotEmpty &&
-          find.text('正在读取服务配置…').evaluate().isEmpty,
-      reason: '设置页异步行加载完成',
-    );
+          find.text('正在读取服务配置…').evaluate().isEmpty;
+    }, reason: '设置页异步行加载完成');
   }
 
-  Finder switchOf(String key) =>
-      find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(Switch));
+  Finder contentScrollable(String category) => find
+      .descendant(
+        of: find.byKey(ValueKey('settings-content-$category')),
+        matching: find.byType(Scrollable),
+      )
+      .first;
+
+  Finder switchOf(String key) => find.descendant(
+    of: find.byKey(ValueKey(key)),
+    matching: find.byType(Switch),
+  );
 
   String rowText(WidgetTester tester, Key key) => tester
       .widgetList<Text>(
@@ -206,21 +230,16 @@ void main() {
 
   // ── 系统输入：设为默认输入按钮 ─────────────────────────────────────
 
-  testWidgets('系统输入三态都常驻 32 pt「设为默认输入」按钮并贴内容列右缘', (
-    tester,
-  ) async {
+  testWidgets('系统输入三态都常驻 32 pt「设为默认输入」按钮并贴内容列右缘', (tester) async {
     final c = newController();
-    await pumpSettings(tester, c);
+    await pumpSettings(tester, c, category: SettingsCategory.audioDevice);
     await settleControls(tester);
 
     final button = find.byKey(const ValueKey('settings-fix-default-input'));
     final group = find.byKey(_pipelineGroup);
     final states = <(AudioInputStatus, String)>[
       (const AudioInputStatus.unknown(), '未检测'),
-      (
-        audioInputStatus(isDefault: true),
-        'soundcore Work',
-      ),
+      (audioInputStatus(isDefault: true), 'soundcore Work'),
       (
         audioInputStatus(isDefault: false, defaultInputName: 'MacBook Pro 麦克风'),
         'MacBook Pro 麦克风（不是 soundcore Work）',
@@ -265,13 +284,11 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('设为默认输入：点击中禁用防双击，成功给出确认提示', (
-    tester,
-  ) async {
+  testWidgets('设为默认输入：点击中禁用防双击，成功给出确认提示', (tester) async {
     final c = newController();
     c.fixDefaultInputGate = Completer<void>();
     c.fixDefaultInputResult = true;
-    await pumpSettings(tester, c);
+    await pumpSettings(tester, c, category: SettingsCategory.audioDevice);
     await settleControls(tester);
 
     final button = find.byKey(const ValueKey('settings-fix-default-input'));
@@ -288,38 +305,26 @@ void main() {
     expect(c.fixDefaultInputCalls, 1);
 
     c.fixDefaultInputGate!.complete();
-    await settle(
-      tester,
-      () => snackTexts(tester).isNotEmpty,
-      reason: '成功提示出现',
-    );
+    await settle(tester, () => snackTexts(tester).isNotEmpty, reason: '成功提示出现');
 
     expect(tester.widget<TextButton>(button).onPressed, isNotNull);
     expect(
-      snackTexts(tester).any(
-        (text) => text.contains('已设为默认输入：soundcore Work'),
-      ),
+      snackTexts(tester).any((text) => text.contains('已设为默认输入：soundcore Work')),
       isTrue,
       reason: '成功提示必须说明已确认的默认输入',
     );
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('设为默认输入失败：提示已尝试打开系统设置并给出手动路径', (
-    tester,
-  ) async {
+  testWidgets('设为默认输入失败：提示已尝试打开系统设置并给出手动路径', (tester) async {
     final c = newController();
     c.fixDefaultInputResult = false;
-    await pumpSettings(tester, c);
+    await pumpSettings(tester, c, category: SettingsCategory.audioDevice);
     await settleControls(tester);
 
     await tester.tap(find.byKey(const ValueKey('settings-fix-default-input')));
     await tester.pump();
-    await settle(
-      tester,
-      () => snackTexts(tester).isNotEmpty,
-      reason: '失败提示出现',
-    );
+    await settle(tester, () => snackTexts(tester).isNotEmpty, reason: '失败提示出现');
 
     final text = snackTexts(tester).join('\n');
     expect(text, contains('未能自动切换'));
@@ -334,11 +339,9 @@ void main() {
 
   // ── 默认输入守护开关 ───────────────────────────────────────────────
 
-  testWidgets('防止蓝牙耳机抢走麦克风：默认关，settingsReady 前禁用，文案说明适用范围', (
-    tester,
-  ) async {
+  testWidgets('防止蓝牙耳机抢走麦克风：默认关，settingsReady 前禁用，文案说明适用范围', (tester) async {
     final c = newController()..settingsReadyValue = false;
-    await pumpSettings(tester, c);
+    await pumpSettings(tester, c, category: SettingsCategory.audioDevice);
     await settleControls(tester);
 
     final row = find.byKey(const ValueKey('settings-auto-restore-input'));
@@ -366,17 +369,9 @@ void main() {
       reason: '说明必须写明耳机戴上/摘下的场景',
     );
     expect(text, isNot(contains('一定')));
-    expect(
-      text,
-      contains('自动切回默认输入'),
-      reason: '守护暂停提醒指名的设置项文案必须能在设置页找到',
-    );
+    expect(text, contains('自动切回默认输入'), reason: '守护暂停提醒指名的设置项文案必须能在设置页找到');
     expect(text, contains('默认输入守护'));
-    expect(
-      text,
-      isNot(contains('不会被抢回')),
-      reason: '不得对未在真机验证的自动切回行为作绝对承诺',
-    );
+    expect(text, isNot(contains('不会被抢回')), reason: '不得对未在真机验证的自动切回行为作绝对承诺');
     expect(text, contains('手动切换输入'));
     expect(text, contains('尝试自动切回'));
     expect(text, contains('取决于系统'));
@@ -392,11 +387,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('防止蓝牙耳机抢走麦克风：点击调用 setter 并随通知刷新，in-flight 防双击', (
-    tester,
-  ) async {
+  testWidgets('防止蓝牙耳机抢走麦克风：点击调用 setter 并随通知刷新，in-flight 防双击', (tester) async {
     final c = newController();
-    await pumpSettings(tester, c);
+    await pumpSettings(tester, c, category: SettingsCategory.audioDevice);
     await settleControls(tester);
 
     final swFinder = switchOf('settings-auto-restore-input');
@@ -426,11 +419,13 @@ void main() {
 
   // ── 空闲时暂停回读监听 ─────────────────────────────────────────────
 
-  testWidgets('空闲时暂停回读监听：默认开、位于诊断组，文案写清收益代价与生效时机', (
-    tester,
-  ) async {
+  testWidgets('空闲时暂停回读监听：默认开、位于诊断组，文案写清收益代价与生效时机', (tester) async {
     final c = newController();
-    await pumpSettings(tester, c);
+    await pumpSettings(
+      tester,
+      c,
+      category: SettingsCategory.storageDiagnostics,
+    );
     await settleControls(tester);
 
     final row = find.byKey(const ValueKey('settings-monitor-idle-sleep'));
@@ -460,9 +455,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('空闲时暂停回读监听：写入只改该键，预置的其它设置保持原值', (
-    tester,
-  ) async {
+  testWidgets('空闲时暂停回读监听：写入只改该键，预置的其它设置保持原值', (tester) async {
     final preset = presetSettingsJson();
     expect(
       preset.keys,
@@ -489,7 +482,11 @@ void main() {
     );
     await writeSettingsJson(tester, preset);
     final c = newController();
-    await pumpSettings(tester, c);
+    await pumpSettings(
+      tester,
+      c,
+      category: SettingsCategory.storageDiagnostics,
+    );
     await settleControls(tester);
     expect(
       tester.widget<Switch>(switchOf('settings-monitor-idle-sleep')).value,
@@ -510,11 +507,7 @@ void main() {
       expect(saved['monitorSleepWhenIdle'], isFalse);
       final rest = Map<String, dynamic>.of(saved)
         ..remove('monitorSleepWhenIdle');
-      expect(
-        rest,
-        preset,
-        reason: '设置页不得用整份快照覆盖其它已保存的键',
-      );
+      expect(rest, preset, reason: '设置页不得用整份快照覆盖其它已保存的键');
     } finally {
       await settleAndReanchorSettingsWrites(tester);
     }
@@ -524,7 +517,11 @@ void main() {
   testWidgets('空闲时暂停回读监听：预置 false 时加载后显示关', (tester) async {
     await writeSettingsJson(tester, {'monitorSleepWhenIdle': false});
     final c = newController();
-    await pumpSettings(tester, c);
+    await pumpSettings(
+      tester,
+      c,
+      category: SettingsCategory.storageDiagnostics,
+    );
     await settleControls(tester);
 
     expect(
@@ -536,7 +533,11 @@ void main() {
 
   testWidgets('空闲时暂停回读监听：保存失败回滚并提示', (tester) async {
     final c = newController();
-    await pumpSettings(tester, c);
+    await pumpSettings(
+      tester,
+      c,
+      category: SettingsCategory.storageDiagnostics,
+    );
     await settleControls(tester);
 
     AppSettingsStore.debugFileOverride = File(
@@ -564,9 +565,7 @@ void main() {
 
   // ── 提醒分组 ───────────────────────────────────────────────────────
 
-  testWidgets('提醒分组：7 个开关默认全开、说明文字齐全，渲染前已 await ensureLoaded', (
-    tester,
-  ) async {
+  testWidgets('提醒分组：7 个开关默认全开、说明文字齐全，渲染前已 await ensureLoaded', (tester) async {
     var resolverCalls = 0;
     final notifications = SystemNotifications.test(
       settings: () {
@@ -577,7 +576,7 @@ void main() {
     SystemNotifications.debugOverrideInstance(notifications);
 
     final c = newController();
-    await pumpSettings(tester, c);
+    await pumpSettings(tester, c, category: SettingsCategory.general);
     await settleControls(tester);
 
     expect(notifications.settingsLoaded, isTrue);
@@ -639,23 +638,17 @@ void main() {
       'notifyLowBattery': false,
     });
     final c = newController();
-    await pumpSettings(tester, c);
+    await pumpSettings(tester, c, category: SettingsCategory.general);
     await settleControls(tester);
 
-    final master = tester.widget<Switch>(
-      switchOf('settings-notify-master'),
-    );
+    final master = tester.widget<Switch>(switchOf('settings-notify-master'));
     expect(master.value, isFalse);
     expect(master.onChanged, isNotNull, reason: '总开关必须还能重新打开');
 
     for (final entry in _notificationSettingKeys.entries) {
       if (entry.key == 'settings-notify-master') continue;
       final sw = tester.widget<Switch>(switchOf(entry.key));
-      expect(
-        sw.onChanged,
-        isNull,
-        reason: '总开关关闭时 ${entry.key} 必须置灰',
-      );
+      expect(sw.onChanged, isNull, reason: '总开关关闭时 ${entry.key} 必须置灰');
       expect(
         sw.value,
         entry.key == 'settings-notify-low-battery' ? isFalse : isTrue,
@@ -665,11 +658,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('总开关切换只写 systemNotificationsEnabled，并禁用分类开关', (
-    tester,
-  ) async {
+  testWidgets('总开关切换只写 systemNotificationsEnabled，并禁用分类开关', (tester) async {
     final c = newController();
-    await pumpSettings(tester, c);
+    await pumpSettings(tester, c, category: SettingsCategory.general);
     await settleControls(tester);
 
     try {
@@ -682,11 +673,7 @@ void main() {
       expect(saved['systemNotificationsEnabled'], isFalse);
       for (final other in _notificationSettingKeys.values) {
         if (other == 'systemNotificationsEnabled') continue;
-        expect(
-          saved.containsKey(other),
-          isFalse,
-          reason: '总开关写入不得触碰 $other',
-        );
+        expect(saved.containsKey(other), isFalse, reason: '总开关写入不得触碰 $other');
       }
       expect(
         tester.widget<Switch>(switchOf('settings-notify-master')).value,
@@ -709,7 +696,7 @@ void main() {
 
   testWidgets('逐个切换分类/提示音：每次只写对应键', (tester) async {
     final c = newController();
-    await pumpSettings(tester, c);
+    await pumpSettings(tester, c, category: SettingsCategory.general);
     await settleControls(tester);
 
     final toggled = <String>{};
@@ -724,7 +711,11 @@ void main() {
         toggled.add(entry.value);
         final saved = await readSettingsJson(tester);
         for (final jsonKey in toggled) {
-          expect(saved[jsonKey], isFalse, reason: '${entry.key} 落盘后 $jsonKey=false');
+          expect(
+            saved[jsonKey],
+            isFalse,
+            reason: '${entry.key} 落盘后 $jsonKey=false',
+          );
         }
         for (final other in _notificationSettingKeys.values) {
           if (toggled.contains(other)) continue;
@@ -734,10 +725,7 @@ void main() {
             reason: '${entry.key} 的写入不得触碰 $other',
           );
         }
-        expect(
-          tester.widget<Switch>(switchOf(entry.key)).value,
-          isFalse,
-        );
+        expect(tester.widget<Switch>(switchOf(entry.key)).value, isFalse);
       }
     } finally {
       await settleAndReanchorSettingsWrites(tester);
@@ -752,7 +740,7 @@ void main() {
       'alertSoundEnabled': false,
     });
     final c = newController();
-    await pumpSettings(tester, c);
+    await pumpSettings(tester, c, category: SettingsCategory.general);
     await settleControls(tester);
 
     expect(
@@ -764,9 +752,7 @@ void main() {
       isFalse,
     );
     expect(
-      tester
-          .widget<Switch>(switchOf('settings-notify-bridge-unhealthy'))
-          .value,
+      tester.widget<Switch>(switchOf('settings-notify-bridge-unhealthy')).value,
       isFalse,
     );
     expect(
@@ -799,7 +785,7 @@ void main() {
     };
     await writeSettingsJson(tester, preset);
     final c = newController();
-    await pumpSettings(tester, c);
+    await pumpSettings(tester, c, category: SettingsCategory.general);
     await settleControls(tester);
 
     try {
@@ -809,12 +795,14 @@ void main() {
       await tester.pump();
 
       final saved = await readSettingsJson(tester);
-      expect(saved.containsKey('alertSoundEnabled'), isFalse, reason: '打开后回到默认 true 不落盘');
-      final before = Map<String, dynamic>.of(
-        Map<String, dynamic>.from(preset),
-      )..remove('alertSoundEnabled');
-      final after = Map<String, dynamic>.of(saved)
+      expect(
+        saved.containsKey('alertSoundEnabled'),
+        isFalse,
+        reason: '打开后回到默认 true 不落盘',
+      );
+      final before = Map<String, dynamic>.of(Map<String, dynamic>.from(preset))
         ..remove('alertSoundEnabled');
+      final after = Map<String, dynamic>.of(saved)..remove('alertSoundEnabled');
       expect(after, before);
       expect(
         tester.widget<Switch>(switchOf('settings-alert-sound')).value,
@@ -828,7 +816,7 @@ void main() {
 
   testWidgets('提醒开关保存失败：回滚并显示失败提示', (tester) async {
     final c = newController();
-    await pumpSettings(tester, c);
+    await pumpSettings(tester, c, category: SettingsCategory.general);
     await settleControls(tester);
 
     AppSettingsStore.debugFileOverride = File(
@@ -852,13 +840,12 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('520 宽 2.0× 下提醒分组完整渲染、无溢出且开关槽仍 40×24', (
-    tester,
-  ) async {
+  testWidgets('520 宽 2.0× 下提醒分组完整渲染、无溢出且开关槽仍 40×24', (tester) async {
     final c = newController();
     await pumpSettings(
       tester,
       c,
+      category: SettingsCategory.general,
       // Tall enough to build the notification group below the local ASR
       // model list at 2.0× text while still leaving scrollable extent.
       size: const Size(520, 9000),
@@ -882,7 +869,7 @@ void main() {
         reason: '$key 开关右缘贴内容列',
       );
     }
-    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.drag(contentScrollable('general'), const Offset(0, -300));
     await tester.pump();
     expect(tester.takeException(), isNull);
   });
@@ -951,10 +938,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('确认删除设备副本？'), findsOneWidget);
     await tester.tap(
-      find.descendant(
-        of: confirmDialogFinder(),
-        matching: find.text('确认删除'),
-      ),
+      find.descendant(of: confirmDialogFinder(), matching: find.text('确认删除')),
     );
     // The controller call may still be gated; pump the dialog transition
     // without waiting for an in-flight animation that a pending future could
@@ -965,10 +949,7 @@ void main() {
 
   Future<void> tapDialogCancel(WidgetTester tester) async {
     await tester.tap(
-      find.descendant(
-        of: confirmDialogFinder(),
-        matching: find.text('取消'),
-      ),
+      find.descendant(of: confirmDialogFinder(), matching: find.text('取消')),
     );
     await tester.pumpAndSettle();
   }
@@ -980,11 +961,13 @@ void main() {
     return text.data ?? text.textSpan?.toPlainText() ?? '';
   }
 
-  testWidgets('设备副本重校验弹窗：只列 kept/unknown，去重 fileId，空列表有说明', (
-    tester,
-  ) async {
+  testWidgets('设备副本重校验弹窗：只列 kept/unknown，去重 fileId，空列表有说明', (tester) async {
     final c = recheckController();
-    await pumpSettings(tester, c);
+    await pumpSettings(
+      tester,
+      c,
+      category: SettingsCategory.storageDiagnostics,
+    );
     await settleControls(tester);
     await openRecheckDialog(tester);
 
@@ -1018,10 +1001,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.descendant(
-        of: row1,
-        matching: find.text('本地副本未确认 · 设备副本已保留'),
-      ),
+      find.descendant(of: row1, matching: find.text('本地副本未确认 · 设备副本已保留')),
       findsOneWidget,
       reason: '当前状态文案统一使用「设备副本」称呼',
     );
@@ -1033,28 +1013,27 @@ void main() {
       reason: '可编辑标签为空时回退文件名',
     );
     expect(
-      find.descendant(
-        of: row2,
-        matching: find.text('删除状态未知 · 设备副本可能仍在'),
-      ),
+      find.descendant(of: row2, matching: find.text('删除状态未知 · 设备副本可能仍在')),
       findsOneWidget,
     );
     for (final id in const [1783917051, 1783917052, 1783917056]) {
-      expect(
-        find.byKey(ValueKey('device-recheck-run-$id')),
-        findsOneWidget,
-      );
+      expect(find.byKey(ValueKey('device-recheck-run-$id')), findsOneWidget);
     }
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('设备副本重校验弹窗：没有可重校验条目时显示空态', (tester) async {
-    final c = newController()..exportedPaths = const ['/tmp/1783917051_周会.opus'];
+    final c = newController()
+      ..exportedPaths = const ['/tmp/1783917051_周会.opus'];
     c.deleteStatusById[1783917051] = deleteStatus(
       DeviceDeleteStage.pending,
       DeviceDeleteReason.awaitingConfirmation,
     );
-    await pumpSettings(tester, c);
+    await pumpSettings(
+      tester,
+      c,
+      category: SettingsCategory.storageDiagnostics,
+    );
     await settleControls(tester);
     await openRecheckDialog(tester);
 
@@ -1071,18 +1050,19 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('设备副本重校验：确认前取消不调用，确认后按结果展示三种文案', (
-    tester,
-  ) async {
+  testWidgets('设备副本重校验：确认前取消不调用，确认后按结果展示三种文案', (tester) async {
     final c = recheckController();
-    c.recheckResultById[1783917051] =
-        const DeviceDeleteRecheckResult.deleted();
+    c.recheckResultById[1783917051] = const DeviceDeleteRecheckResult.deleted();
     c.recheckResultById[1783917052] =
         const DeviceDeleteRecheckResult.unavailable();
     c.recheckResultById[1783917056] = const DeviceDeleteRecheckResult.kept(
       DeviceDeleteReason.pausedTake,
     );
-    await pumpSettings(tester, c);
+    await pumpSettings(
+      tester,
+      c,
+      category: SettingsCategory.storageDiagnostics,
+    );
     await settleControls(tester);
     await openRecheckDialog(tester);
 
@@ -1097,10 +1077,7 @@ void main() {
     expect(tester.widget<AlertDialog>(confirmDialog).scrollable, isTrue);
     final confirmText = tester
         .widgetList<Text>(
-          find.descendant(
-            of: confirmDialog,
-            matching: find.byType(Text),
-          ),
+          find.descendant(of: confirmDialog, matching: find.byType(Text)),
         )
         .map((text) => text.data ?? '')
         .join('\n');
@@ -1143,10 +1120,7 @@ void main() {
     c.recheckGateById[1783917051]!.complete();
     await tester.pump();
     await tester.pump();
-    expect(
-      recheckResultText(tester, 1783917051),
-      '已删除设备副本',
-    );
+    expect(recheckResultText(tester, 1783917051), '已删除设备副本');
     expect(
       find.byKey(const ValueKey('device-recheck-result-1783917051')),
       findsOneWidget,
@@ -1177,9 +1151,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('设备副本重校验：controller 抛异常时显示不可用且不外抛', (
-    tester,
-  ) async {
+  testWidgets('设备副本重校验：controller 抛异常时显示不可用且不外抛', (tester) async {
     final c = newController();
     c.exportedPaths = const ['/tmp/1783917051_周会.opus'];
     c.deleteStatusById[1783917051] = deleteStatus(
@@ -1187,7 +1159,11 @@ void main() {
       DeviceDeleteReason.listTimeout,
     );
     c.throwingRecheckIds.add(1783917051);
-    await pumpSettings(tester, c);
+    await pumpSettings(
+      tester,
+      c,
+      category: SettingsCategory.storageDiagnostics,
+    );
     await settleControls(tester);
     await openRecheckDialog(tester);
 
@@ -1206,13 +1182,12 @@ void main() {
     await pumpSettings(
       tester,
       c,
+      category: SettingsCategory.storageDiagnostics,
       size: const Size(520, 560),
       scale: 2,
     );
     // 弹窗入口在诊断组；窄窗里先滚动到它。
-    final scrollable = find
-        .descendant(of: find.byType(ListView), matching: find.byType(Scrollable))
-        .first;
+    final scrollable = contentScrollable('storageDiagnostics');
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('settings-device-recheck')),
       300,
@@ -1234,11 +1209,13 @@ void main() {
 
   // ── 诊断区间距与操作按钮 ───────────────────────────────────────────
 
-  testWidgets('诊断区分割线与相邻内容上下间距 8 pt，四个操作按钮 32 pt 且贴右缘', (
-    tester,
-  ) async {
+  testWidgets('诊断区分割线间距 8 pt，存储与诊断操作 32 pt 贴右缘，自检移入音频组', (tester) async {
     final c = newController();
-    await pumpSettings(tester, c);
+    await pumpSettings(
+      tester,
+      c,
+      category: SettingsCategory.storageDiagnostics,
+    );
     await settleControls(tester);
 
     final group = find.byKey(_diagnosticsGroup);
@@ -1249,11 +1226,7 @@ void main() {
         (w) => w is Divider && w.height == 1 && w.thickness == 1,
       ),
     );
-    expect(
-      dividers,
-      findsNWidgets(2),
-      reason: '诊断组内两条 1 pt 分隔线',
-    );
+    expect(dividers, findsNWidgets(2), reason: '诊断组内两条 1 pt 分隔线');
     for (final element in dividers.evaluate()) {
       final divider = find.byWidget(element.widget);
       final padding = tester.widget<Padding>(
@@ -1279,9 +1252,7 @@ void main() {
       closeTo(AppSpacing.sm, 0.5),
       reason: '桥接日志行到第一条分隔线 8 pt',
     );
-    final monitor = find.byKey(
-      const ValueKey('settings-monitor-idle-sleep'),
-    );
+    final monitor = find.byKey(const ValueKey('settings-monitor-idle-sleep'));
     expect(
       tester.getTopLeft(monitor).dy - tester.getRect(firstDivider).bottom,
       closeTo(AppSpacing.sm, 0.5),
@@ -1294,9 +1265,7 @@ void main() {
     );
 
     const actionKeys = <String>[
-      'settings-self-test',
       'settings-export-diagnostics',
-      'settings-open-quarantine',
       'settings-device-recheck',
     ];
     for (final key in actionKeys) {
@@ -1324,33 +1293,91 @@ void main() {
       closeTo(groupRect.right, 0.5),
       reason: '最右操作按钮右缘贴内容列',
     );
+
+    // 本地存储组：打开本地录音目录与隔离目录，两个 32 pt 操作贴右缘。
+    final storage = find.byKey(const ValueKey('settings-storage-group'));
+    final storageRect = tester.getRect(storage);
+    for (final key in const [
+      'settings-open-exports-directory',
+      'settings-open-quarantine',
+    ]) {
+      final button = find.byKey(ValueKey(key));
+      expect(
+        find.descendant(of: storage, matching: button),
+        findsOneWidget,
+        reason: '$key 在本地存储组内',
+      );
+      expect(
+        tester.getSize(button).height,
+        closeTo(AppLayout.controlMd, 0.5),
+        reason: '$key 是 32 pt 操作',
+      );
+    }
+    expect(
+      tester
+          .getTopRight(find.byKey(const ValueKey('settings-open-quarantine')))
+          .dx,
+      closeTo(storageRect.right, 0.5),
+      reason: '本地存储组最右操作贴内容列右缘',
+    );
+
+    // 试音自检已从诊断组移到音频与设备分类的录音声场组。
+    expect(
+      find.descendant(
+        of: group,
+        matching: find.byKey(const ValueKey('settings-self-test')),
+      ),
+      findsNothing,
+    );
+    await tester.tap(find.byKey(const ValueKey('settings-nav-audioDevice')));
+    await tester.pumpAndSettle();
+    final profileGroup = find.byKey(
+      const ValueKey('settings-audio-profile-group'),
+    );
+    final selfTest = find.byKey(const ValueKey('settings-self-test'));
+    expect(
+      find.descendant(of: profileGroup, matching: selfTest),
+      findsOneWidget,
+      reason: '试音自检在录音声场组内',
+    );
+    expect(
+      tester.getSize(selfTest).height,
+      closeTo(AppLayout.controlMd, 0.5),
+      reason: '试音自检保持 32 pt 操作',
+    );
+    expect(
+      tester.getTopRight(selfTest).dx,
+      closeTo(tester.getTopRight(profileGroup).dx, 0.5),
+      reason: '试音自检贴内容列右缘',
+    );
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('诊断区 520 宽 2.0×：四个操作按钮换行可达、右对齐且不溢出', (
-    tester,
-  ) async {
+  testWidgets('存储与诊断区 400 宽 2.0×：四个操作按钮换行可达、右对齐且不溢出', (tester) async {
     final c = newController();
     await pumpSettings(
       tester,
       c,
-      // Tall enough to build the notification group below the local ASR
-      // model list at 2.0× text while still leaving scrollable extent.
-      size: const Size(520, 9000),
+      category: SettingsCategory.storageDiagnostics,
+      // Narrow enough that each two-button group must wrap at 2.0× text.
+      size: const Size(400, 9000),
       scale: 2,
     );
     await settleControls(tester);
 
     final group = find.byKey(_diagnosticsGroup);
     final groupRect = tester.getRect(group);
-    const actionKeys = <String>[
-      'settings-self-test',
-      'settings-export-diagnostics',
+    final storage = find.byKey(const ValueKey('settings-storage-group'));
+    final storageRect = tester.getRect(storage);
+    const storageKeys = <String>[
+      'settings-open-exports-directory',
       'settings-open-quarantine',
+    ];
+    const diagnosticsKeys = <String>[
+      'settings-export-diagnostics',
       'settings-device-recheck',
     ];
-    final tops = <double>[];
-    for (final key in actionKeys) {
+    for (final key in [...storageKeys, ...diagnosticsKeys]) {
       final button = find.byKey(ValueKey(key));
       expect(button, findsOneWidget, reason: key);
       expect(
@@ -1358,40 +1385,47 @@ void main() {
         greaterThanOrEqualTo(AppLayout.controlMd - 0.5),
         reason: '$key 在 2× 下不低于 32 pt（随文字增长，不裁切）',
       );
+      final owner = storageKeys.contains(key) ? storageRect : groupRect;
       final rect = tester.getRect(button);
-      expect(rect.left, greaterThanOrEqualTo(groupRect.left - 0.5));
-      expect(rect.right, lessThanOrEqualTo(groupRect.right + 0.5));
-      tops.add(rect.top);
+      expect(rect.left, greaterThanOrEqualTo(owner.left - 0.5));
+      expect(rect.right, lessThanOrEqualTo(owner.right + 0.5));
     }
+    final storageTops = <double>[
+      for (final key in storageKeys)
+        tester.getRect(find.byKey(ValueKey(key))).top,
+    ];
     expect(
-      tops.toSet().length,
+      storageTops.toSet().length,
       greaterThan(1),
-      reason: '2× 窄宽下四个按钮必须换行而不是挤压',
+      reason: '2× 窄宽下本地存储组的两个按钮必须换行而不是挤压',
     );
-    final wrap = tester.widget<Wrap>(
-      find
-          .ancestor(
-            of: find.byKey(ValueKey(actionKeys.first)),
-            matching: find.byType(Wrap),
-          )
-          .first,
-    );
-    expect(wrap.alignment, WrapAlignment.end);
-    expect(wrap.spacing, AppSpacing.sm);
-    expect(wrap.runSpacing, AppSpacing.sm);
-    expect(
-      tester.getTopRight(find.byKey(ValueKey(actionKeys.last))).dx,
-      closeTo(groupRect.right, 0.5),
-      reason: '换行后最后一行末尾仍贴内容列右缘',
-    );
+    for (final (keys, ownerRight) in [
+      (storageKeys, storageRect.right),
+      (diagnosticsKeys, groupRect.right),
+    ]) {
+      final wrap = tester.widget<Wrap>(
+        find
+            .ancestor(
+              of: find.byKey(ValueKey(keys.first)),
+              matching: find.byType(Wrap),
+            )
+            .first,
+      );
+      expect(wrap.alignment, WrapAlignment.end);
+      expect(wrap.spacing, AppSpacing.sm);
+      expect(wrap.runSpacing, AppSpacing.sm);
+      expect(
+        tester.getTopRight(find.byKey(ValueKey(keys.last))).dx,
+        closeTo(ownerRight, 0.5),
+        reason: '换行后最后一行末尾仍贴内容列右缘',
+      );
+    }
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('「音频链路」只新增默认输入按钮与守护开关，其余仍为只读信息行', (
-    tester,
-  ) async {
+  testWidgets('「音频链路」只新增默认输入按钮与守护开关，其余仍为只读信息行', (tester) async {
     final c = newController();
-    await pumpSettings(tester, c);
+    await pumpSettings(tester, c, category: SettingsCategory.audioDevice);
     await settleControls(tester);
 
     final pipeline = find.byKey(_pipelineGroup);

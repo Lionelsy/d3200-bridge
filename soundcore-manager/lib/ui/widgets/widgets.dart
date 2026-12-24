@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/app_l10n.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 
 class GradientScaffold extends StatelessWidget {
@@ -21,11 +20,11 @@ class GradientScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [AppColors.gradientTop, AppColors.gradientBottom],
+          colors: [context.appColors.gradientTop, context.appColors.gradientBottom],
         ),
       ),
       child: Scaffold(
@@ -42,7 +41,7 @@ class GradientScaffold extends StatelessWidget {
 ///
 /// The opaque background lives on the [Material] so ink splashes, hover and
 /// focus stay visible above it (a white child would cover them). The card
-/// itself is flat in-window; [shadow] only forwards [AppColors.cardShadow],
+/// itself is flat in-window; [shadow] only forwards [context.appColors.cardShadow],
 /// which is empty for the visual spec.
 class SurfaceCard extends StatefulWidget {
   const SurfaceCard({
@@ -83,10 +82,10 @@ class _SurfaceCardState extends State<SurfaceCard> {
     final content = Padding(padding: widget.padding, child: widget.child);
 
     final surface = Material(
-      color: AppColors.bgCard,
+      color: context.appColors.bgCard,
       shape: RoundedRectangleBorder(
         borderRadius: AppRadius.panelBorder,
-        side: BorderSide(color: widget.borderColor ?? AppColors.border),
+        side: BorderSide(color: widget.borderColor ?? context.appColors.border),
       ),
       clipBehavior: Clip.antiAlias,
       child: onTap == null
@@ -96,8 +95,8 @@ class _SurfaceCardState extends State<SurfaceCard> {
               borderRadius: AppRadius.panelBorder,
               focusNode: _focusNode,
               onFocusChange: (focused) => setState(() => _focused = focused),
-              splashColor: AppColors.accent.withValues(alpha: 0.08),
-              highlightColor: AppColors.accent.withValues(alpha: 0.04),
+              splashColor: context.appColors.accent.withValues(alpha: 0.08),
+              highlightColor: context.appColors.accent.withValues(alpha: 0.04),
               child: content,
             ),
     );
@@ -111,7 +110,7 @@ class _SurfaceCardState extends State<SurfaceCard> {
         curve: AppMotion.curve,
         decoration: BoxDecoration(
           borderRadius: AppRadius.panelBorder,
-          boxShadow: widget.shadow ? AppColors.cardShadow : const [],
+          boxShadow: widget.shadow ? context.appColors.cardShadow : const [],
         ),
         child: surface,
       ),
@@ -119,7 +118,7 @@ class _SurfaceCardState extends State<SurfaceCard> {
   }
 }
 
-/// 2 px [AppColors.focus] ring drawn outside a rounded surface.
+/// 2 px [context.appColors.focus] ring drawn outside a rounded surface.
 ///
 /// Kept outside the card (via [Stack] with [Clip.none]) so the Material clip
 /// never cuts it; [offset] is the gap between the surface edge and the ring.
@@ -172,7 +171,7 @@ class AppFocusRing extends StatelessWidget {
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   borderRadius: ringRadius,
-                  border: Border.all(color: AppColors.focus, width: _ringWidth),
+                  border: Border.all(color: context.appColors.focus, width: _ringWidth),
                 ),
               ),
             ),
@@ -199,7 +198,7 @@ class StatusPill extends StatelessWidget {
 
   /// Opaque pill background when the 14% tint over the page does not reach
   /// 4.5:1 for the text. Null keeps the shared tint. The record red is only
-  /// 4.41:1 on [AppColors.recordFill], so a caller that needs AA passes an
+  /// 4.41:1 on [context.appColors.recordFill], so a caller that needs AA passes an
   /// explicit [textColor] alongside it.
   final Color? fillColor;
 
@@ -277,7 +276,7 @@ class InlineBanner extends StatelessWidget {
     super.key,
     required this.message,
     this.title,
-    this.color = AppColors.coral,
+    this.color,
     this.icon = Icons.error_outline_rounded,
     this.maxLines = 3,
     this.onDismiss,
@@ -288,7 +287,7 @@ class InlineBanner extends StatelessWidget {
 
   final String message;
   final String? title;
-  final Color color;
+  final Color? color;
   final IconData icon;
 
   /// Maximum rendered lines; null renders the full message and requires the
@@ -305,6 +304,7 @@ class InlineBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
+    final tint = color ?? context.appColors.coral;
     return Semantics(
       liveRegion: liveRegion,
       container: true,
@@ -316,14 +316,14 @@ class InlineBanner extends StatelessWidget {
           AppSpacing.md,
         ),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.08),
+          color: tint.withValues(alpha: 0.08),
           borderRadius: AppRadius.panelBorder,
-          border: Border.all(color: color.withValues(alpha: 0.28)),
+          border: Border.all(color: tint.withValues(alpha: 0.28)),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, size: 18, color: color),
+            Icon(icon, size: 18, color: tint),
             const SizedBox(width: AppSpacing.sm),
             Expanded(
               child: Column(
@@ -337,7 +337,7 @@ class InlineBanner extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       // Static headings read as text, not links; [color] stays
                       // on the icon, border, fill and the details action.
-                      style: AppType.rowTitle,
+                      style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
                     ),
                     const SizedBox(height: AppSpacing.xxs),
                   ],
@@ -349,7 +349,7 @@ class InlineBanner extends StatelessWidget {
                     // rest of a disclosure/error reason. Only clip when the
                     // caller asked for a bounded number of lines.
                     overflow: maxLines == null ? null : TextOverflow.ellipsis,
-                    style: AppType.body,
+                    style: AppType.body.copyWith(color: context.appColors.textPrimary),
                   ),
                   if (onDetails != null)
                     Padding(
@@ -357,7 +357,7 @@ class InlineBanner extends StatelessWidget {
                       child: TextButton(
                         onPressed: onDetails,
                         style: TextButton.styleFrom(
-                          foregroundColor: color,
+                          foregroundColor: tint,
                           minimumSize: const Size(0, AppLayout.controlMd),
                           padding: const EdgeInsets.symmetric(
                             horizontal: AppSpacing.sm,
@@ -388,11 +388,11 @@ class InlineBanner extends StatelessWidget {
 ///
 /// One definition keeps the device page, workbench header and onboarding
 /// success cards on the same 50 / 20 thresholds.
-Color batteryColorFor(int? percent) {
-  if (percent == null) return AppColors.textMuted;
-  if (percent > 50) return AppColors.mint;
-  if (percent > 20) return AppColors.amber;
-  return AppColors.coral;
+Color batteryColorFor(int? percent, AppThemeColors colors) {
+  if (percent == null) return colors.textMuted;
+  if (percent > 50) return colors.success;
+  if (percent > 20) return colors.warning;
+  return colors.danger;
 }
 
 class BatteryRing extends StatelessWidget {
@@ -412,9 +412,10 @@ class BatteryRing extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
+    final colors = context.appColors;
     final value = percent;
     final p = value == null ? 0.0 : value.clamp(0, 100) / 100.0;
-    final color = batteryColorFor(value);
+    final color = batteryColorFor(value, colors);
     final label = value == null
         ? l.commonBatteryUnknown
         : charging
@@ -425,7 +426,11 @@ class BatteryRing extends StatelessWidget {
       width: size,
       height: size,
       child: CustomPaint(
-        painter: _RingPainter(progress: p, color: color),
+        painter: _RingPainter(
+          progress: p,
+          color: color,
+          trackColor: colors.border,
+        ),
         child: Padding(
           padding: EdgeInsets.all(size * 0.14),
           // 13/11 pt inside a 64 pt ring fits at 1.3x; the box only absorbs
@@ -443,9 +448,9 @@ class BatteryRing extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (charging) ...[
-                          const Icon(
+                          Icon(
                             Icons.bolt_rounded,
-                            color: AppColors.amber,
+                            color: context.appColors.amber,
                             size: 14,
                           ),
                           const SizedBox(width: AppSpacing.xxs),
@@ -461,7 +466,7 @@ class BatteryRing extends StatelessWidget {
                     const SizedBox(height: 3),
                     Text(
                       charging ? l.commonCharging : l.commonBattery,
-                      style: AppType.meta.copyWith(color: AppColors.textMuted),
+                      style: AppType.meta.copyWith(color: context.appColors.textMuted),
                     ),
                   ],
                 ),
@@ -488,7 +493,7 @@ class BatteryGauge extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = context.l10n;
     final value = percent;
-    final color = batteryColorFor(value);
+    final color = batteryColorFor(value, context.appColors);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -513,7 +518,7 @@ class BatteryGauge extends StatelessWidget {
             value: value == null ? 0 : value.clamp(0, 100) / 100,
             minHeight: AppLayout.gaugeThickness,
             color: color,
-            backgroundColor: AppColors.surfaceAlt,
+            backgroundColor: context.appColors.surfaceAlt,
             semanticsLabel: l.commonBattery,
           ),
         ),
@@ -523,17 +528,22 @@ class BatteryGauge extends StatelessWidget {
 }
 
 class _RingPainter extends CustomPainter {
-  _RingPainter({required this.progress, required this.color});
+  _RingPainter({
+    required this.progress,
+    required this.color,
+    required this.trackColor,
+  });
 
   final double progress;
   final Color color;
+  final Color trackColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     final c = Offset(size.width / 2, size.height / 2);
     final r = size.width / 2 - 6;
     final bg = Paint()
-      ..color = AppColors.border
+      ..color = trackColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = 7
       ..strokeCap = StrokeCap.round;
@@ -558,7 +568,9 @@ class _RingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RingPainter old) =>
-      old.progress != progress || old.color != color;
+      old.progress != progress ||
+      old.color != color ||
+      old.trackColor != trackColor;
 }
 
 class AccentButton extends StatelessWidget {
@@ -599,9 +611,13 @@ class AccentButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = color ?? AppColors.accent;
+    final c = color ?? context.appColors.accent;
     final enabled = onPressed != null;
-    final foreground = filled ? AppColors.surface : c;
+    final foreground = filled
+        ? (c == context.appColors.record
+              ? context.appColors.onRecord
+              : context.appColors.onAccent)
+        : c;
     final child = Row(
       mainAxisAlignment: MainAxisAlignment.center,
       mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
@@ -638,12 +654,12 @@ class AccentButton extends StatelessWidget {
         child: InkWell(
           onTap: onPressed,
           borderRadius: AppRadius.controlBorder,
-          hoverColor: filled
-              ? Colors.white.withValues(alpha: AppOpacity.hover)
-              : c.withValues(alpha: AppOpacity.hover),
-          highlightColor: filled
-              ? Colors.black.withValues(alpha: AppOpacity.pressed)
-              : c.withValues(alpha: AppOpacity.pressed),
+          hoverColor: (filled ? foreground : c).withValues(
+            alpha: AppOpacity.hover,
+          ),
+          highlightColor: (filled ? foreground : c).withValues(
+            alpha: AppOpacity.pressed,
+          ),
           child: SizedBox(
             width: expand ? double.infinity : null,
             child: ConstrainedBox(
@@ -692,8 +708,8 @@ class InfoRow extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: const TextStyle(
-                color: AppColors.textMuted,
+              style: TextStyle(
+                color: context.appColors.textMuted,
                 fontSize: 13,
                 fontWeight: FontWeight.w500,
               ),
@@ -703,8 +719,8 @@ class InfoRow extends StatelessWidget {
             child: Text(
               value,
               textAlign: TextAlign.right,
-              style: const TextStyle(
-                color: AppColors.textPrimary,
+              style: TextStyle(
+                color: context.appColors.textPrimary,
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
                 fontFeatures: [FontFeature.tabularFigures()],
@@ -780,8 +796,8 @@ class SectionLabel extends StatelessWidget {
         // Spec §3.6: group labels keep their original case (Chinese is
         // unaffected) and use 0.4 letter spacing instead of all-caps.
         text,
-        style: const TextStyle(
-          color: AppColors.textMuted,
+        style: TextStyle(
+          color: context.appColors.textMuted,
           fontSize: 11,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.4,

@@ -121,12 +121,12 @@ class _AutoJoinSoftApRowState extends State<_AutoJoinSoftApRow> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Divider(height: AppSpacing.xxl),
-        Text(l.settingsWifiJoinModeTitle, style: AppType.rowTitle),
+        Text(l.settingsWifiJoinModeTitle, style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary)),
         const SizedBox(height: AppSpacing.xs),
         Text(
           _capabilityText(l, _status),
-          style: const TextStyle(
-            color: AppColors.textSecondary,
+          style: TextStyle(
+            color: context.appColors.textSecondary,
             fontSize: 12,
             height: 1.3,
           ),

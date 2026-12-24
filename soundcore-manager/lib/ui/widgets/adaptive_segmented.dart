@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../theme/app_theme.dart';
 import '../../theme/app_tokens.dart';
 
 /// A segmented control that falls back to a dropdown menu when its labels do
@@ -140,16 +139,16 @@ class AdaptiveSegmented<T> extends StatelessWidget {
                   Flexible(
                     child: Text(
                       selectedLabel,
-                      style: AppType.secondary,
+                      style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   const SizedBox(width: AppSpacing.xs),
-                  const Icon(
+                  Icon(
                     Icons.arrow_drop_down,
                     size: 18,
-                    color: AppColors.textSecondary,
+                    color: context.appColors.textSecondary,
                   ),
                 ],
               ),

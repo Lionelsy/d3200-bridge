@@ -107,8 +107,11 @@ class _LocalExportCard extends StatelessWidget {
     final locked = controller.recordingView(reference).audioLocked;
     final encryptedRaw = ExportCatalog.isEncryptedRawPath(path);
     final job = controller.localTranscriptionFor(path);
-    final hasTranscript =
-        controller.recordingView(reference).text.trim().isNotEmpty;
+    final hasTranscript = controller
+        .recordingView(reference)
+        .text
+        .trim()
+        .isNotEmpty;
     final action = await showMenu<_LocalRowAction>(
       context: context,
       position: RelativeRect.fromRect(
@@ -117,12 +120,14 @@ class _LocalExportCard extends StatelessWidget {
       ),
       items: [
         _rowMenuItem(
+          context: context,
           key: ValueKey('local-row-menu-$path-select'),
           value: _LocalRowAction.select,
           label: l.librarySelect,
           enabled: !locked && onSelectRow != null,
         ),
         _rowMenuItem(
+          context: context,
           key: ValueKey('local-row-menu-$path-play'),
           value: _LocalRowAction.play,
           label: l.libraryPlay,
@@ -130,6 +135,7 @@ class _LocalExportCard extends StatelessWidget {
           hint: encryptedRaw ? l.recordingRowNotDecrypted : null,
         ),
         _rowMenuItem(
+          context: context,
           key: ValueKey('local-row-menu-$path-rename'),
           value: _LocalRowAction.rename,
           label: l.libraryRenameMenu,
@@ -140,6 +146,7 @@ class _LocalExportCard extends StatelessWidget {
         // decision: hidden, not rendered-disabled).
         if (job != null)
           _rowMenuItem(
+            context: context,
             key: ValueKey('local-row-menu-$path-cancel-transcribe'),
             value: _LocalRowAction.cancelTranscribe,
             label: l.libraryCancelTranscribe,
@@ -147,6 +154,7 @@ class _LocalExportCard extends StatelessWidget {
           )
         else if (controller.asrConfigured)
           _rowMenuItem(
+            context: context,
             key: ValueKey('local-row-menu-$path-transcribe'),
             value: _LocalRowAction.transcribe,
             label: hasTranscript ? l.libraryRetranscribe : l.libraryTranscribe,
@@ -155,18 +163,21 @@ class _LocalExportCard extends StatelessWidget {
           ),
         if (Platform.isMacOS)
           _rowMenuItem(
+            context: context,
             key: ValueKey('local-row-menu-$path-reveal'),
             value: _LocalRowAction.reveal,
             label: l.libraryRevealInFinder,
             enabled: true,
           ),
         _rowMenuItem(
+          context: context,
           key: ValueKey('local-row-menu-$path-share'),
           value: _LocalRowAction.share,
           label: l.libraryShareMenu,
           enabled: !locked && onShare != null,
         ),
         _rowMenuItem(
+          context: context,
           key: ValueKey('local-row-menu-$path-delete'),
           value: _LocalRowAction.delete,
           label: l.libraryDeleteMenu,
@@ -250,7 +261,7 @@ class _LocalExportCard extends StatelessWidget {
             maxLines: 1,
             textAlign: TextAlign.end,
             overflow: TextOverflow.ellipsis,
-            style: AppType.meta,
+            style: AppType.meta.copyWith(color: context.appColors.textMuted),
           );
     // Multi-select and the「当前详情」marker share one decoration; the marker
     // is suppressed in selection mode so it never reads as a checked row.
@@ -341,219 +352,249 @@ class _LocalExportCard extends StatelessWidget {
       },
       child: Container(
         key: ValueKey('recording-row-selection-bar-$path'),
-        // Foreground: paint the bar over the full-width row without insetting
-        // the InkWell, so the left 3 pt stays clickable and content keeps 12 pt.
+        // Foreground: paint the left bar over the row; the selected tint is an
+        // inset rounded surface behind the content so row geometry stays.
         foregroundDecoration: BoxDecoration(
           border: Border(
             left: BorderSide(
-              color: decorated ? AppColors.accent : Colors.transparent,
+              color: decorated ? context.appColors.accent : Colors.transparent,
               width: 3,
             ),
           ),
         ),
         child: Material(
-          color: decorated ? AppColors.selected : Colors.transparent,
-          child: _RowKeyGuard(
-            onKeyEvent: handleRowKey,
-            builder: (context, rowFocusNode) => InkWell(
-              key: ValueKey('recording-row-$path'),
-              focusNode: rowFocusNode,
-              splashFactory: NoSplash.splashFactory,
-              onLongPress: onLongPress == null
-                  ? null
-                  : () {
-                      rowFocusNode.requestFocus();
-                      onLongPress!.call();
-                    },
-              onSecondaryTapDown: (details) {
-                rowFocusNode.requestFocus();
-                _showContextMenu(context, details.globalPosition);
-              },
-              onTap: effectiveOnTap == null
-                  ? null
-                  : () {
-                      rowFocusNode.requestFocus();
-                      effectiveOnTap();
-                    },
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minHeight: AppLayout.localRowHeight,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                    vertical: AppSpacing.sm,
-                  ),
-                  child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (selecting)
-                      // 24 pt footprint instead of the Material default 48 pt
-                      // padded box: the checkbox must not push the title in.
-                      SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: Center(
-                          child: Checkbox(
-                            value: selected,
-                            materialTapTargetSize:
-                                MaterialTapTargetSize.shrinkWrap,
-                            visualDensity: VisualDensity.compact,
-                            onChanged:
-                                recording.audioLocked || onSelected == null
-                                ? null
-                                : (_) => onSelected?.call(),
-                          ),
-                        ),
-                      )
-                    else
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          top: AppSpacing.xxs,
-                          right: AppSpacing.md,
-                        ),
-                        child: Icon(
-                          loaded
-                              ? Icons.graphic_eq_rounded
-                              : Icons.audio_file_outlined,
-                          color: loaded
-                              ? AppColors.accent
-                              : AppColors.iconMuted,
-                          size: 20,
-                        ),
-                      ),
-                    Expanded(
-                      child: ExcludeSemantics(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            // The row title stays one line, so a renamed long title
-                            // is only readable from the hover tooltip. Manual
-                            // trigger mode keeps the platform long-press gesture
-                            // free for entering selection mode.
-                            Tooltip(
-                              message: recording.title,
-                              triggerMode: TooltipTriggerMode.manual,
-                              excludeFromSemantics: true,
-                              child: Text(
-                                recording.title,
-                                maxLines: titleLines,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppType.rowTitle,
-                              ),
-                            ),
-                            const SizedBox(height: AppSpacing.xxs),
-                            Row(
-                              children: [
-                                Expanded(
-                                  // The row only listens to the narrow
-                                  // transcription signal for its own label:
-                                  // chunk progress never rebuilds the library.
-                                  child:
-                                      ValueListenableBuilder<
-                                        LocalTranscriptionProgress?
-                                      >(
-                                        valueListenable: c.localTranscription,
-                                        builder: (context, _, _) {
-                                          final running = c
-                                              .localTranscriptionFor(path);
-                                          final label = running == null
-                                              ? '$duration${status == null ? '' : ' · $status'}'
-                                              : running.cancelling
-                                              ? l.libraryCancellingTranscription
-                                              : running.starting
-                                              ? l.libraryPreparingTranscription
-                                              : l.libraryTranscribingPercent(
-                                                  (running.fraction * 100)
-                                                      .round()
-                                                      .clamp(0, 100),
-                                                );
-                                          return Text(
-                                            label,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: AppType.meta.copyWith(
-                                              color: AppColors.textSecondary,
-                                            ),
-                                          );
-                                        },
-                                      ),
-                                ),
-                                if (dateColumn != null) ...[
-                                  const SizedBox(width: AppSpacing.sm),
-                                  // The date is a fixed-width trailing column at
-                                  // normal sizes, so the status absorbs the
-                                  // remaining width and only the date stays flush
-                                  // with the row end. At 2.0× its intrinsic width
-                                  // can exceed the row: share the space instead of
-                                  // overflowing.
-                                  if (MediaQuery.textScalerOf(context)
-                                          .scale(1) >=
-                                      2.0)
-                                    Expanded(child: dateColumn)
-                                  else
-                                    dateColumn,
-                                ],
-                              ],
-                            ),
-                            if (text.isNotEmpty && !selecting) ...[
-                              const SizedBox(height: AppSpacing.xs),
-                              Text(
-                                text,
-                                key: ValueKey('recording-preview-$path'),
-                                // 72 pt rows keep one preview line: title 18 +
-                                // meta 14 + preview 17 + 16 pt padding = 65, so
-                                // the row stays scannable without hiding it.
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppType.body.copyWith(
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
+          color: Colors.transparent,
+          child: Stack(
+            children: [
+              if (decorated)
+                Positioned.fill(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    child: DecoratedBox(
+                      key: ValueKey('recording-row-selection-fill-$path'),
+                      decoration: BoxDecoration(
+                        color: context.appColors.selected,
+                        borderRadius: AppRadius.rowBorder,
                       ),
                     ),
-                    // The lock is outside every `selecting` branch: a row that
-                    // cannot be checked must keep saying why while the checkbox
-                    // is disabled.
-                    if (recording.audioLocked)
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          top: AppSpacing.xxs,
-                          left: AppSpacing.sm,
-                        ),
-                        child: Tooltip(
-                          message: l.libraryLockedSelectAfterSave,
-                          child: const Icon(
-                            Icons.lock_outline_rounded,
-                            color: AppColors.iconMuted,
-                            size: 12,
+                  ),
+                ),
+              _RowKeyGuard(
+                onKeyEvent: handleRowKey,
+                builder: (context, rowFocusNode) => InkWell(
+                  key: ValueKey('recording-row-$path'),
+                  focusNode: rowFocusNode,
+                  splashFactory: NoSplash.splashFactory,
+                  hoverColor: context.appColors.hover,
+                  onLongPress: onLongPress == null
+                      ? null
+                      : () {
+                          rowFocusNode.requestFocus();
+                          onLongPress!.call();
+                        },
+                  onSecondaryTapDown: (details) {
+                    rowFocusNode.requestFocus();
+                    _showContextMenu(context, details.globalPosition);
+                  },
+                  onTap: effectiveOnTap == null
+                      ? null
+                      : () {
+                          rowFocusNode.requestFocus();
+                          effectiveOnTap();
+                        },
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: AppLayout.localRowHeight,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.sm,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (selecting)
+                            // 24 pt footprint instead of the Material default 48 pt
+                            // padded box: the checkbox must not push the title in.
+                            SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: Center(
+                                child: Checkbox(
+                                  value: selected,
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  visualDensity: VisualDensity.compact,
+                                  onChanged:
+                                      recording.audioLocked ||
+                                          onSelected == null
+                                      ? null
+                                      : (_) => onSelected?.call(),
+                                ),
+                              ),
+                            )
+                          else
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                top: AppSpacing.xxs,
+                                right: AppSpacing.md,
+                              ),
+                              child: Icon(
+                                loaded
+                                    ? Icons.graphic_eq_rounded
+                                    : Icons.audio_file_outlined,
+                                color: loaded
+                                    ? context.appColors.accent
+                                    : context.appColors.iconMuted,
+                                size: 20,
+                              ),
+                            ),
+                          Expanded(
+                            child: ExcludeSemantics(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  // The row title stays one line, so a renamed long title
+                                  // is only readable from the hover tooltip. Manual
+                                  // trigger mode keeps the platform long-press gesture
+                                  // free for entering selection mode.
+                                  Tooltip(
+                                    message: recording.title,
+                                    triggerMode: TooltipTriggerMode.manual,
+                                    excludeFromSemantics: true,
+                                    child: Text(
+                                      recording.title,
+                                      maxLines: titleLines,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppType.rowTitle.copyWith(
+                                        color: context.appColors.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: AppSpacing.xxs),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        // The row only listens to the narrow
+                                        // transcription signal for its own label:
+                                        // chunk progress never rebuilds the library.
+                                        child:
+                                            ValueListenableBuilder<
+                                              LocalTranscriptionProgress?
+                                            >(
+                                              valueListenable:
+                                                  c.localTranscription,
+                                              builder: (context, _, _) {
+                                                final running = c
+                                                    .localTranscriptionFor(
+                                                      path,
+                                                    );
+                                                final label = running == null
+                                                    ? '$duration${status == null ? '' : ' · $status'}'
+                                                    : running.cancelling
+                                                    ? l.libraryCancellingTranscription
+                                                    : running.starting
+                                                    ? l.libraryPreparingTranscription
+                                                    : l.libraryTranscribingPercent(
+                                                        (running.fraction * 100)
+                                                            .round()
+                                                            .clamp(0, 100),
+                                                      );
+                                                return Text(
+                                                  label,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: AppType.meta.copyWith(
+                                                    color: context
+                                                        .appColors
+                                                        .textSecondary,
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                      ),
+                                      if (dateColumn != null) ...[
+                                        const SizedBox(width: AppSpacing.sm),
+                                        // The date is a fixed-width trailing column at
+                                        // normal sizes, so the status absorbs the
+                                        // remaining width and only the date stays flush
+                                        // with the row end. At 2.0× its intrinsic width
+                                        // can exceed the row: share the space instead of
+                                        // overflowing.
+                                        if (MediaQuery.textScalerOf(context)
+                                                .scale(1) >=
+                                            2.0)
+                                          Expanded(child: dateColumn)
+                                        else
+                                          dateColumn,
+                                      ],
+                                    ],
+                                  ),
+                                  if (text.isNotEmpty && !selecting) ...[
+                                    const SizedBox(height: AppSpacing.xs),
+                                    Text(
+                                      text,
+                                      key: ValueKey('recording-preview-$path'),
+                                      // 72 pt rows keep one preview line: title 18 +
+                                      // meta 14 + preview 17 + 16 pt padding = 65, so
+                                      // the row stays scannable without hiding it.
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppType.body.copyWith(
+                                        color: context.appColors.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
                           ),
-                        ),
+                          // The lock is outside every `selecting` branch: a row that
+                          // cannot be checked must keep saying why while the checkbox
+                          // is disabled.
+                          if (recording.audioLocked)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                top: AppSpacing.xxs,
+                                left: AppSpacing.sm,
+                              ),
+                              child: Tooltip(
+                                message: l.libraryLockedSelectAfterSave,
+                                child: Icon(
+                                  Icons.lock_outline_rounded,
+                                  color: context.appColors.iconMuted,
+                                  size: 12,
+                                ),
+                              ),
+                            ),
+                          if (!selecting)
+                            Padding(
+                              padding: EdgeInsets.only(
+                                top: AppSpacing.xxs,
+                                left: AppSpacing.sm,
+                              ),
+                              child: Icon(
+                                Icons.chevron_right_rounded,
+                                color: context.appColors.iconMuted,
+                                size: 16,
+                              ),
+                            ),
+                          if (selecting) const SizedBox(width: AppSpacing.sm),
+                        ],
                       ),
-                    if (!selecting)
-                      const Padding(
-                        padding: EdgeInsets.only(
-                          top: AppSpacing.xxs,
-                          left: AppSpacing.sm,
-                        ),
-                        child: Icon(
-                          Icons.chevron_right_rounded,
-                          color: AppColors.iconMuted,
-                          size: 16,
-                        ),
-                      ),
-                    if (selecting) const SizedBox(width: AppSpacing.sm),
-                  ],
+                    ),
+                  ),
                 ),
               ),
-            ),
+            ],
           ),
         ),
-      ),
       ),
     );
   }
@@ -579,13 +620,15 @@ enum _DeviceRowAction { select, download, delete, rename }
 /// Disabled entries stay visible so the menu does not change height between
 /// states; the optional [hint] is used for the device rename explanation.
 PopupMenuItem<T> _rowMenuItem<T>({
+  required BuildContext context,
   required Key key,
   required T value,
   required String label,
   required bool enabled,
   String? hint,
 }) {
-  final color = enabled ? AppColors.textPrimary : AppColors.textMuted;
+  final colors = context.appColors;
+  final color = enabled ? colors.textPrimary : colors.textMuted;
   return PopupMenuItem<T>(
     key: key,
     value: value,
@@ -616,7 +659,7 @@ PopupMenuItem<T> _rowMenuItem<T>({
               hint,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: AppType.meta.copyWith(color: AppColors.textMuted),
+              style: AppType.meta.copyWith(color: colors.textMuted),
             ),
           ),
         ],
@@ -651,10 +694,7 @@ class _RenameLocalDialogState extends State<_RenameLocalDialog> {
   }
 
   void _submit() {
-    final error = ExportCatalog.validateLabel(
-      _input.text,
-      l10n: context.l10n,
-    );
+    final error = ExportCatalog.validateLabel(_input.text, l10n: context.l10n);
     if (error != null) {
       setState(() => _error = error);
       return;
@@ -766,24 +806,28 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
       ),
       items: [
         _rowMenuItem(
+          context: context,
           key: ValueKey('device-row-menu-${widget.file.fileId}-select'),
           value: _DeviceRowAction.select,
           label: l.librarySelect,
           enabled: widget.onSelectRow != null,
         ),
         _rowMenuItem(
+          context: context,
           key: ValueKey('device-row-menu-${widget.file.fileId}'),
           value: _DeviceRowAction.download,
           label: l.libraryDownload,
           enabled: widget.onExport != null,
         ),
         _rowMenuItem(
+          context: context,
           key: ValueKey('device-row-menu-${widget.file.fileId}-delete'),
           value: _DeviceRowAction.delete,
           label: l.libraryDeleteMenu,
           enabled: widget.onDelete != null,
         ),
         _rowMenuItem(
+          context: context,
           key: ValueKey('device-row-menu-${widget.file.fileId}-rename'),
           value: _DeviceRowAction.rename,
           label: l.libraryRename,
@@ -882,226 +926,254 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
       },
       child: Container(
         key: ValueKey('device-recording-row-selection-bar-${file.fileId}'),
-        // Foreground: paint the bar over the full-width row without
-        // insetting the InkWell, so the left 3 pt stays clickable and
-        // content keeps 12 pt.
+        // Foreground: paint the left bar over the row; the selected tint is an
+        // inset rounded surface behind the content so row geometry stays.
         foregroundDecoration: BoxDecoration(
           border: Border(
             left: BorderSide(
-              color: decorated ? AppColors.accent : Colors.transparent,
+              color: decorated ? context.appColors.accent : Colors.transparent,
               width: 3,
             ),
           ),
         ),
         child: Material(
-          color: decorated ? AppColors.selected : Colors.transparent,
-          child: _RowKeyGuard(
-            onKeyEvent: handleRowKey,
-            builder: (context, rowFocusNode) => InkWell(
-              key: ValueKey('device-recording-row-${file.fileId}'),
-              focusNode: rowFocusNode,
-              splashFactory: NoSplash.splashFactory,
-              onLongPress: widget.onLongPress == null
-                  ? null
-                  : () {
-                      rowFocusNode.requestFocus();
-                      widget.onLongPress!.call();
-                    },
-              onSecondaryTapDown: (details) {
-                rowFocusNode.requestFocus();
-                _showContextMenu(context, details.globalPosition);
-              },
-              onTap: widget.onTap == null
-                  ? null
-                  : () {
-                      rowFocusNode.requestFocus();
-                      widget.onTap!.call();
-                    },
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minHeight: AppLayout.deviceRowHeight,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                    vertical: AppSpacing.sm,
+          color: Colors.transparent,
+          child: Stack(
+            children: [
+              if (decorated)
+                Positioned.fill(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    child: DecoratedBox(
+                      key: ValueKey(
+                        'device-recording-row-selection-fill-${file.fileId}',
+                      ),
+                      decoration: BoxDecoration(
+                        color: context.appColors.selected,
+                        borderRadius: AppRadius.rowBorder,
+                      ),
+                    ),
                   ),
-                  child: Row(
-                  children: [
-                      if (widget.selecting) ...[
-                        // 24 pt footprint instead of the Material default
-                        // 48 pt padded box, which grew the 56 pt row.
-                        SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: Center(
-                            child: Checkbox(
-                              key: ValueKey(
-                                'device-select-checkbox-${file.fileId}',
+                ),
+              _RowKeyGuard(
+                onKeyEvent: handleRowKey,
+                builder: (context, rowFocusNode) => InkWell(
+                  key: ValueKey('device-recording-row-${file.fileId}'),
+                  focusNode: rowFocusNode,
+                  splashFactory: NoSplash.splashFactory,
+                  hoverColor: context.appColors.hover,
+                  onLongPress: widget.onLongPress == null
+                      ? null
+                      : () {
+                          rowFocusNode.requestFocus();
+                          widget.onLongPress!.call();
+                        },
+                  onSecondaryTapDown: (details) {
+                    rowFocusNode.requestFocus();
+                    _showContextMenu(context, details.globalPosition);
+                  },
+                  onTap: widget.onTap == null
+                      ? null
+                      : () {
+                          rowFocusNode.requestFocus();
+                          widget.onTap!.call();
+                        },
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: AppLayout.deviceRowHeight,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.sm,
+                      ),
+                      child: Row(
+                        children: [
+                          if (widget.selecting) ...[
+                            // 24 pt footprint instead of the Material default
+                            // 48 pt padded box, which grew the 56 pt row.
+                            SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: Center(
+                                child: Checkbox(
+                                  key: ValueKey(
+                                    'device-select-checkbox-${file.fileId}',
+                                  ),
+                                  value: widget.selected,
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  visualDensity: VisualDensity.compact,
+                                  onChanged: widget.onToggleSelected == null
+                                      ? null
+                                      : (_) => widget.onToggleSelected!(),
+                                ),
                               ),
-                              value: widget.selected,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                              visualDensity: VisualDensity.compact,
-                              onChanged: widget.onToggleSelected == null
-                                  ? null
-                                  : (_) => widget.onToggleSelected!(),
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                          ],
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              borderRadius: AppRadius.panelBorder,
+                              color: context.appColors.accentSoft,
+                            ),
+                            child: Icon(
+                              widget.hasLocal
+                                  ? Icons.audiotrack_rounded
+                                  : Icons.audiotrack_outlined,
+                              size: 20,
+                              color: context.appColors.accent,
                             ),
                           ),
-                        ),
-                        const SizedBox(width: AppSpacing.sm),
-                      ],
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: const BoxDecoration(
-                          borderRadius: AppRadius.panelBorder,
-                          color: AppColors.accentSoft,
-                        ),
-                        child: Icon(
-                          widget.hasLocal
-                              ? Icons.audiotrack_rounded
-                              : Icons.audiotrack_outlined,
-                          size: 20,
-                          color: AppColors.accent,
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.md),
-                      Expanded(
-                        // The row Semantics node carries title/status;
-                        // excluding the duplicate text nodes keeps screen
-                        // readers from reading the row twice. The checkbox
-                        // stays outside so its checked state is still
-                        // announced separately.
-                        child: ExcludeSemantics(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Tooltip(
-                                message: file.title,
-                                triggerMode: TooltipTriggerMode.manual,
-                                excludeFromSemantics: true,
-                                child: Text(
-                                  file.title,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppType.rowTitle,
-                                ),
+                          const SizedBox(width: AppSpacing.md),
+                          Expanded(
+                            // The row Semantics node carries title/status;
+                            // excluding the duplicate text nodes keeps screen
+                            // readers from reading the row twice. The checkbox
+                            // stays outside so its checked state is still
+                            // announced separately.
+                            child: ExcludeSemantics(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Tooltip(
+                                    message: file.title,
+                                    triggerMode: TooltipTriggerMode.manual,
+                                    excludeFromSemantics: true,
+                                    child: Text(
+                                      file.title,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppType.rowTitle.copyWith(
+                                        color: context.appColors.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: AppSpacing.xxs),
+                                  Text(
+                                    widget.hasLocal
+                                        ? l.libraryDeviceMetaDownloaded(
+                                            file.sizeLabel,
+                                          )
+                                        : file.sizeLabel,
+                                    style: AppType.meta.copyWith(
+                                      color: context.appColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(height: AppSpacing.xxs),
-                              Text(
-                                widget.hasLocal
-                                    ? l.libraryDeviceMetaDownloaded(
-                                        file.sizeLabel,
-                                      )
-                                    : file.sizeLabel,
-                                style: AppType.meta.copyWith(
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      // The lock is outside every `selecting` branch: a row
-                      // that cannot be checked must keep saying why while the
-                      // checkbox is disabled.
-                      if (widget.locked)
-                        Padding(
-                          padding: const EdgeInsets.only(left: AppSpacing.sm),
-                          child: Tooltip(
-                            message: l.libraryLockedSelectAfterSave,
-                            child: const Icon(
-                              Icons.lock_outline_rounded,
-                              color: AppColors.iconMuted,
-                              size: 12,
                             ),
                           ),
-                        ),
-                      if (!widget.selecting)
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (widget.downloading &&
-                                widget.onCancelDownload != null)
-                              IconButton(
-                                key: ValueKey(
-                                  'device-cancel-download-${file.fileId}',
+                          // The lock is outside every `selecting` branch: a row
+                          // that cannot be checked must keep saying why while the
+                          // checkbox is disabled.
+                          if (widget.locked)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                left: AppSpacing.sm,
+                              ),
+                              child: Tooltip(
+                                message: l.libraryLockedSelectAfterSave,
+                                child: Icon(
+                                  Icons.lock_outline_rounded,
+                                  color: context.appColors.iconMuted,
+                                  size: 12,
                                 ),
-                                tooltip: l.libraryCancelDownload,
-                                onPressed: widget.onCancelDownload,
-                                icon: const Icon(
-                                  Icons.close_rounded,
-                                  color: AppColors.danger,
-                                ),
-                              )
-                            else
-                              // The row label already announces「已下载」, so
-                              // the disabled download button must not add a
-                              // second, node-only stop. Excluding the whole
-                              // button (not just the icon) also drops the
-                              // IconButton's own button/enabled semantics.
-                              ExcludeSemantics(
-                                excluding:
-                                    widget.hasLocal && !widget.downloading,
-                                child: IconButton(
-                                  tooltip: widget.hasLocal
-                                      ? l.libraryDownloaded
-                                      : widget.downloading
-                                      ? l.libraryDownloading
-                                      : l.libraryDownloadOverBluetooth,
-                                  onPressed: widget.onExport,
-                                  icon: widget.downloading
+                              ),
+                            ),
+                          if (!widget.selecting)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (widget.downloading &&
+                                    widget.onCancelDownload != null)
+                                  IconButton(
+                                    key: ValueKey(
+                                      'device-cancel-download-${file.fileId}',
+                                    ),
+                                    tooltip: l.libraryCancelDownload,
+                                    onPressed: widget.onCancelDownload,
+                                    icon: Icon(
+                                      Icons.close_rounded,
+                                      color: context.appColors.danger,
+                                    ),
+                                  )
+                                else
+                                  // The row label already announces「已下载」, so
+                                  // the disabled download button must not add a
+                                  // second, node-only stop. Excluding the whole
+                                  // button (not just the icon) also drops the
+                                  // IconButton's own button/enabled semantics.
+                                  ExcludeSemantics(
+                                    excluding:
+                                        widget.hasLocal && !widget.downloading,
+                                    child: IconButton(
+                                      tooltip: widget.hasLocal
+                                          ? l.libraryDownloaded
+                                          : widget.downloading
+                                          ? l.libraryDownloading
+                                          : l.libraryDownloadOverBluetooth,
+                                      onPressed: widget.onExport,
+                                      icon: widget.downloading
+                                          ? _deviceRowSpinner(
+                                              reduceMotion: reduceMotion,
+                                              color: context.appColors.success,
+                                              strokeWidth: 2.5,
+                                              staticIcon:
+                                                  Icons.downloading_rounded,
+                                            )
+                                          : Icon(
+                                              widget.hasLocal
+                                                  ? Icons.download_done_rounded
+                                                  : Icons.download_rounded,
+                                              color:
+                                                  widget.hasLocal ||
+                                                      widget.onExport == null
+                                                  ? context.appColors.iconMuted
+                                                  : context.appColors.success,
+                                            ),
+                                    ),
+                                  ),
+                                IconButton(
+                                  tooltip: widget.deleting
+                                      ? l.libraryDeletingDevice
+                                      : l.libraryDeleteOnDevice,
+                                  onPressed: widget.onDelete,
+                                  icon: widget.deleting
                                       ? _deviceRowSpinner(
                                           reduceMotion: reduceMotion,
-                                          color: AppColors.success,
-                                          strokeWidth: 2.5,
-                                          staticIcon: Icons.downloading_rounded,
+                                          color: context.appColors.danger,
+                                          strokeWidth: 2,
+                                          staticIcon:
+                                              Icons.hourglass_top_rounded,
                                         )
                                       : Icon(
-                                          widget.hasLocal
-                                              ? Icons.download_done_rounded
-                                              : Icons.download_rounded,
-                                          color:
-                                              widget.hasLocal ||
-                                                  widget.onExport == null
-                                              ? AppColors.iconMuted
-                                              : AppColors.success,
+                                          Icons.delete_outline_rounded,
+                                          // A visible but disabled destructive
+                                          // control must not keep the danger
+                                          // colour; muted marks it unclickable.
+                                          color: widget.onDelete == null
+                                              ? context.appColors.iconMuted
+                                              : context.appColors.danger,
                                         ),
                                 ),
-                              ),
-                            IconButton(
-                              tooltip: widget.deleting
-                                  ? l.libraryDeletingDevice
-                                  : l.libraryDeleteOnDevice,
-                              onPressed: widget.onDelete,
-                              icon: widget.deleting
-                                  ? _deviceRowSpinner(
-                                      reduceMotion: reduceMotion,
-                                      color: AppColors.danger,
-                                      strokeWidth: 2,
-                                      staticIcon: Icons.hourglass_top_rounded,
-                                    )
-                                  : Icon(
-                                      Icons.delete_outline_rounded,
-                                      // A visible but disabled destructive
-                                      // control must not keep the danger
-                                      // colour; muted marks it unclickable.
-                                      color: widget.onDelete == null
-                                          ? AppColors.iconMuted
-                                          : AppColors.danger,
-                                    ),
+                              ],
                             ),
-                          ],
-                        ),
-                  ],
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
+            ],
           ),
         ),
-      ),
       ),
     );
   }

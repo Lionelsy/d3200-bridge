@@ -199,7 +199,10 @@ void main() {
       expect(border.bottom.width, 1);
 
       final count = find.text('已选 0 项');
-      expect(tester.widget<Text>(count).style, AppType.rowTitle);
+      final countStyle = tester.widget<Text>(count).style!;
+      expect(countStyle.fontSize, AppType.rowTitle.fontSize);
+      expect(countStyle.fontWeight, AppType.rowTitle.fontWeight);
+      expect(countStyle.color, AppColors.textPrimary);
       expect(tester.getTopLeft(count).dx, tester.getTopLeft(bar).dx);
 
       final selectAll = find.widgetWithText(TextButton, '全选');
@@ -207,7 +210,10 @@ void main() {
       expect(tester.getSize(selectAll), const Size(44, AppLayout.controlMd));
       expect(tester.getSize(clear), const Size(44, AppLayout.controlMd));
       final selectAllStyle = tester.widget<TextButton>(selectAll).style!;
-      expect(selectAllStyle.textStyle!.resolve({}), AppType.secondary);
+      final selectAllText = selectAllStyle.textStyle!.resolve({})!;
+      expect(selectAllText.fontSize, AppType.secondary.fontSize);
+      expect(selectAllText.fontWeight, AppType.secondary.fontWeight);
+      expect(selectAllText.color, AppColors.textSecondary);
       expect(
         selectAllStyle.foregroundColor!.resolve({}),
         AppColors.textSecondary,
