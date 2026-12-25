@@ -38,6 +38,7 @@ import '../platform/bridge_health.dart';
 import '../platform/bridge_service.dart';
 import '../platform/login_item_service.dart';
 import '../platform/system_notification.dart';
+import '../platform/transcription_model_catalog.dart';
 import '../platform/window_preferences_service.dart';
 import '../protocol/commands.dart';
 import '../protocol/firmware_compat.dart';
@@ -1232,6 +1233,20 @@ class RecorderController extends ChangeNotifier {
     if (_disposed) {
       return LocalTranscriptionOutcome.failed(AppL10n.current.errorAppExiting);
     }
+    if (_batchTranscriptionRunning || localTranscription.value != null) {
+      return LocalTranscriptionOutcome.failed(
+        AppL10n.current.errorTranscriptionBusy,
+      );
+    }
+    return _transcribeLocalExportCore(path);
+  }
+
+  Future<LocalTranscriptionOutcome> _transcribeLocalExportCore(
+    String path,
+  ) async {
+    if (_disposed) {
+      return LocalTranscriptionOutcome.failed(AppL10n.current.errorAppExiting);
+    }
     if (localTranscription.value != null) {
       return LocalTranscriptionOutcome.failed(
         AppL10n.current.errorTranscriptionBusy,
@@ -1447,6 +1462,349 @@ class RecorderController extends ChangeNotifier {
     final job = _localTranscription.value;
     if (job == null || job.cancelling) return;
     _localTranscription.value = job.copyWith(cancelling: true);
+  }
+
+  /// Request stopping a running [transcribeLocalExports] batch and forward the
+  /// cancel to the active item so it stops cleanly at the next chunk boundary
+  /// while already-completed items remain persisted.
+  void cancelBatchTranscription() {
+    if (_disposed || !_batchTranscriptionRunning) return;
+    final changed = !_batchTranscriptionCancelRequested;
+    _batchTranscriptionCancelRequested = true;
+    cancelLocalTranscription();
+    if (changed) notifyListeners();
+  }
+
+  /// Serial batch offline transcription over [paths].
+  ///
+  /// Input paths are deduplicated preserving order. When [overwriteExisting]
+  /// is false, items that already have a non-empty transcript are counted in
+  /// [BatchTranscriptionOutcome.skipped] and never added to
+  /// [BatchTranscriptionOutcome.remainingPaths].
+  Future<BatchTranscriptionOutcome> transcribeLocalExports(
+    Iterable<String> paths, {
+    bool overwriteExisting = false,
+  }) async {
+    final requested = <String>[];
+    final seen = <String>{};
+    for (final path in paths) {
+      if (seen.add(path)) requested.add(path);
+    }
+    if (requested.isEmpty) {
+      return const BatchTranscriptionOutcome(
+        transcribed: 0,
+        skipped: 0,
+        failed: <BatchTranscriptionFailure>[],
+        remainingPaths: <String>[],
+        cancelled: false,
+      );
+    }
+    if (_disposed) {
+      final reason = AppL10n.current.errorAppExiting;
+      return BatchTranscriptionOutcome(
+        transcribed: 0,
+        skipped: 0,
+        failed: <BatchTranscriptionFailure>[
+          for (final path in requested) (path: path, reason: reason),
+        ],
+        remainingPaths: List<String>.of(requested),
+        cancelled: false,
+      );
+    }
+    if (_batchTranscriptionRunning || localTranscription.value != null) {
+      final reason = AppL10n.current.errorTranscriptionBusy;
+      return BatchTranscriptionOutcome(
+        transcribed: 0,
+        skipped: 0,
+        failed: <BatchTranscriptionFailure>[
+          for (final path in requested) (path: path, reason: reason),
+        ],
+        remainingPaths: List<String>.of(requested),
+        cancelled: false,
+      );
+    }
+    final mutationBlocked = _localMutationBlockedReason;
+    if (mutationBlocked != null) {
+      final reason = mutationBlocked.text(AppL10n.current);
+      return BatchTranscriptionOutcome(
+        transcribed: 0,
+        skipped: 0,
+        failed: <BatchTranscriptionFailure>[
+          for (final path in requested) (path: path, reason: reason),
+        ],
+        remainingPaths: List<String>.of(requested),
+        cancelled: false,
+      );
+    }
+
+    _batchTranscriptionRunning = true;
+    _batchTranscriptionCancelRequested = false;
+    _batchProgress = null;
+    notifyListeners();
+
+    var transcribed = 0;
+    var skipped = 0;
+    var cancelled = false;
+    final failed = <BatchTranscriptionFailure>[];
+    final remainingPaths = <String>[];
+
+    try {
+      await _transcriptsLoaded;
+      if (_disposed) {
+        remainingPaths.addAll(requested);
+      } else if (_batchTranscriptionCancelRequested) {
+        cancelled = true;
+        remainingPaths.addAll(requested);
+      } else {
+        var plannedTotal = 0;
+        for (final path in requested) {
+          if (!exportedPaths.contains(path)) continue;
+          if (ExportCatalog.isEncryptedRawPath(path)) continue;
+          final view = recordingView(
+            RecordingReference(fileId: fileIdFromPath(path), path: path),
+          );
+          if (view.audioLocked) continue;
+          if (!overwriteExisting &&
+              (transcriptForPath(path) ?? '').trim().isNotEmpty) {
+            continue;
+          }
+          plannedTotal++;
+        }
+
+        var activeIndex = 0;
+        for (var i = 0; i < requested.length; i++) {
+          final path = requested[i];
+          if (_disposed) {
+            remainingPaths.addAll(requested.skip(i));
+            break;
+          }
+          if (_batchTranscriptionCancelRequested) {
+            cancelled = true;
+            remainingPaths.addAll(requested.skip(i));
+            break;
+          }
+          if (!exportedPaths.contains(path)) {
+            failed.add((
+              path: path,
+              reason: AppL10n.current.errorRecordingNotFoundRefresh,
+            ));
+            remainingPaths.add(path);
+            continue;
+          }
+          final view = recordingView(
+            RecordingReference(fileId: fileIdFromPath(path), path: path),
+          );
+          if (view.audioLocked) {
+            failed.add((
+              path: path,
+              reason: AppL10n.current.errorRecordingInUse,
+            ));
+            remainingPaths.add(path);
+            continue;
+          }
+          if (ExportCatalog.isEncryptedRawPath(path)) {
+            failed.add((
+              path: path,
+              reason: AppL10n.current.libraryEncryptedCannotTranscribe,
+            ));
+            remainingPaths.add(path);
+            continue;
+          }
+          if (!overwriteExisting &&
+              (transcriptForPath(path) ?? '').trim().isNotEmpty) {
+            skipped++;
+            continue;
+          }
+
+          activeIndex++;
+          final total = activeIndex > plannedTotal ? activeIndex : plannedTotal;
+          _batchProgress = BatchProgress(
+            kind: BatchProgressKind.localTranscribe,
+            index: activeIndex,
+            total: total,
+            label: view.title,
+            canCancel: true,
+          );
+          notifyListeners();
+
+          await Future<void>.delayed(Duration.zero);
+          if (_disposed) {
+            remainingPaths.addAll(requested.skip(i));
+            break;
+          }
+          if (_batchTranscriptionCancelRequested) {
+            cancelled = true;
+            remainingPaths.addAll(requested.skip(i));
+            break;
+          }
+
+          final outcome = await _transcribeLocalExportCore(path);
+          if (_disposed) {
+            if (outcome.status != LocalTranscriptionStatus.done &&
+                outcome.status != LocalTranscriptionStatus.doneUnpersisted) {
+              remainingPaths.add(path);
+            }
+            remainingPaths.addAll(requested.skip(i + 1));
+            break;
+          }
+          switch (outcome.status) {
+            case LocalTranscriptionStatus.done:
+            case LocalTranscriptionStatus.doneUnpersisted:
+              transcribed++;
+            case LocalTranscriptionStatus.cancelled:
+              cancelled = true;
+              remainingPaths.add(path);
+              remainingPaths.addAll(requested.skip(i + 1));
+              i = requested.length;
+            case LocalTranscriptionStatus.failed:
+              failed.add((path: path, reason: outcome.message));
+              remainingPaths.add(path);
+          }
+        }
+        if (_batchTranscriptionCancelRequested) {
+          cancelled = true;
+        }
+      }
+    } finally {
+      _batchTranscriptionRunning = false;
+      _batchTranscriptionCancelRequested = false;
+      if (_batchProgress?.kind == BatchProgressKind.localTranscribe) {
+        _batchProgress = null;
+      }
+      if (!_disposed) notifyListeners();
+    }
+
+    return BatchTranscriptionOutcome(
+      transcribed: transcribed,
+      skipped: skipped,
+      failed: failed,
+      remainingPaths: remainingPaths,
+      cancelled: cancelled,
+    );
+  }
+
+  /// Download one device recording (when not already complete locally) and
+  /// immediately transcribe it offline.
+  Future<LocalTranscriptionOutcome> downloadAndTranscribeDeviceFile(
+    OfflineFileEntry file,
+  ) async {
+    if (_disposed) {
+      return LocalTranscriptionOutcome.failed(AppL10n.current.errorAppExiting);
+    }
+    if (_downloadAndTranscribeRunning ||
+        _batchTranscriptionRunning ||
+        localTranscription.value != null) {
+      return LocalTranscriptionOutcome.failed(
+        AppL10n.current.errorTranscriptionBusy,
+      );
+    }
+    final mutationBlocked = _localMutationBlockedReason;
+    if (mutationBlocked != null) {
+      return LocalTranscriptionOutcome.failed(
+        mutationBlocked.text(AppL10n.current),
+      );
+    }
+    if (_liveProcessing ||
+        _isRecordingAudioLocked(file.fileId, localPathFor(file.fileId))) {
+      return LocalTranscriptionOutcome.failed(
+        M.blockedWaitForSave.text(AppL10n.current),
+      );
+    }
+    if (!asrConfigured) {
+      return LocalTranscriptionOutcome.failed(
+        AppL10n.current.asrHealthNotConfigured,
+      );
+    }
+    if (_transcriptsLoadFailed) {
+      return LocalTranscriptionOutcome.failed(
+        AppL10n.current.errorTranscriptStoreUnreadable,
+      );
+    }
+
+    _downloadAndTranscribeRunning = true;
+    try {
+      final existingPath = localPathFor(file.fileId);
+      if (existingPath != null &&
+          !ExportCatalog.isEncryptedRawPath(existingPath) &&
+          await hasCompleteLocalExportCopy(file.fileId)) {
+        if (_disposed) {
+          return LocalTranscriptionOutcome.failed(
+            AppL10n.current.errorAppExiting,
+          );
+        }
+        final resolvedPath = localPathFor(file.fileId) ?? existingPath;
+        if (!ExportCatalog.isEncryptedRawPath(resolvedPath)) {
+          return await transcribeLocalExport(resolvedPath);
+        }
+      }
+
+      if (_disposed) {
+        return LocalTranscriptionOutcome.failed(
+          AppL10n.current.errorAppExiting,
+        );
+      }
+      if (deviceTakeMayBeOpen) {
+        return LocalTranscriptionOutcome.failed(
+          M.blockedTakeUnknown.text(AppL10n.current),
+        );
+      }
+      if (!connected) {
+        return LocalTranscriptionOutcome.failed(
+          M.connectBleFirst.text(AppL10n.current),
+        );
+      }
+      if (!canDownloadOverBle) {
+        return LocalTranscriptionOutcome.failed(
+          M.blockedTransferBusy.text(AppL10n.current),
+        );
+      }
+
+      _lastManualPullResult = null;
+      await downloadFileOverBle(file);
+      if (_disposed) {
+        return LocalTranscriptionOutcome.failed(
+          AppL10n.current.errorAppExiting,
+        );
+      }
+      final pullResult = _lastManualPullResult;
+      if (pullResult == _BleDownloadResult.cancelled ||
+          _userCancelledExportIds.contains(file.fileId)) {
+        return LocalTranscriptionOutcome(
+          status: LocalTranscriptionStatus.cancelled,
+          message: AppL10n.current.errorDownloadCancelled,
+        );
+      }
+      if (pullResult == _BleDownloadResult.disconnected) {
+        return LocalTranscriptionOutcome.failed(
+          AppL10n.current.errorConnectionInterrupted,
+        );
+      }
+      if (pullResult == _BleDownloadResult.recordingInUse) {
+        return LocalTranscriptionOutcome.failed(
+          AppL10n.current.errorRecordingInUse,
+        );
+      }
+      if (pullResult == _BleDownloadResult.failed) {
+        return LocalTranscriptionOutcome.failed(
+          errorMessage ?? AppL10n.current.errorDownloadFailed,
+        );
+      }
+
+      final localPath = localPathFor(file.fileId);
+      if (localPath == null) {
+        return LocalTranscriptionOutcome.failed(
+          errorMessage ?? AppL10n.current.errorDownloadFailed,
+        );
+      }
+      if (ExportCatalog.isEncryptedRawPath(localPath)) {
+        return LocalTranscriptionOutcome.failed(
+          AppL10n.current.libraryEncryptedCannotTranscribe,
+        );
+      }
+      return await transcribeLocalExport(localPath);
+    } finally {
+      _downloadAndTranscribeRunning = false;
+    }
   }
 
   Future<void> _asrOpTail = Future<void>.value();
@@ -2811,6 +3169,37 @@ class RecorderController extends ChangeNotifier {
   bool get activeAsrIsLocalEngine {
     final profile = _asr.activeProfile;
     return profile != null && AsrLocalEngineProfile.matches(profile);
+  }
+
+  /// Human-readable display label for the active offline transcription
+  /// model or service, or null when no ASR service is configured.
+  String? get activeOfflineAsrLabel {
+    if (!asrConfigured) return null;
+    final l = AppL10n.current;
+    final profile = _asr.activeProfile;
+    if (profile != null) {
+      if (AsrLocalEngineProfile.matches(profile)) {
+        final modelId = AsrLocalEngineProfile.effectiveOfflineModelIdOf(
+          profile,
+        );
+        final model = TranscriptionModelCatalog.byId(modelId);
+        final displayName = model?.displayName ?? modelId;
+        return l.detailOfflineModelHintLocal(displayName);
+      }
+      final label = profile.label.trim();
+      if (label.isNotEmpty && label != profile.provider) return label;
+      return switch (profile.provider) {
+        AsrProviderIds.openAi => l.settingsAsrProviderOpenAi,
+        AsrProviderIds.inference => l.settingsAsrProviderInference,
+        AsrProviderIds.doubaoStream => l.settingsAsrProviderDoubao,
+        AsrProviderIds.xfyunIat => l.settingsAsrProviderXfyunIat,
+        AsrProviderIds.xfyunLfasr => l.settingsAsrProviderXfyunLfasr,
+        AsrProviderIds.xfyunRtasr => l.settingsAsrProviderXfyunRtasr,
+        _ => profile.provider,
+      };
+    }
+    final model = _asr.settings.model.trim();
+    return model.isNotEmpty ? model : l.settingsAsrProviderCustom;
   }
 
   /// 是否已配置可用的 ASR 服务地址。
@@ -4953,6 +5342,8 @@ class RecorderController extends ChangeNotifier {
   /// `BleFilePull.pullFile` resetting its own `_cancelled` flag.
   bool _manualPullActive = false;
   bool _manualPullCancelRequested = false;
+  _BleDownloadResult? _lastManualPullResult;
+  bool _downloadAndTranscribeRunning = false;
 
   /// Ids whose user-requested download was cancelled in this process.
   ///
@@ -4987,6 +5378,17 @@ class RecorderController extends ChangeNotifier {
 
   /// True after the user asked to stop the batch; the current item still runs.
   bool get bleBatchDownloadCancelRequested => _bleBatchCancelRequested;
+
+  /// Serial batch offline transcription state.
+  bool _batchTranscriptionRunning = false;
+  bool _batchTranscriptionCancelRequested = false;
+
+  /// True while [transcribeLocalExports] owns a serial batch transcription.
+  bool get batchTranscriptionActive => _batchTranscriptionRunning;
+
+  /// True after [cancelBatchTranscription] asked the running batch to stop.
+  bool get batchTranscriptionCancelRequested =>
+      _batchTranscriptionCancelRequested;
 
   /// path → last STT text for that local export.
   final Map<String, String> transcriptsByPath = {};
@@ -6356,14 +6758,16 @@ class RecorderController extends ChangeNotifier {
 
     _manualPullActive = true;
     _manualPullCancelRequested = false;
+    _lastManualPullResult = null;
     // An explicit download is the user's retry: the id becomes eligible for
     // the background pass again, and a previous cancellation no longer
     // suppresses it.
     _userCancelledExportIds.remove(file.fileId);
     var cancelled = false;
     try {
-      cancelled =
-          await _downloadFileOverBleCore(file) == _BleDownloadResult.cancelled;
+      final result = await _downloadFileOverBleCore(file);
+      _lastManualPullResult = result;
+      cancelled = result == _BleDownloadResult.cancelled;
     } finally {
       _manualPullActive = false;
       _manualPullCancelRequested = false;
@@ -6607,7 +7011,9 @@ class RecorderController extends ChangeNotifier {
       // `failedReasons` and `remainingSet`.
       if (_bleBatchCancelRequested) cancelled = true;
     } finally {
-      _batchProgress = null;
+      if (_batchProgress?.kind == BatchProgressKind.bleDownload) {
+        _batchProgress = null;
+      }
       _bleDownloadProgress = null;
       _bleBatchCancelRequested = false;
       _bleBatchDownloadRunning = false;
@@ -9185,6 +9591,8 @@ class RecorderController extends ChangeNotifier {
     // not (the wire may be disposed below before an async write completes).
     _selfTest.bestEffortStopBeforeDispose();
     _disposed = true;
+    _batchTranscriptionCancelRequested = true;
+    _batchProgress = null;
     final flushSettled = _deviceDeleteFlushSettled;
     _deviceDeleteFlushSettled = null;
     if (flushSettled != null && !flushSettled.isCompleted) {

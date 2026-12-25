@@ -205,13 +205,16 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
   }
 
   Future<void> _saveSelected(BuildContext context, Set<String> selected) async {
-    if (selected.isEmpty || _mutationInFlight) return;
+    final controller = context.read<RecorderController>();
+    if (selected.isEmpty ||
+        _mutationInFlight ||
+        controller.batchTranscriptionActive) {
+      return;
+    }
     final l = context.l10n;
     setState(() => _saving = true);
     try {
-      final paths = await context
-          .read<RecorderController>()
-          .prepareLocalSharePaths(selected);
+      final paths = await controller.prepareLocalSharePaths(selected);
       if (!context.mounted) return;
       if (paths.isEmpty) throw StateError('selected_file_missing');
 
@@ -300,7 +303,11 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     required Set<String> selected,
     required int hiddenCount,
   }) async {
-    if (selected.isEmpty || _mutationInFlight) return;
+    if (selected.isEmpty ||
+        _mutationInFlight ||
+        context.read<RecorderController>().batchTranscriptionActive) {
+      return;
+    }
     final confirmed = await _confirmLocalDelete(
       context,
       count: selected.length,
@@ -317,7 +324,8 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
   /// one-file wording. A context-menu delete never changes the current
   /// selection, so a failure only reports and leaves the row in place.
   Future<void> _deleteOne(BuildContext context, String path) async {
-    if (_mutationInFlight) return;
+    final controller = context.read<RecorderController>();
+    if (_mutationInFlight || controller.batchTranscriptionActive) return;
     final confirmed = await _confirmLocalDelete(
       context,
       count: 1,
@@ -325,8 +333,6 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
       single: true,
     );
     if (!confirmed || !context.mounted) return;
-
-    final controller = context.read<RecorderController>();
     setState(() => _deleting = true);
     ({int deleted, List<String> failed}) result;
     try {
@@ -394,7 +400,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
   Future<void> _renameOne(BuildContext context, String path) async {
     if (_mutationInFlight) return;
     final controller = context.read<RecorderController>();
-    if (_renameBusy(controller)) return;
+    if (_renameBusy(controller) || controller.batchTranscriptionActive) return;
     final view = controller.recordingView(
       RecordingReference(fileId: controller.fileIdFromPath(path), path: path),
     );
@@ -438,6 +444,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
   Future<void> _transcribeOne(BuildContext context, String path) async {
     if (_mutationInFlight) return;
     final controller = context.read<RecorderController>();
+    if (controller.batchTranscriptionActive) return;
     final view = controller.recordingView(
       RecordingReference(fileId: controller.fileIdFromPath(path), path: path),
     );
@@ -560,7 +567,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
   Future<void> _renameSelected(BuildContext context) async {
     if (_mutationInFlight) return;
     final controller = context.read<RecorderController>();
-    if (_renameBusy(controller)) return;
+    if (_renameBusy(controller) || controller.batchTranscriptionActive) return;
 
     final selected = <String>[
       for (final path in _visiblePaths(controller))
@@ -619,6 +626,188 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     messenger.showSnackBar(SnackBar(content: Text(text)));
   }
 
+  /// Collects the effective local selection in visible list order (plus any
+  /// selections hidden by the current search) and starts serial batch offline
+  /// transcription. Prompts before overwriting when any selected item already
+  /// has a transcript.
+  Future<void> _transcribeSelected(BuildContext context) async {
+    if (_mutationInFlight) return;
+    final controller = context.read<RecorderController>();
+    if (_renameBusy(controller) ||
+        controller.batchTranscriptionActive ||
+        controller.localTranscription.value != null) {
+      return;
+    }
+
+    final selected = <String>[
+      for (final path in _visiblePaths(controller))
+        if (_selected.contains(path) && _isSelectablePath(controller, path))
+          path,
+    ];
+    for (final path in widget.paths) {
+      if (_selected.contains(path) &&
+          _isSelectablePath(controller, path) &&
+          !selected.contains(path)) {
+        selected.add(path);
+      }
+    }
+    if (selected.isEmpty) return;
+
+    var existingCount = 0;
+    for (final path in selected) {
+      if ((controller.transcriptForPath(path) ?? '').trim().isNotEmpty) {
+        existingCount++;
+      }
+    }
+    final missingCount = selected.length - existingCount;
+
+    var overwriteExisting = false;
+    if (existingCount > 0) {
+      final l = context.l10n;
+      final choice = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) {
+          final dialogL = dialogContext.l10n;
+          return AlertDialog(
+            key: const ValueKey('local-batch-transcribe-dialog'),
+            scrollable: true,
+            title: Text(dialogL.libraryBatchTranscribeDialogTitle),
+            content: Text(
+              missingCount > 0
+                  ? dialogL.libraryBatchTranscribeDialogBodyMixed(
+                      selected.length,
+                      existingCount,
+                      missingCount,
+                    )
+                  : dialogL.libraryBatchTranscribeDialogBodyAllExisting(
+                      selected.length,
+                    ),
+            ),
+            actions: [
+              TextButton(
+                key: const ValueKey('local-batch-transcribe-cancel'),
+                onPressed: () => Navigator.pop(dialogContext, null),
+                child: Text(l.commonCancel),
+              ),
+              if (missingCount > 0) ...[
+                OutlinedButton(
+                  key: const ValueKey('local-batch-transcribe-overwrite'),
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: Text(
+                    dialogL.libraryBatchTranscribeOverwriteAll(selected.length),
+                  ),
+                ),
+                FilledButton(
+                  key: const ValueKey('local-batch-transcribe-missing-only'),
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: Text(
+                    dialogL.libraryBatchTranscribeMissingOnly(missingCount),
+                  ),
+                ),
+              ] else
+                FilledButton(
+                  key: const ValueKey('local-batch-transcribe-overwrite'),
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: Text(
+                    dialogL.libraryBatchTranscribeOverwriteAll(selected.length),
+                  ),
+                ),
+            ],
+          );
+        },
+      );
+      if (choice == null || !mounted || !context.mounted) return;
+      overwriteExisting = choice;
+    }
+
+    await _runTranscribeSelected(
+      context,
+      paths: selected,
+      overwriteExisting: overwriteExisting,
+    );
+  }
+
+  Future<void> _runTranscribeSelected(
+    BuildContext context, {
+    required List<String> paths,
+    required bool overwriteExisting,
+  }) async {
+    if (paths.isEmpty) return;
+    final controller = context.read<RecorderController>();
+    final outcome = await controller.transcribeLocalExports(
+      paths,
+      overwriteExisting: overwriteExisting,
+    );
+    if (!mounted || !context.mounted) return;
+
+    final pending = outcome.remainingPaths;
+    if (pending.isEmpty) {
+      setState(() {
+        _selected.clear();
+        _selecting = false;
+      });
+    } else if (_selecting) {
+      setState(() {
+        _selected
+          ..clear()
+          ..addAll(pending);
+      });
+    }
+
+    final messenger = ScaffoldMessenger.of(context);
+    final l = context.l10n;
+    messenger.hideCurrentSnackBar();
+    if (outcome.cancelled) {
+      final text = outcome.failed.isNotEmpty
+          ? l.libraryBatchTranscribeStoppedWithFailure(
+              outcome.transcribed,
+              outcome.failed.length,
+              outcome.failed.first.reason,
+            )
+          : l.libraryBatchTranscribeStoppedSummary(outcome.transcribed);
+      messenger.showSnackBar(SnackBar(content: Text(text)));
+      return;
+    }
+
+    final hasSkipped = outcome.skipped > 0;
+    final hasPending = pending.isNotEmpty;
+    final text = hasSkipped && hasPending
+        ? l.libraryBatchTranscribedSkippedPending(
+            outcome.transcribed,
+            outcome.skipped,
+            pending.length,
+          )
+        : hasSkipped
+        ? l.libraryBatchTranscribedSkipped(
+            outcome.transcribed,
+            outcome.skipped,
+          )
+        : hasPending
+        ? l.libraryBatchTranscribedPending(
+            outcome.transcribed,
+            pending.length,
+          )
+        : l.libraryBatchTranscribedCount(outcome.transcribed);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(text),
+        action: pending.isEmpty
+            ? null
+            : SnackBarAction(
+                label: l.libraryRetryUnfinished,
+                onPressed: () {
+                  if (!mounted) return;
+                  _runTranscribeSelected(
+                    this.context,
+                    paths: pending,
+                    overwriteExisting: overwriteExisting,
+                  );
+                },
+              ),
+      ),
+    );
+  }
+
   /// Pull-to-refresh for the local list.
   ///
   /// A failed reload keeps [widget.paths] (the controller never replaces the
@@ -648,12 +837,18 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     final key = event.logicalKey;
     final c = context.read<RecorderController>();
     if (key == LogicalKeyboardKey.escape) {
-      if (_selecting && !_saving && !_deleting) _toggleSelecting();
+      if (_selecting && !_saving && !_deleting && !c.batchTranscriptionActive) {
+        _toggleSelecting();
+      }
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.delete ||
         key == LogicalKeyboardKey.backspace) {
-      if (_selecting && !_saving && !_deleting && !_renaming) {
+      if (_selecting &&
+          !_saving &&
+          !_deleting &&
+          !_renaming &&
+          !c.batchTranscriptionActive) {
         final filtered = _visiblePaths(c);
         final availablePaths = widget.paths.toSet();
         final effectiveSelected = _effectiveSelected(
@@ -681,7 +876,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
       return KeyEventResult.handled;
     }
     if (keyboard.isMetaPressed && key == LogicalKeyboardKey.keyA) {
-      if (!_saving && !_deleting) {
+      if (!_saving && !_deleting && !c.batchTranscriptionActive) {
         final filtered = _visiblePaths(c);
         final selectablePaths = <String>[
           for (final path in filtered)
@@ -731,17 +926,29 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
         _selected.any(
           (path) => availablePaths.contains(path) && !selectable(path),
         );
+    final batchTranscribing = c.batchTranscriptionActive;
     final renameDisabled =
         _saving ||
         _deleting ||
         _renaming ||
+        batchTranscribing ||
         _renameBusy(c) ||
         effectiveSelected.isEmpty ||
         hasLockedSelection;
+    final transcribeDisabled =
+        _saving ||
+        _deleting ||
+        _renaming ||
+        batchTranscribing ||
+        _renameBusy(c) ||
+        c.localTranscription.value != null ||
+        effectiveSelected.isEmpty ||
+        hasLockedSelection;
     // The row context menu mirrors the batch toolbar: any export/download/
-    // auto-transfer window closes the mutating entries before the controller
-    // guard would reject them after confirmation.
-    final rowMenuBusy = _mutationInFlight || _renameBusy(c);
+    // auto-transfer/batch-transcription window closes the mutating entries
+    // before the controller guard would reject them after confirmation.
+    final rowMenuBusy =
+        _mutationInFlight || _renameBusy(c) || batchTranscribing;
     // §8.5: selections hidden by the current query stay selected; surface how
     // many of them the batch actions will still include.
     final visiblePaths = selecting && widget.query.isNotEmpty
@@ -763,7 +970,9 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
           focusNode: widget.searchFocusNode,
           sort: widget.sort,
           selecting: _selecting,
-          onToggleSelecting: _saving || _deleting ? null : _toggleSelecting,
+          onToggleSelecting: _saving || _deleting || batchTranscribing
+              ? null
+              : _toggleSelecting,
           onQueryChanged: widget.onQueryChanged,
           onSortChanged: widget.onSortChanged,
           onClear: _clearSearch,
@@ -779,25 +988,45 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                 selectablePaths.every(effectiveSelected.contains),
             saving: _saving,
             saveLabel: _saving ? l.librarySavingLabel : l.librarySaveSelected,
+            showTranscribe: c.asrConfigured,
+            transcribing: batchTranscribing,
+            onTranscribe: transcribeDisabled
+                ? null
+                : () => _transcribeSelected(context),
             showRename: true,
             onRename: renameDisabled ? null : () => _renameSelected(context),
-            onSelectAll: _saving || _deleting || selectablePaths.isEmpty
+            onSelectAll:
+                _saving ||
+                    _deleting ||
+                    batchTranscribing ||
+                    selectablePaths.isEmpty
                 ? null
                 : () => setState(() {
                     _selected
                       ..clear()
                       ..addAll(selectablePaths);
                   }),
-            onClear: _saving || _deleting || _selected.isEmpty
+            onClear:
+                _saving || _deleting || batchTranscribing || _selected.isEmpty
                 ? null
                 : () => setState(_selected.clear),
-            onCancel: _saving || _deleting ? null : _toggleSelecting,
+            onCancel: _saving || _deleting || batchTranscribing
+                ? null
+                : _toggleSelecting,
             onSave:
-                effectiveSelected.isEmpty || _saving || _deleting || _renaming
+                effectiveSelected.isEmpty ||
+                    _saving ||
+                    _deleting ||
+                    _renaming ||
+                    batchTranscribing
                 ? null
                 : () => _saveSelected(context, effectiveSelected),
             onDelete:
-                effectiveSelected.isEmpty || _saving || _deleting || _renaming
+                effectiveSelected.isEmpty ||
+                    _saving ||
+                    _deleting ||
+                    _renaming ||
+                    batchTranscribing
                 ? null
                 : () => _deleteSelected(
                     context,
@@ -805,6 +1034,14 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                     hiddenCount: hiddenSelectedCount,
                   ),
             deleting: _deleting,
+            batchKind: BatchProgressKind.localTranscribe,
+            batchProgress:
+                c.batchProgress?.kind == BatchProgressKind.localTranscribe
+                ? c.batchProgress
+                : null,
+            batchActive: batchTranscribing,
+            batchCancelRequested: c.batchTranscriptionCancelRequested,
+            onCancelBatch: c.cancelBatchTranscription,
           ),
         ],
         if (_selecting && hiddenSelectedCount > 0) ...[
@@ -840,6 +1077,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                   !_selecting &&
                   !_saving &&
                   !_deleting &&
+                  !batchTranscribing &&
                   !c.isLiveSession &&
                   !c.recordingPaused &&
                   !c.isExporting &&
@@ -975,14 +1213,22 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                               ? null
                               : () => _deleteOne(context, path),
                           onRevealInFinder: widget.revealInFinder,
-                          onSelected: _saving || _deleting || !selectable(path)
+                          onSelected:
+                              _saving ||
+                                  _deleting ||
+                                  batchTranscribing ||
+                                  !selectable(path)
                               ? null
                               : () => setState(() {
                                   if (!_selected.add(path)) {
                                     _selected.remove(path);
                                   }
                                 }),
-                          onLongPress: _saving || _deleting || !selectable(path)
+                          onLongPress:
+                              _saving ||
+                                  _deleting ||
+                                  batchTranscribing ||
+                                  !selectable(path)
                               ? null
                               : () {
                                   HapticFeedback.selectionClick();

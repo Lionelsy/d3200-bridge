@@ -613,7 +613,7 @@ enum _LocalRowAction {
   delete,
 }
 
-enum _DeviceRowAction { select, download, delete, rename }
+enum _DeviceRowAction { select, download, downloadAndTranscribe, delete, rename }
 
 /// Shared row context-menu item.
 ///
@@ -748,6 +748,8 @@ class _DeviceFileTile extends StatefulWidget {
     this.onSelectRow,
     this.onToggleSelected,
     this.onExport,
+    this.showDownloadAndTranscribe = false,
+    this.onDownloadAndTranscribe,
     this.onCancelDownload,
     this.onDelete,
   });
@@ -777,6 +779,10 @@ class _DeviceFileTile extends StatefulWidget {
   /// the tab is busy, matching the row's tap availability.
   final VoidCallback? onToggleSelected;
   final VoidCallback? onExport;
+
+  /// Only shown when ASR is configured so existing menu contracts stay intact.
+  final bool showDownloadAndTranscribe;
+  final VoidCallback? onDownloadAndTranscribe;
 
   /// Shown while this row's manual/batch pull can be interrupted. Null for a
   /// background auto transfer, which has no user-facing cancel.
@@ -819,6 +825,16 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
           label: l.libraryDownload,
           enabled: widget.onExport != null,
         ),
+        if (widget.showDownloadAndTranscribe)
+          _rowMenuItem(
+            context: context,
+            key: ValueKey('device-row-menu-${widget.file.fileId}-transcribe'),
+            value: _DeviceRowAction.downloadAndTranscribe,
+            label: widget.hasLocal
+                ? l.libraryTranscribe
+                : l.libraryDownloadAndTranscribe,
+            enabled: !widget.locked && widget.onDownloadAndTranscribe != null,
+          ),
         _rowMenuItem(
           context: context,
           key: ValueKey('device-row-menu-${widget.file.fileId}-delete'),
@@ -842,6 +858,8 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
         widget.onSelectRow?.call();
       case _DeviceRowAction.download:
         widget.onExport?.call();
+      case _DeviceRowAction.downloadAndTranscribe:
+        widget.onDownloadAndTranscribe?.call();
       case _DeviceRowAction.delete:
         widget.onDelete?.call();
       case _DeviceRowAction.rename:

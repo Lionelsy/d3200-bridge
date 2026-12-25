@@ -135,8 +135,40 @@ class BatchDownloadOutcome {
   final bool cancelled;
 }
 
+/// One failed item in [RecorderController.transcribeLocalExports].
+typedef BatchTranscriptionFailure = ({String path, String reason});
+
+/// Per-item result of [RecorderController.transcribeLocalExports].
+class BatchTranscriptionOutcome {
+  const BatchTranscriptionOutcome({
+    required this.transcribed,
+    required this.skipped,
+    required this.failed,
+    required this.remainingPaths,
+    required this.cancelled,
+  });
+
+  /// Items this call transcribed and applied.
+  final int transcribed;
+
+  /// Items skipped because a transcript already existed and
+  /// `overwriteExisting` was false. Never included in [remainingPaths].
+  final int skipped;
+
+  /// Items that failed, in input order.
+  final List<BatchTranscriptionFailure> failed;
+
+  /// Items that are not complete yet: failed items plus items never attempted
+  /// due to cancellation. Retry only these.
+  final List<String> remainingPaths;
+
+  /// True when [RecorderController.cancelBatchTranscription] stopped the batch
+  /// during its run. Already-completed items stay persisted.
+  final bool cancelled;
+}
+
 /// Which batch operation a [BatchProgress] describes.
-enum BatchProgressKind { bleDownload }
+enum BatchProgressKind { bleDownload, localTranscribe }
 
 /// Lightweight, immutable progress snapshot for the selection toolbar.
 ///

@@ -1594,5 +1594,138 @@
         "type": "String"
       }
     }
+  },
+  "detailEmptyTranscribe": "Transcribe recording",
+  "detailOfflineModelHintLocal": "Offline model: {name}",
+  "@detailOfflineModelHintLocal": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryDownloadAndTranscribe": "Download & transcribe",
+  "libraryTranscribeSelected": "Transcribe selected",
+  "libraryBatchTranscribePreparing": "Preparing batch transcription…",
+  "libraryBatchTranscribeStopping": "Stopping batch transcription…",
+  "libraryBatchTranscribeStoppingCurrentItem": "Stopping… (cancelling current item)",
+  "libraryBatchTranscribing": "Transcribing {index}/{total}… {label}",
+  "@libraryBatchTranscribing": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryBatchTranscribeDialogTitle": "Batch transcribe",
+  "libraryBatchTranscribeDialogBodyMixed": "Of {total} selected recordings, {existing} already have transcripts and {missing} do not.",
+  "@libraryBatchTranscribeDialogBodyMixed": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      },
+      "existing": {
+        "type": "int"
+      },
+      "missing": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribeDialogBodyAllExisting": "All {total} selected recordings already have transcripts. Re-transcribing will replace them.",
+  "@libraryBatchTranscribeDialogBodyAllExisting": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribeMissingOnly": "Untranscribed only ({count})",
+  "@libraryBatchTranscribeMissingOnly": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribeOverwriteAll": "Re-transcribe all ({count})",
+  "@libraryBatchTranscribeOverwriteAll": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribeStoppedSummary": "Batch transcription stopped. Transcribed: {transcribed}",
+  "@libraryBatchTranscribeStoppedSummary": {
+    "placeholders": {
+      "transcribed": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribeStoppedWithFailure": "Batch transcription stopped. Transcribed: {transcribed}; failed: {failed} ({reason})",
+  "@libraryBatchTranscribeStoppedWithFailure": {
+    "placeholders": {
+      "transcribed": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryBatchTranscribedCount": "Transcribed: {transcribed}",
+  "@libraryBatchTranscribedCount": {
+    "placeholders": {
+      "transcribed": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribedSkipped": "Transcribed: {transcribed}; skipped existing: {skipped}",
+  "@libraryBatchTranscribedSkipped": {
+    "placeholders": {
+      "transcribed": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribedPending": "Transcribed: {transcribed}; unfinished: {pending}",
+  "@libraryBatchTranscribedPending": {
+    "placeholders": {
+      "transcribed": {
+        "type": "int"
+      },
+      "pending": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribedSkippedPending": "Transcribed: {transcribed}; skipped: {skipped}; unfinished: {pending}",
+  "@libraryBatchTranscribedSkippedPending": {
+    "placeholders": {
+      "transcribed": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      },
+      "pending": {
+        "type": "int"
+      }
+    }
   }
 }

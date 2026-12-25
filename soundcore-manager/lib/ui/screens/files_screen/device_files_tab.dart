@@ -479,6 +479,42 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
     );
   }
 
+  /// Single-row "Download & transcribe" (or "Transcribe" when already local)
+  /// from the device row context menu. Asks before overwriting an existing
+  /// transcript when a local copy is already present.
+  Future<void> _downloadAndTranscribeOne(
+    BuildContext context,
+    RecorderController controller,
+    OfflineFileEntry file, {
+    required bool hasLocal,
+  }) async {
+    if (hasLocal) {
+      final view = controller.recordingView(
+        RecordingReference(
+          fileId: file.fileId,
+          path: controller.localPathFor(file.fileId),
+        ),
+      );
+      if (view.text.trim().isNotEmpty) {
+        final confirmed = await confirmLocalTranscribe(context);
+        if (!context.mounted || !confirmed) return;
+      }
+    }
+    final outcome = await controller.downloadAndTranscribeDeviceFile(file);
+    if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          outcome.message.isNotEmpty
+              ? outcome.message
+              : context.l10n.detailTranscribeCancelled,
+        ),
+      ),
+    );
+  }
+
   /// Live count for the non-current-tab indicator. Device selection is owned
   /// by the controller, so it survives this State being rebuilt or disposed.
   int get selectedCount {
@@ -696,7 +732,10 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
               ? () => _downloadSelectedOverBle(context, c)
               : null,
           bleDownloadDisabledReason: bleDownloadBlockedReason,
-          batchProgress: c.batchProgress,
+          batchKind: BatchProgressKind.bleDownload,
+          batchProgress: c.batchProgress?.kind == BatchProgressKind.bleDownload
+              ? c.batchProgress
+              : null,
           batchActive: c.bleBatchDownloadActive,
           batchCancelRequested: c.bleBatchDownloadCancelRequested,
           onCancelBatch: c.cancelBleBatchDownload,
@@ -921,6 +960,14 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                                   ),
                                 )
                                 .audioLocked;
+                            final canTranscribeDeviceRow =
+                                !locked &&
+                                !deletingFile &&
+                                !downloading &&
+                                !widget.busy &&
+                                c.localTranscription.value == null &&
+                                !c.batchTranscriptionActive &&
+                                (hasLocal || c.canDownloadOverBle);
                             return _DeviceFileTile(
                               file: f,
                               selecting: c.selecting,
@@ -973,6 +1020,15 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                                       locked
                                   ? null
                                   : () => c.downloadFileOverBle(f),
+                              showDownloadAndTranscribe: c.asrConfigured,
+                              onDownloadAndTranscribe: canTranscribeDeviceRow
+                                  ? () => _downloadAndTranscribeOne(
+                                      context,
+                                      c,
+                                      f,
+                                      hasLocal: hasLocal,
+                                    )
+                                  : null,
                               onCancelDownload:
                                   downloading && c.canCancelBleDownload
                                   ? c.cancelBleDownload

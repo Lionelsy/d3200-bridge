@@ -404,7 +404,8 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
         recording.path != null &&
         ExportCatalog.isEncryptedRawPath(recording.path!);
     final hasTranscript = recording.text.trim().isNotEmpty;
-    final canTranscribe = fileReady && !encrypted;
+    final canTranscribe =
+        fileReady && !encrypted && !c.batchTranscriptionActive;
     final path = recording.path;
     final transcribingHere =
         path != null && c.localTranscriptionFor(path) != null;
@@ -413,7 +414,8 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
         c.isExporting ||
         c.isWifiExportSession ||
         c.autoTransferActive ||
-        c.activeBleDownloadFileId != null;
+        c.activeBleDownloadFileId != null ||
+        c.batchTranscriptionActive;
     final deleteReady =
         recordingTakeState(
               recording,
@@ -772,6 +774,31 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                       icon: const Icon(Icons.copy_all_outlined),
                     ),
                   ],
+                  if (!_showTranslation &&
+                      text.isNotEmpty &&
+                      takeState == RecordingTakeState.none &&
+                      fileReady &&
+                      !encryptedRaw &&
+                      c.asrConfigured)
+                    ValueListenableBuilder<LocalTranscriptionProgress?>(
+                      valueListenable: c.localTranscription,
+                      builder: (context, job, _) {
+                        final path = recording.path;
+                        final transcribingHere =
+                            path != null &&
+                            c.localTranscriptionFor(path) != null;
+                        if (transcribingHere) return const SizedBox.shrink();
+                        final busy = job != null || c.batchTranscriptionActive;
+                        return IconButton(
+                          key: const ValueKey('detail-toolbar-retranscribe'),
+                          tooltip: l.libraryRetranscribe,
+                          onPressed: busy
+                              ? null
+                              : () => _transcribe(recording),
+                          icon: const Icon(Icons.refresh_rounded),
+                        );
+                      },
+                    ),
                   IconButton(
                     tooltip: _showTranslation && hasTranslation
                         ? l.detailCopyTranslation
@@ -866,18 +893,50 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                                     widget.transcriptionEngineHealth ??
                                     TranscriptionEngineService.instance.health,
                                 builder: (context, engineHealth, _) =>
-                                    _EmptyRecording(
-                                      key: const ValueKey('empty-recording'),
-                                      recording: recording,
-                                      unknown: unknown,
-                                      hasDeviceDownload:
-                                          deviceDownloadVisible,
-                                      asrEnabled: c.asrEnabled,
-                                      localAsrEngine:
-                                          c.activeAsrIsLocalEngine,
-                                      localEngineStarting:
-                                          engineHealth.state ==
-                                          TranscriptionEngineState.starting,
+                                    ValueListenableBuilder<
+                                      LocalTranscriptionProgress?
+                                    >(
+                                      valueListenable: c.localTranscription,
+                                      builder: (context, job, _) {
+                                        final path = recording.path;
+                                        final transcribingHere =
+                                            path != null &&
+                                            c.localTranscriptionFor(path) !=
+                                                null;
+                                        final showTranscribe =
+                                            takeState ==
+                                                RecordingTakeState.none &&
+                                            fileReady &&
+                                            !encryptedRaw &&
+                                            !deviceDownloadVisible &&
+                                            c.asrConfigured &&
+                                            !transcribingHere;
+                                        final busy =
+                                            job != null ||
+                                            c.batchTranscriptionActive;
+                                        return _EmptyRecording(
+                                          key: const ValueKey(
+                                            'empty-recording',
+                                          ),
+                                          recording: recording,
+                                          unknown: unknown,
+                                          hasDeviceDownload:
+                                              deviceDownloadVisible,
+                                          asrEnabled: c.asrEnabled,
+                                          localAsrEngine:
+                                              c.activeAsrIsLocalEngine,
+                                          localEngineStarting:
+                                              engineHealth.state ==
+                                              TranscriptionEngineState.starting,
+                                          showTranscribeAction: showTranscribe,
+                                          onTranscribe: busy
+                                              ? null
+                                              : () => _transcribe(recording),
+                                          offlineModelLabel: showTranscribe
+                                              ? c.activeOfflineAsrLabel
+                                              : null,
+                                        );
+                                      },
                                     ),
                               ),
                             if (deviceDownloadVisible)
@@ -2136,6 +2195,9 @@ class _EmptyRecording extends StatelessWidget {
     this.asrEnabled = false,
     this.localAsrEngine = false,
     this.localEngineStarting = false,
+    this.showTranscribeAction = false,
+    this.onTranscribe,
+    this.offlineModelLabel,
   });
   final RecordingViewData recording;
   final bool unknown;
@@ -2143,27 +2205,62 @@ class _EmptyRecording extends StatelessWidget {
   final bool asrEnabled;
   final bool localAsrEngine;
   final bool localEngineStarting;
+  final bool showTranscribeAction;
+  final VoidCallback? onTranscribe;
+  final String? offlineModelLabel;
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
+    final hint = Text(
+      emptyRecordingHint(
+        recording,
+        unknown: unknown,
+        hasDeviceDownload: hasDeviceDownload,
+        asrEnabled: asrEnabled,
+        localAsrEngine: localAsrEngine,
+        localEngineStarting: localEngineStarting,
+        l10n: l,
+      ),
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        fontSize: 16,
+        height: 1.5,
+        color: context.appColors.textSecondary,
+      ),
+    );
+    if (!showTranscribeAction) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 32),
+        child: hint,
+      );
+    }
+    final modelLabel = offlineModelLabel?.trim();
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 32),
-      child: Text(
-        emptyRecordingHint(
-          recording,
-          unknown: unknown,
-          hasDeviceDownload: hasDeviceDownload,
-          asrEnabled: asrEnabled,
-          localAsrEngine: localAsrEngine,
-          localEngineStarting: localEngineStarting,
-          l10n: l,
-        ),
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: 16,
-          height: 1.5,
-          color: context.appColors.textSecondary,
-        ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          hint,
+          const SizedBox(height: AppSpacing.md),
+          FilledButton.icon(
+            key: const ValueKey('detail-empty-transcribe'),
+            onPressed: onTranscribe,
+            icon: const Icon(Icons.subtitles_outlined, size: 18),
+            label: Text(l.detailEmptyTranscribe),
+          ),
+          if (modelLabel != null && modelLabel.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              modelLabel,
+              key: const ValueKey('detail-empty-offline-model'),
+              textAlign: TextAlign.center,
+              style: AppType.secondary.copyWith(
+                color: context.appColors.textMuted,
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -2192,6 +2289,27 @@ class _DeviceDownload extends StatelessWidget {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
   }
 
+  static Future<void> _downloadAndTranscribe(
+    BuildContext context,
+    RecorderController controller,
+    OfflineFileEntry file,
+  ) async {
+    final l = context.l10n;
+    final outcome = await controller.downloadAndTranscribeDeviceFile(file);
+    if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          outcome.message.isNotEmpty
+              ? outcome.message
+              : l.detailTranscribeCancelled,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
@@ -2204,26 +2322,56 @@ class _DeviceDownload extends StatelessWidget {
     final ownProgress = progress != null && progress.fileId == id
         ? progress
         : null;
+    final showDownloadAndTranscribe =
+        c.connected && c.asrConfigured && file != null && !downloading;
     return Padding(
       padding: const EdgeInsets.only(bottom: 20),
       child: Column(
         children: [
-          FilledButton.icon(
-            onPressed: c.connected
-                ? (file != null && c.canDownloadOverBle && !downloading
-                      ? () => _download(context, c, file)
-                      : null)
-                : () => showScanDevicesSheet(context),
-            icon: Icon(
-              c.connected ? Icons.download_rounded : Icons.radar_rounded,
-            ),
-            label: Text(
-              !c.connected
-                  ? l.menuConnectDevice
-                  : downloading
-                  ? l.detailDownloading
-                  : l.detailDownloadRecording,
-            ),
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: [
+              FilledButton.icon(
+                onPressed: c.connected
+                    ? (file != null && c.canDownloadOverBle && !downloading
+                          ? () => _download(context, c, file)
+                          : null)
+                    : () => showScanDevicesSheet(context),
+                icon: Icon(
+                  c.connected ? Icons.download_rounded : Icons.radar_rounded,
+                ),
+                label: Text(
+                  !c.connected
+                      ? l.menuConnectDevice
+                      : downloading
+                      ? l.detailDownloading
+                      : l.detailDownloadRecording,
+                ),
+              ),
+              if (showDownloadAndTranscribe)
+                ValueListenableBuilder<LocalTranscriptionProgress?>(
+                  valueListenable: c.localTranscription,
+                  builder: (context, job, _) {
+                    final enabled =
+                        c.canDownloadOverBle &&
+                        job == null &&
+                        !c.batchTranscriptionActive;
+                    return OutlinedButton.icon(
+                      key: const ValueKey(
+                        'detail-device-download-and-transcribe',
+                      ),
+                      onPressed: enabled
+                          ? () => _downloadAndTranscribe(context, c, file)
+                          : null,
+                      icon: const Icon(Icons.subtitles_outlined, size: 18),
+                      label: Text(l.libraryDownloadAndTranscribe),
+                    );
+                  },
+                ),
+            ],
           ),
           if (downloading) ...[
             const SizedBox(height: 12),

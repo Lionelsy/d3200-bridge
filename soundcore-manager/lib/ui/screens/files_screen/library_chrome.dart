@@ -188,11 +188,15 @@ class _SelectionToolbar extends StatelessWidget {
     this.onDelete,
     this.onRename,
     this.showRename = false,
+    this.showTranscribe = false,
+    this.onTranscribe,
+    this.transcribing = false,
     this.saving = false,
     this.deleting = false,
     this.showDownloadMenu = false,
     this.onBleDownload,
     this.bleDownloadDisabledReason,
+    this.batchKind,
     this.batchProgress,
     this.batchActive = false,
     this.batchCancelRequested = false,
@@ -208,6 +212,9 @@ class _SelectionToolbar extends StatelessWidget {
   final VoidCallback? onDelete;
   final VoidCallback? onRename;
   final bool showRename;
+  final bool showTranscribe;
+  final VoidCallback? onTranscribe;
+  final bool transcribing;
   final bool saving;
   final bool deleting;
 
@@ -219,15 +226,15 @@ class _SelectionToolbar extends StatelessWidget {
   final VoidCallback? onBleDownload;
   final String? bleDownloadDisabledReason;
 
+  /// Explicit batch kind for the progress strip during the preparing phase
+  /// before the first [BatchProgress] is published.
+  final BatchProgressKind? batchKind;
+
   /// Non-null while a serial batch owns the toolbar.
   final BatchProgress? batchProgress;
 
-  /// True from the moment a serial batch owns the link, including the
-  /// preparation phase before the first [BatchProgress] is published.
-  ///
-  /// Only the device tab sets this (from
-  /// `RecorderController.bleBatchDownloadActive`); the local list never owns
-  /// the BLE link, so its toolbar leaves the default `false`.
+  /// True from the moment a serial batch starts, including the preparation
+  /// window before the first [BatchProgress] is published.
   final bool batchActive;
 
   /// True after the user asked to stop the batch; the current item (or the
@@ -273,13 +280,25 @@ class _SelectionToolbar extends StatelessWidget {
             ) +
             12,
       );
+      final trailingCount =
+          3 + (showRename ? 1 : 0) + (showTranscribe ? 1 : 0);
       final trailingWidth =
-          AppLayout.selectionBarHeight * (showRename ? 4 : 3) +
+          AppLayout.selectionBarHeight * trailingCount +
           (showDownloadMenu ? 24.0 : 0.0);
       final compact =
           constraints.maxWidth < 340 * _textScaleFactor(context, 14) ||
           textScaler.scale(14) > 18 ||
           selectAllWidth + clearWidth + trailingWidth > constraints.maxWidth;
+      // In very narrow panes (e.g. a 320 pt split with 280 pt content width)
+      // six 48 pt targets (compact select-all + five trailing icons) would
+      // exceed the available width; tightening the icon width to 40 pt keeps
+      // the 48 pt bar height and avoids RenderFlex overflow while preserving
+      // the full 48 pt target at wider widths.
+      final tightCompact =
+          compact &&
+          showTranscribe &&
+          constraints.maxWidth <
+              AppLayout.selectionBarHeight * (trailingCount + 1) + 32;
       // 32 pt text actions keep the macOS control size; the icon actions keep
       // their 48 pt hit target.
       final textButtonStyle = TextButton.styleFrom(
@@ -289,17 +308,31 @@ class _SelectionToolbar extends StatelessWidget {
         foregroundColor: context.appColors.textSecondary,
         textStyle: AppType.secondary.copyWith(color: context.appColors.textSecondary),
       );
-      final iconButtonStyle = IconButton.styleFrom(
-        minimumSize: const Size.square(AppLayout.selectionBarHeight),
-        visualDensity: VisualDensity.standard,
-      );
+      final iconButtonStyle = tightCompact
+          ? IconButton.styleFrom(
+              minimumSize: const Size(40, AppLayout.selectionBarHeight),
+              maximumSize: const Size(40, AppLayout.selectionBarHeight),
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.standard,
+            )
+          : IconButton.styleFrom(
+              minimumSize: const Size.square(AppLayout.selectionBarHeight),
+              visualDensity: VisualDensity.standard,
+            );
       final progress = batchProgress;
-      // `batchActive` covers the preparation window (local catalog reload +
-      // per-file stat) before the first item publishes a [BatchProgress];
-      // without it the whole window had no visible stop entry.
-      final showsBleProgress =
-          batchActive ||
-          (progress != null && progress.kind == BatchProgressKind.bleDownload);
+      final resolvedKind =
+          progress?.kind ??
+          batchKind ??
+          (showTranscribe
+              ? BatchProgressKind.localTranscribe
+              : BatchProgressKind.bleDownload);
+      final isLocalTranscribe =
+          resolvedKind == BatchProgressKind.localTranscribe;
+      // `batchActive` covers the preparation window before the first item
+      // publishes a [BatchProgress]; without it the whole window had no
+      // visible stop entry.
+      final showsBatchProgress = batchActive || progress != null;
       Widget toolbarRow() => Container(
         key: const ValueKey('recording-selection-toolbar'),
         // 48 pt matches the icon hit targets; the 1 px bottom border is a
@@ -432,6 +465,16 @@ class _SelectionToolbar extends StatelessWidget {
                   ),
                 ),
               ),
+            if (showTranscribe)
+              IconButton(
+                key: const ValueKey('local-transcribe-selected'),
+                tooltip: l.libraryTranscribeSelected,
+                style: iconButtonStyle,
+                onPressed: onTranscribe,
+                icon: transcribing
+                    ? _progress(reduceMotion, context.appColors.accent)
+                    : const Icon(Icons.subtitles_outlined),
+              ),
             if (showRename)
               IconButton(
                 key: const ValueKey('local-rename-selected'),
@@ -460,29 +503,41 @@ class _SelectionToolbar extends StatelessWidget {
       );
 
       Widget batchStrip() {
-        // No [BatchProgress] yet: the batch is still reloading the local
-        // catalog and stat-ing copies before its first `1A/07`. The controller
-        // already owns the link, so keep a stop entry and a label instead of
-        // showing nothing. The label stays static because this phase has no
-        // measurable progress; an indeterminate bar would animate forever.
+        // No [BatchProgress] yet: the batch is still preparing before its first
+        // item publishes progress. Keep a stop entry and a static label instead
+        // of showing nothing.
         final preparing = progress == null;
         final stopping = batchCancelRequested;
-        final title = preparing
-            ? (stopping ? l.libraryBatchStopping : l.libraryBatchPreparing)
-            : stopping
-            ? l.libraryBatchStoppingCurrentItem
-            : l.libraryBatchDownloading(
-                progress.index,
-                progress.total,
-                progress.label,
-              );
+        final title = isLocalTranscribe
+            ? (preparing
+                  ? (stopping
+                        ? l.libraryBatchTranscribeStopping
+                        : l.libraryBatchTranscribePreparing)
+                  : stopping
+                  ? l.libraryBatchTranscribeStoppingCurrentItem
+                  : l.libraryBatchTranscribing(
+                      progress.index,
+                      progress.total,
+                      progress.label,
+                    ))
+            : (preparing
+                  ? (stopping ? l.libraryBatchStopping : l.libraryBatchPreparing)
+                  : stopping
+                  ? l.libraryBatchStoppingCurrentItem
+                  : l.libraryBatchDownloading(
+                      progress.index,
+                      progress.total,
+                      progress.label,
+                    ));
         final progressValue = progress == null
             ? null
             : progress.total > 0
             ? progress.index / progress.total
             : null;
         return Padding(
-          key: const ValueKey('device-download-progress'),
+          key: isLocalTranscribe
+              ? const ValueKey('local-transcribe-progress')
+              : const ValueKey('device-download-progress'),
           padding: const EdgeInsets.only(bottom: 6),
           child: Row(
             children: [
@@ -522,10 +577,9 @@ class _SelectionToolbar extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               TextButton(
-                key: const ValueKey('device-download-stop'),
-                // Stop is between items only: this callback must stay
-                // `cancelBleBatchDownload`, never `cancelBleDownload` (the
-                // latter aborts the in-flight pull and truncates a `.part`).
+                key: isLocalTranscribe
+                    ? const ValueKey('local-transcribe-stop')
+                    : const ValueKey('device-download-stop'),
                 onPressed: preparing
                     ? (stopping ? null : onCancelBatch)
                     : (progress.canCancel && !stopping)
@@ -542,7 +596,7 @@ class _SelectionToolbar extends StatelessWidget {
         );
       }
 
-      if (!showsBleProgress) return toolbarRow();
+      if (!showsBatchProgress) return toolbarRow();
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,

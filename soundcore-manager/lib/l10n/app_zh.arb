@@ -4052,5 +4052,138 @@
         "type": "String"
       }
     }
+  },
+  "detailEmptyTranscribe": "转写这段录音",
+  "detailOfflineModelHintLocal": "离线模型：{name}",
+  "@detailOfflineModelHintLocal": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryDownloadAndTranscribe": "下载并转写",
+  "libraryTranscribeSelected": "批量转写",
+  "libraryBatchTranscribePreparing": "正在准备批量转写…",
+  "libraryBatchTranscribeStopping": "正在停止批量转写…",
+  "libraryBatchTranscribeStoppingCurrentItem": "正在停止…（当前项停止后结束）",
+  "libraryBatchTranscribing": "正在转写 {index}/{total}… {label}",
+  "@libraryBatchTranscribing": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryBatchTranscribeDialogTitle": "批量转写",
+  "libraryBatchTranscribeDialogBodyMixed": "所选的 {total} 个录音中，有 {existing} 个已有文字稿，{missing} 个尚未转写。",
+  "@libraryBatchTranscribeDialogBodyMixed": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      },
+      "existing": {
+        "type": "int"
+      },
+      "missing": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribeDialogBodyAllExisting": "所选的 {total} 个录音均已有文字稿，重新转写将覆盖现有文字稿。",
+  "@libraryBatchTranscribeDialogBodyAllExisting": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribeMissingOnly": "仅转写未转写项 ({count})",
+  "@libraryBatchTranscribeMissingOnly": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribeOverwriteAll": "全部重新转写 ({count})",
+  "@libraryBatchTranscribeOverwriteAll": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribeStoppedSummary": "已停止批量转写；已转写 {transcribed} 条",
+  "@libraryBatchTranscribeStoppedSummary": {
+    "placeholders": {
+      "transcribed": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribeStoppedWithFailure": "已停止批量转写；已转写 {transcribed} 条；{failed} 条失败（{reason}）",
+  "@libraryBatchTranscribeStoppedWithFailure": {
+    "placeholders": {
+      "transcribed": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryBatchTranscribedCount": "已转写 {transcribed} 条",
+  "@libraryBatchTranscribedCount": {
+    "placeholders": {
+      "transcribed": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribedSkipped": "已转写 {transcribed} 条；跳过 {skipped} 条已有文字稿",
+  "@libraryBatchTranscribedSkipped": {
+    "placeholders": {
+      "transcribed": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribedPending": "已转写 {transcribed} 条；{pending} 条未完成",
+  "@libraryBatchTranscribedPending": {
+    "placeholders": {
+      "transcribed": {
+        "type": "int"
+      },
+      "pending": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribedSkippedPending": "已转写 {transcribed} 条；跳过 {skipped} 条；{pending} 条未完成",
+  "@libraryBatchTranscribedSkippedPending": {
+    "placeholders": {
+      "transcribed": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      },
+      "pending": {
+        "type": "int"
+      }
+    }
   }
 }

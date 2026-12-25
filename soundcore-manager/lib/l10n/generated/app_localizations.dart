@@ -9332,6 +9332,132 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'模型下载源已更新：{source}'**
   String settingsAsrLocalDownloadSourceSaved(String source);
+
+  /// No description provided for @detailEmptyTranscribe.
+  ///
+  /// In zh, this message translates to:
+  /// **'转写这段录音'**
+  String get detailEmptyTranscribe;
+
+  /// No description provided for @detailOfflineModelHintLocal.
+  ///
+  /// In zh, this message translates to:
+  /// **'离线模型：{name}'**
+  String detailOfflineModelHintLocal(String name);
+
+  /// No description provided for @libraryDownloadAndTranscribe.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载并转写'**
+  String get libraryDownloadAndTranscribe;
+
+  /// No description provided for @libraryTranscribeSelected.
+  ///
+  /// In zh, this message translates to:
+  /// **'批量转写'**
+  String get libraryTranscribeSelected;
+
+  /// No description provided for @libraryBatchTranscribePreparing.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在准备批量转写…'**
+  String get libraryBatchTranscribePreparing;
+
+  /// No description provided for @libraryBatchTranscribeStopping.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在停止批量转写…'**
+  String get libraryBatchTranscribeStopping;
+
+  /// No description provided for @libraryBatchTranscribeStoppingCurrentItem.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在停止…（当前项停止后结束）'**
+  String get libraryBatchTranscribeStoppingCurrentItem;
+
+  /// No description provided for @libraryBatchTranscribing.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在转写 {index}/{total}… {label}'**
+  String libraryBatchTranscribing(int index, int total, String label);
+
+  /// No description provided for @libraryBatchTranscribeDialogTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'批量转写'**
+  String get libraryBatchTranscribeDialogTitle;
+
+  /// No description provided for @libraryBatchTranscribeDialogBodyMixed.
+  ///
+  /// In zh, this message translates to:
+  /// **'所选的 {total} 个录音中，有 {existing} 个已有文字稿，{missing} 个尚未转写。'**
+  String libraryBatchTranscribeDialogBodyMixed(
+    int total,
+    int existing,
+    int missing,
+  );
+
+  /// No description provided for @libraryBatchTranscribeDialogBodyAllExisting.
+  ///
+  /// In zh, this message translates to:
+  /// **'所选的 {total} 个录音均已有文字稿，重新转写将覆盖现有文字稿。'**
+  String libraryBatchTranscribeDialogBodyAllExisting(int total);
+
+  /// No description provided for @libraryBatchTranscribeMissingOnly.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅转写未转写项 ({count})'**
+  String libraryBatchTranscribeMissingOnly(int count);
+
+  /// No description provided for @libraryBatchTranscribeOverwriteAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部重新转写 ({count})'**
+  String libraryBatchTranscribeOverwriteAll(int count);
+
+  /// No description provided for @libraryBatchTranscribeStoppedSummary.
+  ///
+  /// In zh, this message translates to:
+  /// **'已停止批量转写；已转写 {transcribed} 条'**
+  String libraryBatchTranscribeStoppedSummary(int transcribed);
+
+  /// No description provided for @libraryBatchTranscribeStoppedWithFailure.
+  ///
+  /// In zh, this message translates to:
+  /// **'已停止批量转写；已转写 {transcribed} 条；{failed} 条失败（{reason}）'**
+  String libraryBatchTranscribeStoppedWithFailure(
+    int transcribed,
+    int failed,
+    String reason,
+  );
+
+  /// No description provided for @libraryBatchTranscribedCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'已转写 {transcribed} 条'**
+  String libraryBatchTranscribedCount(int transcribed);
+
+  /// No description provided for @libraryBatchTranscribedSkipped.
+  ///
+  /// In zh, this message translates to:
+  /// **'已转写 {transcribed} 条；跳过 {skipped} 条已有文字稿'**
+  String libraryBatchTranscribedSkipped(int transcribed, int skipped);
+
+  /// No description provided for @libraryBatchTranscribedPending.
+  ///
+  /// In zh, this message translates to:
+  /// **'已转写 {transcribed} 条；{pending} 条未完成'**
+  String libraryBatchTranscribedPending(int transcribed, int pending);
+
+  /// No description provided for @libraryBatchTranscribedSkippedPending.
+  ///
+  /// In zh, this message translates to:
+  /// **'已转写 {transcribed} 条；跳过 {skipped} 条；{pending} 条未完成'**
+  String libraryBatchTranscribedSkippedPending(
+    int transcribed,
+    int skipped,
+    int pending,
+  );
 }
 
 class _AppLocalizationsDelegate

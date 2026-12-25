@@ -437,6 +437,27 @@ const Map<String, String> _slotFor = <String, String>{
   'settingsAsrProfileBaseUrlRequired': _slotAlertBody,
   'asrHealthFailedNextStep': _slotSettingsRowSubtitle,
   'asrHealthFailedWithNextStep': _slotAlertBody,
+  // Offline whole-file transcription workflow entries (detail, local batch,
+  // and device context menu).
+  'detailEmptyTranscribe': _slotSettingsRowTitle,
+  'detailOfflineModelHintLocal': _slotSettingsRowSubtitle,
+  'libraryDownloadAndTranscribe': _slotSettingsRowTitle,
+  'libraryTranscribeSelected': _slotSettingsRowTitle,
+  'libraryBatchTranscribePreparing': _slotSettingsRowSubtitle,
+  'libraryBatchTranscribeStopping': _slotSettingsRowSubtitle,
+  'libraryBatchTranscribeStoppingCurrentItem': _slotSettingsRowSubtitle,
+  'libraryBatchTranscribing': _slotSettingsRowSubtitle,
+  'libraryBatchTranscribeDialogTitle': _slotAlertTitle,
+  'libraryBatchTranscribeDialogBodyMixed': _slotAlertBody,
+  'libraryBatchTranscribeDialogBodyAllExisting': _slotAlertBody,
+  'libraryBatchTranscribeMissingOnly': _slotStatusMenuTitle,
+  'libraryBatchTranscribeOverwriteAll': _slotStatusMenuTitle,
+  'libraryBatchTranscribeStoppedSummary': _slotAlertBody,
+  'libraryBatchTranscribeStoppedWithFailure': _slotAlertBody,
+  'libraryBatchTranscribedCount': _slotAlertBody,
+  'libraryBatchTranscribedSkipped': _slotAlertBody,
+  'libraryBatchTranscribedPending': _slotAlertBody,
+  'libraryBatchTranscribedSkippedPending': _slotAlertBody,
 };
 
 /// Explicit per-key ceilings above the base slot cap, each with the reason

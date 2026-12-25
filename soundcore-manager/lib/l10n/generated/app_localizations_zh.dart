@@ -5330,4 +5330,97 @@ class AppLocalizationsZh extends AppLocalizations {
   String settingsAsrLocalDownloadSourceSaved(String source) {
     return '模型下载源已更新：$source';
   }
+
+  @override
+  String get detailEmptyTranscribe => '转写这段录音';
+
+  @override
+  String detailOfflineModelHintLocal(String name) {
+    return '离线模型：$name';
+  }
+
+  @override
+  String get libraryDownloadAndTranscribe => '下载并转写';
+
+  @override
+  String get libraryTranscribeSelected => '批量转写';
+
+  @override
+  String get libraryBatchTranscribePreparing => '正在准备批量转写…';
+
+  @override
+  String get libraryBatchTranscribeStopping => '正在停止批量转写…';
+
+  @override
+  String get libraryBatchTranscribeStoppingCurrentItem => '正在停止…（当前项停止后结束）';
+
+  @override
+  String libraryBatchTranscribing(int index, int total, String label) {
+    return '正在转写 $index/$total… $label';
+  }
+
+  @override
+  String get libraryBatchTranscribeDialogTitle => '批量转写';
+
+  @override
+  String libraryBatchTranscribeDialogBodyMixed(
+    int total,
+    int existing,
+    int missing,
+  ) {
+    return '所选的 $total 个录音中，有 $existing 个已有文字稿，$missing 个尚未转写。';
+  }
+
+  @override
+  String libraryBatchTranscribeDialogBodyAllExisting(int total) {
+    return '所选的 $total 个录音均已有文字稿，重新转写将覆盖现有文字稿。';
+  }
+
+  @override
+  String libraryBatchTranscribeMissingOnly(int count) {
+    return '仅转写未转写项 ($count)';
+  }
+
+  @override
+  String libraryBatchTranscribeOverwriteAll(int count) {
+    return '全部重新转写 ($count)';
+  }
+
+  @override
+  String libraryBatchTranscribeStoppedSummary(int transcribed) {
+    return '已停止批量转写；已转写 $transcribed 条';
+  }
+
+  @override
+  String libraryBatchTranscribeStoppedWithFailure(
+    int transcribed,
+    int failed,
+    String reason,
+  ) {
+    return '已停止批量转写；已转写 $transcribed 条；$failed 条失败（$reason）';
+  }
+
+  @override
+  String libraryBatchTranscribedCount(int transcribed) {
+    return '已转写 $transcribed 条';
+  }
+
+  @override
+  String libraryBatchTranscribedSkipped(int transcribed, int skipped) {
+    return '已转写 $transcribed 条；跳过 $skipped 条已有文字稿';
+  }
+
+  @override
+  String libraryBatchTranscribedPending(int transcribed, int pending) {
+    return '已转写 $transcribed 条；$pending 条未完成';
+  }
+
+  @override
+  String libraryBatchTranscribedSkippedPending(
+    int transcribed,
+    int skipped,
+    int pending,
+  ) {
+    return '已转写 $transcribed 条；跳过 $skipped 条；$pending 条未完成';
+  }
 }

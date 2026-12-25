@@ -5865,4 +5865,99 @@ class AppLocalizationsEn extends AppLocalizations {
   String settingsAsrLocalDownloadSourceSaved(String source) {
     return 'Download source updated: $source';
   }
+
+  @override
+  String get detailEmptyTranscribe => 'Transcribe recording';
+
+  @override
+  String detailOfflineModelHintLocal(String name) {
+    return 'Offline model: $name';
+  }
+
+  @override
+  String get libraryDownloadAndTranscribe => 'Download & transcribe';
+
+  @override
+  String get libraryTranscribeSelected => 'Transcribe selected';
+
+  @override
+  String get libraryBatchTranscribePreparing =>
+      'Preparing batch transcription…';
+
+  @override
+  String get libraryBatchTranscribeStopping => 'Stopping batch transcription…';
+
+  @override
+  String get libraryBatchTranscribeStoppingCurrentItem =>
+      'Stopping… (cancelling current item)';
+
+  @override
+  String libraryBatchTranscribing(int index, int total, String label) {
+    return 'Transcribing $index/$total… $label';
+  }
+
+  @override
+  String get libraryBatchTranscribeDialogTitle => 'Batch transcribe';
+
+  @override
+  String libraryBatchTranscribeDialogBodyMixed(
+    int total,
+    int existing,
+    int missing,
+  ) {
+    return 'Of $total selected recordings, $existing already have transcripts and $missing do not.';
+  }
+
+  @override
+  String libraryBatchTranscribeDialogBodyAllExisting(int total) {
+    return 'All $total selected recordings already have transcripts. Re-transcribing will replace them.';
+  }
+
+  @override
+  String libraryBatchTranscribeMissingOnly(int count) {
+    return 'Untranscribed only ($count)';
+  }
+
+  @override
+  String libraryBatchTranscribeOverwriteAll(int count) {
+    return 'Re-transcribe all ($count)';
+  }
+
+  @override
+  String libraryBatchTranscribeStoppedSummary(int transcribed) {
+    return 'Batch transcription stopped. Transcribed: $transcribed';
+  }
+
+  @override
+  String libraryBatchTranscribeStoppedWithFailure(
+    int transcribed,
+    int failed,
+    String reason,
+  ) {
+    return 'Batch transcription stopped. Transcribed: $transcribed; failed: $failed ($reason)';
+  }
+
+  @override
+  String libraryBatchTranscribedCount(int transcribed) {
+    return 'Transcribed: $transcribed';
+  }
+
+  @override
+  String libraryBatchTranscribedSkipped(int transcribed, int skipped) {
+    return 'Transcribed: $transcribed; skipped existing: $skipped';
+  }
+
+  @override
+  String libraryBatchTranscribedPending(int transcribed, int pending) {
+    return 'Transcribed: $transcribed; unfinished: $pending';
+  }
+
+  @override
+  String libraryBatchTranscribedSkippedPending(
+    int transcribed,
+    int skipped,
+    int pending,
+  ) {
+    return 'Transcribed: $transcribed; skipped: $skipped; unfinished: $pending';
+  }
 }
