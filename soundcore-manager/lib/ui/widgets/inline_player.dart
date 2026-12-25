@@ -94,7 +94,7 @@ class InlinePlayer extends StatelessWidget {
                         overlayRadius: 10,
                       ),
                       activeTrackColor: context.appColors.accent,
-                      inactiveTrackColor: context.appColors.border,
+                      inactiveTrackColor: context.appColors.borderStrong,
                       thumbColor: context.appColors.accent,
                       overlayColor: context.appColors.accent.withValues(alpha: 0.12),
                     ),
@@ -217,7 +217,7 @@ class InlinePlayer extends StatelessWidget {
                       vertical: AppSpacing.xs,
                     ),
                     decoration: BoxDecoration(
-                      color: context.appColors.bgElevated,
+                      color: context.appColors.surfaceAlt,
                       borderRadius: AppRadius.controlBorder,
                       border: Border.all(color: context.appColors.border),
                     ),
@@ -267,6 +267,9 @@ class _IconBtn extends StatelessWidget {
           maximumSize: const Size.square(32),
           padding: EdgeInsets.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape: const RoundedRectangleBorder(
+            borderRadius: AppRadius.controlBorder,
+          ),
         ),
       ),
     );

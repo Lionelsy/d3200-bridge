@@ -3,7 +3,8 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, ValueListenable, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -549,9 +550,14 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     // 66 pt at 1.0 (12 top + 48 hit target + 6 bottom), but the title/meta
     // stack must grow with large text scales instead of overflowing a fixed
     // height (spec 9.3: minHeight, never height).
-    return ConstrainedBox(
+    return Container(
       key: const ValueKey('recording-detail-pane-header'),
       constraints: const BoxConstraints(minHeight: 52),
+      foregroundDecoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: context.appColors.border),
+        ),
+      ),
       child: _detailColumn(
         padding: const EdgeInsets.fromLTRB(
           20,
@@ -1015,8 +1021,49 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
 
     // §4.6 narrow header: the title, meta and actions share the transcript
     // column edge. The inset is the exact x of `_detailColumn` below.
-    final inset = _detailContentInset(MediaQuery.sizeOf(context).width);
+    final windowWidth = MediaQuery.sizeOf(context).width;
+    final inset = _detailContentInset(windowWidth);
     final canPop = ModalRoute.of(context)?.canPop ?? false;
+    final needsNarrowTitlebarClearance =
+        defaultTargetPlatform == TargetPlatform.macOS &&
+        windowWidth < AppBreakpoints.medium;
+    final rawAppBar = AppBar(
+      // The implicit leading would keep its own 56 pt slot; both branches
+      // below own the slot so the title lands on the content edge.
+      automaticallyImplyLeading: false,
+      // Narrow panes can fit a 48 pt back affordance inside the content
+      // inset; below that the slot falls back to the 56 pt default and the
+      // title stops tracking the column (the body still starts at 20).
+      leadingWidth: canPop ? math.max(56.0, inset) : 0,
+      leading: canPop ? _detailBackButton(inset) : null,
+      titleSpacing: canPop ? 0 : inset,
+      title: Tooltip(
+        message: recording.title,
+        child: Text(
+          recording.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+      actionsPadding: EdgeInsets.only(right: inset),
+      actions: [
+        _shareButton(recording, fileReady),
+        _moreButton(recording, fileReady, hasSpeakers),
+      ],
+    );
+    final PreferredSizeWidget appBar = needsNarrowTitlebarClearance
+        ? PreferredSize(
+            preferredSize: Size.fromHeight(
+              rawAppBar.preferredSize.height + AppLayout.narrowAppBarClearance,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.only(
+                top: AppLayout.narrowAppBarClearance,
+              ),
+              child: rawAppBar,
+            ),
+          )
+        : rawAppBar;
     return Focus(
       autofocus: true,
       skipTraversal: true,
@@ -1024,30 +1071,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
       child: Scaffold(
         key: ValueKey('recording-detail-${widget.reference.key}'),
         backgroundColor: context.appColors.bg,
-        appBar: AppBar(
-          // The implicit leading would keep its own 56 pt slot; both branches
-          // below own the slot so the title lands on the content edge.
-          automaticallyImplyLeading: false,
-          // Narrow panes can fit a 48 pt back affordance inside the content
-          // inset; below that the slot falls back to the 56 pt default and the
-          // title stops tracking the column (the body still starts at 20).
-          leadingWidth: canPop ? math.max(56.0, inset) : 0,
-          leading: canPop ? _detailBackButton(inset) : null,
-          titleSpacing: canPop ? 0 : inset,
-          title: Tooltip(
-            message: recording.title,
-            child: Text(
-              recording.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          actionsPadding: EdgeInsets.only(right: inset),
-          actions: [
-            _shareButton(recording, fileReady),
-            _moreButton(recording, fileReady, hasSpeakers),
-          ],
-        ),
+        appBar: appBar,
         body: content,
         bottomNavigationBar: transport,
       ),
@@ -1326,31 +1350,38 @@ class _EmbeddedLiveHeroState extends State<_EmbeddedLiveHero>
     required String tooltip,
     required IconData icon,
     required VoidCallback? onPressed,
-  }) => IconButton(
-    key: key,
-    tooltip: tooltip,
-    onPressed: onPressed,
-    icon: Icon(icon, size: 18),
-    padding: EdgeInsets.zero,
-    constraints: const BoxConstraints(
-      minWidth: AppLayout.controlMd,
-      minHeight: AppLayout.controlMd,
-    ),
-    style: IconButton.styleFrom(
-      minimumSize: const Size.square(AppLayout.controlMd),
-      maximumSize: const Size.square(AppLayout.controlMd),
+    bool destructiveTint = false,
+  }) {
+    final colors = context.appColors;
+    final bg = destructiveTint ? colors.recordFill : colors.liveHeroActionBg;
+    final fg = destructiveTint ? colors.record : colors.liveHeroActionFg;
+    return IconButton(
+      key: key,
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(icon, size: 18),
       padding: EdgeInsets.zero,
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      backgroundColor: context.appColors.liveHeroActionBg,
-      foregroundColor: context.appColors.liveHeroActionFg,
-      disabledForegroundColor: context.appColors.liveHeroActionFg.withValues(
-        alpha: AppOpacity.disabled,
+      constraints: const BoxConstraints(
+        minWidth: AppLayout.controlMd,
+        minHeight: AppLayout.controlMd,
       ),
-      shape: const RoundedRectangleBorder(
-        borderRadius: AppRadius.controlBorder,
+      style: IconButton.styleFrom(
+        minimumSize: const Size.square(AppLayout.controlMd),
+        maximumSize: const Size.square(AppLayout.controlMd),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        backgroundColor: bg,
+        foregroundColor: fg,
+        disabledForegroundColor: fg.withValues(alpha: AppOpacity.disabled),
+        shape: RoundedRectangleBorder(
+          borderRadius: AppRadius.controlBorder,
+          side: destructiveTint
+              ? BorderSide(color: colors.record.withValues(alpha: 0.25))
+              : BorderSide.none,
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1473,6 +1504,7 @@ class _EmbeddedLiveHeroState extends State<_EmbeddedLiveHero>
                       tooltip: l.detailEnd,
                       icon: Icons.stop_rounded,
                       onPressed: busy ? null : c.stopRecord,
+                      destructiveTint: true,
                     ),
                   ],
                 ],
@@ -1760,7 +1792,9 @@ class _TranscriptSegmentRowState extends State<_TranscriptSegmentRow> {
                 foregroundColor: widget.active
                     ? colors.accent
                     : colors.textSecondary,
-                backgroundColor: colors.surfaceAlt,
+                backgroundColor: widget.active
+                    ? colors.accentSoft
+                    : colors.surfaceAlt,
                 disabledForegroundColor: colors.textMuted,
                 disabledBackgroundColor: colors.surfaceAlt,
                 shape: const RoundedRectangleBorder(

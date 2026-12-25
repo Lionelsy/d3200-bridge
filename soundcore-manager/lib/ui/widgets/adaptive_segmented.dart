@@ -45,8 +45,8 @@ class AdaptiveSegmented<T> extends StatelessWidget {
   /// Horizontal chrome per segment (button padding and divider).
   static const double _segmentChrome = 24;
 
-  /// Outer border thickness added by the segmented container.
-  static const double _border = 2;
+  /// Outer track padding added by the recessed macOS segmented container.
+  static const double _border = 4;
 
   /// Average Latin glyph advance at the control font size.
   static const double _latinGlyph = 7;
@@ -96,12 +96,104 @@ class AdaptiveSegmented<T> extends StatelessWidget {
         final fits =
             !constraints.hasBoundedWidth || required <= constraints.maxWidth;
         if (fits) {
-          return SegmentedButton<T>(
-            key: controlKey,
-            segments: segments,
-            selected: selected,
-            showSelectedIcon: showSelectedIcon,
-            onSelectionChanged: onSelectionChanged,
+          final colors = context.appColors;
+          final isDark = Theme.of(context).brightness == Brightness.dark;
+          final reduceMotion = MediaQuery.disableAnimationsOf(context);
+          final selectedIndex = segments.indexWhere(
+            (segment) => selected.contains(segment.value),
+          );
+          final thumbAlignment = segments.length <= 1
+              ? AlignmentDirectional.center
+              : AlignmentDirectional(
+                  -1.0 + 2.0 * selectedIndex / (segments.length - 1),
+                  0,
+                );
+          return Container(
+            padding: const EdgeInsets.all(AppSpacing.xxs),
+            decoration: BoxDecoration(
+              color: colors.surfaceAlt,
+              borderRadius: AppRadius.controlBorder,
+            ),
+            child: Stack(
+              children: [
+                if (selectedIndex >= 0 && segments.isNotEmpty)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: AnimatedAlign(
+                        duration: reduceMotion
+                            ? Duration.zero
+                            : AppMotion.standard,
+                        curve: AppMotion.curve,
+                        alignment: thumbAlignment,
+                        child: FractionallySizedBox(
+                          widthFactor: 1 / segments.length,
+                          heightFactor: 1,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: colors.surface,
+                              borderRadius: AppRadius.segmentThumbBorder,
+                              boxShadow: isDark
+                                  ? null
+                                  : const [AppShadows.segmentThumb],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                SegmentedButton<T>(
+                  key: controlKey,
+                  segments: segments,
+                  selected: selected,
+                  showSelectedIcon: showSelectedIcon,
+                  onSelectionChanged: onSelectionChanged,
+                  style: ButtonStyle(
+                    backgroundColor: const WidgetStatePropertyAll(
+                      Colors.transparent,
+                    ),
+                    side: const WidgetStatePropertyAll(BorderSide.none),
+                    minimumSize: const WidgetStatePropertyAll(Size(0, 28)),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: const WidgetStatePropertyAll(
+                      RoundedRectangleBorder(
+                        borderRadius: AppRadius.segmentThumbBorder,
+                      ),
+                    ),
+                    foregroundColor: WidgetStateProperty.resolveWith((states) {
+                      if (states.contains(WidgetState.disabled)) {
+                        return colors.textMuted;
+                      }
+                      return states.contains(WidgetState.selected)
+                          ? colors.textPrimary
+                          : colors.textSecondary;
+                    }),
+                    textStyle: WidgetStateProperty.resolveWith(
+                      (states) => AppType.button.copyWith(
+                        fontWeight: states.contains(WidgetState.selected)
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                      ),
+                    ),
+                    overlayColor: WidgetStateProperty.resolveWith((states) {
+                      if (states.contains(WidgetState.selected)) {
+                        return Colors.transparent;
+                      }
+                      if (states.contains(WidgetState.pressed)) {
+                        return colors.textPrimary.withValues(
+                          alpha: AppOpacity.pressed,
+                        );
+                      }
+                      if (states.contains(WidgetState.hovered)) {
+                        return colors.textPrimary.withValues(
+                          alpha: AppOpacity.hover,
+                        );
+                      }
+                      return null;
+                    }),
+                  ),
+                ),
+              ],
+            ),
           );
         }
         final selectedSegment = _selectedSegment();

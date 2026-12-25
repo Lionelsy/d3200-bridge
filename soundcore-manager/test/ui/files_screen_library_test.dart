@@ -112,10 +112,14 @@ void main() {
     }
 
     double boxHeight() => tester.getSize(box).height;
+    final fillDecoration =
+        tester.widget<Container>(box).decoration! as BoxDecoration;
 
+    expect(fillDecoration.color, AppColors.surfaceAlt);
+    expect(fillDecoration.borderRadius, AppRadius.controlBorder);
     expect(boxHeight(), closeTo(AppLayout.searchFieldMinHeight, 0.5));
     expect(border().top.width, 1);
-    expect(border().top.color, AppColors.borderInput);
+    expect(border().top.color, AppColors.border);
 
     await tester.tap(find.byKey(const ValueKey('local-recording-search')));
     await tester.pump();
@@ -127,7 +131,7 @@ void main() {
     await tester.pump();
     expect(boxHeight(), closeTo(AppLayout.searchFieldMinHeight, 0.5));
     expect(border().top.width, 1);
-    expect(border().top.color, AppColors.borderInput);
+    expect(border().top.color, AppColors.border);
     expect(tester.takeException(), isNull);
   });
 
@@ -908,7 +912,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('selected rows keep a 3 px accent left bar on both tabs', (
+  testWidgets('selected rows show an Apple rounded selection fill on both tabs', (
     tester,
   ) async {
     const path = '/tmp/1783917051_Alpha.wav';
@@ -920,22 +924,25 @@ void main() {
     addTearDown(c.dispose);
     await pumpFiles(tester, c);
 
-    Border bar(String key) =>
-        (tester
-                        .widget<Container>(find.byKey(ValueKey(key)))
-                        .foregroundDecoration!
-                    as BoxDecoration)
-                .border!
-            as Border;
+    BoxDecoration? fillOf(String key) {
+      final finder = find.byKey(ValueKey(key));
+      if (finder.evaluate().isEmpty) return null;
+      return tester.widget<DecoratedBox>(finder).decoration as BoxDecoration;
+    }
 
-    final localKey = 'recording-row-selection-bar-$path';
-    final localBar = find.byKey(ValueKey(localKey));
+    final localBarKey = 'recording-row-selection-bar-$path';
+    final localFillKey = 'recording-row-selection-fill-$path';
+    final localBar = find.byKey(ValueKey(localBarKey));
     final localIcon = find.descendant(
       of: row(path),
       matching: find.byIcon(Icons.audio_file_outlined),
     );
-    expect(bar(localKey).left.width, 3);
-    expect(bar(localKey).left.color, Colors.transparent);
+    expect(
+      tester.widget<Container>(localBar).foregroundDecoration,
+      isNull,
+      reason: 'macOS list rows do not paint a 3 px left accent bar',
+    );
+    expect(fillOf(localFillKey), isNull);
     expect(
       tester.getTopLeft(localIcon).dx - tester.getTopLeft(localBar).dx,
       12,
@@ -944,13 +951,15 @@ void main() {
 
     await tester.longPress(row(path));
     await tester.pumpAndSettle();
-    expect(bar(localKey).left.color, AppColors.accent);
+    expect(fillOf(localFillKey)?.color, AppColors.selected);
+    expect(fillOf(localFillKey)?.borderRadius, AppRadius.rowBorder);
     expect(tester.getSize(row(path)).height, localHeight);
 
     await tester.tap(find.text('设备端 (1)'));
     await tester.pumpAndSettle();
-    final deviceKey = 'device-recording-row-selection-bar-${file.fileId}';
-    final deviceBar = find.byKey(ValueKey(deviceKey));
+    final deviceBarKey = 'device-recording-row-selection-bar-${file.fileId}';
+    final deviceFillKey = 'device-recording-row-selection-fill-${file.fileId}';
+    final deviceBar = find.byKey(ValueKey(deviceBarKey));
     final deviceBlock = find
         .ancestor(
           of: find.descendant(
@@ -960,7 +969,8 @@ void main() {
           matching: find.byType(Container),
         )
         .first;
-    expect(bar(deviceKey).left.color, Colors.transparent);
+    expect(tester.widget<Container>(deviceBar).foregroundDecoration, isNull);
+    expect(fillOf(deviceFillKey), isNull);
     expect(
       tester.getTopLeft(deviceBlock).dx - tester.getTopLeft(deviceBar).dx,
       12,
@@ -968,19 +978,20 @@ void main() {
 
     await tester.longPress(deviceRow(file.fileId));
     await tester.pumpAndSettle();
-    expect(bar(deviceKey).left.color, AppColors.accent);
+    expect(fillOf(deviceFillKey)?.color, AppColors.selected);
+    expect(fillOf(deviceFillKey)?.borderRadius, AppRadius.rowBorder);
     final deviceHeight = tester.getSize(deviceRow(file.fileId)).height;
 
-    // Entering selection mode hides the per-row actions, so compare the bar
-    // toggling inside the same mode: only the bar may change, not the height.
+    // Entering selection mode hides the per-row actions, so compare toggling
+    // inside the same mode: only the fill may change, not the height.
     await tester.tap(deviceRow(file.fileId));
     await tester.pumpAndSettle();
-    expect(bar(deviceKey).left.color, Colors.transparent);
+    expect(fillOf(deviceFillKey), isNull);
     expect(tester.getSize(deviceRow(file.fileId)).height, deviceHeight);
 
     await tester.tap(deviceRow(file.fileId));
     await tester.pumpAndSettle();
-    expect(bar(deviceKey).left.color, AppColors.accent);
+    expect(fillOf(deviceFillKey)?.color, AppColors.selected);
     expect(tester.getSize(deviceRow(file.fileId)).height, deviceHeight);
     expect(tester.takeException(), isNull);
   });
@@ -1192,17 +1203,15 @@ void main() {
         ),
       );
 
-      Border bar(String path) {
-        final container = tester.widget<Container>(
-          find.byKey(ValueKey('recording-row-selection-bar-$path')),
-        );
-        final decoration = container.foregroundDecoration! as BoxDecoration;
-        return decoration.border! as Border;
+      BoxDecoration? localFill(String path) {
+        final finder = find.byKey(ValueKey('recording-row-selection-fill-$path'));
+        if (finder.evaluate().isEmpty) return null;
+        return tester.widget<DecoratedBox>(finder).decoration as BoxDecoration;
       }
 
-      expect(bar(alpha).left.color, AppColors.accent);
-      expect(bar(alpha).left.width, 3);
-      expect(bar(beta).left.color, Colors.transparent);
+      expect(localFill(alpha)?.color, AppColors.selected);
+      expect(localFill(alpha)?.borderRadius, AppRadius.rowBorder);
+      expect(localFill(beta), isNull);
 
       // Display-only: the detail marker never becomes a checkbox/selection.
       expect(
@@ -1214,17 +1223,16 @@ void main() {
       // The device tab gets the same marker from the shared reference's id.
       await tester.tap(find.text('设备端 (1)'));
       await tester.pumpAndSettle();
-      Border deviceBar() {
-        final container = tester.widget<Container>(
-          find.byKey(
-            const ValueKey('device-recording-row-selection-bar-1783917051'),
-          ),
+      BoxDecoration? deviceFill() {
+        final finder = find.byKey(
+          const ValueKey('device-recording-row-selection-fill-1783917051'),
         );
-        final decoration = container.foregroundDecoration! as BoxDecoration;
-        return decoration.border! as Border;
+        if (finder.evaluate().isEmpty) return null;
+        return tester.widget<DecoratedBox>(finder).decoration as BoxDecoration;
       }
 
-      expect(deviceBar().left.color, AppColors.accent);
+      expect(deviceFill()?.color, AppColors.selected);
+      expect(deviceFill()?.borderRadius, AppRadius.rowBorder);
       expect(
         find.descendant(
           of: deviceRow(1783917051),
@@ -1239,7 +1247,7 @@ void main() {
       // checked, so it can never read as a second, stale selection.
       await tester.tap(find.byKey(const ValueKey('local-select-toggle')));
       await tester.pumpAndSettle();
-      expect(bar(alpha).left.color, Colors.transparent);
+      expect(localFill(alpha), isNull);
       expect(
         find.descendant(of: row(alpha), matching: find.byType(Checkbox)),
         findsOneWidget,

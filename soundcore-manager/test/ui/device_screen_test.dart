@@ -1327,9 +1327,9 @@ void main() {
         expect(start.left, closeTo(stop.left, 0.5));
         expect(pause.left, closeTo(sync.left, 0.5));
         expect(pause.left, greaterThan(start.left));
-        // The secondary row ends on the content column's right edge.
-        expect(pause.right, closeTo(390 - AppSpacing.xl, 0.5));
-        expect(sync.right, closeTo(390 - AppSpacing.xl, 0.5));
+        // The secondary row ends on the grouped card's inner right edge.
+        expect(pause.right, closeTo(390 - AppSpacing.xl - AppSpacing.lg, 0.5));
+        expect(sync.right, closeTo(390 - AppSpacing.xl - AppSpacing.lg, 0.5));
         // Two lines, not four: the group stays compact below 1.5x.
         expect(stop.top, greaterThan(start.top));
         for (final label in ['开始录音', '暂停', '结束录音', '同步设备时钟']) {
@@ -1357,9 +1357,9 @@ void main() {
       expect(start.top, lessThan(pause.top));
       expect(pause.top, lessThan(stop.top));
       expect(stop.top, lessThan(sync.top));
-      final contentWidth = 390 - AppSpacing.xl * 2;
+      final cardInnerWidth = 390 - AppSpacing.xl * 2 - AppSpacing.lg * 2;
       for (final rect in [start, pause, stop, sync]) {
-        expect(rect.width, closeTo(contentWidth, 0.5));
+        expect(rect.width, closeTo(cardInnerWidth, 0.5));
       }
       // The primary pair stays 44; the secondary pair starts at 32 and may
       // grow with 2x text, but must stay lighter than the primary row.
@@ -1404,23 +1404,24 @@ void main() {
       for (final rect in [stop, sync, bind, unbind, reset]) {
         expect(rect.height, closeTo(AppLayout.controlMd, 0.5));
       }
-      // Row-trailing actions sit on the content column's right edge.
-      expect(pause.right, closeTo(contentRight, 0.5));
-      expect(sync.right, closeTo(contentRight, 0.5));
-      expect(unbind.right, closeTo(contentRight, 0.5));
+      // Row-trailing actions sit on the grouped card's inner right edge.
+      final cardInnerRight = contentRight - AppSpacing.lg;
+      expect(pause.right, closeTo(cardInnerRight, 0.5));
+      expect(sync.right, closeTo(cardInnerRight, 0.5));
+      expect(unbind.right, closeTo(cardInnerRight, 0.5));
       // Bind/unbind split one row with an 8 pt gutter.
       expect(bind.right, closeTo(unbind.left - AppSpacing.sm, 0.5));
-      // The danger action stays inside the red frame's 12 pt inset.
+      // The danger action stays inside the red grouped card's 16 pt inset.
       final danger = tester.getRect(
         find.byKey(const ValueKey('device-danger-section')),
       );
       expect(
         reset.left - danger.left,
-        inInclusiveRange(AppSpacing.md, AppSpacing.md + 2),
+        inInclusiveRange(AppSpacing.lg, AppSpacing.lg + 2),
       );
       expect(
         danger.right - reset.right,
-        inInclusiveRange(AppSpacing.md, AppSpacing.md + 2),
+        inInclusiveRange(AppSpacing.lg, AppSpacing.lg + 2),
       );
       expect(tester.takeException(), isNull);
     },
@@ -1458,7 +1459,7 @@ void main() {
     );
     expect(
       section('device-danger-section').top - labelText('危险操作').bottom,
-      closeTo(rhythm, 0.5),
+      closeTo(AppSpacing.xs, 0.5),
     );
     expect(
       tester.getRect(find.byType(BatteryRing).first).top -
@@ -1571,6 +1572,7 @@ void main() {
     );
     final decoration =
         tester.widget<Container>(section).decoration! as BoxDecoration;
+    expect(decoration.color, AppColors.dangerFill);
     expect(decoration.borderRadius, AppRadius.panelBorder);
     final border = decoration.border! as Border;
     expect(border.top.color, AppColors.danger);

@@ -1445,44 +1445,46 @@ void main() {
     );
   }
 
-  testWidgets('library tab bar is 36 pt with a 4 pt indicator inset and divider', (
-    tester,
-  ) async {
-    const path = '/tmp/1783917051_Alpha.wav';
-    final c = RecorderController(loadPersistedState: false)
-      ..exportedPaths = [path];
-    addTearDown(c.dispose);
-    await pumpFiles(tester, c);
+  testWidgets(
+    'library tab bar is a 36 pt macOS segmented track with 2 pt thumb inset',
+    (tester) async {
+      const path = '/tmp/1783917051_Alpha.wav';
+      final c = RecorderController(loadPersistedState: false)
+        ..exportedPaths = [path];
+      addTearDown(c.dispose);
+      await pumpFiles(tester, c);
 
-    expect(tester.getSize(find.byType(TabBar)).height, AppLayout.tabBarHeight);
-    final tabBar = tester.widget<TabBar>(find.byType(TabBar));
-    expect(
-      tabBar.indicatorPadding,
-      const EdgeInsets.only(bottom: AppSpacing.xs),
-    );
-    final decorativeBorders = tester
-        .widgetList<DecoratedBox>(
-          find.ancestor(
-            of: find.byType(TabBar),
-            matching: find.byType(DecoratedBox),
-          ),
-        )
-        .map((box) => box.decoration)
-        .whereType<BoxDecoration>()
-        .map((decoration) => decoration.border)
-        .whereType<Border>()
-        .toList();
-    expect(
-      decorativeBorders.any(
-        (border) =>
-            border.bottom.color == AppColors.border &&
-            border.bottom.width == 1,
-      ),
-      isTrue,
-      reason: 'the tab bar keeps its 1 px bottom divider',
-    );
-    expect(tester.takeException(), isNull);
-  });
+      expect(tester.getSize(find.byType(TabBar)).height, AppLayout.tabBarHeight);
+      final tabBar = tester.widget<TabBar>(find.byType(TabBar));
+      expect(tabBar.indicatorPadding, const EdgeInsets.all(AppSpacing.xxs));
+      final thumb = tabBar.indicator! as BoxDecoration;
+      expect(thumb.color, AppColors.surface);
+      expect(thumb.borderRadius, AppRadius.segmentThumbBorder);
+      expect(tabBar.labelColor, AppColors.textPrimary);
+      expect(tabBar.unselectedLabelColor, AppColors.textSecondary);
+
+      final trackDecorations = tester
+          .widgetList<DecoratedBox>(
+            find.ancestor(
+              of: find.byType(TabBar),
+              matching: find.byType(DecoratedBox),
+            ),
+          )
+          .map((box) => box.decoration)
+          .whereType<BoxDecoration>()
+          .toList();
+      expect(
+        trackDecorations.any(
+          (decoration) =>
+              decoration.color == AppColors.surfaceAlt &&
+              decoration.borderRadius == AppRadius.controlBorder,
+        ),
+        isTrue,
+        reason: 'the segmented track uses a rounded 8 pt surfaceAlt well',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   for (final variant in const [
     (Size(390, 844), 1.0),

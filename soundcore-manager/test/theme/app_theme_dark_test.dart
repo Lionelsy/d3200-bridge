@@ -1,5 +1,6 @@
-// Theme mode persistence/fallback, Warm Obsidian Studio palette contract,
-// WCAG contrast of the themed surfaces, and a dark-theme render smoke test.
+// Theme mode persistence/fallback, Apple macOS Light & Dark Aqua palette
+// contract, WCAG contrast of the themed surfaces, and a dark-theme render
+// smoke test.
 
 import 'dart:convert';
 import 'dart:io';
@@ -241,55 +242,59 @@ void main() {
     });
   });
 
-  group('Warm Obsidian Studio palette', () {
+  group('Apple macOS Dark Aqua palette', () {
     test('dark values match the approved palette and contain no pure black', () {
       const dark = AppThemeColors.dark;
-      expect(dark.bgWindow, const Color(0xFF171816));
-      expect(dark.bgSidebar, const Color(0xFF1E201D));
-      expect(dark.bgList, const Color(0xFF1B1D1A));
-      expect(dark.surface, const Color(0xFF252824));
-      expect(dark.surfaceAlt, const Color(0xFF2C302B));
-      expect(dark.hover, const Color(0xFF323630));
-      expect(dark.selected, const Color(0xFF1E3538));
-      expect(dark.border, const Color(0xFF333832));
-      expect(dark.borderStrong, const Color(0xFF474D45));
-      expect(dark.borderInput, const Color(0xFF60675E));
-      expect(dark.textPrimary, const Color(0xFFE8E6DF));
-      expect(dark.textSecondary, const Color(0xFFA8ACA2));
-      expect(dark.textMuted, const Color(0xFF8A8E85));
-      expect(dark.iconMuted, const Color(0xFF7E837A));
-      expect(dark.accent, const Color(0xFF38AEB4));
-      expect(dark.accentHover, const Color(0xFF4AC1C7));
-      expect(dark.accentSoft, const Color(0xFF1A3639));
-      expect(dark.focus, const Color(0xFF38AEB4));
-      expect(dark.onAccent, const Color(0xFF0B1F20));
-      expect(dark.record, const Color(0xFFE25B5E));
-      expect(dark.onRecord, const Color(0xFF1B0C0D));
-      expect(dark.recordFill, const Color(0xFF3B2022));
-      expect(dark.success, const Color(0xFF3DB88B));
-      expect(dark.successFill, const Color(0xFF1C352B));
-      expect(dark.warning, const Color(0xFFE5A946));
-      expect(dark.warningFill, const Color(0xFF3A2E1A));
-      expect(dark.danger, const Color(0xFFE56B6F));
-      expect(dark.dangerFill, const Color(0xFF3B2123));
-      expect(dark.live, const Color(0xFF2EC4C4));
-      expect(dark.waveIdle, const Color(0xFF6D736B));
-      expect(dark.wavePlayed, const Color(0xFF38AEB4));
-      expect(dark.grid, const Color(0xFF313630));
-      expect(dark.hero, const Color(0xFF1E2E30));
-      expect(dark.onHero, const Color(0xFFEDF4F3));
-      expect(dark.onHeroMuted, const Color(0xFFA6C6C4));
-      expect(dark.waveOnHero, const Color(0xFF6FD6D0));
-      expect(dark.liveHeroBg, const Color(0xFF1E2E30));
-      expect(dark.onLiveHero, const Color(0xFFEDF4F3));
-      expect(dark.onLiveHeroMuted, const Color(0xFFA6C6C4));
-      expect(dark.waveOnLiveHero, const Color(0xFF6FD6D0));
+      expect(dark.bgWindow, const Color(0xFF1C1C1E));
+      expect(dark.bgSidebar, const Color(0xFF242426));
+      expect(dark.bgList, const Color(0xFF1F1F21));
+      expect(dark.surface, const Color(0xFF2C2C2E));
+      expect(dark.surfaceAlt, const Color(0xFF3A3A3C));
+      expect(dark.hover, const Color(0xFF38383A));
+      expect(dark.selected, const Color(0xFF1B3554));
+      expect(dark.border, const Color(0xFF38383A));
+      expect(dark.borderStrong, const Color(0xFF48484A));
+      expect(dark.borderInput, const Color(0xFF636366));
+      expect(dark.textPrimary, const Color(0xFFF5F5F7));
+      expect(dark.textSecondary, const Color(0xFFAEAEB2));
+      expect(dark.textMuted, const Color(0xFF98989D));
+      expect(dark.iconMuted, const Color(0xFF8E8E93));
+      expect(dark.accent, const Color(0xFF52A9FF));
+      expect(dark.accentHover, const Color(0xFF70B8FF));
+      expect(dark.accentSoft, const Color(0xFF1A324D));
+      expect(dark.focus, const Color(0xFF52A9FF));
+      expect(dark.onAccent, const Color(0xFF08192E));
+      expect(dark.record, const Color(0xFFFF5E57));
+      expect(dark.onRecord, const Color(0xFF1F0505));
+      expect(dark.recordFill, const Color(0xFF3D1C1E));
+      expect(dark.success, const Color(0xFF32D74B));
+      expect(dark.successFill, const Color(0xFF173822));
+      expect(dark.warning, const Color(0xFFFF9F0A));
+      expect(dark.warningFill, const Color(0xFF3D2C10));
+      expect(dark.danger, const Color(0xFFFF6961));
+      expect(dark.dangerFill, const Color(0xFF3D1C1E));
+      expect(dark.live, const Color(0xFF52A9FF));
+      expect(dark.waveIdle, const Color(0xFF636366));
+      expect(dark.wavePlayed, const Color(0xFF52A9FF));
+      expect(dark.grid, const Color(0xFF38383A));
+      expect(dark.hero, const Color(0xFF25272B));
+      expect(dark.onHero, const Color(0xFFF5F5F7));
+      expect(dark.onHeroMuted, const Color(0xFFAEAEB2));
+      expect(dark.waveOnHero, const Color(0xFF52A9FF));
+      expect(dark.liveHeroBg, const Color(0xFF25272B));
+      expect(dark.liveHeroBorder, const Color(0xFF383A40));
+      expect(dark.onLiveHero, const Color(0xFFF5F5F7));
+      expect(dark.onLiveHeroMuted, const Color(0xFFAEAEB2));
+      expect(dark.waveOnLiveHero, const Color(0xFF52A9FF));
+      expect(dark.waveIdleOnLiveHero, const Color(0xFF636366));
+      expect(dark.liveHeroActionBg, const Color(0xFF3A3A3C));
+      expect(dark.liveHeroActionFg, const Color(0xFFF5F5F7));
 
       for (final color in _allColors(dark)) {
         expect(
           color,
           isNot(const Color(0xFF000000)),
-          reason: 'Warm Obsidian Studio must never use pure black',
+          reason: 'macOS Dark Aqua must never use pure black',
         );
       }
     });
@@ -401,16 +406,20 @@ void main() {
         ('textSecondary/surfaceAlt', dark.textSecondary, dark.surfaceAlt),
         ('textMuted/bgWindow', dark.textMuted, dark.bgWindow),
         ('textMuted/bgList', dark.textMuted, dark.bgList),
+        ('textMuted/surface', dark.textMuted, dark.surface),
         ('accent/surface', dark.accent, dark.surface),
         ('accent/accentSoft', dark.accent, dark.accentSoft),
+        ('accent/selected', dark.accent, dark.selected),
         ('onAccent/accent', dark.onAccent, dark.accent),
         ('onRecord/record', dark.onRecord, dark.record),
         ('success/surface', dark.success, dark.surface),
         ('warning/surface', dark.warning, dark.surface),
         ('danger/surface', dark.danger, dark.surface),
+        ('danger/recordFill', dark.danger, dark.recordFill),
         ('onLiveHero/liveHeroBg', dark.onLiveHero, dark.liveHeroBg),
         ('onLiveHeroMuted/liveHeroBg', dark.onLiveHeroMuted, dark.liveHeroBg),
         ('waveOnLiveHero/liveHeroBg', dark.waveOnLiveHero, dark.liveHeroBg),
+        ('liveHeroActionFg/liveHeroActionBg', dark.liveHeroActionFg, dark.liveHeroActionBg),
       ];
       for (final (name, fg, bg) in darkPairs) {
         expect(
@@ -421,19 +430,26 @@ void main() {
       }
       final lightPairs = <(String, Color, Color)>[
         ('textPrimary/surface', light.textPrimary, light.surface),
+        ('textPrimary/bgWindow', light.textPrimary, light.bgWindow),
         ('textSecondary/surface', light.textSecondary, light.surface),
+        ('textSecondary/bgSidebar', light.textSecondary, light.bgSidebar),
         ('textMuted/surface', light.textMuted, light.surface),
         ('textMuted/bgWindow', light.textMuted, light.bgWindow),
+        ('textMuted/bgList', light.textMuted, light.bgList),
         ('accent/surface', light.accent, light.surface),
         ('accent/accentSoft', light.accent, light.accentSoft),
+        ('accent/selected', light.accent, light.selected),
         ('onAccent/accent', light.onAccent, light.accent),
         ('onRecord/record', light.onRecord, light.record),
         ('success/surface', light.success, light.surface),
         ('warning/surface', light.warning, light.surface),
+        ('warning/warningFill', light.warning, light.warningFill),
         ('danger/surface', light.danger, light.surface),
+        ('danger/recordFill', light.danger, light.recordFill),
         ('onLiveHero/liveHeroBg', light.onLiveHero, light.liveHeroBg),
         ('onLiveHeroMuted/liveHeroBg', light.onLiveHeroMuted, light.liveHeroBg),
         ('waveOnLiveHero/liveHeroBg', light.waveOnLiveHero, light.liveHeroBg),
+        ('liveHeroActionFg/liveHeroActionBg', light.liveHeroActionFg, light.liveHeroActionBg),
       ];
       for (final (name, fg, bg) in lightPairs) {
         expect(
@@ -494,20 +510,13 @@ void main() {
       tester.widget<AppBar>(find.byType(AppBar)).titleTextStyle?.color,
       AppThemeColors.dark.textPrimary,
     );
-    final groups = tester.widgetList<DecoratedBox>(
-      find.descendant(of: group, matching: find.byType(DecoratedBox)),
+    final cardMaterial = tester.widget<Material>(
+      find.descendant(of: group, matching: find.byType(Material)).first,
     );
-    expect(
-      groups.any((box) {
-        final decoration = box.decoration;
-        if (decoration is! BoxDecoration) return false;
-        final border = decoration.border;
-        return border is Border &&
-            border.bottom.color == AppThemeColors.dark.border;
-      }),
-      isTrue,
-      reason: 'section divider uses the dark theme border',
-    );
+    expect(cardMaterial.color, AppThemeColors.dark.surface);
+    final shape = cardMaterial.shape as RoundedRectangleBorder;
+    expect(shape.borderRadius, AppRadius.panelBorder);
+    expect(shape.side.color, AppThemeColors.dark.border);
   });
 }
 

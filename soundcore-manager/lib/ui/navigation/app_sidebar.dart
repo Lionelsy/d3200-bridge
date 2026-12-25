@@ -13,7 +13,6 @@ import '../widgets/widgets.dart';
 class _AppSidebarSnapshot {
   const _AppSidebarSnapshot({
     required this.connected,
-    required this.headerBattery,
     required this.homeCount,
     required this.deviceCount,
     required this.hasDevice,
@@ -23,7 +22,6 @@ class _AppSidebarSnapshot {
   });
 
   final bool connected;
-  final String? headerBattery;
   final int homeCount;
   final int deviceCount;
   final bool hasDevice;
@@ -35,7 +33,6 @@ class _AppSidebarSnapshot {
   bool operator ==(Object other) =>
       other is _AppSidebarSnapshot &&
       other.connected == connected &&
-      other.headerBattery == headerBattery &&
       other.homeCount == homeCount &&
       other.deviceCount == deviceCount &&
       other.hasDevice == hasDevice &&
@@ -46,7 +43,6 @@ class _AppSidebarSnapshot {
   @override
   int get hashCode => Object.hash(
     connected,
-    headerBattery,
     homeCount,
     deviceCount,
     hasDevice,
@@ -56,8 +52,8 @@ class _AppSidebarSnapshot {
   );
 }
 
-/// Wide-window navigation: a 200 pt sidebar with device status on top and a
-/// compact device card at the bottom.
+/// Wide-window navigation: a 200 pt macOS source list sidebar with traffic-light
+/// clearance on top and a clickable grouped device footer pill at the bottom.
 ///
 /// Navigation keys match the bottom bar / rail (`nav-home`, `nav-device`,
 /// `nav-settings`) so the shell contract stays stable across breakpoints.
@@ -75,7 +71,6 @@ class AppSidebar extends StatelessWidget {
     final hasDevice = controller.displayDevice != null;
     return _AppSidebarSnapshot(
       connected: controller.connected,
-      headerBattery: info == null ? null : '${info.displayBatteryPercent}%',
       homeCount: controller.exportedPaths.length,
       deviceCount: controller.files.length,
       hasDevice: hasDevice,
@@ -94,15 +89,17 @@ class AppSidebar extends StatelessWidget {
         key: const ValueKey('app-sidebar'),
         width: AppLayout.sidebarWidth,
         color: context.appColors.bgSidebar,
+        foregroundDecoration: BoxDecoration(
+          border: Border(
+            right: BorderSide(color: context.appColors.border),
+          ),
+        ),
         child: SafeArea(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _SidebarHeader(
-                connected: s.connected,
-                battery: s.headerBattery,
-              ),
-              const SizedBox(height: AppSpacing.lg),
+              const _SidebarHeader(),
+              const SizedBox(height: AppSpacing.md),
               Expanded(
                 child: ListView(
                   padding: const EdgeInsets.symmetric(
@@ -143,6 +140,7 @@ class AppSidebar extends StatelessWidget {
                 name: s.hasDevice ? s.deviceName : l.commonNoDeviceConnected,
                 battery: s.battery,
                 boxBattery: s.boxBattery,
+                onTap: () => onSelect(1),
               ),
             ],
           ),
@@ -153,84 +151,37 @@ class AppSidebar extends StatelessWidget {
 }
 
 class _SidebarHeader extends StatelessWidget {
-  const _SidebarHeader({required this.connected, required this.battery});
-
-  final bool connected;
-  final String? battery;
+  const _SidebarHeader();
 
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    final batteryText = battery;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.lg,
-        AppSpacing.xl,
+        AppLayout.titlebarClearance,
         AppSpacing.lg,
         0,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Row(
-            children: [
-              Icon(
-                Icons.graphic_eq_rounded,
-                size: 18,
-                color: context.appColors.accent,
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Flexible(
-                child: Tooltip(
-                  message: l.navBrand,
-                  child: Text(
-                    l.navBrand,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppType.sectionTitle.copyWith(color: context.appColors.textPrimary),
-                  ),
-                ),
-              ),
-            ],
+          Icon(
+            Icons.graphic_eq_rounded,
+            size: 18,
+            color: context.appColors.accent,
           ),
-          const SizedBox(height: AppSpacing.md),
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.sm,
-              vertical: AppSpacing.xs,
-            ),
-            decoration: BoxDecoration(
-              color: context.appColors.surface,
-              borderRadius: AppRadius.pillBorder,
-              border: Border.all(color: context.appColors.border),
-            ),
-            // 2x text cannot fit status + battery on one 150 pt line, so the
-            // pill wraps instead of overflowing its row.
-            child: Wrap(
-              spacing: AppSpacing.sm,
-              runSpacing: AppSpacing.xxs,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: connected ? context.appColors.success : context.appColors.textMuted,
-                  ),
+          const SizedBox(width: AppSpacing.sm),
+          Flexible(
+            child: Tooltip(
+              message: l.navBrand,
+              child: Text(
+                l.navBrand,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppType.sectionTitle.copyWith(
+                  color: context.appColors.textPrimary,
                 ),
-                Text(
-                  connected ? l.menuStateConnected : l.menuStateDisconnected,
-                  style: AppType.meta.copyWith(color: context.appColors.textSecondary),
-                ),
-                if (connected && batteryText != null)
-                  Text(
-                    batteryText,
-                    style: AppType.meta.copyWith(
-                      color: context.appColors.textSecondary,
-                    ),
-                  ),
-              ],
+              ),
             ),
           ),
         ],
@@ -296,66 +247,54 @@ class _SidebarItemState extends State<_SidebarItem> {
                 borderRadius: AppRadius.controlBorder,
                 child: InkWell(
                   borderRadius: AppRadius.controlBorder,
+                  hoverColor: context.appColors.hover,
                   onTap: widget.onTap,
                   onFocusChange: (focused) {
                     if (focused != _focused) {
                       setState(() => _focused = focused);
                     }
                   },
-                  child: AnimatedContainer(
-                    duration: duration,
-                    curve: AppMotion.curve,
-                    decoration: BoxDecoration(
-                      border: Border(
-                        left: BorderSide(
-                          width: 3,
-                          color: selected
-                              ? context.appColors.accent
-                              : Colors.transparent,
-                        ),
-                      ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xs,
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: AppSpacing.xs,
-                      ),
-                      child: Row(
-                        children: [
-                          const SizedBox(width: AppSpacing.sm),
-                          Icon(widget.icon, size: 18, color: color),
-                          const SizedBox(width: AppSpacing.sm),
-                          Expanded(
-                            // The outer Semantics already names the button;
-                            // excluding the visible copy keeps the computed
-                            // label from reading 「首页 首页」.
-                            child: ExcludeSemantics(
-                              child: Text(
-                                widget.label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppType.rowTitle.copyWith(
-                                  color: color,
-                                  fontWeight: selected
-                                      ? FontWeight.w600
-                                      : FontWeight.w500,
-                                ),
+                    child: Row(
+                      children: [
+                        Icon(widget.icon, size: 18, color: color),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          // The outer Semantics already names the button;
+                          // excluding the visible copy keeps the computed
+                          // label from reading 「首页 首页」.
+                          child: ExcludeSemantics(
+                            child: Text(
+                              widget.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppType.rowTitle.copyWith(
+                                color: color,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
                               ),
                             ),
                           ),
-                          if (widget.count > 0) ...[
-                            const SizedBox(width: AppSpacing.xs),
-                            Text(
-                              '${widget.count}',
-                              key: widget.countKey,
-                              maxLines: 1,
-                              style: AppType.meta.copyWith(
-                                color: context.appColors.textMuted,
-                              ),
+                        ),
+                        if (widget.count > 0) ...[
+                          const SizedBox(width: AppSpacing.xs),
+                          Text(
+                            '${widget.count}',
+                            key: widget.countKey,
+                            maxLines: 1,
+                            style: AppType.meta.copyWith(
+                              color: selected
+                                  ? context.appColors.accent
+                                  : context.appColors.textMuted,
                             ),
-                            const SizedBox(width: AppSpacing.sm),
-                          ],
+                          ),
                         ],
-                      ),
+                      ],
                     ),
                   ),
                 ),
@@ -375,6 +314,7 @@ class _SidebarDeviceCard extends StatelessWidget {
     required this.name,
     required this.battery,
     required this.boxBattery,
+    required this.onTap,
   });
 
   final bool connected;
@@ -382,10 +322,12 @@ class _SidebarDeviceCard extends StatelessWidget {
   final String name;
   final int? battery;
   final int? boxBattery;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
+    final colors = context.appColors;
     final parts = <String>[];
     if (battery != null) {
       parts.add(l.menuMicBatteryShort('$battery%'));
@@ -397,63 +339,81 @@ class _SidebarDeviceCard extends StatelessWidget {
         ? (parts.isEmpty ? l.menuBatteryReading : parts.join(' · '))
         : (hasDevice ? l.commonLastConnected : l.menuStateDisconnected);
 
-    return Container(
-      constraints: const BoxConstraints(minHeight: 56),
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.md,
-        vertical: AppSpacing.sm,
-      ),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: context.appColors.border)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: context.appColors.surface,
-              borderRadius: AppRadius.controlBorder,
-              border: Border.all(color: context.appColors.border),
-            ),
-            child: Icon(
-              hasDevice ? Icons.headphones_rounded : Icons.link_off_rounded,
-              size: 18,
-              color: hasDevice ? context.appColors.iconMuted : context.appColors.textMuted,
-            ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Tooltip(
-                  message: name,
-                  child: Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppType.secondary.copyWith(
-                      color: context.appColors.textPrimary,
-                      fontWeight: FontWeight.w600,
+    return Padding(
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      child: Material(
+        key: const ValueKey('sidebar-device-card'),
+        color: colors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: AppRadius.panelBorder,
+          side: BorderSide(color: colors.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          hoverColor: colors.hover,
+          borderRadius: AppRadius.panelBorder,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 52),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.sm,
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: connected ? colors.success : colors.iconMuted,
                     ),
                   ),
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                Tooltip(
-                  message: batteryLine,
-                  child: Text(
-                    batteryLine,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppType.meta.copyWith(color: context.appColors.textMuted),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Tooltip(
+                          message: name,
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppType.secondary.copyWith(
+                              color: colors.textPrimary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        Tooltip(
+                          message: batteryLine,
+                          child: Text(
+                            batteryLine,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppType.meta.copyWith(
+                              color: colors.textMuted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: AppSpacing.xs),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 14,
+                    color: colors.iconMuted,
+                  ),
+                ],
+              ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }

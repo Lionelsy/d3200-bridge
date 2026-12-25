@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/app_tokens.dart';
@@ -40,6 +42,13 @@ class AppPageScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasHeader = appBar != null || title != null;
+    // In narrow windows (< 900) there is no sidebar or rail to own the macOS
+    // unified titlebar traffic lights, so pages with an AppBar reserve clean
+    // top clearance above it.
+    final needsNarrowTitlebarClearance =
+        hasHeader &&
+        defaultTargetPlatform == TargetPlatform.macOS &&
+        MediaQuery.sizeOf(context).width < AppBreakpoints.medium;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -64,31 +73,51 @@ class AppPageScaffold extends StatelessWidget {
           );
         }
 
+        final PreferredSizeWidget? resolvedAppBar =
+            appBar ??
+            (title == null
+                ? null
+                : AppBar(
+                    titleSpacing: 0,
+                    title: Padding(
+                      padding: EdgeInsets.only(left: inset),
+                      child: Tooltip(
+                        message: title!,
+                        child: Text(
+                          title!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    actions: actions,
+                    actionsPadding: EdgeInsets.only(right: inset),
+                    titleTextStyle: AppType.pageTitle.copyWith(
+                      color: context.appColors.textPrimary,
+                    ),
+                  ));
+
+        final PreferredSizeWidget? paddedAppBar =
+            resolvedAppBar != null && needsNarrowTitlebarClearance
+                ? PreferredSize(
+                    preferredSize: Size.fromHeight(
+                      resolvedAppBar.preferredSize.height +
+                          AppLayout.narrowAppBarClearance,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.only(
+                        top: AppLayout.narrowAppBarClearance,
+                      ),
+                      child: resolvedAppBar,
+                    ),
+                  )
+                : resolvedAppBar;
+
         return Container(
           color: context.appColors.bg,
           child: Scaffold(
             backgroundColor: Colors.transparent,
-            appBar:
-                appBar ??
-                (title == null
-                    ? null
-                    : AppBar(
-                        titleSpacing: 0,
-                        title: Padding(
-                          padding: EdgeInsets.only(left: inset),
-                          child: Tooltip(
-                            message: title!,
-                            child: Text(
-                              title!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                        actions: actions,
-                        actionsPadding: EdgeInsets.only(right: inset),
-                        titleTextStyle: AppType.pageTitle.copyWith(color: context.appColors.textPrimary),
-                      )),
+            appBar: paddedAppBar,
             body: SafeArea(top: !hasHeader, bottom: false, child: body),
             bottomNavigationBar: bottom,
           ),

@@ -1,58 +1,58 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Visual-spec palette — the single source of truth for colour values.
+/// Visual-spec palette — Apple macOS Neutral Light + System Blue.
 ///
 /// [AppColors] in `app_theme.dart` exposes these values (plus legacy aliases)
 /// so the rest of the app keeps its existing symbol names.
 abstract final class AppPalette {
   AppPalette._();
 
-  static const bgWindow = Color(0xFFF6F4EF);
-  static const bgSidebar = Color(0xFFEDEAE3);
-  static const bgList = Color(0xFFFBFAF7);
+  static const bgWindow = Color(0xFFF5F5F7);
+  static const bgSidebar = Color(0xFFECECEF);
+  static const bgList = Color(0xFFFAFAFC);
   static const surface = Color(0xFFFFFFFF);
-  static const surfaceAlt = Color(0xFFF4F2EC);
-  static const hover = Color(0xFFF0EEE7);
-  static const selected = Color(0xFFE3EFED);
+  static const surfaceAlt = Color(0xFFEFEFF2);
+  static const hover = Color(0xFFE8E8ED);
+  static const selected = Color(0xFFE5F0FF);
 
-  static const border = Color(0xFFE2DED4);
-  static const borderStrong = Color(0xFFCFC9BC);
-  static const borderInput = Color(0xFF928D80);
+  static const border = Color(0xFFE5E5EA);
+  static const borderStrong = Color(0xFFD1D1D6);
+  static const borderInput = Color(0xFFC7C7CC);
 
-  static const textPrimary = Color(0xFF1A1B18);
-  static const textSecondary = Color(0xFF565A52);
-  static const textMuted = Color(0xFF64685F);
-  static const iconMuted = Color(0xFF928D80);
+  static const textPrimary = Color(0xFF1D1D1F);
+  static const textSecondary = Color(0xFF515154);
+  static const textMuted = Color(0xFF6E6E73);
+  static const iconMuted = Color(0xFF8E8E93);
 
-  static const accent = Color(0xFF1A6E76);
-  static const accentHover = Color(0xFF135A61);
-  static const accentSoft = Color(0xFFE2F0EF);
+  static const accent = Color(0xFF0066CC);
+  static const accentHover = Color(0xFF0055B3);
+  static const accentSoft = Color(0xFFE5F0FF);
 
-  static const record = Color(0xFFC43C3F);
-  static const recordFill = Color(0xFFFBE9E8);
-  static const success = Color(0xFF2C7355);
-  static const successFill = Color(0xFFE6F2EC);
-  static const warning = Color(0xFF8F5A12);
-  static const warningFill = Color(0xFFFBF0DF);
-  static const danger = Color(0xFFB03338);
-  static const dangerFill = Color(0xFFF9E7E7);
+  static const record = Color(0xFFD70015);
+  static const recordFill = Color(0xFFFDECEC);
+  static const success = Color(0xFF1E7E3E);
+  static const successFill = Color(0xFFE8F7ED);
+  static const warning = Color(0xFF9A5B00);
+  static const warningFill = Color(0xFFFFF4E0);
+  static const danger = Color(0xFFC91C24);
+  static const dangerFill = Color(0xFFFDECEC);
 
-  static const live = Color(0xFF169B9B);
-  static const waveIdle = Color(0xFF928D80);
+  static const live = Color(0xFF0066CC);
+  static const waveIdle = Color(0xFFAEAEB2);
   static const wavePlayed = accent;
 
-  static const focus = Color(0xFF1A6E76);
-  static const hero = Color(0xFF15565C);
-  static const onHero = Color(0xFFF5FAF9);
-  static const onHeroMuted = Color(0xFFC3DAD8);
-  static const waveOnHero = Color(0xFF7FD8D2);
-  static const grid = Color(0xFFD8D3C7);
+  static const focus = Color(0xFF0066CC);
+  static const hero = Color(0xFF1D1D1F);
+  static const onHero = Color(0xFFF5F5F7);
+  static const onHeroMuted = Color(0xFFAEAEB2);
+  static const waveOnHero = Color(0xFF52A9FF);
+  static const grid = Color(0xFFE5E5EA);
 }
 
 /// Theme-aware palette exposed through [BuildContext.appColors].
 ///
-/// [AppThemeColors.light] carries the exact Warm Editorial values of
-/// [AppPalette]; [AppThemeColors.dark] is the Warm Obsidian Studio palette
+/// [AppThemeColors.light] carries the Apple macOS Neutral Light values of
+/// [AppPalette]; [AppThemeColors.dark] is the Apple macOS Dark Aqua palette
 /// (no pure black). Widgets should read colours from `context.appColors`
 /// rather than the legacy light-only [AppColors] snapshot.
 class AppThemeColors extends ThemeExtension<AppThemeColors> {
@@ -220,64 +220,64 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
     onHero: AppPalette.onHero,
     onHeroMuted: AppPalette.onHeroMuted,
     waveOnHero: AppPalette.waveOnHero,
-    gradientBottom: Color(0xFFF2F0EA),
-    liveHeroBg: Color(0xFFEAF2F1),
-    liveHeroBorder: Color(0xFFD2E1DF),
-    onLiveHero: Color(0xFF163E42),
-    onLiveHeroMuted: Color(0xFF4A6A6D),
-    waveOnLiveHero: Color(0xFF1A6E76),
-    waveIdleOnLiveHero: Color(0xFFA6BFBD),
-    liveHeroActionBg: Color(0xFFD7E8E6),
-    liveHeroActionFg: Color(0xFF15565C),
+    gradientBottom: Color(0xFFF0F0F4),
+    liveHeroBg: Color(0xFFF2F4F8),
+    liveHeroBorder: Color(0xFFDDE3EC),
+    onLiveHero: Color(0xFF1D1D1F),
+    onLiveHeroMuted: Color(0xFF515154),
+    waveOnLiveHero: Color(0xFF0066CC),
+    waveIdleOnLiveHero: Color(0xFFC7C7CC),
+    liveHeroActionBg: Color(0xFFE5E5EA),
+    liveHeroActionFg: Color(0xFF1D1D1F),
   );
 
-  /// Warm Obsidian Studio — dark warm-grey surfaces with a teal accent.
+  /// Apple macOS Dark Aqua — neutral dark surfaces with System Blue (no pure black).
   static const AppThemeColors dark = AppThemeColors(
-    bgWindow: Color(0xFF171816),
-    bgSidebar: Color(0xFF1E201D),
-    bgList: Color(0xFF1B1D1A),
-    surface: Color(0xFF252824),
-    surfaceAlt: Color(0xFF2C302B),
-    hover: Color(0xFF323630),
-    selected: Color(0xFF1E3538),
-    border: Color(0xFF333832),
-    borderStrong: Color(0xFF474D45),
-    borderInput: Color(0xFF60675E),
-    textPrimary: Color(0xFFE8E6DF),
-    textSecondary: Color(0xFFA8ACA2),
-    textMuted: Color(0xFF8A8E85),
-    iconMuted: Color(0xFF7E837A),
-    accent: Color(0xFF38AEB4),
-    accentHover: Color(0xFF4AC1C7),
-    accentSoft: Color(0xFF1A3639),
-    focus: Color(0xFF38AEB4),
-    onAccent: Color(0xFF0B1F20),
-    record: Color(0xFFE25B5E),
-    onRecord: Color(0xFF1B0C0D),
-    recordFill: Color(0xFF3B2022),
-    success: Color(0xFF3DB88B),
-    successFill: Color(0xFF1C352B),
-    warning: Color(0xFFE5A946),
-    warningFill: Color(0xFF3A2E1A),
-    danger: Color(0xFFE56B6F),
-    dangerFill: Color(0xFF3B2123),
-    live: Color(0xFF2EC4C4),
-    waveIdle: Color(0xFF6D736B),
-    wavePlayed: Color(0xFF38AEB4),
-    grid: Color(0xFF313630),
-    hero: Color(0xFF1E2E30),
-    onHero: Color(0xFFEDF4F3),
-    onHeroMuted: Color(0xFFA6C6C4),
-    waveOnHero: Color(0xFF6FD6D0),
-    gradientBottom: Color(0xFF191B18),
-    liveHeroBg: Color(0xFF1E2E30),
-    liveHeroBorder: Color(0xFF2B4345),
-    onLiveHero: Color(0xFFEDF4F3),
-    onLiveHeroMuted: Color(0xFFA6C6C4),
-    waveOnLiveHero: Color(0xFF6FD6D0),
-    waveIdleOnLiveHero: Color(0xFF6D736B),
-    liveHeroActionBg: Color(0xFF2A4244),
-    liveHeroActionFg: Color(0xFFEDF4F3),
+    bgWindow: Color(0xFF1C1C1E),
+    bgSidebar: Color(0xFF242426),
+    bgList: Color(0xFF1F1F21),
+    surface: Color(0xFF2C2C2E),
+    surfaceAlt: Color(0xFF3A3A3C),
+    hover: Color(0xFF38383A),
+    selected: Color(0xFF1B3554),
+    border: Color(0xFF38383A),
+    borderStrong: Color(0xFF48484A),
+    borderInput: Color(0xFF636366),
+    textPrimary: Color(0xFFF5F5F7),
+    textSecondary: Color(0xFFAEAEB2),
+    textMuted: Color(0xFF98989D),
+    iconMuted: Color(0xFF8E8E93),
+    accent: Color(0xFF52A9FF),
+    accentHover: Color(0xFF70B8FF),
+    accentSoft: Color(0xFF1A324D),
+    focus: Color(0xFF52A9FF),
+    onAccent: Color(0xFF08192E),
+    record: Color(0xFFFF5E57),
+    onRecord: Color(0xFF1F0505),
+    recordFill: Color(0xFF3D1C1E),
+    success: Color(0xFF32D74B),
+    successFill: Color(0xFF173822),
+    warning: Color(0xFFFF9F0A),
+    warningFill: Color(0xFF3D2C10),
+    danger: Color(0xFFFF6961),
+    dangerFill: Color(0xFF3D1C1E),
+    live: Color(0xFF52A9FF),
+    waveIdle: Color(0xFF636366),
+    wavePlayed: Color(0xFF52A9FF),
+    grid: Color(0xFF38383A),
+    hero: Color(0xFF25272B),
+    onHero: Color(0xFFF5F5F7),
+    onHeroMuted: Color(0xFFAEAEB2),
+    waveOnHero: Color(0xFF52A9FF),
+    gradientBottom: Color(0xFF1E1E20),
+    liveHeroBg: Color(0xFF25272B),
+    liveHeroBorder: Color(0xFF383A40),
+    onLiveHero: Color(0xFFF5F5F7),
+    onLiveHeroMuted: Color(0xFFAEAEB2),
+    waveOnLiveHero: Color(0xFF52A9FF),
+    waveIdleOnLiveHero: Color(0xFF636366),
+    liveHeroActionBg: Color(0xFF3A3A3C),
+    liveHeroActionFg: Color(0xFFF5F5F7),
   );
 
   @override
@@ -468,24 +468,29 @@ abstract final class AppSpacing {
   static const double s32 = 32;
 }
 
-/// The only permitted corner radii: 4 / 6 / 10 / 12 / 999.
+/// Apple macOS corner radii: 6 / 8 / 10 / 12 / 999 (plus 4 for fine chrome).
 abstract final class AppRadius {
   AppRadius._();
 
-  static const double chip = 4;
-  static const double control = 6;
-  static const double row = 6;
+  static const double chip = 6;
+  static const double segmentThumb = 6;
+  static const double control = 8;
+  static const double row = 8;
   static const double panel = 10;
   static const double popover = 12;
   static const double pill = 999;
 
   static const double r4 = 4;
   static const double r6 = 6;
+  static const double r8 = 8;
   static const double r10 = 10;
   static const double r12 = 12;
 
   static const BorderRadius chipBorder = BorderRadius.all(
     Radius.circular(chip),
+  );
+  static const BorderRadius segmentThumbBorder = BorderRadius.all(
+    Radius.circular(segmentThumb),
   );
   static const BorderRadius controlBorder = BorderRadius.all(
     Radius.circular(control),
@@ -514,6 +519,7 @@ abstract final class AppType {
     fontSize: 22,
     height: 28 / 22,
     fontWeight: FontWeight.w600,
+    letterSpacing: -0.35,
     // The AppBar passes this style directly, so it does not inherit the
     // theme's font family. Keep a CJK fallback for hosts/headless renders
     // whose primary font lacks Chinese glyphs; macOS' default font already
@@ -525,6 +531,7 @@ abstract final class AppType {
     fontSize: 15,
     height: 20 / 15,
     fontWeight: FontWeight.w600,
+    letterSpacing: -0.15,
   );
 
   static const TextStyle rowTitle = TextStyle(
@@ -586,7 +593,7 @@ abstract final class AppType {
 }
 
 /// Elevation tokens. Window panels stay flat; shadows are reserved for
-/// floating surfaces (popover, sheet, HUD) — visual spec §4.4.
+/// floating surfaces (popover, sheet, HUD) and light-mode segmented thumbs.
 abstract final class AppShadows {
   AppShadows._();
 
@@ -595,6 +602,14 @@ abstract final class AppShadows {
     offset: Offset(0, 8),
     blurRadius: 24,
     color: Color(0x29101828),
+  );
+
+  /// `0 1 2 rgba(0,0,0,.08)` for the elevated macOS segmented control thumb
+  /// in light mode.
+  static const BoxShadow segmentThumb = BoxShadow(
+    offset: Offset(0, 1),
+    blurRadius: 2,
+    color: Color(0x14000000),
   );
 }
 
@@ -770,4 +785,17 @@ abstract final class AppLayout {
   /// Maximum fraction of the window height used by error-detail dialog
   /// content.
   static const double dialogContentMaxHeightFactor = 0.4;
+
+  /// Top clearance below macOS unified titlebar traffic lights inside the
+  /// sidebar and navigation rail.
+  static const double titlebarClearance = 36;
+
+  /// Top clearance above the narrow-window Home header (combined with the
+  /// header's own 8 pt top padding, keeps the title clear of the 28 pt
+  /// macOS titlebar without crowding the 720×560 minimum window).
+  static const double narrowTitlebarClearance = 22;
+
+  /// Top clearance above narrow-window AppBars when no sidebar/rail owns
+  /// the macOS traffic-light zone.
+  static const double narrowAppBarClearance = 24;
 }

@@ -2055,8 +2055,12 @@ void main() {
       lessThan(400),
       reason: 'the toggle must not be stretched across the 720 pt column',
     );
-    // 720 content column centred in 1024.
-    expect(tester.getTopLeft(segmented).dx, closeTo((1024 - 720) / 2, 0.5));
+    // 720 content column centred in 1024; AdaptiveSegmented's recessed track
+    // starts at the left edge and insets SegmentedButton by 2 pt.
+    expect(
+      tester.getTopLeft(segmented).dx,
+      closeTo((1024 - 720) / 2 + AppSpacing.xxs, 0.5),
+    );
     final copy = find.byTooltip('复制原文');
     expect(copy, findsOneWidget);
     // The Tooltip wraps the inner content of the icon button; the tap

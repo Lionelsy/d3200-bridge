@@ -475,16 +475,15 @@ void main() {
     expect(find.text('语音'), findsOneWidget);
     expect(find.text('存储与诊断'), findsOneWidget);
 
-    // SectionLabel：保留原大小写、11/700、0.4 字距（visual spec §3.6）。
+    // SectionLabel：macOS System Settings 分组标题（12 pt semibold textSecondary）。
     final generalSection = find.descendant(
       of: find.byKey(const ValueKey('settings-content-general')),
       matching: find.text('通用'),
     );
     final sectionStyle = tester.widget<Text>(generalSection).style!;
-    expect(sectionStyle.fontSize, 11);
-    expect(sectionStyle.fontWeight, FontWeight.w700);
-    expect(sectionStyle.letterSpacing, 0.4);
-    expect(sectionStyle.color, AppColors.textMuted);
+    expect(sectionStyle.fontSize, 12);
+    expect(sectionStyle.fontWeight, FontWeight.w600);
+    expect(sectionStyle.color, AppColors.textSecondary);
 
     // ── 通用：外观主题、语言、启动与窗口、提醒 ──────────────────────
     for (final label in const ['启动与窗口', '提醒']) {
@@ -801,23 +800,27 @@ void main() {
       }
     }
 
-    // 共享主题就是对比度达标的那一组：选中轨道 accentSoft、thumb accent。
+    // 共享主题采用 Apple macOS 胶囊开关：白拇指、选中轨道 accent、关闭轨道 borderStrong、无描边。
     final theme = Theme.of(
       tester.element(find.byKey(const ValueKey('settings-general-group'))),
     );
     expect(
       theme.switchTheme.thumbColor!.resolve({WidgetState.selected}),
-      AppColors.accent,
+      const Color(0xFFFFFFFF),
+    );
+    expect(
+      theme.switchTheme.thumbColor!.resolve(<WidgetState>{}),
+      const Color(0xFFFFFFFF),
     );
     expect(
       theme.switchTheme.trackColor!.resolve({WidgetState.selected}),
-      AppColors.accentSoft,
+      AppColors.accent,
     );
     expect(
       theme.switchTheme.trackColor!.resolve(<WidgetState>{}),
-      AppColors.surface,
-      reason: '关闭态 track 用 surface（thumb 对白底 3.31:1）',
+      AppColors.borderStrong,
     );
+    expect(theme.switchTheme.trackOutlineWidth!.resolve(<WidgetState>{}), 0.0);
 
     checkSwitches([
       for (final key in const [
@@ -871,8 +874,11 @@ void main() {
     );
     expect(
       tester.getTopRight(refresh).dx,
-      closeTo(tester.getTopRight(find.byKey(_startupGroup)).dx, 0.5),
-      reason: '「刷新状态」是行尾右对齐的次级操作',
+      closeTo(
+        tester.getTopRight(find.byKey(_startupGroup)).dx - AppSpacing.lg,
+        0.5,
+      ),
+      reason: '「刷新状态」是行尾右对齐分组卡片内右缘的次级操作',
     );
     // Status and refresh share one row, so the 32 pt action does not
     // float alone between the status line and the divider.
@@ -1030,16 +1036,18 @@ void main() {
           reason: '52×32 轨道缩放为 39×24，40pt 布局盒溢出后为 30：$title',
         );
 
-        // Row end == content column right edge.
-        final groupRight = tester.getTopRight(row).dx;
+        // Row end == grouped card inner right edge (16 pt inside SectionGroup).
+        final expectedRight = key == 'settings-transfer-group'
+            ? tester.getTopRight(row).dx - AppSpacing.lg
+            : tester.getTopRight(row).dx;
         expect(
           tester.getTopRight(slot).dx,
-          closeTo(groupRight, 0.01),
-          reason: '开关右缘必须贴内容列右缘：$title',
+          closeTo(expectedRight, 0.01),
+          reason: '开关右缘必须贴分组卡片内右缘：$title',
         );
         expect(
           tester.getTopRight(materialSwitch).dx,
-          closeTo(groupRight, 0.01),
+          closeTo(expectedRight, 0.01),
           reason: 'FittedBox centerRight：缩放后的轨道仍贴右缘：$title',
         );
         expect(
@@ -1177,7 +1185,8 @@ void main() {
       reason: '语音转文字分组加载完成',
     );
     checkLabelPairs('speech', [
-      ('语音转文字', '语音转文字已关闭；可随时开启，或继续仅把录音豆当作虚拟麦克风使用。', 16),
+      // AdaptiveSegmented adds a 2 pt recessed track pad around SegmentedButton.
+      ('语音转文字', '语音转文字已关闭；可随时开启，或继续仅把录音豆当作虚拟麦克风使用。', 16 + AppSpacing.xxs),
     ], asrFirst: true);
 
     // 存储与诊断：录音保留、本地存储、诊断。
@@ -1220,7 +1229,8 @@ void main() {
       matching: find.textContaining(RegExp('helper 重启|还没有日志')),
     );
     expect(subtitle, findsOneWidget);
-    final groupRight = tester.getTopRight(diagnostics).dx;
+    final groupInnerRight =
+        tester.getTopRight(diagnostics).dx - AppSpacing.lg;
 
     for (final action in [copy, open]) {
       expect(
@@ -1230,14 +1240,14 @@ void main() {
       );
       expect(
         tester.getTopRight(action).dx,
-        lessThanOrEqualTo(groupRight + 0.01),
-        reason: '操作不得越过内容列右缘',
+        lessThanOrEqualTo(groupInnerRight + 0.01),
+        reason: '操作不得越过分组卡片内右缘',
       );
     }
     expect(
       tester.getTopRight(open).dx,
-      closeTo(groupRight, 0.01),
-      reason: '最右「打开」按钮右缘贴内容列右缘',
+      closeTo(groupInnerRight, 0.01),
+      reason: '最右「打开」按钮右缘贴分组卡片内右缘',
     );
     expect(
       tester.getTopLeft(open).dy,
@@ -1448,10 +1458,11 @@ void main() {
       reason: '2.0× 下开关说明必须完整换行，不得省略',
     );
 
-    // 2.0× 下开关槽与右缘仍是同一几何：缩放只改变轨道，不改变 40×24 槽，
-    // 也不改变内容列右缘（520 - 24 = 496）。
+    // 2.0× 下开关槽与右缘仍是同一几何：卡片占满内容列（520 - 24 = 496），
+    // 卡片内控件对齐到内右缘（496 - 16 = 480）。
     final startupRight = tester.getTopRight(find.byKey(_startupGroup)).dx;
     expect(startupRight, closeTo(496, 0.01));
+    final startupInnerRight = startupRight - AppSpacing.lg;
     for (final (key, title) in const [
       ('settings-launch-at-login', '登录时自动启动'),
       ('settings-silent-start', '静默启动'),
@@ -1468,8 +1479,8 @@ void main() {
       );
       expect(
         tester.getTopRight(slot).dx,
-        closeTo(startupRight, 0.01),
-        reason: '2.0× 下开关右缘仍贴内容列：$title',
+        closeTo(startupInnerRight, 0.01),
+        reason: '2.0× 下开关右缘仍贴分组卡片内右缘：$title',
       );
       expect(
         tester.getTopLeft(slot).dy,
@@ -1479,8 +1490,8 @@ void main() {
     }
     expect(
       tester.getTopRight(find.byKey(_refreshLoginItem)).dx,
-      closeTo(startupRight, 0.01),
-      reason: '2.0× 下「刷新状态」仍在行尾右缘',
+      closeTo(startupInnerRight, 0.01),
+      reason: '2.0× 下「刷新状态」仍在行尾内右缘',
     );
     final startupLabelGap =
         tester.getTopLeft(_inStartup('登录时自动启动')).dy -
@@ -1571,7 +1582,8 @@ void main() {
       matching: find.textContaining(RegExp('helper 重启|还没有日志')),
     );
     expect(subtitle, findsOneWidget);
-    final groupRight = tester.getTopRight(diagnostics).dx;
+    final groupInnerRight =
+        tester.getTopRight(diagnostics).dx - AppSpacing.lg;
 
     // 大字号走堆叠分支：标题、说明、然后右对齐一行操作，不再与标题抢宽度。
     expect(
@@ -1586,8 +1598,8 @@ void main() {
     );
     expect(
       tester.getTopRight(open).dx,
-      closeTo(groupRight, 0.01),
-      reason: '2.0× 下操作行仍右对齐内容列',
+      closeTo(groupInnerRight, 0.01),
+      reason: '2.0× 下操作行仍右对齐分组卡片内右缘',
     );
   });
 

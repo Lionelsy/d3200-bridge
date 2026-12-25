@@ -618,13 +618,14 @@ class AccentButton extends StatelessWidget {
               ? context.appColors.onRecord
               : context.appColors.onAccent)
         : c;
+    final compact = height <= AppLayout.controlMd;
     final child = Row(
       mainAxisAlignment: MainAxisAlignment.center,
       mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
       children: [
         if (icon != null) ...[
-          Icon(icon, size: 18, color: foreground),
-          const SizedBox(width: AppSpacing.sm),
+          Icon(icon, size: compact ? 16 : 18, color: foreground),
+          SizedBox(width: compact ? AppSpacing.xs : AppSpacing.sm),
         ],
         Flexible(
           child: wrapLabel
@@ -789,18 +790,20 @@ class SectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      // Label sits 4 pt above the first row; SectionGroup adds the 12 pt top
-      // padding, so the divider-to-label gap stays compact.
-      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+      // Tight left inset matching macOS System Settings grouped headers.
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.xs,
+        0,
+        0,
+        AppSpacing.xs,
+      ),
       child: Text(
-        // Spec §3.6: group labels keep their original case (Chinese is
-        // unaffected) and use 0.4 letter spacing instead of all-caps.
         text,
         style: TextStyle(
-          color: context.appColors.textMuted,
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.4,
+          color: context.appColors.textSecondary,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.1,
         ),
       ),
     );

@@ -79,6 +79,12 @@ class MainFlutterWindow: NSWindow {
     // and keeps working.
     self.isRestorable = false
 
+    // Unified macOS titlebar: traffic lights sit cleanly inside the top-left
+    // of the sidebar without a separate titlebar strip.
+    self.styleMask.insert(.fullSizeContentView)
+    self.titleVisibility = .hidden
+    self.titlebarAppearsTransparent = true
+
     // Do not rely on FlutterViewController's implicit engine. Its engine only
     // starts once the view is attached to a visible window; with silent start
     // the window is ordered out in MenuBarController.install before that

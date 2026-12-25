@@ -1063,7 +1063,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
             onRetry: _refreshLocalList,
           ),
         ],
-        const SizedBox(height: AppSpacing.sm),
+        const SizedBox(height: AppSpacing.xs),
         Expanded(
           child: Focus(
             focusNode: _listFocusNode,
@@ -1181,6 +1181,8 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                       itemCount: filtered.length,
                       separatorBuilder: (_, _) => Divider(
                         height: 1,
+                        indent: AppSpacing.md,
+                        endIndent: AppSpacing.md,
                         color: context.appColors.border.withValues(alpha: 0.65),
                       ),
                       itemBuilder: (context, i) {

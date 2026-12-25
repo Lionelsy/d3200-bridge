@@ -323,13 +323,15 @@ class _CategoryNavItem extends StatelessWidget {
     final foreground = selected ? colors.accent : colors.textSecondary;
     return Material(
       color: selected ? colors.selected : Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: AppRadius.pillBorder),
+      shape: const RoundedRectangleBorder(
+        borderRadius: AppRadius.controlBorder,
+      ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         key: ValueKey('settings-nav-${category.name}'),
         onTap: onTap,
         hoverColor: colors.hover,
-        borderRadius: AppRadius.pillBorder,
+        borderRadius: AppRadius.controlBorder,
         child: SizedBox(
           height: AppLayout.navItemHeight,
           child: Padding(
@@ -339,7 +341,19 @@ class _CategoryNavItem extends StatelessWidget {
             child: Row(
               mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
               children: [
-                Icon(meta.icon, size: 16, color: foreground),
+                Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: selected ? colors.accent : colors.surfaceAlt,
+                    borderRadius: AppRadius.segmentThumbBorder,
+                  ),
+                  child: Icon(
+                    meta.icon,
+                    size: 14,
+                    color: selected ? colors.onAccent : colors.textSecondary,
+                  ),
+                ),
                 const SizedBox(width: AppSpacing.sm),
                 Flexible(
                   child: Text(

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -325,9 +327,12 @@ class _HomeScreenState extends State<HomeScreen> {
     String? subtitle,
     double horizontalPadding,
   ) {
+    final macosNarrow = defaultTargetPlatform == TargetPlatform.macOS;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (macosNarrow)
+          const SizedBox(height: AppLayout.narrowTitlebarClearance),
         WorkbenchHeader(
           subtitle: subtitle,
           horizontalPadding: horizontalPadding,
@@ -338,7 +343,7 @@ class _HomeScreenState extends State<HomeScreen> {
             c,
             padding: EdgeInsets.fromLTRB(
               horizontalPadding,
-              AppSpacing.sm,
+              macosNarrow ? 0 : AppSpacing.sm,
               horizontalPadding,
               0,
             ),

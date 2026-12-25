@@ -29,7 +29,7 @@ class AppColors {
   static const bgCard = surface;
   static const bgCardHover = hover;
   static const gradientTop = bgWindow;
-  static const gradientBottom = Color(0xFFF2F0EA);
+  static const gradientBottom = Color(0xFFF0F0F4);
 
   // Lines.
   static const border = AppPalette.border;
@@ -95,7 +95,9 @@ class AppTheme {
 
   static ButtonStyle _buttonStyle({
     required Color foreground,
+    required Color overlayBase,
     Color? background,
+    Color? hoverBackground,
     Color? side,
     double height = AppLayout.controlMd,
   }) {
@@ -116,14 +118,34 @@ class AppTheme {
       ),
       backgroundColor: background == null
           ? null
-          : WidgetStateProperty.resolveWith(
-              (states) => states.contains(WidgetState.disabled)
-                  ? background.withValues(alpha: AppOpacity.disabled)
-                  : background,
-            ),
+          : WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.disabled)) {
+                return background.withValues(alpha: AppOpacity.disabled);
+              }
+              if (hoverBackground != null &&
+                  states.contains(WidgetState.hovered)) {
+                return hoverBackground;
+              }
+              return background;
+            }),
+      overlayColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.pressed)) {
+          return overlayBase.withValues(alpha: AppOpacity.pressed);
+        }
+        if (states.contains(WidgetState.hovered)) {
+          return overlayBase.withValues(alpha: AppOpacity.hover);
+        }
+        return null;
+      }),
       side: side == null
           ? null
-          : WidgetStatePropertyAll(BorderSide(color: side)),
+          : WidgetStateProperty.resolveWith(
+              (states) => BorderSide(
+                color: states.contains(WidgetState.disabled)
+                    ? side.withValues(alpha: AppOpacity.disabled)
+                    : side,
+              ),
+            ),
       shape: const WidgetStatePropertyAll(
         RoundedRectangleBorder(borderRadius: AppRadius.controlBorder),
       ),
@@ -175,7 +197,7 @@ class AppTheme {
 
     final inputBorder = OutlineInputBorder(
       borderRadius: AppRadius.controlBorder,
-      borderSide: BorderSide(color: colors.borderInput),
+      borderSide: BorderSide(color: colors.borderStrong),
     );
     final focusedBorder = OutlineInputBorder(
       borderRadius: AppRadius.controlBorder,
@@ -244,17 +266,25 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: _buttonStyle(
           foreground: colors.onAccent,
+          overlayBase: colors.onAccent,
           background: colors.accent,
+          hoverBackground: colors.accentHover,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: _buttonStyle(
           foreground: colors.textPrimary,
-          side: colors.borderInput,
+          overlayBase: colors.textPrimary,
+          background: colors.surface,
+          hoverBackground: colors.hover,
+          side: colors.borderStrong,
         ),
       ),
       textButtonTheme: TextButtonThemeData(
-        style: _buttonStyle(foreground: colors.accent),
+        style: _buttonStyle(
+          foreground: colors.accent,
+          overlayBase: colors.accent,
+        ),
       ),
       iconButtonTheme: IconButtonThemeData(
         style: ButtonStyle(
@@ -282,56 +312,52 @@ class AppTheme {
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: ButtonStyle(
-          minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
+          minimumSize: const WidgetStatePropertyAll(Size(0, 28)),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           textStyle: const WidgetStatePropertyAll(AppType.button),
-          side: WidgetStatePropertyAll(BorderSide(color: colors.borderInput)),
+          side: const WidgetStatePropertyAll(BorderSide.none),
           shape: const WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: AppRadius.controlBorder),
+            RoundedRectangleBorder(borderRadius: AppRadius.segmentThumbBorder),
           ),
           backgroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.selected)
-                ? colors.accentSoft
-                : colors.surface,
+                ? colors.surface
+                : Colors.transparent,
           ),
           foregroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.selected)
-                ? colors.accent
+                ? colors.textPrimary
                 : colors.textSecondary,
           ),
         ),
       ),
       switchTheme: SwitchThemeData(
+        // Apple macOS pill toggle: smooth filled track (accent ON /
+        // borderStrong OFF), pure white thumb, zero outline.
         // AppSwitch scales the switch down; zero padding + shrinkWrap keeps
         // the Material layout box at 52 × 40 (the padded default is 60 × 48).
         padding: EdgeInsets.zero,
         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        trackOutlineWidth: const WidgetStatePropertyAll<double>(1.0),
+        trackOutlineWidth: const WidgetStatePropertyAll<double>(0.0),
+        trackOutlineColor: const WidgetStatePropertyAll<Color>(
+          Colors.transparent,
+        ),
         thumbColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
-            return states.contains(WidgetState.selected)
-                ? colors.surface
-                : colors.borderStrong;
+            return const Color(0xFFFFFFFF).withValues(alpha: 0.72);
           }
-          return states.contains(WidgetState.selected)
-              ? colors.accent
-              : colors.iconMuted;
+          return const Color(0xFFFFFFFF);
         }),
         trackColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
             return states.contains(WidgetState.selected)
-                ? colors.border
-                : colors.surfaceAlt;
+                ? colors.accent.withValues(alpha: AppOpacity.disabled)
+                : colors.border;
           }
           return states.contains(WidgetState.selected)
-              ? colors.accentSoft
-              : colors.surface;
+              ? colors.accent
+              : colors.borderStrong;
         }),
-        trackOutlineColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.disabled)
-              ? colors.border
-              : colors.borderInput,
-        ),
       ),
       scrollbarTheme: ScrollbarThemeData(
         thickness: const WidgetStatePropertyAll(AppSpacing.sm),

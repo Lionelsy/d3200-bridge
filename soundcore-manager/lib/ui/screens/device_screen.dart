@@ -354,16 +354,16 @@ class DeviceScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 SectionLabel(l.deviceSectionDanger),
-                // Give the red frame breathing room under the label and
-                // match the inset the flat groups use above.
-                const SizedBox(height: AppSpacing.md),
-                // Local red-outlined box instead of the flat SectionGroup: the
-                // consequence has to be readable before the dialog opens, and a
-                // 25 % hairline made this group look like every other one.
+                // Match the 10 pt grouped inset card geometry above with a
+                // refined Apple red 1 px border and soft dangerFill tint.
                 Container(
                   key: const ValueKey('device-danger-section'),
-                  padding: const EdgeInsets.all(AppSpacing.md),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.lg,
+                    vertical: AppSpacing.md,
+                  ),
                   decoration: BoxDecoration(
+                    color: context.appColors.dangerFill,
                     borderRadius: AppRadius.panelBorder,
                     border: Border.all(color: context.appColors.danger),
                   ),

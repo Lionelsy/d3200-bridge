@@ -935,6 +935,8 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                           itemCount: filtered.length,
                           separatorBuilder: (_, _) => Divider(
                             height: 1,
+                            indent: AppSpacing.md,
+                            endIndent: AppSpacing.md,
                             color: context.appColors.border.withValues(
                               alpha: 0.65,
                             ),

@@ -262,8 +262,8 @@ void main() {
       );
       expect(
         tester.getTopRight(button).dx,
-        closeTo(tester.getTopRight(group).dx, 0.5),
-        reason: '$status 下按钮右缘贴内容列',
+        closeTo(tester.getTopRight(group).dx - AppSpacing.lg, 0.5),
+        reason: '$status 下按钮右缘贴分组卡片内右缘',
       );
       expect(
         find.descendant(
@@ -855,7 +855,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     final group = find.byKey(_notificationsGroup);
-    final groupRight = tester.getTopRight(group).dx;
+    final groupInnerRight = tester.getTopRight(group).dx - AppSpacing.lg;
     for (final key in _notificationRows.keys) {
       final slot = find.descendant(
         of: find.byKey(ValueKey(key)),
@@ -865,8 +865,8 @@ void main() {
       expect(tester.getSize(slot), const Size(40, 24), reason: key);
       expect(
         tester.getTopRight(slot).dx,
-        closeTo(groupRight, 0.5),
-        reason: '$key 开关右缘贴内容列',
+        closeTo(groupInnerRight, 0.5),
+        reason: '$key 开关右缘贴分组卡片内右缘',
       );
     }
     await tester.drag(contentScrollable('general'), const Offset(0, -300));
@@ -1290,11 +1290,11 @@ void main() {
     final lastAction = find.byKey(ValueKey(actionKeys.last));
     expect(
       tester.getTopRight(lastAction).dx,
-      closeTo(groupRect.right, 0.5),
-      reason: '最右操作按钮右缘贴内容列',
+      closeTo(groupRect.right - AppSpacing.lg, 0.5),
+      reason: '最右操作按钮右缘贴分组卡片内右缘',
     );
 
-    // 本地存储组：打开本地录音目录与隔离目录，两个 32 pt 操作贴右缘。
+    // 本地存储组：打开本地录音目录与隔离目录，两个 32 pt 操作贴卡片内右缘。
     final storage = find.byKey(const ValueKey('settings-storage-group'));
     final storageRect = tester.getRect(storage);
     for (final key in const [
@@ -1317,8 +1317,8 @@ void main() {
       tester
           .getTopRight(find.byKey(const ValueKey('settings-open-quarantine')))
           .dx,
-      closeTo(storageRect.right, 0.5),
-      reason: '本地存储组最右操作贴内容列右缘',
+      closeTo(storageRect.right - AppSpacing.lg, 0.5),
+      reason: '本地存储组最右操作贴分组卡片内右缘',
     );
 
     // 试音自检已从诊断组移到音频与设备分类的录音声场组。
@@ -1347,8 +1347,8 @@ void main() {
     );
     expect(
       tester.getTopRight(selfTest).dx,
-      closeTo(tester.getTopRight(profileGroup).dx, 0.5),
-      reason: '试音自检贴内容列右缘',
+      closeTo(tester.getTopRight(profileGroup).dx - AppSpacing.lg, 0.5),
+      reason: '试音自检贴分组卡片内右缘',
     );
     expect(tester.takeException(), isNull);
   });
@@ -1399,9 +1399,9 @@ void main() {
       greaterThan(1),
       reason: '2× 窄宽下本地存储组的两个按钮必须换行而不是挤压',
     );
-    for (final (keys, ownerRight) in [
-      (storageKeys, storageRect.right),
-      (diagnosticsKeys, groupRect.right),
+    for (final (keys, ownerInnerRight) in [
+      (storageKeys, storageRect.right - AppSpacing.lg),
+      (diagnosticsKeys, groupRect.right - AppSpacing.lg),
     ]) {
       final wrap = tester.widget<Wrap>(
         find
@@ -1416,8 +1416,8 @@ void main() {
       expect(wrap.runSpacing, AppSpacing.sm);
       expect(
         tester.getTopRight(find.byKey(ValueKey(keys.last))).dx,
-        closeTo(ownerRight, 0.5),
-        reason: '换行后最后一行末尾仍贴内容列右缘',
+        closeTo(ownerInnerRight, 0.5),
+        reason: '换行后最后一行末尾仍贴分组卡片内右缘',
       );
     }
     expect(tester.takeException(), isNull);

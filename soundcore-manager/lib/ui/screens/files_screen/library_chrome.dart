@@ -58,9 +58,12 @@ class _LibraryTabs extends StatelessWidget {
       );
     }
 
+    final colors = context.appColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return DecoratedBox(
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: context.appColors.border)),
+        color: colors.surfaceAlt,
+        borderRadius: AppRadius.controlBorder,
       ),
       child: SizedBox(
         height: height,
@@ -68,18 +71,21 @@ class _LibraryTabs extends StatelessWidget {
           controller: controller,
           dividerColor: Colors.transparent,
           dividerHeight: 0,
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          splashBorderRadius: AppRadius.segmentThumbBorder,
           indicator: BoxDecoration(
-            color: context.appColors.accentSoft,
-            borderRadius: AppRadius.controlBorder,
+            color: colors.surface,
+            borderRadius: AppRadius.segmentThumbBorder,
+            boxShadow: isDark ? null : const [AppShadows.segmentThumb],
           ),
           indicatorSize: TabBarIndicatorSize.tab,
-          indicatorPadding: const EdgeInsets.only(bottom: AppSpacing.xs),
-          labelColor: context.appColors.accent,
-          unselectedLabelColor: context.appColors.textSecondary,
+          indicatorPadding: const EdgeInsets.all(AppSpacing.xxs),
+          labelColor: colors.textPrimary,
+          unselectedLabelColor: colors.textSecondary,
           labelStyle: AppType.button,
           unselectedLabelStyle: AppType.button.copyWith(
             fontWeight: FontWeight.w500,
-            color: context.appColors.textSecondary,
+            color: colors.textSecondary,
           ),
           labelPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
           tabs: [
@@ -882,6 +888,39 @@ class _StorageOverviewCard extends StatelessWidget {
         ),
       );
     }
+    final textScale = _textScaleFactor(context, 13);
+    Widget retryButton() => TextButton(
+      key: const ValueKey('retry-pending-deletes'),
+      onPressed: controller.retryPendingDeviceDeletes,
+      style: TextButton.styleFrom(
+        minimumSize: const Size(44, AppLayout.controlMd),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.standard,
+        textStyle: AppType.secondary.copyWith(
+          color: context.appColors.accent,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      child: Text(l.libraryRetry),
+    );
+
+    Widget wavButton() => TextButton(
+      key: const ValueKey('wav-storage-details'),
+      onPressed: () => _openWavCleanup(context),
+      style: TextButton.styleFrom(
+        minimumSize: const Size(44, AppLayout.controlMd),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.standard,
+        textStyle: AppType.meta.copyWith(
+          color: context.appColors.accent,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      child: Text(summary.wavLabel),
+    );
+
     return Column(
       key: const ValueKey('storage-overview'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -893,69 +932,99 @@ class _StorageOverviewCard extends StatelessWidget {
           children: [
             _text(
               l.libraryStorageDevice(summary.deviceLabel),
-              context.appColors.textSecondary,
+              context.appColors.textMuted,
             ),
             _text(
               l.libraryStorageLocal(summary.localLabel),
-              context.appColors.textSecondary,
+              context.appColors.textMuted,
             ),
             if (summary.pendingDeletes > 0)
               _text(summary.pendingLabel, context.appColors.warning),
           ],
         ),
-        const SizedBox(height: AppSpacing.xxs),
-        // Policy on its own line; the action group keeps the content column's
-        // right edge even when it has to wrap below the policy text.
-        Text(
-          autoDeleteText,
-          style: AppType.meta.copyWith(color: context.appColors.textSecondary),
-        ),
-        const SizedBox(height: AppSpacing.xxs),
-        // The actions stay one group anchored to the row end; the nested wrap
-        // lets the labels grow instead of overflowing at 2× text.
-        SizedBox(
-          width: double.infinity,
-          child: Wrap(
-            alignment: WrapAlignment.end,
-            spacing: AppSpacing.sm,
-            runSpacing: AppSpacing.xxs,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (retry)
-                TextButton(
-                  key: const ValueKey('retry-pending-deletes'),
-                  onPressed: controller.retryPendingDeviceDeletes,
-                  style: TextButton.styleFrom(
-                    minimumSize: const Size(44, AppLayout.controlMd),
-                    padding: EdgeInsets.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    visualDensity: VisualDensity.standard,
-                    textStyle: AppType.secondary.copyWith(
-                      color: context.appColors.accent,
-                      fontWeight: FontWeight.w600,
+        LayoutBuilder(
+          builder: (context, constraints) {
+            // Keep the strip compact (2 lines total) at normal text scales
+            // when the policy and trailing actions fit on one row; fall back
+            // to stacked wrap at 2× or narrow panes so long policy copy never
+            // truncates and the WAV action stays flush with the right edge.
+            final policyWidth = _singleLineTextWidth(
+              context,
+              autoDeleteText,
+              AppType.meta.copyWith(color: context.appColors.textMuted),
+            );
+            final wavWidth = math.max(
+              44.0,
+              _singleLineTextWidth(
+                context,
+                summary.wavLabel,
+                AppType.meta.copyWith(fontWeight: FontWeight.w600),
+              ),
+            );
+            final retryWidth = retry
+                ? math.max(
+                        44.0,
+                        _singleLineTextWidth(
+                          context,
+                          l.libraryRetry,
+                          AppType.secondary.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ) +
+                      AppSpacing.sm
+                : 0.0;
+            final inlineFits =
+                textScale <= 1.3 &&
+                policyWidth + AppSpacing.sm + retryWidth + wavWidth <=
+                    constraints.maxWidth;
+            if (inlineFits) {
+              return Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      autoDeleteText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.meta.copyWith(
+                        color: context.appColors.textMuted,
+                      ),
                     ),
                   ),
-                  child: Text(l.libraryRetry),
-                ),
-              // No horizontal padding: the label's right edge is the content
-              // column's right edge, and the row anchors every action there.
-              TextButton(
-                key: const ValueKey('wav-storage-details'),
-                onPressed: () => _openWavCleanup(context),
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(44, AppLayout.controlMd),
-                  padding: EdgeInsets.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  visualDensity: VisualDensity.standard,
-                  textStyle: AppType.meta.copyWith(
-                    color: context.appColors.accent,
-                    fontWeight: FontWeight.w600,
+                  const SizedBox(width: AppSpacing.sm),
+                  if (retry) ...[
+                    retryButton(),
+                    const SizedBox(width: AppSpacing.sm),
+                  ],
+                  wavButton(),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: AppSpacing.xxs),
+                Text(
+                  autoDeleteText,
+                  style: AppType.meta.copyWith(
+                    color: context.appColors.textMuted,
                   ),
                 ),
-                child: Text(summary.wavLabel),
-              ),
-            ],
-          ),
+                const SizedBox(height: AppSpacing.xxs),
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.xxs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [if (retry) retryButton(), wavButton()],
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ],
     );
@@ -1126,7 +1195,7 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
         minHeight: AppLayout.searchFieldMinHeight,
       ),
       decoration: BoxDecoration(
-        color: context.appColors.surface,
+        color: context.appColors.surfaceAlt,
         borderRadius: AppRadius.controlBorder,
       ),
       // The 2 px focus ring lives in the foreground decoration so switching
@@ -1134,7 +1203,9 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
       foregroundDecoration: BoxDecoration(
         borderRadius: AppRadius.controlBorder,
         border: Border.all(
-          color: _focused ? context.appColors.focus : context.appColors.borderInput,
+          color: _focused
+              ? context.appColors.focus
+              : context.appColors.border,
           width: _focused ? 2 : 1,
         ),
       ),

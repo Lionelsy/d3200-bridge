@@ -276,7 +276,8 @@ class _FilesBodyState extends State<FilesBody>
                         _PendingExportBanner(controller: c)
                       else
                         _ExportBanner(controller: c),
-                      const SizedBox(height: AppSpacing.xs),
+                      if (!compactStorage)
+                        const SizedBox(height: AppSpacing.xs),
                       _StorageOverviewCard(
                         controller: c,
                         compact: compactStorage,
@@ -301,7 +302,9 @@ class _FilesBodyState extends State<FilesBody>
                     : _localTabKey.currentState?.selectedCount ?? 0,
                 deviceSelectedCount: c.selecting ? c.selectedFileIds.length : 0,
               ),
-              const SizedBox(height: AppSpacing.sm),
+              SizedBox(
+                height: compactStorage ? AppSpacing.xs : AppSpacing.sm,
+              ),
               Expanded(
                 child: TabBarView(
                   controller: _tabs,

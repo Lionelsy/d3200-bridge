@@ -352,16 +352,6 @@ class _LocalExportCard extends StatelessWidget {
       },
       child: Container(
         key: ValueKey('recording-row-selection-bar-$path'),
-        // Foreground: paint the left bar over the row; the selected tint is an
-        // inset rounded surface behind the content so row geometry stays.
-        foregroundDecoration: BoxDecoration(
-          border: Border(
-            left: BorderSide(
-              color: decorated ? context.appColors.accent : Colors.transparent,
-              width: 3,
-            ),
-          ),
-        ),
         child: Material(
           color: Colors.transparent,
           child: Stack(
@@ -370,8 +360,8 @@ class _LocalExportCard extends StatelessWidget {
                 Positioned.fill(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
+                      horizontal: AppSpacing.xs,
+                      vertical: AppSpacing.xxs,
                     ),
                     child: DecoratedBox(
                       key: ValueKey('recording-row-selection-fill-$path'),
@@ -387,6 +377,7 @@ class _LocalExportCard extends StatelessWidget {
                 builder: (context, rowFocusNode) => InkWell(
                   key: ValueKey('recording-row-$path'),
                   focusNode: rowFocusNode,
+                  borderRadius: AppRadius.rowBorder,
                   splashFactory: NoSplash.splashFactory,
                   hoverColor: context.appColors.hover,
                   onLongPress: onLongPress == null
@@ -944,16 +935,6 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
       },
       child: Container(
         key: ValueKey('device-recording-row-selection-bar-${file.fileId}'),
-        // Foreground: paint the left bar over the row; the selected tint is an
-        // inset rounded surface behind the content so row geometry stays.
-        foregroundDecoration: BoxDecoration(
-          border: Border(
-            left: BorderSide(
-              color: decorated ? context.appColors.accent : Colors.transparent,
-              width: 3,
-            ),
-          ),
-        ),
         child: Material(
           color: Colors.transparent,
           child: Stack(
@@ -962,8 +943,8 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                 Positioned.fill(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
+                      horizontal: AppSpacing.xs,
+                      vertical: AppSpacing.xxs,
                     ),
                     child: DecoratedBox(
                       key: ValueKey(
@@ -981,6 +962,7 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                 builder: (context, rowFocusNode) => InkWell(
                   key: ValueKey('device-recording-row-${file.fileId}'),
                   focusNode: rowFocusNode,
+                  borderRadius: AppRadius.rowBorder,
                   splashFactory: NoSplash.splashFactory,
                   hoverColor: context.appColors.hover,
                   onLongPress: widget.onLongPress == null
@@ -1037,7 +1019,7 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                             width: 40,
                             height: 40,
                             decoration: BoxDecoration(
-                              borderRadius: AppRadius.panelBorder,
+                              borderRadius: AppRadius.controlBorder,
                               color: context.appColors.accentSoft,
                             ),
                             child: Icon(

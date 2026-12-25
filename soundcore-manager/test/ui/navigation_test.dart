@@ -213,14 +213,9 @@ void main() {
             reason: 'the indicator sits below the selected label',
           );
         case AppNavigationMode.rail:
-          expect(navSurfaceColor(tester, navHome), AppColors.accentSoft);
+          expect(navSurfaceColor(tester, navHome), AppColors.selected);
           expect(navSurfaceColor(tester, navDevice), Colors.transparent);
-          expect(leadingAccentBar(tester, navHome)?.color, AppColors.accent);
-          expect(leadingAccentBar(tester, navHome)?.width, 3);
-          expect(
-            leadingAccentBar(tester, navDevice)?.color,
-            Colors.transparent,
-          );
+          expect(leadingAccentBar(tester, navHome), isNull);
           expect(
             find.byKey(const ValueKey('active-tab-indicator')),
             findsNothing,
@@ -228,12 +223,7 @@ void main() {
         case AppNavigationMode.sidebar:
           expect(navSurfaceColor(tester, navHome), AppColors.selected);
           expect(navSurfaceColor(tester, navDevice), Colors.transparent);
-          expect(leadingAccentBar(tester, navHome)?.color, AppColors.accent);
-          expect(leadingAccentBar(tester, navHome)?.width, 3);
-          expect(
-            leadingAccentBar(tester, navDevice)?.color,
-            Colors.transparent,
-          );
+          expect(leadingAccentBar(tester, navHome), isNull);
           expect(
             find.byKey(const ValueKey('active-tab-indicator')),
             findsNothing,
@@ -255,17 +245,11 @@ void main() {
             closeTo(tester.getCenter(navLabel(navSettings, '设置')).dx, 1),
           );
         case AppNavigationMode.rail:
-          expect(navSurfaceColor(tester, navSettings), AppColors.accentSoft);
-          expect(
-            leadingAccentBar(tester, navSettings)?.color,
-            AppColors.accent,
-          );
+          expect(navSurfaceColor(tester, navSettings), AppColors.selected);
+          expect(navSurfaceColor(tester, navHome), Colors.transparent);
         case AppNavigationMode.sidebar:
           expect(navSurfaceColor(tester, navSettings), AppColors.selected);
-          expect(
-            leadingAccentBar(tester, navSettings)?.color,
-            AppColors.accent,
-          );
+          expect(navSurfaceColor(tester, navHome), Colors.transparent);
       }
       expect(tester.takeException(), isNull);
     });
@@ -352,15 +336,18 @@ void main() {
 
     final rail = find.byKey(const ValueKey('app-navigation-rail'));
     expect(tester.getSize(rail).width, AppLayout.railWidth);
+    final railEdge =
+        (tester.widget<Container>(rail).foregroundDecoration! as BoxDecoration)
+                .border!
+            as Border;
+    expect(railEdge.right.color, AppColors.border);
 
     final home = tester.getRect(find.byKey(navHome));
     final device = tester.getRect(find.byKey(navDevice));
     final settings = tester.getRect(find.byKey(navSettings));
-    // The rail opens with one 8 pt gap and stacks 56 pt targets 4 pt apart.
-    // Each target spans the whole 64 pt column, so the selected fill and its
-    // 3 pt accent bar meet the rail's leading edge and the hit area is 64 pt
-    // wide instead of a centred ~26 pt pill.
-    expect(home.top, AppSpacing.sm);
+    // The rail opens below the macOS traffic-light clearance and stacks 56 pt
+    // rounded source-list targets 4 pt apart.
+    expect(home.top, AppLayout.titlebarClearance);
     expect(home.height, 56);
     expect(home.left, 0);
     expect(home.width, AppLayout.railWidth);
@@ -368,34 +355,29 @@ void main() {
     expect(device.top - home.bottom, AppSpacing.xs);
     expect(settings.top - device.bottom, AppSpacing.xs);
 
-    // The selected surface, its 3 pt accent bar and the tap target all fill
-    // the item's full-width rect.
+    // Selected items use an inset 8 pt rounded fill (no 3 px left bar).
     final selectedMaterial = find.descendant(
       of: find.byKey(navHome),
       matching: find.byType(Material),
     );
-    expect(tester.getRect(selectedMaterial), home);
+    final materialRect = tester.getRect(selectedMaterial);
+    expect(materialRect.left, AppSpacing.xs);
+    expect(materialRect.right, AppLayout.railWidth - AppSpacing.xs);
+    expect(materialRect.height, 56);
     expect(
       tester.widget<Material>(selectedMaterial).color,
-      AppColors.accentSoft,
+      AppColors.selected,
     );
-    final selectionShape = find.descendant(
-      of: find.byKey(navHome),
-      matching: find.byType(AnimatedContainer),
+    expect(
+      tester.widget<Material>(selectedMaterial).borderRadius,
+      AppRadius.controlBorder,
     );
-    expect(tester.getRect(selectionShape), home);
-    final selectionBorder =
-        (tester.widget<AnimatedContainer>(selectionShape).decoration
-                    as BoxDecoration)
-                .border
-            as Border;
-    expect(selectionBorder.left.width, 3);
-    expect(selectionBorder.left.color, AppColors.accent);
+    expect(leadingAccentBar(tester, navHome), isNull);
     final hitTarget = find.descendant(
       of: find.byKey(navHome),
       matching: find.byType(InkWell),
     );
-    expect(tester.getRect(hitTarget), home);
+    expect(tester.getRect(hitTarget), materialRect);
 
     final icon = find.descendant(
       of: find.byKey(navHome),
@@ -433,6 +415,12 @@ void main() {
 
     final sidebar = find.byKey(const ValueKey('app-sidebar'));
     expect(tester.getSize(sidebar).width, AppLayout.sidebarWidth);
+    final sidebarEdge =
+        (tester.widget<Container>(sidebar).foregroundDecoration!
+                    as BoxDecoration)
+                .border!
+            as Border;
+    expect(sidebarEdge.right.color, AppColors.border);
 
     // The navigation list has 8 pt horizontal padding, so a row spans
     // 8 .. 192 and the trailing edge never touches the sidebar edge.
@@ -461,32 +449,29 @@ void main() {
     );
     expect(label.style?.fontSize, AppType.rowTitle.fontSize);
 
-    // Header brand and the bottom device card share the same 16 pt rail; the
-    // card owns the last 56 pt of the column with one hairline.
+    // Header brand sits below macOS traffic-light clearance; the bottom
+    // grouped device footer pill is inset by 8 pt and opens the Device tab.
     final brandIcon = find.descendant(
       of: sidebar,
       matching: find.byIcon(Icons.graphic_eq_rounded),
     );
     expect(tester.getTopLeft(brandIcon).dx, AppSpacing.lg);
+    expect(tester.getTopLeft(brandIcon).dy, greaterThanOrEqualTo(32));
     final brand = find.descendant(of: sidebar, matching: find.text('录音豆'));
     // 18 pt glyph + 8 pt gap: the wordmark starts one icon slot in.
     expect(tester.getTopLeft(brand).dx, AppSpacing.lg + 18 + AppSpacing.sm);
-    final card = find.descendant(
-      of: sidebar,
-      matching: find.byWidgetPredicate(
-        (widget) => widget is Container && widget.constraints?.minHeight == 56,
-      ),
-    );
+    final card = find.byKey(const ValueKey('sidebar-device-card'));
     expect(card, findsOneWidget);
     final cardRect = tester.getRect(card);
-    expect(cardRect.height, 56);
-    expect(cardRect.width, AppLayout.sidebarWidth);
-    expect(cardRect.bottom, 760);
-    final cardDecoration =
-        tester.widget<Container>(card).decoration! as BoxDecoration;
-    final cardBorder = cardDecoration.border! as Border;
-    expect(cardBorder.top.width, 1);
-    expect(cardBorder.top.color, AppColors.border);
+    expect(cardRect.height, greaterThanOrEqualTo(52));
+    expect(cardRect.left, AppSpacing.sm);
+    expect(cardRect.right, AppLayout.sidebarWidth - AppSpacing.sm);
+    expect(cardRect.bottom, 760 - AppSpacing.sm);
+    final cardMaterial = tester.widget<Material>(card);
+    expect(cardMaterial.color, AppColors.surface);
+    final cardShape = cardMaterial.shape! as RoundedRectangleBorder;
+    expect(cardShape.borderRadius, AppRadius.panelBorder);
+    expect(cardShape.side.color, AppColors.border);
     final cardName = find.descendant(
       of: card,
       matching: find.text('未连接设备'),
@@ -502,6 +487,11 @@ void main() {
       closeTo(AppSpacing.xs, 0.5),
       reason: 'the device card name and battery line are 4 pt apart',
     );
+    // Tapping the grouped device footer pill navigates to the Device tab.
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    expect(find.byType(DeviceScreen), findsOneWidget);
+    expect(navSelected(tester, navDevice), isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -641,13 +631,15 @@ void main() {
     Finder inSidebar(Finder finder) =>
         find.descendant(of: sidebar, matching: finder);
 
-    // Offline: status pill and device card both say so, no battery.
-    expect(inSidebar(find.text('未连接')), findsOneWidget);
+    // Offline: the bottom device footer reports the last connection without
+    // duplicating a status pill in the header, and never shows stale battery.
     expect(inSidebar(find.text('上次连接')), findsOneWidget);
+    expect(inSidebar(find.text('已连接')), findsNothing);
     expect(inSidebar(find.text('90%')), findsNothing);
     expect(inSidebar(find.textContaining('麦克风')), findsNothing);
 
-    // Connected with the owner's info: mic and case batteries are labelled.
+    // Connected with the owner's info: mic and case batteries are labelled once
+    // in the bottom device footer.
     final longName = List.filled(6, '超长设备名称').join();
     c
       ..connected = true
@@ -662,8 +654,6 @@ void main() {
       ..notifyListeners();
     await tester.pump();
     expect(tester.takeException(), isNull);
-    expect(inSidebar(find.text('已连接')), findsOneWidget);
-    expect(inSidebar(find.text('82%')), findsOneWidget);
     expect(inSidebar(find.text('麦克风 82% · 充电盒 64%')), findsOneWidget);
     expect(inSidebar(find.text('上次连接')), findsNothing);
     final nameParagraph = tester.renderObject<RenderParagraph>(
@@ -692,7 +682,7 @@ void main() {
       ..notifyListeners();
     await tester.pump();
     expect(inSidebar(find.text('未连接设备')), findsOneWidget);
-    expect(inSidebar(find.text('未连接')), findsNWidgets(2));
+    expect(inSidebar(find.text('未连接')), findsOneWidget);
     expect(inSidebar(find.text('读取中…')), findsNothing);
     expect(inSidebar(find.text('上次连接')), findsNothing);
   });
@@ -700,8 +690,8 @@ void main() {
   testWidgets('sidebar rows grow with 2x text instead of clipping', (
     tester,
   ) async {
-    // Connected with an owner-scoped battery is the widest status pill: at 2x
-    // it must wrap (not overflow) inside the 200 pt sidebar.
+    // Connected with an owner-scoped battery in the footer card: at 2x the
+    // sidebar stays overflow-free and navigation rows grow cleanly.
     final c = _TestController()
       ..connected = true
       ..activeDevice = ScannedDevice(
@@ -717,11 +707,10 @@ void main() {
     expect(tester.takeException(), isNull);
     final sidebar = find.byKey(const ValueKey('app-sidebar'));
     expect(
-      find.descendant(of: sidebar, matching: find.text('已连接')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: sidebar, matching: find.text('82%')),
+      find.descendant(
+        of: sidebar,
+        matching: find.text('麦克风 82% · 充电盒 64%'),
+      ),
       findsOneWidget,
     );
     for (final key in navKeys) {
