@@ -5649,7 +5649,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsAsrOffNote =>
-      'Transcription is off. Enable it anytime, or keep using the device as a microphone.';
+      'Speech-to-text is off; saved transcripts stay intact. Switch to Local or Cloud anytime to re-enable.';
 
   @override
   String settingsAsrLocalDownloadRecommended(String model, String size) {

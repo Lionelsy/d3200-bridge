@@ -173,7 +173,9 @@ extension AsrServiceProfiles on AsrService {
     }
     var derived = _settingsFromProfile(
       profile,
-      enabled: _profilesDocument.activeProfileId == profile.id,
+      enabled:
+          _profilesDocument.activeProfileId == profile.id &&
+          _profilesDocument.autoTranscribe,
     );
     // A migrated memory-backed legacy config has no persisted secretRef (the
     // key cannot survive a restart), but the legacy editor still needs its
@@ -2432,8 +2434,8 @@ extension AsrServiceProfiles on AsrService {
     }
   }
 
-  /// Profile-mode counterpart of legacy setEnabled: toggles activeProfileId
-  /// (remembering the last active id for re-enable) without network traffic.
+  /// Profile-mode counterpart of legacy setEnabled: persists `autoTranscribe`
+  /// independently of `activeProfileId` without network traffic.
   Future<bool> _applyProfileEnabled(bool enabled) async {
     if (!profilesEnabled) return false;
     if (!_profilesLoaded) await loadProfiles(publishHealth: false);
@@ -2455,39 +2457,48 @@ extension AsrServiceProfiles on AsrService {
       }
       return true;
     }
-    String? target;
-    if (enabled) {
-      target =
-          _profilesDocument.activeProfileId ??
-          _lastProfileId ??
-          (_profilesDocument.profiles.isEmpty
-              ? null
-              : _profilesDocument.profiles.first.id);
-      if (target == null) {
-        // No profile to activate: same no-op as legacy unconfigured setting.
-        _lastEnabledSaveFailed = false;
-        return true;
+    var targetActiveId = _profilesDocument.activeProfileId;
+    var promotedLegacyFallback = false;
+    if (enabled && targetActiveId == null && _profileMigrationFallback) {
+      final legacy = _profilesDocument.profileById(
+        AsrProfileStoreLimits.legacyProfileId,
+      );
+      if (legacy != null) {
+        targetActiveId = legacy.id;
+        promotedLegacyFallback = true;
       }
-      if (_profilesDocument.profileById(target) == null) {
-        target = _profilesDocument.profiles.isEmpty
-            ? null
-            : _profilesDocument.profiles.first.id;
-      }
-      if (target == null) {
-        _lastEnabledSaveFailed = false;
-        return true;
-      }
+    }
+    if (enabled && targetActiveId == null) {
+      // No active profile (Mode is Off or empty): same no-op as legacy
+      // unconfigured setting; never resurrect a profile out of Off mode.
+      _lastEnabledSaveFailed = false;
+      return true;
     }
     final previousActive = _runtimeActiveProfile;
     final next = _profilesDocument.copyWith(
-      activeProfileId: target,
-      clearActiveProfileId: target == null,
+      activeProfileId: targetActiveId,
+      clearActiveProfileId: targetActiveId == null,
+      autoTranscribe: enabled,
     );
-    if (next.activeProfileId == _profilesDocument.activeProfileId) {
+    final docChanged =
+        next.activeProfileId != _profilesDocument.activeProfileId ||
+        next.autoTranscribe != _profilesDocument.autoTranscribe;
+    if (!docChanged) {
       _lastEnabledSaveFailed = false;
+      if (!enabled &&
+          _sessions.isEmpty &&
+          previousActive != null &&
+          AsrLocalEngineProfile.matches(previousActive)) {
+        await _stopLocalEngineRuntime();
+      }
       final same = _runtimeActiveProfile;
       if (same != null) {
-        _settings = _settingsFromProfile(same, enabled: target != null);
+        _settings = _settingsFromProfile(
+          same,
+          enabled:
+              _profilesDocument.activeProfileId == same.id &&
+              _profilesDocument.autoTranscribe,
+        );
         _settingsLoaded = true;
         _endpoint = AsrLocalEngineProfile.matches(same)
             ? _runtimeLocalEngineEndpointFor(same)
@@ -2509,17 +2520,28 @@ extension AsrServiceProfiles on AsrService {
       );
       return true;
     }
+    final activeChanged =
+        next.activeProfileId != _profilesDocument.activeProfileId;
     _profilesDocument = next;
-    if (previousActive != null &&
-        AsrLocalEngineProfile.matches(previousActive) &&
-        target != previousActive.id) {
+    if (promotedLegacyFallback) {
+      _profileMigrationFallback = false;
+    }
+    if (!enabled &&
+        _sessions.isEmpty &&
+        previousActive != null &&
+        AsrLocalEngineProfile.matches(previousActive)) {
       await _stopLocalEngineRuntime();
     }
-    if (target != null) _lastProfileId = target;
+    if (targetActiveId != null) _lastProfileId = targetActiveId;
     _lastEnabledSaveFailed = false;
     final profile = _runtimeActiveProfile;
     if (profile != null) {
-      _settings = _settingsFromProfile(profile, enabled: target != null);
+      _settings = _settingsFromProfile(
+        profile,
+        enabled:
+            _profilesDocument.activeProfileId == profile.id &&
+            _profilesDocument.autoTranscribe,
+      );
       _settingsLoaded = true;
       _endpoint = AsrLocalEngineProfile.matches(profile)
           ? _runtimeLocalEngineEndpointFor(profile)
@@ -2529,10 +2551,12 @@ extension AsrServiceProfiles on AsrService {
       _settingsLoaded = true;
       _endpoint = null;
     }
-    _invalidateProfileCredentials();
-    _resetTransportState();
-    _credentialsEpoch++;
-    _preparing = null;
+    if (activeChanged) {
+      _invalidateProfileCredentials();
+      _resetTransportState();
+      _credentialsEpoch++;
+      _preparing = null;
+    }
     return true;
   }
 }

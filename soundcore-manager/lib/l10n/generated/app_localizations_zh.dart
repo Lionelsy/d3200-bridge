@@ -5117,7 +5117,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAsrModeCloud => '云端 / 自定义';
 
   @override
-  String get settingsAsrOffNote => '语音转文字已关闭；可随时开启，或继续仅把录音豆当作虚拟麦克风使用。';
+  String get settingsAsrOffNote =>
+      '当前已关闭语音转文字；已保存的历史文字稿不受影响。可随时切换到「本地模型」或「云端 / 自定义」重新开启。';
 
   @override
   String settingsAsrLocalDownloadRecommended(String model, String size) {

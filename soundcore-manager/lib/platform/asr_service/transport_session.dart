@@ -80,7 +80,11 @@ extension _AsrServiceTransportSession on AsrService {
     final activeAdapter = active == null
         ? null
         : AsrProviderRegistry.byId(active.provider);
-    if (active != null &&
+    if (active != null && AsrLocalEngineProfile.matches(active)) {
+      _endpoint = null;
+      _setHealth(AsrServiceHealth.stopped);
+      _setDetail(l.asrHealthAvailable(l.asrConfigModeBatch));
+    } else if (active != null &&
         activeAdapter?.plan(active) == AsrPreparationPlan.none) {
       _setHealth(AsrServiceHealth.stopped);
       _setDetail(l.asrHealthNotEnabled);

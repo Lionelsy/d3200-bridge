@@ -871,6 +871,90 @@ void main() {
     ) as Map;
     expect(raw['schema'], 2);
   });
+
+  test('setEnabled(false) preserves activeProfileId, keeps offline transcription ready, and survives reload', () async {
+    final store = newStore();
+    final memory = MemoryAsrSecretBundleStore();
+    await memory.write(
+      const AsrSecretBundle(appId: 'app-keep', accessToken: 'token-keep'),
+    );
+    await store.save(
+      AsrProfilesDocument(
+        activeProfileId: 'p_keep001',
+        autoTranscribe: true,
+        profiles: <AsrProfile>[
+          doubaoProfile('p_keep001', baseUrl: server.baseUrl),
+        ],
+      ),
+    );
+    final service = newService(store, memory);
+    addTearDown(service.dispose);
+
+    final loaded = await service.loadSettings();
+    expect(loaded.enabled, isTrue);
+    expect(service.activeProfile?.id, 'p_keep001');
+
+    await service.setEnabled(false);
+    expect(service.lastEnabledSaveFailed, isFalse);
+    expect(service.activeProfile?.id, 'p_keep001');
+    expect(service.profilesDocument.activeProfileId, 'p_keep001');
+    expect(service.profilesDocument.autoTranscribe, isFalse);
+    expect(service.settings.enabled, isFalse);
+    await service.stop();
+    expect(service.health.value, AsrServiceHealth.stopped);
+
+    final local = await service.openLocalTranscription();
+    expect(
+      local.isReady,
+      isTrue,
+      reason: 'offline transcription remains usable when autoTranscribe is off',
+    );
+
+    final reloadedDoc = await store.load();
+    expect(reloadedDoc.activeProfileId, 'p_keep001');
+    expect(reloadedDoc.autoTranscribe, isFalse);
+
+    final service2 = newService(store, memory);
+    addTearDown(service2.dispose);
+    final reloadedSettings = await service2.loadSettings();
+    expect(reloadedSettings.enabled, isFalse);
+    expect(service2.activeProfile?.id, 'p_keep001');
+    expect(service2.profilesDocument.autoTranscribe, isFalse);
+    expect((await service2.openLocalTranscription()).isReady, isTrue);
+  });
+
+  test('setActiveProfile(null) preserves autoTranscribe preference across Off -> Profile switch', () async {
+    final store = newStore();
+    final memory = MemoryAsrSecretBundleStore();
+    await memory.write(
+      const AsrSecretBundle(appId: 'app-mode', accessToken: 'token-mode'),
+    );
+    await store.save(
+      AsrProfilesDocument(
+        activeProfileId: 'p_mode001',
+        autoTranscribe: true,
+        profiles: <AsrProfile>[
+          doubaoProfile('p_mode001', baseUrl: server.baseUrl),
+        ],
+      ),
+    );
+    final service = newService(store, memory);
+    addTearDown(service.dispose);
+    await service.loadSettings();
+
+    expect(await service.setActiveProfile(null), isTrue);
+    expect(service.activeProfile, isNull);
+    expect(service.profilesDocument.autoTranscribe, isTrue);
+    expect(service.settings.enabled, isFalse);
+    final onDiskOff = await store.load();
+    expect(onDiskOff.activeProfileId, isNull);
+    expect(onDiskOff.autoTranscribe, isTrue);
+
+    expect(await service.setActiveProfile('p_mode001'), isTrue);
+    expect(service.activeProfile?.id, 'p_mode001');
+    expect(service.profilesDocument.autoTranscribe, isTrue);
+    expect(service.settings.enabled, isTrue);
+  });
 }
 
 

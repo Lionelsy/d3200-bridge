@@ -264,6 +264,7 @@ class AsrProfileStore {
     );
     final document = AsrProfilesDocument(
       activeProfileId: legacySettings.enabled ? legacyId : null,
+      autoTranscribe: legacySettings.enabled,
       profiles: <AsrProfile>[migratedProfile],
       migratedLegacy: true,
     );
@@ -316,6 +317,7 @@ class AsrProfileStore {
   ) => AsrProfilesDocument(
     schema: AsrProfileStoreLimits.schemaVersion,
     activeProfileId: document.activeProfileId,
+    autoTranscribe: document.autoTranscribe,
     profiles: document.profiles,
     migratedLegacy: document.migratedLegacy,
   );

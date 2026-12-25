@@ -1464,7 +1464,7 @@
   "settingsAsrModeOff": "Off",
   "settingsAsrModeLocal": "Local",
   "settingsAsrModeCloud": "Cloud",
-  "settingsAsrOffNote": "Transcription is off. Enable it anytime, or keep using the device as a microphone.",
+  "settingsAsrOffNote": "Speech-to-text is off; saved transcripts stay intact. Switch to Local or Cloud anytime to re-enable.",
   "settingsAsrLocalDownloadRecommended": "Download recommended model ({model}, ~{size})",
   "settingsAsrLocalSwitchDefault": "Use recommended model",
   "settingsAsrManageModels": "Manage models ({downloaded}/{total} downloaded)",

@@ -286,16 +286,26 @@ class AsrProfilesDocument {
   AsrProfilesDocument({
     this.schema = AsrProfileStoreLimits.schemaVersion,
     this.activeProfileId,
+    bool? autoTranscribe,
     List<AsrProfile> profiles = const <AsrProfile>[],
     this.corrupt = false,
     this.unsupportedSchema = false,
     this.migratedLegacy = false,
-  }) : profiles = List<AsrProfile>.unmodifiable(profiles);
+  }) : autoTranscribe = autoTranscribe ?? (activeProfileId != null),
+       profiles = List<AsrProfile>.unmodifiable(profiles);
 
   static final AsrProfilesDocument empty = AsrProfilesDocument();
 
   final int schema;
   final String? activeProfileId;
+
+  /// Independent user preference for live auto-transcription during recordings.
+  ///
+  /// Kept separate from [activeProfileId] so disabling live auto-transcription
+  /// preserves the selected profile for offline transcription, and switching
+  /// Mode to Off temporarily preserves the user's auto-transcribe intent.
+  final bool autoTranscribe;
+
   final List<AsrProfile> profiles;
 
   /// The on-disk JSON could not be parsed; the file was left untouched.
@@ -327,6 +337,7 @@ class AsrProfilesDocument {
   AsrProfilesDocument copyWith({
     String? activeProfileId,
     bool clearActiveProfileId = false,
+    bool? autoTranscribe,
     List<AsrProfile>? profiles,
     bool? corrupt,
     bool? unsupportedSchema,
@@ -337,6 +348,7 @@ class AsrProfilesDocument {
       activeProfileId: clearActiveProfileId
           ? null
           : (activeProfileId ?? this.activeProfileId),
+      autoTranscribe: autoTranscribe ?? this.autoTranscribe,
       profiles: profiles ?? this.profiles,
       corrupt: corrupt ?? this.corrupt,
       unsupportedSchema: unsupportedSchema ?? this.unsupportedSchema,
@@ -347,6 +359,7 @@ class AsrProfilesDocument {
   Map<String, Object?> toJson() => <String, Object?>{
     'schema': schema,
     'activeProfileId': activeProfileId,
+    'autoTranscribe': autoTranscribe,
     'profiles': profiles.map((profile) => profile.toJson()).toList(),
   };
 
@@ -374,6 +387,10 @@ class AsrProfilesDocument {
       if (profile == null || !seen.add(profile.id)) return _corrupt();
       profiles.add(profile);
     }
+    final rawAutoTranscribe = decoded['autoTranscribe'];
+    if (rawAutoTranscribe != null && rawAutoTranscribe is! bool) {
+      return _corrupt();
+    }
     final active = decoded['activeProfileId'];
     if (active != null && active is! String) return _corrupt();
     final activeId = active is String && active.isNotEmpty ? active : null;
@@ -381,11 +398,15 @@ class AsrProfilesDocument {
       // A dangling active id is treated as "off" without discarding profiles.
       return AsrProfilesDocument(
         activeProfileId: null,
+        autoTranscribe: rawAutoTranscribe is bool ? rawAutoTranscribe : false,
         profiles: profiles,
       );
     }
     return AsrProfilesDocument(
       activeProfileId: activeId,
+      autoTranscribe: rawAutoTranscribe is bool
+          ? rawAutoTranscribe
+          : activeId != null,
       profiles: profiles,
     );
   }

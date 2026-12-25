@@ -9,6 +9,9 @@ extension _RecorderControllerSettingsPlatform on RecorderController {
       // the settings switch can render without a network probe or process spawn.
       try {
         final settings = await _asr.loadSettings();
+        if (_asr.profilesLoaded) {
+          _adoptAsrProfilesDocument(_asr.profilesDocument);
+        }
         // The startup notify (when `_preferencesReady` flips) can land before
         // this local load finishes; without a notify here the offline
         // transcription entry would never appear until the next state change.

@@ -3593,16 +3593,25 @@ void main() {
       },
     );
 
-    test('disabling ASR stops the local helper', () async {
-      final env = await _boot();
-      addTearDown(env.dispose);
-      expect((await env.service.probe()).available, isTrue);
-      expect(env.engine.health.value.state, TranscriptionEngineState.ready);
-      await env.service.setEnabled(false);
-      expect(env.service.activeProfile, isNull);
-      expect(env.engine.health.value.state, TranscriptionEngineState.stopped);
-      expect(env.rig!.processes.single.kills, contains(ProcessSignal.sigterm));
-    });
+    test(
+      'disabling ASR stops the local helper while preserving activeProfile',
+      () async {
+        final env = await _boot();
+        addTearDown(env.dispose);
+        expect((await env.service.probe()).available, isTrue);
+        expect(env.engine.health.value.state, TranscriptionEngineState.ready);
+        await env.service.setEnabled(false);
+        expect(
+          env.service.activeProfile?.id,
+          AsrLocalEngineOptions.profileId,
+          reason: 'disabling auto-transcribe keeps the local profile active',
+        );
+        expect(env.service.profilesDocument.autoTranscribe, isFalse);
+        expect(env.service.settings.enabled, isFalse);
+        expect(env.engine.health.value.state, TranscriptionEngineState.stopped);
+        expect(env.rig!.processes.single.kills, contains(ProcessSignal.sigterm));
+      },
+    );
 
     test(
       'changing the active local model stops the old helper before restarting',

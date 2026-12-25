@@ -93,6 +93,48 @@ typedef _StatusSnapshot = ({
 /// Structured snapshot of [RecorderController.errorMessage] for rollback.
 typedef _ErrorSnapshot = ({UserMessage? source, String? text});
 
+/// Preserved mid-take transcript snapshot retained across ASR stop/switch.
+typedef _PreservedTakeTranscript = ({
+  String text,
+  List<TranscriptSegment>? segments,
+  int lastEndMs,
+  int? fileId,
+});
+
+/// Prefix armed when a new live ASR session attaches to an in-progress take
+/// that already accumulated text earlier in the same take.
+typedef _AsrResumePrefix = ({
+  String text,
+  List<TranscriptSegment>? segments,
+  int offsetMs,
+});
+
+/// Pending ASR final tracked after a take's transport ends, including any
+/// partial text/segments captured before `_clearLivePartial` cleared the UI.
+typedef _PendingAsrFinalEntry = ({
+  int? fileId,
+  String? path,
+  String? sessionId,
+  String text,
+  List<TranscriptSegment>? segments,
+  String draftText,
+  int? elapsedMs,
+});
+
+/// Immutable snapshot of live/pending partial transcripts captured before an
+/// asynchronous ASR stop or profile switch.
+typedef _AsrStopSnapshot = ({
+  ({
+    int takeToken,
+    int? fileId,
+    String text,
+    List<TranscriptSegment>? segments,
+    String draftText,
+    int? elapsedMs,
+  })? live,
+  Map<int, _PendingAsrFinalEntry> pending,
+});
+
 /// User-facing error for a BLE batch stopped mid-run by [stop].
 UserMessage _bleBatchStopFailure(_BleBatchStop stop) => switch (stop) {
   _BleBatchStop.disconnected => M.batchDownloadStoppedDisconnected,
@@ -808,6 +850,12 @@ class RecorderController extends ChangeNotifier {
         _livePartialText.isNotEmpty &&
         _livePartialTakeToken != null &&
         _livePartialTakeToken == currentToken;
+    final preservedForCurrent =
+        current &&
+        !liveForCurrent &&
+        currentToken != null
+            ? _preservedTakeTranscriptByToken[currentToken]
+            : null;
     // 旧 take 落库的 stored 只在没有 live 草稿、且它确实属于当前 take 时
     // 显示。token 匹配是唯一证据：当前 take 仍在进行（currentToken 非空）
     // 而 stored 记的是另一个 token，说明 fileId 被新 take 复用，旧文本不得
@@ -819,11 +867,14 @@ class RecorderController extends ChangeNotifier {
         currentToken != null &&
         storedToken != null &&
         storedToken != currentToken;
+    final hasStored = stored != null && stored.isNotEmpty;
     final text = liveForCurrent
         ? _livePartialText
         : staleStored
         ? ''
-        : stored ?? '';
+        : hasStored
+        ? stored
+        : (preservedForCurrent?.text ?? '');
     List<TranscriptSegment>? storedSegments;
     if (path != null) {
       storedSegments = transcriptSegmentsByPath[path];
@@ -833,7 +884,9 @@ class RecorderController extends ChangeNotifier {
         ? _livePartialSegments
         : staleStored || text.isEmpty
         ? null
-        : storedSegments;
+        : hasStored
+        ? storedSegments
+        : preservedForCurrent?.segments;
     final liveDraftText = liveForCurrent && _livePartialDraftText.isNotEmpty
         ? _livePartialDraftText
         : null;
@@ -1137,11 +1190,27 @@ class RecorderController extends ChangeNotifier {
 
   /// Take tokens whose live ASR session was asked to stop and whose final or
   /// error event has not arrived yet, mapped to the recording identity they
-  /// belong to. Keeps a narrow auto-opened detail page visible until the
-  /// transcript is saved.
-  final Map<int, ({int? fileId, String? path, String? sessionId})>
-  _pendingAsrFinals =
-      <int, ({int? fileId, String? path, String? sessionId})>{};
+  /// belong to plus any accumulated partial transcript captured at stop time.
+  /// Keeps a narrow auto-opened detail page visible until the transcript is
+  /// saved, and allows turning ASR off mid-finalization to commit accumulated
+  /// text instead of losing it.
+  final Map<int, _PendingAsrFinalEntry> _pendingAsrFinals =
+      <int, _PendingAsrFinalEntry>{};
+
+  /// Preserved mid-take transcripts keyed by take token so turning ASR off
+  /// before a `fileId` arrives or re-enabling ASR mid-take never loses text.
+  final Map<int, _PreservedTakeTranscript> _preservedTakeTranscriptByToken =
+      <int, _PreservedTakeTranscript>{};
+
+  /// Active resume prefixes for live takes whose ASR session restarted mid-take
+  /// (Off -> On or profile switch). Merged with new partials and final events.
+  final Map<int, _AsrResumePrefix> _asrResumePrefixByToken =
+      <int, _AsrResumePrefix>{};
+
+  /// Take tokens for which a real ASR final event has already been committed.
+  /// Prevents a pre-await stop snapshot from overwriting a final that arrived
+  /// while a disable/switch write was in flight.
+  final Set<int> _asrFinalizedTokens = <int>{};
 
   /// Read-only view of the App-take provenance map.
   ///
@@ -1383,7 +1452,7 @@ class RecorderController extends ChangeNotifier {
   Future<void> _asrOpTail = Future<void>.value();
 
   /// 设置页开关（默认关）。开启前必须探测通过（fail-closed：未配置/不可达时
-  /// 开关保持关闭并给出原因）；关闭时停止客户端并清掉实时展示。
+  /// 开关保持关闭并给出原因）；关闭时先落库已转写文本再停止客户端。
   Future<void> setAsrEnabled(bool value) {
     return _enqueueAsrOp(() async {
       final previous = asrEnabled;
@@ -1400,40 +1469,36 @@ class RecorderController extends ChangeNotifier {
             notifyListeners();
             return;
           }
+          if (_asr.profilesLoaded) {
+            _adoptAsrProfilesDocument(_asr.profilesDocument);
+          }
           asrEnabled = true;
           _asr.start();
           _asrNotifiedTakeTokens.clear();
-          final currentToken = _appTake?.token ?? _takeToken;
-          if ((recording || realtimeState.active) &&
-              !recordingPaused &&
-              currentToken != null &&
-              currentToken != 0) {
-            _notifyAsrTakeStart(currentToken);
-            int? fileId;
-            final appTake = _appTake;
-            if (appTake != null && appTake.token == currentToken) {
-              fileId = appTake.fileId ?? appTake.announcedFileId;
-            }
-            if (fileId == null && realtimeState.takeToken == currentToken) {
-              fileId = realtimeState.fileId;
-            }
-            fileId ??= _currentRecording?.fileId;
-            fileId ??= _takeIdentity.identityForToken(currentToken)?.fileId;
-            if (fileId != null && fileId > 0) {
-              _notifyAsrFileBound(currentToken, fileId);
-            }
-          }
+          _attachLiveTakeToAsrIfRecording();
         } else {
+          final snapshot = _captureAsrStopSnapshot();
           await _asr.setEnabled(false);
           if (_asr.lastEnabledSaveFailed) {
             notifyListeners();
             return;
           }
+          if (_asr.profilesLoaded) {
+            _adoptAsrProfilesDocument(_asr.profilesDocument);
+          }
+          _commitLivePartialBeforeAsrStop(snapshot: snapshot);
           asrEnabled = false;
           _asrNotifiedTakeTokens.clear();
           _pendingAsrFinals.clear();
+          _asrResumePrefixByToken.clear();
           _clearLivePartial(immediate: true);
-          await _asr.stop();
+          try {
+            await _asr.stop();
+          } catch (error) {
+            stderr.writeln(
+              '[Asr] stop after disable failed: ${redactAsrSecretText('$error')}',
+            );
+          }
         }
         notifyListeners();
       } catch (error) {
@@ -1468,6 +1533,7 @@ class RecorderController extends ChangeNotifier {
     bool clearKey = false,
   }) {
     return _enqueueAsrOp(() async {
+      final snapshot = _captureAsrStopSnapshot();
       final profileOptions = _pendingLegacyAsrProfileOptions;
       _pendingLegacyAsrProfileOptions = null;
       _asr.setPendingLegacyProfileOptions(profileOptions);
@@ -1479,7 +1545,11 @@ class RecorderController extends ChangeNotifier {
       if (result.ok &&
           asrEnabled &&
           (!result.settings.enabled || !result.settings.hasBaseUrl)) {
+        _commitLivePartialBeforeAsrStop(snapshot: snapshot);
         asrEnabled = false;
+        _asrNotifiedTakeTokens.clear();
+        _pendingAsrFinals.clear();
+        _asrResumePrefixByToken.clear();
         _clearLivePartial(immediate: true);
       }
       notifyListeners();
@@ -1567,12 +1637,17 @@ class RecorderController extends ChangeNotifier {
     });
   }
 
-  /// Switches the active profile (null = Off). Selecting while ASR is off
-  /// only writes the selection; when ASR is already enabled, the service is
-  /// probed and restarted for the new profile so the switch never looks on
-  /// while live takes silently no-op.
+  /// Switches the active profile (null = Off). Selecting while `autoTranscribe`
+  /// is off only writes the selection with zero probe; when ASR is already
+  /// enabled (or when returning from Off with `autoTranscribe == true`), live
+  /// ASR is armed/probed/started for the new profile and any active recording
+  /// attaches immediately without losing earlier text.
   Future<bool> setActiveAsrProfile(String? profileId) {
     return _enqueueAsrOp(() async {
+      final wasEnabled = asrEnabled;
+      final previousProfileId = activeAsrProfileId ?? _asr.activeProfile?.id;
+      final switchingProfile = profileId != previousProfileId;
+      final snapshot = switchingProfile ? _captureAsrStopSnapshot() : null;
       bool ok;
       try {
         ok = await _asr.setActiveProfile(profileId);
@@ -1585,41 +1660,24 @@ class RecorderController extends ChangeNotifier {
       }
       _adoptAsrProfilesDocument(_asr.profilesDocument);
       await _refreshAsrProfileCredentials();
-      if (profileId == null && asrEnabled) {
-        asrEnabled = false;
+      if (switchingProfile) {
+        _commitLivePartialBeforeAsrStop(snapshot: snapshot);
+        _asrNotifiedTakeTokens.clear();
+        _pendingAsrFinals.clear();
+        _asrResumePrefixByToken.clear();
         _clearLivePartial(immediate: true);
+      }
+      if (profileId == null) {
+        if (asrEnabled) {
+          asrEnabled = false;
+        }
         try {
           await _asr.stop();
         } catch (_) {}
-      } else if (profileId != null && asrEnabled) {
-        final switched = _asr.activeProfile;
-        if (switched != null && AsrLocalEngineProfile.matches(switched)) {
-          // Switching to the on-demand local engine while enabled must not
-          // probe/spawn it; arm it idle and let takes resolve it lazily.
-          _asr.startLocalEngineOnDemand();
-        } else {
-          try {
-            final availability = await _asr.probe();
-            if (availability.available) {
-              _asr.start();
-            } else {
-              asrEnabled = false;
-              _clearLivePartial(immediate: true);
-              try {
-                await _asr.stop();
-              } catch (_) {}
-            }
-          } catch (error) {
-            asrEnabled = false;
-            _clearLivePartial(immediate: true);
-            try {
-              await _asr.stop();
-            } catch (_) {}
-            stderr.writeln(
-              '[Asr] profile switch restart failed: '
-              '${redactAsrSecretText('$error')}',
-            );
-          }
+      } else {
+        final shouldEnable = wasEnabled || asrProfilesDocument.autoTranscribe;
+        if (shouldEnable) {
+          await _armOrStartActiveProfile();
         }
       }
       notifyListeners();
@@ -1633,6 +1691,8 @@ class RecorderController extends ChangeNotifier {
     bool clearSecret = false,
   }) {
     return _enqueueAsrOp(() async {
+      final previousActiveId = activeAsrProfileId ?? _asr.activeProfile?.id;
+      final snapshot = _captureAsrStopSnapshot();
       AsrProfileSaveResult result;
       try {
         result = await _asr.saveProfile(
@@ -1650,11 +1710,23 @@ class RecorderController extends ChangeNotifier {
       }
       _adoptAsrProfilesDocument(result.document);
       await _refreshAsrProfileCredentials();
-      if (result.ok &&
-          asrEnabled &&
-          activeAsrProfileId == null) {
+      if (result.ok && asrEnabled && activeAsrProfileId == null) {
+        _commitLivePartialBeforeAsrStop(snapshot: snapshot);
         asrEnabled = false;
+        _asrNotifiedTakeTokens.clear();
+        _pendingAsrFinals.clear();
+        _asrResumePrefixByToken.clear();
         _clearLivePartial(immediate: true);
+        try {
+          await _asr.stop();
+        } catch (_) {}
+      } else if (result.ok && asrEnabled && profile.id == previousActiveId) {
+        _commitLivePartialBeforeAsrStop(snapshot: snapshot);
+        _asrNotifiedTakeTokens.clear();
+        _pendingAsrFinals.clear();
+        _asrResumePrefixByToken.clear();
+        _clearLivePartial(immediate: true);
+        _attachLiveTakeToAsrIfRecording();
       }
       notifyListeners();
       return result;
@@ -1664,15 +1736,19 @@ class RecorderController extends ChangeNotifier {
   /// Saves a profile and makes it active atomically inside one ASR queue
   /// operation. Unlike [saveAsrProfile] alone (which preserves the legacy
   /// single-config rule of turning the master switch off when no profile is
-  /// active), this entry keeps [asrEnabled] on and arms/starts the newly
-  /// active profile so the first local-engine selection cannot silently
-  /// disable live transcription.
+  /// active), this entry keeps [asrEnabled] on (or restores it when
+  /// `autoTranscribe` is true) and arms/starts the newly active profile so the
+  /// first local-engine selection cannot silently disable live transcription.
   Future<AsrProfileSaveResult> saveAsrProfileAndActivate({
     required AsrProfile profile,
     AsrSecretBundle? secretFields,
     bool clearSecret = false,
   }) {
     return _enqueueAsrOp(() async {
+      final wasEnabled = asrEnabled;
+      final previousProfileId = activeAsrProfileId ?? _asr.activeProfile?.id;
+      final switchingProfile = profile.id != previousProfileId;
+      final snapshot = _captureAsrStopSnapshot();
       AsrProfileSaveResult result;
       try {
         result = await _asr.saveProfile(
@@ -1711,34 +1787,22 @@ class RecorderController extends ChangeNotifier {
       }
       _adoptAsrProfilesDocument(_asr.profilesDocument);
       await _refreshAsrProfileCredentials();
-      if (asrEnabled) {
-        final switched = _asr.activeProfile;
-        if (switched != null && AsrLocalEngineProfile.matches(switched)) {
-          _asr.startLocalEngineOnDemand();
-        } else {
-          try {
-            final availability = await _asr.probe();
-            if (availability.available) {
-              _asr.start();
-            } else {
-              asrEnabled = false;
-              _clearLivePartial(immediate: true);
-              try {
-                await _asr.stop();
-              } catch (_) {}
-            }
-          } catch (error) {
-            asrEnabled = false;
-            _clearLivePartial(immediate: true);
-            try {
-              await _asr.stop();
-            } catch (_) {}
-            stderr.writeln(
-              '[Asr] profile save/activate restart failed: '
-              '${redactAsrSecretText('$error')}',
-            );
+      if (switchingProfile || wasEnabled) {
+        _commitLivePartialBeforeAsrStop(snapshot: snapshot);
+        _asrNotifiedTakeTokens.clear();
+        _pendingAsrFinals.clear();
+        _asrResumePrefixByToken.clear();
+        _clearLivePartial(immediate: true);
+      }
+      final shouldEnable = wasEnabled || asrProfilesDocument.autoTranscribe;
+      if (shouldEnable) {
+        if (wasEnabled && !asrProfilesDocument.autoTranscribe) {
+          await _asr.setEnabled(true);
+          if (_asr.profilesLoaded) {
+            _adoptAsrProfilesDocument(_asr.profilesDocument);
           }
         }
+        await _armOrStartActiveProfile();
       }
       notifyListeners();
       return AsrProfileSaveResult.ok(
@@ -1751,6 +1815,8 @@ class RecorderController extends ChangeNotifier {
 
   Future<AsrProfileSaveResult> deleteAsrProfile(String profileId) {
     return _enqueueAsrOp(() async {
+      final previousActiveId = activeAsrProfileId ?? _asr.activeProfile?.id;
+      final snapshot = _captureAsrStopSnapshot();
       AsrProfileSaveResult result;
       try {
         result = await _asr.deleteProfile(profileId);
@@ -1763,8 +1829,13 @@ class RecorderController extends ChangeNotifier {
       }
       _adoptAsrProfilesDocument(result.document);
       await _refreshAsrProfileCredentials();
-      if (activeAsrProfileId == null && asrEnabled) {
+      if ((activeAsrProfileId == null && asrEnabled) ||
+          (result.ok && previousActiveId == profileId)) {
+        _commitLivePartialBeforeAsrStop(snapshot: snapshot);
         asrEnabled = false;
+        _asrNotifiedTakeTokens.clear();
+        _pendingAsrFinals.clear();
+        _asrResumePrefixByToken.clear();
         _clearLivePartial(immediate: true);
         try {
           await _asr.stop();
@@ -1777,6 +1848,7 @@ class RecorderController extends ChangeNotifier {
 
   Future<AsrProfileSaveResult> retryPendingAsrProfileTransaction() {
     return _enqueueAsrOp(() async {
+      final snapshot = _captureAsrStopSnapshot();
       AsrProfileSaveResult result;
       try {
         result = await _asr.retryPendingProfileTransaction();
@@ -1790,7 +1862,11 @@ class RecorderController extends ChangeNotifier {
       _adoptAsrProfilesDocument(result.document);
       await _refreshAsrProfileCredentials();
       if (activeAsrProfileId == null && asrEnabled) {
+        _commitLivePartialBeforeAsrStop(snapshot: snapshot);
         asrEnabled = false;
+        _asrNotifiedTakeTokens.clear();
+        _pendingAsrFinals.clear();
+        _asrResumePrefixByToken.clear();
         _clearLivePartial(immediate: true);
         try {
           await _asr.stop();
@@ -1803,6 +1879,7 @@ class RecorderController extends ChangeNotifier {
 
   Future<AsrProfileSaveResult> discardPendingAsrProfileTransaction() {
     return _enqueueAsrOp(() async {
+      final snapshot = _captureAsrStopSnapshot();
       AsrProfileSaveResult result;
       try {
         result = await _asr.discardPendingProfileTransaction();
@@ -1816,7 +1893,11 @@ class RecorderController extends ChangeNotifier {
       _adoptAsrProfilesDocument(result.document);
       await _refreshAsrProfileCredentials();
       if (activeAsrProfileId == null && asrEnabled) {
+        _commitLivePartialBeforeAsrStop(snapshot: snapshot);
         asrEnabled = false;
+        _asrNotifiedTakeTokens.clear();
+        _pendingAsrFinals.clear();
+        _asrResumePrefixByToken.clear();
         _clearLivePartial(immediate: true);
         try {
           await _asr.stop();

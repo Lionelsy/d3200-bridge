@@ -226,4 +226,77 @@ void main() {
     expect(AsrSecretRefs.isLegacy('legacy-keychain'), isTrue);
     expect(AsrSecretRefs.isLegacy('legacy-file0600'), isTrue);
   });
+
+  test('autoTranscribe persists independently of activeProfileId and stays v2 compatible', () async {
+    final store = AsrProfileStore();
+    final profile = AsrProfile(
+      id: 'p_auto0001',
+      label: 'OpenAI',
+      provider: AsrProviderIds.openAi,
+      baseUrl: 'https://api.openai.com',
+      model: 'gpt-4o-mini-transcribe',
+      secretRef: 'keychain:p_auto0001',
+    );
+
+    // 1. Backward compatibility: v2 JSON without `autoTranscribe` defaults to
+    //    `activeProfileId != null`.
+    await profilesFile().writeAsString(
+      jsonEncode(<String, Object?>{
+        'schema': 2,
+        'activeProfileId': profile.id,
+        'profiles': <Object?>[profile.toJson()],
+      }),
+    );
+    final legacyActive = await store.load();
+    expect(legacyActive.corrupt, isFalse);
+    expect(legacyActive.activeProfileId, profile.id);
+    expect(legacyActive.autoTranscribe, isTrue);
+
+    await profilesFile().writeAsString(
+      jsonEncode(<String, Object?>{
+        'schema': 2,
+        'activeProfileId': null,
+        'profiles': <Object?>[profile.toJson()],
+      }),
+    );
+    final legacyOff = await store.load();
+    expect(legacyOff.corrupt, isFalse);
+    expect(legacyOff.activeProfileId, isNull);
+    expect(legacyOff.autoTranscribe, isFalse);
+
+    // 2. Active profile with autoTranscribe == false round-trips cleanly.
+    final manualOnly = AsrProfilesDocument(
+      activeProfileId: profile.id,
+      autoTranscribe: false,
+      profiles: <AsrProfile>[profile],
+    );
+    expect(await store.save(manualOnly), isTrue);
+    final rawManual = jsonDecode(await profilesFile().readAsString()) as Map;
+    expect(rawManual['activeProfileId'], profile.id);
+    expect(rawManual['autoTranscribe'], isFalse);
+    final loadedManual = await store.load();
+    expect(loadedManual.activeProfileId, profile.id);
+    expect(loadedManual.autoTranscribe, isFalse);
+
+    // 3. Mode Off (activeProfileId == null) preserves autoTranscribe == true.
+    final offPreservingIntent = manualOnly.copyWith(
+      clearActiveProfileId: true,
+      autoTranscribe: true,
+    );
+    expect(await store.save(offPreservingIntent), isTrue);
+    final loadedOff = await store.load();
+    expect(loadedOff.activeProfileId, isNull);
+    expect(loadedOff.autoTranscribe, isTrue);
+
+    // 4. Wrong-typed autoTranscribe fails closed as corrupt.
+    await profilesFile().writeAsString(
+      jsonEncode(<String, Object?>{
+        'schema': 2,
+        'activeProfileId': profile.id,
+        'autoTranscribe': 'yes',
+        'profiles': <Object?>[profile.toJson()],
+      }),
+    );
+    expect((await store.load()).corrupt, isTrue);
+  });
 }

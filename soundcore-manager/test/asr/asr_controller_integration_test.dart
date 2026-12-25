@@ -1452,11 +1452,757 @@ void main() {
     ble.emitFileDone();
     await _until(() => !c.realtimeState.active);
   });
+
+  group('Stage 1: ASR Off/On decoupling and zero transcript loss', () {
+    test(
+      'setAsrEnabled(false) preserves activeProfileId, asrConfigured, offline transcription, and survives reload',
+      () async {
+        final server = await FakeAsrServer.start();
+        addTearDown(server.close);
+        final harness = await _profileHarness(
+          server,
+          activeId: 'p_missing1',
+          secret: 'sk-decoupled',
+        );
+        final store = _newStore();
+        await store.load();
+        final ble = _FakeBle();
+        final c = _controller(ble, store, harness.service);
+        addTearDown(c.dispose);
+
+        await c.loadAsrProfiles();
+        expect(c.activeAsrProfileId, 'p_missing1');
+        expect(c.asrProfilesDocument.autoTranscribe, isTrue);
+        expect(c.asrConfigured, isTrue);
+
+        await c.setAsrEnabled(true);
+        expect(c.asrEnabled, isTrue);
+        expect(c.activeAsrProfileId, 'p_missing1');
+        expect(c.asrProfilesDocument.autoTranscribe, isTrue);
+
+        await c.setAsrEnabled(false);
+        expect(c.asrEnabled, isFalse);
+        expect(
+          c.activeAsrProfileId,
+          'p_missing1',
+          reason: 'disabling auto-transcribe must not wipe activeProfileId',
+        );
+        expect(
+          c.asrProfilesDocument.autoTranscribe,
+          isFalse,
+          reason: 'controller adopts updated autoTranscribe=false document',
+        );
+        expect(
+          c.asrConfigured,
+          isTrue,
+          reason: 'offline transcription remains available when auto-transcribe is off',
+        );
+        expect(harness.service.health.value, AsrServiceHealth.stopped);
+
+        final localOpen = await harness.service.openLocalTranscription();
+        expect(
+          localOpen.isReady,
+          isTrue,
+          reason: 'openLocalTranscription still succeeds with autoTranscribe=false',
+        );
+
+        final persisted = await harness.store.load();
+        expect(persisted.activeProfileId, 'p_missing1');
+        expect(persisted.autoTranscribe, isFalse);
+
+        // Reload in a fresh controller + service: activeProfileId survives,
+        // autoTranscribe stays false (no probe), and asrConfigured stays true.
+        final requestsBeforeReload = server.requests.length;
+        final service2 = AsrService.forTesting(
+          settingsLoader: () async => const AsrSettings(),
+          settingsSaver: (_) async {},
+          secretStore: MemoryAsrSecretStore(),
+          profileStore: harness.store,
+          profileTransaction: AsrProfileTransaction(profileStore: harness.store),
+          profileSecretStore: harness.memory,
+          pcmPort: 1,
+          logSink: (_) {},
+        );
+        addTearDown(service2.dispose);
+        final c2 = _controller(
+          _FakeBle(),
+          store,
+          service2,
+          loadPersistedState: true,
+        );
+        addTearDown(c2.dispose);
+        await _until(
+          () => c2.asrProfilesLoaded && c2.activeAsrProfileId == 'p_missing1',
+          reason: 'startup load adopts profiles document',
+        );
+        expect(c2.asrEnabled, isFalse);
+        expect(c2.asrProfilesDocument.autoTranscribe, isFalse);
+        expect(c2.asrConfigured, isTrue);
+        expect(
+          server.requests.length,
+          requestsBeforeReload,
+          reason: 'reloading with autoTranscribe=false must make zero probes',
+        );
+      },
+    );
+
+    test(
+      'turning ASR off mid-take commits & persists live partial text + segments (including draft) and keeps recordingView visible',
+      () async {
+        final store = _newStore();
+        await store.load();
+        final ble = _FakeBle();
+        final asr = _FakeAsr();
+        var now = DateTime.now();
+        final c = _controller(ble, store, asr, clock: () => now);
+        addTearDown(c.dispose);
+        final fileId = _newFileId();
+
+        await c.setAsrEnabled(true);
+        final token = await _beginAppTake(
+          c,
+          ble,
+          fileId: fileId,
+          sequences: [0, 1],
+        );
+        final ref = await _currentRef(c, fileId);
+        final path = await _exportPath(c, fileId);
+
+        now = now.add(const Duration(seconds: 4));
+        asr.emit(
+          AsrEvent(
+            type: 'partial',
+            takeToken: token,
+            fileId: fileId,
+            text: '第一句已经完成第二句草稿',
+            segments: <TranscriptSegment>[
+              TranscriptSegment(startMs: 0, endMs: 2500, text: '第一句已经完成'),
+            ],
+            draftText: '第二句草稿',
+          ),
+        );
+        await _until(
+          () => c.recordingView(ref).text == '第一句已经完成第二句草稿',
+          reason: 'live partial visible before turning ASR off',
+        );
+
+        await c.setAsrEnabled(false);
+        expect(c.asrEnabled, isFalse);
+        expect(c.recording, isTrue, reason: 'recording continues unaffected');
+
+        final viewAfterOff = c.recordingView(ref);
+        expect(
+          viewAfterOff.text,
+          '第一句已经完成第二句草稿',
+          reason: 'committed partial stays visible while recording continues',
+        );
+        expect(viewAfterOff.liveDraftText, isNull);
+        expect(viewAfterOff.segments, isNotNull);
+        expect(viewAfterOff.segments, hasLength(2));
+        expect(viewAfterOff.segments![0].text, '第一句已经完成');
+        expect(viewAfterOff.segments![0].startMs, 0);
+        expect(viewAfterOff.segments![0].endMs, 2500);
+        expect(viewAfterOff.segments![1].text, '第二句草稿');
+        expect(viewAfterOff.segments![1].startMs, 2500);
+        expect(viewAfterOff.segments![1].endMs, greaterThanOrEqualTo(2500));
+
+        expect(c.transcriptsByFileId[fileId], '第一句已经完成第二句草稿');
+        expect(c.transcriptsByPath[path], '第一句已经完成第二句草稿');
+        expect(c.asrFinalTokenFor(fileId), token);
+
+        await TranscriptStore.debugDrainPendingWrites();
+        final persisted = await TranscriptStore.load();
+        expect(persisted.byFileId[fileId], '第一句已经完成第二句草稿');
+        expect(persisted.byPath[path], '第一句已经完成第二句草稿');
+        expect(persisted.segmentsByFileId[fileId], hasLength(2));
+
+        await _stopFlow(c, ble);
+        expect(
+          c.recordingView(ref).text,
+          '第一句已经完成第二句草稿',
+          reason: 'preserved transcript remains after take stops with ASR off',
+        );
+      },
+    );
+
+    test(
+      'turning ASR off -> on mid-take appends new partials + time-shifted segments and merges final cleanly',
+      () async {
+        final store = _newStore();
+        await store.load();
+        final ble = _FakeBle();
+        final asr = _FakeAsr();
+        var now = DateTime.now();
+        final c = _controller(ble, store, asr, clock: () => now);
+        addTearDown(c.dispose);
+        final fileId = _newFileId();
+
+        await c.setAsrEnabled(true);
+        final token = await _beginAppTake(
+          c,
+          ble,
+          fileId: fileId,
+          sequences: [0, 1],
+        );
+        final ref = await _currentRef(c, fileId);
+        final path = await _exportPath(c, fileId);
+
+        // First half (0..3s).
+        now = now.add(const Duration(seconds: 3));
+        asr.emit(
+          AsrEvent(
+            type: 'partial',
+            takeToken: token,
+            fileId: fileId,
+            text: '上半段内容',
+            segments: <TranscriptSegment>[
+              TranscriptSegment(startMs: 0, endMs: 2800, text: '上半段内容'),
+            ],
+          ),
+        );
+        await _until(() => c.recordingView(ref).text == '上半段内容');
+
+        // Turn ASR off at t = 4s.
+        now = now.add(const Duration(seconds: 1));
+        await c.setAsrEnabled(false);
+        expect(c.recordingView(ref).text, '上半段内容');
+        expect(c.transcriptsByFileId[fileId], '上半段内容');
+
+        // Turn ASR back on at t = 10s.
+        now = now.add(const Duration(seconds: 6));
+        await c.setAsrEnabled(true);
+        expect(c.asrEnabled, isTrue);
+        expect(
+          asr.startTakeTokens.where((t) => t == token),
+          hasLength(2),
+          reason: 're-enabling mid-take restarts ASR session for the same take',
+        );
+        expect(
+          c.recordingView(ref).text,
+          '上半段内容',
+          reason: 'preserved prefix stays visible before new partials arrive',
+        );
+
+        // New partial from restarted session (timestamps relative to restart).
+        asr.emit(
+          AsrEvent(
+            type: 'partial',
+            takeToken: token,
+            fileId: fileId,
+            text: '下半段草稿',
+            segments: <TranscriptSegment>[
+              TranscriptSegment(startMs: 0, endMs: 2000, text: '下半段草稿'),
+            ],
+          ),
+        );
+        await _until(
+          () => c.recordingView(ref).text == '上半段内容下半段草稿',
+          reason: 'new partial merges onto preserved prefix',
+        );
+        final midSegments = c.recordingView(ref).segments!;
+        expect(midSegments, hasLength(2));
+        expect(midSegments[0], TranscriptSegment(startMs: 0, endMs: 2800, text: '上半段内容'));
+        expect(midSegments[1].text, '下半段草稿');
+        expect(
+          midSegments[1].startMs,
+          greaterThanOrEqualTo(10000),
+          reason: 'resumed segment shifted by elapsed resume offset',
+        );
+        expect(midSegments[1].endMs, midSegments[1].startMs + 2000);
+
+        // Stop recording and emit final for the post-resume half.
+        await _stopFlow(c, ble);
+        asr.emit(
+          AsrEvent(
+            type: 'final',
+            takeToken: token,
+            fileId: fileId,
+            text: '下半段精修完稿',
+            segments: <TranscriptSegment>[
+              TranscriptSegment(startMs: 0, endMs: 2200, text: '下半段精修'),
+              TranscriptSegment(startMs: 2400, endMs: 4100, text: '完稿'),
+            ],
+          ),
+        );
+        await _until(
+          () => c.transcriptsByFileId[fileId] == '上半段内容下半段精修完稿',
+          reason: 'final merges preserved prefix and post-resume text',
+        );
+        expect(c.transcriptsByPath[path], '上半段内容下半段精修完稿');
+        final finalSegments = c.transcriptSegmentsByFileId[fileId]!;
+        expect(finalSegments, hasLength(3));
+        expect(finalSegments[0].text, '上半段内容');
+        expect(finalSegments[0].endMs, 2800);
+        expect(finalSegments[1].text, '下半段精修');
+        expect(finalSegments[1].startMs, greaterThanOrEqualTo(10000));
+        expect(finalSegments[2].text, '完稿');
+        expect(finalSegments[2].startMs, greaterThanOrEqualTo(finalSegments[1].endMs));
+
+        await TranscriptStore.debugDrainPendingWrites();
+        final persisted = await TranscriptStore.load();
+        expect(persisted.byFileId[fileId], '上半段内容下半段精修完稿');
+        expect(persisted.segmentsByFileId[fileId], hasLength(3));
+      },
+    );
+
+    test(
+      'empty final after mid-take Off -> On keeps preserved first-half transcript intact',
+      () async {
+        final store = _newStore();
+        await store.load();
+        final ble = _FakeBle();
+        final asr = _FakeAsr();
+        final c = _controller(ble, store, asr);
+        addTearDown(c.dispose);
+        final fileId = _newFileId();
+
+        await c.setAsrEnabled(true);
+        final token = await _beginAppTake(
+          c,
+          ble,
+          fileId: fileId,
+          sequences: [0, 1],
+        );
+        asr.emit(
+          AsrEvent(
+            type: 'partial',
+            takeToken: token,
+            fileId: fileId,
+            text: '前半段已说内容',
+          ),
+        );
+        final ref = await _currentRef(c, fileId);
+        await _until(() => c.recordingView(ref).text == '前半段已说内容');
+
+        await c.setAsrEnabled(false);
+        await c.setAsrEnabled(true);
+        await _stopFlow(c, ble);
+
+        asr.emit(
+          AsrEvent(type: 'final', takeToken: token, fileId: fileId, text: '   '),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(c.transcriptsByFileId[fileId], '前半段已说内容');
+      },
+    );
+
+    test(
+      'Mode Local -> Off -> Local preserves historical transcripts, autoTranscribe preference, and resets pending/notified tokens',
+      () async {
+        final server = await FakeAsrServer.start();
+        addTearDown(server.close);
+        final harness = await _profileHarness(
+          server,
+          activeId: null,
+          secret: 'sk-mode-cycle',
+        );
+        final localProfile = AsrProfile(
+          id: AsrLocalEngineOptions.profileId,
+          label: 'Built-in local engine',
+          provider: AsrProviderIds.inference,
+          mode: AsrMode.batch,
+          options: const <String, Object?>{
+            AsrLocalEngineOptions.optionEngine:
+                AsrLocalEngineOptions.enginePcm2text,
+            AsrLocalEngineOptions.optionModelId: 'qwen3-asr-0.6b-8bit',
+          },
+        );
+        await harness.store.save(
+          AsrProfilesDocument(
+            activeProfileId: localProfile.id,
+            autoTranscribe: true,
+            profiles: <AsrProfile>[
+              localProfile,
+              harness.service.profilesDocument.profiles.isEmpty
+                  ? (await harness.store.load()).profiles.first
+                  : harness.service.profilesDocument.profiles.first,
+            ],
+          ),
+        );
+
+        final store = _newStore();
+        await store.load();
+        final ble = _FakeBle();
+        final c = _controller(ble, store, harness.service);
+        addTearDown(c.dispose);
+
+        await c.loadAsrProfiles();
+        expect(c.activeAsrProfileId, localProfile.id);
+        expect(c.asrProfilesDocument.autoTranscribe, isTrue);
+        c.asrEnabled = true;
+
+        // Seed an existing historical transcript.
+        final historyFileId = _newFileId();
+        c.transcriptsByFileId[historyFileId] = '历史录音文字稿';
+
+        // Switch Local -> Off.
+        expect(await c.setActiveAsrProfile(null), isTrue);
+        expect(c.activeAsrProfileId, isNull);
+        expect(c.asrEnabled, isFalse);
+        expect(c.asrConfigured, isFalse);
+        expect(
+          c.asrProfilesDocument.autoTranscribe,
+          isTrue,
+          reason: 'Mode Off preserves autoTranscribe preference',
+        );
+        expect(
+          c.transcriptsByFileId[historyFileId],
+          '历史录音文字稿',
+          reason: 'historical transcripts are never wiped on Mode Off',
+        );
+
+        // Switch Off -> Local: autoTranscribe == true automatically restores live ASR.
+        expect(await c.setActiveAsrProfile(localProfile.id), isTrue);
+        expect(c.activeAsrProfileId, localProfile.id);
+        expect(c.asrConfigured, isTrue);
+        expect(
+          c.asrEnabled,
+          isTrue,
+          reason: 'returning from Off with autoTranscribe=true re-arms local engine',
+        );
+        expect(c.transcriptsByFileId[historyFileId], '历史录音文字稿');
+
+        // Now disable autoTranscribe explicitly, switch Local -> Off -> Cloud:
+        // autoTranscribe == false must stay disabled with zero network probe.
+        await c.setAsrEnabled(false);
+        expect(c.asrProfilesDocument.autoTranscribe, isFalse);
+        expect(c.activeAsrProfileId, localProfile.id);
+
+        final requestsBefore = server.requests.length;
+        expect(await c.setActiveAsrProfile(null), isTrue);
+        expect(c.asrProfilesDocument.autoTranscribe, isFalse);
+
+        expect(await c.setActiveAsrProfile('p_missing1'), isTrue);
+        expect(c.activeAsrProfileId, 'p_missing1');
+        expect(c.asrConfigured, isTrue);
+        expect(
+          c.asrEnabled,
+          isFalse,
+          reason: 'autoTranscribe=false must stay off when switching back from Off',
+        );
+        expect(
+          server.requests.length,
+          requestsBefore,
+          reason: 'switching with autoTranscribe=false must make zero network probes',
+        );
+      },
+    );
+
+    test(
+      'turning ASR off (or switching to Mode Off) while a take final is pending commits accumulated partial instead of discarding it',
+      () async {
+        final store = _newStore();
+        await store.load();
+        final ble = _FakeBle();
+        final asr = _FakeAsr()..setHealth(AsrServiceHealth.ready);
+        final c = _controller(ble, store, asr);
+        addTearDown(c.dispose);
+        final fileId = _newFileId();
+
+        await c.setAsrEnabled(true);
+        final token = await _beginAppTake(
+          c,
+          ble,
+          fileId: fileId,
+          sequences: [0, 1],
+        );
+        final ref = await _currentRef(c, fileId);
+        final path = await _exportPath(c, fileId);
+
+        asr.emit(
+          AsrEvent(
+            type: 'partial',
+            takeToken: token,
+            fileId: fileId,
+            text: '等待精修时的已识别文本',
+            segments: <TranscriptSegment>[
+              TranscriptSegment(startMs: 0, endMs: 1800, text: '等待精修时的已识别文本'),
+            ],
+          ),
+        );
+        await _until(() => c.recordingView(ref).text == '等待精修时的已识别文本');
+
+        // Stop recording: transport ends and clears live partial, while ASR
+        // final is still pending (never emitted before user turns ASR off).
+        await _stopFlow(c, ble);
+        expect(
+          c.isTranscribingReference(ref),
+          isTrue,
+          reason: 'final must still be pending before turning ASR off',
+        );
+        expect(
+          c.transcriptsByFileId[fileId],
+          isNull,
+          reason: 'not stored yet while waiting for final',
+        );
+
+        await c.setAsrEnabled(false);
+        expect(c.asrEnabled, isFalse);
+        expect(
+          c.isTranscribingReference(ref),
+          isFalse,
+          reason: 'pending final cleared when ASR is turned off',
+        );
+        expect(
+          c.transcriptsByFileId[fileId],
+          '等待精修时的已识别文本',
+          reason: 'accumulated partial is committed instead of discarded',
+        );
+        expect(c.transcriptsByPath[path], '等待精修时的已识别文本');
+        expect(c.transcriptSegmentsByFileId[fileId], hasLength(1));
+
+        await TranscriptStore.debugDrainPendingWrites();
+        final persisted = await TranscriptStore.load();
+        expect(persisted.byFileId[fileId], '等待精修时的已识别文本');
+      },
+    );
+
+    test(
+      'switching Mode to Off mid-take commits accumulated partial and clears pending finals',
+      () async {
+        final server = await FakeAsrServer.start();
+        addTearDown(server.close);
+        final harness = await _profileHarness(
+          server,
+          activeId: 'p_missing1',
+          secret: 'sk-off-mid-take',
+        );
+        final store = _newStore();
+        await store.load();
+        final ble = _FakeBle();
+        final c = _controller(ble, store, harness.service);
+        addTearDown(c.dispose);
+        final fileId = _newFileId();
+
+        await c.loadAsrProfiles();
+        await c.setAsrEnabled(true);
+        expect(c.asrEnabled, isTrue);
+
+        // Start a take and verify Mode -> Off cleans up symmetrically.
+        final token = await _beginAppTake(
+          c,
+          ble,
+          fileId: fileId,
+          sequences: [0, 1],
+        );
+        expect(token, greaterThan(0));
+        expect(await c.setActiveAsrProfile(null), isTrue);
+        expect(c.activeAsrProfileId, isNull);
+        expect(c.asrEnabled, isFalse);
+        expect(c.asrProfilesDocument.autoTranscribe, isTrue);
+
+        // Switching back to the cloud profile while still recording re-enables
+        // live ASR and attaches the running take immediately.
+        expect(await c.setActiveAsrProfile('p_missing1'), isTrue);
+        expect(c.activeAsrProfileId, 'p_missing1');
+        expect(c.asrEnabled, isTrue);
+        await _stopFlow(c, ble);
+      },
+    );
+
+    test(
+      'turning ASR off before fileId binds preserves text in recordingView and flushes to TranscriptStore once fileId arrives',
+      () async {
+        final store = _newStore();
+        await store.load();
+        final ble = _FakeBle();
+        final asr = _FakeAsr();
+        final c = _controller(ble, store, asr);
+        addTearDown(c.dispose);
+        final fileId = _newFileId();
+
+        await c.setAsrEnabled(true);
+        // Start an App take WITHOUT emitting 1A06 (fileId not bound yet).
+        expect(await c.startRecord(), isTrue);
+        await _until(
+          () => asr.startTakeTokens.isNotEmpty,
+          reason: 'App take starts ASR session before fileId arrives',
+        );
+        final token = asr.startTakeTokens.single;
+        final sessionRef = c.currentRecordingReference!;
+        expect(sessionRef.fileId, isNull);
+
+        asr.emit(
+          AsrEvent(
+            type: 'partial',
+            takeToken: token,
+            text: '文件号未到达前的识别文本',
+          ),
+        );
+        await _until(
+          () => c.recordingView(sessionRef).text == '文件号未到达前的识别文本',
+          reason: 'live partial shown before fileId binds',
+        );
+
+        await c.setAsrEnabled(false);
+        expect(c.asrEnabled, isFalse);
+        expect(
+          c.recordingView(sessionRef).text,
+          '文件号未到达前的识别文本',
+          reason: 'preserved transcript stays visible even before fileId binds',
+        );
+
+        // Now fileId and slices arrive while ASR is off.
+        ble.emitRecordStatus(fileId);
+        await _until(
+          () => c.realtimeState.active && c.realtimeState.fileId == fileId,
+        );
+        ble.emitSlice(0);
+        await _until(() => c.realtimeState.bytesReceived == 160);
+        final path = await _exportPath(c, fileId);
+
+        expect(
+          c.transcriptsByFileId[fileId],
+          '文件号未到达前的识别文本',
+          reason: 'preserved transcript flushes as soon as fileId binds',
+        );
+        expect(c.transcriptsByPath[path], '文件号未到达前的识别文本');
+        await TranscriptStore.debugDrainPendingWrites();
+        final persisted = await TranscriptStore.load();
+        expect(persisted.byFileId[fileId], '文件号未到达前的识别文本');
+
+        await _stopFlow(c, ble);
+      },
+    );
+
+    test(
+      'setActiveAsrProfile(null) -> setActiveAsrProfile(id) and deleteAsrProfile mid-take commit partials and merge on resume',
+      () async {
+        final server = await FakeAsrServer.start();
+        addTearDown(server.close);
+        final stamp = DateTime.now().microsecondsSinceEpoch;
+        final profilesFile = File(
+          p.join(_settingsDir.path, 'profiles_mid_$stamp.json'),
+        );
+        final legacyFile = File(
+          p.join(_settingsDir.path, 'legacy_mid_$stamp.json'),
+        );
+        addTearDown(() async {
+          await AsrProfileStore.debugDrainPendingWrites();
+          for (final f in <File>[profilesFile, legacyFile]) {
+            try {
+              if (await f.exists()) await f.delete();
+            } catch (_) {}
+          }
+        });
+        final profileStore = AsrProfileStore(
+          fileResolver: () async => profilesFile,
+          legacyFileResolver: () async => legacyFile,
+        );
+        final memory = MemoryAsrSecretBundleStore();
+        await memory.write(const AsrSecretBundle(apiKey: 'sk-mid-switch'));
+        await profileStore.save(
+          AsrProfilesDocument(
+            activeProfileId: 'p_cloud1',
+            autoTranscribe: true,
+            profiles: <AsrProfile>[
+              AsrProfile(
+                id: 'p_cloud1',
+                label: 'Cloud 1',
+                provider: AsrProviderIds.openAi,
+                baseUrl: server.baseUrl,
+                model: 'gpt-transcribe',
+                secretRef: 'memory:p_cloud1',
+              ),
+              AsrProfile(
+                id: 'p_cloud2',
+                label: 'Cloud 2',
+                provider: AsrProviderIds.openAi,
+                baseUrl: server.baseUrl,
+                model: 'gpt-transcribe',
+                secretRef: 'memory:p_cloud2',
+              ),
+            ],
+          ),
+        );
+        final asr = _FakeAsr(
+          profileStore: profileStore,
+          profileTransaction: AsrProfileTransaction(profileStore: profileStore),
+          profileSecretStore: memory,
+        );
+        addTearDown(asr.dispose);
+
+        final store = _newStore();
+        await store.load();
+        final ble = _FakeBle();
+        var now = DateTime.now();
+        final c = _controller(ble, store, asr, clock: () => now);
+        addTearDown(c.dispose);
+        final fileId = _newFileId();
+
+        await c.loadAsrProfiles();
+        await c.setAsrEnabled(true);
+        final token = await _beginAppTake(
+          c,
+          ble,
+          fileId: fileId,
+          sequences: [0, 1],
+        );
+        final ref = await _currentRef(c, fileId);
+        final path = await _exportPath(c, fileId);
+
+        now = now.add(const Duration(seconds: 2));
+        asr.emit(
+          AsrEvent(
+            type: 'partial',
+            takeToken: token,
+            fileId: fileId,
+            text: '切关闭前文本',
+            segments: <TranscriptSegment>[
+              TranscriptSegment(startMs: 0, endMs: 1500, text: '切关闭前文本'),
+            ],
+          ),
+        );
+        await _until(() => c.recordingView(ref).text == '切关闭前文本');
+
+        // Mode Cloud -> Off mid-take commits accumulated partial.
+        expect(await c.setActiveAsrProfile(null), isTrue);
+        expect(c.asrEnabled, isFalse);
+        expect(c.recordingView(ref).text, '切关闭前文本');
+        expect(c.transcriptsByFileId[fileId], '切关闭前文本');
+        expect(c.transcriptsByPath[path], '切关闭前文本');
+
+        // Mode Off -> Cloud 2 resumes with prefix and shifts segments.
+        now = now.add(const Duration(seconds: 6));
+        expect(await c.setActiveAsrProfile('p_cloud2'), isTrue);
+        expect(c.asrEnabled, isTrue);
+        asr.emit(
+          AsrEvent(
+            type: 'partial',
+            takeToken: token,
+            fileId: fileId,
+            text: '切回云端后文本',
+            segments: <TranscriptSegment>[
+              TranscriptSegment(startMs: 0, endMs: 1200, text: '切回云端后文本'),
+            ],
+          ),
+        );
+        await _until(() => c.recordingView(ref).text == '切关闭前文本切回云端后文本');
+        expect(c.recordingView(ref).segments![1].startMs, greaterThanOrEqualTo(8000));
+
+        // Deleting the active profile mid-take also commits accumulated text.
+        final deleted = await c.deleteAsrProfile('p_cloud2');
+        expect(deleted.ok, isTrue);
+        expect(c.asrEnabled, isFalse);
+        expect(c.activeAsrProfileId, isNull);
+        expect(c.recordingView(ref).text, '切关闭前文本切回云端后文本');
+        expect(c.transcriptsByFileId[fileId], '切关闭前文本切回云端后文本');
+        expect(c.transcriptsByPath[path], '切关闭前文本切回云端后文本');
+
+        await TranscriptStore.debugDrainPendingWrites();
+        final persisted = await TranscriptStore.load();
+        expect(persisted.byFileId[fileId], '切关闭前文本切回云端后文本');
+        await _stopFlow(c, ble);
+      },
+    );
+  });
 }
 
 // ── 测试脚手架 ──────────────────────────────────────────────────────────
 
-Future<({AsrService service, AsrProfileStore store})> _profileHarness(
+Future<
+  ({AsrService service, AsrProfileStore store, MemoryAsrSecretBundleStore memory})
+> _profileHarness(
   FakeAsrServer server, {
   required String? activeId,
   String? secret = 'sk-integration',
@@ -1515,7 +2261,7 @@ Future<({AsrService service, AsrProfileStore store})> _profileHarness(
     logSink: (_) {},
   );
   addTearDown(service.dispose);
-  return (service: service, store: store);
+  return (service: service, store: store, memory: memory);
 }
 
 TakeIdentityStore _newStore() {
@@ -1529,6 +2275,7 @@ RecorderController _controller(
   TakeIdentityStore store,
   AsrService asr, {
   bool loadPersistedState = false,
+  DateTime Function()? clock,
 }) {
   // 时钟注入但取「构造时刻」：App token 由它铸造（毫秒），而
   // `_newFileId()` 的设备文件 id 基于 墙钟+5 分钟。若注入一个超前于墙钟
@@ -1539,7 +2286,7 @@ RecorderController _controller(
   final controller = RecorderController(
     loadPersistedState: loadPersistedState,
     ble: ble,
-    clock: () => fixedNow,
+    clock: clock ?? () => fixedNow,
     takeIdentityStore: store,
     asrService: asr,
     deviceStartProbeTimeout: const Duration(milliseconds: 40),
@@ -1787,7 +2534,11 @@ class _FakeBle extends BleService {
 
 /// ASR 客户端的替身：只记账、不联网；事件由测试显式注入。
 class _FakeAsr extends AsrService {
-  _FakeAsr() : super.forTesting();
+  _FakeAsr({
+    super.profileStore,
+    super.profileTransaction,
+    super.profileSecretStore,
+  }) : super.forTesting();
 
   final _events = StreamController<AsrEvent>.broadcast();
   final _health = ValueNotifier<AsrServiceHealth>(AsrServiceHealth.unknown);

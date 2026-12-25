@@ -167,6 +167,7 @@ extension _RecorderControllerTakeIdentity on RecorderController {
     _takeBoundAtElapsed ??= _deleteClock.elapsed;
     _claimAsrFileOwner(fileId, take.token);
     stderr.writeln('[MicMode] App take bound to live file $fileId');
+    _flushPreservedTranscriptForFile(take.token, fileId);
     // fileId 在这里钉住后补发给 AsrService（仅本地标注；协议无中途 bind），
     // final 才能按 file 落库。
     _notifyAsrFileBound(take.token, fileId);

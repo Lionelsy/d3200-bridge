@@ -1073,4 +1073,58 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'turning off auto-transcribe keeps Local mode active and switch re-enableable, while Off mode shows transcript-preservation note',
+    (tester) async {
+      final l = lookupAppLocalizations(const Locale('zh'));
+      final doc = AsrProfilesDocument(
+        activeProfileId: AsrLocalEngineOptions.profileId,
+        autoTranscribe: true,
+        profiles: <AsrProfile>[_localProfile()],
+      );
+      await tester.runAsync(() => _seedService(doc));
+      final store = _FakeModelStore()
+        ..setReady(TranscriptionModelCatalog.defaultModelId);
+      final c = _controllerWith(doc, asrEnabled: true);
+      await _pumpScreen(tester, controller: c, modelStore: store);
+
+      final autoSwitchFinder = find.descendant(
+        of: find.byKey(const ValueKey('settings-asr-auto-switch')),
+        matching: find.byType(Switch),
+      );
+      expect(tester.widget<Switch>(autoSwitchFinder).value, isTrue);
+
+      await tester.tap(autoSwitchFinder);
+      await tester.pumpAndSettle();
+      expect(c.asrEnabled, isFalse);
+      expect(
+        c.activeAsrProfileId,
+        AsrLocalEngineOptions.profileId,
+        reason: 'turning off auto-transcribe keeps local mode selected',
+      );
+      expect(
+        find.byKey(const ValueKey('settings-asr-local-panel')),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<Switch>(autoSwitchFinder).onChanged,
+        isNotNull,
+        reason: 'switch stays enabled so user can turn it back on',
+      );
+
+      // Switching to Mode Off shows the updated note assuring saved
+      // transcripts stay intact.
+      await tester.tap(find.text(l.settingsAsrModeOff));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('settings-asr-off-note')), findsOneWidget);
+      expect(find.text(l.settingsAsrOffNote), findsOneWidget);
+      expect(l.settingsAsrOffNote, contains('不受影响'));
+      expect(
+        lookupAppLocalizations(const Locale('en')).settingsAsrOffNote,
+        contains('stay intact'),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

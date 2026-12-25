@@ -79,6 +79,9 @@ extension _RecorderControllerRecordingLive on RecorderController {
             RecordingReference(fileId: s.fileId, path: s.path),
           )?.id,
         );
+      } else if (supersededToken != null && supersededToken != 0) {
+        _preservedTakeTranscriptByToken.remove(supersededToken);
+        _asrResumePrefixByToken.remove(supersededToken);
       }
       if (supersededToken != null && _livePartialTakeToken == supersededToken) {
         _clearLivePartial(immediate: true);
@@ -203,12 +206,19 @@ extension _RecorderControllerRecordingLive on RecorderController {
         activeLiveToken != null &&
         activeLiveToken != 0 &&
         asrEnabled) {
-      _notifyAsrTakeStart(activeLiveToken);
+      _notifyAsrTakeStart(activeLiveToken, fileId: s.fileId);
       if (s.fileId != null) {
         _notifyAsrFileBound(activeLiveToken, s.fileId!);
       }
     }
     if (s.active && s.fileId != null) {
+      if (activeLiveToken != null && activeLiveToken != 0) {
+        _flushPreservedTranscriptForFile(
+          activeLiveToken,
+          s.fileId!,
+          path: s.path,
+        );
+      }
       // A live file that names a pending delete candidate during the pre-start
       // drain proves the device is using that file (or reused the id); the
       // delete intent can never be safe under the new take.
@@ -300,6 +310,13 @@ extension _RecorderControllerRecordingLive on RecorderController {
       if (_registeredLivePath != path) {
         _registeredLivePath = path;
         _registerExportedPaths([path]);
+        if (s.takeToken != null && s.takeToken != 0 && s.fileId != null) {
+          _flushPreservedTranscriptForFile(
+            s.takeToken!,
+            s.fileId!,
+            path: path,
+          );
+        }
       } else {
         // Keep the leading + trailing refresh scheduling of every slice: the
         // recount throttle lives in `_scheduleLocalStorageRefresh`, not in the
@@ -318,18 +335,29 @@ extension _RecorderControllerRecordingLive on RecorderController {
       // 继续挂着等待恢复），并清掉实时 partial（token/final 边沿之外，
       // transport 边沿按设计立即结束草稿展示，等 final 落库后由 stored 接管）。
       final endedToken = s.takeToken;
-      if (asrEnabled &&
-          endedToken != null &&
+      if (endedToken != null &&
           endedToken != 0 &&
           s.finalizeReason != 'recording_paused') {
-        _requestAsrStop(
-          endedToken,
-          fileId: s.fileId,
-          path: s.path,
-          sessionId: _sessionForReference(
-            RecordingReference(fileId: s.fileId, path: s.path),
-          )?.id,
-        );
+        if (s.fileId != null) {
+          _flushPreservedTranscriptForFile(
+            endedToken,
+            s.fileId!,
+            path: s.path,
+          );
+        }
+        if (asrEnabled) {
+          _requestAsrStop(
+            endedToken,
+            fileId: s.fileId,
+            path: s.path,
+            sessionId: _sessionForReference(
+              RecordingReference(fileId: s.fileId, path: s.path),
+            )?.id,
+          );
+        } else {
+          _preservedTakeTranscriptByToken.remove(endedToken);
+          _asrResumePrefixByToken.remove(endedToken);
+        }
       }
       _clearLivePartial();
       _scheduleQueuedStartFlush();
