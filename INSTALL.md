@@ -9,7 +9,7 @@
 ## 1. 安装前确认
 
 - **系统要求**：
-  - 最新 **`v1.6.0`**（推荐）：**Apple Silicon（M 系列）+ macOS 14.0+**
+  - 最新 **`v1.7.0`**（推荐）：**Apple Silicon（M 系列）+ macOS 14.0+**
   - Intel Mac 或 macOS 12/13：请下载 legacy [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0)（universal，不含本地 MLX 转写引擎）
 - **无需开发环境**：直接装 `.pkg` 不需要 Xcode、Flutter 或 Swift，仅安装/卸载虚拟麦克风驱动时需要管理员密码。
 - **先退出旧版 App**：如已装过旧版，先点菜单栏图标 → 退出（或终端执行 `osascript -e 'quit app "D3200 Bridge"'`）。
@@ -17,9 +17,9 @@
 
 ---
 
-## 2. 下载与安装（`v1.6.0`）
+## 2. 下载与安装（`v1.7.0`）
 
-前往 [v1.6.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.6.0) 下载：
+前往 [v1.7.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.7.0) 下载：
 
 - **`D3200Bridge-Installer.pkg`**：一键安装包（含 `D3200 Bridge.app` + `D3200Mic.driver` 虚拟麦克风驱动，日常使用下这个即可）
 - **`D3200Mic-Driver.pkg`**：独立驱动包（仅在需要单独修复驱动时使用）
@@ -74,11 +74,11 @@ shasum -a 256 -c SHA256SUMS.txt
 
 打开 App 左下角「设置」即可按 4 个清晰分组按需调整：
 
-- **通用与外观**：外观主题（跟随系统 / 浅色暖纸墨青 / 深色暖曜石）、界面语言（跟随系统 / 简体中文 / English）、开机自启、应用内提醒。
+- **通用与外观**：Apple macOS 风格外观主题（跟随系统 / 浅色 / 深色 Aqua）、界面语言（跟随系统 / 简体中文 / English）、开机自启、应用内提醒。
 - **音频与设备**：四档声场（原声 / 贴嘴 / 衣领 / 远端）、3 秒本地试音自检、默认输入守卫（防蓝牙耳机抢走麦克风）、Wi-Fi 一键自动连热点与自动回传。
 - **语音转文字与热词**：
-  - 选择「关闭 / 本地模型 / 云端与自定义」，独立控制「录音时自动转写」；
-  - **本地模型**：一键下载 Qwen3-ASR-0.6B（推荐）、Qwen3-ASR-1.7B 或 Whisper large-v3-turbo，音频仅在本机回环处理不上传；
+  - 选择「关闭 / 本地模型 / 云端与自定义」，独立控制「录音时自动转写」（关闭不影响历史/设备端手动离线转写，录音中途开关不丢文字）；
+  - **本地模型**：支持 ModelScope（魔搭）与 Hugging Face 双源下载 Qwen3-ASR-0.6B（推荐）、Qwen3-ASR-1.7B 或 Whisper large-v3，可选单独指定离线转写模型，音频仅在本机回环处理不上传；
   - **热词词典**：支持增删改、批量粘贴、2048 字节预算条、导出 CSV 模板及 UTF-8 BOM CSV 导入导出（生效于 Qwen3-ASR）。
 - **存储与诊断**：用完自动删除设备录音（默认开，仅删 App 发起且校验完整的会话，绝不删硬件按键独立录音）、同时保留 WAV 副本（默认关）、打开本地目录、导出脱敏诊断包与查看桥接日志。
 
@@ -129,5 +129,5 @@ shasum -a 256 -c SHA256SUMS.txt
 
 ## 8. 边界与许可说明
 
-- **验证与固件边界**：`v1.6.0` 通过完整离线单元测试与云端 CI，但离线测试不能代替全机型 macOS 14/15 真机与长时间 30 分钟稳定性（soak）验收；固件基线为 04.92，03.56+ 绑定密钥认证尚未实现。
-- **许可概要**：自有代码与文档为 MIT；上游 `soundcore-manager/` 保留 MIT；`blackhole-src/` 可构建驱动代码与构建文件为 **GPL-3.0-only**（上游文档与品牌素材不重新许可），每次 Release 同发对应 tag 完整源码归档（`D3200Bridge-1.6.0-source.tar.gz`）及许可全文；软件依赖均为 OSI 开源许可，图标与品牌图片归各自权利人所有。详见 [LICENSE](LICENSE)、[NOTICE](NOTICE) 与 [THIRD-PARTY.md](THIRD-PARTY.md)。
+- **验证与固件边界**：`v1.7.0` 通过完整离线单元测试与云端 CI，但离线测试不能代替全机型 macOS 14/15 真机与长时间 30 分钟稳定性（soak）验收；固件基线为 04.92，03.56+ 绑定密钥认证尚未实现。
+- **许可概要**：自有代码与文档为 MIT；上游 `soundcore-manager/` 保留 MIT；`blackhole-src/` 可构建驱动代码与构建文件为 **GPL-3.0-only**（上游文档与品牌素材不重新许可），每次 Release 同发对应 tag 完整源码归档（`D3200Bridge-1.7.0-source.tar.gz`）及许可全文；软件依赖均为 OSI 开源许可，图标与品牌图片归各自权利人所有。详见 [LICENSE](LICENSE)、[NOTICE](NOTICE) 与 [THIRD-PARTY.md](THIRD-PARTY.md)。

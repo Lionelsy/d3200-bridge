@@ -4,13 +4,14 @@
 版本、许可证、来源路径变量与修改状态，并说明 `NOTICES.Z` 的覆盖范围与已知例外。
 
 - 生成日期：2026-12-25
-- 适用基线：已发布最新版本 `v1.6.0`（源码 `1.6.0+17`，提交 `42d5f6eb`，2026-12-25 发布为
-  Latest，14/14 资产；目标平台为 Apple Silicon（arm64）与 macOS 14.0+）对应本文件所述的
-  102 包全 OSI 依赖清单与 Swift MLX 本地转写引擎 `engine/`（其 SwiftPM 传递依赖与 vendored
-  组件见第 6.1 节）；已发布版本 `v1.5.0`（`dfade6b`）与 `v1.4.0`（`a30abf7`）同样包含
-  `engine/`；更早的 legacy `v1.3.0`（`f3fab08`）不含 `engine/`，`v1.2.1`（`7488b42`）按
-  发布当时的依赖清单与许可说明。公开仓库：<https://github.com/lionelsy/d3200-bridge>；
-  Flutter 3.50.0 / Dart 3.14.0；引擎构建工具链 Xcode >= 26.4 / Swift >= 6.3
+- 适用基线：当前源码 `1.7.0+18`（准备发布 `v1.7.0`，目标平台为 Apple Silicon（arm64）与
+  macOS 14.0+）及最近已发布版本 `v1.6.0`（`1.6.0+17`，提交 `42d5f6eb`，2026-12-25 发布为
+  Latest，14/14 资产）对应本文件所述的 102 包全 OSI 依赖清单与 Swift MLX 本地转写引擎
+  `engine/`（其 SwiftPM 传递依赖与 vendored 组件见第 6.1 节）；已发布版本 `v1.5.0`
+  （`dfade6b`）与 `v1.4.0`（`a30abf7`）同样包含 `engine/`；更早的 legacy `v1.3.0`（`f3fab08`）
+  不含 `engine/`，`v1.2.1`（`7488b42`）按发布当时的依赖清单与许可说明。公开仓库：
+  <https://github.com/lionelsy/d3200-bridge>；Flutter 3.50.0 / Dart 3.14.0；引擎构建工具链
+  Xcode >= 26.4 / Swift >= 6.3
 - 许可状态：已定稿。根 `LICENSE` 是 MIT 全文加适用范围说明，自有代码
   Copyright (c) 2026 Lionelsy；`soundcore-manager/` 上游代码为 MIT（Copyright (c)
   2026 Rocky Shi）；`blackhole-src/` 中可构建驱动的代码与构建文件为 GPL-3.0-only；

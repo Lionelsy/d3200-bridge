@@ -4,17 +4,17 @@
 
 [English](README.en.md) · [安装指南](INSTALL.md) · [文档索引](docs/README.md) · [从源码构建](docs/install-from-source.md) · [更新日志](CHANGELOG.md)
 
-[![Release v1.6.0 · macOS 14+ Apple Silicon](https://img.shields.io/badge/release-v1.6.0%20%C2%B7%20macOS%2014%2B%20Apple%20Silicon-1A6E76)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.6.0) [![legacy v1.3.0 · macOS 12+ universal](https://img.shields.io/badge/legacy-v1.3.0%20%C2%B7%20macOS%2012%2B%20universal-555555)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) [![pkg unsigned | ad-hoc app/driver](https://img.shields.io/badge/pkg-unsigned%20%7C%20ad--hoc%20app%2Fdriver-C43C3F)](INSTALL.md#gatekeeper-放行) [![License: MIT + GPL-3.0-only](https://img.shields.io/badge/license-MIT%20%2B%20GPL--3.0--only-555555)](#许可与声明)
+[![Release v1.7.0 · macOS 14+ Apple Silicon](https://img.shields.io/badge/release-v1.7.0%20%C2%B7%20macOS%2014%2B%20Apple%20Silicon-0066CC)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.7.0) [![legacy v1.3.0 · macOS 12+ universal](https://img.shields.io/badge/legacy-v1.3.0%20%C2%B7%20macOS%2012%2B%20universal-555555)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) [![pkg unsigned | ad-hoc app/driver](https://img.shields.io/badge/pkg-unsigned%20%7C%20ad--hoc%20app%2Fdriver-C43C3F)](INSTALL.md#gatekeeper-放行) [![License: MIT + GPL-3.0-only](https://img.shields.io/badge/license-MIT%20%2B%20GPL--3.0--only-555555)](#许可与声明)
 
 > **非官方说明**：本项目为第三方社区开源工具，与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有任何隶属、授权或背书关系。
 >
-> **平台与签名**：最新 **`v1.6.0`** 仅支持 **Apple Silicon（M 系列）+ macOS 14.0+**；Intel Mac 或 macOS 12/13 请使用 legacy [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0)（universal，不含本地转写引擎）。安装包由 GitHub Actions 自动构建，**未签名、未公证**，首次打开如遇 Gatekeeper 拦截请按 [INSTALL.md](INSTALL.md#gatekeeper-放行) 放行（不要关闭 SIP 或 Gatekeeper）。
+> **平台与签名**：最新 **`v1.7.0`** 仅支持 **Apple Silicon（M 系列）+ macOS 14.0+**；Intel Mac 或 macOS 12/13 请使用 legacy [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0)（universal，不含本地转写引擎）。安装包由 GitHub Actions 自动构建，**未签名、未公证**，首次打开如遇 Gatekeeper 拦截请按 [INSTALL.md](INSTALL.md#gatekeeper-放行) 放行（不要关闭 SIP 或 Gatekeeper）。
 
 ---
 
 ## 快速开始
 
-1. **下载安装包**：前往 [v1.6.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.6.0) 下载 **`D3200Bridge-Installer.pkg`**（同时安装 App 与虚拟麦克风驱动）。推荐一并下载 `SHA256SUMS.txt` 校验：
+1. **下载安装包**：前往 [v1.7.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.7.0) 下载 **`D3200Bridge-Installer.pkg`**（同时安装 App 与虚拟麦克风驱动）。推荐一并下载 `SHA256SUMS.txt` 校验：
    ```bash
    shasum -a 256 -c --ignore-missing SHA256SUMS.txt
    ```
@@ -38,11 +38,12 @@
 - **菜单栏常驻**：关窗隐藏到菜单栏继续工作，随时在菜单栏控制开始/暂停/结束录音与切换声场。
 
 ### 本地离线 & 云端语音转文字（可选，默认关闭）
-- **内置 Apple Silicon 本地 MLX 引擎（`pcm2text`）**：音频全程留在本机不上传外网；默认不启动、不下载模型，在「设置 → 语音转文字与热词」可按需一键下载 3 档开源模型：
+- **内置 Apple Silicon 本地 MLX 引擎（`pcm2text`）**：音频全程留在本机不上传外网；默认不启动、不下载模型，在「设置 → 语音转文字与热词」支持 **ModelScope（魔搭）与 Hugging Face 双源**一键下载（可按需切换下载源或自定义镜像）3 档开源模型：
   - **Qwen3-ASR-0.6B (8-bit)**（默认推荐，约 1.01 GB，支持热词）
   - **Qwen3-ASR-1.7B (8-bit)**（旗舰精度，约 2.47 GB，支持热词）
-  - **Whisper large-v3-turbo (8-bit)**（多语言，约 0.87 GB）
-- **实时流式 + 离线转写**：支持 App 按钮与录音豆实体按键实时流式转写，也支持对录音库中的历史音频随时发起离线转写。
+  - **Whisper large-v3 (6-bit)**（多语言离线推荐，约 1.27 GB）
+  - 支持为历史录音单独指定**离线转写模型**（例如实时用轻量模型、离线整段用更高精度模型）。
+- **实时流式 + 整段离线 / 批量 / 设备端转写**：支持 App 按钮与录音豆实体按键实时流式转写；关闭「录音时自动转写」不会清空服务配置，且录音中途开关转写自动保存已有文字、零丢字；支持详情页一键整段转写、本地录音库多选批量转写，以及对设备端录音直接「下载并转写」。
 - **云端与自定义服务**：内置火山引擎豆包、科大讯飞、通用 OpenAI 兼容（含 OpenAI、Groq、SiliconFlow、Together、Mistral、阿里云百炼等）与 `whisper.cpp`（`/inference`）预设，密钥隔离保存在系统 Keychain。
 
 ### 时间戳分段 & 自定义热词词典
@@ -50,8 +51,8 @@
 - **点击跳转播放**：点击任意时间戳直接跳转到对应位置播放并高亮当前段；支持切换时间戳显示、复制纯文本或带时间戳文本。
 - **热词词典与 CSV**：支持搜索、增删改、单条开关、批量粘贴与实时 UTF-8 2048 字节预算条；支持 **UTF-8 BOM CSV 导入 / 导出与模板导出**（Excel / Numbers 直接打开中文不乱码），实时与离线自动生效于 Qwen3-ASR。
 
-### 顺手的桌面体验与设备安全
-- **暖纸墨青 × 暖曜石深色主题**：支持「跟随系统 / 浅色 / 深色」即时切换与简体中文 / English 双语；设置页整理为 **通用与外观 / 音频与设备 / 语音转文字与热词 / 存储与诊断** 四大分组。
+### Apple macOS 风格桌面体验与设备安全
+- **原生 macOS 设计语言**：采用苹果原生中性浅色 × 深色 Aqua 调色板与系统蓝强调色、统一透明标题栏、macOS Source List 侧栏与 Grouped Inset 设置卡片，支持「跟随系统 / 浅色 / 深色」即时切换与简体中文 / English 双语；设置页整理为 **通用与外观 / 音频与设备 / 语音转文字与热词 / 存储与诊断** 四大分组。
 - **多设备防误绑**：扫描列表按信号强度排序，显示 MAC 尾号与「本机已绑定 / 未配对 / 已被其他设备绑定」状态；绝不静默抢连他人录音豆，手动连接他人已绑定设备需二次确认，重连自动核验序列号（SN）。
 - **Wi-Fi 一键导出 & 安全删除策略**：在「录音库 → 设备端」一键自动连接录音豆热点批量下载并自动恢复原 Wi-Fi（支持断点续传）；「用完删除设备录音」默认开启且只删除 App 发起并完整校验落盘的实时会话，设备按键独立录音一律保留。
 
@@ -81,7 +82,7 @@
 
 | 版本 | 适用设备与系统 | 说明 |
 |---|---|---|
-| **`v1.6.0`（最新）** | Apple Silicon（M 系列）+ **macOS 14.0+** | 内置 Swift MLX 本地转写、时间戳分段、热词 CSV、暗色模式 |
+| **`v1.7.0`（最新）** | Apple Silicon（M 系列）+ **macOS 14.0+** | ModelScope/HF 双源模型、整段批量/设备端离线转写、Apple macOS 风格界面 |
 | **[`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0)（Legacy）** | Intel Mac 或 **macOS 12 / 13**（universal） | 仅含蓝牙录音与虚拟麦克风，不含 `pcm2text` 本地转写 |
 
 普通用户通过 `.pkg` 安装不需要 Xcode 或 Flutter，仅安装/卸载驱动需要管理员密码；如需自行编译请看 [从源码构建](docs/install-from-source.md)。本项目仅支持 macOS。
@@ -105,7 +106,7 @@
 - **默认纯本地**：录音、设置、热词与文字稿均保存在本机沙箱容器（`~/Library/Containers/io.github.lionelsy.d3200bridge`），默认不联网、不上传任何音频。
 - **按需外连**：模型权重只在你主动点击下载时拉取；云端 ASR 只在你手动配置并触发转写/测试时发送音频。
 - **固件边界**：协议基于 **04.92** 基线，更高固件未验证；固件 03.56+ 绑定密钥认证尚未实现。
-- **测试边界**：本仓库离线单元测试与云端 CI（3,177 项 Flutter 测试 + 37 项引擎测试 + 静态与打包门禁）均通过；涉及具体机型硬件、macOS 14/15 实机与长时间 30 分钟 soak 仍受硬件环境边界约束。安全威胁模型与漏洞私下报告请见 [SECURITY.md](SECURITY.md)（[GitHub Security Advisories](https://github.com/lionelsy/d3200-bridge/security/advisories/new)）。
+- **测试边界**：本仓库离线单元测试与云端 CI（3,222 项 Flutter 测试 + 37 项引擎测试 + 静态与打包门禁）均通过；涉及具体机型硬件、macOS 14/15 实机与长时间 30 分钟 soak 仍受硬件环境边界约束。安全威胁模型与漏洞私下报告请见 [SECURITY.md](SECURITY.md)（[GitHub Security Advisories](https://github.com/lionelsy/d3200-bridge/security/advisories/new)）。
 
 ---
 

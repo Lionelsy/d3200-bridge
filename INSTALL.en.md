@@ -9,7 +9,7 @@
 ## 1. Before You Install
 
 - **System requirements:**
-  - Latest **`v1.6.0`** (recommended): **Apple Silicon + macOS 14.0+**
+  - Latest **`v1.7.0`** (recommended): **Apple Silicon + macOS 14.0+**
   - Intel Mac or macOS 12/13: use the legacy universal [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) release (no local MLX engine)
 - **No developer tools needed:** Installing from `.pkg` does not require Xcode, Flutter, or Swift — only an admin password for the virtual audio driver.
 - **Quit any older version first:** Quit `D3200 Bridge` from the menu bar (or run `osascript -e 'quit app "D3200 Bridge"'`).
@@ -17,9 +17,9 @@
 
 ---
 
-## 2. Download & Install (`v1.6.0`)
+## 2. Download & Install (`v1.7.0`)
 
-Download from [v1.6.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.6.0):
+Download from [v1.7.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.7.0):
 
 - **`D3200Bridge-Installer.pkg`** — all-in-one installer (`D3200 Bridge.app` + `D3200Mic.driver`, recommended)
 - **`D3200Mic-Driver.pkg`** — standalone driver installer (for repairing/reinstalling the virtual mic only)
@@ -74,11 +74,11 @@ Because the `.pkg` is unsigned/not notarized and the app/driver are ad-hoc signe
 
 Open **Settings** from the bottom-left sidebar:
 
-- **General & Appearance:** Theme (**System / Light / Dark**), language (**System / Simplified Chinese / English**), launch at login, in-app alerts.
+- **General & Appearance:** Apple macOS Light / Dark Aqua theme (**System / Light / Dark**), language (**System / Simplified Chinese / English**), launch at login, in-app alerts.
 - **Audio & Device:** Four sound profiles (`Off` / `Close` / `Collar` / `Far`), 3-second mic check, default-input guard (stops Bluetooth headsets from hijacking your mic), one-click Wi-Fi hotspot join & auto-transfer.
 - **Speech & Hotwords:**
-  - Switch between **Off / Local model / Cloud & custom** and toggle **Auto-transcribe while recording**.
-  - **Local models:** Download Qwen3-ASR-0.6B (recommended), Qwen3-ASR-1.7B, or Whisper large-v3-turbo; all local audio stays on-device.
+  - Switch between **Off / Local model / Cloud & custom** and independently toggle **Auto-transcribe while recording** (turning it off preserves mid-take text and keeps manual/batch offline transcription available).
+  - **Local models:** Download Qwen3-ASR-0.6B (recommended), Qwen3-ASR-1.7B, or Whisper large-v3 from ModelScope or Hugging Face, with an optional dedicated offline transcription model; all local audio stays on-device.
   - **Hotword dictionary:** Add/edit/toggle/batch-paste terms, track the live 2,048-byte UTF-8 budget bar, export a sample CSV template, and import/export UTF-8 BOM CSV (used by Qwen3-ASR).
 - **Storage & Diagnostics:** Auto-delete device recordings (on by default; only removes verified app-started sessions and never deletes hardware-button takes), optional WAV copies (off by default), local folders, sanitized diagnostics bundle export, and bridge logs.
 
@@ -129,5 +129,5 @@ Open **Settings** from the bottom-left sidebar:
 
 ## 8. Limits & Licensing
 
-- **Boundaries:** `v1.6.0` passes full offline unit tests and cloud CI, which does not replace hardware verification on every macOS 14/15 machine or a 30-minute soak test. Protocol baseline is firmware 04.92; 03.56+ bind-key auth is not implemented.
-- **License summary:** Original code & docs are MIT; upstream `soundcore-manager/` remains MIT; buildable driver code & build files in `blackhole-src/` are **GPL-3.0-only** (upstream docs and brand assets are not relicensed), and each Release ships the matching frozen source archive (`D3200Bridge-1.6.0-source.tar.gz`) plus full license texts. All software dependencies use OSI-approved open-source licenses; icons and brand images belong to their respective owners. See [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD-PARTY.md](THIRD-PARTY.md).
+- **Boundaries:** `v1.7.0` passes full offline unit tests and cloud CI, which does not replace hardware verification on every macOS 14/15 machine or a 30-minute soak test. Protocol baseline is firmware 04.92; 03.56+ bind-key auth is not implemented.
+- **License summary:** Original code & docs are MIT; upstream `soundcore-manager/` remains MIT; buildable driver code & build files in `blackhole-src/` are **GPL-3.0-only** (upstream docs and brand assets are not relicensed), and each Release ships the matching frozen source archive (`D3200Bridge-1.7.0-source.tar.gz`) plus full license texts. All software dependencies use OSI-approved open-source licenses; icons and brand images belong to their respective owners. See [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD-PARTY.md](THIRD-PARTY.md).

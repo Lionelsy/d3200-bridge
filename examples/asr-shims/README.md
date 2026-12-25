@@ -7,7 +7,7 @@ whisper.cpp、mlx-whisper 是各自的第三方项目，需自行安装，遵循
 
 App 另有内置本地转写引擎（独立 Swift MLX helper `pcm2text`，arm64 / macOS 14.0+，随包
 `Cmlx.framework` 与 `libswiftCompatibilitySpan.dylib`；用户按需下载 3 档 `mlx-community`
-MLX safetensors 模型目录，约 0.87–2.47 GB，默认不启动、不下载权重，见根
+MLX safetensors 模型目录，约 1.01–2.47 GB，默认不启动、不下载权重，见根
 [README.md](../../README.md) 与 [engine/README.md](../../engine/README.md)）；
 本目录不是该实现的一部分，也不随安装包打包。
 

@@ -2,7 +2,7 @@
 
 本文是维护者发布 **D3200 Bridge** 的操作说明。GitHub Releases 资产统一由 `.github/workflows/release.yml` 从冻结 tag/SHA 构建并上传至 **Draft Release**，再由维护者人工核验后手动点击 **Publish release**（绝不自动发布，不上传本机 `dist/`，不配置 Apple Developer ID 签名或公证）。
 
-- **当前最新已发布版本**：**`v1.6.0`**（`1.6.0+17`，提交 `42d5f6eb`，2026-12-25 发布为 Latest，Apple Silicon / macOS 14.0+；`macOS CI` Run `51642907425` 9m25s、`release.yml` Run `51644923528` 13m32s，14/14 资产，`D3200Bridge-Installer.pkg` 23,823,626 字节）。
+- **当前版本**：当前源码 `1.7.0+18` 准备发布 **`v1.7.0`**（Apple Silicon / macOS 14.0+）；最近已发布版本为 **`v1.6.0`**（`1.6.0+17`，提交 `42d5f6eb`，2026-12-25 发布为 Latest；`macOS CI` Run `51642907425` 9m25s、`release.yml` Run `51644923528` 13m32s，14/14 资产，`D3200Bridge-Installer.pkg` 23,823,626 字节）。
 - **历史已发布版本**：`v1.5.0`（`dfade6b`）、`v1.4.0`（`a30abf7`）及面向 Intel Mac / macOS 12–13 的 legacy `v1.3.0`（`f3fab08`，universal）。已发布 tag 永不移动。
 
 ---

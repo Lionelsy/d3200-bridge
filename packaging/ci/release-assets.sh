@@ -312,7 +312,7 @@ verify_release_dir() { # <assets-dir> <source-sha> <release-tag>
     "pcm2text" \
     "MLX" \
     "safetensors" \
-    "0.87–2.47 GB" \
+    "1.01–2.47 GB" \
     "arm64" \
     "macOS 14" \
     "模型权重" \

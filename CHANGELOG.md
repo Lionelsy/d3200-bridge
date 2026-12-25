@@ -12,12 +12,12 @@
 
 - 首个公开版本是 **1.1.5**，源码版本 `1.1.5+7`（`soundcore-manager/pubspec.yaml` 的
   `version`）。
-- 当前源码与已发布最新版本是 **`v1.6.0`**（源码 `1.6.0+17`，提交 `42d5f6eb`，2026-12-25
-  发布为 Latest；目标平台为 Apple Silicon（arm64）与 macOS 14.0+）。云端发布验证全绿：
-  新版分流 `macOS CI` Run `51642907425`（4/4，9m25s）与一键 Draft `release.yml` Run
-  `51644923528`（2/2，13m32s），14/14 资产校验并上传，`D3200Bridge-Installer.pkg`
-  23,823,626 字节，随后人工复核发布。
-- 历史已发布版本：`v1.5.0`（`1.5.0+16`，提交 `dfade6b`）、`v1.4.0`（`1.4.0+15`，提交
+- 当前源码版本是 **`1.7.0+18`**（准备发布为 **`v1.7.0`**，目标平台为 Apple Silicon
+  （arm64）与 macOS 14.0+）；此前已发布的最新版本为 `v1.6.0`（源码 `1.6.0+17`，提交
+  `42d5f6eb`，2026-12-25 发布为 Latest，云端 `macOS CI` Run `51642907425` 与
+  `release.yml` Run `51644923528` 全绿，14/14 资产，`D3200Bridge-Installer.pkg`
+  23,823,626 字节）。
+- 更早的已发布版本：`v1.5.0`（`1.5.0+16`，提交 `dfade6b`）、`v1.4.0`（`1.4.0+15`，提交
   `a30abf7`，均 arm64 / macOS 14.0+）以及面向 Intel Mac 与 macOS 12/13 的 legacy 版本
   `v1.3.0`（`1.3.0+14`，提交 `f3fab08`，universal / macOS 12.0+，不含 `pcm2text`）。已发布
   tag 均不可移动。
@@ -27,6 +27,62 @@
   等硬件行为的变化，在真机验收前不会写成“已验证”。
 
 ## [Unreleased]
+
+## [1.7.0+18] — 2026-12-25
+
+`1.7.0+18` 准备发布为 tag `v1.7.0`（目标平台为 Apple Silicon（arm64）与 macOS 14.0+）。
+本轮聚焦 ModelScope + Hugging Face 双源模型下载、`Whisper large-v3` 替换升级与可选独立
+离线模型、历史/批量/设备端整段离线转写工作流、语音转文字开关解耦与中途开关零丢字修复，
+以及参考 Apple macOS 设计语言的工作台全面界面焕新。
+
+### Added
+
+- **ModelScope（魔搭）+ Hugging Face 双源下载与下载源偏好**：为 3 档内置 MLX 模型目录
+  固定 ModelScope 与 Hugging Face 双源提交修订与逐文件字节数 / SHA-256；设置页与模型管理
+  弹窗新增下载源选择（自动 / 魔搭 ModelScope / Hugging Face / 自定义镜像），默认自动按网络
+  可达性回退并支持代理回退与 `HTTP 200` + `Content-Range` 断点续传校验。
+- **独立「离线转写模型」配置**：本地模型模式新增可选 `offlineModelId`（默认跟随实时模型），
+  允许在实时录音使用轻量模型的同时，为已保存录音的整段离线转写指定更高精度模型（例如
+  `Whisper large-v3` 或 `Qwen3-ASR-1.7B`）；实时录音进行中自动保护当前实时模型不被抢占。
+- **整段离线与批量/设备端转写工作流**：
+  - 录音详情页无文稿空态新增显著的「转写这段录音」按钮，阅读工具栏新增「重新转写」入口，
+    直观显示当前生效的离线转写服务与模型；
+  - 本地录音库多选新增串行批量转写（`BatchProgressKind.localTranscribe`），提供顶部进度条、
+    随时停止、默认跳过已有文稿或选择覆盖重转，以及失败重试；
+  - 设备端录音列表与详情新增「下载并转写」，自动将录音豆文件拉取到本地后衔接整段离线转写。
+
+### Changed
+
+- **精选本地模型目录升级为 `Whisper large-v3`**：将 3 档精选模型中的多语言档位由旧
+  `Whisper large-v3-turbo`（~0.87 GB）升级替换为 **`Whisper large-v3`**（`mlx-community/whisper-large-v3-asr-8bit`，
+  上游 `config.json` 6-bit 量化，MIT，12 文件约 1.27 GB），与 `Qwen3-ASR-0.6B`（8-bit，
+  ~1.01 GB，Apache-2.0）、`Qwen3-ASR-1.7B`（8-bit，~2.47 GB，Apache-2.0）组成 3 档精选目录
+  （单档体积约 1.01–2.47 GB）；旧目录或旧配置中的 `whisper-large-v3-turbo-asr-8bit` 安全降级并
+  提示升级，不干扰现有模型。
+- **Apple macOS 设计语言工作台界面焕新**：
+  - 主窗口启用原生统一透明标题栏（`.fullSizeContentView`、`titleVisibility = .hidden`、
+    `titlebarAppearsTransparent = true`）并全界面对齐左上角交通灯安全区；
+  - 语义主题升级为 Apple macOS 中性浅色（`#F5F5F7` / `#ECECEF` / `#FFFFFF` + System Blue
+    `#0066CC` / System Red `#D70015`）与深色 Aqua（`#1C1C1E` / `#242426` / `#2C2C2E` +
+    `#52A9FF` / `#FF5E57`，零纯黑），全量浅/深色文字与表面组合满足 WCAG AA ≥ 4.5:1；
+  - 左侧导航升级为 macOS Source List 风格与底部可点击设备状态卡，去除冗余状态胶囊；设置页改用
+    Grouped Inset 分组卡片、macOS 凹陷分段控件与苹果胶囊开关；录音列表、实时录音 hero、文稿
+    阅读页与播放器同步精修；原生菜单栏面板（`MenuBarPopover`）保持不变。
+- **语音转文字开关与已选服务解耦**：`asr_profiles.json`（schema 2）新增向后兼容的可选字段
+  `autoTranscribe`；关闭「录音时自动转写」不再清除 `activeProfileId`，也不阻断历史录音与
+  设备端录音的手动/批量离线转写。
+
+### Fixed
+
+- **录音中途关闭/重开语音转文字不丢历史文字**：实时录音中关闭语音转文字前，先将当前已产出
+  的实时草稿与分段完整提交落盘；同一段录音中途重新开启后，自动承接已保存文稿前缀并只拼接
+  后续增量转写结果，彻底消除关闭再开导致的文字丢失。
+
+验证边界：本地已通过 `flutter analyze`（0 issues）、`flutter test --concurrency=3`（3,222
+项通过 / 0 失败）、原生 `xcodebuild test`（RunnerTests 通过）、`packaging/verify.sh
+--require-shellcheck`（60/60 PASS）及全量本地安装包 `packaging/verify.sh --deployable`
+（125/125 PASS）。涉及具体硬件行为（BLE 绑定/电量、设备按键录音、自动删除、Wi-Fi 导出/热点、
+驱动安装/重载、30 分钟 soak、macOS 14/15 实机与真实模型下载转写）仍按硬件验证边界处理。
 
 ## [1.6.0+17] — 2026-12-25
 
