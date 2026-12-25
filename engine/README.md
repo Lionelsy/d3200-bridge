@@ -237,7 +237,7 @@ Multipart fields:
   sentences without CJK characters are unchanged.
 
 - `timestamps`: optional (`1` / `true` enables pause-based offline VAD
-  segmentation with ~700 ms pause splits and ≤30 s segments; omitted or `0`
+  segmentation with ~700 ms pause splits and <= 30 s segments; omitted or `0`
   keeps single-chunk/default VAD behavior for low-latency live/draft requests).
 - `X-D3200-Priority` header: optional request priority (`live` > `draft` >
   `offline`, default `offline`). Offline multi-chunk requests yield between
