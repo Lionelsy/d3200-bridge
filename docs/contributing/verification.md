@@ -1,6 +1,6 @@
 # 验证门禁 / Verification gates
 
-[文档索引 / Documentation index](../README.md) · [架构 / Architecture](../architecture.md) · [从源码构建 / Build from source](../install-from-source.md) · [安装与迁移 / Install and upgrade](../INSTALL.md)
+[文档索引 / Documentation index](../README.md) · [架构 / Architecture](../architecture.md) · [从源码构建 / Build from source](../install-from-source.md) · [安装与迁移 / Install and upgrade](../../INSTALL.md)
 
 本文件规定哪类改动跑哪个门禁、什么才算绿、什么必须记为 blocked。除显式写了 `cd` 的步骤外，命令都在仓库根目录执行。事实以仓库当前内容为准。
 This file defines which gate covers which change, what counts as green, and what must be recorded as blocked. Run commands from the repository root unless a `cd` is shown; the repository is the source of truth.

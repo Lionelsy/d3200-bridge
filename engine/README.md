@@ -236,9 +236,18 @@ Multipart fields:
   query marks such as `https://a.b/path?` are left unchanged. Lines or
   sentences without CJK characters are unchanged.
 
+- `timestamps`: optional (`1` / `true` enables pause-based offline VAD
+  segmentation with ~700 ms pause splits and ≤30 s segments; omitted or `0`
+  keeps single-chunk/default VAD behavior for low-latency live/draft requests).
+- `X-D3200-Priority` header: optional request priority (`live` > `draft` >
+  `offline`, default `offline`). Offline multi-chunk requests yield between
+  chunks when a `live` request arrives; `draft` requests fail fast (`503`) when
+  busy so they never block live speech.
+
 Responses:
 
-- Success: `{"text":"..."}`.
+- Success: `{"text":"..."}` (when `timestamps=1` is requested, also includes
+  `"segments":[{"start_ms":...,"end_ms":...,"text":"..."}]`).
 - Partial backend notice: `{"text":"...","truncated":true,"notice":"..."}`
   and the `inference` log line includes the same `truncated`/`notice` fields.
 - Failure: JSON `{"error":"..."}` with status 400, 401, 404, 405, 408, 413,
@@ -262,9 +271,9 @@ Responses:
 - After `401`, only already-available bytes are discarded without blocking.
   After 404/405/503/health early responses, a small unread body (<= 4 MiB, no
   `Expect`/`Transfer-Encoding`) is drained for up to 1000 ms.
-- Worker pool: 16 worker threads with a 64-connection accept queue; overflow
+- Worker pool: 4 worker threads with a 64-connection accept queue; overflow
   connections are closed. Network I/O is concurrent across connections while
-  model inference is serialized with a mutex.
+  model inference is scheduled by priority (`live` > `draft` > `offline`).
 - Token comparison is constant-time over UTF-8 bytes.
 
 ### Audio chunking (VAD)

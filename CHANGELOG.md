@@ -12,21 +12,15 @@
 
 - 首个公开版本是 **1.1.5**，源码版本 `1.1.5+7`（`soundcore-manager/pubspec.yaml` 的
   `version`）。
-- 当前源码版本是 `1.6.0+17`（同一 `version` 字段），准备中的发布 tag 为 `v1.6.0`
-  （尚未创建、尚未推送、尚未发布；目标平台为 Apple Silicon（arm64）与 macOS 14.0+），
-  发布前需按 `docs/RELEASING.md` 创建并推送该 tag；未发布前不得把它当作现有 Release。
-- 已发布版本 `v1.5.0`（提交 `dfade6b`，对应源码 `1.5.0+16`，2026-12-24 发布为 Latest；目标
-  平台为 Apple Silicon（arm64）与 macOS 14.0+）的未签名二进制 Release 由 GitHub Actions
-  从该冻结 tag/SHA 构建（上传 Draft 后由维护者人工复核并手动发布；见下）。发布验证全绿：
-  `macOS CI` Run `51542066046`、候选构建 Run `51545978606`（13m26s）、Draft 上传 Run
-  `51548520184`；14/14 资产校验并上传，`D3200Bridge-Installer.pkg` 23,724,180 字节。
-- 已发布版本 `v1.4.0`（提交 `a30abf7`，对应源码 `1.4.0+15`，2026-12-23 发布为 Latest；
-  目标平台为 Apple Silicon（arm64）与 macOS 14.0+；`macOS CI` Run `51307652941`、
-  `Release build` Run `51323086459`、`Release upload` Run `51334611100` 均通过，14 个资产）
-  的未签名二进制 Release 由 GitHub Actions 从该冻结 tag/SHA 构建。面向 Intel Mac 与
-  macOS 12/13 的 legacy 发布 tag `v1.3.0`（提交 `f3fab08`，对应源码 `1.3.0+14`）为
-  universal、macOS 12.0+，不含 `pcm2text`。`v1.5.0`、`v1.4.0` 与 `v1.3.0` 三个 tag 均已
-  存在且不可移动；准备中的 `v1.6.0` tag 尚未创建。
+- 当前源码与已发布最新版本是 **`v1.6.0`**（源码 `1.6.0+17`，提交 `42d5f6eb`，2026-12-25
+  发布为 Latest；目标平台为 Apple Silicon（arm64）与 macOS 14.0+）。云端发布验证全绿：
+  新版分流 `macOS CI` Run `51642907425`（4/4，9m25s）与一键 Draft `release.yml` Run
+  `51644923528`（2/2，13m32s），14/14 资产校验并上传，`D3200Bridge-Installer.pkg`
+  23,823,626 字节，随后人工复核发布。
+- 历史已发布版本：`v1.5.0`（`1.5.0+16`，提交 `dfade6b`）、`v1.4.0`（`1.4.0+15`，提交
+  `a30abf7`，均 arm64 / macOS 14.0+）以及面向 Intel Mac 与 macOS 12/13 的 legacy 版本
+  `v1.3.0`（`1.3.0+14`，提交 `f3fab08`，universal / macOS 12.0+，不含 `pcm2text`）。已发布
+  tag 均不可移动。
 - 公开历史从全新的单一根提交开始；此前只在本地出现过的版本与构建记录不在公开历史中，
   所以不列旧版本条目或提交号。
 - 本文件只记录代码与构建层面的变化。涉及 BLE 配对/电量、设备按键录音、自动删除、驱动重载
@@ -36,13 +30,10 @@
 
 ## [1.6.0+17] — 2026-12-25
 
-`1.6.0+17` 为准备中的 `v1.6.0` 发布版本（tag 尚未创建、尚未推送、尚未发布；发布前需按
-`docs/RELEASING.md` 创建并推送 tag）：`soundcore-manager/pubspec.yaml` 为 `1.6.0+17`，
-目标平台为 Apple Silicon（arm64）与 macOS 14.0+。本轮汇总自 `dfade6b` 以来的 5 笔改动：
-转写时间戳与文字分段、自定义热词词典与 CSV 导入导出、Warm Editorial & Obsidian Studio
-语义主题与暗色模式、四分组设置页与界面细节打磨、多设备 BLE 绑定安全与详情页导航修复，
-以及 `packaging/` 与 GitHub Actions 的深度精简。以下只记录代码、测试与构建层面的变化；
-已验证范围与待验证边界见文末。
+`1.6.0+17` 已发布为 tag `v1.6.0`（提交 `42d5f6eb`，2026-12-25 发布为 Latest；目标平台为
+Apple Silicon（arm64）与 macOS 14.0+）。本轮汇总转写时间戳与文字分段、自定义热词词典与
+CSV 导入导出、Warm Editorial & Obsidian Studio 语义主题与暗色模式、四分组设置页与界面
+细节打磨、多设备 BLE 绑定安全与详情页导航修复，以及 `packaging/` 与 GitHub Actions 精简。
 
 ### Added
 
@@ -104,13 +95,12 @@
   自动打开的实时详情页在录音与转写均结束且无待完成 live final、无本地/实时转写或播放任务
   后自动返回主界面，手动打开的详情页保持原位。
 
-验证边界：本地离线测试 3,177 项（另有 1 项既有 skipped）、引擎测试 37 项、
-`bash packaging/verify.sh --require-shellcheck` 60/60、版本号升级前同一代码的本地构建产物
-`bash packaging/verify.sh --deployable` 125/125 通过（提交后需按 1.6.0+17 重编 `dist/`
-再验收）。云端新版 `ci.yml`、`release.yml`（含 Draft 上传）尚未在 GitHub Actions 实际运行；
-真实硬件端到端（BLE 绑定/电量、设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、
-30 分钟 soak、macOS 14/15 实机）仍未验证；已发布 `v1.5.0`、`v1.4.0` 与 `v1.3.0` tag 及
-Release 资产保持不变。
+验证边界：云端 `macOS CI` Run `51642907425`（4/4，9m25s，含 3,177 项 Flutter 测试、37 项
+引擎测试、桥接/驱动宿主测试与 `verify.sh --require-shellcheck` 60/60）及一键 Draft
+`release.yml` Run `51644923528`（2/2，13m32s，14/14 资产，`D3200Bridge-Installer.pkg`
+23,823,626 字节）均已全绿通过并由维护者人工 Publish。涉及具体硬件行为（BLE 绑定/电量、
+设备按键录音、自动删除、Wi-Fi 导出/热点、驱动安装/重载、30 分钟 soak、macOS 14/15
+实机）仍按硬件验证边界处理。
 
 ## [1.5.0+16] — 2026-12-24
 
