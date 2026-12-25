@@ -18,6 +18,15 @@ abstract final class AsrLocalEngineProfile {
   static String modelIdOf(AsrProfile profile) =>
       AsrLocalEngineOptions.modelIdOf(profile);
 
+  static TranscriptionModelDownloadSource downloadSourceOf(AsrProfile profile) =>
+      AsrLocalEngineOptions.downloadSourceOf(profile);
+
+  static String? offlineModelIdOf(AsrProfile profile) =>
+      AsrLocalEngineOptions.offlineModelIdOf(profile);
+
+  static String effectiveOfflineModelIdOf(AsrProfile profile) =>
+      AsrLocalEngineOptions.effectiveOfflineModelIdOf(profile);
+
   static bool hasCatalogModel(AsrProfile profile) =>
       TranscriptionModelCatalog.byId(modelIdOf(profile)) != null;
 
@@ -90,10 +99,28 @@ extension _AsrServiceLocalEngine on AsrService {
       TranscriptionEngineService.instance;
 
   Future<_LocalEngineResolution> _resolveLocalEngineProfile(
-    AsrProfile profile,
-  ) async {
-    final modelId = AsrLocalEngineProfile.modelIdOf(profile);
-    final model = TranscriptionModelCatalog.byId(modelId);
+    AsrProfile profile, {
+    bool forOffline = false,
+  }) async {
+    final primaryModelId = AsrLocalEngineProfile.modelIdOf(profile);
+    var modelId = primaryModelId;
+    if (forOffline) {
+      final dedicatedOfflineId = AsrLocalEngineProfile.offlineModelIdOf(
+        profile,
+      );
+      if (dedicatedOfflineId != null && dedicatedOfflineId != primaryModelId) {
+        if (_localEngineKeepReadyCount > 0) {
+          _log(
+            '[ASR] live recording active; keeping live model $primaryModelId '
+            'for offline transcription instead of switching to '
+            '$dedicatedOfflineId',
+          );
+        } else {
+          modelId = dedicatedOfflineId;
+        }
+      }
+    }
+    var model = TranscriptionModelCatalog.byId(modelId);
     if (model == null) {
       _log('[ASR] local engine profile names an unknown catalog model');
       return const _LocalEngineResolution.failure(
@@ -105,6 +132,27 @@ extension _AsrServiceLocalEngine on AsrService {
       modelDirectory = await _localModelStore.readyDirectory(model);
     } catch (_) {
       modelDirectory = null;
+    }
+    if (forOffline &&
+        model.id != primaryModelId &&
+        _localEngineKeepReadyCount > 0) {
+      // A live take began holding the local engine while we were checking disk;
+      // fall back to the primary live model so we never restart the helper mid-take.
+      _log(
+        '[ASR] live recording started during offline resolution; '
+        'keeping live model $primaryModelId',
+      );
+      model = TranscriptionModelCatalog.byId(primaryModelId);
+      if (model == null) {
+        return const _LocalEngineResolution.failure(
+          AsrErrorKeys.localModelMissing,
+        );
+      }
+      try {
+        modelDirectory = await _localModelStore.readyDirectory(model);
+      } catch (_) {
+        modelDirectory = null;
+      }
     }
     if (modelDirectory == null) {
       _log('[ASR] local engine model is not ready');
@@ -135,6 +183,7 @@ extension _AsrServiceLocalEngine on AsrService {
         baseUrl: baseUrl,
         options: <String, Object?>{
           ...profile.options,
+          AsrLocalEngineOptions.optionModelId: model.id,
           AsrLocalEngineOptions.optionLocalEngineToken: token,
         },
       );
@@ -166,6 +215,14 @@ extension _AsrServiceLocalEngine on AsrService {
     final active = _runtimeActiveProfile;
     if (active == null || active.id != original.id) return;
     if (!AsrLocalEngineProfile.sameLaunchParams(active, original)) return;
+    if (!AsrLocalEngineProfile.sameLaunchParams(active, runtime)) {
+      // Offline transcription switched the helper to a dedicated offline
+      // model: drop the cached primary runtime so the next live take or probe
+      // restarts the helper with the primary model.
+      _localRuntimeProfile = null;
+      _endpoint = null;
+      return;
+    }
     _localRuntimeProfile = runtime;
     _endpoint = AsrEndpoint.tryParse(runtime.baseUrl);
   }

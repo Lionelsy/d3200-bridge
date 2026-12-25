@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 typedef _ExpectedModel = ({
   String repo,
   String revision,
+  String modelScopeRevision,
   String family,
   String quant,
   String license,
@@ -24,6 +25,7 @@ const Map<String, _ExpectedModel> _expectedModels = <String, _ExpectedModel>{
   'qwen3-asr-0.6b-8bit': (
     repo: 'mlx-community/Qwen3-ASR-0.6B-8bit',
     revision: '89e96d92ba34aca20b3e29fb10cc284097d1219f',
+    modelScopeRevision: '54e4c7130621e78fd227cf3a49893c670d9057f1',
     family: 'qwen3_asr',
     quant: '8bit',
     license: 'Apache-2.0',
@@ -86,6 +88,7 @@ const Map<String, _ExpectedModel> _expectedModels = <String, _ExpectedModel>{
   'qwen3-asr-1.7b-8bit': (
     repo: 'mlx-community/Qwen3-ASR-1.7B-8bit',
     revision: 'a8379a2e2f9e313c9292cdf1af4055ab56d50d55',
+    modelScopeRevision: '579e237ce6ec925252973afe835d2f98a138602f',
     family: 'qwen3_asr',
     quant: '8bit',
     license: 'Apache-2.0',
@@ -145,35 +148,36 @@ const Map<String, _ExpectedModel> _expectedModels = <String, _ExpectedModel>{
       ),
     ],
   ),
-  'whisper-large-v3-turbo-asr-8bit': (
-    repo: 'mlx-community/whisper-large-v3-turbo-asr-8bit',
-    revision: 'f0fca477e0a885ef4a61088d6cbbc8fc25e53268',
+  'whisper-large-v3-asr-8bit': (
+    repo: 'mlx-community/whisper-large-v3-asr-8bit',
+    revision: '312652b62e45bb72b92e30270e9593f681a3b774',
+    modelScopeRevision: '0072babc968b6ee0a4b35387f2ae7ded55a41285',
     family: 'whisper',
-    quant: '8bit',
+    quant: '6bit',
     license: 'MIT',
     supportsContext: false,
     isoLanguageCodes: false,
     needsPunctuationFix: true,
-    minRamMb: 2048,
+    minRamMb: 3072,
     tier: 'multilingual',
     recommended: false,
     languages: <String>['99 languages'],
-    totalBytes: 868345830,
+    totalBytes: 1265830720,
     files: <(String, int, String)>[
       (
         'model.safetensors',
-        863658987,
-        '9564a6a5d66637e9207234f6c17ea583162c4edc35fd44a087e37768bf5ffc5b',
+        1261290490,
+        'd58c595290b277bd7e5f3ac8922aa9275cd8bdf1de903e8448daab5a93dbdefd',
       ),
       (
         'model.safetensors.index.json',
-        68118,
-        'e7e2059e00a17e2964de92c47aaf1475bdc9edab8937a578bc21cb6a6f01d37a',
+        151184,
+        'b77404376b7106f830263e1ffb3b700e2151c52afcc886d5f994149bb017b028',
       ),
       (
         'tokenizer.json',
-        2710337,
-        '297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd',
+        2480617,
+        '6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca',
       ),
       (
         'vocab.json',
@@ -197,18 +201,18 @@ const Map<String, _ExpectedModel> _expectedModels = <String, _ExpectedModel>{
       ),
       (
         'config.json',
-        1506,
-        '9a0fa244c2ddc59048da5da250655c20cdc5c161204feaae7298d98e9ed838bb',
+        1530,
+        '945e2a85d9e387480ff2fc80101d08d3eecbfc5aa2a2162568f1318c14b201cc',
       ),
       (
         'generation_config.json',
-        3772,
-        'cce11bfe3aaa6ae9e072ea2637caaec8795e68d9b67e655a5af16ee509681a4c',
+        3903,
+        'fbdfa70135de9b1d31553393f14e80aaeb1936ea36576b2ba864055943c09d23',
       ),
       (
         'special_tokens_map.json',
-        2186,
-        'baea4ea09372eb4fca86b4e4346139fd73cb807d5087e9de0948e971739c3e74',
+        2072,
+        '1c70773c078cb2ca96e0fcff113102f1d3e2b1504272c3bb63b035d4a6700d87',
       ),
       (
         'tokenizer_config.json',
@@ -227,7 +231,7 @@ const Map<String, _ExpectedModel> _expectedModels = <String, _ExpectedModel>{
 const List<String> _expectedOrder = <String>[
   'qwen3-asr-0.6b-8bit',
   'qwen3-asr-1.7b-8bit',
-  'whisper-large-v3-turbo-asr-8bit',
+  'whisper-large-v3-asr-8bit',
 ];
 
 void main() {
@@ -265,6 +269,10 @@ void main() {
       expect(TranscriptionModelCatalog.byId('missing'), isNull);
       expect(TranscriptionModelCatalog.byId(''), isNull);
       expect(TranscriptionModelCatalog.byId('qwen3-asr-0.6b-q4km'), isNull);
+      expect(
+        TranscriptionModelCatalog.byId('whisper-large-v3-turbo-asr-8bit'),
+        isNull,
+      );
       for (final model in TranscriptionModelCatalog.models) {
         expect(TranscriptionModelCatalog.byId(model.id), same(model));
       }
@@ -342,35 +350,136 @@ void main() {
       },
     );
 
-    test('every model pins its URLs to the exact commit revision', () {
-      for (final model in TranscriptionModelCatalog.models) {
-        expect(model.sources, hasLength(1));
-        final source = model.sources.single;
-        expect(source.kind, TranscriptionModelSourceKind.huggingFace);
-        expect(source.repo, model.repo);
-        expect(source.revision, model.revision);
-        expect(source.path, isEmpty);
-        expect(source.baseUrl, 'https://huggingface.co');
-        expect(
-          source.url,
-          'https://huggingface.co/${model.repo}/resolve/${model.revision}/',
-        );
-        expect(model.sourceUrls, hasLength(model.files.length));
-        for (var i = 0; i < model.files.length; i++) {
-          final file = model.files[i];
-          final expectedUrl =
-              'https://huggingface.co/${model.repo}/resolve/'
-              '${model.revision}/${file.path}';
-          expect(source.urlFor(file.path), expectedUrl);
-          expect(model.sourceUrls[i], expectedUrl);
-          expect(model.sourceUrls[i], isNot(contains('/resolve/main/')));
-          expect(model.sourceUrls[i], isNot(contains('/resolve/master/')));
-          expect(Uri.parse(model.sourceUrls[i]).isAbsolute, isTrue);
+    test(
+      'every model pins both Hugging Face and ModelScope URLs to exact revisions',
+      () {
+        final revisionPattern = RegExp(r'^[0-9a-f]{40}$');
+        for (final model in TranscriptionModelCatalog.models) {
+          final expected = _expectedModels[model.id]!;
+          expect(model.sources, hasLength(2));
+          final hf = model.sources[0];
+          final ms = model.sources[1];
+
+          expect(hf.kind, TranscriptionModelSourceKind.huggingFace);
+          expect(hf.repo, model.repo);
+          expect(hf.revision, model.revision);
+          expect(hf.path, isEmpty);
+          expect(hf.baseUrl, 'https://huggingface.co');
           expect(
-            Uri.parse(model.sourceUrls[i]).path,
-            '/${model.repo}/resolve/${model.revision}/${file.path}',
+            hf.url,
+            'https://huggingface.co/${model.repo}/resolve/${model.revision}/',
           );
+
+          expect(ms.kind, TranscriptionModelSourceKind.modelScope);
+          expect(ms.repo, model.repo);
+          expect(ms.revision, expected.modelScopeRevision);
+          expect(revisionPattern.hasMatch(ms.revision), isTrue);
+          expect(ms.path, isEmpty);
+          expect(ms.baseUrl, 'https://modelscope.cn');
+          expect(
+            ms.url,
+            'https://modelscope.cn/models/${model.repo}/resolve/'
+            '${expected.modelScopeRevision}/',
+          );
+
+          expect(model.sourceUrls, hasLength(model.files.length * 2));
+          for (var i = 0; i < model.files.length; i++) {
+            final file = model.files[i];
+            final expectedHfUrl =
+                'https://huggingface.co/${model.repo}/resolve/'
+                '${model.revision}/${file.path}';
+            final expectedMsUrl =
+                'https://modelscope.cn/models/${model.repo}/resolve/'
+                '${expected.modelScopeRevision}/${file.path}';
+            expect(hf.urlFor(file.path), expectedHfUrl);
+            expect(ms.urlFor(file.path), expectedMsUrl);
+            expect(model.sourceUrls[i], expectedHfUrl);
+            expect(model.sourceUrls[model.files.length + i], expectedMsUrl);
+            for (final url in <String>[expectedHfUrl, expectedMsUrl]) {
+              expect(url, isNot(contains('/resolve/main/')));
+              expect(url, isNot(contains('/resolve/master/')));
+              expect(Uri.parse(url).isAbsolute, isTrue);
+            }
+          }
         }
+      },
+    );
+
+    test('sourcesFor orders and filters candidates by download source preference', () {
+      expect(
+        TranscriptionModelDownloadSource.parse('auto'),
+        TranscriptionModelDownloadSource.auto,
+      );
+      expect(
+        TranscriptionModelDownloadSource.parse('modelscope'),
+        TranscriptionModelDownloadSource.modelScope,
+      );
+      expect(
+        TranscriptionModelDownloadSource.parse('huggingface'),
+        TranscriptionModelDownloadSource.huggingFace,
+      );
+      expect(
+        TranscriptionModelDownloadSource.parse('mirror'),
+        TranscriptionModelDownloadSource.customMirror,
+      );
+      expect(
+        TranscriptionModelDownloadSource.parse('unknown'),
+        TranscriptionModelDownloadSource.auto,
+      );
+      expect(
+        TranscriptionModelDownloadSource.parse(null),
+        TranscriptionModelDownloadSource.auto,
+      );
+
+      for (final model in TranscriptionModelCatalog.models) {
+        final zhAuto = model.sourcesFor(
+          preference: TranscriptionModelDownloadSource.auto,
+          preferModelScope: true,
+        );
+        expect(
+          zhAuto.map((s) => s.kind).toList(),
+          <TranscriptionModelSourceKind>[
+            TranscriptionModelSourceKind.modelScope,
+            TranscriptionModelSourceKind.huggingFace,
+          ],
+        );
+
+        final enAuto = model.sourcesFor(
+          preference: TranscriptionModelDownloadSource.auto,
+          preferModelScope: false,
+        );
+        expect(
+          enAuto.map((s) => s.kind).toList(),
+          <TranscriptionModelSourceKind>[
+            TranscriptionModelSourceKind.huggingFace,
+            TranscriptionModelSourceKind.modelScope,
+          ],
+        );
+
+        final onlyMs = model.sourcesFor(
+          preference: TranscriptionModelDownloadSource.modelScope,
+        );
+        expect(
+          onlyMs.map((s) => s.kind).toList(),
+          <TranscriptionModelSourceKind>[
+            TranscriptionModelSourceKind.modelScope,
+          ],
+        );
+
+        final onlyHf = model.sourcesFor(
+          preference: TranscriptionModelDownloadSource.huggingFace,
+        );
+        expect(
+          onlyHf.map((s) => s.kind).toList(),
+          <TranscriptionModelSourceKind>[
+            TranscriptionModelSourceKind.huggingFace,
+          ],
+        );
+
+        final onlyCustom = model.sourcesFor(
+          preference: TranscriptionModelDownloadSource.customMirror,
+        );
+        expect(onlyCustom, isEmpty);
       }
     });
 

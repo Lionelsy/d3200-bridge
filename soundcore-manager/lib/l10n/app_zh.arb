@@ -4019,5 +4019,38 @@
   "hotwordsNoResults": "没有匹配的热词",
   "hotwordsTermRequired": "请输入热词",
   "hotwordsDuplicate": "热词已存在",
-  "hotwordsBulkEmpty": "请输入至少一个热词"
+  "hotwordsBulkEmpty": "请输入至少一个热词",
+  "settingsAsrLocalDownloadSourceLabel": "模型下载源",
+  "settingsAsrLocalDownloadSourceAuto": "自动（双源回退）",
+  "settingsAsrLocalDownloadSourceModelScope": "ModelScope",
+  "settingsAsrLocalDownloadSourceHuggingFace": "Hugging Face",
+  "settingsAsrLocalDownloadSourceMirror": "自定义镜像",
+  "settingsAsrLocalDownloadSourceAutoHint": "自动按语言优先尝试 ModelScope 或 Hugging Face，失败时自动回退另一来源。",
+  "settingsAsrLocalChannelsLine": "支持源：{channels}",
+  "@settingsAsrLocalChannelsLine": {
+    "placeholders": {
+      "channels": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalOfflineModelLabel": "离线整段模型",
+  "settingsAsrLocalOfflineModelFollow": "跟随当前模型",
+  "settingsAsrLocalOfflineModelHelp": "转写已保存录音时优先使用所选模型；录音进行中保持当前实时模型不变。",
+  "settingsAsrLocalOfflineModelSaved": "离线整段模型已更新：{name}",
+  "@settingsAsrLocalOfflineModelSaved": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalDownloadSourceSaved": "模型下载源已更新：{source}",
+  "@settingsAsrLocalDownloadSourceSaved": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  }
 }

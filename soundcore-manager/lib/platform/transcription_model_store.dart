@@ -410,12 +410,28 @@ class TranscriptionModelStore extends ChangeNotifier {
 
   /// Downloads [model], resuming existing staged `.part` files when possible.
   ///
-  /// A non-empty [mirrorUrl] must be a complete `http`/`https` root URL and
-  /// overrides the catalog transport sources for this download; the pinned
-  /// per-file byte size and SHA-256 are still enforced. Calling download while
-  /// the same model is already active joins the in-flight operation. The
-  /// returned future never throws; failures are recorded in state.
-  Future<void> download(TranscriptionModel model, {String? mirrorUrl}) {
+  /// Source precedence:
+  /// - [TranscriptionModelDownloadSource.customMirror] requires a valid
+  ///   complete `http`/`https` [mirrorUrl] root URL.
+  /// - [TranscriptionModelDownloadSource.modelScope] and
+  ///   [TranscriptionModelDownloadSource.huggingFace] use only that catalog
+  ///   transport source (ignoring any leftover [mirrorUrl]).
+  /// - [TranscriptionModelDownloadSource.auto] uses a non-empty [mirrorUrl]
+  ///   when explicitly provided for backward compatibility, and otherwise tries
+  ///   catalog sources ordered by [preferModelScope] (`[modelScope,
+  ///   huggingFace]` when true, `[huggingFace, modelScope]` when false).
+  ///
+  /// All sources enforce the pinned per-file byte size and SHA-256. Calling
+  /// download while the same model is already active joins the in-flight
+  /// operation. The returned future never throws; failures are recorded in
+  /// state.
+  Future<void> download(
+    TranscriptionModel model, {
+    String? mirrorUrl,
+    TranscriptionModelDownloadSource downloadSource =
+        TranscriptionModelDownloadSource.auto,
+    bool preferModelScope = false,
+  }) {
     final active = _active[model.id];
     if (active != null) return active.future;
     _knownModels[model.id] = model;
@@ -424,7 +440,14 @@ class TranscriptionModelStore extends ChangeNotifier {
     final completer = Completer<void>();
     task.future = completer.future;
     _active[model.id] = task;
-    _runDownloadGuarded(task, model, mirrorUrl, completer);
+    _runDownloadGuarded(
+      task,
+      model,
+      mirrorUrl,
+      downloadSource,
+      preferModelScope,
+      completer,
+    );
     return completer.future;
   }
 
@@ -498,11 +521,19 @@ class TranscriptionModelStore extends ChangeNotifier {
     _ActiveDownload task,
     TranscriptionModel model,
     String? mirrorUrl,
+    TranscriptionModelDownloadSource downloadSource,
+    bool preferModelScope,
     Completer<void> completer,
   ) {
     () async {
       try {
-        await _runDownload(task, model, mirrorUrl);
+        await _runDownload(
+          task,
+          model,
+          mirrorUrl,
+          downloadSource: downloadSource,
+          preferModelScope: preferModelScope,
+        );
       } catch (_) {
         if (task.cancelRequested) {
           await _finishCancelled(task, model);
@@ -521,8 +552,11 @@ class TranscriptionModelStore extends ChangeNotifier {
   Future<void> _runDownload(
     _ActiveDownload task,
     TranscriptionModel model,
-    String? mirrorUrl,
-  ) async {
+    String? mirrorUrl, {
+    TranscriptionModelDownloadSource downloadSource =
+        TranscriptionModelDownloadSource.auto,
+    bool preferModelScope = false,
+  }) async {
     if (!_modelFilesAreValid(model)) {
       _setState(
         TranscriptionModelState(
@@ -577,10 +611,16 @@ class TranscriptionModelStore extends ChangeNotifier {
     }
 
     final List<TranscriptionModelSource> candidates;
-    final String sourceLabel;
     final String? trimmedMirror = mirrorUrl?.trim();
-    if (trimmedMirror != null && trimmedMirror.isNotEmpty) {
-      final validated = _validateMirrorUrl(trimmedMirror);
+    final useCustomMirror =
+        downloadSource == TranscriptionModelDownloadSource.customMirror ||
+        (downloadSource == TranscriptionModelDownloadSource.auto &&
+            trimmedMirror != null &&
+            trimmedMirror.isNotEmpty);
+    if (useCustomMirror) {
+      final validated = trimmedMirror == null
+          ? null
+          : _validateMirrorUrl(trimmedMirror);
       if (validated == null) {
         _setState(
           TranscriptionModelState(
@@ -596,9 +636,11 @@ class TranscriptionModelStore extends ChangeNotifier {
       candidates = <TranscriptionModelSource>[
         TranscriptionModelSource.custom(url: validated),
       ];
-      sourceLabel = 'mirror';
     } else {
-      candidates = List<TranscriptionModelSource>.of(model.sources);
+      candidates = model.sourcesFor(
+        preference: downloadSource,
+        preferModelScope: preferModelScope,
+      );
       if (candidates.isEmpty) {
         _setState(
           TranscriptionModelState(
@@ -611,7 +653,6 @@ class TranscriptionModelStore extends ChangeNotifier {
         await _fail(task, model, TranscriptionModelErrors.noSource);
         return;
       }
-      sourceLabel = _sourceLabelFor(candidates.first.kind);
     }
 
     _setState(
@@ -725,6 +766,7 @@ class TranscriptionModelStore extends ChangeNotifier {
       return;
     }
 
+    final sourceLabel = _resolvedSourceLabel(task, model, candidates);
     final String? commitError = await _commitStagedModel(
       task,
       model,
@@ -909,6 +951,9 @@ class TranscriptionModelStore extends ChangeNotifier {
         partFile,
       );
       if (outcome.kind != _OutcomeKind.success) return outcome;
+      if (outcome.sourceKind != null) {
+        task.fileSourceKinds[file.path] = outcome.sourceKind!;
+      }
     }
     if (_taskStopped(task)) {
       return const _DownloadOutcome(kind: _OutcomeKind.cancelled);
@@ -1019,7 +1064,8 @@ class TranscriptionModelStore extends ChangeNotifier {
         }
 
         if (!direct.fatal &&
-            source.kind == TranscriptionModelSourceKind.huggingFace) {
+            (source.kind == TranscriptionModelSourceKind.huggingFace ||
+                source.kind == TranscriptionModelSourceKind.modelScope)) {
           final proxy = await _resolveProxyFor(task, uri);
           if (_taskStopped(task)) {
             return const _DownloadOutcome(kind: _OutcomeKind.cancelled);
@@ -1155,8 +1201,19 @@ class TranscriptionModelStore extends ChangeNotifier {
 
       final int expectedBodyLength;
       final bool append;
-      if (existingBytes > 0 &&
-          response.statusCode == HttpStatus.partialContent) {
+      // ModelScope's CDN may reply HTTP 200 (instead of 206) with a valid
+      // Content-Range and remaining Content-Length when Range is sent.
+      final bool partialOkWithContentRange =
+          existingBytes > 0 &&
+          response.statusCode == HttpStatus.ok &&
+          _contentRangeMatches(
+            response.headers.value(HttpHeaders.contentRangeHeader),
+            existingBytes,
+            file.bytes,
+          );
+      if ((existingBytes > 0 &&
+              response.statusCode == HttpStatus.partialContent) ||
+          partialOkWithContentRange) {
         append = true;
         expectedBodyLength = file.bytes - existingBytes;
       } else if (response.statusCode == HttpStatus.ok) {
@@ -1334,6 +1391,7 @@ class TranscriptionModelStore extends ChangeNotifier {
       return _DownloadOutcome(
         kind: _OutcomeKind.success,
         sourceUrl: source.urlFor(file.path),
+        sourceKind: source.kind,
       );
     } on FileSystemException {
       if (_taskStopped(task)) {
@@ -2402,6 +2460,37 @@ class TranscriptionModelStore extends ChangeNotifier {
 
   // ── URL helpers ─────────────────────────────────────────────────────
 
+  String _resolvedSourceLabel(
+    _ActiveDownload task,
+    TranscriptionModel model,
+    List<TranscriptionModelSource> candidates,
+  ) {
+    if (task.fileSourceKinds.isEmpty) {
+      return _sourceLabelFor(candidates.first.kind);
+    }
+    final bytesByKind = <TranscriptionModelSourceKind, int>{};
+    for (final file in model.files) {
+      final kind = task.fileSourceKinds[file.path];
+      if (kind == null) continue;
+      bytesByKind[kind] = (bytesByKind[kind] ?? 0) + file.bytes;
+    }
+    if (bytesByKind.isEmpty) {
+      return _sourceLabelFor(candidates.first.kind);
+    }
+    TranscriptionModelSourceKind? winner;
+    var winnerBytes = -1;
+    for (final file in model.files) {
+      final kind = task.fileSourceKinds[file.path];
+      if (kind == null) continue;
+      final total = bytesByKind[kind] ?? 0;
+      if (total > winnerBytes) {
+        winner = kind;
+        winnerBytes = total;
+      }
+    }
+    return _sourceLabelFor(winner ?? candidates.first.kind);
+  }
+
   String _sourceLabelFor(TranscriptionModelSourceKind kind) {
     switch (kind) {
       case TranscriptionModelSourceKind.huggingFace:
@@ -2448,6 +2537,8 @@ final class _ActiveDownload {
   final Set<HttpClientRequest> requests = <HttpClientRequest>{};
   final Set<RandomAccessFile> partHandles = <RandomAccessFile>{};
   final Map<String, int> progress = <String, int>{};
+  final Map<String, TranscriptionModelSourceKind> fileSourceKinds =
+      <String, TranscriptionModelSourceKind>{};
   final Stopwatch progressClock = Stopwatch()..start();
   Duration? lastProgressNotify;
 }
@@ -2459,12 +2550,14 @@ final class _DownloadOutcome {
     required this.kind,
     this.failure,
     this.sourceUrl,
+    this.sourceKind,
     this.fatal = false,
   });
 
   final _OutcomeKind kind;
   final String? failure;
   final String? sourceUrl;
+  final TranscriptionModelSourceKind? sourceKind;
   final bool fatal;
 }
 

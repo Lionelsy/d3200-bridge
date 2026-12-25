@@ -706,7 +706,10 @@ class AsrService {
         var effectiveProfile = profile;
         var secretValues = bundle.values.toList(growable: false);
         if (isLocalEngine) {
-          final resolution = await _resolveLocalEngineProfile(profile);
+          final resolution = await _resolveLocalEngineProfile(
+            profile,
+            forOffline: true,
+          );
           final blockedAfter = _credentialsBlocked(epoch);
           if (blockedAfter != null ||
               _profileBlocked ||

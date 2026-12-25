@@ -9,8 +9,11 @@ class _AsrLocalModelsDialog extends StatefulWidget {
     required this.engineService,
     required this.currentModelId,
     required this.localEngineActive,
+    required this.downloadSource,
     required this.savedMirror,
     required this.profileBusy,
+    required this.onDownloadSourceChanged,
+    required this.onMirrorUrlChanged,
     required this.onSelectModel,
     required this.onDownload,
     required this.onCancel,
@@ -21,8 +24,12 @@ class _AsrLocalModelsDialog extends StatefulWidget {
   final TranscriptionEngineService engineService;
   final String currentModelId;
   final bool localEngineActive;
+  final TranscriptionModelDownloadSource downloadSource;
   final String savedMirror;
   final bool Function() profileBusy;
+  final Future<bool> Function(TranscriptionModelDownloadSource source)
+  onDownloadSourceChanged;
+  final ValueChanged<String> onMirrorUrlChanged;
   final Future<bool> Function(TranscriptionModel model) onSelectModel;
   final Future<void> Function(TranscriptionModel model) onDownload;
   final Future<void> Function(TranscriptionModel model) onCancel;
@@ -37,10 +44,28 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
       AppType.meta.copyWith(color: context.appColors.textSecondary);
 
   late String _selectedModelId = widget.currentModelId;
+  late TranscriptionModelDownloadSource _downloadSource = widget.downloadSource;
+  late final TextEditingController _mirrorController = TextEditingController(
+    text: widget.savedMirror,
+  );
   bool _selecting = false;
   final Set<String> _startingDownload = <String>{};
   final Set<String> _cancelling = <String>{};
   final Set<String> _deleting = <String>{};
+
+  @override
+  void dispose() {
+    _mirrorController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _changeDownloadSource(
+    TranscriptionModelDownloadSource next,
+  ) async {
+    if (_selecting || widget.profileBusy()) return;
+    setState(() => _downloadSource = next);
+    await widget.onDownloadSourceChanged(next);
+  }
 
   int _localModelPercent(
     TranscriptionModel model,
@@ -168,7 +193,14 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
             status == TranscriptionModelStatus.failed);
     final canResume = canDownload && state.downloadedBytes > 0;
     final showDownload = canDownload && !canResume;
-    final mirror = widget.savedMirror.trim();
+    final mirror = _downloadSource == TranscriptionModelDownloadSource.customMirror
+        ? _mirrorController.text.trim()
+        : '';
+    final channelsText = _localModelChannelsText(
+      model,
+      downloadSource: _downloadSource,
+      preferModelScope: AppL10n.isZh,
+    );
     final tierLabel = _localModelTierLabel(model.tier, l);
     final primaryFile = _localModelPrimaryFile(model);
     final checksumPrefix = primaryFile.sha256;
@@ -278,6 +310,15 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
                   style: _localModelMetaStyle,
                 ),
               ),
+              if (channelsText.isNotEmpty)
+                Tooltip(
+                  message: _localModelSourceTooltip(model),
+                  child: Text(
+                    l.settingsAsrLocalChannelsLine(channelsText),
+                    key: ValueKey('settings-asr-local-channels-${model.id}'),
+                    style: _localModelMetaStyle,
+                  ),
+                ),
               if (mirror.isNotEmpty)
                 Tooltip(
                   message: mirror,
@@ -455,6 +496,75 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
                             ),
                           ),
                         ),
+                        const SizedBox(height: AppSpacing.sm),
+                        InputDecorator(
+                          decoration: InputDecoration(
+                            isDense: true,
+                            labelText: l.settingsAsrLocalDownloadSourceLabel,
+                            border: const OutlineInputBorder(
+                              borderRadius: AppRadius.controlBorder,
+                            ),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.sm,
+                              vertical: AppSpacing.xs,
+                            ),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child:
+                                DropdownButton<
+                                  TranscriptionModelDownloadSource
+                                >(
+                                  key: const ValueKey(
+                                    'settings-asr-local-models-download-source',
+                                  ),
+                                  value: _downloadSource,
+                                  isExpanded: true,
+                                  isDense: true,
+                                  items: [
+                                    for (final source
+                                        in TranscriptionModelDownloadSource
+                                            .values)
+                                      DropdownMenuItem<
+                                        TranscriptionModelDownloadSource
+                                      >(
+                                        value: source,
+                                        child: Text(
+                                          _localDownloadSourceLabel(source, l),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                  ],
+                                  onChanged: (widget.profileBusy() || _selecting)
+                                      ? null
+                                      : (next) {
+                                          if (next == null ||
+                                              next == _downloadSource) {
+                                            return;
+                                          }
+                                          unawaited(
+                                            _changeDownloadSource(next),
+                                          );
+                                        },
+                                ),
+                          ),
+                        ),
+                        if (_downloadSource ==
+                            TranscriptionModelDownloadSource.customMirror) ...[
+                          const SizedBox(height: AppSpacing.xs),
+                          _AsrField(
+                            key: const ValueKey(
+                              'settings-asr-local-models-mirror-url',
+                            ),
+                            controller: _mirrorController,
+                            label: l.settingsAsrLocalMirrorLabel,
+                            hint: l.settingsAsrLocalMirrorHint,
+                            onChanged: (value) {
+                              widget.onMirrorUrlChanged(value);
+                              setState(() {});
+                            },
+                          ),
+                        ],
+                        const SizedBox(height: AppSpacing.xs),
                         for (final model in TranscriptionModelCatalog.models)
                           _buildLocalModelCard(
                             model,

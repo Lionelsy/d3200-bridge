@@ -4131,7 +4131,7 @@ void main() {
         expect(failing.requests, hasLength(files.length));
         expect(fallback.requests, hasLength(files.length));
         expect(platform.proxyCalls, files.length);
-        expect((await store.readManifest(model.id))?['source'], 'huggingface');
+        expect((await store.readManifest(model.id))?['source'], 'mirror');
         for (final entry in files.entries) {
           expect(
             await _contentFile(root, model, entry.key).readAsBytes(),
@@ -4141,39 +4141,337 @@ void main() {
       },
     );
 
-    test('ModelScope failures do not retry through the system proxy', () async {
-      final files = _qwenFiles();
-      final direct = await startServer((request, _) async {
-        await _respond(request, utf8.encode('bad gateway'), status: 503);
-      });
-      final model = _modelFor(
-        files: files,
-        sources: <TranscriptionModelSource>[_modelScopeSource(direct)],
-      );
-      final platform = _FakePlatform()
-        ..proxySettings = <String, Object?>{
-          'httpProxy': '127.0.0.1',
-          'httpPort': 1080,
-        };
-      final store = newStore(platform: platform);
-
-      await store.download(model);
-
-      final state = store.stateFor(model.id);
-      expect(state.status, TranscriptionModelStatus.failed);
-      expect(state.error, '${TranscriptionModelErrors.httpStatusPrefix}503');
-      expect(direct.requests, isNotEmpty);
-      expect(direct.requests.length, greaterThan(files.length));
-      expect(direct.requests.length, lessThanOrEqualTo(files.length * 3));
-      for (final request in direct.requests) {
-        expect(
-          request.path,
-          startsWith('/models/org/repo/resolve/$_testRevision/'),
+    test(
+      'ModelScope HTTP failure retries through the system proxy and labels manifest modelscope',
+      () async {
+        final files = _qwenFiles();
+        final direct = await startServer((request, _) async {
+          await _respond(request, utf8.encode('bad gateway'), status: 503);
+        });
+        final proxy = await startServer((request, _) async {
+          await _serveDirectory(
+            request,
+            files,
+            prefix: '/models/org/repo/resolve/$_testRevision',
+          );
+        });
+        final model = _modelFor(
+          files: files,
+          sources: <TranscriptionModelSource>[_modelScopeSource(direct)],
         );
-      }
-      expect(platform.proxyCalls, 0);
-      expect(await _stagingRoot(root, model).exists(), isFalse);
-    });
+        final platform = _FakePlatform()
+          ..proxySettings = <String, Object?>{
+            'httpProxy': '127.0.0.1',
+            'httpPort': proxy.port,
+          };
+        final store = newStore(platform: platform);
+
+        await store.download(model);
+
+        expect(store.stateFor(model.id).status, TranscriptionModelStatus.ready);
+        expect(direct.requests, hasLength(files.length));
+        expect(proxy.requests, hasLength(files.length));
+        for (final request in direct.requests) {
+          expect(
+            request.path,
+            startsWith('/models/org/repo/resolve/$_testRevision/'),
+          );
+        }
+        for (final request in proxy.requests) {
+          expect(
+            request.uri,
+            contains('/models/org/repo/resolve/$_testRevision/'),
+          );
+        }
+        expect(platform.proxyCalls, files.length);
+        expect((await store.readManifest(model.id))?['source'], 'modelscope');
+      },
+    );
+
+    test(
+      'dual-source auto respects preferModelScope and falls back with accurate manifest source',
+      () async {
+        final files = _qwenFiles();
+
+        // preferModelScope=true tries ModelScope first and does not touch HF.
+        final hf1 = await startServer((request, _) async {
+          await _serveDirectory(
+            request,
+            files,
+            prefix: '/test/repo/resolve/$_testRevision',
+          );
+        });
+        final ms1 = await startServer((request, _) async {
+          await _serveDirectory(
+            request,
+            files,
+            prefix: '/models/org/repo/resolve/$_testRevision',
+          );
+        });
+        final model1 = _modelFor(
+          id: 'dual-auto-zh',
+          files: files,
+          sources: <TranscriptionModelSource>[
+            _hfSource(hf1),
+            _modelScopeSource(ms1),
+          ],
+        );
+        final store1 = newStore();
+        await store1.download(
+          model1,
+          downloadSource: TranscriptionModelDownloadSource.auto,
+          preferModelScope: true,
+        );
+        expect(store1.stateFor(model1.id).status, TranscriptionModelStatus.ready);
+        expect(ms1.requests, hasLength(files.length));
+        expect(hf1.requests, isEmpty);
+        expect((await store1.readManifest(model1.id))?['source'], 'modelscope');
+
+        // preferModelScope=true falls back from failing ModelScope to HF and
+        // records 'huggingface' in manifest.json.
+        final msFail = await startServer((request, _) async {
+          await _respond(request, utf8.encode('down'), status: 503);
+        });
+        final hfFallback = await startServer((request, _) async {
+          await _serveDirectory(
+            request,
+            files,
+            prefix: '/test/repo/resolve/$_testRevision',
+          );
+        });
+        final model2 = _modelFor(
+          id: 'dual-auto-fallback-hf',
+          files: files,
+          sources: <TranscriptionModelSource>[
+            _hfSource(hfFallback),
+            _modelScopeSource(msFail),
+          ],
+        );
+        final store2 = newStore();
+        await store2.download(
+          model2,
+          downloadSource: TranscriptionModelDownloadSource.auto,
+          preferModelScope: true,
+        );
+        expect(store2.stateFor(model2.id).status, TranscriptionModelStatus.ready);
+        expect(msFail.requests, hasLength(files.length));
+        expect(hfFallback.requests, hasLength(files.length));
+        expect(
+          (await store2.readManifest(model2.id))?['source'],
+          'huggingface',
+        );
+
+        // preferModelScope=false tries HF first and falls back to ModelScope,
+        // recording 'modelscope' in manifest.json.
+        final hfFail = await startServer((request, _) async {
+          await _respond(request, utf8.encode('down'), status: 503);
+        });
+        final msFallback = await startServer((request, _) async {
+          await _serveDirectory(
+            request,
+            files,
+            prefix: '/models/org/repo/resolve/$_testRevision',
+          );
+        });
+        final model3 = _modelFor(
+          id: 'dual-auto-fallback-ms',
+          files: files,
+          sources: <TranscriptionModelSource>[
+            _hfSource(hfFail),
+            _modelScopeSource(msFallback),
+          ],
+        );
+        final store3 = newStore();
+        await store3.download(
+          model3,
+          downloadSource: TranscriptionModelDownloadSource.auto,
+          preferModelScope: false,
+        );
+        expect(store3.stateFor(model3.id).status, TranscriptionModelStatus.ready);
+        expect(hfFail.requests, hasLength(files.length));
+        expect(msFallback.requests, hasLength(files.length));
+        expect(
+          (await store3.readManifest(model3.id))?['source'],
+          'modelscope',
+        );
+      },
+    );
+
+    test(
+      'explicit downloadSource filters candidates and ignores stale mirrorUrl',
+      () async {
+        final files = _qwenFiles();
+        final hf = await startServer((request, _) async {
+          await _serveDirectory(
+            request,
+            files,
+            prefix: '/test/repo/resolve/$_testRevision',
+          );
+        });
+        final ms = await startServer((request, _) async {
+          await _respond(request, utf8.encode('down'), status: 503);
+        });
+        final mirror = await startServer((request, _) async {
+          await _serveDirectory(request, files);
+        });
+        final model = _modelFor(
+          id: 'explicit-source-model',
+          files: files,
+          sources: <TranscriptionModelSource>[
+            _hfSource(hf),
+            _modelScopeSource(ms),
+          ],
+        );
+
+        // Explicit modelScope fails without falling back to HF or stale mirror.
+        final store1 = newStore();
+        await store1.download(
+          model,
+          mirrorUrl: mirror.url('/stale'),
+          downloadSource: TranscriptionModelDownloadSource.modelScope,
+        );
+        expect(
+          store1.stateFor(model.id).status,
+          TranscriptionModelStatus.failed,
+        );
+        expect(ms.requests, isNotEmpty);
+        expect(hf.requests, isEmpty);
+        expect(mirror.requests, isEmpty);
+
+        // Explicit huggingFace ignores stale mirrorUrl and succeeds from HF.
+        final store2 = newStore();
+        await store2.download(
+          model,
+          mirrorUrl: mirror.url('/stale'),
+          downloadSource: TranscriptionModelDownloadSource.huggingFace,
+        );
+        expect(store2.stateFor(model.id).status, TranscriptionModelStatus.ready);
+        expect(hf.requests, hasLength(files.length));
+        expect(mirror.requests, isEmpty);
+        expect(
+          (await store2.readManifest(model.id))?['source'],
+          'huggingface',
+        );
+
+        // Explicit customMirror without mirrorUrl fails with invalidMirrorUrl.
+        final modelNoMirror = _modelFor(
+          id: 'custom-mirror-missing',
+          files: files,
+          sources: <TranscriptionModelSource>[
+            _hfSource(hf),
+            _modelScopeSource(ms),
+          ],
+        );
+        final store3 = newStore();
+        await store3.download(
+          modelNoMirror,
+          mirrorUrl: '   ',
+          downloadSource: TranscriptionModelDownloadSource.customMirror,
+        );
+        expect(
+          store3.stateFor(modelNoMirror.id).status,
+          TranscriptionModelStatus.failed,
+        );
+        expect(
+          store3.stateFor(modelNoMirror.id).error,
+          TranscriptionModelErrors.invalidMirrorUrl,
+        );
+      },
+    );
+
+    test(
+      'ModelScope HTTP 200 with matching Content-Range resumes by appending',
+      () async {
+        final files = _qwenFiles(weights: _payload(16384));
+        final weightPayload = files['model.safetensors']!;
+        const prefixLen = 4096;
+        var weightRequests = 0;
+
+        final server = await startServer((request, _) async {
+          const prefix = '/models/org/repo/resolve/$_testRevision/';
+          final rel = request.uri.path.substring(prefix.length);
+          final payload = files[rel]!;
+          final range = request.headers.value(HttpHeaders.rangeHeader);
+          if (rel == 'model.safetensors' && range != null) {
+            weightRequests++;
+            final match = RegExp(r'^bytes=(\d+)-$').firstMatch(range)!;
+            final offset = int.parse(match.group(1)!);
+            final tail = payload.sublist(offset);
+            // Simulate ModelScope CDN returning HTTP 200 with Content-Range
+            // and remaining Content-Length instead of HTTP 206.
+            await _respond(
+              request,
+              tail,
+              status: HttpStatus.ok,
+              contentLength: tail.length,
+              contentRange:
+                  'bytes $offset-${payload.length - 1}/${payload.length}',
+            );
+            return;
+          }
+          await _respond(request, payload, status: HttpStatus.ok);
+        });
+
+        final model = _modelFor(
+          id: 'modelscope-200-range-resume',
+          files: files,
+          sources: <TranscriptionModelSource>[_modelScopeSource(server)],
+        );
+        final partFile = _stagingPartFile(root, model, '', 'model.safetensors');
+        await partFile.parent.create(recursive: true);
+        await partFile.writeAsBytes(
+          weightPayload.sublist(0, prefixLen),
+          flush: true,
+        );
+
+        final store = newStore();
+        await store.download(model);
+
+        expect(store.stateFor(model.id).status, TranscriptionModelStatus.ready);
+        expect(weightRequests, 1);
+        final weightReq = server.requests.singleWhere(
+          (r) => r.path.endsWith('/model.safetensors'),
+        );
+        expect(weightReq.range, 'bytes=$prefixLen-');
+        expect(
+          await _contentFile(root, model, 'model.safetensors').readAsBytes(),
+          weightPayload,
+        );
+        expect((await store.readManifest(model.id))?['source'], 'modelscope');
+      },
+    );
+
+    test(
+      'legacy whisper-large-v3-turbo-asr-8bit directory on disk does not disrupt refresh or active models',
+      () async {
+        final legacyDir = Directory(
+          p.join(root.path, 'whisper-large-v3-turbo-asr-8bit', 'model'),
+        );
+        await legacyDir.create(recursive: true);
+        await File(p.join(legacyDir.path, 'config.json')).writeAsString('{}');
+        await File(
+          p.join(root.path, 'whisper-large-v3-turbo-asr-8bit', 'manifest.json'),
+        ).writeAsString(
+          jsonEncode(<String, Object?>{
+            'schema': 2,
+            'catalogVersion': '2',
+            'modelId': 'whisper-large-v3-turbo-asr-8bit',
+          }),
+        );
+
+        final store = newStore();
+        await store.refresh();
+
+        expect(
+          store.stateFor('whisper-large-v3-turbo-asr-8bit').status,
+          TranscriptionModelStatus.notDownloaded,
+        );
+        expect(
+          store.stateFor(TranscriptionModelCatalog.defaultModelId).status,
+          TranscriptionModelStatus.notDownloaded,
+        );
+      },
+    );
   });
 
   group('direct connection and system proxy fallback', () {

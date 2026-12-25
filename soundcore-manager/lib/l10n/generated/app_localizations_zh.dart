@@ -5286,4 +5286,48 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get hotwordsBulkEmpty => '请输入至少一个热词';
+
+  @override
+  String get settingsAsrLocalDownloadSourceLabel => '模型下载源';
+
+  @override
+  String get settingsAsrLocalDownloadSourceAuto => '自动（双源回退）';
+
+  @override
+  String get settingsAsrLocalDownloadSourceModelScope => 'ModelScope';
+
+  @override
+  String get settingsAsrLocalDownloadSourceHuggingFace => 'Hugging Face';
+
+  @override
+  String get settingsAsrLocalDownloadSourceMirror => '自定义镜像';
+
+  @override
+  String get settingsAsrLocalDownloadSourceAutoHint =>
+      '自动按语言优先尝试 ModelScope 或 Hugging Face，失败时自动回退另一来源。';
+
+  @override
+  String settingsAsrLocalChannelsLine(String channels) {
+    return '支持源：$channels';
+  }
+
+  @override
+  String get settingsAsrLocalOfflineModelLabel => '离线整段模型';
+
+  @override
+  String get settingsAsrLocalOfflineModelFollow => '跟随当前模型';
+
+  @override
+  String get settingsAsrLocalOfflineModelHelp =>
+      '转写已保存录音时优先使用所选模型；录音进行中保持当前实时模型不变。';
+
+  @override
+  String settingsAsrLocalOfflineModelSaved(String name) {
+    return '离线整段模型已更新：$name';
+  }
+
+  @override
+  String settingsAsrLocalDownloadSourceSaved(String source) {
+    return '模型下载源已更新：$source';
+  }
 }

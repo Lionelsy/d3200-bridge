@@ -9260,6 +9260,78 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'请输入至少一个热词'**
   String get hotwordsBulkEmpty;
+
+  /// No description provided for @settingsAsrLocalDownloadSourceLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'模型下载源'**
+  String get settingsAsrLocalDownloadSourceLabel;
+
+  /// No description provided for @settingsAsrLocalDownloadSourceAuto.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动（双源回退）'**
+  String get settingsAsrLocalDownloadSourceAuto;
+
+  /// No description provided for @settingsAsrLocalDownloadSourceModelScope.
+  ///
+  /// In zh, this message translates to:
+  /// **'ModelScope'**
+  String get settingsAsrLocalDownloadSourceModelScope;
+
+  /// No description provided for @settingsAsrLocalDownloadSourceHuggingFace.
+  ///
+  /// In zh, this message translates to:
+  /// **'Hugging Face'**
+  String get settingsAsrLocalDownloadSourceHuggingFace;
+
+  /// No description provided for @settingsAsrLocalDownloadSourceMirror.
+  ///
+  /// In zh, this message translates to:
+  /// **'自定义镜像'**
+  String get settingsAsrLocalDownloadSourceMirror;
+
+  /// No description provided for @settingsAsrLocalDownloadSourceAutoHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动按语言优先尝试 ModelScope 或 Hugging Face，失败时自动回退另一来源。'**
+  String get settingsAsrLocalDownloadSourceAutoHint;
+
+  /// No description provided for @settingsAsrLocalChannelsLine.
+  ///
+  /// In zh, this message translates to:
+  /// **'支持源：{channels}'**
+  String settingsAsrLocalChannelsLine(String channels);
+
+  /// No description provided for @settingsAsrLocalOfflineModelLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'离线整段模型'**
+  String get settingsAsrLocalOfflineModelLabel;
+
+  /// No description provided for @settingsAsrLocalOfflineModelFollow.
+  ///
+  /// In zh, this message translates to:
+  /// **'跟随当前模型'**
+  String get settingsAsrLocalOfflineModelFollow;
+
+  /// No description provided for @settingsAsrLocalOfflineModelHelp.
+  ///
+  /// In zh, this message translates to:
+  /// **'转写已保存录音时优先使用所选模型；录音进行中保持当前实时模型不变。'**
+  String get settingsAsrLocalOfflineModelHelp;
+
+  /// No description provided for @settingsAsrLocalOfflineModelSaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'离线整段模型已更新：{name}'**
+  String settingsAsrLocalOfflineModelSaved(String name);
+
+  /// No description provided for @settingsAsrLocalDownloadSourceSaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'模型下载源已更新：{source}'**
+  String settingsAsrLocalDownloadSourceSaved(String source);
 }
 
 class _AppLocalizationsDelegate

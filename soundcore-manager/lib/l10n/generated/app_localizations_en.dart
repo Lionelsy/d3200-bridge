@@ -5821,4 +5821,48 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get hotwordsBulkEmpty => 'Enter at least one hotword';
+
+  @override
+  String get settingsAsrLocalDownloadSourceLabel => 'Download source';
+
+  @override
+  String get settingsAsrLocalDownloadSourceAuto => 'Auto (fallback)';
+
+  @override
+  String get settingsAsrLocalDownloadSourceModelScope => 'ModelScope';
+
+  @override
+  String get settingsAsrLocalDownloadSourceHuggingFace => 'Hugging Face';
+
+  @override
+  String get settingsAsrLocalDownloadSourceMirror => 'Custom mirror';
+
+  @override
+  String get settingsAsrLocalDownloadSourceAutoHint =>
+      'Automatically picks ModelScope or Hugging Face by language and falls back if unavailable.';
+
+  @override
+  String settingsAsrLocalChannelsLine(String channels) {
+    return 'Channels: $channels';
+  }
+
+  @override
+  String get settingsAsrLocalOfflineModelLabel => 'Offline file model';
+
+  @override
+  String get settingsAsrLocalOfflineModelFollow => 'Follow active model';
+
+  @override
+  String get settingsAsrLocalOfflineModelHelp =>
+      'Used for saved recordings; active live recordings stay on the primary model.';
+
+  @override
+  String settingsAsrLocalOfflineModelSaved(String name) {
+    return 'Offline file model updated: $name';
+  }
+
+  @override
+  String settingsAsrLocalDownloadSourceSaved(String source) {
+    return 'Download source updated: $source';
+  }
 }

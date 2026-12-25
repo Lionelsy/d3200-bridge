@@ -845,15 +845,15 @@ void main() {
         final e1 = await first;
 
         final second = rig.service.ensureReady(
-          modelId: 'whisper-large-v3-turbo-asr-8bit',
-          modelPath: '/tmp/models/whisper-large-v3-turbo-asr-8bit/model',
+          modelId: 'whisper-large-v3-asr-8bit',
+          modelPath: '/tmp/models/whisper-large-v3-asr-8bit/model',
         );
         final p2 = await _waitForProcess(rig.processes, 1);
         expect(p1.kills, <ProcessSignal>[ProcessSignal.sigterm]);
         expect(p1.isFinished, isTrue);
         expect(
           _argValue(rig.launches[1], '--model'),
-          '/tmp/models/whisper-large-v3-turbo-asr-8bit/model',
+          '/tmp/models/whisper-large-v3-asr-8bit/model',
         );
         expect(_argValue(rig.launches[1], '--language'), 'auto');
         expect(rig.launches[1], isNot(contains('--context')));
@@ -1092,8 +1092,8 @@ void main() {
     test('language is trimmed and passed to --language unchanged', () async {
       final rig = _Rig();
       final future = rig.service.ensureReady(
-        modelId: 'whisper-large-v3-turbo-asr-8bit',
-        modelPath: '/tmp/models/whisper-large-v3-turbo-asr-8bit/model',
+        modelId: 'whisper-large-v3-asr-8bit',
+        modelPath: '/tmp/models/whisper-large-v3-asr-8bit/model',
         language: '  Chinese  ',
       );
       final process = await _waitForProcess(rig.processes, 0);
@@ -1102,8 +1102,8 @@ void main() {
       await future;
 
       final second = rig.service.ensureReady(
-        modelId: 'whisper-large-v3-turbo-asr-8bit',
-        modelPath: '/tmp/models/whisper-large-v3-turbo-asr-8bit/model',
+        modelId: 'whisper-large-v3-asr-8bit',
+        modelPath: '/tmp/models/whisper-large-v3-asr-8bit/model',
         language: 'zh',
       );
       final p2 = await _waitForProcess(rig.processes, 1);
@@ -1122,8 +1122,8 @@ void main() {
           maxRestartAttempts: 1,
         );
         final future = rig.service.ensureReady(
-          modelId: 'whisper-large-v3-turbo-asr-8bit',
-          modelPath: '/tmp/models/whisper-large-v3-turbo-asr-8bit/model',
+          modelId: 'whisper-large-v3-asr-8bit',
+          modelPath: '/tmp/models/whisper-large-v3-asr-8bit/model',
           language: 'zh',
         );
         for (var i = 0; i < 2; i++) {
@@ -1173,7 +1173,7 @@ void main() {
 
         final secondFuture = rig.service.ensureReady(
           modelId: 'm2',
-          modelPath: '/tmp/models/whisper-large-v3-turbo-asr-8bit/model',
+          modelPath: '/tmp/models/whisper-large-v3-asr-8bit/model',
           language: 'en',
           maxSeconds: 120,
         );
@@ -1183,7 +1183,7 @@ void main() {
         expect(p1.isFinished, isTrue);
         expect(
           _argValue(rig.launches[1], '--model'),
-          '/tmp/models/whisper-large-v3-turbo-asr-8bit/model',
+          '/tmp/models/whisper-large-v3-asr-8bit/model',
         );
         expect(_argValue(rig.launches[1], '--language'), 'en');
         expect(_argValue(rig.launches[1], '--max-seconds'), '120');
@@ -1215,7 +1215,7 @@ void main() {
       final p1 = await _waitForProcess(rig.processes, 0);
       final b = rig.service.ensureReady(
         modelId: 'm2',
-        modelPath: '/tmp/models/whisper-large-v3-turbo-asr-8bit/model',
+        modelPath: '/tmp/models/whisper-large-v3-asr-8bit/model',
       );
       await expectLater(
         a,

@@ -61,12 +61,61 @@ String _primaryTranscriptionSourceLabel(TranscriptionModel model) {
 }
 
 String _localModelSourceTooltip(TranscriptionModel model) {
-  final repo = model.repo.trim();
-  if (repo.isEmpty) return model.id;
-  final revision = model.revision.trim();
-  if (revision.isEmpty) return repo;
-  final short = revision.length > 12 ? revision.substring(0, 12) : revision;
-  return '$repo@$short';
+  final lines = <String>[];
+  for (final source in model.sources) {
+    final repo = source.repo.trim();
+    final revision = source.revision.trim();
+    final short = revision.length > 12 ? revision.substring(0, 12) : revision;
+    final label = switch (source.kind) {
+      TranscriptionModelSourceKind.huggingFace => 'Hugging Face',
+      TranscriptionModelSourceKind.modelScope => 'ModelScope',
+      TranscriptionModelSourceKind.customMirror => 'Mirror',
+    };
+    final detail = repo.isEmpty ? source.url : (short.isEmpty ? repo : '$repo@$short');
+    lines.add('$label: $detail');
+  }
+  return lines.isEmpty ? model.id : lines.join('\n');
+}
+
+String _localDownloadSourceLabel(
+  TranscriptionModelDownloadSource source,
+  AppLocalizations l,
+) {
+  return switch (source) {
+    TranscriptionModelDownloadSource.auto =>
+      l.settingsAsrLocalDownloadSourceAuto,
+    TranscriptionModelDownloadSource.modelScope =>
+      l.settingsAsrLocalDownloadSourceModelScope,
+    TranscriptionModelDownloadSource.huggingFace =>
+      l.settingsAsrLocalDownloadSourceHuggingFace,
+    TranscriptionModelDownloadSource.customMirror =>
+      l.settingsAsrLocalDownloadSourceMirror,
+  };
+}
+
+String _localModelChannelsText(
+  TranscriptionModel model, {
+  required TranscriptionModelDownloadSource downloadSource,
+  required bool preferModelScope,
+}) {
+  final effectivePreference =
+      downloadSource == TranscriptionModelDownloadSource.customMirror
+      ? TranscriptionModelDownloadSource.auto
+      : downloadSource;
+  final ordered = model.sourcesFor(
+    preference: effectivePreference,
+    preferModelScope: preferModelScope,
+  );
+  final labels = <String>[];
+  for (final source in ordered) {
+    final label = switch (source.kind) {
+      TranscriptionModelSourceKind.modelScope => 'ModelScope',
+      TranscriptionModelSourceKind.huggingFace => 'Hugging Face',
+      TranscriptionModelSourceKind.customMirror => 'Mirror',
+    };
+    if (!labels.contains(label)) labels.add(label);
+  }
+  return labels.join(' / ');
 }
 
 String? _localModelTierLabel(String tier, AppLocalizations l) {
@@ -184,6 +233,9 @@ class _AsrSectionState extends State<_AsrSection> {
   final TextEditingController _localIdleSeconds = TextEditingController();
   final TextEditingController _localContext = TextEditingController();
 
+  TranscriptionModelDownloadSource _localDownloadSource =
+      TranscriptionModelDownloadSource.auto;
+  String? _localOfflineModelId;
   String? _localMirrorError;
   String? _localIdleError;
   final Set<String> _localCancelBusy = <String>{};
@@ -257,6 +309,12 @@ class _AsrSectionState extends State<_AsrSection> {
     final mirror =
         local?.optionString(AsrLocalEngineOptions.optionMirrorUrl)?.trim() ??
         '';
+    final downloadSource = local == null
+        ? TranscriptionModelDownloadSource.auto
+        : AsrLocalEngineProfile.downloadSourceOf(local);
+    final offlineModelId = local == null
+        ? null
+        : AsrLocalEngineProfile.offlineModelIdOf(local);
     final contextText =
         local?.optionString(AsrLocalEngineOptions.optionContext)?.trim() ?? '';
     final hotwords = await HotwordStore.ensureLoaded();
@@ -266,6 +324,8 @@ class _AsrSectionState extends State<_AsrSection> {
     _localContext.text = contextText;
     setState(() {
       _hotwordEnabledCount = hotwords.where((entry) => entry.enabled).length;
+      _localDownloadSource = downloadSource;
+      _localOfflineModelId = offlineModelId;
       _profiles = List<AsrProfile>.from(doc.profiles);
       _activeProfileId = doc.activeProfileId;
       _profilesUnsupported =
@@ -394,9 +454,16 @@ class _AsrSectionState extends State<_AsrSection> {
     return null;
   }
 
-  String? _validateLocalMirrorUrl(AppLocalizations l) {
+  String? _validateLocalMirrorUrl(
+    AppLocalizations l, {
+    bool requiredWhenCustom = false,
+  }) {
     final raw = _localMirrorUrl.text.trim();
-    if (raw.isEmpty) return null;
+    if (raw.isEmpty) {
+      return requiredWhenCustom
+          ? l.settingsAsrLocalErrorInvalidMirrorUrl
+          : null;
+    }
     if (RegExp(r'\s').hasMatch(raw)) {
       return l.settingsAsrLocalErrorInvalidMirrorUrl;
     }
@@ -416,13 +483,21 @@ class _AsrSectionState extends State<_AsrSection> {
 
   Future<bool> _persistLocalEngineProfile({
     String? modelId,
+    String? offlineModelId,
+    bool clearOfflineModelId = false,
+    TranscriptionModelDownloadSource? downloadSource,
     required bool activate,
     bool announce = true,
+    String? customSnack,
   }) async {
     if (_busy) return false;
     final l = context.l10n;
+    final chosenSource = downloadSource ?? _localDownloadSource;
     final idleError = _validateLocalIdleTimeout(l);
-    final mirrorError = _validateLocalMirrorUrl(l);
+    final mirrorError =
+        chosenSource == TranscriptionModelDownloadSource.customMirror
+        ? _validateLocalMirrorUrl(l, requiredWhenCustom: true)
+        : null;
     if (idleError != null || mirrorError != null) {
       setState(() {
         _localIdleError = idleError;
@@ -434,6 +509,15 @@ class _AsrSectionState extends State<_AsrSection> {
     final controller = context.read<RecorderController>();
     final existing = _localEngineProfile;
     final chosenModelId = modelId ?? _localModelId;
+    final rawOfflineId = clearOfflineModelId
+        ? null
+        : (offlineModelId ?? _localOfflineModelId);
+    final chosenOfflineId =
+        (rawOfflineId == null ||
+            rawOfflineId.isEmpty ||
+            rawOfflineId == chosenModelId)
+        ? null
+        : rawOfflineId;
     final idleSeconds = int.parse(_localIdleSeconds.text.trim());
     final mirror = _localMirrorUrl.text.trim();
     final contextText = _localContext.text.trim();
@@ -443,10 +527,22 @@ class _AsrSectionState extends State<_AsrSection> {
         AsrLocalEngineOptions.enginePcm2text;
     options[AsrLocalEngineOptions.optionModelId] = chosenModelId;
     options[AsrLocalEngineOptions.optionIdleTimeoutSeconds] = idleSeconds;
+    if (chosenOfflineId == null) {
+      options.remove(AsrLocalEngineOptions.optionOfflineModelId);
+    } else {
+      options[AsrLocalEngineOptions.optionOfflineModelId] = chosenOfflineId;
+    }
     if (mirror.isEmpty) {
       options.remove(AsrLocalEngineOptions.optionMirrorUrl);
     } else {
       options[AsrLocalEngineOptions.optionMirrorUrl] = mirror;
+    }
+    if (chosenSource == TranscriptionModelDownloadSource.auto &&
+        mirror.isEmpty) {
+      options.remove(AsrLocalEngineOptions.optionDownloadSource);
+    } else {
+      options[AsrLocalEngineOptions.optionDownloadSource] =
+          chosenSource.wireName;
     }
     if (contextText.isEmpty) {
       options.remove(AsrLocalEngineOptions.optionContext);
@@ -484,6 +580,8 @@ class _AsrSectionState extends State<_AsrSection> {
       _localIdleSeconds.text = '$idleSeconds';
       _localMirrorUrl.text = mirror;
       _localContext.text = contextText;
+      _localDownloadSource = chosenSource;
+      _localOfflineModelId = chosenOfflineId;
       _localIdleError = null;
       _localMirrorError = null;
     });
@@ -494,9 +592,12 @@ class _AsrSectionState extends State<_AsrSection> {
     if (announce) {
       final model = TranscriptionModelCatalog.byId(chosenModelId);
       _showSnack(
-        activate
-            ? l.settingsAsrLocalModelSelected(model?.displayName ?? chosenModelId)
-            : l.settingsAsrLocalSettingsSaved,
+        customSnack ??
+            (activate
+                ? l.settingsAsrLocalModelSelected(
+                    model?.displayName ?? chosenModelId,
+                  )
+                : l.settingsAsrLocalSettingsSaved),
       );
     }
     return true;
@@ -506,24 +607,76 @@ class _AsrSectionState extends State<_AsrSection> {
     await _persistLocalEngineProfile(activate: false);
   }
 
+  Future<bool> _selectDownloadSource(
+    TranscriptionModelDownloadSource next,
+  ) async {
+    if (_busy) return false;
+    final l = context.l10n;
+    setState(() {
+      _localDownloadSource = next;
+      _localMirrorError = null;
+    });
+    if (next == TranscriptionModelDownloadSource.customMirror) {
+      final mirrorError = _validateLocalMirrorUrl(
+        l,
+        requiredWhenCustom: true,
+      );
+      if (mirrorError != null) {
+        return true;
+      }
+    }
+    return _persistLocalEngineProfile(
+      downloadSource: next,
+      activate: _localEngineProfile == null,
+      customSnack: l.settingsAsrLocalDownloadSourceSaved(
+        _localDownloadSourceLabel(next, l),
+      ),
+    );
+  }
+
+  Future<bool> _selectOfflineModel(String next) async {
+    if (_busy) return false;
+    final l = context.l10n;
+    final clear = next.isEmpty || next == _localModelId;
+    final model = clear ? null : TranscriptionModelCatalog.byId(next);
+    final label = clear
+        ? l.settingsAsrLocalOfflineModelFollow
+        : (model?.displayName ?? next);
+    return _persistLocalEngineProfile(
+      offlineModelId: clear ? null : next,
+      clearOfflineModelId: clear,
+      activate: _localEngineProfile == null,
+      customSnack: l.settingsAsrLocalOfflineModelSaved(label),
+    );
+  }
+
   Future<void> _downloadModel(TranscriptionModel model) async {
     final l = context.l10n;
-    final mirror = _localMirrorUrl.text.trim();
-    final mirrorError = _validateLocalMirrorUrl(l);
-    if (mirrorError != null) {
-      if (mounted) {
-        setState(() {
-          _localMirrorError = mirrorError;
-          _localIdleError = null;
-        });
-        _showSnack(mirrorError);
+    final source = _localDownloadSource;
+    String? mirror;
+    if (source == TranscriptionModelDownloadSource.customMirror) {
+      final mirrorError = _validateLocalMirrorUrl(
+        l,
+        requiredWhenCustom: true,
+      );
+      if (mirrorError != null) {
+        if (mounted) {
+          setState(() {
+            _localMirrorError = mirrorError;
+            _localIdleError = null;
+          });
+          _showSnack(mirrorError);
+        }
+        return;
       }
-      return;
+      mirror = _localMirrorUrl.text.trim();
     }
     try {
       await _modelStore.download(
         model,
-        mirrorUrl: mirror.isEmpty ? null : mirror,
+        mirrorUrl: mirror,
+        downloadSource: source,
+        preferModelScope: AppL10n.isZh,
       );
     } catch (_) {
       if (mounted) {
@@ -573,7 +726,7 @@ class _AsrSectionState extends State<_AsrSection> {
     AppLocalizations l,
   ) async {
     if (_deletingProfileIds.contains('model:${model.id}')) return;
-    final inUse = _localModelId == model.id;
+    final inUse = _localModelId == model.id || _localOfflineModelId == model.id;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -649,6 +802,14 @@ class _AsrSectionState extends State<_AsrSection> {
       _showSnack(l.settingsAsrLocalErrorDelete);
       return;
     }
+    if (_localOfflineModelId == model.id && _localEngineProfile != null) {
+      await _persistLocalEngineProfile(
+        clearOfflineModelId: true,
+        activate: false,
+        announce: false,
+      );
+    }
+    if (!mounted) return;
     _showSnack(l.settingsAsrLocalDeleted(model.displayName));
   }
 
@@ -1067,28 +1228,6 @@ class _AsrSectionState extends State<_AsrSection> {
           key: const ValueKey('settings-asr-local-settings'),
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _AsrField(
-              key: const ValueKey('settings-asr-local-mirror-url'),
-              controller: _localMirrorUrl,
-              label: l.settingsAsrLocalMirrorLabel,
-              hint: l.settingsAsrLocalMirrorHint,
-              errorText: _localMirrorError,
-              onChanged: (_) {
-                setState(() {
-                  if (_localMirrorError != null) _localMirrorError = null;
-                });
-              },
-            ),
-            const SizedBox(height: AppSpacing.xxs),
-            Text(
-              l.settingsAsrLocalMirrorHelp,
-              style: TextStyle(
-                color: context.appColors.textMuted,
-                fontSize: 11,
-                height: 1.3,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.sm),
             Align(
               alignment: Alignment.centerLeft,
               child: SizedBox(
@@ -1401,6 +1540,161 @@ class _AsrSectionState extends State<_AsrSection> {
             ],
           ],
         ],
+        if (readyModels.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.sm),
+          InputDecorator(
+            decoration: InputDecoration(
+              isDense: true,
+              labelText: l.settingsAsrLocalOfflineModelLabel,
+              border: const OutlineInputBorder(
+                borderRadius: AppRadius.controlBorder,
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.sm,
+                vertical: AppSpacing.xs,
+              ),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                key: const ValueKey('settings-asr-local-offline-model-selector'),
+                value:
+                    (_localOfflineModelId != null &&
+                        _localOfflineModelId != _localModelId &&
+                        readyIds.contains(_localOfflineModelId))
+                    ? _localOfflineModelId!
+                    : '',
+                isExpanded: true,
+                isDense: true,
+                items: [
+                  DropdownMenuItem<String>(
+                    value: '',
+                    child: Text(
+                      l.settingsAsrLocalOfflineModelFollow,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  for (final model in readyModels)
+                    DropdownMenuItem<String>(
+                      value: model.id,
+                      child: Text(
+                        model.displayName,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: _busy
+                    ? null
+                    : (next) {
+                        if (next == null) return;
+                        unawaited(_selectOfflineModel(next));
+                      },
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            l.settingsAsrLocalOfflineModelHelp,
+            key: const ValueKey('settings-asr-local-offline-model-help'),
+            style: TextStyle(
+              color: context.appColors.textMuted,
+              fontSize: 11,
+              height: 1.3,
+            ),
+          ),
+        ],
+        const SizedBox(height: AppSpacing.sm),
+        InputDecorator(
+          decoration: InputDecoration(
+            isDense: true,
+            labelText: l.settingsAsrLocalDownloadSourceLabel,
+            border: const OutlineInputBorder(
+              borderRadius: AppRadius.controlBorder,
+            ),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
+            ),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<TranscriptionModelDownloadSource>(
+              key: const ValueKey('settings-asr-local-download-source'),
+              value: _localDownloadSource,
+              isExpanded: true,
+              isDense: true,
+              items: [
+                for (final source in TranscriptionModelDownloadSource.values)
+                  DropdownMenuItem<TranscriptionModelDownloadSource>(
+                    value: source,
+                    child: Text(
+                      _localDownloadSourceLabel(source, l),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: _busy
+                  ? null
+                  : (next) {
+                      if (next == null || next == _localDownloadSource) return;
+                      unawaited(_selectDownloadSource(next));
+                    },
+            ),
+          ),
+        ),
+        if (_localDownloadSource == TranscriptionModelDownloadSource.auto) ...[
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            l.settingsAsrLocalDownloadSourceAutoHint,
+            key: const ValueKey('settings-asr-local-download-source-hint'),
+            style: TextStyle(
+              color: context.appColors.textMuted,
+              fontSize: 11,
+              height: 1.3,
+            ),
+          ),
+        ],
+        if (_localDownloadSource ==
+            TranscriptionModelDownloadSource.customMirror) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _AsrField(
+                  key: const ValueKey('settings-asr-local-mirror-url'),
+                  controller: _localMirrorUrl,
+                  label: l.settingsAsrLocalMirrorLabel,
+                  hint: l.settingsAsrLocalMirrorHint,
+                  errorText: _localMirrorError,
+                  onChanged: (_) {
+                    setState(() {
+                      if (_localMirrorError != null) _localMirrorError = null;
+                    });
+                  },
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              OutlinedButton(
+                key: const ValueKey('settings-asr-local-save-mirror'),
+                style: const ButtonStyle(
+                  minimumSize: WidgetStatePropertyAll(
+                    Size(0, AppLayout.controlMd),
+                  ),
+                ),
+                onPressed: _busy ? null : _saveLocalEngineSettings,
+                child: Text(l.settingsAsrLocalSaveSettings),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            l.settingsAsrLocalMirrorHelp,
+            style: TextStyle(
+              color: context.appColors.textMuted,
+              fontSize: 11,
+              height: 1.3,
+            ),
+          ),
+        ],
         const SizedBox(height: AppSpacing.sm),
         ValueListenableBuilder<TranscriptionEngineHealth>(
           valueListenable: _engineService.health,
@@ -1454,13 +1748,7 @@ class _AsrSectionState extends State<_AsrSection> {
               onPressed: _busy
                   ? null
                   : () {
-                      final savedMirror =
-                          _localEngineProfile
-                              ?.optionString(
-                                AsrLocalEngineOptions.optionMirrorUrl,
-                              )
-                              ?.trim() ??
-                          '';
+                      final savedMirror = _localMirrorUrl.text.trim();
                       unawaited(
                         showDialog<void>(
                           context: context,
@@ -1469,8 +1757,13 @@ class _AsrSectionState extends State<_AsrSection> {
                             engineService: _engineService,
                             currentModelId: _localModelId,
                             localEngineActive: _mode == _AsrModeChoice.local,
+                            downloadSource: _localDownloadSource,
                             savedMirror: savedMirror,
                             profileBusy: () => _busy,
+                            onDownloadSourceChanged: _selectDownloadSource,
+                            onMirrorUrlChanged: (url) {
+                              _localMirrorUrl.text = url;
+                            },
                             onSelectModel: (model) =>
                                 _persistLocalEngineProfile(
                                   modelId: model.id,

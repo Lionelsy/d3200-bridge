@@ -95,8 +95,39 @@ class _FakeModelStore extends TranscriptionModelStore {
   @override
   Future<Directory?> readyDirectory(TranscriptionModel model) async => null;
 
+  final List<
+    ({
+      String modelId,
+      String? mirrorUrl,
+      TranscriptionModelDownloadSource downloadSource,
+      bool preferModelScope,
+    })
+  >
+  recordedDownloads =
+      <
+        ({
+          String modelId,
+          String? mirrorUrl,
+          TranscriptionModelDownloadSource downloadSource,
+          bool preferModelScope,
+        })
+      >[];
+
   @override
-  Future<void> download(TranscriptionModel model, {String? mirrorUrl}) async {}
+  Future<void> download(
+    TranscriptionModel model, {
+    String? mirrorUrl,
+    TranscriptionModelDownloadSource downloadSource =
+        TranscriptionModelDownloadSource.auto,
+    bool preferModelScope = false,
+  }) async {
+    recordedDownloads.add((
+      modelId: model.id,
+      mirrorUrl: mirrorUrl,
+      downloadSource: downloadSource,
+      preferModelScope: preferModelScope,
+    ));
+  }
 
   @override
   Future<void> cancel(String modelId) async {}
@@ -217,12 +248,26 @@ AsrProfile _cloudProfile({
   secretRef: secretRef,
 );
 
-AsrProfile _localProfile({String? modelId}) {
+AsrProfile _localProfile({
+  String? modelId,
+  String? offlineModelId,
+  String? downloadSource,
+  String? mirrorUrl,
+}) {
   final options = <String, Object?>{
     AsrLocalEngineOptions.optionEngine: AsrLocalEngineOptions.enginePcm2text,
   };
   if (modelId != null) {
     options[AsrLocalEngineOptions.optionModelId] = modelId;
+  }
+  if (offlineModelId != null) {
+    options[AsrLocalEngineOptions.optionOfflineModelId] = offlineModelId;
+  }
+  if (downloadSource != null) {
+    options[AsrLocalEngineOptions.optionDownloadSource] = downloadSource;
+  }
+  if (mirrorUrl != null) {
+    options[AsrLocalEngineOptions.optionMirrorUrl] = mirrorUrl;
   }
   return AsrProfile(
     id: AsrLocalEngineOptions.profileId,
@@ -1123,6 +1168,188 @@ void main() {
       expect(
         lookupAppLocalizations(const Locale('en')).settingsAsrOffNote,
         contains('stay intact'),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'local panel download source selector persists choice, gates mirror URL, and forwards source to downloads',
+    (tester) async {
+      final l = lookupAppLocalizations(const Locale('zh'));
+      final doc = AsrProfilesDocument(
+        activeProfileId: AsrLocalEngineOptions.profileId,
+        profiles: <AsrProfile>[_localProfile()],
+      );
+      await tester.runAsync(() => _seedService(doc));
+      final store = _FakeModelStore();
+      final c = _controllerWith(doc);
+      await _pumpScreen(tester, controller: c, modelStore: store);
+
+      // Default auto hides custom mirror URL field and shows auto hint.
+      expect(
+        find.byKey(const ValueKey('settings-asr-local-download-source')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('settings-asr-local-download-source-hint')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('settings-asr-local-mirror-url')),
+        findsNothing,
+      );
+
+      // One-click download in zh locale sends auto + preferModelScope=true.
+      await _tapKey(tester, 'settings-asr-local-download-recommended');
+      expect(store.recordedDownloads, hasLength(1));
+      expect(
+        store.recordedDownloads.last.downloadSource,
+        TranscriptionModelDownloadSource.auto,
+      );
+      expect(store.recordedDownloads.last.preferModelScope, isTrue);
+      expect(store.recordedDownloads.last.mirrorUrl, isNull);
+
+      // Switch download source to ModelScope -> persists downloadSource='modelscope'.
+      await _tapKey(tester, 'settings-asr-local-download-source');
+      await tester.tap(find.text(l.settingsAsrLocalDownloadSourceModelScope).last);
+      await tester.pumpAndSettle();
+      expect(
+        c.savedProfiles.last.options[AsrLocalEngineOptions.optionDownloadSource],
+        'modelscope',
+      );
+      await _tapKey(tester, 'settings-asr-local-download-recommended');
+      expect(
+        store.recordedDownloads.last.downloadSource,
+        TranscriptionModelDownloadSource.modelScope,
+      );
+
+      // Open Manage Models dialog: shows dual channels & active source selector.
+      await _tapKey(tester, 'settings-asr-manage-models');
+      expect(
+        find.byKey(const ValueKey('settings-asr-local-models-download-source')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(
+          const ValueKey('settings-asr-local-channels-whisper-large-v3-asr-8bit'),
+        ),
+        findsOneWidget,
+      );
+      // Switch to Auto inside the dialog and verify dual channels show both.
+      await _tapKey(tester, 'settings-asr-local-models-download-source');
+      await tester.tap(find.text(l.settingsAsrLocalDownloadSourceAuto).last);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(
+                const ValueKey(
+                  'settings-asr-local-channels-whisper-large-v3-asr-8bit',
+                ),
+              ),
+            )
+            .data,
+        contains('ModelScope / Hugging Face'),
+      );
+      await _tapKey(tester, 'settings-asr-local-models-done');
+
+      // Switch to Custom mirror -> mirror URL field appears and saves cleanly.
+      await _tapKey(tester, 'settings-asr-local-download-source');
+      await tester.tap(find.text(l.settingsAsrLocalDownloadSourceMirror).last);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings-asr-local-mirror-url')),
+        findsOneWidget,
+      );
+      await _enterField(
+        tester,
+        const ValueKey('settings-asr-local-mirror-url'),
+        'https://mirror.example/models',
+      );
+      await _tapKey(tester, 'settings-asr-local-save-mirror');
+      expect(
+        c.savedProfiles.last.options[AsrLocalEngineOptions.optionDownloadSource],
+        'mirror',
+      );
+      expect(
+        c.savedProfiles.last.options[AsrLocalEngineOptions.optionMirrorUrl],
+        'https://mirror.example/models',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'local panel offline file model dropdown persists dedicated offlineModelId and resets to follow active model',
+    (tester) async {
+      final l = lookupAppLocalizations(const Locale('zh'));
+      final doc = AsrProfilesDocument(
+        activeProfileId: AsrLocalEngineOptions.profileId,
+        profiles: <AsrProfile>[_localProfile()],
+      );
+      await tester.runAsync(() => _seedService(doc));
+      final store = _FakeModelStore()
+        ..setReady('qwen3-asr-0.6b-8bit')
+        ..setReady('whisper-large-v3-asr-8bit');
+      final c = _controllerWith(doc);
+      await _pumpScreen(tester, controller: c, modelStore: store);
+
+      expect(
+        find.byKey(const ValueKey('settings-asr-local-offline-model-selector')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(l.settingsAsrLocalOfflineModelFollow),
+        findsOneWidget,
+      );
+
+      // Pick Whisper large-v3 as dedicated offline file model.
+      await _tapKey(tester, 'settings-asr-local-offline-model-selector');
+      await tester.tap(find.text('Whisper large-v3').last);
+      await tester.pumpAndSettle();
+      expect(
+        c.savedProfiles.last.options[AsrLocalEngineOptions.optionOfflineModelId],
+        'whisper-large-v3-asr-8bit',
+      );
+      expect(
+        c.savedProfiles.last.options[AsrLocalEngineOptions.optionModelId],
+        'qwen3-asr-0.6b-8bit',
+        reason: 'picking an offline model keeps the primary live model unchanged',
+      );
+
+      // Switch back to Follow active model -> removes optionOfflineModelId.
+      await _tapKey(tester, 'settings-asr-local-offline-model-selector');
+      await tester.tap(find.text(l.settingsAsrLocalOfflineModelFollow).last);
+      await tester.pumpAndSettle();
+      expect(
+        c.savedProfiles.last.options.containsKey(
+          AsrLocalEngineOptions.optionOfflineModelId,
+        ),
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'removed whisper-large-v3-turbo-asr-8bit triggers upgrade warning in local panel',
+    (tester) async {
+      final legacyDoc = AsrProfilesDocument(
+        activeProfileId: AsrLocalEngineOptions.profileId,
+        profiles: <AsrProfile>[
+          _localProfile(modelId: 'whisper-large-v3-turbo-asr-8bit'),
+        ],
+      );
+      await tester.runAsync(() => _seedService(legacyDoc));
+      final store = _FakeModelStore()
+        ..setReady(TranscriptionModelCatalog.defaultModelId);
+      final c = _controllerWith(legacyDoc);
+      await _pumpScreen(tester, controller: c, modelStore: store);
+
+      expect(
+        find.byKey(const ValueKey('settings-asr-local-model-upgraded')),
+        findsOneWidget,
       );
       expect(tester.takeException(), isNull);
     },

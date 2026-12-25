@@ -211,8 +211,10 @@ class _FakeModelStore extends TranscriptionModelStore {
   }
 
   String? readyDirectoryPath;
+  final Map<String, String> readyPaths = <String, String>{};
   final Set<String> readyIds = <String>{};
   final List<String> requestedIds = <String>[];
+  bool enforceReadyIds = false;
   int refreshCount = 0;
 
   @override
@@ -222,7 +224,12 @@ class _FakeModelStore extends TranscriptionModelStore {
 
   void markReady(String modelId, {String? path}) {
     readyIds.add(modelId);
-    readyDirectoryPath = path ?? _fakeModelDirectory;
+    if (path != null) {
+      readyPaths[modelId] = path;
+      readyDirectoryPath = path;
+    } else {
+      readyDirectoryPath ??= _fakeModelDirectory;
+    }
     notifyListeners();
   }
 
@@ -250,7 +257,8 @@ class _FakeModelStore extends TranscriptionModelStore {
   @override
   Future<Directory?> readyDirectory(TranscriptionModel model) async {
     requestedIds.add(model.id);
-    final path = readyDirectoryPath;
+    if (enforceReadyIds && !readyIds.contains(model.id)) return null;
+    final path = readyPaths[model.id] ?? readyDirectoryPath;
     return path == null ? null : Directory(path);
   }
 }
@@ -710,13 +718,13 @@ void main() {
         expect(
           AsrLocalEngineProfile.sameLaunchParams(
             qwen,
-            _localProfile(modelId: 'whisper-large-v3-turbo-asr-8bit'),
+            _localProfile(modelId: 'whisper-large-v3-asr-8bit'),
           ),
           isFalse,
         );
 
         final whisper = _localProfile(
-          modelId: 'whisper-large-v3-turbo-asr-8bit',
+          modelId: 'whisper-large-v3-asr-8bit',
           extraOptions: const <String, Object?>{
             AsrLocalEngineOptions.optionContext: 'ignored',
           },
@@ -726,7 +734,7 @@ void main() {
         expect(
           AsrLocalEngineProfile.sameLaunchParams(
             whisper,
-            _localProfile(modelId: 'whisper-large-v3-turbo-asr-8bit'),
+            _localProfile(modelId: 'whisper-large-v3-asr-8bit'),
           ),
           isTrue,
         );
@@ -1022,7 +1030,7 @@ void main() {
         expect(identical(env.rig!.processes.single, first), isTrue);
 
         final whisper = TranscriptionModelCatalog.byId(
-          'whisper-large-v3-turbo-asr-8bit',
+          'whisper-large-v3-asr-8bit',
         )!;
         final whisperEnv = await _boot(
           profile: _localProfile(
@@ -1063,7 +1071,7 @@ void main() {
       'invalid language token fails closed before spawning',
       () async {
         final whisper = TranscriptionModelCatalog.byId(
-          'whisper-large-v3-turbo-asr-8bit',
+          'whisper-large-v3-asr-8bit',
         )!;
         final env = await _boot(
           profile: _localProfile(modelId: whisper.id, language: 'zh;rm'),
@@ -1082,7 +1090,7 @@ void main() {
 
     test('HTTP 400 language rejection is a terminal invalid-request result and keeps the helper ready', () async {
       final whisper = TranscriptionModelCatalog.byId(
-        'whisper-large-v3-turbo-asr-8bit',
+        'whisper-large-v3-asr-8bit',
       )!;
       final profile = _localProfile(modelId: whisper.id, language: 'zh');
       final env = await _boot(profile: profile);
@@ -1111,7 +1119,7 @@ void main() {
     test('HTTP 400 language rejection during a live take is terminal without retry or crash', () async {
       final tap = await FakePcmTap.start();
       final whisper = TranscriptionModelCatalog.byId(
-        'whisper-large-v3-turbo-asr-8bit',
+        'whisper-large-v3-asr-8bit',
       )!;
       final profile = _localProfile(modelId: whisper.id, language: 'zh');
       final env = await _boot(
@@ -1185,7 +1193,7 @@ void main() {
       addTearDown(env.dispose);
       expect((await env.service.probe()).available, isTrue);
       final other = TranscriptionModelCatalog.byId(
-        'whisper-large-v3-turbo-asr-8bit',
+        'whisper-large-v3-asr-8bit',
       )!;
       env.fakeModel!.markReady(
         other.id,
@@ -3374,7 +3382,7 @@ void main() {
 
       final whisperTap = await FakePcmTap.start();
       final whisper = TranscriptionModelCatalog.byId(
-        'whisper-large-v3-turbo-asr-8bit',
+        'whisper-large-v3-asr-8bit',
       )!;
       final whisperEnv = await _boot(
         tap: whisperTap,
@@ -3644,5 +3652,236 @@ void main() {
       expect(env.engine.health.value.state, TranscriptionEngineState.stopped);
       expect(env.rig!.processes.single.kills, contains(ProcessSignal.sigterm));
     });
+  });
+
+  group('dedicated offline model and download source options', () {
+    test(
+      'AsrLocalEngineProfile parses downloadSource and offlineModelId cleanly',
+      () {
+        final plain = _localProfile();
+        expect(
+          AsrLocalEngineProfile.downloadSourceOf(plain),
+          TranscriptionModelDownloadSource.auto,
+        );
+        expect(AsrLocalEngineProfile.offlineModelIdOf(plain), isNull);
+        expect(
+          AsrLocalEngineProfile.effectiveOfflineModelIdOf(plain),
+          TranscriptionModelCatalog.defaultModelId,
+        );
+
+        final legacyMirror = _localProfile(
+          extraOptions: const <String, Object?>{
+            AsrLocalEngineOptions.optionMirrorUrl: 'https://mirror.example/root',
+          },
+        );
+        expect(
+          AsrLocalEngineProfile.downloadSourceOf(legacyMirror),
+          TranscriptionModelDownloadSource.customMirror,
+        );
+
+        final explicitAutoWithMirror = _localProfile(
+          extraOptions: const <String, Object?>{
+            AsrLocalEngineOptions.optionMirrorUrl: 'https://mirror.example/root',
+            AsrLocalEngineOptions.optionDownloadSource: 'auto',
+          },
+        );
+        expect(
+          AsrLocalEngineProfile.downloadSourceOf(explicitAutoWithMirror),
+          TranscriptionModelDownloadSource.auto,
+        );
+
+        final sameOffline = _localProfile(
+          modelId: 'qwen3-asr-0.6b-8bit',
+          extraOptions: const <String, Object?>{
+            AsrLocalEngineOptions.optionOfflineModelId: 'qwen3-asr-0.6b-8bit',
+          },
+        );
+        expect(AsrLocalEngineProfile.offlineModelIdOf(sameOffline), isNull);
+        expect(
+          AsrLocalEngineProfile.effectiveOfflineModelIdOf(sameOffline),
+          'qwen3-asr-0.6b-8bit',
+        );
+
+        final dedicatedOffline = _localProfile(
+          modelId: 'qwen3-asr-0.6b-8bit',
+          extraOptions: const <String, Object?>{
+            AsrLocalEngineOptions.optionOfflineModelId:
+                'whisper-large-v3-asr-8bit',
+            AsrLocalEngineOptions.optionDownloadSource: 'modelscope',
+          },
+        );
+        expect(
+          AsrLocalEngineProfile.downloadSourceOf(dedicatedOffline),
+          TranscriptionModelDownloadSource.modelScope,
+        );
+        expect(
+          AsrLocalEngineProfile.offlineModelIdOf(dedicatedOffline),
+          'whisper-large-v3-asr-8bit',
+        );
+        expect(
+          AsrLocalEngineProfile.effectiveOfflineModelIdOf(dedicatedOffline),
+          'whisper-large-v3-asr-8bit',
+        );
+      },
+    );
+
+    test(
+      'openLocalTranscription uses dedicated offlineModelId when idle and matches its context capability',
+      () async {
+        final env = await _boot(
+          profile: _localProfile(
+            modelId: 'qwen3-asr-0.6b-8bit',
+            extraOptions: const <String, Object?>{
+              AsrLocalEngineOptions.optionOfflineModelId:
+                  'whisper-large-v3-asr-8bit',
+              AsrLocalEngineOptions.optionContext: '热词A 热词B',
+            },
+          ),
+        );
+        addTearDown(env.dispose);
+        env.fakeModel!.enforceReadyIds = true;
+        env.fakeModel!.markReady(
+          'qwen3-asr-0.6b-8bit',
+          path: '/tmp/d3200-fake-model/qwen-0.6b',
+        );
+        env.fakeModel!.markReady(
+          'whisper-large-v3-asr-8bit',
+          path: '/tmp/d3200-fake-model/whisper-large-v3',
+        );
+        env.server.transcriptionText = (_) => '离线高精转写';
+
+        // Probe first starts the primary model (qwen3-asr-0.6b-8bit).
+        expect((await env.service.probe()).available, isTrue);
+        expect(env.rig!.launches, hasLength(1));
+        expect(
+          _argValue(env.rig!.launches[0], '--model'),
+          '/tmp/d3200-fake-model/qwen-0.6b',
+        );
+
+        // Idle offline transcription switches to whisper-large-v3-asr-8bit
+        // and omits Qwen-only context.
+        final open = await env.service.openLocalTranscription();
+        expect(open.isReady, isTrue);
+        final text = await open.client!.upload(
+          buildWav16k(buildAsrTestPcm16k()),
+        );
+        expect(text, '离线高精转写');
+        expect(env.rig!.launches, hasLength(2));
+        expect(
+          _argValue(env.rig!.launches[1], '--model'),
+          '/tmp/d3200-fake-model/whisper-large-v3',
+        );
+        final upload = env.server.inferenceBatches.single;
+        expect(upload.fields.containsKey('context'), isFalse);
+        expect(upload.fields['timestamps'], '1');
+        expect(upload.headers['x-d3200-priority'], <String>['offline']);
+
+        // Subsequent live probe cleanly restarts back on the primary model.
+        expect((await env.service.probe()).available, isTrue);
+        expect(env.rig!.launches, hasLength(3));
+        expect(
+          _argValue(env.rig!.launches[2], '--model'),
+          '/tmp/d3200-fake-model/qwen-0.6b',
+        );
+      },
+    );
+
+    test(
+      'openLocalTranscription fails closed when dedicated offlineModelId is not downloaded while idle',
+      () async {
+        final env = await _boot(
+          profile: _localProfile(
+            modelId: 'qwen3-asr-0.6b-8bit',
+            extraOptions: const <String, Object?>{
+              AsrLocalEngineOptions.optionOfflineModelId: 'qwen3-asr-1.7b-8bit',
+            },
+          ),
+        );
+        addTearDown(env.dispose);
+        env.fakeModel!.enforceReadyIds = true;
+        env.fakeModel!.markReady(
+          'qwen3-asr-0.6b-8bit',
+          path: '/tmp/d3200-fake-model/qwen-0.6b',
+        );
+
+        final open = await env.service.openLocalTranscription();
+        expect(open.isReady, isFalse);
+        expect(open.unavailableReason, _zh.settingsAsrErrorLocalModelMissing);
+        expect(env.rig!.launches, isEmpty);
+      },
+    );
+
+    test(
+      'openLocalTranscription keeps active live model during live take without killing helper',
+      () async {
+        final tap = await FakePcmTap.start();
+        final env = await _boot(
+          tap: tap,
+          profile: _localProfile(
+            modelId: 'qwen3-asr-0.6b-8bit',
+            extraOptions: const <String, Object?>{
+              AsrLocalEngineOptions.optionOfflineModelId:
+                  'whisper-large-v3-asr-8bit',
+              AsrLocalEngineOptions.optionContext: '热词测试',
+            },
+          ),
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+        );
+        addTearDown(env.dispose);
+        env.fakeModel!.enforceReadyIds = true;
+        env.fakeModel!.markReady(
+          'qwen3-asr-0.6b-8bit',
+          path: '/tmp/d3200-fake-model/qwen-0.6b',
+        );
+        env.fakeModel!.markReady(
+          'whisper-large-v3-asr-8bit',
+          path: '/tmp/d3200-fake-model/whisper-large-v3',
+        );
+        env.server.transcriptionText = (_) => '实时与离线共存';
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+
+        final finalFuture = env.service.events
+            .firstWhere((event) => event.isFinal && event.takeToken == 910)
+            .timeout(const Duration(seconds: 5));
+        env.service.startTake(910, fileId: 910);
+        await tap.waitForClients(1);
+        await waitUntil(
+          () => env.service.health.value == AsrServiceHealth.ready,
+          reason: 'live take helper started',
+        );
+        expect(env.rig!.launches, hasLength(1));
+        expect(
+          _argValue(env.rig!.launches.single, '--model'),
+          '/tmp/d3200-fake-model/qwen-0.6b',
+        );
+
+        // Trigger offline transcription while the live take holds the engine:
+        // must reuse the live model without restarting or killing pcm2text.
+        final open = await env.service.openLocalTranscription();
+        expect(open.isReady, isTrue);
+        final offlineText = await open.client!.upload(
+          buildWav16k(buildAsrTestPcm16k()),
+        );
+        expect(offlineText, '实时与离线共存');
+        expect(
+          env.rig!.launches,
+          hasLength(1),
+          reason: 'must not restart helper while live recording is active',
+        );
+        expect(env.rig!.processes.single.kills, isEmpty);
+        // Because it stayed on qwen3-asr-0.6b-8bit, Qwen context still matches.
+        expect(env.server.inferenceBatches.single.fields['context'], '热词测试');
+
+        // Live take completes normally afterwards.
+        await tap.write(_speechPcm());
+        await tap.drainAndWaitForReconnect();
+        env.service.stopTake(910);
+        final finalEvent = await finalFuture;
+        expect(finalEvent.text, '实时与离线共存');
+        expect(env.rig!.launches, hasLength(1));
+      },
+    );
   });
 }

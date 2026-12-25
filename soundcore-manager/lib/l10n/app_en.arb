@@ -1561,5 +1561,38 @@
   "hotwordsNoResults": "No matching hotwords",
   "hotwordsTermRequired": "Enter a hotword",
   "hotwordsDuplicate": "Hotword already exists",
-  "hotwordsBulkEmpty": "Enter at least one hotword"
+  "hotwordsBulkEmpty": "Enter at least one hotword",
+  "settingsAsrLocalDownloadSourceLabel": "Download source",
+  "settingsAsrLocalDownloadSourceAuto": "Auto (fallback)",
+  "settingsAsrLocalDownloadSourceModelScope": "ModelScope",
+  "settingsAsrLocalDownloadSourceHuggingFace": "Hugging Face",
+  "settingsAsrLocalDownloadSourceMirror": "Custom mirror",
+  "settingsAsrLocalDownloadSourceAutoHint": "Automatically picks ModelScope or Hugging Face by language and falls back if unavailable.",
+  "settingsAsrLocalChannelsLine": "Channels: {channels}",
+  "@settingsAsrLocalChannelsLine": {
+    "placeholders": {
+      "channels": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalOfflineModelLabel": "Offline file model",
+  "settingsAsrLocalOfflineModelFollow": "Follow active model",
+  "settingsAsrLocalOfflineModelHelp": "Used for saved recordings; active live recordings stay on the primary model.",
+  "settingsAsrLocalOfflineModelSaved": "Offline file model updated: {name}",
+  "@settingsAsrLocalOfflineModelSaved": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalDownloadSourceSaved": "Download source updated: {source}",
+  "@settingsAsrLocalDownloadSourceSaved": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  }
 }

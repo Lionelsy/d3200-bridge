@@ -529,7 +529,7 @@ void main() {
               AsrLocalEngineOptions.optionEngine:
                   AsrLocalEngineOptions.enginePcm2text,
               AsrLocalEngineOptions.optionModelId:
-                  'whisper-large-v3-turbo-asr-8bit',
+                  'whisper-large-v3-asr-8bit',
               AsrLocalEngineOptions.optionContext: 'ignored',
             },
           ),

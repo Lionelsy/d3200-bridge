@@ -342,11 +342,11 @@ App 保留可选的 ASR（语音转写）功能代码，支持内置本地引擎
   （`soundcore-manager/lib/platform/transcription_model_catalog.dart`）提供固定 revision
   与逐文件大小/SHA-256：
 
-| 档位 / 模型（目录 id） | 来源仓库（`mlx-community/`）与固定 revision | 运行文件数 / 总体积 | 许可（目录记录） |
+| 档位 / 模型（目录 id） | 来源仓库（`mlx-community/`）与固定 revision（HF / ModelScope） | 运行文件数 / 总体积 | 许可（目录记录） |
 |---|---|---|---|
-| 默认 zh / zh-en：`qwen3-asr-0.6b-8bit` | `Qwen3-ASR-0.6B-8bit` · `89e96d92ba34aca20b3e29fb10cc284097d1219f` | 9 文件 / 1,010,771,234 B | Apache-2.0 |
-| 旗舰 zh / zh-en：`qwen3-asr-1.7b-8bit` | `Qwen3-ASR-1.7B-8bit` · `a8379a2e2f9e313c9292cdf1af4055ab56d50d55` | 9 文件 / 2,467,856,503 B | Apache-2.0 |
-| 多语言：`whisper-large-v3-turbo-asr-8bit` | `whisper-large-v3-turbo-asr-8bit` · `f0fca477e0a885ef4a61088d6cbbc8fc25e53268` | 12 文件 / 868,345,830 B | MIT（上游权重 MIT；mlx 卡片未写许可） |
+| 默认 zh / zh-en：`qwen3-asr-0.6b-8bit` | `Qwen3-ASR-0.6B-8bit` · `89e96d92ba34aca20b3e29fb10cc284097d1219f` / `54e4c7130621e78fd227cf3a49893c670d9057f1` | 9 文件 / 1,010,771,234 B | Apache-2.0 |
+| 旗舰 zh / zh-en：`qwen3-asr-1.7b-8bit` | `Qwen3-ASR-1.7B-8bit` · `a8379a2e2f9e313c9292cdf1af4055ab56d50d55` / `579e237ce6ec925252973afe835d2f98a138602f` | 9 文件 / 2,467,856,503 B | Apache-2.0 |
+| 多语言：`whisper-large-v3-asr-8bit` | `whisper-large-v3-asr-8bit` · `312652b62e45bb72b92e30270e9593f681a3b774` / `0072babc968b6ee0a4b35387f2ae7ded55a41285` | 12 文件 / 1,265,830,720 B | MIT（上游权重 MIT；mlx 卡片未写许可） |
 
 - 表格中“运行文件数 / 总体积”为仓库修订中运行所需文件（去掉 `.gitattributes` 与
   `README.md`）；各文件均为 `*.safetensors` 权重与 JSON/tokenizer 配置，

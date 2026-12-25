@@ -63,6 +63,13 @@ abstract final class AsrLocalEngineOptions {
   static const String optionIdleTimeoutSeconds = 'idleTimeoutSeconds';
   static const String optionMirrorUrl = 'mirrorUrl';
 
+  /// Preferred download source (`auto`, `modelscope`, `huggingface`, `mirror`).
+  static const String optionDownloadSource = 'downloadSource';
+
+  /// Optional dedicated catalog model id used for offline whole-file
+  /// transcription of saved recordings. Absent or empty follows [optionModelId].
+  static const String optionOfflineModelId = 'offlineModelId';
+
   /// Optional hotword/context hint for Qwen3-ASR models, sent as the
   /// multipart `context` field per request. Other model families ignore it;
   /// the settings UI hides the input when the selected model's
@@ -94,6 +101,31 @@ abstract final class AsrLocalEngineOptions {
     }
     return raw;
   }
+
+  static TranscriptionModelDownloadSource downloadSourceOf(AsrProfile profile) {
+    final raw = profile.optionString(optionDownloadSource)?.trim();
+    if (raw != null && raw.isNotEmpty) {
+      return TranscriptionModelDownloadSource.parse(raw);
+    }
+    final mirror = profile.optionString(optionMirrorUrl)?.trim();
+    if (mirror != null && mirror.isNotEmpty) {
+      return TranscriptionModelDownloadSource.customMirror;
+    }
+    return TranscriptionModelDownloadSource.auto;
+  }
+
+  /// Dedicated model id for offline whole-file transcription, or null when
+  /// offline transcription follows the primary [modelIdOf].
+  static String? offlineModelIdOf(AsrProfile profile) {
+    final raw = profile.optionString(optionOfflineModelId)?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    if (raw == modelIdOf(profile)) return null;
+    return raw;
+  }
+
+  /// Effective model id used for offline whole-file transcription.
+  static String effectiveOfflineModelIdOf(AsrProfile profile) =>
+      offlineModelIdOf(profile) ?? modelIdOf(profile);
 
   static bool supportsContext(AsrProfile profile) {
     final model = TranscriptionModelCatalog.byId(modelIdOf(profile));

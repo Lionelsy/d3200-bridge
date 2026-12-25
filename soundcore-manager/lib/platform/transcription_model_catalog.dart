@@ -10,6 +10,30 @@ import 'package:flutter/foundation.dart';
 /// Transport kind for one download source.
 enum TranscriptionModelSourceKind { huggingFace, modelScope, customMirror }
 
+/// User-selectable download source preference for local models.
+///
+/// [wireName] is the stable ASCII value persisted in `AsrProfile.options`.
+enum TranscriptionModelDownloadSource {
+  auto('auto'),
+  modelScope('modelscope'),
+  huggingFace('huggingface'),
+  customMirror('mirror');
+
+  const TranscriptionModelDownloadSource(this.wireName);
+
+  final String wireName;
+
+  static TranscriptionModelDownloadSource parse(Object? raw) {
+    if (raw is String) {
+      final normalized = raw.trim().toLowerCase();
+      for (final value in values) {
+        if (value.wireName == normalized) return value;
+      }
+    }
+    return TranscriptionModelDownloadSource.auto;
+  }
+}
+
 /// One transport source for a model directory.
 ///
 /// All sources are only transport channels: the downloaded bytes are always
@@ -259,6 +283,55 @@ class TranscriptionModel {
     ];
   }
 
+  /// Selects and orders candidate transport sources for [preference].
+  ///
+  /// For [TranscriptionModelDownloadSource.auto], repository sources are
+  /// ordered `[modelScope, huggingFace]` when [preferModelScope] is true
+  /// and `[huggingFace, modelScope]` otherwise, followed by any remaining
+  /// sources in their original relative order. Explicit source preferences
+  /// filter to that transport kind only.
+  List<TranscriptionModelSource> sourcesFor({
+    TranscriptionModelDownloadSource preference =
+        TranscriptionModelDownloadSource.auto,
+    bool preferModelScope = false,
+  }) {
+    final available = sources;
+    switch (preference) {
+      case TranscriptionModelDownloadSource.auto:
+        final primaryKind = preferModelScope
+            ? TranscriptionModelSourceKind.modelScope
+            : TranscriptionModelSourceKind.huggingFace;
+        final secondaryKind = preferModelScope
+            ? TranscriptionModelSourceKind.huggingFace
+            : TranscriptionModelSourceKind.modelScope;
+        return <TranscriptionModelSource>[
+          for (final source in available)
+            if (source.kind == primaryKind) source,
+          for (final source in available)
+            if (source.kind == secondaryKind) source,
+          for (final source in available)
+            if (source.kind != primaryKind && source.kind != secondaryKind)
+              source,
+        ];
+      case TranscriptionModelDownloadSource.modelScope:
+        return <TranscriptionModelSource>[
+          for (final source in available)
+            if (source.kind == TranscriptionModelSourceKind.modelScope) source,
+        ];
+      case TranscriptionModelDownloadSource.huggingFace:
+        return <TranscriptionModelSource>[
+          for (final source in available)
+            if (source.kind == TranscriptionModelSourceKind.huggingFace) source,
+        ];
+      case TranscriptionModelDownloadSource.customMirror:
+        return <TranscriptionModelSource>[
+          for (final source in available)
+            if (source.kind == TranscriptionModelSourceKind.customMirror)
+              source,
+        ];
+    }
+  }
+
   /// Total pinned size of all files in bytes.
   int get bytes {
     var total = 0;
@@ -307,6 +380,16 @@ abstract final class TranscriptionModelCatalog {
       needsPunctuationFix: false,
       repo: 'mlx-community/Qwen3-ASR-0.6B-8bit',
       revision: '89e96d92ba34aca20b3e29fb10cc284097d1219f',
+      sources: <TranscriptionModelSource>[
+        TranscriptionModelSource.huggingFace(
+          repo: 'mlx-community/Qwen3-ASR-0.6B-8bit',
+          revision: '89e96d92ba34aca20b3e29fb10cc284097d1219f',
+        ),
+        TranscriptionModelSource.modelScope(
+          repo: 'mlx-community/Qwen3-ASR-0.6B-8bit',
+          revision: '54e4c7130621e78fd227cf3a49893c670d9057f1',
+        ),
+      ],
       files: <TranscriptionModelFile>[
         TranscriptionModelFile(
           path: 'model.safetensors',
@@ -388,6 +471,16 @@ abstract final class TranscriptionModelCatalog {
       needsPunctuationFix: false,
       repo: 'mlx-community/Qwen3-ASR-1.7B-8bit',
       revision: 'a8379a2e2f9e313c9292cdf1af4055ab56d50d55',
+      sources: <TranscriptionModelSource>[
+        TranscriptionModelSource.huggingFace(
+          repo: 'mlx-community/Qwen3-ASR-1.7B-8bit',
+          revision: 'a8379a2e2f9e313c9292cdf1af4055ab56d50d55',
+        ),
+        TranscriptionModelSource.modelScope(
+          repo: 'mlx-community/Qwen3-ASR-1.7B-8bit',
+          revision: '579e237ce6ec925252973afe835d2f98a138602f',
+        ),
+      ],
       files: <TranscriptionModelFile>[
         TranscriptionModelFile(
           path: 'model.safetensors',
@@ -455,40 +548,50 @@ abstract final class TranscriptionModelCatalog {
       ],
     ),
     TranscriptionModel(
-      id: 'whisper-large-v3-turbo-asr-8bit',
-      displayName: 'Whisper large-v3-turbo',
+      id: 'whisper-large-v3-asr-8bit',
+      displayName: 'Whisper large-v3',
       family: 'whisper',
-      quant: '8bit',
+      quant: '6bit',
       license: 'MIT',
       languages: <String>['99 languages'],
-      minRamMb: 2048,
+      minRamMb: 3072,
       tier: 'multilingual',
       recommended: false,
       supportsContext: false,
       isoLanguageCodes: false,
       needsPunctuationFix: true,
-      repo: 'mlx-community/whisper-large-v3-turbo-asr-8bit',
-      revision: 'f0fca477e0a885ef4a61088d6cbbc8fc25e53268',
+      repo: 'mlx-community/whisper-large-v3-asr-8bit',
+      revision: '312652b62e45bb72b92e30270e9593f681a3b774',
+      sources: <TranscriptionModelSource>[
+        TranscriptionModelSource.huggingFace(
+          repo: 'mlx-community/whisper-large-v3-asr-8bit',
+          revision: '312652b62e45bb72b92e30270e9593f681a3b774',
+        ),
+        TranscriptionModelSource.modelScope(
+          repo: 'mlx-community/whisper-large-v3-asr-8bit',
+          revision: '0072babc968b6ee0a4b35387f2ae7ded55a41285',
+        ),
+      ],
       files: <TranscriptionModelFile>[
         TranscriptionModelFile(
           path: 'model.safetensors',
-          bytes: 863658987,
+          bytes: 1261290490,
           sha256:
-              '9564a6a5d66637e9207234f6c17ea583162c4edc35fd44a087e37768bf5ffc5b',
+              'd58c595290b277bd7e5f3ac8922aa9275cd8bdf1de903e8448daab5a93dbdefd',
           required: true,
         ),
         TranscriptionModelFile(
           path: 'model.safetensors.index.json',
-          bytes: 68118,
+          bytes: 151184,
           sha256:
-              'e7e2059e00a17e2964de92c47aaf1475bdc9edab8937a578bc21cb6a6f01d37a',
+              'b77404376b7106f830263e1ffb3b700e2151c52afcc886d5f994149bb017b028',
           required: true,
         ),
         TranscriptionModelFile(
           path: 'tokenizer.json',
-          bytes: 2710337,
+          bytes: 2480617,
           sha256:
-              '297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd',
+              '6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca',
           required: true,
         ),
         TranscriptionModelFile(
@@ -521,23 +624,23 @@ abstract final class TranscriptionModelCatalog {
         ),
         TranscriptionModelFile(
           path: 'config.json',
-          bytes: 1506,
+          bytes: 1530,
           sha256:
-              '9a0fa244c2ddc59048da5da250655c20cdc5c161204feaae7298d98e9ed838bb',
+              '945e2a85d9e387480ff2fc80101d08d3eecbfc5aa2a2162568f1318c14b201cc',
           required: true,
         ),
         TranscriptionModelFile(
           path: 'generation_config.json',
-          bytes: 3772,
+          bytes: 3903,
           sha256:
-              'cce11bfe3aaa6ae9e072ea2637caaec8795e68d9b67e655a5af16ee509681a4c',
+              'fbdfa70135de9b1d31553393f14e80aaeb1936ea36576b2ba864055943c09d23',
           required: true,
         ),
         TranscriptionModelFile(
           path: 'special_tokens_map.json',
-          bytes: 2186,
+          bytes: 2072,
           sha256:
-              'baea4ea09372eb4fca86b4e4346139fd73cb807d5087e9de0948e971739c3e74',
+              '1c70773c078cb2ca96e0fcff113102f1d3e2b1504272c3bb63b035d4a6700d87',
           required: true,
         ),
         TranscriptionModelFile(
