@@ -53,6 +53,24 @@ class AppSettingsStore {
   static const _fileName = 'app_settings.json';
   static const _legacyBackupSuffix = '.legacy.bak';
   static const _corruptBackupSuffix = '.corrupt.bak';
+  static const int _enoent = 2;
+
+  /// True only when opening [file] fails with POSIX ENOENT (2).
+  ///
+  /// `FileSystemEntity.type` collapses permission errors (such as EACCES on a
+  /// parent directory) into `notFound`; opening distinguishes a genuinely
+  /// missing file from an unreadable path so fail-closed loading stays armed.
+  static Future<bool> _confirmedMissing(File file) async {
+    try {
+      final handle = await file.open();
+      await handle.close();
+      return false;
+    } on FileSystemException catch (error) {
+      return error.osError?.errorCode == _enoent;
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// Keys [AppSettings.toJson] may write. Anything else is a legacy key.
   static const _allowedKeys = <String>{
@@ -135,7 +153,14 @@ class AppSettingsStore {
       return _failClosed;
     }
 
-    if (type == FileSystemEntityType.notFound) return const AppSettings();
+    if (type == FileSystemEntityType.notFound) {
+      if (await _confirmedMissing(file)) return const AppSettings();
+      debugPrint(
+        '[AppSettings] settings path could not be confirmed missing: '
+        '${file.path}',
+      );
+      return _failClosed;
+    }
     if (type != FileSystemEntityType.file) {
       debugPrint(
         '[AppSettings] settings path is $type, not a regular file: '
@@ -145,7 +170,8 @@ class AppSettingsStore {
     }
 
     try {
-      final raw = await file.readAsString();
+      final bytes = await file.readAsBytes();
+      final raw = utf8.decode(bytes);
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) {
         throw FormatException(
@@ -214,7 +240,8 @@ class AppSettingsStore {
           );
           return;
         }
-        final raw = await file.readAsString();
+        final bytes = await file.readAsBytes();
+        final raw = utf8.decode(bytes);
         final decoded = jsonDecode(raw);
         if (decoded is! Map<String, dynamic>) {
           throw FormatException(
@@ -338,13 +365,17 @@ class AppSettingsStore {
   ) async {
     final type = await FileSystemEntity.type(file.path, followLinks: false);
     if (type == FileSystemEntityType.notFound) {
-      return (settings: const AppSettings(), writable: true);
+      if (await _confirmedMissing(file)) {
+        return (settings: const AppSettings(), writable: true);
+      }
+      return (settings: _failClosed, writable: false);
     }
     if (type != FileSystemEntityType.file) {
-      return (settings: const AppSettings(), writable: false);
+      return (settings: _failClosed, writable: false);
     }
     try {
-      final raw = await file.readAsString();
+      final bytes = await file.readAsBytes();
+      final raw = utf8.decode(bytes);
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) {
         throw FormatException(

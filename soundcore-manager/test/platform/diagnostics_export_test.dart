@@ -143,6 +143,58 @@ path $_otherHome/file.txt
       expect(result.text, contains('api_key=<redacted>'));
       expect(result.replacements, greaterThan(0));
     });
+
+    test('redacts URL userinfo, JSON-quoted keys, arbitrary Authorization schemes, broadened query params, and is idempotent', () {
+      const input = '''
+https://alice:topsecret@mirror.example.com/v1/models
+wss://wsuser:wspass@asr.example.com/stream?appid=app123&access_token=at456&api_secret=as789&auth=au000&key=k111&X-Amz-Signature=sig222&X-Amz-Credential=cred333&X-Amz-Security-Token=st444&OSSAccessKeyId=oss555&date=Wed
+ftp://ftpuser:ftppass@files.example.com/archive.tar
+https://example.com/search?email=ok@example.com
+Authorization: Digest username="bob", response="digest-secret"
+Authorization: AWS4-HMAC-SHA256 Credential=aws-cred-secret
+Authorization: CustomScheme raw-custom-secret
+{"api_key": "json-key-1", "apiSecret": "json-sec-2", "accessToken": "json-tok-3", "password": "json-pw-4", "SSID": "HomeWiFi5G", "status": 401}
+密码：my-wifi-pass
+''';
+      final first = redactDiagnosticsText(input, homeDirectory: _home);
+      for (final secret in const <String>[
+        'alice:topsecret',
+        'wsuser:wspass',
+        'ftpuser:ftppass',
+        'app123',
+        'at456',
+        'as789',
+        'au000',
+        'k111',
+        'sig222',
+        'cred333',
+        'st444',
+        'oss555',
+        'digest-secret',
+        'aws-cred-secret',
+        'raw-custom-secret',
+        'json-key-1',
+        'json-sec-2',
+        'json-tok-3',
+        'json-pw-4',
+        'HomeWiFi5G',
+        'my-wifi-pass',
+      ]) {
+        expect(first.text, isNot(contains(secret)), reason: secret);
+      }
+      expect(first.text, contains('https://<redacted>@mirror.example.com/v1/models'));
+      expect(first.text, contains('wss://<redacted>@asr.example.com/stream'));
+      expect(first.text, contains('ftp://<redacted>@files.example.com/archive.tar'));
+      expect(first.text, contains('email=ok@example.com'));
+      expect(first.text, contains('date=Wed'));
+      expect(first.text, contains('"status": 401'));
+      expect(first.text, contains('密码=<redacted>'));
+
+      // Strict idempotency including Rule 8 (密码=<redacted>), userinfo, JSON keys, and Authorization.
+      final second = redactDiagnosticsText(first.text, homeDirectory: _home);
+      expect(second.text, first.text);
+      expect(second.replacements, 0);
+    });
   });
 
   group('DiagnosticsExporter.exportBundle', () {

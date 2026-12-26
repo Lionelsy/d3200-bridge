@@ -1032,6 +1032,8 @@ class TranscriptionModelStore extends ChangeNotifier {
         }
       }
       var retryable = false;
+      var sawProxyUnsupported = false;
+      var allNetworkFailures = candidates.isNotEmpty;
       for (final source in candidates) {
         if (_taskStopped(task)) {
           return const _DownloadOutcome(kind: _OutcomeKind.cancelled);
@@ -1039,12 +1041,13 @@ class TranscriptionModelStore extends ChangeNotifier {
         final Uri? uri = _parseHttpUri(source.urlFor(file.path));
         if (uri == null) {
           lastFailure = TranscriptionModelErrors.invalidSource;
+          allNetworkFailures = false;
           continue;
         }
-        final existing = await _partBytesForAttempt(partFile, file.bytes);
+        var existing = await _partBytesForAttempt(partFile, file.bytes);
         task.progress[file.path] = existing;
         _pushProgress(task, model);
-        final direct = await _attemptTransfer(
+        var direct = await _attemptTransfer(
           task,
           model,
           file,
@@ -1055,12 +1058,42 @@ class TranscriptionModelStore extends ChangeNotifier {
         );
         if (direct.kind == _OutcomeKind.cancelled) return direct;
         if (direct.kind == _OutcomeKind.success) return direct;
-        lastFailure = direct.failure ?? lastFailure;
-        if (_isTransientFailure(direct)) retryable = true;
-        if (_shouldDiscardPartial(lastFailure)) {
+        var directFailure = direct.failure ?? lastFailure;
+        if (_shouldDiscardPartial(directFailure)) {
           await _deletePartIfExists(partFile);
           task.progress[file.path] = 0;
           _pushProgress(task, model);
+          if (existing > 0) {
+            // A resumed partial triggered a range/length/integrity failure
+            // (for example HTTP 416 or Content-Range mismatch): retry once
+            // cleanly from byte 0 before failing or moving on.
+            existing = 0;
+            direct = await _attemptTransfer(
+              task,
+              model,
+              file,
+              source,
+              uri,
+              partFile,
+              existingBytes: 0,
+            );
+            if (direct.kind == _OutcomeKind.cancelled) return direct;
+            if (direct.kind == _OutcomeKind.success) return direct;
+            directFailure = direct.failure ?? directFailure;
+            if (_shouldDiscardPartial(directFailure)) {
+              await _deletePartIfExists(partFile);
+              task.progress[file.path] = 0;
+              _pushProgress(task, model);
+            }
+          }
+        }
+        lastFailure = directFailure;
+        final isNetworkFailure =
+            directFailure == TranscriptionModelErrors.networkFailed;
+        if (!isNetworkFailure) {
+          allNetworkFailures = false;
+          if (_isTransientFailure(direct)) retryable = true;
+          continue;
         }
 
         if (!direct.fatal &&
@@ -1071,16 +1104,15 @@ class TranscriptionModelStore extends ChangeNotifier {
             return const _DownloadOutcome(kind: _OutcomeKind.cancelled);
           }
           if (proxy.unsupported) {
-            lastFailure = TranscriptionModelErrors.proxyUnsupported;
-            retryable = false;
+            sawProxyUnsupported = true;
           } else if (proxy.directive != null) {
-            final retryExisting = await _partBytesForAttempt(
+            var retryExisting = await _partBytesForAttempt(
               partFile,
               file.bytes,
             );
             task.progress[file.path] = retryExisting;
             _pushProgress(task, model);
-            final retried = await _attemptTransfer(
+            var retried = await _attemptTransfer(
               task,
               model,
               file,
@@ -1092,15 +1124,47 @@ class TranscriptionModelStore extends ChangeNotifier {
             );
             if (retried.kind == _OutcomeKind.cancelled) return retried;
             if (retried.kind == _OutcomeKind.success) return retried;
-            lastFailure = retried.failure ?? lastFailure;
-            if (_isTransientFailure(retried)) retryable = true;
-            if (_shouldDiscardPartial(lastFailure)) {
+            var retriedFailure = retried.failure ?? lastFailure;
+            if (_shouldDiscardPartial(retriedFailure)) {
               await _deletePartIfExists(partFile);
               task.progress[file.path] = 0;
               _pushProgress(task, model);
+              if (retryExisting > 0) {
+                retryExisting = 0;
+                retried = await _attemptTransfer(
+                  task,
+                  model,
+                  file,
+                  source,
+                  uri,
+                  partFile,
+                  existingBytes: 0,
+                  proxyDirective: proxy.directive,
+                );
+                if (retried.kind == _OutcomeKind.cancelled) return retried;
+                if (retried.kind == _OutcomeKind.success) return retried;
+                retriedFailure = retried.failure ?? retriedFailure;
+                if (_shouldDiscardPartial(retriedFailure)) {
+                  await _deletePartIfExists(partFile);
+                  task.progress[file.path] = 0;
+                  _pushProgress(task, model);
+                }
+              }
             }
+            lastFailure = retriedFailure;
+            if (retriedFailure != TranscriptionModelErrors.networkFailed) {
+              allNetworkFailures = false;
+            }
+            if (_isTransientFailure(retried)) retryable = true;
+          } else {
+            if (_isTransientFailure(direct)) retryable = true;
           }
+        } else {
+          if (_isTransientFailure(direct)) retryable = true;
         }
+      }
+      if (sawProxyUnsupported && allNetworkFailures) {
+        lastFailure = TranscriptionModelErrors.proxyUnsupported;
       }
       if (!retryable) break;
     }
@@ -1560,7 +1624,8 @@ class TranscriptionModelStore extends ChangeNotifier {
       error == TranscriptionModelErrors.sizeMismatch ||
       error == TranscriptionModelErrors.checksumMismatch ||
       error == TranscriptionModelErrors.contentLengthMismatch ||
-      error == '${TranscriptionModelErrors.httpStatusPrefix}206';
+      error == '${TranscriptionModelErrors.httpStatusPrefix}206' ||
+      error == '${TranscriptionModelErrors.httpStatusPrefix}416';
 
   // A single-file integrity mismatch deletes only that file's `.part` in
   // `_downloadFileCandidates` / `_downloadSingleFile`; verified sibling staged
@@ -2093,15 +2158,21 @@ class TranscriptionModelStore extends ChangeNotifier {
         await _trashLegacyModelDirectory(modelId, entity);
         return;
       }
+      final model =
+          _knownModels[modelId] ?? TranscriptionModelCatalog.byId(modelId);
+      if (model == null) {
+        // Retired catalog model (for example `whisper-large-v3-turbo-asr-8bit`
+        // after upgrading from v1.6.0 to v1.7.0): reclaim its disk space.
+        await _trashLegacyModelDirectory(modelId, entity);
+        return;
+      }
       // A crash between moving the old model into `.trash/` and moving the
       // new staging directory into `model/` leaves `model/` missing while the
       // last good model still sits in `.trash/`. Recover it before cleanup
       // deletes trash residuals.
       await _recoverTrashIfModelMissing(modelId, modelDir);
-      final model =
-          _knownModels[modelId] ?? TranscriptionModelCatalog.byId(modelId);
       var ready = false;
-      if (model != null && _manifestMatches(model, manifest)) {
+      if (_manifestMatches(model, manifest)) {
         ready = await readyDirectory(model) != null;
       }
       await _cleanInternalResiduals(

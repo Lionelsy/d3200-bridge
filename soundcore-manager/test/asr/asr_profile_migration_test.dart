@@ -116,14 +116,34 @@ void main() {
     expect(await legacyFile().readAsBytes(), legacyBytes);
   });
 
-  test('maps disabled flag to activeProfileId null', () async {
+  test('maps disabled flag with valid baseUrl to activeProfileId and autoTranscribe false', () async {
     await legacyFile().writeAsString(
       jsonEncode(legacyJson(enabled: false, apiKeyRef: 'file0600')),
     );
-    final loaded = await AsrProfileStore().load();
+    final store = AsrProfileStore();
+    final loaded = await store.load();
     expect(loaded.profiles, hasLength(1));
     expect(loaded.profiles.single.secretRef, AsrSecretRefs.legacyFile);
+    expect(loaded.activeProfileId, 'p_legacy001');
+    expect(loaded.autoTranscribe, isFalse);
+
+    // Persisted schema-2 document keeps both activeProfileId and autoTranscribe=false.
+    final second = await store.load();
+    expect(second.migratedLegacy, isFalse);
+    expect(second.activeProfileId, 'p_legacy001');
+    expect(second.autoTranscribe, isFalse);
+  });
+
+  test('maps disabled flag without baseUrl to activeProfileId null', () async {
+    await legacyFile().writeAsString(
+      jsonEncode(
+        legacyJson(enabled: false, baseUrl: '', apiKeyRef: 'file0600'),
+      ),
+    );
+    final loaded = await AsrProfileStore().load();
+    expect(loaded.profiles, hasLength(1));
     expect(loaded.activeProfileId, isNull);
+    expect(loaded.autoTranscribe, isFalse);
   });
 
   test('maps inference protocol and memory ref', () async {

@@ -273,13 +273,21 @@ class WifiExportJournalStore {
   }
 
   /// Remove the journal file; a missing journal is not an error.
+  ///
+  /// Advances [_journalWriteSequence] synchronously and serializes deletion
+  /// through [_withCommitTurn] so an earlier stalled [write] can never rename
+  /// its temporary file over a cleared journal.
   Future<void> clear() async {
+    final seq = ++_journalWriteSequence;
     final file = await _resolveFile();
-    try {
-      if (await file.exists()) await file.delete();
-    } on PathNotFoundException {
-      // A concurrent clear or sweep removed it first; missing is not an error.
-    }
+    await _withCommitTurn(() async {
+      if (seq != _journalWriteSequence) return;
+      try {
+        if (await file.exists()) await file.delete();
+      } on PathNotFoundException {
+        // A concurrent clear or sweep removed it first; missing is not an error.
+      }
+    });
   }
 
   WifiExportPlan? _parsePlan(Object? decoded) {

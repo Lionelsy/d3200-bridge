@@ -583,6 +583,101 @@ void main() {
       }
     });
 
+    test('discardPending clears journal even when delete/clear secret fails or has no store', () async {
+      final store = AsrProfileStore();
+      final journal = AsrSecretSaveJournal();
+      final tx = AsrProfileTransaction(profileStore: store, journal: journal);
+      final failing = _FailingDeleteStore(secretStore)..failDelete = true;
+      await secretStore.write(const AsrSecretBundle(apiKey: 'sk-stuck'));
+
+      // Delete marker with failing secret store.
+      await store.save(AsrProfilesDocument());
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opDelete,
+          profileId: 'p_abc12345',
+          targetRef: 'memory:p_abc12345',
+        ),
+        isTrue,
+      );
+      expect(
+        await tx.recoverPending(secretStoreResolver: (_, _) => failing),
+        AsrProfileTxResult.secretUnconfirmed,
+      );
+      expect(await journalFile().exists(), isTrue);
+
+      expect(
+        await tx.discardPending(secretStoreResolver: (_, _) => failing),
+        AsrProfileTxResult.committed,
+      );
+      expect(await journalFile().exists(), isFalse);
+
+      // Clear marker with no secret store resolved (stores.isEmpty -> secretUnconfirmed).
+      await store.save(
+        AsrProfilesDocument(
+          profiles: <AsrProfile>[writeProfile().copyWith(secretRef: null)],
+        ),
+      );
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opClear,
+          profileId: 'p_abc12345',
+          targetRef: 'file0600:p_abc12345',
+        ),
+        isTrue,
+      );
+      expect(await tx.discardPending(), AsrProfileTxResult.committed);
+      expect(await journalFile().exists(), isFalse);
+    });
+
+    test('recoverPending treats Keychain -34018 missing entitlement as non-blocking', () async {
+      final store = AsrProfileStore();
+      final journal = AsrSecretSaveJournal();
+      final tx = AsrProfileTransaction(profileStore: store, journal: journal);
+      await store.save(AsrProfilesDocument());
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opDelete,
+          profileId: 'p_abc12345',
+          targetRef: 'keychain:p_abc12345',
+        ),
+        isTrue,
+      );
+
+      final missingEntitlementStore = _KeychainFailingDeleteStore(
+        probeStatus: -34018,
+      );
+      expect(
+        await tx.recoverPending(
+          secretStoreResolver: (_, _) => missingEntitlementStore,
+        ),
+        AsrProfileTxResult.committed,
+      );
+      expect(await journalFile().exists(), isFalse);
+
+      // Non-entitlement Keychain failures (for example locked keychain -25308)
+      // stay unconfirmed during recoverPending, but explicit discard still clears.
+      expect(
+        await journal.markProfile(
+          op: AsrSecretSaveRecord.opDelete,
+          profileId: 'p_abc12345',
+          targetRef: 'keychain:p_abc12345',
+        ),
+        isTrue,
+      );
+      final lockedStore = _KeychainFailingDeleteStore(probeStatus: -25308);
+      expect(
+        await tx.recoverPending(secretStoreResolver: (_, _) => lockedStore),
+        AsrProfileTxResult.secretUnconfirmed,
+      );
+      expect(await journalFile().exists(), isTrue);
+      expect(
+        await tx.discardPending(secretStoreResolver: (_, _) => lockedStore),
+        AsrProfileTxResult.committed,
+      );
+      expect(await journalFile().exists(), isFalse);
+    });
+
     test('write failure to secret keeps marker and does not clear it', () async {
       final store = AsrProfileStore();
       final journal = AsrSecretSaveJournal();
@@ -674,4 +769,35 @@ class _FailingDeleteStore
     await inner.delete();
     return true;
   }
+}
+
+class _KeychainFailingDeleteStore
+    implements AsrSecretBundleStore, AsrSecretBundleStoreDeletion {
+  _KeychainFailingDeleteStore({required this.probeStatus});
+
+  final int probeStatus;
+
+  @override
+  AsrSecretBackend get backend => AsrSecretBackend.keychain;
+
+  @override
+  Future<bool> exists() async => false;
+
+  @override
+  Future<AsrSecretProbe> probe() async => AsrSecretProbe.unavailable(
+    'keychain error $probeStatus',
+    status: probeStatus,
+  );
+
+  @override
+  Future<AsrSecretBundle?> read() async => null;
+
+  @override
+  Future<bool> write(AsrSecretBundle bundle) async => false;
+
+  @override
+  Future<void> delete() async {}
+
+  @override
+  Future<bool> deleteWithResult() async => false;
 }

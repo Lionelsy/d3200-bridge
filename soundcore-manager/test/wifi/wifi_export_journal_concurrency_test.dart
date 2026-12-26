@@ -222,11 +222,11 @@ void main() {
             const Duration(seconds: 10),
           );
 
-          await store.clear();
-          expect(
-            await journal.exists(),
-            isFalse,
-            reason: 'the older rename has not reached the journal yet',
+          final cleared = store.clear();
+          pending.add(cleared);
+          final clearOutcome = cleared.then<Object?>(
+            (_) => null,
+            onError: (Object error) => error,
           );
 
           final second = store.write(newer);
@@ -243,6 +243,10 @@ void main() {
 
           probe.releaseFirstRename.complete();
           firstError = await firstOutcome.timeout(const Duration(seconds: 10));
+          expect(
+            await clearOutcome.timeout(const Duration(seconds: 10)),
+            isNull,
+          );
           secondSucceeded = await secondOutcome.timeout(
             const Duration(seconds: 10),
           );
@@ -385,6 +389,107 @@ void main() {
 
       await store.clear();
       expect(await journal.exists(), isFalse);
+      expect(_tmpFiles(base), isEmpty);
+    },
+  );
+
+  test(
+    'a stalled write cannot resurrect a journal after clear completes',
+    () async {
+      final base = Directory(p.join(root.path, 'clear_vs_stalled_write'));
+      final journal = File(p.join(base.path, WifiExportJournalStore.fileName));
+      final targetDir = Directory(p.join(base.path, 'exports'));
+      final store = storeFor(journal, targetDir);
+      final stale = WifiExportPlan(
+        targetDir: targetDir.path,
+        items: const [WifiExportPlanItem(fileId: 1718100031, payloadBytes: 160)],
+      );
+      await store.write(stale);
+      expect(await journal.exists(), isTrue);
+
+      final probe = _TempWriteRaceProbe();
+      final overrides = _TemporaryFileOverrides(journal.path, probe.wrap);
+      final pending = <Future<void>>[];
+
+      try {
+        await IOOverrides.runWithIOOverrides(() async {
+          final first = store.write(stale);
+          pending.add(first);
+          await probe.firstTempWritten.future.timeout(
+            const Duration(seconds: 10),
+          );
+
+          await store.clear();
+          expect(await journal.exists(), isFalse);
+
+          probe.releaseFirstTempWrite.complete();
+          await first.timeout(const Duration(seconds: 10));
+        }, overrides);
+      } finally {
+        if (!probe.releaseFirstTempWrite.isCompleted) {
+          probe.releaseFirstTempWrite.complete();
+        }
+        for (final future in pending) {
+          try {
+            await future.timeout(const Duration(seconds: 5));
+          } catch (_) {}
+        }
+      }
+
+      expect(probe.firstRenameCalls, 0);
+      expect(await journal.exists(), isFalse);
+      expect(await store.load(), isNull);
+      expect(_tmpFiles(base), isEmpty);
+    },
+  );
+
+  test(
+    'a clear queued during an in-flight rename deletes the journal once rename finishes',
+    () async {
+      final base = Directory(p.join(root.path, 'clear_vs_inflight_rename'));
+      final journal = File(p.join(base.path, WifiExportJournalStore.fileName));
+      final targetDir = Directory(p.join(base.path, 'exports'));
+      final store = storeFor(journal, targetDir);
+      final stale = WifiExportPlan(
+        targetDir: targetDir.path,
+        items: const [WifiExportPlanItem(fileId: 1718100032, payloadBytes: 160)],
+      );
+
+      final probe = _RenameRaceProbe();
+      final overrides = _TemporaryFileOverrides(journal.path, probe.wrap);
+      final pending = <Future<void>>[];
+
+      try {
+        await IOOverrides.runWithIOOverrides(() async {
+          final first = store.write(stale);
+          pending.add(first);
+          await probe.firstRenameEntered.future.timeout(
+            const Duration(seconds: 10),
+          );
+
+          final cleared = store.clear();
+          pending.add(cleared);
+          await pumpEventQueue();
+
+          probe.releaseFirstRename.complete();
+          await Future.wait(<Future<void>>[
+            first.timeout(const Duration(seconds: 10)),
+            cleared.timeout(const Duration(seconds: 10)),
+          ]);
+        }, overrides);
+      } finally {
+        if (!probe.releaseFirstRename.isCompleted) {
+          probe.releaseFirstRename.complete();
+        }
+        for (final future in pending) {
+          try {
+            await future.timeout(const Duration(seconds: 5));
+          } catch (_) {}
+        }
+      }
+
+      expect(await journal.exists(), isFalse);
+      expect(await store.load(), isNull);
       expect(_tmpFiles(base), isEmpty);
     },
   );

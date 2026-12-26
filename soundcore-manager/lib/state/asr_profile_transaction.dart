@@ -1,6 +1,7 @@
 import '../platform/asr_profile.dart';
 import '../platform/asr_secret_bundle.dart';
 import '../platform/asr_secret_bundle_store.dart';
+import '../platform/asr_secret_store.dart';
 import 'asr_profile_store.dart';
 import 'asr_secret_save_journal.dart';
 
@@ -279,9 +280,13 @@ class AsrProfileTransaction {
         secretStoresByProfile: secretStoresByProfile,
         secretStoreResolver: secretStoreResolver,
       );
-      if (result != AsrProfileTxResult.blocked) return result;
-      // A mismatched/unsupported marker cannot be rolled forward; explicit
-      // discard still clears it so the user is never locked out.
+      if (result != AsrProfileTxResult.blocked &&
+          result != AsrProfileTxResult.secretUnconfirmed) {
+        return result;
+      }
+      // A mismatched/unsupported marker or an unavailable/failing secret
+      // backend cannot block an explicit user discard: clear the journal so
+      // ASR (including local MLX) is never locked out.
       final cleared = await journal.clear();
       return cleared
           ? AsrProfileTxResult.committed
@@ -321,7 +326,22 @@ class AsrProfileTransaction {
     String ref,
   ) async {
     if (store is AsrSecretBundleStoreDeletion) {
-      return (store as AsrSecretBundleStoreDeletion).deleteWithResult();
+      final deleted = await (store as AsrSecretBundleStoreDeletion)
+          .deleteWithResult();
+      if (deleted) return true;
+      if (store.backend == AsrSecretBackend.keychain) {
+        // On ad-hoc signed builds the Data Protection Keychain returns
+        // errSecMissingEntitlement (-34018) and cannot hold or delete items;
+        // treat that missing entitlement as non-blocking so users are never
+        // trapped in a blocked transaction.
+        try {
+          final probe = await store.probe();
+          if (probe.isMissingEntitlement) return true;
+        } catch (_) {
+          // Best-effort probe; keep secret unconfirmed on probe failure.
+        }
+      }
+      return false;
     }
     await store.delete();
     return true;

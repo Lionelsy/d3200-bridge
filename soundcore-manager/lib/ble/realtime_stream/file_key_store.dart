@@ -13,6 +13,7 @@ part of '../realtime_stream.dart';
 /// can never corrupt anything.
 class RealtimeFileKeyStore {
   File? _file;
+  File? _encryptedMarkerFile;
 
   /// Tail of the serialized write/remove chain. Failures are absorbed by
   /// [_enqueue] so one broken operation cannot poison the ones behind it.
@@ -24,6 +25,14 @@ class RealtimeFileKeyStore {
     return _file = await AppPaths.supportFile('realtime_file_keys.json');
   }
 
+  Future<File> _encryptedPath() async {
+    final cached = _encryptedMarkerFile;
+    if (cached != null) return cached;
+    return _encryptedMarkerFile = await AppPaths.supportFile(
+      'realtime_encrypted_files.json',
+    );
+  }
+
   /// Runs [task] after every previously queued store operation completed.
   Future<void> _enqueue(Future<void> Function() task) {
     final result = _queue.then((_) => task());
@@ -31,14 +40,13 @@ class RealtimeFileKeyStore {
     return result;
   }
 
-  /// Atomically replaces the table: write a temp file with fsync, then rename
-  /// it over the live table. On failure the temp file is removed and the
-  /// previous table survives untouched.
-  Future<void> _writeAll(Map<String, dynamic> all) async {
-    final file = await _path();
+  /// Atomically replaces a JSON file: write a temp file with fsync, then rename
+  /// it over [file]. On failure the temp file is removed and the previous file
+  /// survives untouched.
+  Future<void> _writeJsonAtomically(File file, Object payload) async {
     final tmp = File('${file.path}.tmp');
     try {
-      await tmp.writeAsString(jsonEncode(all), flush: true);
+      await tmp.writeAsString(jsonEncode(payload), flush: true);
       await tmp.rename(file.path);
     } catch (_) {
       try {
@@ -48,6 +56,11 @@ class RealtimeFileKeyStore {
       }
       rethrow;
     }
+  }
+
+  Future<void> _writeAll(Map<String, dynamic> all) async {
+    final file = await _path();
+    await _writeJsonAtomically(file, all);
   }
 
   Future<FileDecryptMaterial?> read(String fileId) async {
@@ -65,6 +78,81 @@ class RealtimeFileKeyStore {
     } catch (e) {
       stderr.writeln('[Realtime] file key read failed: $e');
       return null;
+    }
+  }
+
+  /// Records that [fileId] has used encryption so a resumed session whose key
+  /// was evicted, deleted, or failed to persist still fails closed instead of
+  /// falling back to the plaintext `0xbc` heuristic.
+  Future<void> markEncrypted(String fileId) {
+    return _enqueue(() async {
+      try {
+        final file = await _encryptedPath();
+        final ids = <String>[];
+        if (await file.exists()) {
+          final decoded = jsonDecode(await file.readAsString());
+          if (decoded is List) {
+            for (final item in decoded) {
+              if (item is String && item.isNotEmpty) ids.add(item);
+            }
+          }
+        }
+        ids.remove(fileId);
+        ids.add(fileId);
+        if (ids.length > 64) {
+          ids.removeRange(0, ids.length - 64);
+        }
+        await _writeJsonAtomically(file, ids);
+      } catch (e) {
+        stderr.writeln('[Realtime] encrypted marker write failed: $e');
+      }
+    });
+  }
+
+  /// Removes [fileId] from the persisted encrypted-file marker set (used when
+  /// a fresh take starts on a reused id).
+  Future<void> clearEncrypted(String fileId) {
+    return _enqueue(() async {
+      try {
+        final file = await _encryptedPath();
+        if (!await file.exists()) return;
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is! List) return;
+        final ids = <String>[
+          for (final item in decoded)
+            if (item is String && item.isNotEmpty && item != fileId) item,
+        ];
+        if (ids.length == decoded.length) return;
+        await _writeJsonAtomically(file, ids);
+      } catch (e) {
+        stderr.writeln('[Realtime] encrypted marker clear failed: $e');
+      }
+    });
+  }
+
+  /// True when on-disk metadata indicates [fileId] previously used encryption
+  /// (either listed in `realtime_encrypted_files.json`, present in
+  /// `realtime_file_keys.json` with unreadable material, or the key table
+  /// itself is unreadable/corrupt).
+  Future<bool> isKnownEncrypted(String fileId) async {
+    try {
+      final markerFile = await _encryptedPath();
+      if (await markerFile.exists()) {
+        final decoded = jsonDecode(await markerFile.readAsString());
+        if (decoded is List && decoded.contains(fileId)) return true;
+        if (decoded is! List) return true;
+      }
+    } catch (_) {
+      return true;
+    }
+    try {
+      final keysFile = await _path();
+      if (!await keysFile.exists()) return false;
+      final decoded = jsonDecode(await keysFile.readAsString());
+      if (decoded is! Map) return true;
+      return decoded.containsKey(fileId);
+    } catch (_) {
+      return true;
     }
   }
 

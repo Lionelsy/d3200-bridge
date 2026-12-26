@@ -1263,5 +1263,59 @@ void main() {
       expect(backups, hasLength(1), reason: 'only the first backup is kept');
       expect(await backups.single.readAsString(), raw);
     });
+
+    test('invalid UTF-8 bytes fail closed on load and recover via update with backup', () async {
+      final badBytes = <int>[0xFF, 0xFE, 0x80, 0x00, 0x7B];
+      await file.writeAsBytes(badBytes);
+
+      final loaded = await AppSettingsStore.load();
+      expect(loaded.autoDeleteDeviceRecordings, isFalse);
+      expect(loaded.wifiJoinMode, WifiJoinMode.manual);
+      final backup = File('${file.path}.corrupt.bak');
+      expect(await backup.exists(), isTrue);
+      expect(await backup.readAsBytes(), badBytes);
+
+      // Update must treat invalid UTF-8 as FormatException, back up, and recover
+      // from fail-closed baseline instead of throwing FileSystemException forever.
+      await backup.delete();
+      await AppSettingsStore.update(
+        (current) => current.copyWith(silentStart: true),
+        strict: true,
+      );
+      expect(await backup.exists(), isTrue);
+      expect(await backup.readAsBytes(), badBytes);
+      final recovered = await AppSettingsStore.load();
+      expect(recovered.silentStart, isTrue);
+      expect(recovered.autoDeleteDeviceRecordings, isFalse);
+    });
+
+    test('EACCES on parent directory fails closed instead of defaulting to auto-delete', () async {
+      final uid = Process.runSync('id', ['-u']).stdout.toString().trim();
+      if (Platform.isWindows || uid == '0') return;
+      final lockedDir = Directory('${directory.path}/locked')..createSync();
+      final lockedFile = File('${lockedDir.path}/app_settings.json')
+        ..writeAsStringSync('{"autoDeleteDeviceRecordings": false}');
+      AppSettingsStore.debugFileOverride = lockedFile;
+      await Process.run('chmod', ['000', lockedDir.path]);
+      addTearDown(() async {
+        await Process.run('chmod', ['755', lockedDir.path]);
+      });
+
+      final loaded = await AppSettingsStore.load();
+      expect(
+        loaded.autoDeleteDeviceRecordings,
+        isFalse,
+        reason: 'EACCES must never be mistaken for a missing file',
+      );
+      expect(loaded.wifiJoinMode, WifiJoinMode.manual);
+
+      await expectLater(
+        AppSettingsStore.update(
+          (current) => current.copyWith(silentStart: true),
+          strict: true,
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+    });
   });
 }

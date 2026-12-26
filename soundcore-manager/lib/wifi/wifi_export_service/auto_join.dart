@@ -425,16 +425,18 @@ extension _WifiExportAutoJoin on WifiExportService {
     }
     _lastLeaveOutcome = leaveResult;
     WifiRestoreResult restoreResult = WifiRestoreResult.failed;
-    try {
-      restoreResult = await joiner
-          .restorePrevious(isOnHotspot: probe)
-          .timeout(autoJoinRestoreTimeout);
-    } catch (e) {
-      _log(
-        'Wi-Fi restore previous network failed ($reason): '
-        '${e.runtimeType}',
-      );
-      restoreResult = WifiRestoreResult.failed;
+    if (leaveResult == WifiLeaveResult.left) {
+      try {
+        restoreResult = await joiner
+            .restorePrevious(isOnHotspot: probe)
+            .timeout(autoJoinRestoreTimeout);
+      } catch (e) {
+        _log(
+          'Wi-Fi restore previous network failed ($reason): '
+          '${e.runtimeType}',
+        );
+        restoreResult = WifiRestoreResult.failed;
+      }
     }
     _lastRestoreOutcome = restoreResult;
     final stage = _hotspotStageFor(leaveResult, restoreResult);
@@ -641,16 +643,18 @@ extension _WifiExportAutoJoin on WifiExportService {
     }
 
     WifiRestoreResult restoreResult = WifiRestoreResult.failed;
-    try {
-      restoreResult = await joiner
-          .restorePrevious(isOnHotspot: probe)
-          .timeout(autoJoinRestoreTimeout);
-    } catch (e) {
-      _log(
-        'Wi-Fi restore previous network failed ($reason): '
-        '${e.runtimeType}',
-      );
-      restoreResult = WifiRestoreResult.failed;
+    if (leaveResult == WifiLeaveResult.left) {
+      try {
+        restoreResult = await joiner
+            .restorePrevious(isOnHotspot: probe)
+            .timeout(autoJoinRestoreTimeout);
+      } catch (e) {
+        _log(
+          'Wi-Fi restore previous network failed ($reason): '
+          '${e.runtimeType}',
+        );
+        restoreResult = WifiRestoreResult.failed;
+      }
     }
     _lastRestoreOutcome = restoreResult;
     _hotspotSessionPrepared = false;

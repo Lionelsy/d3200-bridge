@@ -281,17 +281,121 @@ void main() {
     });
 
     test('missing or corrupt files load as an empty dictionary without throwing', () async {
-      expect(await HotwordStore.load(), isEmpty);
+      final missing = await HotwordStore.loadResult();
+      expect(missing.entries, isEmpty);
+      expect(missing.ok, isTrue);
       expect(HotwordStore.isLoaded, isTrue);
+      expect(HotwordStore.lastLoadCorrupt, isFalse);
+
+      final backup = File('${file.path}.corrupt.bak');
+      if (await backup.exists()) await backup.delete();
 
       HotwordStore.debugResetForTesting();
       await file.writeAsString('{not json');
-      expect(await HotwordStore.load(), isEmpty);
+      final badJson = await HotwordStore.loadResult();
+      expect(badJson.entries, isEmpty);
+      expect(badJson.ok, isFalse);
       expect(HotwordStore.currentEntries, isEmpty);
+      expect(HotwordStore.lastLoadCorrupt, isTrue);
+      expect(await backup.exists(), isTrue);
+      expect(await backup.readAsString(), '{not json');
 
+      // Refuses to silently overwrite a corrupt file unless explicitly allowed.
+      await expectLater(
+        HotwordStore.save([_entry('ShouldNotOverwrite', id: 'x')]),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await file.readAsString(), '{not json');
+      expect(HotwordStore.lastLoadCorrupt, isTrue);
+
+      await backup.delete();
       HotwordStore.debugResetForTesting();
       await file.writeAsString('[]');
       expect(await HotwordStore.load(), isEmpty);
+      expect(HotwordStore.lastLoadCorrupt, isTrue);
+      expect(await backup.exists(), isTrue);
+      expect(await backup.readAsString(), '[]');
+
+      // Explicit overwrite clears corrupt flag and persists cleanly.
+      await HotwordStore.save(
+        [_entry('Recovered', id: 'r')],
+        allowOverwriteCorrupt: true,
+      );
+      expect(HotwordStore.lastLoadCorrupt, isFalse);
+      expect(HotwordStore.currentEntries.single.term, 'Recovered');
+      await backup.delete();
+    });
+
+    test('invalid UTF-8 and EACCES mark hotwords corrupt fail-closed', () async {
+      final backup = File('${file.path}.corrupt.bak');
+      if (await backup.exists()) await backup.delete();
+      await file.writeAsBytes(const <int>[0xFF, 0xFE, 0x80]);
+
+      final result = await HotwordStore.loadResult();
+      expect(result.ok, isFalse);
+      expect(HotwordStore.lastLoadCorrupt, isTrue);
+      expect(await backup.exists(), isTrue);
+      await backup.delete();
+
+      final uid = Process.runSync('id', ['-u']).stdout.toString().trim();
+      if (Platform.isWindows || uid == '0') return;
+      HotwordStore.debugResetForTesting();
+      await file.writeAsString(jsonEncode(HotwordStore.encode([_entry('A', id: 'a')])));
+      await Process.run('chmod', ['000', file.parent.path]);
+      addTearDown(() async {
+        await Process.run('chmod', ['755', file.parent.path]);
+      });
+
+      final eacces = await HotwordStore.loadResult();
+      expect(eacces.ok, isFalse);
+      expect(HotwordStore.lastLoadCorrupt, isTrue);
+    });
+
+    test('failed write rolls back cache and removes hotwords.json.tmp', () async {
+      final original = [_entry('Original', id: 'orig')];
+      await HotwordStore.save(original);
+      await HotwordStore.debugDrainPendingWrites();
+      expect(HotwordStore.currentEntries, original);
+
+      // Replace hotwords.json with a directory so atomic rename fails.
+      await file.delete();
+      final blocker = Directory(file.path)..createSync();
+      addTearDown(() async {
+        if (await blocker.exists()) await blocker.delete(recursive: true);
+      });
+
+      await expectLater(
+        HotwordStore.save([_entry('NewEntry', id: 'new')]),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(
+        HotwordStore.currentEntries,
+        original,
+        reason: 'failed write must roll back in-memory cache',
+      );
+      expect(
+        await File('${file.path}.tmp').exists(),
+        isFalse,
+        reason: 'failed write must clean up hotwords.json.tmp',
+      );
+    });
+
+    test('load is serialized behind pending save and never overwrites newer save', () async {
+      final first = [_entry('First', id: '1')];
+      final second = [_entry('Second', id: '2')];
+      final saveFuture = HotwordStore.save(first);
+      final loadFuture = HotwordStore.load();
+      final secondSaveFuture = HotwordStore.save(second);
+      await Future.wait(<Future<void>>[
+        saveFuture,
+        loadFuture.then((_) {}),
+        secondSaveFuture,
+      ]);
+      await HotwordStore.debugDrainPendingWrites();
+
+      expect(HotwordStore.currentEntries, second);
+      HotwordStore.debugResetForTesting();
+      expect((await HotwordStore.load()).single.term, 'Second');
     });
 
     test('saves are serialized so the last save wins on disk', () async {

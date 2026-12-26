@@ -1748,4 +1748,238 @@ void main() {
       expect(service.device, isNull);
     });
   });
+
+  group('pause/resume, encrypted missing-key & abort quarantine regressions', () {
+    test('resumeCurrentFile write failure re-arms settle timer with paused=true', () async {
+      const fileId = 1710000091;
+      final packets = StreamController<DecodedPacket>.broadcast();
+      final crypto = _sessionCrypto();
+      var failWrites = false;
+      final stream = RealtimeBleStream(
+        packets: packets.stream,
+        write: (_) async {
+          if (failWrites) throw StateError('ble write failed');
+        },
+        crypto: crypto,
+      );
+      final file = _exportFile(fileId);
+      addTearDown(() async {
+        await stream.dispose();
+        await packets.close();
+        await _deleteIfExists(file);
+        await _deleteIfExists(_incompleteFile(fileId));
+      });
+      final fileKey = _bytes(0x31, 32);
+      final nonce = _bytes(0x41, 16);
+
+      await stream.startForFileWithMode(
+        fileId,
+        mode: RealtimeStartMode.fresh,
+        takeToken: 510091,
+      );
+      packets.add(
+        _fileHeadPacket(
+          fileId: fileId,
+          fileSize: 0,
+          wrapKey: crypto.sessionKey!,
+          fileKey: fileKey,
+          nonce: nonce,
+          sessionNonce: _bytes(0x51, 16),
+        ),
+      );
+      await _until(
+        () => crypto.hasFileDecryptor('$fileId'),
+        reason: 'key installed',
+      );
+      packets.add(
+        _encryptedSlice(0, _plainFrame(0), fileKey: fileKey, nonce: nonce),
+      );
+      await _until(
+        () => stream.state.bytesReceived == 160,
+        reason: 'first slice written',
+      );
+
+      final finalized = stream.stateStream.firstWhere((s) => !s.active);
+      failWrites = true;
+      expect(await stream.resumeCurrentFile(), isFalse);
+      final state = await finalized.timeout(const Duration(seconds: 5));
+      expect(
+        state.finalizeReason,
+        'recording_paused',
+        reason: 'failed resume re-arm must finalize as recording_paused, not recording_stopped',
+      );
+    });
+
+    test('finalizeForResume immediately finalizes paused sink and disarms 2s timer', () async {
+      const fileId = 1710000092;
+      final packets = StreamController<DecodedPacket>.broadcast();
+      final stream = RealtimeBleStream(
+        packets: packets.stream,
+        write: (_) async {},
+        crypto: DeviceCrypto(),
+      );
+      final file = _exportFile(fileId);
+      addTearDown(() async {
+        await stream.dispose();
+        await packets.close();
+        await _deleteIfExists(file);
+        await _deleteIfExists(_incompleteFile(fileId));
+      });
+
+      await stream.startForFileWithMode(
+        fileId,
+        mode: RealtimeStartMode.fresh,
+        takeToken: 510092,
+      );
+      packets.add(_plaintextSlice(0, fill: 0x33));
+      await _until(() => stream.state.bytesReceived == 160);
+
+      stream.onRecordingStopped(paused: true);
+      final watch = Stopwatch()..start();
+      await stream.finalizeForResume();
+      watch.stop();
+
+      expect(watch.elapsed, lessThan(const Duration(milliseconds: 500)));
+      expect(stream.state.active, isFalse);
+      expect(stream.state.finalizeReason, 'recording_paused');
+    });
+
+    test('encrypted file resumed without persisted key rejects 0xbc ciphertext frames', () async {
+      const fileId = 1710000093;
+      final packets = StreamController<DecodedPacket>.broadcast();
+      final crypto = _sessionCrypto();
+      final frames = <Uint8List>[];
+      final stream = RealtimeBleStream(
+        packets: packets.stream,
+        write: (_) async {},
+        crypto: crypto,
+        onDecryptedFrame: frames.add,
+      );
+      final file = _exportFile(fileId);
+      addTearDown(() async {
+        await stream.dispose();
+        await packets.close();
+        await _deleteIfExists(file);
+        await _deleteIfExists(_incompleteFile(fileId));
+      });
+      final fileKey = _bytes(0x61, 32);
+      final nonce = _bytes(0x71, 16);
+
+      await stream.startForFileWithMode(
+        fileId,
+        mode: RealtimeStartMode.fresh,
+        takeToken: 510093,
+      );
+      packets.add(
+        _fileHeadPacket(
+          fileId: fileId,
+          fileSize: 0,
+          wrapKey: crypto.sessionKey!,
+          fileKey: fileKey,
+          nonce: nonce,
+          sessionNonce: _bytes(0x81, 16),
+        ),
+      );
+      await _until(() => crypto.hasFileDecryptor('$fileId'));
+      packets.add(
+        _encryptedSlice(0, _plainFrame(0), fileKey: fileKey, nonce: nonce),
+      );
+      await _until(() => stream.state.bytesReceived == 160);
+
+      await stream.finalizeForResume();
+      expect(crypto.hasFileDecryptor('$fileId'), isFalse);
+
+      // Simulate missing/evicted file key in realtime_file_keys.json.
+      final keysFile = _testRoot.fileKeysFile;
+      if (await keysFile.exists()) await keysFile.delete();
+
+      // Resume in the same process: missing key must fail closed.
+      frames.clear();
+      await stream.startForFileWithMode(
+        fileId,
+        mode: RealtimeStartMode.resume,
+        takeToken: 510093,
+      );
+      packets.add(_rawFirstByteSlice(1, 0xbc, fill: 0x99));
+      await _pump(80);
+      expect(
+        frames,
+        isEmpty,
+        reason: 'missing key on encrypted resume must not leak 0xbc ciphertext to PcmTap',
+      );
+      expect(stream.state.bytesReceived, 160);
+      await stream.stop();
+      expect(stream.state.integritySuspect, isTrue);
+
+      // Also verify cross-instance (relaunch) using persisted encrypted marker.
+      final incomplete = _incompleteFile(fileId);
+      if (await incomplete.exists()) {
+        await incomplete.rename(file.path);
+      }
+      final frames2 = <Uint8List>[];
+      final stream2 = RealtimeBleStream(
+        packets: packets.stream,
+        write: (_) async {},
+        crypto: _sessionCrypto(),
+        onDecryptedFrame: frames2.add,
+      );
+      addTearDown(stream2.dispose);
+      await stream2.startForFileWithMode(
+        fileId,
+        mode: RealtimeStartMode.legacy,
+      );
+      packets.add(_rawFirstByteSlice(1, 0xbc, fill: 0x88));
+      await _pump(80);
+      expect(
+        frames2,
+        isEmpty,
+        reason: 'cross-instance encrypted resume without key must also fail closed',
+      );
+      await stream2.stop();
+      expect(stream2.state.integritySuspect, isTrue);
+    });
+
+    test('aborted fresh open does not leak quarantinedPath into a later session', () async {
+      const oldFileId = 1710000094;
+      const nextFileId = 1710000095;
+      final packets = StreamController<DecodedPacket>.broadcast();
+      final stream = RealtimeBleStream(
+        packets: packets.stream,
+        write: (_) async {},
+        crypto: DeviceCrypto(),
+      );
+      final oldFile = _exportFile(oldFileId);
+      final nextFile = _exportFile(nextFileId);
+      await oldFile.parent.create(recursive: true);
+      await oldFile.writeAsBytes(List<int>.filled(160, 0xbc), flush: true);
+      addTearDown(() async {
+        await stream.dispose();
+        await packets.close();
+        await _deleteIfExists(oldFile);
+        await _deleteIfExists(nextFile);
+      });
+
+      // Kick off a fresh open on oldFileId (which will quarantine oldFile)
+      // and immediately stop() so _openSession aborts on epoch mismatch.
+      final abortedStart = stream.startForFileWithMode(
+        oldFileId,
+        mode: RealtimeStartMode.fresh,
+        takeToken: 510094,
+      );
+      await stream.stop();
+      await abortedStart;
+
+      // Subsequent completely unrelated session must not inherit oldFileId's
+      // quarantinedPath.
+      await stream.startForFileWithMode(
+        nextFileId,
+        mode: RealtimeStartMode.fresh,
+        takeToken: 510095,
+      );
+      expect(stream.state.fileId, nextFileId);
+      expect(stream.state.quarantinedPath, isNull);
+      await stream.stop();
+      expect(stream.state.quarantinedPath, isNull);
+    });
+  });
 }

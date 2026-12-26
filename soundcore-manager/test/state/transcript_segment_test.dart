@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:anker_recorder/platform/app_paths.dart';
 import 'package:anker_recorder/state/recording.dart';
@@ -306,6 +307,39 @@ void main() {
       expect(loaded.ok, isTrue);
       expect(loaded.data.segmentsByPath['/tmp/a.opus'], segments);
       expect(loaded.data.segmentsByFileId[7], segments);
+    });
+
+    test('loadResult returns ok=false when transcripts.json is a directory', () async {
+      final file = await AppPaths.documentsFile('transcripts.json');
+      if (await file.exists()) await file.delete();
+      final dir = Directory(file.path);
+      await dir.create(recursive: true);
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+
+      final loaded = await TranscriptStore.loadResult();
+      expect(loaded.ok, isFalse);
+      expect(loaded.data.byPath, isEmpty);
+    });
+
+    test('loadResult returns ok=false on EACCES parent directory', () async {
+      final uid = Process.runSync('id', ['-u']).stdout.toString().trim();
+      if (Platform.isWindows || uid == '0') return;
+      final file = await AppPaths.documentsFile('transcripts.json');
+      await file.parent.create(recursive: true);
+      await file.writeAsString('{"version":2,"byPath":{"/a":"ok"}}');
+      await Process.run('chmod', ['000', file.parent.path]);
+      addTearDown(() async {
+        await Process.run('chmod', ['755', file.parent.path]);
+      });
+
+      final loaded = await TranscriptStore.loadResult();
+      expect(
+        loaded.ok,
+        isFalse,
+        reason: 'EACCES must keep fail-closed write guard armed',
+      );
     });
   });
 }

@@ -195,28 +195,53 @@ class HotwordStore {
   HotwordStore._();
 
   static const String fileName = 'hotwords.json';
+  static const String _corruptBackupSuffix = '.corrupt.bak';
+  static const int _enoent = 2;
 
   static Future<void> _pendingSave = Future<void>.value();
   static List<HotwordEntry> _cache = const <HotwordEntry>[];
+  static List<HotwordEntry> _persistedCache = const <HotwordEntry>[];
   static bool _loaded = false;
+  static bool _persistedLoaded = false;
+  static bool _lastLoadCorrupt = false;
+  static bool _persistedCorrupt = false;
   static String? _cacheRootKey;
+  static int _mutationGeneration = 0;
 
   static String _currentRootKey() => AppPaths.testRootKey ?? 'production';
+
+  static void _syncRoot(String key) {
+    if (_cacheRootKey != key) {
+      _cache = const <HotwordEntry>[];
+      _persistedCache = const <HotwordEntry>[];
+      _loaded = false;
+      _persistedLoaded = false;
+      _lastLoadCorrupt = false;
+      _persistedCorrupt = false;
+      _cacheRootKey = key;
+      _mutationGeneration++;
+    }
+  }
 
   /// Synchronous snapshot for request builders. Cleared automatically when
   /// the test root changes so suites cannot leak entries across roots.
   static List<HotwordEntry> get currentEntries {
-    final key = _currentRootKey();
-    if (_cacheRootKey != key) {
-      _cache = const <HotwordEntry>[];
-      _loaded = false;
-      _cacheRootKey = key;
-    }
+    _syncRoot(_currentRootKey());
     return _cache;
   }
 
   static bool get isLoaded =>
       _loaded && _cacheRootKey == _currentRootKey();
+
+  /// Whether the most recent load for the current root encountered a corrupt,
+  /// non-regular, or unreadable `hotwords.json`.
+  ///
+  /// When true, [save] refuses to silently overwrite the damaged file unless
+  /// `allowOverwriteCorrupt: true` is passed explicitly.
+  static bool get lastLoadCorrupt {
+    _syncRoot(_currentRootKey());
+    return _lastLoadCorrupt;
+  }
 
   @visibleForTesting
   static Future<void> debugDrainPendingWrites() => _pendingSave;
@@ -224,67 +249,251 @@ class HotwordStore {
   @visibleForTesting
   static void debugResetForTesting() {
     _cache = const <HotwordEntry>[];
+    _persistedCache = const <HotwordEntry>[];
     _loaded = false;
+    _persistedLoaded = false;
+    _lastLoadCorrupt = false;
+    _persistedCorrupt = false;
     _cacheRootKey = null;
+    _mutationGeneration++;
   }
 
   static Future<File> _file() => AppPaths.documentsFile(fileName);
 
-  /// Loads entries from disk. Missing or corrupt files yield an empty list
-  /// (never throw), keeping the dictionary usable.
-  static Future<List<HotwordEntry>> load() async {
-    final key = _currentRootKey();
+  static Future<bool> _confirmedMissing(File file) async {
     try {
-      final file = await _file();
-      if (!await file.exists()) {
-        _cache = const <HotwordEntry>[];
-        _loaded = true;
-        _cacheRootKey = key;
-        return _cache;
-      }
-      final text = await file.readAsString();
-      final decoded = decode(jsonDecode(text));
-      _cache = List<HotwordEntry>.unmodifiable(decoded);
-      _loaded = true;
-      _cacheRootKey = key;
-      return _cache;
-    } catch (error) {
-      debugPrint('[HotwordStore] load failed: $error');
-      _cache = const <HotwordEntry>[];
-      _loaded = true;
-      _cacheRootKey = key;
-      return _cache;
+      final handle = await file.open();
+      await handle.close();
+      return false;
+    } on FileSystemException catch (error) {
+      return error.osError?.errorCode == _enoent;
+    } catch (_) {
+      return false;
     }
   }
+
+  static Future<void> _backupCorrupt(File file) async {
+    try {
+      final type = await FileSystemEntity.type(file.path, followLinks: false);
+      if (type != FileSystemEntityType.file) return;
+      final backup = File('${file.path}$_corruptBackupSuffix');
+      await file.copy(backup.path);
+      debugPrint('[HotwordStore] kept damaged hotwords at ${backup.path}');
+    } catch (error) {
+      debugPrint('[HotwordStore] corrupt hotwords backup failed: $error');
+    }
+  }
+
+  static ({List<HotwordEntry> entries, bool ok}) _commitLoadResult({
+    required String key,
+    required int generation,
+    required List<HotwordEntry> entries,
+    required bool ok,
+  }) {
+    if (_currentRootKey() != key) {
+      return (entries: entries, ok: ok);
+    }
+    if (_mutationGeneration != generation) {
+      // A newer save or reset superseded this read; never overwrite `_cache`
+      // with stale disk state.
+      return (entries: _cache, ok: !_lastLoadCorrupt);
+    }
+    _cache = entries;
+    _persistedCache = entries;
+    _loaded = true;
+    _persistedLoaded = true;
+    _lastLoadCorrupt = !ok;
+    _persistedCorrupt = !ok;
+    _cacheRootKey = key;
+    return (entries: _cache, ok: ok);
+  }
+
+  /// Loads entries from disk, reporting whether the file was trusted (`ok`).
+  ///
+  /// Serialized behind any in-flight [save] with a monotonic generation guard
+  /// so a stale disk read can never overwrite a newer in-memory update.
+  /// Missing files (confirmed ENOENT) yield an empty list with `ok: true`;
+  /// corrupt, non-regular, or unreadable files are copied best-effort to
+  /// `hotwords.json.corrupt.bak` and yield `ok: false` ([lastLoadCorrupt]).
+  static Future<({List<HotwordEntry> entries, bool ok})> loadResult() async {
+    final key = _currentRootKey();
+    _syncRoot(key);
+    while (true) {
+      final pending = _pendingSave;
+      await pending;
+      if (identical(pending, _pendingSave)) break;
+    }
+    if (_currentRootKey() != key) {
+      return (entries: const <HotwordEntry>[], ok: false);
+    }
+    final generation = _mutationGeneration;
+    final File file;
+    try {
+      file = await _file();
+    } catch (error) {
+      debugPrint('[HotwordStore] load failed: $error');
+      return _commitLoadResult(
+        key: key,
+        generation: generation,
+        entries: const <HotwordEntry>[],
+        ok: false,
+      );
+    }
+    FileSystemEntityType type;
+    try {
+      type = await FileSystemEntity.type(file.path, followLinks: false);
+    } catch (error) {
+      debugPrint('[HotwordStore] load stat failed: $error');
+      return _commitLoadResult(
+        key: key,
+        generation: generation,
+        entries: const <HotwordEntry>[],
+        ok: false,
+      );
+    }
+    if (type == FileSystemEntityType.notFound) {
+      if (await _confirmedMissing(file)) {
+        return _commitLoadResult(
+          key: key,
+          generation: generation,
+          entries: const <HotwordEntry>[],
+          ok: true,
+        );
+      }
+      debugPrint(
+        '[HotwordStore] load failed: path could not be confirmed missing '
+        '(${file.path})',
+      );
+      return _commitLoadResult(
+        key: key,
+        generation: generation,
+        entries: const <HotwordEntry>[],
+        ok: false,
+      );
+    }
+    if (type != FileSystemEntityType.file) {
+      debugPrint(
+        '[HotwordStore] load failed: path is $type, not a regular file '
+        '(${file.path})',
+      );
+      return _commitLoadResult(
+        key: key,
+        generation: generation,
+        entries: const <HotwordEntry>[],
+        ok: false,
+      );
+    }
+    try {
+      final bytes = await file.readAsBytes();
+      final text = utf8.decode(bytes);
+      final rawJson = jsonDecode(text);
+      if (rawJson is! Map || rawJson['entries'] is! List) {
+        throw FormatException(
+          'hotwords root is ${rawJson.runtimeType}, expected a JSON object '
+          'with an entries list',
+        );
+      }
+      final decoded = List<HotwordEntry>.unmodifiable(decode(rawJson));
+      return _commitLoadResult(
+        key: key,
+        generation: generation,
+        entries: decoded,
+        ok: true,
+      );
+    } catch (error) {
+      debugPrint('[HotwordStore] load failed: $error');
+      await _backupCorrupt(file);
+      return _commitLoadResult(
+        key: key,
+        generation: generation,
+        entries: const <HotwordEntry>[],
+        ok: false,
+      );
+    }
+  }
+
+  /// Loads entries from disk. Missing or corrupt files yield an empty list
+  /// (never throw), keeping the dictionary usable while exposing corruption
+  /// through [lastLoadCorrupt] and [loadResult].
+  static Future<List<HotwordEntry>> load() async =>
+      (await loadResult()).entries;
 
   /// Loads once unless the current root has not been read yet.
   static Future<List<HotwordEntry>> ensureLoaded() async {
     final key = _currentRootKey();
+    _syncRoot(key);
     if (_loaded && _cacheRootKey == key) return _cache;
     return load();
   }
 
   /// Persists [entries] atomically and updates [currentEntries] immediately
   /// so subsequent requests use the new dictionary without a restart.
-  static Future<void> save(List<HotwordEntry> entries) {
+  ///
+  /// When [lastLoadCorrupt] is true and [allowOverwriteCorrupt] is false, this
+  /// throws a [FileSystemException] without overwriting the damaged file. If
+  /// the disk write fails, [currentEntries] is rolled back to the last
+  /// confirmed persisted snapshot and any temporary sibling is cleaned up.
+  static Future<void> save(
+    List<HotwordEntry> entries, {
+    bool allowOverwriteCorrupt = false,
+  }) {
     final key = _currentRootKey();
+    _syncRoot(key);
+    if (_lastLoadCorrupt && !allowOverwriteCorrupt) {
+      return Future<void>.error(
+        const FileSystemException(
+          'refusing to overwrite corrupt hotwords file',
+          fileName,
+        ),
+      );
+    }
     final copy = List<HotwordEntry>.unmodifiable(entries);
+    final generation = ++_mutationGeneration;
     _cache = copy;
     _loaded = true;
+    _lastLoadCorrupt = false;
     _cacheRootKey = key;
-    final operation = _pendingSave.then((_) => _write(copy));
+    final operation = _pendingSave.then((_) async {
+      try {
+        await _write(copy);
+        if (_currentRootKey() == key) {
+          _persistedCache = copy;
+          _persistedLoaded = true;
+          _persistedCorrupt = false;
+        }
+      } catch (_) {
+        if (_currentRootKey() == key && _mutationGeneration == generation) {
+          _cache = _persistedCache;
+          _loaded = _persistedLoaded;
+          _lastLoadCorrupt = _persistedCorrupt;
+        }
+        rethrow;
+      }
+    });
     _pendingSave = operation.catchError((Object _) {});
     return operation;
   }
 
   static Future<void> _write(List<HotwordEntry> entries) async {
     final file = await _file();
+    await file.parent.create(recursive: true);
     final temporary = File('${file.path}.tmp');
-    await temporary.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(encode(entries)),
-      flush: true,
-    );
-    await temporary.rename(file.path);
+    try {
+      await temporary.writeAsString(
+        const JsonEncoder.withIndent('  ').convert(encode(entries)),
+        flush: true,
+      );
+      await temporary.rename(file.path);
+    } catch (_) {
+      try {
+        if (await temporary.exists()) {
+          await temporary.delete();
+        }
+      } catch (_) {
+        // Best-effort cleanup of temp file.
+      }
+      rethrow;
+    }
   }
 
   static Map<String, dynamic> encode(List<HotwordEntry> entries) =>

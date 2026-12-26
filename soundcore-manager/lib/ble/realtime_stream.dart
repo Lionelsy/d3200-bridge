@@ -97,6 +97,11 @@ class RealtimeBleStream {
   /// heuristic and the take can never be published as complete.
   bool _keyedHeadRejected = false;
 
+  /// File IDs known to have used encryption in this process. Cleared when a
+  /// fresh take opens the same id so a resumed encrypted take whose key is
+  /// missing still fails closed instead of accepting ~1/256 `0xbc` ciphertext.
+  final Set<int> _encryptedFileIds = <int>{};
+
   /// Payload hash per sequence number already written in this session.
   ///
   /// A retransmitted slice (same sequence, same bytes) is dropped instead of
@@ -826,6 +831,10 @@ class RealtimeBleStream {
     var offset = 0;
     var decryptOn = false;
     var keyedRejected = false;
+    var integritySuspect = false;
+    String? quarantinedPath;
+    int? quarantinedFileId;
+    var freshMovedAny = false;
     if (effectiveMode == RealtimeStartMode.fresh) {
       // Preserve the previous take's key before the new take can overwrite it:
       // an encrypted quarantined `.opus` is useless without its material.
@@ -854,7 +863,9 @@ class RealtimeBleStream {
           AppL10n.current.realtimeQuarantineFailed(path),
         );
       }
-      _quarantinedPath =
+      if (epoch != _sessionEpoch) return false;
+      freshMovedAny = quarantine.movedAny;
+      quarantinedPath =
           quarantine.canonicalPath ??
           (quarantine.movedAny || reusedBefore
               ? p.join(
@@ -866,7 +877,7 @@ class RealtimeBleStream {
                   ),
                 )
               : null);
-      _quarantinedFileId = _quarantinedPath == null ? null : fileId;
+      quarantinedFileId = quarantinedPath == null ? null : fileId;
       if (material != null) {
         // A fresh take has no identity for the old key. Leaving it in the store
         // would let a later plaintext resume restore a key that decrypts the
@@ -874,24 +885,12 @@ class RealtimeBleStream {
         await _fileKeys.remove('$fileId');
         if (epoch != _sessionEpoch) return false;
       }
-      crypto.clearFile('$fileId');
+      await _fileKeys.clearEncrypted('$fileId');
+      if (epoch != _sessionEpoch) return false;
       offset = 0;
-      _undecryptableLogged = false;
-      _seenSeqHashes.clear();
-      _seenSeqOrder.clear();
-      _expectedSeq = 0;
-      _sequenceGaps = 0;
-      _unresolvedDroppedSeqs.clear();
-      _acceptedAnySliceThisSession = false;
-      _keyedHeadRejected = false;
-      _dedupFileId = null;
-      _log(
-        'fresh open $path (quarantined=${_quarantinedPath ?? "-"} '
-        'moved=${quarantine.movedAny})',
-      );
     } else {
-      _quarantinedPath = null;
-      _quarantinedFileId = null;
+      quarantinedPath = null;
+      quarantinedFileId = null;
       offset = existedBefore ? await file.length() : 0;
       if (epoch != _sessionEpoch) return false;
       // A paused/resumed transfer keeps the same file ID but the device does
@@ -911,16 +910,49 @@ class RealtimeBleStream {
             // Persisted key material exists but cannot be restored: this
             // session must not silently fall back to 0xbc plaintext slices.
             keyedRejected = true;
-            _integritySuspect = true;
+            integritySuspect = true;
             _log('persisted file key for $fileId failed to restore (suspect)');
+          }
+        } else {
+          final knownEncrypted =
+              _encryptedFileIds.contains(fileId) ||
+              await _fileKeys.isKnownEncrypted('$fileId');
+          if (epoch != _sessionEpoch) return false;
+          if (knownEncrypted) {
+            // This file previously used encryption, but its key is missing:
+            // fail closed so ~1/256 ciphertext slices starting with 0xbc never
+            // leak into `.opus` or `PcmTap`.
+            keyedRejected = true;
+            integritySuspect = true;
+            _log('missing file key for encrypted $fileId on resume (suspect)');
           }
         }
       }
     }
 
     // Last check before the sink exists: an aborted start (stop/cancel) must
-    // not leave an open file behind.
+    // not leave an open file or stale quarantine metadata behind.
     if (epoch != _sessionEpoch) return false;
+
+    if (effectiveMode == RealtimeStartMode.fresh) {
+      crypto.clearFile('$fileId');
+      _encryptedFileIds.remove(fileId);
+      _undecryptableLogged = false;
+      _seenSeqHashes.clear();
+      _seenSeqOrder.clear();
+      _expectedSeq = 0;
+      _sequenceGaps = 0;
+      _unresolvedDroppedSeqs.clear();
+      _acceptedAnySliceThisSession = false;
+      _keyedHeadRejected = false;
+      _dedupFileId = null;
+      _log(
+        'fresh open $path (quarantined=${quarantinedPath ?? "-"} '
+        'moved=$freshMovedAny)',
+      );
+    } else if (decryptOn) {
+      _encryptedFileIds.add(fileId);
+    }
 
     // `openWrite` starts its open asynchronously; create the file here so a
     // caller inspecting the path right after start never races the open. An
@@ -937,6 +969,9 @@ class RealtimeBleStream {
     _received = offset;
     _decryptOn = decryptOn;
     _keyedHeadRejected = keyedRejected;
+    if (integritySuspect) _integritySuspect = true;
+    _quarantinedPath = quarantinedPath;
+    _quarantinedFileId = quarantinedFileId;
     _undecryptableLogged = false;
     _transportOwned = false;
     _freshTake = effectiveMode == RealtimeStartMode.fresh;
@@ -1095,6 +1130,7 @@ class RealtimeBleStream {
         _log('head id=${secret.fileId} predates this start; ignored');
         return;
       }
+      _encryptedFileIds.add(secret.fileId);
       _decryptOn = crypto.initFileDecrypt(
         fileId: '$_fileId',
         encryptedFileKey: secret.encryptedFileKey,
@@ -1108,6 +1144,8 @@ class RealtimeBleStream {
         // degrading a takeover barrier to a plaintext fallback.
         _keyedHeadRejected = true;
         _integritySuspect = true;
+        _fileKeyWrite = _fileKeys.markEncrypted('$_fileId');
+        unawaited(_fileKeyWrite);
         _log('keyed head id=${secret.fileId} rejected (fail-closed)');
         if (_state.active) {
           _emit(_state.copyWith(integritySuspect: true));
@@ -1117,7 +1155,13 @@ class RealtimeBleStream {
       _keyedHeadRejected = false;
       final material = crypto.exportFileKey('$_fileId');
       if (material != null) {
-        _fileKeyWrite = _fileKeys.write('$_fileId', material);
+        _fileKeyWrite = Future.wait<void>(<Future<void>>[
+          _fileKeys.write('$_fileId', material),
+          _fileKeys.markEncrypted('$_fileId'),
+        ]).then((_) {});
+        unawaited(_fileKeyWrite);
+      } else {
+        _fileKeyWrite = _fileKeys.markEncrypted('$_fileId');
         unawaited(_fileKeyWrite);
       }
       _clearHeadBoundary('keyed head id=${secret.fileId}');
@@ -1343,8 +1387,9 @@ class RealtimeBleStream {
     } catch (e) {
       _log('resume re-arm failed: $e');
       // The write failed, so no new slices are guaranteed. Re-arm the pause
-      // settle timer instead of leaving a live-looking session with no timer.
-      onRecordingStopped();
+      // settle timer (as paused, not stopped) instead of leaving a live-looking
+      // session with no timer.
+      onRecordingStopped(paused: true);
       return false;
     } finally {
       _starting = false;
@@ -1392,6 +1437,18 @@ class RealtimeBleStream {
       _idleFinalizeTimer = null;
       unawaited(_finalize(keepActive: false, reason: reason));
     });
+  }
+
+  /// Immediately finalizes a paused session with `reason: 'recording_paused'`
+  /// and cancels the 2 s settle timer.
+  ///
+  /// Callers whose [resumeCurrentFile] returned `false` call this before
+  /// reopening via `listFiles` + `startForFile`, avoiding a 2 s delayed timer
+  /// firing into the resumed take.
+  Future<void> finalizeForResume() async {
+    _disarmPauseFinalize();
+    if (!_state.active && _sink == null) return;
+    await _finalize(keepActive: false, reason: 'recording_paused');
   }
 
   Future<String?> stop() {

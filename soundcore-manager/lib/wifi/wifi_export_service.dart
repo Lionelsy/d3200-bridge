@@ -998,21 +998,47 @@ class WifiExportService {
   }) async {
     final runEpoch = _cancelEpoch;
     final pending = _openSoftApTransferToken;
-    final token = (pending != null && _isLatestSession(pending))
-        ? pending
-        : _beginSession();
-    final plan = await pendingBatch();
-    if (plan == null) return const [];
-    _throwIfSessionEnded(runEpoch, token);
-    if (_openSoftApTransferToken == token) {
-      _openSoftApTransferToken = null;
+    final adoptedOpenSoftAp = pending != null && _isLatestSession(pending);
+    final token = adoptedOpenSoftAp ? pending : _beginSession();
+    var handedOff = false;
+    var earlyReason = 'teardown';
+    try {
+      final plan = await pendingBatch();
+      if (plan == null) {
+        earlyReason = 'empty_plan';
+        return const [];
+      }
+      try {
+        _throwIfSessionEnded(runEpoch, token);
+      } catch (_) {
+        earlyReason = 'cancel';
+        rethrow;
+      }
+      if (_openSoftApTransferToken == token) {
+        _openSoftApTransferToken = null;
+      }
+      handedOff = true;
+      return await _transferFiles(
+        endpoint: endpoint,
+        files: [for (final item in plan.items) item.entry],
+        useSsl: useSsl,
+        sessionToken: token,
+      );
+    } finally {
+      if (!handedOff) {
+        if (_openSoftApTransferToken == token) {
+          _openSoftApTransferToken = null;
+        }
+        if (adoptedOpenSoftAp || _hotspotSessionPrepared || _autoJoinActive) {
+          await _cleanupHotspotForSession(
+            sessionToken: token,
+            endpoint: endpoint,
+            runEpoch: runEpoch,
+            reason: earlyReason,
+          );
+        }
+      }
     }
-    return _transferFiles(
-      endpoint: endpoint,
-      files: [for (final item in plan.items) item.entry],
-      useSsl: useSsl,
-      sessionToken: token,
-    );
   }
 
   /// Discard the persisted resume plan without cancelling any in-flight

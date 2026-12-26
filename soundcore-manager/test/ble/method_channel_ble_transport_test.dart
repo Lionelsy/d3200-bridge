@@ -1740,4 +1740,40 @@ void main() {
       reason: 'the late reply must not start a second discovery',
     );
   });
+
+  test('getAdapterState returning unknown does not drop a poweredOn push '
+      'that arrives after getAdapterState was invoked', () async {
+    final platform = _TestPlatform();
+    platform.handlers['subscribe'] = (call) async {
+      // Stale pre-snapshot push (before getAdapterState is invoked).
+      await platform.pushMethod('adapterStateChanged', <String, Object?>{
+        'state': 'off',
+      });
+      return true;
+    };
+    platform.handlers['getAdapterState'] = (call) async {
+      // Real transition pushed while getAdapterState is returning `unknown`.
+      await platform.pushMethod('adapterStateChanged', <String, Object?>{
+        'state': 'on',
+      });
+      return <String, Object?>{'state': 'unknown'};
+    };
+    final transport = MethodChannelBleTransport();
+    addTearDown(() async {
+      await transport.dispose();
+      platform.dispose();
+    });
+    final events = <BluetoothAdapterState>[];
+    final sub = transport.adapterState.listen(events.add);
+    addTearDown(sub.cancel);
+
+    await _until(
+      () => transport.adapterStateNow == BluetoothAdapterState.on,
+      reason: 'unknown -> on push must not be dropped during initialization',
+    );
+    expect(events, <BluetoothAdapterState>[
+      BluetoothAdapterState.unknown,
+      BluetoothAdapterState.on,
+    ]);
+  });
 }

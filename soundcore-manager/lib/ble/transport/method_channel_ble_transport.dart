@@ -375,6 +375,7 @@ class MethodChannelBleTransport implements BleTransport {
       }
 
       // 3. Fetch the initial adapter state snapshot.
+      final pendingBeforeSnapshot = _pendingEvents.length;
       BluetoothAdapterState? snapshot;
       try {
         final reply = await _methodChannel.invokeMethod<dynamic>(
@@ -389,10 +390,20 @@ class MethodChannelBleTransport implements BleTransport {
         return;
       }
       if (snapshot != null) _adapterStateNow = snapshot;
-      // The snapshot is the newest adapter state: a push received while the
-      // handshake was in flight (for example the `subscribe` replay captured
-      // before `getAdapterState` ran) is older and must not overwrite it.
-      _finishInitialization(dropPendingAdapterPushes: snapshot != null);
+      // Only a non-unknown snapshot is authoritative over adapter pushes that
+      // raced `getAdapterState`. When `getAdapterState` returns `unknown`
+      // (CoreBluetooth still booting), drop only adapter pushes queued before
+      // `getAdapterState` was invoked so a real `unknown -> on` transition
+      // pushed afterwards is never lost.
+      final int dropAdapterPushesBefore;
+      if (snapshot == null) {
+        dropAdapterPushesBefore = 0;
+      } else if (snapshot == BluetoothAdapterState.unknown) {
+        dropAdapterPushesBefore = pendingBeforeSnapshot;
+      } else {
+        dropAdapterPushesBefore = _pendingEvents.length;
+      }
+      _finishInitialization(dropAdapterPushesBefore: dropAdapterPushesBefore);
     } catch (_) {
       if (_disposed) {
         _completeInitializationCompleter();
@@ -404,10 +415,10 @@ class MethodChannelBleTransport implements BleTransport {
 
   /// Marks the handshake complete, emits the current adapter snapshot to every
   /// waiting subscriber, then applies queued pushes in arrival order. Queued
-  /// adapter-state pushes are skipped when [dropPendingAdapterPushes] is true
-  /// because the `getAdapterState` snapshot is authoritative over them; other
-  /// queued pushes (connection, scan, notifications) still apply in order.
-  void _finishInitialization({bool dropPendingAdapterPushes = false}) {
+  /// adapter-state pushes strictly before [dropAdapterPushesBefore] are skipped
+  /// because the `getAdapterState` snapshot is authoritative over them; later
+  /// transitions and all non-adapter pushes still apply in order.
+  void _finishInitialization({int dropAdapterPushesBefore = 0}) {
     if (_initialized) {
       _completeInitializationCompleter();
       return;
@@ -418,8 +429,9 @@ class MethodChannelBleTransport implements BleTransport {
     }
     final pending = List<_PendingEvent>.of(_pendingEvents);
     _pendingEvents.clear();
-    for (final event in pending) {
-      if (dropPendingAdapterPushes &&
+    for (var i = 0; i < pending.length; i++) {
+      final event = pending[i];
+      if (i < dropAdapterPushesBefore &&
           event is _PendingMethodCall &&
           event.call.method == 'adapterStateChanged') {
         continue;

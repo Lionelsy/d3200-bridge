@@ -1659,4 +1659,64 @@ void main() {
       );
     });
   });
+
+  group('joinHidden retry preserves prepared previous network snapshot', () {
+    test(
+      'retrying joinHidden after a disturbed notAssociated state keeps original Home SSID',
+      () async {
+        final platform = _FakeWifiPlatform(
+          _status(ssid: 'HomeWiFi', canDisassociate: true),
+        );
+        final service = _service(platform);
+
+        final prepared = await service.prepareSession(
+          targetSsid: 'WiFi-123456',
+          deviceIp: '192.168.4.1',
+          writeJournal: false,
+        );
+        expect(prepared.previous.kind, WifiPreviousKind.named);
+        expect(prepared.previous.ssid, 'HomeWiFi');
+
+        // First join attempt fails and leaves Wi-Fi disassociated.
+        platform.joinResult = WifiJoinResult.failed;
+        expect(
+          await service.joinHidden(
+            ssid: 'WiFi-123456',
+            password: 'password123',
+            confirmOnHotspot: () async => false,
+          ),
+          WifiJoinResult.failed,
+        );
+
+        platform.status = _status(
+          state: WifiSsidState.notAssociated,
+          ssid: null,
+          canDisassociate: true,
+        );
+        platform.joinResult = WifiJoinResult.joined;
+
+        // Second join attempt succeeds while status was disturbed; the original
+        // pre-export snapshot ('HomeWiFi') must NOT be overwritten.
+        expect(
+          await service.joinHidden(
+            ssid: 'WiFi-123456',
+            password: 'password123',
+            confirmOnHotspot: () async => true,
+          ),
+          WifiJoinResult.joined,
+        );
+
+        platform.status = _status(ssid: 'WiFi-123456', canDisassociate: true);
+        expect(
+          await service.leave(isOnHotspot: () async => false),
+          WifiLeaveResult.left,
+        );
+        expect(
+          await service.restorePrevious(isOnHotspot: () async => false),
+          WifiRestoreResult.restored,
+        );
+        expect(platform.associates, <String>['HomeWiFi']);
+      },
+    );
+  });
 }

@@ -57,7 +57,9 @@ Uri? resolveCloudWsEndpoint(
     base = Uri.parse(defaultBaseUrl);
   } else {
     final parsed = Uri.tryParse(raw);
-    if (parsed == null || parsed.host.isEmpty) return null;
+    if (parsed == null || parsed.host.isEmpty || parsed.userInfo.isNotEmpty) {
+      return null;
+    }
     if (parsed.scheme != 'ws' &&
         parsed.scheme != 'wss' &&
         parsed.scheme != 'http' &&
@@ -96,7 +98,9 @@ Uri? resolveRequiredWsEndpoint(
   final raw = profile.baseUrl.trim();
   if (raw.isEmpty) return null;
   final parsed = Uri.tryParse(raw);
-  if (parsed == null || parsed.host.isEmpty) return null;
+  if (parsed == null || parsed.host.isEmpty || parsed.userInfo.isNotEmpty) {
+    return null;
+  }
   if (parsed.scheme != 'ws' &&
       parsed.scheme != 'wss' &&
       parsed.scheme != 'http' &&
@@ -136,7 +140,9 @@ Uri? resolveRequiredHttpEndpoint(
     base = Uri.parse(defaultBaseUrl);
   } else {
     final parsed = Uri.tryParse(raw);
-    if (parsed == null || parsed.host.isEmpty) return null;
+    if (parsed == null || parsed.host.isEmpty || parsed.userInfo.isNotEmpty) {
+      return null;
+    }
     if (parsed.scheme != 'http' && parsed.scheme != 'https') return null;
     base = parsed;
   }

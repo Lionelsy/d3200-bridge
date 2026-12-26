@@ -70,9 +70,11 @@ class _FakeJoiner implements WifiAutoJoiner {
   Future<bool> Function()? canAutoJoinHandler;
   Future<WifiAutoJoinStatus> Function(String ssid, String password)?
       joinHandler;
+  Future<WifiLeaveResult> Function()? leaveHandler;
   Future<void> Function()? restoreHandler;
   int canAutoJoinCalls = 0;
   int joinCalls = 0;
+  int leaveCalls = 0;
   int restoreCalls = 0;
   final List<({String ssid, String password})> joinRequests = [];
 
@@ -116,7 +118,12 @@ class _FakeJoiner implements WifiAutoJoiner {
   @override
   Future<WifiLeaveResult> leave({
     Future<bool> Function()? isOnHotspot,
-  }) async => WifiLeaveResult.left;
+  }) async {
+    leaveCalls++;
+    final handler = leaveHandler;
+    if (handler != null) return handler();
+    return WifiLeaveResult.left;
+  }
 
   @override
   Future<void> clearSession() async {}
@@ -314,6 +321,7 @@ WifiExportService _autoService({
   Duration autoJoinRestoreTimeout = const Duration(seconds: 2),
   WifiExportJournalStore? journal,
   Future<void> Function(List<int> frame)? bleWrite,
+  void Function(bool needed)? onHotspotAttentionChanged,
 }) => WifiExportService(
   blePackets: ble.stream,
   bleWrite: bleWrite ?? ble.write,
@@ -324,6 +332,7 @@ WifiExportService _autoService({
   autoJoinCapabilityTimeout: autoJoinCapabilityTimeout,
   autoJoinRestoreTimeout: autoJoinRestoreTimeout,
   fileDoneGrace: Duration.zero,
+  onHotspotAttentionChanged: onHotspotAttentionChanged,
 );
 
 Future<WifiEndpoint> _open(
@@ -1401,4 +1410,126 @@ void main() {
     expect(joiner.joinCalls, 3);
     expect(joiner.restoreCalls, 2);
   });
+
+  test(
+    'continuePendingBatchTo cleans up hotspot when pendingBatch returns null',
+    () async {
+      final ble = _FakeBlePackets();
+      addTearDown(ble.dispose);
+      final joiner = _FakeJoiner();
+      var closeSent = 0;
+      final service = _autoService(
+        ble: ble,
+        joiner: joiner,
+        journal: _FailingJournalStore(),
+        bleWrite: (frame) {
+          if (frame.length >= 7 && frame[5] == 0x1A && frame[6] == 0x02) {
+            closeSent++;
+          }
+          return ble.write(frame);
+        },
+      );
+      addTearDown(service.dispose);
+
+      final ep = await _open(service, ssid: 'WiFi-resume-empty');
+      expect(joiner.leaveCalls, 0);
+      expect(joiner.restoreCalls, 0);
+      expect(closeSent, 0);
+
+      final saved = await service
+          .continuePendingBatchTo(ep, useSsl: false)
+          .timeout(const Duration(seconds: 5));
+      expect(saved, isEmpty);
+      expect(
+        closeSent,
+        greaterThanOrEqualTo(1),
+        reason: 'early exit on null plan must close device Wi-Fi over BLE',
+      );
+      expect(
+        joiner.leaveCalls,
+        1,
+        reason: 'early exit on null plan must leave the offline SoftAP',
+      );
+      expect(
+        joiner.restoreCalls,
+        1,
+        reason: 'early exit on null plan must restore the previous Wi-Fi',
+      );
+      expect(service.lastLeaveOutcome, WifiLeaveResult.left);
+      expect(service.lastRestoreOutcome, WifiRestoreResult.restored);
+    },
+  );
+
+  test(
+    'cleanup skips restorePrevious and reports attention when leave fails',
+    () async {
+      final device = await _LoopbackDevice.start();
+      addTearDown(device.close);
+      final ble = _FakeBlePackets();
+      addTearDown(ble.dispose);
+      final joiner = _FakeJoiner()
+        ..leaveHandler = () async => WifiLeaveResult.stillOnHotspot;
+      final attentionEvents = <bool>[];
+      final service = _autoService(
+        ble: ble,
+        joiner: joiner,
+        onHotspotAttentionChanged: attentionEvents.add,
+      );
+      addTearDown(service.dispose);
+
+      await _open(service, ssid: 'WiFi-leave-fails');
+      final saved = await service
+          .transferFiles(
+            endpoint: device.endpoint,
+            files: [OfflineFileEntry(fileId: 1713000051, sizeBytes: 20)],
+            useSsl: false,
+          )
+          .timeout(const Duration(seconds: 8));
+      expect(saved, [_root.exportPath(1713000051)]);
+      expect(joiner.leaveCalls, 1);
+      expect(
+        joiner.restoreCalls,
+        0,
+        reason: 'must not run restorePrevious when leave() did not leave',
+      );
+      expect(service.lastLeaveOutcome, WifiLeaveResult.stillOnHotspot);
+      expect(service.lastRestoreOutcome, WifiRestoreResult.failed);
+      expect(service.current.autoJoinStage, WifiAutoJoinStage.attention);
+      expect(attentionEvents, contains(true));
+    },
+  );
+
+  test(
+    'entry restore skips restorePrevious and reports attention when leave fails',
+    () async {
+      final ble = _FakeBlePackets();
+      addTearDown(ble.dispose);
+      final joiner = _FakeJoiner()
+        ..leaveHandler = () async => WifiLeaveResult.failed;
+      final attentionEvents = <bool>[];
+      final service = _autoService(
+        ble: ble,
+        joiner: joiner,
+        onHotspotAttentionChanged: attentionEvents.add,
+      );
+      addTearDown(service.dispose);
+
+      await _open(service, ssid: 'WiFi-entry-leave-1');
+      expect(joiner.leaveCalls, 0);
+      expect(joiner.restoreCalls, 0);
+
+      // Second openSoftAp triggers _restoreAutoJoin -> _leaveAndRestoreNow.
+      await _open(service, ssid: 'WiFi-entry-leave-2');
+      await _pump();
+      expect(joiner.leaveCalls, 1);
+      expect(
+        joiner.restoreCalls,
+        0,
+        reason: '_leaveAndRestoreNow must not call restorePrevious after failed leave',
+      );
+      expect(service.lastLeaveOutcome, WifiLeaveResult.failed);
+      expect(service.lastRestoreOutcome, WifiRestoreResult.failed);
+      expect(attentionEvents, contains(true));
+    },
+  );
 }

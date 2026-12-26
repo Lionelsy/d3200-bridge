@@ -24,7 +24,20 @@ class TranscriptStore {
   TranscriptStore._();
 
   static const _fileName = 'transcripts.json';
+  static const int _enoent = 2;
   static Future<void> _pendingSave = Future<void>.value();
+
+  static Future<bool> _confirmedMissing(File file) async {
+    try {
+      final handle = await file.open();
+      await handle.close();
+      return false;
+    } on FileSystemException catch (error) {
+      return error.osError?.errorCode == _enoent;
+    } catch (_) {
+      return false;
+    }
+  }
 
   static Future<File> _file() => AppPaths.documentsFile(_fileName);
 
@@ -81,10 +94,30 @@ class TranscriptStore {
     var ok = true;
     try {
       final file = await _file();
-      if (!await file.exists()) return (data: _emptyData(), ok: true);
+      final type = await FileSystemEntity.type(file.path, followLinks: false);
+      if (type == FileSystemEntityType.notFound) {
+        if (await _confirmedMissing(file)) {
+          return (data: _emptyData(), ok: true);
+        }
+        debugPrint(
+          '[TranscriptStore] load failed: path could not be confirmed missing '
+          '(${file.path})',
+        );
+        ok = false;
+        return (data: _emptyData(), ok: false);
+      }
+      if (type != FileSystemEntityType.file) {
+        debugPrint(
+          '[TranscriptStore] load failed: path is $type, not a regular file '
+          '(${file.path})',
+        );
+        ok = false;
+        return (data: _emptyData(), ok: false);
+      }
       bytes = await file.length();
       final readWatch = Stopwatch()..start();
-      final text = await file.readAsString();
+      final rawBytes = await file.readAsBytes();
+      final text = utf8.decode(rawBytes);
       read = readWatch.elapsed;
       final decodeWatch = Stopwatch()..start();
       try {

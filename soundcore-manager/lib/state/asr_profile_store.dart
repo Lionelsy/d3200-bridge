@@ -263,7 +263,9 @@ class AsrProfileStore {
       secretRef: secretRef,
     );
     final document = AsrProfilesDocument(
-      activeProfileId: legacySettings.enabled ? legacyId : null,
+      activeProfileId: (legacySettings.enabled || legacySettings.hasBaseUrl)
+          ? legacyId
+          : null,
       autoTranscribe: legacySettings.enabled,
       profiles: <AsrProfile>[migratedProfile],
       migratedLegacy: true,

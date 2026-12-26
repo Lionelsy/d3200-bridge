@@ -797,13 +797,23 @@ class WifiNetworkService {
 
       // The record is written before the platform call: a synchronous failure
       // leaves the replaced network recorded, which is exactly what a later
-      // restore needs.
-      final previous = _classifyPrevious(status);
-      _hasJoinRecord = true;
-      _previous = previous;
-      _previousSsid = previous.kind == WifiPreviousKind.named
-          ? previous.ssid
-          : null;
+      // restore needs. When retrying inside an already-prepared session for
+      // the same hotspot, keep the original pre-export snapshot instead of
+      // replacing it with a disturbed `notAssociated`/`unnamed` state.
+      final preservePreparedPrevious =
+          _sessionPrepared &&
+          _hasJoinRecord &&
+          _joinTargetSsid == ssid &&
+          _previous != null &&
+          _previous!.kind != WifiPreviousKind.unknown;
+      if (!preservePreparedPrevious) {
+        final previous = _classifyPrevious(status);
+        _hasJoinRecord = true;
+        _previous = previous;
+        _previousSsid = previous.kind == WifiPreviousKind.named
+            ? previous.ssid
+            : null;
+      }
       _joinTargetSsid = ssid;
       // Direct test callers do not run prepareSession; keep any existing
       // deviceIp/session flag from a prepare, otherwise the record still works

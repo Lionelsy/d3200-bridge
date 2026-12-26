@@ -1912,18 +1912,18 @@ void main() {
 
         final state = store.stateFor(model.id);
         expect(state.status, TranscriptionModelStatus.failed);
-        expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
+        expect(state.error, 'http-status-206');
         expect(state.downloadedBytes, await _stagedBytesOnDisk(root, model));
         expect(
           state.downloadedBytes,
           greaterThanOrEqualTo(files['config.json']!.length),
         );
-        expect(
-          server.requests
-              .singleWhere((r) => r.path == '/model.safetensors')
-              .range,
-          'bytes=$prefixLength-',
-        );
+        final weightReqs = server.requests
+            .where((r) => r.path == '/model.safetensors')
+            .toList();
+        expect(weightReqs, hasLength(2));
+        expect(weightReqs[0].range, 'bytes=$prefixLength-');
+        expect(weightReqs[1].range, isNull);
         expect(
           await _stagingStagedFile(root, model, '', 'config.json').exists(),
           isTrue,
@@ -1982,8 +1982,14 @@ void main() {
 
         final state = store.stateFor(model.id);
         expect(state.status, TranscriptionModelStatus.failed);
-        expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
+        expect(state.error, 'http-status-206');
         expect(state.downloadedBytes, await _stagedBytesOnDisk(root, model));
+        final weightReqs = server.requests
+            .where((r) => r.path == '/model.safetensors')
+            .toList();
+        expect(weightReqs, hasLength(2));
+        expect(weightReqs[0].range, 'bytes=$prefixLength-');
+        expect(weightReqs[1].range, isNull);
         expect(
           await _stagingStagedFile(root, model, '', 'config.json').exists(),
           isTrue,
@@ -2036,8 +2042,14 @@ void main() {
 
         final state = store.stateFor(model.id);
         expect(state.status, TranscriptionModelStatus.failed);
-        expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
+        expect(state.error, 'http-status-206');
         expect(state.downloadedBytes, await _stagedBytesOnDisk(root, model));
+        final weightReqs = server.requests
+            .where((r) => r.path == '/model.safetensors')
+            .toList();
+        expect(weightReqs, hasLength(2));
+        expect(weightReqs[0].range, 'bytes=$prefixLength-');
+        expect(weightReqs[1].range, isNull);
         expect(
           await _stagingStagedFile(root, model, '', 'config.json').exists(),
           isTrue,
@@ -3863,7 +3875,13 @@ void main() {
 
       final state = store.stateFor(model.id);
       expect(state.status, TranscriptionModelStatus.failed);
-      expect(state.error, TranscriptionModelErrors.contentLengthMismatch);
+      expect(state.error, 'http-status-206');
+      final weightReqs = server.requests
+          .where((r) => r.path == '/model.safetensors')
+          .toList();
+      expect(weightReqs, hasLength(2));
+      expect(weightReqs[0].range, 'bytes=$prefixLength-');
+      expect(weightReqs[1].range, isNull);
       expect(
         await _stagingPartFile(root, model, '', 'model.safetensors').exists(),
         isFalse,
@@ -4130,7 +4148,7 @@ void main() {
         expect(store.stateFor(model.id).status, TranscriptionModelStatus.ready);
         expect(failing.requests, hasLength(files.length));
         expect(fallback.requests, hasLength(files.length));
-        expect(platform.proxyCalls, files.length);
+        expect(platform.proxyCalls, 0);
         expect((await store.readManifest(model.id))?['source'], 'mirror');
         for (final entry in files.entries) {
           expect(
@@ -4142,12 +4160,12 @@ void main() {
     );
 
     test(
-      'ModelScope HTTP failure retries through the system proxy and labels manifest modelscope',
+      'ModelScope connection failure retries through the system proxy and labels manifest modelscope',
       () async {
         final files = _qwenFiles();
-        final direct = await startServer((request, _) async {
-          await _respond(request, utf8.encode('bad gateway'), status: 503);
-        });
+        final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+        final deadPort = probe.port;
+        await probe.close();
         final proxy = await startServer((request, _) async {
           await _serveDirectory(
             request,
@@ -4157,7 +4175,13 @@ void main() {
         });
         final model = _modelFor(
           files: files,
-          sources: <TranscriptionModelSource>[_modelScopeSource(direct)],
+          sources: <TranscriptionModelSource>[
+            TranscriptionModelSource.modelScope(
+              repo: 'org/repo',
+              revision: _testRevision,
+              baseUrl: 'http://127.0.0.1:$deadPort',
+            ),
+          ],
         );
         final platform = _FakePlatform()
           ..proxySettings = <String, Object?>{
@@ -4169,14 +4193,7 @@ void main() {
         await store.download(model);
 
         expect(store.stateFor(model.id).status, TranscriptionModelStatus.ready);
-        expect(direct.requests, hasLength(files.length));
         expect(proxy.requests, hasLength(files.length));
-        for (final request in direct.requests) {
-          expect(
-            request.path,
-            startsWith('/models/org/repo/resolve/$_testRevision/'),
-          );
-        }
         for (final request in proxy.requests) {
           expect(
             request.uri,
@@ -4442,15 +4459,31 @@ void main() {
     );
 
     test(
-      'legacy whisper-large-v3-turbo-asr-8bit directory on disk does not disrupt refresh or active models',
+      'retired whisper-large-v3-turbo-asr-8bit directory is cleaned up on refresh without disrupting active models',
       () async {
-        final legacyDir = Directory(
-          p.join(root.path, 'whisper-large-v3-turbo-asr-8bit', 'model'),
+        final files = _qwenFiles();
+        final server = await startServer((request, _) async {
+          await _serveDirectory(request, files);
+        });
+        final activeModel = _modelFor(
+          files: files,
+          sources: <TranscriptionModelSource>[_customSource(server)],
         );
+        final store = newStore();
+        await store.download(activeModel);
+        expect(
+          store.stateFor(activeModel.id).status,
+          TranscriptionModelStatus.ready,
+        );
+
+        final retiredRoot = Directory(
+          p.join(root.path, 'whisper-large-v3-turbo-asr-8bit'),
+        );
+        final legacyDir = Directory(p.join(retiredRoot.path, 'model'));
         await legacyDir.create(recursive: true);
         await File(p.join(legacyDir.path, 'config.json')).writeAsString('{}');
         await File(
-          p.join(root.path, 'whisper-large-v3-turbo-asr-8bit', 'manifest.json'),
+          p.join(retiredRoot.path, 'manifest.json'),
         ).writeAsString(
           jsonEncode(<String, Object?>{
             'schema': 2,
@@ -4459,13 +4492,22 @@ void main() {
           }),
         );
 
-        final store = newStore();
         await store.refresh();
 
+        expect(
+          await retiredRoot.exists(),
+          isFalse,
+          reason: 'retired catalog model directory must be reclaimed on refresh',
+        );
         expect(
           store.stateFor('whisper-large-v3-turbo-asr-8bit').status,
           TranscriptionModelStatus.notDownloaded,
         );
+        expect(
+          store.stateFor(activeModel.id).status,
+          TranscriptionModelStatus.ready,
+        );
+        expect(await store.readyDirectory(activeModel), isNotNull);
         expect(
           store.stateFor(TranscriptionModelCatalog.defaultModelId).status,
           TranscriptionModelStatus.notDownloaded,
@@ -4523,91 +4565,45 @@ void main() {
     );
 
     test(
-      'Hugging Face HTTP failure retries once through the system proxy',
+      'HTTP 4xx/5xx responses never fall back to the system proxy and preserve real status',
       () async {
         final files = _qwenFiles();
-        final direct = await startServer((request, _) async {
-          await _respond(request, utf8.encode('try proxy'), status: 503);
-        });
-        final proxy = await startServer((request, _) async {
-          await _serveDirectory(
-            request,
-            files,
-            prefix: '/test/repo/resolve/$_testRevision',
+        for (final status in <int>[404, 503]) {
+          final direct = await startServer((request, _) async {
+            await _respond(request, utf8.encode('http error'), status: status);
+          });
+          final proxy = await startServer((request, _) async {
+            await _serveDirectory(
+              request,
+              files,
+              prefix: '/test/repo/resolve/$_testRevision',
+            );
+          });
+          final model = _modelFor(
+            id: 'no-proxy-http-$status-${modelCounter++}',
+            files: files,
+            sources: <TranscriptionModelSource>[_hfSource(direct)],
           );
-        });
-        final clients = <_RecordingHttpClient>[];
-        final model = _modelFor(
-          files: files,
-          sources: <TranscriptionModelSource>[_hfSource(direct)],
-        );
-        final platform = _FakePlatform()
-          ..proxySettings = <String, Object?>{
-            'httpProxy': '127.0.0.1',
-            'httpPort': proxy.port,
-            'httpsProxy': '127.0.0.1',
-            'httpsPort': proxy.port,
-          };
-        final store = newStore(
-          platform: platform,
-          httpClientFactory: () {
-            final client = _RecordingHttpClient();
-            clients.add(client);
-            return client;
-          },
-        );
+          final platform = _FakePlatform()
+            ..proxySettings = <String, Object?>{
+              'httpProxy': '127.0.0.1',
+              'httpPort': proxy.port,
+              'proxyAutoConfig': true,
+            };
+          final store = newStore(platform: platform);
 
-        await store.download(model);
+          await store.download(model);
 
-        expect(store.stateFor(model.id).status, TranscriptionModelStatus.ready);
-        expect(direct.requests, hasLength(files.length));
-        expect(proxy.requests, hasLength(files.length));
-        for (final request in proxy.requests) {
-          expect(request.uri, contains('/test/repo/resolve/$_testRevision/'));
+          final state = store.stateFor(model.id);
+          expect(state.status, TranscriptionModelStatus.failed, reason: '$status');
           expect(
-            request.uri,
-            startsWith(
-              'http://127.0.0.1:${direct.port}/test/repo/resolve/'
-              '$_testRevision/',
-            ),
+            state.error,
+            '${TranscriptionModelErrors.httpStatusPrefix}$status',
+            reason: '$status',
           );
+          expect(proxy.requests, isEmpty, reason: 'HTTP $status must not use proxy');
+          expect(platform.proxyCalls, 0, reason: 'HTTP $status must not query proxy');
         }
-        expect(platform.proxyCalls, files.length);
-        final pinnedHttps = Uri.parse(
-          'https://huggingface.co/${model.repo}/resolve/'
-          '${model.revision}/model.safetensors',
-        );
-        final pinnedHttp = Uri.parse(
-          'http://127.0.0.1:${direct.port}/${model.repo}/resolve/'
-          '${model.revision}/model.safetensors',
-        );
-        expect(clients, hasLength(files.length * 2));
-        var directClients = 0;
-        var proxyClients = 0;
-        for (final client in clients) {
-          final findProxy = client.findProxyFunctions.single;
-          expect(
-            findProxy(pinnedHttps),
-            anyOf('DIRECT', 'PROXY 127.0.0.1:${proxy.port}'),
-          );
-          if (findProxy(pinnedHttps) == 'DIRECT') {
-            directClients++;
-            expect(findProxy(pinnedHttp), 'DIRECT');
-          } else {
-            proxyClients++;
-            expect(findProxy(pinnedHttps), 'PROXY 127.0.0.1:${proxy.port}');
-            expect(findProxy(pinnedHttp), 'PROXY 127.0.0.1:${proxy.port}');
-          }
-        }
-        expect(directClients, files.length);
-        expect(proxyClients, files.length);
-        for (final entry in files.entries) {
-          expect(
-            await _contentFile(root, model, entry.key).readAsBytes(),
-            entry.value,
-          );
-        }
-        expect((await store.readManifest(model.id))?['source'], 'huggingface');
       },
     );
 
@@ -4658,15 +4654,21 @@ void main() {
 
     test('proxy retry happens once per attempt and bounded retries surface the proxy status', () async {
       final files = _qwenFiles();
-      final direct = await startServer((request, _) async {
-        await _respond(request, utf8.encode('direct fail'), status: 503);
-      });
+      final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final deadPort = probe.port;
+      await probe.close();
       final proxy = await startServer((request, _) async {
         await _respond(request, utf8.encode('proxy fail'), status: 502);
       });
       final model = _modelFor(
         files: files,
-        sources: <TranscriptionModelSource>[_hfSource(direct)],
+        sources: <TranscriptionModelSource>[
+          TranscriptionModelSource.huggingFace(
+            repo: 'test/repo',
+            revision: _testRevision,
+            baseUrl: 'http://127.0.0.1:$deadPort',
+          ),
+        ],
       );
       final platform = _FakePlatform()
         ..proxySettings = <String, Object?>{
@@ -4680,9 +4682,6 @@ void main() {
       final state = store.stateFor(model.id);
       expect(state.status, TranscriptionModelStatus.failed);
       expect(state.error, '${TranscriptionModelErrors.httpStatusPrefix}502');
-      expect(direct.requests, isNotEmpty);
-      expect(direct.requests.length, greaterThan(files.length));
-      expect(direct.requests.length, lessThanOrEqualTo(files.length * 3));
       expect(proxy.requests, isNotEmpty);
       expect(proxy.requests.length, greaterThan(files.length));
       expect(proxy.requests.length, lessThanOrEqualTo(files.length * 3));
@@ -4693,12 +4692,18 @@ void main() {
 
     test('empty proxy settings add no proxy retry; transient file retries are bounded', () async {
       final files = _qwenFiles();
-      final direct = await startServer((request, _) async {
-        await _respond(request, utf8.encode('direct fail'), status: 503);
-      });
+      final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final deadPort = probe.port;
+      await probe.close();
       final model = _modelFor(
         files: files,
-        sources: <TranscriptionModelSource>[_hfSource(direct)],
+        sources: <TranscriptionModelSource>[
+          TranscriptionModelSource.huggingFace(
+            repo: 'test/repo',
+            revision: _testRevision,
+            baseUrl: 'http://127.0.0.1:$deadPort',
+          ),
+        ],
       );
       final platform = _FakePlatform();
       final store = newStore(platform: platform);
@@ -4707,15 +4712,12 @@ void main() {
 
       final state = store.stateFor(model.id);
       expect(state.status, TranscriptionModelStatus.failed);
-      expect(state.error, '${TranscriptionModelErrors.httpStatusPrefix}503');
-      expect(direct.requests, isNotEmpty);
-      expect(direct.requests.length, greaterThan(files.length));
-      expect(direct.requests.length, lessThanOrEqualTo(files.length * 3));
+      expect(state.error, TranscriptionModelErrors.networkFailed);
       expect(platform.proxyCalls, greaterThanOrEqualTo(1));
       expect(platform.proxyCalls, lessThanOrEqualTo(files.length * 3));
     });
 
-    test('socks-only and PAC-only settings report proxy-unsupported without retrying', () async {
+    test('socks-only and PAC-only settings report proxy-unsupported without retrying on network failure', () async {
       final proxySettingsCases = <String, Map<String, Object?>>{
         'socks': <String, Object?>{
           'socksProxy': '127.0.0.1',
@@ -4725,13 +4727,19 @@ void main() {
       };
       for (final entry in proxySettingsCases.entries) {
         final files = _qwenFiles();
-        final direct = await startServer((request, _) async {
-          await _respond(request, utf8.encode('direct fail'), status: 503);
-        });
+        final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+        final deadPort = probe.port;
+        await probe.close();
         final model = _modelFor(
           id: 'proxy-${modelCounter++}',
           files: files,
-          sources: <TranscriptionModelSource>[_hfSource(direct)],
+          sources: <TranscriptionModelSource>[
+            TranscriptionModelSource.huggingFace(
+              repo: 'test/repo',
+              revision: _testRevision,
+              baseUrl: 'http://127.0.0.1:$deadPort',
+            ),
+          ],
         );
         final platform = _FakePlatform()..proxySettings = entry.value;
         final store = newStore(platform: platform);
@@ -4749,12 +4757,6 @@ void main() {
           TranscriptionModelErrors.proxyUnsupported,
           reason: entry.key,
         );
-        expect(direct.requests, isNotEmpty, reason: entry.key);
-        expect(
-          direct.requests.length,
-          lessThanOrEqualTo(files.length),
-          reason: entry.key,
-        );
         expect(platform.proxyCalls, greaterThanOrEqualTo(1), reason: entry.key);
         expect(
           platform.proxyCalls,
@@ -4763,6 +4765,202 @@ void main() {
         );
         expect(await _stagingRoot(root, model).exists(), isFalse);
       }
+    });
+
+    test(
+      'multi-source auto keeps retrying direct-reachable source when another source hits PAC/SOCKS unsupported',
+      () async {
+        final files = _qwenFiles();
+        final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+        final deadPort = probe.port;
+        await probe.close();
+        final perPathCalls = <String, int>{};
+        final reachable = await startServer((request, _) async {
+          final count = (perPathCalls[request.uri.path] ?? 0) + 1;
+          perPathCalls[request.uri.path] = count;
+          if (count == 1) {
+            await _respond(request, utf8.encode('retry me'), status: 503);
+            return;
+          }
+          await _serveDirectory(
+            request,
+            files,
+            prefix: '/models/org/repo/resolve/$_testRevision',
+          );
+        });
+        final model = _modelFor(
+          id: 'pac-auto-retry-${modelCounter++}',
+          files: files,
+          sources: <TranscriptionModelSource>[
+            TranscriptionModelSource.huggingFace(
+              repo: 'test/repo',
+              revision: _testRevision,
+              baseUrl: 'http://127.0.0.1:$deadPort',
+            ),
+            _modelScopeSource(reachable),
+          ],
+        );
+        final platform = _FakePlatform()
+          ..proxySettings = <String, Object?>{'proxyAutoConfig': true};
+        final store = newStore(platform: platform);
+
+        await store.download(model);
+
+        expect(store.stateFor(model.id).status, TranscriptionModelStatus.ready);
+        expect((await store.readManifest(model.id))?['source'], 'modelscope');
+      },
+    );
+
+    test(
+      'multi-source auto does not surface proxyUnsupported when a candidate returned HTTP 404',
+      () async {
+        final files = _qwenFiles();
+        final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+        final deadPort = probe.port;
+        await probe.close();
+        final notFound = await startServer((request, _) async {
+          await _respond(request, utf8.encode('missing'), status: 404);
+        });
+        final model = _modelFor(
+          id: 'pac-auto-404-${modelCounter++}',
+          files: files,
+          sources: <TranscriptionModelSource>[
+            TranscriptionModelSource.huggingFace(
+              repo: 'test/repo',
+              revision: _testRevision,
+              baseUrl: 'http://127.0.0.1:$deadPort',
+            ),
+            _modelScopeSource(notFound),
+          ],
+        );
+        final platform = _FakePlatform()
+          ..proxySettings = <String, Object?>{'proxyAutoConfig': true};
+        final store = newStore(platform: platform);
+
+        await store.download(model);
+
+        final state = store.stateFor(model.id);
+        expect(state.status, TranscriptionModelStatus.failed);
+        expect(state.error, '${TranscriptionModelErrors.httpStatusPrefix}404');
+      },
+    );
+
+    test(
+      'HTTP 416 on resumed .part discards partial and succeeds on clean byte-0 retry',
+      () async {
+        final weights = _payload(4096, seed: 29);
+        final files = _qwenFiles(weights: weights);
+        const prefixLength = 1024;
+        final server = await startServer((request, _) async {
+          if (request.uri.path == '/model.safetensors' &&
+              request.headers.value(HttpHeaders.rangeHeader) != null) {
+            await _respond(
+              request,
+              utf8.encode('range not satisfiable'),
+              status: HttpStatus.requestedRangeNotSatisfiable,
+            );
+            return;
+          }
+          await _serveDirectory(request, files);
+        });
+        final model = _modelFor(
+          id: 'resume-416-recover-${modelCounter++}',
+          files: files,
+          sources: <TranscriptionModelSource>[_customSource(server)],
+        );
+        await _writeStagedPart(
+          root,
+          model,
+          '',
+          'model.safetensors',
+          weights.sublist(0, prefixLength),
+        );
+        final store = newStore();
+
+        await store.download(model);
+
+        expect(store.stateFor(model.id).status, TranscriptionModelStatus.ready);
+        final weightReqs = server.requests
+            .where((r) => r.path == '/model.safetensors')
+            .toList();
+        expect(weightReqs, hasLength(2));
+        expect(weightReqs[0].range, 'bytes=$prefixLength-');
+        expect(weightReqs[1].range, isNull);
+        expect(
+          await _contentFile(root, model, 'model.safetensors').readAsBytes(),
+          weights,
+        );
+      },
+    );
+
+    test(
+      'bad 206 on resumed .part discards partial and succeeds on clean byte-0 retry',
+      () async {
+        final weights = _payload(4096, seed: 31);
+        final files = _qwenFiles(weights: weights);
+        const prefixLength = 1024;
+        final server = await startServer((request, _) async {
+          if (request.uri.path == '/model.safetensors' &&
+              request.headers.value(HttpHeaders.rangeHeader) != null) {
+            await _respond(
+              request,
+              weights.sublist(prefixLength, weights.length - 1),
+              status: HttpStatus.partialContent,
+              contentRange:
+                  'bytes $prefixLength-${weights.length - 1}/${weights.length}',
+            );
+            return;
+          }
+          await _serveDirectory(request, files);
+        });
+        final model = _modelFor(
+          id: 'resume-206-recover-${modelCounter++}',
+          files: files,
+          sources: <TranscriptionModelSource>[_customSource(server)],
+        );
+        await _writeStagedPart(
+          root,
+          model,
+          '',
+          'model.safetensors',
+          weights.sublist(0, prefixLength),
+        );
+        final store = newStore();
+
+        await store.download(model);
+
+        expect(store.stateFor(model.id).status, TranscriptionModelStatus.ready);
+        final weightReqs = server.requests
+            .where((r) => r.path == '/model.safetensors')
+            .toList();
+        expect(weightReqs, hasLength(2));
+        expect(weightReqs[0].range, 'bytes=$prefixLength-');
+        expect(weightReqs[1].range, isNull);
+        expect(
+          await _contentFile(root, model, 'model.safetensors').readAsBytes(),
+          weights,
+        );
+      },
+    );
+
+    test('mirror URL containing userinfo is rejected', () async {
+      final files = _qwenFiles();
+      final model = _modelFor(
+        id: 'mirror-userinfo-${modelCounter++}',
+        files: files,
+        sources: const <TranscriptionModelSource>[],
+      );
+      final store = newStore();
+
+      await store.download(
+        model,
+        downloadSource: TranscriptionModelDownloadSource.customMirror,
+        mirrorUrl: 'https://alice:secret@mirror.example.com/models',
+      );
+
+      final state = store.stateFor(model.id);
+      expect(state.status, TranscriptionModelStatus.failed);
+      expect(state.error, TranscriptionModelErrors.invalidMirrorUrl);
     });
 
     test('integrity failures are not retried through the proxy', () async {
@@ -4807,12 +5005,18 @@ void main() {
 
     test('proxy settings read failure does not throw or retry', () async {
       final files = _qwenFiles();
-      final direct = await startServer((request, _) async {
-        await _respond(request, utf8.encode('direct fail'), status: 503);
-      });
+      final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final deadPort = probe.port;
+      await probe.close();
       final model = _modelFor(
         files: files,
-        sources: <TranscriptionModelSource>[_hfSource(direct)],
+        sources: <TranscriptionModelSource>[
+          TranscriptionModelSource.huggingFace(
+            repo: 'test/repo',
+            revision: _testRevision,
+            baseUrl: 'http://127.0.0.1:$deadPort',
+          ),
+        ],
       );
       final platform = _FakePlatform()..proxyError = StateError('boom');
       final store = newStore(platform: platform);
@@ -4821,8 +5025,7 @@ void main() {
 
       final state = store.stateFor(model.id);
       expect(state.status, TranscriptionModelStatus.failed);
-      expect(state.error, '${TranscriptionModelErrors.httpStatusPrefix}503');
-      expect(direct.requests, isNotEmpty);
+      expect(state.error, TranscriptionModelErrors.networkFailed);
       expect(platform.proxyCalls, greaterThanOrEqualTo(1));
     });
   });

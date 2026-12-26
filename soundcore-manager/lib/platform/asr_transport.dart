@@ -69,16 +69,20 @@ final RegExp _asrAuthorizationWord = RegExp(
   r'\bauthorization\b(?!\s*=)',
   caseSensitive: false,
 );
+final RegExp _asrUrlUserInfoPattern = RegExp(
+  r'(https?|wss?|ftp)://(?!<redacted>@)[^/\s?#@]+@',
+  caseSensitive: false,
+);
 final RegExp _asrProviderHeaderPattern = RegExp(
-  r'\b(x-api-access-key|x-api-app-key|x-api-resource-id|x-api-key|xi-api-key)\b[ \t]*[:=](?![ \t]*<redacted>)[ \t]*[^\r\n]*',
+  r'''\b(x-api-access-key|x-api-app-key|x-api-resource-id|x-api-key|xi-api-key)\b["']?[ \t]*[:=](?![ \t]*<redacted>)[ \t]*[^\r\n]*''',
   caseSensitive: false,
 );
 final RegExp _asrSensitiveQueryPattern = RegExp(
-  r'([?&](?:%61uthorization|authorization|signature|signa|token|apiSecret|accessToken|apiKey|api_key)=)(?!<redacted>)([^&#\s]*)',
+  r'''([?&](?:%61uthorization|authorization|signature|signa|token|apiSecret|api_secret|accessToken|access_token|apiKey|api_key|appid|app_id|auth|key|x-amz-signature|x-amz-credential|x-amz-security-token|ossaccesskeyid)=)(?!<redacted>)([^&#\s"']*)''',
   caseSensitive: false,
 );
 final RegExp _asrSensitiveAssignmentPattern = RegExp(
-  r'\b(apiSecret|accessToken|apiKey|api_key|x-api-access-key|x-api-app-key|x-api-key|xi-api-key)[ \t]*[:=](?![ \t]*<redacted>)[ \t]*[^\r\n]*',
+  r'''\b(apiSecret|api_secret|accessToken|access_token|apiKey|api_key|x-api-access-key|x-api-app-key|x-api-key|xi-api-key)\b["']?[ \t]*[:=](?![ \t]*<redacted>)[ \t]*[^\r\n]*''',
   caseSensitive: false,
 );
 final RegExp _asrBearerWord = RegExp(r'\bbearer\b', caseSensitive: false);
@@ -111,16 +115,20 @@ String redactAsrSecretText(
   result = result.replaceAllMapped(_asrHeaderBlockPattern, (_) => '<redacted>');
   result = result.replaceAllMapped(_asrHeaderLinePattern, (_) => '<redacted>');
   result = result.replaceAllMapped(
+    _asrUrlUserInfoPattern,
+    (match) => '${match.group(1)}://<redacted>@',
+  );
+  result = result.replaceAllMapped(
     _asrAuthorizationPattern,
     (_) => '<redacted>',
   );
   result = result.replaceAllMapped(
-    _asrProviderHeaderPattern,
-    (match) => '${match.group(1)}: <redacted>',
-  );
-  result = result.replaceAllMapped(
     _asrSensitiveQueryPattern,
     (match) => '${match.group(1)}<redacted>',
+  );
+  result = result.replaceAllMapped(
+    _asrProviderHeaderPattern,
+    (match) => '${match.group(1)}: <redacted>',
   );
   result = result.replaceAllMapped(
     _asrSensitiveAssignmentPattern,
@@ -1378,19 +1386,21 @@ class AsrWebSocketConnection {
       );
     } on SocketException catch (error) {
       client.close(force: true);
+      final detail = sanitizeDetail(error.message);
       throw AsrTransportException(
         AsrTransportFailure.network,
-        AppL10n.current.asrErrorWsCannotConnect(error.message),
+        AppL10n.current.asrErrorWsCannotConnect(detail),
         wsFailureKind: AsrWebSocketFailureKind.cannotConnect,
-        wsFailureDetail: sanitizeDetail(error.message),
+        wsFailureDetail: detail,
       );
     } on HttpException catch (error) {
       client.close(force: true);
+      final detail = sanitizeDetail(error.message);
       throw AsrTransportException(
         AsrTransportFailure.network,
-        AppL10n.current.asrErrorWsHandshakeFailed(error.message),
+        AppL10n.current.asrErrorWsHandshakeFailed(detail),
         wsFailureKind: AsrWebSocketFailureKind.handshakeFailed,
-        wsFailureDetail: sanitizeDetail(error.message),
+        wsFailureDetail: detail,
       );
     } on IOException catch (error) {
       // Self-signed/untrusted wss certificates surface as HandshakeException

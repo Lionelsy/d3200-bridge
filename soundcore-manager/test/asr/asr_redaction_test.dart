@@ -1,6 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:anker_recorder/platform/asr_profile.dart';
 import 'package:anker_recorder/platform/asr_secret_bundle.dart';
+import 'package:anker_recorder/platform/asr_service/adapters/cloud_adapter_support.dart';
 import 'package:anker_recorder/platform/asr_transport.dart';
 import 'package:anker_recorder/platform/diagnostics_export.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -216,6 +219,93 @@ void main() {
       expect(result.text, isNot(contains('sk-abcdef123456')));
       expect(result.text, isNot(contains('abc123')));
       expect(result.text, contains('Authorization: Bearer <redacted>'));
+    });
+
+    test('redactAsrSecretText redacts URL userinfo and broadened query parameters idempotently', () {
+      const sample =
+          'connect https://user:secretpw@api.example.com/ws'
+          '?appid=ifly123&access_token=tok456&api_secret=sec789&auth=au000'
+          '&key=k111&x-amz-signature=amz1&x-amz-credential=amz2'
+          '&x-amz-security-token=amz3&ossaccesskeyid=oss4&host=api.example.com';
+      final once = redactAsrSecretText(sample);
+      for (final secret in const <String>[
+        'user:secretpw',
+        'ifly123',
+        'tok456',
+        'sec789',
+        'au000',
+        'k111',
+        'amz1',
+        'amz2',
+        'amz3',
+        'oss4',
+      ]) {
+        expect(once, isNot(contains(secret)), reason: secret);
+      }
+      expect(once, contains('https://<redacted>@api.example.com/ws'));
+      expect(once, contains('host=api.example.com'));
+      expect(redactAsrSecretText(once), once);
+    });
+
+    test('cloud adapter URL resolvers reject embedded userinfo credentials', () {
+      final withUserInfo = AsrProfile(
+        id: 'p_userinfo',
+        label: 'Test',
+        provider: AsrProviderIds.openAi,
+        baseUrl: 'https://user:pass@asr.example.com/v1',
+      );
+      expect(
+        resolveCloudWsEndpoint(
+          withUserInfo,
+          defaultBaseUrl: 'wss://asr.example.com',
+          defaultPath: '/v1/stream',
+        ),
+        isNull,
+      );
+      expect(
+        resolveRequiredWsEndpoint(withUserInfo, defaultPath: '/v1/stream'),
+        isNull,
+      );
+      expect(
+        resolveRequiredHttpEndpoint(
+          withUserInfo,
+          defaultBaseUrl: 'https://asr.example.com',
+          defaultPath: '/v1/audio',
+        ),
+        isNull,
+      );
+    });
+
+    test('AsrWebSocketConnection.connect sanitizes HttpException message on malformed response', () async {
+      HttpOverrides.global = null;
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      server.listen((socket) async {
+        // Send an invalid HTTP status line containing a secret-like token so
+        // dart:io throws HttpException whose message would otherwise leak raw text.
+        socket.write('NOT-HTTP Bearer sk-raw-ws-leak-99999\r\n\r\n');
+        await socket.flush();
+        await socket.close();
+      });
+
+      AsrTransportException? caught;
+      try {
+        final conn = await AsrWebSocketConnection.connect(
+          Uri.parse('ws://127.0.0.1:${server.port}/v1/stream?token=query-secret-888'),
+          bearer: 'sk-raw-ws-leak-99999',
+          timeout: const Duration(seconds: 3),
+          redactQuery: true,
+        );
+        await conn.close();
+      } on AsrTransportException catch (e) {
+        caught = e;
+      }
+
+      expect(caught, isNotNull);
+      expect(caught!.message, isNot(contains('sk-raw-ws-leak-99999')));
+      expect(caught.message, isNot(contains('query-secret-888')));
+      expect(caught.wsFailureDetail ?? '', isNot(contains('sk-raw-ws-leak-99999')));
+      expect(caught.wsFailureDetail ?? '', isNot(contains('query-secret-888')));
     });
   });
 }

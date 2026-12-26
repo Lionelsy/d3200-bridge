@@ -62,6 +62,15 @@ class DiagnosticsExportResult {
   }
   apply(RegExp(r'/Us' r'ers/[^/\s]+'), (_) => '~');
 
+  // 1b. URL userinfo credentials (`scheme://user:pass@host`).
+  apply(
+    RegExp(
+      r'(https?|wss?|ftp)://(?!<redacted>@)[^/\s?#@]+@',
+      caseSensitive: false,
+    ),
+    (match) => '${match.group(1)}://<redacted>@',
+  );
+
   // 2. Raw header-validation exceptions: remove the message line, any source
   //    lines and the caret marker together so neither the quoted header value
   //    nor its printed source survives. The negative lookahead keeps the rule
@@ -75,40 +84,52 @@ class DiagnosticsExportResult {
   );
   apply(headerLine, (_) => '<redacted>');
 
-  // 3. Authorization headers before the generic Bearer rule.
+  // 3. Authorization headers (any scheme or unschemed value) before the
+  //    generic Bearer rule.
   apply(
     RegExp(
-      r'authorization[ \t]*:[ \t]*bearer(?![ \t]+<redacted>)[ \t]+[^\r\n]*',
+      r'''authorization["']?[ \t]*:[ \t]*bearer(?![ \t]+<redacted>)[ \t]+[^\r\n]*''',
       caseSensitive: false,
     ),
     (_) => 'Authorization: Bearer <redacted>',
   );
   apply(
     RegExp(
-      r'authorization[ \t]*:[ \t]*(?:basic|token)(?![ \t]+<redacted>)[ \t]+[^\r\n]*',
+      r'''authorization["']?[ \t]*:(?![ \t]*(?:bearer[ \t]+)?<redacted>(?:[ \t]*$|[ \t]*[\r\n]))[ \t]*\S[^\r\n]*''',
       caseSensitive: false,
+      multiLine: true,
     ),
     (_) => 'Authorization: <redacted>',
   );
 
-  // 3b. Provider-specific API headers (some providers put credentials or
-  //     resource identifiers in custom headers instead of Authorization).
+  // 3b. Sensitive URL query parameters (iFlytek/mirror/presigned URLs carry
+  //     credentials or signatures in the query string). Run before header/key
+  //     assignments so adjacent non-sensitive query params stay intact.
   apply(
     RegExp(
-      r'\b(apiSecret|accessToken|x-api-access-key|x-api-app-key|x-api-resource-id|x-api-key|xi-api-key)\b[ \t]*[:=](?![ \t]*<redacted>)[ \t]*[^\r\n]*',
-      caseSensitive: false,
-    ),
-    (match) => '${match.group(1)}: <redacted>',
-  );
-
-  // 3c. Sensitive URL query parameters (iFlytek signed URLs carry
-  //     authorization/signature/signa/token in the query string).
-  apply(
-    RegExp(
-      r'''([?&](?:%61uthorization|authorization|signature|signa|token|apiSecret|accessToken|apiKey|api_key)=)(?!<redacted>)([^&#\s"']*)''',
+      r'''([?&](?:%61uthorization|authorization|signature|signa|token|apiSecret|api_secret|accessToken|access_token|apiKey|api_key|appid|app_id|auth|key|x-amz-signature|x-amz-credential|x-amz-security-token|ossaccesskeyid)=)(?!<redacted>)([^&#\s"']*)''',
       caseSensitive: false,
     ),
     (match) => '${match.group(1)}<redacted>',
+  );
+
+  // Values run to the end of the line unless bounded by JSON punctuation or
+  // another labelled secret on the same line, so spaces inside SSIDs and
+  // passphrases are covered too. The non-ASCII password label and full-width
+  // colon stay data-driven.
+  const value =
+      r'''(?:"(?:[^"\\\r\n]|\\.)*"(?=[ \t]*[,}\]])|'(?:[^'\\\r\n]|\\.)*'(?=[ \t]*[,}\]])|'''
+      r'''(?:"[^"\r\n]*"?|'[^'\r\n]*'?|[^\r\n]*?)'''
+      r'''(?=[ \t]+["']?(?:api[_-]?key|api[_-]?secret|access[_-]?token|token|secret|passwd|password|SSID)\b["']?[ \t]*[=:\uFF1A]|[ \t]*\u5bc6\u7801[ \t]*[=:\uFF1A]|[\r\n]|$))''';
+
+  // 3c. Provider-specific API headers and JSON credential fields.
+  apply(
+    RegExp(
+      r'''\b(api[_-]?secret|access[_-]?token|x-api-access-key|x-api-app-key|x-api-resource-id|x-api-key|xi-api-key)\b["']?[ \t]*[:=](?![ \t]*<redacted>)[ \t]*'''
+      '$value',
+      caseSensitive: false,
+    ),
+    (match) => '${match.group(1)}: <redacted>',
   );
 
   // 4. Standalone Bearer tokens, including quoted or spaced multi-token values.
@@ -133,16 +154,10 @@ class DiagnosticsExportResult {
   );
   apply(bearer, (_) => 'Bearer <redacted>');
 
-  // Values run to the end of the line unless another labelled secret begins
-  // on the same line, so spaces inside SSIDs and passphrases are covered too.
-  // The non-ASCII password label and full-width colon stay data-driven.
-  const value = r'''(?:"[^"\r\n]*"?|'[^'\r\n]*'?|[^\r\n]*?)'''
-      r'''(?=[ \t]+(?:api[_-]?key|token|secret|passwd|password|SSID)\b[ \t]*[=:\uFF1A]|[ \t]*\u5bc6\u7801[ \t]*[=:\uFF1A]|[\r\n]|$)''';
-
-  // 5. Generic key/value credentials.
+  // 5. Generic key/value credentials (including JSON-quoted key names).
   apply(
     RegExp(
-      r'\b(api[_-]?key|token|secret|passwd|password)\b[ \t]*[=:\uFF1A](?![ \t]*<redacted>)[ \t]*'
+      r'''\b(api[_-]?key|token|secret|passwd|password)\b["']?[ \t]*[=:\uFF1A](?![ \t]*<redacted>)[ \t]*'''
       '$value',
       caseSensitive: false,
     ),
@@ -160,7 +175,7 @@ class DiagnosticsExportResult {
   );
   apply(
     RegExp(
-      r'\bSSID\b[ \t]*[=:\uFF1A](?![ \t]*<redacted>)[ \t]*'
+      r'''\bSSID\b["']?[ \t]*[=:\uFF1A](?![ \t]*<redacted>)[ \t]*'''
       '$value',
       caseSensitive: false,
     ),
@@ -169,7 +184,10 @@ class DiagnosticsExportResult {
 
   // 8. Wi-Fi password labels, including the Chinese label.
   apply(
-    RegExp(r'\u5bc6\u7801[ \t]*[=:\uFF1A][ \t]*' '$value'),
+    RegExp(
+      r'''\u5bc6\u7801["']?[ \t]*[=:\uFF1A](?![ \t]*<redacted>)[ \t]*'''
+      '$value',
+    ),
     (_) => l.diagRedactedPassword,
   );
 
