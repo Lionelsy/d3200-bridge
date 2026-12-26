@@ -302,6 +302,247 @@ void main() {
       await pending;
     },
   );
+
+  // ── Wave 2 regressions (Items 9 & 10) ────────────────────────────────
+
+  test(
+    'Item 9a: unbound recorder advertising isBoundAdvertised=true is NOT silently re-marked bound or auto-reconnected',
+    () async {
+      final ble = _BindingFakeBle();
+      final unboundUnit = _device(
+        id: 'previously-bound',
+        macAddress: '11:22:33:44:55:66',
+        bound: true,
+      );
+      final c = RecorderController(
+        ble: ble,
+        persistedDeviceLoader: () async =>
+            (bound: false, device: unboundUnit, info: null),
+      );
+      addTearDown(c.dispose);
+      await _until(
+        () => !c.bound && c.lastKnownDevice?.id == unboundUnit.id,
+        reason: 'unbound lastKnownDevice loaded',
+      );
+
+      final updatedAd = _device(
+        id: 'previously-bound',
+        macAddress: '11:22:33:44:55:66',
+        bound: true,
+      );
+      ble.emitScan([updatedAd]);
+      await _pumpEventQueue();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(
+        c.bound,
+        isFalse,
+        reason: 'isBoundAdvertised on scan ad must never flip local bound=true',
+      );
+      expect(
+        ble.connectCalls,
+        0,
+        reason: 'unbound recorder must never auto-reconnect on scan',
+      );
+    },
+  );
+
+  test(
+    'Item 9b: DeviceStore.save/load never ORs bound into isBoundAdvertised',
+    () async {
+      final dev = _device(
+        id: 'dev-not-advertised-bound',
+        macAddress: '22:33:44:55:66:77',
+        bound: false,
+      );
+      await DeviceStore.save(bound: true, device: dev);
+      final loaded = await DeviceStore.load();
+      expect(loaded.bound, isTrue);
+      expect(loaded.device, isNotNull);
+      expect(
+        loaded.device!.isBoundAdvertised,
+        isFalse,
+        reason: 'DeviceStore must not OR local bound into isBoundAdvertised',
+      );
+    },
+  );
+
+  test(
+    'Item 10a: reconnect with expectedSerial holds connecting + connected=false until fresh device_info verifies SN',
+    () async {
+      final deviceInfoGate = Completer<void>();
+      final ble = _BindingFakeBle()
+        ..infoSerialNumber = 'sn-own-0001'
+        ..deviceInfoGate = deviceInfoGate;
+      final saved = _device(
+        id: 'own-device',
+        macAddress: '11:22:33:44:55:66',
+        bound: true,
+      );
+      final c = RecorderController(
+        ble: ble,
+        persistedDeviceLoader: () async => (
+          bound: true,
+          device: saved,
+          info: DeviceInfoModel(
+            serialNumber: 'sn-own-0001',
+            firmwareVersion: '01.23',
+            battery: 50,
+          ),
+        ),
+      );
+      addTearDown(c.dispose);
+      await _until(
+        () => c.bound && c.lastKnownDevice?.id == saved.id,
+        reason: 'persisted unit loaded',
+      );
+
+      final connectFuture = c.connect(saved);
+      await _until(
+        () => ble.writes.any((f) => _frameEquals(f, DeviceCommands.getDeviceInfo())),
+        reason: 'getDeviceInfo sent for SN verification',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      // Before device_info arrives: must stay connecting & connected==false,
+      // must NOT run syncTime/ECDH/listFiles, and must NOT overwrite bound_device.json.
+      expect(c.phase, AppPhase.connecting);
+      expect(c.connected, isFalse);
+      expect(
+        ble.writes.any((f) => _frameEquals(f, DeviceCommands.syncTime())),
+        isFalse,
+        reason: 'must not send syncTime before SN verification completes',
+      );
+      expect(
+        await deviceFile.exists(),
+        isFalse,
+        reason: 'must not persist bound_device.json before SN verification',
+      );
+
+      // Release matching device_info -> now connects cleanly!
+      deviceInfoGate.complete();
+      await connectFuture;
+      expect(c.connected, isTrue);
+      expect(c.errorMessage, isNull);
+      expect(c.info?.serialNumber, 'sn-own-0001');
+      await c.forceDisconnect();
+    },
+  );
+
+  test(
+    'Item 10b/e: SN mismatch returns from connect() with c.connected==false synchronously and forceDisconnect clears connected synchronously',
+    () async {
+      final ble = _BindingFakeBle()..infoSerialNumber = 'sn-wrong-9999';
+      final saved = _device(
+        id: 'own-device',
+        macAddress: '11:22:33:44:55:66',
+        bound: true,
+      );
+      final c = RecorderController(
+        ble: ble,
+        persistedDeviceLoader: () async => (
+          bound: true,
+          device: saved,
+          info: DeviceInfoModel(
+            serialNumber: 'sn-own-0001',
+            firmwareVersion: '01.23',
+            battery: 50,
+          ),
+        ),
+      );
+      addTearDown(c.dispose);
+      await _until(() => c.bound && c.lastKnownDevice?.id == saved.id);
+
+      // Immediately upon `await c.connect(saved)` returning, c.connected MUST
+      // already be false (so scan sheet sees failure instead of closing).
+      await c.connect(saved);
+      expect(c.connected, isFalse);
+      expect(c.errorMessage, M.deviceSerialMismatch.text(AppL10n.current));
+      expect(ble.disconnectCalls, greaterThanOrEqualTo(1));
+
+      // Item 10e: forceDisconnect clears connected synchronously even if
+      // ble.disconnect() awaits asynchronously.
+      final slowDisconnect = Completer<void>();
+      ble.disconnectGate = slowDisconnect;
+      c.connected = true;
+      final fdFuture = c.forceDisconnect();
+      expect(
+        c.connected,
+        isFalse,
+        reason: 'forceDisconnect must set connected=false synchronously',
+      );
+      slowDisconnect.complete();
+      await fdFuture;
+    },
+  );
+
+  test(
+    'Item 10c: reconnect SN verification timeout fails closed with connected=false',
+    () async {
+      final ble = _BindingFakeBle()..suppressDeviceInfo = true;
+      final saved = _device(
+        id: 'own-device',
+        macAddress: '11:22:33:44:55:66',
+        bound: true,
+      );
+      final c = RecorderController(
+        ble: ble,
+        reconnectSerialVerifyTimeout: const Duration(milliseconds: 120),
+        persistedDeviceLoader: () async => (
+          bound: true,
+          device: saved,
+          info: DeviceInfoModel(
+            serialNumber: 'sn-own-0001',
+            firmwareVersion: '01.23',
+            battery: 50,
+          ),
+        ),
+      );
+      addTearDown(c.dispose);
+      await _until(() => c.bound && c.lastKnownDevice?.id == saved.id);
+
+      await c.connect(saved);
+      expect(c.connected, isFalse);
+      expect(ble.disconnectCalls, greaterThanOrEqualTo(1));
+    },
+  );
+
+  test(
+    'Item 10d: MAC-matched rotated macOS UUID preserves saved info SN and still rejects mismatched serial',
+    () async {
+      final ble = _BindingFakeBle()..infoSerialNumber = 'sn-imposter-7777';
+      final saved = _device(
+        id: 'old-macos-uuid',
+        macAddress: '11:22:33:44:55:66',
+        bound: true,
+      );
+      final rotated = _device(
+        id: 'new-macos-uuid',
+        macAddress: '11:22:33:44:55:66',
+        bound: true,
+      );
+      final c = RecorderController(
+        ble: ble,
+        persistedDeviceLoader: () async => (
+          bound: true,
+          device: saved,
+          info: DeviceInfoModel(
+            serialNumber: 'sn-own-0001',
+            firmwareVersion: '01.23',
+            battery: 50,
+          ),
+        ),
+      );
+      addTearDown(c.dispose);
+      await _until(() => c.bound && c.lastKnownDevice?.id == saved.id);
+
+      // Scan delivers rotated UUID with same MAC; saved info must stay linked.
+      await c.connect(rotated);
+      expect(c.connected, isFalse);
+      expect(c.errorMessage, M.deviceSerialMismatch.text(AppL10n.current));
+      expect(c.lastKnownInfo?.serialNumber, 'sn-own-0001');
+    },
+  );
 }
 
 class _BindingFakeBle extends FakeBleServiceBase {
@@ -312,6 +553,9 @@ class _BindingFakeBle extends FakeBleServiceBase {
   final DeviceCrypto ecdhDevice = DeviceCrypto();
 
   String? infoSerialNumber = '';
+  bool suppressDeviceInfo = false;
+  Completer<void>? deviceInfoGate;
+  Completer<void>? disconnectGate;
   int connectCalls = 0;
   int disconnectCalls = 0;
   String? connectedId;
@@ -338,6 +582,10 @@ class _BindingFakeBle extends FakeBleServiceBase {
   @override
   Future<void> disconnect() async {
     disconnectCalls++;
+    final gate = disconnectGate;
+    if (gate != null && !gate.isCompleted) {
+      await gate.future;
+    }
     connectedFlag = false;
   }
 
@@ -378,8 +626,14 @@ class _BindingFakeBle extends FakeBleServiceBase {
     }
     writes.add(List<int>.from(frame));
     if (_frameEquals(frame, DeviceCommands.getDeviceInfo())) {
-      scheduleMicrotask(() {
-        if (packetController.isClosed) return;
+      if (suppressDeviceInfo) return;
+      unawaited(() async {
+        final gate = deviceInfoGate;
+        if (gate != null && !gate.isCompleted) {
+          await gate.future;
+        }
+        await Future<void>.delayed(Duration.zero);
+        if (packetController.isClosed || !connectedFlag) return;
         final raw = _deviceInfoRaw(
           serialNumber: infoSerialNumber ?? '',
           batteryRaw: 8,
@@ -393,7 +647,7 @@ class _BindingFakeBle extends FakeBleServiceBase {
             payload: Uint8List(0),
           ),
         );
-      });
+      }());
     }
   }
 

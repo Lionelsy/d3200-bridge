@@ -453,6 +453,25 @@ class AsrService {
   ValueListenable<String?> get healthDetail => _healthDetail;
   Stream<AsrEvent> get events => _events.stream;
 
+  /// Whether the live ASR client has been started (or armed on demand).
+  bool get isStarted => _started;
+
+  /// Clears a sticky `failed` / `unavailable` health state back to `stopped`
+  /// when a user-initiated test succeeds for the currently active [profileId].
+  void clearFailedHealthForProfile(String profileId) =>
+      _clearFailedHealthForProfile(profileId);
+
+  /// Restores a failed/unavailable probe health snapshot if a subsequent stop
+  /// cleared it back to `stopped`.
+  void restoreProbeFailure(AsrServiceHealth health, String? detail) =>
+      _restoreProbeFailure(health, detail);
+
+  /// Verifies locally (without spawning the local transcription helper) that the active local
+  /// engine profile's selected catalog model is downloaded and ready on disk.
+  Future<AsrAvailability> checkLocalEngineModelReady({
+    bool publishUnavailable = false,
+  }) => _checkLocalEngineModelReady(publishUnavailable: publishUnavailable);
+
   AsrSettings _settings = const AsrSettings();
   bool _settingsLoaded = false;
   AsrEndpoint? _endpoint;

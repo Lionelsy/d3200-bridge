@@ -49,6 +49,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:anker_recorder/ble/ble_service.dart';
 import 'package:anker_recorder/ble/realtime_stream.dart';
@@ -1210,6 +1211,85 @@ void main() {
       await _expectFileLength(fileA, 160);
     },
     timeout: const Timeout(Duration(seconds: 30)),
+  );
+
+  // ── Wave 2 regression (Item 12 / C6) ─────────────────────────────────
+  test(
+    'Item 12: pause->resume within 2 s when resumeCurrentFile returns false finalizes immediately and reopens via listFiles without a 2 s timer killing the stream',
+    () async {
+      final identityStore = TakeIdentityStore(
+        debugFile: File(p.join(_root.path, 'take_identity_item12.json')),
+      );
+      await identityStore.load();
+      addTearDown(identityStore.close);
+      final ble = _FakeBle();
+      final c = _controller(ble, takeIdentityStore: identityStore);
+      addTearDown(c.dispose);
+      final a = _newFileId();
+
+      // Start an unkeyed (plaintext) take so resumeCurrentFile() returns false.
+      await c.startRecord();
+      ble.emitRecordStatus(a);
+      await _until(
+        () => c.realtimeState.active && c.realtimeState.fileId == a,
+        reason: 'take A live',
+      );
+      ble.emitSlice(0, 0x11);
+      await _until(() => c.realtimeState.bytesReceived == 160);
+
+      // Pause and resume immediately (< 2 s). Configure listFiles to return A
+      // so the controller reopens A immediately after finalizeForResume().
+      ble.emitStatus(2);
+      await _until(() => c.recordingPaused, reason: 'take A paused');
+      ble.listResponse = {a: 20};
+      final startsBefore = ble.startFramesFor(a).length;
+
+      await c.resumeRecord();
+      await _until(
+        () =>
+            c.recording &&
+            !c.recordingPaused &&
+            c.realtimeState.active &&
+            c.realtimeState.fileId == a &&
+            ble.startFramesFor(a).length > startsBefore,
+        timeout: const Duration(seconds: 4),
+        reason: 'finalizeForResume + listFiles reopens A immediately',
+      );
+
+      // Wait >2 s to prove no stale 2 s pause settle timer kills the resumed stream.
+      await Future<void>.delayed(const Duration(milliseconds: 2200));
+      expect(
+        c.realtimeState.active,
+        isTrue,
+        reason: 'stale 2 s pause settle timer must not kill the resumed stream',
+      );
+      ble.emitSlice(1, 0x22);
+      await _until(() => c.realtimeState.bytesReceived == 320);
+
+      // Also verify that if a recording_paused finalize arrives while
+      // recording==true, _onRealtimeState re-triggers auto-realtime (listFiles).
+      final listWritesBefore = ble.writes
+          .where((f) => _isCmd(f, RxCmd.transportTypeAlt, RxCmd.fileListId))
+          .length;
+      c.handleRealtimeStateForTesting(
+        RealtimeStreamState(
+          active: false,
+          fileId: a,
+          bytesReceived: 320,
+          finalizeReason: 'recording_paused',
+          takeToken: c.realtimeState.takeToken,
+        ),
+      );
+      await _until(
+        () =>
+            ble.writes
+                .where((f) => _isCmd(f, RxCmd.transportTypeAlt, RxCmd.fileListId))
+                .length >
+            listWritesBefore,
+        reason: 'recording_paused finalize while recording==true must re-trigger listFiles',
+      );
+    },
+    timeout: const Timeout(Duration(seconds: 20)),
   );
 
   // ── 4. stale device_info ─────────────────────────────────────────────
@@ -3026,6 +3106,9 @@ class _FakeBle extends BleService {
   /// Answer used by the `getDeviceInfo` start probe.
   bool probeRecording = false;
 
+  /// Opt-in inventory reply for `1B/0E` `listFiles` requests.
+  Map<int, int>? listResponse;
+
   /// When true the ECDH reply carries a shared key that cannot match, so
   /// `completeHandshake` fails.
   bool handshakeMismatch = false;
@@ -3077,6 +3160,32 @@ class _FakeBle extends BleService {
     if (_isCmd(frame, RxCmd.transportType, RxCmd.fileHeadId)) {
       final gate = _startGates[_frameFileId(frame)];
       if (gate != null) await gate.future;
+    }
+    if (_isCmd(frame, RxCmd.transportTypeAlt, RxCmd.fileListId)) {
+      final response = listResponse;
+      if (response != null) {
+        Timer.run(() {
+          if (_closed || _packets.isClosed) return;
+          final data = ByteData(2 + response.length * 12 + 8);
+          data.setUint16(0, response.length, Endian.little);
+          var offset = 2;
+          for (final entry in response.entries) {
+            data.setUint32(offset, entry.key, Endian.little);
+            offset += 4;
+            data.setUint32(offset, entry.key + 1, Endian.little);
+            offset += 4;
+            data.setUint32(offset, entry.value, Endian.little);
+            offset += 4;
+          }
+          _emitWithSeq(
+            _packet(
+              RxCmd.transportTypeAlt,
+              RxCmd.fileListId,
+              payload: data.buffer.asUint8List(),
+            ),
+          );
+        });
+      }
     }
   }
 

@@ -180,6 +180,7 @@ class RecorderController extends ChangeNotifier {
     PersistedDeviceLoader? persistedDeviceLoader,
     this.recordingShortcutScanTimeout = const Duration(seconds: 30),
     this.deviceStartProbeTimeout = const Duration(milliseconds: 1200),
+    this.reconnectSerialVerifyTimeout = const Duration(milliseconds: 2500),
     this.startQueueTimeout = const Duration(seconds: 6),
     this.deviceDeletePreStartWait = const Duration(milliseconds: 1500),
     this.deviceDeleteFlushDelay = const Duration(milliseconds: 500),
@@ -298,19 +299,28 @@ class RecorderController extends ChangeNotifier {
         final sameResults = _sameScanResults(devices, list);
         devices = list;
         // Never auto-claim an advertising bound device when this Mac has no
-        // saved unit: a stranger's recorder also advertises the bound flag, and
-        // adopting it would silently bind/reconnect somebody else's device.
-        final saved = lastKnownDevice;
+        // saved bound unit: a stranger's recorder also advertises the bound
+        // flag, and an explicitly unbound unit must never be promoted back to
+        // `bound = true` from peripheral advertising bits.
+        final saved = bound ? lastKnownDevice : null;
         if (saved != null) {
-          // Refresh MAC/name from ads for the saved id only.
+          // Refresh MAC/name from ads for the bound saved unit only.
           for (final d in list) {
             if (d.id == saved.id ||
                 (d.macAddress != null &&
                     saved.macAddress != null &&
                     saved.macAddress!.isNotEmpty &&
                     d.macAddress == saved.macAddress)) {
+              // When macOS rotates the CoreBluetooth peripheral UUID while the
+              // MAC matches our bound unit, preserve the saved info owner
+              // until a fresh `device_info` arrives so SN verification still
+              // knows the expected serial number.
+              if (d.id != saved.id &&
+                  lastKnownInfo != null &&
+                  _lastKnownInfoDeviceId == saved.id) {
+                _lastKnownInfoDeviceId = d.id;
+              }
               lastKnownDevice = d;
-              if (d.isBoundAdvertised) bound = true;
               // A scan advertisement for the previous device must not steal the
               // active slot while another device is being connected.
               if (!connected &&
@@ -332,12 +342,23 @@ class RecorderController extends ChangeNotifier {
     _subs.add(
       _ble.connectionState.listen((up) {
         final wasConnected = connected;
-        connected = up;
+        // While reconnecting a saved unit with a known serial number, keep
+        // `connected = false` until a fresh `device_info` passes SN
+        // verification inside `connect()`.
+        if (!up || !_awaitingReconnectSerialVerification) {
+          connected = up;
+        }
         if (!up) {
           // A device_info from the old link must never be adopted by the next
           // one, even if its stream event is delivered late.
           _acceptDeviceInfo = false;
           _expectedReconnectSerial = null;
+          if (_awaitingReconnectSerialVerification && !_ble.isConnected) {
+            _awaitingReconnectSerialVerification = false;
+            final verify = _reconnectSerialVerificationCompleter;
+            _reconnectSerialVerificationCompleter = null;
+            if (verify != null && !verify.isCompleted) verify.complete(false);
+          }
           // A sync ACK belongs to the link that sent the request; after a drop
           // it is not actionable feedback. A reset is the one exception: the
           // device may reboot right after ACKing, so its pending action stays
@@ -461,6 +482,24 @@ class RecorderController extends ChangeNotifier {
           if (deleteWaiter != null && !deleteWaiter.isCompleted) {
             deleteWaiter.complete(_DeleteAck.aborted);
           }
+          final disconnectedToken =
+              realtimeState.takeToken ?? _appTake?.token ?? _takeToken;
+          final disconnectedFileId =
+              realtimeState.fileId ??
+              (disconnectedToken != null && disconnectedToken != 0
+                  ? _resolveFileIdForTakeToken(disconnectedToken)
+                  : null);
+          final disconnectedPath =
+              realtimeState.path ??
+              (disconnectedFileId != null
+                  ? localPathsByFileId[disconnectedFileId]
+                  : null) ??
+              _currentRecording?.path;
+          _stopAsrForDisconnectedLink(
+            takeToken: disconnectedToken,
+            fileId: disconnectedFileId,
+            path: disconnectedPath,
+          );
           unawaited(_realtime.stop());
           realtimeState = const RealtimeStreamState();
           _liveStoragePath = null;
@@ -554,25 +593,27 @@ class RecorderController extends ChangeNotifier {
           // longer reflects reality and would otherwise stick around
           // forever next to a now-online status pill.
           errorMessage = null;
-          _startBatteryPoll();
-          // A reconnect without a full `connect()` (or a drop that happened
-          // before the first flush) must still retry queued auto deletes. The
-          // inventory was cleared on disconnect, so fetch it first; the
-          // completed list then re-arms the flush with the manifest. A pending
-          // finalize-tail claim needs the same manifest refresh, otherwise its
-          // background pull can never be scheduled again.
-          if (autoDeleteDeviceRecordings &&
-              (_pendingDeviceDeletes.isNotEmpty ||
-                  _offlineDeleteClaims.isNotEmpty) &&
-              !recording &&
-              !recordingPaused &&
-              _ble.isConnected) {
-            _deviceDeleteRetryAttempts = 0;
-            unawaited(_requestFileList('deleteReconnect', coalesce: false));
-            // Even if that inventory is refused or times out, the reconnect
-            // itself is a trigger: a held candidate must not stay parked with
-            // an exhausted retry ladder.
-            _reschedulePendingDeviceDeletes();
+          if (!_awaitingReconnectSerialVerification) {
+            _startBatteryPoll();
+            // A reconnect without a full `connect()` (or a drop that happened
+            // before the first flush) must still retry queued auto deletes. The
+            // inventory was cleared on disconnect, so fetch it first; the
+            // completed list then re-arms the flush with the manifest. A pending
+            // finalize-tail claim needs the same manifest refresh, otherwise its
+            // background pull can never be scheduled again.
+            if (autoDeleteDeviceRecordings &&
+                (_pendingDeviceDeletes.isNotEmpty ||
+                    _offlineDeleteClaims.isNotEmpty) &&
+                !recording &&
+                !recordingPaused &&
+                _ble.isConnected) {
+              _deviceDeleteRetryAttempts = 0;
+              unawaited(_requestFileList('deleteReconnect', coalesce: false));
+              // Even if that inventory is refused or times out, the reconnect
+              // itself is a trigger: a held candidate must not stay parked with
+              // an exhausted retry ladder.
+              _reschedulePendingDeviceDeletes();
+            }
           }
         }
         notifyListeners();
@@ -757,15 +798,30 @@ class RecorderController extends ChangeNotifier {
     return null;
   }
 
+  /// Hard transfer blockers excluding the interruptible background auto
+  /// transfer. Entry points that explicitly yield auto-transfer check this
+  /// first so default `autoRealtime` does not reject user-initiated actions.
+  UserMessage? get _nonAutoTransferMutationBlockedReason {
+    if (isExporting ||
+        isWifiExportSession ||
+        _wifiPrepareToken != null ||
+        _wifiContinuePendingRun != null ||
+        _wifiContinueBusyRun != null ||
+        _wifiResumeTransferRunning ||
+        _bleBatchDownloadRunning ||
+        downloadingFileId != null) {
+      return M.transferBusyRetry;
+    }
+    return null;
+  }
+
   /// Transfer half of [_localMutationBlockedReason], shared with WAV cleanup's
   /// own re-checks (which run *while* `_wavCleanupRunning` is true and must not
   /// block themselves).
   UserMessage? get _transferMutationBlockedReason {
-    if (isExporting ||
-        isWifiExportSession ||
-        autoTransferActive ||
-        _bleBatchDownloadRunning ||
-        activeBleDownloadFileId != null) {
+    final hard = _nonAutoTransferMutationBlockedReason;
+    if (hard != null) return hard;
+    if (autoTransferActive || activeBleDownloadFileId != null) {
       return M.transferBusyRetry;
     }
     return null;
@@ -1523,9 +1579,11 @@ class RecorderController extends ChangeNotifier {
         cancelled: false,
       );
     }
-    final mutationBlocked = _localMutationBlockedReason;
-    if (mutationBlocked != null) {
-      final reason = mutationBlocked.text(AppL10n.current);
+    final hardBlocked =
+        _nonAutoTransferMutationBlockedReason ??
+        (_wavCleanupRunning ? M.wavCleanupRunning : null);
+    if (hardBlocked != null) {
+      final reason = hardBlocked.text(AppL10n.current);
       return BatchTranscriptionOutcome(
         transcribed: 0,
         skipped: 0,
@@ -1543,18 +1601,30 @@ class RecorderController extends ChangeNotifier {
     notifyListeners();
 
     var transcribed = 0;
+    var unpersisted = 0;
+    var partialNoticeCount = 0;
+    String? firstNotice;
     var skipped = 0;
     var cancelled = false;
     final failed = <BatchTranscriptionFailure>[];
     final remainingPaths = <String>[];
 
     try {
+      if (autoTransferActive) {
+        await _yieldAutoTransfer();
+      }
       await _transcriptsLoaded;
       if (_disposed) {
         remainingPaths.addAll(requested);
       } else if (_batchTranscriptionCancelRequested) {
         cancelled = true;
         remainingPaths.addAll(requested);
+      } else if (_localMutationBlockedReason != null) {
+        final reason = _localMutationBlockedReason!.text(AppL10n.current);
+        for (final path in requested) {
+          failed.add((path: path, reason: reason));
+          remainingPaths.add(path);
+        }
       } else {
         var plannedTotal = 0;
         for (final path in requested) {
@@ -1638,6 +1708,9 @@ class RecorderController extends ChangeNotifier {
             break;
           }
 
+          if (autoTransferActive) {
+            await _yieldAutoTransfer();
+          }
           final outcome = await _transcribeLocalExportCore(path);
           if (_disposed) {
             if (outcome.status != LocalTranscriptionStatus.done &&
@@ -1649,8 +1722,17 @@ class RecorderController extends ChangeNotifier {
           }
           switch (outcome.status) {
             case LocalTranscriptionStatus.done:
-            case LocalTranscriptionStatus.doneUnpersisted:
               transcribed++;
+              if (outcome.notice != null && outcome.notice!.isNotEmpty) {
+                partialNoticeCount++;
+                firstNotice ??= outcome.notice;
+              }
+            case LocalTranscriptionStatus.doneUnpersisted:
+              unpersisted++;
+              if (outcome.notice != null && outcome.notice!.isNotEmpty) {
+                partialNoticeCount++;
+                firstNotice ??= outcome.notice;
+              }
             case LocalTranscriptionStatus.cancelled:
               cancelled = true;
               remainingPaths.add(path);
@@ -1671,7 +1753,10 @@ class RecorderController extends ChangeNotifier {
       if (_batchProgress?.kind == BatchProgressKind.localTranscribe) {
         _batchProgress = null;
       }
-      if (!_disposed) notifyListeners();
+      if (!_disposed) {
+        notifyListeners();
+        _scheduleAutoTransferMissing();
+      }
     }
 
     return BatchTranscriptionOutcome(
@@ -1680,6 +1765,9 @@ class RecorderController extends ChangeNotifier {
       failed: failed,
       remainingPaths: remainingPaths,
       cancelled: cancelled,
+      unpersisted: unpersisted,
+      partialNoticeCount: partialNoticeCount,
+      firstNotice: firstNotice,
     );
   }
 
@@ -1698,10 +1786,12 @@ class RecorderController extends ChangeNotifier {
         AppL10n.current.errorTranscriptionBusy,
       );
     }
-    final mutationBlocked = _localMutationBlockedReason;
-    if (mutationBlocked != null) {
+    final hardBlocked =
+        _nonAutoTransferMutationBlockedReason ??
+        (_wavCleanupRunning ? M.wavCleanupRunning : null);
+    if (hardBlocked != null) {
       return LocalTranscriptionOutcome.failed(
-        mutationBlocked.text(AppL10n.current),
+        hardBlocked.text(AppL10n.current),
       );
     }
     if (_liveProcessing ||
@@ -1723,6 +1813,26 @@ class RecorderController extends ChangeNotifier {
 
     _downloadAndTranscribeRunning = true;
     try {
+      if (autoTransferActive) {
+        await _yieldAutoTransfer();
+      }
+      if (_disposed) {
+        return LocalTranscriptionOutcome.failed(
+          AppL10n.current.errorAppExiting,
+        );
+      }
+      final postYieldBlocked = _localMutationBlockedReason;
+      if (postYieldBlocked != null) {
+        return LocalTranscriptionOutcome.failed(
+          postYieldBlocked.text(AppL10n.current),
+        );
+      }
+      if (_liveProcessing ||
+          _isRecordingAudioLocked(file.fileId, localPathFor(file.fileId))) {
+        return LocalTranscriptionOutcome.failed(
+          M.blockedWaitForSave.text(AppL10n.current),
+        );
+      }
       final existingPath = localPathFor(file.fileId);
       if (existingPath != null &&
           !ExportCatalog.isEncryptedRawPath(existingPath) &&
@@ -1748,7 +1858,7 @@ class RecorderController extends ChangeNotifier {
           M.blockedTakeUnknown.text(AppL10n.current),
         );
       }
-      if (!connected) {
+      if (!connected || !_ble.isConnected) {
         return LocalTranscriptionOutcome.failed(
           M.connectBleFirst.text(AppL10n.current),
         );
@@ -1789,6 +1899,12 @@ class RecorderController extends ChangeNotifier {
           errorMessage ?? AppL10n.current.errorDownloadFailed,
         );
       }
+      if (pullResult != _BleDownloadResult.downloaded &&
+          pullResult != _BleDownloadResult.skipped) {
+        return LocalTranscriptionOutcome.failed(
+          errorMessage ?? AppL10n.current.errorDownloadFailed,
+        );
+      }
 
       final localPath = localPathFor(file.fileId);
       if (localPath == null) {
@@ -1804,7 +1920,17 @@ class RecorderController extends ChangeNotifier {
       return await transcribeLocalExport(localPath);
     } finally {
       _downloadAndTranscribeRunning = false;
+      if (!_disposed) _scheduleAutoTransferMissing();
     }
+  }
+
+  /// Test seam for subclasses that override [downloadFileOverBle] without
+  /// driving [BleFilePull].
+  @visibleForTesting
+  void markManualPullSucceededForTesting({bool skipped = false}) {
+    _lastManualPullResult = skipped
+        ? _BleDownloadResult.skipped
+        : _BleDownloadResult.downloaded;
   }
 
   Future<void> _asrOpTail = Future<void>.value();
@@ -1817,23 +1943,54 @@ class RecorderController extends ChangeNotifier {
       if (previous == value) return;
       try {
         if (value) {
-          final availability = await _asr.probe();
-          if (!availability.available) {
-            notifyListeners();
-            return;
-          }
-          await _asr.setEnabled(true);
-          if (_asr.lastEnabledSaveFailed) {
-            notifyListeners();
-            return;
-          }
-          if (_asr.profilesLoaded) {
+          if (_asr.profilesEnabled && !_asr.profilesLoaded) {
+            await _asr.loadProfiles(publishHealth: false);
             _adoptAsrProfilesDocument(_asr.profilesDocument);
           }
-          asrEnabled = true;
-          _asr.start();
-          _asrNotifiedTakeTokens.clear();
-          _attachLiveTakeToAsrIfRecording();
+          final active = _asr.activeProfile;
+          if (active != null && AsrLocalEngineProfile.matches(active)) {
+            // Local MLX engine: verify model readiness on disk without
+            // spawning the helper with `--idle-timeout 120`, then arm on demand
+            // and attach any live take so the helper spawns once with
+            // `--idle-timeout 0` while audio buffers from t=0.
+            final availability = await _asr.checkLocalEngineModelReady(
+              publishUnavailable: true,
+            );
+            if (!availability.available) {
+              notifyListeners();
+              return;
+            }
+            await _asr.setEnabled(true);
+            if (_asr.lastEnabledSaveFailed) {
+              notifyListeners();
+              return;
+            }
+            if (_asr.profilesLoaded) {
+              _adoptAsrProfilesDocument(_asr.profilesDocument);
+            }
+            asrEnabled = true;
+            _asr.startLocalEngineOnDemand();
+            _asrNotifiedTakeTokens.clear();
+            _attachLiveTakeToAsrIfRecording();
+          } else {
+            final availability = await _asr.probe();
+            if (!availability.available) {
+              notifyListeners();
+              return;
+            }
+            await _asr.setEnabled(true);
+            if (_asr.lastEnabledSaveFailed) {
+              notifyListeners();
+              return;
+            }
+            if (_asr.profilesLoaded) {
+              _adoptAsrProfilesDocument(_asr.profilesDocument);
+            }
+            asrEnabled = true;
+            _asr.start();
+            _asrNotifiedTakeTokens.clear();
+            _attachLiveTakeToAsrIfRecording();
+          }
         } else {
           final snapshot = _captureAsrStopSnapshot();
           await _asr.setEnabled(false);
@@ -2049,7 +2206,14 @@ class RecorderController extends ChangeNotifier {
     bool clearSecret = false,
   }) {
     return _enqueueAsrOp(() async {
-      final previousActiveId = activeAsrProfileId ?? _asr.activeProfile?.id;
+      final previousActive = _asr.activeProfile;
+      final previousActiveId = activeAsrProfileId ?? previousActive?.id;
+      final isLocalNonLaunchEdit =
+          previousActive != null &&
+          previousActive.id == profile.id &&
+          AsrLocalEngineProfile.matches(previousActive) &&
+          AsrLocalEngineProfile.matches(profile) &&
+          AsrLocalEngineProfile.sameLaunchParams(previousActive, profile);
       final snapshot = _captureAsrStopSnapshot();
       AsrProfileSaveResult result;
       try {
@@ -2078,7 +2242,10 @@ class RecorderController extends ChangeNotifier {
         try {
           await _asr.stop();
         } catch (_) {}
-      } else if (result.ok && asrEnabled && profile.id == previousActiveId) {
+      } else if (result.ok &&
+          asrEnabled &&
+          profile.id == previousActiveId &&
+          !isLocalNonLaunchEdit) {
         _commitLivePartialBeforeAsrStop(snapshot: snapshot);
         _asrNotifiedTakeTokens.clear();
         _pendingAsrFinals.clear();
@@ -2104,8 +2271,16 @@ class RecorderController extends ChangeNotifier {
   }) {
     return _enqueueAsrOp(() async {
       final wasEnabled = asrEnabled;
-      final previousProfileId = activeAsrProfileId ?? _asr.activeProfile?.id;
+      final previousActive = _asr.activeProfile;
+      final previousProfileId = activeAsrProfileId ?? previousActive?.id;
       final switchingProfile = profile.id != previousProfileId;
+      final isLocalNonLaunchEdit =
+          !switchingProfile &&
+          previousActive != null &&
+          activeAsrProfileId == profile.id &&
+          AsrLocalEngineProfile.matches(previousActive) &&
+          AsrLocalEngineProfile.matches(profile) &&
+          AsrLocalEngineProfile.sameLaunchParams(previousActive, profile);
       final snapshot = _captureAsrStopSnapshot();
       AsrProfileSaveResult result;
       try {
@@ -2127,6 +2302,20 @@ class RecorderController extends ChangeNotifier {
       if (!result.ok) {
         notifyListeners();
         return result;
+      }
+      if (isLocalNonLaunchEdit && wasEnabled) {
+        if (!asrProfilesDocument.autoTranscribe) {
+          await _asr.setEnabled(true);
+          if (_asr.profilesLoaded) {
+            _adoptAsrProfilesDocument(_asr.profilesDocument);
+          }
+        }
+        notifyListeners();
+        return AsrProfileSaveResult.ok(
+          message: result.message,
+          document: asrProfilesDocument,
+          profile: asrProfilesDocument.profileById(profile.id) ?? result.profile,
+        );
       }
       bool activated;
       try {
@@ -2297,13 +2486,24 @@ class RecorderController extends ChangeNotifier {
         ),
       );
     }
-    if (result.isSuccess && savedProfile && _asr.profilesLoaded) {
-      final marked = await _asr.markProfileVerified(profile.id);
-      if (marked.ok) {
-        _adoptAsrProfilesDocument(marked.document);
-        await _refreshAsrProfileCredentials();
-        notifyListeners();
-      }
+    if (result.isSuccess && savedProfile) {
+      await _enqueueAsrOp(() async {
+        if (_disposed) return;
+        var changed = false;
+        if (_asr.profilesLoaded) {
+          final marked = await _asr.markProfileVerified(profile.id);
+          if (marked.ok) {
+            _adoptAsrProfilesDocument(marked.document);
+            await _refreshAsrProfileCredentials();
+            changed = true;
+          }
+        }
+        final prevHealth = _asr.health.value;
+        _asr.clearFailedHealthForProfile(profile.id);
+        if (_asr.health.value != prevHealth || changed) {
+          notifyListeners();
+        }
+      });
     }
     return result;
   }
@@ -2863,6 +3063,10 @@ class RecorderController extends ChangeNotifier {
   /// gives up confirming that the device is idle (it then still starts, but
   /// without an `_AppTake`, so nothing is auto-deleted). Injectable for tests.
   final Duration deviceStartProbeTimeout;
+
+  /// Bounded window [connect] waits for a fresh `device_info` packet to pass
+  /// serial-number verification when reconnecting a saved unit with a known SN.
+  final Duration reconnectSerialVerifyTimeout;
 
   /// Upper bound on how long a press waits for the previous take's live
   /// transport before the queued start is cancelled. Injectable for tests.
@@ -4716,6 +4920,10 @@ class RecorderController extends ChangeNotifier {
       !_wavCleanupRunning &&
       !isWifiExportSession &&
       !isExporting &&
+      _wifiPrepareToken == null &&
+      _wifiContinuePendingRun == null &&
+      _wifiContinueBusyRun == null &&
+      !_wifiResumeTransferRunning &&
       !deviceTakeMayBeOpen &&
       phase != AppPhase.connecting &&
       (phase != AppPhase.busy || autoTransferActive);
@@ -5234,6 +5442,9 @@ class RecorderController extends ChangeNotifier {
   /// non-empty device_info SN that disagrees disconnects without overwriting
   /// the saved unit.
   String? _expectedReconnectSerial;
+  bool _awaitingReconnectSerialVerification = false;
+  Completer<bool>? _reconnectSerialVerificationCompleter;
+  Future<void>? _serialMismatchTeardown;
 
   /// Saved identity captured before [connect] mutates the live device slots,
   /// restored if the reconnect fails serial verification.
@@ -5553,7 +5764,8 @@ class RecorderController extends ChangeNotifier {
         p == ExportPhase.awaitJoin ||
         p == ExportPhase.connectingWs ||
         p == ExportPhase.transferring ||
-        p == ExportPhase.closing;
+        p == ExportPhase.closing ||
+        p == ExportPhase.leaving;
   }
 
   /// Check whether a local interface joined the device's SoftAP subnet.
@@ -5816,11 +6028,18 @@ class RecorderController extends ChangeNotifier {
             (savedDeviceBeforeConnect.macAddress != null &&
                 savedDeviceBeforeConnect.macAddress!.isNotEmpty &&
                 d.macAddress == savedDeviceBeforeConnect.macAddress))) {
-      final savedSn =
-          infoForDevice(savedDeviceBeforeConnect.id)?.serialNumber.trim() ?? '';
+      final savedInfo =
+          infoForDevice(savedDeviceBeforeConnect.id) ??
+          (savedInfoOwnerBeforeConnect == savedDeviceBeforeConnect.id
+              ? savedInfoBeforeConnect
+              : null);
+      final savedSn = savedInfo?.serialNumber.trim() ?? '';
       if (savedSn.isNotEmpty) expectedSerial = savedSn;
     }
     _expectedReconnectSerial = expectedSerial;
+    _awaitingReconnectSerialVerification = expectedSerial != null;
+    _reconnectSerialVerificationCompleter = null;
+    _serialMismatchTeardown = null;
     _connectSavedDeviceBackup = savedDeviceBeforeConnect;
     _connectSavedInfoBackup = savedInfoBeforeConnect;
     _connectSavedInfoDeviceIdBackup = savedInfoOwnerBeforeConnect;
@@ -5902,6 +6121,81 @@ class RecorderController extends ChangeNotifier {
         if (!_ble.isConnected) {
           throw StateError(AppL10n.current.errorConnectionNotKept);
         }
+        var verifiedFreshInfo = false;
+        if (expectedSerial != null) {
+          // Hold `AppPhase.connecting` and `connected = false` until a fresh
+          // `device_info` packet verifies the serial number. Neither
+          // `lastKnownDevice`, `bound_device.json`, `syncTime`, ECDH,
+          // shortcuts, `listFiles`, auto-realtime nor auto-delete may run
+          // against an unverified peripheral.
+          final verifyCompleter = Completer<bool>();
+          _reconnectSerialVerificationCompleter = verifyCompleter;
+          _acceptDeviceInfo = true;
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          if (attemptEpoch != _connectAttemptEpoch || _disposed) {
+            final teardown = _serialMismatchTeardown;
+            if (teardown != null) await teardown;
+            return;
+          }
+          if (!_ble.isConnected) {
+            throw StateError(AppL10n.current.errorConnectionNotKept);
+          }
+          await _writeWire(
+            DeviceCommands.getDeviceInfo(),
+            wireClass: WireClass.interactive,
+          );
+          if (attemptEpoch != _connectAttemptEpoch || _disposed) {
+            final teardown = _serialMismatchTeardown;
+            if (teardown != null) await teardown;
+            return;
+          }
+          bool? verified;
+          try {
+            verified = await verifyCompleter.future.timeout(
+              reconnectSerialVerifyTimeout,
+            );
+          } on TimeoutException {
+            verified = null;
+          }
+          if (identical(_reconnectSerialVerificationCompleter, verifyCompleter)) {
+            _reconnectSerialVerificationCompleter = null;
+          }
+          _awaitingReconnectSerialVerification = false;
+          if (verified == false ||
+              attemptEpoch != _connectAttemptEpoch ||
+              _disposed) {
+            connected = false;
+            final teardown = _serialMismatchTeardown;
+            if (teardown != null) await teardown;
+            return;
+          }
+          if (verified == null) {
+            // Timed out waiting for fresh device_info: fail closed without
+            // publishing `connected = true` or overwriting the saved unit.
+            _acceptDeviceInfo = false;
+            _expectedReconnectSerial = null;
+            if (_connectSavedDeviceBackup != null) {
+              lastKnownDevice = _connectSavedDeviceBackup;
+              activeDevice = _connectSavedDeviceBackup;
+            }
+            lastKnownInfo = _connectSavedInfoBackup;
+            _lastKnownInfoDeviceId = _connectSavedInfoDeviceIdBackup;
+            if (_connectSavedBoundBackup != null) {
+              bound = _connectSavedBoundBackup!;
+            }
+            try {
+              await _ble.disconnect();
+            } catch (_) {}
+            throw TimeoutException(
+              'device_info serial verification timeout',
+              reconnectSerialVerifyTimeout,
+            );
+          }
+          if (!_ble.isConnected) {
+            throw StateError(AppL10n.current.errorConnectionNotKept);
+          }
+          verifiedFreshInfo = true;
+        }
         connected = true;
         phase = AppPhase.ready;
         _setStatus(M.connected);
@@ -5913,14 +6207,29 @@ class RecorderController extends ChangeNotifier {
         // device state so only this exact recorder is eligible for automatic
         // reconnection.
         bound = true;
+        if (verifiedFreshInfo && info != null) {
+          lastKnownInfo = info;
+          _lastKnownInfoDeviceId = d.id;
+          _observeBatteryPercent(info!.battery, d.id);
+        }
         _scheduleDevicePersist();
         notifyListeners();
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        if (_connectChainSuperseded(attemptEpoch)) return;
-        await refreshInfo();
-        if (_connectChainSuperseded(attemptEpoch)) return;
-        await Future<void>.delayed(const Duration(milliseconds: 400));
-        if (_connectChainSuperseded(attemptEpoch)) return;
+        if (verifiedFreshInfo) {
+          if (info?.recordingKnown == true) {
+            final deviceRecording = info!.recording;
+            if (!deviceRecording) _clearDeviceTakeMayBeOpenForCurrentDevice();
+            if (deviceRecording != recording) {
+              _applyRecordStatus(deviceRecording ? 1 : 0, source: 'device_info');
+            }
+          }
+        } else {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          if (_connectChainSuperseded(attemptEpoch)) return;
+          await refreshInfo();
+          if (_connectChainSuperseded(attemptEpoch)) return;
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+          if (_connectChainSuperseded(attemptEpoch)) return;
+        }
         // Automatic post-connect sync is housekeeping, not user feedback: no
         // 「时钟已同步」 banner and no pending action that could swallow a later
         // manual sync ACK.
@@ -5999,6 +6308,12 @@ class RecorderController extends ChangeNotifier {
         }
       }
     } finally {
+      if (attemptEpoch == _connectAttemptEpoch) {
+        _awaitingReconnectSerialVerification = false;
+        final verify = _reconnectSerialVerificationCompleter;
+        _reconnectSerialVerificationCompleter = null;
+        if (verify != null && !verify.isCompleted) verify.complete(false);
+      }
       _releaseRecordingShortcutForConnect(attemptEpoch);
     }
   }
@@ -6114,7 +6429,11 @@ class RecorderController extends ChangeNotifier {
     // automatic path out while the disconnect stands.
     _scanEpoch++;
     _acceptDeviceInfo = false;
+    _awaitingReconnectSerialVerification = false;
     _expectedReconnectSerial = null;
+    final verify = _reconnectSerialVerificationCompleter;
+    _reconnectSerialVerificationCompleter = null;
+    if (verify != null && !verify.isCompleted) verify.complete(false);
     _connectionEpoch++;
     // Invalidate the in-flight connect chain and handshake: their continuations
     // must neither publish `connected = true` nor restore `ready` after this
@@ -6122,6 +6441,7 @@ class RecorderController extends ChangeNotifier {
     // on the full timeout.
     _connectAttemptEpoch++;
     _activeConnectAttemptEpoch = null;
+    connected = false;
     _resetEncryptSessionForNewLink();
     _wire.failAll(StateError(AppL10n.current.onboardConnectLost));
     _liveStartGeneration++;
@@ -6149,7 +6469,26 @@ class RecorderController extends ChangeNotifier {
     if (activeDevice != null) lastKnownDevice = activeDevice;
     // Flush/close the live export before the link goes away: the connection
     // listener's `_realtime.stop()` never runs on the shutdown path, because
-    // `_quiesce()` sets phase=connecting first.
+    // `_quiesce()` sets phase=connecting first. Also terminate any paused ASR
+    // session whose realtime transport already settled before teardown.
+    final teardownToken =
+        realtimeState.takeToken ?? _appTake?.token ?? _takeToken;
+    final teardownFileId =
+        realtimeState.fileId ??
+        (teardownToken != null && teardownToken != 0
+            ? _resolveFileIdForTakeToken(teardownToken)
+            : null);
+    final teardownPath =
+        realtimeState.path ??
+        (teardownFileId != null ? localPathsByFileId[teardownFileId] : null) ??
+        _currentRecording?.path;
+    if (!realtimeState.active) {
+      _stopAsrForDisconnectedLink(
+        takeToken: teardownToken,
+        fileId: teardownFileId,
+        path: teardownPath,
+      );
+    }
     await _stopRealtimeBeforeDisconnect();
     await _ble.disconnect();
     // `BleService.disconnect` only tears the GATT session down; a native scan
@@ -6317,6 +6656,8 @@ class RecorderController extends ChangeNotifier {
     }
     if (_resumeInFlight) return;
     _resumeInFlight = true;
+    final hadActiveLiveStreamBeforeResume =
+        realtimeState.active && _liveStartRunning == null;
     final fileIdHint =
         _currentRecording?.fileId ??
         realtimeState.fileId ??
@@ -6408,7 +6749,27 @@ class RecorderController extends ChangeNotifier {
         }
         return;
       }
-      if (rearmed && identical(_resumeHint, hint)) _resumeHint = null;
+      if (!rearmed) {
+        if (hadActiveLiveStreamBeforeResume && realtimeState.active) {
+          await _realtime.finalizeForResume();
+          if (!_startAckGateLive(gate)) {
+            _preserveUncertainAppStartOnWire(gate, sent: true);
+            if (identical(_resumeHint, hint)) _resumeHint = null;
+            return;
+          }
+          if (realtimeState.active && !_realtime.state.active) {
+            _onRealtimeState(_realtime.state);
+          }
+          if (pinned != null && _appTake == null) {
+            pinned.appStopRequested = false;
+            _appTake = pinned;
+          }
+          _appTakeStarted = true;
+          _resumeHint ??= hint;
+        }
+      } else if (identical(_resumeHint, hint)) {
+        _resumeHint = null;
+      }
       _applyRecordStatus(1, source: 'app_resume', isResume: true);
       _closeStartAckGateAndReplay(gate);
       _pausedAppTakeMemo = null;
@@ -8927,6 +9288,17 @@ class RecorderController extends ChangeNotifier {
 
   /// Open device SoftAP and wait for IP:port. UI should then prompt join.
   Future<WifiEndpoint?> beginWifiExport() async {
+    if (_disposed) return null;
+    if (_wifiPrepareToken != null ||
+        _wifiContinuePendingRun != null ||
+        _wifiContinueBusyRun != null ||
+        _wifiResumeTransferRunning ||
+        isWifiExportSession ||
+        isExporting) {
+      _setError(M.transferBusyRetry);
+      notifyListeners();
+      return null;
+    }
     if (_liveProcessing) {
       _setError(M.saveBeforeExport);
       notifyListeners();
@@ -8938,10 +9310,24 @@ class RecorderController extends ChangeNotifier {
       return null;
     }
     // Opening the SoftAP disconnects BLE: it must never start while the serial
-    // batch owns the link (its first item may not have set
-    // `downloadingFileId` yet).
+    // batch or single-file pull owns the link.
     if (_bleBatchDownloadRunning) {
       _setError(M.batchDownloadInProgressExport);
+      notifyListeners();
+      return null;
+    }
+    if (downloadingFileId != null || _downloadAndTranscribeRunning) {
+      _setError(M.blockedTransferBusy);
+      notifyListeners();
+      return null;
+    }
+    if (_wavCleanupRunning) {
+      _setError(M.wavCleanupRunning);
+      notifyListeners();
+      return null;
+    }
+    if (deletingDeviceFileIds.isNotEmpty || _deviceDeleteConfirmationActive) {
+      _setError(M.transferBusyRetry);
       notifyListeners();
       return null;
     }
@@ -8993,6 +9379,39 @@ class RecorderController extends ChangeNotifier {
       _setStatus(M.preparingDownload);
       notifyListeners();
 
+      if (_autoTransferRunning) {
+        await _yieldAutoTransfer();
+        if (!current()) return null;
+      }
+      if (_liveProcessing ||
+          recording ||
+          recordingPaused ||
+          deviceTakeMayBeOpen ||
+          downloadingFileId != null ||
+          _bleBatchDownloadRunning ||
+          _downloadAndTranscribeRunning ||
+          _wavCleanupRunning ||
+          deletingDeviceFileIds.isNotEmpty ||
+          _deviceDeleteConfirmationActive ||
+          !_ble.isConnected) {
+        _pendingExportTargets = [];
+        _setError(
+          (_liveProcessing || recording || recordingPaused)
+              ? M.saveBeforeExport
+              : deviceTakeMayBeOpen
+              ? M.blockedTakeUnknown
+              : _wavCleanupRunning
+              ? M.wavCleanupRunning
+              : !_ble.isConnected
+              ? M.connectBleFirst
+              : M.blockedTransferBusy,
+        );
+        phase = connected ? AppPhase.ready : AppPhase.idle;
+        statusMessage = null;
+        notifyListeners();
+        return null;
+      }
+
       // Ensure ECDH session before SoftAP so file keys can be unwrapped.
       if (!encryptReady) {
         final ok = await establishEncryptSession();
@@ -9018,6 +9437,29 @@ class RecorderController extends ChangeNotifier {
         _wifi.autoJoinHotspot = false;
       }
       if (!current()) return null;
+
+      if (_liveProcessing ||
+          recording ||
+          recordingPaused ||
+          deviceTakeMayBeOpen ||
+          downloadingFileId != null ||
+          _bleBatchDownloadRunning ||
+          !_ble.isConnected) {
+        _pendingExportTargets = [];
+        _setError(
+          (_liveProcessing || recording || recordingPaused)
+              ? M.saveBeforeExport
+              : deviceTakeMayBeOpen
+              ? M.blockedTakeUnknown
+              : !_ble.isConnected
+              ? M.connectBleFirst
+              : M.blockedTransferBusy,
+        );
+        phase = connected ? AppPhase.ready : AppPhase.idle;
+        statusMessage = null;
+        notifyListeners();
+        return null;
+      }
 
       try {
         final ep = await _wifi.openSoftAp(
@@ -9074,6 +9516,10 @@ class RecorderController extends ChangeNotifier {
         realtimeState.active ||
         _bleBatchDownloadRunning ||
         downloadingFileId != null ||
+        _downloadAndTranscribeRunning ||
+        _wavCleanupRunning ||
+        deletingDeviceFileIds.isNotEmpty ||
+        _deviceDeleteConfirmationActive ||
         _autoTransferRunning ||
         !_ble.isConnected) {
       return;

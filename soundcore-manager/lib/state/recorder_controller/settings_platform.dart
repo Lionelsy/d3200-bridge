@@ -23,9 +23,16 @@ extension _RecorderControllerSettingsPlatform on RecorderController {
         if (activeProfile != null &&
             AsrLocalEngineProfile.matches(activeProfile)) {
           // On-demand local engine: restoring the persisted switch must not
-          // probe or spawn the helper. Arm the service idle so the first take
-          // resolves the engine lazily (tests/file transcription resolve it
-          // directly).
+          // probe or spawn the helper, but it must verify that the selected
+          // model exists on disk before publishing `asrEnabled = true`.
+          final availability = await _asr.checkLocalEngineModelReady(
+            publishUnavailable: true,
+          );
+          if (!availability.available) {
+            asrEnabled = false;
+            notifyListeners();
+            return;
+          }
           asrEnabled = true;
           _asr.startLocalEngineOnDemand();
           notifyListeners();

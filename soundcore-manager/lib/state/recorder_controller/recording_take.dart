@@ -776,6 +776,7 @@ extension _RecorderControllerRecordingTake on RecorderController {
       // The duplicate UI beat is suppressed, but the take bookkeeping is not:
       // a paused session (or a device-key stop) must still be cleared here,
       // otherwise the paused lock and the menu stay stuck forever.
+      _stopAsrForInactiveStatusZero(fileId: fileId);
       final take = _appTake;
       if (take != null && !take.appStopRequested) {
         // Device-key stop: the take was not ended by this App, keep the file.
@@ -862,6 +863,7 @@ extension _RecorderControllerRecordingTake on RecorderController {
           realtimeState.fileId ??
           _currentRecording?.fileId ??
           _lastStoppedFileId;
+      _stopAsrForInactiveStatusZero(fileId: fileId);
       final take = _appTake;
       if (take != null && !take.appStopRequested) {
         // Device-key stop: the take was not ended by this App, keep the file.

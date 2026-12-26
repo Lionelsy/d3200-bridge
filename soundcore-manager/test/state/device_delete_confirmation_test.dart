@@ -30,6 +30,7 @@ import 'package:anker_recorder/protocol/commands.dart';
 import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/app_settings_store.dart';
+import 'package:anker_recorder/state/device_delete_status.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -529,6 +530,62 @@ void main() {
     expect(c.phase, isNot(AppPhase.busy));
     expect(ble.listRequestCount, 1);
   });
+
+  test(
+    'Item 11: auto-delete confirmation with unusable inventory keeps deleteWritten=true and confirms on next fresh list',
+    () async {
+      final ble = _FakeBle();
+      final fileId = _freshFileId();
+      ble.deviceFiles[fileId] = 60;
+      // First confirmation list after 1A/10 delete ACK times out (unusable).
+      ble.listAnswersRemaining = 0;
+
+      final c = _controller(
+        ble,
+        ackQuietWindow: const Duration(milliseconds: 10),
+        fileListQuietWindow: const Duration(milliseconds: 20),
+        fileListPageTimeout: const Duration(milliseconds: 80),
+        fileListRunTimeout: const Duration(milliseconds: 120),
+        deleteFlushDelay: const Duration(milliseconds: 20),
+      );
+      c.setAutoDeleteDeviceRecordings(true);
+
+      await _seedAutoCandidate(c, ble, fileId);
+      // Wait for 1A/10 delete write + unusable confirmation timeout.
+      await _until(
+        () =>
+            ble.deleteFrames.length == 1 &&
+            c.deviceDeleteStatusForFileId(fileId)?.stage ==
+                DeviceDeleteStage.unknown,
+        reason: 'delete written and confirmation marked unknown after unusable list',
+      );
+      expect(
+        ble.deviceFiles.containsKey(fileId),
+        isFalse,
+        reason: 'device already removed the file when 1A/10 ran',
+      );
+      expect(c.pendingDeviceDeleteCount, 1);
+
+      // Now allow fresh inventory (which omits fileId because device already
+      // deleted it). Because deleteWritten stayed true, the next retry/flush
+      // confirms deletion cleanly instead of sticking in hold forever!
+      ble.deviceFiles[999] = 60; // unrelated survivor so list is non-empty
+      ble.listAnswersRemaining = 10;
+      await _until(
+        () =>
+            c.pendingDeviceDeleteCount == 0 &&
+            c.deviceDeleteStatusForFileId(fileId)?.stage ==
+                DeviceDeleteStage.deleted,
+        timeout: const Duration(seconds: 5),
+        reason: 'candidate confirmed deleted on next usable inventory',
+      );
+      expect(
+        ble.deleteFrames.length,
+        1,
+        reason: 'must not re-send 1A/10 when deleteWritten was already true',
+      );
+    },
+  );
 }
 
 // ── controller / take helpers ────────────────────────────────────────────

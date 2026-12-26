@@ -17,10 +17,12 @@ import 'package:anker_recorder/platform/asr_service.dart';
 import 'package:anker_recorder/state/asr_profile_store.dart';
 import 'package:anker_recorder/state/asr_profile_transaction.dart';
 import 'package:anker_recorder/state/asr_secret_save_journal.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../support/app_test_root.dart';
 import '../support/asr_fakes.dart';
 
 void main() {
@@ -955,6 +957,159 @@ void main() {
     expect(service.profilesDocument.autoTranscribe, isTrue);
     expect(service.settings.enabled, isTrue);
   });
+
+  test(
+    'Item 3: scoped saveProfile probes existing keychain:<id> ref and falls back to file0600:<id> when Keychain returns -34018',
+    () async {
+      final appRoot = await installAppTestRoot('anker_keychain_fallback_');
+      addTearDown(() => removeAppTestRoot(appRoot));
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel(KeychainAsrSecretStore.channelName);
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'probe') {
+          return const <String, Object?>{
+            'available': false,
+            'status': -34018,
+            'reason': 'errSecMissingEntitlement',
+          };
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final store = newStore();
+      final existing = AsrProfile(
+        id: 'p_kc_fb1',
+        label: 'Keychain Fallback',
+        provider: AsrProviderIds.openAi,
+        baseUrl: server.baseUrl,
+        model: 'gpt-transcribe',
+        secretRef: AsrSecretRefs.keychain('p_kc_fb1'),
+      );
+      await store.save(
+        AsrProfilesDocument(
+          activeProfileId: existing.id,
+          profiles: <AsrProfile>[existing],
+        ),
+      );
+
+      // No profileSecretStore override so production resolve/probe path runs.
+      final service = AsrService.forTesting(
+        settingsLoader: () async => const AsrSettings(),
+        settingsSaver: (_) async {},
+        secretStore: MemoryAsrSecretStore(),
+        profileStore: store,
+        profileTransaction: AsrProfileTransaction(profileStore: store),
+        pcmPort: 1,
+        logSink: (_) {},
+      );
+      addTearDown(service.dispose);
+      await service.loadSettings();
+
+      final saved = await service.saveProfile(
+        profile: existing,
+        secretFields: const AsrSecretBundle(apiKey: 'sk-fallback-0600'),
+      );
+      expect(saved.ok, isTrue, reason: '${saved.failure} ${saved.message}');
+      expect(
+        saved.profile?.secretRef,
+        AsrSecretRefs.file('p_kc_fb1'),
+        reason: 'must fall back from keychain:<id> to file0600:<id>',
+      );
+      final persisted = await store.load();
+      expect(
+        persisted.profileById('p_kc_fb1')?.secretRef,
+        AsrSecretRefs.file('p_kc_fb1'),
+      );
+      final fileStore = FileAsrSecretBundleStore(profileId: 'p_kc_fb1');
+      expect((await fileStore.read())?.apiKey, 'sk-fallback-0600');
+    },
+  );
+
+  test(
+    'Item 17: markProfileVerified rejects when blocked/corrupt and configFailed without journal does not permanently stick _profileBlocked',
+    () async {
+      // 1) Transient configFailed without a durable journal must NOT stick
+      //    profilesBlocked = true permanently; next saveProfile succeeds.
+      final failingStore = _FailOnceSaveProfileStore(
+        fileResolver: () async => File(p.join(tempDir.path, 'asr_profiles_cfg.json')),
+        legacyFileResolver: () async =>
+            File(p.join(tempDir.path, 'asr_settings_cfg.json')),
+      );
+      final memory = MemoryAsrSecretBundleStore();
+      final service = newService(failingStore, memory);
+      addTearDown(service.dispose);
+      await service.loadSettings();
+
+      final profile = doubaoProfile('p_cfgfail', baseUrl: server.baseUrl);
+      final failed = await service.saveProfile(
+        profile: profile,
+        secretFields: const AsrSecretBundle(
+          appId: 'app-cfg',
+          accessToken: 'tok-cfg',
+        ),
+      );
+      expect(failed.ok, isFalse);
+      expect(failed.failure, AsrProfileSaveFailure.configFailed);
+      expect(await AsrSecretSaveJournal().exists(), isFalse);
+      expect(
+        service.profilesBlocked,
+        isFalse,
+        reason: 'configFailed with no durable journal must not stick _profileBlocked',
+      );
+
+      final recovered = await service.saveProfile(
+        profile: profile,
+        secretFields: const AsrSecretBundle(
+          appId: 'app-cfg',
+          accessToken: 'tok-cfg',
+        ),
+      );
+      expect(recovered.ok, isTrue, reason: '${recovered.failure} ${recovered.message}');
+
+      // 2) When a durable journal IS stuck (profilesBlocked == true),
+      //    markProfileVerified must reject instead of mutating profiles.
+      final blockedStore = newStore();
+      final blockedMemory = MemoryAsrSecretBundleStore();
+      final blockedService = newService(
+        blockedStore,
+        blockedMemory,
+        journal: _FailOnceClearJournal(),
+      );
+      addTearDown(blockedService.dispose);
+      await blockedService.loadSettings();
+      final stuck = await blockedService.saveProfile(
+        profile: doubaoProfile('p_blk1'),
+        secretFields: const AsrSecretBundle(appId: 'a', accessToken: 't'),
+      );
+      expect(stuck.failure, AsrProfileSaveFailure.journalClearFailed);
+      expect(blockedService.profilesBlocked, isTrue);
+
+      final verifiedWhileBlocked =
+          await blockedService.markProfileVerified('p_blk1');
+      expect(verifiedWhileBlocked.ok, isFalse);
+      expect(verifiedWhileBlocked.failure, AsrProfileSaveFailure.blocked);
+    },
+  );
+}
+
+class _FailOnceSaveProfileStore extends AsrProfileStore {
+  _FailOnceSaveProfileStore({
+    required super.fileResolver,
+    required super.legacyFileResolver,
+  });
+
+  bool _failedOnce = false;
+
+  @override
+  Future<bool> save(AsrProfilesDocument doc) async {
+    if (!_failedOnce) {
+      _failedOnce = true;
+      return false;
+    }
+    return super.save(doc);
+  }
 }
 
 

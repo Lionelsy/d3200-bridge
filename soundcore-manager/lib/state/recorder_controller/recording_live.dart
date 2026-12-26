@@ -3,6 +3,12 @@ part of '../recorder_controller.dart';
 extension _RecorderControllerRecordingLive on RecorderController {
   void _onRealtimeState(RealtimeStreamState s) {
     final previous = realtimeState;
+    if (!s.active && s.finalizeReason != null && identical(s, previous)) {
+      // `resumeRecord` delivers `_realtime.state` synchronously after
+      // `finalizeForResume()` so `realtimeState.active` is cleared before
+      // `_applyRecordStatus(1, ...)`; skip the duplicate async broadcast copy.
+      return;
+    }
     // Narrow-signal hooks must see every transport edge, including the early
     // returns below (take superseded / owner mismatch): the self-test and the
     // live level are not owned by a session projection.
@@ -335,9 +341,8 @@ extension _RecorderControllerRecordingLive on RecorderController {
       // 继续挂着等待恢复），并清掉实时 partial（token/final 边沿之外，
       // transport 边沿按设计立即结束草稿展示，等 final 落库后由 stored 接管）。
       final endedToken = s.takeToken;
-      if (endedToken != null &&
-          endedToken != 0 &&
-          s.finalizeReason != 'recording_paused') {
+      final pausedFinalize = s.finalizeReason == 'recording_paused';
+      if (endedToken != null && endedToken != 0 && !pausedFinalize) {
         if (s.fileId != null) {
           _flushPreservedTranscriptForFile(
             endedToken,
@@ -359,7 +364,13 @@ extension _RecorderControllerRecordingLive on RecorderController {
           _asrResumePrefixByToken.remove(endedToken);
         }
       }
-      _clearLivePartial();
+      if (!pausedFinalize) {
+        _clearLivePartial();
+      } else if (recording && !recordingPaused && connected && _ble.isConnected) {
+        unawaited(
+          _maybeStartAutoRealtime(reason: 'paused_finalize_while_recording'),
+        );
+      }
       _scheduleQueuedStartFlush();
     }
     // Any finalize — including a path-less suspect finalize that arrives after

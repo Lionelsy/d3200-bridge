@@ -4,8 +4,11 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:anker_recorder/audio/opus_sample_probe.dart';
+import 'package:anker_recorder/ble/ble_file_pull.dart';
+import 'package:anker_recorder/crypto/device_crypto.dart';
 import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
 import 'package:anker_recorder/platform/asr_local_transcription.dart';
@@ -16,6 +19,8 @@ import 'package:anker_recorder/platform/asr_secret_bundle_store.dart';
 import 'package:anker_recorder/platform/asr_secret_store.dart';
 import 'package:anker_recorder/platform/asr_service.dart';
 import 'package:anker_recorder/platform/asr_transport.dart';
+import 'package:anker_recorder/protocol/commands.dart';
+import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/app_settings_store.dart';
 import 'package:anker_recorder/state/asr_profile_store.dart';
@@ -72,10 +77,42 @@ String _writeExactOpus(int fileId, {int frames = 8}) {
 }
 
 class _NoopBle extends FakeBleServiceBase {
-  _NoopBle() : super(connectedFlag: false);
+  _NoopBle({super.connectedFlag = false, this.listResponse});
+
+  Map<int, int>? listResponse;
 
   @override
-  Future<void> writeCommand(List<int> frame) async {}
+  Future<void> writeCommand(List<int> frame) async {
+    final response = listResponse;
+    if (response != null &&
+        frame.length >= 7 &&
+        frame[5] == RxCmd.transportTypeAlt &&
+        frame[6] == RxCmd.fileListId) {
+      Timer.run(() {
+        if (packetController.isClosed) return;
+        final data = ByteData(2 + response.length * 12 + 8);
+        data.setUint16(0, response.length, Endian.little);
+        var offset = 2;
+        for (final entry in response.entries) {
+          data.setUint32(offset, entry.key, Endian.little);
+          offset += 4;
+          data.setUint32(offset, entry.key + 1, Endian.little);
+          offset += 4;
+          data.setUint32(offset, entry.value, Endian.little);
+          offset += 4;
+        }
+        packetController.add(
+          DecodedPacket(
+            raw: Uint8List(0),
+            statusByte: 1,
+            cmdType: RxCmd.transportTypeAlt,
+            cmdId: RxCmd.fileListId,
+            payload: data.buffer.asUint8List(),
+          ),
+        );
+      });
+    }
+  }
 
   @override
   Future<void> dispose() async {
@@ -141,18 +178,21 @@ Future<AsrService> _profileAsr({
 }
 
 class _DownloadTestableController extends RecorderController {
-  _DownloadTestableController({required AsrService asrService})
-    : super(
-        ble: _NoopBle(),
-        loadPersistedState: false,
-        asrService: asrService,
-        persistedDeviceLoader: () async =>
-            (bound: false, device: null, info: null),
-        audioProfileSink: (_) async {},
-        opusSampleProbe: (_) async => OpusSampleVerdict.ok,
-      );
+  _DownloadTestableController({
+    required AsrService asrService,
+    _NoopBle? ble,
+  }) : super(
+         ble: ble ?? _NoopBle(connectedFlag: true),
+         loadPersistedState: false,
+         asrService: asrService,
+         persistedDeviceLoader: () async =>
+             (bound: false, device: null, info: null),
+         audioProfileSink: (_) async {},
+         opusSampleProbe: (_) async => OpusSampleVerdict.ok,
+       );
 
   bool canDownloadOverride = true;
+  bool markPullResult = true;
   int downloadCalls = 0;
   String? Function(OfflineFileEntry file)? onDownloadFile;
 
@@ -169,6 +209,9 @@ class _DownloadTestableController extends RecorderController {
         exportedPaths = [produced, ...exportedPaths];
       }
       errorMessage = null;
+      if (markPullResult) {
+        markManualPullSucceededForTesting();
+      }
     } else {
       errorMessage = '下载失败：设备未响应';
     }
@@ -587,5 +630,246 @@ void main() {
       expect(outcome.status, LocalTranscriptionStatus.failed);
       expect(outcome.message, '下载失败：设备未响应');
     });
+
+    test('Item 5b: fails cleanly when BLE link is disconnected even if controller flag is stale', () async {
+      const fileId = 4004;
+      final entry = OfflineFileEntry(fileId: fileId, sizeBytes: 160);
+      final asr = _legacyAsr(httpClient: RecordingHttpClient());
+      final ble = _NoopBle(connectedFlag: false);
+      final c = _DownloadTestableController(asrService: asr, ble: ble)
+        ..connected = true
+        ..files = [entry]
+        ..onDownloadFile = (file) => _writeWav(file.fileId, frames: 8);
+      addTearDown(c.dispose);
+      await c.loadAsrSettings();
+
+      final outcome = await c.downloadAndTranscribeDeviceFile(entry);
+
+      expect(c.downloadCalls, 0);
+      expect(outcome.status, LocalTranscriptionStatus.failed);
+    });
+
+    test('Item 5c: early downloadFileOverBle return never transcribes an incomplete local opus', () async {
+      const fileId = 4005;
+      final entry = OfflineFileEntry(fileId: fileId, sizeBytes: 160);
+      // Pre-seed an incomplete local file (only 1 frame instead of 8 frames).
+      final incomplete = _writeExactOpus(fileId, frames: 1);
+      var transcribeCalls = 0;
+      final http = RecordingHttpClient(
+        onTranscribe: (_, _, _, _, _) async {
+          transcribeCalls++;
+          return '不应转写残缺文件';
+        },
+      );
+      final asr = _legacyAsr(httpClient: http);
+      final c = _DownloadTestableController(asrService: asr)
+        ..connected = true
+        ..files = [entry]
+        ..exportedPaths = [incomplete]
+        ..localPathsByFileId[fileId] = incomplete
+        ..markPullResult = false
+        ..onDownloadFile = (_) => incomplete;
+      addTearDown(c.dispose);
+      await c.loadAsrSettings();
+
+      final outcome = await c.downloadAndTranscribeDeviceFile(entry);
+
+      expect(c.downloadCalls, 1);
+      expect(transcribeCalls, 0);
+      expect(outcome.status, LocalTranscriptionStatus.failed);
+      expect(c.transcriptForFileId(fileId), isNull);
+    });
+
+    test('Item 5a: downloadAndTranscribeDeviceFile and transcribeLocalExports yield active autoTransfer instead of failing busy', () async {
+      const autoFileId = 4010;
+      const targetFileId = 4011;
+      final autoEntry = OfflineFileEntry(fileId: autoFileId, sizeBytes: 40);
+      final targetEntry = OfflineFileEntry(fileId: targetFileId, sizeBytes: 40);
+      final localWav = _writeWav(4012, frames: 2);
+      final targetWav = _writeWav(targetFileId, frames: 2);
+      File(targetWav).deleteSync();
+
+      final autoPullStarted = Completer<void>();
+      final fakePull = _HoldingBleFilePull(
+        onPull: (file) async {
+          if (file.fileId == autoFileId) {
+            if (!autoPullStarted.isCompleted) autoPullStarted.complete();
+            // Simulate a background auto-transfer that completes when cancelled.
+            await Future<void>.delayed(const Duration(seconds: 5));
+            throw StateError('auto transfer cancelled');
+          }
+          return _writeWav(file.fileId, frames: 2);
+        },
+      );
+      final http = RecordingHttpClient(
+        onTranscribe: (_, _, _, _, _) async => '让步后转写成功',
+      );
+      final asr = _legacyAsr(httpClient: http);
+      final ble = _NoopBle(
+        connectedFlag: true,
+        listResponse: {autoFileId: 40, targetFileId: 40},
+      );
+      final c = RecorderController(
+        ble: ble,
+        blePull: fakePull,
+        loadPersistedState: false,
+        asrService: asr,
+        fileListQuietWindow: const Duration(milliseconds: 20),
+        persistedDeviceLoader: () async =>
+            (bound: false, device: null, info: null),
+        audioProfileSink: (_) async {},
+        opusSampleProbe: (_) async => OpusSampleVerdict.ok,
+      );
+      addTearDown(c.dispose);
+      await c.loadAsrSettings();
+      c
+        ..connected = true
+        ..encryptReady = true
+        ..files = [autoEntry, targetEntry]
+        ..exportedPaths = [localWav]
+        ..localPathsByFileId[4012] = localWav;
+
+      // Kick off real background auto-transfer and wait until active.
+      c.autoRealtime = false;
+      c.setAutoRealtime(true);
+      await autoPullStarted.future.timeout(const Duration(seconds: 3));
+      expect(c.autoTransferActive, isTrue);
+
+      // 1) transcribeLocalExports yields active auto-transfer and succeeds.
+      final batchOutcome = await c.transcribeLocalExports([localWav]);
+      expect(batchOutcome.transcribed, 1);
+      expect(batchOutcome.failed, isEmpty);
+      expect(c.transcriptForPath(localWav), '让步后转写成功');
+
+      // 2) Wait for background auto-transfer to re-arm, then test downloadAndTranscribeDeviceFile.
+      final secondAutoStarted = Completer<void>();
+      fakePull.onPull = (file) async {
+        if (file.fileId == autoFileId) {
+          if (!secondAutoStarted.isCompleted) secondAutoStarted.complete();
+          await Future<void>.delayed(const Duration(seconds: 5));
+          throw StateError('auto transfer cancelled');
+        }
+        return _writeWav(file.fileId, frames: 2);
+      };
+      await secondAutoStarted.future.timeout(const Duration(seconds: 3));
+      expect(c.autoTransferActive, isTrue);
+
+      final dlOutcome = await c.downloadAndTranscribeDeviceFile(targetEntry);
+      expect(dlOutcome.status, LocalTranscriptionStatus.done);
+      expect(dlOutcome.text, '让步后转写成功');
+      expect(c.transcriptForFileId(targetFileId), '让步后转写成功');
+    });
   });
+
+  group('Item 2 & Item 15 batch/overwrite regressions', () {
+    test('Item 2: failed re-transcription preserves existing good transcript and batch records failed + remainingPaths', () async {
+      final pathA = _writeWav(4101, suffix: '保留好稿');
+      final http = RecordingHttpClient(
+        onTranscribe: (_, _, _, _, _) async {
+          throw const AsrTransportException(
+            AsrTransportFailure.http,
+            'HTTP 500',
+          );
+        },
+      );
+      final asr = _legacyAsr(httpClient: http);
+      final c = _controller(asr);
+      await c.loadAsrSettings();
+      c.exportedPaths = [pathA];
+      c.localPathsByFileId[4101] = pathA;
+      c.transcriptsByPath[pathA] = '原有完好文字稿';
+      c.transcriptsByFileId[4101] = '原有完好文字稿';
+      await c.persistTranscriptsForTesting();
+
+      final single = await c.transcribeLocalExport(pathA);
+      expect(single.status, LocalTranscriptionStatus.failed);
+      expect(c.transcriptForPath(pathA), '原有完好文字稿');
+      expect(c.transcriptForFileId(4101), '原有完好文字稿');
+
+      final batch = await c.transcribeLocalExports(
+        [pathA],
+        overwriteExisting: true,
+      );
+      expect(batch.transcribed, 0);
+      expect(batch.failed, hasLength(1));
+      expect(batch.failed.single.path, pathA);
+      expect(batch.remainingPaths, [pathA]);
+      expect(c.transcriptForPath(pathA), '原有完好文字稿');
+      final persisted = await TranscriptStore.load();
+      expect(persisted.byPath[pathA], '原有完好文字稿');
+    });
+
+    test('Item 15: transcribeLocalExports separates doneUnpersisted into outcome.unpersisted and tracks partial notices', () async {
+      final pathA = _writeWav(4201, suffix: '落盘失败');
+      final http = RecordingHttpClient(
+        onTranscribe: (_, _, _, _, _) async => '写盘失败但内存已有文本',
+      );
+      final asr = _legacyAsr(httpClient: http);
+      final c = _controller(asr);
+      await c.loadAsrSettings();
+      c.exportedPaths = [pathA];
+      c.localPathsByFileId[4201] = pathA;
+
+      // Replace transcripts.json with a directory so TranscriptStore.save fails
+      // and transcribeLocalExport returns LocalTranscriptionStatus.doneUnpersisted.
+      if (File(_root.transcriptsFile.path).existsSync()) {
+        File(_root.transcriptsFile.path).deleteSync();
+      }
+      Directory(_root.transcriptsFile.path).createSync(recursive: true);
+
+      final outcome = await c.transcribeLocalExports([pathA]);
+      expect(outcome.transcribed, 0);
+      expect(outcome.unpersisted, 1);
+      expect(outcome.failed, isEmpty);
+      expect(outcome.remainingPaths, isEmpty);
+      expect(c.transcriptForPath(pathA), '写盘失败但内存已有文本');
+      Directory(_root.transcriptsFile.path).deleteSync(recursive: true);
+    });
+  });
+}
+
+class _HoldingBleFilePull extends BleFilePull {
+  _HoldingBleFilePull({required this.onPull})
+    : super(
+        packets: const Stream.empty(),
+        write: (_) async {},
+        crypto: DeviceCrypto(),
+      );
+
+  Future<String> Function(OfflineFileEntry file) onPull;
+  Completer<String>? _active;
+
+  @override
+  Future<String> pullFile(
+    OfflineFileEntry file, {
+    Duration timeout = const Duration(seconds: 90),
+    void Function(int received, int expected)? onProgress,
+    void Function()? onTransportStart,
+    bool Function()? stillValid,
+  }) async {
+    onTransportStart?.call();
+    final c = Completer<String>();
+    _active = c;
+    onPull(file).then(
+      (path) {
+        if (!c.isCompleted) c.complete(path);
+      },
+      onError: (Object error, StackTrace st) {
+        if (!c.isCompleted) c.completeError(error, st);
+      },
+    );
+    try {
+      return await c.future;
+    } finally {
+      if (identical(_active, c)) _active = null;
+    }
+  }
+
+  @override
+  void cancel() {
+    final active = _active;
+    if (active != null && !active.isCompleted) {
+      active.completeError(StateError('BLE pull cancelled'));
+    }
+  }
 }

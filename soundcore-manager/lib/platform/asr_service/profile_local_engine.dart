@@ -194,6 +194,16 @@ extension _AsrServiceLocalEngine on AsrService {
         AsrErrorKeys.localEngineStartFailed,
       );
     } on TranscriptionEngineException catch (error) {
+      if (forOffline &&
+          model.id != primaryModelId &&
+          error.reason == TranscriptionEngineReasons.superseded &&
+          _localEngineKeepReadyCount > 0) {
+        _log(
+          '[ASR] offline model ${model.id} superseded by live recording; '
+          'retrying with live model $primaryModelId',
+        );
+        return _resolveLocalEngineProfile(profile, forOffline: false);
+      }
       final key = switch (error.key) {
         AsrErrorKeys.localModelMissing => AsrErrorKeys.localModelMissing,
         AsrErrorKeys.localEngineStartFailed =>
@@ -350,6 +360,55 @@ extension _AsrServiceLocalEngine on AsrService {
         _beginTake(item.token);
       }
     }
+  }
+
+  Future<AsrAvailability> _checkLocalEngineModelReady({
+    bool publishUnavailable = false,
+  }) async {
+    final l = AppL10n.current;
+    AsrAvailability fail(String reason) {
+      if (publishUnavailable) {
+        _setHealth(AsrServiceHealth.unavailable);
+        _setDetail(reason);
+      }
+      return AsrAvailability.unavailable(reason);
+    }
+
+    if (profilesEnabled && !_profilesLoaded) {
+      await loadProfiles(publishHealth: false);
+    }
+    if (_profileUnsupportedSchema) {
+      return fail(l.settingsAsrProfileUnsupportedSchema);
+    }
+    if (_profileCorrupt) {
+      return fail(l.settingsAsrProfileCorrupt);
+    }
+    if (_profileBlocked) {
+      return fail(l.settingsAsrProfileBlocked);
+    }
+    if (_secretSavePending) {
+      return fail(l.asrSecretKeyStateUnconfirmed);
+    }
+    final active = _runtimeActiveProfile;
+    if (active == null || !AsrLocalEngineProfile.matches(active)) {
+      return fail(l.settingsAsrErrorNotConfigured);
+    }
+    final model = TranscriptionModelCatalog.byId(
+      AsrLocalEngineProfile.modelIdOf(active),
+    );
+    if (model == null) {
+      return fail(_renderAsrErrorKey(AsrErrorKeys.localModelMissing));
+    }
+    Directory? readyDir;
+    try {
+      readyDir = await _localModelStore.readyDirectory(model);
+    } catch (_) {
+      readyDir = null;
+    }
+    if (readyDir == null) {
+      return fail(_renderAsrErrorKey(AsrErrorKeys.localModelMissing));
+    }
+    return const AsrAvailability.ok();
   }
 
   AsrProfile _stripLocalEngineRuntimeOptions(AsrProfile profile) {

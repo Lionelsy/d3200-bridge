@@ -17,6 +17,7 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
     Uint8List pcm16k,
     AsrLocalPcmCallbacks callbacks,
   ) {
+    final abort = AsrRequestAbort();
     if (AsrLocalEngineProfile.matches(profile)) {
       return _localEngineService.trackRequest(
         () => _runProfileLocalTranscriptionBody(
@@ -25,7 +26,9 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
           bundle,
           pcm16k,
           callbacks,
+          abort: abort,
         ),
+        onPreempt: abort.abort,
       );
     }
     return _runProfileLocalTranscriptionBody(
@@ -34,6 +37,7 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
       bundle,
       pcm16k,
       callbacks,
+      abort: abort,
     );
   }
 
@@ -42,8 +46,9 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
     AsrProviderAdapter adapter,
     AsrSecretBundle bundle,
     Uint8List pcm16k,
-    AsrLocalPcmCallbacks callbacks,
-  ) async {
+    AsrLocalPcmCallbacks callbacks, {
+    required AsrRequestAbort abort,
+  }) async {
     final l = AppL10n.current;
     final localEngineToken = AsrLocalEngineProfile.tokenOf(profile);
     final redactionSecrets = <String>[
@@ -52,7 +57,6 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
     ];
     _rememberSecrets(redactionSecrets);
     final timeout = Duration(milliseconds: profile.timeoutMs);
-    final abort = AsrRequestAbort();
     final cancelPoll = Timer.periodic(const Duration(milliseconds: 100), (_) {
       if (abort.isAborted) return;
       try {
@@ -252,7 +256,7 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
                 policy: _retryPolicy,
                 timeout: requestTimeout(chunk.length),
                 abort: abort,
-                shouldStop: () => callbacks.isCancelled(),
+                shouldStop: () => callbacks.isCancelled() || abort.isAborted,
                 onRetry: (error, nextAttempt, delay) {
                   _log(
                     '[ASR] 本地引擎批量第 $nextAttempt 次尝试'
@@ -302,20 +306,21 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
               } on AsrRequestCancelledException {
                 rethrow;
               } on AsrProviderException catch (error) {
+                throwIfCancelled();
                 _log(
-                  '[ASR] 本地引擎整文件转写失败 kind=${error.error.kind.name} '
+                  '[ASR] local engine whole-file failed '
+                  'kind=${error.error.kind.name} '
                   'code=${sanitizeAsrProviderCode(error.error.providerCode) ?? "-"}',
                 );
+                failWithKey(error.error.userMessageKey);
               } on AsrTransportException catch (error) {
+                throwIfCancelled();
                 _log(
-                  '[ASR] 本地引擎整文件转写失败：'
+                  '[ASR] local engine whole-file failed: '
                   '${redactAsrSecretText(error.message, secrets: redactionSecrets)}',
                 );
+                failWithMessage(error.message);
               }
-              callbacks.onProgress(1);
-              callbacks.onNotice(partialNoticeKey);
-              await verify();
-              return failedMarker;
             }
             final chunkSeconds = profile.chunkSeconds < minLocalChunkSeconds
                 ? minLocalChunkSeconds
@@ -324,11 +329,16 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
                 : profile.chunkSeconds;
             final chunkBytes = chunkSeconds * 32000;
             var text = '';
+            var totalChunks = 0;
+            var hasRealText = false;
             var failedSegments = 0;
+            String? lastFailureKey;
+            String? lastFailureMessage;
             var completed = 0;
             var segmentsComplete = true;
             final collectedSegments = <TranscriptSegment>[];
             for (var offset = 0; offset < pcm16k.length; offset += chunkBytes) {
+              totalChunks++;
               final end = offset + chunkBytes < pcm16k.length
                   ? offset + chunkBytes
                   : pcm16k.length;
@@ -339,6 +349,7 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
                   chunk,
                   offsetMs: (offset * 1000) ~/ 32000,
                 );
+                if (result.text.trim().isNotEmpty) hasRealText = true;
                 text = joinAsrText(text, result.text);
                 if (result.segments.isNotEmpty) {
                   collectedSegments.addAll(result.segments);
@@ -348,20 +359,26 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
               } on AsrRequestCancelledException {
                 rethrow;
               } on AsrProviderException catch (error) {
+                throwIfCancelled();
                 failedSegments++;
+                lastFailureKey = error.error.userMessageKey;
+                lastFailureMessage = null;
                 segmentsComplete = false;
                 text = joinAsrText(text, failedMarker);
                 _log(
-                  '[ASR] 本地引擎分块转写失败，已标记并继续 '
+                  '[ASR] local engine chunk failed; marked and continuing '
                   'kind=${error.error.kind.name} '
                   'code=${sanitizeAsrProviderCode(error.error.providerCode) ?? "-"}',
                 );
               } on AsrTransportException catch (error) {
+                throwIfCancelled();
                 failedSegments++;
+                lastFailureMessage = error.message;
+                lastFailureKey = null;
                 segmentsComplete = false;
                 text = joinAsrText(text, failedMarker);
                 _log(
-                  '[ASR] 本地引擎分块转写失败，已标记并继续：'
+                  '[ASR] local engine chunk failed; marked and continuing: '
                   '${redactAsrSecretText(error.message, secrets: redactionSecrets)}',
                 );
               }
@@ -369,6 +386,16 @@ extension _AsrServiceProfileLocalTranscription on AsrService {
               callbacks.onProgress(progress(completed, pcm16k.length));
             }
             await verify();
+            if (failedSegments > 0 &&
+                (failedSegments == totalChunks || !hasRealText)) {
+              if (lastFailureKey != null) {
+                failWithKey(lastFailureKey);
+              }
+              if (lastFailureMessage != null) {
+                failWithMessage(lastFailureMessage);
+              }
+              failWithKey(AsrErrorKeys.unknown);
+            }
             if (failedSegments > 0) callbacks.onNotice(partialNoticeKey);
             if (segmentsComplete && collectedSegments.isNotEmpty) {
               callbacks.onSegments?.call(collectedSegments);

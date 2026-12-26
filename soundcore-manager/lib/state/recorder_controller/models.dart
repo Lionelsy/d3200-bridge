@@ -146,9 +146,12 @@ class BatchTranscriptionOutcome {
     required this.failed,
     required this.remainingPaths,
     required this.cancelled,
+    this.unpersisted = 0,
+    this.partialNoticeCount = 0,
+    this.firstNotice,
   });
 
-  /// Items this call transcribed and applied.
+  /// Items this call transcribed and persisted cleanly.
   final int transcribed;
 
   /// Items skipped because a transcript already existed and
@@ -165,6 +168,16 @@ class BatchTranscriptionOutcome {
   /// True when [RecorderController.cancelBatchTranscription] stopped the batch
   /// during its run. Already-completed items stay persisted.
   final bool cancelled;
+
+  /// Items transcribed in memory whose disk persistence failed
+  /// (`LocalTranscriptionStatus.doneUnpersisted`).
+  final int unpersisted;
+
+  /// Completed items that carried a user-visible partial or fallback notice.
+  final int partialNoticeCount;
+
+  /// First user-visible partial/fallback notice text from completed items.
+  final String? firstNotice;
 }
 
 /// Which batch operation a [BatchProgress] describes.

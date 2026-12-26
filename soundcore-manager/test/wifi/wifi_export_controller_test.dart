@@ -8,13 +8,18 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:anker_recorder/ble/ble_file_pull.dart';
 import 'package:anker_recorder/ble/ble_service.dart';
+import 'package:anker_recorder/crypto/device_crypto.dart';
+import 'package:anker_recorder/protocol/commands.dart';
 import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/wifi/wifi_export_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../support/app_test_root.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -339,6 +344,108 @@ void main() {
       expect(appLog.single, contains('需要原始 Opus 帧'));
     },
   );
+
+  // ── Wave 2 regressions (Items 13 & 16) ───────────────────────────────
+
+  test('Item 16: isWifiExportSession returns true during ExportPhase.leaving', () async {
+    wifi.emitProgress(
+      const ExportProgress(phase: ExportPhase.leaving, message: '离开热点…'),
+    );
+    await pumpEventQueue();
+    expect(c.exportProgress.phase, ExportPhase.leaving);
+    expect(c.isWifiExportSession, isTrue);
+  });
+
+  test(
+    'Item 13: beginWifiExport enforces mutual exclusion with BLE download, device delete, re-entrancy, and re-checks before openSoftAp',
+    () async {
+      const id = 1783917080;
+      c.files = [OfflineFileEntry(fileId: id, sizeBytes: 20)];
+
+      // 1) Active BLE download blocks beginWifiExport.
+      c.downloadingFileId = id;
+      expect(await c.beginWifiExport(), isNull);
+      expect(wifi.openSoftApCalls, 0);
+      c.downloadingFileId = null;
+
+      // 2) Active device delete blocks beginWifiExport.
+      c.deletingDeviceFileIds.add(id);
+      expect(await c.beginWifiExport(), isNull);
+      expect(wifi.openSoftApCalls, 0);
+      c.deletingDeviceFileIds.remove(id);
+
+      // 3) Re-entrancy while openSoftAp is in flight is rejected and blocks canDownloadOverBle.
+      final holdOpen = Completer<void>();
+      wifi.openSoftApGate = holdOpen;
+      final first = c.beginWifiExport();
+      await pumpEventQueue();
+      expect(c.canDownloadOverBle, isFalse);
+      final second = await c.beginWifiExport();
+      expect(second, isNull);
+      expect(wifi.openSoftApCalls, 1);
+      holdOpen.complete();
+      expect(await first, isNotNull);
+      await pumpEventQueue();
+
+      // 4) Already inside a Wi-Fi session (awaitJoin) blocks another beginWifiExport.
+      expect(c.isWifiExportSession, isTrue);
+      expect(await c.beginWifiExport(), isNull);
+      expect(wifi.openSoftApCalls, 1);
+      await c.cancelWifiExport();
+    },
+  );
+
+  test(
+    'Item 13b: beginWifiExport yields active autoTransfer and aborts before openSoftAp if recording starts during yield',
+    () async {
+      final appRoot = await installAppTestRoot('anker_wifi_item13b_');
+      addTearDown(() => removeAppTestRoot(appRoot));
+      const autoId = 1783917090;
+      final autoEntry = OfflineFileEntry(fileId: autoId, sizeBytes: 40);
+      final autoStarted = Completer<void>();
+      final pull = _YieldingAutoPull(
+        onStart: () {
+          if (!autoStarted.isCompleted) autoStarted.complete();
+        },
+      );
+      final wifiLocal = _FakeWifi();
+      final bleLocal = _FakeBle()..listResponse = {autoId: 40};
+      final ctrl = RecorderController(
+        loadPersistedState: false,
+        ble: bleLocal,
+        wifi: wifiLocal,
+        blePull: pull,
+        fileListQuietWindow: const Duration(milliseconds: 20),
+      );
+      addTearDown(() async {
+        ctrl.dispose();
+        await wifiLocal.close();
+        await bleLocal.dispose();
+      });
+      ctrl
+        ..connected = true
+        ..encryptReady = true
+        ..files = [autoEntry];
+
+      ctrl.autoRealtime = false;
+      ctrl.setAutoRealtime(true);
+      await autoStarted.future.timeout(const Duration(seconds: 3));
+      expect(ctrl.autoTransferActive, isTrue);
+
+      // While yielding auto-transfer, simulate recording becoming active right
+      // as pull cancels -> pre-openSoftAp re-check MUST abort without calling openSoftAp.
+      pull.onCancel = () {
+        ctrl.recording = true;
+      };
+      final ep = await ctrl.beginWifiExport();
+      expect(ep, isNull);
+      expect(
+        wifiLocal.openSoftApCalls,
+        0,
+        reason: 'pre-openSoftAp re-check must abort when recording started during yield',
+      );
+    },
+  );
 }
 
 Uint8List _wavBytes(int durationMs) {
@@ -383,10 +490,14 @@ class _FakeWifi extends WifiExportService {
   List<String> rawPaths = const [];
   Object? transferError;
   Object? openSoftApError;
+  Completer<void>? openSoftApGate;
+  int openSoftApCalls = 0;
   int cancelCalls = 0;
 
   @override
   Stream<ExportProgress> get progress => _progress.stream;
+
+  void emitProgress(ExportProgress p) => _emit(p);
 
   void _emit(ExportProgress p) {
     _progress.add(p);
@@ -400,6 +511,11 @@ class _FakeWifi extends WifiExportService {
     Duration startupDelay = Duration.zero,
     Future<void> Function()? onConfigured,
   }) async {
+    openSoftApCalls++;
+    final gate = openSoftApGate;
+    if (gate != null && !gate.isCompleted) {
+      await gate.future;
+    }
     final failure = openSoftApError;
     if (failure != null) throw failure;
     _emit(
@@ -438,6 +554,7 @@ class _FakeBle extends BleService {
   final _packets = StreamController<DecodedPacket>.broadcast();
   final _connection = StreamController<bool>.broadcast();
   final _scan = StreamController<List<ScannedDevice>>.broadcast();
+  Map<int, int>? listResponse;
 
   @override
   Stream<DecodedPacket> get packets => _packets.stream;
@@ -453,12 +570,79 @@ class _FakeBle extends BleService {
   bool get isConnecting => false;
 
   @override
-  Future<void> writeCommand(List<int> frame) async {}
+  Future<void> writeCommand(List<int> frame) async {
+    final response = listResponse;
+    if (response != null &&
+        frame.length >= 7 &&
+        frame[5] == RxCmd.transportTypeAlt &&
+        frame[6] == RxCmd.fileListId) {
+      Timer.run(() {
+        if (_packets.isClosed) return;
+        final data = ByteData(2 + response.length * 12 + 8);
+        data.setUint16(0, response.length, Endian.little);
+        var offset = 2;
+        for (final entry in response.entries) {
+          data.setUint32(offset, entry.key, Endian.little);
+          offset += 4;
+          data.setUint32(offset, entry.key + 1, Endian.little);
+          offset += 4;
+          data.setUint32(offset, entry.value, Endian.little);
+          offset += 4;
+        }
+        _packets.add(
+          DecodedPacket(
+            raw: Uint8List(0),
+            statusByte: 1,
+            cmdType: RxCmd.transportTypeAlt,
+            cmdId: RxCmd.fileListId,
+            payload: data.buffer.asUint8List(),
+          ),
+        );
+      });
+    }
+  }
 
   @override
   Future<void> dispose() async {
     await _packets.close();
     await _connection.close();
     await _scan.close();
+  }
+}
+
+class _YieldingAutoPull extends BleFilePull {
+  _YieldingAutoPull({required this.onStart})
+    : super(
+        packets: const Stream.empty(),
+        write: (_) async {},
+        crypto: DeviceCrypto(),
+      );
+
+  final void Function() onStart;
+  void Function()? onCancel;
+  Completer<String>? _pending;
+
+  @override
+  Future<String> pullFile(
+    OfflineFileEntry file, {
+    Duration timeout = const Duration(seconds: 90),
+    void Function(int received, int expected)? onProgress,
+    void Function()? onTransportStart,
+    bool Function()? stillValid,
+  }) {
+    onTransportStart?.call();
+    onStart();
+    final c = Completer<String>();
+    _pending = c;
+    return c.future;
+  }
+
+  @override
+  void cancel() {
+    onCancel?.call();
+    final p = _pending;
+    if (p != null && !p.isCompleted) {
+      p.completeError(StateError('auto pull cancelled'));
+    }
   }
 }

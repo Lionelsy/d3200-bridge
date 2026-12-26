@@ -318,7 +318,13 @@ class TranscriptionEngineService {
       _logSink = null,
       _now = DateTime.now,
       _tokenFactory = null,
-      _idleReclaimDelay = null;
+      _idleReclaimDelay = null,
+      _inFlightSwitchGrace = defaultInFlightSwitchGrace;
+
+  /// Bounded grace window waited before preempting in-flight local requests
+  /// (for example an offline transcription on a dedicated `offlineModelId`)
+  /// when a different model/configuration is requested (such as a live take).
+  static const Duration defaultInFlightSwitchGrace = Duration(seconds: 10);
 
   /// Test seam with injectable process launcher, platform, clock and timers.
   ///
@@ -342,6 +348,7 @@ class TranscriptionEngineService {
     DateTime Function()? now,
     String Function()? tokenFactory,
     Duration Function(int seconds)? idleReclaimDelay,
+    Duration inFlightSwitchGrace = defaultInFlightSwitchGrace,
   }) : _testLauncher = launcher,
        _helperPathOverride = helperPath,
        _modelRootOverride = modelRootOverride,
@@ -354,7 +361,8 @@ class TranscriptionEngineService {
        _logSink = logSink,
        _now = now ?? DateTime.now,
        _tokenFactory = tokenFactory,
-       _idleReclaimDelay = idleReclaimDelay;
+       _idleReclaimDelay = idleReclaimDelay,
+       _inFlightSwitchGrace = inFlightSwitchGrace;
 
   /// Process-wide instance used by the app.
   static final TranscriptionEngineService instance =
@@ -387,6 +395,7 @@ class TranscriptionEngineService {
   final DateTime Function() _now;
   final String Function()? _tokenFactory;
   final Duration Function(int seconds)? _idleReclaimDelay;
+  final Duration _inFlightSwitchGrace;
 
   _EngineConfig? _activeConfig;
   _EngineConfig? _failureConfig;
@@ -407,6 +416,8 @@ class TranscriptionEngineService {
   bool _keepReadyDuringRecording = false;
   bool _keepAliveSwitchDeferred = false;
   int _inFlightRequests = 0;
+  Completer<void>? _inFlightIdleCompleter;
+  final Set<VoidCallback> _preemptCallbacks = <VoidCallback>{};
 
   int _activityEpoch = 0;
   int? _activityId;
@@ -452,6 +463,9 @@ class TranscriptionEngineService {
     if (_inFlightRequests == 0) return;
     _inFlightRequests--;
     if (_inFlightRequests > 0) return;
+    final idle = _inFlightIdleCompleter;
+    _inFlightIdleCompleter = null;
+    if (idle != null && !idle.isCompleted) idle.complete();
     if (_keepReadyDuringRecording) {
       if (_keepAliveSwitchDeferred) {
         _keepAliveSwitchDeferred = false;
@@ -463,11 +477,21 @@ class TranscriptionEngineService {
   }
 
   /// Runs [action] while tracking one in-flight local transcription request.
-  Future<T> trackRequest<T>(Future<T> Function() action) async {
+  ///
+  /// When [onPreempt] is supplied and a higher-priority model/parameter switch
+  /// must stop the helper after the bounded grace window expires, [onPreempt]
+  /// is invoked before terminating the helper so the caller can unwind as a
+  /// clean cancellation instead of a transport error.
+  Future<T> trackRequest<T>(
+    Future<T> Function() action, {
+    VoidCallback? onPreempt,
+  }) async {
     beginRequest();
+    if (onPreempt != null) _preemptCallbacks.add(onPreempt);
     try {
       return await action();
     } finally {
+      if (onPreempt != null) _preemptCallbacks.remove(onPreempt);
       endRequest();
     }
   }
@@ -776,6 +800,12 @@ class TranscriptionEngineService {
     _retryTimer = null;
     _endpoint = null;
     _resetFailureHistory();
+    final waitForInFlight =
+        oldRun != null &&
+        oldRun.ready &&
+        !oldRun.cancelled &&
+        oldRun.config != config &&
+        _inFlightRequests > 0;
     if (oldRun != null) {
       oldRun.cancelled = true;
       _cancelRunReadyTimer(oldRun);
@@ -794,6 +824,9 @@ class TranscriptionEngineService {
     );
     _enqueueTransition(() async {
       if (oldRun != null) {
+        if (waitForInFlight) {
+          await _waitOrPreemptInFlight(pending, config);
+        }
         await _stopRun(oldRun);
         if (identical(_currentRun, oldRun)) _currentRun = null;
       }
@@ -805,6 +838,48 @@ class TranscriptionEngineService {
       _dispatchLaunch(config);
     });
     return pending.future;
+  }
+
+  Future<void> _waitOrPreemptInFlight(
+    _PendingStart pending,
+    _EngineConfig config,
+  ) async {
+    if (_inFlightRequests <= 0) return;
+    if (_inFlightSwitchGrace > Duration.zero) {
+      _log(
+        '[Engine] waiting up to ${_inFlightSwitchGrace.inMilliseconds}ms for '
+        '$_inFlightRequests in-flight request(s) before switching to '
+        '${config.modelId}',
+      );
+      final idle = _inFlightIdleCompleter ??= Completer<void>();
+      final aborted = pending.future.then<void>((_) {}, onError: (_) {});
+      try {
+        await Future.any<void>(<Future<void>>[
+          idle.future,
+          aborted,
+        ]).timeout(_inFlightSwitchGrace);
+      } on TimeoutException {
+        // Bounded grace elapsed; preempt any still-running offline request
+        // cleanly before terminating the old helper.
+      }
+    }
+    if (_disposed ||
+        !identical(_pendingStart, pending) ||
+        _activeConfig != config) {
+      return;
+    }
+    if (_inFlightRequests > 0 && _preemptCallbacks.isNotEmpty) {
+      _log(
+        '[Engine] preempting ${_preemptCallbacks.length} in-flight request(s) '
+        'before model switch to ${config.modelId}',
+      );
+      for (final callback in _preemptCallbacks.toList(growable: false)) {
+        try {
+          callback();
+        } catch (_) {}
+      }
+      await Future<void>.delayed(Duration.zero);
+    }
   }
 
   void _dispatchLaunch(_EngineConfig config) {
@@ -1361,6 +1436,9 @@ class TranscriptionEngineService {
   void _enterFailed(String reason, {required String nextStep}) {
     _cancelIdleReclaim();
     _keepAliveSwitchDeferred = false;
+    final idle = _inFlightIdleCompleter;
+    _inFlightIdleCompleter = null;
+    if (idle != null && !idle.isCompleted) idle.complete();
     _retryTimer?.cancel();
     _retryTimer = null;
     _activeConfig = null;
@@ -1434,6 +1512,9 @@ class TranscriptionEngineService {
   Future<void> _performStop(Duration grace) async {
     _cancelIdleReclaim();
     _keepAliveSwitchDeferred = false;
+    final idle = _inFlightIdleCompleter;
+    _inFlightIdleCompleter = null;
+    if (idle != null && !idle.isCompleted) idle.complete();
     _retryTimer?.cancel();
     _retryTimer = null;
     final pending = _pendingStart;

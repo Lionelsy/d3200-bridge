@@ -118,6 +118,109 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     if (had) _notifyLivePartialUpdate(immediate: immediate);
   }
 
+  /// Audio-timeline position in milliseconds for [takeToken].
+  ///
+  /// D3200 live frames are fixed 160 B / 20 ms (= 8 B/ms), so when the live
+  /// stream belongs to [takeToken] and has received audio bytes, `bytesReceived
+  /// ~/ 8` tracks the actual recorded audio duration (immune to hardware-button
+  /// takes where `activeTakeElapsed` is null and pause wall-clock gaps). Falls
+  /// back to [activeTakeElapsed] only when `bytesReceived == 0`.
+  int? _asrAudioElapsedMs(int takeToken) {
+    if (takeToken != 0 &&
+        realtimeState.takeToken == takeToken &&
+        realtimeState.bytesReceived > 0) {
+      return realtimeState.bytesReceived ~/ 8;
+    }
+    return activeTakeElapsed?.inMilliseconds;
+  }
+
+  /// Stops a live ASR session and flushes any preserved transcript when a
+  /// `status == 0` stop arrives after the realtime transport already ended
+  /// (for example after a pause >2 s whose `recording_paused` final kept the
+  /// ASR session open).
+  void _stopAsrForInactiveStatusZero({int? fileId}) {
+    if (realtimeState.active) return;
+    final endedToken = _appTake?.token ?? _takeToken;
+    if (endedToken == null || endedToken == 0) return;
+    final endedFileId =
+        fileId ??
+        _resolveFileIdForTakeToken(endedToken) ??
+        _deviceReportedFileId ??
+        realtimeState.fileId ??
+        _currentRecording?.fileId;
+    final endedPath =
+        (endedFileId != null ? localPathsByFileId[endedFileId] : null) ??
+        realtimeState.path ??
+        _currentRecording?.path;
+    if (endedFileId != null && endedFileId > 0) {
+      _flushPreservedTranscriptForFile(
+        endedToken,
+        endedFileId,
+        path: endedPath,
+      );
+    }
+    if (asrEnabled) {
+      _requestAsrStop(
+        endedToken,
+        fileId: endedFileId,
+        path: endedPath,
+        sessionId: _sessionForReference(
+          RecordingReference(fileId: endedFileId, path: endedPath),
+        )?.id,
+      );
+    } else {
+      _preservedTakeTranscriptByToken.remove(endedToken);
+      _asrResumePrefixByToken.remove(endedToken);
+    }
+    if (_livePartialTakeToken == endedToken) {
+      _clearLivePartial(immediate: true);
+    }
+  }
+
+  /// Terminates any live/paused ASR session before a BLE disconnect or
+  /// teardown clears `realtimeState` and `_livePartial*`, ensuring transcripts
+  /// are flushed/committed and local-engine keep-ready counts are released.
+  void _stopAsrForDisconnectedLink({
+    required int? takeToken,
+    required int? fileId,
+    required String? path,
+  }) {
+    final token = takeToken;
+    if (token == null || token == 0) return;
+    final resolvedFileId =
+        (fileId != null && fileId > 0)
+            ? fileId
+            : _resolveFileIdForTakeToken(token);
+    final resolvedPath =
+        path ??
+        (resolvedFileId != null ? localPathsByFileId[resolvedFileId] : null) ??
+        _currentRecording?.path;
+    if (resolvedFileId != null && resolvedFileId > 0) {
+      _flushPreservedTranscriptForFile(
+        token,
+        resolvedFileId,
+        path: resolvedPath,
+      );
+    }
+    if (asrEnabled) {
+      _requestAsrStop(
+        token,
+        fileId: resolvedFileId,
+        path: resolvedPath,
+        sessionId: _sessionForReference(
+          RecordingReference(fileId: resolvedFileId, path: resolvedPath),
+        )?.id,
+      );
+      _asrNotifiedTakeTokens.remove(token);
+    } else {
+      if (_livePartialTakeToken == token) {
+        _commitLivePartialBeforeAsrStop();
+      }
+      _preservedTakeTranscriptByToken.remove(token);
+      _asrResumePrefixByToken.remove(token);
+    }
+  }
+
   /// Captures live and pending partial transcripts synchronously before an
   /// async ASR disable or profile switch so nothing is lost if the runtime
   /// emits an error or clears live state during the await.
@@ -139,7 +242,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
                 ? null
                 : List<TranscriptSegment>.unmodifiable(_livePartialSegments!),
             draftText: _livePartialDraftText,
-            elapsedMs: activeTakeElapsed?.inMilliseconds,
+            elapsedMs: _asrAudioElapsedMs(token),
           )
         : null;
     final pending = Map<int, _PendingAsrFinalEntry>.from(_pendingAsrFinals);
@@ -209,7 +312,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
         rawText: _livePartialText,
         rawSegments: _livePartialSegments,
         draftText: _livePartialDraftText,
-        elapsedMs: activeTakeElapsed?.inMilliseconds,
+        elapsedMs: _asrAudioElapsedMs(liveToken),
       )) {
         committedTokens.add(liveToken);
       }
@@ -501,7 +604,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       }
     }
     if (prefixText == null || prefixText.isEmpty) return;
-    final elapsedMs = activeTakeElapsed?.inMilliseconds;
+    final elapsedMs = _asrAudioElapsedMs(takeToken);
     final rawOffset = elapsedMs ?? lastSegEnd;
     final offsetMs = rawOffset < lastSegEnd ? lastSegEnd : rawOffset;
     _asrResumePrefixByToken[takeToken] = (
@@ -535,6 +638,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
   }
 
   List<TranscriptSegment>? _mergeResumeSegments({
+    required int takeToken,
     required _AsrResumePrefix prefix,
     required List<TranscriptSegment>? incomingSegments,
     required String incomingText,
@@ -567,7 +671,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       }
       final floorMs = prefixSegs.last.endMs;
       final startMs = prefix.offsetMs < floorMs ? floorMs : prefix.offsetMs;
-      final elapsedMs = activeTakeElapsed?.inMilliseconds;
+      final elapsedMs = _asrAudioElapsedMs(takeToken);
       final endMs = (elapsedMs != null && elapsedMs > startMs)
           ? elapsedMs
           : startMs;
@@ -622,6 +726,17 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
   Future<void> _armOrStartActiveProfile() async {
     final switched = _asr.activeProfile;
     if (switched != null && AsrLocalEngineProfile.matches(switched)) {
+      final availability = await _asr.checkLocalEngineModelReady(
+        publishUnavailable: true,
+      );
+      if (!availability.available) {
+        asrEnabled = false;
+        _asrNotifiedTakeTokens.clear();
+        _pendingAsrFinals.clear();
+        _asrResumePrefixByToken.clear();
+        _clearLivePartial(immediate: true);
+        return;
+      }
       asrEnabled = true;
       _asr.startLocalEngineOnDemand();
       _asrNotifiedTakeTokens.clear();
@@ -636,24 +751,34 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
         _asrNotifiedTakeTokens.clear();
         _attachLiveTakeToAsrIfRecording();
       } else {
+        final failedHealth = _asr.health.value;
+        final failedDetail = _asr.healthDetail.value;
         asrEnabled = false;
         _asrNotifiedTakeTokens.clear();
         _pendingAsrFinals.clear();
         _asrResumePrefixByToken.clear();
         _clearLivePartial(immediate: true);
-        try {
-          await _asr.stop();
-        } catch (_) {}
+        if (_asr.isStarted) {
+          try {
+            await _asr.stop();
+          } catch (_) {}
+          _asr.restoreProbeFailure(failedHealth, failedDetail);
+        }
       }
     } catch (error) {
+      final failedHealth = _asr.health.value;
+      final failedDetail = _asr.healthDetail.value;
       asrEnabled = false;
       _asrNotifiedTakeTokens.clear();
       _pendingAsrFinals.clear();
       _asrResumePrefixByToken.clear();
       _clearLivePartial(immediate: true);
-      try {
-        await _asr.stop();
-      } catch (_) {}
+      if (_asr.isStarted) {
+        try {
+          await _asr.stop();
+        } catch (_) {}
+        _asr.restoreProbeFailure(failedHealth, failedDetail);
+      }
       stderr.writeln(
         '[Asr] profile switch restart failed: '
         '${redactAsrSecretText('$error')}',
@@ -683,7 +808,10 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
         health == AsrServiceHealth.ready ||
         health == AsrServiceHealth.stopped ||
         health == AsrServiceHealth.unknown;
-    if (_asrNotifiedTakeTokens.contains(takeToken) && mayEmitFinal) {
+    if (_asrNotifiedTakeTokens.contains(takeToken) &&
+        mayEmitFinal &&
+        !_pendingAsrFinals.containsKey(takeToken) &&
+        !_asrFinalizedTokens.contains(takeToken)) {
       var capturedText = '';
       List<TranscriptSegment>? capturedSegments;
       var capturedDraft = '';
@@ -717,7 +845,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
         text: capturedText,
         segments: capturedSegments,
         draftText: capturedDraft,
-        elapsedMs: activeTakeElapsed?.inMilliseconds,
+        elapsedMs: _asrAudioElapsedMs(takeToken),
       );
     }
     _asr.stopTake(takeToken);
@@ -747,6 +875,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       if (prefix != null && prefix.text.isNotEmpty) {
         combinedText = joinAsrText(prefix.text, incomingText);
         combinedSegments = _mergeResumeSegments(
+          takeToken: event.takeToken,
           prefix: prefix,
           incomingSegments: event.segments,
           incomingText: incomingText,
@@ -805,6 +934,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       } else {
         text = joinAsrText(prefix.text, incomingText);
         segments = _mergeResumeSegments(
+          takeToken: event.takeToken,
           prefix: prefix,
           incomingSegments: event.segments,
           incomingText: incomingText,

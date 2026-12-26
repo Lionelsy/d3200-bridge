@@ -71,7 +71,7 @@ class DeviceStore {
           'macAddress': device.macAddress,
           'deviceColor': device.deviceColor,
           'channelId': device.channelId,
-          'isBoundAdvertised': device.isBoundAdvertised || bound,
+          'isBoundAdvertised': device.isBoundAdvertised,
           'isD3200': device.isD3200,
           'manufacturerMark': device.manufacturerMark,
         };
@@ -148,7 +148,7 @@ class DeviceStore {
           macAddress: d['macAddress'] as String?,
           deviceColor: d['deviceColor'] as String?,
           channelId: d['channelId'] as String?,
-          isBoundAdvertised: d['isBoundAdvertised'] == true || bound,
+          isBoundAdvertised: d['isBoundAdvertised'] == true,
           isD3200: d['isD3200'] != false,
           manufacturerMark: d['manufacturerMark'] as String?,
         );

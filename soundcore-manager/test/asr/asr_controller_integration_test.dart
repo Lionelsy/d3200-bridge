@@ -38,6 +38,8 @@ import 'package:anker_recorder/platform/asr_secret_bundle.dart';
 import 'package:anker_recorder/platform/asr_secret_bundle_store.dart';
 import 'package:anker_recorder/platform/asr_secret_store.dart';
 import 'package:anker_recorder/platform/asr_service.dart';
+import 'package:anker_recorder/platform/transcription_model_catalog.dart';
+import 'package:anker_recorder/platform/transcription_model_store.dart';
 import 'package:anker_recorder/state/asr_profile_store.dart';
 import 'package:anker_recorder/state/asr_profile_transaction.dart';
 import 'package:anker_recorder/state/asr_secret_save_journal.dart';
@@ -659,7 +661,7 @@ void main() {
     await _stopFlow(c, ble);
   });
 
-  test('transportEnded=暂停：不发 stopTake、清草稿，恢复后同一 token 的 partial 仍上屏', () async {
+  test('transportEnded=暂停：不发 stopTake、保留草稿，恢复后同一 token 的 partial 仍上屏', () async {
     final store = _newStore();
     await store.load();
     final ble = _FakeBle();
@@ -676,7 +678,7 @@ void main() {
     );
     await _until(() => c.recordingView(ref).text == '暂停前的草稿');
 
-    // 设备确认的暂停 settle：不是传输结束，ASR 会话必须保持挂起等待恢复。
+    // 设备确认的暂停 settle：不是传输结束，ASR 会话必须保持挂起等待恢复，且保留已转写草稿。
     c.handleRealtimeStateForTesting(
       RealtimeStreamState(
         active: false,
@@ -686,9 +688,12 @@ void main() {
         takeToken: token,
       ),
     );
-    await _until(() => c.recordingView(ref).text == '', reason: '暂停边沿清掉草稿');
-    // 「不得发送 stop」是负向断言：给一个观察窗，不是同步手段。
     await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(
+      c.recordingView(ref).text,
+      '暂停前的草稿',
+      reason: '暂停边沿保留草稿，避免长暂停后停止或关转写丢失文稿',
+    );
     expect(
       asr.stopTakeTokens,
       isNot(contains(token)),
@@ -928,7 +933,11 @@ void main() {
   test('activeProfileId == null 时 controller 探测/开启均零联网，录音不受影响', () async {
     final server = await FakeAsrServer.start();
     addTearDown(server.close);
-    final harness = await _profileHarness(server, activeId: null);
+    final harness = await _profileHarness(
+      server,
+      activeId: null,
+      readyLocalModels: const <String>{'qwen3-asr-0.6b-8bit'},
+    );
     final store = _newStore();
     await store.load();
     final ble = _FakeBle();
@@ -1004,7 +1013,11 @@ void main() {
       () async {
     final server = await FakeAsrServer.start();
     addTearDown(server.close);
-    final harness = await _profileHarness(server, activeId: null);
+    final harness = await _profileHarness(
+      server,
+      activeId: null,
+      readyLocalModels: const <String>{'qwen3-asr-0.6b-8bit'},
+    );
     final store = _newStore();
     await store.load();
     final ble = _FakeBle();
@@ -1662,13 +1675,21 @@ void main() {
         );
         await _until(() => c.recordingView(ref).text == '上半段内容');
 
-        // Turn ASR off at t = 4s.
+        // Turn ASR off at t = 4s (200 Opus frames = 4000 ms).
+        for (var seq = 2; seq < 200; seq++) {
+          ble.emitSlice(seq);
+        }
+        await _until(() => c.realtimeState.bytesReceived == 200 * 160);
         now = now.add(const Duration(seconds: 1));
         await c.setAsrEnabled(false);
         expect(c.recordingView(ref).text, '上半段内容');
         expect(c.transcriptsByFileId[fileId], '上半段内容');
 
-        // Turn ASR back on at t = 10s.
+        // Turn ASR back on at t = 10s (500 Opus frames = 10000 ms).
+        for (var seq = 200; seq < 500; seq++) {
+          ble.emitSlice(seq);
+        }
+        await _until(() => c.realtimeState.bytesReceived == 500 * 160);
         now = now.add(const Duration(seconds: 6));
         await c.setAsrEnabled(true);
         expect(c.asrEnabled, isTrue);
@@ -1795,6 +1816,7 @@ void main() {
           server,
           activeId: null,
           secret: 'sk-mode-cycle',
+          readyLocalModels: const <String>{'qwen3-asr-0.6b-8bit'},
         );
         final localProfile = AsrProfile(
           id: AsrLocalEngineOptions.profileId,
@@ -2162,7 +2184,11 @@ void main() {
         expect(c.transcriptsByFileId[fileId], '切关闭前文本');
         expect(c.transcriptsByPath[path], '切关闭前文本');
 
-        // Mode Off -> Cloud 2 resumes with prefix and shifts segments.
+        // Mode Off -> Cloud 2 resumes with prefix and shifts segments by audio timeline (400 frames = 8000 ms).
+        for (var seq = 2; seq < 400; seq++) {
+          ble.emitSlice(seq);
+        }
+        await _until(() => c.realtimeState.bytesReceived == 400 * 160);
         now = now.add(const Duration(seconds: 6));
         expect(await c.setActiveAsrProfile('p_cloud2'), isTrue);
         expect(c.asrEnabled, isTrue);
@@ -2195,10 +2221,391 @@ void main() {
         await _stopFlow(c, ble);
       },
     );
+
+    // ── Wave 2 regressions (Items 1, 7, 8) ───────────────────────────────
+
+    test(
+      'Item 1a: long pause (>2s recording_paused) followed by status=0 (main & duplicate-duration) stops ASR and commits transcript',
+      () async {
+        final store = _newStore();
+        await store.load();
+        final ble = _FakeBle();
+        final asr = _FakeAsr();
+        final c = _controller(ble, store, asr);
+        addTearDown(c.dispose);
+        final fileId = _newFileId();
+
+        await c.setAsrEnabled(true);
+        final token = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+        final ref = await _currentRef(c, fileId);
+        final path = await _exportPath(c, fileId);
+
+        asr.emit(
+          AsrEvent(type: 'partial', takeToken: token, fileId: fileId, text: '长暂停前的实时文稿'),
+        );
+        await _until(() => c.recordingView(ref).text == '长暂停前的实时文稿');
+
+        // Pause -> >2s settle fires recording_paused while recording stays paused.
+        await c.pauseRecord();
+        ble.emitStatus(2);
+        await _until(() => c.recordingPaused, reason: 'paused');
+        c.handleRealtimeStateForTesting(
+          RealtimeStreamState(
+            active: false,
+            fileId: fileId,
+            path: path,
+            bytesReceived: 320,
+            finalizeReason: 'recording_paused',
+            takeToken: token,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(c.recordingView(ref).text, '长暂停前的实时文稿');
+        expect(asr.stopTakeTokens, isNot(contains(token)));
+
+        // Stop after long pause (realtimeState.active is already false).
+        await c.stopRecord();
+        ble.emitStatus(0, durationSec: 12);
+        await _until(
+          () => asr.stopTakeTokens.contains(token),
+          reason: 'status==0 must stop ASR even when realtime already finalized on pause',
+        );
+        // Normal ASR final commits to TranscriptStore.
+        asr.emit(
+          AsrEvent(type: 'final', takeToken: token, fileId: fileId, text: '长暂停前的实时文稿'),
+        );
+        await _until(() => c.transcriptsByFileId[fileId] == '长暂停前的实时文稿');
+
+        // Second take exercising the duplicate-duration status==0 branch.
+        final fileId2 = _newFileId();
+        final token2 = await _beginAppTake(c, ble, fileId: fileId2, sequences: [0, 1]);
+        final ref2 = await _currentRef(c, fileId2);
+        final path2 = await _exportPath(c, fileId2);
+        asr.emit(
+          AsrEvent(type: 'partial', takeToken: token2, fileId: fileId2, text: '重复时长分支文稿'),
+        );
+        await _until(() => c.recordingView(ref2).text == '重复时长分支文稿');
+        await c.pauseRecord();
+        ble.emitStatus(2);
+        await _until(() => c.recordingPaused, reason: 'paused second take');
+        c.handleRealtimeStateForTesting(
+          RealtimeStreamState(
+            active: false,
+            fileId: fileId2,
+            path: path2,
+            bytesReceived: 320,
+            finalizeReason: 'recording_paused',
+            takeToken: token2,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        // Emit status=0 with identical durationSec=12 to hit the duplicate-duration branch.
+        await c.stopRecord();
+        ble.emitStatus(0, durationSec: 12);
+        await _until(
+          () => asr.stopTakeTokens.contains(token2),
+          reason: 'duplicate-duration status==0 must also stop ASR after long pause',
+        );
+        // Even if ASR returns an empty final, the preserved partial is committed.
+        asr.emit(
+          AsrEvent(type: 'final', takeToken: token2, fileId: fileId2, text: '重复时长分支文稿'),
+        );
+        await _until(() => c.transcriptsByFileId[fileId2] == '重复时长分支文稿');
+      },
+    );
+
+    test(
+      'Item 1b: long pause (>2s recording_paused) followed by setAsrEnabled(false) preserves live partial to TranscriptStore',
+      () async {
+        final store = _newStore();
+        await store.load();
+        final ble = _FakeBle();
+        final asr = _FakeAsr();
+        final c = _controller(ble, store, asr);
+        addTearDown(c.dispose);
+        final fileId = _newFileId();
+
+        await c.setAsrEnabled(true);
+        final token = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+        final ref = await _currentRef(c, fileId);
+        final path = await _exportPath(c, fileId);
+
+        asr.emit(
+          AsrEvent(type: 'partial', takeToken: token, fileId: fileId, text: '关转写不能丢的文稿'),
+        );
+        await _until(() => c.recordingView(ref).text == '关转写不能丢的文稿');
+
+        await c.pauseRecord();
+        ble.emitStatus(2);
+        await _until(() => c.recordingPaused);
+        c.handleRealtimeStateForTesting(
+          RealtimeStreamState(
+            active: false,
+            fileId: fileId,
+            path: path,
+            bytesReceived: 320,
+            finalizeReason: 'recording_paused',
+            takeToken: token,
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(c.recordingView(ref).text, '关转写不能丢的文稿');
+
+        await c.setAsrEnabled(false);
+        expect(c.asrEnabled, isFalse);
+        expect(c.transcriptsByFileId[fileId], '关转写不能丢的文稿');
+        expect(c.transcriptsByPath[path], '关转写不能丢的文稿');
+        await TranscriptStore.debugDrainPendingWrites();
+        final persisted = await TranscriptStore.load();
+        expect(persisted.byFileId[fileId], '关转写不能丢的文稿');
+
+        await c.stopRecord();
+        ble.emitStatus(0);
+        await _until(() => !c.recording && !c.recordingPaused);
+      },
+    );
+
+    test(
+      'Item 1c: BLE disconnect mid-take captures active take before resetting realtimeState and calls stopTake',
+      () async {
+        final store = _newStore();
+        await store.load();
+        final ble = _FakeBle();
+        final asr = _FakeAsr();
+        final c = _controller(ble, store, asr);
+        addTearDown(c.dispose);
+        final fileId = _newFileId();
+
+        await c.setAsrEnabled(true);
+        final token = await _beginAppTake(c, ble, fileId: fileId, sequences: [0, 1]);
+        final ref = await _currentRef(c, fileId);
+
+        asr.emit(
+          AsrEvent(type: 'partial', takeToken: token, fileId: fileId, text: '断连前的语音'),
+        );
+        await _until(() => c.recordingView(ref).text == '断连前的语音');
+
+        ble.emitConnection(false);
+        await _until(
+          () => !c.connected && asr.stopTakeTokens.contains(token),
+          reason: 'BLE disconnect must call stopTake for active take token',
+        );
+        asr.emit(
+          AsrEvent(type: 'final', takeToken: token, fileId: fileId, text: '断连前的语音'),
+        );
+        await _until(() => c.transcriptsByFileId[fileId] == '断连前的语音');
+      },
+    );
+
+    test(
+      'Item 7: mid-take ASR off->on uses audio-timeline bytesReceived ~/ 8 for hardware-button take and paused App take',
+      () async {
+        final store = _newStore();
+        await store.load();
+        final ble = _FakeBle();
+        final asr = _FakeAsr();
+        var now = DateTime.now();
+        final c = _controller(ble, store, asr, clock: () => now);
+        addTearDown(c.dispose);
+
+        // Part 1: Hardware-button take (_appTake == null, activeTakeElapsed == null).
+        final hwFileId = _newFileId();
+        await c.setAsrEnabled(true);
+        ble.emitRecordStatus(hwFileId);
+        await _until(
+          () => c.realtimeState.active && c.realtimeState.fileId == hwFileId,
+          reason: 'hardware take live',
+        );
+        final hwToken = c.realtimeState.takeToken!;
+        final hwRef = await _currentRef(c, hwFileId);
+        for (var seq = 0; seq < 150; seq++) {
+          ble.emitSlice(seq);
+        }
+        await _until(() => c.realtimeState.bytesReceived == 150 * 160);
+        asr.emit(
+          AsrEvent(
+            type: 'partial',
+            takeToken: hwToken,
+            fileId: hwFileId,
+            text: '按键前半段',
+            segments: <TranscriptSegment>[
+              TranscriptSegment(startMs: 0, endMs: 2500, text: '按键前半段'),
+            ],
+          ),
+        );
+        await _until(() => c.recordingView(hwRef).text == '按键前半段');
+
+        await c.setAsrEnabled(false);
+        for (var seq = 150; seq < 350; seq++) {
+          ble.emitSlice(seq);
+        }
+        // 350 frames * 160 B = 56,000 B => 56,000 ~/ 8 = 7,000 ms audio timeline.
+        await _until(() => c.realtimeState.bytesReceived == 350 * 160);
+        await c.setAsrEnabled(true);
+        asr.emit(
+          AsrEvent(
+            type: 'partial',
+            takeToken: hwToken,
+            fileId: hwFileId,
+            text: '按键后半段',
+            segments: <TranscriptSegment>[
+              TranscriptSegment(startMs: 0, endMs: 1500, text: '按键后半段'),
+            ],
+          ),
+        );
+        await _until(() => c.recordingView(hwRef).text == '按键前半段按键后半段');
+        final hwSegments = c.recordingView(hwRef).segments!;
+        expect(hwSegments, hasLength(2));
+        expect(
+          hwSegments[1].startMs,
+          7000,
+          reason: 'hardware take must offset by bytesReceived ~/ 8 instead of 0',
+        );
+        expect(hwSegments[1].endMs, 8500);
+        ble.emitStatus(0);
+        ble.emitFileDone();
+        await _until(() => !c.realtimeState.active && !c.recording);
+
+        // Part 2: Paused App take with 60 s wall-clock pause vs 5 s actual audio.
+        final appFileId = _newFileId();
+        final appToken = await _beginAppTake(
+          c,
+          ble,
+          fileId: appFileId,
+          sequences: const [0, 1],
+        );
+        final appRef = await _currentRef(c, appFileId);
+        for (var seq = 2; seq < 250; seq++) {
+          ble.emitSlice(seq);
+        }
+        // 250 frames * 160 B = 40,000 B => 5,000 ms audio timeline.
+        await _until(() => c.realtimeState.bytesReceived == 250 * 160);
+        asr.emit(
+          AsrEvent(
+            type: 'partial',
+            takeToken: appToken,
+            fileId: appFileId,
+            text: '暂停前',
+            segments: <TranscriptSegment>[
+              TranscriptSegment(startMs: 0, endMs: 4500, text: '暂停前'),
+            ],
+          ),
+        );
+        await _until(() => c.recordingView(appRef).text == '暂停前');
+
+        // Advance wall clock by 60 seconds (simulating a long pause gap) while no
+        // audio frames arrive, then toggle ASR off -> on.
+        now = now.add(const Duration(seconds: 60));
+        await c.setAsrEnabled(false);
+        await c.setAsrEnabled(true);
+        asr.emit(
+          AsrEvent(
+            type: 'partial',
+            takeToken: appToken,
+            fileId: appFileId,
+            text: '恢复后',
+            segments: <TranscriptSegment>[
+              TranscriptSegment(startMs: 0, endMs: 1000, text: '恢复后'),
+            ],
+          ),
+        );
+        await _until(() => c.recordingView(appRef).text == '暂停前恢复后');
+        final appSegments = c.recordingView(appRef).segments!;
+        expect(appSegments, hasLength(2));
+        expect(
+          appSegments[1].startMs,
+          5000,
+          reason: 'audio timeline (5000 ms) must not include 60 s wall-clock gap',
+        );
+        expect(appSegments[1].endMs, 6000);
+        await _stopFlow(c, ble);
+      },
+    );
+
+    test(
+      'Item 8: missing local model keeps asrEnabled=false while preserving autoTranscribe=true; failed cloud probe preserves health/detail; testAsrProfile clears failed health',
+      () async {
+        final server = await FakeAsrServer.start();
+        addTearDown(server.close);
+        // No ready local models on disk.
+        final harness = await _profileHarness(
+          server,
+          activeId: null,
+          secret: 'sk-item8',
+        );
+        final localProfile = AsrProfile(
+          id: AsrLocalEngineOptions.profileId,
+          label: 'Local',
+          provider: AsrProviderIds.inference,
+          mode: AsrMode.batch,
+          options: const <String, Object?>{
+            AsrLocalEngineOptions.optionEngine:
+                AsrLocalEngineOptions.enginePcm2text,
+            AsrLocalEngineOptions.optionModelId: 'qwen3-asr-0.6b-8bit',
+          },
+        );
+        final cloudProfile = (await harness.store.load()).profiles.single;
+        await harness.store.save(
+          AsrProfilesDocument(
+            activeProfileId: null,
+            autoTranscribe: true,
+            profiles: <AsrProfile>[localProfile, cloudProfile],
+          ),
+        );
+
+        final store = _newStore();
+        await store.load();
+        final ble = _FakeBle();
+        final c = _controller(ble, store, harness.service);
+        addTearDown(c.dispose);
+        await c.loadAsrProfiles();
+
+        // 1) Switching to local MLX with missing model on disk keeps asrEnabled=false
+        //    while preserving autoTranscribe=true on disk.
+        expect(await c.setActiveAsrProfile(localProfile.id), isTrue);
+        expect(c.asrEnabled, isFalse);
+        expect(c.asrProfilesDocument.autoTranscribe, isTrue);
+        expect((await harness.store.load()).autoTranscribe, isTrue);
+
+        // 2) Switching to Cloud profile whose probe fails preserves health=failed
+        //    and the HTTP 500 detail instead of overwriting with "Stopped".
+        server.healthStatus = 500;
+        server.modelsStatus = 500;
+        expect(await c.setActiveAsrProfile(cloudProfile.id), isTrue);
+        expect(c.asrEnabled, isFalse);
+        expect(harness.service.health.value, AsrServiceHealth.failed);
+        expect(harness.service.healthDetail.value, isNotNull);
+        expect(harness.service.healthDetail.value, isNot('已停止'));
+
+        // 3) testAsrProfile succeeding for active profile clears failed health -> stopped.
+        server.healthStatus = 200;
+        server.modelsStatus = 200;
+        server.transcriptionStatus = 200;
+        server.transcriptionText = (_) => '测试通过';
+        final testResult = await c.testAsrProfile(cloudProfile);
+        expect(
+          testResult.kind,
+          AsrTranscriptionTestKind.success,
+          reason: testResult.message,
+        );
+        expect(harness.service.health.value, AsrServiceHealth.stopped);
+      },
+    );
   });
 }
 
 // ── 测试脚手架 ──────────────────────────────────────────────────────────
+
+class _ReadyLocalModelStore extends TranscriptionModelStore {
+  _ReadyLocalModelStore(this.readyIds, this.dirPath);
+
+  final Set<String> readyIds;
+  final String dirPath;
+
+  @override
+  Future<Directory?> readyDirectory(TranscriptionModel model) async =>
+      readyIds.contains(model.id) ? Directory(dirPath) : null;
+}
 
 Future<
   ({AsrService service, AsrProfileStore store, MemoryAsrSecretBundleStore memory})
@@ -2206,6 +2613,7 @@ Future<
   FakeAsrServer server, {
   required String? activeId,
   String? secret = 'sk-integration',
+  Set<String> readyLocalModels = const <String>{},
 }) async {
   final stamp = DateTime.now().microsecondsSinceEpoch;
   final profilesFile = File(
@@ -2250,6 +2658,9 @@ Future<
       ],
     ),
   );
+  final modelStore = readyLocalModels.isEmpty
+      ? null
+      : _ReadyLocalModelStore(readyLocalModels, _settingsDir.path);
   final service = AsrService.forTesting(
     settingsLoader: () async => const AsrSettings(),
     settingsSaver: (_) async {},
@@ -2257,6 +2668,7 @@ Future<
     profileStore: store,
     profileTransaction: AsrProfileTransaction(profileStore: store),
     profileSecretStore: memory,
+    transcriptionModelStore: modelStore,
     pcmPort: 1,
     logSink: (_) {},
   );
@@ -2530,6 +2942,12 @@ class _FakeBle extends BleService {
 
   void emitFileDone() =>
       _emit(_packet(RxCmd.transportType, RxCmd.fileDoneId));
+
+  void emitConnection(bool connected) {
+    connectedFlag = connected;
+    if (_closed || _connection.isClosed) return;
+    _connection.add(connected);
+  }
 }
 
 /// ASR 客户端的替身：只记账、不联网；事件由测试显式注入。

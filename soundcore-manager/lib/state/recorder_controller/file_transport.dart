@@ -840,6 +840,12 @@ extension _RecorderControllerFileTransport on RecorderController {
     // same applies while a dropped App take may still be open.
     if (_disposed ||
         _autoTransferRunning ||
+        _downloadAndTranscribeRunning ||
+        _batchTranscriptionRunning ||
+        _wifiPrepareToken != null ||
+        _wifiContinuePendingRun != null ||
+        _wifiContinueBusyRun != null ||
+        _wifiResumeTransferRunning ||
         recordingPaused ||
         deviceTakeMayBeOpen) {
       return;
@@ -918,6 +924,7 @@ extension _RecorderControllerFileTransport on RecorderController {
   /// Other unexported device files are left untouched for the user.
   Future<void> _autoTransferMissingFiles({bool forAutoDelete = false}) async {
     if (_disposed || _autoTransferRunning) return;
+    if (_downloadAndTranscribeRunning || _batchTranscriptionRunning) return;
     if (_wavCleanupRunning) return;
     if (!autoRealtime && !forAutoDelete) return;
     if (_loadingFileListPages || downloadingFileId != null) return;
@@ -929,7 +936,14 @@ extension _RecorderControllerFileTransport on RecorderController {
         realtimeState.active) {
       return;
     }
-    if (isWifiExportSession || isExporting) return;
+    if (isWifiExportSession ||
+        isExporting ||
+        _wifiPrepareToken != null ||
+        _wifiContinuePendingRun != null ||
+        _wifiContinueBusyRun != null ||
+        _wifiResumeTransferRunning) {
+      return;
+    }
     if (phase == AppPhase.connecting || phase == AppPhase.busy) return;
 
     _autoTransferRunning = true;
@@ -1150,6 +1164,12 @@ extension _RecorderControllerFileTransport on RecorderController {
   bool _shouldYieldAutoTransfer({bool forAutoDelete = false}) =>
       _disposed ||
       _autoTransferYieldRequested ||
+      _downloadAndTranscribeRunning ||
+      _batchTranscriptionRunning ||
+      _wifiPrepareToken != null ||
+      _wifiContinuePendingRun != null ||
+      _wifiContinueBusyRun != null ||
+      _wifiResumeTransferRunning ||
       (!autoRealtime && !forAutoDelete) ||
       (forAutoDelete && !autoDeleteDeviceRecordings) ||
       !connected ||
@@ -1193,7 +1213,12 @@ extension _RecorderControllerFileTransport on RecorderController {
       ...logs,
     ].take(80).toList();
     _acceptDeviceInfo = false;
+    _awaitingReconnectSerialVerification = false;
     _expectedReconnectSerial = null;
+    connected = false;
+    final verify = _reconnectSerialVerificationCompleter;
+    _reconnectSerialVerificationCompleter = null;
+    if (verify != null && !verify.isCompleted) verify.complete(false);
     final savedDevice = _connectSavedDeviceBackup;
     if (savedDevice != null) {
       lastKnownDevice = savedDevice;
@@ -1211,19 +1236,25 @@ extension _RecorderControllerFileTransport on RecorderController {
     _infoDeviceId = null;
     _setError(M.deviceSerialMismatch);
     _scheduleDevicePersist();
-    unawaited(_teardownMismatchedLink());
+    final teardown = _teardownMismatchedLink();
+    _serialMismatchTeardown = teardown;
+    unawaited(teardown);
     notifyListeners();
   }
 
   Future<void> _teardownMismatchedLink() async {
-    await forceDisconnect();
-    if (_disposed) return;
-    // The in-flight refreshInfo/_send command that delivered the mismatched
-    // device_info may complete during teardown and clear the error on its
-    // success path; re-assert the mismatch error once the link is down so it
-    // is the message the user sees.
-    _setError(M.deviceSerialMismatch);
-    notifyListeners();
+    try {
+      await forceDisconnect();
+      if (_disposed) return;
+      // The in-flight refreshInfo/_send command that delivered the mismatched
+      // device_info may complete during teardown and clear the error on its
+      // success path; re-assert the mismatch error once the link is down so it
+      // is the message the user sees.
+      _setError(M.deviceSerialMismatch);
+      notifyListeners();
+    } finally {
+      _serialMismatchTeardown = null;
+    }
   }
 
   void _onPacket(DecodedPacket p) {
@@ -1254,8 +1285,11 @@ extension _RecorderControllerFileTransport on RecorderController {
       // both explicit; the rxSeq baseline rejects packets received during
       // the connect handshake.
       final rxSeq = p.rxSeq;
+      final verifyingReconnectInfo =
+          _awaitingReconnectSerialVerification &&
+          p.cmdId == RxCmd.deviceInfoId;
       if (infoFamily &&
-          (!connected ||
+          ((!connected && !verifyingReconnectInfo) ||
               !_acceptDeviceInfo ||
               (rxSeq != null && rxSeq <= _deviceInfoRxBaseline))) {
         return;
@@ -1287,6 +1321,27 @@ extension _RecorderControllerFileTransport on RecorderController {
             parsed.serialNumber.trim().toLowerCase() !=
                 expectedSerial.trim().toLowerCase()) {
           _handleReconnectSerialMismatch(parsed, expectedSerial);
+          return;
+        }
+        if (verifyingReconnectInfo) {
+          // Verification passed (matching or empty reported serial). Record
+          // the parsed snapshot and wake `connect()`, which publishes
+          // `connected = true`, updates `lastKnownDevice` and persists
+          // `bound_device.json` atomically before continuing post-connect work.
+          _awaitingReconnectSerialVerification = false;
+          _expectedReconnectSerial = null;
+          info = parsed;
+          _infoDeviceId = _currentDeviceId;
+          final hex = info?.rawHex ?? '';
+          if (hex.isNotEmpty) {
+            logs = [
+              'DEVINFO ${hex.length > 120 ? '${hex.substring(0, 120)}…' : hex}',
+              ...logs,
+            ].take(80).toList();
+          }
+          final verify = _reconnectSerialVerificationCompleter;
+          _reconnectSerialVerificationCompleter = null;
+          if (verify != null && !verify.isCompleted) verify.complete(true);
           return;
         }
         info = parsed;

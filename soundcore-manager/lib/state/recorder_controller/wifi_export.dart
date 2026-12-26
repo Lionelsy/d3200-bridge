@@ -443,6 +443,27 @@ extension _RecorderControllerWifiExport on RecorderController {
           notifyListeners();
         }
       }
+      if (_liveProcessing ||
+          recording ||
+          recordingPaused ||
+          deviceTakeMayBeOpen ||
+          downloadingFileId != null ||
+          _bleBatchDownloadRunning ||
+          !_ble.isConnected) {
+        _pendingExportTargets = [];
+        _setError(
+          (_liveProcessing || recording || recordingPaused)
+              ? M.saveBeforeExport
+              : deviceTakeMayBeOpen
+              ? M.blockedTakeUnknown
+              : !_ble.isConnected
+              ? M.connectBleFirst
+              : M.blockedTransferBusy,
+        );
+        phase = connected ? AppPhase.ready : AppPhase.idle;
+        notifyListeners();
+        return;
+      }
       final ep = await _wifi.openSoftAp(
         onConfigured: () async {
           if (!current()) return;

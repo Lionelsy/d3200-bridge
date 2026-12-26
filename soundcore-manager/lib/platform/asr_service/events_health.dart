@@ -31,6 +31,41 @@ extension _AsrServiceEventsHealth on AsrService {
     _setDetail(_failedHealthDetail(reason));
   }
 
+  void _restoreProbeFailure(AsrServiceHealth health, String? detail) {
+    if (_events.isClosed || _started) return;
+    if (health != AsrServiceHealth.failed &&
+        health != AsrServiceHealth.unavailable) {
+      return;
+    }
+    _setHealth(health);
+    _setDetail(detail);
+  }
+
+  void _clearFailedHealthForProfile(String profileId) {
+    if (_events.isClosed || _shuttingDown) return;
+    if (_profileUnsupportedSchema ||
+        _profileCorrupt ||
+        _profileBlocked ||
+        _secretSavePending) {
+      return;
+    }
+    final active = _runtimeActiveProfile;
+    if (active == null || active.id != profileId) return;
+    final current = _health.value;
+    if (current != AsrServiceHealth.failed &&
+        current != AsrServiceHealth.unavailable) {
+      return;
+    }
+    _autoDowngradeToBatch = false;
+    _setHealth(AsrServiceHealth.stopped);
+    final l = AppL10n.current;
+    if (AsrLocalEngineProfile.matches(active)) {
+      _setDetail(l.asrHealthAvailable(l.asrConfigModeBatch));
+    } else {
+      _setDetail(l.asrHealthNotEnabled);
+    }
+  }
+
   // ── Session callbacks (called from _TakeSession) ─────────────────────
 
   void _sessionReady(_TakeSessionHandle session) {

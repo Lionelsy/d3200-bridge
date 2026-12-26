@@ -12,6 +12,7 @@
 //  - anything unproven is held or dropped, never guessed.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -277,8 +278,40 @@ void main() {
     final ble = _FakeBle();
     final c = _controller(ble);
     final fileId = _newFileId();
+    // Complete a real ECDH handshake and send a keyed 1A/07 head so
+    // `resumeCurrentFile()` succeeds in-place (keeping `resumedSession == false`,
+    // matching real hardware short-pause behavior where `_appTake.paused` is
+    // the sole auto-delete veto).
+    c.encryptReady = false;
+    expect(await c.establishEncryptSession(), isTrue);
+    final fileKey = Uint8List.fromList(List<int>.generate(32, (i) => i + 1));
+    final nonce = Uint8List.fromList(List<int>.generate(16, (i) => 0x10 + i));
+    final sessionNonce = Uint8List.fromList(
+      List<int>.generate(16, (i) => 0x20 + i),
+    );
 
-    await _beginTake(c, ble, fileId: fileId);
+    ble.deviceInfoRecording = false;
+    await c.startRecord();
+    expect(ble.startCalls, 1, reason: 'App start is sent after a clean probe');
+    ble.emitRecordStatus(fileId);
+    await _until(
+      () => c.realtimeState.active && c.realtimeState.fileId == fileId,
+      reason: 'realtime stream for $fileId',
+    );
+    ble.emitKeyedHead(
+      fileId: fileId,
+      fileKey: fileKey,
+      nonce: nonce,
+      sessionNonce: sessionNonce,
+    );
+    for (final seq in const [0, 1, 2]) {
+      ble.emitEncryptedSlice(seq, fileKey: fileKey, nonce: nonce);
+      await Future<void>.delayed(Duration.zero);
+    }
+    await _until(
+      () => c.realtimeState.bytesReceived == 3 * 160,
+      reason: 'bytesReceived == 480 before pause',
+    );
     await c.pauseRecord();
     ble.emitStatus(2);
     await _until(() => c.recordingPaused, reason: 'paused');
@@ -290,11 +323,16 @@ void main() {
     await c.resumeRecord();
     ble.emitStatus(1);
     await _until(() => c.recording && !c.recordingPaused, reason: 'resumed');
+    expect(c.realtimeState.active, isTrue);
+    expect(c.realtimeState.resumedSession, isFalse);
 
-    // Feed promptly: slices cancel the pause settle timer, exactly like the
-    // device's real stream. The remaining bytes stay byte-exact for the
-    // manifest, so every other delete precondition is satisfied.
-    await _feed(c, ble, const [3, 4, 5]);
+    // Feed promptly after the in-place short-pause re-arm. The remaining bytes
+    // stay byte-exact for the manifest, so every other delete precondition is
+    // satisfied.
+    for (final seq in const [3, 4, 5]) {
+      ble.emitEncryptedSlice(seq, fileKey: fileKey, nonce: nonce);
+      await Future<void>.delayed(Duration.zero);
+    }
     await _until(
       () => c.realtimeState.bytesReceived == 6 * 160,
       reason: 'bytesReceived == 960 after the resumed slices',
@@ -3329,6 +3367,7 @@ class _FakeBle extends FakeBleServiceBase {
   /// requests get an answer: the auto-delete confirmation list is the first
   /// inventory that is allowed to prove the id is gone.
   bool _deleteSeen = false;
+  Uint8List? _ecdhSessionKey;
 
   @override
   Stream<List<ScannedDevice>> get scanResults => const Stream.empty();
@@ -3340,6 +3379,36 @@ class _FakeBle extends FakeBleServiceBase {
   Future<void> writeCommand(List<int> frame) async {
     if (!connectedFlag) throw StateError('未连接');
     writes.add(List<int>.from(frame));
+    if (frame.length >= 9 + 65 &&
+        frame[5] == RxCmd.encryptType &&
+        frame[6] == RxCmd.encryptHandshakeId) {
+      final appPublicKey = Uint8List.fromList(frame.sublist(9, 74));
+      final device = DeviceCrypto();
+      final devicePublicKey = device.ensureKeyPair();
+      final shared = device.computeEcdhShared(appPublicKey) ?? Uint8List(32);
+      _ecdhSessionKey = DeviceCrypto.hkdfSha256(
+        ikm: shared,
+        salt: Uint8List.fromList(const [1, 2, 3]),
+        info: Uint8List.fromList(const [1, 2, 3]),
+        length: 32,
+      );
+      final raw = Uint8List(106);
+      raw.setRange(9, 74, devicePublicKey);
+      raw.setRange(74, 106, shared);
+      Timer.run(() {
+        if (packetController.isClosed) return;
+        packetController.add(
+          DecodedPacket(
+            raw: raw,
+            statusByte: 1,
+            cmdType: RxCmd.encryptType,
+            cmdId: RxCmd.encryptHandshakeId,
+            payload: shared,
+          ),
+        );
+      });
+      return;
+    }
     if (_sameFrame(frame, DeviceCommands.getDeviceInfo())) {
       final recording = deviceInfoRecording;
       if (recording != null) {
@@ -3521,6 +3590,86 @@ class _FakeBle extends FakeBleServiceBase {
         statusByte: 1,
         cmdType: 0x1A,
         cmdId: 0x08,
+        payload: Uint8List(0),
+      ),
+    );
+  }
+
+  void emitKeyedHead({
+    required int fileId,
+    required Uint8List fileKey,
+    required Uint8List nonce,
+    required Uint8List sessionNonce,
+    int fileSize = 0,
+  }) {
+    final sessionKey = _ecdhSessionKey;
+    if (sessionKey == null || sessionKey.length != 32) {
+      throw StateError('ECDH handshake must complete before emitKeyedHead');
+    }
+    final material = Uint8List.fromList([
+      ...utf8.encode(DeviceCrypto.fileKeyMagic),
+      ...fileKey,
+    ]);
+    final wrapped = DeviceCrypto.aesCtrDecrypt(
+      data: material,
+      key: sessionKey,
+      iv: sessionNonce,
+    )!;
+    final payload = Uint8List(87);
+    payload.setRange(0, 4, u32Le(fileId));
+    payload.setRange(4, 8, u32Le(fileSize));
+    payload.setRange(8, 24, nonce);
+    payload.setRange(24, 70, wrapped);
+    payload.setRange(70, 86, sessionNonce);
+    payload[86] = 0;
+    final total = 10 + payload.length;
+    final body = <int>[
+      0x09,
+      0xFF,
+      0x00,
+      0x00,
+      0x01,
+      RxCmd.transportType,
+      RxCmd.fileHeadId,
+      total & 0xFF,
+      (total >> 8) & 0xFF,
+      ...payload,
+    ];
+    final checksum = body.fold<int>(0, (sum, b) => (sum + b) & 0xFF);
+    final raw = Uint8List.fromList([...body, checksum]);
+    packetController.add(
+      DecodedPacket(
+        raw: raw,
+        statusByte: 1,
+        cmdType: RxCmd.transportType,
+        cmdId: RxCmd.fileHeadId,
+        payload: payload,
+      ),
+    );
+  }
+
+  void emitEncryptedSlice(
+    int seq, {
+    required Uint8List fileKey,
+    required Uint8List nonce,
+    int fill = 0xbc,
+  }) {
+    final plain = Uint8List(160);
+    plain[0] = fill;
+    final cipher = AesCtrStreamDecrypt(
+      fileKey: fileKey,
+      nonce: nonce,
+    ).decryptChunk(plain, seq)!;
+    final raw = Uint8List(9 + 4 + 1 + 160);
+    raw.setRange(9, 13, u32Le(seq));
+    raw[13] = 0;
+    raw.setRange(14, 174, cipher);
+    packetController.add(
+      DecodedPacket(
+        raw: raw,
+        statusByte: 1,
+        cmdType: RxCmd.transportType,
+        cmdId: RxCmd.fileSliceId,
         payload: Uint8List(0),
       ),
     );

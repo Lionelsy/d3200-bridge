@@ -108,6 +108,14 @@ extension _RecorderControllerDeviceDelete on RecorderController {
       );
       return;
     }
+    if (s.finalizeReason == 'recording_paused' &&
+        ((_resumeInFlight && _resumePendingTake?.token == take.token) ||
+            (recording && !recordingPaused))) {
+      // `resumeRecord` is explicitly finalizing the stale paused stream in
+      // order to reopen it via `listFiles` + `startForFile`; keep `_appTake`
+      // and `_resumeHint` intact for that live resume.
+      return;
+    }
     final id = s.fileId;
     // A final for a background/backlog stream (pre-start resume, or an older
     // file the device replayed before its 1A06) does not end this take.

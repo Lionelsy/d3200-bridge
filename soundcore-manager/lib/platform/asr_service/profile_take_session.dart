@@ -258,8 +258,27 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     _localSegmenter = segmenter;
     if (pending.isNotEmpty) {
       segmenter.addPcm16(pending);
+      if (_paused) segmenter.flush();
     }
     service._sessionReady(this);
+  }
+
+  /// Updates non-launch local engine options (such as per-request context,
+  /// `offlineModelId`, `downloadSource`, or timeouts) in place without
+  /// aborting the live session or discarding buffered speech.
+  void updateLocalNonLaunchProfile(AsrProfile updated) {
+    final source = _localEngineSourceProfile;
+    if (source == null || source.id != updated.id) return;
+    _localEngineSourceProfile = updated;
+    final token = AsrLocalEngineProfile.tokenOf(profile);
+    final mergedOptions = Map<String, Object?>.from(updated.options);
+    if (token != null && token.isNotEmpty) {
+      mergedOptions[AsrLocalEngineOptions.optionLocalEngineToken] = token;
+    }
+    profile = updated.copyWith(
+      baseUrl: profile.baseUrl,
+      options: mergedOptions,
+    );
   }
 
   void _onLocalDraft(Uint8List pcm16) {
@@ -1074,6 +1093,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     _reconnectTimer = null;
     if (_localStreamMode) {
       _dropLocalDraft(emitCommitted: true);
+      _localSegmenter?.flush();
       return;
     }
     if (!_lfasrBatchMode && !_batchMode) {

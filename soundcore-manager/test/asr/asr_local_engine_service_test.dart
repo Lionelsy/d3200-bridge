@@ -15,6 +15,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/asr_config.dart';
 import 'package:anker_recorder/platform/asr_profile.dart';
@@ -28,16 +29,20 @@ import 'package:anker_recorder/platform/transcription_engine_service.dart';
 import 'package:anker_recorder/platform/transcription_model_catalog.dart';
 import 'package:anker_recorder/platform/transcription_model_store.dart';
 import 'package:anker_recorder/platform/transcription_presets.dart';
+import 'package:anker_recorder/protocol/commands.dart';
+import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/state/asr_profile_store.dart';
 import 'package:anker_recorder/state/hotword_store.dart';
-import 'package:anker_recorder/state/recording.dart';
+import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/state/asr_profile_transaction.dart';
 import 'package:anker_recorder/state/asr_secret_save_journal.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show Locale;
 import 'package:path/path.dart' as p;
 
+import '../support/app_test_root.dart';
 import '../support/asr_fakes.dart';
+import '../support/fake_ble_service_base.dart';
 
 const String _testToken = 'local-engine-test-token-0123456789abcdef';
 const String _fakeModelDirectory = '/tmp/d3200-fake-model/model';
@@ -150,12 +155,16 @@ class _EngineRig {
     bool spawnFails = false,
     int maxRestartAttempts = 5,
     Duration retryBase = const Duration(milliseconds: 1),
+    Duration inFlightSwitchGrace =
+        TranscriptionEngineService.defaultInFlightSwitchGrace,
+    Future<void> Function(int launchIndex, List<String> args)? onLaunch,
   }) : platform = _FakePlatform() {
     var tokenIndex = 0;
     engine = TranscriptionEngineService.forTesting(
       launcher: (args) async {
         final launchIndex = launches.length;
         launches.add(List<String>.of(args));
+        if (onLaunch != null) await onLaunch(launchIndex, args);
         if (spawnFails) throw StateError('spawn failed');
         if (readyGate != null) await readyGate;
         final delay = readyDelay;
@@ -184,6 +193,7 @@ class _EngineRig {
       readyTimeout: readyTimeout,
       stableRun: const Duration(seconds: 30),
       maxRestartAttempts: maxRestartAttempts,
+      inFlightSwitchGrace: inFlightSwitchGrace,
       logSink: logs.add,
       tokenFactory: () {
         if (tokens == null) return token;
@@ -392,6 +402,9 @@ Future<_ServiceEnv> _boot({
   int localEngineWholeFileMaxBytes =
       AsrService.defaultLocalEngineWholeFileMaxBytes,
   Duration engineRetryBase = const Duration(milliseconds: 1),
+  Duration inFlightSwitchGrace =
+      TranscriptionEngineService.defaultInFlightSwitchGrace,
+  Future<void> Function(int launchIndex, List<String> args)? onEngineLaunch,
   AsrHttpClient? httpClient,
 }) async {
   final tempDir = await Directory.systemTemp.createTemp(
@@ -442,6 +455,8 @@ Future<_ServiceEnv> _boot({
       spawnFails: engineSpawnFails,
       maxRestartAttempts: engineMaxRestartAttempts,
       retryBase: engineRetryBase,
+      inFlightSwitchGrace: inFlightSwitchGrace,
+      onLaunch: onEngineLaunch,
     );
     engine = rig.engine;
   }
@@ -2455,7 +2470,7 @@ void main() {
       },
     );
 
-    test('whole-file local transcription failure returns an explicit marker and notice', () async {
+    test('whole-file local transcription failure throws AsrLocalProfileException instead of returning failure marker', () async {
       final env = await _boot(
         retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
       );
@@ -2466,19 +2481,20 @@ void main() {
       expect(open.isReady, isTrue);
       final notices = <String>[];
       final progress = <double>[];
-      final text = await open.client!.transcribePcm16k(
-        pcm16(5000, sampleRate: 16000),
-        AsrLocalPcmCallbacks(
-          onProgress: progress.add,
-          isCancelled: () => false,
-          verifyUnchanged: () async {},
-          onNotice: notices.add,
+      await expectLater(
+        () => open.client!.transcribePcm16k(
+          pcm16(5000, sampleRate: 16000),
+          AsrLocalPcmCallbacks(
+            onProgress: progress.add,
+            isCancelled: () => false,
+            verifyUnchanged: () async {},
+            onNotice: notices.add,
+          ),
         ),
+        throwsA(isA<AsrLocalProfileException>()),
       );
 
-      expect(text, _zh.settingsAsrLocalPartialFailedSegment);
-      expect(notices, <String>['settingsAsrLocalPartialNotice']);
-      expect(progress, <double>[0, 1]);
+      expect(notices, isEmpty);
       expect(env.server.inferenceRequests, 1);
     });
   });
@@ -3884,4 +3900,555 @@ void main() {
       },
     );
   });
+
+  group('Wave 2 regressions (Items 1, 2, 4, 6, 14)', () {
+    test(
+      'Item 1 (pause flush): pauseTake flushes buffered speech immediately and stopTake releases keepReady',
+      () async {
+        final tap = await FakePcmTap.start();
+        final env = await _boot(
+          tap: tap,
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+        );
+        addTearDown(env.dispose);
+        env.server.transcriptionText = (_) => '暂停前最后一句';
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+
+        final events = <AsrEvent>[];
+        final sub = env.service.events.listen(events.add);
+        addTearDown(sub.cancel);
+
+        env.service.startTake(1001, fileId: 1001);
+        await tap.waitForClients(1);
+        await waitUntil(
+          () => env.service.health.value == AsrServiceHealth.ready,
+          reason: 'live take helper started',
+        );
+        expect(env.engine.keepReadyDuringRecording, isTrue);
+
+        // Write 1.5 s of speech (below normal segmenter commit threshold so it
+        // sits buffered until pauseTake flushes _localSegmenter).
+        await tap.write(_speechPcm(milliseconds: 1500));
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+
+        env.service.pauseTake(1001);
+        await waitUntil(
+          () => events.any(
+            (e) =>
+                e.takeToken == 1001 &&
+                e.isPartial &&
+                (e.text?.contains('暂停前最后一句') ?? false),
+          ),
+          reason: 'pauseTake must flush _localSegmenter so pre-pause speech is transcribed',
+        );
+        expect(env.server.inferenceBatches, isNotEmpty);
+
+        env.service.stopTake(1001);
+        await waitUntil(
+          () => !env.engine.keepReadyDuringRecording,
+          reason: 'stopTake releases keepReadyDuringRecording',
+        );
+      },
+    );
+
+    test(
+      'Item 2 (multi-chunk): all-chunk failure throws AsrLocalProfileException while partial-chunk failure keeps marker + notice',
+      () async {
+        // Force multi-chunk by capping whole-file limit below 35 s PCM
+        // (minLocalChunkSeconds is 30 s, so 35 s splits into 30 s + 5 s = 2 chunks).
+        final env = await _boot(
+          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+          localEngineWholeFileMaxBytes: 32000,
+          profile: _localProfile(chunkSeconds: 30),
+        );
+        addTearDown(env.dispose);
+        await env.service.loadSettings();
+
+        // 1) All chunks fail -> throws AsrLocalProfileException, zero notices.
+        env.server.transcriptionStatus = 500;
+        final openAllFail = await env.service.openLocalTranscription();
+        expect(openAllFail.isReady, isTrue);
+        final allFailNotices = <String>[];
+        await expectLater(
+          () => openAllFail.client!.transcribePcm16k(
+            pcm16(35000, sampleRate: 16000),
+            AsrLocalPcmCallbacks(
+              onProgress: (_) {},
+              isCancelled: () => false,
+              verifyUnchanged: () async {},
+              onNotice: allFailNotices.add,
+            ),
+          ),
+          throwsA(isA<AsrLocalProfileException>()),
+        );
+        expect(allFailNotices, isEmpty);
+
+        // 2) First chunk succeeds, remaining fail -> keeps failedMarker + notice.
+        env.server.transcriptionStatus = null;
+        var chunkIndex = 0;
+        env.server.transcriptionStatusFor = (_) => ++chunkIndex == 1 ? 200 : 500;
+        env.server.transcriptionText = (_) => '第一分块成功';
+        final openPartial = await env.service.openLocalTranscription();
+        expect(openPartial.isReady, isTrue);
+        final partialNotices = <String>[];
+        final partialText = await openPartial.client!.transcribePcm16k(
+          pcm16(35000, sampleRate: 16000),
+          AsrLocalPcmCallbacks(
+            onProgress: (_) {},
+            isCancelled: () => false,
+            verifyUnchanged: () async {},
+            onNotice: partialNotices.add,
+          ),
+        );
+        expect(partialText, contains('第一分块成功'));
+        expect(partialText, contains(_zh.settingsAsrLocalPartialFailedSegment));
+        expect(partialNotices, <String>['settingsAsrLocalPartialNotice']);
+      },
+    );
+
+    test(
+      'Item 4a: offline ensureReady on dedicated offlineModelId retries once against primaryModelId when superseded by live take',
+      () async {
+        final tap = await FakePcmTap.start();
+        final whisperLaunchStarted = Completer<void>();
+        final releaseWhisperLaunch = Completer<void>();
+        final env = await _boot(
+          tap: tap,
+          profile: _localProfile(
+            modelId: 'qwen3-asr-0.6b-8bit',
+            extraOptions: const <String, Object?>{
+              AsrLocalEngineOptions.optionOfflineModelId:
+                  'whisper-large-v3-asr-8bit',
+            },
+          ),
+          onEngineLaunch: (index, args) async {
+            if (_argValue(args, '--model') ==
+                '/tmp/d3200-fake-model/whisper-large-v3') {
+              if (!whisperLaunchStarted.isCompleted) {
+                whisperLaunchStarted.complete();
+              }
+              await releaseWhisperLaunch.future;
+            }
+          },
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+        );
+        addTearDown(env.dispose);
+        env.fakeModel!.enforceReadyIds = true;
+        env.fakeModel!.markReady(
+          'qwen3-asr-0.6b-8bit',
+          path: '/tmp/d3200-fake-model/qwen-0.6b',
+        );
+        env.fakeModel!.markReady(
+          'whisper-large-v3-asr-8bit',
+          path: '/tmp/d3200-fake-model/whisper-large-v3',
+        );
+        env.server.transcriptionText = (_) => '回退主模型离线成功';
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+
+        // Start offline open on Whisper; pause it mid-launch.
+        final offlineOpenFuture = env.service.openLocalTranscription();
+        await whisperLaunchStarted.future;
+
+        // Live take starts and claims the engine on primaryModelId (superseding
+        // the pending Whisper cold-start).
+        env.service.startTake(1004, fileId: 1004);
+        await tap.waitForClients(1);
+        releaseWhisperLaunch.complete();
+
+        final open = await offlineOpenFuture;
+        expect(
+          open.isReady,
+          isTrue,
+          reason: 'superseded offline open must retry once against primaryModelId',
+        );
+        final text = await open.client!.upload(
+          buildWav16k(buildAsrTestPcm16k()),
+        );
+        expect(text, '回退主模型离线成功');
+        expect(
+          _argValue(env.rig!.launches.last, '--model'),
+          '/tmp/d3200-fake-model/qwen-0.6b',
+        );
+
+        env.service.stopTake(1004);
+        await waitUntil(() => !env.engine.keepReadyDuringRecording);
+      },
+    );
+
+    test(
+      'Item 4b: live take waits up to inFlightSwitchGrace for active offline request, or preempts cleanly as cancelled when grace expires',
+      () async {
+        // Part 1: Offline finishes within inFlightSwitchGrace -> succeeds cleanly
+        // before helper switches to live model.
+        final tap1 = await FakePcmTap.start();
+        final env1 = await _boot(
+          tap: tap1,
+          inFlightSwitchGrace: const Duration(milliseconds: 500),
+          profile: _localProfile(
+            modelId: 'qwen3-asr-0.6b-8bit',
+            extraOptions: const <String, Object?>{
+              AsrLocalEngineOptions.optionOfflineModelId:
+                  'whisper-large-v3-asr-8bit',
+            },
+          ),
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+        );
+        addTearDown(env1.dispose);
+        env1.fakeModel!.enforceReadyIds = true;
+        env1.fakeModel!.markReady(
+          'qwen3-asr-0.6b-8bit',
+          path: '/tmp/d3200-fake-model/qwen-0.6b',
+        );
+        env1.fakeModel!.markReady(
+          'whisper-large-v3-asr-8bit',
+          path: '/tmp/d3200-fake-model/whisper-large-v3',
+        );
+        final offlineHit = Completer<void>();
+        final releaseOffline = Completer<void>();
+        env1.server.transcriptionGate = (upload) async {
+          if (upload.headers['x-d3200-priority']?.contains('offline') == true) {
+            if (!offlineHit.isCompleted) offlineHit.complete();
+            await releaseOffline.future;
+          }
+        };
+        env1.server.transcriptionText = (_) => '宽限期内完成';
+        await env1.service.loadSettings();
+        env1.service.startLocalEngineOnDemand();
+
+        final open1 = await env1.service.openLocalTranscription();
+        expect(open1.isReady, isTrue);
+        final offlineFuture = open1.client!.transcribePcm16k(
+          pcm16(2000, sampleRate: 16000),
+          AsrLocalPcmCallbacks(
+            onProgress: (_) {},
+            isCancelled: () => false,
+            verifyUnchanged: () async {},
+            onNotice: (_) {},
+          ),
+        );
+        await offlineHit.future;
+        expect(env1.engine.inFlightRequests, 1);
+
+        // Live take starts while Whisper offline request is in flight.
+        env1.service.startTake(1005, fileId: 1005);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        // Still waiting inside grace window: Whisper process not killed yet.
+        expect(env1.rig!.processes.first.kills, isEmpty);
+
+        // Release offline response within grace -> succeeds cleanly, then live switches!
+        releaseOffline.complete();
+        expect(await offlineFuture, '宽限期内完成');
+        await waitUntil(
+          () => env1.rig!.launches.length == 2,
+          reason: 'helper switches to live primary model after offline drains',
+        );
+        expect(
+          _argValue(env1.rig!.launches.last, '--model'),
+          '/tmp/d3200-fake-model/qwen-0.6b',
+        );
+        env1.service.stopTake(1005);
+        await waitUntil(() => !env1.engine.keepReadyDuringRecording);
+
+        // Part 2: Offline exceeds short inFlightSwitchGrace -> preempted cleanly
+        // as AsrRequestCancelledException (NOT error) before killing helper.
+        final tap2 = await FakePcmTap.start();
+        final env2 = await _boot(
+          tap: tap2,
+          inFlightSwitchGrace: const Duration(milliseconds: 60),
+          profile: _localProfile(
+            modelId: 'qwen3-asr-0.6b-8bit',
+            extraOptions: const <String, Object?>{
+              AsrLocalEngineOptions.optionOfflineModelId:
+                  'whisper-large-v3-asr-8bit',
+            },
+          ),
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+        );
+        addTearDown(env2.dispose);
+        env2.fakeModel!.enforceReadyIds = true;
+        env2.fakeModel!.markReady(
+          'qwen3-asr-0.6b-8bit',
+          path: '/tmp/d3200-fake-model/qwen-0.6b',
+        );
+        env2.fakeModel!.markReady(
+          'whisper-large-v3-asr-8bit',
+          path: '/tmp/d3200-fake-model/whisper-large-v3',
+        );
+        final stalledHit = Completer<void>();
+        final releaseStalled = Completer<void>();
+        addTearDown(() {
+          if (!releaseStalled.isCompleted) releaseStalled.complete();
+        });
+        env2.server.transcriptionGate = (upload) async {
+          if (upload.headers['x-d3200-priority']?.contains('offline') == true) {
+            if (!stalledHit.isCompleted) stalledHit.complete();
+            await releaseStalled.future;
+          }
+        };
+        await env2.service.loadSettings();
+        env2.service.startLocalEngineOnDemand();
+
+        final open2 = await env2.service.openLocalTranscription();
+        expect(open2.isReady, isTrue);
+        final stalledFuture = open2.client!.transcribePcm16k(
+          pcm16(2000, sampleRate: 16000),
+          AsrLocalPcmCallbacks(
+            onProgress: (_) {},
+            isCancelled: () => false,
+            verifyUnchanged: () async {},
+            onNotice: (_) {},
+          ),
+        );
+        await stalledHit.future;
+        env2.service.startTake(1006, fileId: 1006);
+
+        await expectLater(
+          stalledFuture,
+          throwsA(isA<AsrRequestCancelledException>()),
+        );
+        await waitUntil(
+          () => env2.rig!.launches.length == 2,
+          reason: 'helper switches cleanly to primaryModelId after preemption',
+        );
+        env2.service.stopTake(1006);
+        await waitUntil(() => !env2.engine.keepReadyDuringRecording);
+      },
+    );
+
+    test(
+      'Item 6: setAsrEnabled(true) for local MLX fails closed when model missing and spawns once with idle=0 when live recording active',
+      () async {
+        // 1) Missing model -> fails closed without launching pcm2text.
+        final missingEnv = await _boot(modelReady: false);
+        addTearDown(missingEnv.dispose);
+        final bleMissing = _MinimalBle();
+        final cMissing = RecorderController(
+          ble: bleMissing,
+          loadPersistedState: false,
+          asrService: missingEnv.service,
+          persistedDeviceLoader: () async =>
+              (bound: false, device: null, info: null),
+          audioProfileSink: (_) async {},
+          opusSampleProbe: (_) async => OpusSampleVerdict.ok,
+        );
+        addTearDown(cMissing.dispose);
+        await cMissing.loadAsrProfiles();
+
+        await cMissing.setAsrEnabled(true);
+        expect(cMissing.asrEnabled, isFalse);
+        expect(
+          missingEnv.rig!.launches,
+          isEmpty,
+          reason: 'must fail closed without spawning helper when model missing',
+        );
+
+        // 2) Ready model + active live recording -> single spawn with --idle-timeout 0.
+        final tap = await FakePcmTap.start();
+        final readyEnv = await _boot(
+          tap: tap,
+          modelReady: true,
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+        );
+        addTearDown(readyEnv.dispose);
+        final bleReady = _MinimalBle();
+        final cReady = RecorderController(
+          ble: bleReady,
+          loadPersistedState: false,
+          asrService: readyEnv.service,
+          persistedDeviceLoader: () async =>
+              (bound: false, device: null, info: null),
+          audioProfileSink: (_) async {},
+          opusSampleProbe: (_) async => OpusSampleVerdict.ok,
+        );
+        addTearDown(cReady.dispose);
+        await cReady.loadAsrProfiles();
+        cReady
+          ..connected = true
+          ..encryptReady = true;
+        expect(await cReady.startRecord(), isTrue);
+        expect(cReady.recording, isTrue);
+
+        await cReady.setAsrEnabled(true);
+        expect(cReady.asrEnabled, isTrue);
+        await tap.waitForClients(1);
+        await waitUntil(
+          () => readyEnv.service.health.value == AsrServiceHealth.ready,
+          reason: 'local engine ready for live take',
+        );
+        expect(
+          readyEnv.rig!.launches,
+          hasLength(1),
+          reason: 'must spawn pcm2text ONCE, never double-spawn 120 then 0',
+        );
+        expect(
+          _argValue(readyEnv.rig!.launches.single, '--idle-timeout'),
+          '0',
+          reason: 'live take spawn uses --idle-timeout 0 directly',
+        );
+        await cReady.setAsrEnabled(false);
+      },
+    );
+
+    test(
+      'Item 14: editing non-launch local options (context / offlineModelId / downloadSource) mid-recording updates in-place without aborting live session',
+      () async {
+        final tap = await FakePcmTap.start();
+        final env = await _boot(
+          tap: tap,
+          profile: _localProfile(
+            modelId: 'qwen3-asr-0.6b-8bit',
+            extraOptions: const <String, Object?>{
+              AsrLocalEngineOptions.optionContext: '初始热词',
+            },
+          ),
+          tailDrain: Duration.zero,
+          finalTimeout: const Duration(seconds: 5),
+        );
+        addTearDown(env.dispose);
+        env.server.transcriptionText = (_) => '实时文本';
+        await env.service.loadSettings();
+        env.service.startLocalEngineOnDemand();
+
+        env.service.startTake(1014, fileId: 1014);
+        await tap.waitForClients(1);
+        await waitUntil(
+          () => env.service.health.value == AsrServiceHealth.ready,
+          reason: 'live take ready',
+        );
+        expect(env.rig!.launches, hasLength(1));
+
+        // Edit non-launch options mid-recording.
+        final edited = env.service.activeProfile!.copyWith(
+          options: const <String, Object?>{
+            AsrLocalEngineOptions.optionEngine:
+                AsrLocalEngineOptions.enginePcm2text,
+            AsrLocalEngineOptions.optionModelId: 'qwen3-asr-0.6b-8bit',
+            AsrLocalEngineOptions.optionIdleTimeoutSeconds:
+                AsrLocalEngineOptions.defaultIdleTimeoutSeconds,
+            AsrLocalEngineOptions.optionContext: '更新后的热词',
+            AsrLocalEngineOptions.optionOfflineModelId: 'qwen3-asr-1.7b-8bit',
+            AsrLocalEngineOptions.optionDownloadSource: 'modelscope',
+          },
+        );
+        final saved = await env.service.saveProfile(profile: edited);
+        expect(saved.ok, isTrue);
+        expect(
+          env.rig!.launches,
+          hasLength(1),
+          reason: 'non-launch edit must NOT restart pcm2text',
+        );
+        expect(env.rig!.processes.single.kills, isEmpty);
+        expect(env.engine.keepReadyDuringRecording, isTrue);
+
+        // Next speech segment uses updated context without losing the session.
+        final finalFuture = env.service.events
+            .firstWhere((e) => e.isFinal && e.takeToken == 1014)
+            .timeout(const Duration(seconds: 5));
+        await tap.write(_speechPcm());
+        await tap.drainAndWaitForReconnect();
+        env.service.stopTake(1014);
+        final finalEvent = await finalFuture;
+        expect(finalEvent.text, '实时文本');
+        expect(env.rig!.launches, hasLength(1));
+        expect(
+          env.server.inferenceBatches.last.fields['context'],
+          '更新后的热词',
+        );
+      },
+    );
+
+    test(
+      'Item 15 (partial notice end-to-end): transcribeLocalExports propagates partialNoticeCount and firstNotice from multi-chunk local MLX failure',
+      () async {
+        final appRoot = await installAppTestRoot('anker_item15_partial_');
+        addTearDown(() => removeAppTestRoot(appRoot));
+        await appRoot.exportsDir.create(recursive: true);
+        final env = await _boot(
+          retryPolicy: const AsrRetryPolicy(maxAttempts: 1),
+          localEngineWholeFileMaxBytes: 32000,
+          profile: _localProfile(chunkSeconds: 30),
+        );
+        addTearDown(env.dispose);
+        var chunkIndex = 0;
+        env.server.transcriptionStatusFor = (_) => ++chunkIndex == 1 ? 200 : 500;
+        env.server.transcriptionText = (_) => '首块成功文本';
+
+        final wavPath = p.join(appRoot.exportsDir.path, '9501_partial.wav');
+        await File(wavPath).writeAsBytes(
+          buildWav16k(pcm16(35000, sampleRate: 16000)),
+          flush: true,
+        );
+
+        final c = RecorderController(
+          ble: _MinimalBle(),
+          loadPersistedState: false,
+          asrService: env.service,
+          persistedDeviceLoader: () async =>
+              (bound: false, device: null, info: null),
+          audioProfileSink: (_) async {},
+          opusSampleProbe: (_) async => OpusSampleVerdict.ok,
+        );
+        addTearDown(c.dispose);
+        await c.loadAsrProfiles();
+        c.exportedPaths = [wavPath];
+        c.localPathsByFileId[9501] = wavPath;
+
+        final outcome = await c.transcribeLocalExports([wavPath]);
+        expect(outcome.transcribed, 1);
+        expect(outcome.unpersisted, 0);
+        expect(outcome.failed, isEmpty);
+        expect(outcome.partialNoticeCount, 1);
+        expect(outcome.firstNotice, isNotNull);
+        expect(outcome.firstNotice, isNotEmpty);
+      },
+    );
+  });
+}
+
+class _MinimalBle extends FakeBleServiceBase {
+  _MinimalBle() : super(connectedFlag: true);
+
+  @override
+  Future<void> writeCommand(List<int> frame) async {
+    final getInfo = DeviceCommands.getDeviceInfo();
+    if (frame.length == getInfo.length) {
+      var same = true;
+      for (var i = 0; i < frame.length; i++) {
+        if (frame[i] != getInfo[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        Timer.run(() {
+          if (packetController.isClosed) return;
+          final raw = Uint8List(66);
+          raw[10] = 8;
+          raw[59] = 0; // idle
+          packetController.add(
+            DecodedPacket(
+              raw: raw,
+              statusByte: 1,
+              cmdType: RxCmd.deviceInfoType,
+              cmdId: RxCmd.deviceInfoId,
+              payload: Uint8List(0),
+            ),
+          );
+        });
+      }
+    }
+  }
+
+  @override
+  Future<void> dispose() async {
+    await packetController.close();
+    await connectionController.close();
+  }
 }

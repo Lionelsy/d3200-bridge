@@ -134,6 +134,7 @@ extension AsrServiceProfiles on AsrService {
   /// existing service paths (health, switch, legacy editor) stay consistent.
   Future<void> _syncLegacySettingsFromProfiles({
     required bool publishHealth,
+    bool preserveLocalRuntime = false,
   }) async {
     final profile = _runtimeActiveProfile;
     if (profile == null) {
@@ -191,12 +192,14 @@ extension AsrServiceProfiles on AsrService {
     final changed = derived != _settings;
     _settings = derived;
     _settingsLoaded = true;
-    _endpoint = AsrLocalEngineProfile.matches(profile)
-        ? _runtimeLocalEngineEndpointFor(profile)
-        : AsrEndpoint.tryParse(derived.baseUrl);
-    if (changed) {
-      _invalidateProfileCredentials();
-      _resetTransportState();
+    if (!preserveLocalRuntime) {
+      _endpoint = AsrLocalEngineProfile.matches(profile)
+          ? _runtimeLocalEngineEndpointFor(profile)
+          : AsrEndpoint.tryParse(derived.baseUrl);
+      if (changed) {
+        _invalidateProfileCredentials();
+        _resetTransportState();
+      }
     }
     await _refreshPendingMarkerState();
     if (publishHealth && !_started && !_shuttingDown) {
@@ -1039,6 +1042,19 @@ extension AsrServiceProfiles on AsrService {
     var resolvingBlocked = false;
     var recoveredClearAndContinue = false;
     if (_profileBlocked || _secretSavePending) {
+      var journalExists = true;
+      try {
+        journalExists = await _saveJournal.exists();
+      } catch (_) {
+        journalExists = true;
+      }
+      if (!journalExists) {
+        _profileBlocked = false;
+        _secretSavePending = false;
+        _saveJournalRecord = null;
+      }
+    }
+    if (_profileBlocked || _secretSavePending) {
       AsrSecretSaveRecord? pending;
       try {
         pending = await _saveJournal.read();
@@ -1252,6 +1268,33 @@ extension AsrServiceProfiles on AsrService {
           profileId: parsed.profileId,
           forWrite: true,
         );
+        if (store != null &&
+            store.backend == AsrSecretBackend.keychain &&
+            _profileSecretStoreOverride == null) {
+          AsrSecretProbe probe;
+          try {
+            probe = await store.probe();
+          } catch (error) {
+            probe = AsrSecretProbe.unavailable('$error');
+          }
+          if (!probe.available) {
+            store = await resolveAsrSecretBundleStore(
+              profileId: updated.id,
+              override: _profileSecretStoreOverride,
+              keychainChannel: _keychainChannel,
+              probeTimeout: _keychainProbeTimeout,
+              memoryStore: _profileMemoryStores.putIfAbsent(
+                updated.id,
+                MemoryAsrSecretBundleStore.new,
+              ),
+              log: (message) =>
+                  _log('[ASR] secret backend fallback: $message'),
+            );
+            updated = updated.copyWith(
+              secretRef: _scopedRefForBackend(updated.id, store.backend),
+            );
+          }
+        }
       }
       if (store == null) {
         return AsrProfileSaveResult.error(
@@ -1391,32 +1434,69 @@ extension AsrServiceProfiles on AsrService {
         final next = nextDocument();
         _profilesDocument = next;
         _profileCorrupt = false;
-        _invalidateProfileCredentials();
-        _resetTransportState();
-        _credentialsEpoch++;
-        _preparing = null;
-        if (localLaunchChanged) {
-          await _stopLocalEngineRuntime();
-        }
-        await _syncLegacySettingsFromProfiles(publishHealth: false);
-        if (tx == AsrProfileTxResult.committed) {
+        final localNonLaunchEdit =
+            tx == AsrProfileTxResult.committed &&
+            wasActiveLocal &&
+            AsrLocalEngineProfile.matches(updated) &&
+            !localLaunchChanged;
+        if (localNonLaunchEdit) {
+          final currentRuntime = _localRuntimeProfile;
+          if (currentRuntime != null && currentRuntime.id == updated.id) {
+            final token = AsrLocalEngineProfile.tokenOf(currentRuntime);
+            final mergedOptions = Map<String, Object?>.from(updated.options);
+            if (token != null && token.isNotEmpty) {
+              mergedOptions[AsrLocalEngineOptions.optionLocalEngineToken] =
+                  token;
+            }
+            _localRuntimeProfile = updated.copyWith(
+              baseUrl: currentRuntime.baseUrl,
+              options: mergedOptions,
+            );
+            _endpoint = AsrEndpoint.tryParse(currentRuntime.baseUrl);
+          }
+          for (final session in _sessions.values) {
+            if (session is _ProfileTakeSession) {
+              session.updateLocalNonLaunchProfile(updated);
+            }
+          }
+          await _syncLegacySettingsFromProfiles(
+            publishHealth: false,
+            preserveLocalRuntime: true,
+          );
           _profileBlocked = false;
           _secretSavePending = false;
           _saveJournalRecord = null;
-        } else {
-          _profileBlocked = true;
-          _secretSavePending = true;
-        }
-        if (tx == AsrProfileTxResult.committed) {
-          if (_started && wasRuntimeActive) {
-            await _restartForNewSettings();
-          } else if (!_started) {
+          if (!_started) {
             _applyConfiguredHealth();
           }
-        } else if (_started) {
-          await _restartForNewSettings();
         } else {
-          _applyConfiguredHealth();
+          _invalidateProfileCredentials();
+          _resetTransportState();
+          _credentialsEpoch++;
+          _preparing = null;
+          if (localLaunchChanged) {
+            await _stopLocalEngineRuntime();
+          }
+          await _syncLegacySettingsFromProfiles(publishHealth: false);
+          if (tx == AsrProfileTxResult.committed) {
+            _profileBlocked = false;
+            _secretSavePending = false;
+            _saveJournalRecord = null;
+          } else {
+            _profileBlocked = true;
+            _secretSavePending = true;
+          }
+          if (tx == AsrProfileTxResult.committed) {
+            if (_started && wasRuntimeActive) {
+              await _restartForNewSettings();
+            } else if (!_started) {
+              _applyConfiguredHealth();
+            }
+          } else if (_started) {
+            await _restartForNewSettings();
+          } else {
+            _applyConfiguredHealth();
+          }
         }
         if (tx == AsrProfileTxResult.journalClearFailed) {
           return AsrProfileSaveResult.error(
@@ -1486,10 +1566,18 @@ extension AsrServiceProfiles on AsrService {
     _credentialsEpoch++;
     _preparing = null;
     await _syncLegacySettingsFromProfiles(publishHealth: false);
-    // Re-assert after sync: _refreshPendingMarkerState may have cleared the
-    // flag when a pre-mark config failure left no journal file.
-    _profileBlocked = true;
-    _secretSavePending = true;
+    // Only assert blocked when a durable pending journal exists on disk (or
+    // its existence cannot be determined). A pre-secret configFailed that
+    // cleanly cleared its journal leaves nothing unconfirmed.
+    var journalExists = false;
+    try {
+      journalExists = await _saveJournal.exists();
+    } catch (_) {
+      journalExists = true;
+    }
+    _profileBlocked = journalExists;
+    _secretSavePending = journalExists;
+    if (!journalExists) _saveJournalRecord = null;
     if (_started) {
       await _restartForNewSettings();
     } else {
@@ -1831,6 +1919,28 @@ extension AsrServiceProfiles on AsrService {
       );
     }
     if (!_profilesLoaded) await loadProfiles(publishHealth: false);
+    final l = AppL10n.current;
+    if (_profileUnsupportedSchema) {
+      return AsrProfileSaveResult.error(
+        failure: AsrProfileSaveFailure.unsupportedSchema,
+        message: l.settingsAsrProfileUnsupportedSchema,
+        document: _profilesDocument,
+      );
+    }
+    if (_profileCorrupt) {
+      return AsrProfileSaveResult.error(
+        failure: AsrProfileSaveFailure.configFailed,
+        message: l.settingsAsrProfileCorrupt,
+        document: _profilesDocument,
+      );
+    }
+    if (_profileBlocked || _secretSavePending) {
+      return AsrProfileSaveResult.error(
+        failure: AsrProfileSaveFailure.blocked,
+        message: l.settingsAsrProfileBlocked,
+        document: _profilesDocument,
+      );
+    }
     final existing = _profilesDocument.profileById(profileId);
     if (existing == null) {
       return AsrProfileSaveResult.error(
@@ -1904,6 +2014,19 @@ extension AsrServiceProfiles on AsrService {
         message: l.settingsAsrProfileNotFound,
         document: _profilesDocument,
       );
+    }
+    if (_profileBlocked || _secretSavePending) {
+      var journalExists = true;
+      try {
+        journalExists = await _saveJournal.exists();
+      } catch (_) {
+        journalExists = true;
+      }
+      if (!journalExists) {
+        _profileBlocked = false;
+        _secretSavePending = false;
+        _saveJournalRecord = null;
+      }
     }
     if (_profileBlocked || _secretSavePending) {
       AsrSecretSaveRecord? pending;

@@ -283,7 +283,7 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
               retryNeeded = true;
               _recordDeviceDeleteStatus(
                 fileId: id,
-                stage: DeviceDeleteStage.pending,
+                stage: DeviceDeleteStage.unknown,
                 reason: DeviceDeleteReason.listTimeout,
                 localCopyConfirmed: _factsLocalCopyConfirmed(facts),
                 deviceId: candidate.deviceId,
@@ -544,11 +544,10 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
               _scheduleDeviceDeleteFlush();
               break;
             case _AutoDeleteEvidence.unusable:
-              candidate.deleteWritten = false;
               retryNeeded = true;
               _recordDeviceDeleteStatus(
                 fileId: id,
-                stage: DeviceDeleteStage.pending,
+                stage: DeviceDeleteStage.unknown,
                 reason: DeviceDeleteReason.listTimeout,
                 localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
                 deviceId: candidate.deviceId,
