@@ -255,7 +255,7 @@ void main() {
     });
   }
 
-  // Spec §4.5 geometry: bottom 56 / rail 64 / sidebar 200, the item internals
+  // Spec §4.5 geometry: bottom 56 / rail 80 / sidebar 200, the item internals
   // (icon and label sizes, 2 pt inner gaps) and the trailing content edge of
   // every navigation form. These numbers are what makes the three shells feel
   // like one system; a regression here is a visual one, not a functional one.
@@ -329,12 +329,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('the 64 pt rail stacks 56 pt items and a 36 pt record entry', (
+  testWidgets('the 80 pt rail stacks 56 pt items and a 36 pt record entry', (
     tester,
   ) async {
     await pumpShell(tester, const Size(1024, 760));
 
     final rail = find.byKey(const ValueKey('app-navigation-rail'));
+    expect(AppLayout.railWidth, 80);
     expect(tester.getSize(rail).width, AppLayout.railWidth);
     final railEdge =
         (tester.widget<Container>(rail).foregroundDecoration! as BoxDecoration)
@@ -351,7 +352,10 @@ void main() {
     expect(home.height, 56);
     expect(home.left, 0);
     expect(home.width, AppLayout.railWidth);
-    expect(tester.getCenter(find.byKey(navHome)).dx, closeTo(32, 0.5));
+    expect(
+      tester.getCenter(find.byKey(navHome)).dx,
+      closeTo(AppLayout.railWidth / 2, 0.5),
+    );
     expect(device.top - home.bottom, AppSpacing.xs);
     expect(settings.top - device.bottom, AppSpacing.xs);
 
@@ -404,7 +408,10 @@ void main() {
     final record = find.byKey(const ValueKey('rail-record-control'));
     expect(tester.getSize(record), const Size.square(36));
     expect(tester.getBottomLeft(record).dy, closeTo(760 - AppSpacing.lg, 0.5));
-    expect(tester.getCenter(record).dx, closeTo(32, 0.5));
+    expect(
+      tester.getCenter(record).dx,
+      closeTo(AppLayout.railWidth / 2, 0.5),
+    );
     expect(tester.takeException(), isNull);
   });
 

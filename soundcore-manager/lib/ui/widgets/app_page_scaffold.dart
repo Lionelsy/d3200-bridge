@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/app_tokens.dart';
+import 'window_drag_area.dart';
 
 /// Thin page frame: visual-spec background, safe area and an optional title.
 ///
@@ -92,26 +93,34 @@ class AppPageScaffold extends StatelessWidget {
                     ),
                     actions: actions,
                     actionsPadding: EdgeInsets.only(right: inset),
+                    flexibleSpace: const WindowDragArea(
+                      key: ValueKey('window-drag-page-appbar'),
+                      child: SizedBox.expand(),
+                    ),
                     titleTextStyle: AppType.pageTitle.copyWith(
                       color: context.appColors.textPrimary,
                     ),
                   ));
 
-        final PreferredSizeWidget? paddedAppBar =
-            resolvedAppBar != null && needsNarrowTitlebarClearance
-                ? PreferredSize(
-                    preferredSize: Size.fromHeight(
-                      resolvedAppBar.preferredSize.height +
-                          AppLayout.narrowAppBarClearance,
+        final PreferredSizeWidget? paddedAppBar = resolvedAppBar == null
+            ? null
+            : needsNarrowTitlebarClearance
+            ? PreferredSize(
+                preferredSize: Size.fromHeight(
+                  resolvedAppBar.preferredSize.height +
+                      AppLayout.narrowAppBarClearance,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const WindowDragArea(
+                      child: SizedBox(height: AppLayout.narrowAppBarClearance),
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.only(
-                        top: AppLayout.narrowAppBarClearance,
-                      ),
-                      child: resolvedAppBar,
-                    ),
-                  )
-                : resolvedAppBar;
+                    Expanded(child: resolvedAppBar),
+                  ],
+                ),
+              )
+            : resolvedAppBar;
 
         return Container(
           color: context.appColors.bg,

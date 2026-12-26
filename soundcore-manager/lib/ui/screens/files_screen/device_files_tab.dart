@@ -32,7 +32,8 @@ class _DeviceFilesTab extends StatefulWidget {
   State<_DeviceFilesTab> createState() => _DeviceFilesTabState();
 }
 
-class _DeviceFilesTabState extends State<_DeviceFilesTab> {
+class _DeviceFilesTabState extends State<_DeviceFilesTab>
+    with AutomaticKeepAliveClientMixin {
   /// True between the start and the end of [refreshDeviceFiles] so the stale
   /// strip can say「正在重新读取设备列表…」without the controller's failure flag
   /// flickering off at the entry of a retry.
@@ -40,6 +41,9 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
   final FocusNode _listFocusNode = FocusNode(
     debugLabel: 'device-recordings-list',
   );
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void dispose() {
@@ -488,6 +492,8 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
     OfflineFileEntry file, {
     required bool hasLocal,
   }) async {
+    final l = context.l10n;
+    final messenger = ScaffoldMessenger.maybeOf(context);
     if (hasLocal) {
       final view = controller.recordingView(
         RecordingReference(
@@ -501,18 +507,16 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
       }
     }
     final outcome = await controller.downloadAndTranscribeDeviceFile(file);
-    if (!context.mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          outcome.message.isNotEmpty
-              ? outcome.message
-              : context.l10n.detailTranscribeCancelled,
-        ),
-      ),
-    );
+    final text = outcome.message.isNotEmpty
+        ? outcome.message
+        : l.detailTranscribeCancelled;
+    final activeMessenger =
+        (context.mounted ? ScaffoldMessenger.maybeOf(context) : null) ??
+        messenger;
+    if (activeMessenger == null || !activeMessenger.mounted) return;
+    activeMessenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
   }
 
   /// Live count for the non-current-tab indicator. Device selection is owned
@@ -525,6 +529,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final c = context.watch<RecorderController>();
     final l = context.l10n;
     final refreshSuppressed = _refreshSuppressed(c);
@@ -954,11 +959,12 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                             final deletingFile = c.isDeletingDeviceFile(
                               f.fileId,
                             );
+                            final localPath = c.localPathFor(f.fileId);
                             final locked = c
                                 .recordingView(
                                   RecordingReference(
                                     fileId: f.fileId,
-                                    path: c.localPathFor(f.fileId),
+                                    path: localPath,
                                   ),
                                 )
                                 .audioLocked;
@@ -972,6 +978,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                                 (hasLocal || c.canDownloadOverBle);
                             return _DeviceFileTile(
                               file: f,
+                              localPath: localPath,
                               selecting: c.selecting,
                               selected: selected,
                               current:
@@ -990,13 +997,13 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                                       context,
                                       RecordingReference(
                                         fileId: f.fileId,
-                                        path: c.localPathFor(f.fileId),
+                                        path: localPath,
                                       ),
                                     )
                                   : () => widget.onSelect!(
                                       RecordingReference(
                                         fileId: f.fileId,
-                                        path: c.localPathFor(f.fileId),
+                                        path: localPath,
                                       ),
                                     ),
                               onLongPress: widget.busy || locked
@@ -1031,6 +1038,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab> {
                                       hasLocal: hasLocal,
                                     )
                                   : null,
+                              onCancelTranscribe: c.cancelLocalTranscription,
                               onCancelDownload:
                                   downloading && c.canCancelBleDownload
                                   ? c.cancelBleDownload

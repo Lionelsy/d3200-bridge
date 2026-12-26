@@ -756,22 +756,40 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
 
     final messenger = ScaffoldMessenger.of(context);
     final l = context.l10n;
+    String withWarnings(String base) {
+      var text = base;
+      if (outcome.unpersisted > 0) {
+        text = l.libraryBatchTranscribedSummaryJoin(
+          text,
+          l.libraryBatchTranscribedUnpersisted(outcome.unpersisted),
+        );
+      }
+      final notice = outcome.firstNotice?.trim();
+      if (notice != null && notice.isNotEmpty) {
+        text = l.libraryBatchTranscribedSummaryJoin(
+          text,
+          l.libraryBatchTranscribedPartialNotice(notice),
+        );
+      }
+      return text;
+    }
+
     messenger.hideCurrentSnackBar();
     if (outcome.cancelled) {
-      final text = outcome.failed.isNotEmpty
+      final base = outcome.failed.isNotEmpty
           ? l.libraryBatchTranscribeStoppedWithFailure(
               outcome.transcribed,
               outcome.failed.length,
               outcome.failed.first.reason,
             )
           : l.libraryBatchTranscribeStoppedSummary(outcome.transcribed);
-      messenger.showSnackBar(SnackBar(content: Text(text)));
+      messenger.showSnackBar(SnackBar(content: Text(withWarnings(base))));
       return;
     }
 
     final hasSkipped = outcome.skipped > 0;
     final hasPending = pending.isNotEmpty;
-    final text = hasSkipped && hasPending
+    final base = hasSkipped && hasPending
         ? l.libraryBatchTranscribedSkippedPending(
             outcome.transcribed,
             outcome.skipped,
@@ -790,7 +808,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
         : l.libraryBatchTranscribedCount(outcome.transcribed);
     messenger.showSnackBar(
       SnackBar(
-        content: Text(text),
+        content: Text(withWarnings(base)),
         action: pending.isEmpty
             ? null
             : SnackBarAction(

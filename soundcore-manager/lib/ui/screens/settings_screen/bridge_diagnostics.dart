@@ -48,7 +48,12 @@ class _BridgeLogRow extends StatelessWidget {
         _toast(context, context.l10n.bridgeLogEmpty);
         return;
       }
-      await Clipboard.setData(ClipboardData(text: text));
+      final redacted = redactDiagnosticsText(
+        text,
+        homeDirectory: Platform.environment['HOME'] ?? '',
+        l10n: context.l10n,
+      ).text;
+      await Clipboard.setData(ClipboardData(text: redacted));
       if (context.mounted) {
         _toast(context, context.l10n.bridgeLogCopiedTail(bridgeLogTailLines));
       }

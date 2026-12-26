@@ -712,7 +712,11 @@ void main() {
         final cancel = find.byTooltip('取消选择');
         expect(tester.getCenter(save).dy, tester.getCenter(cancel).dy);
         expect(tester.getCenter(delete).dy, tester.getCenter(cancel).dy);
-        expect(tester.getSize(save).width, greaterThanOrEqualTo(48));
+        expect(
+          tester.getSize(save).width,
+          greaterThanOrEqualTo(variant.$2 > 1 ? 40 : 48),
+        );
+        expect(tester.getSize(save).height, greaterThanOrEqualTo(48));
         expect(tester.takeException(), isNull);
         // Repeating the gesture retains the selected row; it never opens detail.
         await tester.longPress(

@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/protocol/commands.dart';
 import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/protocol/models.dart';
@@ -203,7 +204,10 @@ void main() {
       expect(countStyle.fontSize, AppType.rowTitle.fontSize);
       expect(countStyle.fontWeight, AppType.rowTitle.fontWeight);
       expect(countStyle.color, AppColors.textPrimary);
-      expect(tester.getTopLeft(count).dx, tester.getTopLeft(bar).dx);
+      expect(
+        tester.getTopLeft(count).dx,
+        tester.getTopLeft(bar).dx + AppSpacing.sm,
+      );
 
       final selectAll = find.widgetWithText(TextButton, '全选');
       final clear = find.widgetWithText(TextButton, '清空');
@@ -1210,7 +1214,18 @@ void main() {
       final compact = variant.$2 > 1;
       await tester.tap(compact ? find.byTooltip('全选') : find.text('全选'));
       await tester.pumpAndSettle();
-      expect(find.text(compact ? '2 项' : '已选 2 项'), findsOneWidget);
+      if (compact) {
+        final badge = find.byKey(
+          const ValueKey('recording-selection-count-badge'),
+        );
+        expect(badge, findsOneWidget);
+        expect(
+          find.descendant(of: badge, matching: find.text('2')),
+          findsOneWidget,
+        );
+      } else {
+        expect(find.text('已选 2 项'), findsOneWidget);
+      }
       // The current tab never shows its own count pill.
       expect(localPill, findsNothing);
 
@@ -1518,7 +1533,18 @@ void main() {
           compact ? find.byTooltip('全选') : find.text('全选'),
         );
         await tester.pumpAndSettle();
-        expect(find.text(compact ? '12 项' : '已选 12 项'), findsOneWidget);
+        if (compact) {
+          final badge = find.byKey(
+            const ValueKey('recording-selection-count-badge'),
+          );
+          expect(badge, findsOneWidget);
+          expect(
+            find.descendant(of: badge, matching: find.text('12')),
+            findsOneWidget,
+          );
+        } else {
+          expect(find.text('已选 12 项'), findsOneWidget);
+        }
 
         await tester.tap(find.text('设备端 (1)'));
         await tester.pumpAndSettle();
@@ -1550,6 +1576,77 @@ void main() {
       },
     );
   }
+
+  for (final showTranscribe in const [false, true]) {
+    testWidgets(
+      'narrow 300 pt English selection toolbar renders clean "10" badge without truncating to "1…" (showTranscribe=$showTranscribe)',
+      (tester) async {
+        final previousLocale = AppL10n.locale;
+        AppL10n.apply(const Locale('en'));
+        addTearDown(() => AppL10n.apply(previousLocale));
+
+        final paths = [
+          for (var i = 0; i < 10; i++) '/tmp/${1783917901 + i}_Take$i.wav',
+        ];
+        final c = _AsrToggleableSelectionController(
+          asrConfiguredValue: showTranscribe,
+        )..exportedPaths = paths;
+        addTearDown(c.dispose);
+
+        tester.view.physicalSize = const Size(300, 740);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          ChangeNotifierProvider<RecorderController>.value(
+            value: c,
+            child: MaterialApp(
+              locale: const Locale('en'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: AppTheme.light,
+              home: const Scaffold(
+                body: FilesBody(padding: EdgeInsets.fromLTRB(16, 8, 16, 0)),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(selectToggle('local'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Select all'));
+        await tester.pumpAndSettle();
+
+        final badge = find.byKey(
+          const ValueKey('recording-selection-count-badge'),
+        );
+        expect(badge, findsOneWidget);
+        final countText = find.descendant(
+          of: badge,
+          matching: find.text('10'),
+        );
+        expect(countText, findsOneWidget);
+        final paragraph = tester.renderObject<RenderParagraph>(countText);
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Tooltip && widget.message == 'Selected: 10',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics && widget.properties.label == 'Selected: 10',
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }
 
 // ── lockable selection fake ──────────────────────────────────────────────
@@ -1567,6 +1664,16 @@ class _LockableSelectionController extends RecorderController {
     path: ref.path,
     audioLocked: ref.path != null && lockedPaths.contains(ref.path),
   );
+}
+
+class _AsrToggleableSelectionController extends RecorderController {
+  _AsrToggleableSelectionController({required this.asrConfiguredValue})
+    : super(loadPersistedState: false);
+
+  final bool asrConfiguredValue;
+
+  @override
+  bool get asrConfigured => asrConfiguredValue;
 }
 
 // ── local delete fake ────────────────────────────────────────────────────

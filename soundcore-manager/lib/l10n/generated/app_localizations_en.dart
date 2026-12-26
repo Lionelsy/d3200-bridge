@@ -5960,4 +5960,69 @@ class AppLocalizationsEn extends AppLocalizations {
   ) {
     return 'Transcribed: $transcribed; skipped: $skipped; unfinished: $pending';
   }
+
+  @override
+  String libraryBatchTranscribedUnpersisted(int count) {
+    return '$count failed to save locally';
+  }
+
+  @override
+  String libraryBatchTranscribedPartialNotice(String notice) {
+    return 'Note: $notice';
+  }
+
+  @override
+  String libraryBatchTranscribedSummaryJoin(String first, String second) {
+    return '$first; $second';
+  }
+
+  @override
+  String get settingsAsrRecheckService => 'Recheck service';
+
+  @override
+  String get settingsAsrLocalDownloadFirstTooltip =>
+      'Download this model before setting it as active';
+
+  @override
+  String settingsAsrLocalActiveModelMissing(String name) {
+    return 'The selected model $name is not downloaded yet. Download it or pick a ready model.';
+  }
+
+  @override
+  String settingsAsrLocalDownloadModelAction(String name, String size) {
+    return 'Download $name ($size)';
+  }
+
+  @override
+  String settingsAsrLocalOfflineModelMissingOption(String name) {
+    return '$name (not downloaded)';
+  }
+
+  @override
+  String settingsAsrLocalOfflineModelMissingNotice(String name) {
+    return 'Offline model $name is not downloaded, so offline transcription cannot use it. Download it or reset to follow the active model.';
+  }
+
+  @override
+  String get settingsAsrLocalOfflineModelResetFollow => 'Reset to active model';
+
+  @override
+  String get hotwordsCorruptBanner =>
+      'The hotword dictionary file is damaged or unreadable (a backup was attempted). Automatic overwriting is paused.';
+
+  @override
+  String get hotwordsCorruptResetAction => 'Reset & overwrite';
+
+  @override
+  String get hotwordsCorruptResetDone => 'Hotword dictionary file reset';
+
+  @override
+  String get hotwordsCorruptConfirmTitle => 'Overwrite damaged hotwords file?';
+
+  @override
+  String get hotwordsCorruptConfirmBody =>
+      'The existing hotword dictionary file could not be read (a backup was attempted). Saving now will overwrite it with the current list.';
+
+  @override
+  String get hotwordsCorruptConfirmAction => 'Overwrite';
 }

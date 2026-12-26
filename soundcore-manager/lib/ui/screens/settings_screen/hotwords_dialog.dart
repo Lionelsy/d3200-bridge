@@ -8,6 +8,7 @@ import '../../../l10n/app_l10n.dart';
 import '../../../state/hotword_csv.dart';
 import '../../../state/hotword_store.dart';
 import '../../../theme/app_tokens.dart';
+import '../../widgets/widgets.dart';
 
 /// Custom hotword dictionary manager: inline CRUD, search, bulk paste, byte
 /// budget feedback and CSV import/export.
@@ -68,9 +69,14 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
   List<HotwordEntry> _entries = <HotwordEntry>[];
   bool _loading = true;
   bool _busy = false;
+  bool _saving = false;
+  bool _corruptFile = false;
   String? _editingId;
   String? _addError;
+  String? _editError;
   String? _message;
+
+  bool get _controlsDisabled => _busy || _saving;
 
   @override
   void initState() {
@@ -96,33 +102,125 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
   }
 
   Future<void> _load() async {
-    final loaded = await HotwordStore.load();
+    final result = await HotwordStore.loadResult();
     if (!mounted) return;
     setState(() {
-      _entries = List<HotwordEntry>.from(loaded);
+      _entries = List<HotwordEntry>.from(result.entries);
+      _corruptFile = !result.ok || HotwordStore.lastLoadCorrupt;
       _loading = false;
     });
   }
 
-  Future<void> _commit(
+  Future<bool> _confirmOverwriteCorrupt() async {
+    final l = context.l10n;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const ValueKey('hotwords-corrupt-confirm-dialog'),
+        title: Text(l.hotwordsCorruptConfirmTitle),
+        content: Text(l.hotwordsCorruptConfirmBody),
+        actions: [
+          TextButton(
+            key: const ValueKey('hotwords-corrupt-confirm-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l.commonCancel),
+          ),
+          FilledButton(
+            key: const ValueKey('hotwords-corrupt-confirm-ok'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l.hotwordsCorruptConfirmAction),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  Future<void> _resetCorruptFile() async {
+    if (_controlsDisabled || !widget.persist) return;
+    final l = context.l10n;
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      await HotwordStore.save(
+        const <HotwordEntry>[],
+        allowOverwriteCorrupt: true,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _message = l.hotwordsSaveFailed;
+      });
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _entries = const <HotwordEntry>[];
+      _corruptFile = false;
+      _editingId = null;
+      _editError = null;
+      _saving = false;
+      _message = l.hotwordsCorruptResetDone;
+    });
+    widget.onChanged?.call();
+  }
+
+  Future<bool> _commit(
     List<HotwordEntry> next, {
     String? message,
     bool clearEditing = false,
   }) async {
     final copy = List<HotwordEntry>.unmodifiable(next);
+    if (!widget.persist) {
+      setState(() {
+        _entries = copy;
+        _message = message;
+        if (clearEditing) {
+          _editingId = null;
+          _editError = null;
+        }
+      });
+      widget.onChanged?.call();
+      return true;
+    }
+    var allowOverwriteCorrupt = false;
+    if (_corruptFile || HotwordStore.lastLoadCorrupt) {
+      final confirmed = await _confirmOverwriteCorrupt();
+      if (!confirmed || !mounted) return false;
+      allowOverwriteCorrupt = true;
+    }
+    setState(() {
+      _saving = true;
+    });
+    try {
+      await HotwordStore.save(
+        copy,
+        allowOverwriteCorrupt: allowOverwriteCorrupt,
+      );
+    } catch (_) {
+      if (!mounted) return false;
+      setState(() {
+        _saving = false;
+        _message = context.l10n.hotwordsSaveFailed;
+      });
+      return false;
+    }
+    if (!mounted) return false;
     setState(() {
       _entries = copy;
+      _corruptFile = false;
+      _saving = false;
       _message = message;
-      if (clearEditing) _editingId = null;
+      if (clearEditing) {
+        _editingId = null;
+        _editError = null;
+      }
     });
     widget.onChanged?.call();
-    if (!widget.persist) return;
-    try {
-      await HotwordStore.save(copy);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _message = context.l10n.hotwordsSaveFailed);
-    }
+    return true;
   }
 
   List<HotwordEntry> get _filtered {
@@ -138,7 +236,8 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
 
   static String _keyOf(String term) => term.trim().toLowerCase();
 
-  void _add() {
+  Future<void> _add() async {
+    if (_controlsDisabled) return;
     final l = context.l10n;
     final term = _term.text.trim();
     if (term.isEmpty) {
@@ -154,13 +253,15 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
       term: term,
       note: _note.text.trim(),
     );
+    setState(() => _addError = null);
+    final saved = await _commit(<HotwordEntry>[..._entries, entry]);
+    if (!mounted || !saved) return;
     _term.clear();
     _note.clear();
-    setState(() => _addError = null);
-    unawaited(_commit(<HotwordEntry>[..._entries, entry]));
   }
 
-  void _addBulk() {
+  Future<void> _addBulk() async {
+    if (_controlsDisabled) return;
     final l = context.l10n;
     final lines = _bulk.text.split(RegExp(r'\r?\n'));
     final next = List<HotwordEntry>.from(_entries);
@@ -181,8 +282,9 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
       });
       return;
     }
+    final saved = await _commit(next, message: l.hotwordsBulkAdded(added));
+    if (!mounted || !saved) return;
     _bulk.clear();
-    unawaited(_commit(next, message: l.hotwordsBulkAdded(added)));
   }
 
   void _startEdit(HotwordEntry entry) {
@@ -190,24 +292,27 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
       _editingId = entry.id;
       _editTerm.text = entry.term;
       _editNote.text = entry.note;
+      _editError = null;
       _message = null;
     });
   }
 
   void _saveEdit(HotwordEntry entry) {
+    if (_controlsDisabled) return;
     final l = context.l10n;
     final term = _editTerm.text.trim();
     if (term.isEmpty) {
-      setState(() => _message = l.hotwordsTermRequired);
+      setState(() => _editError = l.hotwordsTermRequired);
       return;
     }
     final duplicate = _entries.any(
       (item) => item.id != entry.id && _keyOf(item.term) == _keyOf(term),
     );
     if (duplicate) {
-      setState(() => _message = l.hotwordsDuplicate);
+      setState(() => _editError = l.hotwordsDuplicate);
       return;
     }
+    setState(() => _editError = null);
     final next = <HotwordEntry>[
       for (final item in _entries)
         if (item.id == entry.id)
@@ -426,8 +531,17 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                       TextField(
                         key: const ValueKey('hotwords-edit-term'),
                         controller: _editTerm,
+                        onChanged: (_) {
+                          if (_editError != null) {
+                            setState(() => _editError = null);
+                          }
+                        },
+                        onSubmitted: _controlsDisabled
+                            ? null
+                            : (_) => _saveEdit(entry),
                         decoration: InputDecoration(
                           labelText: l.hotwordsAddTermLabel,
+                          errorText: _editError,
                           isDense: true,
                         ),
                       ),
@@ -435,6 +549,9 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                       TextField(
                         key: const ValueKey('hotwords-edit-note'),
                         controller: _editNote,
+                        onSubmitted: _controlsDisabled
+                            ? null
+                            : (_) => _saveEdit(entry),
                         decoration: InputDecoration(
                           labelText: l.hotwordsAddNoteLabel,
                           isDense: true,
@@ -446,13 +563,18 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                         children: [
                           TextButton(
                             key: const ValueKey('hotwords-edit-cancel'),
-                            onPressed: () => setState(() => _editingId = null),
+                            onPressed: () => setState(() {
+                              _editingId = null;
+                              _editError = null;
+                            }),
                             child: Text(l.commonCancel),
                           ),
                           const SizedBox(width: AppSpacing.xs),
                           FilledButton(
                             key: const ValueKey('hotwords-edit-save'),
-                            onPressed: () => _saveEdit(entry),
+                            onPressed: _controlsDisabled
+                                ? null
+                                : () => _saveEdit(entry),
                             child: Text(l.hotwordsSaveAction),
                           ),
                         ],
@@ -479,21 +601,23 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                   ),
           ),
           if (!editing) ...[
-            Switch(
+            AppSwitch(
               key: ValueKey('hotwords-toggle-${entry.id}'),
               value: entry.enabled,
-              onChanged: _busy ? null : (value) => _toggle(entry, value),
+              onChanged: _controlsDisabled
+                  ? null
+                  : (value) => _toggle(entry, value),
             ),
             IconButton(
               key: ValueKey('hotwords-edit-${entry.id}'),
               tooltip: l.hotwordsEditAction,
-              onPressed: _busy ? null : () => _startEdit(entry),
+              onPressed: _controlsDisabled ? null : () => _startEdit(entry),
               icon: const Icon(Icons.edit_outlined, size: 18),
             ),
             IconButton(
               key: ValueKey('hotwords-delete-${entry.id}'),
               tooltip: l.hotwordsDeleteAction,
-              onPressed: _busy ? null : () => _delete(entry),
+              onPressed: _controlsDisabled ? null : () => _delete(entry),
               icon: const Icon(Icons.delete_outline, size: 18),
             ),
           ],
@@ -512,6 +636,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
     final filtered = _filtered;
     return AlertDialog(
       key: const ValueKey('hotwords-dialog'),
+      constraints: const BoxConstraints(minWidth: 280, maxWidth: 600),
       scrollable: true,
       title: Text(l.hotwordsDialogTitle),
       content: SizedBox(
@@ -520,6 +645,43 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (_corruptFile) ...[
+              Container(
+                key: const ValueKey('hotwords-corrupt-banner'),
+                padding: const EdgeInsets.all(AppSpacing.sm),
+                decoration: BoxDecoration(
+                  color: context.appColors.warningFill,
+                  borderRadius: AppRadius.controlBorder,
+                  border: Border.all(
+                    color: context.appColors.warning.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l.hotwordsCorruptBanner,
+                      style: AppType.secondary.copyWith(
+                        color: context.appColors.warning,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    OutlinedButton(
+                      key: const ValueKey('hotwords-corrupt-overwrite'),
+                      style: const ButtonStyle(
+                        minimumSize: WidgetStatePropertyAll(
+                          Size(0, AppLayout.controlMd),
+                        ),
+                      ),
+                      onPressed: _controlsDisabled ? null : _resetCorruptFile,
+                      child: Text(l.hotwordsCorruptResetAction),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+            ],
             _budgetHeader(l, budget),
             const SizedBox(height: AppSpacing.md),
             Wrap(
@@ -528,19 +690,19 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
               children: [
                 OutlinedButton.icon(
                   key: const ValueKey('hotwords-import-csv'),
-                  onPressed: _busy ? null : _importCsv,
+                  onPressed: _controlsDisabled ? null : _importCsv,
                   icon: const Icon(Icons.file_upload_outlined, size: 16),
                   label: Text(l.hotwordsImportCsv),
                 ),
                 OutlinedButton.icon(
                   key: const ValueKey('hotwords-export-csv'),
-                  onPressed: _busy ? null : _exportCsv,
+                  onPressed: _controlsDisabled ? null : _exportCsv,
                   icon: const Icon(Icons.file_download_outlined, size: 16),
                   label: Text(l.hotwordsExportCsv),
                 ),
                 OutlinedButton.icon(
                   key: const ValueKey('hotwords-export-template-csv'),
-                  onPressed: _busy ? null : _exportTemplateCsv,
+                  onPressed: _controlsDisabled ? null : _exportTemplateCsv,
                   icon: const Icon(Icons.description_outlined, size: 16),
                   label: Text(l.hotwordsExportTemplateCsv),
                 ),
@@ -581,6 +743,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                     onChanged: (_) {
                       if (_addError != null) setState(() => _addError = null);
                     },
+                    onSubmitted: _controlsDisabled ? null : (_) => _add(),
                     decoration: InputDecoration(
                       labelText: l.hotwordsAddTermLabel,
                       hintText: l.hotwordsAddTermHint,
@@ -595,6 +758,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                   child: TextField(
                     key: const ValueKey('hotwords-add-note'),
                     controller: _note,
+                    onSubmitted: _controlsDisabled ? null : (_) => _add(),
                     decoration: InputDecoration(
                       labelText: l.hotwordsAddNoteLabel,
                       hintText: l.hotwordsAddNoteHint,
@@ -607,7 +771,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                   padding: const EdgeInsets.only(top: AppSpacing.xs),
                   child: FilledButton(
                     key: const ValueKey('hotwords-add-button'),
-                    onPressed: _busy ? null : _add,
+                    onPressed: _controlsDisabled ? null : _add,
                     child: Text(l.hotwordsAddAction),
                   ),
                 ),
@@ -641,7 +805,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                   padding: const EdgeInsets.only(top: AppSpacing.xs),
                   child: OutlinedButton(
                     key: const ValueKey('hotwords-bulk-button'),
-                    onPressed: _busy ? null : _addBulk,
+                    onPressed: _controlsDisabled ? null : _addBulk,
                     child: Text(l.hotwordsBulkAction),
                   ),
                 ),

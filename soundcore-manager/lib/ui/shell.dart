@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -312,9 +314,15 @@ class _AppShellState extends State<AppShell> {
       _routeChanged();
       return;
     }
-    final route = _RecordingDetailRoute(
+    late final _RecordingDetailRoute route;
+    route = _RecordingDetailRoute(
       reference: reference,
       autoOpened: autoOpened,
+      onUserInteraction: () {
+        if (!route.autoOpened) return;
+        route.autoOpened = false;
+        _routeChanged();
+      },
     );
     if (_routes.routes.length > 1) {
       navigator.pushAndRemoveUntil(route, (r) => r.isFirst);
@@ -427,9 +435,14 @@ class _AppShellState extends State<AppShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _autoReturnScheduled = false;
       if (!mounted) return;
+      // Never auto-pop while a root modal dialog/sheet or a nested popup route
+      // (e.g. the overflow menu) is open above the detail page.
+      final shellRoute = ModalRoute.of(context);
+      if (shellRoute != null && !shellRoute.isCurrent) return;
       final navigator = _navigator.currentState;
       if (navigator == null || _routes.routes.length <= 1) return;
       final top = _routes.routes.last;
+      if (!identical(_routes.topRoute, top)) return;
       if (top is! _RecordingDetailRoute || !top.autoOpened) return;
       if (MediaQuery.sizeOf(context).width >= AppBreakpoints.medium) return;
       final c = context.read<RecorderController>();
@@ -614,11 +627,13 @@ class _AppShellState extends State<AppShell> {
                         ],
                       ),
                     ),
-                    const Positioned(
-                      top: 0,
+                    Positioned(
+                      top: defaultTargetPlatform == TargetPlatform.macOS
+                          ? AppLayout.titlebarClearance
+                          : 0,
                       left: 0,
                       right: 0,
-                      child: NotificationBannerHost(),
+                      child: const NotificationBannerHost(),
                     ),
                   ],
                 ),
@@ -701,12 +716,16 @@ class _RecordingDetailRoute extends MaterialPageRoute<void> {
   _RecordingDetailRoute({
     required this.reference,
     required this.autoOpened,
+    required VoidCallback onUserInteraction,
   }) : super(
          settings: RouteSettings(
            name: 'recording/${reference.key}',
            arguments: reference,
          ),
-         builder: (_) => RecordingDetailScreen(reference: reference),
+         builder: (_) => RecordingDetailScreen(
+           reference: reference,
+           onUserInteraction: onUserInteraction,
+         ),
        );
 
   final RecordingReference reference;

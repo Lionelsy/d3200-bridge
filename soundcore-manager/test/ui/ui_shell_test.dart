@@ -348,11 +348,11 @@ void main() {
   // line share the pane's 16 pt inset, the trailing action ends on the pane's
   // right content edge, and a long Chinese device name ellipsizes instead of
   // pushing that action out of the column. At 900 the pane is the fixed 320 pt
-  // list beside the 64 pt rail; at 1180 it sits beside the 200 pt sidebar.
+  // list beside the 80 pt rail; at 1180 it sits beside the 200 pt sidebar.
   for (final scenario in <(String, Size, double, double, double)>[
     ('bottom', const Size(390, 844), 1, 16, 374),
     ('bottom@2x', const Size(390, 844), 2, 16, 374),
-    ('rail', const Size(900, 600), 1, 80, 368),
+    ('rail', const Size(900, 600), 1, 96, 384),
     ('sidebar', const Size(1180, 760), 1, 216, 504),
   ]) {
     testWidgets('the ${scenario.$1} page header keeps one content column', (

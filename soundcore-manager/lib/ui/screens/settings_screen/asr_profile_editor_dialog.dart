@@ -1134,6 +1134,7 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
     return Dialog(
       key: const ValueKey('settings-asr-profile-dialog'),
       insetPadding: const EdgeInsets.all(AppSpacing.lg),
+      constraints: const BoxConstraints(minWidth: 280, maxWidth: 560),
       child: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: 560,

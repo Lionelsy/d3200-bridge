@@ -458,6 +458,22 @@ const Map<String, String> _slotFor = <String, String>{
   'libraryBatchTranscribedSkipped': _slotAlertBody,
   'libraryBatchTranscribedPending': _slotAlertBody,
   'libraryBatchTranscribedSkippedPending': _slotAlertBody,
+  'libraryBatchTranscribedUnpersisted': _slotAlertBody,
+  'libraryBatchTranscribedPartialNotice': _slotAlertBody,
+  'libraryBatchTranscribedSummaryJoin': _slotAlertBody,
+  'settingsAsrRecheckService': _slotSettingsRowTitle,
+  'settingsAsrLocalDownloadFirstTooltip': _slotAlertBody,
+  'settingsAsrLocalActiveModelMissing': _slotAlertBody,
+  'settingsAsrLocalDownloadModelAction': _slotStatusMenuTitle,
+  'settingsAsrLocalOfflineModelMissingOption': _slotSettingsRowTitle,
+  'settingsAsrLocalOfflineModelMissingNotice': _slotAlertBody,
+  'settingsAsrLocalOfflineModelResetFollow': _slotSettingsRowTitle,
+  'hotwordsCorruptBanner': _slotAlertBody,
+  'hotwordsCorruptResetAction': _slotSettingsRowTitle,
+  'hotwordsCorruptResetDone': _slotAlertBody,
+  'hotwordsCorruptConfirmTitle': _slotAlertTitle,
+  'hotwordsCorruptConfirmBody': _slotAlertBody,
+  'hotwordsCorruptConfirmAction': _slotLocalActionButton,
 };
 
 /// Explicit per-key ceilings above the base slot cap, each with the reason

@@ -969,6 +969,12 @@ class _FakeWindowPreferencesService implements WindowPreferencesService {
       initial: initial,
     ));
   }
+
+  @override
+  Future<bool> startWindowDrag() async => false;
+
+  @override
+  Future<bool> titlebarDoubleClick() async => false;
 }
 
 class _FakeLoginItemService implements LoginItemService {

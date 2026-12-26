@@ -196,10 +196,11 @@ class StatusPill extends StatelessWidget {
   /// Dot/icon and border colour; the identity of the state.
   final Color color;
 
-  /// Opaque pill background when the 14% tint over the page does not reach
-  /// 4.5:1 for the text. Null keeps the shared tint. The record red is only
-  /// 4.41:1 on [context.appColors.recordFill], so a caller that needs AA passes an
-  /// explicit [textColor] alongside it.
+  /// Opaque pill background. When null, maps [color] to the matching semantic
+  /// fill token ([AppThemeColors.successFill], [AppThemeColors.warningFill],
+  /// [AppThemeColors.accentSoft], [AppThemeColors.dangerFill],
+  /// [AppThemeColors.recordFill], or [AppThemeColors.surfaceAlt]) so the
+  /// 12 pt label clears WCAG AA 4.5:1 in both Light and Dark themes.
   final Color? fillColor;
 
   /// Label colour; null keeps [color]. Does not change the dot or border, so
@@ -208,12 +209,27 @@ class StatusPill extends StatelessWidget {
 
   final IconData? icon;
 
+  Color _resolvedFillColor(AppThemeColors colors) {
+    final explicit = fillColor;
+    if (explicit != null) return explicit;
+    if (color == colors.success) return colors.successFill;
+    if (color == colors.warning) return colors.warningFill;
+    if (color == colors.accent) return colors.accentSoft;
+    if (color == colors.danger) return colors.dangerFill;
+    if (color == colors.record) return colors.recordFill;
+    if (color == colors.textMuted || color == colors.iconMuted) {
+      return colors.surfaceAlt;
+    }
+    return color.withValues(alpha: 0.14);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: fillColor ?? color.withValues(alpha: 0.14),
+        color: _resolvedFillColor(colors),
         borderRadius: AppRadius.pillBorder,
         border: Border.all(color: color.withValues(alpha: 0.35)),
       ),

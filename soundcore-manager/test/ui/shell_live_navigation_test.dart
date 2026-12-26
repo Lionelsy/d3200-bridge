@@ -275,6 +275,93 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'narrow auto-opened live detail stays put when a root modal dialog is open',
+    (tester) async {
+      const path = '/tmp/1783917071.opus';
+      final c = controller();
+      await pumpShell(tester, c);
+
+      c.startLive(text: '对话框保护', path: path, fileId: 1783917071);
+      await tester.pumpAndSettle();
+      expect(find.byType(RecordingDetailScreen), findsOneWidget);
+
+      // Push a root modal dialog (e.g., rename/delete confirmation) on top.
+      final shellContext = tester.element(find.byType(AppShell));
+      showDialog<void>(
+        context: shellContext,
+        builder: (context) => const AlertDialog(
+          key: ValueKey('live-protect-modal'),
+          content: Text('confirming'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('live-protect-modal')), findsOneWidget);
+
+      // Recording finishes while the modal dialog is still open: must NOT pop!
+      c.updateLive(path: path, fileId: 1783917071);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('live-protect-modal')), findsOneWidget);
+      expect(find.byType(RecordingDetailScreen), findsOneWidget);
+
+      Navigator.of(shellContext).pop();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'narrow auto-opened live detail pins open after user opens More menu or interacts with detail',
+    (tester) async {
+      const path = '/tmp/1783917072.opus';
+      final c = controller();
+      await pumpShell(tester, c);
+
+      c.startLive(text: '交互后保持打开', path: path, fileId: 1783917072);
+      await tester.pumpAndSettle();
+      expect(find.byType(RecordingDetailScreen), findsOneWidget);
+
+      // User opens the ⋯ menu -> pins detail open & nested popup route is active.
+      await tester.tap(find.byTooltip('更多操作'));
+      await tester.pumpAndSettle();
+
+      // Recording stops while menu is open -> must stay open!
+      c.updateLive(path: path, fileId: 1783917072);
+      await tester.pumpAndSettle();
+      expect(find.byType(RecordingDetailScreen), findsOneWidget);
+
+      // Dismissing the menu must STILL keep the detail pinned open.
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(find.byType(RecordingDetailScreen), findsOneWidget);
+      expect(find.text('交互后保持打开'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'narrow auto-opened live detail stays pinned after tapping Copy during live take',
+    (tester) async {
+      const path = '/tmp/1783917073.opus';
+      final c = controller();
+      await pumpShell(tester, c);
+
+      c.startLive(text: '复制后不弹回', path: path, fileId: 1783917073);
+      await tester.pumpAndSettle();
+      expect(find.byType(RecordingDetailScreen), findsOneWidget);
+
+      await tester.tap(find.byTooltip('复制原文'));
+      await tester.pumpAndSettle();
+
+      // Recording finalizes -> user already interacted so detail stays visible.
+      c.updateLive(path: path, fileId: 1783917073);
+      await tester.pumpAndSettle();
+      expect(find.byType(RecordingDetailScreen), findsOneWidget);
+      expect(find.text('复制后不弹回'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _LiveNavController extends RecorderController {

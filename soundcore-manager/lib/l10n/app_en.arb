@@ -1727,5 +1727,76 @@
         "type": "int"
       }
     }
-  }
+  },
+  "libraryBatchTranscribedUnpersisted": "{count} failed to save locally",
+  "@libraryBatchTranscribedUnpersisted": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryBatchTranscribedPartialNotice": "Note: {notice}",
+  "@libraryBatchTranscribedPartialNotice": {
+    "placeholders": {
+      "notice": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryBatchTranscribedSummaryJoin": "{first}; {second}",
+  "@libraryBatchTranscribedSummaryJoin": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrRecheckService": "Recheck service",
+  "settingsAsrLocalDownloadFirstTooltip": "Download this model before setting it as active",
+  "settingsAsrLocalActiveModelMissing": "The selected model {name} is not downloaded yet. Download it or pick a ready model.",
+  "@settingsAsrLocalActiveModelMissing": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalDownloadModelAction": "Download {name} ({size})",
+  "@settingsAsrLocalDownloadModelAction": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalOfflineModelMissingOption": "{name} (not downloaded)",
+  "@settingsAsrLocalOfflineModelMissingOption": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalOfflineModelMissingNotice": "Offline model {name} is not downloaded, so offline transcription cannot use it. Download it or reset to follow the active model.",
+  "@settingsAsrLocalOfflineModelMissingNotice": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrLocalOfflineModelResetFollow": "Reset to active model",
+  "hotwordsCorruptBanner": "The hotword dictionary file is damaged or unreadable (a backup was attempted). Automatic overwriting is paused.",
+  "hotwordsCorruptResetAction": "Reset & overwrite",
+  "hotwordsCorruptResetDone": "Hotword dictionary file reset",
+  "hotwordsCorruptConfirmTitle": "Overwrite damaged hotwords file?",
+  "hotwordsCorruptConfirmBody": "The existing hotword dictionary file could not be read (a backup was attempted). Saving now will overwrite it with the current list.",
+  "hotwordsCorruptConfirmAction": "Overwrite"
 }

@@ -5,6 +5,7 @@ import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_tokens.dart';
 import '../widgets/widgets.dart';
+import '../widgets/window_drag_area.dart';
 
 /// Controller slice rendered by [AppSidebar].
 ///
@@ -156,35 +157,38 @@ class _SidebarHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.lg,
-        AppLayout.titlebarClearance,
-        AppSpacing.lg,
-        0,
-      ),
-      child: Row(
-        children: [
-          Icon(
-            Icons.graphic_eq_rounded,
-            size: 18,
-            color: context.appColors.accent,
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Flexible(
-            child: Tooltip(
-              message: l.navBrand,
-              child: Text(
-                l.navBrand,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppType.sectionTitle.copyWith(
-                  color: context.appColors.textPrimary,
+    return WindowDragArea(
+      key: const ValueKey('window-drag-sidebar'),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppLayout.titlebarClearance,
+          AppSpacing.lg,
+          0,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.graphic_eq_rounded,
+              size: 18,
+              color: context.appColors.accent,
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Flexible(
+              child: Tooltip(
+                message: l.navBrand,
+                child: Text(
+                  l.navBrand,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppType.sectionTitle.copyWith(
+                    color: context.appColors.textPrimary,
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

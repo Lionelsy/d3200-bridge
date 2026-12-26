@@ -224,6 +224,79 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'device-only detail still shows completion/error/cancel SnackBar after _DeviceDownload unmounts during download',
+      (tester) async {
+        const fileId = 1783917055;
+        const reference = RecordingReference(fileId: fileId);
+        const localPath = '/tmp/1783917055_下载完成.opus';
+        final file = OfflineFileEntry(fileId: fileId, sizeBytes: 160);
+
+        for (final outcome in <LocalTranscriptionOutcome>[
+          const LocalTranscriptionOutcome(
+            status: LocalTranscriptionStatus.done,
+            message: '下载并转写完成',
+            text: '下载并转写完成',
+          ),
+          const LocalTranscriptionOutcome.failed('转写服务异常'),
+          const LocalTranscriptionOutcome(
+            status: LocalTranscriptionStatus.cancelled,
+            message: '',
+          ),
+        ]) {
+          final gate = Completer<LocalTranscriptionOutcome>();
+          final c = _Stage3UiController()
+            ..connected = true
+            ..asrConfiguredFlag = true
+            ..canDownloadFlag = true
+            ..files = [file]
+            ..downloadAndTranscribeGate = gate;
+          c.views[reference.key] = const RecordingViewData(
+            reference: reference,
+            title: '设备端录音',
+            text: '',
+          );
+          addTearDown(c.dispose);
+
+          await pumpHost(
+            tester,
+            c,
+            const RecordingDetailScreen(reference: reference),
+          );
+
+          await tester.tap(
+            find.byKey(const ValueKey('detail-device-download-and-transcribe')),
+          );
+          await tester.pump();
+
+          // Simulate BLE download finishing & transitioning the view to a local
+          // file so `_DeviceDownload` completely unmounts BEFORE the await ends!
+          c.views[reference.key] = const RecordingViewData(
+            reference: reference,
+            path: localPath,
+            title: '设备端录音',
+            text: '',
+          );
+          c.notifyListeners();
+          await tester.pump();
+          expect(
+            find.byKey(const ValueKey('detail-device-download-and-transcribe')),
+            findsNothing,
+            reason: '_DeviceDownload unmounted once local path appeared',
+          );
+
+          gate.complete(outcome);
+          await tester.pumpAndSettle();
+
+          final expectedText = outcome.message.isNotEmpty
+              ? outcome.message
+              : '已取消转写';
+          expect(find.text(expectedText), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
   });
 
   group('Local library multi-select batch transcription', () {
@@ -552,6 +625,127 @@ void main() {
         expect(find.text('已转写文字稿'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'batch transcription SnackBar surfaces unpersisted count and firstNotice warnings',
+      (tester) async {
+        const alpha = '/tmp/1783917211_Alpha.wav';
+        const beta = '/tmp/1783917212_Beta.wav';
+        final c = _Stage3UiController()
+          ..asrConfiguredFlag = true
+          ..exportedPaths = [beta, alpha]
+          ..batchResultOverride = const BatchTranscriptionOutcome(
+            transcribed: 2,
+            skipped: 0,
+            failed: <BatchTranscriptionFailure>[],
+            remainingPaths: <String>[],
+            cancelled: false,
+            unpersisted: 1,
+            partialNoticeCount: 1,
+            firstNotice: '部分片段未识别',
+          );
+        addTearDown(c.dispose);
+
+        await pumpHost(tester, c, const Scaffold(body: FilesBody()));
+        await tester.tap(find.byKey(const ValueKey('local-select-toggle')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('recording-row-$beta')));
+        await tester.tap(find.byKey(const ValueKey('recording-row-$alpha')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey('local-transcribe-selected')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('1 条写入本地失败'), findsOneWidget);
+        expect(find.textContaining('注意：部分片段未识别'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'device row shows local transcription progress with cancel controls and keeps SnackBar after switching tabs',
+      (tester) async {
+        final dir = Directory.systemTemp.createTempSync('stage3_device_tab_');
+        addTearDown(() {
+          try {
+            dir.deleteSync(recursive: true);
+          } catch (_) {}
+        });
+        const fileId = 1783917222;
+        final file = OfflineFileEntry(fileId: fileId, sizeBytes: 160);
+        final localPath = writeWavOnly(dir, fileId, frames: 8);
+        final gate = Completer<LocalTranscriptionOutcome>();
+        final c = _Stage3UiController()
+          ..connected = true
+          ..canDownloadFlag = true
+          ..asrConfiguredFlag = true
+          ..files = [file]
+          ..exportedPaths = [localPath]
+          ..localPathsByFileId[fileId] = localPath
+          ..downloadAndTranscribeGate = gate;
+        addTearDown(c.dispose);
+
+        await pumpHost(tester, c, const Scaffold(body: FilesBody()));
+        await tester.tap(find.text('设备端 (1)'));
+        await tester.pumpAndSettle();
+
+        // While transcribing, the device row displays progress and a cancel button.
+        c.transcription.value = LocalTranscriptionProgress(
+          fileId: fileId,
+          path: localPath,
+          fraction: 0.45,
+          uploadedChunks: 2,
+        );
+        await tester.pump();
+        expect(find.textContaining('45%'), findsOneWidget);
+        final cancelBtn = find.byKey(
+          const ValueKey('device-cancel-transcribe-$fileId'),
+        );
+        expect(cancelBtn, findsOneWidget);
+        await tester.tap(cancelBtn);
+        await tester.pump();
+        expect(c.cancelLocalCalls, 1);
+
+        // Context menu also offers cancel while transcribing.
+        await tester.tap(deviceRow(fileId), buttons: kSecondaryMouseButton);
+        await tester.pumpAndSettle();
+        final cancelMenu = find.byKey(
+          const ValueKey('device-row-menu-$fileId-cancel-transcribe'),
+        );
+        expect(cancelMenu, findsOneWidget);
+        await tester.tap(cancelMenu);
+        await tester.pumpAndSettle();
+        expect(c.cancelLocalCalls, 2);
+
+        // Clear progress, start Download & transcribe from context menu, then
+        // immediately switch to Local tab before the future completes.
+        c.transcription.value = null;
+        await tester.pump();
+        await tester.tap(deviceRow(fileId), buttons: kSecondaryMouseButton);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('device-row-menu-$fileId-transcribe')),
+        );
+        await tester.pump();
+
+        // Switch away to the Local tab while still awaiting completion.
+        await tester.tap(find.text('本地 (1)'));
+        await tester.pumpAndSettle();
+
+        gate.complete(
+          const LocalTranscriptionOutcome(
+            status: LocalTranscriptionStatus.done,
+            message: '设备转写已完成',
+            text: '设备转写已完成',
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('设备转写已完成'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
 
@@ -570,10 +764,13 @@ class _Stage3UiController extends RecorderController {
       <({List<String> paths, bool overwrite})>[];
 
   Completer<BatchTranscriptionOutcome>? batchGate;
+  BatchTranscriptionOutcome? batchResultOverride;
+  Completer<LocalTranscriptionOutcome>? downloadAndTranscribeGate;
   bool _batchActive = false;
   bool _batchCancelRequested = false;
   BatchProgress? _progress;
   int cancelBatchCalls = 0;
+  int cancelLocalCalls = 0;
 
   final ValueNotifier<LocalTranscriptionProgress?> transcription =
       ValueNotifier<LocalTranscriptionProgress?>(null);
@@ -616,6 +813,11 @@ class _Stage3UiController extends RecorderController {
   }
 
   @override
+  void cancelLocalTranscription() {
+    cancelLocalCalls++;
+  }
+
+  @override
   Future<LocalTranscriptionOutcome> transcribeLocalExport(String path) async {
     singleTranscribeCalls.add(path);
     return LocalTranscriptionOutcome.done('已转写文字稿');
@@ -626,6 +828,8 @@ class _Stage3UiController extends RecorderController {
     OfflineFileEntry file,
   ) async {
     downloadAndTranscribeCalls.add(file);
+    final gate = downloadAndTranscribeGate;
+    if (gate != null) return gate.future;
     return LocalTranscriptionOutcome.done('已转写文字稿');
   }
 
@@ -638,6 +842,8 @@ class _Stage3UiController extends RecorderController {
     batchCalls.add((paths: list, overwrite: overwriteExisting));
     final gate = batchGate;
     if (gate != null) return gate.future;
+    final override = batchResultOverride;
+    if (override != null) return override;
     var transcribed = 0;
     var skipped = 0;
     for (final path in list) {

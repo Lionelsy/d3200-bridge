@@ -12,8 +12,10 @@ class _AsrLocalModelsDialog extends StatefulWidget {
     required this.downloadSource,
     required this.savedMirror,
     required this.profileBusy,
+    required this.validateMirrorUrl,
     required this.onDownloadSourceChanged,
     required this.onMirrorUrlChanged,
+    required this.onSaveMirror,
     required this.onSelectModel,
     required this.onDownload,
     required this.onCancel,
@@ -27,11 +29,18 @@ class _AsrLocalModelsDialog extends StatefulWidget {
   final TranscriptionModelDownloadSource downloadSource;
   final String savedMirror;
   final bool Function() profileBusy;
+  final String? Function(String url) validateMirrorUrl;
   final Future<bool> Function(TranscriptionModelDownloadSource source)
   onDownloadSourceChanged;
   final ValueChanged<String> onMirrorUrlChanged;
+  final Future<bool> Function(String url) onSaveMirror;
   final Future<bool> Function(TranscriptionModel model) onSelectModel;
-  final Future<void> Function(TranscriptionModel model) onDownload;
+  final Future<void> Function(
+    TranscriptionModel model, {
+    TranscriptionModelDownloadSource? downloadSource,
+    String? mirrorUrl,
+  })
+  onDownload;
   final Future<void> Function(TranscriptionModel model) onCancel;
   final Future<void> Function(TranscriptionModel model) onDelete;
 
@@ -48,6 +57,8 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
   late final TextEditingController _mirrorController = TextEditingController(
     text: widget.savedMirror,
   );
+  String? _mirrorError;
+  bool _savingMirror = false;
   bool _selecting = false;
   final Set<String> _startingDownload = <String>{};
   final Set<String> _cancelling = <String>{};
@@ -62,9 +73,39 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
   Future<void> _changeDownloadSource(
     TranscriptionModelDownloadSource next,
   ) async {
-    if (_selecting || widget.profileBusy()) return;
-    setState(() => _downloadSource = next);
+    if (_selecting || _savingMirror || widget.profileBusy()) return;
+    setState(() {
+      _downloadSource = next;
+      _mirrorError = null;
+    });
     await widget.onDownloadSourceChanged(next);
+  }
+
+  Future<bool> _saveMirror() async {
+    if (_selecting || _savingMirror || widget.profileBusy()) return false;
+    final raw = _mirrorController.text.trim();
+    final error = widget.validateMirrorUrl(raw);
+    if (error != null) {
+      setState(() => _mirrorError = error);
+      return false;
+    }
+    setState(() {
+      _mirrorError = null;
+      _savingMirror = true;
+    });
+    var ok = false;
+    try {
+      widget.onMirrorUrlChanged(raw);
+      ok = await widget.onSaveMirror(raw);
+    } finally {
+      if (mounted) setState(() => _savingMirror = false);
+    }
+    if (!mounted) return false;
+    if (ok) {
+      _mirrorController.text = raw;
+      setState(() => _mirrorError = null);
+    }
+    return ok;
   }
 
   int _localModelPercent(
@@ -136,9 +177,25 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
 
   Future<void> _startDownload(TranscriptionModel model) async {
     if (_startingDownload.contains(model.id)) return;
+    String? mirror;
+    if (_downloadSource == TranscriptionModelDownloadSource.customMirror) {
+      final raw = _mirrorController.text.trim();
+      final error = widget.validateMirrorUrl(raw);
+      if (error != null) {
+        setState(() => _mirrorError = error);
+        return;
+      }
+      setState(() => _mirrorError = null);
+      widget.onMirrorUrlChanged(raw);
+      mirror = raw;
+    }
     setState(() => _startingDownload.add(model.id));
     try {
-      await widget.onDownload(model);
+      await widget.onDownload(
+        model,
+        downloadSource: _downloadSource,
+        mirrorUrl: mirror,
+      );
     } finally {
       if (mounted) setState(() => _startingDownload.remove(model.id));
     }
@@ -401,25 +458,41 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
                   onPressed: cancelling ? null : () => _cancelDownload(model),
                   child: Text(l.commonCancel),
                 ),
-              if (!activeTransfer && !deleting && !starting)
+              if (!activeTransfer &&
+                  !deleting &&
+                  !starting &&
+                  (status == TranscriptionModelStatus.ready ||
+                      status == TranscriptionModelStatus.failed ||
+                      state.downloadedBytes > 0))
                 TextButton(
                   key: ValueKey('settings-asr-local-delete-${model.id}'),
                   style: _localModelActionStyle,
                   onPressed: () => _deleteModel(model),
                   child: Text(l.settingsAsrLocalActionDelete),
                 ),
-              TextButton(
-                key: ValueKey('settings-asr-local-select-${model.id}'),
-                style: _localModelActionStyle,
-                onPressed: (profileBusy || deleting || isActiveCurrent)
-                    ? null
-                    : () => _selectModel(model),
-                child: Text(
-                  isActiveCurrent
-                      ? l.settingsAsrLocalCurrentBadge
-                      : l.settingsAsrLocalActionSetActive,
+              if (!isActiveCurrent && status != TranscriptionModelStatus.ready)
+                Tooltip(
+                  message: l.settingsAsrLocalDownloadFirstTooltip,
+                  child: TextButton(
+                    key: ValueKey('settings-asr-local-select-${model.id}'),
+                    style: _localModelActionStyle,
+                    onPressed: null,
+                    child: Text(l.settingsAsrLocalActionSetActive),
+                  ),
+                )
+              else
+                TextButton(
+                  key: ValueKey('settings-asr-local-select-${model.id}'),
+                  style: _localModelActionStyle,
+                  onPressed: (profileBusy || deleting || isActiveCurrent)
+                      ? null
+                      : () => _selectModel(model),
+                  child: Text(
+                    isActiveCurrent
+                        ? l.settingsAsrLocalCurrentBadge
+                        : l.settingsAsrLocalActionSetActive,
+                  ),
                 ),
-              ),
             ],
           ),
         ],
@@ -434,6 +507,7 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
     return Dialog(
       key: const ValueKey('settings-asr-local-models-dialog'),
       insetPadding: const EdgeInsets.all(AppSpacing.lg),
+      constraints: const BoxConstraints(minWidth: 280, maxWidth: 640),
       child: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: 640,
@@ -551,17 +625,47 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
                         if (_downloadSource ==
                             TranscriptionModelDownloadSource.customMirror) ...[
                           const SizedBox(height: AppSpacing.xs),
-                          _AsrField(
-                            key: const ValueKey(
-                              'settings-asr-local-models-mirror-url',
-                            ),
-                            controller: _mirrorController,
-                            label: l.settingsAsrLocalMirrorLabel,
-                            hint: l.settingsAsrLocalMirrorHint,
-                            onChanged: (value) {
-                              widget.onMirrorUrlChanged(value);
-                              setState(() {});
-                            },
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: _AsrField(
+                                  key: const ValueKey(
+                                    'settings-asr-local-models-mirror-url',
+                                  ),
+                                  controller: _mirrorController,
+                                  label: l.settingsAsrLocalMirrorLabel,
+                                  hint: l.settingsAsrLocalMirrorHint,
+                                  errorText: _mirrorError,
+                                  onChanged: (value) {
+                                    widget.onMirrorUrlChanged(value);
+                                    setState(() {
+                                      if (_mirrorError != null) {
+                                        _mirrorError = null;
+                                      }
+                                    });
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: AppSpacing.xs),
+                              OutlinedButton(
+                                key: const ValueKey(
+                                  'settings-asr-local-models-save-mirror',
+                                ),
+                                style: const ButtonStyle(
+                                  minimumSize: WidgetStatePropertyAll(
+                                    Size(0, AppLayout.controlMd),
+                                  ),
+                                ),
+                                onPressed:
+                                    (widget.profileBusy() ||
+                                        _selecting ||
+                                        _savingMirror)
+                                    ? null
+                                    : _saveMirror,
+                                child: Text(l.settingsAsrLocalSaveSettings),
+                              ),
+                            ],
                           ),
                         ],
                         const SizedBox(height: AppSpacing.xs),

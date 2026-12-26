@@ -604,7 +604,14 @@ enum _LocalRowAction {
   delete,
 }
 
-enum _DeviceRowAction { select, download, downloadAndTranscribe, delete, rename }
+enum _DeviceRowAction {
+  select,
+  download,
+  downloadAndTranscribe,
+  cancelTranscribe,
+  delete,
+  rename,
+}
 
 /// Shared row context-menu item.
 ///
@@ -731,6 +738,7 @@ class _DeviceFileTile extends StatefulWidget {
     required this.selected,
     required this.hasLocal,
     required this.downloading,
+    this.localPath,
     this.current = false,
     this.locked = false,
     this.deleting = false,
@@ -741,11 +749,13 @@ class _DeviceFileTile extends StatefulWidget {
     this.onExport,
     this.showDownloadAndTranscribe = false,
     this.onDownloadAndTranscribe,
+    this.onCancelTranscribe,
     this.onCancelDownload,
     this.onDelete,
   });
 
   final OfflineFileEntry file;
+  final String? localPath;
   final bool selecting;
   final bool selected;
 
@@ -775,6 +785,9 @@ class _DeviceFileTile extends StatefulWidget {
   final bool showDownloadAndTranscribe;
   final VoidCallback? onDownloadAndTranscribe;
 
+  /// Cancels an active offline transcription for this device recording's local copy.
+  final VoidCallback? onCancelTranscribe;
+
   /// Shown while this row's manual/batch pull can be interrupted. Null for a
   /// background auto transfer, which has no user-facing cancel.
   final VoidCallback? onCancelDownload;
@@ -785,6 +798,17 @@ class _DeviceFileTile extends StatefulWidget {
 }
 
 class _DeviceFileTileState extends State<_DeviceFileTile> {
+  LocalTranscriptionProgress? _runningTranscription(RecorderController c) {
+    final localPath = widget.localPath ?? c.localPathFor(widget.file.fileId);
+    if (localPath != null) {
+      final byPath = c.localTranscriptionFor(localPath);
+      if (byPath != null) return byPath;
+    }
+    final job = c.localTranscription.value;
+    if (job != null && job.fileId == widget.file.fileId) return job;
+    return null;
+  }
+
   /// Secondary-click menu scoped to this row. It never touches selection.
   Future<void> _showContextMenu(
     BuildContext context,
@@ -793,6 +817,8 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
     final overlay =
         Overlay.of(context).context.findRenderObject() as RenderBox?;
     if (overlay == null) return;
+    final c = context.read<RecorderController>();
+    final job = _runningTranscription(c);
     final l = context.l10n;
     final renameHint = l.libraryDeviceRenameUnsupported;
     final action = await showMenu<_DeviceRowAction>(
@@ -816,7 +842,17 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
           label: l.libraryDownload,
           enabled: widget.onExport != null,
         ),
-        if (widget.showDownloadAndTranscribe)
+        if (job != null)
+          _rowMenuItem(
+            context: context,
+            key: ValueKey(
+              'device-row-menu-${widget.file.fileId}-cancel-transcribe',
+            ),
+            value: _DeviceRowAction.cancelTranscribe,
+            label: l.libraryCancelTranscribe,
+            enabled: !job.cancelling && widget.onCancelTranscribe != null,
+          )
+        else if (widget.showDownloadAndTranscribe)
           _rowMenuItem(
             context: context,
             key: ValueKey('device-row-menu-${widget.file.fileId}-transcribe'),
@@ -851,6 +887,8 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
         widget.onExport?.call();
       case _DeviceRowAction.downloadAndTranscribe:
         widget.onDownloadAndTranscribe?.call();
+      case _DeviceRowAction.cancelTranscribe:
+        widget.onCancelTranscribe?.call();
       case _DeviceRowAction.delete:
         widget.onDelete?.call();
       case _DeviceRowAction.rename:
@@ -862,6 +900,7 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.read<RecorderController>();
     final l = context.l10n;
     final file = widget.file;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
@@ -1056,15 +1095,37 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                                     ),
                                   ),
                                   const SizedBox(height: AppSpacing.xxs),
-                                  Text(
-                                    widget.hasLocal
-                                        ? l.libraryDeviceMetaDownloaded(
-                                            file.sizeLabel,
-                                          )
-                                        : file.sizeLabel,
-                                    style: AppType.meta.copyWith(
-                                      color: context.appColors.textSecondary,
-                                    ),
+                                  ValueListenableBuilder<
+                                    LocalTranscriptionProgress?
+                                  >(
+                                    valueListenable: c.localTranscription,
+                                    builder: (context, _, _) {
+                                      final running = _runningTranscription(c);
+                                      final label = running == null
+                                          ? (widget.hasLocal
+                                                ? l.libraryDeviceMetaDownloaded(
+                                                    file.sizeLabel,
+                                                  )
+                                                : file.sizeLabel)
+                                          : running.cancelling
+                                          ? l.libraryCancellingTranscription
+                                          : running.starting
+                                          ? l.libraryPreparingTranscription
+                                          : l.libraryTranscribingPercent(
+                                              (running.fraction * 100)
+                                                  .round()
+                                                  .clamp(0, 100),
+                                            );
+                                      return Text(
+                                        label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppType.meta.copyWith(
+                                          color:
+                                              context.appColors.textSecondary,
+                                        ),
+                                      );
+                                    },
                                   ),
                                 ],
                               ),
@@ -1088,82 +1149,113 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                               ),
                             ),
                           if (!widget.selecting)
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (widget.downloading &&
-                                    widget.onCancelDownload != null)
-                                  IconButton(
-                                    key: ValueKey(
-                                      'device-cancel-download-${file.fileId}',
-                                    ),
-                                    tooltip: l.libraryCancelDownload,
-                                    onPressed: widget.onCancelDownload,
-                                    icon: Icon(
-                                      Icons.close_rounded,
-                                      color: context.appColors.danger,
-                                    ),
-                                  )
-                                else
-                                  // The row label already announces「已下载」, so
-                                  // the disabled download button must not add a
-                                  // second, node-only stop. Excluding the whole
-                                  // button (not just the icon) also drops the
-                                  // IconButton's own button/enabled semantics.
-                                  ExcludeSemantics(
-                                    excluding:
-                                        widget.hasLocal && !widget.downloading,
-                                    child: IconButton(
-                                      tooltip: widget.hasLocal
-                                          ? l.libraryDownloaded
-                                          : widget.downloading
-                                          ? l.libraryDownloading
-                                          : l.libraryDownloadOverBluetooth,
-                                      onPressed: widget.onExport,
-                                      icon: widget.downloading
-                                          ? _deviceRowSpinner(
-                                              reduceMotion: reduceMotion,
-                                              color: context.appColors.success,
-                                              strokeWidth: 2.5,
-                                              staticIcon:
-                                                  Icons.downloading_rounded,
-                                            )
-                                          : Icon(
-                                              widget.hasLocal
-                                                  ? Icons.download_done_rounded
-                                                  : Icons.download_rounded,
-                                              color:
-                                                  widget.hasLocal ||
-                                                      widget.onExport == null
-                                                  ? context.appColors.iconMuted
-                                                  : context.appColors.success,
-                                            ),
-                                    ),
-                                  ),
-                                IconButton(
-                                  tooltip: widget.deleting
-                                      ? l.libraryDeletingDevice
-                                      : l.libraryDeleteOnDevice,
-                                  onPressed: widget.onDelete,
-                                  icon: widget.deleting
-                                      ? _deviceRowSpinner(
-                                          reduceMotion: reduceMotion,
+                            ValueListenableBuilder<LocalTranscriptionProgress?>(
+                              valueListenable: c.localTranscription,
+                              builder: (context, _, _) {
+                                final running = _runningTranscription(c);
+                                return Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (widget.downloading &&
+                                        widget.onCancelDownload != null)
+                                      IconButton(
+                                        key: ValueKey(
+                                          'device-cancel-download-${file.fileId}',
+                                        ),
+                                        tooltip: l.libraryCancelDownload,
+                                        onPressed: widget.onCancelDownload,
+                                        icon: Icon(
+                                          Icons.close_rounded,
                                           color: context.appColors.danger,
-                                          strokeWidth: 2,
-                                          staticIcon:
-                                              Icons.hourglass_top_rounded,
-                                        )
-                                      : Icon(
-                                          Icons.delete_outline_rounded,
-                                          // A visible but disabled destructive
-                                          // control must not keep the danger
-                                          // colour; muted marks it unclickable.
-                                          color: widget.onDelete == null
+                                        ),
+                                      )
+                                    else if (running != null &&
+                                        widget.onCancelTranscribe != null)
+                                      IconButton(
+                                        key: ValueKey(
+                                          'device-cancel-transcribe-${file.fileId}',
+                                        ),
+                                        tooltip: l.libraryCancelTranscribe,
+                                        onPressed: running.cancelling
+                                            ? null
+                                            : widget.onCancelTranscribe,
+                                        icon: Icon(
+                                          Icons.close_rounded,
+                                          color: running.cancelling
                                               ? context.appColors.iconMuted
                                               : context.appColors.danger,
                                         ),
-                                ),
-                              ],
+                                      )
+                                    else
+                                      // The row label already announces「已下载」, so
+                                      // the disabled download button must not add a
+                                      // second, node-only stop. Excluding the whole
+                                      // button (not just the icon) also drops the
+                                      // IconButton's own button/enabled semantics.
+                                      ExcludeSemantics(
+                                        excluding:
+                                            widget.hasLocal &&
+                                            !widget.downloading,
+                                        child: IconButton(
+                                          tooltip: widget.hasLocal
+                                              ? l.libraryDownloaded
+                                              : widget.downloading
+                                              ? l.libraryDownloading
+                                              : l.libraryDownloadOverBluetooth,
+                                          onPressed: widget.onExport,
+                                          icon: widget.downloading
+                                              ? _deviceRowSpinner(
+                                                  reduceMotion: reduceMotion,
+                                                  color:
+                                                      context.appColors.success,
+                                                  strokeWidth: 2.5,
+                                                  staticIcon:
+                                                      Icons.downloading_rounded,
+                                                )
+                                              : Icon(
+                                                  widget.hasLocal
+                                                      ? Icons
+                                                            .download_done_rounded
+                                                      : Icons.download_rounded,
+                                                  color:
+                                                      widget.hasLocal ||
+                                                          widget.onExport ==
+                                                              null
+                                                      ? context
+                                                            .appColors
+                                                            .iconMuted
+                                                      : context
+                                                            .appColors
+                                                            .success,
+                                                ),
+                                        ),
+                                      ),
+                                    IconButton(
+                                      tooltip: widget.deleting
+                                          ? l.libraryDeletingDevice
+                                          : l.libraryDeleteOnDevice,
+                                      onPressed: widget.onDelete,
+                                      icon: widget.deleting
+                                          ? _deviceRowSpinner(
+                                              reduceMotion: reduceMotion,
+                                              color: context.appColors.danger,
+                                              strokeWidth: 2,
+                                              staticIcon:
+                                                  Icons.hourglass_top_rounded,
+                                            )
+                                          : Icon(
+                                              Icons.delete_outline_rounded,
+                                              // A visible but disabled destructive
+                                              // control must not keep the danger
+                                              // colour; muted marks it unclickable.
+                                              color: widget.onDelete == null
+                                                  ? context.appColors.iconMuted
+                                                  : context.appColors.danger,
+                                            ),
+                                    ),
+                                  ],
+                                );
+                              },
                             ),
                         ],
                       ),

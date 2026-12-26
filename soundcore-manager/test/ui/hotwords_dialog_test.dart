@@ -1,9 +1,15 @@
+import 'dart:async';
+
+import 'package:anker_recorder/platform/app_paths.dart';
 import 'package:anker_recorder/state/hotword_csv.dart';
 import 'package:anker_recorder/state/hotword_store.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
 import 'package:anker_recorder/ui/screens/settings_screen/hotwords_dialog.dart';
+import 'package:anker_recorder/ui/widgets/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../support/app_test_root.dart';
 
 HotwordEntry _entry(
   String term, {
@@ -154,13 +160,13 @@ void main() {
 
     expect(find.byKey(const ValueKey('hotwords-entry-a')), findsOneWidget);
     expect(find.byKey(const ValueKey('hotwords-entry-b')), findsOneWidget);
-    var switchA = tester.widget<Switch>(
+    var switchA = tester.widget<AppSwitch>(
       find.byKey(const ValueKey('hotwords-toggle-a')),
     );
     expect(switchA.value, isTrue);
     await tester.tap(find.byKey(const ValueKey('hotwords-toggle-a')));
     await tester.pump();
-    switchA = tester.widget<Switch>(
+    switchA = tester.widget<AppSwitch>(
       find.byKey(const ValueKey('hotwords-toggle-a')),
     );
     expect(switchA.value, isFalse);
@@ -315,7 +321,7 @@ void main() {
     expect(find.text('new'), findsOneWidget);
     expect(find.text('fresh'), findsOneWidget);
     expect(find.text('note'), findsOneWidget);
-    final toggle = tester.widget<Switch>(
+    final toggle = tester.widget<AppSwitch>(
       find.byKey(const ValueKey('hotwords-toggle-a')),
     );
     expect(toggle.value, isFalse);
@@ -427,4 +433,221 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('hotwords-message')), findsNothing);
   });
+
+  testWidgets(
+    'HotwordsDialog overrides 440 pt global dialog cap at 980 pt viewport',
+    (tester) async {
+      await _pumpDialog(
+        tester,
+        HotwordsDialog(initialEntries: [_entry('Anker', id: 'a')], persist: false),
+        size: const Size(980, 800),
+      );
+      final dialogSurface = find.descendant(
+        of: find.byKey(const ValueKey('hotwords-dialog')),
+        matching: find.byType(Material),
+      ).first;
+      expect(tester.getSize(dialogSurface).width, greaterThan(440));
+      expect(tester.getSize(dialogSurface).width, lessThanOrEqualTo(600));
+    },
+  );
+
+  testWidgets(
+    'edit validation attaches inline errorText on edit field and Enter submits add and edit',
+    (tester) async {
+      await _pumpDialog(
+        tester,
+        HotwordsDialog(initialEntries: [_entry('Anker', id: 'a')], persist: false),
+      );
+
+      // Enter in add term field submits directly.
+      await tester.enterText(
+        find.byKey(const ValueKey('hotwords-add-term')),
+        'D3200',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(find.text('D3200'), findsOneWidget);
+
+      // Enter in add note field also submits directly.
+      await tester.enterText(
+        find.byKey(const ValueKey('hotwords-add-term')),
+        'Typeless',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('hotwords-add-note')),
+        'dictation',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(find.text('Typeless'), findsOneWidget);
+      expect(find.text('dictation'), findsOneWidget);
+
+      // Edit validation attaches inline errorText to hotwords-edit-term (not top message).
+      await tester.tap(find.byKey(const ValueKey('hotwords-edit-a')));
+      await tester.pump();
+      await tester.enterText(
+        find.byKey(const ValueKey('hotwords-edit-term')),
+        'D3200',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      final editField = tester.widget<TextField>(
+        find.byKey(const ValueKey('hotwords-edit-term')),
+      );
+      expect(editField.decoration?.errorText, '热词已存在');
+      expect(find.byKey(const ValueKey('hotwords-message')), findsNothing);
+
+      // Enter on valid edit note submits cleanly.
+      await tester.enterText(
+        find.byKey(const ValueKey('hotwords-edit-term')),
+        'Anker Work',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('hotwords-edit-note')),
+        'brand',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('hotwords-edit-term')), findsNothing);
+      expect(find.text('Anker Work'), findsOneWidget);
+      expect(find.text('brand'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'corrupt hotwords.json shows warning banner, refuses silent overwrite, and supports explicit confirm or reset',
+    (tester) async {
+      final root = await tester.runAsync(
+        () => installAppTestRoot('hotwords_corrupt_dialog_'),
+      );
+      addTearDown(() async {
+        HotwordStore.debugResetForTesting();
+        await removeAppTestRoot(root!);
+      });
+      final file = await tester.runAsync(
+        () => AppPaths.documentsFile(HotwordStore.fileName),
+      );
+      await tester.runAsync(() async {
+        await file!.parent.create(recursive: true);
+        await file.writeAsString('{corrupt json');
+        HotwordStore.debugResetForTesting();
+      });
+
+      Future<void> waitUntil(
+        bool Function() predicate, {
+        required String reason,
+      }) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (!predicate()) {
+          if (DateTime.now().isAfter(deadline)) {
+            fail('timed out waiting for $reason');
+          }
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump();
+        }
+      }
+
+      final observedCountsOnChanged = <int>[];
+      await _pumpDialog(
+        tester,
+        HotwordsDialog(
+          onChanged: () {
+            observedCountsOnChanged.add(
+              HotwordStore.currentEntries.where((e) => e.enabled).length,
+            );
+          },
+        ),
+      );
+      await waitUntil(
+        () => find.byKey(const ValueKey('hotwords-corrupt-banner')).evaluate().isNotEmpty,
+        reason: 'corrupt hotwords banner',
+      );
+
+      expect(
+        find.byKey(const ValueKey('hotwords-corrupt-banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('hotwords-corrupt-overwrite')),
+        findsOneWidget,
+      );
+
+      // Trying to add while corrupt opens explicit confirmation dialog.
+      await tester.enterText(
+        find.byKey(const ValueKey('hotwords-add-term')),
+        'Anker',
+      );
+      await tester.tap(find.byKey(const ValueKey('hotwords-add-button')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('hotwords-corrupt-confirm-dialog')),
+        findsOneWidget,
+      );
+
+      // Cancelling leaves the corrupt file untouched on disk.
+      await tester.tap(
+        find.byKey(const ValueKey('hotwords-corrupt-confirm-cancel')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        await tester.runAsync(() => file!.readAsString()),
+        '{corrupt json',
+      );
+      expect(observedCountsOnChanged, isEmpty);
+
+      // Confirming overwrites with allowOverwriteCorrupt: true and fires onChanged AFTER save.
+      await tester.tap(find.byKey(const ValueKey('hotwords-add-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('hotwords-corrupt-confirm-ok')),
+      );
+      await waitUntil(
+        () => observedCountsOnChanged.isNotEmpty,
+        reason: 'corrupt overwrite save & onChanged',
+      );
+
+      expect(
+        find.byKey(const ValueKey('hotwords-corrupt-banner')),
+        findsNothing,
+      );
+      expect(find.text('Anker'), findsOneWidget);
+      expect(observedCountsOnChanged, [1]);
+
+      // Corrupt again and test direct reset & overwrite button.
+      await tester.runAsync(() async {
+        await file!.writeAsString('not-json');
+        HotwordStore.debugResetForTesting();
+      });
+      await _pumpDialog(tester, HotwordsDialog(key: UniqueKey()));
+      await waitUntil(
+        () => find.byKey(const ValueKey('hotwords-corrupt-banner')).evaluate().isNotEmpty,
+        reason: 'second corrupt hotwords banner',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('hotwords-corrupt-overwrite')),
+      );
+      await waitUntil(
+        () =>
+            !HotwordStore.lastLoadCorrupt &&
+            find.byKey(const ValueKey('hotwords-corrupt-banner')).evaluate().isEmpty,
+        reason: 'corrupt reset & overwrite',
+      );
+      final savedText = await tester.runAsync(() => file!.readAsString());
+      expect(savedText, contains('"entries"'));
+
+      var drained = false;
+      unawaited(HotwordStore.debugDrainPendingWrites().then((_) => drained = true));
+      await waitUntil(() => drained, reason: 'drain HotwordStore writes');
+      await tester.runAsync(
+        () => Zone.root.run(
+          () => HotwordStore.save(
+            const <HotwordEntry>[],
+            allowOverwriteCorrupt: true,
+          ),
+        ),
+      );
+    },
+  );
 }

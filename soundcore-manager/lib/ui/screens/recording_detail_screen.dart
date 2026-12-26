@@ -28,6 +28,7 @@ import '../widgets/inline_player.dart';
 import '../widgets/live_level_bars.dart';
 import '../widgets/scan_sheet.dart';
 import '../widgets/transcribe_confirm_dialog.dart';
+import '../widgets/window_drag_area.dart';
 
 class RecordingDetailScreen extends StatefulWidget {
   const RecordingDetailScreen({
@@ -36,6 +37,7 @@ class RecordingDetailScreen extends StatefulWidget {
     this.embedded = false,
     this.revealInFinder,
     this.transcriptionEngineHealth,
+    this.onUserInteraction,
   });
 
   final RecordingReference reference;
@@ -53,6 +55,11 @@ class RecordingDetailScreen extends StatefulWidget {
   /// Optional test seam for the local engine health read by the live empty
   /// transcript hint. Production leaves this null and uses the singleton.
   final ValueListenable<TranscriptionEngineHealth>? transcriptionEngineHealth;
+
+  /// Invoked when the user actively interacts with this detail screen (e.g.
+  /// opens the overflow menu, copies, scrolls, selects text, or plays audio).
+  /// The narrow shell uses this to pin an auto-opened live detail page open.
+  final VoidCallback? onUserInteraction;
 
   @override
   State<RecordingDetailScreen> createState() => _RecordingDetailScreenState();
@@ -74,13 +81,36 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
   bool _hasSourceSelection = false;
   bool _hasTranslationSelection = false;
 
+  void _markInteracted() {
+    widget.onUserInteraction?.call();
+  }
+
   void _notice(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> _downloadAndTranscribe(OfflineFileEntry file) async {
+    _markInteracted();
+    final l = context.l10n;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final outcome = await context
+        .read<RecorderController>()
+        .downloadAndTranscribeDeviceFile(file);
+    final text = outcome.message.isNotEmpty
+        ? outcome.message
+        : l.detailTranscribeCancelled;
+    final activeMessenger =
+        (mounted ? ScaffoldMessenger.maybeOf(context) : null) ?? messenger;
+    if (activeMessenger == null || !activeMessenger.mounted) return;
+    activeMessenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
   Future<void> _share(RecordingViewData recording) async {
+    _markInteracted();
     if (_sharing) return;
     final l = context.l10n;
     final path = recording.path;
@@ -112,6 +142,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
   }
 
   Future<void> _save(RecordingViewData recording) async {
+    _markInteracted();
     if (_saving) return;
     final l = context.l10n;
     if (recording.audioLocked || recording.path == null) return;
@@ -141,6 +172,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
   }
 
   Future<void> _rename(RecordingViewData recording) async {
+    _markInteracted();
     final l = context.l10n;
     final path = recording.path;
     if (path == null || recording.audioLocked) return;
@@ -170,6 +202,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
   }
 
   Future<void> _exportWav(RecordingViewData recording) async {
+    _markInteracted();
     if (_exportingWav) return;
     final l = context.l10n;
     final path = recording.path;
@@ -189,6 +222,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
   }
 
   Future<void> _transcribe(RecordingViewData recording) async {
+    _markInteracted();
     final l = context.l10n;
     final path = recording.path;
     if (path == null) return;
@@ -221,12 +255,14 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
   }
 
   Future<void> _reveal(RecordingViewData recording) async {
+    _markInteracted();
     final path = recording.path;
     if (path == null) return;
     await (widget.revealInFinder ?? _revealInFinder)(path);
   }
 
   Future<void> _delete(RecordingViewData recording) async {
+    _markInteracted();
     if (_deleting) return;
     final l = context.l10n;
     final path = recording.path;
@@ -286,6 +322,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
   }
 
   Future<void> _speakers(RecordingViewData recording) async {
+    _markInteracted();
     final l = context.l10n;
     final path = recording.path;
     if (path == null || recording.audioLocked) return;
@@ -362,6 +399,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
   }
 
   void _setReaderSelection(bool translation, bool hasSelection) {
+    if (hasSelection) _markInteracted();
     if (translation) {
       _hasTranslationSelection = hasSelection;
     } else {
@@ -430,6 +468,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     final l = context.l10n;
     return PopupMenuButton<String>(
       tooltip: l.detailMoreTooltip,
+      onOpened: _markInteracted,
       iconSize: compact ? 18 : null,
       padding: compact ? EdgeInsets.zero : const EdgeInsets.all(8),
       // `constraints` on PopupMenuButton sizes the *menu* (showMenu), not the
@@ -550,51 +589,54 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     // 66 pt at 1.0 (12 top + 48 hit target + 6 bottom), but the title/meta
     // stack must grow with large text scales instead of overflowing a fixed
     // height (spec 9.3: minHeight, never height).
-    return Container(
-      key: const ValueKey('recording-detail-pane-header'),
-      constraints: const BoxConstraints(minHeight: 52),
-      foregroundDecoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(color: context.appColors.border),
+    return WindowDragArea(
+      key: const ValueKey('window-drag-detail-header'),
+      child: Container(
+        key: const ValueKey('recording-detail-pane-header'),
+        constraints: const BoxConstraints(minHeight: 52),
+        foregroundDecoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(color: context.appColors.border),
+          ),
         ),
-      ),
-      child: _detailColumn(
-        padding: const EdgeInsets.fromLTRB(
-          20,
-          AppSpacing.md,
-          20,
-          AppLayout.detailHeaderBottomGap,
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Tooltip(
-                    message: recording.title,
-                    child: Text(
-                      recording.title,
+        child: _detailColumn(
+          padding: const EdgeInsets.fromLTRB(
+            20,
+            AppSpacing.md,
+            20,
+            AppLayout.detailHeaderBottomGap,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Tooltip(
+                      message: recording.title,
+                      child: Text(
+                        recording.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppType.pageTitle.copyWith(color: context.appColors.textPrimary),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      _detailMeta(recording, state, duration: duration),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppType.pageTitle.copyWith(color: context.appColors.textPrimary),
+                      style: AppType.meta.copyWith(color: context.appColors.textMuted),
                     ),
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(
-                    _detailMeta(recording, state, duration: duration),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppType.meta.copyWith(color: context.appColors.textMuted),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            _shareButton(recording, fileReady, compact: true),
-            _moreButton(recording, fileReady, hasSpeakers, compact: true),
-          ],
+              const SizedBox(width: AppSpacing.sm),
+              _shareButton(recording, fileReady, compact: true),
+              _moreButton(recording, fileReady, hasSpeakers, compact: true),
+            ],
+          ),
         ),
       ),
     );
@@ -605,7 +647,10 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
   /// level bars driven by the real `RecorderController.liveInputLevel` narrow
   /// signal at 10 Hz (100 ms windows of the device's pre-DSP input).
   Widget _embeddedLiveHero(RecordingViewData recording) {
-    return _EmbeddedLiveHero(recording: recording);
+    return WindowDragArea(
+      key: const ValueKey('window-drag-detail-live-hero'),
+      child: _EmbeddedLiveHero(recording: recording),
+    );
   }
 
   /// Jump playback to a segment's start. Loads (and starts) the recording
@@ -614,6 +659,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     RecordingViewData recording,
     TranscriptSegment segment,
   ) async {
+    _markInteracted();
     final path = recording.path;
     if (path == null) return;
     final controller = context.read<RecorderController>();
@@ -736,8 +782,10 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                           ],
                           selected: {_showTranslation},
                           showSelectedIcon: false,
-                          onSelectionChanged: (value) =>
-                              setState(() => _showTranslation = value.first),
+                          onSelectionChanged: (value) {
+                            _markInteracted();
+                            setState(() => _showTranslation = value.first);
+                          },
                         ),
                       ),
                     )
@@ -756,8 +804,10 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                       tooltip: _showTimestamps
                           ? l.detailHideTimestamps
                           : l.detailShowTimestamps,
-                      onPressed: () =>
-                          setState(() => _showTimestamps = !_showTimestamps),
+                      onPressed: () {
+                        _markInteracted();
+                        setState(() => _showTimestamps = !_showTimestamps);
+                      },
                       icon: Icon(
                         _showTimestamps
                             ? Icons.schedule_rounded
@@ -768,6 +818,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                       key: const ValueKey('detail-copy-timestamped'),
                       tooltip: l.detailCopyTimestamped,
                       onPressed: () async {
+                        _markInteracted();
                         final payload = formatSegmentsWithTimestamps(
                           sourceSegments,
                         );
@@ -812,6 +863,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                     onPressed: text.isEmpty
                         ? null
                         : () async {
+                            _markInteracted();
                             final String payload;
                             if (_showTranslation && hasTranslation) {
                               payload = translated;
@@ -888,6 +940,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                   visible: translation == (_showTranslation && hasTranslation),
                   onSelectionChanged: (hasSelection) =>
                       _setReaderSelection(translation, hasSelection),
+                  onUserScroll: _markInteracted,
                   header: !hasReaderHeader || (translation && !hasTranslation)
                       ? null
                       : Column(
@@ -946,7 +999,10 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                                     ),
                               ),
                             if (deviceDownloadVisible)
-                              _DeviceDownload(recording: recording),
+                              _DeviceDownload(
+                                recording: recording,
+                                onDownloadAndTranscribe: _downloadAndTranscribe,
+                              ),
                           ],
                         ),
                 ),
@@ -974,9 +1030,13 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                 top: false,
                 child: _detailColumn(
                   padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
-                  child: InlinePlayer(
-                    path: recording.path!,
-                    fileId: recording.reference.fileId,
+                  child: Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: (_) => _markInteracted(),
+                    child: InlinePlayer(
+                      path: recording.path!,
+                      fileId: recording.reference.fileId,
+                    ),
                   ),
                 ),
               ),
@@ -1046,6 +1106,10 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
         ),
       ),
       actionsPadding: EdgeInsets.only(right: inset),
+      flexibleSpace: const WindowDragArea(
+        key: ValueKey('window-drag-detail-appbar'),
+        child: SizedBox.expand(),
+      ),
       actions: [
         _shareButton(recording, fileReady),
         _moreButton(recording, fileReady, hasSpeakers),
@@ -1056,11 +1120,14 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
             preferredSize: Size.fromHeight(
               rawAppBar.preferredSize.height + AppLayout.narrowAppBarClearance,
             ),
-            child: Padding(
-              padding: const EdgeInsets.only(
-                top: AppLayout.narrowAppBarClearance,
-              ),
-              child: rawAppBar,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const WindowDragArea(
+                  child: SizedBox(height: AppLayout.narrowAppBarClearance),
+                ),
+                Expanded(child: rawAppBar),
+              ],
             ),
           )
         : rawAppBar;
@@ -1150,6 +1217,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
       return KeyEventResult.ignored;
     }
     if (isSpace) {
+      _markInteracted();
       toggleLocalPlayback(
         context,
         c,
@@ -1162,6 +1230,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     if (!(c.duration > Duration.zero || c.position > Duration.zero)) {
       return KeyEventResult.ignored;
     }
+    _markInteracted();
     c.seekBy(
       isLeft
           ? const Duration(seconds: -5)
@@ -1751,6 +1820,7 @@ class _TranscriptSegmentRow extends StatefulWidget {
     required this.active,
     required this.showTimestamps,
     required this.onSegmentTap,
+    this.hasHours = false,
   });
 
   final TranscriptSegment segment;
@@ -1758,6 +1828,7 @@ class _TranscriptSegmentRow extends StatefulWidget {
   final bool active;
   final bool showTimestamps;
   final ValueChanged<TranscriptSegment>? onSegmentTap;
+  final bool hasHours;
 
   @override
   State<_TranscriptSegmentRow> createState() => _TranscriptSegmentRowState();
@@ -1770,12 +1841,13 @@ class _TranscriptSegmentRowState extends State<_TranscriptSegmentRow> {
   Widget build(BuildContext context) {
     final colors = context.appColors;
     final timestamp = formatSegmentTimestamp(widget.segment.startMs);
+    final hasHours = widget.hasHours || widget.segment.startMs >= 3600000;
     final row = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (widget.showTimestamps) ...[
-          SizedBox(
-            width: 48,
+          ConstrainedBox(
+            constraints: BoxConstraints(minWidth: hasHours ? 64 : 48),
             child: TextButton(
               key: ValueKey('transcript-segment-timestamp-${widget.index}'),
               onPressed: widget.onSegmentTap == null
@@ -1808,7 +1880,7 @@ class _TranscriptSegmentRowState extends State<_TranscriptSegmentRow> {
                   fontWeight: FontWeight.w500,
                 ),
               ),
-              child: Text(timestamp),
+              child: Text(timestamp, maxLines: 1, softWrap: false),
             ),
           ),
           const SizedBox(width: AppSpacing.md),
@@ -1857,6 +1929,7 @@ class RecordingTextReader extends StatefulWidget {
     this.visible = true,
     this.header,
     this.onSelectionChanged,
+    this.onUserScroll,
     this.segments,
     this.liveDraftText,
     this.showTimestamps = true,
@@ -1872,6 +1945,10 @@ class RecordingTextReader extends StatefulWidget {
   final bool showTimestamps;
   final ValueChanged<TranscriptSegment>? onSegmentTap;
   final ValueListenable<Duration>? playbackPosition;
+
+  /// Called when the user scrolls the reader manually (never on automatic
+  /// live-follow jumps).
+  final VoidCallback? onUserScroll;
 
   /// Called when the selected text changes; true when the selection contains
   /// non-whitespace text. The detail page uses it to keep keyboard playback
@@ -1954,6 +2031,7 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
     TranscriptSegment segment,
     int index,
     bool active,
+    bool hasHours,
   ) {
     return _TranscriptSegmentRow(
       segment: segment,
@@ -1961,6 +2039,7 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
       active: active,
       showTimestamps: widget.showTimestamps,
       onSegmentTap: widget.onSegmentTap,
+      hasHours: hasHours,
     );
   }
 
@@ -1996,6 +2075,8 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
         }
       }
     }
+    final hasHours =
+        hasSegments && segments!.any((segment) => segment.startMs >= 3600000);
     final contentCount = hasSegments
         ? segments!.length + (draft.isEmpty ? 0 : 1)
         : useSegments
@@ -2020,6 +2101,7 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
               segments[contentIndex],
               contentIndex,
               activeSegmentIndex == contentIndex,
+              hasHours,
             );
           } else {
             child = _buildDraft(draft);
@@ -2086,13 +2168,18 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
       children: [
         NotificationListener<UserScrollNotification>(
           onNotification: (notification) {
-            if (notification.depth == 0 && widget.live && _scroll.hasClients) {
-              final following =
-                  notification.direction == ScrollDirection.forward
-                  ? false
-                  : _scroll.position.extentAfter < 96;
-              if (_following != following) {
-                setState(() => _following = following);
+            if (notification.depth == 0) {
+              if (notification.direction != ScrollDirection.idle) {
+                widget.onUserScroll?.call();
+              }
+              if (widget.live && _scroll.hasClients) {
+                final following =
+                    notification.direction == ScrollDirection.forward
+                    ? false
+                    : _scroll.position.extentAfter < 96;
+                if (_following != following) {
+                  setState(() => _following = following);
+                }
               }
             }
             return false;
@@ -2301,8 +2388,12 @@ class _EmptyRecording extends StatelessWidget {
 }
 
 class _DeviceDownload extends StatelessWidget {
-  const _DeviceDownload({required this.recording});
+  const _DeviceDownload({
+    required this.recording,
+    required this.onDownloadAndTranscribe,
+  });
   final RecordingViewData recording;
+  final Future<void> Function(OfflineFileEntry file) onDownloadAndTranscribe;
 
   /// Pull one device file and surface a failure once it is known.
   ///
@@ -2314,34 +2405,17 @@ class _DeviceDownload extends StatelessWidget {
     RecorderController controller,
     OfflineFileEntry file,
   ) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
     final before = controller.errorMessage;
     await controller.downloadFileOverBle(file);
-    if (!context.mounted) return;
     if (controller.hasLocalExportCopy(file.fileId)) return;
     final error = controller.errorMessage;
     if (error == null || error == before) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
-  }
-
-  static Future<void> _downloadAndTranscribe(
-    BuildContext context,
-    RecorderController controller,
-    OfflineFileEntry file,
-  ) async {
-    final l = context.l10n;
-    final outcome = await controller.downloadAndTranscribeDeviceFile(file);
-    if (!context.mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          outcome.message.isNotEmpty
-              ? outcome.message
-              : l.detailTranscribeCancelled,
-        ),
-      ),
-    );
+    final activeMessenger =
+        (context.mounted ? ScaffoldMessenger.maybeOf(context) : null) ??
+        messenger;
+    if (activeMessenger == null || !activeMessenger.mounted) return;
+    activeMessenger.showSnackBar(SnackBar(content: Text(error)));
   }
 
   @override
@@ -2398,7 +2472,7 @@ class _DeviceDownload extends StatelessWidget {
                         'detail-device-download-and-transcribe',
                       ),
                       onPressed: enabled
-                          ? () => _downloadAndTranscribe(context, c, file)
+                          ? () => onDownloadAndTranscribe(file)
                           : null,
                       icon: const Icon(Icons.subtitles_outlined, size: 18),
                       label: Text(l.libraryDownloadAndTranscribe),

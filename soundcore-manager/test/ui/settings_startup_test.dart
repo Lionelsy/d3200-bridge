@@ -31,7 +31,7 @@ import 'package:anker_recorder/theme/app_theme.dart';
 import 'package:anker_recorder/theme/app_tokens.dart';
 import 'package:anker_recorder/ui/screens/settings_screen.dart';
 import 'package:anker_recorder/ui/widgets/widgets.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -1267,6 +1267,73 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('桥接日志：复制最近 50 行前先脱敏主目录路径与凭证/密钥', (tester) async {
+    final logDir = await tester.runAsync(
+      () => Directory.systemTemp.createTemp('bridge_log_redact_'),
+    );
+    addTearDown(() async {
+      try {
+        await logDir!.delete(recursive: true);
+      } catch (_) {}
+    });
+    final logFile = File('${logDir!.path}/soundcore-bridge.log');
+    final fakeHome = <String>['', 'Users', 'alice'].join('/');
+    await tester.runAsync(
+      () => logFile.writeAsString(
+        'ready path=$fakeHome/Documents/test.opus\n'
+        'url=https://bob:topsecret@api.example.com/v1?api_key=sk-1234567890abcdef\n'
+        'Authorization: Bearer sk-live-secret-token-9999\n'
+        '{"api_key": "json-secret-value"}\n',
+      ),
+    );
+
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    await _pumpSettings(
+      tester,
+      category: SettingsCategory.storageDiagnostics,
+      bridgeLogFile: logFile,
+      loginItem: _FakeLoginItemService(
+        const LoginItemState(status: LoginItemStatus.enabled),
+      ),
+    );
+    await _settleSettingsControls(tester);
+
+    final copy = find.byKey(const ValueKey('settings-bridge-log-copy'));
+    await tester.ensureVisible(copy);
+    await tester.tap(copy);
+    await tester.pump();
+    await _settle(
+      tester,
+      () => copied.isNotEmpty,
+      reason: '复制脱敏后的桥接日志',
+    );
+
+    final clipboardText = copied.single;
+    expect(clipboardText, isNot(contains(fakeHome)));
+    expect(clipboardText, isNot(contains('bob:topsecret')));
+    expect(clipboardText, isNot(contains('sk-1234567890abcdef')));
+    expect(clipboardText, isNot(contains('sk-live-secret-token-9999')));
+    expect(clipboardText, isNot(contains('json-secret-value')));
+    expect(clipboardText, contains('ready path='));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('桥接状态：未通轴不显示裸正常，全绿才显示「正常」', (tester) async {
     final c = await _pumpSettings(
       tester,
@@ -2468,4 +2535,10 @@ class _FakeWindowPreferencesService implements WindowPreferencesService {
       'initial': initial,
     });
   }
+
+  @override
+  Future<bool> startWindowDrag() async => false;
+
+  @override
+  Future<bool> titlebarDoubleClick() async => false;
 }

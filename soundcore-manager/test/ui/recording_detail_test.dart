@@ -5047,6 +5047,61 @@ void main() {
     expect(timestampText(0, '00:00'), findsOneWidget);
   });
 
+  testWidgets(
+    'hour-long h:mm:ss and scaled timestamp chips stay single-line without mid-number wrapping',
+    (tester) async {
+      const path = '/tmp/201_long.opus';
+      const reference = RecordingReference(fileId: 2011, path: path);
+      final segments = [
+        TranscriptSegment(startMs: 3599000, endMs: 3600000, text: '一小时前。'),
+        TranscriptSegment(startMs: 3930000, endMs: 3935000, text: '一小时零五分三十秒。'),
+      ];
+      final c = _RecordingController();
+      c.views[reference.key] = RecordingViewData(
+        reference: reference,
+        path: path,
+        title: '长录音',
+        text: '一小时前。\n\n一小时零五分三十秒。',
+        segments: segments,
+      );
+      addTearDown(c.dispose);
+
+      await pump(
+        tester,
+        c,
+        const RecordingDetailScreen(reference: reference),
+        size: const Size(480, 760),
+        scale: 1.5,
+      );
+
+      for (final (index, expected) in const <(int, String)>[
+        (0, '59:59'),
+        (1, '1:05:30'),
+      ]) {
+        final chip = find.byKey(ValueKey('transcript-segment-timestamp-$index'));
+        expect(chip, findsOneWidget);
+        final textFinder = find.descendant(
+          of: chip,
+          matching: find.text(expected),
+        );
+        expect(textFinder, findsOneWidget);
+        final textWidget = tester.widget<Text>(textFinder);
+        expect(textWidget.maxLines, 1);
+        expect(textWidget.softWrap, isFalse);
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: textFinder, matching: find.byType(RichText)),
+        );
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(
+          tester.getSize(chip).width,
+          greaterThanOrEqualTo(64),
+          reason: 'hour-long transcript timestamp chips reserve >= 64 pt',
+        );
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('点击分段时加载并跳转到该分段起点，暂停时先恢复播放', (
     tester,
   ) async {

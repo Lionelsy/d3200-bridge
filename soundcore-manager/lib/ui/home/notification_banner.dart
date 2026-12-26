@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/app_l10n.dart';
@@ -182,14 +184,21 @@ class _NotificationBannerHostState extends State<NotificationBannerHost>
     if (event == null) return const SizedBox.shrink();
     final l = context.l10n;
     final time = _formatTime(event.time);
+    final isMacOS = defaultTargetPlatform == TargetPlatform.macOS;
     return Material(
       key: const ValueKey('app-notification-banner'),
       color: context.appColors.bgCard,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: context.appColors.border)),
+          border: Border(
+            top: isMacOS
+                ? BorderSide(color: context.appColors.border)
+                : BorderSide.none,
+            bottom: BorderSide(color: context.appColors.border),
+          ),
         ),
         child: SafeArea(
+          top: !isMacOS,
           bottom: false,
           child: Padding(
             padding: const EdgeInsets.symmetric(

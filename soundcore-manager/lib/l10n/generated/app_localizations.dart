@@ -9458,6 +9458,102 @@ abstract class AppLocalizations {
     int skipped,
     int pending,
   );
+
+  /// No description provided for @libraryBatchTranscribedUnpersisted.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条写入本地失败（未保存）'**
+  String libraryBatchTranscribedUnpersisted(int count);
+
+  /// No description provided for @libraryBatchTranscribedPartialNotice.
+  ///
+  /// In zh, this message translates to:
+  /// **'注意：{notice}'**
+  String libraryBatchTranscribedPartialNotice(String notice);
+
+  /// No description provided for @libraryBatchTranscribedSummaryJoin.
+  ///
+  /// In zh, this message translates to:
+  /// **'{first}；{second}'**
+  String libraryBatchTranscribedSummaryJoin(String first, String second);
+
+  /// No description provided for @settingsAsrRecheckService.
+  ///
+  /// In zh, this message translates to:
+  /// **'重新检查服务'**
+  String get settingsAsrRecheckService;
+
+  /// No description provided for @settingsAsrLocalDownloadFirstTooltip.
+  ///
+  /// In zh, this message translates to:
+  /// **'请先下载此模型，再设为当前模型'**
+  String get settingsAsrLocalDownloadFirstTooltip;
+
+  /// No description provided for @settingsAsrLocalActiveModelMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前所选模型「{name}」尚未下载到本地，请先下载或改选其他已就绪模型'**
+  String settingsAsrLocalActiveModelMissing(String name);
+
+  /// No description provided for @settingsAsrLocalDownloadModelAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载 {name}（{size}）'**
+  String settingsAsrLocalDownloadModelAction(String name, String size);
+
+  /// No description provided for @settingsAsrLocalOfflineModelMissingOption.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name}（未下载）'**
+  String settingsAsrLocalOfflineModelMissingOption(String name);
+
+  /// No description provided for @settingsAsrLocalOfflineModelMissingNotice.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前离线整段模型「{name}」未下载，离线转写将无法使用；可下载该模型或重置为跟随当前模型。'**
+  String settingsAsrLocalOfflineModelMissingNotice(String name);
+
+  /// No description provided for @settingsAsrLocalOfflineModelResetFollow.
+  ///
+  /// In zh, this message translates to:
+  /// **'重置为跟随当前模型'**
+  String get settingsAsrLocalOfflineModelResetFollow;
+
+  /// No description provided for @hotwordsCorruptBanner.
+  ///
+  /// In zh, this message translates to:
+  /// **'热词词典文件已损坏或无法读取（已尝试备份），暂停自动覆盖。'**
+  String get hotwordsCorruptBanner;
+
+  /// No description provided for @hotwordsCorruptResetAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'重置并覆盖'**
+  String get hotwordsCorruptResetAction;
+
+  /// No description provided for @hotwordsCorruptResetDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已重置热词词典文件'**
+  String get hotwordsCorruptResetDone;
+
+  /// No description provided for @hotwordsCorruptConfirmTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'覆盖损坏的热词文件？'**
+  String get hotwordsCorruptConfirmTitle;
+
+  /// No description provided for @hotwordsCorruptConfirmBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'现有热词词典文件无法读取（已尝试备份）。继续保存将用当前列表覆盖原文件。'**
+  String get hotwordsCorruptConfirmBody;
+
+  /// No description provided for @hotwordsCorruptConfirmAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'确认覆盖'**
+  String get hotwordsCorruptConfirmAction;
 }
 
 class _AppLocalizationsDelegate

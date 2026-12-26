@@ -17,6 +17,7 @@ import '../recording_presentation.dart';
 import '../widgets/app_page_scaffold.dart';
 import '../widgets/scan_sheet.dart';
 import '../widgets/widgets.dart';
+import '../widgets/window_drag_area.dart';
 import 'files_screen.dart';
 import 'recording_detail_screen.dart';
 
@@ -332,7 +333,10 @@ class _HomeScreenState extends State<HomeScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (macosNarrow)
-          const SizedBox(height: AppLayout.narrowTitlebarClearance),
+          const WindowDragArea(
+            key: ValueKey('window-drag-narrow-home'),
+            child: SizedBox(height: AppLayout.narrowTitlebarClearance),
+          ),
         WorkbenchHeader(
           subtitle: subtitle,
           horizontalPadding: horizontalPadding,
@@ -414,7 +418,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final subtitle = _subtitle(c, state, l);
 
     // The workbench decision follows the window, not this page's inner
-    // width: at 900 the 64 pt rail leaves 836 pt for the three panes.
+    // width: at 900 the 80 pt rail leaves 820 pt for the three panes.
     final windowWidth = MediaQuery.sizeOf(context).width;
     return AppPageScaffold(
       child: windowWidth >= AppBreakpoints.medium
@@ -430,37 +434,51 @@ class _WorkbenchDetailEmpty extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    return Center(
-      child: Container(
-        key: const ValueKey('workbench-detail-empty'),
-        constraints: const BoxConstraints(maxWidth: 300),
-        padding: const EdgeInsets.all(AppSpacing.xl),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.article_outlined,
-              size: 28,
-              color: context.appColors.iconMuted,
+    return Stack(
+      children: [
+        Center(
+          child: Container(
+            key: const ValueKey('workbench-detail-empty'),
+            constraints: const BoxConstraints(maxWidth: 300),
+            padding: const EdgeInsets.all(AppSpacing.xl),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.article_outlined,
+                  size: 28,
+                  color: context.appColors.iconMuted,
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                // No selection cannot be acted on from here, and the empty library
+                // list on the left already offers the two real entries; this pane
+                // only states what will appear here.
+                Text(
+                  l.homeDetailEmptyTitle,
+                  textAlign: TextAlign.center,
+                  style: AppType.sectionTitle.copyWith(color: context.appColors.textPrimary),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  l.homeDetailEmptyBody,
+                  textAlign: TextAlign.center,
+                  style: AppType.secondary.copyWith(color: context.appColors.textMuted),
+                ),
+              ],
             ),
-            const SizedBox(height: AppSpacing.sm),
-            // No selection cannot be acted on from here, and the empty library
-            // list on the left already offers the two real entries; this pane
-            // only states what will appear here.
-            Text(
-              l.homeDetailEmptyTitle,
-              textAlign: TextAlign.center,
-              style: AppType.sectionTitle.copyWith(color: context.appColors.textPrimary),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              l.homeDetailEmptyBody,
-              textAlign: TextAlign.center,
-              style: AppType.secondary.copyWith(color: context.appColors.textMuted),
-            ),
-          ],
+          ),
         ),
-      ),
+        const Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: AppLayout.titlebarClearance,
+          child: WindowDragArea(
+            key: ValueKey('window-drag-detail-empty'),
+            child: SizedBox.expand(),
+          ),
+        ),
+      ],
     );
   }
 }

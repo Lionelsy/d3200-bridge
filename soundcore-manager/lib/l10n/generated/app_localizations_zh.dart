@@ -5423,4 +5423,67 @@ class AppLocalizationsZh extends AppLocalizations {
   ) {
     return '已转写 $transcribed 条；跳过 $skipped 条；$pending 条未完成';
   }
+
+  @override
+  String libraryBatchTranscribedUnpersisted(int count) {
+    return '$count 条写入本地失败（未保存）';
+  }
+
+  @override
+  String libraryBatchTranscribedPartialNotice(String notice) {
+    return '注意：$notice';
+  }
+
+  @override
+  String libraryBatchTranscribedSummaryJoin(String first, String second) {
+    return '$first；$second';
+  }
+
+  @override
+  String get settingsAsrRecheckService => '重新检查服务';
+
+  @override
+  String get settingsAsrLocalDownloadFirstTooltip => '请先下载此模型，再设为当前模型';
+
+  @override
+  String settingsAsrLocalActiveModelMissing(String name) {
+    return '当前所选模型「$name」尚未下载到本地，请先下载或改选其他已就绪模型';
+  }
+
+  @override
+  String settingsAsrLocalDownloadModelAction(String name, String size) {
+    return '下载 $name（$size）';
+  }
+
+  @override
+  String settingsAsrLocalOfflineModelMissingOption(String name) {
+    return '$name（未下载）';
+  }
+
+  @override
+  String settingsAsrLocalOfflineModelMissingNotice(String name) {
+    return '当前离线整段模型「$name」未下载，离线转写将无法使用；可下载该模型或重置为跟随当前模型。';
+  }
+
+  @override
+  String get settingsAsrLocalOfflineModelResetFollow => '重置为跟随当前模型';
+
+  @override
+  String get hotwordsCorruptBanner => '热词词典文件已损坏或无法读取（已尝试备份），暂停自动覆盖。';
+
+  @override
+  String get hotwordsCorruptResetAction => '重置并覆盖';
+
+  @override
+  String get hotwordsCorruptResetDone => '已重置热词词典文件';
+
+  @override
+  String get hotwordsCorruptConfirmTitle => '覆盖损坏的热词文件？';
+
+  @override
+  String get hotwordsCorruptConfirmBody =>
+      '现有热词词典文件无法读取（已尝试备份）。继续保存将用当前列表覆盖原文件。';
+
+  @override
+  String get hotwordsCorruptConfirmAction => '确认覆盖';
 }

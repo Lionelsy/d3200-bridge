@@ -21,7 +21,7 @@ abstract final class AppPalette {
 
   static const textPrimary = Color(0xFF1D1D1F);
   static const textSecondary = Color(0xFF515154);
-  static const textMuted = Color(0xFF6E6E73);
+  static const textMuted = Color(0xFF636368);
   static const iconMuted = Color(0xFF8E8E93);
 
   static const accent = Color(0xFF0066CC);
@@ -245,7 +245,7 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
     borderInput: Color(0xFF636366),
     textPrimary: Color(0xFFF5F5F7),
     textSecondary: Color(0xFFAEAEB2),
-    textMuted: Color(0xFF98989D),
+    textMuted: Color(0xFFA3A3A8),
     iconMuted: Color(0xFF8E8E93),
     accent: Color(0xFF52A9FF),
     accentHover: Color(0xFF70B8FF),
@@ -667,7 +667,7 @@ abstract final class AppLayout {
   AppLayout._();
 
   static const double sidebarWidth = 200;
-  static const double railWidth = 64;
+  static const double railWidth = 80;
   static const double listWidth = 320;
   static const double detailMinWidth = 480;
   static const double contentMaxWidth = 720;

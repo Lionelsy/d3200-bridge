@@ -205,12 +205,16 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
     // attempt the user didn't watch) — a toast makes the failure obvious.
     final message = c.exportProgress.error ?? c.errorMessage;
     if (message != null && message.isNotEmpty) {
+      final colors = context.appColors;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
-            content: Text(message),
-            backgroundColor: context.appColors.coral,
+            content: Text(
+              message,
+              style: TextStyle(color: colors.danger),
+            ),
+            backgroundColor: colors.dangerFill,
             duration: const Duration(seconds: 4),
           ),
         );

@@ -5,8 +5,10 @@ import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_tokens.dart';
 import '../widgets/widgets.dart';
+import '../widgets/window_drag_area.dart';
 
-/// Medium-window navigation: a 64 pt macOS icon rail.
+/// Medium-window navigation: an 80 pt macOS icon rail (clears the traffic
+/// lights symmetrically with right-edge room to spare).
 ///
 /// Selected items use a rounded 8 pt `selected` fill with an accent icon and
 /// label. The navigation keys match the sidebar and bottom bar, so tests can
@@ -40,7 +42,13 @@ class AppNavigationRail extends StatelessWidget {
         child: SafeArea(
           child: Column(
             children: [
-              const SizedBox(height: AppLayout.titlebarClearance),
+              const WindowDragArea(
+                key: ValueKey('window-drag-rail'),
+                child: SizedBox(
+                  height: AppLayout.titlebarClearance,
+                  width: double.infinity,
+                ),
+              ),
               _RailItem(
                 key: const ValueKey('nav-home'),
                 icon: Icons.home_rounded,

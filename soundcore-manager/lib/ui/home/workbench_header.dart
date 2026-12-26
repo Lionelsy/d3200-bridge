@@ -8,6 +8,7 @@ import '../../state/recorder_controller.dart';
 import '../../theme/app_tokens.dart';
 import '../recording_presentation.dart';
 import '../widgets/widgets.dart';
+import '../widgets/window_drag_area.dart';
 
 /// Controller slice rendered by [WorkbenchHeader].
 ///
@@ -210,14 +211,16 @@ class WorkbenchHeader extends StatelessWidget {
       // fixed chrome (visual spec: 68 pt), so larger system scales must not
       // turn it into 104 pt and steal the library's rows.
       maxScaleFactor: 1.14,
-      child: Padding(
-        key: const ValueKey('workbench-header'),
-        padding: EdgeInsets.fromLTRB(
-          horizontalPadding,
-          AppSpacing.sm,
-          horizontalPadding,
-          AppSpacing.sm,
-        ),
+      child: WindowDragArea(
+        key: const ValueKey('window-drag-workbench-header'),
+        child: Padding(
+          key: const ValueKey('workbench-header'),
+          padding: EdgeInsets.fromLTRB(
+            horizontalPadding,
+            AppSpacing.sm,
+            horizontalPadding,
+            AppSpacing.sm,
+          ),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final clampedTextScaler = MediaQuery.textScalerOf(context);
@@ -428,6 +431,7 @@ class WorkbenchHeader extends StatelessWidget {
             ],
           );
           },
+        ),
         ),
       ),
     );

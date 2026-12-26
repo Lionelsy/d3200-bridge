@@ -295,16 +295,39 @@ class _SelectionToolbar extends StatelessWidget {
           constraints.maxWidth < 340 * _textScaleFactor(context, 14) ||
           textScaler.scale(14) > 18 ||
           selectAllWidth + clearWidth + trailingWidth > constraints.maxWidth;
-      // In very narrow panes (e.g. a 320 pt split with 280 pt content width)
-      // six 48 pt targets (compact select-all + five trailing icons) would
-      // exceed the available width; tightening the icon width to 40 pt keeps
-      // the 48 pt bar height and avoids RenderFlex overflow while preserving
-      // the full 48 pt target at wider widths.
+      final shortCountLabel = l.librarySelectedCountShort(count);
+      final countStyle = AppType.rowTitle.copyWith(
+        color: context.appColors.textPrimary,
+      );
+      final shortLabelWidth = _singleLineTextWidth(
+        context,
+        shortCountLabel,
+        countStyle,
+      );
+      final compactIconCount = trailingCount + 1;
+      final downloadMenuWidth = showDownloadMenu ? 24.0 : 0.0;
+      final compactIconsWidth48 =
+          AppLayout.selectionBarHeight * compactIconCount + downloadMenuWidth;
+      final innerWidth = math.max(0.0, constraints.maxWidth - AppSpacing.sm);
+      // In very narrow panes (e.g. a 300–320 pt split with 268–288 pt content
+      // width), 48 pt icon targets squeeze the selection count into a tiny
+      // sliver regardless of whether the transcribe button is shown. Tighten
+      // the icon width to 40 pt (or 36 pt for 6-icon ultra-narrow bars) while
+      // preserving the 48 pt bar height and full 48 pt targets at wider widths.
       final tightCompact =
+          compact && innerWidth < compactIconsWidth48 + shortLabelWidth + AppSpacing.xs;
+      final ultraTightIcons =
+          tightCompact &&
+          compactIconCount >= 6 &&
+          innerWidth < 40.0 * compactIconCount + downloadMenuWidth + 28.0;
+      final compactIconWidth = ultraTightIcons
+          ? 36.0
+          : (tightCompact ? 40.0 : AppLayout.selectionBarHeight);
+      final effectiveIconsWidth =
+          compactIconWidth * compactIconCount + downloadMenuWidth;
+      final badgeOnly =
           compact &&
-          showTranscribe &&
-          constraints.maxWidth <
-              AppLayout.selectionBarHeight * (trailingCount + 1) + 32;
+          (innerWidth - effectiveIconsWidth) < shortLabelWidth + AppSpacing.xs;
       // 32 pt text actions keep the macOS control size; the icon actions keep
       // their 48 pt hit target.
       final textButtonStyle = TextButton.styleFrom(
@@ -316,8 +339,8 @@ class _SelectionToolbar extends StatelessWidget {
       );
       final iconButtonStyle = tightCompact
           ? IconButton.styleFrom(
-              minimumSize: const Size(40, AppLayout.selectionBarHeight),
-              maximumSize: const Size(40, AppLayout.selectionBarHeight),
+              minimumSize: Size(compactIconWidth, AppLayout.selectionBarHeight),
+              maximumSize: Size(compactIconWidth, AppLayout.selectionBarHeight),
               padding: EdgeInsets.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               visualDensity: VisualDensity.standard,
@@ -341,6 +364,7 @@ class _SelectionToolbar extends StatelessWidget {
       final showsBatchProgress = batchActive || progress != null;
       Widget toolbarRow() => Container(
         key: const ValueKey('recording-selection-toolbar'),
+        padding: const EdgeInsets.only(left: AppSpacing.sm),
         // 48 pt matches the icon hit targets; the 1 px bottom border is a
         // foreground decoration so it never changes the bar's height. The
         // height is a minimum so scaled text actions can grow the strip
@@ -364,14 +388,44 @@ class _SelectionToolbar extends StatelessWidget {
                       child: Semantics(
                         label: l.librarySelectedCount(count),
                         excludeSemantics: true,
-                        child: Text(
-                          compact
-                              ? l.librarySelectedCountShort(count)
-                              : l.librarySelectedCount(count),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
-                        ),
+                        child: badgeOnly
+                            ? Container(
+                                key: const ValueKey(
+                                  'recording-selection-count-badge',
+                                ),
+                                constraints: const BoxConstraints(
+                                  minWidth: AppLayout.selectionBadgeMinWidth,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.xs,
+                                  vertical: AppSpacing.xxs,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: context.appColors.accentSoft,
+                                  borderRadius: AppRadius.pillBorder,
+                                ),
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    '$count',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    textAlign: TextAlign.center,
+                                    style: AppType.meta.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      color: context.appColors.accent,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : Text(
+                                compact
+                                    ? shortCountLabel
+                                    : l.librarySelectedCount(count),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: countStyle,
+                              ),
                       ),
                     ),
                   ),

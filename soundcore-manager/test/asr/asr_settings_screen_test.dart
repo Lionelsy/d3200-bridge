@@ -21,6 +21,7 @@ import 'package:anker_recorder/platform/model_transfer.dart';
 import 'package:anker_recorder/platform/transcription_engine_service.dart';
 import 'package:anker_recorder/platform/transcription_model_catalog.dart';
 import 'package:anker_recorder/platform/transcription_model_store.dart';
+import 'package:anker_recorder/state/hotword_store.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
 import 'package:anker_recorder/ui/screens/settings_screen.dart';
@@ -67,6 +68,11 @@ class _FakeModelStore extends TranscriptionModelStore {
           : TranscriptionModelStatus.notDownloaded,
       totalBytes: model?.bytes ?? 0,
     );
+    notifyListeners();
+  }
+
+  void setModelState(TranscriptionModelState state) {
+    _states[state.modelId] = state;
     notifyListeners();
   }
 
@@ -169,8 +175,16 @@ class _ScreenController extends SettingsControlsController {
   final List<bool> toggleValues = <bool>[];
   Completer<void>? saveGate;
   Completer<AsrTranscriptionTestResult>? testGate;
+  VoidCallback? onProbe;
+  bool clearFailedOnTestSuccess = false;
   int saveCalls = 0;
   int testCalls = 0;
+
+  @override
+  Future<void> probeAsrEnvironment() async {
+    onProbe?.call();
+    await super.probeAsrEnvironment();
+  }
 
   @override
   Future<void> setAsrEnabled(bool value) async {
@@ -219,12 +233,18 @@ class _ScreenController extends SettingsControlsController {
   }) async {
     testCalls++;
     final gate = testGate;
-    if (gate != null) return gate.future;
-    return super.testAsrProfile(
-      profile,
-      secretFields: secretFields,
-      savedProfile: savedProfile,
-    );
+    final result = gate != null
+        ? await gate.future
+        : await super.testAsrProfile(
+            profile,
+            secretFields: secretFields,
+            savedProfile: savedProfile,
+          );
+    if (clearFailedOnTestSuccess &&
+        result.kind == AsrTranscriptionTestKind.success) {
+      AsrService.instance.clearFailedHealthForProfile(profile.id);
+    }
+    return result;
   }
 }
 
@@ -424,6 +444,9 @@ void main() {
 
   setUpAll(() async {
     _root = await installAppTestRoot('anker_asr_settings_screen_');
+    // Initialize HotwordStore's lazy static save chain in the root zone so
+    // widget tests running in FakeAsync never poison subsequent root-zone loads.
+    await HotwordStore.load();
   });
 
   tearDownAll(() async {
@@ -1350,6 +1373,447 @@ void main() {
       expect(
         find.byKey(const ValueKey('settings-asr-local-model-upgraded')),
         findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  // ── Item 2: Auto-transcribe recovery after probe failure ─────────────
+
+  testWidgets(
+    'failed/unavailable probe shows Recheck service button, keeps toggle actionable on failed, and recovers via Recheck, Toggle, or Test Audio',
+    (tester) async {
+      final profile = _cloudProfile();
+      final doc = AsrProfilesDocument(
+        activeProfileId: profile.id,
+        profiles: <AsrProfile>[profile],
+      );
+      await tester.runAsync(() => _seedService(doc));
+      AsrService.instance.restoreProbeFailure(
+        AsrServiceHealth.failed,
+        'connection refused',
+      );
+      final c = _controllerWith(doc)..clearFailedOnTestSuccess = true;
+      await _pumpScreen(tester, controller: c);
+
+      // 1) Inline Recheck service button renders next to auto-reason and switch stays enabled on failed.
+      final recheckBtn = find.byKey(
+        const ValueKey('settings-asr-recheck-service'),
+      );
+      expect(recheckBtn, findsOneWidget);
+      final switchFinder = find.descendant(
+        of: find.byKey(const ValueKey('settings-asr-auto-switch')),
+        matching: find.byType(Switch),
+      );
+      expect(
+        tester.widget<Switch>(switchFinder).onChanged,
+        isNotNull,
+        reason: 'failed health must NOT lock the auto-transcribe switch permanently',
+      );
+
+      // 2) Tapping the switch ON re-runs setAsrEnabled(true).
+      await tester.tap(switchFinder);
+      await tester.pumpAndSettle();
+      expect(c.toggleValues, [true]);
+
+      // 3) Tapping Recheck service invokes probeAsrEnvironment and clears failed health.
+      c.onProbe = () => AsrService.instance.clearFailedHealthForProfile(profile.id);
+      await tester.tap(recheckBtn);
+      await tester.pumpAndSettle();
+      expect(c.asrProbeCalls, greaterThanOrEqualTo(1));
+      expect(recheckBtn, findsNothing);
+
+      // 4) Unavailable state also exposes Recheck service button.
+      AsrService.instance.restoreProbeFailure(
+        AsrServiceHealth.unavailable,
+        'offline',
+      );
+      await tester.pump();
+      expect(recheckBtn, findsOneWidget);
+
+      // 5) Failed state also recovers when Test Audio succeeds.
+      AsrService.instance.restoreProbeFailure(
+        AsrServiceHealth.failed,
+        'timeout',
+      );
+      await tester.pump();
+      expect(recheckBtn, findsOneWidget);
+      await _tapKey(tester, 'settings-asr-profile-test-${profile.id}');
+      expect(c.testCalls, 1);
+      expect(recheckBtn, findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  // ── Item 5: Wide dialog constraints override 440 pt global cap ───────
+
+  testWidgets(
+    'Manage Models and Profile Editor dialogs render wider than 440 pt at 980 pt viewport',
+    (tester) async {
+      final profile = _cloudProfile();
+      final doc = AsrProfilesDocument(
+        activeProfileId: AsrLocalEngineOptions.profileId,
+        profiles: <AsrProfile>[_localProfile(), profile],
+      );
+      await tester.runAsync(() => _seedService(doc));
+      final store = _FakeModelStore()..setReady(TranscriptionModelCatalog.defaultModelId);
+      final c = _controllerWith(doc);
+      await _pumpScreen(
+        tester,
+        controller: c,
+        modelStore: store,
+        size: const Size(980, 900),
+      );
+
+      // Manage Models dialog: maxWidth 640 (> 440).
+      await _tapKey(tester, 'settings-asr-manage-models');
+      final modelsDialog = find.byKey(
+        const ValueKey('settings-asr-local-models-dialog'),
+      );
+      expect(modelsDialog, findsOneWidget);
+      final modelsSurface = find
+          .descendant(of: modelsDialog, matching: find.byType(Material))
+          .first;
+      final modelsWidth = tester.getSize(modelsSurface).width;
+      expect(modelsWidth, greaterThan(440));
+      expect(modelsWidth, lessThanOrEqualTo(640));
+      await _tapKey(tester, 'settings-asr-local-models-done');
+
+      // Switch to Cloud mode and open Profile Editor dialog: maxWidth 560 (> 440).
+      final l = lookupAppLocalizations(const Locale('zh'));
+      await tester.tap(find.text(l.settingsAsrModeCloud));
+      await tester.pumpAndSettle();
+      await _tapKey(tester, 'settings-asr-profile-edit-${profile.id}');
+      final editorDialog = find.byKey(
+        const ValueKey('settings-asr-profile-dialog'),
+      );
+      expect(editorDialog, findsOneWidget);
+      final editorSurface = find
+          .descendant(of: editorDialog, matching: find.byType(Material))
+          .first;
+      final editorWidth = tester.getSize(editorSurface).width;
+      expect(editorWidth, greaterThan(440));
+      expect(editorWidth, lessThanOrEqualTo(560));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  // ── Item 6: Settings hotword badge updates immediately on first edit ──
+
+  testWidgets(
+    'Settings hotwords enabled count badge updates immediately on the very first edit',
+    (tester) async {
+      await tester.runAsync(() async {
+        HotwordStore.debugResetForTesting();
+        final file = await AppPaths.documentsFile(HotwordStore.fileName);
+        if (await file.exists()) await file.delete();
+        await HotwordStore.load();
+      });
+      addTearDown(HotwordStore.debugResetForTesting);
+
+      final doc = AsrProfilesDocument(
+        activeProfileId: AsrLocalEngineOptions.profileId,
+        profiles: <AsrProfile>[_localProfile()],
+      );
+      await tester.runAsync(() => _seedService(doc));
+      final store = _FakeModelStore()..setReady(TranscriptionModelCatalog.defaultModelId);
+      final c = _controllerWith(doc);
+      await _pumpScreen(
+        tester,
+        controller: c,
+        modelStore: store,
+        size: const Size(980, 1400),
+      );
+
+      final hotwordsRow = find.byKey(
+        const ValueKey('settings-asr-manage-hotwords'),
+      );
+      expect(hotwordsRow, findsOneWidget);
+      expect(find.textContaining('管理热词词典（已启用 0 条）'), findsOneWidget);
+
+      Future<void> waitUntil(
+        bool Function() predicate, {
+        required String reason,
+      }) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (!predicate()) {
+          if (DateTime.now().isAfter(deadline)) {
+            fail('timed out waiting for $reason');
+          }
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump();
+        }
+      }
+
+      await tester.ensureVisible(hotwordsRow);
+      await tester.tap(hotwordsRow);
+      await tester.pump();
+      await waitUntil(
+        () => find.byKey(const ValueKey('hotwords-add-term')).evaluate().isNotEmpty,
+        reason: 'hotwords dialog loaded',
+      );
+
+      await tester.enterText(
+        find.byKey(const ValueKey('hotwords-add-term')),
+        'soundcore Work',
+      );
+      await tester.tap(find.byKey(const ValueKey('hotwords-add-button')));
+      await waitUntil(
+        () => find.textContaining('管理热词词典（已启用 1 条）').evaluate().isNotEmpty,
+        reason: 'settings hotword count badge updated immediately',
+      );
+
+      await tester.tap(find.byKey(const ValueKey('hotwords-dialog-close')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('管理热词词典（已启用 1 条）'),
+        findsOneWidget,
+        reason: 'onChanged must fire AFTER HotwordStore.save completes so count is never stale by 1 edit',
+      );
+      expect(tester.takeException(), isNull);
+
+      // Re-anchor HotwordStore's static save chain back to the root zone so
+      // subsequent widget tests do not deadlock awaiting a FakeAsync future.
+      var drained = false;
+      unawaited(HotwordStore.debugDrainPendingWrites().then((_) => drained = true));
+      await waitUntil(() => drained, reason: 'drain HotwordStore writes');
+      await tester.runAsync(
+        () => Zone.root.run(
+          () => HotwordStore.save(
+            const <HotwordEntry>[],
+            allowOverwriteCorrupt: true,
+          ),
+        ),
+      );
+    },
+  );
+
+  // ── Item 8: Model Manager dialog & offline model UX ──────────────────
+
+  testWidgets(
+    'Manage Models dialog persists custom mirror URL via Save or Download, validates inline, hides Delete for 0-byte notDownloaded, and gates Set Active on ready',
+    (tester) async {
+      final l = lookupAppLocalizations(const Locale('zh'));
+      final doc = AsrProfilesDocument(
+        activeProfileId: AsrLocalEngineOptions.profileId,
+        profiles: <AsrProfile>[_localProfile()],
+      );
+      await tester.runAsync(() => _seedService(doc));
+      final store = _FakeModelStore()
+        ..setReady('qwen3-asr-0.6b-8bit')
+        ..setModelState(
+          const TranscriptionModelState(
+            modelId: 'qwen3-asr-1.7b-8bit',
+            status: TranscriptionModelStatus.failed,
+            downloadedBytes: 1024,
+            totalBytes: 2048,
+          ),
+        );
+      // whisper-large-v3-asr-8bit stays notDownloaded with 0 downloadedBytes.
+      final c = _controllerWith(doc);
+      await _pumpScreen(
+        tester,
+        controller: c,
+        modelStore: store,
+        size: const Size(980, 1200),
+      );
+
+      await _tapKey(tester, 'settings-asr-manage-models');
+
+      // (c) Delete button hidden on notDownloaded with 0 bytes, shown on ready & failed.
+      expect(
+        find.byKey(
+          const ValueKey('settings-asr-local-delete-whisper-large-v3-asr-8bit'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.byKey(
+          const ValueKey('settings-asr-local-delete-qwen3-asr-0.6b-8bit'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(
+          const ValueKey('settings-asr-local-delete-qwen3-asr-1.7b-8bit'),
+        ),
+        findsOneWidget,
+      );
+
+      // (d) "设为当前" disabled when model is not ready, with Tooltip.
+      final unreadySelect = find.byKey(
+        const ValueKey('settings-asr-local-select-whisper-large-v3-asr-8bit'),
+      );
+      expect(unreadySelect, findsOneWidget);
+      expect(tester.widget<TextButton>(unreadySelect).onPressed, isNull);
+      expect(
+        find.ancestor(of: unreadySelect, matching: find.byType(Tooltip)),
+        findsOneWidget,
+      );
+
+      // (a) Switch download source to Custom mirror inside dialog: invalid URL shows inline errorText.
+      await _tapKey(tester, 'settings-asr-local-models-download-source');
+      await tester.tap(find.text(l.settingsAsrLocalDownloadSourceMirror).last);
+      await tester.pumpAndSettle();
+      final mirrorFieldKey = const ValueKey('settings-asr-local-models-mirror-url');
+      expect(find.byKey(mirrorFieldKey), findsOneWidget);
+
+      await _enterField(tester, mirrorFieldKey, 'ftp://bad.mirror');
+      await _tapKey(tester, 'settings-asr-local-models-save-mirror');
+      expect(
+        tester.widget<TextField>(_textField(mirrorFieldKey)).decoration?.errorText,
+        isNotNull,
+      );
+
+      // Valid mirror URL saves via Save button.
+      await _enterField(tester, mirrorFieldKey, 'https://mirror-a.example/repo');
+      await _tapKey(tester, 'settings-asr-local-models-save-mirror');
+      expect(
+        c.savedProfiles.last.options[AsrLocalEngineOptions.optionDownloadSource],
+        'mirror',
+      );
+      expect(
+        c.savedProfiles.last.options[AsrLocalEngineOptions.optionMirrorUrl],
+        'https://mirror-a.example/repo',
+      );
+
+      // Updating mirror URL and immediately tapping Download auto-persists & forwards it.
+      await _enterField(tester, mirrorFieldKey, 'https://mirror-b.example/repo');
+      await _tapKey(
+        tester,
+        'settings-asr-local-download-whisper-large-v3-asr-8bit',
+      );
+      expect(
+        c.savedProfiles.last.options[AsrLocalEngineOptions.optionMirrorUrl],
+        'https://mirror-b.example/repo',
+      );
+      expect(
+        store.recordedDownloads.last.mirrorUrl,
+        'https://mirror-b.example/repo',
+      );
+      expect(
+        store.recordedDownloads.last.downloadSource,
+        TranscriptionModelDownloadSource.customMirror,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'changing active/offline model succeeds despite uncommitted invalid mirror draft and preserves persisted settings',
+    (tester) async {
+      final doc = AsrProfilesDocument(
+        activeProfileId: AsrLocalEngineOptions.profileId,
+        profiles: <AsrProfile>[
+          _localProfile(
+            modelId: 'qwen3-asr-0.6b-8bit',
+            downloadSource: 'mirror',
+            mirrorUrl: 'https://saved.mirror/models',
+          ),
+        ],
+      );
+      await tester.runAsync(() => _seedService(doc));
+      final store = _FakeModelStore()
+        ..setReady('qwen3-asr-0.6b-8bit')
+        ..setReady('whisper-large-v3-asr-8bit');
+      final c = _controllerWith(doc);
+      await _pumpScreen(tester, controller: c, modelStore: store);
+
+      // Type an uncommitted invalid mirror URL into the main panel field.
+      await _enterField(
+        tester,
+        const ValueKey('settings-asr-local-mirror-url'),
+        'not-a-url',
+      );
+
+      // Selecting an offline model must NOT be blocked by the invalid mirror draft
+      // AND must preserve the persisted mirrorUrl!
+      await _tapKey(tester, 'settings-asr-local-offline-model-selector');
+      await tester.tap(find.text('Whisper large-v3').last);
+      await tester.pumpAndSettle();
+
+      expect(
+        c.savedProfiles.last.options[AsrLocalEngineOptions.optionOfflineModelId],
+        'whisper-large-v3-asr-8bit',
+      );
+      expect(
+        c.savedProfiles.last.options[AsrLocalEngineOptions.optionDownloadSource],
+        'mirror',
+      );
+      expect(
+        c.savedProfiles.last.options[AsrLocalEngineOptions.optionMirrorUrl],
+        'https://saved.mirror/models',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'missing active non-default model and missing offlineModelId show explicit missing state with direct Download and Reset actions',
+    (tester) async {
+      final doc = AsrProfilesDocument(
+        activeProfileId: AsrLocalEngineOptions.profileId,
+        profiles: <AsrProfile>[
+          _localProfile(
+            modelId: 'qwen3-asr-1.7b-8bit',
+            offlineModelId: 'whisper-large-v3-asr-8bit',
+          ),
+        ],
+      );
+      await tester.runAsync(() => _seedService(doc));
+      final store = _FakeModelStore()..setReady('qwen3-asr-0.6b-8bit');
+      // Both active (1.7B) and offline (Whisper large-v3) are NOT downloaded on disk.
+      final c = _controllerWith(doc);
+      await _pumpScreen(tester, controller: c, modelStore: store);
+
+      // Missing active model shows its name + direct Download button.
+      final activeMissing = find.byKey(
+        const ValueKey('settings-asr-local-active-missing'),
+      );
+      expect(activeMissing, findsOneWidget);
+      final expectedActiveName =
+          TranscriptionModelCatalog.byId('qwen3-asr-1.7b-8bit')!.displayName;
+      expect(
+        tester.widget<Text>(activeMissing).data,
+        contains(expectedActiveName),
+      );
+      final activeDownloadBtn = find.byKey(
+        const ValueKey('settings-asr-local-download-active-qwen3-asr-1.7b-8bit'),
+      );
+      expect(activeDownloadBtn, findsOneWidget);
+      await _tapKey(
+        tester,
+        'settings-asr-local-download-active-qwen3-asr-1.7b-8bit',
+      );
+      expect(store.recordedDownloads.last.modelId, 'qwen3-asr-1.7b-8bit');
+
+      // Missing offlineModelId is NOT masked as "跟随实时模型": shows missing notice,
+      // direct Download button, and one-click Reset button.
+      expect(
+        find.byKey(const ValueKey('settings-asr-local-offline-missing-notice')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Whisper large-v3（未下载）'), findsOneWidget);
+      await _tapKey(
+        tester,
+        'settings-asr-local-offline-download-whisper-large-v3-asr-8bit',
+      );
+      expect(store.recordedDownloads.last.modelId, 'whisper-large-v3-asr-8bit');
+
+      // One-click Reset clears offlineModelId cleanly.
+      await _tapKey(tester, 'settings-asr-local-offline-reset');
+      expect(
+        c.savedProfiles.last.options.containsKey(
+          AsrLocalEngineOptions.optionOfflineModelId,
+        ),
+        isFalse,
+      );
+      expect(
+        find.byKey(const ValueKey('settings-asr-local-offline-missing-notice')),
+        findsNothing,
       );
       expect(tester.takeException(), isNull);
     },

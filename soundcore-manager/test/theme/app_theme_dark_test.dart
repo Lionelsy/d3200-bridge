@@ -11,7 +11,10 @@ import 'package:anker_recorder/state/app_settings_store.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
 import 'package:anker_recorder/theme/app_tokens.dart';
+import 'package:anker_recorder/ui/screens/files_screen.dart';
 import 'package:anker_recorder/ui/screens/settings_screen.dart';
+import 'package:anker_recorder/ui/widgets/widgets.dart';
+import 'package:anker_recorder/wifi/wifi_export_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -257,7 +260,7 @@ void main() {
       expect(dark.borderInput, const Color(0xFF636366));
       expect(dark.textPrimary, const Color(0xFFF5F5F7));
       expect(dark.textSecondary, const Color(0xFFAEAEB2));
-      expect(dark.textMuted, const Color(0xFF98989D));
+      expect(dark.textMuted, const Color(0xFFA3A3A8));
       expect(dark.iconMuted, const Color(0xFF8E8E93));
       expect(dark.accent, const Color(0xFF52A9FF));
       expect(dark.accentHover, const Color(0xFF70B8FF));
@@ -405,16 +408,22 @@ void main() {
         ('textSecondary/bgWindow', dark.textSecondary, dark.bgWindow),
         ('textSecondary/surfaceAlt', dark.textSecondary, dark.surfaceAlt),
         ('textMuted/bgWindow', dark.textMuted, dark.bgWindow),
+        ('textMuted/bgSidebar', dark.textMuted, dark.bgSidebar),
         ('textMuted/bgList', dark.textMuted, dark.bgList),
         ('textMuted/surface', dark.textMuted, dark.surface),
+        ('textMuted/surfaceAlt', dark.textMuted, dark.surfaceAlt),
         ('accent/surface', dark.accent, dark.surface),
         ('accent/accentSoft', dark.accent, dark.accentSoft),
         ('accent/selected', dark.accent, dark.selected),
         ('onAccent/accent', dark.onAccent, dark.accent),
         ('onRecord/record', dark.onRecord, dark.record),
+        ('record/recordFill', dark.record, dark.recordFill),
         ('success/surface', dark.success, dark.surface),
+        ('success/successFill', dark.success, dark.successFill),
         ('warning/surface', dark.warning, dark.surface),
+        ('warning/warningFill', dark.warning, dark.warningFill),
         ('danger/surface', dark.danger, dark.surface),
+        ('danger/dangerFill', dark.danger, dark.dangerFill),
         ('danger/recordFill', dark.danger, dark.recordFill),
         ('onLiveHero/liveHeroBg', dark.onLiveHero, dark.liveHeroBg),
         ('onLiveHeroMuted/liveHeroBg', dark.onLiveHeroMuted, dark.liveHeroBg),
@@ -435,16 +444,21 @@ void main() {
         ('textSecondary/bgSidebar', light.textSecondary, light.bgSidebar),
         ('textMuted/surface', light.textMuted, light.surface),
         ('textMuted/bgWindow', light.textMuted, light.bgWindow),
+        ('textMuted/bgSidebar', light.textMuted, light.bgSidebar),
         ('textMuted/bgList', light.textMuted, light.bgList),
+        ('textMuted/surfaceAlt', light.textMuted, light.surfaceAlt),
         ('accent/surface', light.accent, light.surface),
         ('accent/accentSoft', light.accent, light.accentSoft),
         ('accent/selected', light.accent, light.selected),
         ('onAccent/accent', light.onAccent, light.accent),
         ('onRecord/record', light.onRecord, light.record),
+        ('record/recordFill', light.record, light.recordFill),
         ('success/surface', light.success, light.surface),
+        ('success/successFill', light.success, light.successFill),
         ('warning/surface', light.warning, light.surface),
         ('warning/warningFill', light.warning, light.warningFill),
         ('danger/surface', light.danger, light.surface),
+        ('danger/dangerFill', light.danger, light.dangerFill),
         ('danger/recordFill', light.danger, light.recordFill),
         ('onLiveHero/liveHeroBg', light.onLiveHero, light.liveHeroBg),
         ('onLiveHeroMuted/liveHeroBg', light.onLiveHeroMuted, light.liveHeroBg),
@@ -518,6 +532,117 @@ void main() {
     expect(shape.borderRadius, AppRadius.panelBorder);
     expect(shape.side.color, AppThemeColors.dark.border);
   });
+
+  testWidgets(
+    'StatusPill resolves opaque semantic fills with WCAG AA >= 4.5:1 in Light and Dark themes',
+    (tester) async {
+      for (final (label, theme, colors) in <(String, ThemeData, AppThemeColors)>[
+        ('light', AppTheme.light, AppThemeColors.light),
+        ('dark', AppTheme.dark, AppThemeColors.dark),
+      ]) {
+        final specs = <(String, Color, Color)>[
+          ('success', colors.success, colors.successFill),
+          ('warning', colors.warning, colors.warningFill),
+          ('accent', colors.accent, colors.accentSoft),
+          ('danger', colors.danger, colors.dangerFill),
+          ('record', colors.record, colors.recordFill),
+          ('muted', colors.textMuted, colors.surfaceAlt),
+        ];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            key: ValueKey('pill-app-$label'),
+            theme: theme,
+            home: Scaffold(
+              body: Column(
+                children: [
+                  for (final (name, fg, _) in specs)
+                    StatusPill(
+                      key: ValueKey('pill-$label-$name'),
+                      label: name,
+                      color: fg,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        for (final (name, fg, expectedFill) in specs) {
+          final pill = find.byKey(ValueKey('pill-$label-$name'));
+          final container = tester.widget<Container>(
+            find.descendant(of: pill, matching: find.byType(Container)).first,
+          );
+          final decoration = container.decoration! as BoxDecoration;
+          expect(
+            decoration.color,
+            expectedFill,
+            reason: '$label StatusPill($name) must use opaque semantic fill',
+          );
+          expect(
+            decoration.color!.a,
+            1.0,
+            reason: '$label StatusPill($name) background must be opaque',
+          );
+          final ratio = _contrastRatio(fg, decoration.color!);
+          expect(
+            ratio,
+            greaterThanOrEqualTo(4.5),
+            reason: '$label StatusPill($name) contrast ${ratio.toStringAsFixed(2)} < 4.5',
+          );
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'Wi-Fi join sheet error SnackBar uses danger on dangerFill meeting WCAG AA >= 4.5:1 in Light and Dark',
+    (tester) async {
+      for (final (label, theme, colors) in <(String, ThemeData, AppThemeColors)>[
+        ('light', AppTheme.light, AppThemeColors.light),
+        ('dark', AppTheme.dark, AppThemeColors.dark),
+      ]) {
+        final c = _FailingWifiExportController();
+        addTearDown(c.dispose);
+        await tester.pumpWidget(
+          ChangeNotifierProvider<RecorderController>.value(
+            value: c,
+            child: MaterialApp(
+              key: ValueKey('wifi-app-$label'),
+              theme: theme,
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    key: ValueKey('open-wifi-$label'),
+                    onPressed: () => startWifiExport(context, c),
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.byKey(ValueKey('open-wifi-$label')));
+        await tester.pumpAndSettle();
+
+        final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
+        expect(snackBar.backgroundColor, colors.dangerFill);
+        final contentText = snackBar.content as Text;
+        expect(contentText.data, 'Wi-Fi 导出失败');
+        expect(contentText.style?.color, colors.danger);
+        final ratio = _contrastRatio(
+          contentText.style!.color!,
+          snackBar.backgroundColor!,
+        );
+        expect(
+          ratio,
+          greaterThanOrEqualTo(4.5),
+          reason: '$label Wi-Fi error SnackBar contrast ${ratio.toStringAsFixed(2)} < 4.5',
+        );
+      }
+    },
+  );
 }
 
 Future<void> _until(bool Function() done, {required String reason}) async {
@@ -609,5 +734,51 @@ class _FakeWindowPreferencesService implements WindowPreferencesService {
       hideOnClose: hideOnClose,
       initial: initial,
     ));
+  }
+
+  @override
+  Future<bool> startWindowDrag() async => false;
+
+  @override
+  Future<bool> titlebarDoubleClick() async => false;
+}
+
+class _FailingWifiExportController extends RecorderController {
+  _FailingWifiExportController() : super(loadPersistedState: false);
+
+  final WifiEndpoint _ep = WifiEndpoint(
+    ssid: 'WiFi-Test',
+    password: 'secret',
+    ip: '192.168.1.1',
+    port: 8080,
+  );
+
+  @override
+  Future<WifiEndpoint?> beginWifiExport() async {
+    exportProgress = ExportProgress(
+      phase: ExportPhase.awaitJoin,
+      ssid: _ep.ssid,
+      password: _ep.password,
+      endpoint: _ep,
+    );
+    notifyListeners();
+    return _ep;
+  }
+
+  @override
+  Future<bool> awaitSoftApNetwork() async => true;
+
+  @override
+  Future<List<String>> continueWifiExport() async {
+    exportProgress = ExportProgress(
+      phase: ExportPhase.error,
+      ssid: _ep.ssid,
+      password: _ep.password,
+      endpoint: _ep,
+      error: 'Wi-Fi 导出失败',
+    );
+    errorMessage = 'Wi-Fi 导出失败';
+    notifyListeners();
+    return const <String>[];
   }
 }
