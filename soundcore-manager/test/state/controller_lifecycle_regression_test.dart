@@ -1006,6 +1006,91 @@ void main() {
         );
       },
     );
+
+    test(
+      'background status0 and autoRealtime file list writes do not block '
+      'connect or recording controls',
+      () async {
+        final ble = _newBle()
+          ..probeRecording = false
+          ..respondToEncryptHandshake = true;
+        final c = _controller(ble);
+
+        // Hold the autoRealtime 1B/0E write on the wire during an active take.
+        // Release it before emitting 1A06 because WireArbiter is strictly FIFO,
+        // so the realtime 1A/07 frame queues behind the held list write.
+        ble.armNextListHold();
+        expect(await c.startRecord(), isTrue, reason: 'app start accepted');
+        await ble.listWriteEntered.timeout(const Duration(seconds: 3));
+        expect(
+          c.phase,
+          AppPhase.ready,
+          reason:
+              'background autoRealtime list write must not set AppPhase.busy',
+        );
+        expect(
+          c.blocksRecordingControl,
+          isFalse,
+          reason: 'background autoRealtime list write must not block controls',
+        );
+        expect(
+          c.canPauseRecording,
+          isTrue,
+          reason:
+              'pause control must stay enabled during autoRealtime list write',
+        );
+        ble.releaseListWrite();
+
+        final fileId = _newFileId();
+        ble.emitRecordStatus(fileId);
+        await _until(
+          () => c.realtimeState.active && c.realtimeState.fileId == fileId,
+          reason: 'realtime active for $fileId',
+        );
+        ble.emitSlice(0);
+        await _until(
+          () => c.realtimeState.bytesReceived == 160,
+          reason: 'slice received for $fileId',
+        );
+        await _pumpReal(const Duration(milliseconds: 25));
+
+        // Now stop and hold the background status0 1B/0E write on the wire.
+        ble.armNextListHold();
+        await c.stopRecord();
+        ble.emitStatus(0);
+        await _until(
+          () => !c.recording && !c.recordingPaused,
+          reason: 'app take stopped',
+        );
+        await ble.listWriteEntered.timeout(const Duration(seconds: 3));
+        expect(
+          c.phase,
+          AppPhase.ready,
+          reason: 'background status0 list write must not set AppPhase.busy',
+        );
+        expect(
+          c.blocksRecordingControl,
+          isFalse,
+          reason: 'background status0 list write must not block connect',
+        );
+
+        // Switching recorders while status0's 1B/0E write is still on the wire
+        // must succeed immediately without leaking M.listFilesFailed onto the
+        // new connection.
+        final deviceB = ScannedDevice(
+          id: 'DEV-LIFECYCLE-B',
+          name: 'Recorder DEV-LIFECYCLE-B',
+          rssi: -45,
+        );
+        await c.connect(deviceB).timeout(const Duration(seconds: 5));
+        ble.releaseListWrite();
+        await _until(
+          () => c.connected && c.activeDevice?.id == deviceB.id,
+          reason: 'switched to recorder B during in-flight status0 list write',
+        );
+        expect(c.errorMessage, isNull);
+      },
+    );
   });
 
   group('paused take shutdown', () {
@@ -3449,6 +3534,7 @@ class _LifecycleBle extends FakeBleServiceBase {
     releaseAllHeldStartWrites();
     releaseStopWrite();
     releaseRealtimeStartWrite();
+    releaseListWrite();
     await packetController.close();
     await connectionController.close();
   }
@@ -3461,6 +3547,9 @@ class _LifecycleBle extends FakeBleServiceBase {
   bool _holdNextRealtimeStart = false;
   Completer<void>? _realtimeStartGate;
   Completer<void>? _realtimeStartEntered;
+  bool _holdNextListWrite = false;
+  Completer<void>? _listWriteGate;
+  Completer<void>? _listWriteEntered;
 
   void armNextStartHold() {
     _holdArmed = true;
@@ -3520,6 +3609,25 @@ class _LifecycleBle extends FakeBleServiceBase {
 
   void releaseStopWrite() {
     final gate = _stopGate;
+    if (gate != null && !gate.isCompleted) gate.complete();
+  }
+
+  void armNextListHold() {
+    _holdNextListWrite = true;
+    _listWriteGate = Completer<void>();
+    _listWriteEntered = Completer<void>();
+  }
+
+  Future<void> get listWriteEntered {
+    final future = _listWriteEntered?.future;
+    if (future == null) {
+      return Future<void>.error(StateError('no list write gate armed'));
+    }
+    return future;
+  }
+
+  void releaseListWrite() {
+    final gate = _listWriteGate;
     if (gate != null && !gate.isCompleted) gate.complete();
   }
 
@@ -3651,6 +3759,13 @@ class _LifecycleBle extends FakeBleServiceBase {
     }
     if (_isCmd(copy, RxCmd.transportTypeAlt, RxCmd.fileListId)) {
       listRequestCount++;
+      if (_holdNextListWrite) {
+        _holdNextListWrite = false;
+        final entered = _listWriteEntered;
+        if (entered != null && !entered.isCompleted) entered.complete();
+        final gate = _listWriteGate;
+        if (gate != null) await gate.future;
+      }
       if (!answerListRequests) return;
       final entries = Map<int, int>.of(deviceFiles);
       Timer(listPageDelay, () {

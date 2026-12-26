@@ -585,10 +585,19 @@ extension _RecorderControllerFileTransport on RecorderController {
     }
   }
 
+  static const Set<String> _backgroundFileListOrigins = <String>{
+    'status0',
+    'autoRealtime',
+    'deleteReconnect',
+    'deleteResync',
+  };
+
   Future<void> _writeFirstFileListPage(_FileListRun run) async {
     void markOnWire() => run.firstWriteDone = true;
+    final background =
+        !run.publish || _backgroundFileListOrigins.contains(run.origin);
     try {
-      if (run.publish) {
+      if (!background) {
         final sent = await _sendChecked(
           DeviceCommands.listFilesWithEndTime(page: 0),
           label: M.listingFiles,
@@ -600,10 +609,14 @@ extension _RecorderControllerFileTransport on RecorderController {
           _finishFileListRun(run, _FileListResult.writeFailed, suspect: true);
         }
       } else {
-        // Confirmation runs must not touch phase/status/error: the delete flow owns
-        // success message and the failure text is set by the delete flow.
-        // They still use the serial wire so the page cannot overtake a
-        // queued delete/list command.
+        // Confirmation and automatic background runs (`status0`,
+        // `autoRealtime`, `deleteReconnect`, `deleteResync`) must not claim
+        // `AppPhase.busy` or `_interactiveWriteDepth`: a fire-and-forget
+        // inventory refresh must never block an explicit `connect()`,
+        // `startRecord()` or `resumeRecord()`, nor make recording controls
+        // flicker busy while a take is active. They still use the serial wire
+        // (`WireClass.transport`) so the page cannot overtake a queued
+        // delete/list/control command.
         await _writeWire(
           DeviceCommands.listFilesWithEndTime(page: 0),
           onWireCompleted: markOnWire,
@@ -611,7 +624,7 @@ extension _RecorderControllerFileTransport on RecorderController {
       }
     } catch (error) {
       debugPrint('[Files] list request failed: $error');
-      if (run.publish) {
+      if (run.publish && !run.done) {
         _setError(M.listFilesFailed);
       }
       _finishFileListRun(run, _FileListResult.writeFailed, suspect: true);
@@ -821,7 +834,7 @@ extension _RecorderControllerFileTransport on RecorderController {
             });
           } catch (error) {
             debugPrint('[Files] list page request failed: $error');
-            if (run.publish) {
+            if (run.publish && !run.done) {
               _setError(M.loadAllRecordingsFailed);
             }
             _finishFileListRun(run, _FileListResult.incomplete, suspect: true);
