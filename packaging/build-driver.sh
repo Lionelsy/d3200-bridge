@@ -605,7 +605,7 @@ grep -qF '<os-version min="14.0"/>' "$DIST_XML" \
   || fail "$DRIVER_PKG_NAME Distribution does not require macOS 14.0"
 [ -d "$VERIFY_TMP/x/driver.pkg" ] \
   || fail "$DRIVER_PKG_NAME does not embed driver.pkg"
-PAYLOAD="$(lsbom -f "$VERIFY_TMP/x/driver.pkg/Bom")"
+PAYLOAD="$(lsbom -s "$VERIFY_TMP/x/driver.pkg/Bom")"
 printf '%s\n' "$PAYLOAD" | grep -F "HAL/$DRIVER_NAME" >/dev/null \
   || fail "pkg payload has no HAL/$DRIVER_NAME"
 printf '%s\n' "$PAYLOAD" | grep -F "HAL/$DRIVER_NAME/Contents/Resources/NOTICE" >/dev/null \

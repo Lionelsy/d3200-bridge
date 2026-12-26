@@ -2,7 +2,7 @@
 
 [English](install-from-source.en.md) · [安装指南](../INSTALL.md) · [项目首页](../README.md) · [文档索引](README.md)
 
-> 普通用户直接从 [GitHub Releases](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.7.0) 下载 `.pkg` 安装即可，不需要开发环境。本文只面向需要自行编译或调试的开发者；所有构建脚本均**只生成文件、不安装、不需要 `sudo`**。
+> 普通用户直接从 [GitHub Releases](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.7.1) 下载 `.pkg` 安装即可，不需要开发环境。本文只面向需要自行编译或调试的开发者；所有构建脚本均**只生成文件、不安装、不需要 `sudo`**。
 
 ---
 

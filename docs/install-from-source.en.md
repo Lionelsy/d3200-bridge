@@ -2,7 +2,7 @@
 
 [中文](install-from-source.md) · [Install Guide](../INSTALL.en.md) · [Overview](../README.en.md) · [Docs Index](README.md)
 
-> End users should download the prebuilt `.pkg` from [GitHub Releases](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.7.0) — no developer tools required. This guide is for contributors building or debugging locally. All build scripts **only produce files, never install, and never require `sudo`**.
+> End users should download the prebuilt `.pkg` from [GitHub Releases](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.7.1) — no developer tools required. This guide is for contributors building or debugging locally. All build scripts **only produce files, never install, and never require `sudo`**.
 
 ---
 

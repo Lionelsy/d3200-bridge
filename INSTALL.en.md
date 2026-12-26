@@ -9,7 +9,7 @@
 ## 1. Before You Install
 
 - **System requirements:**
-  - Latest **`v1.7.0`** (recommended): **Apple Silicon + macOS 14.0+**
+  - Latest **`v1.7.1`** (recommended): **Apple Silicon + macOS 14.0+**
   - Intel Mac or macOS 12/13: use the legacy universal [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) release (no local MLX engine)
 - **No developer tools needed:** Installing from `.pkg` does not require Xcode, Flutter, or Swift — only an admin password for the virtual audio driver.
 - **Quit any older version first:** Quit `D3200 Bridge` from the menu bar (or run `osascript -e 'quit app "D3200 Bridge"'`).
@@ -17,9 +17,9 @@
 
 ---
 
-## 2. Download & Install (`v1.7.0`)
+## 2. Download & Install (`v1.7.1`)
 
-Download from [v1.7.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.7.0):
+Download from [v1.7.1 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.7.1):
 
 - **`D3200Bridge-Installer.pkg`** — all-in-one installer (`D3200 Bridge.app` + `D3200Mic.driver`, recommended)
 - **`D3200Mic-Driver.pkg`** — standalone driver installer (for repairing/reinstalling the virtual mic only)
@@ -129,5 +129,5 @@ Open **Settings** from the bottom-left sidebar:
 
 ## 8. Limits & Licensing
 
-- **Boundaries:** `v1.7.0` passes full offline unit tests and cloud CI, which does not replace hardware verification on every macOS 14/15 machine or a 30-minute soak test. Protocol baseline is firmware 04.92; 03.56+ bind-key auth is not implemented.
-- **License summary:** Original code & docs are MIT; upstream `soundcore-manager/` remains MIT; buildable driver code & build files in `blackhole-src/` are **GPL-3.0-only** (upstream docs and brand assets are not relicensed), and each Release ships the matching frozen source archive (`D3200Bridge-1.7.0-source.tar.gz`) plus full license texts. All software dependencies use OSI-approved open-source licenses; icons and brand images belong to their respective owners. See [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD-PARTY.md](THIRD-PARTY.md).
+- **Boundaries:** `v1.7.1` passes full offline unit tests and cloud CI, which does not replace hardware verification on every macOS 14/15 machine or a 30-minute soak test. Protocol baseline is firmware 04.92; 03.56+ bind-key auth is not implemented.
+- **License summary:** Original code & docs are MIT; upstream `soundcore-manager/` remains MIT; buildable driver code & build files in `blackhole-src/` are **GPL-3.0-only** (upstream docs and brand assets are not relicensed), and each Release ships the matching frozen source archive (`D3200Bridge-1.7.1-source.tar.gz`) plus full license texts. All software dependencies use OSI-approved open-source licenses; icons and brand images belong to their respective owners. See [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD-PARTY.md](THIRD-PARTY.md).

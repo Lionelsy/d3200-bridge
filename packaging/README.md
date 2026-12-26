@@ -2,7 +2,7 @@
 
 本目录负责构建、校验、安装与卸载 macOS 产物。使用已构建 pkg 的目标机器不需要 Xcode、Flutter 或 Swift；所有二进制在打包时生成。未签名、未公证的 Release 资产由单一 `.github/workflows/release.yml` 从冻结 tag/SHA 构建并写入 Draft（没有 Draft 时自动创建，绝不自动发布），再由维护者人工复核发布，完整流程见 [../docs/RELEASING.md](../docs/RELEASING.md)。从源码构建见 [../docs/install-from-source.md](../docs/install-from-source.md)，安装与卸载见 [../INSTALL.md](../INSTALL.md)，公开文档索引见 [../docs/README.md](../docs/README.md)。
 
-**构建环境**：Apple Silicon（arm64）、macOS 26.2+、Xcode ≥ 26.4（Swift ≥ 6.3）、Flutter 3.50.0 stable、CocoaPods。当前 **`v1.7.0`**（`1.7.0+18`）及 `main` 产物仅面向 **Apple Silicon（arm64）+ macOS 14.0+**；legacy `v1.3.0` 为 universal / macOS 12.0+。构建本身不需要 `sudo`，仅安装/卸载驱动需要管理员密码。
+**构建环境**：Apple Silicon（arm64）、macOS 26.2+、Xcode ≥ 26.4（Swift ≥ 6.3）、Flutter 3.50.0 stable、CocoaPods。当前 **`v1.7.1`**（`1.7.1+19`）及 `main` 产物仅面向 **Apple Silicon（arm64）+ macOS 14.0+**；legacy `v1.3.0` 为 universal / macOS 12.0+。构建本身不需要 `sudo`，仅安装/卸载驱动需要管理员密码。
 
 ## 产品身份
 

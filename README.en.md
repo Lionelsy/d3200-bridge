@@ -4,17 +4,17 @@ Turn the Feishu/Lark edition Anker AI recorder (**D3200 / soundcore Work**) into
 
 [中文](README.md) · [Install Guide](INSTALL.en.md) · [Docs Index](docs/README.md) · [Build from Source](docs/install-from-source.en.md) · [Changelog](CHANGELOG.md)
 
-[![Release v1.7.0 · macOS 14+ Apple Silicon](https://img.shields.io/badge/release-v1.7.0%20%C2%B7%20macOS%2014%2B%20Apple%20Silicon-0066CC)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.7.0) [![legacy v1.3.0 · macOS 12+ universal](https://img.shields.io/badge/legacy-v1.3.0%20%C2%B7%20macOS%2012%2B%20universal-555555)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) [![pkg unsigned | ad-hoc app/driver](https://img.shields.io/badge/pkg-unsigned%20%7C%20ad--hoc%20app%2Fdriver-C43C3F)](INSTALL.en.md#gatekeeper) [![License: MIT + GPL-3.0-only](https://img.shields.io/badge/license-MIT%20%2B%20GPL--3.0--only-555555)](#licensing-and-notices)
+[![Release v1.7.1 · macOS 14+ Apple Silicon](https://img.shields.io/badge/release-v1.7.1%20%C2%B7%20macOS%2014%2B%20Apple%20Silicon-0066CC)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.7.1) [![legacy v1.3.0 · macOS 12+ universal](https://img.shields.io/badge/legacy-v1.3.0%20%C2%B7%20macOS%2012%2B%20universal-555555)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) [![pkg unsigned | ad-hoc app/driver](https://img.shields.io/badge/pkg-unsigned%20%7C%20ad--hoc%20app%2Fdriver-C43C3F)](INSTALL.en.md#gatekeeper) [![License: MIT + GPL-3.0-only](https://img.shields.io/badge/license-MIT%20%2B%20GPL--3.0--only-555555)](#licensing-and-notices)
 
 > **Unofficial project:** Community-built third-party tool. Not affiliated with, endorsed by, or sponsored by Anker Innovations, soundcore, or ByteDance / Feishu (Lark).
 >
-> **Platform & signing:** Latest **`v1.7.0`** requires **Apple Silicon + macOS 14.0+**. Intel Macs and macOS 12/13 users can use the legacy universal [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) release (without the local MLX engine). Packages are built by GitHub Actions and are **unsigned / not notarized**; see [INSTALL.en.md](INSTALL.en.md#gatekeeper) for one-time Gatekeeper approval (never disable SIP or Gatekeeper).
+> **Platform & signing:** Latest **`v1.7.1`** requires **Apple Silicon + macOS 14.0+**. Intel Macs and macOS 12/13 users can use the legacy universal [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) release (without the local MLX engine). Packages are built by GitHub Actions and are **unsigned / not notarized**; see [INSTALL.en.md](INSTALL.en.md#gatekeeper) for one-time Gatekeeper approval (never disable SIP or Gatekeeper).
 
 ---
 
 ## Quick Start
 
-1. **Download:** Open [v1.7.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.7.0) and download **`D3200Bridge-Installer.pkg`** (installs both the app and the virtual microphone driver). Optionally verify with `SHA256SUMS.txt`:
+1. **Download:** Open [v1.7.1 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.7.1) and download **`D3200Bridge-Installer.pkg`** (installs both the app and the virtual microphone driver). Optionally verify with `SHA256SUMS.txt`:
    ```bash
    shasum -a 256 -c --ignore-missing SHA256SUMS.txt
    ```
@@ -82,7 +82,7 @@ Two different devices share the name **`soundcore Work`**:
 
 | Release | Supported Macs | Notes |
 |---|---|---|
-| **`v1.7.0` (Latest)** | Apple Silicon + **macOS 14.0+** | ModelScope/HF dual-source models, batch & device offline ASR, Apple macOS UI |
+| **`v1.7.1` (Latest)** | Apple Silicon + **macOS 14.0+** | ModelScope/HF dual-source models, batch & device offline ASR, Apple macOS UI |
 | **[`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) (Legacy)** | Intel Mac or **macOS 12 / 13** (universal) | Bluetooth + virtual mic only (no `pcm2text` local engine) |
 
 Installing via `.pkg` requires no Xcode or Flutter (only an admin password for the audio driver). For source builds, see [Build from Source](docs/install-from-source.en.md). macOS only.
@@ -106,7 +106,7 @@ Full troubleshooting, migration, and clean uninstallation steps live in [INSTALL
 - **Local by default:** Recordings, settings, hotwords, and transcripts stay inside your Mac's sandbox container (`~/Library/Containers/io.github.lionelsy.d3200bridge`) with zero background uploads.
 - **On-demand networking:** Model weights download only when clicked; cloud ASR sends audio only when configured and triggered.
 - **Firmware boundary:** Tested against firmware **04.92**; newer firmware may change protocol behavior, and 03.56+ bind-key authentication is not implemented.
-- **Verification & security:** Automated CI verifies 3,222 Flutter tests, 37 engine offline tests, and packaging gates; hardware-dependent behavior still requires real-device checks. Report security issues privately via [GitHub Security Advisories](https://github.com/lionelsy/d3200-bridge/security/advisories/new) (see [SECURITY.md](SECURITY.md)).
+- **Verification & security:** Automated CI verifies 3,308 Flutter tests, 37 engine offline tests, 496 macOS native tests, and packaging gates; hardware-dependent behavior still requires real-device checks. Report security issues privately via [GitHub Security Advisories](https://github.com/lionelsy/d3200-bridge/security/advisories/new) (see [SECURITY.md](SECURITY.md)).
 
 ---
 

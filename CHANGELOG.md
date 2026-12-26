@@ -12,11 +12,11 @@
 
 - 首个公开版本是 **1.1.5**，源码版本 `1.1.5+7`（`soundcore-manager/pubspec.yaml` 的
   `version`）。
-- 当前源码版本是 **`1.7.0+18`**（准备发布为 **`v1.7.0`**，目标平台为 Apple Silicon
-  （arm64）与 macOS 14.0+）；此前已发布的最新版本为 `v1.6.0`（源码 `1.6.0+17`，提交
-  `42d5f6eb`，2026-12-25 发布为 Latest，云端 `macOS CI` Run `51642907425` 与
-  `release.yml` Run `51644923528` 全绿，14/14 资产，`D3200Bridge-Installer.pkg`
-  23,823,626 字节）。
+- 当前源码版本是 **`1.7.1+19`**（准备发布为 **`v1.7.1`**，直接取代未发布的冻结 tag
+  `v1.7.0` / `1.7.0+18`，目标平台为 Apple Silicon（arm64）与 macOS 14.0+）；此前已发布
+  的最新版本为 `v1.6.0`（源码 `1.6.0+17`，提交 `42d5f6eb`，2026-12-25 发布为 Latest，云端
+  `macOS CI` Run `51642907425` 与 `release.yml` Run `51644923528` 全绿，14/14 资产，
+  `D3200Bridge-Installer.pkg` 23,823,626 字节）。
 - 更早的已发布版本：`v1.5.0`（`1.5.0+16`，提交 `dfade6b`）、`v1.4.0`（`1.4.0+15`，提交
   `a30abf7`，均 arm64 / macOS 14.0+）以及面向 Intel Mac 与 macOS 12/13 的 legacy 版本
   `v1.3.0`（`1.3.0+14`，提交 `f3fab08`，universal / macOS 12.0+，不含 `pcm2text`）。已发布
@@ -28,9 +28,70 @@
 
 ## [Unreleased]
 
+## [1.7.1+19] — 2026-12-26
+
+`1.7.1+19` 准备发布为 tag `v1.7.1`（目标平台为 Apple Silicon（arm64）与 macOS 14.0+；
+直接取代已冻结但未公开发布的 tag `v1.7.0`）。在包含 `1.7.0+18` 全部新特性的基础上，
+本版本完成了全代码库 5 视角深度审查所定位的全部 **50 项（7 P0 / 28 P1 / 15 P2）**
+缺陷与使用逻辑加固修复，并新增 86 项回归单测。
+
+### Fixed
+
+- **macOS 统一透明标题栏与原生窗口体验**：
+  - 补齐 `soundcore/window` 原生 `startWindowDrag` 与 `titlebarDoubleClick`（遵循系统
+    `AppleActionOnDoubleClick`）及 Flutter `WindowDragArea`，修复透明标题栏下主窗口无法
+    鼠标拖拽移动与双击缩放；
+  - 将中窗 `AppNavigationRail` 拓宽至 80 pt 避让红黄绿交通灯，顶部提醒横幅下移避开标题栏，
+    全屏模式下关窗改为先退出全屏再隐藏，消除空黑屏 Space；`WindowPreferencesController.orderFront`
+    补齐离屏窗口坐标恢复；菜单栏弹窗固定底部「更多…」「打开工作台」不再被多条提醒顶出视口。
+- **实时/离线 ASR 防丢字、防覆盖与模型商店加固**：
+  - 修复录音暂停 >2 s 后点停止 / 关转写 / BLE 断连导致清空并丢失整段实时文稿及永久泄漏
+    `_localEngineKeepReadyCount` 的问题，暂停时同步冲刷本地分段器；
+  - 本地 MLX 整段离线或全部分块失败时不再用 `"[转写失败]"` 覆盖原有好文稿、不再向批量转写
+    误报成功，且批量结果完整上报未写盘与部分提示；
+  - 录音中途恢复转写改按音频时间轴（`bytesReceived ~/ 8` ms）计算时间戳偏移，修复按键录音
+    时间戳归零与长暂停后时间戳越界；
+  - 修复本地模型开启自动转写触发双重冷加载、实时录音强杀正在推理的独立离线模型、录音中途修改
+    非重启选项打断缓存语音、以及 `autoTranscribe` 探测失败后设置页死胡同（恢复内联「重新检查
+    服务」并支持测试成功后复位失败态）；
+  - 启动时自动清理从 v1.6 升级遗留的已退役 `whisper-large-v3-turbo-asr-8bit`（约 870 MB）；
+    修复 PAC/SOCKS5 代理下载误关重试与 HTTP `416` 卡死续传；修复模型管理弹窗自定义镜像落盘、
+    未下载模型误显删除/设为当前及缺失独立离线模型提示；Whisper 语言映射 `fa`/`sw` 改传规范
+    ISO 代码。
+- **BLE、音频桥接、自动删除与 Wi-Fi 热点可靠性**：
+  - `pcm2blackhole` 在 `connectTCP` 后设置 `O_NONBLOCK`，彻底消除 `DispatchSourceRead` 与
+    轮询定时器竞态导致的串行音频队列死锁；分离真实回读与重启宽限时间戳避免饿死 `rebindMonitor`；
+    修复 `QueueDecision.evaluate` 30 s 重复丢积压升级重启不可达；平滑声场 `.close` 切回
+    `.shirt`/`.far` 的噪声门斜坡消除爆音；沙盒下父进程看门狗新增 `getppid()` 兜底；
+  - 修复 Wi-Fi 续传早退滞留离线热点、重试覆盖原家庭 Wi-Fi 快照、离开热点失败仍删恢复记录、
+    导出互斥守卫缺口、`ExportPhase.leaving` 遗漏与 journal 清理并发竞态；
+  - 修复解绑设备被扫描广播重新标绑并自动抢连、重连 SN 核验竞态、自动删除清单 `unusable`
+    误清 `deleteWritten`、2 s 内暂停恢复误杀实时流、加密 take 缺失密钥漏帧、CoreBluetooth
+    `.cancelling` 永久死锁、`notifyingRefs` 失步丢包与无响应写入 FIFO 乱序。
+- **隐私脱敏、持久化防损坏、工作台细节与安装保护**：
+  - 设置页「复制最近 50 行」接入 `redactDiagnosticsText` 自动脱敏；补齐 URL 账密、带引号
+    JSON 密钥、讯飞 `appId`、镜像认证参数、任意 `Authorization` scheme 与 WebSocket 异常脱敏；
+  - 修复 ad-hoc 签名下 Keychain `-34018` 删除/清空失败导致 `asr_secret_save.json` 无法丢弃
+    并锁死全部 ASR 的问题（同时为既有作用域保存补齐 `file0600` 回退）；
+  - `AppSettingsStore`、`TranscriptStore` 与 `HotwordStore` 补齐非法 UTF-8、`EACCES` 权限错误
+    fail-closed 保护、损坏备份与并发串行；
+  - 放宽热词/模型/云服务三个宽弹窗宽度上限（600/640/560 pt），修复详情页「下载并转写」吞
+    提示、热词启用计数滞后、窄窗自动返回闪退、长录音 `h:mm:ss` 时间戳换行、窄列多选计数截断、
+    设备端转写进度与状态徽章/Wi-Fi 提示对比度；
+  - 独立驱动包 `D3200Mic-Driver.pkg` 改用 `productbuild` Distribution XML 并在 `preinstall`
+    强制校验 `arm64` 与 `macOS 14.0+`，防止 Intel / macOS 12–13 老用户误装覆盖旧驱动；沙盒
+    `LoginItemService` 改用 `getpwuid` 解析真实 `~/Applications`。
+
+验证边界：本轮已通过 `flutter analyze`（0 issues）、全量 `flutter test --concurrency=3`
+（3,308 项通过 / 0 失败）、`engine/tests/run.sh`（37 项 / 2,809 checks）、桥接自检与 299 项
+DSP 等价测试、原生 `xcodebuild test` RunnerTests（496 项通过 / 0 失败）、`packaging/verify.sh
+--require-shellcheck`（60/60 PASS）及本地完整安装包 `packaging/verify.sh --deployable`。
+真机硬件行为仍按硬件验证边界处理。
+
 ## [1.7.0+18] — 2026-12-25
 
-`1.7.0+18` 准备发布为 tag `v1.7.0`（目标平台为 Apple Silicon（arm64）与 macOS 14.0+）。
+`1.7.0+18` 已冻结为 tag `v1.7.0`（提交 `a0ce300`，未对外公开发布，由 `v1.7.1` 接续发布；
+目标平台为 Apple Silicon（arm64）与 macOS 14.0+）。
 本轮聚焦 ModelScope + Hugging Face 双源模型下载、`Whisper large-v3` 替换升级与可选独立
 离线模型、历史/批量/设备端整段离线转写工作流、语音转文字开关解耦与中途开关零丢字修复，
 以及参考 Apple macOS 设计语言的工作台全面界面焕新。

@@ -1,4 +1,4 @@
-D3200 Bridge（soundcore Work）— 安装说明（v1.7.0）
+D3200 Bridge（soundcore Work）— 安装说明（v1.7.1）
 
 一、系统要求
   - Apple Silicon（M 系列芯片）+ macOS 14.0 及以上（不支持 Intel Mac）
