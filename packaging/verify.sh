@@ -720,11 +720,39 @@ check_driver() { # <driver-dir>
 }
 
 check_driver_pkg() { # <pkg> <label>
-  local pkg="$1" l="$2" exp info id bin
+  local pkg="$1" l="$2" exp distxml ids forbidden bad_id="" comp info id bin
   [ -f "$pkg" ] || { bad "$l missing: ${pkg#"$ROOT"/}"; return; }
   exp="$(mktemp -d "$TMPROOT/drvpkg.XXXXXX")"
   if ! pkgutil --expand-full "$pkg" "$exp/x" >/dev/null 2>&1; then bad "$l cannot expand"; rm -rf "$exp"; return; fi
-  info="$exp/x/PackageInfo"
+  distxml="$exp/x/Distribution"
+  if [ ! -f "$distxml" ]; then
+    bad "$l missing Distribution XML (must be a productbuild archive enforcing arm64 and macOS 14.0)"
+    rm -rf "$exp"
+    return
+  fi
+  ids="$(grep -o 'pkg-ref[^>]*id="[^"]*"' "$distxml" 2>/dev/null | sed -n 's/.*id="\([^"]*\)".*/\1/p' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
+  eq "$l Distribution pkg-ref identity" "$ids" "$DRIVER_BUNDLE_ID"
+  for forbidden in "$LEGACY_DRIVER_NAME_A" "$LEGACY_DRIVER_NAME_B" "$LEGACY_DRIVER_ID_A" "$LEGACY_DRIVER_ID_B" "dev.d3200.bridge" "soundcoreWork"; do
+    grep -Fq -- "$forbidden" "$distxml" && bad_id="$bad_id $forbidden"
+  done
+  [ -z "$bad_id" ] && ok "$l Distribution writes only final identity" || bad "$l Distribution contains legacy/preview identity:$bad_id"
+  if grep -Fq 'hostArchitectures="arm64"' "$distxml" && ! grep -Fq 'x86_64' "$distxml"; then
+    ok "$l Distribution restricts hostArchitectures to arm64"
+  else
+    bad "$l Distribution does not restrict hostArchitectures to arm64"
+  fi
+  if grep -Fq '<os-version min="14.0"/>' "$distxml"; then
+    ok "$l Distribution requires macOS 14.0"
+  else
+    bad "$l Distribution lacks <os-version min=\"14.0\"/>"
+  fi
+  comp="$exp/x/driver.pkg"
+  if [ ! -d "$comp" ]; then
+    bad "$l missing embedded driver.pkg component"
+    rm -rf "$exp"
+    return
+  fi
+  info="$comp/PackageInfo"
   id="$(grep -m1 -o 'identifier="[^"]*"' "$info" 2>/dev/null | cut -d'"' -f2)"
   eq "$l PackageInfo identifier" "$id" "$DRIVER_BUNDLE_ID"
   if grep -Fq 'relocatable="false"' "$info" 2>/dev/null; then ok "$l relocatable=false"; else bad "$l lacks relocatable=false"; fi
@@ -733,7 +761,7 @@ check_driver_pkg() { # <pkg> <label>
   else
     bad "$l PackageInfo version/build does not match $VERSION+$BUILD_NUMBER"
   fi
-  bin="$exp/x/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/MacOS/$DRIVER_EXECUTABLE"
+  bin="$comp/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/MacOS/$DRIVER_EXECUTABLE"
   if [ -f "$bin" ]; then
     ok "$l payload includes HAL/$DRIVER_NAME"
     if [ -n "$MANIFEST_DRIVER_SHA" ]; then eq "$l driver payload matches manifest driver_sha256" "$(sha256_of "$bin")" "$MANIFEST_DRIVER_SHA"; fi
@@ -743,7 +771,7 @@ check_driver_pkg() { # <pkg> <label>
   else
     bad "$l payload missing HAL/$DRIVER_NAME executable"
   fi
-  [ -s "$exp/x/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/Resources/NOTICE" ] && ok "$l payload includes NOTICE" || bad "$l payload missing NOTICE"
+  [ -s "$comp/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/Resources/NOTICE" ] && ok "$l payload includes NOTICE" || bad "$l payload missing NOTICE"
   rm -rf "$exp"
 }
 

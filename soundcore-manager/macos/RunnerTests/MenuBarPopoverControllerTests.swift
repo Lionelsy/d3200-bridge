@@ -496,6 +496,56 @@ final class MenuBarPopoverControllerTests: XCTestCase {
       accuracy: 0.5,
       "a second alert pushes the panel into the 360 pt ceiling"
     )
+
+    let fiveAlerts = MenuBarPopoverContext(
+      connected: true,
+      stateLabel: "已连接",
+      canStart: true,
+      recentAlerts: [alert(1), alert(2), alert(3), alert(4), alert(5)]
+    )
+    controller.update(context: fiveAlerts)
+    controller.flushPendingContextForTesting()
+    _ = spinRunLoop(until: { false }, timeout: 0.1)
+    XCTAssertEqual(
+      controller.popover.contentSize.height,
+      MenuBarPopoverMetrics.maxHeight,
+      accuracy: 0.5,
+      "five alerts stay clamped to the 360 pt ceiling"
+    )
+    // Verify the pinned footer ("更多…" / "打开工作台") stays inside the 360 pt
+    // viewport rather than being pushed below the fold by recent alerts.
+    if let rootView = controller.popover.contentViewController?.view {
+      rootView.frame = NSRect(
+        origin: .zero,
+        size: NSSize(
+          width: MenuBarPopoverMetrics.width,
+          height: MenuBarPopoverMetrics.maxHeight
+        )
+      )
+      rootView.layoutSubtreeIfNeeded()
+      func findScrollView(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        for subview in view.subviews {
+          if let found = findScrollView(in: subview) { return found }
+        }
+        return nil
+      }
+      if let scrollView = findScrollView(in: rootView) {
+        let scrollRectInRoot = scrollView.convert(scrollView.bounds, to: rootView)
+        // The pinned footer occupies separator (11) + two rows (34+2+34) +
+        // bottom padding (8) = 89 pt outside the scroll view.
+        let expectedFooterHeight =
+          (MenuBarPopoverMetrics.separatorHeight + 10)
+          + 2 * MenuBarPopoverMetrics.rowHeight
+          + MenuBarPopoverMetrics.rowGap
+          + MenuBarPopoverMetrics.verticalPadding
+        XCTAssertLessThanOrEqual(
+          scrollRectInRoot.height,
+          MenuBarPopoverMetrics.maxHeight - expectedFooterHeight + 2.0,
+          "scroll area must leave room for the pinned footer inside 360 pt"
+        )
+      }
+    }
   }
 
   // MARK: - "更多…" row anchor

@@ -2330,9 +2330,25 @@ final class BleCentralServiceTests: XCTestCase {
         error: nil
       )
     }
+    // CoreBluetooth's clean `isNotifying` state is mirrored even when no
+    // pending request remains so `notifyingRefs` never desynchronizes from the
+    // peripheral; the timed-out caller still received only its timeout failure.
+    XCTAssertEqual(h.onQueue { timeoutBox.values.count }, 1)
+    XCTAssertEqual(
+      h.snapshot().notifyingRefs,
+      Set([notifyRef]),
+      "a clean late callback mirrors the peripheral's live isNotifying state"
+    )
+    h.onQueue {
+      h.service.radioDidUpdateNotificationState(
+        notifyRef,
+        isNotifying: false,
+        error: nil
+      )
+    }
     XCTAssertTrue(
       h.snapshot().notifyingRefs.isEmpty,
-      "a late callback after timeout must not enable notifications"
+      "an unsolicited isNotifying=false callback clears notifyingRefs"
     )
 
     let firstBox = BleCompletionBox<Result<Bool, BleCentralError>>()
@@ -3149,5 +3165,187 @@ final class BleCentralServiceTests: XCTestCase {
     XCTAssertTrue(h.batchesSnapshot().isEmpty)
     XCTAssertEqual(h.snapshot().adapterState, .on)
     XCTAssertTrue(h.snapshot().isShutdown)
+  }
+
+  func testCancelSettleTimeoutRecoversWhenRadioNeverEmitsDisconnect() {
+    let h = BleServiceHarness()
+    let accepted = h.request { completion in
+      h.service.connect(remoteId: deviceId, timeoutMs: 40, completion: completion)
+    }
+    assertSuccessBool(accepted)
+    // First fireTimeouts() triggers connect timeout -> .cancelling + schedules
+    // the bounded cancel-settle timer.
+    h.fireTimeouts()
+    XCTAssertEqual(h.snapshot().sessionPhases[deviceId], .cancelling)
+    XCTAssertTrue(h.eventsSnapshot().isEmpty)
+    XCTAssertEqual(
+      h.pendingTimeoutMilliseconds(),
+      [BleCentralService.cancelSettleTimeoutMs]
+    )
+
+    // Second fireTimeouts() simulates CoreBluetooth omitting didDisconnect.
+    h.fireTimeouts()
+    XCTAssertTrue(h.snapshot().sessionPhases.isEmpty)
+    XCTAssertEqual(h.eventsSnapshot(), [.disconnected(remoteId: deviceId)])
+
+    // Explicit disconnect() also settles cleanly if radio never calls back.
+    h.resetEvents()
+    connectedSession(h)
+    h.resetEvents()
+    assertSuccessBool(
+      h.request { completion in
+        h.service.disconnect(remoteId: deviceId, completion: completion)
+      }
+    )
+    XCTAssertEqual(h.snapshot().sessionPhases[deviceId], .cancelling)
+    h.fireTimeouts()
+    XCTAssertTrue(h.snapshot().sessionPhases.isEmpty)
+    XCTAssertEqual(h.eventsSnapshot(), [.disconnected(remoteId: deviceId)])
+  }
+
+  func testSupersededSetNotifyIgnoresStaleOppositeCallbackAndSyncsNotifyingRefs() {
+    let h = BleServiceHarness()
+    readySession(h)
+    let notifyRef = ref(notifyCharUuid)
+
+    let disableBox = BleCompletionBox<Result<Bool, BleCentralError>>()
+    let enableBox = BleCompletionBox<Result<Bool, BleCentralError>>()
+    setNotify(h, characteristicUuid: notifyCharUuid, enable: false) {
+      disableBox.values.append($0)
+    }
+    setNotify(h, characteristicUuid: notifyCharUuid, enable: true) {
+      enableBox.values.append($0)
+    }
+    assertFailure(
+      h.onQueue { disableBox.values.first },
+      code: "setNotifyValue",
+      messageContains: "superseded",
+      details: deviceId
+    )
+    XCTAssertTrue(h.onQueue { enableBox.values.isEmpty })
+
+    // Stale callback for the superseded disable arrives first: must NOT
+    // resolve the pending enable=true request as success.
+    h.onQueue {
+      h.service.radioDidUpdateNotificationState(
+        notifyRef,
+        isNotifying: false,
+        error: nil
+      )
+    }
+    XCTAssertTrue(
+      h.onQueue { enableBox.values.isEmpty },
+      "stale isNotifying=false must not resolve pending enable=true"
+    )
+    XCTAssertTrue(h.snapshot().notifyingRefs.isEmpty)
+
+    // Real callback for enable=true arrives: resolves success, updates
+    // notifyingRefs, and subsequent notifications are forwarded.
+    h.onQueue {
+      h.service.radioDidUpdateNotificationState(
+        notifyRef,
+        isNotifying: true,
+        error: nil
+      )
+    }
+    assertSuccessBool(h.onQueue { enableBox.values.first })
+    XCTAssertEqual(h.snapshot().notifyingRefs, Set([notifyRef]))
+
+    let payload = Data([0xAA, 0xBB])
+    h.onQueue {
+      h.service.radioDidUpdateValue(notifyRef, value: payload)
+    }
+    h.drain()
+    XCTAssertEqual(
+      h.batchesSnapshot(),
+      [[BleNotification(ref: notifyRef, value: payload)]]
+    )
+  }
+
+  func testNonSupersededSetNotifyFailsCleanlyWhenPeripheralRefusesState() {
+    let h = BleServiceHarness()
+    readySession(h)
+    let notifyRef = ref(notifyCharUuid)
+
+    let enableBox = BleCompletionBox<Result<Bool, BleCentralError>>()
+    setNotify(h, characteristicUuid: notifyCharUuid, enable: true) {
+      enableBox.values.append($0)
+    }
+    h.onQueue {
+      h.service.radioDidUpdateNotificationState(
+        notifyRef,
+        isNotifying: false,
+        error: nil
+      )
+    }
+    assertFailure(
+      h.onQueue { enableBox.values.first },
+      code: "setNotifyValue",
+      messageContains: "enabled",
+      details: deviceId
+    )
+    XCTAssertTrue(h.snapshot().notifyingRefs.isEmpty)
+    XCTAssertEqual(h.snapshot().pendingOperationCount, 0)
+  }
+
+  func testWriteCharacteristicReportsDisconnectedWhenMaximumWriteLengthIsZero() {
+    let h = BleServiceHarness()
+    readySession(h)
+    h.radio.maximumWriteLengthHandler = { _, _ in 0 }
+
+    for withoutResponse in [false, true] {
+      let box = BleCompletionBox<Result<Bool, BleCentralError>>()
+      write(h, value: Data([0x01, 0x02]), withoutResponse: withoutResponse) {
+        box.values.append($0)
+      }
+      assertFailure(
+        h.onQueue { box.values.first },
+        code: "writeCharacteristic",
+        messageEquals: "device is disconnected",
+        details: deviceId
+      )
+    }
+    XCTAssertTrue(h.onQueue { h.radio.writeCalls }.isEmpty)
+  }
+
+  func testWithoutResponseWritePreservesFIFOWhenCreditReturnsBeforeReadyDrain() {
+    let h = BleServiceHarness()
+    readySession(h)
+    let writeRef = ref(writeCharUuid)
+    var canSend = false
+    h.radio.canSendWithoutResponseHandler = { _ in canSend }
+
+    let firstBox = BleCompletionBox<Result<Bool, BleCentralError>>()
+    let secondBox = BleCompletionBox<Result<Bool, BleCentralError>>()
+
+    // First write queues because transmit credit is unavailable.
+    write(h, value: Data([0x01]), withoutResponse: true) {
+      firstBox.values.append($0)
+    }
+    XCTAssertTrue(h.onQueue { h.radio.writeCalls }.isEmpty)
+    XCTAssertEqual(h.snapshot().pendingOperationCount, 1)
+
+    // Credit becomes available before peripheralIsReady drains write #1;
+    // write #2 must queue behind write #1 rather than jumping ahead.
+    canSend = true
+    write(h, value: Data([0x02]), withoutResponse: true) {
+      secondBox.values.append($0)
+    }
+    XCTAssertTrue(
+      h.onQueue { h.radio.writeCalls }.isEmpty,
+      "write #2 must not cut ahead of queued write #1"
+    )
+    XCTAssertEqual(h.snapshot().pendingOperationCount, 2)
+
+    h.onQueue {
+      h.service.radioIsReadyToSendWriteWithoutResponse(remoteId: deviceId)
+    }
+    assertSuccessBool(h.onQueue { firstBox.values.first })
+    assertSuccessBool(h.onQueue { secondBox.values.first })
+    XCTAssertEqual(h.onQueue { h.radio.writeCalls }, [
+      BleTestRadio.WriteCall(ref: writeRef, value: Data([0x01]), withoutResponse: true),
+      BleTestRadio.WriteCall(ref: writeRef, value: Data([0x02]), withoutResponse: true),
+    ])
+    XCTAssertEqual(h.snapshot().pendingOperationCount, 0)
   }
 }

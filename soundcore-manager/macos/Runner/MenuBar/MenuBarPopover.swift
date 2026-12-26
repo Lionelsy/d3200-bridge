@@ -1423,25 +1423,32 @@ struct MenuBarPopoverView: View {
   }
 
   var body: some View {
-    ScrollView(.vertical, showsIndicators: false) {
-      VStack(spacing: 0) {
-        header
-        // A failure is the first thing under the header, above the transport
-        // rule: it must not read as a footnote after the action rows.
-        if let errorText {
-          errorRow(errorText)
-        }
-        separator
-        VStack(spacing: MenuBarPopoverMetrics.rowGap) {
-          ForEach(Array(context.transportRowIDs.enumerated()), id: \.offset) { index, id in
-            row(spec(for: id), identifier: transportRowIdentifier(at: index))
+    VStack(spacing: 0) {
+      ScrollView(.vertical, showsIndicators: true) {
+        VStack(spacing: 0) {
+          header
+          // A failure is the first thing under the header, above the transport
+          // rule: it must not read as a footnote after the action rows.
+          if let errorText {
+            errorRow(errorText)
           }
-          profileRow
-          defaultInputRow
+          separator
+          VStack(spacing: MenuBarPopoverMetrics.rowGap) {
+            ForEach(Array(context.transportRowIDs.enumerated()), id: \.offset) { index, id in
+              row(spec(for: id), identifier: transportRowIdentifier(at: index))
+            }
+            profileRow
+            defaultInputRow
+          }
+          if !context.recentAlerts.isEmpty {
+            alertSection
+          }
         }
-        if !context.recentAlerts.isEmpty {
-          alertSection
-        }
+        .padding(.horizontal, MenuBarPopoverMetrics.horizontalPadding)
+        .padding(.top, MenuBarPopoverMetrics.verticalPadding)
+        .frame(width: MenuBarPopoverMetrics.width)
+      }
+      VStack(spacing: 0) {
         separator
         VStack(spacing: MenuBarPopoverMetrics.rowGap) {
           moreRow
@@ -1449,9 +1456,10 @@ struct MenuBarPopoverView: View {
         }
       }
       .padding(.horizontal, MenuBarPopoverMetrics.horizontalPadding)
-      .padding(.vertical, MenuBarPopoverMetrics.verticalPadding)
+      .padding(.bottom, MenuBarPopoverMetrics.verticalPadding)
       .frame(width: MenuBarPopoverMetrics.width)
     }
+    .frame(width: MenuBarPopoverMetrics.width)
     .frame(maxHeight: MenuBarPopoverMetrics.maxHeight)
     .background(MenuBarPalette.surface)
     .onExitCommand { onClose() }

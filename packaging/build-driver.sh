@@ -4,7 +4,7 @@
 # anything.
 #
 #   dist/r4/D3200Mic.driver                 arm64 BlackHole bundle, renamed
-#   dist/r4/D3200Mic-Driver.pkg             pkgbuild output (payload under HAL)
+#   dist/r4/D3200Mic-Driver.pkg             standalone productbuild driver pkg (arm64, macOS 14.0+)
 #
 # Never calls sudo, never writes /Library/Audio/Plug-Ins/HAL, never reloads
 # coreaudiod. Deploying is the user's call (see packaging/build-installer.sh).
@@ -129,7 +129,7 @@ inject_driver_plist_versions() { # <plist> <short-version> <build-number>
 # The driver bundle and pkg are reused only when every build input, the version
 # pair, the Xcode toolchain and every output invariant match. Any mismatch
 # falls back to a full build after removing the old outputs.
-DRIVER_CACHE_SCHEMA=2
+DRIVER_CACHE_SCHEMA=3
 DRIVER_CACHE_FINGERPRINT="$DERIV/driver-inputs.sha256"
 
 list_driver_inputs() {
@@ -174,7 +174,7 @@ driver_inputs_hash() {
 }
 
 driver_cache_valid() {
-  local stored actual bundle exec_path plist archs tmp pkg_info payload_bin res_file ok=0
+  local stored actual bundle exec_path plist archs tmp pkg_info payload_root payload_bin res_file dist_xml ok=0
   local plist_value
   [ -f "$DRIVER_CACHE_FINGERPRINT" ] || return 1
   stored="$(cat "$DRIVER_CACHE_FINGERPRINT" 2>/dev/null | tr -d '[:space:]')"
@@ -218,9 +218,24 @@ driver_cache_valid() {
     rm -rf "$tmp"
     return 1
   fi
-  pkg_info="$tmp/expanded/PackageInfo"
-  payload_bin="$tmp/expanded/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/MacOS/$DRIVER_EXECUTABLE"
-  if [ -f "$pkg_info" ] \
+  pkg_info=""
+  payload_root=""
+  if [ -f "$tmp/expanded/Distribution" ]; then
+    dist_xml="$tmp/expanded/Distribution"
+    if grep -qF 'hostArchitectures="arm64"' "$dist_xml" \
+       && ! grep -qF 'x86_64' "$dist_xml" \
+       && grep -qF '<os-version min="14.0"/>' "$dist_xml" \
+       && grep -qF "pkg-ref id=\"$DRIVER_BUNDLE_ID\"" "$dist_xml"; then
+      pkg_info="$tmp/expanded/driver.pkg/PackageInfo"
+      payload_root="$tmp/expanded/driver.pkg/Payload"
+    fi
+  elif [ "${DRIVER_CACHE_SCHEMA:-0}" -le 2 ]; then
+    pkg_info="$tmp/expanded/PackageInfo"
+    payload_root="$tmp/expanded/Payload"
+  fi
+  payload_bin="$payload_root/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/MacOS/$DRIVER_EXECUTABLE"
+  if [ -n "$pkg_info" ] \
+     && [ -f "$pkg_info" ] \
      && grep -qF "identifier=\"$DRIVER_BUNDLE_ID\"" "$pkg_info" \
      && grep -qF "version=\"$VERSION\"" "$pkg_info" \
      && grep -qF 'relocatable="false"' "$pkg_info" \
@@ -228,7 +243,7 @@ driver_cache_valid() {
      && grep -qF "CFBundleVersion=\"$BUILD_NUMBER\"" "$pkg_info" \
      && [ -f "$payload_bin" ] \
      && cmp -s "$payload_bin" "$exec_path" \
-     && [ -f "$tmp/expanded/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/Resources/NOTICE" ]; then
+     && [ -f "$payload_root/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/Resources/NOTICE" ]; then
     ok=1
   fi
   rm -rf "$tmp"
@@ -535,6 +550,7 @@ find "$PKGROOT" \( -name '._*' -o -name '.DS_Store' \) -delete
 chmod -R a+rX "$PKGROOT/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME"
 write_component_plist "$DERIV/driver-component.plist" \
   "Library/Audio/Plug-Ins/HAL/$DRIVER_NAME"
+rm -f "$DERIV/driver.pkg" "$OUT/$DRIVER_PKG_NAME"
 pkgbuild \
   --root "$PKGROOT" \
   --identifier "$DRIVER_BUNDLE_ID" \
@@ -542,12 +558,54 @@ pkgbuild \
   --component-plist "$DERIV/driver-component.plist" \
   --scripts "$SCRIPTS" \
   --install-location "/" \
+  "$DERIV/driver.pkg"
+
+cat > "$DERIV/driver-distribution.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>虚拟麦克风 $DEVICE_NAME</title>
+  <organization>$DRIVER_BUNDLE_ID</organization>
+  <options customize="never" require-scripts="true" hostArchitectures="arm64"/>
+  <allowed-os-versions>
+    <os-version min="14.0"/>
+  </allowed-os-versions>
+  <choices-outline>
+    <line choice="driver"/>
+  </choices-outline>
+  <choice id="driver" title="虚拟麦克风 $DEVICE_NAME" description="安装 $DRIVER_NAME 并重载 CoreAudio">
+    <pkg-ref id="$DRIVER_BUNDLE_ID"/>
+  </choice>
+  <pkg-ref id="$DRIVER_BUNDLE_ID" version="$VERSION">driver.pkg</pkg-ref>
+</installer-gui-script>
+XML
+
+productbuild \
+  --distribution "$DERIV/driver-distribution.xml" \
+  --package-path "$DERIV" \
   "$OUT/$DRIVER_PKG_NAME"
 fi
 
 # ------------------------------------------------------------------ 9. verify
-step "9/9 Verifying pkg payload"
-PAYLOAD="$(pkgutil --payload-files "$OUT/$DRIVER_PKG_NAME")"
+step "9/9 Verifying pkg Distribution and payload"
+VERIFY_TMP="$(mktemp -d "${TMPDIR:-/tmp}/build-driver-verify.XXXXXX")"
+trap 'rm -rf "$VERIFY_TMP"' EXIT
+pkgutil --expand-full "$OUT/$DRIVER_PKG_NAME" "$VERIFY_TMP/x" \
+  || fail "cannot expand $OUT/$DRIVER_PKG_NAME"
+DIST_XML="$VERIFY_TMP/x/Distribution"
+[ -f "$DIST_XML" ] || fail "$DRIVER_PKG_NAME is missing Distribution XML (must be a productbuild archive)"
+grep -qF "pkg-ref id=\"$DRIVER_BUNDLE_ID\"" "$DIST_XML" \
+  || fail "$DRIVER_PKG_NAME Distribution does not reference $DRIVER_BUNDLE_ID"
+if grep -qF 'hostArchitectures="arm64"' "$DIST_XML" \
+   && ! grep -qF 'x86_64' "$DIST_XML"; then
+  :
+else
+  fail "$DRIVER_PKG_NAME Distribution does not declare hostArchitectures=arm64 only"
+fi
+grep -qF '<os-version min="14.0"/>' "$DIST_XML" \
+  || fail "$DRIVER_PKG_NAME Distribution does not require macOS 14.0"
+[ -d "$VERIFY_TMP/x/driver.pkg" ] \
+  || fail "$DRIVER_PKG_NAME does not embed driver.pkg"
+PAYLOAD="$(lsbom -f "$VERIFY_TMP/x/driver.pkg/Bom")"
 printf '%s\n' "$PAYLOAD" | grep -F "HAL/$DRIVER_NAME" >/dev/null \
   || fail "pkg payload has no HAL/$DRIVER_NAME"
 printf '%s\n' "$PAYLOAD" | grep -F "HAL/$DRIVER_NAME/Contents/Resources/NOTICE" >/dev/null \
@@ -578,6 +636,8 @@ if printf '%s\n' "$PAYLOAD" | grep '\._' >/dev/null; then
   [ "$ORPHANS" -eq 0 ] || fail "pkg payload has $ORPHANS orphan AppleDouble entry/entries"
   echo "    note: AppleDouble entries present but all paired with real files (OS provenance xattr)"
 fi
+rm -rf "$VERIFY_TMP"
+trap - EXIT
 
 # Only a verified build writes the cache fingerprint, and only after the pkg
 # passed the checks above. A failed build has already removed the old outputs.

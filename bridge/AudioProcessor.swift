@@ -510,12 +510,36 @@ final class AudioProcessor {
             gateBlockRemaining -= 1
             x *= gateMult
         } else {
-            // No expander for this profile (and no stale multiplier carried in
-            // from the previous one): unity gain, as before.
-            gateMult = 1
-            gateMultTarget = 1
-            gateMultStep = 0
-            gateBlockRemaining = 0
+            // No expander for this profile: smoothly release any attenuation
+            // carried over from a gated profile back to 0 dB / unity gain so
+            // entering `.close` never clicks and later leaving `.close` for
+            // `.shirt`/`.far` cannot replay a stale negative `gateGainDb`.
+            if gateGainDb < -0.01 || gateBlockRemaining > 0 {
+                if gateBlockRemaining <= 0 {
+                    gateGainDb = gateOpenBlock * gateGainDb
+                    if gateGainDb >= -0.01 {
+                        gateGainDb = 0
+                        gateMultTarget = 1
+                    } else {
+                        gateMultTarget = pow(10, gateGainDb / 20)
+                    }
+                    gateMultStep = (gateMultTarget - gateMult) * blockScale
+                    gateBlockRemaining = AudioProcessor.gainBlockSamples
+                }
+                if gateBlockRemaining == 1 {
+                    gateMult = gateMultTarget
+                } else {
+                    gateMult += gateMultStep
+                }
+                gateBlockRemaining -= 1
+                x *= gateMult
+            } else if gateGainDb != 0 || gateMult != 1 {
+                gateGainDb = 0
+                gateMult = 1
+                gateMultTarget = 1
+                gateMultStep = 0
+                gateBlockRemaining = 0
+            }
         }
 
         // Lookahead peak limiter. The envelope reacts instantly to peaks while

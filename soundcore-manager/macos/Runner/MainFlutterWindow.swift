@@ -57,6 +57,20 @@ class MainFlutterWindow: NSWindow {
   var preferencesStore: WindowPreferencesStoring = WindowPreferencesStore.shared
   var windowSession: WindowSessionState = .shared
   var terminateHandler: (() -> Void)?
+  var fullScreenProvider: (() -> Bool)?
+  var exitFullScreenHandler: (() -> Void)?
+
+  /// Set when closing a fullscreen window in `.hide` mode so `orderOut(nil)`
+  /// waits for AppKit to exit the fullscreen Space instead of leaving a black
+  /// empty Space behind.
+  private(set) var pendingHideAfterExitFullScreen = false
+  private var exitFullScreenObserver: NSObjectProtocol?
+
+  deinit {
+    if let exitFullScreenObserver {
+      NotificationCenter.default.removeObserver(exitFullScreenObserver)
+    }
+  }
 
   // The main window's real visibility drives the in-window alert banner.
   // `orderOut` covers closing into the menu bar and the silent-start hide;
@@ -64,11 +78,15 @@ class MainFlutterWindow: NSWindow {
   // apply. The channel is nil until `awakeFromNib` installs it, so these
   // overrides are safe no-ops before then.
   override func orderOut(_ sender: Any?) {
+    pendingHideAfterExitFullScreen = false
     super.orderOut(sender)
     windowPreferencesChannel?.publishMainWindowVisibility()
   }
 
   override func makeKeyAndOrderFront(_ sender: Any?) {
+    // Reopening the window while a fullscreen exit is still animating cancels
+    // the deferred hide so the window stays visible once it returns.
+    pendingHideAfterExitFullScreen = false
     super.makeKeyAndOrderFront(sender)
     windowPreferencesChannel?.publishMainWindowVisibility()
   }
@@ -231,17 +249,59 @@ class MainFlutterWindow: NSWindow {
     switch WindowPreferencePolicy.closeAction(for: preferencesStore.preferences) {
     case .hide:
       windowSession.markUserHidden()
-      orderOut(nil)
+      let isFullScreen = fullScreenProvider?()
+        ?? WindowPreferencePolicy.shouldExitFullScreenBeforeHiding(
+          styleMask: styleMask
+        )
+      if isFullScreen {
+        if !pendingHideAfterExitFullScreen {
+          pendingHideAfterExitFullScreen = true
+          ensureExitFullScreenObserverInstalled()
+          if let exitFullScreenHandler {
+            exitFullScreenHandler()
+          } else {
+            toggleFullScreen(nil)
+          }
+        }
+      } else {
+        pendingHideAfterExitFullScreen = false
+        orderOut(nil)
+      }
     case .quit:
+      pendingHideAfterExitFullScreen = false
       if let terminateHandler {
         terminateHandler()
       } else {
-        // Same entry point as the menu's 退出: AppDelegate.applicationShouldTerminate
+        // Same entry point as the menu's quit action: AppDelegate.applicationShouldTerminate
         // runs prepareForTermination (stop recording, disconnect) before the
         // process exits.
         NSApp.terminate(nil)
       }
     }
+  }
+
+  private func ensureExitFullScreenObserverInstalled() {
+    guard exitFullScreenObserver == nil else { return }
+    exitFullScreenObserver = NotificationCenter.default.addObserver(
+      forName: NSWindow.didExitFullScreenNotification,
+      object: self,
+      queue: nil
+    ) { [weak self] _ in
+      guard let self else { return }
+      if Thread.isMainThread {
+        self.handleDidExitFullScreen()
+      } else {
+        DispatchQueue.main.async { [weak self] in
+          self?.handleDidExitFullScreen()
+        }
+      }
+    }
+  }
+
+  private func handleDidExitFullScreen() {
+    guard pendingHideAfterExitFullScreen else { return }
+    pendingHideAfterExitFullScreen = false
+    orderOut(nil)
   }
 }
 

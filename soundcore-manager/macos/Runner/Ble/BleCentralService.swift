@@ -86,6 +86,10 @@ final class BleCentralService: BleRadioEventSink {
   static let scanDedupCapacity = 2048
   /// Minimum interval between RSSI-only scan result refreshes for one peer.
   static let scanRSSIRefreshNanos: UInt64 = 250_000_000
+  /// Bounded settle timeout while a session is in `.cancelling`. If the radio
+  /// never delivers `didDisconnectPeripheral` for a cancelled pending connect,
+  /// the session still settles to `.disconnected` cleanly instead of wedging.
+  static let cancelSettleTimeoutMs = 1_500
 
   // MARK: Dependencies and handlers
 
@@ -131,6 +135,7 @@ final class BleCentralService: BleRadioEventSink {
     var phase: BleSessionPhase
     var services: [BleServiceInfo]
     var connectTimeout: DispatchWorkItem?
+    var cancelTimeout: DispatchWorkItem?
   }
 
   private struct ScanSignature: Equatable {
@@ -179,6 +184,7 @@ final class BleCentralService: BleRadioEventSink {
     let ref: BleCharacteristicRef
     let enable: Bool
     let generation: Int
+    let supersededPrevious: Bool
     let completion: Completion<Bool>
     var timeout: DispatchWorkItem?
 
@@ -187,12 +193,14 @@ final class BleCentralService: BleRadioEventSink {
       ref: BleCharacteristicRef,
       enable: Bool,
       generation: Int,
+      supersededPrevious: Bool,
       completion: @escaping Completion<Bool>
     ) {
       self.id = id
       self.ref = ref
       self.enable = enable
       self.generation = generation
+      self.supersededPrevious = supersededPrevious
       self.completion = completion
     }
   }
@@ -237,6 +245,9 @@ final class BleCentralService: BleRadioEventSink {
 
   private var pendingDiscoveries: [String: PendingDiscovery] = [:]
   private var pendingSetNotifies: [BleCharacteristicRef: PendingSetNotify] = [:]
+  /// Characteristics whose previous `setNotifyValue` timed out, so an in-flight
+  /// stale transition callback may still arrive ahead of a retry's callback.
+  private var staleSetNotifyRefs: Set<BleCharacteristicRef> = []
   private var pendingWithResponseWrites: [PendingWrite] = []
   private var pendingWithoutResponseWrites: [PendingWrite] = []
 
@@ -576,6 +587,8 @@ final class BleCentralService: BleRadioEventSink {
           if var dying = self.sessions.removeValue(forKey: canonicalId) {
             dying.connectTimeout?.cancel()
             dying.connectTimeout = nil
+            dying.cancelTimeout?.cancel()
+            dying.cancelTimeout = nil
           }
           self.removeNotifyingRefs(for: canonicalId)
           self.discardPendingNotifications(for: canonicalId)
@@ -590,7 +603,8 @@ final class BleCentralService: BleRadioEventSink {
         generation: generation,
         phase: .connecting,
         services: [],
-        connectTimeout: nil
+        connectTimeout: nil,
+        cancelTimeout: nil
       )
       // Register the session before asking the radio: a synchronous callback
       // from a fake radio sees the connecting session instead of a stray peer.
@@ -643,15 +657,26 @@ final class BleCentralService: BleRadioEventSink {
         case .connecting, .connected:
           session.connectTimeout?.cancel()
           session.connectTimeout = nil
+          session.cancelTimeout?.cancel()
           session.phase = .cancelling
           session.services = []
+          let generation = session.generation
+          session.cancelTimeout = self.scheduleTimeout(
+            milliseconds: Self.cancelSettleTimeoutMs
+          ) { service in
+            service.handleCancelSettleTimeout(
+              remoteId: canonicalId,
+              generation: generation
+            )
+          }
           self.sessions[canonicalId] = session
           self.removeNotifyingRefs(for: canonicalId)
           self.discardPendingNotifications(for: canonicalId)
           self.failPending(for: canonicalId)
           self.radio.cancelConnection(remoteId: canonicalId)
         case .cancelling:
-          // Already cancelling; the radio callback will publish disconnected.
+          // Already cancelling; the radio callback (or cancel settle timer)
+          // will publish disconnected.
           break
         }
       }
@@ -667,11 +692,35 @@ final class BleCentralService: BleRadioEventSink {
     else { return }
     if var updated = sessions[remoteId] {
       updated.connectTimeout = nil
+      updated.cancelTimeout?.cancel()
       updated.phase = .cancelling
+      updated.cancelTimeout = scheduleTimeout(
+        milliseconds: Self.cancelSettleTimeoutMs
+      ) { service in
+        service.handleCancelSettleTimeout(
+          remoteId: remoteId,
+          generation: generation
+        )
+      }
       sessions[remoteId] = updated
     }
     radio.cancelConnection(remoteId: remoteId)
     NSLog("[BLE] connect timeout id=\(remoteId)")
+  }
+
+  private func handleCancelSettleTimeout(remoteId: String, generation: Int) {
+    guard !isShutdown,
+          let session = sessions[remoteId],
+          session.generation == generation,
+          session.phase == .cancelling
+    else { return }
+    NSLog("[BLE] cancel settle timeout id=\(remoteId)")
+    cleanupSession(
+      remoteId: remoteId,
+      retire: true,
+      cancelOnRadio: false,
+      emitDisconnected: true
+    )
   }
 
   // MARK: - GATT discovery
@@ -789,7 +838,9 @@ final class BleCentralService: BleRadioEventSink {
         )))
         return
       }
+      var supersededPrevious = self.staleSetNotifyRefs.remove(ref) != nil
       if let previous = self.pendingSetNotifies.removeValue(forKey: ref) {
+        supersededPrevious = true
         previous.timeout?.cancel()
         previous.completion(.failure(BleCentralError(
           code: "setNotifyValue",
@@ -806,6 +857,7 @@ final class BleCentralService: BleRadioEventSink {
         ref: ref,
         enable: enable,
         generation: current.generation,
+        supersededPrevious: supersededPrevious,
         completion: completion
       )
       self.pendingSetNotifies[ref] = pending
@@ -822,6 +874,7 @@ final class BleCentralService: BleRadioEventSink {
           pending.id == pendingId
     else { return }
     pendingSetNotifies.removeValue(forKey: ref)
+    staleSetNotifyRefs.insert(ref)
     pending.timeout?.cancel()
     pending.completion(.failure(.timeout(
       operation: "setNotifyValue",
@@ -934,6 +987,13 @@ final class BleCentralService: BleRadioEventSink {
         remoteId: canonicalId,
         withoutResponse: withoutResponse
       )
+      if maxLength <= 0 {
+        completion(.failure(.disconnected(
+          operation: "writeCharacteristic",
+          remoteId: canonicalId
+        )))
+        return
+      }
       if value.count > maxLength {
         let kind = withoutResponse ? "withoutResponse" : "withResponse"
         completion(.failure(BleCentralError(
@@ -945,12 +1005,17 @@ final class BleCentralService: BleRadioEventSink {
       }
 
       if withoutResponse {
-        if self.radio.canSendWriteWithoutResponse(remoteId: canonicalId) {
+        let hasQueuedWithoutResponse = self.pendingWithoutResponseWrites.contains {
+          $0.ref.remoteId == canonicalId && $0.generation == session.generation
+        }
+        if !hasQueuedWithoutResponse
+            && self.radio.canSendWriteWithoutResponse(remoteId: canonicalId) {
           self.radio.write(ref, value: value, withoutResponse: true)
           completion(.success(true))
           return
         }
-        // No transmit credit yet: wait for peripheralIsReady before writing.
+        // No transmit credit yet, or earlier writes are still queued: wait for
+        // peripheralIsReady so FIFO ordering is preserved.
         let pending = PendingWrite(
           id: self.nextPendingId(),
           ref: ref,
@@ -1024,6 +1089,7 @@ final class BleCentralService: BleRadioEventSink {
 
   private func removeNotifyingRefs(for remoteId: String) {
     notifyingRefs = Set(notifyingRefs.filter { $0.remoteId != remoteId })
+    staleSetNotifyRefs = Set(staleSetNotifyRefs.filter { $0.remoteId != remoteId })
   }
 
   private func discardPendingNotifications(for remoteId: String) {
@@ -1127,6 +1193,7 @@ final class BleCentralService: BleRadioEventSink {
   ) {
     guard let session = sessions.removeValue(forKey: remoteId) else { return }
     session.connectTimeout?.cancel()
+    session.cancelTimeout?.cancel()
     if retire {
       retiredRemoteIds.insert(remoteId)
     }
@@ -1179,6 +1246,7 @@ final class BleCentralService: BleRadioEventSink {
       }
       self.failAllPending()
       self.notifyingRefs.removeAll()
+      self.staleSetNotifyRefs.removeAll()
       self.pendingNotifications.removeAll()
       self.emit(.adapterStateChanged(state))
       NSLog("[BLE] adapter state=\(state.rawValue)")
@@ -1234,7 +1302,8 @@ final class BleCentralService: BleRadioEventSink {
           generation: self.generationCounter,
           phase: .connected,
           services: [],
-          connectTimeout: nil
+          connectTimeout: nil,
+          cancelTimeout: nil
         )
         NSLog("[BLE] restored connection")
         self.emit(.connected(remoteId: canonicalId))
@@ -1398,12 +1467,24 @@ final class BleCentralService: BleRadioEventSink {
       guard let session = self.sessions[ref.remoteId], session.phase == .connected else {
         return
       }
+      // Always mirror CoreBluetooth's clean `isNotifying` state into
+      // `notifyingRefs` on a live session — even when `pendingSetNotifies[ref]`
+      // is nil (for example after a timeout or out-of-order supersede) — so
+      // `notifyingRefs` never desynchronizes from the peripheral and silently
+      // drops notifications.
+      if error == nil {
+        if isNotifying {
+          self.notifyingRefs.insert(ref)
+        } else {
+          self.notifyingRefs.remove(ref)
+        }
+      }
       guard let pending = self.pendingSetNotifies[ref],
             pending.generation == session.generation
       else { return }
-      self.pendingSetNotifies.removeValue(forKey: ref)
-      pending.timeout?.cancel()
       if let error {
+        self.pendingSetNotifies.removeValue(forKey: ref)
+        pending.timeout?.cancel()
         let codeLabel = error.code.map(String.init) ?? "none"
         NSLog("[BLE] setNotifyValue failed code=\(codeLabel)")
         let message = BleLinkLoss.serviceMessage(
@@ -1418,12 +1499,29 @@ final class BleCentralService: BleRadioEventSink {
         )))
         return
       }
-      if pending.enable && isNotifying {
-        self.notifyingRefs.insert(ref)
-      } else {
-        self.notifyingRefs.remove(ref)
+      if isNotifying == pending.enable {
+        self.pendingSetNotifies.removeValue(forKey: ref)
+        self.staleSetNotifyRefs.remove(ref)
+        pending.timeout?.cancel()
+        pending.completion(.success(true))
+        return
       }
-      pending.completion(.success(true))
+      // A mismatched clean transition while a superseded or timed-out request
+      // was still in flight belongs to that older transition; keep waiting for
+      // the matching transition (bounded by `pending.timeout`). Otherwise the
+      // peripheral did not enter the requested state: fail cleanly instead of
+      // reporting a false success.
+      if pending.supersededPrevious {
+        return
+      }
+      self.pendingSetNotifies.removeValue(forKey: ref)
+      pending.timeout?.cancel()
+      let targetState = pending.enable ? "enabled" : "disabled"
+      pending.completion(.failure(BleCentralError(
+        code: "setNotifyValue",
+        message: "notification state did not become \(targetState)",
+        details: ref.remoteId
+      )))
     }
   }
 

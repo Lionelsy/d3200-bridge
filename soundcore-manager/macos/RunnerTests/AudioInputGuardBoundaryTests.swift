@@ -322,4 +322,35 @@ final class AudioInputGuardBoundaryTests: XCTestCase {
       "an unattributed foreign reading still revokes eligibility"
     )
   }
+
+  /// Once a guard-initiated restore settles on our device, the triggering
+  /// device-list change has been consumed. An immediate manual user switch
+  /// away (within 2 s, without a new device-list change) must yield instead
+  /// of stealing the microphone back.
+  func testManualOverrideImmediatelyAfterConfirmedRestoreIsNotFought() {
+    var engine = armedEngine()
+    _ = engine.apply(.deviceListChanged, at: 1.0)
+    let restored = engine.apply(settled(otherDefault()), at: 1.1)
+    XCTAssertTrue(isRestore(restored))
+
+    // Restore lands on our device 50 ms later.
+    let settledOurs = engine.apply(settled(ours()), at: 1.15)
+    XCTAssertTrue(isNone(settledOurs))
+    XCTAssertTrue(engine.previousStableWasOurs)
+
+    // 0.35 s later (still inside the original 2.0 s attribution window from
+    // t=1.0), the user manually selects their headset with no new device-list
+    // change. The guard must yield and revoke eligibility.
+    let manualOverride = engine.apply(settled(otherDefault()), at: 1.5)
+    XCTAssertTrue(
+      isNone(manualOverride),
+      "immediate manual switch after a settled restore must not be reverted"
+    )
+    XCTAssertFalse(manualOverride.isPaused)
+    XCTAssertFalse(manualOverride.didTripBreaker)
+    XCTAssertFalse(
+      engine.previousStableWasOurs,
+      "manual user override must revoke restore eligibility"
+    )
+  }
 }

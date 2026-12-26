@@ -308,16 +308,32 @@ final class SystemLoginItemService: LoginItemServicing {
 
   /// Compares the *parent directory* of the bundle, not a path prefix, so
   /// `/Applications-old/Foo.app` cannot pass.
-  static func isInsideApplicationsFolder(_ bundleURL: URL) -> Bool {
+  static func isInsideApplicationsFolder(
+    _ bundleURL: URL,
+    userHome: URL = realUserHomeDirectory()
+  ) -> Bool {
     let parent = bundleURL.standardizedFileURL
       .deletingLastPathComponent()
       .path
     if parent == "/Applications" { return true }
-    let userApplications = FileManager.default.homeDirectoryForCurrentUser
+    let userApplications = userHome
       .appendingPathComponent("Applications", isDirectory: true)
       .standardizedFileURL
       .path
     return parent == userApplications
+  }
+
+  /// Resolves the user's real home directory even under App Sandbox, where
+  /// `FileManager.default.homeDirectoryForCurrentUser` returns the sandbox
+  /// container (`~/Library/Containers/<bundle-id>/Data`).
+  static func realUserHomeDirectory() -> URL {
+    if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
+      let path = String(cString: dir)
+      if !path.isEmpty {
+        return URL(fileURLWithPath: path, isDirectory: true)
+      }
+    }
+    return FileManager.default.homeDirectoryForCurrentUser
   }
 }
 

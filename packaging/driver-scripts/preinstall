@@ -33,6 +33,23 @@ fail() {
   exit 1
 }
 
+# Fail closed on Intel Macs or macOS < 14 before touching HAL_DIR, even if
+# the component package is installed outside the product archive (for example
+# via installer(8) or a manual unpack). PREINSTALL_ARCH and
+# PREINSTALL_MACOS_VERSION are overridable for packaging tests only.
+HOST_ARCH="${PREINSTALL_ARCH:-$(/usr/bin/uname -m 2>/dev/null || true)}"
+[ "$HOST_ARCH" = "arm64" ] \
+  || fail "unsupported architecture '${HOST_ARCH:-unknown}'; D3200Mic.driver requires Apple Silicon (arm64)"
+MACOS_VERSION="${PREINSTALL_MACOS_VERSION:-$(/usr/bin/sw_vers -productVersion 2>/dev/null || true)}"
+MACOS_MAJOR="${MACOS_VERSION%%.*}"
+case "$MACOS_MAJOR" in
+  ''|*[!0-9]*)
+    fail "cannot determine macOS version ('${MACOS_VERSION:-unknown}'); D3200Mic.driver requires macOS 14.0 or newer"
+    ;;
+esac
+[ "$MACOS_MAJOR" -ge 14 ] \
+  || fail "unsupported macOS version '$MACOS_VERSION'; D3200Mic.driver requires macOS 14.0 or newer"
+
 bundle_id() { # <bundle>; prints CFBundleIdentifier, fails when unreadable
   /usr/bin/plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null
 }

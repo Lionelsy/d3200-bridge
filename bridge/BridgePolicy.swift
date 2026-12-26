@@ -128,8 +128,6 @@ struct QueueDecision {
             if queueMs > Self.verifyThresholdMs || dropStillOutstanding {
                 return QueueVerdict(action: .restart, verified: true)
             }
-            dropsSinceRestart = 0
-            lastDropAt = nil
         }
 
         if highQueueChecks >= 2 {
@@ -314,6 +312,60 @@ let noHearLoudWindowSeconds: TimeInterval = 0.7
 /// fault. The monitor tap buffers 4096 frames (~85 ms at 48 kHz), so audio
 /// that started less than one tap buffer ago cannot have been heard yet.
 let noHearGraceSeconds: TimeInterval = 1.5
+/// Genuine audible readback within this window resets `noHearRestarts`.
+/// Post-restart grace must not feed this check, or a wedged monitor engine can
+/// never reach `noHearRestarts >= 2` to trigger `rebindMonitor()`.
+let noHearRecentReadbackSeconds: TimeInterval = 0.5
+
+/// True only when the monitor tap itself recently observed audible signal.
+func noHearShouldResetRestarts(now: Date, lastRealHeardAt: Date) -> Bool {
+    now.timeIntervalSince(lastRealHeardAt) < noHearRecentReadbackSeconds
+}
+
+/// Effective silence anchor combining genuine tap readback and non-audible
+/// post-restart / monitor-arm grace.
+func noHearEffectiveHeardAt(
+    lastRealHeardAt: Date,
+    lastRestartGraceAt: Date
+) -> Date {
+    max(lastRealHeardAt, lastRestartGraceAt)
+}
+
+/// Verdict for one parent-watchdog tick.
+enum ParentWatchdogVerdict: Equatable {
+    case alive
+    case exit
+    case warnEperm
+}
+
+/// Evaluates whether the monitored parent process is still alive.
+///
+/// Inside App Sandbox, `kill(parentPid, 0)` can return `EPERM` even for our
+/// own parent. When `initialPpid == parentPid`, `getppid()` remains permitted
+/// and changes (typically to 1 / launchd) as soon as the parent exits; when
+/// `initialPpid != parentPid`, `kill(parentPid, 0)` is the only check.
+func evaluateParentWatchdog(
+    parentPid: pid_t,
+    initialPpid: pid_t,
+    currentPpid: pid_t,
+    killResult: Int32,
+    killErrno: Int32
+) -> ParentWatchdogVerdict {
+    if initialPpid == parentPid && currentPpid != parentPid {
+        return .exit
+    }
+    if killResult == 0 {
+        return .alive
+    }
+    switch killErrno {
+    case EPERM:
+        return initialPpid == parentPid ? .alive : .warnEperm
+    case ESRCH:
+        return .exit
+    default:
+        return .alive
+    }
+}
 
 /// True when loud audio has been scheduled recently but the readback monitor
 /// has not heard anything for longer than the grace window.

@@ -1099,12 +1099,26 @@ enum QueueBoundaryHarness {
             dropStillOutstanding: false
         )
         check(
-            "verify with a drained queue clears history without restarting",
+            "verify with a drained queue passes without restarting and keeps drop history",
             cleared.action == .none
                 && cleared.verified
+                && recoveredDecision.dropsSinceRestart == 1
+                && recoveredDecision.lastDropAt == recoveredDrop.dropTime,
+            "action=\(cleared.action) verified=\(cleared.verified)"
+                + " drops=\(recoveredDecision.dropsSinceRestart)"
+        )
+        let longHealthy = recoveredDecision.evaluate(
+            now: recoveredDrop.dropTime.addingTimeInterval(63),
+            queueMs: 0,
+            dropStillOutstanding: false
+        )
+        check(
+            "60 s of sustained <200 ms after passing verify clears drop history",
+            longHealthy.action == .none
+                && !longHealthy.verified
                 && recoveredDecision.dropsSinceRestart == 0
                 && recoveredDecision.lastDropAt == nil,
-            "action=\(cleared.action) verified=\(cleared.verified)"
+            "action=\(longHealthy.action) verified=\(longHealthy.verified)"
                 + " drops=\(recoveredDecision.dropsSinceRestart)"
         )
 

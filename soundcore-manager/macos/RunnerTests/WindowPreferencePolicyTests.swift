@@ -1295,4 +1295,292 @@ final class WindowPreferencePolicyTests: XCTestCase {
     assertVisibilityPayload(pushes.first?.arguments, expected: true)
     XCTAssertEqual(pushes.first?.onMainThread, true)
   }
+
+  // MARK: - Window drag, titlebar double-click, off-screen recovery & fullscreen close
+
+  func testTitlebarDoubleClickPolicyTruthTable() {
+    XCTAssertEqual(
+      WindowPreferencePolicy.titlebarDoubleClickAction(for: "None"),
+      .none
+    )
+    XCTAssertEqual(
+      WindowPreferencePolicy.titlebarDoubleClickAction(for: "Minimize"),
+      .minimize
+    )
+    XCTAssertEqual(
+      WindowPreferencePolicy.titlebarDoubleClickAction(for: "Maximize"),
+      .zoom
+    )
+    XCTAssertEqual(
+      WindowPreferencePolicy.titlebarDoubleClickAction(for: nil),
+      .zoom
+    )
+    XCTAssertEqual(
+      WindowPreferencePolicy.titlebarDoubleClickAction(for: "Unknown"),
+      .zoom
+    )
+  }
+
+  func testTitlebarDoubleClickChannelRespectsSystemPreference() throws {
+    let (defaults, _) = try makeIsolatedDefaults()
+    let window = makeWindow(visible: true)
+    var miniaturizeCount = 0
+    var zoomCount = 0
+    let channel = WindowPreferencesChannel(
+      controller: WindowPreferencesController(
+        window: window,
+        store: RecordingPreferencesStore(),
+        session: WindowSessionState()
+      ) { _ in },
+      doubleClickDefaults: defaults,
+      performWindowMiniaturize: { target in
+        XCTAssertTrue(target === window)
+        miniaturizeCount += 1
+      },
+      performWindowZoom: { target in
+        XCTAssertTrue(target === window)
+        zoomCount += 1
+      }
+    )
+    let messenger = TestBinaryMessenger()
+    channel.install(messenger: messenger)
+
+    XCTAssertEqual(
+      WindowPreferencesChannel.titlebarDoubleClickMethod,
+      "titlebarDoubleClick"
+    )
+    XCTAssertEqual(
+      WindowPreferencesChannel.startWindowDragMethod,
+      "startWindowDrag"
+    )
+
+    // Unset preference defaults to zoom.
+    guard case .value(let defaultReply) = messenger.invoke(
+      WindowPreferencesChannel.titlebarDoubleClickMethod,
+      arguments: nil
+    ) else {
+      return XCTFail("expected bool reply for titlebarDoubleClick")
+    }
+    XCTAssertEqual(defaultReply as? Bool, true)
+    XCTAssertEqual(zoomCount, 1)
+    XCTAssertEqual(miniaturizeCount, 0)
+
+    // "Minimize" calls performMiniaturize.
+    defaults.set(
+      "Minimize",
+      forKey: WindowPreferencesChannel.doubleClickActionDefaultsKey
+    )
+    guard case .value(let minReply) = messenger.invoke(
+      WindowPreferencesChannel.titlebarDoubleClickMethod,
+      arguments: nil
+    ) else {
+      return XCTFail("expected bool reply for Minimize")
+    }
+    XCTAssertEqual(minReply as? Bool, true)
+    XCTAssertEqual(miniaturizeCount, 1)
+    XCTAssertEqual(zoomCount, 1)
+
+    // "None" replies false and triggers neither action.
+    defaults.set(
+      "None",
+      forKey: WindowPreferencesChannel.doubleClickActionDefaultsKey
+    )
+    guard case .value(let noneReply) = messenger.invoke(
+      WindowPreferencesChannel.titlebarDoubleClickMethod,
+      arguments: nil
+    ) else {
+      return XCTFail("expected bool reply for None")
+    }
+    XCTAssertEqual(noneReply as? Bool, false)
+    XCTAssertEqual(miniaturizeCount, 1)
+    XCTAssertEqual(zoomCount, 1)
+
+    // "Maximize" calls performZoom.
+    defaults.set(
+      "Maximize",
+      forKey: WindowPreferencesChannel.doubleClickActionDefaultsKey
+    )
+    guard case .value(let maxReply) = messenger.invoke(
+      WindowPreferencesChannel.titlebarDoubleClickMethod,
+      arguments: nil
+    ) else {
+      return XCTFail("expected bool reply for Maximize")
+    }
+    XCTAssertEqual(maxReply as? Bool, true)
+    XCTAssertEqual(zoomCount, 2)
+    XCTAssertEqual(miniaturizeCount, 1)
+  }
+
+  func testStartWindowDragChannelRequiresCurrentEvent() throws {
+    let window = makeWindow(visible: true)
+    var currentEvent: NSEvent?
+    var draggedEvents: [NSEvent] = []
+    let channel = WindowPreferencesChannel(
+      controller: WindowPreferencesController(
+        window: window,
+        store: RecordingPreferencesStore(),
+        session: WindowSessionState()
+      ) { _ in },
+      currentEventProvider: { currentEvent },
+      performWindowDrag: { target, event in
+        XCTAssertTrue(target === window)
+        draggedEvents.append(event)
+      }
+    )
+    let messenger = TestBinaryMessenger()
+    channel.install(messenger: messenger)
+
+    guard case .value(let noEventReply) = messenger.invoke(
+      WindowPreferencesChannel.startWindowDragMethod,
+      arguments: nil
+    ) else {
+      return XCTFail("expected bool reply when currentEvent is nil")
+    }
+    XCTAssertEqual(noEventReply as? Bool, false)
+    XCTAssertTrue(draggedEvents.isEmpty)
+
+    let syntheticEvent = try XCTUnwrap(
+      NSEvent.mouseEvent(
+        with: .leftMouseDown,
+        location: NSPoint(x: 120, y: 180),
+        modifierFlags: [],
+        timestamp: 0,
+        windowNumber: window.windowNumber,
+        context: nil,
+        eventNumber: 1,
+        clickCount: 1,
+        pressure: 1
+      )
+    )
+    currentEvent = syntheticEvent
+    guard case .value(let dragReply) = messenger.invoke(
+      WindowPreferencesChannel.startWindowDragMethod,
+      arguments: nil
+    ) else {
+      return XCTFail("expected bool reply when currentEvent is present")
+    }
+    XCTAssertEqual(dragReply as? Bool, true)
+    XCTAssertEqual(draggedEvents.count, 1)
+    XCTAssertTrue(draggedEvents.first === syntheticEvent)
+  }
+
+  func testOrderFrontRecoversOffScreenFrameBeforeOrderingFront() {
+    let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let window = makeWindow(visible: false)
+    window.setFrame(NSRect(x: 4000, y: 200, width: 400, height: 300), display: false)
+    var activated = false
+
+    WindowPreferencesController.orderFront(
+      window,
+      visibleFrames: [screen],
+      activate: { activated = true }
+    )
+
+    XCTAssertTrue(activated)
+    XCTAssertTrue(
+      screen.contains(window.frame),
+      "orderFront must bring an off-screen frame back onto a connected display"
+    )
+    XCTAssertEqual(window.frame.midX, screen.midX, accuracy: 1.0)
+    XCTAssertEqual(window.frame.midY, screen.midY, accuracy: 1.0)
+
+    // An already visible frame keeps its user placement untouched.
+    let onScreenFrame = NSRect(x: 120, y: 140, width: 400, height: 300)
+    window.setFrame(onScreenFrame, display: false)
+    WindowPreferencesController.orderFront(
+      window,
+      visibleFrames: [screen],
+      activate: {}
+    )
+    XCTAssertEqual(window.frame.origin.x, onScreenFrame.origin.x, accuracy: 1.0)
+    XCTAssertEqual(window.frame.origin.y, onScreenFrame.origin.y, accuracy: 1.0)
+  }
+
+  func testFullscreenCloseExitsFullscreenBeforeOrderingOut() {
+    final class TrackingMainFlutterWindow: MainFlutterWindow {
+      var orderOutCount = 0
+      override func orderOut(_ sender: Any?) {
+        orderOutCount += 1
+        super.orderOut(sender)
+      }
+    }
+
+    let window = TrackingMainFlutterWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+      styleMask: [.titled, .closable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    addTeardownBlock { window.orderOut(nil) }
+
+    let store = RecordingPreferencesStore(
+      preferences: WindowPreferences(silentStart: false, hideOnClose: true)
+    )
+    let session = WindowSessionState()
+    var exitFullScreenCalls = 0
+    window.preferencesStore = store
+    window.windowSession = session
+    window.fullScreenProvider = { true }
+    window.exitFullScreenHandler = { exitFullScreenCalls += 1 }
+
+    // Pure policy helper agrees on `.fullScreen` style mask.
+    XCTAssertTrue(
+      WindowPreferencePolicy.shouldExitFullScreenBeforeHiding(
+        styleMask: [.titled, .fullScreen]
+      )
+    )
+    XCTAssertFalse(
+      WindowPreferencePolicy.shouldExitFullScreenBeforeHiding(
+        styleMask: [.titled, .closable]
+      )
+    )
+
+    // Closing while fullscreen in .hide mode exits fullscreen instead of
+    // calling orderOut directly.
+    window.performClose(nil)
+    XCTAssertTrue(session.userHiddenThisLaunch)
+    XCTAssertTrue(window.pendingHideAfterExitFullScreen)
+    XCTAssertEqual(exitFullScreenCalls, 1)
+    XCTAssertEqual(window.orderOutCount, 0)
+
+    // A second close while exiting does not double-toggle fullscreen.
+    window.performClose(nil)
+    XCTAssertEqual(exitFullScreenCalls, 1)
+    XCTAssertEqual(window.orderOutCount, 0)
+
+    // An unrelated window's notification must be ignored.
+    let otherWindow = makeWindow()
+    postWindowNotification(
+      NSWindow.didExitFullScreenNotification,
+      object: otherWindow
+    )
+    XCTAssertTrue(window.pendingHideAfterExitFullScreen)
+    XCTAssertEqual(window.orderOutCount, 0)
+
+    // Once this window exits fullscreen, it orders out and clears the flag.
+    postWindowNotification(
+      NSWindow.didExitFullScreenNotification,
+      object: window
+    )
+    XCTAssertFalse(window.pendingHideAfterExitFullScreen)
+    XCTAssertEqual(window.orderOutCount, 1)
+
+    // Reopening the window before didExitFullScreenNotification cancels the
+    // deferred hide so the window stays visible.
+    window.performClose(nil)
+    XCTAssertTrue(window.pendingHideAfterExitFullScreen)
+    XCTAssertEqual(exitFullScreenCalls, 2)
+    window.makeKeyAndOrderFront(nil)
+    XCTAssertFalse(window.pendingHideAfterExitFullScreen)
+    postWindowNotification(
+      NSWindow.didExitFullScreenNotification,
+      object: window
+    )
+    XCTAssertEqual(
+      window.orderOutCount,
+      1,
+      "reopening before fullscreen exit finishes must cancel deferred orderOut"
+    )
+  }
 }

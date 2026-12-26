@@ -29,7 +29,7 @@
 ./packaging/build-engine.sh              # 仅构建/校验 Swift MLX pcm2text
 ```
 
-- `build-driver.sh`：归档 `dist/` 旧产物，以 `xcodebuild` 构建 arm64-only、macOS 14.0 驱动，改名并写 `D3200Mic` 身份、复制 GPL `LICENSE` 与 `NOTICE`、ad-hoc 重签、校验架构/minos/名称，再 `pkgbuild` 出驱动包。
+- `build-driver.sh`：归档 `dist/` 旧产物，以 `xcodebuild` 构建 arm64-only、macOS 14.0 驱动，改名并写 `D3200Mic` 身份、复制 GPL `LICENSE` 与 `NOTICE`、ad-hoc 重签、校验架构/minos/名称，再经 `pkgbuild` + `productbuild` 封装为带 `arm64` / `macOS 14.0+` 限制的独立驱动包。
 - `build-installer.sh`：预检驱动身份；`--build-app` 才执行一次 `flutter build macos --release`，否则复用已有 Release App（`APP_SRC` 可覆盖）。编译 arm64 桥接 `pcm2blackhole`，运行 `build-engine.sh` 并校验 `pcm2text` 与 `pcm2text-libs/{Cmlx.framework,libswiftCompatibilitySpan.dylib}` 的封闭 sidecar 契约（缺/多/旧标记一律 fail-closed），嵌入 helper 与 sidecar 并逐项 ad-hoc 签名，再用显式 `Release.entitlements` 重签 App，写入 manifest、安装说明、许可材料、`uninstall.sh` 与 `SHA256SUMS`，最后合成 pkg 并自检 payload，末尾自动跑 `packaging/verify.sh --deployable`。任一步失败会移除 manifest/SHA256SUMS。
 - 构建不下载模型权重；3 档 `mlx-community` safetensors 模型由用户按需下载，不进入仓库或安装包。App 与 helper/驱动必须同一次构建（父子绑定、`--parent-pid`、entitlements、顶层与一键包驱动二进制一致）。
 
@@ -39,7 +39,7 @@
 |---|---|
 | `dist/D3200 Bridge.app` | Release App（arm64，内嵌 `pcm2blackhole`、`pcm2text` 与 `pcm2text-libs/`） |
 | `dist/D3200Bridge-Installer.pkg` | 一键安装：驱动 + App（arm64-only、macOS 14.0+，pkg 未签名/未公证） |
-| `dist/D3200Mic-Driver.pkg` | 只安装/修复驱动 |
+| `dist/D3200Mic-Driver.pkg` | 只安装/修复驱动（arm64-only、macOS 14.0+） |
 | `dist/r4/D3200Mic.driver` | arm64 驱动 bundle（含 `Contents/Resources/LICENSE` 与 `NOTICE`） |
 | `dist/r4/pcm2text` + `pcm2text-libs/` | 本地转写 helper 与固定两个 sidecar |
 | `dist/uninstall.sh` / `INSTALL-NOTES.txt` | 卸载脚本（与 `packaging/uninstall.sh` 逐字节一致）/ 安装说明 |

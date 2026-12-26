@@ -85,13 +85,48 @@ func runSelfTest() -> Bool {
     verdict = queue.evaluate(now: t0 + 3, queueMs: 400, dropStillOutstanding: false)
     expect(verdict.action == .restart && verdict.verified, "sustained backlog reaches verify and restarts")
 
-    // Verify passes when the queue recovered.
+    // Verify passes when the queue recovered, but preserves drop history so a
+    // second drop inside the 30 s window escalates to a restart instead of
+    // looping cheap drops forever. Only 60 s sustained <200 ms or a restart
+    // clears drop history.
     queue = QueueDecision()
     _ = queue.evaluate(now: t0, queueMs: 400, dropStillOutstanding: false)
     _ = queue.evaluate(now: t0 + 1, queueMs: 400, dropStillOutstanding: false)
     verdict = queue.evaluate(now: t0 + 3, queueMs: 150, dropStillOutstanding: false)
     expect(verdict.action == .none && verdict.verified, "queue verify passes after recovery")
-    expect(queue.dropsSinceRestart == 0, "successful verify clears drop escalation")
+    expect(
+        queue.dropsSinceRestart == 1 && queue.lastDropAt == t0 + 1,
+        "successful verify preserves drop history for repeat-drop escalation"
+    )
+
+    // End-to-end repeat-drop escalation: a second backlog 10 s after a passing
+    // verify must escalate straight to `.restart`.
+    verdict = queue.evaluate(now: t0 + 13, queueMs: 400, dropStillOutstanding: false)
+    expect(verdict.action == .none && !verdict.verified, "repeat-drop first high tick waits")
+    verdict = queue.evaluate(now: t0 + 14, queueMs: 400, dropStillOutstanding: false)
+    expect(
+        verdict.action == .restart && !verdict.verified,
+        "second drop 10s after passing verify escalates to restart"
+    )
+
+    // Continuous healthy depth for 60 s clears drop history end-to-end so a
+    // later drop does not escalate.
+    var recoveredQueue = QueueDecision()
+    _ = recoveredQueue.evaluate(now: t0, queueMs: 400, dropStillOutstanding: false)
+    _ = recoveredQueue.evaluate(now: t0 + 1, queueMs: 400, dropStillOutstanding: false)
+    verdict = recoveredQueue.evaluate(now: t0 + 3, queueMs: 150, dropStillOutstanding: false)
+    expect(
+        verdict.action == .none && verdict.verified && recoveredQueue.dropsSinceRestart == 1,
+        "healthy verify keeps drop count until 60s low window completes"
+    )
+    verdict = recoveredQueue.evaluate(now: t0 + 64, queueMs: 150, dropStillOutstanding: false)
+    expect(
+        verdict.action == .none && recoveredQueue.dropsSinceRestart == 0 && recoveredQueue.lastDropAt == nil,
+        "60s sustained healthy depth clears drop history end-to-end"
+    )
+    _ = recoveredQueue.evaluate(now: t0 + 65, queueMs: 400, dropStillOutstanding: false)
+    verdict = recoveredQueue.evaluate(now: t0 + 66, queueMs: 400, dropStillOutstanding: false)
+    expect(verdict.action == .drop, "drop after 60s healthy recovery drops without escalating")
 
     // Dropped buffers still outstanding at verify force a restart even with a
     // healthy queue reading.
@@ -910,6 +945,225 @@ func runSelfTest() -> Bool {
         logPressure.takeDropped() == 0,
         "dropped line counter resets after reporting"
     )
+
+    // --- noHearShouldResetRestarts / noHearEffectiveHeardAt: restart grace
+    // must not reset noHearRestarts and starve rebindMonitor() ---
+    do {
+        let checkNow = t0.addingTimeInterval(10.0)
+        let oldRealHeard = t0
+        let freshRestartGrace = checkNow.addingTimeInterval(-0.2)
+        expect(
+            !noHearShouldResetRestarts(now: checkNow, lastRealHeardAt: oldRealHeard),
+            "post-restart grace alone does not reset noHearRestarts"
+        )
+        expect(
+            noHearShouldResetRestarts(
+                now: checkNow,
+                lastRealHeardAt: checkNow.addingTimeInterval(-0.2)
+            ),
+            "genuine recent tap readback resets noHearRestarts"
+        )
+        let effective = noHearEffectiveHeardAt(
+            lastRealHeardAt: oldRealHeard,
+            lastRestartGraceAt: freshRestartGrace
+        )
+        expect(
+            !noHearShouldFire(
+                now: checkNow,
+                lastHeardAt: effective,
+                lastLoudOutAt: checkNow.addingTimeInterval(-0.02),
+                loudRunStartAt: t0.addingTimeInterval(1.0)
+            ),
+            "post-restart grace still protects noHearShouldFire immediately after restart"
+        )
+        expect(
+            noHearShouldFire(
+                now: freshRestartGrace.addingTimeInterval(2.0),
+                lastHeardAt: effective,
+                lastLoudOutAt: freshRestartGrace.addingTimeInterval(1.98),
+                loudRunStartAt: freshRestartGrace.addingTimeInterval(0.1)
+            ),
+            "noHearShouldFire trips once post-restart grace expires without real readback"
+        )
+    }
+
+    // --- Parent watchdog: getppid() works under App Sandbox EPERM ---
+    expect(
+        evaluateParentWatchdog(
+            parentPid: 4200,
+            initialPpid: 4200,
+            currentPpid: 1,
+            killResult: -1,
+            killErrno: EPERM
+        ) == .exit,
+        "parent watchdog exits when getppid changes even if kill returns EPERM"
+    )
+    expect(
+        evaluateParentWatchdog(
+            parentPid: 4200,
+            initialPpid: 4200,
+            currentPpid: 4200,
+            killResult: -1,
+            killErrno: EPERM
+        ) == .alive,
+        "parent watchdog treats direct parent as alive when getppid matches under EPERM"
+    )
+    expect(
+        evaluateParentWatchdog(
+            parentPid: 4200,
+            initialPpid: 9999,
+            currentPpid: 9999,
+            killResult: -1,
+            killErrno: EPERM
+        ) == .warnEperm,
+        "parent watchdog warns on EPERM when monitoring a non-direct parent"
+    )
+    expect(
+        evaluateParentWatchdog(
+            parentPid: 4200,
+            initialPpid: 9999,
+            currentPpid: 9999,
+            killResult: -1,
+            killErrno: ESRCH
+        ) == .exit,
+        "parent watchdog exits on ESRCH for non-direct parent"
+    )
+    expect(
+        evaluateParentWatchdog(
+            parentPid: 4200,
+            initialPpid: 9999,
+            currentPpid: 9999,
+            killResult: 0,
+            killErrno: 0
+        ) == .alive,
+        "parent watchdog stays alive when kill succeeds"
+    )
+
+    // --- AudioProcessor: leaving .close after silent .far must not drop/pop ---
+    do {
+        func pcmRms(_ data: Data) -> Double {
+            let count = data.count / 2
+            guard count > 0 else { return 0 }
+            var sumSq = 0.0
+            data.withUnsafeBytes { raw in
+                let samples = raw.bindMemory(to: Int16.self)
+                for i in 0..<count {
+                    let s = Double(samples[i]) / 32768.0
+                    sumSq += s * s
+                }
+            }
+            return sqrt(sumSq / Double(count))
+        }
+        func makeSineData(samples: Int, hz: Double = 440.0, amp: Double = 0.25) -> Data {
+            var pcm = [Int16](repeating: 0, count: samples)
+            for i in 0..<samples {
+                let v = amp * 32767.0 * sin(2.0 * Double.pi * hz * Double(i) / 48000.0)
+                pcm[i] = Int16(max(-32768.0, min(32767.0, v.rounded())))
+            }
+            return pcm.withUnsafeBufferPointer { Data(buffer: $0) }
+        }
+
+        let proc = AudioProcessor(profile: .far)
+        // Drive expander deeply closed (~-40 dB) with 0.5 s silence in .far.
+        let silence = Data(count: 24000 * 2)
+        _ = proc.process(silence)
+
+        // Switch to .close and feed 0.25 s loud tone so gateGainDb ramps back to 0 dB.
+        proc.setProfile(.close)
+        let closeOut = proc.process(makeSineData(samples: 12000))
+        let closeTail = closeOut.suffix(480 * 2)
+        let closeTailRms = pcmRms(closeTail)
+        expect(
+            closeTailRms > 0.05,
+            "close profile reaches steady loud output after silent far"
+        )
+
+        // Switch to .shirt on continuous loud tone: the first 10 ms must NOT
+        // suffer a -25..-40 dB cliff from stale gateGainDb.
+        proc.setProfile(.shirt)
+        let shirtOut = proc.process(makeSineData(samples: 4800))
+        let shirtHead = shirtOut.prefix(480 * 2)
+        let shirtHeadRms = pcmRms(shirtHead)
+        let ratio = closeTailRms > 0 ? shirtHeadRms / closeTailRms : 0
+        expect(
+            ratio > 0.5,
+            "far(silent) -> close(loud) -> shirt(loud) has no stale gateGainDb cliff (ratio=\(String(format: "%.3f", ratio)))"
+        )
+    }
+
+    // --- connectTCP: socket is O_NONBLOCK so drained read never deadlocks ---
+    do {
+        let serverFd = socket(AF_INET, SOCK_STREAM, 0)
+        expect(serverFd >= 0, "tcp nonblock test creates loopback listener")
+        if serverFd >= 0 {
+            defer { close(serverFd) }
+            var reuse: Int32 = 1
+            _ = setsockopt(
+                serverFd,
+                SOL_SOCKET,
+                SO_REUSEADDR,
+                &reuse,
+                socklen_t(MemoryLayout<Int32>.size)
+            )
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = 0
+            addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+            let bound = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    bind(serverFd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            expect(bound == 0 && listen(serverFd, 1) == 0, "tcp nonblock listener binds port 0")
+
+            var boundAddr = sockaddr_in()
+            var addrLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let gotName = withUnsafeMutablePointer(to: &boundAddr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    getsockname(serverFd, $0, &addrLen)
+                }
+            }
+            let boundPort = UInt16(bigEndian: boundAddr.sin_port)
+            expect(gotName == 0 && boundPort > 0, "tcp nonblock listener got ephemeral port")
+
+            if gotName == 0 && boundPort > 0,
+               let clientFd = connectTCP(host: "127.0.0.1", port: boundPort) {
+                defer { close(clientFd) }
+                let flags = fcntl(clientFd, F_GETFL)
+                expect(
+                    flags >= 0 && (flags & O_NONBLOCK) != 0,
+                    "connectTCP sets O_NONBLOCK on connected socket"
+                )
+                let peerFd = accept(serverFd, nil, nil)
+                expect(peerFd >= 0, "tcp nonblock listener accepts client")
+                if peerFd >= 0 {
+                    var payload: [UInt8] = [1, 2, 3, 4]
+                    _ = Darwin.write(peerFd, &payload, payload.count)
+                    var readBuf = [UInt8](repeating: 0, count: 16)
+                    // Wait briefly for loopback delivery then drain completely.
+                    var pfd = pollfd(fd: clientFd, events: Int16(POLLIN), revents: 0)
+                    _ = poll(&pfd, 1, 500)
+                    let firstRead = Darwin.read(clientFd, &readBuf, readBuf.count)
+                    expect(firstRead == 4, "tcp nonblock test drains available bytes")
+                    errno = 0
+                    let secondRead = Darwin.read(clientFd, &readBuf, readBuf.count)
+                    let secondErr = errno
+                    expect(
+                        secondRead == -1 && (secondErr == EAGAIN || secondErr == EWOULDBLOCK),
+                        "subsequent read on drained TCP socket returns EAGAIN instead of blocking"
+                    )
+                    close(peerFd)
+                    var eofPoll = pollfd(fd: clientFd, events: Int16(POLLIN), revents: 0)
+                    _ = poll(&eofPoll, 1, 500)
+                    let eofRead = Darwin.read(clientFd, &readBuf, readBuf.count)
+                    expect(eofRead == 0, "non-blocking TCP socket reports EOF cleanly on peer close")
+                }
+            } else {
+                expect(false, "connectTCP connects to loopback ephemeral port")
+            }
+        }
+    }
 
     // Real queue path: one line through writeLog/flushLogs must leave nothing
     // pending (and must not trap when stderr is a closed pipe).

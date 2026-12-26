@@ -399,15 +399,39 @@ final class LoginItemStateTests: XCTestCase {
       )
     )
 
-    let home = FileManager.default.homeDirectoryForCurrentUser
+    let realHome = SystemLoginItemService.realUserHomeDirectory()
+    XCTAssertFalse(
+      realHome.path.contains("/Library/Containers/"),
+      "realUserHomeDirectory must resolve outside the App Sandbox container: \(realHome.path)"
+    )
     XCTAssertTrue(
       SystemLoginItemService.isInsideApplicationsFolder(
-        home.appendingPathComponent("Applications/Anker.app")
+        realHome.appendingPathComponent("Applications/Anker.app")
       )
     )
     XCTAssertFalse(
       SystemLoginItemService.isInsideApplicationsFolder(
-        home.appendingPathComponent("Applications-backup/Anker.app")
+        realHome.appendingPathComponent("Applications-backup/Anker.app")
+      )
+    )
+
+    // Under App Sandbox, FileManager.default.homeDirectoryForCurrentUser points
+    // inside ~/Library/Containers/<bundle-id>/Data; ~/Applications must match
+    // the real user home rather than the sandbox container.
+    let sandboxContainerHome = realHome.appendingPathComponent(
+      "Library/Containers/io.github.lionelsy.d3200bridge/Data",
+      isDirectory: true
+    )
+    XCTAssertFalse(
+      SystemLoginItemService.isInsideApplicationsFolder(
+        sandboxContainerHome.appendingPathComponent("Applications/D3200 Bridge.app")
+      ),
+      "a container-scoped Applications path must not pass as ~/Applications"
+    )
+    XCTAssertTrue(
+      SystemLoginItemService.isInsideApplicationsFolder(
+        URL(fileURLWithPath: "/private/tmp/custom-home/Applications/D3200 Bridge.app"),
+        userHome: URL(fileURLWithPath: "/private/tmp/custom-home", isDirectory: true)
       )
     )
   }

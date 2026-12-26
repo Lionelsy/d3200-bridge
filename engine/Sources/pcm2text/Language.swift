@@ -101,6 +101,45 @@ enum LanguageMapper {
         "tagalog": "Filipino"
     ]
 
+    private static let whisperCodes: [String: String] = [
+        "Chinese": "zh",
+        "Cantonese": "yue",
+        "English": "en",
+        "Japanese": "ja",
+        "Korean": "ko",
+        "French": "fr",
+        "German": "de",
+        "Spanish": "es",
+        "Italian": "it",
+        "Portuguese": "pt",
+        "Russian": "ru",
+        "Arabic": "ar",
+        "Greek": "el",
+        "Dutch": "nl",
+        "Polish": "pl",
+        "Turkish": "tr",
+        "Thai": "th",
+        "Vietnamese": "vi",
+        "Indonesian": "id",
+        "Malay": "ms",
+        "Hindi": "hi",
+        "Ukrainian": "uk",
+        "Czech": "cs",
+        "Danish": "da",
+        "Finnish": "fi",
+        "Hungarian": "hu",
+        "Norwegian": "no",
+        "Swedish": "sv",
+        "Hebrew": "he",
+        "Persian": "fa",
+        "Bengali": "bn",
+        "Tamil": "ta",
+        "Telugu": "te",
+        "Urdu": "ur",
+        "Swahili": "sw",
+        "Filipino": "tl"
+    ]
+
     static func isAuto(_ raw: String) -> Bool {
         return raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "auto"
     }
@@ -114,9 +153,16 @@ enum LanguageMapper {
         if lower == "auto" {
             return .success(nil)
         }
-        if family == "qwen3_asr" || family == "whisper" {
+        if family == "qwen3_asr" {
             if let name = fullNames[lower] {
                 return .success(name)
+            }
+        } else if family == "whisper" {
+            // WhisperTokenizer looks up ISO language tokens directly; its
+            // fallback full-name table omits languages such as Persian (fa)
+            // and Swahili (sw), so always emit canonical Whisper ISO codes.
+            if let name = fullNames[lower], let code = whisperCodes[name] {
+                return .success(code)
             }
         }
         return .success(trimmed)

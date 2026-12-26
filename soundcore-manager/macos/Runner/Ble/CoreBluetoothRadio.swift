@@ -44,8 +44,15 @@ final class CoreBluetoothRadio: NSObject, BleRadio, CBCentralManagerDelegate, CB
   /// for an old instance is ignored. Scan-only peripherals never enter here.
   private var knownPeers: [String: CBPeripheral] = [:]
   private var peerLinks: [String: PeerLink] = [:]
+  private var cancelSettleTimers: [String: DispatchWorkItem] = [:]
   private var serviceDiscoveries: [String: ServiceDiscovery] = [:]
   private var localAttemptCounter = 0
+
+  /// Bounded fallback while waiting for CoreBluetooth's `didDisconnectPeripheral`
+  /// after cancelling a pending or active connection. macOS CoreBluetooth may
+  /// omit `didDisconnectPeripheral` when cancelling an unconnected pending
+  /// connect; without this settle timer `.cancelling` would wedge forever.
+  static let cancelSettleTimeoutMs = 1_500
 
   /// Connection attempt state for one known peer. `attempt` is the token the
   /// service passed to `connect(remoteId:attempt:)`; `nil` is used for
@@ -84,6 +91,7 @@ final class CoreBluetoothRadio: NSObject, BleRadio, CBCentralManagerDelegate, CB
     case didConnect
     case didFailToConnect
     case didDisconnect
+    case cancelSettleTimeout
   }
 
   enum PeerLinkAction: Equatable {
@@ -106,7 +114,8 @@ final class CoreBluetoothRadio: NSObject, BleRadio, CBCentralManagerDelegate, CB
   /// branch is testable without constructing a `CBPeripheral`.
   static func transition(
     link original: PeerLink,
-    event: PeerLinkEvent
+    event: PeerLinkEvent,
+    peripheralDisconnected: Bool = false
   ) -> PeerLinkTransition {
     var link = original
     switch event {
@@ -127,6 +136,12 @@ final class CoreBluetoothRadio: NSObject, BleRadio, CBCentralManagerDelegate, CB
         link.cancelledPending = nil
         return PeerLinkTransition(link: link, actions: [.cancelPeripheral])
       case .cancelling:
+        if peripheralDisconnected {
+          return PeerLinkTransition(
+            link: PeerLink(phase: .connecting, attempt: attempt),
+            actions: [.connectPeripheral]
+          )
+        }
         link.pendingReconnect = attempt
         link.cancelledPending = nil
         return PeerLinkTransition(link: link, actions: [])
@@ -175,6 +190,11 @@ final class CoreBluetoothRadio: NSObject, BleRadio, CBCentralManagerDelegate, CB
     case .didFailToConnect:
       return terminalTransition(link: link, isDisconnect: false)
     case .didDisconnect:
+      return terminalTransition(link: link, isDisconnect: true)
+    case .cancelSettleTimeout:
+      guard link.phase == .cancelling else {
+        return PeerLinkTransition(link: link, actions: [])
+      }
       return terminalTransition(link: link, isDisconnect: true)
     }
   }
@@ -426,10 +446,16 @@ final class CoreBluetoothRadio: NSObject, BleRadio, CBCentralManagerDelegate, CB
     }
     let transition = Self.transition(
       link: peerLinks[canonicalId] ?? PeerLink(),
-      event: .connect(attempt: attempt)
+      event: .connect(attempt: attempt),
+      peripheralDisconnected: target.state == .disconnected
     )
     if let next = transition.link {
       peerLinks[canonicalId] = next
+      if next.phase == .cancelling {
+        scheduleCancelSettleTimer(for: canonicalId, peripheral: target)
+      } else {
+        cancelSettleTimer(for: canonicalId)
+      }
     }
     for action in transition.actions {
       switch action {
@@ -455,9 +481,79 @@ final class CoreBluetoothRadio: NSObject, BleRadio, CBCentralManagerDelegate, CB
     )
     if let next = transition.link {
       peerLinks[canonicalId] = next
+      if next.phase == .cancelling {
+        scheduleCancelSettleTimer(for: canonicalId, peripheral: peripheral)
+      } else {
+        cancelSettleTimer(for: canonicalId)
+      }
     }
     if transition.actions.contains(.cancelPeripheral) {
       central.cancelPeripheralConnection(peripheral)
+    }
+  }
+
+  private func scheduleCancelSettleTimer(
+    for remoteId: String,
+    peripheral: CBPeripheral
+  ) {
+    cancelSettleTimers[remoteId]?.cancel()
+    let work = DispatchWorkItem { [weak self, weak peripheral] in
+      guard let self, let peripheral else { return }
+      self.handleCancelSettleTimeout(remoteId: remoteId, peripheral: peripheral)
+    }
+    cancelSettleTimers[remoteId] = work
+    queue.asyncAfter(
+      deadline: .now() + .milliseconds(Self.cancelSettleTimeoutMs),
+      execute: work
+    )
+  }
+
+  private func cancelSettleTimer(for remoteId: String) {
+    cancelSettleTimers.removeValue(forKey: remoteId)?.cancel()
+  }
+
+  private func handleCancelSettleTimeout(
+    remoteId id: String,
+    peripheral: CBPeripheral
+  ) {
+    cancelSettleTimers.removeValue(forKey: id)
+    guard Self.isCurrentPeer(knownPeers[id], callback: peripheral) else {
+      return
+    }
+    guard let currentLink = peerLinks[id], currentLink.phase == .cancelling else {
+      return
+    }
+    if peripheral.state == .connected {
+      central.cancelPeripheralConnection(peripheral)
+      scheduleCancelSettleTimer(for: id, peripheral: peripheral)
+      return
+    }
+    let transition = Self.transition(
+      link: currentLink,
+      event: .cancelSettleTimeout
+    )
+    if let nextLink = transition.link {
+      if transition.actions.contains(.connectPeripheral),
+        let reconnect = nextLink.attempt
+      {
+        peerLinks[id] = PeerLink(phase: .connecting, attempt: reconnect)
+        peripheral.delegate = self
+        central.connect(peripheral, options: nil)
+        return
+      }
+      peerLinks[id] = nextLink
+      return
+    }
+    dropPeer(id, peripheral: peripheral)
+    for action in transition.actions {
+      if case .emitDisconnected(let attempt) = action {
+        emitTerminal(
+          remoteId: id,
+          attempt: attempt,
+          error: nil,
+          isDisconnect: true
+        )
+      }
     }
   }
 
@@ -731,10 +827,14 @@ final class CoreBluetoothRadio: NSObject, BleRadio, CBCentralManagerDelegate, CB
       if transition.actions.contains(.connectPeripheral),
         let reconnect = nextLink.attempt
       {
+        cancelSettleTimer(for: id)
         peerLinks[id] = PeerLink(phase: .connecting, attempt: reconnect)
         peripheral.delegate = self
         central.connect(peripheral, options: nil)
         return
+      }
+      if nextLink.phase != .cancelling {
+        cancelSettleTimer(for: id)
       }
       peerLinks[id] = nextLink
       return
@@ -1152,6 +1252,7 @@ final class CoreBluetoothRadio: NSObject, BleRadio, CBCentralManagerDelegate, CB
 
   private func dropPeer(_ remoteId: String, peripheral: CBPeripheral) {
     if Self.isCurrentPeer(knownPeers[remoteId], callback: peripheral) {
+      cancelSettleTimer(for: remoteId)
       peripheral.delegate = nil
       knownPeers.removeValue(forKey: remoteId)
       peerLinks.removeValue(forKey: remoteId)
@@ -1161,8 +1262,15 @@ final class CoreBluetoothRadio: NSObject, BleRadio, CBCentralManagerDelegate, CB
 
   private func releaseAllPeers() {
     guard
-      !knownPeers.isEmpty || !serviceDiscoveries.isEmpty || !peerLinks.isEmpty
+      !knownPeers.isEmpty
+        || !serviceDiscoveries.isEmpty
+        || !peerLinks.isEmpty
+        || !cancelSettleTimers.isEmpty
     else { return }
+    for timer in cancelSettleTimers.values {
+      timer.cancel()
+    }
+    cancelSettleTimers.removeAll()
     for peer in knownPeers.values {
       peer.delegate = nil
     }

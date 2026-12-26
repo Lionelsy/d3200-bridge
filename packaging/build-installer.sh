@@ -1166,6 +1166,25 @@ cat > "$WORK/distribution.xml" <<XML
 </installer-gui-script>
 XML
 
+cat > "$WORK/driver-distribution.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>虚拟麦克风 $DEVICE_NAME</title>
+  <organization>$DRIVER_ID</organization>
+  <options customize="never" require-scripts="true" hostArchitectures="arm64"/>
+  <allowed-os-versions>
+    <os-version min="14.0"/>
+  </allowed-os-versions>
+  <choices-outline>
+    <line choice="driver"/>
+  </choices-outline>
+  <choice id="driver" title="虚拟麦克风 $DEVICE_NAME" description="安装 $DRIVER_NAME 并重载 CoreAudio">
+    <pkg-ref id="$DRIVER_ID"/>
+  </choice>
+  <pkg-ref id="$DRIVER_ID" version="$VERSION">driver.pkg</pkg-ref>
+</installer-gui-script>
+XML
+
 echo "    quarantining outputs from a previous product name"
 quarantine_foreign_outputs
 
@@ -1173,7 +1192,9 @@ productbuild --distribution "$WORK/distribution.xml" \
   --package-path "$WORK" \
   "$DIST/$INSTALLER_NAME"
 
-cp "$WORK/driver.pkg" "$DIST/$DRIVER_PKG_NAME"
+productbuild --distribution "$WORK/driver-distribution.xml" \
+  --package-path "$WORK" \
+  "$DIST/$DRIVER_PKG_NAME"
 rm -rf "${DIST:?}/$APP_NAME"
 ditto "$APP" "$DIST/$APP_NAME"
 # Keep the release directory itself self-describing, next to the app copy.
@@ -1296,14 +1317,33 @@ rm -rf "$WORK/top-driver-expand"
 if ! pkgutil --expand-full "$DIST/$DRIVER_PKG_NAME" "$WORK/top-driver-expand"; then
   note_fail "cannot expand dist/$DRIVER_PKG_NAME"
 else
-  check_driver_payload_binary "$WORK/top-driver-expand" "top-level $DRIVER_PKG_NAME"
-  ONE_CLICK_DRIVER_BIN="$WORK/product-expand/driver.pkg/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/MacOS/$d_exe"
-  TOP_DRIVER_BIN="$WORK/top-driver-expand/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/MacOS/$d_exe"
-  if [ -f "$ONE_CLICK_DRIVER_BIN" ] && [ -f "$TOP_DRIVER_BIN" ] \
-    && ! cmp -s "$ONE_CLICK_DRIVER_BIN" "$TOP_DRIVER_BIN"; then
-    note_fail "top-level $DRIVER_PKG_NAME and the one-click installer use different driver binaries"
-  elif [ -f "$ONE_CLICK_DRIVER_BIN" ] && [ -f "$TOP_DRIVER_BIN" ]; then
-    echo "    ok: top-level driver pkg and one-click installer are byte-identical"
+  TOP_DRIVER_DIST="$WORK/top-driver-expand/Distribution"
+  if [ ! -f "$TOP_DRIVER_DIST" ]; then
+    note_fail "top-level $DRIVER_PKG_NAME lacks Distribution XML"
+  else
+    grep -qF "pkg-ref id=\"$DRIVER_ID\"" "$TOP_DRIVER_DIST" \
+      || note_fail "top-level $DRIVER_PKG_NAME Distribution does not reference $DRIVER_ID"
+    if grep -qF 'hostArchitectures="arm64"' "$TOP_DRIVER_DIST" \
+       && ! grep -qF 'x86_64' "$TOP_DRIVER_DIST"; then
+      :
+    else
+      note_fail "top-level $DRIVER_PKG_NAME Distribution does not declare hostArchitectures=arm64 only"
+    fi
+    grep -qF '<os-version min="14.0"/>' "$TOP_DRIVER_DIST" \
+      || note_fail "top-level $DRIVER_PKG_NAME Distribution does not require macOS 14.0"
+  fi
+  if [ ! -d "$WORK/top-driver-expand/driver.pkg" ]; then
+    note_fail "top-level $DRIVER_PKG_NAME does not embed driver.pkg"
+  else
+    check_driver_payload_binary "$WORK/top-driver-expand/driver.pkg" "top-level $DRIVER_PKG_NAME"
+    ONE_CLICK_DRIVER_BIN="$WORK/product-expand/driver.pkg/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/MacOS/$d_exe"
+    TOP_DRIVER_BIN="$WORK/top-driver-expand/driver.pkg/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/MacOS/$d_exe"
+    if [ -f "$ONE_CLICK_DRIVER_BIN" ] && [ -f "$TOP_DRIVER_BIN" ] \
+      && ! cmp -s "$ONE_CLICK_DRIVER_BIN" "$TOP_DRIVER_BIN"; then
+      note_fail "top-level $DRIVER_PKG_NAME and the one-click installer use different driver binaries"
+    elif [ -f "$ONE_CLICK_DRIVER_BIN" ] && [ -f "$TOP_DRIVER_BIN" ]; then
+      echo "    ok: top-level driver pkg and one-click installer carry identical driver binaries"
+    fi
   fi
 fi
 

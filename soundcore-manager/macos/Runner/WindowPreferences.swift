@@ -24,11 +24,38 @@ enum WindowCloseAction: Equatable {
   case quit
 }
 
+/// What double-clicking the unified titlebar strip does, following the macOS
+/// `AppleActionOnDoubleClick` system preference.
+enum TitlebarDoubleClickAction: Equatable {
+  case none
+  case minimize
+  case zoom
+}
+
 /// Pure decision layer so RunnerTests can cover every branch without a real
 /// window, a real close click, or a real app termination.
 enum WindowPreferencePolicy {
   static func closeAction(for preferences: WindowPreferences) -> WindowCloseAction {
     preferences.hideOnClose ? .hide : .quit
+  }
+
+  static func titlebarDoubleClickAction(
+    for preference: String?
+  ) -> TitlebarDoubleClickAction {
+    switch preference {
+    case "None":
+      return .none
+    case "Minimize":
+      return .minimize
+    default:
+      return .zoom
+    }
+  }
+
+  static func shouldExitFullScreenBeforeHiding(
+    styleMask: NSWindow.StyleMask
+  ) -> Bool {
+    styleMask.contains(.fullScreen)
   }
 
   static func shouldShowWindowAtLaunch(_ preferences: WindowPreferences) -> Bool {
@@ -203,27 +230,56 @@ final class WindowPreferencesController {
     return true
   }
 
-  /// Accessory apps do not activate on their own.
+  /// Accessory apps do not activate on their own. Bring a frame remembered
+  /// from an unplugged or resized display back onto a connected screen before
+  /// ordering the window front, matching `MenuBarController.presentMainWindow`.
   static func orderFront(_ window: NSWindow) {
+    orderFront(window, visibleFrames: NSScreen.screens.map(\.visibleFrame))
+  }
+
+  static func orderFront(
+    _ window: NSWindow,
+    visibleFrames: [NSRect],
+    activate: () -> Void = { NSApp.activate(ignoringOtherApps: true) }
+  ) {
+    if let adjusted = WindowPreferencePolicy.adjustedFrame(
+      window.frame,
+      visibleFrames: visibleFrames
+    ) {
+      window.setFrame(adjusted, display: false)
+    }
     window.makeKeyAndOrderFront(nil)
-    NSApp.activate(ignoringOtherApps: true)
+    activate()
   }
 }
 
 /// `soundcore/window` channel. See `lib/platform/window_preferences_service.dart`
 /// for the Dart contract:
-/// `applyWindowPreferences {silentStart, hideOnClose, initial}` → nil.
+/// `applyWindowPreferences {silentStart, hideOnClose, initial}` → nil,
+/// `startWindowDrag` → bool, `titlebarDoubleClick` → bool.
 /// It also mirrors the real main-window visibility (see
 /// `lib/platform/main_window_visibility.dart`):
 /// `mainWindowVisible` → `{visible: bool}` and the push
 /// `windowVisibilityChanged {visible: bool}`.
 final class WindowPreferencesChannel {
+  typealias CurrentEventProvider = () -> NSEvent?
+  typealias PerformWindowDrag = (NSWindow, NSEvent) -> Void
+  typealias WindowAction = (NSWindow) -> Void
+
   static let channelName = "soundcore/window"
   static let applyMethod = "applyWindowPreferences"
   static let mainWindowVisibleMethod = "mainWindowVisible"
+  static let startWindowDragMethod = "startWindowDrag"
+  static let titlebarDoubleClickMethod = "titlebarDoubleClick"
   static let visibilityChangedEvent = "windowVisibilityChanged"
+  static let doubleClickActionDefaultsKey = "AppleActionOnDoubleClick"
 
   private let controller: WindowPreferencesController
+  private let currentEventProvider: CurrentEventProvider
+  private let doubleClickDefaults: UserDefaults
+  private let performWindowDrag: PerformWindowDrag
+  private let performWindowMiniaturize: WindowAction
+  private let performWindowZoom: WindowAction
   /// Retains the Flutter channel; the messenger only keeps the handler.
   private var channel: FlutterMethodChannel?
   /// Minimize/restore observers scoped to the main window only. Replaced on
@@ -250,8 +306,26 @@ final class WindowPreferencesChannel {
     ))
   }
 
-  init(controller: WindowPreferencesController) {
+  init(
+    controller: WindowPreferencesController,
+    currentEventProvider: @escaping CurrentEventProvider = { NSApp.currentEvent },
+    doubleClickDefaults: UserDefaults = .standard,
+    performWindowDrag: @escaping PerformWindowDrag = { window, event in
+      window.performDrag(with: event)
+    },
+    performWindowMiniaturize: @escaping WindowAction = { window in
+      window.performMiniaturize(nil)
+    },
+    performWindowZoom: @escaping WindowAction = { window in
+      window.performZoom(nil)
+    }
+  ) {
     self.controller = controller
+    self.currentEventProvider = currentEventProvider
+    self.doubleClickDefaults = doubleClickDefaults
+    self.performWindowDrag = performWindowDrag
+    self.performWindowMiniaturize = performWindowMiniaturize
+    self.performWindowZoom = performWindowZoom
   }
 
   func install(messenger: FlutterBinaryMessenger) {
@@ -363,6 +437,33 @@ final class WindowPreferencesChannel {
       hasDartClient = true
       lastReportedVisibility = visible
       result(["visible": visible])
+    case Self.startWindowDragMethod:
+      guard let window = controller.mainWindow,
+            let event = currentEventProvider()
+      else {
+        result(false)
+        return
+      }
+      performWindowDrag(window, event)
+      result(true)
+    case Self.titlebarDoubleClickMethod:
+      guard let window = controller.mainWindow else {
+        result(false)
+        return
+      }
+      let preference = doubleClickDefaults.string(
+        forKey: Self.doubleClickActionDefaultsKey
+      )
+      switch WindowPreferencePolicy.titlebarDoubleClickAction(for: preference) {
+      case .none:
+        result(false)
+      case .minimize:
+        performWindowMiniaturize(window)
+        result(true)
+      case .zoom:
+        performWindowZoom(window)
+        result(true)
+      }
     default:
       result(FlutterMethodNotImplemented)
     }

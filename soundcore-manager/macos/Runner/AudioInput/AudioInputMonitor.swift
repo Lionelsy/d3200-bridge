@@ -1077,6 +1077,13 @@ struct AudioInputGuard {
       && defaultID == status.deviceID
     if isOurs {
       previousStableWasOurs = true
+      // Once our own restore/switch settles on our device, the triggering
+      // device-list change has been consumed; clear it so an immediate manual
+      // switch away within the 2 s attribution window is not misattributed as
+      // another system-caused change.
+      if lastOwnSwitchAt != nil {
+        lastDeviceListChangeAt = nil
+      }
       // A confirmed own reading ends the own-switch echo window.
       lastOwnSwitchAt = nil
       return Decision.none

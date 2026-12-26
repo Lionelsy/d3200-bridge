@@ -358,6 +358,7 @@ var parentWatchdogTimer: DispatchSourceTimer?
 func startParentWatchdog(_ parentPid: pid_t) -> DispatchSourceTimer {
     let parentQueue = DispatchQueue(label: "pcm2blackhole.parent")
     let timer = DispatchSource.makeTimerSource(queue: parentQueue)
+    let initialPpid = getppid()
     var warnedEPERM = false
     timer.schedule(
         deadline: .now() + 2.0,
@@ -365,31 +366,42 @@ func startParentWatchdog(_ parentPid: pid_t) -> DispatchSourceTimer {
         leeway: .milliseconds(250)
     )
     timer.setEventHandler {
+        let currentPpid = getppid()
+        if initialPpid == parentPid && currentPpid != parentPid {
+            let message = "[Bridge] parent \(parentPid) gone; exiting\n"
+            _ = message.withCString { write(STDERR_FILENO, $0, strlen($0)) }
+            _exit(0)
+        }
         errno = 0
         let alive = kill(parentPid, 0)
         // Read errno before any other call can clobber it.
         let checkErrno = errno
-        if alive == 0 { return }
-        switch checkErrno {
-        case EPERM:
-            // Permission denied does not mean "gone". Under the app sandbox
-            // this may be permanent, which makes the watchdog inert; say so
-            // once so the log cannot be mistaken for a working guard.
+        switch evaluateParentWatchdog(
+            parentPid: parentPid,
+            initialPpid: initialPpid,
+            currentPpid: currentPpid,
+            killResult: alive,
+            killErrno: checkErrno
+        ) {
+        case .alive:
+            return
+        case .warnEperm:
+            // Permission denied does not mean "gone". When monitoring a PID
+            // other than our direct parent under the app sandbox, kill() may
+            // be permanently denied; say so once so the log cannot be mistaken
+            // for a working guard.
             if !warnedEPERM {
                 warnedEPERM = true
                 let message = "[Bridge] parent check EPERM; treating as alive "
                     + "(watchdog may be inert under sandbox)\n"
                 _ = message.withCString { write(STDERR_FILENO, $0, strlen($0)) }
             }
-        case ESRCH:
+        case .exit:
             // Best-effort stderr write, then leave immediately: the parent is
             // gone, so draining or stopping CoreAudio here only delays exit.
             let message = "[Bridge] parent \(parentPid) gone; exiting\n"
             _ = message.withCString { write(STDERR_FILENO, $0, strlen($0)) }
-            exit(0)
-        default:
-            // Unknown errno: treat as alive rather than dropping audio.
-            return
+            _exit(0)
         }
     }
     timer.resume()
@@ -516,7 +528,13 @@ let resampler = DriftResampler()
 // only reliable check is to capture the device from the same process and see
 // whether the audio we wrote actually comes back.
 var lastLoudOutAt = Date.distantPast
-var lastHeardAt = Date.distantPast
+/// Timestamp of the last genuine audible readback from the monitor tap
+/// (`peak > probeThreshold`). Only this timestamp may reset `noHearRestarts`.
+var lastRealHeardAt = Date.distantPast
+/// Non-audible grace anchor refreshed when the output graph restarts or the
+/// monitor starts/rebinds/sleeps. Feeds `noHearShouldFire`, never the
+/// `noHearRestarts` reset gate.
+var lastRestartGraceAt = Date.distantPast
 /// Start of the current contiguous loud run. A pause longer than
 /// `noHearLoudWindowSeconds` starts a new run, which gets a fresh readback
 /// grace so the monitor's ~85 ms tap latency is not mistaken for device silence.
@@ -722,8 +740,10 @@ func finishRestartSuccess(rebindMonitor: Bool) {
     // require new loud outgoing audio before the next readback verdict. This
     // happens only on success: a failed restart must not refresh the watchdog
     // timestamps, or no-hear would never fire while the engine stays down.
+    // Refresh only `lastRestartGraceAt`, never `lastRealHeardAt`, so a wedged
+    // monitor still reaches `noHearRestarts >= 2` and triggers `rebindMonitor()`.
     probeLock.lock()
-    lastHeardAt = Date()
+    lastRestartGraceAt = Date()
     lastLoudOutAt = Date.distantPast
     loudRunStartAt = Date.distantPast
     probeLock.unlock()
@@ -987,7 +1007,7 @@ func startMonitor() -> Bool {
             }
             if peak > probeThreshold {
                 probeLock.lock()
-                lastHeardAt = Date()
+                lastRealHeardAt = Date()
                 probeLock.unlock()
             }
         }
@@ -1002,7 +1022,7 @@ func startMonitor() -> Bool {
         stateLock.unlock()
         if !wasRunning || !wasReady {
             probeLock.lock()
-            lastHeardAt = Date()
+            lastRestartGraceAt = Date()
             probeLock.unlock()
             writeLog("[Bridge] monitor listening on \(targetName) \(mf.sampleRate)Hz/\(mf.channelCount)ch")
         }
@@ -1042,7 +1062,7 @@ func rebindMonitor() {
     probeLock.lock()
     monitorEverDelivered = false
     lastMonitorTapAt = nil
-    lastHeardAt = Date()
+    lastRestartGraceAt = Date()
     loudRunStartAt = Date.distantPast
     probeLock.unlock()
     noHearRestarts = 0
@@ -1168,7 +1188,7 @@ func performMonitorSleep() {
     monitorArmGeneration &+= 1
     monitorEverDelivered = false
     lastMonitorTapAt = nil
-    lastHeardAt = Date()
+    lastRestartGraceAt = Date()
     loudRunStartAt = Date.distantPast
     probeLock.unlock()
     removeMonitorConfigObserver()
@@ -1546,15 +1566,15 @@ func checkReadback() {
 
     let now = Date()
     probeLock.lock()
-    let heardAt = lastHeardAt
+    let realHeardAt = lastRealHeardAt
+    let restartGraceAt = lastRestartGraceAt
     let loudOutAt = lastLoudOutAt
     let loudRunStart = loudRunStartAt
-    let heardAgo = now.timeIntervalSince(heardAt)
     let everDelivered = monitorEverDelivered
     let tapAgo = lastMonitorTapAt.map { now.timeIntervalSince($0) }
     probeLock.unlock()
 
-    if heardAgo < 0.5 {
+    if noHearShouldResetRestarts(now: now, lastRealHeardAt: realHeardAt) {
         noHearRestarts = 0
         return
     }
@@ -1625,7 +1645,10 @@ func checkReadback() {
     // latency is not judged as device silence right after a quiet period.
     let outputSilent = noHearShouldFire(
         now: now,
-        lastHeardAt: heardAt,
+        lastHeardAt: noHearEffectiveHeardAt(
+            lastRealHeardAt: realHeardAt,
+            lastRestartGraceAt: restartGraceAt
+        ),
         lastLoudOutAt: loudOutAt,
         loudRunStartAt: loudRunStart
     )
@@ -1856,6 +1879,16 @@ func feed(_ data: Data) {
     }
 }
 
+/// Marks a file descriptor non-blocking so `Darwin.read()` on `pcm2blackhole.input`
+/// returns `EAGAIN`/`EWOULDBLOCK` instead of deadlocking the serial audio queue
+/// if `pollInput()` drained the socket ahead of a queued `DispatchSourceRead`.
+@discardableResult
+func setNonBlocking(_ fd: Int32) -> Bool {
+    let flags = fcntl(fd, F_GETFL)
+    guard flags >= 0 else { return false }
+    return fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0
+}
+
 func connectTCP(host: String, port: UInt16) -> Int32? {
     var hints = addrinfo()
     hints.ai_family = AF_UNSPEC
@@ -1870,7 +1903,12 @@ func connectTCP(host: String, port: UInt16) -> Int32? {
         let fd = socket(ai.pointee.ai_family, ai.pointee.ai_socktype, ai.pointee.ai_protocol)
         if fd >= 0 {
             if connect(fd, ai.pointee.ai_addr, ai.pointee.ai_addrlen) == 0 {
-                return fd
+                if setNonBlocking(fd) {
+                    return fd
+                }
+                close(fd)
+                candidate = ai.pointee.ai_next
+                continue
             }
             close(fd)
         }
@@ -1938,7 +1976,7 @@ func pollInput(_ fd: Int32) {
                 continue
             }
             if result.bytes == 0
-                || (result.error != EAGAIN && result.error != EINTR) {
+                || (result.error != EAGAIN && result.error != EWOULDBLOCK && result.error != EINTR) {
                 readSource?.cancel()
                 return
             }
@@ -2007,11 +2045,14 @@ func finishAfterDrain() {
 }
 
 func installReadSource(fd: Int32) {
+    if fd != FileHandle.standardInput.fileDescriptor {
+        _ = setNonBlocking(fd)
+    }
     let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
     source.setEventHandler {
         let result = readFromFD(fd)
         if result.bytes == 0
-            || (result.bytes < 0 && result.error != EAGAIN && result.error != EINTR) {
+            || (result.bytes < 0 && result.error != EAGAIN && result.error != EWOULDBLOCK && result.error != EINTR) {
             source.cancel()
         }
     }

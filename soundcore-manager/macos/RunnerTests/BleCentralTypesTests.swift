@@ -1152,6 +1152,64 @@ final class BleCentralTypesTests: XCTestCase {
     )
   }
 
+  func testCoreBluetoothRadioCancellingExitsImmediatelyWhenPeripheralDisconnectedAndSettlesOnTimeout() {
+    let cancelling = CoreBluetoothRadio.PeerLink(phase: .cancelling, attempt: 20)
+
+    // When CoreBluetooth already reports peripheral.state == .disconnected,
+    // connect() exits .cancelling immediately instead of deferring forever.
+    let immediateReconnect = CoreBluetoothRadio.transition(
+      link: cancelling,
+      event: .connect(attempt: 21),
+      peripheralDisconnected: true
+    )
+    XCTAssertEqual(
+      immediateReconnect,
+      CoreBluetoothRadio.PeerLinkTransition(
+        link: CoreBluetoothRadio.PeerLink(phase: .connecting, attempt: 21),
+        actions: [.connectPeripheral]
+      )
+    )
+
+    // Bounded cancel-settle timeout settles a wedged .cancelling with no
+    // pending reconnect into disconnected.
+    let settledDisconnect = CoreBluetoothRadio.transition(
+      link: cancelling,
+      event: .cancelSettleTimeout
+    )
+    XCTAssertEqual(
+      settledDisconnect,
+      CoreBluetoothRadio.PeerLinkTransition(
+        link: nil,
+        actions: [.emitDisconnected(attempt: 20)]
+      )
+    )
+
+    // Cancel-settle timeout with a deferred reconnect promotes it to connecting.
+    let cancellingWithReconnect = CoreBluetoothRadio.PeerLink(
+      phase: .cancelling,
+      attempt: 20,
+      pendingReconnect: 22
+    )
+    let settledReconnect = CoreBluetoothRadio.transition(
+      link: cancellingWithReconnect,
+      event: .cancelSettleTimeout
+    )
+    XCTAssertEqual(
+      settledReconnect,
+      CoreBluetoothRadio.PeerLinkTransition(
+        link: CoreBluetoothRadio.PeerLink(phase: .connecting, attempt: 22),
+        actions: [.connectPeripheral]
+      )
+    )
+
+    // Cancel-settle timeout is a no-op outside .cancelling.
+    let connected = CoreBluetoothRadio.PeerLink(phase: .connected, attempt: 22)
+    XCTAssertEqual(
+      CoreBluetoothRadio.transition(link: connected, event: .cancelSettleTimeout),
+      CoreBluetoothRadio.PeerLinkTransition(link: connected, actions: [])
+    )
+  }
+
   func testCoreBluetoothRadioIdentityFilterRejectsStalePeripheralCallbacks() {
     final class FakePeripheral {}
     let current = FakePeripheral()
