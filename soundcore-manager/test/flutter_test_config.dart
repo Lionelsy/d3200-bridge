@@ -6,6 +6,7 @@ import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/app_paths.dart';
 import 'package:anker_recorder/platform/bridge_service.dart';
 import 'package:anker_recorder/state/app_settings_store.dart';
+import 'package:anker_recorder/state/export_provenance.dart';
 import 'package:anker_recorder/state/transcript_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -46,6 +47,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
     // own unique root, never the shared AnkerRecorder tree.
     await _drain(AppSettingsStore.debugDrainPendingWrites());
     await _drain(TranscriptStore.debugDrainPendingWrites());
+    await _drain(ExportProvenanceIndex.debugDrainPendingWrites());
     await _drain(BridgeService.instance.debugProfileWritesIdle);
     AppPaths.debugFallbackRoot = null;
     // The override deliberately stays installed: a late profile write would

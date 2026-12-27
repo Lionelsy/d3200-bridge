@@ -127,6 +127,9 @@ extension _RecorderControllerRecordingLive on RecorderController {
       // new session is not proven to target it: the stream already quarantined
       // them, so the rows are pure stale presentation.
       _invalidateReusedFilePresentation(reusedId);
+      // The fresh open moved the older take's exports into quarantine; records
+      // of the paths that no longer exist must not outlive them.
+      _exportProvenance.forgetMissingForFileId(reusedId);
       // quarantine 边沿：旧音频已退役，还挂在界面上的实时 partial 同样是
       // 陈旧展示，一并清掉（节流语义内通知）。
       _clearLivePartial();
@@ -167,6 +170,13 @@ extension _RecorderControllerRecordingLive on RecorderController {
         );
       }
     }
+    // Live provenance: create/adopt the record for an active take before any
+    // path registration or WAV conversion below can consult its rank, and
+    // checkpoint it on the inactive edge.
+    _syncLiveExportRecord(s);
+    // A resumed take that appends frames advances its source version at once,
+    // so WAVs from the pre-resume source leave the preferred slot immediately.
+    _advanceResumedLiveSourceVersion(s);
     if (!s.active && s.finalizeReason != null) {
       if (s.finalizeReason == 'done') {
         // The adopted device take finished. Only *its* done may end the
@@ -282,13 +292,13 @@ extension _RecorderControllerRecordingLive on RecorderController {
         if (s.path != null && s.bytesReceived > 0 && !s.active) {
           _registerExportedPaths([s.path!]);
           final key = _recordingKey(path: s.path);
-          _finalizingRecordings.add(key);
+          _holdFinalizingRecording(key);
           unawaited(
             _autoConvertExportToWav(
               s.path!,
               takeToken: s.takeToken,
             ).whenComplete(() {
-              _finalizingRecordings.remove(key);
+              _releaseFinalizingRecording(key);
               notifyListeners();
             }),
           );
@@ -386,13 +396,13 @@ extension _RecorderControllerRecordingLive on RecorderController {
     if (!s.active && s.path != null && s.bytesReceived > 0) {
       final finishedPath = s.path!;
       final finishedKey = _recordingKey(path: finishedPath);
-      _finalizingRecordings.add(finishedKey);
+      _holdFinalizingRecording(finishedKey);
       unawaited(
         _autoConvertExportToWav(
           finishedPath,
           takeToken: s.takeToken,
         ).whenComplete(() {
-          _finalizingRecordings.remove(finishedKey);
+          _releaseFinalizingRecording(finishedKey);
           notifyListeners();
         }),
       );

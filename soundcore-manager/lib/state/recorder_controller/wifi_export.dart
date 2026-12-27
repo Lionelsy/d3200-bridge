@@ -128,7 +128,7 @@ extension _RecorderControllerWifiExport on RecorderController {
 
       phase = AppPhase.busy;
       notifyListeners();
-      final rawPath = await _pullDeviceFile(
+      final pulled = await _pullDeviceFile(
         file,
         // `cancelBleBatchDownload` stops between items: the in-flight pull
         // (already on the wire, `1A/07` sent) must finish and be converted,
@@ -151,6 +151,16 @@ extension _RecorderControllerWifiExport on RecorderController {
           _setStatus(_downloadProgressStatus(received, expected, file.title));
           notifyListeners();
         },
+      );
+      final rawPath = pulled.path;
+      // The pull returned a verified file: record its provenance before any
+      // conversion can register a derivative for it, still bound to the
+      // device that owned the pull.
+      _recordVerifiedDownload(
+        rawPath,
+        ExportOrigin.ble,
+        expectedBytes: file.payloadBytes,
+        device: (id: pulled.deviceId),
       );
       final path = await _autoConvertExportToWav(rawPath, register: false);
       // Same rule as the auto transfer: "已下载" must point at a real local
@@ -201,18 +211,48 @@ extension _RecorderControllerWifiExport on RecorderController {
   Future<void> _refreshPendingWifiExport() async {
     if (_disposed) return;
     final seq = ++_pendingWifiRefreshSeq;
-    var next = false;
+    final done = Completer<void>();
+    _pendingWifiRefreshDone = done;
     try {
-      final plan = await _wifi.pendingBatch();
-      if (_disposed || seq != _pendingWifiRefreshSeq) return;
-      next = plan != null;
-    } catch (e) {
-      logAppError('pending Wi-Fi export probe', e);
-      if (_disposed || seq != _pendingWifiRefreshSeq) return;
+      // A device-bound resume record is only resumable by its own recorder, so
+      // the probe waits until the persisted device is known.
+      try {
+        await _persistedDeviceLoaded;
+      } catch (_) {
+        // A failed persisted-device load settles the probe to "no device".
+      }
+      if (!await _stillCurrentPendingWifiRefresh(seq)) return;
+      _syncWifiDeviceId();
+      var next = false;
+      try {
+        final plan = await _wifi.pendingBatch();
+        if (!await _stillCurrentPendingWifiRefresh(seq)) return;
+        next = plan != null;
+      } catch (e) {
+        logAppError('pending Wi-Fi export probe', e);
+        if (!await _stillCurrentPendingWifiRefresh(seq)) return;
+      }
+      if (next == _hasPendingWifiExport) return;
+      _hasPendingWifiExport = next;
+      notifyListeners();
+    } finally {
+      if (identical(_pendingWifiRefreshDone, done)) {
+        _pendingWifiRefreshDone = null;
+      }
+      if (!done.isCompleted) done.complete();
     }
-    if (next == _hasPendingWifiExport) return;
-    _hasPendingWifiExport = next;
-    notifyListeners();
+  }
+
+  /// A newer probe (persisted-device settle, device switch) supersedes [seq]:
+  /// wait for the newest one so callers of this refresh observe its outcome
+  /// instead of the pre-probe state. Returns whether [seq] is still current.
+  Future<bool> _stillCurrentPendingWifiRefresh(int seq) async {
+    while (!_disposed && seq != _pendingWifiRefreshSeq) {
+      final newer = _pendingWifiRefreshDone;
+      if (newer == null) break;
+      await newer.future;
+    }
+    return !_disposed && seq == _pendingWifiRefreshSeq;
   }
 
   /// Restores a cancelled/discarded outcome after the shared handshake it was
@@ -398,6 +438,7 @@ extension _RecorderControllerWifiExport on RecorderController {
   Future<void> _continuePendingWifiExport({required int run}) async {
     bool current() => !_disposed && run == _wifiExportRun;
 
+    _syncWifiDeviceId();
     final plan = await _wifi.pendingBatch();
     if (!current()) return;
     if (plan == null) {
@@ -464,6 +505,7 @@ extension _RecorderControllerWifiExport on RecorderController {
         notifyListeners();
         return;
       }
+      _syncWifiDeviceId();
       final ep = await _wifi.openSoftAp(
         onConfigured: () async {
           if (!current()) return;
@@ -544,6 +586,8 @@ extension _RecorderControllerWifiExport on RecorderController {
       if (_disposed || run != _wifiExportRun) {
         return (ran: true, paths: const <String>[]);
       }
+      _syncWifiDeviceId();
+      final boundDeviceId = _wifi.deviceId;
       final rawPaths = await _wifi.continuePendingBatch();
       if (_disposed || run != _wifiExportRun) {
         return (ran: true, paths: const <String>[]);
@@ -552,6 +596,7 @@ extension _RecorderControllerWifiExport on RecorderController {
         run: run,
         targets: targets,
         rawPaths: rawPaths,
+        device: (id: boundDeviceId),
       );
       if (_disposed || run != _wifiExportRun) {
         return (ran: true, paths: const <String>[]);
@@ -596,6 +641,7 @@ extension _RecorderControllerWifiExport on RecorderController {
     required int run,
     required List<OfflineFileEntry> targets,
     required List<String> rawPaths,
+    ({String? id})? device,
   }) async {
     if (_disposed || run != _wifiExportRun) return const [];
     final targetsById = {for (final f in targets) f.fileId: f};
@@ -609,8 +655,20 @@ extension _RecorderControllerWifiExport on RecorderController {
       // manifest exactly. Checking the WAV first would let a duration-rounded
       // derivative hide a truncated `.opus`; WAV is optional here, exact raw
       // bytes are not.
-      if (target == null ||
-          !(await _isCompleteLocalExportFile(target, path))) {
+      if (target == null) {
+        rejected.add(p.basename(path));
+        continue;
+      }
+      // Record the verified download for the device that owned the transfer
+      // before a derived WAV is registered; the length check inside rejects
+      // truncated bytes.
+      _recordVerifiedDownload(
+        path,
+        ExportOrigin.wifi,
+        expectedBytes: target.payloadBytes,
+        device: device,
+      );
+      if (!(await _isCompleteLocalExportFile(target, path))) {
         rejected.add(p.basename(path));
         continue;
       }
@@ -627,6 +685,7 @@ extension _RecorderControllerWifiExport on RecorderController {
         // The derived WAV cannot prove the recording. Keep it out of the
         // catalogue so it cannot outrank the verified raw `.opus`; the raw
         // file remains the complete local copy.
+        _exportProvenance.forget(converted);
         await _deleteQuietly(File(converted));
         conversionFailures.add(p.basename(path));
       }

@@ -7463,6 +7463,12 @@ abstract class AppLocalizations {
   /// **'设备返回了未加密的数据，但切片 {seq} 不是明文音频帧，已放弃本次下载。'**
   String bleErrorPlaintextFrameInvalid(int seq);
 
+  /// No description provided for @bleErrorSliceConflict.
+  ///
+  /// In zh, this message translates to:
+  /// **'切片 {seq} 与已接收的内容不一致（文件 {fileId}），已放弃本次下载。'**
+  String bleErrorSliceConflict(int seq, int fileId);
+
   /// No description provided for @bleErrorMissingFileHead.
   ///
   /// In zh, this message translates to:
@@ -7480,6 +7486,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'设备返回了其他文件 ({headId}) 的数据，而不是 {requestedId}。请在录音结束后重试。'**
   String bleErrorUnexpectedFile(int headId, int requestedId);
+
+  /// No description provided for @bleErrorPublishFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法保存录音文件，原有文件未受影响。请重试。'**
+  String get bleErrorPublishFailed;
 
   /// No description provided for @bleErrorChannelClosed.
   ///
@@ -7600,6 +7612,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'设备未返回 Wi‑Fi 配置'**
   String get wifiErrorNoConfig;
+
+  /// No description provided for @wifiErrorPublishFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法保存录音文件，原有文件未受影响。请重试。'**
+  String get wifiErrorPublishFailed;
 
   /// No description provided for @wifiProgressOpeningSoftAp.
   ///

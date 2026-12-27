@@ -4257,6 +4257,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String bleErrorSliceConflict(int seq, int fileId) {
+    return '切片 $seq 与已接收的内容不一致（文件 $fileId），已放弃本次下载。';
+  }
+
+  @override
   String bleErrorMissingFileHead(int fileId) {
     return '设备未返回文件 $fileId 的文件头，已放弃本次下载。';
   }
@@ -4270,6 +4275,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String bleErrorUnexpectedFile(int headId, int requestedId) {
     return '设备返回了其他文件 ($headId) 的数据，而不是 $requestedId。请在录音结束后重试。';
   }
+
+  @override
+  String get bleErrorPublishFailed => '无法保存录音文件，原有文件未受影响。请重试。';
 
   @override
   String get bleErrorChannelClosed => '写入通道已关闭';
@@ -4334,6 +4342,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get wifiErrorNoConfig => '设备未返回 Wi‑Fi 配置';
+
+  @override
+  String get wifiErrorPublishFailed => '无法保存录音文件，原有文件未受影响。请重试。';
 
   @override
   String get wifiProgressOpeningSoftAp => '正在开启设备 SoftAP…';

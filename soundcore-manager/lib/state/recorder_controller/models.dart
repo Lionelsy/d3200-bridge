@@ -241,16 +241,28 @@ typedef _DeviceSnapshot = ({
 ///
 /// [epoch] is the source file id's fresh-open generation when the conversion
 /// started and [token] the take that owns the bytes (`null` for offline /
-/// catalogue conversions). A caller may share the conversion only when both
-/// match; any other caller waits for [settled], which the creator completes
-/// after its post-check, quarantine and registration, so it never renames over
-/// an output another writer is still publishing.
+/// catalogue conversions). [identity], [sourceVersion] and [sourceBytes] are
+/// the source recording's provenance captured before the first await; a caller
+/// may share the conversion only when every one of them matches, and any other
+/// caller waits for [settled], which the creator completes after its
+/// post-check, quarantine and registration, so it never renames over an output
+/// another writer is still publishing.
 class _WavConversion {
-  _WavConversion(this.future, this.epoch, this.token);
+  _WavConversion(
+    this.future,
+    this.epoch,
+    this.token, {
+    required this.identity,
+    required this.sourceVersion,
+    required this.sourceBytes,
+  });
 
   final Future<String> future;
   final int epoch;
   final int? token;
+  final int identity;
+  final int sourceVersion;
+  final int sourceBytes;
   final Completer<void> settled = Completer<void>();
 
   void settle() {

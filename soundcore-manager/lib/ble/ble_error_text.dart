@@ -35,9 +35,11 @@ enum BleFailureKind {
   decryptUnavailable,
   sliceDecryptFailed,
   plaintextFrameInvalid,
+  sliceConflict,
   missingFileHead,
   noFileHead,
   unexpectedFile,
+  publishFailed,
   quarantineFailed,
 
   /// Copy already mapped by [bleErrorText]; [BleError.message] is final.
@@ -65,6 +67,7 @@ bool _kindIncludesAction(BleFailureKind kind) => switch (kind) {
   BleFailureKind.gattDisconnected ||
   BleFailureKind.connectTimeout ||
   BleFailureKind.unexpectedFile ||
+  BleFailureKind.publishFailed ||
   BleFailureKind.mapped => true,
   BleFailureKind.unsupported ||
   BleFailureKind.unavailable ||
@@ -75,6 +78,7 @@ bool _kindIncludesAction(BleFailureKind kind) => switch (kind) {
   BleFailureKind.decryptUnavailable ||
   BleFailureKind.sliceDecryptFailed ||
   BleFailureKind.plaintextFrameInvalid ||
+  BleFailureKind.sliceConflict ||
   BleFailureKind.missingFileHead ||
   BleFailureKind.noFileHead ||
   BleFailureKind.quarantineFailed => false,

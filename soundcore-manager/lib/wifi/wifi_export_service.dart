@@ -15,7 +15,10 @@ import '../platform/app_paths.dart';
 import '../protocol/commands.dart';
 import '../protocol/frame.dart';
 import '../protocol/models.dart';
+import '../state/export_provenance.dart';
+import '../state/local_export_publish.dart';
 import 'wifi_auto_join.dart';
+import 'wifi_export_digest.dart';
 import 'wifi_export_error.dart';
 import 'wifi_export_journal.dart';
 
@@ -42,6 +45,7 @@ class WifiExportService {
     DeviceCrypto? crypto,
     this.fileDoneGrace = const Duration(seconds: 3),
     WifiExportJournalStore? journal,
+    this.publisher,
     this.autoJoiner,
     this.autoJoinHotspot = false,
     // Above the native joinHidden total deadline (20 s); a native call that
@@ -62,6 +66,29 @@ class WifiExportService {
   final Future<void> Function(List<int> frame) bleWrite;
   final DeviceCrypto crypto;
   final WifiExportJournalStore journal;
+
+  /// Shared atomic publish entry for the final rename and its provenance
+  /// record; null falls back to a lazy per-instance in-memory default.
+  final LocalExportPublisher? publisher;
+
+  LocalExportPublisher? _lazyPublisher;
+
+  /// The injected publisher, or an in-memory default that never persists
+  /// provenance. Created on first use so a service without provenance pays
+  /// nothing for it.
+  LocalExportPublisher get _effectivePublisher =>
+      publisher ??
+      (_lazyPublisher ??= LocalExportPublisher(
+        index: ExportProvenanceIndex(enabled: false),
+      ));
+
+  /// Device the journal batch is bound to, or null while no device is known.
+  ///
+  /// Set by the controller before every journal operation. Plans written
+  /// while set carry it; recovery only resumes a plan bound to the same
+  /// device, and a legacy unbound journal is not trusted once a device is
+  /// known.
+  String? deviceId;
 
   /// Narrow platform seam for automatic hidden-hotspot association, or null
   /// when auto-join is unavailable.
@@ -291,9 +318,9 @@ class WifiExportService {
 
   /// Monotonic generation of the in-memory plan.
   ///
-  /// Both [_seedPlan] and [discardPendingBatch] advance it; [_recordCommit]
-  /// captures it before writing the journal so an older write that completes
-  /// after a discard cannot resurrect `_plan`.
+  /// Both [_seedPlan] and [discardPendingBatch] advance it; [_recordWritten]
+  /// and [_recordPublished] capture it before writing the journal so an older
+  /// write that completes after a discard cannot resurrect `_plan`.
   int _planEpoch = 0;
 
   /// Generation whose journal [discardPendingBatch] cleared successfully, or
@@ -737,6 +764,7 @@ class WifiExportService {
         files,
         outDir,
         sessionToken: sessionToken,
+        deviceId: deviceId,
       );
       if (_sessionEnded(runEpoch, sessionToken)) return saved;
 
@@ -933,9 +961,13 @@ class WifiExportService {
   ///
   /// Never throws. A read failure or timeout logs one content-free category
   /// line and returns null without deleting the journal, creating directories
-  /// or writing anything. Completed entries are only kept when the recorded
-  /// length matches the plan's required length and the file on disk. A plan
-  /// whose files are all complete is cleared and reported as null.
+  /// or writing anything. A plan bound to another device is not resumable
+  /// here; a legacy unbound plan stays resumable, but its state-less
+  /// length-only commits cannot prove which device wrote the file once a
+  /// device is known, so they are reported pending. Each item is reconciled
+  /// against the target on disk; committed items keep their reconciled state
+  /// and every other item is reported as plain pending. A plan whose files
+  /// are all complete is cleared and reported as null.
   Future<WifiExportPlan?> pendingBatch() async {
     final token = _activeSessionToken;
     final runEpoch = _cancelEpoch;
@@ -943,28 +975,37 @@ class WifiExportService {
     try {
       final source = _plan ?? await _loadJournal();
       if (source == null || stale()) return null;
+      final currentDevice = deviceId;
+      final sourceDevice = source.deviceId;
+      if (sourceDevice != null && sourceDevice != currentDevice) {
+        return null;
+      }
+      final legacyUntrusted = sourceDevice == null && currentDevice != null;
       final items = <WifiExportPlanItem>[];
       for (final item in source.items) {
-        var committed = item.committedBytes;
-        if (committed != null) {
-          final lengthOk =
-              committed == item.payloadBytes &&
-              await _lengthOrNull(
-                    p.join(source.targetDir, '${item.fileId}.opus'),
-                  ) ==
-                  committed;
-          if (stale()) return null;
-          if (!lengthOk) committed = null;
-        }
+        final reconciled = await reconcileWifiExportItem(
+          item,
+          source.targetDir,
+        );
+        if (stale()) return null;
+        final trustedCommit = reconciled.isCommitted &&
+            !(legacyUntrusted &&
+                reconciled.publishState ==
+                    WifiExportItemState.legacyPublished);
         items.add(
-          WifiExportPlanItem(
-            fileId: item.fileId,
-            payloadBytes: item.payloadBytes,
-            committedBytes: committed,
-          ),
+          trustedCommit
+              ? reconciled
+              : WifiExportPlanItem(
+                  fileId: item.fileId,
+                  payloadBytes: item.payloadBytes,
+                ),
         );
       }
-      final trimmed = WifiExportPlan(targetDir: source.targetDir, items: items);
+      final trimmed = WifiExportPlan(
+        targetDir: source.targetDir,
+        items: items,
+        deviceId: sourceDevice,
+      );
       if (trimmed.remainingCount == 0) {
         if (stale()) return null;
         await _clearJournalQuiet(sessionToken: token, runEpoch: runEpoch);

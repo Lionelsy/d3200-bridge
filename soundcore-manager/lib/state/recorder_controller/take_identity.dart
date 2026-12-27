@@ -71,7 +71,7 @@ extension _RecorderControllerTakeIdentity on RecorderController {
                 current.finalizing ||
                 unknownTake) ||
         (id != null && recording && realtimeState.fileId == id) ||
-        _finalizingRecordings.contains(_recordingKey(fileId: id, path: path));
+        _finalizingRecordings.containsKey(_recordingKey(fileId: id, path: path));
   }
 
   void _requireFinishedRecording(String path) {

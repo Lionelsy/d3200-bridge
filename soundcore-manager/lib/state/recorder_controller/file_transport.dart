@@ -871,6 +871,9 @@ extension _RecorderControllerFileTransport on RecorderController {
   }
 
   void _scheduleAutoTransferMissing() {
+    // A corrupt / unreadable provenance index makes every file look missing:
+    // never start a background pass that would re-download the whole library.
+    if (_autoTransferBlockedByProvenanceLoadFailure()) return;
     // A paused take is still open on the device: its local mirror must not be
     // touched by a background pull. Resume/stop reschedules on their own. The
     // same applies while a dropped App take may still be open.
@@ -908,11 +911,16 @@ extension _RecorderControllerFileTransport on RecorderController {
   /// leave a device-side transport behind. A frame tombstoned later (generation
   /// changed while queued) keeps the sticky flag set: the takeover path still
   /// writes `1A/11` + drain, which is harmless and conservative.
-  Future<String> _pullDeviceFile(
+  Future<({String path, String? deviceId})> _pullDeviceFile(
     OfflineFileEntry file, {
     required void Function(int received, int expected) onProgress,
     bool Function()? stillValid,
   }) {
+    // Bind the pull's publish record and its verified-download record to the
+    // device that owned this link: the active recorder can switch while a
+    // background pass is in flight.
+    final deviceId = _currentDeviceId;
+    _blePull.deviceId = deviceId;
     final generation = ++_pullTransportGeneration;
     final future = _blePull.pullFile(
       file,
@@ -949,7 +957,7 @@ extension _RecorderControllerFileTransport on RecorderController {
     tracked.whenComplete(() {
       if (identical(_pullInFlight, tracked)) _pullInFlight = null;
     });
-    return future;
+    return future.then((path) => (path: path, deviceId: deviceId));
   }
 
   /// Catch up completed recordings over BLE without interrupting the current
@@ -959,6 +967,7 @@ extension _RecorderControllerFileTransport on RecorderController {
   /// it may only pull files a pending finalize-tail delete claim still owns.
   /// Other unexported device files are left untouched for the user.
   Future<void> _autoTransferMissingFiles({bool forAutoDelete = false}) async {
+    if (_autoTransferBlockedByProvenanceLoadFailure()) return;
     if (_disposed || _autoTransferRunning) return;
     if (_downloadAndTranscribeRunning || _batchTranscriptionRunning) return;
     if (_wavCleanupRunning) return;
@@ -1070,7 +1079,7 @@ extension _RecorderControllerFileTransport on RecorderController {
         try {
           _setStatus(progressMessage());
           notifyListeners();
-          final rawPath = await _pullDeviceFile(
+          final pulled = await _pullDeviceFile(
             file,
             onProgress: (received, expected) {
               if (_shouldYieldAutoTransfer(forAutoDelete: forAutoDelete)) {
@@ -1092,6 +1101,16 @@ extension _RecorderControllerFileTransport on RecorderController {
               );
               notifyListeners();
             },
+          );
+          final rawPath = pulled.path;
+          // The pull returned a verified file: record its provenance before
+          // any conversion can register a derivative for it, still bound to
+          // the device that owned the pull.
+          _recordVerifiedDownload(
+            rawPath,
+            ExportOrigin.ble,
+            expectedBytes: file.payloadBytes,
+            device: (id: pulled.deviceId),
           );
           final path = await _autoConvertExportToWav(rawPath, register: false);
           // A "downloaded" entry must point at a real local copy. A pull that
@@ -1259,6 +1278,7 @@ extension _RecorderControllerFileTransport on RecorderController {
     if (savedDevice != null) {
       lastKnownDevice = savedDevice;
       activeDevice = savedDevice;
+      unawaited(_refreshPendingWifiExport());
     }
     lastKnownInfo = _connectSavedInfoBackup;
     _lastKnownInfoDeviceId = _connectSavedInfoDeviceIdBackup;

@@ -54,7 +54,9 @@ import 'device_delete_policy.dart';
 import 'device_delete_status.dart';
 import 'device_store.dart';
 import 'export_catalog.dart';
+import 'export_provenance.dart';
 import 'latest_write_queue.dart';
+import 'local_export_publish.dart';
 import 'local_file_fingerprint.dart';
 import 'local_export_derivatives.dart';
 import 'opus_sample_memory.dart';
@@ -81,6 +83,7 @@ part 'recorder_controller/device_delete.dart';
 part 'recorder_controller/device_delete_flush.dart';
 part 'recorder_controller/device_delete_permit.dart';
 part 'recorder_controller/file_transport.dart';
+part 'recorder_controller/export_identity.dart';
 part 'recorder_controller/local_library.dart';
 part 'recorder_controller/local_wav_cleanup.dart';
 part 'recorder_controller/playback_asr.dart';
@@ -265,9 +268,16 @@ class RecorderController extends ChangeNotifier {
     /// test can register a path created during the scan. Production leaves
     /// this null.
     @visibleForTesting this.localExportScanHook,
+
+    /// Test seam: replaces the export provenance index. Production owns one
+    /// persisted under `Support/AnkerRecorder/export_provenance.json`.
+    @visibleForTesting ExportProvenanceIndex? exportProvenance,
   }) : _ble = ble ?? BleService(),
        _now = clock ?? DateTime.now,
        _player = playbackPlayer ?? AudioPlayer(),
+       _exportProvenance =
+           exportProvenance ?? ExportProvenanceIndex(enabled: loadPersistedState),
+       _ownsExportProvenance = exportProvenance == null,
        _takeIdentity =
            takeIdentityStore ?? TakeIdentityStore(enabled: loadPersistedState),
        _wavConverter = wavConverter ?? OpusWave.convertRawFile,
@@ -329,6 +339,7 @@ class RecorderController extends ChangeNotifier {
                   phase != AppPhase.connecting &&
                   !_ble.isConnecting) {
                 activeDevice = d;
+                unawaited(_refreshPendingWifiExport());
               }
               break;
             }
@@ -637,6 +648,13 @@ class RecorderController extends ChangeNotifier {
     // `1A/07`-overtakes-`1A/11` race, while the arbiter's interactive deadline
     // still guarantees a user's pause/stop cannot wait on a streaming write
     // forever.
+    // The provenance index starts loading before any scan or transport can
+    // ask it whether a local file is owned by the current device.
+    _exportProvenanceLoaded = _exportProvenance.load();
+    _exportPublisher = LocalExportPublisher(
+      index: _exportProvenance,
+      onPublished: _onExportPublished,
+    );
     _wifi =
         wifi ??
         WifiExportService(
@@ -646,6 +664,7 @@ class RecorderController extends ChangeNotifier {
           autoJoiner: const _PlatformWifiAutoJoiner(),
           reconnectBleForClose: _reconnectBleForHotspotClose,
           onHotspotAttentionChanged: _handleHotspotAttentionChanged,
+          publisher: _exportPublisher,
         );
     _realtime = RealtimeBleStream(
       packets: _ble.packets,
@@ -668,6 +687,7 @@ class RecorderController extends ChangeNotifier {
           // superseded instead of writing it after a live `1A/11`.
           writeGuarded: _writeStreamingGuarded,
           crypto: _crypto,
+          publisher: _exportPublisher,
         );
     _subs.add(_wifi.progress.listen(_onWifiProgress));
     _subs.add(_realtime.stateStream.listen(_onRealtimeState));
@@ -685,16 +705,28 @@ class RecorderController extends ChangeNotifier {
             _loadTakeIdentity(),
           ]).whenComplete(() => _settingsReady = true)
         : Future<void>.value();
+    // The persisted device decides which recorder owns the library, so the
+    // local scan waits for it (and for the provenance index) before pruning or
+    // adopting anything.
+    if (loadPersistedState || persistedDeviceLoader != null) {
+      _persistedDeviceLoaded = _loadPersistedDevice();
+      unawaited(_persistedDeviceLoaded);
+      unawaited(
+        _persistedDeviceLoaded
+            .then<void>((_) {}, onError: (Object _) {})
+            .whenComplete(() {
+              _persistedDeviceSettled = true;
+              if (!_disposed) unawaited(_refreshPendingWifiExport());
+            }),
+      );
+    } else {
+      _persistedDeviceLoaded = Future<void>.value();
+      _persistedDeviceSettled = true;
+    }
     if (loadPersistedState) {
       unawaited(_settingsLoaded);
       unawaited(_loadLocalExports());
       _transcriptsLoaded = _loadPersistedTranscripts();
-    }
-    if (loadPersistedState || persistedDeviceLoader != null) {
-      _persistedDeviceLoaded = _loadPersistedDevice();
-      unawaited(_persistedDeviceLoaded);
-    } else {
-      _persistedDeviceLoaded = Future<void>.value();
     }
   }
 
@@ -985,7 +1017,7 @@ class RecorderController extends ChangeNotifier {
           (current && (recording || session.paused || session.finalizing)) ||
           _isRecordingAudioLocked(id, path),
       finalizing:
-          (session?.finalizing ?? false) || _finalizingRecordings.contains(key),
+          (session?.finalizing ?? false) || _finalizingRecordings.containsKey(key),
       segments: segments,
       liveDraftText: liveDraftText,
     );
@@ -3147,6 +3179,30 @@ class RecorderController extends ChangeNotifier {
 
   late final Future<void> _persistedDeviceLoaded;
 
+  /// True once the persisted-device load settled (success or failure), or
+  /// immediately when no persisted load was started. Ownership adoption waits
+  /// for it so a legacy file is never attributed to the wrong recorder.
+  bool _persistedDeviceSettled = false;
+
+  /// Export provenance index: the persistent recording identity/version model.
+  final ExportProvenanceIndex _exportProvenance;
+  final bool _ownsExportProvenance;
+  late final Future<void> _exportProvenanceLoaded;
+  late final LocalExportPublisher _exportPublisher;
+
+  /// Fresh-open epoch at which the live provenance record of each path was
+  /// created or adopted. The epoch map identifies the take, so a null token is
+  /// never compared with another null token.
+  final Map<String, int> _liveRecordEpochs = <String, int>{};
+
+  /// Paths whose live record already advanced its source version in the
+  /// current active episode. Cleared on every inactive state so each resumed
+  /// append episode bumps the version at most once.
+  final Set<String> _resumedSourceBumpedPaths = <String>{};
+
+  /// Log-once guard for the background pass suppressed by a failed index load.
+  bool _provenanceAutoTransferSuppressedLogged = false;
+
   /// Serial, latest-wins writer for `bound_device.json`.
   ///
   /// Device persistence is fire-and-forget from several BLE callbacks; without
@@ -4726,6 +4782,8 @@ class RecorderController extends ChangeNotifier {
             logAppError('WAV 清理删除失败 ${confirmed.wavPath}', error);
             return AppL10n.current.errorDeleteFailedRetry;
           }
+          // The deleted WAV no longer exists; its provenance record is gone.
+          _exportProvenance.forget(confirmed.wavPath);
           return null;
         });
         if (lockFailure != null) {
@@ -4896,6 +4954,9 @@ class RecorderController extends ChangeNotifier {
         failed.add(p.basename(candidate.path));
         continue;
       }
+      // Attempt temps never carry a provenance record, but a stale record of
+      // a vanished partial name must not outlive the file either.
+      _exportProvenance.forget(candidate.path);
       deleted++;
       freedBytes += candidate.bytes;
     }
@@ -5102,7 +5163,11 @@ class RecorderController extends ChangeNotifier {
   final Map<String, _RecordingSession> _recordingSessions = {};
   final Map<String, TranscriptMetadata> _transcriptMetadata = {};
   final Map<String, RecordingTranslation> _recordingTranslations = {};
-  final Set<String> _finalizingRecordings = {};
+  /// Recordings with an in-flight WAV conversion (or explicit export), keyed
+  /// like [recordingView]. Reference-counted: a finalize conversion queued
+  /// behind a slower pause-time conversion of the same recording must keep the
+  /// lock held after the first one settles.
+  final Map<String, int> _finalizingRecordings = {};
 
   /// Test seam for the split between "live transport still finalizing" and
   /// "finished take is only converting to WAV". No production caller marks a
@@ -5110,11 +5175,28 @@ class RecorderController extends ChangeNotifier {
   @visibleForTesting
   void debugSetRecordingFinalizing(String key, bool finalizing) {
     if (finalizing) {
-      _finalizingRecordings.add(key);
+      _finalizingRecordings[key] = 1;
     } else {
       _finalizingRecordings.remove(key);
     }
     notifyListeners();
+  }
+
+  /// Takes one hold on the WAV-conversion lock for [key]; paired with
+  /// [_releaseFinalizingRecording].
+  void _holdFinalizingRecording(String key) {
+    _finalizingRecordings[key] = (_finalizingRecordings[key] ?? 0) + 1;
+  }
+
+  /// Releases one hold on [key]; the lock clears only when the last holder
+  /// settles.
+  void _releaseFinalizingRecording(String key) {
+    final remaining = (_finalizingRecordings[key] ?? 0) - 1;
+    if (remaining > 0) {
+      _finalizingRecordings[key] = remaining;
+    } else {
+      _finalizingRecordings.remove(key);
+    }
   }
 
   /// Whether a trailing realtime notify is still scheduled. Test seam only;
@@ -5548,6 +5630,13 @@ class RecorderController extends ChangeNotifier {
   final Map<String, int> _wavArtifactEpochs = {};
   final Map<String, Duration> _localDurations = {};
   final Set<String> _durationLoads = {};
+
+  /// Paths whose bytes a colliding publish moved into `.quarantine/`.
+  ///
+  /// Their re-keyed duration/facts caches must survive the catalogue rebuilds
+  /// that only list [exportedPaths]; without this the rebuild prunes the
+  /// preserved recording's duration right after the publish hook restored it.
+  final Set<String> _preservedExportPaths = {};
 
   /// fileId → local path after Wi‑Fi export.
   ///
@@ -6099,6 +6188,7 @@ class RecorderController extends ChangeNotifier {
     _scanTimeoutTimer?.cancel();
     errorMessage = null;
     activeDevice = d;
+    unawaited(_refreshPendingWifiExport());
     phase = AppPhase.connecting;
     _setStatus(M.connectingTo(d.displayName));
     connected = false;
@@ -6192,6 +6282,7 @@ class RecorderController extends ChangeNotifier {
             if (_connectSavedDeviceBackup != null) {
               lastKnownDevice = _connectSavedDeviceBackup;
               activeDevice = _connectSavedDeviceBackup;
+              unawaited(_refreshPendingWifiExport());
             }
             lastKnownInfo = _connectSavedInfoBackup;
             _lastKnownInfoDeviceId = _connectSavedInfoDeviceIdBackup;
@@ -6309,6 +6400,7 @@ class RecorderController extends ChangeNotifier {
         statusMessage = null;
         // Keep lastKnownDevice if we had one from a prior session.
         activeDevice = lastKnownDevice;
+        unawaited(_refreshPendingWifiExport());
         connected = false;
         _acceptDeviceInfo = false;
         if (!_ble.isConnected) {
@@ -6516,6 +6608,7 @@ class RecorderController extends ChangeNotifier {
     unawaited(_ble.stopScan());
     // Keep lastKnownDevice / bound for offline Device tab; clear live session only.
     activeDevice = lastKnownDevice;
+    unawaited(_refreshPendingWifiExport());
     info = null;
     _infoDeviceId = null;
     files = [];
@@ -7843,6 +7936,12 @@ class RecorderController extends ChangeNotifier {
       );
     }
     final removed = <String>{};
+    // Successful selected deletions: the candidates each one removed and the
+    // per-id split used by the deferred id-keyed transcript decision and the
+    // catalogue remainder.
+    final cleanedBySelectedPath = <String, List<String>>{};
+    final deletedByPathId = <int, Set<String>>{};
+    final cleanedById = <int, Set<String>>{};
     // Selected paths/ids that did not fully delete. Their catalogue row,
     // transcript and device-delete intent (claim/pending/status) must stay:
     // the local copy is still there, so dropping the intent would silently
@@ -7864,6 +7963,9 @@ class RecorderController extends ChangeNotifier {
     // directory is likewise a whole-batch refusal.
     final inaccessibleExportDirReason = M.localDirInaccessible;
     final logicalPathsByPath = <String, Set<String>>{};
+    // On-disk supported same-id paths seen by the listing, per id: a sibling
+    // that survives its deleted preferred row becomes the id's row again.
+    final sameIdSupportedById = <int, Set<String>>{};
     var probingDirectories = true;
     try {
       for (final path in selected) {
@@ -7871,10 +7973,14 @@ class RecorderController extends ChangeNotifier {
       }
       probingDirectories = false;
       for (final path in selected) {
-        logicalPathsByPath[path] = await _logicalPathsForExplicitDelete(
-          path,
-          ExportCatalog.fileIdFromPath(path),
-        );
+        final id = ExportCatalog.fileIdFromPath(path);
+        final resolved = await _logicalPathsForExplicitDelete(path, id);
+        logicalPathsByPath[path] = resolved.candidates;
+        if (id != null) {
+          sameIdSupportedById
+              .putIfAbsent(id, () => <String>{})
+              .addAll(resolved.sameIdSupported);
+        }
       }
     } on PathNotFoundException catch (error) {
       // The parent directory (or the row itself) is gone: this is a stale
@@ -7926,6 +8032,13 @@ class RecorderController extends ChangeNotifier {
     final refusal = await _withDeviceDeleteLock(() async {
       if (hasWrittenDelete()) return deletePendingReason;
 
+      // The per-candidate cleanup forgets every removed path, including the
+      // selected path itself. Keep the identities the selected paths had at
+      // delete time for the deferred id-keyed decision below.
+      final selectedIdentities = <String, int>{
+        for (final path in selected) path: _exportIdentityOfPath(path),
+      };
+
       for (final path in selected) {
         final id = ExportCatalog.fileIdFromPath(path);
         final logicalPaths = logicalPathsByPath[path]!;
@@ -7975,37 +8088,39 @@ class RecorderController extends ChangeNotifier {
             cleanedCandidates.add(candidate);
           }
           // Only a path whose every logical candidate was removed (or already
-          // gone) may drop its metadata. Any failure above skips this block,
-          // so a surviving file keeps its transcript, duration and cache.
+          // gone) drops its path-keyed state. Any failure above skips this
+          // block, so a surviving file keeps its transcript, duration and
+          // cache. Tombstones stay path-only here: the id-keyed keys are
+          // decided for the whole batch after every selected path resolved.
           for (final candidate in cleanedCandidates) {
-            _tombstoneTranscriptPath(candidate);
             transcriptsByPath.remove(candidate);
             transcriptSegmentsByPath.remove(candidate);
             speakerAliasesByPath.remove(candidate);
             _localDurations.remove(candidate);
             _localFileFacts.remove(candidate);
+            _wavArtifactEpochs.remove(candidate);
+            _transcriptMetadata.remove('path:$candidate');
+            _recordingTranslations.remove('path:$candidate');
+            if (_transcriptsLoadPending) {
+              _transcriptDeletedPaths.add(candidate);
+              _transcriptDeletedMetadataKeys.add('path:$candidate');
+              _transcriptDeletedTranslationKeys.add('path:$candidate');
+            }
+            _exportProvenance.forget(candidate);
           }
+          cleanedBySelectedPath[path] = cleanedCandidates;
           if (id != null) {
-            _tombstoneTranscriptFileId(id);
-            transcriptsByFileId.remove(id);
-            transcriptSegmentsByFileId.remove(id);
-            speakerAliasesByFileId.remove(id);
-            // A deleted local export must not leave a marker that could later
-            // suppress conversion for this id.
-            await (await _wavMarkerStore()).remove(id);
-            _wavCleanupLabels.remove(id);
+            deletedByPathId.putIfAbsent(id, () => <String>{}).add(path);
+            cleanedById
+                .putIfAbsent(id, () => <String>{})
+                .addAll(cleanedCandidates);
+          } else {
+            final cleanedSet = cleanedCandidates.toSet();
+            _recordingSessions.removeWhere(
+              (_, session) =>
+                  session.path != null && cleanedSet.contains(session.path),
+            );
           }
-          final key = _recordingKey(path: path);
-          if (_transcriptsLoadPending) {
-            _transcriptDeletedMetadataKeys.add(key);
-            _transcriptDeletedTranslationKeys.add(key);
-          }
-          _transcriptMetadata.remove(key);
-          _recordingTranslations.remove(key);
-          _recordingSessions.removeWhere(
-            (_, session) =>
-                id != null && session.fileId == id || session.path == path,
-          );
           removed.add(path);
           deleted++;
         } catch (error) {
@@ -8018,6 +8133,69 @@ class RecorderController extends ChangeNotifier {
             ),
           );
         }
+      }
+      // Per-id deferred transcript decision: id-keyed state survives only when
+      // a surviving same-id path of a different recording still needs it.
+      // Any failed selected path of the id keeps the id-keyed state untouched
+      // (fail closed).
+      for (final entry in deletedByPathId.entries) {
+        final id = entry.key;
+        if (failedIds.contains(id)) continue;
+        final removedSelectedPaths = entry.value;
+        final deletedCandidates = cleanedById[id] ?? const <String>{};
+        // The catalogue keeps one row per id, so a same-id sibling of another
+        // recording (e.g. `<id>_old.opus`) can survive on disk without a row.
+        // The reconcile below lists that surviving sibling as the id's row
+        // again, so it counts as a survivor for the id-keyed decision too.
+        final survivors = <String>{
+          for (final q in exportedPaths)
+            if (ExportCatalog.fileIdFromPath(q) == id) q,
+          ...?sameIdSupportedById[id],
+        }.where(
+          (q) =>
+              !deletedCandidates.contains(q) &&
+              !removedSelectedPaths.contains(q),
+        );
+        final keepId = survivors.any(
+          (q) => removedSelectedPaths.any((selectedPath) {
+            final stem = _exportStemForName(p.basename(q), id) ?? '';
+            return (selectedIdentities[selectedPath] ?? 0) !=
+                _exportStemIdentity(p.dirname(q), stem);
+          }),
+        );
+        if (keepId) {
+          // Only sessions whose path was actually deleted leave; everything
+          // else keyed by the id stays for the surviving recording.
+          _recordingSessions.removeWhere(
+            (_, session) =>
+                session.path != null &&
+                (deletedCandidates.contains(session.path) ||
+                    removedSelectedPaths.contains(session.path)),
+          );
+          continue;
+        }
+        _tombstoneTranscriptFileId(id);
+        transcriptsByFileId.remove(id);
+        transcriptSegmentsByFileId.remove(id);
+        speakerAliasesByFileId.remove(id);
+        _transcriptMetadata.remove('file:$id');
+        _recordingTranslations.remove('file:$id');
+        // A deleted local export must not leave a marker that could later
+        // suppress conversion for this id.
+        try {
+          await (await _wavMarkerStore()).remove(id);
+        } catch (error) {
+          debugPrint('[Exports] wav cleanup marker removal failed for $id: '
+              '${error.runtimeType}');
+        }
+        _wavCleanupLabels.remove(id);
+        _recordingSessions.removeWhere(
+          (_, session) =>
+              session.fileId == id ||
+              (session.path != null &&
+                  (deletedCandidates.contains(session.path) ||
+                      ExportCatalog.fileIdFromPath(session.path!) == id)),
+        );
       }
       // Every selected path is resolved now. Only ids whose local copies are
       // all gone lose their delete intent; a failed id keeps its claim,
@@ -8069,6 +8247,9 @@ class RecorderController extends ChangeNotifier {
       );
     }
 
+    final alsoRemoved = <String>{
+      for (final candidates in cleanedBySelectedPath.values) ...candidates,
+    };
     final remaining = exportedPaths.where((path) {
       // A failed selected row must stay listed, and it does not license
       // dropping its siblings: only an id whose selected paths all succeeded
@@ -8076,17 +8257,28 @@ class RecorderController extends ChangeNotifier {
       if (failedSelectedPaths.contains(path)) return true;
       if (removed.contains(path)) return false;
       final id = ExportCatalog.fileIdFromPath(path);
-      if (id == null) return true;
-      final removedId = removed.any(
-        (item) => ExportCatalog.fileIdFromPath(item) == id,
-      );
-      if (!removedId) return true;
-      // Same id: at least one selected row was removed, but another selected
-      // row failed. Keep the remaining rows so a surviving file keeps its
-      // catalogue entry (exact failed kept, exact succeeded already dropped,
-      // non-selected siblings kept).
-      return failedIds.contains(id);
+      if (id != null && failedIds.contains(id)) return true;
+      // Every candidate a successful deletion removed leaves the catalogue;
+      // a surviving same-id sibling of another recording stays listed.
+      if (alsoRemoved.contains(path)) return false;
+      return true;
     }).toList();
+    // A surviving on-disk same-id sibling (such as `<id>_old.opus`) becomes
+    // the id's row again once the deleted path was its preferred entry.
+    final remainingSet = remaining.toSet();
+    for (final id in deletedByPathId.keys) {
+      if (failedIds.contains(id)) continue;
+      for (final candidate in sameIdSupportedById[id] ?? const <String>{}) {
+        if (remainingSet.contains(candidate)) continue;
+        if (alsoRemoved.contains(candidate)) continue;
+        if (removed.contains(candidate)) continue;
+        if (FileSystemEntity.typeSync(candidate, followLinks: false) ==
+            FileSystemEntityType.file) {
+          remainingSet.add(candidate);
+          remaining.add(candidate);
+        }
+      }
+    }
     _replaceExportedPaths(remaining);
     // A user delete must show up in the storage strip at once, not after the
     // throttle window. Kept outside `_replaceExportedPaths`: the batch rename
@@ -8229,6 +8421,9 @@ class RecorderController extends ChangeNotifier {
       p.dirname(targetPath),
       p.basename(path),
     );
+    // The renamed file keeps its recording identity and version at its new
+    // path; records of deleted sidecars no longer describe a file on disk.
+    _exportProvenance.renamePath(path, targetPath);
 
     // The filesystem operation succeeded; from here on only in-memory maps
     // move (no rollback is possible or attempted).
@@ -8297,7 +8492,7 @@ class RecorderController extends ChangeNotifier {
   ///
   /// Unlike the automatic paths this is never gated by [autoGenerateWav]: the
   /// user asked for exactly this file. The recording is locked through the
-  /// existing [_finalizingRecordings] set before the first await, so delete,
+  /// existing [_finalizingRecordings] lock before the first await, so delete,
   /// rename, playback, reset and WAV cleanup keep their fail-closed checks
   /// while the conversion runs. The raw `.opus` is read-only here; a failed
   /// conversion leaves it registered and playable.
@@ -8316,7 +8511,7 @@ class RecorderController extends ChangeNotifier {
       throw StateError(M.errorSaveThenRetry.text(AppL10n.current));
     }
     final key = _recordingKey(fileId: id, path: path);
-    _finalizingRecordings.add(key);
+    _holdFinalizingRecording(key);
     notifyListeners();
     try {
       if (!await File(path).exists()) {
@@ -8338,7 +8533,7 @@ class RecorderController extends ChangeNotifier {
       notifyListeners();
       return produced;
     } finally {
-      _finalizingRecordings.remove(key);
+      _releaseFinalizingRecording(key);
       notifyListeners();
     }
   }
@@ -9307,6 +9502,11 @@ class RecorderController extends ChangeNotifier {
   /// Generation selecting the latest journal probe result.
   int _pendingWifiRefreshSeq = 0;
 
+  /// Completes when the newest pending-resume probe has published its result;
+  /// a superseded probe awaits it before returning so callers of the refresh
+  /// observe the newest outcome.
+  Completer<void>? _pendingWifiRefreshDone;
+
   /// Invalidates late handshake compensations when another Wi-Fi outcome
   /// writer takes over the same run.
   int _wifiOutcomeEpoch = 0;
@@ -9493,6 +9693,7 @@ class RecorderController extends ChangeNotifier {
       }
 
       try {
+        _syncWifiDeviceId();
         final ep = await _wifi.openSoftAp(
           onConfigured: () async {
             if (!current()) return;
@@ -9691,12 +9892,15 @@ class RecorderController extends ChangeNotifier {
     notifyListeners();
 
     try {
+      _syncWifiDeviceId();
+      final boundDeviceId = _wifi.deviceId;
       final rawPaths = await _wifi.transferFiles(endpoint: ep, files: targets);
       if (run != _wifiExportRun) return const [];
       final paths = await _applyWifiTransferResult(
         run: run,
         targets: targets,
         rawPaths: rawPaths,
+        device: (id: boundDeviceId),
       );
       if (run != _wifiExportRun) return const [];
       _reconnectBleAfterWifiExport();
@@ -10171,6 +10375,13 @@ class RecorderController extends ChangeNotifier {
     unawaited(_player.dispose());
     unawaited(_realtime.dispose());
     unawaited(_takeIdentity.close());
+    // An owned index is closed (flush + detach from the process drain set);
+    // an injected one belongs to the caller, so it is only flushed.
+    if (_ownsExportProvenance) {
+      unawaited(_exportProvenance.close());
+    } else {
+      unawaited(_exportProvenance.flush());
+    }
     _wifi.dispose();
     // Stops the 5 s default-input poll; a live timer would keep the process
     // (and widget tests) alive after the controller is gone.

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:anker_recorder/platform/app_paths.dart';
 import 'package:anker_recorder/state/app_settings_store.dart';
+import 'package:anker_recorder/state/export_provenance.dart';
 import 'package:anker_recorder/state/transcript_store.dart';
 import 'package:path/path.dart' as p;
 
@@ -75,6 +76,7 @@ Future<void> removeAppTestRoot(AppTestRoot? testRoot) async {
   // that is no longer pumped. A late write can only recreate this root.
   await _drain(AppSettingsStore.debugDrainPendingWrites());
   await _drain(TranscriptStore.debugDrainPendingWrites());
+  await _drain(ExportProvenanceIndex.debugDrainPendingWrites());
   try {
     if (await testRoot.root.exists()) {
       await testRoot.root.delete(recursive: true);

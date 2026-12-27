@@ -3240,6 +3240,17 @@
       }
     }
   },
+  "bleErrorSliceConflict": "切片 {seq} 与已接收的内容不一致（文件 {fileId}），已放弃本次下载。",
+  "@bleErrorSliceConflict": {
+    "placeholders": {
+      "seq": {
+        "type": "int"
+      },
+      "fileId": {
+        "type": "int"
+      }
+    }
+  },
   "bleErrorMissingFileHead": "设备未返回文件 {fileId} 的文件头，已放弃本次下载。",
   "@bleErrorMissingFileHead": {
     "placeholders": {
@@ -3267,6 +3278,7 @@
       }
     }
   },
+  "bleErrorPublishFailed": "无法保存录音文件，原有文件未受影响。请重试。",
   "bleErrorChannelClosed": "写入通道已关闭",
   "realtimeReceiving": "实时接收 {kb} KB",
   "@realtimeReceiving": {
@@ -3301,6 +3313,7 @@
   "wifiErrorSelfHealAction": "请保持设备靠近电脑后重新导出。",
   "wifiErrorExportCancelled": "已取消 Wi-Fi 导出",
   "wifiErrorNoConfig": "设备未返回 Wi‑Fi 配置",
+  "wifiErrorPublishFailed": "无法保存录音文件，原有文件未受影响。请重试。",
   "wifiProgressOpeningSoftAp": "正在开启设备 SoftAP…",
   "wifiProgressStartingHotspot": "设备热点启动中…",
   "wifiProgressJoinHotspot": "设备热点已就绪，请加入「{ssid}」",

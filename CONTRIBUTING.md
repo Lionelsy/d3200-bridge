@@ -184,8 +184,12 @@ job（`packaging/verify.sh --require-shellcheck`）。这些只证明离线的�
 10. 实时切片在没有 file key 时必须丢弃，不能把 160-B 密文当 Opus 解码；暂停/恢复要按
     fileId 持久化与校验 file key。
 11. 同一 `fileId` 的新 take 不得追加旧导出：take 身份由 `take_identity.dart` 决策、
-    `take_identity_store.dart` 持久化；canonical `<fileId>.opus` 从 0 写，旧字节移到
-    `exports/.quarantine`，不得删除。
+    `take_identity_store.dart` 持久化，导出身份、来源录音机与版本记在 `export_provenance.dart`
+    （`export_provenance.json`）；canonical `<fileId>.opus` 从 0 写，旧字节移到
+    `exports/.quarantine`，不得删除。离线导出（BLE / Wi-Fi）经 `local_export_publish.dart`
+    统一发布：绝不静默覆盖内容不同的旧字节（先连同 `<fileId>.wav` 移入 `exports/.quarantine/`），
+    取消或失败保持旧文件不变；同一 `fileId` 的新旧两份版本按身份区分，删除其中一份不得删掉
+    另一份。
 12. 不要 `sudo`，不要运行安装器，不要把文件拷进或删出 `/Library/Audio/Plug-Ins/HAL/`，
     不要执行 `killall coreaudiod`。例外只限两处本项目自有脚本侧的重载：安装 postinstall
     （`packaging/driver-scripts/postinstall`）与卸载脚本（`packaging/uninstall.sh`）可以使用

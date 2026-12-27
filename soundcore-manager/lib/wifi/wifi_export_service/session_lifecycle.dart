@@ -161,12 +161,4 @@ extension _WifiExportSession on WifiExportService {
       _log('bleSub cancel failed: ${e.runtimeType}');
     }
   }
-
-  Future<int?> _lengthOrNull(String path) async {
-    try {
-      return await File(path).length();
-    } catch (_) {
-      return null;
-    }
-  }
 }

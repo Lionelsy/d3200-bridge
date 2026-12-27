@@ -4713,6 +4713,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String bleErrorSliceConflict(int seq, int fileId) {
+    return 'Slice $seq doesn’t match the data already received for file $fileId. Download abandoned.';
+  }
+
+  @override
   String bleErrorMissingFileHead(int fileId) {
     return 'The device didn’t return a file header for file $fileId. Download abandoned.';
   }
@@ -4726,6 +4731,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String bleErrorUnexpectedFile(int headId, int requestedId) {
     return 'The device returned data for a different file ($headId) instead of $requestedId. Try again after recording ends.';
   }
+
+  @override
+  String get bleErrorPublishFailed =>
+      'Couldn’t save the recording file; the existing file was left untouched. Try again.';
 
   @override
   String get bleErrorChannelClosed => 'The write channel is closed';
@@ -4801,6 +4810,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get wifiErrorNoConfig =>
       'The device didn’t return a Wi-Fi configuration';
+
+  @override
+  String get wifiErrorPublishFailed =>
+      'Couldn’t save the recording file; the existing file was left untouched. Try again.';
 
   @override
   String get wifiProgressOpeningSoftAp => 'Starting device SoftAP…';

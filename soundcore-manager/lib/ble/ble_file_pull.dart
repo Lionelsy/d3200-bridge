@@ -10,6 +10,8 @@ import '../platform/app_paths.dart';
 import '../protocol/commands.dart';
 import '../protocol/frame.dart';
 import '../protocol/models.dart';
+import '../state/export_provenance.dart';
+import '../state/local_export_publish.dart';
 import 'ble_error_text.dart';
 import 'slice_write_queue.dart';
 
@@ -38,15 +40,18 @@ typedef BlePullGuardedWrite =
 ///  * a 97-byte head must unwrap a file key — ciphertext is never saved as
 ///    `.opus`, and a 97-byte head is never treated as plaintext;
 ///  * plaintext (short head) requires the per-frame `0xbc` marker;
-///  * slices are placed at `seq * 160` in a `.part` file which is renamed to
-///    `.opus` only when every frame in `[0, expectedFrames)` is present and
-///    the final length is exact.
+///  * slices are placed at `seq * 160` in one exclusive attempt temp
+///    (`<id>.opus.part` or `<id>.opus.part.<n>`), which the shared publisher
+///    renames to `.opus` only when every frame in `[0, expectedFrames)` is
+///    present and the final length is exact.
 class BleFilePull {
   BleFilePull({
     required this.packets,
     required this.write,
     this.writeGuarded,
     required this.crypto,
+    this.publisher,
+    this.deviceId,
   });
 
   final Stream<DecodedPacket> packets;
@@ -57,6 +62,26 @@ class BleFilePull {
   /// null, [write] is used with a best-effort pre-write check only.
   final BlePullGuardedWrite? writeGuarded;
   final DeviceCrypto crypto;
+
+  /// Shared publish entry for the final rename; null falls back to a lazy
+  /// per-instance in-memory default.
+  final LocalExportPublisher? publisher;
+
+  /// Source device of the export being published. Null when no device is
+  /// known; the controller assigns it before each pull.
+  String? deviceId;
+
+  LocalExportPublisher? _lazyPublisher;
+
+  /// The injected publisher, or an in-memory default that never persists
+  /// provenance. Created on first use so a pull without a device/index pays
+  /// nothing for provenance.
+  LocalExportPublisher get _effectivePublisher =>
+      publisher ??
+      (_lazyPublisher ??= LocalExportPublisher(
+        index: ExportProvenanceIndex(enabled: false),
+      ));
+
   bool _cancelled = false;
   Completer<void>? _cancelCompleter;
 
@@ -86,12 +111,58 @@ class BleFilePull {
     _cancelCompleter = Completer<void>();
     final dir = await _exportDir();
     final path = p.join(dir.path, '${file.fileId}.opus');
-    final partPath = '$path.part';
-    final part = File(partPath);
+    final canonicalPartPath = '$path.part';
 
-    // Every attempt starts from an empty part: a crashed/incomplete earlier
-    // attempt must never leak bytes into this transfer.
-    final partFile = await part.open(mode: FileMode.write);
+    // A stale `.part`/`.part.<n>` from a crashed or concurrent attempt must
+    // never be opened for writing. Remember the ones already on disk so a
+    // successful publish can remove them, then reserve this attempt's own
+    // exclusive temp: `<id>.opus.part` first, then the next free numbered name.
+    final stalePartPaths = <String>[];
+    final partNamePattern = RegExp(
+      '^${RegExp.escape('${file.fileId}.opus.part')}(?:\\.\\d+)?\$',
+    );
+    try {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        if (partNamePattern.hasMatch(p.basename(entity.path))) {
+          stalePartPaths.add(p.normalize(entity.path));
+        }
+      }
+    } catch (_) {
+      // Best effort: the exclusive create below still refuses existing names.
+    }
+    File? reserved;
+    var attemptPath = canonicalPartPath;
+    for (var attempt = 0; attempt < 1000; attempt++) {
+      final candidate = attempt == 0
+          ? canonicalPartPath
+          : '$canonicalPartPath.$attempt';
+      final file = File(candidate);
+      try {
+        await file.create(exclusive: true);
+        reserved = file;
+        attemptPath = candidate;
+        break;
+      } on FileSystemException {
+        if (FileSystemEntity.typeSync(candidate, followLinks: false) ==
+            FileSystemEntityType.notFound) {
+          rethrow;
+        }
+      }
+    }
+    final part = reserved;
+    if (part == null) {
+      throw StateError('no free BLE attempt temp name for ${file.fileId}');
+    }
+    final RandomAccessFile partFile;
+    try {
+      partFile = await part.open(mode: FileMode.write);
+    } catch (_) {
+      try {
+        await part.delete();
+      } catch (_) {}
+      rethrow;
+    }
     var partClosed = false;
     var keepPart = false;
 
@@ -124,7 +195,18 @@ class BleFilePull {
     var loggedOutOfRange = false;
     Object? fatalError;
     var maxSeq = -1;
+    // Accepted (post-decrypt) chunks of the most recent frames in arrival
+    // order. A retransmit inside this window is compared byte-for-byte so an
+    // identical duplicate is idempotent and a conflicting one aborts; past
+    // 4096 frames the oldest entry is forgotten (<= 640 KiB of payload).
+    const retransmitWindowFrames = 4096;
+    final acceptedSlices = <int, Uint8List>{};
+    var droppedLateDuplicates = 0;
+    // Sequence ids accepted at least once. Updated at acceptance (not when the
+    // write job finishes) so a retransmit in a burst still sees its frame as
+    // covered; [writtenCount] tracks the completed writes for progress.
     final covered = <int>{};
+    var writtenCount = 0;
     var accepting = true;
     SliceWriteQueue? writeQueue;
     final head = Completer<void>();
@@ -162,9 +244,8 @@ class BleFilePull {
       writes.add(() async {
         await partFile.setPosition(seq * frameBytes);
         await partFile.writeFrom(chunk);
-        covered.add(seq);
-        if (seq > maxSeq) maxSeq = seq;
-        onProgress?.call(covered.length * frameBytes, expectedBytes);
+        writtenCount++;
+        onProgress?.call(writtenCount * frameBytes, expectedBytes);
       });
     }
 
@@ -178,10 +259,11 @@ class BleFilePull {
       if (pkt.cmdId == RxCmd.fileHeadId) {
         inactivity.reset();
         final raw = pkt.raw;
-        // The file id lives at bytes 9..13 even in a short head. Accepting
-        // slices for a requested id based on another file's head is how a
-        // foreign take would otherwise be registered under this one.
-        if (raw.length >= 17) {
+        // The file id lives at bytes 9..13 as soon as a short head is 13
+        // bytes long. Accepting slices for a requested id based on another
+        // file's head is how a foreign take would otherwise be registered
+        // under this one. The 10-byte legacy head has no id field.
+        if (raw.length >= 13) {
           final headId = readU32Le(raw, 9);
           if (headId != file.fileId) {
             _log('head id=$headId does not match ${file.fileId}');
@@ -218,7 +300,8 @@ class BleFilePull {
           // Anything shorter than 97 B has no key block, so it can only be a
           // plaintext transfer. The 0xbc marker is checked per slice. A head
           // of at least 17 B carries the declared transport size at bytes
-          // 13..17; shorter heads have no size field and keep the list size.
+          // 13..17; a 13..16 B head carries only the id and keeps the list
+          // size (partial bytes must never be read as a declared size).
           applyHeadDeclaredSize(raw.length >= 17 ? readU32Le(raw, 13) : 0);
           decryptOn = false;
           headReceived = true;
@@ -295,7 +378,39 @@ class BleFilePull {
             );
             return;
           }
-          queueSlice(seq, chunk);
+          final accepted = acceptedSlices[seq];
+          if (accepted != null) {
+            if (listEquals(accepted, chunk)) {
+              // Idempotent retransmit: never rewrite or grow coverage, but
+              // report the unchanged counters once, ordered with the writes.
+              writes.add(() async {
+                onProgress?.call(writtenCount * frameBytes, expectedBytes);
+              });
+            } else {
+              // Two different payloads claim one sequence: neither can be
+              // trusted, so abort the whole export and keep any old copy.
+              fail(
+                BleError(
+                  BleFailureKind.sliceConflict,
+                  AppL10n.current.bleErrorSliceConflict(seq, file.fileId),
+                ),
+              );
+              return;
+            }
+          } else if (covered.contains(seq)) {
+            // A duplicate of an already accepted frame that has fallen out of
+            // the bounded window can no longer be verified. Never rewrite it
+            // and never abort a long transfer over a late copy.
+            droppedLateDuplicates++;
+          } else {
+            acceptedSlices[seq] = chunk;
+            while (acceptedSlices.length > retransmitWindowFrames) {
+              acceptedSlices.remove(acceptedSlices.keys.first);
+            }
+            covered.add(seq);
+            if (seq > maxSeq) maxSeq = seq;
+            queueSlice(seq, chunk);
+          }
         }
         if (chunks == 0 && raw.length > 9 && isDataSlice) {
           // A partial data frame must never count as the last frame of the
@@ -394,6 +509,9 @@ class BleFilePull {
       accepting = false;
       if (!stillLive()) writes.cancel();
       await writes.drained;
+      if (droppedLateDuplicates > 0) {
+        _log('dropped $droppedLateDuplicates late duplicate slice(s)');
+      }
 
       if (!stillLive()) throw const BleFilePullCancelled();
       if (fatalError != null) throw fatalError!;
@@ -442,9 +560,37 @@ class BleFilePull {
 
       await partFile.flush();
       await closePart();
-      // POSIX rename replaces an older (possibly truncated) export atomically;
-      // a failed pull above never touches the previous final file.
-      await part.rename(path);
+      // The publish commit is the only place `<id>.opus` is replaced: it
+      // verifies the staged bytes, re-checks ownership synchronously and moves
+      // conflicting old bytes (and their companion WAV) to `.quarantine/`
+      // before the rename.
+      try {
+        await _effectivePublisher.publish(
+          stagedPath: attemptPath,
+          targetPath: path,
+          expectedBytes: expectedBytes,
+          origin: ExportOrigin.ble,
+          deviceId: deviceId,
+          stillValid: stillLive,
+        );
+      } on LocalExportPublishCancelled {
+        throw const BleFilePullCancelled();
+      } on LocalExportPublishException catch (error) {
+        keepPart = true;
+        _log('publish failed (${error.kind.name})');
+        throw BleError(
+          BleFailureKind.publishFailed,
+          AppL10n.current.bleErrorPublishFailed,
+        );
+      }
+      // The publisher renamed this attempt's temp into place. Any temp that
+      // was already on disk before this attempt is a stale leftover now.
+      for (final stale in stalePartPaths) {
+        if (stale == p.normalize(attemptPath)) continue;
+        try {
+          await File(stale).delete();
+        } catch (_) {}
+      }
       _log('saved $path ($expectedBytes bytes, decrypt=$decryptOn)');
       return path;
     } catch (_) {
@@ -454,7 +600,15 @@ class BleFilePull {
       writes.cancel();
       await writes.drained;
       await closePart();
-      if (!keepPart) {
+      if (keepPart) {
+        // Keep the received bytes under the canonical diagnosis name; an
+        // older stale `.part` is replaced by this attempt's own temp.
+        if (attemptPath != canonicalPartPath) {
+          try {
+            await part.rename(canonicalPartPath);
+          } catch (_) {}
+        }
+      } else {
         try {
           await part.delete();
         } catch (_) {}

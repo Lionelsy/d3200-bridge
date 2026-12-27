@@ -28,6 +28,12 @@ class LocalExportDerivatives {
   /// reservation. The suffix is a range, so a regex is required.
   static final RegExp _oggTemp = RegExp(r'\.ogg\.tmp(?:\.\d+)?$');
 
+  /// `<id>.opus.part.<n>` / `<id>.wav.part.<n>`: numbered attempt temps a
+  /// second or later pull/conversion takes when an older `.part` is still on
+  /// disk. Like [_oggTemp] the suffix is a range, so a regex is required.
+  static final RegExp _opusPartTemp = RegExp(r'\.opus\.part\.\d+$');
+  static final RegExp _wavPartTemp = RegExp(r'\.wav\.part\.\d+$');
+
   /// Id-level names an explicit delete always considers, even when the
   /// directory cannot be listed. This is the historical deterministic set.
   static const List<String> _canonicalSuffixes = [
@@ -65,7 +71,10 @@ class LocalExportDerivatives {
     if (!_idPrefix.hasMatch(name)) return false;
     if (_canonicalQuarantine.hasMatch(name)) return false;
     if (ExportCatalog.fileIdFromPath(name) != fileId) return false;
-    return _suffixes.any(name.endsWith) || _oggTemp.hasMatch(name);
+    return _suffixes.any(name.endsWith) ||
+        _oggTemp.hasMatch(name) ||
+        _opusPartTemp.hasMatch(name) ||
+        _wavPartTemp.hasMatch(name);
   }
 
   /// First-level basenames an explicit delete may remove for [fileId].
@@ -99,14 +108,21 @@ class LocalExportDerivatives {
         return name.substring(0, name.length - suffix.length);
       }
     }
-    final temp = _oggTemp.firstMatch(name);
+    final temp =
+        _oggTemp.firstMatch(name) ??
+        _opusPartTemp.firstMatch(name) ??
+        _wavPartTemp.firstMatch(name);
     if (temp == null) return null;
     return name.substring(0, temp.start);
   }
 
-  /// In-flight download/conversion scratch files. Explicit delete skips them
-  /// while the controller still reports a writer for the id.
-  static bool isPartName(String name) => name.endsWith('.part');
+  /// In-flight download/conversion scratch files: `.part` and the numbered
+  /// attempt temps `.part.<n>`. Explicit delete skips them while the
+  /// controller still reports a writer for the id.
+  static bool isPartName(String name) =>
+      name.endsWith('.part') ||
+      _opusPartTemp.hasMatch(name) ||
+      _wavPartTemp.hasMatch(name);
 
   /// Sidecar cache stems whose `.ogg` belongs to [sourceName].
   ///

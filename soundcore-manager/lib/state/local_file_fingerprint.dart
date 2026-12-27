@@ -88,6 +88,44 @@ class LocalFileFingerprint {
     }
   }
 
+  /// Last data modification, in microseconds since the epoch.
+  int get modifiedUs => _modifiedUs;
+
+  /// Last inode change, in microseconds since the epoch.
+  int get changedUs => _changedUs;
+
+  /// 32 lowercase hex over the length and the sampled content windows.
+  ///
+  /// Deterministic for the captured content, so an unchanged file keeps the
+  /// same digest across captures while a rewritten file of the same length
+  /// changes it.
+  String get sampleDigest {
+    var a = 0x811c9dc5;
+    var b = 0x9e3779b9;
+    var c = 0x85ebca6b;
+    var d = 0xc2b2ae35;
+    void mixByte(int byte) {
+      a = ((a ^ byte) * 0x01000193) & 0xFFFFFFFF;
+      b = ((b + byte + 0x7F4A7C15) * 0x01000193) & 0xFFFFFFFF;
+      c = ((c ^ (byte + 0x51ED270B)) * 0x5BD1E995) & 0xFFFFFFFF;
+      d = ((d + (byte ^ 0x27D4EB2F)) * 0x01000193) & 0xFFFFFFFF;
+    }
+
+    var remaining = length;
+    for (var i = 0; i < 8; i++) {
+      mixByte(remaining & 0xFF);
+      remaining >>= 8;
+    }
+    for (final window in _windows) {
+      mixByte(window.length & 0xFF);
+      for (final byte in window) {
+        mixByte(byte);
+      }
+    }
+    String hex(int value) => value.toRadixString(16).padLeft(8, '0');
+    return '${hex(a)}${hex(b)}${hex(c)}${hex(d)}';
+  }
+
   /// Whether the file at [path] is still exactly the captured one.
   bool stillMatches(String path) {
     final now = capture(path, expectedLength: length);

@@ -693,20 +693,82 @@ extension _WifiExportTransport on WifiExportService {
           ),
         );
       }
-      // Record the commit before publishing so an interrupted run never
-      // loses track of what reached disk. A journal failure fails closed:
-      // the `.part` is removed by the catch below and the rename never runs.
-      await _recordCommit(
+      // Everything below follows the seed -> written -> publish -> published
+      // protocol: a `.part` is fully written and journaled as `written`
+      // (bytes + content digest + pre-rename target stat) before the shared
+      // publisher may rename it, and only a committed rename counts.
+      _throwIfSessionEnded(runEpoch, sessionToken);
+      final String digest;
+      try {
+        digest = await wifiExportContentDigest(partFile);
+      } catch (error) {
+        throw WifiExportFailure(wifiExportGenericText, error);
+      }
+      int? targetModifiedUs;
+      int? targetChangedUs;
+      if (FileSystemEntity.typeSync(path, followLinks: false) ==
+          FileSystemEntityType.file) {
+        try {
+          final stat = FileStat.statSync(path);
+          if (stat.type == FileSystemEntityType.file) {
+            targetModifiedUs = stat.modified.microsecondsSinceEpoch;
+            targetChangedUs = stat.changed.microsecondsSinceEpoch;
+          }
+        } catch (_) {
+          // A stat that raced the target is not a snapshot: the publisher
+          // re-evaluates the target at commit time and fails closed there.
+        }
+      }
+      // A journal failure fails closed: the `.part` is removed by the catch
+      // below and the publish never runs.
+      await _recordWritten(
         attemptToken,
         file.fileId,
         length,
-        file.payloadBytes,
+        digest,
+        targetModifiedUs: targetModifiedUs,
+        targetChangedUs: targetChangedUs,
         sessionToken: sessionToken,
       );
-      // Last cancel check before the commit point. Once `rename` starts the
-      // export is committed and is never rolled back or deleted.
       _throwIfSessionEnded(runEpoch, sessionToken);
-      await partFile.rename(path);
+      final LocalExportPublishResult published;
+      try {
+        published = await _effectivePublisher.publish(
+          stagedPath: partFile.path,
+          targetPath: path,
+          expectedBytes: requiredBytes,
+          origin: ExportOrigin.wifi,
+          deviceId: deviceId,
+          stillValid: () =>
+              !_sessionEnded(runEpoch, sessionToken) &&
+              _ownsAttempt(attemptToken),
+        );
+      } on LocalExportPublishCancelled {
+        throw WifiExportStateError(
+          WifiExportErrorKind.cancelled,
+          AppL10n.current.wifiErrorExportCancelled,
+        );
+      } on LocalExportPublishException catch (error) {
+        // The publisher already restored the old target on failure; only this
+        // attempt's `.part` is left for the catch below to remove.
+        throw WifiExportFailure(
+          AppL10n.current.wifiErrorPublishFailed,
+          error,
+        );
+      }
+      // The target rename is the commit point: a late cancel no longer rolls
+      // it back, so the published record is best effort and never throws.
+      await _recordPublished(
+        attemptToken,
+        file.fileId,
+        length,
+        digest,
+        identity: published.record.identity,
+        sourceVersion: published.record.sourceVersion,
+        targetModifiedUs: targetModifiedUs,
+        targetChangedUs: targetChangedUs,
+        sessionToken: sessionToken,
+      );
 
       _log(
         'Saved ${_decryptedChunks > 0 ? 'decrypted $_decryptedChunks chunks' : 'plaintext'}'

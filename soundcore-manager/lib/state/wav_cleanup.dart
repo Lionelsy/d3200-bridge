@@ -10,8 +10,8 @@ import 'export_catalog.dart';
 /// knows about.
 ///
 /// Final `.wav`/`.opus`/`.opus.bin` entries use the catalogue naming rules;
-/// the transient `.wav.part` / `.opus.part` / `.opus.incomplete` names are
-/// inventoried too even though the catalogue rejects them.
+/// the transient `.wav.part[.N]` / `.opus.part[.N]` / `.opus.incomplete`
+/// names are inventoried too even though the catalogue rejects them.
 class WavCleanupEntry {
   const WavCleanupEntry({
     required this.path,
@@ -193,15 +193,16 @@ class WavCleanupPlan {
   final int opusCount;
   final int opusBytes;
 
-  /// Leftover `<id>...opus.incomplete` / `.opus.part` slices. Statistics only:
-  /// they are never WAV-pair candidates. A stale `.opus.part` may be removed by
-  /// the `executePartialCleanup` path; `.opus.incomplete` is never deleted.
+  /// Leftover `<id>...opus.incomplete` / `.opus.part` / `.opus.part.<n>`
+  /// slices. Statistics only: they are never WAV-pair candidates. A stale
+  /// `.opus.part[.n]` may be removed by the `executePartialCleanup` path;
+  /// `.opus.incomplete` is never deleted.
   final int incompleteCount;
   final int incompleteBytes;
 
-  /// Leftover `<id>...wav.part` files written by [OpusWave] before its rename.
-  /// Statistics only in the WAV-pair plan; stale ones may be deleted by the
-  /// separate partial-file cleanup.
+  /// Leftover `<id>...wav.part` / `.wav.part.<n>` files written by [OpusWave]
+  /// before its rename. Statistics only in the WAV-pair plan; stale ones may
+  /// be deleted by the separate partial-file cleanup.
   final int partialWavCount;
   final int partialWavBytes;
 
@@ -287,6 +288,9 @@ class WavCleanup {
   static const int frameDurationMs = 20;
   static const int wavHeaderBytes = 44;
 
+  static final RegExp _wavPartTemp = RegExp(r'\.wav\.part(?:\.\d+)?$');
+  static final RegExp _opusPartTemp = RegExp(r'\.opus\.part(?:\.\d+)?$');
+
   /// Lists the first level of [exportsDirectory] once. Unsupported names,
   /// directories, links and entries whose stat fails are ignored.
   static Future<List<WavCleanupEntry>> entries(
@@ -298,18 +302,19 @@ class WavCleanup {
       if (entity is! File) continue;
       final name = p.basename(entity.path);
       final WavCleanupEntryKind kind;
-      if (name.endsWith('.wav.part')) {
-        // OpusWave writes `<id>.wav.part` before renaming it to the final WAV.
-        // A process kill can leave it behind; the catalogue rules reject the
-        // name, so it is classified before
+      if (_wavPartTemp.hasMatch(name)) {
+        // OpusWave writes `<id>.wav.part` (or a numbered attempt temp) before
+        // renaming it to the final WAV. A process kill can leave it behind;
+        // the catalogue rules reject the name, so it is classified before
         // [ExportCatalog.isSupportedExportPath].
         kind = WavCleanupEntryKind.partialWav;
       } else if (name.endsWith('.opus.incomplete') ||
-          name.endsWith('.opus.part')) {
-        // A partial realtime/pull slice is counted but not a WAV-pair
-        // candidate. A stale `.opus.part` may be removed by the separate
-        // partial cleanup; `.opus.incomplete` is never deleted. The catalogue
-        // rules do not accept either name, so they are classified first.
+          _opusPartTemp.hasMatch(name)) {
+        // A partial realtime/pull slice (or numbered BLE attempt temp) is
+        // counted but not a WAV-pair candidate. A stale `.opus.part[.n]` may
+        // be removed by the separate partial cleanup; `.opus.incomplete` is
+        // never deleted. The catalogue rules do not accept either name, so
+        // they are classified first.
         kind = WavCleanupEntryKind.incompleteOpus;
       } else if (!ExportCatalog.isSupportedExportPath(name)) {
         continue;
@@ -580,23 +585,25 @@ class WavCleanup {
 
   /// The complete names the app itself writes for transient leftovers.
   ///
-  /// `<id>.wav.part` / `<id>.opus.part` come from [OpusWave] / the BLE pull;
-  /// `<id>_<label>.wav.part` is the same conversion after a user rename. The
-  /// whole name is anchored on purpose: [ExportCatalog.fileIdFromPath] only
-  /// reads a leading digit run, so `123abc.wav.part` would otherwise resolve to
-  /// id 123 and be deleted even though the app never writes that name.
+  /// `<id>.wav.part[.n]` / `<id>.opus.part[.n]` come from [OpusWave] / the BLE
+  /// pull (numbered names are the exclusive attempt temps a later attempt takes
+  /// while an older `.part` is still on disk); `<id>_<label>.wav.part[.n]` is
+  /// the same conversion after a user rename. The whole name is anchored on
+  /// purpose: [ExportCatalog.fileIdFromPath] only reads a leading digit run, so
+  /// `123abc.wav.part` would otherwise resolve to id 123 and be deleted even
+  /// though the app never writes that name.
   static final RegExp _deletablePartialName = RegExp(
-    r'^\d+(?:_[^/\\]*)?\.(?:wav|opus)\.part$',
+    r'^\d+(?:_[^/\\]*)?\.(?:wav|opus)\.part(?:\.\d+)?$',
   );
 
   /// Whether [entry] is a leftover this cleanup may delete.
   ///
   /// Only the two transient suffixes with a complete app-written name are
-  /// eligible: `.wav.part` (an `OpusWave` conversion that died before its
-  /// rename) and `.opus.part` (a pull/recording slice).
+  /// eligible: `.wav.part[.n]` (an `OpusWave` conversion that died before its
+  /// rename) and `.opus.part[.n]` (a pull/recording slice or attempt temp).
   /// `.opus.incomplete` is counted but deliberately kept: for a suspicious take
   /// it may be the only local diagnostic copy. A stray name that does not match
-  /// the app's own `<id>[_<label>].<wav|opus>.part` shape is never an
+  /// the app's own `<id>[_<label>].<wav|opus>.part[.n]` shape is never an
   /// app-written leftover and is kept as well.
   static bool isDeletablePartial(WavCleanupEntry entry) =>
       (entry.kind == WavCleanupEntryKind.partialWav ||

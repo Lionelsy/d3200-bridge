@@ -1,5 +1,21 @@
 part of '../recorder_controller.dart';
 
+/// App-written artifact suffixes, longest first, matching the stem rules of
+/// [LocalExportDerivatives] (which keeps its own private copy).
+const List<String> _ownedArtifactSuffixes = <String>[
+  '.opus.incomplete',
+  '.wav.part',
+  '.opus.part',
+  '.opus.bin.ogg',
+  '.ogg',
+  '.wav',
+  '.opus.bin',
+  '.opus',
+];
+final RegExp _ownedOggTempSuffix = RegExp(r'\.ogg\.tmp(?:\.\d+)?$');
+final RegExp _ownedOpusPartTempSuffix = RegExp(r'\.opus\.part\.\d+$');
+final RegExp _ownedWavPartTempSuffix = RegExp(r'\.wav\.part\.\d+$');
+
 extension _RecorderControllerLocalLibrary on RecorderController {
   Future<void> _loadPersistedTranscripts() async {
     _transcriptsLoadPending = true;
@@ -307,6 +323,14 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       p.join(p.dirname(exactPath), '$fileId.ogg'),
       p.join(p.dirname(exactPath), '$fileId.opus.bin'),
     };
+    // The old audio/sidecars were moved to quarantine or deleted by the fresh
+    // open; records of paths that no longer exist must not outlive them.
+    for (final path in oldPaths) {
+      if (FileSystemEntity.typeSync(path, followLinks: false) ==
+          FileSystemEntityType.notFound) {
+        _exportProvenance.forget(path);
+      }
+    }
     bool isOldSidecar(String path) =>
         oldPaths.contains(path) && p.basename(path) != '$fileId.opus';
     if (_transcriptsLoadPending) {
@@ -364,6 +388,9 @@ extension _RecorderControllerLocalLibrary on RecorderController {
   /// row is dropped *before* the existence check: a file that already vanished
   /// must not keep a phantom row that claims the new take has a local copy.
   Future<void> _quarantineStaleExport(String path) async {
+    // Forgotten before the existence check: a path that already vanished must
+    // not keep a provenance record claiming it is still a local copy.
+    _exportProvenance.forget(path);
     _wavArtifactEpochs.remove(path);
     _replaceExportedPaths(exportedPaths.where((listed) => listed != path));
     try {
@@ -372,14 +399,22 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       final dir = await _localExportDirectory();
       final quarantine = Directory(p.join(dir.path, '.quarantine'));
       await quarantine.create(recursive: true);
-      final target = p.join(
+      final base = p.basename(path);
+      var micros = DateTime.now().microsecondsSinceEpoch;
+      var target = p.join(
         quarantine.path,
-        quarantinedExportFileName(
-          p.basename(path),
-          null,
-          DateTime.now().microsecondsSinceEpoch,
-        ),
+        quarantinedExportFileName(base, null, micros),
       );
+      // Quarantined bytes are never overwritten: a second artifact quarantined
+      // in the same microsecond takes the next free name.
+      while (FileSystemEntity.typeSync(target, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        micros++;
+        target = p.join(
+          quarantine.path,
+          quarantinedExportFileName(base, null, micros),
+        );
+      }
       await file.rename(target);
     } catch (error) {
       debugPrint('[Exports] stale export quarantine failed: $error');
@@ -820,12 +855,18 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     if (name.endsWith('.opus.bin')) return false;
     final facts = _localFileFactsFor(path, fresh: true);
     if (facts == null) return false;
-    return _matchesExactLocalCopy(
+    if (!_matchesExactLocalCopy(
       name: name,
       length: facts.length,
       wavDurationMs: facts.wavDurationMs,
       file: file,
-    );
+    )) {
+      return false;
+    }
+    // Exact bytes are necessary but not sufficient: the current recorder must
+    // own them (a copy of another device, or an unowned legacy file while two
+    // devices are known, is not this device's saved copy).
+    return _exportOwnedByCurrentDevice(path, facts);
   }
 
   Future<Directory> _localExportDirectory() => AppPaths.exportsDirectory();
@@ -844,6 +885,11 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     localLibraryLoadFailed = false;
     if (notify) notifyListeners();
     try {
+      // Ownership, pruning and legacy adoption are only meaningful once the
+      // index and the persisted device have settled; a scan started earlier
+      // waits instead of guessing which recorder owns the library.
+      await _exportProvenanceLoaded;
+      await _persistedDeviceLoaded;
       final dir = await _localExportDirectory();
       if (!await dir.exists()) {
         // Nothing under the export directory can still exist; keeping the old
@@ -854,6 +900,7 @@ extension _RecorderControllerLocalLibrary on RecorderController {
           if (notify) notifyListeners();
           return true;
         }
+        _exportProvenance.pruneMissing(const {});
         _replaceExportedPaths(const []);
         _installMissingLocalDirectorySnapshot(dir.path);
         _wavCleanupLabels.clear();
@@ -895,6 +942,15 @@ extension _RecorderControllerLocalLibrary on RecorderController {
         return true;
       }
       final catalogPaths = [...kept, ...paths];
+      // Keep provenance for every path that is still part of the catalogue
+      // (scanned or kept), including paths registered while the listing ran.
+      _exportProvenance.pruneMissing(catalogPaths.toSet());
+      await _adoptLegacyCatalogPaths(catalogPaths);
+      if (_wavCleanupRunning) {
+        localLibraryLoaded = true;
+        if (notify) notifyListeners();
+        return true;
+      }
       _replaceExportedPaths(catalogPaths);
       _installLocalDirectorySnapshot(dir.path, catalogPaths);
       final wavIds = paths
@@ -1105,7 +1161,8 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     }
   }
 
-  /// All first-level App-written names belonging to [id] beside [path].
+  /// All first-level App-written names belonging to [path]/[id] that are the
+  /// same recording as the selected path.
   ///
   /// The scan is deliberately non-recursive: `.quarantine/` and
   /// `.wav-cleanup/` are subdirectories, so their contents can never be
@@ -1113,14 +1170,23 @@ extension _RecorderControllerLocalLibrary on RecorderController {
   /// stem's labelled derivatives (`<stem>.ogg` etc.), so the set does not
   /// depend on which names happened to exist during the listing.
   ///
+  /// Identity filter: the selected path and every artifact of its own stem
+  /// always belong to it; another stem's id-owned artifact is removed only
+  /// when it carries the same identity (both legacy/unrecorded, or the same
+  /// recorded identity). A deleted path must never take a differently
+  /// recorded same-id sibling with it.
+  ///
+  /// Also returns [sameIdSupported]: the on-disk first-level files of this id
+  /// with a supported catalogue name seen in the listing (regardless of
+  /// identity), so a surviving sibling can become the id's row again after
+  /// its preferred entry was deleted.
+  ///
   /// A directory that cannot be listed throws instead of returning a partial
   /// set: `deleteLocalExports` must refuse the whole batch before it revokes a
   /// claim or deletes anything. It never widens the delete set beyond
   /// [LocalExportDerivatives].
-  Future<Set<String>> _logicalPathsForExplicitDelete(
-    String path,
-    int? id,
-  ) async {
+  Future<({Set<String> candidates, Set<String> sameIdSupported})>
+  _logicalPathsForExplicitDelete(String path, int? id) async {
     final dirPath = p.dirname(path);
     final candidates = <String>{path};
     if (id == null) {
@@ -1130,21 +1196,72 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       // only: an unreadable/missing directory still refuses the whole batch,
       // while a readable one deletes just the selected path.
       await Directory(dirPath).list(followLinks: false).drain<void>();
-      return candidates;
+      return (candidates: candidates, sameIdSupported: const <String>{});
     }
+    final selectedStem = _exportStemForName(p.basename(path), id);
+    final selectedIdentity = _exportIdentityOfPath(path);
+    bool belongsToSelection(String candidate) {
+      if (candidate == path) return true;
+      final stem = _exportStemForName(p.basename(candidate), id);
+      if (stem == null || stem == selectedStem) return true;
+      return selectedIdentity == _exportStemIdentity(dirPath, stem);
+    }
+
+    final sameIdSupported = <String>{};
     await for (final entity in Directory(dirPath).list(followLinks: false)) {
       if (entity is! File) continue;
-      if (LocalExportDerivatives.isOwnedName(p.basename(entity.path), id)) {
-        candidates.add(entity.path);
+      final entityPath = entity.path;
+      if (ExportCatalog.isSupportedExportPath(entityPath) &&
+          ExportCatalog.fileIdFromPath(entityPath) == id) {
+        sameIdSupported.add(entityPath);
       }
+      if (!LocalExportDerivatives.isOwnedName(p.basename(entityPath), id)) {
+        continue;
+      }
+      if (belongsToSelection(entityPath)) candidates.add(entityPath);
     }
     for (final name in LocalExportDerivatives.explicitDeleteNames(
       p.basename(path),
       id,
     )) {
-      candidates.add(p.join(dirPath, name));
+      final candidate = p.join(dirPath, name);
+      if (belongsToSelection(candidate)) candidates.add(candidate);
     }
-    return candidates;
+    return (candidates: candidates, sameIdSupported: sameIdSupported);
+  }
+
+  /// Stem of an App-written artifact name (`<stem>.opus`, `<stem>.wav`, its
+  /// numbered attempt temps and scratch), or null when [name] is not an owned
+  /// artifact of [id]. Mirrors the suffix rules of [LocalExportDerivatives].
+  String? _exportStemForName(String name, int id) {
+    if (!LocalExportDerivatives.isOwnedName(name, id)) return null;
+    for (final suffix in _ownedArtifactSuffixes) {
+      if (name.endsWith(suffix)) {
+        return name.substring(0, name.length - suffix.length);
+      }
+    }
+    final temp =
+        _ownedOggTempSuffix.firstMatch(name) ??
+        _ownedOpusPartTempSuffix.firstMatch(name) ??
+        _ownedWavPartTempSuffix.firstMatch(name);
+    if (temp == null) return null;
+    return name.substring(0, temp.start);
+  }
+
+  /// Recorded identity of [path], or 0 when the path is legacy/unrecorded.
+  int _exportIdentityOfPath(String path) =>
+      _exportProvenance.recordFor(path)?.identity ?? 0;
+
+  /// Identity that owns [stem]: its canonical `.opus` record first, else its
+  /// `.wav` record; an unrecorded stem is legacy (0). Never reads the identity
+  /// of another recording.
+  int _exportStemIdentity(String dirPath, String stem) {
+    final base = p.join(dirPath, stem);
+    final opus = _exportProvenance.recordFor('$base.opus');
+    if (opus != null) return opus.identity;
+    final wav = _exportProvenance.recordFor('$base.wav');
+    if (wav != null) return wav.identity;
+    return 0;
   }
 
   /// Deletes the old stem's `.ogg` cache after a successful rename.
@@ -1163,8 +1280,12 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     // are removed even when the directory cannot be listed. Each delete is
     // best effort: one failure cannot skip the others or fail the rename.
     for (final stem in stems) {
-      await _deleteQuietly(File(p.join(dirPath, '$stem.ogg')));
-      await _deleteQuietly(File(p.join(dirPath, '$stem.ogg.tmp')));
+      final ogg = p.join(dirPath, '$stem.ogg');
+      await _deleteQuietly(File(ogg));
+      if (!File(ogg).existsSync()) _exportProvenance.forget(ogg);
+      final oggTmp = p.join(dirPath, '$stem.ogg.tmp');
+      await _deleteQuietly(File(oggTmp));
+      if (!File(oggTmp).existsSync()) _exportProvenance.forget(oggTmp);
     }
     try {
       await for (final entity in Directory(dirPath).list(followLinks: false)) {
@@ -1174,6 +1295,9 @@ extension _RecorderControllerLocalLibrary on RecorderController {
           (stem) => LocalExportDerivatives.isSidecarForStem(name, stem),
         )) {
           await _deleteQuietly(entity);
+          if (!File(entity.path).existsSync()) {
+            _exportProvenance.forget(entity.path);
+          }
         }
       }
     } on FileSystemException {
@@ -1294,7 +1418,7 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       exportedPaths = ExportCatalog.newestPathsFirst([
         ...exportedPaths,
         ...fresh,
-      ]);
+      ], rank: _exportPathRank);
       localPathsByFileId.clear();
       for (final path in exportedPaths) {
         final id = ExportCatalog.fileIdFromPath(path);
@@ -1305,11 +1429,17 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       // assert is per-session, not per-slice.
       _debugAssertLocalPathIndex();
     }
-    _localDurations.removeWhere((path, _) => !live.contains(path));
+    _localDurations.removeWhere(
+      (path, _) =>
+          !live.contains(path) && !_preservedExportPaths.contains(path),
+    );
     // Dropped from the catalogue means deleted, renamed or quarantined; drop
     // its cached facts too. A path that is still listed keeps its entry and is
     // re-validated by length+mtime on every use.
-    _localFileFacts.removeWhere((path, _) => !live.contains(path));
+    _localFileFacts.removeWhere(
+      (path, _) =>
+          !live.contains(path) && !_preservedExportPaths.contains(path),
+    );
     _invalidateAllLocalFacts();
     // Keep the cached local size fresh without blocking the caller.
     _scheduleLocalStorageRefresh();
@@ -1386,12 +1516,14 @@ extension _RecorderControllerLocalLibrary on RecorderController {
   ///
   /// [takeToken] tags a live final's conversion with the take that owns the
   /// bytes. It is deliberately optional: offline pulls carry no identity and
-  /// keep their historical behaviour. Both the token and the source file id's
-  /// fresh-open epoch (see
-  /// [RealtimeBleStream.freshOpenEpochForFile]) are captured before any await
-  /// and re-checked after the last one, so a WAV made from a previous take's
-  /// bytes is quarantined instead of registered — it can never become the reused
-  /// id's local copy or beat its `.opus` in the catalogue. The old bytes are
+  /// keep their historical behaviour. The take token, the source file id's
+  /// fresh-open epoch (see [RealtimeBleStream.freshOpenEpochForFile]) and the
+  /// `.opus` source record `(identity, sourceVersion, sourceBytes)` are all
+  /// captured before the first await and re-checked after the last one. A WAV
+  /// whose captured source is no longer the current `.opus` version (another
+  /// take, a resumed append, a same-length replacement recording) is
+  /// quarantined instead of registered — it can never become the preferred
+  /// artifact or beat the complete `.opus` in the catalogue. The old bytes are
   /// kept: quarantine renames, it never deletes.
   Future<String> _convertExportToWav(
     String path, {
@@ -1404,14 +1536,36 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     final id = ExportCatalog.fileIdFromPath(path);
     final wavPath = '${path.substring(0, path.length - '.opus'.length)}.wav';
     final startEpoch = id == null ? 0 : _realtime.freshOpenEpochForFile(id);
-    // Re-read live state, never a cached copy: the epoch lives in the stream
-    // and the owner may have been replaced by a newer take.
-    bool stillCurrent() {
-      if (id == null) return true;
-      if (_realtime.freshOpenEpochForFile(id) != startEpoch) return false;
-      if (takeToken == null) return true;
-      return !(_realtime.hasTakeTokenForFile(id) &&
-          _realtime.takeTokenForFile(id) != takeToken);
+    // Capture the source recording before the first await: a conversion may
+    // publish only while the `.opus` it read is still the current version.
+    final source = _exportProvenance.recordFor(path);
+    final capturedIdentity = source?.identity ?? 0;
+    final capturedVersion = source?.sourceVersion ?? 1;
+    var capturedBytes = source?.sourceBytes ?? 0;
+    if (source == null) {
+      try {
+        capturedBytes = File(path).lengthSync();
+      } catch (_) {
+        capturedBytes = 0;
+      }
+    }
+    // Re-read live state and provenance, never a cached copy: the epoch lives
+    // in the stream, the owner may have been replaced by a newer take, and the
+    // source version advances as soon as a resumed take appends frames.
+    bool stillCurrent(ExportProvenanceRecord? now) {
+      if (id != null) {
+        if (_realtime.freshOpenEpochForFile(id) != startEpoch) return false;
+        if (takeToken != null &&
+            _realtime.hasTakeTokenForFile(id) &&
+            _realtime.takeTokenForFile(id) != takeToken) {
+          return false;
+        }
+      }
+      if (capturedIdentity == 0) return now == null || now.identity == 0;
+      return now != null &&
+          now.identity == capturedIdentity &&
+          now.sourceVersion == capturedVersion &&
+          now.sourceBytes == capturedBytes;
     }
 
     if (takeToken != null) {
@@ -1424,7 +1578,14 @@ extension _RecorderControllerLocalLibrary on RecorderController {
         return path;
       }
     }
-    await _settleStaleConversion(path, startEpoch, takeToken);
+    await _settleStaleConversion(
+      path,
+      startEpoch,
+      takeToken,
+      capturedIdentity,
+      capturedVersion,
+      capturedBytes,
+    );
     final existing = _wavConversions[path];
     final ownsConversion = existing == null;
     if (ownsConversion &&
@@ -1438,21 +1599,47 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       await _quarantineStaleExport(wavPath);
     }
     final conversion =
-        existing ?? _WavConversion(_wavConverter(path), startEpoch, takeToken);
+        existing ??
+        _WavConversion(
+          _wavConverter(path),
+          startEpoch,
+          takeToken,
+          identity: capturedIdentity,
+          sourceVersion: capturedVersion,
+          sourceBytes: capturedBytes,
+        );
     if (ownsConversion) {
       _wavConversions[path] = conversion;
     }
     try {
       final producedPath = await conversion.future;
-      if (!stillCurrent()) {
-        // The file id was reused while this conversion ran: the WAV describes
-        // the previous take's bytes. Keep it out of the live catalogue
+      final currentRecord = _exportProvenance.recordFor(path);
+      if (!stillCurrent(currentRecord)) {
+        // The source this conversion read is no longer the current `.opus`
+        // version (same-length replacement, resumed append, another take):
+        // the WAV describes superseded bytes. Keep it out of the catalogue
         // (quarantine, never delete the only derived copy).
         await _quarantineStaleExport(producedPath);
         return path;
       }
+      // Record which source version the WAV was converted from, so rank only
+      // prefers it while that source is still current.
+      final basis = capturedIdentity == 0 ? (currentRecord ?? source) : source;
+      _recordConvertedDerivative(
+        producedPath,
+        basis: basis,
+        identity: capturedIdentity,
+        sourceVersion: capturedVersion,
+        sourceBytes: capturedBytes,
+      );
+      // Re-rank the catalogue: a current WAV ties its `.opus` and wins the
+      // tie, while a stale or absent WAV leaves the `.opus` preferred.
+      _replaceExportedPaths(
+        register
+            ? <String>[...exportedPaths, producedPath]
+            : exportedPaths.toList(),
+      );
       if (register) {
-        _registerExportedPaths([producedPath]);
         if (_errorSource == M.preparePlaybackFailed ||
             (_errorSource == null &&
                 errorMessage == '无法准备播放，录音已保留，请重试')) {
@@ -1499,21 +1686,137 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     }
   }
 
+  /// Records which source version a converted WAV came from.
+  ///
+  /// The source `.opus` record is never re-read here: a conversion is only
+  /// current against the `(identity, sourceVersion, sourceBytes)` captured
+  /// before its first await, and rank compares the WAV record against exactly
+  /// those values. An invalid derivative is skipped — `sourceBytes <= 0` or
+  /// `bytes <= 0` would make the whole persisted index fail validation.
+  void _recordConvertedDerivative(
+    String producedPath, {
+    required ExportProvenanceRecord? basis,
+    required int identity,
+    required int sourceVersion,
+    required int sourceBytes,
+  }) {
+    if (sourceBytes <= 0) return;
+    LocalFileFingerprint? fingerprint;
+    try {
+      final length = File(producedPath).lengthSync();
+      if (length > 0) {
+        fingerprint = LocalFileFingerprint.capture(
+          producedPath,
+          expectedLength: length,
+        );
+      }
+    } catch (_) {
+      fingerprint = null;
+    }
+    if (fingerprint == null) return;
+    try {
+      _exportProvenance.recordDerivative(
+        path: producedPath,
+        origin: basis?.origin ?? ExportOrigin.legacy,
+        identity: identity,
+        sourceVersion: sourceVersion,
+        sourceBytes: sourceBytes,
+        deviceId: basis?.deviceId,
+        bytes: fingerprint.length,
+        modifiedUs: fingerprint.modifiedUs,
+        changedUs: fingerprint.changedUs,
+        sampleDigest: fingerprint.sampleDigest,
+      );
+    } on ArgumentError {
+      // Never write an invalid record.
+    }
+  }
+
+  /// Drops derivatives whose source version is no longer current after the
+  /// `.opus` of [fileId] advanced.
+  ///
+  /// Demote-only: re-ranking the catalogue moves a stale same-take `<id>.wav`
+  /// out of the preferred slot at once while leaving its bytes on disk. Moving
+  /// it here would discard the `_wavArtifactEpochs` proof that lets the next
+  /// conversion overwrite it in place; that conversion refreshes its record.
+  void _onSourceVersionAdvanced(int fileId) {
+    _replaceExportedPaths(exportedPaths.toList());
+  }
+
+  /// Advances the source version of a resumed live take on its first appended
+  /// frame.
+  ///
+  /// The record was checkpointed at the pause edge, so the first active state
+  /// whose received count exceeds its source bytes proves the `.opus` grew.
+  /// One bump per active episode: continuous growth afterwards keeps the
+  /// version until the take pauses again. Fresh opens never bump.
+  void _advanceResumedLiveSourceVersion(RealtimeStreamState s) {
+    final path = s.path;
+    if (!s.active) {
+      if (path != null) {
+        _resumedSourceBumpedPaths.remove(path);
+      } else {
+        _resumedSourceBumpedPaths.clear();
+      }
+      return;
+    }
+    if (!s.resumedSession) {
+      if (path != null) _resumedSourceBumpedPaths.remove(path);
+      return;
+    }
+    final id = s.fileId;
+    if (path == null || id == null || id < 0) return;
+    final record = _exportProvenance.recordFor(path);
+    if (record == null ||
+        record.origin != ExportOrigin.live ||
+        record.liveToken != s.takeToken ||
+        _liveRecordEpochs[path] != _realtime.freshOpenEpochForFile(id)) {
+      return;
+    }
+    if (s.bytesReceived <= record.sourceBytes) return;
+    if (!_resumedSourceBumpedPaths.add(path)) return;
+    final fingerprint = LocalFileFingerprint.capture(
+      path,
+      expectedLength: s.bytesReceived,
+    );
+    // A lagging disk leaves the record uncheckpointed (0/0, empty digest),
+    // which the live-append ownership branch accepts until the next checkpoint.
+    _exportProvenance.advanceSourceVersion(
+      path: path,
+      sourceBytes: s.bytesReceived,
+      modifiedUs: fingerprint?.modifiedUs,
+      changedUs: fingerprint?.changedUs,
+      sampleDigest: fingerprint?.sampleDigest,
+    );
+    _onSourceVersionAdvanced(id);
+  }
+
   /// Serialises a conversion behind one that ran for different bytes.
   ///
-  /// A matching epoch *and* token is the same take continuing (pause/resume):
-  /// its conversion is shared, not restarted. Anything else waits for the
-  /// previous conversion to settle — its post-check, quarantine and
-  /// registration have all finished — so this one cannot read, delete or
-  /// rename over a path that writer still owns.
+  /// A matching epoch, token, identity, source version and source byte count
+  /// is the same take continuing on the same source version (pause/resume):
+  /// its conversion is shared, not restarted. Anything else — including a
+  /// different source version or length of the same take — waits for the
+  /// previous conversion to settle, so its post-check, quarantine and
+  /// registration have all finished and this one cannot read, delete or rename
+  /// over a path that writer still owns.
   Future<void> _settleStaleConversion(
     String path,
     int startEpoch,
     int? takeToken,
+    int identity,
+    int sourceVersion,
+    int sourceBytes,
   ) async {
     final running = _wavConversions[path];
     if (running == null) return;
-    if (running.epoch == startEpoch && running.token == takeToken) return;
+    if (running.epoch == startEpoch &&
+        running.token == takeToken &&
+        running.identity == identity &&
+        running.sourceVersion == sourceVersion &&
+        running.sourceBytes == sourceBytes) {
+      return;
+    }
     await running.settled.future;
   }
 
@@ -1555,12 +1858,18 @@ extension _RecorderControllerLocalLibrary on RecorderController {
         wavDurationMs: candidate.wavDurationMs,
         file: file,
       );
-      if (matches(facts)) return true;
+      if (matches(facts) && _exportOwnedByCurrentDevice(path, facts)) {
+        return true;
+      }
       if (fresh) continue;
       final normalized = p.normalize(p.absolute(path));
       if (!_localFactsRecheckedCandidates.add(normalized)) continue;
       facts = _verifyLocalFileFactsNow(path);
-      if (facts != null && matches(facts)) return true;
+      if (facts != null &&
+          matches(facts) &&
+          _exportOwnedByCurrentDevice(path, facts)) {
+        return true;
+      }
     }
     return false;
   }

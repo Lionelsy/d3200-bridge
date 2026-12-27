@@ -89,8 +89,16 @@ class ExportCatalog {
   }
 
   /// One local row per recording, ordered by the timestamp-shaped file id.
-  static List<String> newestPathsFirst(Iterable<String> paths) {
+  ///
+  /// When [rank] is supplied, a higher rank wins for the same id and equal
+  /// ranks fall back to the historical preference; without it the fold is
+  /// exactly the historical one.
+  static List<String> newestPathsFirst(
+    Iterable<String> paths, {
+    int Function(String path)? rank,
+  }) {
     final byId = <int, String>{};
+    final ranks = <String, int>{};
     final withoutId = <String>{};
     for (final path in paths) {
       final id = fileIdFromPath(path);
@@ -98,13 +106,30 @@ class ExportCatalog {
         withoutId.add(path);
         continue;
       }
+      final candidateRank = rank == null ? 0 : rank(path);
       final current = byId[id];
-      if (current == null || _prefer(path, current)) byId[id] = path;
+      if (current == null ||
+          (rank != null
+              ? _preferRanked(path, candidateRank, current, ranks[current]!)
+              : _prefer(path, current))) {
+        byId[id] = path;
+        if (rank != null) ranks[path] = candidateRank;
+      }
     }
 
     final ids = byId.keys.toList()..sort((a, b) => b.compareTo(a));
     final fallback = withoutId.toList()..sort((a, b) => b.compareTo(a));
     return [...ids.map((id) => byId[id]!), ...fallback];
+  }
+
+  static bool _preferRanked(
+    String candidate,
+    int candidateRank,
+    String current,
+    int currentRank,
+  ) {
+    if (candidateRank != currentRank) return candidateRank > currentRank;
+    return _prefer(candidate, current);
   }
 
   static List<OfflineFileEntry> unexportedNewestFirst(
