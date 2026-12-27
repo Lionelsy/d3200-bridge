@@ -251,8 +251,10 @@ void main() {
       await _seedCandidate(c, ble, id);
       await _drainStaleInventory(const Duration(milliseconds: 160));
       c.files = [_entry(id, frames: 3)];
-      // The device did delete the file: every post-delete inventory is empty.
-      ble.deviceFiles.remove(id);
+      // The device lists the file until the delete write lands and removes it
+      // then (the fake's `removeFileOnDelete`): every post-delete inventory is
+      // empty.
+      expect(ble.deviceFiles, {id: 60});
       final listBefore = ble.listRequestCount;
 
       await _until(
@@ -308,11 +310,10 @@ void main() {
         c.files.firstWhere((entry) => entry.fileId == id).payloadBytes,
         480,
       );
-      // Another device file remains, so the inventory is non-empty and its
-      // omission of `id` is immediate evidence.
-      ble.deviceFiles
-        ..remove(id)
-        ..[_newFileId()] = 60;
+      // Another device file remains once the delete write has removed `id`,
+      // so the confirmation inventory is non-empty and its omission of `id` is
+      // immediate evidence.
+      ble.deviceFiles[_newFileId()] = 60;
       final listBefore = ble.listRequestCount;
 
       await _until(
@@ -322,8 +323,14 @@ void main() {
       );
       expect(
         ble.listRequestCount - listBefore,
-        1,
-        reason: 'no second inventory generation is needed for non-empty lists',
+        // One generation supplies the manifest the write is authorised by
+        // (it is requested after `done`, never read from `files`), then the
+        // confirmation takes exactly one: no second generation is needed for
+        // non-empty lists.
+        2,
+        reason:
+            'one evidence generation before the write, then a single '
+            'confirmation generation',
       );
       expect(c.files.map((f) => f.fileId), isNot(contains(id)));
     },
@@ -893,8 +900,10 @@ void main() {
     await c.retryPendingDeviceDeletes();
     expect(c.pendingDeviceDeleteCount, 1, reason: 'still held');
 
-    // The manifest now arrives (byte-exact).
+    // The manifest now arrives (byte-exact). No inventory is requested here:
+    // only a pass of the re-armed ladder asks the device for it.
     c.files = [_entry(id, frames: 3)];
+    ble.deviceFiles[id] = 60;
 
     await _until(
       () => c.pendingDeviceDeleteCount == 0 && ble.deleteCount(id) >= 1,
@@ -933,9 +942,11 @@ void main() {
     );
     expect(ble.deleteCount(id), 0, reason: 'never delete a live file');
 
-    // The manifest is ready, and the device file is still present. No
-    // list/trigger may fire before idle: the inventory request that status 0
-    // issues is refused, so a completed list cannot stand in for the trigger.
+    // The device file is still present and the device would list it. No
+    // list/trigger may fire before idle, and the inventory request that status
+    // 0 issues is refused: a completed list cannot stand in for the trigger.
+    // Only the evidence generation the flush itself requests after the
+    // recording→idle transition is answered.
     c.files = [_entry(id, frames: 3)];
     ble.deviceFiles[id] = 60;
     ble.rejectListsUntilDelete = true;
@@ -946,8 +957,15 @@ void main() {
       reason: 'the exhausted ladder must not fire on its own before idle',
     );
 
+    final listBefore = ble.listRequestCount;
     ble.emitStatus(0);
     await _until(() => !c.recording, reason: 'device confirmed stop');
+    await _until(
+      () => ble.listRequestCount > listBefore,
+      reason: 'the status-0 inventory request was issued and refused',
+    );
+    expect(ble.deleteCount(id), 0);
+    ble.rejectListsUntilDelete = false;
 
     await _until(
       () => c.pendingDeviceDeleteCount == 0 && ble.deleteCount(id) >= 1,

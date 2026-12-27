@@ -192,6 +192,11 @@ extension _RecorderControllerDeviceDelete on RecorderController {
       opusExists = file.existsSync();
       if (opusExists) opusLength = file.lengthSync();
     } catch (_) {}
+    // The pre-check may only *reject* on trustworthy data, never authorise:
+    // it reads the most recent verified inventory, whatever its age, so a
+    // file the device is known to hold with other bytes is never queued. The
+    // manifest that authorises the delete must still come from an inventory
+    // generation that starts after this instant, which none can have yet.
     final facts = DeviceDeleteFacts(
       autoDeleteEnabled: autoDeleteDeviceRecordings,
       hasAppTake: true,
@@ -206,7 +211,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
       integritySuspect: integritySuspect,
       opusExists: opusExists,
       opusLength: opusLength,
-      devicePayloadBytes: _devicePayloadBytesFor(fileId),
+      devicePayloadBytes: _verifiedManifestFor(fileId)?.payloadBytes,
       currentlyRecording: recording || recordingPaused,
       realtimeActive: realtimeState.active,
       fileIdWasPreExisting: appTake.fileIdWasPreExisting,
@@ -258,13 +263,6 @@ extension _RecorderControllerDeviceDelete on RecorderController {
     // `realtimeState` is assigned after this callback, so leave a settle beat
     // before the flush reads it; otherwise the old active stream would hold.
     _scheduleDeviceDeleteFlush();
-  }
-
-  int? _devicePayloadBytesFor(int fileId) {
-    for (final entry in files) {
-      if (entry.fileId == fileId) return entry.payloadBytes;
-    }
-    return null;
   }
 
   /// The policy's local-completeness verdict, computed from the same facts
@@ -490,6 +488,14 @@ extension _RecorderControllerDeviceDelete on RecorderController {
         candidate.writeCompletedElapsed != null) {
       final evidence = await _confirmAutoDeleteWithList(candidate);
       if (_disposed) return const DeviceDeleteRecheckResult.unavailable();
+      if (evidence == _AutoDeleteEvidence.contradicted) {
+        // The device lists a different file under this id than the one whose
+        // delete was written: the intent is revoked, never written again.
+        _revokeContradictedAutoDelete(candidate);
+        return const DeviceDeleteRecheckResult.kept(
+          DeviceDeleteReason.manifestMismatch,
+        );
+      }
       if (evidence != _AutoDeleteEvidence.confirmed) {
         return const DeviceDeleteRecheckResult.unavailable();
       }
@@ -558,13 +564,15 @@ extension _RecorderControllerDeviceDelete on RecorderController {
   /// finished take had already scheduled was silently skipped. The drain gives
   /// those candidates one bounded chance on a device that was just proven
   /// idle, then stops. It never relaxes a delete guard: the normal policy,
-  /// complete-local-copy and exact `payloadBytes` checks are still the only
-  /// way to reach a `1A/10`, and nothing is deleted without the Mac-local copy.
+  /// a verified manifest, the complete-local-copy checks and the wire guard
+  /// (`_AutoDeletePermit`) are still the only way to reach a `1A/10`, and
+  /// nothing is deleted without the Mac-local copy.
   ///
-  /// Freshness is strict: a manifest byte count is used only when a complete
-  /// inventory generation *started after* the candidate's `done`, on the same
-  /// recorder and link. The `1A/0E` single-page path carries no request time,
-  /// so it can never prove that and only holds here.
+  /// The manifest comes from the same verified source as the post-take flush
+  /// (`_verifiedManifestFor`): a complete, non-suspect inventory generation
+  /// that *started after* the candidate's `done`, on the same recorder and
+  /// link. The `1A/0E` single-page path carries no request time, so it can
+  /// never prove that and only holds here.
   Future<void> _drainPendingDeviceDeletesBeforeStart(Duration budget) async {
     if (!autoDeleteDeviceRecordings || _pendingDeviceDeletes.isEmpty) return;
     // Another delete pass already owns the serial lane. Waiting for it would
@@ -603,7 +611,12 @@ extension _RecorderControllerDeviceDelete on RecorderController {
     var candidates = _drainableDeleteCandidates();
     if (candidates.isEmpty) return;
 
-    if (candidates.any((c) => _freshDevicePayloadBytesFor(c) == null)) {
+    bool evidenceMissing() => candidates.any(
+      (c) =>
+          _verifiedManifestFor(c.fileId, notBefore: c.finalizedAtElapsed) ==
+          null,
+    );
+    if (evidenceMissing()) {
       await _requestPreStartInventory(
         startedAt: startedAt,
         budget: budget,
@@ -642,11 +655,14 @@ extension _RecorderControllerDeviceDelete on RecorderController {
             );
             continue;
           }
-          final manifestBytes = _freshDevicePayloadBytesFor(candidate);
-          // No inventory started after this candidate's `done`: hold. The
-          // candidate is retired once `01` succeeds (fail closed: the device
-          // file stays and no delete is written).
-          if (manifestBytes == null) break;
+          final manifest = _verifiedManifestFor(
+            id,
+            notBefore: candidate.finalizedAtElapsed,
+          );
+          // No trustworthy inventory started after this candidate's `done`:
+          // hold. The candidate is retired once `01` succeeds (fail closed:
+          // the device file stays and no delete is written).
+          if (manifest == null) break;
 
           var opusExists = false;
           var opusLength = -1;
@@ -669,7 +685,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
             integritySuspect: candidate.integritySuspect,
             opusExists: opusExists,
             opusLength: opusLength,
-            devicePayloadBytes: manifestBytes,
+            devicePayloadBytes: manifest.payloadBytes,
             // This drain is the `_takeStartInProgress` holder itself; only a
             // real take can block it here.
             currentlyRecording: recording || recordingPaused,
@@ -679,7 +695,10 @@ extension _RecorderControllerDeviceDelete on RecorderController {
           );
           // hold/drop: leave the candidate untouched. A successful `01`
           // retires it; a failed `01` lets the normal flush re-decide.
-          if (RecorderController._deletePolicy.decide(facts) != DeleteDecision.delete) break;
+          if (RecorderController._deletePolicy.decide(facts) !=
+              DeleteDecision.delete) {
+            break;
+          }
           final probeVerdict = await _probeOpusSamples(
             candidate.exactPath,
             fileId: id,
@@ -707,6 +726,30 @@ extension _RecorderControllerDeviceDelete on RecorderController {
             );
             continue;
           }
+          // The probe verified this exact file. Fingerprint it now; the wire
+          // guard re-checks the fingerprint right before the write.
+          final verifiedCopy = LocalFileFingerprint.capture(
+            candidate.exactPath,
+            expectedLength: candidate.bytesReceived,
+          );
+          if (verifiedCopy == null) {
+            _keepDeviceFileWithoutVerifiedCopy(
+              candidate,
+              facts: facts,
+              why:
+                  'the local copy could not be identified after the probe '
+                  '(expected ${candidate.bytesReceived} B)',
+            );
+            continue;
+          }
+          final permit = _AutoDeletePermit(
+            candidate: candidate,
+            deviceId: _currentDeviceId,
+            connectionEpoch: _connectionEpoch,
+            manifestBytes: manifest.payloadBytes,
+            manifestGeneration: manifest.generation,
+            localCopy: verifiedCopy,
+          );
 
           _deviceDeleteConfirmationDepth++;
           try {
@@ -716,9 +759,21 @@ extension _RecorderControllerDeviceDelete on RecorderController {
             final write = await _deleteDeviceFileLocked(
               id,
               allowDuringTakeStart: true,
-              stillValid: () => identical(_pendingDeviceDeletes[id], candidate),
+              autoDeletePermit: permit,
             );
             if (write == null) {
+              final refused = permit.rejection;
+              if (refused != null) {
+                // The wire guard refused the write. A refusal that settles
+                // this candidate is its verdict and the drain moves on; a
+                // changed link or a live take ends the drain.
+                final settled = _settleRejectedAutoDelete(
+                  permit,
+                  facts: facts,
+                );
+                if (settled) continue;
+                break;
+              }
               // A replaced candidate (discarded/reused while queued) must not
               // inherit this write's pending status: keep draining the rest.
               if (!identical(_pendingDeviceDeletes[id], candidate)) continue;
@@ -809,6 +864,11 @@ extension _RecorderControllerDeviceDelete on RecorderController {
                 exactPath: candidate.exactPath,
               );
               stderr.writeln('[MicMode] deleted device file $id before start');
+            } else if (evidence == _AutoDeleteEvidence.contradicted) {
+              // The device lists a different file under this id than the one
+              // the write was authorised for. The intent is revoked here too:
+              // leaving `deleteWritten` set would only retry the write later.
+              _revokeContradictedAutoDelete(candidate, facts: facts);
             } else {
               // Anything else: `deleteWritten` stays set, so the candidate
               // crosses the new take and a later pass re-confirms or re-writes.
@@ -825,6 +885,8 @@ extension _RecorderControllerDeviceDelete on RecorderController {
                   _AutoDeleteEvidence.unusable =>
                     DeviceDeleteReason.listTimeout,
                   _AutoDeleteEvidence.confirmed => DeviceDeleteReason.confirmed,
+                  _AutoDeleteEvidence.contradicted =>
+                    DeviceDeleteReason.manifestMismatch,
                 },
                 localCopyConfirmed: _candidateLocalCopyConfirmed(candidate),
                 deviceId: candidate.deviceId,
@@ -869,23 +931,6 @@ extension _RecorderControllerDeviceDelete on RecorderController {
       )
       .toList(growable: false);
 
-  /// Manifest bytes from the most recent complete inventory generation, or
-  /// null when that generation cannot prove this candidate's file size.
-  int? _freshDevicePayloadBytesFor(_DeleteCandidate candidate) {
-    final evidence = _lastFreshInventory;
-    if (evidence == null) return null;
-    if (evidence.deviceId != _currentDeviceId) return null;
-    if (evidence.connectionEpoch != _connectionEpoch) return null;
-    if (evidence.snapshot.suspect) return null;
-    if (evidence.snapshot.startedAtElapsed <= candidate.finalizedAtElapsed) {
-      return null;
-    }
-    for (final entry in evidence.snapshot.files) {
-      if (entry.fileId == candidate.fileId) return entry.payloadBytes;
-    }
-    return null;
-  }
-
   /// One non-publishing inventory generation for the pre-start drain, bounded
   /// by the caller's remaining budget.
   Future<void> _requestPreStartInventory({
@@ -894,6 +939,11 @@ extension _RecorderControllerDeviceDelete on RecorderController {
     required bool Function() aborted,
   }) async {
     bool timedOut() => _deleteClock.elapsed - startedAt >= budget;
+    bool evidenceMissing(List<_DeleteCandidate> pending) => pending.any(
+      (c) =>
+          _verifiedManifestFor(c.fileId, notBefore: c.finalizedAtElapsed) ==
+          null,
+    );
     // An in-flight generation might already be the fresh one; wait for it
     // within the budget instead of starting behind it (a non-coalescing start
     // would otherwise wait for that run's full timeout).
@@ -904,9 +954,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
       }
       if (!active.done || aborted() || timedOut()) return;
       // That generation may already be the fresh manifest we needed.
-      if (_drainableDeleteCandidates().every(
-        (c) => _freshDevicePayloadBytesFor(c) != null,
-      )) {
+      if (!evidenceMissing(_drainableDeleteCandidates())) {
         return;
       }
     }

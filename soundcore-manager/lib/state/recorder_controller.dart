@@ -55,6 +55,7 @@ import 'device_delete_status.dart';
 import 'device_store.dart';
 import 'export_catalog.dart';
 import 'latest_write_queue.dart';
+import 'local_file_fingerprint.dart';
 import 'local_export_derivatives.dart';
 import 'opus_sample_memory.dart';
 import 'storage_summary.dart';
@@ -78,6 +79,7 @@ part 'recorder_controller/recording_take.dart';
 part 'recorder_controller/recording_live.dart';
 part 'recorder_controller/device_delete.dart';
 part 'recorder_controller/device_delete_flush.dart';
+part 'recorder_controller/device_delete_permit.dart';
 part 'recorder_controller/file_transport.dart';
 part 'recorder_controller/local_library.dart';
 part 'recorder_controller/local_wav_cleanup.dart';
@@ -4154,6 +4156,13 @@ class RecorderController extends ChangeNotifier {
       opusExists = file.existsSync();
       if (opusExists) opusLength = file.lengthSync();
     } catch (_) {}
+    // The manifest comes from the same verified inventory every automatic
+    // delete relies on, never from `files`. This is an explicit request, so
+    // make sure the device inventory is current before deciding.
+    if (_verifiedManifestFor(fileId, notBefore: snapAt) == null) {
+      await _awaitDeleteEvidenceInventory();
+      if (_disposed) return const DeviceDeleteRecheckResult.unavailable();
+    }
     final rebuiltFacts = DeviceDeleteFacts(
       autoDeleteEnabled: autoDeleteDeviceRecordings,
       hasAppTake: snapFacts.hasAppTake,
@@ -4168,7 +4177,10 @@ class RecorderController extends ChangeNotifier {
       integritySuspect: snapFacts.integritySuspect,
       opusExists: opusExists,
       opusLength: opusLength,
-      devicePayloadBytes: _devicePayloadBytesFor(fileId),
+      devicePayloadBytes: _verifiedManifestFor(
+        fileId,
+        notBefore: snapAt,
+      )?.payloadBytes,
       currentlyRecording: false,
       realtimeActive: false,
       fileIdWasPreExisting: snapFacts.fileIdWasPreExisting,
@@ -4301,7 +4313,9 @@ class RecorderController extends ChangeNotifier {
 
   /// Seeds one queued device-delete candidate. [deleteWritten] reproduces the
   /// window where `1A/10` already went out but no confirmation inventory has
-  /// proven the outcome yet.
+  /// proven the outcome yet. [bytesReceived] is the local copy length the
+  /// candidate claims; it defaults to 1 B, and a test that needs a whole-frame
+  /// mirror passes it explicitly.
   @visibleForTesting
   void seedPendingDeviceDeleteForTesting({
     required int fileId,
@@ -4309,12 +4323,13 @@ class RecorderController extends ChangeNotifier {
     bool deleteWritten = false,
     String? deviceId,
     Duration finalizedAtElapsed = Duration.zero,
+    int bytesReceived = 1,
   }) {
     _pendingDeviceDeletes[fileId] = _DeleteCandidate(
       deviceId: deviceId ?? _currentDeviceId,
       fileId: fileId,
       opusPath: opusPath,
-      bytesReceived: 1,
+      bytesReceived: bytesReceived,
       sequenceGaps: 0,
       resumedSession: false,
       integritySuspect: false,
@@ -7015,11 +7030,17 @@ class RecorderController extends ChangeNotifier {
 
   /// Most recent complete inventory generation that can prove a manifest.
   ///
-  /// The pre-start delete drain uses it to require `startedAtElapsed` after the
-  /// candidate's `done`, on the same recorder and link. `1A/0E` single pages and
-  /// direct `files` assignments never update it: they carry no request time, so
-  /// they cannot prove the device listed the file after the take ended.
+  /// This is the only source of a device file manifest for an automatic
+  /// delete (see `_verifiedManifestFor`): the generation must have started
+  /// after the candidate's `done`, on the same recorder and link. `1A/0E`
+  /// single pages and direct `files` assignments never update it: they carry
+  /// no request time, so they cannot prove the device listed the file after
+  /// the take ended.
   _FreshInventory? _lastFreshInventory;
+
+  /// An inventory generation requested for a held auto-delete candidate
+  /// (`deleteConfirmEvidence`) has not settled yet.
+  Future<void>? _deleteEvidenceInventoryInFlight;
 
   /// Read-only test probe for the most recent fresh-inventory evidence.
   ///
@@ -9036,6 +9057,12 @@ class RecorderController extends ChangeNotifier {
   /// Retries queued auto-delete candidates (used by the storage card's
   /// "重试" action). Does not alter the R1a policy; it does restart the hold
   /// ladder, which may already be exhausted from automatic retries.
+  ///
+  /// A candidate held because no verified inventory lists its file asks the
+  /// device for one in that pass. An explicit retry should come back with an
+  /// answer rather than park the candidate again, so the inventory is awaited
+  /// and the pass runs once more on its result — the awaited generation
+  /// re-arms the *timed* flush, which an explicit retry must not wait for.
   Future<void> retryPendingDeviceDeletes() async {
     if (!connected || !_ble.isConnected) return;
     if (!autoDeleteDeviceRecordings || _pendingDeviceDeletes.isEmpty) return;
@@ -9043,6 +9070,10 @@ class RecorderController extends ChangeNotifier {
     _deviceDeleteRetryTimer = null;
     _deviceDeleteRetryAttempts = 0;
     _deviceDeleteDirty = false;
+    await _flushPendingDeviceDeletes();
+    if (!_heldForDeleteEvidence) return;
+    await _awaitDeleteEvidenceInventory();
+    if (_disposed || !connected || !_ble.isConnected) return;
     await _flushPendingDeviceDeletes();
   }
 

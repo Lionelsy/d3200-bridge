@@ -538,7 +538,9 @@ void main() {
       final fileId = _freshFileId();
       ble.deviceFiles[fileId] = 60;
       // First confirmation list after 1A/10 delete ACK times out (unusable).
-      ble.listAnswersRemaining = 0;
+      // The inventories before the write are still answered: the delete is
+      // only authorised by a requested generation that lists the file.
+      ble.muteConfirmationLists = true;
 
       final c = _controller(
         ble,
@@ -570,6 +572,7 @@ void main() {
       // deleted it). Because deleteWritten stayed true, the next retry/flush
       // confirms deletion cleanly instead of sticking in hold forever!
       ble.deviceFiles[999] = 60; // unrelated survivor so list is non-empty
+      ble.muteConfirmationLists = false;
       ble.listAnswersRemaining = 10;
       await _until(
         () =>
@@ -733,6 +736,12 @@ class _FakeBle extends FakeBleServiceBase {
   /// that stops answering page requests (incomplete inventory).
   int listAnswersRemaining = 99;
 
+  /// While true, list requests are left unanswered once a `1A/10` has been
+  /// written: the confirmation of that delete times out, while the inventories
+  /// before the write are still answered.
+  bool muteConfirmationLists = false;
+  bool _deleteWritten = false;
+
   /// Runs after a list request is scheduled; lets a test disconnect mid-list.
   void Function()? onListRequest;
 
@@ -761,7 +770,9 @@ class _FakeBle extends FakeBleServiceBase {
     }
     if (_isListRequest(frame)) {
       listRequestCount++;
-      final answer = listAnswersRemaining > 0;
+      final answer =
+          listAnswersRemaining > 0 &&
+          !(_deleteWritten && muteConfirmationLists);
       if (answer) listAnswersRemaining--;
       final snapshot = Map<int, int>.of(deviceFiles);
       onListRequest?.call();
@@ -778,6 +789,7 @@ class _FakeBle extends FakeBleServiceBase {
     }
     if (_isDelete(frame)) {
       final id = _deleteFileId(frame);
+      _deleteWritten = true;
       final hook = onDeleteWrite;
       if (hook != null) {
         hook(id);

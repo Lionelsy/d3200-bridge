@@ -88,6 +88,13 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
           opusExists = file.existsSync();
           if (opusExists) opusLength = file.lengthSync();
         } catch (_) {}
+        // The device manifest comes from the one verified source every
+        // automatic delete shares. `files` is display state — a generation-less
+        // `1A/0E` page rewrites it at any time — and is never consulted.
+        final manifest = _verifiedManifestFor(
+          id,
+          notBefore: candidate.finalizedAtElapsed,
+        );
         final facts = DeviceDeleteFacts(
           autoDeleteEnabled: autoDeleteDeviceRecordings,
           // A candidate only exists for an App-started, App-stopped take, so
@@ -104,7 +111,7 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
           integritySuspect: candidate.integritySuspect,
           opusExists: opusExists,
           opusLength: opusLength,
-          devicePayloadBytes: _devicePayloadBytesFor(id),
+          devicePayloadBytes: manifest?.payloadBytes,
           // A start's drain window is as blocking as a live take: no delete
           // may be *decided* while the new take's `01` is about to go out.
           currentlyRecording:
@@ -117,18 +124,17 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
           fileIdWasPreExisting: candidate.fileIdWasPreExisting,
           identityUnproven: candidate.identityUnproven,
         );
-        // A delete write already went out, but the published inventory no
-        // longer lists the file (the id was omitted after confirmation).
-        // Confirming it through `DeviceDeletePolicy` would see a missing
-        // manifest entry and hold forever. When the device is idle, resolve it
-        // with one fresh non-publishing inventory generation instead: a
-        // non-empty list omitting the id (or two empty lists) confirms the
-        // deletion; a still-listed id resets the write state; a missing write
+        // A delete write already went out, but the device has not proven the
+        // deletion. Settle it with one fresh non-publishing inventory
+        // generation instead: a non-empty list omitting the id (or two empty
+        // lists) confirms the deletion; a still-listed id is either the very
+        // same file (its write state is reset for a retry) or a different file
+        // under the reused id (the intent is revoked); a missing write
         // completion timestamp retires the candidate fail-closed without ever
         // claiming a deletion. Local completeness is re-verified before the
-        // candidate is marked confirmed.
+        // candidate is marked confirmed. Whatever `files` still shows is not
+        // consulted: it may be a stale row from before the write.
         if (candidate.deleteWritten &&
-            facts.devicePayloadBytes == null &&
             !facts.currentlyRecording &&
             !facts.realtimeActive) {
           if (candidate.writeCompletedElapsed == null) {
@@ -265,6 +271,9 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
               );
               unawaited(_requestFileList('deleteResync', coalesce: false));
               break;
+            case _AutoDeleteEvidence.contradicted:
+              _revokeContradictedAutoDelete(candidate, facts: facts);
+              break;
             case _AutoDeleteEvidence.retryList:
               _recordDeviceDeleteStatus(
                 fileId: id,
@@ -365,11 +374,20 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
             exactPath: candidate.exactPath,
           );
           stderr.writeln('[MicMode] hold device file $id: retry later');
+          // Held for its manifest while the device is idle: ask the device for
+          // an inventory generation that can supply it. Nothing here trusts a
+          // row `files` may already show.
+          if (manifest == null &&
+              !facts.currentlyRecording &&
+              !facts.realtimeActive) {
+            _requestDeleteEvidenceInventory();
+          }
           continue;
         }
         // A bounded Opus sample probe gates the destructive write. It runs
         // once per unwritten candidate; a written delete only needs the
         // inventory confirmation below.
+        _AutoDeletePermit? permit;
         if (!candidate.deleteWritten) {
           final verdict = await _probeOpusSamples(
             candidate.exactPath,
@@ -398,6 +416,31 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
             );
             continue;
           }
+          // The probe verified this exact file. Fingerprint it now, while
+          // nothing else has run: the wire guard re-checks the fingerprint
+          // right before the write, after the ACK quiet window and the queue.
+          final verifiedCopy = LocalFileFingerprint.capture(
+            candidate.exactPath,
+            expectedLength: candidate.bytesReceived,
+          );
+          if (verifiedCopy == null) {
+            _keepDeviceFileWithoutVerifiedCopy(
+              candidate,
+              facts: facts,
+              why:
+                  'the local copy could not be identified after the probe '
+                  '(expected ${candidate.bytesReceived} B)',
+            );
+            continue;
+          }
+          permit = _AutoDeletePermit(
+            candidate: candidate,
+            deviceId: _currentDeviceId,
+            connectionEpoch: _connectionEpoch,
+            manifestBytes: manifest!.payloadBytes,
+            manifestGeneration: manifest.generation,
+            localCopy: verifiedCopy,
+          );
         }
         // The write and its evidence share one manual-delete window: the
         // ACK carries no fileId, so the generic "文件已删除" handler and its
@@ -412,9 +455,17 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
             if (!identical(_pendingDeviceDeletes[id], candidate)) continue;
             final write = await _deleteDeviceFileLocked(
               id,
-              stillValid: () => identical(_pendingDeviceDeletes[id], candidate),
+              autoDeletePermit: permit!,
             );
             if (write == null) {
+              final refused = permit.rejection;
+              if (refused != null) {
+                // The wire guard re-checked the permit and refused the write.
+                // What that means for the candidate depends on why.
+                final settled = _settleRejectedAutoDelete(permit, facts: facts);
+                if (!settled) retryNeeded = true;
+                continue;
+              }
               retryNeeded = true;
               _recordDeviceDeleteStatus(
                 fileId: id,
@@ -508,7 +559,8 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
               notifyListeners();
               break;
             case _AutoDeleteEvidence.present:
-              // The device still lists the file: write again on the retry.
+              // The device still lists the file, with the verified bytes:
+              // write again on the retry.
               candidate.deleteWritten = false;
               candidate.emptyListConfirmations = 0;
               retryNeeded = true;
@@ -526,6 +578,9 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
               stderr.writeln(
                 '[MicMode] device file $id still present: retry later',
               );
+              break;
+            case _AutoDeleteEvidence.contradicted:
+              _revokeContradictedAutoDelete(candidate, facts: facts);
               break;
             case _AutoDeleteEvidence.retryList:
               // One complete empty inventory is weaker evidence than a
@@ -587,6 +642,9 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
   /// only trusted twice (a device that is still committing/rebooting can
   /// return an empty page that proves nothing). Returns [_AutoDeleteEvidence]
   /// so the caller never treats "not yet provable" as a deletion.
+  ///
+  /// The generation must belong to the recorder and link the write went out
+  /// on, like every other manifest an automatic delete relies on.
   Future<_AutoDeleteEvidence> _confirmAutoDeleteWithList(
     _DeleteCandidate candidate,
   ) async {
@@ -607,6 +665,8 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
         snapshot.result != _FileListResult.complete ||
         snapshot.suspect ||
         snapshot.startedAtElapsed <= wroteAt ||
+        snapshot.deviceId != _currentDeviceId ||
+        snapshot.connectionEpoch != _connectionEpoch ||
         // Superseded while we waited: this snapshot describes an older
         // inventory and cannot prove anything about this id.
         snapshot.generation != _fileListGeneration) {
@@ -620,9 +680,17 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
       return _AutoDeleteEvidence.retryList;
     }
     candidate.emptyListConfirmations = 0;
-    return snapshot.files.any((f) => f.fileId == candidate.fileId)
-        ? _AutoDeleteEvidence.present
-        : _AutoDeleteEvidence.confirmed;
+    for (final entry in snapshot.files) {
+      if (entry.fileId != candidate.fileId) continue;
+      // The write was authorised for a device file of exactly the bytes the
+      // Mac holds. The same size means the same file survived the write. Any
+      // other size means the id now names something else — the device reused
+      // or extended it — which a second write could only destroy.
+      return entry.payloadBytes == candidate.bytesReceived
+          ? _AutoDeleteEvidence.present
+          : _AutoDeleteEvidence.contradicted;
+    }
+    return _AutoDeleteEvidence.confirmed;
   }
 
   /// Settle timer between a realtime `done` final and the first delete flush.
@@ -698,10 +766,17 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
   /// enqueued before `0x18/82 01` can never be written after it. The drain
   /// itself passes [allowDuringTakeStart] because it is the lock-holding owner
   /// of that window and must write before `01`.
+  ///
+  /// An automatic delete also passes its [autoDeletePermit]. The arbiter
+  /// evaluates [_deleteWriteStillValid] synchronously when the queued frame
+  /// reaches the head of the wire: that guard is the single commit point of
+  /// every fact the decision relied on. A refused write never reaches the
+  /// device and this returns null with the permit's `rejection` set.
   Future<_DeleteWriteResult?> _deleteDeviceFileLocked(
     int fileId, {
     bool allowDuringTakeStart = false,
     bool Function()? stillValid,
+    _AutoDeletePermit? autoDeletePermit,
   }) async {
     final waiter = Completer<_DeleteAck>();
     _deviceDeleteAckWaiter = waiter;
@@ -709,14 +784,12 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
     try {
       await _writeWire(
         DeviceCommands.deleteFile(fileId),
-        stillValid: () =>
-            (allowDuringTakeStart ||
-                (!_takeStartInProgress &&
-                    !_startRecordInFlight &&
-                    _startAckGate == null &&
-                    !recording &&
-                    !recordingPaused)) &&
-            (stillValid?.call() ?? true),
+        stillValid: () => _deleteWriteStillValid(
+          fileId,
+          allowDuringTakeStart: allowDuringTakeStart,
+          stillValid: stillValid,
+          permit: autoDeletePermit,
+        ),
       );
     } catch (error) {
       stderr.writeln('[Delete] write $fileId failed: $error');

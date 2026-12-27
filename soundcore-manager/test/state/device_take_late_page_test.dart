@@ -651,7 +651,7 @@ void main() {
       '页仍 kick 且 realtimeFlag=1', () async {
     final ble = _LatePageBle()..holdListReplies = true;
     final store = await _identityStore();
-    final c = _controller(ble, store: store);
+    final c = _controller(ble, store: store, autoDelete: false);
     final p = await _runP1Prelude(ble, c, store);
 
     // ① 无请求 1A/0E 单页 naming A。A 的 id 在 `_runP1Prelude` 里已断言
@@ -754,7 +754,7 @@ void main() {
       '仍能自救开流', () async {
     final ble = _LatePageBle()..holdListReplies = true;
     final store = await _identityStore();
-    final c = _controller(ble, store: store);
+    final c = _controller(ble, store: store, autoDelete: false);
     final p = await _runP1Prelude(ble, c, store);
 
     final idNew = _deviceFileIdNearNow();
@@ -796,7 +796,7 @@ void main() {
   test('⑩ ④：设备 take B 已 live 后，旧单页 trailer=A 不得 supersede', () async {
     final ble = _LatePageBle()..holdListReplies = true;
     final store = await _identityStore();
-    final c = _controller(ble, store: store);
+    final c = _controller(ble, store: store, autoDelete: false);
     final p = await _runP1Prelude(ble, c, store);
 
     // B 走自己的 1A06 live；它与 A 是同一 App-stop 之后的新 take。
@@ -1009,7 +1009,7 @@ void main() {
     final ids = _preStartIdPairNearNow();
     final ble = _LatePageBle()..holdListReplies = true;
     final store = await _identityStore();
-    final c = _controller(ble, store: store);
+    final c = _controller(ble, store: store, autoDelete: false);
     final p = await _runPreStartLedgerPrelude(
       ble,
       c,
@@ -1125,7 +1125,7 @@ void main() {
     final ids = _preStartIdPairNearNow();
     final ble = _LatePageBle()..holdListReplies = true;
     final store = await _identityStore();
-    final c = _controller(ble, store: store);
+    final c = _controller(ble, store: store, autoDelete: false);
     final pre = await _runPreStartLedgerPrelude(
       ble,
       c,
@@ -1360,7 +1360,7 @@ void main() {
     final ids = _preStartIdPairAheadOfNow();
     final ble = _LatePageBle()..holdListReplies = true;
     final store = await _identityStore();
-    final c = _controller(ble, store: store);
+    final c = _controller(ble, store: store, autoDelete: false);
     final p = await _runPreStartLedgerPrelude(
       ble,
       c,
@@ -1727,7 +1727,17 @@ void main() {
 
 // ── controller / fake 装配 ───────────────────────────────────────────────
 
-RecorderController _controller(_LatePageBle ble, {TakeIdentityStore? store}) {
+/// [autoDelete] is switched off by the cases that end an App take and then
+/// drive a device-key take through staged inventory pages. The ended take's
+/// delete candidate is held (no staged page lists its file) and asks the
+/// device for evidence generations; this file neither stages nor releases
+/// those, so they would take the place of the pages under test. Those cases
+/// are about late pages and the cold-start arm, not about the auto-delete.
+RecorderController _controller(
+  _LatePageBle ble, {
+  TakeIdentityStore? store,
+  bool autoDelete = true,
+}) {
   final controller = RecorderController(
     loadPersistedState: false,
     opusSampleProbe: (_) async => OpusSampleVerdict.ok,
@@ -1744,6 +1754,7 @@ RecorderController _controller(_LatePageBle ble, {TakeIdentityStore? store}) {
   controller
     // 只影响“暂停/断连后补拉离线文件”，不影响当前 take 的实时流。
     ..autoRealtime = false
+    ..autoDeleteDeviceRecordings = autoDelete
     ..encryptReady = true
     ..connected = true
     ..phase = AppPhase.ready;

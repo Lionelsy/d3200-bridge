@@ -1310,7 +1310,12 @@ void main() {
       test(
         'a resume write ${failResume ? 'failure' : 'superseded by a stop proof'} reschedules pending auto deletes',
         () async {
-          final ble = _newBle()..answerListRequests = false;
+          // The device answers the inventory a held candidate asks for: the
+          // seeded candidate (160 B listed, a 1 B local copy) only leaves the
+          // pending list once a requested generation proves the listed size —
+          // as a finalize-tail claim, never as a delete — after the resume
+          // start window.
+          final ble = _newBle();
           final c = _controller(
             ble,
             autoDelete: true,
@@ -2704,7 +2709,11 @@ void main() {
         addTearDown(() {
           if (!store.loadGate.isCompleted) store.loadGate.complete();
         });
-        final ble = _newBle()..answerListRequests = false;
+        // The device answers list requests: the seeded candidate (160 B
+        // listed, a 1 B local copy) only leaves the pending list once a
+        // requested inventory generation proves the listed size — as a
+        // finalize-tail claim, never as a delete.
+        final ble = _newBle();
         final c = _controller(
           ble,
           store: store,
@@ -2724,7 +2733,7 @@ void main() {
         final selfTest = c.startSelfTest();
         await tester.pump();
         expect(c.selfTestState.value.phase, SelfTestPhase.starting);
-        await c.retryPendingDeviceDeletes();
+        await _retryDeletesWhilePumping(tester, c);
         await tester.pump(const Duration(milliseconds: 60));
         expect(c.pendingDeviceDeleteCount, 1);
         expect(ble.deleteCount(id), 0);
@@ -2794,7 +2803,7 @@ void main() {
         expect(ble.startWrites, 1);
         expect(ble.heldStarts, isNotEmpty);
 
-        await c.retryPendingDeviceDeletes();
+        await _retryDeletesWhilePumping(tester, c);
         await tester.pump(const Duration(milliseconds: 60));
         expect(c.pendingDeviceDeleteCount, 1);
         expect(ble.deleteCount(id), 0);
@@ -3008,9 +3017,12 @@ void main() {
 
     test('a busy-device start refusal resumes pending auto deletes', () async {
       final ble = _newBle(probeRecording: null);
-      // Keep the device_info-triggered inventory from rearming the pending
-      // delete independently of the refused start branch under test.
-      ble.answerListRequests = false;
+      // The device answers list requests: the seeded candidate (160 B listed,
+      // a 1 B local copy) only leaves the pending list once a requested
+      // inventory generation proves the listed size — as a finalize-tail claim,
+      // never as a delete. While the probe holds the start window every pass
+      // still holds, so that needs the reschedule of the refused start branch
+      // under test.
       final c = _controller(
         ble,
         autoDelete: true,
@@ -3275,6 +3287,26 @@ Future<({String path, int takeToken})> _seedPendingDeleteCandidate(
 }
 
 Future<void> _pumpReal(Duration duration) => Future<void>.delayed(duration);
+
+/// The storage card's retry action inside a fake-clock test.
+///
+/// An explicit retry waits for the inventory generation a held candidate asked
+/// the device for, and that generation only advances with fake time: pump
+/// until the retry has settled.
+Future<void> _retryDeletesWhilePumping(
+  WidgetTester tester,
+  RecorderController c,
+) async {
+  var settled = false;
+  final retry = c.retryPendingDeviceDeletes().whenComplete(
+    () => settled = true,
+  );
+  for (var i = 0; i < 150 && !settled; i++) {
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+  expect(settled, isTrue, reason: 'the explicit retry settles');
+  await retry;
+}
 
 void _writeTranscriptsJson(Map<String, dynamic> data) {
   final file = _root.transcriptsFile;

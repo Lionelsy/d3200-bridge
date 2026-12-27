@@ -570,7 +570,7 @@ class _DeleteCandidate {
   /// Monotonic time this delete intent was created (the realtime `done`, or
   /// the verified offline completion of its finalize tail).
   ///
-  /// The pre-start drain only trusts a manifest byte count observed by an
+  /// Every automatic delete only trusts a manifest byte count observed by an
   /// inventory generation that started *after* this instant: an older
   /// generation may describe the file before the device finalized it, or a
   /// different take that reused the id.
@@ -621,7 +621,21 @@ enum _DeleteAckStatus { ok, rejected, timeout, aborted }
 /// A completed write is not a deletion. The candidate is only cleared when a
 /// list that started after the write finally omits it (or two consecutive
 /// complete empty lists prove the device really has nothing left).
-enum _AutoDeleteEvidence { confirmed, present, unusable, retryList }
+enum _AutoDeleteEvidence {
+  confirmed,
+
+  /// The device still lists the id with exactly the bytes the Mac holds: the
+  /// same file survived the write and may be written again.
+  present,
+
+  /// The device still lists the id, but with other bytes than the file the
+  /// write was authorised for. The id no longer names the verified file, so
+  /// the intent is revoked instead of retried.
+  contradicted,
+
+  unusable,
+  retryList,
+}
 
 /// One `1A/10` acknowledgement. The packet carries no fileId, so the serial
 /// lock guarantees there is at most one manual waiter at a time.
@@ -687,6 +701,8 @@ class _FileListSnapshot {
     required this.generation,
     required this.startedAtElapsed,
     required this.suspect,
+    required this.deviceId,
+    required this.connectionEpoch,
   });
 
   final _FileListResult result;
@@ -694,15 +710,33 @@ class _FileListSnapshot {
   final int generation;
   final Duration startedAtElapsed;
   final bool suspect;
+
+  /// Recorder and link the generation was requested on. File ids are only
+  /// unique per recorder and a reconnect may face another take under the same
+  /// id, so a snapshot for another recorder or link is never a manifest.
+  final String? deviceId;
+  final int connectionEpoch;
+}
+
+/// The manifest entry one verified inventory generation lists for a file.
+class _VerifiedManifest {
+  const _VerifiedManifest({
+    required this.generation,
+    required this.payloadBytes,
+  });
+
+  final int generation;
+  final int payloadBytes;
 }
 
 /// A complete inventory generation stamped with the recorder and link that
 /// issued it.
 ///
-/// Only this form is evidence of a device file manifest for the pre-start
-/// delete drain: the generation must have started after the candidate's
-/// `done`, on the same device and connection epoch. The `1A/0E` single-page
-/// path carries no request time, so it never produces one.
+/// Only this form is evidence of a device file manifest for an automatic
+/// delete (post-take flush, pre-start drain and recheck alike): the generation
+/// must be complete and non-suspect, and it must have started after the
+/// candidate's `done`, on the same device and connection epoch. The `1A/0E`
+/// single-page path carries no request time, so it never produces one.
 class _FreshInventory {
   const _FreshInventory({
     required this.snapshot,

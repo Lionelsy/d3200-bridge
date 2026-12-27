@@ -269,14 +269,18 @@ void main() {
     final path = _root.exportPath(id);
     File(path)
       ..parent.createSync(recursive: true)
-      ..writeAsBytesSync(const [1]);
-    // A zero-size manifest cannot trigger the finalize-tail offline pull, so
-    // the flush settles on a plain kept decision while preserving the seeded
-    // zero timestamp in its snapshot.
-    c.files = [OfflineFileEntry(fileId: id, sizeBytes: 0)];
+      ..writeAsBytesSync(List<int>.filled(4 * _frameBytes, 0x11));
+    // A manifest shorter than the local copy cannot trigger the finalize-tail
+    // offline pull, so the flush settles on a plain kept decision while
+    // preserving the seeded zero timestamp in its snapshot. The row is display
+    // state only: the decision needs the device to list that same manifest in
+    // the inventory the held candidate asks for.
+    c.files = [_entry(id, frames: 3)];
+    ble.listEntries = {id: 3 * OfflineFileEntry.listUnitsPerFrame};
     c.seedPendingDeviceDeleteForTesting(
       fileId: id,
       opusPath: path,
+      bytesReceived: 4 * _frameBytes,
       finalizedAtElapsed: Duration.zero,
     );
 

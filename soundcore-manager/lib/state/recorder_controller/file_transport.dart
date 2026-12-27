@@ -488,6 +488,8 @@ extension _RecorderControllerFileTransport on RecorderController {
         generation: _fileListGeneration,
         startedAtElapsed: _deleteClock.elapsed,
         suspect: true,
+        deviceId: _currentDeviceId,
+        connectionEpoch: _connectionEpoch,
       );
     }
     return run.completer.future;
@@ -680,6 +682,8 @@ extension _RecorderControllerFileTransport on RecorderController {
         generation: run.generation,
         startedAtElapsed: run.startedAtElapsed,
         suspect: run.suspect,
+        deviceId: run.deviceId,
+        connectionEpoch: run.connectionEpoch,
       );
       if (run.publish) {
         // Every terminal result ends the loading state. Only results that mean
@@ -712,8 +716,8 @@ extension _RecorderControllerFileTransport on RecorderController {
         }
       }
       // Only a complete, non-suspect generation may later supply a manifest to
-      // the pre-start drain. It is stamped with the recorder/link it was issued
-      // on; the drain re-checks both plus `startedAtElapsed`.
+      // an automatic delete. It is stamped with the recorder/link it was issued
+      // on; `_verifiedManifestFor` re-checks both plus `startedAtElapsed`.
       if (result == _FileListResult.complete && !run.suspect) {
         _lastFreshInventory = _FreshInventory(
           snapshot: snapshot,
@@ -727,6 +731,25 @@ extension _RecorderControllerFileTransport on RecorderController {
       if (result == _FileListResult.complete &&
           !run.origin.startsWith('deleteConfirm')) {
         _reschedulePendingDeviceDeletes();
+      } else if (result == _FileListResult.complete &&
+          !run.suspect &&
+          run.origin == _deleteEvidenceOrigin) {
+        // The evidence generation a held candidate asked for is the one
+        // exception, and only when it delivered: it re-arms the flush exactly
+        // once per completed generation, and only for a candidate it actually
+        // supplies a verified manifest to. A failed or unusable generation
+        // leaves the candidate on its own bounded retry ladder.
+        final unblocked = _pendingDeviceDeletes.values.any(
+          (candidate) =>
+              !candidate.deleteWritten &&
+              candidate.deviceId == _currentDeviceId &&
+              _verifiedManifestFor(
+                candidate.fileId,
+                notBefore: candidate.finalizedAtElapsed,
+              ) !=
+              null,
+        );
+        if (unblocked) _reschedulePendingDeviceDeletes();
       }
       // A finalize-tail claim cannot pull while an inventory generation owns
       // the wire; once it settles, retry (the generation may also have just
@@ -1480,9 +1503,11 @@ extension _RecorderControllerFileTransport on RecorderController {
       //
       // It also never updates `_lastFreshInventory`: the frame carries no
       // request time, so it cannot prove the inventory postdates a candidate's
-      // `done`. The pre-start drain therefore only holds on this path. For the
-      // same reason this generation-less page never prunes the cancellation
-      // suppression: it may be one page of a larger list.
+      // `done`. No automatic delete therefore ever trusts what it wrote into
+      // `files` (the re-armed flush only holds until a requested inventory
+      // supplies a verified manifest). For the same reason this generation-less
+      // page never prunes the cancellation suppression: it may be one page of a
+      // larger list.
       if (_activeFileListRun == null && !_deviceDeleteConfirmationActive) {
         stateTouched = true;
         final list = OfflineFileList.parse(p.payload);

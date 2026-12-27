@@ -92,6 +92,7 @@ void main() {
     final fileId = _newFileId();
 
     await _beginTake(c, ble, fileId: fileId, sequences: const [0, 1, 2]);
+    _deviceLists(ble, [_entry(fileId, frames: 3)]);
     c.files = [_entry(fileId, frames: 3)];
     await _finishTake(c, ble);
 
@@ -609,6 +610,7 @@ void main() {
         reason: 'announced App stream $appId',
       );
       await _feed(c, ble, const [0, 1, 2]);
+      _deviceLists(ble, [_entry(staleId, frames: 3), _entry(appId, frames: 3)]);
       c.files = [_entry(staleId, frames: 3), _entry(appId, frames: 3)];
 
       await _finishTake(c, ble);
@@ -662,6 +664,7 @@ void main() {
       reason: 'announced App stream $appId',
     );
     await _feed(c, ble, const [0, 1, 2]);
+    _deviceLists(ble, [_entry(appId, frames: 3)]);
     c.files = [_entry(appId, frames: 3)];
 
     await _finishTake(c, ble);
@@ -697,6 +700,7 @@ void main() {
         reason: 'announced App stream $appId',
       );
       await _feed(c, ble, const [0, 1, 2]);
+      _deviceLists(ble, [_entry(appId, frames: 3)]);
       c.files = [_entry(appId, frames: 3)];
 
       await _finishTake(c, ble);
@@ -713,6 +717,7 @@ void main() {
     final fileId = _newFileId();
 
     await _beginTake(c, ble, fileId: fileId);
+    _deviceLists(ble, [_entry(fileId, frames: 3)]);
     c.files = [_entry(fileId, frames: 3)];
     await _finishTake(c, ble);
 
@@ -771,6 +776,7 @@ void main() {
       reason: 'realtime stream for $fileId',
     );
     await _feed(c, ble, const [0, 1, 2]);
+    _deviceLists(ble, [_entry(fileId, frames: 3)]);
     c.files = [_entry(fileId, frames: 3)];
     await _finishTake(c, ble);
 
@@ -807,6 +813,7 @@ void main() {
     final fileId = _newFileId();
 
     await _beginTake(c, ble, fileId: fileId);
+    _deviceLists(ble, [_entry(fileId, frames: 3)]);
     c.files = [_entry(fileId, frames: 3)];
 
     ble.emitShortDeviceInfoAck();
@@ -953,6 +960,7 @@ void main() {
 
     // The manifest describes the new take only (320 B). Everything is provable
     // for *this* take, so the device file may be deleted.
+    _deviceLists(ble, [_entry(fileId, frames: 2)]);
     c.files = [_entry(fileId, frames: 2)];
     await _finishTake(c, ble);
 
@@ -1089,6 +1097,7 @@ void main() {
     await c.stopRecord();
     ble.emitStatus(0);
     await _until(() => !c.recording, reason: 'second take stopped');
+    _deviceLists(ble, [_entry(secondId, frames: 1)]);
     c.files = [_entry(secondId, frames: 1)];
     c.handleRealtimeStateForTesting(
       RealtimeStreamState(
@@ -1199,6 +1208,7 @@ void main() {
             'a missing manifest entry must never drop or delete the candidate',
       );
 
+      _deviceLists(ble, [_entry(fileId, frames: 3)]);
       c.files = [_entry(fileId, frames: 3)];
       await _until(
         () => ble.deleteCount(fileId) == 1 && c.pendingDeviceDeleteCount == 0,
@@ -1226,6 +1236,7 @@ void main() {
       await _beginTake(c, ble, fileId: fileId);
       // The device claims one frame more than the local copy holds: that is
       // the finalize tail, not a reason to delete the short live mirror.
+      _deviceLists(ble, [_entry(fileId, frames: 4)]);
       c.files = [_entry(fileId, frames: 4)];
       await _finishTake(c, ble);
 
@@ -1299,6 +1310,7 @@ void main() {
     final c = _controller(ble, clock: () => startedAt);
 
     await _beginTake(c, ble, fileId: fileId);
+    _deviceLists(ble, [_entry(fileId, frames: 3)]);
     c.files = [_entry(fileId, frames: 3)];
     await _finishTake(c, ble);
 
@@ -1344,6 +1356,7 @@ void main() {
     final fileId = _newFileId();
 
     await _beginTake(c, ble, fileId: fileId);
+    _deviceLists(ble, [_entry(fileId, frames: 3)]);
     c.files = [_entry(fileId, frames: 3)];
     await _finishTake(c, ble);
     await _until(() => ble.deleteCount(fileId) == 1, reason: 'first delete');
@@ -1591,6 +1604,7 @@ void main() {
             ...'WAVE'.codeUnits,
           ]),
         );
+        _deviceLists(ble, [entry]);
         c.files = [entry];
         await c.refreshLocalFiles();
         expect(
@@ -1970,6 +1984,7 @@ void main() {
 
       // The manifest includes the finalize tail: 15 frames vs a 3-frame
       // mirror. The retry creates the claim and schedules the targeted pull.
+      _deviceLists(ble, [_entry(fileId, frames: 15)]);
       c.files = [_entry(fileId, frames: 15)];
       await c.retryPendingDeviceDeletes();
       expect(c.offlineDeleteClaimCount, 1);
@@ -2011,6 +2026,7 @@ void main() {
       await _finishTake(c, ble);
       expect(c.pendingDeviceDeleteCount, 1);
 
+      _deviceLists(ble, [_entry(fileId, frames: 15), _entry(otherId, frames: 9)]);
       c.files = [_entry(fileId, frames: 15), _entry(otherId, frames: 9)];
       await c.retryPendingDeviceDeletes();
 
@@ -2048,6 +2064,7 @@ void main() {
 
       await _beginTake(c, ble, fileId: fileId, sequences: const [0, 1, 2]);
       await _finishTake(c, ble);
+      _deviceLists(ble, [_entry(fileId, frames: 15)]);
       c.files = [_entry(fileId, frames: 15)];
       await c.retryPendingDeviceDeletes();
       expect(c.offlineDeleteClaimCount, 1);
@@ -2082,6 +2099,7 @@ void main() {
       await _finishTake(c, ble);
       expect(c.pendingDeviceDeleteCount, 1);
 
+      _deviceLists(ble, [_entry(claimId, frames: 15), _entry(otherId, frames: 9)]);
       c.files = [_entry(claimId, frames: 15), _entry(otherId, frames: 9)];
       await c.retryPendingDeviceDeletes();
 
@@ -2160,6 +2178,7 @@ void main() {
 
       await _beginTake(c, ble, fileId: fileId, sequences: const [0, 1, 2]);
       await _finishTake(c, ble);
+      _deviceLists(ble, [_entry(fileId, frames: 15)]);
       c.files = [_entry(fileId, frames: 15)];
       await c.retryPendingDeviceDeletes();
 
@@ -2187,6 +2206,7 @@ void main() {
 
       await _beginTake(c, ble, fileId: fileId, sequences: const [0, 1, 2]);
       await _finishTake(c, ble);
+      _deviceLists(ble, [_entry(fileId, frames: 15)]);
       c.files = [_entry(fileId, frames: 15)];
       await c.retryPendingDeviceDeletes();
       expect(c.offlineDeleteClaimCount, 1);
@@ -2215,6 +2235,7 @@ void main() {
 
       await _beginTake(c, ble, fileId: fileId, sequences: const [0, 1, 2]);
       await _finishTake(c, ble);
+      _deviceLists(ble, [_entry(fileId, frames: 15)]);
       c.files = [_entry(fileId, frames: 15)];
       await c.retryPendingDeviceDeletes();
       expect(c.offlineDeleteClaimCount, 1);
@@ -2270,6 +2291,7 @@ void main() {
         await _beginTake(c, ble, fileId: fileId, sequences: const [0, 1, 2]);
         await _finishTake(c, ble);
         expect(c.pendingDeviceDeleteCount, 1);
+        _deviceLists(ble, [tailEntry]);
         c.files = [tailEntry];
         await c.retryPendingDeviceDeletes();
         await _until(
@@ -2421,6 +2443,7 @@ void main() {
 
       // Automatic transfer is on, so the claim is picked up by a normal batch
       // pass. Hold it inside the pull while the setting is turned off.
+      _deviceLists(ble, [_entry(fileId, frames: 15)]);
       c.files = [_entry(fileId, frames: 15)];
       await c.retryPendingDeviceDeletes();
       expect(c.offlineDeleteClaimCount, 1);
@@ -2476,6 +2499,7 @@ void main() {
         // hand-seeded map entry would not survive it).
         Directory(p.dirname(path)).createSync(recursive: true);
         await File(path).writeAsBytes(List<int>.filled(3 * 160, 0x55));
+        _deviceLists(ble, [entry]);
         c.files = [entry];
         await c.refreshLocalFiles();
         expect(c.localPathsByFileId[oldId], path);
@@ -2550,6 +2574,7 @@ void main() {
         final newId = _newFileId();
 
         await _beginTake(c, ble, fileId: oldId, sequences: const [0, 1, 2]);
+        _deviceLists(ble, [_entry(oldId, frames: 3)]);
         c.files = [_entry(oldId, frames: 3)];
         await c.stopRecord();
         ble.emitStatus(0);
@@ -2829,6 +2854,7 @@ void main() {
     // The new take's own complete copy may be deleted, exactly once.
     await _feed(c, ble, const [0]);
     await _until(() => c.realtimeState.bytesReceived == 160);
+    _deviceLists(ble, [_entry(fileId, frames: 1)]);
     c.files = [_entry(fileId, frames: 1)];
     await _finishTake(c, ble);
     await _until(
@@ -2904,6 +2930,7 @@ void main() {
 
     await _feed(c, ble, const [0, 1]);
     await _until(() => c.realtimeState.bytesReceived == 320);
+    _deviceLists(ble, [_entry(fileId, frames: 2)]);
     c.files = [_entry(fileId, frames: 2)];
     await _finishTake(c, ble);
 
@@ -3008,6 +3035,7 @@ void main() {
       );
       await _beginTake(c, ble, fileId: fileId, sequences: const [0, 1, 2]);
       final localPath = await _exportPath(fileId);
+      _deviceLists(ble, [_entry(fileId, frames: 3)]);
       c.files = [_entry(fileId, frames: 3)];
       await _finishTake(c, ble);
 
@@ -3049,6 +3077,7 @@ void main() {
       },
     );
     await _beginTake(c, ble, fileId: fileId, sequences: const [0, 1, 2]);
+    _deviceLists(ble, [_entry(fileId, frames: 3)]);
     c.files = [_entry(fileId, frames: 3)];
     await _finishTake(c, ble, waitForNextTake: true);
 
@@ -3122,6 +3151,19 @@ OfflineFileEntry _entry(int fileId, {required int frames}) => OfflineFileEntry(
   fileId: fileId,
   sizeBytes: frames * OfflineFileEntry.listUnitsPerFrame,
 );
+
+/// Makes the fake device list exactly [entries] in the inventories the
+/// controller requests.
+///
+/// An automatic delete only trusts a requested generation that started after
+/// the take's `done`; a row a test assigns to `c.files` directly is UI state
+/// and never delete evidence. Tests keep that assignment for the state it
+/// describes and use this helper for the device side of the same inventory.
+void _deviceLists(_FakeBle ble, List<OfflineFileEntry> entries) {
+  ble.listResponse = {
+    for (final entry in entries) entry.fileId: entry.sizeBytes,
+  };
+}
 
 ScannedDevice _device(String id) =>
     ScannedDevice(id: id, name: 'Recorder $id', rssi: -50);

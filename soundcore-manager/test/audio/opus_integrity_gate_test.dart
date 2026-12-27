@@ -32,6 +32,7 @@ import 'dart:typed_data';
 import 'package:anker_recorder/audio/ogg_opus.dart';
 import 'package:anker_recorder/audio/opus_pcm_decoder.dart';
 import 'package:anker_recorder/audio/opus_sample_probe.dart';
+import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/app_settings_store.dart';
 import 'package:anker_recorder/state/device_delete_status.dart';
@@ -303,6 +304,10 @@ void main() {
           ),
         );
         c.files = [entry];
+        // The device lists the file exactly as the row claims. The row is
+        // display state: the delete is only authorised by the inventory
+        // generation the queued candidate asks the device for.
+        ble.deviceFiles[fileId] = entry.sizeBytes;
         c.localPathsByFileId[fileId] = path;
         c.seedOfflineDeleteClaimForTesting(
           fileId: fileId,
@@ -730,9 +735,14 @@ Future<void> _until(
 }
 
 /// Minimal recording BLE stand-in. The controller only needs `isConnected` and
-/// `writeCommand` for the claim→delete handoff asserted here.
+/// `writeCommand` for the claim→delete handoff asserted here, plus an answer
+/// to the inventory request a delete candidate is authorised by.
 class _TestBle extends FakeBleServiceBase {
   final List<List<int>> writes = [];
+
+  /// Device-side inventory: fileId → list units, answered for each `1B/0E`
+  /// request.
+  final Map<int, int> deviceFiles = {};
 
   @override
   Stream<List<ScannedDevice>> get scanResults => const Stream.empty();
@@ -746,6 +756,35 @@ class _TestBle extends FakeBleServiceBase {
   @override
   Future<void> writeCommand(List<int> frame) async {
     writes.add(List<int>.from(frame));
+    if (frame.length >= 7 && frame[5] == 0x1B && frame[6] == 0x0E) {
+      final entries = Map<int, int>.of(deviceFiles);
+      Timer.run(() => _emitListPage(entries));
+    }
+  }
+
+  /// One complete `1B/0E` inventory page.
+  void _emitListPage(Map<int, int> entries) {
+    if (packetController.isClosed) return;
+    final data = ByteData(2 + entries.length * 12 + 8);
+    data.setUint16(0, entries.length, Endian.little);
+    var offset = 2;
+    for (final entry in entries.entries) {
+      data.setUint32(offset, entry.key, Endian.little);
+      offset += 4;
+      data.setUint32(offset, entry.key + 1, Endian.little);
+      offset += 4;
+      data.setUint32(offset, entry.value, Endian.little);
+      offset += 4;
+    }
+    packetController.add(
+      DecodedPacket(
+        raw: Uint8List(0),
+        statusByte: 1,
+        cmdType: 0x1B,
+        cmdId: 0x0E,
+        payload: data.buffer.asUint8List(),
+      ),
+    );
   }
 
   List<List<int>> get deleteFrames => writes
