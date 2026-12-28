@@ -5502,6 +5502,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get hotwordsCorruptConfirmAction => '确认覆盖';
 
   @override
+  String get hotwordsRetryLoadAction => '重试加载';
+
+  @override
+  String get hotwordsLoadFailedState => '热词词典未加载，现有热词暂不可用。请重试加载，或重置后重新添加。';
+
+  @override
+  String get hotwordsReloadedAfterConflict => '热词词典已在别处更新，已重新加载。请核对后重新操作。';
+
+  @override
   String get libraryAsrDestinationChangedTitle => '转写服务已更改';
 
   @override

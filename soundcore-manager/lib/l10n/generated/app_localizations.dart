@@ -9579,6 +9579,24 @@ abstract class AppLocalizations {
   /// **'确认覆盖'**
   String get hotwordsCorruptConfirmAction;
 
+  /// No description provided for @hotwordsRetryLoadAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'重试加载'**
+  String get hotwordsRetryLoadAction;
+
+  /// No description provided for @hotwordsLoadFailedState.
+  ///
+  /// In zh, this message translates to:
+  /// **'热词词典未加载，现有热词暂不可用。请重试加载，或重置后重新添加。'**
+  String get hotwordsLoadFailedState;
+
+  /// No description provided for @hotwordsReloadedAfterConflict.
+  ///
+  /// In zh, this message translates to:
+  /// **'热词词典已在别处更新，已重新加载。请核对后重新操作。'**
+  String get hotwordsReloadedAfterConflict;
+
   /// No description provided for @libraryAsrDestinationChangedTitle.
   ///
   /// In zh, this message translates to:

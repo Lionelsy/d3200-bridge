@@ -470,6 +470,7 @@ const Map<String, String> _slotFor = <String, String>{
   'settingsAsrLocalOfflineModelResetFollow': _slotSettingsRowTitle,
   'hotwordsCorruptBanner': _slotAlertBody,
   'hotwordsCorruptResetAction': _slotSettingsRowTitle,
+  'hotwordsRetryLoadAction': _slotSettingsRowTitle,
   'hotwordsCorruptResetDone': _slotAlertBody,
   'hotwordsCorruptConfirmTitle': _slotAlertTitle,
   'hotwordsCorruptConfirmBody': _slotAlertBody,

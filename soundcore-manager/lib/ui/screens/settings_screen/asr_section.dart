@@ -1135,12 +1135,24 @@ class _AsrSectionState extends State<_AsrSection> {
         initialEntry: profile == null ? entry : null,
         draftId: draftId,
         hasStoredSecret: profile?.secretRef != null,
-        onTest: (candidate, {secretFields, required savedProfile}) {
-          return controller.testAsrProfile(
-            candidate,
-            secretFields: secretFields,
-            savedProfile: savedProfile,
-          );
+        onTest: (candidate, {
+          secretFields,
+          required savedProfile,
+          required stillCurrent,
+        }) async {
+          controller.asrTestResponseGuard = stillCurrent;
+          try {
+            return await controller.testAsrProfile(
+              candidate,
+              secretFields: secretFields,
+              savedProfile: savedProfile,
+            );
+          } finally {
+            // Clear only this request's guard; a later request may own the slot now.
+            if (identical(controller.asrTestResponseGuard, stillCurrent)) {
+              controller.asrTestResponseGuard = null;
+            }
+          }
         },
         onSave: (
           candidate, {
@@ -2691,6 +2703,7 @@ class _AsrField extends StatefulWidget {
     this.errorText,
     this.onChanged,
     this.suffixIcon,
+    this.enabled = true,
   });
 
   final TextEditingController controller;
@@ -2701,6 +2714,7 @@ class _AsrField extends StatefulWidget {
   final String? errorText;
   final ValueChanged<String>? onChanged;
   final Widget? suffixIcon;
+  final bool enabled;
 
   @override
   State<_AsrField> createState() => _AsrFieldState();
@@ -2746,6 +2760,7 @@ class _AsrFieldState extends State<_AsrField> {
     return TextField(
       controller: controller,
       focusNode: _focusNode,
+      enabled: widget.enabled,
       obscureText: builtInObscure,
       maxLines: allowMultiline ? null : 1,
       enableSuggestions: !maskedHidden,

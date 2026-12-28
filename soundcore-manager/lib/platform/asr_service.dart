@@ -24,6 +24,7 @@ import 'asr_destination.dart';
 import 'asr_packaging.dart';
 import 'asr_pcm_source.dart';
 import 'asr_profile.dart';
+import 'asr_profile_match.dart';
 import 'asr_provider_adapter.dart';
 import 'asr_provider_registry.dart';
 import 'asr_service/adapters/doubao_adapter.dart';

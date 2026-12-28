@@ -6043,6 +6043,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get hotwordsCorruptConfirmAction => 'Overwrite';
 
   @override
+  String get hotwordsRetryLoadAction => 'Retry loading';
+
+  @override
+  String get hotwordsLoadFailedState =>
+      'The hotword dictionary is not loaded, so existing hotwords are unavailable. Retry loading, or reset it and add hotwords again.';
+
+  @override
+  String get hotwordsReloadedAfterConflict =>
+      'The hotword dictionary was updated elsewhere and has been reloaded. Review it, then repeat your change.';
+
+  @override
   String get libraryAsrDestinationChangedTitle =>
       'Transcription service changed';
 

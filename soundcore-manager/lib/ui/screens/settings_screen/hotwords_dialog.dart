@@ -68,15 +68,17 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
 
   List<HotwordEntry> _entries = <HotwordEntry>[];
   bool _loading = true;
+  bool _loadInFlight = false;
   bool _busy = false;
   bool _saving = false;
   bool _corruptFile = false;
+  int? _revision;
   String? _editingId;
   String? _addError;
   String? _editError;
   String? _message;
 
-  bool get _controlsDisabled => _busy || _saving;
+  bool get _controlsDisabled => _busy || _saving || _loading;
 
   @override
   void initState() {
@@ -102,12 +104,50 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
   }
 
   Future<void> _load() async {
-    final result = await HotwordStore.loadResult();
+    if (_loadInFlight) return;
+    _loadInFlight = true;
+    try {
+      if (!_loading) {
+        setState(() => _loading = true);
+      }
+      ({List<HotwordEntry> entries, bool ok, int revision})? result;
+      try {
+        result = await HotwordStore.loadResult();
+      } catch (_) {
+        result = null;
+      }
+      if (!mounted) return;
+      setState(() {
+        _entries = List<HotwordEntry>.from(
+          result?.entries ?? const <HotwordEntry>[],
+        );
+        _corruptFile = result == null || !result.ok;
+        if (result != null) _revision = result.revision;
+        _loading = false;
+      });
+    } finally {
+      _loadInFlight = false;
+    }
+  }
+
+  Future<void> _retryLoad() async {
+    if (_controlsDisabled) return;
+    await _load();
+  }
+
+  /// Reloads after a revisioned write was refused because the dictionary
+  /// changed elsewhere. Typed text and any in-progress edit are kept; nothing
+  /// is written and onChanged is not called.
+  Future<void> _reloadAfterConflict() async {
     if (!mounted) return;
     setState(() {
-      _entries = List<HotwordEntry>.from(result.entries);
-      _corruptFile = !result.ok || HotwordStore.lastLoadCorrupt;
-      _loading = false;
+      _loading = true;
+      _saving = false;
+    });
+    await _load();
+    if (!mounted) return;
+    setState(() {
+      _message = context.l10n.hotwordsReloadedAfterConflict;
     });
   }
 
@@ -137,17 +177,28 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
   }
 
   Future<void> _resetCorruptFile() async {
-    if (_controlsDisabled || !widget.persist) return;
+    if (_controlsDisabled ||
+        !widget.persist ||
+        _revision == null ||
+        _revision == 0) {
+      return;
+    }
     final l = context.l10n;
+    final expectedRevision = _revision!;
     setState(() {
       _saving = true;
       _message = null;
     });
+    int savedRevision;
     try {
-      await HotwordStore.save(
+      savedRevision = await HotwordStore.save(
         const <HotwordEntry>[],
         allowOverwriteCorrupt: true,
+        expectedRevision: expectedRevision,
       );
+    } on HotwordStoreConflictException {
+      await _reloadAfterConflict();
+      return;
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -160,6 +211,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
     setState(() {
       _entries = const <HotwordEntry>[];
       _corruptFile = false;
+      _revision = savedRevision;
       _editingId = null;
       _editError = null;
       _saving = false;
@@ -173,6 +225,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
     String? message,
     bool clearEditing = false,
   }) async {
+    if (_loading || _saving) return false;
     final copy = List<HotwordEntry>.unmodifiable(next);
     if (!widget.persist) {
       setState(() {
@@ -186,8 +239,10 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
       widget.onChanged?.call();
       return true;
     }
+    final expectedRevision = _revision;
+    if (expectedRevision == null || expectedRevision == 0) return false;
     var allowOverwriteCorrupt = false;
-    if (_corruptFile || HotwordStore.lastLoadCorrupt) {
+    if (_corruptFile) {
       final confirmed = await _confirmOverwriteCorrupt();
       if (!confirmed || !mounted) return false;
       allowOverwriteCorrupt = true;
@@ -195,11 +250,16 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
     setState(() {
       _saving = true;
     });
+    int savedRevision;
     try {
-      await HotwordStore.save(
+      savedRevision = await HotwordStore.save(
         copy,
         allowOverwriteCorrupt: allowOverwriteCorrupt,
+        expectedRevision: expectedRevision,
       );
+    } on HotwordStoreConflictException {
+      await _reloadAfterConflict();
+      return false;
     } catch (_) {
       if (!mounted) return false;
       setState(() {
@@ -212,6 +272,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
     setState(() {
       _entries = copy;
       _corruptFile = false;
+      _revision = savedRevision;
       _saving = false;
       _message = message;
       if (clearEditing) {
@@ -288,6 +349,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
   }
 
   void _startEdit(HotwordEntry entry) {
+    if (_controlsDisabled) return;
     setState(() {
       _editingId = entry.id;
       _editTerm.text = entry.term;
@@ -324,6 +386,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
   }
 
   void _toggle(HotwordEntry entry, bool enabled) {
+    if (_controlsDisabled) return;
     final next = <HotwordEntry>[
       for (final item in _entries)
         if (item.id == entry.id) item.copyWith(enabled: enabled) else item,
@@ -332,6 +395,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
   }
 
   void _delete(HotwordEntry entry) {
+    if (_controlsDisabled) return;
     final next = <HotwordEntry>[
       for (final item in _entries)
         if (item.id != entry.id) item,
@@ -364,7 +428,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
   }
 
   Future<void> _importCsv() async {
-    if (_busy) return;
+    if (_controlsDisabled) return;
     final l = context.l10n;
     setState(() => _busy = true);
     try {
@@ -398,7 +462,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
   }
 
   Future<void> _exportCsv() async {
-    if (_busy) return;
+    if (_controlsDisabled || _corruptFile) return;
     final l = context.l10n;
     setState(() => _busy = true);
     try {
@@ -426,7 +490,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
   }
 
   Future<void> _exportTemplateCsv() async {
-    if (_busy) return;
+    if (_controlsDisabled) return;
     final l = context.l10n;
     setState(() => _busy = true);
     try {
@@ -667,15 +731,33 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                       ),
                     ),
                     const SizedBox(height: AppSpacing.xs),
-                    OutlinedButton(
-                      key: const ValueKey('hotwords-corrupt-overwrite'),
-                      style: const ButtonStyle(
-                        minimumSize: WidgetStatePropertyAll(
-                          Size(0, AppLayout.controlMd),
+                    Wrap(
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.xs,
+                      children: [
+                        OutlinedButton(
+                          key: const ValueKey('hotwords-corrupt-overwrite'),
+                          style: const ButtonStyle(
+                            minimumSize: WidgetStatePropertyAll(
+                              Size(0, AppLayout.controlMd),
+                            ),
+                          ),
+                          onPressed: _controlsDisabled
+                              ? null
+                              : _resetCorruptFile,
+                          child: Text(l.hotwordsCorruptResetAction),
                         ),
-                      ),
-                      onPressed: _controlsDisabled ? null : _resetCorruptFile,
-                      child: Text(l.hotwordsCorruptResetAction),
+                        OutlinedButton(
+                          key: const ValueKey('hotwords-retry-load'),
+                          style: const ButtonStyle(
+                            minimumSize: WidgetStatePropertyAll(
+                              Size(0, AppLayout.controlMd),
+                            ),
+                          ),
+                          onPressed: _controlsDisabled ? null : _retryLoad,
+                          child: Text(l.hotwordsRetryLoadAction),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -696,7 +778,9 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                 ),
                 OutlinedButton.icon(
                   key: const ValueKey('hotwords-export-csv'),
-                  onPressed: _controlsDisabled ? null : _exportCsv,
+                  onPressed: _controlsDisabled || _corruptFile
+                      ? null
+                      : _exportCsv,
                   icon: const Icon(Icons.file_download_outlined, size: 16),
                   label: Text(l.hotwordsExportCsv),
                 ),
@@ -816,6 +900,17 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
                 child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_corruptFile)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+                child: Text(
+                  l.hotwordsLoadFailedState,
+                  key: const ValueKey('hotwords-load-failed'),
+                  style: AppType.secondary.copyWith(
+                    color: context.appColors.textSecondary,
+                  ),
+                ),
               )
             else if (_entries.isEmpty)
               Padding(

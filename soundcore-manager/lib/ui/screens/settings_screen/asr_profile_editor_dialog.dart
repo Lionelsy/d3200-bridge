@@ -13,6 +13,7 @@ typedef _AsrProfileTestCallback =
       AsrProfile profile, {
       AsrSecretBundle? secretFields,
       required bool savedProfile,
+      required bool Function() stillCurrent,
     });
 
 /// Modal add/edit dialog for one cloud or custom transcription profile.
@@ -82,9 +83,21 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
   String? _timeoutError;
   AsrTranscriptionTestResult? _testResult;
 
+  /// Monotonic edit counter: every configuration or credential mutation
+  /// advances it and drops the shown result; a test response is only applied
+  /// when the version recorded at tap time is still current. Never reset.
+  int _editVersion = 0;
+
   bool get _isNew => widget.initialProfile == null;
 
   bool get _busy => _testing || _saving;
+
+  /// Advances [_editVersion] and clears the shown test result; callers invoke
+  /// this inside the same `setState` that applies the draft change.
+  void _bumpEditVersion() {
+    _editVersion++;
+    _testResult = null;
+  }
 
   bool get _vendorChanged =>
       widget.initialProfile != null &&
@@ -521,6 +534,7 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
       return;
     }
     final profile = _profileFromForm(l);
+    final requestVersion = _editVersion;
     setState(() {
       _testing = true;
       _testResult = null;
@@ -531,29 +545,24 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
         profile,
         secretFields: secret.isEmpty ? null : secret,
         savedProfile: !_isNew,
+        stillCurrent: () => mounted && _editVersion == requestVersion,
       );
     } finally {
       if (mounted) setState(() => _testing = false);
     }
-    if (!mounted) return;
+    if (!mounted || _editVersion != requestVersion) return;
     setState(() => _testResult = result);
   }
 
   void _onKeyInputChanged(String text) {
     final hasText = text.trim().isNotEmpty;
-    if (hasText == _apiKeyHasText && !(hasText && _clearKey)) {
-      if (_apiKeyError != null) {
-        setState(() => _apiKeyError = null);
-      } else {
-        setState(() {});
-      }
-      return;
-    }
     setState(() {
-      _apiKeyHasText = hasText;
-      if (hasText) _clearKey = false;
+      _bumpEditVersion();
       _apiKeyError = null;
-      _testResult = null;
+      if (hasText != _apiKeyHasText || (hasText && _clearKey)) {
+        _apiKeyHasText = hasText;
+        if (hasText) _clearKey = false;
+      }
     });
   }
 
@@ -602,7 +611,7 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
         }
         if (_fieldProfile.isEmpty) _fieldProfile = 'openai';
       }
-      _testResult = null;
+      _bumpEditVersion();
     });
   }
 
@@ -677,7 +686,7 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                   if (next == null) return;
                   setState(() {
                     _setOptionValue(optionKey, next);
-                    _testResult = null;
+                    _bumpEditVersion();
                   });
                 },
         ),
@@ -723,7 +732,10 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                   if (next == null || next == _selectedPresetId) return;
                   final entry = findAsrProviderPreset(next);
                   if (entry == null) return;
-                  setState(() => _applyCatalogEntry(entry, l));
+                  setState(() {
+                    _applyCatalogEntry(entry, l);
+                    _bumpEditVersion();
+                  });
                 },
         ),
       ),
@@ -749,6 +761,7 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
             controller: _apiKey,
             label: l.settingsAsrSecretKey,
             hint: keyHint,
+            enabled: !_saving,
             obscureText: !_apiKeyVisible,
             errorText: _apiKeyError,
             onChanged: _onKeyInputChanged,
@@ -757,11 +770,13 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
               tooltip: _apiKeyVisible
                   ? l.asrSettingsHideKeyTooltip
                   : l.asrSettingsShowKeyTooltip,
-              onPressed: () {
-                final next = !_apiKeyVisible;
-                if (!next) FocusScope.of(context).unfocus();
-                setState(() => _apiKeyVisible = next);
-              },
+              onPressed: _saving
+                  ? null
+                  : () {
+                      final next = !_apiKeyVisible;
+                      if (!next) FocusScope.of(context).unfocus();
+                      setState(() => _apiKeyVisible = next);
+                    },
               icon: Icon(
                 _apiKeyVisible ? Icons.visibility_off : Icons.visibility,
               ),
@@ -781,8 +796,9 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
             controller: _appId,
             label: l.settingsAsrSecretAppId,
             hint: secretHint,
+            enabled: !_saving,
             obscureText: true,
-            onChanged: (_) => setState(() => _testResult = null),
+            onChanged: (_) => setState(() => _bumpEditVersion()),
           ),
           const SizedBox(height: AppSpacing.sm),
         ],
@@ -792,8 +808,9 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
             controller: _apiSecret,
             label: l.settingsAsrSecretApiSecret,
             hint: secretHint,
+            enabled: !_saving,
             obscureText: true,
-            onChanged: (_) => setState(() => _testResult = null),
+            onChanged: (_) => setState(() => _bumpEditVersion()),
           ),
           const SizedBox(height: AppSpacing.sm),
         ],
@@ -803,8 +820,9 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
             controller: _accessToken,
             label: l.settingsAsrSecretAccessToken,
             hint: secretHint,
+            enabled: !_saving,
             obscureText: true,
-            onChanged: (_) => setState(() => _testResult = null),
+            onChanged: (_) => setState(() => _bumpEditVersion()),
           ),
           const SizedBox(height: AppSpacing.sm),
         ],
@@ -817,7 +835,10 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                 style: _rowActionStyle,
                 onPressed: _busy
                     ? null
-                    : () => setState(() => _clearKey = true),
+                    : () => setState(() {
+                        _clearKey = true;
+                        _bumpEditVersion();
+                      }),
                 child: Text(l.asrSettingsClearSavedKey),
               ),
             )
@@ -836,7 +857,10 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                   style: _rowActionStyle,
                   onPressed: _busy
                       ? null
-                      : () => setState(() => _clearKey = false),
+                      : () => setState(() {
+                          _clearKey = false;
+                          _bumpEditVersion();
+                        }),
                   child: Text(l.commonCancel),
                 ),
               ],
@@ -859,9 +883,8 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
       controller: _baseUrl,
       label: l.asrSettingsBaseUrlLabel,
       hint: hint,
-      onChanged: (_) => setState(() {
-        _testResult = null;
-      }),
+      enabled: !_saving,
+      onChanged: (_) => setState(() => _bumpEditVersion()),
     );
   }
 
@@ -871,7 +894,8 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
       controller: _model,
       label: l.asrSettingsModelLabel,
       hint: l.asrSettingsModelHint,
-      onChanged: (_) => setState(() => _testResult = null),
+      enabled: !_saving,
+      onChanged: (_) => setState(() => _bumpEditVersion()),
     );
   }
 
@@ -953,7 +977,8 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
               controller: _language,
               label: l.asrSettingsLanguageLabel,
               hint: l.asrSettingsLanguageHint,
-              onChanged: (_) => setState(() => _testResult = null),
+              enabled: !_saving,
+              onChanged: (_) => setState(() => _bumpEditVersion()),
             ),
             const SizedBox(height: AppSpacing.sm),
             _fieldPair(
@@ -964,12 +989,13 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                 hint: l.asrSettingsDefaultHint(
                   AsrSettings.defaultChunkSeconds,
                 ),
+                enabled: !_saving,
                 keyboardType: TextInputType.number,
                 errorText: _chunkError,
                 onChanged: (_) {
                   setState(() {
                     if (_chunkError != null) _chunkError = null;
-                    _testResult = null;
+                    _bumpEditVersion();
                   });
                 },
               ),
@@ -980,12 +1006,13 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                 hint: l.asrSettingsDefaultHint(
                   AsrSettings.defaultTimeoutMs,
                 ),
+                enabled: !_saving,
                 keyboardType: TextInputType.number,
                 errorText: _timeoutError,
                 onChanged: (_) {
                   setState(() {
                     if (_timeoutError != null) _timeoutError = null;
-                    _testResult = null;
+                    _bumpEditVersion();
                   });
                 },
               ),
@@ -1040,7 +1067,7 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                       if (selection.isNotEmpty) {
                         setState(() {
                           _mode = selection.first;
-                          _testResult = null;
+                          _bumpEditVersion();
                         });
                       }
                     },
@@ -1065,7 +1092,7 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                             _apiKeyHasText = false;
                             _clearKey = false;
                           }
-                          _testResult = null;
+                          _bumpEditVersion();
                         });
                       },
               ),
@@ -1091,7 +1118,8 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                 controller: _resourceId,
                 label: l.settingsAsrOptionResourceId,
                 hint: 'volc.seedasr.sauc.duration',
-                onChanged: (_) => setState(() => _testResult = null),
+                enabled: !_saving,
+                onChanged: (_) => setState(() => _bumpEditVersion()),
               ),
             ],
             if (_optionSupported('fileMode')) ...[
@@ -1189,7 +1217,8 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                       controller: _label,
                       label: l.settingsAsrProfileLabel,
                       hint: l.settingsAsrProfileLabelHint,
-                      onChanged: (_) => setState(() => _testResult = null),
+                      enabled: !_saving,
+                      onChanged: (_) => setState(() => _bumpEditVersion()),
                     ),
                     const SizedBox(height: AppSpacing.sm),
                     _buildVendorSelector(l),

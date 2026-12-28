@@ -516,41 +516,76 @@ extension AsrServiceProfiles on AsrService {
     AsrSecretBundle? secretFields,
     bool persistVerification = false,
   }) async {
+    final outcome = await testProfileForVerification(
+      profile,
+      secretFields: secretFields,
+      persistVerification: persistVerification,
+    );
+    return outcome.result;
+  }
+
+  /// Runs the synthetic-tone profile test and also reports the fingerprint of
+  /// the credential bundle that was actually tested, or null when the test
+  /// stopped before credentials were resolved.
+  Future<
+    ({AsrTranscriptionTestResult result, String? testedCredentialFingerprint})
+  >
+  testProfileForVerification(
+    AsrProfile profile, {
+    AsrSecretBundle? secretFields,
+    bool persistVerification = false,
+  }) async {
     final l = AppL10n.current;
     if (_testing) {
-      return AsrTranscriptionTestResult(
-        kind: AsrTranscriptionTestKind.busy,
-        message: l.asrTestBusy,
+      return (
+        result: AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.busy,
+          message: l.asrTestBusy,
+        ),
+        testedCredentialFingerprint: null,
       );
     }
     _testing = true;
     final epoch = _credentialsEpoch;
     AsrSecretBundle? resolvedBundle;
+    String? fingerprint;
     try {
       if (_profileBlocked) {
-        return AsrTranscriptionTestResult(
-          kind: AsrTranscriptionTestKind.keyUnavailable,
-          message: l.settingsAsrProfileBlocked,
+        return (
+          result: AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.keyUnavailable,
+            message: l.settingsAsrProfileBlocked,
+          ),
+          testedCredentialFingerprint: null,
         );
       }
       if (_secretSavePending) {
-        return AsrTranscriptionTestResult(
-          kind: AsrTranscriptionTestKind.keyUnavailable,
-          message: l.asrSecretKeyStateUnconfirmed,
+        return (
+          result: AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.keyUnavailable,
+            message: l.asrSecretKeyStateUnconfirmed,
+          ),
+          testedCredentialFingerprint: null,
         );
       }
       final adapter = AsrProviderRegistry.byId(profile.provider);
       if (adapter == null) {
-        return AsrTranscriptionTestResult(
-          kind: AsrTranscriptionTestKind.invalidUrl,
-          message: l.settingsAsrErrorNotConfigured,
+        return (
+          result: AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.invalidUrl,
+            message: l.settingsAsrErrorNotConfigured,
+          ),
+          testedCredentialFingerprint: null,
         );
       }
       if (adapter.capabilities.requiresBaseUrl &&
           profile.baseUrl.trim().isEmpty) {
-        return AsrTranscriptionTestResult(
-          kind: AsrTranscriptionTestKind.invalidUrl,
-          message: l.settingsAsrProfileBaseUrlRequired,
+        return (
+          result: AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.invalidUrl,
+            message: l.settingsAsrProfileBaseUrlRequired,
+          ),
+          testedCredentialFingerprint: null,
         );
       }
       var effectiveProfile = profile;
@@ -559,17 +594,23 @@ extension AsrServiceProfiles on AsrService {
         if (_credentialsBlocked(epoch) != null ||
             _profileBlocked ||
             _secretSavePending) {
-          return AsrTranscriptionTestResult(
-            kind: AsrTranscriptionTestKind.stale,
-            message: l.asrSecretKeyStateUnconfirmed,
+          return (
+            result: AsrTranscriptionTestResult(
+              kind: AsrTranscriptionTestKind.stale,
+              message: l.asrSecretKeyStateUnconfirmed,
+            ),
+            testedCredentialFingerprint: null,
           );
         }
         if (!resolution.ok) {
           final key = resolution.failureKey!;
           final rendered = _renderAsrErrorKey(key);
-          return AsrTranscriptionTestResult(
-            kind: AsrTranscriptionTestKind.network,
-            message: rendered.isEmpty ? l.settingsAsrErrorUnknown : rendered,
+          return (
+            result: AsrTranscriptionTestResult(
+              kind: AsrTranscriptionTestKind.network,
+              message: rendered.isEmpty ? l.settingsAsrErrorUnknown : rendered,
+            ),
+            testedCredentialFingerprint: null,
           );
         }
         effectiveProfile = resolution.profile!;
@@ -578,9 +619,12 @@ extension AsrServiceProfiles on AsrService {
       if (_credentialsBlocked(epoch) != null ||
           _profileBlocked ||
           _secretSavePending) {
-        return AsrTranscriptionTestResult(
-          kind: AsrTranscriptionTestKind.stale,
-          message: l.asrSecretKeyStateUnconfirmed,
+        return (
+          result: AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.stale,
+            message: l.asrSecretKeyStateUnconfirmed,
+          ),
+          testedCredentialFingerprint: null,
         );
       }
       if (secretFields != null) {
@@ -607,18 +651,25 @@ extension AsrServiceProfiles on AsrService {
         adapter.secretSchema.allowedFields(profile),
       );
       if (!resolvedBundle.isValid) {
-        return AsrTranscriptionTestResult(
-          kind: AsrTranscriptionTestKind.keyUnavailable,
-          message: l.settingsAsrProfileInvalidSecret,
+        return (
+          result: AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.keyUnavailable,
+            message: l.settingsAsrProfileInvalidSecret,
+          ),
+          testedCredentialFingerprint: null,
         );
       }
       _rememberSecrets(resolvedBundle.values);
       if (!adapter.secretSchema.isComplete(profile, resolvedBundle)) {
-        return AsrTranscriptionTestResult(
-          kind: AsrTranscriptionTestKind.keyUnavailable,
-          message: l.settingsAsrProfileCredentialMissing,
+        return (
+          result: AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.keyUnavailable,
+            message: l.settingsAsrProfileCredentialMissing,
+          ),
+          testedCredentialFingerprint: null,
         );
       }
+      fingerprint = asrCredentialFingerprint(resolvedBundle);
       final timeoutMs = effectiveProfile.timeoutMs.clamp(
         AsrSettings.minTimeoutMs,
         AsrSettings.maxTimeoutMs,
@@ -669,9 +720,12 @@ extension AsrServiceProfiles on AsrService {
             if (_credentialsBlocked(epoch) != null ||
                 _profileBlocked ||
                 _secretSavePending) {
-              return AsrTranscriptionTestResult(
-                kind: AsrTranscriptionTestKind.stale,
-                message: l.asrSecretKeyStateUnconfirmed,
+              return (
+                result: AsrTranscriptionTestResult(
+                  kind: AsrTranscriptionTestKind.stale,
+                  message: l.asrSecretKeyStateUnconfirmed,
+                ),
+                testedCredentialFingerprint: fingerprint,
               );
             }
           }
@@ -689,31 +743,48 @@ extension AsrServiceProfiles on AsrService {
               : await sendRequest();
           text = _parseAsrReply(adapter, result).text;
         } else {
-          return AsrTranscriptionTestResult(
-            kind: AsrTranscriptionTestKind.invalidUrl,
-            message: l.settingsAsrErrorNotConfigured,
+          return (
+            result: AsrTranscriptionTestResult(
+              kind: AsrTranscriptionTestKind.invalidUrl,
+              message: l.settingsAsrErrorNotConfigured,
+            ),
+            testedCredentialFingerprint: fingerprint,
           );
         }
       }
       if (_credentialsBlocked(epoch) != null ||
           _profileBlocked ||
           _secretSavePending) {
-        return AsrTranscriptionTestResult(
-          kind: AsrTranscriptionTestKind.stale,
-          message: l.asrSecretKeyStateUnconfirmed,
+        return (
+          result: AsrTranscriptionTestResult(
+            kind: AsrTranscriptionTestKind.stale,
+            message: l.asrSecretKeyStateUnconfirmed,
+          ),
+          testedCredentialFingerprint: fingerprint,
         );
       }
       final mapped = AsrService._mapTranscriptionTestText(text);
+      // Every return before the fingerprint assignment is a non-success kind,
+      // so a success result always carries a computed fingerprint here.
       if (mapped.isSuccess && persistVerification) {
-        await markProfileVerified(profile.id);
+        await markProfileVerifiedFromTest(
+          profile,
+          testedCredentialFingerprint: fingerprint,
+        );
       }
-      return mapped;
+      return (result: mapped, testedCredentialFingerprint: fingerprint);
     } on AsrProviderException catch (error) {
-      return _mapProviderTestError(error.error);
+      return (
+        result: _mapProviderTestError(error.error),
+        testedCredentialFingerprint: fingerprint,
+      );
     } on AsrTransportException catch (error) {
-      return AsrService._mapTranscriptionTestError(
-        error,
-        timeoutMs: profile.timeoutMs,
+      return (
+        result: AsrService._mapTranscriptionTestError(
+          error,
+          timeoutMs: profile.timeoutMs,
+        ),
+        testedCredentialFingerprint: fingerprint,
       );
     } catch (error) {
       final safe = _redactSensitive(
@@ -721,9 +792,12 @@ extension AsrServiceProfiles on AsrService {
         extra: resolvedBundle?.values ?? const <String>[],
       );
       _log('[ASR] profile test failed: $safe');
-      return AsrTranscriptionTestResult(
-        kind: AsrTranscriptionTestKind.network,
-        message: l.settingsAsrProfileTestFailed(_safeTestError(safe)),
+      return (
+        result: AsrTranscriptionTestResult(
+          kind: AsrTranscriptionTestKind.network,
+          message: l.settingsAsrProfileTestFailed(_safeTestError(safe)),
+        ),
+        testedCredentialFingerprint: fingerprint,
       );
     } finally {
       _testing = false;
@@ -1995,6 +2069,57 @@ extension AsrServiceProfiles on AsrService {
       document: _profilesDocument,
       profile: updated,
     );
+  }
+
+  /// Marks the saved profile verified only when [testedDraft] equals the saved
+  /// configuration, the stored credential read fresh matches
+  /// [testedCredentialFingerprint] and [stillCurrent] (when given) reports the
+  /// response current after every await. Returns null without writing when any
+  /// check fails; the log carries a category only.
+  Future<AsrProfileSaveResult?> markProfileVerifiedFromTest(
+    AsrProfile testedDraft, {
+    required String testedCredentialFingerprint,
+    bool Function()? stillCurrent,
+  }) async {
+    bool staleNow() => stillCurrent != null && !stillCurrent();
+    void skip(String category) =>
+        _log('[ASR] profile verification skipped: category=$category');
+    if (!profilesEnabled) return null;
+    if (!_profilesLoaded) await loadProfiles(publishHealth: false);
+    if (staleNow()) return null;
+    final existing = _profilesDocument.profileById(testedDraft.id);
+    if (existing == null || !asrProfileMatchesSaved(testedDraft, existing)) {
+      skip('config');
+      return null;
+    }
+    final fresh = await _readBundleForProfile(existing);
+    if (staleNow()) return null;
+    if (fresh.error != null) {
+      skip('credential');
+      return null;
+    }
+    final current = _profilesDocument.profileById(testedDraft.id);
+    if (current == null || !asrProfileMatchesSaved(testedDraft, current)) {
+      skip('config');
+      return null;
+    }
+    if (existing.secretRef != current.secretRef) {
+      skip('credential');
+      return null;
+    }
+    final adapter = AsrProviderRegistry.byId(current.provider);
+    if (adapter == null) {
+      skip('credential');
+      return null;
+    }
+    final storedNow = fresh.bundle.filteredTo(
+      adapter.secretSchema.allowedFields(current),
+    );
+    if (asrCredentialFingerprint(storedNow) != testedCredentialFingerprint) {
+      skip('credential');
+      return null;
+    }
+    return markProfileVerified(current.id);
   }
 
   /// Deletes one profile (and activeProfileId when it pointed there) through

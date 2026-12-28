@@ -1550,8 +1550,19 @@ void main() {
       await tester.ensureVisible(hotwordsRow);
       await tester.tap(hotwordsRow);
       await tester.pump();
+      // The dialog must finish its first asynchronous read before any write is
+      // possible: wait for the spinner to go and the Add button to enable.
       await waitUntil(
-        () => find.byKey(const ValueKey('hotwords-add-term')).evaluate().isNotEmpty,
+        () {
+          final add = find.byKey(const ValueKey('hotwords-add-button'));
+          if (add.evaluate().isEmpty) return false;
+          final loading = find.descendant(
+            of: find.byKey(const ValueKey('hotwords-dialog')),
+            matching: find.byType(CircularProgressIndicator),
+          );
+          return loading.evaluate().isEmpty &&
+              tester.widget<FilledButton>(add).onPressed != null;
+        },
         reason: 'hotwords dialog loaded',
       );
 

@@ -2918,20 +2918,28 @@ class RecorderController extends ChangeNotifier {
   }
 
   /// Tests a saved or draft profile with the 1.5 s synthetic tone. Does not
-  /// change the live switch or health; a successful saved profile is stamped
-  /// with `verifiedAt` for the UI badge.
+  /// change the live switch; a successful saved-profile test writes
+  /// `verifiedAt` and clears failed health only when the tested draft matches
+  /// the saved configuration, its tested credential equals the freshly read
+  /// stored one, and [asrTestResponseGuard] (when installed) reports the
+  /// response current.
   Future<AsrTranscriptionTestResult> testAsrProfile(
     AsrProfile profile, {
     AsrSecretBundle? secretFields,
     bool savedProfile = true,
   }) async {
+    final responseGuard = asrTestResponseGuard;
+    bool isCurrent() => responseGuard?.call() ?? true;
     AsrTranscriptionTestResult result;
+    String? testedFingerprint;
     try {
-      result = await _asr.testProfile(
+      final outcome = await _asr.testProfileForVerification(
         profile,
         secretFields: secretFields,
         persistVerification: false,
       );
+      result = outcome.result;
+      testedFingerprint = outcome.testedCredentialFingerprint;
     } catch (error) {
       result = AsrTranscriptionTestResult(
         kind: AsrTranscriptionTestKind.network,
@@ -2940,23 +2948,30 @@ class RecorderController extends ChangeNotifier {
         ),
       );
     }
+    final fingerprint = testedFingerprint;
     if (result.isSuccess && savedProfile) {
       await _enqueueAsrOp(() async {
-        if (_disposed) return;
-        var changed = false;
-        if (_asr.profilesLoaded) {
-          final marked = await _asr.markProfileVerified(profile.id);
-          if (marked.ok) {
-            _adoptAsrProfilesDocument(marked.document);
-            await _refreshAsrProfileCredentials();
-            changed = true;
-          }
+        // No fingerprint, or stale: no verifiedAt, no health change, no notify.
+        if (_disposed || fingerprint == null || !isCurrent()) return;
+        final marked = await _asr.markProfileVerifiedFromTest(
+          profile,
+          testedCredentialFingerprint: fingerprint,
+          stillCurrent: isCurrent,
+        );
+        if (marked == null) {
+          // Draft differs or went stale: nothing else changes.
+          return;
         }
+        var changed = false;
+        if (marked.ok) {
+          _adoptAsrProfilesDocument(marked.document);
+          await _refreshAsrProfileCredentials();
+          changed = true;
+        }
+        if (_disposed) return;
         final prevHealth = _asr.health.value;
         _asr.clearFailedHealthForProfile(profile.id);
-        if (_asr.health.value != prevHealth || changed) {
-          notifyListeners();
-        }
+        if (_asr.health.value != prevHealth || changed) notifyListeners();
       });
     }
     return result;
@@ -3854,6 +3869,12 @@ class RecorderController extends ChangeNotifier {
   /// 实时转写（本地 ASR）总开关。默认关；只在探测可用时被置为 true
   /// （[setAsrEnabled] / 启动回落），持久化见 `AsrSettingsStore`。
   bool asrEnabled = false;
+
+  /// When non-null, consulted before a successful saved-profile test writes
+  /// `verifiedAt` or clears failed health, and again inside the serialized
+  /// post-test operation; returning false treats the response as stale, so no
+  /// verification state changes. Read once when [testAsrProfile] starts.
+  bool Function()? asrTestResponseGuard;
 
   /// Whether the active ASR profile is the bundled local transcription engine.
   bool get activeAsrIsLocalEngine {
